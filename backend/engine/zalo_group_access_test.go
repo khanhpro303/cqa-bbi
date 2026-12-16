@@ -55,6 +55,13 @@ func TestZaloGroupAccessMySQL(t *testing.T) {
 			check("unknown", false, false, false, false)
 			check(customer.ZaloUserID, false, false, false, false)
 			check(staff.ZaloUserID, true, true, true, false)
+			// An internal label cannot override conflicting legacy CRM links.
+			linked := models.CRMGroupCustomer{GroupID: group.ID, ZaloCustomerID: customer.ID}
+			create(&linked)
+			check(staff.ZaloUserID, false, false, false, false)
+			if err := tx.Where("group_id = ? AND zalo_customer_id = ?", group.ID, customer.ID).Delete(&linked).Error; err != nil {
+				t.Fatal(err)
+			}
 			code := models.CRMGroupCustomerCode{TenantID: tenant, GroupID: group.ID, ID: pkg.NewUUID(), CustomerCode: "S001", IsPrimary: true}
 			create(&code)
 			check(staff.ZaloUserID, false, false, false, false)

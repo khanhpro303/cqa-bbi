@@ -46,10 +46,17 @@ Tra công nợ và hồ sơ khách trong chat riêng đã xác thực.
 
 Khi cập nhật phiên bản, các nhóm thiếu mã KH mặc định chưa phân loại. Rà soát
 các nhóm nhân viên trong CRM và đánh dấu **Nhóm nội bộ** nếu muốn dùng bot.
-Lưu lựa chọn này sẽ gỡ các mã KH đang gắn với nhóm.
+Gỡ liên kết khách hàng và chủ nhóm trước khi chuyển sang nội bộ. Thao tác gỡ liên kết
+CRM vẫn giữ người đó trong nhóm Zalo. Kiểm tra thành viên thực tế trước khi bật bot nội bộ.
+Khi thêm khách vào nhóm, CRM yêu cầu khách đã xác thực đủ mã của nhóm. Các mã đã cấp
+trước khi cập nhật vẫn giữ nguyên và cần được rà soát riêng.
+
+Cập nhật backend và gateway Zalo cá nhân cùng đợt. Gateway kiểm tra lại chữ ký và
+quyền gửi từng phản hồi nhóm, kể cả khi khôi phục sau khởi động lại. Phản hồi nhóm
+cũ chưa có chữ ký sẽ bị bỏ qua.
 
 - Bật `CHATBOT_GROUP_PER_SENDER_SESSIONS=true`: khoá đồng thời, menu số, câu
-  hỏi kỳ công nợ, giỏ hàng và lịch sử Langflow tách theo từng người gửi. Một
+  hỏi tiếp theo, giỏ hàng và lịch sử Langflow tách theo từng người gửi. Một
   từ khoá kích hoạt mở phiên cho cả nhóm.
 - Đơn nháp chỉ người tạo được xác nhận bằng "1"; người khác gõ "1" không chốt
   đơn của họ.
@@ -72,6 +79,8 @@ Lưu lựa chọn này sẽ gỡ các mã KH đang gắn với nhóm.
   ghi `all`/`assigned`. Đơn, công nợ, thông tin khách chỉ lấy theo mã KH ký trong
   token; `partner_id`, `customer_code` do AI truyền chỉ được chấp nhận nếu thuộc
   các mã đó. Công nợ không có mã KH bị từ chối (trước đây trả công nợ mọi khách).
+- Bot chỉ tra cứu công nợ, tóm tắt đối soát và gửi PDF đối soát trong chat riêng đã xác thực.
+  Cả Zalo OA và Zalo cá nhân đều từ chối yêu cầu này trong nhóm, kể cả nhóm có người phụ trách.
 - Khách thiếu liên kết với nhóm hoặc thiếu quyền trên một mã của nhóm chỉ
   được dùng chức năng công khai. Quyền tra cứu trong chat riêng không đi theo họ vào nhóm.
 - Tạo/sửa/huỷ đơn: AI chỉ tạo bản nháp; giá lấy từ ERP; chỉ đúng người tạo nháp

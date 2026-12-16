@@ -47,15 +47,32 @@ func personalZaloProductDefectReport(ctx context.Context, req personalZaloChatbo
 	return report, photos
 }
 
-func canFilePersonalGroupDefect(ctx context.Context, cfg *config.Config, ch models.Channel, req personalZaloChatbotRequest, identity personalZaloERPIdentity, report customercases.Report) bool {
+func canFilePersonalGroupDefect(ctx context.Context, source, version string, cfg *config.Config, ch models.Channel, req personalZaloChatbotRequest, identity personalZaloERPIdentity, report customercases.Report) bool {
 	if req.ThreadType != personalZaloThreadGroup {
 		return true
 	}
 	if !workers.ZaloGroupDefectAllowed(ctx, cfg, ch, req.Text) {
 		return false
 	}
-	a, err := engine.ResolveZaloGroupAccess(ctx, ch, req.ThreadID, req.SenderID)
-	return err == nil && a.Allowed && !a.Internal && !a.Guest && !a.Staff && a.CRMGroupID == identity.CRMGroupID &&
+	return currentPersonalGroupDefectAllowed(ctx, source, version, ch, req, identity, report)
+}
+
+func currentPersonalGroupDefectAllowed(ctx context.Context, source, version string, ch models.Channel, req personalZaloChatbotRequest, identity personalZaloERPIdentity, report customercases.Report) bool {
+	a := req.groupAccess
+	if a == nil {
+		return false
+	}
+	latest, enabled, err := personalZaloInternalWorkChannel(ctx, ch, req, source)
+	if err != nil || !enabled || !customercases.EnabledFor(latest.Metadata) {
+		return false
+	}
+	if source == "internbot" {
+		mode, err := decodePersonalZaloInternbotConfig(latest.Metadata)
+		if err != nil || mode.Version != version {
+			return false
+		}
+	}
+	return a.StillMatches(ctx, latest, req.ThreadID, req.SenderID) && a.Allowed && !a.Internal && !a.Guest && !a.Staff && a.CRMGroupID == identity.CRMGroupID &&
 		report.SubjectType == "group" && len(a.CustomerCodes) > 0 && a.CustomerCodes[0] == report.CustomerCode
 }
 
@@ -111,7 +128,7 @@ func handlePersonalZaloProductDefect(c *gin.Context, ctx context.Context, cfg *c
 		return true
 	}
 	report, photos := personalZaloProductDefectReport(ctx, req, latest, identity, false, chat)
-	if !canFilePersonalGroupDefect(ctx, cfg, latest, req, identity, report) {
+	if !canFilePersonalGroupDefect(ctx, "personal_zalo", "", cfg, latest, req, identity, report) {
 		c.Status(http.StatusNoContent)
 		return true
 	}
@@ -132,7 +149,7 @@ func handlePersonalZaloProductDefect(c *gin.Context, ctx context.Context, cfg *c
 		}
 		writePersonalZaloDirectReply(c, cfg.EncryptionKey, req, gin.H{"reply": reply}, identity, personalZaloDirectGrant{})
 	} else if session.GroupAssistantMode || personalZaloGroupMessageAddressed(req, session) {
-		c.JSON(http.StatusOK, gin.H{"reply": reply})
+		writePersonalZaloGroupReply(c, ctx, cfg.EncryptionKey, req, gin.H{"reply": reply}, identity, personalZaloDirectGrant{})
 	} else {
 		c.Status(http.StatusNoContent)
 	}
@@ -167,6 +184,28 @@ func (ai personalZaloAI) handleInternbotProductDefect(c *gin.Context, ctx contex
 	if !customercases.IsZaloProductDefectInContext(ctx, req.TenantID, turnID, req.Text, chat) {
 		return false, 0
 	}
+	// Classification can take several seconds. Reload the channel, mode and
+	// source-group access immediately before the real case write so a paused
+	// Internbot or revoked CRM membership cannot use the earlier snapshot.
+	latest, currentMode, err = personalZaloInternbotChannel(ctx, req)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return true, http.StatusNoContent
+	}
+	if err != nil {
+		return true, http.StatusServiceUnavailable
+	}
+	if currentMode.Version != mode.Version {
+		return true, http.StatusNoContent
+	}
+	if req.ThreadType == personalZaloThreadGroup {
+		allowed, accessErr := personalZaloGroupAccessForSideEffect(ctx, latest, req)
+		if accessErr != nil {
+			return true, http.StatusServiceUnavailable
+		}
+		if !allowed || !customercases.EnabledFor(latest.Metadata) {
+			return true, http.StatusNoContent
+		}
+	}
 	eligible, err := personalZaloInternbotEligible(ctx, latest, req, currentMode)
 	if err != nil {
 		return true, http.StatusServiceUnavailable
@@ -175,7 +214,7 @@ func (ai personalZaloAI) handleInternbotProductDefect(c *gin.Context, ctx contex
 		return true, http.StatusNoContent
 	}
 	report, photos := personalZaloProductDefectReport(ctx, req, latest, identity, true, chat)
-	if !canFilePersonalGroupDefect(ctx, ai.cfg, latest, req, identity, report) {
+	if !canFilePersonalGroupDefect(ctx, "internbot", mode.Version, ai.cfg, latest, req, identity, report) {
 		return true, http.StatusNoContent
 	}
 	out, err := customercases.RecordZaloProductDefect(ctx, report)

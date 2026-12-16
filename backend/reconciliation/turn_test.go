@@ -138,6 +138,19 @@ func TestReconciliationPersonalPreflightChecksExactLiveGrantAndRevocation(t *tes
 	if !AvailableForTurn(t.Context(), permission, ToolName) || !ValidatePersonalDelivery(t.Context(), grantID, target, grant.MessageID) {
 		t.Fatal("valid exact delivery proof failed")
 	}
+	groupGrant := grant
+	groupGrant.Target.GroupID = "group"
+	groupEncoded, err := json.Marshal(groupGrant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store[grantKey(grantID)] = string(groupEncoded)
+	groupTarget := target
+	groupTarget.GroupID = "group"
+	if AvailableForTurn(t.Context(), permission, ToolName) || ValidatePersonalDelivery(t.Context(), grantID, groupTarget, grant.MessageID) {
+		t.Fatal("stored group grant exposed a financial tool or delivery after group access was disabled")
+	}
+	store[grantKey(grantID)] = string(encoded)
 	other := target
 	other.GroupID = "unrelated"
 	if ValidatePersonalDelivery(t.Context(), grantID, other, grant.MessageID) ||

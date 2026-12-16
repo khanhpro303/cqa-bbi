@@ -205,6 +205,9 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 		(onlyCaseID == "" || target.ID == onlyCaseID) {
 		// A message on verified work that only tags staff ("@Vi xử lý giúp")
 		// adds no facts, but still names the person in charge.
+		if !currentWorkAccess(ctx, turn.Source) {
+			return casework.Result{}, nil
+		}
 		assigned, err := assignInternalWorkFromTurn(ctx, input, target, staff)
 		if err == nil && turn.RequireWork && assigned.Work.ID == "" {
 			// The verified work already covers this turn; keep its current owner.
@@ -270,6 +273,9 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 		if reply != nil {
 			reply.ExpectedCaseID = target.ID
 			reply.AssigneeCandidates = input.AssigneeCandidates
+			if !currentWorkAccess(ctx, turn.Source) {
+				return casework.Result{}, nil
+			}
 			result, replyErr := casework.RecordReply(ctx, *reply)
 			saved, err = casework.Result{Work: result.Work, Event: result.Event, Repeated: result.Repeated}, replyErr
 			if err != nil {
@@ -380,7 +386,23 @@ func composedInternalWorkTurn(turn InternalWorkTurn) InternalWorkTurn {
 	return turn
 }
 
+type zaloWorkCheckKey struct{}
+
+// WithZaloGroupWorkCheck pins the source group and sender at ingress. The
+// transport reloads their access after classification, just before each write.
+func WithZaloGroupWorkCheck(ctx context.Context, check func(context.Context, string) bool) context.Context {
+	return context.WithValue(ctx, zaloWorkCheckKey{}, check)
+}
+
+func currentWorkAccess(ctx context.Context, source string) bool {
+	check, ok := ctx.Value(zaloWorkCheckKey{}).(func(context.Context, string) bool)
+	return !ok || check(ctx, source)
+}
+
 func saveInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, input casework.Input) (casework.Result, error) {
+	if !currentWorkAccess(ctx, turn.Source) {
+		return casework.Result{}, nil
+	}
 	saved, err := casework.SaveOutcome(ctx, input)
 	if err != nil {
 		return casework.Result{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)

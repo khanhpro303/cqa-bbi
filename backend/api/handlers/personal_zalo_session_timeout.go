@@ -18,7 +18,6 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
-	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
@@ -126,7 +125,8 @@ func personalZaloTimeoutNoticeText(ctx context.Context, cfg *config.Config, payl
 	}
 	if req.ThreadType == personalZaloThreadGroup {
 		access, accessErr := engine.ResolveZaloGroupAccess(ctx, channel, req.ThreadID, req.SenderID)
-		if accessErr != nil || !personalZaloDelayedCustomerAllowed(access) {
+		bindPersonalGroupHistory(&req, &access)
+		if accessErr != nil || !personalZaloDelayedCustomerAllowed(access) || personalZaloSessionKey(req) != payload.SessionKey {
 			return "", accessErr
 		}
 	}
@@ -174,17 +174,11 @@ func sendPersonalZaloSessionNotice(ctx context.Context, cfg *config.Config, payl
 
 func sendPersonalZaloSessionNoticeAt(ctx context.Context, cfg *config.Config, payload workers.PersonalZaloSessionTimeoutPayload, text string, idleSince time.Time) (string, error) {
 	if payload.ThreadType == personalZaloThreadGroup {
-		var channel models.Channel
-		err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ?",
-			payload.ChannelID, payload.TenantID, "personal_zalo_import", true).Take(&channel).Error
+		current, err := personalZaloTimeoutNoticeText(ctx, cfg, payload)
 		if err != nil {
 			return "", err
 		}
-		access, err := engine.ResolveZaloGroupAccess(ctx, channel, payload.ThreadID, payload.SenderID)
-		if err != nil {
-			return "", err
-		}
-		if !personalZaloDelayedCustomerAllowed(access) {
+		if current == "" || current != text {
 			return "skipped_access", nil
 		}
 	}

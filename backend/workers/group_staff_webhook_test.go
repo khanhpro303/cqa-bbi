@@ -58,6 +58,8 @@ func TestStaffGroupWebhookAnswersInOpeningTurn(t *testing.T) {
 	var pendingOrder *models.OrderAction
 	err = database.Callback().Query().After("gorm:query").Register("test:staff-session", func(tx *gorm.DB) {
 		switch row := tx.Statement.Dest.(type) {
+		case *models.Channel:
+			*row = channel
 		case *[]models.Channel:
 			*row = []models.Channel{channel}
 		case *models.CRMGroup:

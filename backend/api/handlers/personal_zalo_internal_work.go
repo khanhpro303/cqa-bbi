@@ -101,6 +101,49 @@ type personalZaloInternalWorkOptions struct {
 	onlyUpdateCaseID   string
 }
 
+// personalZaloInternalWorkChannel reloads every mutable boundary immediately
+// before a group work write. AI classification and history construction may
+// outlive a channel toggle, thread approval or CRM membership change.
+func personalZaloInternalWorkChannel(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, source string) (models.Channel, bool, error) {
+	if req.ThreadType != personalZaloThreadGroup {
+		return channel, true, nil
+	}
+	var latest models.Channel
+	switch source {
+	case "internbot":
+		var mode personalZaloInternbotConfig
+		var err error
+		latest, mode, err = personalZaloInternbotChannel(ctx, req)
+		if err != nil {
+			return latest, false, err
+		}
+		eligible, err := personalZaloInternbotEligible(ctx, latest, req, mode)
+		if err != nil || !eligible {
+			return latest, false, err
+		}
+	default:
+		var enabled bool
+		var err error
+		latest, enabled, err = personalZaloChatbotChannel(ctx, req)
+		if err != nil || !enabled {
+			return latest, false, err
+		}
+		settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, "chatbot_active")
+		if err != nil || !personalZaloChatbotMasterEnabled(settings) {
+			return latest, false, err
+		}
+		approved, err := personalZaloThreadApproved(ctx, req)
+		if err != nil || !approved {
+			return latest, false, err
+		}
+	}
+	if latest.ID != channel.ID || latest.ExternalID != channel.ExternalID {
+		return latest, false, nil
+	}
+	access, err := engine.ResolveZaloGroupAccess(ctx, latest, req.ThreadID, req.SenderID)
+	return latest, err == nil && access.Allowed && !access.Guest, err
+}
+
 func personalZaloTrackInternalWork(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, options personalZaloInternalWorkOptions) models.CustomerCase {
 	result, _ := recordPersonalZaloInternalWork(ctx, channel, req, source, ref, history, action, options)
 	if result.Event.Kind == "followup" {
@@ -157,11 +200,7 @@ func personalZaloComplaintMentions(req personalZaloChatbotRequest) []engine.Inte
 	return mentions
 }
 
-func recordPersonalZaloInternalWork(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, options personalZaloInternalWorkOptions) (casework.Result, error) {
-	attachments := personalZaloWorkAttachments(req)
-	if (strings.TrimSpace(req.Text) == "" && len(attachments) == 0) || ctx.Err() != nil {
-		return casework.Result{}, ctx.Err()
-	}
+func buildPersonalZaloWorkTurn(channel models.Channel, req personalZaloChatbotRequest, attachments []models.WorkAttachmentSource, source, ref, history, action string, options personalZaloInternalWorkOptions) engine.InternalWorkTurn {
 	text := redactPersonalZaloInternbotSecrets(req.Text)
 	hasVideo := personalZaloHasVideo(attachments)
 	if strings.TrimSpace(text) == "" {
@@ -182,13 +221,7 @@ func recordPersonalZaloInternalWork(ctx context.Context, channel models.Channel,
 	if req.CurrentImageContext != "" && slices.ContainsFunc(attachments, func(attachment models.WorkAttachmentSource) bool { return attachment.Type == "image" }) {
 		text += "\n" + req.CurrentImageContext
 	}
-	workParent := context.WithoutCancel(ctx)
-	if options.permissionFollowUp || options.requireWork || options.suppressAlert {
-		workParent = ctx
-	}
-	workCtx, cancel := context.WithTimeout(workParent, 16*time.Second)
-	defer cancel()
-	turn := engine.InternalWorkTurn{
+	return engine.InternalWorkTurn{
 		TenantID: req.TenantID, ChannelID: channel.ID, ThreadType: req.ThreadType, ThreadID: req.ThreadID,
 		SenderID: req.SenderID, TurnID: personalZaloInternalWorkTurnID(req), Source: source, Ref: ref,
 		Text: text, History: history, ReplyContext: replyContext, LinkEvidence: personalZaloCaseEvidence(req),
@@ -199,8 +232,28 @@ func recordPersonalZaloInternalWork(ctx context.Context, channel models.Channel,
 		PermissionFollowUp: options.permissionFollowUp, RequireWork: options.requireWork,
 		SuppressAlert: options.suppressAlert, At: time.Now(),
 	}
+}
+
+func recordPersonalZaloInternalWork(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, options personalZaloInternalWorkOptions) (casework.Result, error) {
+	attachments := personalZaloWorkAttachments(req)
+	if (strings.TrimSpace(req.Text) == "" && len(attachments) == 0) || ctx.Err() != nil {
+		return casework.Result{}, ctx.Err()
+	}
+	latest, allowed, err := personalZaloInternalWorkChannel(ctx, channel, req, source)
+	if err != nil {
+		return casework.Result{}, err
+	}
+	if !allowed {
+		return casework.Result{}, nil
+	}
+	workParent := context.WithoutCancel(ctx)
+	if options.permissionFollowUp || options.requireWork || options.suppressAlert {
+		workParent = ctx
+	}
+	workCtx, cancel := context.WithTimeout(workParent, 16*time.Second)
+	defer cancel()
+	turn := buildPersonalZaloWorkTurn(latest, req, attachments, source, ref, history, action, options)
 	var work casework.Result
-	var err error
 	if options.onlyUpdateCaseID != "" {
 		work, err = engine.TrackInternalWorkFollowup(workCtx, turn, options.onlyUpdateCaseID)
 	} else {

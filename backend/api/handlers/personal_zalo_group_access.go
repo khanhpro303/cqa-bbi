@@ -60,6 +60,7 @@ func enforcePersonalZaloGroupAccess(c *gin.Context, ctx context.Context, cfg *co
 		return true
 	}
 	*resolved = access
+	req.groupAccess = resolved
 	if !access.Guest {
 		return false
 	}
@@ -108,7 +109,7 @@ func enforcePersonalZaloGroupAccess(c *gin.Context, ctx context.Context, cfg *co
 	if reply == "" {
 		c.Status(http.StatusNoContent)
 	} else {
-		c.JSON(http.StatusOK, gin.H{"reply": reply})
+		writePersonalZaloGroupReply(c, ctx, cfg.EncryptionKey, req, gin.H{"reply": reply}, personalZaloERPIdentity{}, personalZaloDirectGrant{})
 	}
 	return true
 }
@@ -122,6 +123,9 @@ func personalZaloGroupAccessForSideEffect(ctx context.Context, channel models.Ch
 	access, err := engine.ResolveZaloGroupAccess(ctx, channel, req.ThreadID, req.SenderID)
 	if err != nil {
 		return false, err
+	}
+	if initial := req.groupAccess; initial != nil && !initial.Matches(access) {
+		return false, nil
 	}
 	return access.Allowed && !access.Guest && !access.Internal, nil
 }

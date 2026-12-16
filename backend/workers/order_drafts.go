@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -107,7 +108,7 @@ func isPendingZaloOrderReply(ctx context.Context, tenantID, workKey, groupID str
 // handleOrderDraftReply runs before the intent classifier. New drafts accept
 // only the shared explicit commands once their summary was sent.
 func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *channels.ZaloOAAdapter, tenantID, workKey, zaloGroupID string,
-	payload ZaloWebhookPayload, mayConfirmNote, mayConfirmApproval func(context.Context, string) bool) (bool, error) {
+	payload ZaloWebhookPayload, channel models.Channel, mayConfirmNote, mayConfirmApproval func(context.Context, string) bool) (bool, error) {
 	at := orderDraftReplyTime(payload, zaloGroupID)
 	text, senderID := strings.TrimSpace(payload.Message.Text), payload.Sender.ID
 	short, legacy := orderactions.ParseShortReply(text), orderactions.ParseReply(text)
@@ -150,6 +151,10 @@ func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *cha
 			return true, send(orderCartDeclinedMessage)
 		}
 		return true, send(orderDraftDeclinedMessage)
+	}
+	if zaloGroupID != "" && !currentOAGroupOrderDraftAllowed(ctx, channel, draft) {
+		orderactions.Decline(ctx, draft.ID, senderID)
+		return true, nil
 	}
 
 	erpURL, erpDB, erpLogin, erpPassword, err := loadCloudifyCredentials(tenantID, cfg)
@@ -201,6 +206,12 @@ func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *cha
 			return true, send("Dạ thông tin đơn đã thay đổi sau khi soạn bản nháp. Anh/chị gửi lại yêu cầu để em đối chiếu trước khi sửa ạ.")
 		}
 	}
+	// A revision check may have waited on Cloudify. Never commit with
+	// authority captured before that round trip.
+	if zaloGroupID != "" && protection.Revision != "" && !currentOAGroupOrderDraftAllowed(ctx, channel, draft) {
+		orderactions.Decline(ctx, draft.ID, senderID)
+		return true, nil
+	}
 	outcome, err := orderactions.Commit(ctx, draft.ID, senderID, client)
 	switch {
 	case errors.Is(err, orderactions.ErrNotClaimable):
@@ -212,6 +223,56 @@ func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *cha
 		log.Printf("[order_draft] draft %s (%s) committed by %s: status=%s order=%s", draft.ID, draft.Kind, senderID, outcome.Status, outcome.OrderCode)
 	}
 	return true, send(outcome.Message)
+}
+
+// currentOAGroupOrderDraftAllowed binds a delayed confirmation to the group's
+// current classification, sender membership, customer codes, channel switches
+// and ERP write permission. A draft never carries authority across a CRM edit.
+func currentOAGroupOrderDraftAllowed(ctx context.Context, channel models.Channel, draft *models.OrderAction) bool {
+	if draft == nil || draft.ZaloGroupID == "" || draft.ChannelID != channel.ID ||
+		draft.TenantID != channel.TenantID || draft.ZaloUserID == "" || draft.CustomerCode == "" {
+		return false
+	}
+	latest, ok := engine.CurrentZaloGroupChannel(ctx, channel, draft.ZaloGroupID)
+	if !ok {
+		return false
+	}
+	access, err := engine.ResolveZaloGroupAccess(ctx, latest, draft.ZaloGroupID, draft.ZaloUserID)
+	if err != nil || !access.Allowed || access.Guest || access.Internal ||
+		!slices.ContainsFunc(access.CustomerCodes, func(code string) bool {
+			return sameOAOrderCustomerCode(code, draft.CustomerCode)
+		}) {
+		return false
+	}
+	resource := orderactions.ResourceOrderUpdate
+	switch draft.Kind {
+	case orderactions.KindCreate:
+		resource = orderactions.ResourceOrderCreate
+	case orderactions.KindUpdate:
+	default:
+		return false
+	}
+	settings := loadTenantSettings(latest.TenantID, "erp_integration_active", "erp_api_url")
+	if flag, configured := settings["erp_integration_active"]; configured {
+		if flag.ValuePlain != "true" {
+			return false
+		}
+	} else if strings.TrimSpace(settings["erp_api_url"].ValuePlain) == "" {
+		return false
+	}
+	permissions, err := engine.ResolveCRMGroupERPPermissions(ctx, latest.TenantID, access.CRMGroupID)
+	if err != nil || !slices.Equal(permissions.CustomerCodes, access.CustomerCodes) {
+		return false
+	}
+	engine.LimitZaloGroupResources(&permissions)
+	allowed, scope := orderactions.WriteScope(&permissions, resource)
+	return allowed && scope == "own"
+}
+
+func sameOAOrderCustomerCode(left, right string) bool {
+	left, _, _ = strings.Cut(strings.TrimSpace(left), " - ")
+	right, _, _ = strings.Cut(strings.TrimSpace(right), " - ")
+	return left != "" && strings.EqualFold(left, right)
 }
 
 func mayConfirmOAOrderApproval(ctx context.Context, tenantID, channelID, senderID, orderCustomer string) bool {

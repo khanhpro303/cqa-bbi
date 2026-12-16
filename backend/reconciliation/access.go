@@ -53,7 +53,7 @@ type Access struct {
 func Authorize(ctx context.Context, database *gorm.DB, target Target) (Access, error) {
 	if database == nil || target.TenantID == "" || target.ChannelID == "" || target.AccountExternalID == "" ||
 		target.SenderID == "" || target.SenderID == target.AccountExternalID ||
-		(target.GroupID != "" && (target.GroupID == target.SenderID || target.GroupID == target.AccountExternalID)) {
+		target.GroupID != "" {
 		return Access{}, ErrAccessDenied
 	}
 	channelType := "personal_zalo_import"
@@ -61,8 +61,7 @@ func Authorize(ctx context.Context, database *gorm.DB, target Target) (Access, e
 	case ModeOA:
 		channelType = "zalo_oa"
 	case ModeChatbot, ModeInternbot:
-		if !personalIDPattern.MatchString(target.AccountExternalID) || !personalIDPattern.MatchString(target.SenderID) ||
-			(target.GroupID != "" && !personalIDPattern.MatchString(target.GroupID)) {
+		if !personalIDPattern.MatchString(target.AccountExternalID) || !personalIDPattern.MatchString(target.SenderID) {
 			return Access{}, ErrAccessDenied
 		}
 	default:
@@ -92,13 +91,7 @@ func Authorize(ctx context.Context, database *gorm.DB, target Target) (Access, e
 	if err != nil {
 		return Access{}, err
 	}
-	var group models.CRMGroup
-	if target.GroupID != "" {
-		group, err = resolveReconciliationGroup(tx, target, customer.ID)
-		if err != nil {
-			return Access{}, err
-		}
-	} else if !customer.NeedsManagement {
+	if !customer.NeedsManagement {
 		managed, err := db.ManagedViaGroupCustomerIDs(tx, target.TenantID, []string{customer.ID})
 		if err != nil {
 			return Access{}, accessReadError("customer management label", err)
@@ -112,25 +105,13 @@ func Authorize(ctx context.Context, database *gorm.DB, target Target) (Access, e
 	if err != nil {
 		return Access{}, err
 	}
-	if group.ID != "" {
-		groupQuery := tx.Model(&models.CRMGroupCustomerCode{}).Where("tenant_id = ? AND group_id = ?", target.TenantID, group.ID)
-		groupCodes, err := readCurrentCodes(groupQuery, group.CustomerCode)
-		if err != nil {
-			return Access{}, err
-		}
-		for code := range codes {
-			if _, assigned := groupCodes[code]; !assigned {
-				delete(codes, code)
-			}
-		}
-	}
 	code, err := selectReconciliationCode(codes, target.RequestedCode)
 	if err != nil && !errors.Is(err, ErrCustomerCodeRequired) {
 		return Access{}, err
 	}
 	// An ambiguous selector identifies the authorized CRM scope and allows
 	// the agent to ask the customer which code they want. It exposes no code.
-	return Access{Channel: channel, CustomerID: customer.ID, CRMGroupID: group.ID, CustomerCode: code}, err
+	return Access{Channel: channel, CustomerID: customer.ID, CustomerCode: code}, err
 }
 
 func checkReconciliationBotEnabled(tx *gorm.DB, tenantID string) error {
@@ -250,44 +231,6 @@ func resolveReconciliationCustomer(tx *gorm.DB, target Target) (models.ZaloCusto
 		return models.ZaloCustomer{}, ErrAccessDenied
 	}
 	return rows[0], nil
-}
-
-func resolveReconciliationGroup(tx *gorm.DB, target Target, customerID string) (models.CRMGroup, error) {
-	var groups []models.CRMGroup
-	// Resolve the native group across the tenant so conflicting channel
-	// bindings fail even if just one row matches the requested channel.
-	if err := tx.Where("tenant_id = ? AND zalo_group_id = ?", target.TenantID, target.GroupID).
-		Limit(2).Find(&groups).Error; err != nil {
-		return models.CRMGroup{}, accessReadError("CRM group", err)
-	}
-	if len(groups) != 1 || groups[0].ID == "" || groups[0].TenantID != target.TenantID || groups[0].ChannelID != target.ChannelID ||
-		groups[0].ZaloGroupID != target.GroupID || groups[0].ArchivedAt.Valid || !groups[0].NeedsManagementExplicit {
-		return models.CRMGroup{}, ErrAccessDenied
-	}
-	var membership models.CRMGroupCustomer
-	err := tx.Where("group_id = ? AND zalo_customer_id = ?", groups[0].ID, customerID).Take(&membership).Error
-	if err == nil && membership.GroupID == groups[0].ID && membership.ZaloCustomerID == customerID {
-		return groups[0], nil
-	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		if err == nil {
-			return models.CRMGroup{}, ErrAccessDenied
-		}
-		return models.CRMGroup{}, accessReadError("CRM group membership", err)
-	}
-	// The signed group message supplies current membership evidence. This exact
-	// CRM roster binding covers recipients recorded through Zalo roster imports.
-	var member models.CRMGroupZaloMember
-	err = tx.Where("group_id = ? AND zalo_group_id = ? AND channel_id = ? AND account_external_id = ? AND sender_id = ?",
-		groups[0].ID, target.GroupID, target.ChannelID, target.AccountExternalID, target.SenderID).Take(&member).Error
-	if err != nil {
-		return models.CRMGroup{}, accessReadError("Zalo roster membership", err)
-	}
-	if member.GroupID != groups[0].ID || member.ZaloGroupID != target.GroupID || member.ChannelID != target.ChannelID ||
-		member.AccountExternalID != target.AccountExternalID || member.SenderID != target.SenderID {
-		return models.CRMGroup{}, ErrAccessDenied
-	}
-	return groups[0], nil
 }
 
 func readCurrentCodes(query *gorm.DB, legacyCode string) (map[string]struct{}, error) {

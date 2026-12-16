@@ -75,6 +75,8 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 	var expectBatch, unclassified, internal bool
 	if err := database.Callback().Query().After("gorm:query").Register("fixture:oa-chatbot", func(q *gorm.DB) {
 		switch dest := q.Statement.Dest.(type) {
+		case *models.Channel:
+			*dest = channel
 		case *[]models.Channel:
 			*dest = []models.Channel{channel}
 		case *[]models.CRMGroup:

@@ -222,17 +222,17 @@ func personalZaloWordRune(r rune) bool {
 }
 
 func personalZaloLegacyFlowScope(req personalZaloChatbotRequest) string {
-	digest := sha256.Sum256([]byte(strings.Join([]string{req.TenantID, req.ChannelID, req.AccountExternalID, req.ThreadID}, "\x00")))
+	digest := sha256.Sum256([]byte(personalZaloHistoryKey(req, []string{req.TenantID, req.ChannelID, req.AccountExternalID, req.ThreadID})))
 	return "personal-zalo-" + hex.EncodeToString(digest[:])
 }
 
 func personalZaloSessionKey(req personalZaloChatbotRequest) string {
-	digest := sha256.Sum256([]byte(strings.Join([]string{req.TenantID, req.ChannelID, req.AccountExternalID, req.ThreadType, req.ThreadID, req.SenderID}, "\x00")))
+	digest := sha256.Sum256([]byte(personalZaloHistoryKey(req, []string{req.TenantID, req.ChannelID, req.AccountExternalID, req.ThreadType, req.ThreadID, req.SenderID})))
 	return "personal_zalo_session:" + hex.EncodeToString(digest[:])
 }
 
 func personalZaloSessionFlowScope(req personalZaloChatbotRequest, sessionID string) string {
-	digest := sha256.Sum256([]byte(strings.Join([]string{req.TenantID, req.ChannelID, req.AccountExternalID, req.ThreadType, req.ThreadID, req.SenderID, sessionID}, "\x00")))
+	digest := sha256.Sum256([]byte(personalZaloHistoryKey(req, []string{req.TenantID, req.ChannelID, req.AccountExternalID, req.ThreadType, req.ThreadID, req.SenderID, sessionID})))
 	return "personal-zalo-" + hex.EncodeToString(digest[:])
 }
 
@@ -307,4 +307,13 @@ func replacePersonalZaloSession(ctx context.Context, key string, ttl time.Durati
 		return "", fmt.Errorf("store personal Zalo session: %w", err)
 	}
 	return sessionID, nil
+}
+
+// The group may have been relinked while the gateway retained recent history.
+// Keep Redis sessions, bot replies and the model conversation in the same scope.
+func personalZaloHistoryKey(req personalZaloChatbotRequest, parts []string) string {
+	if req.ThreadType == personalZaloThreadGroup && req.groupAccess != nil {
+		parts = append(parts, personalZaloGroupAccessHash(*req.groupAccess))
+	}
+	return strings.Join(parts, "\x00")
 }

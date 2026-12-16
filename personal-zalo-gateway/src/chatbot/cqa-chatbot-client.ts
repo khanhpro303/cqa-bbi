@@ -899,14 +899,14 @@ export async function requestPersonalZaloChatbotTurn(
       return { outcome: 'unknown', error: 'invalid_cqa_reply' };
     }
     const reply: PersonalZaloChatbotReply = { reply: payload.reply };
+    if (typeof payload.delivery_token !== 'string' || payload.delivery_token.length < 16 || payload.delivery_token.length > 4_096) {
+      return { outcome: 'unknown', error: 'invalid_cqa_delivery_token' };
+    }
+    reply.deliveryToken = payload.delivery_token;
     if (typeof payload.delivery_receipt === 'string' && receiptUUID.test(payload.delivery_receipt)) {
       reply.deliveryReceipt = payload.delivery_receipt;
     }
     if (message.threadType === 'user') {
-      if (typeof payload.delivery_token !== 'string' || payload.delivery_token.length < 16 || payload.delivery_token.length > 4_096) {
-        return { outcome: 'unknown', error: 'invalid_cqa_delivery_token' };
-      }
-      reply.deliveryToken = payload.delivery_token;
       if (!Array.isArray(payload.images)) return { outcome: 'reply', reply };
       const images = payload.images.flatMap((value) => {
         const image = decodeReplyImage(value);
@@ -1097,6 +1097,8 @@ export async function authorizePersonalZaloGroupAccess(
   account: GatewayAccountRecord,
   message: IncomingGatewayMessage,
   sentAt: string,
+  deliveryToken: string,
+  deliveryDigest: string,
 ): Promise<PersonalZaloDeliveryAuthorization> {
   const deployment = personalZaloChatbotConfig();
   if (!deployment || message.threadType !== 'group' || !/^\d{1,64}$/.test(message.threadId)) return 'denied';
@@ -1107,7 +1109,9 @@ export async function authorizePersonalZaloGroupAccess(
   for (let attempt = 0; attempt < deliveryAuthorizationAttempts; attempt++) {
     const requestId = randomUUID();
     const body = JSON.stringify({ request_id: requestId, tenant_id: account.tenantId, channel_id: account.channelId,
-      account_external_id: accountExternalId, thread_type: 'group', thread_id: message.threadId, sent_at: sentAt });
+      account_external_id: accountExternalId, thread_type: 'group', thread_id: message.threadId,
+      sender_id: message.senderUid, message_id: message.msgId, sent_at: sentAt,
+      delivery_token: deliveryToken, delivery_part: 'text', delivery_digest: deliveryDigest });
     const now = Date.now();
     const signed = signInternalRequestBody(account.importSecret, body, requestId, now);
     const chatbotSignature = signInternalRequestBody(deployment.secret, body, requestId, now).signature;
@@ -1119,7 +1123,11 @@ export async function authorizePersonalZaloGroupAccess(
         'X-CQA-Signature': signed.signature, 'X-CQA-Chatbot-Signature': chatbotSignature,
       }, body, signal: controller.signal, redirect: 'error' });
       if (response.status === 204) return 'denied';
-      if (response.status === 200) return 'allowed';
+      if (response.status === 200) {
+        // Older backends returned an empty 200 after checking approval alone.
+        const payload = await response.json().catch(() => null) as { allowed?: unknown } | null;
+        return payload?.allowed === true ? 'allowed' : 'denied';
+      }
       if (response.status < 500) return 'denied';
     } catch (error) {
       logger.warn('[chatbot] CQA personal Zalo group authorization failed', error);

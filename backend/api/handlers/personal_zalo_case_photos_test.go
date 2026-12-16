@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -151,22 +150,13 @@ func TestComplaintPhotosOneToOneAreTheSendersOwn(t *testing.T) {
 // it reads what the photo shows, so the work is not named after an older
 // request in the chat.
 func TestInternalWorkTurnReadsWhatThePhotoShows(t *testing.T) {
-	saved := trackPersonalZaloInternalWork
-	t.Cleanup(func() { trackPersonalZaloInternalWork = saved })
-	var got engine.InternalWorkTurn
-	trackPersonalZaloInternalWork = func(_ context.Context, turn engine.InternalWorkTurn) (casework.Result, error) {
-		got = turn
-		return casework.Result{}, nil
-	}
 	req := personalZaloChatbotRequest{
 		TenantID: "t", ChannelID: "c", ThreadType: personalZaloThreadGroup, ThreadID: "g", SenderID: "20005",
 		MessageID: "8002", SentAt: time.Now(),
 		ImageAttachments:    []personalZaloPhoto{{URL: "https://f21-zpc.zdn.vn/jpg/1/e8.jpg"}},
 		CurrentImageContext: "19:16:05 [Ảnh khách gửi: Hai mũ EGO E8, đuôi gió bị bể]",
 	}
-	if _, err := recordPersonalZaloInternalWork(t.Context(), models.Channel{ID: "c"}, req, "internbot", "ref", "", "", personalZaloInternalWorkOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	got := buildPersonalZaloWorkTurn(models.Channel{ID: "c"}, req, personalZaloWorkAttachments(req), "internbot", "ref", "", "", personalZaloInternalWorkOptions{})
 	if !strings.HasPrefix(got.Text, "[Ảnh đính kèm]\n") || !strings.Contains(got.Text, "đuôi gió bị bể") || len(got.Attachments) != 1 {
 		t.Fatalf("work turn text = %q, attachments %+v", got.Text, got.Attachments)
 	}

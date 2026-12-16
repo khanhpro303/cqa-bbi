@@ -581,6 +581,55 @@ test('a persistent delivery authorization outage stops after bounded retries', a
   assert.equal((await pool.healthSnapshot()).failedChatbotTurns, 1);
 });
 
+test('restored group reply is discarded when current access is denied', { timeout: 3000 }, async (t) => {
+  configureTestChatbot(t);
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pzgw-recovery-'));
+  const store = new GatewayStore(path.join(dir, 'state.json'));
+  await store.init();
+  const first = await store.saveAccount({
+    tenantId: 'tenant', channelId: 'first-channel', importEndpoint: 'http://localhost/import',
+    importSecret: 'first-secret', accountExternalId: '10001',
+  });
+  await store.setAccountRuntime(first.id, { sessionData: session, zaloUid: '10001' });
+  const oldMessage: IncomingGatewayMessage = {
+    senderUid: '20002', senderName: 'Khách', content: 'Tin cũ', contentType: 'text', msgId: '31003',
+    timestamp: Date.now() - 10 * 60_000, isSelf: false, threadId: '50005', threadType: 'group',
+    rawData: { message_type: 'webchat' }, sourceContentIsString: true, sourceTimestampIsValid: true,
+  };
+  await store.recordIncomingMessage(first.id, oldMessage, true);
+  const turnKey = await store.activateChatbotTurn(first.id, oldMessage);
+  assert.ok(turnKey);
+  await store.updateChatbotTurn(first.id, turnKey, 'ready', {
+    reply: { reply: 'Phản hồi đã tạo', deliveryToken },
+  });
+
+  const sendMessage = t.mock.fn(async () => ({}));
+  t.mock.method(Zalo.prototype, 'login', async () => ({
+    listener: new TestListener(), getOwnId: () => '10001', getUserInfo: async () => ({}),
+    getGroupInfo: async () => ({ gridInfoMap: {} }), sendMessage,
+  }));
+  const access = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 204 }));
+  const pool = new ZaloAccountPool(store);
+  t.after(async () => {
+    await pool.shutdown(1_000);
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  await pool.bootstrapReconnects();
+  for (let i = 0; i < 60 && (await store.getAccount(first.id))?.chatbotTurns?.[turnKey]; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.equal((await store.getAccount(first.id))?.chatbotTurns?.[turnKey], undefined);
+  assert.equal(access.mock.callCount(), 1);
+  const [url, request] = access.mock.calls[0]!.arguments;
+  assert.ok(String(url).endsWith('/thread-access'));
+  const body = JSON.parse(String((request as RequestInit).body));
+  assert.equal(body.sender_id, oldMessage.senderUid);
+  assert.equal(body.message_id, oldMessage.msgId);
+  assert.equal(body.delivery_token, deliveryToken);
+  assert.equal(body.delivery_digest, createHash('sha256').update('Phản hồi đã tạo').digest('hex'));
+  assert.equal(sendMessage.mock.callCount(), 0);
+});
+
 test('a delayed ready reply does not block another account reconnect during bootstrap', { timeout: 3000 }, async (t) => {
   configureTestChatbot(t);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pzgw-recovery-'));
@@ -1006,11 +1055,11 @@ test('a new group text is signed with sender identity and replies to the origina
     sent = { text, threadId, type };
   };
   const fetchMock = t.mock.method(globalThis, 'fetch', async (url: string, request: RequestInit) => {
-    if (url.endsWith('/thread-access')) return new Response(null, { status: 200 });
+    if (url.endsWith('/thread-access')) return Response.json({ allowed: true });
     const payload = JSON.parse(String(request.body));
     return payload.delivery_receipt
       ? new Response(null, { status: 204 })
-      : Response.json({ reply: 'Chào cả nhóm', delivery_receipt: deliveryReceipt });
+      : Response.json({ reply: 'Chào cả nhóm', delivery_token: deliveryToken, delivery_receipt: deliveryReceipt });
   });
   const { listener } = await connectFixture(t, { ownId: '10001', sendMessage });
 
@@ -1028,6 +1077,11 @@ test('a new group text is signed with sender identity and replies to the origina
   assert.equal(payload.thread_id, '50005');
   assert.equal(payload.sender_id, '20002');
   assert.equal(accessPayload.thread_id, payload.thread_id);
+  assert.equal(accessPayload.sender_id, payload.sender_id);
+  assert.equal(accessPayload.message_id, payload.message_id);
+  assert.equal(accessPayload.delivery_token, deliveryToken);
+  assert.equal(accessPayload.delivery_part, 'text');
+  assert.equal(accessPayload.delivery_digest, createHash('sha256').update(sent.text).digest('hex'));
   assert.equal(accessPayload.sent_at, payload.sent_at);
   assert.equal(receiptPayload.delivery_receipt, deliveryReceipt);
   assert.equal(receiptPayload.text, payload.text);
@@ -1066,8 +1120,8 @@ test('a failed Zalo group send never acknowledges delivery', async (t) => {
   const sendMessage = t.mock.fn(async () => { throw new Error('SDK send failed'); });
   const fetchMock = t.mock.method(globalThis, 'fetch', async (url: string) =>
     url.endsWith('/thread-access')
-      ? new Response(null, { status: 200 })
-      : Response.json({ reply: 'Không gửi được', delivery_receipt: deliveryReceipt }));
+      ? Response.json({ allowed: true })
+      : Response.json({ reply: 'Không gửi được', delivery_token: deliveryToken, delivery_receipt: deliveryReceipt }));
   const { listener } = await connectFixture(t, { ownId: '10001', sendMessage });
 
   await listener.message(groupMessage('41002'));
@@ -1076,13 +1130,26 @@ test('a failed Zalo group send never acknowledges delivery', async (t) => {
   assert.equal(fetchMock.mock.callCount(), 2);
 });
 
+test('an empty legacy approval does not authorize a signed group reply', async (t) => {
+  configureTestChatbot(t);
+  const sendMessage = t.mock.fn(async () => ({}));
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url: string) =>
+    url.endsWith('/thread-access')
+      ? new Response(null, { status: 200 })
+      : Response.json({ reply: 'Phản hồi', delivery_token: deliveryToken }));
+  const { listener } = await connectFixture(t, { ownId: '10001', sendMessage });
+  await listener.message(groupMessage('41004'));
+  assert.equal(fetchMock.mock.callCount(), 2);
+  assert.equal(sendMessage.mock.callCount(), 0);
+});
+
 test('revoking a group after reply generation prevents sending and acknowledging it', async (t) => {
   configureTestChatbot(t);
   const sendMessage = t.mock.fn(async () => ({}));
   const fetchMock = t.mock.method(globalThis, 'fetch', async (url: string) =>
     url.endsWith('/thread-access')
       ? new Response(null, { status: 204 })
-      : Response.json({ reply: 'Đã tạo phản hồi', delivery_receipt: '123e4567-e89b-42d3-a456-426614174000' }));
+      : Response.json({ reply: 'Đã tạo phản hồi', delivery_token: deliveryToken, delivery_receipt: '123e4567-e89b-42d3-a456-426614174000' }));
   const { listener, store, account } = await connectFixture(t, { ownId: '10001', sendMessage });
   await listener.message(groupMessage('41003'));
   assert.equal(sendMessage.mock.callCount(), 0);

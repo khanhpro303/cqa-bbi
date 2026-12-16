@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/realtime"
@@ -148,9 +149,15 @@ func CheckPersonalZaloGroupThreadAccess(c *gin.Context) {
 		AccountExternalID string    `json:"account_external_id" binding:"required"`
 		ThreadType        string    `json:"thread_type" binding:"required,oneof=group"`
 		ThreadID          string    `json:"thread_id" binding:"required"`
+		SenderID          string    `json:"sender_id" binding:"required"`
+		MessageID         string    `json:"message_id" binding:"required,max=128"`
 		SentAt            time.Time `json:"sent_at" binding:"required"`
+		DeliveryToken     string    `json:"delivery_token" binding:"required,max=4096"`
+		DeliveryPart      string    `json:"delivery_part" binding:"required,oneof=text"`
+		DeliveryDigest    string    `json:"delivery_digest" binding:"required,len=64,hexadecimal"`
 	}
 	if c.ShouldBindJSON(&body) != nil || !personalZaloUIDPattern.MatchString(body.AccountExternalID) ||
+		!personalZaloUIDPattern.MatchString(body.SenderID) || body.SenderID == body.AccountExternalID ||
 		!validPersonalZaloApprovalThread(body.ThreadType, body.ThreadID) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
@@ -161,7 +168,8 @@ func CheckPersonalZaloGroupThreadAccess(c *gin.Context) {
 	}
 	req := personalZaloChatbotRequest{
 		TenantID: body.TenantID, ChannelID: body.ChannelID, AccountExternalID: body.AccountExternalID,
-		ThreadType: body.ThreadType, ThreadID: body.ThreadID, SentAt: body.SentAt,
+		ThreadType: body.ThreadType, ThreadID: body.ThreadID, SenderID: body.SenderID, MessageID: body.MessageID,
+		SentAt: body.SentAt, DeliveryToken: body.DeliveryToken, DeliveryPart: body.DeliveryPart, DeliveryDigest: body.DeliveryDigest,
 	}
 	ctx := c.Request.Context()
 	channel, enabled, err := personalZaloChatbotChannel(ctx, req)
@@ -173,7 +181,8 @@ func CheckPersonalZaloGroupThreadAccess(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 		return
 	}
-	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, "chatbot_active")
+	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID,
+		append([]string{"chatbot_active", "ai_agent_erp_token_public", "ai_agent_erp_token_private", "ai_agent_erp_token"}, erpActivationKeys...)...)
 	if err != nil {
 		c.Status(http.StatusServiceUnavailable)
 		return
@@ -189,6 +198,11 @@ func CheckPersonalZaloGroupThreadAccess(c *gin.Context) {
 	case !approved:
 		c.Status(http.StatusNoContent)
 	default:
-		c.Status(http.StatusOK)
+		cfg, err := config.Load()
+		if err != nil || cfg.EncryptionKey == "" {
+			c.Status(http.StatusServiceUnavailable)
+			return
+		}
+		checkPersonalZaloDelivery(c, ctx, cfg.EncryptionKey, channel, req, settings)
 	}
 }

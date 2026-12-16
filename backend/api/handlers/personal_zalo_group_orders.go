@@ -463,34 +463,8 @@ func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req perso
 		}
 	}
 
-	// Re-resolve the live Chatbot channel. An Internbot channel cannot
-	// confirm an order, including a stale draft created before a mode switch.
-	channel, enabled, err := personalZaloChatbotChannel(ctx, req)
-	if err != nil || !enabled {
-		return noPermission
-	}
-	if approved, err := personalZaloThreadApproved(ctx, req); err != nil || !approved {
-		return noPermission
-	}
-	latest, err := personalZaloOrderIdentity(ctx, channel, req)
-	if err != nil || latest.OrderScope != identity.OrderScope || latest.AgentType != action.AgentType {
-		return noPermission
-	}
-	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID,
-		append([]string{"chatbot_active", "ai_agent_erp_token_" + latest.AgentType, "ai_agent_erp_token"}, erpActivationKeys...)...)
-	if err != nil || !personalZaloChatbotMasterEnabled(settings) || personalZaloERPAgentToken(settings, latest.AgentType) == "" {
-		return noPermission
-	}
-	permission, err := resolvePersonalZaloIdentityPermissions(ctx, req, latest)
-	if err != nil {
-		return noPermission
-	}
-	if !personalZaloOrderAllowed(&permission, resource, action.CustomerCode) ||
-		(approval && (!orderApprovalToolAllowed(&permission) || !erpActiveForRole(settings, latest.AgentType))) {
-		return noPermission
-	}
 	// Cloudify search cannot lock the remote row. Check its revision again
-	// after the slow stock and permission reads to avoid applying a stale draft.
+	// after the slow stock reads to avoid applying a stale draft.
 	if action.Kind == orderactions.KindUpdate || approval {
 		_, unchanged, err := readUnchangedOrder()
 		if err != nil {
@@ -500,6 +474,9 @@ func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req perso
 			orderactions.Decline(ctx, action.ID, req.SenderID)
 			return changedOrder
 		}
+	}
+	if !currentPersonalZaloOrderAllowed(ctx, req, identity, action, resource) {
+		return noPermission
 	}
 	outcome, err := orderactions.Commit(ctx, action.ID, req.SenderID, client)
 	if errors.Is(err, orderactions.ErrNotClaimable) {
@@ -596,4 +573,44 @@ func replyPersonalZaloInternbotOrder(c *gin.Context, cfg *config.Config, req per
 	}
 	c.JSON(http.StatusOK, gin.H{"internbot_delivery": delivery})
 	return http.StatusOK
+}
+
+// Revalidate after every Cloudify read. A group identity alone does not
+// establish that the sender is still verified and belongs to the group.
+func currentPersonalZaloOrderAllowed(ctx context.Context, req personalZaloChatbotRequest, identity personalZaloERPIdentity, action *models.OrderAction, resource string) bool {
+	approval := orderactions.IsApprovalKind(action.Kind)
+	// Re-resolve the live Chatbot channel. An Internbot channel cannot
+	// confirm an order, including a stale draft created before a mode switch.
+	channel, enabled, err := personalZaloChatbotChannel(ctx, req)
+	if err != nil || !enabled {
+		return false
+	}
+	if approved, err := personalZaloThreadApproved(ctx, req); err != nil || !approved {
+		return false
+	}
+	latest, err := personalZaloOrderIdentity(ctx, channel, req)
+	if err != nil || latest.OrderScope != identity.OrderScope || latest.AgentType != action.AgentType {
+		return false
+	}
+	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID,
+		append([]string{"chatbot_active", "ai_agent_erp_token_" + latest.AgentType, "ai_agent_erp_token"}, erpActivationKeys...)...)
+	if err != nil || !personalZaloChatbotMasterEnabled(settings) || personalZaloERPAgentToken(settings, latest.AgentType) == "" {
+		return false
+	}
+	permission, err := resolvePersonalZaloIdentityPermissions(ctx, req, latest)
+	if err != nil {
+		return false
+	}
+	if req.ThreadType == personalZaloThreadGroup {
+		allowed, err := personalZaloGroupAccessForSideEffect(ctx, channel, req)
+		if err != nil || !allowed || approval || !erpActiveForRole(settings, latest.AgentType) {
+			return false
+		}
+		engine.LimitZaloGroupResources(&permission)
+	}
+	if !personalZaloOrderAllowed(&permission, resource, action.CustomerCode) ||
+		(approval && (!orderApprovalToolAllowed(&permission) || !erpActiveForRole(settings, latest.AgentType))) {
+		return false
+	}
+	return true
 }

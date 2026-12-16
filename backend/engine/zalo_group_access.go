@@ -19,6 +19,7 @@ type ZaloGroupAccess struct {
 	CustomerCodes                   []string
 	Allowed, Internal, Staff, Guest bool
 	CRMGroupID                      string
+	GroupUpdatedMillis              int64
 }
 
 // ResolveZaloGroupAccess is shared by OA and personal Zalo. A group code
@@ -34,7 +35,7 @@ func ResolveZaloGroupAccess(ctx context.Context, ch models.Channel, groupID, sen
 	}
 	tx := db.DB.WithContext(ctx)
 	var groups []models.CRMGroup
-	if err := tx.Select("id", "bot_internal", "customer_code").Where("tenant_id = ? AND channel_id = ? AND zalo_group_id = ?", ch.TenantID, ch.ID, groupID).Limit(2).Find(&groups).Error; err != nil || len(groups) != 1 {
+	if err := tx.Select("id", "bot_internal", "customer_code", "updated_at").Where("tenant_id = ? AND channel_id = ? AND zalo_group_id = ?", ch.TenantID, ch.ID, groupID).Limit(2).Find(&groups).Error; err != nil || len(groups) != 1 {
 		return deny, err
 	}
 	group := groups[0]
@@ -61,7 +62,16 @@ func ResolveZaloGroupAccess(ctx context.Context, ch models.Channel, groupID, sen
 		return deny, err
 	}
 	access := ZaloGroupAccess{CRMGroupID: group.ID, CustomerCodes: codes, Internal: group.BotInternal, Staff: staff != ""}
+	if !group.UpdatedAt.IsZero() {
+		access.GroupUpdatedMillis = group.UpdatedAt.UnixMilli()
+	}
 	if group.BotInternal {
+		// Also fail closed on legacy groups and concurrent membership edits.
+		// A customer linked to this room can see replies to a staff member.
+		var members int64
+		if err := tx.Model(&models.CRMGroupCustomer{}).Where("group_id = ?", group.ID).Count(&members).Error; err != nil || members != 0 {
+			return deny, err
+		}
 		access.Allowed = access.Staff
 		return access, nil
 	}
@@ -203,8 +213,12 @@ func CurrentZaloGroupChannel(ctx context.Context, ch models.Channel, groupID str
 // group, or after the sender's role or set of shops has changed.
 func (a ZaloGroupAccess) StillMatches(ctx context.Context, ch models.Channel, groupID, senderID string) bool {
 	current, err := ResolveZaloGroupAccess(ctx, ch, groupID, senderID)
-	return err == nil && a.Allowed && current.Allowed && a.CRMGroupID == current.CRMGroupID &&
-		a.Internal == current.Internal && a.Staff == current.Staff && a.Guest == current.Guest &&
+	return err == nil && a.Matches(current)
+}
+
+func (a ZaloGroupAccess) Matches(current ZaloGroupAccess) bool {
+	return a.Allowed && current.Allowed && a.CRMGroupID == current.CRMGroupID &&
+		a.GroupUpdatedMillis == current.GroupUpdatedMillis && a.Internal == current.Internal && a.Staff == current.Staff && a.Guest == current.Guest &&
 		slices.Equal(a.CustomerCodes, current.CustomerCodes)
 }
 
@@ -226,4 +240,53 @@ func LimitZaloGroupResources(p *GroupPermissionContext) {
 			return !ZaloGroupResource(r.Resource)
 		})
 	}
+}
+
+// CurrentZaloGroupERPGrant makes revoking or narrowing a CRM group's ERP grant
+// effective before the signed turn expires. A token may stay more restrictive
+// than current CRM configuration, but it can never retain a resource, product
+// group or brand that the group no longer grants.
+func CurrentZaloGroupERPGrant(ctx context.Context, p *GroupPermissionContext, crmGroupID string) bool {
+	current, err := ResolveCRMGroupERPPermissions(ctx, p.TenantID, crmGroupID)
+	if err != nil {
+		return false
+	}
+	LimitZaloGroupResources(&current)
+	if len(current.Groups) != 1 || current.Groups[0].GroupID != crmGroupID {
+		return false
+	}
+	for _, signedGroup := range p.Groups {
+		if signedGroup.GroupID != crmGroupID {
+			return false
+		}
+		for _, signed := range signedGroup.Resources {
+			if !signed.IsEnabled {
+				continue
+			}
+			index := slices.IndexFunc(current.Groups[0].Resources, func(live ResourcePermission) bool {
+				return live.Resource == signed.Resource && live.IsEnabled
+			})
+			if index < 0 || !sameZaloGroupResource(signed, current.Groups[0].Resources[index]) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func sameZaloGroupResource(signed, current ResourcePermission) bool {
+	normalize := func(values []string) []string {
+		out := make([]string, 0, len(values))
+		for _, value := range values {
+			if value = strings.ToLower(strings.TrimSpace(value)); value != "" {
+				out = append(out, value)
+			}
+		}
+		slices.Sort(out)
+		return slices.Compact(out)
+	}
+	return signed.Resource == current.Resource && signed.ScopeType == current.ScopeType &&
+		signed.AllBrands == current.AllBrands &&
+		slices.Equal(normalize(signed.ProductGroups), normalize(current.ProductGroups)) &&
+		slices.Equal(normalize(signed.Brands), normalize(current.Brands))
 }

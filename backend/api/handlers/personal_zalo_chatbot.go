@@ -82,6 +82,7 @@ type personalZaloChatbotRequest struct {
 	WorkRawText          *string          `json:"-"`
 
 	taggedHandoverEligible bool
+	groupAccess            *engine.ZaloGroupAccess // Server-resolved scope, never supplied by the gateway.
 
 	// RecentImageReads is what was read from photos in RecentMessages, by
 	// message ID (personal_zalo_recent_images.go).
@@ -212,6 +213,18 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if enforcePersonalZaloGroupAccess(c, ctx, cfg, req, internbotOnly, preflight, &groupAccess) {
 			return
 		}
+		internbotBase := c.Request.Context()
+		if req.ThreadType == personalZaloThreadGroup {
+			bindPersonalGroupHistory(&req, &groupAccess)
+			initial := req
+			check := func(checkCtx context.Context, source string) bool {
+				channel := models.Channel{ID: initial.ChannelID, ExternalID: initial.AccountExternalID}
+				latest, allowed, err := personalZaloInternalWorkChannel(checkCtx, channel, initial, source)
+				return err == nil && allowed && groupAccess.StillMatches(checkCtx, latest, initial.ThreadID, initial.SenderID)
+			}
+			ctx = engine.WithZaloGroupWorkCheck(ctx, check)
+			internbotBase = engine.WithZaloGroupWorkCheck(internbotBase, check)
+		}
 		if req.ThreadType == personalZaloThreadUser && req.DeliveryReceipt == "" {
 			if preflight && checkPersonalZaloSalesAssignmentDelivery(c, ctx, cfg.EncryptionKey, req) {
 				return
@@ -231,7 +244,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			// The gateway waits 55 seconds. Keep the normal AI budget and leave
 			// time for Internbot to save and return its supervisor draft.
 			requestDeadline, _ := ctx.Deadline()
-			internbotCtx, cancelInternbot := context.WithDeadline(c.Request.Context(), requestDeadline.Add(internbotDeliveryReserve))
+			internbotCtx, cancelInternbot := context.WithDeadline(internbotBase, requestDeadline.Add(internbotDeliveryReserve))
 			handled := ai.handleInternbotTurn(c, internbotCtx, req, currentText)
 			cancelInternbot()
 			if handled {
@@ -283,15 +296,15 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			c.Status(http.StatusNoContent)
 			return
 		}
+		if preflight {
+			checkPersonalZaloDelivery(c, ctx, cfg.EncryptionKey, channel, req, settings)
+			return
+		}
 		if !groupAccess.Internal {
 			if err := capturePersonalZaloFollowUpReply(ctx, channel, req); err != nil {
 				log.Printf("[campaign-follow-up] could not record personal Zalo reply for tenant %s: %v", channel.TenantID, err)
 			}
 
-		}
-		if preflight {
-			checkPersonalZaloDelivery(c, ctx, cfg.EncryptionKey, channel, req, settings)
-			return
 		}
 
 		sessionConfig, err := parsePersonalZaloSessionConfig(channel, cfg)
@@ -376,7 +389,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				} else if req.ThreadType == personalZaloThreadUser {
 					writePersonalZaloDirectReply(c, cfg.EncryptionKey, req, gin.H{"reply": reply}, identity, grant)
 				} else {
-					c.JSON(http.StatusOK, gin.H{"reply": reply})
+					writePersonalZaloGroupReply(c, ctx, cfg.EncryptionKey, req, gin.H{"reply": reply}, identity, grant)
 				}
 				return
 			}
@@ -399,7 +412,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				if confirmation.Reply == "" {
 					c.Status(http.StatusNoContent)
 				} else {
-					c.JSON(http.StatusOK, gin.H{"reply": confirmation.Reply})
+					writePersonalZaloGroupReply(c, ctx, cfg.EncryptionKey, req, gin.H{"reply": confirmation.Reply}, identity, personalZaloDirectGrant{})
 				}
 				return
 			}
@@ -469,7 +482,8 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 					return
 				}
 				if useHandover && work.ID != "" && work.DisplayRef() != "" {
-					c.JSON(http.StatusOK, gin.H{"reply": sendPersonalZaloStaffWork(ctx, cfg, channel, req, work, "", "")})
+					writePersonalZaloGroupReply(c, ctx, cfg.EncryptionKey, req,
+						gin.H{"reply": sendPersonalZaloStaffWork(ctx, cfg, channel, req, work, "", "")}, identity, personalZaloDirectGrant{})
 					return
 				}
 				if required || (staffCalled && errors.Is(workErr, engine.ErrInternalWorkPersistence)) {
@@ -514,7 +528,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				if req.ThreadType == personalZaloThreadUser {
 					writePersonalZaloDirectReply(c, cfg.EncryptionKey, req, response, identity, grant)
 				} else {
-					c.JSON(http.StatusOK, response)
+					writePersonalZaloGroupReply(c, ctx, cfg.EncryptionKey, req, response, identity, grant)
 				}
 				return
 			}
@@ -1052,7 +1066,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			writePersonalZaloDirectReply(c, cfg.EncryptionKey, req, response, identity, directGrant)
 			return
 		}
-		c.JSON(http.StatusOK, response)
+		writePersonalZaloGroupReply(c, ctx, cfg.EncryptionKey, req, response, identity, directGrant)
 	}
 }
 

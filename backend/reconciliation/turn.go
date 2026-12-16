@@ -135,7 +135,7 @@ func readGrantByID(ctx context.Context, rawID string) (turnGrant, error) {
 		return turnGrant{}, ErrAccessDenied
 	}
 	var g turnGrant
-	if json.Unmarshal(data, &g) != nil || !readSettings().allows(g.Target) || g.CustomerID == "" || g.MessageID == "" {
+	if json.Unmarshal(data, &g) != nil || g.Target.GroupID != "" || !readSettings().allows(g.Target) || g.CustomerID == "" || g.MessageID == "" {
 		return turnGrant{}, ErrAccessDenied
 	}
 	return g, nil

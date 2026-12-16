@@ -83,5 +83,8 @@ func liveZaloGroupGrant(ctx context.Context, p *engine.GroupPermissionContext, c
 	if p.ComplaintCRMGroupID != "" && p.ComplaintCRMGroupID != a.CRMGroupID {
 		return false
 	}
+	if len(p.Groups) > 0 && !engine.CurrentZaloGroupERPGrant(ctx, p, a.CRMGroupID) {
+		return false
+	}
 	return true
 }

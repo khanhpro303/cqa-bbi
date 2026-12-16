@@ -407,7 +407,7 @@
                         @click="openManagedGroupsDialog($event, g.id)"
                       />
                       <v-btn
-                        v-if="g.zalo_group_id"
+                        v-if="g.zalo_group_id && (!g.bot_internal || g.owner_count)"
                         :icon="g.owner_count ? 'mdi-account-tie' : 'mdi-account-tie-outline'"
                         size="small"
                         density="comfortable"
@@ -978,12 +978,36 @@
 
             <v-checkbox
               v-model="groupForm.bot_internal"
+              :disabled="editingGroupInternalBlocked"
               label="Nhóm nội bộ"
               hint="Chỉ nhân viên đã xác thực được dùng chatbot trong nhóm này."
               persistent-hint
               class="mb-3"
               data-testid="crm-group-bot-internal"
             />
+
+            <v-alert
+              v-if="editingGroupHasCustomerLinks"
+              type="info"
+              variant="tonal"
+              density="compact"
+              class="mb-3"
+              data-testid="crm-group-internal-members-warning"
+            >
+              <div>Gỡ toàn bộ khách hàng và chủ nhóm trước khi chuyển sang nhóm nội bộ. Thao tác bên dưới chỉ gỡ liên kết CRM, không mời khách rời nhóm Zalo.</div>
+              <div v-for="customer in editingGroupCustomerLinks" :key="customer.id" class="d-flex align-center justify-space-between mt-2">
+                <span>{{ customer.name || customer.zalo_user_id || customer.id }}</span>
+                <v-btn
+                  size="small"
+                  variant="tonal"
+                  color="warning"
+                  :title="`Gỡ liên kết CRM của ${customer.name || customer.id}`"
+                  :loading="unlinkingEditingCustomerId === customer.id"
+                  @click="unlinkEditingGroupCustomer(customer)"
+                >Gỡ liên kết CRM</v-btn>
+              </div>
+              <div v-if="editingGroupOwnerCount" class="mt-2">Nhóm còn {{ editingGroupOwnerCount }} chủ nhóm. Gỡ trong mục Chủ nhóm trước khi chuyển loại.</div>
+            </v-alert>
 
             <v-alert
               v-if="groupForm.bot_internal && groupForm.customer_codes.length"
@@ -1064,8 +1088,8 @@
         <v-card-text class="px-6 py-2">
           <v-tabs v-model="memberTab" color="teal" class="mb-4">
             <v-tab value="employees">Nhân viên phụ trách ({{ activeGroup?.employees?.length || 0 }})</v-tab>
-            <v-tab value="customers">Khách hàng thuộc nhóm ({{ loadingLiveMembers ? '...' : liveCustomers.length + crmCustomersWithoutZaloMatch.length }})</v-tab>
-            <v-tab value="pending">Chờ duyệt tham gia ({{ loadingPendingInvites ? '...' : pendingInvites.length }})</v-tab>
+            <v-tab v-if="!activeGroup?.bot_internal" value="customers">Khách hàng thuộc nhóm ({{ loadingLiveMembers ? '...' : liveCustomers.length + crmCustomersWithoutZaloMatch.length }})</v-tab>
+            <v-tab v-if="!activeGroup?.bot_internal" value="pending">Chờ duyệt tham gia ({{ loadingPendingInvites ? '...' : pendingInvites.length }})</v-tab>
           </v-tabs>
 
           <v-window v-model="memberTab">
@@ -1106,7 +1130,7 @@
             </v-window-item>
 
             <!-- Sub-tab: Khách hàng -->
-            <v-window-item value="customers">
+            <v-window-item v-if="!activeGroup?.bot_internal" value="customers">
               <div class="text-caption font-weight-bold mb-2 text-grey-darken-2">Chọn khách hàng thêm vào nhóm:</div>
               <div class="d-flex align-center ga-2 mb-4">
                 <v-autocomplete
@@ -1183,7 +1207,7 @@
             </v-window-item>
 
             <!-- Sub-tab: Chờ duyệt tham gia -->
-            <v-window-item value="pending">
+            <v-window-item v-if="!activeGroup?.bot_internal" value="pending">
               <!-- Loading spinner -->
               <div v-if="loadingPendingInvites" class="text-center py-6">
                 <v-progress-circular indeterminate color="warning" />
@@ -1423,7 +1447,7 @@
             <!-- Select groups to add customer to -->
             <v-select
               v-model="approveForm.group_ids"
-              :items="groups.filter(group => !group.bot_internal)"
+              :items="approvableCustomerGroups"
               item-title="name"
               item-value="id"
               label="Gán vào các nhóm CRM (Tùy chọn)"
@@ -2385,14 +2409,39 @@ const crmCustomersWithoutZaloMatch = computed<any[]>(() =>
 )
 
 const availableCustomers = computed(() => {
-  if (!activeGroup.value || !customers.value) return []
-  // A customer is assignable when any of their mã KH overlaps the group's set
-  // (a group can serve several shops; a customer can own several shops).
-  const groupSet = new Set(groupCodes(activeGroup.value).map(code => String(code).toLowerCase()))
+  if (!activeGroup.value || activeGroup.value.bot_internal || !customers.value) return []
+  const groupSet = new Set(groupCodes(activeGroup.value).map(code => String(code).trim()))
+  if (groupSet.size === 0) return []
+  const linkedIds = new Set((activeGroup.value.customers || []).map((customer: any) => customer.id))
   return approvedCustomers.value.filter(c =>
-    !liveCustomerZaloIds.value.has(c.zalo_user_id) &&
-    customerCodesOf(c).some(code => groupSet.has(String(code).toLowerCase()))
+    !linkedIds.has(c.id) &&
+    [...groupSet].every(code => customerCodesOf(c).some(owned => String(owned).trim() === code))
   )
+})
+
+const editingGroup = computed(() => isEditGroup.value
+  ? groups.value.find(group => group.id === groupForm.value.id)
+  : null)
+const editingGroupCustomerLinks = computed<any[]>(() => editingGroup.value?.customers || [])
+const editingGroupOwnerCount = computed(() => Number(editingGroup.value?.owner_count || 0))
+const editingGroupHasCustomerLinks = computed(() => {
+  return editingGroupCustomerLinks.value.length > 0 || editingGroupOwnerCount.value > 0
+})
+const editingGroupInternalBlocked = computed(() => editingGroupHasCustomerLinks.value && !editingGroup.value?.bot_internal)
+const unlinkingEditingCustomerId = ref('')
+
+const approvableCustomerGroups = computed(() => {
+  const owned = new Set(approveForm.value.customer_codes.map(code => String(code).trim()))
+  return groups.value.filter(group => {
+    if (group.bot_internal) return false
+    const required = groupCodes(group).map(code => String(code).trim())
+    return required.length > 0 && required.every(code => owned.has(code))
+  })
+})
+
+watch(approvableCustomerGroups, eligible => {
+  const ids = new Set(eligible.map(group => group.id))
+  approveForm.value.group_ids = approveForm.value.group_ids.filter(id => ids.has(id))
 })
 
 function getCloudifyCustomerStatus(c: any): 'linked' | 'pending_qr' | 'unconfigured' {
@@ -3011,7 +3060,7 @@ function openManageMembersDialog(g: any) {
   fetchWhitelistStaff(g.channel_id)
   if (g.zalo_group_id) {
     fetchLiveMembers(g.id)
-    fetchPendingInvites(g.id)
+    if (!g.bot_internal) fetchPendingInvites(g.id)
   } else {
     loadingLiveMembers.value = false
     loadingPendingInvites.value = false
@@ -3109,7 +3158,8 @@ async function addGroupCustomer() {
   const groupId = activeGroup.value.id
   try {
     await api.post(`/tenants/${tenantId.value}/crm/groups/${groupId}/members`, {
-      customer_ids: [selectedCustomerToAdd.value.id]
+      customer_ids: [selectedCustomerToAdd.value.id],
+      crm_only: liveCustomerZaloIds.value.has(selectedCustomerToAdd.value.zalo_user_id),
     })
     if (activeGroup.value?.id === groupId) selectedCustomerToAdd.value = null
     showSnack('Đã thêm khách hàng vào nhóm CRM', 'success')
@@ -3119,6 +3169,24 @@ async function addGroupCustomer() {
     }
   } catch (err) {
     showSnack('Lỗi thêm khách hàng', 'error')
+  }
+}
+
+async function unlinkEditingGroupCustomer(customer: any) {
+  const group = editingGroup.value
+  if (!group || !customer?.id) return
+  if (!confirm(`Chỉ gỡ liên kết CRM của ${customer.name || customer.id} khỏi ${group.name}? Khách vẫn ở trong nhóm Zalo.`)) return
+  unlinkingEditingCustomerId.value = customer.id
+  try {
+    await api.delete(`/tenants/${tenantId.value}/crm/groups/${group.id}/members`, {
+      data: { customer_ids: [customer.id], crm_only: true },
+    })
+    group.customers = (group.customers || []).filter((item: any) => item.id !== customer.id)
+    showSnack('Đã gỡ liên kết CRM. Thành viên vẫn ở trong nhóm Zalo.', 'success')
+  } catch (err) {
+    showSnack('Lỗi khi gỡ liên kết CRM', 'error')
+  } finally {
+    unlinkingEditingCustomerId.value = ''
   }
 }
 
@@ -3184,9 +3252,12 @@ async function approveCustomer() {
 
   approvingCustomer.value = true
   try {
+    const eligible = new Set(approvableCustomerGroups.value.map(group => group.id))
+    const groupIds = approveForm.value.group_ids.filter(id => eligible.has(id))
+    approveForm.value.group_ids = groupIds
     await api.post(`/tenants/${tenantId.value}/crm/customers/${customerToApprove.value.id}/approve`, {
       customer_codes: approveForm.value.customer_codes,
-      group_ids: approveForm.value.group_ids
+      group_ids: groupIds
     })
     showSnack(`Đã duyệt khách hàng với mã ${approveForm.value.customer_codes.join(', ')}`, 'success')
     approveDialog.value = false

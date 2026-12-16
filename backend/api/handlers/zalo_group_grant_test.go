@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -91,6 +92,88 @@ func TestZaloGroupGrantMySQL(t *testing.T) {
 	}
 }
 
+func TestLiveZaloGroupGrantRechecksERPResourceAndCatalogScopeMySQL(t *testing.T) {
+	database := facebookOAuthTestDatabase(t)
+	if err := database.AutoMigrate(&models.AppSetting{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{},
+		&models.CRMGroupCustomer{}, &models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.ZaloCustomerCode{},
+		&models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}, &models.ERPEndpoint{}); err != nil {
+		t.Fatal(err)
+	}
+	for index, kind := range []string{"zalo_oa", "personal_zalo_import"} {
+		t.Run(kind, func(t *testing.T) {
+			tenantID := pkg.NewUUID()
+			createFacebookOAuthTenant(t, database, tenantID)
+			accountID := fmt.Sprintf("123%d", index)
+			senderID := fmt.Sprintf("456%d", index)
+			channel := models.Channel{ID: pkg.NewUUID(), TenantID: tenantID, ChannelType: kind, ExternalID: accountID,
+				Name: kind, IsActive: true, AutoReplyEnabled: true, PersonalZaloAutoReplyEnabled: true,
+				CredentialsEncrypted: []byte("test"), Metadata: `{"personal_zalo_group_reply_enabled":true}`}
+			group := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channel.ID,
+				ZaloGroupID: fmt.Sprintf("789%d", index), Name: "Khách", CustomerCode: "S001"}
+			customer := models.ZaloCustomer{ID: pkg.NewUUID(), TenantID: tenantID, ZaloUserID: senderID,
+				Status: "approved", Name: "Customer", CustomerCode: "S001"}
+			endpoint := models.ERPEndpoint{ID: pkg.NewUUID(), TenantID: tenantID, GroupID: group.ID,
+				Resource: "products", IsEnabled: true, ScopeType: "own", ProductGroups: "Giày, Túi", Brands: "LS2"}
+			for _, row := range []any{&channel, &group, &customer, &endpoint,
+				&models.CRMGroupCustomerCode{ID: pkg.NewUUID(), TenantID: tenantID, GroupID: group.ID, CustomerCode: "S001", IsPrimary: true},
+				&models.ZaloCustomerCode{ID: pkg.NewUUID(), TenantID: tenantID, ZaloCustomerID: customer.ID, CustomerCode: "S001", IsPrimary: true},
+				&models.CRMGroupCustomer{GroupID: group.ID, ZaloCustomerID: customer.ID}} {
+				if err := database.Create(row).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			// GORM inserts the database default (all brands) for a zero bool.
+			if err := database.Model(&endpoint).Update("all_brands", false).Error; err != nil {
+				t.Fatal(err)
+			}
+			if kind == "personal_zalo_import" {
+				now := time.Now()
+				for _, row := range []any{
+					&models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channel.ID,
+						AccountExternalID: accountID, SenderID: &senderID, Kind: "customer", TargetID: customer.ID,
+						VerifiedAt: &now, ExpiresAt: now.Add(time.Hour)},
+					&models.PersonalZaloThreadApproval{ChannelID: channel.ID, AccountExternalID: accountID, ThreadType: "group",
+						ThreadID: group.ZaloGroupID, Status: "approved", Present: true, FirstSeenAt: now},
+				} {
+					if err := database.Create(row).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			permission := engine.GroupPermissionContext{TenantID: tenantID, ChannelID: channel.ID, ZaloGroupID: group.ZaloGroupID,
+				GroupChat: true, PersonalZalo: kind == "personal_zalo_import", ZaloUserID: senderID, AgentType: "public",
+				CustomerCode: "S001", CustomerCodes: []string{"S001"}, Groups: []engine.GroupPermission{{GroupID: group.ID,
+					Resources: []engine.ResourcePermission{{Resource: "products", IsEnabled: true, ScopeType: "own",
+						ProductGroups: []string{"túi", "giày"}, Brands: []string{"ls2"}}}}}}
+			if !liveZaloGroupGrant(t.Context(), &permission, false) {
+				latest, channelOK := engine.CurrentZaloGroupChannel(t.Context(), channel, group.ZaloGroupID)
+				access, accessErr := engine.ResolveZaloGroupAccess(t.Context(), latest, group.ZaloGroupID, senderID)
+				current, currentErr := engine.ResolveCRMGroupERPPermissions(t.Context(), tenantID, group.ID)
+				t.Fatalf("unchanged current group ERP grant was denied: channel=%v access=%+v accessErr=%v current=%+v currentErr=%v resource=%v",
+					channelOK, access, accessErr, current, currentErr, engine.CurrentZaloGroupERPGrant(t.Context(), &permission, group.ID))
+			}
+			if err := database.Model(&endpoint).Update("product_groups", "Mũ").Error; err != nil {
+				t.Fatal(err)
+			}
+			if liveZaloGroupGrant(t.Context(), &permission, false) {
+				t.Fatal("stale product-group filter remained authorized")
+			}
+			if err := database.Model(&endpoint).Updates(map[string]any{"product_groups": "Giày, Túi", "brands": "Khác"}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if liveZaloGroupGrant(t.Context(), &permission, false) {
+				t.Fatal("stale brand filter remained authorized")
+			}
+			if err := database.Model(&endpoint).Updates(map[string]any{"brands": "LS2", "is_enabled": false}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if liveZaloGroupGrant(t.Context(), &permission, false) {
+				t.Fatal("disabled ERP resource remained authorized")
+			}
+		})
+	}
+}
+
 // Provide the current Internbot channel and verified group member for ERP previews.
 func installPersonalGroupGrantFixture(t *testing.T, channelID, groupID string, codes []string) {
 	t.Helper()
@@ -104,6 +187,11 @@ func installPersonalGroupGrantFixture(t *testing.T, channelID, groupID string, c
 			}
 		case *[]models.CRMGroup:
 			*row = []models.CRMGroup{{ID: groupID, CustomerCode: codes[0]}}
+		case *models.CRMGroup:
+			*row = models.CRMGroup{ID: groupID, CustomerCode: codes[0]}
+			q.RowsAffected = 1
+		case *[]models.ERPEndpoint:
+			*row = []models.ERPEndpoint{{Resource: "orders", IsEnabled: true, ScopeType: "own"}, {Resource: resourceOrderUpdate, IsEnabled: true, ScopeType: "own"}}
 		case *[]models.PersonalZaloIdentityLink:
 			*row = []models.PersonalZaloIdentityLink{{Kind: "customer", TargetID: "customer"}}
 		case *[]string:

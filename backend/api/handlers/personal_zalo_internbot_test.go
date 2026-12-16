@@ -109,6 +109,8 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	const packingUpdate = packingAction + " Khách nhắc cần ưu tiên soạn sớm."
 	const packingReply = "Dạ chị, em ghi nhận mình cần soạn gấp áo và quần Apollo đã nhờ. Em xin kiểm tra với kho và báo lại chị để chị đặt ship về CL ạ."
 	var workModelCalls atomic.Int32
+	var changedDuringAI, changeOnNextCall atomic.Bool
+	var defectClassifierCalls atomic.Int32
 	classifier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var requestBody struct {
 			Messages []struct {
@@ -123,6 +125,12 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		system, input := requestBody.Messages[0].Content, requestBody.Messages[1].Content
 		writeModel := func(content string) { _, _ = fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, content) }
 		if strings.Contains(system, "Chỉ trả về đúng một nhãn PRODUCT_DEFECT hoặc OTHER") {
+			defectClassifierCalls.Add(1)
+			if strings.Contains(input, "đổi quyền lúc phân loại") {
+				changedDuringAI.Store(true)
+				writeModel("PRODUCT_DEFECT")
+				return
+			}
 			writeModel("OTHER")
 			return
 		}
@@ -235,9 +243,8 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		writeModel(fmt.Sprintf(`{"label":%q}`, label))
 	}))
 	t.Cleanup(classifier.Close)
-	var changedDuringAI, changeOnNextCall atomic.Bool
 	var supervisorServesCustomer bool
-	var replayGroup bool
+	var replayGroup, allowDefect bool
 	if err := database.Callback().Query().After("gorm:query").Register("test:internbot", func(q *gorm.DB) {
 		table := q.Statement.Table
 		if q.Statement.Schema != nil {
@@ -263,6 +270,9 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 				q.AddError(err)
 			}
 			row.Metadata = string(data)
+			if allowDefect {
+				row.Metadata = strings.Replace(row.Metadata, "{", `{"complaint_cases":true,`, 1)
+			}
 		case *models.PersonalZaloInternbotRoster:
 			if !slices.Contains(q.Statement.Vars, any(channel.ID)) || !slices.Contains(q.Statement.Vars, any(channel.ExternalID)) {
 				t.Error("supervisor membership query must be scoped to the channel and account")
@@ -760,6 +770,17 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	changeOnNextCall.Store(true)
 	post("", direct, "", http.StatusNoContent)
 	checkDelivery(direct, draft, "777", digest, http.StatusNoContent)
+	changedDuringAI.Store(false)
+	allowDefect = true
+	defectRevoke := group
+	defectRevoke.RequestID, defectRevoke.MessageID = "defect-revoke", "defect-revoke"
+	defectRevoke.Text = "Kính bị nứt, đổi quyền lúc phân loại"
+	beforeDefect, beforeFlow := defectClassifierCalls.Load(), flowCalls.Load()
+	post("", defectRevoke, "", http.StatusNoContent)
+	allowDefect = false
+	if defectClassifierCalls.Load() != beforeDefect+1 || flowCalls.Load() != beforeFlow {
+		t.Fatalf("revoked product defect continued after classification: classifiers=%d flows=%d", defectClassifierCalls.Load()-beforeDefect, flowCalls.Load()-beforeFlow)
+	}
 	changedDuringAI.Store(false)
 	mode.Mode = personalZaloChatbotMode
 	mode.Enabled = false

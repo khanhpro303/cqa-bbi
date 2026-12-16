@@ -2,16 +2,165 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/casework"
-
+	"github.com/vietbui/chat-quality-agent/customercases"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/pkg"
 )
+
+func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
+	database := facebookOAuthTestDatabase(t)
+	if err := database.AutoMigrate(&models.AppSetting{}, &models.ERPEndpoint{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{},
+		&models.CRMGroupCustomer{}, &models.ZaloCustomer{}, &models.ZaloCustomerCode{},
+		&models.ZaloWhitelist{}, &models.CRMGroupZaloMember{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}); err != nil {
+		t.Fatal(err)
+	}
+	tenant := pkg.NewUUID()
+	createFacebookOAuthTenant(t, database, tenant)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	channel := models.Channel{
+		ID: pkg.NewUUID(), TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: "123",
+		Name: "Personal Zalo", CredentialsEncrypted: []byte("test"), IsActive: true, PersonalZaloAutoReplyEnabled: true,
+		Metadata: `{"chatbot_mode":"chatbot","sync_scope":"all","personal_zalo_group_reply_enabled":true,"complaint_cases":true}`,
+	}
+	group := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, ZaloGroupID: "789", Name: "Khách", CustomerCode: "S001"}
+	customer := models.ZaloCustomer{ID: pkg.NewUUID(), TenantID: tenant, ZaloUserID: "oa-user", Name: "Khách", Status: "approved", CustomerCode: "S001"}
+	sender := "456"
+	verified := now.Add(-time.Minute)
+	link := models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
+		Kind: "customer", TargetID: customer.ID, SenderID: &sender, VerifiedAt: &verified, ExpiresAt: now.Add(time.Hour)}
+	approval := models.PersonalZaloThreadApproval{ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
+		ThreadType: personalZaloThreadGroup, ThreadID: group.ZaloGroupID, DisplayName: group.Name,
+		Status: personalZaloApproved, Present: true, FirstSeenAt: now.Add(-time.Hour), DecidedAt: &verified}
+	member := models.CRMGroupCustomer{GroupID: group.ID, ZaloCustomerID: customer.ID}
+	for _, row := range []any{&channel, &group, &customer, &link, &approval, &member} {
+		if err := database.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	originalDB := db.DB
+	db.DB = database
+	t.Cleanup(func() { db.DB = originalDB })
+	originalTrack := trackPersonalZaloInternalWork
+	t.Cleanup(func() { trackPersonalZaloInternalWork = originalTrack })
+	writes := 0
+	trackPersonalZaloInternalWork = func(_ context.Context, _ engine.InternalWorkTurn) (casework.Result, error) {
+		writes++
+		return casework.Result{}, nil
+	}
+	req := personalZaloChatbotRequest{TenantID: tenant, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
+		ThreadType: personalZaloThreadGroup, ThreadID: group.ZaloGroupID, SenderID: sender,
+		MessageID: "work-1", Text: "Nhờ nhân viên kiểm tra", SentAt: now}
+	if _, err := recordPersonalZaloInternalWork(t.Context(), channel, req, "personal_zalo", "", "", "", personalZaloInternalWorkOptions{}); err != nil || writes != 1 {
+		t.Fatalf("authorized work write = %d, error %v", writes, err)
+	}
+	for _, row := range []any{
+		&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "erp_integration_active", ValuePlain: "true"},
+		&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "ai_agent_erp_token_public", ValuePlain: "test-token"},
+		&models.ERPEndpoint{ID: pkg.NewUUID(), TenantID: tenant, GroupID: group.ID, Resource: resourceOrderCreate, IsEnabled: true, ScopeType: "own"},
+	} {
+		if err := database.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	identity, err := personalZaloGroupIdentity(t.Context(), channel, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	access, err := engine.ResolveZaloGroupAccess(t.Context(), channel, req.ThreadID, req.SenderID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindPersonalGroupHistory(&req, &access)
+	action := &models.OrderAction{Kind: "create", AgentType: "public", CustomerCode: "S001"}
+	if !currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate) {
+		t.Fatal("authorized order denied")
+	}
+	permissions, err := resolvePersonalZaloIdentityPermissions(t.Context(), req, identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	writePersonalZaloGroupReply(c, t.Context(), "key", req, gin.H{"reply": "Summary"}, identity, personalZaloDirectGrant{grantHash: personalZaloPermissionsHash(permissions), agentToken: "test-token", turnID: "order-confirmation"})
+	var signed struct {
+		Token string `json:"delivery_token"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &signed); err != nil || signed.Token == "" {
+		t.Fatalf("missing signed reply %d %v", w.Code, err)
+	}
+	check := func(want int) {
+		t.Helper()
+		r := req
+		r.DeliveryToken, r.DeliveryPart, r.DeliveryDigest = signed.Token, "text", personalZaloIdentityDigest("Summary")
+		response := httptest.NewRecorder()
+		g, _ := gin.CreateTestContext(response)
+		checkPersonalZaloDelivery(g, t.Context(), "key", channel, r, map[string]models.AppSetting{"erp_integration_active": {ValuePlain: "true"}, "ai_agent_erp_token_public": {ValuePlain: "test-token"}})
+		if g.Writer.Status() != want {
+			t.Fatalf("delivery=%d want=%d", g.Writer.Status(), want)
+		}
+	}
+	check(http.StatusOK)
+	report := customercases.Report{SubjectType: "group", CustomerCode: "S001"}
+	if !currentPersonalGroupDefectAllowed(t.Context(), "personal_zalo", "", channel, req, identity, report) {
+		t.Fatal("valid complaint denied")
+	}
+	if err := database.Model(&models.ERPEndpoint{}).Where("group_id = ?", group.ID).Update("is_enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	check(http.StatusNoContent)
+	if err := database.Model(&models.ERPEndpoint{}).Where("group_id = ?", group.ID).Update("is_enabled", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Delete(&member).Error; err != nil {
+		t.Fatal(err)
+	}
+	check(http.StatusNoContent)
+	if currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate) {
+		t.Fatal("revoked member allowed to commit order")
+	}
+	req.MessageID = "work-2"
+	if _, err := recordPersonalZaloInternalWork(t.Context(), channel, req, "personal_zalo", "", "", "", personalZaloInternalWorkOptions{}); err != nil || writes != 1 {
+		t.Fatalf("revoked group member wrote work: writes=%d error=%v", writes, err)
+	}
+	if err := database.Create(&member).Error; err != nil {
+		t.Fatal(err)
+	}
+	// An authorized customer owns both shops. A turn started in one cannot
+	// file a complaint or place an order in the other after the AI returns.
+	for _, code := range []string{"S001", "S002"} {
+		if err := database.Create(&models.ZaloCustomerCode{ID: pkg.NewUUID(), TenantID: tenant, ZaloCustomerID: customer.ID, CustomerCode: code}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.SetGroupCustomerCodes(database, tenant, group.ID, []string{"S002"}, "S002"); err != nil {
+		t.Fatal(err)
+	}
+	report.CustomerCode = "S002"
+	action.CustomerCode = "S002"
+	if currentPersonalGroupDefectAllowed(t.Context(), "personal_zalo", "", channel, req, identity, report) || currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate) {
+		t.Fatal("old turn inherited the new shop")
+	}
+	if err := database.Model(&approval).Update("present", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	req.MessageID = "work-3"
+	if _, err := recordPersonalZaloInternalWork(t.Context(), channel, req, "personal_zalo", "", "", "", personalZaloInternalWorkOptions{}); err != nil || writes != 1 {
+		t.Fatalf("unapproved group wrote work: writes=%d error=%v", writes, err)
+	}
+}
 
 func TestPersonalZaloWorkAttachmentsKeepExactTurnMessages(t *testing.T) {
 	fileURL := "https://file-stal-01.dlfl.vn/orders/order.pdf"
@@ -226,5 +375,24 @@ func TestPersonalZaloComplaintMentionsKeepTheFirstDistinctTags(t *testing.T) {
 	got := personalZaloComplaintMentions(req)
 	if len(got) != personalZaloComplaintMentionLimit || got[0].UserID != "30001" || got[len(got)-1].UserID != "30020" {
 		t.Fatalf("complaint mentions = %+v", got)
+	}
+}
+
+func TestPersonalGroupHistoryPinnedToClassification(t *testing.T) {
+	now := time.Now().Truncate(time.Millisecond)
+	req := personalZaloChatbotRequest{ThreadType: "group", ThreadID: "789", SenderID: "456", RecentMessages: []personalZaloRecentMessage{{Text: "old", SentAt: now.Add(-time.Minute)}, {Text: "new", SentAt: now}}}
+	a := engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "group", CustomerCodes: []string{"S001"}}
+	bindPersonalGroupHistory(&req, &a)
+	old := req
+	b := a
+	b.CustomerCodes = []string{"S002"}
+	b.GroupUpdatedMillis = now.UnixMilli()
+	bindPersonalGroupHistory(&req, &b)
+	if personalZaloSessionKey(old) == personalZaloSessionKey(req) || personalZaloLegacyFlowScope(old) == personalZaloLegacyFlowScope(req) || personalZaloSessionFlowScope(old, "session") == personalZaloSessionFlowScope(req, "session") || len(req.RecentMessages) != 1 || req.RecentMessages[0].Text != "new" {
+		t.Fatal("previous group history survived a scope change")
+	}
+	code, _, err := personalZaloChatScope(t.Context(), models.Channel{}, old, personalZaloERPIdentity{})
+	if err != nil || code != "S001" {
+		t.Fatalf("original scope lost: %s %v", code, err)
 	}
 }

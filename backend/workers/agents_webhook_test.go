@@ -95,7 +95,7 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 		case *[]models.ERPEndpoint:
 			*row = []models.ERPEndpoint{{Resource: "inventory", IsEnabled: true, ScopeType: "own"}, {Resource: "products", IsEnabled: true, ScopeType: "own"}}
 		case *[]models.AppSetting:
-			*row = []models.AppSetting{{SettingKey: "ai_agent_erp_token_public", ValuePlain: "fixture-public-token"}}
+			*row = []models.AppSetting{{SettingKey: "chatbot_active", ValuePlain: "true"}, {SettingKey: "ai_agent_erp_token_public", ValuePlain: "fixture-public-token"}}
 		case *models.AppSetting:
 			for _, v := range tx.Statement.Vars {
 				if v == agents.EnabledSettingKey {

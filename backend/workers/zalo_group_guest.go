@@ -61,7 +61,7 @@ func HandleZaloGroupGuest(ctx context.Context, cfg *config.Config, ch models.Cha
 	// Product defects also have an automatic server-side path. Limit this
 	// path to the sender's own message, and require the same grant as MCP.
 	if p.Complaints && customercases.IsZaloProductDefect(ctx, ch.TenantID, t.TurnID, t.Text) {
-		if !currentGroupGuest(ctx, ch, t, true) {
+		if !currentGroupGuest(ctx, ch, t, access, true) {
 			return "", nil
 		}
 		_, err := customercases.RecordZaloProductDefect(ctx, customercases.Report{
@@ -69,7 +69,7 @@ func HandleZaloGroupGuest(ctx context.Context, cfg *config.Config, ch models.Cha
 			SubjectType: "user", SubjectID: t.SenderID, SubjectOnly: true, TurnID: t.TurnID,
 			ReporterName: t.SenderName, CustomerName: t.SenderName, Detail: t.Text,
 		})
-		if err != nil || !t.Addressed {
+		if err != nil || !t.Addressed || !currentGroupGuest(ctx, ch, t, access, true) {
 			return "", err
 		}
 		return groupComplaintAck, nil
@@ -96,7 +96,7 @@ func HandleZaloGroupGuest(ctx context.Context, cfg *config.Config, ch models.Cha
 	}
 	ctx = engine.WithLangflowUsageLog(ctx, ch.TenantID, scope)
 	result, runErr := engine.RunPersonalZaloGuestKnowledge(ctx, runner, flow, cfg.EncryptionKey, ch.TenantID, session, t.Text, signed, guide, "", "", p.Complaints, plan.GuestKnowledgeRules())
-	if !currentGroupGuest(ctx, ch, t, false) {
+	if !currentGroupGuest(ctx, ch, t, access, false) {
 		return "", nil
 	}
 	if p.Complaints {
@@ -122,13 +122,12 @@ func HandleZaloGroupGuest(ctx context.Context, cfg *config.Config, ch models.Cha
 	return reply, nil
 }
 
-func currentGroupGuest(ctx context.Context, ch models.Channel, t ZaloGroupGuestTurn, write bool) bool {
+func currentGroupGuest(ctx context.Context, ch models.Channel, t ZaloGroupGuestTurn, initial engine.ZaloGroupAccess, write bool) bool {
 	latest, ok := engine.CurrentZaloGroupChannel(ctx, ch, t.GroupID)
 	if !ok || (write && !customercases.EnabledFor(latest.Metadata)) {
 		return false
 	}
-	a, err := engine.ResolveZaloGroupAccess(ctx, latest, t.GroupID, t.SenderID)
-	return err == nil && a.Allowed && a.Guest
+	return initial.Guest && initial.StillMatches(ctx, latest, t.GroupID, t.SenderID)
 }
 
 // ZaloGroupDefectAllowed applies the same public agent grant to the automatic

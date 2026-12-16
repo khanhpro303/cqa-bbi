@@ -13,6 +13,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // MaxOwnersPerGroup keeps the private notices to a handful of people.
@@ -20,6 +21,9 @@ const MaxOwnersPerGroup = 10
 
 // Approved is the ZaloCustomer status of a verified customer.
 const Approved = "approved"
+
+// ErrInternalGroup prevents customer owners on staff-only groups.
+var ErrInternalGroup = errors.New("internal groups cannot have customer owners")
 
 // ErrNotVerified means a chosen customer is not a verified customer of the tenant.
 var ErrNotVerified = errors.New("owners must be verified customers of this tenant")
@@ -121,6 +125,13 @@ func Set(ctx context.Context, database *gorm.DB, tenantID, groupID string, custo
 	sort.Strings(ids)
 	return database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if len(ids) > 0 {
+			var group models.CRMGroup
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "bot_internal").Where("tenant_id = ? AND id = ?", tenantID, groupID).Take(&group).Error; err != nil {
+				return err
+			}
+			if group.BotInternal {
+				return ErrInternalGroup
+			}
 			var count int64
 			if err := tx.Model(&models.ZaloCustomer{}).
 				Where("tenant_id = ? AND status = ? AND id IN ?", tenantID, Approved, ids).
