@@ -5,7 +5,29 @@ import type { Agent, Audience, Tier, ToolInfo } from './types'
 export const AUDIENCES: Audience[] = ['customer', 'staff', 'all']
 
 // Order of tool groups in the editor.
-export const TOOL_GROUP_ORDER = ['products', 'orders', 'debt', 'customers', 'knowledge', 'complaints']
+export const TOOL_GROUP_ORDER = [
+  'products', 'orders', 'customers', 'debt', 'internal_finance', 'reconciliation', 'kiotviet',
+  'knowledge', 'complaints', 'internal_work',
+]
+
+// SePay reads come from the tenant's SePay MCP connection, not from the ERP
+// MCP catalog, and the backend keeps the choice in options.sepay_lookup
+// (agents.Agent.SePayLookupEnabled: staff-only, non-sales agents). The editor
+// lists it as one more tool in the "internal finance" group. Its tiers mirror
+// that rule: only an agent that serves staff alone (private tier) may use it.
+export const SEPAY_LOOKUP_TOOL = 'sepay_lookup'
+export const INTERNAL_FINANCE_GROUP = 'internal_finance'
+export const SEPAY_LOOKUP_TOOL_INFO: ToolInfo = {
+  name: SEPAY_LOOKUP_TOOL, group: INTERNAL_FINANCE_GROUP, tiers: ['private'], writes: false,
+}
+// Tools the editor lists that are not in backend/agents/catalog.go.
+export const OPTION_TOOLS = [SEPAY_LOOKUP_TOOL]
+
+// foldText lower-cases and drops Vietnamese diacritics, so a search for
+// "cong no" finds "Công nợ".
+export function foldText(s: string): string {
+  return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'd').toLowerCase().trim()
+}
 
 // i18n keys for a tool's short name and its plain-language explanation.
 // Every tool in backend/agents/catalog.go needs both (ai-agents-tool-help.spec).
