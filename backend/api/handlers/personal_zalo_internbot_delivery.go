@@ -286,6 +286,10 @@ func internbotWorkEventDelivery(ctx context.Context, req personalZaloChatbotRequ
 
 func authorizePersonalZaloInternbotContent(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest,
 	claims personalZaloInternbotClaims, settings map[string]models.AppSetting) (bool, error) {
+	allowed, err := personalZaloGroupAccessForSideEffect(ctx, channel, req)
+	if err != nil || !allowed {
+		return false, err
+	}
 	identity, staff, err := personalZaloInternbotIdentity(ctx, channel, req)
 	if err != nil || staff || identity.ID != claims.IdentityID {
 		return false, err

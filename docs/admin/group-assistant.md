@@ -3,30 +3,30 @@
 Trong danh sách **Kênh chat**, bấm nút bút chì trên thẻ kênh Zalo OA. Mở tab
 **Nhóm Zalo**, bật **Bot là trợ lý trong nhóm Zalo của khách** và bấm **Lưu cài đặt**.
 Chế độ này mặc định tắt.
-Chỉ áp dụng cho nhóm khách: nhóm Zalo đã tạo trong CRM và có mã KH. Chat 1:1 và
-các nhóm khác của OA (nhóm nhân viên, nhóm cảnh báo, nhóm chưa gắn mã KH) vẫn chạy
-theo phiên có từ khoá như cũ.
+Chỉ áp dụng cho nhóm khách có mã KH trong CRM. Trên cả Zalo OA và Zalo cá nhân,
+nhóm chưa phân loại luôn im lặng. Trong **Nhóm nội bộ**, chỉ nhân viên có whitelist
+mới được gọi bot. Xem [quyền theo nhóm và người gửi](chatbot-security.md).
 
 ## Bot làm gì khi bật
 
-- **Không cần từ khoá.** Tin đầu tiên trong nhóm mở phiên mà không gửi lời chào.
+- **Thành viên đã xác thực không cần từ khoá.** Tin đầu tiên trong nhóm mở phiên mà không gửi lời chào.
   Hết thời gian chờ thì phiên đóng mà không nhắn gì. Từ khoá vẫn dùng được: gõ từ
   khoá mở phiên khi chưa có phiên thì bot gửi lời chào như cũ; gõ từ khoá kết thúc
   thì bot chào tạm biệt, đóng phiên và quên cuộc hội thoại chung, tin kế tiếp mở
   phiên mới.
-- **Đọc cả nhóm, chỉ lên tiếng khi cần.** Mỗi tin trong nhóm đi qua bộ lọc
+- **Chỉ lên tiếng khi cần.** Tin đủ điều kiện đi qua bộ lọc
   "Trợ lý nhóm: khi nào bot lên tiếng" kèm khoảng 12 tin gần nhất. Mọi người nói
-  chuyện với nhau thì bot im. Có người hỏi bot, hỏi tồn kho, giá, đơn, công nợ,
-  hoặc hỏi tiếp câu bot vừa trả lời thì bot trả lời. Khiếu nại thì chuyển nhân viên
+  chuyện với nhau thì bot im. Bot có thể trả lời về sản phẩm, tồn kho và đơn
+  theo quyền của nhóm. Công nợ và hồ sơ khách chỉ tra qua chat riêng. Khiếu nại thì chuyển nhân viên
   như trước.
 - **Một cuộc hội thoại chung cho cả nhóm.** Bot nhớ các câu đã trả lời trong nhóm,
   không còn tách theo từng người. Các tin bot không trả lời được gửi kèm ở đầu câu
   hỏi kế tiếp trong thẻ `<tin_nhom>`, mỗi dòng ghi giờ, tên và vai trò:
   `[10:31] Minh (khách): đơn hôm qua chưa về`. Câu hỏi có dạng
   `[Hùng (khách)]: còn đơn kia thì sao?`, nên bot biết ai đang hỏi và gọi đúng tên.
-- Vai trò: `khách` (khách đã duyệt), `nhân viên` (nhân viên trong whitelist),
-  `chưa xác thực` (người trong nhóm chưa liên kết tài khoản; bot đọc tin của họ
-  nhưng không trả lời họ).
+- **Người chưa xác thực** phải gọi bot cho từng câu hỏi. Họ chỉ được hỏi tài liệu
+  công khai hoặc báo khiếu nại bằng chữ. Bot xử lý riêng từng lượt và không cấp
+  quyền xem lịch sử nhóm hay dữ liệu ERP cho họ.
 
 ## Nhân viên trong nhóm khách
 
@@ -39,16 +39,14 @@ bật chế độ trợ lý nhóm lẫn khi dùng phiên có từ khoá.
   tin đó vẫn được ghi vào `<tin_nhom>`, nên câu trả lời sau của bot biết nhân viên
   đã nói gì với khách.
 - **Gọi bot bằng tên.** Tin có tên gọi bot đứng riêng thành một từ thì bot trả
-  lời ngay: `Bull ơi FF399 còn không`, `@Bull tra đơn hôm qua`, `nhờ bot tra công
-  nợ`. Tên gọi đặt ở ô **Tên gọi bot trong nhóm**, cách nhau bằng `;` (để trống thì
+  lời ngay: `Bull ơi FF399 còn không`, `@Bull tra đơn hôm qua`, `nhờ bot tra sản phẩm`. Tên gọi đặt ở ô **Tên gọi bot trong nhóm**, cách nhau bằng `;` (để trống thì
   dùng `bot`). Gõ đúng từ khoá mở phiên (`Chào Bull`) cũng tính là gọi bot.
 - **Hỏi tiếp không cần gọi lại.** Sau khi bot trả lời một nhân viên, trong 5
   phút tin tiếp của chính nhân viên đó đi qua bộ lọc như bình thường, nên trả lời
   câu bot vừa hỏi ("kho HCM", "lấy 10 cái") vẫn được. Nhân viên đang có menu số
   hoặc giỏ hàng dở cũng vậy. Nhân viên khác trong nhóm vẫn phải gọi bot.
 - **Từ khoá kết thúc** (`Bye Bull`) vẫn đóng phiên của cả nhóm như cũ.
-- Tin của khách và người chưa xác thực không đổi. Nhóm nhân viên, nhóm cảnh báo,
-  nhóm chưa có mã KH và chat 1:1 không đổi.
+- Công tắc này không mở quyền cho người chưa xác thực hoặc nhóm chưa phân loại.
 - Tắt công tắc để quay lại cách cũ: tin nhân viên đi qua bộ lọc như tin khách.
 
 ## Không đổi

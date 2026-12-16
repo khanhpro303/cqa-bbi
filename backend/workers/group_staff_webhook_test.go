@@ -52,7 +52,8 @@ func TestStaffGroupWebhookAnswersInOpeningTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	group := models.CRMGroup{ID: "crm", TenantID: "tenant", ChannelID: "channel", ZaloGroupID: "group", CustomerCode: "S084"}
-	channel := models.Channel{ID: group.ChannelID, TenantID: group.TenantID, AutoReplyEnabled: true, CredentialsEncrypted: creds,
+	channel := models.Channel{ID: group.ChannelID, TenantID: group.TenantID, ChannelType: "zalo_oa", IsActive: true,
+		AutoReplyEnabled: true, CredentialsEncrypted: creds,
 		Metadata: `{"session_keyword":"Chào Bull; Hi Bull","group_staff_call_only":true,"group_bot_names":"Bull;bot"}`}
 	var pendingOrder *models.OrderAction
 	err = database.Callback().Query().After("gorm:query").Register("test:staff-session", func(tx *gorm.DB) {
@@ -65,11 +66,14 @@ func TestStaffGroupWebhookAnswersInOpeningTurn(t *testing.T) {
 			*row = []models.CRMGroup{group}
 		case *models.ZaloWhitelist:
 			*row = models.ZaloWhitelist{ID: "whitelist", Name: "Fixture Staff"}
+		case *[]string:
+			*row = []string{"whitelist"}
 		case *models.ZaloCustomer:
 			_ = tx.AddError(gorm.ErrRecordNotFound)
 		case *int64:
 			if tx.Statement.Table == "crm_group_employees" {
 				*row = 1
+				tx.RowsAffected = 1
 			}
 		case *[]models.ERPEndpoint:
 			*row = []models.ERPEndpoint{{Resource: "inventory", IsEnabled: true, ScopeType: "own", ProductGroups: "Nguyên Đầu"}}

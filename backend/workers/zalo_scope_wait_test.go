@@ -198,7 +198,7 @@ func TestZaloScopeWaitChecksForStaffInTheOriginalChat(t *testing.T) {
 	wantMessage = override
 	wait.GroupID = "group"
 	managerReply("oa_send_group_text", wait.GroupID, "other-quote", "", "different-q", at.Add(time.Second))
-	run(wait, 1)
+	run(wait, 0) // An old task for an unclassified group is dropped.
 	managerReply("oa_send_group_text", wait.GroupID, "matching-quote", "", "customer-q", at.Add(time.Second))
 	run(wait, 0)
 
@@ -213,4 +213,25 @@ func TestZaloScopeWaitChecksForStaffInTheOriginalChat(t *testing.T) {
 
 	wait.GroupID, masterOff = "other-group", true
 	run(wait, 0)
+}
+
+func TestZaloScopeWaitCustomerAllowed(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		access   engine.ZaloGroupAccess
+		queuedID string
+		want     bool
+	}{
+		{name: "verified customer", access: engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "crm"}, queuedID: "crm", want: true},
+		{name: "legacy task for current customer group", access: engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "crm"}, want: true},
+		{name: "unclassified", access: engine.ZaloGroupAccess{}},
+		{name: "customer guest", access: engine.ZaloGroupAccess{Allowed: true, Guest: true, CRMGroupID: "crm"}},
+		{name: "customer staff", access: engine.ZaloGroupAccess{Allowed: true, Staff: true, CRMGroupID: "crm"}},
+		{name: "internal staff", access: engine.ZaloGroupAccess{Allowed: true, Staff: true, Internal: true, CRMGroupID: "internal"}},
+		{name: "group reclassified", access: engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "new"}, queuedID: "old"},
+	} {
+		if got := zaloScopeWaitCustomerAllowed(tc.access, tc.queuedID); got != tc.want {
+			t.Errorf("%s: allowed=%t, want %t", tc.name, got, tc.want)
+		}
+	}
 }

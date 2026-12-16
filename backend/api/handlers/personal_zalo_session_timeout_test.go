@@ -11,6 +11,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 func TestPersonalZaloTimeoutNoticeConfig(t *testing.T) {
@@ -57,6 +58,24 @@ func TestPersonalZaloTimeoutNoticeWanted(t *testing.T) {
 	for _, tt := range tests {
 		if got := personalZaloTimeoutNoticeWanted(tt.session, tt.req, tt.turn, tt.staff); got != tt.want {
 			t.Errorf("%s: wanted=%t, want %t", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestPersonalZaloDelayedCustomerAllowed(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		access engine.ZaloGroupAccess
+		want   bool
+	}{
+		{name: "verified customer", access: engine.ZaloGroupAccess{Allowed: true}, want: true},
+		{name: "unclassified", access: engine.ZaloGroupAccess{}},
+		{name: "customer guest", access: engine.ZaloGroupAccess{Allowed: true, Guest: true}},
+		{name: "customer staff", access: engine.ZaloGroupAccess{Allowed: true, Staff: true}},
+		{name: "internal staff", access: engine.ZaloGroupAccess{Allowed: true, Staff: true, Internal: true}},
+	} {
+		if got := personalZaloDelayedCustomerAllowed(tc.access); got != tc.want {
+			t.Errorf("%s: allowed=%t, want %t", tc.name, got, tc.want)
 		}
 	}
 }

@@ -144,8 +144,19 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 				tx.RowsAffected = 1
 			}
 		case *[]string:
-			if customerTurn && verifyTaggedStaff && tx.Statement.Table == "zalo_whitelist" {
-				*row = []string{"20003"}
+			switch tx.Statement.Table {
+			case "zalo_whitelist":
+				if !customerTurn {
+					*row = []string{"whitelist-staff"}
+				} else if verifyTaggedStaff && !slices.Contains(tx.Statement.Vars, any("sender")) {
+					*row = []string{"20003"}
+				}
+			case "zalo_customers":
+				if customerTurn {
+					*row = []string{"customer"}
+				}
+			case "crm_group_customer_codes", "zalo_customer_codes":
+				*row = []string{source.CustomerCode}
 			}
 		}
 	})

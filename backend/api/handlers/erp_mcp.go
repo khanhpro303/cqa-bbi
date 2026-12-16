@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/reconciliation"
 	"github.com/vietbui/chat-quality-agent/sepay"
@@ -155,7 +156,7 @@ func ERPMCP(c *gin.Context) {
 			if agentType != "" && permissionToken != "" {
 				p, err := engine.VerifyPermissionToken(permissionToken, cfg.EncryptionKey)
 				personalComplaint = err == nil && p.TenantID == tenantID && p.AgentType == agentType &&
-					p.PersonalZalo && p.Complaints && p.ComplaintTurnID != ""
+					(p.PersonalZalo || isLimitedGroupGuest(p)) && p.Complaints && p.ComplaintTurnID != ""
 			}
 		}
 	} else if token != "" {
@@ -210,6 +211,11 @@ func ERPMCP(c *gin.Context) {
 	// A turn that runs as a specialist agent carries the agent's tool list
 	// in its signed permission token: list and serve only those tools.
 	turn := verifiedMCPTurn(tenantID, agentType, permissionToken)
+	if p := turn.permissions; p != nil && p.ZaloGroupID != "" && db.DB != nil && !p.DryRun {
+		if !liveZaloGroupGrant(c.Request.Context(), p, false) {
+			turn = mcpTurn{invalid: true}
+		}
+	}
 	switch req.Method {
 	case "initialize":
 		var params struct {

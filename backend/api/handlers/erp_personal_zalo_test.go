@@ -142,8 +142,9 @@ func TestPersonalZaloDebtReturnsOnlyRequestedCustomers(t *testing.T) {
 }
 
 func TestPersonalZaloGroupDebtKeepsExactLinkedCodes(t *testing.T) {
-	setupWarehouseFixture(t)
+	client, _ := setupWarehouseFixture(t)
 	codes := []string{"s052", "S052 - Shop", "S052 - Shop consignment"}
+
 	http.DefaultTransport = warehouseFixtureTransport(func(req *http.Request) (*http.Response, error) {
 		var body string
 		switch req.URL.Path {
@@ -164,25 +165,35 @@ func TestPersonalZaloGroupDebtKeepsExactLinkedCodes(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
-	token, err := engine.SignPermissionToken(engine.GroupPermissionContext{
+	permissions := engine.GroupPermissionContext{
 		TenantID: stockFixtureTenant, AgentType: "public", PersonalZalo: true,
 		ChannelID: "personal", ZaloGroupID: "5555", ZaloUserID: "123",
 		CustomerCode: codes[0], CustomerCodes: codes,
 		Groups: []engine.GroupPermission{{GroupID: "customer-group", Resources: []engine.ResourcePermission{
 			{Resource: "debt", IsEnabled: true, ScopeType: "own"},
 		}}},
-	}, stockFixtureSigningKey)
-	if err != nil {
-		t.Fatal(err)
 	}
 	router := gin.New()
 	router.POST("/erp/:tenantId", ERPQuery)
+	token, err := engine.SignPermissionToken(permissions, stockFixtureSigningKey)
+	if err != nil {
+		t.Fatal(err)
+	}
 	req := httptest.NewRequest(http.MethodPost, "/erp/"+stockFixtureTenant, strings.NewReader(`{"resource":"debt","search":"tháng này"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Agent-Token", "fixture-public-token")
 	req.Header.Set("X-Permission-Token", token)
 	res := httptest.NewRecorder()
 	router.ServeHTTP(res, req)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("group debt: %d %s", res.Code, res.Body)
+	}
+	// Preserve the lower-level exact-code regression even though the group
+	// HTTP boundary now rejects this resource before it reaches Cloudify.
+	res = httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(res)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+	respondWithLiveDataV2(ctx, client, "debt", "tháng này", "", "", 20, nil, "own", stockFixtureTenant, &permissions, false, "", "", "", orderLookupFilter{})
 	var reply struct {
 		Data []struct {
 			Code    string  `json:"MA_KHACH_HANG"`

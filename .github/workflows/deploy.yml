@@ -97,7 +97,7 @@ jobs:
           MESSENGER_LABELS_TEST_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/?parseTime=true
         run: >-
           go test -p 1 ./conversationturn ./channels ./engine ./customercases ./api/handlers ./workers
-          -run 'Test(PersonalZaloInternalWorkAlertsMySQL|MySQLInternalWorkAlertRouting|TaggedHumanRequested|TaggedZaloHandoverRedisClaim|MySQLFirstTaggedZaloStaff|MySQLIndependentZaloAlertRecipients|ReplayComplaintAfterUnconfirmedTaggedHandoverMySQL|PersonalZaloChatbotSignedTurn|PersonalZaloWhitelistStaffHandoverMySQL|ZaloOAWhitelistStaffDurableHandover)$' -count=1
+          -run 'Test(ZaloGroupAccessMySQL|ZaloGroupGrantMySQL|PersonalZaloComplaintsMySQL|CRMLinksPersonalZaloGroupOnceByZaloIDMySQL|MySQLCRMGroupArchiveRestoreDelete|MySQLAddGroupCustomersPublishesCommittedMembership|PersonalZaloInternalWorkAlertsMySQL|MySQLInternalWorkAlertRouting|TaggedHumanRequested|TaggedZaloHandoverRedisClaim|MySQLFirstTaggedZaloStaff|MySQLIndependentZaloAlertRecipients|ReplayComplaintAfterUnconfirmedTaggedHandoverMySQL|PersonalZaloChatbotSignedTurn|PersonalZaloWhitelistStaffHandoverMySQL|ZaloOAWhitelistStaffDurableHandover)$' -count=1
       - name: Verify workspace AI permissions against MySQL
         working-directory: backend
         env:

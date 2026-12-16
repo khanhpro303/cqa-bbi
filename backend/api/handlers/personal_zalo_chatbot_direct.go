@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -103,15 +102,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		}
 		grant.grantHash = personalZaloPermissionsHash(permissions)
 		if identity.CRMGroupID != "" {
-			// Group replies use only the ERP resources for product
-			// availability and orders. An Internbot draft gets the same
-			// scope as the Chatbot it stands in for.
-			for i := range permissions.Groups {
-				group := &permissions.Groups[i]
-				group.Resources = slices.DeleteFunc(group.Resources, func(resource engine.ResourcePermission) bool {
-					return !personalZaloGroupChatResource(resource.Resource)
-				})
-			}
+			engine.LimitZaloGroupResources(&permissions)
 		}
 		grant.missingDealerCode = identity.AgentType == agents.TierPublic && !hasLinkedPromotionDealerCode(&permissions)
 		erpAgentToken = agentToken
@@ -132,6 +123,9 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		}
 		permissions.PersonalZaloSessionID = grant.flowScope
 		permissions.GroupChat = req.ThreadType == personalZaloThreadGroup
+		if permissions.GroupChat {
+			permissions.ZaloGroupID, permissions.Simulate = req.ThreadID, draft
+		}
 		if !draft && identity.AgentType == agents.TierPrivate && req.ThreadType == personalZaloThreadUser {
 			// Đồng nghiệp tools tell this staff message from the one a plan
 			// was drafted on.
@@ -199,11 +193,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 // personalZaloGroupChatResource reports whether a CRM group chat on personal
 // Zalo may use an ERP resource, in Chatbot replies and Internbot drafts alike.
 func personalZaloGroupChatResource(resource string) bool {
-	switch permissionResource(resource) {
-	case "products", "inventory", "orders", resourceOrderCreate, resourceOrderUpdate:
-		return true
-	}
-	return false
+	return engine.ZaloGroupResource(resource)
 }
 
 // personalZaloERPAgentToken is the ERP MCP credential a verified 1:1 turn of

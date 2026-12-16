@@ -55,7 +55,7 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.AppSetting{}, &models.AITeam{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{},
 		&models.ERPEndpoint{}, &models.CachedProduct{}, &models.ERPGroupRateLimit{}, &models.ERPAuditLog{}, &models.ProductAdvisory{}, &models.PersonalZaloThreadApproval{},
-		&models.CRMGroupCustomer{}, &models.CRMGroupOwner{},
+		&models.CRMGroupCustomer{}, &models.CRMGroupEmployee{}, &models.CRMGroupOwner{},
 		&models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}, &models.CustomerCase{},
 		&models.CustomerCaseEvent{}, &models.InternalWorkMessageLink{}, &models.NotificationLog{},
 		&models.Conversation{}, &models.Message{}, &models.AIUsageLog{}, &models.OrderAction{}); err != nil {
@@ -84,8 +84,12 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 		&models.ZaloWhitelist{ID: "explicit-staff", TenantID: tenant, ChannelID: oa, ZaloUserID: "800008", Status: "active", Name: "NV thử"},
 		&models.PersonalZaloIdentityLink{ID: "staff-link", TenantID: tenant, ChannelID: channel, AccountExternalID: account, Kind: personalZaloStaffIdentity, TargetID: "explicit-staff", SenderID: func() *string { v := staff; return &v }(), VerifiedAt: &now, ExpiresAt: now.Add(time.Hour)},
 		&models.CRMGroup{ID: "dealers", TenantID: tenant, ChannelID: channel, ZaloGroupID: group, Name: "Đại lý thử", CustomerCode: "FIXTURE01"},
+		&models.CRMGroupEmployee{GroupID: "dealers", ZaloWhitelistID: "explicit-staff"},
+		&models.CRMGroup{ID: "internal-bot", TenantID: tenant, ChannelID: channel, ZaloGroupID: "700012", Name: "Nội bộ thử", BotInternal: true},
 		&models.CRMGroup{ID: "internal", TenantID: tenant, ChannelID: oa, ZaloGroupID: team, Name: "Điều phối thử"},
 		&models.PersonalZaloThreadApproval{ChannelID: channel, AccountExternalID: account, ThreadType: "group", ThreadID: group, Status: personalZaloApproved, Present: true, FirstSeenAt: now.Add(-time.Hour)},
+		&models.PersonalZaloThreadApproval{ChannelID: channel, AccountExternalID: account, ThreadType: "group", ThreadID: "700012", Status: personalZaloApproved, Present: true, FirstSeenAt: now.Add(-time.Hour)},
+		&models.PersonalZaloThreadApproval{ChannelID: channel, AccountExternalID: account, ThreadType: "group", ThreadID: "700013", Status: personalZaloApproved, Present: true, FirstSeenAt: now.Add(-time.Hour)},
 		&models.ERPEndpoint{ID: "products", TenantID: tenant, GroupID: "dealers", Resource: "products", ScopeType: "own", IsEnabled: true},
 		&models.ERPEndpoint{ID: "inventory", TenantID: tenant, GroupID: "dealers", Resource: "inventory", ScopeType: "own", IsEnabled: true},
 		&models.ERPEndpoint{ID: "debt", TenantID: tenant, GroupID: "dealers", Resource: "debt", ScopeType: "own", IsEnabled: true},
@@ -161,7 +165,12 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 		}
 		permission, _ := payload.Tweaks["permission_token"].(string)
 		grant, err := engine.VerifyPermissionToken(permission, key)
-		if err != nil || grant.AgentType != "public" || grant.ZaloUserID != staff || grant.CustomerCode != "FIXTURE01" {
+		internalTurn := strings.Contains(payload.Input, "Sản phẩm khách báo bị nứt")
+		if internalTurn {
+			if permission != "" {
+				t.Errorf("internal staff discussion received a customer ERP grant: %+v / %v", grant, err)
+			}
+		} else if err != nil || grant.AgentType != "public" || grant.ZaloUserID != staff || grant.CustomerCode != "FIXTURE01" {
 			t.Errorf("tagged group must carry public group grant: %+v / %v", grant, err)
 		}
 		reply := "Dạ đã rõ."
@@ -242,12 +251,12 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 	router := gin.New()
 	const route = "/api/internal/chatbot/personal-zalo"
 	router.POST(route, middleware.InternalHMACAuth(middleware.PersonalZaloChatbotSecretResolver(key, gateway), 5*time.Minute), NewPersonalZaloChatbotHandler(cfg))
-	submit := func(t *testing.T, text string, tagged bool) *httptest.ResponseRecorder {
+	submitFrom := func(t *testing.T, groupID, senderID, text string, tagged bool) *httptest.ResponseRecorder {
 		t.Helper()
 		id := pkg.NewUUID()
 		messageID := personalZaloIdentityDigest(text)[:32]
 		req := personalZaloChatbotRequest{SchemaVersion: "personal-zalo-chatbot-v2", RequestID: id, TenantID: tenant, ChannelID: channel,
-			AccountExternalID: account, ThreadType: "group", ThreadID: group, SenderID: staff, SenderName: "NV thử", MessageID: messageID,
+			AccountExternalID: account, ThreadType: "group", ThreadID: groupID, SenderID: senderID, SenderName: "NV thử", MessageID: messageID,
 			SentAt: time.Now(), Text: text, BotMentioned: tagged}
 		body, err := json.Marshal(req)
 		if err != nil {
@@ -270,10 +279,21 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 		router.ServeHTTP(response, request)
 		return response
 	}
+	submit := func(t *testing.T, text string, tagged bool) *httptest.ResponseRecorder {
+		return submitFrom(t, group, staff, text, tagged)
+	}
 	workCount := func(t *testing.T) int64 {
 		t.Helper()
 		var count int64
 		if err := database.Model(&models.CustomerCase{}).Where("tenant_id = ? AND case_kind = ?", tenant, "internal_work").Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	complaintCount := func(t *testing.T) int64 {
+		t.Helper()
+		var count int64
+		if err := database.Model(&models.CustomerCase{}).Where("tenant_id = ? AND case_kind = ?", tenant, "complaint").Count(&count).Error; err != nil {
 			t.Fatal(err)
 		}
 		return count
@@ -286,8 +306,33 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 			t.Fatalf("tag-only result: %d %s", res.Code, res.Body)
 		}
 	})
+	t.Run("unclassified group and unverified internal member stay silent", func(t *testing.T) {
+		calls, works := flowCalls.Load(), workCount(t)
+		if res := submitFrom(t, "700013", staff, taskText, true); res.Code != http.StatusNoContent {
+			t.Fatalf("unclassified group result: %d %s", res.Code, res.Body)
+		}
+		if res := submitFrom(t, "700012", "700099", taskText, true); res.Code != http.StatusNoContent {
+			t.Fatalf("unverified internal member result: %d %s", res.Code, res.Body)
+		}
+		if flowCalls.Load() != calls || workCount(t) != works {
+			t.Fatal("denied group turn reached AI or created internal work")
+		}
+	})
+	t.Run("verified staff may call the bot in an internal group", func(t *testing.T) {
+		if res := submitFrom(t, "700012", staff, "", true); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "Bull xin chào") {
+			t.Fatalf("verified internal staff result: %d %s", res.Code, res.Body)
+		}
+		before := complaintCount(t)
+		if res := submitFrom(t, "700012", staff, "Sản phẩm khách báo bị nứt", true); res.Code != http.StatusOK {
+			t.Fatalf("internal staff discussion result: %d %s", res.Code, res.Body)
+		}
+		if complaintCount(t) != before {
+			t.Fatal("internal staff discussion was recorded as a customer complaint")
+		}
+	})
 	t.Run("tagged employee's product lookup calls signed MCP", func(t *testing.T) {
-		if res := submit(t, "Giá mẫu giả lập?", true); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "em tìm thấy mẫu") || flowCalls.Load() != 1 {
+		before := flowCalls.Load()
+		if res := submit(t, "Giá mẫu giả lập?", true); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "em tìm thấy mẫu") || flowCalls.Load() != before+1 {
 			t.Fatalf("tagged lookup result: %d %s, calls=%d", res.Code, res.Body, flowCalls.Load())
 		}
 		if workCount(t) != 0 || sendAttempts.Load() != 0 {

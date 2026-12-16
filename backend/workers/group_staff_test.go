@@ -62,6 +62,44 @@ func TestZaloSessionStartForAccountMention(t *testing.T) {
 	}
 }
 
+func TestZaloOAGroupMessageEvent(t *testing.T) {
+	for _, event := range []string{"user_send_group_text", "user_send_group_image", "user_send_group_video", "user_send_group_file"} {
+		if !zaloOAGroupMessageEvent(event) {
+			t.Errorf("%s must be accepted as a group message", event)
+		}
+	}
+	for _, event := range []string{"", "user_send_text", "user_send_group_reaction", "oa_send_group_text"} {
+		if zaloOAGroupMessageEvent(event) {
+			t.Errorf("%s must not enter the group message pipeline", event)
+		}
+	}
+}
+
+func TestZaloOAGroupGuestAddressedRequiresExplicitCallWithoutSession(t *testing.T) {
+	previousRedis := db.RedisClient
+	db.RedisClient = nil
+	t.Cleanup(func() { db.RedisClient = previousRedis })
+	meta := ChannelMetadata{SessionKeyword: "Chào Bull", GroupBotNames: "Bull;bot", GroupAssistant: true}
+	for _, tc := range []struct {
+		name, text, accountID string
+		want                  bool
+	}{
+		{"ordinary group line", "anh ơi, mai em giao nhé", "oa", false},
+		{"assistant mode alone", "cho em hỏi sản phẩm", "oa", false},
+		{"opening keyword", "Chào Bull", "oa", true},
+		{"configured name", "Bull ơi, tư vấn giúp em", "oa", true},
+		{"native account mention", "[@oa] tư vấn giúp em", "oa", true},
+		{"different account mention", "[@other] tư vấn giúp em", "oa", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := zaloOAGroupGuestAddressed(tc.accountID, tc.text, meta)
+			if got != tc.want {
+				t.Fatalf("addressed = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestStripGroupBotAccountMention(t *testing.T) {
 	tests := []struct {
 		name, text, accountID, wantText string

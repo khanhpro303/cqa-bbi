@@ -200,10 +200,10 @@
                     size="small"
                     prepend-icon="mdi-tag-plus-outline"
                     class="personal-roster-action text-none font-weight-medium"
-                    :aria-label="`Gắn mã khách cho ${group.name}`"
+                    :aria-label="`Phân loại nhóm ${group.name}`"
                     @click="openCreateGroupDialog(group)"
                   >
-                    Gắn mã khách
+                    Phân loại nhóm
                   </v-btn>
                 </template>
               </v-list-item>
@@ -309,6 +309,12 @@
                           </v-card>
                         </template>
                       </v-dialog>
+                      <v-chip v-else-if="g.bot_internal" size="x-small" color="orange-darken-2" variant="tonal" prepend-icon="mdi-shield-account">
+                        Nội bộ
+                      </v-chip>
+                      <v-chip v-else size="x-small" color="grey-darken-1" variant="tonal" prepend-icon="mdi-robot-off-outline">
+                        Chưa phân loại · Bot tắt
+                      </v-chip>
                     </div>
                   </td>
                   <td class="crm-col-desc text-body-2 text-grey-darken-1 py-2">
@@ -938,7 +944,7 @@
     <v-dialog v-model="groupDialog" max-width="500">
       <v-card>
         <v-card-title class="px-6 pt-6 pb-2 font-weight-bold">
-          {{ isEditGroup ? 'Cập nhật nhóm CRM' : selectedRosterGroup ? 'Gắn mã khách cho nhóm Zalo cá nhân' : 'Tạo nhóm CRM mới' }}
+          {{ isEditGroup ? 'Cập nhật nhóm CRM' : selectedRosterGroup ? 'Phân loại nhóm Zalo cá nhân' : 'Tạo nhóm CRM mới' }}
         </v-card-title>
         <v-card-text class="px-6 py-2">
           <v-form ref="groupFormRef">
@@ -970,15 +976,36 @@
             <v-text-field v-model="groupForm.name" label="Tên nhóm *" :rules="[v => !!v || 'Tên nhóm là bắt buộc']" class="mb-3" />
             <v-textarea v-model="groupForm.description" label="Mô tả nhóm" class="mb-3" rows="3" />
 
-            <!-- Customer Code Selector (Required for both create & edit).
-                 Multiple → một nhóm phục vụ nhiều cửa hàng (nhiều mã KH). -->
+            <v-checkbox
+              v-model="groupForm.bot_internal"
+              label="Nhóm nội bộ"
+              hint="Chỉ nhân viên đã xác thực được dùng chatbot trong nhóm này."
+              persistent-hint
+              class="mb-3"
+              data-testid="crm-group-bot-internal"
+            />
+
+            <v-alert
+              v-if="groupForm.bot_internal && groupForm.customer_codes.length"
+              type="warning"
+              variant="tonal"
+              density="compact"
+              class="mb-3"
+              data-testid="crm-group-internal-code-warning"
+            >
+              Các mã khách đang chọn sẽ được gỡ khi lưu nhóm nội bộ.
+            </v-alert>
+
+            <!-- Multiple codes mean one customer group serves multiple shops. -->
             <v-autocomplete
               v-model="groupForm.customer_codes"
+              :disabled="groupForm.bot_internal"
               :items="customerCodes"
-              label="Mã khách hàng phục vụ *"
+              label="Mã khách hàng phục vụ"
               placeholder="Tìm và chọn 1 hoặc nhiều mã khách hàng..."
-              :rules="[v => (Array.isArray(v) && v.length > 0) || 'Vui lòng chọn ít nhất 1 mã khách hàng']"
               :loading="loadingCodes"
+              hint="Để trống nếu nhóm chưa được phân loại."
+              persistent-hint
               class="mb-3"
               variant="outlined"
               density="comfortable"
@@ -1396,7 +1423,7 @@
             <!-- Select groups to add customer to -->
             <v-select
               v-model="approveForm.group_ids"
-              :items="groups"
+              :items="groups.filter(group => !group.bot_internal)"
               item-title="name"
               item-value="id"
               label="Gán vào các nhóm CRM (Tùy chọn)"
@@ -1982,7 +2009,7 @@ const loadingGroups = ref(false)
 const groupDialog = ref(false)
 const savingGroup = ref(false)
 const isEditGroup = ref(false)
-const groupForm = ref({ id: '', name: '', description: '', asset_id: '', channel_id: '', customer_codes: [] as string[] })
+const groupForm = ref({ id: '', name: '', description: '', asset_id: '', channel_id: '', customer_codes: [] as string[], bot_internal: false })
 type SyncedPersonalGroup = { id: string; name: string; channel_id: string; channel_name: string }
 type PersonalRosterGroup = Omit<SyncedPersonalGroup, 'id'> & { zalo_group_id: string }
 const selectedRosterGroup = ref<PersonalRosterGroup | null>(null)
@@ -2669,7 +2696,7 @@ function openCreateGroupDialog(rosterGroup: PersonalRosterGroup | null = null) {
   selectedPersonalGroup.value = null
   personalGroupSearch.value = ''
   personalGroups.value = []
-  groupForm.value = { id: '', name: rosterGroup?.name || '', description: '', asset_id: '', channel_id: defaultChannelId, customer_codes: [] }
+  groupForm.value = { id: '', name: rosterGroup?.name || '', description: '', asset_id: '', channel_id: defaultChannelId, customer_codes: [], bot_internal: false }
   if (defaultChannelId && groupSource.value === 'oa') {
     fetchGmfPackages(defaultChannelId)
   } else {
@@ -2690,7 +2717,7 @@ function onChannelSelected(channelId: string) {
 function openEditGroupDialog(g: any) {
   isEditGroup.value = true
   selectedRosterGroup.value = null
-  groupForm.value = { id: g.id, name: g.name, description: g.description, asset_id: g.zalo_asset_id || '', channel_id: g.channel_id || '', customer_codes: groupCodes(g) }
+  groupForm.value = { id: g.id, name: g.name, description: g.description, asset_id: g.zalo_asset_id || '', channel_id: g.channel_id || '', customer_codes: groupCodes(g), bot_internal: !!g.bot_internal }
   groupDialog.value = true
 }
 
@@ -2700,18 +2727,22 @@ async function saveGroup() {
 
   savingGroup.value = true
   try {
+    const botInternal = groupForm.value.bot_internal
+    const submittedCustomerCodes = botInternal ? [] : [...groupForm.value.customer_codes]
     if (isEditGroup.value) {
       await api.put(`/tenants/${tenantId.value}/crm/groups/${groupForm.value.id}`, {
         name: groupForm.value.name,
         description: groupForm.value.description,
-        customer_codes: groupForm.value.customer_codes
+        customer_codes: submittedCustomerCodes,
+        bot_internal: botInternal
       })
       showSnack('Đã cập nhật nhóm thành công', 'success')
     } else if (groupSource.value === 'personal') {
       await api.post(`/tenants/${tenantId.value}/crm/groups`, {
         name: groupForm.value.name,
         description: groupForm.value.description,
-        customer_codes: groupForm.value.customer_codes,
+        customer_codes: submittedCustomerCodes,
+        bot_internal: botInternal,
         ...(selectedRosterGroup.value ? {
           personal_zalo_group_id: selectedRosterGroup.value.zalo_group_id,
           channel_id: selectedRosterGroup.value.channel_id,
@@ -2725,7 +2756,8 @@ async function saveGroup() {
         description: groupForm.value.description,
         asset_id: groupForm.value.asset_id,
         channel_id: groupForm.value.channel_id,
-        customer_codes: groupForm.value.customer_codes
+        customer_codes: submittedCustomerCodes,
+        bot_internal: botInternal
       })
       showSnack('Đã tạo nhóm mới thành công', 'success')
     }

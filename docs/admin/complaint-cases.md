@@ -2,6 +2,18 @@
 
 Khi khách báo một vấn đề cần nhân viên xử lý (hàng lỗi, giao sai/thiếu/chậm, sai tiền, lỗi chứng từ, phàn nàn, đòi gặp nhân viên), bot ghi lại thành một **case** để nhân viên theo dõi tới khi xong. Khách không bao giờ thấy mã case hay chữ "ticket": bot chỉ nói đã ghi nhận và chuyển bộ phận phụ trách.
 
+## Quyền ghi từ nhóm Zalo
+
+Zalo OA và Zalo cá nhân chỉ tiếp nhận khiếu nại từ nhóm có mã KH trong CRM.
+Nhóm nội bộ và nhóm chưa phân loại không tạo khiếu nại khách, kể cả khi có người gọi bot.
+
+Trong nhóm khách, người chưa xác thực có thể gọi bot để báo bằng văn bản khi kênh
+bật ghi khiếu nại và bot có quyền ghi. Báo lỗi sản phẩm rõ ràng có thể được ghi
+ngay cả khi không gọi bot, khi đó bot im lặng. Case riêng theo người gửi không
+mang mã KH của nhóm, không lấy ảnh hay trích dẫn từ người khác. Bot chỉ xác nhận
+đã ghi nhận, không đưa lịch sử, mã phiếu hoặc ghi chú nhân viên vào nhóm.
+Internbot không soạn bản nháp cho người chưa xác thực trong nhóm.
+
 ## Luồng
 
 1. **Khách gửi ảnh**: Zalo gửi sự kiện `user_send_image` / `user_send_group_image`. Worker tải ảnh từ CDN của Zalo (chỉ host `*.zdn.vn`, `*.zadn.vn`, `*.zalo.me`...), model AI của tenant đọc ảnh bằng prompt **Đọc ảnh khách gửi** (AI Engine → Prompt cho các tác vụ AI → Chatbot). Bot chính nhận nội dung dưới dạng `[Ảnh khách gửi: ...]`. Ảnh và nội dung đọc được lưu vào tin nhắn (bảng `messages`, cột `attachments`).

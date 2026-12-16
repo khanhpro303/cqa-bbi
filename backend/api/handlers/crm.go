@@ -120,14 +120,15 @@ func CreateCRMGroup(c *gin.Context) {
 		CustomerCodes          []string `json:"customer_codes"`
 		PersonalConversationID string   `json:"personal_conversation_id"`
 		PersonalZaloGroupID    string   `json:"personal_zalo_group_id"`
+		BotInternal            bool     `json:"bot_internal"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
 		return
 	}
 	codes := mergeRequestCustomerCodes(req.CustomerCode, req.CustomerCodes)
-	if len(codes) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": "customer_code or customer_codes is required"})
+	if req.BotInternal && len(codes) > 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": "Nhóm nội bộ không được gắn mã khách hàng."})
 		return
 	}
 
@@ -138,11 +139,11 @@ func CreateCRMGroup(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 			return
 		}
-		linkPersonalZaloCRMGroup(c, tenantID, "", req.ChannelID, zaloGroupID, req.Name, req.Description, codes)
+		linkPersonalZaloCRMGroup(c, tenantID, "", req.ChannelID, zaloGroupID, req.Name, req.Description, codes, req.BotInternal)
 		return
 	}
 	if conversationID != "" {
-		linkPersonalZaloCRMGroup(c, tenantID, conversationID, "", "", req.Name, req.Description, codes)
+		linkPersonalZaloCRMGroup(c, tenantID, conversationID, "", "", req.Name, req.Description, codes, req.BotInternal)
 		return
 	}
 
@@ -226,6 +227,10 @@ func CreateCRMGroup(c *gin.Context) {
 
 	// 5. Save to MySQL
 	now := time.Now()
+	primary := ""
+	if len(codes) > 0 {
+		primary = codes[0]
+	}
 	group := models.CRMGroup{
 		ID:            uuid.New().String(),
 		TenantID:      tenantID,
@@ -235,7 +240,8 @@ func CreateCRMGroup(c *gin.Context) {
 		ZaloGroupID:   zGroupID,
 		ZaloGroupLink: zGroupLink,
 		ZaloAssetID:   assetID,
-		CustomerCode:  codes[0],
+		CustomerCode:  primary,
+		BotInternal:   req.BotInternal,
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}
@@ -253,7 +259,7 @@ func CreateCRMGroup(c *gin.Context) {
 	realtime.Publish(context.WithoutCancel(c.Request.Context()), tenantID, realtime.EventCRMPersonalZaloGroupsUpdated)
 
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "crm_group.create", "crm_group", group.ID,
-		fmt.Sprintf("Tạo nhóm GMF '%s' (zalo_group_id=%s, khách=%s)", group.Name, group.ZaloGroupID, group.CustomerCode), "", c.ClientIP())
+		fmt.Sprintf("Tạo nhóm GMF '%s' (zalo_group_id=%s, nội bộ=%t, khách=%s)", group.Name, group.ZaloGroupID, group.BotInternal, group.CustomerCode), "", c.ClientIP())
 
 	// Preload associations for response
 	db.DB.Preload("Employees").Preload("Customers").Preload("Channel").First(&group, "id = ?", group.ID)
@@ -297,7 +303,7 @@ func saveZaloOACRMGroup(ctx context.Context, group *models.CRMGroup, codes []str
 		if err := tx.Create(group).Error; err != nil {
 			return err
 		}
-		if _, err := db.SetGroupCustomerCodes(tx, group.TenantID, group.ID, codes, codes[0]); err != nil {
+		if _, err := db.SetGroupCustomerCodes(tx, group.TenantID, group.ID, codes, group.CustomerCode); err != nil {
 			return errors.Join(errSetCRMGroupCodes, err)
 		}
 		return nil
@@ -313,14 +319,15 @@ func UpdateCRMGroup(c *gin.Context) {
 		Description   string   `json:"description"`
 		CustomerCode  string   `json:"customer_code"`
 		CustomerCodes []string `json:"customer_codes"`
+		BotInternal   bool     `json:"bot_internal"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
 		return
 	}
 	codes := mergeRequestCustomerCodes(req.CustomerCode, req.CustomerCodes)
-	if len(codes) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": "customer_code or customer_codes is required"})
+	if req.BotInternal && len(codes) > 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": "Nhóm nội bộ không được gắn mã khách hàng."})
 		return
 	}
 
@@ -333,23 +340,31 @@ func UpdateCRMGroup(c *gin.Context) {
 	tx := db.DB.Begin()
 	group.Name = req.Name
 	group.Description = req.Description
+	group.BotInternal = req.BotInternal
 	group.UpdatedAt = time.Now()
-	if err := tx.Model(&group).Updates(map[string]any{"name": group.Name, "description": group.Description, "updated_at": group.UpdatedAt}).Error; err != nil {
+	if err := tx.Model(&group).Updates(map[string]any{"name": group.Name, "description": group.Description, "bot_internal": group.BotInternal, "updated_at": group.UpdatedAt}).Error; err != nil {
 		tx.Rollback()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_update_group"})
 		return
 	}
 	// Rewrite the group's mã KH set (also syncs primary onto CustomerCode).
-	if _, err := db.SetGroupCustomerCodes(tx, tenantID, group.ID, codes, codes[0]); err != nil {
+	primary := ""
+	if len(codes) > 0 {
+		primary = codes[0]
+	}
+	if _, err := db.SetGroupCustomerCodes(tx, tenantID, group.ID, codes, primary); err != nil {
 		tx.Rollback()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_set_group_codes"})
 		return
 	}
-	tx.Commit()
-	group.CustomerCode = codes[0]
+	if err := tx.Commit().Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_update_group"})
+		return
+	}
+	group.CustomerCode = primary
 
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "crm_group.update", "crm_group", group.ID,
-		fmt.Sprintf("Cập nhật nhóm GMF '%s' (khách=%s)", group.Name, strings.Join(codes, ", ")), "", c.ClientIP())
+		fmt.Sprintf("Cập nhật nhóm GMF '%s' (nội bộ=%t, khách=%s)", group.Name, group.BotInternal, strings.Join(codes, ", ")), "", c.ClientIP())
 
 	c.JSON(http.StatusOK, group)
 }
@@ -369,7 +384,6 @@ func ClearCRMGroupSession(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "group_not_found"})
 		return
 	}
-
 	if strings.TrimSpace(group.ZaloGroupID) == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "group_not_linked_to_zalo"})
 		return
@@ -403,6 +417,10 @@ func AddGroupMembers(c *gin.Context) {
 	var group models.CRMGroup
 	if err := db.DB.Where("id = ? AND tenant_id = ?", groupID, tenantID).First(&group).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "group_not_found"})
+		return
+	}
+	if group.BotInternal && len(req.CustomerIDs) > 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "internal_group_customers_forbidden"})
 		return
 	}
 
@@ -741,6 +759,19 @@ func ApproveZaloCustomer(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "customer_not_found"})
 		return
 	}
+	if len(req.GroupIDs) > 0 {
+		var internalGroups int64
+		if err := db.DB.Model(&models.CRMGroup{}).
+			Where("tenant_id = ? AND id IN ? AND bot_internal = ?", tenantID, req.GroupIDs, true).
+			Count(&internalGroups).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_validate_customer_groups"})
+			return
+		}
+		if internalGroups > 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "internal_group_customers_forbidden"})
+			return
+		}
+	}
 
 	tx := db.DB.Begin()
 	customer.Status = "approved"
@@ -789,7 +820,7 @@ func ApproveZaloCustomer(c *gin.Context) {
 	if customer.ZaloUserID != "" && len(req.GroupIDs) > 0 {
 		for _, groupID := range req.GroupIDs {
 			var grp models.CRMGroup
-			if err := db.DB.Where("id = ? AND tenant_id = ?", groupID, tenantID).First(&grp).Error; err == nil && grp.ZaloGroupID != "" {
+			if err := db.DB.Where("id = ? AND tenant_id = ? AND bot_internal = ?", groupID, tenantID, false).First(&grp).Error; err == nil && grp.ZaloGroupID != "" {
 				var channel models.Channel
 				var err error
 				if grp.ChannelID != "" {
@@ -1323,6 +1354,10 @@ func InviteGMFGroupCustomer(c *gin.Context) {
 	var group models.CRMGroup
 	if err := db.DB.Where("id = ? AND tenant_id = ?", groupID, tenantID).First(&group).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "group_not_found"})
+		return
+	}
+	if group.BotInternal {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "internal_group"})
 		return
 	}
 	if group.ZaloGroupLink == "" {

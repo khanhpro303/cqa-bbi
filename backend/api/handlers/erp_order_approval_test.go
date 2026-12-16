@@ -50,7 +50,7 @@ func TestOrderApprovalMCPPermissions(t *testing.T) {
 			mutate: func(p *engine.GroupPermissionContext) { p.AgentTools = []string{"lookup_order"} }},
 		{name: "dry run", tier: "private", enable: true, signed: true, wantError: "dry_run",
 			mutate: func(p *engine.GroupPermissionContext) { p.DryRun = true }},
-		{name: "group", tier: "private", enable: true, signed: true, wantError: "forbidden_scope",
+		{name: "group", tier: "private", enable: true, signed: true, wantError: "forbidden_token",
 			mutate: func(p *engine.GroupPermissionContext) { p.ZaloGroupID = "group" }},
 		{name: "Internbot simulation", tier: "private", enable: true, signed: true, wantError: "forbidden_scope",
 			mutate: func(p *engine.GroupPermissionContext) { p.PersonalZalo, p.Simulate = true, true }},

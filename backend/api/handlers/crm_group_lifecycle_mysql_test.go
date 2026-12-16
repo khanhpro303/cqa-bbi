@@ -173,7 +173,8 @@ func TestMySQLCRMGroupArchiveRestoreDelete(t *testing.T) {
 
 func TestMySQLAddGroupCustomersPublishesCommittedMembership(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.ZaloCustomer{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}); err != nil {
+	if err := database.AutoMigrate(&models.ZaloCustomer{}, &models.ZaloCustomerCode{}, &models.CRMGroup{},
+		&models.CRMGroupCustomer{}, &models.CRMGroupCustomerCode{}); err != nil {
 		t.Fatal(err)
 	}
 	createFacebookOAuthTenant(t, database, "tenant-a")
@@ -224,6 +225,42 @@ func TestMySQLAddGroupCustomersPublishesCommittedMembership(t *testing.T) {
 	}
 	if n := countRows(t, database.Model(&models.CRMGroupCustomer{}).Where("group_id = ? AND zalo_customer_id = ?", "grp-1", "cus-1")); n != 1 {
 		t.Fatalf("expected one committed group member, got %d", n)
+	}
+	if err := database.Where("group_id = ? AND zalo_customer_id = ?", "grp-1", "cus-1").Delete(&models.CRMGroupCustomer{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Model(&models.CRMGroup{}).Where("id = ?", "grp-1").Update("bot_internal", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(response)
+	c.Request = httptest.NewRequest(http.MethodPost, "/groups/grp-1/members", strings.NewReader(`{"customer_ids":["cus-1"]}`))
+	c.Params = gin.Params{{Key: "id", Value: "grp-1"}}
+	c.Set("tenant_id", "tenant-a")
+	AddGroupMembers(c)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "internal_group_customers_forbidden") {
+		t.Fatalf("internal group accepted a customer: %d %s", response.Code, response.Body)
+	}
+	if n := countRows(t, database.Model(&models.CRMGroupCustomer{}).Where("group_id = ? AND zalo_customer_id = ?", "grp-1", "cus-1")); n != 0 {
+		t.Fatalf("internal group wrote %d customer memberships", n)
+	}
+
+	pending := models.ZaloCustomer{ID: "cus-pending", TenantID: "tenant-a", Name: "Khách chờ", Status: "pending"}
+	if err := database.Create(&pending).Error; err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(response)
+	c.Request = httptest.NewRequest(http.MethodPost, "/customers/cus-pending/approve",
+		strings.NewReader(`{"customer_codes":["KH02"],"group_ids":["grp-1"]}`))
+	c.Params = gin.Params{{Key: "id", Value: pending.ID}}
+	c.Set("tenant_id", "tenant-a")
+	ApproveZaloCustomer(c)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "internal_group_customers_forbidden") {
+		t.Fatalf("customer approval accepted an internal group: %d %s", response.Code, response.Body)
+	}
+	if err := database.First(&pending, "id = ?", pending.ID).Error; err != nil || pending.Status != "pending" {
+		t.Fatalf("rejected approval changed customer: %+v, %v", pending, err)
 	}
 }
 

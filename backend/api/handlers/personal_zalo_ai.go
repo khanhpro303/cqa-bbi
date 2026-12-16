@@ -172,6 +172,10 @@ func personalZaloAgentScope(cfg *config.Config, req personalZaloChatbotRequest, 
 		AgentType: agentType, PersonalZalo: true, DryRun: dryRun,
 	}
 	plan.Sign(&p)
+	if req.ThreadType == personalZaloThreadGroup {
+		p.GroupChat, p.ZaloGroupID = true, req.ThreadID
+		p.RestrictToKnowledge()
+	}
 	permission, err = engine.SignPermissionToken(p, cfg.EncryptionKey)
 	if err != nil {
 		return "", "", err

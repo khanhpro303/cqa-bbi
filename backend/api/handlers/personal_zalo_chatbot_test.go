@@ -101,6 +101,10 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	imageReads := 0
 	var recordedOrder *models.OrderAction
 	if err := database.Callback().Query().After("gorm:query").Register("test:personal_zalo_chatbot", func(q *gorm.DB) {
+		table := q.Statement.Table
+		if q.Statement.Schema != nil {
+			table = q.Statement.Schema.Table
+		}
 		switch row := q.Statement.Dest.(type) {
 		case *models.Channel:
 			if slices.Contains(q.Statement.Vars, any("fixture-oa")) && slices.Contains(q.Statement.Vars, any(channel.TenantID)) {
@@ -198,13 +202,32 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 			}
 			sender, now := "456", time.Now()
 			*row = []models.PersonalZaloIdentityLink{{ID: "link", Kind: "customer", TargetID: "customer", SenderID: &sender, VerifiedAt: &now}}
+		case *[]string:
+			switch {
+			case oaLinkedGroup && strings.Contains(q.Statement.SQL.String(), "crm_groups.zalo_group_id"):
+				*row = []string{"oa-linked-group"}
+			case table == "zalo_whitelist" && staffVerified.Load() && slices.Contains(q.Statement.Vars, any("789")):
+				*row = []string{"staff"}
+			case table == "zalo_customers" && customerVerified.Load() && slices.Contains(q.Statement.Vars, any("customer")):
+				*row = []string{"customer"}
+			case (table == "zalo_customer_codes" || table == "crm_group_customer_codes") && customerVerified.Load():
+				*row = []string{"S001"}
+			}
 		case *models.ZaloCustomer:
 			*row = models.ZaloCustomer{ID: "customer", TenantID: channel.TenantID, Status: "approved", CustomerCode: "S001"}
 		case *[]models.CRMGroup:
-			*row = []models.CRMGroup{{ID: "customer-group", Name: "Test customers"}}
-		case *[]string:
-			if oaLinkedGroup && strings.Contains(q.Statement.SQL.String(), "crm_groups.zalo_group_id") {
-				*row = []string{"oa-linked-group"}
+			*row = []models.CRMGroup{{ID: "customer-group", Name: "Test customers", CustomerCode: "S001"}}
+		case *int64:
+			if slices.Contains(q.Statement.Vars, any("customer-group")) &&
+				((customerVerified.Load() && slices.Contains(q.Statement.Vars, any("customer"))) ||
+					(staffVerified.Load() && (slices.Contains(q.Statement.Vars, any("staff")) || slices.Contains(q.Statement.Vars, any("789"))))) {
+				*row = 1
+				q.RowsAffected = 1
+			}
+		case *models.CRMGroupZaloMember:
+			if customerVerified.Load() {
+				*row = models.CRMGroupZaloMember{GroupID: "customer-group", ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
+					ZaloGroupID: "456", SenderID: "789"}
 			}
 		case *[]models.ERPEndpoint:
 			ep := models.ERPEndpoint{Resource: "orders", ScopeType: "all", IsEnabled: true, GroupID: "customer-group"}

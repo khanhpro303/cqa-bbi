@@ -208,6 +208,10 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 
 		ctx, cancel := context.WithTimeout(c.Request.Context(), personalZaloRequestTimeout)
 		defer cancel()
+		var groupAccess engine.ZaloGroupAccess
+		if enforcePersonalZaloGroupAccess(c, ctx, cfg, req, internbotOnly, preflight, &groupAccess) {
+			return
+		}
 		if req.ThreadType == personalZaloThreadUser && req.DeliveryReceipt == "" {
 			if preflight && checkPersonalZaloSalesAssignmentDelivery(c, ctx, cfg.EncryptionKey, req) {
 				return
@@ -279,10 +283,12 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			c.Status(http.StatusNoContent)
 			return
 		}
-		if err := capturePersonalZaloFollowUpReply(ctx, channel, req); err != nil {
-			log.Printf("[campaign-follow-up] could not record personal Zalo reply for tenant %s: %v", channel.TenantID, err)
-		}
+		if !groupAccess.Internal {
+			if err := capturePersonalZaloFollowUpReply(ctx, channel, req); err != nil {
+				log.Printf("[campaign-follow-up] could not record personal Zalo reply for tenant %s: %v", channel.TenantID, err)
+			}
 
+		}
 		if preflight {
 			checkPersonalZaloDelivery(c, ctx, cfg.EncryptionKey, channel, req, settings)
 			return
@@ -292,6 +298,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if err != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_session_unavailable"})
 			return
+		}
+		if groupAccess.Internal {
+			sessionConfig.GroupStaffCallOnly = true
 		}
 		if req.DeliveryReceipt != "" {
 			if _, err := acknowledgePersonalZaloOrder(ctx, req, now()); err != nil {
@@ -338,28 +347,17 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				go reply.FollowUp(context.WithoutCancel(ctx))
 				return
 			}
-		} else {
+		} else if !groupAccess.Internal {
 			identity, err = personalZaloGroupIdentity(ctx, channel, req)
 			if err != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_erp_group_unavailable"})
 				return
 			}
 		}
-		groupStaff, groupStaffKnown, groupStaffChecked := false, true, false
-		checkGroupStaff := func() {
-			if groupStaffChecked {
-				return
-			}
-			groupStaffChecked = true
-			if req.ThreadType == personalZaloThreadGroup {
-				groupStaff, err = isPersonalZaloGroupStaff(ctx, channel, req.SenderID)
-				groupStaffKnown = err == nil
-			}
-		}
+		groupStaff := groupAccess.Staff
 		// A product complaint owns this turn before quoted or general
 		// internal-work handlers can attach it to a staff task.
-		checkGroupStaff()
-		req.taggedHandoverEligible = req.ThreadType == personalZaloThreadGroup && groupStaffKnown && !groupStaff && identity.AgentType != agents.TierPrivate
+		req.taggedHandoverEligible = req.ThreadType == personalZaloThreadGroup && !groupStaff && identity.AgentType != agents.TierPrivate
 		if req.taggedHandoverEligible {
 			attempted, attemptErr := engine.TaggedZaloHandoverAttempted(ctx, channel, personalZaloTaggedHandoverTurnID(req))
 			if attemptErr != nil {
@@ -371,17 +369,19 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				return
 			}
 		}
-		if reply, grant, handled := readPersonalZaloOrderReply(ctx, cfg, req, identity, settings, currentText); handled {
-			if reply == "" {
-				c.Status(http.StatusNoContent)
-			} else if req.ThreadType == personalZaloThreadUser {
-				writePersonalZaloDirectReply(c, cfg.EncryptionKey, req, gin.H{"reply": reply}, identity, grant)
-			} else {
-				c.JSON(http.StatusOK, gin.H{"reply": reply})
+		if !groupAccess.Internal {
+			if reply, grant, handled := readPersonalZaloOrderReply(ctx, cfg, req, identity, settings, currentText); handled {
+				if reply == "" {
+					c.Status(http.StatusNoContent)
+				} else if req.ThreadType == personalZaloThreadUser {
+					writePersonalZaloDirectReply(c, cfg.EncryptionKey, req, gin.H{"reply": reply}, identity, grant)
+				} else {
+					c.JSON(http.StatusOK, gin.H{"reply": reply})
+				}
+				return
 			}
-			return
 		}
-		if timeoutQueue != nil && groupStaffKnown && groupStaff && !req.BotMentioned {
+		if timeoutQueue != nil && groupStaff && !req.BotMentioned {
 			if err := notePersonalZaloScopeWaitStaff(ctx, req); err != nil {
 				log.Printf("[personal-zalo] could not record group staff activity for channel %s: %v", channel.ID, err)
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_staff_activity_unavailable"})
@@ -390,7 +390,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		}
 		// A customer approving a new-order notice sent to this CRM group is
 		// recorded as on OA, before the agent sees the message.
-		if req.ThreadType == personalZaloThreadGroup && groupStaffKnown && !groupStaff && identity.CRMGroupID != "" {
+		if req.ThreadType == personalZaloThreadGroup && !groupStaff && identity.CRMGroupID != "" {
 			confirmation, err := workers.CapturePersonalOrderConfirmation(ctx, cfg, personalZaloOrderReply(channel, req, identity.CRMGroupID))
 			if err != nil {
 				log.Printf("[cloudify-orders] could not record personal Zalo confirmation for channel %s: %v", channel.ID, err)
@@ -404,7 +404,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				return
 			}
 		}
-		canCheckDefect := groupStaffKnown && !groupStaff && identity.AgentType != agents.TierPrivate &&
+		canCheckDefect := !groupAccess.Internal && !groupStaff && identity.AgentType != agents.TierPrivate &&
 			!personalZaloLegacyOrderCommand.MatchString(currentText) &&
 			!orderactions.IsZaloHandoverOrderChoice(currentText) &&
 			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionKeyword) &&
@@ -419,7 +419,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		_, hasStaffRequestRecipient := engine.ReadZaloStaffRecipient(channel.Metadata, engine.MetaStaffRequestZaloRecipient)
 		hasStaffTags := req.taggedHandoverEligible && len(personalZaloTurnMentions(req)) > 0
 		taggedStaffRequest := hasStaffTags && conversationturn.TaggedHumanRequested(req.Text)
-		staffRequestCandidate := (hasStaffRequestRecipient || taggedStaffRequest) && !guest && groupStaffKnown && !groupStaff &&
+		staffRequestCandidate := (hasStaffRequestRecipient || taggedStaffRequest) && !guest && !groupStaff &&
 			identity.AgentType != agents.TierPrivate && (taggedStaffRequest || addressed || sessionConfig.GroupAssistantMode) &&
 			(personalZaloHandoverRequested(req.Text) || taggedStaffRequest) &&
 			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionKeyword) &&
@@ -427,11 +427,6 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if !staffRequestCandidate && personalZaloHasQuotedWorkCandidate(req) && !orderactions.IsZaloHandoverOrderChoice(currentText) &&
 			!personalZaloReplyIsOperational(req, sessionConfig) &&
 			personalZaloWorkReplyHasNoPendingInteraction(ctx, req) {
-			checkGroupStaff()
-			if !groupStaffKnown {
-				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "internal_work_unavailable"})
-				return
-			}
 			if !groupStaff {
 				matched, outcomes, matchErr := personalZaloRecordQuotedWork(ctx, channel, &req, "personal_zalo")
 				for _, outcome := range outcomes {
@@ -457,7 +452,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 			log.Printf("[agents] personal Zalo channel %s: no agent serves this sender here; staying silent (%s)", req.ChannelID, agentPlan.LogFields())
 			if req.ThreadType == personalZaloThreadGroup {
-				staffCalled := groupStaffKnown && groupStaff && req.Text != "" &&
+				staffCalled := groupStaff && req.Text != "" &&
 					personalZaloGroupMessageAddressed(req, sessionConfig) &&
 					!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionKeyword) &&
 					!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword)
@@ -489,16 +484,11 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if identity.AgentType == agents.TierPublic && orderactions.IsZaloHandoverOrderChoice(currentText) {
 			var choiceTurn personalZaloGroupTurn
 			if req.ThreadType == personalZaloThreadGroup {
-				checkGroupStaff()
-				if !groupStaffKnown {
-					c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_erp_group_unavailable"})
-					return
-				}
 				if groupStaff {
 					c.Status(http.StatusNoContent)
 					return
 				}
-				choiceTurn = preparePersonalZaloGroupTurn(ctx, channel, sessionConfig, req, true, nil)
+				choiceTurn = preparePersonalZaloGroupTurn(ctx, channel, sessionConfig, req, groupStaff, true, nil)
 			}
 			grant, outcome := personalZaloHandoverOrderAction(ctx, cfg, req, identity, settings, agentPlan, personalZaloDirectGrant{}, false)
 			if outcome.Handled {
@@ -541,7 +531,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if req.SupportsTurnCollection && len(req.TurnMessages) == 0 && !staffRequestCandidate && !conversationturn.HumanRequested(req.Text) && choiceEvidence == "" &&
 			personalZaloCanCollectTurn(ctx, sessionConfig, req) {
 			var wait time.Duration
-			if groupStaffKnown && !groupStaff && usageAgentType == "public" {
+			if !groupStaff && usageAgentType == "public" {
 				wait = personalZaloCollectionWait(ctx, channel, req)
 			} else {
 				wait = conversationturn.Wait(req.Text, personalZaloTurnContinues(req))
@@ -561,10 +551,6 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		}
 		resolvePersonalZaloQuoteSources(ctx, &req)
 		ctx = engine.WithLangflowUsageLog(ctx, req.TenantID, usage)
-		checkGroupStaff()
-		if !groupStaffKnown {
-			log.Printf("[personal-zalo] could not check staff before matching work for channel %s: %v", channel.ID, err)
-		}
 		var existingWork engine.ZaloHandoverWork
 		var existingOutcome casework.Result
 		workChecked := false
@@ -573,7 +559,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				return existingOutcome.Event.ID != ""
 			}
 			workChecked = true
-			if staffRequestCandidate || !groupStaffKnown || !personalZaloMayMatchExistingWork(ctx, sessionConfig, req, guest, groupStaff, addressed) {
+			if staffRequestCandidate || !personalZaloMayMatchExistingWork(ctx, sessionConfig, req, guest, groupStaff, addressed) {
 				return false
 			}
 			target, err := engine.VerifiedInternalWorkTarget(ctx, engine.InternalWorkTurn{
@@ -600,7 +586,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			matchExistingWork()
 		}
 		var inferredComplaint bool
-		groupTurn := preparePersonalZaloGroupTurn(ctx, channel, sessionConfig, req, addressed, func(ctx context.Context, tenantID, input string) bool {
+		groupTurn := preparePersonalZaloGroupTurn(ctx, channel, sessionConfig, req, groupStaff, addressed, func(ctx context.Context, tenantID, input string) bool {
 			if matchExistingWork() {
 				return true
 			}
@@ -612,7 +598,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		staffGroupComplaint := groupTurn.Staff && addressed
 		staffRequest := (staffGroupComplaint || (groupTurn.Staff && choiceEvidence != "")) &&
 			(req.Text != "" || len(personalZaloWorkAttachments(req)) > 0)
-		complaintEligible := customercases.EnabledFor(channel.Metadata) && (!groupTurn.Staff || staffGroupComplaint) && req.Text != ""
+		complaintEligible := !groupAccess.Internal && customercases.EnabledFor(channel.Metadata) && (!groupTurn.Staff || staffGroupComplaint) && req.Text != ""
 		canRouteGuest := !guest || agentPlan.KeepGuestCandidates(complaintEligible)
 		if !canRouteGuest {
 			log.Printf("[agents] personal Zalo channel %s: no agent of team %s can answer this guest", req.ChannelID, agentPlan.Selection.Team.ID)
@@ -831,6 +817,10 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			return
 		}
 		if !personalZaloChatbotMasterEnabled(settings) {
+			c.Status(http.StatusNoContent)
+			return
+		}
+		if req.ThreadType == personalZaloThreadGroup && !groupAccess.StillMatches(ctx, latestChannel, req.ThreadID, req.SenderID) {
 			c.Status(http.StatusNoContent)
 			return
 		}

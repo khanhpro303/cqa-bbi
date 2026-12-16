@@ -44,6 +44,8 @@ func signZaloHandoverNotePermission(t *testing.T, preview bool) string {
 		}}},
 	}
 	if preview {
+		installPersonalGroupGrantFixture(t, "channel", "grp-1", []string{"TEST001"})
+		p.Simulate = true
 		p.PersonalZalo = true
 		p.ZaloGroupID = "customer-group"
 		p.PersonalZaloOrderScope = "internbot-scope"

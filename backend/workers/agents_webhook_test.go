@@ -54,7 +54,8 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	group := models.CRMGroup{ID: "crm", TenantID: "tenant", ChannelID: "channel", ZaloGroupID: "group", CustomerCode: "S084"}
-	channel := models.Channel{ID: group.ChannelID, TenantID: group.TenantID, AutoReplyEnabled: true, CredentialsEncrypted: creds,
+	channel := models.Channel{ID: group.ChannelID, TenantID: group.TenantID, ChannelType: "zalo_oa", IsActive: true,
+		AutoReplyEnabled: true, CredentialsEncrypted: creds,
 		Metadata: `{"session_keyword":"Chào Bull","group_staff_call_only":true,"group_bot_names":"Bull"}`}
 	team := models.AITeam{ID: "team", TenantID: group.TenantID, Name: "Mặc định", PersonaPrompt: "Xưng em, gọi anh/chị.",
 		DefaultAgentID: "agent-kho", IsDefault: true, IsActive: true}
@@ -80,6 +81,10 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 			*row = []models.CRMGroup{group}
 		case *models.ZaloWhitelist:
 			*row = models.ZaloWhitelist{ID: "whitelist", Name: "Fixture Staff"}
+		case *[]string:
+			if tx.Statement.Table == "zalo_whitelist" {
+				*row = []string{"whitelist"}
+			}
 		case *models.ZaloCustomer:
 			_ = tx.AddError(gorm.ErrRecordNotFound)
 		case *int64:

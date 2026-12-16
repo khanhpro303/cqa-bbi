@@ -82,12 +82,16 @@ func TestPersonalZaloGroupAssistantRouting(t *testing.T) {
 			strings.Contains(input, "Xác nhận giúp chị địa chỉ giao cũ nhé"))
 	}
 	prepare := func(req personalZaloChatbotRequest, addressed bool) personalZaloGroupTurn {
-		return preparePersonalZaloGroupTurn(ctx, channel, session, req, addressed, classify)
+		staff, err := isPersonalZaloGroupStaff(ctx, channel, req.SenderID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return preparePersonalZaloGroupTurn(ctx, channel, session, req, staff, addressed, classify)
 	}
 
 	off := session
 	off.GroupAssistantMode = false
-	if mode := preparePersonalZaloGroupTurn(ctx, channel, off, req, false, classify); mode.Inferred ||
+	if mode := preparePersonalZaloGroupTurn(ctx, channel, off, req, false, false, classify); mode.Inferred ||
 		client.Exists(ctx, logKey).Val() != 0 {
 		t.Fatal("disabled assistant must keep current name-gated behavior")
 	}
