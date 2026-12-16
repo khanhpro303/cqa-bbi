@@ -67,6 +67,13 @@ func (o *OpenAIProvider) toolChatBody(req ToolChatRequest) map[string]any {
 		}
 	}
 	body := map[string]any{"model": o.model, "messages": messages}
+	if req.MaxOutputTokens > 0 {
+		if o.providerName() == "openai" {
+			body["max_completion_tokens"] = req.MaxOutputTokens
+		} else {
+			body["max_tokens"] = req.MaxOutputTokens
+		}
+	}
 	if len(req.Tools) > 0 {
 		tools := make([]map[string]any, 0, len(req.Tools))
 		for _, t := range req.Tools {

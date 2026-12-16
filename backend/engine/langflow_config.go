@@ -188,7 +188,8 @@ func CheckLangflowFlow(ctx context.Context, apiURL, apiKey, flowID string) FlowC
 	if apiKey != "" {
 		req.Header.Set("x-api-key", apiKey)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
 	if err != nil {
 		return FlowCheck{Problem: "unreachable", Detail: err.Error()}
 	}

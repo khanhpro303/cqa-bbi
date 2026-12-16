@@ -1,0 +1,17 @@
+{
+  "name": "cqa-browser-mcp-runner",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test runner.test.mjs egress.test.mjs",
+    "test:smoke": "node --test smoke.test.mjs"
+  },
+  "dependencies": {
+    "@playwright/mcp": "0.0.87"
+  }
+}

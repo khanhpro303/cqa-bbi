@@ -2,3 +2,5 @@
 https://user:secret@images.example.com
 # Known-benign rejected URL fixture in backend/engine/catalog_image_sync_test.go
 https://user:password@example.test
+# Known-benign rejected URL fixture in backend/browseragent/policy_test.go
+https://user:pwd@portal.example.org

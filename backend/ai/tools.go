@@ -75,6 +75,8 @@ type ToolChatRequest struct {
 	ToolChoice ToolChoice
 	// Temperature is the provider default when nil.
 	Temperature *float64
+	// MaxOutputTokens is an optional per-request output limit.
+	MaxOutputTokens int
 }
 
 // ToolChatResponse is the model's reply: text, tool calls, or both.

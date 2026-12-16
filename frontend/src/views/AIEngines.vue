@@ -7,6 +7,13 @@
 
     <!-- Chatbot health: effective runtime config per channel -->
     <ChatbotHealthCard ref="healthCard" :tenant-id="tenantId" />
+    <BrowserSettingsCard
+      v-if="isManager && authStore.canView('ai_engines')"
+      :key="tenantId"
+      :tenant-id="tenantId"
+      :readonly="!canEdit"
+      @notify="showSnack"
+    />
     <CloudifyOrderWatchCard :tenant-id="tenantId" :readonly="!canEdit" />
     <KiotVietSettingsCard :tenant-id="tenantId" :readonly="!canEdit" />
 
@@ -554,6 +561,7 @@ import { useAuthStore } from '../stores/auth'
 import TaskPromptsCard from '../components/TaskPromptsCard.vue'
 import DocumentParserCard from '../components/DocumentParserCard.vue'
 import FirecrawlCard from '../components/FirecrawlCard.vue'
+import BrowserSettingsCard from '../components/ai-agents/BrowserSettingsCard.vue'
 import { findEndpointsMissingGroups, findEndpointsMissingBrands } from '../utils/erp-permission-validation'
 
 const route = useRoute()
@@ -562,6 +570,7 @@ const tenantId = computed(() => route.params.tenantId as string)
 const authStore = useAuthStore()
 const canEdit = computed(() => authStore.canEdit('ai_engines'))
 const isOwner = computed(() => authStore.tenantPerms.role === 'owner')
+const isManager = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
 const canManageSePay = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
 
 const theme = useTheme()

@@ -464,12 +464,19 @@ func SaveAIEnginesSettings(c *gin.Context) {
 	oldPromptInternal := getPlainSetting(tenantID, "ai_engine_system_prompt_internal")
 	oldMessengerPrompt := getPlainSetting(tenantID, ai.MessengerInsightsPromptSettingKey)
 
-	// Base URL
-	if isOwner && req.LangflowBaseURL != nil {
-		if *req.LangflowBaseURL != "" {
-			upsertSetting(tenantID, "ai_engine_langflow_url", *req.LangflowBaseURL, nil)
-		} else {
-			db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "ai_engine_langflow_url").Delete(&models.AppSetting{})
+	if isOwner && (req.LangflowBaseURL != nil || req.LangflowToken != nil) {
+		if cfg == nil {
+			c.JSON(500, gin.H{"error": "config_unavailable"})
+			return
+		}
+		err := saveLangflowConnection(c.Request.Context(), tenantID, cfg, req.LangflowBaseURL, req.LangflowToken)
+		if errors.Is(err, errLangflowEndpointChanged) {
+			c.JSON(400, gin.H{"error": "langflow_endpoint_changed", "details": err.Error()})
+			return
+		}
+		if err != nil {
+			c.JSON(500, gin.H{"error": "langflow_connection_save_failed"})
+			return
 		}
 	}
 
@@ -546,22 +553,6 @@ func SaveAIEnginesSettings(c *gin.Context) {
 		}
 	}
 
-	// Token
-	if isOwner && req.LangflowToken != nil {
-		if *req.LangflowToken != "" {
-			if !isMaskedSecret(*req.LangflowToken) {
-				encrypted, err := pkg.Encrypt([]byte(*req.LangflowToken), cfg.EncryptionKey)
-				if err != nil {
-					c.JSON(http.StatusInternalServerError, gin.H{"error": "encryption_failed"})
-					return
-				}
-				upsertSetting(tenantID, "ai_engine_langflow_token", "", encrypted)
-			}
-		} else {
-			db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "ai_engine_langflow_token").Delete(&models.AppSetting{})
-		}
-	}
-
 	// Astra DB API Endpoint
 	if isOwner && req.AstraDBAPIEndpoint != nil {
 		if *req.AstraDBAPIEndpoint != "" {
@@ -621,6 +612,18 @@ func SaveAIEnginesSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "saved"})
 }
 
+func langflowEndpointNeedsNewKey(storedURL, defaultURL, requestedURL string, requestedKey *string) bool {
+	current := strings.TrimRight(strings.TrimSpace(storedURL), "/")
+	if current == "" {
+		current = strings.TrimRight(strings.TrimSpace(defaultURL), "/")
+	}
+	next := strings.TrimRight(strings.TrimSpace(requestedURL), "/")
+	if next == "" || next == current {
+		return false
+	}
+	return requestedKey == nil || strings.TrimSpace(*requestedKey) == "" || isMaskedSecret(*requestedKey)
+}
+
 // TestLangflowConnection checks access to both flows without running either flow.
 func TestLangflowConnection(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
@@ -648,6 +651,7 @@ func TestLangflowConnection(c *gin.Context) {
 		delete(settings, "ai_engine_langflow_public_flow_id")
 	}
 	effective := engine.ResolveTenantLangflowConfig(settings, cfg)
+	originalURL := effective.APIURL
 	if value := strings.TrimRight(strings.TrimSpace(req.LangflowBaseURL), "/"); value != "" {
 		effective.APIURL, effective.APIURLSource = value, "form"
 	}
@@ -662,6 +666,11 @@ func TestLangflowConnection(c *gin.Context) {
 	if value := strings.TrimSpace(req.LangflowToken); value != "" && !isMaskedSecret(value) {
 		effective.APIKey, effective.APIKeySource = value, "form"
 		effective.APIKeyWarning = ""
+	}
+	if effective.APIKeySource != "form" && (effective.APIURL != originalURL || effective.APIKeyWarning != "" ||
+		effective.APIKeySource == engine.LangflowSourceEnv && effective.APIURL != strings.TrimRight(strings.TrimSpace(cfg.LangflowAPIURL), "/")) {
+		c.JSON(400, gin.H{"error": "langflow_endpoint_changed", "message": errLangflowEndpointChanged.Error()})
+		return
 	}
 	if effective.APIURL == "" || effective.FlowID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "missing_config", "message": "Vui lòng cung cấp URL và Flow ID"})
@@ -1074,4 +1083,47 @@ func ListOpenRouterFreeModels(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"models": models})
+}
+
+var errLangflowEndpointChanged = errors.New("Nhập lại Langflow API key khi thay đổi Base URL.")
+
+// Keep the URL and its key in a single transaction, including resets to defaults.
+func saveLangflowConnection(ctx context.Context, tenant string, cfg *config.Config, endpoint, token *string) error {
+	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current models.AppSetting
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND setting_key = ?", tenant, "ai_engine_langflow_url").Take(&current).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		save := func(key, value string, encrypted []byte) error {
+			if value == "" && len(encrypted) == 0 {
+				return tx.Where("tenant_id = ? AND setting_key = ?", tenant, key).Delete(&models.AppSetting{}).Error
+			}
+			row := models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: key, ValuePlain: value, ValueEncrypted: encrypted}
+			return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}}, DoUpdates: clause.AssignmentColumns([]string{"value_plain", "value_encrypted", "updated_at"})}).Create(&row).Error
+		}
+		if endpoint != nil {
+			next := strings.TrimRight(strings.TrimSpace(*endpoint), "/")
+			if langflowEndpointNeedsNewKey(current.ValuePlain, cfg.LangflowAPIURL, next, token) {
+				return errLangflowEndpointChanged
+			}
+			if err := save("ai_engine_langflow_url", next, nil); err != nil {
+				return err
+			}
+			if next == "" && current.ValuePlain != "" && (token == nil || isMaskedSecret(*token)) {
+				return save("ai_engine_langflow_token", "", nil)
+			}
+		}
+		if token == nil || isMaskedSecret(*token) {
+			return nil
+		}
+		var encrypted []byte
+		if value := strings.TrimSpace(*token); value != "" {
+			encrypted, err = pkg.Encrypt([]byte(value), cfg.EncryptionKey)
+			if err != nil {
+				return err
+			}
+		}
+		return save("ai_engine_langflow_token", "", encrypted)
+	})
 }

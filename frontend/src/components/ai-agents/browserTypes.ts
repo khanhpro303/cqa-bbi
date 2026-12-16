@@ -1,0 +1,53 @@
+export const BROWSER_ACTIONS = [
+  { value: 'browser_click', title: 'Nhấn nút hoặc liên kết' },
+  { value: 'browser_type', title: 'Nhập văn bản' },
+  { value: 'browser_fill_form', title: 'Điền biểu mẫu' },
+  { value: 'browser_select_option', title: 'Chọn tùy chọn' },
+  { value: 'browser_press_key', title: 'Nhấn phím' },
+] as const
+
+export interface BrowserHealth {
+  active: number
+  parked: number
+  capacity: number
+  parked_capacity: number
+}
+
+export interface BrowserSite {
+  entry_url: string
+  actions: Record<string, string[]>
+}
+
+export interface BrowserTenantSettings {
+  version: string
+  enabled: boolean
+  max_tokens: number
+  max_seconds: number
+  sites: BrowserSite[]
+  health?: BrowserHealth | null
+}
+
+export interface BrowserAgentGrant {
+  version: string
+  enabled: boolean
+  runtime: string
+  entries: string[]
+  tools: string[]
+  flow_id: string
+  sites?: BrowserSite[]
+  tenant_enabled?: boolean
+}
+
+export function browserError(error: any, fallback: string): string {
+  if (error?.response?.status === 404) return 'Browser MCP chưa được bật trên máy chủ.'
+  return error?.response?.data?.message || error?.response?.data?.error || fallback
+}
+
+export function isExactHTTPSURL(value: string): boolean {
+  try {
+    const url = new URL(value.trim())
+    return url.protocol === 'https:' && !!url.hostname && !url.username && !url.password
+  } catch {
+    return false
+  }
+}

@@ -35,6 +35,9 @@ func (c *ClaudeProvider) toolChatParams(req ToolChatRequest) anthropic.MessageNe
 		MaxTokens: int64(c.maxTokens),
 		Messages:  claudeToolMessages(req.Messages),
 	}
+	if req.MaxOutputTokens > 0 {
+		params.MaxTokens = int64(min(c.maxTokens, req.MaxOutputTokens))
+	}
 	if strings.TrimSpace(req.System) != "" {
 		params.System = []anthropic.TextBlockParam{{Text: req.System}}
 	}

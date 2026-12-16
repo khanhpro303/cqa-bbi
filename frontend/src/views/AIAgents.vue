@@ -37,6 +37,9 @@
         <v-icon start size="small">mdi-connection</v-icon>{{ $t('ag_tab_channels') }}
         <v-chip size="x-small" class="ml-2" variant="tonal">{{ channelRows.length }}</v-chip>
       </v-tab>
+      <v-tab v-if="canViewBrowserTasks" value="browser-tasks" data-testid="tab-browser-tasks">
+        <v-icon start size="small">mdi-web</v-icon>Tác vụ trình duyệt
+      </v-tab>
       <v-tab v-if="salesPage && canViewMissions" value="missions" data-testid="tab-missions">
         <v-icon start size="small">mdi-flag-checkered</v-icon>{{ $t('ag_tab_missions') }}
       </v-tab>
@@ -72,6 +75,16 @@
 
     <!-- Sales test console: role-play a customer with a sandbox mission -->
     <SalesConsolePanel v-if="tab === 'sales-test' && canTestSales" :key="`console-${tenantId}`" :tenant-id="tenantId" />
+
+    <BrowserTasksPanel
+      v-if="tab === 'browser-tasks' && canViewBrowserTasks"
+      :key="`browser-tasks-${tenantId}-${browserTasksVersion}`"
+      :tenant-id="tenantId"
+      :agents="agents"
+      :can-edit="canEdit"
+      @open-agent="openAgent"
+      @notify="showSnack"
+    />
 
     <!-- Agents -->
     <v-card v-if="tab === 'agents' && canViewAgents" class="pa-4 pa-sm-5" data-testid="panel-agents">
@@ -305,8 +318,9 @@
       :team-names="editingAgentId ? teamsOfAgent(editingAgentId) : []"
       :user-names="userNames"
       :knowledge-tags="knowledgeTags"
-      @saved="reloadData"
-      @deleted="reloadData"
+      @saved="agentChanged"
+      @deleted="agentChanged"
+      @grant-saved="browserGrantSaved"
       @notify="showSnack"
     />
 
@@ -345,6 +359,7 @@ import { pickAgent } from '../components/ai-agents/agentRules'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import SalesMissionsPanel from '../components/ai-agents/SalesMissionsPanel.vue'
 import SalesConsolePanel from '../components/ai-agents/SalesConsolePanel.vue'
+import BrowserTasksPanel from '../components/ai-agents/BrowserTasksPanel.vue'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 
 const route = useRoute()
@@ -360,6 +375,7 @@ const canSwitch = computed(() => isManager.value && canEdit.value && authStore.c
 // Sales agents and sales missions have their own permissions: a sales lead
 // may run them without seeing the other agents.
 const canViewAgentsCore = computed(() => !salesPage.value && authStore.canView('ai_agent_management'))
+const canViewBrowserTasks = computed(() => canViewAgentsCore.value && isManager.value)
 const canEditSales = computed(() => !salesPage.value && authStore.canEdit('sales_agent_management'))
 const canViewAgents = computed(() => !salesPage.value && (canViewAgentsCore.value || authStore.canView('sales_agent_management')))
 const canViewMissions = computed(() => authStore.canView('sales_missions'))
@@ -375,7 +391,7 @@ function canEditTeam(team: Team): boolean {
   return team.kind === 'sales' ? canEditSales.value : canEdit.value
 }
 
-type Tab = 'agents' | 'teams' | 'channels' | 'models' | 'missions' | 'sales-test'
+type Tab = 'agents' | 'teams' | 'channels' | 'browser-tasks' | 'models' | 'missions' | 'sales-test'
 const tab = ref<Tab>('agents')
 const loading = ref(false)
 const loaded = ref(false)
@@ -403,6 +419,7 @@ const editingTeam = computed(() => teams.value.find(team => team.id === editingT
 const testDialog = ref(false)
 const testingTeam = ref<Team | null>(null)
 const savingChannel = ref('')
+const browserTasksVersion = ref(0)
 
 function channelAvatarUrl(channel: TeamChannel): string {
   return refreshedChannelAvatarUrl(
@@ -598,6 +615,15 @@ async function reloadData() {
   }
 }
 
+async function agentChanged() {
+  await reloadData()
+  browserTasksVersion.value++
+}
+
+function browserGrantSaved() {
+  browserTasksVersion.value++
+}
+
 async function loadAll() {
   loading.value = true
   loadError.value = ''
@@ -627,6 +653,7 @@ watch(() => [route.name, route.query?.tab, canViewAgents.value, canViewAgentsCor
   const visible: Tab[] = [
     ...(!salesPage.value && canViewAgents.value ? ['agents', 'teams'] as Tab[] : []),
     ...(canViewAgentsCore.value ? ['channels'] as Tab[] : []),
+    ...(canViewBrowserTasks.value ? ['browser-tasks'] as Tab[] : []),
     ...(salesPage.value && canViewMissions.value ? ['missions'] as Tab[] : []),
     ...(canTestSales.value ? ['sales-test'] as Tab[] : []),
     ...(!salesPage.value && authStore.canView('ai_configuration') ? ['models'] as Tab[] : []),
@@ -636,7 +663,7 @@ watch(() => [route.name, route.query?.tab, canViewAgents.value, canViewAgentsCor
 }, { immediate: true })
 watch(() => [route.name, canViewAgents.value, canViewAgentsCore.value], loadAll, { immediate: true })
 
-defineExpose({ settings, agents, teams, channelRows, teamItems, setChannelTeam, openAgent, openTeam, reloadData, tab })
+defineExpose({ settings, agents, teams, channelRows, teamItems, setChannelTeam, openAgent, openTeam, reloadData, agentChanged, browserGrantSaved, browserTasksVersion, tab })
 </script>
 
 <style scoped>

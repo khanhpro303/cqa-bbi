@@ -1,0 +1,170 @@
+# Browser Tasks
+
+Browser Tasks lets a CQA agent operate Chromium through Playwright MCP. Choose
+a tenant's Native or Langflow agent when creating the task. CQA runs Planner,
+Executor and Verifier, stores step checkpoints in MySQL and schedules work
+through a dedicated Redis/Asynq queue.
+
+## Configure the runner
+
+Browser Tasks is enabled when `BROWSER_TASK_RUNNER_URL` is set. The optional
+`docker-compose.browser-tasks.yml` overlay provides the isolated runner and
+an HTTPS CONNECT proxy. CQA workers need MySQL and `REDIS_URL`. Chromium runs
+as a non-root user with its sandbox active. Set the following values before
+starting the overlay.
+
+| Setting | Value |
+| --- | --- |
+| `BROWSER_MCP_RUNNER_TOKEN` | A randomly generated internal token of at least 32 bytes, shared by CQA and the runner |
+| `BROWSER_MCP_ALLOWED_ORIGINS` | Comma-separated HTTPS origins used by the browser, including required resource and authentication origins |
+| `BROWSER_MCP_SECCOMP_PROFILE` | Host path to the [Playwright Chromium seccomp profile](https://playwright.dev/docs/docker#crawling-and-scraping) |
+| `BROWSER_MCP_MAX_SESSIONS` | Active browsers per runner, default 2, range 1–32 |
+| `BROWSER_MCP_MAX_PARKED_SESSIONS` | Additional browsers held for approval, default 4, range 0–32 |
+| `BROWSER_MCP_RETENTION_HOURS` | Inactive profile and artifact retention, default 168, range 72–8760 |
+| `BROWSER_TASK_SETTINGS_JSON` | Optional initial settings, superseded by the first UI save for each tenant |
+
+Compose mounts the task artifacts read-only in CQA. Keep the runner and proxy
+ports private. Use one runner for each persistent profile volume. Each task has
+its own Chromium user-data directory. Use a dedicated browser account and
+restrict profile volume access according to the site's data retention policy.
+
+## Configure a workspace
+
+1. In **AI Engines → Trình duyệt tự động**, check the active and parked counts.
+   Add safe HTTPS entry URLs and optional action pages. Choose the tools on each
+   page and set 1,000–40,000 tokens and 30–600 seconds per new task. Turn on
+   Browser MCP and save. Enabling requires a healthy runner and allowed origins.
+   Disabling is possible while it is offline. Removing an entry also revokes
+   its grants. A stale version returns HTTP 409. Reload before editing again.
+2. Save the agent and runtime first. Open **AI Agents → Edit → Trình duyệt MCP**,
+   enable access, select entries and save browser permissions separately. Native
+   uses the agent's model and provider. Langflow requires its own decision flow
+   as described below. An empty tool selection permits only entry navigation and
+   reading. An interaction must be permitted by both the agent and the page.
+3. Use **Kiểm tra kết nối** on a saved entry. This opens the page in an isolated
+   browser and calls the model once to request a snapshot. Provider charges
+   may apply. Confirm the final page and whether interactions are allowed.
+4. In **AI Agents → Tác vụ trình duyệt**, select the agent and entry, enter a
+   goal and start the task. Open a row for progress, evidence, logs and pending
+   approvals. Tasks start from this panel or the API. Ordinary chat messages
+   do not start browser tasks automatically.
+
+Default access is off. For existing deployments, an explicit `langflow_flows`
+mapping initially permits the mapped agent on the tenant's configured sites
+and actions. Native agents require an explicit grant. Each workspace stores its
+own policy in MySQL. An example bootstrap value follows.
+
+```json
+{
+  "sites": {
+    "TENANT_ID": [
+      {
+        "entry_url": "https://portal.example.com/reports",
+        "actions": {
+          "https://portal.example.com/reports": ["browser_click", "browser_type"]
+        }
+      }
+    ]
+  },
+  "langflow_flows": {
+    "TENANT_ID": {
+      "LANGFLOW_AGENT_ID": "BROWSER_DECISION_FLOW_ID"
+    }
+  }
+}
+```
+
+Use exact HTTPS URLs. Static query strings and hash routes must match. Do not
+include secrets. A separate SSO host may be used if its origin is allowed and
+its exact action page is configured for the entry. An entry
+page should be safe to open with a GET. List only the interaction tools
+permitted for that page. The browser can navigate directly to the configured
+entry URL. Additional navigation can follow a permitted, approved interaction
+within the proxy's allowed origins. The worker stops at `waiting_for_human`
+before any configured interaction, including click, typing, selection and key
+presses. Check the URL, step goal, observed target labels when available, and
+arguments. Reject unclear requests. Treat page content as untrusted.
+
+An approval is single-use. If the browser has lost its page, CQA can reload
+the same entry page and re-check the snapshot. If the page changed, the model
+must request a new approval. If CQA cannot confirm whether an action ran, or
+cannot verify its outcome, it stops at `needs_review` for an operator to
+inspect the site. Record the result to mark it `reviewed` without replaying
+the action. A browser restart can lose unsaved page state.
+
+## Capacity and recovery
+
+The worker runs up to two jobs at once per process and polls MySQL every 15
+seconds for queued jobs or expired worker leases. If the runner is full, tasks
+stay queued with `runner_busy`. The worker stops retrying capacity failures
+once the task is over 48 hours old. An approval holds a separate parked slot
+for up to 24 hours. If none is available, the task enters `needs_review` with
+`parked_capacity` before any interaction. Resolve pending approvals before
+starting more interactive work. Idle active sessions are reaped after five
+minutes. Failed child cleanup quarantines the affected profile until restart.
+The retention sweep skips active, parked and quarantined profiles. The runner
+retention setting does not purge MySQL history.
+
+## Langflow flow contract
+
+Add a dedicated text-input decision flow with one model request, no connected
+browser or ERP tools, no chat history components and a chat output. Set the
+Browser Decision Flow ID in the agent's browser settings. It must differ from
+the workspace's private, public and agent chat flows. Explicitly save the
+tenant's Langflow URL and API key in AI Engines. Shared environment credentials
+are insufficient. Browser requests reject redirects.
+
+The input is a JSON string. The flow should use `system` as its system prompt,
+pass `input` and the allowed `tools` as data, and set the model's output cap
+from `max_output_tokens`. Return the model's JSON as text in the chat output.
+Use the model's token usage metadata when available.
+
+| `phase` | Decision JSON |
+| --- | --- |
+| `planner` | `{"steps":[{"goal":"…","checklist":["…"],"postcondition":{"kind":"element_text","value":"…"}}]}` with 3–10 steps |
+| `executor` | `{"tool":"browser_click","arguments":{"target":"…"}}` or `{"done":true,"data":{}}` |
+| `verifier` | `{"pass":false,"reason":"The expected text is missing."}` |
+
+## API
+
+Base path `/api/v1/tenants/{tenantId}/browser-tasks`. Tenant owners can view,
+create and approve tasks. Tenant admins need the corresponding AI Agent
+Management read or write permission. Sales agents also require the corresponding
+Sales Agent Management permission. Workspace settings require AI Engines read
+or write permission. Without the runner URL these routes are unavailable.
+
+| Method and path | Request or response |
+| --- | --- |
+| `GET /settings`, `PUT /settings` | Version, enabled, sites, max_tokens and max_seconds. The response includes runner health |
+| `GET /agents/{agentId}`, `PUT /agents/{agentId}` | Version, enabled, runtime, entries, tools and flow_id |
+| `POST /agents/{agentId}/test` | Saved entry_url. Returns page and interaction_allowed |
+| `GET /` | Up to 100 tasks with pending approvals and manual reviews first, plus available agents and entries |
+| `POST /` | JSON `agent_id`, `goal`, `entry_url`. Returns `202` with the task ID and runtime |
+| `GET /{taskId}` | Task status, plan revisions, step counters and the pending approval when present |
+| `GET /{taskId}/logs?after=0` | Up to 100 events, ordered by ID. Use `next_after` for the next page |
+| `POST /{taskId}/approval` | JSON `approval_id` and `decision` set to `approve` or `reject`. Stale and used approvals return `409` |
+| `POST /{taskId}/review` | JSON `decision` set to `acknowledge` and a nonempty `note` of up to 160 characters |
+
+Tasks have up to 15 browser calls per step across attempts. They start with one
+attempt and can retry twice, then replan up to twice. Limits are 20 planned
+steps across all plans, 40,000 tokens, 10 minutes excluding time waiting for
+approval or capacity, and 24 hours per approval. When a provider omits token usage, CQA
+retains a conservative reservation for that request.
+
+## Tests
+
+From `backend/`, run `go test ./browseragent/... ./ai ./api ./workers`. Set
+`CQA_TEST_MYSQL_DSN` and `CQA_BROWSER_TEST_REDIS_URL` to dedicated test databases
+to run the durable checkpoint and queue/approval integration tests. The
+integration tests restart the worker during approval and exercise eight tasks
+across both runtimes with simulated capacity failures and duplicate enqueues.
+Run `go test -race -count=1 -p 1 ./browseragent/... ./api ./engine ./api/handlers -run 'Browser|TestApprovalBefore|TestRetryReplan|TestBudgetSurvives|TestCheckpointResumes'`
+with isolated fixtures. The concurrency test uses scripted models and browser calls.
+
+From `browser-mcp-runner/`, run `npm ci`, `npm test`, and
+`npm run test:smoke`. Install Chromium for the pinned Playwright version first.
+Set `BROWSER_MCP_RUN_GO_SMOKE=1` to exercise Go MCP and snapshot parsing in the
+same real browser fixture. Include `CQA_TEST_MYSQL_DSN` for a real Chromium
+approval and resume test using a scripted model. From `frontend/`, run
+`npx vitest run src/__tests__/browser-settings.spec.ts src/__tests__/browser-tasks-panel.spec.ts`
+and `npm run build`.
