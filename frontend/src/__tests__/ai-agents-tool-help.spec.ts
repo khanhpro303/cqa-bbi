@@ -7,7 +7,7 @@ import { shallowMount } from '@vue/test-utils'
 import viMessages from '../i18n/ai-agents-vi'
 import enMessages from '../i18n/ai-agents-en'
 import ToolHelp from '../components/ai-agents/ToolHelp.vue'
-import { toolHelpKey, toolLabelKey } from '../components/ai-agents/agentRules'
+import { OPTION_TOOLS, toolHelpKey, toolLabelKey } from '../components/ai-agents/agentRules'
 
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({
@@ -36,7 +36,8 @@ const vi_ = viMessages as Record<string, string>
 const en_ = enMessages as Record<string, string>
 
 describe('MCP tool explanations', () => {
-  const names = catalogToolNames()
+  // The editor also lists SePay, which is kept as an agent option.
+  const names = [...catalogToolNames(), ...OPTION_TOOLS]
 
   it('reads the backend tool catalog', () => {
     expect(names.length).toBeGreaterThanOrEqual(10)

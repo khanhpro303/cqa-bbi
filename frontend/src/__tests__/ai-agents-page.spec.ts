@@ -338,7 +338,7 @@ describe('Agent editor', () => {
     await flushPromises()
     const names = wrapper.findAllComponents(ToolHelp).map(c => c.props('name'))
     // draft_order_create is hidden and not selected, so it is not listed.
-    expect(names.sort()).toEqual(['complaint_record', 'find_customer', 'lookup_debt', 'search_product_by_image'])
+    expect(names.sort()).toEqual(['complaint_record', 'find_customer', 'lookup_debt', 'search_product_by_image', 'sepay_lookup'])
   })
 
   it('shows a backend field error next to the field', async () => {
@@ -372,13 +372,48 @@ describe('Agent editor', () => {
     expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/ai-agents', expect.objectContaining({ runtime: 'native', provider: '9router', model: 'cx/gpt-5' }))
   })
 
+  it('lists tools as accordion panels with SePay under internal finance', async () => {
+    const wrapper = shallowMount(AgentEditorDialog, { props: { ...base, modelValue: true, agentId: '' }, ...stubs })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.draft.audience = 'staff'
+    await flushPromises()
+    expect(vm.toolGroups.map((g: any) => g.group)).toEqual(['products', 'customers', 'debt', 'internal_finance', 'complaints'])
+    expect(vm.panelsModel).toEqual([])
+
+    vm.toggleGroup('internal_finance')
+    expect(vm.draft.options.sepay_lookup).toBe(true)
+    expect(vm.groupSummary('internal_finance')).toBe('ag_tool_sepay_lookup')
+    vm.toggleGroup('internal_finance')
+    expect(vm.draft.options.sepay_lookup).toBeUndefined()
+    expect(vm.groupSummary('internal_finance')).toBe('ag_tools_group_none')
+
+    vm.selectAllTools()
+    expect(vm.selectedTools).toEqual(['search_product_by_image', 'lookup_debt', 'find_customer', 'complaint_record', 'sepay_lookup'])
+    vm.clearTools()
+    expect(vm.selectedTools).toEqual([])
+
+    // Search narrows the list and opens every panel that still matches.
+    vm.toolQuery = 'LOOKUP_DEBT'
+    await flushPromises()
+    expect(vm.visibleGroups.map((g: any) => g.group)).toEqual(['debt'])
+    expect(vm.panelsModel).toEqual(['debt'])
+    vm.toolQuery = 'sepay'
+    await flushPromises()
+    expect(vm.visibleGroups.map((g: any) => g.group)).toEqual(['internal_finance'])
+    vm.toolQuery = ''
+    vm.toggleAllPanels()
+    expect(vm.panelsModel).toHaveLength(5)
+    wrapper.unmount()
+  })
+
   it('preserves the SePay option across runtimes for staff-only agents', async () => {
     const wrapper = shallowMount(AgentEditorDialog, {
       props: { ...base, runtimes: ['langflow', 'native'], modelValue: true, agentId: '' },
       global: {
         ...stubs.global,
         stubs: {
-          VSwitch: {
+          VCheckbox: {
             props: ['modelValue', 'disabled'],
             emits: ['update:modelValue'],
             template: `<input type="checkbox" :disabled="disabled" :checked="modelValue" @change="$emit('update:modelValue', $event.target.checked)" />`,
@@ -388,14 +423,18 @@ describe('Agent editor', () => {
     })
     await flushPromises()
     const vm = wrapper.vm as any
-    const sepay = () => wrapper.get<HTMLInputElement>('[data-testid="agent-sepay-lookup"]')
+    const sepay = () => wrapper.get<HTMLInputElement>('[data-testid="tool-sepay_lookup"]')
 
+    // A customer agent sees SePay in "Tài chính nội bộ" but cannot tick it.
+    expect(wrapper.find('[data-testid="tool-group-internal_finance"]').exists()).toBe(true)
     expect(sepay().element.disabled).toBe(true)
     vm.draft.audience = 'staff'
     await flushPromises()
     expect(sepay().element.disabled).toBe(false)
     expect(sepay().element.checked).toBe(false)
     await sepay().setValue(true)
+    expect(vm.selectedTools).toEqual(['sepay_lookup'])
+    expect(vm.groupSelectedCount('internal_finance')).toBe(1)
     vm.draft.runtime = 'native'
     await flushPromises()
     expect(sepay().element.disabled).toBe(false)

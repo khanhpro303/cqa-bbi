@@ -191,18 +191,19 @@
             />
           </div>
 
-          <!-- Tools -->
+          <!-- Tools: one accordion panel per group, closed by default so the
+               section stays short; each title says how many are ticked. -->
           <div class="form-section">
             <div class="d-flex align-center flex-wrap ga-2 mb-1">
               <div class="section-title mb-0">
                 <v-icon size="18" class="mr-2 text-medium-emphasis">mdi-tools</v-icon>
                 {{ $t('ag_field_tools') }}
-                <v-chip size="x-small" class="ml-2 tabular" variant="tonal" color="primary">{{ draft.tools.length + Number(draft.options.sepay_lookup === true) }}</v-chip>
+                <v-chip size="x-small" class="ml-2 tabular" variant="tonal" color="primary" data-testid="agent-tools-count">{{ selectedTools.length }}</v-chip>
               </div>
               <v-spacer />
-              <div v-if="!readonly" class="d-flex align-center ga-2">
+              <div v-if="!readonly" class="d-flex align-center flex-wrap ga-2">
                 <v-btn size="small" variant="tonal" density="comfortable" @click="selectAllTools">{{ $t('ag_tools_all_listed') }}</v-btn>
-                <v-btn size="small" variant="outlined" density="comfortable" :disabled="draft.tools.length === 0" @click="draft.tools = []">{{ $t('ag_tools_clear_listed') }}</v-btn>
+                <v-btn size="small" variant="outlined" density="comfortable" :disabled="selectedTools.length === 0" @click="clearTools">{{ $t('ag_tools_clear_listed') }}</v-btn>
               </div>
             </div>
             <div class="field-hint mb-1">{{ $t('ag_tools_hint') }}</div>
@@ -213,7 +214,7 @@
               </v-btn>
             </div>
             <v-alert v-if="errors.tools" type="error" variant="tonal" density="compact" class="mb-3">{{ errors.tools }}</v-alert>
-            <v-alert v-if="draft.tools.length === 0 && !draft.options.sepay_lookup" type="info" variant="tonal" density="compact" class="mb-3">{{ $t('ag_tools_empty') }}</v-alert>
+            <v-alert v-if="selectedTools.length === 0" type="info" variant="tonal" density="compact" class="mb-3">{{ $t('ag_tools_empty') }}</v-alert>
             <!-- A sales agent reads the customer's history and suggestions through these tools -->
             <v-alert v-if="isSales && missingSalesContextTools.length" type="info" variant="tonal" density="compact" class="mb-3"
               icon="mdi-account-search-outline" data-testid="agent-sales-context-tip">
@@ -221,64 +222,111 @@
               <v-btn v-if="!readonly" size="small" variant="tonal" color="primary" class="mt-2" prepend-icon="mdi-check-all"
                 data-testid="agent-sales-context-tick" @click="tickSalesContextTools">{{ $t('ag_sales_context_tick') }}</v-btn>
             </v-alert>
-            <v-row dense>
-              <v-col v-for="g in toolGroups" :key="g.group" cols="12" md="6">
-                <v-card variant="outlined" class="tool-group-card pa-3 h-100" :data-testid="`tool-group-${g.group}`">
-                  <div class="d-flex align-center ga-2 mb-1">
-                    <div class="text-body-2 font-weight-bold">{{ groupLabel(g.group) }}</div>
-                    <v-spacer />
-                    <v-btn
-                      v-if="!readonly"
+            <div class="d-flex align-center flex-wrap ga-2 mb-2">
+              <v-text-field
+                v-model="toolQuery"
+                :placeholder="$t('ag_tools_search')"
+                prepend-inner-icon="mdi-magnify"
+                density="compact"
+                variant="outlined"
+                hide-details
+                clearable
+                class="tool-search"
+                data-testid="tool-search"
+              />
+              <v-spacer />
+              <v-btn
+                v-if="!toolQuery"
+                size="small"
+                variant="text"
+                density="comfortable"
+                :prepend-icon="allPanelsOpen ? 'mdi-unfold-less-horizontal' : 'mdi-unfold-more-horizontal'"
+                data-testid="tool-panels-toggle"
+                @click="toggleAllPanels"
+              >{{ allPanelsOpen ? $t('ag_tools_collapse_all') : $t('ag_tools_expand_all') }}</v-btn>
+            </div>
+            <v-expansion-panels
+              v-model="panelsModel"
+              multiple
+              variant="accordion"
+              class="tool-panels"
+              data-testid="tool-panels"
+            >
+              <v-expansion-panel
+                v-for="g in visibleGroups"
+                :key="g.group"
+                :value="g.group"
+                elevation="0"
+                class="tool-panel"
+                :data-testid="`tool-group-${g.group}`"
+              >
+                <v-expansion-panel-title class="tool-panel-title">
+                  <div class="d-flex align-center ga-3 flex-grow-1 min-w-0 mr-2">
+                    <v-avatar size="30" rounded="lg" :color="groupSelectedCount(g.group) ? 'primary' : undefined" variant="tonal" class="tool-group-icon flex-shrink-0">
+                      <v-icon size="17">{{ groupIcon(g.group) }}</v-icon>
+                    </v-avatar>
+                    <div class="min-w-0 flex-grow-1">
+                      <div class="text-body-2 font-weight-bold">{{ groupLabel(g.group) }}</div>
+                      <div class="tool-panel-summary text-truncate" :data-testid="`tool-group-summary-${g.group}`">{{ groupSummary(g.group) }}</div>
+                    </div>
+                    <v-chip
                       size="x-small"
                       variant="tonal"
+                      :color="groupSelectedCount(g.group) ? 'primary' : undefined"
+                      class="tabular flex-shrink-0"
+                      :data-testid="`tool-group-count-${g.group}`"
+                    >{{ groupSelectedCount(g.group) }}/{{ groupTotal(g.group) }}</v-chip>
+                  </div>
+                </v-expansion-panel-title>
+                <v-expansion-panel-text>
+                  <div v-if="groupHint(g.group) || (!readonly && groupNames(g.group).length)" class="d-flex align-start ga-3 mb-1">
+                    <div class="field-hint flex-grow-1">{{ groupHint(g.group) }}</div>
+                    <v-btn
+                      v-if="!readonly && groupNames(g.group).length"
+                      size="x-small"
+                      variant="tonal"
+                      class="flex-shrink-0"
+                      :data-testid="`tool-group-toggle-${g.group}`"
                       @click="toggleGroup(g.group)"
                     >{{ groupAllSelected(g.group) ? $t('ag_tools_none') : $t('ag_tools_all') }}</v-btn>
                   </div>
-                  <div v-if="groupHint(g.group)" class="field-hint mb-2">{{ groupHint(g.group) }}</div>
-                  <div
-                    v-for="t in g.tools"
-                    :key="t.info.name"
-                    class="tool-row"
-                  >
-                    <v-checkbox
-                      v-model="draft.tools"
-                      :value="t.info.name"
-                      :disabled="readonly || (!t.usable && !draft.tools.includes(t.info.name)) || (isSales && SALES_REQUIRED_TOOLS.includes(t.info.name))"
-                      density="compact"
-                      hide-details
-                      color="primary"
-                      class="tool-checkbox"
-                      :class="{ 'tool-locked': isSales && SALES_REQUIRED_TOOLS.includes(t.info.name) }"
-                      :data-testid="`tool-${t.info.name}`"
+                  <div class="tool-grid">
+                    <div
+                      v-for="t in g.tools"
+                      :key="t.info.name"
+                      class="tool-row"
                     >
-                      <template #label>
-                        <span class="tool-label">
-                          <span class="tool-name">{{ toolLabel(t.info.name) }}</span>
-                          <code class="tool-code">{{ t.info.name }}</code>
-                          <v-chip v-if="t.info.writes" size="x-small" color="warning" variant="tonal">{{ $t('ag_tool_writes') }}</v-chip>
-                          <v-chip v-if="!t.usable" size="x-small" color="error" variant="tonal">{{ $t('ag_tool_not_for_audience') }}</v-chip>
-                          <v-chip v-if="isSales && SALES_REQUIRED_TOOLS.includes(t.info.name)" size="x-small" color="deep-orange" variant="tonal">{{ $t('ag_sales_tools_required') }}</v-chip>
-                        </span>
-                      </template>
-                    </v-checkbox>
-                    <span class="tool-help"><ToolHelp :name="t.info.name" /></span>
+                      <v-checkbox
+                        :model-value="toolOn(t.info.name)"
+                        :disabled="readonly || (!t.usable && !toolOn(t.info.name)) || (isSales && SALES_REQUIRED_TOOLS.includes(t.info.name))"
+                        density="compact"
+                        hide-details
+                        color="primary"
+                        class="tool-checkbox"
+                        :class="{ 'tool-locked': isSales && SALES_REQUIRED_TOOLS.includes(t.info.name) }"
+                        :data-testid="`tool-${t.info.name}`"
+                        @update:model-value="v => setTool(t.info.name, !!v)"
+                      >
+                        <template #label>
+                          <span class="tool-label">
+                            <span class="tool-name">{{ toolLabel(t.info.name) }}</span>
+                            <code class="tool-code">{{ toolCode(t.info.name) }}</code>
+                            <v-chip v-if="t.info.writes" size="x-small" color="warning" variant="tonal">{{ $t('ag_tool_writes') }}</v-chip>
+                            <v-chip v-if="!t.usable" size="x-small" color="error" variant="tonal">{{ $t('ag_tool_not_for_audience') }}</v-chip>
+                            <v-chip v-if="isSales && SALES_REQUIRED_TOOLS.includes(t.info.name)" size="x-small" color="deep-orange" variant="tonal">{{ $t('ag_sales_tools_required') }}</v-chip>
+                          </span>
+                        </template>
+                      </v-checkbox>
+                      <span class="tool-help"><ToolHelp :name="t.info.name" /></span>
+                    </div>
                   </div>
-                </v-card>
-              </v-col>
-            </v-row>
-            <v-card variant="outlined" class="tool-group-card pa-3 mt-3">
-              <v-switch
-                v-model="draft.options.sepay_lookup"
-                :disabled="readonly || !sepayEligible"
-                :label="$t('ag_sepay_lookup')"
-                :error-messages="errors['options.sepay_lookup']"
-                color="primary"
-                density="compact"
-                hide-details="auto"
-                data-testid="agent-sepay-lookup"
-              />
-              <div class="field-hint">{{ $t(sepayEligible ? 'ag_sepay_lookup_hint' : 'ag_sepay_lookup_unavailable') }}</div>
-            </v-card>
+                </v-expansion-panel-text>
+              </v-expansion-panel>
+            </v-expansion-panels>
+            <div v-if="toolQuery && visibleGroups.length === 0" class="field-hint py-4 text-center" data-testid="tool-search-empty">
+              {{ $t('ag_tools_search_empty', { q: toolQuery }) }}
+            </div>
+            <div v-if="errors['options.sepay_lookup']" class="text-error text-caption mt-2">{{ errors['options.sepay_lookup'] }}</div>
           </div>
 
           <!-- Runtime and flow -->
@@ -543,7 +591,8 @@ import type { Agent, AgentKind, AgentRevision, KnowledgeTag, ToolInfo, ToolRuleR
 import { SALES_REQUIRED_TOOLS, SALES_TOOL_GROUP, emptyAgent, errorCodeOf, fieldErrorOf } from './types'
 import {
   AGENT_KEY_PATTERN, AUDIENCES, FLOW_ID_PATTERN, MAX_PROMPT_CHARS,
-  diffLines, diffStats, groupTools, normalizeTags, slugify, toolLabelKey, unusableTools,
+  INTERNAL_FINANCE_GROUP, SEPAY_LOOKUP_TOOL, SEPAY_LOOKUP_TOOL_INFO,
+  diffLines, diffStats, foldText, groupTools, normalizeTags, slugify, toolLabelKey, unusableTools,
 } from './agentRules'
 
 const props = defineProps<{
@@ -609,12 +658,59 @@ const kindItems = computed<AgentKind[]>(() => props.kinds?.length ? props.kinds 
 const promptLength = computed(() => [...(draft.value.system_prompt || '')].length)
 // Sales mission tools belong to Sales agents only: other agents never see
 // them, and a Sales agent always has the required ones.
-const toolGroups = computed(() => groupTools(props.catalog, draft.value.tools, draft.value.audience)
-  .filter(g => isSales.value || g.group !== SALES_TOOL_GROUP))
 const sepayEligible = computed(() => !isSales.value && draft.value.audience === 'staff')
 watch(sepayEligible, eligible => {
   if (!eligible) delete draft.value.options.sepay_lookup
 })
+// Ticked tools, with SePay (kept in options.sepay_lookup) counted as one.
+const selectedTools = computed(() => draft.value.options.sepay_lookup === true
+  ? [...draft.value.tools, SEPAY_LOOKUP_TOOL] : draft.value.tools)
+function toolOn(name: string): boolean {
+  return name === SEPAY_LOOKUP_TOOL ? draft.value.options.sepay_lookup === true : draft.value.tools.includes(name)
+}
+function setTools(names: string[], on: boolean) {
+  const erp = names.filter(n => n !== SEPAY_LOOKUP_TOOL)
+  if (erp.length) {
+    draft.value.tools = on
+      ? [...new Set([...draft.value.tools, ...erp])]
+      : draft.value.tools.filter(n => !erp.includes(n))
+  }
+  if (names.includes(SEPAY_LOOKUP_TOOL)) {
+    if (on && sepayEligible.value) draft.value.options.sepay_lookup = true
+    else delete draft.value.options.sepay_lookup
+  }
+}
+function setTool(name: string, on: boolean) {
+  setTools([name], on)
+}
+// Sales mission tools belong to Sales agents only: other agents never see
+// them, and a Sales agent always has the required ones. A Sales agent never
+// reads SePay, so it does not see that entry either.
+const toolGroups = computed(() => groupTools(
+  isSales.value ? props.catalog : [...props.catalog, SEPAY_LOOKUP_TOOL_INFO],
+  selectedTools.value, draft.value.audience,
+).filter(g => isSales.value || g.group !== SALES_TOOL_GROUP))
+
+// Search narrows the panels to matching tools (by name, code or group, with
+// or without diacritics) and opens every panel that still has one.
+const toolQuery = ref<string | null>('')
+const visibleGroups = computed(() => {
+  const q = foldText(toolQuery.value || '')
+  if (!q) return toolGroups.value
+  return toolGroups.value.map(g => {
+    if (foldText(groupLabel(g.group)).includes(q)) return g
+    return { ...g, tools: g.tools.filter(x => foldText(`${toolLabel(x.info.name)} ${x.info.name}`).includes(q)) }
+  }).filter(g => g.tools.length > 0)
+})
+const openPanels = ref<string[]>([])
+const panelsModel = computed<string[]>({
+  get: () => (toolQuery.value ? visibleGroups.value.map(g => g.group) : openPanels.value),
+  set: v => { if (!toolQuery.value) openPanels.value = v },
+})
+const allPanelsOpen = computed(() => toolGroups.value.length > 0 && toolGroups.value.every(g => openPanels.value.includes(g.group)))
+function toggleAllPanels() {
+  openPanels.value = allPanelsOpen.value ? [] : toolGroups.value.map(g => g.group)
+}
 watch(() => [draft.value.kind, draft.value.tools.length] as const, () => applyKind(draft.value))
 function applyKind(a: Agent) {
   if (a.kind === 'sales') {
@@ -723,25 +819,59 @@ function groupHint(group: string): string {
   return te(key) ? t(key) : ''
 }
 
+const GROUP_ICONS: Record<string, string> = {
+  products: 'mdi-package-variant-closed',
+  orders: 'mdi-cart-outline',
+  customers: 'mdi-account-box-outline',
+  debt: 'mdi-cash-clock',
+  [INTERNAL_FINANCE_GROUP]: 'mdi-bank-outline',
+  reconciliation: 'mdi-file-compare',
+  kiotviet: 'mdi-storefront-outline',
+  knowledge: 'mdi-book-open-page-variant-outline',
+  complaints: 'mdi-alert-circle-outline',
+  internal_work: 'mdi-clipboard-check-outline',
+  [SALES_TOOL_GROUP]: 'mdi-handshake-outline',
+}
+function groupIcon(group: string): string {
+  return GROUP_ICONS[group] || 'mdi-toolbox-outline'
+}
+function toolsOf(group: string) {
+  return toolGroups.value.find(g => g.group === group)?.tools || []
+}
+function groupTotal(group: string): number {
+  return toolsOf(group).length
+}
+function groupSelectedCount(group: string): number {
+  return toolsOf(group).filter(x => toolOn(x.info.name)).length
+}
+// One line under the group name: the ticked tools, so a closed panel still
+// says what the agent may do.
+function groupSummary(group: string): string {
+  const on = toolsOf(group).filter(x => toolOn(x.info.name)).map(x => toolLabel(x.info.name))
+  return on.length ? on.join(' · ') : t('ag_tools_group_none')
+}
+function toolCode(name: string): string {
+  return name === SEPAY_LOOKUP_TOOL ? 'sepay_*' : name
+}
+
 function groupNames(group: string): string[] {
-  return toolGroups.value.find(g => g.group === group)?.tools.filter(x => x.usable).map(x => x.info.name) || []
+  return toolsOf(group).filter(x => x.usable).map(x => x.info.name)
 }
 function groupAllSelected(group: string): boolean {
   const names = groupNames(group)
-  return names.length > 0 && names.every(n => draft.value.tools.includes(n))
+  return names.length > 0 && names.every(toolOn)
 }
 function toggleGroup(group: string) {
-  const names = groupNames(group)
-  if (groupAllSelected(group)) {
-    draft.value.tools = draft.value.tools.filter(n => !names.includes(n))
-  } else {
-    draft.value.tools = [...new Set([...draft.value.tools, ...names])]
-  }
+  setTools(groupNames(group), !groupAllSelected(group))
 }
 function selectAllTools() {
-  draft.value.tools = props.catalog.filter(x => !x.hidden || draft.value.tools.includes(x.name))
-    .filter(x => toolGroups.value.some(g => g.tools.some(tt => tt.info.name === x.name && tt.usable)))
-    .map(x => x.name)
+  const usable = toolGroups.value.flatMap(g => g.tools.filter(x => x.usable).map(x => x.info.name))
+  draft.value.tools = props.catalog.filter(x => usable.includes(x.name)).map(x => x.name)
+  setTool(SEPAY_LOOKUP_TOOL, usable.includes(SEPAY_LOOKUP_TOOL))
+}
+function clearTools() {
+  draft.value.tools = []
+  setTool(SEPAY_LOOKUP_TOOL, false)
 }
 
 function onNameInput(name: string) {
@@ -765,6 +895,8 @@ async function load() {
   revisions.value = []
   revisionsLoaded.value = false
   selectedRevision.value = null
+  toolQuery.value = ''
+  openPanels.value = []
   if (isNew.value) {
     draft.value = { ...emptyAgent(), kind: kindItems.value[0] }
     applyKind(draft.value)
@@ -1081,8 +1213,42 @@ defineExpose({ draft, errors, save, validate, restoreRevision, loadRevisions, re
   font-size: 0.875rem;
   line-height: 1.6;
 }
-.tool-group-card {
+.tool-search {
+  flex: 1 1 240px;
+  max-width: 360px;
+}
+/* Tool groups: one bordered list of accordion rows. */
+.tool-panels {
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   border-radius: 10px;
+  overflow: hidden;
+}
+.tool-panel + .tool-panel {
+  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.tool-panel :deep(.v-expansion-panel__shadow) {
+  display: none;
+}
+.tool-panel-title {
+  min-height: 56px !important;
+  padding: 10px 16px;
+}
+.tool-panel :deep(.v-expansion-panel-title--active) {
+  background: rgba(var(--v-theme-primary), 0.04);
+}
+.tool-panel :deep(.v-expansion-panel-text__wrapper) {
+  padding: 8px 16px 14px;
+}
+.tool-panel-summary {
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: rgba(var(--v-theme-on-surface), 0.6);
+}
+/* Tools of an open group in two columns on wide screens, one on phones. */
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  column-gap: 16px;
 }
 /* One tool per row: checkbox, then the label (name, code, tags) wrapping
    in its own column, then the help icon. All top-aligned with the first

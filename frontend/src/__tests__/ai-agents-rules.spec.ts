@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  diffLines, diffStats, groupTools, moveItem, normalizeTags, pickAgent, silentAudiences, slugify, unusableTools,
+  diffLines, diffStats, foldText, groupTools, moveItem, normalizeTags, pickAgent, silentAudiences, slugify, unusableTools,
 } from '../components/ai-agents/agentRules'
 import type { ToolInfo } from '../components/ai-agents/types'
 
@@ -18,6 +18,11 @@ describe('agent rules', () => {
     expect(slugify('Bot công nợ Đà Nẵng')).toBe('bot-cong-no-da-nang')
     expect(slugify('  Trợ lý — sản phẩm/kho  ')).toBe('tro-ly-san-pham-kho')
     expect(slugify('a'.repeat(80))).toHaveLength(63)
+  })
+
+  it('folds Vietnamese text for tool search', () => {
+    expect(foldText('  Công nợ ĐẾN HẠN ')).toBe('cong no den han')
+    expect(foldText('Tài chính nội bộ').includes(foldText('tai chinh'))).toBe(true)
   })
 
   it('groups tools in a fixed order and hides hidden tools unless selected', () => {
