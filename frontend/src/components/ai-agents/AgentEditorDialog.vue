@@ -329,6 +329,17 @@
             <div v-if="errors['options.sepay_lookup']" class="text-error text-caption mt-2">{{ errors['options.sepay_lookup'] }}</div>
           </div>
 
+          <BrowserAgentSettings
+            v-if="canViewBrowserSettings"
+            :key="`${tenantId}:${agentId}`"
+            :tenant-id="tenantId"
+            :agent-id="agentId"
+            :runtime="draft.runtime"
+            :readonly="readonly"
+            @notify="(text, color) => emit('notify', text, color)"
+            @grant-saved="emit('grant-saved')"
+          />
+
           <!-- Runtime and flow -->
           <div class="form-section">
             <div class="section-title mb-3">
@@ -587,6 +598,8 @@ import AIModelIcon from '../AIModelIcon.vue'
 import ToolHelp from './ToolHelp.vue'
 import { type AIProvider, ensureModelCatalog, isAIProvider, isModelCatalogLoading, modelOptionsFor } from '../../composables/aiModelCatalog'
 import PromptPreviewDialog from './PromptPreviewDialog.vue'
+import BrowserAgentSettings from './BrowserAgentSettings.vue'
+import { useAuthStore } from '../../stores/auth'
 import type { Agent, AgentKind, AgentRevision, KnowledgeTag, ToolInfo, ToolRuleRef } from './types'
 import { SALES_REQUIRED_TOOLS, SALES_TOOL_GROUP, emptyAgent, errorCodeOf, fieldErrorOf } from './types'
 import {
@@ -621,9 +634,13 @@ const emit = defineEmits<{
   saved: [agent: Agent]
   deleted: [id: string]
   notify: [text: string, color: string]
+  'grant-saved': []
 }>()
 
 const { t, te } = useI18n()
+const authStore = useAuthStore()
+const canViewBrowserSettings = computed(() =>
+  ['owner', 'admin'].includes(authStore.tenantPerms.role) && authStore.canView('ai_agent_management'))
 
 const tab = ref<'config' | 'revisions'>('config')
 const draft = ref<Agent>(emptyAgent())

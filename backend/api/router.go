@@ -22,7 +22,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/mcp"
 )
 
-func SetupRouter(cfg *config.Config) *gin.Engine {
+func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.Engine {
 	kiotViet := handlers.NewKiotVietAdmin(cfg)
 	if cfg.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)
@@ -249,6 +249,9 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 		// Tenant-scoped routes
 		tenant := authed.Group("/tenants/:tenantId")
 		tenant.Use(middleware.TenantContext())
+		if len(browser) > 0 && browser[0] != nil {
+			browser[0].Register(tenant)
+		}
 		handlers.RegisterDropshipRoutes(api, tenant, cfg.EncryptionKey)
 		{
 			tenant.GET("", handlers.GetTenant)

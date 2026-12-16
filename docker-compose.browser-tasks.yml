@@ -1,0 +1,66 @@
+services:
+  app:
+    environment:
+      BROWSER_TASK_RUNNER_URL: http://browser-mcp-runner:8080
+      BROWSER_MCP_RUNNER_TOKEN: ${BROWSER_MCP_RUNNER_TOKEN:?set a private runner token}
+      BROWSER_TASK_SETTINGS_JSON: "${BROWSER_TASK_SETTINGS_JSON:-}"
+      BROWSER_TASK_ARTIFACTS_DIR: /var/lib/cqa-browser-artifacts
+    networks:
+      - default
+      - browser_control
+    volumes:
+      - browser_artifacts:/var/lib/cqa-browser-artifacts:ro
+    depends_on:
+      - browser-mcp-runner
+
+  browser-mcp-runner:
+    build: ./browser-mcp-runner
+    init: true
+    restart: unless-stopped
+    shm_size: 512m
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=${BROWSER_MCP_SECCOMP_PROFILE:?set a path to Playwright Chromium seccomp profile}
+    environment:
+      BROWSER_MCP_RUNNER_TOKEN: ${BROWSER_MCP_RUNNER_TOKEN:?set a private runner token}
+      BROWSER_MCP_ALLOWED_ORIGINS: ${BROWSER_MCP_ALLOWED_ORIGINS:?configure exact HTTPS origins}
+      BROWSER_MCP_MAX_SESSIONS: ${BROWSER_MCP_MAX_SESSIONS:-2}
+      BROWSER_MCP_MAX_PARKED_SESSIONS: ${BROWSER_MCP_MAX_PARKED_SESSIONS:-4}
+      BROWSER_MCP_RETENTION_HOURS: ${BROWSER_MCP_RETENTION_HOURS:-168}
+      BROWSER_MCP_PROXY_URL: http://browser-egress:3128
+    networks:
+      - browser_control
+      - browser_egress
+    volumes:
+      - browser_profiles:/var/lib/cqa-browser-mcp
+      - browser_artifacts:/var/lib/cqa-browser-mcp/artifacts
+    depends_on:
+      - browser-egress
+
+  browser-egress:
+    image: node:22-bookworm-slim
+    command: ["node", "/app/egress.mjs"]
+    user: node
+    init: true
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      BROWSER_MCP_ALLOWED_ORIGINS: ${BROWSER_MCP_ALLOWED_ORIGINS:?configure exact HTTPS origins}
+    networks:
+      - browser_egress
+      - browser_public
+    volumes:
+      - ./browser-mcp-runner/egress.mjs:/app/egress.mjs:ro
+
+networks:
+  browser_control:
+    internal: true
+  browser_egress:
+    internal: true
+  browser_public:
+
+volumes:
+  browser_profiles:
+  browser_artifacts:

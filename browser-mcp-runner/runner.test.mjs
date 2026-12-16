@@ -1,0 +1,330 @@
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { once } from 'node:events'
+import { access, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createRunner, readConfig } from './server.mjs'
+
+const token = randomBytes(32).toString('hex')
+
+test('runner config requires explicit site origins and production egress proxy', () => {
+  const config = {
+    BROWSER_MCP_RUNNER_TOKEN: token,
+    BROWSER_MCP_DATA_DIR: '/runner/data',
+    BROWSER_MCP_ALLOWED_ORIGINS: 'https://crm.example.com, https://sso.example.com',
+    BROWSER_MCP_PROXY_URL: 'http://browser-proxy:3128',
+  }
+  assert.deepEqual(readConfig(config).origins, ['https://crm.example.com', 'https://sso.example.com'])
+  assert.equal(readConfig(config).retentionMs, 168 * 3600000)
+  assert.equal(readConfig({ ...config, BROWSER_MCP_RETENTION_HOURS: '96' }).retentionMs, 96 * 3600000)
+  assert.throws(() => readConfig({ ...config, BROWSER_MCP_RETENTION_HOURS: '48' }), /retention hours/)
+  for (const origin of ['*', 'https://127.0.0.1', 'http://crm.example.com', 'https://crm.example.com/path']) {
+    assert.throws(() => readConfig({ ...config, BROWSER_MCP_ALLOWED_ORIGINS: origin }))
+  }
+  assert.throws(() => readConfig({ ...config, BROWSER_MCP_PROXY_URL: '' }), /egress proxy/)
+})
+
+test('session auth, path validation, capacity, and generation fencing', { timeout: 10000 }, async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'browser-runner-unit-'))
+  const events = []
+  const upstream = createServer((request, response) => {
+    response.writeHead(200, {
+      'content-type': 'application/json',
+      'mcp-session-id': 'upstream-id',
+      'set-cookie': 'private=1',
+    }).end(JSON.stringify({
+      url: request.url,
+      authorization: request.headers.authorization,
+      protocol: request.headers['mcp-protocol-version'],
+    }))
+  })
+  upstream.listen(0, '127.0.0.1')
+  await once(upstream, 'listening')
+  const fakeLaunch = async (_config, paths) => {
+    events.push(['launch', paths])
+    let exited
+    return {
+      port: upstream.address().port,
+      exited: new Promise((resolve) => { exited = resolve }),
+      stop: async () => {
+        events.push(['stop', paths])
+        exited()
+      },
+    }
+  }
+  const config = { dataDir, token, maxSessions: 2, origins: ['https://crm.example.com'] }
+  let runner = createRunner(config, fakeLaunch)
+  t.after(async () => {
+    await runner.close()
+    await new Promise((resolve) => upstream.close(resolve))
+    await rm(dataDir, { recursive: true, force: true })
+  })
+
+  async function start() {
+    runner.server.listen(0, '127.0.0.1')
+    await once(runner.server, 'listening')
+    return 'http://127.0.0.1:' + runner.server.address().port
+  }
+
+  let url = await start()
+  const auth = { authorization: 'Bearer ' + token }
+  const session = (tenant, task, lease, headers = auth) => fetch(url + '/sessions', {
+    method: 'POST',
+    headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify({ tenant_id: tenant, task_id: task, lease_id: lease }),
+  })
+  assert.equal((await session('A', 'one', '1', {})).status, 401)
+  assert.equal((await session('..', 'one', '1')).status, 400)
+  assert.equal((await session('A', '../one', '1')).status, 400)
+  assert.equal((await session('A', 'one', '0')).status, 400)
+
+  const first = await session('A', 'one', '1')
+  assert.equal(first.status, 201)
+  const { session_id: initial } = await first.json()
+  assert.equal((await (await session('A', 'one', '1')).json()).session_id, initial)
+
+  const second = await session('B', 'one', '2')
+  assert.equal(second.status, 201)
+  assert.equal((await session('A', 'two', '1')).status, 429)
+  assert.equal(events[0][1].profile, join(dataDir, 'profiles', 'A', 'one'))
+  assert.equal(events[0][1].output, join(dataDir, 'artifacts', 'A', 'one'))
+  assert.equal(events[1][1].profile, join(dataDir, 'profiles', 'B', 'one'))
+
+  const replacement = await session('A', 'one', '3')
+  assert.equal(replacement.status, 201)
+  const { session_id: current } = await replacement.json()
+  assert.notEqual(current, initial)
+  assert.deepEqual(events.map(([event]) => event), ['launch', 'launch', 'stop', 'launch'])
+  assert.equal((await session('A', 'one', '1')).status, 409)
+  assert.equal((await fetch(url + '/sessions/' + initial + '/mcp', { headers: auth })).status, 404)
+
+  await fetch(url + '/sessions/' + initial, { method: 'DELETE', headers: auth })
+  const forwarded = await fetch(url + '/sessions/' + current + '/mcp?sample=1', {
+    headers: { ...auth, 'mcp-protocol-version': '2025-03-26' },
+  })
+  assert.equal(forwarded.headers.get('mcp-session-id'), 'upstream-id')
+  assert.equal(forwarded.headers.get('set-cookie'), null)
+  assert.deepEqual(await forwarded.json(), { url: '/mcp?sample=1', protocol: '2025-03-26' })
+  assert.equal((await fetch(url + '/sessions/' + current + '/mcp')).status, 401)
+
+  await runner.close()
+  runner = createRunner(config, fakeLaunch)
+  url = await start()
+  assert.equal((await session('A', 'one', '2')).status, 409)
+  assert.equal((await session('A', 'one', '4')).status, 201)
+})
+
+test('parking does not wait for another task to start Chromium', { timeout: 10000 }, async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'browser-runner-park-'))
+  const started = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const runner = createRunner({ dataDir, token, maxSessions: 2 }, async (_, paths) => {
+    if (paths.profile.endsWith('/slow')) {
+      started.resolve()
+      await resume.promise
+    }
+    return { exited: new Promise(() => {}), stop: async () => {} }
+  })
+  t.after(async () => {
+    resume.resolve()
+    await runner.close()
+    await rm(dataDir, { recursive: true, force: true })
+  })
+  runner.server.listen(0, '127.0.0.1')
+  await once(runner.server, 'listening')
+  const url = 'http://127.0.0.1:' + runner.server.address().port + '/sessions'
+  const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' }
+  const open = task => fetch(url, { method: 'POST', headers,
+    body: JSON.stringify({ tenant_id: 'A', task_id: task, lease_id: '1' }) })
+  const first = await (await open('first')).json()
+  const slow = open('slow')
+  await started.promise
+  const parked = await fetch(url + '/' + first.session_id + '/park', {
+    method: 'POST', headers, signal: AbortSignal.timeout(2000),
+  })
+  assert.equal(parked.status, 204)
+  resume.resolve()
+  assert.equal((await slow).status, 201)
+})
+
+test('runner reaps a session whose caller never initializes MCP', { timeout: 10000 }, async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'browser-runner-idle-'))
+  let stopped
+  const launched = new Promise((resolve) => { stopped = resolve })
+  const runner = createRunner({ dataDir, token, maxSessions: 1, idleMs: 100 }, async () => {
+    let exited
+    return {
+      port: 1,
+      exited: new Promise((resolve) => { exited = resolve }),
+      stop: async () => { exited(true); stopped() },
+    }
+  })
+  runner.server.listen(0, '127.0.0.1')
+  await once(runner.server, 'listening')
+  t.after(async () => {
+    await runner.close()
+    await rm(dataDir, { recursive: true, force: true })
+  })
+  const url = 'http://127.0.0.1:' + runner.server.address().port + '/sessions'
+  const open = async (task) => fetch(url, {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ tenant_id: 'A', task_id: task, lease_id: '1' }),
+  })
+  assert.equal((await open('abandoned')).status, 201)
+  await launched
+  assert.equal((await open('replacement')).status, 201)
+})
+
+test('parallel sessions, parked forms and a failed cleanup stay isolated', async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'browser-capacity-'))
+  let launches = 0
+  const runner = createRunner({ dataDir, token, maxSessions: 2, maxParked: 2, origins: [] }, async () => {
+    const fail = launches++ === 0
+    let exited
+    return {
+      port: 1, exited: new Promise(resolve => { exited = resolve }),
+      stop: async () => {
+        exited(!fail)
+        if (fail) throw new Error('fixture failed to stop')
+      },
+    }
+  })
+  runner.server.listen(0, '127.0.0.1')
+  await once(runner.server, 'listening')
+  t.after(async () => {
+    await runner.close()
+    await rm(dataDir, { recursive: true, force: true })
+  })
+  const base = 'http://127.0.0.1:' + runner.server.address().port
+  const request = (path, method='GET', body) => fetch(base + path, {
+    method, headers: { authorization: 'Bearer ' + token }, body,
+  })
+  const open = (task) => request('/sessions', 'POST', JSON.stringify({tenant_id:'A',task_id:task,lease_id:'1'}))
+  const first = await (await open('one')).json()
+  const second = await (await open('two')).json()
+  for (const session of [first, second]) {
+    assert.equal((await request('/sessions/' + session.session_id + '/park', 'POST')).status, 204)
+  }
+  const batch = await Promise.all(Array.from({length: 10}, (_, i) => open('batch-' + i)))
+  const running = batch.filter(r => r.status === 201)
+  assert.equal(running.length, 2)
+  assert.equal(batch.filter(r => r.status === 429).length, 8)
+  const health = await (await request('/health')).json()
+  assert.equal(health.active, 2)
+  assert.equal(health.parked, 2)
+  assert.equal((await open('two')).status, 429)
+  await request('/tasks/A/one/1', 'DELETE')
+  for (const item of running) await request('/sessions/' + (await item.json()).session_id, 'DELETE')
+  assert.equal((await (await open('two')).json()).session_id, second.session_id)
+  assert.equal((await open('fresh')).status, 201)
+  assert.equal((await open('one')).status, 503)
+})
+
+test('retention removes old inactive task state and preserves live profiles and unsafe paths', { timeout: 10000 }, async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'browser-retention-'))
+  const launch = async (_config, { profile }) => {
+    let exited
+    return {
+      port: 1,
+      exited: new Promise((resolve) => { exited = resolve }),
+      stop: async () => {
+        const clean = !profile.endsWith('/quarantined')
+        exited(clean)
+        if (!clean) throw new Error('fixture browser cleanup failed')
+      },
+    }
+  }
+  const runner = createRunner({
+    dataDir, token, maxSessions: 3, retentionMs: 1000, retentionScanMs: 20,
+  }, launch)
+  runner.server.listen(0, '127.0.0.1')
+  await once(runner.server, 'listening')
+  t.after(async () => {
+    await runner.close()
+    await rm(dataDir, { recursive: true, force: true })
+  })
+  const url = 'http://127.0.0.1:' + runner.server.address().port
+  const request = (path, method, body) => fetch(url + path, {
+    method, headers: { authorization: 'Bearer ' + token }, body: body && JSON.stringify(body),
+  })
+  const open = async (task) => {
+    const response = await request('/sessions', 'POST', { tenant_id: 'tenant', task_id: task, lease_id: '1' })
+    assert.equal(response.status, 201)
+    return (await response.json()).session_id
+  }
+  const lease = (task) => join(dataDir, 'leases', 'tenant', task)
+  const artifact = (task) => join(dataDir, 'artifacts', 'tenant', task)
+  const profile = (task) => join(dataDir, 'profiles', 'tenant', task)
+  const aged = new Date('2000-01-01T00:00:00Z')
+  const active = await open('active')
+  const parked = await open('parked')
+  const quarantined = await open('quarantined')
+  assert.ok(active)
+  assert.equal((await request('/sessions/' + parked + '/park', 'POST')).status, 204)
+  assert.equal((await request('/sessions/' + quarantined, 'DELETE')).status, 204)
+  for (const task of ['active', 'parked', 'quarantined']) {
+    await utimes(lease(task), aged, aged)
+  }
+
+  await mkdir(profile('unsafe'))
+  await writeFile(join(profile('unsafe'), 'keep'), 'keep')
+  await symlink(profile('unsafe'), artifact('unsafe'))
+  await writeFile(lease('unsafe'), '1')
+  await utimes(lease('unsafe'), aged, aged)
+
+  await mkdir(artifact('expired'))
+  await mkdir(profile('expired'))
+  await writeFile(join(profile('expired'), 'old-file'), 'old data')
+  await writeFile(lease('expired'), '1')
+  await utimes(lease('expired'), aged, aged)
+  for (;;) {
+    try {
+      await access(lease('expired'))
+      await delay(20)
+    } catch (error) {
+      assert.equal(error.code, 'ENOENT')
+      break
+    }
+  }
+  await Promise.all([lease('expired'), profile('expired'), artifact('expired')].map((path) =>
+    assert.rejects(access(path), { code: 'ENOENT' })))
+  await Promise.all([
+    lease('active'), profile('active'), lease('parked'), profile('parked'), lease('quarantined'), profile('quarantined'),
+    lease('unsafe'), join(profile('unsafe'), 'keep'),
+  ].map((path) => access(path)))
+})
+
+test('a saturated process limit requests recovery only after every slot is quarantined', { timeout: 10000 }, async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'browser-runner-recovery-'))
+  let recover
+  const recovered = new Promise((resolve) => { recover = resolve })
+  const runner = createRunner({ dataDir, token, maxSessions: 1, maxParked: 0, onExhausted: recover }, async () => ({
+    port: 1,
+    exited: new Promise(() => {}),
+    stop: async () => { throw new Error('fixture cleanup failure') },
+  }))
+  runner.server.listen(0, '127.0.0.1')
+  await once(runner.server, 'listening')
+  t.after(async () => {
+    await runner.close()
+    await rm(dataDir, { recursive: true, force: true })
+  })
+  const url = 'http://127.0.0.1:' + runner.server.address().port
+  const request = (path, method, body) => fetch(url + path, {
+    method, headers: { authorization: 'Bearer ' + token }, body: body && JSON.stringify(body),
+  })
+  const open = (task) => request('/sessions', 'POST', { tenant_id: 'tenant', task_id: task, lease_id: '1' })
+  for (const task of ['first', 'second']) {
+    const response = await open(task)
+    assert.equal(response.status, 201)
+    const { session_id: id } = await response.json()
+    assert.equal((await request('/sessions/' + id, 'DELETE')).status, 204)
+  }
+  await recovered
+  assert.equal((await open('third')).status, 503)
+})

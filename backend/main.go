@@ -229,7 +229,18 @@ func main() {
 	}
 
 	// Setup router
-	router := api.SetupRouter(cfg)
+	browserCtx, stopBrowser := context.WithCancel(context.Background())
+	browserAPI, browserQueue, browserErr := startBrowserTasks(browserCtx, cfg)
+	if browserErr != nil {
+		log.Printf("Browser Tasks unavailable: %v", browserErr)
+	}
+	defer func() {
+		stopBrowser()
+		if browserQueue != nil {
+			browserQueue.Close()
+		}
+	}()
+	router := api.SetupRouter(cfg, browserAPI)
 
 	// Start server
 	log.Printf("CQA server starting on %s (env: %s)", cfg.ListenAddr(), cfg.Env)

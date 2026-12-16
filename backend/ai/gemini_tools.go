@@ -33,6 +33,9 @@ func (g *GeminiProvider) ChatWithTools(ctx context.Context, req ToolChatRequest)
 
 func geminiToolConfig(req ToolChatRequest) *genai.GenerateContentConfig {
 	cfg := &genai.GenerateContentConfig{}
+	if req.MaxOutputTokens > 0 {
+		cfg.MaxOutputTokens = int32(min(req.MaxOutputTokens, 1<<31-1))
+	}
 	if strings.TrimSpace(req.System) != "" {
 		cfg.SystemInstruction = genai.NewContentFromText(req.System, genai.RoleUser)
 	}
