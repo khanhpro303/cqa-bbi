@@ -36,6 +36,55 @@ Sau khi deploy, mở node **MCP Tools** trong cả hai flow v2 trên Langflow v�
 mới danh sách tool để agent thấy `search_knowledge`. Mỗi lần sửa mô tả công cụ
 trong AI Engine cũng cần làm mới như vậy.
 
+## Chuyển hướng dẫn bảo hành và đổi trả từ prompt
+
+Trợ lý có công cụ `search_knowledge` tra kho này khi được hỏi thông tin về
+bảo hành, phí sửa hoặc phụ tùng, đổi hàng, trả hàng hay hoàn tiền. Một thông
+báo sản phẩm hỏng hoặc yêu cầu xử lý cụ thể vẫn đi theo luồng tiếp nhận đang
+cấu hình trên kênh.
+
+1. Trong **Tài liệu chatbot → Nhập văn bản**, đưa phần chính sách hoặc quy trình
+   đã duyệt vào tài liệu riêng theo đối tượng **Khách và nhân viên** hoặc **Chỉ
+   nhân viên**. Nếu trợ lý lọc theo nhãn, gắn ít nhất một nhãn mà trợ lý đó dùng.
+   Dùng nguồn đã duyệt cho điều kiện, thời hạn, mức phí và ngoại lệ.
+2. Dùng **Tìm tài liệu** để kiểm tra với tư cách khách và nhân viên. Xác nhận
+   kết quả đúng sản phẩm, đúng đối tượng và đủ căn cứ cho câu hỏi. Với Langflow,
+   xác nhận flow của từng tầng có `search_knowledge` trong node MCP Tools.
+3. Trong **Agents AI**, mở **Xem prompt cuối cùng** để kiểm tra mục **Trả lời
+   dựa trên tài liệu** khi trợ lý có quyền tra tài liệu. Nếu tenant đã tùy chỉnh
+   mục này trong **AI Engine**, đối chiếu bản tùy chỉnh với hướng dẫn tra cứu
+   mới. Xóa đúng phần nghiệp vụ đã chuyển khỏi prompt của trợ lý, rồi lưu để
+   ghi phiên bản. Bản lưu trước có thể đưa lại vào bản soạn trong **Lịch sử
+   phiên bản**. Chức năng **Chép lại từ AI Engine** có thể ghi đè prompt đã sửa.
+4. Thử hỏi phí cho một sản phẩm cụ thể, điều kiện đổi trả chưa có trong tài liệu
+   và một câu riêng về tồn kho trong **Agents AI → Thử**. Kiểm tra lượt hỏi
+   chính sách gọi kho tài liệu, câu về tồn kho dùng ERP nếu có quyền và câu thiếu
+   nguồn nêu đúng phần cần xác nhận. Kiểm tra cả cấu hình Zalo OA và Zalo cá nhân
+   trên môi trường thử.
+
+### Mẫu nội dung để nhập
+
+**Tiêu đề**
+
+Bảo hành, phí sửa chữa, phí phụ tùng và đổi trả
+
+**Nhãn**
+
+bảo hành, đổi trả
+
+**Nội dung**
+
+> Khi khách hỏi cụ thể tiền sửa chữa hoặc tiền phụ tùng trong một yêu cầu bảo
+> hành, nêu mức phí đã xác nhận trước. Nếu khách hỏi vì sao trường hợp đó
+> không được bảo hành, giải thích theo điều kiện bảo hành áp dụng.
+>
+> Điều kiện đổi hàng, trả hàng và hoàn tiền phụ thuộc vào chính sách áp dụng
+> cho giao dịch. Nếu chưa có nguồn xác nhận mức phí, điều kiện hoặc thời hạn,
+> báo rõ thông tin cần kiểm tra.
+
+Mẫu này mô tả cách cung cấp thông tin. Mức phí và điều kiện cụ thể lấy từ
+tài liệu đã duyệt cho sản phẩm hoặc giao dịch.
+
 ## Lưu trữ
 
 - MySQL là nguồn gốc: `knowledge_documents` (một dòng một tài liệu) và
