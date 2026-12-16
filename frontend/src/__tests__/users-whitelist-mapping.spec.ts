@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   post: vi.fn(),
   put: vi.fn(),
   delete: vi.fn(),
+  updateRole: vi.fn(),
+  authRole: 'admin',
   users: [
     { user_id: 'u-chau', name: 'Nguyễn Châu', email: 'chau@bbi.vn', role: 'member', permissions: '' },
     { user_id: 'u-minh', name: 'Trần Minh', email: 'minh@bbi.vn', role: 'member', permissions: '' },
@@ -32,7 +34,7 @@ vi.mock('../composables/useTenantEvents', () => ({
 vi.mock('../stores/auth', () => ({
   useAuthStore: () => ({
     user: { id: 'admin-1' },
-    tenantPerms: { role: 'admin', permissions: '' },
+    tenantPerms: { role: mocks.authRole, permissions: '' },
   }),
 }))
 vi.mock('../stores/users', () => ({
@@ -40,7 +42,7 @@ vi.mock('../stores/users', () => ({
     users: mocks.users,
     fetchUsers: vi.fn().mockResolvedValue(undefined),
     inviteUser: vi.fn(),
-    updateRole: vi.fn(),
+    updateRole: mocks.updateRole,
     removeUser: vi.fn(),
   }),
 }))
@@ -261,4 +263,53 @@ describe('Users view Zalo whitelist mapping', () => {
     expect(userFilter('', 'chau@bbi.vn', { raw: userOpts[0] })).toBe(true)
     expect(userFilter('', 'unknown', { raw: userOpts[0] })).toBe(false)
   })
+})
+
+it('lets only the Owner edit an Admin’s AI grants and preserves read access when enabling edit', async () => {
+  const admin = { user_id: 'u-admin', name: 'Workspace Admin', email: 'admin@example.test', role: 'admin', permissions: '{"ai_engines":"r"}' }
+  mocks.get.mockResolvedValue({ data: [] })
+  mocks.updateRole.mockReset().mockResolvedValue(undefined)
+  mocks.users.push(admin)
+  const mountUsers = () => shallowMount(Users, {
+    global: {
+      mocks: { $t: (key: string) => key },
+      renderStubDefaultSlot: true,
+      stubs: {
+        VCheckboxBtn: defineComponent({
+          props: { modelValue: Boolean },
+          emits: ['update:modelValue'],
+          setup: (props, { emit }) => () => h('input', {
+            type: 'checkbox',
+            checked: props.modelValue,
+            onChange: (event: Event) => emit('update:modelValue', (event.target as HTMLInputElement).checked),
+          }),
+        }),
+      },
+    },
+  })
+  try {
+    const unprivileged = mountUsers()
+    expect(unprivileged.find('[data-testid="user-permissions-u-admin"]').exists()).toBe(false)
+    unprivileged.unmount()
+
+    mocks.authRole = 'owner'
+    const owner = mountUsers()
+    await owner.get('[data-testid="user-permissions-u-admin"]').trigger('click')
+    const row = owner.get('[data-testid="permission-ai_engines"]')
+    expect(owner.find('[data-testid="permission-settings"]').exists()).toBe(false)
+    const read = row.get<HTMLInputElement>('input[aria-label="AI Engines — view"]')
+    const write = row.get<HTMLInputElement>('input[aria-label="AI Engines — edit"]')
+    expect(read.element.checked).toBe(true)
+    expect(write.element.checked).toBe(false)
+    await write.setValue(true)
+    expect(read.element.checked).toBe(true)
+    await owner.get('[data-testid="save-user-permissions"]').trigger('click')
+    expect(mocks.updateRole).toHaveBeenCalledWith('t1', admin.user_id, 'admin', JSON.stringify({
+      ai_engines: 'rw', ai_agent_management: '', ai_configuration: '', sales_agent_management: '',
+    }))
+    owner.unmount()
+  } finally {
+    mocks.authRole = 'admin'
+    mocks.users.pop()
+  }
 })

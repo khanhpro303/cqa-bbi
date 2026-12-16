@@ -65,3 +65,25 @@ func TestRequireAnyPermissionRejectsBadPair(t *testing.T) {
 	}()
 	RequireAnyPermission("settings")
 }
+
+func TestProtectedAIPermissions(t *testing.T) {
+	for _, resource := range []string{"ai_engines", "ai_configuration", "ai_agent_management", "sales_agent_management"} {
+		for _, tc := range []struct {
+			role, grant string
+			read, write bool
+		}{
+			{"owner", "", true, true},
+			{"admin", "", false, false},
+			{"admin", "r", true, false},
+			{"admin", "rw", true, true},
+			{"member", "rw", true, true},
+			{"member", "w", false, false},
+			{"viewer", "rw", false, false},
+		} {
+			perms := `{"` + resource + `":"` + tc.grant + `","settings":"rw","ai_agents":"rw"}`
+			if read, write := HasPermission(tc.role, perms, resource, "r"), HasPermission(tc.role, perms, resource, "w"); read != tc.read || write != tc.write {
+				t.Errorf("%s %s=%q: read=%t write=%t, want %t/%t", tc.role, resource, tc.grant, read, write, tc.read, tc.write)
+			}
+		}
+	}
+}

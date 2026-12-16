@@ -22,7 +22,11 @@ func TestAIAgentPromptPreviewMySQL(t *testing.T) {
 		t.Helper()
 		gin.SetMode(gin.TestMode)
 		r := gin.New()
-		r.POST("/p", func(c *gin.Context) { c.Set("tenant_id", tenant); AIAgentPromptPreview(c) })
+		r.POST("/p", func(c *gin.Context) {
+			c.Set("tenant_id", tenant)
+			c.Set("tenant_role", "owner")
+			AIAgentPromptPreview(c)
+		})
 		payload, _ := json.Marshal(body)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/p", bytes.NewReader(payload)))

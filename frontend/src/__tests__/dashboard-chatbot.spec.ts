@@ -26,24 +26,27 @@ function mountDashboard(role = '') {
   return { wrapper, auth, chatbot: useChatbotStore(pinia) }
 }
 
-const settingsCalls = () => mocks.get.mock.calls.filter(([url]) => url.endsWith('/settings'))
+const settingsCalls = () => mocks.get.mock.calls.filter(([url]) => url.endsWith('/chatbot/status'))
 
 describe('Dashboard chatbot status lifecycle', () => {
   beforeEach(() => {
     vi.stubGlobal('localStorage', { getItem: () => null })
     route.params.tenantId = 'tenant-1'
     mocks.get.mockReset().mockImplementation(async (url: string) => ({
-      data: url.endsWith('/settings') ? { settings: { chatbot_active: 'false' } } : {},
+      data: url.endsWith('/chatbot/status') ? { active: false } : {},
     }))
   })
 
-  it('loads when admin permissions arrive after mounting without remounting', async () => {
+  it('loads when the AI Engines grant arrives after mounting without remounting', async () => {
     const { wrapper, auth, chatbot } = mountDashboard()
     await flushPromises()
     expect(settingsCalls()).toHaveLength(0)
     auth.tenantPerms = { role: 'admin', permissions: {} }
     await flushPromises()
-    expect(settingsCalls()).toEqual([['/tenants/tenant-1/settings']])
+    expect(settingsCalls()).toHaveLength(0)
+    auth.tenantPerms = { role: 'admin', permissions: { ai_engines: 'r' } }
+    await flushPromises()
+    expect(settingsCalls()).toEqual([['/tenants/tenant-1/chatbot/status']])
     expect(chatbot.isLoaded('tenant-1')).toBe(true)
     expect(chatbot.isActive('tenant-1')).toBe(false)
     expect(chatbot.isLoading('tenant-1')).toBe(false)
@@ -53,10 +56,10 @@ describe('Dashboard chatbot status lifecycle', () => {
   it('loads once for an owner and refreshes when the tenant changes', async () => {
     const { wrapper, chatbot } = mountDashboard('owner')
     await flushPromises()
-    expect(settingsCalls()).toEqual([['/tenants/tenant-1/settings']])
+    expect(settingsCalls()).toEqual([['/tenants/tenant-1/chatbot/status']])
     route.params.tenantId = 'tenant-2'
     await flushPromises()
-    expect(settingsCalls()).toEqual([['/tenants/tenant-1/settings'], ['/tenants/tenant-2/settings']])
+    expect(settingsCalls()).toEqual([['/tenants/tenant-1/chatbot/status'], ['/tenants/tenant-2/chatbot/status']])
     expect(chatbot.isLoaded('tenant-2')).toBe(true)
     wrapper.unmount()
   })

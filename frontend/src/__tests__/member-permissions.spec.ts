@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { createPinia } from 'pinia'
+import { useUserStore } from '../stores/users'
 import { PERMISSION_GROUPS, PERMISSION_PRESETS, completePermissions, matchingPreset, parsePermissions, presetPermissions } from '../utils/memberPermissions'
 
 describe('member permission presets', () => {
@@ -35,4 +37,26 @@ describe('member permission presets', () => {
       expect(presetPermissions(preset.key)?.service_quality).toBe(preset.permissions.messages)
     }
   })
+})
+
+
+const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
+vi.mock('../api', () => ({ default: api }))
+
+it('keeps a delayed permission update out of the newly opened workspace', async () => {
+  const user = { user_id: 'same-user', name: 'Test user', email: 'user@example.test', role: 'member', permissions: '' }
+  api.get
+    .mockResolvedValueOnce({ data: [{ ...user }] })
+    .mockResolvedValueOnce({ data: [{ ...user }] })
+  let finishSave!: (value: { data: { permissions: string } }) => void
+  api.put.mockImplementationOnce(() => new Promise(resolve => { finishSave = resolve }))
+  const store = useUserStore(createPinia())
+
+  await store.fetchUsers('workspace-a')
+  const savingA = store.updateRole('workspace-a', user.user_id, 'admin', '{"ai_engines":"rw"}')
+  await store.fetchUsers('workspace-b')
+  finishSave({ data: { permissions: '{"ai_engines":"rw"}' } })
+  await savingA
+
+  expect(store.users).toEqual([user])
 })

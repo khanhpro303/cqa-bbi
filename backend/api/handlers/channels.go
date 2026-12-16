@@ -48,25 +48,26 @@ type CreateChannelRequest struct {
 }
 
 type ChannelResponse struct {
-	ID                     string                               `json:"id"`
-	TenantID               string                               `json:"tenant_id"`
-	ChannelType            string                               `json:"channel_type"`
-	Name                   string                               `json:"name"`
-	ExternalID             string                               `json:"external_id"`
-	AvatarURL              string                               `json:"avatar_url,omitempty"`
-	IsActive               bool                                 `json:"is_active"`
-	SupportsAutoReply      bool                                 `json:"supports_auto_reply"`
-	AutoReplyEnabled       bool                                 `json:"auto_reply_enabled"`
-	Metadata               string                               `json:"metadata"`
-	LastSyncAt             *time.Time                           `json:"last_sync_at"`
-	LastSyncStatus         string                               `json:"last_sync_status"`
-	ConversationCount      int64                                `json:"conversation_count"`
-	ImportEndpoint         string                               `json:"import_endpoint,omitempty"`
-	ImportEndpointInternal string                               `json:"import_endpoint_internal,omitempty"`
-	ImportSecret           string                               `json:"import_secret,omitempty"`
-	ImportSecretMasked     string                               `json:"import_secret_masked,omitempty"`
-	AccountOwners          []contracts.PersonalZaloAccountOwner `json:"account_owners,omitempty"`
-	CreatedAt              time.Time                            `json:"created_at"`
+	ID                        string                               `json:"id"`
+	TenantID                  string                               `json:"tenant_id"`
+	ChannelType               string                               `json:"channel_type"`
+	Name                      string                               `json:"name"`
+	ExternalID                string                               `json:"external_id"`
+	AvatarURL                 string                               `json:"avatar_url,omitempty"`
+	IsActive                  bool                                 `json:"is_active"`
+	SupportsAutoReply         bool                                 `json:"supports_auto_reply"`
+	AutoReplyEnabled          bool                                 `json:"auto_reply_enabled"`
+	HasLegacyLangflowOverride bool                                 `json:"has_legacy_langflow_override,omitempty"`
+	Metadata                  string                               `json:"metadata"`
+	LastSyncAt                *time.Time                           `json:"last_sync_at"`
+	LastSyncStatus            string                               `json:"last_sync_status"`
+	ConversationCount         int64                                `json:"conversation_count"`
+	ImportEndpoint            string                               `json:"import_endpoint,omitempty"`
+	ImportEndpointInternal    string                               `json:"import_endpoint_internal,omitempty"`
+	ImportSecret              string                               `json:"import_secret,omitempty"`
+	ImportSecretMasked        string                               `json:"import_secret_masked,omitempty"`
+	AccountOwners             []contracts.PersonalZaloAccountOwner `json:"account_owners,omitempty"`
+	CreatedAt                 time.Time                            `json:"created_at"`
 }
 
 func ListChannels(c *gin.Context) {
@@ -163,6 +164,9 @@ func CreateChannel(c *gin.Context) {
 		metadata, err := decodeMetadataObject(req.Metadata)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_metadata"})
+			return
+		}
+		if !mayWriteLegacyChannelLangflow(c, metadata) {
 			return
 		}
 		if _, exists := metadata[personalzaloalerts.ConfirmedGroupsKey]; exists {
@@ -383,6 +387,9 @@ func UpdateChannel(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_metadata", "details": err.Error()})
 			return
 		}
+		if !mayWriteLegacyChannelLangflow(c, incoming) {
+			return
+		}
 		if _, reserved := incoming[personalZaloSalesAssignmentKey]; reserved {
 			c.JSON(http.StatusForbidden, gin.H{"error": "reserved_metadata_key"})
 			return
@@ -470,6 +477,27 @@ func UpdateChannel(c *gin.Context) {
 				return
 			}
 			out, _ := json.Marshal(merged)
+			metadata = string(out)
+		default:
+			// The other channels replace metadata. Keep omitted legacy
+			// Langflow fields, which responses deliberately omit.
+			existing, err := decodeMetadataObject(channel.Metadata)
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_metadata", "details": err.Error()})
+				return
+			}
+			provided := make(map[string]bool)
+			for key := range incoming {
+				if legacy := canonicalLegacyChannelLangflowKey(key); legacy != "" {
+					provided[legacy] = true
+				}
+			}
+			for key, value := range existing {
+				if legacy := canonicalLegacyChannelLangflowKey(key); legacy != "" && !provided[legacy] {
+					incoming[key] = value
+				}
+			}
+			out, _ := json.Marshal(incoming)
 			metadata = string(out)
 		}
 		updates["metadata"] = metadata
@@ -1537,21 +1565,65 @@ func getFBPageToken(userToken string, targetPageID string) (pageID, pageToken, p
 	return pageID, pageToken, pageName, nil
 }
 
+var legacyChannelLangflowKeys = []string{
+	"langflow_api_url", "langflow_api_key", "langflow_flow_id", "langflow_public_flow_id",
+}
+
+// Legacy channel runtime settings are decoded into a struct by encoding/json,
+// which compares JSON field names case-insensitively.
+func canonicalLegacyChannelLangflowKey(key string) string {
+	for _, legacy := range legacyChannelLangflowKeys {
+		if strings.EqualFold(key, legacy) {
+			return legacy
+		}
+	}
+	return ""
+}
+
+func mayWriteLegacyChannelLangflow(c *gin.Context, metadata map[string]interface{}) bool {
+	if middleware.GetTenantRole(c) == "owner" {
+		return true
+	}
+	for key := range metadata {
+		if canonicalLegacyChannelLangflowKey(key) != "" {
+			c.JSON(http.StatusForbidden, gin.H{"error": "owner_required_for_legacy_langflow"})
+			return false
+		}
+	}
+	return true
+}
+
 func channelToResponse(ch models.Channel) ChannelResponse {
 	supportsAutoReply := channelSupportsAutoReply(ch.ChannelType)
+	metadata := "{}"
+	hasLegacyOverride := false
+	if parsed, err := decodeMetadataObject(ch.Metadata); err == nil {
+		for key, raw := range parsed {
+			if canonicalLegacyChannelLangflowKey(key) == "" {
+				continue
+			}
+			if value, ok := raw.(string); ok && strings.TrimSpace(value) != "" {
+				hasLegacyOverride = true
+			}
+			delete(parsed, key)
+		}
+		clean, _ := json.Marshal(parsed)
+		metadata = string(clean)
+	}
 	return ChannelResponse{
-		ID:                ch.ID,
-		TenantID:          ch.TenantID,
-		ChannelType:       ch.ChannelType,
-		Name:              ch.Name,
-		ExternalID:        ch.ExternalID,
-		IsActive:          ch.IsActive,
-		SupportsAutoReply: supportsAutoReply,
-		AutoReplyEnabled:  supportsAutoReply && channelAutoReplyEnabled(ch),
-		Metadata:          ch.Metadata,
-		LastSyncAt:        ch.LastSyncAt,
-		LastSyncStatus:    ch.LastSyncStatus,
-		CreatedAt:         ch.CreatedAt,
+		ID:                        ch.ID,
+		TenantID:                  ch.TenantID,
+		ChannelType:               ch.ChannelType,
+		Name:                      ch.Name,
+		ExternalID:                ch.ExternalID,
+		IsActive:                  ch.IsActive,
+		SupportsAutoReply:         supportsAutoReply,
+		AutoReplyEnabled:          supportsAutoReply && channelAutoReplyEnabled(ch),
+		HasLegacyLangflowOverride: hasLegacyOverride,
+		Metadata:                  metadata,
+		LastSyncAt:                ch.LastSyncAt,
+		LastSyncStatus:            ch.LastSyncStatus,
+		CreatedAt:                 ch.CreatedAt,
 	}
 }
 

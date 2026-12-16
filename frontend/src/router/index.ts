@@ -124,7 +124,7 @@ const router = createRouter({
           path: 'mcp',
           name: 'mcp',
           component: () => import('../views/MCPConnections.vue'),
-          meta: { perm: 'settings' },
+          meta: { anyPerm: ['settings', 'ai_agent_management'] },
         },
         {
           path: 'knowledge',
@@ -142,18 +142,19 @@ const router = createRouter({
           path: 'ai-engines',
           name: 'ai-engines',
           component: () => import('../views/AIEngines.vue'),
-          meta: { perm: 'settings' },
+          meta: { perm: 'ai_engines' },
         },
         {
           path: 'ai-agents',
           name: 'ai-agents',
           component: () => import('../views/AIAgents.vue'),
-          meta: { anyPerm: ['ai_agents', 'sales_agents', 'sales_missions'] },
-          beforeEnter: (to) => {
-            // SePay returns to the URL registered before the connection moved to AI Engines.
-            if (!sepayOAuthCallbackKeys.some(key => key in to.query)) return
-            return { name: 'ai-engines', params: to.params, query: to.query, hash: to.hash, replace: true }
-          },
+          meta: { anyPerm: ['ai_agent_management', 'sales_agent_management'] },
+        },
+        {
+          path: 'sales-missions',
+          name: 'sales-missions',
+          component: () => import('../views/AIAgents.vue'),
+          meta: { perm: 'sales_missions' },
         },
         {
           path: 'crm',
@@ -177,7 +178,7 @@ const router = createRouter({
           path: 'settings',
           name: 'settings',
           component: () => import('../views/Settings.vue'),
-          meta: { perm: 'settings' },
+          meta: { anyPerm: ['settings', 'ai_configuration'] },
         },
       ],
     },
@@ -249,6 +250,18 @@ router.beforeEach(async (to) => {
 
     if (to.meta.requiresDropship && !permissions.dropshipEnabled) {
       return { path: `/${tid}` }
+    }
+
+    // Former deep links remain valid with the destination's own permissions.
+    if (to.name === 'ai-agents') {
+      if (sepayOAuthCallbackKeys.some(key => key in to.query)) {
+        return { name: 'ai-engines', params: to.params, query: to.query, hash: to.hash, replace: true }
+      }
+      const canOpenAgents = ['ai_agent_management', 'sales_agent_management']
+        .some(resource => hasTenantPermission(permissions, resource, 'r'))
+      if (to.query.tab === 'missions' || (to.query.tab === 'sales-test' && !canOpenAgents)) {
+        return { name: 'sales-missions', params: to.params, query: to.query, hash: to.hash, replace: true }
+      }
     }
 
     // Check permission for tenant routes

@@ -635,7 +635,8 @@ describe('AI Engines page', () => {
 
   it('shows the two chatbot prompts read-only and keeps them on save', async () => {
     mocks.get.mockImplementation(async (url: string) => ({
-      data: url.endsWith('/settings/ai-agents') ? { enabled: true } : url.endsWith('/settings') ? { settings: {
+      data: url.endsWith('/settings') ? { settings: {
+        ai_agents_enabled: 'true',
         ai_engine_system_prompt: 'public prompt',
         ai_engine_system_prompt_internal: 'internal prompt',
         ai_engine_system_prompt_crm_analysis: 'Zalo prompt',

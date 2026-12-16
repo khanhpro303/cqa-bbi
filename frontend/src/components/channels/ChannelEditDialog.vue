@@ -400,7 +400,7 @@ watch(open, (isOpen, _, onCleanup) => {
   if (channel.channel_type === 'personal_zalo_import' && savedBotSettings.value.chatbot_mode === 'internbot' && canManageBotMode.value) {
     void chatbotStore.fetchStatus(props.tenantId)
   }
-  hasLegacyLangflowOverride.value = LEGACY_LANGFLOW_META_KEYS.some((key) => Boolean(metadata[key]))
+  hasLegacyLangflowOverride.value = channel.has_legacy_langflow_override === true || LEGACY_LANGFLOW_META_KEYS.some((key) => Boolean(metadata[key]))
   Object.assign(editForm, {
     name: channel.name,
     is_active: channel.is_active,

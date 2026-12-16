@@ -1582,7 +1582,7 @@
                             color="primary"
                             density="compact"
                             hide-details
-                            :disabled="!isOwnerOrAdmin"
+                            :disabled="!canEditGroupBotERP"
                           />
                         </td>
                         <td>
@@ -1605,7 +1605,7 @@
                             density="compact"
                             variant="plain"
                             hide-details
-                            :disabled="!ep.is_enabled || !isOwnerOrAdmin"
+                            :disabled="!ep.is_enabled || !canEditGroupBotERP"
                             placeholder="Chọn nhóm..."
                             style="font-size:0.75rem; min-width: 90px;"
                           >
@@ -1635,7 +1635,7 @@
                               v-model="ep.all_brands"
                               density="compact"
                               hide-details
-                              :disabled="!ep.is_enabled || !isOwnerOrAdmin"
+                              :disabled="!ep.is_enabled || !canEditGroupBotERP"
                               :label="$t('erp_endpoint_all_brands')"
                               class="brand-all-checkbox"
                               @update:model-value="(v: boolean | null) => { if (v) ep.brands_arr = [] }"
@@ -1648,7 +1648,7 @@
                               density="compact"
                               variant="plain"
                               hide-details
-                              :disabled="!ep.is_enabled || !isOwnerOrAdmin"
+                              :disabled="!ep.is_enabled || !canEditGroupBotERP"
                               placeholder="Chọn nhãn hiệu..."
                               class="brand-select"
                               style="font-size:0.75rem; min-width: 90px;"
@@ -1679,7 +1679,7 @@
                   </v-table>
                 </div>
                 <div class="pa-3 d-flex align-center ga-2">
-                  <v-btn v-if="isOwnerOrAdmin" size="small" color="primary" variant="tonal" :loading="savingGroupEndpoints" @click="saveGroupEndpoints">
+                  <v-btn v-if="canEditGroupBotERP" size="small" color="primary" variant="tonal" :loading="savingGroupEndpoints" @click="saveGroupEndpoints">
                     <v-icon start size="small">mdi-content-save</v-icon>
                     {{ $t('erp_save_endpoints') }}
                   </v-btn>
@@ -1934,6 +1934,7 @@ const tenantId = computed(() => route.params.tenantId as string)
 const isOwnerOrAdmin = computed(() => {
   return authStore.tenantPerms?.role === 'owner' || authStore.tenantPerms?.role === 'admin'
 })
+const canEditGroupBotERP = computed(() => isOwnerOrAdmin.value && authStore.canEdit('ai_engines'))
 
 // Owner-only: the "clear session cache" button on each GMF group row is
 // reserved for the app owner, since it force-resets live bot conversations.
@@ -3348,6 +3349,7 @@ async function loadGroupEndpoints(groupId: string) {
 }
 
 async function saveGroupEndpoints() {
+  if (!canEditGroupBotERP.value) return
   // Block save when an enabled product/inventory endpoint has no VTHH filter.
   const missing = findEndpointsMissingGroups(groupEndpoints.value)
   if (missing.length > 0) {

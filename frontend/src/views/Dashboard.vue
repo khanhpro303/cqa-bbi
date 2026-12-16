@@ -5,7 +5,7 @@
       <div class="d-flex align-center">
         <v-icon start size="small">mdi-information</v-icon>
         <span class="text-body-2 flex-grow-1">Bạn đang sử dụng dữ liệu demo. Khi sẵn sàng, hãy xóa để bắt đầu với dữ liệu thật.</span>
-        <v-btn color="error" variant="text" size="small" @click="resetDialog = true">
+        <v-btn v-if="authStore.tenantPerms.role === 'owner'" color="error" variant="text" size="small" @click="resetDialog = true">
           <v-icon start size="small">mdi-delete</v-icon>
           Xóa dữ liệu demo
         </v-btn>
@@ -30,8 +30,8 @@
       </v-card>
     </v-dialog>
 
-    <!-- Chatbot Toggle Panel (Admin/Owner only) — master switch only -->
-    <v-card v-if="isAdmin" class="pa-4 mb-4" variant="tonal" :color="chatbotActive ? 'primary' : 'grey-lighten-2'">
+    <!-- Tenant chatbot master switch -->
+    <v-card v-if="canViewChatbot" class="pa-4 mb-4" variant="tonal" :color="chatbotActive ? 'primary' : 'grey-lighten-2'">
       <!-- Master switch -->
       <div class="d-flex align-center flex-wrap ga-3">
         <v-icon :color="chatbotActive ? 'primary' : 'grey'" size="large">mdi-robot</v-icon>
@@ -51,7 +51,7 @@
               hide-details
               density="compact"
               :loading="togglingChatbot"
-              :disabled="togglingChatbot"
+              :disabled="togglingChatbot || !authStore.canEdit('ai_engines')"
               @update:model-value="toggleChatbot"
             />
             <v-btn v-if="chatbotStatusError" icon="mdi-refresh" size="small" variant="text" color="warning" :title="$t('error')" :loading="chatbotStatusLoading" @click="fetchChatbotStatus" />
@@ -437,6 +437,7 @@ const isAdmin = computed(() => {
   return role === 'owner' || role === 'admin'
 })
 
+const canViewChatbot = computed(() => authStore.canView('ai_engines'))
 const chatbotActive = computed(() => chatbotStore.isActive(tenantId.value))
 const chatbotStatusLoaded = computed(() => chatbotStore.isLoaded(tenantId.value))
 const chatbotStatusLoading = computed(() => chatbotStore.isLoading(tenantId.value))
@@ -444,16 +445,17 @@ const chatbotStatusError = computed(() => chatbotStore.hasError(tenantId.value))
 const togglingChatbot = computed(() => chatbotStore.isMutating(tenantId.value))
 
 async function fetchChatbotStatus() {
-  if (!isAdmin.value) return
+  if (!canViewChatbot.value) return
   await chatbotStore.fetchStatus(tenantId.value)
 }
 
 // Permissions can arrive after mount; load as soon as the panel becomes visible.
-watch([tenantId, isAdmin], ([id, admin]) => {
-  if (id && admin) fetchChatbotStatus()
+watch([tenantId, canViewChatbot], ([id, canView]) => {
+  if (id && canView) fetchChatbotStatus()
 }, { immediate: true })
 
 async function toggleChatbot(val: any) {
+  if (!authStore.canEdit('ai_engines')) return
   const targetTenantId = tenantId.value
   const requestedActive = !!val
   try {
@@ -652,6 +654,7 @@ async function loadDemoStatus() {
 }
 
 async function resetDemo() {
+  if (authStore.tenantPerms.role !== 'owner') return
   resettingDemo.value = true
   try {
     await api.delete(`/tenants/${tenantId.value}/demo/reset`)

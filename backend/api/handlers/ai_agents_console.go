@@ -123,6 +123,10 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 			agentError(c, "test console team", err)
 			return
 		}
+		if team.Kind == agents.KindSales {
+			c.JSON(http.StatusForbidden, gin.H{"error": "agent_kind_forbidden"})
+			return
+		}
 		sel, ok := team.Pick(req.Audience)
 		if !ok {
 			c.JSON(http.StatusOK, gin.H{"silent": true, "candidates": []agentConsoleBrief{}})

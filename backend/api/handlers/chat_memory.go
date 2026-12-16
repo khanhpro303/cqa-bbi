@@ -264,7 +264,7 @@ func ListTaskPrompts(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"data": out, "rules": rules, "rule_character_limit": engine.TaskPromptRuleCharacterLimit,
 		"section_rule_groups": agents.SectionRuleGroups(), "tools": visibleAgentTools(),
-		"can_write": middleware.HasTenantPermission(c, "ai_agents", "w"),
+		"can_write": middleware.HasTenantPermission(c, models.PermAIEngines, "w"),
 	})
 }
 

@@ -5,6 +5,7 @@ export interface PermissionGroup {
   key: string
   label: string
   hint: string
+  protected?: boolean
 }
 
 export const PERMISSION_GROUPS: PermissionGroup[] = [
@@ -17,11 +18,14 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
   { key: 'crm', label: 'CRM', hint: 'Nhóm, khách Zalo/Cloudify, chiến dịch (sửa = duyệt khách, gửi chiến dịch)' },
   { key: 'orders', label: 'Đơn hàng', hint: 'Theo dõi đơn, bằng chứng xác nhận' },
   { key: 'knowledge', label: 'Knowledge', hint: 'Tài liệu bot, tư vấn sản phẩm' },
-  { key: 'ai_agents', label: 'Agents AI', hint: 'Agents, bộ điều phối, prompt AI Engine' },
-  { key: 'sales_agents', label: 'Sales agent', hint: 'Tạo, sửa Sales agent và Bộ điều phối bán hàng, thử tư vấn' },
+  { key: 'ai_agents', label: 'Gợi ý sản phẩm', hint: 'Cấu hình, theo dõi và làm mới gợi ý sản phẩm' },
   { key: 'sales_missions', label: 'Nhiệm vụ bán hàng', hint: 'Giao nhiệm vụ bán hàng cho bot (sửa = giao, dừng, thử tư vấn)' },
   { key: 'logs', label: 'Nhật ký', hint: 'Nhật ký hoạt động, chi phí AI, thông báo' },
-  { key: 'settings', label: 'Cấu hình hệ thống', hint: 'AI Engine, Model tác vụ, ERP, nhãn, Cài đặt, xem Người dùng' },
+  { key: 'settings', label: 'Cài đặt hệ thống', hint: 'Cài đặt chung, lịch làm việc, địa bàn, thông báo và danh sách người dùng' },
+  { key: 'ai_engines', label: 'AI Engines', hint: 'Langflow, prompt hệ thống, tích hợp ERP, KiotViet và SePay MCP', protected: true },
+  { key: 'ai_agent_management', label: 'AI Agents', hint: 'Agent, bộ điều phối, gán kênh và công cụ của bot', protected: true },
+  { key: 'ai_configuration', label: 'Cấu hình AI', hint: 'Kết nối nhà cung cấp, model, định tuyến dự phòng và chế độ phân tích', protected: true },
+  { key: 'sales_agent_management', label: 'Sales agent', hint: 'Agent và bộ điều phối bán hàng', protected: true },
 ]
 
 export interface PermissionPreset {
@@ -50,7 +54,7 @@ export const PERMISSION_PRESETS: PermissionPreset[] = [
 
 /** A full permission map: every group present, missing ones empty. */
 export function completePermissions(partial: Record<string, string> = {}): Record<string, string> {
-  return Object.fromEntries(PERMISSION_GROUPS.map(g => [g.key, partial[g.key] || '']))
+  return Object.fromEntries(PERMISSION_GROUPS.map(g => [g.key, typeof partial[g.key] === 'string' ? partial[g.key] : '']))
 }
 
 export function parsePermissions(raw: string | null | undefined): Record<string, string> {

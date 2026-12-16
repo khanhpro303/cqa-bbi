@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
+import { PERMISSION_GROUPS } from '../utils/memberPermissions'
 import api from '../api'
 import axios from 'axios'
 
@@ -17,8 +18,15 @@ export interface TenantPermissions {
   permissions: Record<string, string> // { channels: "rw", messages: "r", jobs: "", settings: "" }
 }
 
+const protectedAIPermissions = new Set(PERMISSION_GROUPS.filter(group => group.protected).map(group => group.key))
+
 export function hasTenantPermission(tenant: TenantPermissions, resource: string, action: 'r' | 'w' | 'd'): boolean {
-  return tenant.role === 'owner' || tenant.role === 'admin' || (tenant.permissions[resource] || '').includes(action)
+  const protectedAI = protectedAIPermissions.has(resource)
+  if (tenant.role === 'owner' || (tenant.role === 'admin' && !protectedAI)) return true
+  if (tenant.role !== 'admin' && tenant.role !== 'member') return false
+  const grant = tenant.permissions[resource] || ''
+  if (protectedAI) return (action === 'r' && grant === 'r') || ((action === 'r' || action === 'w') && grant === 'rw')
+  return typeof grant === 'string' && grant.includes(action)
 }
 
 const skipFacebookAutoLoginKey = 'cqa_skip_facebook_auto_login'

@@ -1199,7 +1199,7 @@
         <v-card-actions class="px-6 pb-6 pt-2">
           <v-spacer />
           <v-btn variant="text" @click="aiNotConfiguredDialog = false">Đóng</v-btn>
-          <v-btn color="primary" variant="flat" :to="`/${tenantId}/settings`" @click="aiNotConfiguredDialog = false">
+          <v-btn v-if="authStore.canView('ai_configuration')" color="primary" variant="flat" :to="`/${tenantId}/settings?tab=ai`" @click="aiNotConfiguredDialog = false">
             <v-icon start>mdi-cog</v-icon>
             Đi tới cài đặt
           </v-btn>
@@ -2088,9 +2088,9 @@ onMounted(async () => {
   await jobStore.fetchAllJobResults(tenantId.value, jobId.value)
   // Load tenant AI settings (jobs use global settings)
   try {
-    const { data } = await api.get(`/tenants/${tenantId.value}/settings`)
-    tenantAIProvider.value = data?.settings?.ai_provider || 'claude'
-    tenantAIModel.value = data?.settings?.ai_model || ''
+    const { data } = await api.get(`/tenants/${tenantId.value}/jobs/${jobId.value}/ai-status`)
+    tenantAIProvider.value = data?.provider || 'claude'
+    tenantAIModel.value = data?.model || ''
   } catch { /* fallback empty */ }
   // Auto-start polling if job is currently running (e.g. after F5)
   if (isJobRunning.value) {
@@ -2149,8 +2149,8 @@ const progressPercent = computed(() => {
 const aiNotConfiguredDialog = ref(false)
 async function checkAIConfigured(): Promise<boolean> {
   try {
-    const { data } = await api.get(`/tenants/${tenantId.value}/settings`)
-    if (data.settings?.ai_api_key) return true
+    const { data } = await api.get(`/tenants/${tenantId.value}/jobs/${jobId.value}/ai-status`)
+    if (data?.configured) return true
   } catch { /* ignore */ }
   aiNotConfiguredDialog.value = true
   return false

@@ -310,13 +310,13 @@ watch(search, () => { page.value = 1; expanded.value = null })
 watch(() => [props.tenantId, props.job.id], () => {
   report.value = null; runs.value = []; historyLoaded.value = false; errorsOnly.value = false; search.value = ''; tab.value = 'results'; editing.value = false; saved.value = false; runError.value = ''; runSucceeded.value = false; running.value = false; channelId.value = ''; aiProvider.value = ''; aiModelName.value = ''; aiModel.value = ''
   void load()
-  if (authStore.canView('settings')) {
+  if (authStore.canView('jobs')) {
     const tenant = props.tenantId
-    void api.get(`/tenants/${tenant}/settings`).then(({ data }) => {
+    void api.get(`/tenants/${tenant}/jobs/${props.job.id}/ai-status`).then(({ data }) => {
       if (!disposed && tenant === props.tenantId) {
-        aiProvider.value = data?.settings?.ai_provider || ''
-        aiModelName.value = data?.settings?.ai_model || ''
-        aiModel.value = [data?.settings?.ai_provider, data?.settings?.ai_model].filter(Boolean).join(' / ')
+        aiProvider.value = data?.provider || ''
+        aiModelName.value = data?.model || ''
+        aiModel.value = [data?.provider, data?.model].filter(Boolean).join(' / ')
       }
     }).catch(() => {})
   }

@@ -3,12 +3,12 @@
     <h1 class="text-h5 font-weight-bold mb-6">{{ $t('ai_engines') }}</h1>
     <div class="text-grey-darken-1 mb-6">{{ $t('ai_engines_desc') }}</div>
 
-    <SePayConnectionCard v-if="canManageSePay" :key="tenantId" :tenant-id="tenantId" class="mb-6" />
+    <SePayConnectionCard v-if="canManageSePay" :readonly="!canEdit" :key="tenantId" :tenant-id="tenantId" class="mb-6" />
 
     <!-- Chatbot health: effective runtime config per channel -->
     <ChatbotHealthCard ref="healthCard" :tenant-id="tenantId" />
-    <CloudifyOrderWatchCard :tenant-id="tenantId" />
-    <KiotVietSettingsCard :tenant-id="tenantId" />
+    <CloudifyOrderWatchCard :tenant-id="tenantId" :readonly="!canEdit" />
+    <KiotVietSettingsCard :tenant-id="tenantId" :readonly="!canEdit" />
 
     <!-- Langflow Config -->
     <v-card class="pa-4 pa-sm-6 mb-6" data-testid="langflow-config">
@@ -18,7 +18,7 @@
       </div>
 
       <v-text-field
-        v-model="langflow.baseUrl"
+        :readonly="!isOwner" v-model="langflow.baseUrl"
         :label="$t('base_url')"
         placeholder="https://langflow.example.com"
         hint="URL của Langflow server (Bỏ dấu / ở cuối)"
@@ -30,7 +30,7 @@
       <v-row>
         <v-col cols="12" md="6">
           <v-text-field
-            v-model="langflow.flowId"
+            :readonly="!canEdit" v-model="langflow.flowId"
             :label="$t('flow_id')"
             placeholder="e.g. 12345678-1234-1234-1234-123456789012"
             class="mb-3"
@@ -38,7 +38,7 @@
         </v-col>
         <v-col cols="12" md="6">
           <v-text-field
-            v-model="langflow.publicFlowId"
+            :readonly="!canEdit" v-model="langflow.publicFlowId"
             label="Flow ID (Public / General Users)"
             placeholder="e.g. 87654321-4321-4321-4321-210987654321"
             class="mb-3"
@@ -47,7 +47,7 @@
       </v-row>
 
       <v-text-field
-        v-model="langflow.token"
+        :readonly="!isOwner" v-model="langflow.token"
         :label="$t('application_token')"
         :type="showKey ? 'text' : 'password'"
         :append-inner-icon="showKey ? 'mdi-eye-off' : 'mdi-eye'"
@@ -66,7 +66,7 @@
       >
         {{ $t('ag_engine_agents_on') }}
         <template #append>
-          <v-btn size="small" variant="text" color="primary" :to="`/${tenantId}/ai-agents`">{{ $t('ag_engine_open_agents') }}</v-btn>
+          <v-btn v-if="authStore.canView('ai_agent_management')" size="small" variant="text" color="primary" :to="`/${tenantId}/ai-agents`">{{ $t('ag_engine_open_agents') }}</v-btn>
         </template>
       </v-alert>
 
@@ -101,8 +101,8 @@
       />
 
       <div class="d-flex ga-2 mt-4">
-        <v-btn color="primary" :loading="saving" @click="save">{{ $t('save') }}</v-btn>
-        <v-btn variant="outlined" :loading="testing" @click="testConnection">
+        <v-btn v-if="canEdit" color="primary" :loading="saving" @click="save">{{ $t('save') }}</v-btn>
+        <v-btn v-if="isOwner" variant="outlined" :loading="testing" @click="testConnection">
           {{ $t('test_connection') }}
         </v-btn>
       </div>
@@ -146,15 +146,15 @@
       />
 
       <div class="d-flex ga-2 mt-4">
-        <v-btn color="primary" :loading="saving" @click="save">{{ $t('save') }}</v-btn>
+        <v-btn v-if="canEdit" color="primary" :loading="saving" @click="save">{{ $t('save') }}</v-btn>
       </div>
     </v-card>
 
     <!-- Editable task prompts (chat memory, chatbot helpers, ERP matching) -->
-    <TaskPromptsCard :tenant-id="tenantId" />
+    <TaskPromptsCard :tenant-id="tenantId" :can-open-agents="authStore.canView('ai_agent_management')" />
 
-    <DocumentParserCard :tenant-id="tenantId" />
-    <FirecrawlCard :tenant-id="tenantId" />
+    <DocumentParserCard :tenant-id="tenantId" :readonly="!isOwner" />
+    <FirecrawlCard :tenant-id="tenantId" :readonly="!isOwner" />
 
     <!-- Astra DB Config -->
     <v-card class="pa-4 pa-sm-6 mb-6">
@@ -166,7 +166,7 @@
       <v-row>
         <v-col cols="12" md="6">
           <v-text-field
-            v-model="astradb.apiEndpoint"
+            :readonly="!isOwner" v-model="astradb.apiEndpoint"
             label="Astra DB API Endpoint"
             placeholder="https://<database-id>-<region>.apps.astra.datastax.com"
             class="mb-3"
@@ -176,7 +176,7 @@
         </v-col>
         <v-col cols="12" md="6">
           <v-text-field
-            v-model="astradb.token"
+            :readonly="!isOwner" v-model="astradb.token"
             label="Astra DB Application Token"
             type="password"
             placeholder="••••••••"
@@ -190,7 +190,7 @@
       <v-row>
         <v-col cols="12" md="6">
           <v-text-field
-            v-model="astradb.keyspace"
+            :readonly="!canEdit" v-model="astradb.keyspace"
             label="Keyspace"
             placeholder="cqa_bbi"
             class="mb-3"
@@ -200,7 +200,7 @@
         </v-col>
         <v-col cols="12" md="6">
           <v-text-field
-            v-model="astradb.collection"
+            :readonly="!canEdit" v-model="astradb.collection"
             label="Chat History Collection"
             placeholder="zalo_chat_history"
             class="mb-3"
@@ -211,7 +211,7 @@
       </v-row>
 
       <div class="d-flex ga-2 mt-4">
-        <v-btn color="primary" :loading="saving" @click="save">{{ $t('save') }}</v-btn>
+        <v-btn v-if="canEdit" color="primary" :loading="saving" @click="save">{{ $t('save') }}</v-btn>
       </div>
     </v-card>
 
@@ -228,7 +228,7 @@
       <v-row class="mb-4">
         <v-col cols="12" md="6">
           <v-text-field
-            v-model="erp.url"
+            :readonly="!isOwner" v-model="erp.url"
             :label="$t('erp_url_label')"
             placeholder="https://bbiapi.cloudify.vn"
             class="mb-3"
@@ -236,7 +236,7 @@
             density="compact"
           />
           <v-text-field
-            v-model="erp.username"
+            :readonly="!isOwner" v-model="erp.username"
             :label="$t('erp_username_label')"
             placeholder="bien.la@cloudify.vn"
             class="mb-3"
@@ -246,7 +246,7 @@
         </v-col>
         <v-col cols="12" md="6">
           <v-text-field
-            v-model="erp.dbName"
+            :readonly="!isOwner" v-model="erp.dbName"
             :label="$t('erp_db_label')"
             :hint="$t('erp_db_hint')"
             persistent-hint
@@ -256,7 +256,7 @@
             density="compact"
           />
           <v-text-field
-            v-model="erp.password"
+            :readonly="!isOwner" v-model="erp.password"
             :label="$t('erp_password_label')"
             type="password"
             placeholder="••••••••"
@@ -268,7 +268,7 @@
       </v-row>
 
       <div class="d-flex ga-2 mb-6">
-        <v-btn variant="outlined" size="small" :loading="testingERP" @click="testERPConnection">
+        <v-btn v-if="isOwner" variant="outlined" size="small" :loading="testingERP" @click="testERPConnection">
           {{ $t('erp_connection_test') }}
         </v-btn>
       </div>
@@ -369,7 +369,7 @@
                   <td class="text-caption font-weight-bold py-2">{{ resourceLabels[ep.resource] || ep.resource }}</td>
                   <td class="text-center">
                     <v-switch
-                      v-model="ep.is_enabled"
+                      :disabled="!canEdit" v-model="ep.is_enabled"
                       color="indigo"
                       density="compact"
                       hide-details
@@ -378,7 +378,7 @@
                   </td>
                   <td>
                     <v-select
-                      v-model="ep.scope_type"
+                      :readonly="!canEdit" v-model="ep.scope_type"
                       :items="scopeOptions"
                       density="compact"
                       variant="plain"
@@ -390,7 +390,7 @@
                   <td>
                     <v-select
                       v-if="ep.resource === 'products' || ep.resource === 'inventory'"
-                      v-model="ep.product_groups_arr"
+                      :readonly="!canEdit" v-model="ep.product_groups_arr"
                       :items="listTenNhomVthh"
                       multiple
                       density="compact"
@@ -414,14 +414,14 @@
                         v-model="ep.all_brands"
                         density="compact"
                         hide-details
-                        :disabled="!ep.is_enabled"
+                        :disabled="!canEdit || !ep.is_enabled"
                         :label="$t('erp_endpoint_all_brands')"
                         style="font-size: 0.75rem;"
                         @update:model-value="(v: boolean | null) => { if (v) ep.brands_arr = [] }"
                       />
                       <v-select
                         v-if="!ep.all_brands"
-                        v-model="ep.brands_arr"
+                        :readonly="!canEdit" v-model="ep.brands_arr"
                         :items="listNhanHieu"
                         multiple
                         density="compact"
@@ -452,7 +452,7 @@
 
       <!-- Action Save Settings -->
       <div class="d-flex ga-2">
-        <v-btn color="primary" :loading="savingERP" @click="saveERP">{{ $t('save') }}</v-btn>
+        <v-btn v-if="canEdit" color="primary" :loading="savingERP" @click="saveERP">{{ $t('save') }}</v-btn>
       </div>
     </v-card>
 
@@ -513,14 +513,14 @@
 
         <v-card-actions class="pa-4 d-flex justify-end ga-2">
           <v-btn
-            v-if="promptModalType === 'messenger_insights'"
+            v-if="!promptModalReadonly && promptModalType === 'messenger_insights'"
             variant="text"
             @click="promptModalText = messengerInsightsDefaultPrompt"
           >
             {{ $t('messenger_insights_restore_default') }}
           </v-btn>
           <v-btn
-            v-if="promptModalType === 'crm_analysis' && crmAnalysisDefaultPrompt"
+            v-if="!promptModalReadonly && promptModalType === 'crm_analysis' && crmAnalysisDefaultPrompt"
             variant="text"
             data-testid="crm-prompt-restore-default"
             @click="promptModalText = crmAnalysisDefaultPrompt"
@@ -560,6 +560,8 @@ const route = useRoute()
 const { t } = useI18n()
 const tenantId = computed(() => route.params.tenantId as string)
 const authStore = useAuthStore()
+const canEdit = computed(() => authStore.canEdit('ai_engines'))
+const isOwner = computed(() => authStore.tenantPerms.role === 'owner')
 const canManageSePay = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
 
 const theme = useTheme()
@@ -593,7 +595,7 @@ const crmAnalysisDefaultPrompt = ref('')
 // they are shown read-only (the backend also keeps them on save).
 const agentsOn = ref(false)
 const promptModalReadonly = computed(() =>
-  agentsOn.value && (promptModalType.value === 'public' || promptModalType.value === 'internal'))
+  !canEdit.value || (agentsOn.value && (promptModalType.value === 'public' || promptModalType.value === 'internal')))
 
 function openPromptModal(type: 'public' | 'internal' | 'crm_analysis' | 'messenger_insights') {
   promptModalType.value = type
@@ -704,6 +706,7 @@ async function loadSettings() {
   try {
     const { data } = await api.get(`/tenants/${tenantId.value}/settings`)
     const settings = data.settings || {}
+    agentsOn.value = settings.ai_agents_enabled === 'true'
 
     langflow.baseUrl = settings.ai_engine_langflow_url || ''
     langflow.flowId = settings.ai_engine_langflow_flow_id || ''
@@ -766,6 +769,7 @@ async function loadSettings() {
 }
 
 async function save() {
+  if (!canEdit.value) return
   saving.value = true
   try {
     await api.put(`/tenants/${tenantId.value}/settings/ai-engines`, {
@@ -815,15 +819,6 @@ async function testConnection() {
   }
 }
 
-async function loadAgentsState() {
-  try {
-    const { data } = await api.get(`/tenants/${tenantId.value}/settings/ai-agents`)
-    agentsOn.value = !!data?.enabled
-  } catch {
-    agentsOn.value = false
-  }
-}
-
 async function fetchListTenNhomVthh() {
   try {
     const { data } = await api.get(`/tenants/${tenantId.value}/crm/list-ten-nhom-vthh`)
@@ -844,6 +839,7 @@ async function fetchListNhanHieu() {
 }
 
 async function saveERP() {
+  if (!canEdit.value) return
   // Block save when an enabled product/inventory endpoint has no VTHH filter.
   const missing = findEndpointsMissingGroups(privateEndpoints.value)
   if (missing.length > 0) {
@@ -934,7 +930,7 @@ function showSnack(text: string, color: string) {
 }
 
 onMounted(async () => {
-  await Promise.all([loadSettings(), loadAgentsState()])
+  await loadSettings()
   await fetchListTenNhomVthh()
   await fetchListNhanHieu()
 })

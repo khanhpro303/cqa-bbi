@@ -54,6 +54,10 @@ func AIAgentPromptPreview(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
+	if !mayAccessAgentKind(c, req.Kind, "r") {
+		denyAgentKind(c)
+		return
+	}
 	tenantID := middleware.GetTenantID(c)
 	ctx := c.Request.Context()
 	agent := agents.Agent{Key: "preview", Kind: req.Kind, Audience: req.Audience, SystemPrompt: strings.TrimSpace(req.SystemPrompt)}
@@ -66,6 +70,10 @@ func AIAgentPromptPreview(c *gin.Context) {
 	switch {
 	case req.TeamID != "":
 		if team, err := agents.TeamByID(ctx, tenantID, req.TeamID); err == nil {
+			if !mayAccessAgentKind(c, team.Kind, "r") {
+				denyAgentKind(c)
+				return
+			}
 			selection.Team = team
 		}
 	case agent.IsSales():

@@ -20,7 +20,7 @@ describe('chatbot status store', () => {
 
   it('caches a disabled master switch across view remounts', async () => {
     apiMock.get.mockResolvedValueOnce({
-      data: { settings: { chatbot_active: 'false' } },
+      data: { active: false },
     })
 
     const firstViewStore = useChatbotStore()
@@ -44,7 +44,7 @@ describe('chatbot status store', () => {
     expect(store.isActive('tenant-1')).toBe(false)
     expect(store.loadingByTenant['tenant-1']).toBe(true)
 
-    resolveRequest?.({ data: { settings: { chatbot_active: 'false' } } })
+    resolveRequest?.({ data: { active: false } })
     await refresh
 
     expect(store.isActive('tenant-1')).toBe(false)
@@ -64,7 +64,7 @@ describe('chatbot status store', () => {
 
   it('deduplicates concurrent refreshes for the same tenant', async () => {
     apiMock.get.mockResolvedValueOnce({
-      data: { settings: { chatbot_active: 'true' } },
+      data: { active: true },
     })
 
     const store = useChatbotStore()
@@ -87,7 +87,7 @@ describe('chatbot status store', () => {
     const refresh = store.fetchStatus('tenant-1')
     store.setActive('tenant-1', false)
 
-    resolveRequest?.({ data: { settings: { chatbot_active: 'true' } } })
+    resolveRequest?.({ data: { active: true } })
     await refresh
 
     expect(store.isActive('tenant-1')).toBe(false)
@@ -105,7 +105,7 @@ describe('chatbot status store', () => {
     const refresh = store.fetchStatus('tenant-1')
 
     store.setActive('tenant-1', false)
-    resolveRequest?.({ data: { settings: { chatbot_active: 'true' } } })
+    resolveRequest?.({ data: { active: true } })
     await refresh
 
     expect(store.isActive('tenant-1')).toBe(false)

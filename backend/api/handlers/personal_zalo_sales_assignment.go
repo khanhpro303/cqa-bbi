@@ -51,7 +51,7 @@ func redactPersonalZaloSalesAssignmentMetadata(raw string) string {
 
 func canReadPersonalZaloSalesAssignment(c *gin.Context) bool {
 	return middleware.HasTenantPermission(c, "sales_missions", "r") ||
-		middleware.HasTenantPermission(c, "sales_agents", "r")
+		middleware.HasTenantPermission(c, models.PermSalesAgentManagement, "r")
 }
 
 type personalZaloSalesAssignmentConfig struct {

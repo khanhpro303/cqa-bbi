@@ -142,7 +142,7 @@ func GetChatbotHealth(c *gin.Context) {
 		if !ov.IsEmpty() {
 			add(HealthCheck{Key: "channel_override", Channel: ch.Name, Label: "Cấu hình Langflow cũ trên kênh", Status: "warn",
 				Detail: "Kênh còn lưu Langflow riêng (kiểu cũ). Giá trị này chỉ được dùng khi AI Engine để trống.",
-				Fix:    "Mở cài đặt kênh và bấm Lưu để xoá cấu hình cũ; chỉ cấu hình Langflow ở trang AI Engine."})
+				Fix:    "Lưu URL, khoá và flow phù hợp trong AI Engines để ưu tiên cấu hình chung."})
 		}
 	}
 

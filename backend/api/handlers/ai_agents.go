@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
@@ -133,9 +134,9 @@ func agentRuntimes() []string {
 // of a kind: Sales agents and the sales coordinator have their own.
 func agentPermission(kind string) string {
 	if kind == agents.KindSales {
-		return "sales_agents"
+		return models.PermSalesAgentManagement
 	}
-	return "ai_agents"
+	return models.PermAIAgentManagement
 }
 
 // mayAccessAgentKind reports whether the user may read ("r") or change
@@ -380,7 +381,17 @@ func saveAITeam(c *gin.Context, id string) {
 // DeleteAITeam removes a team no channel uses; the default team stays.
 func DeleteAITeam(c *gin.Context) {
 	id := c.Param("teamId")
-	if err := agents.DeleteTeam(c.Request.Context(), middleware.GetTenantID(c), id); err != nil {
+	ctx, tenantID := c.Request.Context(), middleware.GetTenantID(c)
+	team, err := agents.TeamByID(ctx, tenantID, id)
+	if err != nil {
+		agentError(c, "get team", err)
+		return
+	}
+	if !mayAccessAgentKind(c, team.Kind, "w") {
+		denyAgentKind(c)
+		return
+	}
+	if err := agents.DeleteTeam(ctx, tenantID, id); err != nil {
 		agentError(c, "delete team", err)
 		return
 	}

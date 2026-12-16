@@ -6,7 +6,7 @@ import (
 )
 
 // Member permission groups (user_tenants.permissions JSON keys). Each value is
-// a subset of "rwd". Owner and admin bypass these checks.
+// a subset of "rwd". Owner has full access; Admin needs explicit AI grants.
 const (
 	PermChannels  = "channels"  // Kênh chat
 	PermMessages  = "messages"  // Hội thoại: tin nhắn, hồ sơ và phiên chat
@@ -16,14 +16,18 @@ const (
 	PermCRM       = "crm"       // CRM: nhóm, khách, chiến dịch
 	PermOrders    = "orders"    // Theo dõi đơn hàng
 	PermKnowledge = "knowledge" // Knowledge, tư vấn sản phẩm
-	PermAIAgents  = "ai_agents" // Agents AI, bộ điều phối, prompt AI Engine
+	PermAIAgents  = "ai_agents" // Legacy key for product recommendation operations
 	PermLogs      = "logs"      // Nhật ký hoạt động, chi phí
 	PermSettings  = "settings"  // Cấu hình hệ thống
 	// PermServiceQuality: báo cáo, đánh giá và hàng chờ Messenger.
 	PermServiceQuality = "service_quality"
 	// PermSalesAgents: create and edit Sales agents and the sales
 	// coordinator (r = see them, w = change them).
-	PermSalesAgents = "sales_agents"
+	PermSalesAgents          = "sales_agents" // Legacy key accepted in older permission payloads.
+	PermAIEngines            = "ai_engines"
+	PermAIAgentManagement    = "ai_agent_management"
+	PermAIConfiguration      = "ai_configuration"
+	PermSalesAgentManagement = "sales_agent_management"
 	// PermSalesMissions: sales missions (r = see them, w = assign, edit,
 	// pause, cancel).
 	PermSalesMissions = "sales_missions"
@@ -33,6 +37,21 @@ const (
 var MemberPermissionGroups = []string{
 	PermChannels, PermMessages, PermServiceQuality, PermCases, PermReports, PermJobs, PermCRM,
 	PermOrders, PermKnowledge, PermAIAgents, PermSalesAgents, PermSalesMissions, PermLogs, PermSettings,
+	PermAIEngines, PermAIAgentManagement, PermAIConfiguration, PermSalesAgentManagement,
+}
+
+// ProtectedAIPermissionGroups must be explicitly granted by the workspace Owner.
+var ProtectedAIPermissionGroups = []string{
+	PermAIEngines, PermAIAgentManagement, PermAIConfiguration, PermSalesAgentManagement,
+}
+
+func IsProtectedAIPermission(resource string) bool {
+	for _, group := range ProtectedAIPermissionGroups {
+		if group == resource {
+			return true
+		}
+	}
+	return false
 }
 
 // ExpandLegacyMemberPermissions adds the groups split out of the original

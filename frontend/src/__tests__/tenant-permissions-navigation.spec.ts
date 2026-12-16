@@ -6,6 +6,16 @@ import { useAuthStore } from '../stores/auth'
 
 const api = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock('../api', () => ({ default: api }))
+// Exercise the real route guards without compiling every lazy page in this suite.
+vi.mock('../views/Dashboard.vue', () => ({ default: {} }))
+vi.mock('../views/Settings.vue', () => ({ default: {} }))
+vi.mock('../views/ChatMemory.vue', () => ({ default: {} }))
+vi.mock('../views/ServiceQuality.vue', () => ({ default: {} }))
+vi.mock('../views/Messages.vue', () => ({ default: {} }))
+vi.mock('../views/Dropship.vue', () => ({ default: {} }))
+vi.mock('../views/AIAgents.vue', () => ({ default: {} }))
+vi.mock('../views/AIEngines.vue', () => ({ default: {} }))
+
 
 it('keeps active permissions when a canceled tenant navigation finishes later', async () => {
   setActivePinia(createPinia())
@@ -109,6 +119,46 @@ it('requires server-enabled dropship and orders access through the existing tena
     expect(router.currentRoute.value.name).toBe('dropship')
     await router.push('/tenant-no-orders/dropship')
     expect(router.currentRoute.value.path).toBe('/tenant-no-orders')
+  } finally {
+    vi.unstubAllGlobals()
+    clearTenantCache()
+  }
+})
+
+it('requires separate AI grants for Admin and keeps Sales Missions reachable', async () => {
+  setActivePinia(createPinia())
+  clearTenantCache()
+  vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'cqa_access_token' ? 'local-test-token' : null })
+  api.get.mockImplementation(async (path: string) => {
+    if (path === '/tenants/tenant-ai-plain/me') return { data: { role: 'admin', permissions: '{}' } }
+    if (path === '/tenants/tenant-ai-engines/me') return { data: { role: 'admin', permissions: '{"ai_engines":"r"}' } }
+    if (path === '/tenants/tenant-sales-team-reader/me') {
+      return { data: { role: 'member', permissions: '{"sales_agent_management":"r","sales_missions":"rw"}' } }
+    }
+    if (path === '/tenants/tenant-ai-config/me') return { data: { role: 'member', permissions: '{"ai_configuration":"rw"}' } }
+    return { data: {} }
+  })
+
+  try {
+    await router.push('/tenant-ai-plain/ai-engines')
+    expect(router.currentRoute.value.path).toBe('/tenant-ai-plain')
+    await router.push('/tenant-ai-plain/ai-agents')
+    expect(router.currentRoute.value.path).toBe('/tenant-ai-plain')
+    await router.push('/tenant-ai-plain/ai-agents?tab=missions')
+    expect(router.currentRoute.value.name).toBe('sales-missions')
+    await router.push('/tenant-ai-plain/ai-agents?tab=sales-test')
+    expect(router.currentRoute.value.name).toBe('sales-missions')
+    await router.push('/tenant-sales-team-reader/ai-agents?tab=sales-test')
+    expect(router.currentRoute.value.name).toBe('ai-agents')
+    expect(router.currentRoute.value.query.tab).toBe('sales-test')
+    await router.push('/tenant-ai-engines/ai-engines')
+    expect(router.currentRoute.value.name).toBe('ai-engines')
+    expect(useAuthStore().canEdit('ai_engines')).toBe(false)
+    expect(useAuthStore().canView('ai_configuration')).toBe(false)
+    await router.push('/tenant-ai-config/settings?tab=ai')
+    expect(router.currentRoute.value.name).toBe('settings')
+    expect(useAuthStore().canEdit('ai_configuration')).toBe(true)
+    expect(useAuthStore().canView('settings')).toBe(false)
   } finally {
     vi.unstubAllGlobals()
     clearTenantCache()

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,7 +16,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
-	"github.com/vietbui/chat-quality-agent/catalogimage"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -26,89 +26,80 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// GetSettings returns all non-secret settings for the tenant
+// GetSettings returns only the settings visible to the caller's workspace grants.
 func GetSettings(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 
 	var settings []models.AppSetting
-	db.DB.Where("tenant_id = ?", tenantID).Find(&settings)
+	if err := db.DB.Where("tenant_id = ?", tenantID).Find(&settings).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "settings_load_failed"})
+		return
+	}
 
+	canViewGeneral := middleware.HasTenantPermission(c, models.PermSettings, "r")
+	canViewEngines := middleware.HasTenantPermission(c, models.PermAIEngines, "r")
+	canViewAI := middleware.HasTenantPermission(c, models.PermAIConfiguration, "r")
+	isOwner := middleware.GetTenantRole(c) == "owner"
 	result := make(map[string]string)
-	for _, s := range settings {
-		if s.SettingKey == "erp_global_method_permissions" ||
-			strings.HasPrefix(s.SettingKey, "notification-route:") ||
-			strings.HasPrefix(s.SettingKey, promotionBotKeyPrefix) ||
-			catalogimage.IsSettingKey(s.SettingKey) ||
-			engine.IsTaskPromptRuleSettingKey(s.SettingKey) {
+	for _, setting := range settings {
+		key := setting.SettingKey
+		scope, secret := settingReadScope(key)
+		if !(scope == models.PermSettings && canViewGeneral ||
+			scope == models.PermAIEngines && canViewEngines ||
+			scope == models.PermAIConfiguration && canViewAI) {
 			continue
 		}
-		if s.ValuePlain != "" {
-			result[s.SettingKey] = s.ValuePlain
-		} else if len(s.ValueEncrypted) > 0 {
-			// Return masked value for encrypted settings
-			result[s.SettingKey] = "••••••••"
+		if len(setting.ValueEncrypted) > 0 || (secret && setting.ValuePlain != "") {
+			result[key] = "••••••••"
+		} else if setting.ValuePlain != "" {
+			result[key] = setting.ValuePlain
 		}
 	}
-	result[ai.MessengerInsightsPromptSettingKey+"_default"] = ai.DefaultMessengerInsightsPrompt()
-	result[engine.CRMAnalysisPromptSettingKey+"_default"] = engine.DefaultCRMAnalysisPrompt
-	if strings.TrimSpace(result[ai.MessengerInsightsPromptSettingKey]) == "" {
-		result[ai.MessengerInsightsPromptSettingKey] = ai.DefaultMessengerInsightsPrompt()
-	}
-
-	cfg, _ := config.Load()
-	if _, ok := result["ai_engine_langflow_url"]; !ok && cfg.LangflowAPIURL != "" {
-		result["ai_engine_langflow_url"] = cfg.LangflowAPIURL
-	}
-	if _, ok := result["ai_engine_langflow_flow_id"]; !ok && cfg.LangflowFlowID != "" {
-		result["ai_engine_langflow_flow_id"] = cfg.LangflowFlowID
-	}
-	if _, ok := result["ai_engine_langflow_public_flow_id"]; !ok && cfg.LangflowPublicFlowID != "" {
-		result["ai_engine_langflow_public_flow_id"] = cfg.LangflowPublicFlowID
-	}
-	if _, ok := result["ai_engine_langflow_token"]; !ok && cfg.LangflowAPIKey != "" {
-		result["ai_engine_langflow_token"] = "••••••••"
-	}
-
-	// Backward-compatible alias for current provider key (used by older frontend versions).
-	currentProvider := getSettingValue(settings, "ai_provider", "claude")
-	for _, key := range ai.ProviderAPIKeySettingKeys(currentProvider) {
-		if v, ok := result[key]; ok && v != "" {
-			result["ai_api_key"] = v
-			break
+	var privateEndpoints []models.ERPEndpoint
+	if canViewEngines {
+		result[ai.MessengerInsightsPromptSettingKey+"_default"] = ai.DefaultMessengerInsightsPrompt()
+		result[engine.CRMAnalysisPromptSettingKey+"_default"] = engine.DefaultCRMAnalysisPrompt
+		if strings.TrimSpace(result[ai.MessengerInsightsPromptSettingKey]) == "" {
+			result[ai.MessengerInsightsPromptSettingKey] = ai.DefaultMessengerInsightsPrompt()
 		}
+		if cfg, err := config.Load(); err == nil {
+			for key, val := range map[string]string{
+				"ai_engine_langflow_url":            cfg.LangflowAPIURL,
+				"ai_engine_langflow_flow_id":        cfg.LangflowFlowID,
+				"ai_engine_langflow_public_flow_id": cfg.LangflowPublicFlowID,
+			} {
+				if result[key] == "" && val != "" {
+					result[key] = val
+				}
+			}
+			if result["ai_engine_langflow_token"] == "" && cfg.LangflowAPIKey != "" {
+				result["ai_engine_langflow_token"] = "••••••••"
+			}
+		}
+		// Only the Owner can see or provision workspace ERP bearer credentials.
+		if isOwner {
+			for _, key := range []string{"ai_agent_erp_token_public", "ai_agent_erp_token_private"} {
+				token := getSettingValue(settings, key, "")
+				if token == "" {
+					token = strings.ReplaceAll(pkg.NewUUID()+pkg.NewUUID(), "-", "")
+					upsertSetting(tenantID, key, token, nil)
+				}
+				result[key] = token
+			}
+		}
+		db.DB.Where("tenant_id = ? AND group_id = ?", tenantID, "private_bot").Find(&privateEndpoints)
 	}
-
-	// Ensure ai_agent_erp_token_public and ai_agent_erp_token_private are generated
-	if _, ok := result["ai_agent_erp_token_public"]; !ok {
-		newToken := strings.ReplaceAll(pkg.NewUUID()+pkg.NewUUID(), "-", "")
-		upsertSetting(tenantID, "ai_agent_erp_token_public", newToken, nil)
-		result["ai_agent_erp_token_public"] = newToken
-	}
-	if _, ok := result["ai_agent_erp_token_private"]; !ok {
-		newToken := strings.ReplaceAll(pkg.NewUUID()+pkg.NewUUID(), "-", "")
-		upsertSetting(tenantID, "ai_agent_erp_token_private", newToken, nil)
-		result["ai_agent_erp_token_private"] = newToken
-	}
-
-	// The ERP agent tokens are bearer credentials for /erp/query and
-	// /mcp/erp (the private one reaches debt, orders and customers). Like
-	// other secrets they are owner-only; everyone else gets a mask.
-	if middleware.GetTenantRole(c) != "owner" {
-		for _, key := range []string{"ai_agent_erp_token_public", "ai_agent_erp_token_private", "ai_agent_erp_token"} {
+	if canViewAI {
+		// Compatibility alias for the current provider's masked credential.
+		for _, key := range ai.ProviderAPIKeySettingKeys(getSettingValue(settings, "ai_provider", "claude")) {
 			if result[key] != "" {
-				result[key] = "••••••••"
+				result["ai_api_key"] = result[key]
+				break
 			}
 		}
 	}
-
-	// Also get tenant info
 	var tenant models.Tenant
 	db.DB.First(&tenant, "id = ?", tenantID)
-
-	// Load private bot endpoints
-	var privateEndpoints []models.ERPEndpoint
-	db.DB.Where("tenant_id = ? AND group_id = ?", tenantID, "private_bot").Find(&privateEndpoints)
-
 	c.JSON(http.StatusOK, gin.H{
 		"settings":          result,
 		"private_endpoints": privateEndpoints,
@@ -118,6 +109,71 @@ func GetSettings(c *gin.Context) {
 			"language": getSettingValue(settings, "language", "vi"),
 		},
 	})
+}
+
+func settingReadScope(key string) (scope string, secret bool) {
+	switch key {
+	case "exchange_rate_vnd", "app_url", "onboarding_dismissed", "banner_offsets",
+		"timezone", "language", "date_format", "notification_enabled", "sync_interval":
+		return models.PermSettings, false
+	case "chatbot_active", agents.EnabledSettingKey,
+		"ai_engine_langflow_url", "ai_engine_langflow_flow_id", "ai_engine_langflow_public_flow_id",
+		"ai_engine_system_prompt", "ai_engine_system_prompt_internal", ai.MessengerInsightsPromptSettingKey, engine.CRMAnalysisPromptSettingKey,
+		"erp_api_url", "erp_api_db", "erp_api_username", "astradb_api_endpoint", "astradb_keyspace", "astradb_collection", "astradb_product_collection":
+		return models.PermAIEngines, false
+	case "ai_agent_erp_token", "ai_agent_erp_token_public", "ai_agent_erp_token_private",
+		"ai_engine_langflow_token", "erp_api_password", "erp_api_token", "astradb_token":
+		return models.PermAIEngines, true
+	case "ai_provider", "ai_model", "ai_base_url", "ai_batch_mode", "ai_batch_size",
+		"default_ai_provider", "default_ai_model", ai.OpenRouterModelSettingKey:
+		return models.PermAIConfiguration, false
+	case "ai_api_key":
+		return models.PermAIConfiguration, true
+	}
+	for _, provider := range ai.Providers {
+		if key == ai.ProviderAPIKeySettingKey(provider) {
+			return models.PermAIConfiguration, true
+		}
+		if key == ai.ProviderBaseURLSettingKey(provider) {
+			return models.PermAIConfiguration, false
+		}
+	}
+	return "", false
+}
+
+func GetChatbotStatus(c *gin.Context) {
+	var row models.AppSetting
+	err := db.DB.Where("tenant_id = ? AND setting_key = ?", middleware.GetTenantID(c), "chatbot_active").Take(&row).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "settings_load_failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"active": row.ValuePlain != "false"})
+}
+
+func GetJobAIStatus(c *gin.Context) {
+	cfg, err := config.Load()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "ai_configuration_unavailable"})
+		return
+	}
+	var job models.Job
+	err = db.DB.Where("tenant_id = ? AND id = ?", middleware.GetTenantID(c), c.Param("jobId")).Take(&job).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "job_not_found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "settings_load_failed"})
+		return
+	}
+	resolved, err := engine.ResolveJobAIProvider(job, cfg)
+	if errors.Is(err, engine.ErrLoadTenantAISettings) {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "settings_load_failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"configured": err == nil && resolved.Client != nil,
+		"provider": resolved.Provider, "model": resolved.Model})
 }
 
 func getSettingValue(settings []models.AppSetting, key, defaultVal string) string {
@@ -907,22 +963,20 @@ func ChangePassword(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "password_changed"})
 }
 
-// allowedSettingKeys is a whitelist of keys that can be set via the SaveSetting API.
-// Sensitive keys like ai_api_key must be set through dedicated endpoints.
-var allowedSettingKeys = map[string]bool{
-	"onboarding_dismissed": true,
-	"language":             true,
-	"timezone":             true,
-	"date_format":          true,
-	"notification_enabled": true,
-	"sync_interval":        true,
-	"default_ai_provider":  true,
-	"default_ai_model":     true,
-	"chatbot_active":       true,
-	"banner_offsets":       true,
+// Each generic setting write is authorized against its own resource.
+var allowedSettingKeys = map[string]string{
+	"onboarding_dismissed": models.PermSettings,
+	"language":             models.PermSettings,
+	"timezone":             models.PermSettings,
+	"date_format":          models.PermSettings,
+	"notification_enabled": models.PermSettings,
+	"sync_interval":        models.PermSettings,
+	"banner_offsets":       models.PermSettings,
+	"default_ai_provider":  models.PermAIConfiguration,
+	"default_ai_model":     models.PermAIConfiguration,
+	"chatbot_active":       models.PermAIEngines,
 }
 
-// SaveSetting saves a single key-value setting
 func SaveSetting(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	var req struct {
@@ -933,8 +987,13 @@ func SaveSetting(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
-	if !allowedSettingKeys[req.Key] {
+	scope, allowed := allowedSettingKeys[req.Key]
+	if !allowed {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "setting_key_not_allowed"})
+		return
+	}
+	if !middleware.HasTenantPermission(c, scope, "w") {
+		c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
 		return
 	}
 	upsertSetting(tenantID, req.Key, req.Value, nil)

@@ -6,7 +6,7 @@ import Settings from '../views/Settings.vue'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }))
 vi.mock('../api', () => ({ default: api }))
-vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: () => false }) }))
+vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: () => false, canView: (key: string) => key === 'settings', tenantPerms: { role: 'member' } }) }))
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: { tab: 'notifications' } }),
   useRouter: () => ({ replace: vi.fn() }),

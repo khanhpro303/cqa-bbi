@@ -485,9 +485,9 @@ const showPersonalZaloApprovals = computed(() => isPersonalZalo.value && canRevi
     (personalZaloBotSettings.value.internbot_enabled || metadata.value.sales_assignment_session?.enabled === true))))
 const canManageInternbot = computed(() => canReviewPersonalZaloApprovals.value && authStore.canEdit('channels'))
 const canViewSalesAssignmentSettings = computed(() => authStore.canView('channels') &&
-  (authStore.canView('sales_missions') || authStore.canView('sales_agents')))
+  (authStore.canView('sales_missions') || authStore.canView('sales_agent_management')))
 const canEditSalesAssignmentSettings = computed(() => authStore.canEdit('channels') &&
-  (authStore.canEdit('sales_missions') || authStore.canEdit('sales_agents')))
+  (authStore.canEdit('sales_missions') || authStore.canEdit('sales_agent_management')))
 
 const syncing = ref(false)
 const testing = ref(false)

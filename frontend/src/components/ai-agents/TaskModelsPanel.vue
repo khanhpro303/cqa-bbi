@@ -1,7 +1,7 @@
 <template>
   <div data-testid="panel-models">
     <div class="d-flex align-start flex-wrap ga-3 mb-4">
-      <h2 v-if="tasksOnly" id="ai-task-provider-priorities-title" class="text-h6 font-weight-bold flex-grow-1">{{ $t('tm_priority_title') }}</h2>
+      <h2 v-if="credentials || tasksOnly" id="ai-task-provider-priorities-title" class="text-h6 font-weight-bold flex-grow-1">{{ $t('tm_priority_title') }}</h2>
       <div v-else class="text-body-2 text-medium-emphasis flex-grow-1" style="min-width: 260px">
         {{ $t('tm_intro') }}
         <router-link :to="`/${tenantId}/settings`" data-testid="tm-keys-link">{{ $t('tm_keys_link') }}</router-link>.

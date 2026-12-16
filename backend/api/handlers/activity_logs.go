@@ -50,7 +50,7 @@ func ListActivityLogs(c *gin.Context) {
 // DeleteActivityLogs bulk-deletes activity logs for the tenant within an optional
 // date range. Query params (YYYY-MM-DD): "from" (created_at >= from 00:00:00) and
 // "to" (created_at <= to 23:59:59). With neither param, all tenant logs are deleted.
-// Owner/admin only (gated at the router). Returns the number of rows deleted.
+// Owner only (gated at the router). Returns the number of rows deleted.
 func DeleteActivityLogs(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	from := c.Query("from")

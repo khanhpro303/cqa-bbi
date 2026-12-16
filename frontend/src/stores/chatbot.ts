@@ -60,8 +60,8 @@ export const useChatbotStore = defineStore('chatbot', () => {
 
     const promise = (async () => {
       try {
-        const { data } = await api.get(`/tenants/${tenantId}/settings`)
-        const active = data?.settings?.chatbot_active !== 'false'
+        const { data } = await api.get(`/tenants/${tenantId}/chatbot/status`)
+        const active = data?.active === true
         if (requestVersionByTenant.get(tenantId) === version) {
           commitActive(tenantId, active)
         }

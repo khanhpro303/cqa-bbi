@@ -803,9 +803,14 @@ complete:
 	return &run, nil
 }
 
-func (a *Analyzer) getProvider(job models.Job) (ai.AIProvider, error) {
-	resolved, err := resolveTenantAIProvider(job.TenantID, a.cfg, job.JobType,
+// ResolveJobAIProvider uses the same task and job defaults for readiness and execution.
+func ResolveJobAIProvider(job models.Job, cfg *config.Config) (TenantAIProvider, error) {
+	return resolveTenantAIProvider(job.TenantID, cfg, job.JobType,
 		AITaskModel{Provider: job.AIProvider, Model: job.AIModel}, false)
+}
+
+func (a *Analyzer) getProvider(job models.Job) (ai.AIProvider, error) {
+	resolved, err := ResolveJobAIProvider(job, a.cfg)
 	if err != nil {
 		return nil, err
 	}

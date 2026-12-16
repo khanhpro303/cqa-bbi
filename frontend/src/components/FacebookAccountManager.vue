@@ -88,7 +88,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import api from '../api'
 
-const props = withDefaults(defineProps<{ active: boolean; showUnavailable?: boolean; showDivider?: boolean }>(), {
+const props = withDefaults(defineProps<{ active: boolean; showUnavailable?: boolean; showDivider?: boolean; callbackTab?: string }>(), {
   showUnavailable: false,
   showDivider: false,
 })
@@ -145,6 +145,7 @@ async function loadStatus() {
       if (result === 'success' && status.value.linked) linkFeedback.value = t('facebook_link_success')
       else statusError.value = linkErrorMessage(result)
       const { facebook_link: _result, ...query } = route.query
+      if (props.callbackTab) query.tab = props.callbackTab
       await router.replace({ path: route.path, query, hash: route.hash })
     }
   } catch (error: any) {
