@@ -108,17 +108,19 @@ export function messengerIntentEntries(intents?: readonly string[] | null) {
   return Array.from(labels, ([key, label]) => ({ key, label }))
 }
 
-function addUnique(target: Map<string, AggregateItem>, values: Array<{ key: string; label: string }>, conversationId: string) {
+function addUnique(target: Map<string, AggregateItem>, sourceIds: Map<string, Set<string>>, values: Array<{ key: string; label: string }>, conversationId: string) {
   const seen = new Set<string>()
   for (const value of values) {
     if (!value.key || seen.has(value.key)) continue
     seen.add(value.key)
+    const ids = sourceIds.get(value.key) || new Set<string>()
+    if (ids.has(conversationId)) continue
+    ids.add(conversationId)
+    sourceIds.set(value.key, ids)
     const current = target.get(value.key)
     if (current) {
-      if (!current.conversationIds.includes(conversationId)) {
-        current.conversationIds.push(conversationId)
-        current.count = current.conversationIds.length
-      }
+      current.conversationIds.push(conversationId)
+      current.count++
     } else target.set(value.key, { ...value, count: 1, conversationIds: [conversationId] })
   }
 }
@@ -139,6 +141,10 @@ export function aggregateInsights(rows: InsightRow[], from: string | Date, to: s
   const products = new Map<string, AggregateItem>()
   const feedback = new Map<string, AggregateItem>()
   const leadQuality = new Map<string, AggregateItem>()
+  const intentIds = new Map<string, Set<string>>()
+  const productIds = new Map<string, Set<string>>()
+  const feedbackIds = new Map<string, Set<string>>()
+  const leadQualityIds = new Map<string, Set<string>>()
   let eligibleConversations = 0
   let excludedStale = 0
   let excludedOutsideWindow = 0
@@ -156,21 +162,21 @@ export function aggregateInsights(rows: InsightRow[], from: string | Date, to: s
     }
 
     eligibleConversations += 1
-    addUnique(intents, messengerIntentEntries(row.insight.intents), row.conversation_id)
-    addUnique(products, (row.insight.products || []).map(product => {
+    addUnique(intents, intentIds, messengerIntentEntries(row.insight.intents), row.conversation_id)
+    addUnique(products, productIds, (row.insight.products || []).map(product => {
       const sku = product.sku?.trim()
       const name = product.name.trim()
       return sku
         ? { key: `sku:${normalizeInsightLabel(sku)}`, label: `${name} · ${sku}` }
         : { key: `name:${normalizeInsightLabel(name)}`, label: name }
     }), row.conversation_id)
-    addUnique(feedback, (row.insight.feedback || []).map(item => {
+    addUnique(feedback, feedbackIds, (row.insight.feedback || []).map(item => {
       const category = item.category.trim()
       const sentiment = item.sentiment.trim().toLowerCase()
       return { key: `${normalizeInsightLabel(category)}:${sentiment}`, label: `${category} · ${sentiment}` }
     }), row.conversation_id)
     const lead = row.insight.lead_quality?.level
-    if (lead) addUnique(leadQuality, [{ key: lead, label: lead }], row.conversation_id)
+    if (lead) addUnique(leadQuality, leadQualityIds, [{ key: lead, label: lead }], row.conversation_id)
   }
 
   return {

@@ -1,6 +1,8 @@
 package servicequality
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -127,7 +129,7 @@ func TestDateWindowRejectsInvalidRanges(t *testing.T) {
 		{name: "invalid end", from: "2026-09-13", to: "tomorrow"},
 		{name: "reversed", from: "2026-09-13", to: "2026-09-12"},
 		{name: "future start", from: "2026-09-14", to: "2026-09-14"},
-		{name: "more than 90 inclusive days", from: "2026-01-01", to: "2026-04-01"},
+		{name: "all time with conflicting end date", from: "all", to: "2026-04-01"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -135,5 +137,30 @@ func TestDateWindowRejectsInvalidRanges(t *testing.T) {
 				t.Fatal("DateWindow() error = nil; want invalid range error")
 			}
 		})
+	}
+}
+
+func TestDateWindowLongAndAllTime(t *testing.T) {
+	now := vnTime(t, "2026-09-13T12:00")
+	from, to, err := DateWindow("2026-01-01", "2026-09-13", now, DefaultPolicy())
+	if err != nil || !from.Equal(vnTime(t, "2026-01-01T00:00")) || !to.Equal(vnTime(t, "2026-09-14T00:00")) {
+		t.Fatalf("long window: %v %v %v", from, to, err)
+	}
+	start, end, err := DateWindow("all", "", now, DefaultPolicy())
+	if err != nil || !start.Before(time.Unix(0, 0)) || !end.Equal(to) {
+		t.Fatalf("all time: %v %v %v", start, end, err)
+	}
+}
+
+func TestReportAdmissionHonorsCancellation(t *testing.T) {
+	for i := 0; i < cap(reportSlots); i++ {
+		reportSlots <- struct{}{}
+		defer func() { <-reportSlots }()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := BuildPage(ctx, nil, "tenant", "", time.Now(), time.Time{}, time.Now(), DefaultPolicy(), "")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("wanted cancellation while waiting for a slot, got %v", err)
 	}
 }

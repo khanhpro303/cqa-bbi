@@ -3,7 +3,6 @@ package opsreport
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -18,7 +17,7 @@ const maxSamplesPerPage = 8
 
 // collectMessenger counts each Facebook page's messages in [from, to) and
 // splits them by the lead potential and need of the latest Messenger insight
-// of each conversation. Service quality comes from servicequality.Build, the
+// of each conversation. Service quality comes from servicequality.WalkReport, the
 // same numbers as the Chất lượng CSKH page.
 func collectMessenger(ctx context.Context, database *gorm.DB, tenantID string, channelIDs []string, now, from, to time.Time) (MessengerSection, []string, error) {
 	database = database.WithContext(ctx)
@@ -148,37 +147,34 @@ func latestInsights(database *gorm.DB, tenantID string, convIDs []string) (map[s
 }
 
 func pageQuality(ctx context.Context, database *gorm.DB, tenantID, channelID string, now, from, to time.Time, policy servicequality.Policy) (*PageQuality, error) {
-	rep, err := servicequality.Build(ctx, database, tenantID, channelID, now, from, to, policy)
-	if err != nil {
-		if errors.Is(err, servicequality.ErrReportTooLarge) {
-			return nil, errors.New("Fanpage quá lớn cho báo cáo CSKH")
-		}
-		return nil, err
-	}
-	q := &PageQuality{
-		Answered: rep.Summary.Answered, OnTimePercent: rep.Summary.OnTimePercent, MedianSeconds: rep.Summary.MedianSeconds,
-		FirstMedianSeconds: rep.Summary.FirstMedianSeconds, Waiting: rep.Summary.Waiting, Overdue: rep.Summary.Overdue,
-		TargetMinutes: policy.TargetMinutes, QCVerdicts: map[string]int{}, TopViolations: []RuleCount{},
-	}
+	q := &PageQuality{TargetMinutes: policy.TargetMinutes, QCVerdicts: map[string]int{}, TopViolations: []RuleCount{}}
 	scoreSum, scored := 0, 0
 	rules := map[string]int{}
-	for _, row := range rep.Rows {
-		qa := row.QualityAnalysis
-		if qa == nil || len(row.Turns) == 0 {
-			continue
-		}
-		q.QCEvaluated++
-		q.QCVerdicts[firstNonEmpty(qa.Verdict, "unknown")]++
-		if qa.Score != nil {
-			scoreSum += *qa.Score
-			scored++
-		}
-		for _, v := range qa.Violations {
-			if v.RuleName != "" {
-				rules[v.RuleName]++
+	summary, err := servicequality.WalkReport(ctx, database, tenantID, channelID, now, from, to, policy, func(rep *servicequality.Report) error {
+		for _, row := range rep.Rows {
+			qa := row.QualityAnalysis
+			if qa == nil || len(row.Turns) == 0 {
+				continue
+			}
+			q.QCEvaluated++
+			q.QCVerdicts[firstNonEmpty(qa.Verdict, "unknown")]++
+			if qa.Score != nil {
+				scoreSum += *qa.Score
+				scored++
+			}
+			for _, v := range qa.Violations {
+				if v.RuleName != "" {
+					rules[v.RuleName]++
+				}
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
+	q.Answered, q.OnTimePercent, q.MedianSeconds = summary.Answered, summary.OnTimePercent, summary.MedianSeconds
+	q.FirstMedianSeconds, q.Waiting, q.Overdue = summary.FirstMedianSeconds, summary.Waiting, summary.Overdue
 	if scored > 0 {
 		avg := float64(scoreSum) / float64(scored)
 		q.QCAverageScore = &avg

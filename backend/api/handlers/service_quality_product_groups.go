@@ -102,7 +102,8 @@ func GroupServiceQualityProducts(c *gin.Context) {
 		}
 	}
 
-	ctx := c.Request.Context()
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 290*time.Second)
+	defer cancel()
 	tenantID := middleware.GetTenantID(c)
 	job, err := findProductGroupingJob(ctx, db.DB, tenantID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -124,9 +125,29 @@ func GroupServiceQualityProducts(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	report, err := servicequality.Build(ctx, db.DB, tenantID, req.ChannelID, now, from, to, policy)
-	if errors.Is(err, servicequality.ErrReportTooLarge) && report != nil {
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error(), "pages": report.Pages})
+	// Avoid regenerating an entire dashboard, or loading any QC evidence, just
+	// to validate a snapshot of product names before calling AI.
+	const tooLarge = "quá nhiều tên sản phẩm để gom nhóm; hãy thu hẹp khoảng ngày hoặc chọn một Fanpage"
+	if _, err := productGroupingInput(req.ProductNames); err != nil {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": tooLarge})
+		return
+	}
+	seen := make(map[string]bool)
+	var names []string
+	_, err = servicequality.BuildInsights(ctx, db.DB, tenantID, req.ChannelID, now, from, to, policy, func(batch *servicequality.Report) error {
+		for _, name := range productNamesForGrouping(batch) {
+			if !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+				if len(names) > maxProductGroupingLabels {
+					return errProductGroupingInputTooLarge
+				}
+			}
+		}
+		return nil
+	})
+	if errors.Is(err, errProductGroupingInputTooLarge) {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": tooLarge})
 		return
 	}
 	if err != nil {
@@ -134,7 +155,7 @@ func GroupServiceQualityProducts(c *gin.Context) {
 		return
 	}
 
-	names := productNamesForGrouping(report)
+	sort.Strings(names)
 	if err := validateProductGroupingSnapshot(req.ProductNames, names); err != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": "dữ liệu sản phẩm đã thay đổi; hãy tải lại báo cáo"})
 		return
@@ -160,7 +181,7 @@ func GroupServiceQualityProducts(c *gin.Context) {
 		return
 	}
 	if errors.Is(err, errProductGroupingInputTooLarge) {
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "quá nhiều tên sản phẩm để gom nhóm; hãy thu hẹp khoảng ngày hoặc chọn một Fanpage"})
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": tooLarge})
 		return
 	}
 	if errors.Is(err, errInvalidProductGrouping) {

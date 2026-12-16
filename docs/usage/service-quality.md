@@ -20,7 +20,13 @@ Tác vụ QC và phân loại cũ tiếp tục hoạt động. Với tác vụ p
 - “Lượt đầu quan sát được” dựa trên tin nhắn có trong hệ thống; không khẳng định đó là lần đầu khách liên hệ trong toàn bộ lịch sử Facebook.
 - Tin nhắn không có thời gian hợp lệ hoặc nằm trong tương lai bị loại và có cảnh báo. Tin hệ thống không kết thúc lượt chờ. Một số câu kết thúc ngắn như “cảm ơn”, “ok” hoặc sticker trong 30 phút sau phản hồi được bỏ qua; nếu câu đó nối tiếp một yêu cầu đang chờ, yêu cầu vẫn còn chờ.
 
-Trang tự tải lại mỗi 60 giây khi đang mở. Mức quá hạn tăng theo thời gian trong ca, kể cả không có tin nhắn mới. Dữ liệu vẫn phụ thuộc lịch đồng bộ Fanpage.
+Mặc định trang hiển thị **7 ngày gần nhất**. Để xem khoảng dài hơn 90 ngày, nhập ngày bắt đầu và kết thúc như bình thường. Để xem toàn bộ lịch sử đã đồng bộ, bật **Toàn thời gian** rồi bấm **Áp dụng**. Có thể để **Tất cả Fanpage**.
+
+Trang tải lần lượt từng đợt, hiển thị tiến độ và chỉ cập nhật KPI khi nhận đủ dữ liệu. Giữ trang mở trong lúc tải. Đổi bộ lọc rồi bấm **Áp dụng** sẽ hủy lượt tải trước. Mở chi tiết một hội thoại để tải các lượt chờ trong kỳ của hội thoại đó.
+
+Báo cáo nhỏ tự làm mới mỗi 60 giây khi trang đang hiển thị, bộ lọc không thay đổi và hộp thoại chi tiết đang đóng. Nút **Làm mới** giữ bộ lọc đã áp dụng. Dùng nút này cho báo cáo toàn thời gian, trên 31 ngày, có nhiều đợt hoặc đọc từ 100.000 tin nhắn. Thời gian chờ được tính tại thời điểm bắt đầu tải. Dữ liệu vẫn phụ thuộc lịch đồng bộ Fanpage.
+
+Bảng hội thoại hiển thị 20, 50 hoặc 100 dòng mỗi trang. Trong đám mây từ khóa, danh sách từ khóa, hội thoại và tin nhắn được chia trang để hạn chế bộ nhớ khi xem lịch sử dài.
 
 ## Khách bị bỏ sót
 
@@ -60,5 +66,5 @@ Mục **Phân loại thủ công trên Meta Inbox** là bộ đếm riêng theo 
 - Dữ liệu hiện nhận diện bên trả lời là **Fanpage**, chưa xác định được nhân viên cụ thể hoặc phân biệt chắc chắn bot với người trực. Dùng số liệu để đánh giá vận hành Fanpage; việc chấm từng nhân viên cần bổ sung dữ liệu phân công/người gửi từ nguồn hỗ trợ.
 - Cảnh báo đang nằm trong giao diện. Tính năng này không tự gửi Messenger, email hoặc thông báo ra bên ngoài.
 - Quyền đọc tin nhắn cho phép xem báo cáo; quyền sửa tin nhắn cho phép đánh dấu xử lý; quyền sửa cài đặt cho phép đổi giờ trực/ngưỡng; quyền sửa tác vụ cho phép tạo phân tích AI.
-- Báo cáo đọc tối đa 5.000 hội thoại hoặc 100.000 tin nhắn mỗi lần. Vượt mức sẽ yêu cầu lọc một Fanpage, không trả KPI từ dữ liệu bị cắt. Nếu một Fanpage vẫn vượt mức, cần triển khai tổng hợp dữ liệu trước khi dùng báo cáo cho quy mô đó.
+- Mỗi đợt kiểm tra tối đa 250 hội thoại có tin khách trong kỳ hoặc có thể còn chờ. Hệ thống đọc lịch sử các hội thoại này để xác định đúng lượt bắt đầu trước kỳ và phản hồi sau kỳ. Số hội thoại đã quét và cảnh báo thời gian không hợp lệ chỉ tính trên các hội thoại được kiểm tra. Trung vị và P90 dùng toàn bộ mẫu phản hồi trong kỳ.
 - Backend tự tạo bảng lưu sự kiện xử lý qua cơ chế AutoMigrate hiện có khi khởi động phiên bản mới. Không cần nhập lại tin nhắn; cần chạy tác vụ Messenger để có phân tích nội dung có cấu trúc.

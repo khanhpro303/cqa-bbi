@@ -29,15 +29,43 @@ func GetServiceQuality(c *gin.Context) {
 		serviceQualityError(c, err)
 		return
 	}
-	now := time.Now()
+	now := time.Now().UTC()
+	cursor, conversationID := c.Query("cursor"), c.Query("conversation_id")
+	batched := c.Query("batch") == "1"
+	if len(cursor) > 36 || len(conversationID) > 36 || (batched && conversationID != "") || (cursor != "" && (!batched || c.Query("as_of") == "")) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "tham số phân trang không hợp lệ"})
+		return
+	}
+	if raw := c.Query("as_of"); raw != "" {
+		at, parseErr := time.Parse(time.RFC3339Nano, raw)
+		if parseErr != nil || at.After(now) || at.Year() < 1000 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "thời điểm báo cáo không hợp lệ"})
+			return
+		}
+		now = at.UTC()
+	}
 	from, to, err := servicequality.DateWindow(c.Query("from"), c.Query("to"), now, p)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	r, err := servicequality.Build(c.Request.Context(), db.DB, tid, c.Query("channel_id"), now, from, to, p)
-	if errors.Is(err, servicequality.ErrReportTooLarge) && r != nil {
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error(), "pages": r.Pages})
+	ctx, channelID := c.Request.Context(), c.Query("channel_id")
+	var r *servicequality.Report
+	switch {
+	case conversationID != "":
+		r, err = servicequality.BuildConversation(ctx, db.DB, tid, channelID, now, from, to, p, conversationID)
+	case batched:
+		r, err = servicequality.BuildPage(ctx, db.DB, tid, channelID, now, from, to, p, cursor)
+	default:
+		r, err = servicequality.Build(ctx, db.DB, tid, channelID, now, from, to, p)
+	}
+	if errors.Is(err, servicequality.ErrUsePagination) {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "Vui lòng tải lại trang để dùng báo cáo theo đợt.", "code": "batch_required"})
+		return
+	}
+	if errors.Is(err, servicequality.ErrReportBusy) {
+		c.Header("Retry-After", "5")
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Hệ thống đang bận. Vui lòng thử lại sau ít giây."})
 		return
 	}
 	if err != nil {
@@ -53,11 +81,12 @@ func GetServiceQuality(c *gin.Context) {
 	if err == nil {
 		version = productGroupingInputHash(nil, productGroupingPrompt(job)+job.ID)
 	}
-	c.JSON(http.StatusOK, struct {
+	response := struct {
 		*servicequality.Report
 		ProductGroupingEnabled bool   `json:"product_grouping_enabled"`
 		ProductGroupingVersion string `json:"product_grouping_version"`
-	}{r, err == nil, version})
+	}{Report: r, ProductGroupingEnabled: err == nil, ProductGroupingVersion: version}
+	c.JSON(http.StatusOK, response)
 }
 
 func SaveServiceQualityPolicy(c *gin.Context) {
@@ -264,10 +293,6 @@ func ReanalyseServiceConversation(c *gin.Context) {
 func serviceQualityError(c *gin.Context, err error) {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "không tìm thấy Fanpage hoặc hội thoại"})
-		return
-	}
-	if errors.Is(err, servicequality.ErrReportTooLarge) {
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": "không tải được dữ liệu CSKH; vui lòng thử lại"})

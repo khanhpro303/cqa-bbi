@@ -41,7 +41,7 @@
         <template v-else>
         <v-select v-model="filter" class="potential-filter" :items="filterOptions" :label="t('sq_chart_potential_filter')" density="compact" variant="outlined" hide-details />
         <div v-if="grouping || refreshingReport" class="chart-empty product-empty text-medium-emphasis" role="status"><v-progress-circular indeterminate size="30" /><span>{{ t(refreshingReport ? 'sq_chart_refreshing_report' : 'sq_chart_ai_grouping') }}</span></div>
-        <div v-else-if="groupingError" class="chart-empty product-empty text-error" role="alert"><span>{{ t(groupingTooLarge ? 'sq_chart_ai_too_large' : 'sq_chart_ai_error') }}</span><v-btn v-if="!groupingTooLarge" variant="text" size="small" @click="loadGroups">{{ t('sq_retry') }}</v-btn></div>
+        <div v-else-if="groupingError" class="chart-empty product-empty text-error" role="alert"><span>{{ t(groupingTooLarge ? 'sq_chart_ai_too_large' : 'sq_chart_ai_error') }}</span><v-btn v-if="!groupingTooLarge" variant="text" size="small" @click="retryGrouping">{{ t('sq_retry') }}</v-btn></div>
         <div v-else-if="tiles.length" class="product-treemap" role="list" :aria-label="t('sq_chart_products')">
           <div v-for="(tile, index) in tiles" :key="tile.key" v-fit-text class="treemap-tile" role="listitem" tabindex="0" :title="t('sq_chart_product_count', { product: tile.label, count: tile.count })" :aria-label="t('sq_chart_product_count', { product: tile.label, count: tile.count })" :style="{ left: `${tile.x}%`, top: `${tile.y}%`, width: `${tile.width}%`, height: `${tile.height}%`, background: tileColors[index % tileColors.length] }">
             <span class="tile-text">{{ tile.label }} <b>{{ tile.count }}</b></span>
@@ -60,13 +60,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch, type ObjectDirective } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { aggregateInsights, type InsightRow } from '../utils/service-quality'
+import { aggregateInsights, type AggregateItem, type InsightRow } from '../utils/service-quality'
 import { aggregateProductDemand, collectProductNames, layoutTreemap, potentialLevels, type AIProductGroup, type PotentialFilter } from '../utils/quality-charts'
 import api from '../api'
 import { PRODUCT_GROUPING_REQUEST_TIMEOUT_MS } from '../utils/product-grouping-report'
 
-const props = defineProps<{ rows: InsightRow[]; from: string; to: string; tenantId: string; reportVersion?: string; productGroupingEnabled?: boolean; productGroupingVersion?: string; scope: { from: string; to: string; channel_id: string } }>()
-const emit = defineEmits<{ 'refresh-report': [] }>()
+const props = defineProps<{ rows: InsightRow[]; from: string; to: string; tenantId: string; reportVersion?: string; productGroupingEnabled?: boolean; productGroupingVersion?: string; scope: { from: string; to: string; channel_id: string }; leadQuality?: AggregateItem[]; allowReportRefresh?: boolean }>()
+const emit = defineEmits<{ 'refresh-report': [manual?: boolean] }>()
 const { t, locale } = useI18n()
 const slide = ref(0)
 const filter = ref<PotentialFilter>('all')
@@ -74,9 +74,10 @@ const titles = computed(() => [t('sq_chart_potential'), t('sq_chart_products')])
 const colors: Record<string, string> = { converted: '#7c3aed', high: '#047857', medium: '#0369a1', low: '#b45309' }
 const tileColors = ['#0369a1', '#047857', '#6d28d9', '#b45309', '#0e7490', '#be123c']
 const aggregates = computed(() => aggregateInsights(props.rows, props.from, props.to))
-const leads = computed(() => potentialLevels.map(level => ({ level, count: aggregates.value.leadQuality.find(item => item.key === level)?.count || 0 })))
+const leadQuality = computed(() => props.leadQuality || aggregates.value.leadQuality)
+const leads = computed(() => potentialLevels.map(level => ({ level, count: leadQuality.value.find(item => item.key === level)?.count || 0 })))
 const totalLeads = computed(() => leads.value.reduce((sum, lead) => sum + lead.count, 0))
-const excludedLeads = computed(() => aggregates.value.leadQuality.filter(item => !potentialLevels.includes(item.key as typeof potentialLevels[number])).reduce((sum, item) => sum + item.count, 0))
+const excludedLeads = computed(() => leadQuality.value.filter(item => !potentialLevels.includes(item.key as typeof potentialLevels[number])).reduce((sum, item) => sum + item.count, 0))
 const filterOptions = computed(() => [
   { title: t('sq_chart_all_potential'), value: 'all' },
   ...potentialLevels.map(level => ({ title: t(`sq_lead_${level}`), value: level })),
@@ -90,8 +91,11 @@ const disabledByServer = ref(false)
 const productGroupingAvailable = computed(() => !!props.productGroupingEnabled && !disabledByServer.value)
 let controller: AbortController | undefined
 let requestSequence = 0
+const autoRefreshAttempts = new Set<string>()
+const snapshotConflict = ref(false)
 const sourceNames = computed(() => collectProductNames(props.rows, props.from, props.to))
 const groupingSignature = computed(() => JSON.stringify([props.tenantId, props.scope, sourceNames.value, !!props.productGroupingEnabled, props.productGroupingVersion]))
+const reportRefreshKey = computed(() => JSON.stringify([props.tenantId, props.scope]))
 const tiles = computed(() => layoutTreemap(aggregateProductDemand(props.rows, props.from, props.to, filter.value, groups.value).slice(0, 20)))
 
 const maxTileFontSize = 13
@@ -169,6 +173,7 @@ async function loadGroups() {
   refreshingReport.value = false
   grouping.value = false
   disabledByServer.value = false
+  snapshotConflict.value = false
   if (!props.productGroupingEnabled || !sourceNames.value.length) return
   controller = new AbortController()
   grouping.value = true
@@ -177,7 +182,10 @@ async function loadGroups() {
     if (sequence !== requestSequence) return
     if (!data.enabled) {
       disabledByServer.value = true
-      emit('refresh-report')
+      if (props.allowReportRefresh && !autoRefreshAttempts.has(reportRefreshKey.value)) {
+        autoRefreshAttempts.add(reportRefreshKey.value)
+        emit('refresh-report')
+      }
       return
     }
     // A report may change while the AI call is in flight. Never show partially grouped demand.
@@ -187,8 +195,14 @@ async function loadGroups() {
   } catch (error: any) {
     if (sequence !== requestSequence || error?.code === 'ERR_CANCELED') return
     if (error?.response?.status === 409) {
-      refreshingReport.value = true
-      emit('refresh-report')
+      snapshotConflict.value = true
+      if (props.allowReportRefresh && !autoRefreshAttempts.has(reportRefreshKey.value)) {
+        autoRefreshAttempts.add(reportRefreshKey.value)
+        refreshingReport.value = true
+        emit('refresh-report')
+      } else {
+        groupingError.value = true
+      }
       return
     }
     if (error?.response?.status === 502 && typeof error?.response?.data?.reason === 'string') {
@@ -199,6 +213,14 @@ async function loadGroups() {
   } finally {
     if (sequence === requestSequence) grouping.value = false
   }
+}
+function retryGrouping() {
+  if (snapshotConflict.value) {
+    refreshingReport.value = true
+    emit('refresh-report', true)
+    return
+  }
+  void loadGroups()
 }
 watch(groupingSignature, loadGroups, { immediate: true })
 watch(() => props.reportVersion, () => { if (refreshingReport.value || (disabledByServer.value && props.productGroupingEnabled)) void loadGroups() })

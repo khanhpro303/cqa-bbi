@@ -25,9 +25,9 @@ const rows: InsightRow[] = [
 const groups = [{ name: 'E-24', members: ['Mũ bảo hiểm E-24', 'Mũ E-24'] }, { name: 'FF818', members: ['LS2 FF 818'] }]
 const scope = { from: '2026-09-01', to: '2026-09-30', channel_id: 'page-one' }
 const wrappers: VueWrapper[] = []
-function render(source = rows, enabled = true) {
+function render(source = rows, enabled = true, allowReportRefresh = true) {
   const i18n = createI18n({ legacy: false, locale: 'vi', messages: { vi: viMessages, en: enMessages } })
-  const wrapper = mount(ServiceQualityCharts, { props: { rows: source, from: '2026-09-01T00:00:00Z', to: '2026-10-01T00:00:00Z', scope, tenantId: 'tenant-one', productGroupingEnabled: enabled }, global: { plugins: [i18n], stubs: { VCard: Container, VIcon: Container, VDivider: Container, VProgressCircular: Container, VBtn: Button, VSelect: Select, RouterLink: defineComponent({ props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) }) } } })
+  const wrapper = mount(ServiceQualityCharts, { props: { rows: source, from: '2026-09-01T00:00:00Z', to: '2026-10-01T00:00:00Z', scope, tenantId: 'tenant-one', productGroupingEnabled: enabled, allowReportRefresh }, global: { plugins: [i18n], stubs: { VCard: Container, VIcon: Container, VDivider: Container, VProgressCircular: Container, VBtn: Button, VSelect: Select, RouterLink: defineComponent({ props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) }) } } })
   wrappers.push(wrapper)
   return { wrapper, i18n }
 }
@@ -234,6 +234,29 @@ describe('ServiceQuality AI chart carousel', () => {
     await wrapper.get('button[aria-label="Biểu đồ tiếp theo"]').trigger('click')
     expect(wrapper.findAll('.treemap-tile')).toHaveLength(2)
     expect(mocks.post).toHaveBeenCalledTimes(2)
+  })
+
+  it('bounds automatic snapshot refresh to once per applied scope', async () => {
+    mocks.post.mockRejectedValueOnce({ response: { status: 409 } })
+      .mockRejectedValueOnce({ response: { status: 409 } })
+    const { wrapper } = render()
+    await flushPromises()
+    expect(wrapper.emitted('refresh-report')).toHaveLength(1)
+    await wrapper.setProps({ reportVersion: '2026-10-01T02:00:00Z' })
+    await flushPromises()
+    expect(wrapper.emitted('refresh-report')).toHaveLength(1)
+    await wrapper.get('button[aria-label="Biểu đồ tiếp theo"]').trigger('click')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+  })
+
+  it('requires a manual report refresh when the applied report is large', async () => {
+    mocks.post.mockRejectedValueOnce({ response: { status: 409 } })
+    const { wrapper } = render(rows, true, false)
+    await flushPromises()
+    expect(wrapper.emitted('refresh-report')).toBeUndefined()
+    await wrapper.get('button[aria-label="Biểu đồ tiếp theo"]').trigger('click')
+    await wrapper.findAll('button').find(button => button.text() === 'Thử lại')!.trigger('click')
+    expect(wrapper.emitted('refresh-report')).toEqual([[true]])
   })
 
   it('shows empty states without AI calls and updates translations', async () => {

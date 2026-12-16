@@ -7,11 +7,11 @@ import qualityEn from '../i18n/service-quality-en'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ServiceQuality from '../views/ServiceQuality.vue'
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), canEditJobs: false }))
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), canEditJobs: false, canViewMessages: false }))
 vi.mock('../api', () => ({ default: { get: mocks.get, post: mocks.post } }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 'tenant-one' } }) }))
 vi.mock('../stores/channels', () => ({ useChannelStore: () => ({ channels: [], fetchChannels: async () => {} }) }))
-vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: (resource: string) => resource === 'jobs' && mocks.canEditJobs, canView: () => false }) }))
+vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: (resource: string) => resource === 'jobs' && mocks.canEditJobs, canView: (resource: string) => resource === 'messages' && mocks.canViewMessages }) }))
 
 const Container = defineComponent({ setup: (_, { slots }) => () => h('div', slots.default?.()) })
 const Button = defineComponent({ setup: (_, { slots, attrs }) => () => h('button', attrs, slots.default?.()) })
@@ -44,7 +44,7 @@ const ExpansionPanels = defineComponent({ name: 'VExpansionPanels', setup: (_, {
 const stubs = Object.fromEntries([
   'VIcon', 'VAlert', 'VCard', 'VCardText', 'VCardTitle', 'VCardActions', 'VSpacer', 'VDivider',
   'VRow', 'VCol', 'VAvatar', 'VChip', 'VProgressLinear', 'VSkeletonLoader', 'VSnackbar',
-  'VList', 'VListItem', 'VListItemTitle', 'VListItemSubtitle', 'VTable',
+  'VList', 'VListItem', 'VListItemTitle', 'VListItemSubtitle', 'VTable', 'VPagination',
 ].map(name => [name, Container]))
 const wrappers: VueWrapper[] = []
 const scrollIntoView = vi.fn()
@@ -71,9 +71,13 @@ function report(statuses: string[], staleIndexes: number[] = [], qualityIndexes:
 }
 
 let i18n: ReturnType<typeof createI18n>
-async function render(statuses: string[], staleIndexes: number[] = [], qualityIndexes: number[] = [], showDialogs = false, qualityStaleIndexes: number[] = []) {
+async function render(statuses: string[], staleIndexes: number[] = [], qualityIndexes: number[] = [], showDialogs = false, qualityStaleIndexes: number[] = [], responses?: any[]) {
   i18n = createI18n({ legacy: false, locale: 'vi', messages: { vi: qualityVi, en: qualityEn } })
-  mocks.get.mockResolvedValue({ data: report(statuses, staleIndexes, qualityIndexes, qualityStaleIndexes) })
+  if (responses) responses.forEach(response => {
+    if (response instanceof Error || response?.response) mocks.get.mockRejectedValueOnce(response)
+    else mocks.get.mockResolvedValueOnce({ data: response })
+  })
+  else mocks.get.mockResolvedValue({ data: report(statuses, staleIndexes, qualityIndexes, qualityStaleIndexes) })
   const wrapper = mount(ServiceQuality, {
     attachTo: document.body,
     global: { plugins: [i18n], stubs: {
@@ -95,16 +99,185 @@ beforeEach(() => {
   mocks.post.mockReset()
   mocks.post.mockResolvedValue({ data: { message: 'stale_reanalysis_started' } })
   mocks.canEditJobs = false
+  mocks.canViewMessages = false
   scrollIntoView.mockReset()
   vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(scrollIntoView)
 })
 afterEach(() => {
   wrappers.splice(0).forEach(wrapper => wrapper.unmount())
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
 describe('ServiceQuality queue banner navigation', () => {
+  it('does not start a long scan from draft filters, or repeat one after failure', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const wrapper = await render(['answered'])
+    const initial = mocks.get.mock.calls[0]![1].params
+    expect(Date.parse(initial.to) - Date.parse(initial.from)).toBe(6 * 86400000)
+    await wrapper.get('input[aria-label="Toàn thời gian"]').setValue('all')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mocks.get).toHaveBeenCalledTimes(1)
+    mocks.get.mockResolvedValueOnce({ data: { ...report(['answered']), answer_seconds: [60], next_cursor: 'next' } })
+      .mockRejectedValueOnce(new Error('connection lost'))
+    await wrapper.findAll('button').find(item => item.text() === 'Áp dụng')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Không tải được báo cáo')
+    expect(rowIds(wrapper)).toEqual([])
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(mocks.get).toHaveBeenCalledTimes(3)
+  })
+
+  it.each(['cursor', 'policy', 'samples'])('rejects inconsistent %s on later pages', async problem => {
+    const first = { ...report(['answered']), next_cursor: 'next', answer_seconds: [60] }
+    const second = { ...report(['answered']), next_cursor: problem === 'cursor' ? 'next' : '', answer_seconds: problem === 'samples' ? [] : [60] }
+    if (problem === 'policy') second.policy.target_minutes++
+    const wrapper = await render([], [], [], false, [], [first, second])
+    expect(mocks.get).toHaveBeenCalledTimes(2)
+    expect(rowIds(wrapper)).toEqual([])
+    expect(wrapper.text()).toContain('Không tải được báo cáo')
+  })
+
+  it('loads every report batch before publishing exact merged KPIs', async () => {
+    const first = report(['answered']) as any
+    first.rows[0].turns = [{ started_at: '2026-09-10T00:00:00Z', seconds: 60, first: true, status: 'answered', customer_messages: 1 }]
+    first.summary = { ...first.summary, answered: 1, on_time: 1, waiting: 0, overdue: 0, resolved: 0 }
+    first.answer_seconds = [60]
+    first.first_answer_seconds = [60]
+    first.next_cursor = 'cursor-two'
+    first.conversations_scanned = 1
+
+    const second = report(['waiting', 'answered']) as any
+    second.rows[0].conversation_id = 'c1'
+    second.rows[0].waiting = { seconds: 900 }
+    second.rows[1].conversation_id = 'c2'
+    second.rows[1].turns = [{ started_at: '2026-09-11T00:00:00Z', seconds: 600, first: true, status: 'answered', customer_messages: 1 }]
+    second.summary = { ...second.summary, answered: 1, on_time: 0, waiting: 1, overdue: 0, resolved: 0 }
+    second.answer_seconds = [600]
+    second.first_answer_seconds = [600]
+    second.conversations_scanned = 2
+
+    const wrapper = await render([], [], [], false, [], [first, second])
+
+    expect(mocks.get).toHaveBeenCalledTimes(2)
+    expect(mocks.get.mock.calls[0]![1].params).toMatchObject({ batch: 1 })
+    expect(mocks.get.mock.calls[1]![1].params).toMatchObject({ batch: 1, cursor: 'cursor-two', as_of: first.generated_at })
+    expect(rowIds(wrapper)).toEqual(['c1', 'c0', 'c2'])
+    expect(wrapper.text()).toContain('50,0%')
+    expect(wrapper.text()).toContain('10 phút')
+    expect(wrapper.text()).toContain('3 hội thoại đã quét')
+  })
+
+  it.each([429, 503])('retries only the throttled current cursor once for status %s without restarting the report', async status => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const first = report(['answered']) as any
+    first.answer_seconds = [60]
+    first.next_cursor = 'cursor-two'
+    const second = report(['waiting']) as any
+    second.rows[0].conversation_id = 'c1'
+    second.answer_seconds = []
+    second.summary.answered = 0
+    second.summary.on_time = 0
+    second.next_cursor = ''
+    const throttled = { response: { status, headers: { get: () => '60' } } }
+
+    const wrapperPromise = render([], [], [], false, [], [first, throttled, second])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mocks.get).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect(mocks.get).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    const wrapper = await wrapperPromise
+
+    expect(rowIds(wrapper)).toEqual(['c0', 'c1'])
+    expect(mocks.get).toHaveBeenCalledTimes(3)
+    expect(mocks.get.mock.calls[1]![1].params).toMatchObject({ cursor: 'cursor-two', as_of: first.generated_at })
+    expect(mocks.get.mock.calls[2]![1].params).toEqual(mocks.get.mock.calls[1]![1].params)
+  })
+
+  it.each([409, 500])('does not retry report batch status %s', async status => {
+    const wrapper = await render([], [], [], false, [], [{ response: { status } }])
+    expect(mocks.get).toHaveBeenCalledTimes(1)
+    expect(rowIds(wrapper)).toEqual([])
+    expect(wrapper.text()).toContain('Không tải được báo cáo')
+  })
+
+  it('refreshes only applied dates and keeps page size bounded while editing filters', async () => {
+    const wrapper = await render(['answered'])
+    const initial = mocks.get.mock.calls[0]![1].params
+    expect(wrapper.get('.queue-table').attributes('items-per-page-options')).toBe('20,50,100')
+    const refresh = wrapper.findAll('button').find(item => item.text() === 'Làm mới')!
+    await wrapper.get('input[aria-label="Từ ngày"]').setValue('')
+    await refresh.trigger('click')
+    await flushPromises()
+    expect(mocks.get.mock.calls[1]?.[1].params).toEqual(initial)
+    await wrapper.get('input[aria-label="Toàn thời gian"]').setValue('all')
+    await refresh.trigger('click')
+    await flushPromises()
+    expect(mocks.get.mock.calls[2]?.[1].params).toEqual(initial)
+  })
+
+  it('requests all-time scope explicitly', async () => {
+    const wrapper = await render(['answered'], [], [], false, [], [report(['answered']), report(['answered'])])
+
+    await wrapper.get('input[aria-label="Toàn thời gian"]').setValue('all')
+    const apply = wrapper.findAll('button').find(item => item.text() === 'Áp dụng')
+    await apply!.trigger('click')
+    await flushPromises()
+
+    expect(mocks.get.mock.calls[1]![1].params).toMatchObject({ from: 'all', to: '', batch: 1 })
+  })
+
+  it('loads deferred turns only when conversation detail opens', async () => {
+    const compact = report(['answered']) as any
+    compact.rows[0].turns = []
+    compact.rows[0].turns_deferred = true
+    compact.rows[0].insight.order_outcomes = []
+    const detailed = report(['answered']) as any
+    detailed.rows[0].turns = [{ started_at: '2026-09-10T00:00:00Z', seconds: 75, first: true, status: 'answered', customer_messages: 2 }]
+    detailed.rows[0].turns_deferred = false
+    const wrapper = await render([], [], [], true, [], [compact, detailed])
+
+    expect(mocks.get).toHaveBeenCalledTimes(1)
+    await wrapper.get('[data-id="c0"] button[title="Xem chi tiết"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.get).toHaveBeenCalledTimes(2)
+    expect(mocks.get.mock.calls[1]![1].params).toMatchObject({
+      conversation_id: 'c0',
+      as_of: compact.generated_at,
+      channel_id: '',
+    })
+    expect(wrapper.text()).toContain('1 phút 15 giây')
+    expect(wrapper.text()).toContain('2')
+  })
+
+  it('loads only missing order evidence IDs in batches of at most 50', async () => {
+    mocks.canViewMessages = true
+    const compact = report(['answered']) as any
+    const missingIds = Array.from({ length: 55 }, (_, index) => `msg-${index}`)
+    compact.rows[0].insight.order_outcomes = [
+      { status: 'review', evidence_message_ids: missingIds },
+      { status: 'confirmed', confirmation_message_id: 'inline-id', confirmation_evidence: 'Đã tạo đơn' },
+    ]
+    const wrapper = await render([], [], [], true, [], [compact, { messages: [] }, { messages: [] }])
+
+    await wrapper.get('[data-id="c0"] button[title="Xem chi tiết"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.get).toHaveBeenCalledTimes(3)
+    const evidenceCalls = mocks.get.mock.calls.slice(1)
+    expect(evidenceCalls.map(call => call[0])).toEqual([
+      '/tenants/tenant-one/conversations/c0/messages',
+      '/tenants/tenant-one/conversations/c0/messages',
+    ])
+    expect(evidenceCalls[0]![1].params.message_ids.split(',')).toEqual(missingIds.slice(0, 50))
+    expect(evidenceCalls[1]![1].params.message_ids.split(',')).toEqual(missingIds.slice(50))
+    expect(evidenceCalls.every(call => call[1].signal instanceof AbortSignal)).toBe(true)
+    expect(evidenceCalls.some(call => call[1].params.message_ids.includes('inline-id'))).toBe(false)
+  })
+
   it('shows customer-service quality analysis status and details instead of classification tags', async () => {
     const wrapper = await render(['answered', 'waiting'], [], [0], true)
 
