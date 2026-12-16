@@ -695,6 +695,14 @@ func GetCampaignStats(c *gin.Context) {
 			"fail":      failTotal,
 			"lastRunAt": lastRun,
 		}}
+		if campaign.Debt != nil {
+			for _, run := range runs {
+				if strings.HasPrefix(run.ErrorMessage, engine.CampaignDebtUnknownCodesPrefix) {
+					stats["lastDebtCustomerCodeError"] = run.ErrorMessage
+					break
+				}
+			}
+		}
 		if (campaign.Personalized() || campaign.FollowUp != nil) && len(runs) > 0 {
 			stats["lastRunStatus"] = runs[0].Status
 			if runs[0].ErrorMessage != "" {

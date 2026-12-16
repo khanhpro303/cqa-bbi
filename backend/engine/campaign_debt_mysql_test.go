@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,14 +16,14 @@ import (
 
 func TestCampaignDebtPersonalDeliveryMySQL(t *testing.T) {
 	connectCampaignOfferTestDatabase(t)
-	if err := db.DB.AutoMigrate(&models.CampaignDebtDelivery{}); err != nil {
+	if err := db.DB.AutoMigrate(&models.CampaignDebtDelivery{}, &models.NotificationLog{}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
 	tenant := models.Tenant{ID: uuid.NewString(), Slug: uuid.NewString(), Name: "Nhắc nợ fixture", Settings: `{}`}
 	tenantID := tenant.ID
 	channel := models.Channel{ID: uuid.NewString(), TenantID: tenantID, ChannelType: personalZaloChannelType, Name: "Zalo cá nhân",
-		ExternalID: "1122334455", Metadata: `{}`, CredentialsEncrypted: []byte{}}
+		ExternalID: "1122334455", IsActive: true, Metadata: `{}`, CredentialsEncrypted: []byte{}}
 	group := models.CRMGroup{ID: uuid.NewString(), TenantID: tenantID, ChannelID: channel.ID, Name: "Shop A", ZaloGroupID: "4455667788"}
 	link := models.CRMGroupCustomerCode{ID: uuid.NewString(), TenantID: tenantID, GroupID: group.ID, CustomerCode: "S062", IsPrimary: true}
 	campaign := models.Campaign{ID: uuid.NewString(), TenantID: tenantID, Name: "Nhắc nợ", Status: "active", ChannelID: channel.ID,
@@ -51,13 +53,14 @@ func TestCampaignDebtPersonalDeliveryMySQL(t *testing.T) {
 	}}}
 	previousLoad, previousSend := loadCampaignDebtReport, sendCampaignDebtPersonal
 	t.Cleanup(func() { loadCampaignDebtReport, sendCampaignDebtPersonal = previousLoad, previousSend })
-	var requestedCodes []string
-	loadCampaignDebtReport = func(_ context.Context, _ *config.Config, gotTenant string, codes []string, days int, _ time.Time) (customerdebt.Report, error) {
+	var requestedCodes, rejectedCodes []string
+	var reportErr error
+	loadCampaignDebtReport = func(_ context.Context, _ *config.Config, gotTenant string, codes []string, days int, _ time.Time) (customerdebt.Report, []string, error) {
 		if gotTenant != tenantID || days != 5 {
 			t.Fatalf("report for %s with %d days", gotTenant, days)
 		}
 		requestedCodes = codes
-		return report, nil
+		return report, rejectedCodes, reportErr
 	}
 	var sent []CampaignDebtNotice
 	outcome := CampaignDebtSent
@@ -115,4 +118,101 @@ func TestCampaignDebtPersonalDeliveryMySQL(t *testing.T) {
 	if rows != 3 {
 		t.Fatalf("reservations = %d, want 3", rows)
 	}
+
+	rejected := models.CRMGroupCustomerCode{ID: uuid.NewString(), TenantID: tenantID, GroupID: group.ID, CustomerCode: "KH-OLD"}
+	second := models.CRMGroupCustomerCode{ID: uuid.NewString(), TenantID: tenantID, GroupID: group.ID, CustomerCode: "S063"}
+	for _, row := range []*models.CRMGroupCustomerCode{&rejected, &second} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.DB.Delete(row) })
+	}
+
+	rejectedCodes = []string{rejected.CustomerCode}
+	report.AsOf = "2026-12-16"
+	report.Customers = append(report.Customers, customerdebt.Customer{
+		Code: second.CustomerCode, Name: "Shop B", ClosingBalance: 270000,
+		Totals: customerdebt.Totals{OverdueAmount: 270000},
+	})
+	report.Totals.OverdueAmount = 370000
+	campaign.Debt.OverdueTemplate = "{{customer_code}} · {{customer_name}} · Quá hạn {{overdue_amount}} {{currency}}"
+
+	if run := fire(); run.Status != "error" || run.SentCount != 2 || run.FailCount != 1 ||
+		!strings.Contains(run.ErrorMessage, rejected.CustomerCode) || len(sent) != calls+2 {
+		t.Fatalf("partial report run=%+v sends=%v", run, sent[calls:])
+	}
+	a, bNotice := sent[calls], sent[calls+1]
+	if a.CustomerCode != link.CustomerCode || a.Text != "S062 · Shop A · Quá hạn 1.000 VND" ||
+		bNotice.CustomerCode != second.CustomerCode || bNotice.Text != "S063 · Shop B · Quá hạn 2.700 VND" ||
+		a.DeliveryID == bNotice.DeliveryID {
+		t.Fatalf("expected separate code-specific notices, got %+v and %+v", a, bNotice)
+	}
+
+	t.Run("send now consumes the one-time schedule after partial recovery", func(t *testing.T) {
+		t.Setenv("JWT_SECRET", "local-test-jwt-secret-at-least-32-bytes")
+		t.Setenv("ENCRYPTION_KEY", "01234567890123456789012345678901")
+		t.Setenv("DB_PASSWORD", "local-fixture-password")
+		t.Setenv("CQA_MESSENGER_JOURNEY_ENABLED", "false")
+
+		future := time.Now().Add(time.Hour).Truncate(time.Millisecond)
+		if err := db.DB.Model(&seg).Updates(map[string]any{"schedule_kind": "once", "run_at": future, "next_run_at": future}).Error; err != nil {
+			t.Fatal(err)
+		}
+		campaign.Debt.OverdueWindowDays = 2
+		if err := db.DB.Model(&campaign).Select("Debt").Updates(&campaign).Error; err != nil {
+			t.Fatal(err)
+		}
+
+		loadSegment := func() models.CampaignSegment {
+			t.Helper()
+			var saved models.CampaignSegment
+			if err := db.DB.First(&saved, "id = ?", seg.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			return saved
+		}
+		report.AsOf = "2026-12-20"
+		before := len(sent)
+		reportErr = errors.New("debt_report_failed")
+		count, failed, err := SendCampaignNow(ctx, campaign.ID, tenantID)
+		if err != nil || count != 0 || failed != 2 || len(sent) != before || loadSegment().NextRunAt == nil {
+			t.Fatalf("a failed retry should leave the one-time schedule pending: sent=%d failed=%d err=%v", count, failed, err)
+		}
+
+		reportErr = nil
+		count, failed, err = SendCampaignNow(ctx, campaign.ID, tenantID)
+		if err != nil || count != 2 || failed != 1 || len(sent) != before+2 {
+			t.Fatalf("early send: sent=%d failed=%d err=%v notices=%v", count, failed, err, sent[before:])
+		}
+		first, next := sent[before], sent[before+1]
+		if first.Text != "S062 · Shop A · Quá hạn 1.000 VND" ||
+			next.Text != "S063 · Shop B · Quá hạn 2.700 VND" || first.DeliveryID == next.DeliveryID {
+			t.Fatalf("expected separate code-specific notices, got %+v and %+v", first, next)
+		}
+
+		// Advance the fixture to the original slot on a later report date,
+		// when a new overdue notice would otherwise be allowed for each code.
+		report.AsOf = "2026-12-21"
+		saved := loadSegment()
+		due := time.Now().Add(-time.Second).Truncate(time.Millisecond)
+		updates := map[string]any{"run_at": due}
+		if saved.NextRunAt != nil {
+			updates["next_run_at"] = due
+		}
+		if err := db.DB.Model(&saved).Updates(updates).Error; err != nil {
+			t.Fatal(err)
+		}
+		(&Scheduler{}).fireCampaignSegment(seg.ID)
+		if len(sent) != before+2 {
+			t.Errorf("one-time scheduler sent %d duplicate notices", len(sent)-before-2)
+		}
+		var savedCampaign models.Campaign
+		if err := db.DB.First(&savedCampaign, "id = ?", campaign.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if saved.NextRunAt != nil || savedCampaign.Status != "done" {
+			t.Errorf("early send should complete the once segment and campaign: next=%v status=%s", saved.NextRunAt, savedCampaign.Status)
+		}
+	})
+
 }

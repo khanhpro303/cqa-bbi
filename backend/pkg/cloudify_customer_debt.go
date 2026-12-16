@@ -17,6 +17,16 @@ import (
 const customerDebtReportPath = "/rest_api/private/th_cong_no_phai_thu/search"
 const maxCustomerDebtResponse = 64 << 20
 
+// CloudifyUnknownDebtCustomerCodesError identifies the exact codes Cloudify
+// rejected in a receivables summary request.
+type CloudifyUnknownDebtCustomerCodesError struct {
+	Codes []string
+}
+
+func (*CloudifyUnknownDebtCustomerCodesError) Error() string {
+	return "Cloudify report returned HTTP 400"
+}
+
 // CloudifyCustomerDebtRequest contains the documented fields for the
 // document-level receivables report. Omit CustomerCodes only for a portfolio read.
 type CloudifyCustomerDebtRequest struct {
@@ -119,6 +129,11 @@ func fetchCloudifyCustomerDebt(ctx context.Context, method string, target *url.U
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusBadRequest && strings.HasSuffix(target.Path, customerDebtReportPath) {
+			if rejected := cloudifyUnknownDebtCustomerCodes(resp.Body); rejected != nil {
+				return nil, resp.StatusCode, rejected
+			}
+		}
 		return nil, resp.StatusCode, fmt.Errorf("Cloudify report returned HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxCustomerDebtResponse+1))
@@ -143,4 +158,31 @@ func fetchCloudifyCustomerDebt(ctx context.Context, method string, target *url.U
 		return nil, resp.StatusCode, errors.New("Cloudify report returned an incomplete dataset")
 	}
 	return envelope.Data, resp.StatusCode, nil
+}
+
+func cloudifyUnknownDebtCustomerCodes(body io.Reader) *CloudifyUnknownDebtCustomerCodesError {
+	const maxErrorResponse = 32 << 10
+	data, err := io.ReadAll(io.LimitReader(body, maxErrorResponse+1))
+	if err != nil || len(data) > maxErrorResponse {
+		return nil
+	}
+	var response struct {
+		Code        int    `json:"code"`
+		Description string `json:"description"`
+	}
+	if json.Unmarshal(data, &response) != nil || response.Code != http.StatusBadRequest {
+		return nil
+	}
+	codes, ok := strings.CutPrefix(strings.TrimSpace(response.Description), "Mã khách hàng không tồn tại:")
+	if !ok {
+		return nil
+	}
+	rejected := strings.Split(codes, ",")
+	for i, code := range rejected {
+		rejected[i] = strings.TrimSpace(code)
+		if rejected[i] == "" {
+			return nil
+		}
+	}
+	return &CloudifyUnknownDebtCustomerCodesError{Codes: rejected}
 }

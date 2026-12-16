@@ -3,9 +3,12 @@ package pkg
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"testing"
 )
 
@@ -91,6 +94,44 @@ func TestCloudifyCustomerDebtRejectsIncompleteReport(t *testing.T) {
 			client := CloudifyClient{BaseURL: srv.URL}
 			if _, err := client.FetchCustomerDebtReport(context.Background(), CloudifyCustomerDebtRequest{}); err == nil {
 				t.Fatal("accepted incomplete report")
+			}
+		})
+	}
+}
+
+func TestCloudifyDebtReportRecognizesOnlyExplicitUnknownCodeError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		path string
+		body string
+		want []string
+	}{
+		{"production shape", customerDebtReportPath, `{"code":400,"description":"Mã khách hàng không tồn tại: KH-GIA-01 - Mẫu Đỏ, KH-GIA-02 - Mẫu Xanh","name":"Bad Request"}`,
+			[]string{"KH-GIA-01 - Mẫu Đỏ", "KH-GIA-02 - Mẫu Xanh"}},
+		{"unrelated bad request", customerDebtReportPath, `{"code":400,"description":"Thiếu chi nhánh"}`, nil},
+		{"missing codes", customerDebtReportPath, `{"code":400,"description":"Mã khách hàng không tồn tại: ,"}`, nil},
+		{"other report endpoint", "/rest_api/private/ct_cong_no_phai_thu/search", `{"code":400,"description":"Mã khách hàng không tồn tại: KH-OLD"}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprint(w, tc.body)
+			}))
+			defer srv.Close()
+			target, err := url.Parse(srv.URL + tc.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, status, err := fetchCloudifyCustomerDebt(t.Context(), http.MethodGet, target, "session_id=fixture", nil)
+			if status != http.StatusBadRequest || err == nil || err.Error() != "Cloudify report returned HTTP 400" {
+				t.Fatalf("status=%d error=%v", status, err)
+			}
+			var rejected *CloudifyUnknownDebtCustomerCodesError
+			if errors.As(err, &rejected) != (len(tc.want) > 0) {
+				t.Fatalf("unexpected error type: %T", err)
+			}
+			if rejected != nil && !slices.Equal(rejected.Codes, tc.want) {
+				t.Fatalf("rejected codes = %v, want %v", rejected.Codes, tc.want)
 			}
 		})
 	}

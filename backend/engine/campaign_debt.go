@@ -20,6 +20,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/customerdebt"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/recommend/offerdata"
 )
 
@@ -29,6 +30,9 @@ import (
 // urgent kind that is allowed now: overdue, due today, then upcoming.
 
 const personalZaloChannelType = "personal_zalo_import"
+
+// CampaignDebtUnknownCodesPrefix marks a run message with rejected Cloudify codes.
+const CampaignDebtUnknownCodesPrefix = "Cloudify báo mã khách hàng không tồn tại: "
 
 // Outcomes of a personal Zalo debt notice.
 const (
@@ -63,21 +67,58 @@ func RegisterCampaignDebtPersonalSender(send func(context.Context, CampaignDebtN
 
 // loadCampaignDebtReport reads the customers' receivables with the source
 // settings of the tenant's debt report job.
-var loadCampaignDebtReport = func(ctx context.Context, cfg *config.Config, tenantID string, codes []string, upcomingDays int, now time.Time) (customerdebt.Report, error) {
+var loadCampaignDebtReport = func(ctx context.Context, cfg *config.Config, tenantID string, codes []string, upcomingDays int, now time.Time) (customerdebt.Report, []string, error) {
 	source, err := customerdebt.LoadJobConfig(ctx, db.DB, tenantID)
 	if err != nil {
-		return customerdebt.Report{}, errors.New("debt_report_not_configured")
+		return customerdebt.Report{}, nil, errors.New("debt_report_not_configured")
 	}
 	source.UpcomingDays = upcomingDays
 	key := ""
 	if cfg != nil {
 		key = cfg.EncryptionKey
 	}
-	report, err := customerdebt.Fetch(ctx, db.DB, tenantID, key, source, codes, now)
-	if err != nil {
-		return report, errors.New("debt_report_failed")
+	fetch := func(codes []string) (customerdebt.Report, error) {
+		return customerdebt.Fetch(ctx, db.DB, tenantID, key, source, codes, now)
 	}
-	return report, nil
+	report, rejected, err := fetchCampaignDebtReport(codes, fetch)
+	if err != nil {
+		return report, rejected, errors.New("debt_report_failed")
+	}
+	return report, rejected, nil
+}
+
+// Cloudify's customer list can include codes the receivables API rejects.
+// Retry once with the original scope minus the exact codes it named.
+func fetchCampaignDebtReport(codes []string, fetch func([]string) (customerdebt.Report, error)) (customerdebt.Report, []string, error) {
+	report, err := fetch(codes)
+	var unknown *pkg.CloudifyUnknownDebtCustomerCodesError
+	if !errors.As(err, &unknown) || len(unknown.Codes) == 0 {
+		return report, nil, err
+	}
+
+	rejectedSet := make(map[string]bool, len(unknown.Codes))
+	for _, code := range unknown.Codes {
+		rejectedSet[strings.ToUpper(code)] = true
+	}
+	var rejected, remaining []string
+	for _, code := range codes {
+		key := strings.ToUpper(code)
+		if rejectedSet[key] {
+			rejected = append(rejected, code)
+			delete(rejectedSet, key)
+		} else {
+			remaining = append(remaining, code)
+		}
+	}
+	if len(rejectedSet) > 0 {
+		return report, nil, err
+	}
+	if len(remaining) == 0 {
+		// A nil code filter would ask Cloudify for the entire portfolio.
+		return customerdebt.Report{}, rejected, nil
+	}
+	report, err = fetch(remaining)
+	return report, rejected, err
 }
 
 // Limits of a debt notice campaign, shared with the form validation.
@@ -232,26 +273,42 @@ func (b *campaignBroadcast) personalChannel() bool {
 	return b.channel.ChannelType == personalZaloChannelType
 }
 
-func (b *campaignBroadcast) fireDebt(ctx context.Context, group models.CRMGroup, seg models.CampaignSegment, run *models.CampaignRun) {
+// fireDebt reports whether the run completed with only unknown-code rejections.
+func (b *campaignBroadcast) fireDebt(ctx context.Context, group models.CRMGroup, seg models.CampaignSegment, run *models.CampaignRun) bool {
 	if (group.ChannelID != "" && group.ChannelID != b.channel.ID) || (b.personalChannel() && group.ChannelID != b.channel.ID) {
 		run.Status, run.FailCount, run.ErrorMessage = "error", 1, "debt_group_unavailable"
-		return
+		return false
 	}
 	cfg := *b.campaign.Debt
 	query := db.DB.WithContext(ctx)
 	codes, err := campaignDebtGroupCodes(query, group)
 	if err != nil {
 		run.Status, run.FailCount, run.ErrorMessage = "error", 1, "debt_delivery_state_failed"
-		return
+		return false
 	}
 	if len(codes) == 0 {
 		run.Status, run.FailCount, run.ErrorMessage = "error", 1, "debt_group_no_customer_code"
-		return
+		return false
 	}
-	report, err := loadCampaignDebtReport(ctx, b.cfg, b.tenantID, codes, cfg.UpcomingDays, time.Now())
+	report, rejected, err := loadCampaignDebtReport(ctx, b.cfg, b.tenantID, codes, cfg.UpcomingDays, time.Now())
+	if len(rejected) > 0 {
+		run.FailCount += len(rejected)
+		defer func() {
+			message := CampaignDebtUnknownCodesPrefix + strings.Join(rejected, ", ")
+			if run.ErrorMessage != "" {
+				message += " | " + run.ErrorMessage
+			}
+			run.ErrorMessage = message
+		}()
+	}
 	if err != nil {
-		run.Status, run.FailCount, run.ErrorMessage = "error", 1, err.Error()
-		return
+		run.Status, run.ErrorMessage = "error", err.Error()
+		run.FailCount++
+		return false
+	}
+	if len(rejected) == len(codes) {
+		run.Status = "error"
+		return false
 	}
 	since := addDays(report.AsOf, -max(cfg.OverdueWindowDays, 1))
 	for _, code := range codes {
@@ -299,13 +356,16 @@ func (b *campaignBroadcast) fireDebt(ctx context.Context, group models.CRMGroup,
 	switch {
 	case run.ErrorMessage == errOfferDestinationChanged.Error() && run.FailCount == 0:
 		run.Status = "skipped"
-	case run.ErrorMessage != "":
+	case run.ErrorMessage != "" || len(rejected) > 0:
 		run.Status = "error"
 	case run.SentCount == 0:
 		run.Status = "skipped"
 	default:
 		run.Status = "success"
 	}
+	// A partial report can complete a one-time send when every remaining
+	// customer was processed without a report, delivery or destination error.
+	return len(rejected) > 0 && run.ErrorMessage == ""
 }
 
 func campaignDebtDeliveryID(tenantID, campaignID, code string, plan debtNoticePlan) string {
