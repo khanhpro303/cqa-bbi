@@ -110,6 +110,25 @@ func TestAIAgentPromptPreviewMySQL(t *testing.T) {
 	if !slices.Contains(keys(withPlaybook.Context), "guide:service") {
 		t.Fatalf("the preview does not show the playbook as read on demand: %v", keys(withPlaybook.Context))
 	}
+	// The editor's draft topics replace the saved ones, with their tools.
+	draft := preview(map[string]any{
+		"agent_id": bookAgent.ID, "audience": "customer", "system_prompt": "Vai trò đang sửa.",
+		"tools":     []string{agents.ToolReadAgentPlaybook, agents.ToolLookupOrder},
+		"playbooks": map[string]any{"don-moi": map[string]any{"description": "Đơn mới", "content": "NHÁP", "tools": []string{agents.ToolLookupOrder}}},
+	})
+	if ctx := keys(draft.Context); !slices.Contains(ctx, "guide:don-moi") || slices.Contains(ctx, "guide:service") {
+		t.Fatalf("draft topics not previewed: %v", ctx)
+	}
+	for _, part := range draft.Context {
+		if part.Key == "guide:don-moi" && (!slices.Contains(part.Tools, agents.ToolLookupOrder) || part.Text != "NHÁP") {
+			t.Fatalf("draft guide = %+v", part)
+		}
+	}
+	inline := preview(map[string]any{"agent_id": bookAgent.ID, "audience": "customer", "system_prompt": "x",
+		"tools": []string{agents.ToolReadAgentPlaybook}, "inline_guides": true})
+	if slices.ContainsFunc(inline.Context, func(p agents.PromptPart) bool { return strings.HasPrefix(p.Key, "guide:") }) {
+		t.Fatalf("an inline draft still previews guides: %v", keys(inline.Context))
+	}
 
 	salesAgent, err := agents.SaveAgent(t.Context(), tenant, "owner", agents.Agent{
 		Key: pkg.NewUUID(), Name: "Sales playbook", Kind: agents.KindSales,

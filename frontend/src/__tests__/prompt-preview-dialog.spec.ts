@@ -36,4 +36,14 @@ describe('PromptPreviewDialog', () => {
     expect(wrapper.find('[data-testid="prompt-context-sales_mission_guide"]').exists()).toBe(true)
     expect(vm.sourceLabel(vm.preview.parts[2])).toContain('ag_prompt_source_custom_tools')
   })
+
+  it('previews the draft topics and guide mode being edited', async () => {
+    const playbooks = { 'bao-hanh': { description: 'Bảo hành', content: 'Tra đơn trước.', tools: ['lookup_order'], tools_source: 'ai' as const } }
+    shallowMount(PromptPreviewDialog, {
+      props: { modelValue: true, tenantId: 't1', agentId: 'agent-1', agent: { audience: 'customer', tools: ['lookup_order'], system_prompt: 'Vai trò.', playbooks, inline_guides: false } },
+      global: { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true },
+    })
+    await flushPromises()
+    expect(mocks.post).toHaveBeenCalledWith('/tenants/t1/ai-agents/prompt-preview', expect.objectContaining({ playbooks, inline_guides: false }))
+  })
 })

@@ -191,6 +191,22 @@
             />
           </div>
 
+          <!-- Topics the agent reads on demand, each attached to its tools. -->
+          <AgentGuidesEditor
+            v-if="draftReady"
+            ref="guidesEditor"
+            v-model="draft.options.playbooks"
+            :tenant-id="tenantId"
+            :agent="{ kind: draft.kind, audience: draft.audience, tools: draft.tools }"
+            :tool-items="guideToolItems"
+            :builtin-guides="builtinGuides"
+            :role-length="promptLength"
+            :inline-guides="draft.options.inline_guides === true"
+            :readonly="readonly"
+            @notify="(text, color) => emit('notify', text, color)"
+          />
+          <div v-if="errors['options.playbooks']" class="text-error text-caption mt-2" data-testid="agent-guides-server-error">{{ errors['options.playbooks'] }}</div>
+
           <!-- Tools: one accordion panel per group, closed by default so the
                section stays short; each title says how many are ticked. -->
           <div class="form-section">
@@ -579,7 +595,8 @@
       v-model="promptPreviewOpen"
       :tenant-id="tenantId"
       :agent-id="agentId"
-      :agent="{ kind: draft.kind, audience: draft.audience, tools: draft.tools, system_prompt: draft.system_prompt }"
+      :agent="{ kind: draft.kind, audience: draft.audience, tools: draft.tools, system_prompt: draft.system_prompt,
+                playbooks: draft.options.playbooks || {}, inline_guides: draft.options.inline_guides === true }"
     />
 
     <v-dialog v-model="confirmDelete" max-width="460">
@@ -619,8 +636,9 @@ import ToolHelp from './ToolHelp.vue'
 import { type AIProvider, ensureModelCatalog, isAIProvider, isModelCatalogLoading, modelOptionsFor } from '../../composables/aiModelCatalog'
 import PromptPreviewDialog from './PromptPreviewDialog.vue'
 import BrowserAgentSettings from './BrowserAgentSettings.vue'
+import AgentGuidesEditor from './AgentGuidesEditor.vue'
 import { useAuthStore } from '../../stores/auth'
-import type { Agent, AgentKind, AgentRevision, KnowledgeTag, ToolInfo, ToolRuleRef } from './types'
+import type { Agent, AgentKind, AgentRevision, BuiltinGuide, KnowledgeTag, ToolInfo, ToolRuleRef } from './types'
 import { SALES_REQUIRED_TOOLS, SALES_TOOL_GROUP, emptyAgent, errorCodeOf, fieldErrorOf } from './types'
 import {
   AGENT_KEY_PATTERN, AUDIENCES, FLOW_ID_PATTERN, MAX_PROMPT_CHARS,
@@ -637,6 +655,8 @@ const props = defineProps<{
   catalog: ToolInfo[]
   // AI Engine rules each tool adds to the agent's prompt, and those every agent reads.
   sharedRules?: ToolRuleRef[]
+  // Built-in guides a topic with the same key extends.
+  builtinGuides?: BuiltinGuide[]
   runtimes: string[]
   readonly?: boolean
   // Names of the teams the agent is in (it cannot be deleted while > 0).
@@ -673,6 +693,7 @@ const confirmDelete = ref(false)
 const confirmDiscard = ref(false)
 const saveAfterDiscard = ref(false)
 const browserSettings = ref<InstanceType<typeof BrowserAgentSettings> | null>(null)
+const guidesEditor = ref<InstanceType<typeof AgentGuidesEditor> | null>(null)
 const browserDirty = computed(() => browserSettings.value?.browserDirty)
 const browserSaving = computed(() => browserSettings.value?.browserSaving)
 const keyTouched = ref(false)
@@ -858,6 +879,10 @@ function toolLabel(name: string): string {
   const key = toolLabelKey(name)
   return te(key) ? t(key) : name
 }
+// The agent's tools a topic can be attached to.
+const guideToolItems = computed(() => draft.value.tools
+  .filter(n => n !== 'read_agent_playbook')
+  .map(n => ({ title: `${toolLabel(n)} (${n})`, value: n })))
 function audienceIcon(audience: string): string {
   if (audience === 'staff') return 'mdi-badge-account-outline'
   if (audience === 'all') return 'mdi-account-multiple-outline'
@@ -1018,6 +1043,8 @@ function validate(): boolean {
   if (promptLength.value > MAX_PROMPT_CHARS) e.system_prompt = t('ag_err_prompt_long', { n: MAX_PROMPT_CHARS.toLocaleString('vi-VN') })
   const bad = unusableTools(props.catalog, a.tools, a.audience)
   if (bad.length) e.tools = t('ag_err_tools', { tools: bad.join(', ') })
+  const guides = guidesEditor.value?.validate?.()
+  if (guides) e['options.playbooks'] = guides
   errors.value = e
   return Object.keys(e).length === 0
 }
