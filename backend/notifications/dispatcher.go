@@ -198,6 +198,19 @@ func ParseOutputs(raw string) ([]OutputConfig, error) { return parseOutputs(raw)
 // AppBaseURL is the app address used for links in notifications.
 func AppBaseURL(tenantID string) string { return (&Dispatcher{}).getBaseURL(tenantID) }
 
+// ConfiguredAppBaseURL is the tenant's app URL setting, else the APP_URL
+// environment variable, else "": callers that know the request can then use
+// the address the user is on instead of the localhost fallback.
+func ConfiguredAppBaseURL(tenantID string) string {
+	if db.DB != nil {
+		var setting models.AppSetting
+		if err := db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "app_url").First(&setting).Error; err == nil && strings.TrimSpace(setting.ValuePlain) != "" {
+			return strings.TrimSpace(setting.ValuePlain)
+		}
+	}
+	return strings.TrimSpace(os.Getenv("APP_URL"))
+}
+
 // LogJobNotification records one job output send in the notification logs.
 func LogJobNotification(job models.Job, runID, channelType, recipient, subject, body, status, errMsg string) {
 	(&Dispatcher{}).writeNotificationLog(job, runID, channelType, recipient, subject, body, status, errMsg)
@@ -335,16 +348,9 @@ func trimSpace(s string) string {
 }
 
 func (d *Dispatcher) getBaseURL(tenantID string) string {
-	// Priority 1: tenant setting from DB
-	var setting models.AppSetting
-	if err := db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "app_url").First(&setting).Error; err == nil && setting.ValuePlain != "" {
-		return setting.ValuePlain
+	if base := ConfiguredAppBaseURL(tenantID); base != "" {
+		return base
 	}
-	// Priority 2: environment variable
-	if u := os.Getenv("APP_URL"); u != "" {
-		return u
-	}
-	// Priority 3: fallback
 	return "http://localhost:8080"
 }
 

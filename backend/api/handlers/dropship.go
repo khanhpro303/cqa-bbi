@@ -4,6 +4,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
@@ -40,7 +42,7 @@ func RegisterDropshipRoutes(public, tenant *gin.RouterGroup, encryptionKey strin
 	})
 	shipping.GET("/connections", read, func(c *gin.Context) {
 		role := middleware.GetTenantRole(c)
-		rows, err := service().Connections(c.Request.Context(), middleware.GetTenantID(c), role == "owner" || role == "admin")
+		rows, err := service().Connections(c.Request.Context(), middleware.GetTenantID(c), role == "owner" || role == "admin", dropshipRequestOrigin(c))
 		c.Header("Cache-Control", "no-store")
 		dropshipReply(c, gin.H{"connections": rows}, err)
 	})
@@ -57,7 +59,7 @@ func RegisterDropshipRoutes(public, tenant *gin.RouterGroup, encryptionKey strin
 		if !bindDropship(c, &input) {
 			return
 		}
-		input.RequestHost = dropshipRequestHost(c)
+		input.RequestHost, input.RequestOrigin = dropshipRequestHost(c), dropshipRequestOrigin(c)
 		result, err := service().RunConnectionAction(c.Request.Context(), middleware.GetTenantID(c), c.Param("provider"), c.Param("action"), input)
 		if err == nil {
 			c.Header("Cache-Control", "no-store")
@@ -140,4 +142,17 @@ func dropshipReply(c *gin.Context, payload gin.H, err error) {
 // passes it as Host; X-Forwarded-Host is not trusted.
 func dropshipRequestHost(c *gin.Context) string {
 	return c.Request.Host
+}
+
+// dropshipRequestOrigin is the address the administrator's browser uses.
+// The browser's own Origin or Referer for this same host settles the scheme,
+// so a proxy that does not forward X-Forwarded-Proto cannot turn the https
+// webhook address into http.
+func dropshipRequestOrigin(c *gin.Context) string {
+	for _, header := range []string{"Origin", "Referer"} {
+		if parsed, err := url.Parse(c.GetHeader(header)); err == nil && parsed.Scheme == "https" && parsed.Host != "" && strings.EqualFold(parsed.Host, c.Request.Host) {
+			return "https://" + parsed.Host
+		}
+	}
+	return getBaseURL(c)
 }
