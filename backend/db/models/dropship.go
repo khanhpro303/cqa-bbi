@@ -22,30 +22,30 @@ type DropshipConnection struct {
 }
 
 type DropshipShipment struct {
-	Origin               string     `gorm:"size:12;not null;default:cqa" json:"origin"`
-	CarrierKey           *string    `gorm:"size:64;uniqueIndex" json:"-"`
-	CarrierReference     string     `gorm:"size:100" json:"carrier_reference,omitempty"`
-	AssignedAt           *time.Time `json:"assigned_at,omitempty"`
-	AssignedBy           string     `gorm:"type:char(36)" json:"-"`
-	AccountingBranch     string     `gorm:"size:160" json:"-"`
-	AccountingScope      string     `gorm:"size:64" json:"-"`
-	BillShipping         bool       `gorm:"not null;default:false" json:"bill_shipping"`
-	ID                   string     `gorm:"type:char(36);primaryKey" json:"id"`
-	TenantID             string     `gorm:"type:char(36);not null;uniqueIndex:uq_dropship_reference;uniqueIndex:uq_dropship_request" json:"-"`
-	ConnectionID         string     `gorm:"type:char(36);not null;uniqueIndex:uq_dropship_connection_ref;index:idx_dropship_connection_code" json:"-"`
-	RequestID            string     `gorm:"type:char(36);not null;uniqueIndex:uq_dropship_request" json:"-"`
-	ClientRef            string     `gorm:"size:36;not null;uniqueIndex:uq_dropship_connection_ref" json:"client_ref"`
-	Provider             string     `gorm:"size:24;not null" json:"provider"`
-	Sandbox              bool       `gorm:"not null;uniqueIndex:uq_dropship_reference" json:"sandbox"`
-	OrderReference       string     `gorm:"size:80;not null;uniqueIndex:uq_dropship_reference" json:"order_reference"`
-	CRMGroupID           string     `gorm:"type:char(36);not null" json:"crm_group_id"`
-	ChannelID            string     `gorm:"type:char(36);not null" json:"-"`
-	ZaloGroupID          string     `gorm:"size:255;not null" json:"-"`
-	CustomerCode         string     `gorm:"size:50;not null" json:"customer_code"`
-	CreatedBy            string     `gorm:"type:char(36);not null" json:"-"`
-	State                string     `gorm:"size:24;not null" json:"state"`
-	CarrierCode          string     `gorm:"size:100;index:idx_dropship_connection_code" json:"carrier_code"`
-	CarrierStatus        string     `gorm:"size:100" json:"carrier_status"`
+	Origin           string     `gorm:"size:12;not null;default:cqa" json:"origin"`
+	CarrierKey       *string    `gorm:"size:64;uniqueIndex" json:"-"`
+	CarrierReference string     `gorm:"size:100" json:"carrier_reference,omitempty"`
+	AssignedAt       *time.Time `json:"assigned_at,omitempty"`
+	AssignedBy       string     `gorm:"type:char(36)" json:"-"`
+	AccountingBranch string     `gorm:"size:160" json:"-"`
+	AccountingScope  string     `gorm:"size:64" json:"-"`
+	BillShipping     bool       `gorm:"not null;default:false" json:"bill_shipping"`
+	ID               string     `gorm:"type:char(36);primaryKey" json:"id"`
+	TenantID         string     `gorm:"type:char(36);not null;uniqueIndex:uq_dropship_reference;uniqueIndex:uq_dropship_request" json:"-"`
+	ConnectionID     string     `gorm:"type:char(36);not null;uniqueIndex:uq_dropship_connection_ref;index:idx_dropship_connection_code" json:"-"`
+	RequestID        string     `gorm:"type:char(36);not null;uniqueIndex:uq_dropship_request" json:"-"`
+	ClientRef        string     `gorm:"size:36;not null;uniqueIndex:uq_dropship_connection_ref" json:"client_ref"`
+	Provider         string     `gorm:"size:24;not null" json:"provider"`
+	Sandbox          bool       `gorm:"not null;uniqueIndex:uq_dropship_reference" json:"sandbox"`
+	OrderReference   string     `gorm:"size:80;not null;uniqueIndex:uq_dropship_reference" json:"order_reference"`
+	CRMGroupID       string     `gorm:"type:char(36);not null" json:"crm_group_id"`
+	ChannelID        string     `gorm:"type:char(36);not null" json:"-"`
+	ZaloGroupID      string     `gorm:"size:255;not null" json:"-"`
+	CustomerCode     string     `gorm:"size:50;not null" json:"customer_code"`
+	CreatedBy        string     `gorm:"type:char(36);not null" json:"-"`
+	State            string     `gorm:"size:24;not null" json:"state"`
+	CarrierCode      string     `gorm:"size:100;index:idx_dropship_connection_code" json:"carrier_code"`
+	CarrierStatus    string     `gorm:"size:100" json:"carrier_status"`
 	// Carrier is the brand moving the parcel (an aggregator's sub-carrier);
 	// TrackingCode is that carrier's own code, when it differs from
 	// CarrierCode (the source's code).
@@ -55,7 +55,7 @@ type DropshipShipment struct {
 	// StatusLabel is the source's own wording of CarrierStatus.
 	StatusLabel string `gorm:"size:160" json:"status_label_source,omitempty"`
 	// Details holds display fields keyed by the dropship detail catalog.
-	Details []byte `gorm:"type:json" json:"-"`
+	Details              []byte     `gorm:"type:json" json:"-"`
 	FeeReview            bool       `gorm:"not null;default:false" json:"-"`
 	PaymentAccountSuffix string     `gorm:"size:4" json:"payment_account_suffix,omitempty"`
 	CarrierFee           *int64     `json:"carrier_fee"`
@@ -106,8 +106,11 @@ type DropshipNotice struct {
 	State       string    `gorm:"size:24;not null;index:idx_dropship_due"`
 	NextAttempt time.Time `gorm:"not null;index:idx_dropship_due"`
 	MessageID   string    `gorm:"size:150"`
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// UnreachableSince is when the group last stopped being reachable; a
+	// notice gives up after waiting a day from it.
+	UnreachableSince *time.Time
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // DropshipVoucherJob keeps the original amount and durable submission state for

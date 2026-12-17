@@ -41,6 +41,7 @@ function mountDropship() {
         ShipmentCard: false,
         ConnectionCard: false,
         VAutocomplete: SelectStub,
+        VCombobox: SelectStub,
         VTextField: FieldStub,
         VSwitch: SwitchStub,
         VDialog: defineComponent({ props: { modelValue: Boolean }, template: '<div v-if="modelValue"><slot /></div>' }),
@@ -97,7 +98,8 @@ it('shows an inbound shipment on the existing SSE stream and assigns it by deale
     await wrapper.findAll('button').find(button => button.text() === 'dropship_assign_identity')!.trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('dropship_import_tracking_only')
-    await wrapper.get('input[aria-label="dropship_customer_code"]').setValue('S148')
+    // The create form has a customer code field too; the dialog's comes last.
+    await wrapper.findAll('input[aria-label="dropship_customer_code"]').at(-1)!.setValue('S148')
     await wrapper.findAll('button').filter(button => button.text() === 'dropship_assign_identity').at(-1)!.trigger('click')
     await flushPromises()
     expect(mocks.patch).toHaveBeenCalledExactlyOnceWith(address + '/shipments/inbound-id/identity', {

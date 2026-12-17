@@ -3,10 +3,12 @@ package dropship
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -79,6 +81,9 @@ type ConnectionView struct {
 	WebhookURL        string     `json:"webhook_url,omitempty"`
 	WebhookRegistered bool       `json:"webhook_registered"`
 	LastWebhookAt     *time.Time `json:"last_webhook_at,omitempty"`
+	// Environments that can book now: enabled, with a token. A source that
+	// keeps both on (an aggregator) lets the booking form pick one.
+	BookingEnvironments []bool `json:"booking_environments"`
 }
 
 // webhookURL uses a server-configured HTTPS origin shared by all tenants.
@@ -112,7 +117,17 @@ func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([
 	views := make([]ConnectionView, 0, len(providers))
 	for _, provider := range providers {
 		profile, _ := sourceProfile(provider)
-		view := ConnectionView{Provider: provider, Available: true, Sandbox: true, SandboxOnly: profile.SandboxOnly}
+		view := ConnectionView{Provider: provider, Available: true, Sandbox: true, SandboxOnly: profile.SandboxOnly, BookingEnvironments: []bool{}}
+		for _, sandbox := range []bool{false, true} {
+			if !sandbox && !bbiProductionTenant(tenant) {
+				continue // only the accounting tenant books real (billed) shipments
+			}
+			if slices.ContainsFunc(rows, func(row models.DropshipConnection) bool {
+				return row.Provider == provider && row.Sandbox == sandbox && row.Enabled && len(row.Token) != 0
+			}) {
+				view.BookingEnvironments = append(view.BookingEnvironments, sandbox)
+			}
+		}
 		for _, row := range rows {
 			if row.Provider != provider {
 				continue
@@ -212,7 +227,7 @@ func (s *Service) SaveConnection(ctx context.Context, tenant, provider string, i
 		// One environment books at a time. A source that only receives
 		// (Goship) keeps both on: turning production off would drop its
 		// new shipments while the admin tries sandbox.
-		if input.Enabled && profile.CanCreate {
+		if input.Enabled && profile.oneEnvironment() {
 			if err := tx.Model(&models.DropshipConnection{}).Where("tenant_id = ? AND provider = ? AND sandbox <> ? AND enabled = ?", tenant, provider, input.Sandbox, true).Update("enabled", false).Error; err != nil {
 				return err
 			}
@@ -257,35 +272,60 @@ func (s *Service) SaveConnection(ctx context.Context, tenant, provider string, i
 	})
 }
 
+// GroupView is a customer group that can receive shipping notices, on any
+// messaging surface. DebtReady: the group serves exactly one customer code,
+// so it may also receive that customer's debt and VietQR. Ready: its surface
+// can reach it now (see GroupReadiness).
 type GroupView struct {
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
+	Surface       string   `json:"surface"`
 	CustomerCodes []string `json:"customer_codes"`
+	DebtReady     bool     `json:"debt_ready"`
+	Ready         bool     `json:"ready"`
+	channelID     string
+	chatID        string
 }
 
+// activeGroups are the CRM groups on an active channel of a surface that
+// can deliver shipping notices (see RegisterGroupSurface).
 func activeGroups(database *gorm.DB, tenant string) *gorm.DB {
-	oa := database.Model(&models.Channel{}).Select("id").
-		Where("tenant_id = ? AND is_active = ? AND channel_type = ?", tenant, true, "zalo_oa")
-	return database.Model(&models.CRMGroup{}).Where("tenant_id = ? AND channel_id IN (?) AND TRIM(zalo_group_id) <> ''", tenant, oa)
+	channels := database.Model(&models.Channel{}).Select("id").
+		Where("tenant_id = ? AND is_active = ? AND channel_type IN ?", tenant, true, surfaceTypes())
+	return database.Model(&models.CRMGroup{}).Where("tenant_id = ? AND channel_id IN (?) AND TRIM(zalo_group_id) <> ''", tenant, channels)
 }
 
 func (s *Service) Groups(ctx context.Context, tenant string) ([]GroupView, error) {
-	return loadGroups(s.DB.WithContext(ctx), tenant, true)
+	groups, err := loadGroups(s.DB.WithContext(ctx), tenant)
+	if err == nil {
+		markReadiness(ctx, tenant, groups)
+	}
+	return groups, err
 }
 
-func loadGroups(database *gorm.DB, tenant string, financialOnly bool) ([]GroupView, error) {
+func loadGroups(database *gorm.DB, tenant string) ([]GroupView, error) {
 	var groups []models.CRMGroup
-	if err := activeGroups(database, tenant).Select("id", "name", "customer_code").Order("name, id").Find(&groups).Error; err != nil {
+	if err := activeGroups(database, tenant).Select("id", "name", "customer_code", "channel_id", "zalo_group_id").Order("name, id").Find(&groups).Error; err != nil {
 		return nil, err
 	}
 	ids := make([]string, 0, len(groups))
+	channelIDs := make([]string, 0, len(groups))
 	for _, group := range groups {
 		ids = append(ids, group.ID)
+		channelIDs = append(channelIDs, group.ChannelID)
 	}
 	var links []models.CRMGroupCustomerCode
+	surfaceOf := map[string]string{}
 	if len(ids) != 0 {
 		if err := database.Where("tenant_id = ? AND group_id IN ?", tenant, ids).Order("customer_code").Find(&links).Error; err != nil {
 			return nil, err
+		}
+		var channels []models.Channel
+		if err := database.Select("id", "channel_type").Where("tenant_id = ? AND id IN ?", tenant, channelIDs).Find(&channels).Error; err != nil {
+			return nil, err
+		}
+		for _, channel := range channels {
+			surfaceOf[channel.ID] = channel.ChannelType
 		}
 	}
 	codes := make(map[string][]string, len(groups))
@@ -295,8 +335,9 @@ func loadGroups(database *gorm.DB, tenant string, financialOnly bool) ([]GroupVi
 	result := make([]GroupView, 0, len(groups))
 	for _, group := range groups {
 		all := uniqueCodes(append([]string{group.CustomerCode}, codes[group.ID]...))
-		if len(all) == 1 || !financialOnly && len(all) > 0 {
-			result = append(result, GroupView{group.ID, group.Name, all})
+		if len(all) > 0 {
+			result = append(result, GroupView{ID: group.ID, Name: group.Name, Surface: surfaceOf[group.ChannelID], CustomerCodes: all,
+				DebtReady: len(all) == 1, Ready: true, channelID: group.ChannelID, chatID: group.ZaloGroupID})
 		}
 	}
 	return result, nil
@@ -315,7 +356,10 @@ func uniqueCodes(values []string) []string {
 	return out
 }
 
-func resolveGroup(database *gorm.DB, tenant, groupID, code string, financial bool) (models.CRMGroup, error) {
+// resolveGroup checks that a group can carry a shipment's notices: it is on
+// a notice surface and serves the customer code. A debt notice (money and
+// VietQR) also needs a group that serves no other customer.
+func resolveGroup(database *gorm.DB, tenant, groupID, code string, debt bool) (models.CRMGroup, error) {
 	var group models.CRMGroup
 	if err := activeGroups(database, tenant).Where("id = ?", groupID).Take(&group).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -330,7 +374,7 @@ func resolveGroup(database *gorm.DB, tenant, groupID, code string, financial boo
 		return group, err
 	}
 	all := uniqueCodes(append(values, codes...))
-	if !financial {
+	if !debt {
 		for _, linked := range all {
 			if linked == code {
 				return group, nil
@@ -365,12 +409,18 @@ func validateInput(input *Input) error {
 	p := input.Parcel
 	if input.CustomerCode == "" || len(input.CustomerCode) > 50 || strings.ContainsAny(input.CustomerCode, "\x00\r\n") ||
 		!safeRef.MatchString(input.OrderReference) || !validateAddress(&input.Recipient) ||
-		p.Description == "" || len(p.Description) > 250 || p.WeightGrams < 1 || p.WeightGrams > 50000 ||
-		p.LengthCM < 1 || p.WidthCM < 1 || p.HeightCM < 1 || p.LengthCM > 200 || p.WidthCM > 200 || p.HeightCM > 200 ||
-		p.DeclaredValue < 0 || p.DeclaredValue > 5000000 {
+		p.Description == "" || len(p.Description) > 250 || !validParcelSize(p) {
 		return errInvalid
 	}
-	if (input.Provider == "ghtk" || input.Provider == "viettelpost" || input.Provider == "vnpost" || input.Sender != (Address{})) && !validateAddress(&input.Sender) {
+	profile, _ := sourceProfile(input.Provider)
+	if (profile.Booking.Sender || input.Sender != (Address{})) && !validateAddress(&input.Sender) {
+		return errInvalid
+	}
+	if profile.Booking.Locations && (!sourceLocated(&input.Sender) || !sourceLocated(&input.Recipient)) {
+		return errInvalid
+	}
+	input.Quote = strings.TrimSpace(input.Quote)
+	if profile.Booking.Quotes != (input.Quote != "") || input.Quote != "" && !quoteID.MatchString(input.Quote) {
 		return errInvalid
 	}
 	if input.Provider == "viettelpost" {
@@ -396,6 +446,20 @@ func validateInput(input *Input) error {
 		}
 	}
 	return nil
+}
+
+// validParcelSize: weight up to 50 kg, sides up to 2 m, declared value up
+// to 5 million ₫.
+func validParcelSize(p Parcel) bool {
+	return p.WeightGrams >= 1 && p.WeightGrams <= 50000 && p.LengthCM >= 1 && p.WidthCM >= 1 && p.HeightCM >= 1 &&
+		p.LengthCM <= 200 && p.WidthCM <= 200 && p.HeightCM <= 200 && p.DeclaredValue >= 0 && p.DeclaredValue <= 5000000
+}
+
+// sourceLocated: the address carries the source's own province and ward
+// codes (2-level addresses: no district).
+func sourceLocated(a *Address) bool {
+	a.ProvinceCode, a.WardCode = strings.TrimSpace(a.ProvinceCode), strings.TrimSpace(a.WardCode)
+	return locationCode.MatchString(a.ProvinceCode) && locationCode.MatchString(a.WardCode) && strings.TrimSpace(a.DistrictCode) == ""
 }
 
 func (s *Service) List(ctx context.Context, tenant, reference string) ([]models.DropshipShipment, error) {
@@ -458,6 +522,9 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 	if err := validateInput(&input); err != nil {
 		return row, err
 	}
+	if err := s.settleAbandoned(ctx, tenant, input); err != nil {
+		return row, err
+	}
 	var accounting accountingScope
 	var accountingErr error
 	if !*input.Sandbox && bbiProductionTenant(tenant) {
@@ -468,16 +535,22 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 	var send bool
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Serializes booking admission against a change of shop or environment.
+		// An aggregator keeps both environments on, so the request names one.
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("tenant_id = ? AND provider = ? AND enabled = ?", tenant, input.Provider, true).Take(&connection).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) || err == nil && !connection.Enabled {
+			Where("tenant_id = ? AND provider = ? AND enabled = ? AND sandbox = ?", tenant, input.Provider, true, *input.Sandbox).Take(&connection).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			var other int64
+			if err := tx.Model(&models.DropshipConnection{}).Where("tenant_id = ? AND provider = ? AND enabled = ?", tenant, input.Provider, true).
+				Count(&other).Error; err != nil {
+				return err
+			}
+			if other != 0 {
+				return &Fault{409, "carrier_environment_changed"}
+			}
 			return errConnect
 		}
 		if err != nil {
 			return err
-		}
-		if connection.Sandbox != *input.Sandbox {
-			return &Fault{409, "carrier_environment_changed"}
 		}
 		err = tx.Where("tenant_id = ? AND ((sandbox = ? AND order_reference = ?) OR request_id = ?)", tenant, connection.Sandbox, input.OrderReference, input.RequestID).Take(&row).Error
 		exists := err == nil
@@ -491,15 +564,27 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		group, err := resolveGroup(tx, tenant, input.CRMGroupID, input.CustomerCode, true)
-		if err != nil {
-			return err
+		// The customer code ties the shipment to a customer. A group is only
+		// where its notices go, on whichever surface the group lives.
+		var group models.CRMGroup
+		if input.CRMGroupID != "" {
+			if group, err = resolveGroup(tx, tenant, input.CRMGroupID, input.CustomerCode, false); err != nil {
+				return err
+			}
 		}
 		if !connection.Sandbox {
 			if !bbiProductionTenant(tenant) {
 				return errUnsupportedTenant
 			}
-			if crmowners.ChatHidesPrices(ctx, tx, tenant, group.ChannelID, group.ZaloGroupID) {
+			// A real booking is billed to the customer code.
+			known, err := knownCustomer(tx, tenant, input.CustomerCode)
+			if err != nil {
+				return err
+			}
+			if !known {
+				return errCustomerUnknown
+			}
+			if group.ID != "" && crmowners.ChatHidesPrices(ctx, tx, tenant, group.ChannelID, group.ZaloGroupID) {
 				return &Fault{409, "debt_group_hides_prices"}
 			}
 			if accountingErr != nil || checkDropshipAccountingScope(ctx, tx, tenant, s.Key, accounting) != nil {
@@ -541,6 +626,10 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if carrierErr == nil {
+		if order.Details == nil {
+			order.Details = map[string]any{}
+		}
+		order.Details[detailRejection] = nil // an earlier refusal no longer applies
 		updated, err := s.syncCarrier(persistCtx, row, order, true, nil)
 		if errors.Is(err, errBusy) {
 			return s.shipment(persistCtx, tenant, row.ID)
@@ -548,7 +637,7 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 		if err == nil {
 			// Keep the confirmed booking even when its first fee read is late.
 			// Subsequent callbacks or a refresh can supply the missing charge.
-			if row.Provider == "ghn" || row.Provider == "ghtk" {
+			if profile, _ := sourceProfile(row.Provider); profile.readBackAfterCreate {
 				readCtx, stopRead := context.WithTimeout(ctx, 7*time.Second)
 				verified, lookupErr := s.Refresh(readCtx, tenant, row.ID, "")
 				stopRead()
@@ -563,10 +652,37 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 	if errors.Is(carrierErr, errCarrierRejected) {
 		row.State = "rejected"
 	}
-	if err := s.DB.WithContext(persistCtx).Model(&row).Where("state = ? AND version = ?", "creating", row.Version).
-		Update("state", row.State).Error; err != nil {
-		return row, err
+	// The carrier's reason stays on the shipment for staff to read.
+	details := map[string]any{detailRejection: nil}
+	if row.State == "rejected" {
+		details[detailRejection] = rejectionReason(carrierErr)
 	}
+	var abandoned *abandonedBooking
+	if errors.As(carrierErr, &abandoned) {
+		details[detailAbandoned] = withCode(abandonedCodes(row), abandoned.Code, true)
+		details[detailCancelPending] = withCode(detailCodes(row, detailCancelPending), abandoned.Code, false)
+	}
+	fields := map[string]any{"state": row.State}
+	if merged, changed := mergeDetails(row.Details, details); changed {
+		fields["details"] = merged
+	}
+	result := s.DB.WithContext(persistCtx).Model(&row).Where("state = ? AND version = ?", "creating", row.Version).Updates(fields)
+	if result.Error != nil {
+		return row, result.Error
+	}
+	if abandoned != nil && result.RowsAffected != 1 {
+		// Callbacks wait while a booking is in flight, so only a booking
+		// slower than that wait gets here.
+		log.Printf("[dropship] shipment %s changed during an abandoned %s booking; left for staff", row.ID, row.Provider)
+	}
+	current, err := s.shipment(persistCtx, tenant, row.ID)
+	if err != nil || abandoned == nil || result.RowsAffected != 1 {
+		return current, err
+	}
+	// The attempt is on record, so a callback about it cannot pass for this
+	// shipment; now cancel it at the source. One that fails is cancelled
+	// again before the next try.
+	_ = s.cancelAbandoned(persistCtx, current)
 	return s.shipment(persistCtx, tenant, row.ID)
 }
 
@@ -591,7 +707,8 @@ func needsCarrierFeeReview(row models.DropshipShipment, order CarrierOrder) bool
 	if row.Sandbox || row.FeeReview {
 		return false
 	}
-	if order.BillingTermsMismatch || cancelledShipment(row.Provider, order.Status) || cancelledShipment(row.Provider, row.CarrierStatus) {
+	if order.BillingTermsMismatch || cancelledShipment(row.Provider, order.Status) || cancelledShipment(row.Provider, row.CarrierStatus) ||
+		voidStatus(row.Provider, order.Status) {
 		return true
 	}
 	return row.DebtState != "awaiting_fee" && order.Fee != nil && row.CarrierFee != nil && *order.Fee != *row.CarrierFee
@@ -622,7 +739,7 @@ func (s *Service) Refresh(ctx context.Context, tenant, id, hint string) (models.
 	if row.Origin == carrierOrigin {
 		ref = row.CarrierReference
 	}
-	order, err := s.lookupOrder(ctx, connection, ref, code)
+	order, err := s.lookupOrder(ctx, connection, ref, code, abandonedCodes(row)...)
 	if err != nil {
 		return row, errLookup
 	}

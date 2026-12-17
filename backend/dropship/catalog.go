@@ -81,6 +81,9 @@ type StatusDef struct {
 	Label     string `json:"label"`
 	Phase     string `json:"phase"`
 	Milestone string `json:"-"`
+	// Void: the source says the booking did not go through (a carrier
+	// refused it after the source accepted). Billing stops for review.
+	Void bool `json:"-"`
 }
 
 // ConnectionField is one input of a source's connection form. Key is the
@@ -129,6 +132,18 @@ type SourceProfile struct {
 	// webhookSecretRequired: a connection is not saved without the secret
 	// its webhooks are verified with.
 	webhookSecretRequired bool
+	// Booking is what the booking form needs for this source.
+	Booking Booking `json:"booking"`
+	// readBackAfterCreate: right after booking, CQA reads the shipment back
+	// for the fee and billing terms the booking reply does not carry.
+	readBackAfterCreate bool
+	// locations lists the source's provinces (parent "") or the wards of one
+	// province, for sources whose bookings use the source's own codes.
+	locations func(ctx context.Context, client *http.Client, base, token, parent string) ([]Location, error)
+	// quotes prices every carrier the source offers on a route.
+	quotes func(ctx context.Context, client *http.Client, base, token string, input QuoteInput) ([]Quote, error)
+	// cancel cancels one shipment at the source (see abandon.go).
+	cancel func(ctx context.Context, client *http.Client, base, token, code string) error
 	// tokenFormat is the shape of the source's access tokens ("jwt"), so a
 	// rejected paste of a client id or secret can be named as such.
 	tokenFormat string
@@ -136,6 +151,24 @@ type SourceProfile struct {
 	// which environment a rejected token belongs to.
 	probe func(ctx context.Context, client *http.Client, base, token string) error
 }
+
+// Booking describes the booking form of a source, so the web form follows
+// the catalog instead of naming sources.
+type Booking struct {
+	// Locations: the province and ward are picked from the source's own list
+	// (their codes go in province_code and ward_code).
+	Locations bool `json:"locations"`
+	// Quotes: the source prices every carrier on the route; the booking
+	// uses the quote the user picked.
+	Quotes bool `json:"quotes"`
+	// Sender: the booking needs the pickup address.
+	Sender bool `json:"sender"`
+}
+
+// oneEnvironment: a source CQA books through books in one environment at a
+// time. An aggregator keeps both on, as it also receives every shipment
+// booked elsewhere.
+func (p SourceProfile) oneEnvironment() bool { return p.CanCreate && p.Kind != "aggregator" }
 
 // tokenShaped reports whether token looks like the source's access tokens;
 // a source that declares no format accepts any shape.
@@ -194,7 +227,7 @@ var goshipStatuses = []StatusDef{
 	{Code: "917", Label: "Thất lạc hàng", Phase: PhaseException},
 	{Code: "918", Label: "Đang lưu kho", Phase: PhaseInTransit},
 	{Code: "919", Label: "Đang vận chuyển", Phase: PhaseInTransit},
-	{Code: "1000", Label: "Đơn lỗi", Phase: PhaseException},
+	{Code: "1000", Label: "Đơn lỗi", Phase: PhaseException, Void: true},
 }
 
 var ghnStatuses = []StatusDef{
@@ -283,9 +316,11 @@ var viettelStatuses = []StatusDef{
 var sourceCatalog = []SourceProfile{
 	{
 		Key: "goship", Name: "Goship", Kind: "aggregator", Brand: "goship", Recommended: true,
-		Summary:    "Một kết nối nhận webhook mọi hãng (GHN, GHTK, Viettel Post, J&T, Best, SPX, Ninja Van...). Vận đơn tạo trên Goship tự về CQA và được AI đọc ngay.",
-		Docs:       "https://doc.goship.io/api/shipment/webhooks",
-		CanRefresh: true, WebhookAuth: "hmac", webhookSecretRequired: true, tokenFormat: "jwt",
+		Summary:   "Một kết nối cho mọi hãng (GHN, GHTK, Viettel Post, J&T, Best, SPX, Ninja Van...): tạo đơn từ CQA theo báo giá từng hãng, và vận đơn tạo ở đâu cũng tự về CQA qua webhook để AI đọc ngay.",
+		Docs:      "https://doc.goship.io/api/shipment/shipment",
+		CanCreate: true, CanRefresh: true, WebhookAuth: "hmac", webhookSecretRequired: true, tokenFormat: "jwt",
+		Booking: Booking{Locations: true, Quotes: true, Sender: true}, readBackAfterCreate: true,
+		locations: goshipLocations, quotes: goshipQuotes, cancel: goshipCancel,
 		probe: func(ctx context.Context, client *http.Client, base, token string) error {
 			_, err := listGoshipWebhooks(ctx, client, base, token, "")
 			return err
@@ -301,7 +336,7 @@ var sourceCatalog = []SourceProfile{
 		Statuses: goshipStatuses,
 	},
 	{
-		Key: "ghn", Name: "Giao Hàng Nhanh", Kind: "direct", Brand: "ghn", CanCreate: true, CanRefresh: true, WebhookAuth: "shared_secret",
+		Key: "ghn", Name: "Giao Hàng Nhanh", Kind: "direct", Brand: "ghn", CanCreate: true, CanRefresh: true, WebhookAuth: "shared_secret", readBackAfterCreate: true,
 		Summary: "Kết nối trực tiếp GHN: tạo đơn từ CQA và nhận callback.",
 		Fields: []ConnectionField{
 			{Key: "shop_id", Label: "Shop ID", LabelEN: "Shop ID", Required: true, MaxLength: 40},
@@ -311,7 +346,8 @@ var sourceCatalog = []SourceProfile{
 		Statuses: ghnStatuses,
 	},
 	{
-		Key: "ghtk", Name: "Giao Hàng Tiết Kiệm", Kind: "direct", Brand: "ghtk", CanCreate: true, CanRefresh: true, WebhookAuth: "shared_secret",
+		Key: "ghtk", Name: "Giao Hàng Tiết Kiệm", Kind: "direct", Brand: "ghtk", CanCreate: true, CanRefresh: true, WebhookAuth: "shared_secret", readBackAfterCreate: true,
+		Booking: Booking{Sender: true},
 		Summary: "Kết nối trực tiếp GHTK: tạo đơn từ CQA và nhận callback.",
 		Fields: []ConnectionField{
 			fieldToken(tokenKeptHelp, tokenKeptHelpEN),
@@ -322,6 +358,7 @@ var sourceCatalog = []SourceProfile{
 	},
 	{
 		Key: "viettelpost", Name: "Viettel Post", Kind: "direct", Brand: "viettelpost", CanCreate: true, WebhookAuth: "token", webhookSecretRequired: true,
+		Booking: Booking{Sender: true},
 		Summary: "Kết nối trực tiếp Viettel Post: tạo đơn từ CQA, trạng thái theo webhook.",
 		Fields: []ConnectionField{
 			fieldToken("Token đối tác Viettel Post. "+tokenKeptHelp, "Viettel Post partner token. "+tokenKeptHelpEN),
@@ -331,6 +368,7 @@ var sourceCatalog = []SourceProfile{
 	},
 	{
 		Key: "vnpost", Name: "Vietnam Post", Kind: "direct", Brand: "vnpost", CanCreate: true, CanRefresh: true, WebhookAuth: "shared_secret", SandboxOnly: true,
+		Booking: Booking{Sender: true},
 		Summary: "Kết nối VNPost (chỉ môi trường UAT).",
 		Fields: []ConnectionField{
 			{Key: "shop_id", Label: "Mã khách hàng VNPost", LabelEN: "VNPost customer code", Required: true, MaxLength: 40},
@@ -501,6 +539,8 @@ var detailCatalog = []DetailField{
 	{Key: "message", Label: "Thông báo của hãng", LabelEN: "Carrier message", Format: "text", Group: "carrier"},
 	{Key: "error", Label: "Lỗi tạo đơn", LabelEN: "Booking error", Format: "text", Group: "carrier", Staff: true},
 	{Key: "carrier_error", Label: "Lỗi từ hãng", LabelEN: "Carrier error", Format: "text", Group: "carrier", Staff: true},
+	{Key: "rejection_reason", Label: "Lý do hãng từ chối", LabelEN: "Why the carrier refused", Format: "text", Group: "carrier", Staff: true},
+	{Key: "cancel_failed", Label: "Đơn lỗi chưa hủy được (kiểm tra trên nguồn)", LabelEN: "Refused attempts not cancelled (check at the source)", Format: "text", Group: "carrier", Staff: true},
 	{Key: "new_location", Label: "Địa giới mới (2 cấp)", LabelEN: "New 2-level address", Format: "flag", Group: "route", Staff: true},
 }
 
@@ -541,6 +581,11 @@ func statusOf(provider, code string) (StatusDef, bool) {
 func carrierMilestone(provider, status string) string {
 	def, _ := statusOf(provider, status)
 	return def.Milestone
+}
+
+func voidStatus(provider, status string) bool {
+	def, _ := statusOf(provider, status)
+	return def.Void
 }
 
 func available(provider string) bool {

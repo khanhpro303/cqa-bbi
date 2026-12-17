@@ -1,8 +1,8 @@
 # Vận chuyển qua Goship (webhook mọi hãng)
 
-Goship là cổng chung: một kết nối nhận trạng thái vận đơn của mọi hãng (GHN, GHTK, Viettel Post, J&T, Best, SPX, Ninja Van...). Vận đơn tạo trên Goship tự về trang **Giao hàng Dropship** của CQA, hiện thành thẻ theo dõi hành trình và được AI đọc ngay qua công cụ `lookup_shipment`.
+Goship là cổng chung: một kết nối vừa **tạo đơn** vừa **nhận trạng thái** vận đơn của mọi hãng (GHN, GHTK, Viettel Post, J&T, Best, SPX, EMS, VNPost...). Vận đơn tạo trên Goship hay tạo ngay trong CQA đều về trang **Giao hàng Dropship**, hiện thành thẻ theo dõi hành trình và được AI đọc ngay qua công cụ `lookup_shipment`.
 
-Các kết nối trực tiếp (GHN, GHTK, Viettel Post, VNPost) vẫn giữ để tạo đơn từ CQA.
+Các kết nối trực tiếp (GHN, GHTK, Viettel Post, VNPost) vẫn dùng được song song.
 
 ## 1. Lấy thông tin trên Goship
 
@@ -28,15 +28,43 @@ Trang **Giao hàng Dropship > Kết nối hãng vận chuyển** (chỉ owner/ad
 
 Để thử luồng khi chưa có đơn thật: bật **Môi trường thử nghiệm**, lưu, rồi dùng **Gửi webhook thử**. CQA ký và gửi một webhook giống Goship tới chính mình, tạo vận đơn thử (mã `GSSIM...`). Gửi tiếp với trạng thái khác để đi tiếp hành trình của cùng vận đơn.
 
-## 3. CQA làm gì với mỗi webhook
+## 3. Tạo vận đơn từ CQA qua Goship
+
+Tab **Tạo vận đơn**, chọn nguồn **Goship**:
+
+1. Nhập mã khách hàng (bắt buộc; gõ mã hoặc tên để tìm trong danh sách khách) và mã đơn. Đơn thật chỉ nhận mã có trong danh sách khách hàng hoặc đã gắn cho nhóm CRM, để gõ nhầm mã không sinh chứng từ công nợ sai.
+   Khi Goship bật cả môi trường thật và thử nghiệm, form có nút chọn **Thật / Thử nghiệm** (mặc định Thật).
+2. Chọn tỉnh và phường của người gửi và người nhận (địa chỉ 2 cấp mới, danh sách lấy từ Goship). Địa chỉ người gửi được nhớ cho lần sau.
+3. Nhập kích thước, cân nặng, giá trị hàng rồi bấm **Xem giá các hãng**. CQA hỏi Goship giá của mọi hãng nhận tuyến này, xếp rẻ nhất lên đầu, kèm thời gian giao và tỷ lệ giao thành công.
+4. Chọn một hãng, bấm tạo. Goship đặt đơn với hãng đó; CQA lưu vận đơn, đọc lại phí thật và theo dõi tiếp bằng webhook.
+
+Cách tính tiền giữ như các nguồn khác: shop trả phí vận chuyển, khách không trả tiền khi nhận (không thu hộ). Nếu hãng từ chối sau khi Goship nhận đơn, CQA ghi nhớ mã đơn lỗi, tự hủy nó trên Goship và hiện lý do của hãng; webhook về sau của đơn lỗi đó bị bỏ qua. Bấm tạo lại thì CQA hủy xong đơn lỗi trước rồi mới đặt đơn mới, nên một đơn không bao giờ có hai vận đơn sống. Nếu Goship từ chối lệnh hủy, mã đơn lỗi hiện ở mục "Đơn lỗi chưa hủy được" để nhân viên kiểm tra trên Goship, và đơn vẫn tạo lại được.
+
+Nếu Goship báo "Đơn lỗi" sau khi đã nhận đơn, vận đơn chuyển sang chờ kế toán xem lại phí, không tự ghi công nợ.
+
+Tạo đơn thật cần công ty kế toán mà máy chủ đã cấu hình (`CQA_DROPSHIP_BBI_TENANT_ID`), vì mỗi đơn thật sinh chứng từ công nợ. Môi trường thử nghiệm thì công ty nào cũng tạo được.
+
+### Nhóm nhận thông báo
+
+Nhóm khách **không bắt buộc**. Mã khách hàng là thứ gắn vận đơn với khách; nhóm chỉ là nơi nhận thông báo, có thể là nhóm Zalo OA hay nhóm Zalo cá nhân (bất kỳ kênh nào đã đăng ký cách gửi).
+
+- Không chọn nhóm: vận đơn vẫn tạo và theo dõi bình thường, chỉ không gửi tin vào nhóm. Tin công nợ và VietQR chờ nhân viên xử lý.
+- Nhóm gắn một mã khách: nhận cả thông báo hành trình lẫn tin công nợ và VietQR.
+- Nhóm gắn nhiều mã khách: chỉ nhận thông báo hành trình. Tin công nợ chờ kiểm tra, để khách này không thấy nợ của khách khác.
+- Nhóm chưa nhận được tin (ví dụ Zalo cá nhân chưa bật Chatbot hoặc nhóm chưa được duyệt) hiện chữ "chưa sẵn sàng" và không được tự chọn. Thông báo của nhóm đó chờ tối đa 24 giờ, thưa dần; quá hạn thì tin hành trình bỏ qua, tin công nợ chuyển nhân viên kiểm tra.
+- Nhóm có chủ đại lý (ẩn giá) không bao giờ nhận tin công nợ hay VietQR.
+
+Tin gửi vào nhóm ghi tên công ty trong **Cài đặt**, không ghi cứng tên nào.
+
+## 4. CQA làm gì với mỗi webhook
 
 - Kiểm chữ ký HMAC, trả `200` để Goship không gửi lại (Goship thử lại 3 lần, cách 3 phút).
 - Gặp lại cùng trạng thái thì bỏ qua; trạng thái cũ đến muộn chỉ thêm vào hành trình, không lùi trạng thái.
 - Đổi mã trạng thái của Goship (900 đến 919, 1000) thành giai đoạn chung: Đã tạo đơn, Đang lấy hàng, Đang vận chuyển, Đang giao, Đã giao, Giao chưa thành công, Đang hoàn, Đã hoàn, Đã hủy, Sự cố.
 - Mã trạng thái, hãng hay trường dữ liệu mới mà CQA chưa biết vẫn được lưu và hiện ra, không làm hỏng luồng.
-- Vận đơn mới hiện ở nhóm **Chờ gán**. Nhân viên gán mã đại lý để nhóm Zalo nhận thông báo (bắt đầu giao, đã giao, hoàn, hủy). Vận đơn từ Goship chỉ để theo dõi, không lập chứng từ công nợ.
+- Vận đơn tạo ngoài CQA hiện ở nhóm **Chờ gán**. Nhân viên gán mã khách hàng; nếu chọn thêm nhóm thì nhóm đó nhận thông báo (bắt đầu giao, đã giao, hoàn, hủy). Vận đơn tạo ngoài CQA chỉ để theo dõi, không lập chứng từ công nợ.
 
-## 4. AI đọc vận đơn
+## 5. AI đọc vận đơn
 
 Gán công cụ **Tra hành trình vận đơn** (`lookup_shipment`) cho agent trong **AI Agents**. Agent có công cụ này tự nhận chủ đề hướng dẫn `van-chuyen`.
 
@@ -56,3 +84,7 @@ Flow Langflow dùng node **MCP Tools**: bấm làm mới danh sách công cụ �
 | Địa chỉ ứng dụng phải là https | Quản trị máy chủ cần đặt `CQA_DROPSHIP_PUBLIC_URL` hoặc `APP_URL` thành địa chỉ HTTPS công khai của CQA. |
 | Cần lưu Client Secret trước | Nhập Client Secret rồi lưu, sau đó mới đăng ký webhook. |
 | Chỉ gửi webhook thử khi ở môi trường thử nghiệm | Bật Môi trường thử nghiệm và lưu kết nối. |
+| Không có hãng nào nhận tuyến này | Goship không có hãng nào đi được tuyến hoặc kiện này. Kiểm tra tỉnh, phường và kích thước. |
+| Môi trường vận chuyển đã đổi | Kết nối của môi trường đang chọn đã tắt. Tải lại trang và chọn lại. |
+| Lần tạo trước bị hãng từ chối và chưa hủy xong | Goship chưa nhận lệnh hủy đơn lỗi. Đợi một lát rồi bấm tạo lại. |
+| Mã khách hàng không có trong danh sách khách hay nhóm CRM | Kiểm tra lại mã. Nếu là khách mới, đồng bộ danh sách khách từ ERP hoặc gắn mã cho nhóm CRM trước. |

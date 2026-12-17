@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -643,7 +644,7 @@ func goshipHeaders(token string) map[string]string {
 
 // lookupGoship reads a shipment back by its Goship code (or the partner's
 // order code when the Goship code is not known yet).
-func lookupGoship(ctx context.Context, client *http.Client, base, token, ref, code string) (CarrierOrder, error) {
+func lookupGoship(ctx context.Context, client *http.Client, base, token, ref, code string, skip ...string) (CarrierOrder, error) {
 	query := code
 	if query == "" {
 		query = ref
@@ -660,7 +661,7 @@ func lookupGoship(ctx context.Context, client *http.Client, base, token, ref, co
 		return CarrierOrder{}, err
 	}
 	for _, item := range reply.Data {
-		if code != "" && string(item.ID) != code || code == "" && string(item.OrderID) != ref {
+		if code != "" && string(item.ID) != code || code == "" && (string(item.OrderID) != ref || slices.Contains(skip, string(item.ID))) {
 			continue
 		}
 		if ref != "" && string(item.OrderID) != "" && string(item.OrderID) != ref {

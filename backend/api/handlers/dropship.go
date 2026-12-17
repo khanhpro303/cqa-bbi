@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
@@ -64,9 +65,36 @@ func RegisterDropshipRoutes(public, tenant *gin.RouterGroup, encryptionKey strin
 		}
 		dropshipReply(c, gin.H{"result": result}, err)
 	})
+	// Booking steps a source may need before the booking itself: its own
+	// address list and a price quote from every carrier (catalog: booking).
+	shipping.GET("/locations/:provider", write, func(c *gin.Context) {
+		var sandbox *bool
+		if value, err := strconv.ParseBool(c.Query("sandbox")); err == nil {
+			sandbox = &value
+		}
+		rows, err := service().Locations(c.Request.Context(), middleware.GetTenantID(c), c.Param("provider"), sandbox, c.Query("parent"))
+		if err == nil {
+			c.Header("Cache-Control", "private, max-age=3600")
+		}
+		dropshipReply(c, gin.H{"locations": rows}, err)
+	})
+	shipping.POST("/quotes/:provider", write, func(c *gin.Context) {
+		var input dropship.QuoteInput
+		if !bindDropship(c, &input) {
+			return
+		}
+		rows, err := service().Quotes(c.Request.Context(), middleware.GetTenantID(c), c.Param("provider"), input)
+		c.Header("Cache-Control", "no-store")
+		dropshipReply(c, gin.H{"quotes": rows}, err)
+	})
 	shipping.GET("/groups", read, func(c *gin.Context) {
 		rows, err := service().Groups(c.Request.Context(), middleware.GetTenantID(c))
 		dropshipReply(c, gin.H{"groups": rows}, err)
+	})
+	shipping.GET("/customers", write, func(c *gin.Context) {
+		rows, err := service().Customers(c.Request.Context(), middleware.GetTenantID(c), c.Query("q"))
+		c.Header("Cache-Control", "no-store")
+		dropshipReply(c, gin.H{"customers": rows}, err)
 	})
 	shipping.GET("/identity-options", write, func(c *gin.Context) {
 		rows, err := service().IdentityGroups(c.Request.Context(), middleware.GetTenantID(c))

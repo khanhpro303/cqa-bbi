@@ -23,8 +23,8 @@ export const catalogFixture: ShippingCatalog = normalizeCatalog({
   sources: [
     {
       key: 'goship', name: 'Goship', kind: 'aggregator', brand: 'goship', summary: 'Một kết nối nhận webhook mọi hãng.',
-      docs: 'https://doc.goship.io/api/shipment/webhooks', recommended: true, sandbox_only: false, can_create: false,
-      can_refresh: true, webhook_auth: 'hmac',
+      docs: 'https://doc.goship.io/api/shipment/shipment', recommended: true, sandbox_only: false, can_create: true,
+      can_refresh: true, webhook_auth: 'hmac', booking: { locations: true, quotes: true, sender: true },
       fields: [
         { key: 'token', label: 'Token API', label_en: 'API token', secret: true, required: true, max_length: 2048 },
         { key: 'webhook_secret', label: 'Client Secret (ký webhook)', label_en: 'Client secret', secret: true, required: true, min_length: 24, max_length: 200 },

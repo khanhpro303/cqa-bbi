@@ -89,6 +89,13 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
+			// At a source whose bookings CQA may abandon (catalog: cancel),
+			// the booking reply decides what the shipment is: while it is in
+			// flight, the callback is asked to come again.
+			if profile, _ := sourceProfile(row.Provider); profile.cancel != nil && row.State == "creating" &&
+				time.Since(row.UpdatedAt) < bookingInFlight {
+				return errBusy
+			}
 		}
 		if row.ID == "" && existingCode.ID != "" {
 			row, err = lockedShipment(tx, connection.TenantID, existingCode.ID)
@@ -137,6 +144,10 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 			}
 			_, err := recordEvents(tx, row, order, source)
 			return err
+		}
+		if abandonedCode(row, order.Code) {
+			// A booking attempt the carrier refused and CQA cancelled.
+			return nil
 		}
 		if row.CarrierCode != "" && row.CarrierCode != order.Code ||
 			row.Origin != carrierOrigin && order.Reference != "" && row.ClientRef != order.Reference {
@@ -210,6 +221,10 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 	return row, nil
 }
 
+// bookingInFlight bounds how long callbacks wait for a booking reply; a
+// booking stuck longer than this is no longer in flight.
+const bookingInFlight = 2 * time.Minute
+
 func applyCarrierUpdate(tx *gorm.DB, row models.DropshipShipment, order CarrierOrder, key string) (bool, error) {
 	fields := make(map[string]any)
 	if row.CarrierCode != order.Code || row.State != "created" {
@@ -256,7 +271,7 @@ func applyCarrierUpdate(tx *gorm.DB, row models.DropshipShipment, order CarrierO
 		fields["debt_state"] = "shipment_fee_review"
 	}
 	assigned := row.Origin != carrierOrigin || row.AssignedAt != nil
-	if assigned && !row.Sandbox && row.CarrierCode == "" {
+	if assigned && !row.Sandbox && row.CarrierCode == "" && hasNoticeGroup(row) {
 		fields["tracking_notice"] = "queued"
 		if err := queueNotice(tx, row.ID, "tracking"); err != nil {
 			return false, err
@@ -267,7 +282,7 @@ func applyCarrierUpdate(tx *gorm.DB, row models.DropshipShipment, order CarrierO
 			return false, err
 		}
 	}
-	if assigned && !row.Sandbox && order.Status != "" && order.Status != row.CarrierStatus {
+	if assigned && !row.Sandbox && hasNoticeGroup(row) && order.Status != "" && order.Status != row.CarrierStatus {
 		if kind := carrierMilestone(row.Provider, order.Status); kind != "" && milestoneAgrees(row, order.Status, fields) {
 			if err := queueNotice(tx, row.ID, kind); err != nil {
 				return false, err

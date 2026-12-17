@@ -109,6 +109,7 @@ func main() {
 
 	importCtx, stopImports := context.WithCancel(context.Background())
 	defer stopImports()
+	handlers.RegisterDropshipSurfaces(cfg)
 	dropshipService := dropship.New(db.DB, cfg.EncryptionKey)
 	go dropshipService.RunNotices(importCtx)
 	go dropshipService.RunAccounting(importCtx)
