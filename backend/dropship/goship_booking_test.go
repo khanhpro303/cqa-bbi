@@ -133,7 +133,7 @@ func TestCreateGoshipBooksTheQuoteAndCleansUpCarrierErrors(t *testing.T) {
 			"carrier_short_name":"ghnv3","sorting_code":"HN01-01-02"}`)
 	})
 	if err != nil || order.Code != "GSL9VBJ2Y6" || order.Status != "901" || order.Carrier != "ghn" || order.TrackingCode != "GA6NWFXL" ||
-		order.Fee == nil || *order.Fee != 25000 || !order.BillingTermsUnknown || order.BillingTermsMismatch || order.Details["sorting_code"] != "HN01-01-02" {
+		order.Fee != nil || !order.BillingTermsUnknown || order.BillingTermsMismatch || order.Details["sorting_code"] != "HN01-01-02" {
 		t.Fatalf("booked %+v, %v", order, err)
 	}
 
@@ -150,11 +150,20 @@ func TestCreateGoshipBooksTheQuoteAndCleansUpCarrierErrors(t *testing.T) {
 	if reason := rejectionReason(err); reason != "Goship: Sai số điện thoại người nhận" {
 		t.Fatalf("reason = %q", reason)
 	}
+	for _, code := range []string{"", "invalid code", strings.Repeat("A", 101)} {
+		_, err, _ := book(func(*http.Request) (*http.Response, error) {
+			return inboxJSON(map[string]any{"code": 200, "id": code, "carrier_error": "Hãng từ chối"})
+		})
+		var unconfirmed goshipBookingUnconfirmed
+		if !errors.As(err, &unconfirmed) || errors.Is(err, errCarrierRejected) {
+			t.Errorf("carrier error without a usable ID is unconfirmed, got %v", err)
+		}
+	}
 	var deleted []string
 	cancelClient := &http.Client{Transport: inboxTransport(func(req *http.Request) (*http.Response, error) {
 		deleted = append(deleted, req.Method+" "+req.URL.Path)
 		if strings.HasSuffix(req.URL.Path, "/GSGONE") {
-			return goshipReply(404, `{"code":404}`)
+			return goshipReply(404, `{"code":404,"status":"Error","data":"Resource Not Found","message":"Not Found"}`)
 		}
 		return goshipReply(200, `{"code":200,"status":"success"}`)
 	})}
@@ -168,26 +177,38 @@ func TestCreateGoshipBooksTheQuoteAndCleansUpCarrierErrors(t *testing.T) {
 	for _, test := range []struct {
 		status int
 		body   string
-		final  bool
 		ok     bool
 	}{
-		{204, ``, false, true},
-		{200, `{"code":200,"status":"success"}`, false, true},
-		{200, `{"code":400,"status":"error","message":"Không thể hủy"}`, true, false},
-		{422, `{"code":422}`, true, false},
-		{401, `{}`, false, false},
-		{403, `{}`, false, false},
-		{429, `{}`, false, false},
-		{502, `bad gateway`, false, false},
-		{200, `not json`, false, false},
+		{204, ``, true},
+		{200, `{"code":200,"status":"success"}`, true},
+		{200, `{"code":404,"status":"Error","data":"Resource Not Found"}`, true},
+		{200, `{"code":400,"status":"error","message":"Không thể hủy"}`, false},
+		{200, `{"code":200}`, false},
+		{200, `{"code":200.4,"status":"success"}`, false},
+		{200, `{}`, false},
+		{200, ``, false},
+		{404, `{"code":404}`, false},
+		{422, `{"code":422}`, false},
+		{401, `{}`, false},
+		{403, `{}`, false},
+		{429, `{}`, false},
+		{502, `bad gateway`, false},
+		{200, `not json`, false},
 	} {
 		client := &http.Client{Transport: inboxTransport(func(*http.Request) (*http.Response, error) {
 			return goshipReply(test.status, test.body)
 		})}
 		err := goshipCancel(context.Background(), client, "https://book.test/api/v2", "tok", "GSX")
-		if (err == nil) != test.ok || finalCancelFailure(err) != test.final {
-			t.Errorf("cancel answered %d %s: %v (final %v)", test.status, test.body, err, finalCancelFailure(err))
+		if (err == nil) != test.ok {
+			t.Errorf("cancel answered %d %s: %v", test.status, test.body, err)
 		}
+	}
+	refusalClient := &http.Client{Transport: inboxTransport(func(*http.Request) (*http.Response, error) {
+		return goshipReply(200, `{"code":422,"status":"error","message":"Không thể hủy"}`)
+	})}
+	var cancelRefusal *carrierHTTPError
+	if err := goshipCancel(context.Background(), refusalClient, "https://book.test/api/v2", "tok", "GSX"); !errors.As(err, &cancelRefusal) || cancelRefusal.Status != 422 {
+		t.Fatalf("explicit refusal must remain available for staff review: %v", err)
 	}
 	row := models.DropshipShipment{}
 	for _, code := range []string{"GSERR1", "GSERR2", "GSERR1", "GS ERR"} {

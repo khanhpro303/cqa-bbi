@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image/png"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,14 +54,29 @@ func hasNoticeGroup(row models.DropshipShipment) bool {
 	return strings.TrimSpace(row.CRMGroupID) != ""
 }
 
-// checkBinding confirms the shipment's group still serves its customer (and,
-// for a debt notice, no other customer) on the same chat.
+// checkBinding confirms the recipient independently of channel reachability.
+// Debt notices require the chat to serve exactly the shipment's customer.
 func checkBinding(database *gorm.DB, row models.DropshipShipment, debt bool) error {
-	group, err := resolveGroup(database, row.TenantID, row.CRMGroupID, row.CustomerCode, debt)
+	var group models.CRMGroup
+	err := database.Select("channel_id", "zalo_group_id", "customer_code").
+		Where("tenant_id = ? AND id = ?", row.TenantID, row.CRMGroupID).Take(&group).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return errGroup
+	}
 	if err != nil {
 		return err
 	}
-	if row.ZaloGroupID != group.ZaloGroupID || row.ChannelID != group.ChannelID {
+	if strings.TrimSpace(group.ChannelID) == "" || strings.TrimSpace(group.ZaloGroupID) == "" ||
+		row.ZaloGroupID != group.ZaloGroupID || row.ChannelID != group.ChannelID {
+		return errGroup
+	}
+	var linked []string
+	if err := database.Model(&models.CRMGroupCustomerCode{}).
+		Where("tenant_id = ? AND group_id = ?", row.TenantID, row.CRMGroupID).Pluck("customer_code", &linked).Error; err != nil {
+		return err
+	}
+	codes := uniqueCodes(append(linked, group.CustomerCode))
+	if !slices.Contains(codes, row.CustomerCode) || debt && len(codes) != 1 {
 		return errGroup
 	}
 	return nil
@@ -157,7 +173,7 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 		return database.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
 	}
 	if err := checkBinding(database, row, debtNotice); err != nil {
-		if debtNotice {
+		if debtNotice && errors.Is(err, errGroup) {
 			return s.holdDebtNotice(database, row, job, "qr_recipient_review")
 		}
 		return s.unreachableNotice(database, row, job)
@@ -230,7 +246,7 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 			return tx.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
 		}
 		if err := checkBinding(tx, current, debtNotice); err != nil {
-			if debtNotice {
+			if debtNotice && errors.Is(err, errGroup) {
 				return markDebtNoticeHeld(tx, current, job, "qr_recipient_review")
 			}
 			return s.unreachableNotice(tx, current, job)
@@ -238,8 +254,15 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 		if debtNotice && crmowners.ChatHidesPrices(ctx, tx, current.TenantID, current.ChannelID, current.ZaloGroupID) {
 			return markDebtNoticeHeld(tx, current, job, "qr_recipient_review")
 		}
+		currentTarget, currentSurface, err := noticeTarget(tx, current, job)
+		if err != nil {
+			return s.unreachableNotice(tx, current, job)
+		}
 		result := tx.Model(&job).Where("state = ? AND next_attempt <= ?", "queued", time.Now()).Update("state", "sending")
 		claimed = result.RowsAffected == 1
+		if claimed {
+			target, surface = currentTarget, currentSurface
+		}
 		return result.Error
 	}); err != nil || !claimed {
 		return err

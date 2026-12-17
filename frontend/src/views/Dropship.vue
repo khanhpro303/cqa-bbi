@@ -1213,7 +1213,7 @@ function vietnamToday() {
 }
 
 function canMarkPaid(shipment: Shipment) {
-  return ['qr_sent', 'qr_queued', 'qr_unconfirmed'].includes(shipment.debt_state)
+  return ['qr_sent', 'qr_queued', 'qr_unconfirmed', 'qr_recipient_review'].includes(shipment.debt_state)
 }
 
 function openPayment(shipment: Shipment) {

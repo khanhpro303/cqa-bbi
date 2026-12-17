@@ -38,7 +38,7 @@ Tab **Tạo vận đơn**, chọn nguồn **Goship**:
 3. Nhập kích thước, cân nặng, giá trị hàng rồi bấm **Xem giá các hãng**. CQA hỏi Goship giá của mọi hãng nhận tuyến này, xếp rẻ nhất lên đầu, kèm thời gian giao và tỷ lệ giao thành công.
 4. Chọn một hãng, bấm tạo. Goship đặt đơn với hãng đó; CQA lưu vận đơn, đọc lại phí thật và theo dõi tiếp bằng webhook.
 
-Cách tính tiền giữ như các nguồn khác: shop trả phí vận chuyển, khách không trả tiền khi nhận (không thu hộ). Nếu hãng từ chối sau khi Goship nhận đơn, CQA ghi nhớ mã đơn lỗi, tự hủy nó trên Goship và hiện lý do của hãng; webhook về sau của đơn lỗi đó bị bỏ qua. Bấm tạo lại thì CQA hủy xong đơn lỗi trước rồi mới đặt đơn mới, nên một đơn không bao giờ có hai vận đơn sống. Nếu Goship từ chối lệnh hủy, mã đơn lỗi hiện ở mục "Đơn lỗi chưa hủy được" để nhân viên kiểm tra trên Goship, và đơn vẫn tạo lại được.
+Cách tính tiền giữ như các nguồn khác: shop trả phí vận chuyển, khách không trả tiền khi nhận (không thu hộ). Nếu hãng từ chối sau khi Goship nhận đơn, CQA ghi nhớ mã đơn lỗi, tự hủy nó trên Goship và hiện lý do của hãng; webhook về sau của đơn lỗi đó bị bỏ qua. Bấm tạo lại thì CQA hủy xong đơn lỗi trước rồi mới đặt đơn mới, nên một đơn không bao giờ có hai vận đơn sống. Nếu Goship từ chối lệnh hủy, mã đơn lỗi hiện ở mục "Đơn lỗi chưa hủy được" để nhân viên kiểm tra trên Goship, CQA chỉ cho tạo lại khi Goship xác nhận đã hủy hoặc mã vận đơn cũ không còn tồn tại.
 
 Nếu Goship báo "Đơn lỗi" sau khi đã nhận đơn, vận đơn chuyển sang chờ kế toán xem lại phí, không tự ghi công nợ.
 
@@ -86,5 +86,5 @@ Flow Langflow dùng node **MCP Tools**: bấm làm mới danh sách công cụ �
 | Chỉ gửi webhook thử khi ở môi trường thử nghiệm | Bật Môi trường thử nghiệm và lưu kết nối. |
 | Không có hãng nào nhận tuyến này | Goship không có hãng nào đi được tuyến hoặc kiện này. Kiểm tra tỉnh, phường và kích thước. |
 | Môi trường vận chuyển đã đổi | Kết nối của môi trường đang chọn đã tắt. Tải lại trang và chọn lại. |
-| Lần tạo trước bị hãng từ chối và chưa hủy xong | Goship chưa nhận lệnh hủy đơn lỗi. Đợi một lát rồi bấm tạo lại. |
+| Lần tạo trước bị hãng từ chối và chưa hủy xong | Kiểm tra và hủy mã vận đơn cũ trên Goship, sau đó bấm tạo lại. |
 | Mã khách hàng không có trong danh sách khách hay nhóm CRM | Kiểm tra lại mã. Nếu là khách mới, đồng bộ danh sách khách từ ERP hoặc gắn mã cho nhóm CRM trước. |

@@ -552,14 +552,20 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 		if err != nil {
 			return err
 		}
-		err = tx.Where("tenant_id = ? AND ((sandbox = ? AND order_reference = ?) OR request_id = ?)", tenant, connection.Sandbox, input.OrderReference, input.RequestID).Take(&row).Error
+		err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("tenant_id = ? AND ((sandbox = ? AND order_reference = ?) OR request_id = ?)", tenant, connection.Sandbox, input.OrderReference, input.RequestID).Take(&row).Error
 		exists := err == nil
 		if exists && (row.OrderReference != input.OrderReference ||
 			row.Provider != input.Provider || row.ConnectionID != connection.ID || row.CRMGroupID != input.CRMGroupID || row.CustomerCode != input.CustomerCode) {
 			return errReference
 		}
-		if exists && row.State != "rejected" {
-			return nil
+		if exists {
+			if row.State != "rejected" {
+				return nil
+			}
+			if len(detailCodes(row, detailCancelPending)) != 0 {
+				return errCancelPending
+			}
 		}
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
@@ -726,6 +732,9 @@ func (s *Service) Refresh(ctx context.Context, tenant, id, hint string) (models.
 	row, err := s.shipment(ctx, tenant, id)
 	if err != nil {
 		return row, err
+	}
+	if awaitingBookingResponse(row) {
+		return row, errBusy
 	}
 	var connection models.DropshipConnection
 	if err := s.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", row.ConnectionID, tenant).Take(&connection).Error; err != nil {

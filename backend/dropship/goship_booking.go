@@ -53,8 +53,9 @@ type Quote struct {
 }
 
 var (
-	locationCode = regexp.MustCompile(`^[0-9A-Za-z_-]{1,20}$`)
-	quoteID      = regexp.MustCompile(`^[A-Za-z0-9+/=_.:-]{1,200}$`)
+	locationCode    = regexp.MustCompile(`^[0-9A-Za-z_-]{1,20}$`)
+	quoteID         = regexp.MustCompile(`^[A-Za-z0-9+/=_.:-]{1,200}$`)
+	goshipBookingID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 )
 
 // Address lists change rarely; one read serves every booking for a while.
@@ -245,6 +246,11 @@ func goshipParty(a Address) map[string]string {
 	}
 }
 
+type goshipBookingUnconfirmed struct{}
+
+func (goshipBookingUnconfirmed) Error() string { return "Goship booking outcome is unconfirmed" }
+func (goshipBookingUnconfirmed) Unwrap() error { return errCarrier }
+
 // createGoship books with the picked quote. Goship can accept the request
 // and still fail at the carrier (carrier_error): that booking is removed so
 // the order can be booked again, and the user sees the carrier's reason.
@@ -260,7 +266,6 @@ func createGoship(ctx context.Context, client *http.Client, base, token, ref str
 		ID                flexString `json:"id"`
 		ShipmentStatus    flexString `json:"shipment_status"`
 		ShipmentStatusTxt flexString `json:"shipment_status_txt"`
-		Fee               flexNumber `json:"fee"`
 		COD               flexNumber `json:"cod"`
 		TrackingNumber    flexString `json:"tracking_number"`
 		Carrier           flexString `json:"carrier"`
@@ -282,23 +287,23 @@ func createGoship(ctx context.Context, client *http.Client, base, token, ref str
 		return CarrierOrder{}, err
 	}
 	code := string(reply.ID)
+	if !goshipBookingID.MatchString(code) {
+		return CarrierOrder{}, goshipBookingUnconfirmed{}
+	}
 	if message := strings.TrimSpace(string(reply.CarrierError)); message != "" {
-		return CarrierOrder{}, &abandonedBooking{Code: clip(code, 100), Reason: "Goship: " + clip(message, 300)}
+		return CarrierOrder{}, &abandonedBooking{Code: code, Reason: "Goship: " + clip(message, 300)}
 	}
 	status := string(reply.ShipmentStatus)
-	if code == "" || status == "" {
-		return CarrierOrder{}, errCarrier
+	if status == "" {
+		return CarrierOrder{}, goshipBookingUnconfirmed{}
 	}
 	order := CarrierOrder{
 		Code: code, Reference: ref, Status: status, StatusLabel: string(reply.ShipmentStatusTxt),
 		Carrier: brandKey(string(reply.CarrierShortName), string(reply.Carrier)), TrackingCode: string(reply.TrackingNumber),
-		// The booking reply does not echo the payer: the read-back confirms
-		// the billing terms before any accounting.
+		// A booking reply is provisional. Read back both the carrier charge
+		// and billing terms before any accounting.
 		BillingTermsUnknown: true,
 		Details:             map[string]any{"source_code": code, "tracking_code": string(reply.TrackingNumber)},
-	}
-	if fee, ok := reply.Fee.money(); ok && *fee >= 0 {
-		order.Fee = fee
 	}
 	if cod, ok := reply.COD.money(); ok {
 		order.Details["cod"] = *cod
@@ -315,11 +320,10 @@ func createGoship(ctx context.Context, client *http.Client, base, token, ref str
 
 var errBookingUnsupported = &Fault{400, "booking_step_unsupported"}
 
-// goshipCancel cancels a shipment at Goship (DELETE /shipments/{id}). One
-// Goship no longer has is already gone. A refusal (4xx, or an error in the
-// reply) is final; a server or network failure may pass.
+// goshipCancel requires Goship to acknowledge deletion or report that the
+// shipment is missing. Ambiguous responses leave the cancellation pending.
 func goshipCancel(ctx context.Context, client *http.Client, base, token, code string) error {
-	if code == "" || strings.ContainsAny(code, "/?#") {
+	if !goshipBookingID.MatchString(code) {
 		return &carrierHTTPError{Status: http.StatusBadRequest}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, base+"/shipments/"+url.PathEscape(code), nil)
@@ -336,8 +340,10 @@ func goshipCancel(ctx context.Context, client *http.Client, base, token, code st
 	}
 	defer resp.Body.Close()
 	switch {
-	case resp.StatusCode == http.StatusNotFound:
+	case resp.StatusCode == http.StatusNoContent:
 		return nil
+	case resp.StatusCode == http.StatusNotFound:
+		// Verify the Goship response below, since a proxy can also return 404.
 	case resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 		return errCarrier
 	case resp.StatusCode >= 400:
@@ -345,25 +351,34 @@ func goshipCancel(ctx context.Context, client *http.Client, base, token, code st
 	case resp.StatusCode < 200 || resp.StatusCode >= 300:
 		return errCarrier
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if err != nil {
+	const maxResponseBytes = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	if err != nil || len(data) > maxResponseBytes {
 		return errCarrier
-	}
-	if len(bytes.TrimSpace(data)) == 0 {
-		return nil
 	}
 	var reply struct {
 		Code   flexNumber `json:"code"`
 		Status flexString `json:"status"`
+		Data   flexString `json:"data"`
 	}
 	if json.Unmarshal(data, &reply) != nil {
 		return errCarrier
 	}
-	status := strings.ToLower(strings.TrimSpace(string(reply.Status)))
-	if replied, ok := reply.Code.money(); ok && (*replied < 200 || *replied >= 300) || status != "" && status != "success" {
-		return &carrierHTTPError{Status: http.StatusUnprocessableEntity}
+	replied := reply.Code.Value
+	if !reply.Code.Set || replied != math.Trunc(replied) {
+		return errCarrier
 	}
-	return nil
+	status := strings.TrimSpace(string(reply.Status))
+	if resp.StatusCode == http.StatusOK && replied == http.StatusOK && strings.EqualFold(status, "success") {
+		return nil
+	}
+	if replied == http.StatusNotFound && strings.EqualFold(status, "error") && strings.EqualFold(strings.TrimSpace(string(reply.Data)), "resource not found") {
+		return nil
+	}
+	if replied >= 400 && replied < 500 && strings.EqualFold(status, "error") {
+		return &carrierHTTPError{Status: int(replied)}
+	}
+	return errCarrier
 }
 
 // bookingConnection is the enabled connection of the environment a booking

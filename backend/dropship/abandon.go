@@ -37,8 +37,8 @@ const (
 	detailCancelPending = "_cancel_pending"
 	// detailRejection is the carrier's reason for the last refused booking.
 	detailRejection = "rejection_reason"
-	// detailCancelFailed lists attempts the source refused to cancel: staff
-	// check them at the source. They no longer hold a retry.
+	// detailCancelFailed lists attempts the source refused to cancel, so staff
+	// can check them while the retry stays blocked.
 	detailCancelFailed = "cancel_failed"
 )
 
@@ -88,10 +88,8 @@ func rejectionReason(err error) string {
 	return clip(strings.TrimPrefix(err.Error(), errCarrierRejected.Error()+": "), 300)
 }
 
-// cancelAbandoned cancels the shipment's pending attempts at the source. An
-// attempt whose cancel may still pass (server or network failure) stays
-// pending and holds a retry; one the source refuses, or that CQA cannot
-// reach any more, goes to staff (detailCancelFailed) and holds nothing.
+// cancelAbandoned clears pending attempts only after their cancellation or
+// absence is confirmed by the source.
 func (s *Service) cancelAbandoned(ctx context.Context, row models.DropshipShipment) error {
 	pending := detailCodes(row, detailCancelPending)
 	if len(pending) == 0 {
@@ -104,33 +102,40 @@ func (s *Service) cancelAbandoned(ctx context.Context, row models.DropshipShipme
 	// Without a usable connection nothing is known about the attempt: it
 	// keeps holding a retry until the connection works again.
 	var connection models.DropshipConnection
-	if err := s.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", row.ConnectionID, row.TenantID).Take(&connection).Error; err != nil {
+	if err := s.DB.WithContext(ctx).Where("id = ? AND tenant_id = ? AND provider = ? AND sandbox = ? AND enabled = ?", row.ConnectionID, row.TenantID, row.Provider, row.Sandbox, true).Take(&connection).Error; err != nil {
 		return errCancelPending
 	}
 	token, err := s.carrierToken(connection)
 	if err != nil {
 		return errCancelPending
 	}
-	left, failed := []string{}, detailCodes(row, detailCancelFailed)
+	var left []string
+	failed := detailCodes(row, detailCancelFailed)
 	for _, code := range pending {
-		switch err := profile.cancel(ctx, s.Client, carrierBase(connection), token, code); {
-		case err == nil:
-		case finalCancelFailure(err):
+		err := profile.cancel(ctx, s.Client, carrierBase(connection), token, code)
+		if err == nil {
+			failed = slices.DeleteFunc(failed, func(value string) bool { return value == code })
+			continue
+		}
+		left = append(left, code)
+		if cancelNeedsReview(err) && !slices.Contains(failed, code) {
 			failed = append(failed, code)
-		default:
-			left = append(left, code)
+			log.Printf("[dropship] the source would not cancel an abandoned %s booking of shipment %s; staff must check it", row.Provider, row.ID)
 		}
 	}
-	if len(failed) != len(detailCodes(row, detailCancelFailed)) {
-		log.Printf("[dropship] the source would not cancel an abandoned %s booking of shipment %s; staff must check it", row.Provider, row.ID)
-	}
-	if len(left) != len(pending) {
-		details, _ := mergeDetails(row.Details, map[string]any{
-			detailCancelPending: strings.Join(left, " "), detailCancelFailed: withCode(failed, "", true),
-		})
-		if err := s.DB.WithContext(ctx).Model(&models.DropshipShipment{}).Where("id = ?", row.ID).
-			UpdateColumn("details", details).Error; err != nil {
-			return err
+	details, changed := mergeDetails(row.Details, map[string]any{
+		detailCancelPending: strings.Join(left, " "), detailCancelFailed: withCode(failed, "", true),
+	})
+	if changed {
+		// A slower response must never overwrite a newer booking's details.
+		result := s.DB.WithContext(ctx).Model(&models.DropshipShipment{}).
+			Where("tenant_id = ? AND id = ? AND state = ? AND version = ?", row.TenantID, row.ID, "rejected", row.Version).
+			UpdateColumns(map[string]any{"details": details, "version": gorm.Expr("version + 1")})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return errCancelPending
 		}
 	}
 	if len(left) != 0 {
@@ -139,10 +144,8 @@ func (s *Service) cancelAbandoned(ctx context.Context, row models.DropshipShipme
 	return nil
 }
 
-// finalCancelFailure: the source looked at the request and refused it (a
-// 4xx other than sign-in, timeout or rate limit). Trying again would not
-// change the answer; a new token or a quiet moment might change the others.
-func finalCancelFailure(err error) bool {
+// cancelNeedsReview identifies an explicit refusal that staff should see.
+func cancelNeedsReview(err error) bool {
 	var failure *carrierHTTPError
 	if !errors.As(err, &failure) || failure.Status < 400 || failure.Status >= 500 {
 		return false
@@ -165,6 +168,13 @@ func (s *Service) settleAbandoned(ctx context.Context, tenant string, input Inpu
 	}
 	if err != nil {
 		return err
+	}
+	if len(detailCodes(row, detailCancelPending)) == 0 {
+		return nil
+	}
+	if row.Provider != input.Provider || row.Sandbox != *input.Sandbox || row.OrderReference != input.OrderReference ||
+		row.CustomerCode != input.CustomerCode || row.CRMGroupID != input.CRMGroupID {
+		return errReference
 	}
 	cancelCtx, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()

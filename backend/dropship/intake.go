@@ -89,13 +89,6 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
-			// At a source whose bookings CQA may abandon (catalog: cancel),
-			// the booking reply decides what the shipment is: while it is in
-			// flight, the callback is asked to come again.
-			if profile, _ := sourceProfile(row.Provider); profile.cancel != nil && row.State == "creating" &&
-				time.Since(row.UpdatedAt) < bookingInFlight {
-				return errBusy
-			}
 		}
 		if row.ID == "" && existingCode.ID != "" {
 			row, err = lockedShipment(tx, connection.TenantID, existingCode.ID)
@@ -144,6 +137,9 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 			}
 			_, err := recordEvents(tx, row, order, source)
 			return err
+		}
+		if !bookingResponse && awaitingBookingResponse(row) {
+			return errBusy
 		}
 		if abandonedCode(row, order.Code) {
 			// A booking attempt the carrier refused and CQA cancelled.
@@ -225,6 +221,11 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 // booking stuck longer than this is no longer in flight.
 const bookingInFlight = 2 * time.Minute
 
+func awaitingBookingResponse(row models.DropshipShipment) bool {
+	profile, _ := sourceProfile(row.Provider)
+	return profile.cancel != nil && row.State == "creating" && time.Since(row.UpdatedAt) < bookingInFlight
+}
+
 func applyCarrierUpdate(tx *gorm.DB, row models.DropshipShipment, order CarrierOrder, key string) (bool, error) {
 	fields := make(map[string]any)
 	if row.CarrierCode != order.Code || row.State != "created" {
@@ -277,7 +278,9 @@ func applyCarrierUpdate(tx *gorm.DB, row models.DropshipShipment, order CarrierO
 			return false, err
 		}
 	}
-	if assigned && billable && !row.Sandbox && row.DebtState == "awaiting_fee" && !needsReview && !row.FeeReview && !order.BillingTermsUnknown {
+	// Goship must confirm the charge and billing terms in the same update.
+	confirmedFee := row.Provider != "goship" || order.Fee != nil
+	if assigned && billable && !row.Sandbox && row.DebtState == "awaiting_fee" && !needsReview && !row.FeeReview && !order.BillingTermsUnknown && confirmedFee {
 		if err := addShippingExpense(tx, row, fee, fields); err != nil {
 			return false, err
 		}

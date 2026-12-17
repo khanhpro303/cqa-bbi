@@ -78,7 +78,7 @@ func TestAbandonedBookingIsCancelledBeforeARetryMySQL(t *testing.T) {
 			if deleteFails.Load() {
 				return &http.Response{StatusCode: 500, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
 			}
-			return inboxJSON(map[string]any{"code": 200})
+			return inboxJSON(map[string]any{"code": 200, "status": "success"})
 		case strings.HasSuffix(req.URL.Path, "/shipments/search"):
 			return inboxJSON(map[string]any{"code": 200, "data": []any{
 				map[string]any{"id": "GSERR1", "order_id": req.URL.Query().Get("code"), "status_code": 1000},
@@ -133,23 +133,33 @@ func TestAbandonedBookingIsCancelledBeforeARetryMySQL(t *testing.T) {
 		t.Fatalf("details after the retry = %s", row.Details)
 	}
 
-	// When Goship refuses the cancel, retrying would not help: the attempt
-	// goes to staff and the order can be booked again.
+	// An explicit refusal gives staff the old code and blocks replacement.
 	refuse.Store(true)
 	deleteRefused.Store(true)
 	other := input
 	other.RequestID, other.OrderReference = uuid.NewString(), "SO-"+uuid.NewString()[:8]
 	row, err = service.Create(ctx, tenant, uuid.NewString(), other)
-	if err != nil || row.State != "rejected" || len(detailCodes(row, detailCancelPending)) != 0 ||
+	if err != nil || row.State != "rejected" || strings.Join(detailCodes(row, detailCancelPending), " ") != "GSERR1" ||
 		ViewOf(row).DetailValues[detailCancelFailed] != "GSERR1" {
 		t.Fatalf("refused cancel = %+v, %v", row, err)
 	}
 	refuse.Store(false)
-	if row, err = service.Create(ctx, tenant, uuid.NewString(), other); err != nil || row.State != "created" || row.CarrierCode != "GSOK4" {
-		t.Fatalf("retry after a refused cancel = %+v, %v", row, err)
+	wrongCustomer := other
+	wrongCustomer.CustomerCode = "KH2"
+	beforeDeletes := deletes.Load()
+	if _, err := service.Create(ctx, tenant, uuid.NewString(), wrongCustomer); !errors.Is(err, errReference) || deletes.Load() != beforeDeletes {
+		t.Fatalf("attempt with a different customer touched Goship, err=%v deletes=%d", err, deletes.Load())
+	}
+	if _, err := service.Create(ctx, tenant, uuid.NewString(), other); !errors.Is(err, errCancelPending) || posts.Load() != 3 {
+		t.Fatalf("retry after refused cancellation changed booking, err=%v posts=%d", err, posts.Load())
+	}
+	deleteRefused.Store(false)
+	if row, err = service.Create(ctx, tenant, uuid.NewString(), other); err != nil || row.State != "created" ||
+		row.CarrierCode != "GSOK4" || ViewOf(row).DetailValues[detailCancelFailed] != nil {
+		t.Fatalf("retry after confirmed cancellation = %+v, %v", row, err)
 	}
 
-	// A callback for a booking still in flight is asked to come again.
+	// A callback or refresh for a booking still in flight is asked to come again.
 	inFlight := models.DropshipShipment{ID: uuid.NewString(), TenantID: tenant, ConnectionID: connection.ID, RequestID: uuid.NewString(),
 		ClientRef: "DSINFLIGHT1", Provider: "goship", Sandbox: true, OrderReference: "SO-FLIGHT", CustomerCode: "KH1", CreatedBy: uuid.NewString(),
 		State: "creating", DebtState: "awaiting_fee"}
@@ -164,6 +174,13 @@ func TestAbandonedBookingIsCancelledBeforeARetryMySQL(t *testing.T) {
 	if err := deliver(); !errors.As(err, &fault) || fault.Status != http.StatusServiceUnavailable {
 		t.Fatalf("callback during the booking: %v", err)
 	}
+	if _, err := service.Refresh(ctx, tenant, inFlight.ID, "GSFLIGHT"); !errors.Is(err, errBusy) {
+		t.Fatalf("refresh during the booking: %v", err)
+	}
+	provisional := CarrierOrder{Code: "GSFLIGHT", Status: "900"}
+	if _, err := service.syncCarrier(ctx, inFlight, provisional, false, &connection); !errors.Is(err, errBusy) {
+		t.Fatalf("a lookup racing with the booking changed the shipment: %v", err)
+	}
 	// A booking stuck past the wait no longer holds its callbacks.
 	if err := db.Model(&inFlight).UpdateColumn("updated_at", time.Now().Add(-3*time.Minute)).Error; err != nil {
 		t.Fatal(err)
@@ -173,5 +190,26 @@ func TestAbandonedBookingIsCancelledBeforeARetryMySQL(t *testing.T) {
 	}
 	if current, _ := service.shipment(ctx, tenant, inFlight.ID); current.CarrierCode != "GSFLIGHT" {
 		t.Fatalf("stale booking = %+v", current)
+	}
+
+	// A reply to an earlier cancellation cannot overwrite a later attempt.
+	staleDetails, _ := mergeDetails(nil, map[string]any{detailCancelPending: "GSOLD"})
+	newDetails, _ := mergeDetails(nil, map[string]any{detailCancelPending: "GSNEW"})
+	stale := models.DropshipShipment{ID: uuid.NewString(), TenantID: tenant, ConnectionID: connection.ID,
+		Provider: "goship", Sandbox: true, RequestID: uuid.NewString(), ClientRef: "DSSTALE",
+		OrderReference: "SO-STALE", State: "rejected", Details: staleDetails}
+	if err := db.Create(&stale).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&models.DropshipShipment{}).Where("id = ?", stale.ID).
+		UpdateColumns(map[string]any{"version": stale.Version + 1, "details": newDetails}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := service.cancelAbandoned(ctx, stale); !errors.Is(err, errCancelPending) {
+		t.Fatalf("stale cancellation should require a fresh read: %v", err)
+	}
+	current, err := service.shipment(ctx, tenant, stale.ID)
+	if err != nil || strings.Join(detailCodes(current, detailCancelPending), " ") != "GSNEW" {
+		t.Fatalf("stale cancellation overwrote a newer attempt: %s, %v", current.Details, err)
 	}
 }

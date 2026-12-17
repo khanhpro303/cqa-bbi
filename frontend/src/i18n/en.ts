@@ -1248,7 +1248,7 @@ export default {
   dropship_group_not_ready: 'This group cannot receive messages yet (personal Zalo Chatbot is off or the group is not approved). Notices wait up to 24 hours.',
   dropship_group_not_ready_short: 'not ready',
   dropship_error_dropship_customer_unknown: 'This customer code is not in the customer list or any CRM group. Check it before a live booking.',
-  dropship_error_booking_cancel_pending: 'The previous attempt was refused and is not cancelled at the source yet. Wait a moment and try again.',
+  dropship_error_booking_cancel_pending: 'The previous attempt was refused and is not cancelled at the source yet. Check and cancel the previous shipment before trying again.',
   dropship_surface_zalo_oa: 'Zalo OA',
   dropship_surface_personal_zalo_import: 'Personal Zalo',
   dropship_quotes_title: 'Choose a carrier',

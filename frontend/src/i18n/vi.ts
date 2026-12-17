@@ -1247,7 +1247,7 @@ export default {
   dropship_group_not_ready: 'Nhóm này chưa nhận được tin (Zalo cá nhân chưa bật Chatbot hoặc nhóm chưa được duyệt). Thông báo sẽ chờ tối đa 24 giờ.',
   dropship_group_not_ready_short: 'chưa sẵn sàng',
   dropship_error_dropship_customer_unknown: 'Mã khách hàng không có trong danh sách khách hay nhóm CRM. Kiểm tra lại mã trước khi tạo đơn thật.',
-  dropship_error_booking_cancel_pending: 'Lần tạo trước bị hãng từ chối và chưa hủy xong trên nguồn vận chuyển. Đợi một lát rồi thử lại.',
+  dropship_error_booking_cancel_pending: 'Lần tạo trước bị hãng từ chối và chưa hủy xong trên nguồn vận chuyển. Kiểm tra và hủy vận đơn cũ rồi thử lại.',
   dropship_surface_zalo_oa: 'Zalo OA',
   dropship_surface_personal_zalo_import: 'Zalo cá nhân',
   dropship_quotes_title: 'Chọn hãng vận chuyển',

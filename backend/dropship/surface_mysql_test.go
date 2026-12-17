@@ -196,6 +196,32 @@ func TestNoticesFollowTheGroupSurfaceMySQL(t *testing.T) {
 	}
 	surface.notReady = nil
 
+	// A valid debt recipient can outlast a temporarily inactive channel or
+	// unavailable surface. A mismatched customer remains blocked immediately.
+	if err := db.Model(&channel).UpdateColumn("is_active", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	paused := shipment(true, "qr_queued")
+	if job := notice(paused, "debt_text"); job.State != "queued" || job.UnreachableSince == nil || !job.NextAttempt.After(time.Now()) {
+		t.Fatalf("debt notice during channel pause = %+v", job)
+	}
+	wrongCustomer := shipment(true, "qr_queued")
+	if err := db.Model(&wrongCustomer).UpdateColumn("customer_code", "KH_KHAC").Error; err != nil {
+		t.Fatal(err)
+	}
+	if job := notice(wrongCustomer, "debt_text"); job.State != "skipped" || job.UnreachableSince != nil {
+		t.Fatalf("debt notice to wrong customer during channel pause = %+v", job)
+	}
+	if err := db.Model(&channel).UpdateColumn("is_active", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	RegisterGroupSurface(kind, nil)
+	unregistered := shipment(true, "qr_queued")
+	if job := notice(unregistered, "debt_text"); job.State != "queued" || job.UnreachableSince == nil || !job.NextAttempt.After(time.Now()) {
+		t.Fatalf("debt notice with unavailable surface = %+v", job)
+	}
+	RegisterGroupSurface(kind, surface)
+
 	// Money never goes to a group whose owner gets prices privately; that is
 	// decided before the surface is asked.
 	owner := models.ZaloCustomer{ID: uuid.NewString(), TenantID: tenant, Name: "Chủ đại lý", Status: "approved"}

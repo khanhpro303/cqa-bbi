@@ -112,10 +112,10 @@ it('shows an inbound shipment on the existing SSE stream and assigns it by deale
   }
 })
 
-it('requires the operator to enter the payment amount, date and account suffix', async () => {
+it.each(['qr_sent', 'qr_recipient_review'])('requires exact payment details from %s', async (debtState) => {
   mocks.role = 'owner'
   const shipment = {
-    id: 'payment-fixture', provider: 'ghn', state: 'created', debt_state: 'qr_sent',
+    id: 'payment-fixture', provider: 'ghn', state: 'created', debt_state: debtState,
     debt_amount: 25000, payment_account_suffix: 'AB98',
   }
   mocks.get.mockImplementation(async (url: string) => ({
