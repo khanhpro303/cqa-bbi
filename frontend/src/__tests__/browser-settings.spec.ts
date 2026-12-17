@@ -51,10 +51,27 @@ describe('Browser tenant settings', () => {
       enabled: true,
       max_tokens: 30000,
       max_seconds: 300,
+      open_sites: false,
       sites: tenantSettings.sites,
     })
     expect(vm.settings.health).toEqual(putHealth)
     expect(wrapper.emitted('saved')).toHaveLength(1)
+  })
+
+  it('turns on open websites without a saved start page', async () => {
+    api.get.mockResolvedValue({ data: { ...tenantSettings, enabled: false, sites: [], health: { ...tenantSettings.health, task_origins: true } } })
+    api.put.mockImplementation(async (_url: string, body: any) => ({ data: { ...body, version: 'v2' } }))
+    const wrapper = shallowMount(BrowserSettingsCard, { props: { tenantId: 't1' } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.settings.enabled = true
+    expect(vm.validate()).toBe(false)
+    vm.settings.open_sites = true
+    expect(vm.dirty).toBe(true)
+    expect(vm.validate()).toBe(true)
+    await vm.save()
+    expect(api.put.mock.calls[0][1]).toMatchObject({ enabled: true, open_sites: true, sites: [] })
+    expect(wrapper.find('[data-testid="browser-open-sites-runner"]').exists()).toBe(false)
   })
 
   it('rejects non-HTTPS URLs, duplicate pages and invalid limits before saving', async () => {
@@ -302,6 +319,22 @@ describe('Browser agent settings', () => {
     expect(shared.dirty).toBe(false)
     expect(vm.grant.version).toBe('g3')
     view.unmount()
+  })
+
+  it('lets an agent work without saved start pages when open websites are on', async () => {
+    api.get.mockResolvedValueOnce({ data: { ...grant, enabled: true, entries: [], open_sites: true } })
+    const wrapper = shallowMount(BrowserAgentSettings, {
+      props: { tenantId: 't1', agentId: 'a1', runtime: 'langflow' },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.validate()).toBe(true)
+    wrapper.findComponent(BrowserSettingsCard).vm.$emit('saved', vm.grant.version, {
+      ...tenantSettings, version: 'g2', open_sites: false, sites: [],
+    })
+    await flushPromises()
+    expect(vm.grant.enabled).toBe(false)
+    expect(vm.grantDirty).toBe(false)
   })
 
   it('reflects site revocation when the shared policy removes a granted entry', async () => {

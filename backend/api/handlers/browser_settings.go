@@ -64,7 +64,7 @@ func (a BrowserTaskAPI) settings(c *gin.Context) {
 			configError(c, 503, "Chưa kết nối được với runner. Kiểm tra dịch vụ và token nội bộ.")
 			return
 		}
-		if err := next.Validate(status.Origins); err != nil {
+		if err := next.Validate(status.Origins, status.TaskOrigins); err != nil {
 			configError(c, 400, err.Error())
 			return
 		}
@@ -74,7 +74,7 @@ func (a BrowserTaskAPI) settings(c *gin.Context) {
 			g.Entries = slices.DeleteFunc(g.Entries, func(entry string) bool {
 				return !slices.ContainsFunc(next.Sites, func(site browseragent.Site) bool { return site.EntryURL == entry })
 			})
-			if len(g.Entries) == 0 {
+			if len(g.Entries) == 0 && !next.OpenSites {
 				g.Enabled = false
 			}
 			next.Grants[id] = g
@@ -86,10 +86,10 @@ func (a BrowserTaskAPI) settings(c *gin.Context) {
 	}
 	var health any
 	if healthErr == nil {
-		health = gin.H{"active": status.Active, "parked": status.Parked, "capacity": status.Capacity, "parked_capacity": status.ParkedCapacity}
+		health = gin.H{"active": status.Active, "parked": status.Parked, "capacity": status.Capacity, "parked_capacity": status.ParkedCapacity, "task_origins": status.TaskOrigins}
 	}
 	c.Header("Cache-Control", "private, no-store")
-	c.JSON(200, gin.H{"version": policy.Version, "enabled": policy.Enabled, "max_tokens": policy.MaxTokens, "max_seconds": policy.MaxSeconds, "sites": policy.Sites, "health": health})
+	c.JSON(200, gin.H{"version": policy.Version, "enabled": policy.Enabled, "max_tokens": policy.MaxTokens, "max_seconds": policy.MaxSeconds, "open_sites": policy.OpenSites, "sites": policy.Sites, "health": health})
 }
 
 func (a BrowserTaskAPI) grant(c *gin.Context) {
@@ -149,7 +149,7 @@ func (a BrowserTaskAPI) grant(c *gin.Context) {
 		}
 	}
 	c.Header("Cache-Control", "private, no-store")
-	c.JSON(200, gin.H{"version": p.Version, "enabled": grant.Enabled, "runtime": agent.Runtime, "entries": append([]string{}, grant.Entries...), "tools": append([]string{}, grant.Tools...), "flow_id": grant.FlowID, "sites": p.Sites, "tenant_enabled": p.Enabled})
+	c.JSON(200, gin.H{"version": p.Version, "enabled": grant.Enabled, "runtime": agent.Runtime, "entries": append([]string{}, grant.Entries...), "tools": append([]string{}, grant.Tools...), "flow_id": grant.FlowID, "sites": p.Sites, "tenant_enabled": p.Enabled, "open_sites": p.OpenSites})
 }
 
 func (a BrowserTaskAPI) test(c *gin.Context) {
@@ -242,8 +242,9 @@ func (a BrowserTaskAPI) list(c *gin.Context) {
 				entries = append(entries, entry)
 			}
 		}
-		if len(entries) > 0 {
-			options = append(options, gin.H{"agent_id": agent.ID, "entries": entries})
+		open := settings.OpenSites[tenant]
+		if len(entries) > 0 || open {
+			options = append(options, gin.H{"agent_id": agent.ID, "entries": entries, "open_sites": open})
 		}
 	}
 	var rows []models.BrowserTask

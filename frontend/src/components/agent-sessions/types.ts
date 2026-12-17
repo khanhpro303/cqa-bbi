@@ -110,6 +110,7 @@ export interface SessionPage {
 export interface BrowserGrant {
   agent_id: string
   entries: string[]
+  open_sites?: boolean
 }
 
 // How long a tenant keeps runs (GET/PUT /agent-sessions/retention): steps

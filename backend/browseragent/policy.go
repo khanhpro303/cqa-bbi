@@ -24,6 +24,7 @@ type Policy struct {
 	Enabled    bool             `json:"enabled"`
 	MaxTokens  int              `json:"max_tokens"`
 	MaxSeconds int              `json:"max_seconds"`
+	OpenSites  bool             `json:"open_sites"`
 	Sites      []Site           `json:"sites"`
 	Grants     map[string]Grant `json:"grants"`
 }
@@ -47,7 +48,7 @@ func (p Policies) Load(ctx context.Context, tenant string) (Policy, error) {
 		return Policy{}, err
 	}
 	sites := p.Defaults.Sites[tenant]
-	cfg := Policy{Enabled: len(sites) > 0, MaxTokens: maxTokens, MaxSeconds: int(taskDuration.Seconds()), Sites: append([]Site{}, sites...), Grants: map[string]Grant{}}
+	cfg := Policy{Enabled: len(sites) > 0, OpenSites: p.Defaults.OpenSites[tenant], MaxTokens: maxTokens, MaxSeconds: int(taskDuration.Seconds()), Sites: append([]Site{}, sites...), Grants: map[string]Grant{}}
 	for id, g := range p.Defaults.Grants[tenant] {
 		g.Entries = slices.Clone(g.Entries)
 		cfg.Grants[id] = g
@@ -110,6 +111,7 @@ func (p Policy) Settings(tenant string) Settings {
 	if p.Enabled {
 		s.Sites = map[string][]Site{tenant: p.Sites}
 		s.Grants = map[string]map[string]Grant{tenant: p.Grants}
+		s.OpenSites = map[string]bool{tenant: p.OpenSites}
 	}
 	return s
 }
@@ -120,8 +122,14 @@ func (p Policies) Current(ctx context.Context, tenant string) (Settings, error) 
 }
 
 func (s Settings) AllowsTask(task models.BrowserTask) bool {
+	if !s.OpenSites[task.TenantID] && len(TaskOrigins(task)) > 1 {
+		return false
+	}
 	g := s.Grants[task.TenantID][task.AgentID]
-	return g.Enabled && g.Runtime == task.Runtime && slices.Contains(g.Entries, task.EntryURL) && s.AllowsEntry(task.TenantID, task.EntryURL)
+	if !g.Enabled || g.Runtime != task.Runtime {
+		return false
+	}
+	return slices.Contains(g.Entries, task.EntryURL) && s.AllowsEntry(task.TenantID, task.EntryURL) || s.OpenEntry(task.TenantID, task.EntryURL)
 }
 
 func sensitivePage(u *url.URL) bool {
@@ -143,12 +151,18 @@ func sensitivePage(u *url.URL) bool {
 	return false
 }
 
-func (p Policy) Validate(origins []string) error {
+// Validate checks a policy against the runner. origins are the websites every
+// browser may reach; perTask reports whether the runner can also open the
+// websites approved for one task.
+func (p Policy) Validate(origins []string, perTask bool) error {
 	if p.MaxTokens < 1000 || p.MaxTokens > maxTokens || p.MaxSeconds < 30 || p.MaxSeconds > int(taskDuration.Seconds()) {
 		return errors.New("Giới hạn mỗi tác vụ từ 1.000 đến 40.000 token và 30 đến 600 giây.")
 	}
-	if len(p.Sites) > 32 || p.Enabled && len(p.Sites) == 0 {
+	if len(p.Sites) > 32 || p.Enabled && len(p.Sites) == 0 && !p.OpenSites {
 		return errors.New("Hãy chọn từ 1 đến 32 trang bắt đầu.")
+	}
+	if p.Enabled && p.OpenSites && !perTask {
+		return errors.New("Runner chưa hỗ trợ mở website theo từng tác vụ. Hãy cập nhật browser-mcp-runner.")
 	}
 	seen := map[string]bool{}
 	for _, site := range p.Sites {
@@ -185,7 +199,7 @@ func (p Policy) ValidateGrant(agent agents.Agent, g Grant) error {
 	if !g.Enabled {
 		return nil
 	}
-	if g.Runtime != agent.Runtime || len(g.Entries) == 0 {
+	if g.Runtime != agent.Runtime || len(g.Entries) == 0 && !p.OpenSites {
 		return errors.New("Lưu runtime của agent và chọn trang bắt đầu.")
 	}
 	if g.Runtime == agents.RuntimeLangflow && (!localID(g.FlowID) || strings.EqualFold(g.FlowID, agent.LangflowFlowID)) {

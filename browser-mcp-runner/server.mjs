@@ -1,4 +1,4 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { lstat, mkdir, opendir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { createServer, request as requestHTTP } from 'node:http'
 import { isIP } from 'node:net'
@@ -10,6 +10,29 @@ const identifier = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
 const generation = /^[1-9][0-9]{0,18}$/
 const hourMs = 3600000
 const mcpHeaders = ['content-type', 'content-length', 'accept', 'mcp-protocol-version', 'mcp-session-id', 'last-event-id']
+
+// Each task may add this many websites to the runner's own list.
+export const maxTaskOrigins = 16
+
+// An exact HTTPS origin on a public name. A local fixture is accepted only in tests.
+export function validOrigin(raw, allowLocalTest = false) {
+  let url
+  try {
+    url = new URL(raw)
+  } catch {
+    return false
+  }
+  const fixture = allowLocalTest && url.protocol === 'http:' && url.hostname === '127.0.0.1'
+  const publicName = url.hostname.includes('.') && !url.hostname.endsWith('.localhost') && !url.hostname.endsWith('.local') &&
+    !url.hostname.endsWith('.internal')
+  const httpsOrigin = url.protocol === 'https:' && publicName && !isIP(url.hostname)
+  return url.origin === raw && (fixture || httpsOrigin)
+}
+
+function authority(origin) {
+  const url = new URL(origin)
+  return url.hostname + ':' + (url.port || (url.protocol === 'https:' ? '443' : '80'))
+}
 
 export function readConfig(env) {
   const allowLocalTest = env.BROWSER_MCP_ALLOW_LOCAL_TEST === '1'
@@ -31,11 +54,7 @@ export function readConfig(env) {
   const origins = (env.BROWSER_MCP_ALLOWED_ORIGINS ?? '').split(',').map((value) => value.trim()).filter(Boolean)
   if (!origins.length || origins.length > 64) throw new Error('runner requires exact allowlisted browser origins')
   for (const raw of origins) {
-    const url = new URL(raw)
-    const fixture = allowLocalTest && url.protocol === 'http:' && url.hostname === '127.0.0.1'
-    const publicName = url.hostname.includes('.') && !url.hostname.endsWith('.localhost') && !url.hostname.endsWith('.local')
-    const httpsOrigin = url.protocol === 'https:' && publicName && !isIP(url.hostname)
-    if (url.origin !== raw || !(fixture || httpsOrigin)) throw new Error('invalid allowed browser origin')
+    if (!validOrigin(raw, allowLocalTest)) throw new Error('invalid allowed browser origin')
   }
 
   const proxyURL = env.BROWSER_MCP_PROXY_URL ?? ''
@@ -223,6 +242,34 @@ export function createRunner(config, launch = launchPlaywright) {
     }
   }
 
+  const ownOrigins = config.origins ?? []
+
+  // The runner's own websites, plus the websites CQA approved for this task.
+  function sessionOrigins(requested) {
+    if (requested === undefined || requested === null) return [...ownOrigins]
+    if (!Array.isArray(requested) || requested.length > maxTaskOrigins ||
+        !requested.every((origin) => typeof origin === 'string' && validOrigin(origin, config.allowLocalTest))) return null
+    return [...new Set([...ownOrigins, ...requested])]
+  }
+
+  function sameOrigins(left, right) {
+    return left.length === right.length && left.every((origin) => right.includes(origin))
+  }
+
+  // Dynamic egress is scoped to the browser that owns this credential.
+  function egressAllows(target, proxyAuth) {
+    const encoded = /^Basic ([A-Za-z0-9+/=]{1,160})$/i.exec(proxyAuth)?.[1]
+    if (!encoded) return false
+    const credential = Buffer.from(encoded, 'base64').toString()
+    const separator = credential.indexOf(':')
+    if (separator < 0) return false
+    const session = bySession.get(credential.slice(0, separator))
+    if (!session || session.closing || session.parkedAt !== null) return false
+    const supplied = Buffer.from(credential.slice(separator + 1))
+    return supplied.length === session.proxySecret.length && timingSafeEqual(supplied, session.proxySecret) &&
+      session.origins.some((origin) => authority(origin) === target)
+  }
+
   async function open(body) {
     if (shuttingDown) return [503, { error: 'runner_unavailable' }]
     const { tenant_id: tenantID, task_id: taskID, lease_id: leaseID } = body ?? {}
@@ -230,6 +277,8 @@ export function createRunner(config, launch = launchPlaywright) {
         typeof leaseID !== 'string' || !generation.test(leaseID)) {
       return [400, { error: 'invalid_task_lease' }]
     }
+    const origins = sessionOrigins(body.origins)
+    if (!origins) return [400, { error: 'invalid_task_origins' }]
 
     const taskKey = tenantID + '/' + taskID
     const lease = BigInt(leaseID)
@@ -241,7 +290,9 @@ export function createRunner(config, launch = launchPlaywright) {
     if ((!existing || existing.parkedAt !== null) && active >= config.maxSessions) {
       return [429, { error: 'runner_capacity' }]
     }
-    if (existing?.lease === lease && !existing.closing) {
+    // A newly approved website needs a browser started with it. The profile
+    // keeps the task's sign-ins across that restart.
+    if (existing?.lease === lease && !existing.closing && sameOrigins(existing.origins, origins)) {
       existing.parkedAt = null
       existing.activity = Date.now()
       return [201, { session_id: existing.id }]
@@ -270,15 +321,24 @@ export function createRunner(config, launch = launchPlaywright) {
     }
     await mkdir(profile, { mode: 0o700, recursive: true })
     await mkdir(output, { mode: 0o700, recursive: true })
+    const id = randomUUID()
+    const proxySecret = Buffer.from(randomBytes(32).toString('hex'))
+    let proxyURL = config.proxyURL
+    if (proxyURL) {
+      const proxy = new URL(proxyURL)
+      proxy.username = id
+      proxy.password = proxySecret.toString()
+      proxyURL = proxy.href
+    }
     let child
     try {
-      child = await launch(config, { profile, output })
+      child = await launch({ ...config, origins, proxyURL }, { profile, output })
     } catch (error) {
       if (error instanceof BrowserCleanupError) quarantine(taskKey)
       throw error
     }
     const session = {
-      id: randomUUID(), child, taskKey, lease, closing: false, activity: Date.now(), parkedAt: null, inFlight: 0,
+      id, proxySecret, child, taskKey, lease, origins, closing: false, activity: Date.now(), parkedAt: null, inFlight: 0,
     }
     byTask.set(taskKey, session)
     bySession.set(session.id, session)
@@ -344,8 +404,12 @@ export function createRunner(config, launch = launchPlaywright) {
     const { pathname: path, search } = new URL(request.url, 'http://runner.invalid')
     if (request.method === 'GET' && path === '/health') {
       return respond(response, 200, {
-        ...countSessions(), capacity: config.maxSessions, parked_capacity: maxParked, origins: config.origins,
+        ...countSessions(), capacity: config.maxSessions, parked_capacity: maxParked, origins: config.origins, task_origins: true,
       })
+    }
+    if (request.method === 'GET' && path === '/egress') {
+      const target = new URL(request.url, 'http://runner.invalid').searchParams.get('authority') ?? ''
+      return respond(response, egressAllows(target, request.headers['x-browser-proxy-authorization']) ? 204 : 403)
     }
     const taskRoute = /^\/tasks\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_-]+)\/([0-9]+)$/.exec(path)
     if (request.method === 'DELETE' && taskRoute) {

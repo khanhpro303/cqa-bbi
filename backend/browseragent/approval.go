@@ -28,6 +28,7 @@ type Approval struct {
 	Tool         string          `json:"tool"`
 	Arguments    json.RawMessage `json:"arguments"`
 	URL          string          `json:"url"`
+	Origin       string          `json:"origin,omitempty"` // a website the task asks to open
 	TargetLabels []string        `json:"target_labels,omitempty"`
 	Fingerprint  string          `json:"fingerprint"`
 }
@@ -70,6 +71,11 @@ func (s Store) Decide(ctx context.Context, tenant, id, approvalID, userID string
 			return ErrApprovalConflict
 		}
 		task.ApprovalBy = userID
+		if approve && action.Origin != "" {
+			if err := addTaskOrigin(&task, action.Origin); err != nil {
+				return err
+			}
+		}
 		if approve {
 			task.Status, action.State = Queued, "approved"
 			if task.DeadlineAt != nil {
@@ -126,18 +132,23 @@ func targetLabels(text string, args json.RawMessage) []string {
 	return labels
 }
 
-func (r Runner) requestApproval(ctx context.Context, task *models.BrowserTask, page Snapshot, name string, args json.RawMessage) error {
+func (r Runner) requestApproval(ctx context.Context, task *models.BrowserTask, page Snapshot, name string, args json.RawMessage, origin string) error {
 	err := r.Store.Update(ctx, task, func(tx *gorm.DB, t *models.BrowserTask) error {
 		now := time.Now()
 		t.Status, t.ApprovalAt, t.ApprovalBy, t.LeaseUntil = WaitingForHuman, &now, "", nil
-		location := page.location
-		if location == "" {
-			location = page.URL
+		action := Approval{ID: uuid.NewString(), State: "pending", Tool: name, Arguments: args, Fingerprint: fingerprint(page)}
+		if origin != "" {
+			// Show the page the agent asks to open, already checked by PageOrigin.
+			action.URL, _ = navigationTarget(args)
+			action.Origin = origin
+		} else {
+			action.URL = page.location
+			if action.URL == "" {
+				action.URL = page.URL
+			}
+			action.TargetLabels = targetLabels(page.Text, args)
 		}
-		if err := saveApproval(t, Approval{
-			ID: uuid.NewString(), State: "pending", URL: location, Tool: name, TargetLabels: targetLabels(page.Text, args),
-			Arguments: args, Fingerprint: fingerprint(page),
-		}); err != nil {
+		if err := saveApproval(t, action); err != nil {
 			return err
 		}
 		return taskLog(tx, t, "approval_requested", name)
@@ -150,6 +161,9 @@ func (r Runner) requestApproval(ctx context.Context, task *models.BrowserTask, p
 
 func (r Runner) resumeApproval(ctx context.Context, task *models.BrowserTask, browser Browser, action Approval) (Snapshot, error) {
 	var page Snapshot
+	if action.Origin != "" {
+		return page, r.resumeNavigation(ctx, task, browser, action)
+	}
 	raw, err := r.dispatch(ctx, task, browser, page, "browser_snapshot", json.RawMessage(`{}`))
 	if err != nil || raw.IsError {
 		return page, errors.New("snapshot unavailable during approval")
@@ -211,6 +225,41 @@ func (r Runner) resumeApproval(ctx context.Context, task *models.BrowserTask, br
 		return taskLog(tx, t, "approved_action_completed", action.Tool)
 	})
 	return Snapshot{}, err
+}
+
+// resumeNavigation opens the page whose website a person approved. Opening a
+// page changes nothing on it, so the step's own checks follow as usual.
+func (r Runner) resumeNavigation(ctx context.Context, task *models.BrowserTask, browser Browser, action Approval) error {
+	if !taskAllowsPage(*task, action.URL) {
+		return r.review(ctx, task, "approval_resume_unavailable")
+	}
+	if err := r.Store.Update(ctx, task, func(tx *gorm.DB, t *models.BrowserTask) error {
+		current, err := PendingApproval(*t)
+		if err != nil || current.ID != action.ID || current.State != "approved" {
+			return ErrApprovalConflict
+		}
+		step, err := currentStep(tx, t)
+		if err != nil {
+			return err
+		}
+		if step.Calls >= ToolCallsPerStep {
+			return ErrToolLimit
+		}
+		step.Calls++
+		if err := tx.Save(&step).Error; err != nil {
+			return err
+		}
+		action.State = "completed"
+		if err := saveApproval(t, action); err != nil {
+			return err
+		}
+		return taskLog(tx, t, "approved_action_completed", action.Tool)
+	}); err != nil {
+		return err
+	}
+	// A page that fails to load, or a lost browser, shows in the next snapshot.
+	_, _ = browser.CallTool(ctx, action.Tool, action.Arguments)
+	return ctx.Err()
 }
 
 func (r Runner) review(ctx context.Context, task *models.BrowserTask, code string) error {

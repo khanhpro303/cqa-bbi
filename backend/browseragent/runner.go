@@ -21,11 +21,14 @@ type Browser interface {
 }
 
 type Runner struct {
-	Store         Store
-	Open          func(context.Context, playwright.Lease) (Browser, error)
-	Resolve       func(context.Context, models.BrowserTask) (Model, error)
-	ArtifactRoot  func(models.BrowserTask) string
-	ActionPolicy  ActionPolicy
+	Store        Store
+	Open         func(context.Context, playwright.Lease) (Browser, error)
+	Resolve      func(context.Context, models.BrowserTask) (Model, error)
+	ArtifactRoot func(models.BrowserTask) string
+	ActionPolicy ActionPolicy
+	// AskOrigins pauses for a person when the agent opens a website the task
+	// has not approved. Without it, such navigation fails.
+	AskOrigins    bool
 	Policy        func(context.Context, string) (Settings, error)
 	ReleaseParked func(context.Context, string, string, uint64) error
 }
@@ -76,11 +79,20 @@ func (r Runner) Run(ctx context.Context, tenant, id string) error {
 		}
 		return err
 	}
+	if r.Policy != nil {
+		settings, loadErr := r.Policy(run, tenant)
+		if loadErr != nil {
+			return r.release(ctx, &task, loadErr)
+		}
+		if !settings.AllowsTask(task) {
+			return r.finish(ctx, &task, "browser_access_revoked")
+		}
+	}
 	model, err := r.Resolve(run, task)
 	if err != nil {
 		return r.finish(ctx, &task, "model_unavailable")
 	}
-	browser, err := r.Open(run, playwright.Lease{TenantID: tenant, TaskID: id, LeaseID: strconv.FormatUint(task.Lease, 10)})
+	browser, err := r.Open(run, playwright.Lease{TenantID: tenant, TaskID: id, LeaseID: strconv.FormatUint(task.Lease, 10), Origins: TaskOrigins(task)})
 	if err != nil {
 		if errors.Is(err, playwright.ErrCapacity) {
 			return r.Store.Update(ctx, &task, func(tx *gorm.DB, t *models.BrowserTask) error {
@@ -135,6 +147,7 @@ func (r Runner) Run(ctx context.Context, tenant, id string) error {
 				return r.finish(ctx, &task, "browser_access_revoked")
 			}
 			r.ActionPolicy = settings.AllowsAction
+			r.AskOrigins = settings.OpenSites[tenant]
 			tools = settings.FilterTools(current, tools)
 		}
 		if err == nil {
@@ -304,40 +317,52 @@ func (r Runner) attemptFailed(ctx context.Context, task *models.BrowserTask, cau
 }
 
 func (r Runner) dispatch(ctx context.Context, task *models.BrowserTask, browser Browser, page Snapshot, name string, args json.RawMessage) (playwright.Result, error) {
-	if name != "browser_snapshot" {
-		var request struct {
-			URL string `json:"url"`
+	switch name {
+	case "browser_snapshot":
+	case "browser_navigate":
+		// Any page of an approved website opens without asking. Another
+		// website waits for a person, who then approves the whole website.
+		target, err := navigationTarget(args)
+		if err != nil {
+			return playwright.Result{}, err
 		}
-		if name == "browser_navigate" {
-			if decodeObject(string(args), &request) != nil || request.URL != task.EntryURL {
-				return playwright.Result{}, errors.New("browser navigation is outside the configured entry page")
+		if !taskAllowsPage(*task, target) {
+			origin, ok := PageOrigin(target)
+			if !ok || !r.AskOrigins || len(TaskOrigins(*task)) >= MaxTaskOrigins {
+				return playwright.Result{}, errors.New("browser navigation is outside the approved websites")
 			}
-		} else {
-			if !r.actionAllowed(*task, page, name) {
-				return playwright.Result{}, errors.New("browser action outside configured policy")
-			}
-			prior, err := PendingApproval(*task)
-			if err != nil {
-				return playwright.Result{}, err
-			}
-			if prior.State == "completed" && prior.Tool == name && prior.Fingerprint == fingerprint(page) && string(prior.Arguments) == string(args) {
-				return playwright.Result{}, r.review(ctx, task, "duplicate_approved_action")
-			}
-			if session, ok := browser.(interface{ Park(context.Context) error }); ok {
-				if err := session.Park(ctx); err != nil {
-					if errors.Is(err, playwright.ErrCapacity) {
-						return playwright.Result{}, r.review(ctx, task, "parked_capacity")
-					}
-					return playwright.Result{}, playwright.ErrDisconnected
-				}
-			}
-			return playwright.Result{}, r.requestApproval(ctx, task, page, name, args)
+			return playwright.Result{}, r.pause(ctx, task, browser, page, name, args, origin)
 		}
+	default:
+		if !r.actionAllowed(*task, page, name) {
+			return playwright.Result{}, errors.New("browser action outside configured policy")
+		}
+		prior, err := PendingApproval(*task)
+		if err != nil {
+			return playwright.Result{}, err
+		}
+		if prior.State == "completed" && prior.Tool == name && prior.Fingerprint == fingerprint(page) && string(prior.Arguments) == string(args) {
+			return playwright.Result{}, r.review(ctx, task, "duplicate_approved_action")
+		}
+		return playwright.Result{}, r.pause(ctx, task, browser, page, name, args, "")
 	}
 	if err := r.reserveCall(ctx, task, name); err != nil {
 		return playwright.Result{}, err
 	}
 	return browser.CallTool(ctx, name, args)
+}
+
+// pause keeps the browser for the person who decides on the call.
+func (r Runner) pause(ctx context.Context, task *models.BrowserTask, browser Browser, page Snapshot, name string, args json.RawMessage, origin string) error {
+	if session, ok := browser.(interface{ Park(context.Context) error }); ok {
+		if err := session.Park(ctx); err != nil {
+			if errors.Is(err, playwright.ErrCapacity) {
+				return r.review(ctx, task, "parked_capacity")
+			}
+			return playwright.ErrDisconnected
+		}
+	}
+	return r.requestApproval(ctx, task, page, name, args, origin)
 }
 
 func (r Runner) reserveCall(ctx context.Context, task *models.BrowserTask, name string) error {
