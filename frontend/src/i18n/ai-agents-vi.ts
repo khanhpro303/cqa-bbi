@@ -77,6 +77,8 @@ export default {
   ag_field_prompt: 'System prompt',
   ag_field_prompt_placeholder: 'Bạn là trợ lý công nợ của BBI...',
   ag_field_prompt_hint: 'Giọng chung của Bộ điều phối được đặt trước prompt này. Ngữ cảnh (trí nhớ chat, giỏ hàng, khiếu nại, hướng dẫn hệ thống) vẫn được nối thêm tự động.',
+  ag_browser_title: 'Trình duyệt MCP',
+  ag_browser_hint: 'Cấp quyền truy cập website và thao tác trình duyệt. Lưu riêng cho từng agent.',
   ag_field_tools: 'Công cụ MCP được gọi',
   ag_group_internal_work: 'Việc nội bộ',
   ag_group_internal_work_hint: 'Dùng cho agent nhân viên (Đồng nghiệp) trong Bộ điều phối của kênh nội bộ. Đúng một agent nhân viên trong bộ được có công cụ Xác nhận giao việc; agent đó nhận mọi tin của nhân viên và tự quyết khi nào gọi công cụ.',
@@ -233,6 +235,8 @@ export default {
   ag_delete_in_team: 'Gỡ agent khỏi Bộ điều phối trước khi xoá: {teams}.',
   ag_delete_in_use: 'Agent đang nằm trong một Bộ điều phối, gỡ ra trước khi xoá.',
   ag_discard_title: 'Bỏ thay đổi chưa lưu?',
+  ag_browser_discard_body: 'Thay đổi trong Browser MCP chưa được lưu. Nếu chỉ lưu agent, bạn sẽ mất các thay đổi này.',
+  ag_browser_save_only: 'Chỉ lưu agent',
   ag_discard_body: 'Các thay đổi trong cửa sổ này chưa được lưu.',
   ag_keep_editing: 'Tiếp tục sửa',
   ag_discard: 'Bỏ thay đổi',
@@ -320,7 +324,7 @@ export default {
   ag_channels_no_teams: 'Chưa có Bộ điều phối. Chép prompt AI Engine hoặc bật agent trước.',
 
   // AI Engine page while agents are on
-  ag_engine_agents_on: 'Đang trả lời bằng agent. Hai prompt chatbot dưới đây là bản gốc để quay lại khi tắt agent, chỉ xem được. Sửa prompt của bot trong trang Agents AI.',
+  ag_engine_agents_on: 'Agent đang trả lời. Hai prompt gốc chỉ dùng khi tắt agent. Bạn có thể sửa hướng dẫn đang dùng trong Agents AI.',
   ag_engine_open_agents: 'Mở Agents AI',
   ag_engine_prompt_readonly_hint: 'Chỉ xem: agent đang bật. Bản gốc để quay lại khi tắt agent.',
   // Test console ("Thử Bộ điều phối")

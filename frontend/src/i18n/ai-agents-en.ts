@@ -77,6 +77,8 @@ export default {
   ag_field_prompt: 'System prompt',
   ag_field_prompt_placeholder: 'You are BBI\'s debt assistant...',
   ag_field_prompt_hint: 'The team\'s shared voice goes before this prompt. Context (chat memory, cart, complaints, system guides) is still appended automatically.',
+  ag_browser_title: 'Browser MCP',
+  ag_browser_hint: 'Manage sites and actions for browser tasks. Save access separately for each agent.',
   ag_field_tools: 'MCP tools it may call',
   ag_group_internal_work: 'Internal work',
   ag_group_internal_work_hint: 'For the staff agent (Đồng nghiệp) in an internal channel team. Exactly one staff agent in that team may hold Confirm an assignment; it gets every staff message and decides when to call tools.',
@@ -233,6 +235,8 @@ export default {
   ag_delete_in_team: 'Remove the agent from these teams before deleting it: {teams}.',
   ag_delete_in_use: 'The agent is in a coordinator team; remove it first.',
   ag_discard_title: 'Discard unsaved changes?',
+  ag_browser_discard_body: 'Your Browser MCP changes are unsaved. Saving only the agent will discard those changes.',
+  ag_browser_save_only: 'Save agent only',
   ag_discard_body: 'The changes in this window have not been saved.',
   ag_keep_editing: 'Keep editing',
   ag_discard: 'Discard',
@@ -320,7 +324,7 @@ export default {
   ag_channels_no_teams: 'No coordinator teams yet. Copy the AI Engine prompts or turn agents on first.',
 
   // AI Engine page while agents are on
-  ag_engine_agents_on: 'Agents are answering chats. The two chatbot prompts below are the rollback copy for when agents are turned off and are read-only. Edit the bot\'s prompts on the AI Agents page.',
+  ag_engine_agents_on: 'Agents are responding. The original prompts are read-only until agents are disabled. Edit active instructions in AI Agents.',
   ag_engine_open_agents: 'Open AI Agents',
   ag_engine_prompt_readonly_hint: 'Read-only: agents are on. Rollback copy for when agents are turned off.',
   // Test console

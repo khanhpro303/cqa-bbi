@@ -418,24 +418,54 @@ func SaveAIEnginesSettings(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	var req struct {
 		LangflowBaseURL               *string `json:"langflow_base_url"`
-		LangflowFlowID                string  `json:"langflow_flow_id"`
-		LangflowPublicFlowID          string  `json:"langflow_public_flow_id"`
+		LangflowFlowID                *string `json:"langflow_flow_id"`
+		LangflowPublicFlowID          *string `json:"langflow_public_flow_id"`
 		LangflowToken                 *string `json:"langflow_token"`
-		SystemPrompt                  string  `json:"system_prompt"`
-		SystemPromptInternal          string  `json:"system_prompt_internal"`
-		SystemPromptCrmAnalysis       string  `json:"system_prompt_crm_analysis"`
+		SystemPrompt                  *string `json:"system_prompt"`
+		SystemPromptInternal          *string `json:"system_prompt_internal"`
+		SystemPromptCrmAnalysis       *string `json:"system_prompt_crm_analysis"`
 		SystemPromptMessengerInsights *string `json:"system_prompt_messenger_insights"`
 
 		// Astra DB configuration
 		AstraDBAPIEndpoint       *string `json:"astradb_api_endpoint"`
 		AstraDBToken             *string `json:"astradb_token"`
-		AstraDBKeyspace          string  `json:"astradb_keyspace"`
-		AstraDBProductCollection string  `json:"astradb_product_collection"`
-		AstraDBCollection        string  `json:"astradb_collection"`
+		AstraDBKeyspace          *string `json:"astradb_keyspace"`
+		AstraDBProductCollection *string `json:"astradb_product_collection"`
+		AstraDBCollection        *string `json:"astradb_collection"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
 		return
+	}
+	// PUT retains the historical full-replacement contract. PATCH updates only
+	// fields present in the request, which prevents independent editor panels
+	// from overwriting one another with stale values.
+	if c.Request.Method == http.MethodPut {
+		empty := ""
+		if req.LangflowFlowID == nil {
+			req.LangflowFlowID = &empty
+		}
+		if req.LangflowPublicFlowID == nil {
+			req.LangflowPublicFlowID = &empty
+		}
+		if req.SystemPrompt == nil {
+			req.SystemPrompt = &empty
+		}
+		if req.SystemPromptInternal == nil {
+			req.SystemPromptInternal = &empty
+		}
+		if req.SystemPromptCrmAnalysis == nil {
+			req.SystemPromptCrmAnalysis = &empty
+		}
+		if req.AstraDBKeyspace == nil {
+			req.AstraDBKeyspace = &empty
+		}
+		if req.AstraDBProductCollection == nil {
+			req.AstraDBProductCollection = &empty
+		}
+		if req.AstraDBCollection == nil {
+			req.AstraDBCollection = &empty
+		}
 	}
 
 	specialistAgentsEnabled, err := agents.Enabled(c.Request.Context(), tenantID)
@@ -463,6 +493,15 @@ func SaveAIEnginesSettings(c *gin.Context) {
 	oldPrompt := getPlainSetting(tenantID, "ai_engine_system_prompt")
 	oldPromptInternal := getPlainSetting(tenantID, "ai_engine_system_prompt_internal")
 	oldMessengerPrompt := getPlainSetting(tenantID, ai.MessengerInsightsPromptSettingKey)
+	// Reject a stale partial edit before any other field is persisted. Full PUT
+	// requests retain the legacy behavior and silently preserve these originals.
+	if specialistAgentsEnabled && c.Request.Method == http.MethodPatch && (req.SystemPrompt != nil || req.SystemPromptInternal != nil) {
+		c.JSON(http.StatusConflict, gin.H{"error": "chatbot_prompt_managed_by_agents"})
+		return
+	}
+	if specialistAgentsEnabled {
+		req.SystemPrompt, req.SystemPromptInternal = nil, nil
+	}
 
 	if isOwner && (req.LangflowBaseURL != nil || req.LangflowToken != nil) {
 		if cfg == nil {
@@ -480,51 +519,54 @@ func SaveAIEnginesSettings(c *gin.Context) {
 		}
 	}
 
-	// Flow ID
-	if req.LangflowFlowID != "" {
-		upsertSetting(tenantID, "ai_engine_langflow_flow_id", req.LangflowFlowID, nil)
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "ai_engine_langflow_flow_id").Delete(&models.AppSetting{})
+	savePlain := func(key string, value *string) error {
+		if value == nil {
+			return nil
+		}
+		if *value == "" {
+			return db.DB.WithContext(c.Request.Context()).Where("tenant_id = ? AND setting_key = ?", tenantID, key).Delete(&models.AppSetting{}).Error
+		}
+		now := time.Now()
+		setting := models.AppSetting{ID: pkg.NewUUID(), TenantID: tenantID, SettingKey: key, ValuePlain: *value, CreatedAt: now, UpdatedAt: now}
+		return db.DB.WithContext(c.Request.Context()).Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
+			DoUpdates: clause.Assignments(map[string]interface{}{"value_plain": *value, "value_encrypted": nil, "updated_at": now}),
+		}).Create(&setting).Error
 	}
-
-	// Public Flow ID
-	if req.LangflowPublicFlowID != "" {
-		upsertSetting(tenantID, "ai_engine_langflow_public_flow_id", req.LangflowPublicFlowID, nil)
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "ai_engine_langflow_public_flow_id").Delete(&models.AppSetting{})
+	for key, value := range map[string]*string{
+		"ai_engine_langflow_flow_id":        req.LangflowFlowID,
+		"ai_engine_langflow_public_flow_id": req.LangflowPublicFlowID,
+	} {
+		if err := savePlain(key, value); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "ai_engine_settings_save_failed"})
+			return
+		}
 	}
 
 	// Once chats are answered by specialist agents, the two chatbot prompts
 	// here are the copy agents were made from and the rollback if agents are
 	// turned off: the AI Engine page shows them read-only and saving it must
 	// not change or clear them.
-	if specialistAgentsEnabled {
-		req.SystemPrompt, req.SystemPromptInternal = oldPrompt, oldPromptInternal
-	}
-
 	// System prompt (plain text, optional). Empty clears the override so the
 	// agent falls back to the SYSTEM_PROMPT global variable inside Langflow.
 	// This applies to the public / OWN-scope flow.
-	if req.SystemPrompt != "" {
-		upsertSetting(tenantID, "ai_engine_system_prompt", req.SystemPrompt, nil)
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "ai_engine_system_prompt").Delete(&models.AppSetting{})
+	if err := savePlain("ai_engine_system_prompt", req.SystemPrompt); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "ai_engine_settings_save_failed"})
+		return
 	}
 
 	// Internal system prompt for the private / ALL-scope staff flow (plain text,
 	// optional). Empty clears it so the private flow uses its own SYSTEM_PROMPT
 	// global — it does NOT inherit the public prompt above.
-	if req.SystemPromptInternal != "" {
-		upsertSetting(tenantID, "ai_engine_system_prompt_internal", req.SystemPromptInternal, nil)
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "ai_engine_system_prompt_internal").Delete(&models.AppSetting{})
+	if err := savePlain("ai_engine_system_prompt_internal", req.SystemPromptInternal); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "ai_engine_settings_save_failed"})
+		return
 	}
 
 	// CRM Customer Analysis system prompt
-	if req.SystemPromptCrmAnalysis != "" {
-		upsertSetting(tenantID, "ai_engine_system_prompt_crm_analysis", req.SystemPromptCrmAnalysis, nil)
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "ai_engine_system_prompt_crm_analysis").Delete(&models.AppSetting{})
+	if err := savePlain("ai_engine_system_prompt_crm_analysis", req.SystemPromptCrmAnalysis); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "ai_engine_settings_save_failed"})
+		return
 	}
 
 	// Omitted fields preserve the override for older clients. Empty or default
@@ -555,32 +597,22 @@ func SaveAIEnginesSettings(c *gin.Context) {
 
 	// Astra DB API Endpoint
 	if isOwner && req.AstraDBAPIEndpoint != nil {
-		if *req.AstraDBAPIEndpoint != "" {
-			upsertSetting(tenantID, "astradb_api_endpoint", strings.TrimRight(*req.AstraDBAPIEndpoint, "/"), nil)
-		} else {
-			db.DB.Where("tenant_id = ? AND setting_key = 'astradb_api_endpoint'", tenantID).Delete(&models.AppSetting{})
+		endpoint := strings.TrimRight(*req.AstraDBAPIEndpoint, "/")
+		if err := savePlain("astradb_api_endpoint", &endpoint); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "ai_engine_settings_save_failed"})
+			return
 		}
 	}
 
-	// Astra DB Keyspace
-	if req.AstraDBKeyspace != "" {
-		upsertSetting(tenantID, "astradb_keyspace", req.AstraDBKeyspace, nil)
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = 'astradb_keyspace'", tenantID).Delete(&models.AppSetting{})
-	}
-
-	// Astra DB Product Collection
-	if req.AstraDBProductCollection != "" {
-		upsertSetting(tenantID, "astradb_product_collection", req.AstraDBProductCollection, nil)
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = 'astradb_product_collection'", tenantID).Delete(&models.AppSetting{})
-	}
-
-	// Astra DB Chat History Collection
-	if req.AstraDBCollection != "" {
-		upsertSetting(tenantID, "astradb_collection", req.AstraDBCollection, nil)
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = 'astradb_collection'", tenantID).Delete(&models.AppSetting{})
+	for key, value := range map[string]*string{
+		"astradb_keyspace":           req.AstraDBKeyspace,
+		"astradb_product_collection": req.AstraDBProductCollection,
+		"astradb_collection":         req.AstraDBCollection,
+	} {
+		if err := savePlain(key, value); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "ai_engine_settings_save_failed"})
+			return
+		}
 	}
 
 	// Astra DB Token
@@ -600,13 +632,13 @@ func SaveAIEnginesSettings(c *gin.Context) {
 	}
 
 	uid, uemail, ip := middleware.GetUserID(c), middleware.GetUserEmail(c), c.ClientIP()
-	if req.SystemPrompt != oldPrompt {
+	if req.SystemPrompt != nil && *req.SystemPrompt != oldPrompt {
 		db.LogActivity(tenantID, uid, uemail, "ai.system_prompt_updated", "settings", "ai_engine_system_prompt",
-			fmt.Sprintf("System prompt (public): hash %s→%s", shortHash(oldPrompt), shortHash(req.SystemPrompt)), "", ip)
+			fmt.Sprintf("System prompt (public): hash %s→%s", shortHash(oldPrompt), shortHash(*req.SystemPrompt)), "", ip)
 	}
-	if req.SystemPromptInternal != oldPromptInternal {
+	if req.SystemPromptInternal != nil && *req.SystemPromptInternal != oldPromptInternal {
 		db.LogActivity(tenantID, uid, uemail, "ai.system_prompt_updated", "settings", "ai_engine_system_prompt_internal",
-			fmt.Sprintf("System prompt (internal): hash %s→%s", shortHash(oldPromptInternal), shortHash(req.SystemPromptInternal)), "", ip)
+			fmt.Sprintf("System prompt (internal): hash %s→%s", shortHash(oldPromptInternal), shortHash(*req.SystemPromptInternal)), "", ip)
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "saved"})

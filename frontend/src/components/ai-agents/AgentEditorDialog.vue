@@ -27,7 +27,7 @@
         <div v-if="loading" class="d-flex justify-center py-12"><v-progress-circular indeterminate color="primary" /></div>
 
         <!-- Configuration -->
-        <div v-else-if="tab === 'config'">
+        <div v-else v-show="tab === 'config'" :inert="saving || deleting">
           <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">{{ loadError }}</v-alert>
           <v-alert v-if="readonly" type="info" variant="tonal" density="compact" class="mb-4">{{ $t('ag_readonly_hint') }}</v-alert>
 
@@ -322,23 +322,39 @@
                   </div>
                 </v-expansion-panel-text>
               </v-expansion-panel>
+              <!-- Browser grants have a separate scope and version. Bulk chat-tool
+                   selection never changes them, but search and navigation include them. -->
+              <v-expansion-panel v-if="canViewBrowserSettings" v-show="browserMatches" value="browser_mcp"
+                elevation="0" class="tool-panel" data-testid="tool-group-browser">
+                <v-expansion-panel-title class="tool-panel-title">
+                  <div class="d-flex align-center ga-3 min-w-0 mr-2">
+                    <v-avatar size="30" rounded="lg" variant="tonal" class="flex-shrink-0"><v-icon size="17">mdi-web</v-icon></v-avatar>
+                    <div class="min-w-0">
+                      <div class="text-body-2 font-weight-bold">{{ t('ag_browser_title') }}</div>
+                      <div class="tool-panel-summary">{{ t('ag_browser_hint') }}</div>
+                    </div>
+                  </div>
+                </v-expansion-panel-title>
+                <v-expansion-panel-text eager>
+                  <BrowserAgentSettings
+                    v-if="draftReady"
+                    ref="browserSettings"
+                    :key="`${tenantId}:${agentId}`"
+                    :tenant-id="tenantId"
+                    :agent-id="agentId"
+                    :runtime="draft.runtime"
+                    :readonly="readonly"
+                    @notify="(text, color) => emit('notify', text, color)"
+                    @grant-saved="emit('grant-saved')"
+                  />
+                </v-expansion-panel-text>
+              </v-expansion-panel>
             </v-expansion-panels>
-            <div v-if="toolQuery && visibleGroups.length === 0" class="field-hint py-4 text-center" data-testid="tool-search-empty">
+            <div v-if="toolQuery && visibleGroups.length === 0 && !browserMatches" class="field-hint py-4 text-center" data-testid="tool-search-empty">
               {{ $t('ag_tools_search_empty', { q: toolQuery }) }}
             </div>
             <div v-if="errors['options.sepay_lookup']" class="text-error text-caption mt-2">{{ errors['options.sepay_lookup'] }}</div>
           </div>
-
-          <BrowserAgentSettings
-            v-if="canViewBrowserSettings"
-            :key="`${tenantId}:${agentId}`"
-            :tenant-id="tenantId"
-            :agent-id="agentId"
-            :runtime="draft.runtime"
-            :readonly="readonly"
-            @notify="(text, color) => emit('notify', text, color)"
-            @grant-saved="emit('grant-saved')"
-          />
 
           <!-- Runtime and flow -->
           <div class="form-section">
@@ -470,7 +486,7 @@
         </div>
 
         <!-- Revisions -->
-        <div v-else-if="tab === 'revisions'" data-testid="agent-revisions">
+        <div v-if="!loading && tab === 'revisions'" data-testid="agent-revisions">
           <div v-if="revisionsLoading" class="d-flex justify-center py-8"><v-progress-circular indeterminate color="primary" /></div>
           <v-alert v-else-if="revisions.length === 0" type="info" variant="tonal">{{ $t('ag_revisions_empty') }}</v-alert>
           <v-row v-else>
@@ -543,7 +559,7 @@
                 color="error"
                 variant="text"
                 prepend-icon="mdi-delete-outline"
-                :disabled="teamNames.length > 0 || saving"
+                :disabled="teamNames.length > 0 || saving || browserSaving"
                 data-testid="agent-delete"
                 @click="confirmDelete = true"
               >{{ $t('delete') }}</v-btn>
@@ -554,7 +570,7 @@
         <v-btn variant="text" prepend-icon="mdi-eye-outline" v-if="canPreview && draftReady" data-testid="agent-prompt-preview-footer" @click="promptPreviewOpen = true">{{ $t('ag_prompt_preview_open') }}</v-btn>
         <v-spacer />
         <v-btn variant="outlined" class="footer-btn" @click="requestClose">{{ readonly ? $t('ag_close') : $t('cancel') }}</v-btn>
-        <v-btn v-if="!readonly" color="primary" variant="flat" class="footer-btn" :loading="saving" :disabled="!draftReady" data-testid="agent-save" @click="save">{{ $t('save') }}</v-btn>
+        <v-btn v-if="!readonly" color="primary" variant="flat" class="footer-btn" :loading="saving" :disabled="!draftReady || browserSaving" data-testid="agent-save" @click="save()">{{ $t('save') }}</v-btn>
       </v-card-actions>
     </v-card>
 
@@ -580,10 +596,13 @@
     <v-dialog v-model="confirmDiscard" max-width="420">
       <v-card>
         <v-card-title class="text-h6">{{ $t('ag_discard_title') }}</v-card-title>
-        <v-card-text>{{ $t('ag_discard_body') }}</v-card-text>
-        <v-card-actions class="justify-end ga-2 pa-4">
+        <v-card-text>{{ $t(saveAfterDiscard ? 'ag_browser_discard_body' : 'ag_discard_body') }}</v-card-text>
+        <v-card-actions class="justify-end flex-wrap ga-2 pa-4">
           <v-btn variant="outlined" @click="confirmDiscard = false">{{ $t('ag_keep_editing') }}</v-btn>
-          <v-btn color="error" variant="flat" data-testid="agent-discard" @click="close">{{ $t('ag_discard') }}</v-btn>
+          <v-btn color="error" variant="flat" data-testid="agent-discard"
+            @click="confirmDiscard = false; saveAfterDiscard ? save(true) : close()">
+            {{ $t(saveAfterDiscard ? 'ag_browser_save_only' : 'ag_discard') }}
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -652,6 +671,10 @@ const saving = ref(false)
 const deleting = ref(false)
 const confirmDelete = ref(false)
 const confirmDiscard = ref(false)
+const saveAfterDiscard = ref(false)
+const browserSettings = ref<InstanceType<typeof BrowserAgentSettings> | null>(null)
+const browserDirty = computed(() => browserSettings.value?.browserDirty)
+const browserSaving = computed(() => browserSettings.value?.browserSaving)
 const keyTouched = ref(false)
 const promptPreviewOpen = ref(false)
 const sharedRules = computed(() => props.sharedRules || [])
@@ -726,14 +749,20 @@ const visibleGroups = computed(() => {
     return { ...g, tools: g.tools.filter(x => foldText(`${toolLabel(x.info.name)} ${x.info.name}`).includes(q)) }
   }).filter(g => g.tools.length > 0)
 })
+const browserMatches = computed(() => canViewBrowserSettings.value &&
+  foldText('Browser MCP Playwright trình duyệt website').includes(foldText(toolQuery.value || '')))
+const panelKeys = computed(() => [
+  ...visibleGroups.value.map(g => g.group),
+  ...(browserMatches.value ? ['browser_mcp'] : []),
+])
 const openPanels = ref<string[]>([])
 const panelsModel = computed<string[]>({
-  get: () => (toolQuery.value ? visibleGroups.value.map(g => g.group) : openPanels.value),
+  get: () => (toolQuery.value ? panelKeys.value : openPanels.value),
   set: v => { if (!toolQuery.value) openPanels.value = v },
 })
-const allPanelsOpen = computed(() => toolGroups.value.length > 0 && toolGroups.value.every(g => openPanels.value.includes(g.group)))
+const allPanelsOpen = computed(() => panelKeys.value.length > 0 && panelKeys.value.every(key => openPanels.value.includes(key)))
 function toggleAllPanels() {
-  openPanels.value = allPanelsOpen.value ? [] : toolGroups.value.map(g => g.group)
+  openPanels.value = allPanelsOpen.value ? [] : [...panelKeys.value]
 }
 watch(() => [draft.value.kind, draft.value.tools.length] as const, () => applyKind(draft.value))
 function applyKind(a: Agent) {
@@ -912,6 +941,8 @@ function editorName(id: string): string {
 }
 
 async function load() {
+  confirmDiscard.value = false
+  saveAfterDiscard.value = false
   const request = ++loadRequest
   const identity = editorIdentity.value
   errors.value = {}
@@ -1009,10 +1040,15 @@ function payload(): Agent {
   }
 }
 
-async function save() {
-  if (!draftReady.value) return
+async function save(discardBrowser = false) {
+  if (!draftReady.value || props.readonly || saving.value || browserSaving.value) return
   if (!validate()) {
     tab.value = 'config'
+    return
+  }
+  if (browserDirty.value && !discardBrowser) {
+    saveAfterDiscard.value = true
+    confirmDiscard.value = true
     return
   }
   saving.value = true
@@ -1055,7 +1091,9 @@ async function remove() {
 }
 
 function requestClose() {
-  if (!props.readonly && dirty.value) {
+  if (browserSaving.value || saving.value || deleting.value) return
+  saveAfterDiscard.value = false
+  if ((!props.readonly && dirty.value) || browserDirty.value) {
     confirmDiscard.value = true
     return
   }

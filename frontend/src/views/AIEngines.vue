@@ -1,545 +1,155 @@
 <template>
-  <div>
-    <h1 class="text-h5 font-weight-bold mb-6">{{ $t('ai_engines') }}</h1>
-    <div class="text-grey-darken-1 mb-6">{{ $t('ai_engines_desc') }}</div>
-
-    <SePayConnectionCard v-if="canManageSePay" :readonly="!canEdit" :key="tenantId" :tenant-id="tenantId" class="mb-6" />
-
-    <!-- Chatbot health: effective runtime config per channel -->
-    <ChatbotHealthCard ref="healthCard" :tenant-id="tenantId" />
-    <BrowserSettingsCard
-      v-if="isManager && authStore.canView('ai_engines')"
-      :key="tenantId"
-      :tenant-id="tenantId"
-      :readonly="!canEdit"
-      @notify="showSnack"
-    />
-    <CloudifyOrderWatchCard :tenant-id="tenantId" :readonly="!canEdit" />
-    <KiotVietSettingsCard :tenant-id="tenantId" :readonly="!canEdit" />
-
-    <!-- Langflow Config -->
-    <v-card class="pa-4 pa-sm-6 mb-6" data-testid="langflow-config">
-      <div class="text-subtitle-1 font-weight-bold mb-4">
-        <v-icon start size="small">mdi-brain</v-icon>
-        {{ $t('langflow_config') }}
+  <div class="engines">
+    <header class="engine-header">
+      <div>
+        <h1 class="text-h5 font-weight-bold">{{ t('ai_engines') }}</h1>
+        <p class="text-body-2 text-medium-emphasis mt-1">{{ t('ai_engines_desc') }}</p>
       </div>
+      <v-btn v-if="canOpenAgents" variant="outlined" prepend-icon="mdi-robot-outline" append-icon="mdi-arrow-top-right"
+        :to="`/${tenantId}/ai-agents`" data-testid="engine-agents">{{ t(isManager ? 'engine_agents_mcp' : 'nav_ai_agents') }}</v-btn>
+    </header>
 
-      <v-text-field
-        :readonly="!isOwner" v-model="langflow.baseUrl"
-        :label="$t('base_url')"
-        placeholder="https://langflow.example.com"
-        hint="URL của Langflow server (Bỏ dấu / ở cuối)"
-        persistent-hint
-        clearable
-        class="mb-3"
-      />
-
-      <v-row>
-        <v-col cols="12" md="6">
-          <v-text-field
-            :readonly="!canEdit" v-model="langflow.flowId"
-            :label="$t('flow_id')"
-            placeholder="e.g. 12345678-1234-1234-1234-123456789012"
-            class="mb-3"
-          />
-        </v-col>
-        <v-col cols="12" md="6">
-          <v-text-field
-            :readonly="!canEdit" v-model="langflow.publicFlowId"
-            label="Flow ID (Public / General Users)"
-            placeholder="e.g. 87654321-4321-4321-4321-210987654321"
-            class="mb-3"
-          />
-        </v-col>
-      </v-row>
-
-      <v-text-field
-        :readonly="!isOwner" v-model="langflow.token"
-        :label="$t('application_token')"
-        :type="showKey ? 'text' : 'password'"
-        :append-inner-icon="showKey ? 'mdi-eye-off' : 'mdi-eye'"
-        @click:append-inner="showKey = !showKey"
-        placeholder="••••••••"
-        class="mb-3"
-      />
-
-      <v-alert
-        v-if="agentsOn"
-        type="info"
-        variant="tonal"
-        density="compact"
-        class="mb-4"
-        data-testid="agents-on-notice"
-      >
-        {{ $t('ag_engine_agents_on') }}
-        <template #append>
-          <v-btn v-if="authStore.canView('ai_agent_management')" size="small" variant="text" color="primary" :to="`/${tenantId}/ai-agents`">{{ $t('ag_engine_open_agents') }}</v-btn>
-        </template>
-      </v-alert>
-
-      <v-text-field
-        :model-value="langflow.systemPrompt"
-        :label="$t('langflow_system_prompt')"
-        :placeholder="$t('langflow_system_prompt_placeholder')"
-        :hint="agentsOn ? $t('ag_engine_prompt_readonly_hint') : $t('langflow_system_prompt_hint')"
-        persistent-hint
-        density="comfortable"
-        :prepend-inner-icon="agentsOn ? 'mdi-lock-outline' : 'mdi-message-text-outline'"
-        append-inner-icon="mdi-arrow-expand-all"
-        @click="openPromptModal('public')"
-        @click:append-inner.stop="openPromptModal('public')"
-        readonly
-        class="mb-3 cursor-pointer-field"
-      />
-
-      <v-text-field
-        :model-value="langflow.systemPromptInternal"
-        :label="$t('langflow_system_prompt_internal')"
-        :placeholder="$t('langflow_system_prompt_internal_placeholder')"
-        :hint="agentsOn ? $t('ag_engine_prompt_readonly_hint') : $t('langflow_system_prompt_internal_hint')"
-        persistent-hint
-        density="comfortable"
-        :prepend-inner-icon="agentsOn ? 'mdi-lock-outline' : 'mdi-account-tie-outline'"
-        append-inner-icon="mdi-arrow-expand-all"
-        @click="openPromptModal('internal')"
-        @click:append-inner.stop="openPromptModal('internal')"
-        readonly
-        class="mb-3 mt-4 cursor-pointer-field"
-      />
-
-      <div class="d-flex ga-2 mt-4">
-        <v-btn v-if="canEdit" color="primary" :loading="saving" @click="save">{{ $t('save') }}</v-btn>
-        <v-btn v-if="isOwner" variant="outlined" :loading="testing" @click="testConnection">
-          {{ $t('test_connection') }}
-        </v-btn>
-      </div>
-    </v-card>
-
-    <!-- CRM System Prompts -->
-    <v-card class="pa-4 pa-sm-6 mb-6" data-testid="crm-system-prompts">
-      <div class="text-subtitle-1 font-weight-bold mb-4">
-        <v-icon start size="small">mdi-account-box-outline</v-icon>
-        {{ $t('crm_system_prompts_section') }}
-      </div>
-
-      <v-text-field
-        :model-value="langflow.systemPromptCrmAnalysis"
-        :label="$t('crm_system_prompt_crm_analysis')"
-        placeholder="Đang dùng prompt mặc định. Nhấn để xem và sửa..."
-        :hint="$t('crm_system_prompt_crm_analysis_hint')"
-        persistent-hint
-        density="comfortable"
-        prepend-inner-icon="mdi-robot"
-        append-inner-icon="mdi-arrow-expand-all"
-        @click="openPromptModal('crm_analysis')"
-        @click:append-inner.stop="openPromptModal('crm_analysis')"
-        readonly
-        class="mb-3 mt-4 cursor-pointer-field"
-      />
-
-      <v-text-field
-        :model-value="langflow.systemPromptMessengerInsights"
-        :label="$t('messenger_insights_system_prompt')"
-        :placeholder="$t('messenger_insights_system_prompt_placeholder')"
-        :hint="$t('messenger_insights_system_prompt_hint')"
-        persistent-hint
-        density="comfortable"
-        prepend-inner-icon="mdi-facebook-messenger"
-        append-inner-icon="mdi-arrow-expand-all"
-        @click="openPromptModal('messenger_insights')"
-        @click:append-inner.stop="openPromptModal('messenger_insights')"
-        readonly
-        class="mb-3 mt-4 cursor-pointer-field"
-      />
-
-      <div class="d-flex ga-2 mt-4">
-        <v-btn v-if="canEdit" color="primary" :loading="saving" @click="save">{{ $t('save') }}</v-btn>
-      </div>
-    </v-card>
-
-    <!-- Editable task prompts (chat memory, chatbot helpers, ERP matching) -->
-    <TaskPromptsCard :tenant-id="tenantId" :can-open-agents="authStore.canView('ai_agent_management')" />
-
-    <DocumentParserCard :tenant-id="tenantId" :readonly="!isOwner" />
-    <FirecrawlCard :tenant-id="tenantId" :readonly="!isOwner" />
-
-    <!-- Astra DB Config -->
-    <v-card class="pa-4 pa-sm-6 mb-6">
-      <div class="text-subtitle-1 font-weight-bold mb-4 d-flex align-center">
-        <v-icon start size="small" color="primary" class="mr-2">mdi-database-cog</v-icon>
-        Cấu hình Astra DB (AI Memory & Product Cache)
-      </div>
-
-      <v-row>
-        <v-col cols="12" md="6">
-          <v-text-field
-            :readonly="!isOwner" v-model="astradb.apiEndpoint"
-            label="Astra DB API Endpoint"
-            placeholder="https://<database-id>-<region>.apps.astra.datastax.com"
-            class="mb-3"
-            clearable
-            density="compact"
-          />
-        </v-col>
-        <v-col cols="12" md="6">
-          <v-text-field
-            :readonly="!isOwner" v-model="astradb.token"
-            label="Astra DB Application Token"
-            type="password"
-            placeholder="••••••••"
-            class="mb-3"
-            clearable
-            density="compact"
-          />
-        </v-col>
-      </v-row>
-
-      <v-row>
-        <v-col cols="12" md="6">
-          <v-text-field
-            :readonly="!canEdit" v-model="astradb.keyspace"
-            label="Keyspace"
-            placeholder="cqa_bbi"
-            class="mb-3"
-            clearable
-            density="compact"
-          />
-        </v-col>
-        <v-col cols="12" md="6">
-          <v-text-field
-            :readonly="!canEdit" v-model="astradb.collection"
-            label="Chat History Collection"
-            placeholder="zalo_chat_history"
-            class="mb-3"
-            clearable
-            density="compact"
-          />
-        </v-col>
-      </v-row>
-
-      <div class="d-flex ga-2 mt-4">
-        <v-btn v-if="canEdit" color="primary" :loading="saving" @click="save">{{ $t('save') }}</v-btn>
-      </div>
-    </v-card>
-
-    <!-- ERP Config -->
-    <v-card class="pa-4 pa-sm-6 mb-6">
-      <div class="text-subtitle-1 font-weight-bold mb-4 d-flex align-center">
-        <v-icon start size="small" color="primary" class="mr-2">mdi-database-sync</v-icon>
-        {{ $t('erp_config_title') }}
-      </div>
-
-      <!-- Part 1: ERP Cloudify Connection (Shared) -->
-      <div class="text-subtitle-2 mb-3 font-weight-bold" :class="isDark ? 'text-grey-lighten-1' : 'text-grey-darken-3'">{{ $t('erp_part1_title') }}</div>
-      
-      <v-row class="mb-4">
-        <v-col cols="12" md="6">
-          <v-text-field
-            :readonly="!isOwner" v-model="erp.url"
-            :label="$t('erp_url_label')"
-            placeholder="https://bbiapi.cloudify.vn"
-            class="mb-3"
-            clearable
-            density="compact"
-          />
-          <v-text-field
-            :readonly="!isOwner" v-model="erp.username"
-            :label="$t('erp_username_label')"
-            placeholder="bien.la@cloudify.vn"
-            class="mb-3"
-            clearable
-            density="compact"
-          />
-        </v-col>
-        <v-col cols="12" md="6">
-          <v-text-field
-            :readonly="!isOwner" v-model="erp.dbName"
-            :label="$t('erp_db_label')"
-            :hint="$t('erp_db_hint')"
-            persistent-hint
-            placeholder="demobienla"
-            class="mb-3"
-            clearable
-            density="compact"
-          />
-          <v-text-field
-            :readonly="!isOwner" v-model="erp.password"
-            :label="$t('erp_password_label')"
-            type="password"
-            placeholder="••••••••"
-            class="mb-3"
-            clearable
-            density="compact"
-          />
-        </v-col>
-      </v-row>
-
-      <div class="d-flex ga-2 mb-6">
-        <v-btn v-if="isOwner" variant="outlined" size="small" :loading="testingERP" @click="testERPConnection">
-          {{ $t('erp_connection_test') }}
-        </v-btn>
-      </div>
-
-      <v-divider class="mb-4"></v-divider>
-
-      <!-- Advanced Section Toggle -->
-      <div 
-        class="d-flex align-center cursor-pointer py-2 px-3 rounded advanced-header mb-4"
-        @click="showAdvanced = !showAdvanced"
-        style="user-select: none;"
-      >
-        <div class="text-subtitle-2 font-weight-bold d-flex align-center">
-          <v-icon start size="small" class="mr-2">mdi-cog-outline</v-icon>
-          Nâng cao
+    <div class="engine-layout">
+      <nav :aria-label="t('ai_engines')" class="engine-nav">
+        <div v-for="group in navigation" :key="group.label" class="nav-section">
+          <div class="nav-label">{{ t(group.label) }}</div>
+          <button v-for="item in group.items" :key="item.key" type="button" class="nav-item"
+            :aria-current="section === item.key ? 'page' : undefined" :data-testid="`engine-nav-${item.key}`"
+            @click="selectSection(item.key)">
+            <v-icon :icon="item.icon" size="19" />{{ t(item.label) }}
+          </button>
         </div>
-        <v-spacer></v-spacer>
-        <v-icon>{{ showAdvanced ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
-      </div>
+      </nav>
+      <v-select class="mobile-nav" :model-value="section" :items="sectionOptions" :label="t('engine_section')"
+        density="comfortable" bg-color="surface" hide-details @update:model-value="selectSection" />
 
-      <v-expand-transition>
-        <div v-show="showAdvanced" class="mb-6">
-          <div class="text-subtitle-2 font-weight-bold mb-3 d-flex align-center" :class="isDark ? 'text-grey-lighten-1' : 'text-grey-darken-3'">
-            <v-icon start size="small" color="primary" class="mr-2">mdi-information-outline</v-icon>
-            {{ $t('erp_agent_credentials') }}
-          </div>
-          
-          <v-alert color="info" variant="tonal" class="mb-4">
-            <div class="text-caption" :class="isDark ? 'text-grey-lighten-1' : 'text-grey-darken-2'">
-              {{ $t('erp_agent_token_hint') }}
-            </div>
+      <div class="engine-content">
+        <div v-show="section === 'langflow'">
+          <ChatbotHealthCard ref="healthCard" :tenant-id="tenantId" />
+        </div>
+
+        <template v-if="['langflow', 'prompts', 'memory', 'erp'].includes(section)">
+          <v-progress-linear v-if="loading" indeterminate color="primary" :aria-label="t('loading')" />
+          <v-alert v-else-if="loadFailed" variant="tonal" type="error">
+            {{ t('engine_load_error') }}
+            <v-btn variant="text" @click="loadSettings">{{ t('retry') }}</v-btn>
           </v-alert>
+        </template>
 
-          <v-row>
-            <v-col cols="12" md="4">
-              <v-text-field
-                :model-value="gatewayUrl"
-                label="CQA Secure Gateway Endpoint"
-                readonly
-                append-inner-icon="mdi-content-copy"
-                @click:append-inner="copyToClipboard(gatewayUrl, 'Đã copy URL Endpoint')"
-                density="compact"
-                variant="outlined"
-                class="mb-3"
-                :bg-color="isDark ? '#2a2a2a' : 'white'"
-              />
-            </v-col>
-            <v-col cols="12" md="4">
-              <v-text-field
-                :model-value="erp.publicAgentToken"
-                label="Agent Secure Token (Public Bot)"
-                readonly
-                append-inner-icon="mdi-content-copy"
-                @click:append-inner="copyToClipboard(erp.publicAgentToken, 'Đã copy Public Agent Token')"
-                density="compact"
-                variant="outlined"
-                class="mb-3"
-                :bg-color="isDark ? '#2a2a2a' : 'white'"
-              />
-            </v-col>
-            <v-col cols="12" md="4">
-              <v-text-field
-                :model-value="erp.privateAgentToken"
-                label="Agent Secure Token (Private/Whitelist Bot)"
-                readonly
-                append-inner-icon="mdi-content-copy"
-                @click:append-inner="copyToClipboard(erp.privateAgentToken, 'Đã copy Private Agent Token')"
-                density="compact"
-                variant="outlined"
-                class="mb-3"
-                :bg-color="isDark ? '#2a2a2a' : 'white'"
-              />
-            </v-col>
-          </v-row>
-
-          <v-divider class="my-6"></v-divider>
-
-          <!-- Part 2: Private Bot Permissions -->
-          <div class="text-subtitle-2 font-weight-bold mb-3 d-flex align-center" :class="isDark ? 'text-grey-lighten-1' : 'text-grey-darken-3'">
-            <v-icon start size="small" color="indigo" class="mr-2">mdi-robot-outline</v-icon>
-            Phân quyền Endpoint cho Private Chatbot (Nhân viên nội bộ)
-          </div>
-
-          <v-card variant="outlined" class="rounded-lg pa-1" :bg-color="isDark ? '#2a2a2a' : 'white'">
-            <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
-              <v-table density="compact" style="min-width: 650px;">
-              <thead>
-                <tr>
-                  <th style="width: 22%;">Tài nguyên</th>
-                  <th style="width: 12%;" class="text-center">Cho phép truy cập</th>
-                  <th style="width: 18%;">Phạm vi dữ liệu</th>
-                  <th style="width: 24%;">Bộ lọc nhóm sản phẩm (VTHH)</th>
-                  <th style="width: 24%;">{{ $t('erp_endpoint_brands') }}</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="ep in privateEndpoints" :key="ep.resource">
-                  <td class="text-caption font-weight-bold py-2">{{ resourceLabels[ep.resource] || ep.resource }}</td>
-                  <td class="text-center">
-                    <v-switch
-                      :disabled="!canEdit" v-model="ep.is_enabled"
-                      color="indigo"
-                      density="compact"
-                      hide-details
-                      class="d-inline-flex"
-                    />
-                  </td>
-                  <td>
-                    <v-select
-                      :readonly="!canEdit" v-model="ep.scope_type"
-                      :items="scopeOptions"
-                      density="compact"
-                      variant="plain"
-                      hide-details
-                      :disabled="!ep.is_enabled"
-                      style="font-size: 0.75rem;"
-                    />
-                  </td>
-                  <td>
-                    <v-select
-                      v-if="ep.resource === 'products' || ep.resource === 'inventory'"
-                      :readonly="!canEdit" v-model="ep.product_groups_arr"
-                      :items="listTenNhomVthh"
-                      multiple
-                      density="compact"
-                      variant="plain"
-                      hide-details
-                      :disabled="!ep.is_enabled"
-                      placeholder="Chọn nhóm..."
-                      style="font-size: 0.75rem;"
-                    >
-                      <template #selection="{ index }">
-                        <span v-if="index === 0" class="text-caption">
-                          ({{ ep.product_groups_arr.length }})
-                        </span>
-                      </template>
-                    </v-select>
-                    <span v-else class="text-caption text-grey-darken-1">—</span>
-                  </td>
-                  <td>
-                    <template v-if="ep.resource === 'products' || ep.resource === 'inventory'">
-                      <v-checkbox
-                        v-model="ep.all_brands"
-                        density="compact"
-                        hide-details
-                        :disabled="!canEdit || !ep.is_enabled"
-                        :label="$t('erp_endpoint_all_brands')"
-                        style="font-size: 0.75rem;"
-                        @update:model-value="(v: boolean | null) => { if (v) ep.brands_arr = [] }"
-                      />
-                      <v-select
-                        v-if="!ep.all_brands"
-                        :readonly="!canEdit" v-model="ep.brands_arr"
-                        :items="listNhanHieu"
-                        multiple
-                        density="compact"
-                        variant="plain"
-                        hide-details
-                        :disabled="!ep.is_enabled"
-                        placeholder="Chọn nhãn hiệu..."
-                        style="font-size: 0.75rem;"
-                      >
-                        <template #selection="{ index }">
-                          <span v-if="index === 0" class="text-caption">
-                            ({{ ep.brands_arr.length }})
-                          </span>
-                        </template>
-                      </v-select>
-                    </template>
-                    <span v-else class="text-caption text-grey-darken-1">—</span>
-                  </td>
-                </tr>
-              </tbody>
-              </v-table>
+        <template v-if="!loading && !loadFailed">
+          <v-card v-show="section === 'langflow'" data-testid="langflow-config">
+            <div class="panel-heading">
+              <v-icon class="panel-icon" icon="mdi-transit-connection-variant" />
+              <div>
+                <h2>Langflow</h2>
+                <p>{{ t('engine_langflow_desc') }}</p>
+              </div>
+            </div>
+            <div class="form-body">
+              <div class="field-label">{{ t('engine_connection') }}
+                <span v-if="!isOwner"><v-icon size="14">mdi-lock-outline</v-icon> {{ t('engine_owner_only') }}</span>
+              </div>
+              <v-text-field v-model="langflow.baseUrl" :readonly="!isOwner" :label="t('base_url')"
+                placeholder="https://langflow.example.com" prepend-inner-icon="mdi-link-variant" hide-details />
+              <v-text-field v-model="langflow.token" :readonly="!isOwner" :label="t('application_token')"
+                :type="showKey ? 'text' : 'password'" prepend-inner-icon="mdi-key-outline"
+                :append-inner-icon="showKey ? 'mdi-eye-off' : 'mdi-eye'" @click:append-inner="showKey = !showKey"
+                placeholder="••••••••" hide-details />
+              <div class="field-label">{{ t('engine_flows') }}</div>
+              <div class="pair">
+                <v-text-field v-model="langflow.publicFlowId" :readonly="!canEdit" :label="t('engine_flow_public')"
+                  prepend-inner-icon="mdi-account-group-outline" hide-details />
+                <v-text-field v-model="langflow.flowId" :readonly="!canEdit" :label="t('engine_flow_internal')"
+                  prepend-inner-icon="mdi-badge-account-outline" hide-details />
+              </div>
+            </div>
+            <div v-if="canEdit" class="panel-actions">
+              <v-btn v-if="isOwner" variant="outlined" :loading="testing" @click="testConnection">{{ t('test_connection') }}</v-btn>
+              <v-btn color="primary" variant="flat" :loading="saving" @click="save('langflow')">{{ t('save') }}</v-btn>
             </div>
           </v-card>
+
+          <div v-if="visited.has('prompts')" v-show="section === 'prompts'">
+            <TaskPromptsCard :tenant-id="tenantId" :can-open-agents="canOpenAgents" :engine-prompts="enginePrompts"
+              :agents-on="agentsOn" @open-engine-prompt="openPromptModal" />
+          </div>
+
+          <v-card v-show="section === 'memory'" data-testid="astra-config">
+            <div class="panel-heading">
+              <v-icon class="panel-icon" icon="mdi-database-outline" />
+              <div><h2>Astra DB</h2><p>{{ t('engine_memory_desc') }}</p></div>
+            </div>
+            <div class="form-body">
+              <div class="field-label">{{ t('engine_connection') }}
+                <span v-if="!isOwner"><v-icon size="14">mdi-lock-outline</v-icon> {{ t('engine_owner_only') }}</span>
+              </div>
+              <v-text-field v-model="astradb.apiEndpoint" :readonly="!isOwner" label="API Endpoint"
+                placeholder="https://<database-id>-<region>.apps.astra.datastax.com" hide-details />
+              <v-text-field v-model="astradb.token" :readonly="!isOwner" :label="t('application_token')" type="password"
+                placeholder="••••••••" hide-details />
+              <div class="field-label">{{ t('engine_data') }}</div>
+              <div class="pair">
+                <v-text-field v-model="astradb.keyspace" :readonly="!canEdit" label="Keyspace" placeholder="cqa_bbi" hide-details />
+                <v-text-field v-model="astradb.collection" :readonly="!canEdit" label="Chat History Collection" placeholder="zalo_chat_history" hide-details />
+              </div>
+            </div>
+            <div v-if="canEdit" class="panel-actions">
+              <v-btn color="primary" variant="flat" :loading="saving" @click="save('memory')">{{ t('save') }}</v-btn>
+            </div>
+          </v-card>
+
+          <v-alert v-if="section === 'erp' && optionsFailed" variant="tonal" type="warning" class="mb-3">
+            {{ t('engine_erp_filters_error') }}
+            <v-btn variant="text" data-testid="erp-options-retry" @click="loadERPOptions">{{ t('retry') }}</v-btn>
+          </v-alert>
+          <CloudifyErpCard ref="erpCard" v-if="visited.has('erp')" v-show="section === 'erp'"
+            :erp="erp" :private-endpoints="privateEndpoints" :list-ten-nhom-vthh="listTenNhomVthh"
+            :list-nhan-hieu="listNhanHieu" :gateway-url="gatewayUrl" :is-owner="isOwner" :can-edit="canEdit"
+            :saving="savingERP" :testing="testingERP" :resource-labels="resourceLabels" :scope-options="scopeOptions"
+            @test="testERPConnection" @save="saveERP" @copy="copyToClipboard" />
+        </template>
+
+        <DocumentParserCard v-if="visited.has('parser')" v-show="section === 'parser'" :tenant-id="tenantId" :readonly="!isOwner" />
+        <FirecrawlCard v-if="visited.has('firecrawl')" v-show="section === 'firecrawl'" :tenant-id="tenantId" :readonly="!isOwner" />
+        <div v-if="visited.has('orders')" v-show="section === 'orders'">
+          <CloudifyOrderWatchCard :tenant-id="tenantId" :readonly="!canEdit" />
         </div>
-      </v-expand-transition>
-
-      <v-divider class="mb-6"></v-divider>
-
-      <!-- Action Save Settings -->
-      <div class="d-flex ga-2">
-        <v-btn v-if="canEdit" color="primary" :loading="savingERP" @click="saveERP">{{ $t('save') }}</v-btn>
+        <template v-if="isManager">
+          <KiotVietSettingsCard v-if="visited.has('kiotviet')" v-show="section === 'kiotviet'" :tenant-id="tenantId" :readonly="!canEdit" />
+          <SePayConnectionCard v-show="section === 'sepay'" :key="tenantId" :tenant-id="tenantId" :readonly="!canEdit" />
+          <BrowserSettingsCard v-if="showBrowserFallback && visited.has('browser')" v-show="section === 'browser'"
+            :tenant-id="tenantId" :readonly="!canEdit" @notify="showSnack" />
+        </template>
       </div>
-    </v-card>
+    </div>
 
     <v-snackbar v-model="snackbar" :color="snackColor" timeout="3000">{{ snackText }}</v-snackbar>
+    <ProductGroupRequiredModal v-model="groupFilterModal" :resources="missingGroupResources" />
 
-    <ProductGroupRequiredModal
-      v-model="groupFilterModal"
-      :resources="missingGroupResources"
-    />
-
-    <!-- Dialog for System Prompt Editing -->
-    <v-dialog v-model="promptModalOpen" max-width="900px" persistent>
+    <v-dialog v-model="promptModalOpen" max-width="900" persistent scrollable aria-labelledby="engine-prompt-title">
       <v-card>
-        <v-card-title class="text-h6 font-weight-bold d-flex align-center pa-4">
-          <v-icon start color="primary" class="mr-2">
-            {{ promptModalType === 'public' ? 'mdi-message-text-outline' : (promptModalType === 'internal' ? 'mdi-account-tie-outline' : (promptModalType === 'messenger_insights' ? 'mdi-facebook-messenger' : 'mdi-robot')) }}
-          </v-icon>
-          {{ promptModalType === 'public' ? $t('langflow_system_prompt') : (promptModalType === 'internal' ? $t('langflow_system_prompt_internal') : (promptModalType === 'messenger_insights' ? $t('messenger_insights_system_prompt') : $t('crm_system_prompt_crm_analysis'))) }}
-          <v-spacer></v-spacer>
-          <v-btn icon="mdi-close" variant="text" size="small" @click="promptModalOpen = false" />
+        <v-card-title class="d-flex align-center ga-2 text-wrap">
+          <span id="engine-prompt-title" class="text-h6">{{ currentPrompt.title }}</span>
+          <v-spacer />
+          <v-btn icon="mdi-close" variant="text" size="small" :disabled="saving" :aria-label="t('ag_close')" @click="promptModalOpen = false" />
         </v-card-title>
-        
-        <v-divider></v-divider>
-
-        <v-card-text class="pa-4">
-          <v-alert
-            v-if="promptModalType === 'messenger_insights'"
-            type="info"
-            variant="tonal"
-            class="mb-4"
-          >
-            {{ $t('messenger_insights_system_prompt_note') }}
+        <v-card-text>
+          <p class="text-body-2 text-medium-emphasis mb-4">{{ t(currentPrompt.hint) }}</p>
+          <v-alert v-if="agentsOn && currentPrompt.group === 'chatbot'" type="info" variant="tonal" density="compact" class="mb-3">
+            {{ t('ag_engine_agents_on') }}
           </v-alert>
-          <v-alert
-            v-if="promptModalReadonly"
-            type="info"
-            variant="tonal"
-            density="compact"
-            class="mb-4"
-          >
-            {{ $t('ag_engine_agents_on') }}
-          </v-alert>
-          <v-textarea
-            v-model="promptModalText"
-            :readonly="promptModalReadonly"
-            data-testid="prompt-modal-text"
-            rows="18"
-            variant="outlined"
-            density="comfortable"
-            auto-grow
-            class="font-monospace"
-            placeholder="Nhập system prompt ở đây..."
-            hide-details
-          />
+          <v-textarea v-model="promptModalText" :readonly="promptModalReadonly || saving" data-testid="prompt-modal-text"
+            :label="t('task_prompt_instructions')" rows="15" variant="outlined" class="font-monospace" hide-details />
+          <v-alert v-if="promptError" type="error" variant="tonal" class="mt-3" role="alert">{{ promptError }}</v-alert>
         </v-card-text>
-
-        <v-divider></v-divider>
-
-        <v-card-actions class="pa-4 d-flex justify-end ga-2">
-          <v-btn
-            v-if="!promptModalReadonly && promptModalType === 'messenger_insights'"
-            variant="text"
-            @click="promptModalText = messengerInsightsDefaultPrompt"
-          >
-            {{ $t('messenger_insights_restore_default') }}
+        <v-card-actions class="pa-4 flex-wrap ga-2">
+          <v-btn v-if="!promptModalReadonly && currentPrompt.default" variant="text" :disabled="saving"
+            data-testid="crm-prompt-restore-default" @click="promptModalText = currentPrompt.default">
+            {{ t('messenger_insights_restore_default') }}
           </v-btn>
-          <v-btn
-            v-if="!promptModalReadonly && promptModalType === 'crm_analysis' && crmAnalysisDefaultPrompt"
-            variant="text"
-            data-testid="crm-prompt-restore-default"
-            @click="promptModalText = crmAnalysisDefaultPrompt"
-          >
-            {{ $t('messenger_insights_restore_default') }}
-          </v-btn>
-          <v-btn variant="outlined" @click="promptModalOpen = false">
-            {{ promptModalReadonly ? $t('ag_close') : $t('cancel') }}
-          </v-btn>
-          <v-btn v-if="!promptModalReadonly" variant="flat" color="primary" @click="savePromptModal">
-            {{ $t('confirm') }}
-          </v-btn>
+          <v-spacer />
+          <v-btn variant="outlined" :disabled="saving" @click="promptModalOpen = false">{{ t(promptModalReadonly ? 'ag_close' : 'cancel') }}</v-btn>
+          <v-btn v-if="!promptModalReadonly" variant="flat" color="primary" :loading="saving" @click="savePromptModal">{{ t('save') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -547,10 +157,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useTheme } from 'vuetify'
+import { sepayOAuthCallbackKeys } from '../utils/sepay-oauth'
+import CloudifyErpCard from '../components/ai-engines/CloudifyErpCard.vue'
 import api from '../api'
 import ProductGroupRequiredModal from '../components/erp-permissions/ProductGroupRequiredModal.vue'
 import ChatbotHealthCard from '../components/ChatbotHealthCard.vue'
@@ -558,7 +169,7 @@ import CloudifyOrderWatchCard from '../components/CloudifyOrderWatchCard.vue'
 import KiotVietSettingsCard from '../components/settings/KiotVietSettingsCard.vue'
 import SePayConnectionCard from '../components/settings/SePayConnectionCard.vue'
 import { useAuthStore } from '../stores/auth'
-import TaskPromptsCard from '../components/TaskPromptsCard.vue'
+import TaskPromptsCard, { type EnginePrompt } from '../components/TaskPromptsCard.vue'
 import DocumentParserCard from '../components/DocumentParserCard.vue'
 import FirecrawlCard from '../components/FirecrawlCard.vue'
 import BrowserSettingsCard from '../components/ai-agents/BrowserSettingsCard.vue'
@@ -571,10 +182,45 @@ const authStore = useAuthStore()
 const canEdit = computed(() => authStore.canEdit('ai_engines'))
 const isOwner = computed(() => authStore.tenantPerms.role === 'owner')
 const isManager = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
-const canManageSePay = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
+const canOpenAgents = computed(() => authStore.canView('ai_agent_management'))
+const showBrowserFallback = computed(() => isManager.value && authStore.canView('ai_engines') && !authStore.canEdit('ai_agent_management'))
+const navigation = computed(() => [
+  { label: 'engine_operations', items: [
+    { key: 'langflow', label: 'engine_langflow', icon: 'mdi-transit-connection-variant' },
+    { key: 'prompts', label: 'engine_prompts', icon: 'mdi-script-text-outline' },
+    ...(showBrowserFallback.value ? [{ key: 'browser', label: 'engine_browser', icon: 'mdi-web' }] : []),
+  ] },
+  { label: 'engine_data', items: [
+    { key: 'memory', label: 'engine_memory', icon: 'mdi-database-outline' },
+    { key: 'parser', label: 'engine_parser', icon: 'mdi-file-document-outline' },
+    { key: 'firecrawl', label: 'engine_firecrawl', icon: 'mdi-web' },
+  ] },
+  { label: 'engine_integrations', items: [
+    { key: 'erp', label: 'engine_erp', icon: 'mdi-database-sync-outline' },
+    { key: 'orders', label: 'engine_orders', icon: 'mdi-package-variant-closed' },
+    ...(isManager.value ? [
+      { key: 'kiotviet', label: 'engine_kiotviet', icon: 'mdi-store-outline' },
+      { key: 'sepay', label: 'engine_sepay', icon: 'mdi-bank-outline' },
+    ] : []),
+  ] },
+])
+const sectionOptions = computed(() => navigation.value.flatMap(group =>
+  group.items.map(item => ({ title: t(item.label), value: item.key }))))
+// The callback card removes the OAuth query immediately. Keep its outcome visible.
+const initialSection = sepayOAuthCallbackKeys.some(key => key in route.query) ? 'sepay' : 'langflow'
+const section = computed(() => {
+  const requested = route.query.section || initialSection
+  return sectionOptions.value.find(option => option.value === requested)?.value || 'langflow'
+})
+const router = useRouter()
+function selectSection(key: string) {
+  void router.replace({ query: { ...route.query, section: key }, hash: route.hash })
+}
 
-const theme = useTheme()
-const isDark = computed(() => theme.global.current.value.dark)
+// Load integrations on first visit, then keep their local drafts across navigation.
+const visited = reactive(new Set<string>())
+const loading = ref(true)
+const loadFailed = ref(false)
 
 const showKey = ref(false)
 const snackbar = ref(false)
@@ -587,56 +233,57 @@ const healthCard = ref<InstanceType<typeof ChatbotHealthCard> | null>(null)
 
 const savingERP = ref(false)
 const testingERP = ref(false)
-const showAdvanced = ref(false)
 
 const groupFilterModal = ref(false)
 const missingGroupResources = ref<string[]>([])
 
-// System Prompt Modal refs & functions
 const promptModalOpen = ref(false)
-const promptModalType = ref<'public' | 'internal' | 'crm_analysis' | 'messenger_insights'>('public')
+const promptModalType = ref<EnginePrompt['key']>('public')
 const promptModalText = ref('')
+const promptError = ref('')
 const messengerInsightsDefaultPrompt = ref('')
 const crmAnalysisDefaultPrompt = ref('')
-
-// While specialist agents answer chats, the two chatbot prompts here are the
-// copy the agents were made from and the rollback for turning agents off:
-// they are shown read-only (the backend also keeps them on save).
 const agentsOn = ref(false)
-const promptModalReadonly = computed(() =>
-  !canEdit.value || (agentsOn.value && (promptModalType.value === 'public' || promptModalType.value === 'internal')))
+const promptFields = {
+  public: 'system_prompt', internal: 'system_prompt_internal',
+  crm_analysis: 'system_prompt_crm_analysis', messenger_insights: 'system_prompt_messenger_insights',
+} as const
 
-function openPromptModal(type: 'public' | 'internal' | 'crm_analysis' | 'messenger_insights') {
+const enginePrompts = computed(() => {
+  const chatbotReadonly = !canEdit.value || agentsOn.value
+  return [
+    { key: 'public', group: 'chatbot', title: t('engine_prompt_public'), description: t('engine_public_desc'),
+      hint: 'langflow_system_prompt_hint', value: langflow.systemPrompt, default: '', readonly: chatbotReadonly },
+    { key: 'internal', group: 'chatbot', title: t('engine_prompt_internal'), description: t('engine_internal_desc'),
+      hint: 'langflow_system_prompt_internal_hint', value: langflow.systemPromptInternal, default: '', readonly: chatbotReadonly },
+    { key: 'crm_analysis', group: 'crm', title: t('engine_prompt_zalo'), description: t('crm_system_prompt_crm_analysis_hint'),
+      hint: 'crm_system_prompt_crm_analysis_hint', value: langflow.systemPromptCrmAnalysis || crmAnalysisDefaultPrompt.value,
+      default: crmAnalysisDefaultPrompt.value, readonly: !canEdit.value },
+    { key: 'messenger_insights', group: 'crm', title: t('engine_prompt_messenger'), description: t('messenger_insights_system_prompt_hint'),
+      hint: 'messenger_insights_system_prompt_note', value: langflow.systemPromptMessengerInsights || messengerInsightsDefaultPrompt.value,
+      default: messengerInsightsDefaultPrompt.value, readonly: !canEdit.value },
+  ] satisfies EnginePrompt[]
+})
+const currentPrompt = computed(() => enginePrompts.value.find(p => p.key === promptModalType.value)!)
+const promptModalReadonly = computed(() => currentPrompt.value.readonly)
+
+function openPromptModal(type: EnginePrompt['key']) {
   promptModalType.value = type
-  if (type === 'public') {
-    promptModalText.value = langflow.systemPrompt
-  } else if (type === 'internal') {
-    promptModalText.value = langflow.systemPromptInternal
-  } else if (type === 'messenger_insights') {
-    promptModalText.value = langflow.systemPromptMessengerInsights
-  } else {
-    // Unedited: start from the default the backend uses.
-    promptModalText.value = langflow.systemPromptCrmAnalysis || crmAnalysisDefaultPrompt.value
-  }
+  promptModalText.value = currentPrompt.value.value
+  promptError.value = ''
   promptModalOpen.value = true
 }
 
-function savePromptModal() {
-  if (promptModalReadonly.value) {
-    promptModalOpen.value = false
-    return
-  }
-  if (promptModalType.value === 'public') {
-    langflow.systemPrompt = promptModalText.value
-  } else if (promptModalType.value === 'internal') {
-    langflow.systemPromptInternal = promptModalText.value
-  } else if (promptModalType.value === 'messenger_insights') {
-    langflow.systemPromptMessengerInsights = promptModalText.value
-  } else {
-    // Saving the default unchanged keeps following future default updates.
-    const text = promptModalText.value
-    langflow.systemPromptCrmAnalysis = text.trim() === crmAnalysisDefaultPrompt.value.trim() ? '' : text
-  }
+async function savePromptModal() {
+  if (promptModalReadonly.value || saving.value) return
+  const prompt = currentPrompt.value
+  const text = promptModalText.value
+  const value = prompt.key === 'crm_analysis' && text.trim() === prompt.default.trim() ? '' : text
+  if (!await save('prompts', { [promptFields[prompt.key]]: value })) return
+  if (prompt.key === 'public') langflow.systemPrompt = value
+  if (prompt.key === 'internal') langflow.systemPromptInternal = value
+  if (prompt.key === 'crm_analysis') langflow.systemPromptCrmAnalysis = value
+  if (prompt.key === 'messenger_insights') langflow.systemPromptMessengerInsights = value
   promptModalOpen.value = false
 }
 
@@ -670,14 +317,14 @@ const astradb = reactive({
 const listTenNhomVthh = ref<string[]>([])
 
 const resourceLabels: Record<string, string> = {
-  products: '🛍 Sản phẩm',
-  inventory: '📦 Tồn kho',
-  orders: '📋 Đơn hàng',
-  customers: '👥 Khách hàng',
-  debt: '💰 Công nợ',
-  order_create: '🛒 Tạo đơn (chatbot)',
-  order_update: '✏️ Sửa đơn (chatbot)',
-  order_cancel: '🚫 Huỷ đơn (chatbot)',
+  products: 'Sản phẩm',
+  inventory: 'Tồn kho',
+  orders: 'Đơn hàng',
+  customers: 'Khách hàng',
+  debt: 'Công nợ',
+  order_create: 'Tạo đơn (chatbot)',
+  order_update: 'Sửa đơn (chatbot)',
+  order_cancel: 'Huỷ đơn (chatbot)',
 }
 
 const scopeOptions = [
@@ -706,15 +353,22 @@ const gatewayUrl = computed(() => {
   return `${window.location.origin}/api/v1/tenants/${tenantId.value}/erp/query`
 })
 
-function copyToClipboard(text: string, msg: string) {
-  navigator.clipboard.writeText(text)
-  showSnack(msg, 'success')
+async function copyToClipboard(text: string, msg: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    showSnack(msg, 'success')
+  } catch {
+    showSnack(t('engine_copy_error'), 'error')
+  }
 }
 
 async function loadSettings() {
+  loading.value = true
+  loadFailed.value = false
   try {
     const { data } = await api.get(`/tenants/${tenantId.value}/settings`)
-    const settings = data.settings || {}
+    const settings = data.settings
+    if (!settings || typeof settings !== 'object') throw new Error('missing settings')
     agentsOn.value = settings.ai_agents_enabled === 'true'
 
     langflow.baseUrl = settings.ai_engine_langflow_url || ''
@@ -773,34 +427,38 @@ async function loadSettings() {
       })
     }
   } catch {
-    // Ignore
+    loadFailed.value = true
+  } finally {
+    loading.value = false
   }
 }
 
-async function save() {
-  if (!canEdit.value) return
+// A prompt or connection save must not write settings from another panel.
+async function save(panel: 'langflow' | 'memory' | 'prompts', prompt?: Record<string, string>) {
+  if (!canEdit.value || saving.value || loading.value || loadFailed.value) return false
   saving.value = true
+  promptError.value = ''
+  const changes = panel === 'langflow'
+    ? { langflow_flow_id: langflow.flowId ?? '', langflow_public_flow_id: langflow.publicFlowId ?? '' }
+    : panel === 'memory'
+      ? { astradb_keyspace: astradb.keyspace ?? '', astradb_collection: astradb.collection ?? '' }
+      : prompt
+  const connection = !isOwner.value || panel === 'prompts' ? {} : panel === 'langflow'
+    ? { langflow_base_url: langflow.baseUrl, langflow_token: langflow.token }
+    : { astradb_api_endpoint: astradb.apiEndpoint, astradb_token: astradb.token }
   try {
-    await api.put(`/tenants/${tenantId.value}/settings/ai-engines`, {
-      langflow_base_url: langflow.baseUrl,
-      langflow_flow_id: langflow.flowId,
-      langflow_public_flow_id: langflow.publicFlowId,
-      langflow_token: langflow.token,
-      system_prompt: langflow.systemPrompt,
-      system_prompt_internal: langflow.systemPromptInternal,
-      system_prompt_crm_analysis: langflow.systemPromptCrmAnalysis,
-      system_prompt_messenger_insights: langflow.systemPromptMessengerInsights,
-
-      astradb_api_endpoint: astradb.apiEndpoint,
-      astradb_token: astradb.token,
-      astradb_keyspace: astradb.keyspace,
-      astradb_collection: astradb.collection,
-    })
+    await api.patch(`/tenants/${tenantId.value}/settings/ai-engines`, { ...changes, ...connection })
     showSnack(t('success'), 'success')
-    // Re-check what the bot will actually use after this change.
-    healthCard.value?.run()
+    void healthCard.value?.run?.()
+    return true
   } catch (err: any) {
-    showSnack(err.response?.data?.error || t('error'), 'error')
+    const message = err.response?.data?.error || t('error')
+    if (panel === 'prompts' && message === 'chatbot_prompt_managed_by_agents') {
+      agentsOn.value = true
+      promptError.value = t('engine_prompt_locked')
+    } else if (panel === 'prompts') promptError.value = message
+    else showSnack(message, 'error')
+    return false
   } finally {
     saving.value = false
   }
@@ -828,30 +486,31 @@ async function testConnection() {
   }
 }
 
-async function fetchListTenNhomVthh() {
-  try {
-    const { data } = await api.get(`/tenants/${tenantId.value}/crm/list-ten-nhom-vthh`)
-    listTenNhomVthh.value = data || []
-  } catch (err: any) {
-    // Ignore
-  }
+const erpCard = ref<InstanceType<typeof CloudifyErpCard> | null>(null)
+const optionsFailed = ref(false)
+async function loadERPOptions() {
+  optionsFailed.value = false
+  const [groups, brands] = await Promise.allSettled([
+    api.get(`/tenants/${tenantId.value}/crm/list-ten-nhom-vthh`),
+    api.get(`/tenants/${tenantId.value}/crm/list-nhan-hieu`),
+  ])
+  if (groups.status === 'fulfilled') listTenNhomVthh.value = groups.value.data || []
+  if (brands.status === 'fulfilled') listNhanHieu.value = brands.value.data || []
+  optionsFailed.value = groups.status === 'rejected' || brands.status === 'rejected'
 }
 
-async function fetchListNhanHieu() {
-  try {
-    const { data } = await api.get(`/tenants/${tenantId.value}/crm/list-nhan-hieu`)
-    listNhanHieu.value = data || []
-  } catch (err: any) {
-    // Ignore — the brand boundary is optional; an empty option list just means
-    // the admin must run the product-catalog sync job before choosing brands.
-  }
-}
+watch(section, key => {
+  if (visited.has(key)) return
+  visited.add(key)
+  if (key === 'erp') void loadERPOptions()
+}, { immediate: true })
 
 async function saveERP() {
   if (!canEdit.value) return
   // Block save when an enabled product/inventory endpoint has no VTHH filter.
   const missing = findEndpointsMissingGroups(privateEndpoints.value)
   if (missing.length > 0) {
+    if (erpCard.value) erpCard.value.showAdvanced = true
     missingGroupResources.value = missing
     groupFilterModal.value = true
     return
@@ -862,6 +521,7 @@ async function saveERP() {
   // treats empty as "all", so this requirement is save-time only.
   const missingBrands = findEndpointsMissingBrands(privateEndpoints.value)
   if (missingBrands.length > 0) {
+    if (erpCard.value) erpCard.value.showAdvanced = true
     showSnack(
       t('erp_brands_required', { resources: missingBrands.map(r => resourceLabels[r] || r).join(', ') }),
       'warning'
@@ -938,30 +598,50 @@ function showSnack(text: string, color: string) {
   snackbar.value = true
 }
 
-onMounted(async () => {
-  await loadSettings()
-  await fetchListTenNhomVthh()
-  await fetchListNhanHieu()
-})
+onMounted(loadSettings)
 </script>
 
 <style scoped>
-/* Scoped styles are kept minimal here */
-.advanced-header {
-  transition: background-color 0.2s ease;
+.engines { max-width: 1280px; margin-inline: auto; }
+.engine-header, .panel-heading, .panel-actions, .nav-item { display: flex; align-items: center; gap: 12px; }
+.engine-header p, .panel-heading h2, .panel-heading p { margin: 0; }
+.engine-header { flex-wrap: wrap; justify-content: space-between; margin-bottom: 24px; }
+.engine-layout { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 24px; align-items: start; }
+.engine-nav, .engine-content :deep(.v-card:not(.v-card .v-card)) {
+  border: 1px solid rgba(var(--v-border-color), .1);
+  border-radius: 16px;
+  box-shadow: 0 2px 5px rgba(var(--v-border-color), .035) !important;
+  background: rgb(var(--v-theme-surface));
 }
-.advanced-header:hover {
-  background-color: rgba(128, 128, 128, 0.08);
+.engine-nav { padding: 12px; position: sticky; top: 80px; }
+.nav-section + .nav-section { border-top: 1px solid rgba(var(--v-border-color), .1); margin-top: 12px; padding-top: 12px; }
+.nav-label { padding: 6px 12px 8px; font-size: 11px; text-transform: uppercase; font-weight: 700; letter-spacing: .08em; opacity: .62; }
+.nav-item { background: transparent; border: 0; color: inherit; cursor: pointer; width: 100%; padding: 11px 12px; font-size: 14px; font-weight: 500; text-align: left; border-radius: 10px; }
+.nav-item:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 1px; }
+.nav-item:hover { background: rgba(var(--v-theme-on-surface), .05); }
+.nav-item[aria-current] { color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), .085); font-weight: 700; }
+.mobile-nav { display: none; }
+.engine-content { min-width: 0; container-type: inline-size; }
+.engine-content :deep(.mb-6.v-card) { margin-bottom: 16px !important; }
+.panel-heading { padding: 20px 24px; border-bottom: 1px solid rgba(var(--v-border-color), .1); }
+.panel-heading h2 { font-size: 18px; font-weight: 650; }
+.panel-heading p { font-size: 14px; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
+.panel-icon { padding: 22px; background: rgba(var(--v-theme-primary), .08); color: rgb(var(--v-theme-primary)); border-radius: 13px; }
+.form-body { display: grid; padding: 24px; gap: 20px; }
+.field-label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 14px; font-weight: 600; }
+.field-label:not(:first-child) { margin-top: 8px; }
+.field-label span { font-size: 12px; font-weight: 400; opacity: .7; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.panel-actions { padding: 16px 24px; border-top: 1px solid rgba(var(--v-border-color), .1); justify-content: flex-end; flex-wrap: wrap; }
+.font-monospace :deep(textarea) { font: 14px/1.6 ui-monospace, monospace; }
+@container (max-width: 660px) {
+  .pair { grid-template-columns: minmax(0, 1fr); }
+  .panel-heading, .panel-actions, .form-body { padding: 16px; }
 }
-.cursor-pointer-field :deep(input) {
-  cursor: pointer !important;
-}
-.cursor-pointer-field :deep(.v-field) {
-  cursor: pointer !important;
-}
-.font-monospace :deep(textarea) {
-  font-family: monospace, Courier, monospace;
-  font-size: 0.875rem;
-  line-height: 1.5;
+@media (max-width: 959px) {
+  .engine-header { margin-bottom: 16px; }
+  .engine-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .engine-nav { display: none; }
+  .mobile-nav { display: grid; }
 }
 </style>

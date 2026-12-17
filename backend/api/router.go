@@ -522,6 +522,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			kiotVietSettings.DELETE("", middleware.RequirePermission(models.PermAIEngines, "w"), kiotViet.Disconnect)
 
 			tenant.PUT("/settings/ai-engines", middleware.RequirePermission(models.PermAIEngines, "w"), handlers.SaveAIEnginesSettings)
+			tenant.PATCH("/settings/ai-engines", middleware.RequirePermission(models.PermAIEngines, "w"), handlers.SaveAIEnginesSettings)
 			tenant.POST("/settings/ai-engines/test", middleware.RequireRole("owner"), middleware.RequirePermission(models.PermAIEngines, "w"), handlers.TestLangflowConnection)
 			// Specialist agents and coordinator teams ("Bộ điều phối"). The
 			// switch and the prompt copy move every chat at once: owner/admin.
@@ -772,7 +773,7 @@ func corsMiddleware(cfg *config.Config) gin.HandlerFunc {
 		if allowedOrigin != "" {
 			c.Header("Access-Control-Allow-Origin", allowedOrigin)
 		}
-		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type")
 		c.Header("Access-Control-Allow-Credentials", "true")
 		c.Header("Access-Control-Max-Age", "86400")

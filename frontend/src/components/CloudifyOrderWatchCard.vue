@@ -1,7 +1,7 @@
 <template>
   <v-card class="pa-6 mb-6" data-testid="cloudify-order-watch">
     <!-- Header with status icon, title, Quét ngay button, and config button -->
-    <div class="d-flex align-center mb-2">
+    <div class="d-flex align-center flex-wrap ga-2 mb-2">
       <v-icon :color="statusColor" class="mr-2">mdi-package-variant-closed</v-icon>
       <div class="text-subtitle-1 font-weight-bold flex-grow-1">Báo đơn hàng Cloudify cho khách qua Zalo</div>
       <v-btn
@@ -21,7 +21,7 @@
         size="small"
         variant="text"
         color="primary"
-        title="Cấu hình chi tiết"
+        title="Cấu hình chi tiết" aria-label="Cấu hình chi tiết"
         aria-haspopup="dialog"
         @click="openPanel"
       />

@@ -12,7 +12,7 @@
 
     <template v-else>
     <v-alert v-if="parser === 'local'" type="info" variant="tonal" density="compact" class="mb-4" data-testid="kb-local-parser">
-      {{ $t('kb_parser_local') }} <router-link :to="`/${tenantId}/ai-engines`">{{ $t('nav_ai_engines') }}</router-link>.
+      {{ $t('kb_parser_local') }} <router-link :to="`/${tenantId}/ai-engines?section=parser`">{{ $t('nav_ai_engines') }}</router-link>.
     </v-alert>
 
     <v-alert v-if="vectorStore === 'none'" type="warning" variant="tonal" density="compact" class="mb-4" data-testid="kb-keyword-warning">
@@ -163,7 +163,7 @@
         <form data-testid="kb-link-form" novalidate @submit.prevent="saveLink">
           <v-card-text>
             <v-alert v-if="firecrawlEnabled === false" type="info" variant="tonal" density="compact" class="mb-4" data-testid="kb-firecrawl-setup">
-              {{ $t('kb_link_setup') }} <router-link :to="`/${tenantId}/ai-engines`">{{ $t('nav_ai_engines') }}</router-link>.
+              {{ $t('kb_link_setup') }} <router-link :to="`/${tenantId}/ai-engines?section=firecrawl`">{{ $t('nav_ai_engines') }}</router-link>.
             </v-alert>
             <v-alert v-else-if="firecrawlEnabled === null && listError" type="error" variant="tonal" density="compact" class="mb-4">
               {{ $t('firecrawl_load_failed') }}

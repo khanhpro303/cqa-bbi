@@ -54,6 +54,7 @@ describe('Browser tenant settings', () => {
       sites: tenantSettings.sites,
     })
     expect(vm.settings.health).toEqual(putHealth)
+    expect(wrapper.emitted('saved')).toHaveLength(1)
   })
 
   it('rejects non-HTTPS URLs, duplicate pages and invalid limits before saving', async () => {
@@ -200,6 +201,123 @@ describe('Browser agent settings', () => {
 
     expect(vm.testEntry).toBe(grant.entries[0])
     expect(vm.grantDirty).toBe(true)
+    await vm.testConnection()
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it('shows shared tenant setup only to managers who can view AI Engines', async () => {
+    useAuthStore().tenantPerms = {
+      role: 'admin',
+      permissions: { ai_agent_management: 'rw', ai_engines: '' },
+    }
+    api.get.mockResolvedValue({ data: grant })
+    const wrapper = shallowMount(BrowserAgentSettings, {
+      props: { tenantId: 't1', agentId: 'a1', runtime: 'langflow' },
+    })
+    await flushPromises()
+    expect(wrapper.findComponent(BrowserSettingsCard).exists()).toBe(false)
+
+    useAuthStore().tenantPerms = {
+      role: 'admin',
+      permissions: { ai_agent_management: 'rw', ai_engines: 'r' },
+    }
+    await flushPromises()
+    expect(wrapper.findComponent(BrowserSettingsCard).exists()).toBe(true)
+    expect(wrapper.findComponent(BrowserSettingsCard).props('readonly')).toBe(true)
+  })
+
+  it('refreshes tenant choices after shared setup is saved without losing unsaved grant edits', async () => {
+    const refreshedSite = 'https://portal.example.com/new'
+    api.get.mockResolvedValueOnce({ data: grant })
+    const wrapper = shallowMount(BrowserAgentSettings, {
+      props: { tenantId: 't1', agentId: 'a1', runtime: 'langflow' },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.grant.tools = ['browser_click', 'browser_type']
+    vm.grant.flow_id = 'unsaved-flow'
+
+    wrapper.findComponent(BrowserSettingsCard).vm.$emit('saved', 'g1', {
+      ...tenantSettings, version: 'g2', enabled: true,
+      sites: [...grant.sites, { entry_url: refreshedSite, actions: {} }],
+    })
+    await flushPromises()
+
+    expect(vm.sites.map((site: any) => site.entry_url)).toContain(refreshedSite)
+    expect(vm.tenantEnabled).toBe(true)
+    expect(vm.grant.tools).toEqual(['browser_click', 'browser_type'])
+    expect(vm.grant.flow_id).toBe('unsaved-flow')
+    expect(vm.grantDirty).toBe(true)
+    api.put.mockResolvedValueOnce({ data: { version: 'g3' } })
+    await vm.save()
+    expect(api.put).toHaveBeenCalledWith('/tenants/t1/browser-tasks/agents/a1', expect.objectContaining({
+      version: 'g2', flow_id: 'unsaved-flow',
+    }))
+  })
+
+  it('keeps an unsaved enable choice while a manager adds the first entry for this agent', async () => {
+    api.get.mockResolvedValueOnce({ data: { ...grant, entries: [], enabled: false } })
+    const view = shallowMount(BrowserAgentSettings, {
+      props: { tenantId: 't1', agentId: 'a1', runtime: 'langflow' },
+    })
+    await flushPromises()
+    const vm = view.vm as any
+    vm.grant.enabled = true
+    view.getComponent(BrowserSettingsCard).vm.$emit('saved', 'g1', { ...tenantSettings, version: 'g2' })
+    expect(vm.grant.enabled).toBe(true)
+    expect(vm.grantDirty).toBe(true)
+    view.unmount()
+  })
+
+  it('serializes grant and shared writes, including a delayed initial shared settings response', async () => {
+    let finishLoad!: (value: unknown) => void
+    let finishSave!: (value: unknown) => void
+    api.get.mockImplementation(async (url: string) => url.endsWith('/settings')
+      ? new Promise(resolve => { finishLoad = resolve })
+      : { data: grant })
+    api.put.mockImplementationOnce(() => new Promise(resolve => { finishSave = resolve }))
+    const view = shallowMount(BrowserAgentSettings, {
+      props: { tenantId: 't1', agentId: 'a1', runtime: 'langflow' },
+      global: { stubs: { BrowserSettingsCard: false }, renderStubDefaultSlot: true },
+    })
+    await flushPromises()
+    const vm = view.vm as any
+    const shared = view.getComponent(BrowserSettingsCard).vm
+    void vm.save()
+    expect(api.put).not.toHaveBeenCalled()
+    finishLoad({ data: { ...tenantSettings, version: 'g1' } })
+    await flushPromises()
+    shared.settings.max_seconds = 180
+    const saving = vm.save()
+    await flushPromises()
+    await shared.save()
+    expect(api.put).toHaveBeenCalledTimes(1)
+    finishSave({ data: { version: 'g2' } })
+    await saving
+    expect(shared.settings.version).toBe('g2')
+    expect(shared.settings.max_seconds).toBe(180)
+    expect(shared.dirty).toBe(true)
+    api.put.mockResolvedValueOnce({ data: { ...tenantSettings, version: 'g3', max_seconds: 180 } })
+    await shared.save()
+    expect(shared.dirty).toBe(false)
+    expect(vm.grant.version).toBe('g3')
+    view.unmount()
+  })
+
+  it('reflects site revocation when the shared policy removes a granted entry', async () => {
+    api.get.mockResolvedValueOnce({ data: grant })
+    const wrapper = shallowMount(BrowserAgentSettings, {
+      props: { tenantId: 't1', agentId: 'a1', runtime: 'langflow' },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    wrapper.findComponent(BrowserSettingsCard).vm.$emit('saved', 'g1', {
+      ...tenantSettings, version: 'g2', enabled: false, sites: [],
+    })
+    await flushPromises()
+    expect(vm.grant.entries).toEqual([])
+    expect(vm.grant.enabled).toBe(false)
+    expect(vm.grantDirty).toBe(false)
     await vm.testConnection()
     expect(api.post).not.toHaveBeenCalled()
   })

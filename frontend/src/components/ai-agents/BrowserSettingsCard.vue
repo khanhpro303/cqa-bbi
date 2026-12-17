@@ -1,17 +1,26 @@
 <template>
-  <v-card class="pa-4 pa-sm-5 mb-6" data-testid="browser-settings">
+  <v-card
+    :inert="saving"
+    :elevation="compact ? 0 : 1"
+    :variant="compact ? 'flat' : undefined"
+    class="browser-settings-card"
+    :class="compact ? 'browser-settings-card--compact' : 'pa-4 pa-sm-5 mb-6'"
+    data-testid="browser-settings"
+  >
     <div class="d-flex align-center flex-wrap ga-3 mb-2">
       <div>
-        <div class="text-subtitle-1 font-weight-bold">
+        <div v-if="!compact" class="text-subtitle-1 font-weight-bold">
           <v-icon start size="small">mdi-web</v-icon>
           Trình duyệt tự động
         </div>
         <div class="text-body-2 text-medium-emphasis mt-1">
-          Giới hạn website và thao tác mà các agent được phép thực hiện qua Playwright MCP.
+          {{ compact
+            ? 'Thay đổi áp dụng cho mọi agent. Xóa website sẽ thu hồi quyền truy cập của các agent trên website đó.'
+            : 'Giới hạn website và thao tác mà các agent được phép thực hiện qua Playwright MCP.' }}
         </div>
       </div>
       <v-spacer />
-      <v-switch v-model="settings.enabled" color="primary" hide-details label="Bật Browser MCP" :disabled="readonly || loadFailed" />
+      <v-switch v-model="settings.enabled" color="primary" hide-details label="Bật Browser MCP" :disabled="readonly || loadFailed || loading || saving" />
     </div>
 
     <v-alert v-if="error" :type="unavailable ? 'info' : 'error'" variant="tonal" density="compact" class="my-3" data-testid="browser-settings-error">
@@ -69,15 +78,16 @@
         v-for="(site, siteIndex) in settings.sites"
         :key="site.key"
         variant="outlined"
-        class="pa-3 mb-3"
+        elevation="0"
+        class="pa-3 mb-3 browser-site"
         :data-testid="`browser-site-${siteIndex}`"
       >
         <div class="d-flex align-start ga-2">
           <v-text-field
             v-model.trim="site.entry_url"
-            label="Trang bắt đầu HTTPS"
+            label="Trang bắt đầu"
             placeholder="https://portal.example.com/reports"
-            hint="Có thể gồm query hoặc hash. Trang phải an toàn khi mở bằng GET."
+            hint="Dùng URL HTTPS an toàn khi mở bằng GET. Có thể gồm query hoặc hash."
             persistent-hint
             :readonly="readonly"
             :error-messages="fieldErrors[`site_${siteIndex}`]"
@@ -114,14 +124,14 @@
       </v-card>
 
       <div v-if="!readonly" class="d-flex justify-end">
-        <v-btn color="primary" :loading="saving" :disabled="unavailable" @click="save">Lưu cấu hình trình duyệt</v-btn>
+        <v-btn color="primary" :loading="saving" :disabled="unavailable || blocked || saving" @click="save">Lưu cấu hình trình duyệt</v-btn>
       </div>
     </template>
   </v-card>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import api from '../../api'
 import {
   BROWSER_ACTIONS, browserError, isExactHTTPSURL,
@@ -139,8 +149,11 @@ interface TenantDraft {
   health: BrowserHealth | null
 }
 
-const props = defineProps<{ tenantId: string; readonly?: boolean }>()
-const emit = defineEmits<{ notify: [text: string, color: string] }>()
+const props = defineProps<{ tenantId: string; readonly?: boolean; compact?: boolean; blocked?: boolean }>()
+const emit = defineEmits<{
+  notify: [text: string, color: string]
+  saved: [previousVersion: string, policy: BrowserTenantSettings]
+}>()
 const loading = ref(false)
 const saving = ref(false)
 const unavailable = ref(false)
@@ -152,6 +165,14 @@ let nextKey = 1
 const settings = ref<TenantDraft>({
   version: '', enabled: false, max_tokens: 40000, max_seconds: 600, sites: [], health: null,
 })
+
+const snapshot = ref('')
+// Version and runner health can change without any edit to the policy.
+const draft = computed(() => {
+  const { enabled, max_tokens, max_seconds, sites } = settings.value
+  return JSON.stringify([enabled, max_tokens, max_seconds, sites])
+})
+const dirty = computed(() => !!snapshot.value && snapshot.value !== draft.value)
 
 function fromAPI(data: BrowserTenantSettings): TenantDraft {
   return {
@@ -230,6 +251,7 @@ async function load() {
   try {
     const { data } = await api.get(`/tenants/${props.tenantId}/browser-tasks/settings`)
     settings.value = fromAPI(data)
+    snapshot.value = draft.value
   } catch (cause: any) {
     unavailable.value = cause?.response?.status === 404
     loadFailed.value = true
@@ -240,12 +262,15 @@ async function load() {
 }
 
 async function save() {
-  if (props.readonly || !validate()) return
+  if (props.readonly || props.blocked || saving.value || loading.value || loadFailed.value || !validate()) return
+  const previousVersion = settings.value.version
   saving.value = true
   try {
     const { data } = await api.put(`/tenants/${props.tenantId}/browser-tasks/settings`, toAPI())
     settings.value = fromAPI(data)
+    snapshot.value = draft.value
     emit('notify', 'Đã lưu cấu hình Browser MCP.', 'success')
+    emit('saved', previousVersion, data)
   } catch (cause: any) {
     error.value = browserError(cause, 'Không lưu được cấu hình Browser MCP.')
   } finally {
@@ -253,15 +278,29 @@ async function save() {
   }
 }
 
+// A grant save advances the same policy version, even with this form open.
+function grantSaved(previous: string, version: string) {
+  if (settings.value.version === previous) settings.value.version = version
+}
+
 onMounted(load)
 watch(() => props.tenantId, load)
-defineExpose({ settings, load, save, validate, addSite, addPage, fieldErrors, unavailable, loadFailed })
+defineExpose({ dirty, loading, saving, grantSaved, settings, load, save, validate, addSite, addPage, fieldErrors, unavailable, loadFailed })
 </script>
 
 <style scoped>
+.browser-site { border-color: rgba(var(--v-border-color), .2); }
+.browser-settings-card--compact {
+  background: transparent;
+  padding: 4px;
+}
+.browser-settings-card :deep(.v-btn:not(.v-btn--icon)) { max-width: 100%; height: auto; min-height: 36px; }
+.browser-settings-card :deep(.v-btn__content) {
+  white-space: normal;
+}
 .action-row {
   display: grid;
-  grid-template-columns: minmax(240px, 1.3fr) minmax(260px, 1fr) auto;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
   align-items: start;
   gap: 8px;
 }
