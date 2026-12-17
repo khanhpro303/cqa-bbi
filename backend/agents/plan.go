@@ -26,6 +26,28 @@ type Plan struct {
 	Selection Selection
 	// Reason is a short note for logs.
 	Reason string
+	// noGuides: the turn cannot read guides (WithoutGuideReading).
+	noGuides bool
+}
+
+// WithoutGuideReading is the plan of a turn that cannot read the agent's
+// guides, such as a guest signed to documents only: no guide index, and a
+// section rule every agent follows stays in the prompt even when the AI
+// mapped it to tools. A rule the administrator gated by tools is about
+// tools the turn does not have, so it stays out as before.
+func (p Plan) WithoutGuideReading() Plan {
+	p.noGuides = true
+	return p
+}
+
+// ForGrant is the plan as the signed grant g lets the turn use it: a grant
+// that cannot read guides (engine.GroupPermissionContext.RestrictToKnowledge
+// clears the guide grant) gets WithoutGuideReading.
+func (p Plan) ForGrant(g *engine.GroupPermissionContext) Plan {
+	if p.GuidesOnDemand() && (g == nil || g.AgentGuideID == "") {
+		return p.WithoutGuideReading()
+	}
+	return p
 }
 
 // PlanTurn decides who answers a turn on channelID for tier. When the agent

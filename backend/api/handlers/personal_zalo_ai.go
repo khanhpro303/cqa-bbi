@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"slices"
 	"strings"
 	"time"
 
@@ -235,12 +234,12 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 	if !options.draft && options.canHandover {
 		handoverGuide = personalZaloAIHandoverGuide(channel, personalZaloAIHandoverGuideEligible(req, options.staffRequest))
 	}
-	replyParts := plan.ReplyGuideParts(req.TenantID, options.draft || req.ThreadType == personalZaloThreadGroup, true)
+	guidePlan := plan
 	if options.guest || options.identity.AgentType == "" {
-		replyParts = slices.DeleteFunc(replyParts, func(part agents.PromptPart) bool {
-			return part.Key == agents.GuideIndexKey
-		})
+		// Signed to documents only: the turn cannot read guides.
+		guidePlan = plan.WithoutGuideReading()
 	}
+	replyParts := guidePlan.ReplyGuideParts(req.TenantID, options.draft || req.ThreadType == personalZaloThreadGroup, true)
 	replyGuide := strings.TrimSpace(agents.JoinReplyGuide(replyParts) + "\n\n" + options.conversation)
 	if options.scopeWait && !options.draft {
 		replyGuide = strings.TrimSpace(replyGuide + "\n\n" + engine.ZaloScopeWaitGuide)

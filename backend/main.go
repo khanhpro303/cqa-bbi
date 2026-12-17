@@ -195,6 +195,9 @@ func main() {
 	erpMCP := native.MCPClient{Handler: handlers.ERPMCPHandler()}
 	workers.RegisterArrivalMCP(erpMCP)
 	agents.RegisterRuntime(agents.RuntimeNative, native.New(cfg, erpMCP, handlers.SePayMCPStaffAllowed))
+	// Guide topics and section rules are attached to their tools by the
+	// tenant's AI (AI Engine task agent_guide_tool_mapper).
+	agents.RegisterGuideMapper(func(tenantID string) agents.AskFunc { return agents.GuideMapperAsk(cfg, tenantID) })
 	// Daily operations report job (Jobs page type ops_daily_report).
 	opsRunner := opsreport.NewRunner(cfg)
 	engine.RegisterJobRunner(opsreport.JobType, func(ctx context.Context, job models.Job) (*models.JobRun, error) {

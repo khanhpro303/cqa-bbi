@@ -54,6 +54,7 @@ func AITaskModelOptions() []AITaskModelOption {
 		{AITaskModelSetting{Key: PromptInternalWork}, "Zalo phân loại và phân công việc nội bộ", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptInternalWorkStream}, "Xếp việc nội bộ vào luồng", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptAgentRouter}, "Bộ điều phối chọn agent", "Chatbot", "text"},
+		{AITaskModelSetting{Key: PromptAgentGuideToolMapper}, "Agents: AI gắn công cụ cho hướng dẫn", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptCasualReply}, "Trả lời xã giao", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptImageReader}, "Đọc ảnh khách gửi", "Chatbot", "vision"},
 		{AITaskModelSetting{Key: PromptComplaintMatch}, "Phân loại và gom khiếu nại", "Chatbot", "text"},

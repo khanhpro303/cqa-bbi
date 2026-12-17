@@ -18,7 +18,38 @@ export interface AgentOptions {
   sepay_lookup?: boolean
   // Personal Zalo account used by staff to assign missions to this Sales agent.
   assignment_channel_id?: string
+  // Topics the agent reads on demand (backend agents.Playbook).
+  playbooks?: Record<string, Playbook>
+  // Put the AI Engine rules back in the prompt instead of reading guides.
+  inline_guides?: boolean
 }
+
+// Who chose a topic's tools: the tenant's AI (kept current by the server)
+// or an administrator.
+export type GuideToolsSource = 'ai' | 'manual'
+
+// One topic of an agent's guide: the prompt lists its key and description;
+// the content is read on demand, or comes with the first result of a tool.
+export interface Playbook {
+  description: string
+  content: string
+  tools?: string[]
+  tools_source?: GuideToolsSource
+  tools_fingerprint?: string
+}
+
+// A built-in guide; a topic with its key extends it.
+export interface BuiltinGuide {
+  key: string
+  title: string
+}
+
+// Limits the backend enforces on topics (agents.validatePlaybooks).
+export const MAX_PLAYBOOKS = 16
+export const MAX_PLAYBOOK_DESCRIPTION = 100
+export const MAX_PLAYBOOK_CONTENT = 12_000
+export const MAX_ROLE_WITH_PLAYBOOKS = 2_000
+export const SECTION_GUIDE_PREFIX = 'quy-tac-'
 
 export interface Agent {
   id: string

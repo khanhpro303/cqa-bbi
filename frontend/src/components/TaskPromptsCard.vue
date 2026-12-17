@@ -94,6 +94,10 @@
                   <v-chip size="x-small" :color="rule.tools?.length ? 'teal' : 'indigo'" variant="tonal" :data-testid="`task-prompt-rule-gate-${rule.id}`">
                     {{ rule.tools?.length ? $t('task_prompt_when_tools', { tools: toolLabels(rule.tools) }) : $t('task_prompt_every_agent') }}
                   </v-chip>
+                  <v-chip v-if="!rule.tools?.length && rule.ai_tools?.length" size="x-small" color="purple" variant="tonal" :data-testid="`task-prompt-rule-ai-tools-${rule.id}`">
+                    <v-icon start size="12">mdi-auto-fix</v-icon>
+                    {{ $t('task_prompt_rule_ai_tools', { tools: toolLabels(rule.ai_tools) }) }}
+                  </v-chip>
                 </v-list-item-title>
                 <v-list-item-subtitle class="task-prompt-desc rule-list-value">{{ rule.value }}</v-list-item-subtitle>
                 <template #append><v-icon size="small">{{ canWrite ? 'mdi-pencil-outline' : 'mdi-eye-outline' }}</v-icon></template>
@@ -467,6 +471,10 @@ export interface CustomPromptRule {
   position: number
   // Section rules (no task_key): added when the agent has one of them; none = every agent.
   tools?: string[]
+  // Section rules without tools: the tools the tenant's AI found the rule is
+  // about (set by the server). An agent reading guides on demand gets the
+  // rule with the first result of one of them; every agent still gets it.
+  ai_tools?: string[]
 }
 
 interface PromptRuleRevision {

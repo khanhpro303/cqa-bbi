@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -17,6 +18,8 @@ var (
 	listTaskPromptRules         = engine.TaskPromptRules
 	listTaskPromptRuleRevisions = engine.TaskPromptRuleRevisions
 	saveTaskPromptRule          = engine.SaveTaskPromptRule
+	findTaskPromptRule          = engine.FindTaskPromptRule
+	prepareSectionRuleTools     = agents.PrepareSectionRuleTools
 	deleteTaskPromptRule        = engine.DeleteTaskPromptRule
 	logTaskPromptRuleActivity   = db.LogActivity
 )
@@ -31,6 +34,13 @@ func SaveTaskPromptRule(c *gin.Context) {
 	}
 
 	id := c.Param("id")
+	// A section rule without tools of its own is mapped by the tenant's AI
+	// to the tools it is about (only the server sets that mapping).
+	var stored engine.TaskPromptRule
+	if id != "" {
+		stored, _ = findTaskPromptRule(c.Request.Context(), middleware.GetTenantID(c), id)
+	}
+	req = prepareSectionRuleTools(c.Request.Context(), middleware.GetTenantID(c), req, stored)
 	rule, previous, err := saveTaskPromptRule(c.Request.Context(), middleware.GetTenantID(c), id, req)
 	switch {
 	case errors.Is(err, engine.ErrInvalidTaskPromptRule):

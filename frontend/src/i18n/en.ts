@@ -2002,6 +2002,7 @@ export default {
   task_prompt_scope_message_hint: "Sent to customers or staff as is, not an instruction to the AI.",
   task_prompt_when_tools: "When the agent has: {tools}",
   task_prompt_every_agent: "Every agent",
+  task_prompt_rule_ai_tools: "AI attached: {tools} (read when the agent uses these tools)",
   task_prompt_section_rules: "Section rules",
   task_prompt_section_rules_hint: "Added to the answering agent prompt on every chat channel.",
   task_prompt_section_rules_hint_pz: "Added only when the agent answers on personal Zalo.",

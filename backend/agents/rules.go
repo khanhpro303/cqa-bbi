@@ -151,6 +151,7 @@ var standalonePrompts = []string{
 	engine.PromptIntentClassifier,
 	engine.PromptBusinessScope, // added to the classifiers' prompts
 	engine.PromptAgentRouter,
+	engine.PromptAgentGuideToolMapper,
 	engine.PromptGroupClassifier,
 	engine.PromptZaloHandoverContext,
 	engine.PromptPZInternbotCollection,
@@ -270,8 +271,8 @@ func (p Plan) ReplyGuideParts(tenantID string, allowQuiet, personalZalo bool) []
 		parts = append(parts, part(engine.PromptOrderRequest))
 	}
 	for _, rule := range p.sectionRules(tenantID, personalZalo) {
-		// On demand, a rule gated by tools is a guide (Plan.Guides).
-		if onDemand && len(rule.Tools) > 0 {
+		// On demand, a rule about tools is a guide (Plan.Guides).
+		if onDemand && p.sectionRuleIsGuide(rule) {
 			continue
 		}
 		parts = append(parts, PromptPart{Key: "rule:" + rule.ID, Title: rule.Title, Source: "custom", Tools: rule.Tools, Text: rule.Text()})

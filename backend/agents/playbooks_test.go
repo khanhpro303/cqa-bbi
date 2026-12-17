@@ -34,11 +34,20 @@ func TestReplyGuideListsGuidesInsteadOfToolRules(t *testing.T) {
 	if !strings.HasPrefix(got, engine.TaskPromptText("t", engine.PromptZaloFollowUp)) {
 		t.Error("the conversation rules must stay in the prompt")
 	}
+	// Every tier reading documents gets the evidence rules as a guide,
+	// delivered with its first search_knowledge result.
 	docs := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "d", Tools: []string{"search_knowledge"}}}}
-	if g := docs.Guides("t", false); len(g) != 0 {
-		t.Errorf("docs agent guides = %v", guideKeysOf(g))
+	g := docs.Guides("t", false)
+	if keys := guideKeysOf(g); !slices.Equal(keys, []string{"tai-lieu"}) || !slices.Equal(g[0].JITTools, []string{"search_knowledge"}) {
+		t.Errorf("docs agent guides = %v", keys)
+	} else if text := g[0].Render(GuideTurn{TenantID: "t"}); text != engine.KnowledgeGrounding("t") {
+		t.Errorf("document guide = %q", text)
 	}
-	if strings.Contains(docs.ReplyGuide("t", false, false), "HƯỚNG DẪN NGHIỆP VỤ") {
+	if !strings.Contains(agentCorePrompt, "tra search_knowledge trước khi trả lời") {
+		t.Error("the core prompt must ask to search documents before answering company questions")
+	}
+	plain := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "p", Tools: []string{"find_customer"}}}}
+	if strings.Contains(plain.ReplyGuide("t", false, false), "HƯỚNG DẪN NGHIỆP VỤ") {
 		t.Error("an agent without guides must not get an empty index")
 	}
 	if g := (Plan{Mode: ModeLegacy}).Guides("t", false); g != nil {
