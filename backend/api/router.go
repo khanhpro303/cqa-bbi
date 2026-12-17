@@ -548,6 +548,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.GET("/ai-agents/:agentId", middleware.RequireAnyPermission(models.PermAIAgentManagement+":r", models.PermSalesAgentManagement+":r"), handlers.GetAIAgent)
 			tenant.PUT("/ai-agents/:agentId", middleware.RequireAnyPermission(models.PermAIAgentManagement+":w", models.PermSalesAgentManagement+":w"), handlers.UpdateAIAgent)
 			tenant.DELETE("/ai-agents/:agentId", middleware.RequireAnyPermission(models.PermAIAgentManagement+":w", models.PermSalesAgentManagement+":w"), handlers.DeleteAIAgent)
+			tenant.POST("/ai-agents/guide-tools", middleware.RequireAnyPermission(models.PermAIAgentManagement+":w", models.PermSalesAgentManagement+":w"), middleware.RequirePermission(models.PermAIEngines, "r"), middleware.RateLimit(12), handlers.SuggestAIAgentGuideTools)
 			tenant.POST("/ai-agents/prompt-preview", middleware.RequireAnyPermission(models.PermAIAgentManagement+":r", models.PermSalesAgentManagement+":r"), middleware.RequirePermission(models.PermAIEngines, "r"), middleware.RateLimit(30), handlers.AIAgentPromptPreview)
 			tenant.POST("/ai-agents/test", middleware.RequirePermission(models.PermAIAgentManagement, "w"), middleware.RateLimit(12), handlers.NewAIAgentTestConsole(cfg))
 			tenant.GET("/ai-agents/test-contexts", middleware.RequirePermission(models.PermAIAgentManagement, "w"), middleware.RateLimit(90), handlers.ListAIAgentTestContexts)

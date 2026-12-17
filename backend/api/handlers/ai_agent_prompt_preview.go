@@ -42,18 +42,21 @@ var previewContextParts = []struct{ key, when string }{
 //
 //	{"kind", "audience", "tools": [...], "system_prompt", "team_id"}
 //	{"agent_id"} is optional and loads the saved agent's playbooks and
-//	guide mode (on demand or inline).
+//	guide mode (on demand or inline). {"playbooks", "inline_guides"} are
+//	optional and preview the agent's draft topics and mode instead.
 func AIAgentPromptPreview(c *gin.Context) {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
 	var req struct {
-		AgentID      string   `json:"agent_id"`
-		Kind         string   `json:"kind"`
-		Audience     string   `json:"audience"`
-		Tools        []string `json:"tools"`
-		SystemPrompt string   `json:"system_prompt"`
-		TeamID       string   `json:"team_id"`
+		AgentID      string                     `json:"agent_id"`
+		Kind         string                     `json:"kind"`
+		Audience     string                     `json:"audience"`
+		Tools        []string                   `json:"tools"`
+		SystemPrompt string                     `json:"system_prompt"`
+		TeamID       string                     `json:"team_id"`
+		Playbooks    map[string]agents.Playbook `json:"playbooks"`
+		InlineGuides *bool                      `json:"inline_guides"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil || utf8.RuneCountInString(req.SystemPrompt) > 60000 {
+	if err := c.ShouldBindJSON(&req); err != nil || utf8.RuneCountInString(req.SystemPrompt) > 60000 || len(req.Playbooks) > 16 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
@@ -83,6 +86,13 @@ func AIAgentPromptPreview(c *gin.Context) {
 		}
 		agent.Options.Playbooks = saved.Options.Playbooks
 		agent.Options.InlineGuides = saved.Options.InlineGuides
+	}
+	// The editor's draft topics: the user's own text, so no kind check.
+	if req.Playbooks != nil {
+		agent.Options.Playbooks = req.Playbooks
+	}
+	if req.InlineGuides != nil {
+		agent.Options.InlineGuides = *req.InlineGuides
 	}
 	selection := agents.Selection{Agent: agent}
 	switch {
@@ -218,7 +228,8 @@ func ListAIAgentTools(c *gin.Context) {
 			toolRules[t] = append(toolRules[t], ref)
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"tools": agents.Catalog(), "runtimes": agentRuntimes(), "tool_rules": toolRules, "shared_rules": shared})
+	c.JSON(http.StatusOK, gin.H{"tools": agents.Catalog(), "runtimes": agentRuntimes(), "tool_rules": toolRules, "shared_rules": shared,
+		"builtin_guides": agents.BuiltinGuides()})
 }
 
 // visibleAgentTools are the tool names the agent editor offers, for the

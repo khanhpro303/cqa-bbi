@@ -203,6 +203,8 @@ func saveAIAgent(c *gin.Context, id string) {
 			return
 		}
 		kind = current.Kind
+		// SaveAgent keeps both; the guide tool mapping reads the agent as saved.
+		in.Key, in.Kind = current.Key, current.Kind
 	}
 	if !mayAccessAgentKind(c, kind, "w") {
 		denyAgentKind(c)
@@ -212,6 +214,8 @@ func saveAIAgent(c *gin.Context, id string) {
 		agentError(c, "validate runtime", err)
 		return
 	}
+	// Topics whose tools nobody picked are mapped by the tenant's AI.
+	in = agents.PrepareAgentGuideTools(ctx, tenantID, in)
 	saved, err := agents.SaveAgent(ctx, tenantID, middleware.GetUserID(c), in)
 	if err != nil {
 		agentError(c, "save", err)

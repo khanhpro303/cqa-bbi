@@ -2000,6 +2000,7 @@ export default {
   task_prompt_scope_message_hint: "Gửi nguyên văn cho khách hoặc nhân viên, không phải hướng dẫn cho AI.",
   task_prompt_when_tools: "Khi agent có: {tools}",
   task_prompt_every_agent: "Mọi agent",
+  task_prompt_rule_ai_tools: "AI gắn: {tools} (agent đọc khi dùng các công cụ này)",
   task_prompt_section_rules: "Quy tắc riêng của mục",
   task_prompt_section_rules_hint: "Thêm vào prompt của agent trả lời trên mọi kênh chat.",
   task_prompt_section_rules_hint_pz: "Chỉ thêm khi agent trả lời trên Zalo cá nhân.",

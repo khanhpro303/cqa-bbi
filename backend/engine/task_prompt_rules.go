@@ -45,6 +45,14 @@ type TaskPromptRule struct {
 	// Tools (section rules only): the rule is added when the answering
 	// agent has any of them; none = every agent.
 	Tools []string `json:"tools,omitempty"`
+	// AITools (section rules without Tools only): the tools the tenant's AI
+	// found the rule is about (agents.PrepareSectionRuleTools). They never
+	// gate the rule; an agent reading its guides on demand gets the rule as
+	// a guide delivered with the first result of one of them.
+	// AIToolsFingerprint names what the mapping read, so it is redone when
+	// the rule or the tools change. The server sets both, never the client.
+	AITools            []string `json:"ai_tools,omitempty"`
+	AIToolsFingerprint string   `json:"ai_tools_fingerprint,omitempty"`
 }
 
 // SectionRuleValidator reports whether a section rule may live in group
@@ -59,7 +67,8 @@ func (r TaskPromptRule) IsSection() bool { return r.TaskKey == "" }
 // Same reports whether two rules hold the same saved values.
 func (r TaskPromptRule) Same(o TaskPromptRule) bool {
 	return r.ID == o.ID && r.Group == o.Group && r.TaskKey == o.TaskKey && r.Title == o.Title && r.Value == o.Value &&
-		r.Disabled == o.Disabled && r.Position == o.Position && slices.Equal(r.Tools, o.Tools)
+		r.Disabled == o.Disabled && r.Position == o.Position && slices.Equal(r.Tools, o.Tools) &&
+		slices.Equal(r.AITools, o.AITools) && r.AIToolsFingerprint == o.AIToolsFingerprint
 }
 
 func normalizeRuleTools(tools []string) []string {
@@ -80,7 +89,7 @@ func (p TaskPrompt) AllowsCustomRules() bool {
 		return false
 	}
 	switch p.Key {
-	case PromptOrderApproval, PromptIntentClassifier, PromptAgentRouter, PromptGroupClassifier, PromptBusinessScope,
+	case PromptOrderApproval, PromptIntentClassifier, PromptAgentRouter, PromptAgentGuideToolMapper, PromptGroupClassifier, PromptBusinessScope,
 		PromptInventoryKeyword, PromptComplaintMatch, PromptProductCodeMatch, PromptAttributeMatch, PromptCRMGroupCustomerMatch,
 		PromptInternalWork, PromptInternalWorkStream, PromptZaloHandoverContext, PromptPZInternbotCollection, PromptPZInternbotHandoverDraft, PromptPZInternbotWork,
 		PromptChatMemorySummary, PromptChatMemoryProfile, PromptChatMemoryIssues, PromptCasualReply, PromptOpsReportDigest:
@@ -136,7 +145,10 @@ func readTaskPromptRule(setting models.AppSetting) (TaskPromptRule, bool) {
 	}
 	rule.ID = setting.ID
 	if rule.IsSection() {
-		rule.Tools = normalizeRuleTools(rule.Tools)
+		rule.Tools, rule.AITools = normalizeRuleTools(rule.Tools), normalizeRuleTools(rule.AITools)
+		if len(rule.Tools) > 0 {
+			rule.AITools, rule.AIToolsFingerprint = nil, ""
+		}
 		if rule.Group == "" || setting.SettingKey != rule.settingKey() || strings.TrimSpace(rule.Value) == "" {
 			return TaskPromptRule{}, false
 		}
@@ -146,7 +158,7 @@ func readTaskPromptRule(setting models.AppSetting) (TaskPromptRule, bool) {
 	if !ok || setting.SettingKey != rule.settingKey() || strings.TrimSpace(rule.Value) == "" {
 		return TaskPromptRule{}, false
 	}
-	rule.Group, rule.Tools = prompt.Group, nil
+	rule.Group, rule.Tools, rule.AITools, rule.AIToolsFingerprint = prompt.Group, nil, nil, ""
 	return rule, true
 }
 
@@ -218,8 +230,12 @@ func SaveTaskPromptRule(ctx context.Context, tenantID, id string, rule TaskPromp
 		return TaskPromptRule{}, previous, ErrInvalidTaskPromptRule
 	}
 	if rule.IsSection() {
-		rule.Group, rule.Tools = strings.TrimSpace(rule.Group), normalizeRuleTools(rule.Tools)
-		if rule.Group == "" || SectionRuleValidator == nil || !SectionRuleValidator(rule.Group, rule.Tools) {
+		rule.Group, rule.Tools, rule.AITools = strings.TrimSpace(rule.Group), normalizeRuleTools(rule.Tools), normalizeRuleTools(rule.AITools)
+		if len(rule.Tools) > 0 {
+			rule.AITools, rule.AIToolsFingerprint = nil, ""
+		}
+		if rule.Group == "" || SectionRuleValidator == nil || !SectionRuleValidator(rule.Group, rule.Tools) ||
+			!SectionRuleValidator(rule.Group, rule.AITools) {
 			return TaskPromptRule{}, previous, ErrTaskPromptRuleIneligible
 		}
 	} else {
@@ -230,7 +246,7 @@ func SaveTaskPromptRule(ctx context.Context, tenantID, id string, rule TaskPromp
 		if !prompt.AllowsCustomRules() {
 			return TaskPromptRule{}, previous, ErrTaskPromptRuleIneligible
 		}
-		rule.Group, rule.Tools = prompt.Group, nil
+		rule.Group, rule.Tools, rule.AITools, rule.AIToolsFingerprint = prompt.Group, nil, nil, ""
 	}
 	if rule.characterCount() > TaskPromptRuleCharacterLimit {
 		return TaskPromptRule{}, previous, ErrTaskPromptRuleTooLong
@@ -298,6 +314,60 @@ func SaveTaskPromptRule(ctx context.Context, tenantID, id string, rule TaskPromp
 		return TaskPromptRule{}, TaskPromptRule{}, err
 	}
 	return rule, previous, nil
+}
+
+// FindTaskPromptRule returns one of the tenant's rules.
+func FindTaskPromptRule(ctx context.Context, tenantID, id string) (TaskPromptRule, error) {
+	parsed, err := uuid.Parse(id)
+	if err != nil || db.DB == nil {
+		return TaskPromptRule{}, gorm.ErrRecordNotFound
+	}
+	return findTaskPromptRule(db.DB.WithContext(ctx), tenantID, parsed.String())
+}
+
+// SetSectionRuleAITools stores the AI tool mapping of a section rule without
+// a revision: it is the system's reading of the rule, not an edit. It
+// changes nothing, and reports false, when the rule was edited since basis
+// was read (title, text or tools differ) or now has tools of its own.
+func SetSectionRuleAITools(ctx context.Context, tenantID string, basis TaskPromptRule, tools []string, fingerprint string) (bool, error) {
+	if db.DB == nil || !basis.IsSection() {
+		return false, nil
+	}
+	tools = normalizeRuleTools(tools)
+	if SectionRuleValidator == nil || !SectionRuleValidator(basis.Group, tools) {
+		return false, ErrTaskPromptRuleIneligible
+	}
+	changed := false
+	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockTaskPromptRules(tx, tenantID); err != nil {
+			return err
+		}
+		current, err := findTaskPromptRule(tx, tenantID, basis.ID)
+		if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, ErrInvalidTaskPromptRule) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !current.IsSection() || current.Group != basis.Group || current.Title != basis.Title || current.Value != basis.Value ||
+			len(current.Tools) > 0 || len(basis.Tools) > 0 {
+			return nil
+		}
+		if slices.Equal(current.AITools, tools) && current.AIToolsFingerprint == fingerprint {
+			return nil
+		}
+		current.AITools, current.AIToolsFingerprint = tools, fingerprint
+		value, err := json.Marshal(current)
+		if err != nil {
+			return err
+		}
+		changed = true
+		return taskPromptRuleRow(tx, tenantID, current.ID).Update("value_plain", string(value)).Error
+	})
+	if err != nil {
+		return false, err
+	}
+	return changed, nil
 }
 
 // DeleteTaskPromptRule returns the removed rule for auditing.

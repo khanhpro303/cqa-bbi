@@ -114,8 +114,9 @@ Mục lục được tạo tự động theo công cụ của agent:
 | `san-pham` | Giá, SKU, tồn kho, hàng mới về/sắp về, tin nối tiếp hỏi tồn | công cụ nhóm sản phẩm |
 | `tu-van-san-pham` | Tư vấn tính năng sản phẩm | công cụ nhóm sản phẩm |
 | `dat-hang` | Đặt, thêm, sửa đơn | công cụ sản phẩm hoặc đơn hàng |
-| `quy-tac-…` | Quy tắc riêng gắn với công cụ (AI Engine) | công cụ của quy tắc |
-| mã playbook | Hướng dẫn riêng của agent (`options.playbooks`) | luôn có |
+| `tai-lieu` | Trả lời dựa trên tài liệu (tra `search_knowledge` trước, chỉ khẳng định điều có căn cứ) | `search_knowledge` |
+| `quy-tac-…` | Quy tắc riêng gắn với công cụ (AI Engine), do người chọn hoặc AI gắn | công cụ của quy tắc |
+| mã chủ đề | Chủ đề riêng của agent (`options.playbooks`) | luôn có |
 
 - Nội dung mỗi chủ đề vẫn lấy từ prompt AI Engine (sửa được theo tenant) và được
   dựng theo quyền đã ký của lượt chat (tầng khách/nhân viên, mã khách, Internbot).
@@ -127,23 +128,53 @@ Mục lục được tạo tự động theo công cụ của agent:
   khiếu nại...) vẫn nằm trong prompt.
 - Playbook có mã trùng chủ đề có sẵn (ví dụ `san-pham`) sẽ được nối vào chủ đề đó.
 - Prompt Preview hiển thị mục lục trong prompt và từng chủ đề ở phần "Hướng dẫn
-  đọc khi cần".
+  đọc khi cần", tính cả chủ đề đang sửa chưa lưu.
 
-Để thêm playbook, lấy cấu hình qua `GET /tenants/:tenantId/ai-agents/:agentId`,
-rồi gửi lại qua `PUT` cùng đường dẫn với `options.playbooks`:
+### Chủ đề riêng của agent
+
+Sửa ở trang **Agents AI → sửa agent → Hướng dẫn theo chủ đề**: mỗi chủ đề có mã,
+mô tả ngắn (tối đa 100 ký tự, agent đọc trong mục lục) và nội dung (tối đa 12.000
+ký tự). Tối đa 16 chủ đề. Agent có chủ đề cần prompt vai trò ngắn (tối đa 2.000
+ký tự): chuyển phần nghiệp vụ dài trong prompt vai trò sang chủ đề. Không cần tích
+`read_agent_playbook`, công cụ này tự có khi agent đọc hướng dẫn theo yêu cầu.
+
+### AI tự gắn công cụ cho chủ đề
+
+Không cần người nối chủ đề với công cụ. Khi lưu, AI của tenant (task AI Engine
+**Agents: AI gắn công cụ cho hướng dẫn nghiệp vụ**, chọn model riêng ở mục model
+theo tác vụ) đọc nội dung chủ đề cùng tên và mô tả các công cụ MCP của agent, rồi
+chọn công cụ liên quan. Lần đầu agent gọi một công cụ đã gắn trong lượt chat,
+hướng dẫn của chủ đề được gửi kèm kết quả.
+
+- Mỗi chủ đề lưu `tools`, `tools_source` (`ai` hoặc `manual`) và
+  `tools_fingerprint` (dấu của nội dung và danh sách công cụ lúc gắn).
+- Khi thêm, bớt công cụ của agent, hoặc mô tả công cụ MCP đổi (ví dụ sau khi
+  thêm tool MCP mới), dấu không còn khớp: lượt chat kế tiếp tự gắn lại trong nền,
+  không chặn lượt chat. Chủ đề `manual` không bị đổi.
+- Sửa danh sách công cụ trên giao diện thì chủ đề chuyển sang `manual`. Nút
+  **AI gắn lại** giao lại cho AI.
+- AI lỗi: chủ đề vẫn nằm trong mục lục, chỉ chưa có công cụ gắn kèm; lưu vẫn
+  thành công và hệ thống thử lại sau 10 phút.
+- Quy tắc riêng của mục ở AI Engine **không chọn công cụ** cũng được AI gắn
+  (`ai_tools`). Công cụ AI gắn không giới hạn agent nào nhận quy tắc: agent đọc
+  hướng dẫn theo yêu cầu nhận quy tắc đó dưới dạng chủ đề `quy-tac-…`, gửi kèm
+  khi gọi công cụ liên quan. Quy tắc AI thấy không thuộc công cụ nào (xưng hô,
+  giọng điệu) vẫn nằm trong prompt.
+
+API cho tích hợp: `options.playbooks` trong `PUT /tenants/:tenantId/ai-agents/:agentId`;
+`POST /tenants/:tenantId/ai-agents/guide-tools` trả công cụ AI gợi ý cho chủ đề
+nháp mà không lưu:
 
 ```json
 {
   "service": {
     "description": "Cách tiếp nhận yêu cầu dịch vụ",
-    "content": "Xác nhận đúng sản phẩm và trường hợp. Tra tài liệu áp dụng trước khi trả lời."
+    "content": "Xác nhận đúng sản phẩm và trường hợp. Tra tài liệu áp dụng trước khi trả lời.",
+    "tools": ["lookup_order"],
+    "tools_source": "ai"
   }
 }
 ```
-
-Agent có playbook cần prompt vai trò ngắn (tối đa 2.000 ký tự): chuyển phần
-nghiệp vụ dài trong prompt vai trò sang playbook. Không cần tích
-`read_agent_playbook`, công cụ này tự có khi agent đọc hướng dẫn theo yêu cầu.
 
 **Quay lại cách cũ:** đặt `options.inline_guides: true` cho agent. Agent đó nhận
 lại toàn bộ quy tắc trong prompt như trước và không có `read_agent_playbook`.

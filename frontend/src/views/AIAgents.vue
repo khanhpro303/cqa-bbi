@@ -312,6 +312,7 @@
       :agent-id="editingAgentId"
       :catalog="catalog"
       :shared-rules="sharedRules"
+      :builtin-guides="builtinGuides"
       :runtimes="runtimes"
       :readonly="!canEditAgent(editingAgentId)"
       :kinds="createKinds"
@@ -354,7 +355,7 @@ import AgentEditorDialog from '../components/ai-agents/AgentEditorDialog.vue'
 import TeamEditorDialog from '../components/ai-agents/TeamEditorDialog.vue'
 import TeamTestDialog from '../components/ai-agents/TeamTestDialog.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
-import type { Agent, AgentKind, AgentSettings, KnowledgeTag, Team, TeamChannel, ToolInfo, ToolRuleRef } from '../components/ai-agents/types'
+import type { Agent, AgentKind, AgentSettings, BuiltinGuide, KnowledgeTag, Team, TeamChannel, ToolInfo, ToolRuleRef } from '../components/ai-agents/types'
 import { pickAgent } from '../components/ai-agents/agentRules'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import SalesMissionsPanel from '../components/ai-agents/SalesMissionsPanel.vue'
@@ -400,6 +401,7 @@ const loadError = ref('')
 const settings = ref<AgentSettings>({ enabled: false, has_agents: false, drift: [] })
 const catalog = ref<ToolInfo[]>([])
 const sharedRules = ref<ToolRuleRef[]>([])
+const builtinGuides = ref<BuiltinGuide[]>([])
 const runtimes = ref<string[]>(['langflow'])
 const agents = ref<Agent[]>([])
 const teams = ref<Team[]>([])
@@ -569,6 +571,7 @@ async function loadCatalog() {
   const { data } = await api.get(`/tenants/${tenantId.value}/ai-agent-tools`)
   catalog.value = data.tools || []
   sharedRules.value = data.shared_rules || []
+  builtinGuides.value = data.builtin_guides || []
   runtimes.value = data.runtimes || ['langflow']
 }
 async function loadAgents() {

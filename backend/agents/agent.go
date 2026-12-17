@@ -326,6 +326,7 @@ func Normalize(a Agent) (Agent, error) {
 	if err := validatePlaybooks(a); err != nil {
 		return a, err
 	}
+	a.Options.Playbooks = normalizePlaybookTools(a)
 	return a, nil
 }
 

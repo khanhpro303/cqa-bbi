@@ -61,6 +61,7 @@ import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import { toolLabelKey } from './agentRules'
+import type { Playbook } from './types'
 
 export interface PromptPart {
   key: string
@@ -84,7 +85,7 @@ const props = defineProps<{
   tenantId: string
   // The agent as it is being edited (not yet saved).
   agentId?: string
-  agent: { kind?: string, audience?: string, tools: string[], system_prompt?: string }
+  agent: { kind?: string, audience?: string, tools: string[], system_prompt?: string, playbooks?: Record<string, Playbook>, inline_guides?: boolean }
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 const { t } = useI18n()
@@ -131,6 +132,8 @@ async function load() {
     const { data } = await api.post(`/tenants/${props.tenantId}/ai-agents/prompt-preview`, {
       agent_id: props.agentId || '',
       kind: props.agent.kind || '', audience: props.agent.audience || '', tools: props.agent.tools, system_prompt: props.agent.system_prompt || '',
+      ...(props.agent.playbooks ? { playbooks: props.agent.playbooks } : {}),
+      ...(props.agent.inline_guides !== undefined ? { inline_guides: props.agent.inline_guides } : {}),
     })
     if (current !== request) return
     preview.value = { parts: data?.parts || [], context: data?.context || [], chars: data?.chars || 0, tokens: data?.tokens || 0 }
