@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -54,9 +55,23 @@ func TestSectionRulesMySQL(t *testing.T) {
 		t.Fatalf("rules listed: %d %v", len(list), err)
 	}
 
-	salesAgent := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Tools: []string{ToolSalesMissionOffer, ToolSalesMissionClose}}}}
-	debtAgent := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Tools: []string{"lookup_debt"}}}}
 	has := func(guide string, r engine.TaskPromptRule) bool { return strings.Contains(guide, r.Text()) }
+	inline := Options{InlineGuides: true}
+	salesAgent := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Tools: []string{ToolSalesMissionOffer, ToolSalesMissionClose}, Options: inline}}}
+	debtAgent := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Tools: []string{"lookup_debt"}, Options: inline}}}
+	// On demand, a rule gated by the agent's tools is a guide the prompt
+	// lists by title; a rule for every bot stays in the prompt.
+	onDemand := salesAgent
+	onDemand.Selection.Agent.Options = Options{}
+	if g := onDemand.ReplyGuide(tenantID, false, false); has(g, sales) || !has(g, everyone) ||
+		!strings.Contains(g, "- "+sectionGuideKey(sales.ID)+": "+sales.Title) {
+		t.Fatalf("on-demand sales agent: %s", g)
+	}
+	guides := onDemand.Guides(tenantID, false)
+	if i := slices.IndexFunc(guides, func(g Guide) bool { return g.Key == sectionGuideKey(sales.ID) }); i < 0 ||
+		guides[i].Render(GuideTurn{TenantID: tenantID}) != sales.Text() || !slices.Contains(guides[i].JITTools, ToolSalesMissionOffer) {
+		t.Fatalf("section rule guide: %+v", guides)
+	}
 	oa := salesAgent.ReplyGuide(tenantID, false, false)
 	if !has(oa, sales) || !has(oa, everyone) || has(oa, pz) || has(oa, off) || has(oa, task) {
 		t.Fatalf("sales agent on OA: %s", oa)

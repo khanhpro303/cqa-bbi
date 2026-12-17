@@ -128,11 +128,11 @@ func TestPersonalZaloDirectGrantForNativeAgent(t *testing.T) {
 
 	grant, err := preparePersonalZaloDirectGrant(ctx, cfg, req, customer, engine.LangflowConfig{}, "s", settings, nativePlan("search_knowledge"), false)
 	if err != nil || grant.flowID != agents.RuntimeNative || grant.agentToken == "" || grant.permission == "" ||
-		grant.prompt != "Xưng em.\n\nTrả lời về hàng hoá." || !grant.showImages {
+		!strings.HasSuffix(grant.prompt, "Xưng em.\n\nTrả lời về hàng hoá.") || !grant.showImages {
 		t.Fatalf("native grant = %+v %v", grant, err)
 	}
 	permission, err := engine.VerifyPermissionToken(grant.permission, stockFixtureSigningKey)
-	if err != nil || permission.AgentKey != "kho" || !permission.PersonalZalo || len(permission.AgentTools) != 1 {
+	if err != nil || permission.AgentKey != "kho" || !permission.PersonalZalo || len(permission.AgentTools) != 2 || !permission.ToolAllowed(agents.ToolReadAgentPlaybook) {
 		t.Fatalf("native permission = %+v %v", permission, err)
 	}
 	// The same turn on Langflow without a flow still has nothing to run.

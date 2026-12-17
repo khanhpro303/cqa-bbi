@@ -98,18 +98,39 @@ Mỗi agent chọn **runtime**: `langflow` (mặc định, chạy trên flow Lan
 
 ## Nạp hướng dẫn nghiệp vụ theo yêu cầu
 
-Agent có thể dùng một system prompt ngắn mô tả vai trò và cách giao tiếp. Với
-agent đã cấu hình playbook, hệ thống thêm nguyên tắc làm việc chung và tên các
-chủ đề. MCP `read_agent_playbook` chỉ trả nội dung một chủ đề khi agent yêu
-cầu. Agent dùng `search_knowledge` để tra điều khoản và tài liệu đã duyệt, và
-dùng công cụ nghiệp vụ cho dữ liệu đang thay đổi. Quyền của mỗi công cụ vẫn
-được máy chủ kiểm tra theo lượt chat.
+Mặc định, mỗi agent là một agent đa năng: prompt chỉ gồm **cách làm việc**
+(hiểu mục tiêu, tự chọn công cụ, chỉ khẳng định điều có căn cứ), prompt vai trò
+của agent, các quy tắc hội thoại dùng chung và **mục lục hướng dẫn nghiệp vụ**.
+Kiến thức nghiệp vụ không nạp sẵn mà agent tự đọc qua MCP `read_agent_playbook`
+khi cần. Prompt mẫu của một agent có đủ công cụ ERP giảm từ khoảng 9.100 xuống
+khoảng 1.650 token mỗi lượt.
 
-Để chuẩn bị một agent thử nghiệm, lấy cấu hình đầy đủ qua
-`GET /tenants/:tenantId/ai-agents/:agentId`. Gửi lại cấu hình qua `PUT` cùng
-đường dẫn, với `system_prompt` là mô tả vai trò, thêm `read_agent_playbook`
-vào `tools`, và thêm `options.playbooks` theo dạng dưới đây. Giữ các tùy chọn
-và công cụ hiện có theo cấu hình của agent.
+Mục lục được tạo tự động theo công cụ của agent:
+
+| Chủ đề | Nội dung | Có khi agent có |
+|---|---|---|
+| `cong-no` | Quy tắc tra công nợ | `lookup_debt`, `lookup_customer_debt` |
+| `don-hang` | Tra đơn, giao hàng, phiếu xuất | `lookup_order` |
+| `san-pham` | Giá, SKU, tồn kho, hàng mới về/sắp về, tin nối tiếp hỏi tồn | công cụ nhóm sản phẩm |
+| `tu-van-san-pham` | Tư vấn tính năng sản phẩm | công cụ nhóm sản phẩm |
+| `dat-hang` | Đặt, thêm, sửa đơn | công cụ sản phẩm hoặc đơn hàng |
+| `quy-tac-…` | Quy tắc riêng gắn với công cụ (AI Engine) | công cụ của quy tắc |
+| mã playbook | Hướng dẫn riêng của agent (`options.playbooks`) | luôn có |
+
+- Nội dung mỗi chủ đề vẫn lấy từ prompt AI Engine (sửa được theo tenant) và được
+  dựng theo quyền đã ký của lượt chat (tầng khách/nhân viên, mã khách, Internbot).
+- Lần đầu agent gọi một công cụ thuộc chủ đề chưa đọc trong lượt, MCP gửi kèm
+  hướng dẫn đó trong kết quả công cụ. Mỗi chủ đề chỉ gửi một lần mỗi lượt.
+- Quy tắc khuyến mãi B2B nằm trong mô tả công cụ `lookup_b2b_promotions`.
+- Quy tắc riêng **không** gắn công cụ, quy tắc hội thoại Zalo, định dạng đầu ra
+  mà hệ thống đọc (ví dụ `[KB_IMAGE:…]`) và dữ liệu của lượt (giỏ hàng, nhiệm vụ,
+  khiếu nại...) vẫn nằm trong prompt.
+- Playbook có mã trùng chủ đề có sẵn (ví dụ `san-pham`) sẽ được nối vào chủ đề đó.
+- Prompt Preview hiển thị mục lục trong prompt và từng chủ đề ở phần "Hướng dẫn
+  đọc khi cần".
+
+Để thêm playbook, lấy cấu hình qua `GET /tenants/:tenantId/ai-agents/:agentId`,
+rồi gửi lại qua `PUT` cùng đường dẫn với `options.playbooks`:
 
 ```json
 {
@@ -120,15 +141,16 @@ và công cụ hiện có theo cấu hình của agent.
 }
 ```
 
-Bật theo từng agent. Dùng chủ đề ngắn và cụ thể để agent có thể chọn đúng.
-Phiên bản prompt cũ và cấu hình MCP nên được lưu chung để có thể khôi phục
-cả hai. Tính năng chép lại prompt nguồn bỏ qua agent đang dùng playbook.
+Agent có playbook cần prompt vai trò ngắn (tối đa 2.000 ký tự): chuyển phần
+nghiệp vụ dài trong prompt vai trò sang playbook. Không cần tích
+`read_agent_playbook`, công cụ này tự có khi agent đọc hướng dẫn theo yêu cầu.
 
-Với Langflow, dùng flow thử riêng cho từng đối tượng, làm mới danh sách công
-cụ ở node **MCP Tools** và kiểm tra node Agent nhận `system_prompt` của CQA.
-Luồng có bước RAG mặc định trước lượt gọi model vẫn sẽ đưa kết quả của bước
-đó vào ngữ cảnh. Dùng cấu hình flow lấy tài liệu qua MCP khi cần và đối chiếu
-trace ở Agent Console trước khi gán flow vào một kênh thật.
+**Quay lại cách cũ:** đặt `options.inline_guides: true` cho agent. Agent đó nhận
+lại toàn bộ quy tắc trong prompt như trước và không có `read_agent_playbook`.
+
+Với Langflow, làm mới danh sách công cụ ở node **MCP Tools** để thấy
+`read_agent_playbook`, và kiểm tra node Agent nhận `system_prompt` của CQA. Luồng
+có bước RAG mặc định trước lượt gọi model vẫn đưa kết quả bước đó vào ngữ cảnh.
 
 ## Bật agent và chuyển prompt cũ
 

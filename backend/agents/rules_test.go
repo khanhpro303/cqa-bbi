@@ -163,7 +163,7 @@ func TestKeepGuestCandidatesPreservesPersonalZaloComplaints(t *testing.T) {
 // orders: a sales agent with only its mission tools reads neither.
 func TestReplyGuideFollowsTools(t *testing.T) {
 	agent := func(tools ...string) Plan {
-		return Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "a", Tools: tools}}}
+		return Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "a", Tools: tools, Options: Options{InlineGuides: true}}}}
 	}
 	follow := engine.TaskPromptText("t", engine.PromptZaloFollowUp)
 	stock := engine.TaskPromptText("t", engine.PromptZaloStockFollowUp)

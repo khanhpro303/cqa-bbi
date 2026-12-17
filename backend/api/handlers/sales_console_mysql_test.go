@@ -127,7 +127,7 @@ func TestSalesConsoleSandboxMySQL(t *testing.T) {
 	input, prompt := salesConsolePrompt(ctx, tenant, plan, scope, "Giá lô này sao em?", nil)
 	follow := engine.TaskPromptText(tenant, engine.PromptZaloFollowUp)
 	switch {
-	case !strings.HasPrefix(prompt, "Bạn là nhân viên sale.") || !strings.Contains(prompt, missionID) || !strings.Contains(prompt, follow):
+	case !strings.Contains(prompt, "Bạn là nhân viên sale.") || !strings.Contains(prompt, missionID) || !strings.Contains(prompt, follow):
 		t.Fatalf("console prompt misses the agent, mission or follow-up rules: %s", prompt)
 	case strings.Contains(prompt, engine.TaskPromptText(tenant, engine.PromptOrderRequest)),
 		strings.Contains(prompt, engine.TaskPromptText(tenant, engine.PromptZaloStockFollowUp)),

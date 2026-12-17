@@ -50,7 +50,7 @@ func TestPersonalZaloDirectGrantUsesAgent(t *testing.T) {
 		}}
 	}
 	grant, err = preparePersonalZaloDirectGrant(ctx, cfg, req, customer, flow, "s", settings, plan("debt-flow"), false)
-	if err != nil || grant.prompt != "Xưng em.\n\nTra công nợ." || grant.flowID != "debt-flow" ||
+	if err != nil || !strings.HasPrefix(grant.prompt, "CÁCH LÀM VIỆC") || !strings.HasSuffix(grant.prompt, "Xưng em.\n\nTra công nợ.") || grant.flowID != "debt-flow" ||
 		grant.permission == "" || grant.agentToken == "" || grant.advicePermissions != nil || grant.turnID != "" {
 		t.Fatalf("agent grant = %+v %v", grant, err)
 	}
@@ -70,8 +70,13 @@ func TestPersonalZaloDirectGrantUsesAgent(t *testing.T) {
 	}
 	stock := plan("debt-flow")
 	stock.Selection.Agent.Tools = []string{"search_products"}
-	if g, err := preparePersonalZaloDirectGrant(ctx, cfg, req, customer, flow, "s", settings, stock, false); err != nil || !g.productAdvice {
-		t.Errorf("product agent: product advice %t, %v", g.productAdvice, err)
+	// On demand, the product advice rules are a guide, not a prompt block.
+	if g, err := preparePersonalZaloDirectGrant(ctx, cfg, req, customer, flow, "s", settings, stock, false); err != nil || g.productAdvice || !g.guidesOnDemand {
+		t.Errorf("on-demand product agent: product advice %t, guides on demand %t, %v", g.productAdvice, g.guidesOnDemand, err)
+	}
+	stock.Selection.Agent.Options.InlineGuides = true
+	if g, err := preparePersonalZaloDirectGrant(ctx, cfg, req, customer, flow, "s", settings, stock, false); err != nil || !g.productAdvice || g.guidesOnDemand {
+		t.Errorf("inline product agent: product advice %t, %v", g.productAdvice, err)
 	}
 	if g, _ := preparePersonalZaloDirectGrant(ctx, cfg, req, customer, flow, "s", settings, agents.Plan{Mode: agents.ModeLegacy}, false); !g.showImages || !g.productAdvice {
 		t.Errorf("AI Engine bot lost rules: images %t, product advice %t", g.showImages, g.productAdvice)

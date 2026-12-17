@@ -40,6 +40,8 @@ type personalZaloDirectGrant struct {
 	draftGuide     string
 	handoverGuide  string
 	replyGuide     string
+	// guidesOnDemand: the agent reads its ERP rules with read_agent_playbook.
+	guidesOnDemand bool
 	// memory is the chat's profile card and last session summary, added to
 	// the prompt (never in place of it).
 	memory string
@@ -67,8 +69,10 @@ type personalZaloDirectGrant struct {
 // preparePersonalZaloDirectGrant builds a verified 1:1 turn. plan says who
 // answers it: an agent's prompt, flow and tools, or the AI Engine prompt.
 func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req personalZaloChatbotRequest, identity personalZaloERPIdentity, flow engine.LangflowConfig, sessionScope string, settings map[string]models.AppSetting, plan agents.Plan, draft bool) (personalZaloDirectGrant, error) {
+	// An agent that reads its guides on demand gets the product advice and
+	// ERP rules from read_agent_playbook, not in its prompt.
 	grant := personalZaloDirectGrant{flow: flow, skipStockPick: !plan.Allows("inventory_by_line"),
-		productAdvice: plan.UsesRule(engine.PromptProductAdvice)}
+		productAdvice: plan.UsesRule(engine.PromptProductAdvice) && !plan.GuidesOnDemand(), guidesOnDemand: plan.GuidesOnDemand()}
 	// A native agent answers with its own model: the tenant's Langflow
 	// flows are not needed, and their checks do not apply.
 	_, native := plan.NativeRuntime()
@@ -304,7 +308,9 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRu
 	if g.erpPermissions == nil {
 		promotion.MissingDealerCode = g.missingDealerCode
 	}
-	input, prompt = engine.AddERPLookupInstructions(input, prompt, g.erpPermissions, strings.HasPrefix(g.turnID, internbotERPReadPrefix), promotion.Lookup)
+	if !g.guidesOnDemand {
+		input, prompt = engine.AddERPLookupInstructions(input, prompt, g.erpPermissions, strings.HasPrefix(g.turnID, internbotERPReadPrefix), promotion.Lookup)
+	}
 	input, prompt = promotion.AddFallback(input, prompt)
 	result, err := agents.RunZaloSePayLangflow(ctx, langflow, g.flow, agents.RunInput{
 		Agent: g.sepayAgent, Tier: agents.TierPrivate, SessionID: g.flowScope, SenderID: g.flowScope,

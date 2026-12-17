@@ -162,7 +162,9 @@ func TestKnowledgeChatPreviewUsesOATeamAndKnowledgeScopeMySQL(t *testing.T) {
 		listed := callKnowledgePreviewMCPWithPermission(t, tenant, token, oaRun.PermissionToken, listTools)
 		body, _ := listed["result"].(map[string]any)
 		tools, _ := body["tools"].([]any)
-		if len(tools) != 1 || !strings.Contains(string(mustJSON(t, tools)), `"name":"search_knowledge"`) {
+		// Documents, plus the agent's guide reader (instructions, no data).
+		if len(tools) != 2 || !strings.Contains(string(mustJSON(t, tools)), `"name":"search_knowledge"`) ||
+			!strings.Contains(string(mustJSON(t, tools)), `"name":"`+agents.ToolReadAgentPlaybook+`"`) {
 			t.Fatalf("document-only tool discovery: %v", listed)
 		}
 		denied := callKnowledgePreviewMCPWithPermission(t, tenant, token, oaRun.PermissionToken, callOrder)

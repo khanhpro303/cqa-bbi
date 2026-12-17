@@ -448,7 +448,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		}
 		input, prompt := addPersonalZaloHandoverGuide(req.Text, prompt, handoverGuide)
 		input, prompt = engine.AddZaloReplyGuide(input, prompt, replyGuide)
-		if plan.UsesRule(engine.PromptProductAdvice) {
+		if plan.UsesRule(engine.PromptProductAdvice) && !plan.GuidesOnDemand() {
 			input, prompt = engine.AddProductAdviceInstruction(req.TenantID, input, prompt)
 		}
 		input, prompt = (engine.PromotionTurnGuidance{}).AddFallback(input, prompt)

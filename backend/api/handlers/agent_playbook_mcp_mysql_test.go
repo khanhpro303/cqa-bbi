@@ -93,7 +93,7 @@ func TestAgentPlaybookMCPMySQL(t *testing.T) {
 		t.Helper()
 		token, err := engine.SignPermissionToken(engine.GroupPermissionContext{
 			TenantID: tenantID, AgentType: tier, ZaloUserID: "fixture-zalo",
-			AgentKey: key, AgentPlaybookID: agentIDs[tenantID+"/"+key], AgentTools: tools,
+			AgentKey: key, AgentGuideID: agentIDs[tenantID+"/"+key], AgentTools: tools,
 		}, stockFixtureSigningKey)
 		if err != nil {
 			t.Fatal(err)
@@ -148,7 +148,7 @@ func TestAgentPlaybookMCPMySQL(t *testing.T) {
 	}
 	previewScope := engine.GroupPermissionContext{
 		TenantID: tenant, AgentType: agents.TierPublic, ZaloUserID: "console",
-		AgentKey: "customer", AgentPlaybookID: agentIDs[tenant+"/customer"],
+		AgentKey: "customer", AgentGuideID: agentIDs[tenant+"/customer"],
 		AgentTools: []string{agents.ToolReadAgentPlaybook}, DryRun: true,
 	}
 	previewPermission, err := engine.SignPermissionToken(previewScope, stockFixtureSigningKey)
@@ -196,6 +196,49 @@ func TestAgentPlaybookMCPMySQL(t *testing.T) {
 	if !foreign.Result.IsError || len(foreign.Result.Content) != 1 ||
 		foreign.Result.Content[0].Text != "{\"error\":\"forbidden_token\"}" {
 		t.Fatalf("foreign tenant token was not refused: %+v", foreign.Result)
+	}
+
+	// Built-in guides render for the signed scope, and the first call of a
+	// tool a guide is about carries that guide once per turn.
+	sellerTools, _ := json.Marshal([]string{"search_products", "inventory_by_sku"})
+	sellerID := pkg.NewUUID()
+	if err := db.DB.Create(&models.AIAgent{ID: sellerID, TenantID: tenant, Key: "seller", Name: "seller", Audience: agents.AudienceCustomer,
+		Runtime: agents.RuntimeLangflow, Tools: string(sellerTools), KnowledgeTags: "[]", Options: "{}", IsActive: true, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	sellerScope := engine.GroupPermissionContext{TenantID: tenant, AgentType: agents.TierPublic, ZaloUserID: "fixture-zalo", CustomerCode: "KH1",
+		TurnID: "turn-seller", AgentKey: "seller", AgentGuideID: sellerID,
+		AgentTools: []string{"search_products", "inventory_by_sku", agents.ToolReadAgentPlaybook},
+		Groups: []engine.GroupPermission{{GroupID: "g", Resources: []engine.ResourcePermission{
+			{Resource: "products", IsEnabled: true, ScopeType: "own", AllBrands: true},
+			{Resource: "inventory", IsEnabled: true, ScopeType: "own", AllBrands: true},
+		}}}}
+	sellerToken, err := engine.SignPermissionToken(sellerScope, stockFixtureSigningKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	builtin := call(tenant, "pub-"+tenant, sellerToken, "tools/call", map[string]any{"name": agents.ToolReadAgentPlaybook, "arguments": map[string]any{"topic": "san-pham"}})
+	if builtin.Result.IsError || !strings.Contains(builtin.Result.Content[0].Text, "search_products") {
+		t.Fatalf("built-in product guide = %+v", builtin.Result)
+	}
+	debtGuide := call(tenant, "pub-"+tenant, sellerToken, "tools/call", map[string]any{"name": agents.ToolReadAgentPlaybook, "arguments": map[string]any{"topic": "cong-no"}})
+	if !debtGuide.Result.IsError || !strings.Contains(debtGuide.Result.Content[0].Text, "san-pham") {
+		t.Fatalf("a guide of a tool the agent lacks was served: %+v", debtGuide.Result)
+	}
+	jitToken := sellerToken + "-jit" // a distinct turn for the delivery memory
+	first := withJITGuides(t.Context(), tenant, agents.TierPublic, jitToken, &sellerScope, "search_products", erpMCPResult([]byte(`{"data":[]}`), false))
+	content, _ := first["content"].([]gin.H)
+	if len(content) != 2 || !strings.Contains(content[1]["text"].(string), `topic="san-pham"`) {
+		t.Fatalf("first product call did not carry its guide: %+v", first)
+	}
+	again := withJITGuides(t.Context(), tenant, agents.TierPublic, jitToken, &sellerScope, "inventory_by_sku", erpMCPResult([]byte(`{"data":[]}`), false))
+	if content, _ := again["content"].([]gin.H); len(content) != 1 {
+		t.Fatalf("guide attached twice in one turn: %+v", again)
+	}
+	readFirst := sellerToken + "-read"
+	guideDeliveries.mark(readFirst, "san-pham")
+	if got := withJITGuides(t.Context(), tenant, agents.TierPublic, readFirst, &sellerScope, "search_products", erpMCPResult([]byte(`{}`), false)); len(got["content"].([]gin.H)) != 1 {
+		t.Fatalf("guide attached after the agent read it: %+v", got)
 	}
 
 	extra := call(tenant, "pub-"+tenant,

@@ -24,8 +24,11 @@ func WithKnowledgeGrounding(tenantID, prompt string) string {
 
 // RestrictToKnowledge enforces a document-only grant even when the flow's
 // MCP server supplies its own agent credential.
+// The guide reader stays: it reads instructions, not business data, and the
+// MCP server renders guides for the restricted tools.
 func (p *GroupPermissionContext) RestrictToKnowledge() {
 	allowed := p.ToolAllowed("search_knowledge")
+	guides := p.AgentGuideID != "" && p.ToolAllowed(ToolReadAgentPlaybook)
 	if p.AgentKey == "" {
 		p.AgentKey = "knowledge-only"
 	}
@@ -33,4 +36,13 @@ func (p *GroupPermissionContext) RestrictToKnowledge() {
 	if allowed {
 		p.AgentTools = []string{"search_knowledge"}
 	}
+	if guides {
+		p.AgentTools = append(p.AgentTools, ToolReadAgentPlaybook)
+	} else {
+		p.AgentGuideID = ""
+	}
 }
+
+// ToolReadAgentPlaybook is the MCP tool an agent reads its guides with
+// (agents.Plan.Guides).
+const ToolReadAgentPlaybook = "read_agent_playbook"

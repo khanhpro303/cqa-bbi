@@ -226,7 +226,8 @@ type PromptPart struct {
 	Title string `json:"title"`
 	// Source: "shared" (every bot), "tool" (the agent has Tools), "custom"
 	// (a section rule of the tenant), "agent", "context" (added only when
-	// the turn has it).
+	// the turn has it), "guide" (the guide index, and guides the agent
+	// reads on demand).
 	Source string   `json:"source"`
 	Tools  []string `json:"tools,omitempty"`
 	// When says when the part is added, for the parts that depend on the
@@ -252,8 +253,12 @@ func (p Plan) ReplyGuideParts(tenantID string, allowQuiet, personalZalo bool) []
 		}
 		return PromptPart{Key: key, Title: prompt.Title, Source: source, Tools: tools, Text: strings.TrimSpace(engine.TaskPromptText(tenantID, key))}
 	}
+	onDemand := p.GuidesOnDemand()
+	inline := func(key string) bool {
+		return p.UsesRule(key) && !(onDemand && slices.Contains(inlineOnlyRules, key))
+	}
 	parts := []PromptPart{part(engine.PromptZaloFollowUp)}
-	if p.UsesRule(engine.PromptZaloStockFollowUp) {
+	if inline(engine.PromptZaloStockFollowUp) {
 		parts = append(parts, part(engine.PromptZaloStockFollowUp))
 	}
 	ending := engine.PromptZaloClosingEnding
@@ -261,14 +266,24 @@ func (p Plan) ReplyGuideParts(tenantID string, allowQuiet, personalZalo bool) []
 		ending = engine.PromptZaloQuietEnding
 	}
 	parts = append(parts, part(ending))
-	if p.UsesRule(engine.PromptOrderRequest) {
+	if inline(engine.PromptOrderRequest) {
 		parts = append(parts, part(engine.PromptOrderRequest))
 	}
 	for _, rule := range p.sectionRules(tenantID, personalZalo) {
+		// On demand, a rule gated by tools is a guide (Plan.Guides).
+		if onDemand && len(rule.Tools) > 0 {
+			continue
+		}
 		parts = append(parts, PromptPart{Key: "rule:" + rule.ID, Title: rule.Title, Source: "custom", Tools: rule.Tools, Text: rule.Text()})
+	}
+	if index := GuideIndex(p.Guides(tenantID, personalZalo)); index != "" {
+		parts = append(parts, PromptPart{Key: GuideIndexKey, Title: "Mục lục hướng dẫn nghiệp vụ (đọc khi cần qua MCP)", Source: "guide", Text: index})
 	}
 	return slices.DeleteFunc(parts, func(part PromptPart) bool { return part.Text == "" })
 }
+
+// GuideIndexKey is the reply guide part that lists the agent's guides.
+const GuideIndexKey = "agent_guides"
 
 // ReplyGuide is ReplyGuideParts as prompt text (JoinReplyGuide).
 func (p Plan) ReplyGuide(tenantID string, allowQuiet, personalZalo bool) string {
