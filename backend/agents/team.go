@@ -172,24 +172,24 @@ func (t Team) Pick(audience string) (Selection, bool) {
 // SystemPrompt is the agent's base prompt for this team: the team's shared
 // voice, then the agent's own prompt. Context sections (customer card, cart,
 // complaints...) are appended by the caller as before. With no persona the
-// result is the agent prompt unchanged, so an agent migrated from the AI
-// Engine prompt sends Langflow exactly what that prompt sent.
+// result is the agent prompt unchanged. An agent that reads its guides on
+// demand starts with the core prompt (how to work and read guides) when it
+// has a prompt; an empty prompt still leaves the flow's own prompt in place.
 func (s Selection) SystemPrompt() string {
 	persona := strings.TrimSpace(s.Team.PersonaPrompt)
 	if s.SalesTeam != nil && s.Agent.IsSales() {
 		persona = strings.TrimSpace(s.SalesTeam.PersonaPrompt)
 	}
 	prompt := s.Agent.SystemPrompt
-	if s.Agent.HasPlaybooks() {
-		prompt = s.Agent.withPlaybookIndex(prompt)
+	if persona != "" && strings.TrimSpace(prompt) == "" {
+		prompt = persona
+	} else if persona != "" {
+		prompt = persona + "\n\n" + prompt
 	}
-	if persona == "" {
-		return prompt
+	if s.Agent.GuidesOnDemand() && strings.TrimSpace(prompt) != "" {
+		prompt = agentCorePrompt + "\n\n" + prompt
 	}
-	if strings.TrimSpace(prompt) == "" {
-		return persona
-	}
-	return persona + "\n\n" + prompt
+	return prompt
 }
 
 // FlowFor returns the Langflow flow the agent runs on for tier: its own

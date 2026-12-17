@@ -199,7 +199,11 @@ func ERPMCP(c *gin.Context) {
 		return
 	}
 
+	var turn mcpTurn
 	reply := func(result gin.H) {
+		if req.Method == "tools/call" && toolStatus != "blocked" && !turn.invalid {
+			result = withJITGuides(c.Request.Context(), tenantID, agentType, permissionToken, turn.permissions, toolName, result)
+		}
 		if timing != nil {
 			timing.outcome = "ok"
 			if failed, _ := result["isError"].(bool); failed {
@@ -211,7 +215,7 @@ func ERPMCP(c *gin.Context) {
 	}
 	// A turn that runs as a specialist agent carries the agent's tool list
 	// in its signed permission token: list and serve only those tools.
-	turn := verifiedMCPTurn(tenantID, agentType, permissionToken)
+	turn = verifiedMCPTurn(tenantID, agentType, permissionToken)
 	if p := turn.permissions; p != nil && p.ZaloGroupID != "" && db.DB != nil && !p.DryRun {
 		if !liveZaloGroupGrant(c.Request.Context(), p, false) {
 			turn = mcpTurn{invalid: true}
@@ -234,10 +238,10 @@ func ERPMCP(c *gin.Context) {
 		reply(gin.H{})
 	case "tools/list":
 		listed := turn.filter(erpMCPListedTools(tenantID, agentType, preview, personalComplaint))
-		// A preview credential can list playbooks only when the signed grant
-		// explicitly allows them for a concrete agent.
+		// A preview credential lists the guide tool only when the signed grant
+		// gives it to a concrete agent.
 		if preview && turn.permissions != nil &&
-			turn.permissions.AgentKey != "" && turn.permissions.AgentPlaybookID != "" &&
+			turn.permissions.AgentKey != "" && turn.permissions.AgentGuideID != "" &&
 			turn.permissions.ToolAllowed(agents.ToolReadAgentPlaybook) {
 			listed = append(listed, agentPlaybookMCPTool())
 		}
@@ -323,7 +327,7 @@ func ERPMCP(c *gin.Context) {
 			return
 		}
 		if params.Name == agents.ToolReadAgentPlaybook {
-			reply(handleAgentPlaybookTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Arguments))
+			reply(handleAgentPlaybookTool(c.Request.Context(), tenantID, agentType, permissionToken, turn.permissions, params.Arguments))
 			return
 		}
 		if params.Name == complaintMCPToolName && (!preview || personalComplaint) {
@@ -620,7 +624,7 @@ func (t mcpTurn) filter(tools []erpMCPTool) []erpMCPTool {
 	}
 	out := make([]erpMCPTool, 0, len(tools))
 	for _, tool := range tools {
-		if tool.Name == agents.ToolReadAgentPlaybook && (t.permissions.AgentKey == "" || t.permissions.AgentPlaybookID == "") {
+		if tool.Name == agents.ToolReadAgentPlaybook && (t.permissions.AgentKey == "" || t.permissions.AgentGuideID == "") {
 			continue
 		}
 		if isKiotVietReconcileTool(tool) && (t.permissions.VerifiedZaloCustomerID == "" || t.permissions.DryRun || t.permissions.Simulate) {

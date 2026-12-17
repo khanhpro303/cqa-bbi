@@ -23,12 +23,14 @@ func WithKnowledgeGrounding(tenantID, prompt string) string {
 }
 
 // RestrictToKnowledge enforces a document-only grant even when the flow's
-// MCP server supplies its own agent credential.
+// MCP server supplies its own agent credential. Agent playbooks can contain
+// operational guidance outside the document audience, so clear that grant.
 func (p *GroupPermissionContext) RestrictToKnowledge() {
 	allowed := p.ToolAllowed("search_knowledge")
 	if p.AgentKey == "" {
 		p.AgentKey = "knowledge-only"
 	}
+	p.AgentGuideID = ""
 	p.AgentTools = nil
 	if allowed {
 		p.AgentTools = []string{"search_knowledge"}

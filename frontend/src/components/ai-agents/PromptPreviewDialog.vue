@@ -114,12 +114,13 @@ function sourceLabel(part: PromptPart) {
       ? t('ag_prompt_source_custom_tools', { tools: part.tools.map(toolLabel).join(', ') })
       : t('ag_prompt_source_custom')
     case 'context': return t('ag_prompt_source_context')
+    case 'guide': return t('ag_prompt_source_guide')
     default: return t('ag_prompt_source_shared')
   }
 }
 
 function sourceColor(source: string) {
-  return ({ agent: 'primary', shared: 'indigo', tool: 'teal', custom: 'deep-orange', context: 'grey' } as Record<string, string>)[source] || 'grey'
+  return ({ agent: 'primary', shared: 'indigo', tool: 'teal', custom: 'deep-orange', context: 'grey', guide: 'purple' } as Record<string, string>)[source] || 'grey'
 }
 
 async function load() {

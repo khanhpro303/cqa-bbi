@@ -281,7 +281,13 @@ func withBudgetFeedback(text string, feedback budgetFeedback) string {
 // token carries it) and that the agent has. Without an agent token the MCP
 // server serves nothing, so the agent answers without tools.
 func (r *Runtime) agentTools(ctx context.Context, in agents.RunInput) ([]ai.ToolSpec, error) {
-	if len(in.Agent.Tools) == 0 {
+	// The guide tool is never ticked: an agent that reads its guides on
+	// demand has it (Selection.ApplyTo signs it into the permission token).
+	guides := in.Agent.GuidesOnDemand()
+	allowed := func(name string) bool {
+		return in.Agent.HasTool(name) || (guides && name == agents.ToolReadAgentPlaybook)
+	}
+	if len(in.Agent.Tools) == 0 && !(guides && in.Agent.HasPlaybooks()) {
 		return nil, nil
 	}
 	if in.AgentToken == "" || r.Tools == nil {
@@ -294,7 +300,7 @@ func (r *Runtime) agentTools(ctx context.Context, in agents.RunInput) ([]ai.Tool
 	}
 	out := make([]ai.ToolSpec, 0, len(listed))
 	for _, t := range listed {
-		if in.Agent.HasTool(t.Name) {
+		if allowed(t.Name) {
 			out = append(out, t)
 		}
 	}

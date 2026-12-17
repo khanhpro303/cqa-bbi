@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,7 +51,7 @@ func TestPersonalZaloDirectGrantUsesAgent(t *testing.T) {
 		}}
 	}
 	grant, err = preparePersonalZaloDirectGrant(ctx, cfg, req, customer, flow, "s", settings, plan("debt-flow"), false)
-	if err != nil || grant.prompt != "Xưng em.\n\nTra công nợ." || grant.flowID != "debt-flow" ||
+	if err != nil || !strings.HasPrefix(grant.prompt, "CÁCH LÀM VIỆC") || !strings.HasSuffix(grant.prompt, "Xưng em.\n\nTra công nợ.") || grant.flowID != "debt-flow" ||
 		grant.permission == "" || grant.agentToken == "" || grant.advicePermissions != nil || grant.turnID != "" {
 		t.Fatalf("agent grant = %+v %v", grant, err)
 	}
@@ -70,8 +71,13 @@ func TestPersonalZaloDirectGrantUsesAgent(t *testing.T) {
 	}
 	stock := plan("debt-flow")
 	stock.Selection.Agent.Tools = []string{"search_products"}
-	if g, err := preparePersonalZaloDirectGrant(ctx, cfg, req, customer, flow, "s", settings, stock, false); err != nil || !g.productAdvice {
-		t.Errorf("product agent: product advice %t, %v", g.productAdvice, err)
+	// On demand, the product advice rules are a guide, not a prompt block.
+	if g, err := preparePersonalZaloDirectGrant(ctx, cfg, req, customer, flow, "s", settings, stock, false); err != nil || g.productAdvice || !g.guidesOnDemand {
+		t.Errorf("on-demand product agent: product advice %t, guides on demand %t, %v", g.productAdvice, g.guidesOnDemand, err)
+	}
+	stock.Selection.Agent.Options.InlineGuides = true
+	if g, err := preparePersonalZaloDirectGrant(ctx, cfg, req, customer, flow, "s", settings, stock, false); err != nil || !g.productAdvice || g.guidesOnDemand {
+		t.Errorf("inline product agent: product advice %t, %v", g.productAdvice, err)
 	}
 	if g, _ := preparePersonalZaloDirectGrant(ctx, cfg, req, customer, flow, "s", settings, agents.Plan{Mode: agents.ModeLegacy}, false); !g.showImages || !g.productAdvice {
 		t.Errorf("AI Engine bot lost rules: images %t, product advice %t", g.showImages, g.productAdvice)
@@ -99,7 +105,7 @@ func TestPersonalZaloAgentScopeForGroupAndGuestDraft(t *testing.T) {
 		ThreadID: "group-1", SenderID: "sender-1",
 	}
 	plan := agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Agent: agents.Agent{
-		Key: "bao-hanh", Tools: []string{"search_knowledge", "complaint_record"}, KnowledgeTags: []string{"bảo hành"},
+		ID: "agent", Key: "bao-hanh", Tools: []string{"search_knowledge", "complaint_record"}, KnowledgeTags: []string{"bảo hành"},
 	}}}
 
 	permissionToken, agentToken, err := personalZaloAgentScope(cfg, req, "public", plan, true)
@@ -108,8 +114,19 @@ func TestPersonalZaloAgentScopeForGroupAndGuestDraft(t *testing.T) {
 	}
 	permission, err := engine.VerifyPermissionToken(permissionToken, stockFixtureSigningKey)
 	if err != nil || permission.AgentKey != "bao-hanh" || !permission.DryRun || !permission.PersonalZalo ||
-		len(permission.Groups) != 0 || permission.CustomerCode != "" || len(permission.KnowledgeTags) != 1 {
+		len(permission.Groups) != 0 || permission.CustomerCode != "" || len(permission.KnowledgeTags) != 1 ||
+		permission.AgentGuideID != "" || !slices.Equal(permission.AgentTools, []string{"search_knowledge"}) {
 		t.Fatalf("group/draft permission = %+v %v", permission, err)
+	}
+	directReq := req
+	directReq.ThreadType = personalZaloThreadUser
+	directToken, _, err := personalZaloAgentScope(cfg, directReq, "public", plan, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directPermission, err := engine.VerifyPermissionToken(directToken, stockFixtureSigningKey)
+	if err != nil || directPermission.AgentGuideID != "" || !slices.Equal(directPermission.AgentTools, []string{"search_knowledge"}) {
+		t.Fatalf("direct guest draft permission = %+v %v", directPermission, err)
 	}
 	if legacyPermission, legacyToken, legacyErr := personalZaloAgentScope(cfg, req, "public", agents.Plan{Mode: agents.ModeLegacy}, true); legacyErr != nil || legacyPermission != "" || legacyToken != "" {
 		t.Fatalf("legacy scope changed = %q %q %v", legacyPermission, legacyToken, legacyErr)

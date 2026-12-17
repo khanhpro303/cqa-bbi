@@ -208,8 +208,15 @@ type productLookupPayload struct {
 
 func decodeProductLookupPayload(t *testing.T, label string, result productLookupMCPResult) productLookupPayload {
 	t.Helper()
-	if result.IsError || len(result.Content) != 1 {
+	if result.IsError || len(result.Content) == 0 {
 		t.Fatalf("%s failed: %+v", label, result)
+	}
+	// Items after the data are the guides an on-demand agent gets with its
+	// first call of a tool (withJITGuides).
+	for _, extra := range result.Content[1:] {
+		if !strings.HasPrefix(extra.Text, "<huong_dan_nghiep_vu ") {
+			t.Fatalf("%s returned an unexpected content item: %+v", label, result)
+		}
 	}
 	payload := productLookupPayload{Raw: result.Content[0].Text}
 	if err := json.Unmarshal([]byte(payload.Raw), &payload); err != nil {

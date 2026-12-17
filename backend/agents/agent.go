@@ -71,8 +71,11 @@ type Options struct {
 	// start the guided mission-assignment workflow for this Sales agent.
 	AssignmentChannelID string `json:"assignment_channel_id,omitempty"`
 	// Playbooks are administrator-authored procedures fetched one topic at
-	// a time by the answering agent. Only their index enters the base prompt.
+	// a time by the answering agent. Only their index enters the prompt.
 	Playbooks map[string]Playbook `json:"playbooks,omitempty"`
+	// InlineGuides puts the AI Engine rules of the agent's tools back in its
+	// prompt on every turn, as before guides were read on demand (rollback).
+	InlineGuides bool `json:"inline_guides,omitempty"`
 }
 
 // Agent is a decoded models.AIAgent.

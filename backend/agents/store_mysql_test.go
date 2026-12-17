@@ -89,7 +89,9 @@ func TestAgentsLifecycleMySQL(t *testing.T) {
 			if err != nil || plan.Mode != ModeAgent || plan.Selection.Agent.Key != want.key {
 				t.Fatalf("%s plan on %s = %+v %v", tier, ch, plan, err)
 			}
-			if got := plan.BasePrompt("unused"); got != want.prompt {
+			// A migrated agent keeps its prompt, after the core prompt of an
+			// agent that reads its guides on demand.
+			if got := plan.BasePrompt("unused"); got != agentCorePrompt+"\n\n"+want.prompt {
 				t.Errorf("%s prompt changed by migration: %q", tier, got)
 			}
 			if len(plan.Selection.Agent.Tools) != len(AllToolNames()) || plan.Selection.Agent.LangflowFlowID != "" {
@@ -115,7 +117,7 @@ func TestAgentsLifecycleMySQL(t *testing.T) {
 
 	plan, err := PlanTurn(ctx, tenantID, personal, TierPublic)
 	if err != nil || plan.Mode != ModeAgent || plan.Selection.Agent.Key != "cong-no" ||
-		plan.BasePrompt("") != "Xưng em.\n\nChỉ trả lời về công nợ." || plan.Allows(ToolComplaintRecord) {
+		plan.BasePrompt("") != agentCorePrompt+"\n\nXưng em.\n\nChỉ trả lời về công nợ." || plan.Allows(ToolComplaintRecord) {
 		t.Errorf("debt plan = %+v %v", plan, err)
 	}
 	// The debt team has no staff agent: staff on that account get people.

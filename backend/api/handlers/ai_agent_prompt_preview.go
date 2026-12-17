@@ -41,7 +41,8 @@ var previewContextParts = []struct{ key, when string }{
 // POST /tenants/:tenantId/ai-agents/prompt-preview
 //
 //	{"kind", "audience", "tools": [...], "system_prompt", "team_id"}
-//	{"agent_id"} is optional and loads the saved agent's playbook index.
+//	{"agent_id"} is optional and loads the saved agent's playbooks and
+//	guide mode (on demand or inline).
 func AIAgentPromptPreview(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
 	var req struct {
@@ -68,7 +69,7 @@ func AIAgentPromptPreview(c *gin.Context) {
 			agent.Tools = append(agent.Tools, t)
 		}
 	}
-	if req.AgentID != "" && slices.Contains(agent.Tools, agents.ToolReadAgentPlaybook) {
+	if req.AgentID != "" {
 		saved, err := agents.GetAgent(ctx, tenantID, req.AgentID)
 		if err != nil {
 			agentError(c, "get prompt preview agent", err)
@@ -81,6 +82,7 @@ func AIAgentPromptPreview(c *gin.Context) {
 			return
 		}
 		agent.Options.Playbooks = saved.Options.Playbooks
+		agent.Options.InlineGuides = saved.Options.InlineGuides
 	}
 	selection := agents.Selection{Agent: agent}
 	switch {
@@ -142,6 +144,15 @@ func buildPromptPreview(ctx context.Context, tenantID string, plan agents.Plan, 
 		KnowledgeImages: plan.UsesRule(engine.PromptKnowledgeImages),
 	}, func(part agents.PromptPart) { out.Parts = append(out.Parts, part) })
 
+	// Guides are not in the prompt: the agent reads each one on demand, or
+	// gets it with the first result of a tool it is about.
+	guideTurn := agents.GuideTurn{TenantID: tenantID, Permissions: &scope}
+	for _, g := range plan.Guides(tenantID, false) {
+		if text := g.Render(guideTurn); text != "" {
+			out.Context = append(out.Context, agents.PromptPart{Key: "guide:" + g.Key, Title: g.Summary, Source: "guide", Tools: g.JITTools,
+				When: "Agent tự đọc qua " + agents.ToolReadAgentPlaybook + " (topic " + g.Key + ") khi cần, hoặc nhận kèm kết quả lần đầu gọi công cụ liên quan.", Text: text})
+		}
+	}
 	for _, cp := range previewContextParts {
 		if !plan.UsesRule(cp.key) {
 			continue

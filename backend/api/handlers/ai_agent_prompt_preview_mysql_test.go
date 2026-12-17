@@ -66,9 +66,19 @@ func TestAIAgentPromptPreviewMySQL(t *testing.T) {
 	stock := preview(map[string]any{"audience": "customer", "system_prompt": "Bạn tư vấn hàng.",
 		"tools": []string{"search_products", "search_product_variants", "inventory_by_sku", "not_a_tool"}})
 	got = keys(stock.Parts)
-	for _, want := range []string{"erp_lookup", engine.PromptZaloStockFollowUp, engine.PromptOrderRequest} {
-		if !slices.Contains(got, want) {
-			t.Fatalf("stock agent misses %s: %v", want, got)
+	// The stock agent reads its rules on demand: the prompt lists them and
+	// the preview shows each guide apart, as read through MCP.
+	if !slices.Contains(got, agents.GuideIndexKey) {
+		t.Fatalf("stock agent misses its guide index: %v", got)
+	}
+	for _, inline := range []string{"erp_lookup", engine.PromptZaloStockFollowUp, engine.PromptOrderRequest, engine.PromptProductAdvice} {
+		if slices.Contains(got, inline) {
+			t.Fatalf("stock agent still inlines %s: %v", inline, got)
+		}
+	}
+	for _, want := range []string{"guide:san-pham", "guide:dat-hang", "guide:tu-van-san-pham"} {
+		if !slices.Contains(keys(stock.Context), want) {
+			t.Fatalf("stock agent preview misses %s: %v", want, keys(stock.Context))
 		}
 	}
 	if stock.Chars <= sales.Chars {
@@ -89,17 +99,16 @@ func TestAIAgentPromptPreviewMySQL(t *testing.T) {
 		"agent_id": bookAgent.ID, "audience": "customer", "system_prompt": "Vai trò đang sửa.",
 		"tools": []string{agents.ToolReadAgentPlaybook},
 	})
-	base := withPlaybook.Parts[0].Text
-	if !strings.Contains(base, "Vai trò đang sửa.") || !strings.Contains(base, "service") ||
-		!strings.Contains(base, "Bảo hành và đổi trả") || strings.Contains(base, "NỘI DUNG PLAYBOOK") ||
-		strings.Contains(base, "Vai trò đang lưu.") {
-		t.Fatalf("playbook preview leaked content or ignored draft role: %q", base)
+	var base strings.Builder
+	for _, part := range withPlaybook.Parts {
+		base.WriteString(part.Text + "\n")
 	}
-	withoutTool := preview(map[string]any{
-		"agent_id": bookAgent.ID, "audience": "customer", "system_prompt": "Vai trò đang sửa.", "tools": []string{},
-	})
-	if strings.Contains(withoutTool.Parts[0].Text, "Bảo hành và đổi trả") {
-		t.Fatalf("playbook index shown without the draft tool: %q", withoutTool.Parts[0].Text)
+	if !strings.Contains(base.String(), "Vai trò đang sửa.") || !strings.Contains(base.String(), "- service: Bảo hành và đổi trả") ||
+		strings.Contains(base.String(), "NỘI DUNG PLAYBOOK") || strings.Contains(base.String(), "Vai trò đang lưu.") {
+		t.Fatalf("playbook preview leaked content or ignored draft role: %q", base.String())
+	}
+	if !slices.Contains(keys(withPlaybook.Context), "guide:service") {
+		t.Fatalf("the preview does not show the playbook as read on demand: %v", keys(withPlaybook.Context))
 	}
 
 	salesAgent, err := agents.SaveAgent(t.Context(), tenant, "owner", agents.Agent{

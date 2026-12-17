@@ -149,7 +149,9 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 				tweak, _ := value.(map[string]any)
 				if prompt, ok := tweak["system_prompt"].(string); ok {
 					prompts++
-					if !strings.HasPrefix(prompt, "Xưng em, gọi anh/chị.\n\nBạn là bot kho.") || !strings.Contains(prompt, "QUY TẮC TRA GIÁ, MÃ SKU VÀ TỒN KHO") {
+					// The agent reads its stock rules on demand: the prompt lists the topic only.
+					if !strings.Contains(prompt, "Xưng em, gọi anh/chị.\n\nBạn là bot kho.") || !strings.Contains(prompt, "- san-pham:") ||
+						strings.Contains(prompt, "QUY TẮC TRA GIÁ, MÃ SKU VÀ TỒN KHO") {
 						t.Errorf("agent prompt = %q", prompt)
 					}
 					if strings.Count(prompt, "## Khi lượt chat chưa thể tra cứu khuyến mãi B2B") != 1 {
@@ -162,7 +164,8 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 			}
 			permissions, err := engine.VerifyPermissionToken(req.Header.Get("X-Langflow-Global-Var-ERP_PERMISSION_TOKEN"), key)
 			if err != nil || permissions.AgentType != "public" || permissions.AgentKey != "kho" ||
-				strings.Join(permissions.AgentTools, ",") != "inventory_by_sku,search_products" ||
+				strings.Join(permissions.AgentTools, ",") != "inventory_by_sku,search_products,"+agents.ToolReadAgentPlaybook ||
+				permissions.AgentGuideID != "agent-kho" ||
 				!permissions.ToolAllowed("inventory_by_sku") || permissions.ToolAllowed("lookup_debt") {
 				t.Errorf("agent turn permissions = %+v, %v", permissions, err)
 			}
@@ -245,12 +248,13 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 	}
 	in := runtime.inputs[0]
 	if in.Agent.Key != "kho" || in.Tier != agents.TierPublic || !strings.HasPrefix(in.Input, question) ||
-		!strings.HasPrefix(in.SystemPrompt, "Xưng em, gọi anh/chị.\n\nBạn là bot kho.") {
+		!strings.HasPrefix(in.SystemPrompt, "CÁCH LÀM VIỆC") || !strings.Contains(in.SystemPrompt, "Xưng em, gọi anh/chị.\n\nBạn là bot kho.") {
 		t.Errorf("native run input = %+v", in)
 	}
-	// The stock agent gets the stock rules; see the debt agent below.
-	if !strings.Contains(in.SystemPrompt, "QUY TẮC TRA GIÁ, MÃ SKU VÀ TỒN KHO") || !strings.Contains(in.SystemPrompt, "QUY TẮC TRẢ LỜI TỒN KHO CHO KHÁCH HÀNG") {
-		t.Errorf("stock agent prompt lacks the stock rules: %q", in.SystemPrompt)
+	// The stock agent lists its stock guide and reads it on demand; see the
+	// debt agent below.
+	if !strings.Contains(in.SystemPrompt, "- san-pham:") || strings.Contains(in.SystemPrompt, "QUY TẮC TRẢ LỜI TỒN KHO CHO KHÁCH HÀNG") {
+		t.Errorf("stock agent prompt does not list its guide or still inlines it: %q", in.SystemPrompt)
 	}
 	permissions, err := engine.VerifyPermissionToken(in.PermissionToken, key)
 	if err != nil || permissions.AgentKey != "kho" || !permissions.ToolAllowed("inventory_by_sku") || permissions.ToolAllowed("lookup_debt") {
@@ -289,7 +293,8 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 		!strings.Contains(routerInput, "Tin mới: "+question) {
 		t.Errorf("coordinator prompt %q, input %q", routerPrompt, routerInput)
 	}
-	if in := runtime.inputs[1]; in.Agent.Key != "cong-no" || !strings.HasPrefix(in.SystemPrompt, "Xưng em, gọi anh/chị.\n\nBạn là bot công nợ.") {
+	if in := runtime.inputs[1]; in.Agent.Key != "cong-no" || !strings.Contains(in.SystemPrompt, "Xưng em, gọi anh/chị.\n\nBạn là bot công nợ.") ||
+		!strings.Contains(in.SystemPrompt, "- cong-no:") || strings.Contains(in.SystemPrompt, "- san-pham:") {
 		t.Errorf("routed run input = %+v", in)
 	} else if strings.Contains(in.SystemPrompt, "QUY TẮC TRẢ LỜI KHI THIẾU DỮ LIỆU") || strings.Contains(in.SystemPrompt, "TỒN KHO CHO KHÁCH HÀNG") ||
 		strings.Contains(in.SystemPrompt, "[KB_IMAGE:") || strings.Contains(in.SystemPrompt, "TƯ VẤN TÍNH NĂNG SẢN PHẨM") {

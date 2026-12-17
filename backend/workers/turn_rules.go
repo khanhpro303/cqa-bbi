@@ -54,7 +54,11 @@ func AddTurnRules(input, prompt string, r TurnRules, record func(agents.PromptPa
 			record(part)
 		}
 	}
-	if r.ERP != nil {
+	// An agent that reads its guides on demand gets the ERP, product advice
+	// and order rules from read_agent_playbook (agents.Plan.Guides), and the
+	// B2B promotion rules from the lookup_b2b_promotions tool description.
+	onDemand := r.Plan.GuidesOnDemand()
+	if r.ERP != nil && !onDemand {
 		lookup := ""
 		if r.Promotion != nil {
 			lookup = r.Promotion.Lookup
@@ -64,9 +68,11 @@ func AddTurnRules(input, prompt string, r TurnRules, record func(agents.PromptPa
 		})
 	}
 	if r.ProductAdvice {
-		step(ruleStep(engine.PromptProductAdvice), func() {
-			input, prompt = engine.AddProductAdviceInstruction(r.TenantID, input, prompt)
-		})
+		if !onDemand {
+			step(ruleStep(engine.PromptProductAdvice), func() {
+				input, prompt = engine.AddProductAdviceInstruction(r.TenantID, input, prompt)
+			})
+		}
 		if advice := strings.TrimSpace(r.Advice); advice != "" {
 			step(agents.PromptPart{Key: "product_advice_context", Title: "Ghi chú sản phẩm tìm được cho tin nhắn", Source: "context"}, func() {
 				if prompt != "" {

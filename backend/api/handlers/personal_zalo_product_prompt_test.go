@@ -172,6 +172,9 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 		wantAgentKey  string
 		wantDraftRule bool
 		wantOrderRule bool
+		// onDemand: the agent reads its rules with read_agent_playbook, so
+		// the prompt lists the guides and inlines none of them.
+		onDemand bool
 	}{
 		{name: "chatbot agents off", resources: true, wantRule: true, wantBase: basePrompt, wantOrderRule: true},
 		{name: "chatbot agent on", agent: true, tools: productTools, resources: true, wantRule: true, wantBase: agentPrompt, wantAgentKey: "product-lookup", wantOrderRule: true},
@@ -181,6 +184,8 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 		{name: "internbot agent on", draft: true, agent: true, tools: productTools, resources: true, wantRule: true, wantBase: agentPrompt, wantAgentKey: "product-lookup", wantDraftRule: true, wantOrderRule: true},
 		{name: "internbot agent without product tools", draft: true, agent: true, tools: []string{"lookup_debt"}, resources: true, wantBase: agentPrompt, wantAgentKey: "product-lookup"},
 		{name: "internbot product tools without product resources", draft: true, agent: true, tools: productTools, wantBase: agentPrompt, wantAgentKey: "product-lookup", wantOrderRule: true},
+		{name: "chatbot agent reading guides on demand", agent: true, onDemand: true, tools: productTools, resources: true, wantBase: agentPrompt, wantAgentKey: "product-lookup"},
+		{name: "internbot agent reading guides on demand", draft: true, agent: true, onDemand: true, tools: productTools, resources: true, wantBase: agentPrompt, wantAgentKey: "product-lookup"},
 	}
 
 	for _, test := range tests {
@@ -192,6 +197,7 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 				agent := agents.Agent{
 					ID: "product-lookup-agent", Key: "product-lookup", Audience: agents.AudienceCustomer,
 					SystemPrompt: agentPrompt, Tools: append([]string(nil), test.tools...), IsActive: true,
+					Options: agents.Options{InlineGuides: !test.onDemand},
 				}
 				plan = agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Agent: agent, Candidates: []agents.Agent{agent}}}
 			}
@@ -231,8 +237,16 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 			if captured.permission.AgentKey != test.wantAgentKey {
 				t.Errorf("signed agent key = %q, want %q", captured.permission.AgentKey, test.wantAgentKey)
 			}
-			if test.agent && !equalStringSets(captured.permission.AgentTools, test.tools) {
-				t.Errorf("signed tools = %v, want %v", captured.permission.AgentTools, test.tools)
+			wantTools := test.tools
+			if test.onDemand {
+				wantTools = append(slices.Clone(test.tools), agents.ToolReadAgentPlaybook)
+				if captured.permission.AgentGuideID != "product-lookup-agent" || !strings.Contains(captured.prompt, "- san-pham:") ||
+					!strings.Contains(captured.prompt, agents.ToolReadAgentPlaybook) {
+					t.Errorf("on-demand agent lacks its guide grant or index: guide=%q\n%s", captured.permission.AgentGuideID, captured.prompt)
+				}
+			}
+			if test.agent && !equalStringSets(captured.permission.AgentTools, wantTools) {
+				t.Errorf("signed tools = %v, want %v", captured.permission.AgentTools, wantTools)
 			}
 			for _, resource := range []string{"products", "inventory"} {
 				allowed, scope, _ := captured.permission.IsResourceAllowed(resource)

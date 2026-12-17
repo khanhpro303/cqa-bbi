@@ -107,9 +107,10 @@ type GroupPermissionContext struct {
 	// the single-bot behaviour where the tier's tools are all available.
 	AgentKey   string   `json:"agent_key,omitempty"`
 	AgentTools []string `json:"agent_tools,omitempty"`
-	// AgentPlaybookID binds the playbook grant to this exact agent, even if
-	// the original agent is deleted and its key is later reused.
-	AgentPlaybookID string `json:"agent_playbook_id,omitempty"`
+	// AgentGuideID is set when the agent reads its guides on demand
+	// (read_agent_playbook). It binds them to this exact agent, even if the
+	// original agent is deleted and its key is later reused.
+	AgentGuideID string `json:"agent_guide_id,omitempty"`
 	// SePayLangflow fields are set only for the live verified staff turn that
 	// owns the Langflow execution. No model argument can set them.
 	SePayLangflowTurnID  string `json:"sepay_langflow_turn_id,omitempty"`

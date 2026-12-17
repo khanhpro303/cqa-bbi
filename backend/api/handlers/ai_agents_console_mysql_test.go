@@ -168,7 +168,8 @@ func TestAIAgentTestConsoleMySQL(t *testing.T) {
 		t.Fatalf("reply = %d %v", w.Code, out)
 	}
 	in := runtime.inputs[0]
-	if in.Agent.Key != "cong-no" || in.Tier != agents.TierPublic || !strings.HasPrefix(in.SystemPrompt, "Xưng em.\n\nBạn là bot công nợ.") {
+	if in.Agent.Key != "cong-no" || in.Tier != agents.TierPublic || !strings.HasPrefix(in.SystemPrompt, "CÁCH LÀM VIỆC") ||
+		!strings.Contains(in.SystemPrompt, "Xưng em.\n\nBạn là bot công nợ.") || !strings.Contains(in.SystemPrompt, "- cong-no:") {
 		t.Errorf("console run = %+v", in)
 	}
 	scope, err := engine.VerifyPermissionToken(in.PermissionToken, stockFixtureSigningKey)

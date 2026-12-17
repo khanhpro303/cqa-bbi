@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -18,9 +19,13 @@ func (s Selection) ApplyTo(p *engine.GroupPermissionContext) {
 	p.AgentKey = s.Agent.Key
 	p.AgentTools = append([]string{}, s.Agent.Tools...)
 	p.KnowledgeTags = append([]string(nil), s.Agent.KnowledgeTags...)
-	p.AgentPlaybookID = ""
-	if s.Agent.HasPlaybooks() {
-		p.AgentPlaybookID = s.Agent.ID
+	p.AgentGuideID = ""
+	if s.Agent.GuidesOnDemand() {
+		// The guide tool comes with on-demand guides: it is not ticked.
+		p.AgentGuideID = s.Agent.ID
+		if !slices.Contains(p.AgentTools, ToolReadAgentPlaybook) {
+			p.AgentTools = append(p.AgentTools, ToolReadAgentPlaybook)
+		}
 	}
 }
 
