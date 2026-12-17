@@ -184,7 +184,7 @@ func TestCarrierInboxMySQL(t *testing.T) {
 				ref = booking.ClientRef
 			}
 			return inboxJSON(map[string]any{"code": 200, "data": map[string]any{
-				"order_code": code, "client_order_code": ref, "shop_id": shop, "status": status,
+				"order_code": code, "client_order_code": ref, "shop_id": shop, "status": status, "payment_type_id": 1, "cod_amount": 0,
 				"updated_date": time.Unix(modified.Load(), 0).UTC().Format(time.RFC3339),
 			}})
 		case strings.HasSuffix(path, "/soc"):
@@ -193,7 +193,7 @@ func TestCarrierInboxMySQL(t *testing.T) {
 			}})
 		case strings.HasSuffix(path, "/services/shipment/v2/APP-GHTK"):
 			return inboxJSON(map[string]any{"success": true, "order": map[string]any{
-				"label_id": "APP-GHTK", "partner_id": "", "status": "4", "ship_money": 19300, "modified": "2026-12-13 10:40:00",
+				"label_id": "APP-GHTK", "partner_id": "", "status": "4", "ship_money": 19300, "is_freeship": "1", "pick_money": 0, "modified": "2026-12-13 10:40:00",
 			}})
 		case strings.HasSuffix(path, "/getOrder"):
 			if req.URL.Query().Get("code") != "VNPOST-APP-REF" {
@@ -248,7 +248,7 @@ func TestCarrierInboxMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rows, err := service.List(ctx, tenant)
+	rows, err := service.List(ctx, tenant, "")
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("expected exactly 1 stored shipment, got %d (%v)", len(rows), err)
 	}
@@ -448,5 +448,63 @@ func TestCarrierInboxMySQL(t *testing.T) {
 			Count(&count).Error; err != nil || count != 1 {
 			t.Fatalf("booking and webhook created %d shipments (%v)", count, err)
 		}
+	}
+}
+
+func TestDropshipSearchFindsOlderShipmentsByExactTenantReference(t *testing.T) {
+	dsn := os.Getenv("CQA_DROPSHIP_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_DROPSHIP_TEST_MYSQL_DSN not set")
+	}
+	database, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := database.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := database.AutoMigrate(&models.DropshipShipment{}); err != nil {
+		t.Fatal(err)
+	}
+	tenant, otherTenant := uuid.NewString(), uuid.NewString()
+	now := time.Now()
+	old := models.DropshipShipment{
+		ID: uuid.NewString(), TenantID: tenant, ConnectionID: uuid.NewString(), RequestID: uuid.NewString(),
+		ClientRef: "DS-OLD", OrderReference: "ORDER-OLD", CarrierReference: "CARRIER-OLD", CarrierCode: "TRACK-OLD",
+		CreatedAt: now.Add(-time.Hour),
+	}
+	other := old
+	other.ID, other.TenantID, other.ConnectionID = uuid.NewString(), otherTenant, uuid.NewString()
+	rows := []models.DropshipShipment{old, other}
+	for i := range 251 {
+		id := uuid.NewString()
+		rows = append(rows, models.DropshipShipment{
+			ID: id, TenantID: tenant, ConnectionID: old.ConnectionID, RequestID: id, ClientRef: id,
+			OrderReference: id, CreatedAt: now.Add(time.Duration(i) * time.Second),
+		})
+	}
+	if err := database.CreateInBatches(&rows, 100).Error; err != nil {
+		t.Fatal(err)
+	}
+	service := New(database, "")
+	recent, err := service.List(t.Context(), tenant, "")
+	if err != nil || len(recent) != 250 {
+		t.Fatalf("recent window: count=%d error=%v", len(recent), err)
+	}
+	for _, row := range recent {
+		if row.ID == old.ID {
+			t.Fatal("old record unexpectedly in recent window")
+		}
+	}
+	for _, ref := range []string{old.OrderReference, old.ClientRef, old.CarrierReference, old.CarrierCode} {
+		found, err := service.List(t.Context(), tenant, " "+ref+" ")
+		if err != nil || len(found) != 1 || found[0].ID != old.ID {
+			t.Fatalf("search %s: count=%d error=%v", ref, len(found), err)
+		}
+	}
+	if found, err := service.List(t.Context(), tenant, "TRACK"); err != nil || len(found) != 0 {
+		t.Fatalf("partial match: count=%d error=%v", len(found), err)
 	}
 }

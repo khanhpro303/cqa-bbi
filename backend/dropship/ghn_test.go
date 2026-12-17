@@ -30,7 +30,7 @@ func TestGHNBooksSenderPaidAndReadsVerifiedOrder(t *testing.T) {
 			if req.URL.Query().Get("client_order_code") != "ref" {
 				t.Error("wrong lookup reference")
 			}
-			_, _ = w.Write([]byte(`{"code":200,"data":{"order_code":"B044","client_order_code":"ref","shop_id":36,"status":"delivered"}}`))
+			_, _ = w.Write([]byte(`{"code":200,"data":{"order_code":"B044","client_order_code":"ref","shop_id":36,"status":"delivered","payment_type_id":1,"cod_amount":0}}`))
 		case "/soc":
 			_, _ = w.Write([]byte(`{"code":200,"data":{"order_code":"B044","detail":{"total":21200}}}`))
 		default:
@@ -39,7 +39,7 @@ func TestGHNBooksSenderPaidAndReadsVerifiedOrder(t *testing.T) {
 	}))
 	defer server.Close()
 	created, err := createGHN(t.Context(), server.Client(), server.URL, "fixture-token", "36", "ref", Input{})
-	if err != nil || created.Code != "B044" || created.Fee == nil || *created.Fee != 19200 {
+	if err != nil || created.Code != "B044" || created.Fee != nil {
 		t.Fatalf("createGHN() = %+v, %v", created, err)
 	}
 	verified, err := lookupGHN(t.Context(), server.Client(), server.URL, "fixture-token", "36", "ref")

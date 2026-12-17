@@ -65,7 +65,7 @@ func RegisterDropshipRoutes(public, tenant *gin.RouterGroup, encryptionKey strin
 		dropshipReply(c, gin.H{"shipment": row}, err)
 	})
 	shipping.GET("/shipments", read, func(c *gin.Context) {
-		rows, err := service().List(c.Request.Context(), middleware.GetTenantID(c))
+		rows, err := service().List(c.Request.Context(), middleware.GetTenantID(c), c.Query("q"))
 		dropshipReply(c, gin.H{"shipments": rows}, err)
 	})
 	shipping.POST("/shipments", write, func(c *gin.Context) {

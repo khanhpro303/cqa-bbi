@@ -54,11 +54,13 @@ type Input struct {
 }
 
 type CarrierOrder struct {
-	Code      string
-	Reference string
-	Status    string
-	Fee       *int64
-	UpdatedAt *time.Time
+	Code                 string
+	Reference            string
+	Status               string
+	Fee                  *int64
+	UpdatedAt            *time.Time
+	BillingTermsUnknown  bool
+	BillingTermsMismatch bool
 }
 
 var errCarrier = errors.New("carrier response could not be verified")

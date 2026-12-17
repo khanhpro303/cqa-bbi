@@ -350,9 +350,22 @@ func validateInput(input *Input) error {
 	return nil
 }
 
-func (s *Service) List(ctx context.Context, tenant string) ([]models.DropshipShipment, error) {
+func (s *Service) List(ctx context.Context, tenant, reference string) ([]models.DropshipShipment, error) {
 	rows := make([]models.DropshipShipment, 0)
-	err := s.DB.WithContext(ctx).Where("tenant_id = ?", tenant).Order("created_at DESC, id DESC").Limit(250).Find(&rows).Error
+	reference = strings.TrimSpace(reference)
+	if len(reference) > 100 {
+		return rows, errInvalid
+	}
+	query := s.DB.WithContext(ctx).Where("tenant_id = ?", tenant)
+	limit := 250
+	if reference != "" {
+		query = query.Where(
+			"order_reference = ? OR client_ref = ? OR carrier_reference = ? OR carrier_code = ?",
+			reference, reference, reference, reference,
+		)
+		limit = 25
+	}
+	err := query.Order("created_at DESC, id DESC").Limit(limit).Find(&rows).Error
 	return rows, err
 }
 
@@ -464,6 +477,16 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 			return s.shipment(persistCtx, tenant, row.ID)
 		}
 		if err == nil {
+			// Keep the confirmed booking even when its first fee read is late.
+			// Subsequent callbacks or a refresh can supply the missing charge.
+			if row.Provider == "ghn" || row.Provider == "ghtk" {
+				readCtx, stopRead := context.WithTimeout(ctx, 7*time.Second)
+				verified, lookupErr := s.Refresh(readCtx, tenant, row.ID, "")
+				stopRead()
+				if lookupErr == nil {
+					return verified, nil
+				}
+			}
 			return updated, nil
 		}
 	}
@@ -499,7 +522,7 @@ func needsCarrierFeeReview(row models.DropshipShipment, order CarrierOrder) bool
 	if row.Sandbox || row.FeeReview {
 		return false
 	}
-	if cancelledShipment(row.Provider, order.Status) || cancelledShipment(row.Provider, row.CarrierStatus) {
+	if order.BillingTermsMismatch || cancelledShipment(row.Provider, order.Status) || cancelledShipment(row.Provider, row.CarrierStatus) {
 		return true
 	}
 	return row.DebtState != "awaiting_fee" && order.Fee != nil && row.CarrierFee != nil && *order.Fee != *row.CarrierFee
@@ -534,7 +557,7 @@ func (s *Service) Refresh(ctx context.Context, tenant, id, hint string) (models.
 	if err != nil {
 		return row, errLookup
 	}
-	return s.saveCarrier(ctx, row, order)
+	return s.syncCarrier(ctx, row, order, false, &connection)
 }
 
 func paymentAccount(database *gorm.DB, tenant string) (cloudifyorders.PaymentAccount, error) {
