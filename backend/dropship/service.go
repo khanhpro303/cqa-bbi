@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -15,7 +16,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/crmowners"
 	cqadb "github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
-	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -81,11 +81,29 @@ type ConnectionView struct {
 	LastWebhookAt     *time.Time `json:"last_webhook_at,omitempty"`
 }
 
-// webhookURL is where a source delivers a connection's webhooks.
-func webhookURL(tenant, connectionID string) string {
-	return strings.TrimRight(notifications.AppBaseURL(tenant), "/") + "/api/v1/dropship/webhook/" + connectionID
+// webhookURL uses a server-configured HTTPS origin shared by all tenants.
+func webhookURL(connectionID string) string {
+	base := webhookBase()
+	if base == "" {
+		return ""
+	}
+	return base + "/api/v1/dropship/webhook/" + connectionID
 }
 
+func webhookBase() string {
+	configured := strings.TrimSpace(os.Getenv("CQA_DROPSHIP_PUBLIC_URL"))
+	if configured == "" {
+		configured = strings.TrimSpace(os.Getenv("APP_URL"))
+	}
+	parsed, err := url.Parse(configured)
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil ||
+		(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+		return ""
+	}
+	return "https://" + parsed.Host
+}
+
+// Connections lists the tenant's carrier connections.
 func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([]ConnectionView, error) {
 	var rows []models.DropshipConnection
 	if err := s.DB.WithContext(ctx).Where("tenant_id = ?", tenant).Order("enabled DESC, updated_at DESC, id").Find(&rows).Error; err != nil {
@@ -107,7 +125,7 @@ func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([
 				view.WebhookRegistered = row.WebhookRef != ""
 				view.LastWebhookAt = row.LastWebhookAt
 				if view.WebhookConfigured {
-					view.WebhookURL = webhookURL(tenant, row.ID)
+					view.WebhookURL = webhookURL(row.ID)
 				}
 			}
 			break
@@ -117,12 +135,27 @@ func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([
 	return views, nil
 }
 
+// cleanCredential undoes what copying a key from a dashboard or an API
+// example adds: spaces and line breaks, wrapping quotes and, for an access
+// token, the "Bearer " of an Authorization header. No credential CQA stores
+// contains a space, so dropping them never changes a real value.
+func cleanCredential(value string, token bool) string {
+	value = strings.Trim(strings.TrimSpace(value), "\"'`")
+	if token {
+		if fields := strings.Fields(value); len(fields) > 1 && strings.EqualFold(fields[0], "bearer") {
+			value = strings.Join(fields[1:], "")
+		}
+	}
+	return strings.Trim(strings.Join(strings.Fields(value), ""), "\"'`")
+}
+
 func (s *Service) SaveConnection(ctx context.Context, tenant, provider string, input ConnectionInput) error {
 	profile, ok := sourceProfile(provider)
 	if !ok {
 		return errProvider
 	}
-	input.ShopID, input.Token = strings.TrimSpace(input.ShopID), strings.TrimSpace(input.Token)
+	input.ShopID, input.Token = strings.TrimSpace(input.ShopID), cleanCredential(input.Token, true)
+	input.WebhookSecret = cleanCredential(input.WebhookSecret, false)
 	if profile.SandboxOnly && !input.Sandbox {
 		return errProvider
 	}
@@ -150,7 +183,7 @@ func (s *Service) SaveConnection(ctx context.Context, tenant, provider string, i
 			return err
 		}
 	}
-	input.PartnerCode = strings.TrimSpace(input.PartnerCode)
+	input.PartnerCode = cleanCredential(input.PartnerCode, false)
 	if input.PartnerCode != "" {
 		if provider != "ghtk" && provider != "vnpost" || len(input.PartnerCode) > 200 || !validToken(input.PartnerCode) {
 			return errInvalid

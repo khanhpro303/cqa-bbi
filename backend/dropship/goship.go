@@ -692,7 +692,7 @@ func listGoshipWebhooks(ctx context.Context, client *http.Client, base, token, o
 	}
 	hooks := make([]RemoteWebhook, 0, len(reply.Data))
 	for _, item := range reply.Data {
-		hooks = append(hooks, RemoteWebhook{ID: string(item.ID), Event: string(item.Event), Endpoint: string(item.Endpoint), Ours: string(item.Endpoint) == ours})
+		hooks = append(hooks, RemoteWebhook{ID: string(item.ID), Event: string(item.Event), Endpoint: string(item.Endpoint), Ours: ours != "" && string(item.Endpoint) == ours})
 	}
 	return hooks, nil
 }

@@ -12,7 +12,12 @@ vi.mock('vue-router', async (original) => ({
   ...await original(),
   useRoute: () => ({ params: { tenantId: 'tenant' }, query: {} }),
 }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('vue-i18n', async () => {
+  const { default: viMessages } = await import('../i18n/vi')
+  const messages: Record<string, unknown> = viMessages
+  return { useI18n: () => ({ t: (key: string, params: Record<string, string> = {}) =>
+    key.startsWith('crm_directory_') ? String(messages[key]).replace(/\{(\w+)\}/g, (_, k) => params[k] ?? '') : key }) }
+})
 
 const stubs = {
   ...Object.fromEntries([
@@ -31,6 +36,14 @@ const stubs = {
     setup: (props, { slots }) => () => props.modelValue ? h('div', slots.default?.()) : null,
   }),
 }
+
+const field = defineComponent({
+  props: ['modelValue'], emits: ['update:modelValue'],
+  setup: (props, { emit }) => () => h('input', {
+    value: props.modelValue,
+    onInput: (event: Event) => emit('update:modelValue', (event.target as HTMLInputElement).value),
+  }),
+})
 
 let wrapper: VueWrapper | undefined
 afterEach(() => {
@@ -105,6 +118,7 @@ it('opens ERP permissions for a linked personal Zalo CRM group', async () => {
   })
   await flushPromises()
 
+  await wrapper.get('[data-group-id="personal-crm"] .group-toggle').trigger('click')
   await wrapper.get('[title="Phân quyền Endpoint & Sơ đồ live"]').trigger('click')
   await flushPromises()
 
@@ -136,12 +150,18 @@ it('confirms a quick management label and quick removal for linked CRM groups', 
   await flushPromises()
   const assignAction = '[aria-label="crm_managed_group_quick_action"]'
   const removeAction = '[aria-label="crm_managed_group_quick_remove_action"]'
+  await wrapper.get('[data-group-id="linked"] .group-toggle').trigger('click')
   expect(wrapper.find(assignAction).exists()).toBe(false)
   expect(wrapper.find(removeAction).exists()).toBe(false)
   auth.tenantPerms = { role: 'admin', permissions: {} }
   await flushPromises()
-  expect(wrapper.findAll(assignAction)).toHaveLength(2)
-  expect(wrapper.findAll(removeAction)).toHaveLength(1)
+  expect(wrapper.findAll(assignAction)).toHaveLength(1)
+  expect(wrapper.find(removeAction).exists()).toBe(false)
+  await wrapper.get('[data-group-id="unlinked"] .group-toggle').trigger('click')
+  expect(wrapper.find(assignAction).exists()).toBe(false)
+  await wrapper.get('[data-group-id="inherited"] .group-toggle').trigger('click')
+  expect(wrapper.find(assignAction).exists()).toBe(true)
+  await wrapper.get('[data-group-id="linked"] .group-toggle').trigger('click')
 
   await wrapper.get(assignAction).trigger('click')
   const dialog = wrapper.get('[aria-labelledby="crm-managed-groups-title"]')
@@ -158,6 +178,7 @@ it('confirms a quick management label and quick removal for linked CRM groups', 
   })
 
   await flushPromises()
+  await wrapper.get('[data-group-id="assigned"] .group-toggle').trigger('click')
   await wrapper.get(removeAction).trigger('click')
   const removeDialog = wrapper.get('[aria-labelledby="crm-managed-groups-title"]')
   expect(removeDialog.text()).toContain(assigned.name)
@@ -544,7 +565,7 @@ it('shows only order tracking for an orders-only member', async () => {
   expect(vi.mocked(api.get).mock.calls.some(([url]) => url.startsWith('/tenants/tenant/'))).toBe(false)
 })
 
-it('renders the personal Zalo roster count, group ID, collapse toggle, and auto-expands on search', async () => {
+it('shows the Zalo roster count and clears hidden filters when the roster is collapsed', async () => {
   const source = { zalo_group_id: '9001', name: 'Nhóm test UI', channel_id: 'personal', channel_name: 'Tài khoản Zalo mẫu' }
   const personalChannel = { id: source.channel_id, channel_type: 'personal_zalo_import', name: source.channel_name, is_active: true }
   vi.mocked(api.get).mockImplementation(async (url) => {
@@ -579,13 +600,15 @@ it('renders the personal Zalo roster count, group ID, collapse toggle, and auto-
   expect(wrapper.get('.personal-roster-count').text()).toBe('1')
   expect(wrapper.text()).toContain('Tài khoản Zalo mẫu')
 
-  const toggle = wrapper.get('[aria-label="Thu gọn danh sách"]')
+  const toggle = wrapper.get('.roster-toggle')
+  const input = wrapper.get('input[placeholder="Tìm theo tên hoặc ID nhóm"]')
   expect(toggle.attributes('aria-expanded')).toBe('true')
+  await input.setValue('9001')
   await toggle.trigger('click')
-  expect(wrapper.get('[aria-label="Mở rộng danh sách"]').attributes('aria-expanded')).toBe('false')
-
-  await wrapper.get('input[placeholder="Tìm theo tên hoặc ID nhóm"]').setValue('9001')
-  expect(wrapper.get('[aria-label="Thu gọn danh sách"]').attributes('aria-expanded')).toBe('true')
+  expect(toggle.attributes('aria-expanded')).toBe('false')
+  expect((input.element as HTMLInputElement).value).toBe('')
+  await toggle.trigger('click')
+  expect(toggle.attributes('aria-expanded')).toBe('true')
 })
 
 it('shows live personal Zalo totals and opens the read-only CRM identity breakdown', async () => {
@@ -638,11 +661,14 @@ it('shows live personal Zalo totals and opens the read-only CRM identity breakdo
     attachTo: document.body,
     global: {
       plugins: [pinia], mocks: { $t: (key: string) => key },
-      stubs: { ...stubs, VListItem: listItem, VImg: memberImage }, renderStubDefaultSlot: true,
+      stubs: { ...stubs, VListItem: listItem, VImg: memberImage, VSelect: field }, renderStubDefaultSlot: true,
     },
   })
 
   await vi.waitFor(() => expect(wrapper!.find('[aria-label="Xem 13 thành viên Zalo của S062 - LS22"]').exists()).toBe(true))
+  await wrapper.get('[data-testid="crm-group-sort"]').setValue('members')
+  expect(wrapper.findAll('[data-group-id]').map(row => row.attributes('data-group-id')))
+    .toEqual(['s079', 's062', 'stale', 'offline'])
   const partialButton = wrapper.get('[aria-label="Xem 17 thành viên Zalo của S079 - Tài Đạt"]')
   expect(partialButton.text()).toContain('17 thành viên')
   expect(partialButton.attributes('color')).toBe('indigo')
@@ -677,4 +703,65 @@ it('shows live personal Zalo totals and opens the read-only CRM identity breakdo
   await wrapper.findAll('button').find(button => button.text() === 'Đã lưu trữ')!.trigger('click')
   await vi.waitFor(() => expect(wrapper!.find('[aria-label="Dữ liệu thành viên ngừng đồng bộ khi nhóm S062 - LS22 được lưu trữ"]').exists()).toBe(true))
   expect(vi.mocked(api.get).mock.calls.filter(([url]) => url.endsWith('/crm/groups/personal/member-counts'))).toHaveLength(1)
+})
+
+it('navigates the group hierarchy and searches all codes, accounts, IDs and descriptions without accents', async () => {
+  const groups = [
+    { id: 'a', name: 'Đại lý 10', description: 'Miền Đông', customer_codes: ['S010', 'S084'], created_at: '2026-12-02' },
+    { id: 'b', name: 'Đại lý 2', customer_code: 'S002', needs_management: true, created_at: '2026-12-01' },
+    { id: 'c', name: 'Kho vận', bot_internal: true, channel: { name: 'Điều phối' }, zalo_group_id: '9876' },
+    { id: 'd', name: 'Chờ xử lý' },
+  ]
+  const archived = [
+    { ...groups[0], archived_at: '2026-12-05' },
+    { ...groups[1], archived_at: '2026-12-07' },
+  ]
+  vi.mocked(api.get).mockImplementation(async (url, config) => ({
+    data: url.endsWith('/crm/groups') ? (config?.params?.archived ? archived : groups) : [],
+  }))
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })))
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'member', permissions: { crm: 'r' } }
+  wrapper = mount(CRM, {
+    global: {
+      plugins: [pinia], mocks: { $t: (key: string) => key },
+      stubs: { ...stubs, VTextField: field, VSelect: field }, renderStubDefaultSlot: true,
+    },
+  })
+  await flushPromises()
+  const visible = () => wrapper!.findAll('[data-group-id]').map(row => row.attributes('data-group-id'))
+  expect(visible()).toEqual(['b', 'a', 'c', 'd'])
+  await wrapper.get('[data-group-id="a"] .group-toggle').trigger('click')
+  expect(wrapper.get('[data-group-id="a"]').text()).toContain('Miền Đông')
+  expect(wrapper.find('[title="Sửa nhóm"]').exists()).toBe(false)
+  await wrapper.get('[data-section="customers"]').trigger('click')
+  expect(visible()).toEqual(['c', 'd'])
+  const search = wrapper.get('[data-testid="crm-group-search"]')
+  for (const [query, id] of [['s084', 'a'], ['mien dong', 'a'], ['S002', 'b'], ['dieu PHOI', 'c'], ['9876', 'c']]) {
+    await search.setValue(query)
+    expect(visible()).toEqual([id])
+  }
+  await search.setValue('dai ly')
+  await wrapper.get('[data-testid="crm-group-sort"]').setValue('newest')
+  expect(visible()).toEqual(['a', 'b'])
+  await wrapper.get('[data-testid="crm-group-managed"]').trigger('click')
+  expect(visible()).toEqual(['b'])
+  await search.setValue('không có')
+  expect(visible()).toEqual([])
+  await wrapper.get('[data-testid="crm-group-reset"]').trigger('click')
+  expect(visible()).toEqual(['a', 'b', 'c', 'd'])
+  const channel = wrapper.get('[data-testid="crm-group-channel"]')
+  await channel.setValue('gmf')
+  expect(visible()).toEqual(['c'])
+  await channel.setValue('all')
+  await wrapper.get('[data-testid="crm-group-sort"]').setValue('oldest')
+  expect(visible()).toEqual(['b', 'a', 'c', 'd'])
+  expect(groups.map(group => group.id)).toEqual(['a', 'b', 'c', 'd'])
+  await wrapper.findAll('.directory-switch button')[1]!.trigger('click')
+  await flushPromises()
+  expect(visible()).toEqual(['a', 'b'])
+  await wrapper.get('[data-group-id="a"] .group-toggle').trigger('click')
+  expect(wrapper.text()).not.toContain('Khôi phục nhóm')
+  expect(wrapper.text()).not.toContain('Xoá vĩnh viễn')
 })
