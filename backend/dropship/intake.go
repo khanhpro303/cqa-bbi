@@ -138,6 +138,13 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 			_, err := recordEvents(tx, row, order, source)
 			return err
 		}
+		if !bookingResponse && awaitingBookingResponse(row) {
+			return errBusy
+		}
+		if abandonedCode(row, order.Code) {
+			// A booking attempt the carrier refused and CQA cancelled.
+			return nil
+		}
 		if row.CarrierCode != "" && row.CarrierCode != order.Code ||
 			row.Origin != carrierOrigin && order.Reference != "" && row.ClientRef != order.Reference {
 			return errLookup
@@ -210,6 +217,15 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 	return row, nil
 }
 
+// bookingInFlight bounds how long callbacks wait for a booking reply; a
+// booking stuck longer than this is no longer in flight.
+const bookingInFlight = 2 * time.Minute
+
+func awaitingBookingResponse(row models.DropshipShipment) bool {
+	profile, _ := sourceProfile(row.Provider)
+	return profile.cancel != nil && row.State == "creating" && time.Since(row.UpdatedAt) < bookingInFlight
+}
+
 func applyCarrierUpdate(tx *gorm.DB, row models.DropshipShipment, order CarrierOrder, key string) (bool, error) {
 	fields := make(map[string]any)
 	if row.CarrierCode != order.Code || row.State != "created" {
@@ -256,18 +272,20 @@ func applyCarrierUpdate(tx *gorm.DB, row models.DropshipShipment, order CarrierO
 		fields["debt_state"] = "shipment_fee_review"
 	}
 	assigned := row.Origin != carrierOrigin || row.AssignedAt != nil
-	if assigned && !row.Sandbox && row.CarrierCode == "" {
+	if assigned && !row.Sandbox && row.CarrierCode == "" && hasNoticeGroup(row) {
 		fields["tracking_notice"] = "queued"
 		if err := queueNotice(tx, row.ID, "tracking"); err != nil {
 			return false, err
 		}
 	}
-	if assigned && billable && !row.Sandbox && row.DebtState == "awaiting_fee" && !needsReview && !row.FeeReview && !order.BillingTermsUnknown {
+	// Goship must confirm the charge and billing terms in the same update.
+	confirmedFee := row.Provider != "goship" || order.Fee != nil
+	if assigned && billable && !row.Sandbox && row.DebtState == "awaiting_fee" && !needsReview && !row.FeeReview && !order.BillingTermsUnknown && confirmedFee {
 		if err := addShippingExpense(tx, row, fee, fields); err != nil {
 			return false, err
 		}
 	}
-	if assigned && !row.Sandbox && order.Status != "" && order.Status != row.CarrierStatus {
+	if assigned && !row.Sandbox && hasNoticeGroup(row) && order.Status != "" && order.Status != row.CarrierStatus {
 		if kind := carrierMilestone(row.Provider, order.Status); kind != "" && milestoneAgrees(row, order.Status, fields) {
 			if err := queueNotice(tx, row.ID, kind); err != nil {
 				return false, err

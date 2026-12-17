@@ -190,6 +190,16 @@ func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
 	if count(&models.DropshipNotice{}, "debt_text") != 1 || gateway.created["expense"] != 1 || gateway.posted["expense"] != 1 {
 		t.Fatal("expected exactly one notice, one expense creation, and one post")
 	}
+	var notice models.DropshipNotice
+	if err := database.Where("shipment_id = ? AND kind = ?", row.ID, "debt_text").Take(&notice).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := service.sendNotice(ctx, notice); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(); got.DebtState != "qr_recipient_review" {
+		t.Fatalf("shipment without a notice group must wait for staff payment confirmation: %+v", got)
+	}
 
 	wrongPayment := payment
 	wrongPayment.Amount--

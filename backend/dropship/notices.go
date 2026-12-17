@@ -3,10 +3,13 @@ package dropship
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"image/png"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,7 +17,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/crmowners"
 	"github.com/vietbui/chat-quality-agent/db/models"
-	"github.com/vietbui/chat-quality-agent/notifications"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -46,15 +48,67 @@ func reserveDocument(tx *gorm.DB, row models.DropshipShipment, kind, reference s
 	return nil
 }
 
-func checkBinding(database *gorm.DB, row models.DropshipShipment) error {
-	group, err := resolveGroup(database, row.TenantID, row.CRMGroupID, row.CustomerCode, row.Origin != carrierOrigin || row.BillShipping)
+// hasNoticeGroup: notices go to the shipment's customer group. A shipment
+// with no group is tracked as usual and tells no one.
+func hasNoticeGroup(row models.DropshipShipment) bool {
+	return strings.TrimSpace(row.CRMGroupID) != ""
+}
+
+// checkBinding confirms the recipient independently of channel reachability.
+// Debt notices require the chat to serve exactly the shipment's customer.
+func checkBinding(database *gorm.DB, row models.DropshipShipment, debt bool) error {
+	var group models.CRMGroup
+	err := database.Select("channel_id", "zalo_group_id", "customer_code").
+		Where("tenant_id = ? AND id = ?", row.TenantID, row.CRMGroupID).Take(&group).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return errGroup
+	}
 	if err != nil {
 		return err
 	}
-	if row.ZaloGroupID != group.ZaloGroupID || row.ChannelID != group.ChannelID {
+	if strings.TrimSpace(group.ChannelID) == "" || strings.TrimSpace(group.ZaloGroupID) == "" ||
+		row.ZaloGroupID != group.ZaloGroupID || row.ChannelID != group.ChannelID {
+		return errGroup
+	}
+	var linked []string
+	if err := database.Model(&models.CRMGroupCustomerCode{}).
+		Where("tenant_id = ? AND group_id = ?", row.TenantID, row.CRMGroupID).Pluck("customer_code", &linked).Error; err != nil {
+		return err
+	}
+	codes := uniqueCodes(append(linked, group.CustomerCode))
+	if !slices.Contains(codes, row.CustomerCode) || debt && len(codes) != 1 {
 		return errGroup
 	}
 	return nil
+}
+
+// noticeTarget finds the surface that reaches the shipment's group.
+func noticeTarget(database *gorm.DB, row models.DropshipShipment, job models.DropshipNotice) (NoticeTarget, GroupSurface, error) {
+	var channel models.Channel
+	if err := database.Select("id", "channel_type").Where("tenant_id = ? AND id = ? AND is_active = ?", row.TenantID, row.ChannelID, true).
+		Take(&channel).Error; err != nil {
+		return NoticeTarget{}, nil, err
+	}
+	surface, ok := groupSurface(channel.ChannelType)
+	if !ok {
+		return NoticeTarget{}, nil, errGroup
+	}
+	id := sha256.Sum256([]byte("cqa-dropship-notice-v1\x00" + job.ID))
+	return NoticeTarget{
+		TenantID: row.TenantID, ChannelID: row.ChannelID, CRMGroupID: row.CRMGroupID, ZaloGroupID: row.ZaloGroupID,
+		CustomerCode: row.CustomerCode, Priced: strings.HasPrefix(job.Kind, "debt_"), DeliveryID: hex.EncodeToString(id[:]), At: time.Now(),
+	}, surface, nil
+}
+
+// senderName is how notices name the shop: the company name in Settings.
+func senderName(database *gorm.DB, tenant string) string {
+	var row models.Tenant
+	if err := database.Select("name").Where("id = ?", tenant).Take(&row).Error; err == nil {
+		if name := strings.TrimSpace(row.Name); name != "" {
+			return name
+		}
+	}
+	return "Shop"
 }
 
 // RunNotices drains durable jobs. A send with an ambiguous outcome is surfaced
@@ -112,16 +166,34 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 	if row.Sandbox || debtNotice && (row.FeeReview || row.PaymentRef != nil || row.DebtState != "qr_queued") {
 		return database.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
 	}
-	if err := checkBinding(database, row); err != nil {
+	if !hasNoticeGroup(row) {
 		if debtNotice {
 			return s.holdDebtNotice(database, row, job, "qr_recipient_review")
 		}
-		return s.delayNotice(database, job)
+		return database.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
 	}
-	notifier, err := notifications.BuildZaloGroupNotifier(row.TenantID, row.ChannelID, row.CRMGroupID)
-	if err != nil || notifier.ZaloGroupID() != row.ZaloGroupID {
-		return s.delayNotice(database, job)
+	if err := checkBinding(database, row, debtNotice); err != nil {
+		if debtNotice && errors.Is(err, errGroup) {
+			return s.holdDebtNotice(database, row, job, "qr_recipient_review")
+		}
+		return s.unreachableNotice(database, row, job)
 	}
+	// Money never goes to a group whose owner gets prices privately. Check
+	// before asking the surface, which refuses such a send and would only
+	// make the notice wait.
+	if debtNotice && crmowners.ChatHidesPrices(ctx, database, row.TenantID, row.ChannelID, row.ZaloGroupID) {
+		return s.holdDebtNotice(database, row, job, "qr_recipient_review")
+	}
+	target, surface, err := noticeTarget(database, row, job)
+	if err != nil || surface.Ready(ctx, target) != nil {
+		return s.unreachableNotice(database, row, job)
+	}
+	if job.UnreachableSince != nil {
+		if err := database.Model(&job).Update("unreachable_since", nil).Error; err != nil {
+			return err
+		}
+	}
+	shop := senderName(database, row.TenantID)
 
 	var account cloudifyorders.PaymentAccount
 	if debtNotice {
@@ -173,17 +245,24 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 		if strings.HasPrefix(job.Kind, "debt_") && (current.DebtState != "qr_queued" || current.PaymentRef != nil) {
 			return tx.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
 		}
-		if err := checkBinding(tx, current); err != nil {
-			if debtNotice {
+		if err := checkBinding(tx, current, debtNotice); err != nil {
+			if debtNotice && errors.Is(err, errGroup) {
 				return markDebtNoticeHeld(tx, current, job, "qr_recipient_review")
 			}
-			return s.delayNotice(tx, job)
+			return s.unreachableNotice(tx, current, job)
 		}
 		if debtNotice && crmowners.ChatHidesPrices(ctx, tx, current.TenantID, current.ChannelID, current.ZaloGroupID) {
 			return markDebtNoticeHeld(tx, current, job, "qr_recipient_review")
 		}
+		currentTarget, currentSurface, err := noticeTarget(tx, current, job)
+		if err != nil {
+			return s.unreachableNotice(tx, current, job)
+		}
 		result := tx.Model(&job).Where("state = ? AND next_attempt <= ?", "queued", time.Now()).Update("state", "sending")
 		claimed = result.RowsAffected == 1
+		if claimed {
+			target, surface = currentTarget, currentSurface
+		}
 		return result.Error
 	}); err != nil || !claimed {
 		return err
@@ -193,21 +272,22 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 	switch job.Kind {
 	case "tracking":
 		if row.Origin == carrierOrigin {
-			messageID, err = notifier.SendTrackedText(ctx, fmt.Sprintf(
-				"BBI đã liên kết vận đơn %s qua %s với nhóm để theo dõi hành trình.", displayCode(row), shipmentCarrierName(row)))
+			messageID, err = surface.SendText(ctx, target, fmt.Sprintf(
+				"%s đã liên kết vận đơn %s qua %s với nhóm để theo dõi hành trình.", shop, displayCode(row), shipmentCarrierName(row)))
 		} else {
-			messageID, err = notifier.SendTrackedText(ctx, fmt.Sprintf(
-				"BBI đã tạo vận đơn %s qua %s cho đơn %s. BBI thanh toán phí vận chuyển với hãng. Khách lẻ không cần trả tiền khi nhận hàng.",
-				displayCode(row), shipmentCarrierName(row), orderReference))
+			messageID, err = surface.SendText(ctx, target, fmt.Sprintf(
+				"%s đã tạo vận đơn %s qua %s cho đơn %s. %s thanh toán phí vận chuyển với hãng. Khách lẻ không cần trả tiền khi nhận hàng.",
+				shop, displayCode(row), shipmentCarrierName(row), orderReference, shop))
 		}
 	case "debt_text":
-		messageID, err = notifier.SendTrackedText(ctx, fmt.Sprintf(
-			"BBI vừa ghi nhận %d ₫ phí giao hàng chi hộ cho đại lý %s, vận đơn %s (đơn %s). Vui lòng thanh toán đúng %d ₫ ngay bằng VietQR gửi kèm. Nội dung chuyển khoản %s.",
-			row.DebtAmount, row.CustomerCode, displayCode(row), orderReference, row.DebtAmount, amountMemo))
+		messageID, err = surface.SendText(ctx, target, fmt.Sprintf(
+			"%s vừa ghi nhận %d ₫ phí giao hàng chi hộ cho đại lý %s, vận đơn %s (đơn %s). Vui lòng thanh toán đúng %d ₫ ngay bằng VietQR gửi kèm. Nội dung chuyển khoản %s.",
+			shop, row.DebtAmount, row.CustomerCode, displayCode(row), orderReference, row.DebtAmount, amountMemo))
 	case "debt_image":
-		messageID, err = notifier.SendTrackedImage(ctx, image.Bytes(), "vietqr-"+amountMemo+".png")
+		messageID, err = surface.SendImage(ctx, target, image.Bytes(), "vietqr-"+amountMemo+".png",
+			fmt.Sprintf("VietQR %d ₫, nội dung %s", row.DebtAmount, amountMemo))
 	default:
-		messageID, err = notifier.SendTrackedText(ctx, fmt.Sprintf(
+		messageID, err = surface.SendText(ctx, target, fmt.Sprintf(
 			"Vận đơn %s qua %s (đơn %s) %s.", displayCode(row), shipmentCarrierName(row), orderReference, statusNotice(job.Kind)))
 	}
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -235,6 +315,39 @@ func markDebtNoticeHeld(tx *gorm.DB, row models.DropshipShipment, job models.Dro
 
 func (s *Service) delayNotice(tx *gorm.DB, job models.DropshipNotice) error {
 	return tx.Model(&job).Where("state = ?", "queued").Update("next_attempt", time.Now().Add(time.Minute)).Error
+}
+
+// noticePatience is how long a notice waits for its group to become
+// reachable (a surface switched off, a chat not yet approved, a group moved).
+const noticePatience = 24 * time.Hour
+
+// unreachableNotice: the group cannot take the notice now. It is tried again
+// less and less often, and once the group has been unreachable for
+// noticePatience a status notice is dropped (it is stale) while a debt
+// notice goes to staff review.
+func (s *Service) unreachableNotice(database *gorm.DB, row models.DropshipShipment, job models.DropshipNotice) error {
+	if job.UnreachableSince == nil {
+		now := time.Now()
+		return database.Model(&job).Where("state = ?", "queued").
+			Updates(map[string]any{"unreachable_since": now, "next_attempt": now.Add(time.Minute)}).Error
+	}
+	waited := time.Since(*job.UnreachableSince)
+	if waited > noticePatience {
+		if strings.HasPrefix(job.Kind, "debt_") {
+			return s.holdDebtNotice(database, row, job, "qr_recipient_review")
+		}
+		return database.Transaction(func(tx *gorm.DB) error {
+			result := tx.Model(&job).Where("state = ?", "queued").Update("state", "skipped")
+			if result.Error != nil || result.RowsAffected != 1 || job.Kind != "tracking" {
+				return result.Error
+			}
+			// The shipment shows its tracking notice was given up.
+			return tx.Model(&models.DropshipShipment{}).Where("id = ? AND tracking_notice = ?", row.ID, "queued").
+				UpdateColumn("tracking_notice", "skipped").Error
+		})
+	}
+	delay := min(max(waited/12, time.Minute), 30*time.Minute)
+	return database.Model(&job).Where("state = ?", "queued").Update("next_attempt", time.Now().Add(delay)).Error
 }
 
 func (s *Service) finishNotice(ctx context.Context, job models.DropshipNotice, messageID string, ok bool) error {

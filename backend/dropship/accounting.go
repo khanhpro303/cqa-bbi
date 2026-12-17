@@ -89,7 +89,7 @@ func (s *Service) MarkPaid(ctx context.Context, tenant, user, id string, input P
 			return errState
 		}
 		switch row.DebtState {
-		case "qr_sent", "qr_queued", "qr_unconfirmed":
+		case "qr_sent", "qr_queued", "qr_unconfirmed", "qr_recipient_review":
 		default:
 			return errState
 		}

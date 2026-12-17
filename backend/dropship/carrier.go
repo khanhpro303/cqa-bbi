@@ -51,6 +51,9 @@ type Input struct {
 	Recipient      Address `json:"recipient"`
 	Sender         Address `json:"sender"`
 	Parcel         Parcel  `json:"parcel"`
+	// Quote is the id of the price quote the user picked, for a source that
+	// books from quotes (Booking.Quotes).
+	Quote string `json:"quote"`
 }
 
 type CarrierOrder struct {
@@ -222,12 +225,16 @@ func (s *Service) createOrder(ctx context.Context, connection models.DropshipCon
 			return CarrierOrder{}, errCarrierRejected
 		}
 		return createGHTK(ctx, s.Client, base, headers, ref, input)
+	case "goship":
+		return createGoship(ctx, s.Client, base, token, ref, input)
 	default:
 		return CarrierOrder{}, errCarrier
 	}
 }
 
-func (s *Service) lookupOrder(ctx context.Context, connection models.DropshipConnection, ref, code string) (CarrierOrder, error) {
+// lookupOrder reads one booking back. skip names source codes that are not
+// this booking (attempts CQA abandoned) when the lookup goes by reference.
+func (s *Service) lookupOrder(ctx context.Context, connection models.DropshipConnection, ref, code string, skip ...string) (CarrierOrder, error) {
 	token, err := s.carrierToken(connection)
 	if err != nil {
 		return CarrierOrder{}, err
@@ -255,7 +262,7 @@ func (s *Service) lookupOrder(ctx context.Context, connection models.DropshipCon
 		}
 		return lookupGHTK(ctx, s.Client, base, headers, ref, code)
 	case "goship":
-		return lookupGoship(ctx, s.Client, base, token, ref, code)
+		return lookupGoship(ctx, s.Client, base, token, ref, code, skip...)
 	default:
 		return CarrierOrder{}, errCarrier
 	}

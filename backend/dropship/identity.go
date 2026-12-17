@@ -19,9 +19,12 @@ type IdentityInput struct {
 var errIdentityChoice = &Fault{409, "dropship_identity_choice_required"}
 
 func (s *Service) IdentityGroups(ctx context.Context, tenant string) ([]GroupView, error) {
-	return loadGroups(s.DB.WithContext(ctx), tenant, false)
+	return s.Groups(ctx, tenant)
 }
 
+// identitySelection picks the customer code and, when one fits, the group
+// that receives the shipment's notices. A code no group serves is kept with
+// no group: notices are a surface, the code is what matters.
 func identitySelection(groups []GroupView, input IdentityInput) (string, string, error) {
 	groupID, code := strings.TrimSpace(input.CRMGroupID), strings.TrimSpace(input.CustomerCode)
 	if groupID == "" && code == "" {
@@ -48,6 +51,9 @@ func identitySelection(groups []GroupView, input IdentityInput) (string, string,
 	}
 	switch len(candidates) {
 	case 0:
+		if groupID == "" && code != "" {
+			return "", code, nil
+		}
 		return "", "", errGroup
 	case 1:
 		return candidates[0][0], candidates[0][1], nil
@@ -76,7 +82,7 @@ func (s *Service) AssignIdentity(ctx context.Context, tenant, user, id string, i
 			}
 			return errState
 		}
-		groups, err := loadGroups(tx, tenant, false)
+		groups, err := loadGroups(tx, tenant)
 		if err != nil {
 			return err
 		}
@@ -87,9 +93,11 @@ func (s *Service) AssignIdentity(ctx context.Context, tenant, user, id string, i
 		if input.BillShipping {
 			return &Fault{409, "dropship_carrier_fee_unverified"}
 		}
-		group, err := resolveGroup(tx, tenant, groupID, code, false)
-		if err != nil {
-			return err
+		var group models.CRMGroup
+		if groupID != "" {
+			if group, err = resolveGroup(tx, tenant, groupID, code, false); err != nil {
+				return err
+			}
 		}
 		fields := map[string]any{
 			"crm_group_id": group.ID, "customer_code": code, "channel_id": group.ChannelID,
@@ -97,7 +105,7 @@ func (s *Service) AssignIdentity(ctx context.Context, tenant, user, id string, i
 			"bill_shipping": false, "debt_state": trackingOnly,
 			"version": gorm.Expr("version + 1"),
 		}
-		if !row.Sandbox {
+		if !row.Sandbox && group.ID != "" {
 			fields["tracking_notice"] = "queued"
 			if err := queueNotice(tx, row.ID, "tracking"); err != nil {
 				return err

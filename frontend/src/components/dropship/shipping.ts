@@ -46,6 +46,34 @@ export interface SourceProfile {
   fields: ConnectionField[]
   actions: string[]
   statuses: StatusDef[]
+  booking: BookingProfile
+}
+
+// What the booking form needs for a source (catalog: booking).
+export interface BookingProfile {
+  // Province and ward come from the source's own list (their codes).
+  locations: boolean
+  // The source prices every carrier first; the booking uses the picked quote.
+  quotes: boolean
+  // The booking needs the pickup address.
+  sender: boolean
+}
+
+export interface ShippingLocation {
+  code: string
+  name: string
+}
+
+export interface ShippingQuote {
+  id: string
+  carrier: string
+  carrier_name: string
+  service: string
+  expected: string
+  fee: number
+  own_account: boolean
+  success_rate?: number
+  fees?: Record<string, number>
 }
 
 export interface CarrierBrand {
@@ -130,6 +158,8 @@ export interface ConnectionView {
   webhook_url?: string
   webhook_registered?: boolean
   last_webhook_at?: string
+  // Environments that can book now (false: production, true: sandbox).
+  booking_environments?: boolean[]
 }
 
 export interface RemoteWebhook {
@@ -150,13 +180,23 @@ export interface ActionResult {
 
 export const emptyCatalog = (): ShippingCatalog => ({ sources: [], phases: [], brands: [], detail_fields: [] })
 
-export function normalizeCatalog(data: Partial<ShippingCatalog> | undefined): ShippingCatalog {
+// A catalog as the server sends it: an older server has no booking profile.
+type CatalogInput = Partial<Omit<ShippingCatalog, 'sources'>> & {
+  sources?: (Omit<SourceProfile, 'booking'> & { booking?: Partial<BookingProfile> })[]
+}
+
+export function normalizeCatalog(data: CatalogInput | undefined): ShippingCatalog {
   return {
     sources: (Array.isArray(data?.sources) ? data.sources : []).map(source => ({
       ...source,
       fields: Array.isArray(source.fields) ? source.fields : [],
       actions: Array.isArray(source.actions) ? source.actions : [],
       statuses: Array.isArray(source.statuses) ? source.statuses : [],
+      booking: {
+        locations: source.booking?.locations === true,
+        quotes: source.booking?.quotes === true,
+        sender: source.booking?.sender === true,
+      },
     })),
     phases: Array.isArray(data?.phases) ? data.phases : [],
     brands: Array.isArray(data?.brands) ? data.brands : [],

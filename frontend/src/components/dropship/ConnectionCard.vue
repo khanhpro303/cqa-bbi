@@ -39,7 +39,7 @@
 
       <div class="connection-card__switches">
         <v-switch
-          v-if="profile.can_create"
+          v-if="bookingSwitch"
           v-model="enabled"
           :label="t('dropship_enabled')"
           color="primary"
@@ -168,6 +168,10 @@ const emit = defineEmits<{
 const { t, locale } = useI18n()
 const lang = computed(() => String(locale.value))
 
+// A direct carrier can be paused for booking. An aggregator (Goship) stays
+// on: it also receives every shipment booked elsewhere, so turning it off
+// would drop their updates.
+const bookingSwitch = computed(() => props.profile.can_create && props.profile.kind !== 'aggregator')
 const values = reactive<Record<string, string>>({})
 const enabled = ref(false)
 const sandbox = ref(false)
@@ -242,7 +246,7 @@ function save() {
   const payload: Record<string, unknown> = {
     // A source that books nothing (Goship) only receives: saving it makes
     // the chosen environment the active one.
-    enabled: props.profile.can_create ? enabled.value : true,
+    enabled: bookingSwitch.value ? enabled.value : true,
     sandbox: sandbox.value,
   }
   for (const field of props.profile.fields) {

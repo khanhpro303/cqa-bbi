@@ -213,6 +213,38 @@ func TestGoshipWebhookLifecycleMySQL(t *testing.T) {
 		t.Fatalf("same-time replay: status %s fee %v", current.CarrierStatus, current.CarrierFee)
 	}
 
+	// A booking CQA abandoned (the carrier refused it after Goship accepted)
+	// stays rejected when Goship reports on that attempt later.
+	rejected := models.DropshipShipment{ID: uuid.NewString(), TenantID: tenant, ConnectionID: live.ID, RequestID: uuid.NewString(),
+		ClientRef: "DSABANDONED1", Provider: "goship", OrderReference: "SO-ABANDONED", CustomerCode: "S200", CreatedBy: operator,
+		State: "rejected", DebtState: "awaiting_fee", Details: []byte(`{"_abandoned":"GSABANDON1"}`)}
+	if err := db.Create(&rejected).Error; err != nil {
+		t.Fatal(err)
+	}
+	late := []byte(`{"order_id":"DSABANDONED1","shipment_code":"GSABANDON1","shipment_status":null,"error":"Hãng từ chối","carrier_error":null,"update_time":1735720000}`)
+	if err := deliver(late, signGoship(late, []byte(secret))); err != nil {
+		t.Fatal(err)
+	}
+	if current, _ := service.shipment(ctx, tenant, rejected.ID); current.State != "rejected" || current.CarrierCode != "" ||
+		count(&models.DropshipShipment{}, "connection_id = ? AND carrier_code = ?", live.ID, "GSABANDON1") != 0 || count(&models.DropshipNotice{}, "shipment_id = ?", rejected.ID) != 0 {
+		t.Fatalf("an abandoned attempt revived the shipment: %+v", current)
+	}
+	// Both environments stay on, so the booking form lets staff pick one.
+	if views, err := service.Connections(ctx, tenant, false); err != nil ||
+		!slices.ContainsFunc(views, func(v ConnectionView) bool {
+			return v.Provider == "goship" && slices.Equal(v.BookingEnvironments, []bool{false, true})
+		}) {
+		t.Fatalf("booking environments = %+v, %v", views, err)
+	}
+	// Another company books in sandbox only: real bookings are billed.
+	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", uuid.NewString())
+	if views, _ := service.Connections(ctx, tenant, false); !slices.ContainsFunc(views, func(v ConnectionView) bool {
+		return v.Provider == "goship" && slices.Equal(v.BookingEnvironments, []bool{true})
+	}) {
+		t.Fatalf("booking environments of a non-accounting tenant = %+v", views)
+	}
+	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", tenant)
+
 	// A booking error for a shipment CQA has not seen yet still lands, as an
 	// incident, and its internal error text stays out of the timeline.
 	unseen := []byte(`{"order_id":"SML-9","shipment_code":"GSNEWERR1","shipment_status":null,"error":"Sai địa chỉ","carrier_error":"raw carrier reply","update_time":1735720000}`)

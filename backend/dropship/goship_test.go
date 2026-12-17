@@ -181,12 +181,19 @@ func TestCatalogKeepsLegacyMilestonesAndResolvesBrands(t *testing.T) {
 				t.Errorf("%s status %s has unknown phase %q", source.Key, status.Code, status.Phase)
 			}
 		}
-		if !canCreate(source.Key) && source.Key != "goship" {
+		if !canCreate(source.Key) {
 			t.Errorf("%s lost its create capability", source.Key)
 		}
+		if source.Booking.Quotes != (source.quotes != nil) || source.Booking.Locations != (source.locations != nil) {
+			t.Errorf("%s booking form and hooks disagree", source.Key)
+		}
 	}
-	if canCreate("goship") || !available("goship") {
+	goship, _ := sourceProfile("goship")
+	if !canCreate("goship") || !available("goship") || goship.oneEnvironment() || !goship.Booking.Sender {
 		t.Fatal("goship capabilities")
+	}
+	if ghn, _ := sourceProfile("ghn"); !ghn.oneEnvironment() {
+		t.Fatal("a direct carrier books in one environment at a time")
 	}
 }
 
