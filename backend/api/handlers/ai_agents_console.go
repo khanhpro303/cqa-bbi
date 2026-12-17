@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
@@ -117,6 +118,8 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 90*time.Second)
 		defer cancel()
+		// Test-console turns read as console runs on the agent session page.
+		ctx = agentsession.WithSource(ctx, agentsession.SourceConsole)
 
 		team, err := agents.TeamByID(ctx, tenantID, strings.TrimSpace(req.TeamID))
 		if err != nil {

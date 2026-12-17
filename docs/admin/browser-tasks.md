@@ -46,10 +46,13 @@ restrict profile volume access according to the site's data retention policy.
 3. Use **Kiểm tra kết nối** on a saved entry. This opens the page in an isolated
    browser and calls the model once to request a snapshot. Provider charges
    may apply. Confirm the final page and whether interactions are allowed.
-4. In **AI Agents → Tác vụ trình duyệt**, select the agent and entry, enter a
-   goal and start the task. Open a row for progress, evidence, logs and pending
-   approvals. Tasks start from this panel or the API. Ordinary chat messages
-   do not start browser tasks automatically.
+4. In **AI Agents → Phiên agent**, press **Giao việc trình duyệt**, select the
+   agent and entry, enter a goal and start the task. The task opens as a session
+   next to chat and console runs: its plan as a checklist, each browser call
+   under the step it served, and approve, reject or review buttons when it waits
+   for a person (see [Agent sessions](./agent-sessions.md)). Tasks start from
+   this panel or the API. Ordinary chat messages do not start browser tasks
+   automatically.
 
 Default access is off. For existing deployments, an explicit `langflow_flows`
 mapping initially permits the mapped agent on the tenant's configured sites

@@ -6,7 +6,10 @@
 // agent only narrows the tools its tier already has.
 package agents
 
-import "sort"
+import (
+	"slices"
+	"sort"
+)
 
 // Tool groups shown in the configuration UI.
 const (
@@ -135,6 +138,15 @@ func LookupTool(name string) (ToolInfo, bool) {
 		}
 	}
 	return ToolInfo{}, false
+}
+
+// ToolResultShareable reports whether a run log may keep name's result: a
+// tool the catalog offers to customers (public tier) answers with data a
+// customer may see. Staff-only tools, and tools outside the catalog (SePay
+// lookups, reports), keep only their name, arguments and status there.
+func ToolResultShareable(name string) bool {
+	t, ok := LookupTool(name)
+	return ok && slices.Contains(t.Tiers, TierPublic)
 }
 
 // ToolWrites reports whether name changes data or messages the customer.

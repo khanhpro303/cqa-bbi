@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentsession"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/ai"
@@ -167,6 +168,8 @@ func NewSalesConsoleMessage(cfg *config.Config) gin.HandlerFunc {
 		tenantID, userID := middleware.GetTenantID(c), middleware.GetUserID(c)
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 90*time.Second)
 		defer cancel()
+		// Test-console turns read as console runs on the agent session page.
+		ctx = agentsession.WithSource(ctx, agentsession.SourceConsole)
 		m := state.Mission.SalesMission
 		salesmissions.Touch(ctx, m)
 
@@ -331,6 +334,8 @@ func SalesConsoleAnswer(c *gin.Context) {
 	tenantID, userID := middleware.GetTenantID(c), middleware.GetUserID(c)
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 90*time.Second)
 	defer cancel()
+	// Test-console turns read as console runs on the agent session page.
+	ctx = agentsession.WithSource(ctx, agentsession.SourceConsole)
 	salesmissions.Touch(ctx, state.Mission.SalesMission)
 	out, answered, err := salesmissions.AnswerSandbox(ctx, tenantID, state.Mission.ID, userID, text)
 	if err != nil {

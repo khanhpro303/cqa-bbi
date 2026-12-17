@@ -37,8 +37,8 @@
         <v-icon start size="small">mdi-connection</v-icon>{{ $t('ag_tab_channels') }}
         <v-chip size="x-small" class="ml-2" variant="tonal">{{ channelRows.length }}</v-chip>
       </v-tab>
-      <v-tab v-if="canViewBrowserTasks" value="browser-tasks" data-testid="tab-browser-tasks">
-        <v-icon start size="small">mdi-web</v-icon>Tác vụ trình duyệt
+      <v-tab v-if="canViewSessions" value="sessions" data-testid="tab-sessions">
+        <v-icon start size="small">mdi-timeline-text-outline</v-icon>{{ $t('as_tab') }}
       </v-tab>
       <v-tab v-if="salesPage && canViewMissions" value="missions" data-testid="tab-missions">
         <v-icon start size="small">mdi-flag-checkered</v-icon>{{ $t('ag_tab_missions') }}
@@ -76,9 +76,10 @@
     <!-- Sales test console: role-play a customer with a sandbox mission -->
     <SalesConsolePanel v-if="tab === 'sales-test' && canTestSales" :key="`console-${tenantId}`" :tenant-id="tenantId" />
 
-    <BrowserTasksPanel
-      v-if="tab === 'browser-tasks' && canViewBrowserTasks"
-      :key="`browser-tasks-${tenantId}-${browserTasksVersion}`"
+    <!-- Every agent run (chat, console, browser) on one timeline -->
+    <AgentSessionsPanel
+      v-if="tab === 'sessions' && canViewSessions"
+      :key="`sessions-${tenantId}-${browserTasksVersion}`"
       :tenant-id="tenantId"
       :agents="agents"
       :can-edit="canEdit"
@@ -359,7 +360,7 @@ import { pickAgent } from '../components/ai-agents/agentRules'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import SalesMissionsPanel from '../components/ai-agents/SalesMissionsPanel.vue'
 import SalesConsolePanel from '../components/ai-agents/SalesConsolePanel.vue'
-import BrowserTasksPanel from '../components/ai-agents/BrowserTasksPanel.vue'
+import AgentSessionsPanel from '../components/agent-sessions/AgentSessionsPanel.vue'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 
 const route = useRoute()
@@ -375,7 +376,8 @@ const canSwitch = computed(() => isManager.value && canEdit.value && authStore.c
 // Sales agents and sales missions have their own permissions: a sales lead
 // may run them without seeing the other agents.
 const canViewAgentsCore = computed(() => !salesPage.value && authStore.canView('ai_agent_management'))
-const canViewBrowserTasks = computed(() => canViewAgentsCore.value && isManager.value)
+// Agent sessions show every run's requester and tools: managers only, as the API.
+const canViewSessions = computed(() => canViewAgentsCore.value && isManager.value)
 const canEditSales = computed(() => !salesPage.value && authStore.canEdit('sales_agent_management'))
 const canViewAgents = computed(() => !salesPage.value && (canViewAgentsCore.value || authStore.canView('sales_agent_management')))
 const canViewMissions = computed(() => authStore.canView('sales_missions'))
@@ -391,7 +393,7 @@ function canEditTeam(team: Team): boolean {
   return team.kind === 'sales' ? canEditSales.value : canEdit.value
 }
 
-type Tab = 'agents' | 'teams' | 'channels' | 'browser-tasks' | 'models' | 'missions' | 'sales-test'
+type Tab = 'agents' | 'teams' | 'channels' | 'sessions' | 'models' | 'missions' | 'sales-test'
 const tab = ref<Tab>('agents')
 const loading = ref(false)
 const loaded = ref(false)
@@ -653,12 +655,13 @@ watch(() => [route.name, route.query?.tab, canViewAgents.value, canViewAgentsCor
   const visible: Tab[] = [
     ...(!salesPage.value && canViewAgents.value ? ['agents', 'teams'] as Tab[] : []),
     ...(canViewAgentsCore.value ? ['channels'] as Tab[] : []),
-    ...(canViewBrowserTasks.value ? ['browser-tasks'] as Tab[] : []),
+    ...(canViewSessions.value ? ['sessions'] as Tab[] : []),
     ...(salesPage.value && canViewMissions.value ? ['missions'] as Tab[] : []),
     ...(canTestSales.value ? ['sales-test'] as Tab[] : []),
     ...(!salesPage.value && authStore.canView('ai_configuration') ? ['models'] as Tab[] : []),
   ]
-  const q = route.query?.tab as Tab | undefined
+  // Old links to the browser task tab open the sessions tab, which holds them.
+  const q = (route.query?.tab === 'browser-tasks' ? 'sessions' : route.query?.tab) as Tab | undefined
   tab.value = q && visible.includes(q) ? q : visible[0] || 'agents'
 }, { immediate: true })
 watch(() => [route.name, canViewAgents.value, canViewAgentsCore.value], loadAll, { immediate: true })

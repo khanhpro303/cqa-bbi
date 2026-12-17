@@ -1,0 +1,315 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentsession"
+	"github.com/vietbui/chat-quality-agent/browseragent"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+)
+
+func agentSessionsMySQL(t *testing.T) *gorm.DB {
+	t.Helper()
+	dsn := os.Getenv("CQA_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_TEST_MYSQL_DSN is required")
+	}
+	database, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.AutoMigrate(&models.Tenant{}, &models.User{}, &models.AppSetting{}, &models.AIAgent{}, &models.Channel{},
+		&models.CRMGroup{}, &models.ZaloCustomer{}, &models.ZaloWhitelist{}, &models.CustomerCase{}, &models.CustomerCaseEvent{},
+		&models.AgentSession{}, &models.AgentSessionEvent{}, &models.AgentSessionLink{},
+		&models.BrowserTask{}, &models.BrowserTaskStep{}, &models.BrowserTaskLog{}); err != nil {
+		t.Fatal(err)
+	}
+	saved := db.DB
+	db.DB = database
+	t.Cleanup(func() {
+		db.DB = saved
+		pool, _ := database.DB()
+		_ = pool.Close()
+	})
+	return database
+}
+
+func allowAll(tenant string, grants ...string) agentsession.Viewer {
+	return agentsession.Viewer{TenantID: tenant, Can: func(permission, action string) bool {
+		for _, grant := range grants {
+			if grant == permission+":"+action {
+				return true
+			}
+		}
+		return false
+	}}
+}
+
+// Every MCP tool call of a signed turn lands in that turn's session, with
+// the labels the token carries, whichever runtime made it.
+func TestERPMCPRecordsToolCallsInTheTurnSessionMySQL(t *testing.T) {
+	database := agentSessionsMySQL(t)
+	t.Setenv("JWT_SECRET", stockFixtureSigningKey)
+	t.Setenv("ENCRYPTION_KEY", stockFixtureSigningKey)
+	t.Setenv("DB_PASSWORD", "fixture")
+	tenant := uuid.NewString()
+	agentToken := "agent-" + uuid.NewString()
+	for _, row := range []any{
+		&models.Tenant{ID: tenant, Name: "T", Slug: "t-" + tenant, Settings: "{}"},
+		&models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: "ai_agent_erp_token_private", ValuePlain: agentToken},
+		&models.AIAgent{ID: uuid.NewString(), TenantID: tenant, Key: "kho", Name: "Trợ lý kho", Runtime: "langflow", Tools: "[]", KnowledgeTags: "[]", Options: "{}"},
+	} {
+		if err := database.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	agentsession.Enable(ctx, database)
+
+	toolContext, _ := gin.CreateTestContext(httptest.NewRecorder())
+	request := httptest.NewRequest(http.MethodPost, "/mcp/erp/"+tenant, nil)
+	grant := &engine.GroupPermissionContext{TenantID: tenant, SePayLangflowTurnID: "fixture"}
+	toolContext.Request = request
+	if got := startMCPSessionCall(toolContext, tenant, "private", "langflow", grant, "lookup_order", nil, time.Now()); got != nil {
+		t.Fatal("MCP recorded a tool call in a SePay Langflow turn")
+	}
+	grant.SePayLangflowTurnID = ""
+	toolContext.Request = request.WithContext(agentsession.WithoutRecording(request.Context()))
+	if got := startMCPSessionCall(toolContext, tenant, "private", "native", grant, "lookup_order", nil, time.Now()); got != nil {
+		t.Fatal("MCP recorded a tool call in a suppressed Native turn")
+	}
+
+	permission, err := engine.SignPermissionToken(engine.GroupPermissionContext{
+		TenantID: tenant, AgentType: "private", ZaloUserID: "staff-9", TurnID: "turn-1", CustomerCode: "KH9",
+		AgentKey: "kho", AgentTools: []string{"inventory_by_sku"},
+	}, stockFixtureSigningKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.POST("/mcp/erp/:tenantId", ERPMCP)
+	call := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lookup_order","arguments":{"order_code":"DH-1","api_key":"leak"}}}`
+	req := httptest.NewRequest(http.MethodPost, "/mcp/erp/"+tenant, strings.NewReader(call))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Agent-Token", agentToken)
+	req.Header.Set("X-Permission-Token", permission)
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "tool_not_allowed") {
+		t.Fatalf("mcp = %d %s", res.Code, res.Body.String())
+	}
+
+	hub := NewAgentSessionsAPI().Hub
+	viewer := allowAll(tenant, models.PermAIAgentManagement+":r")
+	var page agentsession.Page
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if page, err = hub.List(context.Background(), viewer, agentsession.Query{}); err == nil && len(page.Sessions) == 1 && page.Sessions[0].ToolCalls == 1 {
+			break
+		}
+	}
+	if len(page.Sessions) != 1 {
+		t.Fatalf("sessions = %+v, %v", page.Sessions, err)
+	}
+	s := page.Sessions[0]
+	if s.Source != agentsession.SourceChat || s.Agent.Key != "kho" || s.Agent.Name != "Trợ lý kho" || s.Requester == nil || s.Requester.ID != "staff-9" ||
+		s.Requester.Kind != "staff" || s.CustomerCode != "KH9" || s.ToolErrors != 1 {
+		t.Fatalf("session = %+v requester %+v", s, s.Requester)
+	}
+	_, events, err := hub.Get(context.Background(), viewer, s.ID)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("events = %+v, %v", events, err)
+	}
+	e := events[0]
+	raw, _ := json.Marshal(e.Input)
+	if e.Kind != agentsession.KindTool || e.Tool != "lookup_order" || e.Status != agentsession.StatusBlocked || e.Name != "tool_not_allowed" ||
+		!strings.Contains(string(raw), "DH-1") || strings.Contains(string(raw), "leak") {
+		t.Fatalf("event = %+v input %s", e, raw)
+	}
+	if page, _ := hub.List(context.Background(), allowAll(tenant), agentsession.Query{}); len(page.Sessions) != 0 {
+		t.Fatal("sessions shown without the agent management grant")
+	}
+}
+
+// A browser task reads as a session: its plan as the checklist, its log as
+// steps under each item, its approval as the viewer's actions.
+func TestBrowserTasksReadAsAgentSessionsMySQL(t *testing.T) {
+	database := agentSessionsMySQL(t)
+	tenant := uuid.NewString()
+	user := models.User{ID: uuid.NewString(), Email: uuid.NewString() + "@example.org", PasswordHash: "x", Name: "Quản lý A", CreatedAt: time.Now()}
+	helper := models.AIAgent{ID: uuid.NewString(), TenantID: tenant, Key: "noi-bo", Name: "Trợ lý nội bộ", Runtime: "langflow", Tools: "[]", KnowledgeTags: "[]", Options: "{}"}
+	seller := models.AIAgent{ID: uuid.NewString(), TenantID: tenant, Key: "ban-hang", Name: "Bán hàng", Kind: "sales", Runtime: "native", Tools: "[]", KnowledgeTags: "[]", Options: "{}"}
+	for _, row := range []any{&models.Tenant{ID: tenant, Name: "T", Slug: "t-" + tenant, Settings: "{}"}, &user, &helper, &seller} {
+		if err := database.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := browseragent.Store{DB: database}
+	ctx := context.Background()
+	task := models.BrowserTask{ID: uuid.NewString(), TenantID: tenant, AgentID: helper.ID, CreatedBy: user.ID, Runtime: "langflow",
+		Goal: "Duyệt phiếu trên CRM\nchi tiết", EntryURL: "https://crm.example.org/approvals"}
+	if err := store.Create(ctx, &task); err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err := store.Claim(ctx, tenant, task.ID, time.Now(), time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("claim %v %v", ok, err)
+	}
+	step := browseragent.Step{Goal: "Mở danh sách phiếu", Checklist: []string{"mở trang"}, Postcondition: browseragent.Postcondition{Kind: "url_contains", Value: "/approvals"}}
+	if err := store.SavePlan(ctx, &claimed, browseragent.Plan{Steps: []browseragent.Step{step,
+		{Goal: "Bấm duyệt", Checklist: []string{"bấm"}, Postcondition: step.Postcondition},
+		{Goal: "Kiểm tra trạng thái", Checklist: []string{"đọc"}, Postcondition: step.Postcondition}}}); err != nil {
+		t.Fatal(err)
+	}
+	approval, _ := json.Marshal(browseragent.Approval{ID: uuid.NewString(), State: "pending", Tool: "browser_click", URL: task.EntryURL,
+		Arguments: json.RawMessage(`{"target":"e1"}`), TargetLabels: []string{"button Duyệt"}})
+	now := time.Now()
+	if err := database.Model(&models.BrowserTask{}).Where("id = ?", task.ID).Updates(map[string]any{
+		"status": browseragent.WaitingForHuman, "approval": approval, "approval_at": now, "lease_until": nil}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"tool", "approval_requested"} {
+		detail := "browser_snapshot"
+		if kind == "approval_requested" {
+			detail = "browser_click"
+		}
+		if err := database.Create(&models.BrowserTaskLog{TenantID: tenant, TaskID: task.ID, Revision: 1, Position: 1, Kind: kind, Detail: detail, CreatedAt: now}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	sales := models.BrowserTask{ID: uuid.NewString(), TenantID: tenant, AgentID: seller.ID, CreatedBy: user.ID, Runtime: "native", Goal: "Bán", EntryURL: task.EntryURL}
+	if err := store.Create(ctx, &sales); err != nil {
+		t.Fatal(err)
+	}
+
+	hub := NewAgentSessionsAPI(BrowserTaskAPI{Store: store}.SessionProvider()).Hub
+	manager := allowAll(tenant, models.PermAIAgentManagement+":r", models.PermAIAgentManagement+":w")
+	page, err := hub.List(ctx, manager, agentsession.Query{Source: SourceBrowser})
+	if err != nil || len(page.Sessions) != 1 {
+		t.Fatalf("non-sales manager sees %+v, %v", page.Sessions, err)
+	}
+	s := page.Sessions[0]
+	if s.ID != "browser:"+task.ID || s.Status != "waiting" || s.Title != "Duyệt phiếu trên CRM" || s.Agent.Name != "Trợ lý nội bộ" ||
+		s.Requester == nil || s.Requester.Name != "Quản lý A" || s.ToolCalls != 0 || s.Target == nil || s.Target.URL != task.EntryURL {
+		t.Fatalf("session = %+v", s)
+	}
+	if !hasSource(page.Sources, SourceBrowser, true) {
+		t.Fatalf("sources = %+v", page.Sources)
+	}
+	if _, _, err := hub.Get(ctx, manager, "browser:"+sales.ID); err != agentsession.ErrNotFound {
+		t.Fatalf("sales task read without the sales grant: %v", err)
+	}
+	if page, _ := hub.List(ctx, manager, agentsession.Query{State: agentsession.StateAttention}); len(page.Sessions) != 1 {
+		t.Fatalf("attention = %+v", page.Sessions)
+	}
+
+	detail, events, err := hub.Get(ctx, manager, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Plan) != 3 || !detail.Plan[0].Current || detail.Plan[0].Status != "in_progress" || detail.Plan[1].Title != "Bấm duyệt" {
+		t.Fatalf("plan = %+v", detail.Plan)
+	}
+	if len(detail.Actions) != 2 || detail.Actions[0].Key != "approve" || detail.Actions[0].Path != "/browser-tasks/"+task.ID+"/approval" {
+		t.Fatalf("actions = %+v", detail.Actions)
+	}
+	var kinds []string
+	for _, e := range events {
+		kinds = append(kinds, e.Kind+"/"+e.Step)
+		if e.Kind == agentsession.KindApproval && (e.Output != "button Duyệt" || e.Text != task.EntryURL || e.Tool != "browser_click") {
+			t.Fatalf("approval event = %+v", e)
+		}
+	}
+	if got := strings.Join(kinds, " "); got != "request/ plan/ tool/r1p1 approval/r1p1" {
+		t.Fatalf("events = %s", got)
+	}
+
+	reader := allowAll(tenant, models.PermAIAgentManagement+":r")
+	detail, events, err = hub.Get(ctx, reader, s.ID)
+	if err != nil || len(detail.Actions) != 0 {
+		t.Fatalf("read-only viewer actions = %+v, %v", detail.Actions, err)
+	}
+	for _, e := range events {
+		if e.Kind == agentsession.KindApproval && (e.Input != nil || e.Text != "") {
+			t.Fatalf("read-only viewer sees approval arguments: %+v", e)
+		}
+	}
+	all := allowAll(tenant, models.PermAIAgentManagement+":r", models.PermSalesAgentManagement+":r")
+	if page, _ := hub.List(ctx, all, agentsession.Query{Source: SourceBrowser}); len(page.Sessions) != 2 {
+		t.Fatalf("sales grant sees %+v", page.Sessions)
+	}
+}
+
+func hasSource(sources []agentsession.SourceInfo, key string, canCreate bool) bool {
+	for _, s := range sources {
+		if s.Key == key && s.CanCreate == canCreate {
+			return true
+		}
+	}
+	return false
+}
+
+// Runs of two providers updated in the same millisecond page without gaps.
+// "All ties" is updated_at <= at, never an id sentinel: utf8mb4_unicode_ci
+// (docker-compose) sorts "~" before digits and letters.
+func TestAgentSessionsPageAcrossProvidersOnTiesMySQL(t *testing.T) {
+	database := agentSessionsMySQL(t)
+	tenant := uuid.NewString()
+	agent := models.AIAgent{ID: uuid.NewString(), TenantID: tenant, Key: "kho", Name: "Kho", Runtime: "native", Tools: "[]", KnowledgeTags: "[]", Options: "{}"}
+	for _, row := range []any{&models.Tenant{ID: tenant, Name: "T", Slug: "t-" + tenant, Settings: "{}"}, &agent} {
+		if err := database.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Now().UTC().Truncate(time.Millisecond)
+	want := map[string]bool{}
+	for i := range 3 {
+		task := models.BrowserTask{ID: uuid.NewString(), TenantID: tenant, AgentID: agent.ID, CreatedBy: "u", Runtime: "native",
+			Goal: "Việc " + strconv.Itoa(i), EntryURL: "https://crm.example.org", Status: "succeeded", CreatedAt: at, UpdatedAt: at}
+		run := models.AgentSession{ID: strings.ReplaceAll(uuid.NewString(), "-", ""), TenantID: tenant, Source: "chat", AgentID: agent.ID,
+			Status: "succeeded", Title: "Lượt " + strconv.Itoa(i), StartedAt: at, UpdatedAt: at}
+		for _, row := range []any{&task, &run} {
+			if err := database.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		want["browser:"+task.ID], want["run:"+run.ID] = true, true
+	}
+	hub := NewAgentSessionsAPI(BrowserTaskAPI{Store: browseragent.Store{DB: database}}.SessionProvider()).Hub
+	viewer := allowAll(tenant, models.PermAIAgentManagement+":r")
+	seen := map[string]bool{}
+	q := agentsession.Query{Limit: 2}
+	for range 10 {
+		page, err := hub.List(context.Background(), viewer, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range page.Sessions {
+			if seen[s.ID] {
+				t.Fatalf("%s listed twice", s.ID)
+			}
+			seen[s.ID] = true
+		}
+		if page.Next == nil {
+			break
+		}
+		q.Before = page.Next
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("paged %d of %d runs: %v", len(seen), len(want), seen)
+	}
+}

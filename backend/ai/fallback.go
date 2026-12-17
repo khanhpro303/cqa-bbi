@@ -140,10 +140,27 @@ func (e *providerHTTPError) Error() string {
 	return fmt.Sprintf("openai api error %d: %s", e.status, e.body)
 }
 
+// HTTPStatus is the HTTP status of an upstream failure (a model provider,
+// or any error with an HTTPStatus method, such as Langflow's) in err's
+// chain, or 0. Its body is not part of the answer.
+func HTTPStatus(err error) int {
+	return providerHTTPStatus(err)
+}
+
+// httpStatusError is an error that knows the HTTP status it came with.
+type httpStatusError interface {
+	error
+	HTTPStatus() int
+}
+
 func providerHTTPStatus(err error) int {
 	var compatible *providerHTTPError
 	if errors.As(err, &compatible) {
 		return compatible.status
+	}
+	var withStatus httpStatusError
+	if errors.As(err, &withStatus) {
+		return withStatus.HTTPStatus()
 	}
 	var claude *anthropic.Error
 	if errors.As(err, &claude) {

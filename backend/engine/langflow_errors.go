@@ -17,6 +17,9 @@ func (e *LangflowAPIError) Error() string {
 	return fmt.Sprintf("%s (status %d): %s", e.prefix, e.StatusCode, e.body)
 }
 
+// HTTPStatus names the failure without its body (ai.HTTPStatus).
+func (e *LangflowAPIError) HTTPStatus() int { return e.StatusCode }
+
 // IsLangflowConfigError identifies credential or missing-flow errors that can
 // trigger a retry with the AI Engine configuration.
 func IsLangflowConfigError(err error) bool {

@@ -98,6 +98,13 @@ jobs:
         run: >-
           go test -p 1 ./conversationturn ./channels ./engine ./customercases ./api/handlers ./workers ./chatmemory
           -run 'Test(ZaloGroupAccessMySQL|LiveZaloGroupGrantRechecksERPResourceAndCatalogScopeMySQL|CurrentOAGroupOrderDraftAllowedMySQL|PersonalZaloInternalWorkRechecksGroupAccessMySQL|ZaloWebhookAnswersWithAgent|StaffGroupWebhookAnswersInOpeningTurn|OAGroupChatbotReplyEndToEnd|ZaloGroupMemoryReclassificationMySQL|ZaloOASharedGroupMemoryStaysInGroupMySQL|PersonalZaloRosterApprovalLifecycleMySQL|ZaloGroupGrantMySQL|ZaloProductDefectRoutesMySQL|PersonalZaloComplaintsMySQL|CRMLinksPersonalZaloGroupOnceByZaloIDMySQL|MySQLCRMGroupArchiveRestoreDelete|MySQLAddGroupCustomersPublishesCommittedMembership|PersonalZaloInternalWorkAlertsMySQL|MySQLInternalWorkAlertRouting|TaggedHumanRequested|TaggedZaloHandoverRedisClaim|MySQLFirstTaggedZaloStaff|MySQLIndependentZaloAlertRecipients|ReplayComplaintAfterUnconfirmedTaggedHandoverMySQL|PersonalZaloChatbotSignedTurn|PersonalZaloWhitelistStaffHandoverMySQL|ZaloOAWhitelistStaffDurableHandover)$' -count=1
+      - name: Verify agent session recording and permissions against MySQL
+        working-directory: backend
+        env:
+          CQA_TEST_MYSQL_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/cqa_dropship_test?parseTime=true&loc=UTC&charset=utf8mb4
+        run: >-
+          go test -p 1 ./agentsession ./agents/native ./api/handlers
+          -run 'Test(Recorded.*MySQL|StaleRunReadsInterruptedAndPrunesMySQL|NativeTurnRecordsItsSessionMySQL|ERPMCPRecordsToolCallsInTheTurnSessionMySQL|BrowserTasksReadAsAgentSessionsMySQL|AgentSessionsPageAcrossProvidersOnTiesMySQL)$' -count=1
       - name: Verify workspace AI permissions against MySQL
         working-directory: backend
         env:

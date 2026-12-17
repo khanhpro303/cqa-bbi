@@ -15,6 +15,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -81,6 +82,8 @@ func NewKnowledgeChatPreview(cfg *config.Config) gin.HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
 		defer cancel()
+		// Test-console turns read as console runs on the agent session page.
+		ctx = agentsession.WithSource(ctx, agentsession.SourceConsole)
 
 		if channelID != "" {
 			var channel knowledgePreviewChannel
