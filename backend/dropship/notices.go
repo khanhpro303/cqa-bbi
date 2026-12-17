@@ -108,9 +108,6 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 	if err := database.Where("id = ?", job.ShipmentID).Take(&row).Error; err != nil {
 		return err
 	}
-	if !tenantEnabled(database, row.TenantID) {
-		return s.delayNotice(database, job)
-	}
 	debtNotice := strings.HasPrefix(job.Kind, "debt_")
 	if row.Sandbox || debtNotice && (row.FeeReview || row.PaymentRef != nil || row.DebtState != "qr_queued") {
 		return database.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error

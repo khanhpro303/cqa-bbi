@@ -607,7 +607,7 @@ watch(() => route.query.facebook_link, (result) => {
 const navItems = computed(() => {
   if (!tenantId.value) return []
   const base = `/${tenantId.value}`
-  type NavEntry = { icon: string; label: string; route: string; exact: boolean; perm: string | null; readPerm?: string; anyPerm?: string[]; requiresDropship?: boolean }
+  type NavEntry = { icon: string; label: string; route: string; exact: boolean; perm: string | null; readPerm?: string; anyPerm?: string[] }
   const all: NavEntry[] = [
     { icon: 'mdi-view-dashboard', label: 'nav_home', route: base, exact: true, perm: null },
     { icon: 'mdi-connection', label: 'nav_channels', route: `${base}/channels`, exact: false, perm: 'channels' },
@@ -626,11 +626,11 @@ const navItems = computed(() => {
     { icon: 'mdi-lightbulb-on-outline', label: 'nav_recommendations', route: `${base}/recommendations`, exact: false, perm: 'ai_agents' },
     { icon: 'mdi-book-open-variant', label: 'nav_knowledge', route: `${base}/knowledge`, exact: false, perm: 'knowledge' },
     { icon: 'mdi-account-box-multiple', label: 'nav_crm', route: `${base}/crm`, exact: false, perm: null, anyPerm: ['crm', 'orders'] },
-    { icon: 'mdi-truck-fast-outline', label: 'nav_dropship', route: `${base}/dropship`, exact: false, perm: 'orders', requiresDropship: true },
+    { icon: 'mdi-truck-fast-outline', label: 'nav_dropship', route: `${base}/dropship`, exact: false, perm: 'orders' },
     { icon: 'mdi-account-group', label: 'nav_users', route: `${base}/users`, exact: false, perm: 'settings' },
     { icon: 'mdi-cog', label: 'nav_settings', route: `${base}/settings`, exact: false, perm: null, anyPerm: ['settings', 'ai_configuration'] },
   ]
-  return all.filter(item => (!item.requiresDropship || authStore.tenantPerms.dropshipEnabled) &&
+  return all.filter(item =>
     (!item.perm || authStore.canView(item.perm)) &&
     (!item.readPerm || authStore.canView(item.readPerm)) &&
     (!item.anyPerm || item.anyPerm.some(p => authStore.canView(p))))

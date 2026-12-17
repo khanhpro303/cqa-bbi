@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -20,7 +19,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
-	"github.com/vietbui/chat-quality-agent/dropship"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"golang.org/x/crypto/bcrypt"
@@ -56,11 +54,6 @@ func GetSettings(c *gin.Context) {
 		} else if setting.ValuePlain != "" {
 			result[key] = setting.ValuePlain
 		}
-	}
-	if canViewGeneral {
-		// The effective switch, so a tenant the server keeps on reads as on.
-		result[dropship.ModuleSettingKey] = strconv.FormatBool(dropship.TenantEnabled(tenantID))
-		result["dropship_locked"] = strconv.FormatBool(dropship.TenantLocked(tenantID))
 	}
 	var privateEndpoints []models.ERPEndpoint
 	if canViewEngines {
@@ -933,8 +926,6 @@ func SaveGeneralSettings(c *gin.Context) {
 		Language     string  `json:"language"`
 		ExchangeRate float64 `json:"exchange_rate_vnd"`
 		AppURL       string  `json:"app_url"`
-		// Dropship turns the shipping module on for this tenant; nil keeps it.
-		Dropship *bool `json:"dropship_enabled"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
@@ -963,13 +954,6 @@ func SaveGeneralSettings(c *gin.Context) {
 	// Strip trailing slash from app URL
 	appURL := strings.TrimRight(req.AppURL, "/")
 	upsertSetting(tenantID, "app_url", appURL, nil)
-
-	if req.Dropship != nil {
-		if err := dropship.SetTenantEnabled(c.Request.Context(), db.DB, tenantID, *req.Dropship); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "save_failed"})
-			return
-		}
-	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "saved"})
 }

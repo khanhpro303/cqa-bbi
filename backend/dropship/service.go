@@ -384,45 +384,30 @@ func (s *Service) List(ctx context.Context, tenant, reference string) ([]models.
 	return rows, err
 }
 
-// ModuleSettingKey is the tenant setting an admin flips in Settings to turn
-// shipping on: the page, carrier webhooks, notices and the AI shipment tool.
-const ModuleSettingKey = "dropship_enabled"
-
-// TenantEnabled reports whether the tenant uses shipping. Each tenant turns
-// it on in Settings; the accounting tenant the server names is always on.
-func TenantEnabled(tenant string) bool {
-	return tenantEnabled(cqadb.DB, tenant)
+// TenantConnected reports a tenant that has saved a carrier connection. Like
+// KiotViet and SePay, shipping needs no switch: once a company connects a
+// carrier, its webhooks, notices and the AI shipment tool run. The accounting
+// tenant the server names counts as connected.
+func TenantConnected(tenant string) bool {
+	return tenantConnected(cqadb.DB, tenant)
 }
 
-// TenantLocked reports a tenant whose shipping the server keeps on, so its
-// Settings switch cannot turn it off.
-func TenantLocked(tenant string) bool {
+// AccountingTenant reports the one tenant the server lets book paid orders
+// with Cloudify vouchers. Other tenants track their carrier shipments.
+func AccountingTenant(tenant string) bool {
 	return bbiProductionTenant(tenant)
 }
 
-func tenantEnabled(database *gorm.DB, tenant string) bool {
+func tenantConnected(database *gorm.DB, tenant string) bool {
 	if bbiProductionTenant(tenant) {
 		return true
 	}
 	if database == nil || strings.TrimSpace(tenant) == "" {
 		return false
 	}
-	var setting models.AppSetting
-	err := database.Select("value_plain").Where("tenant_id = ? AND setting_key = ?", tenant, ModuleSettingKey).Take(&setting).Error
-	return err == nil && strings.TrimSpace(setting.ValuePlain) == "true"
-}
-
-// SetTenantEnabled turns shipping on or off for a tenant.
-func SetTenantEnabled(ctx context.Context, database *gorm.DB, tenant string, enabled bool) error {
-	if database == nil || strings.TrimSpace(tenant) == "" {
-		return errors.New("missing tenant")
-	}
-	value, now := strconv.FormatBool(enabled), time.Now()
-	row := models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: ModuleSettingKey, ValuePlain: value, CreatedAt: now, UpdatedAt: now}
-	return database.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
-		DoUpdates: clause.Assignments(map[string]any{"value_plain": value, "updated_at": now}),
-	}).Create(&row).Error
+	var ids []string
+	err := database.Model(&models.DropshipConnection{}).Where("tenant_id = ?", tenant).Limit(1).Pluck("id", &ids).Error
+	return err == nil && len(ids) > 0
 }
 
 // The BBI accounting profile may only be used by its server-configured CQA tenant.

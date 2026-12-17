@@ -32,9 +32,9 @@ const (
 	shipmentLookupEvents      = 6
 )
 
-// shipmentToolVisible lists the tool only where the shipping page is on; a
-// test replaces it.
-var shipmentToolVisible = dropship.TenantEnabled
+// shipmentToolVisible lists the tool once the tenant has connected a
+// carrier; a test replaces it.
+var shipmentToolVisible = dropship.TenantConnected
 
 func shipmentMCPTool(tenantID string) erpMCPTool {
 	return erpMCPTool{

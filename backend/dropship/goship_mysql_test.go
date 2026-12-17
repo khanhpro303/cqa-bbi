@@ -402,7 +402,7 @@ func TestEarlyCallbackTimelineFollowsTheBookingMySQL(t *testing.T) {
 	}
 }
 
-func TestTenantModuleSwitchMySQL(t *testing.T) {
+func TestTenantConnectedMySQL(t *testing.T) {
 	dsn := os.Getenv("CQA_DROPSHIP_TEST_MYSQL_DSN")
 	if dsn == "" {
 		t.Skip("CQA_DROPSHIP_TEST_MYSQL_DSN is not set")
@@ -413,7 +413,7 @@ func TestTenantModuleSwitchMySQL(t *testing.T) {
 	}
 	sqlDB, _ := db.DB()
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&models.AppSetting{}); err != nil {
+	if err := db.AutoMigrate(&models.DropshipConnection{}); err != nil {
 		t.Fatal(err)
 	}
 	previous := cqadb.DB
@@ -422,23 +422,17 @@ func TestTenantModuleSwitchMySQL(t *testing.T) {
 	tenant, other := uuid.NewString(), uuid.NewString()
 	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", "")
 
-	if TenantEnabled(tenant) || TenantLocked(tenant) {
-		t.Fatal("a new tenant starts with shipping off")
+	if TenantConnected(tenant) || AccountingTenant(tenant) {
+		t.Fatal("a new tenant has no carrier yet")
 	}
-	if err := SetTenantEnabled(t.Context(), db, tenant, true); err != nil {
+	if err := db.Create(&models.DropshipConnection{ID: uuid.NewString(), TenantID: tenant, Provider: "goship"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if !TenantEnabled(tenant) || TenantEnabled(other) {
-		t.Fatal("the switch turns shipping on for its own tenant only")
-	}
-	if err := SetTenantEnabled(t.Context(), db, tenant, false); err != nil {
-		t.Fatal(err)
-	}
-	if TenantEnabled(tenant) {
-		t.Fatal("the switch turns shipping off again")
+	if !TenantConnected(tenant) || TenantConnected(other) || AccountingTenant(tenant) {
+		t.Fatal("a saved carrier connection turns shipping on for its own tenant only, without accounting")
 	}
 	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", other)
-	if !TenantEnabled(other) || !TenantLocked(other) {
-		t.Fatal("the server-named accounting tenant stays on")
+	if !TenantConnected(other) || !AccountingTenant(other) {
+		t.Fatal("the server-named accounting tenant is always on")
 	}
 }

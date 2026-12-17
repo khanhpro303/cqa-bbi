@@ -26,14 +26,9 @@ func RegisterDropshipRoutes(public, tenant *gin.RouterGroup, encryptionKey strin
 		dropshipReply(c, gin.H{"success": true}, err)
 	})
 
+	// Every tenant with order access may connect a carrier, like KiotViet
+	// or SePay; nothing on the server turns shipping on.
 	shipping := tenant.Group("/dropship")
-	shipping.Use(func(c *gin.Context) {
-		if !dropship.TenantEnabled(middleware.GetTenantID(c)) {
-			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "not_found"})
-			return
-		}
-		c.Next()
-	})
 	read := middleware.RequirePermission("orders", "r")
 	write := middleware.RequirePermission("orders", "w")
 	admin := middleware.RequireRole("owner", "admin")

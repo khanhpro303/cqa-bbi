@@ -266,19 +266,6 @@
             class="mb-3"
           />
 
-          <div class="text-subtitle-2 font-weight-bold mt-2 mb-1">{{ $t('settings_modules') }}</div>
-          <v-switch
-            v-model="generalSettings.dropshipEnabled"
-            :label="$t('settings_dropship_module')"
-            :hint="generalSettings.dropshipLocked ? $t('settings_dropship_module_locked') : $t('settings_dropship_module_hint')"
-            :disabled="generalSettings.dropshipLocked || !authStore.canEdit('settings')"
-            persistent-hint
-            color="primary"
-            inset
-            class="mb-4"
-            data-test="dropship-module-switch"
-          />
-
           <v-btn color="primary" :loading="savingGeneral" @click="saveGeneral">{{ $t('save_settings') }}</v-btn>
         </v-card>
 
@@ -614,7 +601,7 @@ async function refreshCatalogs() {
 
 // ---- analysis + general ----
 const analysisSettings = reactive({ batchMode: true, batchSize: 5 })
-const generalSettings = reactive({ companyName: '', timezone: 'Asia/Ho_Chi_Minh', language: 'vi', exchangeRate: 26000, appUrl: '', dropshipEnabled: false, dropshipLocked: false })
+const generalSettings = reactive({ companyName: '', timezone: 'Asia/Ho_Chi_Minh', language: 'vi', exchangeRate: 26000, appUrl: '' })
 
 const appUrlRules = [
   (v: string) => !v || /^https?:\/\/.+/.test(v) || 'URL phải bắt đầu bằng http:// hoặc https://',
@@ -637,8 +624,6 @@ async function loadSettings(resetProviders: AIProvider[] = providerOptions.map((
     if (settings.ai_batch_size) analysisSettings.batchSize = parseInt(settings.ai_batch_size) || 5
     if (settings.exchange_rate_vnd) generalSettings.exchangeRate = parseFloat(settings.exchange_rate_vnd) || 26000
     if (settings.app_url) generalSettings.appUrl = settings.app_url
-    generalSettings.dropshipEnabled = settings.dropship_enabled === 'true'
-    generalSettings.dropshipLocked = settings.dropship_locked === 'true'
     if (data.tenant) {
       generalSettings.companyName = data.tenant.name || ''
       generalSettings.timezone = data.tenant.timezone || 'Asia/Ho_Chi_Minh'
@@ -677,11 +662,7 @@ async function saveGeneral() {
       language: generalSettings.language,
       exchange_rate_vnd: generalSettings.exchangeRate,
       app_url: generalSettings.appUrl,
-      ...(generalSettings.dropshipLocked ? {} : { dropship_enabled: generalSettings.dropshipEnabled }),
     })
-    // The shipping menu follows the module switch without a reload.
-    const perms = await authStore.fetchTenantPermissions(tenantId.value)
-    if (perms.role) authStore.tenantPerms = perms
     showSnack(t('success'), 'success')
   } catch (err: any) {
     showSnack(err.response?.data?.error || t('error'), 'error')
