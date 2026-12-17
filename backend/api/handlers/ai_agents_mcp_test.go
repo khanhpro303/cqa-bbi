@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
@@ -34,11 +36,12 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 	}
 	served[deliveryMCPTool("fixture").Name] = true
 	served[paymentAccountMCPTool("fixture").Name] = true
+	served[shipmentMCPTool("fixture").Name] = true
 	listed := map[string]bool{}
 	for _, agentType := range []string{"public", "private"} {
 		tools := append(erpMCPToolsForAgent(agentType), listedOrderTools()...)
 		tools = append(tools, recommendTools("fixture")...)
-		for _, tool := range append(tools, knowledgeMCPTool("fixture"), complaintMCPTool(), deliveryMCPTool("fixture"), paymentAccountMCPTool("fixture")) {
+		for _, tool := range append(tools, knowledgeMCPTool("fixture"), complaintMCPTool(), deliveryMCPTool("fixture"), paymentAccountMCPTool("fixture"), shipmentMCPTool("fixture")) {
 			listed[tool.Name] = true
 		}
 	}
@@ -55,6 +58,13 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 		// The configuration catalog includes the workflows that use a
 		// verified human turn. Runtime discovery is tested separately.
 		listed[tool.Name] = true
+	}
+	// Task tools are served on a task run. Those every task run gets are
+	// hidden from configuration; the others are ticked on the agent.
+	auto := agents.Agent{Options: agents.Options{Delegates: []string{"fixture"}}}.TaskTools()
+	for _, spec := range agenttask.Specs() {
+		served[spec.Name] = true
+		listed[spec.Name] = !slices.Contains(auto, spec.Name)
 	}
 	names := make([]string, 0, len(served))
 	for name := range served {
@@ -169,15 +179,18 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 	}
 
 	// No agent in the token: all visible tools for this tenant. The fixture
-	// has no CDP source, image index or managed KiotViet customer. Sales
-	// mission tools need an agent and a customer with a mission.
+	// has no CDP source, image index, managed KiotViet customer or shipping
+	// page. Sales mission tools need an agent and a customer with a mission.
 	legacy := listNames(signed("", nil, false))
 	var wantLegacy []string
 	for _, tool := range agents.Catalog() {
 		if tool.Group == agents.ToolGroupInternalWork {
 			continue // Requires a signed, verified Personal Zalo staff turn.
 		}
-		if !tool.Hidden && tool.Name != agents.ToolB2BPromotions && tool.Name != agents.ToolSearchProductByImage &&
+		if tool.Group == agents.ToolGroupTeamwork {
+			continue // Requires a signed run of an agent task.
+		}
+		if !tool.Hidden && tool.Name != agents.ToolB2BPromotions && tool.Name != agents.ToolSearchProductByImage && tool.Name != agents.ToolLookupShipment &&
 			tool.Name != agents.ToolReconcileKiotVietInvoices && !isCustomerDebtTool(tool.Name) && !isOrderApprovalTool(tool.Name) && tool.Group != agents.ToolGroupReconciliation && tool.Group != agents.ToolGroupSales {
 			wantLegacy = append(wantLegacy, tool.Name)
 		}

@@ -66,16 +66,23 @@ type ConnectionInput struct {
 }
 
 type ConnectionView struct {
-	SandboxOnly       bool   `json:"sandbox_only"`
-	Provider          string `json:"provider"`
-	Available         bool   `json:"available"`
-	Configured        bool   `json:"configured"`
-	Enabled           bool   `json:"enabled"`
-	Sandbox           bool   `json:"sandbox"`
-	ShopID            string `json:"shop_id"`
-	PartnerConfigured bool   `json:"partner_configured"`
-	WebhookConfigured bool   `json:"webhook_configured"`
-	WebhookURL        string `json:"webhook_url,omitempty"`
+	SandboxOnly       bool       `json:"sandbox_only"`
+	Provider          string     `json:"provider"`
+	Available         bool       `json:"available"`
+	Configured        bool       `json:"configured"`
+	Enabled           bool       `json:"enabled"`
+	Sandbox           bool       `json:"sandbox"`
+	ShopID            string     `json:"shop_id"`
+	PartnerConfigured bool       `json:"partner_configured"`
+	WebhookConfigured bool       `json:"webhook_configured"`
+	WebhookURL        string     `json:"webhook_url,omitempty"`
+	WebhookRegistered bool       `json:"webhook_registered"`
+	LastWebhookAt     *time.Time `json:"last_webhook_at,omitempty"`
+}
+
+// webhookURL is where a source delivers a connection's webhooks.
+func webhookURL(tenant, connectionID string) string {
+	return strings.TrimRight(notifications.AppBaseURL(tenant), "/") + "/api/v1/dropship/webhook/" + connectionID
 }
 
 func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([]ConnectionView, error) {
@@ -85,7 +92,8 @@ func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([
 	}
 	views := make([]ConnectionView, 0, len(providers))
 	for _, provider := range providers {
-		view := ConnectionView{Provider: provider, Available: available(provider), Sandbox: available(provider), SandboxOnly: provider == "vnpost"}
+		profile, _ := sourceProfile(provider)
+		view := ConnectionView{Provider: provider, Available: true, Sandbox: true, SandboxOnly: profile.SandboxOnly}
 		for _, row := range rows {
 			if row.Provider != provider {
 				continue
@@ -95,8 +103,10 @@ func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([
 				view.ShopID = row.ShopID
 				view.PartnerConfigured = len(row.PartnerCode) != 0
 				view.WebhookConfigured = len(row.WebhookSecret) != 0
+				view.WebhookRegistered = row.WebhookRef != ""
+				view.LastWebhookAt = row.LastWebhookAt
 				if view.WebhookConfigured {
-					view.WebhookURL = strings.TrimRight(notifications.AppBaseURL(tenant), "/") + "/api/v1/dropship/webhook/" + row.ID
+					view.WebhookURL = webhookURL(tenant, row.ID)
 				}
 			}
 			break
@@ -107,11 +117,12 @@ func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([
 }
 
 func (s *Service) SaveConnection(ctx context.Context, tenant, provider string, input ConnectionInput) error {
-	if !available(provider) {
+	profile, ok := sourceProfile(provider)
+	if !ok {
 		return errProvider
 	}
 	input.ShopID, input.Token = strings.TrimSpace(input.ShopID), strings.TrimSpace(input.Token)
-	if provider == "vnpost" && !input.Sandbox {
+	if profile.SandboxOnly && !input.Sandbox {
 		return errProvider
 	}
 	if provider == "ghn" {
@@ -164,7 +175,10 @@ func (s *Service) SaveConnection(ctx context.Context, tenant, provider string, i
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", tenant).Take(&scope).Error; err != nil {
 			return err
 		}
-		if input.Enabled {
+		// One environment books at a time. A source that only receives
+		// (Goship) keeps both on: turning production off would drop its
+		// new shipments while the admin tries sandbox.
+		if input.Enabled && profile.CanCreate {
 			if err := tx.Model(&models.DropshipConnection{}).Where("tenant_id = ? AND provider = ? AND sandbox <> ? AND enabled = ?", tenant, provider, input.Sandbox, true).Update("enabled", false).Error; err != nil {
 				return err
 			}
@@ -172,7 +186,7 @@ func (s *Service) SaveConnection(ctx context.Context, tenant, provider string, i
 		var row models.DropshipConnection
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND provider = ? AND sandbox = ?", tenant, provider, input.Sandbox).Take(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			if len(encrypted) == 0 || provider == "viettelpost" && len(webhook) == 0 {
+			if len(encrypted) == 0 || profile.webhookSecretRequired && len(webhook) == 0 {
 				return errConnect
 			}
 			return tx.Create(&models.DropshipConnection{
@@ -350,9 +364,22 @@ func validateInput(input *Input) error {
 	return nil
 }
 
-func (s *Service) List(ctx context.Context, tenant string) ([]models.DropshipShipment, error) {
+func (s *Service) List(ctx context.Context, tenant, reference string) ([]models.DropshipShipment, error) {
 	rows := make([]models.DropshipShipment, 0)
-	err := s.DB.WithContext(ctx).Where("tenant_id = ?", tenant).Order("created_at DESC, id DESC").Limit(250).Find(&rows).Error
+	reference = strings.TrimSpace(reference)
+	if len(reference) > 100 {
+		return rows, errInvalid
+	}
+	query := s.DB.WithContext(ctx).Where("tenant_id = ?", tenant)
+	limit := 250
+	if reference != "" {
+		query = query.Where(
+			"order_reference = ? OR client_ref = ? OR carrier_reference = ? OR carrier_code = ? OR tracking_code = ?",
+			reference, reference, reference, reference, reference,
+		)
+		limit = 25
+	}
+	err := query.Order("created_at DESC, id DESC").Limit(limit).Find(&rows).Error
 	return rows, err
 }
 
@@ -370,7 +397,7 @@ func bbiProductionTenant(tenant string) bool {
 
 func (s *Service) Create(ctx context.Context, tenant, user string, input Input) (models.DropshipShipment, error) {
 	var row models.DropshipShipment
-	if !available(input.Provider) {
+	if !canCreate(input.Provider) {
 		return row, errProvider
 	}
 	if err := validateInput(&input); err != nil {
@@ -464,6 +491,16 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 			return s.shipment(persistCtx, tenant, row.ID)
 		}
 		if err == nil {
+			// Keep the confirmed booking even when its first fee read is late.
+			// Subsequent callbacks or a refresh can supply the missing charge.
+			if row.Provider == "ghn" || row.Provider == "ghtk" {
+				readCtx, stopRead := context.WithTimeout(ctx, 7*time.Second)
+				verified, lookupErr := s.Refresh(readCtx, tenant, row.ID, "")
+				stopRead()
+				if lookupErr == nil {
+					return verified, nil
+				}
+			}
 			return updated, nil
 		}
 	}
@@ -499,7 +536,7 @@ func needsCarrierFeeReview(row models.DropshipShipment, order CarrierOrder) bool
 	if row.Sandbox || row.FeeReview {
 		return false
 	}
-	if cancelledShipment(row.Provider, order.Status) || cancelledShipment(row.Provider, row.CarrierStatus) {
+	if order.BillingTermsMismatch || cancelledShipment(row.Provider, order.Status) || cancelledShipment(row.Provider, row.CarrierStatus) {
 		return true
 	}
 	return row.DebtState != "awaiting_fee" && order.Fee != nil && row.CarrierFee != nil && *order.Fee != *row.CarrierFee
@@ -534,7 +571,7 @@ func (s *Service) Refresh(ctx context.Context, tenant, id, hint string) (models.
 	if err != nil {
 		return row, errLookup
 	}
-	return s.saveCarrier(ctx, row, order)
+	return s.syncCarrier(ctx, row, order, false, &connection)
 }
 
 func paymentAccount(database *gorm.DB, tenant string) (cloudifyorders.PaymentAccount, error) {

@@ -242,185 +242,143 @@
       </v-window-item>
 
       <v-window-item value="shipments">
-        <v-alert type="info" variant="tonal" class="mb-4">
+        <v-form class="board-search" @submit.prevent="searchShipments">
+          <v-text-field
+            v-model="shipmentSearch"
+            :label="t('dropship_search_reference')"
+            prepend-inner-icon="mdi-magnify"
+            maxlength="100"
+            density="compact"
+            hide-details
+            clearable
+            @click:clear="resetShipmentSearch"
+          />
+          <v-btn type="submit" variant="tonal">{{ t('dropship_search_submit') }}</v-btn>
+        </v-form>
+
+        <v-chip-group v-model="boardFilter" mandatory class="board-filters" :aria-label="t('dropship_board_filters')">
+          <v-chip
+            v-for="filter in boardFilters"
+            :key="filter.key"
+            :value="filter.key"
+            :color="filter.color"
+            variant="tonal"
+            :prepend-icon="filter.icon"
+            filter
+          >
+            {{ filter.label }}
+            <span class="board-filter__count">{{ filter.count }}</span>
+          </v-chip>
+        </v-chip-group>
+
+        <v-progress-linear v-if="loadingShipments" indeterminate color="primary" class="mb-3" />
+        <div v-if="!visibleShipments.length && !loadingShipments" class="board-empty">
+          <v-icon size="48" class="mb-2">mdi-package-variant-closed</v-icon>
+          <div>{{ t(boardFilter === 'identity' ? 'dropship_no_waiting_shipments' : boardFilter === 'all' ? 'dropship_empty' : 'dropship_board_empty_filter') }}</div>
+        </div>
+        <div v-else class="board-grid">
+          <ShipmentCard
+            v-for="shipment in visibleShipments"
+            :key="shipment.id"
+            :shipment="shipment"
+            :catalog="catalog"
+            :can-write="canWrite"
+            :can-mark-paid="isAdmin && canMarkPaid(shipment)"
+            :selected="detailOpen && selectedId === shipment.id"
+            @open="openShipment"
+            @identity="openIdentity"
+            @paid="openPayment"
+          />
+        </div>
+        <v-alert type="info" variant="tonal" density="compact" class="mt-5">
           {{ t('dropship_accounting_flow_help') }}
         </v-alert>
-        <div class="d-flex flex-wrap ga-2 mb-3">
-          <v-btn size="small" :variant="awaitingOnly ? 'text' : 'tonal'" @click="awaitingOnly = false">
-            {{ t('dropship_all_shipments') }}
-          </v-btn>
-          <v-btn size="small" :variant="awaitingOnly ? 'tonal' : 'text'" prepend-icon="mdi-tag-outline" @click="awaitingOnly = true">
-            {{ t('dropship_waiting_filter', { count: pendingCount }) }}
-          </v-btn>
-        </div>
-        <v-card :loading="loadingShipments">
-          <v-card-text v-if="!visibleShipments.length && !loadingShipments" class="text-center text-medium-emphasis py-10">
-            <v-icon size="42" class="mb-2">mdi-package-variant-closed</v-icon>
-            <div>{{ t(awaitingOnly ? 'dropship_no_waiting_shipments' : 'dropship_empty') }}</div>
-          </v-card-text>
-          <v-expansion-panels v-else variant="accordion">
-            <v-expansion-panel v-for="shipment in visibleShipments" :key="shipment.id">
-              <v-expansion-panel-title>
-                <div class="shipment-heading">
-                  <div class="d-flex align-center ga-3">
-                    <CarrierLogo :provider="shipment.provider" />
-                    <div class="text-break">
-                      <div class="font-weight-bold">{{ providerName(shipment.provider) }} · {{ shipment.carrier_code || shipment.client_ref }}</div>
-                      <div class="text-caption text-medium-emphasis">{{ shipment.origin === 'carrier' ? t('dropship_source_carrier') : shipment.order_reference }}<template v-if="shipment.customer_code"> · {{ shipment.customer_code }}</template></div>
-                    </div>
-                  </div>
-                  <div class="d-flex flex-wrap ga-2 justify-end">
-                    <v-chip size="small" :color="shipmentStateColor(shipment.state)" variant="tonal">{{ shipment.sandbox ? t('dropship_sandbox') + ' · ' : '' }}{{ shippingStatus(shipment) }}</v-chip>
-                    <v-chip size="small" color="primary" variant="tonal">{{ money(shipment.carrier_fee) }}</v-chip>
-                    <v-chip size="small" :color="debtColor(shipment.debt_state)" variant="tonal">{{ statusLabel(shipment.debt_state) }}</v-chip>
-                  </div>
-                </div>
-              </v-expansion-panel-title>
-              <v-expansion-panel-text>
-                <v-row dense>
-                  <v-col cols="12" sm="6" md="3"><div class="field-label">{{ t('dropship_client_ref') }}</div><div class="font-monospace">{{ shipment.client_ref }}</div></v-col>
-                  <v-col v-if="shipment.carrier_reference && shipment.origin === 'carrier'" cols="12" sm="6" md="3">
-                    <div class="field-label">{{ t('dropship_carrier_reference') }}</div>
-                    <div>{{ shipment.carrier_reference }}</div>
-                  </v-col>
-                  <v-col cols="12" sm="6" md="3"><div class="field-label">{{ t('dropship_carrier_code') }}</div><div>{{ shipment.carrier_code || '—' }}</div></v-col>
-                  <v-col cols="12" sm="6" md="3"><div class="field-label">{{ t('dropship_fee') }}</div><div>{{ money(shipment.carrier_fee) }}</div></v-col>
-                  <v-col cols="12" sm="6" md="3"><div class="field-label">{{ t('dropship_debt') }}</div><div>{{ money(shipment.debt_amount) }}</div></v-col>
-                  <v-col cols="12" sm="6" md="3"><div class="field-label">{{ t('dropship_notice') }}</div><div>{{ shipment.tracking_notice ? statusLabel(shipment.tracking_notice) : '—' }}</div></v-col>
-                  <v-col cols="12" sm="6" md="3"><div class="field-label">{{ t('dropship_expense_ref') }}</div><div class="font-monospace">{{ shipment.expense_ref || '—' }}</div></v-col>
-                  <v-col cols="12" sm="6" md="3"><div class="field-label">{{ t('dropship_receipt_ref') }}</div><div class="font-monospace">{{ shipment.receipt_ref || '—' }}</div></v-col>
-                  <v-col cols="12" sm="6" md="3"><div class="field-label">{{ t('dropship_payment_ref') }}</div><div class="font-monospace">{{ shipment.payment_ref || '—' }}</div></v-col>
-                </v-row>
-                <div class="d-flex flex-wrap ga-2 mt-4">
-                  <v-btn v-if="canWrite && awaitingIdentity(shipment)" color="primary" size="small" variant="tonal"
-                    prepend-icon="mdi-tag-plus-outline" @click="openIdentity(shipment)">
-                    {{ t('dropship_assign_identity') }}
-                  </v-btn>
-                  <v-btn
-                    v-if="canWrite && shipment.state !== 'rejected' && shipment.provider !== 'viettelpost'"
-                    size="small"
-                    variant="tonal"
-                    prepend-icon="mdi-sync"
-                    :loading="busyShipmentId === shipment.id"
-                    @click="refreshShipment(shipment)"
-                  >
-                    {{ t('dropship_refresh') }}
-                  </v-btn>
-                  <v-chip v-else-if="shipment.provider === 'viettelpost'" size="small" prepend-icon="mdi-webhook" variant="tonal" color="info">
-                    {{ t('dropship_vtp_webhook_tracking') }}
-                  </v-chip>
-                  <v-btn
-                    v-if="canRefreshAccounting(shipment)"
-                    size="small"
-                    color="primary"
-                    variant="tonal"
-                    prepend-icon="mdi-book-refresh"
-                    :loading="busyAccountingId === shipment.id"
-                    @click="refreshAccounting(shipment)"
-                  >
-                    {{ t('dropship_accounting_refresh') }}
-                  </v-btn>
-                  <v-btn
-                    v-if="isAdmin && canMarkPaid(shipment)"
-                    size="small"
-                    color="success"
-                    variant="tonal"
-                    prepend-icon="mdi-cash-check"
-                    @click="openPayment(shipment)"
-                  >
-                    {{ t('dropship_mark_paid') }}
-                  </v-btn>
-                </div>
-              </v-expansion-panel-text>
-            </v-expansion-panel>
-          </v-expansion-panels>
-        </v-card>
       </v-window-item>
 
       <v-window-item value="connections">
         <v-alert v-if="!isAdmin" type="warning" variant="tonal">{{ t('dropship_admin_only') }}</v-alert>
-        <v-row v-else>
-          <v-col v-for="connection in connectionDrafts" :key="connection.provider" cols="12" md="6">
-            <v-card height="100%" :class="{ 'opacity-70': !connection.available }">
-              <v-card-title class="d-flex flex-wrap align-center ga-2">
-                <CarrierLogo :provider="connection.provider" />
-                <span>{{ providerName(connection.provider) }}</span>
-                <v-spacer />
-                <v-chip size="small" :color="connectionStatusColor(connection)" variant="tonal">
-                  {{ connection.available ? (connection.configured ? t('dropship_connection_configured') : t('dropship_connection_missing')) : t('dropship_connection_unavailable') }}
-                </v-chip>
-              </v-card-title>
-              <v-card-text>
-                <v-alert v-if="connection.sandbox_only" type="info" variant="tonal" density="compact" class="mb-4">
-                  {{ t('dropship_vnpost_uat') }}
-                </v-alert>
-                <v-alert v-if="!connection.available" type="info" variant="tonal" density="compact" class="mb-4">
-                  {{ t('dropship_unavailable_hint') }}
-                </v-alert>
-                <v-text-field v-if="connection.provider === 'ghn' || connection.provider === 'vnpost'" v-model.trim="connection.shop_id" :label="t(connection.provider === 'vnpost' ? 'dropship_vnpost_customer' : 'dropship_shop_id')" :disabled="!connection.available" />
-                <v-text-field
-                  v-model="connection.token"
-                  :label="t('dropship_token')"
-                  type="password"
-                  autocomplete="new-password"
-                  :hint="t(connection.provider === 'viettelpost' ? 'dropship_vtp_token_hint' : 'dropship_token_hint')"
-                  persistent-hint
-                  :disabled="!connection.available"
-                  class="mb-2"
-                />
-                <v-text-field
-                  v-if="connection.provider === 'ghtk' || connection.provider === 'vnpost'"
-                  v-model.trim="connection.partner_code"
-                  :label="t(connection.provider === 'vnpost' ? 'dropship_vnpost_contract' : 'dropship_partner_code')"
-                  :placeholder="connection.partner_configured ? t('dropship_rotate_token') : undefined"
-                  type="password"
-                  autocomplete="off"
-                />
-                <v-text-field
-                  v-model="connection.webhook_secret"
-                  :label="t(connection.provider === 'viettelpost' ? 'dropship_vtp_webhook_secret' : 'dropship_webhook_secret')"
-                  :placeholder="connection.webhook_configured ? t('dropship_webhook_secret_saved') : undefined"
-                  :hint="t(connection.provider === 'viettelpost' ? 'dropship_vtp_webhook_secret_hint' : 'dropship_webhook_secret_hint')"
-                  :disabled="!connection.available"
-                  :rules="webhookSecretRules"
-                  type="password"
-                  autocomplete="new-password"
-                  persistent-hint
-                  counter="200"
-                  maxlength="200"
-                  class="mb-2"
-                />
-                <v-switch v-model="connection.enabled" :label="t('dropship_enabled')" color="primary" :disabled="!connection.available || !connection.configured && !connection.token" />
-                <v-switch v-model="connection.sandbox" :label="t('dropship_sandbox')" color="warning" :disabled="!connection.available || connection.sandbox_only" />
-                <div v-if="connection.webhook_url" class="mb-4">
-                  <div class="field-label mb-1">{{ t('dropship_webhook_url') }}</div>
-                  <div class="webhook-box">
-                    <code>{{ connection.webhook_url }}</code>
-                    <v-btn icon="mdi-content-copy" size="x-small" variant="text" :aria-label="t('dropship_copy')" @click="copy(connection.webhook_url)" />
-                  </div>
-                </div>
-                <v-btn
-                  color="primary"
-                  variant="tonal"
-                  :disabled="!connection.available || !!savingProvider"
-                  :loading="savingProvider === connection.provider"
-                  @click="saveConnection(connection)"
-                >
-                  {{ t('dropship_save_connection') }}
-                </v-btn>
-              </v-card-text>
-            </v-card>
-          </v-col>
-        </v-row>
+        <template v-else>
+          <v-alert type="info" variant="tonal" icon="mdi-webhook" class="mb-4">{{ t('dropship_connections_intro') }}</v-alert>
+          <v-row>
+            <v-col
+              v-for="item in connectionCards"
+              :key="item.profile.key"
+              cols="12"
+              :md="item.profile.recommended ? 12 : 6"
+            >
+              <ConnectionCard
+                :profile="item.profile"
+                :connection="item.connection"
+                :brand="brandOf(catalog, item.profile.brand)"
+                :busy="connectionBusy[item.profile.key]"
+                :result="connectionResults[item.profile.key]"
+                @save="payload => saveConnection(item.profile.key, payload)"
+                @action="(action, input) => runConnectionAction(item.profile.key, action, input)"
+              />
+            </v-col>
+          </v-row>
+        </template>
       </v-window-item>
     </v-window>
+
+    <v-navigation-drawer
+      v-model="detailOpen"
+      location="end"
+      temporary
+      :width="520"
+      class="shipment-drawer"
+      :aria-label="t('dropship_detail_title')"
+    >
+      <ShipmentDetail v-if="selectedShipment" :shipment="selectedShipment" :catalog="catalog" :base-url="baseURL" @close="detailOpen = false">
+        <template #actions>
+          <v-btn v-if="canWrite && needsIdentity(selectedShipment)" color="primary" size="small" variant="flat"
+            prepend-icon="mdi-tag-plus-outline" @click="openIdentity(selectedShipment)">
+            {{ t('dropship_assign_identity') }}
+          </v-btn>
+          <v-btn
+            v-if="canWrite && selectedShipment.state !== 'rejected' && canRefreshShipment(selectedShipment)"
+            size="small"
+            variant="tonal"
+            prepend-icon="mdi-sync"
+            :loading="busyShipmentId === selectedShipment.id"
+            @click="refreshShipment(selectedShipment)"
+          >
+            {{ t('dropship_refresh') }}
+          </v-btn>
+          <v-chip v-else-if="!canRefreshShipment(selectedShipment)" size="small" prepend-icon="mdi-webhook" variant="tonal" color="info">
+            {{ t('dropship_vtp_webhook_tracking') }}
+          </v-chip>
+          <v-btn
+            v-if="canRefreshAccounting(selectedShipment)"
+            size="small"
+            color="primary"
+            variant="tonal"
+            prepend-icon="mdi-book-refresh"
+            :loading="busyAccountingId === selectedShipment.id"
+            @click="refreshAccounting(selectedShipment)"
+          >
+            {{ t('dropship_accounting_refresh') }}
+          </v-btn>
+          <v-btn
+            v-if="isAdmin && canMarkPaid(selectedShipment)"
+            size="small"
+            color="success"
+            variant="tonal"
+            prepend-icon="mdi-cash-check"
+            @click="openPayment(selectedShipment)"
+          >
+            {{ t('dropship_mark_paid') }}
+          </v-btn>
+        </template>
+      </ShipmentDetail>
+    </v-navigation-drawer>
 
     <v-dialog v-model="identityDialog" max-width="520">
       <v-card>
         <v-card-title>{{ t('dropship_assign_identity') }}</v-card-title>
         <v-card-subtitle v-if="identityShipment" class="d-flex align-center ga-2">
-          <CarrierLogo :provider="identityShipment.provider" />
-          <span>{{ providerName(identityShipment.provider) }} · {{ identityShipment.carrier_code }}</span>
+          <CarrierLogo :provider="identityShipment.carrier_key || identityShipment.provider" :brand="brandOf(catalog, identityShipment.carrier_key)" />
+          <span>{{ carrierName(identityShipment) }} · {{ shipmentCode(identityShipment) }}</span>
         </v-card-subtitle>
         <v-card-text>
           <p class="text-body-2 mb-4">{{ t('dropship_assign_identity_help') }}</p>
@@ -458,8 +416,8 @@
               <dd class="mb-2">{{ paymentShipment.origin === 'carrier' ? paymentShipment.carrier_reference || paymentShipment.carrier_code : paymentShipment.order_reference }}</dd>
               <dt class="text-caption text-medium-emphasis">{{ t('dropship_provider') }}</dt>
               <dd class="d-flex align-center ga-2">
-                <CarrierLogo :provider="paymentShipment.provider" />
-                <span>{{ providerName(paymentShipment.provider) }}</span>
+                <CarrierLogo :provider="paymentShipment.carrier_key || paymentShipment.provider" :brand="brandOf(catalog, paymentShipment.carrier_key)" />
+                <span>{{ carrierName(paymentShipment) }}</span>
               </dd>
             </dl>
             <v-alert type="warning" variant="tonal" density="compact" class="mb-4">
@@ -502,66 +460,31 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import api from '../api'
 import CarrierLogo from '../components/CarrierLogo.vue'
+import ConnectionCard from '../components/dropship/ConnectionCard.vue'
+import ShipmentCard from '../components/dropship/ShipmentCard.vue'
+import ShipmentDetail from '../components/dropship/ShipmentDetail.vue'
+import {
+  brandOf, emptyCatalog, matchesFilter, needsIdentity, normalizeCatalog, shipmentCode, sourceProfile,
+  type ActionResult, type BoardFilter, type ConnectionView, type Shipment, type ShippingCatalog, type SourceProfile,
+} from '../components/dropship/shipping'
 import { useTenantEventRefresh } from '../composables/useTenantEvents'
 import { useAuthStore } from '../stores/auth'
 
-type Provider = 'ghn' | 'ghtk' | 'viettelpost' | 'vnpost'
+type Provider = string
 
-interface Connection {
+interface Connection extends ConnectionView {
   provider: Provider
-  configured: boolean
-  enabled: boolean
-  sandbox: boolean
-  sandbox_only: boolean
-  shop_id: string
-  webhook_url?: string
-  available: boolean
-  token?: string
-  partner_code?: string
-  partner_configured?: boolean
-  webhook_secret?: string
-  webhook_configured?: boolean
 }
 
 interface CRMGroup {
   id: string
   name: string
   customer_codes: string[]
-}
-
-interface Shipment {
-  id: string
-  client_ref: string
-  origin?: string
-  assigned_at?: string
-  carrier_reference?: string
-  provider: Provider
-  crm_group_id: string
-  customer_code: string
-  order_reference: string
-  carrier_code: string
-  carrier_status: string
-  carrier_fee: number | null
-  sandbox: boolean
-  state: string
-  tracking_notice: string
-  debt_state: string
-  debt_amount: number
-  receipt_ref?: string
-  expense_ref?: string
-  payment_ref?: string
-}
-
-const providerLabels: Record<Provider, string> = {
-  ghn: 'Giao Hàng Nhanh',
-  ghtk: 'Giao Hàng Tiết Kiệm',
-  viettelpost: 'Viettel Post',
-  vnpost: 'Vietnam Post',
 }
 
 const route = useRoute()
@@ -573,19 +496,45 @@ const canWrite = computed(() => authStore.canEdit('orders'))
 const baseURL = computed(() => `/tenants/${tenantId.value}/dropship`)
 const tab = ref('shipments')
 const connections = ref<Connection[]>([])
-const connectionDrafts = ref<Connection[]>([])
+const catalog = ref<ShippingCatalog>(emptyCatalog())
 const groups = ref<CRMGroup[]>([])
 const shipments = ref<Shipment[]>([])
 const loading = ref(false)
 const loadingShipments = ref(false)
-const awaitingOnly = ref(false)
-const pendingCount = computed(() => shipments.value.filter(awaitingIdentity).length)
-const visibleShipments = computed(() => awaitingOnly.value ? shipments.value.filter(awaitingIdentity) : shipments.value)
+const boardFilter = ref<BoardFilter>('all')
+const shipmentSearch = ref<string | null>('')
+const appliedShipmentSearch = ref('')
+const boardFilterDefs: { key: BoardFilter; icon: string; color?: string }[] = [
+  { key: 'all', icon: 'mdi-package-variant' },
+  { key: 'problem', icon: 'mdi-alert-circle-outline', color: 'error' },
+  { key: 'active', icon: 'mdi-truck-fast-outline', color: 'primary' },
+  { key: 'identity', icon: 'mdi-tag-outline', color: 'warning' },
+  { key: 'delivered', icon: 'mdi-check-decagram-outline', color: 'success' },
+  { key: 'closed', icon: 'mdi-archive-outline' },
+]
+const boardFilters = computed(() => boardFilterDefs.map(filter => ({
+  ...filter,
+  label: t('dropship_filter_' + filter.key),
+  count: shipments.value.filter(shipment => matchesFilter(catalog.value, shipment, filter.key)).length,
+})))
+// What needs a person (problems, unconfirmed bookings) comes first; the rest
+// keeps the server's newest-first order.
+const visibleShipments = computed(() => shipments.value
+  .filter(shipment => matchesFilter(catalog.value, shipment, boardFilter.value))
+  .map((shipment, index) => ({ shipment, index, problem: matchesFilter(catalog.value, shipment, 'problem') }))
+  .sort((a, b) => Number(b.problem) - Number(a.problem) || a.index - b.index)
+  .map(item => item.shipment))
 let shipmentRequest = 0
 const creating = ref(false)
 const busyShipmentId = ref('')
 const busyAccountingId = ref('')
-const savingProvider = ref('')
+const connectionBusy = reactive<Record<string, string>>({})
+const connectionResults = reactive<Record<string, ActionResult | null>>({})
+const detailOpen = ref(false)
+const selectedId = ref('')
+const selectedSnapshot = ref<Shipment | null>(null)
+// The open shipment follows the list, so a webhook update shows at once.
+const selectedShipment = computed(() => shipments.value.find(item => item.id === selectedId.value) || selectedSnapshot.value)
 const savingPayment = ref(false)
 const createFormRef = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
 const snackbar = reactive({ show: false, text: '', color: 'success' })
@@ -620,14 +569,10 @@ const lastCreateFailed = computed(() => failedRequests.has(draftRequestKey.value
 
 const selectedGroup = computed(() => groups.value.find(group => group.id === draft.crm_group_id))
 const availableProviders = computed(() => connections.value
-  .filter(connection => connection.available && connection.configured && connection.enabled)
+  .filter(connection => connection.available && connection.configured && connection.enabled && canBook(connection.provider))
   .map(connection => ({ value: connection.provider, label: providerName(connection.provider) })))
 const requiredRules = computed(() => [(value: unknown) => !!String(value ?? '').trim() || t('dropship_required')])
 const positiveRules = computed(() => [(value: unknown) => Number(value) > 0 || t('dropship_positive')])
-const webhookSecretRules = computed(() => [
-  (value: unknown) => !String(value || '') || (String(value).length >= 24 && String(value).length <= 200) || t('dropship_webhook_secret_length'),
-])
-
 watch(() => draft.crm_group_id, () => {
   const codes = selectedGroup.value?.customer_codes || []
   if (!codes.includes(draft.customer_code)) draft.customer_code = codes[0] || ''
@@ -655,13 +600,21 @@ function errorText(error: unknown, fallback: string) {
 
 async function loadConnections(savedProvider?: Provider) {
   const { data } = await api.get<{ connections: Connection[] }>(`${baseURL.value}/connections`)
-  connections.value = data.connections || []
-  connectionDrafts.value = connections.value.map(connection => {
-    const draft = savedProvider && savedProvider !== connection.provider
-      ? connectionDrafts.value.find(item => item.provider === connection.provider)
-      : undefined
-    return draft ?? { ...connection, token: '', webhook_secret: '' }
+  const next = data.connections || []
+  connections.value = next.map(connection => {
+    const previous = connections.value.find(item => item.provider === connection.provider)
+    return previous && connection.provider !== savedProvider && JSON.stringify(previous) === JSON.stringify(connection) ? previous : connection
   })
+}
+
+async function loadCatalog() {
+  try {
+    const { data } = await api.get(`${baseURL.value}/catalog`)
+    catalog.value = normalizeCatalog(data)
+  } catch {
+    // The board still works from the server-resolved fields.
+    catalog.value = emptyCatalog()
+  }
 }
 
 async function loadGroups() {
@@ -673,16 +626,48 @@ async function loadShipments(showLoading = true) {
   const request = ++shipmentRequest
   if (showLoading) loadingShipments.value = true
   try {
-    const { data } = await api.get(`${baseURL.value}/shipments`)
+    const { data } = await api.get(`${baseURL.value}/shipments`, appliedShipmentSearch.value
+      ? { params: { q: appliedShipmentSearch.value } }
+      : undefined)
     if (request === shipmentRequest) shipments.value = data.shipments || []
+  } catch (err) {
+    if (request === shipmentRequest) throw err
   } finally {
     if (request === shipmentRequest) loadingShipments.value = false
   }
 }
 
-function awaitingIdentity(shipment: Shipment) {
-  return shipment.origin === 'carrier' && !shipment.assigned_at
+async function searchShipments() {
+  appliedShipmentSearch.value = shipmentSearch.value?.trim() || ''
+  boardFilter.value = 'all'
+  shipments.value = []
+  try {
+    await loadShipments()
+  } catch (err) {
+    notify(errorText(err, t('dropship_search_failed')), 'error')
+  }
 }
+
+function resetShipmentSearch() {
+  shipmentSearch.value = ''
+  void searchShipments()
+}
+
+function openShipment(shipment: Shipment) {
+  selectedId.value = shipment.id
+  selectedSnapshot.value = shipment
+  detailOpen.value = true
+}
+
+// Escape closes the detail sheet, as it does a dialog.
+function closeOnEscape(event: KeyboardEvent) {
+  if (event.key === 'Escape' && !identityDialog.value && !paymentDialog.value) detailOpen.value = false
+}
+watch(detailOpen, open => {
+  if (open) window.addEventListener('keydown', closeOnEscape)
+  else window.removeEventListener('keydown', closeOnEscape)
+})
+onUnmounted(() => window.removeEventListener('keydown', closeOnEscape))
 
 const identityDialog = ref(false)
 const identityShipment = ref<Shipment | null>(null)
@@ -751,7 +736,7 @@ async function saveIdentity() {
 async function loadAll() {
   loading.value = true
   try {
-    await Promise.all([loadConnections(), loadGroups(), loadShipments()])
+    await Promise.all([loadCatalog(), loadConnections(), loadGroups(), loadShipments()])
   } catch (error) {
     notify(errorText(error, t('dropship_load_error')), 'error')
   } finally {
@@ -824,12 +809,16 @@ async function createShipment() {
       },
     })
     const shipment = (data.shipment || data) as Shipment
-    if (shipment.id) shipments.value = [shipment, ...shipments.value.filter(item => item.id !== shipment.id)]
     if (shipment.state === 'rejected') {
+      replaceShipment(shipment.id ? shipment : undefined)
       failedRequests.add(requestKey)
       notify(t('dropship_rejected_hint'), 'error')
       return
     }
+    if (appliedShipmentSearch.value) {
+      resetShipmentSearch()
+    }
+    if (shipment.id) shipments.value = [shipment, ...shipments.value.filter(item => item.id !== shipment.id)]
     if (shipment.state !== 'created') {
       failedRequests.add(requestKey)
       notify(t('dropship_unconfirmed_hint'), 'warning')
@@ -863,27 +852,36 @@ async function refreshShipment(shipment: Shipment) {
   }
 }
 
-async function saveConnection(connection: Connection) {
-  if (savingProvider.value) return
-  savingProvider.value = connection.provider
+async function saveConnection(provider: Provider, payload: Record<string, unknown>) {
+  if (connectionBusy[provider]) return
+  connectionBusy[provider] = 'save'
+  connectionResults[provider] = null
   try {
-    const payload: Record<string, unknown> = {
-      shop_id: connection.shop_id,
-      enabled: connection.enabled,
-      sandbox: connection.sandbox,
-      partner_code: trimmedOptional(connection.partner_code || ''),
-    }
-    if (connection.token?.trim()) payload.token = connection.token.trim()
-    if (connection.webhook_secret?.trim()) {
-      payload.webhook_secret = connection.webhook_secret.trim()
-    }
-    await api.put(`${baseURL.value}/connections/${connection.provider}`, payload)
-    await loadConnections(connection.provider)
+    await api.put(`${baseURL.value}/connections/${provider}`, payload)
+    await loadConnections(provider)
     notify(t('dropship_connection_saved'))
   } catch (error) {
     notify(errorText(error, t('dropship_action_error')), 'error')
   } finally {
-    savingProvider.value = ''
+    connectionBusy[provider] = ''
+  }
+}
+
+// Admin actions a source offers (test, register or remove CQA's webhook,
+// simulate one in sandbox), named by its catalog profile.
+async function runConnectionAction(provider: Provider, action: string, input: Record<string, unknown>) {
+  if (connectionBusy[provider]) return
+  connectionBusy[provider] = action
+  try {
+    const { data } = await api.post(`${baseURL.value}/connections/${provider}/actions/${action}`, input)
+    const result = data.result as ActionResult
+    connectionResults[provider] = result
+    if (result?.shipment) replaceShipment(result.shipment)
+    await loadConnections(provider)
+  } catch (error) {
+    connectionResults[provider] = { ok: false, message: errorText(error, t('dropship_action_error')), registered: false }
+  } finally {
+    connectionBusy[provider] = ''
   }
 }
 
@@ -986,8 +984,8 @@ async function savePayment() {
 }
 
 function replaceShipment(next?: Shipment) {
-  if (!next) {
-    void loadShipments()
+  if (!next || appliedShipmentSearch.value) {
+    void loadShipments(false).catch(() => undefined)
     return
   }
   const index = shipments.value.findIndex(item => item.id === next.id)
@@ -996,7 +994,22 @@ function replaceShipment(next?: Shipment) {
 }
 
 function providerName(provider: Provider) {
-  return providerLabels[provider] || provider
+  return sourceProfile(catalog.value, provider)?.name || provider
+}
+
+function carrierName(shipment: Shipment) {
+  return shipment.carrier_name || brandOf(catalog.value, shipment.carrier_key)?.name || providerName(shipment.provider)
+}
+
+// Booking from CQA: only sources the catalog marks as able to create.
+function canBook(provider: Provider) {
+  const profile = sourceProfile(catalog.value, provider)
+  return profile ? profile.can_create : provider !== 'goship'
+}
+
+function canRefreshShipment(shipment: Shipment) {
+  const profile = sourceProfile(catalog.value, shipment.provider)
+  return profile ? profile.can_refresh : shipment.provider !== 'viettelpost'
 }
 
 function money(amount: number | null | undefined) {
@@ -1004,64 +1017,30 @@ function money(amount: number | null | undefined) {
   return new Intl.NumberFormat(locale.value === 'vi' ? 'vi-VN' : 'en-US', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 }).format(amount || 0)
 }
 
-function statusLabel(state: string) {
-  const key = 'dropship_status_' + state
-  const value = t(key)
-  return value === key ? state : value
-}
-
-function shippingStatus(shipment: Shipment) {
-  if (shipment.state !== 'created' || !shipment.carrier_status) return statusLabel(shipment.state)
-  const ghtkStatuses: Record<string, string> = { '1': 'ready_to_pick', '2': 'ready_to_pick', '3': 'picked', '4': 'delivering', '5': 'delivered', '6': 'delivered', '-1': 'cancel', '11': 'returned', '21': 'returned' }
-  const viettelPostStatuses: Record<string, string> = {
-    '-100': 'ready_to_pick',
-    '100': 'ready_to_pick',
-    '101': 'delivered',
-    '102': 'picked',
-    '103': 'picked',
-    '104': 'picked',
-    '105': 'picked',
-    '106': 'delivering',
-    '107': 'delivered',
-    '200': 'returning',
-    '201': 'returned',
-    '202': 'delivering',
-    '300': 'cancel',
-    '301': 'cancel',
-    '302': 'cancel',
-    '400': 'picked',
-    '501': 'delivery_failed',
-    '503': 'returning',
-    '504': 'returned',
+// Connection cards follow the catalog (recommended sources first); without
+// it, each saved connection still gets its token and webhook fields.
+function fallbackProfile(provider: Provider): SourceProfile {
+  return {
+    key: provider, name: provider, kind: 'direct', brand: provider, summary: '', recommended: false,
+    sandbox_only: false, can_create: provider !== 'goship', can_refresh: provider !== 'viettelpost', webhook_auth: '',
+    fields: [
+      { key: 'token', label: t('dropship_token'), label_en: t('dropship_token'), help: t('dropship_token_hint'), secret: true, required: true },
+      { key: 'webhook_secret', label: t('dropship_webhook_secret'), label_en: t('dropship_webhook_secret'), secret: true, required: false, min_length: 24, max_length: 200 },
+    ],
+    actions: [], statuses: [],
   }
-  if (shipment.provider === 'ghtk') return statusLabel(ghtkStatuses[shipment.carrier_status] || shipment.carrier_status)
-  if (shipment.provider === 'viettelpost') return statusLabel(viettelPostStatuses[shipment.carrier_status] || shipment.carrier_status.toLowerCase())
-  return statusLabel(shipment.carrier_status)
 }
 
-function shipmentStateColor(state: string) {
-  if (state === 'created' || state === 'delivered') return 'success'
-  if (state === 'unconfirmed' || state === 'creating') return 'warning'
-  if (state === 'rejected' || state === 'cancelled') return 'error'
-  return 'info'
-}
-
-function debtColor(state: string) {
-  if (state === 'paid') return 'success'
-  if (state === 'qr_sent' || state === 'qr_unconfirmed' || state === 'qr_debt_changed') return 'warning'
-  if (state.endsWith('_review')) return 'error'
-  if (state.endsWith('_check') || state.endsWith('_queued')) return 'info'
-  return 'grey'
-}
-
-function connectionStatusColor(connection: Connection) {
-  if (!connection.available) return 'warning'
-  return connection.configured ? 'success' : 'grey'
-}
-
-async function copy(value: string) {
-  await navigator.clipboard.writeText(value)
-}
+const connectionCards = computed(() => {
+  const profiles = catalog.value.sources.length
+    ? [...catalog.value.sources].sort((a, b) => Number(b.recommended) - Number(a.recommended))
+    : connections.value.map(connection => fallbackProfile(connection.provider))
+  return profiles.map(profile => ({
+    profile,
+    connection: connections.value.find(connection => connection.provider === profile.key)
+      ?? { provider: profile.key, available: true, configured: false, enabled: false, sandbox: true, sandbox_only: profile.sandbox_only, shop_id: '' },
+  }))
+})
 
 useTenantEventRefresh(() => tenantId.value, 'dropship_shipments_updated', async () => {
   await loadShipments(false).catch(() => undefined)
@@ -1075,13 +1054,36 @@ onMounted(loadAll)
   margin: 0 auto;
 }
 
-.shipment-heading {
+.board-search {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 640px;
+  margin-bottom: 12px;
+}
+
+.board-filters {
+  margin-bottom: 12px;
+}
+
+.board-filter__count {
+  margin-left: 6px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.board-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 16px;
-  width: 100%;
-  padding-right: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  gap: 12px;
+}
+
+.board-empty {
+  padding: 48px 16px;
+  border: 1px dashed rgba(var(--v-theme-on-surface), 0.16);
+  border-radius: 14px;
+  color: rgba(var(--v-theme-on-surface), 0.6);
+  text-align: center;
 }
 
 .field-label {
@@ -1090,33 +1092,13 @@ onMounted(loadAll)
   opacity: 0.65;
 }
 
-.webhook-box {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 8px;
-}
-
-.webhook-box code {
-  overflow-wrap: anywhere;
-  flex: 1;
-  min-width: 0;
-}
-
 .font-monospace {
   font-family: 'Courier New', monospace;
 }
 
-@media (max-width: 700px) {
-  .shipment-heading {
-    grid-template-columns: 1fr;
-  }
-
-  .shipment-heading > :last-child {
-    justify-content: flex-start !important;
+@media (max-width: 600px) {
+  .shipment-drawer {
+    width: 100% !important;
   }
 }
 </style>

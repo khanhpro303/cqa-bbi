@@ -51,7 +51,7 @@ func TestCreateGHTKBBIPaysShippingWithoutCOD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if order.Code != "S1.A1.42" || order.Status != "2" || order.Fee == nil || *order.Fee != 45400 {
+	if order.Code != "S1.A1.42" || order.Status != "2" || order.Fee != nil {
 		t.Fatalf("unexpected order: %+v", order)
 	}
 }
@@ -69,7 +69,7 @@ func TestCreateGHTKDuplicateReconcilesAuthenticatedMatchingOrder(t *testing.T) {
 			if got := r.Header.Get("Token"); got != "ghtk-token" {
 				t.Fatalf("Token = %q", got)
 			}
-			_, _ = w.Write([]byte(`{"success":true,"order":{"label_id":"S1.A1.42","partner_id":"DROP-01","status":"5","status_text":"Đã lấy hàng","ship_money":"30400","insurance":"15000","ext_fees":[{"amount":5000}]}}`))
+			_, _ = w.Write([]byte(`{"success":true,"order":{"label_id":"S1.A1.42","partner_id":"DROP-01","status":"5","status_text":"Đã lấy hàng","ship_money":"30400","is_freeship":"1","pick_money":0,"insurance":"15000","ext_fees":[{"amount":5000}]}}`))
 		default:
 			t.Fatalf("unexpected path: %s", r.URL.Path)
 		}

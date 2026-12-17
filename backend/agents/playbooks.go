@@ -95,6 +95,9 @@ var builtinGuides = []builtinGuide{
 		render: func(t GuideTurn) string { return engine.TaskPromptText(t.TenantID, engine.PromptProductAdvice) }},
 	{key: "dat-hang", title: engine.PromptOrderRequest, gate: engine.PromptOrderRequest, jit: needCart,
 		render: func(t GuideTurn) string { return engine.TaskPromptText(t.TenantID, engine.PromptOrderRequest) }},
+	// Shipments and their journey (carrier webhooks, Goship for every carrier).
+	{key: "van-chuyen", title: engine.PromptShipmentGuide, gate: engine.PromptShipmentGuide, jit: toolRules[engine.PromptShipmentGuide],
+		render: func(t GuideTurn) string { return engine.TaskPromptText(t.TenantID, engine.PromptShipmentGuide) }},
 	// Evidence rules for document answers, for every tier: guest turns
 	// still get them in the prompt (they read no guides).
 	{key: "tai-lieu", title: engine.PromptKnowledgeGrounding, gate: engine.PromptKnowledgeGrounding, jit: needKnowledge,

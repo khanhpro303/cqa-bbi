@@ -272,7 +272,9 @@ func (s *Service) advanceAccounting(ctx context.Context, job models.DropshipVouc
 		if err != nil || !matches {
 			return s.deferVoucher(ctx, row, job, err == nil)
 		}
-		conflict, err := gateway.ReceiptConflict(ctx, input, expenseProof, proof.ID)
+		conflict, err := gateway.ReceiptConflict(ctx, input, expenseProof, proof.ID, func(id int64) (bool, error) {
+			return s.verifyOtherReceipt(ctx, gateway, row, job, id)
+		})
 		if err != nil || conflict {
 			return s.deferVoucher(ctx, row, job, conflict)
 		}
@@ -297,6 +299,53 @@ func (s *Service) advanceAccounting(ctx context.Context, job models.DropshipVouc
 		}
 		return s.completeVoucher(ctx, row, job, proof, amount)
 	}
+}
+
+// A separate completed CQA transfer on the same day is expected. Every receipt
+// without a matching local reservation and fresh accounting proof still holds.
+func (s *Service) verifyOtherReceipt(ctx context.Context, gateway voucherGateway, row models.DropshipShipment, job models.DropshipVoucherJob, id int64) (bool, error) {
+	database := s.DB.WithContext(ctx)
+	var doc models.DropshipDocument
+	err := database.Where("tenant_id = ? AND kind = ? AND reference = ?", row.TenantID, "erp_receipt",
+		strings.ToUpper(fmt.Sprintf("%s:%d", voucherModel, id))).Take(&doc).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	other, err := s.shipment(ctx, row.TenantID, doc.ShipmentID)
+	if err != nil {
+		return false, err
+	}
+	if other.ID == row.ID || other.AccountingScope != row.AccountingScope || other.AccountingBranch != row.AccountingBranch ||
+		other.CustomerCode != row.CustomerCode || other.DebtState != "paid" || other.ReceiptRef == nil || other.PaymentRef == nil {
+		return false, nil
+	}
+	var receipt models.DropshipVoucherJob
+	err = database.Where("shipment_id = ? AND kind = ? AND phase = ?", other.ID, "receipt", phaseDone).Take(&receipt).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if receipt.ExternalID != id || receipt.Date != job.Date || receipt.BankAccount != job.BankAccount ||
+		receipt.Amount != other.DebtAmount || !strings.EqualFold(receipt.PayReference, *other.PaymentRef) ||
+		receipt.PayReference == "" || strings.EqualFold(receipt.PayReference, job.PayReference) {
+		return false, nil
+	}
+	var payment models.DropshipDocument
+	err = database.Where("tenant_id = ? AND kind = ? AND reference = ?", row.TenantID, "payment",
+		strings.ToUpper(receipt.PayReference)).Take(&payment).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil || payment.ShipmentID != other.ID {
+		return false, err
+	}
+	proof, found, err := gateway.FindVoucher(ctx, voucherJobInput(other, receipt), id)
+	return found && proof.Posted && proof.ID == id && proof.Number == *other.ReceiptRef, err
 }
 
 func validVoucherShipment(row models.DropshipShipment, job models.DropshipVoucherJob) bool {
@@ -401,7 +450,8 @@ func (s *Service) deferVoucher(ctx context.Context, row models.DropshipShipment,
 	if review {
 		delay = 10 * time.Minute
 	}
-	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	changed := false
+	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		current, err := lockedShipment(tx, row.TenantID, row.ID)
 		if err != nil {
 			return err
@@ -412,15 +462,21 @@ func (s *Service) deferVoucher(ctx context.Context, row models.DropshipShipment,
 		if err := updateVoucherJob(tx, &job, map[string]any{"next_attempt": time.Now().Add(delay)}); err != nil {
 			return err
 		}
-		if review {
-			return tx.Model(&row).Update("debt_state", job.Kind+"_review").Error
+		if review && current.DebtState != job.Kind+"_review" {
+			changed = true
+			return tx.Model(&current).Update("debt_state", job.Kind+"_review").Error
 		}
 		return nil
 	})
+	if err == nil && changed {
+		publishShipmentChange(ctx, row.TenantID)
+	}
+	return err
 }
 
 func (s *Service) completeVoucher(ctx context.Context, row models.DropshipShipment, job models.DropshipVoucherJob, proof voucherProof, amount int64) error {
-	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	changed := false
+	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		current, err := lockedShipment(tx, row.TenantID, row.ID)
 		if err != nil {
 			return err
@@ -437,6 +493,7 @@ func (s *Service) completeVoucher(ctx context.Context, row models.DropshipShipme
 		if err := reserveDocument(tx, row, "erp_"+job.Kind, fmt.Sprintf("%s:%d", voucherModel, proof.ID)); err != nil {
 			return err
 		}
+		changed = true
 		if job.Kind == "receipt" {
 			return tx.Model(&current).Updates(map[string]any{"receipt_ref": proof.Number, "debt_state": "paid"}).Error
 		}
@@ -448,6 +505,10 @@ func (s *Service) completeVoucher(ctx context.Context, row models.DropshipShipme
 		}
 		return queueNotice(tx, row.ID, "debt_text")
 	})
+	if err == nil && changed {
+		publishShipmentChange(ctx, row.TenantID)
+	}
+	return err
 }
 
 func (s *Service) expenseMovement(ctx context.Context, row models.DropshipShipment, job models.DropshipVoucherJob, proof voucherProof) (int64, error) {

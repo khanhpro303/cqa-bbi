@@ -47,7 +47,7 @@ func (f *testVoucherGateway) PostVoucher(_ context.Context, input voucherInput, 
 	return errors.New("response lost after posting")
 }
 
-func (f *testVoucherGateway) ReceiptConflict(context.Context, voucherInput, voucherProof, int64) (bool, error) {
+func (f *testVoucherGateway) ReceiptConflict(context.Context, voucherInput, voucherProof, int64, func(int64) (bool, error)) (bool, error) {
 	return f.receiptConflict, nil
 }
 
@@ -65,7 +65,7 @@ func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := database.AutoMigrate(&models.DropshipConnection{}, &models.DropshipShipment{}, &models.DropshipVoucherJob{},
+	if err := database.AutoMigrate(&models.DropshipConnection{}, &models.DropshipShipment{}, &models.DropshipShipmentEvent{}, &models.DropshipVoucherJob{},
 		&models.DropshipDocument{}, &models.DropshipNotice{}, &models.AppSetting{}); err != nil {
 		t.Fatal(err)
 	}
@@ -259,6 +259,7 @@ func TestChangedCarrierFeeRequiresReview(t *testing.T) {
 		want  bool
 	}{
 		{"same fee", CarrierOrder{Fee: &initial}, false},
+		{"same fee with new billing terms", CarrierOrder{Fee: &initial, BillingTermsMismatch: true}, true},
 		{"status without fee", CarrierOrder{Status: "delivering"}, false},
 		{"increase", CarrierOrder{Fee: &changed}, true},
 		{"zero refund", CarrierOrder{Fee: &zero}, true},

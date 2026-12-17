@@ -45,6 +45,13 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 		at := order.UpdatedAt.UTC().Truncate(time.Millisecond)
 		order.UpdatedAt = &at
 	}
+	source := order.Source
+	switch {
+	case bookingResponse:
+		source = sourceBooking
+	case source == "":
+		source = sourceLookup
+	}
 	var row models.DropshipShipment
 	changed := false
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -118,9 +125,18 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 				OrderReference: "EXT-" + id, CarrierCode: order.Code, CarrierReference: order.Reference,
 				CarrierKey: &key, CarrierStatus: order.Status, CarrierUpdatedAt: order.UpdatedAt, CarrierFee: order.Fee,
 				State: "created", DebtState: awaitingIdentity,
+				Carrier: order.Carrier, TrackingCode: clip(order.TrackingCode, 100), TrackingURL: safeTrackingURL(order.TrackingURL),
+				StatusLabel: clip(order.StatusLabel, 160),
+			}
+			if details, ok := mergeDetails(nil, order.Details); ok {
+				row.Details = details
 			}
 			changed = true
-			return tx.Create(&row).Error
+			if err := tx.Create(&row).Error; err != nil {
+				return err
+			}
+			_, err := recordEvents(tx, row, order, source)
+			return err
 		}
 		if row.CarrierCode != "" && row.CarrierCode != order.Code ||
 			row.Origin != carrierOrigin && order.Reference != "" && row.ClientRef != order.Reference {
@@ -135,7 +151,11 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 				return errReference
 			}
 			// A callback without a usable client reference can precede the create
-			// response. Adopt its data into the CQA reservation before billing.
+			// response. Adopt its data and timeline into the CQA reservation
+			// before billing.
+			if err := adoptEvents(tx, existingCode.ID, row.ID); err != nil {
+				return err
+			}
 			if err := tx.Delete(&existingCode).Error; err != nil {
 				return err
 			}
@@ -147,7 +167,19 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 		}
 		if row.CarrierCode == order.Code {
 			if order.UpdatedAt != nil && row.CarrierUpdatedAt != nil && order.UpdatedAt.Before(*row.CarrierUpdatedAt) {
-				return nil
+				// A late delivery still belongs on the timeline.
+				changed, err = recordEvents(tx, row, order, source)
+				return err
+			}
+			if holdsFinishedStatus(row, order) {
+				// Without a newer time an event cannot move a finished
+				// shipment: it joins the timeline, while its fee and billing
+				// terms still go through the checks below.
+				if changed, err = recordEvents(tx, row, order, source); err != nil {
+					return err
+				}
+				order.Status, order.UpdatedAt, order.StatusLabel, order.Phase = "", nil, "", ""
+				order.Events, order.Details = nil, nil
 			}
 			if bookingResponse {
 				order.Status = ""
@@ -160,7 +192,12 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 				order.Status = ""
 			}
 		}
-		changed, err = applyCarrierUpdate(tx, row, order, key)
+		updated, err := applyCarrierUpdate(tx, row, order, key)
+		if err != nil {
+			return err
+		}
+		added, err := recordEvents(tx, row, order, source)
+		changed = changed || updated || added
 		return err
 	})
 	if err != nil {
@@ -191,6 +228,21 @@ func applyCarrierUpdate(tx *gorm.DB, row models.DropshipShipment, order CarrierO
 	if order.Status != "" && row.CarrierStatus != order.Status {
 		fields["carrier_status"] = order.Status
 	}
+	if order.Status != "" && row.StatusLabel != clip(order.StatusLabel, 160) {
+		fields["status_label"] = clip(order.StatusLabel, 160)
+	}
+	if order.Carrier != "" && row.Carrier != order.Carrier {
+		fields["carrier"] = order.Carrier
+	}
+	if code := clip(order.TrackingCode, 100); code != "" && row.TrackingCode != code {
+		fields["tracking_code"] = code
+	}
+	if link := safeTrackingURL(order.TrackingURL); link != "" && row.TrackingURL != link {
+		fields["tracking_url"] = link
+	}
+	if details, ok := mergeDetails(row.Details, order.Details); ok {
+		fields["details"] = details
+	}
 	fee := row.CarrierFee
 	if order.Fee != nil && (fee == nil || *fee != *order.Fee) {
 		fields["carrier_fee"] = *order.Fee
@@ -210,13 +262,13 @@ func applyCarrierUpdate(tx *gorm.DB, row models.DropshipShipment, order CarrierO
 			return false, err
 		}
 	}
-	if assigned && billable && !row.Sandbox && row.DebtState == "awaiting_fee" && !needsReview && !row.FeeReview {
+	if assigned && billable && !row.Sandbox && row.DebtState == "awaiting_fee" && !needsReview && !row.FeeReview && !order.BillingTermsUnknown {
 		if err := addShippingExpense(tx, row, fee, fields); err != nil {
 			return false, err
 		}
 	}
 	if assigned && !row.Sandbox && order.Status != "" && order.Status != row.CarrierStatus {
-		if kind := carrierMilestone(row.Provider, order.Status); kind != "" {
+		if kind := carrierMilestone(row.Provider, order.Status); kind != "" && milestoneAgrees(row, order.Status, fields) {
 			if err := queueNotice(tx, row.ID, kind); err != nil {
 				return false, err
 			}

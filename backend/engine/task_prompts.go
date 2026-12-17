@@ -111,7 +111,7 @@ const CasualReplyQuiet = "[IM_LANG]"
 // taskPrompts is every prompt in display order. The chatbot turn rules and
 // the personal Zalo prompts live in task_prompts_bot.go, the knowledge base
 // prompts in task_prompts_knowledge.go.
-var taskPrompts = slices.Concat(coreTaskPrompts, chatbotRulePrompts, personalZaloPrompts, knowledgeTaskPrompts, recommendTaskPrompts, deliveryTaskPrompts, alertTaskPrompts, paymentTaskPrompts, internalWorkAlertTaskPrompts, reportTaskPrompts, reconciliationTaskPrompts, crmTaskPrompts, salesTaskPrompts, zaloReplyPrompts, orderDebtHoldTaskPrompts, customerLocationTaskPrompts, caseTitleTaskPrompts)
+var taskPrompts = slices.Concat(coreTaskPrompts, chatbotRulePrompts, personalZaloPrompts, knowledgeTaskPrompts, recommendTaskPrompts, deliveryTaskPrompts, shipmentTaskPrompts, alertTaskPrompts, paymentTaskPrompts, internalWorkAlertTaskPrompts, reportTaskPrompts, reconciliationTaskPrompts, crmTaskPrompts, salesTaskPrompts, zaloReplyPrompts, orderDebtHoldTaskPrompts, customerLocationTaskPrompts, caseTitleTaskPrompts)
 
 var coreTaskPrompts = []TaskPrompt{
 	{

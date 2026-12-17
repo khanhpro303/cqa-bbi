@@ -58,8 +58,6 @@ type ghtkCreateResponse struct {
 	Order   struct {
 		PartnerID string        `json:"partner_id"`
 		Label     string        `json:"label"`
-		Fee       flexibleInt64 `json:"fee"`
-		Insurance flexibleInt64 `json:"insurance_fee"`
 		StatusID  flexibleInt64 `json:"status_id"`
 	} `json:"order"`
 	Error struct {
@@ -79,6 +77,8 @@ type ghtkLookupResponse struct {
 		StatusText string         `json:"status_text"`
 		Modified   string         `json:"modified"`
 		ShipMoney  *flexibleInt64 `json:"ship_money"`
+		FreeShip   *flexibleInt64 `json:"is_freeship"`
+		COD        *flexibleInt64 `json:"pick_money"`
 		Insurance  flexibleInt64  `json:"insurance"`
 		ExtraFees  []struct {
 			Amount flexibleInt64 `json:"amount"`
@@ -151,8 +151,7 @@ func createGHTK(ctx context.Context, client *http.Client, base string, headers m
 		return CarrierOrder{}, err
 	}
 	if response.Success && response.Order.PartnerID == strings.TrimSpace(clientRef) && response.Order.Label != "" {
-		fee := int64(response.Order.Fee) + int64(response.Order.Insurance)
-		return CarrierOrder{Code: response.Order.Label, Status: strconv.FormatInt(int64(response.Order.StatusID), 10), Fee: &fee}, nil
+		return CarrierOrder{Code: response.Order.Label, Status: strconv.FormatInt(int64(response.Order.StatusID), 10)}, nil
 	}
 	if response.Error.Code == "ORDER_ID_EXIST" && response.Error.PartnerID == strings.TrimSpace(clientRef) && response.Error.Label != "" {
 		return lookupGHTK(ctx, client, base, headers, clientRef, response.Error.Label)
@@ -185,7 +184,10 @@ func lookupGHTK(ctx context.Context, client *http.Client, base string, headers m
 		return CarrierOrder{}, errors.New("GHTK order does not match the requested BBI reference")
 	}
 	order := CarrierOrder{Code: response.Order.LabelID, Reference: ref, Status: strings.TrimSpace(response.Order.Status)}
-	if response.Order.ShipMoney != nil {
+	order.BillingTermsUnknown = response.Order.FreeShip == nil || response.Order.COD == nil
+	order.BillingTermsMismatch = (response.Order.FreeShip != nil && *response.Order.FreeShip != 1) ||
+		(response.Order.COD != nil && *response.Order.COD != 0)
+	if response.Order.ShipMoney != nil && !order.BillingTermsUnknown && !order.BillingTermsMismatch {
 		fee := int64(*response.Order.ShipMoney) + int64(response.Order.Insurance)
 		for _, extra := range response.Order.ExtraFees {
 			fee += int64(extra.Amount)

@@ -18,8 +18,23 @@ import (
 	"gorm.io/gorm"
 )
 
-// Callbacks identify a shipment to read back. Their status and money are untrusted.
-func (s *Service) Webhook(ctx context.Context, connectionID, contentType, authorization, sharedSecret string, body []byte) error {
+// WebhookRequest is one webhook delivery: the headers sources authenticate
+// with, and the raw body (signatures cover the exact bytes).
+type WebhookRequest struct {
+	ContentType   string
+	Authorization string
+	// SharedSecret is X-CQA-Webhook-Secret (GHN, GHTK, VNPost).
+	SharedSecret string
+	// Signature is x-goship-hmac-sha256 (Goship).
+	Signature string
+	Body      []byte
+}
+
+// Webhook applies one delivery. Callbacks of direct carriers identify a
+// shipment to read back; their status and money are untrusted. A Goship
+// delivery is signed with the account's secret and is applied as sent.
+func (s *Service) Webhook(ctx context.Context, connectionID string, in WebhookRequest) error {
+	contentType, authorization, sharedSecret, body := in.ContentType, in.Authorization, in.SharedSecret, in.Body
 	if _, err := uuid.Parse(connectionID); err != nil {
 		return errMissing
 	}
@@ -34,6 +49,9 @@ func (s *Service) Webhook(ctx context.Context, connectionID, contentType, author
 	}
 	if !available(connection.Provider) || !bbiProductionTenant(connection.TenantID) {
 		return errMissing
+	}
+	if connection.Provider == "goship" {
+		return webhookUpdateError(s.goshipWebhook(ctx, connection, in))
 	}
 	if connection.Provider == "viettelpost" {
 		return webhookUpdateError(s.viettelWebhook(ctx, connection, contentType, authorization, body))

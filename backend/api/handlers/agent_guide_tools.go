@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 )
 
@@ -21,11 +22,14 @@ func mcpToolDescriptions(tenantID, tier string) map[string]string {
 	tools := erpMCPToolsForAgent(tier)
 	tools = append(tools, erpMCPCartTools...)
 	tools = append(tools, erpMCPOrderTools...)
-	tools = append(tools, knowledgeMCPTool(tenantID), complaintMCPTool(), deliveryMCPTool(tenantID), paymentAccountMCPTool(tenantID))
+	tools = append(tools, knowledgeMCPTool(tenantID), complaintMCPTool(), deliveryMCPTool(tenantID), paymentAccountMCPTool(tenantID), shipmentMCPTool(tenantID))
 	tools = append(tools, recommendTools(tenantID)...)
 	tools = append(tools, reconciliationMCPTools()...)
 	tools = append(tools, salesMissionMCPTools()...)
 	tools = append(tools, dongNghiepMCPTools()...)
+	for _, spec := range agenttask.Specs() {
+		tools = append(tools, agentTaskMCPTool(spec))
+	}
 	out := make(map[string]string, len(tools))
 	for _, tool := range tools {
 		if _, seen := out[tool.Name]; !seen && tool.Name != agents.ToolReadAgentPlaybook {

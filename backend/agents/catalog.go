@@ -23,6 +23,8 @@ const (
 	ToolGroupReconciliation = "reconciliation"
 	ToolGroupSales          = "sales"
 	ToolGroupInternalWork   = "internal_work"
+	// Teamwork: tools of tasks given on the app (package agenttask).
+	ToolGroupTeamwork = "teamwork"
 )
 
 // ToolInfo describes one MCP tool of /mcp/erp/:tenantId for agent settings.
@@ -35,6 +37,9 @@ type ToolInfo struct {
 	Writes bool     `json:"writes"`
 	// Hidden tools still answer but are not offered for new agents.
 	Hidden bool `json:"hidden,omitempty"`
+	// Tasks marks tools that work in a task given on the app (no chat to
+	// ask back in): an agent running a task is offered only these.
+	Tasks bool `json:"tasks,omitempty"`
 }
 
 var bothTiers = []string{TierPublic, TierPrivate}
@@ -42,16 +47,17 @@ var bothTiers = []string{TierPublic, TierPrivate}
 // toolCatalog lists every tool the ERP MCP server serves. A test in
 // api/handlers keeps it in step with the server's tool list.
 var toolCatalog = []ToolInfo{
-	{Name: "search_products", Group: ToolGroupProducts, Tiers: bothTiers},
+	{Name: "search_products", Group: ToolGroupProducts, Tiers: bothTiers, Tasks: true},
 	{Name: ToolSearchProductByImage, Group: ToolGroupProducts, Tiers: bothTiers},
-	{Name: "search_product_variants", Group: ToolGroupProducts, Tiers: bothTiers},
-	{Name: "inventory_by_sku", Group: ToolGroupProducts, Tiers: bothTiers},
-	{Name: "inventory_by_line", Group: ToolGroupProducts, Tiers: bothTiers},
-	{Name: "lookup_incoming_stock", Group: ToolGroupProducts, Tiers: bothTiers},
+	{Name: "search_product_variants", Group: ToolGroupProducts, Tiers: bothTiers, Tasks: true},
+	{Name: "inventory_by_sku", Group: ToolGroupProducts, Tiers: bothTiers, Tasks: true},
+	{Name: "inventory_by_line", Group: ToolGroupProducts, Tiers: bothTiers, Tasks: true},
+	{Name: "lookup_incoming_stock", Group: ToolGroupProducts, Tiers: bothTiers, Tasks: true},
 	{Name: "lookup_b2b_promotions", Group: ToolGroupProducts, Tiers: bothTiers},
 	{Name: "find_customer", Group: ToolGroupCustomers, Tiers: bothTiers},
 	{Name: "lookup_order", Group: ToolGroupOrders, Tiers: bothTiers},
 	{Name: ToolLookupDelivery, Group: ToolGroupOrders, Tiers: bothTiers},
+	{Name: ToolLookupShipment, Group: ToolGroupOrders, Tiers: bothTiers},
 	{Name: ToolLookupPaymentAccount, Group: ToolGroupOrders, Tiers: bothTiers},
 	{Name: "lookup_debt", Group: ToolGroupDebt, Tiers: bothTiers},
 	{Name: ToolLookupCustomerDebt, Group: ToolGroupDebt, Tiers: bothTiers},
@@ -65,8 +71,8 @@ var toolCatalog = []ToolInfo{
 	{Name: "draft_order_cancel", Group: ToolGroupOrders, Tiers: bothTiers, Writes: true},
 	{Name: ToolDraftOrderApprove, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolDraftOrderUnapprove, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
-	{Name: "search_knowledge", Group: ToolGroupKnowledge, Tiers: bothTiers},
-	{Name: ToolReadAgentPlaybook, Group: ToolGroupKnowledge, Tiers: bothTiers, Hidden: true},
+	{Name: "search_knowledge", Group: ToolGroupKnowledge, Tiers: bothTiers, Tasks: true},
+	{Name: ToolReadAgentPlaybook, Group: ToolGroupKnowledge, Tiers: bothTiers, Hidden: true, Tasks: true},
 	{Name: "complaint_record", Group: ToolGroupComplaints, Tiers: bothTiers, Writes: true},
 	{Name: "recommend_products", Group: ToolGroupProducts, Tiers: bothTiers},
 	{Name: "customer_purchase_history", Group: ToolGroupOrders, Tiers: bothTiers},
@@ -85,6 +91,18 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolInternalWorkCommit, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolInternalWorkProgress, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolInternalWorkReminder, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
+	// Teamwork (package agenttask): served only on a task run. The first
+	// three are ticked per agent; the task tools come with every task run
+	// (TaskTools), the delegation tools with the agent's teammates.
+	{Name: ToolCreateFile, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Tasks: true},
+	{Name: ToolFindPeople, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Tasks: true},
+	{Name: ToolSendEmail, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Tasks: true},
+	{Name: ToolFinishTask, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
+	{Name: ToolAskAssigner, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
+	{Name: ToolCheckTask, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true},
+	{Name: ToolWaitForTasks, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
+	{Name: ToolListTeammates, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true},
+	{Name: ToolDelegateTask, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
 }
 
 // Tool names the prompt composer and the worker look for.
@@ -92,6 +110,7 @@ const (
 	ToolComplaintRecord           = "complaint_record"
 	ToolLookupOrder               = "lookup_order"
 	ToolLookupDelivery            = "lookup_delivery"        // Cloudify delivery lists (bảng kê giao hàng)
+	ToolLookupShipment            = "lookup_shipment"        // carrier shipments and their journey (package dropship)
 	ToolLookupPaymentAccount      = "lookup_payment_account" // company bank account for transfers
 	ToolLookupDebt                = "lookup_debt"
 	ToolLookupCustomerDebt        = "lookup_customer_debt"
@@ -115,7 +134,47 @@ const (
 	ToolInternalWorkCommit   = "internal_work_commit"
 	ToolInternalWorkProgress = "internal_work_progress"
 	ToolInternalWorkReminder = "internal_work_reminder"
+	// Teamwork (package agenttask).
+	ToolCreateFile    = "create_file"
+	ToolFindPeople    = "find_people"
+	ToolSendEmail     = "send_email"
+	ToolFinishTask    = "finish_task"
+	ToolAskAssigner   = "ask_assigner"
+	ToolCheckTask     = "check_task"
+	ToolWaitForTasks  = "wait_for_tasks"
+	ToolListTeammates = "list_teammates"
+	ToolDelegateTask  = "delegate_task"
 )
+
+// taskCoreTools come with every task run; delegationTools with an agent
+// that has teammates (Options.Delegates).
+var (
+	taskCoreTools   = []string{ToolFinishTask, ToolAskAssigner, ToolCheckTask, ToolWaitForTasks}
+	delegationTools = []string{ToolListTeammates, ToolDelegateTask}
+)
+
+// ToolServesTasks reports whether name works in a task run.
+func ToolServesTasks(name string) bool {
+	t, ok := LookupTool(name)
+	return ok && t.Tasks
+}
+
+// TaskTools are the tools the agent may call on a task run: its own tools
+// that work without a chat, the task tools, and the delegation tools when
+// it has teammates. The ERP MCP server serves no others on a task token.
+func (a Agent) TaskTools() []string {
+	out := make([]string, 0, len(a.Tools)+len(taskCoreTools)+len(delegationTools))
+	for _, name := range a.Tools {
+		if ToolServesTasks(name) && !slices.Contains(taskCoreTools, name) && !slices.Contains(delegationTools, name) {
+			out = append(out, name)
+		}
+	}
+	out = append(out, taskCoreTools...)
+	if len(a.Options.Delegates) > 0 {
+		out = append(out, delegationTools...)
+	}
+	return out
+}
 
 // SalesRequiredTools are ticked on every sales agent and on no other agent.
 var SalesRequiredTools = []string{ToolSalesMissionAsk, ToolSalesMissionClose, ToolSalesMissionOffer}

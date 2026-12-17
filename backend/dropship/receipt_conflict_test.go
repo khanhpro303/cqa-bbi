@@ -50,7 +50,7 @@ func TestReceiptConflictChecksManualReceiptsWithoutTransferReference(t *testing.
 			g := &cloudifyVoucherGateway{client: voucherTestClient(server.URL), scope: accountingScope{field: "x_fixture_branch", branchID: 7}}
 			input := voucherInput{Kind: "receipt", Number: "NTDS-91", Memo: "CQA receipt", Date: "2026-12-13", CustomerCode: "DL01", BankAccount: bankNumber, Amount: 48500}
 			expense := voucherProof{ID: 90, PartnerID: 11, Posted: true, verifiedBy: g}
-			got, err := g.ReceiptConflict(t.Context(), input, expense, 91)
+			got, err := g.ReceiptConflict(t.Context(), input, expense, 91, nil)
 			if got != tc.want || (err != nil) != tc.fail {
 				t.Fatalf("conflict=%v, err=%v, want conflict=%v, failure=%v", got, err, tc.want, tc.fail)
 			}

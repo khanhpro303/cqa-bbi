@@ -54,11 +54,33 @@ type Input struct {
 }
 
 type CarrierOrder struct {
-	Code      string
-	Reference string
-	Status    string
-	Fee       *int64
-	UpdatedAt *time.Time
+	Code                 string
+	Reference            string
+	Status               string
+	Fee                  *int64
+	UpdatedAt            *time.Time
+	BillingTermsUnknown  bool
+	BillingTermsMismatch bool
+	// Carrier is the brand that moves the parcel when the source is an
+	// aggregator (Goship); empty means the source itself.
+	Carrier string
+	// TrackingCode is the carrier's own code for the parcel when it differs
+	// from Code (the source's code).
+	TrackingCode string
+	TrackingURL  string
+	// StatusLabel is the source's own wording of Status; Phase is set when
+	// the source's flags say more than the code (a lost parcel).
+	StatusLabel string
+	Phase       string
+	// Details are display fields keyed by the detail catalog. They are
+	// merged into the shipment's details; a nil value removes a key.
+	Details map[string]any
+	// Events are status changes to add to the shipment's timeline. A status
+	// without events is recorded as one event.
+	Events []ShipmentEvent
+	// Source names how the update arrived on the timeline: webhook or
+	// lookup (the default).
+	Source string
 }
 
 var errCarrier = errors.New("carrier response could not be verified")
@@ -130,17 +152,6 @@ func carrierJSON(ctx context.Context, client *http.Client, method, target string
 	return nil
 }
 
-var providers = []string{"ghn", "ghtk", "viettelpost", "vnpost"}
-
-func available(provider string) bool {
-	switch provider {
-	case "ghn", "ghtk", "viettelpost", "vnpost":
-		return true
-	default:
-		return false
-	}
-}
-
 func carrierBase(connection models.DropshipConnection) string {
 	switch connection.Provider {
 	case "vnpost":
@@ -162,6 +173,11 @@ func carrierBase(connection models.DropshipConnection) string {
 			return "https://services-staging.ghtklab.com"
 		}
 		return ghtkProductionBaseURL
+	case "goship":
+		if connection.Sandbox {
+			return goshipSandboxBaseURL
+		}
+		return goshipProductionBaseURL
 	}
 	return ""
 }
@@ -238,6 +254,8 @@ func (s *Service) lookupOrder(ctx context.Context, connection models.DropshipCon
 			return CarrierOrder{}, err
 		}
 		return lookupGHTK(ctx, s.Client, base, headers, ref, code)
+	case "goship":
+		return lookupGoship(ctx, s.Client, base, token, ref, code)
 	default:
 		return CarrierOrder{}, errCarrier
 	}

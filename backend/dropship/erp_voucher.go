@@ -48,7 +48,7 @@ type voucherGateway interface {
 	FindVoucher(ctx context.Context, input voucherInput, id int64) (voucherProof, bool, error)
 	CreateVoucher(ctx context.Context, input voucherInput) (int64, error)
 	PostVoucher(ctx context.Context, input voucherInput, draft voucherProof) error
-	ReceiptConflict(ctx context.Context, input voucherInput, expense voucherProof, ownReceiptID int64) (bool, error)
+	ReceiptConflict(ctx context.Context, input voucherInput, expense voucherProof, ownReceiptID int64, knownReceipt func(int64) (bool, error)) (bool, error)
 }
 
 type cloudifyVoucherGateway struct {
@@ -314,7 +314,7 @@ func (g *cloudifyVoucherGateway) FindVoucher(ctx context.Context, input voucherI
 	headerID := recordID(header["id"])
 	number := exactString(header[numberField])
 	state := exactString(header[stateField])
-	if headerID <= 0 || number == "" || (number != input.Number && exactString(header[memoField]) != input.Memo) ||
+	if headerID <= 0 || number == "" || exactString(header[memoField]) != input.Memo ||
 		!validVoucherType(input.Kind, header[typeField]) || (state != "chua_ghi_so" && state != "da_ghi_so") ||
 		cloudifyDateValue(header[accountingDateField]) != input.Date || cloudifyDateValue(header[documentDateField]) != input.Date ||
 		relationText(header[currencyField]) != "VND" || !isOne(header[exchangeRateField]) {

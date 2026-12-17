@@ -1,14 +1,18 @@
 <template>
-  <span class="carrier-logo" aria-hidden="true">
+  <span class="carrier-logo" :class="{ 'carrier-logo--mark': !source && mark }" :style="markStyle" aria-hidden="true">
     <img v-if="source" :src="source" alt="" width="46" height="24" />
+    <span v-else-if="mark" class="carrier-logo__mark">{{ mark }}</span>
     <v-icon v-else size="20">mdi-truck-outline</v-icon>
   </span>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { CarrierBrand } from './dropship/shipping'
 
-const props = defineProps<{ provider: string }>()
+// A carrier's logo: the brand's own file when the catalog has one, else its
+// short name on its colour, so a carrier new to the catalog still reads.
+const props = defineProps<{ provider: string; brand?: CarrierBrand }>()
 
 const files = new Map([
   ['ghn', 'ghn.png'],
@@ -18,8 +22,16 @@ const files = new Map([
 ])
 
 const source = computed(() => {
-  const file = files.get(props.provider)
-  return file ? `/assets/brand/carriers/${file}` : ''
+  const file = props.brand?.logo || files.get(props.brand?.key || props.provider)
+  return file && /^[\w.-]+$/.test(file) ? `/assets/brand/carriers/${file}` : ''
+})
+
+const mark = computed(() => (props.brand?.short || '').slice(0, 4))
+
+const markStyle = computed(() => {
+  const color = props.brand?.color
+  if (source.value || !mark.value || !color || !/^#[0-9a-f]{6}$/i.test(color)) return undefined
+  return { background: color, borderColor: color }
 })
 </script>
 
@@ -41,5 +53,17 @@ const source = computed(() => {
   width: 46px;
   height: 24px;
   object-fit: contain;
+}
+
+.carrier-logo--mark {
+  background: rgb(var(--v-theme-primary));
+  color: #fff;
+}
+
+.carrier-logo__mark {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1;
 }
 </style>

@@ -10,7 +10,7 @@ import (
 // ReceiptConflict holds for review if the verified dealer already has a bank
 // receipt on the statement date and account. Cloudify's manual receipts need
 // not carry CQA's transfer reference, and may cover multiple charges.
-func (g *cloudifyVoucherGateway) ReceiptConflict(ctx context.Context, input voucherInput, expense voucherProof, ownReceiptID int64) (bool, error) {
+func (g *cloudifyVoucherGateway) ReceiptConflict(ctx context.Context, input voucherInput, expense voucherProof, ownReceiptID int64, knownReceipt func(int64) (bool, error)) (bool, error) {
 	if input.Kind != "receipt" || validateVoucherInput(input) != nil || !expense.Posted ||
 		expense.PartnerID <= 0 || expense.verifiedBy != g || g.scope.branchID <= 0 {
 		return false, errVoucherUnverified
@@ -53,7 +53,17 @@ func (g *cloudifyVoucherGateway) ReceiptConflict(ctx context.Context, input vouc
 		if err != nil {
 			return false, err
 		}
-		if number == input.BankAccount {
+		if number != input.BankAccount {
+			continue
+		}
+		if knownReceipt == nil {
+			return true, nil
+		}
+		known, err := knownReceipt(id)
+		if err != nil {
+			return false, err
+		}
+		if !known {
 			return true, nil
 		}
 	}

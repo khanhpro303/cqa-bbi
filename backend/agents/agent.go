@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -76,6 +77,19 @@ type Options struct {
 	// InlineGuides puts the AI Engine rules of the agent's tools back in its
 	// prompt on every turn, as before guides were read on demand (rollback).
 	InlineGuides bool `json:"inline_guides,omitempty"`
+	// Delegates are the agents (ids) this agent may give tasks to on the
+	// app (package agenttask): its teammates. Empty: it gives no tasks.
+	Delegates []string `json:"delegates,omitempty"`
+}
+
+// MaxDelegates bounds an agent's teammates.
+const MaxDelegates = 20
+
+// CanRunTasks reports whether the agent may take tasks given on the app:
+// a staff agent (it works for the company, with staff data) on the native
+// runtime, which runs long work; sales agents serve customers only.
+func (a Agent) CanRunTasks() bool {
+	return a.IsActive && !a.IsSales() && a.Runtime == RuntimeNative && a.Audience != AudienceCustomer
 }
 
 // Agent is a decoded models.AIAgent.
@@ -323,6 +337,19 @@ func Normalize(a Agent) (Agent, error) {
 		return a, invalid("options.temperature", "từ 0 đến 2")
 	}
 	a.Options.SePayLookup = a.SePayLookupEnabled()
+	delegates := make([]string, 0, len(a.Options.Delegates))
+	for _, id := range a.Options.Delegates {
+		if id = strings.TrimSpace(id); id != "" && id != a.ID && !slices.Contains(delegates, id) {
+			delegates = append(delegates, id)
+		}
+	}
+	if len(delegates) > MaxDelegates {
+		return a, invalid("options.delegates", "tối đa %d agent", MaxDelegates)
+	}
+	a.Options.Delegates = delegates
+	if len(delegates) == 0 {
+		a.Options.Delegates = nil
+	}
 	if err := validatePlaybooks(a); err != nil {
 		return a, err
 	}

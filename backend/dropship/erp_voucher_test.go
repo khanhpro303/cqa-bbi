@@ -352,3 +352,15 @@ func jsonNumber(value int64) string {
 	data, _ := json.Marshal(value)
 	return string(data)
 }
+
+func TestSameVoucherNumberCannotClaimAnUnrelatedMemo(t *testing.T) {
+	input := sampleExpenseInput()
+	server := voucherORMServer(t, 15905, input.Number, "A different entry", "chua_ghi_so", "1020", "131", "11112", false)
+	defer server.Close()
+	gateway := &cloudifyVoucherGateway{client: voucherTestClient(server.URL)}
+	for _, id := range []int64{0, 15905} {
+		if _, found, err := gateway.FindVoucher(t.Context(), input, id); found || !errors.Is(err, errVoucherUnverified) {
+			t.Fatalf("lookup %d accepted a different memo: found=%v error=%v", id, found, err)
+		}
+	}
+}

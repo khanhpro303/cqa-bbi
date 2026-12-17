@@ -19,7 +19,10 @@ func RegisterDropshipRoutes(public, tenant *gin.RouterGroup, encryptionKey strin
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_input"})
 			return
 		}
-		err = service().Webhook(c.Request.Context(), c.Param("connectionID"), c.GetHeader("Content-Type"), c.GetHeader("Authorization"), c.GetHeader("X-CQA-Webhook-Secret"), body)
+		err = service().Webhook(c.Request.Context(), c.Param("connectionID"), dropship.WebhookRequest{
+			ContentType: c.GetHeader("Content-Type"), Authorization: c.GetHeader("Authorization"),
+			SharedSecret: c.GetHeader("X-CQA-Webhook-Secret"), Signature: c.GetHeader("X-Goship-Hmac-Sha256"), Body: body,
+		})
 		dropshipReply(c, gin.H{"success": true}, err)
 	})
 
@@ -34,6 +37,12 @@ func RegisterDropshipRoutes(public, tenant *gin.RouterGroup, encryptionKey strin
 	read := middleware.RequirePermission("orders", "r")
 	write := middleware.RequirePermission("orders", "w")
 	admin := middleware.RequireRole("owner", "admin")
+	shipping.GET("/catalog", read, func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{
+			"sources": dropship.Sources(), "phases": dropship.Phases(),
+			"brands": dropship.Brands(), "detail_fields": dropship.DetailFields(),
+		})
+	})
 	shipping.GET("/connections", read, func(c *gin.Context) {
 		role := middleware.GetTenantRole(c)
 		rows, err := service().Connections(c.Request.Context(), middleware.GetTenantID(c), role == "owner" || role == "admin")
@@ -47,6 +56,18 @@ func RegisterDropshipRoutes(public, tenant *gin.RouterGroup, encryptionKey strin
 		}
 		err := service().SaveConnection(c.Request.Context(), middleware.GetTenantID(c), c.Param("provider"), input)
 		dropshipReply(c, gin.H{"success": true}, err)
+	})
+	shipping.POST("/connections/:provider/actions/:action", admin, func(c *gin.Context) {
+		var input dropship.ActionInput
+		if !bindDropship(c, &input) {
+			return
+		}
+		input.RequestHost = dropshipRequestHost(c)
+		result, err := service().RunConnectionAction(c.Request.Context(), middleware.GetTenantID(c), c.Param("provider"), c.Param("action"), input)
+		if err == nil {
+			c.Header("Cache-Control", "no-store")
+		}
+		dropshipReply(c, gin.H{"result": result}, err)
 	})
 	shipping.GET("/groups", read, func(c *gin.Context) {
 		rows, err := service().Groups(c.Request.Context(), middleware.GetTenantID(c))
@@ -62,11 +83,15 @@ func RegisterDropshipRoutes(public, tenant *gin.RouterGroup, encryptionKey strin
 			return
 		}
 		row, err := service().AssignIdentity(c.Request.Context(), middleware.GetTenantID(c), middleware.GetUserID(c), c.Param("id"), input)
-		dropshipReply(c, gin.H{"shipment": row}, err)
+		dropshipReply(c, gin.H{"shipment": dropship.ViewOf(row)}, err)
 	})
 	shipping.GET("/shipments", read, func(c *gin.Context) {
-		rows, err := service().List(c.Request.Context(), middleware.GetTenantID(c))
-		dropshipReply(c, gin.H{"shipments": rows}, err)
+		rows, err := service().List(c.Request.Context(), middleware.GetTenantID(c), c.Query("q"))
+		dropshipReply(c, gin.H{"shipments": dropship.Views(rows)}, err)
+	})
+	shipping.GET("/shipments/:id/events", read, func(c *gin.Context) {
+		rows, err := service().Events(c.Request.Context(), middleware.GetTenantID(c), c.Param("id"))
+		dropshipReply(c, gin.H{"events": rows}, err)
 	})
 	shipping.POST("/shipments", write, func(c *gin.Context) {
 		var input dropship.Input
@@ -74,11 +99,11 @@ func RegisterDropshipRoutes(public, tenant *gin.RouterGroup, encryptionKey strin
 			return
 		}
 		row, err := service().Create(c.Request.Context(), middleware.GetTenantID(c), middleware.GetUserID(c), input)
-		dropshipReply(c, gin.H{"shipment": row}, err)
+		dropshipReply(c, gin.H{"shipment": dropship.ViewOf(row)}, err)
 	})
 	shipping.POST("/shipments/:id/refresh", write, func(c *gin.Context) {
 		row, err := service().Refresh(c.Request.Context(), middleware.GetTenantID(c), c.Param("id"), "")
-		dropshipReply(c, gin.H{"shipment": row}, err)
+		dropshipReply(c, gin.H{"shipment": dropship.ViewOf(row)}, err)
 	})
 	shipping.POST("/shipments/:id/accounting/refresh", admin, func(c *gin.Context) {
 		err := service().RefreshAccounting(c.Request.Context(), middleware.GetTenantID(c), c.Param("id"))
@@ -114,4 +139,10 @@ func dropshipReply(c *gin.Context, payload gin.H, err error) {
 		return
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": "dropship_unavailable"})
+}
+
+// dropshipRequestHost is the host the browser called. The bundled nginx
+// passes it as Host; X-Forwarded-Host is not trusted.
+func dropshipRequestHost(c *gin.Context) string {
+	return c.Request.Host
 }

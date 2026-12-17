@@ -52,6 +52,7 @@ export default defineConfig({
           { text: 'Người dùng & phân quyền', link: '/admin/users' },
           { text: 'Loại trừ mã KH khỏi cache', link: '/admin/customer-cache-exclusion' },
           { text: 'Báo đơn hàng Cloudify qua Zalo', link: '/admin/cloudify-order-notify' },
+          { text: 'Vận chuyển qua Goship', link: '/admin/goship-shipping' },
           { text: 'Quản lý đa công ty', link: '/admin/multi-tenant' },
           { text: 'Kết nối MCP', link: '/admin/mcp' },
           { text: 'Phiên agent (nhật ký AI agent)', link: '/admin/agent-sessions' },

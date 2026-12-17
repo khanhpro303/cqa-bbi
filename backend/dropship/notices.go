@@ -150,7 +150,7 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 	if row.Origin == carrierOrigin {
 		orderReference = row.CarrierReference
 		if orderReference == "" {
-			orderReference = row.CarrierCode
+			orderReference = displayCode(row)
 		}
 	}
 	var image bytes.Buffer
@@ -197,21 +197,21 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 	case "tracking":
 		if row.Origin == carrierOrigin {
 			messageID, err = notifier.SendTrackedText(ctx, fmt.Sprintf(
-				"BBI đã liên kết vận đơn %s qua %s với nhóm để theo dõi hành trình.", row.CarrierCode, carrierName(row.Provider)))
+				"BBI đã liên kết vận đơn %s qua %s với nhóm để theo dõi hành trình.", displayCode(row), shipmentCarrierName(row)))
 		} else {
 			messageID, err = notifier.SendTrackedText(ctx, fmt.Sprintf(
 				"BBI đã tạo vận đơn %s qua %s cho đơn %s. BBI thanh toán phí vận chuyển với hãng. Khách lẻ không cần trả tiền khi nhận hàng.",
-				row.CarrierCode, carrierName(row.Provider), orderReference))
+				displayCode(row), shipmentCarrierName(row), orderReference))
 		}
 	case "debt_text":
 		messageID, err = notifier.SendTrackedText(ctx, fmt.Sprintf(
 			"BBI vừa ghi nhận %d ₫ phí giao hàng chi hộ cho đại lý %s, vận đơn %s (đơn %s). Vui lòng thanh toán đúng %d ₫ ngay bằng VietQR gửi kèm. Nội dung chuyển khoản %s.",
-			row.DebtAmount, row.CustomerCode, row.CarrierCode, orderReference, row.DebtAmount, amountMemo))
+			row.DebtAmount, row.CustomerCode, displayCode(row), orderReference, row.DebtAmount, amountMemo))
 	case "debt_image":
 		messageID, err = notifier.SendTrackedImage(ctx, image.Bytes(), "vietqr-"+amountMemo+".png")
 	default:
 		messageID, err = notifier.SendTrackedText(ctx, fmt.Sprintf(
-			"Vận đơn %s qua %s (đơn %s) %s.", row.CarrierCode, carrierName(row.Provider), orderReference, statusNotice(job.Kind)))
+			"Vận đơn %s qua %s (đơn %s) %s.", displayCode(row), shipmentCarrierName(row), orderReference, statusNotice(job.Kind)))
 	}
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -267,56 +267,10 @@ func (s *Service) finishNotice(ctx context.Context, job models.DropshipNotice, m
 	})
 }
 
-func carrierName(provider string) string {
-	switch provider {
-	case "ghn":
-		return "Giao Hàng Nhanh"
-	case "ghtk":
-		return "Giao Hàng Tiết Kiệm"
-	case "viettelpost":
-		return "Viettel Post"
-	default:
-		return provider
-	}
-}
-
-func carrierMilestone(provider, status string) string {
-	switch provider {
-	case "ghn":
-		switch status {
-		case "delivering":
-			return "delivery_started"
-		case "delivered":
-			return "delivery_done"
-		case "cancel", "cancelled":
-			return "delivery_cancel"
-		case "returned":
-			return "delivery_return"
-		}
-	case "viettelpost":
-		switch status {
-		case "500":
-			return "delivery_started"
-		case "501":
-			return "delivery_done"
-		case "101", "107", "201", "503":
-			return "delivery_cancel"
-		case "504":
-			return "delivery_return"
-		}
-	case "ghtk":
-		switch status {
-		case "4":
-			return "delivery_started"
-		case "5", "6":
-			return "delivery_done"
-		case "-1":
-			return "delivery_cancel"
-		case "11", "21":
-			return "delivery_return"
-		}
-	}
-	return ""
+// shipmentCarrierName is the carrier people know the parcel by: the brand
+// moving it, also when an aggregator (Goship) booked it.
+func shipmentCarrierName(row models.DropshipShipment) string {
+	return brandName(shipmentCarrier(row))
 }
 
 func statusNotice(kind string) string {

@@ -1,0 +1,106 @@
+# Giao việc (multi-agent)
+
+Tab **AI Agents → Giao việc** cho người có quyền AI Agents giao việc cho một AI
+agent ngay trên app, không cần Zalo. Agent nhận việc tự làm, có thể chia việc
+con cho agent khác, hỏi lại người giao, tạo file và soạn email chờ duyệt.
+
+## Khác Bộ điều phối thế nào
+
+| | Bộ điều phối (tab có sẵn) | Giao việc (tab này) |
+| --- | --- | --- |
+| Dùng cho | Tin chat Zalo đến | Việc người giao trên app |
+| Ai chọn agent | Bộ điều phối chọn 1 agent cho mỗi tin (`agents/router.go`) | Người giao chọn agent; agent tự chia việc con |
+| Giọng chung của bộ | Có | Không (chỉ prompt của agent) |
+| Tool | Tool của agent | Tool của agent chạy được ngoài chat + tool việc giao |
+| Dữ liệu | `ai_teams`, trí nhớ chat | `agent_tasks` |
+
+Hai phần dùng chung cấu hình agent (prompt, model, tool). Danh sách "Được giao
+việc con cho" độc lập với thành viên Bộ điều phối.
+
+## Ai làm gì
+
+| Vai | Làm được |
+| --- | --- |
+| Người có quyền AI Agents (ghi) | Giao việc, trả lời câu hỏi, duyệt email, nâng ngân sách, dừng, xóa |
+| Người có quyền AI Agents (đọc) | Xem cây việc, lịch sử, tải file |
+| Chủ / admin | Thêm: sửa **Giới hạn**; mở phiên chạy ở tab Phiên agent |
+| Agent nhận việc | Agent đang bật, runtime Native, phục vụ nhân viên (không phải bán hàng, không phải khách) |
+
+Trong cửa sổ sửa agent, mục **Giao việc tiếp cho agent khác** chọn các agent mà
+agent này được chia việc con. Không chọn ai thì agent tự làm hết.
+
+## Một việc chạy thế nào
+
+1. Người giao việc (agent, mục tiêu, kết quả mong muốn, ngân sách).
+2. Bộ chạy nền (hàng đợi Redis `agent_tasks`) cho agent chạy một **lượt**. Lượt
+   dùng runtime Native, token quyền ký riêng cho việc đó (tier private, có
+   `agent_task_id`) và một credential gắn với token (`agent-task-erp:`).
+3. Trong lượt, agent gọi tool. Kết thúc lượt bằng một trong:
+   - `finish_task`: ghi kết quả, việc xong.
+   - `delegate_task` rồi `wait_for_tasks`: tạo việc con, tạm dừng; khi mọi
+     việc con kết thúc, việc cha tự chạy lượt mới và đọc kết quả việc con.
+   - `ask_assigner`: hỏi người, tạm dừng tới khi có trả lời (hiện ở hộp
+     **Agent đang chờ bạn**).
+   - `send_email`: email **không gửi ngay**; việc chờ người bấm **Duyệt và gửi**.
+4. Mỗi lượt là một phiên ở tab Phiên agent (nguồn "Việc giao").
+
+## Tool
+
+| Tool | Ai có | Ghi chú |
+| --- | --- | --- |
+| `finish_task`, `ask_assigner`, `check_task`, `wait_for_tasks` | Mọi lượt việc giao | Ẩn khỏi cấu hình agent |
+| `list_teammates`, `delegate_task` | Agent có danh sách giao tiếp | Chỉ giao cho agent trong danh sách và nhận được việc |
+| `create_file` | Tick trong nhóm "Làm việc nhóm" | CSV / Excel / md / txt, tối đa 30 file, 5 MB một file mỗi cây |
+| `find_people` | Tick trong nhóm "Làm việc nhóm" | Tên, email, vai trò của thành viên công ty |
+| `send_email` | Tick trong nhóm "Làm việc nhóm" | Chỉ tới email thành viên công ty, kèm file của cây, gửi sau khi duyệt, qua kênh email ở Cài đặt > Thông báo |
+| Tool ERP / tài liệu có nhãn "Chạy được khi giao việc" | Theo agent | Tra sản phẩm, tồn kho, hàng sắp về, tài liệu, hướng dẫn agent |
+
+Tool cần một cuộc chat đã xác minh (đơn hàng, công nợ, đối soát Zalo, việc nội
+bộ, nhiệm vụ bán hàng...) **không** chạy trong việc giao: server ERP MCP không
+liệt kê và từ chối gọi chúng với token việc giao, kể cả khi token tự ghi thêm.
+
+## Rào chắn (tab Giao việc → Giới hạn)
+
+| Giới hạn | Mặc định | Tối đa |
+| --- | --- | --- |
+| Số tầng việc con | 3 | 5 |
+| Việc con của một việc | 5 | 20 |
+| Tổng việc trong một cây | 20 | 100 |
+| Lượt chạy của một việc | 12 | 50 |
+| Lần gọi tool trong một lượt | 20 | 60 |
+| Giờ chờ người trả lời | 24 | 336 |
+| Ngân sách một cây (USD) | 2 | 100 |
+
+- Chống vòng lặp: không giao cùng mục tiêu cho cùng agent trong cùng nhánh.
+- Hết ngân sách: việc dừng và hỏi người có nâng ngân sách không.
+- Không ai trả lời trong hạn: việc lỗi và báo về việc cha.
+- Dừng một việc dừng cả các việc con đang mở.
+
+## Lưu và dọn
+
+- Bảng `agent_tasks`, `agent_task_events`, `agent_task_files`.
+- Cây đã kết thúc bị xóa theo mốc "giữ phiên" của chính sách lưu trữ ở tab
+  Phiên agent (cùng bộ dọn `agentsession.Pruner`). Xóa tenant xóa cả các bảng này.
+
+## API
+
+Tất cả dưới `/api/v1/tenants/:id/agent-tasks`.
+
+- `GET ?status=open|attention|done|<status>&agent=&limit=&before=`: các việc người giao.
+- `GET /inbox`: việc đang chờ người.
+- `GET /agents`: agent nhận được việc.
+- `GET|PUT /limits`: giới hạn (PUT: chủ / admin), kèm `email_ready`, `runner_ready`.
+- `POST` `{agent_id, title, goal, expected, budget_usd}`: giao việc.
+- `GET /:taskId`: cả cây `{root_id, tasks, events, files}`.
+- `POST /:taskId/answer` `{text}` | `{decision: approve|reject, text}` | `{budget_usd}`.
+- `POST /:taskId/cancel`, `DELETE /:taskId` (cây đã kết thúc).
+- `GET /:taskId/files/:fileId`: tải file.
+
+Sự kiện realtime: `agent_tasks_updated`.
+
+## Cần có để chạy
+
+- Redis (cùng `REDIS_URL` của hàng đợi khác). Không có Redis: việc vẫn lưu,
+  tab báo "chưa chạy được".
+- Agent Native có nhà cung cấp AI và model.
+- Muốn gửi email: một kênh email (SMTP / Resend) đang bật ở Cài đặt > Thông báo.
