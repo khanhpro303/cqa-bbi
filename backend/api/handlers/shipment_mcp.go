@@ -207,7 +207,7 @@ func shipmentLookupResult(found dropship.AgentResult, days int, staff bool, args
 	if args.Status != "" && args.Status != "all" {
 		body["status_filter"] = args.Status
 	}
-	if found.Total > len(rows) {
+	if found.Total > len(rows) || found.Capped {
 		body["truncated"] = true
 	}
 	if staff && len(found.ByPhase) > 0 {

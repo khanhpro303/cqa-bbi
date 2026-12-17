@@ -296,18 +296,18 @@ func (e goshipEvent) errorOrder() (CarrierOrder, bool) {
 	if code == "" || len(code) > 100 {
 		return CarrierOrder{}, false
 	}
-	status := string(e.ShipmentStatus)
-	if status == "" {
-		status = "1000"
-	}
+	// A booking error is Goship's "Đơn lỗi" (1000) whatever status the
+	// shipment had; that status stays in the details for staff.
+	status := "1000"
 	at := goshipTime(e.UpdateTime)
 	// The error texts are internal (raw carrier replies): they stay in the
 	// staff-only details, never in the timeline customers can read.
 	return CarrierOrder{
 		Code: code, Reference: string(e.OrderID), Status: status, UpdatedAt: at, Source: sourceWebhook,
 		BillingTermsUnknown: true,
-		Details:             map[string]any{"source_code": code, "error": string(e.Error), "carrier_error": string(e.CarrierError)},
-		Events:              []ShipmentEvent{{Code: status, Label: "Lỗi tạo vận đơn", Phase: PhaseException, At: at}},
+		Details: map[string]any{"source_code": code, "source_status": string(e.ShipmentStatus),
+			"error": string(e.Error), "carrier_error": string(e.CarrierError)},
+		Events: []ShipmentEvent{{Code: status, Label: "Lỗi tạo vận đơn", Phase: PhaseException, At: at}},
 	}, true
 }
 

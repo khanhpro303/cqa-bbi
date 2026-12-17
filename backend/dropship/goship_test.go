@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
@@ -145,7 +146,7 @@ func TestGoshipBookingErrorNeedsSavedShipment(t *testing.T) {
 	}
 	event, _ = parseGoshipEvent([]byte(`{"order_id":"A1","shipment_code":"GS9","shipment_status":900,"error":"Sai địa chỉ","carrier_error":{"msg":"x"}}`))
 	order, ok := event.errorOrder()
-	if !ok || order.Code != "GS9" || order.Status != "900" || order.Events[0].Phase != PhaseException ||
+	if !ok || order.Code != "GS9" || order.Status != "1000" || order.Details["source_status"] != "900" || order.Events[0].Phase != PhaseException ||
 		order.Events[0].Description != "" || order.Details["carrier_error"] != `{"msg":"x"}` || !order.BillingTermsUnknown {
 		t.Fatalf("order = %+v", order)
 	}
@@ -214,5 +215,49 @@ func TestWebhookDestinationMustBeTheAdminsHTTPSHost(t *testing.T) {
 		if err := checkWebhookDestination(test.endpoint, test.host); !errors.Is(err, test.want) && err != test.want {
 			t.Errorf("%s from %q = %v, want %v", test.endpoint, test.host, err, test.want)
 		}
+	}
+}
+
+func TestPhaseAndMilestonesFollowGoshipFlags(t *testing.T) {
+	flags := func(values map[string]any) []byte {
+		data, _ := mergeDetails(nil, values)
+		return data
+	}
+	settled := models.DropshipShipment{Provider: "goship", State: "created", CarrierStatus: "909"}
+	if phaseOf(settled) != PhaseDelivered {
+		t.Fatalf("settled delivery = %s", phaseOf(settled))
+	}
+	settled.Details = flags(map[string]any{"is_return": true})
+	if phaseOf(settled) != PhaseReturned {
+		t.Fatalf("settled return = %s", phaseOf(settled))
+	}
+	// A parcel flagged lost does not tell the group it was delivered.
+	row := models.DropshipShipment{Provider: "goship", State: "created", CarrierStatus: "904"}
+	if milestoneAgrees(row, "905", map[string]any{"details": flags(map[string]any{"is_lost": true})}) {
+		t.Fatal("a lost parcel sent the delivered milestone")
+	}
+	if !milestoneAgrees(row, "905", map[string]any{}) || !milestoneAgrees(models.DropshipShipment{Provider: "ghn", State: "unconfirmed"}, "delivering", map[string]any{}) {
+		t.Fatal("a plain delivery lost its milestone")
+	}
+	// Finished shipments hold their status against events without a newer time.
+	at := time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)
+	done := models.DropshipShipment{Provider: "goship", State: "created", CarrierStatus: "905", CarrierUpdatedAt: &at}
+	later := at.Add(time.Minute)
+	for _, test := range []struct {
+		order CarrierOrder
+		hold  bool
+	}{
+		{CarrierOrder{Status: "904", UpdatedAt: &at}, true},
+		{CarrierOrder{Status: "914"}, true},
+		{CarrierOrder{Status: "909", UpdatedAt: &later}, false},
+		{CarrierOrder{Status: "905", UpdatedAt: &at}, false},
+	} {
+		if got := holdsFinishedStatus(done, test.order); got != test.hold {
+			t.Errorf("%s at %v: hold = %v", test.order.Status, test.order.UpdatedAt, got)
+		}
+	}
+	untimed := models.DropshipShipment{Provider: "ghn", State: "created", CarrierStatus: "delivered"}
+	if holdsFinishedStatus(untimed, CarrierOrder{Status: "returned"}) {
+		t.Fatal("a source without times stopped moving")
 	}
 }

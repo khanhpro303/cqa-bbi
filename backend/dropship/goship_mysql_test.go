@@ -199,13 +199,17 @@ func TestGoshipWebhookLifecycleMySQL(t *testing.T) {
 	if count(&models.DropshipNotice{}, "shipment_id = ? AND kind = ?", row.ID, "delivery_done") != 1 {
 		t.Fatal("delivery_done notice not queued")
 	}
-	// A delivered shipment is not reopened by an event without a newer time.
-	replay := payload("904", refreshed.CarrierUpdatedAt.Unix())
+	// A delivered shipment is not reopened by an event without a newer time,
+	// but the rest of that update (its fee) still goes through.
+	var replayBody map[string]any
+	_ = json.Unmarshal(payload("904", refreshed.CarrierUpdatedAt.Unix()), &replayBody)
+	replayBody["fee"] = 37000
+	replay, _ := json.Marshal(replayBody)
 	if err := deliver(replay, signGoship(replay, []byte(secret))); err != nil {
 		t.Fatal(err)
 	}
-	if current, _ := service.shipment(ctx, tenant, row.ID); current.CarrierStatus != "905" {
-		t.Fatalf("a same-time replay reopened the shipment: %s", current.CarrierStatus)
+	if current, _ := service.shipment(ctx, tenant, row.ID); current.CarrierStatus != "905" || current.CarrierFee == nil || *current.CarrierFee != 37000 {
+		t.Fatalf("same-time replay: status %s fee %v", current.CarrierStatus, current.CarrierFee)
 	}
 
 	// A booking error for a shipment CQA has not seen yet still lands, as an
@@ -265,19 +269,40 @@ func TestGoshipWebhookLifecycleMySQL(t *testing.T) {
 	if result, err := service.RunConnectionAction(ctx, tenant, "goship", ActionTest, ActionInput{}); err != nil || !result.Registered || len(result.Webhooks) != 2 {
 		t.Fatalf("test = %+v, %v", result, err)
 	}
-	// After the app moved to another address, removal still deletes the
-	// webhook CQA registered, by its saved id.
+	// After the app moved to another address, a test keeps the saved id and
+	// removal still deletes the webhook CQA registered, by that id.
 	var deleted []string
 	service.Client = &http.Client{Transport: inboxTransport(func(req *http.Request) (*http.Response, error) {
 		if req.Method == http.MethodDelete {
 			deleted = append(deleted, req.URL.Path)
 			return inboxJSON(map[string]any{"code": 200})
 		}
+		if req.Method == http.MethodPost {
+			return inboxJSON(map[string]any{"code": 200, "data": map[string]any{"id": 13, "event": "Tất cả", "endpoint": webhookURL(tenant, live.ID)}})
+		}
 		return inboxJSON(map[string]any{"code": 200, "data": []any{
 			map[string]any{"id": 3, "event": "Tất cả", "endpoint": "https://other.example/hook"},
 			map[string]any{"id": 12, "event": "Tất cả", "endpoint": "https://old-cqa.example.vn/api/v1/dropship/webhook/" + live.ID},
 		}})
 	})}
+	if result, err := service.RunConnectionAction(ctx, tenant, "goship", ActionTest, ActionInput{}); err != nil || result.Registered {
+		t.Fatalf("test after the move = %+v, %v", result, err)
+	}
+	if db.Take(&stamped, "id = ?", live.ID).Error != nil || stamped.WebhookRef != "12" {
+		t.Fatalf("a test forgot the saved webhook id: %q", stamped.WebhookRef)
+	}
+	// Registering again replaces the old address's webhook.
+	if _, err := service.RunConnectionAction(ctx, tenant, "goship", ActionRegisterWebhook, ActionInput{RequestHost: "cqa.example.vn"}); err != nil ||
+		len(deleted) != 1 || !strings.HasSuffix(deleted[0], "/webhooks/12") {
+		t.Fatalf("re-register deleted %v, %v", deleted, err)
+	}
+	if db.Take(&stamped, "id = ?", live.ID).Error != nil || stamped.WebhookRef != "13" {
+		t.Fatalf("webhook ref after re-register = %q", stamped.WebhookRef)
+	}
+	deleted = nil
+	if err := db.Model(&stamped).UpdateColumn("webhook_ref", "12").Error; err != nil {
+		t.Fatal(err)
+	}
 	if _, err := service.RunConnectionAction(ctx, tenant, "goship", ActionUnregisterWebhook, ActionInput{}); err != nil ||
 		len(deleted) != 1 || !strings.HasSuffix(deleted[0], "/webhooks/12") {
 		t.Fatalf("unregister deleted %v, %v", deleted, err)
