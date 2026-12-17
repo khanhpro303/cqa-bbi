@@ -1,4 +1,4 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { lstat, mkdir, opendir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { createServer, request as requestHTTP } from 'node:http'
 import { isIP } from 'node:net'
@@ -256,14 +256,18 @@ export function createRunner(config, launch = launchPlaywright) {
     return left.length === right.length && left.every((origin) => right.includes(origin))
   }
 
-  // The egress proxy asks before it connects to a website outside the
-  // runner's own list. Only a live task's approved websites qualify.
-  function egressAllows(target) {
-    if (ownOrigins.some((origin) => authority(origin) === target)) return true
-    for (const session of bySession.values()) {
-      if (!session.closing && session.origins.some((origin) => authority(origin) === target)) return true
-    }
-    return false
+  // Dynamic egress is scoped to the browser that owns this credential.
+  function egressAllows(target, proxyAuth) {
+    const encoded = /^Basic ([A-Za-z0-9+/=]{1,160})$/i.exec(proxyAuth)?.[1]
+    if (!encoded) return false
+    const credential = Buffer.from(encoded, 'base64').toString()
+    const separator = credential.indexOf(':')
+    if (separator < 0) return false
+    const session = bySession.get(credential.slice(0, separator))
+    if (!session || session.closing || session.parkedAt !== null) return false
+    const supplied = Buffer.from(credential.slice(separator + 1))
+    return supplied.length === session.proxySecret.length && timingSafeEqual(supplied, session.proxySecret) &&
+      session.origins.some((origin) => authority(origin) === target)
   }
 
   async function open(body) {
@@ -317,15 +321,24 @@ export function createRunner(config, launch = launchPlaywright) {
     }
     await mkdir(profile, { mode: 0o700, recursive: true })
     await mkdir(output, { mode: 0o700, recursive: true })
+    const id = randomUUID()
+    const proxySecret = Buffer.from(randomBytes(32).toString('hex'))
+    let proxyURL = config.proxyURL
+    if (proxyURL) {
+      const proxy = new URL(proxyURL)
+      proxy.username = id
+      proxy.password = proxySecret.toString()
+      proxyURL = proxy.href
+    }
     let child
     try {
-      child = await launch({ ...config, origins }, { profile, output })
+      child = await launch({ ...config, origins, proxyURL }, { profile, output })
     } catch (error) {
       if (error instanceof BrowserCleanupError) quarantine(taskKey)
       throw error
     }
     const session = {
-      id: randomUUID(), child, taskKey, lease, origins, closing: false, activity: Date.now(), parkedAt: null, inFlight: 0,
+      id, proxySecret, child, taskKey, lease, origins, closing: false, activity: Date.now(), parkedAt: null, inFlight: 0,
     }
     byTask.set(taskKey, session)
     bySession.set(session.id, session)
@@ -396,7 +409,7 @@ export function createRunner(config, launch = launchPlaywright) {
     }
     if (request.method === 'GET' && path === '/egress') {
       const target = new URL(request.url, 'http://runner.invalid').searchParams.get('authority') ?? ''
-      return respond(response, egressAllows(target) ? 204 : 403)
+      return respond(response, egressAllows(target, request.headers['x-browser-proxy-authorization']) ? 204 : 403)
     }
     const taskRoute = /^\/tasks\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_-]+)\/([0-9]+)$/.exec(path)
     if (request.method === 'DELETE' && taskRoute) {

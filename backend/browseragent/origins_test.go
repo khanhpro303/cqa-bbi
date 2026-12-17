@@ -99,6 +99,17 @@ func TestOpenSitesPolicy(t *testing.T) {
 	if s := policy.Settings("t"); s.AllowsTask(task) || s.AllowsAction(task, entry, "browser_click") {
 		t.Fatal("closing the policy revokes open tasks")
 	}
+	grant.Entries = []string{entry}
+	policy.Grants["a"] = grant
+	policy.Sites = []Site{{EntryURL: entry}}
+	closed := policy.Settings("t")
+	if !closed.AllowsTask(task) {
+		t.Fatal("the configured entry remains available")
+	}
+	task.Origins = []byte(`["https://vendor.example.com"]`)
+	if closed.AllowsTask(task) {
+		t.Fatal("closing the policy must revoke additional websites even for a configured entry")
+	}
 }
 
 func TestNavigationStaysOnApprovedWebsites(t *testing.T) {

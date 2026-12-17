@@ -34,15 +34,17 @@ test('browser egress rejects off-policy CONNECT authorities and DNS to private a
 
 test('browser egress asks the runner about a website outside its own list', async (t) => {
   const asked = []
-  const server = createEgress(new Set(['example.org:443']), async () => [{ address: '10.0.0.8' }], async (authority) => {
-    asked.push(authority)
+  const server = createEgress(new Set(['example.org:443']), async () => [{ address: '10.0.0.8' }], async (authority, proxyAuth) => {
+    asked.push([authority, proxyAuth])
     return authority === 'vendor.example.com:443'
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => server.close())
-  const status = (path) => new Promise((resolve, reject) => {
-    const outgoing = request({ method: 'CONNECT', host: '127.0.0.1', port: server.address().port, path })
+  const credential = 'Basic ' + Buffer.from('session:fixture').toString('base64')
+  const status = (path, supplied = credential) => new Promise((resolve, reject) => {
+    const headers = supplied ? { 'proxy-authorization': supplied } : {}
+    const outgoing = request({ method: 'CONNECT', host: '127.0.0.1', port: server.address().port, path, headers })
     outgoing.once('connect', (response, socket) => {
       socket.destroy()
       resolve(response.statusCode)
@@ -50,20 +52,21 @@ test('browser egress asks the runner about a website outside its own list', asyn
     outgoing.once('error', reject)
     outgoing.end()
   })
+  assert.equal(await status('vendor.example.com:443', ''), 407)
   // An approved website still resolves only to public addresses.
   assert.equal(await status('Vendor.Example.com:443'), 403)
   assert.equal(await status('other.example.com:443'), 403)
   assert.equal(await status('10.0.0.8:443'), 403)
   assert.equal(await status('bad_host:443'), 403)
-  assert.deepEqual(asked, ['vendor.example.com:443', 'other.example.com:443'])
+  assert.deepEqual(asked, [['vendor.example.com:443', credential], ['other.example.com:443', credential]])
 
   const seen = []
   const check = runnerCheck('http://browser-mcp-runner:8080', 'x'.repeat(32), async (url, options) => {
-    seen.push([String(url), options.headers.authorization])
+    seen.push([String(url), options.headers.authorization, options.headers['x-browser-proxy-authorization']])
     return { status: 204 }
   })
-  assert.equal(await check('vendor.example.com:443'), true)
-  assert.deepEqual(seen, [['http://browser-mcp-runner:8080/egress?authority=vendor.example.com%3A443', 'Bearer ' + 'x'.repeat(32)]])
+  assert.equal(await check('vendor.example.com:443', credential), true)
+  assert.deepEqual(seen, [['http://browser-mcp-runner:8080/egress?authority=vendor.example.com%3A443', 'Bearer ' + 'x'.repeat(32), credential]])
   assert.throws(() => runnerCheck('http://browser-mcp-runner:8080/', 'x'.repeat(32)))
   assert.throws(() => runnerCheck('http://browser-mcp-runner:8080', 'short'))
 })

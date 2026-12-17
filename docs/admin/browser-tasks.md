@@ -76,12 +76,12 @@ that aren't configured in advance. Then:
 The runner starts each task's Chromium with the runner's own origins plus the
 task's approved websites, and restarts it with the same profile after a person
 approves a new website. The egress proxy asks the runner before it connects to
-a host outside `BROWSER_MCP_ALLOWED_ORIGINS`, and it connects only to a website
-approved for a live task, and only at a public address. The compose overlay
+a host outside `BROWSER_MCP_ALLOWED_ORIGINS`. It checks the connecting
+browser's own active task and connects only to a public address. The compose overlay
 passes the runner URL and token to the proxy for this check. Enabling open
 websites needs a runner that reports `task_origins` in its health check.
-Turning the setting off revokes running tasks that started outside configured
-entries.
+Turning the setting off revokes tasks that started outside configured entries
+or have additional approved websites.
 
 Default access is off. For existing deployments, an explicit `langflow_flows`
 mapping initially permits the mapped agent on the tenant's configured sites

@@ -332,8 +332,12 @@ test('a saturated process limit requests recovery only after every slot is quara
 test('a task adds its approved websites to its own browser and to egress', { timeout: 10000 }, async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), 'browser-runner-origins-'))
   const launches = []
-  const runner = createRunner({ dataDir, token, maxSessions: 2, origins: ['https://crm.example.com'] }, async (config) => {
-    launches.push(config.origins)
+  const runner = createRunner({
+    dataDir, token, maxSessions: 2, origins: ['https://crm.example.com'], proxyURL: 'http://egress:3128',
+  }, async (config) => {
+    const url = new URL(config.proxyURL)
+    const auth = 'Basic ' + Buffer.from(url.username + ':' + url.password).toString('base64')
+    launches.push({ origins: config.origins, auth })
     let exited
     return { port: 1, exited: new Promise((resolve) => { exited = resolve }), stop: async () => exited(true) }
   })
@@ -345,10 +349,13 @@ test('a task adds its approved websites to its own browser and to egress', { tim
   })
   const base = 'http://127.0.0.1:' + runner.server.address().port
   const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' }
-  const open = (task, origins) => fetch(base + '/sessions', {
-    method: 'POST', headers, body: JSON.stringify({ tenant_id: 'A', task_id: task, lease_id: '1', origins }),
+  const open = (task, origins, tenant = 'A') => fetch(base + '/sessions', {
+    method: 'POST', headers, body: JSON.stringify({ tenant_id: tenant, task_id: task, lease_id: '1', origins }),
   })
-  const egress = (authority, auth = headers) => fetch(base + '/egress?authority=' + encodeURIComponent(authority), { headers: auth })
+  const egress = (authority, credential, serverAuth = headers) =>
+    fetch(base + '/egress?authority=' + encodeURIComponent(authority), {
+      headers: { ...serverAuth, ...(credential && { 'x-browser-proxy-authorization': credential }) },
+    })
 
   const health = await (await fetch(base + '/health', { headers })).json()
   assert.equal(health.task_origins, true)
@@ -360,18 +367,26 @@ test('a task adds its approved websites to its own browser and to egress', { tim
 
   assert.equal((await egress('vendor.example.com:443')).status, 403)
   const first = await (await open('one', ['https://crm.example.com'])).json()
-  assert.deepEqual(launches.at(-1), ['https://crm.example.com'])
+  assert.deepEqual(launches.at(-1).origins, ['https://crm.example.com'])
   assert.equal((await (await open('one', ['https://crm.example.com'])).json()).session_id, first.session_id)
   assert.equal(launches.length, 1)
 
   const second = await (await open('one', ['https://crm.example.com', 'https://vendor.example.com'])).json()
   assert.notEqual(second.session_id, first.session_id)
-  assert.deepEqual(launches.at(-1), ['https://crm.example.com', 'https://vendor.example.com'])
-  assert.equal((await egress('vendor.example.com:443')).status, 204)
-  assert.equal((await egress('crm.example.com:443')).status, 204)
-  assert.equal((await egress('other.example.com:443')).status, 403)
-  assert.equal((await egress('vendor.example.com:443', {})).status, 401)
-
-  await fetch(base + '/sessions/' + second.session_id, { method: 'DELETE', headers })
+  assert.deepEqual(launches.at(-1).origins, ['https://crm.example.com', 'https://vendor.example.com'])
+  const approved = launches.at(-1).auth
+  const prior = launches[0].auth
+  assert.equal((await open('other', ['https://other.example.com'], 'B')).status, 201)
+  const unrelated = launches.at(-1).auth
+  assert.equal((await egress('vendor.example.com:443', approved)).status, 204)
+  assert.equal((await egress('vendor.example.com:443', unrelated)).status, 403)
+  assert.equal((await egress('vendor.example.com:443', prior)).status, 403)
+  assert.equal((await egress('other.example.com:443', unrelated)).status, 204)
+  assert.equal((await egress('other.example.com:443', approved)).status, 403)
+  assert.equal((await egress('vendor.example.com:443', approved, {})).status, 401)
   assert.equal((await egress('vendor.example.com:443')).status, 403)
+  assert.equal((await fetch(base + '/sessions/' + second.session_id + '/park', { method: 'POST', headers })).status, 204)
+  assert.equal((await egress('vendor.example.com:443', approved)).status, 403)
+  assert.equal((await fetch(base + '/sessions/' + second.session_id, { method: 'DELETE', headers })).status, 204)
+  assert.equal((await egress('vendor.example.com:443', approved)).status, 403)
 })

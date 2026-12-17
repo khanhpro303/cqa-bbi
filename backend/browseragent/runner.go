@@ -79,6 +79,15 @@ func (r Runner) Run(ctx context.Context, tenant, id string) error {
 		}
 		return err
 	}
+	if r.Policy != nil {
+		settings, loadErr := r.Policy(run, tenant)
+		if loadErr != nil {
+			return r.release(ctx, &task, loadErr)
+		}
+		if !settings.AllowsTask(task) {
+			return r.finish(ctx, &task, "browser_access_revoked")
+		}
+	}
 	model, err := r.Resolve(run, task)
 	if err != nil {
 		return r.finish(ctx, &task, "model_unavailable")

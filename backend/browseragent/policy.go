@@ -122,6 +122,9 @@ func (p Policies) Current(ctx context.Context, tenant string) (Settings, error) 
 }
 
 func (s Settings) AllowsTask(task models.BrowserTask) bool {
+	if !s.OpenSites[task.TenantID] && len(TaskOrigins(task)) > 1 {
+		return false
+	}
 	g := s.Grants[task.TenantID][task.AgentID]
 	if !g.Enabled || g.Runtime != task.Runtime {
 		return false

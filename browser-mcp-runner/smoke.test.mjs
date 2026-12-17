@@ -114,7 +114,7 @@ test('Chromium headless isolates live and parked profiles and clicks after resum
   assert.match(await navigate(three, '/check'), /Fixture clean profile/)
   assert.match(await navigate(four, '/check'), /Fixture clean profile/)
   assert.deepEqual(await (await fetch(base + '/health', { headers: auth })).json(), {
-    active: 2, parked: 2, capacity: 2, parked_capacity: 2, origins: [origin],
+    active: 2, parked: 2, capacity: 2, parked_capacity: 2, origins: [origin], task_origins: true,
   })
   await Promise.all([three.close(), four.close()])
   const [liveOne, liveTwo] = await Promise.all([open('one', '1'), open('two', '1')])
