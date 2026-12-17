@@ -1,0 +1,34 @@
+package engine
+
+import (
+	"context"
+	"testing"
+
+	"github.com/vietbui/chat-quality-agent/agentsession"
+)
+
+func TestAgentRunMetaLabelsTheTurn(t *testing.T) {
+	token, err := SignPermissionToken(GroupPermissionContext{
+		TenantID: "t1", AgentType: "public", ZaloUserID: "khach-1", ChannelID: "ch-1", CustomerCode: "KH1",
+		AgentKey: "kho", ComplaintTurnID: "turn-9",
+		Groups: []GroupPermission{{GroupID: "g-1", GroupName: "Đại lý cấp 1"}},
+	}, "01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithAIUsageScope(context.Background(), AIUsageScope{SenderName: "Anh Minh", SenderExternalID: "other"})
+	meta := AgentRunMeta(ctx, token, agentsession.Meta{Runtime: agentsession.RuntimeLangflow, AgentKey: "set-by-runtime"})
+	if meta.ChannelID != "ch-1" || meta.RequesterID != "khach-1" || meta.RequesterName != "Anh Minh" || meta.CustomerCode != "KH1" ||
+		meta.TurnID != "turn-9" || meta.GroupID != "g-1" || meta.GroupName != "Đại lý cấp 1" || meta.Tier != "public" ||
+		meta.AgentKey != "set-by-runtime" || meta.Source != "" {
+		t.Fatalf("meta = %+v", meta)
+	}
+
+	staff := PermissionRunMeta(&GroupPermissionContext{DryRun: true, ZaloGroupID: "zg", Groups: []GroupPermission{{GroupID: "private_bot"}}}, agentsession.Meta{})
+	if staff.Source != agentsession.SourceConsole || staff.GroupID != "" || staff.ZaloGroupID != "zg" {
+		t.Fatalf("console meta = %+v", staff)
+	}
+	if got := AgentRunMeta(context.Background(), "not-a-token", agentsession.Meta{FlowID: "f"}); got.FlowID != "f" || got.ChannelID != "" {
+		t.Fatalf("bad token meta = %+v", got)
+	}
+}

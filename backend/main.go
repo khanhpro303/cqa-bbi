@@ -9,6 +9,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agents/native"
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/api"
 	"github.com/vietbui/chat-quality-agent/api/handlers"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
@@ -75,6 +76,13 @@ func main() {
 	imageRetentionCtx, stopImageRetention := context.WithCancel(context.Background())
 	defer stopImageRetention()
 	go customercases.RunImageRetention(imageRetentionCtx)
+
+	// Agent sessions: every agent run (native or Langflow, with its MCP tool
+	// calls and the work it records) for the AI Agent page.
+	agentSessionCtx, stopAgentSessions := context.WithCancel(context.Background())
+	defer stopAgentSessions()
+	agentsession.InstallLinks(db.DB)
+	agentsession.Enable(agentSessionCtx, db.DB)
 
 	// Chat memory: record every Zalo OA chatbot turn in MySQL, then summarize
 	// idle sessions into customer profiles, issue alerts and a summary index.

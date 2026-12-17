@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -95,7 +96,25 @@ var _ agents.Runtime = (*Runtime)(nil)
 // chat memory and the user's message go to the agent's model with the
 // agent's tools; tool calls run on the ERP MCP server with the turn's
 // tokens until the model answers or the agent's tool-call budget is spent.
+//
+// The turn is recorded as an agent session (package agentsession): the
+// ERP MCP server adds the tool calls it serves, this runtime its reasoning
+// notes, the calls it answers itself and the outcome.
 func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult, error) {
+	agent := in.Agent
+	rec := agentsession.Start(agent.TenantID, agentsession.TokenKey(in.PermissionToken), engine.AgentRunMeta(ctx, in.PermissionToken, agentsession.Meta{
+		Runtime: agentsession.RuntimeNative, AgentID: agent.ID, AgentKey: agent.Key, Tier: in.Tier,
+		Model: agentsession.ModelLabel(agent.Provider, agent.Model), ConversationKey: in.SessionID,
+		RequesterID: in.SenderID, CustomerCode: in.CustomerCode, Brief: in.Input,
+	}))
+	res, err := r.run(agentsession.WithRun(ctx, rec), in, rec)
+	out := agentsession.Outcome{Answer: res.Text, Err: err, Provider: res.Usage.Provider, Model: res.Usage.Model,
+		InputTokens: res.Usage.InputTokens, OutputTokens: res.Usage.OutputTokens, CostUSD: res.Usage.ReportedCostUSD}
+	rec.Finish(out)
+	return res, err
+}
+
+func (r *Runtime) run(ctx context.Context, in agents.RunInput, rec *agentsession.Run) (agents.RunResult, error) {
 	deadline := in.Deadline
 	if deadline.IsZero() {
 		deadline = time.Now().Add(DefaultTurnTimeout)
@@ -192,8 +211,14 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 			return agents.RunResult{Text: answer, Usage: usage, Meter: meter, SePayReportPNG: sepayReport.png}, nil
 		}
 		messages = append(messages, resp.Message)
+		if note := strings.TrimSpace(resp.Content); note != "" {
+			rec.Event(agentsession.Event{Kind: agentsession.KindThinking, Text: note})
+		}
 		for _, call := range resp.ToolCalls {
+			callStarted := time.Now()
 			var result ToolResult
+			var toolErr error
+			refused := true
 			sepayTool := sepay.IsTool(call.Name)
 			reportTool := call.Name == sePayRenderReport
 			if allowed[call.Name] && call.Name == sePayCashflowReport {
@@ -211,9 +236,9 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 			case feedback && toolCtx.Err() != nil:
 				result = refusal("tool_deadline", "Không còn thời gian tra cứu. Chỉ dùng các kết quả đã xác minh và nói rõ phần chưa xác minh.")
 			default:
+				refused = false
 				calls++
 				called = append(called, call.Name)
-				var toolErr error
 				if reportTool {
 					result = r.renderSePayReport(toolCtx, in, &sepayReport, call.Arguments)
 				} else {
@@ -231,6 +256,7 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 					sepayReport = sePayReportDraft{source: result, arguments: call.Arguments}
 				}
 			}
+			recordLocalCall(rec, call, result, refused || sepayTool || reportTool || toolErr != nil, time.Since(callStarted))
 			messages = append(messages, ai.ToolChatMessage{
 				Role: ai.RoleTool, ToolCallID: call.ID, ToolName: call.Name,
 				Text: capText(result.Text, maxToolResultChars), IsError: result.IsError,
@@ -385,6 +411,30 @@ func addUsage(u *agents.Usage, allCosts *bool, resp ai.AIResponse) {
 		}
 		u.ReportedCostUSD = &total
 	}
+}
+
+// recordLocalCall records a tool call the ERP MCP server did not serve
+// (and so did not record): a refusal of the runtime's own, a SePay tool, the
+// report renderer, or a call that never reached the server.
+func recordLocalCall(rec *agentsession.Run, call ai.ToolCall, result ToolResult, local bool, took time.Duration) {
+	if rec == nil || !local {
+		return
+	}
+	status, name := agentsession.StatusOK, ""
+	if result.IsError {
+		status = agentsession.StatusError
+		var refusal struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal([]byte(result.Text), &refusal) == nil && refusal.Error != "" {
+			name = refusal.Error
+			if refusal.Error != "tool_unavailable" {
+				status = agentsession.StatusBlocked
+			}
+		}
+	}
+	rec.Event(agentsession.Event{Kind: agentsession.KindTool, Tool: call.Name, Name: name, Status: status,
+		Duration: took, Input: call.Arguments, Output: result.Text})
 }
 
 // refusal is a tool result the runtime gives itself, in the MCP server's

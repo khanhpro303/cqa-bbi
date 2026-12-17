@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/api/handlers"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/casework"
@@ -249,9 +250,12 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 		// Tenant-scoped routes
 		tenant := authed.Group("/tenants/:tenantId")
 		tenant.Use(middleware.TenantContext())
+		var sessionProviders []agentsession.Provider
 		if len(browser) > 0 && browser[0] != nil {
 			browser[0].Register(tenant)
+			sessionProviders = append(sessionProviders, browser[0].SessionProvider())
 		}
+		handlers.NewAgentSessionsAPI(sessionProviders...).Register(tenant)
 		handlers.RegisterDropshipRoutes(api, tenant, cfg.EncryptionKey)
 		{
 			tenant.GET("", handlers.GetTenant)

@@ -1,0 +1,84 @@
+package native
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentsession"
+	"github.com/vietbui/chat-quality-agent/ai"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+)
+
+// A native turn is one agent session: its reasoning note, the calls the
+// runtime answers itself (a refusal) and the answer. Calls that reach the
+// MCP server are recorded there, not twice.
+func TestNativeTurnRecordsItsSessionMySQL(t *testing.T) {
+	dsn := os.Getenv("CQA_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_TEST_MYSQL_DSN is required")
+	}
+	database, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.AutoMigrate(&models.AgentSession{}, &models.AgentSessionEvent{}, &models.AgentSessionLink{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	agentsession.Enable(ctx, database)
+
+	model := &scriptedModel{replies: []ai.ToolChatResponse{
+		reply("Em tra công nợ trước.", 1000, call("c1", "lookup_debt", `{"search":"tháng này"}`), call("c2", "lookup_order", `{}`)),
+		reply("Dạ, công nợ là 0đ ạ.", 1500),
+	}}
+	tools := &fakeTools{listed: catalog}
+	agent := debtAgent()
+	agent.TenantID, agent.ID = "t1", uuid.NewString()
+	permission := "perm-" + uuid.NewString()
+	if _, err := newRuntime(model, tools).Run(context.Background(), agents.RunInput{
+		Agent: agent, Tier: agents.TierPublic, SessionID: "conv-1", SenderID: "khach-1", Input: "nợ bao nhiêu",
+		AgentToken: "agent-public", PermissionToken: permission,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	provider := agentsession.Recorded{DB: database}
+	var events []agentsession.EventView
+	var session *agentsession.Session
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		rows, _ := provider.List(context.Background(), agentsession.Viewer{TenantID: "t1"}, agentsession.Query{AgentID: agent.ID, Limit: 50})
+		for _, row := range rows {
+			s, e, err := provider.Get(context.Background(), agentsession.Viewer{TenantID: "t1"}, row.ID)
+			if err == nil && s.Status == agentsession.StatusSucceeded && s.Agent.ID == agent.ID {
+				session, events = s, e
+			}
+		}
+		if session != nil {
+			break
+		}
+	}
+	if session == nil {
+		t.Fatal("native turn not recorded")
+	}
+	if session.Runtime != agentsession.RuntimeNative || session.Requester == nil || session.Requester.ID != "khach-1" ||
+		session.Agent.Model != "openai/gpt-5-mini-2025" || session.Usage == nil || session.Usage.InputTokens != 2500 || session.Answer != "Dạ, công nợ là 0đ ạ." {
+		t.Fatalf("session = %+v", session)
+	}
+	var got []string
+	for _, e := range events {
+		got = append(got, e.Kind+":"+e.Tool+":"+e.Status)
+	}
+	// lookup_debt went to the MCP server (recorded there); lookup_order is
+	// not the agent's tool and the runtime refused it itself.
+	if want := "request::,thinking::,tool:lookup_order:blocked,answer::"; strings.Join(got, ",") != want {
+		t.Fatalf("events = %s\nwant     %s", strings.Join(got, ","), want)
+	}
+}
