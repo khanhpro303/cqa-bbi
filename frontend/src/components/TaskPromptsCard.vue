@@ -1,21 +1,21 @@
 <template>
-  <v-card class="pa-6 mb-6" data-testid="task-prompts">
+  <v-card class="pa-4 pa-sm-6 mb-6" data-testid="task-prompts">
     <div class="text-subtitle-1 font-weight-bold mb-1">
       <v-icon start size="small">mdi-script-text-outline</v-icon>
       {{ $t('task_prompts_title') }}
     </div>
     <div class="text-body-2 text-medium-emphasis mb-3">{{ $t('task_prompts_desc') }}</div>
-    <div class="scope-legend mb-4" data-testid="task-prompt-scope-legend">
-      <div class="text-caption font-weight-medium mb-1">{{ $t('task_prompt_scope_legend') }}</div>
+    <details class="scope-legend mb-4" data-testid="task-prompt-scope-legend">
+      <summary class="text-body-2 font-weight-medium">{{ $t('task_prompt_scope_legend') }}</summary>
       <div v-for="scope in SCOPES" :key="scope" class="d-flex align-start ga-2 mb-1">
         <v-chip size="x-small" :color="scopeColor(scope)" variant="tonal" class="flex-shrink-0">{{ $t(`task_prompt_scope_${scope}`) }}</v-chip>
         <span class="text-caption text-medium-emphasis">{{ $t(`task_prompt_scope_${scope}_hint`) }}</span>
       </div>
-    </div>
+    </details>
 
     <v-alert v-if="loadError" type="error" variant="tonal" density="compact" class="mb-3">{{ loadError }}</v-alert>
 
-    <div class="d-flex align-center ga-2 mb-3">
+    <div class="prompt-search mb-4">
       <v-text-field
         v-model="search"
         :label="$t('task_prompt_search')"
@@ -31,18 +31,39 @@
       </v-btn>
     </div>
 
-    <v-expansion-panels v-model="openGroups" multiple variant="accordion">
+    <v-expansion-panels v-model="openGroups" multiple variant="accordion" class="catalog">
       <v-expansion-panel v-for="group in groups" :key="group.key" :value="group.key" :data-testid="`task-prompt-group-${group.key}`">
         <v-expansion-panel-title>
-          <span class="text-body-2 font-weight-medium">{{ $t(group.label) }}</span>
-          <v-chip size="x-small" variant="tonal" class="ml-2">{{ group.tasks.length }}</v-chip>
-          <v-chip v-if="group.customized" size="x-small" color="primary" variant="tonal" class="ml-1">
-            {{ group.customized }} {{ $t('task_prompt_customized') }}
+          <v-icon :icon="groupIcons[group.key] || 'mdi-script-text-outline'" size="19" class="mr-3 text-medium-emphasis" />
+          <span class="group-name">{{ $t(group.label) }}</span>
+          <v-chip size="small" variant="tonal" class="ml-2">{{ group.total }}</v-chip>
+          <v-chip v-if="group.customized" size="small" color="primary" variant="tonal" class="ml-1">
+            {{ t('engine_custom_count', { count: group.customized }) }}
           </v-chip>
         </v-expansion-panel-title>
         <v-expansion-panel-text>
+          <template v-if="group.engine.length">
+            <div v-if="group.key === 'chatbot' && agentsOn" class="agent-notice" data-testid="agents-on-notice">
+              <v-icon size="18">mdi-lock-outline</v-icon>
+              <span>{{ t('ag_engine_agents_on') }}</span>
+              <v-btn v-if="canOpenAgents" size="small" variant="outlined" :to="`/${tenantId}/ai-agents`">{{ t('ag_engine_open_agents') }}</v-btn>
+            </div>
+            <v-list density="compact" class="py-0 task-prompt-list">
+              <v-list-item v-for="item in group.engine" :key="item.key" :data-testid="`engine-prompt-${item.key}`"
+                @click="emit('open-engine-prompt', item.key)">
+                <v-list-item-title class="d-flex align-center flex-wrap ga-2">
+                  {{ item.title }}
+                  <v-chip size="x-small" color="primary" variant="tonal">{{ t('engine_system_prompt') }}</v-chip>
+                  <v-chip size="x-small" variant="tonal">{{ t(item.customized ? 'task_prompt_customized' : 'task_prompt_default') }}</v-chip>
+                </v-list-item-title>
+                <v-list-item-subtitle class="task-prompt-desc">{{ item.description }}</v-list-item-subtitle>
+                <template #append><v-icon size="small">{{ item.readonly ? 'mdi-lock-outline' : 'mdi-pencil-outline' }}</v-icon></template>
+              </v-list-item>
+            </v-list>
+            <v-divider class="my-3" />
+          </template>
           <div v-if="sectionGroups.includes(group.key)" class="section-rules mb-2" :data-testid="`task-prompt-section-${group.key}`">
-            <div class="d-flex align-center ga-2 mb-1">
+            <div class="d-flex align-center flex-wrap ga-2 mb-1">
               <span class="text-caption font-weight-medium">{{ $t('task_prompt_section_rules') }}</span>
               <span class="text-caption text-medium-emphasis">{{ $t(group.key === 'personal_zalo' ? 'task_prompt_section_rules_hint_pz' : 'task_prompt_section_rules_hint') }}</span>
               <v-spacer />
@@ -75,7 +96,7 @@
                   </v-chip>
                 </v-list-item-title>
                 <v-list-item-subtitle class="task-prompt-desc rule-list-value">{{ rule.value }}</v-list-item-subtitle>
-                <template #append><v-icon size="small">mdi-pencil-outline</v-icon></template>
+                <template #append><v-icon size="small">{{ canWrite ? 'mdi-pencil-outline' : 'mdi-eye-outline' }}</v-icon></template>
               </v-list-item>
             </v-list>
             <div v-else class="text-caption text-medium-emphasis">{{ $t('task_prompt_section_rules_empty') }}</div>
@@ -84,9 +105,9 @@
           <v-list density="compact" class="py-0 task-prompt-list">
             <template v-for="task in group.tasks" :key="task.prompt.key">
             <v-list-item :data-testid="`task-prompt-${task.prompt.key}`" @click="openEditor(task.prompt)">
-              <v-list-item-title class="d-flex align-center ga-2">
+              <v-list-item-title class="d-flex align-center flex-wrap ga-2">
                 {{ task.prompt.title }}
-                <v-chip size="x-small" :color="task.prompt.customized ? 'primary' : 'grey'" variant="tonal">
+                <v-chip size="x-small" :color="task.prompt.customized ? 'primary' : undefined" variant="tonal">
                   {{ task.prompt.customized ? $t('task_prompt_customized') : $t('task_prompt_default') }}
                 </v-chip>
                 <v-chip v-if="task.rules.length" size="x-small" color="primary" variant="tonal" :data-testid="`task-prompt-rule-count-${task.prompt.key}`">
@@ -101,7 +122,7 @@
                 {{ $t('task_prompt_when_tools', { tools: toolLabels(task.prompt.tools) }) }}
               </v-list-item-subtitle>
               <template #append>
-                <v-icon size="small">mdi-pencil-outline</v-icon>
+                <v-icon size="small">{{ canWrite ? 'mdi-pencil-outline' : 'mdi-eye-outline' }}</v-icon>
               </template>
             </v-list-item>
             <v-list-item
@@ -111,14 +132,14 @@
               :data-testid="`task-prompt-rule-${rule.id}`"
               @click="openRuleEditor(rule)"
             >
-              <v-list-item-title class="d-flex align-center ga-2">
+              <v-list-item-title class="d-flex align-center flex-wrap ga-2">
                 {{ rule.title }}
                 <v-chip size="x-small" :color="rule.disabled ? 'grey' : 'primary'" variant="tonal">
                   {{ rule.disabled ? $t('task_prompt_rule_disabled') : $t('task_prompt_rule_custom') }}
                 </v-chip>
               </v-list-item-title>
               <v-list-item-subtitle class="task-prompt-desc rule-list-value">{{ rule.value }}</v-list-item-subtitle>
-              <template #append><v-icon size="small">mdi-pencil-outline</v-icon></template>
+              <template #append><v-icon size="small">{{ canWrite ? 'mdi-pencil-outline' : 'mdi-eye-outline' }}</v-icon></template>
             </v-list-item>
             </template>
           </v-list>
@@ -127,9 +148,9 @@
     </v-expansion-panels>
     <div v-if="search && !groups.length" class="text-body-2 text-medium-emphasis mt-2">{{ $t('task_prompt_search_empty') }}</div>
 
-    <v-dialog v-model="editorOpen" max-width="900px" persistent>
+    <v-dialog v-model="editorOpen" max-width="900px" persistent scrollable>
       <v-card v-if="editing">
-        <v-card-title class="d-flex align-center">
+        <v-card-title class="d-flex align-center text-wrap">
           <v-icon start>mdi-script-text-outline</v-icon>
           {{ editing.title }}
           <v-spacer />
@@ -167,7 +188,6 @@
             v-model="draft"
             :label="isMessage ? $t('task_prompt_message_text') : $t('task_prompt_instructions')"
             :rows="isMessage ? 8 : 16"
-            auto-grow
             variant="outlined"
             :class="isMessage ? 'message-textarea' : 'prompt-textarea'"
             data-testid="task-prompt-textarea"
@@ -216,7 +236,7 @@
 
     <v-dialog v-model="ruleEditorOpen" max-width="760px" persistent>
       <v-card>
-        <v-card-title class="d-flex align-center">
+        <v-card-title class="d-flex align-center text-wrap">
           <v-icon start>mdi-text-box-plus-outline</v-icon>
           {{ editingRule ? $t('task_prompt_rule_edit') : $t('task_prompt_rule_add') }}
           <v-spacer />
@@ -405,6 +425,7 @@
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
+import { foldText } from './ai-agents/agentRules'
 
 export interface TaskPlaceholder {
   name: string
@@ -454,7 +475,26 @@ interface PromptRuleRevision {
   rule: CustomPromptRule
 }
 
-const props = defineProps<{ tenantId: string; canOpenAgents?: boolean }>()
+// The four system prompts are backed by the engine settings endpoint.
+// They participate in search and grouping, never in task-specific rules or saves.
+export interface EnginePrompt {
+  key: 'public' | 'internal' | 'crm_analysis' | 'messenger_insights'
+  group: 'chatbot' | 'crm'
+  title: string
+  description: string
+  value: string
+  default: string
+  hint: string
+  readonly: boolean
+}
+
+const props = defineProps<{
+  tenantId: string
+  canOpenAgents?: boolean
+  agentsOn?: boolean
+  enginePrompts?: EnginePrompt[]
+}>()
+const emit = defineEmits<{ 'open-engine-prompt': [key: EnginePrompt['key']] }>()
 const { t } = useI18n()
 
 const prompts = ref<TaskPrompt[]>([])
@@ -516,13 +556,22 @@ const groupLabels: Record<string, string> = {
   sales: 'task_prompt_group_sales',
 }
 
+const groupIcons: Record<string, string> = {
+  chatbot: 'mdi-robot-outline', crm: 'mdi-account-box-outline', chat_memory: 'mdi-message-text-outline',
+  erp: 'mdi-database-search-outline', complaints: 'mdi-comment-alert-outline', personal_zalo: 'mdi-chat-outline',
+  knowledge: 'mdi-book-open-outline', reports: 'mdi-chart-box-outline', alerts: 'mdi-bell-outline',
+  internal_work: 'mdi-briefcase-outline', reconciliation: 'mdi-invoice-text-outline', sales: 'mdi-store-outline',
+}
+
 const search = ref<string | null>('')
 const openGroups = ref<string[]>([])
 
-function matches(p: TaskPrompt | CustomPromptRule, q: string) {
+function matches(p: TaskPrompt | CustomPromptRule | EnginePrompt, q: string) {
   const description = 'description' in p ? p.description : ''
   const key = 'key' in p ? p.key : p.task_key
-  return [p.title, description, key, p.value].some(text => text?.toLowerCase().includes(q))
+  const group = groupLabels[p.group]
+  return [p.title, description, key, group ? t(group) : p.group, p.value]
+    .some(text => text && foldText(text).includes(q))
 }
 
 function scopeColor(scope?: string) {
@@ -542,10 +591,20 @@ function toolLabels(names: string[]) {
 const toolOptions = computed(() => toolNames.value.map(value => ({ value, title: toolLabel(value) })))
 
 const groups = computed(() => {
-  const q = (search.value || '').trim().toLowerCase()
+  const q = foldText(search.value || '')
   const order: string[] = []
   const byGroup: Record<string, Array<{ prompt: TaskPrompt, rules: CustomPromptRule[] }>> = {}
   const sectionByGroup: Record<string, CustomPromptRule[]> = {}
+  const engineByGroup: Record<string, Array<EnginePrompt & { customized: boolean }>> = {}
+  for (const item of props.enginePrompts || []) {
+    if (q && !matches(item, q)) continue
+    if (!engineByGroup[item.group]) {
+      engineByGroup[item.group] = []
+      byGroup[item.group] = []
+      order.push(item.group)
+    }
+    engineByGroup[item.group].push({ ...item, customized: item.value.trim() !== item.default.trim() })
+  }
   for (const rule of rules.value) {
     if (rule.task_key || (q && !matches(rule, q))) continue
     ;(sectionByGroup[rule.group] ||= []).push(rule)
@@ -569,9 +628,13 @@ const groups = computed(() => {
     }
   }
   return order.map(key => ({
+    engine: engineByGroup[key] || [],
     key, label: groupLabels[key] || key, tasks: byGroup[key], sectionRules: sectionByGroup[key] || [],
+    total: byGroup[key].reduce((count, task) => count + 1 + task.rules.length, 0)
+      + (sectionByGroup[key]?.length || 0) + (engineByGroup[key]?.length || 0),
     customized: byGroup[key].reduce((count, task) => count + (task.prompt.customized ? 1 : 0) + task.rules.length, 0)
-      + (sectionByGroup[key]?.length || 0),
+      + (sectionByGroup[key]?.length || 0)
+      + (engineByGroup[key]?.filter(item => item.customized).length || 0),
   }))
 })
 
@@ -714,8 +777,9 @@ watch(previewOpen, (open) => {
 })
 
 // Searching opens every group that has a match.
-watch(search, (q) => {
+watch([search, groups], ([q], [prev]) => {
   if ((q || '').trim()) openGroups.value = groups.value.map(g => g.key)
+  else if (prev) openGroups.value = []
 })
 
 const isMessage = computed(() => editing.value?.kind === 'message')
@@ -1023,6 +1087,27 @@ defineExpose({ prompts, openEditor, saveDraft, draft, editing, editorOpen, searc
 </script>
 
 <style scoped>
+.scope-legend summary { cursor: pointer; }
+.scope-legend[open] summary { margin-bottom: 10px; }
+.prompt-search, .agent-notice { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.prompt-search :deep(.v-input) { flex: 1 1 280px; min-width: 0; }
+.agent-notice { padding: 12px; border-radius: 8px; background: rgba(var(--v-theme-on-surface), .045); font-size: 13px; }
+.agent-notice span { flex: 1 1 240px; }
+.catalog { border: 1px solid rgba(var(--v-border-color), .12); border-radius: 12px; overflow: hidden; }
+.catalog :deep(.v-expansion-panel__shadow) { box-shadow: none; }
+.catalog :deep(.v-expansion-panel-title) { min-height: 56px; padding: 12px 16px; }
+.catalog :deep(.v-expansion-panel-title--active) { background: rgba(var(--v-theme-primary), .045); }
+.catalog :deep(.v-list-item-title) { white-space: normal; line-height: 1.5; overflow-wrap: anywhere; }
+.catalog :deep(.v-list-item) { padding: 12px 8px; }
+.group-name { font-size: 14px; line-height: 1.5; font-weight: 600; }
+@media (max-width: 600px) {
+  .catalog :deep(.v-expansion-panel-text__wrapper) { padding: 0 8px 8px; }
+  .catalog :deep(.v-expansion-panel-title) { padding: 12px 8px; flex-wrap: wrap; }
+  .group-name { flex: 1 1 45%; }
+  .catalog :deep(.v-chip__content) { max-width: 100%; white-space: normal; }
+  .catalog :deep(.v-chip) { height: auto; min-height: 20px; }
+}
+
 .task-prompt-desc {
   white-space: normal;
   -webkit-line-clamp: unset;
@@ -1048,7 +1133,7 @@ defineExpose({ prompts, openEditor, saveDraft, draft, editing, editorOpen, searc
   overflow-wrap: break-word;
 }
 .scope-legend {
-  border: 1px dashed rgba(var(--v-border-color), var(--v-border-opacity));
+  background: rgba(var(--v-theme-on-surface), .035);
   border-radius: 6px;
   padding: 8px 12px;
 }

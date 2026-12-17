@@ -1,13 +1,10 @@
 <template>
   <v-card class="mb-6" data-testid="chatbot-health">
     <!-- Collapsed header: basic status + summary badges -->
-    <div
-      class="d-flex align-center pa-4 cursor-pointer health-header"
-      style="user-select: none;"
-      @click="expanded = !expanded"
-    >
+    <div class="d-flex align-center ga-2 pa-4 health-header">
+      <button type="button" class="health-toggle" :aria-expanded="expanded" @click="expanded = !expanded">
       <v-icon :color="statusColor(report?.status)" class="mr-2">{{ statusIcon(report?.status) }}</v-icon>
-      <div class="text-subtitle-1 font-weight-bold flex-grow-1">Sức khoẻ AI chatbot Zalo</div>
+      <span class="text-subtitle-1 font-weight-bold flex-grow-1">Sức khoẻ AI chatbot Zalo</span>
 
       <!-- Summary badges when collapsed -->
       <template v-if="!expanded">
@@ -52,18 +49,19 @@
         </v-chip>
       </template>
 
+      <v-icon class="ml-1">{{ expanded ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+      </button>
       <v-btn
         icon
         size="x-small"
         variant="text"
         class="ml-2"
         :loading="loading"
-        title="Kiểm tra ngay"
+        title="Kiểm tra ngay" aria-label="Kiểm tra ngay"
         @click.stop="run"
       >
         <v-icon size="16">mdi-refresh</v-icon>
       </v-btn>
-      <v-icon class="ml-1">{{ expanded ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
     </div>
 
     <!-- Expanded checklist detail -->
@@ -182,6 +180,23 @@ defineExpose({ run })
 </script>
 
 <style scoped>
+.health-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  cursor: pointer;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 0;
+}
+@media (max-width: 600px) {
+  .health-toggle > span:first-of-type { flex-basis: 70%; }
+  .health-toggle > .v-icon:last-child { margin-left: auto !important; }
+}
+
 .health-header {
   transition: background-color 0.2s ease;
 }

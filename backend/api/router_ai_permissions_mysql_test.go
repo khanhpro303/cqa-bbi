@@ -15,6 +15,25 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
+func TestAIEnginePatchPreflightAndAuthentication(t *testing.T) {
+	router := SetupRouter(&config.Config{RateLimitPerIP: 500})
+	const path = "/api/v1/tenants/test/settings/ai-engines"
+	preflight := httptest.NewRequest(http.MethodOptions, path, nil)
+	preflight.Header.Set("Origin", "https://example.org")
+	preflight.Header.Set("Access-Control-Request-Method", http.MethodPatch)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, preflight)
+	if response.Code != http.StatusNoContent || !strings.Contains(response.Header().Get("Access-Control-Allow-Methods"), http.MethodPatch) {
+		t.Fatalf("PATCH preflight failed: %d %v", response.Code, response.Header())
+	}
+
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodPatch, path, strings.NewReader("{}")))
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("PATCH without authentication returned %d", response.Code)
+	}
+}
+
 func TestSensitiveAIPermissionsMySQL(t *testing.T) {
 	dsn := os.Getenv("CQA_TEST_MYSQL_DSN")
 	if dsn == "" {
@@ -140,6 +159,7 @@ func TestSensitiveAIPermissionsMySQL(t *testing.T) {
 	readSettings(map[string]string{"ai_engine_system_prompt": "workspace-specific prompt", "ai_agent_erp_token_private": "••••••••"}, "ai_api_key_claude")
 	call(http.MethodGet, "/settings/ai-prompts", "", http.StatusOK)
 	call(http.MethodPut, "/settings/ai-engines", "{}", http.StatusForbidden)
+	call(http.MethodPatch, "/settings/ai-engines", "{}", http.StatusForbidden)
 	call(http.MethodPost, "/ai-agents/sepay/authorize", "{}", http.StatusForbidden)
 	call(http.MethodPost, "/knowledge/import-astra", "{}", http.StatusForbidden)
 	call(http.MethodGet, "/crm/groups/group-fixture/erp/endpoints", "", http.StatusOK)
@@ -147,6 +167,8 @@ func TestSensitiveAIPermissionsMySQL(t *testing.T) {
 	call(http.MethodPost, "/crm/groups/group-fixture/erp/endpoints/toggle", "{}", http.StatusForbidden)
 
 	setGrant("admin", `{"ai_engines":"rw"}`)
+	call(http.MethodPatch, "/settings/ai-engines", `{"system_prompt_crm_analysis":"CRM only"}`, http.StatusOK)
+	readSettings(map[string]string{"ai_engine_system_prompt": "workspace-specific prompt", "ai_engine_system_prompt_crm_analysis": "CRM only"})
 	call(http.MethodPut, "/crm/groups/group-fixture/erp/endpoints", "{}", http.StatusBadRequest)
 
 	setGrant("member", `{"ai_engines":"rw","crm":"rw"}`)

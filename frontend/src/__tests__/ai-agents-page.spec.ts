@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import AIAgents from '../views/AIAgents.vue'
+import BrowserAgentSettings from '../components/ai-agents/BrowserAgentSettings.vue'
+import BrowserSettingsCard from '../components/ai-agents/BrowserSettingsCard.vue'
 import AgentEditorDialog from '../components/ai-agents/AgentEditorDialog.vue'
 import TeamEditorDialog from '../components/ai-agents/TeamEditorDialog.vue'
 import AgentSwitchCard from '../components/ai-agents/AgentSwitchCard.vue'
@@ -14,7 +16,7 @@ import AIEngines from '../views/AIEngines.vue'
 import { useAuthStore } from '../stores/auth'
 import type { ToolInfo } from '../components/ai-agents/types'
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn(), replace: vi.fn() }))
+const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn(), replace: vi.fn() }))
 vi.mock('../api', () => ({ default: mocks }))
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: {}, path: '/tenant-1/ai-agents' }),
@@ -464,9 +466,13 @@ describe('Agent editor', () => {
     vm.toolQuery = 'sepay'
     await flushPromises()
     expect(vm.visibleGroups.map((g: any) => g.group)).toEqual(['internal_finance'])
+    vm.toolQuery = 'trinh duyet'
+    await flushPromises()
+    expect(vm.panelsModel).toEqual(['browser_mcp'])
+    expect(wrapper.find('[data-testid="tool-search-empty"]').exists()).toBe(false)
     vm.toolQuery = ''
     vm.toggleAllPanels()
-    expect(vm.panelsModel).toHaveLength(5)
+    expect(vm.panelsModel).toHaveLength(6)
     wrapper.unmount()
   })
 
@@ -564,6 +570,42 @@ describe('Agent editor', () => {
     expect(vm.tab).toBe('config')
     expect(vm.dirty).toBe(true)
     expect(mocks.put).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('preserves MCP drafts on revisions and protects closing (agent readonly %s)', async readonly => {
+    mocks.get.mockImplementation(routeGet({
+      '/tenants/tenant-1/browser-tasks/settings': { version: 'v1', enabled: false, sites: [] },
+      '/tenants/tenant-1/browser-tasks/agents/a3': { version: 'v1', runtime: 'langflow', enabled: false },
+    }))
+    const wrapper = shallowMount(AgentEditorDialog, {
+      props: { ...base, modelValue: true, agentId: 'a3', readonly },
+      global: { ...stubs.global, stubs: { BrowserAgentSettings: false, BrowserSettingsCard: false } },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const shared = wrapper.getComponent(BrowserSettingsCard).vm
+    shared.settings.max_seconds = 180
+    vm.tab = 'revisions'
+    await flushPromises()
+    vm.tab = 'config'
+    await flushPromises()
+    expect(wrapper.getComponent(BrowserSettingsCard).vm.settings.max_seconds).toBe(180)
+    vm.requestClose()
+    expect(vm.confirmDiscard).toBe(true)
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    vm.confirmDiscard = false
+    if (!readonly) {
+      shared.settings.max_seconds = 600
+      wrapper.getComponent(BrowserAgentSettings).vm.grant.flow_id = 'edited-flow'
+      await vm.save()
+      expect(vm.confirmDiscard).toBe(true)
+      expect(mocks.put).not.toHaveBeenCalled()
+      expect(wrapper.emitted('saved')).toBeUndefined()
+      await wrapper.get('[data-testid="agent-discard"]').trigger('click')
+      await flushPromises()
+      expect(mocks.put).toHaveBeenCalledExactlyOnceWith('/tenants/tenant-1/ai-agents/a3', expect.anything())
+    }
+    wrapper.unmount()
   })
 
   it('asks before discarding unsaved edits', async () => {
@@ -708,17 +750,21 @@ describe('AI Engines page', () => {
     const wrapper = shallowMount(AIEngines, { ...stubs, global: { ...stubs.global, stubs: { RouterLink: true } } })
     await flushPromises()
     const vm = wrapper.vm as any
-    expect(wrapper.find('[data-testid="agents-on-notice"]').exists()).toBe(true)
+    expect(vm.enginePrompts.filter((p: { readonly: boolean }) => p.readonly).map((p: { key: string }) => p.key))
+      .toEqual(['public', 'internal'])
     vm.openPromptModal('public')
     expect(vm.promptModalReadonly).toBe(true)
     vm.promptModalText = 'changed'
-    vm.savePromptModal()
+    await vm.savePromptModal()
     expect(vm.langflow.systemPrompt).toBe('public prompt')
     // Other prompts stay editable.
     vm.openPromptModal('crm_analysis')
     expect(vm.promptModalReadonly).toBe(false)
     vm.promptModalText = 'new crm'
-    vm.savePromptModal()
+    await vm.savePromptModal()
+    expect(mocks.patch).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-engines', {
+      system_prompt_crm_analysis: 'new crm',
+    })
     expect(vm.langflow.systemPromptCrmAnalysis).toBe('new crm')
   })
 })

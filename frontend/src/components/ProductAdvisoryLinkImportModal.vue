@@ -12,7 +12,7 @@
       <v-card-text>
         <v-alert v-if="firecrawlEnabled === false" type="warning" variant="tonal" density="compact" class="mb-4">
           {{ t('product_advisory_import_firecrawl_required') }}
-          <router-link :to="`/${tenantId}/ai-engines`">{{ t('nav_ai_engines') }}</router-link>
+          <router-link :to="`/${tenantId}/ai-engines?section=firecrawl`">{{ t('nav_ai_engines') }}</router-link>
         </v-alert>
 
         <v-row>

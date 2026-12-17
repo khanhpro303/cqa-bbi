@@ -36,6 +36,26 @@ describe('TaskPromptsCard', () => {
     mocks.delete.mockReset()
   })
 
+  it('finds engine prompts inside their task groups and keeps them out of the task API', async () => {
+    mocks.get.mockResolvedValueOnce({ data: { data: [prompt('helper', 'chatbot')] } })
+    const view = await mountCard()
+    await view.setProps({ enginePrompts: [
+      { key: 'public', group: 'chatbot', title: 'Public', value: 'Bot', description: '', hint: '', default: '', readonly: true },
+      { key: 'crm_analysis', group: 'crm', title: 'CRM', value: 'Phân tích Zalo', description: '', hint: '', default: '', readonly: false },
+    ] })
+    const vm = view.vm as any
+    expect(vm.groups.map((group: { key: string }) => group.key)).toEqual(['chatbot', 'crm'])
+    expect(view.get('[data-testid="task-prompt-group-chatbot"]').text()).toContain('Public')
+    vm.search = 'phan tich zalo'
+    await flushPromises()
+    expect(vm.openGroups).toEqual(['crm'])
+    await view.get('[data-testid="engine-prompt-crm_analysis"]').trigger('click')
+    expect(view.emitted('open-engine-prompt')).toEqual([['crm_analysis']])
+    expect(vm.editorOpen).toBe(false)
+    expect(mocks.put).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
   it('lists prompts by group and saves an edited prompt', async () => {
     const wrapper = await mountCard()
     expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-prompts')
@@ -555,6 +575,10 @@ describe('TaskPromptsCard section rules and scopes', () => {
     expect(wrapper.find('[data-testid="task-prompt-tools-chatbot_order_request"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="task-prompt-scope-chat_memory_summary"]').text()).toContain('task_prompt_scope_standalone')
     const chatbot = vm.groups.find((g: any) => g.key === 'chatbot')
+    expect(chatbot.total).toBe(3)
+    vm.search = 'Nhắc công nợ'
+    expect(vm.groups[0]).toMatchObject({ total: 1, customized: 1, tasks: [] })
+    vm.search = ''
     expect(chatbot.sectionRules.map((r: any) => r.id)).toEqual(['sec-1'])
     expect(chatbot.tasks.every((task: any) => task.rules.length === 0)).toBe(true)
     expect(wrapper.find('[data-testid="task-prompt-section-chatbot"]').exists()).toBe(true)

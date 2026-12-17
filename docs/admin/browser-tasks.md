@@ -30,7 +30,9 @@ restrict profile volume access according to the site's data retention policy.
 
 ## Configure a workspace
 
-1. In **AI Engines → Trình duyệt tự động**, check the active and parked counts.
+1. Open **AI Agents → Edit → Trình duyệt MCP → Thiết lập dùng chung**.
+   Managers with AI Engines access only can use **AI Engines → Browser MCP**.
+   Check the active and parked counts. These settings apply to every agent.
    Add safe HTTPS entry URLs and optional action pages. Choose the tools on each
    page and set 1,000–40,000 tokens and 30–600 seconds per new task. Turn on
    Browser MCP and save. Enabling requires a healthy runner and allowed origins.
