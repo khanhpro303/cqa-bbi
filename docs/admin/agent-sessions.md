@@ -57,7 +57,8 @@ trình duyệt" cũ; link cũ `?tab=browser-tasks` vẫn mở đúng tab mới.
   - **Phiên**: giữ `AGENT_SESSION_RUN_RETENTION_DAYS` ngày (mặc định 90,
     không ngắn hơn tầng bước, tối đa 365). Quá hạn thì xóa hẳn.
 - Mỗi tenant chỉnh được 2 số này trên trang (nút **Lưu trữ**, cần quyền ghi
-  `ai_agent_management`). Lưu trong `app_settings`, khóa
+  `ai_agent_management` và `sales_agent_management` vì áp dụng cả phiên Sales).
+  Lưu trong `app_settings`, khóa
   `agent_session_retention`. Để 0 là dùng mặc định của máy chủ.
 - Phiên đang chạy (chưa quá 15 phút không cập nhật) và tác vụ trình duyệt chưa
   xong (đang chờ, đang chạy, chờ duyệt, chờ kiểm tra) không bao giờ bị dọn hay xóa.

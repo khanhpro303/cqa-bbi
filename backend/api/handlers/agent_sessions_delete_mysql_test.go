@@ -163,6 +163,7 @@ func TestAgentSessionsDeleteRoutesMySQL(t *testing.T) {
 	api := NewAgentSessionsAPI(BrowserTaskAPI{Store: browseragent.Store{DB: database}}.SessionProvider())
 	reader := agentSessionsRouter(api, tenant, `{"ai_agent_management":"r"}`)
 	writer := agentSessionsRouter(api, tenant, `{"ai_agent_management":"rw"}`)
+	retentionWriter := agentSessionsRouter(api, tenant, `{"ai_agent_management":"rw","sales_agent_management":"rw"}`)
 
 	if res := sessionCall(reader, http.MethodDelete, "/t/agent-sessions/"+ended[0], ""); res.Code != http.StatusForbidden {
 		t.Fatalf("read-only delete = %d", res.Code)
@@ -201,10 +202,13 @@ func TestAgentSessionsDeleteRoutesMySQL(t *testing.T) {
 	if res := sessionCall(reader, http.MethodPut, "/t/agent-sessions/retention", `{"steps_days":7,"runs_days":30}`); res.Code != http.StatusForbidden {
 		t.Fatalf("read-only retention = %d", res.Code)
 	}
-	if res := sessionCall(writer, http.MethodPut, "/t/agent-sessions/retention", `{"steps_days":60,"runs_days":30}`); res.Code != http.StatusBadRequest {
+	if res := sessionCall(writer, http.MethodPut, "/t/agent-sessions/retention", `{"steps_days":1,"runs_days":1}`); res.Code != http.StatusForbidden {
+		t.Fatalf("retention without Sales write grant = %d", res.Code)
+	}
+	if res := sessionCall(retentionWriter, http.MethodPut, "/t/agent-sessions/retention", `{"steps_days":60,"runs_days":30}`); res.Code != http.StatusBadRequest {
 		t.Fatalf("steps longer than runs = %d", res.Code)
 	}
-	if res := sessionCall(writer, http.MethodPut, "/t/agent-sessions/retention", `{"steps_days":7,"runs_days":30}`); res.Code != http.StatusOK {
+	if res := sessionCall(retentionWriter, http.MethodPut, "/t/agent-sessions/retention", `{"steps_days":7,"runs_days":30}`); res.Code != http.StatusOK {
 		t.Fatalf("save retention = %d %s", res.Code, res.Body.String())
 	}
 	var view agentSessionRetention
@@ -212,7 +216,7 @@ func TestAgentSessionsDeleteRoutesMySQL(t *testing.T) {
 	if err := json.Unmarshal(res.Body.Bytes(), &view); err != nil || !view.Custom || view.Policy != (agentsession.Policy{StepsDays: 7, RunsDays: 30}) {
 		t.Fatalf("retention = %s", res.Body.String())
 	}
-	sessionCall(writer, http.MethodPut, "/t/agent-sessions/retention", `{"steps_days":0,"runs_days":0}`)
+	sessionCall(retentionWriter, http.MethodPut, "/t/agent-sessions/retention", `{"steps_days":0,"runs_days":0}`)
 	res = sessionCall(reader, http.MethodGet, "/t/agent-sessions/retention", "")
 	if err := json.Unmarshal(res.Body.Bytes(), &view); err != nil || view.Custom || view.Policy != view.Default {
 		t.Fatalf("reset retention = %s", res.Body.String())
