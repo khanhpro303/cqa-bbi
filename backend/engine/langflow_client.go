@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/config"
 )
@@ -415,10 +416,15 @@ func (l *LangflowClient) RunFlowWithCustomerUsage(ctx context.Context, sessionID
 		extraHeaders.Set(langflowERPAgentTokenHeader, agentToken)
 	}
 
+	run := langflowRun(ctx, sessionID, zaloUserID, message, flowID, permissionToken)
 	res, err := l.sendAndParseWithHeaders(ctx, url, apiKey, payload, extraHeaders)
 	if err == nil {
 		l.recordFlowUsage(ctx, apiURL, apiKey, flowID, systemPrompt+"\n"+message, res)
 	}
+	run.Finish(agentsession.Outcome{
+		Answer: res.Text, Err: err, Provider: res.Provider, Model: res.Model,
+		InputTokens: res.InputTokens, OutputTokens: res.OutputTokens, CostUSD: res.ReportedCostUSD,
+	})
 	return res, err
 }
 

@@ -182,12 +182,14 @@ func ERPMCP(c *gin.Context) {
 
 	var timing *erpToolTiming
 	var trace *agentConsoleToolTrace
+	var session *mcpSessionCall
 	var toolName, toolStatus string
 	fail := func(code int, message string) {
 		if timing != nil {
 			timing.outcome = "invalid_request"
 		}
 		trace.record(toolName, "error", nil)
+		session.failed(message)
 		c.JSON(http.StatusOK, gin.H{"jsonrpc": "2.0", "id": req.ID, "error": gin.H{"code": code, "message": message}})
 	}
 	if req.Version != "2.0" || req.Method == "" {
@@ -211,6 +213,7 @@ func ERPMCP(c *gin.Context) {
 			}
 		}
 		trace.record(toolName, toolStatus, result)
+		session.done(toolStatus, result)
 		c.JSON(http.StatusOK, gin.H{"jsonrpc": "2.0", "id": req.ID, "result": result})
 	}
 	// A turn that runs as a specialist agent carries the agent's tool list
@@ -293,6 +296,9 @@ func ERPMCP(c *gin.Context) {
 		}
 		toolName = params.Name
 		trace = agentConsoleTraceForTurn(turn.permissions)
+		if !turn.invalid {
+			session = startMCPSessionCall(c, tenantID, agentType, permissionToken, turn.permissions, params.Name, params.Arguments, started)
+		}
 		timing = startERPToolTiming(c, started, params.Name, "mcp", turn.permissions)
 		if timing != nil {
 			defer timing.log()

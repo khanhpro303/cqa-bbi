@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -501,6 +502,9 @@ func SignPermissionToken(permCtx GroupPermissionContext, signingKey string) (str
 	now := time.Now()
 	claims := permissionClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
+			// A unique id per token: two turns signed in the same second with
+			// the same scope (OA guests) stay two turns (agent session key).
+			ID:        uuid.NewString(),
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(5 * time.Minute)),
 			Issuer:    "cqa-gateway",
