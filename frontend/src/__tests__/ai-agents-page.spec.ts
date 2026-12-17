@@ -359,7 +359,6 @@ describe('Agent editor', () => {
     const newAgent = {
       ...debtAgent,
       id: 'b1',
-      key: 'agent-moi',
       name: 'Agent mới',
       system_prompt: 'Prompt mới',
       options: { playbooks: { service: { description: 'Mới', content: 'Nội dung mới' } } },

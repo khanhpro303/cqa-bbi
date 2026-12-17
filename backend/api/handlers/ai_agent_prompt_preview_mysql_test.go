@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
 // The prompt preview lists the blocks the agent reads on every customer
@@ -75,7 +76,7 @@ func TestAIAgentPromptPreviewMySQL(t *testing.T) {
 	}
 
 	bookAgent, err := agents.SaveAgent(t.Context(), tenant, "owner", agents.Agent{
-		Key: "playbook-preview", Name: "Playbook preview", Audience: agents.AudienceCustomer,
+		Key: pkg.NewUUID(), Name: "Playbook preview", Audience: agents.AudienceCustomer,
 		Runtime: agents.RuntimeLangflow, SystemPrompt: "Vai trò đang lưu.", IsActive: true,
 		Tools: []string{agents.ToolReadAgentPlaybook}, Options: agents.Options{Playbooks: map[string]agents.Playbook{
 			"service": {Description: "Bảo hành và đổi trả", Content: "NỘI DUNG PLAYBOOK KHÔNG ĐƯỢC NẠP SẴN"},
@@ -102,7 +103,7 @@ func TestAIAgentPromptPreviewMySQL(t *testing.T) {
 	}
 
 	salesAgent, err := agents.SaveAgent(t.Context(), tenant, "owner", agents.Agent{
-		Key: "private-sales-playbook", Name: "Sales playbook", Kind: agents.KindSales,
+		Key: pkg.NewUUID(), Name: "Sales playbook", Kind: agents.KindSales,
 		Audience: agents.AudienceCustomer, Runtime: agents.RuntimeLangflow, SystemPrompt: "Sales.", IsActive: true,
 		Tools: []string{agents.ToolReadAgentPlaybook}, Options: agents.Options{Playbooks: map[string]agents.Playbook{
 			"sales": {Description: "Nghiệp vụ sales", Content: "Riêng sales"},
