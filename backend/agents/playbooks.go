@@ -124,6 +124,18 @@ var inlineOnlyRules = []string{engine.PromptZaloStockFollowUp, engine.PromptOrde
 
 const sectionGuidePrefix = "quy-tac-"
 
+// sectionRuleIsGuide reports whether an agent reading on demand gets rule as
+// a guide instead of in its prompt. A rule gated by the administrator's
+// tools is one. A rule for every agent that the AI mapped to tools is one
+// only when the agent has one of them and the turn can read guides, so no
+// agent loses a rule it followed before the mapping.
+func (p Plan) sectionRuleIsGuide(rule engine.TaskPromptRule) bool {
+	if len(rule.Tools) > 0 {
+		return true
+	}
+	return len(rule.AITools) > 0 && !p.noGuides && p.HasAnyTool(rule.AITools)
+}
+
 // Guides lists the topics this turn's agent may read: the built-in guides of
 // its tools, the tenant's section rules about tools (gated by the
 // administrator's tools, or mapped by the AI; personal Zalo rules only
@@ -157,12 +169,11 @@ func (p Plan) Guides(tenantID string, personalZalo bool) []Guide {
 	}
 	rules := p.sectionRules(tenantID, personalZalo)
 	for _, rule := range rules {
-		tools := sectionRuleGuideTools(rule)
-		if len(tools) == 0 {
-			continue // a rule about no tool stays in the prompt
+		if !p.sectionRuleIsGuide(rule) {
+			continue // it stays in the prompt (ReplyGuideParts)
 		}
 		text := rule.Text()
-		out = append(out, Guide{Key: sectionGuideKey(rule.ID), Summary: rule.Title, JITTools: slices.Clone(tools),
+		out = append(out, Guide{Key: sectionGuideKey(rule.ID), Summary: rule.Title, JITTools: sectionRuleGuideTools(rule),
 			render: func(GuideTurn) string { return text }})
 	}
 	p.refreshStaleGuides(tenantID, rules)

@@ -40,6 +40,16 @@ func (p Plan) WithoutGuideReading() Plan {
 	return p
 }
 
+// ForGrant is the plan as the signed grant g lets the turn use it: a grant
+// that cannot read guides (engine.GroupPermissionContext.RestrictToKnowledge
+// clears the guide grant) gets WithoutGuideReading.
+func (p Plan) ForGrant(g *engine.GroupPermissionContext) Plan {
+	if p.GuidesOnDemand() && (g == nil || g.AgentGuideID == "") {
+		return p.WithoutGuideReading()
+	}
+	return p
+}
+
 // PlanTurn decides who answers a turn on channelID for tier. When the agent
 // configuration cannot be resolved, the turn stays silent.
 func PlanTurn(ctx context.Context, tenantID, channelID, tier string) (Plan, error) {

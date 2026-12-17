@@ -95,6 +95,7 @@
               persistent-hint
               :no-data-text="$t('ag_guides_tools_none_available')"
               :readonly="readonly"
+              :disabled="mapping === row.id"
               multiple
               chips
               closable-chips
@@ -257,8 +258,10 @@ function validate(): string {
 }
 
 // aiMap asks the tenant's AI for the topic's tools now; saving keeps them.
+// An answer for a topic edited (or removed) meanwhile is dropped.
 async function aiMap(row: Row) {
   mapping.value = row.id
+  const asked = mappingBasis(row)
   try {
     const playbooks = toRecord(rows.value.filter(r => r.key === row.key))
     const { data } = await api.post(`/tenants/${props.tenantId}/ai-agents/guide-tools`, {
@@ -266,6 +269,7 @@ async function aiMap(row: Row) {
     })
     const got: Playbook | undefined = data?.topics?.[row.key]
     if (!got) throw new Error('no mapping')
+    if (!rows.value.includes(row) || mappingBasis(row) !== asked) return
     update(row, { tools: [...(got.tools || [])], tools_source: 'ai', tools_fingerprint: got.tools_fingerprint || '' })
     emit('notify', t('ag_guides_ai_done', { key: row.key }), 'success')
   } catch {
@@ -273,6 +277,10 @@ async function aiMap(row: Row) {
   } finally {
     mapping.value = ''
   }
+}
+
+function mappingBasis(row: Row): string {
+  return JSON.stringify([row.key, row.description, row.content, row.tools, row.tools_source ?? ''])
 }
 
 defineExpose({ rows, validate, aiMap, addTopic, remove, update })

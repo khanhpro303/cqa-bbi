@@ -75,6 +75,19 @@ describe('AgentGuidesEditor', () => {
     expect(vm.rows[0].tools).toEqual(['lookup_order'])
   })
 
+  it('drops an AI answer for a topic edited while it was asked', async () => {
+    let answer: (v: unknown) => void = () => {}
+    mocks.post.mockImplementation(() => new Promise(resolve => { answer = resolve }))
+    const wrapper = mount()
+    const vm = wrapper.vm as any
+    const asked = vm.aiMap(vm.rows[0])
+    vm.update(vm.rows[0], { tools: ['complaint_record'], tools_source: 'manual', tools_fingerprint: '' })
+    answer({ data: { topics: { 'bao-hanh': { tools: ['lookup_order'], tools_source: 'ai', tools_fingerprint: 'fp2' } } } })
+    await asked
+    expect(last(wrapper)!['bao-hanh']).toMatchObject({ tools: ['complaint_record'], tools_source: 'manual' })
+    expect(vm.rows[0].tools_fingerprint).toBe('')
+  })
+
   it('refuses bad or duplicate keys, empty text and a long role prompt', async () => {
     const wrapper = mount()
     const vm = wrapper.vm as any

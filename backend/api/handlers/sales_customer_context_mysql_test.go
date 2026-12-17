@@ -78,8 +78,12 @@ func TestSalesConsoleGroupRoleAndCustomerContextMySQL(t *testing.T) {
 	}
 	t.Cleanup(func() { summarizeCustomer = oldSummarize })
 
-	sales, err := agents.SaveAgent(ctx, tenant, "tester", agents.Agent{Key: "sale", Name: "Sale", Kind: agents.KindSales,
-		SystemPrompt: "Bạn là nhân viên sale.", Tools: []string{agents.ToolPurchaseHistory}})
+	// A topic about the pre-loaded tool: the read ahead gets no guide in
+	// its result, which it parses as data.
+	sales, err := agents.SaveAgent(ctx, tenant, "tester", agents.Agent{Key: "sale", Name: "Sale", Kind: agents.KindSales, Audience: agents.AudienceCustomer, IsActive: true,
+		SystemPrompt: "Bạn là nhân viên sale.", Tools: []string{agents.ToolPurchaseHistory},
+		Options: agents.Options{Playbooks: map[string]agents.Playbook{"lich-su-mua": {Description: "Đọc lịch sử mua",
+			Content: "Nhắc khách món hay nhập.", Tools: []string{agents.ToolPurchaseHistory}, ToolsSource: agents.GuideToolsManual}}}})
 	must(err)
 	plan, err := agents.SalesConsolePlan(ctx, tenant, sales.Key)
 	must(err)

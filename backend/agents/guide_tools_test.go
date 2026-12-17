@@ -257,6 +257,11 @@ func TestPrepareSectionRuleTools(t *testing.T) {
 	if f.count() != 1 {
 		t.Fatal("an unchanged rule was mapped again")
 	}
+	empty := open
+	empty.Value = "  "
+	if PrepareSectionRuleTools(context.Background(), "t", empty, engine.TaskPromptRule{}); f.count() != 1 {
+		t.Fatal("a rule the save refuses was sent to the AI")
+	}
 	f.err = errors.New("down")
 	open.Value = "Đổi nội dung."
 	if kept := PrepareSectionRuleTools(context.Background(), "t", open, got); !slices.Equal(kept.AITools, got.AITools) ||

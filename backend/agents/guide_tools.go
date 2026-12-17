@@ -382,6 +382,10 @@ func PrepareSectionRuleTools(ctx context.Context, tenantID string, rule, previou
 	if !rule.IsSection() || len(strings.Join(rule.Tools, "")) > 0 {
 		return rule
 	}
+	// A rule the save refuses costs no AI call.
+	if strings.TrimSpace(rule.Title) == "" || strings.TrimSpace(rule.Value) == "" || !validSectionRule(strings.TrimSpace(rule.Group), nil) {
+		return rule
+	}
 	if previous.IsSection() && len(previous.Tools) == 0 {
 		rule.AITools, rule.AIToolsFingerprint = previous.AITools, previous.AIToolsFingerprint
 	}

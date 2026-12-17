@@ -135,7 +135,12 @@ func TestSectionRuleAIToolsMySQL(t *testing.T) {
 	}
 
 	has := func(guide string, r engine.TaskPromptRule) bool { return strings.Contains(guide, r.Text()) }
-	onDemand := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "a", Tools: []string{ToolLookupOrder}}}}
+	// An agent without the tools the AI picked keeps the rule in its prompt.
+	other := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "b", Tools: []string{ToolLookupOrder}}}}
+	if g := other.ReplyGuide(tenantID, false, false); !has(g, price) || strings.Contains(g, sectionGuideKey(price.ID)) {
+		t.Fatalf("agent without the mapped tools:\n%s", g)
+	}
+	onDemand := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "a", Tools: []string{ToolLookupOrder, "search_products"}}}}
 	g := onDemand.ReplyGuide(tenantID, false, false)
 	if has(g, price) || !strings.Contains(g, "- "+sectionGuideKey(price.ID)+": Giá sỉ") || !has(g, tone) {
 		t.Fatalf("on-demand reply guide:\n%s", g)
@@ -151,7 +156,10 @@ func TestSectionRuleAIToolsMySQL(t *testing.T) {
 		t.Fatalf("inline agent lost a rule:\n%s", g)
 	}
 	// A guest turn cannot read guides: a rule for every agent stays inline.
-	guest := onDemand.WithoutGuideReading()
+	if got := onDemand.ForGrant(&engine.GroupPermissionContext{AgentGuideID: "a"}); got.noGuides {
+		t.Fatal("a grant that reads guides lost them")
+	}
+	guest := onDemand.ForGrant(&engine.GroupPermissionContext{})
 	if g := guest.ReplyGuide(tenantID, false, false); !has(g, price) || !has(g, tone) || strings.Contains(g, ToolReadAgentPlaybook) {
 		t.Fatalf("guest reply guide:\n%s", g)
 	}

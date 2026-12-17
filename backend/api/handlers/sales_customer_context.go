@@ -134,9 +134,11 @@ func salesCustomerContext(ctx context.Context, tenantID string, p *engine.GroupP
 		return salesContextResult{}
 	}
 	// A read made ahead of the conversation is not the bot answering: it
-	// must not count as this turn's ERP answer (unanswered handover).
+	// must not count as this turn's ERP answer (unanswered handover), and
+	// its results get no guides attached (they are parsed as data here).
 	scope := *p
 	scope.UnansweredLookupID, scope.ERPReadAttemptID, scope.Retry = "", "", false
+	scope.AgentGuideID = ""
 	stamp := ""
 	if slices.Contains(tools, agents.ToolPurchaseHistory) {
 		codes := scope.CustomerCodes
