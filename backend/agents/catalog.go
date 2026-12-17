@@ -6,11 +6,7 @@
 // agent only narrows the tools its tier already has.
 package agents
 
-import (
-	"sort"
-
-	"github.com/vietbui/chat-quality-agent/engine"
-)
+import "sort"
 
 // Tool groups shown in the configuration UI.
 const (
@@ -101,7 +97,7 @@ const (
 	ToolDraftOrderUnapprove       = "draft_order_unapprove"
 	ToolB2BPromotions             = "lookup_b2b_promotions"
 	ToolSearchProductByImage      = "search_product_by_image"
-	ToolReadAgentPlaybook         = engine.ToolReadAgentPlaybook
+	ToolReadAgentPlaybook         = "read_agent_playbook"
 	ToolReconcileKiotVietInvoices = "reconcile_kiotviet_invoices"
 	// Product recommendations (package recommend).
 	ToolRecommendProducts = "recommend_products"

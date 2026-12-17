@@ -119,6 +119,9 @@ func TestPlaybooksJoinTheGuides(t *testing.T) {
 }
 
 func TestApplyToGrantsGuideTool(t *testing.T) {
+	if ToolReadAgentPlaybook != engine.ToolReadAgentPlaybook {
+		t.Fatal("the catalog and the knowledge-only scope name different guide tools")
+	}
 	var p engine.GroupPermissionContext
 	Selection{Agent: Agent{ID: "id", Key: "a", Tools: []string{"search_products"}}}.ApplyTo(&p)
 	if p.AgentGuideID != "id" || !p.ToolAllowed(ToolReadAgentPlaybook) {
