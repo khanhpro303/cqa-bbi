@@ -475,3 +475,34 @@ func TestBudgetFeedbackPreservesTextToolResults(t *testing.T) {
 		t.Fatal("budget feedback must preserve the capped tool text and add only a small header")
 	}
 }
+
+// The guide tool is never ticked: an agent that reads its guides on demand
+// must still be offered it, or it can never read them.
+func TestRunOffersGuideToolToOnDemandAgent(t *testing.T) {
+	listed := append(append([]ai.ToolSpec(nil), catalog...), ai.ToolSpec{Name: agents.ToolReadAgentPlaybook})
+	offered := func(agent agents.Agent) []string {
+		model := &scriptedModel{replies: []ai.ToolChatResponse{reply("Dạ.", 10)}}
+		if _, err := newRuntime(model, &fakeTools{listed: listed}).Run(context.Background(), agents.RunInput{Agent: agent, Input: "hi", AgentToken: "a"}); err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, tool := range model.requests[0].Tools {
+			names = append(names, tool.Name)
+		}
+		return names
+	}
+	if got := strings.Join(offered(debtAgent()), ","); got != "lookup_debt,search_knowledge,"+agents.ToolReadAgentPlaybook {
+		t.Errorf("on-demand agent offered %s", got)
+	}
+	inline := debtAgent()
+	inline.Options.InlineGuides = true
+	if got := strings.Join(offered(inline), ","); got != "lookup_debt,search_knowledge" {
+		t.Errorf("inline-guides agent offered %s", got)
+	}
+	playbooksOnly := debtAgent()
+	playbooksOnly.Tools = nil
+	playbooksOnly.Options.Playbooks = map[string]agents.Playbook{"quy-trinh": {Description: "d", Content: "c"}}
+	if got := strings.Join(offered(playbooksOnly), ","); got != agents.ToolReadAgentPlaybook {
+		t.Errorf("agent with only playbooks offered %s", got)
+	}
+}
