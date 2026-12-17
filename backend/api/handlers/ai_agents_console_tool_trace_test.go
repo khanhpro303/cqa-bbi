@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -38,11 +39,13 @@ func TestAgentConsoleToolTraceScopesAndRedactsResults(t *testing.T) {
 	trace.record("search_product_variants", "", erpMCPResult([]byte(`{"data":[{"ma":"SP001","don_gia_ban":40},{"MA":"SP002"},{"sku":"SP001"},{"ma_hang":"SP003"}]}`), false))
 	trace.record("order_cart_checkout", "blocked", erpMCPResult([]byte(`{"data":[{"sku":"DO-NOT-CAPTURE"}]}`), true))
 	trace.record("search_knowledge", "", erpMCPResult([]byte(`{"data":[{"sku":"TEXT-ONLY"}]}`), true))
+	trace.record(agents.ToolReadAgentPlaybook, "", erpMCPResult([]byte(`{"content":"DO-NOT-CAPTURE-PLAYBOOK"}`), false))
 	want := []agentConsoleToolCall{
 		{Name: "search_products", Status: "ok"},
 		{Name: "search_product_variants", Status: "ok", SKUs: []string{"SP001", "SP002", "SP003"}},
 		{Name: "order_cart_checkout", Status: "blocked"},
 		{Name: "search_knowledge", Status: "error"},
+		{Name: agents.ToolReadAgentPlaybook, Status: "ok"},
 	}
 	if got := trace.calls(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("trace = %+v, want %+v", got, want)

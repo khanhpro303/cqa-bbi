@@ -115,6 +115,7 @@ func erpMCPListedTools(tenantID, agentType string, preview, personalComplaint bo
 		}
 	}
 	tools = append(tools, knowledgeMCPTool(tenantID), complaintMCPTool())
+	tools = append(tools, agentPlaybookMCPTool())
 	tools = append(tools, recommendTools(tenantID)...)
 	return append(tools, deliveryMCPTool(tenantID), paymentAccountMCPTool(tenantID))
 }
@@ -233,6 +234,13 @@ func ERPMCP(c *gin.Context) {
 		reply(gin.H{})
 	case "tools/list":
 		listed := turn.filter(erpMCPListedTools(tenantID, agentType, preview, personalComplaint))
+		// A preview credential can list playbooks only when the signed grant
+		// explicitly allows them for a concrete agent.
+		if preview && turn.permissions != nil &&
+			turn.permissions.AgentKey != "" && turn.permissions.AgentPlaybookID != "" &&
+			turn.permissions.ToolAllowed(agents.ToolReadAgentPlaybook) {
+			listed = append(listed, agentPlaybookMCPTool())
+		}
 		listed = append(listed, visibleSePayLangflowTools(c.Request.Context(), turn.permissions)...)
 		listed = append(listed, visibleDongNghiepMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
 		if turn.permissions != nil && !engine.IncomingStockToolAllowed(turn.permissions) {
@@ -312,6 +320,10 @@ func ERPMCP(c *gin.Context) {
 				engine.RecordUnansweredLookup(c.Request.Context(), turn.permissions)
 			}
 			reply(result)
+			return
+		}
+		if params.Name == agents.ToolReadAgentPlaybook {
+			reply(handleAgentPlaybookTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Arguments))
 			return
 		}
 		if params.Name == complaintMCPToolName && (!preview || personalComplaint) {
@@ -608,6 +620,9 @@ func (t mcpTurn) filter(tools []erpMCPTool) []erpMCPTool {
 	}
 	out := make([]erpMCPTool, 0, len(tools))
 	for _, tool := range tools {
+		if tool.Name == agents.ToolReadAgentPlaybook && (t.permissions.AgentKey == "" || t.permissions.AgentPlaybookID == "") {
+			continue
+		}
 		if isKiotVietReconcileTool(tool) && (t.permissions.VerifiedZaloCustomerID == "" || t.permissions.DryRun || t.permissions.Simulate) {
 			continue
 		}

@@ -209,7 +209,7 @@
             <div class="field-hint mb-1">{{ $t('ag_tools_hint') }}</div>
             <div class="field-hint mb-3 d-flex align-center flex-wrap ga-2">
               <span>{{ $t('ag_tools_prompt_hint', { count: sharedRules.length }) }}</span>
-              <v-btn size="x-small" variant="tonal" color="primary" prepend-icon="mdi-eye-outline" v-if="canPreview" data-testid="agent-prompt-preview" @click="promptPreviewOpen = true">
+              <v-btn size="x-small" variant="tonal" color="primary" prepend-icon="mdi-eye-outline" v-if="canPreview && draftReady" data-testid="agent-prompt-preview" @click="promptPreviewOpen = true">
                 {{ $t('ag_prompt_preview_open') }}
               </v-btn>
             </div>
@@ -551,17 +551,18 @@
           </template>
           {{ $t('ag_delete_in_team', { teams: teamNames.join(', ') }) }}
         </v-tooltip>
-        <v-btn variant="text" prepend-icon="mdi-eye-outline" v-if="canPreview" data-testid="agent-prompt-preview-footer" @click="promptPreviewOpen = true">{{ $t('ag_prompt_preview_open') }}</v-btn>
+        <v-btn variant="text" prepend-icon="mdi-eye-outline" v-if="canPreview && draftReady" data-testid="agent-prompt-preview-footer" @click="promptPreviewOpen = true">{{ $t('ag_prompt_preview_open') }}</v-btn>
         <v-spacer />
         <v-btn variant="outlined" class="footer-btn" @click="requestClose">{{ readonly ? $t('ag_close') : $t('cancel') }}</v-btn>
-        <v-btn v-if="!readonly" color="primary" variant="flat" class="footer-btn" :loading="saving" :disabled="loading" data-testid="agent-save" @click="save">{{ $t('save') }}</v-btn>
+        <v-btn v-if="!readonly" color="primary" variant="flat" class="footer-btn" :loading="saving" :disabled="!draftReady" data-testid="agent-save" @click="save">{{ $t('save') }}</v-btn>
       </v-card-actions>
     </v-card>
 
     <PromptPreviewDialog
-      v-if="promptPreviewOpen"
+      v-if="promptPreviewOpen && draftReady"
       v-model="promptPreviewOpen"
       :tenant-id="tenantId"
+      :agent-id="agentId"
       :agent="{ kind: draft.kind, audience: draft.audience, tools: draft.tools, system_prompt: draft.system_prompt }"
     />
 
@@ -661,8 +662,13 @@ const revisionsLoading = ref(false)
 const revisionsLoaded = ref(false)
 const selectedRevision = ref<AgentRevision | null>(null)
 const revisionView = ref<'diff' | 'full'>('diff')
+let loadRequest = 0
+const loadedIdentity = ref('')
 
 const isNew = computed(() => !props.agentId)
+const editorIdentity = computed(() => `${props.tenantId}\u0000${props.agentId}`)
+const draftReady = computed(() =>
+  props.modelValue && !loading.value && !loadError.value && loadedIdentity.value === editorIdentity.value)
 const isSales = computed(() => draft.value.kind === 'sales')
 // Read tools that give a sales agent the customer's purchase history and
 // product suggestions (also pre-loaded into its prompt when ticked).
@@ -906,8 +912,15 @@ function editorName(id: string): string {
 }
 
 async function load() {
+  const request = ++loadRequest
+  const identity = editorIdentity.value
   errors.value = {}
   loadError.value = ''
+  loadedIdentity.value = ''
+  loading.value = !isNew.value
+  promptPreviewOpen.value = false
+  draft.value = emptyAgent()
+  snapshot.value = ''
   tab.value = 'config'
   keyTouched.value = false
   revisions.value = []
@@ -919,18 +932,23 @@ async function load() {
     draft.value = { ...emptyAgent(), kind: kindItems.value[0] }
     applyKind(draft.value)
     snapshot.value = serialize(draft.value)
+    loadedIdentity.value = identity
+    loading.value = false
     return
   }
-  loading.value = true
   try {
-    const { data } = await api.get(`/tenants/${props.tenantId}/ai-agents/${props.agentId}`)
+    const [tenantId, agentId] = [props.tenantId, props.agentId]
+    const { data } = await api.get(`/tenants/${tenantId}/ai-agents/${agentId}`)
+    if (request !== loadRequest || identity !== editorIdentity.value || !props.modelValue) return
     draft.value = { ...emptyAgent(), ...data, tools: data.tools || [], knowledge_tags: data.knowledge_tags || [], options: data.options || {}, system_prompt: data.system_prompt || '' }
     snapshot.value = serialize(draft.value)
+    loadedIdentity.value = identity
   } catch {
+    if (request !== loadRequest || identity !== editorIdentity.value || !props.modelValue) return
     loadError.value = t('ag_load_failed')
     snapshot.value = ''
   } finally {
-    loading.value = false
+    if (request === loadRequest && identity === editorIdentity.value) loading.value = false
   }
 }
 
@@ -992,6 +1010,7 @@ function payload(): Agent {
 }
 
 async function save() {
+  if (!draftReady.value) return
   if (!validate()) {
     tab.value = 'config'
     return
@@ -1048,8 +1067,14 @@ function close() {
   emit('update:modelValue', false)
 }
 
-watch(() => [props.modelValue, props.agentId] as const, ([open]) => {
-  if (open) load()
+watch(() => [props.modelValue, props.tenantId, props.agentId] as const, ([open]) => {
+  if (open) {
+    load()
+  } else {
+    loadRequest++
+    loadedIdentity.value = ''
+    promptPreviewOpen.value = false
+  }
 }, { immediate: true })
 
 watch(tab, v => {

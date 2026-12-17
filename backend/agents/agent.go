@@ -70,6 +70,9 @@ type Options struct {
 	// AssignmentChannelID is the personal Zalo account where a human can
 	// start the guided mission-assignment workflow for this Sales agent.
 	AssignmentChannelID string `json:"assignment_channel_id,omitempty"`
+	// Playbooks are administrator-authored procedures fetched one topic at
+	// a time by the answering agent. Only their index enters the base prompt.
+	Playbooks map[string]Playbook `json:"playbooks,omitempty"`
 }
 
 // Agent is a decoded models.AIAgent.
@@ -317,6 +320,9 @@ func Normalize(a Agent) (Agent, error) {
 		return a, invalid("options.temperature", "từ 0 đến 2")
 	}
 	a.Options.SePayLookup = a.SePayLookupEnabled()
+	if err := validatePlaybooks(a); err != nil {
+		return a, err
+	}
 	return a, nil
 }
 

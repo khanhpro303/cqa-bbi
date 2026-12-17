@@ -22,11 +22,12 @@ describe('PromptPreviewDialog', () => {
 
   it('previews the unsaved agent from its ticked tools', async () => {
     const wrapper = shallowMount(PromptPreviewDialog, {
-      props: { modelValue: true, tenantId: 't1', agent: { kind: 'sales', audience: 'customer', tools: ['sales_mission_offer'], system_prompt: 'Bạn là sale.' } },
+      props: { modelValue: true, tenantId: 't1', agentId: 'agent-1', agent: { kind: 'sales', audience: 'customer', tools: ['sales_mission_offer'], system_prompt: 'Bạn là sale.' } },
       global: { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true },
     })
     await flushPromises()
     expect(mocks.post).toHaveBeenCalledWith('/tenants/t1/ai-agents/prompt-preview', {
+      agent_id: 'agent-1',
       kind: 'sales', audience: 'customer', tools: ['sales_mission_offer'], system_prompt: 'Bạn là sale.',
     })
     const vm = wrapper.vm as any

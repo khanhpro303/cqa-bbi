@@ -83,6 +83,7 @@ const props = defineProps<{
   modelValue: boolean
   tenantId: string
   // The agent as it is being edited (not yet saved).
+  agentId?: string
   agent: { kind?: string, audience?: string, tools: string[], system_prompt?: string }
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
@@ -127,6 +128,7 @@ async function load() {
   error.value = ''
   try {
     const { data } = await api.post(`/tenants/${props.tenantId}/ai-agents/prompt-preview`, {
+      agent_id: props.agentId || '',
       kind: props.agent.kind || '', audience: props.agent.audience || '', tools: props.agent.tools, system_prompt: props.agent.system_prompt || '',
     })
     if (current !== request) return
