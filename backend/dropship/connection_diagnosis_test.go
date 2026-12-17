@@ -33,34 +33,34 @@ func TestCleanCredential(t *testing.T) {
 	}
 }
 
-func TestWebhookBaseUsesTheAdminAddress(t *testing.T) {
+func TestWebhookBaseRequiresConfiguredHTTPSOrigin(t *testing.T) {
 	t.Setenv("APP_URL", "")
-	tenant := "tenant-without-app-url"
-	for origin, want := range map[string]string{
-		"https://cqa.bbi.vn":         "https://cqa.bbi.vn",
-		" https://cqa.bbi.vn:8443/ ": "https://cqa.bbi.vn:8443",
-		"https://cqa.bbi.vn/path":    "http://localhost:8080",
-		"https://user@cqa.bbi.vn":    "http://localhost:8080",
-		"javascript:alert(1)":        "http://localhost:8080",
-		"":                           "http://localhost:8080",
+	for configured, want := range map[string]string{
+		" https://cqa.example.vn:8443/ ": "https://cqa.example.vn:8443",
+		"https://cqa.example.vn":         "https://cqa.example.vn",
+		"https://cqa.example.vn/path":    "",
+		"https://user@cqa.example.vn":    "",
+		"https://cqa.example.vn/?x=1":    "",
+		"http://cqa.example.vn":          "",
+		"":                               "",
 	} {
-		if got := webhookBase(tenant, origin); got != want {
-			t.Errorf("origin %q: got %q, want %q", origin, got, want)
+		t.Setenv("CQA_DROPSHIP_PUBLIC_URL", configured)
+		if got := webhookBase(); got != want {
+			t.Errorf("origin %q: got %q, want %q", configured, got, want)
 		}
 	}
-	if got := webhookURL(tenant, "https://cqa.bbi.vn", "c1"); got != "https://cqa.bbi.vn/api/v1/dropship/webhook/c1" {
-		t.Errorf("webhookURL = %q", got)
-	}
 	t.Setenv("APP_URL", "https://app.example.vn")
-	if got := webhookBase(tenant, "https://cqa.bbi.vn"); got != "https://app.example.vn" {
-		t.Errorf("configured https app URL must win, got %q", got)
+	t.Setenv("CQA_DROPSHIP_PUBLIC_URL", "")
+	if got := webhookURL("c1"); got != "https://app.example.vn/api/v1/dropship/webhook/c1" {
+		t.Errorf("APP_URL fallback = %q", got)
 	}
-	t.Setenv("APP_URL", "http://localhost:8080")
-	if got := webhookBase(tenant, "https://cqa.bbi.vn"); got != "https://cqa.bbi.vn" {
-		t.Errorf("an http app URL must not beat the https page, got %q", got)
+	t.Setenv("CQA_DROPSHIP_PUBLIC_URL", "https://dropship.example.vn")
+	if got := webhookURL("c1"); got != "https://dropship.example.vn/api/v1/dropship/webhook/c1" {
+		t.Errorf("explicit dropship URL = %q", got)
 	}
-	if got := webhookBase(tenant, "http://10.0.0.5:8080"); got != "http://localhost:8080" {
-		t.Errorf("a configured app URL beats a plain http page, got %q", got)
+	t.Setenv("CQA_DROPSHIP_PUBLIC_URL", "http://dropship.example.vn")
+	if got := webhookURL("c1"); got != "" {
+		t.Errorf("invalid explicit dropship URL must fail closed, got %q", got)
 	}
 }
 
@@ -88,6 +88,9 @@ func TestSourceFaultNamesWhatToFix(t *testing.T) {
 		fault := service.sourceFault(context.Background(), profile, connection, token, err)
 		if probes > 1 {
 			t.Errorf("one probe at most, got %d", probes)
+		}
+		if !profile.tokenShaped(token) && probes != 0 {
+			t.Error("a credential with the wrong format was sent to the other environment")
 		}
 		return fault
 	}

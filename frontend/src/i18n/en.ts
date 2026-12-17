@@ -1349,7 +1349,7 @@ export default {
   dropship_error_source_unreachable: 'Could not reach the shipping source. Try again later.',
   dropship_error_simulation_sandbox_only: 'Test webhooks only run while the connection is in sandbox.',
   dropship_save_before_action: 'You changed the environment. Save the connection before testing or registering the webhook.',
-  dropship_error_webhook_url_insecure: 'The app address must use https to register a webhook. Check the app URL in Settings.',
+  dropship_error_webhook_url_insecure: 'The app address must use https to register a webhook. Ask the server administrator to set the public CQA URL.',
   dropship_error_webhook_destination_mismatch: 'The app URL in Settings differs from the domain you are using. Fix it, then register the webhook.',
   dropship_error_webhook_secret_required: 'Save the client secret first so CQA can check webhook signatures.',
   crm_groups: 'CRM Groups',

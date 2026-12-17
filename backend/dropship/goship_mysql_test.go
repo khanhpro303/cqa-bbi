@@ -43,7 +43,8 @@ func TestGoshipWebhookLifecycleMySQL(t *testing.T) {
 	previous := cqadb.DB
 	cqadb.DB = db // the app URL setting is read through the global handle
 	t.Cleanup(func() { cqadb.DB = previous })
-	t.Setenv("APP_URL", "https://cqa.example.vn")
+	t.Setenv("APP_URL", "")
+	t.Setenv("CQA_DROPSHIP_PUBLIC_URL", "https://cqa.example.vn")
 	service := New(db, uuid.NewString()[:32])
 	tenant, operator := uuid.NewString(), uuid.NewString()
 	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", tenant)
@@ -240,7 +241,7 @@ func TestGoshipWebhookLifecycleMySQL(t *testing.T) {
 		if !strings.HasSuffix(req.URL.Path, "/webhooks") {
 			return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
 		}
-		ours := webhookURL(tenant, "", live.ID)
+		ours := webhookURL(live.ID)
 		if req.Method == http.MethodPost {
 			var input map[string]string
 			_ = json.NewDecoder(req.Body).Decode(&input)
@@ -256,6 +257,11 @@ func TestGoshipWebhookLifecycleMySQL(t *testing.T) {
 		}
 		return inboxJSON(map[string]any{"code": 200, "data": hooks})
 	})}
+	t.Setenv("CQA_DROPSHIP_PUBLIC_URL", "")
+	if _, err := service.RunConnectionAction(ctx, tenant, "goship", ActionRegisterWebhook, ActionInput{RequestHost: "cqa.example.vn"}); !errors.Is(err, errWebhookInsecure) || registered.Load() {
+		t.Fatalf("registration without a server-configured origin: %v", err)
+	}
+	t.Setenv("CQA_DROPSHIP_PUBLIC_URL", "https://cqa.example.vn")
 	if _, err := service.RunConnectionAction(ctx, tenant, "goship", ActionRegisterWebhook, ActionInput{RequestHost: "evil.example:443"}); !errors.Is(err, errWebhookElsewhere) || registered.Load() {
 		t.Fatalf("registration to another host: %v", err)
 	}
@@ -278,7 +284,7 @@ func TestGoshipWebhookLifecycleMySQL(t *testing.T) {
 			return inboxJSON(map[string]any{"code": 200})
 		}
 		if req.Method == http.MethodPost {
-			return inboxJSON(map[string]any{"code": 200, "data": map[string]any{"id": 13, "event": "Tất cả", "endpoint": webhookURL(tenant, "", live.ID)}})
+			return inboxJSON(map[string]any{"code": 200, "data": map[string]any{"id": 13, "event": "Tất cả", "endpoint": webhookURL(live.ID)}})
 		}
 		return inboxJSON(map[string]any{"code": 200, "data": []any{
 			map[string]any{"id": 3, "event": "Tất cả", "endpoint": "https://other.example/hook"},

@@ -56,28 +56,3 @@ func TestDropshipRoutesOpenToEveryTenant(t *testing.T) {
 		})
 	}
 }
-
-func TestDropshipRequestOriginTrustsTheBrowserScheme(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	for name, tc := range map[string]struct{ origin, referer, want string }{
-		"proxy dropped X-Forwarded-Proto": {origin: "https://cqa.bbi.vn", want: "https://cqa.bbi.vn"},
-		"page GET sends only a referer":   {referer: "https://cqa.bbi.vn/t/1/dropship", want: "https://cqa.bbi.vn"},
-		"another site cannot steer it":    {origin: "https://evil.example", want: "http://cqa.bbi.vn"},
-		"never downgrades to http":        {origin: "http://cqa.bbi.vn", want: "http://cqa.bbi.vn"},
-		"no browser headers":              {want: "http://cqa.bbi.vn"},
-	} {
-		request := httptest.NewRequest(http.MethodGet, "http://internal/", nil)
-		request.Host = "cqa.bbi.vn"
-		if tc.origin != "" {
-			request.Header.Set("Origin", tc.origin)
-		}
-		if tc.referer != "" {
-			request.Header.Set("Referer", tc.referer)
-		}
-		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
-		ctx.Request = request
-		if got := dropshipRequestOrigin(ctx); got != tc.want {
-			t.Errorf("%s: got %q, want %q", name, got, tc.want)
-		}
-	}
-}

@@ -16,7 +16,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/crmowners"
 	cqadb "github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
-	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -82,36 +81,30 @@ type ConnectionView struct {
 	LastWebhookAt     *time.Time `json:"last_webhook_at,omitempty"`
 }
 
-// webhookURL is where a source delivers a connection's webhooks.
-// webhookURL is the address sources call back for a connection: the
-// tenant's app URL when one is set, else the address the administrator is
-// using (origin, scheme and host from the request), so a new company needs no
-// setting before it connects a carrier.
-func webhookURL(tenant, origin, connectionID string) string {
-	return strings.TrimRight(webhookBase(tenant, origin), "/") + "/api/v1/dropship/webhook/" + connectionID
+// webhookURL uses a server-configured HTTPS origin shared by all tenants.
+func webhookURL(connectionID string) string {
+	base := webhookBase()
+	if base == "" {
+		return ""
+	}
+	return base + "/api/v1/dropship/webhook/" + connectionID
 }
 
-// webhookBase prefers the tenant's app URL, unless it is plain http while
-// the administrator is on https: sources only call https webhooks, so a
-// leftover "http://localhost" setting must not block a working address.
-func webhookBase(tenant, origin string) string {
-	configured := notifications.ConfiguredAppBaseURL(tenant)
-	if strings.HasPrefix(strings.ToLower(configured), "https://") {
-		return configured
+func webhookBase() string {
+	configured := strings.TrimSpace(os.Getenv("CQA_DROPSHIP_PUBLIC_URL"))
+	if configured == "" {
+		configured = strings.TrimSpace(os.Getenv("APP_URL"))
 	}
-	if parsed, err := url.Parse(strings.TrimSpace(origin)); err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http" && configured == "") &&
-		parsed.Host != "" && parsed.User == nil && strings.Trim(parsed.Path, "/") == "" && parsed.RawQuery == "" && parsed.Fragment == "" {
-		return parsed.Scheme + "://" + parsed.Host
+	parsed, err := url.Parse(configured)
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil ||
+		(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+		return ""
 	}
-	if configured != "" {
-		return configured
-	}
-	return notifications.AppBaseURL(tenant)
+	return "https://" + parsed.Host
 }
 
-// Connections lists the tenant's carrier connections; origin is the address
-// the caller uses CQA on, for the webhook URL shown to an administrator.
-func (s *Service) Connections(ctx context.Context, tenant string, admin bool, origin string) ([]ConnectionView, error) {
+// Connections lists the tenant's carrier connections.
+func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([]ConnectionView, error) {
 	var rows []models.DropshipConnection
 	if err := s.DB.WithContext(ctx).Where("tenant_id = ?", tenant).Order("enabled DESC, updated_at DESC, id").Find(&rows).Error; err != nil {
 		return nil, err
@@ -132,7 +125,7 @@ func (s *Service) Connections(ctx context.Context, tenant string, admin bool, or
 				view.WebhookRegistered = row.WebhookRef != ""
 				view.LastWebhookAt = row.LastWebhookAt
 				if view.WebhookConfigured {
-					view.WebhookURL = webhookURL(tenant, origin, row.ID)
+					view.WebhookURL = webhookURL(row.ID)
 				}
 			}
 			break
