@@ -38,7 +38,7 @@ func TestCloudifyCashExpenseAndBankReceiptMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&models.DropshipShipment{}, &models.DropshipVoucherJob{}, &models.DropshipDocument{}, &models.DropshipNotice{}); err != nil {
+	if err := db.AutoMigrate(&models.DropshipShipment{}, &models.DropshipShipmentEvent{}, &models.DropshipVoucherJob{}, &models.DropshipDocument{}, &models.DropshipNotice{}); err != nil {
 		t.Fatal(err)
 	}
 

@@ -117,7 +117,11 @@ func erpMCPListedTools(tenantID, agentType string, preview, personalComplaint bo
 	tools = append(tools, knowledgeMCPTool(tenantID), complaintMCPTool())
 	tools = append(tools, agentPlaybookMCPTool())
 	tools = append(tools, recommendTools(tenantID)...)
-	return append(tools, deliveryMCPTool(tenantID), paymentAccountMCPTool(tenantID))
+	tools = append(tools, deliveryMCPTool(tenantID), paymentAccountMCPTool(tenantID))
+	if shipmentToolVisible(tenantID) {
+		tools = append(tools, shipmentMCPTool(tenantID))
+	}
+	return tools
 }
 
 // personalZaloRefusedTool identifies order tools that require an explicit
@@ -379,6 +383,11 @@ func ERPMCP(c *gin.Context) {
 		if params.Name == agents.ToolLookupDelivery {
 			reply(redactOrderToolPrices(c.Request.Context(), turn.permissions,
 				handleDeliveryTool(c.Request.Context(), tenantID, agentType, c.GetHeader("X-Permission-Token"), params.Arguments)))
+			return
+		}
+		if params.Name == agents.ToolLookupShipment {
+			reply(redactOrderToolPrices(c.Request.Context(), turn.permissions,
+				handleShipmentTool(c.Request.Context(), tenantID, agentType, c.GetHeader("X-Permission-Token"), params.Arguments)))
 			return
 		}
 		if params.Name == agents.ToolLookupPaymentAccount {

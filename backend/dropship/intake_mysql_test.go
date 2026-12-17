@@ -76,7 +76,7 @@ func TestCarrierInboxMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&models.DropshipConnection{}, &models.DropshipShipment{}, &models.DropshipNotice{},
+	if err := db.AutoMigrate(&models.DropshipConnection{}, &models.DropshipShipment{}, &models.DropshipShipmentEvent{}, &models.DropshipNotice{},
 		&models.DropshipVoucherJob{}, &models.Tenant{}, &models.Channel{}, &models.ZaloCustomer{}, &models.CRMGroup{},
 		&models.CRMGroupCustomerCode{}, &models.CRMGroupOwner{}, &models.AppSetting{}); err != nil {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ func TestCarrierInboxMySQL(t *testing.T) {
 				ref, code = body.Ref, "CQA-WITH-REF"
 			}
 			payload, _ := json.Marshal(map[string]string{"OrderCode": code, "ClientOrderCode": ref})
-			if err := service.Webhook(req.Context(), sandboxConnectionID, "application/json", "", webhookKey, payload); err != nil {
+			if err := service.Webhook(req.Context(), sandboxConnectionID, WebhookRequest{ContentType: "application/json", Authorization: "", SharedSecret: webhookKey, Body: payload}); err != nil {
 				return nil, err
 			}
 			return inboxJSON(map[string]any{"code": 200, "data": map[string]any{"order_code": code, "total_fee": 14000}})
@@ -209,7 +209,7 @@ func TestCarrierInboxMySQL(t *testing.T) {
 	})}
 	send := func(code string) error {
 		body, _ := json.Marshal(map[string]any{"OrderCode": code, "Status": "delivered", "Fee": map[string]int{"Total": 99999}})
-		return service.Webhook(ctx, connection.ID, "application/json", "", webhookKey, body)
+		return service.Webhook(ctx, connection.ID, WebhookRequest{ContentType: "application/json", Authorization: "", SharedSecret: webhookKey, Body: body})
 	}
 	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", uuid.NewString())
 	if err := send("APP-001"); !errors.Is(err, errMissing) {
@@ -217,7 +217,7 @@ func TestCarrierInboxMySQL(t *testing.T) {
 	}
 	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", tenant)
 	for _, credential := range []string{"", uuid.NewString()} {
-		err := service.Webhook(ctx, connection.ID, "application/json", "", credential, []byte(`{"OrderCode":"APP-001"}`))
+		err := service.Webhook(ctx, connection.ID, WebhookRequest{ContentType: "application/json", Authorization: "", SharedSecret: credential, Body: []byte(`{"OrderCode":"APP-001"}`)})
 		if !errors.Is(err, errWebhookUnauthorized) {
 			t.Fatalf("GHN accepted callback without a valid secret: %v", err)
 		}
@@ -336,11 +336,11 @@ func TestCarrierInboxMySQL(t *testing.T) {
 	body, _ := json.Marshal(map[string]any{"TOKEN": callbackCredential, "DATA": map[string]any{
 		"ORDER_NUMBER": "VTP-APP-01", "ORDER_STATUS": -100, "ORDER_STATUSDATE": "13/12/2026 10:30:00",
 	}})
-	if err := service.Webhook(ctx, viettel.ID, "application/json", "configured-header", "", body); err != nil {
+	if err := service.Webhook(ctx, viettel.ID, WebhookRequest{ContentType: "application/json", Authorization: "configured-header", SharedSecret: "", Body: body}); err != nil {
 		t.Fatal(err)
 	}
 	expectEvent()
-	if err := service.Webhook(ctx, viettel.ID, "application/json", "configured-header", "", body); err != nil {
+	if err := service.Webhook(ctx, viettel.ID, WebhookRequest{ContentType: "application/json", Authorization: "configured-header", SharedSecret: "", Body: body}); err != nil {
 		t.Fatal(err)
 	}
 	noEvent()
@@ -363,7 +363,7 @@ func TestCarrierInboxMySQL(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return service.Webhook(ctx, viettel.ID, "application/json", "configured-header", "", body)
+		return service.Webhook(ctx, viettel.ID, WebhookRequest{ContentType: "application/json", Authorization: "configured-header", SharedSecret: "", Body: body})
 	}
 	var callbackFault *Fault
 	if err := viettelEvent(""); !errors.As(err, &callbackFault) || callbackFault.Status != http.StatusServiceUnavailable {
@@ -401,12 +401,12 @@ func TestCarrierInboxMySQL(t *testing.T) {
 			contentType = "application/x-www-form-urlencoded"
 		}
 		before := upstreamCalls.Load()
-		err := service.Webhook(ctx, channel.ID, contentType, "", "", []byte(test.body))
+		err := service.Webhook(ctx, channel.ID, WebhookRequest{ContentType: contentType, Authorization: "", SharedSecret: "", Body: []byte(test.body)})
 		if !errors.Is(err, errWebhookUnauthorized) || upstreamCalls.Load() != before {
 			t.Fatalf("%s callback without a secret reached the carrier: %v", test.provider, err)
 		}
 		for range 2 {
-			if err := service.Webhook(ctx, channel.ID, contentType, "", webhookKey, []byte(test.body)); err != nil {
+			if err := service.Webhook(ctx, channel.ID, WebhookRequest{ContentType: contentType, Authorization: "", SharedSecret: webhookKey, Body: []byte(test.body)}); err != nil {
 				t.Fatalf("%s import: %v", test.provider, err)
 			}
 		}

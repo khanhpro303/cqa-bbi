@@ -56,6 +56,7 @@ func AutoMigrate() error {
 		&models.User{},
 		&models.DropshipConnection{},
 		&models.DropshipShipment{},
+		&models.DropshipShipmentEvent{},
 		&models.DropshipDocument{},
 		&models.DropshipNotice{},
 		&models.DropshipVoucherJob{},

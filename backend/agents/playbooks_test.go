@@ -161,3 +161,24 @@ func TestValidatePlaybooksRejectsLargeRoleAndTopic(t *testing.T) {
 		t.Fatal("allowed a playbook topic in the section rule namespace")
 	}
 }
+
+// An agent with lookup_shipment gets the shipping guide, attached to its
+// first shipment lookup; an agent without the tool does not.
+func TestShipmentGuideFollowsTheTool(t *testing.T) {
+	plan := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "s", Tools: []string{ToolLookupShipment}}}}
+	guides := plan.Guides("t", false)
+	i := slices.Index(guideKeysOf(guides), "van-chuyen")
+	if i < 0 || !slices.Equal(guides[i].JITTools, []string{ToolLookupShipment}) {
+		t.Fatalf("shipment agent guides = %v", guideKeysOf(guides))
+	}
+	if text := guides[i].Render(GuideTurn{TenantID: "t"}); text != engine.TaskPromptText("t", engine.PromptShipmentGuide) || text == "" {
+		t.Errorf("shipping guide = %q", text)
+	}
+	if !strings.Contains(plan.ReplyGuide("t", false, false), "- van-chuyen:") {
+		t.Error("the reply guide must list the shipping guide")
+	}
+	other := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "o", Tools: []string{ToolLookupOrder}}}}
+	if slices.Contains(guideKeysOf(other.Guides("t", false)), "van-chuyen") {
+		t.Error("an agent without lookup_shipment got the shipping guide")
+	}
+}

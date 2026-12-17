@@ -110,6 +110,9 @@ func TestInternbotCapabilitiesCoverEveryCatalogTool(t *testing.T) {
 	previous := promotionService
 	promotionService = promotions.New(nil, promotions.NewCDPSource("host=fixture.invalid")).ForTenant("tenant")
 	t.Cleanup(func() { promotionService = previous })
+	previousShipments := shipmentToolVisible
+	shipmentToolVisible = func(string) bool { return true }
+	t.Cleanup(func() { shipmentToolVisible = previousShipments })
 	got := internbotCapabilitiesFor("tenant", internbotTestSettings(true), internbotTestFlow(), agents.Plan{Mode: agents.ModeLegacy}, true)
 	seen := map[string]bool{}
 	for _, name := range append(slices.Clone(got.Verified.Tools), got.CRMGroup.Tools...) {

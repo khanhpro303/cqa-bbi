@@ -78,6 +78,9 @@ var toolRules = map[string]ruleNeed{
 	engine.PromptPurchaseHistoryTool: {tools: []string{ToolPurchaseHistory}},
 	// The lookup_delivery tool description.
 	engine.PromptDeliveryTool: {tools: []string{ToolLookupDelivery}},
+	// The lookup_shipment tool description and its "van-chuyen" guide.
+	engine.PromptShipmentTool:  {tools: []string{ToolLookupShipment}},
+	engine.PromptShipmentGuide: {tools: []string{ToolLookupShipment}},
 	// The lookup_payment_account tool description.
 	engine.PromptPaymentAccountTool: {tools: []string{ToolLookupPaymentAccount}},
 

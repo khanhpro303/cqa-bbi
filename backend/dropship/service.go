@@ -66,16 +66,23 @@ type ConnectionInput struct {
 }
 
 type ConnectionView struct {
-	SandboxOnly       bool   `json:"sandbox_only"`
-	Provider          string `json:"provider"`
-	Available         bool   `json:"available"`
-	Configured        bool   `json:"configured"`
-	Enabled           bool   `json:"enabled"`
-	Sandbox           bool   `json:"sandbox"`
-	ShopID            string `json:"shop_id"`
-	PartnerConfigured bool   `json:"partner_configured"`
-	WebhookConfigured bool   `json:"webhook_configured"`
-	WebhookURL        string `json:"webhook_url,omitempty"`
+	SandboxOnly       bool       `json:"sandbox_only"`
+	Provider          string     `json:"provider"`
+	Available         bool       `json:"available"`
+	Configured        bool       `json:"configured"`
+	Enabled           bool       `json:"enabled"`
+	Sandbox           bool       `json:"sandbox"`
+	ShopID            string     `json:"shop_id"`
+	PartnerConfigured bool       `json:"partner_configured"`
+	WebhookConfigured bool       `json:"webhook_configured"`
+	WebhookURL        string     `json:"webhook_url,omitempty"`
+	WebhookRegistered bool       `json:"webhook_registered"`
+	LastWebhookAt     *time.Time `json:"last_webhook_at,omitempty"`
+}
+
+// webhookURL is where a source delivers a connection's webhooks.
+func webhookURL(tenant, connectionID string) string {
+	return strings.TrimRight(notifications.AppBaseURL(tenant), "/") + "/api/v1/dropship/webhook/" + connectionID
 }
 
 func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([]ConnectionView, error) {
@@ -85,7 +92,8 @@ func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([
 	}
 	views := make([]ConnectionView, 0, len(providers))
 	for _, provider := range providers {
-		view := ConnectionView{Provider: provider, Available: available(provider), Sandbox: available(provider), SandboxOnly: provider == "vnpost"}
+		profile, _ := sourceProfile(provider)
+		view := ConnectionView{Provider: provider, Available: true, Sandbox: true, SandboxOnly: profile.SandboxOnly}
 		for _, row := range rows {
 			if row.Provider != provider {
 				continue
@@ -95,8 +103,10 @@ func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([
 				view.ShopID = row.ShopID
 				view.PartnerConfigured = len(row.PartnerCode) != 0
 				view.WebhookConfigured = len(row.WebhookSecret) != 0
+				view.WebhookRegistered = row.WebhookRef != ""
+				view.LastWebhookAt = row.LastWebhookAt
 				if view.WebhookConfigured {
-					view.WebhookURL = strings.TrimRight(notifications.AppBaseURL(tenant), "/") + "/api/v1/dropship/webhook/" + row.ID
+					view.WebhookURL = webhookURL(tenant, row.ID)
 				}
 			}
 			break
@@ -107,11 +117,12 @@ func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([
 }
 
 func (s *Service) SaveConnection(ctx context.Context, tenant, provider string, input ConnectionInput) error {
-	if !available(provider) {
+	profile, ok := sourceProfile(provider)
+	if !ok {
 		return errProvider
 	}
 	input.ShopID, input.Token = strings.TrimSpace(input.ShopID), strings.TrimSpace(input.Token)
-	if provider == "vnpost" && !input.Sandbox {
+	if profile.SandboxOnly && !input.Sandbox {
 		return errProvider
 	}
 	if provider == "ghn" {
@@ -172,7 +183,7 @@ func (s *Service) SaveConnection(ctx context.Context, tenant, provider string, i
 		var row models.DropshipConnection
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND provider = ? AND sandbox = ?", tenant, provider, input.Sandbox).Take(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			if len(encrypted) == 0 || provider == "viettelpost" && len(webhook) == 0 {
+			if len(encrypted) == 0 || profile.webhookSecretRequired && len(webhook) == 0 {
 				return errConnect
 			}
 			return tx.Create(&models.DropshipConnection{
@@ -360,8 +371,8 @@ func (s *Service) List(ctx context.Context, tenant, reference string) ([]models.
 	limit := 250
 	if reference != "" {
 		query = query.Where(
-			"order_reference = ? OR client_ref = ? OR carrier_reference = ? OR carrier_code = ?",
-			reference, reference, reference, reference,
+			"order_reference = ? OR client_ref = ? OR carrier_reference = ? OR carrier_code = ? OR tracking_code = ?",
+			reference, reference, reference, reference, reference,
 		)
 		limit = 25
 	}
@@ -383,7 +394,7 @@ func bbiProductionTenant(tenant string) bool {
 
 func (s *Service) Create(ctx context.Context, tenant, user string, input Input) (models.DropshipShipment, error) {
 	var row models.DropshipShipment
-	if !available(input.Provider) {
+	if !canCreate(input.Provider) {
 		return row, errProvider
 	}
 	if err := validateInput(&input); err != nil {

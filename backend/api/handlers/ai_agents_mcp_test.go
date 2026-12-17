@@ -34,11 +34,12 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 	}
 	served[deliveryMCPTool("fixture").Name] = true
 	served[paymentAccountMCPTool("fixture").Name] = true
+	served[shipmentMCPTool("fixture").Name] = true
 	listed := map[string]bool{}
 	for _, agentType := range []string{"public", "private"} {
 		tools := append(erpMCPToolsForAgent(agentType), listedOrderTools()...)
 		tools = append(tools, recommendTools("fixture")...)
-		for _, tool := range append(tools, knowledgeMCPTool("fixture"), complaintMCPTool(), deliveryMCPTool("fixture"), paymentAccountMCPTool("fixture")) {
+		for _, tool := range append(tools, knowledgeMCPTool("fixture"), complaintMCPTool(), deliveryMCPTool("fixture"), paymentAccountMCPTool("fixture"), shipmentMCPTool("fixture")) {
 			listed[tool.Name] = true
 		}
 	}
@@ -169,15 +170,15 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 	}
 
 	// No agent in the token: all visible tools for this tenant. The fixture
-	// has no CDP source, image index or managed KiotViet customer. Sales
-	// mission tools need an agent and a customer with a mission.
+	// has no CDP source, image index, managed KiotViet customer or shipping
+	// page. Sales mission tools need an agent and a customer with a mission.
 	legacy := listNames(signed("", nil, false))
 	var wantLegacy []string
 	for _, tool := range agents.Catalog() {
 		if tool.Group == agents.ToolGroupInternalWork {
 			continue // Requires a signed, verified Personal Zalo staff turn.
 		}
-		if !tool.Hidden && tool.Name != agents.ToolB2BPromotions && tool.Name != agents.ToolSearchProductByImage &&
+		if !tool.Hidden && tool.Name != agents.ToolB2BPromotions && tool.Name != agents.ToolSearchProductByImage && tool.Name != agents.ToolLookupShipment &&
 			tool.Name != agents.ToolReconcileKiotVietInvoices && !isCustomerDebtTool(tool.Name) && !isOrderApprovalTool(tool.Name) && tool.Group != agents.ToolGroupReconciliation && tool.Group != agents.ToolGroupSales {
 			wantLegacy = append(wantLegacy, tool.Name)
 		}

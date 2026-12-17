@@ -65,7 +65,7 @@ func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := database.AutoMigrate(&models.DropshipConnection{}, &models.DropshipShipment{}, &models.DropshipVoucherJob{},
+	if err := database.AutoMigrate(&models.DropshipConnection{}, &models.DropshipShipment{}, &models.DropshipShipmentEvent{}, &models.DropshipVoucherJob{},
 		&models.DropshipDocument{}, &models.DropshipNotice{}, &models.AppSetting{}); err != nil {
 		t.Fatal(err)
 	}

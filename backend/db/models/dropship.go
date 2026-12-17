@@ -12,6 +12,11 @@ type DropshipConnection struct {
 	WebhookSecret []byte `gorm:"type:varbinary(512)" json:"-"`
 	Sandbox       bool   `gorm:"not null;uniqueIndex:uq_dropship_connection"`
 	Enabled       bool
+	// WebhookRef is the id of the webhook subscription CQA registered at
+	// the source (Goship), so it can be listed or removed later.
+	WebhookRef string `gorm:"size:64"`
+	// LastWebhookAt is when an authenticated webhook last arrived.
+	LastWebhookAt *time.Time
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }
@@ -41,6 +46,16 @@ type DropshipShipment struct {
 	State                string     `gorm:"size:24;not null" json:"state"`
 	CarrierCode          string     `gorm:"size:100;index:idx_dropship_connection_code" json:"carrier_code"`
 	CarrierStatus        string     `gorm:"size:100" json:"carrier_status"`
+	// Carrier is the brand moving the parcel (an aggregator's sub-carrier);
+	// TrackingCode is that carrier's own code, when it differs from
+	// CarrierCode (the source's code).
+	Carrier      string `gorm:"size:32" json:"carrier"`
+	TrackingCode string `gorm:"size:100;index:idx_dropship_tracking_code" json:"tracking_code,omitempty"`
+	TrackingURL  string `gorm:"size:500" json:"tracking_url,omitempty"`
+	// StatusLabel is the source's own wording of CarrierStatus.
+	StatusLabel string `gorm:"size:160" json:"status_label_source,omitempty"`
+	// Details holds display fields keyed by the dropship detail catalog.
+	Details []byte `gorm:"type:json" json:"-"`
 	FeeReview            bool       `gorm:"not null;default:false" json:"-"`
 	PaymentAccountSuffix string     `gorm:"size:4" json:"payment_account_suffix,omitempty"`
 	CarrierFee           *int64     `json:"carrier_fee"`
@@ -58,6 +73,22 @@ type DropshipShipment struct {
 	PaidBy               string     `gorm:"type:char(36)" json:"-"`
 	CreatedAt            time.Time  `json:"created_at"`
 	UpdatedAt            time.Time  `json:"updated_at"`
+}
+
+// DropshipShipmentEvent is one status change on a shipment's timeline.
+// Key deduplicates the same change delivered by a webhook and a read-back.
+type DropshipShipmentEvent struct {
+	ID          string    `gorm:"type:char(36);primaryKey" json:"id"`
+	TenantID    string    `gorm:"type:char(36);not null;index:idx_dropship_event_tenant" json:"-"`
+	ShipmentID  string    `gorm:"type:char(36);not null;uniqueIndex:uq_dropship_event;index:idx_dropship_event_shipment" json:"-"`
+	Key         string    `gorm:"size:64;not null;uniqueIndex:uq_dropship_event" json:"-"`
+	At          time.Time `gorm:"not null;index:idx_dropship_event_shipment" json:"at"`
+	Code        string    `gorm:"size:100" json:"code"`
+	Label       string    `gorm:"size:160" json:"label"`
+	Phase       string    `gorm:"size:24" json:"phase"`
+	Description string    `gorm:"size:500" json:"description,omitempty"`
+	Source      string    `gorm:"size:16;not null" json:"source"`
+	CreatedAt   time.Time `json:"received_at"`
 }
 
 // DropshipDocument prevents applying the same posted document to multiple shipments.
