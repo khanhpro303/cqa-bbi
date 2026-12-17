@@ -13,6 +13,17 @@
         <span v-if="active" class="sd-live"><span class="sd-pulse" />{{ $t('as_live') }}</span>
         <v-spacer />
         <v-btn icon="mdi-refresh" variant="text" size="small" :loading="loading" :aria-label="$t('as_refresh')" @click="$emit('refresh')" />
+        <v-btn
+          v-if="session.deletable"
+          icon="mdi-delete-outline"
+          variant="text"
+          size="small"
+          color="error"
+          :aria-label="$t('as_delete')"
+          :title="$t('as_delete')"
+          data-testid="session-delete"
+          @click="$emit('delete')"
+        />
       </div>
       <h3 class="sd-title">{{ session.title || source.label }}</h3>
       <div class="sd-sub">
@@ -135,6 +146,9 @@
           {{ $t('as_tool_count', { n: session.tool_calls }) }}<template v-if="session.tool_errors"> · {{ $t('as_tool_error_count', { n: session.tool_errors }) }}</template>
         </span>
       </div>
+      <v-alert v-if="session.steps_pruned" type="info" variant="tonal" density="compact" class="mb-2" data-testid="session-steps-pruned">
+        {{ $t('as_steps_pruned') }}
+      </v-alert>
       <v-progress-linear v-if="loading && !events.length" indeterminate color="primary" class="mb-2" />
       <SessionTimeline :session="session" :events="events" :tr="tr" :locale="locale" />
       <div v-if="active" class="sd-working"><span class="sd-spinner">✻</span> {{ status.label }}…</div>
@@ -166,6 +180,7 @@ defineEmits<{
   (event: 'open-agent', id: string): void
   (event: 'refresh'): void
   (event: 'back'): void
+  (event: 'delete'): void
 }>()
 
 const notes = reactive<Record<string, string>>({})

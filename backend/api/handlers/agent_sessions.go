@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -13,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/realtime"
 )
 
 // AgentSessionsAPI serves every agent run in one list: chat and console
@@ -37,11 +40,18 @@ func NewAgentSessionsAPI(providers ...agentsession.Provider) AgentSessionsAPI {
 }
 
 // Register mounts the routes: managers who may read agent settings see
-// every agent's work (chats included), as for browser tasks.
+// every agent's work (chats included), as for browser tasks. Deleting runs
+// and setting how long they are kept takes the edit grant.
 func (a AgentSessionsAPI) Register(tenant *gin.RouterGroup) {
 	group := tenant.Group("/agent-sessions", middleware.RequireRole("owner", "admin"), middleware.RequirePermission(models.PermAIAgentManagement, "r"))
+	write := middleware.RequirePermission(models.PermAIAgentManagement, "w")
 	group.GET("", a.list)
+	group.GET("/retention", a.retention)
+	group.PUT("/retention", write, a.saveRetention)
+	group.POST("/delete", write, a.deleteIDs)
+	group.POST("/delete-matching", write, a.deleteMatching)
 	group.GET("/:sessionId", a.get)
+	group.DELETE("/:sessionId", write, a.deleteOne)
 }
 
 func agentSessionViewer(c *gin.Context) agentsession.Viewer {
@@ -51,7 +61,9 @@ func agentSessionViewer(c *gin.Context) agentsession.Viewer {
 	}
 }
 
-func (a AgentSessionsAPI) list(c *gin.Context) {
+// sessionQuery reads the list's filters (source, state, agent, q) and
+// cursor (before, before_id) from the query string.
+func sessionQuery(c *gin.Context) (agentsession.Query, bool) {
 	q := agentsession.Query{
 		Source: strings.TrimSpace(c.Query("source")), State: strings.TrimSpace(c.Query("state")),
 		AgentID: strings.TrimSpace(c.Query("agent")), Text: clipQuery(c.Query("q"), 120),
@@ -63,9 +75,17 @@ func (a AgentSessionsAPI) list(c *gin.Context) {
 		at, err := time.Parse(time.RFC3339Nano, before)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_cursor"})
-			return
+			return q, false
 		}
 		q.Before = &agentsession.Cursor{At: at, ID: clipQuery(c.Query("before_id"), 120)}
+	}
+	return q, true
+}
+
+func (a AgentSessionsAPI) list(c *gin.Context) {
+	q, ok := sessionQuery(c)
+	if !ok {
+		return
 	}
 	page, err := a.Hub.List(c.Request.Context(), agentSessionViewer(c), q)
 	if err != nil {
@@ -88,6 +108,144 @@ func (a AgentSessionsAPI) get(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, gin.H{"session": session, "events": events})
+}
+
+// deleteOne deletes one run: 404 when the viewer cannot see it, 409 when
+// it may not be deleted now (still at work, or its agent needs a grant
+// the viewer lacks).
+func (a AgentSessionsAPI) deleteOne(c *gin.Context) {
+	id := c.Param("sessionId")
+	v := agentSessionViewer(c)
+	deleted, err := a.Hub.Delete(c.Request.Context(), v, []string{id})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "agent_sessions_unavailable"})
+		return
+	}
+	if len(deleted) == 0 {
+		if _, _, err := a.Hub.Get(c.Request.Context(), v, id); errors.Is(err, agentsession.ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "agent_session_not_found"})
+			return
+		}
+		c.JSON(http.StatusConflict, gin.H{"error": "agent_session_not_deletable"})
+		return
+	}
+	a.afterDelete(c, deleted, nil)
+	c.JSON(http.StatusOK, gin.H{"deleted": deleted})
+}
+
+// deleteIDs deletes the runs picked on the page; it returns the ones it
+// removed (the others are still at work or not the viewer's to delete).
+func (a AgentSessionsAPI) deleteIDs(c *gin.Context) {
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || len(req.IDs) == 0 || len(req.IDs) > agentsession.MaxDeleteIDs {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+		return
+	}
+	deleted, err := a.Hub.Delete(c.Request.Context(), agentSessionViewer(c), req.IDs)
+	if len(deleted) > 0 {
+		a.afterDelete(c, deleted, nil)
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "agent_sessions_unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": deleted, "kept": len(req.IDs) - len(deleted)})
+}
+
+// deleteMatching deletes the runs the list's filters select, up to the
+// time given in before (required: runs that arrive later stay). With
+// dry_run=1 it only counts them, for the confirmation.
+func (a AgentSessionsAPI) deleteMatching(c *gin.Context) {
+	q, ok := sessionQuery(c)
+	if !ok {
+		return
+	}
+	if q.Before == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "before_required"})
+		return
+	}
+	dryRun := c.Query("dry_run") == "1" || c.Query("dry_run") == "true"
+	bulk, err := a.Hub.DeleteMatching(c.Request.Context(), agentSessionViewer(c), q, agentsession.MaxDeleteMatching, dryRun)
+	if len(bulk.Deleted) > 0 {
+		a.afterDelete(c, bulk.Deleted, map[string]any{
+			"source": q.Source, "state": q.State, "agent": q.AgentID, "q": q.Text, "before": q.Before.At,
+		})
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "agent_sessions_unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, bulk)
+}
+
+// afterDelete records who deleted what and tells open pages to refresh.
+func (a AgentSessionsAPI) afterDelete(c *gin.Context, deleted []string, filter map[string]any) {
+	tenantID := middleware.GetTenantID(c)
+	detail := map[string]any{"count": len(deleted), "ids": deleted[:min(len(deleted), 50)]}
+	if filter != nil {
+		detail["filter"] = filter
+	}
+	raw, _ := json.Marshal(detail)
+	resource := ""
+	if len(deleted) == 1 {
+		resource = deleted[0]
+	}
+	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "agent_sessions.delete", "agent_session", resource, string(raw), "", c.ClientIP())
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		realtime.Publish(ctx, tenantID, agentsession.EventSessionsUpdated)
+	}()
+}
+
+// agentSessionRetention is a tenant's policy as the page shows it.
+type agentSessionRetention struct {
+	Policy  agentsession.Policy `json:"policy"`
+	Default agentsession.Policy `json:"default"`
+	Custom  bool                `json:"custom"`
+	MaxDays int                 `json:"max_days"`
+}
+
+func (a AgentSessionsAPI) retentionView(c *gin.Context) (agentSessionRetention, error) {
+	policy, custom, err := agentsession.TenantPolicy(c.Request.Context(), db.DB, middleware.GetTenantID(c))
+	return agentSessionRetention{Policy: policy, Default: agentsession.DefaultPolicy(), Custom: custom, MaxDays: agentsession.MaxRetentionDays}, err
+}
+
+func (a AgentSessionsAPI) retention(c *gin.Context) {
+	view, err := a.retentionView(c)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "agent_sessions_unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, view)
+}
+
+// saveRetention sets how long the tenant keeps steps and runs (0 = the
+// server default; both 0 = back to the default).
+func (a AgentSessionsAPI) saveRetention(c *gin.Context) {
+	var req agentsession.Policy
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+		return
+	}
+	tenantID := middleware.GetTenantID(c)
+	if err := agentsession.SaveTenantPolicy(c.Request.Context(), db.DB, tenantID, req); errors.Is(err, agentsession.ErrInvalidPolicy) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_retention"})
+		return
+	} else if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "agent_sessions_unavailable"})
+		return
+	}
+	raw, _ := json.Marshal(req)
+	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "agent_sessions.retention", "settings", agentsession.RetentionSettingKey, string(raw), "", c.ClientIP())
+	view, err := a.retentionView(c)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "agent_sessions_unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, view)
 }
 
 func clipQuery(s string, n int) string {

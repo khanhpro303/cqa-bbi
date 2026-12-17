@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -64,7 +65,7 @@ func (p browserSessions) List(ctx context.Context, v agentsession.Viewer, q agen
 	if !v.Allowed(models.PermAIAgentManagement, "r") || (q.Source != "" && q.Source != SourceBrowser) {
 		return nil, nil
 	}
-	visible, _, err := p.visibleAgents(ctx, v)
+	visible, byID, err := p.visibleAgents(ctx, v)
 	if err != nil {
 		return nil, err
 	}
@@ -118,9 +119,43 @@ func (p browserSessions) List(ctx context.Context, v agentsession.Viewer, q agen
 	for _, row := range rows {
 		s := browserSession(row)
 		s.ToolCalls = calls[row.ID]
+		agent, known := byID[row.AgentID]
+		s.Deletable = browserTaskEnded(row.Status) && browserTaskWritable(v, agent, known)
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// browserTaskWritable: as the task API decides, sales agents (and deleted
+// agents, whose kind is unknown) need the sales grant too.
+func browserTaskWritable(v agentsession.Viewer, agent agents.Agent, known bool) bool {
+	return v.Allowed(models.PermAIAgentManagement, "w") &&
+		(v.Allowed(models.PermSalesAgentManagement, "w") || (known && !agent.IsSales()))
+}
+
+func browserTaskEnded(status string) bool {
+	return slices.Contains(browseragent.Ended, status)
+}
+
+// Delete removes ended tasks the viewer may manage (agentsession.Deleter).
+func (p browserSessions) Delete(ctx context.Context, v agentsession.Viewer, ids []string) ([]string, error) {
+	if !v.Allowed(models.PermAIAgentManagement, "w") {
+		return nil, nil
+	}
+	var agentIDs []string
+	if !v.Allowed(models.PermSalesAgentManagement, "w") {
+		list, err := agents.ListAgents(ctx, v.TenantID)
+		if err != nil {
+			return nil, err
+		}
+		agentIDs = []string{}
+		for _, agent := range list {
+			if !agent.IsSales() {
+				agentIDs = append(agentIDs, agent.ID)
+			}
+		}
+	}
+	return p.api.Store.Delete(ctx, v.TenantID, ids, agentIDs)
 }
 
 func (p browserSessions) Get(ctx context.Context, v agentsession.Viewer, id string) (*agentsession.Session, []agentsession.EventView, error) {
@@ -165,13 +200,13 @@ func (p browserSessions) Get(ctx context.Context, v agentsession.Viewer, id stri
 	for _, step := range steps {
 		s.ToolCalls += step.Calls
 	}
-	// As the task API decides: sales agents (and deleted agents, whose
-	// kind is unknown) need the sales grant too.
-	canWrite := v.Allowed(models.PermAIAgentManagement, "w") &&
-		(v.Allowed(models.PermSalesAgentManagement, "w") || (known && !agent.IsSales()))
+	canWrite := browserTaskWritable(v, agent, known)
 	if canWrite {
 		s.Actions = browserActions(task, approval)
 	}
+	s.Deletable = canWrite && browserTaskEnded(task.Status)
+	// Every task logs "created": no log at all means retention dropped it.
+	s.StepsPruned = len(logs) == 0 && browserTaskEnded(task.Status)
 	return &s, browserEvents(task, steps, logs, approval, canWrite), nil
 }
 
@@ -187,7 +222,7 @@ func browserSession(t models.BrowserTask) agentsession.Session {
 	if t.Tokens > 0 {
 		s.Usage = &agentsession.Usage{TotalTokens: t.Tokens}
 	}
-	if t.Status == browseragent.Succeeded || t.Status == browseragent.Failed || t.Status == "reviewed" {
+	if browserTaskEnded(t.Status) {
 		ended := t.UpdatedAt
 		s.EndedAt = &ended
 	}

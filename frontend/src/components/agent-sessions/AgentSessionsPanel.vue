@@ -35,6 +35,16 @@
         />
         <v-spacer />
         <v-btn icon="mdi-refresh" variant="text" :loading="loading" :aria-label="$t('as_refresh')" data-testid="sessions-refresh" @click="reload" />
+        <v-menu location="bottom end">
+          <template #activator="{ props: menu }">
+            <v-btn v-bind="menu" variant="outlined" prepend-icon="mdi-broom" data-testid="sessions-cleanup">{{ $t('as_cleanup') }}</v-btn>
+          </template>
+          <v-list density="compact">
+            <v-list-item v-if="canEdit" prepend-icon="mdi-checkbox-multiple-marked-outline" :title="$t('as_select_mode')" data-testid="sessions-select-mode" @click="startSelect" />
+            <v-list-item v-if="canEdit" prepend-icon="mdi-filter-remove-outline" :title="$t('as_delete_matching')" data-testid="sessions-delete-matching" @click="deleteMatchingDialog = true" />
+            <v-list-item prepend-icon="mdi-timer-sand" :title="$t('as_retention')" data-testid="sessions-retention" @click="retentionDialog = true" />
+          </v-list>
+        </v-menu>
         <v-menu v-if="agents.length" location="bottom end" @update:model-value="(open: boolean) => open && loadGrants()">
           <template #activator="{ props: menu }">
             <v-btn v-bind="menu" variant="outlined" prepend-icon="mdi-cog-outline" data-testid="sessions-config-agent">{{ $t('as_config_agent') }}</v-btn>
@@ -68,6 +78,17 @@
       <!-- Session list -->
       <v-card class="as-pane as-list" data-testid="sessions-list">
         <v-progress-linear v-if="loading" indeterminate color="primary" />
+        <div v-if="selecting" class="as-select-bar" data-testid="sessions-select-bar">
+          <span class="text-body-2">{{ $t('as_selected', { n: selected.length }) }}</span>
+          <v-spacer />
+          <v-btn size="small" variant="text" :disabled="!deletableIds.length" data-testid="sessions-select-all" @click="selectAll">
+            {{ allSelected ? $t('as_select_none') : $t('as_select_all') }}
+          </v-btn>
+          <v-btn size="small" color="error" variant="flat" :disabled="!selected.length" data-testid="sessions-delete-selected" @click="askDelete(selected)">
+            {{ $t('delete') }}
+          </v-btn>
+          <v-btn size="small" variant="text" icon="mdi-close" :aria-label="$t('cancel')" data-testid="sessions-select-stop" @click="stopSelect" />
+        </div>
         <div v-if="!loading && !sessions.length" class="pa-8 text-center text-medium-emphasis" data-testid="sessions-empty">
           <v-icon size="36" class="mb-2">mdi-robot-outline</v-icon>
           <div>{{ filtered ? $t('as_empty_filtered') : $t('as_empty') }}</div>
@@ -77,11 +98,18 @@
           :key="session.id"
           type="button"
           class="as-item"
-          :class="{ 'as-item-selected': session.id === selectedId }"
+          :class="{
+            'as-item-selected': !selecting && session.id === selectedId,
+            'as-item-selecting': selecting,
+            'as-item-checked': selecting && selected.includes(session.id),
+            'as-item-locked': selecting && !session.deletable,
+          }"
+          :title="selecting && !session.deletable ? $t('as_not_deletable') : undefined"
           :data-testid="`session-${session.id}`"
-          @click="select(session.id)"
+          @click="onRow(session)"
         >
-          <span class="as-dot" :class="[`bg-${statusMeta(session.status, tr).color}`, { 'as-dot-live': isActive(session) }]" />
+          <v-icon v-if="selecting" size="18" class="as-check" :color="selected.includes(session.id) ? 'primary' : undefined">{{ checkIcon(session) }}</v-icon>
+          <span v-else class="as-dot" :class="[`bg-${statusMeta(session.status, tr).color}`, { 'as-dot-live': isActive(session) }]" />
           <span class="as-item-main">
             <span class="as-item-title">{{ session.title || sourceMeta(session.source, tr).label }}</span>
             <span class="as-item-meta">
@@ -126,6 +154,7 @@
           :acting="acting"
           @act="act"
           @refresh="refreshAll"
+          @delete="askDelete([detail.session.id])"
           @open-agent="(id: string) => $emit('open-agent', id)"
           @back="back"
         />
@@ -147,6 +176,35 @@
       @created="onCreated"
       @notify="(text: string, color?: string) => $emit('notify', text, color)"
     />
+
+    <!-- Delete one run or the ones picked: the server keeps what may not go -->
+    <v-dialog :model-value="!!confirmIds.length" max-width="440" @update:model-value="(open: boolean) => { if (!open && !deleting) confirmIds = [] }">
+      <v-card data-testid="sessions-confirm-delete">
+        <v-card-title class="text-h6">{{ confirmIds.length === 1 ? $t('as_delete_one_title') : $t('as_delete_many_title', { n: confirmIds.length }) }}</v-card-title>
+        <v-card-text>{{ $t('as_delete_confirm') }}</v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" :disabled="deleting" @click="confirmIds = []">{{ $t('cancel') }}</v-btn>
+          <v-btn color="error" variant="flat" :loading="deleting" data-testid="sessions-confirm-delete-btn" @click="deleteIds">{{ $t('delete') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <SessionDeleteMatchingDialog
+      v-if="canEdit"
+      v-model="deleteMatchingDialog"
+      :tenant-id="tenantId"
+      :filters="filterParams()"
+      :scope-labels="scopeLabels"
+      @deleted="onDeletedMatching"
+      @notify="(text: string, color?: string) => $emit('notify', text, color)"
+    />
+    <SessionRetentionDialog
+      v-model="retentionDialog"
+      :tenant-id="tenantId"
+      :can-edit="canEdit"
+      @notify="(text: string, color?: string) => $emit('notify', text, color)"
+    />
   </div>
 </template>
 
@@ -159,12 +217,16 @@ import { useTenantEventRefresh } from '../../composables/useTenantEvents'
 import type { Agent } from '../ai-agents/types'
 import SessionDetail from './SessionDetail.vue'
 import BrowserTaskCreateDialog from './BrowserTaskCreateDialog.vue'
+import SessionDeleteMatchingDialog from './SessionDeleteMatchingDialog.vue'
+import SessionRetentionDialog from './SessionRetentionDialog.vue'
 import type { AgentSession, BrowserGrant, SessionAction, SessionCursor, SessionEvent, SessionPage, SessionSource } from './types'
 import { isActive, personName, relativeTime, runtimeLabel, sourceMeta, statusMeta, workMeta, type Translator } from './sessionFormat'
 
 const PAGE = 30
 const POLL_MS = 5000
 const SEARCH_DEBOUNCE_MS = 350
+// Runs one delete request takes (agentsession.MaxDeleteIDs).
+const MAX_DELETE = 200
 // Sent by the backend whenever a recorded run changes (agentsession writer).
 const LIVE_EVENT = 'agent_sessions_updated'
 
@@ -202,6 +264,13 @@ const grants = ref<BrowserGrant[]>([])
 const grantsLoading = ref(false)
 const grantsLoaded = ref(false)
 const browserUnavailable = ref(false)
+// Picking runs to delete: rows toggle instead of opening.
+const selecting = ref(false)
+const selected = ref<string[]>([])
+const confirmIds = ref<string[]>([])
+const deleting = ref(false)
+const deleteMatchingDialog = ref(false)
+const retentionDialog = ref(false)
 
 let listVersion = 0
 let listLoadingVersion = 0
@@ -222,14 +291,32 @@ const agentItems = computed(() => [
 ])
 const stateItems = computed(() => ['active', 'attention', 'done', 'failed'].map(value => ({ title: t(`as_state_${value}`), value })))
 const filtered = computed(() => !!((filters.q || '').trim() || filters.source || filters.agent || filters.state))
+const deletableIds = computed(() => sessions.value.filter(session => session.deletable).map(session => session.id))
+const allSelected = computed(() => deletableIds.value.length > 0 && deletableIds.value.every(id => selected.value.includes(id)))
+// The list's filters in words, for the delete-by-filter confirmation.
+const scopeLabels = computed(() => {
+  const q = (filters.q || '').trim()
+  return [
+    filters.source ? sourceMeta(filters.source, tr).label : '',
+    filters.agent ? props.agents.find(agent => agent.id === filters.agent)?.name || filters.agent : '',
+    filters.state ? t(`as_state_${filters.state}`) : '',
+    q ? `“${q}”` : '',
+  ].filter(Boolean)
+})
 const canCreateBrowser = computed(() => props.canEdit && sources.value.some(source => source.key === 'browser' && source.can_create))
 
-function params(before?: SessionCursor | null, limit = PAGE) {
+function filterParams(): Record<string, string | undefined> {
   return {
     source: filters.source || undefined,
     state: filters.state || undefined,
     agent: filters.agent || undefined,
     q: (filters.q || '').trim() || undefined,
+  }
+}
+
+function params(before?: SessionCursor | null, limit = PAGE) {
+  return {
+    ...filterParams(),
     limit,
     before: before?.at,
     before_id: before?.id,
@@ -383,6 +470,93 @@ async function act(action: SessionAction, note: string) {
   }
 }
 
+function startSelect() {
+  selecting.value = true
+  selected.value = []
+}
+
+function stopSelect() {
+  selecting.value = false
+  selected.value = []
+}
+
+function onRow(session: AgentSession) {
+  if (!selecting.value) {
+    void select(session.id)
+    return
+  }
+  if (!session.deletable) return
+  selected.value = selected.value.includes(session.id)
+    ? selected.value.filter(id => id !== session.id)
+    : [...selected.value, session.id]
+}
+
+function checkIcon(session: AgentSession): string {
+  if (!session.deletable) return 'mdi-checkbox-blank-off-outline'
+  return selected.value.includes(session.id) ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline'
+}
+
+function selectAll() {
+  selected.value = allSelected.value ? [] : [...deletableIds.value]
+}
+
+function askDelete(ids: string[]) {
+  if (ids.length) confirmIds.value = [...ids]
+}
+
+// Takes deleted runs off the page; an open one closes.
+function removeDeleted(ids: string[]) {
+  if (!ids.length) return
+  const gone = new Set(ids)
+  sessions.value = sessions.value.filter(session => !gone.has(session.id))
+  selected.value = selected.value.filter(id => !gone.has(id))
+  if (gone.has(selectedId.value)) back()
+}
+
+// Deletes the runs asked for: one by its own route (it says why it may
+// not), many in the chunks the API takes. The server decides what may go
+// (ended, the viewer's to manage) and says which it removed.
+async function deleteIds() {
+  const ids = confirmIds.value
+  if (!ids.length || deleting.value) return
+  deleting.value = true
+  const deleted: string[] = []
+  try {
+    if (ids.length === 1) {
+      await api.delete(`${base()}/${encodeURIComponent(ids[0])}`)
+      deleted.push(ids[0])
+    } else {
+      for (let i = 0; i < ids.length; i += MAX_DELETE) {
+        const { data } = await api.post<{ deleted?: string[] }>(`${base()}/delete`, { ids: ids.slice(i, i + MAX_DELETE) })
+        deleted.push(...(Array.isArray(data?.deleted) ? data.deleted : []))
+      }
+    }
+    const kept = ids.length - deleted.length
+    if (kept) emit('notify', t('as_deleted_kept', { n: deleted.length, kept }), 'warning')
+    else emit('notify', t('as_deleted', { n: deleted.length }), 'success')
+  } catch (cause) {
+    if (status(cause) === 409) {
+      emit('notify', t('as_delete_not_allowed'), 'warning')
+    } else if (status(cause) === 404) {
+      deleted.push(ids[0])
+      emit('notify', t('as_not_found'), 'warning')
+    } else {
+      emit('notify', t('as_delete_failed'), 'error')
+    }
+  } finally {
+    deleting.value = false
+    confirmIds.value = []
+    removeDeleted(deleted)
+  }
+  await loadList(true)
+}
+
+async function onDeletedMatching(count: number, more: boolean) {
+  emit('notify', more ? t('as_deleted_more', { n: count }) : t('as_deleted', { n: count }), 'success')
+  selected.value = []
+  await reload()
+}
+
 async function loadGrants(force = false) {
   if ((grantsLoaded.value && !force) || grantsLoading.value) return
   grantsLoading.value = true
@@ -436,7 +610,10 @@ function schedulePoll() {
   }, POLL_MS)
 }
 
-watch(() => [filters.source, filters.agent, filters.state], () => { void loadList() })
+watch(() => [filters.source, filters.agent, filters.state], () => {
+  selected.value = []
+  void loadList()
+})
 watch(() => filters.q, () => {
   if (searchTimer !== undefined) window.clearTimeout(searchTimer)
   searchTimer = window.setTimeout(() => { void loadList() }, SEARCH_DEBOUNCE_MS)
@@ -464,6 +641,8 @@ onBeforeUnmount(() => {
 defineExpose({
   sessions, sources, next, filters, selectedId, detail, detailError, error, createDialog, grants, browserUnavailable,
   loadList, loadMore, loadDetail, refreshAll, select, back, act, openCreate, onCreated, loadGrants, configSubtitle,
+  selecting, selected, confirmIds, deleteMatchingDialog, retentionDialog, scopeLabels, filterParams,
+  startSelect, stopSelect, onRow, selectAll, askDelete, deleteIds, onDeletedMatching,
 })
 </script>
 
@@ -496,6 +675,21 @@ defineExpose({
   cursor: pointer;
 }
 .as-item:hover { background: rgba(var(--v-theme-on-surface), 0.04); }
+.as-item-selecting { grid-template-columns: 20px minmax(0, 1fr) auto; }
+.as-item-checked { background: rgba(var(--v-theme-primary), 0.06); }
+.as-item-locked { opacity: .5; cursor: not-allowed; }
+.as-check { margin-top: 1px; }
+.as-select-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px 6px 14px;
+  background: rgb(var(--v-theme-surface));
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+}
 .as-item-selected {
   background: rgba(var(--v-theme-primary), 0.08);
   box-shadow: inset 3px 0 0 rgb(var(--v-theme-primary));

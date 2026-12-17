@@ -40,6 +40,11 @@ type Session struct {
 	Plan []PlanItem `json:"plan,omitempty"`
 	// Actions are what the viewer may do now (approve, acknowledge...).
 	Actions []Action `json:"actions,omitempty"`
+	// Deletable: the viewer may delete this run now (it has ended and the
+	// viewer may manage its agent). See Deleter.
+	Deletable bool `json:"deletable,omitempty"`
+	// StepsPruned: retention dropped the run's steps; the run is kept.
+	StepsPruned bool `json:"steps_pruned,omitempty"`
 
 	// For enrichment: filled by providers, resolved by the hub.
 	ZaloGroupID string   `json:"-"`
@@ -238,6 +243,15 @@ type Provider interface {
 	Get(ctx context.Context, v Viewer, id string) (*Session, []EventView, error)
 }
 
+// Deleter is a Provider whose runs a viewer may delete. Providers mark
+// such runs Deletable when they list them; Delete checks again, in the
+// same statement that deletes, so a run that started again is kept.
+type Deleter interface {
+	// Delete removes the runs among ids (local ids) that the viewer may
+	// delete and that have ended, and returns the ids it removed.
+	Delete(ctx context.Context, v Viewer, ids []string) ([]string, error)
+}
+
 // ErrNotFound means no run with that id is visible to the viewer.
 var ErrNotFound = errors.New("agent session not found")
 
@@ -258,10 +272,18 @@ type Page struct {
 const (
 	defaultLimit = 30
 	maxLimit     = 100
+	// MaxDeleteIDs bounds one delete by ids; MaxDeleteMatching one delete
+	// by filter (a larger set is deleted over several requests).
+	MaxDeleteIDs      = 200
+	MaxDeleteMatching = 5000
 )
 
 // List merges the providers' runs, newest first.
 func (h Hub) List(ctx context.Context, v Viewer, q Query) (Page, error) {
+	return h.page(ctx, v, q, true)
+}
+
+func (h Hub) page(ctx context.Context, v Viewer, q Query, enrich bool) (Page, error) {
 	if q.Limit <= 0 {
 		q.Limit = defaultLimit
 	}
@@ -300,11 +322,88 @@ func (h Hub) List(ctx context.Context, v Viewer, q Query) (Page, error) {
 	for i := range all {
 		ptrs[i] = &all[i]
 	}
-	if h.Enrich != nil {
+	if h.Enrich != nil && enrich {
 		h.Enrich(ctx, v.TenantID, ptrs)
 	}
 	page.Sessions = all
 	return page, nil
+}
+
+// Delete removes runs by "<provider>:<id>" from the providers that can
+// delete them, and returns the ids it removed. Runs still at work and runs
+// the viewer may not manage are kept.
+func (h Hub) Delete(ctx context.Context, v Viewer, ids []string) ([]string, error) {
+	byProvider := map[string][]string{}
+	for _, id := range ids {
+		if name, local, ok := strings.Cut(id, ":"); ok && local != "" {
+			byProvider[name] = append(byProvider[name], local)
+		}
+	}
+	deleted := []string{}
+	for _, p := range h.Providers {
+		d, ok := p.(Deleter)
+		local := byProvider[p.Name()]
+		if !ok || len(local) == 0 {
+			continue
+		}
+		for start := 0; start < len(local); start += MaxDeleteIDs {
+			gone, err := d.Delete(ctx, v, local[start:min(start+MaxDeleteIDs, len(local))])
+			for _, id := range gone {
+				deleted = append(deleted, p.Name()+":"+id)
+			}
+			if err != nil {
+				return deleted, err
+			}
+		}
+	}
+	return deleted, nil
+}
+
+// Bulk is what a delete by filter found or removed.
+type Bulk struct {
+	// Count is how many runs were (or, on a dry run, would be) deleted.
+	Count int `json:"count"`
+	// More: more runs match than one request deletes.
+	More bool `json:"more"`
+	// Deleted are the removed runs' ids (not on a dry run).
+	Deleted []string `json:"-"`
+}
+
+// DeleteMatching deletes the runs q selects, as List shows them, that the
+// viewer may delete: at most limit, the newest first. q.Before bounds the
+// set (the time the viewer looked), so runs that arrive meanwhile stay.
+// A dry run only counts them.
+func (h Hub) DeleteMatching(ctx context.Context, v Viewer, q Query, limit int, dryRun bool) (Bulk, error) {
+	limit = min(max(limit, 1), MaxDeleteMatching)
+	q.Limit = maxLimit
+	var ids []string
+	more := false
+collect:
+	for {
+		page, err := h.page(ctx, v, q, false)
+		if err != nil {
+			return Bulk{}, err
+		}
+		for _, s := range page.Sessions {
+			if !s.Deletable {
+				continue
+			}
+			if len(ids) == limit {
+				more = true
+				break collect
+			}
+			ids = append(ids, s.ID)
+		}
+		if page.Next == nil {
+			break
+		}
+		q.Before = page.Next
+	}
+	if dryRun {
+		return Bulk{Count: len(ids), More: more}, nil
+	}
+	deleted, err := h.Delete(ctx, v, ids)
+	return Bulk{Count: len(deleted), More: more, Deleted: deleted}, err
 }
 
 // Get reads one run by its "<provider>:<id>".

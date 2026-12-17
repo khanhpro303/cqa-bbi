@@ -5,6 +5,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import AgentSessionsPanel from '../components/agent-sessions/AgentSessionsPanel.vue'
 import SessionTimeline from '../components/agent-sessions/SessionTimeline.vue'
 import SessionDetail from '../components/agent-sessions/SessionDetail.vue'
+import SessionRetentionDialog from '../components/agent-sessions/SessionRetentionDialog.vue'
+import SessionDeleteMatchingDialog from '../components/agent-sessions/SessionDeleteMatchingDialog.vue'
 import AIAgents from '../views/AIAgents.vue'
 import { useAuthStore } from '../stores/auth'
 import {
@@ -16,12 +18,14 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   request: vi.fn(),
+  put: vi.fn(),
+  del: vi.fn(),
   replace: vi.fn(),
   live: vi.fn(),
   route: { name: 'ai-agents', params: { tenantId: 'tenant-1' }, query: {} as Record<string, string>, path: '/tenant-1/ai-agents' },
 }))
 
-vi.mock('../api', () => ({ default: { get: mocks.get, post: mocks.post, request: mocks.request, put: vi.fn(), delete: vi.fn() } }))
+vi.mock('../api', () => ({ default: { get: mocks.get, post: mocks.post, request: mocks.request, put: mocks.put, delete: mocks.del } }))
 vi.mock('../composables/useTenantEvents', () => ({ useTenantEventRefresh: mocks.live }))
 vi.mock('vue-router', () => ({
   useRoute: () => mocks.route,
@@ -90,6 +94,8 @@ beforeEach(() => {
   mocks.get.mockReset()
   mocks.post.mockReset()
   mocks.request.mockReset()
+  mocks.put.mockReset()
+  mocks.del.mockReset()
   mocks.replace.mockReset()
   mocks.live.mockReset()
   mocks.route.query = {}
@@ -287,6 +293,83 @@ describe('Agent sessions panel', () => {
     wrapper.unmount()
   })
 
+  it('deletes the picked sessions the server lets go and keeps the rest', async () => {
+    const done = session({ id: 'run:done', deletable: true })
+    const done2 = session({ id: 'browser:t2', source: 'browser', deletable: true })
+    const running = session({ id: 'run:live', status: 'running' })
+    mocks.get.mockResolvedValue(page([done, done2, running]))
+    const notify = vi.fn()
+    const wrapper = shallowMount(AgentSessionsPanel, { ...mountOptions, attrs: { onNotify: notify } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+
+    vm.startSelect()
+    await flushPromises()
+    await wrapper.find('[data-testid="session-run:live"]').trigger('click')
+    expect(vm.selected).toEqual([])
+    expect(vm.selectedId).toBe('')
+    vm.selectAll()
+    expect(vm.selected).toEqual(['run:done', 'browser:t2'])
+
+    vm.askDelete(vm.selected)
+    mocks.post.mockResolvedValueOnce({ data: { deleted: ['run:done'], kept: 1 } })
+    mocks.get.mockResolvedValue(page([done2, running]))
+    await vm.deleteIds()
+    expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/agent-sessions/delete', { ids: ['run:done', 'browser:t2'] })
+    expect(notify).toHaveBeenLastCalledWith('as_deleted_kept', 'warning')
+    expect(vm.sessions.map((row: AgentSession) => row.id)).toEqual(['browser:t2', 'run:live'])
+    expect(vm.confirmIds).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('deletes the open session from its detail and closes it', async () => {
+    const done = session({ id: 'run:done', deletable: true })
+    mocks.route.query = { session: 'run:done' }
+    mocks.get.mockImplementation(async (url: string) => (url.endsWith('/agent-sessions') ? page([done]) : { data: { session: done, events: [] } }))
+    const notify = vi.fn()
+    const wrapper = shallowMount(AgentSessionsPanel, { ...mountOptions, attrs: { onNotify: notify } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    wrapper.findComponent(SessionDetail).vm.$emit('delete')
+    expect(vm.confirmIds).toEqual(['run:done'])
+
+    mocks.del.mockResolvedValueOnce({ data: { deleted: ['run:done'] } })
+    mocks.get.mockImplementation(async () => page([]))
+    await vm.deleteIds()
+    expect(mocks.del).toHaveBeenCalledWith('/tenants/tenant-1/agent-sessions/run%3Adone')
+    expect(notify).toHaveBeenLastCalledWith('as_deleted', 'success')
+    expect(vm.selectedId).toBe('')
+    expect(vm.sessions).toEqual([])
+
+    // A run that started again in between: the server says no, nothing goes.
+    mocks.get.mockResolvedValue(page([done]))
+    await vm.loadList()
+    vm.askDelete(['run:done'])
+    mocks.del.mockRejectedValueOnce({ response: { status: 409 } })
+    await vm.deleteIds()
+    expect(notify).toHaveBeenLastCalledWith('as_delete_not_allowed', 'warning')
+    expect(vm.sessions.map((row: AgentSession) => row.id)).toEqual(['run:done'])
+    wrapper.unmount()
+  })
+
+  it('hands the list filters to delete-by-filter and reloads after it', async () => {
+    mocks.get.mockResolvedValue(page([session({ deletable: true })]))
+    const notify = vi.fn()
+    const wrapper = shallowMount(AgentSessionsPanel, { ...mountOptions, attrs: { onNotify: notify } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.filters.source = 'chat'
+    vm.filters.agent = 'agent-1'
+    await flushPromises()
+    expect(vm.filterParams()).toEqual({ source: 'chat', agent: 'agent-1', state: undefined, q: undefined })
+    expect(vm.scopeLabels).toEqual(['Chat', 'CSKH'])
+    const reads = mocks.get.mock.calls.length
+    await vm.onDeletedMatching(12, true)
+    expect(notify).toHaveBeenLastCalledWith('as_deleted_more', 'success')
+    expect(mocks.get.mock.calls.length).toBeGreaterThan(reads)
+    wrapper.unmount()
+  })
+
   it('says when a linked session is gone', async () => {
     mocks.route.query = { session: 'run:gone' }
     mocks.get.mockImplementation(async (url: string) => {
@@ -341,6 +424,79 @@ describe('Session transcript', () => {
     expect(wrapper.find('[data-testid="fact-customer"]').text()).toContain('KH01')
     expect(wrapper.find('[data-testid="session-work-7c9e6679-7425-40de-944b-e07fc1f90ae7"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="session-actions"]').exists()).toBe(false)
+  })
+})
+
+describe('Session cleanup dialogs', () => {
+  it('counts first, then deletes with the same cut-off', async () => {
+    vi.setSystemTime(new Date('2026-12-17T08:00:00Z'))
+    mocks.post.mockResolvedValue({ data: { count: 3, more: false } })
+    const wrapper = shallowMount(SessionDeleteMatchingDialog, {
+      props: { modelValue: true, tenantId: 'tenant-1', filters: { source: 'chat', q: undefined }, scopeLabels: ['as_source_chat'] },
+      global,
+    })
+    await flushPromises()
+    const before = new Date(Date.parse('2026-12-17T08:00:00Z') - 7 * 86400000).toISOString()
+    expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/agent-sessions/delete-matching', null, {
+      params: { source: 'chat', q: undefined, before, dry_run: 1 },
+    })
+    const vm = wrapper.vm as any
+    expect(vm.count).toBe(3)
+    vi.setSystemTime(new Date('2026-12-17T09:00:00Z'))
+    await vm.confirm()
+    expect(mocks.post).toHaveBeenLastCalledWith('/tenants/tenant-1/agent-sessions/delete-matching', null, {
+      params: { source: 'chat', q: undefined, before, dry_run: undefined },
+    })
+    expect(wrapper.emitted('deleted')?.[0]).toEqual([3, false])
+    expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([false])
+
+    vm.age = 0
+    mocks.post.mockResolvedValueOnce({ data: { count: 0 } })
+    await flushPromises()
+    expect(vm.count).toBe(0)
+    mocks.post.mockClear()
+    await vm.confirm()
+    expect(mocks.post).not.toHaveBeenCalled()
+  })
+
+  it('reads and saves retention within the bounds the server checks', async () => {
+    const view = { policy: { steps_days: 14, runs_days: 90 }, default: { steps_days: 14, runs_days: 90 }, custom: false, max_days: 365 }
+    mocks.get.mockResolvedValue({ data: view })
+    const notify = vi.fn()
+    const wrapper = shallowMount(SessionRetentionDialog, {
+      props: { modelValue: true, tenantId: 'tenant-1', canEdit: true }, attrs: { onNotify: notify }, global,
+    })
+    await flushPromises()
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/agent-sessions/retention')
+    const vm = wrapper.vm as any
+    vm.form.steps_days = 30
+    vm.form.runs_days = 20
+    expect(vm.invalid).toBe(true)
+    await vm.save(false)
+    expect(mocks.put).not.toHaveBeenCalled()
+
+    vm.form.runs_days = 60
+    mocks.put.mockResolvedValueOnce({ data: { ...view, policy: { steps_days: 30, runs_days: 60 }, custom: true } })
+    await vm.save(false)
+    expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-1/agent-sessions/retention', { steps_days: 30, runs_days: 60 })
+    expect(notify).toHaveBeenLastCalledWith('as_retention_saved', 'success')
+    expect(vm.view.custom).toBe(true)
+
+    mocks.put.mockResolvedValueOnce({ data: view })
+    await vm.save(true)
+    expect(mocks.put).toHaveBeenLastCalledWith('/tenants/tenant-1/agent-sessions/retention', { steps_days: 0, runs_days: 0 })
+  })
+
+  it('offers delete only when the server allows it and says when steps were cleaned', () => {
+    const plain = shallowMount(SessionDetail, { props: { tenantId: 'tenant-1', session: session(), events: [], tr, locale: 'vi-VN' }, global })
+    expect(plain.find('[data-testid="session-delete"]').exists()).toBe(false)
+    expect(plain.find('[data-testid="session-steps-pruned"]').exists()).toBe(false)
+    const old = shallowMount(SessionDetail, {
+      props: { tenantId: 'tenant-1', session: session({ deletable: true, steps_pruned: true }), events: [], tr, locale: 'vi-VN' },
+      global,
+    })
+    expect(old.find('[data-testid="session-delete"]').exists()).toBe(true)
+    expect(old.find('[data-testid="session-steps-pruned"]').exists()).toBe(true)
   })
 })
 

@@ -32,7 +32,7 @@ func mysqlDB(t *testing.T) *gorm.DB {
 	t.Cleanup(func() { _ = sql.Close() })
 	if err := db.AutoMigrate(&models.Tenant{}, &models.AgentSession{}, &models.AgentSessionEvent{}, &models.AgentSessionLink{},
 		&models.AIAgent{}, &models.Channel{}, &models.CRMGroup{}, &models.ZaloCustomer{}, &models.ZaloWhitelist{},
-		&models.CustomerCase{}, &models.CustomerCaseEvent{}); err != nil {
+		&models.CustomerCase{}, &models.CustomerCaseEvent{}, &models.AppSetting{}); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -199,9 +199,9 @@ func TestStaleRunReadsInterruptedAndPrunesMySQL(t *testing.T) {
 	if rows, _ := provider.List(ctx, Viewer{TenantID: tenant}, Query{State: StateActive, Limit: 5}); len(rows) != 0 {
 		t.Fatalf("stale run active: %+v", rows)
 	}
-	w := active.Load()
-	w.retention = time.Minute
-	w.prune()
+	if err := (Recorded{DB: db}).Prune(ctx, Policies{Default: Policy{StepsDays: 1, RunsDays: 1}}, time.Now().Add(48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	if rows, _ := provider.List(ctx, Viewer{TenantID: tenant}, Query{Limit: 5}); len(rows) != 0 {
 		t.Fatalf("pruned = %+v", rows)
 	}

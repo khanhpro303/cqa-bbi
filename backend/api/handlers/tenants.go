@@ -249,6 +249,15 @@ func DeleteTenant(c *gin.Context) {
 				return err
 			}
 		}
+		// Agent runs: recorded sessions and browser tasks, with their steps.
+		for _, model := range []any{
+			&models.AgentSessionEvent{}, &models.AgentSessionLink{}, &models.AgentSession{},
+			&models.BrowserTaskLog{}, &models.BrowserTaskStep{}, &models.BrowserTask{},
+		} {
+			if err := tx.Where("tenant_id = ?", tenantID).Delete(model).Error; err != nil {
+				return err
+			}
+		}
 		for _, model := range []interface{}{&models.JobRun{}, &models.AIUsageLog{}, &models.NotificationLog{}, &models.ActivityLog{}, &models.Job{}, &models.AppSetting{}, &models.Channel{}, &models.UserTenant{}, &models.InternalWorkAttachment{}} {
 			if err := tx.Where("tenant_id = ?", tenantID).Delete(model).Error; err != nil {
 				return err

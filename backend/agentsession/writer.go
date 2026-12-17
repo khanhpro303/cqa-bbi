@@ -3,8 +3,6 @@ package agentsession
 import (
 	"context"
 	"log"
-	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,9 +24,6 @@ const (
 	// Signals per tenant: at most one per interval, the last one never lost.
 	publishInterval = 1500 * time.Millisecond
 	publishTimeout  = 2 * time.Second
-	pruneInterval   = time.Hour
-	// DefaultRetentionDays applies without AGENT_SESSION_RETENTION_DAYS.
-	DefaultRetentionDays = 14
 )
 
 type opKind int
@@ -53,14 +48,12 @@ type op struct {
 }
 
 type writer struct {
-	db        *gorm.DB
-	queue     chan op
-	retention time.Duration
-	publish   func(context.Context, string, string)
+	db      *gorm.DB
+	queue   chan op
+	publish func(context.Context, string, string)
 	// inline publishes on the writer's goroutine (tests).
 	inline  bool
 	dropped atomic.Int64
-	pruning atomic.Bool
 
 	counts      map[string]int
 	lastPublish map[string]time.Time
@@ -74,7 +67,9 @@ var (
 
 func enabled() bool { return active.Load() != nil }
 
-// Enable starts recording to db until ctx ends. While a writer runs,
+// Enable starts recording to db until ctx ends, and the hourly retention
+// pass that keeps what each tenant's policy allows (this store's runs and
+// every store registered with RegisterPruner). While a writer runs,
 // calling it again changes nothing.
 func Enable(ctx context.Context, db *gorm.DB) {
 	if db == nil {
@@ -87,16 +82,14 @@ func Enable(ctx context.Context, db *gorm.DB) {
 	}
 	w := newWriter(db)
 	active.Store(w)
+	RegisterPruner(recordedPrunerName, Recorded{DB: db})
 	go w.run(ctx)
+	go runRetention(ctx, db)
 }
 
 func newWriter(db *gorm.DB) *writer {
-	days := DefaultRetentionDays
-	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("AGENT_SESSION_RETENTION_DAYS"))); err == nil && v > 0 {
-		days = v
-	}
 	return &writer{
-		db: db, queue: make(chan op, queueSize), retention: time.Duration(days) * 24 * time.Hour,
+		db: db, queue: make(chan op, queueSize),
 		publish: realtime.Publish, counts: map[string]int{}, lastPublish: map[string]time.Time{}, pending: map[string]bool{},
 	}
 }
@@ -119,8 +112,6 @@ func enqueue(o op) {
 func (w *writer) run(ctx context.Context) {
 	tick := time.NewTicker(publishInterval)
 	defer tick.Stop()
-	prune := time.NewTimer(time.Minute)
-	defer prune.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -132,16 +123,6 @@ func (w *writer) run(ctx context.Context) {
 			w.apply(o)
 		case <-tick.C:
 			w.flushSignals(false)
-		case <-prune.C:
-			// Pruning runs beside the writer so a large delete never stalls
-			// the queue; one prune at a time.
-			if w.pruning.CompareAndSwap(false, true) {
-				go func() {
-					defer w.pruning.Store(false)
-					w.prune()
-				}()
-			}
-			prune.Reset(pruneInterval)
 		}
 	}
 }
@@ -341,58 +322,5 @@ func (w *writer) flushSignals(all bool) {
 	}
 	if len(w.lastPublish) > 5000 {
 		w.lastPublish = map[string]time.Time{}
-	}
-}
-
-// prune drops sessions older than the retention with their events and
-// links, a batch at a time so a large backlog never holds the tables, then
-// events and links left without a session (written after it was pruned).
-func (w *writer) prune() {
-	cutoff := time.Now().Add(-w.retention)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	db := w.db.WithContext(ctx)
-	for range 50 {
-		var rows []models.AgentSession
-		if err := db.Select("id", "tenant_id").Where("updated_at < ?", cutoff).Limit(500).Find(&rows).Error; err != nil {
-			log.Printf("[agentsession] prune: %v", err)
-			return
-		}
-		if len(rows) == 0 {
-			break
-		}
-		byTenant := map[string][]string{}
-		for _, row := range rows {
-			byTenant[row.TenantID] = append(byTenant[row.TenantID], row.ID)
-		}
-		err := db.Transaction(func(tx *gorm.DB) error {
-			for tenantID, ids := range byTenant {
-				// tenant_id first: the delete walks the (tenant, session) index.
-				for _, model := range []any{&models.AgentSessionEvent{}, &models.AgentSessionLink{}} {
-					if err := tx.Where("tenant_id = ? AND session_id IN ?", tenantID, ids).Delete(model).Error; err != nil {
-						return err
-					}
-				}
-				if err := tx.Where("id IN ?", ids).Delete(&models.AgentSession{}).Error; err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			log.Printf("[agentsession] prune: %v", err)
-			return
-		}
-		if len(rows) < 500 {
-			break
-		}
-	}
-	for _, step := range []struct {
-		model  any
-		column string
-	}{{&models.AgentSessionEvent{}, "at"}, {&models.AgentSessionLink{}, "created_at"}} {
-		if err := db.Where(step.column+" < ?", cutoff).Limit(5000).Delete(step.model).Error; err != nil {
-			log.Printf("[agentsession] prune: %v", err)
-		}
 	}
 }

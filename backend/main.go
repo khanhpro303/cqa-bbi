@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/api"
 	"github.com/vietbui/chat-quality-agent/api/handlers"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/browseragent"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
@@ -82,6 +83,9 @@ func main() {
 	agentSessionCtx, stopAgentSessions := context.WithCancel(context.Background())
 	defer stopAgentSessions()
 	agentsession.InstallLinks(db.DB)
+	// Browser tasks keep their own tables: the same per-tenant retention
+	// prunes them, whether or not the browser runner is configured.
+	agentsession.RegisterPruner("browser", browseragent.Store{DB: db.DB})
 	agentsession.Enable(agentSessionCtx, db.DB)
 
 	// Chat memory: record every Zalo OA chatbot turn in MySQL, then summarize
