@@ -1,6 +1,6 @@
 <template>
   <div>
-    <div class="d-flex align-center flex-wrap ga-2 mb-6">
+    <div class="d-flex align-center flex-wrap ga-2 mb-6" :class="{ 'groups-head': currentTab === 'groups' }">
       <h1 class="text-h5 font-weight-bold">{{ $t('nav_crm') }}</h1>
       <v-spacer class="d-none d-sm-block" />
       
@@ -18,17 +18,17 @@
         <v-btn
           v-if="isOwnerOrAdmin"
           ref="managedGroupsBulkButton"
-          color="indigo"
-          variant="tonal"
+          variant="outlined"
+          :aria-label="t('crm_managed_groups_action')"
           prepend-icon="mdi-playlist-check"
           class="text-none"
           data-testid="open-managed-groups"
           aria-haspopup="dialog"
           @click="openManagedGroupsDialog($event)"
         >
-          {{ t('crm_managed_groups_action') }}
+          {{ t('crm_directory_bulk') }}
         </v-btn>
-        <v-btn color="primary" prepend-icon="mdi-plus-box" @click="openCreateGroupDialog()">
+        <v-btn color="primary" prepend-icon="mdi-plus" variant="flat" @click="openCreateGroupDialog()">
           Thêm nhóm mới
         </v-btn>
       </template>
@@ -77,66 +77,64 @@
       
       <!-- TAB 1: CRM GROUPS (GMF) -->
       <v-window-item v-if="canViewCRM" value="groups" class="pt-2">
-        <v-card v-if="showPersonalRoster" :loading="loadingPersonalRoster" class="personal-roster-card mb-4">
-          <div class="personal-roster-header">
-            <div class="personal-roster-heading">
-              <div class="personal-roster-icon" aria-hidden="true">
-                <v-icon color="primary" size="18">mdi-account-group-outline</v-icon>
-              </div>
-              <div class="personal-roster-title-wrap">
-                <h2 class="personal-roster-title">Nhóm Zalo cá nhân chưa gắn mã khách</h2>
-                <v-chip
-                  v-if="!loadingPersonalRoster && !personalRosterError"
-                  size="small"
-                  :color="personalRosterGroups.length ? 'primary' : (personalRosterSearch ? 'grey' : 'success')"
-                  variant="tonal"
-                  class="personal-roster-count font-weight-bold"
-                >
-                  {{ personalRosterGroups.length }}
-                </v-chip>
-              </div>
-            </div>
-
-            <div class="personal-roster-controls">
-              <v-text-field
-                v-model="personalRosterSearch"
-                placeholder="Tìm theo tên hoặc ID nhóm"
-                aria-label="Tìm theo tên hoặc ID nhóm"
-                prepend-inner-icon="mdi-magnify"
-                variant="outlined"
-                density="compact"
-                single-line
-                clearable
-                hide-details
-                maxlength="128"
-                class="personal-roster-search"
-              />
-              <v-btn
-                size="small"
-                color="primary"
-                variant="tonal"
-                prepend-icon="mdi-playlist-check"
-                class="flex-shrink-0"
-                data-testid="crm-open-bulk-link"
-                @click="openBulkLink"
-              >
-                Gắn mã hàng loạt
+        <v-card :loading="loadingGroups" class="directory-card" variant="flat" rounded="lg" elevation="0" border>
+          <div class="directory-header">
+            <div class="directory-switch" role="group" aria-label="Trạng thái nhóm CRM">
+              <v-btn v-for="view in (['active', 'archived'] as const)" :key="view"
+                :prepend-icon="view === 'active' ? 'mdi-account-group-outline' : 'mdi-archive-outline'"
+                :variant="groupView === view ? 'elevated' : 'text'" :color="groupView === view ? 'surface' : undefined"
+                :class="{ 'text-primary': groupView === view }" :aria-pressed="groupView === view"
+                @click="groupView = view">
+                {{ t(view === 'active' ? 'crm_directory_active' : 'crm_directory_archived') }}
               </v-btn>
-              <v-btn
-                :icon="personalRosterExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
-                size="small"
-                variant="text"
-                density="comfortable"
-                color="medium-emphasis"
-                class="flex-shrink-0"
-                :aria-expanded="personalRosterExpanded"
-                :aria-label="personalRosterExpanded ? 'Thu gọn danh sách' : 'Mở rộng danh sách'"
-                @click="personalRosterExpanded = !personalRosterExpanded"
-              />
             </div>
+            <v-btn v-if="showPersonalRoster" class="roster-toggle" variant="text"
+              :aria-expanded="personalRosterExpanded" aria-controls="personal-roster"
+              :aria-label="t('crm_directory_roster')"
+              :title="personalRosterExpanded ? 'Thu gọn danh sách' : 'Mở rộng danh sách'"
+              :append-icon="personalRosterExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
+              @click="personalRosterExpanded = !personalRosterExpanded">
+              <img src="/assets/brand/zalo-logo.svg" width="20" height="20" alt="" class="me-2" />
+              {{ t('crm_directory_roster') }}
+              <span v-if="!loadingPersonalRoster && !personalRosterError" class="personal-roster-count">
+                {{ personalRosterGroups.length }}{{ personalRosterGroups.length === 50 ? '+' : '' }}
+              </span>
+              <v-icon v-if="personalRosterError" end color="error">mdi-alert-circle-outline</v-icon>
+            </v-btn>
+            <p v-if="groupView === 'archived'" class="text-body-2 text-medium-emphasis mt-3">
+              {{ t('crm_directory_notice') }}
+            </p>
           </div>
-
-          <div v-show="personalRosterExpanded">
+          <div v-if="showPersonalRoster" id="personal-roster" v-show="personalRosterExpanded" class="personal-roster-card">
+            <div class="personal-roster-header">
+              <h2 class="personal-roster-title">Nhóm Zalo cá nhân chưa gắn mã khách</h2>
+              <div class="personal-roster-controls">
+                <v-text-field
+                  v-model="personalRosterSearch"
+                  placeholder="Tìm theo tên hoặc ID nhóm"
+                  aria-label="Tìm theo tên hoặc ID nhóm"
+                  prepend-inner-icon="mdi-magnify"
+                  variant="outlined"
+                  density="compact"
+                  single-line
+                  clearable
+                  hide-details
+                  maxlength="128"
+                  class="personal-roster-search"
+                />
+                <v-btn
+                  size="small"
+                  color="primary"
+                  variant="tonal"
+                  prepend-icon="mdi-playlist-check"
+                  class="flex-shrink-0"
+                  data-testid="crm-open-bulk-link"
+                  @click="openBulkLink"
+                >
+                  Gắn mã hàng loạt
+                </v-btn>
+              </div>
+            </div>
             <v-divider />
 
             <div v-if="personalRosterError" class="personal-roster-state personal-roster-state--error" role="alert">
@@ -217,224 +215,71 @@
               </div>
             </template>
           </div>
-        </v-card>
-        <v-card :loading="loadingGroups">
-          <div class="d-flex align-center flex-wrap ga-3 px-3 pt-3">
-            <div class="d-flex flex-wrap ga-2" role="group" aria-label="Trạng thái nhóm CRM">
-              <v-btn
-                size="small"
-                variant="outlined"
-                active-color="primary"
-                prepend-icon="mdi-account-group"
-                :active="groupView === 'active'"
-                :aria-pressed="groupView === 'active'"
-                @click="groupView = 'active'"
-              >
-                Đang hoạt động
+          <CRMGroupDirectory :key="tenantId" :groups="tableGroups" :archived="groupView === 'archived'"
+            :loading="loadingGroups" :codes-of="groupCodes" :is-personal="isPersonalZaloGroup" :member-counts="personalMemberCounts">
+            <template #members="{ group: g }">
+              <v-btn v-if="isPersonalZaloGroup(g) && groupView === 'active'"
+                size="small" :color="personalMemberCountColor(g.id)" variant="text"
+                class="text-none" :loading="personalMemberCountLoading(g.id)" :disabled="personalMemberCountLoading(g.id)"
+                :aria-label="personalMemberCountLabel(g)" :title="personalMemberCountLabel(g)" aria-haspopup="dialog"
+                prepend-icon="mdi-account-group-outline" @click="openPersonalMembersDialog(g, $event)">
+                <span v-if="personalMemberCounts[g.id]?.total != null">
+                  {{ personalMemberCounts[g.id].total }} {{ t('crm_directory_counts') }}
+                </span>
+                <span v-else>{{ t(personalMemberCounts[g.id]?.status === 'unavailable' ? 'crm_directory_failed' : 'crm_directory_pending') }}</span>
+                <v-icon v-if="personalMemberCounts[g.id]?.status === 'stale'" end size="14">mdi-clock-alert-outline</v-icon>
               </v-btn>
-              <v-btn
-                size="small"
-                variant="outlined"
-                active-color="primary"
-                prepend-icon="mdi-archive-outline"
-                :active="groupView === 'archived'"
-                :aria-pressed="groupView === 'archived'"
-                @click="groupView = 'archived'"
-              >
-                Đã lưu trữ
+              <v-chip v-else-if="isPersonalZaloGroup(g)" size="small" variant="tonal" prepend-icon="mdi-archive-outline"
+                :aria-label="`Dữ liệu thành viên ngừng đồng bộ khi nhóm ${g.name} được lưu trữ`">
+                {{ t('crm_directory_no_sync') }}
+              </v-chip>
+              <v-btn v-else-if="groupView === 'active'" size="small" class="text-none member-link" variant="text"
+                :title="t('crm_directory_manage_members')" aria-haspopup="dialog" @click="openManageMembersDialog(g)">
+                <span :aria-label="`${g.employees?.length ?? 0} ${t('crm_directory_staff')}`">
+                  <v-icon start size="16">mdi-account-group-outline</v-icon>{{ g.employees?.length ?? 0 }} {{ t('crm_directory_staff') }}
+                </span>
+                <span class="ms-2" :aria-label="`${g.customers?.length ?? 0} ${t('crm_directory_customer')}`">
+                  · {{ g.customers?.length ?? 0 }} {{ t('crm_directory_customer') }}
+                </span>
               </v-btn>
-            </div>
-            <span v-if="groupView === 'archived'" class="text-caption text-grey-darken-1">
-              Nhóm đã lưu trữ: bot không trả lời, lịch gửi chiến dịch tạm dừng. Thành viên, cấu hình và lịch sử chat, đơn hàng vẫn được giữ.
-            </span>
-          </div>
-          <div class="crm-groups-table-container">
-            <v-table density="compact" class="crm-groups-table">
-              <thead>
-                <tr>
-                  <th scope="col" class="crm-col-name">Tên nhóm</th>
-                  <th scope="col" class="crm-col-desc">Mô tả</th>
-                  <th scope="col" class="crm-col-members">Thành viên</th>
-                  <th scope="col" class="crm-col-date">{{ groupView === 'archived' ? 'Ngày lưu trữ' : 'Ngày tạo' }}</th>
-                  <th scope="col" class="crm-col-actions text-right">Hành động</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="g in tableGroups" :key="g.id">
-                  <td class="crm-col-name py-2">
-                    <div class="crm-group-title-row">
-                      <span class="font-weight-bold text-primary crm-group-name text-truncate" :title="g.name">{{ g.name }}</span>
-                      <v-chip v-if="g.zalo_group_id" size="x-small" color="success" class="font-weight-bold flex-shrink-0" variant="flat"
-                        role="img" :aria-label="isPersonalZaloGroup(g) ? 'Đã liên kết Zalo cá nhân' : 'Đã liên kết Zalo GMF'">
-                        <v-icon size="12">mdi-message-text-outline</v-icon>
-                        <span class="crm-group-zalo-label ms-1">{{ isPersonalZaloGroup(g) ? 'Zalo cá nhân' : 'Zalo GMF' }}</span>
-                      </v-chip>
-                      <v-chip v-if="g.channel" size="x-small" color="blue-grey" class="font-weight-bold crm-group-account" variant="outlined" :title="g.channel.name">
-                        <span class="text-truncate">{{ isPersonalZaloGroup(g) ? g.channel.name : `OA: ${g.channel.name}` }}</span>
-                      </v-chip>
-                      <v-chip
-                        v-if="g.needs_management"
-                        size="x-small"
-                        :color="g.needs_management_explicit ? 'primary' : 'deep-purple'"
-                        variant="tonal"
-                        prepend-icon="mdi-briefcase-account-outline"
-                        class="font-weight-bold flex-shrink-0"
-                        :title="t(g.needs_management_explicit ? 'crm_managed_group_direct_hint' : 'crm_managed_group_inherited_hint')"
-                        :aria-label="`${t('kiotviet_needs_management')}: ${t(g.needs_management_explicit ? 'crm_managed_groups_direct' : 'crm_managed_groups_inherited')}`"
-                      >
-                        {{ t('kiotviet_needs_management') }}
-                        <span v-if="!g.needs_management_explicit" class="ms-1">· {{ t('crm_managed_groups_inherited') }}</span>
-                      </v-chip>
-                      <v-dialog v-if="groupCodes(g).length" max-width="440" scrollable :aria-labelledby="`crm-group-codes-${g.id}`">
-                        <template #activator="{ props: activatorProps }">
-                          <v-btn v-bind="activatorProps" size="x-small" color="indigo" variant="tonal" rounded="pill"
-                            class="crm-group-codes text-none"
-                            :aria-label="`Xem ${groupCodes(g).length} mã khách hàng của ${g.name}`">
-                            <span class="crm-group-code-preview text-truncate">{{ groupCodes(g)[0] }}</span>
-                            <span v-if="groupCodes(g).length > 1" class="ms-1 font-weight-bold">+{{ groupCodes(g).length - 1 }}</span>
-                          </v-btn>
-                        </template>
-                        <template #default="{ isActive }">
-                          <v-card>
-                            <v-card-title :id="`crm-group-codes-${g.id}`">Mã khách hàng</v-card-title>
-                            <v-card-text tabindex="0">
-                              <p class="mb-2 font-weight-medium">{{ g.name }}</p>
-                              <ul class="crm-group-code-list ps-4">
-                                <li v-for="code in groupCodes(g)" :key="code">{{ code }}</li>
-                              </ul>
-                            </v-card-text>
-                            <v-card-actions class="justify-end">
-                              <v-btn @click="isActive.value = false">Đóng</v-btn>
-                            </v-card-actions>
-                          </v-card>
-                        </template>
-                      </v-dialog>
-                      <v-chip v-else-if="g.bot_internal" size="x-small" color="orange-darken-2" variant="tonal" prepend-icon="mdi-shield-account">
-                        Nội bộ
-                      </v-chip>
-                      <v-chip v-else size="x-small" color="grey-darken-1" variant="tonal" prepend-icon="mdi-robot-off-outline">
-                        Chưa phân loại · Bot tắt
-                      </v-chip>
-                    </div>
-                  </td>
-                  <td class="crm-col-desc text-body-2 text-grey-darken-1 py-2">
-                    <div class="crm-desc-text" :title="g.description || undefined">
-                      {{ g.description || '—' }}
-                    </div>
-                  </td>
-                  <td class="crm-col-members py-2">
-                    <div v-if="isPersonalZaloGroup(g) && groupView === 'active'" class="d-flex flex-nowrap ga-1 align-center">
-                      <v-btn
-                        size="small"
-                        :color="personalMemberCountColor(g.id)"
-                        variant="tonal"
-                        class="crm-personal-member-button text-none"
-                        :loading="personalMemberCountLoading(g.id)"
-                        :disabled="personalMemberCountLoading(g.id)"
-                        :aria-label="personalMemberCountLabel(g)"
-                        :title="personalMemberCountLabel(g)"
-                        aria-haspopup="dialog"
-                        @click="openPersonalMembersDialog(g, $event)"
-                      >
-                        <v-icon start size="15">mdi-account-group-outline</v-icon>
-                        <span v-if="personalMemberCounts[g.id]?.total !== null && personalMemberCounts[g.id]?.total !== undefined">
-                          {{ personalMemberCounts[g.id].total }} thành viên
-                        </span>
-                        <span v-else-if="personalMemberCounts[g.id]?.status === 'unavailable'">Chưa lấy được</span>
-                        <span v-else>Đang tải</span>
-                        <v-icon v-if="personalMemberCounts[g.id]?.status === 'stale'" end size="14">mdi-clock-alert-outline</v-icon>
-                      </v-btn>
-                    </div>
-                    <div v-else-if="isPersonalZaloGroup(g)" class="d-flex flex-nowrap ga-1 align-center">
-                      <v-chip
-                        size="small"
-                        color="grey"
-                        variant="tonal"
-                        :aria-label="`Dữ liệu thành viên ngừng đồng bộ khi nhóm ${g.name} được lưu trữ`"
-                      >
-                        <v-icon start size="14">mdi-archive-outline</v-icon>
-                        Không đồng bộ
-                      </v-chip>
-                    </div>
-                    <div v-else class="d-flex flex-nowrap ga-1 align-center">
-                      <v-chip
-                        size="small"
-                        color="blue"
-                        variant="tonal"
-                        class="crm-member-chip"
-                        :title="`${g.employees ? g.employees.length : 0} Nhân viên`"
-                        :aria-label="`${g.employees ? g.employees.length : 0} Nhân viên`"
-                      >
-                        <v-icon start size="14">mdi-badge-account-outline</v-icon>
-                        <span>{{ g.employees ? g.employees.length : 0 }}&nbsp;</span>
-                        <span class="crm-member-label-full">Nhân viên</span>
-                        <span class="crm-member-label-short">NV</span>
-                      </v-chip>
-                      <v-chip
-                        size="small"
-                        color="teal"
-                        variant="tonal"
-                        class="crm-member-chip"
-                        :title="`${g.customers ? g.customers.length : 0} Khách hàng`"
-                        :aria-label="`${g.customers ? g.customers.length : 0} Khách hàng`"
-                      >
-                        <v-icon start size="14">mdi-account-star-outline</v-icon>
-                        <span>{{ g.customers ? g.customers.length : 0 }}&nbsp;</span>
-                        <span class="crm-member-label-full">Khách hàng</span>
-                        <span class="crm-member-label-short">KH</span>
-                      </v-chip>
-                    </div>
-                  </td>
-                  <td class="crm-col-date text-caption py-2">{{ new Date(groupView === 'archived' && g.archived_at ? g.archived_at : g.created_at).toLocaleDateString() }}</td>
-                  <td class="crm-col-actions py-2">
-                    <div v-if="groupView === 'archived'" class="crm-group-actions d-flex align-center justify-end flex-nowrap ga-1">
-                      <v-btn icon="mdi-archive-arrow-up-outline" size="small" density="comfortable" variant="text" color="success" :loading="groupBusyId === g.id" @click="restoreGroup(g)" title="Khôi phục nhóm" />
-                      <v-btn v-if="isOwner" icon="mdi-delete-forever" size="small" density="comfortable" variant="text" color="error" @click="openPurgeDialog(g)" title="Xoá vĩnh viễn" />
-                    </div>
-                    <div v-else class="crm-group-actions d-flex align-center justify-end flex-nowrap ga-1">
-                      <v-btn v-if="!isPersonalZaloGroup(g) && g.zalo_group_link" icon="mdi-qrcode" size="small" density="comfortable" variant="text" color="success" @click="showGroupQR(g)" title="QR / Link nhóm Zalo" />
-                      <v-btn v-if="!isPersonalZaloGroup(g)" icon="mdi-account-cog" size="small" density="comfortable" variant="text" color="teal" @click="openManageMembersDialog(g)" title="Quản lý thành viên" />
-                      <v-btn
-                        v-if="canEditCRM && isOwnerOrAdmin && (g.zalo_group_id || g.needs_management_explicit)"
-                        :icon="g.needs_management_explicit ? 'mdi-briefcase-minus-outline' : 'mdi-briefcase-plus-outline'"
-                        size="small"
-                        density="comfortable"
-                        variant="text"
-                        :color="g.needs_management_explicit ? 'warning' : 'primary'"
-                        :title="t(g.needs_management_explicit ? 'crm_managed_group_quick_remove_action' : 'crm_managed_group_quick_action', { group: g.name })"
-                        :aria-label="t(g.needs_management_explicit ? 'crm_managed_group_quick_remove_action' : 'crm_managed_group_quick_action', { group: g.name })"
-                        aria-haspopup="dialog"
-                        @click="openManagedGroupsDialog($event, g.id)"
-                      />
-                      <v-btn
-                        v-if="g.zalo_group_id && (!g.bot_internal || g.owner_count)"
-                        :icon="g.owner_count ? 'mdi-account-tie' : 'mdi-account-tie-outline'"
-                        size="small"
-                        density="comfortable"
-                        variant="text"
-                        :color="g.owner_count ? 'primary' : 'grey-darken-1'"
-                        :title="g.owner_count ? `Chủ nhóm: ${g.owner_count} người (nhóm nhận đơn không giá)` : 'Chủ nhóm (gửi đơn có giá riêng cho chủ)'"
-                        :aria-label="`Chủ nhóm của ${g.name}`"
-                        aria-haspopup="dialog"
-                        data-testid="crm-group-owners-btn"
-                        @click="openOwnersDialog(g)"
-                      />
-                      <v-btn icon="mdi-shield-lock-outline" size="small" density="comfortable" variant="text" color="indigo" @click="openGroupPermissionsDialog(g)" title="Phân quyền Endpoint & Sơ đồ live" />
-                      <v-btn icon="mdi-pencil" size="small" density="comfortable" variant="text" color="blue" @click="openEditGroupDialog(g)" title="Sửa nhóm" />
-                      <v-btn v-if="isOwner && g.zalo_group_id && !isPersonalZaloGroup(g)" icon="mdi-broom" size="small" density="comfortable" variant="text" color="orange-darken-2" :loading="clearingSessionId === g.id" @click="clearGroupSession(g)" title="Xoá sạch cache phiên chat của nhóm GMF" />
-                      <v-btn icon="mdi-archive-arrow-down-outline" size="small" density="comfortable" variant="text" color="error" :loading="groupBusyId === g.id" @click="archiveGroup(g)" title="Lưu trữ nhóm (thay cho xoá)" />
-                    </div>
-                  </td>
-                </tr>
-                <tr v-if="tableGroups.length === 0 && !loadingGroups">
-                  <td colspan="5" class="text-center py-8 text-grey text-body-2">
-                    <v-icon size="40" color="grey-lighten-1" class="mb-2">mdi-account-group-outline</v-icon>
-                    <div>{{ groupView === 'archived' ? 'Chưa có nhóm nào được lưu trữ.' : 'Chưa có nhóm CRM nào được tạo.' }}</div>
-                  </td>
-                </tr>
-              </tbody>
-            </v-table>
-          </div>
+              <span v-else class="text-caption">
+                {{ g.employees?.length ?? 0 }} {{ t('crm_directory_staff') }} · {{ g.customers?.length ?? 0 }} {{ t('crm_directory_customer') }}
+              </span>
+            </template>
+            <template #actions="{ group: g }">
+              <template v-if="groupView === 'archived'">
+                <v-btn v-if="canEditCRM" prepend-icon="mdi-archive-arrow-up-outline" variant="text" color="success"
+                  :loading="groupBusyId === g.id" @click="restoreGroup(g)">{{ t('crm_directory_restore') }}</v-btn>
+                <v-btn v-if="isOwner" prepend-icon="mdi-delete-forever" variant="text" color="error"
+                  @click="openPurgeDialog(g)">{{ t('crm_directory_purge') }}</v-btn>
+              </template>
+              <template v-else>
+                <v-btn v-if="canEditCRM" prepend-icon="mdi-pencil-outline" variant="tonal" color="primary"
+                  :title="t('crm_directory_edit')" @click="openEditGroupDialog(g)">{{ t('crm_directory_edit') }}</v-btn>
+                <v-btn v-if="!isPersonalZaloGroup(g) && g.zalo_group_link" prepend-icon="mdi-qrcode" variant="text"
+                  @click="showGroupQR(g)">{{ t('crm_directory_qr') }}</v-btn>
+                <v-btn v-if="g.zalo_group_id && (!g.bot_internal || g.owner_count)" prepend-icon="mdi-account-tie-outline"
+                  variant="text" :aria-label="`Chủ nhóm của ${g.name}`" aria-haspopup="dialog" data-testid="crm-group-owners-btn"
+                  :title="g.owner_count ? `Chủ nhóm: ${g.owner_count} người (nhóm nhận đơn không giá)` : 'Chủ nhóm (gửi đơn có giá riêng cho chủ)'"
+                  @click="openOwnersDialog(g)">
+                  {{ t('crm_directory_owners') }}<span v-if="g.owner_count" class="ms-1">({{ g.owner_count }})</span>
+                </v-btn>
+                <v-btn prepend-icon="mdi-shield-lock-outline" variant="text" title="Phân quyền Endpoint & Sơ đồ live"
+                  @click="openGroupPermissionsDialog(g)">{{ t('crm_directory_permissions') }}</v-btn>
+                <v-btn v-if="canEditCRM && isOwnerOrAdmin && (g.zalo_group_id || g.needs_management_explicit)"
+                  :prepend-icon="g.needs_management_explicit ? 'mdi-briefcase-minus-outline' : 'mdi-briefcase-plus-outline'"
+                  variant="text" aria-haspopup="dialog"
+                  :aria-label="t(g.needs_management_explicit ? 'crm_managed_group_quick_remove_action' : 'crm_managed_group_quick_action', { group: g.name })"
+                  @click="openManagedGroupsDialog($event, g.id)">
+                  {{ t(g.needs_management_explicit ? 'crm_directory_unmark' : 'crm_directory_mark') }}
+                </v-btn>
+                <v-btn v-if="isOwner && g.zalo_group_id && !isPersonalZaloGroup(g)" prepend-icon="mdi-broom"
+                  variant="text" :loading="clearingSessionId === g.id" @click="clearGroupSession(g)">{{ t('crm_directory_clear') }}</v-btn>
+                <v-btn v-if="canEditCRM" prepend-icon="mdi-archive-arrow-down-outline" variant="text" color="error"
+                  :loading="groupBusyId === g.id" @click="archiveGroup(g)">{{ t('crm_directory_archive') }}</v-btn>
+              </template>
+            </template>
+          </CRMGroupDirectory>
         </v-card>
       </v-window-item>
 
@@ -1970,6 +1815,7 @@ import CRMPromotions from '../components/crm/CRMPromotions.vue'
 import PersonalZaloBulkLinkDialog from '../components/crm/PersonalZaloBulkLinkDialog.vue'
 import CustomerKiotVietDialog from '../components/crm/CustomerKiotVietDialog.vue'
 import ManagedGroupsDialog from '../components/crm/ManagedGroupsDialog.vue'
+import CRMGroupDirectory from '../components/crm/CRMGroupDirectory.vue'
 import CRMGroupOwnersDialog from '../components/crm/CRMGroupOwnersDialog.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
@@ -2042,7 +1888,14 @@ const personalRosterSearch = ref('')
 const personalRosterError = ref(false)
 const loadingPersonalRoster = ref(false)
 const personalRosterRevision = ref(0)
-const personalRosterExpanded = ref(true)
+const personalRosterPreference = ref<boolean>()
+const personalRosterExpanded = computed({
+  get: () => personalRosterPreference.value ?? (!groups.value.length && !loadingGroups.value),
+  set: (expanded: boolean) => {
+    personalRosterPreference.value = expanded
+    if (!expanded) personalRosterSearch.value = ''
+  },
+})
 const groupSource = ref<'oa' | 'personal'>('oa')
 const personalConversationID = ref<string | null>(null)
 const selectedPersonalGroup = ref<SyncedPersonalGroup | null>(null)
@@ -2268,6 +2121,9 @@ const customerForKiotViet = ref<{
 } | null>(null)
 
 watch(tenantId, () => {
+  archivedGroups.value = []
+  personalRosterSearch.value = ''
+  personalRosterPreference.value = undefined
   managedGroupsDialog.value = false
   customerKiotVietDialog.value = false
   customerForKiotViet.value = null
@@ -3535,6 +3391,9 @@ function getGroupBrands(resource: string): string {
 }
 
 .personal-roster-card {
+  margin: 0 18px 16px;
+  border: 1px solid rgba(var(--v-border-color), .12);
+  border-radius: 10px;
   overflow: hidden;
 }
 
@@ -3547,33 +3406,6 @@ function getGroupBrands(resource: string): string {
   padding: 12px 16px;
 }
 
-.personal-roster-heading {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  flex: 1 1 260px;
-}
-
-.personal-roster-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  background: rgba(var(--v-theme-primary), 0.1);
-  flex-shrink: 0;
-}
-
-.personal-roster-title-wrap {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-  min-width: 0;
-}
-
 .personal-roster-title {
   margin: 0;
   font-size: 1rem;
@@ -3584,9 +3416,14 @@ function getGroupBrands(resource: string): string {
 }
 
 .personal-roster-count {
-  font-size: 0.75rem;
-  height: 22px;
+  margin-left: 8px;
+  font-size: .75rem;
+  font-weight: 600;
+  line-height: 21px;
+  border-radius: 12px;
   padding: 0 8px;
+  background: rgba(var(--v-theme-primary), .08);
+  color: rgb(var(--v-theme-primary));
 }
 
 .personal-roster-controls {
@@ -3790,127 +3627,63 @@ function getGroupBrands(resource: string): string {
   border-radius: 4px;
 }
 
-.crm-groups-table-container {
-  container-type: inline-size;
-  container-name: crm-groups;
+.directory-card, .groups-head {
+  font-family: system-ui, sans-serif;
 }
-
-.crm-groups-table :deep(thead th) {
-  white-space: nowrap;
+.directory-card {
+  border-radius: 14px;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, .035) !important;
 }
-
-.crm-groups-table :deep(th),
-.crm-groups-table :deep(td) {
-  padding-inline: 12px;
-}
-
-.crm-groups-table :deep(th:first-child),
-.crm-groups-table :deep(td:first-child) {
-  padding-inline-start: 16px;
-}
-
-.crm-groups-table :deep(th:last-child),
-.crm-groups-table :deep(td:last-child) {
-  padding-inline-end: 16px;
-}
-
-.crm-col-name {
-  min-width: 300px;
-}
-
-.crm-group-title-row {
-  container-type: inline-size;
+.groups-head h1 { margin: 0; }
+.groups-head .v-btn, .roster-toggle { letter-spacing: normal; text-transform: none; }
+.groups-head .v-btn--variant-outlined { border-color: rgba(var(--v-border-color), .18); }
+.directory-header {
+  padding: 18px 20px 16px;
   display: flex;
+  justify-content: space-between;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.directory-header p { width: 100%; margin: 0; }
+.directory-switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  padding: 4px;
+  border-radius: 11px;
+  background: rgba(var(--v-theme-on-surface), .055);
+}
+.directory-switch .v-btn {
+  font-size: .875rem;
+  text-transform: none;
+  letter-spacing: normal;
+  box-shadow: none;
+}
+.directory-switch .v-btn[aria-pressed="true"] {
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .13);
+}
+@media (max-width: 640px) {
+  .groups-head { margin-bottom: 8px !important; }
+  .groups-head h1 { width: 100%; margin-bottom: 4px; }
+  .groups-head .v-btn { padding-inline: 10px; font-size: .8125rem; }
+  .directory-header { padding: 10px 12px 8px; justify-content: center; }
+  .personal-roster-card { margin-inline: 12px; }
+  .roster-toggle { width: 100%; }
+  .directory-switch { display: flex; width: 100%; }
+  .directory-switch .v-btn { flex-grow: 1; padding: 0 8px; font-size: .8125rem; }
+  .personal-roster-controls { flex-wrap: wrap; }
+  .personal-roster-search { flex: 1 1 100%; }
 }
 
-.crm-group-name {
-  min-width: 0;
-  line-height: 1.35;
+@media (max-width: 370px) {
+  .directory-switch :deep(.v-btn__prepend) { display: none; }
+  .groups-head .v-btn { font-size: .75rem; padding-inline: 8px; }
+  .personal-roster-list :deep(.v-list-item__append) { grid-column: 2; margin: 8px 0 0; }
 }
-
-.crm-group-account {
-  max-width: min(25%, 8rem);
-}
-
-.crm-group-account :deep(.v-chip__content) {
-  min-width: 0;
-}
-
-.crm-group-codes {
-  flex-shrink: 0;
-  min-width: 0;
-  padding-inline: 8px;
-}
-
-.crm-group-code-preview {
-  max-width: clamp(3rem, 20cqi, 8rem);
-}
-
-.crm-group-code-list {
-  overflow-wrap: anywhere;
-}
-
-@container (max-width: 360px) {
-  .crm-group-zalo-label {
-    display: none;
-  }
-}
-
-.crm-col-desc {
-  width: 22%;
-  min-width: 170px;
-  max-width: 300px;
-}
-
-.crm-desc-text {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  line-height: 1.4;
-}
-
-.crm-col-members,
-.crm-col-date,
-.crm-col-actions {
-  width: 1%;
-  white-space: nowrap;
-}
-
-.crm-member-chip {
-  flex-shrink: 0;
-}
-
-.crm-personal-member-button {
-  min-width: 0;
-  white-space: nowrap;
-}
-
 .personal-member-summary {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.crm-member-label-full {
-  display: none;
-}
-
-.crm-member-label-short {
-  display: inline;
-}
-
-@container crm-groups (min-width: 1120px) {
-  .crm-member-label-full {
-    display: inline;
-  }
-
-  .crm-member-label-short {
-    display: none;
-  }
 }
 .v-list-item {
   border-bottom: 1px solid rgba(0, 0, 0, 0.05);
