@@ -17,6 +17,8 @@ Sandbox (`sandbox.goship.io`) dùng token sandbox riêng và **không gửi webh
 
 ## 2. Cấu hình trong CQA
 
+Không cần bật gì thêm: mọi công ty (tenant) có quyền **Đơn hàng** đều thấy menu **Giao hàng Dropship**. Giống KiotViet hay SePay, khi công ty lưu kết nối hãng vận chuyển đầu tiên, webhook, thông báo hành trình và công cụ AI `lookup_shipment` tự chạy cho công ty đó. Không cần sửa biến môi trường trên máy chủ.
+
 Trang **Giao hàng Dropship > Kết nối hãng vận chuyển** (chỉ owner/admin):
 
 1. Ở thẻ **Goship**, nhập Token API và Client Secret, chọn môi trường, bấm **Lưu kết nối**.

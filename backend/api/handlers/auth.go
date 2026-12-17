@@ -446,9 +446,11 @@ func GetTenantMe(c *gin.Context) {
 	role := middleware.GetTenantRole(c)
 	perms := c.GetString("tenant_permissions")
 	c.JSON(http.StatusOK, gin.H{
-		"role":             role,
-		"permissions":      perms,
-		"dropship_enabled": dropship.TenantEnabled(middleware.GetTenantID(c)),
+		"role":        role,
+		"permissions": perms,
+		// Only the server-named accounting tenant books paid orders with
+		// Cloudify vouchers; others track carrier shipments.
+		"dropship_accounting": dropship.AccountingTenant(middleware.GetTenantID(c)),
 	})
 }
 

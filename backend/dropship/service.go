@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/crmowners"
+	cqadb "github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -383,9 +384,30 @@ func (s *Service) List(ctx context.Context, tenant, reference string) ([]models.
 	return rows, err
 }
 
-// TenantEnabled restricts the dropship routes and UI to the configured BBI tenant.
-func TenantEnabled(tenant string) bool {
+// TenantConnected reports a tenant that has saved a carrier connection. Like
+// KiotViet and SePay, shipping needs no switch: once a company connects a
+// carrier, its webhooks, notices and the AI shipment tool run. The accounting
+// tenant the server names counts as connected.
+func TenantConnected(tenant string) bool {
+	return tenantConnected(cqadb.DB, tenant)
+}
+
+// AccountingTenant reports the one tenant the server lets book paid orders
+// with Cloudify vouchers. Other tenants track their carrier shipments.
+func AccountingTenant(tenant string) bool {
 	return bbiProductionTenant(tenant)
+}
+
+func tenantConnected(database *gorm.DB, tenant string) bool {
+	if bbiProductionTenant(tenant) {
+		return true
+	}
+	if database == nil || strings.TrimSpace(tenant) == "" {
+		return false
+	}
+	var ids []string
+	err := database.Model(&models.DropshipConnection{}).Where("tenant_id = ?", tenant).Limit(1).Pluck("id", &ids).Error
+	return err == nil && len(ids) > 0
 }
 
 // The BBI accounting profile may only be used by its server-configured CQA tenant.

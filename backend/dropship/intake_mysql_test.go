@@ -211,10 +211,6 @@ func TestCarrierInboxMySQL(t *testing.T) {
 		body, _ := json.Marshal(map[string]any{"OrderCode": code, "Status": "delivered", "Fee": map[string]int{"Total": 99999}})
 		return service.Webhook(ctx, connection.ID, WebhookRequest{ContentType: "application/json", Authorization: "", SharedSecret: webhookKey, Body: body})
 	}
-	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", uuid.NewString())
-	if err := send("APP-001"); !errors.Is(err, errMissing) {
-		t.Fatalf("callbacks must stay unavailable outside the enabled tenant: %v", err)
-	}
 	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", tenant)
 	for _, credential := range []string{"", uuid.NewString()} {
 		err := service.Webhook(ctx, connection.ID, WebhookRequest{ContentType: "application/json", Authorization: "", SharedSecret: credential, Body: []byte(`{"OrderCode":"APP-001"}`)})

@@ -10,7 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func TestDropshipRoutesMatchTenantCapability(t *testing.T) {
+func TestDropshipRoutesOpenToEveryTenant(t *testing.T) {
 	const bbi = "46061ef9-59a2-4383-a9ad-7b9def4a95e5"
 	const other = "02028756-2929-49d4-b055-ced1deb99b56"
 
@@ -25,7 +25,7 @@ func TestDropshipRoutesMatchTenantCapability(t *testing.T) {
 
 	for _, tc := range []struct {
 		name, configured, tenant string
-		enabled                  bool
+		accounting               bool
 	}{
 		{"unset", "", bbi, false},
 		{"malformed", "invalid", bbi, false},
@@ -39,23 +39,19 @@ func TestDropshipRoutesMatchTenantCapability(t *testing.T) {
 			status := httptest.NewRecorder()
 			router.ServeHTTP(status, httptest.NewRequest(http.MethodGet, path+"/me", nil))
 			var body struct {
-				DropshipEnabled *bool `json:"dropship_enabled"`
+				Accounting *bool `json:"dropship_accounting"`
 			}
-			if err := json.Unmarshal(status.Body.Bytes(), &body); status.Code != http.StatusOK || err != nil || body.DropshipEnabled == nil || *body.DropshipEnabled != tc.enabled {
+			if err := json.Unmarshal(status.Body.Bytes(), &body); status.Code != http.StatusOK || err != nil || body.Accounting == nil || *body.Accounting != tc.accounting {
 				t.Fatalf("unexpected tenant capability: %d %s", status.Code, status.Body)
 			}
 
+			// Every tenant reaches the shipping API; a bad body is the only refusal.
 			response := httptest.NewRecorder()
 			request := httptest.NewRequest(http.MethodPost, path+"/dropship/shipments", strings.NewReader("{"))
 			request.Header.Set("Content-Type", "application/json")
 			router.ServeHTTP(response, request)
-
-			want := http.StatusNotFound
-			if tc.enabled {
-				want = http.StatusBadRequest
-			}
-			if response.Code != want {
-				t.Fatalf("dropship route status %d, want %d", response.Code, want)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("dropship route status %d, want %d", response.Code, http.StatusBadRequest)
 			}
 		})
 	}
