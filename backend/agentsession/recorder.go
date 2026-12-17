@@ -82,6 +82,8 @@ const (
 	maxInput  = 2000
 	maxOutput = 1500
 	maxAnswer = 4000
+	// maxError bounds an error's text: upstream bodies stay out.
+	maxError = 600
 )
 
 // Meta labels a run: who asked, from where, which agent answered. Empty
@@ -192,9 +194,7 @@ func Attach(tenantID, key string, meta Meta) *Run {
 	if tenantID == "" || key == "" || !enabled() {
 		return nil
 	}
-	if meta.Source == "" {
-		meta.Source = SourceChat
-	}
+	// No source here: the runtime's Start names it (a lone call reads as chat).
 	r := &Run{tenantID: tenantID, id: sessionID(tenantID, key)}
 	enqueue(op{kind: opAttach, tenantID: tenantID, sessionID: r.id, meta: meta, at: time.Now()})
 	return r
@@ -212,11 +212,25 @@ func (r *Run) Event(e Event) {
 		TenantID: r.tenantID, SessionID: r.id, At: e.At,
 		Kind: clipRunes(e.Kind, 16), Name: clipRunes(e.Name, 64), Tool: clipRunes(e.Tool, 96), Status: clipRunes(e.Status, 16),
 		DurationMS: int(max(0, e.Duration.Milliseconds())),
-		Text:       clipRunes(strings.TrimSpace(e.Text), maxText),
+		Text:       clipRunes(strings.TrimSpace(e.Text), textLimit(e.Kind)),
 		Input:      encodeInput(e.Input),
 		Output:     clipRunes(strings.TrimSpace(e.Output), maxOutput),
 	}
 	enqueue(op{kind: opEvent, tenantID: r.tenantID, sessionID: r.id, event: row, at: e.At})
+}
+
+// textLimit: the request and the answer show whole, as the run keeps them.
+func textLimit(kind string) int {
+	switch kind {
+	case KindRequest:
+		return maxBrief
+	case KindAnswer:
+		return maxAnswer
+	case KindError:
+		return maxError
+	default:
+		return maxText
+	}
 }
 
 // Finish records the run's end: its answer, or the error that ended it.
@@ -244,6 +258,23 @@ func (r *Run) Link(kind, refID string) {
 }
 
 type runKey struct{}
+
+type sourceKey struct{}
+
+// WithSource names where the runs started under ctx come from: the test
+// consoles mark their turns SourceConsole. Unmarked runs are chat turns.
+func WithSource(ctx context.Context, source string) context.Context {
+	return context.WithValue(ctx, sourceKey{}, source)
+}
+
+// SourceFrom returns the source set with WithSource, or "".
+func SourceFrom(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	source, _ := ctx.Value(sourceKey{}).(string)
+	return source
+}
 
 // WithRun makes r the run of the work done under ctx.
 func WithRun(ctx context.Context, r *Run) context.Context {
@@ -323,7 +354,8 @@ func encodeInput(v any) string {
 		return ""
 	}
 	if json.Unmarshal(raw, &decoded) != nil {
-		return clipRunes(string(raw), maxInput)
+		// Not JSON: its secrets cannot be told apart, so it is not kept.
+		return ""
 	}
 	out, err := json.Marshal(redact(decoded))
 	if err != nil || string(out) == "null" || string(out) == "{}" {

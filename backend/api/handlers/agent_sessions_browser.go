@@ -305,7 +305,9 @@ func browserEvents(task models.BrowserTask, steps []models.BrowserTaskStep, logs
 		case "planned":
 			e.Kind, e.Input = agentsession.KindPlan, plans[row.Revision]
 		case "tool":
-			e.Kind, e.Tool, e.Status, e.Step = agentsession.KindTool, row.Detail, agentsession.StatusOK, key
+			// Logged when the call is reserved, before it runs: it says the
+			// call was made, not how it went (the step's check says that).
+			e.Kind, e.Tool, e.Step = agentsession.KindTool, row.Detail, key
 		case "checkpoint":
 			e.Kind, e.Status, e.Step, e.Text = agentsession.KindCheck, agentsession.StatusOK, key, goals[key]
 			e.Name = "verified_" + row.Detail

@@ -14,6 +14,7 @@ import (
 // for this turn and is read without checking its signature: the labels are
 // shown to managers and decide nothing.
 func AgentRunMeta(ctx context.Context, permissionToken string, meta agentsession.Meta) agentsession.Meta {
+	fill(&meta.Source, agentsession.SourceFrom(ctx))
 	if p := peekPermissionToken(permissionToken); p != nil {
 		meta = PermissionRunMeta(p, meta)
 	}
@@ -32,9 +33,6 @@ func AgentRunMeta(ctx context.Context, permissionToken string, meta agentsession
 func PermissionRunMeta(p *GroupPermissionContext, meta agentsession.Meta) agentsession.Meta {
 	if p == nil {
 		return meta
-	}
-	if meta.Source == "" && p.DryRun {
-		meta.Source = agentsession.SourceConsole
 	}
 	fill(&meta.ChannelID, p.ChannelID)
 	fill(&meta.RequesterID, p.ZaloUserID)

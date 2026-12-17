@@ -102,11 +102,17 @@ var _ agents.Runtime = (*Runtime)(nil)
 // notes, the calls it answers itself and the outcome.
 func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult, error) {
 	agent := in.Agent
-	rec := agentsession.Start(agent.TenantID, agentsession.TokenKey(in.PermissionToken), engine.AgentRunMeta(ctx, in.PermissionToken, agentsession.Meta{
+	meta := engine.AgentRunMeta(ctx, in.PermissionToken, agentsession.Meta{
 		Runtime: agentsession.RuntimeNative, AgentID: agent.ID, AgentKey: agent.Key, Tier: in.Tier,
 		Model: agentsession.ModelLabel(agent.Provider, agent.Model), ConversationKey: in.SessionID,
-		RequesterID: in.SenderID, CustomerCode: in.CustomerCode, Brief: in.Input,
-	}))
+		CustomerCode: in.CustomerCode, Brief: in.Input,
+	})
+	// The token and billing scope name the person; the caller's sender id
+	// (a flow scope on personal Zalo) only fills a gap.
+	if meta.RequesterID == "" {
+		meta.RequesterID = in.SenderID
+	}
+	rec := agentsession.Start(agent.TenantID, agentsession.TokenKey(in.PermissionToken), meta)
 	res, err := r.run(agentsession.WithRun(ctx, rec), in, rec)
 	out := agentsession.Outcome{Answer: res.Text, Err: err, Provider: res.Usage.Provider, Model: res.Usage.Model,
 		InputTokens: res.Usage.InputTokens, OutputTokens: res.Usage.OutputTokens, CostUSD: res.Usage.ReportedCostUSD}

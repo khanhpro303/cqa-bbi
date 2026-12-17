@@ -62,18 +62,17 @@ func (r Recorded) hiddenKinds(v Viewer) []string {
 }
 
 // scope keeps the runs of agents the viewer may read: runs with no agent,
-// and runs of a live agent whose kind is not hidden.
+// and runs of a live agent whose kind is not hidden. A run is judged by the
+// agent id it recorded (the writer resolves a Langflow run's key to it), so
+// an agent that reuses a deleted agent's key never opens its runs.
 func (r Recorded) scope(ctx context.Context, db *gorm.DB, v Viewer) *gorm.DB {
 	kinds := r.hiddenKinds(v)
 	if len(kinds) == 0 {
 		return db
 	}
-	allowed := func(column string) *gorm.DB {
-		return r.DB.WithContext(ctx).Model(&models.AIAgent{}).Select(column).
-			Where("tenant_id = ? AND kind NOT IN ?", v.TenantID, kinds)
-	}
-	return db.Where("(agent_id = '' AND agent_key = '') OR agent_id IN (?) OR (agent_id = '' AND agent_key IN (?))",
-		allowed("id"), allowed("`key`"))
+	allowed := r.DB.WithContext(ctx).Model(&models.AIAgent{}).Select("id").
+		Where("tenant_id = ? AND kind NOT IN ?", v.TenantID, kinds)
+	return db.Where("(agent_id = '' AND agent_key = '') OR agent_id IN (?)", allowed)
 }
 
 func (r Recorded) List(ctx context.Context, v Viewer, q Query) ([]Session, error) {
@@ -83,7 +82,12 @@ func (r Recorded) List(ctx context.Context, v Viewer, q Query) ([]Session, error
 	db := r.DB.WithContext(ctx).Model(&models.AgentSession{}).
 		Omit("brief", "answer").Where("tenant_id = ?", v.TenantID)
 	db = r.scope(ctx, db, v)
-	if q.Source != "" {
+	switch q.Source {
+	case "":
+	case SourceChat:
+		// A lone tool call records no source: it reads as chat.
+		db = db.Where("source IN ?", []string{SourceChat, ""})
+	default:
 		db = db.Where("source = ?", q.Source)
 	}
 	stale := time.Now().Add(-staleAfter)
@@ -198,6 +202,9 @@ func recordedSession(row models.AgentSession) Session {
 	}
 	if s.Title == "" {
 		s.Title = TitleOf(row.Brief)
+	}
+	if s.Source == "" {
+		s.Source = SourceChat
 	}
 	if row.RequesterID != "" || row.RequesterName != "" {
 		kind := "customer"

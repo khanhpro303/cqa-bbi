@@ -272,3 +272,59 @@ func TestRecordedHidesAgentKindsWithoutTheirGrantMySQL(t *testing.T) {
 		t.Fatalf("owner sees %d of %d runs", len(rows), len(runs))
 	}
 }
+
+// Edges Codex found: a lone MCP call, a Langflow run known by key, a long
+// answer, a run with no source.
+func TestRecordedRunEdgesMySQL(t *testing.T) {
+	db := mysqlDB(t)
+	flush, _ := testWriter(t, db)
+	tenant := uuid.NewString()
+	ctx := context.Background()
+	sales := models.AIAgent{ID: uuid.NewString(), TenantID: tenant, Key: "ban-hang-" + tenant[:8], Kind: "sales", Name: "Bán hàng", Runtime: RuntimeLangflow, Tools: "[]", KnowledgeTags: "[]", Options: "{}"}
+	for _, row := range []any{&models.Tenant{ID: tenant, Name: "T", Slug: "t-" + tenant, Settings: "{}"}, &sales} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	lone := Attach(tenant, "pt:lone", Meta{})
+	lone.Event(Event{Kind: KindTool, Tool: "lookup_order", Status: StatusOK})
+	long := strings.Repeat("đ", 3500)
+	byKey := Start(tenant, "pt:flow", Meta{Runtime: RuntimeLangflow, AgentKey: sales.Key, Brief: "Báo giá lô hàng"})
+	byKey.Finish(Outcome{Answer: long})
+	flush()
+
+	owner := Viewer{TenantID: tenant, Can: func(string, string) bool { return true }}
+	provider := Recorded{DB: db, KindPermissions: map[string]string{"sales": "sales_agent_management"}}
+	s, _, err := provider.Get(ctx, owner, lone.ID())
+	if err != nil || s.Status != StatusSucceeded || s.Source != SourceChat || s.EndedAt == nil {
+		t.Fatalf("lone call = %+v, %v", s, err)
+	}
+	if rows, _ := provider.List(ctx, owner, Query{Source: SourceChat, Limit: 10}); len(rows) != 2 {
+		t.Fatalf("chat filter = %d rows", len(rows))
+	}
+	// A runtime that starts after its first tool call still runs.
+	Start(tenant, "pt:lone", Meta{Brief: "Đơn DH1?"})
+	flush()
+	if s, _, _ := provider.Get(ctx, owner, lone.ID()); s.Status != StatusRunning || s.EndedAt != nil {
+		t.Fatalf("started run = %+v", s)
+	}
+
+	s, events, err := provider.Get(ctx, owner, byKey.ID())
+	if err != nil || s.Agent.ID != sales.ID {
+		t.Fatalf("langflow run = %+v, %v", s, err)
+	}
+	if last := events[len(events)-1]; last.Kind != KindAnswer || len([]rune(last.Text)) != 3500 {
+		t.Fatalf("answer event kept %d runes", len([]rune(last.Text)))
+	}
+	// The sales agent is deleted and its key reused by an ordinary agent:
+	// its runs stay closed to a viewer without the sales grant.
+	db.Delete(&sales)
+	reuse := models.AIAgent{ID: uuid.NewString(), TenantID: tenant, Key: sales.Key, Name: "Thường", Runtime: RuntimeLangflow, Tools: "[]", KnowledgeTags: "[]", Options: "{}"}
+	if err := db.Create(&reuse).Error; err != nil {
+		t.Fatal(err)
+	}
+	admin := Viewer{TenantID: tenant, Can: func(p, _ string) bool { return p != "sales_agent_management" }}
+	if _, _, err := provider.Get(ctx, admin, byKey.ID()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("old sales run opened by a reused key: %v", err)
+	}
+}

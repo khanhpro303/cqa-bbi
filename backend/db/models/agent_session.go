@@ -56,7 +56,7 @@ type AgentSessionEvent struct {
 	ID         uint64    `gorm:"primaryKey"`
 	TenantID   string    `gorm:"type:char(36);not null;index:idx_agent_session_events,priority:1"`
 	SessionID  string    `gorm:"type:char(32);not null;index:idx_agent_session_events,priority:2"`
-	At         time.Time `gorm:"type:datetime(3);not null;index:idx_agent_session_events,priority:3"`
+	At         time.Time `gorm:"type:datetime(3);not null;index:idx_agent_session_events,priority:3;index:idx_agent_session_event_prune"`
 	Kind       string    `gorm:"type:varchar(16);not null"`
 	Name       string    `gorm:"type:varchar(64);not null;default:''"`
 	Tool       string    `gorm:"type:varchar(96);not null;default:''"`
@@ -74,5 +74,5 @@ type AgentSessionLink struct {
 	SessionID string    `gorm:"type:char(32);primaryKey"`
 	Kind      string    `gorm:"type:varchar(24);primaryKey"`
 	RefID     string    `gorm:"type:varchar(64);primaryKey"`
-	CreatedAt time.Time `gorm:"not null"`
+	CreatedAt time.Time `gorm:"not null;index:idx_agent_session_link_prune"`
 }

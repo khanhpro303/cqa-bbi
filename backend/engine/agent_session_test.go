@@ -24,9 +24,24 @@ func TestAgentRunMetaLabelsTheTurn(t *testing.T) {
 		t.Fatalf("meta = %+v", meta)
 	}
 
+	// DryRun also marks real knowledge-only chats: only the console's own
+	// context mark makes a run a console run.
 	staff := PermissionRunMeta(&GroupPermissionContext{DryRun: true, ZaloGroupID: "zg", Groups: []GroupPermission{{GroupID: "private_bot"}}}, agentsession.Meta{})
-	if staff.Source != agentsession.SourceConsole || staff.GroupID != "" || staff.ZaloGroupID != "zg" {
-		t.Fatalf("console meta = %+v", staff)
+	if staff.Source != "" || staff.GroupID != "" || staff.ZaloGroupID != "zg" {
+		t.Fatalf("dry-run meta = %+v", staff)
+	}
+	console := AgentRunMeta(agentsession.WithSource(context.Background(), agentsession.SourceConsole), token, agentsession.Meta{})
+	if console.Source != agentsession.SourceConsole {
+		t.Fatalf("console meta = %+v", console)
+	}
+	// Two turns signed alike in the same second stay two sessions.
+	again, err := SignPermissionToken(GroupPermissionContext{TenantID: "t1", AgentType: "public"}, "01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	same, err := SignPermissionToken(GroupPermissionContext{TenantID: "t1", AgentType: "public"}, "01234567890123456789012345678901")
+	if err != nil || again == same || agentsession.TokenKey(again) == agentsession.TokenKey(same) {
+		t.Fatalf("identical scopes share a token: %v", err)
 	}
 	if got := AgentRunMeta(context.Background(), "not-a-token", agentsession.Meta{FlowID: "f"}); got.FlowID != "f" || got.ChannelID != "" {
 		t.Fatalf("bad token meta = %+v", got)

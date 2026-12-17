@@ -10,16 +10,17 @@ trình duyệt" cũ; link cũ `?tab=browser-tasks` vẫn mở đúng tab mới.
 | Nguồn | Từ đâu |
 | --- | --- |
 | Chat | Lượt chat Zalo OA / Zalo cá nhân do agent Native hoặc Langflow trả lời |
-| Console thử | Lượt thử trên console của trang AI Agents (`dry_run`) |
+| Console thử | Lượt thử trên console agent, xem thử tài liệu và console Sales (handler gắn nhãn `agentsession.WithSource`) |
 | Trình duyệt | Tác vụ Browser MCP: kế hoạch, từng thao tác, bước chờ duyệt |
 
 ## Cách ghi (một mô hình chung)
 
 - Mỗi lượt agent là một **phiên** (`agent_sessions`) với các **sự kiện**
   (`agent_session_events`): `request`, `thinking`, `tool`, `answer`, `error`.
-- Runtime Native và Langflow cùng trình một token quyền đã ký cho ERP MCP. Phiên
-  lấy khóa từ token này, nên lời gọi tool qua MCP (trong tiến trình hoặc qua
-  HTTP) tự vào đúng phiên của lượt đó. Không cần sửa từng tool.
+- Runtime Native và Langflow cùng trình một token quyền đã ký cho ERP MCP. Mỗi
+  token có mã riêng (`jti`), phiên lấy khóa từ token này, nên lời gọi tool qua
+  MCP (trong tiến trình hoặc qua HTTP) tự vào đúng phiên của lượt đó. Không cần
+  sửa từng tool. Lời gọi MCP lẻ (không có lượt nào bắt đầu) thành một phiên đã xong.
 - Bối cảnh lấy từ token và phạm vi AI: người yêu cầu, nhóm CRM / nhóm Zalo, kênh,
   mã khách hàng, agent, model, lượt khiếu nại hoặc việc nội bộ.
 - Khiếu nại / việc nội bộ mà tool tạo ra trong lượt (`customer_case_events`) tự
@@ -34,7 +35,10 @@ trình duyệt" cũ; link cũ `?tab=browser-tasks` vẫn mở đúng tab mới.
 ## Quyền và lưu trữ
 
 - Xem: owner/admin có quyền `ai_agent_management` (đọc). Phiên của Sales agent
-  cần thêm `sales_agent_management`. Nút duyệt cần quyền ghi tương ứng.
+  cần thêm `sales_agent_management`. Phiên được xét theo id agent đã ghi (phiên
+  Langflow đổi key sang id lúc ghi), nên agent mới dùng lại key của agent đã xóa
+  không mở được phiên cũ. Nút duyệt cần quyền ghi tương ứng.
+- Tham số tool không phải JSON không được lưu. Lỗi chỉ giữ 600 ký tự đầu.
 - Giữ `AGENT_SESSION_RETENTION_DAYS` ngày (mặc định 14), dọn mỗi giờ.
 - Trang tự làm mới khi có phiên mới (tín hiệu `agent_sessions_updated`) và đọc
   lại mỗi 5 giây khi còn phiên đang chạy.

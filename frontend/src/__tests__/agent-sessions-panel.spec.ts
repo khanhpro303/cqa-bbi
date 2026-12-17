@@ -249,6 +249,37 @@ describe('Agent sessions panel', () => {
     wrapper.unmount()
   })
 
+  it('keeps pages loaded past a refresh and survives a cleared search', async () => {
+    const at = (minutes: number) => new Date(Date.UTC(2026, 11, 17, 2, 0) - minutes * 60000).toISOString()
+    const rows = Array.from({ length: 100 }, (_, i) => session({ id: `run:${String(i).padStart(3, '0')}`, updated_at: at(i) }))
+    mocks.get.mockResolvedValueOnce(page(rows.slice(0, 30), { at: rows[29].updated_at, id: rows[29].id }))
+    const wrapper = shallowMount(AgentSessionsPanel, mountOptions)
+    await flushPromises()
+    const vm = wrapper.vm as any
+    mocks.get.mockResolvedValueOnce(page(rows.slice(30, 60), { at: rows[59].updated_at, id: rows[59].id }))
+    await vm.loadMore()
+    mocks.get.mockResolvedValueOnce(page(rows.slice(60, 100), { at: rows[99].updated_at, id: rows[99].id }))
+    await vm.loadMore()
+    mocks.get.mockResolvedValueOnce(page([session({ id: 'run:older', updated_at: at(200) })], null))
+    await vm.loadMore()
+    expect(vm.sessions).toHaveLength(101)
+
+    // A live refresh reads the newest 100 (one new run on top).
+    const fresh = session({ id: 'run:new', updated_at: at(-1) })
+    mocks.get.mockResolvedValueOnce(page([fresh, ...rows.slice(0, 99)], { at: rows[98].updated_at, id: rows[98].id }))
+    await vm.loadList(true)
+    expect(vm.sessions.map((row: AgentSession) => row.id).slice(0, 2)).toEqual(['run:new', 'run:000'])
+    expect(vm.sessions.map((row: AgentSession) => row.id).slice(-2)).toEqual(['run:099', 'run:older'])
+    expect(vm.next).toBe(null)
+
+    mocks.get.mockResolvedValue(page([]))
+    vm.filters.q = null
+    await vi.advanceTimersByTimeAsync(400)
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/agent-sessions', { params: expect.objectContaining({ q: undefined }) })
+    expect(wrapper.find('[data-testid="sessions-empty"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('says when a linked session is gone', async () => {
     mocks.route.query = { session: 'run:gone' }
     mocks.get.mockImplementation(async (url: string) => {
@@ -258,6 +289,9 @@ describe('Agent sessions panel', () => {
     const wrapper = shallowMount(AgentSessionsPanel, mountOptions)
     await flushPromises()
     expect((wrapper.vm as any).detailError).toBe('as_not_found')
+    // On a phone the list is hidden: the way back stays on screen.
+    await wrapper.find('[data-testid="sessions-back"]').trigger('click')
+    expect((wrapper.vm as any).selectedId).toBe('')
     wrapper.unmount()
   })
 })

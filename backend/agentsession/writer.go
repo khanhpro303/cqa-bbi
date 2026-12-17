@@ -57,6 +57,7 @@ type writer struct {
 	retention time.Duration
 	publish   func(context.Context, string, string)
 	dropped   atomic.Int64
+	pruning   atomic.Bool
 
 	counts      map[string]int
 	lastPublish map[string]time.Time
@@ -129,7 +130,14 @@ func (w *writer) run(ctx context.Context) {
 		case <-tick.C:
 			w.flushSignals(false)
 		case <-prune.C:
-			w.prune()
+			// Pruning runs beside the writer so a large delete never stalls
+			// the queue; one prune at a time.
+			if w.pruning.CompareAndSwap(false, true) {
+				go func() {
+					defer w.pruning.Store(false)
+					w.prune()
+				}()
+			}
 			prune.Reset(pruneInterval)
 		}
 	}
@@ -197,6 +205,21 @@ func upsertSession(db *gorm.DB, o op, start bool) error {
 		RequesterID: clipRunes(m.RequesterID, 128), RequesterName: clipRunes(m.RequesterName, 255),
 		CustomerCode: clipRunes(m.CustomerCode, 64), GroupID: clipRunes(m.GroupID, 64), GroupName: clipRunes(m.GroupName, 255),
 		ZaloGroupID: clipRunes(m.ZaloGroupID, 128), StartedAt: o.at, UpdatedAt: o.at,
+	}
+	if row.AgentID == "" && row.AgentKey != "" {
+		// A Langflow run knows its agent by key: keep the agent's id too, so
+		// a later agent that reuses the key never inherits these runs.
+		var ids []string
+		if err := db.Model(&models.AIAgent{}).Where("tenant_id = ? AND `key` = ?", row.TenantID, row.AgentKey).
+			Limit(1).Pluck("id", &ids).Error; err == nil && len(ids) == 1 {
+			row.AgentID = ids[0]
+		}
+	}
+	if !start {
+		// A tool call no runtime started (a lone MCP call) is a finished
+		// run; a runtime's Start, before or after, makes it running.
+		ended := o.at
+		row.Status, row.EndedAt = StatusSucceeded, &ended
 	}
 	set := clause.Set{{Column: clause.Column{Name: "updated_at"}, Value: gorm.Expr("GREATEST(updated_at, VALUES(updated_at))")}}
 	for _, column := range metaColumns {
@@ -313,27 +336,37 @@ func (w *writer) prune() {
 	defer cancel()
 	db := w.db.WithContext(ctx)
 	for range 50 {
-		var ids []string
-		if err := db.Model(&models.AgentSession{}).Where("updated_at < ?", cutoff).Limit(500).Pluck("id", &ids).Error; err != nil {
+		var rows []models.AgentSession
+		if err := db.Select("id", "tenant_id").Where("updated_at < ?", cutoff).Limit(500).Find(&rows).Error; err != nil {
 			log.Printf("[agentsession] prune: %v", err)
 			return
 		}
-		if len(ids) == 0 {
+		if len(rows) == 0 {
 			break
 		}
+		byTenant := map[string][]string{}
+		for _, row := range rows {
+			byTenant[row.TenantID] = append(byTenant[row.TenantID], row.ID)
+		}
 		err := db.Transaction(func(tx *gorm.DB) error {
-			for _, model := range []any{&models.AgentSessionEvent{}, &models.AgentSessionLink{}} {
-				if err := tx.Where("session_id IN ?", ids).Delete(model).Error; err != nil {
+			for tenantID, ids := range byTenant {
+				// tenant_id first: the delete walks the (tenant, session) index.
+				for _, model := range []any{&models.AgentSessionEvent{}, &models.AgentSessionLink{}} {
+					if err := tx.Where("tenant_id = ? AND session_id IN ?", tenantID, ids).Delete(model).Error; err != nil {
+						return err
+					}
+				}
+				if err := tx.Where("id IN ?", ids).Delete(&models.AgentSession{}).Error; err != nil {
 					return err
 				}
 			}
-			return tx.Where("id IN ?", ids).Delete(&models.AgentSession{}).Error
+			return nil
 		})
 		if err != nil {
 			log.Printf("[agentsession] prune: %v", err)
 			return
 		}
-		if len(ids) < 500 {
+		if len(rows) < 500 {
 			break
 		}
 	}

@@ -18,8 +18,9 @@ func TestEncodeInputMasksSecretsAndBoundsSize(t *testing.T) {
 	if encodeInput(nil) != "" || encodeInput([]byte(`{}`)) != "" || encodeInput([]byte("")) != "" {
 		t.Fatal("empty arguments must record nothing")
 	}
-	if got := encodeInput("not json"); got != "not json" {
-		t.Fatalf("raw text = %q", got)
+	// Text that is not JSON cannot be masked key by key, so it is not kept.
+	if got := encodeInput(`{"password":"hunter2"`); got != "" {
+		t.Fatalf("broken JSON kept: %q", got)
 	}
 }
 

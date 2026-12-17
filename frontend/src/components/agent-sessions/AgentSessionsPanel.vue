@@ -110,6 +110,10 @@
 
       <!-- Session detail -->
       <v-card class="as-pane as-detail pa-4" data-testid="sessions-detail">
+        <!-- Without a loaded session (loading, gone) the list is still one tap away on a phone -->
+        <v-btn v-if="selectedId && !detail" class="as-back mb-2" variant="text" size="small" prepend-icon="mdi-arrow-left" data-testid="sessions-back" @click="back">
+          {{ $t('as_back') }}
+        </v-btn>
         <v-alert v-if="detailError" type="warning" variant="tonal" density="compact" class="mb-3">{{ detailError }}</v-alert>
         <SessionDetail
           v-if="detail"
@@ -126,7 +130,7 @@
           @back="back"
         />
         <v-progress-linear v-else-if="detailLoading" indeterminate color="primary" />
-        <div v-else class="as-pick text-medium-emphasis">
+        <div v-else-if="!selectedId" class="as-pick text-medium-emphasis">
           <v-icon size="40" class="mb-2">mdi-text-box-search-outline</v-icon>
           <div>{{ $t('as_pick') }}</div>
         </div>
@@ -182,7 +186,8 @@ const intlLocale = computed(() => (locale?.value === 'en' ? 'en-US' : 'vi-VN'))
 const sessions = ref<AgentSession[]>([])
 const sources = ref<SessionSource[]>([])
 const next = ref<SessionCursor | null>(null)
-const filters = reactive({ q: '', source: '', agent: '', state: '' })
+// v-text-field's clear button sets q to null.
+const filters = reactive<{ q: string | null, source: string, agent: string, state: string }>({ q: '', source: '', agent: '', state: '' })
 const loading = ref(false)
 const loadingMore = ref(false)
 const error = ref('')
@@ -216,7 +221,7 @@ const agentItems = computed(() => [
   ...props.agents.map(agent => ({ title: agent.name, value: agent.id })),
 ])
 const stateItems = computed(() => ['active', 'attention', 'done', 'failed'].map(value => ({ title: t(`as_state_${value}`), value })))
-const filtered = computed(() => !!(filters.q.trim() || filters.source || filters.agent || filters.state))
+const filtered = computed(() => !!((filters.q || '').trim() || filters.source || filters.agent || filters.state))
 const canCreateBrowser = computed(() => props.canEdit && sources.value.some(source => source.key === 'browser' && source.can_create))
 
 function params(before?: SessionCursor | null, limit = PAGE) {
@@ -224,7 +229,7 @@ function params(before?: SessionCursor | null, limit = PAGE) {
     source: filters.source || undefined,
     state: filters.state || undefined,
     agent: filters.agent || undefined,
-    q: filters.q?.trim() || undefined,
+    q: (filters.q || '').trim() || undefined,
     limit,
     before: before?.at,
     before_id: before?.id,
@@ -250,15 +255,30 @@ async function loadList(silent = false) {
   try {
     const { data } = await api.get<SessionPage>(base(), { params: params(null, limit) })
     if (version !== listVersion || stopped) return
-    sessions.value = Array.isArray(data?.sessions) ? data.sessions : []
+    const head = Array.isArray(data?.sessions) ? data.sessions : []
     sources.value = Array.isArray(data?.sources) ? data.sources : []
-    next.value = data?.next || null
+    // A refresh reads at most 100 rows: rows loaded past them stay, after
+    // the fresh head, so "load more" pages are not lost.
+    const oldest = head[head.length - 1]
+    const ids = new Set(head.map(session => session.id))
+    const tail = silent && head.length >= limit && oldest
+      ? sessions.value.filter(session => !ids.has(session.id) && olderThan(session, oldest))
+      : []
+    sessions.value = [...head, ...tail]
+    next.value = tail.length ? next.value : data?.next || null
     error.value = ''
   } catch {
     if (version === listVersion && !silent) error.value = t('as_load_failed')
   } finally {
     if (!silent && version === listLoadingVersion) loading.value = false
   }
+}
+
+// Newest first: updated_at, then id, descending (as the API pages).
+function olderThan(a: AgentSession, b: AgentSession): boolean {
+  const at = Date.parse(a.updated_at)
+  const bt = Date.parse(b.updated_at)
+  return at < bt || (at === bt && a.id < b.id)
 }
 
 async function loadMore() {
@@ -525,6 +545,7 @@ defineExpose({
 }
 .as-time { color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 .as-state { font-weight: 600; }
+.as-back { display: none; }
 .as-pick {
   height: 100%;
   min-height: 320px;
@@ -539,5 +560,6 @@ defineExpose({
   .as-pane { height: auto; min-height: 0; overflow: visible; }
   .as-split.as-has-detail .as-list { display: none; }
   .as-split:not(.as-has-detail) .as-detail { display: none; }
+  .as-back { display: inline-flex; }
 }
 </style>
