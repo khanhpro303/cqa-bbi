@@ -77,7 +77,13 @@ func (s *Service) RunConnectionAction(ctx context.Context, tenant, provider, act
 			return result, sourceFault(err)
 		}
 		ref := ourWebhookRef(hooks)
-		if err := s.setWebhookRef(ctx, connection, ref); err != nil {
+		// A webhook CQA registered before the app moved keeps its saved id,
+		// so "remove" or "register" can still clean it up.
+		if ref == "" && remoteHas(hooks, connection.WebhookRef) {
+			if err := s.setWebhookRef(ctx, connection, connection.WebhookRef); err != nil {
+				return result, err
+			}
+		} else if err := s.setWebhookRef(ctx, connection, ref); err != nil {
 			return result, err
 		}
 		result.OK, result.Webhooks, result.Registered = true, hooks, ref != ""
@@ -97,6 +103,14 @@ func (s *Service) RunConnectionAction(ctx context.Context, tenant, provider, act
 			return result, sourceFault(err)
 		}
 		ref := ourWebhookRef(hooks)
+		if ref == "" && connection.WebhookRef != "" && remoteHas(hooks, connection.WebhookRef) && !strings.ContainsAny(connection.WebhookRef, "/?#") {
+			// The one registered for the app's old address goes first.
+			var reply map[string]any
+			if err := carrierJSON(ctx, s.Client, "DELETE", base+"/webhooks/"+connection.WebhookRef, goshipHeaders(token), nil, &reply); err != nil {
+				return result, sourceFault(err)
+			}
+			hooks = slices.DeleteFunc(hooks, func(hook RemoteWebhook) bool { return hook.ID == connection.WebhookRef })
+		}
 		if ref == "" {
 			var reply struct {
 				Data struct {
@@ -138,7 +152,7 @@ func (s *Service) RunConnectionAction(ctx context.Context, tenant, provider, act
 				continue
 			}
 			seen[id] = true
-			if id == connection.WebhookRef && !slices.ContainsFunc(hooks, func(hook RemoteWebhook) bool { return hook.ID == id }) {
+			if id == connection.WebhookRef && !remoteHas(hooks, id) {
 				continue // already gone on the source
 			}
 			var reply map[string]any
@@ -188,6 +202,10 @@ func (s *Service) RunConnectionAction(ctx context.Context, tenant, provider, act
 		return result, nil
 	}
 	return result, errActionUnsupported
+}
+
+func remoteHas(hooks []RemoteWebhook, id string) bool {
+	return id != "" && slices.ContainsFunc(hooks, func(hook RemoteWebhook) bool { return hook.ID == id })
 }
 
 func ourWebhookRef(hooks []RemoteWebhook) string {

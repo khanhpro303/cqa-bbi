@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
@@ -142,11 +141,8 @@ func dropshipReply(c *gin.Context, payload gin.H, err error) {
 	c.JSON(http.StatusInternalServerError, gin.H{"error": "dropship_unavailable"})
 }
 
-// dropshipRequestHost is the host the browser called: the first forwarded
-// host behind a proxy, else the request's own.
+// dropshipRequestHost is the host the browser called. The bundled nginx
+// passes it as Host; X-Forwarded-Host is not trusted.
 func dropshipRequestHost(c *gin.Context) string {
-	if forwarded := strings.TrimSpace(strings.Split(c.GetHeader("X-Forwarded-Host"), ",")[0]); forwarded != "" {
-		return forwarded
-	}
 	return c.Request.Host
 }

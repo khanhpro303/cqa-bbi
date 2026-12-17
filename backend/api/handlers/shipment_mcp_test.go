@@ -25,7 +25,8 @@ func shipmentFixture() models.DropshipShipment {
 	details, _ := json.Marshal(map[string]any{
 		"recipient_name": "Trần Văn B", "recipient_area": "Huyện Chương Mỹ, Hà Nội", "weight": 2360,
 		"sorting_code": "HN-01-01-TM01", "cod": 250000, "delivery_fee": 30000, "payer": 1,
-		"warehouse_hint": "kệ 3", "is_part_delivery": true, "_phase": "delivered",
+		"warehouse_hint": "kệ 3", "message": "Thông báo gốc của hãng", "carrier_error": "Lỗi gốc của hãng",
+		"is_part_delivery": true, "_phase": "delivered",
 	})
 	return models.DropshipShipment{
 		ID: "ship-1", TenantID: stockFixtureTenant, Provider: "goship", Origin: "carrier", State: "created",
@@ -37,9 +38,11 @@ func shipmentFixture() models.DropshipShipment {
 
 func TestShipmentLookupResultHidesMoneyAndInternalsFromCustomers(t *testing.T) {
 	row := shipmentFixture()
+	row.StatusLabel = "Trạng thái gốc của hãng"
 	found := dropship.AgentResult{
 		Shipments: []dropship.AgentShipment{{View: dropship.ViewOf(row), Events: []models.DropshipShipmentEvent{
-			{Code: "905", Label: "Giao thành công", Description: "Đã giao cho người nhận", At: *row.CarrierUpdatedAt},
+			{Code: "905", Label: "Mốc gốc của hãng", Description: "Mô tả gốc của hãng", At: *row.CarrierUpdatedAt},
+			{Code: "unknown-code", Phase: "unknown-phase", At: *row.CarrierUpdatedAt},
 		}}},
 		Total: 1, ByPhase: map[string]int{dropship.PhaseDelivered: 1},
 	}
@@ -47,7 +50,7 @@ func TestShipmentLookupResultHidesMoneyAndInternalsFromCustomers(t *testing.T) {
 	staff, _ := json.Marshal(shipmentLookupResult(found, 14, true, shipmentLookupArgs{}))
 
 	for _, want := range []string{`"ma_van_don":"GAPBLXAE"`, `"hang_van_chuyen":"Giao Hàng Nhanh"`, `"giai_doan":"Đã giao"`,
-		`"ma_don":"SML-003749"`, "Trần Văn B", "2360 g", "Đã giao cho người nhận", `"cap_nhat_luc":"10:30 16/12/2026"`} {
+		`"ma_don":"SML-003749"`, "Trần Văn B", "2360 g", `"trang_thai":"Giao thành công"`, `"trang_thai":"Chưa rõ trạng thái"`, `"cap_nhat_luc":"10:30 16/12/2026"`} {
 		if !strings.Contains(string(customer), want) {
 			t.Errorf("customer result misses %s: %s", want, customer)
 		}
@@ -58,7 +61,12 @@ func TestShipmentLookupResultHidesMoneyAndInternalsFromCustomers(t *testing.T) {
 			t.Errorf("customer result shows %q: %s", leak, customer)
 		}
 	}
-	for _, want := range []string{`"phi_van_chuyen":36000`, "250000", "người gửi trả", "HN-01-01-TM01", `"warehouse_hint":"kệ 3"`,
+	for _, sourceText := range []string{"gốc của hãng", "warehouse_hint", "unknown-code", "unknown-phase"} {
+		if strings.Contains(string(customer), sourceText) || strings.Contains(string(staff), sourceText) {
+			t.Errorf("carrier text or unknown metadata %q reached the model", sourceText)
+		}
+	}
+	for _, want := range []string{`"phi_van_chuyen":36000`, "250000", "người gửi trả", "HN-01-01-TM01",
 		`"ma_nguon":"GS6ZE234V6"`, `"ma_khach_hang":"S084"`, `"theo_giai_doan":{"Đã giao":1}`} {
 		if !strings.Contains(string(staff), want) {
 			t.Errorf("staff result misses %s: %s", want, staff)

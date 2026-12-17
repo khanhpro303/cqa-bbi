@@ -166,11 +166,20 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 			}
 		}
 		if row.CarrierCode == order.Code {
-			if order.UpdatedAt != nil && row.CarrierUpdatedAt != nil && order.UpdatedAt.Before(*row.CarrierUpdatedAt) ||
-				leavesFinishedPhase(row, order) {
+			if order.UpdatedAt != nil && row.CarrierUpdatedAt != nil && order.UpdatedAt.Before(*row.CarrierUpdatedAt) {
 				// A late delivery still belongs on the timeline.
 				changed, err = recordEvents(tx, row, order, source)
 				return err
+			}
+			if holdsFinishedStatus(row, order) {
+				// Without a newer time an event cannot move a finished
+				// shipment: it joins the timeline, while its fee and billing
+				// terms still go through the checks below.
+				if changed, err = recordEvents(tx, row, order, source); err != nil {
+					return err
+				}
+				order.Status, order.UpdatedAt, order.StatusLabel, order.Phase = "", nil, "", ""
+				order.Events, order.Details = nil, nil
 			}
 			if bookingResponse {
 				order.Status = ""
@@ -183,12 +192,12 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 				order.Status = ""
 			}
 		}
-		changed, err = applyCarrierUpdate(tx, row, order, key)
+		updated, err := applyCarrierUpdate(tx, row, order, key)
 		if err != nil {
 			return err
 		}
 		added, err := recordEvents(tx, row, order, source)
-		changed = changed || added
+		changed = changed || updated || added
 		return err
 	})
 	if err != nil {
@@ -259,7 +268,7 @@ func applyCarrierUpdate(tx *gorm.DB, row models.DropshipShipment, order CarrierO
 		}
 	}
 	if assigned && !row.Sandbox && order.Status != "" && order.Status != row.CarrierStatus {
-		if kind := carrierMilestone(row.Provider, order.Status); kind != "" {
+		if kind := carrierMilestone(row.Provider, order.Status); kind != "" && milestoneAgrees(row, order.Status, fields) {
 			if err := queueNotice(tx, row.ID, kind); err != nil {
 				return false, err
 			}

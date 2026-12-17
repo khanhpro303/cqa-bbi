@@ -35,7 +35,12 @@ type AgentResult struct {
 	Shipments []AgentShipment
 	Total     int
 	ByPhase   map[string]int
+	// Capped: the read stopped at agentScanLimit rows, so Total and ByPhase
+	// count only those; a narrower search or window gives the full count.
+	Capped bool
 }
+
+const agentScanLimit = 300
 
 // AgentStatuses are the status filters the shipment tool accepts.
 var AgentStatuses = []string{"all", "active", "problem", "delivered", "returned", "cancelled"}
@@ -83,9 +88,10 @@ func FindForAgent(ctx context.Context, database *gorm.DB, tenant string, q Agent
 		query = query.Where("updated_at >= ?", q.Since)
 	}
 	var rows []models.DropshipShipment
-	if err := query.Order("updated_at DESC, id DESC").Limit(300).Find(&rows).Error; err != nil {
+	if err := query.Order("updated_at DESC, id DESC").Limit(agentScanLimit).Find(&rows).Error; err != nil {
 		return result, err
 	}
+	result.Capped = len(rows) == agentScanLimit
 	for _, row := range rows {
 		view := ViewOf(row)
 		if !matchesAgentStatus(view.Phase, q.Status) {
@@ -129,6 +135,17 @@ func statusTime(view ShipmentView) time.Time {
 		return *view.StatusAt
 	}
 	return view.UpdatedAt
+}
+
+// AgentStatusLabel returns a catalog label for an agent's shipment lookup.
+func AgentStatusLabel(provider, code, phase string) string {
+	if status, ok := statusOf(provider, code); ok && (phase == "" || status.Phase == phase) {
+		return status.Label
+	}
+	if info, ok := phaseInfo(phase); ok {
+		return info.Label
+	}
+	return PhaseLabel(PhaseUnknown)
 }
 
 // PhaseLabel is the Vietnamese name of a phase.

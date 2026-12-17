@@ -175,6 +175,11 @@ func phaseOf(row models.DropshipShipment) string {
 		return PhaseException
 	}
 	if def, ok := statusOf(row.Provider, row.CarrierStatus); ok {
+		// Settlement codes (Goship 909-913) follow delivered and returned
+		// parcels alike; the return flag tells them apart.
+		if def.Phase == PhaseDelivered && truthy(details["is_return"]) {
+			return PhaseReturned
+		}
 		return def.Phase
 	}
 	if hint, ok := details[detailPhaseHint].(string); ok {
@@ -308,26 +313,35 @@ func shipmentEvents(database *gorm.DB, tenant string, ids []string, perShipment 
 	return rows, err
 }
 
-// leavesFinishedPhase reports an update that would move a finished shipment
-// (delivered, returned, cancelled) back into an open phase without a newer
-// time: an out-of-order or replayed event. It joins the timeline only.
-func leavesFinishedPhase(row models.DropshipShipment, order CarrierOrder) bool {
-	if order.Status == "" || order.Status == row.CarrierStatus {
+// holdsFinishedStatus reports an update that would change a finished
+// shipment's status (delivered, returned, cancelled) without a newer time:
+// an out-of-order or replayed event. Shipments whose source sends no times
+// at all keep moving as before.
+func holdsFinishedStatus(row models.DropshipShipment, order CarrierOrder) bool {
+	if order.Status == "" || order.Status == row.CarrierStatus || row.CarrierUpdatedAt == nil {
 		return false
 	}
-	if order.UpdatedAt != nil && (row.CarrierUpdatedAt == nil || order.UpdatedAt.After(*row.CarrierUpdatedAt)) {
+	if order.UpdatedAt != nil && order.UpdatedAt.After(*row.CarrierUpdatedAt) {
 		return false
 	}
 	current, _ := phaseInfo(phaseOf(row))
-	if !current.Terminal {
-		return false
-	}
-	next, known := statusOf(row.Provider, order.Status)
-	if !known {
+	return current.Terminal
+}
+
+// milestoneAgrees sends a status's Zalo milestone only when the shipment
+// will show that status's phase: a parcel flagged lost or returned does not
+// tell the group it was delivered.
+func milestoneAgrees(row models.DropshipShipment, status string, fields map[string]any) bool {
+	def, ok := statusOf(row.Provider, status)
+	if !ok {
 		return true
 	}
-	info, _ := phaseInfo(next.Phase)
-	return !info.Terminal
+	projected := row
+	projected.State, projected.CarrierStatus = "created", status
+	if details, ok := fields["details"].([]byte); ok {
+		projected.Details = details
+	}
+	return phaseOf(projected) == def.Phase
 }
 
 // adoptEvents moves a shipment's timeline to the shipment that absorbs it.

@@ -17,7 +17,7 @@ var shipmentTaskPrompts = []TaskPrompt{
 		Title:       "Tra hành trình vận đơn (Goship và các hãng)",
 		Description: "Mô tả công cụ lookup_shipment mà trợ lý đọc: vận đơn của hãng vận chuyển (qua Goship hoặc kết nối trực tiếp) và hành trình mới nhất do webhook cập nhật. Công cụ chỉ hiện với trợ lý được gán lookup_shipment khi trang Vận chuyển đang bật.",
 		Instructions: `Tra vận đơn của hãng vận chuyển (GHN, GHTK, Viettel Post, J&T, Best, SPX... qua Goship hoặc kết nối trực tiếp) và hành trình mới nhất. Dữ liệu do hãng đẩy về theo thời gian thực, không cần hỏi lại hãng.
-Mỗi vận đơn có ma_van_don, hang_van_chuyen, giai_doan (Đã tạo đơn, Đang lấy hàng, Đang vận chuyển, Đang giao, Đã giao, Giao chưa thành công, Đang hoàn hàng, Đã hoàn hàng, Đã hủy, Sự cố), trang_thai (lời của hãng), cap_nhat_luc, link_tra_cuu và hanh_trinh (các mốc mới nhất trước).
+Mỗi vận đơn có ma_van_don, hang_van_chuyen, giai_doan (Đã tạo đơn, Đang lấy hàng, Đang vận chuyển, Đang giao, Đã giao, Giao chưa thành công, Đang hoàn hàng, Đã hoàn hàng, Đã hủy, Sự cố), trang_thai (tên trạng thái theo mã của hãng), cap_nhat_luc, link_tra_cuu và hanh_trinh (các mốc mới nhất trước).
 
 Khi nào gọi:
 - Hỏi hàng gửi qua hãng vận chuyển đi tới đâu, khi nào tới, đã giao chưa, vì sao chưa giao, bị hoàn hay thất lạc: truyền mã vận đơn hoặc mã đơn vào search nếu có.
@@ -34,7 +34,7 @@ Khi nào gọi:
 - Nói rõ hãng, mã vận đơn, giai đoạn hiện tại và lúc cập nhật. Gửi link_tra_cuu khi khách muốn tự theo dõi.
 - Không tự hứa ngày giờ giao. Chỉ nêu dự kiến khi kết quả có "Dự kiến giao", và nói đó là dự kiến của hãng.
 - Đã giao chỉ khi giai_doan là "Đã giao". "Đang giao" là shipper đang đi phát.
-- Giai đoạn có can_xu_ly (giao chưa thành công, đang hoàn, sự cố, thất lạc): giải thích ngắn theo trang_thai và mô tả của hãng, xin lỗi, báo nhân viên sẽ kiểm tra. Nếu được cấp complaint_record và khách phàn nàn, ghi nhận khiếu nại kèm mã vận đơn.
+- Giai đoạn có can_xu_ly (giao chưa thành công, đang hoàn, sự cố, thất lạc): nêu trạng thái hiện có, xin lỗi, báo nhân viên sẽ kiểm tra. Nếu được cấp complaint_record và khách phàn nàn, ghi nhận khiếu nại kèm mã vận đơn.
 - Không có vận đơn khớp: nói chưa thấy vận đơn với mã hoặc khoảng ngày vừa tra, hỏi lại mã vận đơn của hãng. Không đoán.
 - Với khách: không nêu phí, tiền thu hộ hay thông tin nội bộ; chỉ nói về vận đơn của chính khách.
 - Với nhân viên: có thể tóm tắt theo theo_giai_doan, ưu tiên vận đơn cần xử lý; vận đơn chua_gan_khach cần gán đại lý trên trang Vận chuyển trước khi nhóm Zalo nhận thông báo.`,

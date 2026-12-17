@@ -121,7 +121,7 @@ func handleShipmentTool(ctx context.Context, tenantID, agentType, permissionToke
 }
 
 // shipmentLookupResult is what the model reads. Customers see their own
-// shipments without money or internal codes; staff see every detail.
+// shipments without money or internal codes; staff can also see billing details.
 func shipmentLookupResult(found dropship.AgentResult, days int, staff bool, args shipmentLookupArgs) gin.H {
 	rows := make([]gin.H, 0, len(found.Shipments))
 	for _, item := range found.Shipments {
@@ -130,7 +130,7 @@ func shipmentLookupResult(found dropship.AgentResult, days int, staff bool, args
 			"ma_van_don":      view.DisplayCode,
 			"hang_van_chuyen": view.CarrierName,
 			"giai_doan":       dropship.PhaseLabel(view.Phase),
-			"trang_thai":      view.StatusText,
+			"trang_thai":      dropship.AgentStatusLabel(view.Provider, view.CarrierStatus, view.Phase),
 			"link_tra_cuu":    view.TrackingURL,
 		}
 		if dropship.PhaseProblem(view.Phase) {
@@ -163,7 +163,7 @@ func shipmentLookupResult(found dropship.AgentResult, days int, staff bool, args
 		} else {
 			details = dropship.CustomerDetails(details)
 		}
-		info, money := shipmentDetailLines(details, staff)
+		info, money := shipmentDetailLines(details)
 		if staff && view.CarrierFee != nil {
 			money["phi_van_chuyen"] = *view.CarrierFee
 		}
@@ -178,11 +178,10 @@ func shipmentLookupResult(found dropship.AgentResult, days int, staff bool, args
 		if len(item.Events) > 0 {
 			journey := make([]gin.H, 0, len(item.Events))
 			for _, event := range item.Events {
-				step := gin.H{"luc": pkg.ToVN(event.At).Format("15:04 02/01/2006"), "trang_thai": event.Label}
-				if event.Description != "" && event.Description != event.Label {
-					step["mo_ta"] = event.Description
-				}
-				journey = append(journey, step)
+				journey = append(journey, gin.H{
+					"luc":        pkg.ToVN(event.At).Format("15:04 02/01/2006"),
+					"trang_thai": dropship.AgentStatusLabel(view.Provider, event.Code, event.Phase),
+				})
 			}
 			row["hanh_trinh"] = journey
 		}
@@ -207,7 +206,7 @@ func shipmentLookupResult(found dropship.AgentResult, days int, staff bool, args
 	if args.Status != "" && args.Status != "all" {
 		body["status_filter"] = args.Status
 	}
-	if found.Total > len(rows) {
+	if found.Total > len(rows) || found.Capped {
 		body["truncated"] = true
 	}
 	if staff && len(found.ByPhase) > 0 {
@@ -220,10 +219,8 @@ func shipmentLookupResult(found dropship.AgentResult, days int, staff bool, args
 	return body
 }
 
-// shipmentDetailLines labels the shipment's details for the model with the
-// catalog's names and sets the money ones apart; a key outside the catalog
-// keeps its own name (staff only: customers never see it).
-func shipmentDetailLines(details map[string]any, staff bool) (info, money gin.H) {
+// shipmentDetailLines gives the model catalogued fields and separates monetary values.
+func shipmentDetailLines(details map[string]any) (info, money gin.H) {
 	info, money = gin.H{}, gin.H{}
 	keys := make([]string, 0, len(details))
 	for key := range details {
@@ -233,11 +230,11 @@ func shipmentDetailLines(details map[string]any, staff bool) (info, money gin.H)
 	for _, key := range keys {
 		value := details[key]
 		switch key {
-		case "tracking_code", "source_code":
-			continue // already in ma_van_don / ma_nguon
+		case "tracking_code", "source_code", "message", "error", "carrier_error", "note":
+			continue
 		}
 		format := dropship.DetailFormat(key)
-		if !staff && format == "" {
+		if format == "" {
 			continue
 		}
 		switch format {
