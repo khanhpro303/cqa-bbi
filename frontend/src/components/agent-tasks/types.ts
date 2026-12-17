@@ -1,9 +1,9 @@
 // Agent tasks: work a person gives an agent on the app, which the agent may
 // split into sub-tasks for its teammates (backend agenttask).
 
-export type TaskStatus = 'queued' | 'running' | 'waiting_human' | 'waiting_children' | 'succeeded' | 'failed' | 'cancelled'
+export type TaskStatus = 'queued' | 'running' | 'waiting_human' | 'sending_action' | 'waiting_children' | 'succeeded' | 'failed' | 'cancelled'
 
-export const OPEN_STATUSES: TaskStatus[] = ['queued', 'running', 'waiting_human', 'waiting_children']
+export const OPEN_STATUSES: TaskStatus[] = ['queued', 'running', 'waiting_human', 'sending_action', 'waiting_children']
 
 export interface TaskRef {
   kind: 'user' | 'agent' | 'system' | string
@@ -16,7 +16,7 @@ export interface TaskQuestion {
   kind: 'question' | 'approval' | 'budget'
   text: string
   options?: string[]
-  action?: { tool: string, summary: string }
+  action?: { id: string, tool: string, summary: string }
   at: string
   until?: string
 }
@@ -108,6 +108,7 @@ export const STATUS_COLOR: Record<string, string> = {
   queued: 'grey',
   running: 'primary',
   waiting_human: 'warning',
+  sending_action: 'primary',
   waiting_children: 'info',
   succeeded: 'success',
   failed: 'error',
@@ -118,6 +119,7 @@ export const STATUS_ICON: Record<string, string> = {
   queued: 'mdi-clock-outline',
   running: 'mdi-progress-clock',
   waiting_human: 'mdi-account-question-outline',
+  sending_action: 'mdi-email-fast-outline',
   waiting_children: 'mdi-source-branch',
   succeeded: 'mdi-check-circle-outline',
   failed: 'mdi-alert-circle-outline',

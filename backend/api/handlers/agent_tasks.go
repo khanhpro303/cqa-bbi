@@ -60,8 +60,12 @@ func AgentTaskExec(cfg *config.Config) agenttask.Exec {
 			return agenttask.Outcome{}, fmt.Errorf("%w: native runtime unavailable", agents.ErrPermanent)
 		}
 		t := turn.Task
-		scope := engine.GroupPermissionContext{TenantID: t.TenantID, AgentType: agents.TierPrivate, AgentTaskID: t.ID,
-			TurnID: "agent-task:" + t.ID + ":" + strconv.Itoa(t.Runs)}
+		scope, err := engine.ResolvePrivateERPPermissions(ctx, t.TenantID)
+		if err != nil {
+			return agenttask.Outcome{}, fmt.Errorf("resolve task ERP permissions: %w", err)
+		}
+		scope.AgentTaskID = t.ID
+		scope.TurnID = "agent-task:" + t.ID + ":" + strconv.Itoa(t.Runs)
 		agents.Selection{Agent: turn.Agent}.ApplyTo(&scope)
 		permission, err := engine.SignPermissionToken(scope, cfg.EncryptionKey)
 		if err != nil {
@@ -193,7 +197,7 @@ func (n agentTaskNames) view(t models.AgentTask) agentTaskView {
 	}
 	if q, ok := agenttask.ReadQuestion(t.Question); ok {
 		if q.Action != nil {
-			q.Action = &agenttask.Action{Tool: q.Action.Tool, Summary: q.Action.Summary}
+			q.Action = &agenttask.Action{ID: q.Action.ID, Tool: q.Action.Tool, Summary: q.Action.Summary}
 		}
 		v.Question = &q
 	}
@@ -413,13 +417,13 @@ func (a AgentTasksAPI) get(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"root_id": t.RootID, "tasks": views, "events": eventViews, "files": fileViews})
 }
 
-// answer applies a person's answer: a reply to a question, a decision on
-// a held action (run here when approved) or a higher budget.
+// answer applies a reply, an approval decision or a higher budget.
 func (a AgentTasksAPI) answer(c *gin.Context) {
 	var req struct {
-		Text      string  `json:"text"`
-		Decision  string  `json:"decision"`
-		BudgetUSD float64 `json:"budget_usd"`
+		Text       string  `json:"text"`
+		Decision   string  `json:"decision"`
+		ApprovalID string  `json:"approval_id"`
+		BudgetUSD  float64 `json:"budget_usd"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
@@ -427,49 +431,52 @@ func (a AgentTasksAPI) answer(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	tenantID, userID := middleware.GetTenantID(c), middleware.GetUserID(c)
+	id := c.Param("taskId")
 	text := strings.TrimSpace(req.Text)
-	_, err := AgentTaskStore().Answer(ctx, tenantID, c.Param("taskId"), userID, func(store agenttask.Store, t models.AgentTask, q agenttask.Question) (string, any, error) {
+	store := AgentTaskStore()
+	var err error
+	if req.Decision == "approve" {
 		box := agentTaskToolbox
 		box.Store = store
-		switch q.Kind {
-		case agenttask.AskApproval:
-			switch req.Decision {
-			case "approve":
-				if q.Action == nil {
+		err = store.ApproveAction(ctx, tenantID, id, userID, req.ApprovalID, text, box.RunAction)
+	} else {
+		_, err = store.Answer(ctx, tenantID, id, userID, func(tx agenttask.Store, t models.AgentTask, q agenttask.Question) (string, any, error) {
+			if req.Decision != "" && q.Kind != agenttask.AskApproval {
+				return "", nil, agenttask.ErrNotWaiting
+			}
+			switch q.Kind {
+			case agenttask.AskApproval:
+				if req.Decision != "reject" {
 					return "", nil, agenttask.ErrInvalid
 				}
-				outcome, err := box.RunAction(ctx, t, *q.Action)
-				if err != nil {
-					outcome = "Không thực hiện được: " + err.Error()
+				if req.ApprovalID == "" || q.Action == nil || req.ApprovalID != q.Action.ID {
+					return "", nil, agenttask.ErrNotWaiting
 				}
-				return text, map[string]string{"decision": "Đã duyệt", "outcome": outcome}, nil
-			case "reject":
 				return text, map[string]string{"decision": "Từ chối"}, nil
+			case agenttask.AskBudget:
+				root, err := tx.Get(ctx, tenantID, t.RootID)
+				if err != nil || req.BudgetUSD <= root.SpentUSD || req.BudgetUSD > 100 {
+					return "", nil, agenttask.ErrInvalid
+				}
+				if err := tx.RaiseBudget(ctx, tenantID, t.RootID, req.BudgetUSD); err != nil {
+					return "", nil, err
+				}
+				return fmt.Sprintf("Nâng ngân sách lên %.2f USD", req.BudgetUSD), map[string]float64{"budget_usd": req.BudgetUSD}, nil
+			default:
+				if text == "" || len([]rune(text)) > 4000 {
+					return "", nil, agenttask.ErrInvalid
+				}
+				return text, nil, nil
 			}
-			return "", nil, agenttask.ErrInvalid
-		case agenttask.AskBudget:
-			root, err := store.Get(ctx, tenantID, t.RootID)
-			if err != nil || req.BudgetUSD <= root.SpentUSD || req.BudgetUSD > 100 {
-				return "", nil, agenttask.ErrInvalid
-			}
-			if err := store.RaiseBudget(ctx, tenantID, t.RootID, req.BudgetUSD); err != nil {
-				return "", nil, err
-			}
-			return fmt.Sprintf("Nâng ngân sách lên %.2f USD", req.BudgetUSD), map[string]float64{"budget_usd": req.BudgetUSD}, nil
-		default:
-			if text == "" || len([]rune(text)) > 4000 {
-				return "", nil, agenttask.ErrInvalid
-			}
-			return text, nil, nil
-		}
-	})
+		})
+	}
 	if err != nil {
 		agentTaskError(c, err)
 		return
 	}
-	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "agent_tasks.answer", "agent_task", c.Param("taskId"), req.Decision, "", c.ClientIP())
+	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "agent_tasks.answer", "agent_task", id, req.Decision, "", c.ClientIP())
 	if agentTaskWake != nil {
-		agentTaskWake(tenantID, c.Param("taskId"))
+		agentTaskWake(tenantID, id)
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }

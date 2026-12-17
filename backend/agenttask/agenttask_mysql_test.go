@@ -266,26 +266,83 @@ func TestEmailWaitsForApprovalAndSendsOnceMySQL(t *testing.T) {
 	if held.IsError || mailer.sent.Load() != 0 || f.status(t, root.ID) != WaitingHuman {
 		t.Fatalf("email sent or not held: %s sent=%d", held.Text, mailer.sent.Load())
 	}
-	approve := func(tx Store, task models.AgentTask, q Question) (string, any, error) {
-		if q.Kind != AskApproval || q.Action == nil {
-			return "", nil, ErrInvalid
-		}
-		b := box
-		b.Store = tx
-		out, err := b.RunAction(ctx, task, *q.Action)
-		return out, nil, err
-	}
-	if _, err := f.store.Answer(ctx, f.tenant, root.ID, f.user, approve); err != nil {
+	pending, err := f.store.Get(ctx, f.tenant, root.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.Answer(ctx, f.tenant, root.ID, f.user, approve); !errors.Is(err, ErrNotWaiting) {
-		t.Fatalf("second approval: %v", err)
+	q, ok := ReadQuestion(pending.Question)
+	if !ok || q.Action == nil || q.Action.ID == "" {
+		t.Fatalf("missing approval ID: %+v", q)
+	}
+	requestCtx, cancelRequest := context.WithCancel(ctx)
+	defer cancelRequest()
+	run := func(sendCtx context.Context, task models.AgentTask, action Action) (string, error) {
+		cancelRequest()
+		if err := sendCtx.Err(); err != nil {
+			t.Fatalf("sender lost its context when the request ended: %v", err)
+		}
+		if got := f.status(t, root.ID); got != SendingAction {
+			t.Fatalf("before send = %s, want sending_action", got)
+		}
+		if err := f.store.ApproveAction(sendCtx, f.tenant, root.ID, f.user, action.ID, "", box.RunAction); !errors.Is(err, ErrNotWaiting) {
+			t.Fatalf("approval during send: %v", err)
+		}
+		return box.RunAction(sendCtx, task, action)
+	}
+	if err := f.store.ApproveAction(requestCtx, f.tenant, root.ID, f.user, q.Action.ID, "", run); err != nil {
+		t.Fatal(err)
 	}
 	if mailer.sent.Load() != 1 || len(mailer.last.Files) != 1 || mailer.last.To[0] != boss {
 		t.Fatalf("sent %d, last %+v", mailer.sent.Load(), mailer.last.To)
 	}
 	if got := f.status(t, root.ID); got != Queued {
 		t.Fatalf("after approval = %s, want queued", got)
+	}
+	f.claim(t, root.ID)
+	if _, err := f.store.Ask(ctx, f.tenant, root.ID, systemActor, q, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.ApproveAction(ctx, f.tenant, root.ID, f.user, q.Action.ID, "", box.RunAction); !errors.Is(err, ErrNotWaiting) {
+		t.Fatalf("old approval replayed on new draft: %v", err)
+	}
+
+	pending, err = f.store.Get(ctx, f.tenant, root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, ok = ReadQuestion(pending.Question)
+	if !ok || q.Action == nil {
+		t.Fatal("new draft missing")
+	}
+	if _, _, err := f.store.answer(ctx, f.tenant, root.ID, f.user, q.Action.ID, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an interruption after approval committed and before the result was saved.
+	if err := f.store.ExpireWaits(ctx, time.Now().Add(actionWait+time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.ApproveAction(ctx, f.tenant, root.ID, f.user, q.Action.ID, "", box.RunAction); !errors.Is(err, ErrNotWaiting) {
+		t.Fatalf("approval replayed after interrupted send: %v", err)
+	}
+	if got := f.status(t, root.ID); got != Failed || mailer.sent.Load() != 1 {
+		t.Fatalf("after interrupted approval = %s, sent=%d", got, mailer.sent.Load())
+	}
+
+	expired := f.root(t, "Bản duyệt đã hết hạn", DefaultLimits())
+	f.claim(t, expired.ID)
+	if _, err := f.store.Ask(ctx, f.tenant, expired.ID, systemActor, q, -time.Second); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = f.store.Get(ctx, f.tenant, expired.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, ok = ReadQuestion(pending.Question)
+	if !ok || q.Action == nil {
+		t.Fatal("expired draft missing")
+	}
+	if err := f.store.ApproveAction(ctx, f.tenant, expired.ID, f.user, q.Action.ID, "", box.RunAction); !errors.Is(err, ErrNotWaiting) {
+		t.Fatalf("approval succeeded after deadline before expiration poll: %v", err)
 	}
 }
 

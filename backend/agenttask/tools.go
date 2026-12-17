@@ -410,6 +410,15 @@ func (b Toolbox) RunAction(ctx context.Context, t models.AgentTask, a Action) (s
 		if json.Unmarshal(a.Args, &d) != nil || b.Mailer == nil {
 			return "", errors.New("email không hợp lệ")
 		}
+		members, err := memberEmails(ctx, b.Store, t.TenantID, d.To)
+		if err != nil {
+			return "", err
+		}
+		for _, address := range d.To {
+			if _, ok := members[strings.ToLower(address)]; !ok {
+				return "", errors.New("người nhận không còn thuộc công ty")
+			}
+		}
 		m := Mail{To: d.To, Subject: d.Subject, HTML: "<div style=\"white-space:pre-wrap\">" + html.EscapeString(d.Body) + "</div>"}
 		for _, id := range d.FileIDs {
 			f, err := b.Store.File(ctx, t.TenantID, t.RootID, id)

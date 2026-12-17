@@ -27,6 +27,7 @@ const (
 	Queued          = "queued"
 	Running         = "running"
 	WaitingHuman    = "waiting_human"
+	SendingAction   = "sending_action"
 	WaitingChildren = "waiting_children"
 	Succeeded       = "succeeded"
 	Failed          = "failed"
@@ -37,7 +38,7 @@ const (
 var Ended = []string{Succeeded, Failed, Cancelled}
 
 // Open are the statuses of a task still to be done.
-var Open = []string{Queued, Running, WaitingHuman, WaitingChildren}
+var Open = []string{Queued, Running, WaitingHuman, SendingAction, WaitingChildren}
 
 // IsEnded reports whether status is final.
 func IsEnded(status string) bool { return slices.Contains(Ended, status) }
@@ -110,6 +111,7 @@ type Question struct {
 
 // Action is a tool call held until a person approves it.
 type Action struct {
+	ID      string          `json:"id"`
 	Tool    string          `json:"tool"`
 	Args    json.RawMessage `json:"args"`
 	Summary string          `json:"summary"`
@@ -492,6 +494,11 @@ func (s Store) Ask(ctx context.Context, tenantID, id, actor string, q Question, 
 	now := time.Now()
 	until := now.Add(wait)
 	q.At, q.Until = now, &until
+	if q.Action != nil {
+		action := *q.Action
+		action.ID = uuid.NewString()
+		q.Action = &action
+	}
 	raw, _ := json.Marshal(q)
 	return s.update(ctx, tenantID, id, []string{Running}, map[string]any{"status": WaitingHuman, "question": raw, "wait_until": until, "lease_until": nil},
 		func(models.AgentTask) (string, string, string, any) { return EventAsked, actor, q.Text, q }, nil)
@@ -516,30 +523,93 @@ func (s Store) WaitChildren(ctx context.Context, tenantID, id, actor string) (wa
 	return waiting, err
 }
 
-// Decide is how a person's answer is applied to what the task waits for:
-// it may run the approved action, and returns the history line. It runs
-// under the task's row lock, so an answer is applied once; tx is the store
-// inside that lock (write through it, never through the outer store).
+// Decide validates and applies an answer's database changes under the task row lock.
 type Decide func(tx Store, t models.AgentTask, q Question) (text string, data any, err error)
 
 // Answer applies a person's answer and lets the task run again.
 func (s Store) Answer(ctx context.Context, tenantID, id, userID string, decide Decide) (models.AgentTask, error) {
-	now := time.Now()
+	t, _, err := s.answer(ctx, tenantID, id, userID, "", "", decide)
+	return t, err
+}
+
+const actionTimeout = 45 * time.Second
+const actionWait = 2 * time.Minute
+
+// ApproveAction consumes the displayed approval before invoking the sender.
+// An interrupted attempt expires without retrying the external action.
+func (s Store) ApproveAction(ctx context.Context, tenantID, id, userID, approvalID, note string, run func(context.Context, models.AgentTask, Action) (string, error)) error {
+	if approvalID == "" {
+		return ErrNotWaiting
+	}
+	t, q, err := s.answer(ctx, tenantID, id, userID, approvalID, note, nil)
+	if err != nil {
+		return err
+	}
+
+	deadline := t.WaitUntil.Add(-actionWait + actionTimeout)
+	sendCtx, cancelSend := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	defer cancelSend()
+	current, err := s.Get(sendCtx, tenantID, id)
+	if err != nil {
+		return err
+	}
+	if current.Status != SendingAction || sendCtx.Err() != nil {
+		return ErrNotWaiting
+	}
+	outcome, sendErr := run(sendCtx, t, *q.Action)
+	if sendErr != nil {
+		outcome = "Không xác nhận được thao tác: " + sendErr.Error()
+	}
+
+	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancelSave()
+	before, err := s.update(saveCtx, tenantID, id, []string{SendingAction},
+		map[string]any{"status": Queued, "wait_until": nil},
+		func(models.AgentTask) (string, string, string, any) {
+			return EventActionResult, UserActor(userID), outcome, nil
+		}, nil)
+	if errors.Is(err, ErrEnded) && before.Status == Cancelled {
+		return s.Note(saveCtx, before, EventActionResult, UserActor(userID), outcome, nil)
+	}
+	return err
+}
+
+func (s Store) answer(ctx context.Context, tenantID, id, userID, approvalID, note string, decide Decide) (models.AgentTask, Question, error) {
 	var t models.AgentTask
+	var q Question
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND id = ?", tenantID, id).Take(&t).Error; err != nil {
-			return ErrNotFound
-		}
-		q, ok := ReadQuestion(t.Question)
-		if t.Status != WaitingHuman || !ok {
-			return ErrNotWaiting
-		}
-		text, data, err := decide(Store{DB: tx}, t, q)
-		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
 			return err
 		}
-		if err := tx.Model(&models.AgentTask{}).Where("tenant_id = ? AND id = ?", tenantID, id).
-			Updates(map[string]any{"status": Queued, "question": nil, "wait_until": nil, "updated_at": now}).Error; err != nil {
+		now := time.Now()
+		var ok bool
+		q, ok = ReadQuestion(t.Question)
+		if t.Status != WaitingHuman || !ok || t.WaitUntil == nil || !t.WaitUntil.After(now) {
+			return ErrNotWaiting
+		}
+		set := map[string]any{"status": Queued, "question": nil, "wait_until": nil, "updated_at": now}
+		var text string
+		var data any
+		if approvalID != "" {
+			if q.Kind != AskApproval || q.Action == nil || approvalID != q.Action.ID {
+				return ErrNotWaiting
+			}
+			until := now.Add(actionWait)
+			t.WaitUntil = &until
+			set["status"] = SendingAction
+			set["wait_until"] = until
+			text, data = note, map[string]string{"decision": "Đã duyệt"}
+		} else {
+			var err error
+			text, data, err = decide(Store{DB: tx}, t, q)
+			if err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(&models.AgentTask{}).Where("tenant_id = ? AND id = ?", tenantID, id).Updates(set).Error; err != nil {
 			return err
 		}
 		return event(tx, t, EventAnswered, UserActor(userID), text, data, now)
@@ -547,7 +617,7 @@ func (s Store) Answer(ctx context.Context, tenantID, id, userID string, decide D
 	if err == nil {
 		s.changed(tenantID)
 	}
-	return t, err
+	return t, q, err
 }
 
 // Release puts a task its run left running back in the queue (the run
@@ -635,15 +705,45 @@ func (s Store) Cancel(ctx context.Context, tenantID, id, actor string) error {
 	return err
 }
 
-// ExpireWaits fails the tasks a person did not answer in time.
+// ExpireWaits ends overdue questions and interrupted approval attempts.
 func (s Store) ExpireWaits(ctx context.Context, now time.Time) error {
 	var due []models.AgentTask
-	if err := s.DB.WithContext(ctx).Select("tenant_id", "id").Where("status = ? AND wait_until <= ?", WaitingHuman, now).Limit(100).Find(&due).Error; err != nil {
+	statuses := []string{WaitingHuman, SendingAction}
+	if err := s.DB.WithContext(ctx).Select("tenant_id", "id").Where("status IN ? AND wait_until <= ?", statuses, now).Limit(100).Find(&due).Error; err != nil {
 		return err
 	}
 	for _, t := range due {
-		if _, err := s.Finish(ctx, t.TenantID, t.ID, Failed, "Hết thời gian chờ người trả lời.", systemActor); err != nil && !errors.Is(err, ErrEnded) && !errors.Is(err, ErrNotRunning) {
+		changed := false
+		err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var current models.AgentTask
+			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("tenant_id = ? AND id = ? AND status IN ? AND wait_until <= ?", t.TenantID, t.ID, statuses, now).Take(&current).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			message := "Hết thời gian chờ người trả lời."
+			if current.Status == SendingAction {
+				message = "Không xác nhận được kết quả thao tác đã duyệt. Kiểm tra kết quả trước khi thử lại."
+			}
+			if err := tx.Model(&current).Updates(map[string]any{
+				"status": Failed, "ended_at": now, "lease_until": nil, "wait_until": nil, "question": nil, "updated_at": now, "error": message,
+			}).Error; err != nil {
+				return err
+			}
+			if err := event(tx, current, EventFailed, systemActor, message, nil, now); err != nil {
+				return err
+			}
+			changed = true
+			return wakeParent(tx, current, Failed, now)
+		})
+		if err != nil {
 			return err
+		}
+		if changed {
+			s.changed(t.TenantID)
 		}
 	}
 	return nil

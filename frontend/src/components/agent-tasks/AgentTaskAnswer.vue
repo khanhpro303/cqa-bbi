@@ -18,9 +18,9 @@
           data-testid="task-answer-note"
         />
         <div class="d-flex flex-wrap ga-2">
-          <v-btn color="primary" variant="flat" prepend-icon="mdi-check" :loading="busy === 'approve'" :disabled="!!busy"
+          <v-btn color="primary" variant="flat" prepend-icon="mdi-check" :loading="busy === 'approve'" :disabled="!!busy || !question.action?.id"
             data-testid="task-approve" @click="send({ decision: 'approve', text: note })">{{ $t('at_approve') }}</v-btn>
-          <v-btn variant="outlined" color="error" prepend-icon="mdi-close" :loading="busy === 'reject'" :disabled="!!busy"
+          <v-btn variant="outlined" color="error" prepend-icon="mdi-close" :loading="busy === 'reject'" :disabled="!!busy || !question.action?.id"
             data-testid="task-reject" @click="send({ decision: 'reject', text: note })">{{ $t('at_reject') }}</v-btn>
         </div>
       </div>
@@ -109,9 +109,16 @@ function formatTime(iso: string): string {
 
 async function send(body: { text?: string, decision?: string, budget_usd?: number }, key?: string) {
   if (busy.value) return
+  const approvalId = body.decision ? question.value.action?.id : undefined
+  if (body.decision && !approvalId) {
+    emit('notify', t('at_answer_conflict'), 'error')
+    emit('answered', props.task.id)
+    return
+  }
+  const request = approvalId ? { ...body, approval_id: approvalId } : body
   busy.value = key || body.decision || 'text'
   try {
-    await api.post(`/tenants/${props.tenantId}/agent-tasks/${encodeURIComponent(props.task.id)}/answer`, body)
+    await api.post(`/tenants/${props.tenantId}/agent-tasks/${encodeURIComponent(props.task.id)}/answer`, request)
     reply.value = ''
     note.value = ''
     emit('notify', t(body.decision === 'approve' ? 'at_approved' : 'at_answered'))

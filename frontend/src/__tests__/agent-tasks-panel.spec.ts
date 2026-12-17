@@ -8,7 +8,7 @@ import AgentTaskAnswer from '../components/agent-tasks/AgentTaskAnswer.vue'
 import AgentTaskCreateDialog from '../components/agent-tasks/AgentTaskCreateDialog.vue'
 import AIAgents from '../views/AIAgents.vue'
 import { useAuthStore } from '../stores/auth'
-import { treeOrder, type AgentTask, type TaskTree } from '../components/agent-tasks/types'
+import { isOpen, treeOrder, type AgentTask, type TaskTree } from '../components/agent-tasks/types'
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -47,7 +47,7 @@ function task(overrides: Partial<AgentTask> = {}): AgentTask {
 
 const waiting = task({
   id: 'child', parent_id: 'root', depth: 1, title: 'Gửi email', status: 'waiting_human', agent: { kind: 'agent', id: 'mail', name: 'Thư ký' },
-  question: { kind: 'approval', text: 'Gửi email "Đối soát" tới sep@example.test', action: { tool: 'send_email', summary: 'Gửi email' }, at: '2026-12-17T01:04:00Z' },
+  question: { kind: 'approval', text: 'Gửi email "Đối soát" tới sep@example.test', action: { id: 'approval-1', tool: 'send_email', summary: 'Gửi email' }, at: '2026-12-17T01:04:00Z' },
 })
 
 const tree: TaskTree = {
@@ -150,12 +150,26 @@ describe('AgentTaskAnswer', () => {
     const wrapper = mount(AgentTaskAnswer, { props: { tenantId: 'tenant-1', task: waiting, canEdit: true }, global, shallow: true })
     const state = (wrapper.vm as any).$.setupState
     await state.send({ decision: 'approve', text: '' })
-    expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/agent-tasks/child/answer', { decision: 'approve', text: '' })
+    expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/agent-tasks/child/answer', { decision: 'approve', text: '', approval_id: 'approval-1' })
     expect(wrapper.emitted('answered')?.[0]).toEqual(['child'])
 
+    await wrapper.setProps({ task: task({ ...waiting, question: { ...waiting.question!, action: { ...waiting.question!.action!, id: 'approval-2' } } }) })
     mocks.post.mockRejectedValueOnce({ response: { status: 409 } })
-    await state.send({ decision: 'approve', text: '' })
+    await state.send({ decision: 'reject', text: '' })
+    expect(mocks.post).toHaveBeenLastCalledWith('/tenants/tenant-1/agent-tasks/child/answer', { decision: 'reject', text: '', approval_id: 'approval-2' })
     expect(wrapper.emitted('notify')?.[1]).toEqual(['at_answer_conflict', 'error'])
+  })
+
+  it('refuses approval when the server did not provide an approval id', async () => {
+    const withoutID = task({ ...waiting, question: { ...waiting.question!, action: { tool: 'send_email', summary: 'Gửi email' } as any } })
+    const wrapper = mount(AgentTaskAnswer, { props: { tenantId: 'tenant-1', task: withoutID, canEdit: true }, global, shallow: true })
+    await (wrapper.vm as any).$.setupState.send({ decision: 'approve', text: '' })
+    expect(mocks.post).not.toHaveBeenCalled()
+    expect(wrapper.emitted('notify')?.[0]).toEqual(['at_answer_conflict', 'error'])
+  })
+
+  it('keeps an approved action open while the server sends it', () => {
+    expect(isOpen('sending_action')).toBe(true)
   })
 
   it('raises the budget above what the tree spent', () => {

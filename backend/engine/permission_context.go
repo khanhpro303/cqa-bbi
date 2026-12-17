@@ -332,6 +332,25 @@ func ResolvePermissions(tenantID, zaloUserID, customerCode, agentType string) Gr
 	return ResolvePermissionsWithGroup(tenantID, zaloUserID, customerCode, agentType, "")
 }
 
+// ResolvePrivateERPPermissions loads the tenant's configured private ERP grant.
+func ResolvePrivateERPPermissions(ctx context.Context, tenantID string) (GroupPermissionContext, error) {
+	permission := GroupPermissionContext{TenantID: tenantID, AgentType: "private"}
+	if db.DB == nil || tenantID == "" {
+		return permission, errors.New("ERP permission context is unavailable")
+	}
+	var endpoints []models.ERPEndpoint
+	if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND group_id = ?", tenantID, "private_bot").Order("resource").
+		Find(&endpoints).Error; err != nil {
+		return permission, fmt.Errorf("load private ERP permissions: %w", err)
+	}
+	group := GroupPermission{GroupID: "private_bot", GroupName: "Private Chatbot"}
+	for _, endpoint := range endpoints {
+		group.Resources = append(group.Resources, resourcePermissionFromEndpoint(endpoint))
+	}
+	permission.Groups = []GroupPermission{group}
+	return permission, nil
+}
+
 // ResolvePersonalZaloERPPermissions builds the grant for an already verified
 // personal Zalo sender. Public grants resolve by the bound CRM record ID.
 func ResolvePersonalZaloERPPermissions(ctx context.Context, tenantID, channelID, senderID, agentType string, customer models.ZaloCustomer) (GroupPermissionContext, error) {
@@ -341,19 +360,10 @@ func ResolvePersonalZaloERPPermissions(ctx context.Context, tenantID, channelID,
 	if db.DB == nil || tenantID == "" || channelID == "" || senderID == "" {
 		return permissions, errors.New("ERP permission context is unavailable")
 	}
-	database := db.DB.WithContext(ctx)
 	if agentType == "private" {
-		var endpoints []models.ERPEndpoint
-		if err := database.Where("tenant_id = ? AND group_id = ?", tenantID, "private_bot").Order("resource").
-			Find(&endpoints).Error; err != nil {
-			return permissions, fmt.Errorf("load private ERP permissions: %w", err)
-		}
-		group := GroupPermission{GroupID: "private_bot", GroupName: "Private Chatbot"}
-		for _, endpoint := range endpoints {
-			group.Resources = append(group.Resources, resourcePermissionFromEndpoint(endpoint))
-		}
-		permissions.Groups = []GroupPermission{group}
-		return permissions, nil
+		privateGrant, err := ResolvePrivateERPPermissions(ctx, tenantID)
+		permissions.Groups = privateGrant.Groups
+		return permissions, err
 	}
 	if agentType != "public" || customer.ID == "" {
 		return permissions, errors.New("verified customer is required for public ERP permissions")
