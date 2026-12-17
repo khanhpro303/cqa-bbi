@@ -76,6 +76,8 @@
           chips
           closable-chips
           label="Trang bắt đầu được phép"
+          :hint="openSites ? 'Không bắt buộc. Người giao việc có thể nhập website khác.' : undefined"
+          :persistent-hint="openSites"
           class="mt-3"
           :readonly="!managerCanEdit"
           :disabled="unavailable"
@@ -169,6 +171,8 @@ const saving = ref(false)
 const testing = ref(false)
 const unavailable = ref(false)
 const tenantEnabled = ref(false)
+// With open websites, an agent may work without any saved start page.
+const openSites = ref(false)
 const sites = ref<BrowserSite[]>([])
 const message = ref('')
 const messageType = ref<'error' | 'success' | 'info'>('error')
@@ -198,7 +202,7 @@ function validate(): boolean {
   const next: Record<string, string> = {}
   const allowedEntries = new Set(sites.value.map(site => site.entry_url))
   const allowedTools = new Set(BROWSER_ACTIONS.map(action => action.value))
-  if (grant.value.enabled && !grant.value.entries.length) next.entries = 'Chọn ít nhất một trang bắt đầu.'
+  if (grant.value.enabled && !grant.value.entries.length && !openSites.value) next.entries = 'Chọn ít nhất một trang bắt đầu.'
   else if (grant.value.entries.some(entry => !allowedEntries.has(entry))) next.entries = 'Có trang không còn trong cấu hình tenant.'
   if (grant.value.tools.some(tool => !allowedTools.has(tool as typeof BROWSER_ACTIONS[number]['value']))) {
     next.tools = 'Có thao tác không được Browser MCP hỗ trợ.'
@@ -227,6 +231,7 @@ async function load() {
     }
     sites.value = data.sites || []
     tenantEnabled.value = !!data.tenant_enabled
+    openSites.value = !!data.open_sites
     testEntry.value = grant.value.entries[0] || ''
     savedGrant.value = JSON.stringify(grantPayload.value)
   } catch (cause: any) {
@@ -251,15 +256,17 @@ function refreshPolicyChoices(previous: string, policy: BrowserTenantSettings) {
   }
   sites.value = policy.sites || []
   tenantEnabled.value = policy.enabled
+  openSites.value = !!policy.open_sites
   grant.value.version = policy.version
   // The API revokes removed sites for every agent. Apply that same change to
   // both the current draft and saved baseline, keeping any other unsaved edits.
   const allowed = new Set(sites.value.map(site => site.entry_url))
   const baseline = JSON.parse(savedGrant.value) as typeof grantPayload.value
+  const clean = !grantDirty.value
   for (const item of [baseline, grant.value]) {
     const hadEntries = item.entries.length > 0
     item.entries = item.entries.filter(entry => allowed.has(entry))
-    if (!item.entries.length && (item === baseline || hadEntries)) item.enabled = false
+    if (!item.entries.length && !openSites.value && (item === baseline || hadEntries || clean)) item.enabled = false
   }
   savedGrant.value = JSON.stringify(baseline)
   errors.value = {}

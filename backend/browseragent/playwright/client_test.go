@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -33,7 +34,8 @@ func TestMCPListsToolsAcrossPagesAndCallsAllowedTools(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /sessions", func(w http.ResponseWriter, r *http.Request) {
 		var lease Lease
-		if err := json.NewDecoder(r.Body).Decode(&lease); err != nil || lease != (Lease{"tenant", "task", "1"}) {
+		if err := json.NewDecoder(r.Body).Decode(&lease); err != nil || !slices.Equal(lease.Origins, []string{"https://portal.example.org"}) ||
+			lease.TenantID != "tenant" || lease.TaskID != "task" || lease.LeaseID != "1" {
 			t.Errorf("unexpected lease: %+v, %v", lease, err)
 		}
 		opens.Add(1)
@@ -57,7 +59,7 @@ func TestMCPListsToolsAcrossPagesAndCallsAllowedTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := client.Open(t.Context(), Lease{"tenant", "task", "1"})
+	s, err := client.Open(t.Context(), Lease{TenantID: "tenant", TaskID: "task", LeaseID: "1", Origins: []string{"https://portal.example.org"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +99,7 @@ func TestMCPRejectsRedirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.Open(t.Context(), Lease{"tenant", "task", "1"}); err == nil || forwarded.Load() != 0 {
+	if _, err := client.Open(t.Context(), Lease{TenantID: "tenant", TaskID: "task", LeaseID: "1", Origins: []string{"https://portal.example.org"}}); err == nil || forwarded.Load() != 0 {
 		t.Fatalf("redirect should be blocked: error=%v downstream=%d", err, forwarded.Load())
 	}
 }
@@ -114,7 +116,7 @@ func TestPlaywrightRunner(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	task := "go-mcp-smoke-" + time.Now().Format("20060102150405.000")
-	s, err := client.Open(ctx, Lease{"fixture", strings.ReplaceAll(task, ".", ""), "1"})
+	s, err := client.Open(ctx, Lease{TenantID: "fixture", TaskID: strings.ReplaceAll(task, ".", ""), LeaseID: "1"})
 	if err != nil {
 		t.Fatal(err)
 	}

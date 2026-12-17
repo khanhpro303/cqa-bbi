@@ -37,7 +37,7 @@
         </div>
         <div v-if="pendingApproval" class="sd-approval text-high-emphasis mb-2">
           <div><strong>{{ toolLabel(pendingApproval.tool, tr) }}</strong> <code class="sd-mono">{{ pendingApproval.tool }}</code></div>
-          <div v-if="pendingApproval.output">{{ $t('as_approval_target') }}: <strong>{{ pendingApproval.output }}</strong></div>
+          <div v-if="pendingApproval.output">{{ $t(pendingApproval.tool === 'browser_navigate' ? 'as_approval_website' : 'as_approval_target') }}: <strong>{{ pendingApproval.output }}</strong></div>
           <div v-if="pendingApproval.text" class="text-truncate">{{ $t('as_approval_at') }}: {{ pendingApproval.text }}</div>
           <pre v-if="approvalArgs" class="sd-pre mt-1">{{ approvalArgs }}</pre>
         </div>

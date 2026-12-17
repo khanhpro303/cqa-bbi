@@ -35,6 +35,9 @@ type Settings struct {
 	MaxSeconds    int                          `json:"-"`
 	Sites         map[string][]Site            `json:"sites"`
 	LangflowFlows map[string]map[string]string `json:"langflow_flows,omitempty"`
+	// OpenSites lets the person who starts a task choose any public HTTPS
+	// website. A website the task reaches later waits for a person's approval.
+	OpenSites map[string]bool `json:"open_sites,omitempty"`
 }
 
 func ParseSettings(raw string) (Settings, error) {
@@ -96,6 +99,14 @@ func (s Settings) AllowsEntry(tenant, entry string) bool {
 	return slices.ContainsFunc(s.Sites[tenant], func(site Site) bool { return site.EntryURL == entry })
 }
 
+// OpenEntry reports whether a person may start a task on this page although
+// it is not a configured entry. The page's website becomes the task's first
+// approved website.
+func (s Settings) OpenEntry(tenant, entry string) bool {
+	_, ok := PageOrigin(entry)
+	return ok && s.OpenSites[tenant]
+}
+
 // A browser inserts "/" for an empty HTTPS path. Keep the remainder exact,
 // including static query parameters and fragment routes.
 func browserPage(raw string) string {
@@ -108,7 +119,15 @@ func browserPage(raw string) string {
 
 func (s Settings) AllowsAction(task models.BrowserTask, page, tool string) bool {
 	grant := s.Grants[task.TenantID][task.AgentID]
-	if !grant.Enabled || grant.Runtime != task.Runtime || !slices.Contains(grant.Entries, task.EntryURL) || !slices.Contains(grant.Tools, tool) {
+	if !grant.Enabled || grant.Runtime != task.Runtime || !slices.Contains(grant.Tools, tool) {
+		return false
+	}
+	// With open websites, the agent's own tool list and a person's approval of
+	// each action replace the per-page action list.
+	if s.OpenSites[task.TenantID] && s.AllowsTask(task) && taskAllowsPage(task, page) {
+		return true
+	}
+	if !slices.Contains(grant.Entries, task.EntryURL) {
 		return false
 	}
 	for _, site := range s.Sites[task.TenantID] {
@@ -170,8 +189,11 @@ func (s Settings) ResolveModel(cfg *config.Config) func(context.Context, models.
 
 func (s Settings) FilterTools(task models.BrowserTask, tools []ai.ToolSpec) []ai.ToolSpec {
 	result := make([]ai.ToolSpec, 0, len(tools))
+	grant := s.Grants[task.TenantID][task.AgentID]
+	open := s.OpenSites[task.TenantID] && s.AllowsTask(task)
 	for _, tool := range tools {
-		if tool.Name == "browser_snapshot" || tool.Name == "browser_navigate" {
+		if tool.Name == "browser_snapshot" || tool.Name == "browser_navigate" ||
+			open && interactionTool(tool.Name) && slices.Contains(grant.Tools, tool.Name) {
 			result = append(result, tool)
 			continue
 		}

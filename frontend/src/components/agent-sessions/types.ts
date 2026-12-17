@@ -106,4 +106,5 @@ export interface SessionPage {
 export interface BrowserGrant {
   agent_id: string
   entries: string[]
+  open_sites?: boolean
 }
