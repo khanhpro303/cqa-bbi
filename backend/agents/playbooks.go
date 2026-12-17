@@ -6,8 +6,6 @@ import (
 	"unicode/utf8"
 )
 
-const ToolReadAgentPlaybook = "read_agent_playbook"
-
 // Playbook is one topic of operating guidance. Description helps the model
 // choose a topic. Content is provided only by the tool call for that topic.
 type Playbook struct {

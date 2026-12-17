@@ -97,6 +97,7 @@ const (
 	ToolDraftOrderUnapprove       = "draft_order_unapprove"
 	ToolB2BPromotions             = "lookup_b2b_promotions"
 	ToolSearchProductByImage      = "search_product_by_image"
+	ToolReadAgentPlaybook         = "read_agent_playbook"
 	ToolReconcileKiotVietInvoices = "reconcile_kiotviet_invoices"
 	// Product recommendations (package recommend).
 	ToolRecommendProducts = "recommend_products"
