@@ -307,3 +307,43 @@ func shipmentEvents(database *gorm.DB, tenant string, ids []string, perShipment 
 		Order("at DESC, created_at DESC, id DESC").Find(&rows).Error
 	return rows, err
 }
+
+// leavesFinishedPhase reports an update that would move a finished shipment
+// (delivered, returned, cancelled) back into an open phase without a newer
+// time: an out-of-order or replayed event. It joins the timeline only.
+func leavesFinishedPhase(row models.DropshipShipment, order CarrierOrder) bool {
+	if order.Status == "" || order.Status == row.CarrierStatus {
+		return false
+	}
+	if order.UpdatedAt != nil && (row.CarrierUpdatedAt == nil || order.UpdatedAt.After(*row.CarrierUpdatedAt)) {
+		return false
+	}
+	current, _ := phaseInfo(phaseOf(row))
+	if !current.Terminal {
+		return false
+	}
+	next, known := statusOf(row.Provider, order.Status)
+	if !known {
+		return true
+	}
+	info, _ := phaseInfo(next.Phase)
+	return !info.Terminal
+}
+
+// adoptEvents moves a shipment's timeline to the shipment that absorbs it.
+func adoptEvents(tx *gorm.DB, from, to string) error {
+	var events []models.DropshipShipmentEvent
+	if err := tx.Where("shipment_id = ?", from).Find(&events).Error; err != nil {
+		return err
+	}
+	for i := range events {
+		events[i].ID = uuid.NewString()
+		events[i].ShipmentID = to
+	}
+	if len(events) > 0 {
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&events).Error; err != nil {
+			return err
+		}
+	}
+	return tx.Where("shipment_id = ?", from).Delete(&models.DropshipShipmentEvent{}).Error
+}

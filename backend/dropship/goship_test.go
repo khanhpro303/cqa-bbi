@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"testing"
 
@@ -102,7 +103,8 @@ func TestGoshipEventMapsSampleWithoutCarrierSpecificCode(t *testing.T) {
 
 func TestGoshipEventAdaptsToUnknownCodesCarriersAndFields(t *testing.T) {
 	body := `{"gcode":"GS1","code":"JT1","status":"950","status_text":"Trạng thái mới","is_lost":1,
-		"carrier_short_name":"newcarrier","eta_text":"Sáng mai","nested":{"a":1},"fee":12000,"cod":0,"payer":1}`
+		"carrier_short_name":"newcarrier","eta_text":"Sáng mai","nested":{"a":1},"fee":12000,"cod":0,"payer":1,
+		"recipient_phone":"0987131313","tracking_code":"FAKE"}`
 	event, err := parseGoshipEvent([]byte(body))
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +113,9 @@ func TestGoshipEventAdaptsToUnknownCodesCarriersAndFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if order.Carrier != "newcarrier" || order.Details["eta_text"] != "Sáng mai" || order.Details["nested"] != nil {
+	// Unknown fields add keys but never fill catalog keys customers can read.
+	if order.Carrier != "newcarrier" || order.Details["eta_text"] != "Sáng mai" || order.Details["nested"] != nil ||
+		order.Details["recipient_phone"] != nil || order.Details["tracking_code"] != "JT1" {
 		t.Fatalf("order = %+v", order)
 	}
 	if order.Details[detailPhaseHint] != PhaseException || order.BillingTermsUnknown || order.BillingTermsMismatch {
@@ -142,7 +146,7 @@ func TestGoshipBookingErrorNeedsSavedShipment(t *testing.T) {
 	event, _ = parseGoshipEvent([]byte(`{"order_id":"A1","shipment_code":"GS9","shipment_status":900,"error":"Sai địa chỉ","carrier_error":{"msg":"x"}}`))
 	order, ok := event.errorOrder()
 	if !ok || order.Code != "GS9" || order.Status != "900" || order.Events[0].Phase != PhaseException ||
-		order.Events[0].Description != `{"msg":"x"}` || !order.BillingTermsUnknown {
+		order.Events[0].Description != "" || order.Details["carrier_error"] != `{"msg":"x"}` || !order.BillingTermsUnknown {
 		t.Fatalf("order = %+v", order)
 	}
 }
@@ -192,5 +196,23 @@ func TestMaskPhoneAndTrackingURL(t *testing.T) {
 	if safeTrackingURL("http://x.vn/a") != "" || safeTrackingURL("javascript:alert(1)") != "" || safeTrackingURL("https://u:p@x.vn") != "" ||
 		safeTrackingURL("https://donhang.ghn.vn/?order_code=A") == "" {
 		t.Fatal("tracking url filter")
+	}
+}
+
+func TestWebhookDestinationMustBeTheAdminsHTTPSHost(t *testing.T) {
+	ours := "https://cqa.example.vn/api/v1/dropship/webhook/1"
+	for _, test := range []struct {
+		endpoint, host string
+		want           error
+	}{
+		{ours, "cqa.example.vn", nil},
+		{ours, "CQA.example.vn:443", nil},
+		{ours, "", nil},
+		{ours, "evil.example", errWebhookElsewhere},
+		{"http://cqa.example.vn/api/v1/dropship/webhook/1", "cqa.example.vn", errWebhookInsecure},
+	} {
+		if err := checkWebhookDestination(test.endpoint, test.host); !errors.Is(err, test.want) && err != test.want {
+			t.Errorf("%s from %q = %v, want %v", test.endpoint, test.host, err, test.want)
+		}
 	}
 }

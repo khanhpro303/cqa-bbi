@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +21,10 @@ type ActionInput struct {
 	Sandbox bool   `json:"sandbox"`
 	Code    string `json:"code"`
 	Status  string `json:"status"`
+	// RequestHost is the host the administrator is using CQA on (set by
+	// the handler, never by the client body). The webhook CQA registers
+	// must point there, not wherever a settings edit moved app_url.
+	RequestHost string `json:"-"`
 }
 
 // ActionResult is what an administrator sees after a connection action.
@@ -36,6 +43,8 @@ var (
 	errSourceUnreachable = &Fault{502, "source_unreachable"}
 	errSandboxOnly       = &Fault{409, "simulation_sandbox_only"}
 	errWebhookSecret     = &Fault{409, "webhook_secret_required"}
+	errWebhookInsecure   = &Fault{409, "webhook_url_insecure"}
+	errWebhookElsewhere  = &Fault{409, "webhook_destination_mismatch"}
 )
 
 // RunConnectionAction runs one of a source's catalog actions on the saved
@@ -80,6 +89,9 @@ func (s *Service) RunConnectionAction(ctx context.Context, tenant, provider, act
 		if len(connection.WebhookSecret) == 0 {
 			return result, errWebhookSecret
 		}
+		if err := checkWebhookDestination(ours, input.RequestHost); err != nil {
+			return result, err
+		}
 		hooks, err := listGoshipWebhooks(ctx, s.Client, base, token, ours)
 		if err != nil {
 			return result, sourceFault(err)
@@ -112,12 +124,25 @@ func (s *Service) RunConnectionAction(ctx context.Context, tenant, provider, act
 		if err != nil {
 			return result, sourceFault(err)
 		}
+		// Remove the webhook CQA registered (its saved id, even if the app's
+		// address changed since) and any other that points at CQA now.
+		ids := []string{connection.WebhookRef}
 		for _, hook := range hooks {
-			if !hook.Ours || hook.ID == "" || strings.ContainsAny(hook.ID, "/?#") {
+			if hook.Ours {
+				ids = append(ids, hook.ID)
+			}
+		}
+		seen := map[string]bool{}
+		for _, id := range ids {
+			if id == "" || seen[id] || strings.ContainsAny(id, "/?#") {
 				continue
 			}
+			seen[id] = true
+			if id == connection.WebhookRef && !slices.ContainsFunc(hooks, func(hook RemoteWebhook) bool { return hook.ID == id }) {
+				continue // already gone on the source
+			}
 			var reply map[string]any
-			if err := carrierJSON(ctx, s.Client, "DELETE", base+"/webhooks/"+hook.ID, goshipHeaders(token), nil, &reply); err != nil {
+			if err := carrierJSON(ctx, s.Client, "DELETE", base+"/webhooks/"+id, goshipHeaders(token), nil, &reply); err != nil {
 				return result, sourceFault(err)
 			}
 		}
@@ -188,4 +213,25 @@ func sourceFault(err error) error {
 		return errSourceAuth
 	}
 	return errSourceUnreachable
+}
+
+// checkWebhookDestination accepts the address CQA registers on a source
+// only over https and on the host the administrator is using, so a changed
+// app_url cannot send shipment data elsewhere.
+func checkWebhookDestination(endpoint, requestHost string) error {
+	parsed, err := url.Parse(endpoint)
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" {
+		return errWebhookInsecure
+	}
+	if requestHost == "" {
+		return nil
+	}
+	host := requestHost
+	if split, _, err := net.SplitHostPort(requestHost); err == nil {
+		host = split
+	}
+	if !strings.EqualFold(strings.TrimSuffix(host, "."), strings.TrimSuffix(parsed.Hostname(), ".")) {
+		return errWebhookElsewhere
+	}
+	return nil
 }

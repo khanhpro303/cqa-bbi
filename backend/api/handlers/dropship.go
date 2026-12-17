@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
@@ -62,6 +63,7 @@ func RegisterDropshipRoutes(public, tenant *gin.RouterGroup, encryptionKey strin
 		if !bindDropship(c, &input) {
 			return
 		}
+		input.RequestHost = dropshipRequestHost(c)
 		result, err := service().RunConnectionAction(c.Request.Context(), middleware.GetTenantID(c), c.Param("provider"), c.Param("action"), input)
 		if err == nil {
 			c.Header("Cache-Control", "no-store")
@@ -138,4 +140,13 @@ func dropshipReply(c *gin.Context, payload gin.H, err error) {
 		return
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": "dropship_unavailable"})
+}
+
+// dropshipRequestHost is the host the browser called: the first forwarded
+// host behind a proxy, else the request's own.
+func dropshipRequestHost(c *gin.Context) string {
+	if forwarded := strings.TrimSpace(strings.Split(c.GetHeader("X-Forwarded-Host"), ",")[0]); forwarded != "" {
+		return forwarded
+	}
+	return c.Request.Host
 }

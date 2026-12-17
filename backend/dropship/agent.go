@@ -93,13 +93,16 @@ func FindForAgent(ctx context.Context, database *gorm.DB, tenant string, q Agent
 		}
 		result.Total++
 		result.ByPhase[view.Phase]++
-		if len(result.Shipments) < q.Limit {
-			result.Shipments = append(result.Shipments, AgentShipment{View: view})
-		}
+		result.Shipments = append(result.Shipments, AgentShipment{View: view})
 	}
+	// Newest carrier status first, then keep Limit: a shipment that moved
+	// recently is not cut by an older row that was merely edited later.
 	slices.SortStableFunc(result.Shipments, func(a, b AgentShipment) int {
 		return statusTime(b.View).Compare(statusTime(a.View))
 	})
+	if len(result.Shipments) > q.Limit {
+		result.Shipments = result.Shipments[:q.Limit]
+	}
 	if q.EventsPerItem <= 0 || len(result.Shipments) == 0 {
 		return result, nil
 	}

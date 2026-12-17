@@ -27,7 +27,6 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
-	"gorm.io/gorm"
 )
 
 // Goship (doc.goship.io) books and tracks parcels of many carriers through
@@ -271,8 +270,15 @@ func (e goshipEvent) order() (CarrierOrder, error) {
 	} else {
 		details[detailPhaseHint] = nil
 	}
+	// Unknown fields only add keys: a catalog key (which may reach
+	// customers) is never taken from them, so recipient_phone stays masked.
 	for key, value := range e.extra {
-		details[key] = value
+		if _, catalogued := detailField(key); catalogued {
+			continue
+		}
+		if _, set := details[key]; !set {
+			details[key] = value
+		}
 	}
 	order.Details = details
 	description := string(e.Description)
@@ -295,15 +301,13 @@ func (e goshipEvent) errorOrder() (CarrierOrder, bool) {
 		status = "1000"
 	}
 	at := goshipTime(e.UpdateTime)
-	reason := strings.TrimSpace(string(e.CarrierError))
-	if reason == "" {
-		reason = string(e.Error)
-	}
+	// The error texts are internal (raw carrier replies): they stay in the
+	// staff-only details, never in the timeline customers can read.
 	return CarrierOrder{
 		Code: code, Reference: string(e.OrderID), Status: status, UpdatedAt: at, Source: sourceWebhook,
 		BillingTermsUnknown: true,
 		Details:             map[string]any{"source_code": code, "error": string(e.Error), "carrier_error": string(e.CarrierError)},
-		Events:              []ShipmentEvent{{Code: status, Label: "Lỗi tạo vận đơn", Description: reason, Phase: PhaseException, At: at}},
+		Events:              []ShipmentEvent{{Code: status, Label: "Lỗi tạo vận đơn", Phase: PhaseException, At: at}},
 	}, true
 }
 
@@ -465,21 +469,14 @@ func (s *Service) goshipWebhook(ctx context.Context, connection models.DropshipC
 		return err
 	}
 	if event.GCode == "" {
-		// A booking error: only a shipment Goship saved can be updated.
+		// A booking error names the shipment Goship saved (or nothing to
+		// track). A shipment CQA has not seen yet still lands, in the
+		// "exception" phase, so staff see the failed booking.
 		order, ok := event.errorOrder()
 		if !ok {
 			return nil
 		}
-		var existing models.DropshipShipment
-		err := s.DB.WithContext(ctx).Select("id", "tenant_id", "connection_id").
-			Where("connection_id = ? AND carrier_code = ?", connection.ID, order.Code).Take(&existing).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		_, err = s.syncCarrier(ctx, existing, order, false, &connection)
+		_, err = s.syncCarrier(ctx, carrierHint(connection), order, false, &connection)
 		return err
 	}
 	order, err := event.order()

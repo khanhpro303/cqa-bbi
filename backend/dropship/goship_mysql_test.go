@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -198,6 +199,36 @@ func TestGoshipWebhookLifecycleMySQL(t *testing.T) {
 	if count(&models.DropshipNotice{}, "shipment_id = ? AND kind = ?", row.ID, "delivery_done") != 1 {
 		t.Fatal("delivery_done notice not queued")
 	}
+	// A delivered shipment is not reopened by an event without a newer time.
+	replay := payload("904", refreshed.CarrierUpdatedAt.Unix())
+	if err := deliver(replay, signGoship(replay, []byte(secret))); err != nil {
+		t.Fatal(err)
+	}
+	if current, _ := service.shipment(ctx, tenant, row.ID); current.CarrierStatus != "905" {
+		t.Fatalf("a same-time replay reopened the shipment: %s", current.CarrierStatus)
+	}
+
+	// A booking error for a shipment CQA has not seen yet still lands, as an
+	// incident, and its internal error text stays out of the timeline.
+	unseen := []byte(`{"order_id":"SML-9","shipment_code":"GSNEWERR1","shipment_status":null,"error":"Sai địa chỉ","carrier_error":"raw carrier reply","update_time":1735720000}`)
+	if err := deliver(unseen, signGoship(unseen, []byte(secret))); err != nil {
+		t.Fatal(err)
+	}
+	var failed models.DropshipShipment
+	if err := db.Where("connection_id = ? AND carrier_code = ?", live.ID, "GSNEWERR1").Take(&failed).Error; err != nil || ViewOf(failed).Phase != PhaseException {
+		t.Fatalf("unseen booking error = %+v, %v", failed, err)
+	}
+	if count(&models.DropshipShipmentEvent{}, "shipment_id = ? AND description LIKE ?", failed.ID, "%raw carrier%") != 0 {
+		t.Fatal("a carrier error reached the timeline")
+	}
+
+	// Saving the sandbox keeps production receiving.
+	if err := service.SaveConnection(ctx, tenant, "goship", ConnectionInput{Enabled: true, Sandbox: true}); err != nil {
+		t.Fatal(err)
+	}
+	if db.Take(&stamped, "id = ?", live.ID).Error != nil || !stamped.Enabled {
+		t.Fatal("saving the Goship sandbox turned production off")
+	}
 
 	// Admin actions: register CQA's endpoint once, then simulate in sandbox.
 	var registered atomic.Bool
@@ -221,7 +252,10 @@ func TestGoshipWebhookLifecycleMySQL(t *testing.T) {
 		}
 		return inboxJSON(map[string]any{"code": 200, "data": hooks})
 	})}
-	result, err := service.RunConnectionAction(ctx, tenant, "goship", ActionRegisterWebhook, ActionInput{})
+	if _, err := service.RunConnectionAction(ctx, tenant, "goship", ActionRegisterWebhook, ActionInput{RequestHost: "evil.example:443"}); !errors.Is(err, errWebhookElsewhere) || registered.Load() {
+		t.Fatalf("registration to another host: %v", err)
+	}
+	result, err := service.RunConnectionAction(ctx, tenant, "goship", ActionRegisterWebhook, ActionInput{RequestHost: "CQA.example.vn"})
 	if err != nil || !result.Registered || !registered.Load() {
 		t.Fatalf("register = %+v, %v", result, err)
 	}
@@ -230,6 +264,26 @@ func TestGoshipWebhookLifecycleMySQL(t *testing.T) {
 	}
 	if result, err := service.RunConnectionAction(ctx, tenant, "goship", ActionTest, ActionInput{}); err != nil || !result.Registered || len(result.Webhooks) != 2 {
 		t.Fatalf("test = %+v, %v", result, err)
+	}
+	// After the app moved to another address, removal still deletes the
+	// webhook CQA registered, by its saved id.
+	var deleted []string
+	service.Client = &http.Client{Transport: inboxTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodDelete {
+			deleted = append(deleted, req.URL.Path)
+			return inboxJSON(map[string]any{"code": 200})
+		}
+		return inboxJSON(map[string]any{"code": 200, "data": []any{
+			map[string]any{"id": 3, "event": "Tất cả", "endpoint": "https://other.example/hook"},
+			map[string]any{"id": 12, "event": "Tất cả", "endpoint": "https://old-cqa.example.vn/api/v1/dropship/webhook/" + live.ID},
+		}})
+	})}
+	if _, err := service.RunConnectionAction(ctx, tenant, "goship", ActionUnregisterWebhook, ActionInput{}); err != nil ||
+		len(deleted) != 1 || !strings.HasSuffix(deleted[0], "/webhooks/12") {
+		t.Fatalf("unregister deleted %v, %v", deleted, err)
+	}
+	if db.Take(&stamped, "id = ?", live.ID).Error != nil || stamped.WebhookRef != "" {
+		t.Fatalf("webhook ref after removal = %q", stamped.WebhookRef)
 	}
 	if _, err := service.RunConnectionAction(ctx, tenant, "goship", ActionSimulateWebhook, ActionInput{}); !errors.Is(err, errSandboxOnly) {
 		t.Fatalf("simulation on production: %v", err)
@@ -250,7 +304,7 @@ func TestGoshipWebhookLifecycleMySQL(t *testing.T) {
 	// events first, test shipments only when the turn is a dry run.
 	mine, err := FindForAgent(ctx, db, tenant, AgentQuery{Customers: []string{"S200"}, Since: time.Now().AddDate(0, 0, -14), Limit: 20, EventsPerItem: 3})
 	if err != nil || mine.Total != 1 || mine.Shipments[0].View.ID != row.ID || mine.ByPhase[PhaseDelivered] != 1 ||
-		len(mine.Shipments[0].Events) != 3 || mine.Shipments[0].Events[0].Code != "905" {
+		len(mine.Shipments[0].Events) != 3 || !slices.ContainsFunc(mine.Shipments[0].Events, func(e models.DropshipShipmentEvent) bool { return e.Code == "905" }) {
 		t.Fatalf("customer read = %+v, %v", mine, err)
 	}
 	if other, err := FindForAgent(ctx, db, tenant, AgentQuery{Customers: []string{"S999"}, Limit: 20}); err != nil || other.Total != 0 {
@@ -266,5 +320,59 @@ func TestGoshipWebhookLifecycleMySQL(t *testing.T) {
 	}
 	if byCode, _ := FindForAgent(ctx, db, tenant, AgentQuery{Search: "GAPBLXAE", Status: "problem"}); byCode.Total != 0 {
 		t.Fatal("a delivered shipment matched the problem filter")
+	}
+}
+
+// A carrier callback that arrives before the booking reply becomes its own
+// shipment; when the booking adopts it, the timeline moves along.
+func TestEarlyCallbackTimelineFollowsTheBookingMySQL(t *testing.T) {
+	dsn := os.Getenv("CQA_DROPSHIP_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_DROPSHIP_TEST_MYSQL_DSN is not set")
+	}
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&models.DropshipConnection{}, &models.DropshipShipment{}, &models.DropshipShipmentEvent{}, &models.Tenant{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	service := New(db, uuid.NewString()[:32])
+	tenant := uuid.NewString()
+	token, _ := pkg.Encrypt([]byte("ghn-token"), service.Key)
+	connection := models.DropshipConnection{ID: uuid.NewString(), TenantID: tenant, Provider: "ghn", Token: token, ShopID: "1", Enabled: true}
+	for _, record := range []any{&models.Tenant{ID: tenant, Name: "BBI", Slug: tenant, Settings: "{}"}, &connection} {
+		if err := db.Create(record).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)
+	code := "GHN-EARLY-" + uuid.NewString()[:8]
+	if _, err := service.syncCarrier(ctx, carrierHint(connection), CarrierOrder{Code: code, Status: "picked", UpdatedAt: &at, Source: sourceWebhook}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	var early models.DropshipShipment
+	if err := db.Where("connection_id = ? AND carrier_code = ?", connection.ID, code).Take(&early).Error; err != nil || early.Origin != carrierOrigin {
+		t.Fatalf("early callback = %+v, %v", early, err)
+	}
+	reservation := models.DropshipShipment{
+		ID: uuid.NewString(), TenantID: tenant, ConnectionID: connection.ID, RequestID: uuid.NewString(), ClientRef: "DS-" + code,
+		OrderReference: "DH-EARLY", Provider: "ghn", State: "unconfirmed", DebtState: "awaiting_fee", CustomerCode: "S1",
+	}
+	if err := db.Create(&reservation).Error; err != nil {
+		t.Fatal(err)
+	}
+	later := at.Add(time.Hour)
+	if _, err := service.syncCarrier(ctx, reservation, CarrierOrder{Code: code, Reference: reservation.ClientRef, Status: "delivering", UpdatedAt: &later, Source: sourceLookup}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	var left, moved int64
+	db.Model(&models.DropshipShipmentEvent{}).Where("shipment_id = ?", early.ID).Count(&left)
+	db.Model(&models.DropshipShipmentEvent{}).Where("shipment_id = ? AND code = ?", reservation.ID, "picked").Count(&moved)
+	if left != 0 || moved != 1 {
+		t.Fatalf("timeline left on the callback: %d, moved to the booking: %d", left, moved)
 	}
 }

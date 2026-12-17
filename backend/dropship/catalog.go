@@ -420,14 +420,15 @@ func brandName(key string) string {
 	return strings.ToUpper(key)
 }
 
-var foldDiacritics = transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
-
 func foldName(value string) string {
 	value = strings.TrimSpace(strings.ToLower(value))
 	if value == "" {
 		return ""
 	}
-	folded, _, err := transform.String(foldDiacritics, value)
+	// A transform.Chain keeps state, so each call builds its own: webhooks
+	// and refreshes fold names at the same time.
+	fold := transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
+	folded, _, err := transform.String(fold, value)
 	if err == nil {
 		value = folded
 	}

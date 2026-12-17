@@ -175,7 +175,10 @@ func (s *Service) SaveConnection(ctx context.Context, tenant, provider string, i
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", tenant).Take(&scope).Error; err != nil {
 			return err
 		}
-		if input.Enabled {
+		// One environment books at a time. A source that only receives
+		// (Goship) keeps both on: turning production off would drop its
+		// new shipments while the admin tries sandbox.
+		if input.Enabled && profile.CanCreate {
 			if err := tx.Model(&models.DropshipConnection{}).Where("tenant_id = ? AND provider = ? AND sandbox <> ? AND enabled = ?", tenant, provider, input.Sandbox, true).Update("enabled", false).Error; err != nil {
 				return err
 			}

@@ -74,7 +74,7 @@
         >
           {{ t('dropship_save_connection') }}
         </v-btn>
-        <v-btn v-if="has('test')" variant="tonal" prepend-icon="mdi-lan-check" :disabled="!connection.configured || !!busy" :loading="busy === 'test'" @click="run('test')">
+        <v-btn v-if="has('test')" variant="tonal" prepend-icon="mdi-lan-check" :disabled="!connection.configured || unsaved || !!busy" :loading="busy === 'test'" @click="run('test')">
           {{ t('dropship_action_test') }}
         </v-btn>
         <v-btn
@@ -82,7 +82,7 @@
           variant="tonal"
           color="primary"
           prepend-icon="mdi-webhook"
-          :disabled="!connection.configured || !connection.webhook_configured || !!busy"
+          :disabled="!connection.configured || !connection.webhook_configured || unsaved || !!busy"
           :loading="busy === 'register_webhook'"
           @click="run('register_webhook')"
         >
@@ -93,13 +93,15 @@
           variant="text"
           color="error"
           prepend-icon="mdi-webhook-off"
-          :disabled="!!busy"
+          :disabled="unsaved || !!busy"
           :loading="busy === 'unregister_webhook'"
           @click="run('unregister_webhook')"
         >
           {{ t('dropship_action_unregister_webhook') }}
         </v-btn>
       </div>
+
+      <p v-if="unsaved && profile.actions.length" class="text-caption text-warning mt-2 mb-0">{{ t('dropship_save_before_action') }}</p>
 
       <div v-if="has('simulate_webhook')" class="connection-card__simulate mt-4">
         <div class="field-label mb-2">{{ t('dropship_simulate_title') }}</div>
@@ -115,7 +117,7 @@
           <v-btn
             variant="tonal"
             prepend-icon="mdi-send-check-outline"
-            :disabled="!connection.configured || !connection.sandbox || !connection.webhook_configured || !!busy"
+            :disabled="!connection.configured || !connection.sandbox || !connection.webhook_configured || unsaved || !!busy"
             :loading="busy === 'simulate_webhook'"
             @click="simulate"
           >
@@ -185,6 +187,10 @@ watch(() => props.connection, connection => {
 watch(() => props.result, result => {
   if (result?.shipment?.carrier_code?.startsWith('GSSIM')) simulatedCode.value = result.shipment.carrier_code
 })
+
+// Actions run on the saved environment; while the switch shows another one,
+// they wait for a save so "remove webhook" never hits the wrong one.
+const unsaved = computed(() => sandbox.value !== props.connection.sandbox)
 
 const statusItems = computed(() => props.profile.statuses.map(status => ({ value: status.code, title: `${status.code} · ${status.label}` })))
 watch(statusItems, items => {

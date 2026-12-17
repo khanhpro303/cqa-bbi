@@ -151,7 +151,11 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 				return errReference
 			}
 			// A callback without a usable client reference can precede the create
-			// response. Adopt its data into the CQA reservation before billing.
+			// response. Adopt its data and timeline into the CQA reservation
+			// before billing.
+			if err := adoptEvents(tx, existingCode.ID, row.ID); err != nil {
+				return err
+			}
 			if err := tx.Delete(&existingCode).Error; err != nil {
 				return err
 			}
@@ -162,7 +166,8 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 			}
 		}
 		if row.CarrierCode == order.Code {
-			if order.UpdatedAt != nil && row.CarrierUpdatedAt != nil && order.UpdatedAt.Before(*row.CarrierUpdatedAt) {
+			if order.UpdatedAt != nil && row.CarrierUpdatedAt != nil && order.UpdatedAt.Before(*row.CarrierUpdatedAt) ||
+				leavesFinishedPhase(row, order) {
 				// A late delivery still belongs on the timeline.
 				changed, err = recordEvents(tx, row, order, source)
 				return err
