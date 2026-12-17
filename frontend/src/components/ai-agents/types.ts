@@ -22,6 +22,8 @@ export interface AgentOptions {
   playbooks?: Record<string, Playbook>
   // Put the AI Engine rules back in the prompt instead of reading guides.
   inline_guides?: boolean
+  // Agents (ids) this one may give sub-tasks to on a task given on the app.
+  delegates?: string[]
 }
 
 // Who chose a topic's tools: the tenant's AI (kept current by the server)
@@ -84,6 +86,8 @@ export interface ToolInfo {
   tiers: Tier[]
   writes: boolean
   hidden?: boolean
+  // Works on tasks given on the app (no chat needed).
+  tasks?: boolean
 }
 
 export interface AgentRevision {

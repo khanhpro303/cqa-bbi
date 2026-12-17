@@ -1,0 +1,158 @@
+package handlers
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agenttask"
+	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+)
+
+// A task run reaches the ERP MCP server with a credential tied to its
+// signed grant: it sees the task tools and its task-safe tools only, a
+// grant that opens a chat-only tool is refused, and the credential dies
+// with the task.
+func TestAgentTaskRunThroughERPMCPMySQL(t *testing.T) {
+	tenant := connectAgentsConsoleMySQL(t)
+	t.Setenv("JWT_SECRET", stockFixtureSigningKey)
+	t.Setenv("ENCRYPTION_KEY", stockFixtureSigningKey)
+	t.Setenv("DB_PASSWORD", "fixture")
+	cfg := &config.Config{EncryptionKey: stockFixtureSigningKey}
+	ctx := context.Background()
+	t.Cleanup(func() {
+		for _, m := range []any{&models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.AgentTask{}, &models.ActivityLog{}} {
+			db.DB.Where("tenant_id = ?", tenant).Delete(m)
+		}
+	})
+	agent, err := agents.SaveAgent(ctx, tenant, "admin", agents.Agent{Key: "ke-toan", Name: "Kế toán", Audience: "staff",
+		Runtime: agents.RuntimeNative, Provider: "openai", Model: "gpt-5-mini", SystemPrompt: "Bạn là trợ lý.", IsActive: true, Tools: []string{"search_knowledge", agents.ToolLookupDebt, agents.ToolCreateFile}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !agent.CanRunTasks() {
+		t.Fatalf("agent cannot run tasks: %+v", agent)
+	}
+
+	mcp := ERPMCPHandler()
+	rpc := func(token, permission, method, tool string, args map[string]any) string {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": map[string]any{"name": tool, "arguments": args}})
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp/erp/"+tenant, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Permission-Token", permission)
+		req.Header.Set("X-Agent-Token", token)
+		res := httptest.NewRecorder()
+		mcp.ServeHTTP(res, req)
+		return res.Body.String()
+	}
+	names := func(body string) []string {
+		var out struct {
+			Result struct{ Tools []struct{ Name string } }
+		}
+		_ = json.Unmarshal([]byte(body), &out)
+		var list []string
+		for _, tool := range out.Result.Tools {
+			list = append(list, tool.Name)
+		}
+		return list
+	}
+
+	var credential, permission string
+	old, _ := agents.RuntimeFor(agents.RuntimeNative)
+	t.Cleanup(func() { agents.RegisterRuntime(agents.RuntimeNative, old) })
+	agents.RegisterRuntime(agents.RuntimeNative, agentConsoleERPTestRuntime(func(ctx context.Context, in agents.RunInput) (agents.RunResult, error) {
+		credential, permission = in.AgentToken, in.PermissionToken
+		if in.AgentToken != agentTaskERPCredential(in.PermissionToken) || in.Tier != agents.TierPrivate {
+			t.Fatal("the run did not get a credential tied to its grant")
+		}
+		scope, err := engine.VerifyPermissionToken(in.PermissionToken, cfg.EncryptionKey)
+		if err != nil || scope.AgentTaskID == "" || scope.ZaloUserID != "" || scope.ChannelID != "" {
+			t.Fatalf("task scope = %+v, %v", scope, err)
+		}
+		listed := names(rpc(in.AgentToken, in.PermissionToken, "tools/list", "", nil))
+		for _, want := range []string{agents.ToolFinishTask, agents.ToolAskCoordinator, agents.ToolCreateFile} {
+			if !slices.Contains(listed, want) {
+				t.Errorf("task tools %v lack %s", listed, want)
+			}
+		}
+		for _, never := range []string{agents.ToolLookupDebt, agents.ToolDelegateTask, agents.ToolSendEmail, "order_cart_update"} {
+			if slices.Contains(listed, never) {
+				t.Errorf("task tools %v include %s", listed, never)
+			}
+		}
+		if body := rpc(in.AgentToken, in.PermissionToken, "tools/call", agents.ToolLookupDebt, map[string]any{}); !strings.Contains(body, `"isError":true`) {
+			t.Errorf("a chat-only tool ran on a task: %s", body)
+		}
+		// A grant that opens a chat-only tool is not a task grant.
+		forged := *scope
+		forged.AgentTools = append(forged.AgentTools, agents.ToolLookupDebt)
+		forgedToken, _ := engine.SignPermissionToken(forged, cfg.EncryptionKey)
+		if got := names(rpc(agentTaskERPCredential(forgedToken), forgedToken, "tools/list", "", nil)); len(got) != 0 {
+			t.Errorf("forged grant listed %v", got)
+		}
+		// The credential of another grant does not open this one.
+		other := *scope
+		other.TurnID += "-other"
+		otherToken, _ := engine.SignPermissionToken(other, cfg.EncryptionKey)
+		if got := names(rpc(agentTaskERPCredential(otherToken), in.PermissionToken, "tools/list", "", nil)); len(got) != 0 {
+			t.Errorf("mismatched credential listed %v", got)
+		}
+		file := rpc(in.AgentToken, in.PermissionToken, "tools/call", agents.ToolCreateFile,
+			map[string]any{"name": "doi-soat", "format": "csv", "columns": []string{"KH", "Nợ"}, "rows": [][]any{{"A", 1}}})
+		if strings.Contains(file, `"isError":true`) {
+			t.Fatalf("create_file: %s", file)
+		}
+		done := rpc(in.AgentToken, in.PermissionToken, "tools/call", agents.ToolFinishTask, map[string]any{"result": "Đã lập file đối soát"})
+		if strings.Contains(done, `"isError":true`) {
+			t.Fatalf("finish_task: %s", done)
+		}
+		return agents.RunResult{Text: "xong"}, nil
+	}))
+
+	w, out := agentsTestRequest(t, AgentTasksAPI{}.create, http.MethodPost, "", tenant, "owner",
+		map[string]any{"agent_id": agent.ID, "goal": "Lập file đối soát công nợ tháng 11"})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create = %d %v", w.Code, out)
+	}
+	id := out["task"].(map[string]any)["id"].(string)
+	store := AgentTaskStore()
+	if err := (agenttask.Runner{Store: store, Exec: AgentTaskExec(cfg)}).Run(ctx, tenant, id); err != nil {
+		t.Fatal(err)
+	}
+	task, err := store.Get(ctx, tenant, id)
+	if err != nil || task.Status != agenttask.Succeeded || task.Result != "Đã lập file đối soát" {
+		t.Fatalf("task = %s %q %v", task.Status, task.Result, err)
+	}
+	if files, _ := store.Files(ctx, tenant, id); len(files) != 1 {
+		t.Fatalf("files = %d", len(files))
+	}
+	if got := names(rpc(credential, permission, "tools/list", "", nil)); len(got) != 0 {
+		t.Fatalf("the credential outlived its task: %v", got)
+	}
+
+	// Only agents that can run tasks are offered and accepted.
+	seller, err := agents.SaveAgent(ctx, tenant, "admin", agents.Agent{Key: "khach", Name: "CSKH", Audience: agents.AudienceCustomer,
+		Runtime: agents.RuntimeNative, Provider: "openai", Model: "gpt-5-mini", SystemPrompt: "Bạn là trợ lý.", IsActive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := agentsTestRequest(t, AgentTasksAPI{}.create, http.MethodPost, "", tenant, "owner",
+		map[string]any{"agent_id": seller.ID, "goal": "x"}); w.Code != http.StatusBadRequest {
+		t.Fatalf("customer agent took a task: %d", w.Code)
+	}
+	_, list := agentsTestRequest(t, AgentTasksAPI{}.agents, http.MethodGet, "", tenant, "owner", nil)
+	offered, _ := json.Marshal(list["agents"])
+	if !strings.Contains(string(offered), agent.ID) || strings.Contains(string(offered), seller.ID) {
+		t.Fatalf("offered agents = %s", offered)
+	}
+}

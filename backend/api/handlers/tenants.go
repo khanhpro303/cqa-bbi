@@ -253,6 +253,7 @@ func DeleteTenant(c *gin.Context) {
 		for _, model := range []any{
 			&models.AgentSessionEvent{}, &models.AgentSessionLink{}, &models.AgentSession{},
 			&models.BrowserTaskLog{}, &models.BrowserTaskStep{}, &models.BrowserTask{},
+			&models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.AgentTask{},
 		} {
 			if err := tx.Where("tenant_id = ?", tenantID).Delete(model).Error; err != nil {
 				return err

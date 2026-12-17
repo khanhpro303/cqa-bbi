@@ -116,6 +116,10 @@ type GroupPermissionContext struct {
 	// owns the Langflow execution. No model argument can set them.
 	SePayLangflowTurnID  string `json:"sepay_langflow_turn_id,omitempty"`
 	SePayLangflowAgentID string `json:"sepay_langflow_agent_id,omitempty"`
+	// AgentTaskID marks a run of an agent on a task given on the app
+	// (package agenttask): the ERP MCP server serves the task tools for it
+	// and, of the agent's other tools, only those that work without a chat.
+	AgentTaskID string `json:"agent_task_id,omitempty"`
 	// KnowledgeTags limits search_knowledge to documents with one of these
 	// tags. Empty searches every document the tier may read.
 	KnowledgeTags []string `json:"knowledge_tags,omitempty"`

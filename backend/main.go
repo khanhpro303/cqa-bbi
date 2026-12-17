@@ -86,6 +86,8 @@ func main() {
 	// Browser tasks keep their own tables: the same per-tenant retention
 	// prunes them, whether or not the browser runner is configured.
 	agentsession.RegisterPruner("browser", browseragent.Store{DB: db.DB})
+	// Agent task trees (the "Điều phối" page) follow the same retention.
+	agentsession.RegisterPruner("task", handlers.AgentTaskStore())
 	agentsession.Enable(agentSessionCtx, db.DB)
 
 	// Chat memory: record every Zalo OA chatbot turn in MySQL, then summarize
@@ -253,6 +255,17 @@ func main() {
 		stopBrowser()
 		if browserQueue != nil {
 			browserQueue.Close()
+		}
+	}()
+	taskCtx, stopTasks := context.WithCancel(context.Background())
+	taskQueue, taskErr := startAgentTasks(taskCtx, cfg)
+	if taskErr != nil {
+		log.Printf("Agent tasks cannot run: %v", taskErr)
+	}
+	defer func() {
+		stopTasks()
+		if taskQueue != nil {
+			taskQueue.Close()
 		}
 	}()
 	router := api.SetupRouter(cfg, browserAPI)

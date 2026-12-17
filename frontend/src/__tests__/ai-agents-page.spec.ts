@@ -14,7 +14,7 @@ import SePayConnectionCard from '../components/settings/SePayConnectionCard.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
 import AIEngines from '../views/AIEngines.vue'
 import { useAuthStore } from '../stores/auth'
-import type { ToolInfo } from '../components/ai-agents/types'
+import type { Agent, ToolInfo } from '../components/ai-agents/types'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn(), replace: vi.fn() }))
 vi.mock('../api', () => ({ default: mocks }))
@@ -526,6 +526,43 @@ describe('Agent editor', () => {
     await vm.save()
     expect(mocks.post.mock.calls[1][1].options).toEqual({ max_tool_calls: 3 })
     wrapper.unmount()
+  })
+
+  it('lets a staff agent on the native runtime hand sub-tasks to agents that take tasks', async () => {
+    const teammates = [
+      { ...debtAgent, id: 'mate', name: 'Kế toán', runtime: 'native', audience: 'staff', is_active: true },
+      { ...debtAgent, id: 'shop', name: 'CSKH', runtime: 'native', audience: 'customer', is_active: true },
+      { ...debtAgent, id: 'off', name: 'Đã tắt', runtime: 'native', audience: 'staff', is_active: false },
+    ] as Agent[]
+    const wrapper = shallowMount(AgentEditorDialog, {
+      props: { ...base, runtimes: ['langflow', 'native'], modelValue: true, agentId: '', teammates },
+      ...stubs,
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const state = (wrapper.vm as any).$.setupState
+    // A customer agent never takes given tasks.
+    expect(state.runsTasks).toBe(false)
+    expect(wrapper.find('[data-testid="agent-delegates"]').exists()).toBe(false)
+    vm.draft.audience = 'staff'
+    vm.draft.runtime = 'native'
+    await flushPromises()
+    expect(state.runsTasks).toBe(true)
+    expect(state.delegateItems.map((x: any) => x.value)).toEqual(['mate'])
+    state.delegates = ['mate']
+    vm.draft.name = 'Trưởng nhóm'
+    vm.draft.key = 'truong-nhom'
+    vm.draft.provider = 'openai'
+    vm.draft.model = 'gpt-5-mini'
+    vm.draft.system_prompt = 'Điều phối.'
+    mocks.post.mockResolvedValue({ data: { id: 'lead', name: 'Trưởng nhóm' } })
+    await vm.save()
+    expect(mocks.post.mock.calls.at(-1)?.[1].options).toEqual({ delegates: ['mate'] })
+    // Back on Langflow the agent cannot take tasks: delegates are dropped.
+    vm.draft.runtime = 'langflow'
+    await flushPromises()
+    await vm.save()
+    expect(mocks.post.mock.calls.at(-1)?.[1].options).toEqual({})
   })
 
   it('offers the document tags and saves them in their stored form', async () => {

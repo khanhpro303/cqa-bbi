@@ -1,0 +1,560 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentsession"
+	"github.com/vietbui/chat-quality-agent/agenttask"
+	"github.com/vietbui/chat-quality-agent/ai"
+	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/notifications"
+	"github.com/vietbui/chat-quality-agent/realtime"
+)
+
+// EventAgentTasksUpdated tells open pages that a task changed.
+const EventAgentTasksUpdated = "agent_tasks_updated"
+
+// agentTaskWake runs a task now instead of at the queue's next poll (set
+// by SetAgentTasks; nil: the poll picks it up).
+var agentTaskWake func(tenantID, id string)
+
+// SetAgentTasks installs what serves task tools and runs tasks: the
+// toolbox (its mailer) and the queue's wake.
+func SetAgentTasks(box agenttask.Toolbox, wake func(tenantID, id string)) {
+	agentTaskToolbox, agentTaskWake = box, wake
+}
+
+// AgentTaskStore is the task store that tells open pages about changes.
+func AgentTaskStore() agenttask.Store {
+	return agenttask.Store{DB: db.DB, Changed: func(tenantID string) {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			realtime.Publish(ctx, tenantID, EventAgentTasksUpdated)
+		}()
+	}}
+}
+
+// AgentTaskExec runs one turn of an agent on a task: the native runtime,
+// with a grant signed for the task (private tier, the task tools and the
+// agent's tools that work without a chat) and a credential tied to it.
+func AgentTaskExec(cfg *config.Config) agenttask.Exec {
+	return func(ctx context.Context, turn agenttask.Turn) (agenttask.Outcome, error) {
+		rt, ok := agents.RuntimeFor(agents.RuntimeNative)
+		if !ok || cfg == nil || cfg.EncryptionKey == "" {
+			return agenttask.Outcome{}, fmt.Errorf("%w: native runtime unavailable", agents.ErrPermanent)
+		}
+		t := turn.Task
+		scope := engine.GroupPermissionContext{TenantID: t.TenantID, AgentType: agents.TierPrivate, AgentTaskID: t.ID,
+			TurnID: "agent-task:" + t.ID + ":" + strconv.Itoa(t.Runs)}
+		agents.Selection{Agent: turn.Agent}.ApplyTo(&scope)
+		permission, err := engine.SignPermissionToken(scope, cfg.EncryptionKey)
+		if err != nil {
+			return agenttask.Outcome{}, err
+		}
+		ctx = agentsession.WithSource(ctx, agentsession.SourceTask)
+		res, err := rt.Run(ctx, agents.RunInput{
+			Agent: turn.Agent, Tier: agents.TierPrivate, SessionID: "agent-task:" + t.ID, SenderID: t.CreatedBy,
+			Input: turn.Input, SystemPrompt: turn.SystemPrompt, PermissionToken: permission,
+			AgentToken: agentTaskERPCredential(permission), Deadline: turn.Deadline,
+		})
+		u := res.Usage
+		cost := (ai.AIResponse{Provider: u.Provider, Model: u.Model, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
+			ReportedCostUSD: u.ReportedCostUSD}).UsageCostUSD()
+		return agenttask.Outcome{Text: res.Text, CostUSD: cost, SessionID: "run:" + agentsession.RunID(t.TenantID, permission)}, err
+	}
+}
+
+// AgentTasksAPI serves the "Điều phối" page: give tasks to agents, follow
+// their trees, answer what they ask.
+type AgentTasksAPI struct{}
+
+// Register mounts the routes. Reading takes the agents read grant; giving,
+// answering and cancelling take the edit grant (staff with AI Agents
+// rights coordinate); limits, which cap cost, are for owners and admins.
+func (a AgentTasksAPI) Register(tenant *gin.RouterGroup) {
+	group := tenant.Group("/agent-tasks", middleware.RequirePermission(models.PermAIAgentManagement, "r"))
+	write := middleware.RequirePermission(models.PermAIAgentManagement, "w")
+	group.GET("", a.list)
+	group.GET("/inbox", a.inbox)
+	group.GET("/agents", a.agents)
+	group.GET("/limits", a.limits)
+	group.PUT("/limits", write, middleware.RequireRole("owner", "admin"), a.saveLimits)
+	group.POST("", write, a.create)
+	group.GET("/:taskId", a.get)
+	group.POST("/:taskId/answer", write, a.answer)
+	group.POST("/:taskId/cancel", write, a.cancel)
+	group.DELETE("/:taskId", write, a.remove)
+	group.GET("/:taskId/files/:fileId", a.file)
+}
+
+type agentTaskRef struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Name string `json:"name,omitempty"`
+}
+
+type agentTaskView struct {
+	ID        string              `json:"id"`
+	RootID    string              `json:"root_id"`
+	ParentID  string              `json:"parent_id,omitempty"`
+	Depth     int                 `json:"depth"`
+	Title     string              `json:"title"`
+	Goal      string              `json:"goal"`
+	Expected  string              `json:"expected,omitempty"`
+	Inputs    json.RawMessage     `json:"inputs,omitempty"`
+	Status    string              `json:"status"`
+	Result    string              `json:"result,omitempty"`
+	Error     string              `json:"error,omitempty"`
+	Question  *agenttask.Question `json:"question,omitempty"`
+	Runs      int                 `json:"runs"`
+	BudgetUSD float64             `json:"budget_usd,omitempty"`
+	SpentUSD  float64             `json:"spent_usd"`
+	Agent     agentTaskRef        `json:"agent"`
+	Assigner  agentTaskRef        `json:"assigner"`
+	CreatedAt time.Time           `json:"created_at"`
+	UpdatedAt time.Time           `json:"updated_at"`
+	EndedAt   *time.Time          `json:"ended_at,omitempty"`
+}
+
+type agentTaskEventView struct {
+	ID     uint64          `json:"id"`
+	TaskID string          `json:"task_id"`
+	Kind   string          `json:"kind"`
+	Actor  agentTaskRef    `json:"actor"`
+	Text   string          `json:"text,omitempty"`
+	Data   json.RawMessage `json:"data,omitempty"`
+	At     time.Time       `json:"at"`
+}
+
+// agentTaskNames resolves agent and person names for views.
+type agentTaskNames struct {
+	agents map[string]agents.Agent
+	users  map[string]string
+}
+
+func loadAgentTaskNames(ctx context.Context, tenantID string, userIDs []string) agentTaskNames {
+	n := agentTaskNames{agents: map[string]agents.Agent{}, users: map[string]string{}}
+	if list, err := agents.ListAgents(ctx, tenantID); err == nil {
+		for _, a := range list {
+			n.agents[a.ID] = a
+		}
+	}
+	if len(userIDs) > 0 && db.DB != nil {
+		var users []models.User
+		db.DB.WithContext(ctx).Select("id", "name", "email").Where("id IN ?", userIDs).Find(&users)
+		for _, u := range users {
+			n.users[u.ID] = strings.TrimSpace(u.Name)
+			if n.users[u.ID] == "" {
+				n.users[u.ID] = u.Email
+			}
+		}
+	}
+	return n
+}
+
+func (n agentTaskNames) ref(kind, id string) agentTaskRef {
+	switch kind {
+	case agenttask.AssignerAgent:
+		return agentTaskRef{Kind: kind, ID: id, Name: n.agents[id].Name}
+	case agenttask.AssignerUser:
+		return agentTaskRef{Kind: kind, ID: id, Name: n.users[id]}
+	}
+	return agentTaskRef{Kind: kind, ID: id}
+}
+
+// actor reads "user:<id>", "agent:<id>" or "system".
+func (n agentTaskNames) actor(actor string) agentTaskRef {
+	kind, id, _ := strings.Cut(actor, ":")
+	return n.ref(kind, id)
+}
+
+func (n agentTaskNames) view(t models.AgentTask) agentTaskView {
+	v := agentTaskView{
+		ID: t.ID, RootID: t.RootID, ParentID: t.ParentID, Depth: t.Depth, Title: t.Title, Goal: t.Goal, Expected: t.Expected,
+		Inputs: t.Inputs, Status: t.Status, Result: t.Result, Error: t.Error, Runs: t.Runs, BudgetUSD: t.BudgetUSD, SpentUSD: t.SpentUSD,
+		Agent: n.ref(agenttask.AssignerAgent, t.AgentID), Assigner: n.ref(t.AssignerKind, t.AssignerID),
+		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, EndedAt: t.EndedAt,
+	}
+	if q, ok := agenttask.ReadQuestion(t.Question); ok {
+		if q.Action != nil {
+			q.Action = &agenttask.Action{Tool: q.Action.Tool, Summary: q.Action.Summary}
+		}
+		v.Question = &q
+	}
+	return v
+}
+
+func agentTaskUserIDs(tasks []models.AgentTask, events []models.AgentTaskEvent) []string {
+	seen := map[string]bool{}
+	var ids []string
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	for _, t := range tasks {
+		if t.AssignerKind == agenttask.AssignerUser {
+			add(t.AssignerID)
+		}
+	}
+	for _, e := range events {
+		if kind, id, _ := strings.Cut(e.Actor, ":"); kind == agenttask.AssignerUser {
+			add(id)
+		}
+	}
+	return ids
+}
+
+func agentTaskError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, agenttask.ErrNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "agent_task_not_found"})
+	case errors.Is(err, agenttask.ErrEnded), errors.Is(err, agenttask.ErrNotRunning), errors.Is(err, agenttask.ErrNotWaiting):
+		c.JSON(http.StatusConflict, gin.H{"error": "agent_task_conflict", "message": err.Error()})
+	case errors.Is(err, agenttask.ErrInvalid), errors.Is(err, agenttask.ErrInvalidLimits):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "message": err.Error()})
+	default:
+		log.Printf("[agent-tasks] %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "agent_tasks_unavailable"})
+	}
+}
+
+func (a AgentTasksAPI) list(c *gin.Context) {
+	q := agenttask.Query{Status: strings.TrimSpace(c.Query("status")), AgentID: strings.TrimSpace(c.Query("agent"))}
+	if limit, err := strconv.Atoi(c.DefaultQuery("limit", "30")); err == nil {
+		q.Limit = limit
+	}
+	if before := c.Query("before"); before != "" {
+		at, err := time.Parse(time.RFC3339Nano, before)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_cursor"})
+			return
+		}
+		q.Before = &at
+	}
+	tenantID := middleware.GetTenantID(c)
+	tasks, err := AgentTaskStore().ListRoots(c.Request.Context(), tenantID, q)
+	if err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	names := loadAgentTaskNames(c.Request.Context(), tenantID, agentTaskUserIDs(tasks, nil))
+	out := make([]agentTaskView, len(tasks))
+	for i, t := range tasks {
+		out[i] = names.view(t)
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, gin.H{"tasks": out})
+}
+
+// inbox lists what agents wait for from a person, oldest first.
+func (a AgentTasksAPI) inbox(c *gin.Context) {
+	tenantID := middleware.GetTenantID(c)
+	var tasks []models.AgentTask
+	if err := db.DB.WithContext(c.Request.Context()).Omit("result").Where("tenant_id = ? AND status = ?", tenantID, agenttask.WaitingHuman).
+		Order("updated_at, id").Limit(50).Find(&tasks).Error; err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	names := loadAgentTaskNames(c.Request.Context(), tenantID, agentTaskUserIDs(tasks, nil))
+	out := make([]agentTaskView, len(tasks))
+	for i, t := range tasks {
+		out[i] = names.view(t)
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, gin.H{"tasks": out})
+}
+
+// agents lists the agents a task can be given to.
+func (a AgentTasksAPI) agents(c *gin.Context) {
+	list, err := agents.ListAgents(c.Request.Context(), middleware.GetTenantID(c))
+	if err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	type agentView struct {
+		ID          string   `json:"id"`
+		Key         string   `json:"key"`
+		Name        string   `json:"name"`
+		Description string   `json:"description"`
+		Delegates   []string `json:"delegates"`
+	}
+	out := []agentView{}
+	for _, ag := range list {
+		if ag.CanRunTasks() {
+			out = append(out, agentView{ID: ag.ID, Key: ag.Key, Name: ag.Name, Description: ag.Description, Delegates: append([]string{}, ag.Options.Delegates...)})
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"agents": out})
+}
+
+func (a AgentTasksAPI) create(c *gin.Context) {
+	var req struct {
+		AgentID   string          `json:"agent_id"`
+		Title     string          `json:"title"`
+		Goal      string          `json:"goal"`
+		Expected  string          `json:"expected"`
+		Inputs    json.RawMessage `json:"inputs"`
+		BudgetUSD float64         `json:"budget_usd"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+		return
+	}
+	ctx := c.Request.Context()
+	tenantID, userID := middleware.GetTenantID(c), middleware.GetUserID(c)
+	agent, err := agents.GetAgent(ctx, tenantID, strings.TrimSpace(req.AgentID))
+	if err != nil || !agent.CanRunTasks() {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "agent_cannot_run_tasks"})
+		return
+	}
+	limits, _, err := agenttask.LoadLimits(ctx, db.DB, tenantID)
+	if err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	if req.BudgetUSD < 0 || req.BudgetUSD > 100 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+		return
+	}
+	t, err := AgentTaskStore().CreateRoot(ctx, agenttask.NewTask{
+		TenantID: tenantID, AgentID: agent.ID, Title: req.Title, Goal: req.Goal, Expected: req.Expected, Inputs: req.Inputs, BudgetUSD: req.BudgetUSD,
+	}, userID, limits)
+	if err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "agent_tasks.create", "agent_task", t.ID, t.Title, "", c.ClientIP())
+	if agentTaskWake != nil {
+		agentTaskWake(tenantID, t.ID)
+	}
+	c.JSON(http.StatusCreated, gin.H{"task": loadAgentTaskNames(ctx, tenantID, []string{userID}).view(t)})
+}
+
+// get returns the whole tree of the task: its tasks, history and files.
+func (a AgentTasksAPI) get(c *gin.Context) {
+	ctx := c.Request.Context()
+	tenantID := middleware.GetTenantID(c)
+	store := AgentTaskStore()
+	t, err := store.Get(ctx, tenantID, c.Param("taskId"))
+	if err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	tree, err := store.Tree(ctx, tenantID, t.RootID)
+	if err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	ids := make([]string, len(tree))
+	for i, x := range tree {
+		ids[i] = x.ID
+	}
+	// Results are read per task: the tree's list leaves them out.
+	var results []models.AgentTask
+	if err := db.DB.WithContext(ctx).Select("id", "result").Where("tenant_id = ? AND root_id = ?", tenantID, t.RootID).Find(&results).Error; err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	byID := map[string]string{}
+	for _, r := range results {
+		byID[r.ID] = r.Result
+	}
+	events, err := store.Events(ctx, tenantID, ids, 500)
+	if err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	files, err := store.Files(ctx, tenantID, t.RootID)
+	if err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	names := loadAgentTaskNames(ctx, tenantID, agentTaskUserIDs(tree, events))
+	views := make([]agentTaskView, len(tree))
+	for i, x := range tree {
+		x.Result = byID[x.ID]
+		views[i] = names.view(x)
+	}
+	eventViews := make([]agentTaskEventView, len(events))
+	for i, e := range events {
+		eventViews[i] = agentTaskEventView{ID: e.ID, TaskID: e.TaskID, Kind: e.Kind, Actor: names.actor(e.Actor), Text: e.Text, Data: e.Data, At: e.At}
+	}
+	type fileView struct {
+		ID          string    `json:"id"`
+		TaskID      string    `json:"task_id"`
+		Name        string    `json:"name"`
+		ContentType string    `json:"content_type"`
+		Size        int       `json:"size"`
+		CreatedAt   time.Time `json:"created_at"`
+	}
+	fileViews := make([]fileView, len(files))
+	for i, f := range files {
+		fileViews[i] = fileView{ID: f.ID, TaskID: f.TaskID, Name: f.Name, ContentType: f.ContentType, Size: f.Size, CreatedAt: f.CreatedAt}
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, gin.H{"root_id": t.RootID, "tasks": views, "events": eventViews, "files": fileViews})
+}
+
+// answer applies a person's answer: a reply to a question, a decision on
+// a held action (run here when approved) or a higher budget.
+func (a AgentTasksAPI) answer(c *gin.Context) {
+	var req struct {
+		Text      string  `json:"text"`
+		Decision  string  `json:"decision"`
+		BudgetUSD float64 `json:"budget_usd"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+		return
+	}
+	ctx := c.Request.Context()
+	tenantID, userID := middleware.GetTenantID(c), middleware.GetUserID(c)
+	text := strings.TrimSpace(req.Text)
+	_, err := AgentTaskStore().Answer(ctx, tenantID, c.Param("taskId"), userID, func(store agenttask.Store, t models.AgentTask, q agenttask.Question) (string, any, error) {
+		box := agentTaskToolbox
+		box.Store = store
+		switch q.Kind {
+		case agenttask.AskApproval:
+			switch req.Decision {
+			case "approve":
+				if q.Action == nil {
+					return "", nil, agenttask.ErrInvalid
+				}
+				outcome, err := box.RunAction(ctx, t, *q.Action)
+				if err != nil {
+					outcome = "Không thực hiện được: " + err.Error()
+				}
+				return text, map[string]string{"decision": "Đã duyệt", "outcome": outcome}, nil
+			case "reject":
+				return text, map[string]string{"decision": "Từ chối"}, nil
+			}
+			return "", nil, agenttask.ErrInvalid
+		case agenttask.AskBudget:
+			root, err := store.Get(ctx, tenantID, t.RootID)
+			if err != nil || req.BudgetUSD <= root.SpentUSD || req.BudgetUSD > 100 {
+				return "", nil, agenttask.ErrInvalid
+			}
+			if err := store.RaiseBudget(ctx, tenantID, t.RootID, req.BudgetUSD); err != nil {
+				return "", nil, err
+			}
+			return fmt.Sprintf("Nâng ngân sách lên %.2f USD", req.BudgetUSD), map[string]float64{"budget_usd": req.BudgetUSD}, nil
+		default:
+			if text == "" || len([]rune(text)) > 4000 {
+				return "", nil, agenttask.ErrInvalid
+			}
+			return text, nil, nil
+		}
+	})
+	if err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "agent_tasks.answer", "agent_task", c.Param("taskId"), req.Decision, "", c.ClientIP())
+	if agentTaskWake != nil {
+		agentTaskWake(tenantID, c.Param("taskId"))
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func (a AgentTasksAPI) cancel(c *gin.Context) {
+	tenantID, userID := middleware.GetTenantID(c), middleware.GetUserID(c)
+	if err := AgentTaskStore().Cancel(c.Request.Context(), tenantID, c.Param("taskId"), agenttask.UserActor(userID)); err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "agent_tasks.cancel", "agent_task", c.Param("taskId"), "", "", c.ClientIP())
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// remove deletes an ended tree (by its root).
+func (a AgentTasksAPI) remove(c *gin.Context) {
+	tenantID, userID := middleware.GetTenantID(c), middleware.GetUserID(c)
+	if err := AgentTaskStore().DeleteTree(c.Request.Context(), tenantID, c.Param("taskId")); err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "agent_tasks.delete", "agent_task", c.Param("taskId"), "", "", c.ClientIP())
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func (a AgentTasksAPI) file(c *gin.Context) {
+	ctx := c.Request.Context()
+	tenantID := middleware.GetTenantID(c)
+	store := AgentTaskStore()
+	t, err := store.Get(ctx, tenantID, c.Param("taskId"))
+	if err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	f, err := store.File(ctx, tenantID, t.RootID, c.Param("fileId"))
+	if err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename*=UTF-8''%s", strings.ReplaceAll(url.PathEscape(f.Name), "'", "%27")))
+	c.Data(http.StatusOK, f.ContentType, f.Data)
+}
+
+type agentTaskLimitsView struct {
+	Limits  agenttask.Limits `json:"limits"`
+	Default agenttask.Limits `json:"default"`
+	Custom  bool             `json:"custom"`
+	// EmailReady: approved emails have a route to go through.
+	EmailReady bool `json:"email_ready"`
+	// RunnerReady: this server runs tasks (Redis is configured).
+	RunnerReady bool `json:"runner_ready"`
+}
+
+func (a AgentTasksAPI) limits(c *gin.Context) {
+	ctx, tenantID := c.Request.Context(), middleware.GetTenantID(c)
+	l, custom, err := agenttask.LoadLimits(ctx, db.DB, tenantID)
+	if err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	emailReady := agentTaskToolbox.Mailer != nil && agentTaskToolbox.Mailer.Ready(ctx, tenantID) == nil
+	c.JSON(http.StatusOK, agentTaskLimitsView{Limits: l, Default: agenttask.DefaultLimits(), Custom: custom,
+		EmailReady: emailReady, RunnerReady: agentTaskWake != nil})
+}
+
+func (a AgentTasksAPI) saveLimits(c *gin.Context) {
+	var req agenttask.Limits
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+		return
+	}
+	tenantID := middleware.GetTenantID(c)
+	if req.EmailRouteID != "" {
+		if _, err := notifications.EmailRouteSender(c.Request.Context(), tenantID, req.EmailRouteID); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_email_route"})
+			return
+		}
+	}
+	if err := agenttask.SaveLimits(c.Request.Context(), db.DB, tenantID, req); err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	raw, _ := json.Marshal(req)
+	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "agent_tasks.limits", "settings", agenttask.LimitsSettingKey, string(raw), "", c.ClientIP())
+	a.limits(c)
+}

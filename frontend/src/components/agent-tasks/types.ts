@@ -1,0 +1,156 @@
+// Agent tasks: work a person gives an agent on the app, which the agent may
+// split into sub-tasks for its teammates (backend agenttask).
+
+export type TaskStatus = 'queued' | 'running' | 'waiting_human' | 'waiting_children' | 'succeeded' | 'failed' | 'cancelled'
+
+export const OPEN_STATUSES: TaskStatus[] = ['queued', 'running', 'waiting_human', 'waiting_children']
+
+export interface TaskRef {
+  kind: 'user' | 'agent' | 'system' | string
+  id: string
+  name?: string
+}
+
+// What a task waits for from a person.
+export interface TaskQuestion {
+  kind: 'question' | 'approval' | 'budget'
+  text: string
+  options?: string[]
+  action?: { tool: string, summary: string }
+  at: string
+  until?: string
+}
+
+export interface AgentTask {
+  id: string
+  root_id: string
+  parent_id?: string
+  depth: number
+  title: string
+  goal: string
+  expected?: string
+  inputs?: unknown
+  status: TaskStatus
+  result?: string
+  error?: string
+  question?: TaskQuestion
+  runs: number
+  budget_usd?: number
+  spent_usd: number
+  agent: TaskRef
+  assigner: TaskRef
+  created_at: string
+  updated_at: string
+  ended_at?: string
+}
+
+export interface TaskEvent {
+  id: number
+  task_id: string
+  kind: string
+  actor: TaskRef
+  text?: string
+  data?: Record<string, unknown> | null
+  at: string
+}
+
+export interface TaskFile {
+  id: string
+  task_id: string
+  name: string
+  content_type: string
+  size: number
+  created_at: string
+}
+
+export interface TaskTree {
+  root_id: string
+  tasks: AgentTask[]
+  events: TaskEvent[]
+  files: TaskFile[]
+}
+
+// An agent a task can be given to.
+export interface TaskAgent {
+  id: string
+  key: string
+  name: string
+  description: string
+  delegates: string[]
+}
+
+export interface TaskLimits {
+  max_depth: number
+  max_children: number
+  max_tree: number
+  max_runs: number
+  run_tool_calls: number
+  human_wait_hours: number
+  budget_usd: number
+  email_route_id?: string
+}
+
+export interface TaskLimitsView {
+  limits: TaskLimits
+  default: TaskLimits
+  custom: boolean
+  // Approved emails have a route to go through.
+  email_ready: boolean
+  // This server runs tasks (Redis is configured).
+  runner_ready: boolean
+}
+
+export function isOpen(status: string): boolean {
+  return (OPEN_STATUSES as string[]).includes(status)
+}
+
+export const STATUS_COLOR: Record<string, string> = {
+  queued: 'grey',
+  running: 'primary',
+  waiting_human: 'warning',
+  waiting_children: 'info',
+  succeeded: 'success',
+  failed: 'error',
+  cancelled: 'grey',
+}
+
+export const STATUS_ICON: Record<string, string> = {
+  queued: 'mdi-clock-outline',
+  running: 'mdi-progress-clock',
+  waiting_human: 'mdi-account-question-outline',
+  waiting_children: 'mdi-source-branch',
+  succeeded: 'mdi-check-circle-outline',
+  failed: 'mdi-alert-circle-outline',
+  cancelled: 'mdi-cancel',
+}
+
+// A task tree in display order: each task followed by its sub-tasks.
+export function treeOrder(tasks: AgentTask[]): AgentTask[] {
+  const byParent = new Map<string, AgentTask[]>()
+  for (const task of tasks) {
+    const key = task.parent_id || ''
+    byParent.set(key, [...(byParent.get(key) || []), task])
+  }
+  const out: AgentTask[] = []
+  const walk = (parent: string) => {
+    const children = (byParent.get(parent) || []).sort((a, b) => a.created_at.localeCompare(b.created_at))
+    for (const child of children) {
+      out.push(child)
+      walk(child.id)
+    }
+  }
+  walk('')
+  // A task whose parent is not in the list still shows.
+  for (const task of tasks) if (!out.includes(task)) out.push(task)
+  return out
+}
+
+export function formatUSD(value: number | undefined): string {
+  return `$${(value || 0).toFixed(value && value < 0.1 ? 3 : 2)}`
+}
+
+export function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}

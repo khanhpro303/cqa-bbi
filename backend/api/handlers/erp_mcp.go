@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -142,15 +143,19 @@ func ERPMCP(c *gin.Context) {
 	tenantID := c.Param("tenantId")
 	token := c.GetHeader("X-Agent-Token")
 	preview := strings.HasPrefix(token, knowledgePreviewTokenPrefix)
-	var consoleERPToken string
+	// innerERPToken is the tenant's ERP token the server reads ERP with for
+	// a caller that holds a per-turn credential (console, task run).
+	var innerERPToken string
 	var agentType string
 	var personalComplaint bool
 	permissionToken := c.GetHeader("X-Permission-Token")
 	if strings.HasPrefix(token, agentConsoleERPTokenPrefix) {
-		consoleERPToken = authorizeAgentConsoleERP(c.Request.Context(), tenantID, token, permissionToken)
-		if consoleERPToken != "" {
+		innerERPToken = authorizeAgentConsoleERP(c.Request.Context(), tenantID, token, permissionToken)
+		if innerERPToken != "" {
 			agentType = agents.TierPublic
 		}
+	} else if strings.HasPrefix(token, agentTaskERPTokenPrefix) {
+		agentType, innerERPToken = authorizeAgentTaskERP(c.Request.Context(), tenantID, token, permissionToken)
 	} else if preview {
 		if cfg, err := config.Load(); err == nil {
 			agentType = resolveKnowledgePreviewAgent(cfg.EncryptionKey, tenantID, token)
@@ -250,6 +255,7 @@ func ERPMCP(c *gin.Context) {
 		}
 		listed = append(listed, visibleSePayLangflowTools(c.Request.Context(), turn.permissions)...)
 		listed = append(listed, visibleDongNghiepMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
+		listed = append(listed, visibleAgentTaskMCPTools(turn)...)
 		if turn.permissions != nil && !engine.IncomingStockToolAllowed(turn.permissions) {
 			listed = slices.DeleteFunc(listed, func(tool erpMCPTool) bool { return tool.Name == engine.ToolLookupIncomingStock })
 		}
@@ -320,6 +326,10 @@ func ERPMCP(c *gin.Context) {
 				}
 			}
 			reply(erpMCPResult([]byte(refusal), true))
+			return
+		}
+		if agenttask.IsTool(params.Name) {
+			reply(handleAgentTaskMCPTool(c.Request.Context(), tenantID, turn.permissions, params.Name, params.Arguments))
 			return
 		}
 		if params.Name == knowledgeMCPToolName {
@@ -436,9 +446,9 @@ func ERPMCP(c *gin.Context) {
 			query, _ := gin.CreateTestContext(rec)
 			query.Params = c.Params
 			query.Request = c.Request.Clone(c.Request.Context())
-			if consoleERPToken != "" {
+			if innerERPToken != "" {
 				// The external caller only receives the signed per-turn token.
-				query.Request.Header.Set("X-Agent-Token", consoleERPToken)
+				query.Request.Header.Set("X-Agent-Token", innerERPToken)
 			}
 			query.Request.Body = io.NopCloser(bytes.NewReader(body))
 			query.Request.ContentLength = int64(len(body))
@@ -642,6 +652,9 @@ func (t mcpTurn) filter(tools []erpMCPTool) []erpMCPTool {
 		if t.permissions.PersonalZalo && personalZaloRefusedTool(tool.Name) && !personalZaloMayDraftOrder(t.permissions, tool) {
 			continue
 		}
+		if t.permissions.AgentTaskID != "" && !agents.ToolServesTasks(tool.Name) {
+			continue
+		}
 		if t.permissions.ToolAllowed(tool.Name) && !(t.permissions.DryRun && agents.ToolWrites(tool.Name)) {
 			out = append(out, tool)
 		}
@@ -667,7 +680,7 @@ func (t mcpTurn) refuse(name string) string {
 	if t.permissions == nil {
 		return ""
 	}
-	if !t.permissions.ToolAllowed(name) {
+	if !t.permissions.ToolAllowed(name) || (t.permissions.AgentTaskID != "" && !agents.ToolServesTasks(name)) {
 		return `{"error":"tool_not_allowed","message":"Công cụ này không thuộc phạm vi của trợ lý đang trả lời."}`
 	}
 	if t.permissions.DryRun && agents.ToolWrites(name) && !(t.permissions.SalesSandboxMissionID != "" && isSalesMissionTool(name)) {
