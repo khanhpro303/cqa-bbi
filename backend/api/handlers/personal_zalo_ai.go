@@ -239,9 +239,10 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 	if options.scopeWait && !options.draft {
 		replyGuide = strings.TrimSpace(replyGuide + "\n\n" + engine.ZaloScopeWaitGuide)
 	}
-	// Assigned assistants share document evidence rules across audiences.
-	if plan.UsesRule(engine.PromptKnowledgeGrounding) &&
-		(plan.Mode == agents.ModeAgent || (!options.staffRequest && options.identity.AgentType != agents.TierPrivate)) {
+	// Customer and guest turns answered from documents follow the same
+	// evidence rules as on the OA (AI Engine "Trả lời dựa trên tài liệu").
+	if !options.staffRequest && options.identity.AgentType != agents.TierPrivate &&
+		plan.UsesRule(engine.PromptGuestKnowledge) {
 		replyGuide = strings.TrimSpace(replyGuide + "\n\n" + engine.KnowledgeGrounding(req.TenantID))
 	}
 	if req.Text == "" {

@@ -123,7 +123,7 @@ func buildPromptPreview(ctx context.Context, tenantID string, plan agents.Plan, 
 	workers.AddTurnRules("", prompt, workers.TurnRules{
 		TenantID: tenantID, Plan: plan, ERP: &scope, Promotion: &promotion,
 		ProductAdvice:   plan.UsesRule(engine.PromptProductAdvice),
-		KnowledgeImages: plan.UsesRule(engine.PromptKnowledgeImages), KnowledgeGrounding: true,
+		KnowledgeImages: plan.UsesRule(engine.PromptKnowledgeImages),
 	}, func(part agents.PromptPart) { out.Parts = append(out.Parts, part) })
 
 	for _, cp := range previewContextParts {

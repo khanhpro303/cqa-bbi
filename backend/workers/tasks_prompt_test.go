@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
@@ -99,40 +98,5 @@ func TestPublicStockStatusInstructionRequiresStatusOnly(t *testing.T) {
 		if !strings.Contains(engine.TaskPromptText("", engine.PromptPublicStockRules), want) {
 			t.Errorf("public stock rules missing %q", want)
 		}
-	}
-}
-
-func TestTurnRulesKnowledgeGrounding(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		tools   []string
-		enabled bool
-		want    bool
-	}{
-		{name: "customer or staff with document access", tools: []string{"search_knowledge"}, enabled: true, want: true},
-		{name: "agent without document access", tools: []string{"search_products"}, enabled: true},
-		{name: "handover turn", tools: []string{"search_knowledge"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			plan := agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Agent: agents.Agent{Tools: tc.tools}}}
-			var parts []agents.PromptPart
-			_, prompt := AddTurnRules("Hỏi điều kiện đổi trả?", "Prompt trợ lý", TurnRules{
-				Plan: plan, KnowledgeGrounding: tc.enabled,
-			}, func(part agents.PromptPart) {
-				if part.Key == engine.PromptKnowledgeGrounding {
-					parts = append(parts, part)
-				}
-			})
-			wantCount := 0
-			if tc.want {
-				wantCount = 1
-			}
-			if count := strings.Count(prompt, engine.KnowledgeGroundingPrompt); count != wantCount || len(parts) != wantCount {
-				t.Fatalf("knowledge guide occurrences in prompt = %d, preview parts = %d, want %d each", count, len(parts), wantCount)
-			}
-			if tc.want && (parts[0].Source != "tool" || len(parts[0].Tools) != 1 || parts[0].Tools[0] != "search_knowledge") {
-				t.Fatalf("unexpected knowledge guide metadata: %+v", parts[0])
-			}
-		})
 	}
 }
