@@ -323,8 +323,14 @@ func Sources() []SourceProfile {
 	out := make([]SourceProfile, len(sourceCatalog))
 	for i, p := range sourceCatalog {
 		p.Fields = slices.Clone(p.Fields)
-		p.Actions = slices.Clone(p.Actions)
-		p.Statuses = slices.Clone(p.Statuses)
+		for j := range p.Fields {
+			if p.Fields[j].Key == "webhook_secret" && p.webhookSecretRequired {
+				p.Fields[j].Required = true
+			}
+		}
+		// Empty lists stay lists in JSON, so clients can iterate them.
+		p.Actions = append([]string{}, p.Actions...)
+		p.Statuses = append([]StatusDef{}, p.Statuses...)
 		out[i] = p
 	}
 	return out

@@ -38,6 +38,8 @@ function mountDropship() {
       },
       renderStubDefaultSlot: true,
       stubs: {
+        ShipmentCard: false,
+        ConnectionCard: false,
         VAutocomplete: SelectStub,
         VTextField: FieldStub,
         VSwitch: SwitchStub,
