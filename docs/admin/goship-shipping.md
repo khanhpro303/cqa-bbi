@@ -6,11 +6,11 @@ Các kết nối trực tiếp (GHN, GHTK, Viettel Post, VNPost) vẫn giữ đ�
 
 ## 1. Lấy thông tin trên Goship
 
-Đăng nhập Goship, vào **Cài đặt > Kết nối API**:
+Đăng nhập Goship, vào **Cài đặt > Kết nối API**. Tài khoản thật ở `shop.goship.io`, tài khoản thử nghiệm ở `dev-shop.goship.io`; token của bên nào chỉ dùng được ở môi trường đó.
 
 | Thông tin | Dùng để |
 |---|---|
-| **Access token** (hạn 10 năm) | CQA gọi API Goship: kiểm tra kết nối, đăng ký webhook, tra lại vận đơn. |
+| **Access token** (hạn 10 năm, bắt đầu bằng `eyJ`, lấy ở **Lấy Access Token trực tiếp**) | CQA gọi API Goship: kiểm tra kết nối, đăng ký webhook, tra lại vận đơn. Dán cả `Bearer ...` hay xuống dòng cũng được, CQA tự làm sạch. |
 | **Client Secret** của API Account | CQA kiểm chữ ký `x-goship-hmac-sha256` của mỗi webhook. Webhook sai chữ ký bị từ chối. |
 
 Sandbox (`sandbox.goship.io`) dùng token sandbox riêng và **không gửi webhook**.
@@ -23,7 +23,7 @@ Trang **Giao hàng Dropship > Kết nối hãng vận chuyển** (chỉ owner/ad
 
 1. Ở thẻ **Goship**, nhập Token API và Client Secret, chọn môi trường, bấm **Lưu kết nối**.
 2. Bấm **Kiểm tra kết nối**: CQA gọi Goship bằng token và liệt kê webhook đang có.
-3. Bấm **Đăng ký webhook**: CQA tự đăng ký địa chỉ webhook của mình trên Goship (sự kiện "Tất cả"). Không cần dán tay.
+3. Bấm **Đăng ký webhook**: CQA tự đăng ký địa chỉ webhook của mình trên Goship (sự kiện "Tất cả"). Không cần dán tay. Địa chỉ webhook lấy theo **URL ứng dụng** trong Cài đặt; nếu chưa khai báo, CQA dùng đúng địa chỉ https bạn đang mở CQA.
 4. Khi Goship gửi webhook đầu tiên, thẻ hiện "Webhook gần nhất ... trước".
 
 Để thử luồng khi chưa có đơn thật: bật **Môi trường thử nghiệm**, lưu, rồi dùng **Gửi webhook thử**. CQA ký và gửi một webhook giống Goship tới chính mình, tạo vận đơn thử (mã `GSSIM...`). Gửi tiếp với trạng thái khác để đi tiếp hành trình của cùng vận đơn.
@@ -50,6 +50,9 @@ Flow Langflow dùng node **MCP Tools**: bấm làm mới danh sách công cụ �
 
 | Thông báo | Cách xử lý |
 |---|---|
-| Token bị từ chối | Token sai hoặc sai môi trường (token sandbox dùng cho kết nối thật và ngược lại). |
+| Token này của môi trường thử nghiệm / thật | CQA đã thử token ở môi trường còn lại và Goship nhận. Bật hoặc tắt **Môi trường thử nghiệm** cho đúng, dán lại token rồi lưu. |
+| Đây không phải access token | Thường là dán nhầm Client ID hoặc Client Secret vào ô Token. Lấy token ở **Lấy Access Token trực tiếp**. |
+| Token bị từ chối | Cả hai môi trường đều từ chối: token đã bị thu hồi hoặc chép thiếu. Lấy token mới. |
+| Địa chỉ ứng dụng phải là https | **URL ứng dụng** trong Cài đặt đang là http. Sửa thành địa chỉ https của CQA, hoặc mở CQA bằng địa chỉ https để CQA tự dùng địa chỉ đó. |
 | Cần lưu Client Secret trước | Nhập Client Secret rồi lưu, sau đó mới đăng ký webhook. |
 | Chỉ gửi webhook thử khi ở môi trường thử nghiệm | Bật Môi trường thử nghiệm và lưu kết nối. |

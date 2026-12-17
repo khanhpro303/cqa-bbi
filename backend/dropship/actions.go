@@ -25,6 +25,9 @@ type ActionInput struct {
 	// the handler, never by the client body). The webhook CQA registers
 	// must point there, not wherever a settings edit moved app_url.
 	RequestHost string `json:"-"`
+	// RequestOrigin is the scheme and host of that address, used for the
+	// webhook URL when the tenant has no app URL setting.
+	RequestOrigin string `json:"-"`
 }
 
 // ActionResult is what an administrator sees after a connection action.
@@ -47,6 +50,14 @@ var (
 	errWebhookElsewhere  = &Fault{409, "webhook_destination_mismatch"}
 )
 
+// What a rejected token most likely is: not an access token at all, or a
+// valid one for the source's other environment.
+var (
+	errSourceTokenFormat  = &Fault{409, "source_token_format"}
+	errSourceTokenSandbox = &Fault{409, "source_token_sandbox"}
+	errSourceTokenLive    = &Fault{409, "source_token_live"}
+)
+
 // RunConnectionAction runs one of a source's catalog actions on the saved
 // connection of the chosen environment.
 func (s *Service) RunConnectionAction(ctx context.Context, tenant, provider, action string, input ActionInput) (ActionResult, error) {
@@ -67,8 +78,9 @@ func (s *Service) RunConnectionAction(ctx context.Context, tenant, provider, act
 		return ActionResult{}, errConnect
 	}
 	base := carrierBase(connection)
-	ours := webhookURL(tenant, connection.ID)
+	ours := webhookURL(tenant, input.RequestOrigin, connection.ID)
 	result := ActionResult{WebhookURL: ours}
+	sourceFault := func(err error) error { return s.sourceFault(ctx, profile, connection, token, err) }
 
 	switch action {
 	case ActionTest:
@@ -225,12 +237,29 @@ func (s *Service) setWebhookRef(ctx context.Context, connection models.DropshipC
 		UpdateColumn("webhook_ref", ref).Error
 }
 
-func sourceFault(err error) error {
+// sourceFault turns a source's refusal into what the administrator should
+// fix. A rejected token is tried once, read-only, on the source's other
+// environment: if that one accepts it, the token was saved under the wrong
+// environment switch. Otherwise a token that does not look like the source's
+// tokens was most likely a client id or secret pasted into the token field.
+func (s *Service) sourceFault(ctx context.Context, profile SourceProfile, connection models.DropshipConnection, token string, err error) error {
 	var failure *carrierHTTPError
-	if errors.As(err, &failure) && (failure.Status == 401 || failure.Status == 403) {
-		return errSourceAuth
+	if !errors.As(err, &failure) || failure.Status != 401 && failure.Status != 403 {
+		return errSourceUnreachable
 	}
-	return errSourceUnreachable
+	other := connection
+	other.Sandbox = !connection.Sandbox
+	if base := carrierBase(other); profile.probe != nil && !profile.SandboxOnly && base != "" && base != carrierBase(connection) &&
+		profile.probe(ctx, s.Client, base, token) == nil {
+		if other.Sandbox {
+			return errSourceTokenSandbox
+		}
+		return errSourceTokenLive
+	}
+	if !profile.tokenShaped(token) {
+		return errSourceTokenFormat
+	}
+	return errSourceAuth
 }
 
 // checkWebhookDestination accepts the address CQA registers on a source

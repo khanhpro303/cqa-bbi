@@ -1,6 +1,8 @@
 package dropship
 
 import (
+	"context"
+	"net/http"
 	"slices"
 	"strings"
 	"unicode"
@@ -127,6 +129,23 @@ type SourceProfile struct {
 	// webhookSecretRequired: a connection is not saved without the secret
 	// its webhooks are verified with.
 	webhookSecretRequired bool
+	// tokenFormat is the shape of the source's access tokens ("jwt"), so a
+	// rejected paste of a client id or secret can be named as such.
+	tokenFormat string
+	// probe makes one read-only call with a token on an API base; it tells
+	// which environment a rejected token belongs to.
+	probe func(ctx context.Context, client *http.Client, base, token string) error
+}
+
+// tokenShaped reports whether token looks like the source's access tokens;
+// a source that declares no format accepts any shape.
+func (p SourceProfile) tokenShaped(token string) bool {
+	switch p.tokenFormat {
+	case "jwt":
+		parts := strings.Split(token, ".")
+		return len(parts) == 3 && strings.HasPrefix(token, "eyJ") && parts[1] != ""
+	}
+	return true
 }
 
 func (p SourceProfile) status(code string) (StatusDef, bool) {
@@ -266,10 +285,14 @@ var sourceCatalog = []SourceProfile{
 		Key: "goship", Name: "Goship", Kind: "aggregator", Brand: "goship", Recommended: true,
 		Summary:    "Một kết nối nhận webhook mọi hãng (GHN, GHTK, Viettel Post, J&T, Best, SPX, Ninja Van...). Vận đơn tạo trên Goship tự về CQA và được AI đọc ngay.",
 		Docs:       "https://doc.goship.io/api/shipment/webhooks",
-		CanRefresh: true, WebhookAuth: "hmac", webhookSecretRequired: true,
+		CanRefresh: true, WebhookAuth: "hmac", webhookSecretRequired: true, tokenFormat: "jwt",
+		probe: func(ctx context.Context, client *http.Client, base, token string) error {
+			_, err := listGoshipWebhooks(ctx, client, base, token, "")
+			return err
+		},
 		Fields: []ConnectionField{
-			fieldToken("Access token lấy ở Goship: Cài đặt > Kết nối API (token dùng 10 năm). "+tokenKeptHelp,
-				"Access token from Goship: Settings > API connection (valid 10 years). "+tokenKeptHelpEN),
+			fieldToken("Access token (bắt đầu bằng eyJ) lấy ở Goship: Cài đặt > Kết nối API > Lấy Access Token trực tiếp. Token của shop.goship.io dùng cho môi trường thật, của dev-shop.goship.io dùng cho môi trường thử nghiệm. "+tokenKeptHelp,
+				"Access token (starts with eyJ) from Goship: Settings > API connection > Get access token directly. A shop.goship.io token is for live, a dev-shop.goship.io token for sandbox. "+tokenKeptHelpEN),
 			fieldWebhookSecret("Client Secret (ký webhook)", "Client secret (webhook signing)",
 				"Client Secret của Goship API Account. CQA dùng để kiểm chữ ký x-goship-hmac-sha256 của mỗi webhook.",
 				"Goship API Account client secret. CQA checks each webhook's x-goship-hmac-sha256 signature with it."),

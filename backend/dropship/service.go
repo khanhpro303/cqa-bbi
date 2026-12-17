@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -82,11 +83,35 @@ type ConnectionView struct {
 }
 
 // webhookURL is where a source delivers a connection's webhooks.
-func webhookURL(tenant, connectionID string) string {
-	return strings.TrimRight(notifications.AppBaseURL(tenant), "/") + "/api/v1/dropship/webhook/" + connectionID
+// webhookURL is the address sources call back for a connection: the
+// tenant's app URL when one is set, else the address the administrator is
+// using (origin, scheme and host from the request), so a new company needs no
+// setting before it connects a carrier.
+func webhookURL(tenant, origin, connectionID string) string {
+	return strings.TrimRight(webhookBase(tenant, origin), "/") + "/api/v1/dropship/webhook/" + connectionID
 }
 
-func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([]ConnectionView, error) {
+// webhookBase prefers the tenant's app URL, unless it is plain http while
+// the administrator is on https: sources only call https webhooks, so a
+// leftover "http://localhost" setting must not block a working address.
+func webhookBase(tenant, origin string) string {
+	configured := notifications.ConfiguredAppBaseURL(tenant)
+	if strings.HasPrefix(strings.ToLower(configured), "https://") {
+		return configured
+	}
+	if parsed, err := url.Parse(strings.TrimSpace(origin)); err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http" && configured == "") &&
+		parsed.Host != "" && parsed.User == nil && strings.Trim(parsed.Path, "/") == "" && parsed.RawQuery == "" && parsed.Fragment == "" {
+		return parsed.Scheme + "://" + parsed.Host
+	}
+	if configured != "" {
+		return configured
+	}
+	return notifications.AppBaseURL(tenant)
+}
+
+// Connections lists the tenant's carrier connections; origin is the address
+// the caller uses CQA on, for the webhook URL shown to an administrator.
+func (s *Service) Connections(ctx context.Context, tenant string, admin bool, origin string) ([]ConnectionView, error) {
 	var rows []models.DropshipConnection
 	if err := s.DB.WithContext(ctx).Where("tenant_id = ?", tenant).Order("enabled DESC, updated_at DESC, id").Find(&rows).Error; err != nil {
 		return nil, err
@@ -107,7 +132,7 @@ func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([
 				view.WebhookRegistered = row.WebhookRef != ""
 				view.LastWebhookAt = row.LastWebhookAt
 				if view.WebhookConfigured {
-					view.WebhookURL = webhookURL(tenant, row.ID)
+					view.WebhookURL = webhookURL(tenant, origin, row.ID)
 				}
 			}
 			break
@@ -117,12 +142,27 @@ func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([
 	return views, nil
 }
 
+// cleanCredential undoes what copying a key from a dashboard or an API
+// example adds: spaces and line breaks, wrapping quotes and, for an access
+// token, the "Bearer " of an Authorization header. No credential CQA stores
+// contains a space, so dropping them never changes a real value.
+func cleanCredential(value string, token bool) string {
+	value = strings.Trim(strings.TrimSpace(value), "\"'`")
+	if token {
+		if fields := strings.Fields(value); len(fields) > 1 && strings.EqualFold(fields[0], "bearer") {
+			value = strings.Join(fields[1:], "")
+		}
+	}
+	return strings.Trim(strings.Join(strings.Fields(value), ""), "\"'`")
+}
+
 func (s *Service) SaveConnection(ctx context.Context, tenant, provider string, input ConnectionInput) error {
 	profile, ok := sourceProfile(provider)
 	if !ok {
 		return errProvider
 	}
-	input.ShopID, input.Token = strings.TrimSpace(input.ShopID), strings.TrimSpace(input.Token)
+	input.ShopID, input.Token = strings.TrimSpace(input.ShopID), cleanCredential(input.Token, true)
+	input.WebhookSecret = cleanCredential(input.WebhookSecret, false)
 	if profile.SandboxOnly && !input.Sandbox {
 		return errProvider
 	}
@@ -150,7 +190,7 @@ func (s *Service) SaveConnection(ctx context.Context, tenant, provider string, i
 			return err
 		}
 	}
-	input.PartnerCode = strings.TrimSpace(input.PartnerCode)
+	input.PartnerCode = cleanCredential(input.PartnerCode, false)
 	if input.PartnerCode != "" {
 		if provider != "ghtk" && provider != "vnpost" || len(input.PartnerCode) > 200 || !validToken(input.PartnerCode) {
 			return errInvalid

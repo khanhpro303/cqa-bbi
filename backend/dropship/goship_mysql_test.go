@@ -240,7 +240,7 @@ func TestGoshipWebhookLifecycleMySQL(t *testing.T) {
 		if !strings.HasSuffix(req.URL.Path, "/webhooks") {
 			return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
 		}
-		ours := webhookURL(tenant, live.ID)
+		ours := webhookURL(tenant, "", live.ID)
 		if req.Method == http.MethodPost {
 			var input map[string]string
 			_ = json.NewDecoder(req.Body).Decode(&input)
@@ -278,7 +278,7 @@ func TestGoshipWebhookLifecycleMySQL(t *testing.T) {
 			return inboxJSON(map[string]any{"code": 200})
 		}
 		if req.Method == http.MethodPost {
-			return inboxJSON(map[string]any{"code": 200, "data": map[string]any{"id": 13, "event": "Tất cả", "endpoint": webhookURL(tenant, live.ID)}})
+			return inboxJSON(map[string]any{"code": 200, "data": map[string]any{"id": 13, "event": "Tất cả", "endpoint": webhookURL(tenant, "", live.ID)}})
 		}
 		return inboxJSON(map[string]any{"code": 200, "data": []any{
 			map[string]any{"id": 3, "event": "Tất cả", "endpoint": "https://other.example/hook"},
