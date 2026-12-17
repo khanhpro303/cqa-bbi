@@ -82,7 +82,7 @@ func (a BrowserTaskAPI) create(c *gin.Context) {
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32768)
 	if c.ShouldBindJSON(&input) != nil || strings.TrimSpace(input.Goal) == "" ||
-		len([]rune(input.Goal)) > 4000 || !settings.AllowsEntry(tenant, input.EntryURL) {
+		len([]rune(input.Goal)) > 4000 || !settings.AllowsEntry(tenant, input.EntryURL) && !settings.OpenEntry(tenant, input.EntryURL) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_browser_task"})
 		return
 	}
@@ -131,7 +131,7 @@ func (a BrowserTaskAPI) get(c *gin.Context) {
 			return
 		}
 		result["approval"] = gin.H{"id": approval.ID, "tool": approval.Tool, "url": approval.URL,
-			"target_labels": approval.TargetLabels, "arguments": approval.Arguments, "requested_at": task.ApprovalAt}
+			"target_labels": approval.TargetLabels, "arguments": approval.Arguments, "origin": approval.Origin, "requested_at": task.ApprovalAt}
 	}
 	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, result)

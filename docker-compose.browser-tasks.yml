@@ -48,6 +48,9 @@ services:
       - no-new-privileges:true
     environment:
       BROWSER_MCP_ALLOWED_ORIGINS: ${BROWSER_MCP_ALLOWED_ORIGINS:?configure exact HTTPS origins}
+      # Websites approved for one task are checked with the runner before each connection.
+      BROWSER_MCP_RUNNER_URL: http://browser-mcp-runner:8080
+      BROWSER_MCP_RUNNER_TOKEN: ${BROWSER_MCP_RUNNER_TOKEN:?set a private runner token}
     networks:
       - browser_egress
       - browser_public

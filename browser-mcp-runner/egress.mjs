@@ -25,14 +25,33 @@ export function egressAuthorities(origins) {
   }))
 }
 
-export function createEgress(allowed, resolve = lookup) {
+const hostPort = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+:[1-9][0-9]{0,4}$/i
+const askable = (target) => hostPort.test(target) && !isIPv4(target.split(':')[0])
+
+// Ask the runner whether a live task was approved for this website.
+export function runnerCheck(runnerURL, token, fetcher = fetch) {
+  const base = new URL(runnerURL)
+  if (!['http:', 'https:'].includes(base.protocol) || base.origin !== runnerURL || Buffer.byteLength(token) < 32) {
+    throw new Error('invalid browser runner for egress')
+  }
+  return async (target) => {
+    const url = new URL('/egress', base)
+    url.searchParams.set('authority', target)
+    const response = await fetcher(url, {
+      headers: { authorization: 'Bearer ' + token }, redirect: 'error', signal: AbortSignal.timeout(3000),
+    })
+    return response.status === 204
+  }
+}
+
+export function createEgress(allowed, resolve = lookup, check = async () => false) {
   const server = createServer((_, response) => response.writeHead(405).end())
   server.on('connect', (request, socket, head) => {
     socket.on('error', () => socket.destroy())
     socket.setTimeout(60000, () => socket.destroy())
     const deny = () => socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
     void (async () => {
-      if (!allowed.has(request.url)) return deny()
+      if (!allowed.has(request.url) && !(askable(request.url) && await check(request.url.toLowerCase()))) return deny()
       const [hostname, port] = request.url.split(':')
       const entries = await resolve(hostname, { family: 4, all: true })
       if (!entries.length || entries.some(({ address }) => !publicIPv4(address)) || socket.destroyed) return deny()
@@ -55,6 +74,8 @@ export function createEgress(allowed, resolve = lookup) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const server = createEgress(egressAuthorities(process.env.BROWSER_MCP_ALLOWED_ORIGINS ?? ''))
+  const runnerURL = process.env.BROWSER_MCP_RUNNER_URL ?? ''
+  const check = runnerURL ? runnerCheck(runnerURL, process.env.BROWSER_MCP_RUNNER_TOKEN ?? '') : undefined
+  const server = createEgress(egressAuthorities(process.env.BROWSER_MCP_ALLOWED_ORIGINS ?? ''), lookup, check)
   server.listen(3128)
 }

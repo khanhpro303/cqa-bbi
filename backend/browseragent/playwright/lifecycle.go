@@ -19,6 +19,8 @@ type Health struct {
 	Capacity       int      `json:"capacity"`
 	ParkedCapacity int      `json:"parked_capacity"`
 	Origins        []string `json:"origins"`
+	// TaskOrigins reports that the runner opens each task's approved websites.
+	TaskOrigins bool `json:"task_origins"`
 }
 
 func (c *Client) Health(ctx context.Context) (Health, error) {

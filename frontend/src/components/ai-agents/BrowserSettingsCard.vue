@@ -64,13 +64,36 @@
         </v-col>
       </v-row>
 
-      <div class="d-flex align-center flex-wrap ga-2 mt-2 mb-3">
-        <div class="font-weight-medium">Website được phép</div>
+      <v-switch
+        v-model="settings.open_sites"
+        color="primary"
+        inset
+        hide-details="auto"
+        class="mt-1"
+        label="Cho phép người giao việc nhập website bất kỳ"
+        hint="Website do người giao việc nhập được mở ngay. Khi agent cần sang website khác, tác vụ dừng chờ người duyệt. Mỗi thao tác bấm hoặc gõ vẫn cần duyệt."
+        persistent-hint
+        :disabled="readonly || saving"
+        data-testid="browser-open-sites"
+      />
+      <v-alert
+        v-if="settings.open_sites && settings.health && !settings.health.task_origins"
+        type="warning"
+        variant="tonal"
+        density="compact"
+        class="mt-3"
+        data-testid="browser-open-sites-runner"
+      >
+        Runner hiện tại chưa hỗ trợ mở website theo từng tác vụ. Hãy cập nhật browser-mcp-runner trước khi bật.
+      </v-alert>
+
+      <div class="d-flex align-center flex-wrap ga-2 mt-4 mb-3">
+        <div class="font-weight-medium">{{ settings.open_sites ? 'Website dùng sẵn (không bắt buộc)' : 'Website được phép' }}</div>
         <v-spacer />
         <v-btn v-if="!readonly" size="small" variant="tonal" prepend-icon="mdi-plus" @click="addSite">Thêm website</v-btn>
       </div>
 
-      <v-alert v-if="settings.sites.length === 0" type="info" variant="tonal" density="compact">
+      <v-alert v-if="settings.sites.length === 0 && !settings.open_sites" type="info" variant="tonal" density="compact">
         Thêm ít nhất một trang bắt đầu an toàn. Domain của mọi URL phải có trong allowlist khi triển khai runner.
       </v-alert>
 
@@ -145,6 +168,7 @@ interface TenantDraft {
   enabled: boolean
   max_tokens: number
   max_seconds: number
+  open_sites: boolean
   sites: SiteDraft[]
   health: BrowserHealth | null
 }
@@ -163,14 +187,14 @@ const fieldErrors = ref<Record<string, string>>({})
 let nextKey = 1
 
 const settings = ref<TenantDraft>({
-  version: '', enabled: false, max_tokens: 40000, max_seconds: 600, sites: [], health: null,
+  version: '', enabled: false, max_tokens: 40000, max_seconds: 600, open_sites: false, sites: [], health: null,
 })
 
 const snapshot = ref('')
 // Version and runner health can change without any edit to the policy.
 const draft = computed(() => {
-  const { enabled, max_tokens, max_seconds, sites } = settings.value
-  return JSON.stringify([enabled, max_tokens, max_seconds, sites])
+  const { enabled, max_tokens, max_seconds, open_sites, sites } = settings.value
+  return JSON.stringify([enabled, max_tokens, max_seconds, open_sites, sites])
 })
 const dirty = computed(() => !!snapshot.value && snapshot.value !== draft.value)
 
@@ -180,6 +204,7 @@ function fromAPI(data: BrowserTenantSettings): TenantDraft {
     enabled: !!data.enabled,
     max_tokens: data.max_tokens || 40000,
     max_seconds: data.max_seconds || 600,
+    open_sites: !!data.open_sites,
     health: data.health || null,
     sites: (data.sites || []).map(site => ({
       key: nextKey++,
@@ -195,6 +220,7 @@ function toAPI(): BrowserTenantSettings {
     enabled: settings.value.enabled,
     max_tokens: Number(settings.value.max_tokens),
     max_seconds: Number(settings.value.max_seconds),
+    open_sites: settings.value.open_sites,
     sites: settings.value.sites.map(site => ({
       entry_url: site.entry_url.trim(),
       actions: Object.fromEntries(site.pages.map(page => [page.url.trim(), [...new Set(page.tools)]])),
@@ -237,7 +263,7 @@ function validate(): boolean {
       }
     })
   })
-  if (settings.value.enabled && settings.value.sites.length === 0) errors.sites = 'Cần ít nhất một website để bật Browser MCP.'
+  if (settings.value.enabled && settings.value.sites.length === 0 && !settings.value.open_sites) errors.sites = 'Cần ít nhất một website để bật Browser MCP.'
   fieldErrors.value = errors
   error.value = errors.sites || ''
   return Object.keys(errors).length === 0

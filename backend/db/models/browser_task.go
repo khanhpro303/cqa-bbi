@@ -10,6 +10,7 @@ type BrowserTask struct {
 	Runtime      string `gorm:"size:32;not null"`
 	Goal         string `gorm:"type:text;not null"`
 	EntryURL     string `gorm:"type:text;not null"`
+	Origins      []byte `gorm:"type:json"` // websites approved during the task
 	Status       string `gorm:"size:32;not null;index:idx_browser_task_ready,priority:1"`
 	Revision     int    `gorm:"not null"`
 	Position     int    `gorm:"not null"`

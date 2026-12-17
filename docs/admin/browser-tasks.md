@@ -54,6 +54,35 @@ restrict profile volume access according to the site's data retention policy.
    this panel or the API. Ordinary chat messages do not start browser tasks
    automatically.
 
+### Open websites
+
+By default a task can start only on a configured entry, and it can open only
+pages of that entry's website. Turn on **Cho phép người giao việc nhập website
+bất kỳ** in the shared settings when staff need to send the agent to websites
+that aren't configured in advance. Then:
+
+- The person who starts a task may paste any public HTTPS page. Starting the
+  task approves that page's website for this task only. Configured entries stay
+  available as shortcuts, and an agent needs no saved entry.
+- The agent may open any page of a website approved for its task. When it needs
+  another website, the task stops at `waiting_for_human` with a **Mở trang**
+  request that names the page and its website. Approving it adds the whole
+  website to this task, up to 16 websites. Rejecting it ends the task.
+- Clicks, typing and other interactions use the agent's own permitted tools on
+  any approved website, and each one still waits for approval.
+- Addresses with sign-in details or tokens, IP addresses and local names such as
+  `.local` or `.internal` are always refused.
+
+The runner starts each task's Chromium with the runner's own origins plus the
+task's approved websites, and restarts it with the same profile after a person
+approves a new website. The egress proxy asks the runner before it connects to
+a host outside `BROWSER_MCP_ALLOWED_ORIGINS`, and it connects only to a website
+approved for a live task, and only at a public address. The compose overlay
+passes the runner URL and token to the proxy for this check. Enabling open
+websites needs a runner that reports `task_origins` in its health check.
+Turning the setting off revokes running tasks that started outside configured
+entries.
+
 Default access is off. For existing deployments, an explicit `langflow_flows`
 mapping initially permits the mapped agent on the tenant's configured sites
 and actions. Native agents require an explicit grant. Each workspace stores its
@@ -83,8 +112,9 @@ Use exact HTTPS URLs. Static query strings and hash routes must match. Do not
 include secrets. A separate SSO host may be used if its origin is allowed and
 its exact action page is configured for the entry. An entry
 page should be safe to open with a GET. List only the interaction tools
-permitted for that page. The browser can navigate directly to the configured
-entry URL. Additional navigation can follow a permitted, approved interaction
+permitted for that page. The browser can navigate to any page of the entry's
+website. Navigation to another website fails unless open websites are on (see
+above). Additional navigation can follow a permitted, approved interaction
 within the proxy's allowed origins. The worker stops at `waiting_for_human`
 before any configured interaction, including click, typing, selection and key
 presses. Check the URL, step goal, observed target labels when available, and

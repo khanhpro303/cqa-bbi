@@ -10,7 +10,19 @@
           {{ $t('as_create_none') }}
         </v-alert>
         <v-select v-model="draft.agent_id" :items="agentItems" :label="$t('as_create_agent')" :loading="loading" data-testid="browser-create-agent" />
-        <v-select v-model="draft.entry_url" :items="entryItems" :label="$t('as_create_entry')" :disabled="!draft.agent_id" data-testid="browser-create-entry" />
+        <v-combobox
+          v-if="openSites"
+          v-model="draft.entry_url"
+          :items="entryItems"
+          :label="$t('as_create_entry')"
+          :hint="$t('as_create_entry_open_hint')"
+          persistent-hint
+          :error-messages="draft.entry_url && !entryValid ? $t('as_create_entry_invalid') : undefined"
+          :disabled="!draft.agent_id"
+          class="mb-2"
+          data-testid="browser-create-entry"
+        />
+        <v-select v-else v-model="draft.entry_url" :items="entryItems" :label="$t('as_create_entry')" :disabled="!draft.agent_id" data-testid="browser-create-entry" />
         <v-textarea
           v-model="draft.goal"
           :label="$t('as_create_goal')"
@@ -36,6 +48,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
+import { isExactHTTPSURL } from '../ai-agents/browserTypes'
 import type { Agent } from '../ai-agents/types'
 import { runtimeLabel } from './sessionFormat'
 import type { BrowserGrant } from './types'
@@ -62,11 +75,15 @@ const agentItems = computed(() => props.grants
   .map(grant => props.agents.find(agent => agent.id === grant.agent_id))
   .filter((agent): agent is Agent => !!agent)
   .map(agent => ({ title: `${agent.name} · ${runtimeLabel(agent.runtime)}`, value: agent.id })))
-const entryItems = computed(() => props.grants.find(grant => grant.agent_id === draft.agent_id)?.entries || [])
-const valid = computed(() => !props.unavailable && !!draft.agent_id && !!draft.entry_url && !!draft.goal.trim() && draft.goal.trim().length <= 4000)
+const selectedGrant = computed(() => props.grants.find(grant => grant.agent_id === draft.agent_id))
+const entryItems = computed(() => selectedGrant.value?.entries || [])
+// With open websites the person may paste any HTTPS page; the server checks it again.
+const openSites = computed(() => !!selectedGrant.value?.open_sites)
+const entryValid = computed(() => entryItems.value.includes(draft.entry_url) || (openSites.value && isExactHTTPSURL(draft.entry_url || '')))
+const valid = computed(() => !props.unavailable && !!draft.agent_id && entryValid.value && !!draft.goal.trim() && draft.goal.trim().length <= 4000)
 
 watch(() => draft.agent_id, () => {
-  if (!entryItems.value.includes(draft.entry_url)) draft.entry_url = entryItems.value[0] || ''
+  if (!entryValid.value) draft.entry_url = entryItems.value[0] || ''
 })
 watch(agentItems, items => {
   if (!items.some(item => item.value === draft.agent_id)) draft.agent_id = items[0]?.value || ''
@@ -78,7 +95,7 @@ async function submit() {
   try {
     const { data } = await api.post(`/tenants/${props.tenantId}/browser-tasks`, {
       agent_id: draft.agent_id,
-      entry_url: draft.entry_url,
+      entry_url: (draft.entry_url || '').trim(),
       goal: draft.goal.trim(),
     })
     draft.goal = ''
@@ -92,5 +109,5 @@ async function submit() {
   }
 }
 
-defineExpose({ draft, submit, agentItems, entryItems, valid })
+defineExpose({ draft, submit, agentItems, entryItems, openSites, valid })
 </script>

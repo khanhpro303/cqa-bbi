@@ -328,3 +328,50 @@ test('a saturated process limit requests recovery only after every slot is quara
   await recovered
   assert.equal((await open('third')).status, 503)
 })
+
+test('a task adds its approved websites to its own browser and to egress', { timeout: 10000 }, async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'browser-runner-origins-'))
+  const launches = []
+  const runner = createRunner({ dataDir, token, maxSessions: 2, origins: ['https://crm.example.com'] }, async (config) => {
+    launches.push(config.origins)
+    let exited
+    return { port: 1, exited: new Promise((resolve) => { exited = resolve }), stop: async () => exited(true) }
+  })
+  runner.server.listen(0, '127.0.0.1')
+  await once(runner.server, 'listening')
+  t.after(async () => {
+    await runner.close()
+    await rm(dataDir, { recursive: true, force: true })
+  })
+  const base = 'http://127.0.0.1:' + runner.server.address().port
+  const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' }
+  const open = (task, origins) => fetch(base + '/sessions', {
+    method: 'POST', headers, body: JSON.stringify({ tenant_id: 'A', task_id: task, lease_id: '1', origins }),
+  })
+  const egress = (authority, auth = headers) => fetch(base + '/egress?authority=' + encodeURIComponent(authority), { headers: auth })
+
+  const health = await (await fetch(base + '/health', { headers })).json()
+  assert.equal(health.task_origins, true)
+  for (const origins of [['http://vendor.example.com'], ['https://10.0.0.1'], ['https://printer.local'], ['*'], 'https://vendor.example.com',
+    Array.from({ length: 17 }, (_, i) => 'https://s' + i + '.example.com')]) {
+    assert.equal((await open('bad', origins)).status, 400)
+  }
+  assert.equal(launches.length, 0)
+
+  assert.equal((await egress('vendor.example.com:443')).status, 403)
+  const first = await (await open('one', ['https://crm.example.com'])).json()
+  assert.deepEqual(launches.at(-1), ['https://crm.example.com'])
+  assert.equal((await (await open('one', ['https://crm.example.com'])).json()).session_id, first.session_id)
+  assert.equal(launches.length, 1)
+
+  const second = await (await open('one', ['https://crm.example.com', 'https://vendor.example.com'])).json()
+  assert.notEqual(second.session_id, first.session_id)
+  assert.deepEqual(launches.at(-1), ['https://crm.example.com', 'https://vendor.example.com'])
+  assert.equal((await egress('vendor.example.com:443')).status, 204)
+  assert.equal((await egress('crm.example.com:443')).status, 204)
+  assert.equal((await egress('other.example.com:443')).status, 403)
+  assert.equal((await egress('vendor.example.com:443', {})).status, 401)
+
+  await fetch(base + '/sessions/' + second.session_id, { method: 'DELETE', headers })
+  assert.equal((await egress('vendor.example.com:443')).status, 403)
+})

@@ -11,6 +11,7 @@ export interface BrowserHealth {
   parked: number
   capacity: number
   parked_capacity: number
+  task_origins?: boolean
 }
 
 export interface BrowserSite {
@@ -23,6 +24,7 @@ export interface BrowserTenantSettings {
   enabled: boolean
   max_tokens: number
   max_seconds: number
+  open_sites?: boolean
   sites: BrowserSite[]
   health?: BrowserHealth | null
 }
@@ -36,6 +38,7 @@ export interface BrowserAgentGrant {
   flow_id: string
   sites?: BrowserSite[]
   tenant_enabled?: boolean
+  open_sites?: boolean
 }
 
 export function browserError(error: any, fallback: string): string {

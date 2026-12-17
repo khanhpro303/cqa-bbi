@@ -33,7 +33,7 @@
           <code v-if="event.tool" class="ev-call">{{ event.tool }}</code>
           <v-icon v-if="expandable" size="14" class="ev-chevron">{{ open ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
         </button>
-        <div v-if="event.output" class="ev-result"><span class="ev-elbow">⎿</span><span>{{ $t('as_approval_target') }}: <strong>{{ event.output }}</strong></span></div>
+        <div v-if="event.output" class="ev-result"><span class="ev-elbow">⎿</span><span>{{ $t(event.tool === 'browser_navigate' ? 'as_approval_website' : 'as_approval_target') }}: <strong>{{ event.output }}</strong></span></div>
       </template>
 
       <!-- Thinking: the model's reasoning text, folded after a few lines -->

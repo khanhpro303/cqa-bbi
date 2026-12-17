@@ -321,6 +321,8 @@ func browserEvents(task models.BrowserTask, steps []models.BrowserTaskStep, logs
 				e.Text = approval.URL
 				if len(approval.TargetLabels) > 0 {
 					e.Output = strings.Join(approval.TargetLabels, ", ")
+				} else if approval.Origin != "" {
+					e.Output = approval.Origin
 				}
 				if approval.State != "pending" {
 					e.Status = approval.State

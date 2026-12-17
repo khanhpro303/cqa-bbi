@@ -73,6 +73,8 @@ type Lease struct {
 	TenantID string `json:"tenant_id"`
 	TaskID   string `json:"task_id"`
 	LeaseID  string `json:"lease_id"`
+	// Origins are the task's approved websites, added to the runner's own list.
+	Origins []string `json:"origins,omitempty"`
 }
 
 type Result struct {
