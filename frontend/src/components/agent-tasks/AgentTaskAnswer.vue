@@ -1,0 +1,138 @@
+<template>
+  <div class="ata" :data-testid="`task-answer-${task.id}`">
+    <div class="ata-text text-body-2">{{ question.text }}</div>
+    <div v-if="question.until" class="text-caption text-medium-emphasis mt-1">
+      {{ $t('at_answer_until', { time: formatTime(question.until) }) }}
+    </div>
+
+    <template v-if="canEdit">
+      <!-- An action the agent wants to take: run only once a person approves -->
+      <div v-if="question.kind === 'approval'" class="mt-3">
+        <v-text-field
+          v-model="note"
+          :label="$t('at_answer_note')"
+          density="compact"
+          variant="outlined"
+          hide-details
+          class="mb-2"
+          data-testid="task-answer-note"
+        />
+        <div class="d-flex flex-wrap ga-2">
+          <v-btn color="primary" variant="flat" prepend-icon="mdi-check" :loading="busy === 'approve'" :disabled="!!busy || !question.action?.id"
+            data-testid="task-approve" @click="send({ decision: 'approve', text: note })">{{ $t('at_approve') }}</v-btn>
+          <v-btn variant="outlined" color="error" prepend-icon="mdi-close" :loading="busy === 'reject'" :disabled="!!busy || !question.action?.id"
+            data-testid="task-reject" @click="send({ decision: 'reject', text: note })">{{ $t('at_reject') }}</v-btn>
+        </div>
+      </div>
+
+      <!-- The tree spent its budget -->
+      <div v-else-if="question.kind === 'budget'" class="d-flex flex-wrap align-center ga-2 mt-3">
+        <v-text-field
+          v-model.number="budget"
+          type="number"
+          min="0"
+          max="100"
+          step="0.5"
+          prefix="$"
+          :label="$t('at_answer_budget')"
+          density="compact"
+          variant="outlined"
+          hide-details
+          style="max-width: 180px"
+          data-testid="task-answer-budget"
+        />
+        <v-btn color="primary" variant="flat" :loading="busy === 'budget'" :disabled="!!busy || !(budget > 0)"
+          data-testid="task-raise-budget" @click="send({ budget_usd: Number(budget) }, 'budget')">{{ $t('at_raise_budget') }}</v-btn>
+      </div>
+
+      <!-- A question -->
+      <div v-else class="mt-3">
+        <div v-if="question.options?.length" class="d-flex flex-wrap ga-2 mb-2">
+          <v-btn
+            v-for="(option, i) in question.options"
+            :key="i"
+            size="small"
+            variant="tonal"
+            color="primary"
+            :disabled="!!busy"
+            :data-testid="`task-option-${i}`"
+            @click="send({ text: option }, `option-${i}`)"
+          >{{ option }}</v-btn>
+        </div>
+        <div class="d-flex align-start ga-2">
+          <v-textarea
+            v-model="reply"
+            :placeholder="$t('at_answer_placeholder')"
+            rows="1"
+            auto-grow
+            density="compact"
+            variant="outlined"
+            hide-details
+            data-testid="task-answer-text"
+            @keydown.enter.exact.prevent="reply.trim() && send({ text: reply })"
+          />
+          <v-btn color="primary" variant="flat" icon="mdi-send" :loading="busy === 'text'" :disabled="!!busy || !reply.trim()"
+            :aria-label="$t('at_answer_send')" data-testid="task-answer-send" @click="send({ text: reply })" />
+        </div>
+      </div>
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import api from '../../api'
+import type { AgentTask, TaskQuestion } from './types'
+
+const props = defineProps<{ tenantId: string, task: AgentTask, canEdit: boolean }>()
+const emit = defineEmits<{
+  (event: 'answered', id: string): void
+  (event: 'notify', text: string, color?: string): void
+}>()
+const { t, locale } = useI18n()
+
+const question = computed<TaskQuestion>(() => props.task.question || { kind: 'question', text: '', at: '' })
+const reply = ref('')
+const note = ref('')
+const budget = ref(0)
+const busy = ref('')
+
+watch(() => props.task, task => {
+  const current = task.budget_usd || 0
+  budget.value = Math.round((Math.max(current, task.spent_usd) * 2 + 1) * 100) / 100
+}, { immediate: true })
+
+function formatTime(iso: string): string {
+  return new Date(iso).toLocaleString(locale.value === 'en' ? 'en-US' : 'vi-VN', { dateStyle: 'short', timeStyle: 'short' })
+}
+
+async function send(body: { text?: string, decision?: string, budget_usd?: number }, key?: string) {
+  if (busy.value) return
+  const approvalId = body.decision ? question.value.action?.id : undefined
+  if (body.decision && !approvalId) {
+    emit('notify', t('at_answer_conflict'), 'error')
+    emit('answered', props.task.id)
+    return
+  }
+  const request = approvalId ? { ...body, approval_id: approvalId } : body
+  busy.value = key || body.decision || 'text'
+  try {
+    await api.post(`/tenants/${props.tenantId}/agent-tasks/${encodeURIComponent(props.task.id)}/answer`, request)
+    reply.value = ''
+    note.value = ''
+    emit('notify', t(body.decision === 'approve' ? 'at_approved' : 'at_answered'))
+    emit('answered', props.task.id)
+  } catch (err) {
+    const status = (err as { response?: { status?: number } })?.response?.status
+    emit('notify', t(status === 409 ? 'at_answer_conflict' : 'at_answer_failed'), 'error')
+    if (status === 409) emit('answered', props.task.id)
+  } finally {
+    busy.value = ''
+  }
+}
+</script>
+
+<style scoped>
+.ata-text { white-space: pre-wrap; word-break: break-word; max-height: 280px; overflow-y: auto; }
+</style>

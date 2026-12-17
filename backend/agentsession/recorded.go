@@ -37,12 +37,12 @@ type Recorded struct {
 // Name is the id prefix of recorded runs.
 func (Recorded) Name() string { return "run" }
 
-// Sources: chat turns and test-console turns.
+// Sources: chat turns, test-console turns and runs on tasks.
 func (r Recorded) Sources(_ context.Context, v Viewer) []SourceInfo {
 	if r.DB == nil || !r.visible(v) {
 		return nil
 	}
-	return []SourceInfo{{Key: SourceChat}, {Key: SourceConsole}}
+	return []SourceInfo{{Key: SourceChat}, {Key: SourceConsole}, {Key: SourceTask}}
 }
 
 func (r Recorded) visible(v Viewer) bool {

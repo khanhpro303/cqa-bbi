@@ -37,6 +37,9 @@
         <v-icon start size="small">mdi-connection</v-icon>{{ $t('ag_tab_channels') }}
         <v-chip size="x-small" class="ml-2" variant="tonal">{{ channelRows.length }}</v-chip>
       </v-tab>
+      <v-tab v-if="canViewAgentsCore" value="tasks" data-testid="tab-tasks">
+        <v-icon start size="small">mdi-clipboard-arrow-right-outline</v-icon>{{ $t('at_tab') }}
+      </v-tab>
       <v-tab v-if="canViewSessions" value="sessions" data-testid="tab-sessions">
         <v-icon start size="small">mdi-timeline-text-outline</v-icon>{{ $t('as_tab') }}
       </v-tab>
@@ -75,6 +78,18 @@
 
     <!-- Sales test console: role-play a customer with a sandbox mission -->
     <SalesConsolePanel v-if="tab === 'sales-test' && canTestSales" :key="`console-${tenantId}`" :tenant-id="tenantId" />
+
+    <!-- Work given to agents on the app, and the sub-tasks they give each other -->
+    <AgentTasksPanel
+      v-if="tab === 'tasks' && canViewAgentsCore"
+      :key="`tasks-${tenantId}`"
+      :tenant-id="tenantId"
+      :can-edit="canEdit"
+      :can-edit-limits="isManager"
+      :can-open-sessions="canViewSessions"
+      @notify="showSnack"
+      @open-session="openSession"
+    />
 
     <!-- Every agent run (chat, console, browser) on one timeline -->
     <AgentSessionsPanel
@@ -321,6 +336,7 @@
       :team-names="editingAgentId ? teamsOfAgent(editingAgentId) : []"
       :user-names="userNames"
       :knowledge-tags="knowledgeTags"
+      :teammates="agents"
       @saved="agentChanged"
       @deleted="agentChanged"
       @grant-saved="browserGrantSaved"
@@ -363,6 +379,7 @@ import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import SalesMissionsPanel from '../components/ai-agents/SalesMissionsPanel.vue'
 import SalesConsolePanel from '../components/ai-agents/SalesConsolePanel.vue'
 import AgentSessionsPanel from '../components/agent-sessions/AgentSessionsPanel.vue'
+import AgentTasksPanel from '../components/agent-tasks/AgentTasksPanel.vue'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 
 const route = useRoute()
@@ -395,7 +412,7 @@ function canEditTeam(team: Team): boolean {
   return team.kind === 'sales' ? canEditSales.value : canEdit.value
 }
 
-type Tab = 'agents' | 'teams' | 'channels' | 'sessions' | 'models' | 'missions' | 'sales-test'
+type Tab = 'agents' | 'teams' | 'channels' | 'tasks' | 'sessions' | 'models' | 'missions' | 'sales-test'
 const tab = ref<Tab>('agents')
 const loading = ref(false)
 const loaded = ref(false)
@@ -653,12 +670,17 @@ async function loadAll() {
 // follow this list, so a tab from the other page is never written back.
 const visibleTabs = computed<Tab[]>(() => [
   ...(!salesPage.value && canViewAgents.value ? ['agents', 'teams'] as Tab[] : []),
-  ...(canViewAgentsCore.value ? ['channels'] as Tab[] : []),
+  ...(canViewAgentsCore.value ? ['channels', 'tasks'] as Tab[] : []),
   ...(canViewSessions.value ? ['sessions'] as Tab[] : []),
   ...(salesPage.value && canViewMissions.value ? ['missions'] as Tab[] : []),
   ...(canTestSales.value ? ['sales-test'] as Tab[] : []),
   ...(!salesPage.value && authStore.canView('ai_configuration') ? ['models'] as Tab[] : []),
 ])
+
+// A task's run opens on the sessions tab.
+function openSession(id: string) {
+  router.replace({ query: { ...route.query, tab: 'sessions', session: id, task: undefined } })
+}
 
 // Keep the selected tab in the URL so a link opens the same tab.
 watch(tab, v => {

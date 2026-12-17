@@ -61,6 +61,19 @@ func emailRouteUsable(route NotificationRoute) error {
 // Resend route to the given addresses instead of the route's own
 // recipients. The route only supplies the sender and credentials.
 func SendRouteEmailWithAttachment(ctx context.Context, tenantID, routeID string, to []string, subject, html string, attachment EmailAttachment) error {
+	if len(attachment.Data) == 0 {
+		return errors.New("invalid email attachment")
+	}
+	return SendRouteEmailFiles(ctx, tenantID, routeID, to, subject, html, []EmailAttachment{attachment})
+}
+
+// maxEmailAttachments bounds the files of one email.
+const maxEmailAttachments = 5
+
+// SendRouteEmailFiles sends one email with 0 to 5 files through a saved
+// SMTP or Resend route to the given addresses (see
+// SendRouteEmailWithAttachment).
+func SendRouteEmailFiles(ctx context.Context, tenantID, routeID string, to []string, subject, html string, attachments []EmailAttachment) error {
 	route, secret, err := LoadRoute(ctx, tenantID, routeID)
 	if err != nil {
 		return err
@@ -77,23 +90,31 @@ func SendRouteEmailWithAttachment(ctx context.Context, tenantID, routeID string,
 			return errors.New("invalid email recipient")
 		}
 	}
-	if len(attachment.Data) == 0 || len(attachment.Data) > maxEmailAttachmentBytes ||
-		attachment.Filename == "" || strings.ContainsAny(attachment.Filename, "\r\n\"/\\") {
-		return errors.New("invalid email attachment")
+	if len(attachments) > maxEmailAttachments {
+		return errors.New("too many email attachments")
 	}
-	if attachment.ContentType == "" {
-		attachment.ContentType = "application/octet-stream"
+	total := 0
+	for i := range attachments {
+		attachment := &attachments[i]
+		total += len(attachment.Data)
+		if len(attachment.Data) == 0 || total > maxEmailAttachmentBytes ||
+			attachment.Filename == "" || strings.ContainsAny(attachment.Filename, "\r\n\"/\\") {
+			return errors.New("invalid email attachment")
+		}
+		if attachment.ContentType == "" {
+			attachment.ContentType = "application/octet-stream"
+		}
 	}
 	switch route.Provider {
 	case "smtp":
-		return (&smtpRouteNotifier{route: route, password: secret}).sendWithAttachment(ctx, to, subject, html, attachment)
+		return (&smtpRouteNotifier{route: route, password: secret}).sendWithAttachments(ctx, to, subject, html, attachments)
 	default:
 		n := &resendNotifier{config: resendConfig{apiKey: secret, from: route.From}, to: to, client: resendHTTPClient}
-		return n.sendWithAttachment(ctx, subject, html, attachment)
+		return n.sendWithAttachments(ctx, subject, html, attachments)
 	}
 }
 
-func (n *smtpRouteNotifier) sendWithAttachment(ctx context.Context, to []string, subject, html string, attachment EmailAttachment) error {
+func (n *smtpRouteNotifier) sendWithAttachments(ctx context.Context, to []string, subject, html string, attachments []EmailAttachment) error {
 	from, err := mail.ParseAddress(n.route.From)
 	if err != nil {
 		return errors.New("invalid SMTP sender address")
@@ -122,7 +143,7 @@ func (n *smtpRouteNotifier) sendWithAttachment(ctx context.Context, to []string,
 	if err != nil {
 		return smtpRouteError(ctx, "message was rejected", err)
 	}
-	message, err := buildMIMEWithAttachment(from.String(), to, subject, html, attachment)
+	message, err := buildMIME(from.String(), to, subject, html, attachments)
 	if err != nil {
 		return err
 	}
@@ -139,6 +160,12 @@ func (n *smtpRouteNotifier) sendWithAttachment(ctx context.Context, to []string,
 // buildMIMEWithAttachment writes a multipart/mixed message: the HTML body
 // and one base64 attachment, with 76-character lines.
 func buildMIMEWithAttachment(from string, to []string, subject, html string, attachment EmailAttachment) ([]byte, error) {
+	return buildMIME(from, to, subject, html, []EmailAttachment{attachment})
+}
+
+// buildMIME writes a multipart/mixed message: the HTML body and each
+// base64 attachment, with 76-character lines.
+func buildMIME(from string, to []string, subject, html string, attachments []EmailAttachment) ([]byte, error) {
 	var token [12]byte
 	if _, err := rand.Read(token[:]); err != nil {
 		return nil, errors.New("could not build email boundary")
@@ -150,10 +177,12 @@ func buildMIMEWithAttachment(from string, to []string, subject, html string, att
 	fmt.Fprintf(&b, "Content-Type: multipart/mixed; boundary=%q\r\n\r\n", boundary)
 	fmt.Fprintf(&b, "--%s\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n", boundary)
 	writeBase64Lines(&b, []byte(html))
-	name := mime.QEncoding.Encode("UTF-8", attachment.Filename)
-	fmt.Fprintf(&b, "--%s\r\nContent-Type: %s; name=\"%s\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"%s\"\r\n\r\n",
-		boundary, attachment.ContentType, name, name)
-	writeBase64Lines(&b, attachment.Data)
+	for _, attachment := range attachments {
+		name := mime.QEncoding.Encode("UTF-8", attachment.Filename)
+		fmt.Fprintf(&b, "--%s\r\nContent-Type: %s; name=\"%s\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"%s\"\r\n\r\n",
+			boundary, attachment.ContentType, name, name)
+		writeBase64Lines(&b, attachment.Data)
+	}
 	fmt.Fprintf(&b, "--%s--\r\n", boundary)
 	return b.Bytes(), nil
 }
@@ -167,25 +196,32 @@ func writeBase64Lines(w io.Writer, data []byte) {
 	_, _ = io.WriteString(w, encoded+"\r\n")
 }
 
-func (n *resendNotifier) sendWithAttachment(ctx context.Context, subject, html string, attachment EmailAttachment) error {
+type resendAttachment struct {
+	Filename string `json:"filename"`
+	Content  string `json:"content"`
+}
+
+func resendFiles(attachments []EmailAttachment) []resendAttachment {
+	out := make([]resendAttachment, len(attachments))
+	for i, a := range attachments {
+		out[i] = resendAttachment{Filename: a.Filename, Content: base64.StdEncoding.EncodeToString(a.Data)}
+	}
+	return out
+}
+
+func (n *resendNotifier) sendWithAttachments(ctx context.Context, subject, html string, attachments []EmailAttachment) error {
 	if err := n.HealthCheck(ctx); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, resendSendTimeout+20*time.Second)
 	defer cancel()
-	type resendAttachment struct {
-		Filename string `json:"filename"`
-		Content  string `json:"content"`
-	}
 	payload, err := json.Marshal(struct {
 		From        string             `json:"from"`
 		To          []string           `json:"to"`
 		Subject     string             `json:"subject"`
 		HTML        string             `json:"html"`
-		Attachments []resendAttachment `json:"attachments"`
-	}{From: n.config.from, To: n.to, Subject: subject, HTML: html, Attachments: []resendAttachment{{
-		Filename: attachment.Filename, Content: base64.StdEncoding.EncodeToString(attachment.Data),
-	}}})
+		Attachments []resendAttachment `json:"attachments,omitempty"`
+	}{From: n.config.from, To: n.to, Subject: subject, HTML: html, Attachments: resendFiles(attachments)})
 	if err != nil {
 		return fmt.Errorf("encode Resend email: %w", err)
 	}

@@ -328,6 +328,7 @@
                             <span class="tool-name">{{ toolLabel(t.info.name) }}</span>
                             <code class="tool-code">{{ toolCode(t.info.name) }}</code>
                             <v-chip v-if="t.info.writes" size="x-small" color="warning" variant="tonal">{{ $t('ag_tool_writes') }}</v-chip>
+                            <v-chip v-if="t.info.tasks && t.info.group !== 'teamwork'" size="x-small" color="teal" variant="tonal">{{ $t('ag_tool_tasks') }}</v-chip>
                             <v-chip v-if="!t.usable" size="x-small" color="error" variant="tonal">{{ $t('ag_tool_not_for_audience') }}</v-chip>
                             <v-chip v-if="isSales && SALES_REQUIRED_TOOLS.includes(t.info.name)" size="x-small" color="deep-orange" variant="tonal">{{ $t('ag_sales_tools_required') }}</v-chip>
                           </span>
@@ -472,6 +473,29 @@
                 />
               </v-col>
             </v-row>
+          </div>
+
+          <!-- Teamwork: the agents this one may give sub-tasks to on a given task -->
+          <div v-if="!isSales" class="form-section" data-testid="agent-delegates-section">
+            <div class="section-title mb-3">
+              <v-icon size="18" class="mr-2 text-medium-emphasis">mdi-source-branch</v-icon>{{ $t('ag_delegates_title') }}
+            </div>
+            <v-alert v-if="!runsTasks" type="info" variant="tonal" density="compact" class="mb-2">{{ $t('ag_delegates_not_eligible') }}</v-alert>
+            <v-autocomplete
+              v-else
+              v-model="delegates"
+              :items="delegateItems"
+              :label="$t('ag_field_delegates')"
+              :hint="$t('ag_field_delegates_hint')"
+              persistent-hint
+              multiple
+              chips
+              closable-chips
+              :readonly="readonly"
+              variant="outlined"
+              density="comfortable"
+              data-testid="agent-delegates"
+            />
           </div>
 
           <!-- Knowledge tags -->
@@ -667,6 +691,8 @@ const props = defineProps<{
   // Kinds the user may create: '' (ordinary, ai_agents:w) and/or 'sales'
   // (sales_agents:w). Defaults to ordinary only.
   kinds?: AgentKind[]
+  // The tenant's agents: the ones this agent may give sub-tasks to.
+  teammates?: Agent[]
 }>()
 
 const emit = defineEmits<{
@@ -727,6 +753,18 @@ const promptLength = computed(() => [...(draft.value.system_prompt || '')].lengt
 // Sales mission tools belong to Sales agents only: other agents never see
 // them, and a Sales agent always has the required ones.
 const sepayEligible = computed(() => !isSales.value && draft.value.audience === 'staff')
+// Agents that take tasks given on the app (backend Agent.CanRunTasks).
+function canRunTasks(a: Pick<Agent, 'kind' | 'runtime' | 'audience' | 'is_active'>): boolean {
+  return a.is_active && a.kind !== 'sales' && a.runtime === 'native' && a.audience !== 'customer'
+}
+const runsTasks = computed(() => canRunTasks({ ...draft.value, is_active: true }))
+const delegateItems = computed(() => (props.teammates || [])
+  .filter(a => a.id !== draft.value.id && (canRunTasks(a) || (draft.value.options.delegates || []).includes(a.id)))
+  .map(a => ({ title: canRunTasks(a) ? a.name : `${a.name} (${t('ag_inactive').toLowerCase()})`, value: a.id })))
+const delegates = computed<string[]>({
+  get: () => draft.value.options.delegates || [],
+  set: ids => { draft.value.options.delegates = ids },
+})
 watch(sepayEligible, eligible => {
   if (!eligible) delete draft.value.options.sepay_lookup
 })
@@ -908,6 +946,7 @@ const GROUP_ICONS: Record<string, string> = {
   knowledge: 'mdi-book-open-page-variant-outline',
   complaints: 'mdi-alert-circle-outline',
   internal_work: 'mdi-clipboard-check-outline',
+  teamwork: 'mdi-account-group-outline',
   [SALES_TOOL_GROUP]: 'mdi-handshake-outline',
 }
 function groupIcon(group: string): string {
@@ -1055,6 +1094,7 @@ function payload(): Agent {
   if (!sepayEligible.value || !options.sepay_lookup) delete options.sepay_lookup
   if (options.temperature === null || (options.temperature as unknown) === '') delete options.temperature
   if ((options.max_tool_calls as unknown) === '' || options.max_tool_calls == null) delete options.max_tool_calls
+  if (!runsTasks.value || !options.delegates?.length) delete options.delegates
   return {
     ...a,
     key: a.key.trim(),

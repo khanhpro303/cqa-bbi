@@ -256,6 +256,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			sessionProviders = append(sessionProviders, browser[0].SessionProvider())
 		}
 		handlers.NewAgentSessionsAPI(sessionProviders...).Register(tenant)
+		handlers.AgentTasksAPI{}.Register(tenant)
 		handlers.RegisterDropshipRoutes(api, tenant, cfg.EncryptionKey)
 		{
 			tenant.GET("", handlers.GetTenant)

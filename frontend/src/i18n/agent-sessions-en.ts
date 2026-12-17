@@ -7,6 +7,7 @@ export default {
   as_source_chat: 'Chat',
   as_source_console: 'Console test',
   as_source_browser: 'Browser',
+  as_source_task: 'Given task',
   as_state_all: 'All',
   as_state_active: 'Running',
   as_state_attention: 'Needs you',

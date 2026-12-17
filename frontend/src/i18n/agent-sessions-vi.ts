@@ -8,6 +8,7 @@ export default {
   as_source_chat: 'Chat',
   as_source_console: 'Console thử',
   as_source_browser: 'Trình duyệt',
+  as_source_task: 'Việc giao',
   as_state_all: 'Tất cả',
   as_state_active: 'Đang chạy',
   as_state_attention: 'Cần xử lý',

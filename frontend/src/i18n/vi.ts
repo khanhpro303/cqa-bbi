@@ -5,6 +5,7 @@ import aiAgents from './ai-agents-vi'
 import taskModels from './task-models-vi'
 import customerDebt from './customer-debt-vi'
 import agentSessions from './agent-sessions-vi'
+import agentTasks from './agent-tasks-vi'
 
 export default {
   ...serviceQuality,
@@ -13,6 +14,7 @@ export default {
   ...taskModels,
   ...customerDebt,
   ...agentSessions,
+  ...agentTasks,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',

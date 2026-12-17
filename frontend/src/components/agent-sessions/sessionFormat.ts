@@ -53,6 +53,7 @@ const SOURCE_ICON: Record<string, string> = {
   chat: 'mdi-chat-outline',
   console: 'mdi-console',
   browser: 'mdi-web',
+  task: 'mdi-clipboard-arrow-right-outline',
 }
 
 export function sourceMeta(source: string, tr: Translator): Meta {

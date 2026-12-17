@@ -1,0 +1,34 @@
+package main
+
+import (
+	"context"
+	"errors"
+
+	"github.com/vietbui/chat-quality-agent/agenttask"
+	"github.com/vietbui/chat-quality-agent/api/handlers"
+	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/workers"
+)
+
+// startAgentTasks wires the "Giao việc" page: the task tools (their mailer
+// sends through the tenant's email route) and the queue that runs tasks.
+// Without Redis the page still opens and tasks wait in the queue.
+func startAgentTasks(ctx context.Context, cfg *config.Config) (*workers.AgentTaskQueue, error) {
+	store := handlers.AgentTaskStore()
+	box := agenttask.Toolbox{Store: store, Mailer: agenttask.RouteMailer{DB: db.DB}}
+	handlers.SetAgentTasks(box, nil)
+	if db.DB == nil || cfg.RedisURL == "" {
+		return nil, errors.New("agent tasks need MySQL and Redis")
+	}
+	queue, err := workers.NewAgentTaskQueue(cfg.RedisURL, agenttask.Runner{Store: store, Exec: handlers.AgentTaskExec(cfg)})
+	if err != nil {
+		return nil, err
+	}
+	if err := queue.Start(ctx); err != nil {
+		queue.Close()
+		return nil, err
+	}
+	handlers.SetAgentTasks(box, queue.Wake)
+	return queue, nil
+}

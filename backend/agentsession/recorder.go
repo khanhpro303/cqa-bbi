@@ -43,6 +43,8 @@ import (
 const (
 	SourceChat    = "chat"
 	SourceConsole = "console"
+	// SourceTask: runs of agents on tasks given on the app (agenttask).
+	SourceTask = "task"
 )
 
 // Runtimes.
@@ -161,6 +163,12 @@ func TokenKey(permissionToken string) string {
 		return ""
 	}
 	return "pt:" + permissionToken
+}
+
+// RunID is the id of the recorded run of the turn that presents
+// permissionToken (the page shows it as "run:<id>").
+func RunID(tenantID, permissionToken string) string {
+	return sessionID(tenantID, TokenKey(permissionToken))
 }
 
 func sessionID(tenantID, key string) string {
