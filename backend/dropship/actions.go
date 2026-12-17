@@ -25,9 +25,6 @@ type ActionInput struct {
 	// the handler, never by the client body). The webhook CQA registers
 	// must point there, not wherever a settings edit moved app_url.
 	RequestHost string `json:"-"`
-	// RequestOrigin is the scheme and host of that address, used for the
-	// webhook URL when the tenant has no app URL setting.
-	RequestOrigin string `json:"-"`
 }
 
 // ActionResult is what an administrator sees after a connection action.
@@ -78,7 +75,7 @@ func (s *Service) RunConnectionAction(ctx context.Context, tenant, provider, act
 		return ActionResult{}, errConnect
 	}
 	base := carrierBase(connection)
-	ours := webhookURL(tenant, input.RequestOrigin, connection.ID)
+	ours := webhookURL(connection.ID)
 	result := ActionResult{WebhookURL: ours}
 	sourceFault := func(err error) error { return s.sourceFault(ctx, profile, connection, token, err) }
 
@@ -238,14 +235,15 @@ func (s *Service) setWebhookRef(ctx context.Context, connection models.DropshipC
 }
 
 // sourceFault turns a source's refusal into what the administrator should
-// fix. A rejected token is tried once, read-only, on the source's other
-// environment: if that one accepts it, the token was saved under the wrong
-// environment switch. Otherwise a token that does not look like the source's
-// tokens was most likely a client id or secret pasted into the token field.
+// fix. Only a credential shaped like the source's access token is tried
+// against its other environment, with a single read-only request.
 func (s *Service) sourceFault(ctx context.Context, profile SourceProfile, connection models.DropshipConnection, token string, err error) error {
 	var failure *carrierHTTPError
 	if !errors.As(err, &failure) || failure.Status != 401 && failure.Status != 403 {
 		return errSourceUnreachable
+	}
+	if !profile.tokenShaped(token) {
+		return errSourceTokenFormat
 	}
 	other := connection
 	other.Sandbox = !connection.Sandbox
@@ -255,9 +253,6 @@ func (s *Service) sourceFault(ctx context.Context, profile SourceProfile, connec
 			return errSourceTokenSandbox
 		}
 		return errSourceTokenLive
-	}
-	if !profile.tokenShaped(token) {
-		return errSourceTokenFormat
 	}
 	return errSourceAuth
 }

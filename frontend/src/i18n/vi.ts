@@ -1348,7 +1348,7 @@ export default {
   dropship_error_source_unreachable: 'Chưa kết nối được tới nguồn vận chuyển. Thử lại sau.',
   dropship_error_simulation_sandbox_only: 'Chỉ gửi webhook thử khi kết nối đang ở môi trường thử nghiệm.',
   dropship_save_before_action: 'Bạn vừa đổi môi trường. Lưu kết nối trước khi kiểm tra hay đăng ký webhook.',
-  dropship_error_webhook_url_insecure: 'Địa chỉ ứng dụng phải là https để đăng ký webhook. Kiểm tra URL ứng dụng trong Cài đặt.',
+  dropship_error_webhook_url_insecure: 'Địa chỉ ứng dụng phải là https để đăng ký webhook. Nhờ quản trị máy chủ cấu hình URL công khai của CQA.',
   dropship_error_webhook_destination_mismatch: 'URL ứng dụng trong Cài đặt khác tên miền bạn đang dùng. Sửa lại cho đúng rồi đăng ký webhook.',
   dropship_error_webhook_secret_required: 'Cần lưu Client Secret trước để CQA kiểm chữ ký webhook.',
   crm_directory_roster: 'Nhóm Zalo chờ phân loại',
