@@ -1,0 +1,342 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import AgentSessionsPanel from '../components/agent-sessions/AgentSessionsPanel.vue'
+import SessionTimeline from '../components/agent-sessions/SessionTimeline.vue'
+import SessionDetail from '../components/agent-sessions/SessionDetail.vue'
+import AIAgents from '../views/AIAgents.vue'
+import { useAuthStore } from '../stores/auth'
+import {
+  argsPreview, groupTimeline, humanize, planProgress, toolLabel, transcript, workLink, type Translator,
+} from '../components/agent-sessions/sessionFormat'
+import type { AgentSession, SessionEvent } from '../components/agent-sessions/types'
+
+const mocks = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  request: vi.fn(),
+  replace: vi.fn(),
+  live: vi.fn(),
+  route: { name: 'ai-agents', params: { tenantId: 'tenant-1' }, query: {} as Record<string, string>, path: '/tenant-1/ai-agents' },
+}))
+
+vi.mock('../api', () => ({ default: { get: mocks.get, post: mocks.post, request: mocks.request, put: vi.fn(), delete: vi.fn() } }))
+vi.mock('../composables/useTenantEvents', () => ({ useTenantEventRefresh: mocks.live }))
+vi.mock('vue-router', () => ({
+  useRoute: () => mocks.route,
+  useRouter: () => ({ replace: mocks.replace }),
+  createRouter: vi.fn(),
+  createWebHistory: vi.fn(),
+}))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, te: () => false }) }))
+
+const tr: Translator = { t: key => key, te: () => false }
+const global = { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true }
+
+const agent = {
+  id: 'agent-1', key: 'support', name: 'CSKH', description: '', audience: 'all', runtime: 'native',
+  provider: 'openai', model: 'gpt-test', langflow_flow_id: '', tools: [], knowledge_tags: [], options: {}, is_active: true,
+}
+
+function session(overrides: Partial<AgentSession> = {}): AgentSession {
+  return {
+    id: 'run:abc', source: 'chat', runtime: 'native', status: 'succeeded', title: 'Đơn DH1 giao chưa?',
+    agent: { id: 'agent-1', key: 'support', name: 'CSKH', model: 'openai/gpt-test' },
+    requester: { id: 's:1', name: 'Lan', kind: 'staff' }, group: { id: 'g1', name: 'Nhóm Đại lý A' },
+    works: [{ id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', kind: 'complaint', title: 'Giao trễ', code: 'KN-1' }],
+    tool_calls: 2, tool_errors: 0, started_at: '2026-12-17T01:00:00Z', updated_at: '2026-12-17T01:00:05Z',
+    ...overrides,
+  }
+}
+
+const browserSession = session({
+  id: 'browser:task-1', source: 'browser', status: 'waiting', title: 'Gửi báo cáo', works: [], tool_calls: 3,
+  target: { url: 'https://portal.example.com/report' },
+  plan: [
+    { key: 'r1p1', title: 'Mở báo cáo cũ', status: 'superseded' },
+    { key: 'r2p1', title: 'Mở báo cáo', status: 'succeeded' },
+    { key: 'r2p2', title: 'Bấm gửi', status: 'in_progress', current: true },
+  ],
+  actions: [
+    { key: 'approve', style: 'primary', method: 'POST', path: '/browser-tasks/task-1/approval', body: { approval_id: 'a1', decision: 'approve' } },
+    { key: 'reject', style: 'danger', method: 'POST', path: '/browser-tasks/task-1/approval', body: { approval_id: 'a1', decision: 'reject' } },
+  ],
+})
+
+const browserEvents: SessionEvent[] = [
+  { id: '1', at: '2026-12-17T01:00:00Z', kind: 'request', text: 'Gửi báo cáo', input: { entry_url: 'https://portal.example.com/report' } },
+  { id: '2', at: '2026-12-17T01:00:01Z', kind: 'tool', tool: 'browser_snapshot', status: 'ok', step: 'r1p1' },
+  { id: '3', at: '2026-12-17T01:00:02Z', kind: 'plan', input: [{ goal: 'Mở báo cáo' }, { goal: 'Bấm gửi' }] },
+  { id: '4', at: '2026-12-17T01:00:03Z', kind: 'tool', tool: 'browser_navigate', status: 'ok', step: 'r2p1' },
+  { id: '5', at: '2026-12-17T01:00:04Z', kind: 'check', status: 'ok', name: 'verified_ai', step: 'r2p1', text: 'Mở báo cáo' },
+  { id: '6', at: '2026-12-17T01:00:05Z', kind: 'approval', tool: 'browser_click', status: 'waiting', step: 'r2p2', input: { ref: 'e2' }, output: 'Nút Gửi', text: 'https://portal.example.com/report' },
+]
+
+function page(sessions: AgentSession[], next: unknown = null) {
+  return { data: { sessions, next, sources: [{ key: 'chat' }, { key: 'console' }, { key: 'browser', can_create: true }] } }
+}
+
+const mountOptions = { props: { tenantId: 'tenant-1', agents: [agent] as any[], canEdit: true }, global }
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  const storage = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  })
+  mocks.get.mockReset()
+  mocks.post.mockReset()
+  mocks.request.mockReset()
+  mocks.replace.mockReset()
+  mocks.live.mockReset()
+  mocks.route.query = {}
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('session format helpers', () => {
+  it('names tools and arguments without per-tool code', () => {
+    const labels: Translator = { t: key => `label:${key}`, te: key => key === 'ag_tool_lookup_order' }
+    expect(toolLabel('lookup_order', labels)).toBe('label:ag_tool_lookup_order')
+    expect(toolLabel('brand_new_tool', labels)).toBe('Brand new tool')
+    expect(humanize('needs_review')).toBe('Needs review')
+    expect(argsPreview('{"order_code":"DH1","limit":5,"empty":""}')).toBe('order_code: "DH1", limit: 5')
+    expect(argsPreview({ items: [1, 2], filter: { a: 1 } })).toBe('items: [2], filter: {…}')
+  })
+
+  it('folds browser events under the step they served and keeps order', () => {
+    const blocks = groupTimeline(browserEvents, browserSession.plan)
+    expect(blocks.map(block => block.type === 'step' ? `step:${block.item?.title}:${block.events.length}` : `event:${block.event.kind}`)).toEqual([
+      'event:request', 'step:Mở báo cáo cũ:1', 'event:plan', 'step:Mở báo cáo:2', 'step:Bấm gửi:1',
+    ])
+    // Superseded steps keep their name in the transcript but not in the progress.
+    expect(planProgress(browserSession.plan)).toEqual({ done: 1, total: 2 })
+  })
+
+  it('adds the request and answer when trimmed events lack them', () => {
+    const rows = transcript(session({ brief: 'Hỏi đơn', answer: 'Đã giao' }), [{ id: '9', at: '', kind: 'tool', tool: 'lookup_order' }])
+    expect(rows.map(row => row.kind)).toEqual(['request', 'tool', 'answer'])
+    expect(workLink('t1', { id: 'c1', kind: 'internal_work', title: '' })).toBe('/t1/chat-memory?tab=internal-work&case=c1')
+  })
+})
+
+describe('Agent sessions panel', () => {
+  it('lists sessions from every source and opens one with its transcript', async () => {
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/agent-sessions')) return page([session(), browserSession])
+      return { data: { session: session({ brief: 'Đơn DH1 giao chưa?', answer: 'Đã giao' }), events: [] } }
+    })
+    const wrapper = shallowMount(AgentSessionsPanel, mountOptions)
+    await flushPromises()
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/agent-sessions', { params: expect.objectContaining({ limit: 30 }) })
+    expect(wrapper.find('[data-testid="session-run:abc"]').text()).toContain('Đơn DH1 giao chưa?')
+    expect(wrapper.find('[data-testid="session-run:abc"]').text()).toContain('Nhóm Đại lý A')
+    expect(wrapper.find('[data-testid="sessions-create-browser"]').exists()).toBe(true)
+
+    await wrapper.find('[data-testid="session-run:abc"]').trigger('click')
+    await flushPromises()
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/agent-sessions/run%3Aabc')
+    expect(mocks.replace).toHaveBeenCalledWith({ query: { session: 'run:abc' } })
+    expect((wrapper.vm as any).detail.session.answer).toBe('Đã giao')
+    wrapper.unmount()
+  })
+
+  it('sends filters to the API and pages with the cursor', async () => {
+    mocks.get.mockResolvedValue(page([session()], { at: '2026-12-17T01:00:05Z', id: 'run:abc' }))
+    const wrapper = shallowMount(AgentSessionsPanel, mountOptions)
+    await flushPromises()
+    const vm = wrapper.vm as any
+
+    vm.filters.source = 'browser'
+    vm.filters.state = 'attention'
+    await flushPromises()
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/agent-sessions', {
+      params: expect.objectContaining({ source: 'browser', state: 'attention', limit: 30 }),
+    })
+
+    vm.filters.q = 'DH1'
+    await vi.advanceTimersByTimeAsync(400)
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/agent-sessions', { params: expect.objectContaining({ q: 'DH1' }) })
+
+    mocks.get.mockResolvedValueOnce(page([session({ id: 'run:older' })]))
+    await vm.loadMore()
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/agent-sessions', {
+      params: expect.objectContaining({ before: '2026-12-17T01:00:05Z', before_id: 'run:abc' }),
+    })
+    expect(vm.sessions.map((s: AgentSession) => s.id)).toEqual(['run:abc', 'run:older'])
+    expect(vm.next).toBe(null)
+    wrapper.unmount()
+  })
+
+  it('runs the action the session offers and refreshes on a conflict', async () => {
+    mocks.route.query = { session: 'browser:task-1' }
+    mocks.get.mockImplementation(async (url: string) => (url.endsWith('/agent-sessions')
+      ? page([browserSession])
+      : { data: { session: browserSession, events: browserEvents } }))
+    const notify = vi.fn()
+    const wrapper = shallowMount(AgentSessionsPanel, { ...mountOptions, attrs: { onNotify: notify } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.detail.session.id).toBe('browser:task-1')
+
+    mocks.request.mockResolvedValueOnce({ data: {} })
+    await vm.act(browserSession.actions![0], '')
+    expect(mocks.request).toHaveBeenCalledWith({
+      method: 'POST', url: '/tenants/tenant-1/browser-tasks/task-1/approval', data: { approval_id: 'a1', decision: 'approve' },
+    })
+    expect(notify).toHaveBeenLastCalledWith('as_action_done', 'success')
+
+    const acknowledge = { key: 'acknowledge', method: 'POST', path: '/browser-tasks/task-1/review', body: { decision: 'acknowledge' }, input: { field: 'note', max: 160, required: true } }
+    await vm.act(acknowledge, '')
+    expect(mocks.request).toHaveBeenCalledTimes(1)
+    const reads = mocks.get.mock.calls.length
+    mocks.request.mockRejectedValueOnce({ response: { status: 409 } })
+    await vm.act(acknowledge, 'Đã kiểm tra')
+    expect(mocks.request).toHaveBeenLastCalledWith({
+      method: 'POST', url: '/tenants/tenant-1/browser-tasks/task-1/review', data: { decision: 'acknowledge', note: 'Đã kiểm tra' },
+    })
+    expect(notify).toHaveBeenLastCalledWith('as_action_conflict', 'warning')
+    expect(mocks.get.mock.calls.length).toBeGreaterThan(reads)
+    wrapper.unmount()
+  })
+
+  it('polls only while a session moves and stops after unmount', async () => {
+    mocks.get.mockResolvedValue(page([session({ status: 'running' })]))
+    const wrapper = shallowMount(AgentSessionsPanel, mountOptions)
+    await flushPromises()
+    expect(mocks.live).toHaveBeenCalledWith(expect.any(Function), 'agent_sessions_updated', expect.any(Function))
+    expect(mocks.get).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(mocks.get).toHaveBeenCalledTimes(2)
+
+    mocks.get.mockResolvedValue(page([session()]))
+    await vi.advanceTimersByTimeAsync(5000)
+    const settled = mocks.get.mock.calls.length
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(mocks.get).toHaveBeenCalledTimes(settled)
+
+    mocks.get.mockResolvedValue(page([session({ status: 'running' })]))
+    await (wrapper.vm as any).loadList(true)
+    const before = mocks.get.mock.calls.length
+    wrapper.unmount()
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(mocks.get).toHaveBeenCalledTimes(before)
+  })
+
+  it('opens a new browser task in the same view', async () => {
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/agent-sessions')) return page([])
+      if (url.endsWith('/browser-tasks')) return { data: { tasks: [], agents: [{ agent_id: 'agent-1', entries: ['https://portal.example.com/report'] }] } }
+      return { data: { session: browserSession, events: [] } }
+    })
+    const wrapper = shallowMount(AgentSessionsPanel, mountOptions)
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openCreate()
+    await flushPromises()
+    expect(vm.createDialog).toBe(true)
+    expect(vm.grants).toHaveLength(1)
+    expect(vm.configSubtitle(agent)).toBe('Native · as_config_granted')
+
+    await vm.onCreated('task-1')
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/agent-sessions/browser%3Atask-1')
+    expect(vm.selectedId).toBe('browser:task-1')
+    wrapper.unmount()
+  })
+
+  it('says when a linked session is gone', async () => {
+    mocks.route.query = { session: 'run:gone' }
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/agent-sessions')) return page([])
+      throw { response: { status: 404 } }
+    })
+    const wrapper = shallowMount(AgentSessionsPanel, mountOptions)
+    await flushPromises()
+    expect((wrapper.vm as any).detailError).toBe('as_not_found')
+    wrapper.unmount()
+  })
+})
+
+describe('Session transcript', () => {
+  it('draws calls, steps and approvals like a coding agent transcript', () => {
+    const wrapper = mount(SessionTimeline, { props: { session: browserSession, events: browserEvents, tr, locale: 'vi-VN' }, global })
+    expect(wrapper.find('[data-testid="ev-request"]').text()).toContain('Gửi báo cáo')
+    expect(wrapper.find('[data-testid="tl-step-r1p1"]').text()).toContain('as_step_old')
+    expect(wrapper.find('[data-testid="tl-step-r2p1"]').text()).toContain('Mở báo cáo')
+    expect(wrapper.find('[data-testid="tl-step-r2p1"]').text()).toContain('browser_navigate')
+    expect(wrapper.find('[data-testid="tl-step-r2p2"]').text()).toContain('Nút Gửi')
+  })
+
+  it('shows a tool call with its arguments and folded result', async () => {
+    const events: SessionEvent[] = [
+      { id: '1', at: '2026-12-17T01:00:00Z', kind: 'request', text: 'Đơn DH1 giao chưa?' },
+      { id: '2', at: '2026-12-17T01:00:01Z', kind: 'thinking', text: 'Cần tra đơn trước.' },
+      { id: '3', at: '2026-12-17T01:00:02Z', kind: 'tool', tool: 'lookup_order', status: 'ok', duration_ms: 1200, input: { order_code: 'DH1' }, output: '{"status":"delivered"}' },
+      { id: '4', at: '2026-12-17T01:00:03Z', kind: 'answer', text: 'Đơn đã giao.' },
+    ]
+    const wrapper = mount(SessionTimeline, { props: { session: session(), events, tr, locale: 'vi-VN' }, global })
+    const tool = wrapper.find('[data-testid="ev-tool"]')
+    expect(tool.text()).toContain('lookup_order(order_code: "DH1")')
+    expect(tool.text()).toContain('1.2s')
+    expect(tool.text()).toContain('delivered')
+    await tool.find('button').trigger('click')
+    expect(tool.find('pre').text()).toContain('"order_code": "DH1"')
+    expect(wrapper.find('[data-testid="ev-thinking"]').text()).toContain('Cần tra đơn trước.')
+    expect(wrapper.find('[data-testid="ev-answer"]').text()).toContain('Đơn đã giao.')
+  })
+
+  it('shows who asked, from which group and for which work', () => {
+    const wrapper = shallowMount(SessionDetail, {
+      props: { tenantId: 'tenant-1', session: session({ customer_code: 'KH01' }), events: [], tr, locale: 'vi-VN' },
+      global,
+    })
+    expect(wrapper.find('[data-testid="fact-requester"]').text()).toContain('Lan')
+    expect(wrapper.find('[data-testid="fact-group"]').text()).toContain('Nhóm Đại lý A')
+    expect(wrapper.find('[data-testid="fact-customer"]').text()).toContain('KH01')
+    expect(wrapper.find('[data-testid="session-work-7c9e6679-7425-40de-944b-e07fc1f90ae7"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="session-actions"]').exists()).toBe(false)
+  })
+})
+
+describe('AI Agents sessions tab', () => {
+  it('shows the sessions tab to owners and admins and keeps old browser links working', async () => {
+    const apiRoutes: Record<string, unknown> = {
+      '/tenants/tenant-1/settings/ai-agents': { enabled: true, has_agents: true, drift: [] },
+      '/tenants/tenant-1/ai-agent-tools': { tools: [], runtimes: ['native', 'langflow'] },
+      '/tenants/tenant-1/ai-agents': { agents: [agent] },
+      '/tenants/tenant-1/ai-teams': { teams: [] },
+      '/tenants/tenant-1/users': [],
+      '/tenants/tenant-1/knowledge/tags': { tags: [] },
+    }
+    mocks.get.mockImplementation(async (url: string) => ({ data: apiRoutes[url] }))
+    mocks.route.query = { tab: 'browser-tasks' }
+
+    setActivePinia(createPinia())
+    const auth = useAuthStore()
+    auth.tenantPerms = { role: 'admin', permissions: { ai_agent_management: 'rw' } }
+    const manager = shallowMount(AIAgents, { global })
+    await flushPromises()
+    const vm = manager.vm as any
+    expect(manager.find('[data-testid="tab-sessions"]').exists()).toBe(true)
+    expect(vm.tab).toBe('sessions')
+    expect(vm.browserTasksVersion).toBe(0)
+    await vm.agentChanged()
+    vm.browserGrantSaved()
+    expect(vm.browserTasksVersion).toBe(2)
+    manager.unmount()
+
+    mocks.route.query = {}
+    setActivePinia(createPinia())
+    const memberAuth = useAuthStore()
+    memberAuth.tenantPerms = { role: 'member', permissions: { ai_agent_management: 'rw' } }
+    const member = shallowMount(AIAgents, { global })
+    await flushPromises()
+    expect(member.find('[data-testid="tab-sessions"]').exists()).toBe(false)
+    member.unmount()
+  })
+})
