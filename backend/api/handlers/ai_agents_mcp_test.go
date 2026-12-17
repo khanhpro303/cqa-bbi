@@ -16,7 +16,10 @@ import (
 // The agents catalog is what the settings UI offers and what migrated agents
 // get; it must name exactly the tools this server can serve.
 func TestAgentCatalogMatchesMCPTools(t *testing.T) {
-	served := map[string]bool{knowledgeMCPToolName: true, complaintMCPTool().Name: true}
+	served := map[string]bool{
+		knowledgeMCPToolName: true, complaintMCPTool().Name: true,
+		agents.ToolReadAgentPlaybook: true,
+	}
 	for _, tool := range erpMCPTools {
 		served[tool.Name] = true
 	}
@@ -61,7 +64,9 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 			t.Errorf("MCP tool %s is missing from the agents catalog", name)
 			continue
 		}
-		if info.Hidden == listed[name] {
+		// The playbook reader is hidden from manual agent configuration but its
+		// static schema remains discoverable to Langflow before a signed turn.
+		if info.Hidden == listed[name] && name != agents.ToolReadAgentPlaybook {
 			t.Errorf("catalog hidden=%t for %s, but the server lists it=%t", info.Hidden, name, listed[name])
 		}
 	}
@@ -182,7 +187,7 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 		t.Errorf("legacy tools = %v, want %v", legacy, wantLegacy)
 	}
 	wantDiscovery := append(append([]string{}, wantLegacy...), agents.ToolLookupCustomerDebt, agents.ToolDraftDebtReminder,
-		agents.ToolDraftOrderApprove, agents.ToolDraftOrderUnapprove)
+		agents.ToolDraftOrderApprove, agents.ToolDraftOrderUnapprove, agents.ToolReadAgentPlaybook)
 	sort.Strings(wantDiscovery)
 	if got := listNames(""); strings.Join(got, ",") != strings.Join(wantDiscovery, ",") {
 		t.Errorf("tool list for discovery without a permission token = %v, want %v", got, wantDiscovery)

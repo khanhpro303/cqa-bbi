@@ -180,6 +180,9 @@ func (s Selection) SystemPrompt() string {
 		persona = strings.TrimSpace(s.SalesTeam.PersonaPrompt)
 	}
 	prompt := s.Agent.SystemPrompt
+	if s.Agent.HasPlaybooks() {
+		prompt = s.Agent.withPlaybookIndex(prompt)
+	}
 	if persona == "" {
 		return prompt
 	}

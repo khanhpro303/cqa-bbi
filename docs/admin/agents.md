@@ -96,6 +96,40 @@ Mỗi agent chọn **runtime**: `langflow` (mặc định, chạy trên flow Lan
 - **Lỗi**: thiếu khoá API, mã model sai, khoá bị từ chối thì bot trả lời câu "chưa trả lời được" ngay, không thử lại; lỗi tạm thời (quá tải, mạng) thì thử lại như với Langflow.
 - **Phạm vi**: runtime native chạy cho Zalo OA (chat riêng và nhóm). Trên Zalo cá nhân, trí nhớ hội thoại vẫn nằm trong Langflow (lịch sử chat chỉ được nhập về sau vài phút), nên agent native ở đó vẫn trả lời qua flow Langflow của tầng với prompt và công cụ của agent.
 
+## Nạp hướng dẫn nghiệp vụ theo yêu cầu
+
+Agent có thể dùng một system prompt ngắn mô tả vai trò và cách giao tiếp. Với
+agent đã cấu hình playbook, hệ thống thêm nguyên tắc làm việc chung và tên các
+chủ đề. MCP `read_agent_playbook` chỉ trả nội dung một chủ đề khi agent yêu
+cầu. Agent dùng `search_knowledge` để tra điều khoản và tài liệu đã duyệt, và
+dùng công cụ nghiệp vụ cho dữ liệu đang thay đổi. Quyền của mỗi công cụ vẫn
+được máy chủ kiểm tra theo lượt chat.
+
+Để chuẩn bị một agent thử nghiệm, lấy cấu hình đầy đủ qua
+`GET /tenants/:tenantId/ai-agents/:agentId`. Gửi lại cấu hình qua `PUT` cùng
+đường dẫn, với `system_prompt` là mô tả vai trò, thêm `read_agent_playbook`
+vào `tools`, và thêm `options.playbooks` theo dạng dưới đây. Giữ các tùy chọn
+và công cụ hiện có theo cấu hình của agent.
+
+```json
+{
+  "service": {
+    "description": "Cách tiếp nhận yêu cầu dịch vụ",
+    "content": "Xác nhận đúng sản phẩm và trường hợp. Tra tài liệu áp dụng trước khi trả lời."
+  }
+}
+```
+
+Bật theo từng agent. Dùng chủ đề ngắn và cụ thể để agent có thể chọn đúng.
+Phiên bản prompt cũ và cấu hình MCP nên được lưu chung để có thể khôi phục
+cả hai. Tính năng chép lại prompt nguồn bỏ qua agent đang dùng playbook.
+
+Với Langflow, dùng flow thử riêng cho từng đối tượng, làm mới danh sách công
+cụ ở node **MCP Tools** và kiểm tra node Agent nhận `system_prompt` của CQA.
+Luồng có bước RAG mặc định trước lượt gọi model vẫn sẽ đưa kết quả của bước
+đó vào ngữ cảnh. Dùng cấu hình flow lấy tài liệu qua MCP khi cần và đối chiếu
+trace ở Agent Console trước khi gán flow vào một kênh thật.
+
 ## Bật agent và chuyển prompt cũ
 
 - **Công tắc** `ai_agents_enabled` (trang **Agents AI**, chỉ chủ sở hữu hoặc quản trị viên đổi được). Tắt (mặc định): mọi thứ chạy như trước bằng prompt AI Engine.

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -71,5 +72,59 @@ func TestAIAgentPromptPreviewMySQL(t *testing.T) {
 	}
 	if stock.Chars <= sales.Chars {
 		t.Fatalf("stock agent (%d chars) should read more than the sales agent (%d)", stock.Chars, sales.Chars)
+	}
+
+	bookAgent, err := agents.SaveAgent(t.Context(), tenant, "owner", agents.Agent{
+		Key: "playbook-preview", Name: "Playbook preview", Audience: agents.AudienceCustomer,
+		Runtime: agents.RuntimeLangflow, SystemPrompt: "Vai trò đang lưu.", IsActive: true,
+		Tools: []string{agents.ToolReadAgentPlaybook}, Options: agents.Options{Playbooks: map[string]agents.Playbook{
+			"service": {Description: "Bảo hành và đổi trả", Content: "NỘI DUNG PLAYBOOK KHÔNG ĐƯỢC NẠP SẴN"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withPlaybook := preview(map[string]any{
+		"agent_id": bookAgent.ID, "audience": "customer", "system_prompt": "Vai trò đang sửa.",
+		"tools": []string{agents.ToolReadAgentPlaybook},
+	})
+	base := withPlaybook.Parts[0].Text
+	if !strings.Contains(base, "Vai trò đang sửa.") || !strings.Contains(base, "service") ||
+		!strings.Contains(base, "Bảo hành và đổi trả") || strings.Contains(base, "NỘI DUNG PLAYBOOK") ||
+		strings.Contains(base, "Vai trò đang lưu.") {
+		t.Fatalf("playbook preview leaked content or ignored draft role: %q", base)
+	}
+	withoutTool := preview(map[string]any{
+		"agent_id": bookAgent.ID, "audience": "customer", "system_prompt": "Vai trò đang sửa.", "tools": []string{},
+	})
+	if strings.Contains(withoutTool.Parts[0].Text, "Bảo hành và đổi trả") {
+		t.Fatalf("playbook index shown without the draft tool: %q", withoutTool.Parts[0].Text)
+	}
+
+	salesAgent, err := agents.SaveAgent(t.Context(), tenant, "owner", agents.Agent{
+		Key: "private-sales-playbook", Name: "Sales playbook", Kind: agents.KindSales,
+		Audience: agents.AudienceCustomer, Runtime: agents.RuntimeLangflow, SystemPrompt: "Sales.", IsActive: true,
+		Tools: []string{agents.ToolReadAgentPlaybook}, Options: agents.Options{Playbooks: map[string]agents.Playbook{
+			"sales": {Description: "Nghiệp vụ sales", Content: "Riêng sales"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{
+		"agent_id": salesAgent.ID, "kind": "", "audience": "customer", "system_prompt": "Bản nháp thường.",
+		"tools": []string{agents.ToolReadAgentPlaybook},
+	})
+	r := gin.New()
+	r.POST("/p", func(c *gin.Context) {
+		c.Set("tenant_id", tenant)
+		c.Set("tenant_role", "member")
+		c.Set("tenant_permissions", `{"ai_agent_management":"r"}`)
+		AIAgentPromptPreview(c)
+	})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/p", bytes.NewReader(body)))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("cross-kind playbook preview = %d, want 403: %s", w.Code, w.Body.String())
 	}
 }

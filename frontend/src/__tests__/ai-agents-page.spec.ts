@@ -354,6 +354,70 @@ describe('Agent editor', () => {
     expect(wrapper.emitted('saved')).toBeUndefined()
   })
 
+  it('keeps a late agent load out of the next editor identity', async () => {
+    let finishOld!: (value: { data: unknown }) => void
+    const newAgent = {
+      ...debtAgent,
+      id: 'b1',
+      key: 'agent-moi',
+      name: 'Agent mới',
+      system_prompt: 'Prompt mới',
+      options: { playbooks: { service: { description: 'Mới', content: 'Nội dung mới' } } },
+    }
+    mocks.get.mockImplementation((url: string) => {
+      if (url === '/tenants/tenant-1/ai-agents/a3') {
+        return new Promise(resolve => { finishOld = resolve })
+      }
+      if (url === '/tenants/tenant-2/ai-agents/b1') return Promise.resolve({ data: newAgent })
+      throw new Error(`unexpected GET ${url}`)
+    })
+    const wrapper = shallowMount(AgentEditorDialog, {
+      props: { ...base, canPreview: true, modelValue: true, agentId: 'a3' },
+      ...stubs,
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="agent-prompt-preview"]').exists()).toBe(false)
+    await (wrapper.vm as any).save()
+    expect(mocks.put).not.toHaveBeenCalled()
+
+    await wrapper.setProps({ tenantId: 'tenant-2', agentId: 'b1' })
+    await flushPromises()
+    expect((wrapper.vm as any).draft).toMatchObject({ id: 'b1', name: 'Agent mới', system_prompt: 'Prompt mới' })
+    expect(wrapper.find('[data-testid="agent-prompt-preview"]').exists()).toBe(true)
+
+    finishOld({ data: {
+      ...debtAgent,
+      system_prompt: 'PROMPT CŨ KHÔNG ĐƯỢC ÁP DỤNG',
+      options: { playbooks: { service: { description: 'Cũ', content: 'Nội dung cũ' } } },
+    } })
+    await flushPromises()
+    expect((wrapper.vm as any).draft).toMatchObject({
+      id: 'b1',
+      system_prompt: 'Prompt mới',
+      options: { playbooks: { service: { description: 'Mới', content: 'Nội dung mới' } } },
+    })
+    await (wrapper.vm as any).save()
+    expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-2/ai-agents/b1', expect.objectContaining({
+      id: 'b1',
+      system_prompt: 'Prompt mới',
+      options: { playbooks: { service: { description: 'Mới', content: 'Nội dung mới' } } },
+    }))
+  })
+
+  it('blocks save and prompt preview after an agent load fails', async () => {
+    mocks.get.mockRejectedValue(new Error('load failed'))
+    const wrapper = shallowMount(AgentEditorDialog, {
+      props: { ...base, canPreview: true, modelValue: true, agentId: 'a3' },
+      ...stubs,
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('ag_load_failed')
+    expect(wrapper.find('[data-testid="agent-prompt-preview"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agent-prompt-preview-footer"]').exists()).toBe(false)
+    await (wrapper.vm as any).save()
+    expect(mocks.put).not.toHaveBeenCalled()
+  })
+
   it('requires a system prompt for the native runtime', async () => {
     const wrapper = shallowMount(AgentEditorDialog, { props: { ...base, runtimes: ['langflow', 'native'], modelValue: true, agentId: '' }, ...stubs })
     await flushPromises()

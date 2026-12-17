@@ -205,6 +205,7 @@ func ListAgents(ctx context.Context, tenantID string) ([]Agent, error) {
 	out := make([]Agent, len(rows))
 	for i, r := range rows {
 		out[i] = FromModel(r)
+		out[i].Options.Playbooks = nil
 	}
 	return out, nil
 }
@@ -908,7 +909,11 @@ func RefreshLegacyPrompts(ctx context.Context, tenantID, actorID string) ([]stri
 		}
 		now := time.Now()
 		for _, row := range rows {
-			source := FromModel(row).Options.LegacySource
+			agent := FromModel(row)
+			if agent.HasPlaybooks() {
+				continue
+			}
+			source := agent.Options.LegacySource
 			prompt, ok := prompts[source]
 			if source == "" || !ok || prompt == row.SystemPrompt {
 				continue
@@ -950,8 +955,8 @@ func LegacyDrift(ctx context.Context, tenantID string) ([]string, error) {
 	}
 	var drift []string
 	for _, row := range rows {
-		source := FromModel(row).Options.LegacySource
-		if source != "" && prompts[source] != row.SystemPrompt {
+		agent := FromModel(row)
+		if source := agent.Options.LegacySource; !agent.HasPlaybooks() && source != "" && prompts[source] != row.SystemPrompt {
 			drift = append(drift, row.Key)
 		}
 	}

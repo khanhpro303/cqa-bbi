@@ -41,9 +41,11 @@ var previewContextParts = []struct{ key, when string }{
 // POST /tenants/:tenantId/ai-agents/prompt-preview
 //
 //	{"kind", "audience", "tools": [...], "system_prompt", "team_id"}
+//	{"agent_id"} is optional and loads the saved agent's playbook index.
 func AIAgentPromptPreview(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
 	var req struct {
+		AgentID      string   `json:"agent_id"`
 		Kind         string   `json:"kind"`
 		Audience     string   `json:"audience"`
 		Tools        []string `json:"tools"`
@@ -65,6 +67,20 @@ func AIAgentPromptPreview(c *gin.Context) {
 		if _, ok := agents.LookupTool(t); ok && !slices.Contains(agent.Tools, t) {
 			agent.Tools = append(agent.Tools, t)
 		}
+	}
+	if req.AgentID != "" && slices.Contains(agent.Tools, agents.ToolReadAgentPlaybook) {
+		saved, err := agents.GetAgent(ctx, tenantID, req.AgentID)
+		if err != nil {
+			agentError(c, "get prompt preview agent", err)
+			return
+		}
+		// Playbooks are private agent configuration. Check the saved kind
+		// before copying its index into a draft whose kind is request data.
+		if !mayAccessAgentKind(c, saved.Kind, "r") {
+			denyAgentKind(c)
+			return
+		}
+		agent.Options.Playbooks = saved.Options.Playbooks
 	}
 	selection := agents.Selection{Agent: agent}
 	switch {

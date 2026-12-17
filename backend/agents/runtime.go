@@ -18,6 +18,10 @@ func (s Selection) ApplyTo(p *engine.GroupPermissionContext) {
 	p.AgentKey = s.Agent.Key
 	p.AgentTools = append([]string{}, s.Agent.Tools...)
 	p.KnowledgeTags = append([]string(nil), s.Agent.KnowledgeTags...)
+	p.AgentPlaybookID = ""
+	if s.Agent.HasPlaybooks() {
+		p.AgentPlaybookID = s.Agent.ID
+	}
 }
 
 // Runtime runs one agent turn. The Langflow runtime sends the composed

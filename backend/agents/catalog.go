@@ -63,6 +63,7 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolDraftOrderApprove, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolDraftOrderUnapprove, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: "search_knowledge", Group: ToolGroupKnowledge, Tiers: bothTiers},
+	{Name: ToolReadAgentPlaybook, Group: ToolGroupKnowledge, Tiers: bothTiers, Hidden: true},
 	{Name: "complaint_record", Group: ToolGroupComplaints, Tiers: bothTiers, Writes: true},
 	{Name: "recommend_products", Group: ToolGroupProducts, Tiers: bothTiers},
 	{Name: "customer_purchase_history", Group: ToolGroupOrders, Tiers: bothTiers},
@@ -147,7 +148,7 @@ func ToolWrites(name string) bool {
 func AllToolNames() []string {
 	names := make([]string, 0, len(toolCatalog))
 	for _, t := range toolCatalog {
-		if t.Group == ToolGroupSales || t.Group == ToolGroupInternalWork || !toolServesTier(t, TierPublic) || !toolServesTier(t, TierPrivate) {
+		if t.Name == ToolReadAgentPlaybook || t.Group == ToolGroupSales || t.Group == ToolGroupInternalWork || !toolServesTier(t, TierPublic) || !toolServesTier(t, TierPrivate) {
 			continue
 		}
 		names = append(names, t.Name)
