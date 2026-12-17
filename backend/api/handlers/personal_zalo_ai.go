@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -157,8 +158,8 @@ func (ai personalZaloAI) routeDraftAgent(ctx context.Context, channel models.Cha
 	return routePersonalZaloAgent(ctx, ai.cfg, req, plan, minutes)
 }
 
-// personalZaloAgentScope signs only the selected specialist's tool and
-// knowledge scope. It deliberately carries no ERP groups or customer code.
+// personalZaloAgentScope signs the selected specialist's document grant
+// for guest and fallback turns without a verified ERP identity.
 // Legacy turns return empty values and keep their existing preview behavior.
 func personalZaloAgentScope(cfg *config.Config, req personalZaloChatbotRequest, agentType string, plan agents.Plan, dryRun bool) (permission, agentToken string, err error) {
 	if plan.Mode != agents.ModeAgent {
@@ -174,8 +175,8 @@ func personalZaloAgentScope(cfg *config.Config, req personalZaloChatbotRequest, 
 	plan.Sign(&p)
 	if req.ThreadType == personalZaloThreadGroup {
 		p.GroupChat, p.ZaloGroupID = true, req.ThreadID
-		p.RestrictToKnowledge()
 	}
+	p.RestrictToKnowledge()
 	permission, err = engine.SignPermissionToken(p, cfg.EncryptionKey)
 	if err != nil {
 		return "", "", err
@@ -234,8 +235,13 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 	if !options.draft && options.canHandover {
 		handoverGuide = personalZaloAIHandoverGuide(channel, personalZaloAIHandoverGuideEligible(req, options.staffRequest))
 	}
-	replyGuide := strings.TrimSpace(plan.ReplyGuide(req.TenantID, options.draft || req.ThreadType == personalZaloThreadGroup, true) + "\n\n" +
-		options.conversation)
+	replyParts := plan.ReplyGuideParts(req.TenantID, options.draft || req.ThreadType == personalZaloThreadGroup, true)
+	if options.guest || options.identity.AgentType == "" {
+		replyParts = slices.DeleteFunc(replyParts, func(part agents.PromptPart) bool {
+			return part.Key == agents.GuideIndexKey
+		})
+	}
+	replyGuide := strings.TrimSpace(agents.JoinReplyGuide(replyParts) + "\n\n" + options.conversation)
 	if options.scopeWait && !options.draft {
 		replyGuide = strings.TrimSpace(replyGuide + "\n\n" + engine.ZaloScopeWaitGuide)
 	}
@@ -268,6 +274,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 				}
 				attachPersonalZaloComplaintGrant(ctx, &p, req, false)
 				plan.Sign(&p)
+				restrictPersonalZaloGuestTools(&p)
 				var signErr error
 				if permission, signErr = engine.SignPermissionToken(p, ai.cfg.EncryptionKey); signErr != nil {
 					result.settingsError = true

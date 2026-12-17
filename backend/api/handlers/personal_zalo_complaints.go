@@ -139,6 +139,14 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 	return nil
 }
 
+func restrictPersonalZaloGuestTools(p *engine.GroupPermissionContext) {
+	complaints := p.Complaints && p.ToolAllowed(agents.ToolComplaintRecord)
+	p.RestrictToKnowledge()
+	if complaints {
+		p.AgentTools = append(p.AgentTools, agents.ToolComplaintRecord)
+	}
+}
+
 func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *config.Config, flow engine.LangflowConfig, req personalZaloChatbotRequest, scope string, complaints, staffGroup bool, plan agents.Plan, memory, handoverGuide string) (engine.LangflowResult, error) {
 	rules := plan.GuestKnowledgeRules()
 	if !complaints && (!rules.Knowledge || plan.Mode != agents.ModeAgent) {
@@ -160,6 +168,7 @@ func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *co
 		p.DryRun = true
 	}
 	plan.Sign(&p)
+	restrictPersonalZaloGuestTools(&p)
 	permission, err := engine.SignPermissionToken(p, cfg.EncryptionKey)
 	if err != nil {
 		return engine.LangflowResult{}, err

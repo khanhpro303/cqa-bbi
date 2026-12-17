@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -104,7 +105,7 @@ func TestPersonalZaloAgentScopeForGroupAndGuestDraft(t *testing.T) {
 		ThreadID: "group-1", SenderID: "sender-1",
 	}
 	plan := agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Agent: agents.Agent{
-		Key: "bao-hanh", Tools: []string{"search_knowledge", "complaint_record"}, KnowledgeTags: []string{"bảo hành"},
+		ID: "agent", Key: "bao-hanh", Tools: []string{"search_knowledge", "complaint_record"}, KnowledgeTags: []string{"bảo hành"},
 	}}}
 
 	permissionToken, agentToken, err := personalZaloAgentScope(cfg, req, "public", plan, true)
@@ -113,8 +114,19 @@ func TestPersonalZaloAgentScopeForGroupAndGuestDraft(t *testing.T) {
 	}
 	permission, err := engine.VerifyPermissionToken(permissionToken, stockFixtureSigningKey)
 	if err != nil || permission.AgentKey != "bao-hanh" || !permission.DryRun || !permission.PersonalZalo ||
-		len(permission.Groups) != 0 || permission.CustomerCode != "" || len(permission.KnowledgeTags) != 1 {
+		len(permission.Groups) != 0 || permission.CustomerCode != "" || len(permission.KnowledgeTags) != 1 ||
+		permission.AgentGuideID != "" || !slices.Equal(permission.AgentTools, []string{"search_knowledge"}) {
 		t.Fatalf("group/draft permission = %+v %v", permission, err)
+	}
+	directReq := req
+	directReq.ThreadType = personalZaloThreadUser
+	directToken, _, err := personalZaloAgentScope(cfg, directReq, "public", plan, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directPermission, err := engine.VerifyPermissionToken(directToken, stockFixtureSigningKey)
+	if err != nil || directPermission.AgentGuideID != "" || !slices.Equal(directPermission.AgentTools, []string{"search_knowledge"}) {
+		t.Fatalf("direct guest draft permission = %+v %v", directPermission, err)
 	}
 	if legacyPermission, legacyToken, legacyErr := personalZaloAgentScope(cfg, req, "public", agents.Plan{Mode: agents.ModeLegacy}, true); legacyErr != nil || legacyPermission != "" || legacyToken != "" {
 		t.Fatalf("legacy scope changed = %q %q %v", legacyPermission, legacyToken, legacyErr)

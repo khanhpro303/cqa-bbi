@@ -119,17 +119,14 @@ func TestPlaybooksJoinTheGuides(t *testing.T) {
 }
 
 func TestApplyToGrantsGuideTool(t *testing.T) {
-	if ToolReadAgentPlaybook != engine.ToolReadAgentPlaybook {
-		t.Fatal("the catalog and the knowledge-only scope name different guide tools")
-	}
 	var p engine.GroupPermissionContext
-	Selection{Agent: Agent{ID: "id", Key: "a", Tools: []string{"search_products"}}}.ApplyTo(&p)
+	Selection{Agent: Agent{ID: "id", Key: "a", Tools: []string{"search_products", "search_knowledge"}, KnowledgeTags: []string{"public"}}}.ApplyTo(&p)
 	if p.AgentGuideID != "id" || !p.ToolAllowed(ToolReadAgentPlaybook) {
 		t.Fatalf("on-demand grant = %+v", p)
 	}
-	// A knowledge-only turn keeps the guide reader, not the data tools.
 	p.RestrictToKnowledge()
-	if p.AgentGuideID != "id" || !p.ToolAllowed(ToolReadAgentPlaybook) || p.ToolAllowed("search_products") {
+	if p.AgentGuideID != "" || p.AgentKey != "a" || !slices.Equal(p.AgentTools, []string{"search_knowledge"}) ||
+		!slices.Equal(p.KnowledgeTags, []string{"public"}) {
 		t.Fatalf("knowledge-only grant = %+v", p)
 	}
 	Selection{Agent: Agent{ID: "id", Key: "a", Tools: []string{"search_products"}, Options: Options{InlineGuides: true}}}.ApplyTo(&p)
