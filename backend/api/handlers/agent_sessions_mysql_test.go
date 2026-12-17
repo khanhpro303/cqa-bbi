@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -247,4 +248,55 @@ func hasSource(sources []agentsession.SourceInfo, key string, canCreate bool) bo
 		}
 	}
 	return false
+}
+
+// Runs of two providers updated in the same millisecond page without gaps.
+// "All ties" is updated_at <= at, never an id sentinel: utf8mb4_unicode_ci
+// (docker-compose) sorts "~" before digits and letters.
+func TestAgentSessionsPageAcrossProvidersOnTiesMySQL(t *testing.T) {
+	database := agentSessionsMySQL(t)
+	tenant := uuid.NewString()
+	agent := models.AIAgent{ID: uuid.NewString(), TenantID: tenant, Key: "kho", Name: "Kho", Runtime: "native", Tools: "[]", KnowledgeTags: "[]", Options: "{}"}
+	for _, row := range []any{&models.Tenant{ID: tenant, Name: "T", Slug: "t-" + tenant, Settings: "{}"}, &agent} {
+		if err := database.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Now().UTC().Truncate(time.Millisecond)
+	want := map[string]bool{}
+	for i := range 3 {
+		task := models.BrowserTask{ID: uuid.NewString(), TenantID: tenant, AgentID: agent.ID, CreatedBy: "u", Runtime: "native",
+			Goal: "Việc " + strconv.Itoa(i), EntryURL: "https://crm.example.org", Status: "succeeded", CreatedAt: at, UpdatedAt: at}
+		run := models.AgentSession{ID: strings.ReplaceAll(uuid.NewString(), "-", ""), TenantID: tenant, Source: "chat", AgentID: agent.ID,
+			Status: "succeeded", Title: "Lượt " + strconv.Itoa(i), StartedAt: at, UpdatedAt: at}
+		for _, row := range []any{&task, &run} {
+			if err := database.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		want["browser:"+task.ID], want["run:"+run.ID] = true, true
+	}
+	hub := NewAgentSessionsAPI(BrowserTaskAPI{Store: browseragent.Store{DB: database}}.SessionProvider()).Hub
+	viewer := allowAll(tenant, models.PermAIAgentManagement+":r")
+	seen := map[string]bool{}
+	q := agentsession.Query{Limit: 2}
+	for range 10 {
+		page, err := hub.List(context.Background(), viewer, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range page.Sessions {
+			if seen[s.ID] {
+				t.Fatalf("%s listed twice", s.ID)
+			}
+			seen[s.ID] = true
+		}
+		if page.Next == nil {
+			break
+		}
+		q.Before = page.Next
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("paged %d of %d runs: %v", len(seen), len(want), seen)
+	}
 }

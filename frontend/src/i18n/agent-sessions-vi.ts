@@ -145,6 +145,7 @@ export default {
   as_err_approved_action_unverified: 'Thao tác đã duyệt chạy xong nhưng chưa xác minh được kết quả.',
   as_err_approved_action_uncertain: 'Không chắc thao tác đã duyệt có chạy hay chưa.',
   as_err_browser_access_revoked: 'Agent đã bị thu hồi quyền vào website.',
+  as_err_upstream_error: 'Dịch vụ AI bên ngoài (model hoặc Langflow) trả lỗi.',
   as_err_timeout: 'Agent trả lời quá lâu.',
   as_err_canceled: 'Phiên bị hủy giữa chừng.',
   as_err_interrupted: 'Phiên dừng giữa chừng, không có kết quả cuối.',

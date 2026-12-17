@@ -258,10 +258,14 @@ async function loadList(silent = false) {
     const head = Array.isArray(data?.sessions) ? data.sessions : []
     sources.value = Array.isArray(data?.sources) ? data.sources : []
     // A refresh reads at most 100 rows: rows loaded past them stay, after
-    // the fresh head, so "load more" pages are not lost.
+    // the fresh head, so "load more" pages are not lost. Only when the head
+    // reaches back into what was shown (its oldest row was on screen):
+    // otherwise runs between the two would be missing, and the API's cursor
+    // takes over.
     const oldest = head[head.length - 1]
     const ids = new Set(head.map(session => session.id))
-    const tail = silent && head.length >= limit && oldest
+    const joins = !!oldest && sessions.value.some(session => session.id === oldest.id)
+    const tail = silent && head.length >= limit && joins
       ? sessions.value.filter(session => !ids.has(session.id) && olderThan(session, oldest))
       : []
     sessions.value = [...head, ...tail]

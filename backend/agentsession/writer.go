@@ -25,6 +25,7 @@ const (
 	maxEventsPerSession = 400
 	// Signals per tenant: at most one per interval, the last one never lost.
 	publishInterval = 1500 * time.Millisecond
+	publishTimeout  = 2 * time.Second
 	pruneInterval   = time.Hour
 	// DefaultRetentionDays applies without AGENT_SESSION_RETENTION_DAYS.
 	DefaultRetentionDays = 14
@@ -56,8 +57,10 @@ type writer struct {
 	queue     chan op
 	retention time.Duration
 	publish   func(context.Context, string, string)
-	dropped   atomic.Int64
-	pruning   atomic.Bool
+	// inline publishes on the writer's goroutine (tests).
+	inline  bool
+	dropped atomic.Int64
+	pruning atomic.Bool
 
 	counts      map[string]int
 	lastPublish map[string]time.Time
@@ -267,7 +270,7 @@ func finishSession(db *gorm.DB, o op) error {
 		"answer": clipRunes(strings.TrimSpace(out.Answer), maxAnswer),
 	}
 	if out.Err != nil {
-		updates["status"], updates["error"] = StatusFailed, clipRunes(out.Err.Error(), 255)
+		updates["status"], updates["error"] = StatusFailed, clipRunes(errorText(out.Err), 255)
 	}
 	if out.InputTokens > 0 || out.OutputTokens > 0 {
 		updates["input_tokens"], updates["output_tokens"] = out.InputTokens, out.OutputTokens
@@ -307,9 +310,25 @@ func (w *writer) signal(tenantID string) {
 	}
 	w.lastPublish[tenantID] = time.Now()
 	delete(w.pending, tenantID)
-	if w.publish != nil {
-		w.publish(context.Background(), tenantID, EventSessionsUpdated)
+	w.emit(tenantID)
+}
+
+// emit sends the page's refresh signal off the writer's goroutine, with a
+// deadline: a slow Redis never holds up the records.
+func (w *writer) emit(tenantID string) {
+	if w.publish == nil {
+		return
 	}
+	send := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
+		defer cancel()
+		w.publish(ctx, tenantID, EventSessionsUpdated)
+	}
+	if w.inline {
+		send()
+		return
+	}
+	go send()
 }
 
 func (w *writer) flushSignals(all bool) {
@@ -317,9 +336,7 @@ func (w *writer) flushSignals(all bool) {
 		if all || time.Since(w.lastPublish[tenantID]) >= publishInterval {
 			w.lastPublish[tenantID] = time.Now()
 			delete(w.pending, tenantID)
-			if w.publish != nil {
-				w.publish(context.Background(), tenantID, EventSessionsUpdated)
-			}
+			w.emit(tenantID)
 		}
 	}
 	if len(w.lastPublish) > 5000 {

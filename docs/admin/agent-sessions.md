@@ -38,7 +38,11 @@ trình duyệt" cũ; link cũ `?tab=browser-tasks` vẫn mở đúng tab mới.
   cần thêm `sales_agent_management`. Phiên được xét theo id agent đã ghi (phiên
   Langflow đổi key sang id lúc ghi), nên agent mới dùng lại key của agent đã xóa
   không mở được phiên cũ. Nút duyệt cần quyền ghi tương ứng.
-- Tham số tool không phải JSON không được lưu. Lỗi chỉ giữ 600 ký tự đầu.
+- Tham số tool không phải JSON không được lưu. Lỗi chỉ giữ 600 ký tự đầu; lỗi từ
+  dịch vụ ngoài (model, Langflow) chỉ giữ mã HTTP, không giữ nội dung phản hồi.
+- Kết quả tool chỉ được lưu khi tool đó dành cho khách (tầng `public` trong
+  danh mục tool). Tool chỉ dành cho nhân viên và tool ngoài danh mục (SePay,
+  báo cáo) chỉ lưu tên, tham số, trạng thái (`agents.ToolResultShareable`).
 - Giữ `AGENT_SESSION_RETENTION_DAYS` ngày (mặc định 14), dọn mỗi giờ.
 - Trang tự làm mới khi có phiên mới (tín hiệu `agent_sessions_updated`) và đọc
   lại mỗi 5 giây khi còn phiên đang chạy.

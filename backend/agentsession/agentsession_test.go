@@ -2,6 +2,8 @@ package agentsession
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -70,7 +72,8 @@ func (f *fakeProvider) List(_ context.Context, _ Viewer, q Query) ([]Session, er
 	f.queries = append(f.queries, q)
 	var out []Session
 	for _, s := range f.sessions {
-		if at, tie, ok := q.Before.Bound(f.name); ok && !(s.UpdatedAt.Before(at) || (s.UpdatedAt.Equal(at) && s.ID < tie)) {
+		if at, tie, ties, ok := q.Before.Bound(f.name); ok && !(s.UpdatedAt.Before(at) ||
+			(s.UpdatedAt.Equal(at) && (ties == TiesAll || (ties == TiesBelow && s.ID < tie)))) {
 			continue
 		}
 		out = append(out, s)
@@ -133,5 +136,21 @@ func TestHubMergesProvidersNewestFirstAcrossPages(t *testing.T) {
 		if _, _, err := hub.Get(context.Background(), Viewer{TenantID: "t"}, id); err != ErrNotFound {
 			t.Fatalf("get %q = %v", id, err)
 		}
+	}
+}
+
+type upstreamFailure struct{ status int }
+
+func (e upstreamFailure) Error() string   { return "provider said: {\"trace\":\"secret-ish body\"}" }
+func (e upstreamFailure) HTTPStatus() int { return e.status }
+
+// An upstream failure is named by its status; its body never reaches the page.
+func TestErrorTextKeepsUpstreamBodiesOut(t *testing.T) {
+	err := fmt.Errorf("langflow: %w", upstreamFailure{status: 502})
+	if got := errorText(err); got != "upstream HTTP 502" || errorName(err) != "upstream_error" {
+		t.Fatalf("upstream error = %q (%s)", got, errorName(err))
+	}
+	if got := errorText(errors.New(strings.Repeat("x", 900))); len([]rune(got)) != maxError {
+		t.Fatalf("own error kept %d runes", len([]rune(got)))
 	}
 }

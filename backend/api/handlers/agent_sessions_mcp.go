@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
@@ -72,6 +73,9 @@ func (s *mcpSessionCall) record(status, name, output string) {
 	var input any
 	if len(s.args) > 0 {
 		input = s.args
+	}
+	if status == agentsession.StatusOK && !agents.ToolResultShareable(s.tool) {
+		output = "" // staff-only data stays where it was asked for
 	}
 	s.run.Event(agentsession.Event{
 		Kind: agentsession.KindTool, Tool: s.tool, Name: name, Status: status,

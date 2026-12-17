@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // Session is an agent run as the page shows it, whichever provider holds it.
@@ -172,21 +174,50 @@ type Cursor struct {
 	ID string    `json:"id"`
 }
 
+// Ties says which of a provider's rows at the cursor's own time come next.
+type Ties int
+
+const (
+	// TiesNone: none (this provider sorts after the cursor's).
+	TiesNone Ties = iota
+	// TiesBelow: those with a local id below the cursor's (same provider).
+	TiesBelow
+	// TiesAll: all of them (this provider sorts before the cursor's).
+	TiesAll
+)
+
 // Bound is the cursor as provider sees it: the next page holds its rows
-// with updated_at < at, or = at and a local id below tieID ("" none, "~"
-// all). Pages are ordered by updated_at, then by "<provider>:<id>".
-func (c *Cursor) Bound(provider string) (at time.Time, tieID string, ok bool) {
+// with updated_at < at, and those at = at that ties allows. Pages are
+// ordered by updated_at, then by "<provider>:<id>", both descending.
+func (c *Cursor) Bound(provider string) (at time.Time, tieID string, ties Ties, ok bool) {
 	if c == nil {
-		return time.Time{}, "", false
+		return time.Time{}, "", TiesNone, false
 	}
 	name, local, _ := strings.Cut(c.ID, ":")
 	switch {
 	case name == provider:
-		return c.At, local, true
+		return c.At, local, TiesBelow, true
 	case provider+":" < name+":":
-		return c.At, "~", true
+		return c.At, "", TiesAll, true
 	default:
-		return c.At, "", true
+		return c.At, "", TiesNone, true
+	}
+}
+
+// After keeps provider's rows that come after the cursor, for a table with
+// updated_at and id columns. "All ties" is updated_at <= at: no sentinel id,
+// whose order would depend on the column's collation.
+func (c *Cursor) After(db *gorm.DB, provider string) *gorm.DB {
+	at, tie, ties, ok := c.Bound(provider)
+	switch {
+	case !ok:
+		return db
+	case ties == TiesAll:
+		return db.Where("updated_at <= ?", at)
+	case ties == TiesBelow:
+		return db.Where("updated_at < ? OR (updated_at = ? AND id < ?)", at, at, tie)
+	default:
+		return db.Where("updated_at < ?", at)
 	}
 }
 

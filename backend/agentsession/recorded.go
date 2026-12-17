@@ -115,9 +115,7 @@ func (r Recorded) List(ctx context.Context, v Viewer, q Query) ([]Session, error
 		db = db.Where("title LIKE ? OR requester_name LIKE ? OR group_name LIKE ? OR customer_code LIKE ? OR agent_key LIKE ?",
 			like, like, like, like, like)
 	}
-	if at, tie, ok := q.Before.Bound(r.Name()); ok {
-		db = db.Where("updated_at < ? OR (updated_at = ? AND id < ?)", at, at, tie)
-	}
+	db = q.Before.After(db, r.Name())
 	var rows []models.AgentSession
 	if err := db.Order("updated_at DESC, id DESC").Limit(max(1, q.Limit)).Find(&rows).Error; err != nil {
 		return nil, err

@@ -47,6 +47,7 @@ func testWriter(t *testing.T, db *gorm.DB) (flush func(), signals *[]string) {
 	w := newWriter(db)
 	var got []string
 	w.publish = func(_ context.Context, tenantID, event string) { got = append(got, tenantID+":"+event) }
+	w.inline = true
 	active.Store(w)
 	t.Cleanup(func() {
 		active.Store(nil)

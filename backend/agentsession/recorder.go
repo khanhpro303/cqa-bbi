@@ -29,11 +29,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
@@ -82,7 +84,7 @@ const (
 	maxInput  = 2000
 	maxOutput = 1500
 	maxAnswer = 4000
-	// maxError bounds an error's text: upstream bodies stay out.
+	// maxError bounds an error's text (upstream bodies never reach it: errorText).
 	maxError = 600
 )
 
@@ -240,7 +242,7 @@ func (r *Run) Finish(out Outcome) {
 	}
 	now := time.Now()
 	if out.Err != nil {
-		r.Event(Event{Kind: KindError, Name: errorName(out.Err), Text: out.Err.Error(), At: now})
+		r.Event(Event{Kind: KindError, Name: errorName(out.Err), Text: errorText(out.Err), At: now})
 	} else if answer := strings.TrimSpace(out.Answer); answer != "" {
 		r.Event(Event{Kind: KindAnswer, Text: clipRunes(answer, maxAnswer), At: now})
 	}
@@ -310,9 +312,24 @@ func errorName(err error) string {
 		return "timeout"
 	case strings.Contains(err.Error(), context.Canceled.Error()):
 		return "canceled"
+	case ai.HTTPStatus(err) > 0:
+		return "upstream_error"
 	default:
 		return "runtime_error"
 	}
+}
+
+// errorText is what the page may show of an error. An upstream failure (a
+// model provider or Langflow answering with an HTTP error) carries the
+// service's response body in its message: only its status is kept.
+func errorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	if status := ai.HTTPStatus(err); status > 0 {
+		return fmt.Sprintf("upstream HTTP %d", status)
+	}
+	return clipRunes(strings.TrimSpace(err.Error()), maxError)
 }
 
 func clipRunes(s string, n int) string {

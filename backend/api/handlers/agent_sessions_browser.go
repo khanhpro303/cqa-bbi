@@ -91,9 +91,7 @@ func (p browserSessions) List(ctx context.Context, v agentsession.Viewer, q agen
 		like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(text) + "%"
 		db = db.Where("goal LIKE ? OR entry_url LIKE ?", like, like)
 	}
-	if at, tie, ok := q.Before.Bound(SourceBrowser); ok {
-		db = db.Where("updated_at < ? OR (updated_at = ? AND id < ?)", at, at, tie)
-	}
+	db = q.Before.After(db, SourceBrowser)
 	var rows []models.BrowserTask
 	if err := db.Order("updated_at DESC, id DESC").Limit(max(1, q.Limit)).Find(&rows).Error; err != nil {
 		return nil, err

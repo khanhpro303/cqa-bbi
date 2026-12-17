@@ -272,6 +272,13 @@ describe('Agent sessions panel', () => {
     expect(vm.sessions.map((row: AgentSession) => row.id).slice(-2)).toEqual(['run:099', 'run:older'])
     expect(vm.next).toBe(null)
 
+    // More new runs than the refresh reads: no tail, the API cursor instead.
+    const burst = Array.from({ length: 100 }, (_, i) => session({ id: `run:b${String(i).padStart(3, '0')}`, updated_at: at(-10 - i) }))
+    mocks.get.mockResolvedValueOnce(page(burst, { at: burst[99].updated_at, id: burst[99].id }))
+    await vm.loadList(true)
+    expect(vm.sessions).toHaveLength(100)
+    expect(vm.next).toEqual({ at: burst[99].updated_at, id: burst[99].id })
+
     mocks.get.mockResolvedValue(page([]))
     vm.filters.q = null
     await vi.advanceTimersByTimeAsync(400)

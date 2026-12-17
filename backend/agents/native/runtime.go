@@ -439,8 +439,12 @@ func recordLocalCall(rec *agentsession.Run, call ai.ToolCall, result ToolResult,
 			}
 		}
 	}
+	output := result.Text
+	if status == agentsession.StatusOK && !agents.ToolResultShareable(call.Name) {
+		output = "" // staff-only data (SePay, reports) stays in the chat that asked
+	}
 	rec.Event(agentsession.Event{Kind: agentsession.KindTool, Tool: call.Name, Name: name, Status: status,
-		Duration: took, Input: call.Arguments, Output: result.Text})
+		Duration: took, Input: call.Arguments, Output: output})
 }
 
 // refusal is a tool result the runtime gives itself, in the MCP server's

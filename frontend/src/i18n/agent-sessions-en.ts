@@ -144,6 +144,7 @@ export default {
   as_err_approved_action_unverified: 'The approved action ran but its result could not be verified.',
   as_err_approved_action_uncertain: 'Unsure whether the approved action ran.',
   as_err_browser_access_revoked: 'The agent lost access to the website.',
+  as_err_upstream_error: 'The external AI service (model or Langflow) returned an error.',
   as_err_timeout: 'The agent took too long.',
   as_err_canceled: 'The session was canceled.',
   as_err_interrupted: 'The session stopped midway without a final result.',
