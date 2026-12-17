@@ -261,6 +261,20 @@ func (r *Run) Link(kind, refID string) {
 
 type runKey struct{}
 
+type suppressRecordingKey struct{}
+
+// WithoutRecording keeps in-process tools from creating their own record
+// for a turn that must remain in the requesting conversation.
+func WithoutRecording(ctx context.Context) context.Context {
+	return context.WithValue(ctx, suppressRecordingKey{}, true)
+}
+
+// RecordingSuppressed reports whether the runtime excluded this turn.
+func RecordingSuppressed(ctx context.Context) bool {
+	suppressed, _ := ctx.Value(suppressRecordingKey{}).(bool)
+	return suppressed
+}
+
 type sourceKey struct{}
 
 // WithSource names where the runs started under ctx come from: the test

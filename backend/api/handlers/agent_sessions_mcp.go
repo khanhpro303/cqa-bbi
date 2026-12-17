@@ -27,10 +27,10 @@ type mcpSessionCall struct {
 // internal work item) links to the run. Calls without a verified turn
 // (discovery, expired tokens) belong to no run.
 func startMCPSessionCall(c *gin.Context, tenantID, agentType, permissionToken string, p *engine.GroupPermissionContext, name string, args map[string]json.RawMessage, started time.Time) *mcpSessionCall {
-	if p == nil || p.TenantID != tenantID {
+	ctx := c.Request.Context()
+	if p == nil || p.TenantID != tenantID || p.SePayLangflowTurnID != "" || agentsession.RecordingSuppressed(ctx) {
 		return nil
 	}
-	ctx := c.Request.Context()
 	run := agentsession.FromContext(ctx) // a native turn served in-process
 	if run == nil {
 		run = agentsession.Attach(tenantID, agentsession.TokenKey(permissionToken),

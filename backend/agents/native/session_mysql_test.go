@@ -82,3 +82,24 @@ func TestNativeTurnRecordsItsSessionMySQL(t *testing.T) {
 		t.Fatalf("events = %s\nwant     %s", strings.Join(got, ","), want)
 	}
 }
+
+func TestNativeSePayTurnSuppressesRecording(t *testing.T) {
+	model := &scriptedModel{replies: []ai.ToolChatResponse{reply("Dạ, đã tra xong.", 10)}}
+	runtime := newRuntime(model, &fakeTools{listed: catalog})
+	resolve := runtime.Models
+	runtime.Models = func(ctx context.Context, tenantID, provider, modelID string) (Model, error) {
+		if !agentsession.RecordingSuppressed(ctx) {
+			t.Error("the SePay turn did not suppress in-process tool recording")
+		}
+		return resolve(ctx, tenantID, provider, modelID)
+	}
+	agent := debtAgent()
+	agent.Audience = agents.AudienceStaff
+	agent.Options.SePayLookup = true
+	res, err := runtime.Run(context.Background(), agents.RunInput{
+		Agent: agent, Tier: agents.TierPrivate, Input: "Tra cứu giao dịch", AgentToken: "fixture",
+	})
+	if err != nil || res.Text != "Dạ, đã tra xong." {
+		t.Fatalf("SePay turn = %+v, %v", res, err)
+	}
+}

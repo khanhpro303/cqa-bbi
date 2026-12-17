@@ -102,6 +102,11 @@ var _ agents.Runtime = (*Runtime)(nil)
 // notes, the calls it answers itself and the outcome.
 func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult, error) {
 	agent := in.Agent
+	// A SePay-enabled staff turn can put financial details into its answer
+	// and subsequent tool calls. Keep the whole turn in the requesting chat.
+	if in.Tier == agents.TierPrivate && agent.SePayLookupEnabled() {
+		return r.run(agentsession.WithoutRecording(ctx), in, nil)
+	}
 	meta := engine.AgentRunMeta(ctx, in.PermissionToken, agentsession.Meta{
 		Runtime: agentsession.RuntimeNative, AgentID: agent.ID, AgentKey: agent.Key, Tier: in.Tier,
 		Model: agentsession.ModelLabel(agent.Provider, agent.Model), ConversationKey: in.SessionID,

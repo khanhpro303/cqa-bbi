@@ -43,6 +43,8 @@ trình duyệt" cũ; link cũ `?tab=browser-tasks` vẫn mở đúng tab mới.
 - Kết quả tool chỉ được lưu khi tool đó dành cho khách (tầng `public` trong
   danh mục tool). Tool chỉ dành cho nhân viên và tool ngoài danh mục (SePay,
   báo cáo) chỉ lưu tên, tham số, trạng thái (`agents.ToolResultShareable`).
+- Lượt nhân viên có quyền tra cứu SePay không được ghi trong Phiên agent. Nội dung
+  của lượt này chỉ hiển thị trong cuộc chat đã yêu cầu.
 - Giữ `AGENT_SESSION_RETENTION_DAYS` ngày (mặc định 14), dọn mỗi giờ.
 - Trang tự làm mới khi có phiên mới (tín hiệu `agent_sessions_updated`) và đọc
   lại mỗi 5 giây khi còn phiên đang chạy.

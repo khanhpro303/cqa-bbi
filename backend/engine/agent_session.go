@@ -75,12 +75,16 @@ func peekPermissionToken(token string) *GroupPermissionContext {
 // tool calls reach the ERP MCP server with the same permission token and
 // join this run there.
 func langflowRun(ctx context.Context, sessionID, zaloUserID, message, flowID, permissionToken string) *agentsession.Run {
+	p := peekPermissionToken(permissionToken)
+	if p != nil && p.SePayLangflowTurnID != "" {
+		return nil
+	}
 	meta := AgentRunMeta(ctx, permissionToken, agentsession.Meta{
 		Runtime: agentsession.RuntimeLangflow, FlowID: flowID, ConversationKey: sessionID, Brief: message,
 	})
 	fill(&meta.RequesterID, zaloUserID)
 	tenantID := ""
-	if p := peekPermissionToken(permissionToken); p != nil {
+	if p != nil {
 		tenantID = p.TenantID
 	}
 	if tenantID == "" {

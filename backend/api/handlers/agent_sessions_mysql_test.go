@@ -81,6 +81,19 @@ func TestERPMCPRecordsToolCallsInTheTurnSessionMySQL(t *testing.T) {
 	t.Cleanup(stop)
 	agentsession.Enable(ctx, database)
 
+	toolContext, _ := gin.CreateTestContext(httptest.NewRecorder())
+	request := httptest.NewRequest(http.MethodPost, "/mcp/erp/"+tenant, nil)
+	grant := &engine.GroupPermissionContext{TenantID: tenant, SePayLangflowTurnID: "fixture"}
+	toolContext.Request = request
+	if got := startMCPSessionCall(toolContext, tenant, "private", "langflow", grant, "lookup_order", nil, time.Now()); got != nil {
+		t.Fatal("MCP recorded a tool call in a SePay Langflow turn")
+	}
+	grant.SePayLangflowTurnID = ""
+	toolContext.Request = request.WithContext(agentsession.WithoutRecording(request.Context()))
+	if got := startMCPSessionCall(toolContext, tenant, "private", "native", grant, "lookup_order", nil, time.Now()); got != nil {
+		t.Fatal("MCP recorded a tool call in a suppressed Native turn")
+	}
+
 	permission, err := engine.SignPermissionToken(engine.GroupPermissionContext{
 		TenantID: tenant, AgentType: "private", ZaloUserID: "staff-9", TurnID: "turn-1", CustomerCode: "KH9",
 		AgentKey: "kho", AgentTools: []string{"inventory_by_sku"},
