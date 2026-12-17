@@ -62,11 +62,35 @@ func TestRecordedRetentionTwoTiersPerTenantMySQL(t *testing.T) {
 	}
 	var before models.AgentSession
 	db.Where("id = ?", runs["plain 2 days"]).Take(&before)
+	old := time.Now().Add(-12 * day)
+	orphan := uuid.NewString()[:32]
+	attached := runs["plain fresh"]
+	for _, id := range []string{attached, orphan} {
+		if err := db.Create(&models.AgentSessionEvent{TenantID: plain, SessionID: id, Kind: KindTool, At: old}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&models.AgentSessionLink{TenantID: plain, SessionID: id, Kind: LinkCase, RefID: uuid.NewString(), CreatedAt: old}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	RegisterPruner(recordedPrunerName, Recorded{DB: db})
 	t.Cleanup(func() { RegisterPruner(recordedPrunerName, nil) })
 	if err := PruneNow(ctx, db); err != nil {
 		t.Fatal(err)
+	}
+
+	for id, want := range map[string]int64{attached: 1, orphan: 0} {
+		var oldEvents, links int64
+		if err := db.Model(&models.AgentSessionEvent{}).Where("session_id = ? AND at < ?", id, old.Add(time.Hour)).Count(&oldEvents).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Model(&models.AgentSessionLink{}).Where("session_id = ?", id).Count(&links).Error; err != nil {
+			t.Fatal(err)
+		}
+		if oldEvents != want || links != want {
+			t.Fatalf("old children for %s: events %d, links %d, want %d", id, oldEvents, links, want)
+		}
 	}
 
 	read := func(name string) (models.AgentSession, bool) {

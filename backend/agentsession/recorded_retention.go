@@ -64,21 +64,24 @@ func (r Recorded) Prune(ctx context.Context, policies Policies, now time.Time) e
 		steps, runs := policies.For(tenantID).Cutoffs(now)
 		if err := pruneBatches(func() (int, error) {
 			var ids []string
-			if err := db.Model(&models.AgentSession{}).Where("tenant_id = ? AND updated_at < ?", tenantID, runs).
-				Limit(pruneBatch).Pluck("id", &ids).Error; err != nil {
-				return 0, err
-			}
-			return len(ids), db.Transaction(func(tx *gorm.DB) error { return deleteRuns(tx, tenantID, ids) })
+			err := db.Transaction(func(tx *gorm.DB) error {
+				if err := tx.Model(&models.AgentSession{}).Where("tenant_id = ? AND updated_at < ?", tenantID, runs).
+					Limit(pruneBatch).Clauses(clause.Locking{Strength: "UPDATE"}).Pluck("id", &ids).Error; err != nil {
+					return err
+				}
+				return deleteRuns(tx, tenantID, ids)
+			})
+			return len(ids), err
 		}); err != nil {
 			return err
 		}
 		if err := pruneBatches(func() (int, error) {
 			var ids []string
-			if err := db.Model(&models.AgentSession{}).Where("tenant_id = ? AND steps_pruned_at IS NULL AND updated_at < ?", tenantID, steps).
-				Limit(pruneBatch).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
-				return 0, err
-			}
-			return len(ids), db.Transaction(func(tx *gorm.DB) error {
+			err := db.Transaction(func(tx *gorm.DB) error {
+				if err := tx.Model(&models.AgentSession{}).Where("tenant_id = ? AND steps_pruned_at IS NULL AND updated_at < ?", tenantID, steps).
+					Limit(pruneBatch).Clauses(clause.Locking{Strength: "UPDATE"}).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+					return err
+				}
 				if err := tx.Where("tenant_id = ? AND session_id IN ?", tenantID, ids).Delete(&models.AgentSessionEvent{}).Error; err != nil {
 					return err
 				}
@@ -87,15 +90,20 @@ func (r Recorded) Prune(ctx context.Context, policies Policies, now time.Time) e
 				return tx.Model(&models.AgentSession{}).Where("tenant_id = ? AND id IN ?", tenantID, ids).
 					UpdateColumn("steps_pruned_at", now).Error
 			})
+			return len(ids), err
 		}); err != nil {
 			return err
 		}
 	}
 	steps, runs := policies.Loosest().Cutoffs(now)
-	if err := db.Where("at < ?", steps).Limit(5000).Delete(&models.AgentSessionEvent{}).Error; err != nil {
+	if err := db.Where("at < ?", steps).
+		Where("NOT EXISTS (SELECT 1 FROM agent_sessions s WHERE s.tenant_id = agent_session_events.tenant_id AND s.id = agent_session_events.session_id)").
+		Limit(5000).Delete(&models.AgentSessionEvent{}).Error; err != nil {
 		return err
 	}
-	return db.Where("created_at < ?", runs).Limit(5000).Delete(&models.AgentSessionLink{}).Error
+	return db.Where("created_at < ?", runs).
+		Where("NOT EXISTS (SELECT 1 FROM agent_sessions s WHERE s.tenant_id = agent_session_links.tenant_id AND s.id = agent_session_links.session_id)").
+		Limit(5000).Delete(&models.AgentSessionLink{}).Error
 }
 
 // pruneBatches runs batch until it finds less than a full batch, at most

@@ -83,6 +83,7 @@
       :tenant-id="tenantId"
       :agents="agents"
       :can-edit="canEdit"
+      :can-edit-retention="canEdit && canEditSales"
       @open-agent="openAgent"
       @notify="showSnack"
     />

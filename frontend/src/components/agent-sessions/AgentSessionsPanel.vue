@@ -202,7 +202,7 @@
     <SessionRetentionDialog
       v-model="retentionDialog"
       :tenant-id="tenantId"
-      :can-edit="canEdit"
+      :can-edit="canEditRetention ?? false"
       @notify="(text: string, color?: string) => $emit('notify', text, color)"
     />
   </div>
@@ -230,7 +230,7 @@ const MAX_DELETE = 200
 // Sent by the backend whenever a recorded run changes (agentsession writer).
 const LIVE_EVENT = 'agent_sessions_updated'
 
-const props = defineProps<{ tenantId: string, agents: Agent[], canEdit: boolean }>()
+const props = defineProps<{ tenantId: string, agents: Agent[], canEdit: boolean, canEditRetention?: boolean }>()
 const emit = defineEmits<{
   (event: 'open-agent', id: string): void
   (event: 'notify', text: string, color?: string): void
