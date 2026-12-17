@@ -108,7 +108,7 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 	if err := database.Where("id = ?", job.ShipmentID).Take(&row).Error; err != nil {
 		return err
 	}
-	if !TenantEnabled(row.TenantID) {
+	if !tenantEnabled(database, row.TenantID) {
 		return s.delayNotice(database, job)
 	}
 	debtNotice := strings.HasPrefix(job.Kind, "debt_")

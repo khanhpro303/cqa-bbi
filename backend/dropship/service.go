@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/crmowners"
+	cqadb "github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -383,9 +384,45 @@ func (s *Service) List(ctx context.Context, tenant, reference string) ([]models.
 	return rows, err
 }
 
-// TenantEnabled restricts the dropship routes and UI to the configured BBI tenant.
+// ModuleSettingKey is the tenant setting an admin flips in Settings to turn
+// shipping on: the page, carrier webhooks, notices and the AI shipment tool.
+const ModuleSettingKey = "dropship_enabled"
+
+// TenantEnabled reports whether the tenant uses shipping. Each tenant turns
+// it on in Settings; the accounting tenant the server names is always on.
 func TenantEnabled(tenant string) bool {
+	return tenantEnabled(cqadb.DB, tenant)
+}
+
+// TenantLocked reports a tenant whose shipping the server keeps on, so its
+// Settings switch cannot turn it off.
+func TenantLocked(tenant string) bool {
 	return bbiProductionTenant(tenant)
+}
+
+func tenantEnabled(database *gorm.DB, tenant string) bool {
+	if bbiProductionTenant(tenant) {
+		return true
+	}
+	if database == nil || strings.TrimSpace(tenant) == "" {
+		return false
+	}
+	var setting models.AppSetting
+	err := database.Select("value_plain").Where("tenant_id = ? AND setting_key = ?", tenant, ModuleSettingKey).Take(&setting).Error
+	return err == nil && strings.TrimSpace(setting.ValuePlain) == "true"
+}
+
+// SetTenantEnabled turns shipping on or off for a tenant.
+func SetTenantEnabled(ctx context.Context, database *gorm.DB, tenant string, enabled bool) error {
+	if database == nil || strings.TrimSpace(tenant) == "" {
+		return errors.New("missing tenant")
+	}
+	value, now := strconv.FormatBool(enabled), time.Now()
+	row := models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: ModuleSettingKey, ValuePlain: value, CreatedAt: now, UpdatedAt: now}
+	return database.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
+		DoUpdates: clause.Assignments(map[string]any{"value_plain": value, "updated_at": now}),
+	}).Create(&row).Error
 }
 
 // The BBI accounting profile may only be used by its server-configured CQA tenant.

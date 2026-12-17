@@ -62,6 +62,15 @@ by the resolved headers, so each user's permission token gets its own session,
 but the tool-list cache key ignores the resolved headers and would be shared
 across users if caching were on.
 
+The node's tool table (`tools_metadata`) is an allow-list in Langflow 1.10: a
+tool the server lists but the table lacks is dropped at run time, and an empty
+table drops every tool. In the editor, **Refresh MCP server** sends the stored
+`ERP_PERMISSION_TOKEN`, which expires after 5 minutes; CQA then lists no tools
+and Langflow saves an empty table, leaving the bot without ERP tools. After a
+deploy that adds a tool, add its name to the table instead (name, tags `[name]`,
+status `true`, no description, so the description stays CQA's), and check the
+saved flow still lists every tool.
+
 Point the server URL at the app over the internal Docker network or the HTTPS
 domain, not at the VPS public IP over plain HTTP: both tokens travel in the
 headers.

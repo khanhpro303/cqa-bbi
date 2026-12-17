@@ -401,3 +401,44 @@ func TestEarlyCallbackTimelineFollowsTheBookingMySQL(t *testing.T) {
 		t.Fatalf("timeline left on the callback: %d, moved to the booking: %d", left, moved)
 	}
 }
+
+func TestTenantModuleSwitchMySQL(t *testing.T) {
+	dsn := os.Getenv("CQA_DROPSHIP_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_DROPSHIP_TEST_MYSQL_DSN is not set")
+	}
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&models.AppSetting{}); err != nil {
+		t.Fatal(err)
+	}
+	previous := cqadb.DB
+	cqadb.DB = db
+	t.Cleanup(func() { cqadb.DB = previous })
+	tenant, other := uuid.NewString(), uuid.NewString()
+	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", "")
+
+	if TenantEnabled(tenant) || TenantLocked(tenant) {
+		t.Fatal("a new tenant starts with shipping off")
+	}
+	if err := SetTenantEnabled(t.Context(), db, tenant, true); err != nil {
+		t.Fatal(err)
+	}
+	if !TenantEnabled(tenant) || TenantEnabled(other) {
+		t.Fatal("the switch turns shipping on for its own tenant only")
+	}
+	if err := SetTenantEnabled(t.Context(), db, tenant, false); err != nil {
+		t.Fatal(err)
+	}
+	if TenantEnabled(tenant) {
+		t.Fatal("the switch turns shipping off again")
+	}
+	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", other)
+	if !TenantEnabled(other) || !TenantLocked(other) {
+		t.Fatal("the server-named accounting tenant stays on")
+	}
+}

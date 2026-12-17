@@ -16,7 +16,7 @@
       </v-btn>
     </div>
 
-    <v-alert type="info" variant="tonal" class="mb-5" icon="mdi-cash-sync">
+    <v-alert v-if="authStore.tenantPerms.dropshipAccounting" type="info" variant="tonal" class="mb-5" icon="mdi-cash-sync">
       <div class="font-weight-bold">{{ t('dropship_policy_title') }}</div>
       <div class="text-body-2">{{ t('dropship_policy_body') }}</div>
     </v-alert>

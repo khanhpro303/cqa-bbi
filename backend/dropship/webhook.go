@@ -47,7 +47,7 @@ func (s *Service) Webhook(ctx context.Context, connectionID string, in WebhookRe
 	if err != nil {
 		return err
 	}
-	if !available(connection.Provider) || !bbiProductionTenant(connection.TenantID) {
+	if !available(connection.Provider) || !tenantEnabled(database, connection.TenantID) {
 		return errMissing
 	}
 	if connection.Provider == "goship" {

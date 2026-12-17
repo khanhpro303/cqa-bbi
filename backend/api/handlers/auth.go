@@ -449,6 +449,9 @@ func GetTenantMe(c *gin.Context) {
 		"role":             role,
 		"permissions":      perms,
 		"dropship_enabled": dropship.TenantEnabled(middleware.GetTenantID(c)),
+		// Only the server-named accounting tenant books paid orders with
+		// Cloudify vouchers; others track carrier shipments.
+		"dropship_accounting": dropship.TenantLocked(middleware.GetTenantID(c)),
 	})
 }
 
