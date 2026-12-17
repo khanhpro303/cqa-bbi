@@ -391,6 +391,7 @@ export default {
   ag_tool_sales_mission_ask_manager: 'Ask the person in charge',
   ag_tool_help_sales_mission_ask_manager: 'When the customer wants a price or terms the bot may not decide, the bot messages the mission\'s person in charge (Zalo OA or personal Zalo). They answer on Zalo and the bot follows up with the customer.',
   ag_tab_missions: 'Sales missions',
+  ag_tab_missions_list: 'Mission list',
   sm_intro: 'Give the bot one lot to sell to one customer. It opens with your price, negotiates and decides when it is done. Only the system knows the floor price: the bot cannot read it, so it cannot leak it.',
   sm_new: 'New mission',
   sm_reload: 'Reload',

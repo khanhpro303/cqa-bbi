@@ -41,7 +41,7 @@
         <v-icon start size="small">mdi-timeline-text-outline</v-icon>{{ $t('as_tab') }}
       </v-tab>
       <v-tab v-if="salesPage && canViewMissions" value="missions" data-testid="tab-missions">
-        <v-icon start size="small">mdi-flag-checkered</v-icon>{{ $t('ag_tab_missions') }}
+        <v-icon start size="small">mdi-flag-checkered</v-icon>{{ $t('ag_tab_missions_list') }}
       </v-tab>
       <v-tab v-if="canTestSales" value="sales-test" data-testid="tab-sales-test">
         <v-icon start size="small">mdi-chat-processing-outline</v-icon>{{ $t('ag_tab_sales_test') }}
@@ -645,24 +645,26 @@ async function loadAll() {
   if (canViewAgentsCore.value) loadKnowledgeTags()
 }
 
+// Tabs this page shows, in order. The tab bar, the URL and the panels all
+// follow this list, so a tab from the other page is never written back.
+const visibleTabs = computed<Tab[]>(() => [
+  ...(!salesPage.value && canViewAgents.value ? ['agents', 'teams'] as Tab[] : []),
+  ...(canViewAgentsCore.value ? ['channels'] as Tab[] : []),
+  ...(canViewSessions.value ? ['sessions'] as Tab[] : []),
+  ...(salesPage.value && canViewMissions.value ? ['missions'] as Tab[] : []),
+  ...(canTestSales.value ? ['sales-test'] as Tab[] : []),
+  ...(!salesPage.value && authStore.canView('ai_configuration') ? ['models'] as Tab[] : []),
+])
+
 // Keep the selected tab in the URL so a link opens the same tab.
 watch(tab, v => {
-  if (route.query?.tab !== v) router.replace({ query: { ...route.query, tab: v } })
+  if (visibleTabs.value.includes(v) && route.query?.tab !== v) router.replace({ query: { ...route.query, tab: v } })
 })
 
-watch(() => [route.name, route.query?.tab, canViewAgents.value, canViewAgentsCore.value, canViewMissions.value, canTestSales.value,
-  authStore.canView('ai_configuration')], () => {
-  const visible: Tab[] = [
-    ...(!salesPage.value && canViewAgents.value ? ['agents', 'teams'] as Tab[] : []),
-    ...(canViewAgentsCore.value ? ['channels'] as Tab[] : []),
-    ...(canViewSessions.value ? ['sessions'] as Tab[] : []),
-    ...(salesPage.value && canViewMissions.value ? ['missions'] as Tab[] : []),
-    ...(canTestSales.value ? ['sales-test'] as Tab[] : []),
-    ...(!salesPage.value && authStore.canView('ai_configuration') ? ['models'] as Tab[] : []),
-  ]
+watch(() => [route.query?.tab, visibleTabs.value.join()], () => {
   // Old links to the browser task tab open the sessions tab, which holds them.
   const q = (route.query?.tab === 'browser-tasks' ? 'sessions' : route.query?.tab) as Tab | undefined
-  tab.value = q && visible.includes(q) ? q : visible[0] || 'agents'
+  tab.value = q && visibleTabs.value.includes(q) ? q : visibleTabs.value[0] || 'agents'
 }, { immediate: true })
 watch(() => [route.name, canViewAgents.value, canViewAgentsCore.value], loadAll, { immediate: true })
 
