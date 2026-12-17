@@ -1,6 +1,6 @@
-// Strings for the "Coordination" tab of AI Agents.
+// Strings for the "Tasks" tab of AI Agents (work given to agents).
 export default {
-  at_tab: 'Coordination',
+  at_tab: 'Tasks',
   at_intro: 'Give work to an AI agent right on the app. The agent works on it, splits sub-tasks for the agents it may use, asks you when needed and waits for your approval before sending email.',
   at_filter_open: 'In progress',
   at_filter_attention: 'Needs you',

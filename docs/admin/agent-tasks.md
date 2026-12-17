@@ -1,8 +1,21 @@
-# Điều phối (multi-agent)
+# Giao việc (multi-agent)
 
-Tab **AI Agents → Điều phối** cho người có quyền AI Agents giao việc cho một AI
+Tab **AI Agents → Giao việc** cho người có quyền AI Agents giao việc cho một AI
 agent ngay trên app, không cần Zalo. Agent nhận việc tự làm, có thể chia việc
 con cho agent khác, hỏi lại người giao, tạo file và soạn email chờ duyệt.
+
+## Khác Bộ điều phối thế nào
+
+| | Bộ điều phối (tab có sẵn) | Giao việc (tab này) |
+| --- | --- | --- |
+| Dùng cho | Tin chat Zalo đến | Việc người giao trên app |
+| Ai chọn agent | Bộ điều phối chọn 1 agent cho mỗi tin (`agents/router.go`) | Người giao chọn agent; agent tự chia việc con |
+| Giọng chung của bộ | Có | Không (chỉ prompt của agent) |
+| Tool | Tool của agent | Tool của agent chạy được ngoài chat + tool việc giao |
+| Dữ liệu | `ai_teams`, trí nhớ chat | `agent_tasks` |
+
+Hai phần dùng chung cấu hình agent (prompt, model, tool). Danh sách "Được giao
+việc con cho" độc lập với thành viên Bộ điều phối.
 
 ## Ai làm gì
 
@@ -26,7 +39,7 @@ agent này được chia việc con. Không chọn ai thì agent tự làm hết
    - `finish_task`: ghi kết quả, việc xong.
    - `delegate_task` rồi `wait_for_tasks`: tạo việc con, tạm dừng; khi mọi
      việc con kết thúc, việc cha tự chạy lượt mới và đọc kết quả việc con.
-   - `ask_coordinator`: hỏi người, tạm dừng tới khi có trả lời (hiện ở hộp
+   - `ask_assigner`: hỏi người, tạm dừng tới khi có trả lời (hiện ở hộp
      **Agent đang chờ bạn**).
    - `send_email`: email **không gửi ngay**; việc chờ người bấm **Duyệt và gửi**.
 4. Mỗi lượt là một phiên ở tab Phiên agent (nguồn "Việc giao").
@@ -35,7 +48,7 @@ agent này được chia việc con. Không chọn ai thì agent tự làm hết
 
 | Tool | Ai có | Ghi chú |
 | --- | --- | --- |
-| `finish_task`, `ask_coordinator`, `check_task`, `wait_for_tasks` | Mọi lượt việc giao | Ẩn khỏi cấu hình agent |
+| `finish_task`, `ask_assigner`, `check_task`, `wait_for_tasks` | Mọi lượt việc giao | Ẩn khỏi cấu hình agent |
 | `list_teammates`, `delegate_task` | Agent có danh sách giao tiếp | Chỉ giao cho agent trong danh sách và nhận được việc |
 | `create_file` | Tick trong nhóm "Làm việc nhóm" | CSV / Excel / md / txt, tối đa 30 file, 5 MB một file mỗi cây |
 | `find_people` | Tick trong nhóm "Làm việc nhóm" | Tên, email, vai trò của thành viên công ty |
@@ -46,7 +59,7 @@ Tool cần một cuộc chat đã xác minh (đơn hàng, công nợ, đối so�
 bộ, nhiệm vụ bán hàng...) **không** chạy trong việc giao: server ERP MCP không
 liệt kê và từ chối gọi chúng với token việc giao, kể cả khi token tự ghi thêm.
 
-## Rào chắn (tab Điều phối → Giới hạn)
+## Rào chắn (tab Giao việc → Giới hạn)
 
 | Giới hạn | Mặc định | Tối đa |
 | --- | --- | --- |

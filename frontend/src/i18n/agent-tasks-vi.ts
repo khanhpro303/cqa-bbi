@@ -1,7 +1,7 @@
-// Strings for the "Điều phối" tab of Agents AI: work a person gives an
+// Strings for the "Giao việc" tab of Agents AI: work a person gives an
 // agent on the app, which the agent may split for its teammates.
 export default {
-  at_tab: 'Điều phối',
+  at_tab: 'Giao việc',
   at_intro: 'Giao việc cho một AI agent ngay trên app. Agent tự làm, tự chia việc con cho các agent được phép, hỏi bạn khi cần và chờ bạn duyệt trước khi gửi email.',
   at_filter_open: 'Đang làm',
   at_filter_attention: 'Cần bạn',

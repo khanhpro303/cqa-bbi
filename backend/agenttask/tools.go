@@ -47,7 +47,7 @@ func Specs() []ToolSpec {
 				"result": field("string", "Kết quả đầy đủ: tóm tắt, số liệu chính, tên file đã tạo. Khi status=failed: lý do không làm được."),
 				"status": map[string]any{"type": "string", "enum": []string{Succeeded, Failed}, "description": "succeeded (mặc định) hoặc failed."},
 			})},
-		{agents.ToolAskCoordinator, "Hỏi người điều phối khi thiếu thông tin hoặc cần quyết định. Việc tạm dừng tới khi có trả lời; sau khi gọi, dừng lượt.",
+		{agents.ToolAskAssigner, "Hỏi người giao việc khi thiếu thông tin hoặc cần quyết định. Việc tạm dừng tới khi có trả lời; sau khi gọi, dừng lượt.",
 			schema([]string{"question"}, map[string]any{
 				"question": field("string", "Câu hỏi ngắn, đủ ý."),
 				"options":  stringList("Các lựa chọn gợi ý (tối đa 4), nếu có."),
@@ -77,7 +77,7 @@ func Specs() []ToolSpec {
 			})},
 		{agents.ToolFindPeople, "Tìm người trong công ty (tên, email, vai trò) để gửi email.",
 			schema(nil, map[string]any{"query": field("string", "Tên hoặc email, một phần cũng được. Để trống để xem tất cả.")})},
-		{agents.ToolSendEmail, "Soạn email gửi người trong công ty (lấy email bằng find_people), có thể kèm file của việc. Email chỉ gửi sau khi người điều phối duyệt; sau khi gọi, dừng lượt.",
+		{agents.ToolSendEmail, "Soạn email gửi người trong công ty (lấy email bằng find_people), có thể kèm file của việc. Email chỉ gửi sau khi người giao việc duyệt; sau khi gọi, dừng lượt.",
 			schema([]string{"to", "subject", "body"}, map[string]any{
 				"to":       stringList("Email người nhận (1-10), phải là người trong công ty."),
 				"subject":  field("string", "Tiêu đề."),
@@ -189,7 +189,7 @@ func (b Toolbox) Call(ctx context.Context, c Caller, name string, args map[strin
 			return refuse("task_unavailable", err)
 		}
 		return ok(map[string]string{"status": status, "next": "Đã ghi kết quả. Dừng lượt."})
-	case agents.ToolAskCoordinator:
+	case agents.ToolAskAssigner:
 		q := Question{Kind: AskQuestion, Text: str("question"), Options: list("options")}
 		if q.Text == "" || utf8.RuneCountInString(q.Text) > 2000 || len(q.Options) > 4 {
 			return refuse("invalid_arguments", errors.New("cần question (tối đa 2000 ký tự) và tối đa 4 lựa chọn"))
@@ -399,7 +399,7 @@ func (b Toolbox) draftEmail(ctx context.Context, t models.AgentTask, actor, subj
 	if _, err := b.Store.Ask(ctx, t.TenantID, t.ID, actor, q, limits.HumanWait()); err != nil {
 		return refuse("task_unavailable", err)
 	}
-	return ok(map[string]string{"status": WaitingHuman, "next": "Email chờ người điều phối duyệt. Dừng lượt; bạn sẽ được gọi lại với kết quả gửi."})
+	return ok(map[string]string{"status": WaitingHuman, "next": "Email chờ người giao việc duyệt. Dừng lượt; bạn sẽ được gọi lại với kết quả gửi."})
 }
 
 // RunAction runs an approved action of task t and says what it did.

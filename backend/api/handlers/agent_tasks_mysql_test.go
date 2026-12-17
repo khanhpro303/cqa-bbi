@@ -80,7 +80,7 @@ func TestAgentTaskRunThroughERPMCPMySQL(t *testing.T) {
 			t.Fatalf("task scope = %+v, %v", scope, err)
 		}
 		listed := names(rpc(in.AgentToken, in.PermissionToken, "tools/list", "", nil))
-		for _, want := range []string{agents.ToolFinishTask, agents.ToolAskCoordinator, agents.ToolCreateFile} {
+		for _, want := range []string{agents.ToolFinishTask, agents.ToolAskAssigner, agents.ToolCreateFile} {
 			if !slices.Contains(listed, want) {
 				t.Errorf("task tools %v lack %s", listed, want)
 			}

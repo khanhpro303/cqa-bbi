@@ -11,7 +11,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/workers"
 )
 
-// startAgentTasks wires the "Điều phối" page: the task tools (their mailer
+// startAgentTasks wires the "Giao việc" page: the task tools (their mailer
 // sends through the tenant's email route) and the queue that runs tasks.
 // Without Redis the page still opens and tasks wait in the queue.
 func startAgentTasks(ctx context.Context, cfg *config.Config) (*workers.AgentTaskQueue, error) {

@@ -89,7 +89,7 @@ var (
 	ErrNotWaiting   = errors.New("việc không chờ người trả lời")
 	ErrEnded        = errors.New("việc đã kết thúc")
 	ErrInvalid      = errors.New("thiếu mục tiêu hoặc dữ liệu không hợp lệ")
-	ErrDepth        = errors.New("đã tới số tầng việc con tối đa: hãy tự làm hoặc hỏi người điều phối")
+	ErrDepth        = errors.New("đã tới số tầng việc con tối đa: hãy tự làm hoặc hỏi người giao việc")
 	ErrChildren     = errors.New("việc này đã giao đủ số việc con tối đa")
 	ErrTree         = errors.New("cây việc đã đủ số việc tối đa")
 	ErrLoop         = errors.New("việc này đã được giao cho agent đó trong cùng nhánh (vòng lặp)")

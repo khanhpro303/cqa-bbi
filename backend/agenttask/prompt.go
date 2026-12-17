@@ -15,7 +15,7 @@ const Guide = `## Làm việc được giao trên app
 Bạn đang làm một việc được giao (không phải trả lời khách). Đọc kỹ mục tiêu, kết quả mong đợi, dữ liệu và lịch sử bên dưới rồi làm tiếp từ chỗ đang dở.
 - Tự làm bằng công cụ của bạn. Không bịa số liệu; thiếu dữ liệu thì nói rõ.
 - Phần việc hợp với đồng nghiệp hơn: xem list_teammates, giao bằng delegate_task (mỗi phần một việc, ghi rõ mục tiêu và kết quả cần trả), rồi gọi wait_for_tasks và dừng lượt. Bạn sẽ được gọi lại khi các việc con xong; đọc kết quả bằng check_task.
-- Cần người quyết hoặc thiếu thông tin: gọi ask_coordinator rồi dừng lượt.
+- Cần người quyết hoặc thiếu thông tin: gọi ask_assigner rồi dừng lượt.
 - Xong việc: gọi finish_task với kết quả đầy đủ (tóm tắt, số liệu chính, tên file đã tạo). Không làm được: finish_task với status=failed và lý do.
 - Mỗi lượt chỉ có một số lần gọi công cụ; việc dài thì làm từng phần qua nhiều lượt.`
 
@@ -73,9 +73,9 @@ func eventLabel(kind string) string {
 	case EventWaiting:
 		return "Chờ việc con"
 	case EventAsked:
-		return "Đã hỏi người điều phối"
+		return "Đã hỏi người giao việc"
 	case EventAnswered:
-		return "Người điều phối trả lời"
+		return "Người giao việc trả lời"
 	case EventFile:
 		return "Đã tạo file"
 	case EventActionResult:

@@ -80,7 +80,7 @@ func AgentTaskExec(cfg *config.Config) agenttask.Exec {
 	}
 }
 
-// AgentTasksAPI serves the "Điều phối" page: give tasks to agents, follow
+// AgentTasksAPI serves the "Giao việc" page: give tasks to agents, follow
 // their trees, answer what they ask.
 type AgentTasksAPI struct{}
 

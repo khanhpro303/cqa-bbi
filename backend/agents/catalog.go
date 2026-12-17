@@ -97,7 +97,7 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolFindPeople, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Tasks: true},
 	{Name: ToolSendEmail, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Tasks: true},
 	{Name: ToolFinishTask, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
-	{Name: ToolAskCoordinator, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
+	{Name: ToolAskAssigner, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
 	{Name: ToolCheckTask, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true},
 	{Name: ToolWaitForTasks, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
 	{Name: ToolListTeammates, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true},
@@ -133,21 +133,21 @@ const (
 	ToolInternalWorkProgress = "internal_work_progress"
 	ToolInternalWorkReminder = "internal_work_reminder"
 	// Teamwork (package agenttask).
-	ToolCreateFile     = "create_file"
-	ToolFindPeople     = "find_people"
-	ToolSendEmail      = "send_email"
-	ToolFinishTask     = "finish_task"
-	ToolAskCoordinator = "ask_coordinator"
-	ToolCheckTask      = "check_task"
-	ToolWaitForTasks   = "wait_for_tasks"
-	ToolListTeammates  = "list_teammates"
-	ToolDelegateTask   = "delegate_task"
+	ToolCreateFile    = "create_file"
+	ToolFindPeople    = "find_people"
+	ToolSendEmail     = "send_email"
+	ToolFinishTask    = "finish_task"
+	ToolAskAssigner   = "ask_assigner"
+	ToolCheckTask     = "check_task"
+	ToolWaitForTasks  = "wait_for_tasks"
+	ToolListTeammates = "list_teammates"
+	ToolDelegateTask  = "delegate_task"
 )
 
 // taskCoreTools come with every task run; delegationTools with an agent
 // that has teammates (Options.Delegates).
 var (
-	taskCoreTools   = []string{ToolFinishTask, ToolAskCoordinator, ToolCheckTask, ToolWaitForTasks}
+	taskCoreTools   = []string{ToolFinishTask, ToolAskAssigner, ToolCheckTask, ToolWaitForTasks}
 	delegationTools = []string{ToolListTeammates, ToolDelegateTask}
 )
 
