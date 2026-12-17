@@ -391,6 +391,7 @@ export default {
   ag_tool_sales_mission_ask_manager: 'Xin ý kiến người phụ trách',
   ag_tool_help_sales_mission_ask_manager: 'Khi khách đòi giá hoặc điều kiện bot không được tự quyết, bot nhắn người phụ trách nhiệm vụ hỏi ý kiến (qua Zalo OA hoặc Zalo cá nhân). Người phụ trách trả lời trên Zalo, bot nhắn tiếp khách theo chỉ thị.',
   ag_tab_missions: 'Nhiệm vụ bán hàng',
+  ag_tab_missions_list: 'Danh sách nhiệm vụ',
   sm_intro: 'Giao cho bot một lô hàng cần bán cho đúng một khách. Bot chào giá, thương lượng và tự quyết khi nào xong. Giá sàn chỉ hệ thống biết: bot không đọc được nên không thể lộ cho khách.',
   sm_new: 'Giao nhiệm vụ',
   sm_reload: 'Tải lại',
