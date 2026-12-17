@@ -18,7 +18,12 @@ const (
 	Succeeded       = "succeeded"
 	Failed          = "failed"
 	NeedsReview     = "needs_review"
+	Reviewed        = "reviewed"
 )
+
+// Ended are the statuses a task never leaves: only such a task may be
+// deleted or pruned (one waiting for a person or a review never is).
+var Ended = []string{Succeeded, Failed, Reviewed}
 
 var ErrLeaseLost = errors.New("browser task lease no longer held")
 

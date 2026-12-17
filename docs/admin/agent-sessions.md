@@ -45,9 +45,33 @@ trình duyệt" cũ; link cũ `?tab=browser-tasks` vẫn mở đúng tab mới.
   báo cáo) chỉ lưu tên, tham số, trạng thái (`agents.ToolResultShareable`).
 - Lượt nhân viên có quyền tra cứu SePay không được ghi trong Phiên agent. Nội dung
   của lượt này chỉ hiển thị trong cuộc chat đã yêu cầu.
-- Giữ `AGENT_SESSION_RETENTION_DAYS` ngày (mặc định 14), dọn mỗi giờ.
 - Trang tự làm mới khi có phiên mới (tín hiệu `agent_sessions_updated`) và đọc
   lại mỗi 5 giây khi còn phiên đang chạy.
+
+## Lưu trữ và xóa
+
+- Lưu 2 tầng, dọn mỗi giờ (lần đầu 1 phút sau khi khởi động):
+  - **Bước** (suy nghĩ, lời gọi tool, log trình duyệt): giữ
+    `AGENT_SESSION_RETENTION_DAYS` ngày (mặc định 14). Quá hạn thì xóa bước,
+    phiên vẫn còn yêu cầu, kết quả, câu trả lời và báo "đã dọn chi tiết".
+  - **Phiên**: giữ `AGENT_SESSION_RUN_RETENTION_DAYS` ngày (mặc định 90,
+    không ngắn hơn tầng bước, tối đa 365). Quá hạn thì xóa hẳn.
+- Mỗi tenant chỉnh được 2 số này trên trang (nút **Lưu trữ**, cần quyền ghi
+  `ai_agent_management` và `sales_agent_management` vì áp dụng cả phiên Sales).
+  Lưu trong `app_settings`, khóa
+  `agent_session_retention`. Để 0 là dùng mặc định của máy chủ.
+- Phiên đang chạy (chưa quá 15 phút không cập nhật) và tác vụ trình duyệt chưa
+  xong (đang chờ, đang chạy, chờ duyệt, chờ kiểm tra) không bao giờ bị dọn hay xóa.
+- Xóa tay trên trang: nút xóa trong chi tiết phiên, chọn nhiều phiên rồi
+  **Xóa đã chọn**, hoặc **Xóa theo bộ lọc** (xóa các phiên khớp bộ lọc hiện tại
+  và cũ hơn mốc đã chọn; trang đếm trước rồi mới hỏi xác nhận). Cần quyền ghi
+  `ai_agent_management`; phiên của Sales agent cần thêm quyền ghi
+  `sales_agent_management`. Mỗi lần xóa ghi vào nhật ký hoạt động
+  (`agent_sessions.delete`).
+- Ảnh chụp và file của tác vụ trình duyệt do browser runner giữ, theo
+  `BROWSER_MCP_RETENTION_HOURS`; app không xóa các file này.
+- Nguồn phiên mới chỉ cần cài `agentsession.Pruner` (dọn theo chính sách) và
+  `agentsession.Deleter` (xóa tay), rồi `RegisterPruner` lúc khởi động.
 
 ## API
 
@@ -55,3 +79,12 @@ trình duyệt" cũ; link cũ `?tab=browser-tasks` vẫn mở đúng tab mới.
   trả `{sessions, next, sources}`. `state`: `active`, `attention`, `done`, `failed`.
 - `GET /api/v1/tenants/:id/agent-sessions/:sessionId` trả `{session, events}`.
   `sessionId` có dạng `run:<id>` hoặc `browser:<taskId>`.
+- `DELETE /api/v1/tenants/:id/agent-sessions/:sessionId`: xóa 1 phiên. 404 khi
+  không thấy, 409 `agent_session_not_deletable` khi phiên đang chạy hoặc thiếu quyền.
+- `POST /api/v1/tenants/:id/agent-sessions/delete` body `{ids}` (tối đa 200) trả
+  `{deleted, kept}`.
+- `POST /api/v1/tenants/:id/agent-sessions/delete-matching?source=&state=&agent=&q=&before=&dry_run=1`
+  xóa (hoặc chỉ đếm với `dry_run`) tối đa 5000 phiên khớp bộ lọc, cũ hơn `before`
+  (bắt buộc). Trả `{count, more}`.
+- `GET|PUT /api/v1/tenants/:id/agent-sessions/retention` đọc/lưu
+  `{steps_days, runs_days}`; trả `{policy, default, custom, max_days}`.

@@ -49,11 +49,17 @@ func (r Recorded) visible(v Viewer) bool {
 	return r.Permission == "" || v.Allowed(r.Permission, "r")
 }
 
-// hiddenKinds lists the agent kinds this viewer may not read.
-func (r Recorded) hiddenKinds(v Viewer) []string {
+// writable: the viewer may delete runs ("w", as the page's other actions).
+func (r Recorded) writable(v Viewer) bool {
+	return r.Permission == "" || v.Allowed(r.Permission, "w")
+}
+
+// hiddenKinds lists the agent kinds whose runs this viewer may not read
+// (action "r") or delete ("w").
+func (r Recorded) hiddenKinds(v Viewer, action string) []string {
 	var kinds []string
 	for kind, permission := range r.KindPermissions {
-		if !v.Allowed(permission, "r") {
+		if !v.Allowed(permission, action) {
 			kinds = append(kinds, kind)
 		}
 	}
@@ -61,12 +67,13 @@ func (r Recorded) hiddenKinds(v Viewer) []string {
 	return kinds
 }
 
-// scope keeps the runs of agents the viewer may read: runs with no agent,
-// and runs of a live agent whose kind is not hidden. A run is judged by the
-// agent id it recorded (the writer resolves a Langflow run's key to it), so
-// an agent that reuses a deleted agent's key never opens its runs.
-func (r Recorded) scope(ctx context.Context, db *gorm.DB, v Viewer) *gorm.DB {
-	kinds := r.hiddenKinds(v)
+// scope keeps the runs of agents the viewer may read ("r") or delete
+// ("w"): runs with no agent, and runs of a live agent whose kind is not
+// hidden. A run is judged by the agent id it recorded (the writer resolves
+// a Langflow run's key to it), so an agent that reuses a deleted agent's
+// key never opens its runs.
+func (r Recorded) scope(ctx context.Context, db *gorm.DB, v Viewer, action string) *gorm.DB {
+	kinds := r.hiddenKinds(v, action)
 	if len(kinds) == 0 {
 		return db
 	}
@@ -75,13 +82,40 @@ func (r Recorded) scope(ctx context.Context, db *gorm.DB, v Viewer) *gorm.DB {
 	return db.Where("(agent_id = '' AND agent_key = '') OR agent_id IN (?)", allowed)
 }
 
+// deleteCheck tells which runs the viewer may delete now: nil when it may
+// not delete any. A run still at work is kept (the writer would recreate
+// it); a stale one (interrupted) may go.
+func (r Recorded) deleteCheck(ctx context.Context, v Viewer) (func(models.AgentSession) bool, error) {
+	if !r.writable(v) {
+		return nil, nil
+	}
+	var agents map[string]bool
+	if kinds := r.hiddenKinds(v, "w"); len(kinds) > 0 {
+		var ids []string
+		if err := r.DB.WithContext(ctx).Model(&models.AIAgent{}).Where("tenant_id = ? AND kind NOT IN ?", v.TenantID, kinds).
+			Pluck("id", &ids).Error; err != nil {
+			return nil, err
+		}
+		agents = make(map[string]bool, len(ids))
+		for _, id := range ids {
+			agents[id] = true
+		}
+	}
+	return func(row models.AgentSession) bool {
+		if row.Status == StatusRunning && time.Since(row.UpdatedAt) <= staleAfter {
+			return false
+		}
+		return agents == nil || (row.AgentID == "" && row.AgentKey == "") || agents[row.AgentID]
+	}, nil
+}
+
 func (r Recorded) List(ctx context.Context, v Viewer, q Query) ([]Session, error) {
 	if r.DB == nil || !r.visible(v) {
 		return nil, nil
 	}
 	db := r.DB.WithContext(ctx).Model(&models.AgentSession{}).
 		Omit("brief", "answer").Where("tenant_id = ?", v.TenantID)
-	db = r.scope(ctx, db, v)
+	db = r.scope(ctx, db, v, "r")
 	switch q.Source {
 	case "":
 	case SourceChat:
@@ -124,10 +158,15 @@ func (r Recorded) List(ctx context.Context, v Viewer, q Query) ([]Session, error
 	if err != nil {
 		return nil, err
 	}
+	deletable, err := r.deleteCheck(ctx, v)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Session, 0, len(rows))
 	for _, row := range rows {
 		s := recordedSession(row)
 		s.CaseIDs = links[row.ID]
+		s.Deletable = deletable != nil && deletable(row)
 		out = append(out, s)
 	}
 	return out, nil
@@ -138,7 +177,7 @@ func (r Recorded) Get(ctx context.Context, v Viewer, id string) (*Session, []Eve
 		return nil, nil, ErrNotFound
 	}
 	var row models.AgentSession
-	err := r.scope(ctx, r.DB.WithContext(ctx).Where("tenant_id = ? AND id = ?", v.TenantID, id), v).Take(&row).Error
+	err := r.scope(ctx, r.DB.WithContext(ctx).Where("tenant_id = ? AND id = ?", v.TenantID, id), v, "r").Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil, ErrNotFound
 	}
@@ -154,9 +193,14 @@ func (r Recorded) Get(ctx context.Context, v Viewer, id string) (*Session, []Eve
 		Order("at, id").Limit(maxEventsShown).Find(&rows).Error; err != nil {
 		return nil, nil, err
 	}
+	deletable, err := r.deleteCheck(ctx, v)
+	if err != nil {
+		return nil, nil, err
+	}
 	s := recordedSession(row)
 	s.Brief, s.Answer = row.Brief, row.Answer
 	s.CaseIDs = links[row.ID]
+	s.Deletable = deletable != nil && deletable(row)
 	events := make([]EventView, 0, len(rows))
 	for _, e := range rows {
 		events = append(events, EventView{
@@ -197,6 +241,7 @@ func recordedSession(row models.AgentSession) Session {
 		Agent:        AgentRef{ID: row.AgentID, Key: row.AgentKey, Model: row.Model, Tier: row.Tier},
 		CustomerCode: row.CustomerCode, Works: []Work{}, ToolCalls: row.ToolCalls, ToolErrors: row.ToolErrors,
 		StartedAt: row.StartedAt, UpdatedAt: row.UpdatedAt, EndedAt: row.EndedAt, ZaloGroupID: row.ZaloGroupID,
+		StepsPruned: row.StepsPrunedAt != nil,
 	}
 	if s.Title == "" {
 		s.Title = TitleOf(row.Brief)

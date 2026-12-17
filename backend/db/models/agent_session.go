@@ -13,7 +13,7 @@ import "time"
 // (another HTTP request for Langflow) write to the same session.
 type AgentSession struct {
 	ID       string `gorm:"type:char(32);primaryKey"`
-	TenantID string `gorm:"type:char(36);not null;index:idx_agent_session_recent,priority:1"`
+	TenantID string `gorm:"type:char(36);not null;index:idx_agent_session_recent,priority:1;index:idx_agent_session_steps,priority:1"`
 	// Source: chat | console (open set: a new kind of run adds its own).
 	Source  string `gorm:"type:varchar(24);not null;default:''"`
 	Runtime string `gorm:"type:varchar(24);not null;default:''"`
@@ -46,7 +46,10 @@ type AgentSession struct {
 	CostUSD         *float64
 	StartedAt       time.Time  `gorm:"type:datetime(3);not null"`
 	EndedAt         *time.Time `gorm:"type:datetime(3)"`
-	UpdatedAt       time.Time  `gorm:"type:datetime(3);not null;index:idx_agent_session_recent,priority:2;index:idx_agent_session_prune"`
+	UpdatedAt       time.Time  `gorm:"type:datetime(3);not null;index:idx_agent_session_recent,priority:2;index:idx_agent_session_prune;index:idx_agent_session_steps,priority:3"`
+	// StepsPrunedAt is when retention dropped the run's steps (its events);
+	// the run itself stays for the longer runs tier (agentsession.Policy).
+	StepsPrunedAt *time.Time `gorm:"type:datetime(3);index:idx_agent_session_steps,priority:2"`
 }
 
 // AgentSessionEvent is one readable step of an AgentSession: the request,

@@ -70,6 +70,10 @@ export interface AgentSession {
   target?: { url?: string }
   plan?: SessionPlanItem[]
   actions?: SessionAction[]
+  // The viewer may delete this run now (ended, and theirs to manage).
+  deletable?: boolean
+  // Retention dropped the run's steps; its request and outcome remain.
+  steps_pruned?: boolean
 }
 
 export interface SessionEvent {
@@ -107,4 +111,25 @@ export interface BrowserGrant {
   agent_id: string
   entries: string[]
   open_sites?: boolean
+}
+
+// How long a tenant keeps runs (GET/PUT /agent-sessions/retention): steps
+// (reasoning, tool calls, browser log) first, then the run itself.
+export interface RetentionPolicy {
+  steps_days: number
+  runs_days: number
+}
+
+export interface RetentionView {
+  policy: RetentionPolicy
+  default: RetentionPolicy
+  custom: boolean
+  max_days: number
+}
+
+// POST /agent-sessions/delete-matching: how many runs it removed (or would,
+// with dry_run), and whether more match past the cap.
+export interface BulkDelete {
+  count: number
+  more?: boolean
 }
