@@ -66,15 +66,15 @@ func TestPersonalZaloIdentityLinksMySQL(t *testing.T) {
 		}
 	}
 	staff := models.ZaloWhitelist{ID: "oa-staff", TenantID: channel.TenantID, ChannelID: oa.ID,
-		ZaloUserID: "456", Name: "Nhân viên OA", Status: "active", VerifyToken: "must-not-leak"}
+		ZaloUserID: "456", Name: "Nhân viên OA", Avatar: "https://cdn.example.test/staff.jpg", Status: "active", VerifyToken: "must-not-leak"}
 	localStaff := models.ZaloWhitelist{ID: "personal-staff", TenantID: channel.TenantID, ChannelID: channel.ID,
-		ZaloUserID: "789", Name: "Nhân viên cá nhân", Status: "active"}
+		ZaloUserID: "789", Name: "Nhân viên cá nhân", Avatar: "http://cdn.example.test/unsafe.jpg", Status: "active"}
 	for _, employee := range []models.ZaloWhitelist{staff, localStaff} {
 		if err := database.Create(&employee).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	customer := models.ZaloCustomer{ID: "approved-customer", TenantID: channel.TenantID, ZaloUserID: "456", Name: "Khách", Status: "approved", CustomerCode: "KH01"}
+	customer := models.ZaloCustomer{ID: "approved-customer", TenantID: channel.TenantID, ZaloUserID: "456", Name: "Khách", Avatar: "https://cdn.example.test/customer.jpg", Status: "approved", CustomerCode: "KH01"}
 	otherCustomer := models.ZaloCustomer{ID: "foreign-customer", TenantID: "other-tenant", Name: "Khách khác", Status: "approved", CustomerCode: "KH02"}
 	pendingCustomer := models.ZaloCustomer{ID: "pending-customer", TenantID: channel.TenantID, Name: "Khách chờ", Status: "pending_approval"}
 	for _, client := range []models.ZaloCustomer{customer, otherCustomer, pendingCustomer} {
@@ -144,6 +144,7 @@ func TestPersonalZaloIdentityLinksMySQL(t *testing.T) {
 	call(http.MethodPost, path, "admin", `{"kind":"customer","target_id":"pending-customer"}`, http.StatusNotFound)
 	options := call(http.MethodGet, path+"/options", "owner", "", http.StatusOK).Body.String()
 	if !strings.Contains(options, `"pairing_enabled":true`) || !strings.Contains(options, staff.ID) || !strings.Contains(options, customer.ID) || strings.Contains(options, staff.VerifyToken) ||
+		!strings.Contains(options, staff.Avatar) || !strings.Contains(options, customer.Avatar) || strings.Contains(options, localStaff.Avatar) ||
 		strings.Contains(options, otherCustomer.ID) || strings.Contains(options, pendingCustomer.ID) {
 		t.Fatalf("incorrect eligible identities: %s", options)
 	}

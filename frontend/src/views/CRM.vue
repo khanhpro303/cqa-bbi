@@ -264,7 +264,7 @@
                   @click="openOwnersDialog(g)">
                   {{ t('crm_directory_owners') }}<span v-if="g.owner_count" class="ms-1">({{ g.owner_count }})</span>
                 </v-btn>
-                <v-btn prepend-icon="mdi-shield-lock-outline" variant="text" title="Phân quyền Endpoint & Sơ đồ live"
+                <v-btn prepend-icon="mdi-shield-lock-outline" variant="text" :title="t('crm_directory_permissions')"
                   @click="openGroupPermissionsDialog(g)">{{ t('crm_directory_permissions') }}</v-btn>
                 <v-btn v-if="canEditCRM && isOwnerOrAdmin && (g.zalo_group_id || g.needs_management_explicit)"
                   :prepend-icon="g.needs_management_explicit ? 'mdi-briefcase-minus-outline' : 'mdi-briefcase-plus-outline'"
@@ -1455,209 +1455,154 @@
       </v-card>
     </v-dialog>
 
-    <!-- Dialog 7: Phân quyền Endpoint & Sơ đồ tương tác dữ liệu live -->
+    <!-- Dialog 7: Phân quyền ERP -->
     <v-dialog v-model="permsDialog" max-width="1100" scrollable>
-      <v-card class="cqa-dialog">
+      <v-card class="cqa-dialog permissions-dialog">
         <v-card-title>
           <v-icon>mdi-shield-lock-outline</v-icon>
-          <span>{{ $t('crm_group_perms_title') }} <span class="text-primary">{{ activeGroupForPerms?.name }}</span></span>
+          <span class="permission-title">{{ $t('crm_group_perms_title') }}
+            <span class="text-primary">{{ activeGroupForPerms?.name }}</span>
+          </span>
         </v-card-title>
 
         <v-card-text>
-          <v-row class="align-stretch">
-            <!-- Top: Table of endpoints -->
-            <v-col cols="12" class="d-flex flex-column">
-              <h3 class="cqa-panel-title">{{ $t('erp_endpoints_title') }}</h3>
-              <v-card variant="flat" class="cqa-panel flex-grow-1 d-flex flex-column justify-space-between">
-                <div>
-                  <v-table density="compact">
-                    <thead>
-                      <tr>
-                        <th style="width:26%">{{ $t('erp_endpoint_resource') }}</th>
-                        <th style="width:10%" class="text-center">{{ $t('erp_endpoint_enabled') }}</th>
-                        <th style="width:18%">{{ $t('erp_endpoint_scope') }}</th>
-                        <th style="width:23%">{{ $t('erp_endpoint_groups') }}</th>
-                        <th style="width:23%">{{ $t('erp_endpoint_brands') }}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="ep in groupEndpoints" :key="ep.resource">
-                        <td class="text-caption font-weight-bold">{{ resourceLabel(ep.resource) }}</td>
-                        <td class="text-center">
-                          <v-switch
-                            v-model="ep.is_enabled"
-                            color="primary"
-                            density="compact"
-                            hide-details
-                            :disabled="!canEditGroupBotERP"
-                          />
-                        </td>
-                        <td>
-                          <v-select
-                            v-model="ep.scope_type"
-                            :items="scopeOptions"
-                            density="compact"
-                            variant="plain"
-                            hide-details
-                            disabled
-                            style="font-size:0.75rem"
-                          />
-                        </td>
-                        <td>
-                          <v-select
-                            v-if="ep.resource === 'products' || ep.resource === 'inventory'"
-                            v-model="ep.product_groups_arr"
-                            :items="listTenNhomVthh"
-                            multiple
-                            density="compact"
-                            variant="plain"
-                            hide-details
-                            :disabled="!ep.is_enabled || !canEditGroupBotERP"
-                            placeholder="Chọn nhóm..."
-                            style="font-size:0.75rem; min-width: 90px;"
+          <GroupPermissionFlow v-if="loadingGroupEndpoints || currentGroupPreview" :endpoints="groupEndpoints"
+            :loading="loadingGroupEndpoints" :label="resourceLabel" />
+          <v-alert v-else type="error" variant="tonal" density="compact" role="alert">
+            {{ $t('crm_load_perms_error') }}
+          </v-alert>
+          <h3 v-if="currentGroupPreview" class="cqa-panel-title">{{ $t('erp_endpoints_title') }}</h3>
+          <v-card v-if="currentGroupPreview" variant="flat" class="cqa-panel">
+            <v-table density="compact" class="permission-table">
+              <thead>
+                <tr>
+                  <th style="width:26%">{{ $t('erp_endpoint_resource') }}</th>
+                  <th style="width:10%" class="text-center">{{ $t('erp_endpoint_enabled') }}</th>
+                  <th style="width:18%">{{ $t('erp_endpoint_scope') }}</th>
+                  <th style="width:23%">{{ $t('erp_endpoint_groups') }}</th>
+                  <th style="width:23%">{{ $t('erp_endpoint_brands') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="ep in groupEndpoints" :key="ep.resource"
+                  :class="{ 'has-filters': ep.resource === 'products' || ep.resource === 'inventory' }">
+                  <td>
+                    <div class="resource-name">
+                      <v-icon size="18">{{ resourceIcons[ep.resource] || 'mdi-database-outline' }}</v-icon>
+                      {{ resourceLabel(ep.resource) }}
+                    </div>
+                  </td>
+                  <td class="text-center">
+                    <v-switch
+                      v-model="ep.is_enabled"
+                      :aria-label="resourceLabel(ep.resource)"
+                      color="primary"
+                      density="compact"
+                      hide-details
+                      :disabled="!canEditGroupBotERP"
+                    />
+                  </td>
+                  <td>
+                    <span class="permission-scope">
+                      <v-icon size="14">mdi-lock-outline</v-icon>
+                      {{ $t('erp_scope_own') }}
+                    </span>
+                  </td>
+                  <td>
+                    <v-select
+                      v-if="ep.resource === 'products' || ep.resource === 'inventory'"
+                      v-model="ep.product_groups_arr"
+                      :items="listTenNhomVthh"
+                      multiple
+                      density="compact"
+                      variant="plain"
+                      hide-details
+                      :disabled="!ep.is_enabled || !canEditGroupBotERP"
+                      :placeholder="$t('crm_flow_pick_groups')"
+                      :aria-label="$t('erp_endpoint_groups') + ' · ' + resourceLabel(ep.resource)"
+                      style="font-size:0.75rem; min-width: 90px;"
+                    >
+                      <template #selection="{ index }">
+                        <span
+                          v-if="index === 0"
+                          class="text-truncate"
+                          :title="ep.product_groups_arr.join(', ')"
+                          style="max-width: 100%; display: inline-block;"
+                        >
+                          <v-chip
+                            size="small"
+                            color="indigo"
+                            variant="flat"
+                            class="ma-0 font-weight-bold"
                           >
-                            <template #selection="{ index }">
-                              <span
-                                v-if="index === 0"
-                                class="text-truncate"
-                                :title="ep.product_groups_arr.join(', ')"
-                                style="max-width: 100%; display: inline-block;"
-                              >
-                                <v-chip
-                                  size="x-small"
-                                  color="indigo-lighten-1"
-                                  variant="flat"
-                                  class="ma-0 font-weight-bold"
-                                >
-                                  {{ ep.product_groups_arr.length > 1 ? `(${ep.product_groups_arr.length})` : ep.product_groups_arr[0] }}
-                                </v-chip>
-                              </span>
-                            </template>
-                          </v-select>
-                          <span v-else class="text-caption text-grey">—</span>
-                        </td>
-                        <td>
-                          <template v-if="ep.resource === 'products' || ep.resource === 'inventory'">
-                            <v-checkbox
-                              v-model="ep.all_brands"
-                              density="compact"
-                              hide-details
-                              :disabled="!ep.is_enabled || !canEditGroupBotERP"
-                              :label="$t('erp_endpoint_all_brands')"
-                              class="brand-all-checkbox"
-                              @update:model-value="(v: boolean | null) => { if (v) ep.brands_arr = [] }"
-                            />
-                            <v-select
-                              v-if="!ep.all_brands"
-                              v-model="ep.brands_arr"
-                              :items="listNhanHieu"
-                              multiple
-                              density="compact"
-                              variant="plain"
-                              hide-details
-                              :disabled="!ep.is_enabled || !canEditGroupBotERP"
-                              placeholder="Chọn nhãn hiệu..."
-                              class="brand-select"
-                              style="font-size:0.75rem; min-width: 90px;"
+                            {{ ep.product_groups_arr.length > 1 ? $t('crm_flow_groups', { count: ep.product_groups_arr.length }) : ep.product_groups_arr[0] }}
+                          </v-chip>
+                        </span>
+                      </template>
+                    </v-select>
+                    <span v-else class="text-caption text-grey">—</span>
+                  </td>
+                  <td>
+                    <template v-if="ep.resource === 'products' || ep.resource === 'inventory'">
+                      <v-checkbox
+                        v-model="ep.all_brands"
+                        density="compact"
+                        hide-details
+                        :disabled="!ep.is_enabled || !canEditGroupBotERP"
+                        :label="$t('erp_endpoint_all_brands')"
+                        class="brand-all-checkbox"
+                        @update:model-value="(v: boolean | null) => { if (v) ep.brands_arr = [] }"
+                      />
+                      <v-select
+                        v-if="!ep.all_brands"
+                        v-model="ep.brands_arr"
+                        :items="listNhanHieu"
+                        multiple
+                        density="compact"
+                        variant="plain"
+                        hide-details
+                        :disabled="!ep.is_enabled || !canEditGroupBotERP"
+                        :placeholder="$t('crm_flow_pick_brands')"
+                        :aria-label="$t('erp_endpoint_brands') + ' · ' + resourceLabel(ep.resource)"
+                        class="brand-select"
+                        style="font-size:0.75rem; min-width: 90px;"
+                      >
+                        <template #selection="{ index }">
+                          <span
+                            v-if="index === 0"
+                            class="text-truncate"
+                            :title="ep.brands_arr.join(', ')"
+                            style="max-width: 100%;"
+                          >
+                            <v-chip
+                              size="small"
+                              color="teal"
+                              variant="flat"
+                              class="ma-0 font-weight-bold"
                             >
-                              <template #selection="{ index }">
-                                <span
-                                  v-if="index === 0"
-                                  class="text-truncate"
-                                  :title="ep.brands_arr.join(', ')"
-                                  style="max-width: 100%;"
-                                >
-                                  <v-chip
-                                    size="x-small"
-                                    color="teal-lighten-1"
-                                    variant="flat"
-                                    class="ma-0 font-weight-bold"
-                                  >
-                                    {{ ep.brands_arr.length > 1 ? `(${ep.brands_arr.length})` : ep.brands_arr[0] }}
-                                  </v-chip>
-                                </span>
-                              </template>
-                            </v-select>
-                          </template>
-                          <span v-else class="text-caption text-grey">—</span>
-                        </td>
-                      </tr>
-                    </tbody>
-                  </v-table>
-                </div>
-                <div v-if="canEditGroupBotERP || loadingGroupEndpoints" class="cqa-panel-foot">
-                  <v-btn v-if="canEditGroupBotERP" size="small" color="primary" variant="flat" :loading="savingGroupEndpoints" @click="saveGroupEndpoints">
-                    <v-icon start size="small">mdi-content-save-outline</v-icon>
-                    {{ $t('erp_save_endpoints') }}
-                  </v-btn>
-                  <v-progress-circular v-if="loadingGroupEndpoints" indeterminate size="16" width="2" color="primary" />
-                </div>
-              </v-card>
-            </v-col>
-
-            <!-- Bottom: Sơ đồ tương tác dữ liệu Live -->
-            <v-col cols="12" class="d-flex flex-column">
-              <h3 class="cqa-panel-title">{{ $t('crm_live_flow_title') }}</h3>
-              <div class="erp-visual-graph cqa-panel pa-6 d-flex flex-column justify-center align-center flex-grow-1" style="min-height: 250px;">
-                <div class="d-flex flex-row justify-space-between align-center w-100 my-auto">
-                  <!-- Node Left: CRM Group -->
-                  <div class="graph-node graph-node-card pa-3 text-center rounded-xl elevation-2 border-2" :style="{ width: '130px', borderColor: '#3f51b5' }">
-                    <v-icon color="primary" size="small" class="mb-1">mdi-account-group</v-icon>
-                    <div class="text-caption font-weight-bold text-truncate" style="max-width: 110px;">{{ activeGroupForPerms?.name }}</div>
-                    <div class="text-grey text-caption" style="font-size: 0.6rem !important">{{ $t('crm_groups') }}</div>
-                  </div>
-
-                  <!-- Path Left-to-Center -->
-                  <div class="graph-arrow flex-grow-1 mx-2 position-relative text-center d-flex align-center justify-center">
-                    <div class="arrow-line animated-flow"></div>
-                    <v-icon class="arrow-tip" color="indigo" size="20">mdi-chevron-right</v-icon>
-                  </div>
-
-                  <!-- Node Center: CQA Gateway Checks -->
-                  <div class="graph-node graph-node-card pa-3 text-center rounded-xl elevation-2 border-2" :style="{ width: '160px', borderColor: '#4caf50' }">
-                    <v-icon color="success" size="small" class="mb-1">mdi-shield-check-outline</v-icon>
-                    <div class="text-caption font-weight-bold" style="font-size: 0.7rem !important">Gateway (Group Scopes)</div>
-                    <div class="mt-1 d-flex justify-center ga-1 flex-wrap">
-                      <v-chip size="x-small" :color="isGroupEndpointEnabled('products') ? 'success' : 'grey-lighten-2'">Prod</v-chip>
-                      <v-chip size="x-small" :color="isGroupEndpointEnabled('inventory') ? 'success' : 'grey-lighten-2'">Stock</v-chip>
-                      <v-chip size="x-small" :color="isGroupEndpointEnabled('orders') ? 'success' : 'grey-lighten-2'">Ord</v-chip>
-                      <v-chip size="x-small" :color="isGroupEndpointEnabled('customers') ? 'success' : 'grey-lighten-2'">Cust</v-chip>
-                      <v-chip size="x-small" :color="isGroupEndpointEnabled('debt') ? 'success' : 'grey-lighten-2'">Debt</v-chip>
-                    </div>
-                  </div>
-
-                  <!-- Path Center-to-Right -->
-                  <div class="graph-arrow flex-grow-1 mx-2 position-relative text-center d-flex align-center justify-center">
-                    <div class="arrow-line" :class="{ 'animated-flow-success': hasAnyGroupEndpointEnabled() }"></div>
-                    <v-icon class="arrow-tip" :color="hasAnyGroupEndpointEnabled() ? 'success' : 'grey'" size="20">mdi-chevron-right</v-icon>
-                  </div>
-
-                  <!-- Node Right: Cloudify ERP -->
-                  <div class="graph-node graph-node-card pa-3 text-center rounded-xl elevation-2 border-2" :style="{ width: '120px', borderColor: hasAnyGroupEndpointEnabled() ? '#ff9800' : '#9e9e9e' }">
-                    <v-icon :color="hasAnyGroupEndpointEnabled() ? 'warning' : 'grey'" size="small" class="mb-1">mdi-server-network</v-icon>
-                    <div class="text-caption font-weight-bold" :class="{ 'text-grey': !hasAnyGroupEndpointEnabled() }">Cloudify ERP</div>
-                    <div class="text-grey text-caption text-truncate" style="font-size: 0.6rem !important; max-width: 100px;" v-if="isGroupEndpointEnabled('products') && getGroupProductGroups('products')" :title="`Sản phẩm: ${getGroupProductGroups('products')}`">
-                      Lọc SP: {{ getGroupProductGroups('products') }}
-                    </div>
-                    <div class="text-grey text-caption text-truncate" style="font-size: 0.6rem !important; max-width: 100px;" v-if="isGroupEndpointEnabled('inventory') && getGroupProductGroups('inventory')" :title="`Tồn kho: ${getGroupProductGroups('inventory')}`">
-                      Lọc Kho: {{ getGroupProductGroups('inventory') }}
-                    </div>
-                    <div class="text-grey text-caption text-truncate" style="font-size: 0.6rem !important; max-width: 100px;" v-if="isGroupEndpointEnabled('products') && getGroupBrands('products')" :title="`Nhãn hiệu SP: ${getGroupBrands('products')}`">
-                      NH SP: {{ getGroupBrands('products') }}
-                    </div>
-                    <div class="text-grey text-caption text-truncate" style="font-size: 0.6rem !important; max-width: 100px;" v-if="isGroupEndpointEnabled('inventory') && getGroupBrands('inventory')" :title="`Nhãn hiệu Kho: ${getGroupBrands('inventory')}`">
-                      NH Kho: {{ getGroupBrands('inventory') }}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </v-col>
-          </v-row>
+                              {{ ep.brands_arr.length > 1 ? $t('crm_flow_brands', { count: ep.brands_arr.length }) : ep.brands_arr[0] }}
+                            </v-chip>
+                          </span>
+                        </template>
+                      </v-select>
+                    </template>
+                    <span v-else class="text-caption text-grey">—</span>
+                  </td>
+                </tr>
+              </tbody>
+            </v-table>
+          </v-card>
         </v-card-text>
 
         <v-card-actions>
+          <v-btn v-if="canEditGroupBotERP && currentGroupPreview"
+            color="primary" variant="flat" :loading="savingGroupEndpoints" @click="saveGroupEndpoints">
+            <v-icon start size="small">mdi-content-save-outline</v-icon>
+            {{ $t('erp_save_endpoints') }}
+          </v-btn>
+          <v-progress-circular v-if="loadingGroupEndpoints" indeterminate size="16" width="2" color="primary" />
           <v-spacer />
-          <v-btn color="primary" variant="flat" @click="permsDialog = false">{{ $t('mcp_close') }}</v-btn>
+          <v-btn variant="text" @click="permsDialog = false">{{ $t('mcp_close') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -1818,6 +1763,7 @@ import { useChannelStore } from '../stores/channels'
 import { useAuthStore } from '../stores/auth'
 import api from '../api'
 import { useQueuedRefresh, useTenantEvents } from '../composables/useTenantEvents'
+import GroupPermissionFlow from '../components/erp-permissions/GroupPermissionFlow.vue'
 import ProductGroupRequiredModal from '../components/erp-permissions/ProductGroupRequiredModal.vue'
 import CampaignList from '../components/crm-campaigns/CampaignList.vue'
 import CampaignDashboard from '../components/crm-campaigns/CampaignDashboard.vue'
@@ -3197,6 +3143,11 @@ const permsDialog = ref(false)
 const activeGroupForPerms = ref<any>(null)
 const groupEndpoints = ref<any[]>([])
 const loadingGroupEndpoints = ref(false)
+const currentGroupPreview = computed(() => {
+  const groupId = activeGroupForPerms.value?.id
+  return !loadingGroupEndpoints.value && Boolean(groupId) && groupEndpoints.value.length > 0 &&
+    groupEndpoints.value.every(ep => ep.group_id === groupId)
+})
 const savingGroupEndpoints = ref(false)
 const groupFilterModal = ref(false)
 const missingGroupResources = ref<string[]>([])
@@ -3267,25 +3218,19 @@ function copyAnalysis() {
   showSnack('Đã sao chép báo cáo vào clipboard', 'success')
 }
 
-const scopeOptions = [
-  { title: 'Tất cả', value: 'all' },
-  { title: 'Của họ (OWN)', value: 'own' },
-  { title: 'Phân công (ASSIGNED)', value: 'assigned' },
-]
-
-const resourceLabels: Record<string, string> = {
-  products: '🛍 Sản phẩm',
-  inventory: '📦 Tồn kho',
-  orders: '📋 Đơn hàng',
-  customers: '👥 Khách hàng',
-  debt: '💰 Công nợ',
-  order_create: '🛒 Tạo đơn (chatbot)',
-  order_update: '✏️ Sửa đơn (chatbot)',
-  order_cancel: '🚫 Huỷ đơn (chatbot)',
+const resourceIcons: Record<string, string> = {
+  products: 'mdi-shopping-outline',
+  inventory: 'mdi-package-variant-closed',
+  orders: 'mdi-clipboard-text-outline',
+  customers: 'mdi-account-multiple-outline',
+  debt: 'mdi-wallet-outline',
+  order_create: 'mdi-cart-plus',
+  order_update: 'mdi-square-edit-outline',
+  order_cancel: 'mdi-cancel',
 }
 
 function resourceLabel(r: string): string {
-  return resourceLabels[r] || r
+  return resourceIcons[r] ? t(`erp_resource_${r}`) : r
 }
 
 const ownersDialog = ref(false)
@@ -3328,10 +3273,15 @@ async function fetchListNhanHieu() {
   }
 }
 
+// The dialog can reopen before a previous group's response arrives.
+let groupEndpointsRequest = 0
 async function loadGroupEndpoints(groupId: string) {
+  const request = ++groupEndpointsRequest
   loadingGroupEndpoints.value = true
+  groupEndpoints.value = []
   try {
     const { data } = await api.get(`/tenants/${tenantId.value}/crm/groups/${groupId}/erp/endpoints`)
+    if (request !== groupEndpointsRequest) return
     groupEndpoints.value = (data.endpoints || []).map((ep: any) => {
       const groupsArr = ep.product_groups
         ? ep.product_groups.split(',').map((g: string) => g.trim()).filter((g: string) => g)
@@ -3349,14 +3299,19 @@ async function loadGroupEndpoints(groupId: string) {
       }
     })
   } catch (err) {
-    showSnack(t('crm_load_perms_error'), 'error')
+    if (request === groupEndpointsRequest) showSnack(t('crm_load_perms_error'), 'error')
   } finally {
-    loadingGroupEndpoints.value = false
+    if (request === groupEndpointsRequest) loadingGroupEndpoints.value = false
   }
 }
 
 async function saveGroupEndpoints() {
-  if (!canEditGroupBotERP.value) return
+  const groupId = activeGroupForPerms.value?.id
+  const tenant = tenantId.value
+  const request = groupEndpointsRequest
+  if (!canEditGroupBotERP.value || !currentGroupPreview.value || savingGroupEndpoints.value || !groupId) return
+  const isCurrent = () => permsDialog.value && activeGroupForPerms.value?.id === groupId &&
+    tenantId.value === tenant && groupEndpointsRequest === request
   // Block save when an enabled product/inventory endpoint has no VTHH filter.
   const missing = findEndpointsMissingGroups(groupEndpoints.value)
   if (missing.length > 0) {
@@ -3390,43 +3345,16 @@ async function saveGroupEndpoints() {
       delete epCopy.brands_arr
       return epCopy
     })
-    await api.put(`/tenants/${tenantId.value}/crm/groups/${activeGroupForPerms.value.id}/erp/endpoints`, {
-      endpoints: payload
-    })
-    showSnack(t('crm_save_perms_success'), 'success')
-    // Reload endpoints from database to sync frontend state and Live Diagram visual state
-    await loadGroupEndpoints(activeGroupForPerms.value.id)
+    await api.put(`/tenants/${tenant}/crm/groups/${groupId}/erp/endpoints`, { endpoints: payload })
+    if (isCurrent()) {
+      showSnack(t('crm_save_perms_success'), 'success')
+      await loadGroupEndpoints(groupId)
+    }
   } catch (err: any) {
-    showSnack(err.response?.data?.error || t('error'), 'error')
+    if (isCurrent()) showSnack(err.response?.data?.error || t('error'), 'error')
   } finally {
     savingGroupEndpoints.value = false
   }
-}
-
-function isGroupEndpointEnabled(resource: string): boolean {
-  const ep = groupEndpoints.value.find(e => e.resource === resource)
-  return ep ? ep.is_enabled : false
-}
-
-function hasAnyGroupEndpointEnabled(): boolean {
-  return groupEndpoints.value.some(e => e.is_enabled)
-}
-
-function getGroupProductGroups(resource: string): string {
-  const ep = groupEndpoints.value.find(e => e.resource === resource)
-  if (!ep) return ''
-  if (ep.product_groups_arr) {
-    return ep.product_groups_arr.join(', ')
-  }
-  return ep.product_groups || ''
-}
-
-function getGroupBrands(resource: string): string {
-  const ep = groupEndpoints.value.find(e => e.resource === resource)
-  if (!ep) return ''
-  if (ep.all_brands) return t('erp_endpoint_all_brands')
-  if (ep.brands_arr && ep.brands_arr.length) return ep.brands_arr.join(', ')
-  return ep.brands || ''
 }
 </script>
 
@@ -3756,75 +3684,50 @@ function getGroupBrands(resource: string): string {
   background-color: #252525;
   border-color: #333333 !important;
 }
-.erp-visual-graph {
-  background: var(--cqa-tint) !important;
-  transition: all 0.3s ease;
-}
-.v-theme--dark .erp-visual-graph {
-  background-color: #1a1a1a;
-  border-color: #333333 !important;
-}
-.graph-node {
-  transition: all 0.3s ease;
-  z-index: 2;
-}
-.graph-node:hover {
-  transform: translateY(-2px);
-}
-.graph-node-card {
-  background-color: #ffffff;
-}
-.v-theme--dark .graph-node-card {
-  background-color: #242424;
-}
-.graph-arrow {
-  position: relative;
-  height: 3px;
-}
-.arrow-line {
-  height: 3px;
-  background: #cbd5e1;
-  width: 100%;
-  position: absolute;
-  top: 50%;
-  left: 0;
-  transform: translateY(-50%);
-}
-.v-theme--dark .arrow-line {
-  background: #334155;
-}
-.animated-flow {
-  background: linear-gradient(90deg, #3f51b5, #cbd5e1);
-  background-size: 200% 100%;
-  animation: dataflow 1.5s linear infinite;
-}
-.v-theme--dark .animated-flow {
-  background: linear-gradient(90deg, #334155 0%, #818cf8 40%, #ffffff 50%, #818cf8 60%, #334155 100%);
-}
-.animated-flow-success {
-  background: linear-gradient(90deg, #4caf50, #cbd5e1);
-  background-size: 200% 100%;
-  animation: dataflow 1.5s linear infinite;
-}
-.v-theme--dark .animated-flow-success {
-  background: linear-gradient(90deg, #334155 0%, #4caf50 40%, #a7f3d0 50%, #4caf50 60%, #334155 100%);
-}
-.arrow-tip {
-  position: absolute;
-  right: -6px;
-  top: 50%;
-  transform: translateY(-50%);
-  margin-top: -1px;
-  z-index: 1;
-  display: flex !important;
+.permission-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.permission-title > span { display: block; font-size: .86rem; margin-top: 2px; }
+.permission-table :deep(.v-switch) { display: inline-flex; vertical-align: middle; }
+.permission-table :deep(.v-switch .v-selection-control) { min-height: 38px; }
+.permission-table :deep(.v-field__input) { align-items: center; min-height: 36px; padding-block: 3px; }
+.permission-table :deep(.v-chip__content) { display: block; overflow: hidden; text-overflow: ellipsis; }
+.permission-table :deep(.v-chip) { max-width: 100%; }
+.resource-name, .permission-scope {
+  display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 8px;
+  line-height: 1.35;
+  font-size: .83rem;
+  font-weight: 600;
 }
-.graph-arrow-label {
-  background-color: #ffffff;
+.resource-name .v-icon, .permission-scope { color: var(--cqa-muted); }
+.permission-scope { font-size: .78rem; font-weight: 450; gap: 5px; }
+@media (max-width: 840px) {
+  .permissions-dialog > .v-card-text, .permissions-dialog > .v-card-actions { padding: 12px !important; }
+  .permission-table :deep(table), .permission-table tbody { display: block; }
+  .permission-table thead, .permission-table tbody tr:not(.has-filters) td:nth-child(n+4) { display: none; }
+  .permission-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px 6px;
+    padding: 10px 12px;
+  }
+  .permission-table tbody tr + tr { border-top: 1px solid var(--cqa-line); }
+  .permissions-dialog .permission-table tbody tr td {
+    height: auto !important;
+    padding: 0 !important;
+    border: 0 !important;
+    min-width: 0;
+  }
+  .permission-table td:nth-child(2) { grid-area: 1 / 2 / 3 / 3; }
+  .permission-table td:nth-child(3) { grid-column: 1; }
+  .permission-scope { margin-inline-start: 26px; font-size: .73rem; }
+  .has-filters td:nth-child(n+4) { grid-column: 1 / -1; }
+  .has-filters :deep(.v-select) { background: var(--cqa-tint); border-radius: 8px; padding-inline: 8px; }
 }
-.v-theme--dark .graph-arrow-label {
-  background-color: #1a1a1a;
+@media (max-width: 380px) {
+  .permissions-dialog > .v-card-actions { flex-wrap: wrap; gap: 0; }
+  .permissions-dialog > .v-card-actions .v-btn { min-width: 0; padding-inline: 8px; }
 }
 
 .cloudify-card {
@@ -4073,10 +3976,5 @@ function getGroupBrands(resource: string): string {
   .cloudify-footer {
     padding: 10px 12px;
   }
-}
-
-@keyframes dataflow {
-  0% { background-position: 100% 0; }
-  100% { background-position: -100% 0; }
 }
 </style>

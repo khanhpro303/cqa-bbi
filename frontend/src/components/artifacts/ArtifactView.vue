@@ -26,7 +26,7 @@
       <iframe
         v-else-if="preview.kind === 'html'"
         class="av-frame"
-        sandbox="allow-popups allow-popups-to-escape-sandbox"
+        sandbox="allow-popups"
         referrerpolicy="no-referrer"
         :title="preview.name"
         :srcdoc="frameDoc"

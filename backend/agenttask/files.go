@@ -103,7 +103,13 @@ func (f FileSpec) Render() (name, contentType string, data []byte, err error) {
 		}
 		data = []byte(f.Content)
 		if format == "html" {
-			data = []byte(selfContainedHTML(f.Content))
+			if len(f.Content) > MaxFileBytes {
+				return "", "", nil, fileError("file lớn hơn %d MB", MaxFileBytes>>20)
+			}
+			data, err = selfContainedHTML(f.Content)
+			if err != nil {
+				return "", "", nil, fileError("không thể tạo báo cáo HTML")
+			}
 		}
 	default:
 		if len(f.Columns) == 0 || len(f.Columns) > maxFileColumns || len(f.Rows) > maxFileRows {
@@ -122,18 +128,6 @@ func (f FileSpec) Render() (name, contentType string, data []byte, err error) {
 		return "", "", nil, fileError("file lớn hơn %d MB", MaxFileBytes>>20)
 	}
 	return name, contentType, data, nil
-}
-
-// htmlPolicy lets a report style itself and nothing more: no script, no
-// form, nothing loaded from outside.
-const htmlPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'"
-
-// selfContainedHTML puts the policy in a head of its own, ahead of the
-// report (a browser reads the policy only there), so the file is safe
-// wherever it is opened: the app's frame, an emailed attachment, a disk.
-func selfContainedHTML(content string) string {
-	return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="` + htmlPolicy +
-		`"><meta charset="utf-8"></head><body>` + content + `</body></html>`
 }
 
 func renderCSV(columns []string, rows [][]any) ([]byte, error) {

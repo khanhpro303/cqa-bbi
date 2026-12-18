@@ -1,22 +1,23 @@
 <template>
-  <v-card id="personal-zalo-staff" class="pa-4 mb-4">
-    <div class="d-flex align-center flex-wrap ga-2 mb-2">
-      <h2 ref="sectionHeading" tabindex="-1" class="text-subtitle-1 font-weight-bold">
-        <v-icon start size="small">mdi-account-check-outline</v-icon>
+  <v-card id="personal-zalo-staff" class="cqa-floating identity-panel">
+    <div class="identity-header">
+      <h2 ref="sectionHeading" tabindex="-1" class="identity-heading">
+        <v-icon class="identity-icon" size="21">mdi-account-check-outline</v-icon>
         {{ $t('personal_zalo_identity_title') }}
       </h2>
-      <v-spacer />
-      <v-btn v-if="accountBound && pairingEnabled" size="small" variant="tonal"
-        :prepend-icon="quickLink ? 'mdi-key-outline' : 'mdi-link-variant'"
-        :disabled="busy" @click="toggleQuickLink">
-        {{ $t(quickLink ? 'personal_zalo_identity_use_code' : 'personal_zalo_identity_quick_link') }}
-      </v-btn>
-      <v-btn v-if="accountBound" size="small" variant="text" prepend-icon="mdi-refresh"
-        :loading="loading" :disabled="busy" @click="refresh">
-        {{ $t('refresh') }}
-      </v-btn>
+      <div v-if="accountBound" class="identity-actions">
+        <v-btn v-if="pairingEnabled" color="primary" size="small" variant="tonal"
+          :prepend-icon="quickLink ? 'mdi-key-outline' : 'mdi-link-variant'"
+          :disabled="busy" @click="toggleQuickLink">
+          {{ $t(quickLink ? 'personal_zalo_identity_use_code' : 'personal_zalo_identity_quick_link') }}
+        </v-btn>
+        <v-btn size="small" variant="text" prepend-icon="mdi-refresh"
+          :loading="loading" :disabled="busy" @click="refresh">
+          {{ $t('refresh') }}
+        </v-btn>
+      </div>
     </div>
-    <p class="text-body-2 text-medium-emphasis mb-4">{{ $t('personal_zalo_identity_description') }}</p>
+    <p class="identity-description">{{ $t('personal_zalo_identity_description') }}</p>
 
     <v-alert v-if="!accountBound" type="info" variant="tonal" density="compact">
       {{ $t('personal_zalo_identity_connect_first') }}
@@ -32,32 +33,50 @@
         type="success" variant="tonal" density="compact" role="status" class="mb-4">
         {{ $t('personal_zalo_identity_approved', { name: approvalNotice.name }) }}
       </v-alert>
-      <form v-if="quickLink" @submit.prevent="approve">
+      <form v-if="quickLink" class="identity-form" @submit.prevent="approve">
         <p class="text-body-2 text-medium-emphasis mb-3">{{ $t('personal_zalo_identity_quick_help') }}</p>
         <v-alert v-if="conversationError" type="error" variant="tonal" density="compact" class="mb-3">
           {{ $t('personal_zalo_identity_chat_load_error') }}
         </v-alert>
-        <div class="d-flex flex-wrap ga-3 align-start">
+        <div class="identity-fields">
           <v-autocomplete v-model="conversationId" v-model:search="conversationSearch" :items="conversationOptions"
             :label="$t('personal_zalo_identity_direct_chat')" :no-data-text="$t('personal_zalo_identity_no_direct_chat')"
             density="compact" variant="outlined" hide-details clearable no-filter
             :disabled="busy" :loading="searching" class="identity-field" />
           <v-autocomplete v-model="targetId" v-model:search="staffSearch" :items="targetOptions" :label="$t('personal_zalo_identity_staff')"
             density="compact" variant="outlined" hide-details :disabled="busy" :loading="loading"
-            class="identity-field" />
+            class="identity-field">
+            <template #item="{ props: itemProps, item }">
+              <v-list-item v-bind="itemProps">
+                <template #prepend>
+                  <IdentityAvatar class="me-3" style="--avatar-size: 32px" :name="item.person.name"
+                    :src="item.person.avatar" :customer="kind === 'customer'" />
+                </template>
+              </v-list-item>
+            </template>
+          </v-autocomplete>
           <v-btn type="submit" color="primary" :loading="approving" :disabled="busy || !canApprove">
             {{ $t('personal_zalo_identity_approve') }}
           </v-btn>
         </div>
       </form>
-      <form v-else @submit.prevent="issue">
-        <div class="d-flex flex-wrap ga-3 align-start">
+      <form v-else class="identity-form" @submit.prevent="issue">
+        <div class="identity-fields">
           <v-select :model-value="kind" :items="kindOptions" :label="$t('personal_zalo_identity_kind')"
             density="compact" variant="outlined" hide-details :disabled="busy || !pairingEnabled"
             class="identity-field" @update:model-value="selectKind" />
           <v-autocomplete v-model="targetId" :items="targetOptions" :label="$t('personal_zalo_identity_person')"
             density="compact" variant="outlined" hide-details :disabled="busy || !pairingEnabled" :loading="loading"
-            class="identity-field" />
+            class="identity-field">
+            <template #item="{ props: itemProps, item }">
+              <v-list-item v-bind="itemProps">
+                <template #prepend>
+                  <IdentityAvatar class="me-3" style="--avatar-size: 32px" :name="item.person.name"
+                    :src="item.person.avatar" :customer="kind === 'customer'" />
+                </template>
+              </v-list-item>
+            </template>
+          </v-autocomplete>
           <v-btn type="submit" color="primary" :loading="issuing" :disabled="busy || !pairingEnabled || !targetId">
             {{ $t('personal_zalo_identity_issue') }}
           </v-btn>
@@ -80,22 +99,29 @@
         <p class="text-caption text-medium-emphasis mt-2">{{ expiry(issued.expires_at) }}</p>
       </v-sheet>
 
-      <v-list v-if="links.length" density="compact" class="mt-3 pa-0">
-        <v-list-item v-for="link in links" :key="link.id" class="px-0"
-          :title="targetName(link.kind, link.target_id)"
-          :subtitle="link.verified_at && link.sender_id ? `Zalo ID ${link.sender_id}` : expiry(link.expires_at)">
-          <template #append>
-            <v-chip size="small" variant="tonal" :color="link.verified_at ? 'success' : undefined">
-              {{ $t(linkStatus(link)) }}
-            </v-chip>
-            <v-btn size="small" variant="text" color="error" class="ms-2" :disabled="busy"
-              :aria-label="$t('personal_zalo_identity_revoke_name', { name: targetName(link.kind, link.target_id) })"
-              @click="confirmRevoke(link, $event)">
-              {{ $t('revoke') }}
-            </v-btn>
-          </template>
-        </v-list-item>
-      </v-list>
+      <ul v-if="links.length" class="identity-list">
+        <li v-for="{ link, person, name } in rows" :key="link.id" class="identity-row">
+          <IdentityAvatar :name="name" :src="person?.avatar" :customer="link.kind === 'customer'" />
+          <div class="identity-name">
+            <strong>{{ name }}</strong>
+            <span v-if="link.verified_at && link.sender_id">Zalo ID {{ link.sender_id }}</span>
+            <span v-else>{{ expiry(link.expires_at) }}</span>
+          </div>
+          <div class="identity-role">
+            <v-icon size="16">{{ link.kind === 'staff' ? 'mdi-badge-account-outline' : 'mdi-account-outline' }}</v-icon>
+            {{ $t(link.kind === 'staff' ? 'crm_directory_staff' : 'crm_directory_customer') }}
+          </div>
+          <span class="identity-status" :class="linkStatus(link)">
+            <v-icon size="15">{{ link.verified_at ? 'mdi-check-circle' : 'mdi-clock-outline' }}</v-icon>
+            {{ $t(linkStatus(link)) }}
+          </span>
+          <v-btn size="small" variant="text" color="error" :disabled="busy"
+            :aria-label="$t('personal_zalo_identity_revoke_name', { name })"
+            @click="confirmRevoke(link, $event)">
+            {{ $t('revoke') }}
+          </v-btn>
+        </li>
+      </ul>
 
       <v-dialog :model-value="Boolean(pendingRevoke)" max-width="440" :aria-label="revokeTitle"
         :persistent="revoking !== ''" @update:model-value="dismissRevoke" @after-leave="restoreFocus">
@@ -117,9 +143,10 @@ import { isAxiosError } from 'axios'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
+import IdentityAvatar from './IdentityAvatar.vue'
 
 type IdentityKind = 'staff' | 'customer'
-type IdentityOption = { id: string; name: string; channel_name?: string; customer_code?: string }
+type IdentityOption = { id: string; name: string; avatar?: string; channel_name?: string; customer_code?: string }
 type IdentityOptions = { staff: IdentityOption[]; customers: IdentityOption[]; pairing_enabled: boolean }
 type DirectConversation = { id: string; name: string; sender_id: string }
 type GroupSender = { sender_id: string; name: string; group_name?: string }
@@ -175,6 +202,7 @@ const kindOptions = computed(() => [
 const targetOptions = computed(() => sourceOptions(kind.value).map((person) => ({
   title: [person.name, person.channel_name || person.customer_code].filter(Boolean).join(' · '),
   value: person.id,
+  person,
 })))
 const conversationOptions = computed(() => conversations.value.map((candidate) => ({
   title: candidate.title,
@@ -185,6 +213,17 @@ const selectedStaff = computed(() => targetOptions.value.find((item) => item.val
 const canApprove = computed(() => selectedConversation.value && selectedStaff.value &&
   (!conversationSearch.value || selectedConversation.value.title === conversationSearch.value) &&
   (!staffSearch.value || selectedStaff.value.title === staffSearch.value))
+
+const rows = computed(() => {
+  const profiles = {
+    staff: new Map(options.value.staff.map(person => [person.id, person])),
+    customer: new Map(options.value.customers.map(person => [person.id, person])),
+  }
+  return links.value.map(link => {
+    const person = profiles[link.kind].get(link.target_id)
+    return { link, person, name: person?.name || link.target_id }
+  })
+})
 
 function sourceOptions(identityKind: IdentityKind) {
   return identityKind === 'staff' ? options.value.staff : options.value.customers
@@ -435,8 +474,70 @@ onMounted(refresh)
 </script>
 
 <style scoped>
-.identity-field {
-  flex: 1 1 14rem;
-  min-width: 0;
+.identity-panel { container-type: inline-size; padding: 20px; }
+.identity-header, .identity-heading, .identity-actions, .identity-role, .identity-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.identity-header { flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+.identity-heading { margin: 0; font-size: 1.05rem; line-height: 1.4; gap: 12px; }
+.identity-heading .identity-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  color: rgb(var(--v-theme-primary));
+  background: rgba(var(--v-theme-primary), .09);
+}
+.identity-description, .identity-role, .identity-name span {
+  color: var(--cqa-muted);
+  font-size: .8125rem;
+  line-height: 1.5;
+}
+.identity-description { margin: 12px 0 16px; }
+.identity-form { background: var(--cqa-tint); padding: 16px; border-radius: 12px; }
+.identity-fields { display: grid; align-items: center; grid-template-columns: 1fr 1.5fr auto; gap: 12px; }
+.identity-field { flex: 1 1 14rem; min-width: 0; }
+.identity-fields :deep(.v-field) { background: rgb(var(--v-theme-surface)); }
+.identity-fields :deep(.v-btn) { min-height: 40px; }
+.identity-list { margin: 12px 0 0; padding: 0; }
+.identity-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 2fr) minmax(118px, 1fr) minmax(130px, .75fr) auto;
+  gap: 6px 12px;
+  align-items: center;
+  padding: 12px 4px;
+}
+.identity-row + .identity-row { border-top: 1px solid var(--cqa-line); }
+.identity-row:last-child { padding-bottom: 0; }
+.identity-name { display: grid; gap: 2px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.identity-name strong { font-weight: 620; font-size: .9375rem; }
+.identity-status {
+  justify-self: start;
+  border-radius: 24px;
+  padding: 4px 10px;
+  font-weight: 550;
+  font-size: .75rem;
+  background: var(--cqa-tint);
+  color: var(--cqa-muted);
+}
+.personal_zalo_identity_verified { color: #067451; background: #def8ee; }
+.personal_zalo_identity_pending { color: #865005; background: #fff1cf; }
+.v-theme--dark .personal_zalo_identity_verified { color: #80eac4; background: #164538; }
+.v-theme--dark .personal_zalo_identity_pending { color: #ffdb85; background: #513b1c; }
+@container (max-width: 710px) {
+  .identity-fields { grid-template-columns: minmax(0, 1fr); }
+  .identity-row { grid-template-columns: auto 1fr auto; }
+  .identity-role { grid-column: 2; grid-row: 2; }
+  .identity-row :deep(.v-btn) { grid-column: 3; justify-self: end; }
+}
+@container (max-width: 470px) {
+  .identity-row { grid-template-columns: auto minmax(0, 1fr) auto; padding-inline: 0; gap: 8px; }
+  .identity-name { grid-column: 2 / -1; }
+  .identity-role { grid-column: 2 / -1; }
+  .identity-status { grid-column: 1 / 3; }
+  .identity-actions { flex-wrap: wrap; }
+  .identity-form { padding: 12px; }
 }
 </style>

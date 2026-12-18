@@ -273,20 +273,27 @@ func ListPersonalZaloIdentityOptions(c *gin.Context) {
 	type option struct {
 		ID           string `json:"id"`
 		Name         string `json:"name"`
+		Avatar       string `json:"avatar,omitempty"`
 		ChannelName  string `json:"channel_name,omitempty"`
 		CustomerCode string `json:"customer_code,omitempty"`
 	}
 	database := db.DB.WithContext(c.Request.Context())
 	staff := make([]option, 0)
 	customers := make([]option, 0)
-	if err := personalZaloStaffOptions(database, channel).Select("zalo_whitelist.id, zalo_whitelist.name, source.name AS channel_name").
+	if err := personalZaloStaffOptions(database, channel).Select("zalo_whitelist.id, zalo_whitelist.name, zalo_whitelist.avatar, source.name AS channel_name").
 		Order("zalo_whitelist.name, zalo_whitelist.id").Scan(&staff).Error; err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "personal_zalo_identity_unavailable"})
 		return
 	}
-	if err := personalZaloCustomerOptions(database, channel.TenantID).Select("id, name, customer_code").Order("name, id").Scan(&customers).Error; err != nil {
+	if err := personalZaloCustomerOptions(database, channel.TenantID).Select("id, name, avatar, customer_code").Order("name, id").Scan(&customers).Error; err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "personal_zalo_identity_unavailable"})
 		return
+	}
+	for i := range staff {
+		staff[i].Avatar = personalZaloMemberAvatar(staff[i].Avatar)
+	}
+	for i := range customers {
+		customers[i].Avatar = personalZaloMemberAvatar(customers[i].Avatar)
 	}
 	c.JSON(http.StatusOK, gin.H{"staff": staff, "customers": customers, "pairing_enabled": enabled})
 }

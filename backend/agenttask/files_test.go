@@ -2,6 +2,7 @@ package agenttask
 
 import (
 	"encoding/json"
+	"html"
 	"strings"
 	"testing"
 
@@ -15,7 +16,7 @@ func TestRenderWritesHTMLReports(t *testing.T) {
 		t.Fatalf("html = %q %q %v", name, typ, err)
 	}
 	// The file carries its own policy, ahead of the report, wherever it is opened.
-	doc := string(data)
+	doc := html.UnescapeString(string(data))
 	if !strings.HasPrefix(doc, `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none';`) ||
 		!strings.Contains(doc, "form-action 'none'") || !strings.Contains(doc, "<body><header>x</header><h1>Báo cáo</h1></body>") {
 		t.Fatalf("html = %s", doc)
@@ -25,6 +26,31 @@ func TestRenderWritesHTMLReports(t *testing.T) {
 	}
 	if _, _, _, err := (FileSpec{Name: "x", Format: "pdf", Content: "x"}).Render(); err == nil || !strings.Contains(err.Error(), "html") {
 		t.Fatalf("unknown format error = %v", err)
+	}
+}
+
+func TestHTMLReportKeepsStaticLayout(t *testing.T) {
+	content := `<html><head><title>Báo cáo</title>
+		<meta name="description" content="remove-me"><base href="https://example.test/">
+		<style>.total{font-weight:bold}</style></head><body>
+		<p class="total">Tổng hợp</p><svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>
+		<a href="https://example.test/report">Chi tiết</a><form><button type="submit">Remove</button></form>
+		<iframe title="remove-me"></iframe></body></html>`
+	_, _, data, err := (FileSpec{Format: "html", Content: content}).Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(data)
+	for _, want := range []string{`<style>.total{font-weight:bold}</style>`, `<p class="total">Tổng hợp</p>`,
+		`<svg viewBox="0 0 10 10">`, `href="https://example.test/report"`, `rel="noopener noreferrer"`} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"remove-me", "<base", "<form", "<button", "<iframe"} {
+		if strings.Contains(doc, unwanted) {
+			t.Errorf("kept %q", unwanted)
+		}
 	}
 }
 
