@@ -367,11 +367,14 @@ func SaveCloudifyOrderWatch(c *gin.Context) {
 	}
 	if body.PaymentProfiles != nil && body.DropshipPaymentProfileID == nil {
 		// A client from before the dropship purpose keeps the saved choice.
-		if saved, err := cloudifyorders.LoadSettings(db.DB.WithContext(c.Request.Context()), tenantID); err == nil {
-			for _, profile := range body.PaymentProfiles {
-				if id := saved.PaymentProfileConfig.DropshipProfileID; id != "" && profile.ID == id {
-					body.DropshipPaymentProfileID = &id
-				}
+		saved, err := cloudifyorders.LoadSettings(db.DB.WithContext(c.Request.Context()), tenantID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "không tải được cấu hình VietQR đã lưu"})
+			return
+		}
+		for _, profile := range body.PaymentProfiles {
+			if id := saved.PaymentProfileConfig.DropshipProfileID; id != "" && profile.ID == id {
+				body.DropshipPaymentProfileID = &id
 			}
 		}
 	}

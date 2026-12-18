@@ -160,7 +160,7 @@ func (s *Service) handOverPickup(ctx context.Context, job models.DropshipNotice,
 	}
 	settings, err := cloudifyorders.LoadSettings(database, row.TenantID)
 	if err != nil {
-		return s.retryPickup(database, job)
+		return s.retryPickup(ctx, job)
 	}
 	if !settings.Delivery.WatchEnabled || !settings.Notifies(cloudifyorders.KindDeliveryCarrier) {
 		return skip()
@@ -171,7 +171,7 @@ func (s *Service) handOverPickup(ctx context.Context, job models.DropshipNotice,
 	}
 	order, err := s.findOrder(ctx, row.TenantID, code)
 	if errors.Is(err, errOrderLookup) {
-		return s.retryPickup(database, job)
+		return s.retryPickup(ctx, job)
 	}
 	if err != nil || order.Cancelled || order.CustomerMA == "" || strings.TrimSpace(row.CustomerCode) != order.CustomerMA {
 		// No order, or an order of another customer than the parcel's:
@@ -181,7 +181,7 @@ func (s *Service) handOverPickup(ctx context.Context, job models.DropshipNotice,
 	now := time.Now()
 	onList, err := cloudifyorders.OrderOnDeliveryList(ctx, database, row.TenantID, order.Code, now)
 	if err != nil {
-		return s.retryPickup(database, job)
+		return s.retryPickup(ctx, job)
 	}
 	if onList {
 		return skip() // TB3 told the customer
@@ -209,14 +209,18 @@ func (s *Service) handOverPickup(ctx context.Context, job models.DropshipNotice,
 	})
 	if err != nil {
 		log.Printf("[dropship] tenant=%s shipment=%s TB3.2 hand-over failed: %v", row.TenantID, row.ID, err)
-		return s.retryPickup(database, job)
+		return s.retryPickup(ctx, job)
 	}
 	return nil
 }
 
 // retryPickup waits for Cloudify or the database to answer again, for up to
-// noticePatience from the first failure.
-func (s *Service) retryPickup(database *gorm.DB, job models.DropshipNotice) error {
+// noticePatience from the first failure. It records the wait with a context
+// of its own: the job's may have run out on the slow lookup.
+func (s *Service) retryPickup(ctx context.Context, job models.DropshipNotice) error {
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	database := s.DB.WithContext(recordCtx)
 	now := time.Now()
 	if job.UnreachableSince == nil {
 		return database.Model(&job).Where("state = ?", "queued").
