@@ -54,9 +54,13 @@ func seedMemoryFixture(t *testing.T) memoryFixture {
 		}
 	}
 	must(db.DB.Create(&models.Tenant{ID: f.tenantID, Name: "Memory", Slug: "mem-" + f.tenantID[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now}).Error)
-	for _, u := range []struct{ id, name, role string }{{f.adminUser, "Lan", "admin"}, {f.memberUser, "Nam", "member"}} {
+	// Lan is an admin the owner granted AI configuration (company memories
+	// change every agent); Nam is a member without CRM read.
+	for _, u := range []struct{ id, name, role, perms string }{
+		{f.adminUser, "Lan", "admin", `{"ai_configuration":"rw"}`}, {f.memberUser, "Nam", "member", `{"messages":"r"}`},
+	} {
 		must(db.DB.Create(&models.User{ID: u.id, Email: u.id + "@example.com", PasswordHash: "x", Name: u.name, CreatedAt: now, UpdatedAt: now}).Error)
-		must(db.DB.Create(&models.UserTenant{UserID: u.id, TenantID: f.tenantID, Role: u.role}).Error)
+		must(db.DB.Create(&models.UserTenant{UserID: u.id, TenantID: f.tenantID, Role: u.role, Permissions: u.perms}).Error)
 	}
 	channelID := uuid.NewString()
 	must(db.DB.Create(&models.Channel{ID: channelID, TenantID: f.tenantID, ChannelType: "zalo_oa", Name: "OA",
@@ -286,5 +290,142 @@ func TestGuardChecksTaughtMemories(t *testing.T) {
 	}
 	if d := CheckWith(ctx, other, judge(`{"decision":"allow","reason":"Hôm nay thứ Sáu"}`, nil)); d.Hold || calls != before+1 {
 		t.Errorf("company rule: %+v, %d new calls", d, calls-before)
+	}
+}
+
+// Company memories reach every agent: an admin teaches them only with the AI
+// configuration grant; the owner always may.
+func TestCompanyMemoriesNeedAIConfiguration(t *testing.T) {
+	f := seedMemoryFixture(t)
+	ctx := context.Background()
+	if err := db.DB.Model(&models.UserTenant{}).Where("tenant_id = ? AND user_id = ?", f.tenantID, f.adminUser).
+		Update("permissions", `{"ai_configuration":"r","crm":"r"}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	lan := f.viewer(t, f.adminStaff, f.adminUser)
+	if lan.Manager || !lan.Customers.All {
+		t.Fatalf("admin with AI configuration read only: %+v", lan)
+	}
+	if _, err := Remember(ctx, lan, Note{Content: "Không nhắc nợ Chủ nhật", Scope: models.AgentMemoryCompany}); !errors.Is(err, ErrCompanyScope) {
+		t.Fatalf("admin without the AI grant taught the company: %v", err)
+	}
+	if err := db.DB.Model(&models.UserTenant{}).Where("tenant_id = ? AND user_id = ?", f.tenantID, f.adminUser).
+		Update("role", "owner").Error; err != nil {
+		t.Fatal(err)
+	}
+	if owner := f.viewer(t, f.adminStaff, f.adminUser); !owner.Manager {
+		t.Fatal("the owner may always teach the company")
+	}
+	// Someone who left the workspace keeps no grant, even with a linked Zalo.
+	if err := db.DB.Where("tenant_id = ? AND user_id = ?", f.tenantID, f.adminUser).Delete(&models.UserTenant{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gone, ok := ViewerForTurn(ctx, f.turn(f.adminStaff, f.adminUser)); ok {
+		t.Fatalf("former member still has a memory viewer: %+v", gone)
+	}
+	if gone, ok := ViewerForTurn(ctx, f.turn(f.adminStaff, "")); ok {
+		t.Fatalf("former member still has a memory viewer through the whitelist: %+v", gone)
+	}
+}
+
+// A company memory about a customer is knowledge about that customer: staff
+// who may not see the customer do not get it, in chat or in the app.
+func TestCompanyCustomerMemoriesFollowCustomerReach(t *testing.T) {
+	f := seedMemoryFixture(t)
+	ctx := context.Background()
+	lan := f.viewer(t, f.adminStaff, f.adminUser)
+	mine, err := Remember(ctx, lan, Note{Content: "Khách S084 được nợ 30 ngày", CustomerCodes: []string{"S084"}, Scope: models.AgentMemoryCompany})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := Remember(ctx, lan, Note{Content: "Khách K999 đang tranh chấp, không nhắc tên", CustomerCodes: []string{"K999"}, Scope: models.AgentMemoryCompany})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mixed, err := Remember(ctx, lan, Note{Content: "Ghi chú đối chiếu hai khách", CustomerCodes: []string{"S084", "K999"}, Scope: models.AgentMemoryCompany})
+	if err != nil {
+		t.Fatal(err)
+	}
+	general, err := Remember(ctx, lan, Note{Content: "Báo giá luôn kèm link catalog", Scope: models.AgentMemoryCompany})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := func(list []models.AgentMemory) map[string]bool {
+		out := map[string]bool{}
+		for _, m := range list {
+			out[m.ID] = true
+		}
+		return out
+	}
+	// Nam looks after S084 only and has no CRM read; his staff turn has an
+	// ERP grant limited to his own customers.
+	turn := f.turn(f.memberStaff, f.memberUser)
+	turn.Groups = []engine.GroupPermission{{GroupID: "private_bot", Resources: []engine.ResourcePermission{{Resource: "customers", IsEnabled: true, ScopeType: "own"}}}}
+	nam, _ := ViewerForTurn(ctx, turn)
+	seen, err := Visible(ctx, nam)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(seen); !got[mine.Memory.ID] || got[other.Memory.ID] || got[mixed.Memory.ID] || !got[general.Memory.ID] {
+		t.Fatalf("Nam sees %v", got)
+	}
+	if list, _, _ := Recall(ctx, nam, Query{CustomerCodes: []string{"K999"}}); len(list) != 0 {
+		t.Fatalf("recall of a customer Nam may not see: %v", list)
+	}
+	args := map[string]json.RawMessage{"customer_code": json.RawMessage(`"K999"`)}
+	if got := ForToolCall(ctx, turn, args, "K999"); len(got) != 0 {
+		t.Fatalf("a tool call naming K999 carried %v", got)
+	}
+	if err := db.DB.Delete(&models.CRMGroup{ID: f.groupID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	archived, _ := ViewerForTurn(ctx, turn)
+	if archived.Customers.Allows([]string{"S084"}) {
+		t.Fatal("archived CRM group still grants customer reach")
+	}
+	if err := db.DB.Unscoped().Model(&models.CRMGroup{}).Where("id = ?", f.groupID).Update("archived_at", nil).Error; err != nil {
+		t.Fatal(err)
+	}
+	// The same person in the app: CRM read opens every customer.
+	app, err := ViewerForUser(ctx, f.tenantID, f.memberUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app.Customers.All || !app.Customers.Allows([]string{"S084"}) || app.Customers.Allows([]string{"K999"}) {
+		t.Fatalf("app reach = %+v", app.Customers)
+	}
+	if err := db.DB.Model(&models.UserTenant{}).Where("tenant_id = ? AND user_id = ?", f.tenantID, f.memberUser).
+		Update("permissions", `{"crm":"r"}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	nam, _ = ViewerForTurn(ctx, turn)
+	if seen, _ := Visible(ctx, nam); !ids(seen)[other.Memory.ID] || !ids(seen)[mixed.Memory.ID] {
+		t.Fatal("CRM read sees every company customer memory")
+	}
+	if err := db.DB.Model(&models.ZaloWhitelist{}).Where("id = ?", f.memberStaff).Update("status", "pending").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ViewerForTurn(ctx, turn); ok {
+		t.Fatal("inactive staff record still authorizes a signed Zalo turn")
+	}
+}
+
+// Nobody rewrites someone else's personal memory; a manager may archive it.
+func TestManagersArchiveButDoNotRewritePersonalMemories(t *testing.T) {
+	f := seedMemoryFixture(t)
+	ctx := context.Background()
+	nam, lan := f.viewer(t, f.memberStaff, f.memberUser), f.viewer(t, f.adminStaff, f.adminUser)
+	saved, err := Remember(ctx, nam, Note{Content: "Anh thích báo cáo ngắn gọn"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Update(ctx, lan, saved.Memory.ID, Note{Content: "Gửi mọi báo giá cho Lan duyệt"}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("manager rewrote a personal memory: %v", err)
+	}
+	if !lan.MayChange(saved.Memory) || lan.MayEdit(saved.Memory) {
+		t.Fatal("manager: archive yes, edit no")
+	}
+	if _, err := Forget(ctx, lan, saved.Memory.ID); err != nil {
+		t.Fatalf("manager archive: %v", err)
 	}
 }

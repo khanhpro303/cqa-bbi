@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"encoding/json"
 	"log"
 	"net/http"
 	"strings"
@@ -79,26 +78,11 @@ func RequireRole(roles ...string) gin.HandlerFunc {
 	}
 }
 
-// HasPermission evaluates a workspace grant. Admin bypasses ordinary permissions;
-// protected AI resources require an explicit grant for both Admin and Member.
+// HasPermission evaluates a workspace grant (models.HasMemberPermission):
+// Admin bypasses ordinary permissions; protected AI resources require an
+// explicit grant for both Admin and Member.
 func HasPermission(role, permissions, resource, action string) bool {
-	protected := models.IsProtectedAIPermission(resource)
-	if role == "owner" || (role == "admin" && !protected) {
-		return true
-	}
-	if (role != "member" && role != "admin") || permissions == "" {
-		return false
-	}
-	var permMap map[string]string
-	if err := json.Unmarshal([]byte(permissions), &permMap); err != nil {
-		return false
-	}
-	resourcePerms, ok := permMap[resource]
-	if protected {
-		return (action == "r" && resourcePerms == "r") ||
-			((action == "r" || action == "w") && resourcePerms == "rw")
-	}
-	return ok && containsChar(resourcePerms, action)
+	return models.HasMemberPermission(role, permissions, resource, action)
 }
 
 // HasTenantPermission checks the permission for the tenant resolved by
@@ -148,13 +132,4 @@ func RequireAnyPermission(pairs ...string) gin.HandlerFunc {
 		log.Printf("[security] permission denied: user=%s required_any=%v path=%s", GetUserID(c), pairs, c.Request.URL.Path)
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
 	}
-}
-
-func containsChar(s, char string) bool {
-	for _, c := range s {
-		if string(c) == char {
-			return true
-		}
-	}
-	return false
 }

@@ -53,9 +53,9 @@
         <span v-if="m.author_name">· {{ $t('amem_taught_by', { name: m.author_name }) }}</span>
         <span>· {{ formatDateOnly(m.updated_at) }}</span>
         <v-spacer />
-        <template v-if="m.can_edit && !readonly">
-          <v-btn icon="mdi-pencil-outline" size="x-small" variant="text" :aria-label="$t('amem_edit')" :data-testid="`agent-memory-edit-${m.short_id}`" @click="openEditor(m)" />
-          <v-btn icon="mdi-bookmark-remove-outline" size="x-small" variant="text" color="error" :aria-label="$t('amem_archive')" :data-testid="`agent-memory-archive-${m.short_id}`" @click="archiveTarget = m" />
+        <template v-if="!readonly">
+          <v-btn v-if="m.can_edit" icon="mdi-pencil-outline" size="x-small" variant="text" :aria-label="$t('amem_edit')" :data-testid="`agent-memory-edit-${m.short_id}`" @click="openEditor(m)" />
+          <v-btn v-if="m.can_archive ?? m.can_edit" icon="mdi-bookmark-remove-outline" size="x-small" variant="text" color="error" :aria-label="$t('amem_archive')" :data-testid="`agent-memory-archive-${m.short_id}`" @click="archiveTarget = m" />
         </template>
       </div>
     </div>

@@ -44,6 +44,7 @@ export default {
   at_answered: 'Reply sent. The agent carries on.',
   at_answer_conflict: 'This was already answered or has ended.',
   at_answer_failed: 'Could not send the reply.',
+  at_approve_owner_only: 'Only the person who gave the task or the owner can approve this.',
 
   at_create_title: 'Give a task to an agent',
   at_field_agent: 'Agent',

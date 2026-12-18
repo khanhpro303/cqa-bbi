@@ -1,46 +1,51 @@
 <template>
-  <v-card class="pa-4 pa-sm-5 mb-4" data-testid="agent-switch-card">
-    <div class="d-flex align-start flex-wrap ga-3">
-      <v-avatar :color="settings.enabled ? 'success' : 'grey'" variant="tonal" size="44">
-        <v-icon>{{ settings.enabled ? 'mdi-account-network' : 'mdi-account-network-outline' }}</v-icon>
-      </v-avatar>
-      <div style="flex: 1 1 280px; min-width: 0">
-        <div class="text-subtitle-1 font-weight-bold">{{ $t('ag_switch_title') }}</div>
-        <div class="text-body-2 text-medium-emphasis" data-testid="agent-switch-status">
-          {{ settings.enabled ? $t('ag_switch_on_desc') : $t('ag_switch_off_desc') }}
-        </div>
-      </div>
-      <div class="d-flex align-center">
-        <v-switch
-          :model-value="settings.enabled"
-          :disabled="!canSwitch || busy"
-          :loading="busy"
-          color="success"
-          hide-details
-          inset
-          :label="settings.enabled ? $t('ag_switch_on') : $t('ag_switch_off')"
-          data-testid="agent-switch"
-          @update:model-value="v => askSwitch(!!v)"
-        />
-      </div>
+  <!-- Compact header control: the switch sits beside the page title and the
+       notices below only appear when something needs attention. The root
+       uses display: contents so the parent header lays out both parts. -->
+  <div class="agent-switch" data-testid="agent-switch-card">
+    <div class="agent-switch-pill" :class="{ on: settings.enabled }">
+      <span class="agent-switch-dot" aria-hidden="true" />
+      <span class="agent-switch-label" data-testid="agent-switch-label">
+        {{ settings.enabled ? $t('ag_switch_on') : $t('ag_switch_off') }}
+      </span>
+      <v-tooltip location="bottom" max-width="360">
+        <template #activator="{ props: tip }">
+          <v-icon v-bind="tip" size="16" class="agent-switch-info" tabindex="0" :aria-label="$t('ag_switch_title')">mdi-information-outline</v-icon>
+        </template>
+        <div class="font-weight-bold mb-1">{{ $t('ag_switch_title') }}</div>
+        <div data-testid="agent-switch-status">{{ settings.enabled ? $t('ag_switch_on_desc') : $t('ag_switch_off_desc') }}</div>
+        <div v-if="!canSwitch" class="mt-1 font-italic">{{ $t('ag_switch_admin_only') }}</div>
+      </v-tooltip>
+      <v-switch
+        :model-value="settings.enabled"
+        :disabled="!canSwitch || busy"
+        :loading="busy"
+        color="success"
+        hide-details
+        inset
+        density="compact"
+        class="agent-switch-toggle"
+        :aria-label="$t('ag_switch_title')"
+        data-testid="agent-switch"
+        @update:model-value="v => askSwitch(!!v)"
+      />
     </div>
 
-    <div v-if="!canSwitch" class="text-caption text-medium-emphasis mt-2">{{ $t('ag_switch_admin_only') }}</div>
-
     <!-- Not copied yet: offer to copy the AI Engine prompts without switching -->
-    <v-alert v-if="!settings.has_agents && !settings.enabled" type="info" variant="tonal" class="mt-4" data-testid="agent-migrate-hint">
-      <div>{{ $t('ag_migrate_hint') }}</div>
-      <v-btn
-        v-if="canSwitch"
-        class="mt-2"
-        size="small"
-        color="primary"
-        variant="flat"
-        prepend-icon="mdi-content-copy"
-        :loading="busy"
-        data-testid="agent-migrate"
-        @click="migrate"
-      >{{ $t('ag_migrate_button') }}</v-btn>
+    <v-alert v-if="!settings.has_agents && !settings.enabled" type="info" variant="tonal" density="compact" class="agent-switch-notice" data-testid="agent-migrate-hint">
+      <div class="d-flex align-center flex-wrap ga-2">
+        <span class="flex-grow-1">{{ $t('ag_migrate_hint') }}</span>
+        <v-btn
+          v-if="canSwitch"
+          size="small"
+          color="primary"
+          variant="flat"
+          prepend-icon="mdi-content-copy"
+          :loading="busy"
+          data-testid="agent-migrate"
+          @click="migrate"
+        >{{ $t('ag_migrate_button') }}</v-btn>
+      </div>
     </v-alert>
 
     <!-- Agents whose prompt differs from the AI Engine prompt it came from -->
@@ -48,26 +53,32 @@
       v-if="settings.drift.length"
       :type="settings.enabled ? 'info' : 'warning'"
       variant="tonal"
-      class="mt-4"
+      density="compact"
+      class="agent-switch-notice"
       data-testid="agent-drift"
     >
-      <div class="font-weight-medium">{{ $t('ag_drift_title', { agents: driftNames }) }}</div>
-      <div class="text-body-2 mt-1">{{ settings.enabled ? $t('ag_drift_body_on') : $t('ag_drift_body_off') }}</div>
-      <v-btn
-        v-if="canSwitch"
-        class="mt-2"
-        size="small"
-        variant="outlined"
-        prepend-icon="mdi-sync"
-        :loading="busy"
-        data-testid="agent-refresh"
-        @click="confirmRefresh = true"
-      >{{ $t('ag_drift_refresh') }}</v-btn>
+      <div class="d-flex align-center flex-wrap ga-2">
+        <div class="flex-grow-1 min-w-0">
+          <div class="font-weight-medium">{{ $t('ag_drift_title', { agents: driftNames }) }}</div>
+          <div class="text-body-2">{{ settings.enabled ? $t('ag_drift_body_on') : $t('ag_drift_body_off') }}</div>
+        </div>
+        <v-btn
+          v-if="canSwitch"
+          size="small"
+          variant="outlined"
+          prepend-icon="mdi-sync"
+          :loading="busy"
+          data-testid="agent-refresh"
+          @click="confirmRefresh = true"
+        >{{ $t('ag_drift_refresh') }}</v-btn>
+      </div>
     </v-alert>
 
     <v-dialog v-model="confirmSwitch" max-width="520">
-      <v-card>
-        <v-card-title class="text-h6">{{ pendingValue ? $t('ag_switch_confirm_on_title') : $t('ag_switch_confirm_off_title') }}</v-card-title>
+      <v-card class="cqa-dialog">
+        <v-card-title>
+          <v-icon :color="pendingValue ? 'success' : 'error'">{{ pendingValue ? 'mdi-account-network' : 'mdi-account-network-outline' }}</v-icon>
+          {{ pendingValue ? $t('ag_switch_confirm_on_title') : $t('ag_switch_confirm_off_title') }}</v-card-title>
         <v-card-text>
           <p v-if="pendingValue && !settings.has_agents">{{ $t('ag_switch_confirm_first') }}</p>
           <p v-else-if="pendingValue">{{ $t('ag_switch_confirm_on') }}</p>
@@ -79,7 +90,7 @@
             {{ $t('ag_switch_confirm_drift', { agents: driftNames }) }}
           </v-alert>
         </v-card-text>
-        <v-card-actions class="justify-end ga-2 pa-4">
+        <v-card-actions class="justify-end">
           <v-btn variant="outlined" @click="confirmSwitch = false">{{ $t('cancel') }}</v-btn>
           <v-btn :color="pendingValue ? 'success' : 'error'" variant="flat" :loading="busy" data-testid="agent-switch-confirm" @click="applySwitch">
             {{ pendingValue ? $t('ag_switch_confirm_on_button') : $t('ag_switch_confirm_off_button') }}
@@ -89,16 +100,16 @@
     </v-dialog>
 
     <v-dialog v-model="confirmRefresh" max-width="520">
-      <v-card>
-        <v-card-title class="text-h6">{{ $t('ag_drift_refresh_title') }}</v-card-title>
+      <v-card class="cqa-dialog">
+        <v-card-title><v-icon color="warning">mdi-sync</v-icon>{{ $t('ag_drift_refresh_title') }}</v-card-title>
         <v-card-text>{{ $t('ag_drift_refresh_body', { agents: driftNames }) }}</v-card-text>
-        <v-card-actions class="justify-end ga-2 pa-4">
+        <v-card-actions class="justify-end">
           <v-btn variant="outlined" @click="confirmRefresh = false">{{ $t('cancel') }}</v-btn>
           <v-btn color="warning" variant="flat" :loading="busy" data-testid="agent-refresh-confirm" @click="refresh">{{ $t('ag_drift_refresh') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
-  </v-card>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -195,3 +206,37 @@ async function reloadSettings() {
 
 defineExpose({ askSwitch, applySwitch, migrate, refresh, confirmSwitch, confirmRefresh, pendingValue, silentTeams, driftNames })
 </script>
+
+<style scoped>
+.agent-switch { display: contents; }
+.agent-switch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 4px 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--cqa-line);
+  background: rgb(var(--v-theme-surface));
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  font-size: 0.875rem;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.agent-switch-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(var(--v-theme-on-surface), 0.35);
+}
+.agent-switch-pill.on .agent-switch-dot {
+  background: rgb(var(--v-theme-success));
+  box-shadow: 0 0 0 3px rgba(var(--v-theme-success), 0.18);
+}
+.agent-switch-pill.on .agent-switch-label { color: rgb(var(--v-theme-success)); }
+.agent-switch-info { color: var(--cqa-muted); cursor: help; }
+.agent-switch-toggle { flex: 0 0 auto; }
+.agent-switch-toggle :deep(.v-selection-control) { min-height: 0; }
+/* Notices drop to their own full-width line under the header. */
+.agent-switch-notice { flex: 1 1 100%; order: 10; margin-top: 4px; }
+</style>

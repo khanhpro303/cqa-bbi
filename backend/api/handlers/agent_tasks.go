@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/agenttask"
@@ -60,20 +62,32 @@ func AgentTaskExec(cfg *config.Config) agenttask.Exec {
 			return agenttask.Outcome{}, fmt.Errorf("%w: native runtime unavailable", agents.ErrPermanent)
 		}
 		t := turn.Task
+		// The agent works for the person behind the tree: each run checks
+		// they still may give tasks, and keeps only the tools whose data
+		// the app would show them.
+		person, err := agentTaskPerson(ctx, t.TenantID, t.CreatedBy)
+		if err != nil {
+			return agenttask.Outcome{}, fmt.Errorf("load task assigner: %w", err)
+		}
+		if !person.may(models.PermAIAgentManagement, "w") {
+			return agenttask.Outcome{}, fmt.Errorf("%w: người giao việc không còn quyền giao việc cho AI", agents.ErrPermanent)
+		}
+		agent := turn.Agent
+		agent.Tools = agents.ToolsFor(agent.Tools, func(perm string) bool { return person.may(perm, "r") })
 		scope, err := engine.ResolvePrivateERPPermissions(ctx, t.TenantID)
 		if err != nil {
 			return agenttask.Outcome{}, fmt.Errorf("resolve task ERP permissions: %w", err)
 		}
 		scope.AgentTaskID = t.ID
 		scope.TurnID = "agent-task:" + t.ID + ":" + strconv.Itoa(t.Runs)
-		agents.Selection{Agent: turn.Agent}.ApplyTo(&scope)
+		agents.Selection{Agent: agent}.ApplyTo(&scope)
 		permission, err := engine.SignPermissionToken(scope, cfg.EncryptionKey)
 		if err != nil {
 			return agenttask.Outcome{}, err
 		}
 		ctx = agentsession.WithSource(ctx, agentsession.SourceTask)
 		res, err := rt.Run(ctx, agents.RunInput{
-			Agent: turn.Agent, Tier: agents.TierPrivate, SessionID: "agent-task:" + t.ID, SenderID: t.CreatedBy,
+			Agent: agent, Tier: agents.TierPrivate, SessionID: "agent-task:" + t.ID, SenderID: t.CreatedBy,
 			Input: turn.Input, SystemPrompt: turn.SystemPrompt, PermissionToken: permission,
 			AgentToken: agentTaskERPCredential(permission), Deadline: turn.Deadline,
 		})
@@ -82,6 +96,30 @@ func AgentTaskExec(cfg *config.Config) agenttask.Exec {
 			ReportedCostUSD: u.ReportedCostUSD}).UsageCostUSD()
 		return agenttask.Outcome{Text: res.Text, CostUSD: cost, SessionID: "run:" + agentsession.RunID(t.TenantID, permission)}, err
 	}
+}
+
+// agentTaskGrant is a person's workspace grant, read fresh for a task run.
+type agentTaskGrant struct{ role, permissions string }
+
+func (g agentTaskGrant) may(resource, action string) bool {
+	return g.role != "" && models.HasMemberPermission(g.role, g.permissions, resource, action)
+}
+
+// agentTaskPerson reads the grant of the person who gave a task tree; none
+// (the zero grant) when they are no longer a member of the workspace.
+func agentTaskPerson(ctx context.Context, tenantID, userID string) (agentTaskGrant, error) {
+	if db.DB == nil || userID == "" {
+		return agentTaskGrant{}, nil
+	}
+	var member models.UserTenant
+	err := db.DB.WithContext(ctx).Select("role", "permissions").Where("tenant_id = ? AND user_id = ?", tenantID, userID).Take(&member).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return agentTaskGrant{}, nil
+	}
+	if err != nil {
+		return agentTaskGrant{}, err
+	}
+	return agentTaskGrant{role: member.Role, permissions: member.Permissions}, nil
 }
 
 // AgentTasksAPI serves the "Giao việc" page: give tasks to agents, follow
@@ -134,6 +172,9 @@ type agentTaskView struct {
 	CreatedAt time.Time           `json:"created_at"`
 	UpdatedAt time.Time           `json:"updated_at"`
 	EndedAt   *time.Time          `json:"ended_at,omitempty"`
+	// CanDecide: the viewer may approve or reject the action the task waits
+	// on (agentTaskDecides).
+	CanDecide bool `json:"can_decide"`
 }
 
 type agentTaskEventView struct {
@@ -150,6 +191,22 @@ type agentTaskEventView struct {
 type agentTaskNames struct {
 	agents map[string]agents.Agent
 	users  map[string]string
+	// viewer / viewerRole are who reads the views (for CanDecide).
+	viewer, viewerRole string
+}
+
+// agentTaskDecides is who approves or rejects an action an agent wants to
+// take (an email): the person who gave the task tree, for whom the agent
+// works, or the workspace owner. Other colleagues follow the tree but do
+// not send in that person's place.
+func agentTaskDecides(t models.AgentTask, userID, role string) bool {
+	return userID != "" && (role == "owner" || t.CreatedBy == userID)
+}
+
+// forViewer names who reads the views.
+func (n agentTaskNames) forViewer(c *gin.Context) agentTaskNames {
+	n.viewer, n.viewerRole = middleware.GetUserID(c), middleware.GetTenantRole(c)
+	return n
 }
 
 func loadAgentTaskNames(ctx context.Context, tenantID string, userIDs []string) agentTaskNames {
@@ -194,6 +251,7 @@ func (n agentTaskNames) view(t models.AgentTask) agentTaskView {
 		Inputs: t.Inputs, Status: t.Status, Result: t.Result, Error: t.Error, Runs: t.Runs, BudgetUSD: t.BudgetUSD, SpentUSD: t.SpentUSD,
 		Agent: n.ref(agenttask.AssignerAgent, t.AgentID), Assigner: n.ref(t.AssignerKind, t.AssignerID),
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, EndedAt: t.EndedAt,
+		CanDecide: agentTaskDecides(t, n.viewer, n.viewerRole),
 	}
 	if q, ok := agenttask.ReadQuestion(t.Question); ok {
 		if q.Action != nil {
@@ -259,7 +317,7 @@ func (a AgentTasksAPI) list(c *gin.Context) {
 		agentTaskError(c, err)
 		return
 	}
-	names := loadAgentTaskNames(c.Request.Context(), tenantID, agentTaskUserIDs(tasks, nil))
+	names := loadAgentTaskNames(c.Request.Context(), tenantID, agentTaskUserIDs(tasks, nil)).forViewer(c)
 	out := make([]agentTaskView, len(tasks))
 	for i, t := range tasks {
 		out[i] = names.view(t)
@@ -277,7 +335,7 @@ func (a AgentTasksAPI) inbox(c *gin.Context) {
 		agentTaskError(c, err)
 		return
 	}
-	names := loadAgentTaskNames(c.Request.Context(), tenantID, agentTaskUserIDs(tasks, nil))
+	names := loadAgentTaskNames(c.Request.Context(), tenantID, agentTaskUserIDs(tasks, nil)).forViewer(c)
 	out := make([]agentTaskView, len(tasks))
 	for i, t := range tasks {
 		out[i] = names.view(t)
@@ -349,7 +407,7 @@ func (a AgentTasksAPI) create(c *gin.Context) {
 	if agentTaskWake != nil {
 		agentTaskWake(tenantID, t.ID)
 	}
-	c.JSON(http.StatusCreated, gin.H{"task": loadAgentTaskNames(ctx, tenantID, []string{userID}).view(t)})
+	c.JSON(http.StatusCreated, gin.H{"task": loadAgentTaskNames(ctx, tenantID, []string{userID}).forViewer(c).view(t)})
 }
 
 // get returns the whole tree of the task: its tasks, history and files.
@@ -391,7 +449,7 @@ func (a AgentTasksAPI) get(c *gin.Context) {
 		agentTaskError(c, err)
 		return
 	}
-	names := loadAgentTaskNames(ctx, tenantID, agentTaskUserIDs(tree, events))
+	names := loadAgentTaskNames(ctx, tenantID, agentTaskUserIDs(tree, events)).forViewer(c)
 	views := make([]agentTaskView, len(tree))
 	for i, x := range tree {
 		x.Result = byID[x.ID]
@@ -434,6 +492,18 @@ func (a AgentTasksAPI) answer(c *gin.Context) {
 	id := c.Param("taskId")
 	text := strings.TrimSpace(req.Text)
 	store := AgentTaskStore()
+	if req.Decision != "" {
+		t, err := store.Get(ctx, tenantID, id)
+		if err != nil {
+			agentTaskError(c, err)
+			return
+		}
+		if !agentTaskDecides(t, userID, middleware.GetTenantRole(c)) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "agent_task_decision_forbidden",
+				"message": "Chỉ người giao việc hoặc chủ tài khoản duyệt được thao tác này."})
+			return
+		}
+	}
 	var err error
 	if req.Decision == "approve" {
 		box := agentTaskToolbox

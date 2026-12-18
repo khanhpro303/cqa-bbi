@@ -18,7 +18,10 @@ export interface AgentMemory {
   author_name: string
   owner_name?: string
   mine: boolean
+  /** Rewrite it: your own, or a company memory with the AI configuration grant. */
   can_edit: boolean
+  /** Take it out of use: also anyone's, with the AI configuration grant. */
+  can_archive?: boolean
   created_at: string
   updated_at: string
 }

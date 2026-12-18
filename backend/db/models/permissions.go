@@ -139,3 +139,27 @@ func hasLetter(value string, letter rune) bool {
 	}
 	return false
 }
+
+// HasMemberPermission is the workspace permission policy: the Owner has every
+// grant; an Admin has every grant except the protected AI groups, which it
+// needs explicitly like a Member. middleware.HasPermission and domain
+// packages that check a person's grants outside a request use this.
+func HasMemberPermission(role, permissions, resource, action string) bool {
+	protected := IsProtectedAIPermission(resource)
+	if role == "owner" || (role == "admin" && !protected) {
+		return true
+	}
+	if (role != "member" && role != "admin") || permissions == "" {
+		return false
+	}
+	var permMap map[string]string
+	if err := json.Unmarshal([]byte(permissions), &permMap); err != nil {
+		return false
+	}
+	resourcePerms, ok := permMap[resource]
+	if protected {
+		return (action == "r" && resourcePerms == "r") ||
+			((action == "r" || action == "w") && resourcePerms == "rw")
+	}
+	return ok && action != "" && strings.Contains(resourcePerms, action)
+}

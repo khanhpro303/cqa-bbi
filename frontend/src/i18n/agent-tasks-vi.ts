@@ -45,6 +45,7 @@ export default {
   at_answered: 'Đã gửi trả lời. Agent làm tiếp.',
   at_answer_conflict: 'Việc này đã được trả lời hoặc đã kết thúc.',
   at_answer_failed: 'Không gửi được trả lời.',
+  at_approve_owner_only: 'Chỉ người giao việc hoặc chủ tài khoản duyệt được thao tác này.',
 
   at_create_title: 'Giao việc cho agent',
   at_field_agent: 'Agent nhận việc',

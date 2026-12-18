@@ -68,7 +68,7 @@ func agentMemoryMCPTools() []erpMCPTool {
 		{
 			Name: agents.ToolForgetMemory,
 			Description: "Bỏ một ghi nhớ khi người dùng nói nó sai hoặc hết hiệu lực. memory_id là mã 8 ký tự trong ngoặc vuông của ghi nhớ. " +
-				"Người dùng chỉ bỏ được ghi nhớ của chính họ; ghi nhớ toàn công ty chỉ admin bỏ được.",
+				"Người dùng chỉ bỏ được ghi nhớ của chính họ; ghi nhớ toàn công ty chỉ chủ hoặc người có quyền Cấu hình AI bỏ được.",
 			InputSchema: gin.H{
 				"type":                 "object",
 				"properties":           gin.H{"memory_id": gin.H{"type": "string"}},
@@ -263,7 +263,7 @@ func memoryError(err error) gin.H {
 	switch {
 	case errors.Is(err, agentmemory.ErrCompanyScope):
 		return gin.H{"error": "company_scope_requires_admin",
-			"message": "Chỉ chủ tài khoản hoặc admin mới dạy được ghi nhớ toàn công ty. Có thể lưu ở phạm vi cá nhân nếu người dùng đồng ý."}
+			"message": "Chỉ chủ tài khoản hoặc người có quyền Cấu hình AI (ghi) mới dạy được ghi nhớ toàn công ty. Có thể lưu ở phạm vi cá nhân nếu người dùng đồng ý."}
 	case errors.Is(err, agentmemory.ErrInvalid):
 		return gin.H{"error": "invalid_memory", "message": "Nội dung ghi nhớ trống hoặc quá dài (tối đa 600 ký tự)."}
 	case errors.Is(err, agentmemory.ErrNotFound):

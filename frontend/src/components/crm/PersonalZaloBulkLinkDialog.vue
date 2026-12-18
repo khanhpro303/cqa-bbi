@@ -1,7 +1,10 @@
 <template>
   <v-dialog :model-value="modelValue" max-width="1120" scrollable :persistent="linking" @update:model-value="emit('update:modelValue', $event)">
-    <v-card data-testid="crm-bulk-link">
-      <v-card-title class="px-6 pt-6 pb-1 font-weight-bold">Gắn mã KH hàng loạt cho nhóm Zalo cá nhân</v-card-title>
+    <v-card data-testid="crm-bulk-link" class="cqa-dialog">
+      <v-card-title>
+        <v-icon>mdi-playlist-check</v-icon>
+        Gắn mã KH hàng loạt cho nhóm Zalo cá nhân
+      </v-card-title>
       <v-card-subtitle class="px-6 text-wrap">
         Các nhóm Zalo cá nhân chưa gắn mã KH. Nhóm Zalo giữ nguyên, không tạo nhóm mới. Xem lại mã đề xuất, sửa nếu cần, rồi bấm Gắn mã.
       </v-card-subtitle>
@@ -134,8 +137,7 @@
         </p>
       </v-card-text>
 
-      <v-divider />
-      <v-card-actions class="px-6 py-4">
+      <v-card-actions>
         <span class="text-body-2" data-testid="crm-bulk-summary">{{ summary }}</span>
         <v-spacer />
         <v-btn variant="text" :disabled="linking" @click="emit('update:modelValue', false)">Đóng</v-btn>

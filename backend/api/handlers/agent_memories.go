@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,8 +18,10 @@ import (
 )
 
 // The app's view of the AI's long-term memory (package agentmemory). Every
-// member sees the company memories and their own; an owner or admin may
-// list everyone's (owner=all) and edit company memories.
+// member sees their own memories and the company's (those about customers
+// only when they may see the customer); whoever may teach company memories
+// (agentmemory.CanTeachCompany) lists everyone's (owner=all), edits company
+// memories and archives any.
 
 type agentMemoryView struct {
 	models.AgentMemory
@@ -26,6 +29,8 @@ type agentMemoryView struct {
 	OwnerName string `json:"owner_name,omitempty"`
 	Mine      bool   `json:"mine"`
 	CanEdit   bool   `json:"can_edit"`
+	// CanArchive: take it out of use (CanEdit, or anyone's for a manager).
+	CanArchive bool `json:"can_archive"`
 }
 
 func agentMemoryViewer(c *gin.Context) (agentmemory.Viewer, bool) {
@@ -34,8 +39,9 @@ func agentMemoryViewer(c *gin.Context) (agentmemory.Viewer, bool) {
 		agentError(c, "load memory viewer", err)
 		return v, false
 	}
-	// The request's own role decides, as for every other tenant route.
-	v.Manager = v.Manager || middleware.IsTenantManager(c)
+	// The request's own grants decide, as for every other tenant route.
+	v.Manager = agentmemory.CanTeachCompany(middleware.GetTenantRole(c), c.GetString("tenant_permissions"))
+	v.Customers.All = agentmemory.ReadsAllCustomers(middleware.GetTenantRole(c), c.GetString("tenant_permissions"))
 	return v, true
 }
 
@@ -55,7 +61,12 @@ func ListAgentMemories(c *gin.Context) {
 		return
 	}
 	if all {
+		// A manager reviews everyone's personal memories; customer memories
+		// still follow who may see the customer.
 		list, err = agentmemory.All(ctx, v.TenantID)
+		list = slices.DeleteFunc(list, func(m models.AgentMemory) bool {
+			return len(m.CustomerCodes) > 0 && !v.Customers.Allows(m.CustomerCodes) && !v.MayEdit(m)
+		})
 	} else {
 		list, err = agentmemory.Visible(ctx, v)
 	}
@@ -235,7 +246,7 @@ func agentMemoryViews(c *gin.Context, v agentmemory.Viewer, list []models.AgentM
 	}
 	out := make([]agentMemoryView, 0, len(list))
 	for _, m := range list {
-		view := agentMemoryView{AgentMemory: m, ShortID: agentmemory.ShortID(m.ID), CanEdit: v.MayChange(m)}
+		view := agentMemoryView{AgentMemory: m, ShortID: agentmemory.ShortID(m.ID), CanEdit: v.MayEdit(m), CanArchive: v.MayChange(m)}
 		if m.Scope == models.AgentMemoryPersonal {
 			view.OwnerName = strings.TrimSpace(firstNonEmpty(names[m.OwnerUserID], names[m.OwnerStaffID]))
 			view.Mine = (v.UserID != "" && m.OwnerUserID == v.UserID) || (m.OwnerStaffID != "" && containsString(v.StaffIDs, m.OwnerStaffID))

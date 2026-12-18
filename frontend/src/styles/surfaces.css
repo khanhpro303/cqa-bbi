@@ -1,0 +1,242 @@
+/*
+ * Shared surfaces: one place for the look of floating cards, directory
+ * lists and dialogs, so every screen opts in with a class instead of
+ * copying colors, radii and shadows.
+ *
+ *   .cqa-floating   card that floats over the page (CRM groups, agent list)
+ *   .cqa-directory  grouped, collapsible list inside a floating card
+ *   .cqa-dialog     dialog card (put it on the v-card inside v-dialog)
+ *   .cqa-panel      bordered block inside a dialog (tables, diagrams, lists)
+ */
+:root {
+  --cqa-font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --cqa-radius: 16px;
+  --cqa-radius-inner: 12px;
+}
+/* Color tokens read the Vuetify theme variables, so they live on the theme
+   classes (the app root and every overlay carry one). */
+.v-theme--light, .v-theme--dark {
+  --cqa-line: rgba(var(--v-border-color), 0.09);
+  --cqa-muted: rgba(var(--v-theme-on-surface), 0.68);
+  --cqa-tint: rgba(var(--v-theme-on-surface), 0.035);
+  --cqa-shadow-float: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 32px -14px rgba(15, 23, 42, 0.16);
+}
+.v-theme--light {
+  --cqa-tint: #f6f7f9;
+  --cqa-muted: #647084;
+}
+.v-theme--dark {
+  --cqa-shadow-float: 0 1px 2px rgba(0, 0, 0, 0.3), 0 14px 36px -14px rgba(0, 0, 0, 0.65);
+}
+
+/* Vuetify has no min-width utility; flex children need it to truncate. */
+.min-w-0 { min-width: 0 !important; }
+
+/* ---------- Floating card ---------- */
+.cqa-floating {
+  font-family: var(--cqa-font);
+  border-radius: var(--cqa-radius) !important;
+  border: 1px solid var(--cqa-line) !important;
+  box-shadow: var(--cqa-shadow-float) !important;
+  overflow: hidden;
+  margin-bottom: 24px;
+}
+.cqa-floating-head {
+  padding: 18px 20px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.cqa-floating-head p { margin: 0; color: var(--cqa-muted); font-size: 0.875rem; }
+
+/* ---------- Directory list ---------- */
+.cqa-directory {
+  color: rgba(var(--v-theme-on-surface), 0.88);
+  container: directory / inline-size;
+  font-size: 0.875rem;
+}
+.v-theme--light .cqa-directory { color: #202938; }
+.cqa-directory .filters { padding: 0 20px; display: grid; gap: 12px; }
+.cqa-directory .filters > * { min-width: 0; }
+.cqa-directory .filters .v-field { border-radius: 9px; font-size: 0.875rem; }
+.cqa-directory .filters .v-field__outline { --v-field-border-opacity: 0.25; }
+.cqa-directory .filters .v-field__input { font-size: 0.875rem; }
+.cqa-directory .filters .v-select .v-field__input { flex-wrap: nowrap; }
+.cqa-directory .filters .v-select__selection-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cqa-directory .filters input::placeholder { opacity: 0.76; }
+.cqa-directory .filter-toggle { height: 40px; letter-spacing: normal; border-color: var(--cqa-line); }
+.cqa-directory .list-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 8px 14px 8px 20px;
+  min-height: 32px;
+  color: var(--cqa-muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.cqa-directory .list-meta .v-btn { letter-spacing: normal; text-transform: none; }
+.cqa-directory .category { border-top: 1px solid var(--cqa-line); overflow: hidden; }
+.cqa-directory h2, .cqa-directory h3 { margin: 0; min-width: 0; }
+.cqa-directory .section-toggle,
+.cqa-directory .row-toggle {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-family: inherit;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  text-align: start;
+  gap: 10px;
+  line-height: 1.45;
+  font-size: 0.90625rem;
+  font-weight: 600;
+}
+.cqa-directory .section-toggle { background: var(--cqa-tint); padding: 12px 20px; font-weight: 650; }
+.cqa-directory .section-toggle .v-icon { color: var(--cqa-muted); }
+.cqa-directory .section-toggle .tone-primary { color: rgb(var(--v-theme-primary)); }
+.cqa-directory .section-toggle .tone-indigo { color: #657bb8; }
+.cqa-directory .section-toggle .tone-amber { color: #bb7811; }
+.cqa-directory .section-toggle .tone-teal { color: #26897b; }
+.cqa-directory .section-toggle:hover { background-color: rgba(var(--v-theme-on-surface), 0.05); }
+.cqa-directory button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -3px; }
+.cqa-directory .count {
+  background: rgba(var(--v-theme-on-surface), 0.07);
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.cqa-directory article + article { border-top: 1px solid var(--cqa-line); }
+.cqa-directory .subtitle { display: block; margin-top: 3px; font-size: 0.8125rem; font-weight: 400; color: var(--cqa-muted); }
+.cqa-directory .empty { padding: 36px 8px; text-align: center; color: var(--cqa-muted); }
+/* The last section ends flush with the card: no strip under it. */
+.cqa-directory > .category:last-of-type { border-bottom: 0; }
+
+/* ---------- Dialog ---------- */
+.cqa-dialog {
+  font-family: var(--cqa-font);
+  border-radius: var(--cqa-radius) !important;
+  border: 1px solid var(--cqa-line);
+  box-shadow: 0 24px 64px -20px rgba(15, 23, 42, 0.35) !important;
+  overflow: hidden;
+}
+.cqa-dialog > .v-card-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 20px 24px 14px !important;
+  font-size: 1.0625rem;
+  font-weight: 650;
+  line-height: 1.4;
+  white-space: normal;
+  letter-spacing: normal;
+}
+/* The first icon of a title becomes a soft tile in its own color. */
+.cqa-dialog > .v-card-title > .v-icon:first-child {
+  box-sizing: content-box;
+  width: 22px;
+  height: 22px;
+  padding: 7px;
+  margin: 0 !important;
+  font-size: 20px;
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: rgb(var(--v-theme-primary));
+  flex-shrink: 0;
+}
+.cqa-dialog > .v-card-title .text-primary,
+.cqa-dialog > .v-card-title .cqa-dialog-accent { color: rgb(var(--v-theme-primary)) !important; font-weight: 650; }
+.cqa-dialog > .v-card-subtitle {
+  padding: 0 24px 14px !important;
+  margin-top: -6px;
+  white-space: normal;
+  opacity: 1;
+  color: var(--cqa-muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.cqa-dialog > .v-card-text {
+  padding: 18px 24px !important;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  border-top: 1px solid var(--cqa-line);
+}
+.cqa-dialog > .v-card-actions {
+  padding: 12px 20px !important;
+  gap: 8px;
+  min-height: 0;
+  border-top: 1px solid var(--cqa-line);
+  background: var(--cqa-tint);
+}
+.cqa-dialog .v-btn { letter-spacing: normal; text-transform: none; }
+.cqa-dialog .v-card-actions .v-btn { min-width: 84px; font-weight: 550; }
+.cqa-dialog .v-field { border-radius: 10px; }
+.cqa-dialog .v-tabs { border-bottom: 1px solid var(--cqa-line); }
+.cqa-dialog .v-tab { letter-spacing: normal; text-transform: none; }
+.cqa-dialog .v-list.border,
+.cqa-dialog .v-list.rounded {
+  border: 1px solid var(--cqa-line) !important;
+  border-radius: var(--cqa-radius-inner) !important;
+}
+.cqa-dialog .v-list.border .v-list-item + .v-list-item { border-top: 1px solid var(--cqa-line); }
+.cqa-dialog .v-alert { border-radius: 10px; }
+.cqa-dialog code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(var(--v-theme-on-surface), 0.06);
+  font-size: 0.8125em;
+}
+
+/* Bordered block inside a dialog. */
+.cqa-panel {
+  border: 1px solid var(--cqa-line) !important;
+  border-radius: var(--cqa-radius-inner) !important;
+  background: rgb(var(--v-theme-surface)) !important;
+  box-shadow: none !important;
+  overflow: hidden;
+}
+.cqa-panel-title {
+  margin: 0 0 8px;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: var(--cqa-muted);
+  text-transform: uppercase;
+}
+.cqa-panel > .v-table > .v-table__wrapper > table > thead > tr > th,
+.cqa-panel .v-table thead th {
+  background: var(--cqa-tint) !important;
+  color: var(--cqa-muted) !important;
+  font-size: 0.75rem !important;
+  font-weight: 650 !important;
+  border-bottom: 1px solid var(--cqa-line) !important;
+}
+.cqa-panel .v-table tbody td { border-bottom: 1px solid var(--cqa-line) !important; }
+.cqa-panel .v-table tbody tr:last-child td { border-bottom: 0 !important; }
+.cqa-panel .v-table tbody tr:hover td { background: rgba(var(--v-theme-on-surface), 0.02); }
+.cqa-panel-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--cqa-line);
+  background: var(--cqa-tint);
+}
+
+/* A cell or row of icon buttons stays on one line so rows keep one height. */
+.cqa-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  gap: 2px;
+  white-space: nowrap;
+}
+td.cqa-actions-cell { width: 1%; white-space: nowrap; text-align: end; }
