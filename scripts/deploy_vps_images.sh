@@ -128,17 +128,27 @@ require_disk_budget() {
 check_memory_capacity() {
   # The successful off-host rollout used a 2 GiB load/recreate/migration allowance.
   # Keep the same 25%-of-host (minimum 512 MiB) reserve as the previous deploy.
-  awk '
-    /^MemTotal:/ { total = $2 }
-    /^MemAvailable:/ { available = $2 }
-    END {
-      reserve = total / 4
-      if (reserve < 524288) reserve = 524288
-      minimum = reserve + 2097152
-      printf "RAM available %.0f MiB, required %.0f MiB.\n", available / 1024, minimum / 1024
-      exit (!total || available < minimum)
-    }
-  ' /proc/meminfo
+  local attempt max_attempts=25
+  for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+    if awk '
+      /^MemTotal:/ { total = $2 }
+      /^MemAvailable:/ { available = $2 }
+      END {
+        reserve = total / 4
+        if (reserve < 524288) reserve = 524288
+        minimum = reserve + 2097152
+        printf "RAM available %.0f MiB, required %.0f MiB.\n", available / 1024, minimum / 1024
+        exit (!total || available < minimum)
+      }
+    ' /proc/meminfo; then
+      return 0
+    fi
+    if ((attempt < max_attempts)); then
+      sleep 10
+    fi
+  done
+  echo 'Capacity blocked: RAM remained below the deployment reserve.' >&2
+  return 1
 }
 
 # Compare effective service configuration without exposing interpolated secrets.
@@ -294,8 +304,8 @@ flock -n 9
 bundle_bytes=$(stat -c '%s' "$stage/images.tar.gz")
 docker_root=$(docker info --format '{{.DockerRootDir}}')
 test -d "$docker_root"
-require_disk_budget "$docker_root" "$(( image_bytes + 2 * bundle_bytes + 1073741824 ))"
 check_memory_capacity
+require_disk_budget "$docker_root" "$(( image_bytes + 2 * bundle_bytes + 1073741824 ))"
 test "$(docker inspect -f '{{.State.Health.Status}}' cqa-db)" = healthy
 app_health >/dev/null
 previous_commit=$(git rev-parse HEAD)
@@ -351,8 +361,8 @@ if ! git diff --quiet "$previous_commit" "$revision" -- personal-zalo-gateway/ |
   selected+=(personal-zalo-gateway)
 fi
 
-require_disk_budget "$backup_root" 1073741824
 check_memory_capacity
+require_disk_budget "$backup_root" 1073741824
 mkdir -- "$backup_dir"
 printf '%s\n' "$previous_commit" > "$backup_dir/previous-commit"
 backup_budget=$(disk_budget_bytes "$backup_root")
@@ -377,9 +387,9 @@ for service in "${selected[@]}"; do
   test -n "${new_tags[$service]}"
   docker image tag "${old_images[$service]}" "${rollback_tags[$service]}"
 done
+check_memory_capacity
 require_disk_budget "$PWD" 536870912
 require_disk_budget "$docker_root" 536870912
-check_memory_capacity
 echo "Recreating services: ${selected[*]}"
 rollout_started=1
 for service in "${selected[@]}"; do
