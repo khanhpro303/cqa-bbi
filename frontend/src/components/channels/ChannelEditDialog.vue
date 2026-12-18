@@ -5,107 +5,167 @@
     :open-on-click="false"
     :persistent="saving"
     :aria-labelledby="dialogId"
-    max-width="600"
+    :max-width="isZaloChatbotChannel ? 960 : 720"
+    :height="isZaloChatbotChannel ? 'min(770px, 100dvh - 48px)' : undefined"
+    width="calc(100% - 24px)"
   >
-    <v-card>
-      <v-card-title :id="dialogId" class="px-6 pt-6 pb-2">{{ $t('edit_channel') }}</v-card-title>
+    <v-card class="channel-editor" rounded="xl">
+      <header class="channel-editor__header">
+        <div class="channel-editor__identity">
+          <div class="channel-editor__avatar-wrap">
+            <ChannelAvatar
+              :channel-type="props.channel.channel_type"
+              :channel-id="props.channel.id"
+              :avatar-url="props.channel.avatar_url"
+              :name="props.channel.name"
+              size="48"
+            />
+            <span class="channel-editor__status" :class="{ 'channel-editor__status--active': editForm.is_active }" />
+          </div>
+          <div class="channel-editor__heading">
+            <div class="channel-editor__eyebrow">{{ channelKindLabel }}</div>
+            <v-card-title :id="dialogId" class="channel-editor__title">{{ $t('edit_channel') }}</v-card-title>
+            <div class="channel-editor__name">{{ editForm.name || props.channel.name }}</div>
+          </div>
+        </div>
+        <v-btn
+          icon="mdi-close"
+          variant="text"
+          size="small"
+          :aria-label="$t('close')"
+          :disabled="saving"
+          @click="open = false"
+        />
+      </header>
 
-      <v-card-text class="px-6 py-2">
-        <v-tabs v-model="editTab" :aria-label="$t('edit_channel')" color="primary" class="mb-4" show-arrows>
-          <v-tab :id="dialogId + '-general-tab'" value="general" :aria-controls="dialogId + '-general'">{{ $t('general_settings') }}</v-tab>
-          <v-tab v-if="isZaloChatbotChannel" :id="dialogId + '-chatbot-tab'" value="chatbot" :aria-controls="dialogId + '-chatbot'">{{ $t('chatbot_session') }}</v-tab>
-          <v-tab v-if="isZaloChatbotChannel" :id="dialogId + '-groups-tab'" value="groups" :aria-controls="dialogId + '-groups'">{{ $t('zalo_group_settings_tab') }}</v-tab>
-          <v-tab v-if="isZaloChatbotChannel" :id="dialogId + '-complaints-tab'" value="complaints" :aria-controls="dialogId + '-complaints'">{{ $t('complaint_settings_tab') }}</v-tab>
-          <v-tab v-if="isZaloChatbotChannel" :id="dialogId + '-internal-work-tab'" value="internal_work" :aria-controls="dialogId + '-internal-work'">{{ $t('iw_alert_tab') }}</v-tab>
+      <nav v-if="isZaloChatbotChannel" class="channel-editor__nav">
+        <v-tabs v-model="editTab" :aria-label="$t('edit_channel')" color="primary" show-arrows grow>
+          <v-tab :id="dialogId + '-general-tab'" value="general" :aria-controls="dialogId + '-general'" prepend-icon="mdi-tune-variant">{{ $t('general_settings') }}</v-tab>
+          <v-tab :id="dialogId + '-chatbot-tab'" value="chatbot" :aria-controls="dialogId + '-chatbot'" prepend-icon="mdi-robot-outline">{{ $t('chatbot_session') }}</v-tab>
+          <v-tab :id="dialogId + '-groups-tab'" value="groups" :aria-controls="dialogId + '-groups'" prepend-icon="mdi-account-group-outline">{{ $t('zalo_group_settings_tab') }}</v-tab>
+          <v-tab :id="dialogId + '-complaints-tab'" value="complaints" :aria-controls="dialogId + '-complaints'" prepend-icon="mdi-message-alert-outline">{{ $t('complaint_settings_tab') }}</v-tab>
+          <v-tab :id="dialogId + '-internal-work-tab'" value="internal_work" :aria-controls="dialogId + '-internal-work'" prepend-icon="mdi-briefcase-outline">{{ $t('iw_alert_tab') }}</v-tab>
         </v-tabs>
+      </nav>
 
-        <div class="edit-dialog-scroll">
+      <div ref="editorBody" class="channel-editor__body">
+        <div class="editor-content">
           <v-window v-model="editTab">
-            <v-window-item :id="dialogId + '-general'" value="general" role="tabpanel" :aria-labelledby="dialogId + '-general-tab'" class="px-1 pt-3 pb-1">
-              <v-text-field v-model="editForm.name" :label="$t('channel_name')" class="mb-3" />
-              <v-switch v-model="editForm.is_active" :label="$t('active')" color="primary" density="compact" class="mb-3" />
+            <v-window-item :id="dialogId + '-general'" value="general"
+              :role="isZaloChatbotChannel ? 'tabpanel' : undefined"
+              :aria-labelledby="isZaloChatbotChannel ? dialogId + '-general-tab' : undefined" class="channel-editor__panel general-panel">
+              <section class="settings-section">
+                <div class="settings-section__heading">
+                  <v-icon icon="mdi-card-account-details-outline" size="20" />
+                  <span>{{ $t('general_settings') }}</span>
+                </div>
+                <v-row dense>
+                  <v-col cols="12" md="8">
+                    <v-text-field v-model="editForm.name" :label="$t('channel_name')" hide-details="auto" />
+                  </v-col>
+                  <v-col cols="12" md="4">
+                    <div class="setting-toggle">
+                      <v-switch v-model="editForm.is_active" :label="$t('active')" color="primary" density="compact" hide-details inset />
+                    </div>
+                  </v-col>
+                </v-row>
+              </section>
               <template v-if="editChannelType === 'personal_zalo_import'">
-                <PersonalZaloBotModePicker
-                  :model-value="editBotSettings.chatbot_mode"
-                  :disabled="!canManageBotMode || saving"
-                  @update:model-value="changeBotMode"
-                />
-                <template v-if="open && initialChannel && canManageBotMode && editBotSettings.chatbot_mode === 'internbot'">
-                  <PersonalZaloInternbotSettings
-                    v-if="savedBotSettings.chatbot_mode === 'internbot'"
-                    :key="editChannelId"
-                    v-model="editBotSettings"
-                    :tenant-id="tenantId"
-                    :channel-id="initialChannel.id"
-                    :channel-active="editForm.is_active"
-                    :master-active="chatbotStore.isLoaded(tenantId) ? chatbotStore.isActive(tenantId) : undefined"
-                    :saved-group-id="savedBotSettings.supervisor_group_id"
-                    :saved-enabled="savedBotSettings.internbot_enabled"
-                    :disabled="saving"
+                <section class="settings-section">
+                  <PersonalZaloBotModePicker
+                    :model-value="editBotSettings.chatbot_mode"
+                    :disabled="!canManageBotMode || saving"
+                    @update:model-value="changeBotMode"
                   />
-                  <v-alert v-else type="info" variant="tonal" density="compact" class="mb-3">
-                    {{ $t('personal_zalo_internbot_save_mode_first') }}
+                  <template v-if="open && initialChannel && canManageBotMode && editBotSettings.chatbot_mode === 'internbot'">
+                    <PersonalZaloInternbotSettings
+                      v-if="savedBotSettings.chatbot_mode === 'internbot'"
+                      :key="editChannelId"
+                      v-model="editBotSettings"
+                      :tenant-id="tenantId"
+                      :channel-id="initialChannel.id"
+                      :channel-active="editForm.is_active"
+                      :master-active="chatbotStore.isLoaded(tenantId) ? chatbotStore.isActive(tenantId) : undefined"
+                      :saved-group-id="savedBotSettings.supervisor_group_id"
+                      :saved-enabled="savedBotSettings.internbot_enabled"
+                      :disabled="saving"
+                    />
+                    <v-alert v-else type="info" variant="tonal" density="compact" class="mb-3">
+                      {{ $t('personal_zalo_internbot_save_mode_first') }}
+                    </v-alert>
+                    <PersonalZaloInternbotCapabilities :key="`caps-${editChannelId}`" :tenant-id="tenantId" :channel-id="initialChannel.id" class="mt-3 mb-5" />
+                  </template>
+                </section>
+              </template>
+              <section class="settings-section">
+                <div class="settings-section__heading">
+                  <v-icon icon="mdi-sync-circle" size="20" />
+                  <span>{{ $t('channel_sync_settings') }}</span>
+                </div>
+                <div v-if="editChannelType === 'personal_zalo_import'" class="field-pair">
+                  <v-select
+                    v-model="editForm.sync_scope"
+                    :items="[
+                      { title: $t('sync_scope_all'), value: 'all' },
+                      { title: $t('sync_scope_direct'), value: 'direct' },
+                      { title: $t('sync_scope_group'), value: 'group' },
+                    ]"
+                    :label="$t('sync_scope')"
+                    :hint="$t('sync_scope_hint')"
+                    density="compact"
+                    persistent-hint
+                  />
+                  <v-select
+                    v-model="editForm.personal_sync_interval"
+                    :items="personalSyncIntervalOptions"
+                    :label="$t('sync_interval')"
+                    :hint="$t('personal_zalo_sync_interval_hint')"
+                    density="compact"
+                    persistent-hint
+                  />
+                </div>
+                <template v-else>
+                  <v-select
+                    v-model="editForm.sync_interval"
+                    :items="syncIntervalOptions"
+                    :label="$t('sync_interval')"
+                    density="compact"
+                    class="mb-3"
+                    :hint="$t('sync_interval_hint')"
+                    persistent-hint
+                  />
+                  <v-alert v-if="editForm.sync_interval <= 5" type="warning" variant="tonal" density="compact" class="mb-3">
+                    {{ $t('sync_interval_warning_fb_zalo') }}
                   </v-alert>
-                  <PersonalZaloInternbotCapabilities :key="`caps-${editChannelId}`" :tenant-id="tenantId" :channel-id="initialChannel.id" class="mt-3 mb-5" />
                 </template>
-              </template>
-              <v-select
-                v-if="editChannelType === 'personal_zalo_import'"
-                v-model="editForm.sync_scope"
-                :items="[
-                  { title: $t('sync_scope_all'), value: 'all' },
-                  { title: $t('sync_scope_direct'), value: 'direct' },
-                  { title: $t('sync_scope_group'), value: 'group' },
-                ]"
-                :label="$t('sync_scope')"
-                :hint="$t('sync_scope_hint')"
-                density="compact"
-                persistent-hint
-              />
-              <template v-if="editChannelType === 'personal_zalo_import'">
-                <v-select
-                  v-model="editForm.personal_sync_interval"
-                  :items="personalSyncIntervalOptions"
-                  :label="$t('sync_interval')"
-                  :hint="$t('personal_zalo_sync_interval_hint')"
-                  density="compact"
-                  class="mt-3"
-                  persistent-hint
-                />
-              </template>
-              <template v-else>
-                <v-select
-                  v-model="editForm.sync_interval"
-                  :items="syncIntervalOptions"
-                  :label="$t('sync_interval')"
-                  density="compact"
-                  class="mb-3"
-                  :hint="$t('sync_interval_hint')"
-                  persistent-hint
-                />
-                <v-alert v-if="editForm.sync_interval <= 5" type="warning" variant="tonal" density="compact" class="mb-3">
-                  {{ $t('sync_interval_warning_fb_zalo') }}
-                </v-alert>
-              </template>
-              <v-switch
-                v-model="editForm.sync_files"
-                :label="$t('sync_files')"
-                :hint="$t(editChannelType === 'personal_zalo_import' ? 'personal_zalo_sync_files_hint' : 'sync_files_hint_short')"
-                color="primary"
-                density="compact"
-                persistent-hint
-              />
+                <div class="setting-toggle setting-toggle--soft">
+                  <v-switch
+                    v-model="editForm.sync_files"
+                    :label="$t('sync_files')"
+                    :hint="$t(editChannelType === 'personal_zalo_import' ? 'personal_zalo_sync_files_hint' : 'sync_files_hint_short')"
+                    color="primary"
+                    density="compact"
+                    persistent-hint
+                    inset
+                  />
+                </div>
+              </section>
             </v-window-item>
 
-            <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-chatbot'" value="chatbot" role="tabpanel" :aria-labelledby="dialogId + '-chatbot-tab'" class="px-1 pt-3 pb-1">
-              <div class="text-subtitle-2 mb-2">{{ $t('session_config') }}</div>
+            <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-chatbot'" value="chatbot" role="tabpanel" :aria-labelledby="dialogId + '-chatbot-tab'" class="channel-editor__panel">
+              <div class="settings-section__heading">
+                <v-icon icon="mdi-chat-processing-outline" size="20" />
+                <span>{{ $t('session_config') }}</span>
+              </div>
               <v-alert v-if="editChannelType === 'personal_zalo_import'" type="info" variant="tonal" density="compact" class="mb-3">
                 {{ $t('personal_zalo_session_hint') }}
               </v-alert>
-              <v-text-field v-model="editForm.session_keyword" :label="$t('session_keyword')" :hint="$t('session_keyword_hint')" :placeholder="sessionPlaceholder('session_keyword')" persistent-hint persistent-placeholder density="compact" class="mb-3" />
-              <v-text-field v-model="editForm.session_end_keyword" :label="$t('session_end_keyword')" :hint="$t('session_end_keyword_hint')" :placeholder="sessionPlaceholder('session_end_keyword')" persistent-hint persistent-placeholder density="compact" class="mb-3" />
-              <v-text-field v-model="editForm.session_welcome_message" :label="$t('session_welcome')" :hint="$t('session_welcome_hint')" :placeholder="sessionPlaceholder('session_welcome_message')" persistent-hint persistent-placeholder density="compact" class="mb-3" />
-              <v-text-field v-model="editForm.session_goodbye_message" :label="$t('session_goodbye')" :hint="$t('session_goodbye_hint')" :placeholder="sessionPlaceholder('session_goodbye_message')" persistent-hint persistent-placeholder density="compact" class="mb-3" />
+              <div class="field-pair">
+                <v-text-field v-model="editForm.session_keyword" :label="$t('session_keyword')" :hint="$t('session_keyword_hint')" :placeholder="sessionPlaceholder('session_keyword')" persistent-hint persistent-placeholder density="compact" class="mb-3" />
+                <v-text-field v-model="editForm.session_end_keyword" :label="$t('session_end_keyword')" :hint="$t('session_end_keyword_hint')" :placeholder="sessionPlaceholder('session_end_keyword')" persistent-hint persistent-placeholder density="compact" class="mb-3" />
+                <v-text-field v-model="editForm.session_welcome_message" :label="$t('session_welcome')" :hint="$t('session_welcome_hint')" :placeholder="sessionPlaceholder('session_welcome_message')" persistent-hint persistent-placeholder density="compact" class="mb-3" />
+                <v-text-field v-model="editForm.session_goodbye_message" :label="$t('session_goodbye')" :hint="$t('session_goodbye_hint')" :placeholder="sessionPlaceholder('session_goodbye_message')" persistent-hint persistent-placeholder density="compact" class="mb-3" />
+              </div>
               <v-text-field v-model.number="editForm.session_timeout_minutes" :label="$t('session_timeout')" :hint="sessionTimeoutHint" :min="editChannelType === 'personal_zalo_import' ? 0 : undefined" :max="editChannelType === 'personal_zalo_import' ? 1440 : undefined" type="number" persistent-hint density="compact" class="mb-3" />
               <v-switch v-model="editForm.session_timeout_notice" :label="$t('session_timeout_notice')" :hint="$t(editChannelType === 'personal_zalo_import' ? 'personal_zalo_session_timeout_notice_hint' : 'session_timeout_notice_hint')" persistent-hint color="primary" density="compact" class="mb-3" data-testid="session-timeout-notice" />
               <v-text-field v-if="editForm.session_timeout_notice" v-model="editForm.session_timeout_message" :label="$t('session_timeout_message')" :hint="$t('session_timeout_message_hint')" :placeholder="sessionPlaceholder('session_timeout_message')" persistent-hint persistent-placeholder density="compact" class="mb-3" data-testid="session-timeout-message" />
@@ -131,7 +191,7 @@
                 {{ $t('langflow_legacy_override_notice') }}
               </v-alert>
             </v-window-item>
-            <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-groups'" value="groups" role="tabpanel" :aria-labelledby="dialogId + '-groups-tab'" class="px-1 pt-3 pb-1">
+            <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-groups'" value="groups" role="tabpanel" :aria-labelledby="dialogId + '-groups-tab'" class="channel-editor__panel">
               <ZaloGroupSettings
                 v-if="open && initialChannel?.channel_type === 'zalo_oa'"
                 :key="editChannelId"
@@ -147,7 +207,7 @@
                 :personal-alert-groups="selectablePersonalAlertGroups"
               />
             </v-window-item>
-            <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-complaints'" value="complaints" role="tabpanel" :aria-labelledby="dialogId + '-complaints-tab'" class="px-1 pt-3 pb-1">
+            <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-complaints'" value="complaints" role="tabpanel" :aria-labelledby="dialogId + '-complaints-tab'" class="channel-editor__panel">
               <ComplaintCaseSettings
                 v-if="open && initialChannel && (initialChannel.channel_type === 'zalo_oa' || initialChannel.channel_type === 'personal_zalo_import')"
                 :key="editChannelId"
@@ -159,7 +219,7 @@
                 @validity="complaintSettingsValid = $event"
               />
             </v-window-item>
-            <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-internal-work'" value="internal_work" role="tabpanel" :aria-labelledby="dialogId + '-internal-work-tab'" class="px-1 pt-3 pb-1">
+            <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-internal-work'" value="internal_work" role="tabpanel" :aria-labelledby="dialogId + '-internal-work-tab'" class="channel-editor__panel">
               <InternalWorkAlertSettings
                 v-if="open && initialChannel && (initialChannel.channel_type === 'zalo_oa' || initialChannel.channel_type === 'personal_zalo_import')"
                 :key="editChannelId"
@@ -172,28 +232,32 @@
             </v-window-item>
           </v-window>
         </div>
-      </v-card-text>
+      </div>
 
-      <v-checkbox
-        v-if="canManageBotMode && unconfirmedPersonalGroupIds.length"
-        v-model="personalGroupsStaffOnly"
-        :label="$t('personal_zalo_alert_confirm_staff_only', { groups: unconfirmedPersonalGroupNames })"
-        :disabled="saving"
-        class="mx-6"
-        density="compact"
-        hide-details
-        data-testid="personal-zalo-alert-confirm-staff-only"
-      />
-
-      <v-alert v-if="saveError" role="alert" type="error" variant="tonal" density="compact" class="mx-6 mb-2">
-        {{ saveError }}
-      </v-alert>
-
-      <v-card-actions class="px-6 pb-6 pt-2">
-        <v-spacer />
-        <v-btn variant="text" :disabled="saving" @click="open = false">{{ $t('cancel') }}</v-btn>
-        <v-btn color="primary" :loading="saving" @click="saveEdit">{{ $t('save_settings') }}</v-btn>
-      </v-card-actions>
+      <footer class="channel-editor__footer">
+        <div class="channel-editor__messages">
+          <template v-if="canManageBotMode && unconfirmedPersonalGroupIds.length">
+            <v-checkbox
+              v-model="personalGroupsStaffOnly"
+              :label="$t('personal_zalo_alert_confirm_staff_only', { groups: unconfirmedPersonalGroupNames })"
+              :disabled="saving"
+              density="compact"
+              hide-details
+              data-testid="personal-zalo-alert-confirm-staff-only"
+            >
+              <template #label>{{ $t('channel_confirm_group_members') }}</template>
+            </v-checkbox>
+            <div class="confirmation-groups" tabindex="0">{{ unconfirmedPersonalGroupNames }}</div>
+          </template>
+          <v-alert v-if="saveError" role="alert" tabindex="0" type="error" variant="tonal" density="compact">
+            {{ saveError }}
+          </v-alert>
+        </div>
+        <v-card-actions class="channel-editor__actions">
+          <v-btn variant="text" :disabled="saving" @click="open = false">{{ $t('cancel') }}</v-btn>
+          <v-btn variant="flat" color="primary" prepend-icon="mdi-content-save-outline" :loading="saving" @click="saveEdit">{{ $t('save_settings') }}</v-btn>
+        </v-card-actions>
+      </footer>
     </v-card>
   </v-dialog>
   <v-snackbar v-model="showSaved" color="success" :timeout="3000">{{ $t('success') }}</v-snackbar>
@@ -207,6 +271,8 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../../stores/auth'
 import { useChannelStore, type Channel } from '../../stores/channels'
 import { useChatbotStore } from '../../stores/chatbot'
+import { channelTypeLabel } from '../../utils/channel'
+import ChannelAvatar from './ChannelAvatar.vue'
 import ComplaintCaseSettings from './ComplaintCaseSettings.vue'
 import InternalWorkAlertSettings from './InternalWorkAlertSettings.vue'
 import PersonalZaloBotModePicker from './PersonalZaloBotModePicker.vue'
@@ -251,9 +317,14 @@ const casualQuietRule = (v: unknown) => {
 const saving = ref(false)
 const saveError = ref('')
 const editTab = ref('general')
+const editorBody = ref<HTMLElement>()
+watch(editTab, () => {
+  if (editorBody.value) editorBody.value.scrollTop = 0
+})
 const initialChannel = shallowRef<Channel>()
 const editChannelId = computed(() => initialChannel.value?.id)
 const editChannelType = computed(() => initialChannel.value?.channel_type)
+const channelKindLabel = computed(() => channelTypeLabel(editChannelType.value || props.channel.channel_type, t))
 const isZaloChatbotChannel = computed(() => editChannelType.value === 'zalo_oa' || editChannelType.value === 'personal_zalo_import')
 const canManageBotMode = computed(() => authStore.canEdit('channels') && ['owner', 'admin'].includes(authStore.tenantPerms?.role ?? ''))
 const editBotSettings = ref(readPersonalZaloBotSettings())
@@ -563,9 +634,291 @@ async function saveEdit() {
 </script>
 
 <style scoped>
-.edit-dialog-scroll {
-  max-height: 60vh;
+.channel-editor {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-height: min(850px, calc(100dvh - 48px));
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 12% -8%, rgba(var(--v-theme-primary), 0.12), transparent 32%),
+    rgb(var(--v-theme-surface));
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  box-shadow: 0 24px 70px rgba(16, 24, 40, 0.22);
+}
+
+.channel-editor__header {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  justify-content: space-between;
+  min-height: 80px;
+  padding: 12px 22px;
+  gap: 16px;
+}
+
+.channel-editor__identity,
+.channel-editor__avatar-wrap,
+.settings-section__heading {
+  display: flex;
+  align-items: center;
+}
+
+.channel-editor__identity {
+  min-width: 0;
+  gap: 14px;
+}
+
+.channel-editor__avatar-wrap {
+  position: relative;
+  flex: 0 0 auto;
+  justify-content: center;
+  width: 58px;
+  height: 58px;
+  border: 1px solid rgba(var(--v-theme-primary), 0.2);
+  border-radius: 18px;
+  background: rgba(var(--v-theme-surface), 0.82);
+  box-shadow: 0 10px 24px rgba(var(--v-theme-primary), 0.13);
+}
+
+.channel-editor__status {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 13px;
+  height: 13px;
+  border: 3px solid rgb(var(--v-theme-surface));
+  border-radius: 50%;
+  background: rgba(var(--v-theme-on-surface), 0.42);
+}
+
+.channel-editor__status--active {
+  background: rgb(var(--v-theme-success));
+  box-shadow: 0 0 0 4px rgba(var(--v-theme-success), 0.12);
+}
+
+.channel-editor__heading {
+  min-width: 0;
+}
+
+.channel-editor__eyebrow {
+  margin-bottom: 2px;
+  color: rgb(var(--v-theme-primary));
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
+.channel-editor__title {
+  min-height: auto;
+  padding: 0;
+  font-size: 1.22rem;
+  font-weight: 750;
+  line-height: 1.35;
+}
+
+.channel-editor__name {
+  min-width: 0;
+  margin-top: 2px;
+  color: var(--cqa-muted);
+  font-size: 0.82rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.channel-editor__nav {
+  padding: 0 14px;
+  border-top: 1px solid rgba(var(--v-border-color), calc(var(--v-border-opacity) * 0.65));
+  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  background: rgb(var(--v-theme-surface));
+  flex-shrink: 0;
+}
+
+.channel-editor__nav :deep(.v-tab) {
+  min-width: 0;
+  border-radius: 0;
+  min-height: 48px;
+  padding-inline: 12px;
+  font-size: 0.78rem;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.channel-editor__nav :deep(.v-tab__slider) {
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+}
+
+.channel-editor__body {
+  min-height: 0;
+  flex: 1 1 auto;
+  font-size: .875rem;
   overflow-y: auto;
-  padding: 2px 10px 8px 4px;
+  overscroll-behavior: contain;
+  padding: 0;
+  scrollbar-gutter: stable;
+}
+.editor-content { padding: 18px 20px; }
+.channel-editor__panel { min-width: 0; padding: 6px 2px 0; }
+.general-panel { display: grid; gap: 12px; padding: 0; }
+.settings-section {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--cqa-line);
+  border-radius: 14px;
+  background: rgb(var(--v-theme-surface));
+}
+.settings-section__heading { margin-bottom: 14px; font-size: .9375rem; font-weight: 650; gap: 8px; }
+.settings-section__heading .v-icon { color: rgb(var(--v-theme-primary)); }
+.setting-toggle {
+  padding: 4px 12px;
+  border-radius: 10px;
+  background: var(--cqa-tint);
+}
+.setting-toggle--soft { margin-top: 12px; padding-block: 8px; }
+.setting-toggle :deep(.v-selection-control) { flex-direction: row-reverse; justify-content: space-between; }
+.setting-toggle :deep(.v-label) { padding-inline: 0 8px; font-weight: 600; }
+.channel-editor__body :deep(.v-label:not(.v-field-label--floating)) { font-size: .875rem; }
+.channel-editor__body :deep(.v-field) { border-radius: 9px; font-size: .9375rem; }
+.channel-editor__body :deep(.v-field__outline) { --v-field-border-opacity: .28; }
+.channel-editor__body :deep(.v-messages__message) { line-height: 1.4; }
+.channel-editor__body :deep(.v-alert) { border-radius: 10px; font-size: .875rem; }
+.channel-editor__body :deep(.v-alert--variant-tonal.text-info .v-alert__content) { color: rgba(var(--v-theme-on-surface), .82); }
+.channel-editor__body :deep(.bot-mode-picker) { margin-bottom: 0 !important; }
+.field-pair { display: grid; align-items: start; grid-template-columns: repeat(2,minmax(0, 1fr)); column-gap: 16px; }
+.channel-editor__nav :deep(.v-tab--selected) { background: rgba(var(--v-theme-primary), .05); }
+.channel-editor__footer {
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  justify-content: flex-end;
+  padding: 9px 20px;
+  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  background: rgba(var(--v-theme-surface), 0.94);
+  backdrop-filter: blur(14px);
+  gap: 16px;
+}
+
+.channel-editor__messages {
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+/* Long group names must not push the checkbox or the save error out of view. */
+.channel-editor__messages :deep(.v-label) {
+  font-size: .8125rem;
+  line-height: 1.35;
+}
+.confirmation-groups {
+  margin: 0 0 4px 40px;
+  max-height: 7dvh;
+  overflow-y: auto;
+  color: var(--cqa-muted);
+  font-size: .8125rem;
+  line-height: 1.35;
+}
+.channel-editor__messages .v-alert {
+  max-height: max(54px, 12dvh);
+  overflow-y: auto;
+  font-size: .8125rem;
+  padding: 6px 10px;
+}
+.channel-editor__actions {
+  flex: 0 0 auto;
+  min-height: 46px;
+  padding: 0;
+  gap: 8px;
+}
+
+.channel-editor__actions :deep(.v-btn) {
+  min-height: 40px;
+  border-radius: 11px;
+}
+
+@media (max-width: 700px) {
+  .channel-editor {
+    max-height: calc(100dvh - 16px);
+  }
+
+  .channel-editor__header {
+    min-height: 74px;
+    padding: 12px 14px;
+  }
+
+  .channel-editor__avatar-wrap {
+    width: 50px;
+    height: 50px;
+    border-radius: 15px;
+  }
+
+  .channel-editor__title {
+    font-size: 1.05rem;
+  }
+
+  .channel-editor__nav {
+    padding: 0 4px;
+  }
+
+  .channel-editor__nav :deep(.v-tab) {
+    min-width: 92px;
+    min-height: 48px;
+    padding-inline: 10px;
+    font-size: 0.72rem;
+  }
+
+  .channel-editor__nav :deep(.v-slide-group__next),
+  .channel-editor__nav :deep(.v-slide-group__prev) { min-width: 36px; flex-basis: 36px; }
+  .editor-content { padding: 12px; }
+  .field-pair { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
+  .channel-editor__messages:empty { display: none; }
+
+  .settings-section {
+    padding: 14px;
+    border-radius: 14px;
+  }
+
+  .channel-editor__footer {
+    align-items: stretch;
+    flex-direction: column;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .channel-editor__actions {
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 360px) {
+  .channel-editor__nav :deep(.v-btn__prepend) { display: none; }
+}
+@media (max-height: 500px) {
+  .channel-editor__header { min-height: 48px; padding-block: 6px; }
+  .channel-editor__avatar-wrap, .channel-editor__eyebrow { display: none; }
+  .channel-editor__footer { padding-block: 4px; }
+  .confirmation-groups { max-height: 1.35em; }
+  .channel-editor__footer { flex-direction: row; align-items: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .channel-editor :deep(.v-window__container), .channel-editor :deep(.v-window-item),
+  .channel-editor :deep(.v-tab__slider) { transition: none !important; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .channel-editor__avatar-wrap {
+    animation: channel-avatar-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+}
+
+.channel-editor__panel[class*="-leave-active"] { pointer-events: none; }
+
+@keyframes channel-avatar-in {
+  from { opacity: 0; transform: scale(0.9) rotate(-4deg); }
+  to { opacity: 1; transform: scale(1) rotate(0); }
 }
 </style>
