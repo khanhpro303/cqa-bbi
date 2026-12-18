@@ -75,7 +75,7 @@ func TestPersonalZaloCRMMemberCountsMySQL(t *testing.T) {
 					{"id": "102", "name": "Zalo 102", "avatar": "http://example.test/rejected.jpg"},
 					{"id": "103", "name": "Zalo 103", "avatar": "https://example.test/customer.jpg"},
 					{"id": "104", "name": "Zalo 104", "avatar": "https://example.test/unverified.jpg"},
-					{"id": "105", "name": "Zalo 105"},
+					{"id": "105", "name": "Zalo 105", "avatar": "http://example.test/unsafe.jpg"},
 					{"id": "100", "name": "Connected account"},
 				}
 			}
@@ -145,7 +145,10 @@ func TestPersonalZaloCRMMemberCountsMySQL(t *testing.T) {
 				detail.Members[5].Role != ownRole || detail.Members[5].Name != "Connected account" {
 				t.Fatalf("members = %+v", detail.Members)
 			}
-			wantAvatars := []string{"https://example.test/live.jpg", "https://example.test/staff.jpg", "https://example.test/customer.jpg", "", "", ""}
+			wantAvatars := []string{
+				"https://example.test/live.jpg", "https://example.test/staff.jpg",
+				"https://example.test/customer.jpg", "https://example.test/unverified.jpg", "", "",
+			}
 			if settings.botEnabled {
 				wantAvatars[5] = "https://example.test/bot.jpg"
 			}

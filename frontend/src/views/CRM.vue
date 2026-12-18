@@ -1190,7 +1190,7 @@
               <v-list-item v-for="member in personalMembersDetail.members" :key="member.id">
                 <template #prepend>
                   <v-avatar size="32" aria-hidden="true">
-                    <v-img v-if="(member.role === 'staff' || member.role === 'customer') && member.avatar" :src="member.avatar" alt="" cover referrerpolicy="no-referrer">
+                    <v-img v-if="member.avatar" :src="member.avatar" alt="" cover referrerpolicy="no-referrer">
                       <template #error>
                         <div class="d-flex align-center justify-center fill-height">
                           <v-icon :color="personalMemberRoleColor(member.role)">{{ personalMemberRoleIcon(member.role) }}</v-icon>

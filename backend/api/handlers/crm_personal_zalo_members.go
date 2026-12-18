@@ -276,16 +276,18 @@ func classifyPersonalZaloCRMMembers(database *gorm.DB, channel models.Channel, s
 		if botEnabled && member.ID == channel.ExternalID {
 			member.Role = personalZaloStaffIdentity
 		}
+		member.Avatar = personalZaloMemberAvatar(profileAvatars[member.ID])
 		switch member.Role {
 		case personalZaloStaffIdentity:
 			detail.StaffCount++
-			member.Avatar = personalZaloMemberAvatar(profileAvatars[member.ID], identity.Avatar)
+			if member.Avatar == "" {
+				member.Avatar = personalZaloMemberAvatar(identity.Avatar)
+			}
 			if member.Avatar == "" && member.ID == channel.ExternalID {
 				member.Avatar = personalZaloMemberAvatar(snapshot.AccountAvatar)
 			}
 		case personalZaloCustomerIdentity:
 			detail.CustomerCount++
-			member.Avatar = personalZaloMemberAvatar(profileAvatars[member.ID])
 		default:
 			detail.UnverifiedCount++
 		}

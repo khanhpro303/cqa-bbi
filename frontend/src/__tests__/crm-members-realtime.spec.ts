@@ -663,7 +663,7 @@ it('refreshes the employee picker for the open channel even while a member is be
   expect(api.get).not.toHaveBeenCalledWith('/tenants/tenant/zalo-whitelist')
 })
 
-it('refreshes the open personal roster on whitelist changes and reconnect without exposing unknown avatars', async () => {
+it('keeps Zalo profile photos visible as the open roster changes roles on whitelist updates and reconnect', async () => {
   const group = { id: 'personal', name: 'Nhóm A', zalo_group_id: '9001', channel: { channel_type: 'personal_zalo_import' } }
   let staff = false
   let reads = 0
@@ -701,7 +701,7 @@ it('refreshes the open personal roster on whitelist changes and reconnect withou
   await trigger.trigger('click')
   await flushPromises()
   expect(wrapper.text()).toContain('1 Chưa xác minh')
-  expect(wrapper.find('[src="https://example.test/one.jpg"]').exists()).toBe(false)
+  expect(wrapper.find('[src="https://example.test/one.jpg"]').exists()).toBe(true)
   expect(wrapper.find('[src="https://example.test/customer.jpg"]').exists()).toBe(true)
   delay = true
   staff = true
@@ -727,7 +727,7 @@ it('refreshes the open personal roster on whitelist changes and reconnect withou
   window.dispatchEvent(new Event('online'))
   await flushPromises()
   expect(wrapper.text()).toContain('1 Chưa xác minh')
-  expect(wrapper.find('[src="https://example.test/one.jpg"]').exists()).toBe(false)
+  expect(wrapper.find('[src="https://example.test/one.jpg"]').exists()).toBe(true)
   expect(reads).toBe(4)
   errorStatus = 503
   signal()
@@ -738,6 +738,7 @@ it('refreshes the open personal roster on whitelist changes and reconnect withou
   signal()
   await flushPromises()
   expect(wrapper.find('[src="https://example.test/customer.jpg"]').exists()).toBe(false)
+  expect(wrapper.find('[src="https://example.test/one.jpg"]').exists()).toBe(false)
   expect(wrapper.text()).not.toContain('1 Chưa xác minh')
   await wrapper.findAll('button').find(button => button.text() === 'Đóng')!.trigger('click')
   signal()
@@ -828,7 +829,10 @@ it('shows live personal Zalo totals and opens the read-only CRM identity breakdo
   expect(wrapper.text()).toContain('Khách chưa xác minh')
   const staffAvatar = wrapper.get('img[src="https://example.test/staff.jpg"]')
   expect(staffAvatar.attributes('alt')).toBe('')
-  expect(wrapper.find('[src="https://example.test/other.jpg"]').exists()).toBe(false)
+  const unverifiedAvatar = wrapper.get('img[src="https://example.test/other.jpg"]')
+  expect(unverifiedAvatar.attributes('referrerpolicy')).toBe('no-referrer')
+  await unverifiedAvatar.trigger('error')
+  expect(wrapper.findAll('.member-image').some(image => image.text() === 'mdi-account-question-outline')).toBe(true)
   expect(wrapper.findAll('v-avatar-stub').some(avatar => avatar.text() === 'mdi-badge-account-outline')).toBe(true)
   await staffAvatar.trigger('error')
   expect(wrapper.get('.member-image').text()).toContain('mdi-badge-account-outline')
