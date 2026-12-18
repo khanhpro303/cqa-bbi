@@ -16,7 +16,7 @@ vi.mock('vue-i18n', async () => {
   const { default: viMessages } = await import('../i18n/vi')
   const messages: Record<string, unknown> = viMessages
   return { useI18n: () => ({ t: (key: string, params: Record<string, string> = {}) =>
-    key.startsWith('crm_directory_') ? String(messages[key]).replace(/\{(\w+)\}/g, (_, k) => params[k] ?? '') : key }) }
+    (key.startsWith('crm_directory_') || key.startsWith('erp_resource_')) ? String(messages[key]).replace(/\{(\w+)\}/g, (_, k) => params[k] ?? '') : key }) }
 })
 
 const stubs = {
@@ -119,7 +119,7 @@ it('opens ERP permissions for a linked personal Zalo CRM group', async () => {
   await flushPromises()
 
   await wrapper.get('[data-group-id="personal-crm"] .group-toggle').trigger('click')
-  await wrapper.get('[title="Phân quyền Endpoint & Sơ đồ live"]').trigger('click')
+  await wrapper.get('[title="Phân quyền ERP"]').trigger('click')
   await flushPromises()
 
   expect(api.get).toHaveBeenCalledWith(endpointsURL)

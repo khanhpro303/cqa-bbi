@@ -59,6 +59,32 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('personal Zalo identity link management', () => {
+  it('matches photos by role and profile ID and falls back to initials when missing or broken', async () => {
+    api.get.mockImplementation(async (path: string) => ({ data: path.endsWith('/options') ? {
+      pairing_enabled: true,
+      staff: [{ id: '1', name: 'An Bình', avatar: 'https://example.test/staff.jpg' }],
+      customers: [{ id: '1', name: 'An Bình', avatar: 'https://example.test/customer.jpg' },
+        { id: '2', name: 'Đỗ Thị Hà' }],
+    } : [
+      { id: 'a', kind: 'customer', target_id: '1', expires_at: expiresAt },
+      { id: 'b', kind: 'staff', target_id: '1', expires_at: expiresAt, sender_id: '42', verified_at: '2026-10-01' },
+      { id: 'c', kind: 'customer', target_id: '2', expires_at: expiresAt },
+    ] }))
+    const wrapper = mountLinks()
+    await flushPromises()
+    const rows = wrapper.findAll('li')
+    expect(rows[0].get('img').attributes('src')).toBe('https://example.test/customer.jpg')
+    expect(rows[1].get('img').attributes('src')).toBe('https://example.test/staff.jpg')
+    expect(rows[1].get('img').attributes('referrerpolicy')).toBe('no-referrer')
+    expect(rows[1].text()).toContain('Zalo ID 42')
+    expect(rows[2].text()).toContain('ĐH')
+    await rows[0].get('img').trigger('error')
+    expect(rows[0].find('img').exists()).toBe(false)
+    expect(rows[0].text()).toContain('AB')
+    expect(rows[1].find('img').exists()).toBe(true)
+    expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
   it('links an existing 1:1 chat to OA staff with pairing off and no verification command', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path.endsWith('/options')) {
