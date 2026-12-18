@@ -63,11 +63,61 @@ func TestPersonalZaloRosterChangesTrackKnownGroupsInInternbot(t *testing.T) {
 		{ThreadType: personalZaloThreadUser, ThreadID: "555"},
 		{ThreadType: personalZaloThreadGroup, ThreadID: "666"},
 	}}
-	changes := personalZaloRosterChanges(channel, snapshot, false, func(id string) bool { return id == "444" }, existing)
+	changes := personalZaloRosterChanges(channel, snapshot, personalZaloRosterRefreshInternbot, false, func(id string) bool { return id == "444" }, existing)
 	if len(changes) != 3 || changes[0].ThreadID != "555" || changes[0].Status != personalZaloPending || !changes[0].Present ||
 		changes[1].ThreadID != "666" || changes[1].Status != personalZaloPending || !changes[1].Present ||
 		changes[2].ThreadID != "222" || changes[2].Status != personalZaloPending || changes[2].Present {
 		t.Fatalf("expected the new friend and group pending and the departed group hidden, got %+v", changes)
+	}
+}
+
+func TestPersonalZaloChatbotReenableReviewsGroups(t *testing.T) {
+	now := time.Now().UTC()
+	before := now.Add(-time.Hour)
+	existing := []models.PersonalZaloThreadApproval{
+		{ThreadType: "group", ThreadID: "100", Status: personalZaloApproved, Present: true},
+		{ThreadType: "group", ThreadID: "200", Status: personalZaloApproved, FirstSeenAt: before, DecidedAt: &before, DecidedBy: "admin"},
+		{ThreadType: "group", ThreadID: "300", Status: personalZaloRejected, Present: true},
+		{ThreadType: "group", ThreadID: "400", Status: personalZaloPending, Present: true},
+	}
+	snapshot := personalZaloRosterSnapshot{AccountExternalID: "111", CapturedAt: now, Entries: []personalZaloRosterEntry{
+		{"group", "100", ""}, {"group", "200", ""}, {"group", "300", ""}, {"group", "400", ""},
+		{"group", "500", "Joined while off"}, {"user", "500", "New friend"},
+	}}
+	changes := personalZaloRosterChanges("channel", snapshot, personalZaloRosterBaseline, false, nil, existing)
+	if len(changes) != 3 {
+		t.Fatalf("expected only the rejoined group and two new contacts to change: %+v", changes)
+	}
+	for _, row := range changes {
+		want := personalZaloPending
+		if row.ThreadType == "user" {
+			want = personalZaloApproved
+		}
+		if row.Status != want || !row.Present || !row.FirstSeenAt.Equal(now) || row.DecidedAt != nil || row.DecidedBy != "" {
+			t.Errorf("expected fresh %s entry on re-enable, got %+v", want, row)
+		}
+	}
+}
+
+func TestPersonalZaloGroupAccessRequiresFirstActivation(t *testing.T) {
+	snapshot := personalZaloRosterSnapshot{AccountExternalID: "111", CapturedAt: time.Now(), Entries: []personalZaloRosterEntry{
+		{"group", "500", "Existing group"},
+	}}
+	for _, tc := range []struct {
+		update personalZaloRosterUpdate
+		first  bool
+		want   string
+	}{
+		{personalZaloRosterBaseline, true, personalZaloApproved},
+		{personalZaloRosterBaseline, false, personalZaloPending},
+		{personalZaloRosterEnableInternbot, true, personalZaloApproved},
+		{personalZaloRosterResumeChatbot, false, personalZaloPending},
+		{personalZaloRosterRefresh, true, personalZaloPending},
+	} {
+		changes := personalZaloRosterChanges("channel", snapshot, tc.update, tc.first, nil, nil)
+		if len(changes) != 1 || changes[0].Status != tc.want {
+			t.Errorf("update=%d first=%t: want %s, got %+v", tc.update, tc.first, tc.want, changes)
+		}
 	}
 }
 
@@ -297,14 +347,21 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 
 	toggle(false, "owner", http.StatusOK)
 	probe(http.StatusOK)
-	setRoster(start.Add(4*time.Millisecond), oldFriend, newFriend, newGroup, offFriend)
+	offGroup := personalZaloRosterEntry{"group", "991", "Joined while off"}
+	setRoster(start.Add(4*time.Millisecond), oldFriend, newFriend, newGroup, offFriend, offGroup)
 	push(*liveRoster.Load())
 	list(personalZaloApproved, 1)
 	toggle(true, "admin", http.StatusOK)
 	expectEvent()
 	list(personalZaloApproved, 2)
 	list(personalZaloRejected, 1)
-	list(personalZaloPending, 1)
+	list(personalZaloPending, 2)
+	approved, err := personalZaloThreadApprovedFor(database, personalZaloChatbotRequest{
+		ChannelID: channelID, AccountExternalID: account, ThreadType: "group", ThreadID: offGroup.ThreadID, SentAt: time.Now(),
+	})
+	if err != nil || approved {
+		t.Fatalf("group joined while off bypassed review: approved=%t, err=%v", approved, err)
+	}
 
 	decision("group", newGroup.ThreadID, personalZaloApproved, personalZaloPending, http.StatusNoContent)
 	expectEvent()
@@ -328,6 +385,10 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 		if want == 0 || len(notice.Channels) != 1 || notice.Channels[0].ChannelID != channelID || notice.Channels[0].Count != want {
 			t.Fatalf("approval notice: got %s, want %d pending for channel %s", w.Body, want, channelID)
 		}
+	}
+	expectPendingNotice(1)
+	if row := list(personalZaloPending, 1)[0]; row.ThreadType != "group" || row.ThreadID != offGroup.ThreadID || row.DecidedAt != nil {
+		t.Fatalf("expected the group joined while off to remain pending: %+v", row)
 	}
 	updateMetadata := func(metadata string) {
 		t.Helper()
