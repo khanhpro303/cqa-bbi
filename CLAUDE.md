@@ -61,3 +61,12 @@ This project is indexed by GitNexus as **cqa-bbi-stock-main** (17333 symbols, 62
 | Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus/gitnexus-cli/SKILL.md` |
 
 <!-- gitnexus:end -->
+
+## GitNexus on Claude Code cloud sessions
+
+Cloud sessions clone the repo fresh, so the hooks in `.claude/settings.json` set GitNexus up on their own:
+`.claude/hooks/gitnexus-install.sh` installs the CLI (version in `.claude/hooks/gitnexus.conf`) before the session starts,
+then `.claude/hooks/gitnexus-index.sh` builds or refreshes the index in the background (first build takes about 2-3 minutes;
+log: `.claude/gitnexus-index.log`). The `gitnexus` MCP server comes from `.mcp.json` and picks the index up as soon as it is ready.
+If the MCP tools are missing or return no repos yet, wait for the log to say `xong, mã thoát 0`, or use the CLI directly
+(`gitnexus query|context|impact|detect-changes ...`).
