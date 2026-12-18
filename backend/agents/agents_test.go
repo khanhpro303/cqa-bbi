@@ -268,3 +268,23 @@ func TestToolGroupsNamePersonPermission(t *testing.T) {
 		t.Fatalf("ToolsFor = %v, want %v", got, want)
 	}
 }
+
+// Every task run may deliver its result as an artifact: create_file comes
+// with the run, ticked or not, and only once.
+func TestTaskToolsAlwaysCanCreateAnArtifact(t *testing.T) {
+	for _, agent := range []Agent{{}, {Tools: []string{ToolCreateFile, ToolLookupDebt}}} {
+		tools := agent.TaskTools()
+		n := 0
+		for _, name := range tools {
+			if name == ToolCreateFile {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("TaskTools(%v) = %v: create_file %d times", agent.Tools, tools, n)
+		}
+	}
+	if info, _ := LookupTool(ToolCreateFile); !info.Hidden || !info.Tasks {
+		t.Fatalf("create_file = %+v: a task tool every run gets is not ticked", info)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"net/url"
 	"path"
 	"regexp"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/xuri/excelize/v2"
 )
@@ -32,12 +34,15 @@ var fileTypes = map[string]string{
 	"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 	"md":   "text/markdown; charset=utf-8",
 	"txt":  "text/plain; charset=utf-8",
+	// html: a laid-out report (inline CSS/SVG). The app shows it in a
+	// sandboxed frame that runs no script.
+	"html": "text/html; charset=utf-8",
 }
 
 var unsafeName = regexp.MustCompile(`[\\/:*?"<>|\r\n\t]+`)
 
 // FileSpec is what create_file asks for: a table (columns and rows) for
-// csv and xlsx, or text for md and txt.
+// csv and xlsx, or text for md, txt and html.
 type FileSpec struct {
 	Name    string   `json:"name"`
 	Format  string   `json:"format"`
@@ -88,15 +93,24 @@ func (f FileSpec) Render() (name, contentType string, data []byte, err error) {
 	format := strings.ToLower(strings.TrimSpace(f.Format))
 	contentType, ok := fileTypes[format]
 	if !ok {
-		return "", "", nil, fileError("format phải là csv, xlsx, md hoặc txt")
+		return "", "", nil, fileError("format phải là csv, xlsx, md, html hoặc txt")
 	}
 	name = fileName(f.Name, format)
 	switch format {
-	case "md", "txt":
+	case "md", "txt", "html":
 		if strings.TrimSpace(f.Content) == "" {
 			return "", "", nil, fileError("content trống")
 		}
 		data = []byte(f.Content)
+		if format == "html" {
+			if len(f.Content) > MaxFileBytes {
+				return "", "", nil, fileError("file lớn hơn %d MB", MaxFileBytes>>20)
+			}
+			data, err = selfContainedHTML(f.Content)
+			if err != nil {
+				return "", "", nil, fileError("không thể tạo báo cáo HTML")
+			}
+		}
 	default:
 		if len(f.Columns) == 0 || len(f.Columns) > maxFileColumns || len(f.Rows) > maxFileRows {
 			return "", "", nil, fileError("cần 1-%d cột và tối đa %d dòng", maxFileColumns, maxFileRows)
@@ -198,6 +212,14 @@ func (s Store) SaveFile(ctx context.Context, t models.AgentTask, name, contentTy
 	}
 	err := s.Note(ctx, t, EventFile, AgentActor(t.AgentID), name, map[string]any{"file_id": f.ID, "size": f.Size})
 	return f, err
+}
+
+// A task's files are agent artifacts the app opens (FileHref).
+func init() { agentsession.RegisterArtifactRoute(`/agent-tasks/[^/]+/files/[^/]+`) }
+
+// FileHref is where the app reads a task's file, under the tenant API.
+func FileHref(taskID, fileID string) string {
+	return "/agent-tasks/" + url.PathEscape(taskID) + "/files/" + url.PathEscape(fileID)
 }
 
 // Files lists the files of a tree (without their bytes).

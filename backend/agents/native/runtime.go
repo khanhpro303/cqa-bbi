@@ -450,6 +450,9 @@ func recordLocalCall(rec *agentsession.Run, call ai.ToolCall, result ToolResult,
 	}
 	rec.Event(agentsession.Event{Kind: agentsession.KindTool, Tool: call.Name, Name: name, Status: status,
 		Duration: took, Input: call.Arguments, Output: output})
+	if status == agentsession.StatusOK {
+		rec.RecordArtifact(call.Name, result.Text)
+	}
 }
 
 // refusal is a tool result the runtime gives itself, in the MCP server's

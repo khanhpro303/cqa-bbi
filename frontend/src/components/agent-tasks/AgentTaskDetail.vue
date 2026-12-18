@@ -73,10 +73,13 @@
           <div class="text-overline text-medium-emphasis px-1">{{ $t('at_files') }}</div>
           <v-list density="compact" class="py-0">
             <v-list-item v-for="file in tree.files" :key="file.id" :title="file.name" :subtitle="`${formatSize(file.size)} · ${taskTitle(file.task_id)}`"
-              prepend-icon="mdi-file-outline" :data-testid="`task-file-${file.id}`">
+              :prepend-icon="artifactIcon({ name: file.name, contentType: file.content_type })" :active="openFileId === file.id" color="primary"
+              :data-testid="`task-file-${file.id}`" @click="openFile(file)">
               <template #append>
+                <v-btn icon="mdi-arrow-expand-right" size="small" variant="text" :aria-label="$t('art_open_named', { name: file.name })" :title="$t('art_open')"
+                  :data-testid="`task-file-open-${file.id}`" @click.stop="openFile(file)" />
                 <v-btn icon="mdi-download" size="small" variant="text" :loading="downloading === file.id" :aria-label="$t('at_download')"
-                  @click="download(file.id, file.task_id, file.name)" />
+                  @click.stop="download(file.id, file.task_id, file.name)" />
               </template>
             </v-list-item>
           </v-list>
@@ -120,10 +123,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { getActivePinia } from 'pinia'
 import api from '../../api'
+import { useArtifactPanelStore, type ArtifactRef } from '../../stores/artifactPanel'
+import { artifactIcon } from '../artifacts/artifactKinds'
 import AgentTaskAnswer from './AgentTaskAnswer.vue'
 import { STATUS_COLOR, STATUS_ICON, formatSize, formatUSD, isOpen, treeOrder } from './types'
-import type { TaskEvent, TaskRef, TaskTree } from './types'
+import type { TaskEvent, TaskFile, TaskRef, TaskTree } from './types'
 
 const props = defineProps<{ tenantId: string, taskId: string, canEdit: boolean, canOpenSessions?: boolean }>()
 const emit = defineEmits<{
@@ -142,6 +148,21 @@ const confirm = ref<'' | 'cancel' | 'delete'>('')
 const acting = ref('')
 const downloading = ref('')
 let version = 0
+
+// The tree's files are its artifacts: each opens in the side panel.
+const panel = getActivePinia() ? useArtifactPanelStore() : null
+const openFileId = computed(() => panel?.activeId || '')
+
+function fileArtifact(file: TaskFile): ArtifactRef {
+  return {
+    id: file.id, name: file.name, contentType: file.content_type, size: file.size, at: file.created_at, tenantId: props.tenantId,
+    href: `/agent-tasks/${encodeURIComponent(file.task_id)}/files/${encodeURIComponent(file.id)}`,
+  }
+}
+
+function openFile(file: TaskFile) {
+  panel?.open(fileArtifact(file), (tree.value?.files || []).map(fileArtifact))
+}
 
 const root = computed(() => tree.value?.tasks.find(task => task.id === tree.value?.root_id) || null)
 const ordered = computed(() => treeOrder(tree.value?.tasks || []))

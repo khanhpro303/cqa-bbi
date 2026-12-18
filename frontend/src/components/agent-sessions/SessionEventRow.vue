@@ -42,6 +42,27 @@
         <button v-if="long" type="button" class="ev-more" @click="toggle">{{ open ? $t('as_show_less') : $t('as_show_more') }}</button>
       </template>
 
+      <!-- Artifact: what the agent made, opened in the side panel -->
+      <template v-else-if="event.kind === 'artifact'">
+        <button
+          v-if="artifact"
+          type="button"
+          class="ev-art"
+          :class="{ 'ev-art--open': isOpenArtifact }"
+          :aria-label="$t('art_open_named', { name: artifact.name })"
+          :data-testid="`ev-artifact-${artifact.id}`"
+          @click="openArtifact"
+        >
+          <v-icon size="20" color="primary">{{ artifactIcon(artifact) }}</v-icon>
+          <span class="ev-art-body">
+            <span class="ev-art-name">{{ artifact.name }}</span>
+            <span class="ev-art-meta">{{ $t(kindKey(artifact)) }}<template v-if="artifact.size"> · {{ formatSize(artifact.size) }}</template></span>
+          </span>
+          <span class="ev-art-open">{{ $t('art_open') }}<v-icon size="14">mdi-arrow-expand-right</v-icon></span>
+        </button>
+        <div v-else class="ev-text ev-muted">{{ event.name }}</div>
+      </template>
+
       <!-- Final answer -->
       <template v-else-if="event.kind === 'answer'">
         <div class="ev-text ev-answer-text">{{ event.text }}</div>
@@ -85,12 +106,21 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { SessionEvent } from './types'
+import { useArtifactPanelStore, type ArtifactRef } from '../../stores/artifactPanel'
+import { artifactIcon, artifactOfEvent, formatSize, kindKey } from '../artifacts/artifactKinds'
 import {
   argsPreview, clockTime, errorLabel, eventColor, eventTitle, formatDuration, isLong, pretty, previewText, toolLabel,
   type Translator,
 } from './sessionFormat'
 
-const props = defineProps<{ event: SessionEvent, tr: Translator, locale: string, nested?: boolean }>()
+const props = defineProps<{
+  event: SessionEvent
+  tr: Translator
+  locale: string
+  nested?: boolean
+  tenantId?: string
+  artifacts?: ArtifactRef[]
+}>()
 
 const open = ref(false)
 const event = computed(() => props.event)
@@ -129,10 +159,19 @@ const lineText = computed(() => {
 const expandable = computed(() => {
   const e = props.event
   if (e.kind === 'plan') return planGoals.value.length > 0
-  if (e.kind === 'thinking' || e.kind === 'answer') return false
+  if (e.kind === 'thinking' || e.kind === 'answer' || e.kind === 'artifact') return false
   if (e.kind === 'approval') return !!(inputText.value || e.text)
   return !!(inputText.value || outputText.value)
 })
+
+const artifact = computed(() => props.tenantId ? artifactOfEvent(props.event, props.tenantId) : null)
+// The store is reached on use, so a row renders without the app's stores.
+const panel = computed(() => artifact.value ? useArtifactPanelStore() : null)
+const isOpenArtifact = computed(() => !!artifact.value && panel.value?.activeId === artifact.value.id)
+
+function openArtifact() {
+  if (artifact.value && panel.value) panel.value.open(artifact.value, props.artifacts || [])
+}
 
 function toggle() {
   if (expandable.value || props.event.kind === 'thinking') open.value = !open.value
@@ -225,6 +264,35 @@ function toggle() {
   cursor: pointer;
 }
 .ev-answer-text { font-size: 14px; }
+.ev-art {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 460px;
+  margin: 2px 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
+  background: rgb(var(--v-theme-surface));
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .15s, background-color .15s;
+}
+.ev-art:hover, .ev-art:focus-visible { border-color: rgba(var(--v-theme-primary), 0.6); background: rgba(var(--v-theme-primary), 0.03); }
+.ev-art--open { border-color: rgb(var(--v-theme-primary)); }
+.ev-art-body { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.ev-art-name { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ev-art-meta { font-size: 12px; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ev-art-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgb(var(--v-theme-primary));
+  white-space: nowrap;
+}
 .ev-request {
   display: flex;
   gap: 8px;

@@ -20,6 +20,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/artifactview"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -588,6 +589,11 @@ func (a AgentTasksAPI) file(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "private, no-store")
 	c.Header("X-Content-Type-Options", "nosniff")
+	// ?view=1: the artifact panel's preview (a table, text, html to frame).
+	if c.Query("view") == "1" {
+		c.JSON(http.StatusOK, artifactview.Preview(f.Name, f.ContentType, f.Data))
+		return
+	}
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename*=UTF-8''%s", strings.ReplaceAll(url.PathEscape(f.Name), "'", "%27")))
 	c.Data(http.StatusOK, f.ContentType, f.Data)
 }

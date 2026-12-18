@@ -753,7 +753,9 @@ defineExpose({
   justify-content: center;
   text-align: center;
 }
-@media (max-width: 959px) {
+/* The page's own width, not the screen's: an open artifact panel narrows it. */
+.as { container-type: inline-size; }
+@container (max-width: 880px) {
   .as-split { grid-template-columns: minmax(0, 1fr); }
   .as-pane { height: auto; min-height: 0; overflow: visible; }
   .as-split.as-has-detail .as-list { display: none; }

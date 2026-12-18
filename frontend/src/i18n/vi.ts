@@ -7,6 +7,7 @@ import customerDebt from './customer-debt-vi'
 import agentSessions from './agent-sessions-vi'
 import agentTasks from './agent-tasks-vi'
 import agentMemory from './agent-memory-vi'
+import artifacts from './artifacts-vi'
 
 export default {
   ...serviceQuality,
@@ -17,6 +18,7 @@ export default {
   ...agentSessions,
   ...agentTasks,
   ...agentMemory,
+  ...artifacts,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',
@@ -754,7 +756,7 @@ export default {
   session_timeout_message_hint: 'Để trống để dùng câu mặc định.',
   personal_zalo_session_hint: 'Nếu đặt từ khóa mở phiên, người nhắn 1:1 phải gửi đúng từ khóa để bắt đầu trò chuyện, kể cả khi chưa xác thực. Khách chưa xác thực chỉ có thể tra cứu thông tin công khai. Phiên đã mở sẽ tự đóng khi hết thời gian chờ.',
   personal_zalo_identity_title: 'Nhân viên và khách trên Zalo cá nhân',
-  personal_zalo_identity_description: 'Zalo cá nhân dùng ID khác với Zalo OA, nên whitelist Zalo OA không tự áp dụng ở đây. Hãy liên kết từng nhân viên với tài khoản Zalo cá nhân của họ. Khi đã liên kết, chatbot và Internbot biết đó là nhân viên: không soạn trả lời khi họ nói chuyện với khách trong nhóm, và cho họ dùng luồng nhân viên khi chat 1:1.',
+  personal_zalo_identity_description: 'Zalo cá nhân và Zalo OA dùng ID khác nhau. Liên kết hồ sơ để bot nhận diện nhân viên khi chat riêng và không soạn trả lời khi họ trao đổi với khách trong nhóm.',
   personal_zalo_identity_connect_first: 'Kết nối tài khoản Zalo và đồng bộ tin nhắn đầu tiên của kênh trước khi tạo mã xác thực.',
   personal_zalo_identity_prerequisites: 'Để xác thực qua tin nhắn 1:1, hãy bật chatbot toàn hệ thống, bật Tự động trả lời của kênh và chọn phạm vi đồng bộ có tin nhắn cá nhân.',
   personal_zalo_identity_pairing_disabled: 'Kênh hiện chưa thể nhận mã xác thực. Kiểm tra cài đặt chatbot và làm mới mục này.',
@@ -1015,7 +1017,7 @@ export default {
   // ERP DB + Endpoint Permission Table
   erp_db_label: 'Cloudify Database Name',
   erp_db_hint: 'Tên database trong Cloudify (field "db" trong JSON-RPC, ví dụ: demobienla)',
-  erp_endpoints_title: 'Phân quyền Endpoint (Tài nguyên được phép truy cập)',
+  erp_endpoints_title: 'Quyền truy cập',
   erp_endpoint_resource: 'Tài nguyên',
   erp_endpoint_enabled: 'Bật',
   erp_endpoint_scope: 'Phạm vi dữ liệu',
@@ -1026,11 +1028,23 @@ export default {
   erp_scope_all: 'Tất cả',
   erp_scope_own: 'Của họ (OWN)',
   erp_scope_assigned: 'Phân công (ASSIGNED)',
-  erp_resource_products: '🛍 Sản phẩm',
-  erp_resource_inventory: '📦 Tồn kho',
-  erp_resource_orders: '📋 Đơn hàng',
-  erp_resource_customers: '👥 Khách hàng',
-  erp_resource_debt: '💰 Công nợ',
+  erp_resource_products: 'Sản phẩm',
+  erp_resource_inventory: 'Tồn kho',
+  erp_resource_orders: 'Đơn hàng',
+  erp_resource_customers: 'Khách hàng',
+  erp_resource_debt: 'Công nợ',
+  erp_resource_order_create: 'Tạo đơn (chatbot)',
+  erp_resource_order_update: 'Sửa đơn (chatbot)',
+  erp_resource_order_cancel: 'Huỷ đơn (chatbot)',
+  crm_flow_check: 'Kiểm tra quyền và bộ lọc',
+  crm_flow_enabled: 'Bật {count}/{total} quyền',
+  crm_flow_off: 'Chưa bật quyền nào',
+  crm_flow_missing: 'Cần bổ sung bộ lọc',
+  crm_flow_split: 'Tra cứu: {reads} · Đơn nháp: {drafts}',
+  crm_flow_groups: '{count} nhóm SP',
+  crm_flow_brands: '{count} nhãn hiệu',
+  crm_flow_pick_groups: 'Chọn nhóm',
+  crm_flow_pick_brands: 'Chọn nhãn hiệu',
   erp_save_endpoints: 'Lưu phân quyền',
   erp_endpoints_saved: 'Đã lưu phân quyền endpoint',
   erp_group_filter_required_title: 'Thiếu bộ lọc nhóm sản phẩm VTHH',
@@ -1459,8 +1473,8 @@ export default {
   crm_promotions: 'Khuyến mãi B2B',
   crm_approvals: 'Phê duyệt khách hàng',
   crm_customer_code: 'Mã khách hàng',
-  crm_group_perms_title: 'Phân quyền Agent & Sơ đồ tương tác dữ liệu live:',
-  crm_live_flow_title: 'Sơ đồ tương tác dữ liệu Live của AI Agent',
+  crm_group_perms_title: 'Phân quyền ERP cho Agent',
+  crm_live_flow_title: 'Xem trước quyền của nhóm',
   crm_load_perms_error: 'Không thể tải phân quyền nhóm CRM',
   crm_save_perms_success: 'Đã lưu phân quyền nhóm CRM thành công',
 

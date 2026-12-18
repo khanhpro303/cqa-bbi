@@ -235,6 +235,9 @@
     </v-container>
   </v-main>
 
+  <!-- An agent's artifact (report, sheet) opened from any page -->
+  <ArtifactPanel />
+
   <!-- Profile Dialog -->
   <v-dialog v-model="profileDialog" max-width="500" persistent>
     <v-card>
@@ -430,6 +433,8 @@ import { useTheme, useDisplay } from 'vuetify'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { useCampaignWarningsStore } from '../stores/campaignWarnings'
+import { useArtifactRail } from '../composables/useArtifactRail'
+import ArtifactPanel from '../components/artifacts/ArtifactPanel.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import OnboardingWizard from '../components/OnboardingWizard.vue'
 import CampaignWarningBell from '../components/CampaignWarningBell.vue'
@@ -472,6 +477,12 @@ const currentTenantName = computed(() => {
   const t = tenants.value.find(t => t.id === currentTenantId.value)
   return t ? t.name : ''
 })
+
+// An open artifact folds the side menu to its rail (useArtifactRail).
+const artifactPanel = useArtifactRail(rail)
+// An artifact belongs to what the page showed when it opened (a page, a
+// tab, a selected run or task): moving elsewhere closes it.
+watch(() => route.fullPath, () => artifactPanel.close())
 
 // Show permission denied toast when redirected by router guard
 watch(() => route.path, () => {

@@ -94,10 +94,12 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolInternalWorkCommit, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolInternalWorkProgress, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolInternalWorkReminder, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
-	// Teamwork (package agenttask): served only on a task run. The first
-	// three are ticked per agent; the task tools come with every task run
-	// (TaskTools), the delegation tools with the agent's teammates.
-	{Name: ToolCreateFile, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Tasks: true},
+	// Teamwork (package agenttask): served only on a task run. find_people
+	// and send_email are ticked per agent; the task tools, create_file
+	// included (a task's result is often a sheet or a report: its artifact),
+	// come with every task run (TaskTools), the delegation tools with the
+	// agent's teammates.
+	{Name: ToolCreateFile, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
 	{Name: ToolFindPeople, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Tasks: true},
 	{Name: ToolSendEmail, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Tasks: true},
 	{Name: ToolFinishTask, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
@@ -165,9 +167,11 @@ var MemoryTools = []string{ToolRecallMemory, ToolRemember, ToolForgetMemory}
 func IsMemoryTool(name string) bool { return slices.Contains(MemoryTools, name) }
 
 // taskCoreTools come with every task run; delegationTools with an agent
-// that has teammates (Options.Delegates).
+// that has teammates (Options.Delegates). create_file writes only into the
+// task's own files (bounded per tree), so every task run may deliver its
+// result as an artifact.
 var (
-	taskCoreTools   = []string{ToolFinishTask, ToolAskAssigner, ToolCheckTask, ToolWaitForTasks}
+	taskCoreTools   = []string{ToolFinishTask, ToolAskAssigner, ToolCheckTask, ToolWaitForTasks, ToolCreateFile}
 	delegationTools = []string{ToolListTeammates, ToolDelegateTask}
 )
 
