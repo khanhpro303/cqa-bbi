@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  formatDetail, groupDetails, matchesFilter, reachedStep, shipmentCode, trackPhases, type Shipment,
+  canCompleteIdentity, formatDetail, groupDetails, matchesFilter, orderCodePattern, reachedStep, shipmentCode, trackPhases,
+  type Shipment,
 } from '../components/dropship/shipping'
 import { catalogFixture } from './dropship-catalog.fixture'
 
@@ -50,5 +51,25 @@ describe('shipping catalog helpers', () => {
     expect(matchesFilter(catalogFixture, returned, 'closed')).toBe(true)
     expect(shipmentCode(shipment({ display_code: 'GAPBLXAE' }))).toBe('GAPBLXAE')
     expect(shipmentCode(shipment({ carrier_code: '' }))).toBe('CQA-1')
+  })
+
+  it('offers to complete an assigned parcel only while something is still missing', () => {
+    const assigned = { origin: 'carrier', assigned_at: '2026-12-18T03:00:00Z', debt_state: 'tracking_only' }
+    expect(canCompleteIdentity(shipment({ origin: 'carrier' }))).toBe(false)
+    expect(canCompleteIdentity(shipment(assigned))).toBe(true)
+    expect(canCompleteIdentity(shipment({ ...assigned, order_code: 'DH1' }))).toBe(true)
+    expect(canCompleteIdentity(shipment({ ...assigned, order_code: 'DH1', bill_shipping: true, debt_state: 'awaiting_fee' }))).toBe(false)
+    expect(canCompleteIdentity(shipment({ ...assigned, order_code: 'DH1', sandbox: true }))).toBe(false)
+    expect(canCompleteIdentity(shipment({ ...assigned, state: 'cancelled' }))).toBe(false)
+    expect(canCompleteIdentity(shipment({ ...assigned, origin: 'cqa' }))).toBe(false)
+  })
+
+  it('accepts shop order codes and rejects anything else', () => {
+    expect(orderCodePattern.test('DHWS060343')).toBe(true)
+    expect(orderCodePattern.test('ĐH000016')).toBe(true)
+    expect(orderCodePattern.test('DH/2026-01.5')).toBe(true)
+    expect(orderCodePattern.test('-DH1')).toBe(false)
+    expect(orderCodePattern.test('DH"1')).toBe(false)
+    expect(orderCodePattern.test('D'.repeat(65))).toBe(false)
   })
 })

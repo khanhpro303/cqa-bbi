@@ -106,6 +106,9 @@ export interface Shipment {
   origin?: string
   assigned_at?: string
   carrier_reference?: string
+  // The Cloudify order the parcel carries, once CQA read it.
+  order_code?: string
+  bill_shipping?: boolean
   provider: string
   crm_group_id: string
   customer_code: string
@@ -256,6 +259,17 @@ export function shipmentCode(shipment: Shipment) {
 export function needsIdentity(shipment: Shipment) {
   return shipment.origin === 'carrier' && !shipment.assigned_at
 }
+
+// An assigned parcel can still get its order linked or start billing; what
+// is set never changes.
+export function canCompleteIdentity(shipment: Shipment) {
+  return shipment.origin === 'carrier' && !!shipment.assigned_at && shipment.state === 'created' &&
+    (!shipment.order_code || (!shipment.sandbox && !shipment.bill_shipping && shipment.debt_state === 'tracking_only'))
+}
+
+// A shop order code ("ĐH000016", "DHWS060343"): what the parcel's order
+// field may hold. Same rule as the server.
+export const orderCodePattern = /^[\p{L}\p{N}][\p{L}\p{N} ._/-]{0,63}$/u
 
 export interface DetailLine {
   key: string

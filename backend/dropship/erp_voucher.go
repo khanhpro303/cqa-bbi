@@ -65,6 +65,13 @@ type accountingScope struct {
 
 var branchFieldPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,79}$`)
 
+// The bookings and assignments that bill a customer check the ERP setup
+// through these; tests, which have no Cloudify ERP, replace them.
+var (
+	prepareAccounting    = prepareDropshipAccounting
+	checkAccountingScope = checkDropshipAccountingScope
+)
+
 func prepareDropshipAccounting(ctx context.Context, database *gorm.DB, tenant, key string) (accountingScope, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()

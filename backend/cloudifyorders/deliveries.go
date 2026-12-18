@@ -36,10 +36,17 @@ const (
 	// KindDeliveryStatus: the status of a delivery list line changed (for
 	// example delivered, or delivery failed).
 	KindDeliveryStatus = "delivery_status"
+	// KindDeliveryCarrier (TB3.2): a carrier picked up an order that is on
+	// no delivery list, so the customer follows the carrier's tracking code.
+	// The shipping inbox (dropship) raises it; see carrier_pickup.go.
+	KindDeliveryCarrier = "delivery_carrier"
 )
 
 // DeliveryKinds lists the delivery event kinds in display order.
-var DeliveryKinds = []string{KindDeliveryStarted, KindDeliveryCompleted, KindDeliveryStatus}
+var DeliveryKinds = []string{KindDeliveryStarted, KindDeliveryCarrier, KindDeliveryCompleted, KindDeliveryStatus}
+
+// deliveryListKinds are the kinds a delivery list (BKGH) line raises.
+var deliveryListKinds = []string{KindDeliveryStarted, KindDeliveryCompleted, KindDeliveryStatus}
 
 // IsDeliveryKind reports whether kind is a delivery list event.
 func IsDeliveryKind(kind string) bool {
@@ -49,7 +56,7 @@ func IsDeliveryKind(kind string) bool {
 const deliveryListCompleted = "HOAN_THANH"
 
 // Resolve ties when several milestones enter the outbox in the same poll.
-const milestoneDeliveryOrder = "CASE kind WHEN 'order_approved' THEN 0 WHEN 'order_packed' THEN 1 WHEN 'delivery_started' THEN 2 WHEN 'delivery_completed' THEN 3 ELSE -1 END ASC"
+const milestoneDeliveryOrder = "CASE kind WHEN 'order_approved' THEN 0 WHEN 'order_packed' THEN 1 WHEN 'delivery_started' THEN 2 WHEN 'delivery_carrier' THEN 2 WHEN 'delivery_completed' THEN 3 ELSE -1 END ASC"
 
 // deliveryWindow is how far back a poll looks for list or line activity.
 const deliveryWindow = 3 * 24 * time.Hour
@@ -99,6 +106,10 @@ type DeliveryLine struct {
 	Status     string  `json:"trang_thai,omitempty"`
 	Carrier    string  `json:"nha_van_chuyen,omitempty"`
 	CreatedAt  string  `json:"-"`
+	// TrackingCode and TrackingURL: the carrier's code and tracking page of
+	// a TB3.2 notice (KindDeliveryCarrier); empty on delivery list lines.
+	TrackingCode string `json:"ma_van_don,omitempty"`
+	TrackingURL  string `json:"link_theo_doi,omitempty"`
 
 	Fingerprint string `json:"-"`
 
@@ -412,10 +423,22 @@ func IngestDeliveries(ctx context.Context, database *gorm.DB, tenantID string, r
 			return err
 		}
 		changes, updates := DiffDeliveries(prev, lines, opts)
-		snapshots := make([]models.CloudifyDeliverySnapshot, 0, len(updates))
-		for _, line := range updates {
+		// Refresh every observed line, including unchanged legacy snapshots that
+		// predate the order/slip identity columns. DiffDeliveries still decides
+		// events from the previous fingerprint, so this backfill emits nothing.
+		snapshots := make([]models.CloudifyDeliverySnapshot, 0, len(lines))
+		seenLines := make(map[int64]struct{}, len(lines))
+		for _, line := range lines {
+			if prev[line.ID].UpdatedAt.After(now) {
+				continue
+			}
+			if _, seen := seenLines[line.ID]; seen {
+				continue
+			}
+			seenLines[line.ID] = struct{}{}
 			snapshots = append(snapshots, models.CloudifyDeliverySnapshot{
 				TenantID: tenantID, LineID: line.ID, ListID: line.ListID, ListCode: truncate(line.ListCode, 64),
+				OrderCode: truncate(line.OrderCode, 64), SlipCode: truncate(line.SlipCode, 64),
 				CustomerCode: truncate(line.Customer, 64), CustomerERPID: line.CustomerID,
 				Status: truncate(strings.ToUpper(line.Status), 32), Fingerprint: line.Fingerprint,
 				FirstSeenAt: now, UpdatedAt: now,
@@ -424,12 +447,12 @@ func IngestDeliveries(ctx context.Context, database *gorm.DB, tenantID string, r
 		if len(snapshots) > 0 {
 			if err := tx.Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "line_id"}},
-				DoUpdates: clause.AssignmentColumns([]string{"list_id", "list_code", "customer_code", "customer_erp_id", "status", "fingerprint", "updated_at"}),
+				DoUpdates: clause.AssignmentColumns([]string{"list_id", "list_code", "order_code", "slip_code", "customer_code", "customer_erp_id", "status", "fingerprint", "updated_at"}),
 			}).CreateInBatches(&snapshots, 200).Error; err != nil {
 				return err
 			}
 		}
-		result.Stored = len(snapshots)
+		result.Stored = len(updates)
 		for _, change := range changes {
 			event := deliveryEvent(tenantID, source, change, now)
 			res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "dedup_key"}}, DoNothing: true}).Create(&event)
@@ -530,6 +553,8 @@ func renderDelivery(tpl string, event models.CloudifyOrderEvent) string {
 		"{so_bang_ke}", event.DeliveryListCode,
 		"{phieu_xuat}", join(func(l DeliveryLine) string { return l.SlipCode }),
 		"{nha_van_chuyen}", join(func(l DeliveryLine) string { return l.Carrier }),
+		"{ma_van_don}", join(func(l DeliveryLine) string { return l.TrackingCode }),
+		"{link_theo_doi}", join(func(l DeliveryLine) string { return l.TrackingURL }),
 		"{nguoi_giao}", join(func(l DeliveryLine) string { return l.Shipper }),
 		"{dia_chi}", join(func(l DeliveryLine) string { return l.Address }),
 		"{tien_thu}", FormatVND(event.Total),

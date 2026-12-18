@@ -141,12 +141,42 @@ func (s *Service) drainNotices(ctx context.Context) error {
 		}
 	}
 	jobs = nil
-	if err := s.DB.WithContext(ctx).Where("state = ? AND next_attempt <= ?", "queued", time.Now()).
+	if err := s.DB.WithContext(ctx).Where("state = ? AND next_attempt <= ? AND kind <> ?", "queued", time.Now(), pickupNotice).
 		Order("next_attempt, id").Limit(30).Find(&jobs).Error; err != nil {
 		return err
 	}
 	for _, job := range jobs {
 		jobCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+		err := s.sendNotice(jobCtx, job)
+		cancel()
+		if err != nil {
+			log.Printf("[dropship] could not advance notice %s", job.ID)
+		}
+	}
+	return s.drainPickups(ctx)
+}
+
+// TB3.2 hand-overs read the order from Cloudify, which may be slow or down.
+// They run after the group notices, within a time budget per pass, so they
+// never hold tracking or debt notices back.
+const (
+	pickupPassBudget = 15 * time.Second
+	pickupJobTimeout = 10 * time.Second
+)
+
+func (s *Service) drainPickups(ctx context.Context) error {
+	var jobs []models.DropshipNotice
+	if err := s.DB.WithContext(ctx).Where("state = ? AND next_attempt <= ? AND kind = ?", "queued", time.Now(), pickupNotice).
+		Order("next_attempt, id").Limit(30).Find(&jobs).Error; err != nil {
+		return err
+	}
+	deadline := time.Now().Add(pickupPassBudget)
+	for _, job := range jobs {
+		left := time.Until(deadline)
+		if left <= 0 {
+			break // the rest wait for the next pass
+		}
+		jobCtx, cancel := context.WithTimeout(ctx, min(left, pickupJobTimeout))
 		err := s.sendNotice(jobCtx, job)
 		cancel()
 		if err != nil {
@@ -159,8 +189,14 @@ func (s *Service) drainNotices(ctx context.Context) error {
 func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) error {
 	database := s.DB.WithContext(ctx)
 	var row models.DropshipShipment
-	if err := database.Where("id = ?", job.ShipmentID).Take(&row).Error; err != nil {
+	if err := database.Where("id = ?", job.ShipmentID).Take(&row).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		// The parcel is gone (merged into its CQA booking): nothing to send.
+		return database.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
+	} else if err != nil {
 		return err
+	}
+	if job.Kind == pickupNotice {
+		return s.handOverPickup(ctx, job, row)
 	}
 	debtNotice := strings.HasPrefix(job.Kind, "debt_")
 	if row.Sandbox || debtNotice && (row.FeeReview || row.PaymentRef != nil || row.DebtState != "qr_queued") {
@@ -215,13 +251,7 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 		}
 	}
 	amountMemo := "SHIP" + strings.ToUpper(strings.ReplaceAll(row.ID, "-", "")[:20])
-	orderReference := row.OrderReference
-	if row.Origin == carrierOrigin {
-		orderReference = row.CarrierReference
-		if orderReference == "" {
-			orderReference = displayCode(row)
-		}
-	}
+	orderReference := shipmentOrderLabel(row)
 	var image bytes.Buffer
 	switch job.Kind {
 	case "debt_image":

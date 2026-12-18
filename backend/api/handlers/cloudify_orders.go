@@ -143,7 +143,10 @@ type cloudifyOrderSettingsBody struct {
 	PaymentAccountName      *string                         `json:"payment_account_name"`
 	PaymentProfiles         []cloudifyorders.PaymentProfile `json:"payment_profiles"`
 	ReceiptPaymentProfileID *string                         `json:"receipt_payment_profile_id"`
-	PaymentProfilesRevision *string                         `json:"payment_profiles_revision"`
+	// DropshipPaymentProfileID: the account dropship fees are collected on.
+	// Older clients omit it; the saved choice then stays.
+	DropshipPaymentProfileID *string `json:"dropship_payment_profile_id"`
+	PaymentProfilesRevision  *string `json:"payment_profiles_revision"`
 	// Delivery lists (bảng kê giao hàng).
 	DeliveryWatchEnabled  *bool    `json:"delivery_watch_enabled"`
 	DeliveryNotifyEnabled *bool    `json:"delivery_notify_enabled"`
@@ -151,6 +154,7 @@ type cloudifyOrderSettingsBody struct {
 	TplDeliveryStarted    *string  `json:"template_delivery_started"`
 	TplDeliveryCompleted  *string  `json:"template_delivery_completed"`
 	TplDeliveryStatus     *string  `json:"template_delivery_status"`
+	TplDeliveryCarrier    *string  `json:"template_delivery_carrier"`
 	DeliveryEndpoint      *string  `json:"delivery_endpoint"`
 	// Groups with an owner (CRM › Nhóm › Chủ nhóm).
 	OwnerNotifyEnabled *bool   `json:"owner_notify_enabled"`
@@ -220,6 +224,7 @@ func GetCloudifyOrderWatch(c *gin.Context) {
 			"payment_account_name":        settings.PaymentAccount.AccountName,
 			"payment_profiles":            settings.PaymentProfileConfig.Profiles,
 			"receipt_payment_profile_id":  settings.PaymentProfileConfig.ReceiptProfileID,
+			"dropship_payment_profile_id": settings.PaymentProfileConfig.DropshipProfileID,
 			"payment_profiles_revision":   settings.PaymentProfilesRevision,
 			"delivery_watch_enabled":      settings.Delivery.WatchEnabled,
 			"delivery_notify_enabled":     settings.Delivery.NotifyEnabled,
@@ -227,6 +232,7 @@ func GetCloudifyOrderWatch(c *gin.Context) {
 			"template_delivery_started":   settings.Templates[cloudifyorders.KindDeliveryStarted],
 			"template_delivery_completed": settings.Templates[cloudifyorders.KindDeliveryCompleted],
 			"template_delivery_status":    settings.Templates[cloudifyorders.KindDeliveryStatus],
+			"template_delivery_carrier":   settings.Templates[cloudifyorders.KindDeliveryCarrier],
 			"delivery_endpoint":           settings.Delivery.Endpoint,
 			"owner_notify_enabled":        settings.OwnerNotifyEnabled,
 			"template_owner_created":      settings.OwnerTemplates[cloudifyorders.KindCreated],
@@ -327,6 +333,7 @@ func SaveCloudifyOrderWatch(c *gin.Context) {
 		cloudifyorders.KeyDeliveryTplStarted:   body.TplDeliveryStarted,
 		cloudifyorders.KeyDeliveryTplCompleted: body.TplDeliveryCompleted,
 		cloudifyorders.KeyDeliveryTplStatus:    body.TplDeliveryStatus,
+		cloudifyorders.KeyDeliveryTplCarrier:   body.TplDeliveryCarrier,
 		cloudifyorders.KeyTplOwnerCreated:      body.TplOwnerCreated,
 		cloudifyorders.KeyTplOwnerUpdated:      body.TplOwnerUpdated,
 		cloudifyorders.KeyTplGroupCreated:      body.TplGroupCreated,
@@ -356,6 +363,19 @@ func SaveCloudifyOrderWatch(c *gin.Context) {
 				continue
 			}
 			values[key] = text
+		}
+	}
+	if body.PaymentProfiles != nil && body.DropshipPaymentProfileID == nil {
+		// A client from before the dropship purpose keeps the saved choice.
+		saved, err := cloudifyorders.LoadSettings(db.DB.WithContext(c.Request.Context()), tenantID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "không tải được cấu hình VietQR đã lưu"})
+			return
+		}
+		for _, profile := range body.PaymentProfiles {
+			if id := saved.PaymentProfileConfig.DropshipProfileID; id != "" && profile.ID == id {
+				body.DropshipPaymentProfileID = &id
+			}
 		}
 	}
 	if err := applyCloudifyPaymentProfileSettings(body, values); err != nil {

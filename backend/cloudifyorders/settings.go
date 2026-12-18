@@ -44,6 +44,9 @@ const (
 	KeyDeliveryTplStarted    = "cloudify_delivery_tpl_started"
 	KeyDeliveryTplCompleted  = "cloudify_delivery_tpl_completed"
 	KeyDeliveryTplStatus     = "cloudify_delivery_tpl_status"
+	// KeyDeliveryTplCarrier is TB3.2: a carrier picked up an order that is
+	// on no delivery list.
+	KeyDeliveryTplCarrier = "cloudify_delivery_tpl_carrier"
 	// KeyDeliveryEndpoint is an optional Cloudify REST path (for example
 	// bang_ke_giao_hang/search) for when the documented REST service is
 	// enabled; empty reads the lists through JSON-RPC.
@@ -56,7 +59,7 @@ var AllKeys = []string{
 	KeyTplCreated, KeyTplStatus, KeyTplUpdated, KeyTplOrderApproved, KeyTplOrderPacked,
 	KeyPaymentBankBIN, KeyPaymentAccountNo, KeyPaymentAccountName,
 	KeyWorkCalendar, KeyDeliveryGeography, KeyPaymentProfiles, KeyDeliveryWatchEnabled, KeyDeliveryNotifyEnabled, KeyDeliveryNotifyKinds,
-	KeyDeliveryTplStarted, KeyDeliveryTplCompleted, KeyDeliveryTplStatus, KeyDeliveryEndpoint,
+	KeyDeliveryTplStarted, KeyDeliveryTplCompleted, KeyDeliveryTplStatus, KeyDeliveryTplCarrier, KeyDeliveryEndpoint,
 	KeyOwnerNotifyEnabled, KeyTplOwnerCreated, KeyTplOwnerUpdated, KeyTplGroupCreated, KeyTplGroupUpdated,
 }
 
@@ -74,6 +77,10 @@ const (
 	DefaultTplDeliveryStarted   = "Dạ đơn hàng {ma_don} của anh/chị đang được giao ạ."
 	DefaultTplDeliveryCompleted = "Dạ đơn hàng {ma_don} của anh/chị đã được giao ạ."
 	DefaultTplDeliveryStatus    = "Dạ đơn hàng {ma_don} của anh/chị: {trang_thai_giao} ạ."
+	// TB3.2 (an order on no delivery list, picked up by a carrier). Extra
+	// placeholders: {ma_van_don} {link_theo_doi}; {nha_van_chuyen} is the
+	// carrier's name.
+	DefaultTplDeliveryCarrier = "GIAO HÀNG {ma_don}\nĐơn hàng {ma_don} của anh/chị đang trên đường vận chuyển.\nAnh/chị theo dõi Mã vận đơn: {ma_van_don} của ĐVVC: {nha_van_chuyen} để nắm thông tin ngày nhận hàng."
 
 	// Groups with an owner. Extra placeholders: {chi_tiet} (lines without
 	// prices), {chi_tiet_co_gia} (lines with unit price and amount, owner
@@ -167,6 +174,7 @@ func ParseSettings(values map[string]string) Settings {
 			KindDeliveryStarted:   orDefault(values[KeyDeliveryTplStarted], DefaultTplDeliveryStarted),
 			KindDeliveryCompleted: orDefault(values[KeyDeliveryTplCompleted], DefaultTplDeliveryCompleted),
 			KindDeliveryStatus:    orDefault(values[KeyDeliveryTplStatus], DefaultTplDeliveryStatus),
+			KindDeliveryCarrier:   orDefault(values[KeyDeliveryTplCarrier], DefaultTplDeliveryCarrier),
 		},
 		OwnerNotifyEnabled: strings.TrimSpace(values[KeyOwnerNotifyEnabled]) == "" || isTrue(values[KeyOwnerNotifyEnabled]),
 		GroupTemplates: map[string]string{

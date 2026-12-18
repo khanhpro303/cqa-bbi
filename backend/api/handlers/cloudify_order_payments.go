@@ -23,7 +23,7 @@ var (
 )
 
 func applyCloudifyPaymentProfileSettings(body cloudifyOrderSettingsBody, values map[string]string) error {
-	if body.PaymentProfiles == nil && body.ReceiptPaymentProfileID == nil && body.PaymentProfilesRevision == nil {
+	if body.PaymentProfiles == nil && body.ReceiptPaymentProfileID == nil && body.DropshipPaymentProfileID == nil && body.PaymentProfilesRevision == nil {
 		return applyCloudifyPaymentSettings(body, values)
 	}
 	if body.PaymentProfiles == nil || body.ReceiptPaymentProfileID == nil || body.PaymentProfilesRevision == nil ||
@@ -33,7 +33,11 @@ func applyCloudifyPaymentProfileSettings(body cloudifyOrderSettingsBody, values 
 	if body.PaymentBankBIN != nil || body.PaymentAccountNo != nil || body.PaymentAccountName != nil {
 		return errors.New("chỉ gửi một định dạng cấu hình VietQR trong mỗi lần lưu")
 	}
-	config, err := cloudifyorders.NewPaymentProfileConfig(body.PaymentProfiles, *body.ReceiptPaymentProfileID)
+	dropshipID := ""
+	if body.DropshipPaymentProfileID != nil {
+		dropshipID = *body.DropshipPaymentProfileID
+	}
+	config, err := cloudifyorders.NewPaymentProfileConfig(body.PaymentProfiles, *body.ReceiptPaymentProfileID, dropshipID)
 	if err != nil {
 		return err
 	}

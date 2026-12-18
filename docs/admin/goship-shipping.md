@@ -62,7 +62,20 @@ Tin gửi vào nhóm ghi tên công ty trong **Cài đặt**, không ghi cứng 
 - Gặp lại cùng trạng thái thì bỏ qua; trạng thái cũ đến muộn chỉ thêm vào hành trình, không lùi trạng thái.
 - Đổi mã trạng thái của Goship (900 đến 919, 1000) thành giai đoạn chung: Đã tạo đơn, Đang lấy hàng, Đang vận chuyển, Đang giao, Đã giao, Giao chưa thành công, Đang hoàn, Đã hoàn, Đã hủy, Sự cố.
 - Mã trạng thái, hãng hay trường dữ liệu mới mà CQA chưa biết vẫn được lưu và hiện ra, không làm hỏng luồng.
-- Vận đơn tạo ngoài CQA hiện ở nhóm **Chờ gán**. Nhân viên gán mã khách hàng; nếu chọn thêm nhóm thì nhóm đó nhận thông báo (bắt đầu giao, đã giao, hoàn, hủy). Vận đơn tạo ngoài CQA chỉ để theo dõi, không lập chứng từ công nợ.
+- Vận đơn tạo ngoài CQA hiện ở nhóm **Chờ gán**. Xem mục 4.1 để gán định danh.
+- Khi hãng báo đã lấy hàng (giai đoạn Đang vận chuyển hoặc Đang giao), CQA gửi **Thông báo 3.2** cho khách nếu vận đơn đã có mã khách và nối với một đơn Cloudify của đúng khách đó, không có trên bảng kê giao hàng. Vận đơn chờ gán thì gửi sau khi nhân viên gán. Xem mục **Thông báo 3.2** trong [Báo đơn hàng Cloudify](cloudify-order-notify.md).
+
+### 4.1. Gán định danh cho vận đơn tạo ngoài CQA
+
+Bấm **Gán định danh** trên vận đơn ở nhóm **Chờ gán**:
+
+1. **Mã đơn hàng Cloudify** (ví dụ `ĐH000016`): CQA điền sẵn mã tham chiếu của hãng (với Goship là `order_id` shop nhập lúc tạo đơn) và tra trên Cloudify. Tìm thấy đơn thì CQA tự điền mã khách của đơn, báo nếu đơn đã hủy hoặc đã lên bảng kê. Mã tham chiếu không phải mã đơn thì ô được xoá để nhân viên tự nhập. Mã khách nhập tay phải khớp với khách của đơn.
+2. **Mã khách hàng** và **Nhóm nhận thông báo**: như khi tạo vận đơn từ CQA.
+3. **Tính phí vận chuyển cho khách**: bật khi shop trả phí hộ và cần thu lại. CQA chờ hãng xác nhận phí, lập phiếu chi ERP, gửi tin công nợ kèm VietQR vào nhóm của khách, và lập phiếu thu khi kế toán xác nhận đã nhận tiền, giống vận đơn tạo từ CQA. Tắt thì vận đơn chỉ để theo dõi.
+
+Vận đơn đã gán vẫn **Bổ sung định danh** được: nối đơn Cloudify nếu còn thiếu, hoặc bật tính phí khi đang chỉ theo dõi. Mã khách, nhóm và đơn đã nối không đổi được, và đã bật tính phí thì không tắt lại.
+
+Tính phí cần các điều kiện như tạo đơn thật: công ty kế toán của máy chủ, mã khách có trên Cloudify, nhóm không ẩn giá, vận đơn chưa hủy và có VietQR nhận tiền. Vận đơn nhập ngoài CQA chỉ tự động tính phí qua Goship, GHN hoặc GHTK khi hãng xác nhận phí, bên trả phí và không thu COD trong cùng lần cập nhật. Vận đơn Viettel Post nhập ngoài CQA vẫn dùng được để theo dõi. VietQR lấy theo mục **Dùng cho phí giao hàng chi hộ** trong **Báo đơn hàng Cloudify → VietQR thanh toán**; để trống thì dùng mã của phiếu xác nhận.
 
 ## 5. AI đọc vận đơn
 

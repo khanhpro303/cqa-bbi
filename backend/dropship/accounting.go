@@ -50,7 +50,18 @@ func newVoucherJob(row models.DropshipShipment, kind string, amount int64, date 
 		ShipmentID: row.ID, Kind: kind, Phase: phaseQueued, NextAttempt: time.Now(),
 		Number: prefix + strings.TrimPrefix(row.ClientRef, "DS"), Date: date.Format(voucherDateLayout), Amount: amount,
 		BankAccount: strings.TrimSpace(account.AccountNo), BankBIN: strings.TrimSpace(account.BankBIN), PayReference: reference,
+		Memo: voucherMemo(row, kind, reference),
 	}
+}
+
+// voucherMemo describes the voucher in the ERP: the shipment, the order it
+// carries and the carrier's code (and the transfer, on a receipt).
+func voucherMemo(row models.DropshipShipment, kind, reference string) string {
+	memo := fmt.Sprintf("CQA dropship %s - %s - %s", row.ClientRef, shipmentOrderLabel(row), row.CarrierCode)
+	if kind == "receipt" {
+		memo += " - " + reference
+	}
+	return memo
 }
 
 func cancelledShipment(provider, status string) bool {
@@ -225,7 +236,9 @@ func (s *Service) openPinnedVoucherGateway(ctx context.Context, row models.Drops
 	if err != nil {
 		return nil, err
 	}
-	if row.Origin == carrierOrigin || row.AccountingScope == "" || row.AccountingScope != gateway.scope.Fingerprint ||
+	// A shipment imported from the carrier is billed only once staff
+	// assigned it with billing, which pins its accounting scope.
+	if row.Origin == carrierOrigin && !row.BillShipping || row.AccountingScope == "" || row.AccountingScope != gateway.scope.Fingerprint ||
 		row.AccountingBranch != gateway.scope.Branch {
 		return nil, fmt.Errorf("%w: shipment accounting scope does not match the current configuration", errVoucherUnverified)
 	}
@@ -359,9 +372,13 @@ func validVoucherShipment(row models.DropshipShipment, job models.DropshipVouche
 }
 
 func voucherJobInput(row models.DropshipShipment, job models.DropshipVoucherJob) voucherInput {
-	memo := fmt.Sprintf("CQA dropship %s - %s - %s", row.ClientRef, row.OrderReference, row.CarrierCode)
-	if job.Kind == "receipt" {
-		memo += " - " + job.PayReference
+	memo := job.Memo
+	if memo == "" {
+		// Jobs queued before the memo was stored used the order reference.
+		memo = fmt.Sprintf("CQA dropship %s - %s - %s", row.ClientRef, row.OrderReference, row.CarrierCode)
+		if job.Kind == "receipt" {
+			memo += " - " + job.PayReference
+		}
 	}
 	return voucherInput{
 		Kind: job.Kind, Number: job.Number, Memo: memo, Date: job.Date, CustomerCode: row.CustomerCode,

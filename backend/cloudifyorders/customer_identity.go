@@ -10,6 +10,10 @@ import (
 )
 
 // exactOrderCustomerMA resolves the same customer identifier for every sender.
+// errCustomerMAUnresolved: the CRM cache holds no single MA for the
+// order's ERP customer ID (as opposed to a failed read).
+var errCustomerMAUnresolved = errors.New("cannot resolve an exact MA for the Cloudify customer ID")
+
 func exactOrderCustomerMA(ctx context.Context, database *gorm.DB, event models.CloudifyOrderEvent) (string, error) {
 	if event.CustomerERPID == 0 {
 		return event.CustomerERPLabel, nil
@@ -24,7 +28,7 @@ func exactOrderCustomerMA(ctx context.Context, database *gorm.DB, event models.C
 		return "", err
 	}
 	if len(codes) != 1 {
-		return "", errors.New("cannot resolve an exact MA for the Cloudify customer ID")
+		return "", errCustomerMAUnresolved
 	}
 	return codes[0], nil
 }

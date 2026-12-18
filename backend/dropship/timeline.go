@@ -336,12 +336,18 @@ func milestoneAgrees(row models.DropshipShipment, status string, fields map[stri
 	if !ok {
 		return true
 	}
+	return projectedPhase(row, status, fields) == def.Phase
+}
+
+// projectedPhase is the phase the shipment takes once an update with this
+// status and these field changes is stored.
+func projectedPhase(row models.DropshipShipment, status string, fields map[string]any) string {
 	projected := row
 	projected.State, projected.CarrierStatus = "created", status
 	if details, ok := fields["details"].([]byte); ok {
 		projected.Details = details
 	}
-	return phaseOf(projected) == def.Phase
+	return phaseOf(projected)
 }
 
 // adoptEvents moves a shipment's timeline to the shipment that absorbs it.

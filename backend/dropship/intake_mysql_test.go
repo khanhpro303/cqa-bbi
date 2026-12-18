@@ -294,7 +294,13 @@ func TestCarrierInboxMySQL(t *testing.T) {
 	if err != nil || current.CarrierStatus != "delivering" || current.CRMGroupID != group.ID {
 		t.Fatalf("stale webhook or wrong CRM group: %+v, %v", current, err)
 	}
-	assertCount(&models.DropshipNotice{}, 2)
+	// The tracking notice, the delivering milestone and the hand-over of the
+	// order's TB3.2 notice (the carrier has the parcel).
+	assertCount(&models.DropshipNotice{}, 3)
+	var pickup models.DropshipNotice
+	if err := db.Where("shipment_id = ? AND kind = ?", row.ID, pickupNotice).Take(&pickup).Error; err != nil || pickup.State != "queued" {
+		t.Fatalf("pickup hand-over not queued: %+v, %v", pickup, err)
+	}
 
 	// A positive fee on another imported shipment still waits for affirmative assignment.
 	if err := send("APP-BILLED"); err != nil {
@@ -305,8 +311,11 @@ func TestCarrierInboxMySQL(t *testing.T) {
 	if err := db.Where("connection_id = ? AND carrier_code = ?", connection.ID, "APP-BILLED").Take(&billed).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.AssignIdentity(ctx, tenant, operator, billed.ID, IdentityInput{CRMGroupID: group.ID, BillShipping: true}); err == nil {
-		t.Fatal("accepted billing an imported shipment with unverified payer and COD")
+	// Billing needs the verified ERP setup this test does not have.
+	var refused *Fault
+	if _, err := service.AssignIdentity(ctx, tenant, operator, billed.ID, IdentityInput{CRMGroupID: group.ID, BillShipping: true}); !errors.As(err, &refused) ||
+		refused.Code != "dropship_erp_required" && refused != errUnsupportedTenant {
+		t.Fatalf("billed an imported shipment without the ERP setup: %v", err)
 	}
 	noEvent()
 	for range 2 {

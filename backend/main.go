@@ -185,6 +185,7 @@ func main() {
 		watcherCtx, stopWatcher := context.WithCancel(context.Background())
 		defer stopWatcher()
 		watcher := cloudifyorders.NewWatcher(db.DB, cfg.EncryptionKey)
+		watcher.CarrierPickupEligible = dropship.CarrierPickupEligible
 		watcher.InternbotDraftSender = handlers.NewPersonalZaloOrderDraftSender(cfg)
 		// Groups with an owner: the priced order and the payment QR go to
 		// the owner privately.

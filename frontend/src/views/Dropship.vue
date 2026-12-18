@@ -403,6 +403,10 @@
             prepend-icon="mdi-tag-plus-outline" @click="openIdentity(selectedShipment)">
             {{ t('dropship_assign_identity') }}
           </v-btn>
+          <v-btn v-else-if="canWrite && canCompleteIdentity(selectedShipment)" size="small" variant="tonal"
+            prepend-icon="mdi-tag-check-outline" @click="openIdentity(selectedShipment)">
+            {{ t('dropship_complete_identity') }}
+          </v-btn>
           <v-btn
             v-if="canWrite && selectedShipment.state !== 'rejected' && canRefreshShipment(selectedShipment)"
             size="small"
@@ -443,7 +447,7 @@
 
     <v-dialog v-model="identityDialog" max-width="520">
       <v-card>
-        <v-card-title>{{ t('dropship_assign_identity') }}</v-card-title>
+        <v-card-title>{{ t(identityCompleting ? 'dropship_complete_identity' : 'dropship_assign_identity') }}</v-card-title>
         <v-card-subtitle v-if="identityShipment" class="d-flex align-center ga-2">
           <CarrierLogo :provider="identityShipment.carrier_key || identityShipment.provider" :brand="brandOf(catalog, identityShipment.carrier_key)" />
           <span>{{ carrierName(identityShipment) }} · {{ shipmentCode(identityShipment) }}</span>
@@ -454,20 +458,36 @@
             {{ t('dropship_load_error') }}
             <v-btn size="small" variant="text" @click="loadIdentityGroups">{{ t('dropship_refresh') }}</v-btn>
           </v-alert>
+          <v-text-field v-model.trim="identity.orderCode" :label="t('dropship_order_code')" maxlength="64"
+            :readonly="!!identityShipment?.order_code" :loading="orderLinkLoading" clearable
+            :error-messages="orderLinkError ? [orderLinkError] : []" :hint="t('dropship_order_code_hint')" persistent-hint
+            class="mb-2" data-testid="identity-order-code" @blur="lookupOrderLink" @keydown.enter.prevent="lookupOrderLink" />
+          <v-alert v-if="orderLink" type="info" variant="tonal" density="compact" class="mb-3" data-testid="identity-order-link">
+            {{ t('dropship_order_link_customer', { code: orderLink.customer_code, name: orderLink.customer_name || '' }) }}
+            <div v-if="orderLink.on_delivery_list" class="text-caption">{{ t('dropship_order_link_on_list') }}</div>
+            <div v-if="orderLink.cancelled" class="text-caption">{{ t('dropship_error_dropship_order_cancelled') }}</div>
+          </v-alert>
           <v-combobox v-model="identity.customerCode" :items="identityCodes" :label="t('dropship_customer_code')"
-            :loading="loadingIdentity" maxlength="50" clearable />
+            :loading="loadingIdentity" maxlength="50" :clearable="!identityCompleting" :readonly="identityCompleting" />
           <v-autocomplete v-model="identity.groupId" :items="matchingIdentityGroups" item-title="name" item-value="id"
-            :label="t('dropship_notice_group')" :loading="loadingIdentity" clearable
+            :label="t('dropship_notice_group')" :loading="loadingIdentity" :clearable="!identityCompleting" :readonly="identityCompleting"
             :hint="identityCodeOnly ? t('dropship_notice_group_none') : ''" persistent-hint />
           <p v-if="identityMatches.length > 1" class="text-body-2 mb-3">{{ t('dropship_error_dropship_identity_choice_required') }}</p>
-          <p class="text-body-2 mb-0">{{ t('dropship_import_tracking_only') }}</p>
+          <v-switch v-model="identity.billShipping" color="primary" density="compact" inset
+            :disabled="!identityCanBill || identityShipment?.bill_shipping" hide-details class="mt-2" data-testid="identity-bill-shipping"
+            :label="t('dropship_bill_shipping')" />
+          <p class="text-body-2 mb-0">
+            {{ identity.billShipping
+              ? t('dropship_bill_shipping_help', { fee: money(identityShipment?.carrier_fee) })
+              : identityShipment?.sandbox ? t('dropship_bill_shipping_sandbox') : t('dropship_import_tracking_only') }}
+          </p>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
           <v-btn variant="text" :disabled="savingIdentity" @click="identityDialog = false">{{ t('cancel') }}</v-btn>
           <v-btn color="primary" :loading="savingIdentity"
             :disabled="loadingIdentity || !identityReady || savingIdentity" @click="saveIdentity">
-            {{ t('dropship_assign_identity') }}
+            {{ t(identityCompleting ? 'dropship_complete_identity' : 'dropship_assign_identity') }}
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -540,7 +560,7 @@ import QuotePicker from '../components/dropship/QuotePicker.vue'
 import ShipmentCard from '../components/dropship/ShipmentCard.vue'
 import ShipmentDetail from '../components/dropship/ShipmentDetail.vue'
 import {
-  brandOf, emptyCatalog, matchesFilter, needsIdentity, normalizeCatalog, shipmentCode, sourceProfile,
+  brandOf, canCompleteIdentity, emptyCatalog, matchesFilter, needsIdentity, normalizeCatalog, orderCodePattern, shipmentCode, sourceProfile,
   type ActionResult, type BoardFilter, type BookingProfile, type ConnectionView, type Shipment, type ShippingCatalog,
   type ShippingQuote, type SourceProfile,
 } from '../components/dropship/shipping'
@@ -928,10 +948,28 @@ const identityGroups = ref<CRMGroup[]>([])
 const loadingIdentity = ref(false)
 const savingIdentity = ref(false)
 const identityOptionsFailed = ref(false)
-const identity = reactive<{ customerCode: string | null; groupId: string | null }>({
+const identity = reactive<{ customerCode: string | null; groupId: string | null; orderCode: string | null; billShipping: boolean }>({
   customerCode: null,
   groupId: null,
+  orderCode: null,
+  billShipping: false,
 })
+interface OrderLink { order_code: string; customer_code: string; customer_name?: string; cancelled: boolean; on_delivery_list: boolean }
+const orderLink = ref<OrderLink | null>(null)
+const orderLinkLoading = ref(false)
+const orderLinkError = ref('')
+let orderLinkRequest = 0
+// Set while the order field holds the carrier's reference, not a typed code.
+let orderPrefilled = false
+watch(() => identity.orderCode, (code) => {
+  if (orderLink.value && orderLink.value.order_code.toUpperCase() === (code || '').trim().toUpperCase()) return
+  orderLink.value = null
+  orderLinkError.value = ''
+})
+// Completing an assigned parcel: its customer and group stay as they are.
+const identityCompleting = computed(() => !!identityShipment.value?.assigned_at)
+const identityCanBill = computed(() => !!identityShipment.value && !identityShipment.value.sandbox &&
+  (!identityShipment.value.assigned_at || identityShipment.value.debt_state === 'tracking_only'))
 const matchingIdentityGroups = computed(() => identityGroups.value.filter(group =>
   !identity.customerCode || group.customer_codes.includes(identity.customerCode)))
 const identityCodes = computed(() => [...new Set(identityGroups.value
@@ -947,7 +985,53 @@ const identityMatches = computed(() => {
 // A code no group serves is kept on its own: the shipment is tracked and
 // no group is notified.
 const identityCodeOnly = computed(() => !!identity.customerCode?.trim() && !identity.groupId && identityMatches.value.length === 0)
-const identityReady = computed(() => identityMatches.value.length === 1 || identityCodeOnly.value)
+const identityReady = computed(() => {
+  if (orderLinkLoading.value || orderLinkError.value) return false
+  if (identityCompleting.value) {
+    const shipment = identityShipment.value
+    const linksOrder = !shipment?.order_code && !!identity.orderCode?.trim()
+    return linksOrder || (identity.billShipping && !shipment?.bill_shipping)
+  }
+  return identityMatches.value.length === 1 || identityCodeOnly.value
+})
+
+// Reads whose order the code names, and fills the customer it belongs to.
+async function lookupOrderLink() {
+  if (identityShipment.value?.order_code) return
+  const code = identity.orderCode?.trim() || ''
+  const request = ++orderLinkRequest
+  orderLinkError.value = ''
+  if (!code || (orderLink.value && orderLink.value.order_code.toUpperCase() === code.toUpperCase())) {
+    if (!code) orderLink.value = null
+    return
+  }
+  orderLink.value = null
+  if (!orderCodePattern.test(code)) {
+    orderLinkError.value = t('dropship_error_invalid_input')
+    return
+  }
+  orderLinkLoading.value = true
+  try {
+    const { data } = await api.get<{ order: OrderLink }>(`${baseURL.value}/order-link`, { params: { code } })
+    if (request !== orderLinkRequest) return
+    orderLink.value = data.order
+    if (!identityCompleting.value && !identity.customerCode && data.order.customer_code) {
+      identity.customerCode = data.order.customer_code
+    }
+  } catch (error) {
+    if (request !== orderLinkRequest) return
+    const unknown = (error as { response?: { data?: { error?: string } } })?.response?.data?.error === 'dropship_order_unknown'
+    if (unknown && orderPrefilled && identity.orderCode === code) {
+      // The carrier's reference is not an order code: leave the field to staff.
+      identity.orderCode = null
+    } else {
+      orderLinkError.value = errorText(error, t('dropship_action_error'))
+    }
+  } finally {
+    if (request === orderLinkRequest) orderPrefilled = false
+    if (request === orderLinkRequest) orderLinkLoading.value = false
+  }
+}
 
 async function loadIdentityGroups() {
   if (loadingIdentity.value) return
@@ -965,11 +1049,21 @@ async function loadIdentityGroups() {
 
 function openIdentity(shipment: Shipment) {
   identityShipment.value = shipment
-  identity.customerCode = null
-  identity.groupId = null
+  const assigned = !!shipment.assigned_at
+  identity.customerCode = assigned ? shipment.customer_code || null : null
+  identity.groupId = assigned ? shipment.crm_group_id || null : null
+  identity.billShipping = !!shipment.bill_shipping
+  // The carrier's reference is often the shop's order code (Goship order_id).
+  const reference = shipment.carrier_reference?.trim() || ''
+  identity.orderCode = shipment.order_code || (orderCodePattern.test(reference) ? reference : null)
+  orderPrefilled = !shipment.order_code && !!identity.orderCode
+  orderLink.value = null
+  orderLinkError.value = ''
   identityGroups.value = []
   identityDialog.value = true
   void loadIdentityGroups()
+  // A linked order is settled: only a new code needs reading.
+  if (identity.orderCode && !shipment.order_code) void lookupOrderLink()
 }
 
 async function saveIdentity() {
@@ -979,7 +1073,8 @@ async function saveIdentity() {
     const { data } = await api.patch(`${baseURL.value}/shipments/${identityShipment.value.id}/identity`, {
       customer_code: identity.customerCode?.trim() || '',
       crm_group_id: identity.groupId || '',
-      bill_shipping: false,
+      order_code: identity.orderCode?.trim() || '',
+      bill_shipping: identity.billShipping,
     })
     replaceShipment(data.shipment)
     identityDialog.value = false

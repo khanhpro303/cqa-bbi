@@ -30,6 +30,9 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 	if reason := customerNoticeSkipReason(settings, event, now); reason != "" {
 		return DeliverySkipped, reason, false, nil
 	}
+	if reason, err := carrierPickupSkipReason(ctx, database, event, now); err != nil || reason != "" {
+		return DeliverySkipped, reason, false, err
+	}
 	if needsCurrentOrderSnapshot(event.Kind) {
 		skip, err := checkOrderNoticeSnapshot(ctx, database, event.TenantID, event)
 		if err != nil || skip != "" {
@@ -131,6 +134,16 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 		if heading != "" {
 			body = heading + "\n" + body
 		}
+		if event.Kind == KindDeliveryCarrier {
+			if reason, err := carrierPickupSkipReason(ctx, database, event, now); err != nil {
+				return "", "", advanced, err
+			} else if reason != "" {
+				if sent {
+					return DeliverySent, reason, advanced, nil
+				}
+				return DeliverySkipped, reason, advanced, nil
+			}
+		}
 		deliveryID := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%s:notice", event.ID, target.Recipient.GroupID))))
 		err = notices.SendNotice(ctx, event.TenantID, ma, event.CreatedAt, target.Recipient, deliveryID, body)
 		switch {
@@ -193,6 +206,8 @@ func personalDeliveryDraftHeading(event models.CloudifyOrderEvent, customerMA, o
 		label = "BÁO HOÀN TẤT ĐÓNG GÓI"
 	case KindDeliveryCompleted:
 		label = "BÁO ĐÃ GIAO HÀNG"
+	case KindDeliveryCarrier:
+		label = "BÁO GIAO QUA ĐƠN VỊ VẬN CHUYỂN"
 	}
 	heading := "[Internbot] BẢN NHÁP " + label
 	if orderSubject != "" {

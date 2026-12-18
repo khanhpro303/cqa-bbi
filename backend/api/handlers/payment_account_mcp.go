@@ -96,6 +96,10 @@ func paymentAccountResult(config cloudifyorders.PaymentProfileConfig) gin.H {
 			"so_tai_khoan":      profile.AccountNo,
 			"chu_tai_khoan":     profile.AccountName,
 			"dung_cho_don_hang": profile.ID == config.ReceiptProfileID,
+			// The account dropship fee QRs carry (the receipt account when
+			// no dropship profile is chosen).
+			"dung_cho_phi_giao_hang_chi_ho": profile.ID == config.DropshipProfileID ||
+				config.DropshipProfileID == "" && profile.ID == config.ReceiptProfileID,
 		})
 	}
 	body := gin.H{"status": "success", "resource": "payment_accounts", "count": len(accounts), "accounts": accounts}

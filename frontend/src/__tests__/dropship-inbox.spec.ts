@@ -103,10 +103,80 @@ it('shows an inbound shipment on the existing SSE stream and assigns it by deale
     await wrapper.findAll('button').filter(button => button.text() === 'dropship_assign_identity').at(-1)!.trigger('click')
     await flushPromises()
     expect(mocks.patch).toHaveBeenCalledExactlyOnceWith(address + '/shipments/inbound-id/identity', {
-      customer_code: 'S148', crm_group_id: '', bill_shipping: false,
+      customer_code: 'S148', crm_group_id: '', order_code: '', bill_shipping: false,
     })
     expect(wrapper.text()).toContain('S148')
     expect(wrapper.text()).not.toContain('dropship_status_awaiting_identity')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('links the Cloudify order from the carrier reference, fills its customer and starts billing', async () => {
+  const address = '/tenants/tenant-fixture/dropship'
+  const incoming = {
+    id: 'goship-id', provider: 'goship', carrier_key: 'ghtk', origin: 'carrier', carrier_code: 'GS-100',
+    carrier_reference: 'DHWS060343', carrier_status: '903', carrier_fee: 32000,
+    state: 'created', debt_state: 'awaiting_identity',
+  }
+  mocks.get.mockImplementation(async (url: string) => {
+    if (url === address + '/shipments') return { data: { shipments: [incoming] } }
+    if (url === address + '/identity-options') {
+      return { data: { groups: [{ id: 'crm-1', name: 'Đại lý thử', customer_codes: ['S148'] }] } }
+    }
+    if (url === address + '/order-link') {
+      return { data: { order: { order_code: 'DHWS060343', customer_code: 'S148', customer_name: 'Đại lý thử', cancelled: false, on_delivery_list: false } } }
+    }
+    return { data: { connections: [], groups: [] } }
+  })
+  mocks.patch.mockResolvedValue({ data: { shipment: { ...incoming, assigned_at: '2026-12-18T03:00:00Z', customer_code: 'S148' } } })
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+  const wrapper = mountDropship()
+  try {
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'dropship_assign_identity')!.trigger('click')
+    await flushPromises()
+    expect(mocks.get).toHaveBeenCalledWith(address + '/order-link', { params: { code: 'DHWS060343' } })
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="dropship_order_code"]').element.value).toBe('DHWS060343')
+    expect(wrapper.findAll<HTMLInputElement>('input[aria-label="dropship_customer_code"]').at(-1)!.element.value).toBe('S148')
+    expect(wrapper.find('[data-testid="identity-order-link"]').exists()).toBe(true)
+
+    await wrapper.get('input[aria-label="dropship_bill_shipping"]').setValue(true)
+    expect(wrapper.text()).toContain('dropship_bill_shipping_help')
+    await wrapper.findAll('button').filter(button => button.text() === 'dropship_assign_identity').at(-1)!.trigger('click')
+    await flushPromises()
+    expect(mocks.patch).toHaveBeenCalledExactlyOnceWith(address + '/shipments/goship-id/identity', {
+      customer_code: 'S148', crm_group_id: '', order_code: 'DHWS060343', bill_shipping: true,
+    })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('clears a carrier reference that is not a Cloudify order and keeps the dialog usable', async () => {
+  const address = '/tenants/tenant-fixture/dropship'
+  const incoming = {
+    id: 'goship-id', provider: 'goship', origin: 'carrier', carrier_code: 'GS-200', carrier_reference: 'SHOP-REF-9',
+    carrier_status: '900', state: 'created', debt_state: 'awaiting_identity',
+  }
+  mocks.get.mockImplementation(async (url: string) => {
+    if (url === address + '/shipments') return { data: { shipments: [incoming] } }
+    if (url === address + '/identity-options') return { data: { groups: [] } }
+    if (url === address + '/order-link') {
+      return Promise.reject({ response: { status: 404, data: { error: 'dropship_order_unknown' } } })
+    }
+    return { data: { connections: [], groups: [] } }
+  })
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+  const wrapper = mountDropship()
+  try {
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'dropship_assign_identity')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="dropship_order_code"]').element.value).toBe('')
+    await wrapper.findAll('input[aria-label="dropship_customer_code"]').at(-1)!.setValue('S200')
+    const save = wrapper.findAll('button').filter(button => button.text() === 'dropship_assign_identity').at(-1)!
+    expect(save.attributes('disabled')).toBeUndefined()
   } finally {
     wrapper.unmount()
   }

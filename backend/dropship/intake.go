@@ -135,6 +135,8 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 			if err := tx.Create(&row).Error; err != nil {
 				return err
 			}
+			// An imported parcel has no customer yet: its TB3.2 hand-over is
+			// queued when staff assign it.
 			_, err := recordEvents(tx, row, order, source)
 			return err
 		}
@@ -161,6 +163,10 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 			// response. Adopt its data and timeline into the CQA reservation
 			// before billing.
 			if err := adoptEvents(tx, existingCode.ID, row.ID); err != nil {
+				return err
+			}
+			// The reservation queues its own notices from the adopted status.
+			if err := tx.Where("shipment_id = ?", existingCode.ID).Delete(&models.DropshipNotice{}).Error; err != nil {
 				return err
 			}
 			if err := tx.Delete(&existingCode).Error; err != nil {
@@ -278,10 +284,21 @@ func applyCarrierUpdate(tx *gorm.DB, row models.DropshipShipment, order CarrierO
 			return false, err
 		}
 	}
-	// Goship must confirm the charge and billing terms in the same update.
-	confirmedFee := row.Provider != "goship" || order.Fee != nil
+	// An imported booking must confirm the fee and billing terms together.
+	// Goship also requires a current fee for bookings created in CQA.
+	confirmedFee := row.Provider != "goship" && row.Origin != carrierOrigin || order.Fee != nil
+	if row.Origin == carrierOrigin && !supportsImportedBilling(row.Provider) {
+		confirmedFee = false
+	}
 	if assigned && billable && !row.Sandbox && row.DebtState == "awaiting_fee" && !needsReview && !row.FeeReview && !order.BillingTermsUnknown && confirmedFee {
 		if err := addShippingExpense(tx, row, fee, fields); err != nil {
+			return false, err
+		}
+	}
+	// The carrier picked the parcel up: its order's TB3.2 notice. An
+	// imported parcel gets it once staff assign it.
+	if assigned && !row.Sandbox && order.Status != "" && order.Status != row.CarrierStatus && pickedUp(projectedPhase(row, order.Status, fields)) {
+		if err := queueNotice(tx, row.ID, pickupNotice); err != nil {
 			return false, err
 		}
 	}

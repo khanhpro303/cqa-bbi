@@ -27,7 +27,7 @@ func TestPaymentProfilesPreserveLegacyReceiptAndUseExplicitSelection(t *testing.
 	}
 	profiles := append(got.Profiles, shipping)
 	for _, receiptID := range []string{shipping.ID, ""} {
-		config, err := NewPaymentProfileConfig(profiles, receiptID)
+		config, err := NewPaymentProfileConfig(profiles, receiptID, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,7 +57,7 @@ func TestNewPaymentProfileConfigValidation(t *testing.T) {
 		ID: " phiship ", Name: " Phí vận chuyển ", Description: " Thu thêm phí ship. ",
 		PaymentAccount: PaymentAccount{BankBIN: " 970436 ", AccountNo: " 00123456789 ", AccountName: " Công ty kho "},
 	}
-	config, err := NewPaymentProfileConfig([]PaymentProfile{valid}, " phiship ")
+	config, err := NewPaymentProfileConfig([]PaymentProfile{valid}, " phiship ", "")
 	if err != nil || config.Profiles[0].Name != "Phí vận chuyển" || config.Profiles[0].Description != "Thu thêm phí ship." ||
 		config.ReceiptAccount().AccountNo != "00123456789" {
 		t.Fatalf("normalize profile: %+v, %v", config, err)
@@ -78,7 +78,7 @@ func TestNewPaymentProfileConfigValidation(t *testing.T) {
 		{name: "profile limit", profiles: make([]PaymentProfile, MaxPaymentProfiles+1)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := NewPaymentProfileConfig(tt.profiles, tt.receipt); err == nil {
+			if _, err := NewPaymentProfileConfig(tt.profiles, tt.receipt, ""); err == nil {
 				t.Fatal("expected validation error")
 			}
 		})
