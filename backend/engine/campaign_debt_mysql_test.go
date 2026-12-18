@@ -216,3 +216,101 @@ func TestCampaignDebtPersonalDeliveryMySQL(t *testing.T) {
 	})
 
 }
+
+// A debt reminder the action guard holds is neither sent nor reserved, and
+// staff are warned once for the run.
+func TestCampaignDebtHeldByActionGuardMySQL(t *testing.T) {
+	connectCampaignOfferTestDatabase(t)
+	if err := db.DB.AutoMigrate(&models.CampaignDebtDelivery{}, &models.NotificationLog{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	tenant := models.Tenant{ID: uuid.NewString(), Slug: uuid.NewString(), Name: "Guard fixture", Settings: `{}`}
+	channel := models.Channel{ID: uuid.NewString(), TenantID: tenant.ID, ChannelType: personalZaloChannelType, Name: "Zalo cá nhân",
+		ExternalID: "1122334466", IsActive: true, Metadata: `{}`, CredentialsEncrypted: []byte{}}
+	group := models.CRMGroup{ID: uuid.NewString(), TenantID: tenant.ID, ChannelID: channel.ID, Name: "Shop Thuần", ZaloGroupID: "4455667799"}
+	link := models.CRMGroupCustomerCode{ID: uuid.NewString(), TenantID: tenant.ID, GroupID: group.ID, CustomerCode: "S084", IsPrimary: true}
+	campaign := models.Campaign{ID: uuid.NewString(), TenantID: tenant.ID, Name: "Nhắc nợ 9h", Status: "active", ChannelID: channel.ID,
+		Debt: &models.CampaignDebtConfig{OverdueEnabled: true, OverdueMaxReminders: 2, OverdueWindowDays: 7, OverdueTemplate: "Quá hạn {{overdue_amount}} {{currency}}"}}
+	seg := models.CampaignSegment{ID: uuid.NewString(), CampaignID: campaign.ID, GroupID: group.ID, ScheduleKind: "recurring", Cron: "0 9 * * *"}
+	for _, row := range []any{&tenant, &channel, &group, &link, &campaign, &seg} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		db.DB.Where("campaign_id = ?", campaign.ID).Delete(&models.CampaignDebtDelivery{})
+		db.DB.Where("tenant_id = ?", tenant.ID).Delete(&models.NotificationLog{})
+		db.DB.Delete(&seg)
+		db.DB.Delete(&campaign)
+		db.DB.Delete(&link)
+		db.DB.Unscoped().Delete(&group)
+		db.DB.Delete(&channel)
+		db.DB.Delete(&tenant)
+	})
+	report := customerdebt.Report{AsOf: "2026-12-18", Currency: "VND", Customers: []customerdebt.Customer{{
+		Code: "S084", Name: "Shop Thuần", ClosingBalance: 500000, Totals: customerdebt.Totals{OverdueAmount: 500000, TotalOutstanding: 500000},
+	}}}
+	previousLoad, previousSend, previousAlert := loadCampaignDebtReport, sendCampaignDebtPersonal, sendActionGuardAlert
+	t.Cleanup(func() {
+		loadCampaignDebtReport, sendCampaignDebtPersonal, sendActionGuardAlert = previousLoad, previousSend, previousAlert
+		RegisterActionGuard(nil)
+	})
+	loadCampaignDebtReport = func(context.Context, *config.Config, string, []string, int, time.Time) (customerdebt.Report, []string, error) {
+		return report, nil, nil
+	}
+	sends := 0
+	sendCampaignDebtPersonal = func(context.Context, CampaignDebtNotice) (string, error) {
+		sends++
+		return CampaignDebtSent, nil
+	}
+	var alerts []string
+	sendActionGuardAlert = func(_ context.Context, ch models.Channel, sourceGroup, _, body string) (string, error) {
+		if ch.ID != channel.ID || sourceGroup != group.ZaloGroupID {
+			t.Errorf("alert via %s from %s", ch.ID, sourceGroup)
+		}
+		alerts = append(alerts, body)
+		return "staff-group", nil
+	}
+	var asked []ActionCheck
+	RegisterActionGuard(func(_ context.Context, a ActionCheck) ActionDecision {
+		asked = append(asked, a)
+		return ActionDecision{Hold: true, Reason: "Chị Thuần không thích bị đòi nợ lúc 9h sáng", Advice: "Gửi sau 10:00",
+			Memories: []string{"Chị Thuần không thích bị đòi nợ lúc 09:00"}}
+	})
+
+	b := campaignBroadcast{campaign: &campaign, channel: &channel, tenantID: tenant.ID}
+	run := models.CampaignRun{StartedAt: time.Now()}
+	b.fireDebt(ctx, group, seg, &run)
+	b.warnHeld(ctx)
+	if run.Status != "skipped" || run.SentCount != 0 || run.FailCount != 0 || sends != 0 {
+		t.Fatalf("held run = %+v, %d sends", run, sends)
+	}
+	if len(asked) != 1 || asked[0].Kind != ActionCampaignDebt || asked[0].CRMGroupID != group.ID ||
+		strings.Join(asked[0].CustomerCodes, ",") != "S084" || asked[0].Text != "Quá hạn 5.000 VND" {
+		t.Fatalf("guard asked %+v", asked)
+	}
+	var reserved int64
+	db.DB.Model(&models.CampaignDebtDelivery{}).Where("campaign_id = ?", campaign.ID).Count(&reserved)
+	if reserved != 0 {
+		t.Fatalf("held reminder reserved %d deliveries", reserved)
+	}
+	if len(alerts) != 1 || !strings.Contains(alerts[0], "S084") || !strings.Contains(alerts[0], "Gửi sau 10:00") ||
+		!strings.Contains(alerts[0], "Nhắc nợ 9h") {
+		t.Fatalf("alerts = %q", alerts)
+	}
+	var logged int64
+	db.DB.Model(&models.NotificationLog{}).Where("tenant_id = ? AND source = ?", tenant.ID, actionGuardSource).Count(&logged)
+	if logged != 1 {
+		t.Fatalf("warning logs = %d", logged)
+	}
+
+	// The guard lets it go: the reminder is sent as before.
+	RegisterActionGuard(func(context.Context, ActionCheck) ActionDecision { return ActionDecision{} })
+	run = models.CampaignRun{StartedAt: time.Now()}
+	b.fireDebt(ctx, group, seg, &run)
+	b.warnHeld(ctx)
+	if run.Status != "success" || sends != 1 || len(alerts) != 1 {
+		t.Fatalf("allowed run = %+v, %d sends, %d alerts", run, sends, len(alerts))
+	}
+}

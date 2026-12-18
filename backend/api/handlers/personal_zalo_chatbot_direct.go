@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentmemory"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -45,6 +46,9 @@ type personalZaloDirectGrant struct {
 	// memory is the chat's profile card and last session summary, added to
 	// the prompt (never in place of it).
 	memory string
+	// staffMemory is a verified staff member's long-term memory block
+	// (agentmemory.PromptBlock), added to the reply guide.
+	staffMemory string
 	// simulate signs the complaint grant for an Internbot draft: the
 	// complaint is previewed, not recorded.
 	simulate         bool
@@ -134,6 +138,8 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 			// Đồng nghiệp tools tell this staff message from the one a plan
 			// was drafted on.
 			permissions.InternalWorkTurnID = dongNghiepTurnID(req)
+			// Their own chat with the bot: the long-term memory is theirs.
+			permissions.StaffID, permissions.StaffUserID = identity.ID, identity.StaffUserID
 		}
 		// After grantHash: stillAuthorized compares it with freshly resolved
 		// ERP permissions, which carry no agent.
@@ -155,6 +161,12 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		grant.permission, err = engine.SignPermissionToken(permissions, cfg.EncryptionKey)
 		if err != nil {
 			return grant, err
+		}
+		if permissions.HasStaffIdentity() {
+			grant.staffMemory = agentmemory.PromptBlock(ctx, &permissions, agentmemory.TurnScope{
+				CustomerCodes:  permissions.CustomerCodes,
+				GuidesOnDemand: plan.GuidesOnDemand() && permissions.AgentGuideID != "",
+			})
 		}
 		grant.agentToken = erpAgentToken
 		if hasERPGrant {

@@ -111,6 +111,17 @@
             <v-btn v-if="!readonly" variant="text" color="error" prepend-icon="mdi-delete-outline" class="mt-2"
               :data-testid="`agent-guide-remove-${row.id}`" @click="remove(row)">{{ $t('delete') }}</v-btn>
           </div>
+          <!-- What staff taught the AI for this topic: it rides with the guide. -->
+          <AgentMemoryList
+            v-if="row.savedKey && row.key === row.savedKey"
+            :tenant-id="tenantId"
+            :topic="row.key"
+            :readonly="readonly"
+            compact
+            :limit="20"
+            class="mt-4"
+            :data-testid="`agent-guide-memories-${row.id}`"
+          />
         </v-expansion-panel-text>
       </v-expansion-panel>
     </v-expansion-panels>
@@ -126,6 +137,7 @@ import {
   MAX_PLAYBOOKS, MAX_PLAYBOOK_CONTENT, MAX_PLAYBOOK_DESCRIPTION, MAX_ROLE_WITH_PLAYBOOKS, SECTION_GUIDE_PREFIX,
 } from './types'
 import { AGENT_KEY_PATTERN } from './agentRules'
+import AgentMemoryList from '../agent-memory/AgentMemoryList.vue'
 
 const props = defineProps<{
   modelValue?: Record<string, Playbook>
@@ -155,6 +167,9 @@ interface Row {
   tools: string[]
   tools_source?: GuideToolsSource
   tools_fingerprint?: string
+  // savedKey is the key the topic was loaded with: memories are listed
+  // only for a saved topic, not while a new key is typed.
+  savedKey?: string
 }
 
 let nextId = 0
@@ -167,7 +182,7 @@ let emitted = ''
 
 function toRows(books?: Record<string, Playbook>): Row[] {
   return Object.entries(books || {}).map(([key, b]) => ({
-    id: `g${++nextId}`, key, description: b.description || '', content: b.content || '',
+    id: `g${++nextId}`, key, savedKey: key, description: b.description || '', content: b.content || '',
     tools: [...(b.tools || [])], tools_source: b.tools_source, tools_fingerprint: b.tools_fingerprint,
   }))
 }

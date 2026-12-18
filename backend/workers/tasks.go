@@ -18,6 +18,7 @@ import (
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/vietbui/chat-quality-agent/agentmemory"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/caselink"
@@ -2641,6 +2642,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if permCtx.VerifiedZaloOAInbox {
 			permCtx.InternalWorkTurnID = turnID
 		}
+		// A verified staff member's own chat with the bot: the token names
+		// them, so the long-term memory (package agentmemory) is theirs.
+		if agentType == agents.TierPrivate && isWhitelisted && matchedGroup.ZaloGroupID == "" {
+			permCtx.StaffID, permCtx.StaffUserID = whitelistRec.ID, strings.TrimSpace(whitelistRec.UserID)
+		}
 		// The token names the answering agent: the ERP MCP server then lists
 		// and serves only its tools.
 		agentPlan.Sign(&permCtx)
@@ -3430,6 +3436,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			rules.ReplyContext += "\n\nKhi nhân viên gọi bot giao việc và trợ lý thiếu quyền, công cụ hoặc khả năng xử lý, chỉ trả đúng " +
 				engine.ZaloScopeWaitMarker + ". Không dùng ký hiệu này khi có thể xử lý, cần hỏi thêm dữ kiện hoặc nhận được lời cảm ơn."
 		}
+		rules.Memory = agentmemory.PromptBlock(ctx, &permCtx, agentmemory.TurnScope{
+			CustomerCodes:  permCtx.CustomerCodes,
+			GuidesOnDemand: agentPlan.GuidesOnDemand() && permCtx.AgentGuideID != "",
+		})
 		langflowInput, systemPromptToUse = AddTurnRules(langflowInput, systemPromptToUse, rules, nil)
 		// botFailureReply tells staff the bot failed this customer (an error
 		// on the last attempt, or an empty answer) and, when the channel

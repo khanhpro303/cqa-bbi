@@ -102,6 +102,8 @@ var sharedRules = []string{
 	engine.PromptZaloClosingEnding,
 	engine.PromptGroupAssistant,
 	engine.PromptChatMemoryContext,
+	// What staff taught the AI (agentmemory): added on staff turns, whatever the agent.
+	engine.PromptAgentMemoryContext,
 	engine.PromptPZDirectTurn,
 	engine.PromptPZNoERP,
 	engine.PromptPZHandover,
@@ -145,6 +147,7 @@ var messageTemplates = []string{
 	engine.PromptCRMCampaignBroadcastImageCaption,
 	engine.PromptCRMCampaignDebtDraft,
 	engine.PromptReconSendInternbotDraft,
+	engine.PromptAgentMemoryGuardAlert,
 }
 
 var standalonePrompts = []string{
@@ -187,6 +190,7 @@ var standalonePrompts = []string{
 	engine.PromptSalesOpeningChoice,
 	engine.PromptSalesCustomerSummary,
 	engine.AITaskCustomerLocation,
+	engine.PromptAgentMemoryGuard,
 }
 
 // TaskPromptRunWhen describes the task's existing runtime conditions for the

@@ -645,6 +645,14 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.DELETE("/settings/ai-prompt-rules/:id", middleware.RequirePermission(models.PermAIEngines, "w"), handlers.DeleteTaskPromptRule)
 
 			// Chat memory: customer profiles and summarized chatbot sessions.
+			// Long-term memory of the AI (package agentmemory): every member
+			// sees company memories and their own; handlers check ownership.
+			tenant.GET("/agent-memories", handlers.ListAgentMemories)
+			tenant.POST("/agent-memories", handlers.CreateAgentMemory)
+			tenant.GET("/agent-memories/topics", handlers.ListAgentMemoryTopics)
+			tenant.PUT("/agent-memories/:memoryId", handlers.UpdateAgentMemory)
+			tenant.DELETE("/agent-memories/:memoryId", handlers.DeleteAgentMemory)
+			tenant.GET("/agent-guard-decisions", middleware.RequirePermission("crm", "r"), handlers.ListAgentGuardDecisions)
 			tenant.GET("/chat-memory/profiles", middleware.RequirePermission("messages", "r"), handlers.ListChatProfiles)
 			tenant.DELETE("/chat-memory/profiles/:profileId", middleware.RequirePermission("messages", "d"), handlers.DeleteChatProfile)
 			tenant.GET("/chat-memory/sessions", middleware.RequirePermission("messages", "r"), handlers.ListChatSessions)

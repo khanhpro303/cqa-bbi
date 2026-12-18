@@ -1,0 +1,288 @@
+package agentmemory
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/vietbui/chat-quality-agent/ai"
+	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+)
+
+const (
+	guardTimeout     = 45 * time.Second
+	guardMaxMemories = 30
+	guardTextRunes   = 800
+	// guardAlertMemories bounds the memories quoted in a staff warning.
+	guardAlertMemories = 3
+)
+
+// Judge asks a model to decide about an action: it returns the model's raw
+// answer and the model's name. Tests replace it.
+type Judge func(ctx context.Context, tenantID, system, input string) (answer, model string, err error)
+
+// Guard is the action guard main registers (engine.RegisterActionGuard):
+// before an automated job reaches a customer, the AI reads what it was
+// taught about them and decides whether the job may go ahead now.
+//
+// Only memories that can apply are read: company memories and the personal
+// memories of the staff who look after the customer's CRM group, about the
+// action's customers, or limiting actions in general. With none, the action
+// goes ahead without an AI call.
+func Guard(cfg *config.Config) func(context.Context, engine.ActionCheck) engine.ActionDecision {
+	judge := TenantJudge(cfg)
+	return func(ctx context.Context, a engine.ActionCheck) engine.ActionDecision {
+		return CheckWith(ctx, a, judge)
+	}
+}
+
+// TenantJudge asks the model the tenant set for the guard task (AI Engine,
+// per-task models), else the tenant's default model.
+func TenantJudge(cfg *config.Config) Judge {
+	return func(ctx context.Context, tenantID, system, input string) (string, string, error) {
+		resolved, err := engine.ResolveTenantAIProvider(tenantID, cfg, engine.PromptAgentMemoryGuard)
+		if err != nil {
+			return "", "", err
+		}
+		if resolved.Client == nil {
+			return "", "", errors.New("no AI model for the memory guard")
+		}
+		callCtx, cancel := context.WithTimeout(ctx, guardTimeout)
+		defer cancel()
+		var resp ai.AIResponse
+		if jp, ok := resolved.Client.(ai.JSONProvider); ok {
+			resp, err = jp.AnalyzeJSON(callCtx, system, input)
+		} else {
+			resp, err = resolved.Client.AnalyzeChat(callCtx, system, input)
+		}
+		engine.RecordAITask(ctx, tenantID, engine.PromptAgentMemoryGuard, resolved, resp, err)
+		model := strings.Trim(resolved.Provider+"/"+resolved.Model, "/")
+		if resp.Model != "" {
+			model = strings.Trim(resp.Provider+"/"+resp.Model, "/")
+		}
+		return resp.Content, model, err
+	}
+}
+
+// CheckWith decides about a with judge.
+func CheckWith(ctx context.Context, a engine.ActionCheck, judge Judge) engine.ActionDecision {
+	if db.DB == nil {
+		return engine.ActionDecision{}
+	}
+	a.CustomerCodes = NormalizeCodes(a.CustomerCodes)
+	memories, err := actionMemories(ctx, a)
+	if err != nil {
+		// The memories could not be read: the job goes on as before the
+		// guard existed, and the log says why.
+		log.Printf("[agentmemory] guard tenant=%s kind=%s: load memories: %v", a.TenantID, a.Kind, err)
+		return engine.ActionDecision{}
+	}
+	if len(memories) == 0 {
+		return engine.ActionDecision{}
+	}
+	system := engine.ComposeTaskPrompt(engine.TaskPromptInstructions(a.TenantID, engine.PromptAgentMemoryGuard),
+		guardFormat(), nil)
+	answer, model, err := judge(ctx, a.TenantID, system, guardInput(a, memories))
+	decision := parseGuardAnswer(answer, memories)
+	if err != nil {
+		// Someone taught the AI something about this customer and it could
+		// not be checked: hold, and let staff decide.
+		decision = engine.ActionDecision{Hold: true,
+			Reason: "AI chưa kiểm tra được các ghi nhớ về khách này (" + clipRunes(err.Error(), 160) + ") nên tạm dừng để nhân viên xem lại."}
+		decision.MemoryIDs = idsOf(memories)
+	}
+	decision.Memories = memoryTexts(memories, decision.MemoryIDs)
+	decision.DecisionID = recordDecision(ctx, a, decision, model)
+	return decision
+}
+
+func guardFormat() string {
+	p, _ := engine.LookupTaskPrompt(engine.PromptAgentMemoryGuard)
+	return p.Format
+}
+
+// actionMemories are the memories that can apply to a.
+func actionMemories(ctx context.Context, a engine.ActionCheck) ([]models.AgentMemory, error) {
+	users, staff, err := responsibleStaff(ctx, a.TenantID, a.CRMGroupID)
+	if err != nil {
+		return nil, err
+	}
+	q := db.DB.WithContext(ctx).Where("tenant_id = ? AND status = ?", a.TenantID, models.AgentMemoryActive)
+	switch {
+	case len(users) > 0 && len(staff) > 0:
+		q = q.Where("(scope = ? OR (scope = ? AND (owner_user_id IN ? OR owner_staff_id IN ?)))",
+			models.AgentMemoryCompany, models.AgentMemoryPersonal, users, staff)
+	case len(staff) > 0:
+		q = q.Where("(scope = ? OR (scope = ? AND owner_staff_id IN ?))", models.AgentMemoryCompany, models.AgentMemoryPersonal, staff)
+	default:
+		q = q.Where("scope = ?", models.AgentMemoryCompany)
+	}
+	var list []models.AgentMemory
+	if err := q.Order("updated_at DESC").Limit(maxLoaded).Find(&list).Error; err != nil {
+		return nil, err
+	}
+	var out []models.AgentMemory
+	for _, m := range rank(list) {
+		about := len(m.CustomerCodes) > 0 && sharesCode(m.CustomerCodes, a.CustomerCodes)
+		general := len(m.CustomerCodes) == 0 && m.GuardsActions
+		if about || general {
+			out = append(out, m)
+		}
+		if len(out) == guardMaxMemories {
+			break
+		}
+	}
+	return out, nil
+}
+
+// responsibleStaff are the staff of a CRM group: their app users and their
+// Zalo staff records.
+func responsibleStaff(ctx context.Context, tenantID, groupID string) (users, staff []string, err error) {
+	if groupID == "" {
+		return nil, nil, nil
+	}
+	var rows []models.ZaloWhitelist
+	err = db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Select("zalo_whitelist.id", "zalo_whitelist.user_id").
+		Joins("JOIN crm_group_employees AS e ON e.zalo_whitelist_id = zalo_whitelist.id").
+		Where("e.group_id = ? AND zalo_whitelist.tenant_id = ?", groupID, tenantID).Find(&rows).Error
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, r := range rows {
+		staff = append(staff, r.ID)
+		if u := strings.TrimSpace(r.UserID); u != "" && !slices.Contains(users, u) {
+			users = append(users, u)
+		}
+	}
+	return users, staff, nil
+}
+
+var vietnameseWeekdays = [...]string{"Chủ nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"}
+
+func guardInput(a engine.ActionCheck, memories []models.AgentMemory) string {
+	tz := engine.TenantTimezone(a.TenantID)
+	location, err := time.LoadLocation(tz)
+	if err != nil || location == nil {
+		location = time.Local
+	}
+	at := a.At.In(location)
+	var b strings.Builder
+	b.WriteString("<hanh_dong>\n")
+	b.WriteString("Việc: " + actionLabel(a) + "\n")
+	b.WriteString(fmt.Sprintf("Thời điểm: %s, %s %s (giờ %s)\n", at.Format("15:04"), vietnameseWeekdays[at.Weekday()], at.Format("02/01/2006"), tz))
+	if len(a.CustomerCodes) > 0 {
+		b.WriteString("Khách: " + strings.Join(a.CustomerCodes, ", ") + "\n")
+	}
+	if text := strings.TrimSpace(a.Text); text != "" {
+		b.WriteString("Nội dung tin sắp gửi: " + engine.UntrustedText(clipRunes(text, guardTextRunes)) + "\n")
+	}
+	b.WriteString("</hanh_dong>\n<ghi_nho>")
+	for _, m := range memories {
+		b.WriteString("\n- " + Line(m))
+	}
+	b.WriteString("\n</ghi_nho>")
+	return b.String()
+}
+
+func actionLabel(a engine.ActionCheck) string {
+	kind := map[string]string{
+		engine.ActionCampaignDebt:      "tự động gửi tin nhắc công nợ cho khách",
+		engine.ActionCampaignOffer:     "tự động gửi tin chào hàng cho khách",
+		engine.ActionCampaignBroadcast: "tự động gửi tin chiến dịch vào nhóm Zalo của khách",
+	}[a.Kind]
+	if kind == "" {
+		kind = a.Kind
+	}
+	if label := strings.TrimSpace(a.Label); label != "" {
+		kind += " (" + engine.UntrustedText(label) + ")"
+	}
+	return kind
+}
+
+// parseGuardAnswer reads the model's JSON. Anything else holds the action:
+// the model was asked because a memory may apply.
+func parseGuardAnswer(answer string, memories []models.AgentMemory) engine.ActionDecision {
+	var parsed struct {
+		Decision  string   `json:"decision"`
+		Reason    string   `json:"reason"`
+		Advice    string   `json:"advice"`
+		MemoryIDs []string `json:"memory_ids"`
+	}
+	start, end := strings.Index(answer, "{"), strings.LastIndex(answer, "}")
+	if start < 0 || end <= start || json.Unmarshal([]byte(answer[start:end+1]), &parsed) != nil {
+		return engine.ActionDecision{Hold: true, MemoryIDs: idsOf(memories),
+			Reason: "AI trả lời không đúng định dạng khi kiểm tra ghi nhớ nên tạm dừng để nhân viên xem lại."}
+	}
+	d := engine.ActionDecision{
+		Reason: clipRunes(engine.UntrustedText(parsed.Reason), 400),
+		Advice: clipRunes(engine.UntrustedText(parsed.Advice), 300),
+	}
+	switch strings.ToLower(strings.TrimSpace(parsed.Decision)) {
+	case "allow":
+	case "hold":
+		d.Hold = true
+	default:
+		d.Hold = true
+		if d.Reason == "" {
+			d.Reason = "AI không đưa ra quyết định rõ ràng nên tạm dừng để nhân viên xem lại."
+		}
+	}
+	for _, ref := range parsed.MemoryIDs {
+		if m, ok := find(memories, ref); ok && !slices.Contains(d.MemoryIDs, m.ID) {
+			d.MemoryIDs = append(d.MemoryIDs, m.ID)
+		}
+	}
+	if d.Hold && len(d.MemoryIDs) == 0 {
+		d.MemoryIDs = idsOf(memories)
+	}
+	if d.Hold && d.Reason == "" {
+		d.Reason = "Trái với điều AI đã được dạy về khách này."
+	}
+	return d
+}
+
+func idsOf(list []models.AgentMemory) []string {
+	out := make([]string, 0, len(list))
+	for _, m := range list {
+		out = append(out, m.ID)
+	}
+	return out
+}
+
+func memoryTexts(list []models.AgentMemory, ids []string) []string {
+	var out []string
+	for _, m := range list {
+		if slices.Contains(ids, m.ID) && len(out) < guardAlertMemories {
+			out = append(out, clipRunes(m.Content, 200))
+		}
+	}
+	return out
+}
+
+func recordDecision(ctx context.Context, a engine.ActionCheck, d engine.ActionDecision, model string) string {
+	decision := "allow"
+	if d.Hold {
+		decision = "hold"
+	}
+	row := models.AgentGuardDecision{
+		ID: uuid.NewString(), TenantID: a.TenantID, Kind: clipRunes(a.Kind, 40), Label: clipRunes(a.Label, 255),
+		RefID: a.RefID, ChannelID: a.ChannelID, CustomerCodes: emptyIfNil(a.CustomerCodes), Decision: decision,
+		Reason: d.Reason, Advice: d.Advice, MemoryIDs: emptyIfNil(d.MemoryIDs), Preview: clipRunes(a.Text, 300),
+		Model: clipRunes(model, 128), CreatedAt: time.Now(),
+	}
+	if err := db.DB.WithContext(context.WithoutCancel(ctx)).Create(&row).Error; err != nil {
+		log.Printf("[agentmemory] guard tenant=%s: record decision: %v", a.TenantID, err)
+		return ""
+	}
+	return row.ID
+}

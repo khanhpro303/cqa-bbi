@@ -377,6 +377,9 @@ func (b *campaignBroadcast) fireOffer(ctx context.Context, group models.CRMGroup
 			run.ErrorMessage = err.Error()
 			continue
 		}
+		if b.guard(ctx, ActionCampaignOffer, group, []string{customer.Code}, content) {
+			continue // no delivery recorded: the next run asks again
+		}
 		var delivered bool
 		if b.personalChannel() {
 			notice := CampaignOfferNotice{

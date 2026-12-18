@@ -315,3 +315,36 @@ func normalizePlaybookTools(a Agent) map[string]Playbook {
 	}
 	return out
 }
+
+// GuideTopicInfo names one guide topic a long-term memory can be placed in.
+type GuideTopicInfo struct {
+	Key         string `json:"key"`
+	Description string `json:"description"`
+}
+
+// TenantGuideTopics lists the guide topics of the tenant's agents: the
+// built-in guides and every agent's own playbooks, once each, sorted by key.
+// A memory taught with one of these topics rides with that guide.
+func TenantGuideTopics(ctx context.Context, tenantID string) ([]GuideTopicInfo, error) {
+	seen := map[string]bool{}
+	var out []GuideTopicInfo
+	for _, b := range BuiltinGuides() {
+		seen[b.Key] = true
+		out = append(out, GuideTopicInfo{Key: b.Key, Description: b.Title})
+	}
+	list, err := ListAgents(ctx, tenantID)
+	if err != nil {
+		return out, err
+	}
+	for _, a := range list {
+		for key, book := range a.Options.Playbooks {
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, GuideTopicInfo{Key: key, Description: strings.Join(strings.Fields(book.Description), " ")})
+		}
+	}
+	slices.SortFunc(out, func(a, b GuideTopicInfo) int { return strings.Compare(a.Key, b.Key) })
+	return out, nil
+}

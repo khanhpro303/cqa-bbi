@@ -34,6 +34,9 @@ type TurnRules struct {
 	PersonalZalo bool
 	// ReplyContext follows the reply guide (recent chat, turn context).
 	ReplyContext string
+	// Memory is the staff member's long-term memory block
+	// (agentmemory.PromptBlock); "" on other turns.
+	Memory string
 }
 
 // AddTurnRules adds r's rules to input and prompt (see engine.AddZaloReplyGuide
@@ -94,6 +97,15 @@ func AddTurnRules(input, prompt string, r TurnRules, record func(agents.PromptPa
 		for _, part := range parts {
 			record(part)
 		}
+	}
+	if memory := strings.TrimSpace(r.Memory); memory != "" {
+		step(agents.PromptPart{Key: "agent_memory", Title: "Trí nhớ dài hạn (điều người dùng đã dạy)", Source: "context"}, func() {
+			if prompt != "" {
+				prompt += "\n\n" + memory
+			} else {
+				input = memory + "\n\n" + input
+			}
+		})
 	}
 	if r.Promotion != nil {
 		step(agents.PromptPart{Key: "b2b_promotion_fallback", Title: "Khi chưa tra được khuyến mãi B2B", Source: "shared"}, func() {

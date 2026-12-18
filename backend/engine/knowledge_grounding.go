@@ -32,6 +32,8 @@ func (p *GroupPermissionContext) RestrictToKnowledge() {
 	}
 	p.AgentGuideID = ""
 	p.AgentTools = nil
+	// Documents only: no long-term memory either.
+	p.StaffID, p.StaffUserID = "", ""
 	if allowed {
 		p.AgentTools = []string{"search_knowledge"}
 	}
