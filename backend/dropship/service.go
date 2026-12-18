@@ -472,8 +472,8 @@ func (s *Service) List(ctx context.Context, tenant, reference string) ([]models.
 	limit := 250
 	if reference != "" {
 		query = query.Where(
-			"order_reference = ? OR client_ref = ? OR carrier_reference = ? OR carrier_code = ? OR tracking_code = ?",
-			reference, reference, reference, reference, reference,
+			"order_code = ? OR order_reference = ? OR client_ref = ? OR carrier_reference = ? OR carrier_code = ? OR tracking_code = ?",
+			reference, reference, reference, reference, reference, reference,
 		)
 		limit = 25
 	}
@@ -755,13 +755,17 @@ func (s *Service) Refresh(ctx context.Context, tenant, id, hint string) (models.
 	return s.syncCarrier(ctx, row, order, false, &connection)
 }
 
+// paymentAccount is the account dropship fees are collected on: the VietQR
+// profile chosen for dropship in the Cloudify order settings, else the
+// receipt account.
 func paymentAccount(database *gorm.DB, tenant string) (cloudifyorders.PaymentAccount, error) {
 	settings, err := cloudifyorders.LoadSettings(database, tenant)
 	if err != nil {
 		return cloudifyorders.PaymentAccount{}, err
 	}
-	if err := settings.PaymentAccount.Validate(); err != nil {
+	account := settings.PaymentProfileConfig.DropshipAccount()
+	if err := account.Validate(); err != nil {
 		return cloudifyorders.PaymentAccount{}, errBank
 	}
-	return settings.PaymentAccount, nil
+	return account, nil
 }

@@ -38,14 +38,18 @@ type DropshipShipment struct {
 	Provider         string     `gorm:"size:24;not null" json:"provider"`
 	Sandbox          bool       `gorm:"not null;uniqueIndex:uq_dropship_reference" json:"sandbox"`
 	OrderReference   string     `gorm:"size:80;not null;uniqueIndex:uq_dropship_reference" json:"order_reference"`
-	CRMGroupID       string     `gorm:"type:char(36);not null" json:"crm_group_id"`
-	ChannelID        string     `gorm:"type:char(36);not null" json:"-"`
-	ZaloGroupID      string     `gorm:"size:255;not null" json:"-"`
-	CustomerCode     string     `gorm:"size:50;not null" json:"customer_code"`
-	CreatedBy        string     `gorm:"type:char(36);not null" json:"-"`
-	State            string     `gorm:"size:24;not null" json:"state"`
-	CarrierCode      string     `gorm:"size:100;index:idx_dropship_connection_code" json:"carrier_code"`
-	CarrierStatus    string     `gorm:"size:100" json:"carrier_status"`
+	// OrderCode is the Cloudify order the parcel carries, once CQA has read
+	// that order (staff linked it, or the carrier's reference names it).
+	// Several parcels may carry one order.
+	OrderCode     string `gorm:"size:64;index:idx_dropship_order_code" json:"order_code,omitempty"`
+	CRMGroupID    string `gorm:"type:char(36);not null" json:"crm_group_id"`
+	ChannelID     string `gorm:"type:char(36);not null" json:"-"`
+	ZaloGroupID   string `gorm:"size:255;not null" json:"-"`
+	CustomerCode  string `gorm:"size:50;not null" json:"customer_code"`
+	CreatedBy     string `gorm:"type:char(36);not null" json:"-"`
+	State         string `gorm:"size:24;not null" json:"state"`
+	CarrierCode   string `gorm:"size:100;index:idx_dropship_connection_code" json:"carrier_code"`
+	CarrierStatus string `gorm:"size:100" json:"carrier_status"`
 	// Carrier is the brand moving the parcel (an aggregator's sub-carrier);
 	// TrackingCode is that carrier's own code, when it differs from
 	// CarrierCode (the source's code).
@@ -126,8 +130,12 @@ type DropshipVoucherJob struct {
 	BankAccount  string    `gorm:"size:25"`
 	BankBIN      string    `gorm:"size:6"`
 	PayReference string    `gorm:"size:80"`
-	ExternalID   int64
-	Version      uint64
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// Memo is the voucher's description, fixed when the job is queued so
+	// later edits to the shipment cannot break the match with the ERP.
+	// Empty on jobs queued before it existed (the memo is then derived).
+	Memo       string `gorm:"size:500"`
+	ExternalID int64
+	Version    uint64
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }

@@ -162,6 +162,9 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 	if err := database.Where("id = ?", job.ShipmentID).Take(&row).Error; err != nil {
 		return err
 	}
+	if job.Kind == pickupNotice {
+		return s.handOverPickup(ctx, job, row)
+	}
 	debtNotice := strings.HasPrefix(job.Kind, "debt_")
 	if row.Sandbox || debtNotice && (row.FeeReview || row.PaymentRef != nil || row.DebtState != "qr_queued") {
 		return database.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
@@ -215,13 +218,7 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 		}
 	}
 	amountMemo := "SHIP" + strings.ToUpper(strings.ReplaceAll(row.ID, "-", "")[:20])
-	orderReference := row.OrderReference
-	if row.Origin == carrierOrigin {
-		orderReference = row.CarrierReference
-		if orderReference == "" {
-			orderReference = displayCode(row)
-		}
-	}
+	orderReference := shipmentOrderLabel(row)
 	var image bytes.Buffer
 	switch job.Kind {
 	case "debt_image":

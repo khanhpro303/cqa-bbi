@@ -135,6 +135,11 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 			if err := tx.Create(&row).Error; err != nil {
 				return err
 			}
+			if !row.Sandbox && pickedUp(phaseOf(row)) {
+				if err := queueNotice(tx, row.ID, pickupNotice); err != nil {
+					return err
+				}
+			}
 			_, err := recordEvents(tx, row, order, source)
 			return err
 		}
@@ -282,6 +287,13 @@ func applyCarrierUpdate(tx *gorm.DB, row models.DropshipShipment, order CarrierO
 	confirmedFee := row.Provider != "goship" || order.Fee != nil
 	if assigned && billable && !row.Sandbox && row.DebtState == "awaiting_fee" && !needsReview && !row.FeeReview && !order.BillingTermsUnknown && confirmedFee {
 		if err := addShippingExpense(tx, row, fee, fields); err != nil {
+			return false, err
+		}
+	}
+	// The carrier picked the parcel up: its order's TB3.2 notice, whether or
+	// not staff assigned the parcel yet (the order names its customer).
+	if !row.Sandbox && order.Status != "" && order.Status != row.CarrierStatus && pickedUp(projectedPhase(row, order.Status, fields)) {
+		if err := queueNotice(tx, row.ID, pickupNotice); err != nil {
 			return false, err
 		}
 	}

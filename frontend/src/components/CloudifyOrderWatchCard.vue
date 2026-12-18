@@ -184,6 +184,9 @@
             <div class="text-caption text-grey" data-testid="delivery-template-preview">
               “{{ form.template_delivery_started }}”
             </div>
+            <div v-if="form.delivery_notify_kinds.includes('delivery_carrier')" class="text-caption text-grey preview-multiline" data-testid="delivery-carrier-preview">
+              “{{ form.template_delivery_carrier }}”
+            </div>
             <div v-if="form.delivery_notify_kinds.includes('delivery_completed')" class="text-caption text-grey" data-testid="delivery-completed-preview">
               “{{ form.template_delivery_completed }}”
             </div>
@@ -409,15 +412,22 @@
       <v-divider class="my-4" />
 
       <div class="d-flex align-center ga-1 mb-2">
-        <h3 class="text-subtitle-2 font-weight-bold">3–4. Báo tiến độ giao hàng (bảng kê)</h3>
-        <CloudifySettingsHelp title="Báo giao hàng theo bảng kê">
-          Khi phiếu xuất của khách được thêm vào bảng kê giao hàng trên Cloudify, CQA coi là hàng đang đi giao và nhắn khách
-          theo mẫu dưới đây. Khi bảng kê chuyển sang hoàn thành, CQA có thể gửi thông báo đã giao. Hai mốc chọn độc lập
-          và gửi vào cùng nhóm Zalo như tin báo đơn hàng. Lần quét đầu chỉ ghi nhận, không nhắn. Dòng lên bảng kê
-          quá 6 giờ mới được phát hiện thì không nhắn nữa. Biến dùng được: <code v-pre>{ma_don}</code>, <code v-pre>{khach_hang}</code>,
+        <h3 class="text-subtitle-2 font-weight-bold">3–4. Báo tiến độ giao hàng (bảng kê và ĐVVC)</h3>
+        <CloudifySettingsHelp title="Báo giao hàng theo bảng kê và đơn vị vận chuyển">
+          <p class="mb-2">
+            Thông báo 3.1: khi phiếu xuất của khách được thêm vào bảng kê giao hàng trên Cloudify, CQA coi là hàng đang đi giao và nhắn khách.
+            Khi bảng kê chuyển sang hoàn thành, CQA có thể gửi thông báo đã giao. Lần quét đầu chỉ ghi nhận, không nhắn. Dòng lên bảng kê
+            quá 6 giờ mới được phát hiện thì không nhắn nữa.
+          </p>
+          <p class="mb-2">
+            Thông báo 3.2: đơn không có trên bảng kê mà gửi qua đơn vị vận chuyển (trang Vận chuyển, ví dụ Goship). Khi ĐVVC lấy hàng,
+            CQA nhắn khách mã vận đơn và tên ĐVVC. Vận đơn được nối với đơn Cloudify qua mã đơn nhân viên nhập lúc tạo vận đơn hoặc lúc gán định danh.
+            Đơn đã lên bảng kê thì chỉ gửi 3.1.
+          </p>
+          Các mốc chọn độc lập và gửi vào cùng nhóm Zalo như tin báo đơn hàng. Biến dùng được: <code v-pre>{ma_don}</code>, <code v-pre>{khach_hang}</code>,
           <code v-pre>{so_bang_ke}</code>, <code v-pre>{phieu_xuat}</code>, <code v-pre>{nha_van_chuyen}</code>, <code v-pre>{nguoi_giao}</code>,
-          <code v-pre>{dia_chi}</code>, <code v-pre>{tien_thu}</code>, <code v-pre>{trang_thai_giao}</code>, <code v-pre>{trang_thai_cu}</code>
-          và <code v-pre>{ngay}</code>. Để trống để dùng mẫu mặc định.
+          <code v-pre>{dia_chi}</code>, <code v-pre>{tien_thu}</code>, <code v-pre>{trang_thai_giao}</code>, <code v-pre>{trang_thai_cu}</code>,
+          <code v-pre>{ngay}</code>; riêng 3.2 có thêm <code v-pre>{ma_van_don}</code> và <code v-pre>{link_theo_doi}</code>. Để trống để dùng mẫu mặc định.
         </CloudifySettingsHelp>
       </div>
       <v-select
@@ -435,12 +445,25 @@
         :readonly="readonly" v-model="form.template_delivery_started"
         rows="2"
         auto-grow
-        label="Thông báo 3 · Đơn lên bảng kê, hàng đang giao"
+        label="Thông báo 3.1 · Đơn lên bảng kê, hàng đang giao"
         placeholder="Dạ đơn hàng {ma_don} của anh/chị đang được giao ạ."
         density="compact"
         variant="outlined"
         class="mb-3"
         data-testid="delivery-template-started"
+      />
+      <v-textarea
+        :readonly="readonly" v-model="form.template_delivery_carrier"
+        rows="3"
+        auto-grow
+        label="Thông báo 3.2 · Đơn không có bảng kê, ĐVVC đã lấy hàng"
+        placeholder="GIAO HÀNG {ma_don}&#10;Đơn hàng {ma_don} của anh/chị đang trên đường vận chuyển.&#10;Anh/chị theo dõi Mã vận đơn: {ma_van_don} của ĐVVC: {nha_van_chuyen} để nắm thông tin ngày nhận hàng."
+        hint="Có thêm biến {ma_van_don} (mã vận đơn của hãng) và {link_theo_doi}; {nha_van_chuyen} là tên ĐVVC."
+        persistent-hint
+        density="compact"
+        variant="outlined"
+        class="mb-3"
+        data-testid="delivery-template-carrier"
       />
       <v-textarea
         :readonly="readonly" v-model="form.template_delivery_completed"
@@ -622,6 +645,7 @@
       <CloudifyPaymentProfiles
         v-model:profiles="paymentProfiles"
         v-model:receipt-profile-id="receiptProfileId"
+        v-model:dropship-profile-id="dropshipProfileId"
         :tenant-id="tenantId"
         :disabled="readonly || !data || saving"
       />
@@ -704,6 +728,7 @@ interface WatchData {
   settings: Record<string, any> & Partial<{
     payment_profiles: CloudifyPaymentProfile[]
     receipt_payment_profile_id: string
+    dropship_payment_profile_id: string
     payment_profiles_revision: string
   }>
   status: WatchStatus
@@ -757,13 +782,14 @@ const form = reactive<Record<string, any>>({
   watch_enabled: false, notify_enabled: false, notify_kinds: ['created', 'status_changed'], window_days: 7, poll_seconds: 30,
   template_created: '', template_order_approved: '', template_order_packed: '', template_status_changed: '', template_updated: '',
   delivery_watch_enabled: false, delivery_notify_enabled: false, delivery_notify_kinds: ['delivery_started'],
-  template_delivery_started: '', template_delivery_completed: '', template_delivery_status: '', delivery_endpoint: '',
+  template_delivery_started: '', template_delivery_carrier: '', template_delivery_completed: '', template_delivery_status: '', delivery_endpoint: '',
   owner_notify_enabled: true, template_owner_created: '', template_owner_updated: '',
   template_group_created: '', template_group_updated: '',
 })
 const ownerPrefix = computed(() => data.value?.settings.owner_notice_prefix || '[THÔNG BÁO TỰ ĐỘNG]')
 const paymentProfiles = ref<CloudifyPaymentProfile[]>([])
 const receiptProfileId = ref('')
+const dropshipProfileId = ref('')
 let savedPayment = ''
 let paymentRevision = ''
 const paymentConflict = ref(false)
@@ -907,7 +933,7 @@ function toggleKind(kind: string) {
   save()
 }
 
-function normalizePayment(profiles: CloudifyPaymentProfile[], receiptId: string) {
+function normalizePayment(profiles: CloudifyPaymentProfile[], receiptId: string, dropshipId: string) {
   return {
     payment_profiles: profiles.map(profile => ({
       id: profile.id,
@@ -918,22 +944,24 @@ function normalizePayment(profiles: CloudifyPaymentProfile[], receiptId: string)
       accountName: profile.accountName.trim(),
     })),
     receipt_payment_profile_id: receiptId,
+    dropship_payment_profile_id: dropshipId,
   }
 }
 
 function apply(d: WatchData, syncPayment = true) {
   data.value = d
   const {
-    payment_profiles, receipt_payment_profile_id, payment_profiles_revision,
+    payment_profiles, receipt_payment_profile_id, dropship_payment_profile_id, payment_profiles_revision,
     payment_bank_bin: _bank, payment_account_no: _account, payment_account_name: _name,
     owner_notice_prefix: _prefix, ...watchSettings
   } = d.settings
   Object.assign(form, watchSettings)
   if (syncPayment) {
-    const payment = normalizePayment(payment_profiles ?? [], receipt_payment_profile_id ?? '')
+    const payment = normalizePayment(payment_profiles ?? [], receipt_payment_profile_id ?? '', dropship_payment_profile_id ?? '')
     savedPayment = JSON.stringify(payment)
     paymentProfiles.value = payment.payment_profiles
     receiptProfileId.value = payment.receipt_payment_profile_id
+    dropshipProfileId.value = payment.dropship_payment_profile_id
     paymentRevision = payment_profiles_revision ?? ''
     if (paymentConflict.value) error.value = ''
     paymentConflict.value = false
@@ -978,7 +1006,7 @@ useTenantEventRefresh(() => props.tenantId, 'cloudify_orders_updated', () => loa
 async function save(fromDialog = false) {
   if (props.readonly) return
   if (saving.value) return
-  const payment = normalizePayment(paymentProfiles.value, receiptProfileId.value)
+  const payment = normalizePayment(paymentProfiles.value, receiptProfileId.value, dropshipProfileId.value)
   const includePayment = fromDialog && JSON.stringify(payment) !== savedPayment
   saving.value = true
   error.value = ''
@@ -1056,5 +1084,8 @@ defineExpose({ load })
 }
 .toggle-row:hover {
   background-color: rgba(128, 128, 128, 0.09);
+}
+.preview-multiline {
+  white-space: pre-line;
 }
 </style>

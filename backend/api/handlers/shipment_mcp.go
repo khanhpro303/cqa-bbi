@@ -143,6 +143,9 @@ func shipmentLookupResult(found dropship.AgentResult, days int, staff bool, args
 		if view.Origin == "carrier" {
 			reference = view.CarrierReference
 		}
+		if view.OrderCode != "" {
+			reference = view.OrderCode // the Cloudify order CQA linked
+		}
 		if reference != "" && !strings.HasPrefix(reference, "EXT-") {
 			row["ma_don"] = reference
 		}

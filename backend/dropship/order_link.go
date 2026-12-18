@@ -1,0 +1,207 @@
+package dropship
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/vietbui/chat-quality-agent/cloudifyorders"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"gorm.io/gorm"
+)
+
+// A parcel and the Cloudify order it carries. The link feeds the order's
+// TB3.2 notice (the carrier picked the order up), the order code the AI and
+// the vouchers name, and the customer an imported parcel is assigned to.
+
+// pickupNotice is the job that hands a picked-up parcel's order to the
+// Cloudify order notices (TB3.2). It sends nothing to the parcel's group.
+const pickupNotice = "order_pickup"
+
+var (
+	errOrderUnknown          = &Fault{404, "dropship_order_unknown"}
+	errOrderLookup           = &Fault{502, "dropship_order_lookup_failed"}
+	errOrderCancelled        = &Fault{409, "dropship_order_cancelled"}
+	errOrderCustomerUnknown  = &Fault{409, "dropship_order_customer_unknown"}
+	errOrderCustomerMismatch = &Fault{409, "dropship_order_customer_mismatch"}
+)
+
+// pickedUp: the carrier has the parcel and it is on its way to the customer.
+func pickedUp(phase string) bool {
+	return phase == PhaseInTransit || phase == PhaseDelivering
+}
+
+// linkedOrderCandidate is the code that names the parcel's Cloudify order:
+// the linked order, else the reference staff typed when booking in CQA
+// ("Mã đơn/phiếu Cloudify"), else the shop's order code the carrier reports
+// for a parcel booked outside CQA (Goship order_id).
+func linkedOrderCandidate(row models.DropshipShipment) string {
+	switch {
+	case row.OrderCode != "":
+		return row.OrderCode
+	case row.Origin != carrierOrigin:
+		return strings.TrimSpace(row.OrderReference)
+	default:
+		return strings.TrimSpace(row.CarrierReference)
+	}
+}
+
+// shipmentOrderLabel is how notices and vouchers name the parcel's order.
+func shipmentOrderLabel(row models.DropshipShipment) string {
+	if row.OrderCode != "" {
+		return row.OrderCode
+	}
+	if row.Origin != carrierOrigin {
+		return row.OrderReference
+	}
+	if row.CarrierReference != "" {
+		return row.CarrierReference
+	}
+	return displayCode(row)
+}
+
+// orderFetcher reads orders from the tenant's Cloudify; nil when the tenant
+// has not connected it (the watcher's orders are still read).
+func (s *Service) orderFetcher(tenant string) cloudifyorders.Fetcher {
+	fetcher, err := cloudifyorders.NewCloudifyFetcher(s.DB, tenant, s.Key)
+	if err != nil {
+		return nil
+	}
+	return fetcher
+}
+
+// findOrder reads the Cloudify order with this code.
+func (s *Service) findOrder(ctx context.Context, tenant, code string) (cloudifyorders.LinkedOrder, error) {
+	code = strings.TrimSpace(code)
+	if code == "" || len(code) > 64 || !safeRef.MatchString(code) {
+		return cloudifyorders.LinkedOrder{}, errInvalid
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	order, found, err := cloudifyorders.FindLinkedOrder(lookupCtx, s.DB, tenant, code, s.orderFetcher(tenant))
+	switch {
+	case errors.Is(err, cloudifyorders.ErrOrderAmbiguous):
+		return order, &Fault{409, "dropship_order_ambiguous"}
+	case err != nil:
+		return order, errOrderLookup
+	case !found:
+		return order, errOrderUnknown
+	}
+	return order, nil
+}
+
+// OrderLink is what the assignment form shows about an order code.
+type OrderLink struct {
+	OrderCode      string `json:"order_code"`
+	CustomerCode   string `json:"customer_code"`
+	CustomerName   string `json:"customer_name,omitempty"`
+	Cancelled      bool   `json:"cancelled"`
+	OnDeliveryList bool   `json:"on_delivery_list"`
+}
+
+// OrderLink reads the order a parcel could be linked to, so staff see whose
+// order it is before assigning.
+func (s *Service) OrderLink(ctx context.Context, tenant, code string) (OrderLink, error) {
+	order, err := s.findOrder(ctx, tenant, code)
+	if err != nil {
+		return OrderLink{}, err
+	}
+	onList, err := cloudifyorders.OrderOnDeliveryList(ctx, s.DB, tenant, order.Code, time.Now())
+	if err != nil {
+		return OrderLink{}, err
+	}
+	return OrderLink{
+		OrderCode: order.Code, CustomerCode: order.CustomerMA, CustomerName: order.CustomerName,
+		Cancelled: order.Cancelled, OnDeliveryList: onList,
+	}, nil
+}
+
+// queuePickup (re)opens the parcel's TB3.2 hand-over: a parcel linked to
+// its order after the pickup was seen gets its notice then.
+func queuePickup(tx *gorm.DB, shipmentID string) error {
+	if err := queueNotice(tx, shipmentID, pickupNotice); err != nil {
+		return err
+	}
+	return tx.Model(&models.DropshipNotice{}).
+		Where("shipment_id = ? AND kind = ? AND state = ?", shipmentID, pickupNotice, "skipped").
+		Updates(map[string]any{"state": "queued", "next_attempt": time.Now(), "unreachable_since": nil}).Error
+}
+
+// handOverPickup turns a picked-up parcel into its order's TB3.2 notice.
+// The notice itself is sent by the Cloudify order notices, which re-check
+// the switches and the delivery lists before sending.
+func (s *Service) handOverPickup(ctx context.Context, job models.DropshipNotice, row models.DropshipShipment) error {
+	database := s.DB.WithContext(ctx)
+	skip := func() error {
+		return database.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
+	}
+	if row.Sandbox || row.State != "created" || !pickedUp(phaseOf(row)) {
+		return skip()
+	}
+	settings, err := cloudifyorders.LoadSettings(database, row.TenantID)
+	if err != nil {
+		return s.retryPickup(database, job)
+	}
+	if !settings.Delivery.WatchEnabled || !settings.Notifies(cloudifyorders.KindDeliveryCarrier) {
+		return skip()
+	}
+	code := linkedOrderCandidate(row)
+	if code == "" || len(code) > 64 || !safeRef.MatchString(code) {
+		return skip()
+	}
+	order, err := s.findOrder(ctx, row.TenantID, code)
+	if errors.Is(err, errOrderLookup) {
+		return s.retryPickup(database, job)
+	}
+	if err != nil || order.Cancelled || order.CustomerMA == "" ||
+		row.CustomerCode != "" && row.CustomerCode != order.CustomerMA {
+		// No order, or an order of another customer than the one staff
+		// assigned: the reference does not name this parcel's order.
+		return skip()
+	}
+	now := time.Now()
+	onList, err := cloudifyorders.OrderOnDeliveryList(ctx, database, row.TenantID, order.Code, now)
+	if err != nil {
+		return s.retryPickup(database, job)
+	}
+	if onList {
+		return skip() // TB3 told the customer
+	}
+	return database.Transaction(func(tx *gorm.DB) error {
+		current, err := lockedShipment(tx, row.TenantID, row.ID)
+		if err != nil {
+			return err
+		}
+		if current.OrderCode != "" && current.OrderCode != order.Code || current.CustomerCode != "" && current.CustomerCode != order.CustomerMA {
+			return tx.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
+		}
+		event, _, err := cloudifyorders.QueueCarrierPickup(ctx, tx, row.TenantID, order, cloudifyorders.CarrierPickup{
+			ShipmentID: current.ID, Carrier: shipmentCarrierName(current), TrackingCode: displayCode(current), TrackingURL: current.TrackingURL,
+		}, now)
+		if err != nil {
+			return err
+		}
+		if current.OrderCode == "" {
+			if err := tx.Model(&current).Updates(map[string]any{"order_code": order.Code, "version": gorm.Expr("version + 1")}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Model(&job).Where("state = ?", "queued").Updates(map[string]any{"state": "sent", "message_id": "event:" + event.ID}).Error
+	})
+}
+
+// retryPickup waits for Cloudify or the database to answer again, for up to
+// noticePatience from the first failure.
+func (s *Service) retryPickup(database *gorm.DB, job models.DropshipNotice) error {
+	now := time.Now()
+	if job.UnreachableSince == nil {
+		return database.Model(&job).Where("state = ?", "queued").
+			Updates(map[string]any{"unreachable_since": now, "next_attempt": now.Add(time.Minute)}).Error
+	}
+	waited := now.Sub(*job.UnreachableSince)
+	if waited > noticePatience {
+		return database.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
+	}
+	return database.Model(&job).Where("state = ?", "queued").Update("next_attempt", now.Add(min(max(waited/12, time.Minute), 30*time.Minute))).Error
+}

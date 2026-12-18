@@ -100,6 +100,13 @@ func RegisterDropshipRoutes(public, tenant *gin.RouterGroup, encryptionKey strin
 		rows, err := service().IdentityGroups(c.Request.Context(), middleware.GetTenantID(c))
 		dropshipReply(c, gin.H{"groups": rows}, err)
 	})
+	// The Cloudify order an order code names, so the assignment form can
+	// show whose order it is (and fill the customer) before saving.
+	shipping.GET("/order-link", write, func(c *gin.Context) {
+		link, err := service().OrderLink(c.Request.Context(), middleware.GetTenantID(c), c.Query("code"))
+		c.Header("Cache-Control", "no-store")
+		dropshipReply(c, gin.H{"order": link}, err)
+	})
 	shipping.PATCH("/shipments/:id/identity", write, func(c *gin.Context) {
 		var input dropship.IdentityInput
 		if !bindDropship(c, &input) {

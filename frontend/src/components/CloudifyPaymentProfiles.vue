@@ -6,6 +6,7 @@
         <CloudifySettingsHelp title="VietQR thanh toán">
           <p class="mb-2">Khi bật báo đơn mới qua Zalo, phiếu dùng mã đã chọn, số tiền của đơn và mã khách hàng. Chọn “Gửi tin nhắn văn bản” để dùng mẫu tin.</p>
           <p class="mb-2">Mô tả lúc dùng từng mã để AI phân biệt tiền hàng và phí vận chuyển.</p>
+          <p class="mb-2">Mã “phí giao hàng chi hộ” in trên VietQR gửi khách khi shop trả phí vận chuyển hộ (trang Vận chuyển), và là tài khoản ghi trên phiếu thu. Để trống thì dùng mã của phiếu xác nhận.</p>
           <p class="mb-2">VietQR nhận thông tin tài khoản và dữ liệu mẫu khi tạo ảnh xem trước.</p>
           <a href="https://www.vietqr.io/api-bank/demo" target="_blank" rel="noopener noreferrer" class="text-primary" aria-label="Tra cứu mã BIN ngân hàng (mở thẻ mới)">Tra cứu mã BIN ngân hàng</a>
         </CloudifySettingsHelp>
@@ -23,17 +24,27 @@
       </v-btn>
     </div>
 
-    <v-select
-      v-if="profiles.length"
-      v-model="receiptProfileId"
-      :items="receiptOptions"
-      label="Dùng cho phiếu xác nhận"
-      density="compact"
-      variant="outlined"
-      hide-details
-      class="mb-3"
-      :disabled="disabled"
-    />
+    <div v-if="profiles.length" class="purpose-grid mb-3">
+      <v-select
+        v-model="receiptProfileId"
+        :items="receiptOptions"
+        label="Dùng cho phiếu xác nhận"
+        density="compact"
+        variant="outlined"
+        hide-details
+        :disabled="disabled"
+      />
+      <v-select
+        v-model="dropshipProfileId"
+        :items="dropshipOptions"
+        label="Dùng cho phí giao hàng chi hộ (dropship)"
+        density="compact"
+        variant="outlined"
+        hide-details
+        :disabled="disabled"
+        data-testid="dropship-profile-select"
+      />
+    </div>
 
     <div v-if="profiles.length" class="d-flex flex-column ga-2">
       <v-sheet
@@ -67,6 +78,9 @@
           </button>
           <v-chip v-if="profile.id === receiptProfileId" size="x-small" color="primary" variant="tonal" class="flex-shrink-0">
             Phiếu xác nhận
+          </v-chip>
+          <v-chip v-if="profile.id === dropshipProfileId" size="x-small" color="teal" variant="tonal" class="flex-shrink-0" data-testid="dropship-profile-chip">
+            Phí dropship
           </v-chip>
           <v-btn
             variant="text"
@@ -207,9 +221,14 @@ import CloudifySettingsHelp from './CloudifySettingsHelp.vue'
 const props = defineProps<{ tenantId: string; disabled: boolean }>()
 const profiles = defineModel<CloudifyPaymentProfile[]>('profiles', { required: true })
 const receiptProfileId = defineModel<string>('receiptProfileId', { required: true })
+const dropshipProfileId = defineModel<string>('dropshipProfileId', { default: '' })
 const activeId = ref('')
 const receiptOptions = computed(() => [
   { title: 'Gửi tin nhắn văn bản', value: '' },
+  ...profiles.value.map(profile => ({ title: profile.name.trim() || 'Mã VietQR mới', value: profile.id })),
+])
+const dropshipOptions = computed(() => [
+  { title: 'Giống mã của phiếu xác nhận', value: '' },
   ...profiles.value.map(profile => ({ title: profile.name.trim() || 'Mã VietQR mới', value: profile.id })),
 ])
 
@@ -224,6 +243,7 @@ async function addProfile() {
 function removeProfile(id: string) {
   profiles.value = profiles.value.filter(profile => profile.id !== id)
   if (receiptProfileId.value === id) receiptProfileId.value = ''
+  if (dropshipProfileId.value === id) dropshipProfileId.value = ''
 }
 
 type PreviewAccount = Pick<CloudifyPaymentProfile, 'bankBin' | 'accountNo' | 'accountName'>
@@ -299,6 +319,12 @@ onBeforeUnmount(resetPreviewResult)
 </script>
 
 <style scoped>
+.purpose-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
 .profile-card {
   overflow: hidden;
   background-color: rgb(var(--v-theme-surface));

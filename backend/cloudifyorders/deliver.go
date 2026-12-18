@@ -185,6 +185,11 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 	if reason := customerNoticeSkipReason(settings, event, now); reason != "" {
 		return DeliverySkipped, reason
 	}
+	if reason, err := carrierPickupSkipReason(ctx, database, event, now); err != nil {
+		return retryOrFail(event, "delivery list: "+err.Error())
+	} else if reason != "" {
+		return DeliverySkipped, reason
+	}
 	if needsCurrentOrderSnapshot(event.Kind) {
 		skip, err := checkOrderNoticeSnapshot(ctx, database, tenantID, event)
 		if err != nil {

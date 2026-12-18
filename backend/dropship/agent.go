@@ -82,8 +82,8 @@ func FindForAgent(ctx context.Context, database *gorm.DB, tenant string, q Agent
 		query = query.Where("customer_code IN ?", q.Customers)
 	}
 	if search := strings.TrimSpace(q.Search); search != "" {
-		query = query.Where("order_reference = ? OR client_ref = ? OR carrier_reference = ? OR carrier_code = ? OR tracking_code = ?",
-			search, search, search, search, search)
+		query = query.Where("order_code = ? OR order_reference = ? OR client_ref = ? OR carrier_reference = ? OR carrier_code = ? OR tracking_code = ?",
+			search, search, search, search, search, search)
 	} else if !q.Since.IsZero() {
 		query = query.Where("updated_at >= ?", q.Since)
 	}

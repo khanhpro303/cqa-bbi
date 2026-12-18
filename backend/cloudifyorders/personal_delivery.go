@@ -30,6 +30,9 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 	if reason := customerNoticeSkipReason(settings, event, now); reason != "" {
 		return DeliverySkipped, reason, false, nil
 	}
+	if reason, err := carrierPickupSkipReason(ctx, database, event, now); err != nil || reason != "" {
+		return DeliverySkipped, reason, false, err
+	}
 	if needsCurrentOrderSnapshot(event.Kind) {
 		skip, err := checkOrderNoticeSnapshot(ctx, database, event.TenantID, event)
 		if err != nil || skip != "" {
@@ -193,6 +196,8 @@ func personalDeliveryDraftHeading(event models.CloudifyOrderEvent, customerMA, o
 		label = "BÁO HOÀN TẤT ĐÓNG GÓI"
 	case KindDeliveryCompleted:
 		label = "BÁO ĐÃ GIAO HÀNG"
+	case KindDeliveryCarrier:
+		label = "BÁO GIAO QUA ĐƠN VỊ VẬN CHUYỂN"
 	}
 	heading := "[Internbot] BẢN NHÁP " + label
 	if orderSubject != "" {

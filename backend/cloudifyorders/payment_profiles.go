@@ -28,20 +28,27 @@ type PaymentProfile struct {
 	PaymentAccount
 }
 
-// PaymentProfileConfig is one atomic tenant setting. An empty receipt ID uses the text template.
+// PaymentProfileConfig is one atomic tenant setting. Each purpose names the
+// profile it uses: an empty receipt ID uses the text template; an empty
+// dropship ID collects dropship fees on the receipt account, as before the
+// purpose existed.
 type PaymentProfileConfig struct {
 	Profiles         []PaymentProfile `json:"profiles"`
 	ReceiptProfileID string           `json:"receiptProfileId"`
+	// DropshipProfileID is the account customers pay back the shipping fee
+	// the shop paid a carrier for them (Vận chuyển › dropship).
+	DropshipProfileID string `json:"dropshipProfileId,omitempty"`
 }
 
 // NewPaymentProfileConfig trims and validates a complete payment configuration.
-func NewPaymentProfileConfig(profiles []PaymentProfile, receiptProfileID string) (PaymentProfileConfig, error) {
+func NewPaymentProfileConfig(profiles []PaymentProfile, receiptProfileID, dropshipProfileID string) (PaymentProfileConfig, error) {
 	if len(profiles) > MaxPaymentProfiles {
 		return PaymentProfileConfig{}, fmt.Errorf("chỉ được cấu hình tối đa %d mã VietQR", MaxPaymentProfiles)
 	}
 	config := PaymentProfileConfig{
-		Profiles:         make([]PaymentProfile, 0, len(profiles)),
-		ReceiptProfileID: strings.TrimSpace(receiptProfileID),
+		Profiles:          make([]PaymentProfile, 0, len(profiles)),
+		ReceiptProfileID:  strings.TrimSpace(receiptProfileID),
+		DropshipProfileID: strings.TrimSpace(dropshipProfileID),
 	}
 	seen := make(map[string]bool, len(profiles))
 	for i, profile := range profiles {
@@ -67,14 +74,30 @@ func NewPaymentProfileConfig(profiles []PaymentProfile, receiptProfileID string)
 	if config.ReceiptProfileID != "" && !seen[config.ReceiptProfileID] {
 		return PaymentProfileConfig{}, errors.New("mã VietQR cho phiếu xác nhận phải nằm trong danh sách đã cấu hình")
 	}
+	if config.DropshipProfileID != "" && !seen[config.DropshipProfileID] {
+		return PaymentProfileConfig{}, errors.New("mã VietQR thu phí giao hàng chi hộ phải nằm trong danh sách đã cấu hình")
+	}
 	return config, nil
 }
 
 // ReceiptAccount projects the selected profile into the existing receipt delivery flow.
 func (config PaymentProfileConfig) ReceiptAccount() PaymentAccount {
-	if config.ReceiptProfileID != "" {
+	return config.profileAccount(config.ReceiptProfileID)
+}
+
+// DropshipAccount is the account dropship fees are collected on: the
+// dropship profile, else the receipt account.
+func (config PaymentProfileConfig) DropshipAccount() PaymentAccount {
+	if config.DropshipProfileID != "" {
+		return config.profileAccount(config.DropshipProfileID)
+	}
+	return config.ReceiptAccount()
+}
+
+func (config PaymentProfileConfig) profileAccount(id string) PaymentAccount {
+	if id != "" {
 		for _, profile := range config.Profiles {
-			if profile.ID == config.ReceiptProfileID {
+			if profile.ID == id {
 				return profile.PaymentAccount
 			}
 		}

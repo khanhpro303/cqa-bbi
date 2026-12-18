@@ -190,6 +190,7 @@ const skipReasons: Record<string, { label: string; detail: string }> = {
   covered_by_delivery_completed: { label: 'Gộp vào báo đã giao', detail: 'Trạng thái dòng hàng này được xử lý trong mốc Bảng kê hoàn thành (đã giao).' },
   follow_up_delivery_corrected: { label: 'Điều chỉnh bảng kê', detail: 'Bảng kê đã hoàn thành được cập nhật để theo dõi nội bộ.' },
   internal_follow_up_only: { label: 'Chỉ theo dõi nội bộ', detail: 'Sự kiện bảng kê này chỉ dùng để theo dõi nội bộ.' },
+  on_delivery_list: { label: 'Đã có bảng kê', detail: 'Đơn đã lên bảng kê giao hàng nên khách nhận Thông báo 3.1, không gửi thêm 3.2.' },
   no_personal_recipient: { label: 'Không có nhóm nhận', detail: 'Không tìm thấy nhóm Zalo cá nhân đủ điều kiện nhận thông báo này.' },
   personal_notice_unavailable: { label: 'Kênh gửi chưa sẵn sàng', detail: 'Luồng gửi thông báo qua Zalo cá nhân chưa sẵn sàng khi xử lý sự kiện.' },
   personal_target_changed: { label: 'Nhóm nhận đã thay đổi', detail: 'Nhóm nhận hoặc cấu hình của tài khoản Zalo đã thay đổi trước khi gửi.' },
@@ -247,6 +248,7 @@ function eventChange(event: CloudifyWatchEvent) {
   if (event.Kind === 'order_approved') return { label: 'Đã duyệt · Bắt đầu soạn', current: 'Đã duyệt', color: 'primary' }
   if (event.Kind === 'order_packed') return { label: 'Đã đóng gói · Sẵn sàng giao', current: 'Đã đóng gói', color: 'deep-purple' }
   if (event.Kind === 'delivery_started') return { label: 'Lên bảng kê giao', color: 'teal' }
+  if (event.Kind === 'delivery_carrier') return { label: 'ĐVVC đã lấy hàng', color: 'teal' }
   if (event.Kind === 'delivery_completed') return { label: 'Đã giao', color: 'success' }
   if (event.Kind === 'delivery_status') {
     const previous = deliveryStatusNames[event.PrevStatus] ?? event.PrevStatus
