@@ -170,17 +170,17 @@ func managedDeliveryTargetForChannel(tx *gorm.DB, ch models.Channel, userID stri
 // ListAssignableManagedStaffForChannel preserves assignment scope while
 // limiting direct-chat choices to staff reachable through the current bot.
 func ListAssignableManagedStaffForChannel(ctx context.Context, tenantID, actorID, channelID string) ([]ManagedEmployee, error) {
-	if channelID == "" {
-		return ListAssignableManagedStaff(ctx, tenantID, actorID)
-	}
 	tx := db.DB.WithContext(ctx)
 	actor, err := managedMember(tx, tenantID, actorID, false)
 	if err != nil {
 		return nil, err
 	}
-	ch, err := managedDeliveryChannel(tx, tenantID, channelID, false)
-	if err != nil {
-		return nil, err
+	var ch models.Channel
+	if channelID != "" {
+		ch, err = managedDeliveryChannel(tx, tenantID, channelID, false)
+		if err != nil {
+			return nil, err
+		}
 	}
 	eligible := managedAssignableUsers(tx.Session(&gorm.Session{NewDB: true}), actor).Select("user_tenants.user_id")
 	var rows []ManagedEmployee
@@ -193,7 +193,12 @@ func ListAssignableManagedStaffForChannel(ctx context.Context, tenantID, actorID
 	out := make([]ManagedEmployee, 0, len(rows))
 	var whitelistIDs []string
 	for _, row := range rows {
-		target, err := managedDeliveryTargetForChannel(tx, ch, row.UserID, false)
+		var target models.ManagedWorkDeliveryTarget
+		if channelID == "" {
+			target, err = eligibleManagedTarget(tx, tenantID, row.UserID, false, true)
+		} else {
+			target, err = managedDeliveryTargetForChannel(tx, ch, row.UserID, false)
+		}
 		if errors.Is(err, ErrManagedRecipient) {
 			continue
 		}

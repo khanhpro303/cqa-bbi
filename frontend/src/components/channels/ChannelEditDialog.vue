@@ -274,6 +274,8 @@ const selectedPersonalGroupIds = computed(() => {
   if (editChannelType.value !== 'personal_zalo_import') return []
   const settings = editPersonalGroupSettings.value
   const ids = [
+    ...settings.personal_zalo_notification_groups,
+    settings.campaign_alerts_enabled && settings.campaign_alert_group_id,
     settings.personal_zalo_handover_group_id,
     settings.complaint_fallback_personal_zalo_group_id,
     ...settings.complaint_streams.filter(stream => stream.name.trim()).map(stream => stream.personal_zalo_group_id),

@@ -237,7 +237,7 @@ func activeDongNghiepStaffNames(ctx context.Context, tenantID string) (map[strin
 	err := db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).
 		Joins("JOIN channels ON channels.id = zalo_whitelist.channel_id AND channels.tenant_id = zalo_whitelist.tenant_id").
 		Where("zalo_whitelist.tenant_id = ? AND zalo_whitelist.status = ? AND zalo_whitelist.user_id <> ''", tenantID, "active").
-		Where("channels.channel_type = ? AND channels.is_active = ?", "zalo_oa", true).
+		Where("channels.channel_type IN ? AND channels.is_active = ?", []string{"zalo_oa", "personal_zalo_import"}, true).
 		Pluck("zalo_whitelist.name", &names).Error
 	out := make(map[string]bool, len(names))
 	for _, name := range names {

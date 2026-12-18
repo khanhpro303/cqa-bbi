@@ -151,14 +151,14 @@ func (s *Scheduler) deliverDongNghiepReminder(ctx context.Context, schedule mode
 		return releaseDongNghiepClaim(ctx, schedule, now)
 	}
 	var messageID string
-	if destination.isGroup() {
-		messageID, err = sender.(dongNghiepGroupSender).SendInternalWorkMention(ctx, destination.id, destination.mentionUID, body, authorize)
-	} else if personal, ok := sender.(dongNghiepPersonalSender); ok {
+	if personal, ok := sender.(dongNghiepPersonalSender); ok {
 		if err = authorize(ctx); err == nil {
 			messageID, err = personal.send(ctx, channels.PersonalZaloInternalWorkMessage{
-				RecipientID: destination.id, DeliveryID: delivery.ID, Text: boundedDongNghiepPersonalText(body, work.TenantID, work.ID),
+				RecipientID: destination.id, MentionID: destination.mentionUID, MemberIDs: destination.groupMembers(), DeliveryID: delivery.ID, Text: boundedDongNghiepPersonalText(body, work.TenantID, work.ID),
 			})
 		}
+	} else if destination.isGroup() {
+		messageID, err = sender.(dongNghiepGroupSender).SendInternalWorkMention(ctx, destination.id, destination.mentionUID, body, authorize)
 	} else {
 		err = sender.SendTextMessage(ctx, destination.id, body)
 	}
@@ -196,7 +196,7 @@ func currentDongNghiepDeliveryTarget(ctx context.Context, schedule models.Intern
 			WHERE ambiguous.tenant_id = zw.tenant_id AND ambiguous.channel_id = zw.channel_id
 			  AND ambiguous.zalo_user_id = zw.zalo_user_id AND ambiguous.status = 'active'
 			  AND ambiguous.user_id <> zw.user_id)`).
-		Where("ch.channel_type = ? AND ch.is_active = ?", "zalo_oa", true).
+		Where("ch.channel_type IN ? AND ch.is_active = ?", []string{"zalo_oa", "personal_zalo_import"}, true).
 		Count(&count).Error
 	return err == nil && count == 1
 }

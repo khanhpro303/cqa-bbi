@@ -743,14 +743,14 @@ func notifyOutputs(ctx context.Context, job models.Job, runID, text string) {
 	for _, out := range outputs {
 		dest, err := notifications.ResolveDestination(ctx, job.TenantID, out)
 		if err != nil {
-			notifications.LogJobNotification(job, runID, out.Type, dest.Recipient, subject, "", "failed", err.Error())
+			notifications.LogJobNotification(job, runID, notifications.OutputChannelType(ctx, job.TenantID, out), dest.Recipient, subject, "", "failed", err.Error())
 			continue
 		}
 		status, errMsg := "sent", ""
 		if err := dest.Notifier.Send(ctx, subject, text); err != nil {
 			status, errMsg = "failed", err.Error()
 		}
-		notifications.LogJobNotification(job, runID, out.Type, dest.Recipient, subject, text, status, errMsg)
+		notifications.LogJobNotification(job, runID, notifications.OutputChannelType(ctx, job.TenantID, out), dest.Recipient, subject, text, status, errMsg)
 	}
 }
 

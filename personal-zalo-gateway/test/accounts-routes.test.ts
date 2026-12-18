@@ -313,3 +313,31 @@ test('session notices are authenticated, validated and passed to the pool', asyn
     await app.close();
   }
 });
+
+test('staff notifications require authenticated group requests and verified member IDs', async () => {
+  const calls: unknown[][] = [];
+  const { app, account } = await fixture(undefined, async (...args) => {
+    calls.push(args);
+    return 'sent';
+  });
+  const headers = { authorization: `Bearer ${adminSecret}` };
+  try {
+    for (const [kind, base] of [['notice', orderNoticePayload], ['receipt', orderDraftPayload]] as const) {
+      const url = `/api/v1/accounts/${account.id}/staff/${kind}`;
+      const valid = { ...base, staffMemberIds: ['70007'] };
+      assert.equal((await app.inject({ method: 'POST', url, payload: valid })).statusCode, 401);
+      for (const staffMemberIds of [undefined, [], ['70007', '70007'], ['10001'], ['bad']]) {
+        const payload = { ...base, staffMemberIds };
+        assert.equal((await app.inject({ method: 'POST', url, headers, payload })).statusCode, 400);
+      }
+      const { groupId: _group, ...direct } = valid;
+      assert.equal((await app.inject({ method: 'POST', url, headers, payload: { ...direct, userId: '70007' } })).statusCode, 400);
+      assert.equal((await app.inject({ method: 'POST', url, headers, payload: valid })).statusCode, 204);
+      const forwarded = calls.at(-1)?.[1] as Record<string, unknown>;
+      assert.deepEqual(forwarded.staffMemberIds, ['70007']);
+    }
+    assert.equal(calls.length, 2);
+  } finally {
+    await app.close();
+  }
+});

@@ -8,6 +8,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -51,7 +52,7 @@ type ManagedWorkGroupDeliveryDestination struct {
 
 // ListManagedWorkDeliveryGroups returns internal groups containing at least one
 // employee the actor may assign work to. A group is omitted unless every CRM
-// employee row resolves to an active whitelist entry on the group's active OA.
+// employee row resolves to an active whitelist entry on the group's active Zalo account.
 func ListManagedWorkDeliveryGroups(ctx context.Context, tenantID, actorID string) ([]ManagedWorkDeliveryGroup, error) {
 	tx := db.DB.WithContext(ctx)
 	actor, err := managedMember(tx, strings.TrimSpace(tenantID), strings.TrimSpace(actorID), false)
@@ -82,7 +83,31 @@ func ListManagedWorkDeliveryGroups(ctx context.Context, tenantID, actorID string
 	if err != nil {
 		return nil, err
 	}
-	return groups, nil
+	available := groups[:0]
+	for _, item := range groups {
+		var group models.CRMGroup
+		if err := tx.Where("tenant_id=? AND id=?", actor.TenantID, item.ID).Take(&group).Error; err != nil {
+			return nil, err
+		}
+		if _, err := managedGroupChannel(tx, group, false); err == nil {
+			available = append(available, item)
+		}
+	}
+	return available, nil
+}
+
+func managedGroupChannel(tx *gorm.DB, group models.CRMGroup, lock bool) (models.Channel, error) {
+	ch, err := managedDeliveryChannel(tx, group.TenantID, group.ChannelID, lock)
+	if err != nil {
+		return ch, err
+	}
+	id := strings.TrimSpace(group.ZaloGroupID)
+	if ch.ChannelType == managedDeliveryPersonal {
+		_, err = personalzaloalerts.ValidateGroupTx(tx, ch, id, nil)
+	} else {
+		err = db.CheckInternalZaloGroup(tx, group.TenantID, id)
+	}
+	return ch, err
 }
 
 // ManagedWorkGroupDestination resolves a saved CRM group ID into an exact Zalo
@@ -123,16 +148,11 @@ func ManagedWorkGroupDestinationTx(tx *gorm.DB, tenantID, crmGroupID, actorID, a
 	if err := groupQuery.Take(&group, "crm_groups.id = ?", crmGroupID).Error; err != nil {
 		return destination, ErrManagedGroupDestination
 	}
-	channelQuery := tx.Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ?", group.ChannelID, tenantID, "zalo_oa", true)
-	if lock {
-		channelQuery = channelQuery.Clauses(clause.Locking{Strength: "SHARE"})
-	}
-	var channel models.Channel
-	if err := channelQuery.Take(&channel).Error; err != nil {
+	channel, err := managedGroupChannel(tx, group, lock)
+	if err != nil {
 		return destination, ErrManagedGroupDestination
 	}
-
-	recipientQuery := activeManagedOAWhitelist(tx, tenantID).
+	recipientQuery := tx.Model(&models.ZaloWhitelist{}).Where("tenant_id=? AND status=?", tenantID, "active").
 		Select("zalo_whitelist.*").
 		Where("zalo_whitelist.channel_id = ? AND zalo_whitelist.user_id = ?", group.ChannelID, assigneeUserID)
 	if whitelistID != "" {
@@ -189,6 +209,9 @@ func ManagedWorkGroupDestinationTx(tx *gorm.DB, tenantID, crmGroupID, actorID, a
 		members[i].UserID = strings.TrimSpace(members[i].UserID)
 		members[i].ZaloUserID = strings.TrimSpace(members[i].ZaloUserID)
 		members[i].Name = strings.TrimSpace(members[i].Name)
+		if channel.ChannelType == managedDeliveryPersonal && (!managedPersonalZaloUID.MatchString(members[i].ZaloUserID) || members[i].ZaloUserID == channel.ExternalID) {
+			return destination, ErrManagedGroupDestination
+		}
 		if members[i].WhitelistID == "" || members[i].UserID == "" || members[i].ZaloUserID == "" ||
 			seenWhitelist[members[i].WhitelistID] || seenZaloUser[members[i].ZaloUserID] {
 			return destination, ErrManagedGroupDestination
@@ -241,7 +264,7 @@ func internalManagedWorkGroups(tx *gorm.DB, tenantID string) *gorm.DB {
 	return tx.Model(&models.CRMGroup{}).
 		Joins("JOIN channels ON channels.id = crm_groups.channel_id AND channels.tenant_id = crm_groups.tenant_id").
 		Where("crm_groups.tenant_id = ? AND crm_groups.archived_at IS NULL", tenantID).
-		Where("channels.channel_type = ? AND channels.is_active = ?", "zalo_oa", true).
+		Where("channels.channel_type IN ? AND channels.is_active = ?", []string{managedDeliveryOA, managedDeliveryPersonal}, true).
 		Where("COALESCE(TRIM(crm_groups.zalo_group_id), '') <> '' AND COALESCE(TRIM(crm_groups.customer_code), '') = ''").
 		Where(`NOT EXISTS (SELECT 1 FROM crm_groups duplicate_group
 			WHERE duplicate_group.tenant_id = crm_groups.tenant_id

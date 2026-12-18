@@ -2,6 +2,7 @@ import { onMounted, ref, type Ref } from 'vue'
 import api from '../../api'
 import type { Channel } from '../../stores/channels'
 import {
+  isInternalGroup,
   personalZaloHandoverGroupOptions,
   personalZaloHandoverStaffOptions,
   type PersonalZaloHandoverGroup,
@@ -26,15 +27,15 @@ export function useZaloRecipientOptions(tenantId: Ref<string>, channelId?: Ref<s
     const loadGroups = api.get<PersonalZaloHandoverGroup[]>(`/tenants/${tenantId.value}/crm/groups`)
       .then(({ data: groups }) => {
         const groupList = Array.isArray(groups) ? groups : []
-        const internalGroups = groupList.filter((group) => !group.owner_count)
-        groupOptions.value = personalZaloHandoverGroupOptions(internalGroups)
+        const internalGroups = groupList.filter(isInternalGroup)
+        groupOptions.value = personalZaloHandoverGroupOptions(internalGroups, true)
         staffRequestGroupOptions.value = personalZaloHandoverGroupOptions(internalGroups, true)
         defaultGroupOptions.value = channelId
-          ? groupList
+          ? internalGroups
             .filter((group) => group.id && group.zalo_group_id &&
               (!group.channel_id || group.channel_id === channelId.value))
             .map((group) => ({ title: String(group.name || ''), value: String(group.id) }))
-          : personalZaloHandoverGroupOptions(groupList)
+          : groupOptions.value
       })
       .catch(() => {
         loadFailed.value = true
@@ -52,7 +53,7 @@ export function useZaloRecipientOptions(tenantId: Ref<string>, channelId?: Ref<s
         const oaIDs = active.filter((channel) => channel.channel_type === 'zalo_oa').map((channel) => channel.id)
         const personalIDs = active.filter((channel) => channel.channel_type === 'personal_zalo_import').map((channel) => channel.id)
         const staffList = Array.isArray(staff) ? staff : []
-        staffOptions.value = personalZaloHandoverStaffOptions(staffList, oaIDs)
+        staffOptions.value = personalZaloHandoverStaffOptions(staffList, oaIDs, personalIDs)
         staffRequestOptions.value = personalZaloHandoverStaffOptions(staffList, oaIDs, personalIDs)
       })
       .catch(() => {

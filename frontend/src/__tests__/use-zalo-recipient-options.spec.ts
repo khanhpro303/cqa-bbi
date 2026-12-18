@@ -36,11 +36,11 @@ describe('Zalo recipient options', () => {
     expect(options.loading.value).toBe(false)
     expect(options.loadFailed.value).toBe(true)
     expect(options.groupOptions.value).toEqual([{ title: 'Điều phối · BBI OA', value: 'group-1' }])
-    expect(options.defaultGroupOptions.value).toEqual([{ title: 'Điều phối', value: 'group-1' }, { title: 'Khách hàng', value: 'group-customer' }])
+    expect(options.defaultGroupOptions.value).toEqual([{ title: 'Điều phối', value: 'group-1' }])
     expect(options.staffOptions.value).toEqual([])
     wrapper.unmount()
   })
-  it('shows personal-Zalo recipients only for staff request fallback', async () => {
+  it('offers the same personal recipients for all internal alerts', async () => {
     const oa = { id: 'oa-1', name: 'BBI OA', channel_type: 'zalo_oa', is_active: true }
     const personal = { id: 'personal-1', name: 'Bibiai', channel_type: 'personal_zalo_import', is_active: true }
     api.get.mockImplementation((url: string) => {
@@ -65,8 +65,9 @@ describe('Zalo recipient options', () => {
     }))
     await flushPromises()
 
-    expect(options.staffOptions.value.map(({ value }) => value)).toEqual(['legacy'])
-    expect(options.groupOptions.value).toEqual([])
+    expect(options.staffOptions.value.map(({ value }) => value)).toEqual(['legacy', 'lan'])
+    expect(options.groupOptions.value).toEqual([{ title: 'Hỗ trợ · Bibiai', value: 'internal-personal' }])
+    expect(options.defaultGroupOptions.value).toEqual(options.groupOptions.value)
     expect(options.staffRequestOptions.value).toEqual([
       { title: 'BB · 102', value: 'legacy' },
       { title: 'Lan · 103 · Bibiai', value: 'lan' },

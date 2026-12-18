@@ -64,13 +64,17 @@ func ListGroups(ctx context.Context, channel models.Channel, confirmedOnly bool)
 // When a patch changes the channel's fallback customer mappings, pendingMetadata
 // is the merged metadata that would take effect with the selected alert group.
 func ValidateGroup(ctx context.Context, channel models.Channel, groupID string, pendingMetadata map[string]any) (Group, error) {
+	if db.DB == nil {
+		return Group{}, ErrGroupUnavailable
+	}
+	return ValidateGroupTx(db.DB.WithContext(ctx), channel, groupID, pendingMetadata)
+}
+
+func ValidateGroupTx(tx *gorm.DB, channel models.Channel, groupID string, pendingMetadata map[string]any) (Group, error) {
 	if !validChannelBinding(channel) || !personalZaloID.MatchString(groupID) || groupID == channel.ExternalID {
 		return Group{}, ErrGroupUnavailable
 	}
-	if db.DB == nil {
-		return Group{}, errors.New("personal Zalo alert groups are unavailable")
-	}
-	query := eligibleGroups(db.DB.WithContext(ctx), channel, pendingMetadata != nil).
+	query := eligibleGroups(tx, channel, pendingMetadata != nil).
 		Where("approval.thread_id = ?", groupID)
 	if pendingMetadata == nil {
 		query = withConfirmedGroup(query).Where("channel.is_active = ?", true)
@@ -186,6 +190,57 @@ func mappedConversationIDs(metadata map[string]any) ([]string, error) {
 		if id = strings.TrimSpace(id); id != "" && strings.TrimSpace(code) != "" {
 			ids = append(ids, id)
 		}
+	}
+	return ids, nil
+}
+
+// ValidateStaff binds a staff DM to one active whitelist record and the
+// account's current approved roster. A saved route is never proof of access.
+func ValidateStaff(ctx context.Context, ch models.Channel, staffID, uid string) error {
+	if !validChannelBinding(ch) || staffID == "" || !zaloNoticeID.MatchString(uid) || uid == ch.ExternalID {
+		return ErrGroupUnavailable
+	}
+	var ids []string
+	err := db.DB.WithContext(ctx).Table("zalo_whitelist w").
+		Joins("JOIN channels c ON c.id=w.channel_id AND c.tenant_id=w.tenant_id").
+		Joins("JOIN personal_zalo_thread_approvals a ON a.channel_id=c.id AND a.account_external_id=c.external_id AND a.thread_id=w.zalo_user_id").
+		Where("c.id=? AND c.tenant_id=? AND c.external_id=? AND c.channel_type=? AND c.is_active=?", ch.ID, ch.TenantID, ch.ExternalID, "personal_zalo_import", true).
+		Where("w.status=? AND w.zalo_user_id=? AND a.thread_type=? AND a.present=? AND a.status=?", "active", uid, "user", true, "approved").
+		Limit(2).Pluck("w.id", &ids).Error
+	if err != nil {
+		return err
+	}
+	if len(ids) != 1 || ids[0] != staffID {
+		return ErrGroupUnavailable
+	}
+	return nil
+}
+
+// ApprovedPeer also covers a verified staff link whose whitelist record
+// belongs to another account. The caller must verify that link separately.
+func ApprovedPeer(ctx context.Context, ch models.Channel, uid string) bool {
+	if !validChannelBinding(ch) || uid == ch.ExternalID || !personalZaloID.MatchString(uid) {
+		return false
+	}
+	var n int64
+	return db.DB.WithContext(ctx).Model(&models.PersonalZaloThreadApproval{}).
+		Where("channel_id=? AND account_external_id=? AND thread_id=? AND thread_type=? AND status=? AND present=?", ch.ID, ch.ExternalID, uid, "user", "approved", true).Count(&n).Error == nil && n == 1
+}
+
+// verifiedStaffMemberIDs links current channel staff to tenant memberships.
+func verifiedStaffMemberIDs(ctx context.Context, channel models.Channel) ([]string, error) {
+	var ids []string
+	err := db.DB.WithContext(ctx).Table("zalo_whitelist AS entry").
+		Joins("JOIN user_tenants AS staff ON staff.tenant_id = entry.tenant_id AND staff.user_id = entry.user_id").
+		Where("entry.tenant_id = ? AND entry.channel_id = ? AND entry.status = ?", channel.TenantID, channel.ID, "active").
+		Where("entry.zalo_user_id <> ? AND REGEXP_LIKE(entry.zalo_user_id, ?, 'c')", channel.ExternalID, personalZaloID.String()).
+		Distinct("entry.zalo_user_id").Order("entry.zalo_user_id").
+		Limit(1001).Pluck("entry.zalo_user_id", &ids).Error
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 || len(ids) > 1000 {
+		return nil, errors.New("unable to verify staff for the personal Zalo group")
 	}
 	return ids, nil
 }

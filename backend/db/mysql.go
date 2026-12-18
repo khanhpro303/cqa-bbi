@@ -220,7 +220,8 @@ func AutoMigrate() error {
 	// "zalo_oa". Relabel those as 'campaign' so the logs view filter is accurate.
 	// Idempotent: re-runs only touch rows still defaulted to 'job'.
 	if err := DB.Model(&models.NotificationLog{}).
-		Where("channel_type = ? AND source = ?", "zalo_oa", "job").
+		Where("channel_type = ? AND source = ? AND COALESCE(job_run_id,'')=''", "zalo_oa", "job").
+		Where("COALESCE(job_id, '')='' OR EXISTS (SELECT 1 FROM campaigns c WHERE c.tenant_id=notification_logs.tenant_id AND c.id=notification_logs.job_id)").
 		Update("source", "campaign").Error; err != nil {
 		log.Printf("[db] failed to backfill notification_logs.source: %v", err)
 	}

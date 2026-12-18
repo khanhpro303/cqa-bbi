@@ -16,7 +16,7 @@ func ResolveDestination(ctx context.Context, tenantID string, output OutputConfi
 	if output.RouteID != "" {
 		return loadRouteDestination(ctx, tenantID, output.RouteID, output.Type, false)
 	}
-	notifier, err := (&Dispatcher{}).createNotifier(tenantID, output)
+	notifier, err := (&Dispatcher{}).createNotifier(ctx, tenantID, output)
 	return Destination{Notifier: notifier, Recipient: recipientFor(output)}, err
 }
 

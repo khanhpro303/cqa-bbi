@@ -312,7 +312,7 @@ function emptyForm(): CampaignFormState {
   return {
     name: '',
     description: '',
-    channelId: props.channels.find((channel) => channel.channelType === 'zalo_oa')?.id ?? '',
+    channelId: props.channels[0]?.id ?? '',
     message: {
       text: '',
       link: undefined,

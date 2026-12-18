@@ -139,9 +139,6 @@ const snackbar = ref(false)
 const snackbarText = ref('')
 const sourceFilter = ref<'all' | 'job' | 'campaign' | 'handover' | 'ai_failure'>('all')
 
-// channelMeta maps a stored channel_type to a human label + chip color. The two
-// Zalo variants are deliberately distinct: a job pushes into a GMF group ("zalo"),
-// while a campaign failure alert targets the campaign's Zalo OA group ("zalo_oa").
 function channelMeta(type: string): { kind: NotificationBrandKind; label: string; color: string } {
   switch (type) {
     case 'telegram':
@@ -153,18 +150,20 @@ function channelMeta(type: string): { kind: NotificationBrandKind; label: string
     case 'email':
       return { kind: 'email', label: 'Email', color: 'teal' }
     case 'zalo':
-      return { kind: 'zalo', label: 'Zalo (nhóm GMF)', color: 'orange' }
+      return { kind: 'zalo', label: 'Nhóm Zalo', color: 'orange' }
+    case 'personal_zalo_import':
+      return { kind: 'zalo', label: 'Zalo cá nhân', color: 'teal' }
     case 'zalo_oa':
-      return { kind: 'zalo_oa', label: 'Zalo (chiến dịch)', color: 'deep-orange' }
+      return { kind: 'zalo_oa', label: 'Zalo OA', color: 'deep-orange' }
     default:
       return { kind: 'email', label: type, color: 'grey' }
   }
 }
 
-// sourceMeta derives the origin chip. Prefer the explicit backend `source`; fall
-// back to channel_type for any legacy row written before the column existed.
 function sourceMeta(log: NotificationLog): { label: string; color: string; icon: string } {
-  const source = log.source || (log.channel_type === 'zalo_oa' ? 'campaign' : 'job')
+  const source = log.source || 'job'
+  if (source === 'order_debt_hold') return { label: 'Đơn giữ do công nợ', color: 'orange', icon: 'mdi-cash-clock' }
+  if (source === 'internal_work') return { label: 'Việc nội bộ', color: 'teal', icon: 'mdi-clipboard-check-outline' }
   if (source === 'campaign') {
     return { label: 'Chiến dịch', color: 'purple', icon: 'mdi-bullhorn-outline' }
   }

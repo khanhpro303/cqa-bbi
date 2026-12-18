@@ -175,7 +175,7 @@
         <v-btn variant="text" :to="`/${tenantId}/jobs/${jobId}`" class="mr-2">
           {{ $t('cancel') }}
         </v-btn>
-        <v-btn color="primary" :loading="saving" :disabled="form.outputs_validated === false || !!debtProblem || (isRecSend && !!recProblem) || !!sepayProblem" @click="saveJob">
+        <v-btn color="primary" :loading="saving" :disabled="(form.job_type === 'chatbot_toggle' && !form.input_channel_ids?.length) || form.outputs_validated === false || !!debtProblem || (isRecSend && !!recProblem) || !!sepayProblem" @click="saveJob">
           <v-icon start>mdi-content-save</v-icon>
           {{ $t('save_job') }}
         </v-btn>
@@ -288,6 +288,9 @@ onMounted(async () => {
       rec_config: parseRecConfig(job.job_type === RECONCILIATION_SEND_JOB ? job.rules_config : '{}'),
       debt_config: parseCustomerDebtConfig(job.job_type === CUSTOMER_DEBT_REPORT ? job.rules_config : '{}'),
       sepay_config: parseSePayConfig(job.job_type === SEPAY_TRANSFER_NOTIFY ? job.rules_config : '{}'),
+    }
+    if (job.job_type === 'chatbot_toggle' && !form.value.input_channel_ids?.length) {
+      form.value.input_channel_ids = ['global']
     }
     if (job.job_type === SEPAY_TRANSFER_NOTIFY) openPanels.value = ['info', 'sepay_config', 'output']
     if (job.job_type === RECONCILIATION_SEND_JOB) openPanels.value = ['info', 'rec_recipients']

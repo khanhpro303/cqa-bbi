@@ -507,7 +507,7 @@ export default {
   sm_field_agent: 'Sales agent on the mission',
   sm_field_agent_any: 'The sales coordinator\'s default Sales agent',
   sm_field_alert_group: 'Report group',
-  sm_field_alert_group_hint: 'Internal Zalo group (linked to a Zalo OA) told when a deal closes, the customer declines, a manager is needed or the order is written. Edit the message in AI Engine.',
+  sm_field_alert_group_hint: 'Internal Zalo group (OA or personal Zalo) told when a deal closes, the customer declines, a manager is needed or the order is written. Edit the message in AI Engine.',
   sm_field_alert_none: 'No message, view on this page only',
   sm_field_deadline: 'Deadline',
   sm_field_deadline_hint: 'Missions not closed by then expire.',

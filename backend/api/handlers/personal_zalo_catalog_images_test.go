@@ -139,7 +139,7 @@ func TestOACatalogImageMissRecordsHandoverForSignedAttempt(t *testing.T) {
 		{name: "missing reference", state: "image_unavailable"},
 		{name: "OA without unanswered handover", state: "no_visible_match", change: func(p *engine.GroupPermissionContext) { p.UnansweredLookupID = "" }},
 		{name: "dry run", state: "no_visible_match", change: func(p *engine.GroupPermissionContext) { p.DryRun = true }},
-		{name: "personal Zalo", state: "no_visible_match", productMiss: true, change: func(p *engine.GroupPermissionContext) { p.PersonalZalo = true }},
+		{name: "personal Zalo", state: "no_visible_match", handover: true, productMiss: true, change: func(p *engine.GroupPermissionContext) { p.PersonalZalo = true }},
 		{name: "Internbot", state: "no_visible_match", productMiss: true, change: func(p *engine.GroupPermissionContext) { p.PersonalZalo, p.Simulate = true, true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

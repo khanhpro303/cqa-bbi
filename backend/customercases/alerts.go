@@ -103,7 +103,7 @@ func sendComplaintNotice(ctx context.Context, ch models.Channel, a engine.CaseAl
 			// A manual move can re-enter a stream and needs a separate notice each time.
 			deliveryKey = uuid.NewString()
 		}
-		return engine.NotifyPersonalZaloCaseAlert(ctx, cfg, a, destination.personal, deliveryKey)
+		return engine.NotifyPersonalZaloCaseAlert(ctx, cfg, a, destination.personal, deliveryKey, destination.personalChannel)
 	}
 	adapter, err := channelAdapter(destination.oa)
 	if err != nil {
@@ -343,10 +343,11 @@ func joinNonEmpty(a, b string) string {
 }
 
 type complaintDestination struct {
-	oa          models.Channel
-	groupID     string
-	zaloGroupID string
-	personal    personalzaloalerts.Group
+	oa              models.Channel
+	groupID         string
+	zaloGroupID     string
+	personal        personalzaloalerts.Group
+	personalChannel models.Channel
 }
 
 // ResolveComplaintGroup applies the same internal-group policy when saving a
@@ -356,8 +357,8 @@ func ResolveComplaintGroup(ctx context.Context, ch models.Channel, groupID, pers
 	if err != nil {
 		return complaintDestination{}, err
 	}
-	if personalID != "" {
-		return complaintDestination{personal: group}, nil
+	if target.ChannelType == "personal_zalo_import" {
+		return complaintDestination{personal: group, personalChannel: target}, nil
 	}
 	return complaintDestination{oa: target, groupID: groupID, zaloGroupID: group.ID}, nil
 }

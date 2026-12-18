@@ -11,7 +11,8 @@
         </tr>
         <tr>
           <td class="font-weight-bold">{{ $t('select_channels') }}</td>
-          <td>{{ form.input_channel_ids?.length || 0 }} kênh</td>
+          <td v-if="form.input_channel_ids?.[0] === 'global_zalo'">{{ $t('chatbot_all_zalo_channels') }}</td>
+          <td v-else>{{ form.input_channel_ids?.length || 0 }} kênh</td>
         </tr>
         <tr>
           <td class="font-weight-bold">{{ $t('job_wizard_step_output') }}</td>

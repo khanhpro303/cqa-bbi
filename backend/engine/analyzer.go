@@ -1681,28 +1681,9 @@ func (a *Analyzer) runChatbotToggleJob(ctx context.Context, job models.Job) (*mo
 	}
 	targetBool := targetVal == "true"
 
-	// Resolve target channels from job.InputChannelIDs (JSON array). The legacy
-	// sentinel "global" (and an empty list) means "all active channels that support
-	// chatbot auto-reply". At present only Zalo OA supports that capability.
-	var channelIDs []string
-	_ = json.Unmarshal([]byte(job.InputChannelIDs), &channelIDs)
-	realIDs := channelIDs[:0]
-	for _, id := range channelIDs {
-		if id != "" && id != "global" {
-			realIDs = append(realIDs, id)
-		}
-	}
-
-	q := db.DB.Model(&models.Channel{}).
-		Where("tenant_id = ? AND channel_type = ?", job.TenantID, "zalo_oa")
-	if len(realIDs) > 0 {
-		q = q.Where("id IN ?", realIDs)
-	} else {
-		q = q.Where("is_active = ?", true)
-	}
-	updateRes := q.Update("auto_reply_enabled", targetBool)
-	if updateRes.Error != nil {
-		log.Printf("[analyzer] chatbot toggle job failed to update channels: %v", updateRes.Error)
+	affected, err := applyChatbotToggle(ctx, db.DB, job.TenantID, job.InputChannelIDs, targetBool)
+	if err != nil {
+		return a.failRun(&run, err)
 	}
 
 	finishedAt := time.Now()
@@ -1711,7 +1692,7 @@ func (a *Analyzer) runChatbotToggleJob(ctx context.Context, job models.Job) (*mo
 	if targetBool {
 		actionStr = "bật"
 	}
-	summaryMsg := fmt.Sprintf("Đã tự động %s trả lời cho %d kênh", actionStr, updateRes.RowsAffected)
+	summaryMsg := fmt.Sprintf("Đã tự động %s trả lời cho %d kênh", actionStr, affected)
 	summaryJSON, _ := json.Marshal(map[string]interface{}{
 		"message": summaryMsg,
 	})

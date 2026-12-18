@@ -31,6 +31,15 @@ const (
 
 var errPersonalZaloRosterConflict = errors.New("personal Zalo roster changed concurrently")
 
+func personalZaloHasAlerts(raw string) bool {
+	var config struct {
+		Groups    []string `json:"personal_zalo_notification_groups"`
+		Confirmed []string `json:"personal_zalo_alert_confirmed_groups"`
+		Staff     string   `json:"personal_zalo_handover_staff_id"`
+	}
+	return json.Unmarshal([]byte(raw), &config) == nil && (len(config.Groups) > 0 || len(config.Confirmed) > 0 || config.Staff != "")
+}
+
 func personalZaloDiscoversCRMGroups(raw string) bool {
 	var metadata struct {
 		SyncScope string `json:"sync_scope"`
@@ -131,7 +140,7 @@ func IngestPersonalZaloRoster(c *gin.Context) {
 			c.Status(http.StatusNoContent)
 		case err != nil || configErr != nil:
 			c.Status(http.StatusServiceUnavailable)
-		case channel.IsActive && (channel.PersonalZaloAutoReplyEnabled || bot.Mode == personalZaloInternbotMode || personalZaloDiscoversCRMGroups(channel.Metadata) || sales.Enabled) &&
+		case channel.IsActive && (channel.PersonalZaloAutoReplyEnabled || bot.Mode == personalZaloInternbotMode || personalZaloDiscoversCRMGroups(channel.Metadata) || sales.Enabled || personalZaloHasAlerts(channel.Metadata)) &&
 			(channel.ExternalID == "" || channel.ExternalID == req.AccountExternalID):
 			c.Status(http.StatusOK)
 		default:
@@ -149,8 +158,9 @@ func IngestPersonalZaloRoster(c *gin.Context) {
 		}
 		bot, err := decodePersonalZaloInternbotConfig(channel.Metadata)
 		discoverCRMGroups := personalZaloDiscoversCRMGroups(channel.Metadata)
+		refreshAlerts := personalZaloHasAlerts(channel.Metadata)
 		sales, _ := parsePersonalZaloSalesAssignmentConfig(channel)
-		if err != nil || (!channel.PersonalZaloAutoReplyEnabled && bot.Mode != personalZaloInternbotMode && !discoverCRMGroups && !sales.Enabled) {
+		if err != nil || (!channel.PersonalZaloAutoReplyEnabled && bot.Mode != personalZaloInternbotMode && !discoverCRMGroups && !sales.Enabled && !refreshAlerts) {
 			return err
 		}
 		if channel.ExternalID == "" {
@@ -199,7 +209,7 @@ func IngestPersonalZaloRoster(c *gin.Context) {
 			}
 			return refreshSales()
 		}
-		if channel.PersonalZaloAutoReplyEnabled {
+		if channel.PersonalZaloAutoReplyEnabled || refreshAlerts {
 			changed, err = reconcilePersonalZaloRoster(tx, channel.ID, req.personalZaloRosterSnapshot, personalZaloRosterRefresh, personalZaloInternbotGroupSnapshot{})
 			return err
 		}

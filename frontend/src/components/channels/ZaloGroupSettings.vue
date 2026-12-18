@@ -33,37 +33,13 @@
     />
 
     <v-divider class="my-3" />
-    <div class="text-body-2 font-weight-medium mb-1">{{ $t('campaign_alert_settings_title') }}</div>
-    <v-switch
-      v-model="settings.campaign_alerts_enabled"
-      :label="$t('campaign_alert_enable_switch')"
-      density="compact"
-      color="primary"
-      class="mb-1"
-    />
-    <v-select
-      v-if="settings.campaign_alerts_enabled"
-      v-model="settings.campaign_alert_group_id"
-      :items="alertGroupOptions"
-      :loading="loadingAlertGroups"
-      :no-data-text="loadingAlertGroups ? $t('loading') : $t('campaign_alert_no_groups')"
-      :label="$t('campaign_alert_group_label')"
-      density="compact"
-      clearable
-      :hint="$t('campaign_alert_group_hint')"
-      persistent-hint
-    />
-    <CampaignAlertOutputs
-      v-if="settings.campaign_alerts_enabled"
-      v-model="settings.campaign_alert_outputs"
-      :tenant-id="props.tenantId"
-    />
+    <CampaignAlertSettings v-model="settings" :tenant-id="tenantId" :groups="alertGroupOptions" :loading="loadingAlertGroups" />
 
     <v-divider class="my-3" />
     <div class="text-body-2 font-weight-medium mb-1">{{ $t('handover_alert_settings_title') }}</div>
     <v-select
       v-model="settings.handover_alert_group_id"
-      :items="alertGroupOptions"
+      :items="handoverGroupOptions"
       :loading="loadingAlertGroups"
       :no-data-text="loadingAlertGroups ? $t('loading') : $t('campaign_alert_no_groups')"
       :label="$t('handover_alert_group_label')"
@@ -102,8 +78,8 @@
     />
     <ZaloRecipientPicker
       v-model="settings.ai_failure_zalo_recipient"
-      :group-options="recipientGroupOptions"
-      :staff-options="recipientStaffOptions"
+      :group-options="recipientStaffRequestGroupOptions"
+      :staff-options="recipientStaffRequestOptions"
       :loading="loadingRecipients"
       :load-failed="recipientOptionsLoadFailed"
       hint-key="ai_failure_recipient_hint"
@@ -126,8 +102,8 @@
     />
     <ZaloRecipientPicker
       v-model="settings.chat_memory_issue_zalo_recipient"
-      :group-options="recipientGroupOptions"
-      :staff-options="recipientStaffOptions"
+      :group-options="recipientStaffRequestGroupOptions"
+      :staff-options="recipientStaffRequestOptions"
       :loading="loadingRecipients"
       :load-failed="recipientOptionsLoadFailed"
       class="mb-3"
@@ -147,9 +123,9 @@
 </template>
 
 <script setup lang="ts">
-import { toRef } from 'vue'
+import { computed, toRef } from 'vue'
 import AIFailureAlertSettings from './AIFailureAlertSettings.vue'
-import CampaignAlertOutputs from './CampaignAlertOutputs.vue'
+import CampaignAlertSettings from './CampaignAlertSettings.vue'
 import ZaloRecipientPicker from './ZaloRecipientPicker.vue'
 import { useZaloRecipientOptions } from './useZaloRecipientOptions'
 import type { ZaloGroupSettings } from './zaloGroupSettings'
@@ -157,13 +133,15 @@ import type { ZaloGroupSettings } from './zaloGroupSettings'
 const props = defineProps<{ tenantId: string; channelId: string }>()
 const settings = defineModel<ZaloGroupSettings>({ required: true })
 const {
-  groupOptions: recipientGroupOptions,
   defaultGroupOptions: alertGroupOptions,
-  staffOptions: recipientStaffOptions,
   staffRequestOptions: recipientStaffRequestOptions,
   staffRequestGroupOptions: recipientStaffRequestGroupOptions,
   loading: loadingRecipients,
   loadFailed: recipientOptionsLoadFailed,
 } = useZaloRecipientOptions(toRef(props, 'tenantId'), toRef(props, 'channelId'))
+const handoverGroupOptions = computed(() => {
+  const groups = [...alertGroupOptions.value, ...recipientStaffRequestGroupOptions.value]
+  return Array.from(new Map(groups.map(group => [group.value, group])).values())
+})
 const loadingAlertGroups = loadingRecipients
 </script>

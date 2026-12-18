@@ -143,6 +143,7 @@
 </template>
 
 <script setup lang="ts">
+import { channelTypeLabel } from '../utils/channel'
 import { isAxiosError } from 'axios'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -151,7 +152,7 @@ import type { KnowledgeImage } from '../api/knowledgeImages'
 import KnowledgeImagePreview from './KnowledgeImagePreview.vue'
 
 type Agent = 'public' | 'private'
-type PreviewChannel = { id: string; name: string }
+type PreviewChannel = { id: string; name: string; channel_type?: string }
 type Hit = { document_id: string; title: string; content: string; score: number }
 type Message = { role: 'user' | 'bot'; text: string; images?: KnowledgeImage[] }
 
@@ -170,7 +171,7 @@ const previewChannels = ref<PreviewChannel[]>([])
 const previewChannelsLoading = ref(false)
 const previewChannelsFailed = ref(false)
 const previewChannelItems = computed(() => {
-  const items = previewChannels.value.map(({ id, name }) => ({ title: name, value: id }))
+  const items = previewChannels.value.map(({ id, name, channel_type }) => ({ title: channel_type ? name + ' · ' + channelTypeLabel(channel_type, t) : name, value: id }))
   if (items.length > 1) items.unshift({ title: t('kb_chat_channel_default'), value: '' })
   return items
 })

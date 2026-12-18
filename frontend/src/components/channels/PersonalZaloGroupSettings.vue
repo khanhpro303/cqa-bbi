@@ -47,6 +47,27 @@
       data-testid="personal-zalo-group-bot-names"
     />
 
+    <v-divider class="my-3" />
+    <v-autocomplete
+      v-model="settings.personal_zalo_notification_groups"
+      :items="personalAlertGroups.groups"
+      item-title="name"
+      item-value="id"
+      :loading="personalAlertGroups.status === 'loading'"
+      :disabled="personalAlertGroups.status !== 'ready'"
+      :label="$t('zalo_job_groups_label')"
+      :hint="$t('zalo_job_groups_hint')"
+      persistent-hint multiple chips closable-chips density="compact"
+      data-testid="zalo-job-groups"
+    />
+    <CampaignAlertSettings
+      v-model="settings"
+      :tenant-id="tenantId"
+      :groups="personalAlertGroups.groups.map(g => ({ title: g.name, value: g.id }))"
+      :loading="personalAlertGroups.status === 'loading'"
+      class="mt-4"
+    />
+
     <v-divider class="my-4" />
     <div class="text-body-2 font-weight-medium mb-1">{{ $t('handover_alert_settings_title') }}</div>
     <v-select
@@ -68,7 +89,7 @@
     <div class="text-caption text-medium-emphasis text-center my-2">{{ $t('or') }}</div>
     <v-select
       v-model="settings.personal_zalo_handover_staff_id"
-      :items="recipientStaffOptions"
+      :items="recipientStaffRequestOptions"
       :loading="loadingRecipients"
       :no-data-text="loadingRecipients ? $t('loading') : $t('personal_zalo_handover_no_staff')"
       :label="$t('personal_zalo_handover_staff_label')"
@@ -99,8 +120,8 @@
     />
     <ZaloRecipientPicker
       v-model="settings.ai_failure_zalo_recipient"
-      :group-options="recipientGroupOptions"
-      :staff-options="recipientStaffOptions"
+      :group-options="recipientStaffRequestGroupOptions"
+      :staff-options="recipientStaffRequestOptions"
       :loading="loadingRecipients"
       :load-failed="recipientOptionsLoadFailed"
       hint-key="ai_failure_recipient_hint"
@@ -123,8 +144,8 @@
     />
     <ZaloRecipientPicker
       v-model="settings.chat_memory_issue_zalo_recipient"
-      :group-options="recipientGroupOptions"
-      :staff-options="recipientStaffOptions"
+      :group-options="recipientStaffRequestGroupOptions"
+      :staff-options="recipientStaffRequestOptions"
       :loading="loadingRecipients"
       :load-failed="recipientOptionsLoadFailed"
       class="mb-3"
@@ -146,6 +167,7 @@
 <script setup lang="ts">
 import { computed, toRef } from 'vue'
 import { useI18n } from 'vue-i18n'
+import CampaignAlertSettings from './CampaignAlertSettings.vue'
 import AIFailureAlertSettings from './AIFailureAlertSettings.vue'
 import ZaloRecipientPicker from './ZaloRecipientPicker.vue'
 import {
@@ -162,7 +184,6 @@ const settings = defineModel<PersonalZaloGroupSettings>({ required: true })
 const {
   groupOptions: recipientGroupOptions,
   defaultGroupOptions: legacyHandoverGroupOptions,
-  staffOptions: recipientStaffOptions,
   staffRequestOptions: recipientStaffRequestOptions,
   staffRequestGroupOptions: recipientStaffRequestGroupOptions,
   loading: loadingRecipients,

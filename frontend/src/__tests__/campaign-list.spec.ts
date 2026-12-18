@@ -6,8 +6,11 @@ import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { createI18n } from 'vue-i18n'
+import CampaignWarningBell from '../components/CampaignWarningBell.vue'
+import { useCampaignWarningsStore } from '../stores/campaignWarnings'
 import CampaignList from '../components/crm-campaigns/CampaignList.vue'
 import type { Campaign } from '../components/crm-campaigns/types'
+import { useAuthStore } from '../stores/auth'
 import { useChannelStore } from '../stores/channels'
 import viMessages from '../i18n/vi'
 
@@ -25,6 +28,7 @@ vi.mock('../api', () => ({ default: apiMock }))
 vi.mock('../components/crm-campaigns/campaignsApi', () => campaignsApiMock)
 vi.mock('vue-router', async (original) => ({
   ...(await original()),
+  useRouter: () => ({ push: vi.fn() }),
   useRoute: () => ({ params: { tenantId: 'tenant-1' } }),
 }))
 
@@ -150,6 +154,7 @@ async function mountCampaignList(campaigns: Campaign[] = sampleCampaigns) {
   campaignsApiMock.setCampaignStatus.mockResolvedValue(undefined)
 
   const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'owner', permissions: {} }
   const channelStore = useChannelStore(pinia)
   channelStore.fetchChannels = vi.fn().mockResolvedValue(undefined)
   channelStore.channels = [
@@ -203,6 +208,191 @@ describe('CampaignList table UI/UX', () => {
     vi.clearAllMocks()
   })
 
+  it('lists only active campaigns on disabled Zalo channels and updates the bell after pausing', async () => {
+    const base = sampleCampaigns[0]!
+    const campaigns: Campaign[] = [
+      { ...base, name: 'Sau giao hàng' },
+      { ...base, id: 'second', name: 'Nhắc hẹn', channelId: 'personal' },
+      ...(['paused', 'draft', 'done'] as const).map(status => ({
+        ...base, id: status, name: status, status, channelId: 'personal',
+      })),
+      { ...base, id: 'other', name: 'Khác', channelId: 'other' },
+    ]
+    const wrapper = await mountCampaignList(campaigns)
+    try {
+      const channels = useChannelStore()
+      const oa = { ...channels.channels[0]!, is_active: false }
+      channels.channels = [
+        oa,
+        { ...oa, id: 'personal', name: 'Minh', channel_type: 'personal_zalo_import' },
+        { ...oa, id: 'other', name: 'Messenger', channel_type: 'facebook' },
+      ]
+      await flushPromises()
+      const rows = wrapper.findAll('[type="warning"] li')
+      expect(rows.map(row => row.text())).toEqual([
+        'Sau giao hàng — Zalo OA “OA Chính” đã tắt',
+        'Nhắc hẹn — Zalo cá nhân “Minh” đã tắt',
+      ])
+      const store = useCampaignWarningsStore()
+      expect(store.count).toBe(2)
+      campaignsApiMock.listCampaigns.mockResolvedValueOnce([{ ...base, status: 'paused' }, ...campaigns.slice(1)])
+      await wrapper.get('button[data-icon="mdi-pause"]').trigger('click')
+      await flushPromises()
+      expect(store.count).toBe(1)
+      expect(wrapper.get('[type="warning"] li').text()).toContain('Nhắc hẹn')
+      channels.channels[1]!.is_active = true
+      await flushPromises()
+      expect(store.count).toBe(0)
+      expect(wrapper.find('[type="warning"]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('shows both channel types in the bell outside the CRM page and skips paused campaigns', async () => {
+    const pinia = createPinia()
+    useAuthStore(pinia).tenantPerms = { role: 'owner', permissions: {} }
+    const store = useCampaignWarningsStore(pinia)
+    apiMock.get.mockResolvedValueOnce({ data: [
+      sampleCampaigns[0], { ...sampleCampaigns[1], channelId: 'personal' }, sampleCampaigns[2],
+    ] }).mockResolvedValueOnce({ data: [
+      { tenant_id: 'tenant-1', id: 'ch-1', name: 'Cửa hàng', channel_type: 'zalo_oa', is_active: false },
+      { tenant_id: 'tenant-1', id: 'personal', name: 'Lan', channel_type: 'personal_zalo_import', is_active: false },
+    ] })
+    await store.fetchWarnings('tenant-1')
+    const wrapper = mount(CampaignWarningBell, {
+      global: {
+        plugins: [pinia, createI18n({ legacy: false, locale: 'vi', messages: { vi: viMessages } })],
+        stubs: {
+          VMenu: passthrough(), VCard: passthrough(), VCardTitle: passthrough(), VIcon: true,
+          VDivider: true, VList: passthrough(), VListItem: passthrough('li'),
+          VListItemTitle: passthrough(), VListItemSubtitle: passthrough(), VBtn: true, VBadge: true,
+        },
+      },
+    })
+    try {
+      const rows = wrapper.findAll('li')
+      expect(rows).toHaveLength(2)
+      expect(rows[0]!.text()).toContain(sampleCampaigns[0]!.name)
+      expect(rows[0]!.text()).toContain('Zalo OA “Cửa hàng” đã tắt')
+      expect(rows[1]!.text()).toContain(sampleCampaigns[1]!.name)
+      expect(rows[1]!.text()).toContain('Zalo cá nhân “Lan” đã tắt')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('ignores a late bell response after the CRM list has loaded a paused campaign', async () => {
+    const pinia = createPinia()
+    useAuthStore(pinia).tenantPerms = { role: 'owner', permissions: {} }
+    const store = useCampaignWarningsStore(pinia)
+    const campaign = sampleCampaigns[0]!
+    apiMock.get.mockResolvedValueOnce({ data: [campaign] }).mockResolvedValueOnce({ data: [
+      { tenant_id: 'tenant-1', id: campaign.channelId, name: 'Lan', channel_type: 'personal_zalo_import', is_active: false },
+    ] })
+    const pending = store.fetchWarnings('tenant-1')
+    store.setCampaigns('tenant-1', [{ ...campaign, status: 'paused' }])
+    await pending
+    expect(store.count).toBe(0)
+  })
+
+  it('keeps the latest campaign status when list reloads finish out of order', async () => {
+    const campaign = sampleCampaigns[0]!
+    const wrapper = await mountCampaignList([campaign])
+    try {
+      useChannelStore().channels[0]!.is_active = false
+      const store = useCampaignWarningsStore()
+      expect(store.count).toBe(1)
+      let finishOlder!: (campaigns: Campaign[]) => void
+      campaignsApiMock.listCampaigns
+        .mockReturnValueOnce(new Promise<Campaign[]>(resolve => { finishOlder = resolve }))
+        .mockResolvedValueOnce([{ ...campaign, status: 'paused' }])
+      const older = wrapper.vm.reload()
+      await wrapper.vm.reload()
+      finishOlder([campaign])
+      await older
+      expect(store.count).toBe(0)
+      expect(wrapper.find('[type="warning"]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('ignores the previous page response after leaving and reopening CRM', async () => {
+    const campaign = sampleCampaigns[0]!
+    const wrapper = await mountCampaignList([campaign])
+    useChannelStore().channels[0]!.is_active = false
+    const store = useCampaignWarningsStore()
+    let finish!: (rows: Campaign[]) => void
+    campaignsApiMock.listCampaigns.mockReturnValueOnce(new Promise<Campaign[]>(resolve => { finish = resolve }))
+    const pending = wrapper.vm.reload()
+    wrapper.unmount()
+    store.setCampaigns('tenant-1', [{ ...campaign, status: 'paused' }])
+    finish([campaign])
+    await pending
+    expect(store.count).toBe(0)
+  })
+
+  it.each(['pause', 'save', 'delete'])('keeps a confirmed %s when refreshing campaigns fails', async action => {
+    const campaign = sampleCampaigns[0]!
+    const wrapper = await mountCampaignList([campaign])
+    try {
+      useChannelStore().channels[0]!.is_active = false
+      const store = useCampaignWarningsStore()
+      expect(store.count).toBe(1)
+      campaignsApiMock.listCampaigns.mockRejectedValueOnce(new Error('offline'))
+      const paused = { ...campaign, status: 'paused' }
+      if (action === 'pause') {
+        campaignsApiMock.setCampaignStatus.mockResolvedValueOnce(paused)
+        await wrapper.get('button[data-icon="mdi-pause"]').trigger('click')
+      } else if (action === 'save') {
+        wrapper.getComponent(CampaignFormDialogStub).vm.$emit('saved', paused, 'campaign_autopaused_channel_inactive')
+      } else {
+        await wrapper.get('button[data-icon="mdi-delete"]').trigger('click')
+        await wrapper.findAll('button').find(btn => btn.text() === viMessages.delete)!.trigger('click')
+      }
+      await flushPromises()
+      expect(store.count).toBe(0)
+      expect(wrapper.find('[type="warning"]').exists()).toBe(false)
+      expect(wrapper.findAll('tr.campaign-row')).toHaveLength(action === 'delete' ? 0 : 1)
+      if (action !== 'delete') expect(wrapper.find('button[data-icon="mdi-play"]').exists()).toBe(true)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it.each(['crm', 'channels'])('hides cached campaign and channel names without %s access', async permission => {
+    const wrapper = await mountCampaignList([sampleCampaigns[0]!])
+    try {
+      useChannelStore().channels[0]!.is_active = false
+      const store = useCampaignWarningsStore()
+      expect(store.count).toBe(1)
+      useAuthStore().tenantPerms = { role: 'member', permissions: { crm: 'r', channels: 'r', [permission]: '' } }
+      await flushPromises()
+      expect(store.count).toBe(0)
+      expect(wrapper.find('[type="warning"]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('identifies a disabled personal channel when activation fails', async () => {
+    const wrapper = await mountCampaignList([sampleCampaigns[2]!])
+    try {
+      Object.assign(useChannelStore().channels[0]!, { name: 'Lan', channel_type: 'personal_zalo_import', is_active: false })
+      campaignsApiMock.setCampaignStatus.mockRejectedValueOnce({ response: { data: { error: 'channel_inactive' } } })
+      await wrapper.get('button[data-icon="mdi-play"]').trigger('click')
+      await flushPromises()
+      const message = wrapper.emitted('notify')?.[0]?.[0]
+      expect(message).toContain(sampleCampaigns[2]!.name)
+      expect(message).toContain('Zalo cá nhân “Lan”')
+      expect(message).not.toContain('Zalo OA')
+      expect(useCampaignWarningsStore().count).toBe(0)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('keeps row action icons in a compact non-wrapping horizontal row while preserving descriptions and campaign kinds', async () => {
     const wrapper = await mountCampaignList()
     try {
@@ -210,7 +400,7 @@ describe('CampaignList table UI/UX', () => {
       expect(headers.map((th) => th.text())).toEqual([
         'Tên chiến dịch',
         'Trạng thái',
-        'Nhóm GMF',
+        'Nhóm Zalo',
         'Lượt gửi kế tiếp',
         'Đã gửi (tháng)',
         'Thao tác',

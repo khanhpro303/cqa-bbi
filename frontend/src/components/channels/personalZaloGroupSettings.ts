@@ -1,6 +1,9 @@
 import type { AlertOutput } from './CampaignAlertOutputs.vue'
 import {
   readAlertOutputs,
+  readCampaignAlerts,
+  campaignAlertPatch,
+  type CampaignAlerts,
   readComplaintResolvedDays,
   readComplaintStreams,
   normalizeStreams,
@@ -13,7 +16,8 @@ import {
 } from './internalWorkAlertSettings'
 import { readZaloRecipient, type ZaloRecipient } from './zaloRecipient'
 
-export interface PersonalZaloGroupSettings {
+export interface PersonalZaloGroupSettings extends CampaignAlerts {
+  personal_zalo_notification_groups: string[]
   personal_zalo_group_reply_enabled: boolean
   group_assistant_mode: boolean
   group_staff_call_only: boolean
@@ -96,6 +100,9 @@ function complaintGroupCustomersPatch(value: Record<string, string>): Record<str
 
 export function readPersonalZaloGroupSettings(metadata: Record<string, unknown> = {}): PersonalZaloGroupSettings {
   return {
+    ...readCampaignAlerts(metadata),
+    personal_zalo_notification_groups: Array.isArray(metadata.personal_zalo_notification_groups)
+      ? metadata.personal_zalo_notification_groups.filter((id): id is string => typeof id === 'string') : [],
     personal_zalo_group_reply_enabled: metadata.personal_zalo_group_reply_enabled === true,
     group_assistant_mode: metadata.group_assistant_mode === true,
     group_staff_call_only: metadata.group_staff_call_only === true,
@@ -128,6 +135,8 @@ export function readPersonalZaloGroupSettings(metadata: Record<string, unknown> 
 
 export function personalZaloGroupSettingsPatch(settings: PersonalZaloGroupSettings): Record<string, unknown> {
   return {
+    ...campaignAlertPatch(settings),
+    personal_zalo_notification_groups: [...settings.personal_zalo_notification_groups],
     personal_zalo_group_reply_enabled: settings.personal_zalo_group_reply_enabled,
     group_assistant_mode: settings.group_assistant_mode,
     group_staff_call_only: settings.group_staff_call_only,
@@ -179,13 +188,16 @@ export function personalZaloHandoverStaffOptions(
     }))
 }
 
+export function isInternalGroup(group: PersonalZaloHandoverGroup) {
+  return Boolean(group.id && group.zalo_group_id) && !group.owner_count && !group.customer_code &&
+    !(Array.isArray(group.customer_codes) && group.customer_codes.length) &&
+    !(Array.isArray(group.customers) && group.customers.length)
+}
+
 export function personalZaloHandoverGroupOptions(groups: PersonalZaloHandoverGroup[], allowPersonal = false) {
   return groups
     .filter((group) => {
-      const hasCustomerLinks = Boolean(group.customer_code) ||
-        (Array.isArray(group.customer_codes) && group.customer_codes.length > 0) ||
-        (Array.isArray(group.customers) && group.customers.length > 0)
-      return Boolean(group.id) && Boolean(group.zalo_group_id) && !hasCustomerLinks &&
+      return isInternalGroup(group) &&
         (group.channel?.channel_type === 'zalo_oa' || (allowPersonal && group.channel?.channel_type === 'personal_zalo_import')) &&
         group.channel.is_active !== false
     })
@@ -202,15 +214,10 @@ export function internalZaloGroupOptions(
   channelType: 'zalo_oa' | 'personal_zalo_import',
   channelID: string,
 ) {
-  const internal = groups.filter((group) => !group.owner_count)
-  if (channelType === 'personal_zalo_import') return personalZaloHandoverGroupOptions(internal)
-  return internal
-    .filter((group) => {
-      const hasCustomerLinks = Boolean(group.customer_code) ||
-        (Array.isArray(group.customer_codes) && group.customer_codes.length > 0) ||
-        (Array.isArray(group.customers) && group.customers.length > 0)
-      return Boolean(group.id) && Boolean(group.zalo_group_id) && !hasCustomerLinks &&
-        (!group.channel_id || group.channel_id === channelID)
-    })
+  const bound = personalZaloHandoverGroupOptions(groups, true)
+  if (channelType === 'personal_zalo_import') return bound
+  const legacy = groups.filter(group => isInternalGroup(group) && !group.channel &&
+      (!group.channel_id || group.channel_id === channelID))
     .map((group) => ({ title: String(group.name || ''), value: String(group.id) }))
+  return [...legacy, ...bound]
 }
