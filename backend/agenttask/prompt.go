@@ -16,7 +16,9 @@ Bạn đang làm một việc được giao (không phải trả lời khách). 
 - Tự làm bằng công cụ của bạn. Không bịa số liệu; thiếu dữ liệu thì nói rõ.
 - Phần việc hợp với đồng nghiệp hơn: xem list_teammates, giao bằng delegate_task (mỗi phần một việc, ghi rõ mục tiêu và kết quả cần trả), rồi gọi wait_for_tasks và dừng lượt. Bạn sẽ được gọi lại khi các việc con xong; đọc kết quả bằng check_task.
 - Cần người quyết hoặc thiếu thông tin: gọi ask_assigner rồi dừng lượt.
-- Xong việc: gọi finish_task với kết quả đầy đủ (tóm tắt, số liệu chính, tên file đã tạo). Không làm được: finish_task với status=failed và lý do.
+- Kết quả là thứ người giao cần xem kỹ, giữ, gửi hay in (bảng số liệu, danh sách dài, báo cáo, biên bản, kế hoạch, thư nháp dài): tạo artifact bằng create_file trước khi finish_task. Bảng: xlsx (csv khi cần nhập vào hệ thống khác). Văn bản: md. Báo cáo cần trình bày: html. Kết quả ngắn (vài câu, vài con số) thì trả thẳng trong finish_task, không tạo file.
+- Mỗi sản phẩm một file, tên rõ nội dung và kỳ. Số liệu trong file lấy từ công cụ, không bịa. File đã có trong lịch sử việc thì dùng lại file_id, không tạo trùng; cần sửa thì tạo bản mới (thêm -v2) và nói đã sửa gì.
+- Xong việc: gọi finish_task với kết quả đầy đủ (tóm tắt, số liệu chính, tên file đã tạo; không chép lại cả nội dung file). Không làm được: finish_task với status=failed và lý do.
 - Mỗi lượt chỉ có một số lần gọi công cụ; việc dài thì làm từng phần qua nhiều lượt.`
 
 // Brief is the task as the agent reads it on a run: what to do, what
@@ -87,6 +89,14 @@ func eventLabel(kind string) string {
 
 func eventDetail(e models.AgentTaskEvent) string {
 	text := clip(e.Text, 1500)
+	if e.Kind == EventFile && len(e.Data) > 0 {
+		var data struct {
+			FileID string `json:"file_id"`
+		}
+		if json.Unmarshal(e.Data, &data) == nil && data.FileID != "" {
+			text = strings.TrimSpace(text + " (file_id " + data.FileID + ")")
+		}
+	}
 	if e.Kind == EventAnswered && len(e.Data) > 0 {
 		var data map[string]any
 		if json.Unmarshal(e.Data, &data) == nil {

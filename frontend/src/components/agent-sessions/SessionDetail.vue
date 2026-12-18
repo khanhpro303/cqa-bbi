@@ -138,6 +138,28 @@
       </ul>
     </section>
 
+    <!-- What the agent made: opened in the side panel, like a coding agent's artifacts -->
+    <section v-if="artifacts.length" class="sd-card mb-3" data-testid="session-artifacts">
+      <div class="d-flex align-center ga-2 mb-2">
+        <span class="sd-section">{{ $t('art_section') }}</span>
+        <span class="sd-count">{{ artifacts.length }}</span>
+      </div>
+      <div class="sd-artifacts">
+        <button
+          v-for="a in artifacts"
+          :key="a.id"
+          type="button"
+          class="sd-artifact"
+          :class="{ 'sd-artifact--open': openArtifactId === a.id }"
+          :data-testid="`session-artifact-${a.id}`"
+          @click="openArtifact(a)"
+        >
+          <v-icon size="18" color="primary">{{ artifactIcon(a) }}</v-icon>
+          <span class="sd-artifact-name" :title="a.name">{{ a.name }}</span>
+        </button>
+      </div>
+    </section>
+
     <!-- Transcript -->
     <section class="sd-card">
       <div class="d-flex align-center ga-2 mb-2">
@@ -150,7 +172,7 @@
         {{ $t('as_steps_pruned') }}
       </v-alert>
       <v-progress-linear v-if="loading && !events.length" indeterminate color="primary" class="mb-2" />
-      <SessionTimeline :session="session" :events="events" :tr="tr" :locale="locale" />
+      <SessionTimeline :session="session" :events="events" :tr="tr" :locale="locale" :tenant-id="tenantId" :artifacts="artifacts" />
       <div v-if="active" class="sd-working"><span class="sd-spinner">✻</span> {{ status.label }}…</div>
     </section>
   </div>
@@ -158,7 +180,10 @@
 
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue'
+import { getActivePinia } from 'pinia'
 import SessionTimeline from './SessionTimeline.vue'
+import { useArtifactPanelStore, type ArtifactRef } from '../../stores/artifactPanel'
+import { artifactIcon, artifactOfEvent } from '../artifacts/artifactKinds'
 import type { AgentSession, SessionAction, SessionEvent, SessionPlanItem } from './types'
 import {
   errorLabel, formatCost, formatNumber, formatTime, isActive, livePlan, personKind, personName, planProgress, pretty,
@@ -185,6 +210,35 @@ defineEmits<{
 
 const notes = reactive<Record<string, string>>({})
 watch(() => props.session.id, () => { for (const key of Object.keys(notes)) delete notes[key] })
+
+// The run's artifacts, oldest first.
+const artifacts = computed(() => props.events
+  .map(e => artifactOfEvent(e, props.tenantId))
+  .filter((a): a is ArtifactRef => a !== null)
+  .filter((a, i, all) => all.findIndex(b => b.id === a.id) === i))
+// The panel's store, when the app has one (a bare detail renders without).
+const panel = getActivePinia() ? useArtifactPanelStore() : null
+const openArtifactId = computed(() => panel?.activeId || '')
+
+function openArtifact(a: ArtifactRef) {
+  panel?.open(a, artifacts.value)
+}
+
+// Another run's artifact does not stay open beside this one.
+watch(() => props.session.id, () => {
+  if (panel?.isOpen && !artifacts.value.some(a => a.id === panel.activeId)) panel.close()
+})
+// What a live run makes opens as it is made; an open panel follows the run.
+watch(() => [props.session.id, artifacts.value.map(a => a.id).join(',')] as const, ([run, now], before) => {
+  if (!panel) return
+  const sameRun = before !== undefined && before[0] === run
+  const added = sameRun && now.length > before[1].length && now.startsWith(before[1])
+  if (added && (isActive(props.session) || panel.isOpen)) {
+    openArtifact(artifacts.value[artifacts.value.length - 1])
+  } else if (panel.isOpen && artifacts.value.some(a => a.id === panel.activeId)) {
+    panel.open(panel.active!, artifacts.value)
+  }
+})
 
 const status = computed(() => statusMeta(props.session.status, props.tr))
 const source = computed(() => sourceMeta(props.session.source, props.tr))
@@ -329,6 +383,22 @@ function inputReady(action: SessionAction): boolean {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.sd-artifacts { display: flex; flex-wrap: wrap; gap: 8px; }
+.sd-artifact {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color .15s, background-color .15s;
+}
+.sd-artifact:hover, .sd-artifact:focus-visible { border-color: rgba(var(--v-theme-primary), 0.6); background: rgba(var(--v-theme-primary), 0.03); }
+.sd-artifact--open { border-color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), 0.06); }
+.sd-artifact-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; font-weight: 500; }
 .sd-approval { font-size: 13px; display: flex; flex-direction: column; gap: 2px; }
 .sd-working {
   margin-top: 6px;
@@ -337,7 +407,7 @@ function inputReady(action: SessionAction): boolean {
 }
 .sd-spinner { display: inline-block; color: rgb(var(--v-theme-info)); animation: sd-spin 2.4s linear infinite; }
 @keyframes sd-spin { to { transform: rotate(360deg) } }
-@media (max-width: 959px) {
+@container (max-width: 880px) {
   .sd-back { display: inline-flex; }
 }
 </style>

@@ -60,6 +60,10 @@ func (s *mcpSessionCall) done(status string, result gin.H) {
 		code = mcpRefusalCode(text)
 	}
 	s.record(status, code, text)
+	if status == agentsession.StatusOK {
+		// A tool that made a report or a sheet names it in its result.
+		s.run.RecordArtifact(s.tool, text)
+	}
 }
 
 func (s *mcpSessionCall) failed(message string) {

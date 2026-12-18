@@ -1,0 +1,154 @@
+// How the artifact panel names, fetches and renders an agent's artifacts.
+// The server reads every artifact into one of these preview kinds (package
+// artifactview), so a new store of agent files needs no new renderer.
+import { marked } from 'marked'
+import DOMPurify, { type DOMPurify as Purifier } from 'dompurify'
+import api from '../../api'
+import type { ArtifactRef } from '../../stores/artifactPanel'
+
+export type ArtifactKind = 'markdown' | 'text' | 'code' | 'table' | 'html' | 'image' | 'binary'
+
+export interface ArtifactTable {
+  name?: string
+  columns: string[]
+  rows: string[][]
+  total_rows: number
+}
+
+export interface ArtifactPreview {
+  kind: ArtifactKind
+  name: string
+  content_type: string
+  size: number
+  language?: string
+  text?: string
+  tables?: ArtifactTable[]
+  truncated?: boolean
+}
+
+// kindOf mirrors the server's artifactview.KindOf, for icons before the
+// preview loads.
+export function kindOf(name: string, contentType = ''): ArtifactKind {
+  const media = contentType.split(';')[0].trim().toLowerCase()
+  const dot = name.lastIndexOf('.')
+  const ext = dot >= 0 ? name.slice(dot).toLowerCase() : ''
+  if (media === 'text/markdown' || ext === '.md' || ext === '.markdown') return 'markdown'
+  if (media === 'text/csv' || ext === '.csv' || ext === '.xlsx' || media.includes('spreadsheetml')) return 'table'
+  if (media === 'text/html' || ext === '.html' || ext === '.htm') return 'html'
+  if (media === 'application/json' || ext === '.json') return 'code'
+  if (media.startsWith('image/') || ['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext)) return 'image'
+  if (media.startsWith('text/') || ext === '.txt' || ext === '.log') return 'text'
+  return 'binary'
+}
+
+const icons: Record<ArtifactKind, string> = {
+  markdown: 'mdi-file-document-outline',
+  text: 'mdi-file-document-outline',
+  code: 'mdi-code-json',
+  table: 'mdi-table-large',
+  html: 'mdi-file-chart-outline',
+  image: 'mdi-file-image-outline',
+  binary: 'mdi-file-outline',
+}
+
+export function artifactIcon(a: Pick<ArtifactRef, 'name' | 'contentType'>): string {
+  return icons[kindOf(a.name, a.contentType)]
+}
+
+// The words for a kind: an i18n key (art_kind_*).
+export function kindKey(a: Pick<ArtifactRef, 'name' | 'contentType'>): string {
+  const ext = a.name.includes('.') ? a.name.slice(a.name.lastIndexOf('.') + 1).toLowerCase() : ''
+  if (ext === 'xlsx') return 'art_kind_xlsx'
+  if (ext === 'csv') return 'art_kind_csv'
+  return `art_kind_${kindOf(a.name, a.contentType)}`
+}
+
+export function formatSize(bytes?: number): string {
+  if (!bytes) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+function url(a: ArtifactRef): string {
+  return `/tenants/${encodeURIComponent(a.tenantId)}${a.href}`
+}
+
+export async function loadPreview(a: ArtifactRef): Promise<ArtifactPreview> {
+  const { data } = await api.get<ArtifactPreview>(url(a), { params: { view: 1 } })
+  return data
+}
+
+export async function loadBlob(a: ArtifactRef): Promise<Blob> {
+  const { data } = await api.get<Blob>(url(a), { responseType: 'blob' })
+  return data
+}
+
+export async function downloadArtifact(a: ArtifactRef): Promise<void> {
+  const blob = await loadBlob(a)
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(blob)
+  link.download = a.name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
+// A session step of kind "artifact" carries the artifact in its input.
+export function artifactOfEvent(
+  event: { id: string, kind: string, at?: string, name?: string, input?: unknown },
+  tenantId: string,
+): ArtifactRef | null {
+  if (event.kind !== 'artifact' || !event.input || typeof event.input !== 'object') return null
+  const raw = event.input as Record<string, unknown>
+  const href = typeof raw.href === 'string' ? raw.href : ''
+  const id = typeof raw.id === 'string' ? raw.id : ''
+  // Same rule as the server: a path under the tenant API, nothing else.
+  if (!id || !/^\/[A-Za-z0-9._~%-]+(\/[A-Za-z0-9._~%-]+)*$/.test(href) || href.includes('..')) return null
+  return {
+    id,
+    name: typeof raw.name === 'string' && raw.name ? raw.name : event.name || id,
+    contentType: typeof raw.content_type === 'string' ? raw.content_type : undefined,
+    size: typeof raw.size === 'number' ? raw.size : undefined,
+    href,
+    tenantId,
+    at: event.at,
+  }
+}
+
+// The frame of an html artifact: no script runs (sandbox) and nothing
+// loads from outside (CSP), so a report cannot reach the app or the web.
+export const HTML_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:"
+
+export function framedHTML(html: string): string {
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${HTML_CSP}"><meta charset="utf-8"><base target="_blank">`
+  return /<head[^>]*>/i.test(html)
+    ? html.replace(/<head[^>]*>/i, m => m + meta)
+    : `<!doctype html><html><head>${meta}</head><body>${html}</body></html>`
+}
+
+// A sanitizer of its own: its hook leaves other uses of DOMPurify alone.
+let purifier: Purifier | null = null
+
+function sanitizer(): Purifier {
+  if (!purifier) {
+    purifier = DOMPurify(window)
+    purifier.addHook('afterSanitizeAttributes', node => {
+      // Links in a document open outside the app.
+      if (node.tagName === 'A' && node.getAttribute('href')) {
+        node.setAttribute('target', '_blank')
+        node.setAttribute('rel', 'noopener noreferrer')
+      }
+      // Opening a document loads nothing from outside: an image is inline
+      // (data:) or not shown, so a document cannot call home with what it read.
+      if (node.tagName === 'IMG' && !/^data:image\//i.test(node.getAttribute('src') || '')) node.remove()
+    })
+  }
+  return purifier
+}
+
+// renderMarkdown is a markdown artifact as safe HTML: no script, no style,
+// no form.
+export function renderMarkdown(text: string): string {
+  const html = marked.parse(text, { async: false, gfm: true, breaks: true }) as string
+  return sanitizer().sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select'] })
+}

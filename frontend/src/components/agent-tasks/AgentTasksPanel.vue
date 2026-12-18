@@ -39,9 +39,9 @@
       </div>
     </v-card>
 
-    <div class="atp-split">
+    <div class="atp-split" :class="{ 'atp-has-detail': !!selectedId }">
       <!-- Trees, newest first -->
-      <v-card class="atp-pane">
+      <v-card class="atp-pane atp-list">
         <div v-if="!tasks.length && !loading" class="pa-6 text-center text-medium-emphasis" data-testid="tasks-empty">
           <v-icon size="36" class="mb-2">mdi-clipboard-text-outline</v-icon>
           <div>{{ $t(filter === 'open' ? 'at_empty_open' : 'at_empty') }}</div>
@@ -69,6 +69,10 @@
       </v-card>
 
       <v-card class="atp-pane atp-detail">
+        <!-- A narrow page (a phone, an open artifact) shows one side: the list is one tap away -->
+        <v-btn v-if="selectedId" class="atp-back ma-2 mb-0" variant="text" size="small" prepend-icon="mdi-arrow-left" data-testid="tasks-back" @click="select('')">
+          {{ $t('as_back') }}
+        </v-btn>
         <AgentTaskDetail
           v-if="selectedId"
           ref="detail"
@@ -257,8 +261,13 @@ defineExpose({ tasks, inbox, taskAgents, selectedId, filter, refreshAll })
   gap: 12px;
   align-items: start;
 }
-@media (max-width: 960px) {
+/* The page's own width, not the screen's: an open artifact panel narrows it. */
+.atp { container-type: inline-size; }
+.atp-back { display: none; }
+@container (max-width: 880px) {
   .atp-split { grid-template-columns: minmax(0, 1fr); }
+  .atp-split.atp-has-detail .atp-list { display: none; }
+  .atp-back { display: inline-flex; }
 }
 .atp-pane { max-height: calc(100vh - 220px); overflow-y: auto; }
 .atp-item {

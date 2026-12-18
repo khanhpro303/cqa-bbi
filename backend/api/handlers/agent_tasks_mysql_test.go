@@ -10,8 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agenttask"
+	"github.com/vietbui/chat-quality-agent/artifactview"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -42,10 +44,11 @@ func TestAgentTaskRunThroughERPMCPMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent, err := agents.SaveAgent(ctx, tenant, "admin", agents.Agent{Key: "ke-toan", Name: "Kế toán", Audience: "staff",
-		Runtime: agents.RuntimeNative, Provider: "openai", Model: "gpt-5-mini", SystemPrompt: "Bạn là trợ lý.", IsActive: true, Tools: []string{"search_knowledge", agents.ToolLookupDebt, agents.ToolCreateFile}})
+		Runtime: agents.RuntimeNative, Provider: "openai", Model: "gpt-5-mini", SystemPrompt: "Bạn là trợ lý.", IsActive: true, Tools: []string{"search_knowledge", agents.ToolLookupDebt}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	// create_file is not ticked: every task run may still deliver an artifact.
 	if !agent.CanRunTasks() {
 		t.Fatalf("agent cannot run tasks: %+v", agent)
 	}
@@ -119,6 +122,10 @@ func TestAgentTaskRunThroughERPMCPMySQL(t *testing.T) {
 		if strings.Contains(file, `"isError":true`) {
 			t.Fatalf("create_file: %s", file)
 		}
+		// The result names the artifact the app opens: a path under the tenant API.
+		if !strings.Contains(file, `\"artifact\"`) || !strings.Contains(file, `\"href\":\"/agent-tasks/`+scope.AgentTaskID+`/files/`) {
+			t.Errorf("create_file names no artifact: %s", file)
+		}
 		done := rpc(in.AgentToken, in.PermissionToken, "tools/call", agents.ToolFinishTask, map[string]any{"result": "Đã lập file đối soát"})
 		if strings.Contains(done, `"isError":true`) {
 			t.Fatalf("finish_task: %s", done)
@@ -140,8 +147,25 @@ func TestAgentTaskRunThroughERPMCPMySQL(t *testing.T) {
 	if err != nil || task.Status != agenttask.Succeeded || task.Result != "Đã lập file đối soát" {
 		t.Fatalf("task = %s %q %v", task.Status, task.Result, err)
 	}
-	if files, _ := store.Files(ctx, tenant, id); len(files) != 1 {
+	files, _ := store.Files(ctx, tenant, id)
+	if len(files) != 1 {
 		t.Fatalf("files = %d", len(files))
+	}
+	// The artifact panel reads a preview of the file; the download stays whole.
+	gin.SetMode(gin.TestMode)
+	fileRoutes := gin.New()
+	fileRoutes.GET("/agent-tasks/:taskId/files/:fileId", func(c *gin.Context) { c.Set("tenant_id", tenant); AgentTasksAPI{}.file(c) })
+	preview := httptest.NewRecorder()
+	fileRoutes.ServeHTTP(preview, httptest.NewRequest(http.MethodGet, agenttask.FileHref(id, files[0].ID)+"?view=1", nil))
+	var view artifactview.View
+	if err := json.Unmarshal(preview.Body.Bytes(), &view); err != nil || preview.Code != http.StatusOK || view.Kind != artifactview.KindTable ||
+		len(view.Tables) != 1 || strings.Join(view.Tables[0].Columns, ",") != "KH,Nợ" || strings.Join(view.Tables[0].Rows[0], ",") != "A,1" {
+		t.Fatalf("preview = %d %s", preview.Code, preview.Body)
+	}
+	download := httptest.NewRecorder()
+	fileRoutes.ServeHTTP(download, httptest.NewRequest(http.MethodGet, agenttask.FileHref(id, files[0].ID), nil))
+	if download.Code != http.StatusOK || !strings.HasPrefix(download.Header().Get("Content-Disposition"), "attachment") {
+		t.Fatalf("download = %d %v", download.Code, download.Header())
 	}
 	if got := names(rpc(credential, permission, "tools/list", "", nil)); len(got) != 0 {
 		t.Fatalf("the credential outlived its task: %v", got)

@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
@@ -66,14 +67,16 @@ func Specs() []ToolSpec {
 				"expected": field("string", "Kết quả cần trả về (dạng, nội dung)."),
 				"inputs":   map[string]any{"type": "object", "description": "Dữ liệu đồng nghiệp cần (JSON)."},
 			})},
-		{agents.ToolCreateFile, "Tạo file kết quả (csv, xlsx từ bảng; md, txt từ văn bản), lưu vào việc. Trả file_id để gửi kèm email.",
+		{agents.ToolCreateFile, "Tạo artifact: file kết quả lưu vào việc, người giao mở xem ngay trên app (khung xem bên phải) và tải về. " +
+			"Bảng số liệu: xlsx hoặc csv (columns + rows). Báo cáo, biên bản, kế hoạch: md. Báo cáo cần trình bày (bố cục, màu, biểu đồ SVG): html tự chứa, CSS inline, không script, không tải tài nguyên ngoài. " +
+			"Trả file_id (gửi kèm email) và artifact.",
 			schema([]string{"name", "format"}, map[string]any{
-				"name":    field("string", "Tên file, ví dụ Doi-soat-thang-12."),
-				"format":  map[string]any{"type": "string", "enum": []string{"csv", "xlsx", "md", "txt"}},
+				"name":    field("string", "Tên file ngắn, rõ nội dung và kỳ, ví dụ Doi-soat-cong-no-thang-12."),
+				"format":  map[string]any{"type": "string", "enum": []string{"xlsx", "csv", "md", "html", "txt"}},
 				"sheet":   field("string", "Tên sheet (xlsx)."),
 				"columns": stringList("Tên cột (csv, xlsx)."),
-				"rows":    map[string]any{"type": "array", "items": map[string]any{"type": "array"}, "description": "Các dòng, mỗi dòng là mảng giá trị theo thứ tự cột (csv, xlsx)."},
-				"content": field("string", "Nội dung (md, txt)."),
+				"rows":    map[string]any{"type": "array", "items": map[string]any{"type": "array"}, "description": "Các dòng, mỗi dòng là mảng giá trị theo thứ tự cột (csv, xlsx). Số để dạng số."},
+				"content": field("string", "Nội dung (md, html, txt). md: tiêu đề #, bảng |, danh sách -. html: một trang đầy đủ."),
 			})},
 		{agents.ToolFindPeople, "Tìm người trong công ty (tên, email, vai trò) để gửi email.",
 			schema(nil, map[string]any{"query": field("string", "Tên hoặc email, một phần cũng được. Để trống để xem tất cả.")})},
@@ -274,7 +277,10 @@ func (b Toolbox) Call(ctx context.Context, c Caller, name string, args map[strin
 		if err != nil {
 			return refuse("file_refused", err)
 		}
-		return ok(map[string]any{"file_id": f.ID, "name": f.Name, "size": f.Size})
+		// "artifact" puts the file in the run's session, where the app opens it.
+		return ok(map[string]any{"file_id": f.ID, "name": f.Name, "size": f.Size, "artifact": agentsession.Artifact{
+			ID: f.ID, Name: f.Name, ContentType: f.ContentType, Size: f.Size, Href: FileHref(t.ID, f.ID),
+		}})
 	case agents.ToolFindPeople:
 		people, err := People(ctx, b.Store, t.TenantID, str("query"))
 		if err != nil {

@@ -7,6 +7,7 @@ import customerDebt from './customer-debt-en'
 import agentSessions from './agent-sessions-en'
 import agentTasks from './agent-tasks-en'
 import agentMemory from './agent-memory-en'
+import artifacts from './artifacts-en'
 
 export default {
   ...serviceQuality,
@@ -17,6 +18,7 @@ export default {
   ...agentSessions,
   ...agentTasks,
   ...agentMemory,
+  ...artifacts,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',

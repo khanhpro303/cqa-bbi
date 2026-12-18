@@ -2,7 +2,7 @@
   <div class="tl" data-testid="session-timeline">
     <div v-if="!blocks.length" class="text-body-2 text-medium-emphasis py-4">{{ $t('as_timeline_empty') }}</div>
     <template v-for="block in blocks" :key="block.key">
-      <SessionEventRow v-if="block.type === 'event'" :event="block.event" :tr="tr" :locale="locale" />
+      <SessionEventRow v-if="block.type === 'event'" :event="block.event" :tr="tr" :locale="locale" :tenant-id="tenantId" :artifacts="artifacts" />
       <section v-else class="tl-step" :class="{ 'tl-step-current': block.item?.current }" :data-testid="`tl-step-${block.events[0].step}`">
         <header class="tl-step-head">
           <v-icon size="16" :color="stepMeta(block).color">{{ stepMeta(block).icon }}</v-icon>
@@ -11,7 +11,7 @@
           <span v-if="block.item?.status === 'superseded'" class="tl-step-note">· {{ $t('as_step_old') }}</span>
         </header>
         <div class="tl-step-body">
-          <SessionEventRow v-for="event in block.events" :key="event.id" :event="event" :tr="tr" :locale="locale" nested />
+          <SessionEventRow v-for="event in block.events" :key="event.id" :event="event" :tr="tr" :locale="locale" :tenant-id="tenantId" :artifacts="artifacts" nested />
         </div>
       </section>
     </template>
@@ -23,8 +23,17 @@ import { computed } from 'vue'
 import SessionEventRow from './SessionEventRow.vue'
 import type { AgentSession, SessionEvent } from './types'
 import { groupTimeline, statusMeta, transcript, type StepBlock, type Translator } from './sessionFormat'
+import type { ArtifactRef } from '../../stores/artifactPanel'
 
-const props = defineProps<{ session: AgentSession, events: SessionEvent[], tr: Translator, locale: string }>()
+const props = defineProps<{
+  session: AgentSession
+  events: SessionEvent[]
+  tr: Translator
+  locale: string
+  tenantId?: string
+  // The run's artifacts: an artifact step opens the panel on them.
+  artifacts?: ArtifactRef[]
+}>()
 
 const blocks = computed(() => groupTimeline(transcript(props.session, props.events), props.session.plan))
 
