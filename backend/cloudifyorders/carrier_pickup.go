@@ -57,6 +57,18 @@ type CarrierPickup struct {
 	TrackingURL  string
 }
 
+type carrierPickupLine struct {
+	persistedDeliveryLine
+	ShipmentID string `json:"carrier_shipment_id"`
+}
+
+type carrierPickupGuardKey struct{}
+
+type carrierPickupGuard struct {
+	eligible   func(models.DropshipShipment) bool
+	newFetcher func(string) (Fetcher, error)
+}
+
 // ErrOrderAmbiguous: more than one Cloudify order answers to the code.
 var ErrOrderAmbiguous = errors.New("several Cloudify orders have this code")
 
@@ -146,6 +158,25 @@ func OrderOnDeliveryList(ctx context.Context, database *gorm.DB, tenantID, code 
 	if err != nil {
 		return false, err
 	}
+	observed := database.Where("CAST(UPPER(order_code) AS BINARY) = ?", strings.ToUpper(code))
+	if len(slips) > 0 {
+		codes := make([]string, 0, len(slips))
+		for slip := range slips {
+			codes = append(codes, slip)
+		}
+		observed = observed.Or("order_code = '' AND CAST(UPPER(slip_code) AS BINARY) IN ?", codes)
+	}
+	var line models.CloudifyDeliverySnapshot
+	err = database.WithContext(ctx).Select("line_id").
+		Where("tenant_id = ? AND updated_at >= ?", tenantID, now.Add(-deliveryListLookback)).
+		Where(observed).Take(&line).Error
+	switch {
+	case err == nil:
+		return true, nil
+	case !errors.Is(err, gorm.ErrRecordNotFound):
+		return false, err
+	}
+
 	patterns := []string{deliveryFieldPattern("ma_don", code)}
 	for slip := range slips {
 		patterns = append(patterns, deliveryFieldPattern("phieu_xuat", slip))
@@ -234,7 +265,7 @@ func QueueCarrierPickup(ctx context.Context, database *gorm.DB, tenantID string,
 		},
 		ExactMA: order.CustomerMA,
 	}
-	data, _ := json.Marshal([]persistedDeliveryLine{line})
+	data, _ := json.Marshal([]carrierPickupLine{{persistedDeliveryLine: line, ShipmentID: pickup.ShipmentID}})
 	sum := sha256.Sum256([]byte(tenantID + "|delivery|" + KindDeliveryCarrier + "|" + pickup.ShipmentID))
 	event := models.CloudifyOrderEvent{
 		ID: pkg.NewUUID(), TenantID: tenantID, DedupKey: hex.EncodeToString(sum[:]),
@@ -252,11 +283,16 @@ func QueueCarrierPickup(ctx context.Context, database *gorm.DB, tenantID string,
 	if result.Error != nil {
 		return models.CloudifyOrderEvent{}, false, result.Error
 	}
-	return event, result.RowsAffected == 1, nil
+	if result.RowsAffected == 0 {
+		var existing models.CloudifyOrderEvent
+		err := database.WithContext(ctx).Where("tenant_id = ? AND dedup_key = ?", tenantID, event.DedupKey).Take(&existing).Error
+		return existing, false, err
+	}
+	return event, true, nil
 }
 
-// carrierPickupSkipReason re-checks a TB3.2 notice before it is sent: an
-// order put on a delivery list since is told about by TB3.
+// carrierPickupSkipReason rechecks the delivery list, shipment phase and
+// exact ERP customer before either Zalo transport sends TB3.2.
 func carrierPickupSkipReason(ctx context.Context, database *gorm.DB, event models.CloudifyOrderEvent, now time.Time) (string, error) {
 	if event.Kind != KindDeliveryCarrier {
 		return "", nil
@@ -267,6 +303,61 @@ func carrierPickupSkipReason(ctx context.Context, database *gorm.DB, event model
 	}
 	if onList {
 		return "on_delivery_list", nil
+	}
+	var lines []carrierPickupLine
+	if err := json.Unmarshal([]byte(event.DeliveryData), &lines); err != nil || len(lines) != 1 ||
+		lines[0].ShipmentID == "" || lines[0].ExactMA == "" {
+		return "missing_carrier_binding", nil
+	}
+	guard, _ := ctx.Value(carrierPickupGuardKey{}).(carrierPickupGuard)
+	if guard.eligible == nil {
+		return "", errors.New("shipping inbox phase check unavailable")
+	}
+	var shipment models.DropshipShipment
+	err = database.WithContext(ctx).Where("tenant_id = ? AND id = ?", event.TenantID, lines[0].ShipmentID).Take(&shipment).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "missing_shipment", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !guard.eligible(shipment) {
+		return "shipment_no_longer_in_transit", nil
+	}
+	if shipment.OrderCode != event.OrderCode || strings.TrimSpace(shipment.CustomerCode) != lines[0].ExactMA {
+		return "shipment_order_changed", nil
+	}
+	current, found, err := FindLinkedOrder(ctx, database, event.TenantID, event.OrderCode, nil)
+	if err != nil {
+		return "", err
+	}
+	if !found || (!current.Cancelled && current.CustomerERPLabel == "" && current.CustomerERPID == 0) {
+		if guard.newFetcher == nil {
+			return "", errors.New("cannot recheck the current Cloudify order")
+		}
+		fetcher, err := guard.newFetcher(event.TenantID)
+		if err != nil {
+			return "", err
+		}
+		current, found, err = FindLinkedOrder(ctx, database, event.TenantID, event.OrderCode, fetcher)
+		if err != nil {
+			return "", err
+		}
+	}
+	switch {
+	case !found || current.ID != event.OrderID || current.Code != event.OrderCode:
+		return "order_code_changed", nil
+	case current.Cancelled:
+		return "order_cancelled", nil
+	case current.CustomerMA != lines[0].ExactMA:
+		return "order_customer_changed", nil
+	}
+	routed, err := exactOrderCustomerMA(ctx, database, event)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(routed) != lines[0].ExactMA {
+		return "order_customer_changed", nil
 	}
 	return "", nil
 }

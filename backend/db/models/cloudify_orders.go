@@ -146,6 +146,8 @@ type CloudifyDeliverySnapshot struct {
 	LineID        int64  `gorm:"primaryKey;autoIncrement:false"`
 	ListID        int64  `gorm:"not null;default:0"`
 	ListCode      string `gorm:"type:varchar(64);not null;default:''"`
+	OrderCode     string `gorm:"type:varchar(64);not null;default:'';index"`
+	SlipCode      string `gorm:"type:varchar(64);not null;default:'';index"`
 	CustomerCode  string `gorm:"type:varchar(64);not null;default:''"`
 	CustomerERPID int64  `gorm:"column:customer_erp_id;not null;default:0"`
 	Status        string `gorm:"type:varchar(32);not null;default:''"`

@@ -43,6 +43,12 @@ func pickedUp(phase string) bool {
 	return phase == PhaseInTransit || phase == PhaseDelivering
 }
 
+// CarrierPickupEligible checks the shipping inbox's current state for TB3.2.
+func CarrierPickupEligible(row models.DropshipShipment) bool {
+	return !row.Sandbox && row.State == "created" && (row.Origin != carrierOrigin || row.AssignedAt != nil) &&
+		strings.TrimSpace(row.CustomerCode) != "" && pickedUp(phaseOf(row))
+}
+
 // linkedOrderCandidate is the code that names the parcel's Cloudify order:
 // the linked order, else the reference staff typed when booking in CQA
 // ("Mã đơn/phiếu Cloudify"), else the shop's order code the carrier reports
@@ -153,9 +159,18 @@ func queuePickup(tx *gorm.DB, shipmentID string) error {
 func (s *Service) handOverPickup(ctx context.Context, job models.DropshipNotice, row models.DropshipShipment) error {
 	database := s.DB.WithContext(ctx)
 	skip := func() error {
-		return database.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
+		return database.Transaction(func(tx *gorm.DB) error {
+			current, err := lockedShipment(tx, row.TenantID, row.ID)
+			if errors.Is(err, errMissing) {
+				return tx.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
+			}
+			if err != nil || current.Version != row.Version {
+				return err
+			}
+			return tx.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
+		})
 	}
-	if row.Sandbox || row.State != "created" || !pickedUp(phaseOf(row)) || strings.TrimSpace(row.CustomerCode) == "" {
+	if !CarrierPickupEligible(row) {
 		return skip()
 	}
 	settings, err := cloudifyorders.LoadSettings(database, row.TenantID)
@@ -191,7 +206,13 @@ func (s *Service) handOverPickup(ctx context.Context, job models.DropshipNotice,
 		if err != nil {
 			return err
 		}
-		if current.OrderCode != "" && current.OrderCode != order.Code || strings.TrimSpace(current.CustomerCode) != order.CustomerMA {
+		// A new assignment or carrier status may have arrived during the lookup.
+		// Let the queued job read that version on its next pass.
+		if current.Version != row.Version {
+			return nil
+		}
+		if !CarrierPickupEligible(current) || current.OrderCode != "" && current.OrderCode != order.Code ||
+			strings.TrimSpace(current.CustomerCode) != order.CustomerMA {
 			return tx.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
 		}
 		event, _, err := cloudifyorders.QueueCarrierPickup(ctx, tx, row.TenantID, order, cloudifyorders.CarrierPickup{

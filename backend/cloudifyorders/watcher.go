@@ -30,6 +30,8 @@ type Watcher struct {
 	Sender               Sender
 	Now                  func() time.Time
 	InternbotDraftSender InternbotDraftSender
+	// CarrierPickupEligible applies the shipping inbox's current phase rules.
+	CarrierPickupEligible func(models.DropshipShipment) bool
 	// OwnerSender sends the priced order privately to group owners.
 	OwnerSender OwnerNoticeSender
 	// OnDeliveryListCreated wakes the CRM runner after a list-level event commits.
@@ -155,6 +157,9 @@ func (w *Watcher) Tick(ctx context.Context, tenantID string) {
 		}
 	}
 	// Finish the delivery batch within the remaining lease window.
+	ctx = context.WithValue(ctx, carrierPickupGuardKey{}, carrierPickupGuard{
+		eligible: w.CarrierPickupEligible, newFetcher: w.NewFetcher,
+	})
 	deliveryCtx, cancel := context.WithTimeout(ctx, deliveryTimeout)
 	if delivered, err := DeliverPending(deliveryCtx, w.DB, tenantID, settings, w.Sender, now); err != nil {
 		log.Printf("[cloudify-orders] tenant %s delivery failed: %v", tenantID, err)

@@ -423,10 +423,22 @@ func IngestDeliveries(ctx context.Context, database *gorm.DB, tenantID string, r
 			return err
 		}
 		changes, updates := DiffDeliveries(prev, lines, opts)
-		snapshots := make([]models.CloudifyDeliverySnapshot, 0, len(updates))
-		for _, line := range updates {
+		// Refresh every observed line, including unchanged legacy snapshots that
+		// predate the order/slip identity columns. DiffDeliveries still decides
+		// events from the previous fingerprint, so this backfill emits nothing.
+		snapshots := make([]models.CloudifyDeliverySnapshot, 0, len(lines))
+		seenLines := make(map[int64]struct{}, len(lines))
+		for _, line := range lines {
+			if prev[line.ID].UpdatedAt.After(now) {
+				continue
+			}
+			if _, seen := seenLines[line.ID]; seen {
+				continue
+			}
+			seenLines[line.ID] = struct{}{}
 			snapshots = append(snapshots, models.CloudifyDeliverySnapshot{
 				TenantID: tenantID, LineID: line.ID, ListID: line.ListID, ListCode: truncate(line.ListCode, 64),
+				OrderCode: truncate(line.OrderCode, 64), SlipCode: truncate(line.SlipCode, 64),
 				CustomerCode: truncate(line.Customer, 64), CustomerERPID: line.CustomerID,
 				Status: truncate(strings.ToUpper(line.Status), 32), Fingerprint: line.Fingerprint,
 				FirstSeenAt: now, UpdatedAt: now,
@@ -435,12 +447,12 @@ func IngestDeliveries(ctx context.Context, database *gorm.DB, tenantID string, r
 		if len(snapshots) > 0 {
 			if err := tx.Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "line_id"}},
-				DoUpdates: clause.AssignmentColumns([]string{"list_id", "list_code", "customer_code", "customer_erp_id", "status", "fingerprint", "updated_at"}),
+				DoUpdates: clause.AssignmentColumns([]string{"list_id", "list_code", "order_code", "slip_code", "customer_code", "customer_erp_id", "status", "fingerprint", "updated_at"}),
 			}).CreateInBatches(&snapshots, 200).Error; err != nil {
 				return err
 			}
 		}
-		result.Stored = len(snapshots)
+		result.Stored = len(updates)
 		for _, change := range changes {
 			event := deliveryEvent(tenantID, source, change, now)
 			res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "dedup_key"}}, DoNothing: true}).Create(&event)

@@ -134,6 +134,16 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 		if heading != "" {
 			body = heading + "\n" + body
 		}
+		if event.Kind == KindDeliveryCarrier {
+			if reason, err := carrierPickupSkipReason(ctx, database, event, now); err != nil {
+				return "", "", advanced, err
+			} else if reason != "" {
+				if sent {
+					return DeliverySent, reason, advanced, nil
+				}
+				return DeliverySkipped, reason, advanced, nil
+			}
+		}
 		deliveryID := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%s:notice", event.ID, target.Recipient.GroupID))))
 		err = notices.SendNotice(ctx, event.TenantID, ma, event.CreatedAt, target.Recipient, deliveryID, body)
 		switch {

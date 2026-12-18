@@ -284,8 +284,12 @@ func applyCarrierUpdate(tx *gorm.DB, row models.DropshipShipment, order CarrierO
 			return false, err
 		}
 	}
-	// Goship must confirm the charge and billing terms in the same update.
-	confirmedFee := row.Provider != "goship" || order.Fee != nil
+	// An imported booking must confirm the fee and billing terms together.
+	// Goship also requires a current fee for bookings created in CQA.
+	confirmedFee := row.Provider != "goship" && row.Origin != carrierOrigin || order.Fee != nil
+	if row.Origin == carrierOrigin && !supportsImportedBilling(row.Provider) {
+		confirmedFee = false
+	}
 	if assigned && billable && !row.Sandbox && row.DebtState == "awaiting_fee" && !needsReview && !row.FeeReview && !order.BillingTermsUnknown && confirmedFee {
 		if err := addShippingExpense(tx, row, fee, fields); err != nil {
 			return false, err

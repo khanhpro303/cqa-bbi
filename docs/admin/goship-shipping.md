@@ -75,7 +75,7 @@ Bấm **Gán định danh** trên vận đơn ở nhóm **Chờ gán**:
 
 Vận đơn đã gán vẫn **Bổ sung định danh** được: nối đơn Cloudify nếu còn thiếu, hoặc bật tính phí khi đang chỉ theo dõi. Mã khách, nhóm và đơn đã nối không đổi được, và đã bật tính phí thì không tắt lại.
 
-Tính phí cần các điều kiện như tạo đơn thật: công ty kế toán của máy chủ, mã khách có trên Cloudify, nhóm không ẩn giá, vận đơn chưa hủy và có VietQR nhận tiền. Hãng mà CQA không đọc lại được vận đơn (Viettel Post) thì không bật tính phí cho vận đơn đã xong, vì không còn cập nhật nào xác nhận phí. VietQR lấy theo mục **Dùng cho phí giao hàng chi hộ** trong **Báo đơn hàng Cloudify → VietQR thanh toán**; để trống thì dùng mã của phiếu xác nhận.
+Tính phí cần các điều kiện như tạo đơn thật: công ty kế toán của máy chủ, mã khách có trên Cloudify, nhóm không ẩn giá, vận đơn chưa hủy và có VietQR nhận tiền. Vận đơn nhập ngoài CQA chỉ tự động tính phí qua Goship, GHN hoặc GHTK khi hãng xác nhận phí, bên trả phí và không thu COD trong cùng lần cập nhật. Vận đơn Viettel Post nhập ngoài CQA vẫn dùng được để theo dõi. VietQR lấy theo mục **Dùng cho phí giao hàng chi hộ** trong **Báo đơn hàng Cloudify → VietQR thanh toán**; để trống thì dùng mã của phiếu xác nhận.
 
 ## 5. AI đọc vận đơn
 

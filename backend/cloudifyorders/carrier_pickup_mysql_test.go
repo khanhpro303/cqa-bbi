@@ -16,16 +16,20 @@ import (
 // through the TB3 outbox, unless the order is on a delivery list.
 func TestCarrierPickupNoticeMySQL(t *testing.T) {
 	database := testDatabase(t)
-	if err := database.AutoMigrate(&models.CachedCustomer{}, &models.CloudifyOrderExportSnapshot{}); err != nil {
+	if err := database.AutoMigrate(&models.CachedCustomer{}, &models.CloudifyOrderExportSnapshot{}, &models.DropshipShipment{}); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
+	ctx := context.WithValue(context.Background(), carrierPickupGuardKey{}, carrierPickupGuard{
+		eligible: func(shipment models.DropshipShipment) bool { return shipment.CarrierStatus == "picked" },
+	})
 	now := time.Now().UTC().Truncate(time.Second)
 	tenant := pkg.NewUUID()
 	for _, order := range []models.CloudifyOrderSnapshot{
 		{TenantID: tenant, OrderID: 11, OrderCode: "DHWS060343", CustomerCode: "KH1", CustomerERPLabel: "KH1", Status: "1", FirstSeenAt: now, UpdatedAt: now},
 		{TenantID: tenant, OrderID: 12, OrderCode: "DHWS060344", CustomerCode: "KH1", CustomerERPLabel: "KH1", Status: "1", FirstSeenAt: now, UpdatedAt: now},
 		{TenantID: tenant, OrderID: 13, OrderCode: "DHWS060345", CustomerCode: "KH1", CustomerERPLabel: "KH1", Status: "3", FirstSeenAt: now, UpdatedAt: now},
+		{TenantID: tenant, OrderID: 15, OrderCode: "DH-FINISHED", CustomerCode: "KH1", CustomerERPLabel: "KH1", Status: "1", FirstSeenAt: now, UpdatedAt: now},
+		{TenantID: tenant, OrderID: 16, OrderCode: "DH-REASSIGNED", CustomerCode: "KH1", CustomerERPLabel: "KH1", Status: "1", FirstSeenAt: now, UpdatedAt: now},
 		// Saved before the ERP customer columns: no identity of its own.
 		{TenantID: tenant, OrderID: 14, OrderCode: "ĐH000016", CustomerCode: "KH2", Status: "1", FirstSeenAt: now, UpdatedAt: now},
 	} {
@@ -76,16 +80,57 @@ func TestCarrierPickupNoticeMySQL(t *testing.T) {
 	}
 
 	pickup := CarrierPickup{ShipmentID: pkg.NewUUID(), Carrier: "GHN", TrackingCode: "GHN123", TrackingURL: "https://track.example/GHN123"}
+	saveShipment := func(shipmentID, code, status string) {
+		t.Helper()
+		row := models.DropshipShipment{
+			ID: shipmentID, TenantID: tenant, RequestID: shipmentID, ClientRef: shipmentID, OrderReference: code,
+			OrderCode: code, State: "created", CarrierStatus: status, CustomerCode: "KH1", Provider: "ghn",
+		}
+		if err := database.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveShipment(pickup.ShipmentID, order.Code, "picked")
 	event, created, err := QueueCarrierPickup(ctx, database, tenant, order, pickup, now)
 	if err != nil || !created || event.Kind != KindDeliveryCarrier || event.InternbotDraftStatus != DeliveryPending {
 		t.Fatalf("pickup notice not stored: %+v %v %v", event, created, err)
 	}
-	if _, created, err := QueueCarrierPickup(ctx, database, tenant, order, pickup, now); err != nil || created {
-		t.Fatalf("same parcel stored twice: %v %v", created, err)
+	if same, created, err := QueueCarrierPickup(ctx, database, tenant, order, pickup, now); err != nil || created || same.ID != event.ID {
+		t.Fatalf("same parcel was not deduplicated: %v %v %v", same.ID, created, err)
 	}
 	listedOrder, _, _ := FindLinkedOrder(ctx, database, tenant, "DHWS060344", nil)
 	if _, _, err := QueueCarrierPickup(ctx, database, tenant, listedOrder, CarrierPickup{ShipmentID: pkg.NewUUID(), Carrier: "GHN", TrackingCode: "GHN124"}, now); err != nil {
 		t.Fatal(err)
+	}
+
+	for _, code := range []string{"DH-FINISHED", "DH-REASSIGNED"} {
+		order, _, err := FindLinkedOrder(ctx, database, tenant, code, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shipmentID := pkg.NewUUID()
+		saveShipment(shipmentID, code, "picked")
+		queued, _, err := QueueCarrierPickup(ctx, database, tenant, order, CarrierPickup{ShipmentID: shipmentID}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if code == "DH-FINISHED" {
+			err = database.Model(&models.DropshipShipment{}).Where("id = ?", shipmentID).Update("carrier_status", "delivered").Error
+		} else {
+			err = database.Model(&models.CloudifyOrderSnapshot{}).Where("tenant_id = ? AND order_id = ?", tenant, order.ID).
+				Updates(map[string]any{"customer_erp_label": "KH2", "customer_code": "KH2"}).Error
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings := ParseSettings(map[string]string{
+			KeyDeliveryWatchEnabled: "true", KeyDeliveryNotifyEnabled: "true", KeyDeliveryNotifyKinds: KindDeliveryCarrier,
+		})
+		personal := &fakeNoticeSender{}
+		status, reason, _, err := deliverPersonalDeliveryNotice(ctx, database, settings, personal, queued, now)
+		if err != nil || status != DeliverySkipped || reason == "" || len(personal.notices) != 0 {
+			t.Fatalf("personal Zalo did not block stale shipment %s: %s %s %v", code, status, reason, err)
+		}
 	}
 
 	sender := &fakeSender{recipients: map[string][]Recipient{"KH1": {{GroupID: "g1", ChannelID: "c1", Name: "Shop"}}}}
@@ -105,7 +150,9 @@ func TestCarrierPickupNoticeMySQL(t *testing.T) {
 			notes[e.OrderCode] = e.DeliveryStatus + ":" + e.DeliveryNote
 		}
 	}
-	if !strings.HasPrefix(notes["DHWS060343"], DeliverySent) || notes["DHWS060344"] != "skipped:on_delivery_list" {
+	if !strings.HasPrefix(notes["DHWS060343"], DeliverySent) || notes["DHWS060344"] != "skipped:on_delivery_list" ||
+		notes["DH-FINISHED"] != "skipped:shipment_no_longer_in_transit" ||
+		notes["DH-REASSIGNED"] != "skipped:order_customer_changed" {
 		t.Fatalf("notes = %v", notes)
 	}
 }

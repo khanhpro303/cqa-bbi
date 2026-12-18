@@ -186,7 +186,7 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 		return DeliverySkipped, reason
 	}
 	if reason, err := carrierPickupSkipReason(ctx, database, event, now); err != nil {
-		return retryOrFail(event, "delivery list: "+err.Error())
+		return retryOrFail(event, "carrier pickup: "+err.Error())
 	} else if reason != "" {
 		return DeliverySkipped, reason
 	}
@@ -293,6 +293,19 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 	}
 	sent, failures := 0, []string{}
 	for _, to := range recipients {
+		if event.Kind == KindDeliveryCarrier {
+			reason, err := carrierPickupSkipReason(ctx, database, event, now)
+			switch {
+			case err != nil && sent == 0:
+				return retryOrFail(event, "carrier pickup: "+err.Error())
+			case err != nil:
+				return DeliverySent, fmt.Sprintf("sent to %d; carrier pickup recheck failed: %v", sent, err)
+			case reason != "" && sent == 0:
+				return DeliverySkipped, reason
+			case reason != "":
+				return DeliverySent, fmt.Sprintf("sent to %d; %s", sent, reason)
+			}
+		}
 		deliver := send
 		if to.HidePrices {
 			deliver = sendPriceless

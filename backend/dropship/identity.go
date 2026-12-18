@@ -230,7 +230,7 @@ func (s *Service) AssignIdentity(ctx context.Context, tenant, user, id string, i
 // setup and a VietQR account, and a parcel that went through.
 func (s *Service) checkBilling(ctx context.Context, tx *gorm.DB, tenant string, row models.DropshipShipment, code string,
 	group models.CRMGroup, accounting accountingScope, accountingErr error) error {
-	if row.FeeReview || row.ExpenseRef != nil || row.PaymentRef != nil ||
+	if !supportsImportedBilling(row.Provider) || row.FeeReview || row.ExpenseRef != nil || row.PaymentRef != nil ||
 		cancelledShipment(row.Provider, row.CarrierStatus) || voidStatus(row.Provider, row.CarrierStatus) || !feeCanArrive(row) {
 		return &Fault{409, "dropship_shipment_not_billable"}
 	}
@@ -249,6 +249,12 @@ func (s *Service) checkBilling(ctx context.Context, tx *gorm.DB, tenant string, 
 	}
 	_, err = paymentAccount(tx, tenant)
 	return err
+}
+
+// Only sources with a read-back or callback that verifies payer and COD can
+// start automated billing for a booking created outside CQA.
+func supportsImportedBilling(provider string) bool {
+	return provider == "goship" || provider == "ghn" || provider == "ghtk"
 }
 
 // feeCanArrive: the expense is posted from a carrier update that confirms

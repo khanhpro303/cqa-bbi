@@ -34,7 +34,7 @@ func TestCarrierPickupHandOverAndOrderLinkMySQL(t *testing.T) {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&models.DropshipShipment{}, &models.DropshipNotice{}, &models.DropshipShipmentEvent{}, &models.DropshipVoucherJob{},
 		&models.Tenant{}, &models.Channel{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.CRMGroupOwner{}, &models.ZaloCustomer{},
-		&models.CachedCustomer{}, &models.AppSetting{}, &models.CloudifyOrderSnapshot{}, &models.CloudifyOrderEvent{}, &models.CloudifyOrderExportSnapshot{}); err != nil {
+		&models.CachedCustomer{}, &models.AppSetting{}, &models.CloudifyOrderSnapshot{}, &models.CloudifyOrderEvent{}, &models.CloudifyOrderExportSnapshot{}, &models.CloudifyDeliverySnapshot{}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
@@ -193,6 +193,28 @@ func TestCarrierPickupHandOverAndOrderLinkMySQL(t *testing.T) {
 	}
 	if db.Where("id = ?", orphan.ID).Take(&orphan); orphan.State != "skipped" {
 		t.Fatalf("orphan notice job = %+v", orphan)
+	}
+
+	// A worker using an old read must not discard a newer assignment.
+	stale := parcel("", "903")
+	if err := queuePickup(db, stale.ID); err != nil {
+		t.Fatal(err)
+	}
+	var staleJob models.DropshipNotice
+	if err := db.Where("shipment_id = ? AND kind = ?", stale.ID, pickupNotice).Take(&staleJob).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.AssignIdentity(ctx, tenant, uuid.NewString(), stale.ID, IdentityInput{OrderCode: "ĐH000016"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.handOverPickup(ctx, staleJob, stale); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Take(&staleJob, "id = ?", staleJob.ID).Error; err != nil || staleJob.State != "queued" {
+		t.Fatalf("stale read discarded new assignment: %+v, %v", staleJob, err)
+	}
+	if err := service.sendNotice(ctx, staleJob); err != nil || len(carrierEvents("ĐH000016")) != 1 {
+		t.Fatalf("new assignment did not receive TB3.2: %v", err)
 	}
 
 	// On a delivery list, before pickup, or assigned to another customer:
@@ -375,6 +397,31 @@ func TestBillImportedParcelMySQL(t *testing.T) {
 	if _, err := service.AssignIdentity(ctx, tenant, operator, parcel("", "903").ID, IdentityInput{CustomerCode: "NOBODY", BillShipping: true}); !errors.Is(err, errCustomerUnknown) {
 		t.Fatalf("billed an unknown customer: %v", err)
 	}
+	// A later callback without a new fee cannot reuse an old, unverified one.
+	if err := db.Model(&models.DropshipShipment{}).Where("id = ?", tracked.ID).Update("carrier_fee", fee).Error; err != nil {
+		t.Fatal(err)
+	}
+	tracked, err = service.shipment(ctx, tenant, tracked.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.saveCarrier(ctx, tracked, CarrierOrder{Code: tracked.CarrierCode, Status: "904", Source: sourceWebhook}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Viettel Post callback data cannot prove payer and COD for an imported booking.
+	viettel := parcel("", "200")
+	if err := db.Model(&viettel).Update("provider", "viettelpost").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.AssignIdentity(ctx, tenant, operator, viettel.ID, IdentityInput{CustomerCode: "KH1", BillShipping: true}); !errors.As(err, &refused) ||
+		refused.Code != "dropship_shipment_not_billable" {
+		t.Fatalf("billed an imported parcel whose terms cannot be verified: %v", err)
+	}
+	if assigned, err := service.AssignIdentity(ctx, tenant, operator, viettel.ID, IdentityInput{CustomerCode: "KH1"}); err != nil || assigned.CustomerCode != "KH1" {
+		t.Fatalf("could not assign unverified parcel for tracking: %+v, %v", assigned, err)
+	}
+
 	var jobs int64
 	db.Model(&models.DropshipVoucherJob{}).Where("shipment_id = ?", tracked.ID).Count(&jobs)
 	if jobs != 0 {
