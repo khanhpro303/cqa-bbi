@@ -40,8 +40,10 @@ PRD.md
 code-review-*
 .tmp/
 
-# Claude Code
-.claude/
+# Claude Code (chỉ commit cấu hình dùng chung: settings.json và hooks/)
+.claude/*
+!.claude/settings.json
+!.claude/hooks/
 CLAUDE.md
 THAM-KHAO-MCP/
 .gstack/
