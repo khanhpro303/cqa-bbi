@@ -270,11 +270,11 @@ func reconcilePersonalZaloRoster(tx *gorm.DB, channelID string, snapshot persona
 		return false, errPersonalZaloRosterConflict
 	}
 
+	// Sales-only syncs share this state. If it exists, even an empty group
+	// history cannot prove this is the first activation, so require review.
 	firstRoster := errors.Is(err, gorm.ErrRecordNotFound)
-	baseline := update == personalZaloRosterBaseline ||
-		(firstRoster && (update == personalZaloRosterResumeChatbot || update == personalZaloRosterEnableInternbot))
 	var skipNewGroup func(string) bool
-	if !baseline && (update == personalZaloRosterEnableInternbot || update == personalZaloRosterRefreshInternbot) {
+	if (!firstRoster && update == personalZaloRosterEnableInternbot) || update == personalZaloRosterRefreshInternbot {
 		// Enabling Internbot records existing groups as the starting membership.
 		// Periodic captures can then distinguish a missed join from that starting set.
 		skipNewGroup = func(string) bool { return true }
@@ -306,7 +306,7 @@ func reconcilePersonalZaloRoster(tx *gorm.DB, channelID string, snapshot persona
 	if err := approvals.Find(&existing).Error; err != nil {
 		return false, err
 	}
-	changes := personalZaloRosterChanges(channelID, snapshot, baseline, skipNewGroup, existing)
+	changes := personalZaloRosterChanges(channelID, snapshot, update, firstRoster, skipNewGroup, existing)
 	if len(changes) > 0 {
 		if err := tx.Clauses(clause.OnConflict{
 			DoUpdates: clause.AssignmentColumns([]string{"display_name", "status", "present", "first_seen_at", "decided_at", "decided_by"}),
@@ -331,17 +331,18 @@ func reconcilePersonalZaloRoster(tx *gorm.DB, channelID string, snapshot persona
 	return len(changes) > 0, err
 }
 
-func personalZaloRosterChanges(channelID string, snapshot personalZaloRosterSnapshot, baseline bool, skipNewGroup func(string) bool, existing []models.PersonalZaloThreadApproval) []models.PersonalZaloThreadApproval {
+func personalZaloRosterChanges(channelID string, snapshot personalZaloRosterSnapshot, update personalZaloRosterUpdate, firstRoster bool, skipNewGroup func(string) bool, existing []models.PersonalZaloThreadApproval) []models.PersonalZaloThreadApproval {
 	byKey := make(map[personalZaloRosterEntryKey]models.PersonalZaloThreadApproval, len(existing))
 	for _, row := range existing {
 		byKey[personalZaloRosterEntryKey{row.ThreadType, row.ThreadID}] = row
 	}
-	newStatus := personalZaloPending
-	if baseline {
-		newStatus = personalZaloApproved
-	}
+	// Only the first activation can seed group access. Ordinary Chatbot
+	// re-enables still seed friends, unlike a return from Internbot.
+	initialActivation := firstRoster && (update == personalZaloRosterBaseline ||
+		update == personalZaloRosterResumeChatbot || update == personalZaloRosterEnableInternbot)
 	var changes []models.PersonalZaloThreadApproval
 	for _, entry := range snapshot.Entries {
+		autoApprove := initialActivation || (update == personalZaloRosterBaseline && entry.ThreadType == personalZaloThreadUser)
 		key := personalZaloRosterEntryKey{entry.ThreadType, entry.ThreadID}
 		row, known := byKey[key]
 		delete(byKey, key)
@@ -349,12 +350,16 @@ func personalZaloRosterChanges(channelID string, snapshot personalZaloRosterSnap
 			if entry.ThreadType == personalZaloThreadGroup && skipNewGroup != nil && skipNewGroup(entry.ThreadID) {
 				continue
 			}
+			newStatus := personalZaloPending
+			if autoApprove {
+				newStatus = personalZaloApproved
+			}
 			row = models.PersonalZaloThreadApproval{
 				ChannelID: channelID, AccountExternalID: snapshot.AccountExternalID,
 				ThreadType: entry.ThreadType, ThreadID: entry.ThreadID, Status: newStatus,
 				FirstSeenAt: snapshot.CapturedAt,
 			}
-		} else if !baseline && !row.Present && row.Status == personalZaloApproved {
+		} else if !autoApprove && !row.Present && row.Status == personalZaloApproved {
 			row.Status = personalZaloPending
 			row.FirstSeenAt = snapshot.CapturedAt
 			row.DecidedAt = nil
