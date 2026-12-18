@@ -51,6 +51,14 @@ describe('AgentMemoryList', () => {
     expect(wrapper.find('[data-testid="agent-memory-all"]').exists()).toBe(true)
   })
 
+  it('lets a manager archive, but not rewrite, someone else\'s personal memory', async () => {
+    mocks.get.mockResolvedValue({ data: { data: [memory({ mine: false, can_edit: false, can_archive: true })], total: 1, manager: true } })
+    const wrapper = shallowMount(AgentMemoryList, { props: { tenantId: 't1' }, global })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="agent-memory-edit-aaaaaaaa"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agent-memory-archive-aaaaaaaa"]').exists()).toBe(true)
+  })
+
   it('lists the memories of any of a profile\'s customer codes', async () => {
     mocks.get.mockResolvedValue({ data: { data: [], total: 0, manager: false } })
     const wrapper = shallowMount(AgentMemoryList, { props: { tenantId: 't1', customerCodes: ['S084', 'S085'], compact: true, limit: 20 }, global })

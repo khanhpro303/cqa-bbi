@@ -26,6 +26,14 @@ việc con cho" độc lập với thành viên Bộ điều phối.
 | Chủ / admin | Thêm: sửa **Giới hạn**; mở phiên chạy ở tab Phiên agent |
 | Agent nhận việc | Agent đang bật, runtime Native, phục vụ nhân viên (không phải bán hàng, không phải khách) |
 
+Agent làm việc **thay cho người giao việc** (người giao việc gốc của cả cây):
+
+- Mỗi lượt chạy kiểm tra lại người đó còn trong công ty và còn quyền AI Agents
+  (ghi). Mất quyền thì việc dừng hẳn, không gọi model.
+- Agent chỉ dùng tool có dữ liệu mà người đó được xem trên app: ví dụ không có
+  quyền Knowledge (đọc) thì việc giao không có `search_knowledge`. Bảng nhóm
+  tool → quyền ở `agents.ToolGroupPermission`; nhóm tool mới phải khai ở đó.
+
 Trong cửa sổ sửa agent, mục **Giao việc tiếp cho agent khác** chọn các agent mà
 agent này được chia việc con. Không chọn ai thì agent tự làm hết.
 

@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/agenttask"
@@ -60,20 +62,32 @@ func AgentTaskExec(cfg *config.Config) agenttask.Exec {
 			return agenttask.Outcome{}, fmt.Errorf("%w: native runtime unavailable", agents.ErrPermanent)
 		}
 		t := turn.Task
+		// The agent works for the person behind the tree: each run checks
+		// they still may give tasks, and keeps only the tools whose data
+		// the app would show them.
+		person, err := agentTaskPerson(ctx, t.TenantID, t.CreatedBy)
+		if err != nil {
+			return agenttask.Outcome{}, fmt.Errorf("load task assigner: %w", err)
+		}
+		if !person.may(models.PermAIAgentManagement, "w") {
+			return agenttask.Outcome{}, fmt.Errorf("%w: người giao việc không còn quyền giao việc cho AI", agents.ErrPermanent)
+		}
+		agent := turn.Agent
+		agent.Tools = agents.ToolsFor(agent.Tools, func(perm string) bool { return person.may(perm, "r") })
 		scope, err := engine.ResolvePrivateERPPermissions(ctx, t.TenantID)
 		if err != nil {
 			return agenttask.Outcome{}, fmt.Errorf("resolve task ERP permissions: %w", err)
 		}
 		scope.AgentTaskID = t.ID
 		scope.TurnID = "agent-task:" + t.ID + ":" + strconv.Itoa(t.Runs)
-		agents.Selection{Agent: turn.Agent}.ApplyTo(&scope)
+		agents.Selection{Agent: agent}.ApplyTo(&scope)
 		permission, err := engine.SignPermissionToken(scope, cfg.EncryptionKey)
 		if err != nil {
 			return agenttask.Outcome{}, err
 		}
 		ctx = agentsession.WithSource(ctx, agentsession.SourceTask)
 		res, err := rt.Run(ctx, agents.RunInput{
-			Agent: turn.Agent, Tier: agents.TierPrivate, SessionID: "agent-task:" + t.ID, SenderID: t.CreatedBy,
+			Agent: agent, Tier: agents.TierPrivate, SessionID: "agent-task:" + t.ID, SenderID: t.CreatedBy,
 			Input: turn.Input, SystemPrompt: turn.SystemPrompt, PermissionToken: permission,
 			AgentToken: agentTaskERPCredential(permission), Deadline: turn.Deadline,
 		})
@@ -82,6 +96,30 @@ func AgentTaskExec(cfg *config.Config) agenttask.Exec {
 			ReportedCostUSD: u.ReportedCostUSD}).UsageCostUSD()
 		return agenttask.Outcome{Text: res.Text, CostUSD: cost, SessionID: "run:" + agentsession.RunID(t.TenantID, permission)}, err
 	}
+}
+
+// agentTaskGrant is a person's workspace grant, read fresh for a task run.
+type agentTaskGrant struct{ role, permissions string }
+
+func (g agentTaskGrant) may(resource, action string) bool {
+	return g.role != "" && models.HasMemberPermission(g.role, g.permissions, resource, action)
+}
+
+// agentTaskPerson reads the grant of the person who gave a task tree; none
+// (the zero grant) when they are no longer a member of the workspace.
+func agentTaskPerson(ctx context.Context, tenantID, userID string) (agentTaskGrant, error) {
+	if db.DB == nil || userID == "" {
+		return agentTaskGrant{}, nil
+	}
+	var member models.UserTenant
+	err := db.DB.WithContext(ctx).Select("role", "permissions").Where("tenant_id = ? AND user_id = ?", tenantID, userID).Take(&member).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return agentTaskGrant{}, nil
+	}
+	if err != nil {
+		return agentTaskGrant{}, err
+	}
+	return agentTaskGrant{role: member.Role, permissions: member.Permissions}, nil
 }
 
 // AgentTasksAPI serves the "Giao việc" page: give tasks to agents, follow

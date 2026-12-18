@@ -252,3 +252,19 @@ func TestRuntimeAvailable(t *testing.T) {
 		t.Skip("a native runtime is registered in this build")
 	}
 }
+
+// Every tool group says which workspace permission a person needs before an
+// agent uses it for them, and ToolsFor drops what they lack.
+func TestToolGroupsNamePersonPermission(t *testing.T) {
+	for _, tool := range Catalog() {
+		if _, ok := ToolGroupPermission[tool.Group]; !ok {
+			t.Errorf("tool %s: group %q has no ToolGroupPermission entry", tool.Name, tool.Group)
+		}
+	}
+	tools := []string{"search_products", "search_knowledge", ToolReadAgentPlaybook, ToolCreateFile, ToolFinishTask, "no_such_tool"}
+	got := ToolsFor(tools, func(p string) bool { return p != "knowledge" })
+	want := []string{"search_products", ToolReadAgentPlaybook, ToolCreateFile, ToolFinishTask}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("ToolsFor = %v, want %v", got, want)
+	}
+}

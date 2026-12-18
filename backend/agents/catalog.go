@@ -194,6 +194,56 @@ func (a Agent) TaskTools() []string {
 	return out
 }
 
+// ToolGroupPermission is the workspace permission (models.Perm*) a person
+// needs before an agent uses a tool group on their behalf, as in a task they
+// give on the app: the agent may never read for someone what the app would
+// not show them. "" needs nothing more than giving the task. Every group
+// has an entry (a test checks), so a new group decides this when it is
+// added.
+var ToolGroupPermission = map[string]string{
+	ToolGroupProducts:       "",
+	ToolGroupOrders:         "orders",
+	ToolGroupDebt:           "crm",
+	ToolGroupCustomers:      "crm",
+	ToolGroupKiotViet:       "orders",
+	ToolGroupKnowledge:      "knowledge",
+	ToolGroupComplaints:     "cases",
+	ToolGroupReconciliation: "jobs",
+	ToolGroupSales:          "sales_missions",
+	ToolGroupInternalWork:   "",
+	ToolGroupTeamwork:       "",
+	ToolGroupMemory:         "",
+}
+
+// ToolPermission overrides ToolGroupPermission for one tool: the agent's
+// own guides (read_agent_playbook) are its instructions, not knowledge
+// documents.
+var ToolPermission = map[string]string{
+	ToolReadAgentPlaybook: "",
+}
+
+// ToolsFor keeps the tools a person may have an agent use for them: has
+// reports whether they hold a workspace permission (read). A tool outside
+// the catalog, or in a group without an entry, is dropped (fail closed).
+func ToolsFor(tools []string, has func(permission string) bool) []string {
+	out := make([]string, 0, len(tools))
+	for _, name := range tools {
+		t, ok := LookupTool(name)
+		if !ok {
+			continue
+		}
+		perm, known := ToolPermission[name]
+		if !known {
+			perm, known = ToolGroupPermission[t.Group]
+		}
+		if !known || (perm != "" && !has(perm)) {
+			continue
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
 // SalesRequiredTools are ticked on every sales agent and on no other agent.
 var SalesRequiredTools = []string{ToolSalesMissionAsk, ToolSalesMissionClose, ToolSalesMissionOffer}
 

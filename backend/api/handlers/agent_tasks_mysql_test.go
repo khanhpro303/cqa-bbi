@@ -30,10 +30,17 @@ func TestAgentTaskRunThroughERPMCPMySQL(t *testing.T) {
 	cfg := &config.Config{EncryptionKey: stockFixtureSigningKey}
 	ctx := context.Background()
 	t.Cleanup(func() {
-		for _, m := range []any{&models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.AgentTask{}, &models.ActivityLog{}} {
+		for _, m := range []any{&models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.AgentTask{}, &models.ActivityLog{}, &models.UserTenant{}} {
 			db.DB.Where("tenant_id = ?", tenant).Delete(m)
 		}
 	})
+	// Each run works for the person who gave the task: they are the owner.
+	if err := db.DB.FirstOrCreate(&models.User{ID: "user-1", Email: "user-1@example.com", PasswordHash: "x", Name: "Người giao"}, "id = ?", "user-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DB.Create(&models.UserTenant{UserID: "user-1", TenantID: tenant, Role: "owner"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	agent, err := agents.SaveAgent(ctx, tenant, "admin", agents.Agent{Key: "ke-toan", Name: "Kế toán", Audience: "staff",
 		Runtime: agents.RuntimeNative, Provider: "openai", Model: "gpt-5-mini", SystemPrompt: "Bạn là trợ lý.", IsActive: true, Tools: []string{"search_knowledge", agents.ToolLookupDebt, agents.ToolCreateFile}})
 	if err != nil {

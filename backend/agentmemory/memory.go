@@ -51,7 +51,7 @@ const (
 var (
 	ErrInvalid       = errors.New("agentmemory: invalid memory")
 	ErrNotFound      = errors.New("agentmemory: memory not found")
-	ErrCompanyScope  = errors.New("agentmemory: company memories need an owner or admin")
+	ErrCompanyScope  = errors.New("agentmemory: company memories need the AI configuration grant")
 	ErrForbidden     = errors.New("agentmemory: not allowed")
 	ErrTooMany       = errors.New("agentmemory: too many memories")
 	ErrNoIdentity    = errors.New("agentmemory: no staff identity")
@@ -68,10 +68,50 @@ type Viewer struct {
 	StaffIDs []string
 	// Name is how the AI and the app name the author.
 	Name string
-	// Manager: the viewer manages the tenant (owner or admin) and may teach
-	// and edit company memories. Resolved from the database, never trusted
-	// from a client.
+	// Manager: the viewer may teach and edit company memories, which shape
+	// every agent: the workspace owner, or an admin or member with the AI
+	// configuration write grant (CanTeachCompany). Resolved from the
+	// database, never trusted from a client.
 	Manager bool
+	// Customers are the customers whose memories the viewer reads besides
+	// their own: a memory about customers is company knowledge about them,
+	// so it follows who may see those customers.
+	Customers CustomerReach
+}
+
+// CustomerReach is which customers a viewer may see.
+type CustomerReach struct {
+	// All: every customer (CRM read in the app, or a staff turn whose ERP
+	// customer scope is "all").
+	All bool
+	// Codes are the customers of the CRM groups the person looks after.
+	Codes []string
+}
+
+// Allows reports whether the reach covers one of codes.
+func (r CustomerReach) Allows(codes []string) bool {
+	if r.All {
+		return true
+	}
+	for _, c := range codes {
+		if slices.Contains(r.Codes, c) {
+			return true
+		}
+	}
+	return false
+}
+
+// CanTeachCompany is who may teach, edit and archive company memories:
+// they reach every agent's prompt, so they take the AI configuration write
+// grant (the Owner always has it; an Admin needs it explicitly).
+func CanTeachCompany(role, permissions string) bool {
+	return models.HasMemberPermission(role, permissions, models.PermAIConfiguration, "w")
+}
+
+// ReadsAllCustomers is whether a workspace member sees every customer in
+// the app (CRM read).
+func ReadsAllCustomers(role, permissions string) bool {
+	return models.HasMemberPermission(role, permissions, models.PermCRM, "r")
 }
 
 // Valid reports whether v names someone.
@@ -87,9 +127,17 @@ func (v Viewer) owns(m models.AgentMemory) bool {
 	return (v.UserID != "" && m.OwnerUserID == v.UserID) || (m.OwnerStaffID != "" && slices.Contains(v.StaffIDs, m.OwnerStaffID))
 }
 
-// sees reports whether v reads m with their work.
+// sees reports whether v reads m with their work: their own memories, and
+// company memories about no customer or about a customer they may see. A
+// manager sees every company memory: they are the ones who keep them right.
 func (v Viewer) sees(m models.AgentMemory) bool {
-	return m.TenantID == v.TenantID && (m.Scope == models.AgentMemoryCompany || v.owns(m))
+	if m.TenantID != v.TenantID {
+		return false
+	}
+	if v.owns(m) {
+		return true
+	}
+	return m.Scope == models.AgentMemoryCompany && (len(m.CustomerCodes) == 0 || v.Manager || v.Customers.Allows(m.CustomerCodes))
 }
 
 // ViewerForTurn is the staff member of a signed private turn.
@@ -101,7 +149,19 @@ func ViewerForTurn(ctx context.Context, p *engine.GroupPermissionContext) (Viewe
 	if p.StaffID != "" {
 		v.StaffIDs = []string{p.StaffID}
 	}
-	v.Name, v.Manager = describeStaff(ctx, p.TenantID, p.StaffUserID, p.StaffID)
+	who := describeStaff(ctx, p.TenantID, p.StaffUserID, p.StaffID)
+	v.Name, v.Manager = who.name, who.teachesCompany
+	// A turn sees the customers its person sees in the app, or the turn's
+	// ERP customer scope when it is wider. The test console has no ERP
+	// grant (no groups): the app grant alone decides there.
+	v.Customers.All = who.readsAllCustomers
+	if !v.Customers.All && len(p.Groups) > 0 {
+		allowed, scope, _ := p.IsResourceAllowed("customers")
+		v.Customers.All = allowed && scope == "all"
+	}
+	if !v.Customers.All {
+		v.Customers.Codes = lookedAfterCodes(ctx, p.TenantID, staffIDsOf(ctx, p.TenantID, who.userID, v.StaffIDs))
+	}
 	return v, true
 }
 
@@ -120,48 +180,93 @@ func ViewerForUser(ctx context.Context, tenantID, userID string) (Viewer, error)
 	for _, s := range staff {
 		v.StaffIDs = append(v.StaffIDs, s.ID)
 	}
-	v.Name, v.Manager = describeStaff(ctx, tenantID, userID, "")
+	who := describeStaff(ctx, tenantID, userID, "")
+	v.Name, v.Manager, v.Customers.All = who.name, who.teachesCompany, who.readsAllCustomers
+	if !v.Customers.All {
+		v.Customers.Codes = lookedAfterCodes(ctx, tenantID, v.StaffIDs)
+	}
 	return v, nil
 }
 
-// describeStaff names the person and reports whether they manage the tenant.
-func describeStaff(ctx context.Context, tenantID, userID, staffID string) (string, bool) {
-	if db.DB == nil {
-		return "", false
+// staffIDsOf adds the Zalo staff records linked to userID to ids.
+func staffIDsOf(ctx context.Context, tenantID, userID string, ids []string) []string {
+	out := slices.Clone(ids)
+	if userID == "" || db.DB == nil {
+		return out
 	}
-	name := ""
+	var linked []string
+	db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Where("tenant_id = ? AND user_id = ? AND user_id <> ''", tenantID, userID).
+		Pluck("id", &linked)
+	for _, id := range linked {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// lookedAfterCodes are the customers of the CRM groups these staff records
+// look after.
+func lookedAfterCodes(ctx context.Context, tenantID string, staffIDs []string) []string {
+	if len(staffIDs) == 0 || db.DB == nil {
+		return nil
+	}
+	var groups []string
+	if err := db.DB.WithContext(ctx).Model(&models.CRMGroupEmployee{}).Where("zalo_whitelist_id IN ?", staffIDs).
+		Distinct().Pluck("group_id", &groups).Error; err != nil || len(groups) == 0 {
+		return nil
+	}
+	return NormalizeCodes(db.GetGroupCustomerCodes(tenantID, groups))
+}
+
+// staffGrant is who a memory viewer is and what the workspace lets them do.
+type staffGrant struct {
+	name, userID string
+	// teachesCompany: CanTeachCompany; readsAllCustomers: ReadsAllCustomers.
+	teachesCompany, readsAllCustomers bool
+}
+
+// describeStaff names the person and reads their workspace grants. Someone
+// who is not a member of the tenant (or no longer is) gets none.
+func describeStaff(ctx context.Context, tenantID, userID, staffID string) staffGrant {
+	var g staffGrant
+	if db.DB == nil {
+		return g
+	}
 	if staffID != "" {
 		// The staff record the signed turn already names: read by id only.
 		var staff struct{ Name, UserID string }
 		if db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Select("name", "user_id").
 			Where("id = ? AND tenant_id = ?", staffID, tenantID).Take(&staff).Error == nil {
-			name = strings.TrimSpace(staff.Name)
+			g.name = strings.TrimSpace(staff.Name)
 			if userID == "" {
 				userID = strings.TrimSpace(staff.UserID)
 			}
 		}
 	}
 	if userID == "" {
-		return name, false
+		return g
 	}
+	g.userID = userID
 	var user models.User
-	manager := false
-	if db.DB.WithContext(ctx).Select("id", "name", "email", "is_admin").Where("id = ?", userID).Take(&user).Error == nil {
-		if name == "" {
-			name = strings.TrimSpace(user.Name)
-		}
-		if name == "" {
-			name = strings.TrimSpace(user.Email)
-		}
-		manager = user.IsAdmin
+	if db.DB.WithContext(ctx).Select("id", "name", "email").Where("id = ?", userID).Take(&user).Error == nil && g.name == "" {
+		g.name = strings.TrimSpace(firstNonBlank(user.Name, user.Email))
 	}
 	var member models.UserTenant
 	if db.DB.WithContext(ctx).Where("tenant_id = ? AND user_id = ?", tenantID, userID).Take(&member).Error == nil {
-		manager = manager || member.Role == "owner" || member.Role == "admin"
-	} else {
-		manager = false // not a member of this tenant: never a company author
+		g.teachesCompany = CanTeachCompany(member.Role, member.Permissions)
+		g.readsAllCustomers = ReadsAllCustomers(member.Role, member.Permissions)
 	}
-	return name, manager
+	return g
+}
+
+func firstNonBlank(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // Note is a memory to write.
@@ -365,7 +470,7 @@ func Update(ctx context.Context, v Viewer, id string, n Note) (models.AgentMemor
 		Take(&m).Error; err != nil {
 		return m, ErrNotFound
 	}
-	if !v.mayChange(m) {
+	if !v.mayEdit(m) {
 		return m, ErrForbidden
 	}
 	content := clean(n.Content, MaxContentRunes+1)
@@ -444,8 +549,8 @@ func Forget(ctx context.Context, v Viewer, ref string) (models.AgentMemory, erro
 	return m, nil
 }
 
-// mayChange: a person changes their own memories; a manager changes company
-// memories and, from the app, anyone's.
+// mayChange: a person archives their own memories; a manager archives
+// company memories and anyone's (to take a wrong one out of use).
 func (v Viewer) mayChange(m models.AgentMemory) bool {
 	if m.TenantID != v.TenantID {
 		return false
@@ -453,8 +558,21 @@ func (v Viewer) mayChange(m models.AgentMemory) bool {
 	return v.owns(m) || v.Manager
 }
 
+// mayEdit: a person rewrites their own memories; a manager rewrites company
+// memories. Nobody rewrites another person's personal memory: it speaks
+// in that person's chats as what they taught.
+func (v Viewer) mayEdit(m models.AgentMemory) bool {
+	if m.TenantID != v.TenantID {
+		return false
+	}
+	return v.owns(m) || (v.Manager && m.Scope == models.AgentMemoryCompany)
+}
+
 // MayChange is mayChange for the app.
 func (v Viewer) MayChange(m models.AgentMemory) bool { return v.mayChange(m) }
+
+// MayEdit is mayEdit for the app.
+func (v Viewer) MayEdit(m models.AgentMemory) bool { return v.mayEdit(m) }
 
 // ShortID is how the AI names a memory.
 func ShortID(id string) string {
@@ -540,9 +658,11 @@ func Visible(ctx context.Context, v Viewer) ([]models.AgentMemory, error) {
 	if !v.Valid() {
 		return nil, nil
 	}
+	// The cache holds what the viewer owns plus company memories; what they
+	// may see of it (their customer reach) is applied on every read.
 	key := v.TenantID + "\x00" + v.UserID + "\x00" + strings.Join(v.StaffIDs, ",")
 	if list, ok := cache.get(v.TenantID, key); ok {
-		return list, nil
+		return slices.DeleteFunc(slices.Clone(list), func(m models.AgentMemory) bool { return !v.sees(m) }), nil
 	}
 	gen := cache.generation(v.TenantID)
 	cond, args := ownerSQL(v)
@@ -553,9 +673,8 @@ func Visible(ctx context.Context, v Viewer) ([]models.AgentMemory, error) {
 	if err != nil {
 		return nil, err
 	}
-	list = slices.DeleteFunc(list, func(m models.AgentMemory) bool { return !v.sees(m) })
 	cache.put(v.TenantID, key, gen, list)
-	return list, nil
+	return slices.DeleteFunc(slices.Clone(list), func(m models.AgentMemory) bool { return !v.sees(m) }), nil
 }
 
 // cache keeps Visible for a short while per viewer; a write in the tenant
