@@ -1408,6 +1408,7 @@ export class ZaloAccountPool {
     width?: number;
     height?: number;
     digest: string;
+    staffMemberIds?: string[];
   }, requestClosed: () => boolean = () => false): Promise<InternbotOrderDraftOutcome> {
     const instance = this.instances.get(accountId);
     const chatbot = instance?.chatbot;
@@ -1438,16 +1439,39 @@ export class ZaloAccountPool {
         if (requestClosed() || !this.canSendChatbotReply(accountId, instance)) return;
         const direct = input.threadType === 'user';
         if (!direct) {
-          let isMember: boolean;
-          try {
-            isMember = await hasGroupMembership(instance.api, input.groupId);
-          } catch {
-            outcome = 'roster_unavailable';
-            return;
-          }
-          if (!isMember) {
-            outcome = 'group_absent';
-            return;
+          if (input.staffMemberIds) {
+            let roster: GroupMembership | undefined;
+            try {
+              roster = (await readGroupMemberships(
+                instance.api, input.accountExternalId, [input.groupId], false, true,
+              )).groups[0];
+            } catch {
+              outcome = 'roster_unavailable';
+              return;
+            }
+            if (roster?.status !== 'ready' || !roster.members) {
+              outcome = 'roster_unavailable';
+              return;
+            }
+            const staff = new Set(input.staffMemberIds);
+            const memberIds = roster.members.map(({ id }) => id);
+            if (!memberIds.includes(input.accountExternalId) || memberIds.length < 2 ||
+                memberIds.some((id) => id !== input.accountExternalId && !staff.has(id))) {
+              outcome = 'group_absent';
+              return;
+            }
+          } else {
+            let isMember: boolean;
+            try {
+              isMember = await hasGroupMembership(instance.api, input.groupId);
+            } catch {
+              outcome = 'roster_unavailable';
+              return;
+            }
+            if (!isMember) {
+              outcome = 'group_absent';
+              return;
+            }
           }
         }
         const current = await this.store.getAccount(accountId);

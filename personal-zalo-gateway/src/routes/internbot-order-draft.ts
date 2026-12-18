@@ -20,6 +20,7 @@ interface OrderDraftBody {
   filename?: unknown;
   imageBase64?: unknown;
   caption?: unknown;
+  staffMemberIds?: unknown;
 }
 
 export function registerInternbotOrderDraftRoute(
@@ -27,9 +28,28 @@ export function registerInternbotOrderDraftRoute(
   store: GatewayStore,
   pool: ZaloAccountPool,
 ): void {
-  app.post('/api/v1/accounts/:accountId/orders/receipt', { bodyLimit: 3 << 20 }, async (request, reply) => {
+  registerReceiptRoute(app, store, pool, '/api/v1/accounts/:accountId/orders/receipt', false);
+}
+
+export function registerStaffNotificationRoutes(
+  app: FastifyInstance,
+  store: GatewayStore,
+  pool: ZaloAccountPool,
+): void {
+  registerReceiptRoute(app, store, pool, '/api/v1/accounts/:accountId/staff/receipt', true);
+  registerNoticeRoute(app, store, pool, '/api/v1/accounts/:accountId/staff/notice', true);
+}
+
+function registerReceiptRoute(
+  app: FastifyInstance,
+  store: GatewayStore,
+  pool: ZaloAccountPool,
+  path: string,
+  staffOnly: boolean,
+): void {
+  app.post(path, { bodyLimit: 3 << 20 }, async (request, reply) => {
     const { accountId } = request.params as { accountId: string };
-    const decoded = decodeOrderDraftBody((request.body ?? {}) as OrderDraftBody);
+    const decoded = decodeOrderDraftBody((request.body ?? {}) as OrderDraftBody, staffOnly);
     if (!decoded) return reply.status(400).send({ error: 'invalid_internbot_order_draft' });
 
     const account = await store.getAccount(accountId);
@@ -74,6 +94,7 @@ interface OrderNoticeBody {
   userId?: unknown;
   deliveryId?: unknown;
   text?: unknown;
+  staffMemberIds?: unknown;
 }
 
 const maxNoticeCharacters = 4_000;
@@ -86,9 +107,19 @@ export function registerOrderNoticeRoute(
   store: GatewayStore,
   pool: ZaloAccountPool,
 ): void {
-  app.post('/api/v1/accounts/:accountId/orders/notice', { bodyLimit: 64 << 10 }, async (request, reply) => {
+  registerNoticeRoute(app, store, pool, '/api/v1/accounts/:accountId/orders/notice', false);
+}
+
+function registerNoticeRoute(
+  app: FastifyInstance,
+  store: GatewayStore,
+  pool: ZaloAccountPool,
+  path: string,
+  staffOnly: boolean,
+): void {
+  app.post(path, { bodyLimit: 64 << 10 }, async (request, reply) => {
     const { accountId } = request.params as { accountId: string };
-    const decoded = decodeOrderNoticeBody((request.body ?? {}) as OrderNoticeBody);
+    const decoded = decodeOrderNoticeBody((request.body ?? {}) as OrderNoticeBody, staffOnly);
     if (!decoded) return reply.status(400).send({ error: 'invalid_order_notice' });
 
     const account = await store.getAccount(accountId);
@@ -137,9 +168,17 @@ function orderThread(body: { groupId?: unknown; userId?: unknown; accountExterna
   return { threadType: hasUser ? 'user' as const : 'group' as const, threadId };
 }
 
-export function decodeOrderNoticeBody(body: OrderNoticeBody) {
+function staffMemberIds(body: { staffMemberIds?: unknown; accountExternalId?: unknown }, group: boolean): string[] | null {
+  if (!group || !Array.isArray(body.staffMemberIds) || body.staffMemberIds.length === 0 || body.staffMemberIds.length > 1_000 ||
+      body.staffMemberIds.some((id) => typeof id !== 'string' || !zaloId.test(id) || id === body.accountExternalId) ||
+      new Set(body.staffMemberIds).size !== body.staffMemberIds.length) return null;
+  return [...body.staffMemberIds].sort();
+}
+
+export function decodeOrderNoticeBody(body: OrderNoticeBody, staffOnly = false) {
   const thread = orderThread(body);
-  if (!thread ||
+  const staff = staffOnly ? staffMemberIds(body, thread?.threadType === 'group') : undefined;
+  if (!thread || (staffOnly && !staff) ||
       typeof body.tenantId !== 'string' || body.tenantId.length < 1 || body.tenantId.length > 128 ||
       typeof body.channelId !== 'string' || body.channelId.length < 1 || body.channelId.length > 128 ||
       typeof body.accountExternalId !== 'string' || !zaloId.test(body.accountExternalId) ||
@@ -155,17 +194,20 @@ export function decodeOrderNoticeBody(body: OrderNoticeBody) {
     accountExternalId: body.accountExternalId,
     groupId: thread.threadId,
     deliveryId: body.deliveryId,
+    ...(staff ? { staffOnly: true } : {}),
     ...(thread.threadType === 'user' ? { threadType: 'user' } : {}),
   })).digest('hex');
   return {
     tenantId: body.tenantId, channelId: body.channelId, accountExternalId: body.accountExternalId,
     groupId: thread.threadId, threadType: thread.threadType, deliveryId: body.deliveryId, caption: body.text, digest,
+    ...(staff ? { staffMemberIds: staff } : {}),
   };
 }
 
-function decodeOrderDraftBody(body: OrderDraftBody) {
+function decodeOrderDraftBody(body: OrderDraftBody, staffOnly = false) {
   const thread = orderThread(body);
-  if (!thread ||
+  const staff = staffOnly ? staffMemberIds(body, thread?.threadType === 'group') : undefined;
+  if (!thread || (staffOnly && !staff) ||
       typeof body.tenantId !== 'string' || body.tenantId.length < 1 || body.tenantId.length > 128 ||
       typeof body.channelId !== 'string' || body.channelId.length < 1 || body.channelId.length > 128 ||
       typeof body.accountExternalId !== 'string' || !zaloId.test(body.accountExternalId) ||
@@ -192,11 +234,12 @@ function decodeOrderDraftBody(body: OrderDraftBody) {
     deliveryId: body.deliveryId,
     filename: body.filename,
     caption: body.caption,
+    ...(staff ? { staffOnly: true } : {}),
     ...(thread.threadType === 'user' ? { threadType: 'user' } : {}),
   })).digest('hex');
   return {
     tenantId: body.tenantId, channelId: body.channelId, accountExternalId: body.accountExternalId,
     groupId: thread.threadId, threadType: thread.threadType, deliveryId: body.deliveryId, filename: body.filename, caption: body.caption,
-    image, width, height, digest,
+    image, width, height, digest, ...(staff ? { staffMemberIds: staff } : {}),
   };
 }

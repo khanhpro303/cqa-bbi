@@ -441,6 +441,9 @@ func DeleteJob(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "job_not_found"})
 		return
 	}
+	if job.JobType == "chatbot_toggle" && !canManagePersonalZaloBotMode(c) && !allowChatbotSchedule(c, job.InputChannelIDs, false) {
+		return
+	}
 
 	if isPromotionJob(job.JobType) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": promotionJobManagedMessage})
@@ -800,6 +803,9 @@ func CancelJob(c *gin.Context) {
 	var job models.Job
 	if err := db.DB.Where("id = ? AND tenant_id = ?", jobID, tenantID).First(&job).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "job_not_found"})
+		return
+	}
+	if job.JobType == "chatbot_toggle" && !canManagePersonalZaloBotMode(c) && !allowChatbotSchedule(c, job.InputChannelIDs, false) {
 		return
 	}
 

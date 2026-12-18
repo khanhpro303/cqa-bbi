@@ -1,5 +1,5 @@
 <template>
-  <v-menu v-if="store.count > 0" location="bottom end" :close-on-content-click="false">
+  <v-menu v-if="store.count > 0 && store.currentTenantId === route.params.tenantId" location="bottom end" :close-on-content-click="false">
     <template #activator="{ props }">
       <v-btn icon variant="text" :size="size" v-bind="props" :title="$t('campaign_warning_bell_title')">
         <v-badge :content="store.count" color="error" floating>
@@ -14,15 +14,15 @@
         {{ $t('campaign_warning_bell_title') }}
       </v-card-title>
       <v-divider />
-      <v-list density="compact" lines="two">
+      <v-list density="compact" :lines="false">
         <v-list-item
           v-for="w in store.warnings"
           :key="w.campaignId"
           @click="goToCampaign(w.campaignId)"
         >
-          <v-list-item-title class="font-weight-medium">{{ w.campaignName }}</v-list-item-title>
-          <v-list-item-subtitle>
-            {{ $t('campaign_warning_channel_off', { channel: w.channelName + ' · ' + channelTypeLabel(w.channelType, $t) }) }}
+          <v-list-item-title class="font-weight-medium text-wrap text-break">{{ w.campaignName }}</v-list-item-title>
+          <v-list-item-subtitle class="text-wrap text-break">
+            {{ $t('campaign_warning_channel_off', { type: $t(w.channelTypeKey), channel: w.channelName }) }}
           </v-list-item-subtitle>
           <template #append>
             <v-icon size="18" color="grey">mdi-chevron-right</v-icon>
@@ -34,7 +34,6 @@
 </template>
 
 <script setup lang="ts">
-import { channelTypeLabel } from '../utils/channel'
 import { useRoute, useRouter } from 'vue-router'
 import { useCampaignWarningsStore } from '../stores/campaignWarnings'
 

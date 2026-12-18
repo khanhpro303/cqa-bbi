@@ -40,16 +40,17 @@ var (
 )
 
 type groupNotice struct {
-	TenantID          string `json:"tenantId"`
-	ChannelID         string `json:"channelId"`
-	AccountExternalID string `json:"accountExternalId"`
-	GroupID           string `json:"groupId,omitempty"`
-	DeliveryID        string `json:"deliveryId"`
-	UserID            string `json:"userId,omitempty"`
-	Text              string `json:"text,omitempty"`
-	Filename          string `json:"filename,omitempty"`
-	ImageBase64       string `json:"imageBase64,omitempty"`
-	Caption           string `json:"caption,omitempty"`
+	TenantID          string   `json:"tenantId"`
+	ChannelID         string   `json:"channelId"`
+	AccountExternalID string   `json:"accountExternalId"`
+	GroupID           string   `json:"groupId,omitempty"`
+	DeliveryID        string   `json:"deliveryId"`
+	UserID            string   `json:"userId,omitempty"`
+	Text              string   `json:"text,omitempty"`
+	Filename          string   `json:"filename,omitempty"`
+	ImageBase64       string   `json:"imageBase64,omitempty"`
+	Caption           string   `json:"caption,omitempty"`
+	StaffMemberIDs    []string `json:"staffMemberIds,omitempty"`
 }
 
 // SendGroupNotice sends text to a group that the caller has checked is an
@@ -61,23 +62,41 @@ func SendGroupNotice(ctx context.Context, cfg *config.Config, channel models.Cha
 
 // SendStaffText expects a validated internal group or an active whitelist entry.
 func SendStaffText(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, text string) error {
+	return sendStaffText(ctx, cfg, channel, recipient, isGroup, deliveryKey, text, false)
+}
+
+// SendVerifiedGroupNotice requires a fresh gateway roster containing only linked staff.
+func SendVerifiedGroupNotice(ctx context.Context, cfg *config.Config, channel models.Channel, groupID, deliveryKey, text string) error {
+	return sendStaffText(ctx, cfg, channel, groupID, true, deliveryKey, text, true)
+}
+
+func sendStaffText(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, text string, verifyRoster bool) error {
 	text = strings.TrimSpace(text)
 	if text == "" || strings.ContainsRune(text, '\x00') || utf8.RuneCountInString(text) > maxGroupNoticeRunes {
 		return errors.New("invalid personal Zalo notice")
 	}
-	return sendStaffPart(ctx, cfg, channel, recipient, isGroup, deliveryKey, "notice", groupNotice{Text: text})
+	return sendStaffPart(ctx, cfg, channel, recipient, isGroup, deliveryKey, "notice", groupNotice{Text: text}, verifyRoster)
 }
 
 // SendStaffImage uses the same account and delivery checks for PNG reports and order pages.
 func SendStaffImage(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, filename string, png []byte, caption string) error {
+	return sendStaffImage(ctx, cfg, channel, recipient, isGroup, deliveryKey, filename, png, caption, false)
+}
+
+// SendVerifiedGroupImage applies the same fresh roster check as a text notice.
+func SendVerifiedGroupImage(ctx context.Context, cfg *config.Config, channel models.Channel, groupID, deliveryKey, filename string, png []byte, caption string) error {
+	return sendStaffImage(ctx, cfg, channel, groupID, true, deliveryKey, filename, png, caption, true)
+}
+
+func sendStaffImage(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, filename string, png []byte, caption string, verifyRoster bool) error {
 	caption = strings.TrimSpace(caption)
 	if len(png) == 0 || len(png) > 2<<20 || !strings.HasSuffix(filename, ".png") || caption == "" {
 		return errors.New("invalid personal Zalo image")
 	}
-	return sendStaffPart(ctx, cfg, channel, recipient, isGroup, deliveryKey, "receipt", groupNotice{Filename: filename, ImageBase64: base64.StdEncoding.EncodeToString(png), Caption: caption})
+	return sendStaffPart(ctx, cfg, channel, recipient, isGroup, deliveryKey, "receipt", groupNotice{Filename: filename, ImageBase64: base64.StdEncoding.EncodeToString(png), Caption: caption}, verifyRoster)
 }
 
-func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, kind string, part groupNotice) error {
+func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, kind string, part groupNotice, verifyRoster bool) error {
 	if channel.ChannelType != "personal_zalo_import" || !channel.IsActive || channel.TenantID == "" || channel.ID == "" ||
 		!zaloNoticeID.MatchString(channel.ExternalID) || !zaloNoticeID.MatchString(recipient) || recipient == channel.ExternalID || strings.TrimSpace(deliveryKey) == "" {
 		return errors.New("invalid personal Zalo staff destination")
@@ -95,6 +114,17 @@ func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Chann
 
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	route := "/orders/"
+	if verifyRoster {
+		if _, err := ValidateGroup(ctx, channel, recipient, nil); err != nil {
+			return err
+		}
+		part.StaffMemberIDs, err = verifiedStaffMemberIDs(ctx, channel)
+		if err != nil {
+			return err
+		}
+		route = "/staff/"
+	}
 	accountID, err := findNoticeAccount(ctx, baseURL, secret, channel)
 	if err != nil {
 		return err
@@ -119,7 +149,7 @@ func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Chann
 	if err != nil {
 		return err
 	}
-	resp, err := requestNoticeGateway(ctx, http.MethodPost, baseURL+"/api/v1/accounts/"+url.PathEscape(accountID)+"/orders/"+kind, secret, bytes.NewReader(payload))
+	resp, err := requestNoticeGateway(ctx, http.MethodPost, baseURL+"/api/v1/accounts/"+url.PathEscape(accountID)+route+kind, secret, bytes.NewReader(payload))
 	if err != nil {
 		// A transport error can occur after the gateway has accepted the notice.
 		return fmt.Errorf("%w: gateway request failed", ErrUnconfirmed)
@@ -197,7 +227,7 @@ func noticeResponseError(resp *http.Response) error {
 		switch response.Error {
 		case "delivery_id_conflict":
 			return fmt.Errorf("%w: %v", ErrUnconfirmed, detail)
-		case "order_notice_transport_unavailable", "account_not_connected", "group_roster_unavailable":
+		case "order_notice_transport_unavailable", "account_not_connected", "group_roster_unavailable", "supervisor_roster_unavailable":
 			if status == http.StatusServiceUnavailable {
 				return detail
 			}

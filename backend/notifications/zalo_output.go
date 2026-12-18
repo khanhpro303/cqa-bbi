@@ -120,24 +120,17 @@ func (n *personalGroupNotifier) HealthCheck(ctx context.Context) error {
 }
 
 func (n *personalGroupNotifier) Send(ctx context.Context, subject, body string) error {
-	// A report can contain multiple messages. Recheck eligibility for each part.
-	if err := n.HealthCheck(ctx); err != nil {
-		return err
-	}
 	key := n.key
 	if key == "" {
 		key = "notification:" + pkg.NewUUID()
 	}
-	return personalzaloalerts.SendGroupNotice(ctx, n.cfg, n.channel, n.groupID, key, strings.TrimSpace(subject+"\n\n"+body))
+	return personalzaloalerts.SendVerifiedGroupNotice(ctx, n.cfg, n.channel, n.groupID, key, strings.TrimSpace(subject+"\n\n"+body))
 }
 
 func (n *personalGroupNotifier) SendImage(ctx context.Context, image []byte, filename string) error {
-	if err := n.HealthCheck(ctx); err != nil {
-		return err
-	}
 	key := n.key
 	if key == "" {
 		key = "notification:" + pkg.NewUUID()
 	}
-	return personalzaloalerts.SendStaffImage(ctx, n.cfg, n.channel, n.groupID, true, key+":"+filename, filename, image, strings.TrimSuffix(filename, ".png"))
+	return personalzaloalerts.SendVerifiedGroupImage(ctx, n.cfg, n.channel, n.groupID, key+":"+filename, filename, image, strings.TrimSuffix(filename, ".png"))
 }

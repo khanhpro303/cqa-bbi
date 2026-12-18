@@ -59,13 +59,31 @@ func TestSePayPersonalGroupMySQL(t *testing.T) {
 	})
 	approval := models.PersonalZaloThreadApproval{ChannelID: ch.ID, AccountExternalID: ch.ExternalID, ThreadType: "group", ThreadID: "700101", DisplayName: "Internal", Status: "approved", Present: true, FirstSeenAt: time.Now()}
 	must(db.DB.Create(&approval).Error)
-	posts := make(chan map[string]string, 4)
+	staff := models.User{ID: pkg.NewUUID(), Email: pkg.NewUUID() + "@example.test", Name: "Linked staff", PasswordHash: "fixture"}
+	must(db.DB.Create(&staff).Error)
+	membership := models.UserTenant{UserID: staff.ID, TenantID: tenant, Role: "member"}
+	must(db.DB.Create(&membership).Error)
+	entry := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: ch.ID, UserID: staff.ID, ZaloUserID: "700201", Status: "active"}
+	must(db.DB.Create(&entry).Error)
+	t.Cleanup(func() {
+		db.DB.Delete(&entry)
+		db.DB.Delete(&membership)
+		db.DB.Delete(&staff)
+	})
+	type notice struct {
+		GroupID        string   `json:"groupId"`
+		ChannelID      string   `json:"channelId"`
+		DeliveryID     string   `json:"deliveryId"`
+		Text           string   `json:"text"`
+		StaffMemberIDs []string `json:"staffMemberIds"`
+	}
+	posts := make(chan notice, 4)
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/v1/accounts":
 			fmt.Fprintf(w, `{"accounts":[{"id":"bound","tenantId":"%s","channelId":"%s","accountExternalId":"700001","zaloUid":"700001","status":"connected"}]}`, tenant, ch.ID)
-		case "POST /api/v1/accounts/bound/orders/notice":
-			var body map[string]string
+		case "POST /api/v1/accounts/bound/staff/notice":
+			var body notice
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Error(err)
 			}
@@ -107,11 +125,17 @@ func TestSePayPersonalGroupMySQL(t *testing.T) {
 		t.Fatalf("expected a single notice, got %d, %+v", len(posts), row)
 	}
 	post := <-posts
-	if post["groupId"] != approval.ThreadID || post["channelId"] != ch.ID || len(post["deliveryId"]) != 64 || post["text"] == "" {
+	if post.GroupID != approval.ThreadID || post.ChannelID != ch.ID || len(post.DeliveryID) != 64 || post.Text == "" ||
+		len(post.StaffMemberIDs) != 1 || post.StaffMemberIDs[0] != entry.ZaloUserID {
 		t.Fatalf("bad payload %+v", post)
 	}
 	dest, err := notifications.ResolveDestination(ctx, tenant, out)
 	must(err)
+	must(db.DB.Delete(&membership).Error)
+	if dest.Notifier.Send(ctx, "", "staff removed") == nil || len(posts) != 0 {
+		t.Fatal("unlinked staff still usable")
+	}
+	must(db.DB.Create(&membership).Error)
 	must(db.DB.Model(&approval).Update("present", false).Error)
 	if dest.Notifier.Send(ctx, "", "revoked") == nil || notifications.ValidateZaloOutputs(ctx, tenant, string(raw)) == nil || len(posts) != 0 {
 		t.Fatal("revoked approval still usable")

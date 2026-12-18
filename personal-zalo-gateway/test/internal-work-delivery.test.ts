@@ -249,3 +249,26 @@ test('group assignment verifies every member again before sending media', async 
   assert.equal((await pool.sendInternalWork(account.id, { ...media, deliveryId: 'file-2' })).status, 'binding_mismatch');
   assert.equal(send.mock.callCount(), 1);
 });
+
+test('staff notices and PNGs check the complete live roster before sending', async (t) => {
+  const send = t.mock.fn(async () => ({}));
+  const members = ['10001', '20002', '99999'];
+  const { pool, account } = await connected(t, send, members);
+  const input = {
+    ...binding, groupId: '30003', deliveryId: 'c'.repeat(64), digest: 'b'.repeat(64),
+    caption: 'Confidential notice', staffMemberIds: ['20002', '40004'],
+  };
+  const image = { ...input, deliveryId: 'd'.repeat(64), image: png, filename: 'report.png', width: 1, height: 1 };
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'group_absent');
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, image), 'group_absent');
+  members[2] = 'incomplete';
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, image), 'roster_unavailable');
+  assert.equal(send.mock.callCount(), 0);
+  members.pop();
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'sent');
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'sent');
+  assert.equal(send.mock.callCount(), 1);
+  members.push('99999');
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, image), 'group_absent');
+  assert.equal(send.mock.callCount(), 1);
+});

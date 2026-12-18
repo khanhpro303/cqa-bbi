@@ -226,3 +226,21 @@ func ApprovedPeer(ctx context.Context, ch models.Channel, uid string) bool {
 	return db.DB.WithContext(ctx).Model(&models.PersonalZaloThreadApproval{}).
 		Where("channel_id=? AND account_external_id=? AND thread_id=? AND thread_type=? AND status=? AND present=?", ch.ID, ch.ExternalID, uid, "user", "approved", true).Count(&n).Error == nil && n == 1
 }
+
+// verifiedStaffMemberIDs links current channel staff to tenant memberships.
+func verifiedStaffMemberIDs(ctx context.Context, channel models.Channel) ([]string, error) {
+	var ids []string
+	err := db.DB.WithContext(ctx).Table("zalo_whitelist AS entry").
+		Joins("JOIN user_tenants AS staff ON staff.tenant_id = entry.tenant_id AND staff.user_id = entry.user_id").
+		Where("entry.tenant_id = ? AND entry.channel_id = ? AND entry.status = ?", channel.TenantID, channel.ID, "active").
+		Where("entry.zalo_user_id <> ? AND REGEXP_LIKE(entry.zalo_user_id, ?, 'c')", channel.ExternalID, personalZaloID.String()).
+		Distinct("entry.zalo_user_id").Order("entry.zalo_user_id").
+		Limit(1001).Pluck("entry.zalo_user_id", &ids).Error
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 || len(ids) > 1000 {
+		return nil, errors.New("unable to verify staff for the personal Zalo group")
+	}
+	return ids, nil
+}
