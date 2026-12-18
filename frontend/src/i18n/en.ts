@@ -365,6 +365,8 @@ export default {
   channel_zalo_account_id: 'Zalo Account ID',
   channel_zalo_account_id_hint: 'Can be left blank on the first sync',
   channel_assigned_user: 'Responsible Person',
+  channel_confirm_group_members: 'I confirm that only staff belong to the groups below.',
+  channel_assignments_load_error: 'Unable to load assignments. Try again before editing.',
   channel_no_assignments: 'No assignments yet.',
   channel_save_assignments: 'Save Assignments',
 

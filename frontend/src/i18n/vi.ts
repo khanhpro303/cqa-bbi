@@ -364,6 +364,8 @@ export default {
   channel_zalo_account_id: 'Mã tài khoản Zalo',
   channel_zalo_account_id_hint: 'Có thể để trống ở lần đồng bộ đầu tiên',
   channel_assigned_user: 'Nhân sự phụ trách',
+  channel_confirm_group_members: 'Tôi xác nhận các nhóm dưới đây chỉ có nhân viên.',
+  channel_assignments_load_error: 'Không tải được danh sách phân công. Hãy thử lại trước khi chỉnh sửa.',
   channel_no_assignments: 'Chưa có phân công nào.',
   channel_save_assignments: 'Lưu phân công',
 

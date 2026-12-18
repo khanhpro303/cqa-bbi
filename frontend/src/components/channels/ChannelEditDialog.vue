@@ -236,16 +236,20 @@
 
       <footer class="channel-editor__footer">
         <div class="channel-editor__messages">
-          <v-checkbox
-            v-if="canManageBotMode && unconfirmedPersonalGroupIds.length"
-            v-model="personalGroupsStaffOnly"
-            :label="$t('personal_zalo_alert_confirm_staff_only', { groups: unconfirmedPersonalGroupNames })"
-            :disabled="saving"
-            density="compact"
-            hide-details
-            data-testid="personal-zalo-alert-confirm-staff-only"
-          />
-          <v-alert v-if="saveError" role="alert" type="error" variant="tonal" density="compact">
+          <template v-if="canManageBotMode && unconfirmedPersonalGroupIds.length">
+            <v-checkbox
+              v-model="personalGroupsStaffOnly"
+              :label="$t('personal_zalo_alert_confirm_staff_only', { groups: unconfirmedPersonalGroupNames })"
+              :disabled="saving"
+              density="compact"
+              hide-details
+              data-testid="personal-zalo-alert-confirm-staff-only"
+            >
+              <template #label>{{ $t('channel_confirm_group_members') }}</template>
+            </v-checkbox>
+            <div class="confirmation-groups" tabindex="0">{{ unconfirmedPersonalGroupNames }}</div>
+          </template>
+          <v-alert v-if="saveError" role="alert" tabindex="0" type="error" variant="tonal" density="compact">
             {{ saveError }}
           </v-alert>
         </div>
@@ -802,12 +806,29 @@ async function saveEdit() {
 
 .channel-editor__messages {
   flex: 1 1 auto;
-  max-height: 20dvh;
-  overflow-y: auto;
   overflow-wrap: anywhere;
   min-width: 0;
 }
 
+/* Long group names must not push the checkbox or the save error out of view. */
+.channel-editor__messages :deep(.v-label) {
+  font-size: .8125rem;
+  line-height: 1.35;
+}
+.confirmation-groups {
+  margin: 0 0 4px 40px;
+  max-height: 7dvh;
+  overflow-y: auto;
+  color: var(--cqa-muted);
+  font-size: .8125rem;
+  line-height: 1.35;
+}
+.channel-editor__messages .v-alert {
+  max-height: max(54px, 12dvh);
+  overflow-y: auto;
+  font-size: .8125rem;
+  padding: 6px 10px;
+}
 .channel-editor__actions {
   flex: 0 0 auto;
   min-height: 46px;
@@ -881,26 +902,20 @@ async function saveEdit() {
   .channel-editor__header { min-height: 48px; padding-block: 6px; }
   .channel-editor__avatar-wrap, .channel-editor__eyebrow { display: none; }
   .channel-editor__footer { padding-block: 4px; }
-  .channel-editor__messages { max-height: 14dvh; }
+  .confirmation-groups { max-height: 1.35em; }
+  .channel-editor__footer { flex-direction: row; align-items: center; }
 }
 @media (prefers-reduced-motion: reduce) {
   .channel-editor :deep(.v-window__container), .channel-editor :deep(.v-window-item),
   .channel-editor :deep(.v-tab__slider) { transition: none !important; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .channel-editor__panel {
-    animation: channel-panel-in 180ms ease-out both;
-  }
-
   .channel-editor__avatar-wrap {
     animation: channel-avatar-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   }
 }
 
-@keyframes channel-panel-in {
-  from { opacity: 0; transform: translateY(5px); }
-  to { opacity: 1; transform: translateY(0); }
-}
+.channel-editor__panel[class*="-leave-active"] { pointer-events: none; }
 
 @keyframes channel-avatar-in {
   from { opacity: 0; transform: scale(0.9) rotate(-4deg); }

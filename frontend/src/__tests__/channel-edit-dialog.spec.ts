@@ -234,6 +234,112 @@ it('refreshes stale Internbot metadata before opening approvals from the global 
 const editButton = 'button[aria-label="' + en.edit_channel + '"]'
 const field = (label: string) => '[aria-label="' + label + '"]'
 
+it('waits for the assignment list before allowing an intentional clear', async () => {
+  const get = api.get.getMockImplementation()!
+  let finish!: () => void
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  api.get.mockImplementation(async (url: string) => {
+    if (!url.endsWith('/account-owners')) return get(url)
+    await pending
+    return { data: { account_owners: [{ account_external_id: 'assigned', user_id: 'u1' }] } }
+  })
+  const { wrapper } = await mountPage(true, true, undefined, 'admin', '#personal-zalo-staff')
+  const people = wrapper.get('#channel-panel-people')
+  expect(people.text()).not.toContain(en.channel_save_assignments)
+  expect(people.text()).not.toContain(en.channel_no_assignments)
+  expect(wrapper.text()).not.toContain(en.personal_zalo_start_connect)
+  expect(api.put).not.toHaveBeenCalled()
+  finish()
+  await flushPromises()
+  expect(people.get<HTMLInputElement>(field(en.channel_zalo_account_id)).element.value).toBe('assigned')
+  await people.get('.owner-row button').trigger('click')
+  await people.findAll('button').find(b => b.text() === en.channel_save_assignments)!.trigger('click')
+  await flushPromises()
+  expect(api.put).toHaveBeenCalledExactlyOnceWith(channelPath + '/account-owners', { account_owners: [] })
+})
+
+it.each(['/users', '/account-owners'])('prevents empty saves after %s fails and keeps gateway status available', async endpoint => {
+  const get = api.get.getMockImplementation()!
+  let failing = true
+  api.get.mockImplementation(async (url: string) => {
+    if (failing && url.endsWith(endpoint)) throw new Error('failed to load')
+    return get(url)
+  })
+  const { wrapper } = await mountPage(true)
+  const people = wrapper.get('#channel-panel-people')
+  expect(people.text()).not.toContain(en.channel_save_assignments)
+  expect(people.text()).not.toContain(en.channel_no_assignments)
+  expect(wrapper.text()).toContain(en.personal_zalo_start_connect)
+  failing = false
+  await people.findAll('button').find(b => b.text() === en.retry)!.trigger('click')
+  await flushPromises()
+  expect(people.text()).toContain(en.channel_save_assignments)
+  expect(api.put).not.toHaveBeenCalled()
+})
+
+it('does not report a failed write or allow a duplicate save when only the refresh fails', async () => {
+  const { wrapper } = await mountPage(true)
+  const people = wrapper.get('#channel-panel-people')
+  const get = api.get.getMockImplementation()!
+  api.get.mockImplementation(async (url: string) => {
+    if (url.endsWith('/account-owners')) throw new Error('failed to refresh')
+    return get(url)
+  })
+  await people.findAll('button').find(b => b.text() === en.channel_save_assignments)!.trigger('click')
+  await flushPromises()
+  expect(api.put).toHaveBeenCalledTimes(1)
+  expect(wrapper.text()).toContain(en.save_assignments_success)
+  expect(wrapper.text()).not.toContain(en.save_assignments_failed)
+  expect(people.text()).toContain(en.channel_assignments_load_error)
+  expect(people.text()).not.toContain(en.channel_save_assignments)
+})
+
+it('shows the gateway and assignments read-only without offering write actions to viewers', async () => {
+  const get = api.get.getMockImplementation()!
+  api.get.mockImplementation(async (url: string) => url.endsWith('/account-owners')
+    ? { data: { account_owners: [{ account_external_id: 'assigned', user_id: 'u1' }] } }
+    : get(url))
+  const { wrapper } = await mountPage(true, false)
+  expect(wrapper.get<HTMLInputElement>(field(en.channel_zalo_account_id)).element.readOnly).toBe(true)
+  expect(wrapper.get(field(en.channel_assigned_user)).attributes()).toHaveProperty('readonly')
+  expect(wrapper.text()).not.toContain(en.personal_zalo_start_connect)
+  expect(wrapper.text()).not.toContain(en.channel_add_owner_row)
+  expect(wrapper.text()).not.toContain(en.channel_save_assignments)
+  expect(wrapper.find('.owner-row button').exists()).toBe(false)
+  expect(wrapper.find('.channel-actions').exists()).toBe(false)
+})
+
+it.each([['member', false], ['owner', true], ['admin', true]] as const)(
+  'shows the destructive menu only with delete permission for %s', async (role, canDelete) => {
+    const { wrapper } = await mountPage(true, true, undefined, role)
+    expect(wrapper.find(editButton).exists()).toBe(true)
+    expect(wrapper.find('v-menu').exists()).toBe(canDelete)
+  },
+)
+
+it.each(['connecting', 'disconnected', 'unconfigured'] as const)('renders consistent gateway actions for %s', async status => {
+  const get = api.get.getMockImplementation()!
+  api.get.mockImplementation(async (url: string) => url.endsWith('/personal-zalo-gateway')
+    ? { data: status === 'unconfigured'
+      ? { gateway_configured: false, gateway_reachable: false, account_exists: false, next_action: 'configure_gateway' }
+      : { gateway_configured: true, gateway_reachable: true, account_exists: true,
+        next_action: status === 'connecting' ? 'wait_for_connection' : 'reconnect',
+        account: { id: 'a', status, last_error: status === 'disconnected' ? 'Session offline' : '' } } }
+    : get(url))
+  const { wrapper } = await mountPage(true)
+  const copy = wrapper.get('.connection').text()
+  expect(copy).not.toContain(en.personal_zalo_start_connect)
+  if (status === 'connecting') {
+    expect(copy).toContain(en.gateway_body_reconnecting)
+    expect(copy).not.toContain(en.gateway_alert_fallback)
+  } else if (status === 'disconnected') {
+    expect(copy.match(/Session offline/g)).toHaveLength(1)
+    expect(copy).toContain(en.personal_zalo_reconnect)
+  } else {
+    expect(copy).toContain(en.gateway_alert_unconfigured)
+  }
+})
+
 describe.each([false, true])('channel editor on detail page = %s', (detail) => {
   it('opens the same five tabs and saves sync, session, handover, complaint and internal work settings', async () => {
     const { wrapper, channelStore } = await mountPage(detail)

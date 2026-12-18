@@ -19,14 +19,14 @@
             </span>
           </div>
         </div>
-        <div v-if="authStore.canEdit('channels')" class="channel-actions">
+        <div v-if="canEditChannel" class="channel-actions">
           <v-btn variant="tonal" prepend-icon="mdi-connection" size="small" :loading="testing"
             :disabled="!channel.is_active" @click="doTest">{{ $t('test_connection') }}</v-btn>
           <v-btn v-if="!isPersonalZalo" variant="tonal" prepend-icon="mdi-sync" size="small"
             :loading="syncing" :disabled="!channel.is_active" @click="doSync">{{ $t('sync_now') }}</v-btn>
           <v-btn v-if="channel.id === channelId" variant="flat" color="primary" prepend-icon="mdi-cog"
             size="small" :aria-label="$t('edit_channel')" @click="openChannelEditor">{{ $t('edit_channel') }}</v-btn>
-          <v-menu location="bottom end">
+          <v-menu v-if="hasTenantPermission(authStore.tenantPerms, 'channels', 'd')" location="bottom end">
             <template #activator="{ props }">
               <v-btn v-bind="props" variant="text" icon="mdi-dots-horizontal" size="small" :aria-label="$t('actions')" />
             </template>
@@ -107,13 +107,14 @@
             <h2><v-icon icon="mdi-cellphone-link" />{{ $t('personal_zalo_connect_title') }}</h2>
             <v-btn size="small" variant="text" icon="mdi-refresh" :aria-label="$t('refresh')" :loading="gatewayLoading" @click="loadGatewayState()" />
           </div>
-          <div class="gateway-state" :class="{ connected: gatewayStatusColor === 'success' }">
+          <p v-if="gatewayLoading" role="status" class="text-body-2 text-medium-emphasis">{{ $t('loading') }}</p>
+          <div v-else class="gateway-state" :class="{ connected: gatewayStatusColor === 'success' }">
             <div class="gateway-status">
               <v-icon :color="gatewayStatusColor" :icon="gatewayStatusIcon" size="24" />
               <strong>{{ gatewayStatusHeadline }}</strong>
               <v-chip size="small" :color="gatewayStatusColor" variant="tonal">{{ gatewayStatusLabel }}</v-chip>
             </div>
-            <p v-if="gatewayState.message || (gatewayStatusColor !== 'warning' && gatewayStatusColor !== 'success')">{{ gatewayStatusBody }}</p>
+            <p v-if="gatewayStatusBody">{{ gatewayStatusBody }}</p>
             <div v-if="gatewayAccount?.status === 'qr_pending' && gatewayQrImageSrc" class="qr-panel">
               <v-img :src="gatewayQrImageSrc" width="224" max-width="100%" aspect-ratio="1" class="rounded-lg bg-white" />
               <div>
@@ -135,8 +136,8 @@
             </div>
           </div>
 
-          <v-alert v-if="gatewayAlert.type === 'warning' && gatewayAlert.message !== gatewayState.message"
-            type="warning" variant="tonal" density="compact" class="mt-3">{{ gatewayAlert.message }}</v-alert>
+          <v-alert v-if="!gatewayLoading && gatewayWarning && gatewayWarning !== gatewayStatusBody"
+            type="warning" variant="tonal" density="compact" class="mt-3">{{ gatewayWarning }}</v-alert>
           <v-alert v-if="isInternbot && canManageInternbot && gatewayAccount?.status === 'connected'" type="info" variant="tonal" class="mt-3">
             <div class="d-flex align-center justify-space-between flex-wrap ga-2">
               {{ $t('personal_zalo_internbot_group_setup') }}
@@ -146,37 +147,39 @@
             </div>
           </v-alert>
           <div class="gateway-actions">
-            <v-btn size="small"
-              v-if="!gatewayState.account_exists || gatewayState.next_action === 'create_account' || gatewayState.next_action === 'scan_qr'"
-              color="teal"
-              prepend-icon="mdi-qrcode-scan"
-              :loading="gatewayActionLoading === 'connect'"
-              :disabled="!channel.is_active"
-              @click="startGatewayConnect"
-            >
-              {{ gatewayState.account_exists ? $t('personal_zalo_get_new_qr') : $t('personal_zalo_start_connect') }}
-            </v-btn>
-            <v-btn size="small"
-              v-if="gatewayState.account_exists && gatewayState.next_action === 'reconnect'"
-              color="primary"
-              variant="tonal"
-              prepend-icon="mdi-connection"
-              :loading="gatewayActionLoading === 'reconnect'"
-              :disabled="!channel.is_active"
-              @click="reconnectGateway"
-            >
-              {{ $t('personal_zalo_reconnect') }}
-            </v-btn>
-            <v-btn size="small" variant="flat"
-              v-if="gatewayAccount?.status === 'connected'"
-              color="primary"
-              prepend-icon="mdi-sync"
-              :loading="gatewayActionLoading === 'sync'"
-              :disabled="!channel.is_active"
-              @click="syncGateway"
-            >
-              {{ $t('sync_now') }}
-            </v-btn>
+            <template v-if="canManageGateway">
+              <v-btn size="small"
+                v-if="!gatewayState.account_exists || gatewayState.next_action === 'create_account' || gatewayState.next_action === 'scan_qr'"
+                color="teal"
+                prepend-icon="mdi-qrcode-scan"
+                :loading="gatewayActionLoading === 'connect'"
+                :disabled="!channel.is_active"
+                @click="startGatewayConnect"
+              >
+                {{ gatewayState.account_exists ? $t('personal_zalo_get_new_qr') : $t('personal_zalo_start_connect') }}
+              </v-btn>
+              <v-btn size="small"
+                v-if="gatewayState.account_exists && gatewayState.next_action === 'reconnect'"
+                color="primary"
+                variant="tonal"
+                prepend-icon="mdi-connection"
+                :loading="gatewayActionLoading === 'reconnect'"
+                :disabled="!channel.is_active"
+                @click="reconnectGateway"
+              >
+                {{ $t('personal_zalo_reconnect') }}
+              </v-btn>
+              <v-btn size="small" variant="flat"
+                v-if="gatewayAccount?.status === 'connected'"
+                color="primary"
+                prepend-icon="mdi-sync"
+                :loading="gatewayActionLoading === 'sync'"
+                :disabled="!channel.is_active"
+                @click="syncGateway"
+              >
+                {{ $t('sync_now') }}
+              </v-btn>
+            </template>
             <v-btn size="small"
               v-if="channel?.conversation_count"
               variant="text"
@@ -187,10 +190,10 @@
             </v-btn>
           </div>
 
-          <div v-if="gatewayAccount?.last_error && gatewayAccount.last_error !== gatewayAlert.message && gatewayAccount.last_error !== gatewayState.message" class="text-caption text-error mt-3">
+          <div v-if="gatewayAccount?.last_error && gatewayAccount.last_error !== gatewayWarning && gatewayAccount.last_error !== gatewayStatusBody" class="text-caption text-error mt-3">
             {{ $t('personal_zalo_last_error') }}: {{ gatewayAccount.last_error }}
           </div>
-          <details class="gateway-help">
+          <details v-if="canManageGateway" class="gateway-help">
             <summary>{{ $t('personal_zalo_steps_title') }}<v-icon icon="mdi-chevron-down" size="18" /></summary>
             <p>{{ $t('personal_zalo_connect_subtitle') }}</p>
             <ol>
@@ -229,26 +232,33 @@
               <v-icon start size="small">mdi-account-switch</v-icon>
               {{ $t('channel_assign_owners_title') }}
             </h2>
-            <v-btn size="small" variant="text" prepend-icon="mdi-plus" @click="addAccountOwner">
+            <v-btn v-if="canEditOwners" size="small" variant="text" prepend-icon="mdi-plus" :disabled="savingAccountOwners" @click="addAccountOwner">
               {{ $t('channel_add_owner_row') }}
             </v-btn>
           </div>
-          <p class="text-body-2 text-medium-emphasis mb-4">
-            {{ $t('channel_assign_owners_guide') }}
-          </p>
-          <div v-for="(owner, index) in accountOwnerDrafts" :key="`owner-${index}`" class="owner-row">
-            <v-text-field v-model="owner.account_external_id" :label="$t('channel_zalo_account_id')" density="compact" :hint="$t('channel_zalo_account_id_hint')" persistent-hint />
-            <v-select v-model="owner.user_id" :items="tenantUserOptions" :label="$t('channel_assigned_user')" density="compact" />
-            <v-btn icon="mdi-delete-outline" :aria-label="$t('delete')" size="small" variant="text" color="error" @click="removeAccountOwner(index)" />
-          </div>
-          <div v-if="!accountOwnerDrafts.length" class="text-body-2 text-grey mb-3">
-            {{ $t('channel_no_assignments') }}
-          </div>
-          <div class="d-flex justify-end">
-            <v-btn size="small" variant="flat" color="primary" :loading="savingAccountOwners" @click="saveAccountOwners">
-              {{ $t('channel_save_assignments') }}
-            </v-btn>
-          </div>
+          <p v-if="ownersStatus === 'loading'" role="status">{{ $t('loading') }}</p>
+          <v-alert v-else-if="ownersStatus === 'error'" role="alert" type="warning" variant="tonal" density="compact">
+            {{ $t('channel_assignments_load_error') }}
+            <v-btn size="small" variant="text" @click="loadAssignmentForm">{{ $t('retry') }}</v-btn>
+          </v-alert>
+          <template v-else>
+            <p v-if="canEditOwners" class="text-body-2 text-medium-emphasis mb-4">
+              {{ $t('channel_assign_owners_guide') }}
+            </p>
+            <div v-for="(owner, index) in accountOwnerDrafts" :key="`owner-${index}`" class="owner-row">
+              <v-text-field v-model="owner.account_external_id" :readonly="!canEditOwners || savingAccountOwners" :label="$t('channel_zalo_account_id')" density="compact" :hint="$t('channel_zalo_account_id_hint')" persistent-hint />
+              <v-select v-model="owner.user_id" :readonly="!canEditOwners || savingAccountOwners" :items="tenantUserOptions" :label="$t('channel_assigned_user')" density="compact" />
+              <v-btn v-if="canEditOwners" :disabled="savingAccountOwners" icon="mdi-delete-outline" :aria-label="$t('delete')" size="small" variant="text" color="error" @click="removeAccountOwner(index)" />
+            </div>
+            <div v-if="!accountOwnerDrafts.length" class="text-body-2 text-grey mb-3">
+              {{ $t('channel_no_assignments') }}
+            </div>
+            <div v-if="canEditOwners" class="d-flex justify-end">
+              <v-btn size="small" variant="flat" color="primary" :loading="savingAccountOwners" @click="saveAccountOwners">
+                {{ $t('channel_save_assignments') }}
+              </v-btn>
+            </div>
+          </template>
         </v-card>
       </section>
 
@@ -389,7 +399,7 @@ import { useI18n } from 'vue-i18n'
 import { isAxiosError } from 'axios'
 import { useChannelStore } from '../../stores/channels'
 import type { ChannelSyncLog, PersonalZaloGatewayState } from '../../stores/channels'
-import { useAuthStore } from '../../stores/auth'
+import { hasTenantPermission, useAuthStore } from '../../stores/auth'
 import { useUserStore } from '../../stores/users'
 import ChannelAvatar from '../../components/channels/ChannelAvatar.vue'
 import { channelTypeLabel } from '../../utils/channel'
@@ -421,6 +431,7 @@ const isPersonalZalo = computed(() => channel.value?.channel_type === 'personal_
 const metadata = computed(() => {
   try { return JSON.parse(channel.value?.metadata || '{}') } catch { return {} }
 })
+const canEditChannel = computed(() => authStore.canEdit('channels'))
 const canReviewPersonalZaloApprovals = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
 const personalZaloBotSettings = computed(() => readPersonalZaloBotSettings(channel.value?.metadata))
 const isInternbot = computed(() => isPersonalZalo.value && personalZaloBotSettings.value.chatbot_mode === 'internbot')
@@ -502,6 +513,9 @@ function onSyncFilterChange() {
 }
 const accountOwnerDrafts = ref<Array<{ account_external_id: string; user_id: string }>>([])
 const savingAccountOwners = ref(false)
+// An empty list clears existing assignments. Only offer editing after both reads succeed.
+const ownersStatus = ref<'loading' | 'ready' | 'error'>('loading')
+const canEditOwners = computed(() => canEditChannel.value && ownersStatus.value === 'ready')
 const gatewayState = ref<PersonalZaloGatewayState>({
   gateway_configured: true,
   gateway_reachable: true,
@@ -509,7 +523,9 @@ const gatewayState = ref<PersonalZaloGatewayState>({
   next_action: 'create_account',
   message: '',
 })
-const gatewayLoading = ref(false)
+const gatewayLoading = ref(true)
+const canManageGateway = computed(() => canEditChannel.value && !gatewayLoading.value &&
+  gatewayState.value.gateway_configured && gatewayState.value.gateway_reachable)
 const gatewayActionLoading = ref<'connect' | 'reconnect' | 'sync' | ''>('')
 let gatewayPollTimer: number | null = null
 let gatewayAvatarRefreshing = false
@@ -565,29 +581,16 @@ const gatewayStatusHeadline = computed(() => {
 })
 const gatewayStatusBody = computed(() => {
   if (gatewayState.value.message) return gatewayState.value.message
-  if (!gatewayState.value.account_exists) return t('gateway_body_ready')
-  if (gatewayAccount.value?.status === 'connected') return t('gateway_body_connected')
+  if (!gatewayState.value.account_exists) return canManageGateway.value ? t('gateway_body_ready') : ''
   if (gatewayAccount.value?.status === 'connecting') return t('gateway_body_reconnecting')
   if (gatewayAccount.value?.status === 'qr_pending') return t('gateway_body_qr_pending')
-  return gatewayAccount.value?.last_error || t('gateway_body_fallback')
+  return ''
 })
-const gatewayAlert = computed(() => {
-  if (!gatewayState.value.gateway_configured) {
-    return { type: 'warning' as const, message: t('gateway_alert_unconfigured') }
-  }
-  if (!gatewayState.value.gateway_reachable) {
-    return { type: 'warning' as const, message: t('gateway_alert_unreachable') }
-  }
-  if (!gatewayState.value.account_exists) {
-    return { type: 'info' as const, message: t('gateway_alert_ready') }
-  }
-  if (gatewayAccount.value?.status === 'connected') {
-    return { type: 'success' as const, message: t('gateway_alert_connected') }
-  }
-  if (gatewayAccount.value?.status === 'qr_pending') {
-    return { type: 'info' as const, message: t('gateway_alert_qr_pending') }
-  }
-  return { type: 'warning' as const, message: gatewayAccount.value?.last_error || t('gateway_alert_fallback') }
+const gatewayWarning = computed(() => {
+  if (!gatewayState.value.gateway_configured) return t('gateway_alert_unconfigured')
+  if (!gatewayState.value.gateway_reachable) return t('gateway_alert_unreachable')
+  if (gatewayAccount.value?.status !== 'disconnected') return ''
+  return gatewayAccount.value.last_error || (canManageGateway.value ? t('gateway_alert_fallback') : '')
 })
 const gatewayAvatarInitial = computed(() => (gatewayAccount.value?.display_name || channel.value?.name || 'Z').slice(0, 1).toUpperCase())
 const gatewayQrImageSrc = computed(() => normalizeGatewayQrImage(gatewayAccount.value?.qr_image))
@@ -777,10 +780,23 @@ async function loadAccountOwners() {
   const owners = await channelStore.fetchAccountOwners(tenantId.value, channelId.value)
   accountOwnerDrafts.value = owners.length
     ? owners.map(owner => ({ account_external_id: owner.account_external_id || '', user_id: owner.user_id }))
-    : [{ account_external_id: '', user_id: '' }]
+    : canEditChannel.value ? [{ account_external_id: '', user_id: '' }] : []
+}
+
+async function loadAssignmentForm() {
+  ownersStatus.value = 'loading'
+  try {
+    await userStore.fetchUsers(tenantId.value)
+    if (unmounted) return
+    await loadAccountOwners()
+    ownersStatus.value = 'ready'
+  } catch {
+    ownersStatus.value = 'error'
+  }
 }
 
 async function saveAccountOwners() {
+  if (!canEditOwners.value || savingAccountOwners.value) return
   savingAccountOwners.value = true
   try {
     const payload = accountOwnerDrafts.value
@@ -790,8 +806,13 @@ async function saveAccountOwners() {
       }))
       .filter(owner => owner.user_id)
     await channelStore.updateAccountOwners(tenantId.value, channelId.value, payload)
-    await loadAccountOwners()
     syncResult.value = { type: 'success', message: t('save_assignments_success') }
+    // A failed read after a successful PUT must not prompt another write.
+    try {
+      await loadAccountOwners()
+    } catch {
+      ownersStatus.value = 'error'
+    }
   } catch (err: any) {
     syncResult.value = { type: 'error', message: err.response?.data?.details || err.response?.data?.error || t('save_assignments_failed') }
   } finally {
@@ -856,9 +877,7 @@ onMounted(async () => {
 
   await refreshChannel()
   if (!unmounted && isPersonalZalo.value) {
-    await userStore.fetchUsers(tenantId.value)
-    if (unmounted) return
-    await loadAccountOwners()
+    await loadAssignmentForm()
     if (unmounted) return
     await loadGatewayState()
   }
@@ -1008,6 +1027,7 @@ onBeforeUnmount(() => {
   .gateway-actions .v-btn { flex: 1 1 auto; }
   .qr-panel { grid-template-columns: 1fr; justify-items: center; }
   .owner-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .owner-row .v-input { grid-column: 1; }
   .owner-row .v-btn { grid-column: 2; grid-row: 1; }
   .history-filter { max-width: none; }
   .history :deep(table), .history tbody { display: block; }
