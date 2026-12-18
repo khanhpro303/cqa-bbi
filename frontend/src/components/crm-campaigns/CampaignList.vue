@@ -1,14 +1,19 @@
 <template>
   <div>
     <v-alert
-      v-if="affectedByInactiveChannel.length > 0"
+      v-if="warningsStore.count > 0 && warningsStore.currentTenantId === tenantId"
       type="warning"
       variant="tonal"
       density="comfortable"
       class="mb-3"
       icon="mdi-bell-alert"
     >
-      {{ $t('campaign_channel_inactive_warning', { count: affectedByInactiveChannel.length }) }}
+      {{ $t('campaign_channel_inactive_warning', { count: warningsStore.count }) }}
+      <ul class="pl-5 mt-1">
+        <li v-for="w in warningsStore.warnings" :key="w.campaignId" class="text-break">
+          <strong>{{ w.campaignName }}</strong> — {{ $t('campaign_warning_channel_off', { type: $t(w.channelTypeKey), channel: w.channelName }) }}
+        </li>
+      </ul>
     </v-alert>
 
     <v-card :loading="loading">
@@ -215,11 +220,8 @@ const tenantId = computed(() => route.params.tenantId as string)
 const channelStore = useChannelStore()
 const warningsStore = useCampaignWarningsStore()
 
-// Real reference data — GMF groups and Zalo OA channels (all of them, including
-// deactivated ones, so the user can still see/pick them and get warned).
 const groups = ref<CampaignGroupOption[]>([])
 const channels = ref<CampaignChannelOption[]>([])
-const inactiveChannelIds = ref<Set<string>>(new Set())
 
 async function loadReferenceData() {
   try {
@@ -236,9 +238,7 @@ async function loadReferenceData() {
   }
   try {
     await channelStore.fetchChannels(tenantId.value)
-    // Zalo OA channels serve every campaign; personal Zalo only debt notices.
     const usable = channelStore.channels.filter((ch) => ch.channel_type === 'zalo_oa' || ch.channel_type === 'personal_zalo_import')
-    inactiveChannelIds.value = new Set(usable.filter((ch) => !ch.is_active).map((ch) => ch.id))
     channels.value = usable.map((ch) => ({
       id: ch.id,
       channelType: ch.channel_type as CampaignChannelOption['channelType'],
@@ -270,14 +270,21 @@ const confirmOpen = computed({
   set: (v) => { if (!v) confirmId.value = null },
 })
 
+let loadRequest = 0
+
 async function load() {
+  const request = ++loadRequest
+  const tenant = tenantId.value
   loading.value = true
   try {
-    campaigns.value = await listCampaigns()
+    const result = await listCampaigns()
+    if (request !== loadRequest || tenant !== tenantId.value) return
+    campaigns.value = result
+    warningsStore.setCampaigns(tenant, result)
   } catch {
-    emit('notify', 'Lỗi tải chiến dịch', 'error')
+    if (request === loadRequest && tenant === tenantId.value) emit('notify', 'Lỗi tải chiến dịch', 'error')
   } finally {
-    loading.value = false
+    if (request === loadRequest) loading.value = false
   }
 }
 
@@ -291,14 +298,8 @@ function openEdit(c: Campaign) {
   formOpen.value = true
 }
 
-// Campaigns currently targeting a deactivated Zalo OA channel — shown inline.
-const affectedByInactiveChannel = computed(() =>
-  campaigns.value.filter((c) => inactiveChannelIds.value.has(c.channelId)),
-)
-
 async function onSaved(_saved?: Campaign, warnKey?: string) {
   await load()
-  await warningsStore.refresh()
   emit('changed')
   if (warnKey) {
     emit('notify', t(warnKey), 'warning')
@@ -414,7 +415,6 @@ async function onDelete() {
   await deleteCampaign(confirmId.value)
   confirmId.value = null
   await load()
-  await warningsStore.refresh()
   emit('changed')
   emit('notify', 'Đã xóa chiến dịch', 'success')
 }
