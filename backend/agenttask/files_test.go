@@ -10,9 +10,15 @@ import (
 )
 
 func TestRenderWritesHTMLReports(t *testing.T) {
-	name, typ, data, err := FileSpec{Name: "Bao-cao thang 12.html", Format: "HTML", Content: "<h1>Báo cáo</h1>"}.Render()
-	if err != nil || name != "Bao-cao thang 12.html" || typ != "text/html; charset=utf-8" || string(data) != "<h1>Báo cáo</h1>" {
-		t.Fatalf("html = %q %q %q %v", name, typ, data, err)
+	name, typ, data, err := FileSpec{Name: "Bao-cao thang 12.html", Format: "HTML", Content: "<header>x</header><h1>Báo cáo</h1>"}.Render()
+	if err != nil || name != "Bao-cao thang 12.html" || typ != "text/html; charset=utf-8" {
+		t.Fatalf("html = %q %q %v", name, typ, err)
+	}
+	// The file carries its own policy, ahead of the report, wherever it is opened.
+	doc := string(data)
+	if !strings.HasPrefix(doc, `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none';`) ||
+		!strings.Contains(doc, "form-action 'none'") || !strings.Contains(doc, "<body><header>x</header><h1>Báo cáo</h1></body>") {
+		t.Fatalf("html = %s", doc)
 	}
 	if _, _, _, err := (FileSpec{Name: "x", Format: "html"}).Render(); err == nil {
 		t.Fatal("empty html must be refused")

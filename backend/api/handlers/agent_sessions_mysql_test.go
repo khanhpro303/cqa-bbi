@@ -340,21 +340,25 @@ func TestERPMCPRecordsArtifactsMySQL(t *testing.T) {
 		startMCPSessionCall(c, tenant, "private", token, grant, tool, nil, time.Now()).done(status, res)
 	}
 	artifact := `{"file_id":"f1","artifact":{"id":"f1","name":"Doi-soat.xlsx","content_type":"application/x","size":9,"href":"/agent-tasks/t1/files/f1"}}`
-	call("tok-art", agents.ToolCreateFile, "ok", result(artifact))
+	// A guide the server adds after the tool's answer does not hide the artifact.
+	withGuide := result(artifact)
+	withGuide["content"] = append(withGuide["content"].([]gin.H), gin.H{"type": "text", "text": `<huong_dan_nghiep_vu topic="x">Đọc kỹ.</huong_dan_nghiep_vu>`})
+	call("tok-art", agents.ToolCreateFile, "ok", withGuide)
 	// A refused call, or one whose artifact points off the API, adds none.
 	refused := result(`{"error":"file_refused","artifact":{"id":"f2","name":"x","href":"/a"}}`)
 	refused["isError"] = true
 	call("tok-art", agents.ToolCreateFile, "ok", refused)
 	call("tok-art", agents.ToolCreateFile, "blocked", result(artifact))
 	call("tok-art", "lookup_order", "ok", result(`{"artifact":{"id":"f3","name":"x","href":"https://evil.example/x"}}`))
+	call("tok-art", "lookup_order", "ok", result(`{"artifact":{"id":"f4","name":"x","href":"/users"}}`))
 
 	hub := NewAgentSessionsAPI().Hub
 	viewer := allowAll(tenant, models.PermAIAgentManagement+":r")
 	var events []agentsession.EventView
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		page, err := hub.List(context.Background(), viewer, agentsession.Query{})
-		if err == nil && len(page.Sessions) == 1 && page.Sessions[0].ToolCalls == 4 {
-			if _, events, err = hub.Get(context.Background(), viewer, page.Sessions[0].ID); err == nil && len(events) == 5 {
+		if err == nil && len(page.Sessions) == 1 && page.Sessions[0].ToolCalls == 5 {
+			if _, events, err = hub.Get(context.Background(), viewer, page.Sessions[0].ID); err == nil && len(events) == 6 {
 				break
 			}
 		}
@@ -363,7 +367,7 @@ func TestERPMCPRecordsArtifactsMySQL(t *testing.T) {
 	for _, e := range events {
 		kinds = append(kinds, e.Kind)
 	}
-	if strings.Join(kinds, ",") != "tool,artifact,tool,tool,tool" {
+	if strings.Join(kinds, ",") != "tool,artifact,tool,tool,tool,tool" {
 		t.Fatalf("kinds = %v", kinds)
 	}
 	a := events[1]

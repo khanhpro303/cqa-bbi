@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/xuri/excelize/v2"
 )
@@ -101,6 +102,9 @@ func (f FileSpec) Render() (name, contentType string, data []byte, err error) {
 			return "", "", nil, fileError("content trống")
 		}
 		data = []byte(f.Content)
+		if format == "html" {
+			data = []byte(selfContainedHTML(f.Content))
+		}
 	default:
 		if len(f.Columns) == 0 || len(f.Columns) > maxFileColumns || len(f.Rows) > maxFileRows {
 			return "", "", nil, fileError("cần 1-%d cột và tối đa %d dòng", maxFileColumns, maxFileRows)
@@ -118,6 +122,18 @@ func (f FileSpec) Render() (name, contentType string, data []byte, err error) {
 		return "", "", nil, fileError("file lớn hơn %d MB", MaxFileBytes>>20)
 	}
 	return name, contentType, data, nil
+}
+
+// htmlPolicy lets a report style itself and nothing more: no script, no
+// form, nothing loaded from outside.
+const htmlPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'"
+
+// selfContainedHTML puts the policy in a head of its own, ahead of the
+// report (a browser reads the policy only there), so the file is safe
+// wherever it is opened: the app's frame, an emailed attachment, a disk.
+func selfContainedHTML(content string) string {
+	return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="` + htmlPolicy +
+		`"><meta charset="utf-8"></head><body>` + content + `</body></html>`
 }
 
 func renderCSV(columns []string, rows [][]any) ([]byte, error) {
@@ -203,6 +219,9 @@ func (s Store) SaveFile(ctx context.Context, t models.AgentTask, name, contentTy
 	err := s.Note(ctx, t, EventFile, AgentActor(t.AgentID), name, map[string]any{"file_id": f.ID, "size": f.Size})
 	return f, err
 }
+
+// A task's files are agent artifacts the app opens (FileHref).
+func init() { agentsession.RegisterArtifactRoute(`/agent-tasks/[^/]+/files/[^/]+`) }
 
 // FileHref is where the app reads a task's file, under the tenant API.
 func FileHref(taskID, fileID string) string {
