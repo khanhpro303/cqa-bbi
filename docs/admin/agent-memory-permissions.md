@@ -11,6 +11,8 @@ quyền workspace sẵn có, không thêm nhóm quyền mới.
 | Xem ghi nhớ toàn công ty chung chung | Mọi thành viên |
 | Xem ghi nhớ toàn công ty **về một khách** | Người xem được khách đó: có CRM (đọc), hoặc phụ trách nhóm CRM của khách, hoặc lượt chat có phạm vi khách ERP "all". Người dạy toàn công ty xem được hết |
 
+Ghi nhớ nhắc đến nhiều khách yêu cầu quyền xem tất cả khách được gắn vào ghi nhớ.
+Quyền qua nhóm CRM áp dụng cho nhóm chưa lưu trữ và liên kết nhân viên đang hoạt động.
 Quy tắc khách áp dụng ở mọi nơi AI đọc trí nhớ: prompt, `recall_memory`, ghi
 nhớ đi kèm kết quả tool, trang Trí nhớ AI và hồ sơ khách. Người rời công ty
 (không còn trong workspace) không còn quyền nào, kể cả khi Zalo vẫn liên kết.

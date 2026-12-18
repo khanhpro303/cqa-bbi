@@ -88,17 +88,20 @@ type CustomerReach struct {
 	Codes []string
 }
 
-// Allows reports whether the reach covers one of codes.
+// Allows reports whether the reach covers every customer in the memory.
 func (r CustomerReach) Allows(codes []string) bool {
 	if r.All {
 		return true
 	}
+	if len(codes) == 0 {
+		return false
+	}
 	for _, c := range codes {
-		if slices.Contains(r.Codes, c) {
-			return true
+		if !slices.Contains(r.Codes, c) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // CanTeachCompany is who may teach, edit and archive company memories:
@@ -150,7 +153,10 @@ func ViewerForTurn(ctx context.Context, p *engine.GroupPermissionContext) (Viewe
 		v.StaffIDs = []string{p.StaffID}
 	}
 	who := describeStaff(ctx, p.TenantID, p.StaffUserID, p.StaffID)
-	v.Name, v.Manager = who.name, who.teachesCompany
+	if p.StaffID != "" && !who.activeStaff || who.userID != "" && !who.member {
+		return Viewer{}, false
+	}
+	v.UserID, v.Name, v.Manager = who.userID, who.name, who.teachesCompany
 	// A turn sees the customers its person sees in the app, or the turn's
 	// ERP customer scope when it is wider. The test console has no ERP
 	// grant (no groups): the app grant alone decides there.
@@ -212,8 +218,11 @@ func lookedAfterCodes(ctx context.Context, tenantID string, staffIDs []string) [
 		return nil
 	}
 	var groups []string
-	if err := db.DB.WithContext(ctx).Model(&models.CRMGroupEmployee{}).Where("zalo_whitelist_id IN ?", staffIDs).
-		Distinct().Pluck("group_id", &groups).Error; err != nil || len(groups) == 0 {
+	if err := db.DB.WithContext(ctx).Table("crm_group_employees AS membership").
+		Joins("JOIN crm_groups AS crm ON crm.id = membership.group_id AND crm.tenant_id = ? AND crm.archived_at IS NULL", tenantID).
+		Joins("JOIN zalo_whitelist AS staff ON staff.id = membership.zalo_whitelist_id AND staff.tenant_id = ? AND staff.status = ?", tenantID, "active").
+		Where("membership.zalo_whitelist_id IN ?", staffIDs).
+		Distinct().Pluck("membership.group_id", &groups).Error; err != nil || len(groups) == 0 {
 		return nil
 	}
 	return NormalizeCodes(db.GetGroupCustomerCodes(tenantID, groups))
@@ -221,7 +230,8 @@ func lookedAfterCodes(ctx context.Context, tenantID string, staffIDs []string) [
 
 // staffGrant is who a memory viewer is and what the workspace lets them do.
 type staffGrant struct {
-	name, userID string
+	name, userID        string
+	activeStaff, member bool
 	// teachesCompany: CanTeachCompany; readsAllCustomers: ReadsAllCustomers.
 	teachesCompany, readsAllCustomers bool
 }
@@ -229,19 +239,22 @@ type staffGrant struct {
 // describeStaff names the person and reads their workspace grants. Someone
 // who is not a member of the tenant (or no longer is) gets none.
 func describeStaff(ctx context.Context, tenantID, userID, staffID string) staffGrant {
-	var g staffGrant
+	g := staffGrant{userID: userID}
 	if db.DB == nil {
 		return g
 	}
 	if staffID != "" {
 		// The staff record the signed turn already names: read by id only.
 		var staff struct{ Name, UserID string }
-		if db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Select("name", "user_id").
-			Where("id = ? AND tenant_id = ?", staffID, tenantID).Take(&staff).Error == nil {
-			g.name = strings.TrimSpace(staff.Name)
-			if userID == "" {
-				userID = strings.TrimSpace(staff.UserID)
-			}
+		err := db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Select("name", "user_id").
+			Where("id = ? AND tenant_id = ? AND status = ?", staffID, tenantID, "active").Take(&staff).Error
+		if err != nil || (userID != "" && userID != strings.TrimSpace(staff.UserID)) {
+			return g
+		}
+		g.activeStaff = true
+		g.name = strings.TrimSpace(staff.Name)
+		if userID == "" {
+			userID = strings.TrimSpace(staff.UserID)
 		}
 	}
 	if userID == "" {
@@ -254,6 +267,7 @@ func describeStaff(ctx context.Context, tenantID, userID, staffID string) staffG
 	}
 	var member models.UserTenant
 	if db.DB.WithContext(ctx).Where("tenant_id = ? AND user_id = ?", tenantID, userID).Take(&member).Error == nil {
+		g.member = true
 		g.teachesCompany = CanTeachCompany(member.Role, member.Permissions)
 		g.readsAllCustomers = ReadsAllCustomers(member.Role, member.Permissions)
 	}

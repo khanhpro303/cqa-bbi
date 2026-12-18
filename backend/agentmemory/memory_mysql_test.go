@@ -317,9 +317,14 @@ func TestCompanyMemoriesNeedAIConfiguration(t *testing.T) {
 		t.Fatal("the owner may always teach the company")
 	}
 	// Someone who left the workspace keeps no grant, even with a linked Zalo.
-	db.DB.Where("tenant_id = ? AND user_id = ?", f.tenantID, f.adminUser).Delete(&models.UserTenant{})
-	if gone := f.viewer(t, f.adminStaff, f.adminUser); gone.Manager || gone.Customers.All {
-		t.Fatalf("former member: %+v", gone)
+	if err := db.DB.Where("tenant_id = ? AND user_id = ?", f.tenantID, f.adminUser).Delete(&models.UserTenant{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if gone, ok := ViewerForTurn(ctx, f.turn(f.adminStaff, f.adminUser)); ok {
+		t.Fatalf("former member still has a memory viewer: %+v", gone)
+	}
+	if gone, ok := ViewerForTurn(ctx, f.turn(f.adminStaff, "")); ok {
+		t.Fatalf("former member still has a memory viewer through the whitelist: %+v", gone)
 	}
 }
 
@@ -334,6 +339,10 @@ func TestCompanyCustomerMemoriesFollowCustomerReach(t *testing.T) {
 		t.Fatal(err)
 	}
 	other, err := Remember(ctx, lan, Note{Content: "Khách K999 đang tranh chấp, không nhắc tên", CustomerCodes: []string{"K999"}, Scope: models.AgentMemoryCompany})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mixed, err := Remember(ctx, lan, Note{Content: "Ghi chú đối chiếu hai khách", CustomerCodes: []string{"S084", "K999"}, Scope: models.AgentMemoryCompany})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +366,7 @@ func TestCompanyCustomerMemoriesFollowCustomerReach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ids(seen); !got[mine.Memory.ID] || got[other.Memory.ID] || !got[general.Memory.ID] {
+	if got := ids(seen); !got[mine.Memory.ID] || got[other.Memory.ID] || got[mixed.Memory.ID] || !got[general.Memory.ID] {
 		t.Fatalf("Nam sees %v", got)
 	}
 	if list, _, _ := Recall(ctx, nam, Query{CustomerCodes: []string{"K999"}}); len(list) != 0 {
@@ -366,6 +375,16 @@ func TestCompanyCustomerMemoriesFollowCustomerReach(t *testing.T) {
 	args := map[string]json.RawMessage{"customer_code": json.RawMessage(`"K999"`)}
 	if got := ForToolCall(ctx, turn, args, "K999"); len(got) != 0 {
 		t.Fatalf("a tool call naming K999 carried %v", got)
+	}
+	if err := db.DB.Delete(&models.CRMGroup{ID: f.groupID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	archived, _ := ViewerForTurn(ctx, turn)
+	if archived.Customers.Allows([]string{"S084"}) {
+		t.Fatal("archived CRM group still grants customer reach")
+	}
+	if err := db.DB.Unscoped().Model(&models.CRMGroup{}).Where("id = ?", f.groupID).Update("archived_at", nil).Error; err != nil {
+		t.Fatal(err)
 	}
 	// The same person in the app: CRM read opens every customer.
 	app, err := ViewerForUser(ctx, f.tenantID, f.memberUser)
@@ -380,8 +399,14 @@ func TestCompanyCustomerMemoriesFollowCustomerReach(t *testing.T) {
 		t.Fatal(err)
 	}
 	nam, _ = ViewerForTurn(ctx, turn)
-	if seen, _ := Visible(ctx, nam); !ids(seen)[other.Memory.ID] {
+	if seen, _ := Visible(ctx, nam); !ids(seen)[other.Memory.ID] || !ids(seen)[mixed.Memory.ID] {
 		t.Fatal("CRM read sees every company customer memory")
+	}
+	if err := db.DB.Model(&models.ZaloWhitelist{}).Where("id = ?", f.memberStaff).Update("status", "pending").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ViewerForTurn(ctx, turn); ok {
+		t.Fatal("inactive staff record still authorizes a signed Zalo turn")
 	}
 }
 

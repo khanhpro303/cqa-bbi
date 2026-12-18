@@ -77,7 +77,7 @@
       
       <!-- TAB 1: CRM GROUPS (GMF) -->
       <v-window-item v-if="canViewCRM" value="groups" class="pt-2">
-        <v-card :loading="loadingGroups" class="directory-card" variant="flat" rounded="lg" elevation="0" border>
+        <v-card :loading="loadingGroups" class="directory-card cqa-floating" variant="flat" elevation="0">
           <div class="directory-header">
             <div class="directory-switch" role="group" aria-label="Trạng thái nhóm CRM">
               <v-btn v-for="view in (['active', 'archived'] as const)" :key="view"
@@ -764,8 +764,11 @@
 
     <!-- Dialog 1: Tạo/Sửa nhóm -->
     <v-dialog v-model="purgeDialog" max-width="520">
-      <v-card v-if="purgeTarget">
-        <v-card-title class="text-h6">Xoá vĩnh viễn nhóm "{{ purgeTarget.name }}"</v-card-title>
+      <v-card v-if="purgeTarget" class="cqa-dialog">
+        <v-card-title>
+          <v-icon color="error">mdi-delete-forever-outline</v-icon>
+          <span>Xoá vĩnh viễn nhóm <span class="text-primary">{{ purgeTarget.name }}</span></span>
+        </v-card-title>
         <v-card-text class="text-body-2">
           <p class="mb-2">Thao tác này xoá hẳn nhóm cùng liên kết thành viên, danh sách mã KH, phân quyền ERP và các lượt gửi chiến dịch của nhóm. Không khôi phục được.</p>
           <p class="mb-2">Lịch sử chat, tóm tắt, hồ sơ khách và đơn hàng vẫn được giữ theo mã KH.</p>
@@ -786,9 +789,10 @@
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="groupDialog" max-width="500">
-      <v-card>
-        <v-card-title class="px-6 pt-6 pb-2 font-weight-bold">
+    <v-dialog v-model="groupDialog" max-width="560" scrollable>
+      <v-card class="cqa-dialog">
+        <v-card-title>
+          <v-icon>{{ isEditGroup ? 'mdi-pencil-outline' : selectedRosterGroup ? 'mdi-tag-plus-outline' : 'mdi-account-multiple-plus-outline' }}</v-icon>
           {{ isEditGroup ? 'Cập nhật nhóm CRM' : selectedRosterGroup ? 'Phân loại nhóm Zalo cá nhân' : 'Tạo nhóm CRM mới' }}
         </v-card-title>
         <v-card-text class="px-6 py-2">
@@ -923,15 +927,15 @@
     </v-dialog>
 
     <!-- Dialog 2: Quản lý thành viên nhóm (GMF) -->
-    <v-dialog v-model="membersDialog" max-width="650">
-      <v-card>
-        <v-card-title class="px-6 pt-6 pb-2 font-weight-bold d-flex align-center">
-          <v-icon start color="primary">mdi-account-multiple-plus</v-icon>
-          Thành viên nhóm: <span class="text-primary ml-1">{{ activeGroup?.name }}</span>
+    <v-dialog v-model="membersDialog" max-width="680">
+      <v-card class="cqa-dialog">
+        <v-card-title>
+          <v-icon>mdi-account-multiple-plus-outline</v-icon>
+          <span>Thành viên nhóm <span class="text-primary">{{ activeGroup?.name }}</span></span>
         </v-card-title>
         
         <v-card-text class="px-6 py-2">
-          <v-tabs v-model="memberTab" color="teal" class="mb-4">
+          <v-tabs v-model="memberTab" color="primary" density="compact" class="mb-4">
             <v-tab value="employees">Nhân viên phụ trách ({{ activeGroup?.employees?.length || 0 }})</v-tab>
             <v-tab v-if="!activeGroup?.bot_internal" value="customers">Khách hàng thuộc nhóm ({{ loadingLiveMembers ? '...' : liveCustomers.length + crmCustomersWithoutZaloMatch.length }})</v-tab>
             <v-tab v-if="!activeGroup?.bot_internal" value="pending">Chờ duyệt tham gia ({{ loadingPendingInvites ? '...' : pendingInvites.length }})</v-tab>
@@ -954,7 +958,7 @@
                   return-object
                   class="flex-grow-1"
                 />
-                <v-btn color="teal" height="48" :disabled="!selectedEmployeeToAdd" @click="addGroupEmployee">Thêm</v-btn>
+                <v-btn color="primary" variant="tonal" height="48" prepend-icon="mdi-plus" :disabled="!selectedEmployeeToAdd" @click="addGroupEmployee">Thêm</v-btn>
               </div>
 
               <v-list density="compact" max-height="300" class="overflow-y-auto border rounded">
@@ -990,7 +994,7 @@
                   return-object
                   class="flex-grow-1"
                 />
-                <v-btn color="teal" height="48" :disabled="!selectedCustomerToAdd" @click="addGroupCustomer">Thêm</v-btn>
+                <v-btn color="primary" variant="tonal" height="48" prepend-icon="mdi-plus" :disabled="!selectedCustomerToAdd" @click="addGroupCustomer">Thêm</v-btn>
               </div>
 
               <!-- Loading spinner -->
@@ -1108,17 +1112,17 @@
         </v-card-text>
         <v-card-actions class="px-6 pb-6 pt-2">
           <v-spacer />
-          <v-btn color="teal" @click="membersDialog = false">Đóng</v-btn>
+          <v-btn color="primary" variant="flat" @click="membersDialog = false">Đóng</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
     <!-- Dialog: Thành viên nhóm Zalo cá nhân (chỉ đọc) -->
     <v-dialog v-model="personalMembersDialog" max-width="680" scrollable aria-labelledby="personal-zalo-members-title">
-      <v-card>
-        <v-card-title id="personal-zalo-members-title" class="px-6 pt-6 pb-2 font-weight-bold d-flex align-center">
-          <v-icon start color="primary">mdi-account-group-outline</v-icon>
-          Thành viên Zalo: <span class="text-primary ml-1">{{ activePersonalGroup?.name }}</span>
+      <v-card class="cqa-dialog">
+        <v-card-title id="personal-zalo-members-title">
+          <v-icon>mdi-account-group-outline</v-icon>
+          <span>Thành viên Zalo <span class="text-primary">{{ activePersonalGroup?.name }}</span></span>
         </v-card-title>
         <v-card-text class="px-6 py-3">
           <div v-if="loadingPersonalMembers" class="text-center py-8" role="status">
@@ -1221,7 +1225,7 @@
         </v-card-text>
         <v-card-actions class="px-6 pb-6 pt-2">
           <v-spacer />
-          <v-btn color="primary" @click="closePersonalMembersDialog">Đóng</v-btn>
+          <v-btn color="primary" variant="flat" @click="closePersonalMembersDialog">Đóng</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -1414,17 +1418,20 @@
 
     <!-- Dialog 6: QR Code hiển thị link nhóm GMF -->
     <v-dialog v-model="groupQrDialog" max-width="450">
-      <v-card class="text-center">
-        <v-card-title class="px-6 pt-6 pb-2 font-weight-bold text-h6 justify-center">QR Nhóm Chat Zalo</v-card-title>
-        <v-card-text class="px-6 py-2">
-          <div class="text-body-1 font-weight-bold mb-1 text-success">{{ activeGroupQR?.name }}</div>
+      <v-card class="cqa-dialog">
+        <v-card-title>
+          <v-icon>mdi-qrcode</v-icon>
+          QR nhóm chat Zalo
+        </v-card-title>
+        <v-card-text class="text-center">
+          <div class="text-body-1 font-weight-bold mb-1">{{ activeGroupQR?.name }}</div>
           <div class="text-caption text-grey-darken-1 mb-4">
             Quét mã QR dưới đây bằng ứng dụng Zalo để tham gia nhóm chat hỗ trợ.
           </div>
 
           <!-- QR code container -->
           <div class="d-flex justify-center mb-4">
-            <v-card variant="outlined" class="pa-2" style="border-color: #4caf50 !important;">
+            <v-card variant="outlined" class="pa-2 cqa-panel">
               <v-img
                 v-if="activeGroupQR?.zalo_group_link"
                 :src="`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(activeGroupQR.zalo_group_link)}`"
@@ -1434,33 +1441,34 @@
             </v-card>
           </div>
 
-          <v-card color="green-lighten-5" class="pa-3 mb-4" variant="flat">
-            <div class="text-caption text-grey-darken-2 mb-1">Đường dẫn tham gia:</div>
-            <a :href="activeGroupQR?.zalo_group_link" target="_blank" class="text-body-2 font-weight-bold text-success text-decoration-none">
+          <v-card class="pa-3 cqa-panel text-start" variant="flat">
+            <div class="text-caption text-medium-emphasis mb-1">Đường dẫn tham gia</div>
+            <a :href="activeGroupQR?.zalo_group_link" target="_blank" rel="noopener" class="text-body-2 font-weight-bold text-primary text-decoration-none text-break">
               {{ activeGroupQR?.zalo_group_link }}
             </a>
           </v-card>
         </v-card-text>
-        <v-card-actions class="px-6 pb-6 pt-2 justify-center">
-          <v-btn color="success" variant="elevated" class="px-6" @click="groupQrDialog = false">Đóng</v-btn>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn color="primary" variant="flat" @click="groupQrDialog = false">Đóng</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
     <!-- Dialog 7: Phân quyền Endpoint & Sơ đồ tương tác dữ liệu live -->
-    <v-dialog v-model="permsDialog" max-width="1100">
-      <v-card>
-        <v-card-title class="px-6 pt-6 pb-2 font-weight-bold d-flex align-center">
-          <v-icon start color="indigo">mdi-shield-lock-outline</v-icon>
-          {{ $t('crm_group_perms_title') }} <span class="text-indigo ml-1">{{ activeGroupForPerms?.name }}</span>
+    <v-dialog v-model="permsDialog" max-width="1100" scrollable>
+      <v-card class="cqa-dialog">
+        <v-card-title>
+          <v-icon>mdi-shield-lock-outline</v-icon>
+          <span>{{ $t('crm_group_perms_title') }} <span class="text-primary">{{ activeGroupForPerms?.name }}</span></span>
         </v-card-title>
 
-        <v-card-text class="px-6 py-2">
+        <v-card-text>
           <v-row class="align-stretch">
             <!-- Top: Table of endpoints -->
             <v-col cols="12" class="d-flex flex-column">
-              <div class="text-subtitle-2 mb-2 font-weight-bold">{{ $t('erp_endpoints_title') }}</div>
-              <v-card variant="outlined" class="rounded-lg scopes-card pa-1 flex-grow-1 d-flex flex-column justify-space-between">
+              <h3 class="cqa-panel-title">{{ $t('erp_endpoints_title') }}</h3>
+              <v-card variant="flat" class="cqa-panel flex-grow-1 d-flex flex-column justify-space-between">
                 <div>
                   <v-table density="compact">
                     <thead>
@@ -1577,9 +1585,9 @@
                     </tbody>
                   </v-table>
                 </div>
-                <div class="pa-3 d-flex align-center ga-2">
-                  <v-btn v-if="canEditGroupBotERP" size="small" color="primary" variant="tonal" :loading="savingGroupEndpoints" @click="saveGroupEndpoints">
-                    <v-icon start size="small">mdi-content-save</v-icon>
+                <div v-if="canEditGroupBotERP || loadingGroupEndpoints" class="cqa-panel-foot">
+                  <v-btn v-if="canEditGroupBotERP" size="small" color="primary" variant="flat" :loading="savingGroupEndpoints" @click="saveGroupEndpoints">
+                    <v-icon start size="small">mdi-content-save-outline</v-icon>
                     {{ $t('erp_save_endpoints') }}
                   </v-btn>
                   <v-progress-circular v-if="loadingGroupEndpoints" indeterminate size="16" width="2" color="primary" />
@@ -1589,8 +1597,8 @@
 
             <!-- Bottom: Sơ đồ tương tác dữ liệu Live -->
             <v-col cols="12" class="d-flex flex-column">
-              <div class="text-subtitle-2 mb-2 font-weight-bold">{{ $t('crm_live_flow_title') }}</div>
-              <div class="erp-visual-graph pa-6 rounded-lg d-flex flex-column justify-center align-center border flex-grow-1" style="min-height: 250px;">
+              <h3 class="cqa-panel-title">{{ $t('crm_live_flow_title') }}</h3>
+              <div class="erp-visual-graph cqa-panel pa-6 d-flex flex-column justify-center align-center flex-grow-1" style="min-height: 250px;">
                 <div class="d-flex flex-row justify-space-between align-center w-100 my-auto">
                   <!-- Node Left: CRM Group -->
                   <div class="graph-node graph-node-card pa-3 text-center rounded-xl elevation-2 border-2" :style="{ width: '130px', borderColor: '#3f51b5' }">
@@ -1647,9 +1655,9 @@
           </v-row>
         </v-card-text>
 
-        <v-card-actions class="px-6 pb-6 pt-2">
+        <v-card-actions>
           <v-spacer />
-          <v-btn color="indigo" variant="elevated" @click="permsDialog = false">{{ $t('mcp_close') }}</v-btn>
+          <v-btn color="primary" variant="flat" @click="permsDialog = false">{{ $t('mcp_close') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -3667,12 +3675,8 @@ function getGroupBrands(resource: string): string {
   border-radius: 4px;
 }
 
-.directory-card, .groups-head {
-  font-family: system-ui, sans-serif;
-}
-.directory-card {
-  border-radius: 14px;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, .035) !important;
+.groups-head {
+  font-family: var(--cqa-font);
 }
 .groups-head h1 { margin: 0; }
 .groups-head .v-btn, .roster-toggle { letter-spacing: normal; text-transform: none; }
@@ -3753,8 +3757,7 @@ function getGroupBrands(resource: string): string {
   border-color: #333333 !important;
 }
 .erp-visual-graph {
-  background-color: #f8fafc;
-  border-color: #e2e8f0 !important;
+  background: var(--cqa-tint) !important;
   transition: all 0.3s ease;
 }
 .v-theme--dark .erp-visual-graph {

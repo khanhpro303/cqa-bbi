@@ -1,10 +1,20 @@
 <template>
   <div>
-    <div class="d-flex align-center flex-wrap ga-2 mb-2">
+    <!-- Title and the agent on/off switch share one line; the switch's
+         notices wrap below it only when they have something to say. -->
+    <div class="agents-head d-flex align-center flex-wrap ga-3 mb-2">
       <h1 class="text-h5 font-weight-bold">{{ $t(salesPage ? 'ag_tab_missions' : 'nav_ai_agents') }}</h1>
-      <v-chip v-if="loaded && canViewAgentsCore" size="small" :color="settings.enabled ? 'success' : 'grey'" variant="tonal" data-testid="agents-state-chip">
-        {{ settings.enabled ? $t('ag_switch_on') : $t('ag_switch_off') }}
-      </v-chip>
+      <v-spacer />
+      <AgentSwitchCard
+        v-if="loaded && canViewAgentsCore"
+        v-model:settings="settings"
+        :tenant-id="tenantId"
+        :can-switch="canSwitch"
+        :agents="agents"
+        :teams="teams"
+        @changed="reloadData"
+        @notify="showSnack"
+      />
     </div>
     <div v-if="!salesPage" class="text-grey-darken-1 mb-4">{{ $t('ag_page_desc') }}</div>
 
@@ -12,17 +22,6 @@
       {{ loadError }}
       <template #append><v-btn size="small" variant="text" @click="loadAll">{{ $t('retry') }}</v-btn></template>
     </v-alert>
-
-    <AgentSwitchCard
-      v-if="loaded && canViewAgentsCore"
-      v-model:settings="settings"
-      :tenant-id="tenantId"
-      :can-switch="canSwitch"
-      :agents="agents"
-      :teams="teams"
-      @changed="reloadData"
-      @notify="showSnack"
-    />
 
     <v-tabs v-model="tab" color="primary" class="mb-4" show-arrows>
       <v-tab v-if="canViewAgents" value="agents" data-testid="tab-agents">
@@ -104,71 +103,12 @@
     />
 
     <!-- Agents -->
-    <v-card v-if="tab === 'agents' && canViewAgents" class="pa-4 pa-sm-5" data-testid="panel-agents">
-      <div class="d-flex align-center flex-wrap ga-3 mb-4">
-        <div class="text-body-2 text-medium-emphasis flex-grow-1" style="min-width: 240px">{{ $t('ag_agents_intro') }}</div>
-        <v-btn v-if="createKinds.length" color="primary" variant="flat" prepend-icon="mdi-plus" data-testid="agent-create" @click="openAgent('')">{{ $t('ag_create_agent') }}</v-btn>
+    <v-card v-if="tab === 'agents' && canViewAgents" class="cqa-floating" variant="flat" elevation="0" data-testid="panel-agents">
+      <div class="cqa-floating-head">
+        <p class="flex-grow-1" style="min-width: 240px">{{ $t('ag_agents_intro') }}</p>
+        <v-btn v-if="createKinds.length" color="primary" variant="flat" prepend-icon="mdi-plus" class="text-none" data-testid="agent-create" @click="openAgent('')">{{ $t('ag_create_agent') }}</v-btn>
       </div>
-      <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
-        <v-table density="comfortable" hover style="min-width: 760px;">
-          <thead>
-            <tr>
-              <th>{{ $t('ag_col_agent') }}</th>
-              <th>{{ $t('ag_field_audience') }}</th>
-              <th class="text-right">{{ $t('ag_col_tools') }}</th>
-              <th>{{ $t('ag_col_runtime') }}</th>
-              <th>{{ $t('ag_tab_teams') }}</th>
-              <th>{{ $t('status') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="a in agents" :key="a.id" class="cursor-pointer" :data-testid="`agent-row-${a.key}`" @click="openAgent(a.id)">
-              <td class="py-3">
-                <div class="text-body-2 font-weight-semibold">
-                  {{ a.name }}
-                  <v-chip v-if="a.kind === 'sales'" size="x-small" color="deep-orange" variant="tonal" class="ml-1" :data-testid="`agent-sales-${a.key}`">{{ $t('ag_badge_sales') }}</v-chip>
-                </div>
-                <div class="mt-1"><code class="agent-key-code">{{ a.key }}</code></div>
-                <div v-if="a.description" class="text-caption text-medium-emphasis desc-cell mt-1">{{ a.description }}</div>
-              </td>
-              <td class="text-no-wrap"><v-chip size="small" variant="tonal" :color="audienceColor(a.audience)">{{ $t(`ag_audience_${a.audience}`) }}</v-chip></td>
-              <td class="text-right tabular">
-                <span v-if="a.tools.length">{{ a.tools.length }}</span>
-                <span v-else-if="!a.options.sepay_lookup" class="text-medium-emphasis">{{ $t('ag_no_tools') }}</span>
-                <v-chip v-if="a.options.sepay_lookup" size="x-small" variant="tonal" class="ml-1">SePay</v-chip>
-              </td>
-              <td>
-                <div class="text-body-2">{{ a.runtime === 'native' ? $t('ag_runtime_native') : 'Langflow' }}</div>
-                <div v-if="a.runtime === 'native'" class="d-inline-flex align-center flex-wrap ga-1 text-caption text-medium-emphasis mt-1">
-                  <span v-if="a.provider" class="d-inline-flex align-center ga-1">
-                    <AIProviderIcon :provider="a.provider" :size="14" variant="mark" />
-                    <span>{{ a.provider }}</span>
-                  </span>
-                  <span v-if="a.provider && a.model">{{ ' / ' }}</span>
-                  <span v-if="a.model" class="d-inline-flex align-center ga-1">
-                    <AIModelIcon :model="a.model" :provider="a.provider" :size="14" />
-                    <span>{{ a.model }}</span>
-                  </span>
-                  <span v-if="!a.provider && !a.model">—</span>
-                </div>
-                <div v-else class="text-caption text-medium-emphasis">{{ a.langflow_flow_id ? $t('ag_own_flow') : $t('ag_engine_flow') }}</div>
-              </td>
-              <td>
-                <div class="d-flex flex-wrap ga-1">
-                  <v-chip v-for="name in teamsOfAgent(a.id)" :key="name" size="x-small" variant="outlined">{{ name }}</v-chip>
-                  <span v-if="teamsOfAgent(a.id).length === 0" class="text-caption text-warning">{{ $t('ag_not_in_team') }}</span>
-                </div>
-              </td>
-              <td class="text-no-wrap">
-                <v-chip size="small" :color="a.is_active ? 'success' : 'grey'" variant="tonal">{{ a.is_active ? $t('ag_active') : $t('ag_inactive') }}</v-chip>
-              </td>
-            </tr>
-            <tr v-if="loaded && agents.length === 0">
-              <td colspan="6" class="text-center text-medium-emphasis py-8">{{ $t('ag_agents_empty') }}</td>
-            </tr>
-          </tbody>
-        </v-table>
-      </div>
+      <AgentDirectory :agents="agents" :loaded="loaded" :teams-of="teamsOfAgent" @open="openAgent" />
     </v-card>
 
     <!-- Teams -->
@@ -365,10 +305,9 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
-import AIProviderIcon from '../components/AIProviderIcon.vue'
-import AIModelIcon from '../components/AIModelIcon.vue'
 import { useAuthStore } from '../stores/auth'
 import AgentSwitchCard from '../components/ai-agents/AgentSwitchCard.vue'
+import AgentDirectory from '../components/ai-agents/AgentDirectory.vue'
 import AgentEditorDialog from '../components/ai-agents/AgentEditorDialog.vue'
 import TeamEditorDialog from '../components/ai-agents/TeamEditorDialog.vue'
 import TeamTestDialog from '../components/ai-agents/TeamTestDialog.vue'
@@ -698,27 +637,6 @@ defineExpose({ settings, agents, teams, channelRows, teamItems, setChannelTeam, 
 </script>
 
 <style scoped>
-.cursor-pointer {
-  cursor: pointer;
-}
-.tabular {
-  font-variant-numeric: tabular-nums;
-}
-.agent-key-code {
-  font-size: 0.75rem;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(var(--v-theme-on-surface), 0.06);
-  color: rgba(var(--v-theme-on-surface), 0.72);
-}
-.desc-cell {
-  max-width: 420px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
 .persona-preview {
   white-space: pre-wrap;
   display: -webkit-box;

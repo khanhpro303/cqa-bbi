@@ -114,7 +114,7 @@ watch([search, channel, managed, () => props.archived], () => {
 </script>
 
 <template>
-  <div class="directory" :aria-busy="loading">
+  <div class="directory cqa-directory" :aria-busy="loading">
     <div class="filters">
       <v-text-field v-model="search" data-testid="crm-group-search" class="directory-search"
         :placeholder="t('crm_directory_search')" :aria-label="t('crm_directory_search')"
@@ -159,7 +159,7 @@ watch([search, channel, managed, () => props.archived], () => {
             :data-group-id="group.id" :class="{ expanded: selected === group.id }">
             <div class="summary">
               <h3>
-                <button type="button" class="group-toggle" :aria-expanded="selected === group.id"
+                <button type="button" class="group-toggle row-toggle" :aria-expanded="selected === group.id"
                   :aria-controls="'details-' + group.id" @click="selected = selected === group.id ? null : group.id">
                   <v-icon size="20" class="chevron">{{ selected === group.id ? 'mdi-chevron-down' : 'mdi-chevron-right' }}</v-icon>
                   <span>
@@ -178,14 +178,16 @@ watch([search, channel, managed, () => props.archived], () => {
                     </v-btn>
                   </template>
                   <template #default="{ isActive }">
-                    <v-card>
-                      <v-card-title :id="'crm-group-codes-' + group.id">{{ t('crm_directory_code') }}</v-card-title>
+                    <v-card class="cqa-dialog">
+                      <v-card-title :id="'crm-group-codes-' + group.id">
+                        <v-icon>mdi-card-account-details-outline</v-icon>{{ t('crm_directory_code') }}
+                      </v-card-title>
                       <v-card-text tabindex="0" class="code-list">
                         <p class="mb-2 font-weight-medium">{{ group.name }}</p>
                         <ul class="ps-4"><li v-for="code in codes" :key="code">{{ code }}</li></ul>
                       </v-card-text>
                       <v-card-actions class="justify-end">
-                        <v-btn @click="isActive.value = false">{{ t('crm_directory_close') }}</v-btn>
+                        <v-btn color="primary" variant="flat" @click="isActive.value = false">{{ t('crm_directory_close') }}</v-btn>
                       </v-card-actions>
                     </v-card>
                   </template>
@@ -224,77 +226,21 @@ watch([search, channel, managed, () => props.archived], () => {
 </template>
 
 <style scoped>
+/* Shared directory chrome (filters, sections, counts, rows) comes from
+   .cqa-directory in styles/surfaces.css; only the group layout lives here. */
 .directory {
-  --line: rgba(var(--v-border-color), 0.09);
-  --muted: rgba(var(--v-theme-on-surface), 0.68);
-  --tint: rgba(var(--v-theme-on-surface), 0.035);
-  color: rgba(var(--v-theme-on-surface), .88);
-  container: directory / inline-size;
-  padding: 0 0 6px;
-  font-size: .875rem;
+  --line: var(--cqa-line);
+  --muted: var(--cqa-muted);
+  --tint: var(--cqa-tint);
 }
-.v-theme--light .directory {
-  --tint: #f6f7f9;
-  --muted: #647084;
-  color: #202938;
-}
-.filters {
-  padding: 0 20px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 170px 202px auto;
-  gap: 12px;
-}
-.filters > * { min-width: 0; }
-.filters :deep(.v-field) { border-radius: 9px; font-size: .875rem; }
-.filters :deep(.v-field__outline) { --v-field-border-opacity: .25; }
+.filters { grid-template-columns: minmax(0, 1fr) 170px 202px auto; }
 .managed { height: 40px; letter-spacing: normal; border-color: var(--line); }
-.list-meta, .section-toggle, .group-toggle, .badges, .info, .actions, .management {
-  display: flex;
-  align-items: center;
-}
-.list-meta {
-  margin: 8px 14px 8px 20px;
-  min-height: 32px;
-  color: var(--muted);
-  font-size: .8125rem;
-  font-variant-numeric: tabular-nums;
-  flex-wrap: wrap;
-}
-.category {
-  border-top: 1px solid var(--line);
-  overflow: hidden;
-}
-
-h2, h3 { margin: 0; min-width: 0; }
-.section-toggle, .group-toggle {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font-family: inherit;
-  width: 100%;
-  text-align: start;
-  gap: 10px;
-  line-height: 1.45;
-  font-size: .90625rem;
-  font-weight: 600;
-}
-.section-toggle { background: var(--tint); padding: 12px 20px; font-weight: 650; }
+.badges, .info, .actions, .management { display: flex; align-items: center; }
 .section-toggle :deep(.v-icon), .chevron { color: var(--muted); }
 .section-toggle[data-section="customers"] .v-icon:first-child { color: rgb(var(--v-theme-primary)); }
 .section-toggle[data-section="internal"] .v-icon:first-child { color: #657bb8; }
 .section-toggle[data-section="other"] .v-icon:first-child { color: #bb7811; }
-.section-toggle:hover, article:not(.expanded) .summary:hover { background-color: rgba(var(--v-theme-on-surface), .035); }
-button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -3px; }
-.count {
-  background: rgba(var(--v-theme-on-surface), .07);
-  padding: 2px 8px;
-  border-radius: 12px;
-  font-size: .75rem;
-  font-variant-numeric: tabular-nums;
-}
-article + article { border-top: 1px solid var(--line); }
+article:not(.expanded) .summary:hover { background-color: rgba(var(--v-theme-on-surface), .035); }
 .summary {
   position: relative;
   display: grid;
@@ -308,18 +254,7 @@ article + article { border-top: 1px solid var(--line); }
 .group-toggle::after { content: ""; position: absolute; inset: 0; }
 .members, .badges { position: relative; width: fit-content; }
 .group-toggle:hover .name { color: rgb(var(--v-theme-primary)); }
-.directory-search :deep(input::placeholder) { opacity: .76; }
-.filters :deep(.v-field__input) { font-size: .875rem; }
-.filters :deep(.v-select .v-field__input) { flex-wrap: nowrap; }
-.filters :deep(.v-select__selection-text) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.subtitle, .date {
-  display: block;
-  font-size: .8125rem;
-  font-weight: 400;
-  color: var(--muted);
-}
-.subtitle { margin-top: 3px; }
-.date { grid-column: 4; text-align: end; font-size: .75rem; }
+.date { display: block; grid-column: 4; text-align: end; font-size: .75rem; font-weight: 400; color: var(--muted); }
 .date time { display: block; font-variant-numeric: tabular-nums; color: rgb(var(--v-theme-on-surface)); font-size: .8125rem; }
 .badges, .actions, .info { flex-wrap: wrap; gap: 8px; }
 .badges { min-width: 0; padding: 8px 0; }
@@ -334,14 +269,12 @@ article + article { border-top: 1px solid var(--line); }
 .expanded .chevron, .expanded .name { color: rgb(var(--v-theme-primary)); }
 .details { padding: 0 22px 18px 60px; }
 .info { color: var(--muted); justify-content: space-between; margin-bottom: 12px; }
-.actions :deep(.v-btn), .list-meta :deep(.v-btn) { letter-spacing: normal; text-transform: none; }
-.actions :deep(.v-btn) { font-size: .8125rem; min-height: 36px; padding-inline: 10px; }
+.actions :deep(.v-btn) { letter-spacing: normal; text-transform: none; font-size: .8125rem; min-height: 36px; padding-inline: 10px; }
 .members :deep(.member-link) { color: var(--muted); }
 .members :deep(.text-warning) { color: #986009 !important; }
 .v-theme--dark .members :deep(.text-warning) { color: #ffbd56 !important; }
 .members :deep(.member-link:hover) { color: rgb(var(--v-theme-primary)); }
 .actions { gap: 4px; }
-.empty { padding: 36px 8px; text-align: center; color: var(--muted); }
 @container directory (max-width: 880px) {
   .filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
   .directory-search { grid-column: 1 / -1; }
