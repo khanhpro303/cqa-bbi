@@ -285,6 +285,7 @@ func classifyPersonalZaloCRMMembers(database *gorm.DB, channel models.Channel, s
 			}
 		case personalZaloCustomerIdentity:
 			detail.CustomerCount++
+			member.Avatar = personalZaloMemberAvatar(profileAvatars[member.ID])
 		default:
 			detail.UnverifiedCount++
 		}

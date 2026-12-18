@@ -145,7 +145,7 @@ func TestPersonalZaloCRMMemberCountsMySQL(t *testing.T) {
 				detail.Members[5].Role != ownRole || detail.Members[5].Name != "Connected account" {
 				t.Fatalf("members = %+v", detail.Members)
 			}
-			wantAvatars := []string{"https://example.test/live.jpg", "https://example.test/staff.jpg", "", "", "", ""}
+			wantAvatars := []string{"https://example.test/live.jpg", "https://example.test/staff.jpg", "https://example.test/customer.jpg", "", "", ""}
 			if settings.botEnabled {
 				wantAvatars[5] = "https://example.test/bot.jpg"
 			}
