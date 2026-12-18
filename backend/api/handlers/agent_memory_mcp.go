@@ -29,7 +29,8 @@ func agentMemoryMCPTools() []erpMCPTool {
 			Name: agents.ToolRemember,
 			Description: "Ghi nhớ lâu dài điều người dùng dạy (trí nhớ dài hạn của trợ lý). Gọi khi người dùng nhờ nhớ, dạy, lưu ý để lần sau làm theo, " +
 				"ví dụ \"nhớ giúp anh chị Thuần S084 không thích bị nhắc nợ lúc 9h sáng\" hay \"từ nay báo giá thì gửi kèm link catalog\". " +
-				"Tự xếp ghi nhớ vào đúng chỗ: customer_codes khi ghi nhớ về khách cụ thể (chưa rõ mã thì tra khách trước hoặc hỏi lại), " +
+				"Tự xếp ghi nhớ vào đúng chỗ: customer_codes khi ghi nhớ về khách cụ thể; chưa chắc mã thì truyền customer_hints (tên, cách gọi hoặc số điện thoại khách), " +
+				"hệ thống tự tra khách trong CRM và danh sách khách ERP rồi trả customer_candidates, không hỏi lại người dùng trước khi tra. " +
 				"topics bằng mã chủ đề trong HƯỚNG DẪN NGHIỆP VỤ khi ghi nhớ bổ sung cách làm của chủ đề đó, để trống cả hai khi là cách làm việc chung. " +
 				"guards_actions=true khi ghi nhớ giới hạn việc hệ thống tự gửi tin, nhắc nợ, chào hàng (giờ giấc, cách thức, có hay không). " +
 				"scope mặc định personal: chỉ áp dụng khi làm việc với người này; company chỉ khi người dùng muốn áp dụng cho cả công ty. " +
@@ -41,6 +42,7 @@ func agentMemoryMCPTools() []erpMCPTool {
 						"description": "Điều cần nhớ, viết lại thành một câu rõ ràng, đủ ai, việc gì, điều kiện. Ví dụ: Chị Thuần (S084) không muốn bị nhắc công nợ lúc 09:00 sáng."},
 					"source_text":    gin.H{"type": "string", "description": "Lời người dùng khi dạy, chép ngắn gọn."},
 					"customer_codes": stringList("Mã khách hàng ghi nhớ nói về, ví dụ [\"S084\"]."),
+					"customer_hints": stringList("Khi chưa chắc mã khách: tên hoặc cách gọi khách trong lời dạy, bỏ danh xưng (anh, chị, cô...), hoặc số điện thoại, ví dụ [\"Thuần\", \"Shop Thuần\"]."),
 					"topics":         stringList("Mã chủ đề hướng dẫn nghiệp vụ ghi nhớ bổ sung, ví dụ [\"cong-no\"]."),
 					"scope":          gin.H{"type": "string", "enum": []string{models.AgentMemoryPersonal, models.AgentMemoryCompany}},
 					"guards_actions": gin.H{"type": "boolean", "description": "true khi ghi nhớ hạn chế việc hệ thống tự động gửi tin, nhắc nợ, chào hàng."},
@@ -121,6 +123,7 @@ func handleAgentMemoryTool(ctx context.Context, tenantID string, p *engine.Group
 			Scope         string   `json:"scope"`
 			GuardsActions bool     `json:"guards_actions"`
 			Replaces      []string `json:"replaces"`
+			CustomerHints []string `json:"customer_hints"`
 		}
 		if !decodeMemoryArgs(args, &in) {
 			return result(gin.H{"error": "invalid_arguments"}, true)
@@ -129,6 +132,16 @@ func handleAgentMemoryTool(ctx context.Context, tenantID string, p *engine.Group
 			Content: in.Content, SourceText: in.SourceText, CustomerCodes: in.CustomerCodes, Topics: in.Topics,
 			Scope: in.Scope, GuardsActions: in.GuardsActions, Replaces: in.Replaces,
 			Origin: models.AgentMemoryOriginAI, Channel: memoryChannel(p),
+		}
+		// Not sure of the customer: look up the names the AI heard, before
+		// it asks the person.
+		var candidates []memoryCustomer
+		lookup := len(agentmemory.NormalizeCodes(in.CustomerCodes)) == 0 && len(in.CustomerHints) > 0
+		if lookup {
+			var err error
+			if candidates, err = findMemoryCustomers(ctx, p, viewer, in.CustomerHints); err != nil {
+				log.Printf("[agent-memory] tenant %s: customer lookup: %v", tenantID, err)
+			}
 		}
 		if p.DryRun || p.Simulate {
 			// A test turn shows what would be kept and keeps nothing.
@@ -142,13 +155,17 @@ func handleAgentMemoryTool(ctx context.Context, tenantID string, p *engine.Group
 			return result(gin.H{"saved": false, "dry_run": true, "would_save": gin.H{
 				"content": strings.TrimSpace(note.Content), "scope": scope, "customer_codes": agentmemory.NormalizeCodes(note.CustomerCodes),
 				"topics": note.Topics, "guards_actions": note.GuardsActions,
-			}, "message": "Đang chạy thử: ghi nhớ chưa được lưu. Báo người dùng em sẽ nhớ điều này khi chạy thật."}, false)
+			}, "customer_candidates": candidates, "message": "Đang chạy thử: ghi nhớ chưa được lưu. Báo người dùng em sẽ nhớ điều này khi chạy thật."}, false)
 		}
 		saved, err := agentmemory.Remember(ctx, viewer, note)
 		if err != nil {
 			return result(memoryError(err), true)
 		}
 		body := gin.H{"saved": !saved.Existing, "already_known": saved.Existing, "memory": memoryBrief(saved.Memory)}
+		if lookup {
+			body["customer_candidates"] = candidates
+			body["next"] = memoryCustomerNext(saved.Memory, candidates)
+		}
 		if len(saved.Replaced) > 0 {
 			body["replaced"] = memoryLines(saved.Replaced)
 		}
@@ -211,6 +228,20 @@ func memoryChannel(p *engine.GroupPermissionContext) string {
 	default:
 		return "zalo_oa"
 	}
+}
+
+// memoryCustomerNext tells the AI what to do with the customers the lookup
+// found for a memory saved without a code: pick one from the chat, ask only
+// when it still cannot tell, and attach the code by replacing the memory.
+func memoryCustomerNext(m models.AgentMemory, candidates []memoryCustomer) string {
+	attach := "gọi lại remember với customer_codes là mã đúng, replaces=[\"" + agentmemory.ShortID(m.ID) + "\"] và giữ nguyên các trường khác"
+	if len(candidates) == 0 {
+		return "Đã lưu ghi nhớ nhưng chưa gắn được mã khách: không có khách nào khớp. Nếu em có công cụ tra khách thì tra thêm; " +
+			"nếu vẫn không thấy thì hỏi người dùng mã khách, rồi " + attach + "."
+	}
+	return "Đã lưu ghi nhớ nhưng chưa gắn mã khách. Chọn khách đúng trong customer_candidates theo ngữ cảnh cuộc chat " +
+		"(ưu tiên looked_after_by_you, tên khớp sát), rồi " + attach + ". Chỉ hỏi lại người dùng khi vẫn không chắc: " +
+		"nêu 2-3 lựa chọn dạng mã · tên. Không gắn mã chỉ vì đoán."
 }
 
 func memoryBrief(m models.AgentMemory) gin.H {

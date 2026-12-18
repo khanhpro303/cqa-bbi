@@ -92,7 +92,7 @@ func CheckWith(ctx context.Context, a engine.ActionCheck, judge Judge) engine.Ac
 	}
 	system := engine.ComposeTaskPrompt(engine.TaskPromptInstructions(a.TenantID, engine.PromptAgentMemoryGuard),
 		guardFormat(), nil)
-	answer, model, err := judge(ctx, a.TenantID, system, guardInput(a, memories))
+	answer, model, err := judge(ctx, a.TenantID, system, guardInput(a, actionCustomers(ctx, a), memories))
 	decision := parseGuardAnswer(answer, memories)
 	if err != nil {
 		// Someone taught the AI something about this customer and it could
@@ -169,7 +169,39 @@ func responsibleStaff(ctx context.Context, tenantID, groupID string) (users, sta
 
 var vietnameseWeekdays = [...]string{"Chủ nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"}
 
-func guardInput(a engine.ActionCheck, memories []models.AgentMemory) string {
+// actionWho names the action's customers and CRM group, so the AI can match
+// a memory that names a customer without a code.
+type actionWho struct {
+	Names map[string]string // customer code -> name
+	Group string
+}
+
+// actionCustomers reads the names of the action's customers (the ERP
+// customer cache) and its CRM group.
+func actionCustomers(ctx context.Context, a engine.ActionCheck) actionWho {
+	who := actionWho{Names: map[string]string{}}
+	if db.DB == nil {
+		return who
+	}
+	if len(a.CustomerCodes) > 0 {
+		var rows []models.CachedCustomer
+		db.DB.WithContext(ctx).Select("ma", "ho_va_ten").Where("tenant_id = ? AND ma IN ?", a.TenantID, a.CustomerCodes).Find(&rows)
+		for _, r := range rows {
+			if name := strings.TrimSpace(r.HO_VA_TEN); name != "" {
+				who.Names[strings.ToUpper(strings.TrimSpace(r.MA))] = name
+			}
+		}
+	}
+	if a.CRMGroupID != "" {
+		var g models.CRMGroup
+		if db.DB.WithContext(ctx).Select("name").Where("id = ? AND tenant_id = ?", a.CRMGroupID, a.TenantID).Take(&g).Error == nil {
+			who.Group = strings.TrimSpace(g.Name)
+		}
+	}
+	return who
+}
+
+func guardInput(a engine.ActionCheck, who actionWho, memories []models.AgentMemory) string {
 	tz := engine.TenantTimezone(a.TenantID)
 	location, err := time.LoadLocation(tz)
 	if err != nil || location == nil {
@@ -181,7 +213,17 @@ func guardInput(a engine.ActionCheck, memories []models.AgentMemory) string {
 	b.WriteString("Việc: " + actionLabel(a) + "\n")
 	b.WriteString(fmt.Sprintf("Thời điểm: %s, %s %s (giờ %s)\n", at.Format("15:04"), vietnameseWeekdays[at.Weekday()], at.Format("02/01/2006"), tz))
 	if len(a.CustomerCodes) > 0 {
-		b.WriteString("Khách: " + strings.Join(a.CustomerCodes, ", ") + "\n")
+		customers := make([]string, 0, len(a.CustomerCodes))
+		for _, code := range a.CustomerCodes {
+			if name := who.Names[code]; name != "" {
+				code += " (" + engine.UntrustedText(name) + ")"
+			}
+			customers = append(customers, code)
+		}
+		b.WriteString("Khách: " + strings.Join(customers, ", ") + "\n")
+	}
+	if who.Group != "" {
+		b.WriteString("Nhóm Zalo của khách: " + engine.UntrustedText(who.Group) + "\n")
 	}
 	if text := strings.TrimSpace(a.Text); text != "" {
 		b.WriteString("Nội dung tin sắp gửi: " + engine.UntrustedText(clipRunes(text, guardTextRunes)) + "\n")
