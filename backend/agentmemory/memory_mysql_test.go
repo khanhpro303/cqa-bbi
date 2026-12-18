@@ -253,6 +253,7 @@ func TestGuardChecksTaughtMemories(t *testing.T) {
 		t.Fatalf("decision = %+v, %d calls", d, calls)
 	}
 	if !strings.Contains(lastInput, "09:00, Thứ Sáu 18/12/2026") || !strings.Contains(lastInput, taught.Memory.Content) ||
+		!strings.Contains(lastInput, "Nhóm Zalo của khách: Shop Thuần") ||
 		strings.Contains(lastInput, "thích được gọi điện") {
 		t.Errorf("guard input = %s", lastInput)
 	}
