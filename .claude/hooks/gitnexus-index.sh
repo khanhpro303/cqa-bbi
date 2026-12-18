@@ -14,6 +14,11 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 root="${CLAUDE_PROJECT_DIR:-$(cd "$here/../.." && pwd)}"
 cd "$root" || exit 0
+# Claude Code chạy các hook SessionStart song song: chờ hook cài CLI xong (tối đa 5 phút).
+for _ in $(seq 1 300); do
+  command -v gitnexus >/dev/null && break
+  sleep 1
+done
 command -v gitnexus >/dev/null || { echo "GitNexus: chưa cài CLI, bỏ qua index." >&2; exit 0; }
 
 # Log và khóa để trong .claude/ (đã gitignore). Không để trong .gitnexus/:
