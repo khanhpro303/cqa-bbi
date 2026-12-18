@@ -139,9 +139,6 @@ const snackbar = ref(false)
 const snackbarText = ref('')
 const sourceFilter = ref<'all' | 'job' | 'campaign' | 'handover' | 'ai_failure'>('all')
 
-// channelMeta maps a stored channel_type to a human label + chip color. The two
-// Zalo variants are deliberately distinct: a job pushes into a GMF group ("zalo"),
-// while a campaign failure alert targets the campaign's Zalo OA group ("zalo_oa").
 function channelMeta(type: string): { kind: NotificationBrandKind; label: string; color: string } {
   switch (type) {
     case 'telegram':
@@ -153,7 +150,9 @@ function channelMeta(type: string): { kind: NotificationBrandKind; label: string
     case 'email':
       return { kind: 'email', label: 'Email', color: 'teal' }
     case 'zalo':
-      return { kind: 'zalo', label: 'Zalo (nhóm GMF)', color: 'orange' }
+      return { kind: 'zalo', label: 'Nhóm Zalo', color: 'orange' }
+    case 'personal_zalo_import':
+      return { kind: 'zalo', label: 'Zalo cá nhân', color: 'teal' }
     case 'zalo_oa':
       return { kind: 'zalo_oa', label: 'Zalo (chiến dịch)', color: 'deep-orange' }
     default:

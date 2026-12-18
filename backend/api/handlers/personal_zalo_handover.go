@@ -15,7 +15,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
-	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
@@ -50,41 +49,13 @@ func resolvePersonalZaloHandoverDestination(ctx context.Context, tenantID, group
 		return target, errors.New("handover recipient missing")
 	}
 
-	var oaID string
+	selection := engine.ZaloStaffRecipient{Kind: "staff", ID: staffID}
 	if groupID != "" {
-		var group models.CRMGroup
-		err := db.DB.WithContext(ctx).
-			Where("id = ? AND tenant_id = ? AND COALESCE(TRIM(channel_id), '') <> ''", groupID, tenantID).
-			Where("COALESCE(TRIM(zalo_group_id), '') <> '' AND COALESCE(TRIM(customer_code), '') = ''").
-			Where("NOT EXISTS (SELECT 1 FROM crm_group_customer_codes WHERE group_id = crm_groups.id)").
-			Where("NOT EXISTS (SELECT 1 FROM crm_group_customers WHERE group_id = crm_groups.id)").
-			Take(&group).Error
-		if err != nil {
-			return target, errors.New("choose an active internal CRM group linked to a Zalo OA")
-		}
-		oaID, target.id, target.isGroup = group.ChannelID, strings.TrimSpace(group.ZaloGroupID), true
-	} else {
-		var staff models.ZaloWhitelist
-		err := db.DB.WithContext(ctx).
-			Where("id = ? AND tenant_id = ? AND status = ?", staffID, tenantID, "active").
-			Where("COALESCE(TRIM(zalo_user_id), '') <> ''").
-			Take(&staff).Error
-		if err != nil {
-			return target, errors.New("choose an active Zalo whitelist employee")
-		}
-		oaID, target.id = staff.ChannelID, strings.TrimSpace(staff.ZaloUserID)
+		selection = engine.ZaloStaffRecipient{Kind: "group", ID: groupID}
 	}
-
-	query := db.DB.WithContext(ctx).Where("tenant_id = ? AND channel_type = ? AND is_active = ?", tenantID, "zalo_oa", true)
-	if oaID != "" {
-		query = query.Where("id = ?", oaID)
-	}
-	var oaChannels []models.Channel
-	if err := query.Limit(2).Find(&oaChannels).Error; err != nil || len(oaChannels) != 1 {
-		return target, errors.New("handover recipient must resolve to one active Zalo OA")
-	}
-	target.channel = oaChannels[0]
-	return target, nil
+	var err error
+	target.channel, target.id, target.isGroup, err = engine.ResolveZaloStaffRecipientChannel(ctx, tenantID, selection)
+	return target, err
 }
 
 // personalZaloAIFailureReason is the reason staff read when a turn reaches
@@ -366,6 +337,15 @@ func sendPersonalZaloHandoverWorkTo(ctx context.Context, cfg *config.Config, cha
 
 func validatePersonalZaloChatbotMetadata(ctx context.Context, channel models.Channel, metadata map[string]interface{}) error {
 	tenantID := channel.TenantID
+	ids, err := notificationGroupIDs(metadata)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err := personalzaloalerts.ValidateGroup(ctx, channel, id, metadata); err != nil {
+			return err
+		}
+	}
 	textLimits := map[string]int{
 		"session_keyword": 255, "session_end_keyword": 255, "group_bot_names": 255,
 		"session_welcome_message": personalZaloTextLimit, "session_goodbye_message": personalZaloTextLimit,

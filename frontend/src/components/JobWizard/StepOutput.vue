@@ -60,17 +60,17 @@
         </template>
       </v-select>
 
-      <!-- Zalo (nhóm GMF) -->
+      <!-- Zalo -->
       <template v-if="output.type === 'zalo'">
         <v-select
           v-model="output.channel_id"
           :items="zaloChannelOptions"
           :loading="loadingZaloRefs"
-          label="Kênh Zalo OA"
+          label="Kênh Zalo"
           density="compact"
           class="mb-2"
-          :no-data-text="loadingZaloRefs ? 'Đang tải…' : 'Chưa có kênh Zalo OA nào'"
-          hint="Kênh OA dùng để gửi kết quả vào nhóm GMF"
+          :no-data-text="loadingZaloRefs ? 'Đang tải…' : 'Chưa có kênh Zalo đang hoạt động'"
+          hint="Chọn tài khoản gửi tin vào nhóm"
           persistent-hint
           @update:model-value="onZaloChannelChange(output, idx)"
         />
@@ -79,10 +79,10 @@
           :items="groupOptionsFor(output.channel_id)"
           :loading="loadingZaloRefs"
           :disabled="!output.channel_id"
-          label="Nhóm GMF nhận kết quả"
+          label="Nhóm Zalo nhận tin"
           density="compact"
-          :no-data-text="loadingZaloRefs ? 'Đang tải…' : 'Chưa có nhóm GMF nào đã liên kết Zalo'"
-          hint="Kết quả phân tích sẽ gửi vào nhóm này"
+          :no-data-text="loadingZaloRefs ? 'Đang tải…' : zaloGroupError[output.channel_id || ''] || 'Chưa có nhóm khả dụng trên kênh này'"
+          :hint="personalChannels.has(output.channel_id || '') ? 'Chỉ hiện nhóm nội bộ đã xác nhận. Quản lý tại Kênh chat → Sửa kênh → Nhóm.' : 'Chọn nhóm đã liên kết trong CRM.'"
           persistent-hint
           @update:model-value="resetTest(idx)"
         />
@@ -159,6 +159,8 @@ import api from '../../api'
 import NotificationProviderIcon from '../settings/NotificationProviderIcon.vue'
 import NotificationRouteStatus from '../settings/NotificationRouteStatus.vue'
 import { routeOptions, useNotificationRoutes, type NotificationRouteOption } from '../../composables/useNotificationRoutes'
+import { channelTypeLabel } from '../../utils/channel'
+import type { Channel } from '../../stores/channels'
 import { resolveOutputBrand } from '../../utils/notificationProvider'
 
 const route = useRoute()
@@ -231,41 +233,53 @@ Tổng: {{total}} cuộc | Đạt: {{passed}} | Không đạt: {{failed}} | Vấ
 ${linkLine}`
 }
 
-// Zalo reference data: OA channels + GMF groups (loaded once for the zalo output type).
-const zaloChannelOptions = ref<Array<{ title: string; value: string }>>([])
-const zaloGroups = ref<Array<{ id: string; name: string; zalo_group_id?: string; channel_id?: string }>>([])
+type ZaloOption = { title: string; value: string }
+type CRMGroup = { id: string; name: string; channel_id?: string; zalo_group_id?: string }
+const zaloChannelOptions = ref<ZaloOption[]>([])
+const personalChannels = ref(new Set<string>())
+const zaloGroups = ref<Record<string, ZaloOption[]>>({})
+const zaloGroupError = ref<Record<string, string>>({})
 const loadingZaloRefs = ref(false)
 
 async function loadZaloRefs() {
   loadingZaloRefs.value = true
+  const base = `/tenants/${tenantId.value}`
   try {
-    const [chRes, grpRes] = await Promise.all([
-      api.get(`/tenants/${tenantId.value}/channels`),
-      api.get(`/tenants/${tenantId.value}/crm/groups`),
-    ])
-    const channels = Array.isArray(chRes.data) ? chRes.data : (chRes.data?.data ?? [])
-    zaloChannelOptions.value = channels
-      .filter((c: any) => c.channel_type === 'zalo_oa')
-      .map((c: any) => ({ title: c.name, value: c.id }))
-    zaloGroups.value = Array.isArray(grpRes.data) ? grpRes.data : (grpRes.data?.data ?? [])
+    const { data } = await api.get(base + '/channels')
+    const channels: Channel[] = (Array.isArray(data) ? data : data?.data ?? [])
+    const active = channels.filter(c => c.is_active && (c.channel_type === 'zalo_oa' || c.channel_type === 'personal_zalo_import'))
+    personalChannels.value = new Set(active.filter(c => c.channel_type === 'personal_zalo_import').map(c => c.id))
+    zaloChannelOptions.value = active.map(c => ({ title: `${c.name} · ${channelTypeLabel(c.channel_type, t)}`, value: c.id }))
+    const oaGroups = active.some(c => c.channel_type === 'zalo_oa') ? api.get(base + '/crm/groups') : null
+    await Promise.all(active.map(async c => {
+      try {
+        if (personalChannels.value.has(c.id)) {
+          const { data } = await api.get<{id: string; name: string}[]>(`${base}/jobs/personal-zalo/${c.id}/groups`)
+          zaloGroups.value[c.id] = data.map(g => ({ title: g.name, value: g.id }))
+        } else {
+          const data = (await oaGroups)?.data
+          const groups: CRMGroup[] = Array.isArray(data) ? data : data?.data ?? []
+          zaloGroups.value[c.id] = groups.filter(g => g.zalo_group_id && (!g.channel_id || g.channel_id === c.id))
+            .map(g => ({ title: g.name, value: g.id }))
+        }
+      } catch {
+        zaloGroupError.value[c.id] = 'Không tải được nhóm của kênh này'
+      }
+    }))
   } catch {
     zaloChannelOptions.value = []
-    zaloGroups.value = []
   } finally {
     loadingZaloRefs.value = false
   }
 }
 
-function groupOptionsFor(channelId?: string): Array<{ title: string; value: string }> {
-  return zaloGroups.value
-    .filter((g) => g.zalo_group_id && (!g.channel_id || g.channel_id === channelId))
-    .map((g) => ({ title: g.name, value: g.id }))
+function groupOptionsFor(channelId?: string): ZaloOption[] {
+  return channelId ? zaloGroups.value[channelId] ?? [] : []
 }
 
 function onZaloChannelChange(output: OutputItem, idx: number) {
-  // Drop a group selection that no longer belongs to the chosen channel.
-  const valid = groupOptionsFor(output.channel_id).some((o) => o.value === output.group_id)
-  if (!valid) output.group_id = ''
+  // Even identical thread IDs must be explicitly reselected on another account.
+  output.group_id = ''
   resetTest(idx)
 }
 
@@ -275,7 +289,7 @@ function routeType(provider: NotificationRouteOption['provider']): string {
 
 function deliveryItems(output: OutputItem) {
   const items = routeOptions(routes.value, output.route_id)
-  items.push({ title: 'Zalo OA · Nhóm GMF', value: '__zalo__', provider: 'zalo', props: { disabled: false } })
+  items.push({ title: 'Nhóm Zalo · OA hoặc cá nhân', value: '__zalo__', provider: 'zalo', props: { disabled: false } })
   if (isLegacyOutput(output)) {
     items.unshift({
       title: `Cấu hình riêng cũ · ${output.type === 'telegram' ? 'Telegram' : 'SMTP'}`,

@@ -38,7 +38,7 @@ const BRAND_META: Record<NotificationBrandKind, NotificationBrandMeta> = {
   },
   zalo: {
     kind: 'zalo',
-    label: 'Zalo (nhóm GMF)',
+    label: 'Nhóm Zalo',
     color: 'blue',
     logoUrl: ZALO_LOGO_URL,
     shape: 'rounded',
@@ -63,6 +63,7 @@ const BRAND_META: Record<NotificationBrandKind, NotificationBrandMeta> = {
 export function normalizeNotificationBrand(value?: string | null): NotificationBrandKind {
   const normalized = (value || '').trim().toLowerCase()
   switch (normalized) {
+    case 'personal_zalo_import': return 'zalo'
     case 'smtp':
     case 'resend':
     case 'telegram':

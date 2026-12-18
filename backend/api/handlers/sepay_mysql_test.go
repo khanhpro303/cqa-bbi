@@ -276,6 +276,9 @@ func TestSePayFailedNoticeCanBeResentMySQL(t *testing.T) {
 	if err != nil || outcome.Status != jobevents.StatusSent || fake.count() != 1 {
 		t.Fatalf("resend: %+v %v (sent %d)", outcome, err, fake.count())
 	}
+	if fake.sent[0].Output.DeliveryKey != "event:"+row.ID+":0" {
+		t.Fatal("retry lost its original delivery key")
+	}
 	if _, err := d.Resend(context.Background(), tenant, job.ID, row.ID); !errors.Is(err, jobevents.ErrNotResendable) {
 		t.Fatalf("second resend: %v", err)
 	}

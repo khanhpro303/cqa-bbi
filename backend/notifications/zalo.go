@@ -86,10 +86,18 @@ func BuildZaloGroupNotifier(tenantID, channelID, groupID string) (*ZaloNotifier,
 	if err := db.DB.Where("id = ? AND tenant_id = ?", groupID, tenantID).First(&group).Error; err != nil {
 		return nil, fmt.Errorf("crm group not found: %w", err)
 	}
-	if strings.TrimSpace(group.ZaloGroupID) == "" {
-		return nil, fmt.Errorf("crm group %s is not linked to a Zalo group", groupID)
+	if !matchesOAGroup(channel, group) {
+		return nil, fmt.Errorf("Zalo group is not linked to this channel")
 	}
+	return oaNotifier(channel, group)
+}
 
+func matchesOAGroup(ch models.Channel, group models.CRMGroup) bool {
+	return ch.ChannelType == "zalo_oa" && ch.TenantID == group.TenantID &&
+		(group.ChannelID == "" || group.ChannelID == ch.ID) && strings.TrimSpace(group.ZaloGroupID) != ""
+}
+
+func oaNotifier(channel models.Channel, group models.CRMGroup) (*ZaloNotifier, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, fmt.Errorf("load config: %w", err)

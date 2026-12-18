@@ -457,13 +457,13 @@ func UpdateChannel(c *gin.Context) {
 				return
 			}
 			if gid, _ := merged["campaign_alert_group_id"].(string); strings.TrimSpace(gid) != "" {
-				if err := validateAlertGroup(tenantID, strings.TrimSpace(gid)); err != nil {
+				if err := validateAlertGroup(tenantID, strings.TrimSpace(gid), channel.ID); err != nil {
 					c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_alert_group", "details": err.Error()})
 					return
 				}
 			}
 			if gid, _ := merged["handover_alert_group_id"].(string); strings.TrimSpace(gid) != "" {
-				if err := validateAlertGroup(tenantID, strings.TrimSpace(gid)); err != nil {
+				if err := validateAlertGroup(tenantID, strings.TrimSpace(gid), ""); err != nil {
 					c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_handover_alert_group", "details": err.Error()})
 					return
 				}
@@ -646,10 +646,13 @@ func normalizeOptionalMetadataID(metadata map[string]interface{}, key string, ma
 
 // validateAlertGroup ensures the campaign-alert recipient group exists for the
 // tenant and is linked to a Zalo group, so alerts can actually be delivered.
-func validateAlertGroup(tenantID, groupID string) error {
+func validateAlertGroup(tenantID, groupID, channelID string) error {
 	var group models.CRMGroup
 	if err := db.DB.Where("id = ? AND tenant_id = ?", groupID, tenantID).First(&group).Error; err != nil {
 		return fmt.Errorf("alert group not found")
+	}
+	if channelID != "" && group.ChannelID != "" && group.ChannelID != channelID {
+		return fmt.Errorf("alert group belongs to another channel")
 	}
 	if strings.TrimSpace(group.ZaloGroupID) == "" {
 		return fmt.Errorf("alert group has no linked Zalo group")

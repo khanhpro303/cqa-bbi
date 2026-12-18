@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/gorm"
 )
@@ -340,8 +341,8 @@ func (s *ownerNoticeSender) sendOA(ctx context.Context, channel models.Channel, 
 }
 
 // staffDestination resolves the handover recipient of the first group
-// channel that has one: an internal CRM group or a staff member, both
-// reached through a Zalo OA.
+// channel that has one: an internal CRM group or a staff member, using
+// the account bound to the configured recipient.
 func (s *ownerNoticeSender) staffDestination(ctx context.Context, groupChannels []models.Channel) (personalZaloHandoverDestination, error) {
 	for _, channel := range groupChannels {
 		var metadata struct {
@@ -349,6 +350,12 @@ func (s *ownerNoticeSender) staffDestination(ctx context.Context, groupChannels 
 		}
 		_ = json.Unmarshal([]byte(channel.Metadata), &metadata)
 		groupID, staffID := engine.ParseHandoverAlertGroupID(channel.Metadata), ""
+		if personalID := personalzaloalerts.HandoverGroup(channel.Metadata); personalID != "" && channel.ChannelType == "personal_zalo_import" {
+			if _, err := personalzaloalerts.ValidateGroup(ctx, channel, personalID, nil); err == nil && groupID == "" && metadata.StaffID == "" {
+				return personalZaloHandoverDestination{channel: channel, id: personalID, isGroup: true}, nil
+			}
+			continue
+		}
 		if groupID == "" && channel.ChannelType == "personal_zalo_import" {
 			staffID = strings.TrimSpace(metadata.StaffID)
 		}
@@ -362,7 +369,26 @@ func (s *ownerNoticeSender) staffDestination(ctx context.Context, groupChannels 
 	return personalZaloHandoverDestination{}, errors.New("no handover recipient configured on the group's channel")
 }
 
-func (s *ownerNoticeSender) sendToStaff(ctx context.Context, destination personalZaloHandoverDestination, text string, pages []cloudifyorders.OwnerNoticePage) error {
+func (s *ownerNoticeSender) sendToStaff(ctx context.Context, destination personalZaloHandoverDestination, text string, notice cloudifyorders.OwnerNotice) error {
+	pages := notice.Pages
+	if destination.channel.ChannelType == "personal_zalo_import" {
+		ch, id, group := destination.channel, destination.id, destination.isGroup
+		key := "owner-fallback:" + notice.DeliveryID
+		if err := personalzaloalerts.SendStaffText(ctx, s.cfg, ch, id, group, key, text); err != nil {
+			return err
+		}
+		for i, page := range pages {
+			if group {
+				if _, err := personalzaloalerts.ValidateGroup(ctx, ch, id, nil); err != nil {
+					return err
+				}
+			}
+			if err := personalzaloalerts.SendStaffImage(ctx, s.cfg, ch, id, group, fmt.Sprintf("%s:%d", key, i+1), page.Filename, page.PNG, ownerPageCaption(notice, i+1, len(pages))); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	adapter, err := oaAdapterFor(s.cfg, destination.channel)
 	if err != nil {
 		return err
@@ -401,7 +427,7 @@ func (s *ownerNoticeSender) alertStaff(ctx context.Context, notice cloudifyorder
 	}
 	text := fmt.Sprintf("⚠️ Chưa gửi được tin riêng cho chủ nhóm\nChủ nhóm: %s\nNhóm: %s\nĐơn: %s · KH %s\nLý do: %s\nNhân viên gửi riêng giúp chủ nhóm nội dung dưới đây (kèm phiếu có mã QR nếu có), không gửi vào nhóm.\n\n%s",
 		target.CustomerName, target.GroupNames(), notice.OrderCode, notice.CustomerMA, reason, firstNonEmpty(notice.StaffText, notice.Text))
-	return s.sendToStaff(ctx, destination, text, notice.Pages)
+	return s.sendToStaff(ctx, destination, text, notice)
 }
 
 // alertMissingPages tells staff the owner got the text but not the receipt.
@@ -412,7 +438,7 @@ func (s *ownerNoticeSender) alertMissingPages(ctx context.Context, channel model
 		return
 	}
 	text := fmt.Sprintf("⚠️ Chủ nhóm đã nhận tin đơn %s (KH %s) nhưng chưa nhận được phiếu có mã QR.\nLý do: %s\nNhân viên gửi riêng giúp chủ nhóm phiếu dưới đây.", notice.OrderCode, notice.CustomerMA, reason)
-	if err := s.sendToStaff(ctx, destination, text, notice.Pages); err != nil {
+	if err := s.sendToStaff(ctx, destination, text, notice); err != nil {
 		log.Printf("[owner-notice] event %s: staff alert for missing pages failed: %v", notice.EventID, err)
 	}
 }

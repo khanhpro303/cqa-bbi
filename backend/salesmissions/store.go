@@ -17,6 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 )
 
@@ -257,10 +258,8 @@ func apply(ctx context.Context, tenantID string, m *models.SalesMission, in Inpu
 		m.OwnerUserID = in.OwnerUserID
 	}
 	if in.AlertGroupID != "" {
-		var group models.CRMGroup
-		err := conn(ctx).Where("id = ? AND tenant_id = ?", in.AlertGroupID, tenantID).First(&group).Error
-		if err != nil || strings.TrimSpace(group.ZaloGroupID) == "" || strings.TrimSpace(group.ChannelID) == "" {
-			return fieldErr("alert_group_id", "nhóm nhận báo cáo phải là nhóm CRM đã gắn nhóm Zalo của một Zalo OA")
+		if _, _, _, err := engine.ResolveZaloStaffRecipientChannel(ctx, tenantID, engine.ZaloStaffRecipient{Kind: "group", ID: in.AlertGroupID}); err != nil {
+			return fieldErr("alert_group_id", "Chọn nhóm nội bộ đã xác nhận trên kênh Zalo đang hoạt động")
 		}
 	}
 	m.Title = in.Title

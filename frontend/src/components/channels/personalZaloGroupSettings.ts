@@ -1,6 +1,9 @@
 import type { AlertOutput } from './CampaignAlertOutputs.vue'
 import {
   readAlertOutputs,
+  readCampaignAlerts,
+  campaignAlertPatch,
+  type CampaignAlerts,
   readComplaintResolvedDays,
   readComplaintStreams,
   normalizeStreams,
@@ -13,7 +16,8 @@ import {
 } from './internalWorkAlertSettings'
 import { readZaloRecipient, type ZaloRecipient } from './zaloRecipient'
 
-export interface PersonalZaloGroupSettings {
+export interface PersonalZaloGroupSettings extends CampaignAlerts {
+  personal_zalo_notification_groups: string[]
   personal_zalo_group_reply_enabled: boolean
   group_assistant_mode: boolean
   group_staff_call_only: boolean
@@ -96,6 +100,9 @@ function complaintGroupCustomersPatch(value: Record<string, string>): Record<str
 
 export function readPersonalZaloGroupSettings(metadata: Record<string, unknown> = {}): PersonalZaloGroupSettings {
   return {
+    ...readCampaignAlerts(metadata),
+    personal_zalo_notification_groups: Array.isArray(metadata.personal_zalo_notification_groups)
+      ? metadata.personal_zalo_notification_groups.filter((id): id is string => typeof id === 'string') : [],
     personal_zalo_group_reply_enabled: metadata.personal_zalo_group_reply_enabled === true,
     group_assistant_mode: metadata.group_assistant_mode === true,
     group_staff_call_only: metadata.group_staff_call_only === true,
@@ -128,6 +135,8 @@ export function readPersonalZaloGroupSettings(metadata: Record<string, unknown> 
 
 export function personalZaloGroupSettingsPatch(settings: PersonalZaloGroupSettings): Record<string, unknown> {
   return {
+    ...campaignAlertPatch(settings),
+    personal_zalo_notification_groups: [...settings.personal_zalo_notification_groups],
     personal_zalo_group_reply_enabled: settings.personal_zalo_group_reply_enabled,
     group_assistant_mode: settings.group_assistant_mode,
     group_staff_call_only: settings.group_staff_call_only,

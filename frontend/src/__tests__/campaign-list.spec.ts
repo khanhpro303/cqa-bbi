@@ -210,7 +210,7 @@ describe('CampaignList table UI/UX', () => {
       expect(headers.map((th) => th.text())).toEqual([
         'Tên chiến dịch',
         'Trạng thái',
-        'Nhóm GMF',
+        'Nhóm Zalo',
         'Lượt gửi kế tiếp',
         'Đã gửi (tháng)',
         'Thao tác',

@@ -1,0 +1,112 @@
+package notifications
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
+	"github.com/vietbui/chat-quality-agent/pkg"
+)
+
+var errZaloTarget = errors.New("Kênh Zalo hoặc nhóm nhận tin không khả dụng. Kiểm tra kênh, liên kết nhóm và xác nhận nhóm nội bộ.")
+
+// The channel record, never a client-supplied discriminator, selects the transport.
+// OA outputs retain their CRM IDs. Personal outputs carry the exact thread ID
+// from the account's approved, staff-confirmed directory.
+func zaloTarget(ctx context.Context, tenantID, channelID, groupID string) (models.Channel, models.CRMGroup, error) {
+	var ch models.Channel
+	var g models.CRMGroup
+	if tenantID == "" || channelID == "" || groupID == "" {
+		return ch, g, errZaloTarget
+	}
+	q := db.DB.WithContext(ctx)
+	if err := q.Where("tenant_id = ? AND id = ? AND is_active = ?", tenantID, channelID, true).Take(&ch).Error; err != nil {
+		return ch, g, errZaloTarget
+	}
+	switch ch.ChannelType {
+	case "personal_zalo_import":
+		_, err := personalzaloalerts.ValidateGroup(ctx, ch, groupID, nil)
+		if err != nil {
+			return ch, g, errZaloTarget
+		}
+	case "zalo_oa":
+		if err := q.Where("tenant_id = ? AND id = ?", tenantID, groupID).Take(&g).Error; err != nil || !matchesOAGroup(ch, g) {
+			return ch, g, errZaloTarget
+		}
+	default:
+		return ch, g, errZaloTarget
+	}
+	return ch, g, nil
+}
+
+func ValidateZaloOutputs(ctx context.Context, tenantID, raw string) error {
+	outputs, err := ParseOutputs(raw)
+	if err != nil {
+		return errors.New("Cấu hình nơi nhận không hợp lệ")
+	}
+	for _, out := range outputs {
+		if out.Type != "zalo" {
+			continue
+		}
+		if out.RouteID != "" {
+			return errZaloTarget
+		}
+		if _, _, err := zaloTarget(ctx, tenantID, out.ChannelID, out.GroupID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func resolveZaloOutput(ctx context.Context, tenantID string, output OutputConfig) (Notifier, error) {
+	ch, g, err := zaloTarget(ctx, tenantID, output.ChannelID, output.GroupID)
+	if err != nil {
+		return nil, err
+	}
+	if ch.ChannelType == "zalo_oa" {
+		return oaNotifier(ch, g)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	return &personalGroupNotifier{cfg: cfg, channel: ch, groupID: output.GroupID, key: output.DeliveryKey}, nil
+}
+
+type personalGroupNotifier struct {
+	cfg          *config.Config
+	channel      models.Channel
+	groupID, key string
+}
+
+func (n *personalGroupNotifier) HealthCheck(ctx context.Context) error {
+	_, err := personalzaloalerts.ValidateGroup(ctx, n.channel, n.groupID, nil)
+	return err
+}
+
+func (n *personalGroupNotifier) Send(ctx context.Context, subject, body string) error {
+	// A report can contain multiple messages. Recheck eligibility for each part.
+	if err := n.HealthCheck(ctx); err != nil {
+		return err
+	}
+	key := n.key
+	if key == "" {
+		key = "notification:" + pkg.NewUUID()
+	}
+	return personalzaloalerts.SendGroupNotice(ctx, n.cfg, n.channel, n.groupID, key, strings.TrimSpace(subject+"\n\n"+body))
+}
+
+func (n *personalGroupNotifier) SendImage(ctx context.Context, image []byte, filename string) error {
+	if err := n.HealthCheck(ctx); err != nil {
+		return err
+	}
+	key := n.key
+	if key == "" {
+		key = "notification:" + pkg.NewUUID()
+	}
+	return personalzaloalerts.SendStaffImage(ctx, n.cfg, n.channel, n.groupID, true, key+":"+filename, filename, image, strings.TrimSuffix(filename, ".png"))
+}

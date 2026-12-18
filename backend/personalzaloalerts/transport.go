@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -42,22 +43,44 @@ type groupNotice struct {
 	TenantID          string `json:"tenantId"`
 	ChannelID         string `json:"channelId"`
 	AccountExternalID string `json:"accountExternalId"`
-	GroupID           string `json:"groupId"`
+	GroupID           string `json:"groupId,omitempty"`
 	DeliveryID        string `json:"deliveryId"`
-	Text              string `json:"text"`
+	UserID            string `json:"userId,omitempty"`
+	Text              string `json:"text,omitempty"`
+	Filename          string `json:"filename,omitempty"`
+	ImageBase64       string `json:"imageBase64,omitempty"`
+	Caption           string `json:"caption,omitempty"`
 }
 
 // SendGroupNotice sends text to a group that the caller has checked is an
 // internal recipient. The gateway checks the account's live membership and
 // retains a receipt for this delivery key.
 func SendGroupNotice(ctx context.Context, cfg *config.Config, channel models.Channel, groupID, deliveryKey, text string) error {
+	return SendStaffText(ctx, cfg, channel, groupID, true, deliveryKey, text)
+}
+
+// SendStaffText expects a validated internal group or an active whitelist entry.
+func SendStaffText(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, text string) error {
 	text = strings.TrimSpace(text)
-	if channel.ChannelType != "personal_zalo_import" || !channel.IsActive ||
-		channel.TenantID == "" || channel.ID == "" ||
-		!zaloNoticeID.MatchString(channel.ExternalID) || !zaloNoticeID.MatchString(groupID) ||
-		groupID == channel.ExternalID || strings.TrimSpace(deliveryKey) == "" ||
-		text == "" || strings.ContainsRune(text, '\x00') || utf8.RuneCountInString(text) > maxGroupNoticeRunes {
-		return errors.New("invalid personal Zalo group notice")
+	if text == "" || strings.ContainsRune(text, '\x00') || utf8.RuneCountInString(text) > maxGroupNoticeRunes {
+		return errors.New("invalid personal Zalo notice")
+	}
+	return sendStaffPart(ctx, cfg, channel, recipient, isGroup, deliveryKey, "notice", groupNotice{Text: text})
+}
+
+// SendStaffImage uses the same account and delivery checks for PNG reports and order pages.
+func SendStaffImage(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, filename string, png []byte, caption string) error {
+	caption = strings.TrimSpace(caption)
+	if len(png) == 0 || len(png) > 2<<20 || !strings.HasSuffix(filename, ".png") || caption == "" {
+		return errors.New("invalid personal Zalo image")
+	}
+	return sendStaffPart(ctx, cfg, channel, recipient, isGroup, deliveryKey, "receipt", groupNotice{Filename: filename, ImageBase64: base64.StdEncoding.EncodeToString(png), Caption: caption})
+}
+
+func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, kind string, part groupNotice) error {
+	if channel.ChannelType != "personal_zalo_import" || !channel.IsActive || channel.TenantID == "" || channel.ID == "" ||
+		!zaloNoticeID.MatchString(channel.ExternalID) || !zaloNoticeID.MatchString(recipient) || recipient == channel.ExternalID || strings.TrimSpace(deliveryKey) == "" {
+		return errors.New("invalid personal Zalo staff destination")
 	}
 	secret := strings.TrimSpace(os.Getenv("PERSONAL_ZALO_GATEWAY_ADMIN_SECRET"))
 	if cfg == nil || len(secret) < 32 {
@@ -77,18 +100,26 @@ func SendGroupNotice(ctx context.Context, cfg *config.Config, channel models.Cha
 		return err
 	}
 
-	// The order notice route also transports internal CRM notices. Give
-	// complaint and handover alerts their own scope in its receipt store.
-	key := strings.Join([]string{"cqa-personal-zalo-group-alert-v1", channel.TenantID, channel.ID, channel.ExternalID, groupID, deliveryKey}, "\x00")
+	// Retain the existing group text key to deduplicate retries across upgrades.
+	scope := "cqa-personal-zalo-group-alert-v1"
+	if isGroup {
+		part.GroupID = recipient
+	} else {
+		part.UserID = recipient
+		scope = "cqa-personal-zalo-staff-alert-v1"
+	}
+	if kind == "receipt" {
+		scope += "-image"
+	}
+	key := strings.Join([]string{scope, channel.TenantID, channel.ID, channel.ExternalID, recipient, deliveryKey}, "\x00")
 	id := sha256.Sum256([]byte(key))
-	payload, err := json.Marshal(groupNotice{
-		TenantID: channel.TenantID, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
-		GroupID: groupID, DeliveryID: hex.EncodeToString(id[:]), Text: text,
-	})
+	part.TenantID, part.ChannelID, part.AccountExternalID = channel.TenantID, channel.ID, channel.ExternalID
+	part.DeliveryID = hex.EncodeToString(id[:])
+	payload, err := json.Marshal(part)
 	if err != nil {
 		return err
 	}
-	resp, err := requestNoticeGateway(ctx, http.MethodPost, baseURL+"/api/v1/accounts/"+url.PathEscape(accountID)+"/orders/notice", secret, bytes.NewReader(payload))
+	resp, err := requestNoticeGateway(ctx, http.MethodPost, baseURL+"/api/v1/accounts/"+url.PathEscape(accountID)+"/orders/"+kind, secret, bytes.NewReader(payload))
 	if err != nil {
 		// A transport error can occur after the gateway has accepted the notice.
 		return fmt.Errorf("%w: gateway request failed", ErrUnconfirmed)

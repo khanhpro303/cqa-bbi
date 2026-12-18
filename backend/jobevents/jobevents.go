@@ -241,6 +241,7 @@ func (d *Dispatcher) sendTo(ctx context.Context, spec Spec, job models.Job, ev E
 	var failed []int
 	for _, i := range indexes {
 		output := outputs[i]
+		output.DeliveryKey = fmt.Sprintf("event:%s:%d", row.ID, i)
 		msg := spec.Render(ctx, job, ev, output.Type)
 		recipient, err := d.Send(ctx, job.TenantID, output, msg)
 		status, errMsg := "sent", ""

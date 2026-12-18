@@ -2,29 +2,21 @@ package orderactions
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/vietbui/chat-quality-agent/channels"
-	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
-	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customerdebt"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
-	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 )
 
 const debtHoldAlertTimeout = 8 * time.Second
 const orderDebtHoldAlertSource = "order_debt_hold"
-
-type debtHoldAlertSender interface {
-	SendGroupMessage(ctx context.Context, groupID, text string) error
-}
 
 type debtHoldAlertDestination struct {
 	channel     models.Channel
@@ -46,48 +38,24 @@ var resolveDebtHoldAlertDestination = func(ctx context.Context, action models.Or
 		return debtHoldAlertDestination{}, err
 	}
 	recipientID := engine.ParseHandoverAlertGroupID(source.Metadata)
-	if recipientID == "" {
+	personalID := personalzaloalerts.HandoverGroup(source.Metadata)
+	if recipientID == "" && personalID == "" {
 		return debtHoldAlertDestination{}, errors.New("staff alert group is not configured")
 	}
-	var group models.CRMGroup
-	if err := db.DB.WithContext(ctx).
-		Where("id = ? AND tenant_id = ? AND COALESCE(TRIM(channel_id), '') <> ''", recipientID, action.TenantID).
-		Where("COALESCE(TRIM(zalo_group_id), '') <> '' AND COALESCE(TRIM(customer_code), '') = ''").
-		Where("NOT EXISTS (SELECT 1 FROM crm_group_customer_codes WHERE group_id = crm_groups.id)").
-		Where("NOT EXISTS (SELECT 1 FROM crm_group_customers WHERE group_id = crm_groups.id)").
-		Take(&group).Error; err != nil {
+	target, group, err := engine.ResolveInternalAlertGroup(ctx, source, recipientID, personalID, action.ZaloGroupID, nil)
+	if err != nil {
 		return debtHoldAlertDestination{}, err
 	}
-	if !debtHoldAlertGroupIsSafe(action, group) {
+	if !debtHoldAlertGroupIsSafe(action, models.CRMGroup{ZaloGroupID: group.ID}) {
 		return debtHoldAlertDestination{}, errors.New("staff alert group is missing or is the customer chat")
 	}
-	var oa models.Channel
-	if err := db.DB.WithContext(ctx).Where(
-		"id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ?",
-		group.ChannelID, action.TenantID, "zalo_oa", true,
-	).Take(&oa).Error; err != nil {
-		return debtHoldAlertDestination{}, err
+	if personalID != "" {
+		recipientID = personalID
 	}
-	return debtHoldAlertDestination{channel: oa, recipientID: group.ID, zaloGroupID: group.ZaloGroupID}, nil
+	return debtHoldAlertDestination{channel: target, recipientID: recipientID, zaloGroupID: group.ID}, nil
 }
 
-var newDebtHoldAlertSender = func(oa models.Channel) (debtHoldAlertSender, error) {
-	cfg, err := config.Load()
-	if err != nil {
-		return nil, err
-	}
-	raw, err := pkg.Decrypt(oa.CredentialsEncrypted, cfg.EncryptionKey)
-	if err != nil {
-		return nil, errors.New("cannot decrypt Zalo OA credentials")
-	}
-	var creds channels.ZaloOACredentials
-	if err := json.Unmarshal(raw, &creds); err != nil {
-		return nil, errors.New("invalid Zalo OA credentials")
-	}
-	adapter := zalotoken.NewAdapter(oa.ID, creds, cfg.EncryptionKey)
-	adapter.SetSentObserver(nil)
-	return adapter, nil
-}
+var sendDebtHoldNotice = engine.SendStaffGroupNotice
 
 var debtHoldAlertAlreadySent = func(ctx context.Context, action models.OrderAction, source string) (bool, error) {
 	if db.DB == nil || action.ID == "" {
@@ -107,7 +75,7 @@ var recordDebtHoldAlert = func(ctx context.Context, action models.OrderAction, d
 	now := time.Now()
 	if err := db.DB.WithContext(ctx).Create(&models.NotificationLog{
 		ID: uuid.NewString(), TenantID: action.TenantID, JobID: action.ID,
-		ChannelType: "zalo_oa", Source: source, Recipient: destination.recipientID,
+		ChannelType: destination.channel.ChannelType, Source: source, Recipient: destination.recipientID,
 		Subject: subject, Body: body, Status: status,
 		ErrorMessage: errText, SentAt: now, CreatedAt: now,
 	}).Error; err != nil {
@@ -144,10 +112,7 @@ func sendOrderDebtAlert(ctx context.Context, action models.OrderAction, source, 
 		log.Printf("[order-debt-hold] draft %s has no safe staff destination: %v", action.ID, err)
 		return err
 	}
-	sender, err := newDebtHoldAlertSender(destination.channel)
-	if err == nil {
-		err = sender.SendGroupMessage(alertCtx, destination.zaloGroupID, body)
-	}
+	err = sendDebtHoldNotice(alertCtx, destination.channel, destination.zaloGroupID, source+":"+action.ID, body)
 	status, errText := "sent", ""
 	if err != nil {
 		status, errText = "failed", err.Error()

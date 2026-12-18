@@ -14,6 +14,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/salesmissions"
 )
 
@@ -202,11 +203,36 @@ func SalesMissionOptions(c *gin.Context) {
 	db.DB.WithContext(ctx).Where("tenant_id = ? AND COALESCE(TRIM(zalo_group_id), '') <> '' AND COALESCE(TRIM(channel_id), '') <> ''", tenantID).
 		Where("COALESCE(TRIM(customer_code), '') = ''").
 		Where("NOT EXISTS (SELECT 1 FROM crm_group_customer_codes WHERE group_id = crm_groups.id)").
-		Where("EXISTS (SELECT 1 FROM channels WHERE channels.id = crm_groups.channel_id AND channels.channel_type = 'zalo_oa')").
+		Where("NOT EXISTS (SELECT 1 FROM crm_group_customers WHERE group_id = crm_groups.id)").
+		Where("NOT EXISTS (SELECT 1 FROM crm_group_owners WHERE group_id = crm_groups.id)").
+		Where("EXISTS (SELECT 1 FROM channels WHERE channels.id = crm_groups.channel_id AND channels.tenant_id = crm_groups.tenant_id AND channels.is_active = ? AND channels.channel_type IN ?)", true, agents.ChatChannelTypes).
+		Preload("Channel").
 		Order("name").Limit(200).Find(&groups)
 	alertGroups := make([]gin.H, 0, len(groups))
+	confirmed := map[string]map[string]bool{}
 	for _, g := range groups {
-		alertGroups = append(alertGroups, gin.H{"id": g.ID, "name": g.Name})
+		if g.Channel == nil {
+			continue
+		}
+		kind := "Zalo OA"
+		if g.Channel.ChannelType == "personal_zalo_import" {
+			kind = "Zalo cá nhân"
+			if confirmed[g.ChannelID] == nil {
+				eligible, err := personalzaloalerts.ListGroups(ctx, *g.Channel, true)
+				if err != nil {
+					agentServerError(c, "sales mission groups", err)
+					return
+				}
+				confirmed[g.ChannelID] = map[string]bool{}
+				for _, group := range eligible {
+					confirmed[g.ChannelID][group.ID] = true
+				}
+			}
+			if !confirmed[g.ChannelID][g.ZaloGroupID] {
+				continue
+			}
+		}
+		alertGroups = append(alertGroups, gin.H{"id": g.ID, "name": g.Name + " · " + g.Channel.Name + " (" + kind + ")"})
 	}
 	list, err := agents.ListAgents(ctx, tenantID)
 	if err != nil {

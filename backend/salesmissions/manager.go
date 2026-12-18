@@ -377,16 +377,11 @@ func sendToGroup(ctx context.Context, m models.SalesMission, text string) error 
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), alertTimeout)
 	defer cancel()
-	var group models.CRMGroup
-	if err := conn(ctx).Where("id = ? AND tenant_id = ?", groupID, m.TenantID).First(&group).Error; err != nil || strings.TrimSpace(group.ZaloGroupID) == "" {
-		return fmt.Errorf("alert group %s unusable: %v", groupID, err)
+	target, id, _, err := engine.ResolveZaloStaffRecipientChannel(ctx, m.TenantID, engine.ZaloStaffRecipient{Kind: "group", ID: groupID})
+	if err != nil {
+		return fmt.Errorf("alert group %s unavailable: %w", groupID, err)
 	}
-	var oa models.Channel
-	if err := conn(ctx).Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ?", group.ChannelID, m.TenantID, "zalo_oa", true).
-		First(&oa).Error; err != nil {
-		return fmt.Errorf("alert group %s has no active Zalo OA: %w", groupID, err)
-	}
-	return sendGroupMessage(ctx, oa, group.ZaloGroupID, text)
+	return sendGroupMessage(ctx, target, id, text)
 }
 
 // ManagerReply is the outcome of a message from an employee.

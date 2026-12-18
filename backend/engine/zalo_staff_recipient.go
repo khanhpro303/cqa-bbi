@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
+	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
 const (
@@ -111,14 +112,14 @@ func ResolveZaloStaffRecipient(ctx context.Context, tenantID string, recipient Z
 }
 
 func sendConfiguredZaloAlert(ctx context.Context, channel models.Channel, selection ZaloStaffRecipient, sourceGroupID, sourceUserID, body string) (string, error) {
-	oa, recipient, isGroup, err := ResolveZaloStaffRecipient(ctx, channel.TenantID, selection)
+	target, recipient, isGroup, err := ResolveZaloStaffRecipientChannel(ctx, channel.TenantID, selection)
 	if err != nil {
 		return "", err
 	}
 	if (isGroup && recipient == sourceGroupID) || (!isGroup && recipient == sourceUserID) {
 		return "", errors.New("alert recipient is the source chat")
 	}
-	return recipient, sendAIFailureZalo(ctx, oa, recipient, isGroup, body)
+	return recipient, sendInternalWorkAlert(ctx, target, recipient, isGroup, "staff-alert:"+pkg.NewUUID(), body)
 }
 
 var zaloStaffRequestSenderFor = func(oa models.Channel) (unansweredHandoverSender, error) {
@@ -263,6 +264,16 @@ func sendConfiguredZaloHandover(ctx context.Context, cfg *config.Config, channel
 		return channels.ErrInternalWorkUnavailable
 	}
 	return sender.SendTrackedStaffText(ctx, recipient, body, true)
+}
+
+// SendStaffGroupNotice sends an already resolved internal group alert. The
+// account and group must come from ResolveInternalAlertGroup or
+// ResolveZaloStaffRecipientChannel, not directly from a request.
+func SendStaffGroupNotice(ctx context.Context, target models.Channel, groupID, deliveryKey, body string) error {
+	if !target.IsActive || (target.ChannelType != "zalo_oa" && target.ChannelType != "personal_zalo_import") || groupID == "" || deliveryKey == "" {
+		return errors.New("invalid Zalo staff group destination")
+	}
+	return sendInternalWorkAlert(ctx, target, groupID, true, deliveryKey, body)
 }
 
 // ResolveZaloStaffRecipientChannel validates the exact configured active Zalo

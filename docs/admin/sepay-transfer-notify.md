@@ -1,9 +1,14 @@
 # Báo tiền chuyển khoản vào nhóm (SePay)
 
-Khi khách chuyển tiền vào tài khoản ngân hàng của công ty, SePay gửi webhook về CQA.
-CQA lưu giao dịch (mỗi giao dịch SePay chỉ lưu một lần) rồi chạy các **Tác vụ AI** loại
-"Báo tiền chuyển khoản (SePay)" đang bật: mỗi tác vụ gửi một tin vào nơi nhận đã chọn
-(nhóm Zalo GMF của OA, Telegram, email). Kế toán không phải tổng hợp tay.
+SePay gửi webhook về CQA khi tài khoản ngân hàng có giao dịch. CQA lưu mỗi giao dịch một lần.
+Mỗi tác vụ **Báo tiền chuyển khoản (SePay)** đang bật sẽ lọc giao dịch rồi gửi đến nhóm Zalo OA, nhóm Zalo cá nhân, Telegram hoặc email theo cấu hình.
+
+### Chọn nhóm Zalo nhận tin
+
+- Với Zalo cá nhân, duyệt nhóm trên đúng tài khoản. Trong **Kênh chat → Sửa kênh → Nhóm**, chủ tài khoản hoặc quản trị viên chọn **Nhóm nội bộ nhận thông báo tác vụ**, xác nhận nhóm chỉ có nhân viên rồi lưu. Nhóm đã xác nhận cho các cảnh báo nội bộ khác cũng có thể được chọn. Nhóm gắn với khách hàng sẽ bị loại. Có thể giữ tắt chế độ tự động trả lời.
+- Với Zalo OA, chọn nhóm CRM đã liên kết với OA gửi tin.
+- Trong **Tác vụ AI → Báo tiền chuyển khoản (SePay)**, chọn **Tiền vào**, **Tiền ra** hoặc cả hai, sau đó chọn kênh và nhóm. Khi đổi kênh cần chọn lại nhóm. **Gửi thử** sẽ gửi một tin thật.
+- Nếu kênh bị tắt hoặc nhóm cá nhân mất quyền, lần gửi sẽ báo lỗi. CQA giữ nguyên nơi nhận và kiểm tra lại khi gửi lại.
 
 ## Nhật ký thu chi
 

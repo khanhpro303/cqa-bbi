@@ -507,7 +507,7 @@ export default {
   sm_field_agent: 'Sales agent làm nhiệm vụ',
   sm_field_agent_any: 'Sales agent mặc định của Bộ điều phối bán hàng',
   sm_field_alert_group: 'Nhóm nhận báo cáo',
-  sm_field_alert_group_hint: 'Nhóm Zalo nội bộ (gắn Zalo OA) nhận tin khi chốt được, khách từ chối, cần quản lý hoặc đơn đã lên. Mẫu tin sửa ở AI Engine.',
+  sm_field_alert_group_hint: 'Nhóm Zalo nội bộ (Zalo OA hoặc Zalo cá nhân) nhận tin khi chốt được, khách từ chối, cần quản lý hoặc đơn đã lên. Mẫu tin sửa ở AI Engine.',
   sm_field_alert_none: 'Không gửi tin, chỉ xem trên trang này',
   sm_field_deadline: 'Hạn chót',
   sm_field_deadline_hint: 'Quá hạn mà chưa chốt thì nhiệm vụ tự hết hạn.',
