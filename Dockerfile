@@ -5,7 +5,7 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm \
     npm ci
 COPY frontend/ ./
-RUN npm run build
+RUN NODE_OPTIONS=--max-old-space-size=4096 npm run build
 
 # Build the offline VietQR helper separately so its runtime dependencies are small.
 FROM node:22-alpine AS vietqr-builder
