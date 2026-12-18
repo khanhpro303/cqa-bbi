@@ -2,6 +2,7 @@ package agentsession
 
 import (
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"strings"
 )
@@ -27,13 +28,28 @@ type Artifact struct {
 }
 
 // artifactHref is a path under the tenant API: no scheme, no host, no
-// query, no way up.
+// query (SafeHref adds: no way up).
 var artifactHref = regexp.MustCompile(`^/[A-Za-z0-9._~%-]+(/[A-Za-z0-9._~%-]+)*$`)
+
+// SafeHref reports whether href stays under the path it is joined to: no
+// scheme, host or query, and no segment that is, or decodes to, "." or
+// ".." or holds a slash (a URL parser reads %2e%2e as "..").
+func SafeHref(href string) bool {
+	if !artifactHref.MatchString(href) {
+		return false
+	}
+	for _, seg := range strings.Split(href[1:], "/") {
+		dec, err := url.PathUnescape(seg)
+		if err != nil || dec == "." || dec == ".." || strings.ContainsAny(dec, "/\\") {
+			return false
+		}
+	}
+	return true
+}
 
 // Valid reports whether a has what the page needs and a safe Href.
 func (a Artifact) Valid() bool {
-	return strings.TrimSpace(a.ID) != "" && strings.TrimSpace(a.Name) != "" &&
-		artifactHref.MatchString(a.Href) && !strings.Contains(a.Href, "..")
+	return strings.TrimSpace(a.ID) != "" && strings.TrimSpace(a.Name) != "" && SafeHref(a.Href)
 }
 
 // ArtifactOf returns the artifact a tool's JSON result names under

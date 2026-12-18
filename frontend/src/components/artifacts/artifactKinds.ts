@@ -93,6 +93,22 @@ export async function downloadArtifact(a: ArtifactRef): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
 
+// safeHref is the server's rule (agentsession.SafeHref): a path under the
+// tenant API with no scheme, host or query, and no segment that is, or
+// decodes to, "." or ".." or holds a slash (a URL parser reads %2e%2e as "..").
+export function safeHref(href: string): boolean {
+  if (!/^\/[A-Za-z0-9._~%-]+(\/[A-Za-z0-9._~%-]+)*$/.test(href)) return false
+  return href.slice(1).split('/').every(seg => {
+    let dec: string
+    try {
+      dec = decodeURIComponent(seg)
+    } catch {
+      return false
+    }
+    return dec !== '.' && dec !== '..' && !/[/\\]/.test(dec)
+  })
+}
+
 // A session step of kind "artifact" carries the artifact in its input.
 export function artifactOfEvent(
   event: { id: string, kind: string, at?: string, name?: string, input?: unknown },
@@ -102,8 +118,7 @@ export function artifactOfEvent(
   const raw = event.input as Record<string, unknown>
   const href = typeof raw.href === 'string' ? raw.href : ''
   const id = typeof raw.id === 'string' ? raw.id : ''
-  // Same rule as the server: a path under the tenant API, nothing else.
-  if (!id || !/^\/[A-Za-z0-9._~%-]+(\/[A-Za-z0-9._~%-]+)*$/.test(href) || href.includes('..')) return null
+  if (!id || !safeHref(href)) return null
   return {
     id,
     name: typeof raw.name === 'string' && raw.name ? raw.name : event.name || id,
@@ -119,11 +134,12 @@ export function artifactOfEvent(
 // loads from outside (CSP), so a report cannot reach the app or the web.
 export const HTML_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:"
 
+// The policy goes in a head of our own, ahead of anything the report holds:
+// a policy outside the first head is ignored, and the parser folds the
+// report's own <html>/<head> into this document (its styles still apply).
 export function framedHTML(html: string): string {
   const meta = `<meta http-equiv="Content-Security-Policy" content="${HTML_CSP}"><meta charset="utf-8"><base target="_blank">`
-  return /<head[^>]*>/i.test(html)
-    ? html.replace(/<head[^>]*>/i, m => m + meta)
-    : `<!doctype html><html><head>${meta}</head><body>${html}</body></html>`
+  return `<!doctype html><html><head>${meta}</head><body>${html}</body></html>`
 }
 
 // A sanitizer of its own: its hook leaves other uses of DOMPurify alone.
@@ -150,5 +166,12 @@ function sanitizer(): Purifier {
 // no form.
 export function renderMarkdown(text: string): string {
   const html = marked.parse(text, { async: false, gfm: true, breaks: true }) as string
-  return sanitizer().sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select'] })
+  return sanitizer().sanitize(html, {
+    USE_PROFILES: { html: true },
+    // Nothing that fetches on its own: no media, frames or styles (a style
+    // attribute can load url(...)), and no attribute that names a resource
+    // besides <a href> and an inline <img src>.
+    FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select', 'video', 'audio', 'source', 'track', 'picture', 'iframe', 'object', 'embed', 'link', 'meta', 'base'],
+    FORBID_ATTR: ['style', 'srcset', 'poster', 'background', 'ping', 'action', 'formaction', 'xlink:href'],
+  })
 }
