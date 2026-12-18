@@ -120,6 +120,12 @@ type GroupPermissionContext struct {
 	// (package agenttask): the ERP MCP server serves the task tools for it
 	// and, of the agent's other tools, only those that work without a chat.
 	AgentTaskID string `json:"agent_task_id,omitempty"`
+	// StaffID / StaffUserID name the verified staff member of a private
+	// (staff) turn: their Zalo staff record and, when linked, their app
+	// user. The long-term memory tools (package agentmemory) read and write
+	// that person's memories with them; no tool argument can set them.
+	StaffID     string `json:"staff_id,omitempty"`
+	StaffUserID string `json:"staff_user_id,omitempty"`
 	// KnowledgeTags limits search_knowledge to documents with one of these
 	// tags. Empty searches every document the tier may read.
 	KnowledgeTags []string `json:"knowledge_tags,omitempty"`
@@ -149,6 +155,12 @@ func (p GroupPermissionContext) ToolAllowed(name string) bool {
 		}
 	}
 	return false
+}
+
+// HasStaffIdentity reports whether the turn is a verified staff member's
+// private turn that may use their long-term memory.
+func (p GroupPermissionContext) HasStaffIdentity() bool {
+	return p.AgentType == "private" && (p.StaffID != "" || p.StaffUserID != "")
 }
 
 // GroupPermission holds the permissions for a single CRM group.

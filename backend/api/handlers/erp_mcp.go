@@ -211,9 +211,13 @@ func ERPMCP(c *gin.Context) {
 	}
 
 	var turn mcpTurn
+	var callArgs map[string]json.RawMessage
 	reply := func(result gin.H) {
 		if req.Method == "tools/call" && toolStatus != "blocked" && !turn.invalid {
 			result = withJITGuides(c.Request.Context(), tenantID, agentType, permissionToken, turn.permissions, toolName, result)
+			if failed, _ := result["isError"].(bool); !failed {
+				result = withJITMemories(c.Request.Context(), permissionToken, turn.permissions, toolName, callArgs, result)
+			}
 		}
 		if timing != nil {
 			timing.outcome = "ok"
@@ -260,6 +264,7 @@ func ERPMCP(c *gin.Context) {
 		listed = append(listed, visibleSePayLangflowTools(c.Request.Context(), turn.permissions)...)
 		listed = append(listed, visibleDongNghiepMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
 		listed = append(listed, visibleAgentTaskMCPTools(turn)...)
+		listed = append(listed, visibleAgentMemoryMCPTools(agentType, preview, turn)...)
 		if turn.permissions != nil && !engine.IncomingStockToolAllowed(turn.permissions) {
 			listed = slices.DeleteFunc(listed, func(tool erpMCPTool) bool { return tool.Name == engine.ToolLookupIncomingStock })
 		}
@@ -304,7 +309,7 @@ func ERPMCP(c *gin.Context) {
 			fail(-32602, "Invalid tool parameters")
 			return
 		}
-		toolName = params.Name
+		toolName, callArgs = params.Name, params.Arguments
 		trace = agentConsoleTraceForTurn(turn.permissions)
 		if !turn.invalid {
 			session = startMCPSessionCall(c, tenantID, agentType, permissionToken, turn.permissions, params.Name, params.Arguments, started)
@@ -348,6 +353,10 @@ func ERPMCP(c *gin.Context) {
 		}
 		if params.Name == agents.ToolReadAgentPlaybook {
 			reply(handleAgentPlaybookTool(c.Request.Context(), tenantID, agentType, permissionToken, turn.permissions, params.Arguments))
+			return
+		}
+		if agents.IsMemoryTool(params.Name) {
+			reply(handleAgentMemoryTool(c.Request.Context(), tenantID, turn.permissions, params.Name, params.Arguments))
 			return
 		}
 		if params.Name == complaintMCPToolName && (!preview || personalComplaint) {
@@ -692,7 +701,10 @@ func (t mcpTurn) refuse(name string) string {
 	if !t.permissions.ToolAllowed(name) || (t.permissions.AgentTaskID != "" && !agents.ToolServesTasks(name)) {
 		return `{"error":"tool_not_allowed","message":"Công cụ này không thuộc phạm vi của trợ lý đang trả lời."}`
 	}
-	if t.permissions.DryRun && agents.ToolWrites(name) && !(t.permissions.SalesSandboxMissionID != "" && isSalesMissionTool(name)) {
+	// A dry run calls the memory tools in preview: they show what they would
+	// keep and keep nothing (handleAgentMemoryTool).
+	if t.permissions.DryRun && agents.ToolWrites(name) && !agents.IsMemoryTool(name) &&
+		!(t.permissions.SalesSandboxMissionID != "" && isSalesMissionTool(name)) {
 		return `{"error":"dry_run","message":"Đang chạy thử: công cụ ghi dữ liệu không được gọi."}`
 	}
 	if t.permissions.PersonalZalo && personalZaloRefusedTool(name) {

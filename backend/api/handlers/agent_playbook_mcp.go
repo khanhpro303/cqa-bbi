@@ -69,6 +69,9 @@ func handleAgentPlaybookTool(ctx context.Context, tenantID, agentType, permissio
 		return result(gin.H{"error": "unknown_topic", "topic": topic, "topics": guideKeys(guides)}, true)
 	}
 	text := guides[i].Render(turn)
+	if text != "" {
+		text = withTopicMemories(ctx, permissions, topic, text)
+	}
 	if text == "" {
 		return result(gin.H{"topic": topic, "content": "", "message": "Chủ đề này không áp dụng cho phạm vi quyền của lượt chat hiện tại."}, false)
 	}
@@ -95,6 +98,7 @@ func withJITGuides(ctx context.Context, tenantID, agentType, permissionToken str
 			continue
 		}
 		if text := g.Render(turn); text != "" {
+			text = withTopicMemories(ctx, permissions, g.Key, text)
 			content = append(content, gin.H{"type": "text", "text": "<huong_dan_nghiep_vu topic=\"" + g.Key + "\">\n" +
 				"Hướng dẫn cho công việc này, làm theo khi đọc kết quả ở trên và ở các bước tiếp theo.\n" + text + "\n</huong_dan_nghiep_vu>"})
 			added = true

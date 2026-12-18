@@ -53,6 +53,11 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 		served[tool.Name] = true
 		listed[tool.Name] = true
 	}
+	// Long-term memory comes with a verified staff turn, never ticked.
+	for _, tool := range agentMemoryMCPTools() {
+		served[tool.Name] = true
+		listed[tool.Name] = false
+	}
 	for _, tool := range dongNghiepMCPTools() {
 		served[tool.Name] = true
 		// The configuration catalog includes the workflows that use a
@@ -201,6 +206,9 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 	}
 	wantDiscovery := append(append([]string{}, wantLegacy...), agents.ToolLookupCustomerDebt, agents.ToolDraftDebtReminder,
 		agents.ToolDraftOrderApprove, agents.ToolDraftOrderUnapprove, agents.ToolReadAgentPlaybook)
+	// The staff tier discovers the memory tools' schema; a call needs a
+	// verified staff turn.
+	wantDiscovery = append(wantDiscovery, agents.MemoryTools...)
 	sort.Strings(wantDiscovery)
 	if got := listNames(""); strings.Join(got, ",") != strings.Join(wantDiscovery, ",") {
 		t.Errorf("tool list for discovery without a permission token = %v, want %v", got, wantDiscovery)
@@ -225,5 +233,62 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 				t.Errorf("unverified token could search knowledge: %s", body)
 			}
 		})
+	}
+}
+
+// Long-term memory is a capability of a verified staff turn: the tools are
+// listed and served only when the signed token names the staff member, and a
+// customer turn never sees them, whatever tools the agent carries.
+func TestERPMCPMemoryToolsNeedStaffIdentity(t *testing.T) {
+	setupWarehouseFixture(t)
+	router := gin.New()
+	router.POST("/mcp/erp/:tenantId", ERPMCP)
+	sign := func(p engine.GroupPermissionContext) string {
+		p.TenantID, p.AgentType = stockFixtureTenant, "private"
+		token, err := engine.SignPermissionToken(p, stockFixtureSigningKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	request := func(permission, body string) string {
+		req := httptest.NewRequest(http.MethodPost, "/mcp/erp/"+stockFixtureTenant, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Agent-Token", "fixture-agent-token")
+		req.Header.Set("X-Permission-Token", permission)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		return res.Body.String()
+	}
+	list := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	remember := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"remember","arguments":{"content":"Chị Thuần S084 không thích bị nhắc nợ lúc 9h"}}}`
+
+	// ApplyTo gives a staff turn the memory tools, whatever the agent.
+	staff := engine.GroupPermissionContext{AgentType: "private", StaffID: "staff-1", ZaloUserID: "z1"}
+	agents.Selection{Agent: agents.Agent{Key: "noi-bo", Tools: []string{"inventory_by_sku"}, Options: agents.Options{InlineGuides: true}}}.ApplyTo(&staff)
+	for _, tool := range agents.MemoryTools {
+		if !slices.Contains(staff.AgentTools, tool) {
+			t.Fatalf("staff grant lacks %s: %v", tool, staff.AgentTools)
+		}
+	}
+	if body := request(sign(staff), list); !strings.Contains(body, `"remember"`) || !strings.Contains(body, `"recall_memory"`) {
+		t.Errorf("staff turn does not list the memory tools: %s", body)
+	}
+
+	// The same tools signed without a staff member: not listed, not served.
+	anonymous := staff
+	anonymous.StaffID = ""
+	if body := request(sign(anonymous), list); strings.Contains(body, `"remember"`) {
+		t.Errorf("turn without staff identity lists the memory tools: %s", body)
+	}
+	if body := request(sign(anonymous), remember); !strings.Contains(body, "no_staff_identity") || !strings.Contains(body, `"isError":true`) {
+		t.Errorf("remember ran without a staff identity: %s", body)
+	}
+
+	// A customer turn never gets them from ApplyTo.
+	customer := engine.GroupPermissionContext{AgentType: "public", StaffID: "staff-1"}
+	agents.Selection{Agent: agents.Agent{Key: "khach", Tools: []string{"inventory_by_sku"}}}.ApplyTo(&customer)
+	if slices.ContainsFunc(customer.AgentTools, agents.IsMemoryTool) {
+		t.Errorf("customer grant has memory tools: %v", customer.AgentTools)
 	}
 }

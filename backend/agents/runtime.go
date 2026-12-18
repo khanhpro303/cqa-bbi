@@ -27,6 +27,15 @@ func (s Selection) ApplyTo(p *engine.GroupPermissionContext) {
 			p.AgentTools = append(p.AgentTools, ToolReadAgentPlaybook)
 		}
 	}
+	// Long-term memory comes with the verified staff member, whatever the
+	// agent: it is a capability of the harness, not a ticked tool.
+	if p.HasStaffIdentity() {
+		for _, tool := range MemoryTools {
+			if !slices.Contains(p.AgentTools, tool) {
+				p.AgentTools = append(p.AgentTools, tool)
+			}
+		}
+	}
 }
 
 // Runtime runs one agent turn. The Langflow runtime sends the composed

@@ -115,6 +115,11 @@ const router = createRouter({
           component: () => import('../views/ChatMemory.vue'),
         },
         {
+          path: 'agent-memory',
+          name: 'agent-memory',
+          component: () => import('../views/AgentMemory.vue'),
+        },
+        {
           path: 'notifications',
           name: 'notifications',
           component: () => import('../views/NotificationLogs.vue'),

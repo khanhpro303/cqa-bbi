@@ -50,6 +50,37 @@ type campaignBroadcast struct {
 	cfg               *config.Config
 	manual            bool
 	offerImagesLoaded bool
+	// held are the sends of the current segment the action guard held
+	// (CheckAction); staff are warned about them once the segment is done.
+	held []HeldAction
+}
+
+// guard asks the action guard about one send of the campaign and reports
+// whether it is held. A held send is not sent and not counted as failed: it
+// stays for the next run, and staff hear about it (fireSegment).
+func (b *campaignBroadcast) guard(ctx context.Context, kind string, group models.CRMGroup, codes []string, text string) bool {
+	d := CheckAction(ctx, ActionCheck{
+		TenantID: b.tenantID, Kind: kind, Label: b.campaign.Name, RefID: b.campaign.ID, ChannelID: b.channel.ID,
+		CRMGroupID: group.ID, ZaloGroupID: group.ZaloGroupID, CustomerCodes: codes, At: time.Now(), Text: text,
+	})
+	if !d.Hold {
+		return false
+	}
+	log.Printf("[campaign] %s: AI held %s for %v: %s", b.campaign.ID, kind, codes, d.Reason)
+	b.held = append(b.held, HeldAction{Check: ActionCheck{
+		TenantID: b.tenantID, Kind: kind, Label: b.campaign.Name, CustomerCodes: codes, At: time.Now(), ZaloGroupID: group.ZaloGroupID,
+	}, Decision: d})
+	return true
+}
+
+// warnHeld tells staff about the sends the guard held in this segment.
+func (b *campaignBroadcast) warnHeld(ctx context.Context) {
+	if len(b.held) == 0 {
+		return
+	}
+	held := b.held
+	b.held = nil
+	NotifyActionsHeld(context.WithoutCancel(ctx), *b.channel, held)
 }
 
 // prepareCampaignBroadcast loads the campaign + segments, runs the channel guard
@@ -178,6 +209,10 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 	default:
 		content, attachmentIDs := pickContent(b.content, b.attachmentIDs, b.reminderContent,
 			segmentHasSuccessfulRun(b.tenantID, seg.ID))
+		if b.guard(ctx, ActionCampaignBroadcast, group, db.GetGroupCustomerCodes(b.tenantID, []string{group.ID}), content) {
+			run.Status = "skipped"
+			break
+		}
 		// Tag (mention) members in this segment's group. WHO is per-segment
 		// (seg.MentionMode/MentionUserIDs); WHERE is per-message (campaign
 		// MentionPlacement/MentionGreeting). Applied to whichever text we send
@@ -190,6 +225,7 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 			run.Status, run.SentCount = "success", 1
 		}
 	}
+	b.warnHeld(ctx)
 	finished := time.Now()
 	run.FinishedAt = &finished
 	if claimed == nil {

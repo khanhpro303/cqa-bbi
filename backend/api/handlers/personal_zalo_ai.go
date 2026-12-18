@@ -384,6 +384,10 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			grant.replyGuide = engine.AppendInternalWorkGuide(grant.replyGuide, req.TenantID,
 				dongNghiepStaffName(ctx, req.TenantID, options.identity.ID), time.Now())
 		}
+		// What this staff member taught the AI (long-term memory).
+		if grant.staffMemory != "" {
+			grant.replyGuide = strings.TrimSpace(grant.replyGuide + "\n\n" + grant.staffMemory)
+		}
 		// Sales missions: same guide and brief as the OA bot (no floor price).
 		if p := grant.erpPermissions; p != nil && plan.Mode == agents.ModeAgent && plan.UsesRule(engine.PromptSalesMissionGuide) {
 			grant.replyGuide = salesmissions.AppendPrompt(flowCtx, req.TenantID, p, grant.replyGuide)

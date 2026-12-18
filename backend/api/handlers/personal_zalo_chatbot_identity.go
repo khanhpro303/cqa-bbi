@@ -44,6 +44,9 @@ type personalZaloERPIdentity struct {
 	// engine.ResolvePersonalZaloGroupERPPermissions).
 	CRMGroupID string
 	OrderScope string
+	// StaffUserID is the app account linked to a staff identity, for the
+	// staff member's own long-term memory (agentmemory).
+	StaffUserID string
 }
 
 // resolvePersonalZaloIdentityPermissions resolves the ERP permissions a
@@ -71,7 +74,7 @@ func resolvePersonalZaloERPIdentity(ctx context.Context, channel models.Channel,
 	err := database.Where("tenant_id = ? AND channel_id = ? AND zalo_user_id = ? AND status = ?",
 		channel.TenantID, channel.ID, req.SenderID, "active").Take(&staff).Error
 	if err == nil {
-		return personalZaloERPIdentity{AgentType: "private", ID: staff.ID}, nil
+		return personalZaloERPIdentity{AgentType: "private", ID: staff.ID, StaffUserID: strings.TrimSpace(staff.UserID)}, nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return personalZaloERPIdentity{}, err
@@ -100,7 +103,7 @@ func loadPersonalZaloIdentitySource(database *gorm.DB, channel models.Channel, k
 		if err != nil {
 			return personalZaloERPIdentity{}, err
 		}
-		return personalZaloERPIdentity{AgentType: "private", ID: staff.ID}, nil
+		return personalZaloERPIdentity{AgentType: "private", ID: staff.ID, StaffUserID: strings.TrimSpace(staff.UserID)}, nil
 	case personalZaloCustomerIdentity:
 		var customer models.ZaloCustomer
 		err := personalZaloCustomerOptions(database, channel.TenantID).Where("id = ?", targetID).Take(&customer).Error

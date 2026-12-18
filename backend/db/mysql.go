@@ -189,6 +189,8 @@ func AutoMigrate() error {
 		&models.CustomerCaseImageLink{},
 		&models.AIAgent{},
 		&models.AIAgentRevision{},
+		&models.AgentMemory{},
+		&models.AgentGuardDecision{},
 		&models.TaskPromptRuleRevision{},
 		&models.AITeam{},
 		&models.AITeamMember{},

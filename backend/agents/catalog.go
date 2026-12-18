@@ -25,6 +25,9 @@ const (
 	ToolGroupInternalWork   = "internal_work"
 	// Teamwork: tools of tasks given on the app (package agenttask).
 	ToolGroupTeamwork = "teamwork"
+	// Memory: the long-term memory every agent has with a staff member
+	// (package agentmemory); not ticked, it comes with the staff identity.
+	ToolGroupMemory = "memory"
 )
 
 // ToolInfo describes one MCP tool of /mcp/erp/:tenantId for agent settings.
@@ -103,6 +106,11 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolWaitForTasks, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
 	{Name: ToolListTeammates, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true},
 	{Name: ToolDelegateTask, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
+	// Long-term memory (package agentmemory): a default capability of every
+	// staff turn (Selection.ApplyTo), never ticked on an agent.
+	{Name: ToolRemember, Group: ToolGroupMemory, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
+	{Name: ToolRecallMemory, Group: ToolGroupMemory, Tiers: []string{TierPrivate}, Hidden: true},
+	{Name: ToolForgetMemory, Group: ToolGroupMemory, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
 }
 
 // Tool names the prompt composer and the worker look for.
@@ -144,7 +152,17 @@ const (
 	ToolWaitForTasks  = "wait_for_tasks"
 	ToolListTeammates = "list_teammates"
 	ToolDelegateTask  = "delegate_task"
+	// Long-term memory (package agentmemory).
+	ToolRemember     = "remember"
+	ToolRecallMemory = "recall_memory"
+	ToolForgetMemory = "forget_memory"
 )
+
+// MemoryTools are the long-term memory tools a staff turn gets by default.
+var MemoryTools = []string{ToolRecallMemory, ToolRemember, ToolForgetMemory}
+
+// IsMemoryTool reports whether name is a long-term memory tool.
+func IsMemoryTool(name string) bool { return slices.Contains(MemoryTools, name) }
 
 // taskCoreTools come with every task run; delegationTools with an agent
 // that has teammates (Options.Delegates).

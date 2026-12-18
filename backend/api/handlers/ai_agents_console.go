@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentmemory"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/ai"
@@ -185,6 +186,11 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 			grant.AgentTools = agentConsoleCatalogTools(grant.AgentTools)
 			sessionScope += "/" + team.ID + "/" + req.ContextType + "/" + contextID + "/" + personalZaloPermissionsHash(grant)
 		}
+		if tier == agents.TierPrivate && !useERP {
+			// The person testing plays the staff member: the agent reads their
+			// long-term memory (the dry run keeps nothing new).
+			scope.StaffUserID = userID
+		}
 		session, err := knowledgePreviewSession(tenantID, userID, sessionScope, req.SessionID)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_console_session"})
@@ -263,6 +269,7 @@ func runAgentConsoleReply(ctx context.Context, cfg *config.Config, client *engin
 		previewRules.AgentTools = agentConsoleCatalogTools(previewRules.AgentTools)
 		rules.ERP = &previewRules
 	}
+	rules.Memory = agentmemory.PromptBlock(ctx, &scope, agentmemory.TurnScope{GuidesOnDemand: plan.GuidesOnDemand()})
 	input, prompt := workers.AddTurnRules(message, plan.BasePrompt(""), rules, nil)
 	return runConsoleTurn(ctx, cfg, client, consoleTurn{
 		tenantID: scope.TenantID, tier: scope.AgentType, plan: plan, sessionID: scope.ZaloUserID, message: message,

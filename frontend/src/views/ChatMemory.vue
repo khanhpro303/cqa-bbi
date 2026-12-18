@@ -193,6 +193,15 @@
             · {{ $t('cm_sessions_count') }}: {{ selectedProfile.sessions_count }}
           </div>
           <CustomerMemoryCard :card="selectedProfile.card" class="mb-5" />
+          <AgentMemoryList
+            v-if="customerCodes(selectedProfile).length"
+            :key="`amem-${selectedProfile.subject_id}`"
+            :tenant-id="tenantId"
+            :customer-codes="customerCodes(selectedProfile)"
+            compact
+            :limit="20"
+            class="mb-5"
+          />
           <div class="text-subtitle-2 mb-1">{{ $t('cm_profile') }}</div>
           <v-table density="compact" class="mb-4">
             <tbody>
@@ -385,6 +394,7 @@ import CasesPanel from '../components/chat-memory/CasesPanel.vue'
 import ManagedInternalWorkBoard from '../components/chat-memory/ManagedInternalWorkBoard.vue'
 import EvidenceTranscript from '../components/EvidenceTranscript.vue'
 import CustomerMemoryCard from '../components/chat-memory/CustomerMemoryCard.vue'
+import AgentMemoryList from '../components/agent-memory/AgentMemoryList.vue'
 import RecommendationInsightsPanel from '../components/chat-memory/RecommendationInsightsPanel.vue'
 import type { EvidenceMessage } from '../utils/evidence-transcript'
 import {

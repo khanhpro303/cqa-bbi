@@ -114,6 +114,10 @@ func (b *campaignBroadcast) fireBroadcastPersonal(ctx context.Context, group mod
 		fail("broadcast_empty_message")
 		return
 	}
+	if b.guard(ctx, ActionCampaignBroadcast, group, db.GetGroupCustomerCodes(b.tenantID, []string{group.ID}), content) {
+		run.Status = "skipped"
+		return
+	}
 	result, err := sendCampaignOfferPersonal(ctx, CampaignOfferNotice{
 		TenantID: b.tenantID, ChannelID: b.channel.ID, GroupID: group.ID, ZaloGroupID: group.ZaloGroupID,
 		CustomerCode: code, DeliveryID: campaignBroadcastDeliveryID(b.tenantID, b.campaign.ID, run.ID),

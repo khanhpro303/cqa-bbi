@@ -1,0 +1,290 @@
+package agentmemory
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+)
+
+// Run with a MySQL 8 database, for example:
+//
+//	CQA_TEST_MYSQL_DSN='root:root@tcp(127.0.0.1:3307)/cqa?parseTime=true&loc=UTC&charset=utf8mb4' go test ./agentmemory
+func connectTestMySQL(t *testing.T) {
+	t.Helper()
+	dsn := os.Getenv("CQA_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_TEST_MYSQL_DSN not set")
+	}
+	if db.DB == nil {
+		if err := db.Connect(dsn, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.AutoMigrate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// memoryFixture is a tenant with an admin (Lan, app user and Zalo staff), a
+// member (Nam, Zalo staff with an app user) and a CRM group Nam looks after.
+type memoryFixture struct {
+	tenantID, adminUser, adminStaff, memberUser, memberStaff, groupID string
+}
+
+func seedMemoryFixture(t *testing.T) memoryFixture {
+	t.Helper()
+	connectTestMySQL(t)
+	now := time.Now()
+	f := memoryFixture{tenantID: uuid.NewString(), adminUser: uuid.NewString(), adminStaff: uuid.NewString(),
+		memberUser: uuid.NewString(), memberStaff: uuid.NewString(), groupID: uuid.NewString()}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(db.DB.Create(&models.Tenant{ID: f.tenantID, Name: "Memory", Slug: "mem-" + f.tenantID[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now}).Error)
+	for _, u := range []struct{ id, name, role string }{{f.adminUser, "Lan", "admin"}, {f.memberUser, "Nam", "member"}} {
+		must(db.DB.Create(&models.User{ID: u.id, Email: u.id + "@example.com", PasswordHash: "x", Name: u.name, CreatedAt: now, UpdatedAt: now}).Error)
+		must(db.DB.Create(&models.UserTenant{UserID: u.id, TenantID: f.tenantID, Role: u.role}).Error)
+	}
+	channelID := uuid.NewString()
+	must(db.DB.Create(&models.Channel{ID: channelID, TenantID: f.tenantID, ChannelType: "zalo_oa", Name: "OA",
+		CredentialsEncrypted: []byte("x"), Metadata: "{}", CreatedAt: now, UpdatedAt: now}).Error)
+	for _, s := range []struct{ id, user, name string }{{f.adminStaff, f.adminUser, "Lan"}, {f.memberStaff, f.memberUser, "Nam"}} {
+		must(db.DB.Create(&models.ZaloWhitelist{ID: s.id, TenantID: f.tenantID, ChannelID: channelID, UserID: s.user, ZaloUserID: "z-" + s.id[:8], Name: s.name,
+			Status: "active", CreatedAt: now, UpdatedAt: now}).Error)
+	}
+	must(db.DB.Create(&models.CRMGroup{ID: f.groupID, TenantID: f.tenantID, Name: "Shop Thuần", ChannelID: channelID, CustomerCode: "S084", CreatedAt: now, UpdatedAt: now}).Error)
+	must(db.DB.Create(&models.CRMGroupEmployee{GroupID: f.groupID, ZaloWhitelistID: f.memberStaff}).Error)
+	t.Cleanup(func() {
+		db.DB.Where("tenant_id = ?", f.tenantID).Delete(&models.AgentMemory{})
+		db.DB.Where("tenant_id = ?", f.tenantID).Delete(&models.AgentGuardDecision{})
+		db.DB.Where("group_id = ?", f.groupID).Delete(&models.CRMGroupEmployee{})
+		db.DB.Unscoped().Where("id = ?", f.groupID).Delete(&models.CRMGroup{})
+		db.DB.Where("tenant_id = ?", f.tenantID).Delete(&models.ZaloWhitelist{})
+		db.DB.Where("id = ?", channelID).Delete(&models.Channel{})
+		db.DB.Where("tenant_id = ?", f.tenantID).Delete(&models.UserTenant{})
+		db.DB.Where("id IN ?", []string{f.adminUser, f.memberUser}).Delete(&models.User{})
+		db.DB.Where("id = ?", f.tenantID).Delete(&models.Tenant{})
+	})
+	return f
+}
+
+func (f memoryFixture) turn(staffID, userID string) *engine.GroupPermissionContext {
+	return &engine.GroupPermissionContext{TenantID: f.tenantID, AgentType: "private", StaffID: staffID, StaffUserID: userID}
+}
+
+func (f memoryFixture) viewer(t *testing.T, staffID, userID string) Viewer {
+	t.Helper()
+	v, ok := ViewerForTurn(context.Background(), f.turn(staffID, userID))
+	if !ok {
+		t.Fatal("no viewer for a staff turn")
+	}
+	return v
+}
+
+// A member's memory is theirs alone; only a manager teaches the company.
+func TestRememberScopesAndVisibility(t *testing.T) {
+	f := seedMemoryFixture(t)
+	ctx := context.Background()
+	nam, lan := f.viewer(t, f.memberStaff, f.memberUser), f.viewer(t, f.adminStaff, f.adminUser)
+	if nam.Manager || !lan.Manager || nam.Name != "Nam" {
+		t.Fatalf("viewers: nam=%+v lan=%+v", nam, lan)
+	}
+	saved, err := Remember(ctx, nam, Note{Content: "Chị Thuần không thích bị nhắc nợ lúc 09:00 sáng", CustomerCodes: []string{"s084"},
+		Topics: []string{"cong-no", "khong-co-chu-de-nay"}, GuardsActions: true, SourceText: "Em ơi nhớ giúp anh..."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := saved.Memory
+	if m.Scope != models.AgentMemoryPersonal || m.OwnerUserID != f.memberUser || m.OwnerStaffID != f.memberStaff ||
+		m.Origin != models.AgentMemoryOriginAI || strings.Join(m.CustomerCodes, ",") != "S084" || strings.Join(m.Topics, ",") != "cong-no" ||
+		strings.Join(saved.IgnoredTopics, ",") != "khong-co-chu-de-nay" {
+		t.Fatalf("saved = %+v (ignored %v)", m, saved.IgnoredTopics)
+	}
+	if _, err := Remember(ctx, nam, Note{Content: "Toàn công ty không nhắc nợ ngày Chủ nhật", Scope: models.AgentMemoryCompany}); !errors.Is(err, ErrCompanyScope) {
+		t.Fatalf("member taught the company: %v", err)
+	}
+	company, err := Remember(ctx, lan, Note{Content: "Không gửi tin nhắc nợ vào Chủ nhật", Scope: models.AgentMemoryCompany, GuardsActions: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Remembering the same thing again writes nothing.
+	again, err := Remember(ctx, nam, Note{Content: "  chị thuần không thích bị nhắc nợ lúc 09:00 sáng ", CustomerCodes: []string{"S084"}})
+	if err != nil || !again.Existing || again.Memory.ID != m.ID {
+		t.Fatalf("duplicate = %+v, %v", again, err)
+	}
+	namSees, _ := Visible(ctx, nam)
+	lanSees, _ := Visible(ctx, lan)
+	if len(namSees) != 2 {
+		t.Errorf("Nam sees %d memories, want his own and the company's", len(namSees))
+	}
+	if len(lanSees) != 1 || lanSees[0].ID != company.Memory.ID {
+		t.Errorf("Lan sees %+v, want only the company memory (Nam's is personal)", lanSees)
+	}
+	// Lan cannot read Nam's memory through a tool, and Nam cannot drop the
+	// company's.
+	if _, err := Forget(ctx, nam, company.Memory.ID); !errors.Is(err, ErrForbidden) {
+		t.Errorf("member forgot a company memory: %v", err)
+	}
+	if _, err := Remember(ctx, lan, Note{Content: "x", Replaces: []string{m.ID}}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("replace of another person's memory: %v", err)
+	}
+}
+
+// A newer memory replaces an older one, which leaves every context.
+func TestRememberReplacesAndForget(t *testing.T) {
+	f := seedMemoryFixture(t)
+	ctx := context.Background()
+	nam := f.viewer(t, f.memberStaff, f.memberUser)
+	old, err := Remember(ctx, nam, Note{Content: "Chị Thuần chỉ nhận nhắc nợ sau 10h", CustomerCodes: []string{"S084"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, err := Remember(ctx, nam, Note{Content: "Chị Thuần nhận nhắc nợ sau 14h", CustomerCodes: []string{"S084"}, Replaces: []string{ShortID(old.Memory.ID)}})
+	if err != nil || len(newer.Replaced) != 1 {
+		t.Fatalf("replace = %+v, %v", newer, err)
+	}
+	var row models.AgentMemory
+	db.DB.Where("id = ?", old.Memory.ID).Take(&row)
+	if row.Status != models.AgentMemoryArchived || row.ReplacedBy != newer.Memory.ID {
+		t.Errorf("old memory = %+v", row)
+	}
+	if _, err := Forget(ctx, nam, ShortID(newer.Memory.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := Visible(ctx, nam); len(list) != 0 {
+		t.Errorf("visible after forget = %+v", list)
+	}
+}
+
+// Each memory goes where the AI works with it: general ones in the prompt,
+// customer ones with any tool call naming the customer, topic ones with the
+// topic's guide.
+func TestMemoryPlacement(t *testing.T) {
+	f := seedMemoryFixture(t)
+	ctx := context.Background()
+	nam := f.viewer(t, f.memberStaff, f.memberUser)
+	general, _ := Remember(ctx, nam, Note{Content: "Gọi anh là sếp Nam"})
+	customer, _ := Remember(ctx, nam, Note{Content: "Chị Thuần không thích bị nhắc nợ lúc 9h", CustomerCodes: []string{"S084"}})
+	topic, _ := Remember(ctx, nam, Note{Content: "Báo công nợ thì làm tròn nghìn đồng", Topics: []string{"cong-no"}})
+	turn := f.turn(f.memberStaff, f.memberUser)
+
+	block := PromptBlock(ctx, turn, TurnScope{GuidesOnDemand: true})
+	if !strings.Contains(block, general.Memory.Content) || strings.Contains(block, customer.Memory.Content) || strings.Contains(block, topic.Memory.Content) {
+		t.Errorf("prompt block = %s", block)
+	}
+	if !strings.Contains(block, "Còn 2 ghi nhớ khác") {
+		t.Errorf("prompt block does not say where the rest is: %s", block)
+	}
+	inline := PromptBlock(ctx, turn, TurnScope{CustomerCodes: []string{"S084"}})
+	if !strings.Contains(inline, customer.Memory.Content) || !strings.Contains(inline, topic.Memory.Content) {
+		t.Errorf("chat about S084 without guides = %s", inline)
+	}
+
+	args := map[string]json.RawMessage{"search": json.RawMessage(`"Thuần"`)}
+	if got := ForToolCall(ctx, turn, args, `{"customers":[{"ma":"S084","ten":"Chị Thuần"}]}`); len(got) != 1 || got[0].ID != customer.Memory.ID {
+		t.Errorf("tool result naming S084 carries %+v", got)
+	}
+	if got := ForToolCall(ctx, turn, args, `{"customers":[{"ma":"S0845"}]}`); len(got) != 0 {
+		t.Errorf("tool result naming another customer carries %+v", got)
+	}
+	if got := TopicMemories(ctx, turn, "cong-no"); len(got) != 1 || got[0].ID != topic.Memory.ID {
+		t.Errorf("guide cong-no carries %+v", got)
+	}
+	// Another staff member's turn sees none of Nam's.
+	if got := ForToolCall(ctx, f.turn(f.adminStaff, f.adminUser), args, "S084"); len(got) != 0 {
+		t.Errorf("Lan's tool call carries Nam's memory: %+v", got)
+	}
+}
+
+// The guard reads the company's memories and those of the staff who look
+// after the customer, asks the AI only when one applies, and logs what it
+// decided.
+func TestGuardChecksTaughtMemories(t *testing.T) {
+	f := seedMemoryFixture(t)
+	ctx := context.Background()
+	nam, lan := f.viewer(t, f.memberStaff, f.memberUser), f.viewer(t, f.adminStaff, f.adminUser)
+	calls := 0
+	var lastInput string
+	judge := func(answer string, err error) Judge {
+		return func(_ context.Context, _, system, input string) (string, string, error) {
+			calls++
+			lastInput = input
+			if !strings.Contains(system, `"decision"`) {
+				t.Errorf("system prompt lacks the answer format: %s", system)
+			}
+			return answer, "test/model", err
+		}
+	}
+	at := time.Date(2026, 12, 18, 2, 0, 0, 0, time.UTC) // 09:00 in Asia/Ho_Chi_Minh
+	action := engine.ActionCheck{TenantID: f.tenantID, Kind: engine.ActionCampaignDebt, Label: "Nhắc nợ sáng thứ Sáu",
+		RefID: uuid.NewString(), CRMGroupID: f.groupID, CustomerCodes: []string{"S084"}, At: at, Text: "Chào chị, chị còn nợ 5.000.000đ"}
+
+	// Nothing taught: no AI call, the action goes.
+	if d := CheckWith(ctx, action, judge(`{"decision":"hold"}`, nil)); d.Hold || calls != 0 {
+		t.Fatalf("no memories: %+v, %d calls", d, calls)
+	}
+	// Lan's personal memory about S084 is not Nam's group's: still no call.
+	if _, err := Remember(ctx, lan, Note{Content: "S084 thích được gọi điện", CustomerCodes: []string{"S084"}}); err != nil {
+		t.Fatal(err)
+	}
+	if d := CheckWith(ctx, action, judge(`{"decision":"hold"}`, nil)); d.Hold || calls != 0 {
+		t.Fatalf("unrelated personal memory: %+v, %d calls", d, calls)
+	}
+	// Nam looks after the group: his memory counts.
+	taught, err := Remember(ctx, nam, Note{Content: "Chị Thuần không thích bị đòi nợ lúc 09:00 sáng", CustomerCodes: []string{"S084"}, GuardsActions: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := CheckWith(ctx, action, judge(`{"decision":"hold","reason":"Chị Thuần không muốn bị nhắc nợ lúc 9h","advice":"Gửi sau 10:00","memory_ids":["`+ShortID(taught.Memory.ID)+`"]}`, nil))
+	if !d.Hold || calls != 1 || len(d.MemoryIDs) != 1 || d.MemoryIDs[0] != taught.Memory.ID || len(d.Memories) != 0 || d.Advice != "" || strings.Contains(d.Reason, "Chị Thuần") || d.DecisionID == "" {
+		t.Fatalf("decision = %+v, %d calls", d, calls)
+	}
+	if !strings.Contains(lastInput, "09:00, Thứ Sáu 18/12/2026") || !strings.Contains(lastInput, taught.Memory.Content) ||
+		!strings.Contains(lastInput, "Nhóm Zalo của khách: Shop Thuần") ||
+		strings.Contains(lastInput, "thích được gọi điện") {
+		t.Errorf("guard input = %s", lastInput)
+	}
+	var row models.AgentGuardDecision
+	if err := db.DB.Where("id = ?", d.DecisionID).Take(&row).Error; err != nil || row.Decision != "hold" || row.Advice != "" || row.Reason != d.Reason ||
+		strings.Join(row.CustomerCodes, ",") != "S084" {
+		t.Errorf("logged decision = %+v, %v", row, err)
+	}
+	// The AI cannot be reached: hold, staff decide.
+	if d := CheckWith(ctx, action, judge("", errors.New("timeout"))); !d.Hold || !strings.Contains(d.Reason, "chưa kiểm tra được") {
+		t.Errorf("AI failure = %+v", d)
+	}
+	// A failed memory lookup cannot turn a protected send into an allow.
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	beforeFailure := calls
+	if d := CheckWith(cancelled, action, judge("", nil)); !d.Hold || d.Reason == "" || calls != beforeFailure {
+		t.Errorf("memory lookup failure = %+v, calls = %d", d, calls)
+	}
+	// Another customer of the same group: Nam's memory is not about them.
+	other := action
+	other.CustomerCodes = []string{"S085"}
+	before := calls
+	if d := CheckWith(ctx, other, judge(`{"decision":"hold"}`, nil)); d.Hold || calls != before {
+		t.Errorf("other customer: %+v, %d new calls", d, calls-before)
+	}
+	// A company rule about automated actions applies to every customer.
+	if _, err := Remember(ctx, lan, Note{Content: "Không tự động nhắn khách vào Chủ nhật", Scope: models.AgentMemoryCompany, GuardsActions: true}); err != nil {
+		t.Fatal(err)
+	}
+	if d := CheckWith(ctx, other, judge(`{"decision":"allow","reason":"Hôm nay thứ Sáu"}`, nil)); d.Hold || calls != before+1 {
+		t.Errorf("company rule: %+v, %d new calls", d, calls-before)
+	}
+}
