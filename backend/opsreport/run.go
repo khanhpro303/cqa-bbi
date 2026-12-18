@@ -163,7 +163,7 @@ func DeliverToOutputs(ctx context.Context, job models.Job, runID string, r *Repo
 		if err != nil {
 			d.Failed++
 			d.Errors = append(d.Errors, fmt.Sprintf("%s: %v", out.Type, err))
-			notifications.LogJobNotification(job, runID, out.Type, dest.Recipient, subject, "", "failed", err.Error())
+			notifications.LogJobNotification(job, runID, notifications.OutputChannelType(ctx, job.TenantID, out), dest.Recipient, subject, "", "failed", err.Error())
 			continue
 		}
 		var sendErr error
@@ -200,7 +200,7 @@ func DeliverToOutputs(ctx context.Context, job models.Job, runID string, r *Repo
 		} else {
 			d.Sent++
 		}
-		notifications.LogJobNotification(job, runID, out.Type, dest.Recipient, subject, reportLink, status, errMsg)
+		notifications.LogJobNotification(job, runID, notifications.OutputChannelType(ctx, job.TenantID, out), dest.Recipient, subject, reportLink, status, errMsg)
 	}
 	return d
 }

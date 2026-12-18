@@ -759,7 +759,7 @@ export class GatewayStore {
           content_type: msg.contentType,
           attachments: msg.attachments,
           sent_at: msg.sentAt,
-          raw_data: msg.rawData,
+          raw_data: { ...msg.rawData, cqa_live_message: !msg.historyOnly },
         })),
       });
     }

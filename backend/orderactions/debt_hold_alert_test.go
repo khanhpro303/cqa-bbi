@@ -13,29 +13,25 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
-type debtHoldAlertTestSender struct {
-	group string
-	body  string
-}
-
-func (s *debtHoldAlertTestSender) SendGroupMessage(_ context.Context, groupID, body string) error {
-	s.group, s.body = groupID, body
-	return nil
-}
-
 func TestNotifyOrderDebtHoldUsesStaffDestinationWithoutAmount(t *testing.T) {
 	raw := `{"mode":"staff_only","blocked":true,"overdue_amount":150000000}`
 	action := models.OrderAction{ID: "draft-1", TenantID: "tenant-1", OrderCode: "DH001", DebtHold: &raw}
-	sender := &debtHoldAlertTestSender{}
-	oldResolve, oldSender, oldSent, oldRecord := resolveDebtHoldAlertDestination, newDebtHoldAlertSender, debtHoldAlertAlreadySent, recordDebtHoldAlert
+	var receivedGroup, receivedBody string
+	oldResolve, oldSender, oldSent, oldRecord := resolveDebtHoldAlertDestination, sendDebtHoldNotice, debtHoldAlertAlreadySent, recordDebtHoldAlert
 	t.Cleanup(func() {
-		resolveDebtHoldAlertDestination, newDebtHoldAlertSender = oldResolve, oldSender
+		resolveDebtHoldAlertDestination, sendDebtHoldNotice = oldResolve, oldSender
 		debtHoldAlertAlreadySent, recordDebtHoldAlert = oldSent, oldRecord
 	})
 	resolveDebtHoldAlertDestination = func(context.Context, models.OrderAction) (debtHoldAlertDestination, error) {
 		return debtHoldAlertDestination{recipientID: "staff-crm", zaloGroupID: "staff-zalo"}, nil
 	}
-	newDebtHoldAlertSender = func(models.Channel) (debtHoldAlertSender, error) { return sender, nil }
+	sendDebtHoldNotice = func(_ context.Context, _ models.Channel, group, key, body string) error {
+		receivedGroup, receivedBody = group, body
+		if key != orderDebtHoldAlertSource+":"+action.ID {
+			t.Fatal("missing delivery key")
+		}
+		return nil
+	}
 	debtHoldAlertAlreadySent = func(context.Context, models.OrderAction, string) (bool, error) { return false, nil }
 	var status string
 	recordDebtHoldAlert = func(_ context.Context, _ models.OrderAction, _ debtHoldAlertDestination, _, _, _ string, got string, _ string) {
@@ -43,20 +39,20 @@ func TestNotifyOrderDebtHoldUsesStaffDestinationWithoutAmount(t *testing.T) {
 	}
 
 	notifyOrderDebtHold(t.Context(), action)
-	if sender.group != "staff-zalo" || status != "sent" || sender.body == "" {
-		t.Fatalf("unexpected staff alert: group=%q status=%q body=%q", sender.group, status, sender.body)
+	if receivedGroup != "staff-zalo" || status != "sent" || receivedBody == "" {
+		t.Fatalf("unexpected staff alert: group=%q status=%q body=%q", receivedGroup, status, receivedBody)
 	}
-	if strings.Contains(sender.body, "150.000.000") || strings.Contains(sender.body, "150000000") {
-		t.Fatalf("staff group without a debt permission context received amount: %q", sender.body)
+	if strings.Contains(receivedBody, "150.000.000") || strings.Contains(receivedBody, "150000000") {
+		t.Fatalf("staff group without a debt permission context received amount: %q", receivedBody)
 	}
 }
 
 func TestNotifyOrderDebtHoldSkipsDuplicateAndUnavailableDestination(t *testing.T) {
 	raw := `{"mode":"on","blocked":true}`
 	action := models.OrderAction{ID: "draft-2", TenantID: "tenant-1", DebtHold: &raw}
-	oldResolve, oldSender, oldSent, oldRecord := resolveDebtHoldAlertDestination, newDebtHoldAlertSender, debtHoldAlertAlreadySent, recordDebtHoldAlert
+	oldResolve, oldSender, oldSent, oldRecord := resolveDebtHoldAlertDestination, sendDebtHoldNotice, debtHoldAlertAlreadySent, recordDebtHoldAlert
 	t.Cleanup(func() {
-		resolveDebtHoldAlertDestination, newDebtHoldAlertSender = oldResolve, oldSender
+		resolveDebtHoldAlertDestination, sendDebtHoldNotice = oldResolve, oldSender
 		debtHoldAlertAlreadySent, recordDebtHoldAlert = oldSent, oldRecord
 	})
 	resolveCalls, sendCalls, records := 0, 0, 0
@@ -64,10 +60,7 @@ func TestNotifyOrderDebtHoldSkipsDuplicateAndUnavailableDestination(t *testing.T
 		resolveCalls++
 		return debtHoldAlertDestination{}, errors.New("unsafe destination")
 	}
-	newDebtHoldAlertSender = func(models.Channel) (debtHoldAlertSender, error) {
-		sendCalls++
-		return &debtHoldAlertTestSender{}, nil
-	}
+	sendDebtHoldNotice = func(context.Context, models.Channel, string, string, string) error { sendCalls++; return nil }
 	recordDebtHoldAlert = func(context.Context, models.OrderAction, debtHoldAlertDestination, string, string, string, string, string) {
 		records++
 	}
@@ -101,7 +94,7 @@ func TestResolveDebtHoldAlertDestinationRequiresInternalGroup(t *testing.T) {
 	testDatabase(t)
 	if err := db.DB.AutoMigrate(
 		&models.Channel{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{},
-		&models.CRMGroupCustomer{}, &models.NotificationLog{},
+		&models.CRMGroupCustomer{}, &models.NotificationLog{}, &models.CRMGroupOwner{}, &models.Conversation{},
 	); err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -217,7 +218,7 @@ func loadAIFlowOwnership(ctx context.Context, tenantID string) (engine.LangflowC
 	}
 	var channels []models.Channel
 	if err := database.Select("tenant_id", "metadata").
-		Where("tenant_id <> ? AND channel_type = ? AND metadata IS NOT NULL", tenantID, "zalo_oa").
+		Where("tenant_id <> ? AND channel_type IN ? AND metadata IS NOT NULL", tenantID, agents.ChatChannelTypes).
 		Find(&channels).Error; err != nil {
 		return engine.LangflowConfig{}, nil, err
 	}

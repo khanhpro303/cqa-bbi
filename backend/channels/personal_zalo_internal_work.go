@@ -19,6 +19,8 @@ import (
 )
 
 type PersonalZaloInternalWorkMessage struct {
+	MentionID   string
+	MemberIDs   []string
 	RecipientID string
 	DeliveryID  string
 	Text        string
@@ -28,30 +30,34 @@ type PersonalZaloInternalWorkMessage struct {
 }
 
 type personalZaloInternalWorkRequest struct {
-	TenantID          string `json:"tenantId"`
-	ChannelID         string `json:"channelId"`
-	AccountExternalID string `json:"accountExternalId"`
-	RecipientID       string `json:"recipientId"`
-	DeliveryID        string `json:"deliveryId"`
-	SentAt            string `json:"sentAt"`
-	Text              string `json:"text,omitempty"`
-	Filename          string `json:"filename,omitempty"`
-	ContentType       string `json:"contentType,omitempty"`
-	Data              []byte `json:"data,omitempty"`
+	MentionID         string   `json:"mentionId,omitempty"`
+	MemberIDs         []string `json:"memberIds,omitempty"`
+	TenantID          string   `json:"tenantId"`
+	ChannelID         string   `json:"channelId"`
+	AccountExternalID string   `json:"accountExternalId"`
+	RecipientID       string   `json:"recipientId"`
+	DeliveryID        string   `json:"deliveryId"`
+	SentAt            string   `json:"sentAt"`
+	Text              string   `json:"text,omitempty"`
+	Filename          string   `json:"filename,omitempty"`
+	ContentType       string   `json:"contentType,omitempty"`
+	Data              []byte   `json:"data,omitempty"`
 }
 
 func (p personalZaloInternalWorkRequest) signature(secret string) string {
 	digest := sha256.Sum256(p.Data)
 	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(strings.Join([]string{
-		"cqa-internal-work-v1", p.TenantID, p.ChannelID, p.AccountExternalID, p.RecipientID, p.DeliveryID, p.SentAt,
-		p.Text, p.Filename, p.ContentType, hex.EncodeToString(digest[:]),
-	}, "\x00")))
+	binding := []string{"cqa-internal-work-v1", p.TenantID, p.ChannelID, p.AccountExternalID, p.RecipientID, p.DeliveryID}
+	if p.MentionID != "" || len(p.MemberIDs) > 0 {
+		binding = append(binding, "group", p.MentionID, strings.Join(p.MemberIDs, ","))
+	}
+	payload := append(binding, p.SentAt, p.Text, p.Filename, p.ContentType, hex.EncodeToString(digest[:]))
+	mac.Write([]byte(strings.Join(payload, "\x00")))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // SendPersonalZaloInternalWork sends one part of a work notification to the
-// verified DM. DeliveryID identifies the same part across safe retries.
+// verified DM or confirmed staff group. DeliveryID identifies the same part across safe retries.
 func SendPersonalZaloInternalWork(ctx context.Context, cfg *config.Config, channel models.Channel, input PersonalZaloInternalWorkMessage) (string, error) {
 	secret := strings.TrimSpace(os.Getenv("PERSONAL_ZALO_GATEWAY_ADMIN_SECRET"))
 	if cfg == nil || cfg.PersonalZaloGatewayBaseURL == "" || len(secret) < 32 {
@@ -69,7 +75,7 @@ func SendPersonalZaloInternalWork(ctx context.Context, cfg *config.Config, chann
 	}
 	payload := personalZaloInternalWorkRequest{
 		TenantID: channel.TenantID, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
-		RecipientID: input.RecipientID, DeliveryID: input.DeliveryID, SentAt: time.Now().UTC().Format(time.RFC3339),
+		MentionID: input.MentionID, MemberIDs: input.MemberIDs, RecipientID: input.RecipientID, DeliveryID: input.DeliveryID, SentAt: time.Now().UTC().Format(time.RFC3339),
 		Text: input.Text, Filename: input.Filename, ContentType: input.ContentType, Data: input.Data,
 	}
 	encoded, err := json.Marshal(payload)

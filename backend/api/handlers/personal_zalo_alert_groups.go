@@ -28,6 +28,23 @@ func GetPersonalZaloAlertGroups(c *gin.Context) {
 	c.JSON(http.StatusOK, groups)
 }
 
+const maxJobAlertGroups = 50
+
+// Job destinations and campaign alerts participate in the same owner/admin
+// confirmation lifecycle as handover, complaint and internal work groups.
+func notificationGroupIDs(meta map[string]any) ([]string, error) {
+	ids, err := personalzaloalerts.ConfirmedGroups(meta["personal_zalo_notification_groups"])
+	if err != nil || len(ids) > maxJobAlertGroups {
+		return nil, personalzaloalerts.ErrConfirmationRequired
+	}
+	if enabled, _ := meta["campaign_alerts_enabled"].(bool); enabled {
+		if id, _ := meta["campaign_alert_group_id"].(string); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
 var errPersonalZaloAlertConfirmationForbidden = errors.New("only an owner or admin can confirm a personal Zalo staff group")
 
 func normalizePersonalZaloAlertConfirmations(channel models.Channel, merged map[string]any, canConfirm bool) error {
@@ -37,7 +54,7 @@ func normalizePersonalZaloAlertConfirmations(channel models.Channel, merged map[
 	}
 	confirmed, err := personalzaloalerts.ConfirmedGroups(raw)
 	// Handover, complaint fallback, work default and one group per stream.
-	if err != nil || len(confirmed) > customercases.MaxStreams+engine.MaxInternalWorkStreams+3 {
+	if err != nil || len(confirmed) > customercases.MaxStreams+engine.MaxInternalWorkStreams+4+maxJobAlertGroups {
 		return personalzaloalerts.ErrConfirmationRequired
 	}
 	previous, _ := decodeMetadataObject(channel.Metadata)
@@ -61,7 +78,20 @@ func normalizePersonalZaloAlertConfirmations(channel models.Channel, merged map[
 		}
 	}
 
+	oldIDs, _ := notificationGroupIDs(previous)
+	for _, id := range oldIDs {
+		if slices.Contains(previousConfirmed, id) {
+			prior[id] = true
+		}
+	}
 	selected := make(map[string]bool)
+	ids, err := notificationGroupIDs(merged)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		selected[id] = true
+	}
 	if id, ok := merged[personalzaloalerts.HandoverGroupKey].(string); ok && strings.TrimSpace(id) != "" {
 		selected[strings.TrimSpace(id)] = true
 	}

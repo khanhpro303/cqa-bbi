@@ -773,14 +773,14 @@ func langflowTestChannelWarnings(tenantID string) []string {
 		return nil
 	}
 	var channels []models.Channel
-	if err := db.DB.Select("metadata").Where("tenant_id = ? AND channel_type = ? AND is_active = true", tenantID, "zalo_oa").Find(&channels).Error; err != nil {
+	if err := db.DB.Select("metadata").Where("tenant_id = ? AND channel_type IN ? AND is_active = true", tenantID, agents.ChatChannelTypes).Find(&channels).Error; err != nil {
 		return nil
 	}
 	for _, channel := range channels {
 		var meta channelLangflowMeta
 		if json.Unmarshal([]byte(channel.Metadata), &meta) == nil &&
 			(meta.LangflowAPIURL != "" || meta.LangflowAPIKey != "" || meta.LangflowFlowID != "" || meta.LangflowPublicFlowID != "") {
-			return []string{"Có kênh Zalo OA còn lưu cấu hình Langflow cũ. Xem kiểm tra sức khỏe để kiểm tra cấu hình đang dùng của từng kênh."}
+			return []string{"Có kênh Zalo còn lưu cấu hình Langflow cũ. Xem kiểm tra sức khỏe để kiểm tra cấu hình đang dùng của từng kênh."}
 		}
 	}
 	return nil

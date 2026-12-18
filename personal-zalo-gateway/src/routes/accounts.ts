@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
 import { logger } from '../logger.js';
 import { registerDeliveryAttentionRoutes } from './delivery-attention.js';
-import { registerInternbotOrderDraftRoute, registerOrderNoticeRoute } from './internbot-order-draft.js';
+import { registerInternbotOrderDraftRoute, registerOrderNoticeRoute, registerStaffNotificationRoutes } from './internbot-order-draft.js';
 import { registerPersonalZaloReconciliationRoute } from './reconciliation-delivery.js';
 import { registerScheduledReconciliationRoute } from './reconciliation-scheduled.js';
 import { registerInternalWorkDeliveryRoute } from './internal-work-delivery.js';
@@ -35,6 +35,7 @@ export async function registerAccountRoutes(app: FastifyInstance, deps: AccountR
     registerDeliveryAttentionRoutes(accounts, deps.store);
     registerInternbotOrderDraftRoute(accounts, deps.store, deps.pool);
     registerOrderNoticeRoute(accounts, deps.store, deps.pool);
+    registerStaffNotificationRoutes(accounts, deps.store, deps.pool);
     registerPersonalZaloReconciliationRoute(accounts, deps.pool);
     registerScheduledReconciliationRoute(accounts, deps.store, deps.pool);
     registerInternalWorkDeliveryRoute(accounts, deps.store, deps.pool);

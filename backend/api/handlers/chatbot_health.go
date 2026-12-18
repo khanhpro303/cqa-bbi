@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/hibiken/asynq"
 
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -76,7 +77,7 @@ func GetChatbotHealth(c *gin.Context) {
 		add(queueHealth(cfg))
 	}
 
-	// 3. Langflow per active Zalo OA channel, as the worker will resolve it.
+	// 3. Langflow per active Zalo channel, as the worker will resolve it.
 	settings := engine.LoadLangflowTenantSettings(tenantID)
 	tenantCfg := engine.ResolveTenantLangflowConfig(settings, cfg)
 	if tenantCfg.APIKeyWarning != "" {
@@ -85,9 +86,9 @@ func GetChatbotHealth(c *gin.Context) {
 	}
 
 	var channels []models.Channel
-	db.DB.Where("tenant_id = ? AND channel_type = ? AND is_active = true", tenantID, "zalo_oa").Find(&channels)
+	db.DB.Where("tenant_id = ? AND channel_type IN ? AND is_active = true", tenantID, agents.ChatChannelTypes).Find(&channels)
 	if len(channels) == 0 {
-		add(HealthCheck{Key: "zalo_channel", Label: "Kênh Zalo OA", Status: "error", Detail: "Không có kênh Zalo OA nào đang hoạt động", Fix: "Kết nối kênh Zalo OA ở trang Kênh."})
+		add(HealthCheck{Key: "zalo_channel", Label: "Kênh Zalo", Status: "error", Detail: "Không có kênh Zalo nào đang hoạt động", Fix: "Kết nối kênh Zalo ở trang Kênh."})
 	}
 
 	probed := map[string]engine.FlowCheck{}
@@ -109,9 +110,9 @@ func GetChatbotHealth(c *gin.Context) {
 		}
 		ov := engine.LangflowOverrides{APIURL: meta.LangflowAPIURL, APIKey: meta.LangflowAPIKey, FlowID: meta.LangflowFlowID, PublicFlowID: meta.LangflowPublicFlowID}
 		eff := engine.ResolveLangflowConfig(ov, settings, cfg)
-		reports = append(reports, ChannelLangflowReport{ChannelID: ch.ID, ChannelName: ch.Name, AutoReply: ch.AutoReplyEnabled, Effective: eff, HasOverride: !ov.IsEmpty()})
+		reports = append(reports, ChannelLangflowReport{ChannelID: ch.ID, ChannelName: ch.Name, AutoReply: channelAutoReplyEnabled(ch), Effective: eff, HasOverride: !ov.IsEmpty()})
 
-		if !ch.AutoReplyEnabled {
+		if !channelAutoReplyEnabled(ch) {
 			add(HealthCheck{Key: "auto_reply", Channel: ch.Name, Label: "Tự động trả lời", Status: "warn", Detail: "Đang tắt trên kênh này", Fix: "Bật \"Tự động trả lời\" của kênh ở trang Kênh."})
 		}
 

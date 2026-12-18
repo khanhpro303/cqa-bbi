@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,7 +71,7 @@ func resolveDongNghiepDestination(ctx context.Context, work models.CustomerCase,
 	}
 	group, err := casework.ManagedWorkGroupDestination(ctx, work.TenantID, managed.DeliveryGroupID, managed.CreatorUserID, work.AssigneeID, work.AssigneeWhitelistID)
 	if err != nil || group.Channel.ID != managed.DeliveryGroupOAID || group.ZaloGroupID != managed.DeliveryGroupZaloID ||
-		group.MentionUserID != work.AssigneeZaloID {
+		group.MentionUserID != work.AssigneeZaloID || ((group.Channel.ChannelType == "personal_zalo_import" || managed.DeliveryGroupAccount != "") && group.Channel.ExternalID != managed.DeliveryGroupAccount) {
 		return dongNghiepDestination{}, errDongNghiepDestinationChanged
 	}
 	allowed := make(map[string]bool, len(group.ExpectedMemberUserIDs))
@@ -80,21 +81,32 @@ func resolveDongNghiepDestination(ctx context.Context, work models.CustomerCase,
 	return dongNghiepDestination{channel: group.Channel, id: group.ZaloGroupID, mentionUID: group.MentionUserID, allowedMembers: allowed}, nil
 }
 
+func (destination dongNghiepDestination) groupMembers() []string {
+	if !destination.isGroup() {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(destination.allowedMembers))
+}
+
 func authorizeDongNghiepOutbound(ctx context.Context, sender dongNghiepReminderSender, destination dongNghiepDestination,
 	schedule models.InternalWorkReminderSchedule, work models.CustomerCase, managed models.ManagedInternalWork) error {
 	id := destination.id
 	if destination.isGroup() {
 		id = destination.mentionUID
 		groupSender, ok := sender.(dongNghiepGroupSender)
-		if !ok {
+		_, personal := sender.(dongNghiepPersonalSender)
+		if personal != (destination.channel.ChannelType == "personal_zalo_import") || (!ok && !personal) {
 			return errDongNghiepDestinationChanged
 		}
 		fresh, err := resolveDongNghiepDestination(ctx, work, managed, schedule.Kind)
-		if err != nil || !sameDongNghiepGroup(fresh, destination) {
+		if err != nil || !sameDongNghiepGroup(fresh, destination) || !maps.Equal(fresh.allowedMembers, destination.allowedMembers) {
 			return errDongNghiepDestinationChanged
 		}
-		if err := verifyDongNghiepLiveGroup(ctx, groupSender, fresh); err != nil {
-			return err
+		// The personal gateway reads the complete live roster in its send queue.
+		if !personal {
+			if err := verifyDongNghiepLiveGroup(ctx, groupSender, fresh); err != nil {
+				return err
+			}
 		}
 		// The remote roster read can take multiple requests. Recheck CRM
 		// eligibility, the actor's group access and the full verified set
@@ -320,7 +332,7 @@ func sendDongNghiepMediaPart(ctx context.Context, sender dongNghiepReminderSende
 		if personal, ok := sender.(dongNghiepPersonalSender); ok {
 			if sendErr = authorize(ctx); sendErr == nil {
 				messageID, sendErr = personal.send(ctx, channels.PersonalZaloInternalWorkMessage{
-					RecipientID: destination.id, DeliveryID: previous.ID,
+					RecipientID: destination.id, MentionID: destination.mentionUID, MemberIDs: destination.groupMembers(), DeliveryID: previous.ID,
 					Filename: attachment.Name, ContentType: http.DetectContentType(data), Data: data,
 				})
 			}

@@ -331,7 +331,7 @@ func sendChannelHandoverAlert(ctx context.Context, channel models.Channel, sourc
 	if isGroup && recipient == sourceGroupID {
 		return "", errors.New("handover alert group is the source chat")
 	}
-	return recipient, sendAIFailureZalo(ctx, oa, recipient, isGroup, body)
+	return recipient, sendInternalWorkAlert(ctx, oa, recipient, isGroup, deliveryKey, body)
 }
 
 func sendAIFailureZalo(ctx context.Context, oa models.Channel, recipient string, isGroup bool, body string) error {
@@ -345,47 +345,23 @@ func sendAIFailureZalo(ctx context.Context, oa models.Channel, recipient string,
 	return sender.SendTextMessage(ctx, recipient, body)
 }
 
-// aiFailureZaloDestination is where staff hear about the channel's failures:
-// the channel's handover alert group, sent by the Zalo OA the group belongs
-// to. A personal Zalo channel without a group falls back to its handover
-// employee, messaged by the OA they follow.
-func aiFailureZaloDestination(ctx context.Context, channel models.Channel) (oa models.Channel, recipient string, isGroup bool, err error) {
+// Use the same validated fallback as staff requests, including legacy unbound OA groups.
+func aiFailureZaloDestination(ctx context.Context, channel models.Channel) (models.Channel, string, bool, error) {
+	groupID := ParseHandoverAlertGroupID(channel.Metadata)
+	if groupID != "" {
+		inheritedOA := ""
+		if channel.ChannelType == "zalo_oa" {
+			inheritedOA = channel.ID
+		}
+		return resolveZaloStaffRecipientChannel(ctx, channel.TenantID, ZaloStaffRecipient{Kind: "group", ID: groupID}, inheritedOA)
+	}
 	var meta struct {
 		StaffID string `json:"personal_zalo_handover_staff_id"`
 	}
-	_ = json.Unmarshal([]byte(channel.Metadata), &meta)
-	groupID := ParseHandoverAlertGroupID(channel.Metadata)
-	oaID := ""
-	switch {
-	case groupID != "":
-		var group models.CRMGroup
-		if err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", groupID, channel.TenantID).
-			Where("COALESCE(TRIM(zalo_group_id), '') <> ''").Take(&group).Error; err != nil {
-			return oa, "", false, fmt.Errorf("alert group %s is not linked to a Zalo group", groupID)
-		}
-		oaID, recipient, isGroup = strings.TrimSpace(group.ChannelID), strings.TrimSpace(group.ZaloGroupID), true
-	case channel.ChannelType == "personal_zalo_import" && strings.TrimSpace(meta.StaffID) != "":
-		var staff models.ZaloWhitelist
-		if err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ? AND status = ?", strings.TrimSpace(meta.StaffID), channel.TenantID, "active").
-			Where("COALESCE(TRIM(zalo_user_id), '') <> ''").Take(&staff).Error; err != nil {
-			return oa, "", false, errors.New("handover employee is not active")
-		}
-		oaID, recipient = strings.TrimSpace(staff.ChannelID), strings.TrimSpace(staff.ZaloUserID)
-	default:
-		return oa, "", false, errors.New("no handover alert group configured")
+	if channel.ChannelType == "personal_zalo_import" && json.Unmarshal([]byte(channel.Metadata), &meta) == nil && strings.TrimSpace(meta.StaffID) != "" {
+		return ResolveZaloStaffRecipientChannel(ctx, channel.TenantID, ZaloStaffRecipient{Kind: "staff", ID: strings.TrimSpace(meta.StaffID)})
 	}
-	if oaID == "" && channel.ChannelType == "zalo_oa" {
-		oaID = channel.ID
-	}
-	query := db.DB.WithContext(ctx).Where("tenant_id = ? AND channel_type = ? AND is_active = ?", channel.TenantID, "zalo_oa", true)
-	if oaID != "" {
-		query = query.Where("id = ?", oaID)
-	}
-	var oas []models.Channel
-	if err := query.Limit(2).Find(&oas).Error; err != nil || len(oas) != 1 {
-		return oa, "", false, errors.New("the alert must resolve to one active Zalo OA")
-	}
-	return oas[0], recipient, isGroup, nil
+	return models.Channel{}, "", false, errors.New("no handover alert group configured")
 }
 
 var aiFailureLocal = struct {

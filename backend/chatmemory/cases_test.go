@@ -52,17 +52,17 @@ func TestSummaryComplaintEvidenceUsesOneSignedSource(t *testing.T) {
 		RawData: `{"webhook":{"cqa_signature_verified":true,"message":{"text":"gửi lại nón này #KH12345","quote_msg_id":"m0"}}}`}
 	unsigned := models.Message{SenderType: "customer", ExternalMessageID: "m2",
 		RawData: `{"webhook":{"cqa_signature_verified":false,"message":{"text":"gửi lại nón này","quote_msg_id":"m3"}}}`}
-	evidence := summaryComplaintEvidence([]models.Message{signed, unsigned}, "gửi lại nón này")
+	evidence := summaryComplaintEvidence([]models.Message{signed, unsigned}, "gửi lại nón này", false)
 	if len(evidence.Messages) != 1 || evidence.Messages[0].ID != "m1" ||
 		evidence.Messages[0].QuoteID != "m0" || evidence.Messages[0].Text != "gửi lại nón này #KH12345" {
 		t.Fatalf("source proof from summary: %+v", evidence)
 	}
-	if got := summaryComplaintEvidence([]models.Message{signed}, "Bản ghi đã bổ sung #KH9999"); len(got.Messages) != 0 {
+	if got := summaryComplaintEvidence([]models.Message{signed}, "Bản ghi đã bổ sung #KH9999", false); len(got.Messages) != 0 {
 		t.Fatalf("accepted altered transcript text: %+v", got)
 	}
 	another := signed
 	another.ExternalMessageID = "m3"
-	if got := summaryComplaintEvidence([]models.Message{signed, another}, "gửi lại nón này"); len(got.Messages) != 0 {
+	if got := summaryComplaintEvidence([]models.Message{signed, another}, "gửi lại nón này", false); len(got.Messages) != 0 {
 		t.Fatalf("accepted ambiguous transcript match: %+v", got)
 	}
 }
@@ -156,5 +156,40 @@ func TestSessionIssuesBecomeCasesMySQL(t *testing.T) {
 	s.RunOnce(context.Background())
 	if len(reports) != 0 {
 		t.Fatalf("group session summary opened a case: %+v", reports)
+	}
+}
+
+func TestPersonalCaseEvidenceMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	tenant := pkg.NewUUID()
+	ch := models.Channel{ID: pkg.NewUUID(), TenantID: tenant, ChannelType: "personal_zalo_import", Name: "Personal", ExternalID: "801", IsActive: true, PersonalZaloAutoReplyEnabled: true, CredentialsEncrypted: []byte("x"), Metadata: `{"complaint_cases":true}`}
+	approval := models.PersonalZaloThreadApproval{ChannelID: ch.ID, AccountExternalID: ch.ExternalID, ThreadID: "802", ThreadType: "user", Status: "approved", Present: true, FirstSeenAt: time.Now()}
+	for _, row := range []any{&models.Tenant{ID: tenant, Slug: tenant, Name: "Personal", Settings: "{}"}, &ch, &approval} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.DB.Delete(row) })
+	}
+	sess := models.ChatSession{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: ch.ID, ConversationID: pkg.NewUUID(), SubjectType: "user", SubjectID: "802", ZaloUserID: "802", Source: models.ChatSessionSourcePersonalZalo, AgentType: "public"}
+	msg := models.Message{TenantID: tenant, ConversationID: sess.ConversationID, SenderType: "customer", ContentType: "text", ExternalMessageID: "1234", Content: "kính em nhận bị nứt", RawData: `{"cqa_verified_personal_account":"801","sender_uid":"802","thread_id":"802"}`}
+	calls := 0
+	s := Service{recordCase: func(_ context.Context, r customercases.Report) (customercases.Outcome, error) {
+		calls++
+		return customercases.Outcome{Case: models.CustomerCase{ID: "created"}}, nil
+	}}
+	run := func() {
+		s.recordCases(t.Context(), sess, []models.Message{msg}, SummaryResult{Issues: []SummaryIssue{{Type: "product_defect", Evidence: msg.Content, NeedsCase: true}}})
+	}
+	run()
+	if calls != 1 {
+		t.Fatal("verified personal DM missing")
+	}
+	sess.Source = models.ChatSessionSourceInternbot
+	run()
+	sess.Source = models.ChatSessionSourcePersonalZalo
+	msg.RawData = `{"webhook":{"cqa_signature_verified":true}}`
+	run()
+	if calls != 1 {
+		t.Fatal("unverified history or Internbot created a case")
 	}
 }

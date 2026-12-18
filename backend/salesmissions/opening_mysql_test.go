@@ -218,6 +218,11 @@ func TestOpeningMySQL(t *testing.T) {
 	// first (here the mission's OA chat is past Zalo's 7 days), it must not
 	// fail quietly: it asks the person in charge with every way still open,
 	// reads their answer and changes the mission itself.
+	// The earlier customer-mapped fixture must never receive staff reports.
+	if err := sendToGroup(ctx, m, "internal"); err == nil {
+		t.Fatal("customer group accepted for a staff report")
+	}
+	must(db.DB.Model(&alert).Update("customer_code", "").Error)
 	savedNow, savedGroup, savedRead := now, sendGroupMessage, readOpeningChoice
 	t.Cleanup(func() { now, sendGroupMessage, readOpeningChoice = savedNow, savedGroup, savedRead })
 	clock := at.Add(20 * time.Minute)

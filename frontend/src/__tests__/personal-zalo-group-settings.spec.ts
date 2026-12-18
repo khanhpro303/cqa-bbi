@@ -12,6 +12,8 @@ describe('personal Zalo group settings', () => {
   it('defaults all personal group modes off and keeps configured modes, names and handover group', () => {
     expect(readPersonalZaloGroupSettings()).toEqual({
       personal_zalo_group_reply_enabled: false,
+      campaign_alerts_enabled: false, campaign_alert_group_id: '', campaign_alert_outputs: [],
+      personal_zalo_notification_groups: [],
       group_assistant_mode: false,
       group_staff_call_only: false,
       group_bot_names: '',
@@ -63,6 +65,8 @@ describe('personal Zalo group settings', () => {
       },
     })
     expect(personalZaloGroupSettingsPatch(settings)).toEqual({
+      campaign_alerts_enabled: false, campaign_alert_group_id: '', campaign_alert_outputs: [],
+      personal_zalo_notification_groups: [],
       personal_zalo_handover_group_id: '',
       personal_zalo_group_reply_enabled: true,
       group_assistant_mode: true,
@@ -130,9 +134,10 @@ describe('personal Zalo group settings', () => {
     ]
 
     expect(internalZaloGroupOptions(groups, 'zalo_oa', 'oa1').map(option => option.value)).toEqual([
-      'current', 'unbound', 'active-oa',
+      'current', 'unbound', 'personal-crm', 'active-oa',
     ])
     expect(internalZaloGroupOptions(groups, 'personal_zalo_import', 'personal')).toEqual([
+      { title: 'Nhóm cá nhân', value: 'personal-crm' },
       { title: 'Nhóm OA', value: 'active-oa' },
     ])
   })

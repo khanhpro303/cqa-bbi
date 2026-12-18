@@ -2,16 +2,12 @@ package salesmissions
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"strings"
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/agents"
-	"github.com/vietbui/chat-quality-agent/channels"
-	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
-	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/orderactions"
@@ -20,22 +16,8 @@ import (
 
 const alertTimeout = 10 * time.Second
 
-// sendGroupMessage delivers an alert through the Zalo OA the CRM group is
-// linked to; replaced in tests.
-var sendGroupMessage = func(ctx context.Context, oa models.Channel, zaloGroupID, text string) error {
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
-	raw, err := pkg.Decrypt(oa.CredentialsEncrypted, cfg.EncryptionKey)
-	if err != nil {
-		return err
-	}
-	var creds channels.ZaloOACredentials
-	if err := json.Unmarshal(raw, &creds); err != nil {
-		return err
-	}
-	return zalotoken.NewAdapter(oa.ID, creds, cfg.EncryptionKey).SendGroupMessage(ctx, zaloGroupID, text)
+var sendGroupMessage = func(ctx context.Context, target models.Channel, groupID, text string) error {
+	return engine.SendStaffGroupNotice(ctx, target, groupID, "sales:"+pkg.NewUUID(), text)
 }
 
 // AlertText fills the editable alert template (AI Engine › Nhiệm vụ bán

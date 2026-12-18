@@ -81,7 +81,7 @@
           <div class="text-caption text-grey">{{ $t('sync_scope') }}</div>
           <div>{{ metadata.sync_scope === 'direct' ? $t('sync_scope_direct') : metadata.sync_scope === 'group' ? $t('sync_scope_group') : $t('sync_scope_all') }}</div>
         </v-col>
-        <v-col v-if="channel.channel_type === 'zalo_oa'" cols="6" sm="3">
+        <v-col v-if="channel.channel_type === 'zalo_oa' || isPersonalZalo" cols="6" sm="3">
           <div class="text-caption text-grey">{{ $t('campaign_alerts') }}</div>
           <v-chip size="small" :color="metadata.campaign_alerts_enabled ? 'success' : 'grey'" variant="tonal">
             {{ metadata.campaign_alerts_enabled ? $t('enabled') : $t('disabled') }}

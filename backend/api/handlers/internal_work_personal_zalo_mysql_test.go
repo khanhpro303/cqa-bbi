@@ -51,6 +51,8 @@ func TestPersonalZaloInternalWorkAlertsMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, approval := range []models.PersonalZaloThreadApproval{
+		{ChannelID: channelID, AccountExternalID: accountID, ThreadType: "user", ThreadID: "700301", Status: "approved", Present: true, FirstSeenAt: now},
+		{ChannelID: channelID, AccountExternalID: accountID, ThreadType: "user", ThreadID: "700302", Status: "approved", Present: true, FirstSeenAt: now},
 		{ChannelID: channelID, AccountExternalID: accountID, ThreadType: "group", ThreadID: defaultTeam, DisplayName: "Điều phối", Status: "approved", Present: true, FirstSeenAt: now},
 		{ChannelID: channelID, AccountExternalID: accountID, ThreadType: "group", ThreadID: streamTeam, DisplayName: "Kho", Status: "approved", Present: true, FirstSeenAt: now},
 		{ChannelID: channelID, AccountExternalID: accountID, ThreadType: "group", ThreadID: customer, DisplayName: "Nhóm khách", Status: "approved", Present: true, FirstSeenAt: now},

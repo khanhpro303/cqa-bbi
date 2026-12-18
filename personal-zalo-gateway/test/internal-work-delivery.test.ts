@@ -68,6 +68,8 @@ test('internal work route authenticates the exact bot, recipient and payload', a
     const payload = body({ [key]: value });
     assert.equal((await app.inject({ method: 'POST', url, headers: headers(payload), payload })).statusCode, 400);
   }
+  const forgedGroup = { ...original, mentionId: '30003', memberIds: ['30003'] };
+  assert.equal((await app.inject({ method: 'POST', url, headers: headers(original), payload: forgedGroup })).statusCode, 403);
   assert.equal(calls.mock.callCount(), 0);
   const response = await app.inject({ method: 'POST', url, headers: headers(original), payload: original });
   assert.deepEqual(response.json(), { status: 'sent', messageId: '90001' });
@@ -102,7 +104,7 @@ class TestListener extends EventEmitter {
   async close() {}
 }
 
-async function connected(t: TestContext, sendMessage: (...args: unknown[]) => Promise<unknown>) {
+async function connected(t: TestContext, sendMessage: (...args: unknown[]) => Promise<unknown>, members?: string[]) {
   const originalURL = process.env.PERSONAL_ZALO_CHATBOT_BASE_URL;
   const originalSecret = process.env.PERSONAL_ZALO_CHATBOT_SECRET;
   process.env.PERSONAL_ZALO_CHATBOT_BASE_URL = 'http://app:8080';
@@ -112,7 +114,10 @@ async function connected(t: TestContext, sendMessage: (...args: unknown[]) => Pr
   const listener = new TestListener();
   t.mock.method(Zalo.prototype, 'login', async () => ({
     listener, getOwnId: () => binding.accountExternalId, getUserInfo: async () => ({}),
-    getAllFriends: async () => [], getAllGroups: async () => ({ gridVerMap: {} }), sendMessage,
+    getAllFriends: async () => [], getAllGroups: async () => ({ gridVerMap: members ? { '30003': '1' } : {} }), sendMessage,
+    getGroupInfo: async () => ({ gridInfoMap: { '30003': {
+      groupId: '30003', hasMoreMember: 0, totalMember: members?.length, memberIds: members,
+    } } }),
   }));
   const pool = new ZaloAccountPool(store);
   t.after(async () => {
@@ -225,5 +230,45 @@ test('a concurrent retry is held while its first Zalo send is in flight', { time
     unblockSend();
   }
   assert.deepEqual(await first, { status: 'sent', messageId: '90001' });
+  assert.equal(send.mock.callCount(), 1);
+});
+
+test('group assignment verifies every member again before sending media', async (t) => {
+  const members = ['10001', '20002'];
+  const send = t.mock.fn(async (..._args: unknown[]) => ({ message: { msgId: '90001' }, attachment: [] }));
+  const { pool, account } = await connected(t, send, members);
+  const input = delivery({ recipientId: '30003', group: { mentionId: '20002', memberIds: ['20002'] } });
+  assert.deepEqual(await pool.sendInternalWork(account.id, input), { status: 'sent', messageId: '90001' });
+  assert.deepEqual(send.mock.calls[0].arguments, [
+    { msg: '@Đồng nghiệp ' + text, mentions: [{ uid: '20002', pos: 0, len: '@Đồng nghiệp'.length }] }, '30003', 1,
+  ]);
+  members.push('99999');
+  const media = delivery({ ...input, deliveryId: 'file-1', text: '', media: { data: pdf, filename: 'a.pdf' } });
+  assert.equal((await pool.sendInternalWork(account.id, media)).status, 'binding_mismatch');
+  members.splice(1);
+  assert.equal((await pool.sendInternalWork(account.id, { ...media, deliveryId: 'file-2' })).status, 'binding_mismatch');
+  assert.equal(send.mock.callCount(), 1);
+});
+
+test('staff notices and PNGs check the complete live roster before sending', async (t) => {
+  const send = t.mock.fn(async () => ({}));
+  const members = ['10001', '20002', '99999'];
+  const { pool, account } = await connected(t, send, members);
+  const input = {
+    ...binding, groupId: '30003', deliveryId: 'c'.repeat(64), digest: 'b'.repeat(64),
+    caption: 'Confidential notice', staffMemberIds: ['20002', '40004'],
+  };
+  const image = { ...input, deliveryId: 'd'.repeat(64), image: png, filename: 'report.png', width: 1, height: 1 };
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'group_absent');
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, image), 'group_absent');
+  members[2] = 'incomplete';
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, image), 'roster_unavailable');
+  assert.equal(send.mock.callCount(), 0);
+  members.pop();
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'sent');
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'sent');
+  assert.equal(send.mock.callCount(), 1);
+  members.push('99999');
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, image), 'group_absent');
   assert.equal(send.mock.callCount(), 1);
 });

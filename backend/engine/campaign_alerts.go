@@ -22,10 +22,6 @@ import (
 // segment; this window collapses them into roughly one message.
 const campaignAlertDedupeWindow = 5 * time.Minute
 
-// campaignAlertChannelType is the NotificationLog.ChannelType value used for
-// campaign failure alerts (distinct from the job dispatcher's telegram|email).
-const campaignAlertChannelType = "zalo_oa"
-
 // alertFail is one failed segment as shown in the alert message: a group name
 // and a human-friendly reason. Kept tiny so the message builder stays pure.
 type alertFail struct {
@@ -156,7 +152,7 @@ func shouldSendCampaignAlert(tenantID, campaignID string) bool {
 
 // recordCampaignAlertLog writes a NotificationLog row for a campaign alert. The
 // campaign id is stored in JobID (reused as the dedupe key); the destination in
-// Recipient. channelType is "zalo_oa" for the GMF group, or telegram|email for
+// Recipient. channelType identifies the selected Zalo surface, or telegram|email for
 // extra outputs. Best-effort: a logging failure never affects the send.
 func recordCampaignAlertLog(tenantID, campaignID, channelType, recipient, subject, body, status, errMsg string) {
 	now := time.Now()
@@ -179,7 +175,7 @@ func recordCampaignAlertLog(tenantID, campaignID, channelType, recipient, subjec
 }
 
 // notifyFailures sends one aggregated alert for the given failed runs to every
-// destination the channel has configured: the Zalo GMF group and/or extra
+// destination the channel has configured: the Zalo group and/or extra
 // Telegram/Email outputs. No-op when alerts are disabled or nothing is
 // configured. Never returns an error — alerting must never fail a broadcast;
 // outcomes are logged and recorded in NotificationLog.
@@ -208,22 +204,18 @@ func (b *campaignBroadcast) notifyFailures(ctx context.Context, failedRuns []mod
 	}
 	msg := buildCampaignAlertMessage(b.campaign.Name, fails, time.Now().In(loc))
 
-	// 1) Zalo GMF group (original destination). Personal Zalo campaigns have
-	// no OA adapter, so only the extra outputs apply to them.
-	if groupID != "" && b.adapter != nil {
-		var alertGroup models.CRMGroup
-		gErr := db.DB.Where("id = ? AND tenant_id = ?", groupID, b.tenantID).First(&alertGroup).Error
-		if gErr != nil || strings.TrimSpace(alertGroup.ZaloGroupID) == "" {
-			log.Printf("[campaign-alert] campaign %s alert group %s misconfigured: %v", b.campaign.ID, groupID, gErr)
-			recordCampaignAlertLog(b.tenantID, b.campaign.ID, campaignAlertChannelType, groupID, b.campaign.Name, "", "failed", "alert_group_misconfigured")
-		} else {
-			status, errMsg := "sent", ""
-			if sErr := b.adapter.SendGroupMessage(ctx, alertGroup.ZaloGroupID, msg); sErr != nil {
-				status, errMsg = "failed", sErr.Error()
-				log.Printf("[campaign-alert] campaign %s alert send failed: %v", b.campaign.ID, sErr)
-			}
-			recordCampaignAlertLog(b.tenantID, b.campaign.ID, campaignAlertChannelType, groupID, b.campaign.Name, msg, status, errMsg)
+	if groupID != "" {
+		out := notifications.OutputConfig{Type: "zalo", ChannelID: b.channel.ID, GroupID: groupID, DeliveryKey: "campaign-alert:" + b.campaign.ID + ":" + failedRuns[0].ID}
+		dest, sendErr := notifications.ResolveDestination(ctx, b.tenantID, out)
+		if sendErr == nil {
+			sendErr = dest.Notifier.Send(ctx, "", msg)
 		}
+		status, detail := "sent", ""
+		if sendErr != nil {
+			status, detail = "failed", sendErr.Error()
+			log.Printf("[campaign-alert] campaign %s alert send failed: %v", b.campaign.ID, sendErr)
+		}
+		recordCampaignAlertLog(b.tenantID, b.campaign.ID, b.channel.ChannelType, groupID, b.campaign.Name, msg, status, detail)
 	}
 
 	// 2) Extra Telegram/Email outputs.

@@ -104,29 +104,55 @@ func managedRecipient(tx *gorm.DB, tenantID, userID, whitelistID string, lock bo
 }
 
 func ListAssignableManagedStaff(ctx context.Context, tenantID, actorID string) ([]ManagedEmployee, error) {
-	tx := db.DB.WithContext(ctx)
-	actor, err := managedMember(tx, tenantID, actorID, false)
-	if err != nil {
-		return nil, err
+	return ListAssignableManagedStaffForChannel(ctx, tenantID, actorID, "")
+}
+
+// Preserve web assignments to existing OA staff. When no OA is bound,
+// accept a unique approved personal account and persist that exact target.
+func defaultManagedTarget(tx *gorm.DB, tenantID, userID string, lock bool) (models.ManagedWorkDeliveryTarget, error) {
+	return eligibleManagedTarget(tx, tenantID, userID, lock, false)
+}
+
+// A picker needs one display name even when multiple accounts are eligible.
+// Actual delivery must resolve an unambiguous target or require a channel.
+func eligibleManagedTarget(tx *gorm.DB, tenantID, userID string, lock, listing bool) (models.ManagedWorkDeliveryTarget, error) {
+	var result models.ManagedWorkDeliveryTarget
+	staff, err := managedRecipient(tx, tenantID, userID, "", lock)
+	if err == nil {
+		return models.ManagedWorkDeliveryTarget{ChannelID: staff.ChannelID, ChannelType: managedDeliveryOA, WhitelistID: staff.ID}, nil
 	}
-	eligible := managedAssignableUsers(tx.Session(&gorm.Session{NewDB: true}), actor).Select("user_tenants.user_id")
-	var rows []ManagedEmployee
-	err = activeManagedOAWhitelist(tx, tenantID).
-		Select("zalo_whitelist.user_id, zalo_whitelist.id AS whitelist_id, COALESCE(NULLIF(TRIM(zalo_whitelist.name), ''), NULLIF(TRIM(users.name), ''), users.email) AS name, p.job_title, p.department").
-		Joins("JOIN users ON users.id = zalo_whitelist.user_id").
-		Joins("LEFT JOIN internal_work_staff_profiles p ON p.tenant_id = zalo_whitelist.tenant_id AND p.user_id = zalo_whitelist.user_id").
-		Where("zalo_whitelist.user_id IN (?)", eligible).
-		Order("name, zalo_whitelist.updated_at DESC, zalo_whitelist.id").Scan(&rows).Error
-	if err != nil {
-		return nil, err
+	if !errors.Is(err, ErrManagedRecipient) {
+		return result, err
 	}
-	out := make([]ManagedEmployee, 0, len(rows))
-	seen := make(map[string]bool, len(rows))
-	for _, row := range rows {
-		if !seen[row.UserID] {
-			out = append(out, row)
-			seen[row.UserID] = true
+	var accounts []models.Channel
+	query := tx.Where("tenant_id=? AND channel_type=? AND is_active=?", tenantID, managedDeliveryPersonal, true)
+	if lock {
+		query = query.Clauses(clause.Locking{Strength: "SHARE"})
+	}
+	if err := query.Order("id").Find(&accounts).Error; err != nil {
+		return result, err
+	}
+	for _, ch := range accounts {
+		if !ManagedWorkDeliveryChannelEligible(ch) {
+			continue
 		}
+		target, err := managedDeliveryTargetForChannel(tx, ch, userID, lock)
+		if errors.Is(err, ErrManagedRecipient) {
+			continue
+		}
+		if err != nil {
+			return result, err
+		}
+		if listing {
+			return target, nil
+		}
+		if result.ChannelID != "" {
+			return result, ErrManagedRecipient
+		}
+		result = target
 	}
-	return out, nil
+	if result.ChannelID == "" {
+		return result, ErrManagedRecipient
+	}
+	return result, nil
 }

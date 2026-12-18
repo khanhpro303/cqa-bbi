@@ -161,6 +161,9 @@ func CreateJob(c *gin.Context) {
 		inputChannelsVal = []string{}
 	}
 	channelIDsJSON, _ := json.Marshal(inputChannelsVal)
+	if req.JobType == "chatbot_toggle" && !allowChatbotSchedule(c, string(channelIDsJSON), true) {
+		return
+	}
 
 	rulesConfig := "{}"
 	if req.RulesConfig != nil && len(req.RulesConfig) > 0 {
@@ -172,6 +175,9 @@ func CreateJob(c *gin.Context) {
 		outputsStr = string(req.Outputs)
 	}
 
+	if !validJobZaloOutputs(c, outputsStr) {
+		return
+	}
 	now := time.Now()
 	job := models.Job{
 		ID:              pkg.NewUUID(),
@@ -379,6 +385,20 @@ func UpdateJob(c *gin.Context) {
 		}
 	}
 
+	if job.JobType == "chatbot_toggle" || requestedType == "chatbot_toggle" {
+		if !allowChatbotSchedule(c, job.InputChannelIDs, false) {
+			return
+		}
+		if value, changed := req["input_channel_ids"]; changed {
+			ids, _ := value.(string)
+			if !allowChatbotSchedule(c, ids, true) {
+				return
+			}
+		}
+	}
+	if outputs, ok := req["outputs"].(string); ok && !validJobZaloOutputs(c, outputs) {
+		return
+	}
 	req["updated_at"] = time.Now()
 
 	result := db.DB.Model(&models.Job{}).Where("id = ? AND tenant_id = ?", jobID, tenantID).Updates(req)
@@ -419,6 +439,9 @@ func DeleteJob(c *gin.Context) {
 	var job models.Job
 	if err := db.DB.Where("id = ? AND tenant_id = ?", jobID, tenantID).First(&job).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "job_not_found"})
+		return
+	}
+	if job.JobType == "chatbot_toggle" && !canManagePersonalZaloBotMode(c) && !allowChatbotSchedule(c, job.InputChannelIDs, false) {
 		return
 	}
 
@@ -559,6 +582,9 @@ func TestRunJob(c *gin.Context) {
 		return
 	}
 
+	if job.JobType == "chatbot_toggle" && !allowChatbotSchedule(c, job.InputChannelIDs, false) {
+		return
+	}
 	if isPromotionJob(job.JobType) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": promotionJobManagedMessage})
 		return
@@ -621,6 +647,9 @@ func TriggerJob(c *gin.Context) {
 		return
 	}
 
+	if job.JobType == "chatbot_toggle" && !allowChatbotSchedule(c, job.InputChannelIDs, false) {
+		return
+	}
 	if isPromotionJob(job.JobType) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": promotionJobManagedMessage})
 		return
@@ -776,6 +805,9 @@ func CancelJob(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "job_not_found"})
 		return
 	}
+	if job.JobType == "chatbot_toggle" && !canManagePersonalZaloBotMode(c) && !allowChatbotSchedule(c, job.InputChannelIDs, false) {
+		return
+	}
 
 	if job.JobType == CustomerDebtJobType && !requireCustomerDebtCRM(c) {
 		return
@@ -817,6 +849,14 @@ func ListJobRuns(c *gin.Context) {
 	c.JSON(http.StatusOK, runs)
 }
 
+func validJobZaloOutputs(c *gin.Context, raw string) bool {
+	if err := notifications.ValidateZaloOutputs(c.Request.Context(), middleware.GetTenantID(c), raw); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
+		return false
+	}
+	return true
+}
+
 func TestOutput(c *gin.Context) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
 	var req struct {
@@ -824,8 +864,8 @@ func TestOutput(c *gin.Context) {
 		RouteID   string `json:"route_id" binding:"omitempty,uuid"`
 		BotToken  string `json:"bot_token"`
 		ChatID    string `json:"chat_id"`
-		ChannelID string `json:"channel_id"` // zalo: OA channel
-		GroupID   string `json:"group_id"`   // zalo: CRM group
+		ChannelID string `json:"channel_id"` // zalo: selected channel
+		GroupID   string `json:"group_id"`   // zalo: selected group
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
@@ -863,12 +903,12 @@ func TestOutput(c *gin.Context) {
 	case "email":
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Select an email route in tenant settings"})
 	case "zalo":
-		notifier, err := notifications.BuildZaloGroupNotifier(tenantID, req.ChannelID, req.GroupID)
+		notifier, err := notifications.ResolveDestination(ctx, tenantID, notifications.OutputConfig{Type: "zalo", ChannelID: req.ChannelID, GroupID: req.GroupID})
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		if err := notifier.Send(ctx, "", "Đây là tin nhắn thử nghiệm từ Chat Quality Agent.\nKết nối Zalo nhóm GMF thành công!"); err != nil {
+		if err := notifier.SendTest(ctx); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}

@@ -25,7 +25,7 @@
           <CustomerDebtSchedule v-if="isCustomerDebt" v-model:schedule-type="form.schedule_type" v-model:schedule-cron="form.schedule_cron" />
           <div v-else-if="isSePay">
             <div class="text-body-2 text-medium-emphasis mb-4">
-              Nhóm Zalo cần là nhóm GMF đã liên kết với Zalo OA (mục CRM): bot của OA sẽ gửi tin vào nhóm đó.
+              Chọn nhóm nội bộ nhận thông báo qua Zalo OA hoặc Zalo cá nhân. Hãy kiểm tra kỹ nhóm trước khi gửi thông tin giao dịch.
             </div>
             <StepOutput v-model:form="form" event-mode />
           </div>

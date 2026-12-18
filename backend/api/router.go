@@ -362,6 +362,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.POST("/jobs/:jobId/reconciliation-send/run", middleware.RequirePermission("jobs", "w"), middleware.RateLimit(10), handlers.RunReconciliationSend)
 			tenant.POST("/jobs/:jobId/reconciliation-send/active", middleware.RequirePermission("jobs", "w"), handlers.SetReconciliationSendActive)
 			// "Báo tiền chuyển khoản (SePay)" jobs: setup, transactions, test and resend.
+			tenant.GET("/jobs/personal-zalo/:channelId/groups", middleware.RequirePermission("jobs", "w"), middleware.RequirePermission("channels", "r"), handlers.ListJobZaloGroups)
 			tenant.GET("/jobs/sepay/setup", middleware.RequirePermission("jobs", "r"), handlers.GetSePayJobSetup(cfg))
 			tenant.GET("/jobs/:jobId/sepay", middleware.RequirePermission("jobs", "r"), handlers.GetSePayJobOverview(cfg))
 			tenant.POST("/jobs/:jobId/sepay/active", middleware.RequirePermission("jobs", "w"), handlers.SetSePayJobActive)

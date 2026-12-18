@@ -102,11 +102,13 @@ func NewPersonalZaloImportHandler(ingestor engine.ConversationIngester) gin.Hand
 				continue
 			}
 
+			messages := toSyncedMessages(bundle.Messages)
+			markLivePersonalMessages(messages, bundle.Conversation, req.AccountExternalID, c.GetString("internal_request_id") != "" && threadType == "user")
 			result, err := ingestor.IngestConversationBatch(
 				req.TenantID,
 				req.ChannelID,
 				toSyncedConversation(bundle.Conversation, req.AccountExternalID, resolvedOwner),
-				toSyncedMessages(bundle.Messages),
+				messages,
 			)
 			if err != nil {
 				db.LogActivity(
@@ -216,6 +218,20 @@ func toSyncedConversation(conv contracts.ImportConversation, accountExternalID s
 		CustomerName:   conv.CustomerName,
 		LastMessageAt:  conv.LastMessageAt,
 		Metadata:       metadata,
+	}
+}
+
+// The gateway signs the whole batch. Strip caller-provided verification
+// fields before binding live DM evidence to the authenticated account.
+func markLivePersonalMessages(messages []channels.SyncedMessage, conv contracts.ImportConversation, account string, verified bool) {
+	for _, msg := range messages {
+		raw := msg.RawData
+		delete(raw, "cqa_verified_personal_account")
+		live, _ := raw["cqa_live_message"].(bool)
+		delete(raw, "cqa_live_message")
+		if verified && live && msg.SenderType == "customer" && conv.ExternalID != "" && conv.ExternalID == conv.ExternalUserID && conv.ExternalID != account && raw["sender_uid"] == conv.ExternalID && raw["thread_id"] == conv.ExternalID {
+			raw["cqa_verified_personal_account"] = account
+		}
 	}
 }
 

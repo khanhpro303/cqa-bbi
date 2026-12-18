@@ -69,14 +69,30 @@ export function readAlertOutputs(raw: unknown): AlertOutput[] {
   return Array.isArray(raw) ? (raw as AlertOutput[]).map((output) => ({ ...output })) : []
 }
 
+export function readCampaignAlerts(metadata: Record<string, unknown>) {
+  return {
+    campaign_alerts_enabled: metadata.campaign_alerts_enabled === true,
+    campaign_alert_group_id: typeof metadata.campaign_alert_group_id === 'string' ? metadata.campaign_alert_group_id : '',
+    campaign_alert_outputs: readAlertOutputs(metadata.campaign_alert_outputs),
+  }
+}
+
+export type CampaignAlerts = ReturnType<typeof readCampaignAlerts>
+
+export function campaignAlertPatch(settings: CampaignAlerts) {
+  return {
+    campaign_alerts_enabled: settings.campaign_alerts_enabled,
+    campaign_alert_group_id: settings.campaign_alerts_enabled ? settings.campaign_alert_group_id || '' : '',
+    campaign_alert_outputs: settings.campaign_alerts_enabled ? settings.campaign_alert_outputs : [],
+  }
+}
+
 export function readZaloGroupSettings(metadata: Record<string, unknown> = {}) {
   return {
     group_assistant_mode: metadata.group_assistant_mode === true,
     group_staff_call_only: metadata.group_staff_call_only !== false,
     group_bot_names: typeof metadata.group_bot_names === 'string' ? metadata.group_bot_names : '',
-    campaign_alerts_enabled: metadata.campaign_alerts_enabled === true,
-    campaign_alert_group_id: typeof metadata.campaign_alert_group_id === 'string' ? metadata.campaign_alert_group_id : '',
-    campaign_alert_outputs: readAlertOutputs(metadata.campaign_alert_outputs),
+    ...readCampaignAlerts(metadata),
     handover_alert_group_id: typeof metadata.handover_alert_group_id === 'string' ? metadata.handover_alert_group_id : '',
     staff_request_zalo_recipient: readZaloRecipient(metadata.staff_request_zalo_recipient),
     unanswered_handover_enabled: metadata.unanswered_handover_enabled === true,
@@ -104,8 +120,7 @@ export function zaloGroupSettingsPatch(settings: ZaloGroupSettings, metadata: Re
   const original = readZaloGroupSettings(metadata)
   const current = {
     ...settings,
-    campaign_alert_group_id: settings.campaign_alerts_enabled ? settings.campaign_alert_group_id || '' : '',
-    campaign_alert_outputs: settings.campaign_alerts_enabled ? settings.campaign_alert_outputs : [],
+    ...campaignAlertPatch(settings),
     handover_alert_group_id: settings.handover_alert_group_id || '',
     complaint_resolved_days: readComplaintResolvedDays(Number(settings.complaint_resolved_days)),
     complaint_fallback_group_id: settings.complaint_fallback_group_id || '',

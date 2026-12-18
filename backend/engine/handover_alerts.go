@@ -138,16 +138,16 @@ func NotifyHandover(ctx context.Context, sender HandoverGroupSender, a HandoverA
 		return false
 	}
 
-	var group models.CRMGroup
-	if err := db.DB.Where("id = ? AND tenant_id = ?", groupID, a.TenantID).First(&group).Error; err != nil || strings.TrimSpace(group.ZaloGroupID) == "" {
+	target, group, err := ResolveInternalAlertGroup(ctx, a.Channel, groupID, "", "", nil)
+	if err != nil || a.Channel.TenantID != a.TenantID {
 		log.Printf("[handover-alert] channel %s alert group %s misconfigured: %v", a.Channel.ID, groupID, err)
 		recordHandoverAlertLog(a, groupID, "", "failed", "alert_group_misconfigured")
 		trace("", "failed", "alert_group_misconfigured")
 		return false
 	}
 	for _, item := range tracking {
-		if source := strings.TrimSpace(item.SourceGroupID); source != "" && source == strings.TrimSpace(group.ZaloGroupID) {
-			trace(group.ZaloGroupID, "failed", "alert_group_is_source_chat")
+		if source := strings.TrimSpace(item.SourceGroupID); source != "" && source == strings.TrimSpace(group.ID) {
+			trace(group.ID, "failed", "alert_group_is_source_chat")
 			return false
 		}
 	}
@@ -176,14 +176,24 @@ func NotifyHandover(ctx context.Context, sender HandoverGroupSender, a HandoverA
 	attempted := false
 	send := func() error {
 		attempted = true
-		if err := sender.SendGroupMessage(ctx, group.ZaloGroupID, msg); err != nil {
-			log.Printf("[handover-alert] send to group %s failed: %v", group.ZaloGroupID, err)
+		var sendErr error
+		if target.ID == a.Channel.ID && target.ChannelType == "zalo_oa" && sender != nil {
+			sendErr = sender.SendGroupMessage(ctx, group.ID, msg)
+		} else {
+			key := a.DedupeKey
+			if key == "" {
+				key = uuid.NewString()
+			}
+			sendErr = SendStaffGroupNotice(ctx, target, group.ID, "handover:"+zaloWorkDigest(a.Channel.ID, groupID, key), msg)
+		}
+		if err := sendErr; err != nil {
+			log.Printf("[handover-alert] send to group %s failed: %v", group.ID, err)
 			recordHandoverAlertLog(a, groupID, msg, "failed", err.Error())
-			trace(group.ZaloGroupID, "failed", "delivery_failed")
+			trace(group.ID, "failed", "delivery_failed")
 			return err
 		}
 		recordHandoverAlertLog(a, groupID, msg, "sent", "")
-		trace(group.ZaloGroupID, "sent", "")
+		trace(group.ID, "sent", "")
 		return nil
 	}
 	if trackReceipt {
@@ -192,7 +202,7 @@ func NotifyHandover(ctx context.Context, sender HandoverGroupSender, a HandoverA
 		if confirmed && !attempted {
 			// Repair the saved event if the last attempt reached Zalo but
 			// its database acknowledgement did not finish.
-			trace(group.ZaloGroupID, "sent", "")
+			trace(group.ID, "sent", "")
 		}
 		return confirmed
 	}
@@ -314,39 +324,8 @@ func issueTypeLabel(t string) string {
 // The channel's handover alert group is used for existing configurations. It reports
 // whether the alert was sent; the caller records that so a session is
 // alerted at most once.
-func NotifySessionIssues(ctx context.Context, sender HandoverGroupSender, a SessionIssueAlert) bool {
-	if len(a.Issues) == 0 {
-		return false
-	}
-	if sent, configured := NotifyConfiguredZaloSessionIssues(ctx, a); configured {
-		return sent
-	}
-	groupID := ParseHandoverAlertGroupID(a.Channel.Metadata)
-	if groupID == "" {
-		log.Printf("[issue-alert] channel %s has no alert group configured; session %s not alerted", a.Channel.ID, a.SessionID)
-		return false
-	}
-	logAlert := func(body, status, errMsg string) {
-		recordHandoverAlertLog(HandoverAlert{TenantID: a.TenantID}, groupID, body, status, errMsg)
-	}
-	var group models.CRMGroup
-	if err := db.DB.Where("id = ? AND tenant_id = ?", groupID, a.TenantID).First(&group).Error; err != nil || strings.TrimSpace(group.ZaloGroupID) == "" {
-		log.Printf("[issue-alert] channel %s alert group %s misconfigured: %v", a.Channel.ID, groupID, err)
-		logAlert("", "failed", "alert_group_misconfigured")
-		return false
-	}
-	loc, err := time.LoadLocation(tenantTimezone(a.TenantID))
-	if err != nil || loc == nil {
-		loc = time.Local
-	}
-	msg := BuildSessionIssueAlertMessage(a, time.Now().In(loc))
-	if err := sender.SendGroupMessage(ctx, group.ZaloGroupID, msg); err != nil {
-		log.Printf("[issue-alert] send to group %s failed: %v", group.ZaloGroupID, err)
-		logAlert(msg, "failed", err.Error())
-		return false
-	}
-	logAlert(msg, "sent", "")
-	return true
+func NotifySessionIssues(ctx context.Context, _ HandoverGroupSender, a SessionIssueAlert) bool {
+	return NotifyPersonalSessionIssues(ctx, a)
 }
 
 func truncateRunes(s string, n int) string {

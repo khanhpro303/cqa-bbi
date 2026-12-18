@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"gorm.io/gorm"
 )
 
@@ -175,7 +176,7 @@ func firstTaggedZaloStaff(ctx context.Context, alert HandoverAlert, mentions []I
 				if err != nil {
 					return err
 				}
-				if staff.AssigneeWhitelistID != "" && staff.AssigneeZaloID == candidate {
+				if staff.AssigneeWhitelistID != "" && staff.AssigneeZaloID == candidate && personalzaloalerts.ApprovedPeer(ctx, channel, candidate) {
 					id = candidate
 					break
 				}
@@ -233,6 +234,9 @@ func sendTaggedZaloStaff(ctx context.Context, cfg *config.Config, channel models
 		}
 		return sender.SendInternalWorkInboxReply(ctx, recipient, body)
 	case "personal_zalo_import":
+		if !personalzaloalerts.ApprovedPeer(ctx, channel, recipient) {
+			return channels.ErrInternalWorkUnavailable
+		}
 		_, err := channels.SendPersonalZaloInternalWork(ctx, cfg, channel, channels.PersonalZaloInternalWorkMessage{
 			RecipientID: recipient,
 			DeliveryID:  "handover-" + deliveryID,

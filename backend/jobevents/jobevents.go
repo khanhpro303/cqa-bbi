@@ -241,6 +241,7 @@ func (d *Dispatcher) sendTo(ctx context.Context, spec Spec, job models.Job, ev E
 	var failed []int
 	for _, i := range indexes {
 		output := outputs[i]
+		output.DeliveryKey = fmt.Sprintf("event:%s:%d", row.ID, i)
 		msg := spec.Render(ctx, job, ev, output.Type)
 		recipient, err := d.Send(ctx, job.TenantID, output, msg)
 		status, errMsg := "sent", ""
@@ -253,7 +254,7 @@ func (d *Dispatcher) sendTo(ctx context.Context, spec Spec, job models.Job, ev E
 			outcome.Sent++
 		}
 		if d.Log != nil {
-			d.Log(job, row.ID, output.Type, recipient, msg.Subject, msg.Body, status, errMsg)
+			d.Log(job, row.ID, notifications.OutputChannelType(ctx, job.TenantID, output), recipient, msg.Subject, msg.Body, status, errMsg)
 		}
 	}
 	switch {

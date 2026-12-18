@@ -253,13 +253,18 @@ func TestGroupMemoryByCustomerCodeAndMessageRetentionMySQL(t *testing.T) {
 	}
 
 	old := now.AddDate(0, 0, -800)
-	convZ, convF := pkg.NewUUID(), pkg.NewUUID()
+	convZ, convF, convP := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
+	personal := models.Channel{ID: pkg.NewUUID(), TenantID: tenantID, ChannelType: "personal_zalo_import", Name: "Personal", ExternalID: "889" + tenantID[:6], Metadata: "{}", CredentialsEncrypted: []byte("x")}
+	if err := db.DB.Create(&personal).Error; err != nil {
+		t.Fatal(err)
+	}
 	msgs := map[string]struct {
 		conv string
 		at   time.Time
-	}{"z-old": {convZ, old}, "z-new": {convZ, now}, "f-old": {convF, old}}
+	}{"z-old": {convZ, old}, "z-new": {convZ, now}, "f-old": {convF, old}, "p-old": {convP, old}}
 	for _, c := range []models.Conversation{
 		{ID: convZ, TenantID: tenantID, ChannelID: zaloCh, ExternalConversationID: "zg-old", Metadata: "{}", CreatedAt: now, UpdatedAt: now},
+		{ID: convP, TenantID: tenantID, ChannelID: personal.ID, ExternalConversationID: "user:301", Metadata: "{}"},
 		{ID: convF, TenantID: tenantID, ChannelID: fbCh, ExternalConversationID: "fb-1", Metadata: "{}", CreatedAt: now, UpdatedAt: now},
 	} {
 		if err := db.DB.Create(&c).Error; err != nil {
@@ -279,12 +284,17 @@ func TestGroupMemoryByCustomerCodeAndMessageRetentionMySQL(t *testing.T) {
 		t.Fatalf("retention 0 must keep everything, deleted %d", n)
 	}
 	ApplyMessageRetention(context.Background(), 730)
-	for name, wantKept := range map[string]bool{"z-old": false, "z-new": true, "f-old": true} {
+	for name, wantKept := range map[string]bool{"z-old": false, "z-new": true, "f-old": true, "p-old": true} {
 		var n int64
 		db.DB.Model(&models.Message{}).Where("id = ?", ids[name]).Count(&n)
 		if (n == 1) != wantKept {
 			t.Errorf("message %s kept=%v, want %v", name, n == 1, wantKept)
 		}
+	}
+	applyZaloRetention(context.Background(), 730, "personal_zalo_import")
+	var count int64
+	if err := db.DB.Model(&models.Message{}).Where("id=?", ids["p-old"]).Count(&count).Error; err != nil || count != 0 {
+		t.Fatal("personal retention opt-in failed", err)
 	}
 	var sessions int64
 	db.DB.Model(&models.ChatSession{}).Where("tenant_id = ?", tenantID).Count(&sessions)
