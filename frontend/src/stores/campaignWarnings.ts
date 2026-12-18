@@ -1,55 +1,63 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import api from '../api'
+import { useAuthStore } from './auth'
 import { useChannelStore } from './channels'
 import type { Campaign } from '../components/crm-campaigns/types'
 
-// A campaign that targets a Zalo OA channel which is currently deactivated
-// (is_active=false). Such campaigns cannot run — the webhook/automation is off —
-// so the app surfaces a global warning bell.
-export interface CampaignWarning {
-  campaignId: string
-  campaignName: string
-  channelId: string
-  channelName: string
-}
+type CampaignTarget = Pick<Campaign, 'id' | 'name' | 'channelId'>
 
 export const useCampaignWarningsStore = defineStore('campaignWarnings', () => {
-  const warnings = ref<CampaignWarning[]>([])
-  const currentTenantId = ref<string>('')
+  const channelStore = useChannelStore()
+  const auth = useAuthStore()
+  const canView = computed(() => auth.canView('crm') && auth.canView('channels'))
+  const currentTenantId = ref('')
+  const targets = ref<CampaignTarget[]>([])
+  let request = 0
+
+  const warnings = computed(() => {
+    if (!canView.value) return []
+    const inactive = new Map(
+      channelStore.channels
+        .filter(ch => ch.tenant_id === currentTenantId.value && ch.is_active === false
+          && (ch.channel_type === 'zalo_oa' || ch.channel_type === 'personal_zalo_import'))
+        .map(ch => [ch.id, ch] as const),
+    )
+    return targets.value.flatMap(c => {
+      const channel = inactive.get(c.channelId)
+      return channel ? [{
+        campaignId: c.id,
+        campaignName: c.name,
+        channelName: channel.name,
+        channelTypeKey: channel.channel_type === 'zalo_oa' ? 'channel_zalo' : 'channel_personal_zalo',
+      }] : []
+    })
+  })
   const count = computed(() => warnings.value.length)
+
+  // A fresh CRM list supersedes any older request started by the layout.
+  function setCampaigns(tenantId: string, campaigns: Campaign[]) {
+    request++
+    currentTenantId.value = tenantId
+    targets.value = campaigns
+      .filter(c => c.status === 'active')
+      .map(({ id, name, channelId }) => ({ id, name, channelId }))
+  }
 
   async function fetchWarnings(tenantId: string): Promise<void> {
     if (!tenantId) return
-    currentTenantId.value = tenantId
-    const channelStore = useChannelStore()
+    if (tenantId !== currentTenantId.value) setCampaigns(tenantId, [])
+    const pending = ++request
     try {
       const [campaignsRes] = await Promise.all([
         api.get<Campaign[]>(`/tenants/${tenantId}/crm/campaigns`),
         channelStore.fetchChannels(tenantId),
       ])
-      const inactive = new Map(
-        channelStore.channels
-          .filter((ch) => ch.channel_type === 'zalo_oa' && !ch.is_active)
-          .map((ch) => [ch.id, ch.name] as const),
-      )
-      const campaigns = campaignsRes.data ?? []
-      warnings.value = campaigns
-        .filter((c) => inactive.has(c.channelId))
-        .map((c) => ({
-          campaignId: c.id,
-          campaignName: c.name,
-          channelId: c.channelId,
-          channelName: inactive.get(c.channelId) ?? '',
-        }))
+      if (pending === request) setCampaigns(tenantId, campaignsRes.data ?? [])
     } catch {
-      warnings.value = []
+      if (pending === request) targets.value = []
     }
   }
 
-  async function refresh(): Promise<void> {
-    if (currentTenantId.value) await fetchWarnings(currentTenantId.value)
-  }
-
-  return { warnings, count, fetchWarnings, refresh }
+  return { canView, currentTenantId, warnings, count, fetchWarnings, setCampaigns }
 })

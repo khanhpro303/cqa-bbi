@@ -112,7 +112,7 @@
           @click="toggleTheme"
         />
 
-        <!-- Campaign warning bell (inactive Zalo OA channel) -->
+        <!-- Campaign warning bell -->
         <CampaignWarningBell />
 
         <!-- Language -->
@@ -767,13 +767,15 @@ function stopPolling() {
 watch(tenantId, (newId) => {
   if (newId) {
     startPolling()
-    // Campaigns sit under CRM (settings permission); members without it
-    // would only get a 403.
-    if (authStore.canView('crm')) campaignWarningsStore.fetchWarnings(newId)
   } else {
     stopPolling()
     pendingCustomers.value = []
   }
+}, { immediate: true })
+
+watch([tenantId, () => campaignWarningsStore.canView], ([id, canView]) => {
+  if (id && canView) void campaignWarningsStore.fetchWarnings(id)
+  else campaignWarningsStore.setCampaigns('', [])
 }, { immediate: true })
 
 watch(pendingCustomers, (newCustomers) => {
