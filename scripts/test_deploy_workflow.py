@@ -129,6 +129,37 @@ df() {
         self.assertLess(cap, backup)
         self.assertLess(backup, rollout)
 
+    def test_ram_capacity_rechecks_transient_shortage_at_the_same_threshold(self):
+        start = self.rollout.index("check_memory_capacity()")
+        end = self.rollout.index("# Compare effective service configuration", start)
+        memory = self.rollout[start:end]
+        simulation = r"""
+sample=0
+awk() {
+  sample=$((sample + 1))
+  available=7340031
+  if [ "$sample" -eq "$TEST_RECOVERY_SAMPLE" ]; then
+    available=7340032
+  fi
+  printf 'MemTotal: 20971520 kB\nMemAvailable: %s kB\n' "$available" |
+    command awk "$1"
+}
+sleep() {
+  [ "$1" -eq 10 ]
+}
+"""
+        for recovery_sample, expected_checks, allowed in [(1, 1, True), (3, 3, True), (0, 25, False)]:
+            with self.subTest(recovery_sample=recovery_sample):
+                result = subprocess.run(
+                    ["bash", "-ec", simulation + memory + "\ncheck_memory_capacity"],
+                    env={"TEST_RECOVERY_SAMPLE": str(recovery_sample)},
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode == 0, allowed, result.stderr)
+                self.assertEqual(result.stdout.count(b"required 7168 MiB"), expected_checks)
+                if not allowed:
+                    self.assertIn(b"Capacity blocked", result.stderr)
+
     def test_browser_run_override_follows_the_checked_out_revision(self):
         self.assertIn('compose+=(-f docker-compose.browser-run.yml)', self.rollout)
         self.assertIn('use_checkout_compose\nbefore_config=$(compose_snapshot)', self.rollout)
