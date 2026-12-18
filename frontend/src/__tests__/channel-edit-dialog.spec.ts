@@ -134,7 +134,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function mountPage(detail: boolean, canEdit = true, cachedChannel?: Channel, role = 'member') {
+async function mountPage(detail: boolean, canEdit = true, cachedChannel?: Channel, role = 'member', hash = '') {
   const pinia = createPinia()
   const channelStore = useChannelStore(pinia)
   if (cachedChannel) channelStore.currentChannel = cachedChannel
@@ -146,7 +146,7 @@ async function mountPage(detail: boolean, canEdit = true, cachedChannel?: Channe
       { path: '/:tenantId/channels/:channelId', component: ChannelDetail },
     ],
   })
-  await router.push(detail ? '/tenant/channels/personal' : '/tenant/channels')
+  await router.push(detail ? '/tenant/channels/personal' + hash : '/tenant/channels')
   const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
   const wrapper = mount(detail ? ChannelDetail : Channels, { global: { plugins: [pinia, router, i18n], stubs } })
   unmount = () => wrapper.unmount()
@@ -170,6 +170,43 @@ it.each([
   expect(wrapper.find('[data-testid="personal-zalo-approvals"]').exists()).toBe(visible)
 })
 
+it('retains owner drafts across channel sections without refetching or saving', async () => {
+  const { wrapper } = await mountPage(true)
+  const requests = api.get.mock.calls.length
+  expect(wrapper.find('#channel-tab-approvals').exists()).toBe(false)
+  await wrapper.get('#channel-tab-people').trigger('click')
+  const owner = '[aria-label="' + en.channel_zalo_account_id + '"]'
+  await wrapper.get(owner).setValue('123456')
+  await wrapper.get('#channel-tab-history').trigger('click')
+  expect(wrapper.get<HTMLElement>('#channel-panel-people').element.style.display).toBe('none')
+  expect(wrapper.get<HTMLElement>('#channel-panel-history').element.style.display).not.toBe('none')
+  await wrapper.get('#channel-tab-people').trigger('click')
+  expect(wrapper.get<HTMLInputElement>(owner).element.value).toBe('123456')
+  expect(api.get.mock.calls).toHaveLength(requests)
+  expect(api.put).not.toHaveBeenCalled()
+})
+
+it.each(['facebook', 'zalo_oa'])('shows information and sync history together for %s', async channel_type => {
+  storedChannel = { ...personal, channel_type }
+  const { wrapper } = await mountPage(true)
+  expect(wrapper.get('#channel-panel-overview').isVisible()).toBe(true)
+  expect(wrapper.get<HTMLElement>('#channel-panel-history').element.style.display).not.toBe('none')
+  expect(wrapper.find('#channel-tab-people').exists()).toBe(false)
+  expect(wrapper.find('#channel-panel-technical').exists()).toBe(false)
+  expect(api.get.mock.calls.some(([url]) => url.includes('personal-zalo'))).toBe(false)
+})
+
+it('opens linked staff directly from Users even when Internbot approvals are paused', async () => {
+  storedChannel = {
+    ...personal,
+    metadata: JSON.stringify({ ...originalMetadata, chatbot_mode: 'internbot', internbot_enabled: false }),
+  }
+  const { wrapper } = await mountPage(true, true, undefined, 'admin', '#personal-zalo-staff')
+  expect(wrapper.get<HTMLElement>('#channel-panel-people').element.style.display).not.toBe('none')
+  expect(wrapper.get<HTMLElement>('#channel-panel-overview').element.style.display).toBe('none')
+  expect(wrapper.find('#channel-tab-approvals').exists()).toBe(false)
+})
+
 it('refreshes stale Internbot metadata before opening approvals from the global notice', async () => {
   storedChannel = {
     ...personal,
@@ -187,6 +224,10 @@ it('refreshes stale Internbot metadata before opening approvals from the global 
 
   const approvals = wrapper.get('[data-testid="personal-zalo-approvals"]')
   expect(approvals.attributes('data-focus-review')).toBe('true')
+  expect(wrapper.get<HTMLElement>('#channel-panel-approvals').element.style.display).not.toBe('none')
+  await router.replace({ hash: '' })
+  await flushPromises()
+  expect(wrapper.get<HTMLElement>('#channel-panel-approvals').element.style.display).not.toBe('none')
   expect(api.get).toHaveBeenLastCalledWith(channelPath)
 })
 
@@ -260,7 +301,7 @@ describe.each([false, true])('channel editor on detail page = %s', (detail) => {
 
     await wrapper.get(editButton).trigger('click')
     expect(wrapper.get<HTMLInputElement>(field(en.sync_files)).element.checked).toBe(true)
-    await wrapper.findAll('button[role="tab"]')[1]!.trigger('click')
+    await wrapper.get('[role="dialog"]').findAll('button[role="tab"]')[1]!.trigger('click')
     expect((wrapper.get(field(en.session_keyword)).element as HTMLInputElement).value).toBe('Call Bull')
   })
 

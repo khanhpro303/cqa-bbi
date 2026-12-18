@@ -1,402 +1,344 @@
 <template>
-  <div v-if="channel">
-    <!-- Header -->
-    <div class="d-flex align-center mb-4 flex-wrap ga-2">
-      <v-btn icon="mdi-arrow-left" variant="text" size="small" @click="router.back()" class="mr-2" />
-      <h1 class="text-h5 font-weight-bold">{{ channel.name }}</h1>
-      <v-spacer />
-      <template v-if="authStore.canEdit('channels')">
-        <v-btn
-          v-if="channel.id === channelId"
-          variant="outlined"
-          prepend-icon="mdi-cog"
-          size="small"
-          :aria-label="$t('edit_channel')"
-          @click="openChannelEditor"
-        >{{ $t('edit_channel') }}</v-btn>
-        <v-btn v-if="channel.channel_type !== 'personal_zalo_import'" color="primary" prepend-icon="mdi-sync" size="small" :loading="syncing" :disabled="!channel.is_active" @click="doSync">
-          {{ $t('sync_now') }}
-        </v-btn>
-        <v-btn variant="outlined" prepend-icon="mdi-connection" size="small" :loading="testing" :disabled="!channel.is_active" @click="doTest">
-          {{ $t('test_connection') }}
-        </v-btn>
-        <v-btn color="warning" variant="outlined" prepend-icon="mdi-delete-sweep" size="small" @click="confirmPurge = true">
-          {{ $t('purge_conversations') }}
-        </v-btn>
-        <v-btn color="error" variant="outlined" prepend-icon="mdi-delete" size="small" @click="confirmDelete = true">{{ $t('delete') }}</v-btn>
-      </template>
-    </div>
+  <div v-if="channel" class="channel-detail">
+    <v-card class="cqa-floating channel-summary">
+      <header class="channel-heading">
+        <v-btn icon="mdi-arrow-left" variant="text" size="small" :aria-label="$t('back')" @click="router.back()" />
+        <ChannelAvatar
+          :channel-type="channel.channel_type"
+          :channel-id="channel.id"
+          :avatar-url="gatewayAccount?.avatar_url || channel.avatar_url"
+          :name="channel.name"
+          size="48"
+        />
+        <div class="channel-title">
+          <h1>{{ channel.name }}</h1>
+          <div class="channel-subtitle">
+            {{ channelTypeLabel(channel.channel_type, t) }}
+            <span class="availability" :class="{ active: channel.is_active }">
+              {{ channel.is_active ? $t('active') : $t('inactive') }}
+            </span>
+          </div>
+        </div>
+        <div v-if="authStore.canEdit('channels')" class="channel-actions">
+          <v-btn variant="tonal" prepend-icon="mdi-connection" size="small" :loading="testing"
+            :disabled="!channel.is_active" @click="doTest">{{ $t('test_connection') }}</v-btn>
+          <v-btn v-if="!isPersonalZalo" variant="tonal" prepend-icon="mdi-sync" size="small"
+            :loading="syncing" :disabled="!channel.is_active" @click="doSync">{{ $t('sync_now') }}</v-btn>
+          <v-btn v-if="channel.id === channelId" variant="flat" color="primary" prepend-icon="mdi-cog"
+            size="small" :aria-label="$t('edit_channel')" @click="openChannelEditor">{{ $t('edit_channel') }}</v-btn>
+          <v-menu location="bottom end">
+            <template #activator="{ props }">
+              <v-btn v-bind="props" variant="text" icon="mdi-dots-horizontal" size="small" :aria-label="$t('actions')" />
+            </template>
+            <v-list density="compact" rounded="lg">
+              <v-list-item prepend-icon="mdi-delete-sweep-outline" :title="$t('purge_conversations')" @click="confirmPurge = true" />
+              <v-list-item prepend-icon="mdi-delete-outline" class="text-error" :title="$t('delete_channel')" @click="confirmDelete = true" />
+            </v-list>
+          </v-menu>
+        </div>
+      </header>
 
-    <!-- Alert if inactive -->
-    <v-alert v-if="!channel.is_active" type="warning" variant="tonal" class="mb-4">
+      <div class="channel-metrics">
+        <button type="button" class="metric conversations" @click="goToMessages">
+          <v-icon icon="mdi-forum-outline" />
+          <span>{{ $t('total_conversations') }}<strong>{{ channel.conversation_count || 0 }} <v-icon icon="mdi-arrow-top-right" size="16" /></strong></span>
+        </button>
+        <div class="metric" :class="{ success: channel.last_sync_status === 'success', error: channel.last_sync_status === 'error' }">
+          <v-icon :icon="channel.last_sync_status === 'success' ? 'mdi-check-circle-outline' : channel.last_sync_status === 'error' ? 'mdi-alert-circle-outline' : 'mdi-sync'" />
+          <span>{{ $t('sync_status') }}<strong>{{ syncStatusLabel }}</strong></span>
+        </div>
+        <div class="metric last-sync">
+          <v-icon icon="mdi-clock-outline" />
+          <span>{{ $t('last_sync') }}<strong>{{ channel.last_sync_at ? formatDateTime(channel.last_sync_at) : $t('sync_never') }}</strong></span>
+        </div>
+      </div>
+
+      <v-tabs v-if="isPersonalZalo" v-model="section" class="channel-nav" color="primary" show-arrows :aria-label="$t('channel_info')">
+        <v-tab v-for="tab in sections" :id="'channel-tab-' + tab.id" :key="tab.id" :value="tab.id"
+          :aria-controls="'channel-panel-' + tab.id" :aria-label="tab.label">
+          <span class="section-label">
+            <v-icon :icon="tab.icon" size="18" />
+            <span class="wide-label">{{ tab.label }}</span>
+            <span class="compact-label">{{ tab.short || tab.label }}</span>
+          </span>
+        </v-tab>
+      </v-tabs>
+    </v-card>
+
+    <v-alert v-if="!channel.is_active" type="warning" variant="tonal" density="compact" class="mb-4">
       {{ $t('channel_inactive_error') }}
     </v-alert>
-
-    <!-- Channel Info -->
-    <v-card class="pa-4 mb-4">
-      <div class="text-subtitle-1 font-weight-bold mb-3">
-        <v-icon start size="small">mdi-information</v-icon>
-        {{ $t('channel_info') }}
-      </div>
-      <v-row>
-        <v-col cols="6" sm="3">
-          <div class="text-caption text-grey">{{ $t('channel_type') }}</div>
-          <v-chip size="small" :color="channelTypeColor(channel.channel_type)" variant="tonal">
-            {{ channelTypeLabel(channel.channel_type) }}
-          </v-chip>
-        </v-col>
-        <v-col cols="6" sm="3">
-          <div class="text-caption text-grey">{{ $t('status') }}</div>
-          <v-chip size="small" :color="channel.is_active ? 'success' : 'grey'" variant="tonal">
-            {{ channel.is_active ? $t('active') : $t('inactive') }}
-          </v-chip>
-        </v-col>
-        <v-col cols="6" sm="3">
-          <div class="text-caption text-grey">{{ $t('sync_status') }}</div>
-          <v-chip size="small" :color="channel.last_sync_status === 'success' ? 'success' : channel.last_sync_status === 'error' ? 'error' : 'grey'" variant="tonal">
-            {{ channel.last_sync_status === 'success' ? $t('sync_success') : channel.last_sync_status === 'error' ? $t('sync_error') : $t('sync_never') }}
-          </v-chip>
-        </v-col>
-        <v-col cols="6" sm="3">
-          <div class="text-caption text-grey">{{ $t('last_sync') }}</div>
-          <div>{{ channel.last_sync_at ? formatDateTime(channel.last_sync_at) : $t('sync_never') }}</div>
-        </v-col>
-        <v-col cols="6" sm="3">
-          <div class="text-caption text-grey">{{ $t('total_conversations') }}</div>
-          <a href="#" class="text-primary font-weight-bold" @click.prevent="goToMessages">
-            {{ channel.conversation_count || 0 }}
-          </a>
-        </v-col>
-        <v-col cols="6" sm="3">
-          <div class="text-caption text-grey">{{ $t('sync_interval') }}</div>
-          <div>{{ formatSyncInterval(metadata.sync_interval) }}</div>
-        </v-col>
-        <v-col cols="6" sm="3">
-          <div class="text-caption text-grey">{{ $t('sync_files') }}</div>
-          <v-chip size="small" :color="metadata.sync_files === true ? 'success' : 'grey'" variant="tonal">
-            {{ metadata.sync_files === true ? $t('enabled') : $t('disabled') }}
-          </v-chip>
-        </v-col>
-        <v-col v-if="isPersonalZalo" cols="6" sm="3">
-          <div class="text-caption text-grey">{{ $t('sync_scope') }}</div>
-          <div>{{ metadata.sync_scope === 'direct' ? $t('sync_scope_direct') : metadata.sync_scope === 'group' ? $t('sync_scope_group') : $t('sync_scope_all') }}</div>
-        </v-col>
-        <v-col v-if="channel.channel_type === 'zalo_oa' || isPersonalZalo" cols="6" sm="3">
-          <div class="text-caption text-grey">{{ $t('campaign_alerts') }}</div>
-          <v-chip size="small" :color="metadata.campaign_alerts_enabled ? 'success' : 'grey'" variant="tonal">
-            {{ metadata.campaign_alerts_enabled ? $t('enabled') : $t('disabled') }}
-          </v-chip>
-        </v-col>
-        <v-col cols="6" sm="3">
-          <div class="text-caption text-grey">{{ $t('created_at') }}</div>
-          <div>{{ formatDateTime(channel.created_at) }}</div>
-        </v-col>
-      </v-row>
-    </v-card>
-
-    <v-card v-if="isPersonalZalo" class="pa-4 mb-4 personal-zalo-connection-card">
-      <div class="d-flex align-center mb-3 flex-wrap ga-2">
-        <div>
-          <div class="text-subtitle-1 font-weight-bold">
-            <v-icon start size="small">mdi-cellphone-link</v-icon>
-            {{ $t('personal_zalo_connect_title') }}
-          </div>
-          <div class="text-body-2 text-medium-emphasis">
-            {{ $t('personal_zalo_connect_subtitle') }}
-          </div>
-        </div>
-        <v-spacer />
-        <v-chip size="small" :color="gatewayStatusColor" variant="tonal">
-          {{ gatewayStatusLabel }}
-        </v-chip>
-        <v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="gatewayLoading" @click="loadGatewayState()">
-          {{ $t('refresh') }}
-        </v-btn>
-      </div>
-
-      <v-alert
-        :type="gatewayAlert.type"
-        variant="tonal"
-        class="mb-4"
-      >
-        {{ gatewayAlert.message }}
-      </v-alert>
-
-      <v-alert v-if="isInternbot && canManageInternbot && gatewayAccount?.status === 'connected'" type="info" variant="tonal" class="mb-4">
-        <div class="d-flex align-center justify-space-between flex-wrap ga-2">
-          {{ $t('personal_zalo_internbot_group_setup') }}
-          <v-btn size="small" color="primary" variant="text" @click="openChannelEditor">
-            {{ $t('personal_zalo_internbot_configure') }}
-          </v-btn>
-        </div>
-      </v-alert>
-
-      <v-row class="mb-2">
-        <v-col cols="12" md="7">
-          <v-sheet rounded="lg" border class="pa-4 h-100">
-            <div class="text-overline mb-2">{{ $t('personal_zalo_steps_title') }}</div>
-            <div class="d-flex flex-column ga-3">
-              <div class="d-flex ga-3 align-start">
-                <v-avatar size="28" :color="gatewayState.account_exists ? 'success' : 'grey-lighten-1'" variant="tonal">1</v-avatar>
-                <div>
-                  <div class="font-weight-medium">{{ $t('personal_zalo_step1_title') }}</div>
-                  <div class="text-body-2 text-medium-emphasis">{{ $t('personal_zalo_step1_desc') }}</div>
-                </div>
-              </div>
-              <div class="d-flex ga-3 align-start">
-                <v-avatar size="28" :color="gatewayAccount?.status === 'connected' || gatewayAccount?.status === 'qr_pending' || gatewayAccount?.status === 'connecting' ? 'info' : 'grey-lighten-1'" variant="tonal">2</v-avatar>
-                <div>
-                  <div class="font-weight-medium">{{ $t('personal_zalo_step2_title') }}</div>
-                  <div class="text-body-2 text-medium-emphasis">{{ $t('personal_zalo_step2_desc') }}</div>
-                </div>
-              </div>
-              <div class="d-flex ga-3 align-start">
-                <v-avatar size="28" :color="gatewayAccount?.status === 'connected' && (channel?.conversation_count || 0) > 0 ? 'success' : gatewayAccount?.status === 'connected' ? 'warning' : 'grey-lighten-1'" variant="tonal">3</v-avatar>
-                <div>
-                  <div class="font-weight-medium">{{ $t('personal_zalo_step3_title') }}</div>
-                  <div class="text-body-2 text-medium-emphasis">{{ $t('personal_zalo_step3_desc') }}</div>
-                </div>
-              </div>
-            </div>
-
-            <v-divider class="my-4" />
-
-            <div v-if="gatewayAccount" class="d-flex align-center ga-3 mb-4 flex-wrap">
-              <v-avatar size="52" color="teal-lighten-5">
-                <v-img v-if="gatewayAccount.avatar_url" :src="gatewayAccount.avatar_url" />
-                <span v-else class="text-subtitle-2">{{ gatewayAvatarInitial }}</span>
-              </v-avatar>
-              <div class="flex-grow-1">
-                <div class="font-weight-bold">{{ gatewayAccount.display_name || channel.name }}</div>
-                <div class="text-body-2 text-medium-emphasis">
-                  {{ $t('personal_zalo_account_id') }}: {{ gatewayAccount.account_external_id || gatewayAccount.zalo_uid || $t('none') }}
-                </div>
-                <div class="text-caption text-medium-emphasis">
-                  {{ gatewayAccount.last_imported_at ? `${$t('personal_zalo_last_sync')}: ${formatDateTime(gatewayAccount.last_imported_at)}` : $t('personal_zalo_never_synced') }}
-                </div>
-              </div>
-            </div>
-
-            <div class="d-flex flex-wrap ga-2">
-              <v-btn
-                v-if="!gatewayState.account_exists || gatewayState.next_action === 'create_account' || gatewayState.next_action === 'scan_qr'"
-                color="teal"
-                prepend-icon="mdi-qrcode-scan"
-                :loading="gatewayActionLoading === 'connect'"
-                :disabled="!channel.is_active"
-                @click="startGatewayConnect"
-              >
-                {{ gatewayState.account_exists ? $t('personal_zalo_get_new_qr') : $t('personal_zalo_start_connect') }}
-              </v-btn>
-              <v-btn
-                v-if="gatewayState.account_exists && gatewayState.next_action === 'reconnect'"
-                color="primary"
-                variant="tonal"
-                prepend-icon="mdi-connection"
-                :loading="gatewayActionLoading === 'reconnect'"
-                :disabled="!channel.is_active"
-                @click="reconnectGateway"
-              >
-                {{ $t('personal_zalo_reconnect') }}
-              </v-btn>
-              <v-btn
-                v-if="gatewayAccount?.status === 'connected'"
-                color="primary"
-                prepend-icon="mdi-sync"
-                :loading="gatewayActionLoading === 'sync'"
-                :disabled="!channel.is_active"
-                @click="syncGateway"
-              >
-                {{ $t('sync_now') }}
-              </v-btn>
-              <v-btn
-                v-if="channel?.conversation_count"
-                variant="text"
-                prepend-icon="mdi-forum"
-                @click="goToMessages"
-              >
-                {{ $t('personal_zalo_open_chat_list') }}
-              </v-btn>
-            </div>
-
-            <div v-if="gatewayAccount?.last_error" class="text-caption text-error mt-3">
-              {{ $t('personal_zalo_last_error') }}: {{ gatewayAccount.last_error }}
-            </div>
-          </v-sheet>
-        </v-col>
-
-        <v-col cols="12" md="5">
-          <v-sheet rounded="lg" border class="pa-4 h-100 d-flex flex-column justify-center">
-            <template v-if="gatewayAccount?.status === 'qr_pending' && gatewayQrImageSrc">
-              <div class="text-overline mb-2 text-center">{{ $t('personal_zalo_scan_qr_title') }}</div>
-              <div class="d-flex justify-center mb-3">
-                <v-img :src="gatewayQrImageSrc" max-width="240" max-height="240" class="rounded-lg border" cover />
-              </div>
-              <div class="text-body-2 text-medium-emphasis text-center">
-                {{ $t('personal_zalo_scan_qr_desc') }}
-              </div>
-              <div class="text-caption text-medium-emphasis text-center mt-2">
-                {{ gatewayAccount.qr_generated_at ? $t('personal_zalo_qr_created_at', { time: formatDateTime(gatewayAccount.qr_generated_at) }) : $t('personal_zalo_waiting_for_qr_scan') }}
-              </div>
-            </template>
-            <template v-else>
-              <div class="d-flex justify-center mb-3">
-                <v-avatar size="72" :color="gatewayStatusColor" variant="tonal">
-                  <v-icon size="36">{{ gatewayStatusIcon }}</v-icon>
-                </v-avatar>
-              </div>
-              <div class="text-subtitle-2 font-weight-medium text-center mb-2">
-                {{ gatewayStatusHeadline }}
-              </div>
-              <div class="text-body-2 text-medium-emphasis text-center">
-                {{ gatewayStatusBody }}
-              </div>
-            </template>
-          </v-sheet>
-        </v-col>
-      </v-row>
-    </v-card>
-
-    <PersonalZaloIdentityLinks
-      v-if="isPersonalZalo && ['owner', 'admin'].includes(authStore.tenantPerms.role)"
-      :key="`${channel.id}:${channel.external_id || ''}`"
-      :tenant-id="tenantId"
-      :channel-id="channelId"
-      :account-bound="Boolean(channel.external_id)"
-      :channel-allows-pairing="channel.is_active && channel.auto_reply_enabled && metadata.sync_scope !== 'group'"
-    />
-
-    <PersonalZaloSalesAssignmentSettings
-      v-if="isPersonalZalo && canViewSalesAssignmentSettings"
-      :key="`${tenantId}:${channelId}`"
-      :tenant-id="tenantId"
-      :channel-id="channelId"
-      :readonly="!canEditSalesAssignmentSettings"
-      @saved="refreshEditedChannel(channelId)"
-    />
-
-    <v-card v-if="channel.channel_type === 'personal_zalo_import'" class="pa-4 mb-4">
-      <div class="text-subtitle-1 font-weight-bold mb-3">
-        <v-icon start size="small">mdi-api</v-icon>
-        {{ $t('channel_tech_info_title') }}
-      </div>
-      <v-alert type="info" variant="tonal" class="mb-4">
-        {{ $t('channel_tech_info_desc') }}
-      </v-alert>
-      <v-row>
-        <v-col cols="12" md="8">
-          <v-text-field :model-value="channel.import_endpoint || ''" :label="$t('channel_import_endpoint')" readonly density="compact" />
-        </v-col>
-        <v-col cols="12" md="4">
-          <v-text-field :model-value="channel.import_secret || channel.import_secret_masked || ''" :label="$t('channel_import_secret')" readonly density="compact" />
-        </v-col>
-        <v-col cols="12">
-          <v-text-field :model-value="channel.import_endpoint_internal || channel.import_endpoint || ''" :label="$t('channel_import_internal_endpoint')" readonly density="compact" :hint="$t('channel_import_internal_hint')" persistent-hint />
-        </v-col>
-      </v-row>
-    </v-card>
-
-    <v-card v-if="channel.channel_type === 'personal_zalo_import'" class="pa-4 mb-4">
-      <div class="d-flex align-center mb-3">
-        <div class="text-subtitle-1 font-weight-bold">
-          <v-icon start size="small">mdi-account-switch</v-icon>
-          {{ $t('channel_assign_owners_title') }}
-        </div>
-        <v-spacer />
-        <v-btn size="small" variant="text" prepend-icon="mdi-plus" @click="addAccountOwner">
-          {{ $t('channel_add_owner_row') }}
-        </v-btn>
-      </div>
-      <v-alert type="info" variant="tonal" class="mb-4">
-        {{ $t('channel_assign_owners_guide') }}
-      </v-alert>
-      <div v-for="(owner, index) in accountOwnerDrafts" :key="`owner-${index}`" class="mb-3">
-        <v-row>
-          <v-col cols="12" md="5">
-            <v-text-field v-model="owner.account_external_id" :label="$t('channel_zalo_account_id')" density="compact" :hint="$t('channel_zalo_account_id_hint')" persistent-hint />
-          </v-col>
-          <v-col cols="12" md="6">
-            <v-select v-model="owner.user_id" :items="tenantUserOptions" :label="$t('channel_assigned_user')" density="compact" />
-          </v-col>
-          <v-col cols="12" md="1" class="d-flex align-center justify-end">
-            <v-btn icon="mdi-delete-outline" variant="text" color="error" @click="removeAccountOwner(index)" />
-          </v-col>
-        </v-row>
-      </div>
-      <div v-if="!accountOwnerDrafts.length" class="text-body-2 text-grey mb-3">
-        {{ $t('channel_no_assignments') }}
-      </div>
-      <div class="d-flex justify-end">
-        <v-btn color="primary" :loading="savingAccountOwners" @click="saveAccountOwners">
-          {{ $t('channel_save_assignments') }}
-        </v-btn>
-      </div>
-    </v-card>
-
-    <PersonalZaloApprovals
-      v-if="showPersonalZaloApprovals"
-      :key="`${tenantId}:${channelId}`"
-      :tenant-id="tenantId"
-      :channel-id="channelId"
-      :focus-review="route.hash === '#personal-zalo-approvals'"
-      @review-focused="router.replace({ query: route.query, hash: '' })"
-    />
-
-    <!-- Sync result alert -->
-    <v-alert v-if="syncResult" :type="syncResult.type" closable class="mb-4" @click:close="syncResult = null">
+    <v-alert v-if="syncResult" :type="syncResult.type" variant="tonal" role="status" closable class="result-banner mb-4" @click:close="syncResult = null">
       {{ syncResult.message }}
     </v-alert>
 
-    <!-- Sync History -->
-    <v-card class="pa-4">
-      <div class="d-flex align-center mb-3 flex-wrap ga-2">
-        <div class="text-subtitle-1 font-weight-bold">
-          <v-icon start size="small">mdi-history</v-icon>
-          {{ $t('sync_history') }}
-        </div>
-        <v-spacer />
-        <v-select
-          v-model="syncStatusFilter"
-          :items="syncFilterOptions"
-          density="compact"
-          variant="outlined"
-          hide-details
-          style="max-width: 180px"
-          @update:model-value="onSyncFilterChange"
+    <div class="channel-content" :class="{ split: !isPersonalZalo }">
+      <section v-show="section === 'overview'" id="channel-panel-overview" class="detail-panel"
+        :class="{ split: isPersonalZalo }" :role="isPersonalZalo ? 'tabpanel' : undefined"
+        :aria-labelledby="isPersonalZalo ? 'channel-tab-overview' : undefined">
+        <v-card class="cqa-floating detail-card facts">
+          <h2><v-icon icon="mdi-tune-variant" />{{ $t('channel_info') }}</h2>
+          <dl>
+            <div>
+              <dt>{{ $t('sync_interval') }}</dt>
+              <dd>{{ formatSyncInterval(metadata.sync_interval) }}</dd>
+            </div>
+            <div v-if="isPersonalZalo">
+              <dt>{{ $t('sync_scope') }}</dt>
+              <dd>{{ metadata.sync_scope === 'direct' ? $t('sync_scope_direct') : metadata.sync_scope === 'group' ? $t('sync_scope_group') : $t('sync_scope_all') }}</dd>
+            </div>
+            <div>
+              <dt>{{ $t('sync_files') }}</dt>
+              <dd><span class="availability" :class="{ active: metadata.sync_files === true }">{{ $t(metadata.sync_files === true ? 'enabled' : 'disabled') }}</span></dd>
+            </div>
+            <div v-if="channel.channel_type === 'zalo_oa' || isPersonalZalo">
+              <dt>{{ $t('campaign_alerts') }}</dt>
+              <dd><span class="availability" :class="{ active: metadata.campaign_alerts_enabled }">{{ $t(metadata.campaign_alerts_enabled ? 'enabled' : 'disabled') }}</span></dd>
+            </div>
+            <div>
+              <dt>{{ $t('created_at') }}</dt>
+              <dd>{{ formatDateTime(channel.created_at) }}</dd>
+            </div>
+          </dl>
+        </v-card>
+
+        <v-card v-if="isPersonalZalo" class="cqa-floating detail-card connection">
+          <div class="card-heading">
+            <h2><v-icon icon="mdi-cellphone-link" />{{ $t('personal_zalo_connect_title') }}</h2>
+            <v-btn size="small" variant="text" icon="mdi-refresh" :aria-label="$t('refresh')" :loading="gatewayLoading" @click="loadGatewayState()" />
+          </div>
+          <div class="gateway-state" :class="{ connected: gatewayStatusColor === 'success' }">
+            <div class="gateway-status">
+              <v-icon :color="gatewayStatusColor" :icon="gatewayStatusIcon" size="24" />
+              <strong>{{ gatewayStatusHeadline }}</strong>
+              <v-chip size="small" :color="gatewayStatusColor" variant="tonal">{{ gatewayStatusLabel }}</v-chip>
+            </div>
+            <p v-if="gatewayState.message || (gatewayStatusColor !== 'warning' && gatewayStatusColor !== 'success')">{{ gatewayStatusBody }}</p>
+            <div v-if="gatewayAccount?.status === 'qr_pending' && gatewayQrImageSrc" class="qr-panel">
+              <v-img :src="gatewayQrImageSrc" width="224" max-width="100%" aspect-ratio="1" class="rounded-lg bg-white" />
+              <div>
+                <strong>{{ $t('personal_zalo_scan_qr_title') }}</strong>
+                <p>{{ $t('personal_zalo_scan_qr_desc') }}</p>
+                <small>{{ gatewayAccount.qr_generated_at ? $t('personal_zalo_qr_created_at', { time: formatDateTime(gatewayAccount.qr_generated_at) }) : $t('personal_zalo_waiting_for_qr_scan') }}</small>
+              </div>
+            </div>
+            <div v-if="gatewayAccount" class="gateway-account">
+              <v-avatar size="42" color="teal" variant="tonal">
+                <v-img v-if="gatewayAccount.avatar_url" :src="gatewayAccount.avatar_url" cover />
+                <span v-else>{{ gatewayAvatarInitial }}</span>
+              </v-avatar>
+              <div>
+                <strong>{{ gatewayAccount.display_name || channel.name }}</strong>
+                <p>{{ $t('personal_zalo_account_id') }} · {{ gatewayAccount.account_external_id || gatewayAccount.zalo_uid || $t('none') }}</p>
+                <small>{{ gatewayAccount.last_imported_at ? `${$t('personal_zalo_last_sync')} · ${formatDateTime(gatewayAccount.last_imported_at)}` : $t('personal_zalo_never_synced') }}</small>
+              </div>
+            </div>
+          </div>
+
+          <v-alert v-if="gatewayAlert.type === 'warning' && gatewayAlert.message !== gatewayState.message"
+            type="warning" variant="tonal" density="compact" class="mt-3">{{ gatewayAlert.message }}</v-alert>
+          <v-alert v-if="isInternbot && canManageInternbot && gatewayAccount?.status === 'connected'" type="info" variant="tonal" class="mt-3">
+            <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+              {{ $t('personal_zalo_internbot_group_setup') }}
+              <v-btn size="small" color="primary" variant="text" @click="openChannelEditor">
+                {{ $t('personal_zalo_internbot_configure') }}
+              </v-btn>
+            </div>
+          </v-alert>
+          <div class="gateway-actions">
+            <v-btn size="small"
+              v-if="!gatewayState.account_exists || gatewayState.next_action === 'create_account' || gatewayState.next_action === 'scan_qr'"
+              color="teal"
+              prepend-icon="mdi-qrcode-scan"
+              :loading="gatewayActionLoading === 'connect'"
+              :disabled="!channel.is_active"
+              @click="startGatewayConnect"
+            >
+              {{ gatewayState.account_exists ? $t('personal_zalo_get_new_qr') : $t('personal_zalo_start_connect') }}
+            </v-btn>
+            <v-btn size="small"
+              v-if="gatewayState.account_exists && gatewayState.next_action === 'reconnect'"
+              color="primary"
+              variant="tonal"
+              prepend-icon="mdi-connection"
+              :loading="gatewayActionLoading === 'reconnect'"
+              :disabled="!channel.is_active"
+              @click="reconnectGateway"
+            >
+              {{ $t('personal_zalo_reconnect') }}
+            </v-btn>
+            <v-btn size="small" variant="flat"
+              v-if="gatewayAccount?.status === 'connected'"
+              color="primary"
+              prepend-icon="mdi-sync"
+              :loading="gatewayActionLoading === 'sync'"
+              :disabled="!channel.is_active"
+              @click="syncGateway"
+            >
+              {{ $t('sync_now') }}
+            </v-btn>
+            <v-btn size="small"
+              v-if="channel?.conversation_count"
+              variant="text"
+              prepend-icon="mdi-forum"
+              @click="goToMessages"
+            >
+              {{ $t('personal_zalo_open_chat_list') }}
+            </v-btn>
+          </div>
+
+          <div v-if="gatewayAccount?.last_error && gatewayAccount.last_error !== gatewayAlert.message && gatewayAccount.last_error !== gatewayState.message" class="text-caption text-error mt-3">
+            {{ $t('personal_zalo_last_error') }}: {{ gatewayAccount.last_error }}
+          </div>
+          <details class="gateway-help">
+            <summary>{{ $t('personal_zalo_steps_title') }}<v-icon icon="mdi-chevron-down" size="18" /></summary>
+            <p>{{ $t('personal_zalo_connect_subtitle') }}</p>
+            <ol>
+              <li v-for="step in 3" :key="step">
+                <strong>{{ $t(`personal_zalo_step${step}_title`) }}</strong>
+                <p>{{ $t(`personal_zalo_step${step}_desc`) }}</p>
+              </li>
+            </ol>
+          </details>
+        </v-card>
+      </section>
+
+      <section v-if="isPersonalZalo" v-show="section === 'people'" id="channel-panel-people"
+        class="detail-panel" role="tabpanel" aria-labelledby="channel-tab-people">
+        <PersonalZaloIdentityLinks
+          v-if="canReviewPersonalZaloApprovals"
+          :key="`${channel.id}:${channel.external_id || ''}`"
+          :tenant-id="tenantId"
+          :channel-id="channelId"
+          :account-bound="Boolean(channel.external_id)"
+          :channel-allows-pairing="channel.is_active && channel.auto_reply_enabled && metadata.sync_scope !== 'group'"
         />
-      </div>
-      <v-table density="compact" v-if="syncHistory.length > 0">
-        <thead>
-          <tr>
-            <th>{{ $t('time') }}</th>
-            <th>{{ $t('status') }}</th>
-            <th>{{ $t('details') }}</th>
-            <th>{{ $t('error') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="log in syncHistory" :key="log.id">
-            <td>{{ formatDateTime(log.created_at) }}</td>
-            <td>
-              <v-chip size="x-small" :color="(log.action === 'sync.completed' || log.action === 'import.personal_zalo') ? 'success' : 'error'" variant="tonal">
-                {{ (log.action === 'sync.completed' || log.action === 'import.personal_zalo') ? $t('success') : $t('error') }}
-              </v-chip>
-            </td>
-            <td class="text-caption">{{ log.detail?.substring(0, 120) }}</td>
-            <td class="text-caption text-error">{{ log.error_message }}</td>
-          </tr>
-        </tbody>
-      </v-table>
-      <div v-else class="text-center text-grey pa-4">{{ $t('no_sync_history') }}</div>
-      <v-pagination
-        v-if="syncTotalPages > 1"
-        v-model="syncPage"
-        :length="syncTotalPages"
-        :total-visible="5"
-        density="compact"
-        class="mt-3"
-      />
-    </v-card>
+
+        <PersonalZaloSalesAssignmentSettings class="cqa-floating"
+          v-if="canViewSalesAssignmentSettings"
+          :key="`${tenantId}:${channelId}`"
+          :tenant-id="tenantId"
+          :channel-id="channelId"
+          :readonly="!canEditSalesAssignmentSettings"
+          @saved="refreshEditedChannel(channelId)"
+        />
+
+        <v-card class="cqa-floating detail-card">
+          <div class="card-heading mb-3">
+            <h2>
+              <v-icon start size="small">mdi-account-switch</v-icon>
+              {{ $t('channel_assign_owners_title') }}
+            </h2>
+            <v-btn size="small" variant="text" prepend-icon="mdi-plus" @click="addAccountOwner">
+              {{ $t('channel_add_owner_row') }}
+            </v-btn>
+          </div>
+          <p class="text-body-2 text-medium-emphasis mb-4">
+            {{ $t('channel_assign_owners_guide') }}
+          </p>
+          <div v-for="(owner, index) in accountOwnerDrafts" :key="`owner-${index}`" class="owner-row">
+            <v-text-field v-model="owner.account_external_id" :label="$t('channel_zalo_account_id')" density="compact" :hint="$t('channel_zalo_account_id_hint')" persistent-hint />
+            <v-select v-model="owner.user_id" :items="tenantUserOptions" :label="$t('channel_assigned_user')" density="compact" />
+            <v-btn icon="mdi-delete-outline" :aria-label="$t('delete')" size="small" variant="text" color="error" @click="removeAccountOwner(index)" />
+          </div>
+          <div v-if="!accountOwnerDrafts.length" class="text-body-2 text-grey mb-3">
+            {{ $t('channel_no_assignments') }}
+          </div>
+          <div class="d-flex justify-end">
+            <v-btn size="small" variant="flat" color="primary" :loading="savingAccountOwners" @click="saveAccountOwners">
+              {{ $t('channel_save_assignments') }}
+            </v-btn>
+          </div>
+        </v-card>
+      </section>
+
+      <section v-if="showPersonalZaloApprovals" v-show="section === 'approvals'"
+        id="channel-panel-approvals" class="detail-panel" role="tabpanel" aria-labelledby="channel-tab-approvals">
+        <PersonalZaloApprovals
+          :key="`${tenantId}:${channelId}`"
+          :tenant-id="tenantId"
+          :channel-id="channelId"
+          :focus-review="route.hash === '#personal-zalo-approvals'"
+          @review-focused="router.replace({ query: route.query, hash: '' })"
+        />
+      </section>
+
+      <section v-if="isPersonalZalo" v-show="section === 'technical'" id="channel-panel-technical"
+        class="detail-panel" role="tabpanel" aria-labelledby="channel-tab-technical">
+        <v-card class="cqa-floating detail-card">
+          <h2 class="mb-3">
+            <v-icon start size="small">mdi-api</v-icon>
+            {{ $t('channel_tech_info_title') }}
+          </h2>
+          <p class="text-body-2 text-medium-emphasis mb-5">
+            {{ $t('channel_tech_info_desc') }}
+          </p>
+          <v-row>
+            <v-col cols="12" md="8">
+              <v-text-field :model-value="channel.import_endpoint || ''" :label="$t('channel_import_endpoint')" readonly density="compact" />
+            </v-col>
+            <v-col cols="12" md="4">
+              <v-text-field :model-value="channel.import_secret || channel.import_secret_masked || ''" :label="$t('channel_import_secret')" readonly density="compact" />
+            </v-col>
+            <v-col cols="12">
+              <v-text-field :model-value="channel.import_endpoint_internal || channel.import_endpoint || ''" :label="$t('channel_import_internal_endpoint')" readonly density="compact" :hint="$t('channel_import_internal_hint')" persistent-hint />
+            </v-col>
+          </v-row>
+        </v-card>
+      </section>
+
+      <section v-show="!isPersonalZalo || section === 'history'" id="channel-panel-history" class="detail-panel"
+        :role="isPersonalZalo ? 'tabpanel' : undefined" :aria-labelledby="isPersonalZalo ? 'channel-tab-history' : undefined">
+        <v-card class="cqa-floating detail-card history">
+          <div class="card-heading mb-3">
+            <h2><v-icon icon="mdi-history" />{{ $t('sync_history') }}</h2>
+            <v-select
+              v-model="syncStatusFilter"
+              :items="syncFilterOptions"
+              density="compact"
+              variant="outlined"
+              hide-details
+              class="history-filter" :aria-label="$t('sync_status')"
+              @update:model-value="onSyncFilterChange"
+            />
+          </div>
+          <v-table density="compact" v-if="syncHistory.length > 0">
+            <thead>
+              <tr>
+                <th>{{ $t('time') }}</th>
+                <th>{{ $t('status') }}</th>
+                <th>{{ $t('details') }}</th>
+                <th>{{ $t('error') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="log in syncHistory" :key="log.id">
+                <td>{{ formatDateTime(log.created_at) }}</td>
+                <td>
+                  <v-chip size="x-small" :color="(log.action === 'sync.completed' || log.action === 'import.personal_zalo') ? 'success' : 'error'" variant="tonal">
+                    {{ (log.action === 'sync.completed' || log.action === 'import.personal_zalo') ? $t('success') : $t('error') }}
+                  </v-chip>
+                </td>
+                <td class="text-caption">{{ log.detail?.substring(0, 120) }}</td>
+                <td class="text-caption text-error">{{ log.error_message }}</td>
+              </tr>
+            </tbody>
+          </v-table>
+          <div v-else class="empty-history">
+            <v-icon icon="mdi-history" size="30" />
+            {{ $t('no_sync_history') }}
+          </div>
+          <v-pagination
+            v-if="syncTotalPages > 1"
+            v-model="syncPage"
+            :length="syncTotalPages"
+            :total-visible="5"
+            density="compact"
+            class="mt-3"
+          />
+        </v-card>
+      </section>
+    </div>
 
     <ChannelEditDialog
       v-if="channel.id === channelId"
@@ -449,6 +391,8 @@ import { useChannelStore } from '../../stores/channels'
 import type { ChannelSyncLog, PersonalZaloGatewayState } from '../../stores/channels'
 import { useAuthStore } from '../../stores/auth'
 import { useUserStore } from '../../stores/users'
+import ChannelAvatar from '../../components/channels/ChannelAvatar.vue'
+import { channelTypeLabel } from '../../utils/channel'
 import ChannelEditDialog from '../../components/channels/ChannelEditDialog.vue'
 import PersonalZaloIdentityLinks from '../../components/channels/PersonalZaloIdentityLinks.vue'
 import PersonalZaloApprovals from '../../components/channels/PersonalZaloApprovals.vue'
@@ -488,6 +432,35 @@ const canViewSalesAssignmentSettings = computed(() => authStore.canView('channel
   (authStore.canView('sales_missions') || authStore.canView('sales_agent_management')))
 const canEditSalesAssignmentSettings = computed(() => authStore.canEdit('channels') &&
   (authStore.canEdit('sales_missions') || authStore.canEdit('sales_agent_management')))
+
+const section = ref('overview')
+const sections = computed(() => [
+  { id: 'overview', icon: 'mdi-view-dashboard-outline', label: t('channel_overview'), short: t('channel_short_overview') },
+  { id: 'people', icon: 'mdi-account-multiple-outline', label: t(canReviewPersonalZaloApprovals.value ? 'channel_people' : 'channel_assignments'),
+    short: canReviewPersonalZaloApprovals.value ? t('channel_short_people') : '' },
+  ...(showPersonalZaloApprovals.value ? [{ id: 'approvals', icon: 'mdi-shield-account-outline', label: t('channel_access'), short: t('channel_short_access') }] : []),
+  { id: 'technical', icon: 'mdi-code-tags', label: t('channel_technical'), short: '' },
+  { id: 'history', icon: 'mdi-history', label: t('sync_history'), short: t('channel_short_history') },
+])
+
+// Reveal the panel before its existing deep-link handler focuses the review heading.
+watch([() => route.hash, showPersonalZaloApprovals], ([hash, canReview]) => {
+  if (hash === '#personal-zalo-approvals' && canReview) section.value = 'approvals'
+  else if (!canReview && section.value === 'approvals') section.value = 'overview'
+}, { immediate: true })
+
+watch([() => route.hash, isPersonalZalo], ([hash, personal]) => {
+  if (personal && hash === '#personal-zalo-staff') section.value = 'people'
+}, { immediate: true })
+
+const syncStatusLabel = computed(() => {
+  switch (channel.value?.last_sync_status) {
+    case 'success': return t('sync_success')
+    case 'error': return t('sync_error')
+    case 'syncing': return t('channel_syncing')
+    default: return t('sync_never')
+  }
+})
 
 const syncing = ref(false)
 const testing = ref(false)
@@ -556,18 +529,6 @@ function formatSyncInterval(mins: number) {
   if (mins < 60) return t('minutes_unit', { count: mins })
   if (mins < 1440) return t('hours_unit', { count: mins / 60 })
   return t('days_unit', { count: mins / 1440 })
-}
-
-function channelTypeLabel(channelType: string) {
-  if (channelType === 'facebook') return t('channel_facebook')
-  if (channelType === 'personal_zalo_import') return t('channel_personal_zalo')
-  return t('channel_zalo')
-}
-
-function channelTypeColor(channelType: string) {
-  if (channelType === 'facebook') return 'blue'
-  if (channelType === 'personal_zalo_import') return 'teal'
-  return 'green'
 }
 
 const gatewayAccount = computed(() => gatewayState.value.account)
@@ -910,9 +871,160 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.personal-zalo-connection-card {
-  background:
-    radial-gradient(circle at top right, rgba(0, 150, 136, 0.08), transparent 32%),
-    linear-gradient(180deg, rgba(0, 150, 136, 0.04), transparent 45%);
+.channel-detail {
+  container: channel / inline-size;
+  max-width: 1280px;
+  margin-inline: auto;
+  font-family: var(--cqa-font);
+  font-variant-numeric: tabular-nums;
+}
+.detail-card { margin-bottom: 0; }
+.channel-title h1, .detail-card h2, .facts dl, .facts dd { margin: 0; }
+.channel-detail .result-banner { position: sticky; top: calc(var(--v-layout-top, 0px) + 8px); z-index: 2; background-color: rgb(var(--v-theme-surface)); box-shadow: var(--cqa-shadow-float); }
+.conversations { appearance: none; font-family: inherit; border: 0; background: none; cursor: pointer; }
+.conversations:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
+.channel-actions .v-btn--variant-tonal { background: var(--cqa-tint); border: 1px solid var(--cqa-line); }
+.channel-actions :deep(.v-btn__underlay) { opacity: 0; }
+.channel-summary { margin-bottom: 16px; }
+.channel-heading, .channel-subtitle, .channel-actions, .gateway-actions, .card-heading,
+.gateway-account, .gateway-status, .gateway-help summary, .detail-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.channel-heading {
+  padding: 20px 20px 18px 12px;
+  background: radial-gradient(ellipse 340px 140px at 10% 0%, rgba(var(--v-theme-primary), .055), transparent);
+}
+.channel-title { min-width: 0; flex: 1; }
+.channel-title h1 { font-size: 1.25rem; line-height: 1.35; font-weight: 720; overflow-wrap: anywhere; }
+.channel-subtitle { margin-top: 4px; color: var(--cqa-muted); font-size: .8125rem; flex-wrap: wrap; gap: 4px 10px; }
+.availability {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 20px;
+  background: var(--cqa-tint);
+  color: var(--cqa-muted);
+  padding: 3px 9px;
+  font-size: .75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.availability::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.availability.active, .metric.success > .v-icon {
+  color: #087558;
+  background: rgba(16, 185, 129, .1);
+}
+.v-theme--dark .availability.active, .v-theme--dark .metric.success > .v-icon { color: #69e4b3; }
+.channel-actions, .card-heading, .gateway-actions, .gateway-status { flex-wrap: wrap; gap: 8px; }
+.channel-actions .v-btn, .detail-card .v-btn { min-height: 36px; letter-spacing: normal; font-weight: 600; }
+.channel-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0 20px 18px;
+  padding: 12px 0;
+  border: 1px solid var(--cqa-line);
+  border-radius: 12px;
+  background: var(--cqa-tint);
+}
+.metric { display: flex; align-items: center; gap: 12px; padding: 0 20px; font-size: .8125rem; text-align: start; color: var(--cqa-muted); }
+.metric + .metric { border-left: 1px solid var(--cqa-line); }
+.metric > .v-icon { width: 38px; height: 38px; border-radius: 12px; font-size: 21px; color: #738096; background: rgba(113, 128, 150, .1); }
+.conversations > .v-icon { color: #5781e6; background: rgba(68, 118, 243, .1); }
+.last-sync > .v-icon { color: #9270d9; background: rgba(143, 105, 225, .11); }
+.metric.error > .v-icon { color: rgb(var(--v-theme-error)); background: rgba(var(--v-theme-error), .1); }
+.metric strong { display: block; color: rgb(var(--v-theme-on-surface)); font-size: .9375rem; margin-top: 2px; }
+.conversations strong { color: rgb(var(--v-theme-primary)); }
+.conversations:hover strong { text-decoration: underline; }
+.channel-nav { border-top: 1px solid var(--cqa-line); padding-inline: 6px; }
+.channel-nav :deep(.v-tab) { font-size: .84375rem; letter-spacing: normal; font-weight: 600; }
+.section-label { display: inline-flex; gap: 7px; align-items: center; }
+.compact-label { display: none; }
+.channel-nav :deep(.v-tab__slider) { height: 3px; border-radius: 3px 3px 0 0; }
+.split { display: grid; grid-template-columns: minmax(310px, 34%) minmax(0, 1fr); gap: 16px; align-items: start; }
+.detail-panel { min-width: 0; }
+.detail-card { padding: 18px 20px; overflow-wrap: anywhere; font-size: .875rem; }
+.card-heading, .gateway-help summary { justify-content: space-between; }
+.detail-card h2 { font-size: 1rem; line-height: 1.4; font-weight: 680; }
+.detail-card h2 .v-icon { color: var(--cqa-muted); font-size: 21px; }
+.facts dl { margin-top: 14px; }
+.facts dl > div { display: flex; align-items: center; justify-content: space-between; gap: 6px 16px; padding-block: 13px; border-top: 1px solid var(--cqa-line); }
+.facts dl > div:last-child { padding-bottom: 0; }
+.facts dt { color: var(--cqa-muted); }
+.facts dd { font-weight: 600; text-align: end; max-width: 56%; }
+.gateway-state { background: var(--cqa-tint); padding: 14px; border-radius: 12px; margin-top: 12px; }
+.gateway-state.connected { background: linear-gradient(110deg, rgba(16, 185, 129, .08), rgba(16, 185, 129, .03)); }
+.gateway-status strong { flex: 1 1 180px; }
+.gateway-account { padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--cqa-line); }
+.gateway-state p, .gateway-help p { font-size: .8125rem; margin: 4px 0 0; color: var(--cqa-muted); }
+.gateway-state small { color: var(--cqa-muted); font-size: .75rem; }
+.qr-panel { display: grid; grid-template-columns: minmax(160px, 224px) 1fr; gap: 16px; align-items: center; margin-top: 12px; }
+.gateway-actions:not(:empty) { margin-top: 14px; }
+.gateway-help { border-top: 1px solid var(--cqa-line); margin-top: 16px; padding-top: 12px; }
+.gateway-help summary { list-style: none; cursor: pointer; font-weight: 600; }
+.gateway-help summary::-webkit-details-marker { display: none; }
+.gateway-help[open] .v-icon { transform: rotate(180deg); }
+.gateway-help ol { padding-inline-start: 20px; }
+.gateway-help li { margin-top: 10px; }
+.owner-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 12px; margin-bottom: 14px; }
+.history-filter { max-width: 154px; }
+.history :deep(.v-field) { font-size: .875rem; border-radius: 10px; }
+.history th { background: var(--cqa-tint); color: var(--cqa-muted); }
+.history td, .history th { padding: 10px 8px; font-size: .8125rem; }
+.history td:first-child, .history th { white-space: nowrap; }
+.history td:nth-child(n+3) { min-width: 98px; }
+.empty-history { display: grid; justify-items: center; gap: 8px; padding: 36px 0; border-radius: 12px; color: var(--cqa-muted); background: var(--cqa-tint); }
+
+@container channel (max-width: 880px) {
+  .channel-heading { flex-wrap: wrap; }
+  .channel-actions { width: 100%; padding-inline-start: 8px; }
+  .channel-actions .v-btn:last-child { margin-inline-start: auto; }
+  .metric { gap: 8px; padding-inline: 12px; }
+  .split { grid-template-columns: minmax(0, 1fr); }
+  .connection { grid-row: 1; }
+}
+@container channel (max-width: 640px) {
+  .channel-heading { padding: 14px 12px 12px 4px; gap: 10px 6px; }
+  .channel-title h1 { font-size: 1.05rem; }
+  .channel-subtitle { font-size: .75rem; }
+  .channel-actions { gap: 6px; }
+  .channel-actions .v-btn:not(.v-btn--icon) { flex: 1 0 auto; padding-inline: 8px; }
+  .channel-metrics { margin: 0 12px 12px; grid-template-columns: 1fr 1fr; gap: 10px 0; }
+  .metric { font-size: .75rem; }
+  .metric strong { font-size: .84375rem; }
+  .metric > .v-icon { display: none; }
+  .metric.last-sync { grid-column: 1 / -1; border-left: 0; }
+  .last-sync span { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; border-top: 1px solid var(--cqa-line); padding-top: 8px; }
+  .channel-nav { padding: 0; }
+  .channel-nav :deep(.v-tab) { padding: 0; flex: 1 0 0; min-width: 0; font-size: .6875rem; }
+  .channel-nav :deep(.v-slide-group__content) { width: 100%; }
+  .section-label { flex-direction: column; gap: 2px; }
+  .wide-label { display: none; }
+  .compact-label { display: inline; }
+  .detail-card { padding: 14px; }
+  .detail-card h2 { font-size: .9375rem; }
+  .gateway-state { padding: 12px; }
+  .gateway-actions .v-btn { flex: 1 1 auto; }
+  .qr-panel { grid-template-columns: 1fr; justify-items: center; }
+  .owner-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .owner-row .v-btn { grid-column: 2; grid-row: 1; }
+  .history-filter { max-width: none; }
+  .history :deep(table), .history tbody { display: block; }
+  .history thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .history tr { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 12px 0; border-top: 1px solid var(--cqa-line); }
+  .history td { height: auto !important; border: 0 !important; padding: 0; }
+  .history td:nth-child(n+3) { grid-column: 1 / -1; margin-top: 4px; }
+  .history td:empty { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .detail-panel { animation: reveal-panel 210ms ease-out; }
+  .channel-summary { animation: reveal-panel 260ms ease-out; }
+  .gateway-help .v-icon, .conversations strong .v-icon { transition: transform 180ms ease; }
+  .conversations:hover strong .v-icon { transform: translate(2px, -2px); }
+}
+@keyframes reveal-panel {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 </style>
