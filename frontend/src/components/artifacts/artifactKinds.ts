@@ -130,9 +130,11 @@ export function artifactOfEvent(
   }
 }
 
-// The frame of an html artifact: no script runs (sandbox) and nothing
-// loads from outside (CSP), so a report cannot reach the app or the web.
-export const HTML_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:"
+// The frame of an html artifact: no script runs and no form sends
+// (sandbox), nothing loads from outside and no <base> redirects its links
+// (CSP), so a report reaches neither the app nor the web by itself. A link
+// opens only when the person clicks it, in a new tab, as in a document.
+export const HTML_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'"
 
 // The policy goes in a head of our own, ahead of anything the report holds:
 // a policy outside the first head is ignored, and the parser folds the

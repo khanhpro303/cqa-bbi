@@ -157,21 +157,34 @@ async function copy() {
   }
 }
 
+// The handle captures the pointer while it drags, so a frame under the
+// pointer (an html report) cannot swallow the move or the release.
+let handle: HTMLElement | null = null
+
 function onMove(e: PointerEvent) {
   panel.setWidth(Math.min(maxWidth.value, window.innerWidth - e.clientX))
 }
 
-function stopResize() {
+function stopResize(e?: PointerEvent) {
   resizing.value = false
-  window.removeEventListener('pointermove', onMove)
-  window.removeEventListener('pointerup', stopResize)
+  if (handle) {
+    handle.removeEventListener('pointermove', onMove)
+    handle.removeEventListener('pointerup', stopResize)
+    handle.removeEventListener('pointercancel', stopResize)
+    if (e && handle.hasPointerCapture?.(e.pointerId)) handle.releasePointerCapture(e.pointerId)
+  }
+  handle = null
 }
 
 function startResize(e: PointerEvent) {
   e.preventDefault()
+  stopResize()
+  handle = e.currentTarget as HTMLElement
+  handle.setPointerCapture?.(e.pointerId)
   resizing.value = true
-  window.addEventListener('pointermove', onMove)
-  window.addEventListener('pointerup', stopResize)
+  handle.addEventListener('pointermove', onMove)
+  handle.addEventListener('pointerup', stopResize)
+  handle.addEventListener('pointercancel', stopResize)
 }
 
 function onKey(e: KeyboardEvent) {
@@ -187,6 +200,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .artifact-panel { overflow: visible; }
 .artifact-panel--resizing { transition: none !important; user-select: none; }
+.artifact-panel--resizing :deep(iframe) { pointer-events: none; }
 .artifact-panel :deep(.v-navigation-drawer__content) { overflow: hidden; display: flex; flex-direction: column; }
 .ap-resize {
   position: absolute;
