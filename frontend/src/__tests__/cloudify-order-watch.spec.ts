@@ -30,6 +30,7 @@ const payload = () => ({
     delivery_watch_enabled: true, delivery_notify_enabled: false, delivery_notify_kinds: ['delivery_started'],
     template_delivery_started: 'Dạ đơn hàng {ma_don} của anh/chị đang được giao ạ.',
     template_delivery_completed: 'Dạ đơn hàng {ma_don} của anh/chị đã được giao thành công ạ.',
+    template_delivery_carrier: 'GIAO HÀNG {ma_don}\nTheo dõi mã vận đơn {ma_van_don} của {nha_van_chuyen}.',
     template_delivery_status: 'd', delivery_endpoint: '',
   },
   status: { seeded_at: '2026-11-18T06:00:00Z', last_poll_at: '2026-11-18T06:10:00Z', last_ok_at: '2026-11-18T06:10:00Z', last_error: '', last_count: 12 },
@@ -332,8 +333,11 @@ describe('Cloudify order watch card', () => {
   })
 
   it('shows the delivery list watch and saves the customer notice', async () => {
-    snapshot.settings.delivery_notify_kinds = ['delivery_started', 'delivery_completed']
+    snapshot.settings.delivery_notify_kinds = ['delivery_started', 'delivery_carrier', 'delivery_completed']
     snapshot.events = [{
+      ID: 'd0', Kind: 'delivery_carrier', OrderCode: 'DHWS060343', CustomerCode: 'S148', PrevStatus: '', Status: 'DANG_GIAO',
+      DeliveryStatus: 'skipped', DeliveryNote: 'on_delivery_list', CreatedAt: '2026-11-18T06:05:00Z',
+    }, {
       ID: 'd1', Kind: 'delivery_started', OrderCode: 'DHWS001234', CustomerCode: 'S148', PrevStatus: '', Status: 'CHO_GIAO',
       DeliveryStatus: 'skipped', DeliveryNote: 'notify_off', DeliveryListCode: 'BKGH01212', CreatedAt: '2026-11-18T06:10:00Z',
     }, {
@@ -345,20 +349,26 @@ describe('Cloudify order watch card', () => {
     expect(wrapper.get('[data-testid="delivery-status"]').text()).toContain('31 dòng bảng kê')
     expect(wrapper.get('[data-testid="delivery-template-preview"]').text()).toContain('đang')
     expect(wrapper.get('[data-testid="delivery-completed-preview"]').text()).toContain('đã được giao')
+    expect(wrapper.get('[data-testid="delivery-carrier-preview"]').text()).toContain('{ma_van_don}')
     expect(wrapper.get('select[aria-label="Sự kiện báo giao hàng"]').text()).toContain('Bảng kê hoàn thành (đã giao)')
+    expect(wrapper.get('select[aria-label="Sự kiện báo giao hàng"]').text()).toContain('ĐVVC đã lấy hàng (đơn không có bảng kê)')
     const events = wrapper.get('[data-testid="watch-events"]').text()
     expect(events).toContain('Lên bảng kê giao')
     expect(events).toContain('Đã giao')
-    expect(wrapper.get('[data-testid="event-delivery-list"]').text()).toBe('BKGH01212')
+    expect(events).toContain('ĐVVC đã lấy hàng')
+    expect(events).toContain('Đã có bảng kê')
+    expect(wrapper.findAll('[data-testid="event-delivery-list"]').at(-1)!.text()).toBe('BKGH01212')
 
-    await wrapper.get('input[aria-label="Thông báo 3 · Đơn lên bảng kê, hàng đang giao"]').setValue('Đơn {ma_don} đang được giao hàng ạ')
+    await wrapper.get('input[aria-label="Thông báo 3.1 · Đơn lên bảng kê, hàng đang giao"]').setValue('Đơn {ma_don} đang được giao hàng ạ')
+    await wrapper.get('input[aria-label="Thông báo 3.2 · Đơn không có bảng kê, ĐVVC đã lấy hàng"]').setValue('Đơn {ma_don}: mã vận đơn {ma_van_don}')
     await wrapper.get('input[aria-label="Thông báo 4 · Bảng kê hoàn thành, đơn đã được giao"]').setValue('Đơn {ma_don} đã được giao ạ')
     await wrapper.get('input[data-testid="delivery-notify-switch"]').setValue(true)
     await flushPromises()
     expect(puts[0]).toMatchObject({
       delivery_watch_enabled: true, delivery_notify_enabled: true,
-      delivery_notify_kinds: ['delivery_started', 'delivery_completed'],
+      delivery_notify_kinds: ['delivery_started', 'delivery_carrier', 'delivery_completed'],
       template_delivery_started: 'Đơn {ma_don} đang được giao hàng ạ',
+      template_delivery_carrier: 'Đơn {ma_don}: mã vận đơn {ma_van_don}',
       template_delivery_completed: 'Đơn {ma_don} đã được giao ạ', delivery_endpoint: '',
     })
   })
@@ -424,6 +434,29 @@ describe('Cloudify order watch card', () => {
     await wrapper.get('[data-testid="save-watch"]').trigger('click')
     await flushPromises()
     expect(puts[2]).toMatchObject({ receipt_payment_profile_id: '', payment_profiles: [{ name: 'Phí vận chuyển' }] })
+  })
+
+  it('saves a separate VietQR account for dropship shipping fees', async () => {
+    const fee = { ...originalProfile, id: 'dropship-fee', name: 'Phí giao hàng chi hộ', accountNo: '2220022' }
+    snapshot.settings.payment_profiles = [originalProfile, fee]
+    snapshot.settings.receipt_payment_profile_id = originalProfile.id
+    wrapper = mount(CloudifyOrderWatchCard, { props: { tenantId: 'tenant' }, global: { stubs, renderStubDefaultSlot: true } })
+    await flushPromises()
+
+    const purpose = wrapper.get('select[aria-label="Dùng cho phí giao hàng chi hộ (dropship)"]')
+    expect(purpose.text()).toContain('Giống mã của phiếu xác nhận')
+    expect(wrapper.find('[data-testid="dropship-profile-chip"]').exists()).toBe(false)
+    await purpose.setValue('dropship-fee')
+    expect(wrapper.findAll('[data-testid="vietqr-profile"]')[1]!.find('[data-testid="dropship-profile-chip"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="save-watch"]').trigger('click')
+    await flushPromises()
+    expect(puts[0]).toMatchObject({ receipt_payment_profile_id: originalProfile.id, dropship_payment_profile_id: 'dropship-fee' })
+
+    await wrapper.findAll('[data-testid="vietqr-profile"]')[1]!.get('[data-testid="remove-vietqr-profile"]').trigger('click')
+    await wrapper.get('[data-testid="save-watch"]').trigger('click')
+    await flushPromises()
+    expect(puts[1]).toMatchObject({ dropship_payment_profile_id: '', payment_profiles: [{ id: originalProfile.id }] })
   })
 
   it('preserves another editor’s profiles when saving unrelated settings', async () => {

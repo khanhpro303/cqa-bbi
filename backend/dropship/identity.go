@@ -113,7 +113,7 @@ func (s *Service) AssignIdentity(ctx context.Context, tenant, user, id string, i
 		if current.Sandbox || !bbiProductionTenant(tenant) {
 			return current, errUnsupportedTenant
 		}
-		accounting, accountingErr = prepareDropshipAccounting(ctx, s.DB, tenant, s.Key)
+		accounting, accountingErr = prepareAccounting(ctx, s.DB, tenant, s.Key)
 	}
 	var row models.DropshipShipment
 	changed := false
@@ -242,7 +242,7 @@ func (s *Service) checkBilling(ctx context.Context, tx *gorm.DB, tenant string, 
 	if group.ID != "" && crmowners.ChatHidesPrices(ctx, tx, tenant, group.ChannelID, group.ZaloGroupID) {
 		return &Fault{409, "debt_group_hides_prices"}
 	}
-	if accountingErr != nil || checkDropshipAccountingScope(ctx, tx, tenant, s.Key, accounting) != nil {
+	if accountingErr != nil || checkAccountingScope(ctx, tx, tenant, s.Key, accounting) != nil {
 		return &Fault{409, "dropship_erp_required"}
 	}
 	_, err = paymentAccount(tx, tenant)

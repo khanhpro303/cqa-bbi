@@ -66,6 +66,7 @@ SOẠN HÀNG {ma_don}
 
 - Bấm **Thêm mã** và nhập tên, ngữ cảnh sử dụng, mã BIN, số tài khoản hoặc bí danh và tên chủ tài khoản. Ví dụ, tạo một mã để thu tiền đơn hàng và một mã để thu thêm phí vận chuyển. Tên và mô tả được lưu cùng từng mã để tích hợp AI có thể dùng sau này.
 - Bấm **Xem trước** cạnh mã cần kiểm tra. Hộp thoại dựng ảnh từ thông tin đang nhập, kể cả trước khi lưu. Có thể nhập số tiền và nội dung mẫu để kiểm tra QR động. VietQR Quick Link nhận thông tin tài khoản và dữ liệu mẫu để tạo ảnh. Với bí danh dài hơn 19 ký tự, CQA dùng thư viện VietQR trên máy chủ. [Tài liệu VietQR Quick Link](https://www.vietqr.io/qr-dong)
+- Trong **Dùng cho phí giao hàng chi hộ (dropship)**, chọn mã nhận phí vận chuyển shop trả hộ (trang **Vận chuyển**). Mã này in trên VietQR gửi khách và là tài khoản ghi trên phiếu thu. Để **Giống mã của phiếu xác nhận** thì dùng mã của phiếu. AI đọc được mục đích này qua công cụ `lookup_payment_account` (trường `dung_cho_phi_giao_hang_chi_ho`).
 - Trong **Dùng cho phiếu xác nhận**, chọn mã nhận tiền khi báo đơn mới. CQA dùng mã đó để gửi ảnh có chi tiết đơn, ảnh sản phẩm có trong cache và QR điền sẵn số tiền và nội dung chuyển khoản. Chọn **Gửi tin nhắn văn bản** để dùng mẫu tin. Tài khoản đã cấu hình trước đây tự xuất hiện và được chọn sẵn cho phiếu.
 
 Phiếu xác nhận dùng giá và số lượng ghi nhận lúc tạo đơn. Nếu CQA đã ghi nhận đổi mã khách hàng, đổi mã đơn, hủy đơn hoặc đổi tổng tiền trước khi gửi, phiếu ban đầu được bỏ qua. Đơn mới có tổng tiền bằng 0 được gửi ảnh phiếu xác nhận không kèm QR.
@@ -122,7 +123,7 @@ Kho lập **Bảng kê giao hàng** trên Cloudify khi xếp hàng đi giao. M�
 
 1. Mở thẻ **Báo đơn hàng Cloudify cho khách qua Zalo**, mục **Bảng kê giao hàng (BKGH)**.
 2. Bật **Theo dõi bảng kê giao hàng**. Lần quét đầu chỉ ghi nhận các dòng đang có. CQA quét theo cùng chu kỳ với đơn hàng. Qua JSON-RPC, cửa sổ 3 ngày tính theo thời điểm lập hoặc cập nhật bảng kê và các dòng của bảng kê. API REST tùy chọn dùng khoảng ngày lập bảng kê.
-3. Bật **Nhắn khách theo tiến độ bảng kê** và chọn **Đơn lên bảng kê (đang giao)** hoặc **Bảng kê hoàn thành (đã giao)**. Sửa mẫu trong **Cấu hình chi tiết → 3–4. Báo tiến độ giao hàng (bảng kê)**.
+3. Bật **Nhắn khách theo tiến độ bảng kê** và chọn **Đơn lên bảng kê (đang giao)** hoặc **Bảng kê hoàn thành (đã giao)**. Sửa mẫu trong **Cấu hình chi tiết → 3–4. Báo tiến độ giao hàng (bảng kê và ĐVVC)**.
 
 Biến dùng được trong câu báo: `{ma_don}`, `{khach_hang}`, `{so_bang_ke}`, `{phieu_xuat}`, `{nha_van_chuyen}`, `{nguoi_giao}`, `{dia_chi}`, `{tien_thu}` (tiền thu khi giao), `{trang_thai_giao}`, `{trang_thai_cu}` và `{ngay}` (ngày lên bảng kê). Một khách có nhiều phiếu trên cùng bảng kê nhận một tin, liệt kê các mã đơn.
 
@@ -131,6 +132,24 @@ Biến dùng được trong câu báo: `{ma_don}`, `{khach_hang}`, `{so_bang_ke}
 - Dòng lên bảng kê quá 6 giờ mới được phát hiện (ví dụ khi đang tắt theo dõi) thì chỉ ghi nhận, không nhắn khách.
 - Loại **Đổi trạng thái giao** theo dõi trạng thái từng dòng và mặc định tắt. TB4 theo dõi trạng thái của bảng kê. Khi bật TB4, các dòng được báo đã giao trong lượt đó chỉ dùng mẫu TB4. Dòng giao không thành công vẫn dùng cài đặt **Đổi trạng thái giao** nếu bật.
 - Ô **API bảng kê** để trống: CQA đọc bảng kê qua JSON-RPC của Cloudify bằng tài khoản ERP đã cấu hình. Chỉ điền khi Cloudify mở API REST riêng cho bảng kê (ví dụ `giao_hang_bang_ke/search`).
+
+### Thông báo 3.2: đơn gửi qua đơn vị vận chuyển
+
+Đơn không giao bằng shipper của công ty thì không có trên bảng kê. Với các đơn này CQA dùng Thông báo 3.2 thay cho 3.1:
+
+1. Vận đơn trên trang **Vận chuyển** (tạo từ CQA hoặc nhận qua webhook, ví dụ Goship) được nối với đơn Cloudify: mã đơn nhập lúc tạo vận đơn, hoặc ô **Mã đơn hàng Cloudify** khi gán định danh.
+2. Khi hãng báo đã lấy hàng, CQA kiểm tra đơn có trên bảng kê 45 ngày gần đây không. Có thì bỏ qua (khách đã nhận 3.1). Không có thì xếp một tin 3.2 vào lịch sử báo đơn.
+3. Tin 3.2 gửi vào cùng nhóm, cùng kênh như 3.1, theo cùng công tắc **Theo dõi bảng kê giao hàng** và **Nhắn khách theo tiến độ bảng kê**. Chọn thêm mốc **ĐVVC đã lấy hàng (đơn không có bảng kê)**.
+
+Mẫu mặc định:
+
+```
+GIAO HÀNG {ma_don}
+Đơn hàng {ma_don} của anh/chị đang trên đường vận chuyển.
+Anh/chị theo dõi Mã vận đơn: {ma_van_don} của ĐVVC: {nha_van_chuyen} để nắm thông tin ngày nhận hàng.
+```
+
+Ngoài các biến của 3.1, mẫu 3.2 có `{ma_van_don}` (mã vận đơn của hãng) và `{link_theo_doi}`. `{nha_van_chuyen}` là tên hãng (ví dụ GHTK qua Goship). Mỗi vận đơn gửi tối đa một tin 3.2. Đơn chưa nối, đơn đã hủy, khách không khớp hoặc vận đơn thử nghiệm thì không gửi. Đơn lên bảng kê sau khi đã xếp tin thì tin bị bỏ qua lúc gửi với lý do **Đã có bảng kê**.
 
 AI cũng tra được bảng kê bằng công cụ MCP `lookup_delivery` (Langflow và agent native), cùng phạm vi khách như `lookup_order`. Mô tả công cụ sửa trong AI Engine › prompt **Tra bảng kê giao hàng (đơn đang đi giao)**.
 

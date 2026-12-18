@@ -487,7 +487,7 @@
           <v-btn variant="text" :disabled="savingIdentity" @click="identityDialog = false">{{ t('cancel') }}</v-btn>
           <v-btn color="primary" :loading="savingIdentity"
             :disabled="loadingIdentity || !identityReady || savingIdentity" @click="saveIdentity">
-            {{ t('dropship_assign_identity') }}
+            {{ t(identityCompleting ? 'dropship_complete_identity' : 'dropship_assign_identity') }}
           </v-btn>
         </v-card-actions>
       </v-card>
