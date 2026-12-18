@@ -997,6 +997,7 @@ const identityReady = computed(() => {
 
 // Reads whose order the code names, and fills the customer it belongs to.
 async function lookupOrderLink() {
+  if (identityShipment.value?.order_code) return
   const code = identity.orderCode?.trim() || ''
   const request = ++orderLinkRequest
   orderLinkError.value = ''
@@ -1061,7 +1062,8 @@ function openIdentity(shipment: Shipment) {
   identityGroups.value = []
   identityDialog.value = true
   void loadIdentityGroups()
-  if (identity.orderCode) void lookupOrderLink()
+  // A linked order is settled: only a new code needs reading.
+  if (identity.orderCode && !shipment.order_code) void lookupOrderLink()
 }
 
 async function saveIdentity() {

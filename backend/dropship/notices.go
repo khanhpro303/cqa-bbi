@@ -141,12 +141,42 @@ func (s *Service) drainNotices(ctx context.Context) error {
 		}
 	}
 	jobs = nil
-	if err := s.DB.WithContext(ctx).Where("state = ? AND next_attempt <= ?", "queued", time.Now()).
+	if err := s.DB.WithContext(ctx).Where("state = ? AND next_attempt <= ? AND kind <> ?", "queued", time.Now(), pickupNotice).
 		Order("next_attempt, id").Limit(30).Find(&jobs).Error; err != nil {
 		return err
 	}
 	for _, job := range jobs {
 		jobCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
+		err := s.sendNotice(jobCtx, job)
+		cancel()
+		if err != nil {
+			log.Printf("[dropship] could not advance notice %s", job.ID)
+		}
+	}
+	return s.drainPickups(ctx)
+}
+
+// TB3.2 hand-overs read the order from Cloudify, which may be slow or down.
+// They run after the group notices, within a time budget per pass, so they
+// never hold tracking or debt notices back.
+const (
+	pickupPassBudget = 15 * time.Second
+	pickupJobTimeout = 10 * time.Second
+)
+
+func (s *Service) drainPickups(ctx context.Context) error {
+	var jobs []models.DropshipNotice
+	if err := s.DB.WithContext(ctx).Where("state = ? AND next_attempt <= ? AND kind = ?", "queued", time.Now(), pickupNotice).
+		Order("next_attempt, id").Limit(30).Find(&jobs).Error; err != nil {
+		return err
+	}
+	deadline := time.Now().Add(pickupPassBudget)
+	for _, job := range jobs {
+		left := time.Until(deadline)
+		if left <= 0 {
+			break // the rest wait for the next pass
+		}
+		jobCtx, cancel := context.WithTimeout(ctx, min(left, pickupJobTimeout))
 		err := s.sendNotice(jobCtx, job)
 		cancel()
 		if err != nil {
