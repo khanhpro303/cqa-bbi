@@ -196,7 +196,7 @@
 
 <script setup lang="ts">
 import { isAxiosError } from 'axios'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import CampaignFormDialog from './CampaignFormDialog.vue'
@@ -222,6 +222,8 @@ const warningsStore = useCampaignWarningsStore()
 
 const groups = ref<CampaignGroupOption[]>([])
 const channels = ref<CampaignChannelOption[]>([])
+let disposed = false
+onBeforeUnmount(() => { disposed = true })
 
 async function loadReferenceData() {
   try {
@@ -236,6 +238,7 @@ async function loadReferenceData() {
   } catch {
     groups.value = []
   }
+  if (disposed || !warningsStore.canView) return
   try {
     await channelStore.fetchChannels(tenantId.value)
     const usable = channelStore.channels.filter((ch) => ch.channel_type === 'zalo_oa' || ch.channel_type === 'personal_zalo_import')
@@ -270,19 +273,32 @@ const confirmOpen = computed({
   set: (v) => { if (!v) confirmId.value = null },
 })
 
+function applyCampaigns(rows: Campaign[]) {
+  campaigns.value = rows
+  warningsStore.setCampaigns(tenantId.value, rows)
+}
+
+// Keep confirmed changes even if the follow-up list request fails.
+function applySaved(saved: Campaign) {
+  const rows = campaigns.value.slice()
+  const index = rows.findIndex(row => row.id === saved.id)
+  if (index < 0) rows.unshift(saved)
+  else rows[index] = saved
+  applyCampaigns(rows)
+}
+
 let loadRequest = 0
 
 async function load() {
+  if (disposed) return
   const request = ++loadRequest
   const tenant = tenantId.value
   loading.value = true
   try {
     const result = await listCampaigns()
-    if (request !== loadRequest || tenant !== tenantId.value) return
-    campaigns.value = result
-    warningsStore.setCampaigns(tenant, result)
+    if (!disposed && request === loadRequest && tenant === tenantId.value) applyCampaigns(result)
   } catch {
-    if (request === loadRequest && tenant === tenantId.value) emit('notify', 'Lỗi tải chiến dịch', 'error')
+    if (!disposed && request === loadRequest && tenant === tenantId.value) emit('notify', 'Lỗi tải chiến dịch', 'error')
   } finally {
     if (request === loadRequest) loading.value = false
   }
@@ -298,11 +314,25 @@ function openEdit(c: Campaign) {
   formOpen.value = true
 }
 
-async function onSaved(_saved?: Campaign, warnKey?: string) {
+function channelMessage(key: string, campaign: Campaign) {
+  const channel = warningsStore.canView && channelStore.channels.find(ch =>
+    ch.tenant_id === tenantId.value && ch.id === campaign.channelId)
+  const label = channel && (channel.channel_type === 'zalo_oa' || channel.channel_type === 'personal_zalo_import')
+    ? t('campaign_channel_label', {
+        type: t(channel.channel_type === 'zalo_oa' ? 'channel_zalo' : 'channel_personal_zalo'),
+        channel: channel.name,
+      })
+    : t('campaign_channel')
+  return t(key, { campaign: campaign.name, channel: label })
+}
+
+async function onSaved(saved: Campaign, warnKey?: string) {
+  if (disposed) return
+  applySaved(saved)
   await load()
   emit('changed')
   if (warnKey) {
-    emit('notify', t(warnKey), 'warning')
+    emit('notify', channelMessage(warnKey, saved), 'warning')
   } else {
     emit('notify', 'Đã lưu chiến dịch', 'success')
   }
@@ -368,7 +398,7 @@ async function doSendNow(c: Campaign) {
     const e = isAxiosError<{ error?: string }>(error) ? error : undefined
     const code = e?.response?.data?.error
     if (code === 'channel_inactive' || code === 'channel_not_found') {
-      emit('notify', t('campaign_send_channel_inactive'), 'error')
+      emit('notify', channelMessage('campaign_send_channel_inactive', c), 'error')
     } else if (c.offer && e && (!e.response || [502, 503, 504].includes(e.response.status))) {
       emit('notify', t('campaign_offer_send_unknown'), 'warning')
       await load()
@@ -384,16 +414,15 @@ async function doSendNow(c: Campaign) {
 async function onToggle(c: Campaign, status: CampaignStatus) {
   busyId.value = c.id
   try {
-    await setCampaignStatus(c.id, status)
+    const updated = await setCampaignStatus(c.id, status)
+    if (disposed) return
+    applySaved(updated ?? { ...c, status })
     await load()
     emit('changed')
   } catch (e: any) {
-    // The backend refuses to activate a campaign whose Zalo OA channel is missing
-    // or disabled (its jobs would fire but send nothing). Surface a clear reason
-    // instead of failing silently.
     const code = e?.response?.data?.error
     if (code === 'channel_inactive' || code === 'channel_not_found') {
-      emit('notify', t('campaign_activate_channel_inactive'), 'error')
+      emit('notify', channelMessage('campaign_activate_channel_inactive', c), 'error')
     } else if (c.followUp && code === 'follow_up_watch_disabled') {
       emit('notify', t('campaign_follow_up_watch_disabled'), 'error')
     } else if (c.followUp?.trigger === 'delivery_created' && code === 'follow_up_internal_group_confirmation_required') {
@@ -412,7 +441,10 @@ async function onToggle(c: Campaign, status: CampaignStatus) {
 
 async function onDelete() {
   if (!confirmId.value) return
-  await deleteCampaign(confirmId.value)
+  const id = confirmId.value
+  await deleteCampaign(id)
+  if (disposed) return
+  applyCampaigns(campaigns.value.filter(c => c.id !== id))
   confirmId.value = null
   await load()
   emit('changed')

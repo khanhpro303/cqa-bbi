@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import api from '../api'
+import { useAuthStore } from './auth'
 import { useChannelStore } from './channels'
 import type { Campaign } from '../components/crm-campaigns/types'
 
@@ -8,11 +9,14 @@ type CampaignTarget = Pick<Campaign, 'id' | 'name' | 'channelId'>
 
 export const useCampaignWarningsStore = defineStore('campaignWarnings', () => {
   const channelStore = useChannelStore()
+  const auth = useAuthStore()
+  const canView = computed(() => auth.canView('crm') && auth.canView('channels'))
   const currentTenantId = ref('')
   const targets = ref<CampaignTarget[]>([])
   let request = 0
 
   const warnings = computed(() => {
+    if (!canView.value) return []
     const inactive = new Map(
       channelStore.channels
         .filter(ch => ch.tenant_id === currentTenantId.value && ch.is_active === false
@@ -55,5 +59,5 @@ export const useCampaignWarningsStore = defineStore('campaignWarnings', () => {
     }
   }
 
-  return { currentTenantId, warnings, count, fetchWarnings, setCampaigns }
+  return { canView, currentTenantId, warnings, count, fetchWarnings, setCampaigns }
 })
