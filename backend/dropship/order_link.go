@@ -3,6 +3,7 @@ package dropship
 import (
 	"context"
 	"errors"
+	"log"
 	"regexp"
 	"strings"
 	"time"
@@ -72,13 +73,14 @@ func shipmentOrderLabel(row models.DropshipShipment) string {
 }
 
 // orderFetcher reads orders from the tenant's Cloudify; nil when the tenant
-// has not connected it (the watcher's orders are still read).
-func (s *Service) orderFetcher(tenant string) cloudifyorders.Fetcher {
+// has not connected it (the watcher's orders are still read). Settings that
+// cannot be read are an error: the lookup is retried, not answered "none".
+func (s *Service) orderFetcher(tenant string) (cloudifyorders.Fetcher, error) {
 	fetcher, err := cloudifyorders.NewCloudifyFetcher(s.DB, tenant, s.Key)
-	if err != nil {
-		return nil
+	if errors.Is(err, cloudifyorders.ErrNotConfigured) {
+		return nil, nil
 	}
-	return fetcher
+	return fetcher, err
 }
 
 // findOrder reads the Cloudify order with this code.
@@ -87,9 +89,13 @@ func (s *Service) findOrder(ctx context.Context, tenant, code string) (cloudifyo
 	if !validOrderCode(code) {
 		return cloudifyorders.LinkedOrder{}, errInvalid
 	}
+	fetcher, err := s.orderFetcher(tenant)
+	if err != nil {
+		return cloudifyorders.LinkedOrder{}, errOrderLookup
+	}
 	lookupCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	order, found, err := cloudifyorders.FindLinkedOrder(lookupCtx, s.DB, tenant, code, s.orderFetcher(tenant))
+	order, found, err := cloudifyorders.FindLinkedOrder(lookupCtx, s.DB, tenant, code, fetcher)
 	switch {
 	case errors.Is(err, cloudifyorders.ErrOrderAmbiguous):
 		return order, &Fault{409, "dropship_order_ambiguous"}
@@ -180,7 +186,7 @@ func (s *Service) handOverPickup(ctx context.Context, job models.DropshipNotice,
 	if onList {
 		return skip() // TB3 told the customer
 	}
-	return database.Transaction(func(tx *gorm.DB) error {
+	err = database.Transaction(func(tx *gorm.DB) error {
 		current, err := lockedShipment(tx, row.TenantID, row.ID)
 		if err != nil {
 			return err
@@ -201,6 +207,11 @@ func (s *Service) handOverPickup(ctx context.Context, job models.DropshipNotice,
 		}
 		return tx.Model(&job).Where("state = ?", "queued").Updates(map[string]any{"state": "sent", "message_id": "event:" + event.ID}).Error
 	})
+	if err != nil {
+		log.Printf("[dropship] tenant=%s shipment=%s TB3.2 hand-over failed: %v", row.TenantID, row.ID, err)
+		return s.retryPickup(database, job)
+	}
+	return nil
 }
 
 // retryPickup waits for Cloudify or the database to answer again, for up to

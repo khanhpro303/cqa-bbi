@@ -83,20 +83,26 @@ func FindLinkedOrder(ctx context.Context, database *gorm.DB, tenantID, code stri
 			})
 		}
 	}
-	if len(orders) == 0 && fetcher != nil {
+	// A snapshot saved without the ERP customer cannot name the customer:
+	// Cloudify can.
+	if fetcher != nil && (len(orders) == 0 || len(orders) == 1 && orders[0].CustomerERPID == 0 && strings.TrimSpace(orders[0].CustomerERPLabel) == "") {
 		rows, err := fetchWithContext(ctx, func() ([]map[string]any, error) { return fetcher.ByCode(code) })
 		if err != nil {
 			return LinkedOrder{}, false, err
 		}
+		var fetched []LinkedOrder
 		for _, raw := range rows {
 			order, ok := ParseOrder(raw)
 			if ok && strings.EqualFold(strings.TrimSpace(order.Code), code) {
-				orders = append(orders, LinkedOrder{
+				fetched = append(fetched, LinkedOrder{
 					ID: order.ID, Code: order.Code, CustomerCode: order.CustomerCode, CustomerName: order.CustomerName,
 					CustomerERPLabel: order.CustomerERPLabel, CustomerERPID: order.CustomerERPID,
 					Date: order.Date, Cancelled: NormalizeStatus(order.Status) == "3",
 				})
 			}
+		}
+		if len(fetched) > 0 {
+			orders = fetched
 		}
 	}
 	switch len(orders) {
@@ -110,8 +116,11 @@ func FindLinkedOrder(ctx context.Context, database *gorm.DB, tenantID, code stri
 	ma, err := exactOrderCustomerMA(ctx, database, models.CloudifyOrderEvent{
 		TenantID: tenantID, CustomerERPID: order.CustomerERPID, CustomerERPLabel: order.CustomerERPLabel,
 	})
-	if err == nil {
+	switch {
+	case err == nil:
 		order.CustomerMA = strings.TrimSpace(ma)
+	case !errors.Is(err, errCustomerMAUnresolved):
+		return LinkedOrder{}, false, err // a failed read: ask again later
 	}
 	if order.CustomerName == "" && order.CustomerMA != "" {
 		var customer models.CachedCustomer

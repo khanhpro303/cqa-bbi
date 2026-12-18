@@ -3,6 +3,7 @@ package cloudifyorders
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,8 @@ func TestCarrierPickupNoticeMySQL(t *testing.T) {
 		{TenantID: tenant, OrderID: 11, OrderCode: "DHWS060343", CustomerCode: "KH1", CustomerERPLabel: "KH1", Status: "1", FirstSeenAt: now, UpdatedAt: now},
 		{TenantID: tenant, OrderID: 12, OrderCode: "DHWS060344", CustomerCode: "KH1", CustomerERPLabel: "KH1", Status: "1", FirstSeenAt: now, UpdatedAt: now},
 		{TenantID: tenant, OrderID: 13, OrderCode: "DHWS060345", CustomerCode: "KH1", CustomerERPLabel: "KH1", Status: "3", FirstSeenAt: now, UpdatedAt: now},
+		// Saved before the ERP customer columns: no identity of its own.
+		{TenantID: tenant, OrderID: 14, OrderCode: "ĐH000016", CustomerCode: "KH2", Status: "1", FirstSeenAt: now, UpdatedAt: now},
 	} {
 		if err := database.Create(&order).Error; err != nil {
 			t.Fatal(err)
@@ -48,6 +51,15 @@ func TestCarrierPickupNoticeMySQL(t *testing.T) {
 	}
 	if _, found, err := FindLinkedOrder(ctx, database, tenant, "NOPE-1", fetcher); found || err != nil {
 		t.Fatalf("unknown code linked: %v %v", found, err)
+	}
+	// A snapshot that cannot name its customer is read again from Cloudify;
+	// Cloudify unreachable is an error to retry, not "no customer".
+	fetcher.set(map[string]any{"id": float64(14), "MA_HOA_DON": "ĐH000016", "MA_KHACH_HANG": "KH2", "TEN_KHACH_HANG": "Shop Hai", "TRANG_THAI": "1"})
+	if refreshed, found, err := FindLinkedOrder(ctx, database, tenant, "ĐH000016", fetcher); err != nil || !found || refreshed.CustomerMA != "KH2" {
+		t.Fatalf("identity-less snapshot not read from Cloudify: %+v %v %v", refreshed, found, err)
+	}
+	if _, _, err := FindLinkedOrder(ctx, database, tenant, "ĐH000016", &downFetcher{}); err == nil {
+		t.Fatal("Cloudify failure hidden behind an identity-less snapshot")
 	}
 
 	// DHWS060344 is on a delivery list: TB3 is its delivery notice.
@@ -97,3 +109,8 @@ func TestCarrierPickupNoticeMySQL(t *testing.T) {
 		t.Fatalf("notes = %v", notes)
 	}
 }
+
+// downFetcher is a Cloudify that does not answer.
+type downFetcher struct{ fakeFetcher }
+
+func (*downFetcher) ByCode(string) ([]map[string]any, error) { return nil, errors.New("cloudify down") }
