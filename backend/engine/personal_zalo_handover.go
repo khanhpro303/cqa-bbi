@@ -35,7 +35,10 @@ func (sender personalZaloHandoverSender) SendTextMessage(context.Context, string
 
 const PersonalZaloCaseDeliveryUnconfirmed = "delivery_unconfirmed"
 
-func NotifyPersonalZaloCaseAlert(ctx context.Context, cfg *config.Config, alert CaseAlert, group personalzaloalerts.Group, deliveryKey string) string {
+func NotifyPersonalZaloCaseAlert(ctx context.Context, cfg *config.Config, alert CaseAlert, group personalzaloalerts.Group, deliveryKey string, target models.Channel) string {
+	if target.TenantID != alert.TenantID {
+		return "destination_unavailable"
+	}
 	alert.AlertGroupName = group.Name
 	if group.ID == "" || group.ID == strings.TrimSpace(alert.SourceGroupID) {
 		RecordCaseAlertAttempt(alert, "", group.ID, "failed", "alert_group_is_source_chat")
@@ -46,7 +49,7 @@ func NotifyPersonalZaloCaseAlert(ctx context.Context, cfg *config.Config, alert 
 		location = time.Local
 	}
 	body := BuildCaseAlertMessage(alert, time.Now().In(location))
-	err = personalzaloalerts.SendGroupNotice(ctx, cfg, alert.Channel, group.ID, "complaint:"+deliveryKey, body)
+	err = personalzaloalerts.SendGroupNotice(ctx, cfg, target, group.ID, "complaint:"+deliveryKey, body)
 	if err != nil {
 		code := "delivery_failed"
 		if errors.Is(err, personalzaloalerts.ErrUnconfirmed) {

@@ -39,7 +39,7 @@
     <div class="text-body-2 font-weight-medium mb-1">{{ $t('handover_alert_settings_title') }}</div>
     <v-select
       v-model="settings.handover_alert_group_id"
-      :items="alertGroupOptions"
+      :items="handoverGroupOptions"
       :loading="loadingAlertGroups"
       :no-data-text="loadingAlertGroups ? $t('loading') : $t('campaign_alert_no_groups')"
       :label="$t('handover_alert_group_label')"
@@ -123,7 +123,7 @@
 </template>
 
 <script setup lang="ts">
-import { toRef } from 'vue'
+import { computed, toRef } from 'vue'
 import AIFailureAlertSettings from './AIFailureAlertSettings.vue'
 import CampaignAlertSettings from './CampaignAlertSettings.vue'
 import ZaloRecipientPicker from './ZaloRecipientPicker.vue'
@@ -139,5 +139,9 @@ const {
   loading: loadingRecipients,
   loadFailed: recipientOptionsLoadFailed,
 } = useZaloRecipientOptions(toRef(props, 'tenantId'), toRef(props, 'channelId'))
+const handoverGroupOptions = computed(() => {
+  const groups = [...alertGroupOptions.value, ...recipientStaffRequestGroupOptions.value]
+  return Array.from(new Map(groups.map(group => [group.value, group])).values())
+})
 const loadingAlertGroups = loadingRecipients
 </script>

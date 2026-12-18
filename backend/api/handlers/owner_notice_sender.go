@@ -370,6 +370,24 @@ func (s *ownerNoticeSender) staffDestination(ctx context.Context, groupChannels 
 }
 
 func (s *ownerNoticeSender) sendToStaff(ctx context.Context, destination personalZaloHandoverDestination, text string, notice cloudifyorders.OwnerNotice) error {
+	validate := func() error {
+		ch := destination.channel
+		if ch.TenantID != notice.TenantID {
+			return errors.New("handover tenant mismatch")
+		}
+		if destination.selection.ID == "" && destination.isGroup && ch.ChannelType == "personal_zalo_import" {
+			_, err := personalzaloalerts.ValidateGroup(ctx, ch, destination.id, nil)
+			return err
+		}
+		current, uid, group, err := engine.ResolveZaloStaffRecipientChannel(ctx, ch.TenantID, destination.selection)
+		if err != nil || current.ID != ch.ID || current.ChannelType != ch.ChannelType || current.ExternalID != ch.ExternalID || uid != destination.id || group != destination.isGroup {
+			return errors.New("handover recipient no longer authorized")
+		}
+		return nil
+	}
+	if err := validate(); err != nil {
+		return err
+	}
 	pages := notice.Pages
 	if destination.channel.ChannelType == "personal_zalo_import" {
 		ch, id, group := destination.channel, destination.id, destination.isGroup
@@ -378,10 +396,8 @@ func (s *ownerNoticeSender) sendToStaff(ctx context.Context, destination persona
 			return err
 		}
 		for i, page := range pages {
-			if group {
-				if _, err := personalzaloalerts.ValidateGroup(ctx, ch, id, nil); err != nil {
-					return err
-				}
+			if err := validate(); err != nil {
+				return err
 			}
 			if err := personalzaloalerts.SendStaffImage(ctx, s.cfg, ch, id, group, fmt.Sprintf("%s:%d", key, i+1), page.Filename, page.PNG, ownerPageCaption(notice, i+1, len(pages))); err != nil {
 				return err
@@ -402,6 +418,9 @@ func (s *ownerNoticeSender) sendToStaff(ctx context.Context, destination persona
 		return err
 	}
 	for _, page := range pages {
+		if err := validate(); err != nil {
+			return err
+		}
 		attachment, err := adapter.UploadGroupImage(ctx, page.PNG, page.Filename)
 		if err != nil {
 			return err

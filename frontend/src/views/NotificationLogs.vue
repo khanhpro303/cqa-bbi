@@ -154,16 +154,16 @@ function channelMeta(type: string): { kind: NotificationBrandKind; label: string
     case 'personal_zalo_import':
       return { kind: 'zalo', label: 'Zalo cá nhân', color: 'teal' }
     case 'zalo_oa':
-      return { kind: 'zalo_oa', label: 'Zalo (chiến dịch)', color: 'deep-orange' }
+      return { kind: 'zalo_oa', label: 'Zalo OA', color: 'deep-orange' }
     default:
       return { kind: 'email', label: type, color: 'grey' }
   }
 }
 
-// sourceMeta derives the origin chip. Prefer the explicit backend `source`; fall
-// back to channel_type for any legacy row written before the column existed.
 function sourceMeta(log: NotificationLog): { label: string; color: string; icon: string } {
-  const source = log.source || (log.channel_type === 'zalo_oa' ? 'campaign' : 'job')
+  const source = log.source || 'job'
+  if (source === 'order_debt_hold') return { label: 'Đơn giữ do công nợ', color: 'orange', icon: 'mdi-cash-clock' }
+  if (source === 'internal_work') return { label: 'Việc nội bộ', color: 'teal', icon: 'mdi-clipboard-check-outline' }
   if (source === 'campaign') {
     return { label: 'Chiến dịch', color: 'purple', icon: 'mdi-bullhorn-outline' }
   }

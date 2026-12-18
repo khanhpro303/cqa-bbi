@@ -200,6 +200,8 @@
           <v-textarea v-model="draft.detail" label="Kết quả cần bàn giao" maxlength="2000" rows="3" />
           <v-autocomplete v-model="draft.assigneeIds" :items="employeeOptions" item-title="title" item-value="value" label="Người phụ trách" multiple chips closable-chips :rules="[value => value.length > 0 || 'Chọn ít nhất một người']" />
           <v-select v-model="draft.deliveryGroupId" :items="deliveryGroupOptions" item-title="title" item-value="value" label="Gửi qua" :hint="deliveryHint" persistent-hint />
+          <v-select v-if="!draft.deliveryGroupId && assignmentChannelOptions.length > 1" v-model="draft.assignmentChannelId"
+            :items="assignmentChannelOptions" label="Kênh giao việc" data-testid="managed-work-create-assignment-channel" />
           <v-select v-if="reminderChannelOptions.length > 1" v-model="draft.reminderChannelId" :items="reminderChannelOptions"
             label="Nhắc nhân viên qua" hint="Chọn một tài khoản để nhắc riêng từng người." persistent-hint data-testid="managed-work-create-reminder-channel" />
           <v-row><v-col cols="12" md="6"><v-text-field v-model="draft.dueAt" label="Hạn hoàn thành" type="datetime-local" /></v-col><v-col cols="12" md="6"><v-text-field v-model="draft.reminderAt" label="Nhắc lúc" type="datetime-local" :disabled="!draft.dueAt" /></v-col></v-row>
@@ -305,7 +307,7 @@ const rootRef = ref<HTMLElement | null>(null), canvasRef = ref<HTMLElement | nul
 const boardHeight = ref(0)
 const createFormRef = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
 const clientRequestId = ref(''), snack = ref(false), snackText = ref(''), snackColor = ref('success')
-const emptyDraft = () => ({ title: '', detail: '', assigneeIds: [] as string[], deliveryGroupId: '', reminderChannelId: '', dueAt: '', reminderAt: '', reminderEveryMinutes: 0, attachments: [] as File[] })
+const emptyDraft = () => ({ title: '', detail: '', assigneeIds: [] as string[], deliveryGroupId: '', assignmentChannelId: '', reminderChannelId: '', dueAt: '', reminderAt: '', reminderEveryMinutes: 0, attachments: [] as File[] })
 const draft = ref(emptyDraft())
 
 const scopeOptions = [{ title: 'Tất cả được xem', value: 'all' }, { title: 'Việc của tôi', value: 'mine' }, { title: 'Tôi đã giao', value: 'created' }]
@@ -328,6 +330,10 @@ const deliveryGroupOptions = computed(() => [{ title: 'Nhắn riêng từng ngư
 const reminderChannelOptions = computed(() => [
   { title: inheritedReminderChannelLabel, value: '' },
   ...options.value.reminder_channels.map(channel => ({ title: managedReminderChannelLabel(channel), value: channel.id })),
+])
+const assignmentChannelOptions = computed(() => [
+  { title: 'Tự chọn theo liên kết nhân viên', value: '' },
+  ...reminderChannelOptions.value.slice(1),
 ])
 const selectedDeliveryGroup = computed(() => options.value.groups.find(group => group.id === draft.value.deliveryGroupId))
 const deliveryHint = computed(() => selectedDeliveryGroup.value ? 'Đồng nghiệp sẽ tag người phụ trách và gửi tệp trực tiếp trong nhóm.' : 'Đồng nghiệp sẽ nhắn riêng và gửi tệp trực tiếp cho từng người.')
@@ -833,6 +839,7 @@ async function createWork() {
     body.append('client_request_id', clientRequestId.value)
     draft.value.assigneeIds.forEach(id => body.append('assignee_ids', id))
     if (draft.value.deliveryGroupId) body.append('delivery_group_id', draft.value.deliveryGroupId)
+    if (!draft.value.deliveryGroupId && draft.value.assignmentChannelId) body.append('assignment_channel_id', draft.value.assignmentChannelId)
     if (draft.value.reminderChannelId) body.append('reminder_channel_id', draft.value.reminderChannelId)
     if (draft.value.dueAt) body.append('due_at', new Date(draft.value.dueAt).toISOString())
     if (draft.value.reminderAt) body.append('reminder_at', new Date(draft.value.reminderAt).toISOString())

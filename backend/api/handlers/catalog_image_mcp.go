@@ -62,8 +62,8 @@ func handleCatalogImageTool(ctx context.Context, perm *engine.GroupPermissionCon
 	if search.State == "no_visible_match" {
 		engine.RecordZaloProductLookupMiss(ctx, perm)
 	}
-	// The OA worker requires a receipt for the same attempt before handing over.
-	if search.State == "no_visible_match" && perm.UnansweredLookupID != "" && perm.AgentType == agents.TierPublic && !perm.PersonalZalo && !perm.DryRun && !perm.Simulate {
+	// The chatbot requires a receipt for the same attempt before handing over.
+	if search.State == "no_visible_match" && perm.UnansweredLookupID != "" && perm.AgentType == agents.TierPublic && !perm.DryRun && !perm.Simulate {
 		engine.RecordUnansweredLookup(ctx, perm)
 		return result(gin.H{"state": search.State, "handover_required": true}, false)
 	}

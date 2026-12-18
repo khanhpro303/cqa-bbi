@@ -66,49 +66,9 @@ func ReadZaloStaffRecipient(metadata, key string) (ZaloStaffRecipient, bool) {
 	return recipient, configured
 }
 
-// ResolveZaloStaffRecipient checks tenant, customer membership, and OA
-// linkage again at send time. A recipient may have changed since settings were saved.
-func ResolveZaloStaffRecipient(ctx context.Context, tenantID string, recipient ZaloStaffRecipient) (oa models.Channel, zaloID string, isGroup bool, err error) {
-	if db.DB == nil || tenantID == "" || recipient.ID == "" {
-		return oa, "", false, errors.New("no Zalo recipient configured")
-	}
-	channelID := ""
-	switch recipient.Kind {
-	case "group":
-		var group models.CRMGroup
-		err = db.DB.WithContext(ctx).
-			Where("id = ? AND tenant_id = ? AND COALESCE(TRIM(channel_id), '') <> ''", recipient.ID, tenantID).
-			Where("COALESCE(TRIM(zalo_group_id), '') <> '' AND COALESCE(TRIM(customer_code), '') = ''").
-			Where("NOT EXISTS (SELECT 1 FROM crm_group_customer_codes WHERE group_id = crm_groups.id)").
-			Where("NOT EXISTS (SELECT 1 FROM crm_group_customers WHERE group_id = crm_groups.id)").
-			Where("NOT EXISTS (SELECT 1 FROM crm_group_owners WHERE group_id = crm_groups.id AND tenant_id = crm_groups.tenant_id)").
-			Take(&group).Error
-		if err != nil {
-			return oa, "", false, fmt.Errorf("recipient must be an internal group linked to a Zalo OA: %w", err)
-		}
-		channelID, zaloID, isGroup = group.ChannelID, strings.TrimSpace(group.ZaloGroupID), true
-	case "staff":
-		var staff models.ZaloWhitelist
-		err = db.DB.WithContext(ctx).
-			Where("id = ? AND tenant_id = ? AND status = ?", recipient.ID, tenantID, "active").
-			Where("COALESCE(TRIM(zalo_user_id), '') <> ''").
-			Take(&staff).Error
-		if err != nil {
-			return oa, "", false, fmt.Errorf("recipient must be an active Zalo whitelist employee: %w", err)
-		}
-		channelID, zaloID = staff.ChannelID, strings.TrimSpace(staff.ZaloUserID)
-	default:
-		return oa, "", false, errors.New("no Zalo recipient configured")
-	}
-	query := db.DB.WithContext(ctx).Where("tenant_id = ? AND channel_type = ? AND is_active = ?", tenantID, "zalo_oa", true)
-	if channelID = strings.TrimSpace(channelID); channelID != "" {
-		query = query.Where("id = ?", channelID)
-	}
-	var oas []models.Channel
-	if err := query.Limit(2).Find(&oas).Error; err != nil || len(oas) != 1 {
-		return oa, "", false, errors.New("recipient must resolve to one active Zalo OA")
-	}
-	return oas[0], zaloID, isGroup, nil
+// ResolveZaloStaffRecipient keeps the existing public entry point on the shared policy.
+func ResolveZaloStaffRecipient(ctx context.Context, tenantID string, recipient ZaloStaffRecipient) (models.Channel, string, bool, error) {
+	return ResolveZaloStaffRecipientChannel(ctx, tenantID, recipient)
 }
 
 func sendConfiguredZaloAlert(ctx context.Context, channel models.Channel, selection ZaloStaffRecipient, sourceGroupID, sourceUserID, body string) (string, error) {
@@ -140,6 +100,14 @@ func NotifyZaloStaffRequest(ctx context.Context, alert HandoverAlert, recipient 
 	if (group && id == strings.TrimSpace(originatingGroupID)) ||
 		(!group && id == strings.TrimSpace(alert.ZaloUserID)) {
 		return false
+	}
+	if oa.ChannelType == "personal_zalo_import" {
+		cfg, err := config.Load()
+		if err != nil {
+			return false
+		}
+		sent, _ := NotifyConfiguredZaloStaffHandover(ctx, cfg, alert, recipient, originatingGroupID, turnID)
+		return sent
 	}
 	sender, err := zaloStaffRequestSenderFor(oa)
 	if err != nil {
@@ -285,10 +253,6 @@ func ResolveZaloStaffRecipientChannel(ctx context.Context, tenantID string, reci
 func internalGroupBinding(ctx context.Context, tenantID, groupID, inheritedOA string) (string, string, error) {
 	var group models.CRMGroup
 	if err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", groupID, tenantID).
-		Where("COALESCE(TRIM(zalo_group_id), '') <> '' AND COALESCE(TRIM(customer_code), '') = ''").
-		Where("NOT EXISTS (SELECT 1 FROM crm_group_customer_codes WHERE group_id = crm_groups.id)").
-		Where("NOT EXISTS (SELECT 1 FROM crm_group_customers WHERE group_id = crm_groups.id)").
-		Where("NOT EXISTS (SELECT 1 FROM crm_group_owners WHERE group_id = crm_groups.id AND tenant_id = crm_groups.tenant_id)").
 		Take(&group).Error; err != nil {
 		return "", "", err
 	}
@@ -299,7 +263,7 @@ func internalGroupBinding(ctx context.Context, tenantID, groupID, inheritedOA st
 			return "", "", errors.New("configured Zalo group is missing its channel")
 		}
 	}
-	if err := verifyZaloHandoverGroupAliases(ctx, tenantID, group.ID, zaloID); err != nil {
+	if err := db.CheckInternalZaloGroup(db.DB.WithContext(ctx), tenantID, zaloID); err != nil {
 		return "", "", err
 	}
 	return channelID, zaloID, nil
@@ -316,32 +280,32 @@ func ResolveInternalAlertGroup(ctx context.Context, source models.Channel, crmID
 		group, err := personalzaloalerts.ValidateGroup(ctx, source, personalID, pending)
 		return source, group, err
 	}
-	oa, id, err := ResolveInternalOAGroup(ctx, source, crmID, pending != nil)
-	if err == nil && id == sourceGroupID {
-		err = errors.New("internal alert group is the source chat")
-	}
-	return oa, personalzaloalerts.Group{ID: id}, err
-}
-
-// ResolveInternalOAGroup validates an internal group even when configuring an
-// inactive OA. Delivery and cross-account sends always require an active OA.
-func ResolveInternalOAGroup(ctx context.Context, source models.Channel, groupID string, configuring bool) (models.Channel, string, error) {
-	oaID := ""
+	inherited := ""
 	if source.ChannelType == "zalo_oa" {
-		oaID = source.ID
+		inherited = source.ID
 	}
-	channelID, id, err := internalGroupBinding(ctx, source.TenantID, groupID, oaID)
-	if err != nil || (oaID != "" && channelID != oaID) {
-		return models.Channel{}, "", errors.New("internal OA group unavailable")
+	channelID, id, err := internalGroupBinding(ctx, source.TenantID, crmID, inherited)
+	if err != nil || id == sourceGroupID {
+		return models.Channel{}, personalzaloalerts.Group{}, personalzaloalerts.ErrGroupUnavailable
 	}
-	if configuring && channelID == oaID {
-		return source, id, nil
+	if channelID == source.ID && pending != nil {
+		if source.ChannelType == "personal_zalo_import" {
+			group, e := personalzaloalerts.ValidateGroup(ctx, source, id, pending)
+			return source, group, e
+		}
+		if source.ChannelType == "zalo_oa" {
+			return source, personalzaloalerts.Group{ID: id}, nil
+		}
 	}
-	var oa models.Channel
-	if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND id = ? AND channel_type = ? AND is_active = ?", source.TenantID, channelID, "zalo_oa", true).Take(&oa).Error; err != nil {
-		return models.Channel{}, "", errors.New("internal OA group unavailable")
+	var target models.Channel
+	if err := db.DB.WithContext(ctx).Where("tenant_id=? AND id=? AND is_active=? AND channel_type IN ?", source.TenantID, channelID, true, []string{"zalo_oa", "personal_zalo_import"}).Take(&target).Error; err != nil {
+		return models.Channel{}, personalzaloalerts.Group{}, err
 	}
-	return oa, id, nil
+	if target.ChannelType == "personal_zalo_import" {
+		group, err := personalzaloalerts.ValidateGroup(ctx, target, id, nil)
+		return target, group, err
+	}
+	return target, personalzaloalerts.Group{ID: id}, nil
 }
 
 func resolveZaloStaffRecipientChannel(ctx context.Context, tenantID string, recipient ZaloStaffRecipient, inheritedOA string) (models.Channel, string, bool, error) {
@@ -351,11 +315,13 @@ func resolveZaloStaffRecipientChannel(ctx context.Context, tenantID string, reci
 	channelID, zaloID := "", ""
 	isGroup := recipient.Kind == "group"
 	if isGroup {
-		var err error
-		channelID, zaloID, err = internalGroupBinding(ctx, tenantID, recipient.ID, inheritedOA)
-		if err != nil {
-			return models.Channel{}, "", false, err
+		source := models.Channel{TenantID: tenantID}
+		if inheritedOA != "" {
+			source.ID = inheritedOA
+			source.ChannelType = "zalo_oa"
 		}
+		target, group, err := ResolveInternalAlertGroup(ctx, source, recipient.ID, "", "", nil)
+		return target, group.ID, true, err
 	} else if recipient.Kind == "staff" {
 		var staff models.ZaloWhitelist
 		if err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ? AND status = ?", recipient.ID, tenantID, "active").
@@ -367,7 +333,10 @@ func resolveZaloStaffRecipientChannel(ctx context.Context, tenantID string, reci
 		return models.Channel{}, "", false, errors.New("no Zalo recipient configured")
 	}
 	if strings.TrimSpace(channelID) == "" {
-		return ResolveZaloStaffRecipient(ctx, tenantID, recipient)
+		// Unbound legacy whitelist IDs belong to the sole OA. A personal
+		// account always needs an explicit account-scoped identity.
+		oa, err := singleActiveOA(ctx, tenantID, "")
+		return oa, zaloID, false, err
 	}
 	var channel models.Channel
 	query := db.DB.WithContext(ctx).Where("tenant_id = ? AND id = ? AND is_active = ? AND channel_type IN ?",
@@ -376,44 +345,9 @@ func resolveZaloStaffRecipientChannel(ctx context.Context, tenantID string, reci
 		return models.Channel{}, "", false, err
 	}
 	if channel.ChannelType == "personal_zalo_import" {
-		if isGroup {
-			if _, err := personalzaloalerts.ValidateGroup(ctx, channel, zaloID, nil); err != nil {
-				return models.Channel{}, "", false, err
-			}
-		} else if zaloID == channel.ExternalID {
-			return models.Channel{}, "", false, errors.New("recipient is the personal Zalo sender")
+		if err := personalzaloalerts.ValidateStaff(ctx, channel, recipient.ID, zaloID); err != nil {
+			return models.Channel{}, "", false, err
 		}
 	}
 	return channel, zaloID, isGroup, nil
-}
-
-// The channel binding belongs to the selected CRM row, but the same Zalo
-// group can also appear under a customer-linked CRM or Personal Zalo alias.
-func verifyZaloHandoverGroupAliases(ctx context.Context, tenantID, groupID, zaloID string) error {
-	database := db.DB.WithContext(ctx)
-	var linked int64
-	err := database.Table("crm_groups AS other").
-		Where("other.tenant_id = ? AND other.id <> ? AND TRIM(other.zalo_group_id) = ?", tenantID, groupID, zaloID).
-		Where(`other.archived_at IS NOT NULL OR COALESCE(TRIM(other.customer_code), '') <> ''
-			OR EXISTS (SELECT 1 FROM crm_group_customer_codes WHERE group_id = other.id)
-			OR EXISTS (SELECT 1 FROM crm_group_customers WHERE group_id = other.id)
-			OR EXISTS (SELECT 1 FROM crm_group_owners WHERE group_id = other.id AND tenant_id = other.tenant_id)`).
-		Count(&linked).Error
-	if err != nil {
-		return err
-	}
-	if linked == 0 {
-		err = database.Table("conversations AS mapped").
-			Joins("JOIN channels AS binding ON binding.id = mapped.channel_id AND binding.tenant_id = mapped.tenant_id AND binding.channel_type = ?", "personal_zalo_import").
-			Where("mapped.tenant_id = ? AND mapped.external_conversation_id = CONCAT('group:', ?)", tenantID, zaloID).
-			Where(`COALESCE(TRIM(JSON_UNQUOTE(JSON_EXTRACT(binding.metadata, CONCAT('$.complaint_group_customers.', JSON_QUOTE(mapped.id))))), '') <> ''`).
-			Count(&linked).Error
-		if err != nil {
-			return err
-		}
-	}
-	if linked != 0 {
-		return errors.New("configured Zalo group is also linked to a customer or archived group")
-	}
-	return nil
 }

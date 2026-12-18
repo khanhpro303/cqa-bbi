@@ -135,6 +135,52 @@ func TestMySQLDongNghiepSourceBotAndSeparateReminder(t *testing.T) {
 			}
 		})
 	}
+	t.Run("web assignment and personal group mention", func(t *testing.T) {
+		sends = nil
+		input := casework.ManagedCreateInput{TenantID: tenant, CreatorUserID: manager, IdempotencyKey: "personal-web", Title: "Kiểm tra kho", At: at, AssignmentChannelID: personal.ID, AssigneeUserIDs: []string{chau}}
+		dispatch := func() {
+			batch, err := casework.CreateManagedBatch(ctx, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var schedule models.InternalWorkReminderSchedule
+			if err := db.DB.Where("case_id=? AND kind=?", batch.Work[0].ID, "assigned").Take(&schedule).Error; err != nil {
+				t.Fatal(err)
+			}
+			scheduler.dispatchDongNghiepReminder(ctx, schedule.ID, at)
+		}
+		dispatch()
+		if len(sends) != 1 || sends[0].recipient != "1100003" {
+			t.Fatalf("web delivery: %+v", sends)
+		}
+		group := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: personal.ID, ZaloGroupID: "22001", Name: "Kho"}
+		insert(&group)
+		member := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: personal.ID, UserID: chau, ZaloUserID: "1100003", Name: "Châu", Status: "active"}
+		insert(&member)
+		insert(&models.CRMGroupEmployee{GroupID: group.ID, ZaloWhitelistID: member.ID})
+		insert(&models.PersonalZaloThreadApproval{ChannelID: personal.ID, AccountExternalID: personal.ExternalID, ThreadType: "group", ThreadID: group.ZaloGroupID, Status: "approved", Present: true, FirstSeenAt: at})
+		t.Cleanup(func() {
+			db.DB.Where("group_id=?", group.ID).Delete(&models.CRMGroupEmployee{})
+			db.DB.Where("tenant_id=?", tenant).Unscoped().Delete(&models.CRMGroup{})
+		})
+		if err := db.DB.Model(&personal).Update("metadata", `{"personal_zalo_alert_confirmed_groups":["22001"]}`).Error; err != nil {
+			t.Fatal(err)
+		}
+		input.AssignmentChannelID, input.DeliveryGroupID, input.IdempotencyKey = "", group.ID, "personal-team"
+		input.Attachments = []models.WorkAttachmentSource{{Type: "image", MessageID: "1", Name: "notice.png", URL: "https://file.zalo.me/notice.png"}}
+		var parts int
+		sendDongNghiepPersonal = func(_ context.Context, _ *config.Config, ch models.Channel, msg channels.PersonalZaloInternalWorkMessage) (string, error) {
+			if ch.ID != personal.ID || msg.RecipientID != group.ZaloGroupID || msg.MentionID != "1100003" || !slices.Equal(msg.MemberIDs, []string{"1100003"}) {
+				t.Fatalf("work group lost binding: %+v", msg)
+			}
+			parts++
+			return "123456789", nil
+		}
+		dispatch()
+		if parts != 2 {
+			t.Fatalf("expected group text and media, got %d", parts)
+		}
+	})
 }
 
 func TestDongNghiepPersonalTextKeepsLongWorkAccessible(t *testing.T) {

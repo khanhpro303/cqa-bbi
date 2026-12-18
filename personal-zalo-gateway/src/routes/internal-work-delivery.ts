@@ -59,6 +59,15 @@ function decodeDelivery(value: unknown, signature: unknown): InternalWorkDeliver
   if (bytes.length > maxFileBytes || bytes.toString('base64') !== data) return 'invalid';
   const mediaDigest = createHash('sha256').update(bytes).digest('hex');
   const binding = ['cqa-internal-work-v1', tenantId, channelId, accountExternalId, recipientId, deliveryId];
+  const { mentionId, memberIds } = value as Record<string, unknown>;
+  let group: InternalWorkDelivery['group'];
+  if (mentionId !== undefined || memberIds !== undefined) {
+    if (typeof mentionId !== 'string' || !zaloId.test(mentionId) || !Array.isArray(memberIds) ||
+        memberIds.length > 1000 || !memberIds.includes(mentionId) || memberIds.includes(accountExternalId) ||
+        memberIds.some((id, i) => typeof id !== 'string' || !zaloId.test(id) || (i > 0 && id <= memberIds[i - 1]))) return 'invalid';
+    group = { mentionId, memberIds };
+    binding.push('group', mentionId, memberIds.join(','));
+  }
   const payload = [text, filename, contentType, mediaDigest];
   if (typeof signature !== 'string' || !hexDigest.test(signature) || config.adminSecret.length < 32) return 'forbidden';
   const expected = createHmac('sha256', config.adminSecret).update([...binding, sentAt, ...payload].join('\0')).digest();
@@ -73,7 +82,7 @@ function decodeDelivery(value: unknown, signature: unknown): InternalWorkDeliver
     return 'invalid';
   }
   const digest = createHash('sha256').update([...binding, ...payload].join('\0')).digest('hex');
-  return { tenantId, channelId, accountExternalId, recipientId, deliveryId, expiresAt: timestamp + lifetimeMs, digest, text, media };
+  return { tenantId, channelId, accountExternalId, recipientId, deliveryId, expiresAt: timestamp + lifetimeMs, digest, text, media, group };
 }
 
 function decodeMedia(filename: string, contentType: string, data: Buffer): InternalWorkMedia | undefined {

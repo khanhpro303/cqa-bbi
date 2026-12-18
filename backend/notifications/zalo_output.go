@@ -34,7 +34,7 @@ func zaloTarget(ctx context.Context, tenantID, channelID, groupID string) (model
 			return ch, g, errZaloTarget
 		}
 	case "zalo_oa":
-		if err := q.Where("tenant_id = ? AND id = ?", tenantID, groupID).Take(&g).Error; err != nil || !matchesOAGroup(ch, g) {
+		if err := q.Where("tenant_id = ? AND id = ?", tenantID, groupID).Take(&g).Error; err != nil || !matchesOAGroup(ch, g) || db.CheckInternalZaloGroup(db.DB.WithContext(ctx), tenantID, g.ZaloGroupID) != nil {
 			return ch, g, errZaloTarget
 		}
 	default:
@@ -68,13 +68,44 @@ func resolveZaloOutput(ctx context.Context, tenantID string, output OutputConfig
 		return nil, err
 	}
 	if ch.ChannelType == "zalo_oa" {
-		return oaNotifier(ch, g)
+		sender, err := oaNotifier(ch, g)
+		if err != nil {
+			return nil, err
+		}
+		return &internalOANotifier{sender, ch, g.ID}, nil
 	}
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, err
 	}
 	return &personalGroupNotifier{cfg: cfg, channel: ch, groupID: output.GroupID, key: output.DeliveryKey}, nil
+}
+
+// Revalidate each report part without changing customer-facing OA sends.
+type internalOANotifier struct {
+	sender  *ZaloNotifier
+	channel models.Channel
+	crmID   string
+}
+
+func (n *internalOANotifier) HealthCheck(ctx context.Context) error {
+	ch, g, err := zaloTarget(ctx, n.channel.TenantID, n.channel.ID, n.crmID)
+	if err != nil || ch.ChannelType != n.channel.ChannelType || ch.ExternalID != n.channel.ExternalID || strings.TrimSpace(g.ZaloGroupID) != n.sender.ZaloGroupID() {
+		return errZaloTarget
+	}
+	return nil
+}
+func (n *internalOANotifier) Send(ctx context.Context, subject, body string) error {
+	if err := n.HealthCheck(ctx); err != nil {
+		return err
+	}
+	return n.sender.Send(ctx, subject, body)
+}
+func (n *internalOANotifier) SendImage(ctx context.Context, image []byte, filename string) error {
+	if err := n.HealthCheck(ctx); err != nil {
+		return err
+	}
+	return n.sender.SendImage(ctx, image, filename)
 }
 
 type personalGroupNotifier struct {

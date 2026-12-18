@@ -112,7 +112,7 @@ Dùng để hiểu khách trước khi chào và thương lượng: khách hay n
 		Group: "sales",
 		Kind:  TaskKindMessage,
 		Title: "Tin báo kết quả nhiệm vụ bán hàng",
-		Description: "Gửi vào nhóm nhận báo cáo của nhiệm vụ (một nhóm CRM nội bộ gắn Zalo OA) khi bot chốt được, khách từ chối, " +
+		Description: "Gửi vào nhóm nhận báo cáo của nhiệm vụ (một nhóm CRM nội bộ gắn Zalo OA hoặc Zalo cá nhân) khi bot chốt được, khách từ chối, " +
 			"cần quản lý vào, hoặc đơn đã ghi lên Cloudify. Đây là tin gửi nhân viên, không phải prompt cho AI.",
 		Instructions: `🎯 Nhiệm vụ bán hàng · {ket_qua}
 Nhiệm vụ: {nhiem_vu}

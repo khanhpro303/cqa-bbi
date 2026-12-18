@@ -112,12 +112,15 @@ func TestZaloHandoverWorkStaffDeliveryRequiresConfirmation(t *testing.T) {
 		if group, ok := tx.Statement.Dest.(*models.CRMGroup); ok {
 			group.ZaloGroupID = "management-room"
 		}
+		if ch, ok := tx.Statement.Dest.(*models.Channel); ok {
+			ch.ID, ch.ChannelType, ch.IsActive = "channel", "zalo_oa", true
+		}
 	}); err != nil {
 		t.Fatal(err)
 	}
 	tenant := uuid.NewString()
 	alert := (ZaloHandoverWork{Ref: "draft-reference"}).Apply(HandoverAlert{TenantID: tenant,
-		Channel:   models.Channel{ID: "channel", Metadata: `{"handover_alert_group_id":"staff-group"}`},
+		Channel:   models.Channel{ID: "channel", TenantID: tenant, ChannelType: "zalo_oa", Metadata: `{"handover_alert_group_id":"staff-group"}`},
 		DedupeKey: "zalo-work:failed"}, models.CustomerCase{})
 	defer client.Del(context.Background(), "handover_alert:"+tenant+":zalo-work:failed:staff-group", "handover_alert:"+tenant+":zalo-work:next:staff-group")
 	sender := &zaloWorkTestSender{err: errors.New("missing provider receipt")}

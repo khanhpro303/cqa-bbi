@@ -134,9 +134,10 @@ describe('personal Zalo group settings', () => {
     ]
 
     expect(internalZaloGroupOptions(groups, 'zalo_oa', 'oa1').map(option => option.value)).toEqual([
-      'current', 'unbound', 'active-oa',
+      'current', 'unbound', 'personal-crm', 'active-oa',
     ])
     expect(internalZaloGroupOptions(groups, 'personal_zalo_import', 'personal')).toEqual([
+      { title: 'Nhóm cá nhân', value: 'personal-crm' },
       { title: 'Nhóm OA', value: 'active-oa' },
     ])
   })

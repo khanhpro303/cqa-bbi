@@ -17,6 +17,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -313,11 +314,23 @@ func resolveContact(ctx context.Context, tenantID, userID string, settings agent
 			return contact{}, fmt.Errorf("contact channel %s unusable: %w", settings.ContactChannelID, err)
 		}
 	} else {
-		var oas []models.Channel
-		if err := q.Where("channel_type = ?", "zalo_oa").Limit(2).Find(&oas).Error; err != nil || len(oas) != 1 {
-			return contact{}, errors.New("no contact channel chosen and not exactly one active Zalo OA")
+		var choices []models.Channel
+		if err := q.Where("channel_type IN ?", agents.ChatChannelTypes).Find(&choices).Error; err != nil {
+			return contact{}, err
 		}
-		ch = oas[0]
+		var oas []models.Channel
+		for _, candidate := range choices {
+			if candidate.ChannelType == "zalo_oa" {
+				oas = append(oas, candidate)
+			}
+		}
+		if len(oas) == 1 {
+			ch = oas[0]
+		} else if len(oas) == 0 && len(choices) == 1 {
+			ch = choices[0]
+		} else {
+			return contact{}, errors.New("choose a unique active Zalo contact channel")
+		}
 	}
 	if ch.ChannelType == "zalo_oa" {
 		var staff models.ZaloWhitelist
@@ -328,14 +341,11 @@ func resolveContact(ctx context.Context, tenantID, userID string, settings agent
 		}
 		return contact{channel: ch, recipient: strings.TrimSpace(staff.ZaloUserID)}, nil
 	}
-	staffIDs := conn(ctx).Model(&models.ZaloWhitelist{}).Select("id").Where("tenant_id = ? AND user_id = ? AND status = ?", tenantID, userID, "active")
-	var link models.PersonalZaloIdentityLink
-	err := conn(ctx).Where("tenant_id = ? AND channel_id = ? AND account_external_id = ? AND kind = ? AND verified_at IS NOT NULL AND sender_id IS NOT NULL AND target_id IN (?)",
-		tenantID, ch.ID, ch.ExternalID, "staff", staffIDs).Order("verified_at DESC").Take(&link).Error
-	if err != nil || link.SenderID == nil || *link.SenderID == "" {
-		return contact{}, fmt.Errorf("person in charge is not linked as staff on personal Zalo %s: %v", ch.ID, err)
+	target, err := casework.ResolveManagedWorkDeliveryTarget(ctx, tenantID, ch.ID, userID)
+	if err != nil {
+		return contact{}, err
 	}
-	return contact{channel: ch, recipient: *link.SenderID}, nil
+	return contact{channel: ch, recipient: target.RecipientID}, nil
 }
 
 // sendToOwner writes to the person in charge on the contact channel.

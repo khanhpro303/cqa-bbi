@@ -188,13 +188,16 @@ export function personalZaloHandoverStaffOptions(
     }))
 }
 
+export function isInternalGroup(group: PersonalZaloHandoverGroup) {
+  return Boolean(group.id && group.zalo_group_id) && !group.owner_count && !group.customer_code &&
+    !(Array.isArray(group.customer_codes) && group.customer_codes.length) &&
+    !(Array.isArray(group.customers) && group.customers.length)
+}
+
 export function personalZaloHandoverGroupOptions(groups: PersonalZaloHandoverGroup[], allowPersonal = false) {
   return groups
     .filter((group) => {
-      const hasCustomerLinks = Boolean(group.customer_code) ||
-        (Array.isArray(group.customer_codes) && group.customer_codes.length > 0) ||
-        (Array.isArray(group.customers) && group.customers.length > 0)
-      return Boolean(group.id) && Boolean(group.zalo_group_id) && !hasCustomerLinks &&
+      return isInternalGroup(group) &&
         (group.channel?.channel_type === 'zalo_oa' || (allowPersonal && group.channel?.channel_type === 'personal_zalo_import')) &&
         group.channel.is_active !== false
     })
@@ -211,15 +214,10 @@ export function internalZaloGroupOptions(
   channelType: 'zalo_oa' | 'personal_zalo_import',
   channelID: string,
 ) {
-  const internal = groups.filter((group) => !group.owner_count)
-  if (channelType === 'personal_zalo_import') return personalZaloHandoverGroupOptions(internal)
-  return internal
-    .filter((group) => {
-      const hasCustomerLinks = Boolean(group.customer_code) ||
-        (Array.isArray(group.customer_codes) && group.customer_codes.length > 0) ||
-        (Array.isArray(group.customers) && group.customers.length > 0)
-      return Boolean(group.id) && Boolean(group.zalo_group_id) && !hasCustomerLinks &&
-        (!group.channel_id || group.channel_id === channelID)
-    })
+  const bound = personalZaloHandoverGroupOptions(groups, true)
+  if (channelType === 'personal_zalo_import') return bound
+  const legacy = groups.filter(group => isInternalGroup(group) && !group.channel &&
+      (!group.channel_id || group.channel_id === channelID))
     .map((group) => ({ title: String(group.name || ''), value: String(group.id) }))
+  return [...legacy, ...bound]
 }

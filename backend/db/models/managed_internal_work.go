@@ -48,21 +48,22 @@ type InternalWorkBatch struct {
 }
 
 type ManagedInternalWork struct {
-	CaseID              string                     `gorm:"type:char(36);primaryKey" json:"case_id"`
-	TenantID            string                     `gorm:"type:char(36);not null;index:idx_managed_work_board,priority:1" json:"tenant_id"`
-	BatchID             string                     `gorm:"type:char(36);not null;index" json:"batch_id"`
-	CreatorUserID       string                     `gorm:"type:char(36);not null;index" json:"creator_user_id"`
-	DeliveryGroupID     string                     `gorm:"type:char(36);not null;default:'';index" json:"delivery_group_id,omitempty"`
-	DeliveryGroupZaloID string                     `gorm:"type:varchar(255);not null;default:''" json:"-"`
-	DeliveryGroupOAID   string                     `gorm:"type:char(36);not null;default:''" json:"-"`
-	AssignmentTarget    *ManagedWorkDeliveryTarget `gorm:"serializer:json;type:text" json:"-"`
-	ReminderTarget      *ManagedWorkDeliveryTarget `gorm:"serializer:json;type:text" json:"-"`
-	DueAt               *time.Time                 `gorm:"index" json:"due_at,omitempty"`
-	ETA                 *time.Time                 `json:"eta,omitempty"`
-	Position            int64                      `gorm:"not null;default:0" json:"position"`
-	Version             uint64                     `gorm:"not null;default:1" json:"version"`
-	CreatedAt           time.Time                  `gorm:"not null" json:"created_at"`
-	UpdatedAt           time.Time                  `gorm:"not null" json:"updated_at"`
+	DeliveryGroupAccount string                     `gorm:"type:varchar(128)" json:"-"`
+	CaseID               string                     `gorm:"type:char(36);primaryKey" json:"case_id"`
+	TenantID             string                     `gorm:"type:char(36);not null;index:idx_managed_work_board,priority:1" json:"tenant_id"`
+	BatchID              string                     `gorm:"type:char(36);not null;index" json:"batch_id"`
+	CreatorUserID        string                     `gorm:"type:char(36);not null;index" json:"creator_user_id"`
+	DeliveryGroupID      string                     `gorm:"type:char(36);not null;default:'';index" json:"delivery_group_id,omitempty"`
+	DeliveryGroupZaloID  string                     `gorm:"type:varchar(255);not null;default:''" json:"-"`
+	DeliveryGroupOAID    string                     `gorm:"type:char(36);not null;default:''" json:"-"`
+	AssignmentTarget     *ManagedWorkDeliveryTarget `gorm:"serializer:json;type:text" json:"-"`
+	ReminderTarget       *ManagedWorkDeliveryTarget `gorm:"serializer:json;type:text" json:"-"`
+	DueAt                *time.Time                 `gorm:"index" json:"due_at,omitempty"`
+	ETA                  *time.Time                 `json:"eta,omitempty"`
+	Position             int64                      `gorm:"not null;default:0" json:"position"`
+	Version              uint64                     `gorm:"not null;default:1" json:"version"`
+	CreatedAt            time.Time                  `gorm:"not null" json:"created_at"`
+	UpdatedAt            time.Time                  `gorm:"not null" json:"updated_at"`
 }
 
 type InternalWorkReminderSchedule struct {

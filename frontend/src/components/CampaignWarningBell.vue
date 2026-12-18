@@ -22,7 +22,7 @@
         >
           <v-list-item-title class="font-weight-medium">{{ w.campaignName }}</v-list-item-title>
           <v-list-item-subtitle>
-            {{ $t('campaign_warning_channel_off', { channel: w.channelName }) }}
+            {{ $t('campaign_warning_channel_off', { channel: w.channelName + ' · ' + channelTypeLabel(w.channelType, $t) }) }}
           </v-list-item-subtitle>
           <template #append>
             <v-icon size="18" color="grey">mdi-chevron-right</v-icon>
@@ -34,6 +34,7 @@
 </template>
 
 <script setup lang="ts">
+import { channelTypeLabel } from '../utils/channel'
 import { useRoute, useRouter } from 'vue-router'
 import { useCampaignWarningsStore } from '../stores/campaignWarnings'
 

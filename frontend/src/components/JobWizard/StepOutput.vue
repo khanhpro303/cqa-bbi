@@ -159,6 +159,7 @@ import api from '../../api'
 import NotificationProviderIcon from '../settings/NotificationProviderIcon.vue'
 import NotificationRouteStatus from '../settings/NotificationRouteStatus.vue'
 import { routeOptions, useNotificationRoutes, type NotificationRouteOption } from '../../composables/useNotificationRoutes'
+import { isInternalGroup, type PersonalZaloHandoverGroup } from '../channels/personalZaloGroupSettings'
 import { channelTypeLabel } from '../../utils/channel'
 import type { Channel } from '../../stores/channels'
 import { resolveOutputBrand } from '../../utils/notificationProvider'
@@ -234,7 +235,7 @@ ${linkLine}`
 }
 
 type ZaloOption = { title: string; value: string }
-type CRMGroup = { id: string; name: string; channel_id?: string; zalo_group_id?: string }
+type CRMGroup = PersonalZaloHandoverGroup & { id: string; name: string; channel_id?: string; zalo_group_id?: string }
 const zaloChannelOptions = ref<ZaloOption[]>([])
 const personalChannels = ref(new Set<string>())
 const zaloGroups = ref<Record<string, ZaloOption[]>>({})
@@ -259,7 +260,7 @@ async function loadZaloRefs() {
         } else {
           const data = (await oaGroups)?.data
           const groups: CRMGroup[] = Array.isArray(data) ? data : data?.data ?? []
-          zaloGroups.value[c.id] = groups.filter(g => g.zalo_group_id && (!g.channel_id || g.channel_id === c.id))
+          zaloGroups.value[c.id] = groups.filter(g => isInternalGroup(g) && (!g.channel_id || g.channel_id === c.id))
             .map(g => ({ title: g.name, value: g.id }))
         }
       } catch {

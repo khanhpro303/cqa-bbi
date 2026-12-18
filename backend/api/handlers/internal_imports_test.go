@@ -260,3 +260,16 @@ func jsonQuotedText(t *testing.T, text string) string {
 	}
 	return strings.Trim(string(encoded), `"`)
 }
+
+func TestPersonalEvidenceRequiresAuthenticatedLiveDM(t *testing.T) {
+	for _, tc := range []struct{ signed, live, match, want bool }{{true, true, true, true}, {false, true, true, false}, {true, false, true, false}, {true, true, false, false}} {
+		raw := map[string]any{"sender_uid": "102", "thread_id": "102", "cqa_live_message": tc.live, "cqa_verified_personal_account": "101"}
+		if !tc.match {
+			raw["thread_id"] = "103"
+		}
+		markLivePersonalMessages([]channels.SyncedMessage{{SenderType: "customer", RawData: raw}}, contracts.ImportConversation{ExternalID: "102", ExternalUserID: "102"}, "101", tc.signed)
+		if (raw["cqa_verified_personal_account"] == "101") != tc.want {
+			t.Fatalf("wrong evidence authorization %+v", tc)
+		}
+	}
+}

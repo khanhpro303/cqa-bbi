@@ -4,7 +4,7 @@ import api from '../api'
 import { useChannelStore } from './channels'
 import type { Campaign } from '../components/crm-campaigns/types'
 
-// A campaign that targets a Zalo OA channel which is currently deactivated
+// A campaign that targets a Zalo channel which is currently deactivated
 // (is_active=false). Such campaigns cannot run — the webhook/automation is off —
 // so the app surfaces a global warning bell.
 export interface CampaignWarning {
@@ -12,6 +12,7 @@ export interface CampaignWarning {
   campaignName: string
   channelId: string
   channelName: string
+  channelType: string
 }
 
 export const useCampaignWarningsStore = defineStore('campaignWarnings', () => {
@@ -20,8 +21,9 @@ export const useCampaignWarningsStore = defineStore('campaignWarnings', () => {
   const count = computed(() => warnings.value.length)
 
   async function fetchWarnings(tenantId: string): Promise<void> {
-    if (!tenantId) return
+    if (currentTenantId.value !== tenantId) warnings.value = []
     currentTenantId.value = tenantId
+    if (!tenantId) return
     const channelStore = useChannelStore()
     try {
       const [campaignsRes] = await Promise.all([
@@ -30,20 +32,22 @@ export const useCampaignWarningsStore = defineStore('campaignWarnings', () => {
       ])
       const inactive = new Map(
         channelStore.channels
-          .filter((ch) => ch.channel_type === 'zalo_oa' && !ch.is_active)
-          .map((ch) => [ch.id, ch.name] as const),
+          .filter((ch) => ['zalo_oa', 'personal_zalo_import'].includes(ch.channel_type) && !ch.is_active)
+          .map((ch) => [ch.id, ch] as const),
       )
+      if (currentTenantId.value !== tenantId) return
       const campaigns = campaignsRes.data ?? []
       warnings.value = campaigns
-        .filter((c) => inactive.has(c.channelId))
+        .filter((c) => c.status === 'active' && inactive.has(c.channelId))
         .map((c) => ({
           campaignId: c.id,
           campaignName: c.name,
           channelId: c.channelId,
-          channelName: inactive.get(c.channelId) ?? '',
+          channelName: inactive.get(c.channelId)!.name,
+          channelType: inactive.get(c.channelId)!.channel_type,
         }))
     } catch {
-      warnings.value = []
+      if (currentTenantId.value === tenantId) warnings.value = []
     }
   }
 

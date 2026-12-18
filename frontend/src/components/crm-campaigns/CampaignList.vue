@@ -9,6 +9,9 @@
       icon="mdi-bell-alert"
     >
       {{ $t('campaign_channel_inactive_warning', { count: affectedByInactiveChannel.length }) }}
+      <div v-for="campaign in affectedByInactiveChannel" :key="campaign.id">
+        {{ campaign.name }} · {{ channels.find(channel => channel.id === campaign.channelId)?.name }}
+      </div>
     </v-alert>
 
     <v-card :loading="loading">
@@ -190,6 +193,7 @@
 </template>
 
 <script setup lang="ts">
+import { channelTypeLabel } from '../../utils/channel'
 import { isAxiosError } from 'axios'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
@@ -242,7 +246,7 @@ async function loadReferenceData() {
     channels.value = usable.map((ch) => ({
       id: ch.id,
       channelType: ch.channel_type as CampaignChannelOption['channelType'],
-      name: `${ch.name}${ch.channel_type === 'personal_zalo_import' ? ` ${t('campaign_channel_personal_suffix')}` : ''}${ch.is_active ? '' : ` ${t('campaign_channel_inactive_suffix')}`}`,
+      name: `${ch.name} · ${channelTypeLabel(ch.channel_type, t)}${ch.is_active ? '' : ` ${t('campaign_channel_inactive_suffix')}`}`,
     }))
   } catch {
     channels.value = []
@@ -291,9 +295,9 @@ function openEdit(c: Campaign) {
   formOpen.value = true
 }
 
-// Campaigns currently targeting a deactivated Zalo OA channel — shown inline.
+// Campaigns currently targeting a deactivated Zalo channel — shown inline.
 const affectedByInactiveChannel = computed(() =>
-  campaigns.value.filter((c) => inactiveChannelIds.value.has(c.channelId)),
+  campaigns.value.filter((c) => c.status === 'active' && inactiveChannelIds.value.has(c.channelId)),
 )
 
 async function onSaved(_saved?: Campaign, warnKey?: string) {

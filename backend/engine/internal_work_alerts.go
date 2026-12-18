@@ -401,7 +401,7 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 	send := func(target models.Channel, recipient string, isGroup bool, kind string) error {
 		deliver := func(body, deliveryKey string) error {
 			err := sendInternalWorkAlert(ctx, target, recipient, isGroup, deliveryKey, body)
-			recordInternalWorkAlertLog(ctx, work.TenantID, recipient, body, err)
+			recordInternalWorkAlertLog(ctx, work.TenantID, target.ChannelType, recipient, body, err)
 			return err
 		}
 		if len(updates) == 0 {
@@ -451,7 +451,7 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 		target, recipient, err := ResolveInternalAlertGroup(ctx, channel, group.GroupID, group.PersonalZaloGroupID, sourceGroupID, nil)
 		if err != nil {
 			log.Printf("[internal-work-alert] work %s: group %s not usable: %v", work.ID, groupID, err)
-			recordInternalWorkAlertLog(ctx, work.TenantID, groupID, "", err)
+			recordInternalWorkAlertLog(ctx, work.TenantID, "zalo", groupID, "", err)
 		} else {
 			groupErr := send(target, recipient.ID, true, "group")
 			delivered = delivered || groupErr == nil
@@ -486,6 +486,10 @@ func sendInternalWorkAlert(ctx context.Context, target models.Channel, recipient
 // A personal whitelist ID is scoped to its own sending account. Preserve
 // existing OA recipients and the OA mapping for assignees without a local DM.
 func resolveWorkAlertStaff(ctx context.Context, source models.Channel, target internalWorkAlertTarget) (models.Channel, string, error) {
+	if target.Kind == "staff" && target.StaffID != "" {
+		account, uid, _, err := ResolveZaloStaffRecipientChannel(ctx, source.TenantID, ZaloStaffRecipient{Kind: "staff", ID: target.StaffID})
+		return account, uid, err
+	}
 	preferOA := ""
 	if source.ChannelType == "zalo_oa" {
 		preferOA = source.ID
@@ -498,7 +502,7 @@ func resolveWorkAlertStaff(ctx context.Context, source models.Channel, target in
 			if err := tx.Where("tenant_id = ? AND id = ? AND channel_type = ? AND external_id = ? AND is_active = ?",
 				source.TenantID, source.ID, source.ChannelType, source.ExternalID, true).Take(&active).Error; err == nil {
 				verified, err := casework.VerifiedMentionAssignee(tx, source.TenantID, source.ID, id, "")
-				if err == nil && verified.AssigneeWhitelistID == target.StaffID && verified.AssigneeZaloID == id {
+				if err == nil && verified.AssigneeWhitelistID == target.StaffID && verified.AssigneeZaloID == id && personalzaloalerts.ApprovedPeer(ctx, active, id) {
 					return active, id, nil
 				}
 			}
@@ -692,13 +696,13 @@ func clipRunes(s string, n int) string {
 	return s
 }
 
-func recordInternalWorkAlertLog(ctx context.Context, tenantID, recipient, body string, sendErr error) {
+func recordInternalWorkAlertLog(ctx context.Context, tenantID, channelType, recipient, body string, sendErr error) {
 	if db.DB == nil {
 		return
 	}
 	now := time.Now()
 	entry := models.NotificationLog{
-		ID: uuid.NewString(), TenantID: tenantID, ChannelType: "zalo", Source: internalWorkAlertSource,
+		ID: uuid.NewString(), TenantID: tenantID, ChannelType: channelType, Source: internalWorkAlertSource,
 		Recipient: recipient, Subject: internalWorkAlertSubject, Body: body, Status: "sent", SentAt: now, CreatedAt: now,
 	}
 	if sendErr != nil {

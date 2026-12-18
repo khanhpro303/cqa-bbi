@@ -161,6 +161,7 @@ export interface InternalWorkMedia {
 }
 
 export interface InternalWorkDelivery {
+  group?: { mentionId: string; memberIds: string[] };
   tenantId: string;
   channelId: string;
   accountExternalId: string;
@@ -1094,7 +1095,7 @@ export class ZaloAccountPool {
     if (reservation === 'in_progress' || reservation === 'unknown') return { status: reservation };
     if (reservation !== 'reserved') return { status: reservation === 'conflict' ? 'delivery_conflict' : 'unavailable' };
 
-    const threadKey = chatbotThreadKey('user', input.recipientId);
+    const threadKey = chatbotThreadKey(input.group ? 'group' : 'user', input.recipientId);
     let invoked = false;
     let bindingChanged = false;
     let messageId = '';
@@ -1109,13 +1110,29 @@ export class ZaloAccountPool {
           return;
         }
 
+        if (input.group) {
+          const snapshot = await readGroupMemberships(instance.api, input.accountExternalId, [input.recipientId], false, true);
+          const roster = snapshot.groups[0];
+          const allowed = new Set([...input.group.memberIds, input.accountExternalId]);
+          if (roster?.status !== 'ready' || !roster.members || roster.members.length !== allowed.size ||
+              !roster.members.every(({ id }) => allowed.has(id)) || !input.group.memberIds.includes(input.group.mentionId)) {
+            bindingChanged = true;
+            return;
+          }
+          const current = await this.store.getAccount(accountId);
+          if (requestClosed() || Date.now() >= input.expiresAt || this.shuttingDown || !this.canSendChatbotReply(accountId, instance) ||
+              !this.chatbotAccountMatches(current, input.accountExternalId) || current.tenantId !== input.tenantId ||
+              current.channelId !== input.channelId || current.importSecret !== bound.importSecret) return;
+        }
         const media = input.media;
+        const mention = '@Đồng nghiệp';
+        const messageText = input.group ? mention + ' ' + input.text : input.text;
         const echoes = chatbot.internalWorkEchoes ??= new Map();
         const pending = {
           candidates: [] as ChatbotSelfMessage[],
           matches: (message: ChatbotSelfMessage) => media
             ? message.contentType === (media.width ? 'image' : 'file')
-            : message.contentType === 'text' && message.text === input.text,
+            : message.contentType === 'text' && message.text === messageText,
         };
         echoes.set(threadKey, pending);
         try {
@@ -1130,7 +1147,9 @@ export class ZaloAccountPool {
                 filename: media.filename,
                 metadata: { totalSize: media.data.length, ...(media.width && { width: media.width, height: media.height }) },
               }],
-            } : input.text, input.recipientId, 0);
+            } : input.group ? {
+              msg: messageText, mentions: [{ uid: input.group.mentionId, pos: 0, len: mention.length }],
+            } : input.text, input.recipientId, input.group ? 1 : 0);
           } catch (error) {
             if (!media && error instanceof ZaloApiError && typeof error.code === 'number' && Number.isSafeInteger(error.code) && error.code !== 0) {
               rejected = true;

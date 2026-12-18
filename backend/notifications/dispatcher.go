@@ -100,7 +100,7 @@ func (d *Dispatcher) SendJobResults(ctx context.Context, job models.Job, run mod
 		destination, err := ResolveDestination(ctx, job.TenantID, output)
 		if err != nil {
 			log.Printf("[dispatcher] create notifier failed for %s: %v", output.Type, err)
-			d.writeNotificationLog(job, run.ID, output.Type, destination.Recipient, subject, "", "failed", err.Error())
+			d.writeNotificationLog(job, run.ID, OutputChannelType(ctx, job.TenantID, output), destination.Recipient, subject, "", "failed", err.Error())
 			continue
 		}
 
@@ -123,7 +123,7 @@ func (d *Dispatcher) SendJobResults(ctx context.Context, job models.Job, run mod
 			log.Printf("[dispatcher] send failed for %s: %v", output.Type, sendErr)
 		}
 
-		d.writeNotificationLog(job, run.ID, output.Type, destination.Recipient, subject, body, status, errMsg)
+		d.writeNotificationLog(job, run.ID, OutputChannelType(ctx, job.TenantID, output), destination.Recipient, subject, body, status, errMsg)
 	}
 
 	// Mark results as notified
@@ -155,7 +155,7 @@ func (d *Dispatcher) SendJobError(ctx context.Context, job models.Job, run model
 		destination, nErr := ResolveDestination(ctx, job.TenantID, output)
 		if nErr != nil {
 			log.Printf("[dispatcher] create notifier failed for %s: %v", output.Type, nErr)
-			d.writeNotificationLog(job, run.ID, output.Type, destination.Recipient, subject, "", "failed", nErr.Error())
+			d.writeNotificationLog(job, run.ID, OutputChannelType(ctx, job.TenantID, output), destination.Recipient, subject, "", "failed", nErr.Error())
 			continue
 		}
 
@@ -173,7 +173,7 @@ func (d *Dispatcher) SendJobError(ctx context.Context, job models.Job, run model
 			status, errMsg = "failed", sendErr.Error()
 			log.Printf("[dispatcher] error-alert send failed for %s: %v", output.Type, sendErr)
 		}
-		d.writeNotificationLog(job, run.ID, output.Type, destination.Recipient, subject, body, status, errMsg)
+		d.writeNotificationLog(job, run.ID, OutputChannelType(ctx, job.TenantID, output), destination.Recipient, subject, body, status, errMsg)
 	}
 	return nil
 }
@@ -212,6 +212,18 @@ func ConfiguredAppBaseURL(tenantID string) string {
 		}
 	}
 	return strings.TrimSpace(os.Getenv("APP_URL"))
+}
+
+// OutputChannelType reports the bound transport without trusting a client label.
+func OutputChannelType(ctx context.Context, tenantID string, output OutputConfig) string {
+	if output.Type != "zalo" || output.ChannelID == "" || db.DB == nil {
+		return output.Type
+	}
+	var ch models.Channel
+	if db.DB.WithContext(ctx).Select("channel_type").Where("tenant_id=? AND id=?", tenantID, output.ChannelID).Take(&ch).Error == nil && (ch.ChannelType == "zalo_oa" || ch.ChannelType == "personal_zalo_import") {
+		return ch.ChannelType
+	}
+	return output.Type
 }
 
 // LogJobNotification records one job output send in the notification logs.

@@ -29,6 +29,7 @@ var (
 )
 
 type ManagedCreateInput struct {
+	AssignmentChannelID                                                     string
 	TenantID, CreatorUserID, IdempotencyKey                                 string
 	SourceChannelID, SourceThreadType, SourceThreadID, SourceMessageID      string
 	Title, Detail, Evidence                                                 string
@@ -130,6 +131,14 @@ func CreateManagedBatch(ctx context.Context, input ManagedCreateInput) (ManagedB
 				return ErrManagedRecipient
 			}
 			batch.ReportTarget = &target
+		} else if input.SourceChannelID == "" {
+			target, err := defaultManagedTarget(tx, input.TenantID, input.CreatorUserID, true)
+			if err != nil && !errors.Is(err, ErrManagedRecipient) {
+				return err
+			}
+			if err == nil && target.ChannelType == managedDeliveryPersonal {
+				batch.ReportTarget = &target
+			}
 		}
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&batch).Error; err != nil {
 			return err
@@ -184,6 +193,9 @@ func managedUTC(value *time.Time) *time.Time {
 }
 
 func validateManagedCreation(input ManagedCreateInput) error {
+	if input.AssignmentChannelID != "" && (input.SourceChannelID != "" || input.DeliveryGroupID != "") {
+		return ErrManagedInvalid
+	}
 	n := len(input.AssigneeUserIDs) + len(input.AssigneeWhitelistIDs)
 	if n == 0 || n > 20 || input.Title == "" || utf8.RuneCountInString(input.Title) > 200 ||
 		utf8.RuneCountInString(input.Detail) > 4000 || (input.DueAt != nil && !input.DueAt.After(input.At)) ||
@@ -203,6 +215,7 @@ func validateManagedSchedule(now time.Time, due, at *time.Time, interval int) er
 }
 
 type managedCreationRecipient struct {
+	GroupAccount     string
 	Staff            models.ZaloWhitelist
 	AssignmentTarget *models.ManagedWorkDeliveryTarget
 	ReminderTarget   *models.ManagedWorkDeliveryTarget
@@ -261,7 +274,20 @@ func managedSourceDeliveryChannel(input ManagedCreateInput) string {
 
 func managedBatchRecipient(tx *gorm.DB, input ManagedCreateInput, userID string) (managedCreationRecipient, error) {
 	var recipient managedCreationRecipient
-	if channelID := managedSourceDeliveryChannel(input); input.DeliveryGroupID == "" && channelID != "" {
+	channelID := managedSourceDeliveryChannel(input)
+	if input.AssignmentChannelID != "" {
+		channelID = input.AssignmentChannelID
+	}
+	if input.DeliveryGroupID == "" && channelID == "" && input.SourceChannelID == "" {
+		selected, err := defaultManagedTarget(tx, input.TenantID, userID, true)
+		if err != nil {
+			return recipient, err
+		}
+		if selected.ChannelType == managedDeliveryPersonal {
+			channelID = selected.ChannelID
+		}
+	}
+	if input.DeliveryGroupID == "" && channelID != "" {
 		target, _, err := resolveManagedWorkDeliveryTarget(tx, input.TenantID, channelID, userID, true)
 		if err != nil {
 			return recipient, err
@@ -280,7 +306,6 @@ func managedBatchRecipient(tx *gorm.DB, input ManagedCreateInput, userID string)
 			recipient.Staff.ID, recipient.Staff.ZaloUserID = "", ""
 		}
 	} else {
-		whitelistID := ""
 		if input.DeliveryGroupID != "" {
 			group, err := ManagedWorkGroupDestinationTx(tx, input.TenantID, input.DeliveryGroupID, input.CreatorUserID, userID, "", true)
 			if err != nil {
@@ -293,13 +318,17 @@ func managedBatchRecipient(tx *gorm.DB, input ManagedCreateInput, userID string)
 				input.ExpectedDeliveryGroupAssignees[userID] != (ManagedGroupAssignee{WhitelistID: group.WhitelistID, ZaloUserID: group.MentionUserID}) {
 				return recipient, ErrManagedRecipient
 			}
-			whitelistID = group.WhitelistID
+			if err := tx.Where("tenant_id=? AND id=?", input.TenantID, group.WhitelistID).Take(&recipient.Staff).Error; err != nil {
+				return recipient, err
+			}
+			recipient.GroupAccount = group.Channel.ExternalID
+		} else {
+			staff, err := managedRecipient(tx, input.TenantID, userID, "", true)
+			if err != nil {
+				return recipient, err
+			}
+			recipient.Staff = staff
 		}
-		staff, err := managedRecipient(tx, input.TenantID, userID, whitelistID, true)
-		if err != nil {
-			return recipient, err
-		}
-		recipient.Staff = staff
 	}
 
 	if input.ReminderChannelID != "" {
@@ -351,6 +380,7 @@ func createManagedCard(tx *gorm.DB, input ManagedCreateInput, batch models.Inter
 			Where("tenant_id = ? AND id = ?", input.TenantID, input.DeliveryGroupID).Take(&group).Error; err != nil {
 			return view, err
 		}
+		managed.DeliveryGroupAccount = targets.GroupAccount
 		managed.DeliveryGroupZaloID, managed.DeliveryGroupOAID = strings.TrimSpace(group.ZaloGroupID), group.ChannelID
 	}
 	if err := tx.Create(&work).Error; err != nil {

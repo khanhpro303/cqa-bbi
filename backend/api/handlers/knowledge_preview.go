@@ -27,21 +27,22 @@ import (
 const knowledgePreviewTokenPrefix = engine.KnowledgePreviewTokenPrefix
 
 type knowledgePreviewChannel struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ChannelType string `json:"channel_type"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
 }
 
 func knowledgePreviewChannelsQuery(ctx context.Context, tenantID string) *gorm.DB {
 	return db.DB.WithContext(ctx).Model(&models.Channel{}).
-		Where("tenant_id = ? AND channel_type = ? AND is_active = ?", tenantID, "zalo_oa", true)
+		Where("tenant_id = ? AND channel_type IN ? AND is_active = ?", tenantID, agents.ChatChannelTypes, true)
 }
 
-// ListKnowledgePreviewChannels lists the OA channel names available to this tenant's sandbox.
+// ListKnowledgePreviewChannels lists the Zalo channel names available to this tenant's sandbox.
 func ListKnowledgePreviewChannels(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	channels := []knowledgePreviewChannel{}
 	if tenantID == "" || db.DB == nil || knowledgePreviewChannelsQuery(c.Request.Context(), tenantID).
-		Select("id", "name").Order("name, id").Find(&channels).Error != nil {
+		Select("id", "name", "channel_type").Order("name, id").Find(&channels).Error != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "preview_unavailable"})
 		return
 	}
@@ -85,9 +86,9 @@ func NewKnowledgeChatPreview(cfg *config.Config) gin.HandlerFunc {
 		// Test-console turns read as console runs on the agent session page.
 		ctx = agentsession.WithSource(ctx, agentsession.SourceConsole)
 
+		var channel knowledgePreviewChannel
 		if channelID != "" {
-			var channel knowledgePreviewChannel
-			if db.DB == nil || knowledgePreviewChannelsQuery(ctx, tenantID).Select("id").
+			if db.DB == nil || knowledgePreviewChannelsQuery(ctx, tenantID).Select("id", "channel_type").
 				Where("id = ?", channelID).Take(&channel).Error != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "preview_channel_unavailable"})
 				return
@@ -108,7 +109,7 @@ func NewKnowledgeChatPreview(cfg *config.Config) gin.HandlerFunc {
 			plan.Route(ctx, tenantID, agentRouterAsk(cfg, tenantID), agents.RouterInput(question))
 			plan.Remember(ctx, session.flowSessionID, time.Duration(cfg.ChatbotSessionTimeout)*time.Minute)
 		}
-		reply, err := runKnowledgePreview(ctx, cfg, client, plan, tenantID, channelID, req.AgentType, session.flowSessionID, question)
+		reply, err := runKnowledgePreview(ctx, cfg, client, plan, tenantID, channel, req.AgentType, session.flowSessionID, question)
 		if errors.Is(err, errAgentConsoleFlow) || errors.Is(err, engine.ErrGuestKnowledgeNotConfigured) {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "preview_flow_not_configured"})
 			return
@@ -135,11 +136,12 @@ func NewKnowledgeChatPreview(cfg *config.Config) gin.HandlerFunc {
 	}
 }
 
-func runKnowledgePreview(ctx context.Context, cfg *config.Config, client *engine.LangflowClient, plan agents.Plan, tenantID, channelID, tier, sessionID, question string) (string, error) {
+func runKnowledgePreview(ctx context.Context, cfg *config.Config, client *engine.LangflowClient, plan agents.Plan, tenantID string, channel knowledgePreviewChannel, tier, sessionID, question string) (string, error) {
 	if cfg.EncryptionKey == "" {
 		return "", errAgentConsoleFlow
 	}
-	scope := engine.GroupPermissionContext{TenantID: tenantID, ChannelID: channelID, ZaloUserID: sessionID, AgentType: tier, DryRun: true}
+	channelID := channel.ID
+	scope := engine.GroupPermissionContext{TenantID: tenantID, ChannelID: channelID, PersonalZalo: channel.ChannelType == "personal_zalo_import", ZaloUserID: sessionID, AgentType: tier, DryRun: true}
 	plan.Sign(&scope)
 	scope.RestrictToKnowledge()
 	permission, err := engine.SignPermissionToken(scope, cfg.EncryptionKey)

@@ -162,9 +162,8 @@ func TestKnowledgeChatPreviewUsesOATeamAndKnowledgeScopeMySQL(t *testing.T) {
 		listed := callKnowledgePreviewMCPWithPermission(t, tenant, token, oaRun.PermissionToken, listTools)
 		body, _ := listed["result"].(map[string]any)
 		tools, _ := body["tools"].([]any)
-		// Documents, plus the agent's guide reader (instructions, no data).
-		if len(tools) != 2 || !strings.Contains(string(mustJSON(t, tools)), `"name":"search_knowledge"`) ||
-			!strings.Contains(string(mustJSON(t, tools)), `"name":"`+agents.ToolReadAgentPlaybook+`"`) {
+		// This agent has no bound guide. MCP must hide playbook and ERP tools.
+		if scope.AgentGuideID != "" || len(tools) != 1 || !strings.Contains(string(mustJSON(t, tools)), `"name":"search_knowledge"`) {
 			t.Fatalf("document-only tool discovery: %v", listed)
 		}
 		denied := callKnowledgePreviewMCPWithPermission(t, tenant, token, oaRun.PermissionToken, callOrder)
@@ -181,6 +180,24 @@ func TestKnowledgeChatPreviewUsesOATeamAndKnowledgeScopeMySQL(t *testing.T) {
 	w, _ = agentsTestRequest(t, handler, http.MethodPost, "", tenant, "member", request)
 	if w.Code != http.StatusForbidden || len(runtime.inputs) != 2 {
 		t.Fatalf("member preview as staff = %d %s, runtime calls = %d", w.Code, w.Body, len(runtime.inputs))
+	}
+	personal := models.Channel{ID: pkg.NewUUID(), TenantID: tenant, Name: "Personal", ChannelType: "personal_zalo_import", ExternalID: "12889", IsActive: true, Metadata: "{}", CredentialsEncrypted: []byte{1}}
+	if err := db.DB.Create(&personal).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Delete(&personal) })
+	if err := agents.SetChannelTeam(ctx, tenant, personal.ID, storeTeam.ID); err != nil {
+		t.Fatal(err)
+	}
+	request["channel_id"] = personal.ID
+	request["agent_type"] = "public"
+	w, _ = agentsTestRequest(t, handler, http.MethodPost, "", tenant, "member", request)
+	if w.Code != http.StatusOK || len(runtime.inputs) != 3 {
+		t.Fatalf("personal preview: %d %s", w.Code, w.Body)
+	}
+	signed, err := engine.VerifyPermissionToken(runtime.inputs[2].PermissionToken, knowledgePreviewTestKey)
+	if err != nil || !signed.PersonalZalo || !signed.DryRun || signed.ChannelID != personal.ID || signed.AgentKey != scope.AgentKey || !slices.Equal(signed.KnowledgeTags, scope.KnowledgeTags) || signed.ToolAllowed("lookup_order") {
+		t.Fatalf("personal sandbox scope: %+v, %v", signed, err)
 	}
 }
 

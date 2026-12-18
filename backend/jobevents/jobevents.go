@@ -254,7 +254,7 @@ func (d *Dispatcher) sendTo(ctx context.Context, spec Spec, job models.Job, ev E
 			outcome.Sent++
 		}
 		if d.Log != nil {
-			d.Log(job, row.ID, output.Type, recipient, msg.Subject, msg.Body, status, errMsg)
+			d.Log(job, row.ID, notifications.OutputChannelType(ctx, job.TenantID, output), recipient, msg.Subject, msg.Body, status, errMsg)
 		}
 	}
 	switch {

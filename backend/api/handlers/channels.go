@@ -463,7 +463,7 @@ func UpdateChannel(c *gin.Context) {
 				}
 			}
 			if gid, _ := merged["handover_alert_group_id"].(string); strings.TrimSpace(gid) != "" {
-				if err := validateAlertGroup(tenantID, strings.TrimSpace(gid), ""); err != nil {
+				if _, _, err := engine.ResolveInternalAlertGroup(c.Request.Context(), channel, strings.TrimSpace(gid), "", "", merged); err != nil {
 					c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_handover_alert_group", "details": err.Error()})
 					return
 				}
@@ -657,7 +657,7 @@ func validateAlertGroup(tenantID, groupID, channelID string) error {
 	if strings.TrimSpace(group.ZaloGroupID) == "" {
 		return fmt.Errorf("alert group has no linked Zalo group")
 	}
-	return nil
+	return db.CheckInternalZaloGroup(db.DB, tenantID, group.ZaloGroupID)
 }
 
 func DeleteChannel(c *gin.Context) {

@@ -15,13 +15,12 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/caselink"
-	"github.com/vietbui/chat-quality-agent/channels"
-	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/zaloimage"
 )
@@ -144,6 +143,7 @@ func (s *Service) Start(ctx context.Context) {
 			if time.Since(lastRetention) > 24*time.Hour {
 				s.ApplyVectorRetention(ctx)
 				ApplyMessageRetention(ctx, s.cfg.ChatMemory.MessageRetentionDays)
+				applyZaloRetention(ctx, s.cfg.ChatMemory.PersonalMessageRetentionDays, "personal_zalo_import")
 				lastRetention = time.Now()
 			}
 			select {
@@ -374,7 +374,7 @@ func finishWithoutInsight(ctx context.Context, sess models.ChatSession) error {
 // Case recording can copy the published summary. Hold the session lock
 // until it completes, so deletion can remove any copy it leaves behind.
 func (s *Service) recordPublishedCases(ctx context.Context, sess models.ChatSession, summarizedAt time.Time, msgs []models.Message, result SummaryResult) map[int]bool {
-	if IsPersonal(sess) || len(result.Issues) == 0 {
+	if sess.Source == models.ChatSessionSourceInternbot || len(result.Issues) == 0 {
 		return nil
 	}
 	var handled map[int]bool
@@ -401,35 +401,38 @@ func (s *Service) recordPublishedCases(ctx context.Context, sess models.ChatSess
 // did not become cases remain eligible for the general session alert.
 func (s *Service) recordCases(ctx context.Context, sess models.ChatSession, msgs []models.Message, r SummaryResult) map[int]bool {
 	handled := map[int]bool{}
-	if IsPersonal(sess) {
-		// Imported messages lack the OA webhook provenance required here.
+	if sess.Source == models.ChatSessionSourceInternbot || sess.SubjectType != "user" {
 		return handled
 	}
 	var ch models.Channel
-	if err := db.DB.WithContext(ctx).Select("id, metadata").Where("id = ?", sess.ChannelID).First(&ch).Error; err != nil {
+	if err := db.DB.WithContext(ctx).Select("id, tenant_id, metadata, channel_type, external_id, is_active").Where("id = ? AND tenant_id=?", sess.ChannelID, sess.TenantID).First(&ch).Error; err != nil {
 		return handled
 	}
 	if !customercases.EnabledFor(ch.Metadata) || sess.AgentType == "private" {
 		// The staff bot's sessions are staff talking to the bot.
 		return handled
 	}
-	if !customerMessagesVerified(msgs) {
+	if IsPersonal(sess) {
+		if ch.ChannelType != "personal_zalo_import" || !ch.IsActive || sess.AgentType != "public" || sess.SubjectID != sess.ZaloUserID || !personalzaloalerts.ApprovedPeer(ctx, ch, sess.SubjectID) {
+			return handled
+		}
+		if sess.ConversationID == "" {
+			sess.ConversationID = personalConversationID(db.DB.WithContext(ctx), sess.TenantID, sess.ChannelID, sess.SubjectType, sess.SubjectID)
+		}
+		msgs = verifiedPersonalEvidence(sess, ch, msgs)
+		if len(msgs) == 0 {
+			return handled
+		}
+	} else if ch.ChannelType != "zalo_oa" || !customerMessagesVerified(msgs) {
 		// A message whose Zalo signature was not checked (webhook mode log
 		// or off) may be forged: no case from it without staff reading it.
-		return handled
-	}
-	if sess.SubjectType == "group" {
-		// A group session mixes senders, and the summary does not say whose
-		// problem an issue is (it may be a guest's, not the group's). The bot
-		// records group complaints per sender during the chat; whatever it
-		// missed stays in the session alert for staff to sort out.
 		return handled
 	}
 	for i, is := range r.Issues {
 		if !caseIssue(is) {
 			continue
 		}
-		evidence := summaryComplaintEvidence(msgs, is.Evidence)
+		evidence := summaryComplaintEvidence(msgs, is.Evidence, IsPersonal(sess))
 		if len(evidence.Messages) == 0 {
 			// Leave unattributed findings in the existing session alert.
 			// A paraphrase can repeat a complaint already recorded live.
@@ -457,9 +460,32 @@ func (s *Service) recordCases(ctx context.Context, sess models.ChatSession, msgs
 	return handled
 }
 
+// Only authenticated, live customer DMs can provide personal case evidence.
+func verifiedPersonalEvidence(sess models.ChatSession, ch models.Channel, msgs []models.Message) []models.Message {
+	out := make([]models.Message, 0, len(msgs))
+	for _, m := range msgs {
+		if m.SenderType != "customer" {
+			continue
+		}
+		var raw struct {
+			Account string `json:"cqa_verified_personal_account"`
+			Sender  string `json:"sender_uid"`
+			Thread  string `json:"thread_id"`
+		}
+		if m.TenantID != sess.TenantID || sess.ConversationID == "" || m.ConversationID != sess.ConversationID || json.Unmarshal([]byte(m.RawData), &raw) != nil || raw.Account != ch.ExternalID || raw.Sender != sess.SubjectID || raw.Thread != sess.SubjectID {
+			return nil
+		}
+		if m.ContentType != "" && m.ContentType != "text" {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
 // summaryComplaintEvidence identifies one signed inbound source by an exact
 // excerpt. A summary cannot supply a case code or the content of a reply.
-func summaryComplaintEvidence(msgs []models.Message, excerpt string) caselink.Evidence {
+func summaryComplaintEvidence(msgs []models.Message, excerpt string, verifiedPersonal bool) caselink.Evidence {
 	excerpt = strings.Join(strings.Fields(excerpt), " ")
 	if utf8.RuneCountInString(excerpt) < 8 {
 		return caselink.Evidence{}
@@ -478,10 +504,14 @@ func summaryComplaintEvidence(msgs []models.Message, excerpt string) caselink.Ev
 				} `json:"message"`
 			} `json:"webhook"`
 		}
-		if json.Unmarshal([]byte(msg.RawData), &raw) != nil || !raw.Webhook.Verified {
-			continue
+		text := msg.Content
+		if !verifiedPersonal {
+			if json.Unmarshal([]byte(msg.RawData), &raw) != nil || !raw.Webhook.Verified {
+				continue
+			}
+			text = raw.Webhook.Message.Text
 		}
-		text := engine.RedactPersonalZaloSecrets(raw.Webhook.Message.Text)
+		text = engine.RedactPersonalZaloSecrets(text)
 		if !strings.Contains(strings.Join(strings.Fields(text), " "), excerpt) {
 			continue
 		}
@@ -556,7 +586,7 @@ func sessionMessages(ctx context.Context, sess models.ChatSession) ([]models.Mes
 	}
 	var msgs []models.Message
 	err := db.DB.WithContext(ctx).
-		Select("id, conversation_id, external_message_id, sender_type, sender_name, content, content_type, attachments, sent_at, raw_data").
+		Select("id, tenant_id, conversation_id, external_message_id, sender_type, sender_name, content, content_type, attachments, sent_at, raw_data").
 		Where("tenant_id = ? AND conversation_id = ? AND sent_at BETWEEN ? AND ?",
 			sess.TenantID, sess.ConversationID, from, to).
 		Order("sent_at ASC, id ASC").Limit(maxTranscriptMsgs).Find(&msgs).Error
@@ -946,8 +976,7 @@ func sessionAlertIssues(r SummaryResult, handled map[int]bool) []engine.SessionI
 	return serious
 }
 
-// notifyPersonalSessionIssues delivers a personal session's alert; tests
-// replace it.
+// Both Zalo surfaces use the configured destination or the channel default.
 var notifyPersonalSessionIssues = engine.NotifyPersonalSessionIssues
 
 func (s *Service) alertIssues(ctx context.Context, sess models.ChatSession, r SummaryResult, handled map[int]bool) {
@@ -956,7 +985,7 @@ func (s *Service) alertIssues(ctx context.Context, sess models.ChatSession, r Su
 		return
 	}
 	var ch models.Channel
-	if err := db.DB.WithContext(ctx).Where("id = ?", sess.ChannelID).First(&ch).Error; err != nil {
+	if err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id=?", sess.ChannelID, sess.TenantID).First(&ch).Error; err != nil {
 		log.Printf("[chat-memory] alert: load channel %s: %v", sess.ChannelID, err)
 		return
 	}
@@ -972,39 +1001,11 @@ func (s *Service) alertIssues(ctx context.Context, sess models.ChatSession, r Su
 		CustomerName: sess.CustomerName, CustomerCode: sess.CustomerCode, ChatGroup: groupName,
 		Summary: r.Summary, Issues: serious, SubjectType: sess.SubjectType, SubjectID: sess.SubjectID,
 	}
-	var sent bool
-	if IsPersonal(sess) {
-		// Personal Zalo and Internbot have no OA of their own: the alert goes
-		// to the configured recipient through their OA.
-		sent = notifyPersonalSessionIssues(ctx, alert)
-	} else {
-		var configured bool
-		sent, configured = engine.NotifyConfiguredZaloSessionIssues(ctx, alert)
-		if !configured {
-			adapter, err := channelAdapter(ch, s.cfg.EncryptionKey)
-			if err != nil {
-				log.Printf("[chat-memory] alert: adapter for channel %s: %v", ch.ID, err)
-				return
-			}
-			sent = engine.NotifySessionIssues(ctx, adapter, alert)
-		}
-	}
+	sent := notifyPersonalSessionIssues(ctx, alert)
 	if sent {
 		now := time.Now()
 		db.DB.Model(&models.ChatSession{}).Where("id = ?", sess.ID).Update("alerted_at", now)
 	}
-}
-
-func channelAdapter(ch models.Channel, encryptionKey string) (*channels.ZaloOAAdapter, error) {
-	credBytes, err := pkg.Decrypt(ch.CredentialsEncrypted, encryptionKey)
-	if err != nil {
-		return nil, err
-	}
-	var creds channels.ZaloOACredentials
-	if err := json.Unmarshal(credBytes, &creds); err != nil {
-		return nil, err
-	}
-	return zalotoken.NewAdapter(ch.ID, creds, encryptionKey), nil
 }
 
 // indexPending embeds and indexes summaries that are not in the index yet.
@@ -1319,20 +1320,19 @@ func profileByCustomerCode(ctx context.Context, tenantID, subjectType, customerC
 
 const messageDeleteBatch = 1000
 
-// ApplyMessageRetention deletes raw messages of Zalo OA chats older than
-// `days`, in small batches so the table is never locked for long. Only Zalo
-// OA conversations are touched (Facebook/other channels keep their own
-// rules). Session summaries, customer profiles, order records and the
-// conversation rows stay, so the customer's memory outlives the transcript.
-// Returns the number of messages deleted.
+// ApplyMessageRetention preserves the original OA retention scope.
 func ApplyMessageRetention(ctx context.Context, days int) int {
+	return applyZaloRetention(ctx, days, "zalo_oa")
+}
+
+func applyZaloRetention(ctx context.Context, days int, channelType string) int {
 	if days <= 0 || db.DB == nil {
 		return 0
 	}
 	cutoff := time.Now().AddDate(0, 0, -days)
 	zaloConversations := db.DB.Model(&models.Conversation{}).Select("conversations.id").
-		Joins("JOIN channels ON channels.id = conversations.channel_id").
-		Where("channels.channel_type = ?", "zalo_oa")
+		Joins("JOIN channels ON channels.id = conversations.channel_id AND channels.tenant_id=conversations.tenant_id").
+		Where("channels.channel_type = ?", channelType)
 	total := 0
 	for ctx.Err() == nil {
 		var ids []string

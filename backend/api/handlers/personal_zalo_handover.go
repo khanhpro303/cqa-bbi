@@ -35,9 +35,10 @@ func personalZaloHandoverRequested(text string) bool {
 }
 
 type personalZaloHandoverDestination struct {
-	channel models.Channel
-	id      string
-	isGroup bool
+	selection engine.ZaloStaffRecipient
+	channel   models.Channel
+	id        string
+	isGroup   bool
 }
 
 func resolvePersonalZaloHandoverDestination(ctx context.Context, tenantID, groupID, staffID string) (personalZaloHandoverDestination, error) {
@@ -54,6 +55,7 @@ func resolvePersonalZaloHandoverDestination(ctx context.Context, tenantID, group
 		selection = engine.ZaloStaffRecipient{Kind: "group", ID: groupID}
 	}
 	var err error
+	target.selection = selection
 	target.channel, target.id, target.isGroup, err = engine.ResolveZaloStaffRecipientChannel(ctx, tenantID, selection)
 	return target, err
 }

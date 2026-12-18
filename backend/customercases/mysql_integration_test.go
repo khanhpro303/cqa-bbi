@@ -378,6 +378,15 @@ func TestPersonalZaloCaseAlertSendsViaBotMySQL(t *testing.T) {
 		t.Fatalf("personal group delivery history: %+v (%v)", rows, err)
 	}
 
+	team := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, Name: "Personal team", ZaloGroupID: "201"}
+	create(&team)
+	other := alert
+	other.Channel = models.Channel{ID: pkg.NewUUID(), TenantID: tenant, ChannelType: "zalo_oa", IsActive: true}
+	other.PersonalZaloGroupID, other.GroupID = "", team.ID
+	if code := sendComplaintNotice(t.Context(), other.Channel, other); code != "" {
+		t.Fatalf("OA complaint to personal CRM: %s", code)
+	}
+	expectGroup("201")
 	alert.SourceGroupID = "202"
 	if !sendAlert(t.Context(), channel, alert) {
 		t.Fatal("expected the separate fallback group to receive the notice")

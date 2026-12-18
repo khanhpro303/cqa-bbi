@@ -244,12 +244,10 @@ onMounted(() => {
       const activeOAChannelIds = channelList
         .filter((channel) => channel.channel_type === 'zalo_oa' && channel.is_active)
         .map((channel) => channel.id)
-      const currentPersonalChannel = channelList.find((channel) =>
-        channel.channel_type === 'personal_zalo_import' && channel.is_active && channel.id === props.channelId)
-      const activePersonalChannelIds = currentPersonalChannel ? [currentPersonalChannel.id] : []
-      const staffRows = (Array.isArray(staff.data) ? staff.data : []).filter((member) =>
-        !currentPersonalChannel || member.channel_id !== currentPersonalChannel.id ||
-        member.zalo_user_id !== currentPersonalChannel.external_id)
+      const personal = channelList.filter(channel => channel.channel_type === 'personal_zalo_import' && channel.is_active)
+      const activePersonalChannelIds = personal.map(channel => channel.id)
+      const staffRows = (Array.isArray(staff.data) ? staff.data : []).filter(member =>
+        !personal.some(channel => member.channel_id === channel.id && member.zalo_user_id === channel.external_id))
       staffOptions.value = personalZaloHandoverStaffOptions(staffRows, activeOAChannelIds, activePersonalChannelIds)
     } catch {
       staffOptions.value = []

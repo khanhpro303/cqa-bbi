@@ -24,7 +24,7 @@ import (
 // is not done when the deadline comes (casework queues both). Messages go privately
 // to the assigner on the channel chosen when the batch was created.
 
-var errDongNghiepNoManagerOA = errors.New("người giao chưa có Zalo trong whitelist của OA đang bật")
+var errDongNghiepNoManagerOA = errors.New("người giao chưa có liên kết nhân viên trên kênh Zalo đang bật")
 
 type dongNghiepManagerCard struct {
 	work    models.CustomerCase

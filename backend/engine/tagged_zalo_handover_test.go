@@ -138,6 +138,12 @@ func TestMySQLFirstTaggedZaloStaff(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Cleanup(func() { db.DB.Where("channel_id=?", personal.ID).Delete(&models.PersonalZaloThreadApproval{}) })
+	for _, uid := range []string{lan, hau} {
+		if err := db.DB.Create(&models.PersonalZaloThreadApproval{ChannelID: personal.ID, AccountExternalID: personal.ExternalID, ThreadType: "user", ThreadID: uid, Present: true, Status: "approved", FirstSeenAt: now}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, tc := range []struct {
 		name    string
 		channel models.Channel
@@ -234,7 +240,9 @@ func TestMySQLFirstTaggedZaloStaff(t *testing.T) {
 			ExternalID: "103", Metadata: "{}", IsActive: true, CredentialsEncrypted: []byte("fixture")}
 		fallbackStaff := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: target.ID,
 			ZaloUserID: "304", Name: "Fallback", Status: "active"}
-		for _, fixture := range []any{&target, &fallbackStaff} {
+		approval := models.PersonalZaloThreadApproval{ChannelID: target.ID, AccountExternalID: target.ExternalID, ThreadType: "user", ThreadID: fallbackStaff.ZaloUserID, Status: "approved", Present: true, FirstSeenAt: time.Now()}
+		t.Cleanup(func() { db.DB.Where("channel_id=?", target.ID).Delete(&models.PersonalZaloThreadApproval{}) })
+		for _, fixture := range []any{&target, &fallbackStaff, &approval} {
 			if err := db.DB.Create(fixture).Error; err != nil {
 				t.Fatal(err)
 			}
