@@ -1126,6 +1126,9 @@
             <div class="text-caption text-grey mt-2">Đang đối chiếu thành viên với CRM...</div>
           </div>
           <template v-else-if="personalMembersDetail">
+            <v-alert v-if="personalMembersRefreshFailed" type="warning" variant="tonal" density="compact" class="mb-4">
+              Chưa thể cập nhật thành viên Zalo. Đang hiển thị danh sách lần trước.
+            </v-alert>
             <v-alert
               v-if="personalMembersDetail.status === 'partial'"
               type="warning"
@@ -1187,10 +1190,10 @@
               <v-list-item v-for="member in personalMembersDetail.members" :key="member.id">
                 <template #prepend>
                   <v-avatar size="32" aria-hidden="true">
-                    <v-img v-if="member.role === 'staff' && member.avatar" :src="member.avatar" alt="" cover referrerpolicy="no-referrer">
+                    <v-img v-if="member.avatar" :src="member.avatar" alt="" cover referrerpolicy="no-referrer">
                       <template #error>
                         <div class="d-flex align-center justify-center fill-height">
-                          <v-icon color="blue">mdi-badge-account-outline</v-icon>
+                          <v-icon :color="personalMemberRoleColor(member.role)">{{ personalMemberRoleIcon(member.role) }}</v-icon>
                         </div>
                       </template>
                     </v-img>
@@ -1806,7 +1809,7 @@ import { useUserStore } from '../stores/users'
 import { useChannelStore } from '../stores/channels'
 import { useAuthStore } from '../stores/auth'
 import api from '../api'
-import { useTenantEventRefresh } from '../composables/useTenantEvents'
+import { useQueuedRefresh, useTenantEvents } from '../composables/useTenantEvents'
 import ProductGroupRequiredModal from '../components/erp-permissions/ProductGroupRequiredModal.vue'
 import CampaignList from '../components/crm-campaigns/CampaignList.vue'
 import CampaignDashboard from '../components/crm-campaigns/CampaignDashboard.vue'
@@ -1984,6 +1987,7 @@ const personalMemberCountRequests = ref<string[]>([])
 const personalMembersDialog = ref(false)
 const activePersonalGroup = ref<any>(null)
 const personalMembersDetail = ref<PersonalMemberDetail | null>(null)
+const personalMembersRefreshFailed = ref(false)
 const loadingPersonalMembers = ref(false)
 let personalMemberCountsRequest = 0
 let personalMembersRequest = 0
@@ -2027,27 +2031,37 @@ function personalMemberRoleIcon(role: PersonalMemberRole) {
   return 'mdi-account-question-outline'
 }
 
-async function openPersonalMembersDialog(group: any, event?: MouseEvent) {
-  const request = ++personalMembersRequest
-  const tenant = tenantId.value
+function openPersonalMembersDialog(group: any, event?: MouseEvent) {
   personalMembersTrigger = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null
   activePersonalGroup.value = group
   personalMembersDetail.value = null
+  personalMembersRefreshFailed.value = false
   loadingPersonalMembers.value = true
   personalMembersDialog.value = true
+  void fetchPersonalMembers(group)
+}
+
+async function fetchPersonalMembers(group: { id: string }) {
+  const request = ++personalMembersRequest
+  const tenant = tenantId.value
+  const isCurrent = () => request === personalMembersRequest && personalMembersDialog.value &&
+    tenantId.value === tenant && activePersonalGroup.value?.id === group.id
   try {
     const { data } = await api.get<PersonalMemberDetail>(`/tenants/${tenant}/crm/groups/${group.id}/personal-members`)
-    if (request !== personalMembersRequest || !personalMembersDialog.value || tenantId.value !== tenant || activePersonalGroup.value?.id !== group.id) return
+    if (!isCurrent()) return
+    personalMembersRefreshFailed.value = false
     personalMembersDetail.value = { ...data, members: Array.isArray(data?.members) ? data.members : [] }
-  } catch {
-    if (request !== personalMembersRequest || !personalMembersDialog.value || tenantId.value !== tenant || activePersonalGroup.value?.id !== group.id) return
+  } catch (err) {
+    if (!isCurrent()) return
+    const status = (err as { response?: { status?: number } })?.response?.status
+    personalMembersRefreshFailed.value = !!personalMembersDetail.value?.members.length && (!status || status >= 500)
+    if (personalMembersRefreshFailed.value) return
     personalMembersDetail.value = {
-      group_id: group.id, total: personalMemberCounts.value[group.id]?.total ?? null,
-      captured_at: personalMemberCounts.value[group.id]?.captured_at, status: 'unavailable',
+      group_id: group.id, total: null, status: 'unavailable',
       staff_count: 0, customer_count: 0, unverified_count: 0, members: [],
     }
   } finally {
-    if (request === personalMembersRequest && activePersonalGroup.value?.id === group.id) loadingPersonalMembers.value = false
+    if (isCurrent()) loadingPersonalMembers.value = false
   }
 }
 
@@ -2241,14 +2255,20 @@ const pendingApprovalCount = computed(() => {
 
 // Available members to add to active group
 const whitelistStaff = ref<any[]>([])
+let whitelistRequest = 0
 async function fetchWhitelistStaff(channelId?: string) {
+  const request = ++whitelistRequest
+  const tenant = tenantId.value
   try {
-    const url = channelId 
-      ? `/tenants/${tenantId.value}/zalo-whitelist?channel_id=${channelId}`
-      : `/tenants/${tenantId.value}/zalo-whitelist`
+    const url = channelId
+      ? `/tenants/${tenant}/zalo-whitelist?channel_id=${channelId}`
+      : `/tenants/${tenant}/zalo-whitelist`
     const { data } = await api.get(url)
+    if (request !== whitelistRequest || tenant !== tenantId.value || !membersDialog.value || activeGroup.value?.channel_id !== channelId) return
     whitelistStaff.value = data || []
   } catch (err) {
+    if (request !== whitelistRequest || tenant !== tenantId.value || !membersDialog.value) return
+    whitelistStaff.value = []
     console.error('Failed to fetch Zalo whitelist', err)
   }
 }
@@ -2257,6 +2277,11 @@ const availableEmployees = computed(() => {
   if (!activeGroup.value || !whitelistStaff.value) return []
   const existingIds = new Set(activeGroup.value.employees?.map((e: any) => e.id) || [])
   return whitelistStaff.value.filter((s: any) => s.status === 'active' && !existingIds.has(s.id))
+})
+
+watch(availableEmployees, employees => {
+  const selected = selectedEmployeeToAdd.value
+  if (selected) selectedEmployeeToAdd.value = employees.find(employee => employee.id === selected.id) ?? null
 })
 
 const liveCustomerZaloIds = computed(() => new Set(liveCustomers.value.map(c => c.zalo_user_id).filter(Boolean)))
@@ -2360,7 +2385,6 @@ onMounted(async () => {
   window.addEventListener('crm-data-updated', fetchCustomers)
   await userStore.fetchUsers(tenantId.value)
   if (authStore.canView('channels')) await channelStore.fetchChannels(tenantId.value)
-  await fetchWhitelistStaff()
   await fetchGroups()
   await fetchCustomers()
   await fetchCustomerCodes()
@@ -2378,7 +2402,7 @@ onUnmounted(() => {
   window.removeEventListener('crm-data-updated', fetchCustomers)
 })
 
-useTenantEventRefresh(() => tenantId.value, 'crm_group_members_updated', async () => {
+const refreshGroupMembers = useQueuedRefresh(async () => {
   if (!canViewCRM.value) return
   const group = activeGroup.value
   const requests = [fetchGroups(true)]
@@ -2388,7 +2412,24 @@ useTenantEventRefresh(() => tenantId.value, 'crm_group_members_updated', async (
   await Promise.all(requests)
 })
 
-useTenantEventRefresh(() => tenantId.value, 'crm_personal_zalo_groups_updated', async () => {
+const refreshWhitelist = useQueuedRefresh(async () => {
+  if (!canViewCRM.value) return
+  const requests = []
+  if (personalMembersDialog.value && activePersonalGroup.value) requests.push(fetchPersonalMembers(activePersonalGroup.value))
+  if (membersDialog.value && activeGroup.value) requests.push(fetchWhitelistStaff(activeGroup.value.channel_id))
+  await Promise.all(requests)
+})
+
+useTenantEvents(() => tenantId.value, event => {
+  if (event === 'crm_group_members_updated') refreshGroupMembers()
+  if (event === 'crm_personal_zalo_groups_updated') personalRosterRevision.value++
+  if (event === 'zalo_whitelist_updated') {
+    refreshWhitelist()
+    if (membersDialog.value) refreshGroupMembers()
+  }
+}, () => {
+  refreshGroupMembers()
+  refreshWhitelist()
   personalRosterRevision.value++
 })
 
@@ -2906,6 +2947,7 @@ async function fetchLiveMembers(groupId: string, background = false) {
 
 function openManageMembersDialog(g: any) {
   activeGroup.value = g
+  whitelistStaff.value = []
   selectedEmployeeToAdd.value = null
   selectedCustomerToAdd.value = null
   memberTab.value = 'employees'
@@ -2975,20 +3017,18 @@ async function rejectGroupInvite(zaloUserID: string) {
 }
 
 async function addGroupEmployee() {
-  if (!selectedEmployeeToAdd.value || !activeGroup.value) return
+  const group = activeGroup.value
+  const employee = selectedEmployeeToAdd.value
+  if (!employee || !group) return
   try {
-    await api.post(`/tenants/${tenantId.value}/crm/groups/${activeGroup.value.id}/members`, {
-      employee_ids: [selectedEmployeeToAdd.value.id]
+    await api.post(`/tenants/${tenantId.value}/crm/groups/${group.id}/members`, {
+      employee_ids: [employee.id]
     })
-    
-    // Update local state
-    if (!activeGroup.value.employees) activeGroup.value.employees = []
-    activeGroup.value.employees.push(selectedEmployeeToAdd.value)
-    selectedEmployeeToAdd.value = null
+    if (membersDialog.value && activeGroup.value?.id === group.id && selectedEmployeeToAdd.value?.id === employee.id) {
+      selectedEmployeeToAdd.value = null
+    }
     showSnack('Đã thêm nhân viên vào nhóm', 'success')
-    await fetchWhitelistStaff(activeGroup.value.channel_id)
-    await fetchGroups() // reload values
-    await fetchLiveMembers(activeGroup.value.id)
+    refreshGroupMembers()
   } catch (err) {
     showSnack('Lỗi thêm nhân viên', 'error')
   }

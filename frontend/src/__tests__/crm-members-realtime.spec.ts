@@ -264,7 +264,7 @@ it('refreshes the group count and open member dialog after an addition and after
   window.dispatchEvent(new Event('online'))
   await flushPromises()
   expect(original.signal.aborted).toBe(true)
-  expect(streams).toHaveLength(4)
+  expect(streams).toHaveLength(2)
   expect(wrapper.text()).toContain('Khách mới')
   expect(wrapper.text()).toContain('Zalo ID: zalo-user')
   expect(wrapper.text()).not.toContain('Đã thêm vào CRM')
@@ -611,7 +611,143 @@ it('shows the Zalo roster count and clears hidden filters when the roster is col
   expect(toggle.attributes('aria-expanded')).toBe('true')
 })
 
+function mockWhitelistEvents() {
+  const streams: ReadableStreamDefaultController<Uint8Array>[] = []
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  vi.stubGlobal('fetch', vi.fn(async () => ({
+    ok: true, body: new ReadableStream<Uint8Array>({ start(controller) { streams.push(controller) } }),
+  })))
+  return () => streams.at(-1)!.enqueue(new TextEncoder().encode('event: zalo_whitelist_updated\ndata: {}\n\n'))
+}
+
+it('refreshes the employee picker for the open channel even while a member is being added', async () => {
+  const group = { id: 'oa-group', name: 'Nhóm OA', channel_id: 'oa', employees: [] }
+  const employee = { id: 'staff', name: 'Nhân viên A', status: 'active' }
+  let options = [employee]
+  const signal = mockWhitelistEvents()
+  vi.mocked(api.get).mockClear().mockImplementation(async url => {
+    if (url.endsWith('/crm/groups')) return { data: [group] }
+    if (url.endsWith('/zalo-whitelist?channel_id=oa')) return { data: options }
+    return { data: [] }
+  })
+  let finishAdd!: () => void
+  vi.mocked(api.post).mockImplementationOnce(async () => {
+    await new Promise<void>(resolve => { finishAdd = resolve })
+    return { data: {} }
+  })
+  const picker = defineComponent({
+    props: ['items', 'modelValue', 'placeholder'], emits: ['update:modelValue'], setup: () => () => h('div'),
+  })
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'admin', permissions: {} }
+  wrapper = mount(CRM, {
+    global: { plugins: [pinia], mocks: { $t: (key: string) => key }, stubs: { ...stubs, VAutocomplete: picker }, renderStubDefaultSlot: true },
+  })
+  await flushPromises()
+  await wrapper.get('[title="Quản lý thành viên"]').trigger('click')
+  await flushPromises()
+  const select = wrapper.findAllComponents(picker).find(c => c.props('placeholder') === 'Tìm và chọn nhân viên...')!
+  expect(select.props('items')).toEqual([employee])
+  select.vm.$emit('update:modelValue', employee)
+  await wrapper.vm.$nextTick()
+  await wrapper.findAll('button').find(b => b.text() === 'Thêm' && b.attributes('disabled') === undefined)!.trigger('click')
+  expect(api.post).toHaveBeenCalledWith('/tenants/tenant/crm/groups/oa-group/members', { employee_ids: ['staff'] })
+  options = [{ ...employee, id: 'other', name: 'Nhân viên B' }]
+  signal()
+  await flushPromises()
+  expect(select.props('items')).toEqual(options)
+  expect(select.props('modelValue')).toBeNull()
+  finishAdd()
+  await flushPromises()
+  expect(group.employees).toEqual([])
+  expect(api.get).not.toHaveBeenCalledWith('/tenants/tenant/zalo-whitelist')
+})
+
+it('keeps Zalo profile photos visible as the open roster changes roles on whitelist updates and reconnect', async () => {
+  const group = { id: 'personal', name: 'Nhóm A', zalo_group_id: '9001', channel: { channel_type: 'personal_zalo_import' } }
+  let staff = false
+  let reads = 0
+  let release: (() => void) | undefined
+  let delay = false
+  let errorStatus = 0
+  vi.mocked(api.get).mockImplementation(async url => {
+    if (url.endsWith('/crm/groups')) return { data: [group] }
+    if (url.endsWith('/personal/member-counts')) return { data: { groups: [{ group_id: 'personal', total: 2, status: 'ready' }] } }
+    if (!url.endsWith('/personal/personal-members')) return { data: [] }
+    reads++
+    if (errorStatus) throw { response: { status: errorStatus } }
+    const data = {
+      group_id: group.id, status: 'ready', total: 2,
+      staff_count: Number(staff), customer_count: 1, unverified_count: Number(!staff),
+      members: [
+        { id: '1', name: staff ? 'Nhân viên mới' : 'Chưa nhận diện', role: staff ? 'staff' : 'unverified', avatar: 'https://example.test/one.jpg' },
+        { id: '2', name: 'Khách', role: 'customer', avatar: 'https://example.test/customer.jpg' },
+      ],
+    }
+    if (delay) await new Promise<void>(resolve => { release = resolve })
+    return { data }
+  })
+  const signal = mockWhitelistEvents()
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'admin', permissions: {} }
+  const listItem = defineComponent({
+    setup: (_, { slots }) => () => h('div', [slots.prepend?.(), slots.default?.(), slots.append?.()]),
+  })
+  wrapper = mount(CRM, {
+    global: { plugins: [pinia], mocks: { $t: (key: string) => key }, stubs: { ...stubs, VListItem: listItem }, renderStubDefaultSlot: true },
+  })
+  await flushPromises()
+  const trigger = wrapper.get('[aria-label="Xem 2 thành viên Zalo của Nhóm A"]')
+  await trigger.trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('1 Chưa xác minh')
+  expect(wrapper.find('[src="https://example.test/one.jpg"]').exists()).toBe(true)
+  expect(wrapper.find('[src="https://example.test/customer.jpg"]').exists()).toBe(true)
+  delay = true
+  staff = true
+  signal()
+  await flushPromises()
+  expect(reads).toBe(2)
+  expect(wrapper.text()).toContain('1 Chưa xác minh')
+  expect(wrapper.text()).not.toContain('Đang đối chiếu')
+  signal()
+  signal()
+  await flushPromises()
+  expect(reads).toBe(2)
+  delay = false
+  release!()
+  await flushPromises()
+  expect(reads).toBe(3)
+  expect(wrapper.text()).toContain('1 Nhân viên')
+  expect(wrapper.text()).toContain('0 Chưa xác minh')
+  expect(wrapper.text()).toContain('Nhân viên mới')
+  expect(wrapper.find('[src="https://example.test/one.jpg"]').exists()).toBe(true)
+
+  staff = false
+  window.dispatchEvent(new Event('online'))
+  await flushPromises()
+  expect(wrapper.text()).toContain('1 Chưa xác minh')
+  expect(wrapper.find('[src="https://example.test/one.jpg"]').exists()).toBe(true)
+  expect(reads).toBe(4)
+  errorStatus = 503
+  signal()
+  await flushPromises()
+  expect(wrapper.text()).toContain('1 Chưa xác minh')
+  expect(wrapper.text()).toContain('Đang hiển thị danh sách lần trước')
+  errorStatus = 403
+  signal()
+  await flushPromises()
+  expect(wrapper.find('[src="https://example.test/customer.jpg"]').exists()).toBe(false)
+  expect(wrapper.find('[src="https://example.test/one.jpg"]').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('1 Chưa xác minh')
+  await wrapper.findAll('button').find(button => button.text() === 'Đóng')!.trigger('click')
+  signal()
+  await flushPromises()
+  expect(reads).toBe(6)
+})
+
 it('shows live personal Zalo totals and opens the read-only CRM identity breakdown', async () => {
+  vi.mocked(api.get).mockClear()
   const groups = [
     { id: 's062', name: 'S062 - LS22', zalo_group_id: '9001', channel: { channel_type: 'personal_zalo_import', name: 'karien đoàn' } },
     { id: 's079', name: 'S079 - Tài Đạt', zalo_group_id: '9002', channel: { channel_type: 'personal_zalo_import', name: 'karien đoàn' } },
@@ -693,7 +829,10 @@ it('shows live personal Zalo totals and opens the read-only CRM identity breakdo
   expect(wrapper.text()).toContain('Khách chưa xác minh')
   const staffAvatar = wrapper.get('img[src="https://example.test/staff.jpg"]')
   expect(staffAvatar.attributes('alt')).toBe('')
-  expect(wrapper.find('[src="https://example.test/other.jpg"]').exists()).toBe(false)
+  const unverifiedAvatar = wrapper.get('img[src="https://example.test/other.jpg"]')
+  expect(unverifiedAvatar.attributes('referrerpolicy')).toBe('no-referrer')
+  await unverifiedAvatar.trigger('error')
+  expect(wrapper.findAll('.member-image').some(image => image.text() === 'mdi-account-question-outline')).toBe(true)
   expect(wrapper.findAll('v-avatar-stub').some(avatar => avatar.text() === 'mdi-badge-account-outline')).toBe(true)
   await staffAvatar.trigger('error')
   expect(wrapper.get('.member-image').text()).toContain('mdi-badge-account-outline')

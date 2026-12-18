@@ -79,8 +79,16 @@ export function useTenantEvents(tenantId: () => string, onEvent: (event: string)
 }
 
 // Refresh a REST snapshot on a matching signal and whenever the stream opens.
-// A signal during a refresh queues one more snapshot after that request ends.
 export function useTenantEventRefresh(tenantId: () => string, event: string, refresh: () => Promise<void>) {
+  const schedule = useQueuedRefresh(refresh)
+  useTenantEvents(tenantId, (name) => {
+    if (name === event) schedule()
+  }, schedule)
+}
+
+// Keep independent refresh queues when several events share one stream.
+// A signal during a refresh queues one more snapshot after that request ends.
+export function useQueuedRefresh(refresh: () => Promise<void>) {
   let refreshing = false
   let pending = false
 
@@ -98,9 +106,6 @@ export function useTenantEventRefresh(tenantId: () => string, event: string, ref
     }
   }
 
-  const schedule = () => { void refreshLatest() }
-  useTenantEvents(tenantId, (name) => {
-    if (name === event) schedule()
-  }, schedule)
   onUnmounted(() => { pending = false })
+  return () => { void refreshLatest() }
 }
