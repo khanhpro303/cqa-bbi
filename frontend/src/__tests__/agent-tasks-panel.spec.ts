@@ -160,6 +160,14 @@ describe('AgentTaskAnswer', () => {
     expect(wrapper.emitted('notify')?.[1]).toEqual(['at_answer_conflict', 'error'])
   })
 
+  it('shows approve and reject only to the person who gave the task or the owner', () => {
+    const other = mount(AgentTaskAnswer, { props: { tenantId: 'tenant-1', task: task({ ...waiting, can_decide: false }), canEdit: true }, global, shallow: true })
+    expect(other.find('[data-testid="task-approve"]').exists()).toBe(false)
+    expect(other.find('[data-testid="task-approve-owner-only"]').exists()).toBe(true)
+    const assigner = mount(AgentTaskAnswer, { props: { tenantId: 'tenant-1', task: task({ ...waiting, can_decide: true }), canEdit: true }, global, shallow: true })
+    expect(assigner.find('[data-testid="task-approve"]').exists()).toBe(true)
+  })
+
   it('refuses approval when the server did not provide an approval id', async () => {
     const withoutID = task({ ...waiting, question: { ...waiting.question!, action: { tool: 'send_email', summary: 'Gửi email' } as any } })
     const wrapper = mount(AgentTaskAnswer, { props: { tenantId: 'tenant-1', task: withoutID, canEdit: true }, global, shallow: true })

@@ -172,6 +172,9 @@ type agentTaskView struct {
 	CreatedAt time.Time           `json:"created_at"`
 	UpdatedAt time.Time           `json:"updated_at"`
 	EndedAt   *time.Time          `json:"ended_at,omitempty"`
+	// CanDecide: the viewer may approve or reject the action the task waits
+	// on (agentTaskDecides).
+	CanDecide bool `json:"can_decide"`
 }
 
 type agentTaskEventView struct {
@@ -188,6 +191,22 @@ type agentTaskEventView struct {
 type agentTaskNames struct {
 	agents map[string]agents.Agent
 	users  map[string]string
+	// viewer / viewerRole are who reads the views (for CanDecide).
+	viewer, viewerRole string
+}
+
+// agentTaskDecides is who approves or rejects an action an agent wants to
+// take (an email): the person who gave the task tree, for whom the agent
+// works, or the workspace owner. Other colleagues follow the tree but do
+// not send in that person's place.
+func agentTaskDecides(t models.AgentTask, userID, role string) bool {
+	return userID != "" && (role == "owner" || t.CreatedBy == userID)
+}
+
+// forViewer names who reads the views.
+func (n agentTaskNames) forViewer(c *gin.Context) agentTaskNames {
+	n.viewer, n.viewerRole = middleware.GetUserID(c), middleware.GetTenantRole(c)
+	return n
 }
 
 func loadAgentTaskNames(ctx context.Context, tenantID string, userIDs []string) agentTaskNames {
@@ -232,6 +251,7 @@ func (n agentTaskNames) view(t models.AgentTask) agentTaskView {
 		Inputs: t.Inputs, Status: t.Status, Result: t.Result, Error: t.Error, Runs: t.Runs, BudgetUSD: t.BudgetUSD, SpentUSD: t.SpentUSD,
 		Agent: n.ref(agenttask.AssignerAgent, t.AgentID), Assigner: n.ref(t.AssignerKind, t.AssignerID),
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, EndedAt: t.EndedAt,
+		CanDecide: agentTaskDecides(t, n.viewer, n.viewerRole),
 	}
 	if q, ok := agenttask.ReadQuestion(t.Question); ok {
 		if q.Action != nil {
@@ -297,7 +317,7 @@ func (a AgentTasksAPI) list(c *gin.Context) {
 		agentTaskError(c, err)
 		return
 	}
-	names := loadAgentTaskNames(c.Request.Context(), tenantID, agentTaskUserIDs(tasks, nil))
+	names := loadAgentTaskNames(c.Request.Context(), tenantID, agentTaskUserIDs(tasks, nil)).forViewer(c)
 	out := make([]agentTaskView, len(tasks))
 	for i, t := range tasks {
 		out[i] = names.view(t)
@@ -315,7 +335,7 @@ func (a AgentTasksAPI) inbox(c *gin.Context) {
 		agentTaskError(c, err)
 		return
 	}
-	names := loadAgentTaskNames(c.Request.Context(), tenantID, agentTaskUserIDs(tasks, nil))
+	names := loadAgentTaskNames(c.Request.Context(), tenantID, agentTaskUserIDs(tasks, nil)).forViewer(c)
 	out := make([]agentTaskView, len(tasks))
 	for i, t := range tasks {
 		out[i] = names.view(t)
@@ -387,7 +407,7 @@ func (a AgentTasksAPI) create(c *gin.Context) {
 	if agentTaskWake != nil {
 		agentTaskWake(tenantID, t.ID)
 	}
-	c.JSON(http.StatusCreated, gin.H{"task": loadAgentTaskNames(ctx, tenantID, []string{userID}).view(t)})
+	c.JSON(http.StatusCreated, gin.H{"task": loadAgentTaskNames(ctx, tenantID, []string{userID}).forViewer(c).view(t)})
 }
 
 // get returns the whole tree of the task: its tasks, history and files.
@@ -429,7 +449,7 @@ func (a AgentTasksAPI) get(c *gin.Context) {
 		agentTaskError(c, err)
 		return
 	}
-	names := loadAgentTaskNames(ctx, tenantID, agentTaskUserIDs(tree, events))
+	names := loadAgentTaskNames(ctx, tenantID, agentTaskUserIDs(tree, events)).forViewer(c)
 	views := make([]agentTaskView, len(tree))
 	for i, x := range tree {
 		x.Result = byID[x.ID]
@@ -472,6 +492,18 @@ func (a AgentTasksAPI) answer(c *gin.Context) {
 	id := c.Param("taskId")
 	text := strings.TrimSpace(req.Text)
 	store := AgentTaskStore()
+	if req.Decision != "" {
+		t, err := store.Get(ctx, tenantID, id)
+		if err != nil {
+			agentTaskError(c, err)
+			return
+		}
+		if !agentTaskDecides(t, userID, middleware.GetTenantRole(c)) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "agent_task_decision_forbidden",
+				"message": "Chỉ người giao việc hoặc chủ tài khoản duyệt được thao tác này."})
+			return
+		}
+	}
 	var err error
 	if req.Decision == "approve" {
 		box := agentTaskToolbox

@@ -7,7 +7,10 @@
 
     <template v-if="canEdit">
       <!-- An action the agent wants to take: run only once a person approves -->
-      <div v-if="question.kind === 'approval'" class="mt-3">
+      <div v-if="question.kind === 'approval' && task.can_decide === false" class="text-caption text-medium-emphasis mt-2" data-testid="task-approve-owner-only">
+        {{ $t('at_approve_owner_only') }}
+      </div>
+      <div v-else-if="question.kind === 'approval'" class="mt-3">
         <v-text-field
           v-model="note"
           :label="$t('at_answer_note')"
@@ -125,7 +128,7 @@ async function send(body: { text?: string, decision?: string, budget_usd?: numbe
     emit('answered', props.task.id)
   } catch (err) {
     const status = (err as { response?: { status?: number } })?.response?.status
-    emit('notify', t(status === 409 ? 'at_answer_conflict' : 'at_answer_failed'), 'error')
+    emit('notify', t(status === 409 ? 'at_answer_conflict' : status === 403 ? 'at_approve_owner_only' : 'at_answer_failed'), 'error')
     if (status === 409) emit('answered', props.task.id)
   } finally {
     busy.value = ''

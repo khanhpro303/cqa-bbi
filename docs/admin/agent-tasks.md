@@ -21,7 +21,8 @@ việc con cho" độc lập với thành viên Bộ điều phối.
 
 | Vai | Làm được |
 | --- | --- |
-| Người có quyền AI Agents (ghi) | Giao việc, trả lời câu hỏi, duyệt email, nâng ngân sách, dừng, xóa |
+| Người có quyền AI Agents (ghi) | Giao việc, trả lời câu hỏi, nâng ngân sách, dừng, xóa |
+| Người giao việc gốc của cây, hoặc chủ | Duyệt / từ chối email agent soạn (người khác chỉ xem, API trả 403) |
 | Người có quyền AI Agents (đọc) | Xem cây việc, lịch sử, tải file |
 | Chủ / admin | Thêm: sửa **Giới hạn**; mở phiên chạy ở tab Phiên agent |
 | Agent nhận việc | Agent đang bật, runtime Native, phục vụ nhân viên (không phải bán hàng, không phải khách) |

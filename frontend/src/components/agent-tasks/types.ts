@@ -42,6 +42,8 @@ export interface AgentTask {
   created_at: string
   updated_at: string
   ended_at?: string
+  /** The viewer may approve or reject the held action: the person who gave the tree, or the owner. */
+  can_decide?: boolean
 }
 
 export interface TaskEvent {

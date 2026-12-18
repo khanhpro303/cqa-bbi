@@ -115,3 +115,19 @@ func TestAgentTaskExecUsesPrivateERPGrant(t *testing.T) {
 		t.Fatalf("the runtime must stay disabled when ERP policy cannot load, runs = %d, error = %v", runs, err)
 	}
 }
+
+// Only the person who gave the tree, or the owner, approves what its agents
+// want to send; colleagues with AI Agents rights still follow the tree.
+func TestAgentTaskDecides(t *testing.T) {
+	task := models.AgentTask{CreatedBy: "giao-viec"}
+	for _, tc := range []struct {
+		user, role string
+		want       bool
+	}{
+		{"giao-viec", "member", true}, {"chu", "owner", true}, {"dong-nghiep", "admin", false}, {"dong-nghiep", "member", false}, {"", "owner", false},
+	} {
+		if got := agentTaskDecides(task, tc.user, tc.role); got != tc.want {
+			t.Errorf("%s/%s decides = %t, want %t", tc.user, tc.role, got, tc.want)
+		}
+	}
+}
