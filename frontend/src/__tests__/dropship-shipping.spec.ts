@@ -66,6 +66,7 @@ describe('shipping catalog helpers', () => {
 
   it('accepts shop order codes and rejects anything else', () => {
     expect(orderCodePattern.test('DHWS060343')).toBe(true)
+    expect(orderCodePattern.test('ĐH000016')).toBe(true)
     expect(orderCodePattern.test('DH/2026-01.5')).toBe(true)
     expect(orderCodePattern.test('-DH1')).toBe(false)
     expect(orderCodePattern.test('DH"1')).toBe(false)

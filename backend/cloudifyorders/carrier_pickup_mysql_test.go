@@ -15,7 +15,7 @@ import (
 // through the TB3 outbox, unless the order is on a delivery list.
 func TestCarrierPickupNoticeMySQL(t *testing.T) {
 	database := testDatabase(t)
-	if err := database.AutoMigrate(&models.CachedCustomer{}); err != nil {
+	if err := database.AutoMigrate(&models.CachedCustomer{}, &models.CloudifyOrderExportSnapshot{}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()

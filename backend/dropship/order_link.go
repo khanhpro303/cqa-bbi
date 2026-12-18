@@ -3,6 +3,7 @@ package dropship
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 
@@ -26,6 +27,15 @@ var (
 	errOrderCustomerUnknown  = &Fault{409, "dropship_order_customer_unknown"}
 	errOrderCustomerMismatch = &Fault{409, "dropship_order_customer_mismatch"}
 )
+
+// orderCodeRef is a shop order code: Cloudify's own ("ĐH000016",
+// "DHWS060343") or a code staff typed. Letters of any script, digits and
+// plain separators, at most 64 characters like the order_code column.
+var orderCodeRef = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._/-]{0,63}$`)
+
+func validOrderCode(code string) bool {
+	return orderCodeRef.MatchString(code)
+}
 
 // pickedUp: the carrier has the parcel and it is on its way to the customer.
 func pickedUp(phase string) bool {
@@ -74,7 +84,7 @@ func (s *Service) orderFetcher(tenant string) cloudifyorders.Fetcher {
 // findOrder reads the Cloudify order with this code.
 func (s *Service) findOrder(ctx context.Context, tenant, code string) (cloudifyorders.LinkedOrder, error) {
 	code = strings.TrimSpace(code)
-	if code == "" || len(code) > 64 || !safeRef.MatchString(code) {
+	if !validOrderCode(code) {
 		return cloudifyorders.LinkedOrder{}, errInvalid
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -130,13 +140,16 @@ func queuePickup(tx *gorm.DB, shipmentID string) error {
 
 // handOverPickup turns a picked-up parcel into its order's TB3.2 notice.
 // The notice itself is sent by the Cloudify order notices, which re-check
-// the switches and the delivery lists before sending.
+// the switches and the delivery lists before sending. Only a parcel with a
+// customer goes: a carrier's free-text reference alone never decides whose
+// order a parcel carries, so an imported parcel waits for staff to assign
+// it (assignment reopens the hand-over).
 func (s *Service) handOverPickup(ctx context.Context, job models.DropshipNotice, row models.DropshipShipment) error {
 	database := s.DB.WithContext(ctx)
 	skip := func() error {
 		return database.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
 	}
-	if row.Sandbox || row.State != "created" || !pickedUp(phaseOf(row)) {
+	if row.Sandbox || row.State != "created" || !pickedUp(phaseOf(row)) || strings.TrimSpace(row.CustomerCode) == "" {
 		return skip()
 	}
 	settings, err := cloudifyorders.LoadSettings(database, row.TenantID)
@@ -147,17 +160,16 @@ func (s *Service) handOverPickup(ctx context.Context, job models.DropshipNotice,
 		return skip()
 	}
 	code := linkedOrderCandidate(row)
-	if code == "" || len(code) > 64 || !safeRef.MatchString(code) {
+	if !validOrderCode(code) {
 		return skip()
 	}
 	order, err := s.findOrder(ctx, row.TenantID, code)
 	if errors.Is(err, errOrderLookup) {
 		return s.retryPickup(database, job)
 	}
-	if err != nil || order.Cancelled || order.CustomerMA == "" ||
-		row.CustomerCode != "" && row.CustomerCode != order.CustomerMA {
-		// No order, or an order of another customer than the one staff
-		// assigned: the reference does not name this parcel's order.
+	if err != nil || order.Cancelled || order.CustomerMA == "" || strings.TrimSpace(row.CustomerCode) != order.CustomerMA {
+		// No order, or an order of another customer than the parcel's:
+		// the reference does not name this parcel's order.
 		return skip()
 	}
 	now := time.Now()
@@ -173,7 +185,7 @@ func (s *Service) handOverPickup(ctx context.Context, job models.DropshipNotice,
 		if err != nil {
 			return err
 		}
-		if current.OrderCode != "" && current.OrderCode != order.Code || current.CustomerCode != "" && current.CustomerCode != order.CustomerMA {
+		if current.OrderCode != "" && current.OrderCode != order.Code || strings.TrimSpace(current.CustomerCode) != order.CustomerMA {
 			return tx.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
 		}
 		event, _, err := cloudifyorders.QueueCarrierPickup(ctx, tx, row.TenantID, order, cloudifyorders.CarrierPickup{

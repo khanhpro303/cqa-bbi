@@ -135,11 +135,8 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 			if err := tx.Create(&row).Error; err != nil {
 				return err
 			}
-			if !row.Sandbox && pickedUp(phaseOf(row)) {
-				if err := queueNotice(tx, row.ID, pickupNotice); err != nil {
-					return err
-				}
-			}
+			// An imported parcel has no customer yet: its TB3.2 hand-over is
+			// queued when staff assign it.
 			_, err := recordEvents(tx, row, order, source)
 			return err
 		}
@@ -166,6 +163,10 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 			// response. Adopt its data and timeline into the CQA reservation
 			// before billing.
 			if err := adoptEvents(tx, existingCode.ID, row.ID); err != nil {
+				return err
+			}
+			// The reservation queues its own notices from the adopted status.
+			if err := tx.Where("shipment_id = ?", existingCode.ID).Delete(&models.DropshipNotice{}).Error; err != nil {
 				return err
 			}
 			if err := tx.Delete(&existingCode).Error; err != nil {
@@ -290,9 +291,9 @@ func applyCarrierUpdate(tx *gorm.DB, row models.DropshipShipment, order CarrierO
 			return false, err
 		}
 	}
-	// The carrier picked the parcel up: its order's TB3.2 notice, whether or
-	// not staff assigned the parcel yet (the order names its customer).
-	if !row.Sandbox && order.Status != "" && order.Status != row.CarrierStatus && pickedUp(projectedPhase(row, order.Status, fields)) {
+	// The carrier picked the parcel up: its order's TB3.2 notice. An
+	// imported parcel gets it once staff assign it.
+	if assigned && !row.Sandbox && order.Status != "" && order.Status != row.CarrierStatus && pickedUp(projectedPhase(row, order.Status, fields)) {
 		if err := queueNotice(tx, row.ID, pickupNotice); err != nil {
 			return false, err
 		}

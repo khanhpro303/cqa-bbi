@@ -267,8 +267,9 @@ export function canCompleteIdentity(shipment: Shipment) {
     (!shipment.order_code || (!shipment.sandbox && !shipment.bill_shipping && shipment.debt_state === 'tracking_only'))
 }
 
-// A shop order code: what the parcel's order field may hold.
-export const orderCodePattern = /^[A-Za-z0-9][A-Za-z0-9 ._/-]{0,63}$/
+// A shop order code ("ĐH000016", "DHWS060343"): what the parcel's order
+// field may hold. Same rule as the server.
+export const orderCodePattern = /^[\p{L}\p{N}][\p{L}\p{N} ._/-]{0,63}$/u
 
 export interface DetailLine {
   key: string

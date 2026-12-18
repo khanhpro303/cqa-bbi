@@ -34,7 +34,7 @@ func TestCarrierPickupHandOverAndOrderLinkMySQL(t *testing.T) {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&models.DropshipShipment{}, &models.DropshipNotice{}, &models.DropshipShipmentEvent{}, &models.DropshipVoucherJob{},
 		&models.Tenant{}, &models.Channel{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.CRMGroupOwner{}, &models.ZaloCustomer{},
-		&models.CachedCustomer{}, &models.AppSetting{}, &models.CloudifyOrderSnapshot{}, &models.CloudifyOrderEvent{}); err != nil {
+		&models.CachedCustomer{}, &models.AppSetting{}, &models.CloudifyOrderSnapshot{}, &models.CloudifyOrderEvent{}, &models.CloudifyOrderExportSnapshot{}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
@@ -51,7 +51,7 @@ func TestCarrierPickupHandOverAndOrderLinkMySQL(t *testing.T) {
 	setting(cloudifyorders.KeyDeliveryWatchEnabled, "true")
 	setting(cloudifyorders.KeyDeliveryNotifyEnabled, "true")
 	setting(cloudifyorders.KeyDeliveryNotifyKinds, cloudifyorders.KindDeliveryStarted+","+cloudifyorders.KindDeliveryCarrier)
-	for i, code := range []string{"DH-PICK-1", "DH-LISTED-1", "DH-LINK-1", "DH-LINK-2"} {
+	for i, code := range []string{"DH-PICK-1", "DH-LISTED-1", "DH-LINK-1", "DH-LINK-2", "ĐH000016", "DH-SLIP-1"} {
 		if err := db.Create(&models.CloudifyOrderSnapshot{TenantID: tenant, OrderID: int64(900 + i), OrderCode: code, CustomerCode: "KH1",
 			CustomerERPLabel: "KH1", Status: "1", Fingerprint: strings.Repeat("0", 64), FirstSeenAt: now, UpdatedAt: now}).Error; err != nil {
 			t.Fatal(err)
@@ -62,6 +62,20 @@ func TestCarrierPickupHandOverAndOrderLinkMySQL(t *testing.T) {
 	listed, _ := json.Marshal([]map[string]any{{"line_id": 1, "list_id": 1, "so_bang_ke": "BKGH9", "ma_don": "DH-LISTED-1"}})
 	if err := db.Create(&models.CloudifyOrderEvent{ID: uuid.NewString(), TenantID: tenant, DedupKey: uuid.NewString()[:32] + uuid.NewString()[:32],
 		Kind: cloudifyorders.KindDeliveryStarted, Source: cloudifyorders.SourcePoll, OrderCode: "DH-LISTED-1", DeliveryData: string(listed),
+		DeliveryStatus: cloudifyorders.DeliverySkipped, CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// A delivery list line Cloudify could not tie to its order names only
+	// the export slip; the order's packing notice knows the slip.
+	if err := db.Create(&models.CloudifyOrderEvent{ID: uuid.NewString(), TenantID: tenant, DedupKey: uuid.NewString()[:32] + uuid.NewString()[:32],
+		Kind: cloudifyorders.KindOrderPacked, Source: cloudifyorders.SourcePoll, OrderCode: "DH-SLIP-1", ExportSlipCodes: "PXK-0077, PXK-0078",
+		DeliveryStatus: cloudifyorders.DeliverySkipped, CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	slipOnly, _ := json.Marshal([]map[string]any{{"line_id": 2, "list_id": 2, "so_bang_ke": "BKGH10", "phieu_xuat": "PXK-0078"}})
+	if err := db.Create(&models.CloudifyOrderEvent{ID: uuid.NewString(), TenantID: tenant, DedupKey: uuid.NewString()[:32] + uuid.NewString()[:32],
+		Kind: cloudifyorders.KindDeliveryStarted, Source: cloudifyorders.SourcePoll, DeliveryData: string(slipOnly),
 		DeliveryStatus: cloudifyorders.DeliverySkipped, CreatedAt: now}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -107,22 +121,78 @@ func TestCarrierPickupHandOverAndOrderLinkMySQL(t *testing.T) {
 		return rows
 	}
 
-	// The Goship reference names the order: TB3.2 goes without assignment.
+	// The Goship reference alone never decides whose order a parcel
+	// carries: an unassigned parcel waits for staff.
 	picked := parcel("DH-PICK-1", "903")
-	if job := handOver(picked); job.State != "sent" || !strings.HasPrefix(job.MessageID, "event:") {
-		t.Fatalf("pickup not handed over: %+v", job)
+	if job := handOver(picked); job.State != "skipped" || len(carrierEvents("DH-PICK-1")) != 0 {
+		t.Fatalf("unassigned parcel handed over: %+v", job)
 	}
-	if again := handOver(picked); again.State != "sent" || len(carrierEvents("DH-PICK-1")) != 1 {
-		t.Fatalf("pickup handed over twice: %+v", again)
+	// Assigned to the order's customer: the reference links the order and
+	// TB3.2 goes, once.
+	if _, err := service.AssignIdentity(ctx, tenant, uuid.NewString(), picked.ID, IdentityInput{CustomerCode: "KH1"}); err != nil {
+		t.Fatal(err)
+	}
+	var pickJob models.DropshipNotice
+	if err := db.Where("shipment_id = ? AND kind = ?", picked.ID, pickupNotice).Take(&pickJob).Error; err != nil || pickJob.State != "queued" {
+		t.Fatalf("assignment did not reopen the hand-over: %+v, %v", pickJob, err)
+	}
+	if err := service.sendNotice(ctx, pickJob); err != nil {
+		t.Fatal(err)
+	}
+	if again := handOver(picked); again.State != "sent" || !strings.HasPrefix(again.MessageID, "event:") || len(carrierEvents("DH-PICK-1")) != 1 {
+		t.Fatalf("pickup not handed over exactly once: %+v", again)
 	}
 	stored := carrierEvents("DH-PICK-1")[0]
 	lines := cloudifyorders.DeliveryEventLines(stored)
 	if stored.CustomerCode != "KH1" || stored.Source != cloudifyorders.SourceCarrier || len(lines) != 1 ||
-		lines[0].TrackingCode != picked.TrackingCode || lines[0].TrackingURL != picked.TrackingURL || lines[0].Carrier == "" {
+		lines[0].TrackingCode != picked.TrackingCode || lines[0].TrackingURL != picked.TrackingURL || lines[0].Carrier == "" ||
+		lines[0].CustomerMA != "KH1" {
 		t.Fatalf("TB3.2 event = %+v / %+v", stored, lines)
 	}
-	if current, _ := service.shipment(ctx, tenant, picked.ID); current.OrderCode != "DH-PICK-1" || current.CustomerCode != "" {
+	if current, _ := service.shipment(ctx, tenant, picked.ID); current.OrderCode != "DH-PICK-1" || current.CustomerCode != "KH1" {
 		t.Fatalf("order not linked to the parcel: %+v", current)
+	}
+	// Assigned to another customer than the reference's order: no TB3.2,
+	// no link.
+	elsewhere := parcel("DH-LINK-1", "903")
+	if _, err := service.AssignIdentity(ctx, tenant, uuid.NewString(), elsewhere.ID, IdentityInput{CustomerCode: "KH2"}); err != nil {
+		t.Fatal(err)
+	}
+	if job := handOver(elsewhere); job.State != "skipped" || len(carrierEvents("DH-LINK-1")) != 0 {
+		t.Fatalf("order of another customer got TB3.2: %+v", job)
+	}
+	if current, _ := service.shipment(ctx, tenant, elsewhere.ID); current.OrderCode != "" {
+		t.Fatalf("linked the order of another customer: %+v", current)
+	}
+
+	// Cloudify's own codes start with Đ.
+	vietnamese := parcel("", "903")
+	if linked, err := service.AssignIdentity(ctx, tenant, uuid.NewString(), vietnamese.ID, IdentityInput{OrderCode: "ĐH000016"}); err != nil ||
+		linked.OrderCode != "ĐH000016" || linked.CustomerCode != "KH1" {
+		t.Fatalf("Cloudify order code not linked: %+v, %v", linked, err)
+	}
+	if link, err := service.OrderLink(ctx, tenant, "ĐH000016"); err != nil || link.CustomerCode != "KH1" {
+		t.Fatalf("order link preview = %+v, %v", link, err)
+	}
+
+	// A delivery list line naming only the order's export slip counts.
+	if onList, err := cloudifyorders.OrderOnDeliveryList(ctx, db, tenant, "DH-SLIP-1", now); err != nil || !onList {
+		t.Fatalf("slip-only delivery line missed: %v, %v", onList, err)
+	}
+	if onList, err := cloudifyorders.OrderOnDeliveryList(ctx, db, tenant, "DH-LINK-2", now); err != nil || onList {
+		t.Fatalf("order off the lists reported listed: %v, %v", onList, err)
+	}
+
+	// A job whose parcel is gone (merged into its booking) is dropped.
+	orphan := models.DropshipNotice{ID: uuid.NewString(), ShipmentID: uuid.NewString(), Kind: pickupNotice, State: "queued", NextAttempt: now}
+	if err := db.Create(&orphan).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := service.sendNotice(ctx, orphan); err != nil {
+		t.Fatal(err)
+	}
+	if db.Where("id = ?", orphan.ID).Take(&orphan); orphan.State != "skipped" {
+		t.Fatalf("orphan notice job = %+v", orphan)
 	}
 
 	// On a delivery list, before pickup, or assigned to another customer:
@@ -132,11 +202,6 @@ func TestCarrierPickupHandOverAndOrderLinkMySQL(t *testing.T) {
 	}
 	if job := handOver(parcel("DH-LINK-1", "901")); job.State != "skipped" {
 		t.Fatalf("parcel waiting for pickup got TB3.2: %+v", job)
-	}
-	other := parcel("DH-LINK-1", "903")
-	db.Model(&other).Updates(map[string]any{"customer_code": "KH2", "assigned_at": now, "debt_state": trackingOnly})
-	if job := handOver(other); job.State != "skipped" || len(carrierEvents("DH-LINK-1")) != 0 {
-		t.Fatalf("order of another customer got TB3.2: %+v", job)
 	}
 
 	// Staff link the order: the customer comes from it, and TB3.2 follows.
@@ -183,7 +248,9 @@ func TestCarrierPickupHandOverAndOrderLinkMySQL(t *testing.T) {
 
 	// TB3.2 switched off: the hand-over stops there.
 	setting(cloudifyorders.KeyDeliveryNotifyKinds, cloudifyorders.KindDeliveryStarted)
-	if job := handOver(parcel("DH-PICK-1", "903")); job.State != "skipped" {
+	off := parcel("DH-LINK-2", "903")
+	db.Model(&off).Updates(map[string]any{"customer_code": "KH1", "assigned_at": now, "debt_state": trackingOnly})
+	if job := handOver(off); job.State != "skipped" {
 		t.Fatalf("TB3.2 off but handed over: %+v", job)
 	}
 }
@@ -207,7 +274,7 @@ func TestBillImportedParcelMySQL(t *testing.T) {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&models.DropshipConnection{}, &models.DropshipShipment{}, &models.DropshipNotice{}, &models.DropshipShipmentEvent{},
 		&models.DropshipVoucherJob{}, &models.Tenant{}, &models.Channel{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.CRMGroupOwner{},
-		&models.ZaloCustomer{}, &models.CachedCustomer{}, &models.AppSetting{}, &models.CloudifyOrderSnapshot{}, &models.CloudifyOrderEvent{}); err != nil {
+		&models.ZaloCustomer{}, &models.CachedCustomer{}, &models.AppSetting{}, &models.CloudifyOrderSnapshot{}, &models.CloudifyOrderEvent{}, &models.CloudifyOrderExportSnapshot{}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := t.Context()

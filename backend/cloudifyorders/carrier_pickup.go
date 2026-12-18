@@ -125,29 +125,86 @@ func FindLinkedOrder(ctx context.Context, database *gorm.DB, tenantID, code stri
 }
 
 // OrderOnDeliveryList reports whether a recent delivery list (BKGH) line
-// carries the order: TB3 is then the order's delivery notice.
+// carries the order: TB3 is then the order's delivery notice. A line names
+// the order, or only its export slip when Cloudify could not tell the order
+// then; the order's known slips (packing notices, slip lookups) match those.
 func OrderOnDeliveryList(ctx context.Context, database *gorm.DB, tenantID, code string, now time.Time) (bool, error) {
 	code = strings.TrimSpace(code)
 	if code == "" {
 		return false, nil
 	}
-	quoted, _ := json.Marshal(code)
-	pattern := `%"ma_don":` + likeEscape(string(quoted)) + `%`
+	slips, err := orderExportSlipCodes(ctx, database, tenantID, code)
+	if err != nil {
+		return false, err
+	}
+	patterns := []string{deliveryFieldPattern("ma_don", code)}
+	for slip := range slips {
+		patterns = append(patterns, deliveryFieldPattern("phieu_xuat", slip))
+	}
+	match := database.Where("delivery_data LIKE ?", patterns[0])
+	for _, pattern := range patterns[1:] {
+		match = match.Or("delivery_data LIKE ?", pattern)
+	}
 	var events []models.CloudifyOrderEvent
 	if err := database.WithContext(ctx).Select("id", "kind", "delivery_data").
-		Where("tenant_id = ? AND kind IN ? AND created_at >= ? AND delivery_data LIKE ?",
-			tenantID, deliveryListKinds, now.Add(-deliveryListLookback), pattern).
-		Limit(20).Find(&events).Error; err != nil {
+		Where("tenant_id = ? AND kind IN ? AND created_at >= ?", tenantID, deliveryListKinds, now.Add(-deliveryListLookback)).
+		Where(match).Limit(50).Find(&events).Error; err != nil {
 		return false, err
 	}
 	for _, event := range events {
 		for _, line := range DeliveryEventLines(event) {
-			if strings.EqualFold(strings.TrimSpace(line.OrderCode), code) {
+			orderCode := strings.TrimSpace(line.OrderCode)
+			if strings.EqualFold(orderCode, code) {
+				return true, nil
+			}
+			if orderCode == "" && slips[strings.ToUpper(strings.TrimSpace(line.SlipCode))] {
 				return true, nil
 			}
 		}
 	}
 	return false, nil
+}
+
+// orderExportSlipCodes are the export slips CQA saw for the order, in upper
+// case: from packing notices and from saved slip lookups.
+func orderExportSlipCodes(ctx context.Context, database *gorm.DB, tenantID, code string) (map[string]bool, error) {
+	codes := map[string]bool{}
+	add := func(value string) {
+		if value = strings.ToUpper(strings.TrimSpace(value)); value != "" && len(codes) < 20 {
+			codes[value] = true
+		}
+	}
+	var packed []string
+	if err := database.WithContext(ctx).Model(&models.CloudifyOrderEvent{}).
+		Where("tenant_id = ? AND order_code = ? AND export_slip_codes IS NOT NULL AND export_slip_codes <> ''", tenantID, code).
+		Limit(20).Pluck("export_slip_codes", &packed).Error; err != nil {
+		return nil, err
+	}
+	for _, joined := range packed {
+		for _, slip := range strings.Split(joined, ",") {
+			add(slip)
+		}
+	}
+	var saved []string
+	if err := database.WithContext(ctx).Model(&models.CloudifyOrderExportSnapshot{}).
+		Where("tenant_id = ? AND order_code = ?", tenantID, code).Limit(5).Pluck("export_slips", &saved).Error; err != nil {
+		return nil, err
+	}
+	for _, data := range saved {
+		var slips []ExportSlip
+		if json.Unmarshal([]byte(data), &slips) == nil {
+			for _, slip := range slips {
+				add(slip.Code)
+			}
+		}
+	}
+	return codes, nil
+}
+
+// deliveryFieldPattern finds a stored delivery line field holding value.
+func deliveryFieldPattern(field, value string) string {
+	quoted, _ := json.Marshal(value)
+	return `%"` + field + `":` + likeEscape(string(quoted)) + `%`
 }
 
 func likeEscape(value string) string {
@@ -166,7 +223,7 @@ func QueueCarrierPickup(ctx context.Context, database *gorm.DB, tenantID string,
 			Carrier: strings.TrimSpace(pickup.Carrier), Status: carrierPickupStatus,
 			TrackingCode: truncate(strings.TrimSpace(pickup.TrackingCode), 100), TrackingURL: truncate(strings.TrimSpace(pickup.TrackingURL), 500),
 		},
-		ExactMA: order.CustomerERPLabel,
+		ExactMA: order.CustomerMA,
 	}
 	data, _ := json.Marshal([]persistedDeliveryLine{line})
 	sum := sha256.Sum256([]byte(tenantID + "|delivery|" + KindDeliveryCarrier + "|" + pickup.ShipmentID))

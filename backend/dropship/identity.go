@@ -178,14 +178,16 @@ func (s *Service) AssignIdentity(ctx context.Context, tenant, user, id string, i
 		if order.Code != "" && order.CustomerMA != code {
 			return errOrderCustomerMismatch
 		}
-		if order.Code != "" && row.OrderCode == "" {
+		linked := order.Code != "" && row.OrderCode == ""
+		if linked {
 			fields["order_code"] = order.Code
 			row.OrderCode = order.Code
-			if !row.Sandbox && pickedUp(phaseOf(row)) {
-				// Linked after the pickup was seen: TB3.2 goes now.
-				if err := queuePickup(tx, row.ID); err != nil {
-					return err
-				}
+		}
+		if (linked || row.AssignedAt == nil) && !row.Sandbox && pickedUp(phaseOf(row)) {
+			// Assigned or linked after the pickup was seen: TB3.2 goes now,
+			// once the parcel's customer and its order agree.
+			if err := queuePickup(tx, row.ID); err != nil {
+				return err
 			}
 		}
 		if startBilling && !row.BillShipping {
@@ -229,7 +231,7 @@ func (s *Service) AssignIdentity(ctx context.Context, tenant, user, id string, i
 func (s *Service) checkBilling(ctx context.Context, tx *gorm.DB, tenant string, row models.DropshipShipment, code string,
 	group models.CRMGroup, accounting accountingScope, accountingErr error) error {
 	if row.FeeReview || row.ExpenseRef != nil || row.PaymentRef != nil ||
-		cancelledShipment(row.Provider, row.CarrierStatus) || voidStatus(row.Provider, row.CarrierStatus) {
+		cancelledShipment(row.Provider, row.CarrierStatus) || voidStatus(row.Provider, row.CarrierStatus) || !feeCanArrive(row) {
 		return &Fault{409, "dropship_shipment_not_billable"}
 	}
 	known, err := knownCustomer(tx, tenant, code)
@@ -247,6 +249,17 @@ func (s *Service) checkBilling(ctx context.Context, tx *gorm.DB, tenant string, 
 	}
 	_, err = paymentAccount(tx, tenant)
 	return err
+}
+
+// feeCanArrive: the expense is posted from a carrier update that confirms
+// the fee and billing terms. A finished parcel gets no more webhooks, so it
+// can be billed only when CQA can read it back from the carrier.
+func feeCanArrive(row models.DropshipShipment) bool {
+	if profile, ok := sourceProfile(row.Provider); ok && profile.CanRefresh {
+		return true
+	}
+	info, ok := phaseInfo(phaseOf(row))
+	return !ok || !info.Terminal
 }
 
 func firstNonEmpty(values ...string) string {

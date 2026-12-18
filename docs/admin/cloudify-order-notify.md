@@ -137,8 +137,8 @@ Biến dùng được trong câu báo: `{ma_don}`, `{khach_hang}`, `{so_bang_ke}
 
 Đơn không giao bằng shipper của công ty thì không có trên bảng kê. Với các đơn này CQA dùng Thông báo 3.2 thay cho 3.1:
 
-1. Vận đơn trên trang **Vận chuyển** (tạo từ CQA hoặc nhận qua webhook, ví dụ Goship) được nối với đơn Cloudify: mã đơn nhập lúc tạo vận đơn, hoặc ô **Mã đơn hàng Cloudify** khi gán định danh.
-2. Khi hãng báo đã lấy hàng, CQA kiểm tra đơn có trên bảng kê 45 ngày gần đây không. Có thì bỏ qua (khách đã nhận 3.1). Không có thì xếp một tin 3.2 vào lịch sử báo đơn.
+1. Vận đơn trên trang **Vận chuyển** (tạo từ CQA hoặc nhận qua webhook, ví dụ Goship) được nối với đơn Cloudify: mã đơn nhập lúc tạo vận đơn, ô **Mã đơn hàng Cloudify** khi gán định danh, hoặc mã tham chiếu của hãng. Vận đơn phải có mã khách, và đơn phải là đơn của đúng khách đó, nên vận đơn nhận qua webhook chỉ gửi sau khi nhân viên gán.
+2. Khi hãng báo đã lấy hàng, CQA kiểm tra đơn có trên bảng kê 45 ngày gần đây không (theo mã đơn, hoặc theo phiếu xuất của đơn khi dòng bảng kê chỉ ghi phiếu xuất). Có thì bỏ qua (khách đã nhận 3.1). Không có thì xếp một tin 3.2 vào lịch sử báo đơn.
 3. Tin 3.2 gửi vào cùng nhóm, cùng kênh như 3.1, theo cùng công tắc **Theo dõi bảng kê giao hàng** và **Nhắn khách theo tiến độ bảng kê**. Chọn thêm mốc **ĐVVC đã lấy hàng (đơn không có bảng kê)**.
 
 Mẫu mặc định:

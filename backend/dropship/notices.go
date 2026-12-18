@@ -159,7 +159,10 @@ func (s *Service) drainNotices(ctx context.Context) error {
 func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) error {
 	database := s.DB.WithContext(ctx)
 	var row models.DropshipShipment
-	if err := database.Where("id = ?", job.ShipmentID).Take(&row).Error; err != nil {
+	if err := database.Where("id = ?", job.ShipmentID).Take(&row).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		// The parcel is gone (merged into its CQA booking): nothing to send.
+		return database.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
+	} else if err != nil {
 		return err
 	}
 	if job.Kind == pickupNotice {
