@@ -1468,8 +1468,11 @@
         <v-card-text>
           <GroupPermissionFlow v-if="loadingGroupEndpoints || currentGroupPreview" :endpoints="groupEndpoints"
             :loading="loadingGroupEndpoints" :label="resourceLabel" />
-          <h3 class="cqa-panel-title">{{ $t('erp_endpoints_title') }}</h3>
-          <v-card variant="flat" class="cqa-panel">
+          <v-alert v-else type="error" variant="tonal" density="compact" role="alert">
+            {{ $t('crm_load_perms_error') }}
+          </v-alert>
+          <h3 v-if="currentGroupPreview" class="cqa-panel-title">{{ $t('erp_endpoints_title') }}</h3>
+          <v-card v-if="currentGroupPreview" variant="flat" class="cqa-panel">
             <v-table density="compact" class="permission-table">
               <thead>
                 <tr>
@@ -1592,7 +1595,8 @@
         </v-card-text>
 
         <v-card-actions>
-          <v-btn v-if="canEditGroupBotERP" color="primary" variant="flat" :loading="savingGroupEndpoints" @click="saveGroupEndpoints">
+          <v-btn v-if="canEditGroupBotERP && currentGroupPreview"
+            color="primary" variant="flat" :loading="savingGroupEndpoints" @click="saveGroupEndpoints">
             <v-icon start size="small">mdi-content-save-outline</v-icon>
             {{ $t('erp_save_endpoints') }}
           </v-btn>
@@ -3138,9 +3142,12 @@ function showSnack(text: string, color: string) {
 const permsDialog = ref(false)
 const activeGroupForPerms = ref<any>(null)
 const groupEndpoints = ref<any[]>([])
-const currentGroupPreview = computed(() => groupEndpoints.value.length > 0 &&
-  groupEndpoints.value.every(ep => !ep.group_id || ep.group_id === activeGroupForPerms.value?.id))
 const loadingGroupEndpoints = ref(false)
+const currentGroupPreview = computed(() => {
+  const groupId = activeGroupForPerms.value?.id
+  return !loadingGroupEndpoints.value && Boolean(groupId) && groupEndpoints.value.length > 0 &&
+    groupEndpoints.value.every(ep => ep.group_id === groupId)
+})
 const savingGroupEndpoints = ref(false)
 const groupFilterModal = ref(false)
 const missingGroupResources = ref<string[]>([])
@@ -3266,10 +3273,15 @@ async function fetchListNhanHieu() {
   }
 }
 
+// The dialog can reopen before a previous group's response arrives.
+let groupEndpointsRequest = 0
 async function loadGroupEndpoints(groupId: string) {
+  const request = ++groupEndpointsRequest
   loadingGroupEndpoints.value = true
+  groupEndpoints.value = []
   try {
     const { data } = await api.get(`/tenants/${tenantId.value}/crm/groups/${groupId}/erp/endpoints`)
+    if (request !== groupEndpointsRequest) return
     groupEndpoints.value = (data.endpoints || []).map((ep: any) => {
       const groupsArr = ep.product_groups
         ? ep.product_groups.split(',').map((g: string) => g.trim()).filter((g: string) => g)
@@ -3287,9 +3299,9 @@ async function loadGroupEndpoints(groupId: string) {
       }
     })
   } catch (err) {
-    showSnack(t('crm_load_perms_error'), 'error')
+    if (request === groupEndpointsRequest) showSnack(t('crm_load_perms_error'), 'error')
   } finally {
-    loadingGroupEndpoints.value = false
+    if (request === groupEndpointsRequest) loadingGroupEndpoints.value = false
   }
 }
 

@@ -102,7 +102,7 @@ it('opens ERP permissions for a linked personal Zalo CRM group', async () => {
   const endpointsURL = '/tenants/tenant/crm/groups/personal-crm/erp/endpoints'
   vi.mocked(api.get).mockImplementation(async url => ({
     data: url === endpointsURL
-      ? { endpoints: [{ resource: 'debt', is_enabled: true, scope_type: 'own' }] }
+      ? { endpoints: [{ group_id: group.id, resource: 'debt', is_enabled: true, scope_type: 'own' }] }
       : url.endsWith('/crm/groups') ? [group] : [],
   }))
   vi.stubGlobal('localStorage', { getItem: () => null })
@@ -124,6 +124,7 @@ it('opens ERP permissions for a linked personal Zalo CRM group', async () => {
 
   expect(api.get).toHaveBeenCalledWith(endpointsURL)
   expect(wrapper.text()).toContain('Công nợ')
+  expect(wrapper.get('.permissions-dialog').text()).not.toContain('erp_save_endpoints')
 })
 
 it('confirms a quick management label and quick removal for linked CRM groups', async () => {
@@ -903,4 +904,78 @@ it('navigates the group hierarchy and searches all codes, accounts, IDs and desc
   await wrapper.get('[data-group-id="a"] .group-toggle').trigger('click')
   expect(wrapper.text()).not.toContain('Khôi phục nhóm')
   expect(wrapper.text()).not.toContain('Xoá vĩnh viễn')
+})
+
+it.each(['a', 'b', 'save', 'late'])('hides old ERP settings on a pending or failed reload (%s)', async action => {
+  const nextId = action === 'b' ? 'b' : 'a'
+  vi.mocked(api.put).mockReset().mockResolvedValue({ data: {} })
+  const groups = ['a', 'b'].map(id => ({ id, name: 'Group ' + id, zalo_group_id: id, customers: [] }))
+  let firstLoad = true
+  let releaseLoad!: () => void
+  const delayed = new Promise<void>(resolve => { releaseLoad = resolve })
+  vi.mocked(api.get).mockImplementation(async url => {
+    if (url.endsWith('/crm/groups')) return { data: groups }
+    if (firstLoad && url.endsWith('/groups/a/erp/endpoints')) {
+      firstLoad = false
+      return { data: { endpoints: [{ group_id: 'a', resource: 'debt', is_enabled: true, scope_type: 'own' }] } }
+    }
+    if (url.endsWith(`/groups/${nextId}/erp/endpoints`)) {
+      await delayed
+      if (action === 'late') return { data: { endpoints: [{ group_id: 'a', resource: 'debt', is_enabled: true }] } }
+      throw new Error('unavailable')
+    }
+    if (url.endsWith('/groups/b/erp/endpoints')) {
+      return { data: { endpoints: [{ group_id: 'b', resource: 'orders', is_enabled: true }] } }
+    }
+    return { data: [] }
+  })
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })))
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'owner', permissions: {} }
+  wrapper = mount(CRM, {
+    global: { plugins: [pinia], mocks: { $t: (key: string) => key }, stubs, renderStubDefaultSlot: true },
+  })
+  await flushPromises()
+  const dialog = () => wrapper!.get('.permissions-dialog')
+  const openGroup = async (id: string) => {
+    const group = wrapper!.get(`[data-group-id="${id}"]`)
+    await group.get('.group-toggle').trigger('click')
+    await group.get('[title="Phân quyền ERP"]').trigger('click')
+    await flushPromises()
+  }
+  await openGroup('a')
+  expect(dialog().text()).toContain('Công nợ')
+  expect(dialog().text()).toContain('erp_save_endpoints')
+  if (action === 'save') {
+    await dialog().findAll('button').find(button => button.text().includes('erp_save_endpoints'))!.trigger('click')
+    await flushPromises()
+    expect(api.put).toHaveBeenCalledWith('/tenants/tenant/crm/groups/a/erp/endpoints', {
+      endpoints: [{ group_id: 'a', resource: 'debt', is_enabled: true, scope_type: 'own',
+        product_groups: '', brands: '', all_brands: true }],
+    })
+  } else {
+    await dialog().findAll('button').find(button => button.text() === 'mcp_close')!.trigger('click')
+    if (nextId === 'a') await wrapper.get('[title="Phân quyền ERP"]').trigger('click')
+    else await openGroup(nextId)
+  }
+  expect(dialog().text()).toContain('Group ' + nextId)
+  expect(dialog().text()).not.toContain('Công nợ')
+  expect(dialog().text()).not.toContain('erp_save_endpoints')
+  if (action === 'late') {
+    await dialog().findAll('button').find(button => button.text() === 'mcp_close')!.trigger('click')
+    await openGroup('b')
+    expect(dialog().text()).toContain('Đơn hàng')
+  }
+  releaseLoad()
+  await flushPromises()
+  if (action === 'late') {
+    expect(dialog().text()).toContain('Đơn hàng')
+    expect(dialog().text()).not.toContain('Công nợ')
+    expect(dialog().text()).toContain('erp_save_endpoints')
+    return
+  }
+  expect(dialog().text()).toContain('crm_load_perms_error')
+  expect(dialog().find('.permission-table').exists()).toBe(false)
+  expect(dialog().text()).not.toContain('erp_save_endpoints')
 })
