@@ -27,7 +27,7 @@
                 <th>{{ $t('email') }}</th>
                 <th>{{ $t('role') }}</th>
                 <th style="min-width: 240px;">{{ $t('users_whitelist_mapping_col') }}</th>
-                <th>{{ $t('actions') }}</th>
+                <th class="text-end">{{ $t('actions') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -115,7 +115,8 @@
                     <span v-if="mappedWhitelistItemsForUser(u.user_id).length === 0" class="text-medium-emphasis">—</span>
                   </div>
                 </td>
-                <td>
+                <td class="cqa-actions-cell">
+                  <div class="cqa-row-actions">
                   <v-btn
                     v-if="canManageMembers"
                     icon="mdi-clipboard-account-outline"
@@ -150,6 +151,7 @@
                     variant="text"
                     @click="confirmRemove(u)"
                   />
+                  </div>
                 </td>
               </tr>
             </tbody>
@@ -184,7 +186,7 @@
                 <th style="min-width: 210px;">{{ $t('users_whitelist_col_system_user') }}</th>
                 <th>{{ $t('users_whitelist_col_status') }}</th>
                 <th>{{ $t('users_whitelist_col_created') }}</th>
-                <th>{{ $t('users_whitelist_col_actions') }}</th>
+                <th class="text-end">{{ $t('users_whitelist_col_actions') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -255,7 +257,8 @@
                   </v-chip>
                 </td>
                 <td>{{ new Date(item.created_at).toLocaleString() }}</td>
-                <td>
+                <td class="cqa-actions-cell">
+                  <div class="cqa-row-actions">
                   <v-btn
                     v-if="item.status === 'pending'"
                     icon="mdi-qrcode"
@@ -273,6 +276,7 @@
                     @click="deleteWhitelist(item.id)"
                     :title="$t('users_whitelist_tooltip_delete')"
                   />
+                  </div>
                 </td>
               </tr>
               <tr v-if="whitelist.length === 0">

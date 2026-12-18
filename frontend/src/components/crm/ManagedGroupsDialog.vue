@@ -7,8 +7,8 @@
     @update:model-value="emit('update:modelValue', $event)"
     @after-leave="emit('afterLeave')"
   >
-    <v-card>
-      <v-card-title id="crm-managed-groups-title" class="d-flex align-center ga-2 text-wrap">
+    <v-card class="cqa-dialog">
+      <v-card-title id="crm-managed-groups-title">
         <v-icon :color="groupId && !willAssign ? 'warning' : 'primary'">
           {{ groupId && !willAssign ? 'mdi-briefcase-minus-outline' : 'mdi-briefcase-account-outline' }}
         </v-icon>
@@ -78,6 +78,7 @@
         <v-btn variant="text" :disabled="saving" @click="emit('update:modelValue', false)">{{ t('cancel') }}</v-btn>
         <v-btn
           color="primary"
+          variant="flat"
           :loading="saving"
           :disabled="groupIdsToSave.length === 0 || groupIdsToSave.length > 20"
           data-testid="managed-groups-save"

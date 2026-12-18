@@ -6,10 +6,10 @@
     aria-labelledby="crm-group-owners-title"
     @update:model-value="emit('update:modelValue', $event)"
   >
-    <v-card data-testid="crm-group-owners">
-      <v-card-title id="crm-group-owners-title" class="d-flex align-center ga-2 text-wrap">
-        <v-icon color="primary">mdi-account-tie-outline</v-icon>
-        Chủ nhóm <span class="text-primary">{{ group?.name }}</span>
+    <v-card data-testid="crm-group-owners" class="cqa-dialog">
+      <v-card-title id="crm-group-owners-title">
+        <v-icon>mdi-account-tie-outline</v-icon>
+        <span>Chủ nhóm <span class="text-primary">{{ group?.name }}</span></span>
       </v-card-title>
       <v-card-text>
         <p class="text-body-2 mb-3">
