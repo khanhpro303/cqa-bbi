@@ -249,7 +249,7 @@ func TestGuardChecksTaughtMemories(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := CheckWith(ctx, action, judge(`{"decision":"hold","reason":"Chị Thuần không muốn bị nhắc nợ lúc 9h","advice":"Gửi sau 10:00","memory_ids":["`+ShortID(taught.Memory.ID)+`"]}`, nil))
-	if !d.Hold || calls != 1 || len(d.MemoryIDs) != 1 || d.MemoryIDs[0] != taught.Memory.ID || len(d.Memories) != 1 || d.DecisionID == "" {
+	if !d.Hold || calls != 1 || len(d.MemoryIDs) != 1 || d.MemoryIDs[0] != taught.Memory.ID || len(d.Memories) != 0 || d.Advice != "" || strings.Contains(d.Reason, "Chị Thuần") || d.DecisionID == "" {
 		t.Fatalf("decision = %+v, %d calls", d, calls)
 	}
 	if !strings.Contains(lastInput, "09:00, Thứ Sáu 18/12/2026") || !strings.Contains(lastInput, taught.Memory.Content) ||
@@ -258,13 +258,20 @@ func TestGuardChecksTaughtMemories(t *testing.T) {
 		t.Errorf("guard input = %s", lastInput)
 	}
 	var row models.AgentGuardDecision
-	if err := db.DB.Where("id = ?", d.DecisionID).Take(&row).Error; err != nil || row.Decision != "hold" || row.Advice != "Gửi sau 10:00" ||
+	if err := db.DB.Where("id = ?", d.DecisionID).Take(&row).Error; err != nil || row.Decision != "hold" || row.Advice != "" || row.Reason != d.Reason ||
 		strings.Join(row.CustomerCodes, ",") != "S084" {
 		t.Errorf("logged decision = %+v, %v", row, err)
 	}
 	// The AI cannot be reached: hold, staff decide.
 	if d := CheckWith(ctx, action, judge("", errors.New("timeout"))); !d.Hold || !strings.Contains(d.Reason, "chưa kiểm tra được") {
 		t.Errorf("AI failure = %+v", d)
+	}
+	// A failed memory lookup cannot turn a protected send into an allow.
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	beforeFailure := calls
+	if d := CheckWith(cancelled, action, judge("", nil)); !d.Hold || d.Reason == "" || calls != beforeFailure {
+		t.Errorf("memory lookup failure = %+v, calls = %d", d, calls)
 	}
 	// Another customer of the same group: Nam's memory is not about them.
 	other := action

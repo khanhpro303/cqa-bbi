@@ -82,10 +82,8 @@ func CheckWith(ctx context.Context, a engine.ActionCheck, judge Judge) engine.Ac
 	a.CustomerCodes = NormalizeCodes(a.CustomerCodes)
 	memories, err := actionMemories(ctx, a)
 	if err != nil {
-		// The memories could not be read: the job goes on as before the
-		// guard existed, and the log says why.
 		log.Printf("[agentmemory] guard tenant=%s kind=%s: load memories: %v", a.TenantID, a.Kind, err)
-		return engine.ActionDecision{}
+		return engine.ActionDecision{Hold: true, Reason: "AI chưa kiểm tra được các ghi nhớ nên tạm dừng để nhân viên xem lại."}
 	}
 	if len(memories) == 0 {
 		return engine.ActionDecision{}
@@ -98,10 +96,19 @@ func CheckWith(ctx context.Context, a engine.ActionCheck, judge Judge) engine.Ac
 		// Someone taught the AI something about this customer and it could
 		// not be checked: hold, and let staff decide.
 		decision = engine.ActionDecision{Hold: true,
-			Reason: "AI chưa kiểm tra được các ghi nhớ về khách này (" + clipRunes(err.Error(), 160) + ") nên tạm dừng để nhân viên xem lại."}
-		decision.MemoryIDs = idsOf(memories)
+			Reason:    "AI chưa kiểm tra được các ghi nhớ về khách này nên tạm dừng để nhân viên xem lại.",
+			MemoryIDs: idsOf(memories)}
+	} else if slices.ContainsFunc(memories, func(m models.AgentMemory) bool { return m.Scope == models.AgentMemoryPersonal }) {
+		// Model output can restate a personal memory even if it omits that
+		// memory's ID. The decision log and team alert are shared surfaces.
+		decision.Reason = ""
+		decision.Advice = ""
+		if decision.Hold {
+			decision.Reason = "Có ghi nhớ cá nhân liên quan. Nhân viên phụ trách cần xem lại tác vụ."
+		}
+	} else {
+		decision.Memories = memoryTexts(memories, decision.MemoryIDs)
 	}
-	decision.Memories = memoryTexts(memories, decision.MemoryIDs)
 	decision.DecisionID = recordDecision(ctx, a, decision, model)
 	return decision
 }
@@ -154,7 +161,7 @@ func responsibleStaff(ctx context.Context, tenantID, groupID string) (users, sta
 	var rows []models.ZaloWhitelist
 	err = db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Select("zalo_whitelist.id", "zalo_whitelist.user_id").
 		Joins("JOIN crm_group_employees AS e ON e.zalo_whitelist_id = zalo_whitelist.id").
-		Where("e.group_id = ? AND zalo_whitelist.tenant_id = ?", groupID, tenantID).Find(&rows).Error
+		Where("e.group_id = ? AND zalo_whitelist.tenant_id = ? AND zalo_whitelist.status = ?", groupID, tenantID, "active").Find(&rows).Error
 	if err != nil {
 		return nil, nil, err
 	}
