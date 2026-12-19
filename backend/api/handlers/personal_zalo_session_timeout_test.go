@@ -68,9 +68,8 @@ func TestPersonalZaloDelayedCustomerAllowed(t *testing.T) {
 		access engine.ZaloGroupAccess
 		want   bool
 	}{
-		{name: "verified customer", access: engine.ZaloGroupAccess{Allowed: true}, want: true},
+		{name: "group customer", access: engine.ZaloGroupAccess{Allowed: true}, want: true},
 		{name: "unclassified", access: engine.ZaloGroupAccess{}},
-		{name: "customer guest", access: engine.ZaloGroupAccess{Allowed: true, Guest: true}},
 		{name: "customer staff", access: engine.ZaloGroupAccess{Allowed: true, Staff: true}},
 		{name: "internal staff", access: engine.ZaloGroupAccess{Allowed: true, Staff: true, Internal: true}},
 	} {

@@ -30,7 +30,7 @@ func AddDebtLookupInstruction(input, prompt string, permissions *GroupPermission
 }
 
 func debtLookupInstructionAllowed(permissions *GroupPermissionContext) bool {
-	if permissions == nil || permissions.GroupGuest || permissions.DryRun ||
+	if permissions == nil || permissions.DryRun ||
 		(!permissions.ToolAllowed(debtLookupTool) && !permissions.ToolAllowed(customerDebtLookupTool)) {
 		return false
 	}

@@ -28,8 +28,6 @@ func TestAddDebtLookupInstructionEligibility(t *testing.T) {
 	withoutScope.Groups = nil
 	withoutCode := *public
 	withoutCode.CustomerCode = ""
-	guest := *public
-	guest.GroupGuest = true
 	dryRun := *public
 	dryRun.DryRun = true
 	unknown := *public
@@ -41,7 +39,6 @@ func TestAddDebtLookupInstructionEligibility(t *testing.T) {
 		want       bool
 	}{
 		{"nil", nil, false},
-		{"guest", &guest, false},
 		{"dry run", &dryRun, false},
 		{"agent lacks tool", &withoutDebtTool, false},
 		{"public lacks debt scope", &withoutScope, false},

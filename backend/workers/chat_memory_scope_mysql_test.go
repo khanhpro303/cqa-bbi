@@ -85,11 +85,8 @@ func TestZaloOAChatMemoryScopeMySQL(t *testing.T) {
 	cfg.ChatMemory.Enabled = true
 	on := `{"chat_memory_profile_in_prompt":true}`
 	turn := chatMemoryTurn(tenant, channelID, pkg.NewUUID(), "zu-1", legacy.ZaloGroupID, legacy.Name, "", codeA, nil, false)
-	if got := appendChatMemoryContext(ctx, cfg, on, "base", turn, true); !strings.Contains(got, "chị Lan") {
-		t.Fatalf("a member did not read the earlier group's memory: %q", got)
-	}
-	if got := appendChatMemoryContext(ctx, cfg, on, "base", turn, false); got != "base" {
-		t.Fatalf("a group guest read another group's memory by the group's code: %q", got)
+	if got := appendChatMemoryContext(ctx, cfg, on, "base", turn); !strings.Contains(got, "chị Lan") {
+		t.Fatalf("the group did not read the earlier group's memory: %q", got)
 	}
 }
 

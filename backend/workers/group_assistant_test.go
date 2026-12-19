@@ -37,18 +37,18 @@ func TestGroupAssistantOn(t *testing.T) {
 
 func TestGroupSpeaker(t *testing.T) {
 	tests := []struct {
-		staff, customer bool
-		wantName        string
-		wantRole        string
+		customer           bool
+		customerName       string
+		wantName, wantRole string
 	}{
-		{false, true, "Minh", groupRoleCustomer},
-		{true, false, "Lan", groupRoleStaff},
-		{false, false, "Thành viên nhóm", groupRoleUnverified},
+		{true, "Minh", "Minh", groupRoleCustomer},
+		{true, "", "Khách", groupRoleCustomer},
+		{false, "Minh", "Lan", groupRoleStaff},
 	}
 	for _, tt := range tests {
-		name, role := groupSpeaker(tt.staff, tt.customer, "Lan", "Minh")
+		name, role := groupSpeaker(tt.customer, "Lan", tt.customerName)
 		if name != tt.wantName || role != tt.wantRole {
-			t.Errorf("groupSpeaker(%v,%v) = %q,%q; want %q,%q", tt.staff, tt.customer, name, role, tt.wantName, tt.wantRole)
+			t.Errorf("groupSpeaker(%v,%q) = %q,%q; want %q,%q", tt.customer, tt.customerName, name, role, tt.wantName, tt.wantRole)
 		}
 	}
 }

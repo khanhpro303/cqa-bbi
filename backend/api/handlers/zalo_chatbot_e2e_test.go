@@ -73,6 +73,7 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 		IsActive: true, AutoReplyEnabled: true, CredentialsEncrypted: creds, Metadata: `{"group_assistant_mode":true}`,
 	}
 	var expectBatch, unclassified, internal bool
+	sender := customer // the sender of the current case
 	if err := database.Callback().Query().After("gorm:query").Register("fixture:oa-chatbot", func(q *gorm.DB) {
 		switch dest := q.Statement.Dest.(type) {
 		case *models.Channel:
@@ -195,9 +196,9 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 			token, _ := input.Tweaks["permission_token"].(string)
 			permissions, err := engine.VerifyPermissionToken(token, cfg.EncryptionKey)
 			if err != nil || permissions.TenantID != channel.TenantID || permissions.ChannelID != channel.ID ||
-				permissions.ZaloUserID != customer || permissions.ZaloGroupID != groupID || permissions.AgentType != "public" ||
-				permissions.CustomerCode != customerCode || permissions.GroupGuest {
-				return nil, fmt.Errorf("unexpected guest permissions: %+v, %v", permissions, err)
+				permissions.ZaloUserID != sender || permissions.ZaloGroupID != groupID || permissions.AgentType != "public" ||
+				permissions.CustomerCode != customerCode {
+				return nil, fmt.Errorf("unexpected group permissions: %+v, %v", permissions, err)
 			}
 			reply := answer
 			if strings.Contains(input.Text, acknowledgment) {
@@ -251,7 +252,7 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 		unclassified, internal                                   bool
 	}{
 		{name: "approved sender receives one reply in the source group", sender: customer, runFlow: true},
-		{name: "unlinked sender is ignored", sender: "fixture-unlinked"},
+		{name: "unlinked member is served as the group's customer", sender: "fixture-unlinked", runFlow: true},
 		{name: "unclassified group blocks verified customer", sender: customer, unclassified: true},
 		{name: "unclassified group ignores defect", sender: "fixture-unlinked", unclassified: true},
 		{name: "internal group ignores non-staff defect", sender: "fixture-unlinked", internal: true},
@@ -263,6 +264,7 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			flowCalls, sendCalls, queued, workerErr = 0, 0, 0, nil
+			sender = tc.sender
 			channel.AutoReplyEnabled, rejectSend = !tc.disabled, tc.reject
 			var event workers.ZaloWebhookPayload
 			event.AppID, event.OAID, event.EventName = "fixture-app", "fixture-oa", "user_send_group_text"
@@ -362,7 +364,7 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		flowCalls, sendCalls, queued, workerErr = 0, 0, 0, nil
-		expectBatch = true
+		expectBatch, sender = true, customer
 		base := time.Now().Add(-10 * time.Second)
 		post := func(name, sender, id, message string, at time.Time, signed bool) int {
 			t.Helper()

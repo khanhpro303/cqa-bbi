@@ -73,7 +73,7 @@ func TestComplaintToolRecordsForTheTokensChat(t *testing.T) {
 		t.Fatalf("call failed: %s", out)
 	}
 	r := got[0]
-	if r.SubjectType != "group" || r.SubjectID != "g-1" || r.ZaloUserID != "zu-1" || r.CustomerCode != "KH01" || r.Source != customercases.SourceBot || r.Type != "product_defect" || r.TurnID != "turn-9" || r.SubjectOnly {
+	if r.SubjectType != "group" || r.SubjectID != "g-1" || r.ZaloUserID != "zu-1" || r.CustomerCode != "KH01" || r.Source != customercases.SourceBot || r.Type != "product_defect" || r.TurnID != "turn-9" {
 		t.Fatalf("report = %+v", r)
 	}
 	if len(r.LinkEvidence.Messages) != 1 || r.LinkEvidence.Messages[0] != source {
@@ -94,19 +94,6 @@ func TestComplaintToolRecordsForTheTokensChat(t *testing.T) {
 	}
 	if strings.Contains(directOut, `"note"`) || !strings.Contains(directOut, `"staff_notified":true`) {
 		t.Fatalf("notified report: %s", directOut)
-	}
-
-	// A customer in someone else's group (not a CRM member): the report is
-	// theirs, never the group's, and keeps their own code.
-	guest := engine.GroupPermissionContext{TenantID: "t1", AgentType: "public", ZaloUserID: "zu-4", ChannelID: "ch-1", ZaloGroupID: "g-1", CustomerCode: "KH04", GroupGuest: true, Complaints: true}
-	guestOut, _ := body(handleComplaintTool(context.Background(), "t1", "public", sign(guest), args(map[string]any{"title": "Giao thiếu", "detail": "x"})))
-	if r := got[len(got)-1]; r.SubjectType != "user" || r.SubjectID != "zu-4" || r.CustomerCode != "KH04" || r.ZaloGroupID != "g-1" || !r.SubjectOnly {
-		t.Fatalf("guest report = %+v", r)
-	}
-	// The reply goes to the group: no staff update on the guest's case.
-	if strings.Contains(guestOut, "Thứ 5 giao kính mới") || strings.Contains(guestOut, `"case"`) || strings.Contains(guestOut, "Kính nứt") ||
-		strings.Contains(guestOut, "followup") || !strings.Contains(guestOut, `"action":"recorded"`) {
-		t.Fatalf("guest result carries the staff update: %s", guestOut)
 	}
 
 	// A token signed without complaint handling (switch off, or no system

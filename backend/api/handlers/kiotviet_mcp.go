@@ -60,7 +60,7 @@ func resolveKiotVietMCPScope(ctx context.Context, tenantID string, permissions *
 	if db.DB == nil || permissions == nil || tenantID == "" ||
 		permissions.TenantID != tenantID || permissions.AgentType != agents.TierPublic ||
 		permissions.VerifiedZaloCustomerID == "" || permissions.ChannelID == "" ||
-		permissions.ZaloUserID == "" || permissions.ZaloGroupID != "" || permissions.GroupGuest || permissions.DryRun || permissions.Simulate {
+		permissions.ZaloUserID == "" || permissions.ZaloGroupID != "" || permissions.DryRun || permissions.Simulate {
 		return scope, errKiotVietForbidden
 	}
 	database := db.DB.WithContext(ctx)

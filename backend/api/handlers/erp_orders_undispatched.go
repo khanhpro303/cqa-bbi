@@ -37,7 +37,7 @@ func respondWithUndispatchedOrders(c *gin.Context, client *pkg.CloudifyClient, t
 		return code == "" || !isOrderAuthorized(code, scope, ownCodes, allowedCodes) ||
 			(filter.CustomerCode != "" && !codesContain([]string{code}, filter.CustomerCode))
 	})
-	if len(codes) == 0 || perm.GroupGuest {
+	if len(codes) == 0 {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden_scope", "message": ordersCustomerOutOfScopeText})
 		writeAuditLog(tenantID, perm, "orders", scope, nil, orderStatusFilterNotDispatched, http.StatusForbidden, 0, c.ClientIP())
 		return

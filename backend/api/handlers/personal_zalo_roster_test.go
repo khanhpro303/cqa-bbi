@@ -256,7 +256,7 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 		if err := database.First(&current, "id = ?", group.ID).Error; err != nil {
 			t.Fatal(err)
 		}
-		access := engine.ZaloGroupAccess{Allowed: true, Guest: true, CustomerCodes: []string{"S001"}, CRMGroupID: group.ID, GroupUpdatedMillis: current.UpdatedAt.UnixMilli()}
+		access := engine.ZaloGroupAccess{Allowed: true, CustomerCodes: []string{"S001"}, CRMGroupID: group.ID, GroupUpdatedMillis: current.UpdatedAt.UnixMilli()}
 		token, err := signPersonalZaloDeliveryClaims(key, personalZaloDeliveryClaims{
 			RegisteredClaims: jwt.RegisteredClaims{Subject: personalZaloDeliveryBinding(req), ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute))},
 			GroupAccess:      personalZaloGroupAccessHash(access), TextDigest: req.DeliveryDigest})

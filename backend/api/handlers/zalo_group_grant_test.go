@@ -17,7 +17,11 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestZaloGroupGrantMySQL(t *testing.T) {
+// An unlinked member of a customer group reports as the group's customer on
+// every surface: the case is the group's, under the group's code, and the
+// tool answers with the group's case like in a 1:1 chat. The grant still
+// follows the live group: approval and classification are rechecked.
+func TestZaloGroupComplaintFromUnlinkedMemberMySQL(t *testing.T) {
 	tx := facebookOAuthTestDatabase(t)
 	if err := tx.AutoMigrate(&models.AppSetting{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.CRMGroupEmployee{}, &models.CRMGroupCustomer{}, &models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}, &models.ERPAuditLog{}); err != nil {
 		t.Fatal(err)
@@ -29,32 +33,35 @@ func TestZaloGroupGrantMySQL(t *testing.T) {
 	t.Setenv("DB_PASSWORD", "fixture")
 	original := recordComplaint
 	t.Cleanup(func() { recordComplaint = original })
+	// The agent's own tenant token, as the bot calls the tools on both surfaces.
+	token := "group-complaint-" + tenant
+	if err := tx.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "ai_agent_erp_token_public", ValuePlain: token}).Error; err != nil {
+		t.Fatal(err)
+	}
 	for _, kind := range []string{"zalo_oa", "personal_zalo_import"} {
 		t.Run(kind, func(t *testing.T) {
 			ch := models.Channel{ID: pkg.NewUUID(), TenantID: tenant, ChannelType: kind, ExternalID: "123", Name: "test", IsActive: true, AutoReplyEnabled: true, PersonalZaloAutoReplyEnabled: true, CredentialsEncrypted: []byte("test"), Metadata: `{"complaint_cases":true,"personal_zalo_group_reply_enabled":true}`}
-			group := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: ch.ID, ZaloGroupID: "222", Name: "test", CustomerCode: "S001"}
+			group := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: ch.ID, ZaloGroupID: "222", Name: "Shop A", CustomerCode: "S001"}
 			approval := models.PersonalZaloThreadApproval{ChannelID: ch.ID, AccountExternalID: ch.ExternalID, ThreadType: "group", ThreadID: group.ZaloGroupID, Status: "approved", Present: true, FirstSeenAt: time.Now()}
 			for _, row := range []any{&ch, &group, &approval} {
 				if err := tx.Create(row).Error; err != nil {
 					t.Fatal(err)
 				}
 			}
-			p := engine.GroupPermissionContext{TenantID: tenant, ChannelID: ch.ID, ZaloGroupID: group.ZaloGroupID, GroupChat: true, GroupGuest: true, PersonalZalo: kind == "personal_zalo_import", ZaloUserID: "456", AgentType: "public", AgentKey: "public", AgentTools: []string{"search_knowledge", "complaint_record"}, Complaints: true, TurnID: "turn", ComplaintTurnID: "turn", Retry: true}
+			p := engine.GroupPermissionContext{TenantID: tenant, ChannelID: ch.ID, ZaloGroupID: group.ZaloGroupID, GroupChat: true, PersonalZalo: kind == "personal_zalo_import", ZaloUserID: "456", AgentType: "public", AgentKey: "public", AgentTools: []string{"search_knowledge", "complaint_record"}, Complaints: true, TurnID: "turn", ComplaintTurnID: "turn", Retry: true}
 			sign, err := engine.SignPermissionToken(p, stockFixtureSigningKey)
-			if err != nil {
-				t.Fatal(err)
-			}
-			token, err := engine.SignKnowledgePreviewToken(stockFixtureSigningKey, tenant, "public")
 			if err != nil {
 				t.Fatal(err)
 			}
 			calls := 0
 			recordComplaint = func(ctx context.Context, r customercases.Report) (customercases.Outcome, error) {
 				calls++
-				if r.SubjectType != "user" || !r.SubjectOnly || r.SubjectID != p.ZaloUserID || r.CustomerCode != "" || r.ZaloGroupID != p.ZaloGroupID || r.TurnID != "turn" {
-					t.Fatalf("guest report: %+v", r)
+				if r.SubjectType != "group" || r.SubjectID != group.ZaloGroupID || r.CustomerCode != "S001" ||
+					r.CustomerName != group.Name || r.ZaloUserID != p.ZaloUserID || r.TurnID != "turn" {
+					t.Fatalf("group report: %+v", r)
 				}
-				return customercases.Outcome{Case: models.CustomerCase{CustomerUpdate: "private note"}}, nil
+				return customercases.Outcome{Action: customercases.ActionFollowup, StaffNotified: true,
+					Case: models.CustomerCase{TenantID: tenant, Title: "Hàng lỗi", CustomerUpdate: "Thứ 5 giao kính mới"}}, nil
 			}
 			handler := ERPMCPHandler()
 			call := func(name string) string {
@@ -71,8 +78,8 @@ func TestZaloGroupGrantMySQL(t *testing.T) {
 					t.Fatalf("%s: %s", tool, out)
 				}
 			}
-			if out := call("complaint_record"); calls != 1 || strings.Contains(out, "private note") || !strings.Contains(out, "recorded") {
-				t.Fatalf("guest receipt: %s", out)
+			if out := call("complaint_record"); calls != 1 || !strings.Contains(out, "Thứ 5 giao kính mới") || !strings.Contains(out, "followup") {
+				t.Fatalf("group receipt: %s", out)
 			}
 			if p.PersonalZalo {
 				if err := tx.Model(&approval).Update("present", false).Error; err != nil {
@@ -80,6 +87,9 @@ func TestZaloGroupGrantMySQL(t *testing.T) {
 				}
 				if out := call("complaint_record"); calls != 1 || !strings.Contains(out, "forbidden_token") {
 					t.Fatalf("revoked approval: %s", out)
+				}
+				if err := tx.Model(&approval).Update("present", true).Error; err != nil {
+					t.Fatal(err)
 				}
 			}
 			if err := tx.Model(&group).Updates(map[string]any{"customer_code": "", "bot_internal": true}).Error; err != nil {
@@ -145,30 +155,65 @@ func TestLiveZaloGroupGrantRechecksERPResourceAndCatalogScopeMySQL(t *testing.T)
 				CustomerCode: "S001", CustomerCodes: []string{"S001"}, Groups: []engine.GroupPermission{{GroupID: group.ID,
 					Resources: []engine.ResourcePermission{{Resource: "products", IsEnabled: true, ScopeType: "own",
 						ProductGroups: []string{"túi", "giày"}, Brands: []string{"ls2"}}}}}}
-			if !liveZaloGroupGrant(t.Context(), &permission, false) {
+			if _, ok := liveZaloGroupGrant(t.Context(), &permission, false); !ok {
 				latest, channelOK := engine.CurrentZaloGroupChannel(t.Context(), channel, group.ZaloGroupID)
 				access, accessErr := engine.ResolveZaloGroupAccess(t.Context(), latest, group.ZaloGroupID, senderID)
 				current, currentErr := engine.ResolveCRMGroupERPPermissions(t.Context(), tenantID, group.ID)
 				t.Fatalf("unchanged current group ERP grant was denied: channel=%v access=%+v accessErr=%v current=%+v currentErr=%v resource=%v",
 					channelOK, access, accessErr, current, currentErr, engine.CurrentZaloGroupERPGrant(t.Context(), &permission, group.ID))
 			}
+			// Whoever is not staff writes as the group's customer: a sender
+			// with no verified link or CRM membership gets the same grant.
+			unverified := permission
+			unverified.ZaloUserID = "unverified-" + senderID
+			if _, ok := liveZaloGroupGrant(t.Context(), &unverified, false); !ok {
+				t.Fatal("an unverified group member lost the group's grant")
+			}
 			if err := database.Model(&endpoint).Update("product_groups", "Mũ").Error; err != nil {
 				t.Fatal(err)
 			}
-			if liveZaloGroupGrant(t.Context(), &permission, false) {
+			if _, ok := liveZaloGroupGrant(t.Context(), &permission, false); ok {
 				t.Fatal("stale product-group filter remained authorized")
 			}
 			if err := database.Model(&endpoint).Updates(map[string]any{"product_groups": "Giày, Túi", "brands": "Khác"}).Error; err != nil {
 				t.Fatal(err)
 			}
-			if liveZaloGroupGrant(t.Context(), &permission, false) {
+			if _, ok := liveZaloGroupGrant(t.Context(), &permission, false); ok {
 				t.Fatal("stale brand filter remained authorized")
 			}
 			if err := database.Model(&endpoint).Updates(map[string]any{"brands": "LS2", "is_enabled": false}).Error; err != nil {
 				t.Fatal(err)
 			}
-			if liveZaloGroupGrant(t.Context(), &permission, false) {
+			if _, ok := liveZaloGroupGrant(t.Context(), &permission, false); ok {
 				t.Fatal("disabled ERP resource remained authorized")
+			}
+			if err := database.Model(&endpoint).Update("is_enabled", true).Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := liveZaloGroupGrant(t.Context(), &permission, false); !ok {
+				t.Fatal("restored grant was denied")
+			}
+			if kind == "personal_zalo_import" {
+				if err := database.Model(&models.PersonalZaloThreadApproval{}).Where("channel_id = ? AND thread_id = ?", channel.ID, group.ZaloGroupID).
+					Update("present", false).Error; err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := liveZaloGroupGrant(t.Context(), &permission, false); ok {
+					t.Fatal("grant survived a revoked group approval")
+				}
+				if err := database.Model(&models.PersonalZaloThreadApproval{}).Where("channel_id = ? AND thread_id = ?", channel.ID, group.ZaloGroupID).
+					Update("present", true).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := database.Model(&group).Updates(map[string]any{"customer_code": "", "bot_internal": true}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := database.Where("group_id = ?", group.ID).Delete(&models.CRMGroupCustomerCode{}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := liveZaloGroupGrant(t.Context(), &permission, false); ok {
+				t.Fatal("grant survived the group becoming internal")
 			}
 		})
 	}

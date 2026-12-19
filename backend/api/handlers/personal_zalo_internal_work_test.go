@@ -23,7 +23,7 @@ func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.AppSetting{}, &models.ERPEndpoint{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{},
 		&models.CRMGroupCustomer{}, &models.ZaloCustomer{}, &models.ZaloCustomerCode{},
-		&models.ZaloWhitelist{}, &models.CRMGroupZaloMember{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}); err != nil {
+		&models.ZaloWhitelist{}, &models.CRMGroupEmployee{}, &models.CRMGroupZaloMember{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}); err != nil {
 		t.Fatal(err)
 	}
 	tenant := pkg.NewUUID()
@@ -124,18 +124,30 @@ func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
 	if err := database.Model(&models.ERPEndpoint{}).Where("group_id = ?", group.ID).Update("is_enabled", true).Error; err != nil {
 		t.Fatal(err)
 	}
+	// CRM membership is not the group role: whoever is not staff writes as
+	// the group's customer.
 	if err := database.Delete(&member).Error; err != nil {
+		t.Fatal(err)
+	}
+	check(http.StatusOK)
+	if err := database.Create(&member).Error; err != nil {
+		t.Fatal(err)
+	}
+	// A sender who became staff, unassigned to this group, cannot finish
+	// the customer turn started before the change.
+	staff := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, ZaloUserID: sender, Name: "NV", Status: "active"}
+	if err := database.Create(&staff).Error; err != nil {
 		t.Fatal(err)
 	}
 	check(http.StatusNoContent)
 	if currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate) {
-		t.Fatal("revoked member allowed to commit order")
+		t.Fatal("sender who became staff allowed to commit the customer order")
 	}
 	req.MessageID = "work-2"
 	if _, err := recordPersonalZaloInternalWork(t.Context(), channel, req, "personal_zalo", "", "", "", personalZaloInternalWorkOptions{}); err != nil || writes != 1 {
-		t.Fatalf("revoked group member wrote work: writes=%d error=%v", writes, err)
+		t.Fatalf("sender who became staff wrote customer work: writes=%d error=%v", writes, err)
 	}
-	if err := database.Create(&member).Error; err != nil {
+	if err := database.Delete(&staff).Error; err != nil {
 		t.Fatal(err)
 	}
 	// An authorized customer owns both shops. A turn started in one cannot

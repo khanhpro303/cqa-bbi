@@ -13,7 +13,7 @@ const orderLookupHeading = "QUY TẮC TRA ĐƠN HÀNG VÀ TRẠNG THÁI GIAO HÀ
 // AddOrderLookupInstruction appends the rules for the signed role and tool
 // grant. The caller checks ERP activation and credentials for the turn.
 func AddOrderLookupInstruction(input, prompt string, permissions *GroupPermissionContext, draft bool) (string, string) {
-	if permissions == nil || permissions.GroupGuest || permissions.DryRun || !permissions.ToolAllowed("lookup_order") {
+	if permissions == nil || permissions.DryRun || !permissions.ToolAllowed("lookup_order") {
 		return input, prompt
 	}
 	if allowed, _, _ := permissions.IsResourceAllowed("orders"); !allowed {

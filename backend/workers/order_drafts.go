@@ -238,7 +238,7 @@ func currentOAGroupOrderDraftAllowed(ctx context.Context, channel models.Channel
 		return false
 	}
 	access, err := engine.ResolveZaloGroupAccess(ctx, latest, draft.ZaloGroupID, draft.ZaloUserID)
-	if err != nil || !access.Allowed || access.Guest || access.Internal ||
+	if err != nil || !access.Allowed || access.Internal ||
 		!slices.ContainsFunc(access.CustomerCodes, func(code string) bool {
 			return sameOAOrderCustomerCode(code, draft.CustomerCode)
 		}) {

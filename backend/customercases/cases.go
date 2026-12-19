@@ -86,9 +86,6 @@ type Report struct {
 	SessionID string
 	// TurnID: the chat turn that made the report (bot reports).
 	TurnID string
-	// SubjectOnly: match only the chat's own cases, not others with the same
-	// customer code (a sender in a group they are not a member of).
-	SubjectOnly bool
 	// MatchCustomerOnly keeps a staff report on the configured customer even
 	// if the group has tickets from before its customer mapping changed.
 	MatchCustomerOnly bool
@@ -507,7 +504,7 @@ func create(ctx context.Context, r Report) (models.CustomerCase, string, error) 
 		SubjectType: r.SubjectType, SubjectID: r.SubjectID, ZaloUserID: r.ZaloUserID, ZaloGroupID: r.ZaloGroupID,
 		ReporterName: truncate(r.ReporterName, 250), CustomerName: truncate(r.CustomerName, 250), CustomerCode: truncate(r.CustomerCode, 60),
 		Type: r.Type, Severity: r.Severity, Title: r.Title, Detail: r.Detail, Evidence: r.Evidence,
-		Images: "[]", Status: StatusOpen, Source: r.Source, OpenedSessionID: r.SessionID, Private: r.SubjectOnly,
+		Images: "[]", Status: StatusOpen, Source: r.Source, OpenedSessionID: r.SessionID,
 		Stream:    r.stream,
 		CreatedAt: now, UpdatedAt: now,
 	}

@@ -42,7 +42,6 @@ func TestZaloERPReadReceiptsAreScopedToAttemptAndLookup(t *testing.T) {
 		func(p *GroupPermissionContext) { p.TenantID = "other-tenant" },
 		func(p *GroupPermissionContext) { p.ChannelID = "other-channel" },
 		func(p *GroupPermissionContext) { p.DryRun = true },
-		func(p *GroupPermissionContext) { p.GroupGuest = true },
 		func(p *GroupPermissionContext) { p.AgentType = "private" },
 	} {
 		other := permissions

@@ -106,11 +106,11 @@ func TestSimulateComplaintKeepsTheWouldBeRecord(t *testing.T) {
 		t.Fatalf("previews = %d", len(previewed))
 	}
 
-	// In a group the bot gets the guest answer, as the real tool gives.
+	// In a group the bot gets the group's case, as the real tool gives.
 	group := *p
-	group.ZaloGroupID, group.GroupGuest = "g1", true
+	group.ZaloGroupID = "g1"
 	body, _ = simulateComplaint(t.Context(), &group, report)
-	if body["action"] != "recorded" || body["case"] != nil || body["note"] != guestNote {
+	if body["action"] != customercases.ActionFollowup || body["case"] == nil {
 		t.Fatalf("group body = %+v", body)
 	}
 
@@ -156,7 +156,7 @@ func TestComplaintToolSimulatesForInternbotMySQL(t *testing.T) {
 	db.DB.Create(&models.Tenant{ID: tenant, Name: "t", Slug: "t-" + tenant[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now})
 	db.DB.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "chatbot_active", ValuePlain: "true", CreatedAt: now, UpdatedAt: now})
 	internbotOn := `{"complaint_cases":true,"chatbot_mode":"internbot","internbot_enabled":true}`
-	if err := db.DB.Create(&models.Channel{ID: channel, TenantID: tenant, ChannelType: "personal_zalo_import", Name: "Zalo", IsActive: true,
+	if err := db.DB.Create(&models.Channel{ID: channel, TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: "100", Name: "Zalo", IsActive: true,
 		CredentialsEncrypted: []byte("x"), Metadata: internbotOn, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -193,9 +193,8 @@ func TestComplaintToolSimulatesForInternbotMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	groupToken := p
-	groupToken.GroupGuest, groupToken.ZaloGroupID = true, group.ZaloGroupID
+	groupToken.ZaloGroupID = group.ZaloGroupID
 	groupToken.ComplaintCRMGroupID, groupToken.ComplaintCustomerCode = group.ID, group.CustomerCode
-	groupToken.CustomerCode = "SENDER"
 	priorPreview := previewComplaint
 	var scoped customercases.Report
 	previewComplaint = func(_ context.Context, report customercases.Report) (customercases.Outcome, error) {
@@ -203,10 +202,16 @@ func TestComplaintToolSimulatesForInternbotMySQL(t *testing.T) {
 		return customercases.Outcome{Action: customercases.ActionCreated}, nil
 	}
 	t.Cleanup(func() { previewComplaint = priorPreview })
+	// A token that carries a mã KH the group does not hold is refused.
+	foreign := groupToken
+	foreign.CustomerCode = "SENDER"
+	if out := call(foreign); !strings.Contains(out, "không còn quyền") {
+		t.Fatalf("a code outside the group was accepted: %s", out)
+	}
 	if out := call(groupToken); !strings.Contains(out, `\"status\":\"success\"`) {
 		t.Fatalf("linked group preview: %s", out)
 	}
-	if scoped.CustomerCode != "KH01" || !scoped.MatchCustomerOnly || scoped.SubjectOnly || scoped.SubjectID != group.ZaloGroupID {
+	if scoped.CustomerCode != "KH01" || !scoped.MatchCustomerOnly || scoped.SubjectID != group.ZaloGroupID {
 		t.Fatalf("preview used the wrong customer or scope: %+v", scoped)
 	}
 	if _, err := takeInternbotSimulations(t.Context(), turn); err != nil {
@@ -221,7 +226,10 @@ func TestComplaintToolSimulatesForInternbotMySQL(t *testing.T) {
 	claims := personalZaloInternbotClaims{
 		IdentityID: "crm-group:" + group.ID, Part: "text", ComplaintCustomer: personalZaloIdentityDigest("KH01"),
 	}
-	sourceChannel := models.Channel{ID: channel, TenantID: tenant}
+	var sourceChannel models.Channel
+	if err := db.DB.Take(&sourceChannel, "id = ?", channel).Error; err != nil {
+		t.Fatal(err)
+	}
 	request := personalZaloChatbotRequest{TenantID: tenant, ChannelID: channel, ThreadType: personalZaloThreadGroup, ThreadID: group.ZaloGroupID, SenderID: p.ZaloUserID}
 	if allowed, err := authorizePersonalZaloInternbotContent(t.Context(), sourceChannel, request, claims, nil); err != nil || allowed {
 		t.Fatalf("stale linked group delivery: allowed=%v err=%v", allowed, err)

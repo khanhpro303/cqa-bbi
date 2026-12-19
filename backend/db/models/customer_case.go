@@ -28,9 +28,10 @@ type CustomerCase struct {
 	ReporterName string `gorm:"type:varchar(255);not null;default:''" json:"reporter_name"`
 	CustomerName string `gorm:"type:varchar(255);not null;default:''" json:"customer_name"`
 	CustomerCode string `gorm:"type:varchar(64);not null;default:'';index:idx_ccase_tenant_code,priority:2" json:"customer_code"`
-	// Private: reported by someone in a group they are not a CRM member of.
-	// Only that person's own chat sees it; the customer code does not link it
-	// to other chats.
+	// Private: kept for cases recorded before every non-staff sender in a
+	// customer group wrote as the group's customer. Only that person's own
+	// chat sees it; the customer code does not link it to other chats. New
+	// cases are never private.
 	Private bool `gorm:"not null;default:false" json:"private"`
 	// Stream is the complaint stream key (channel setting complaint_streams)
 	// the decision model filed the case under; staff can change it.

@@ -40,7 +40,7 @@ func PromotionPromptForTurn(ctx context.Context, permissions *engine.GroupPermis
 		return engine.PromotionTurnGuidance{MissingDealerCode: true}
 	}
 	if (permissions.AgentType != agents.TierPublic && permissions.AgentType != agents.TierPrivate) ||
-		permissions.GroupGuest || !permissions.ToolAllowed(agents.ToolB2BPromotions) {
+		!permissions.ToolAllowed(agents.ToolB2BPromotions) {
 		return engine.PromotionTurnGuidance{}
 	}
 	if allowed, _, _ := permissions.IsResourceAllowed("products"); !allowed {
@@ -104,7 +104,7 @@ func handlePromotionTool(ctx context.Context, permissions *engine.GroupPermissio
 		data, _ := json.Marshal(body)
 		return erpMCPResult(data, failed)
 	}
-	if permissions == nil || permissions.GroupGuest {
+	if permissions == nil {
 		return result(gin.H{"error": "forbidden_token", "message": "Tra cứu khuyến mãi cần mã đại lý đã xác minh."}, true)
 	}
 	if allowed, _, _ := permissions.IsResourceAllowed("products"); !allowed {
@@ -218,7 +218,7 @@ func handlePromotionTool(ctx context.Context, permissions *engine.GroupPermissio
 
 func webDealerPromotionCatalogStaff(ctx context.Context, p *engine.GroupPermissionContext) bool {
 	if p.AgentType != agents.TierPrivate || p.ChannelID == "" || p.ZaloUserID == "" ||
-		p.GroupChat || p.ZaloGroupID != "" || p.GroupGuest || p.DryRun {
+		p.GroupChat || p.ZaloGroupID != "" || p.DryRun {
 		return false
 	}
 	database := db.DB.WithContext(ctx)

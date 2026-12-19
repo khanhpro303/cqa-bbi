@@ -254,7 +254,7 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 }
 
 func zaloScopeWaitCustomerAllowed(access engine.ZaloGroupAccess, queuedCRMGroupID string) bool {
-	return access.Allowed && !access.Guest && !access.Staff && !access.Internal &&
+	return access.Allowed && !access.Staff && !access.Internal &&
 		(queuedCRMGroupID == "" || queuedCRMGroupID == access.CRMGroupID)
 }
 

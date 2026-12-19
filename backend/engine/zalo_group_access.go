@@ -15,15 +15,22 @@ import (
 // ZaloGroupAccess is the maximum authority of one inbound group message.
 // Channel switches, thread approval and per-tool permissions still apply.
 // The zero value never authorizes a turn.
+//
+// An allowed sender has one of two roles: Staff, or (not Staff, in a
+// customer group) the group's customer, served under CustomerCodes.
 type ZaloGroupAccess struct {
-	CustomerCodes                   []string
-	Allowed, Internal, Staff, Guest bool
-	CRMGroupID                      string
-	GroupUpdatedMillis              int64
+	CustomerCodes            []string
+	Allowed, Internal, Staff bool
+	CRMGroupID               string
+	GroupUpdatedMillis       int64
 }
 
-// ResolveZaloGroupAccess is shared by OA and personal Zalo. A group code
-// identifies the conversation, never the person who sent a message.
+// ResolveZaloGroupAccess is the one sender policy for group chats on every
+// surface (Zalo OA, personal Zalo Chatbot and Internbot). A CRM group with a
+// mã KH is that customer's care room: whoever is not staff writes as the
+// group's customer and is served under the group's codes, never their own
+// (user rules: Internbot = Chatbot, every channel is only a surface). A group
+// code identifies the conversation; the sender only decides staff or not.
 func ResolveZaloGroupAccess(ctx context.Context, ch models.Channel, groupID, senderID string) (ZaloGroupAccess, error) {
 	var deny ZaloGroupAccess
 	if !ch.IsActive || ch.ID == "" || ch.TenantID == "" || strings.TrimSpace(groupID) == "" || strings.TrimSpace(senderID) == "" ||
@@ -57,7 +64,7 @@ func ResolveZaloGroupAccess(ctx context.Context, ch models.Channel, groupID, sen
 	if hasCode == group.BotInternal {
 		return deny, nil
 	}
-	staff, customer, err := zaloGroupIdentities(tx, ch, senderID)
+	staff, err := zaloGroupStaff(tx, ch, senderID)
 	if err != nil {
 		return deny, err
 	}
@@ -75,114 +82,71 @@ func ResolveZaloGroupAccess(ctx context.Context, ch models.Channel, groupID, sen
 		access.Allowed = access.Staff
 		return access, nil
 	}
-	var count int64
 	if access.Staff {
-		err = tx.Model(&models.CRMGroupEmployee{}).Where("group_id = ? AND zalo_whitelist_id = ?", group.ID, staff).Count(&count).Error
-		if err != nil {
+		// Staff use the bot here only when assigned to the group in CRM, or
+		// on personal Zalo when synced as a member of this group chat.
+		var count int64
+		if err := tx.Model(&models.CRMGroupEmployee{}).Where("group_id = ? AND zalo_whitelist_id = ?", group.ID, staff).Count(&count).Error; err != nil {
 			return deny, err
 		}
-	} else if customer != "" {
-		err = tx.Model(&models.CRMGroupCustomer{}).Where("group_id = ? AND zalo_customer_id = ?", group.ID, customer).Count(&count).Error
-		if err != nil {
-			return deny, err
-		}
-	}
-	if count == 0 && ch.ChannelType == "personal_zalo_import" && (access.Staff || customer != "") {
-		err = tx.Model(&models.CRMGroupZaloMember{}).Where("group_id = ? AND zalo_group_id = ? AND channel_id = ? AND account_external_id = ? AND sender_id = ?", group.ID, groupID, ch.ID, ch.ExternalID, senderID).Count(&count).Error
-		if err != nil {
-			return deny, err
-		}
-	}
-	if access.Staff && count != 1 {
-		return deny, nil
-	}
-	// Group links survive a code change. A verified customer may only inherit
-	// the group's full ERP scope when every shop still belongs to them.
-	if count == 1 && customer != "" {
-		var owned []string
-		if err := tx.Model(&models.ZaloCustomerCode{}).Where("tenant_id = ? AND zalo_customer_id = ?", ch.TenantID, customer).Pluck("customer_code", &owned).Error; err != nil {
-			return deny, err
-		}
-		if len(owned) == 0 {
-			if err := tx.Model(&models.ZaloCustomer{}).Where("tenant_id = ? AND id = ? AND status = ?", ch.TenantID, customer, "approved").Pluck("customer_code", &owned).Error; err != nil {
+		if count == 0 && ch.ChannelType == "personal_zalo_import" {
+			if err := tx.Model(&models.CRMGroupZaloMember{}).Where("group_id = ? AND zalo_group_id = ? AND channel_id = ? AND account_external_id = ? AND sender_id = ?", group.ID, groupID, ch.ID, ch.ExternalID, senderID).Count(&count).Error; err != nil {
 				return deny, err
 			}
 		}
-		for _, code := range codes {
-			if !slices.Contains(owned, code) {
-				count = 0
-				break
-			}
+		if count != 1 {
+			return deny, nil
 		}
 	}
 	access.Allowed = true
-	access.Guest = count != 1
 	return access, nil
 }
 
+// zaloGroupStaff returns the active whitelist record of a staff sender, or "".
 // The OA and personal account use different sender namespaces. A personal
 // account can only reuse an OA identity through a verified, account-bound link.
-func zaloGroupIdentities(tx *gorm.DB, ch models.Channel, senderID string) (string, string, error) {
+func zaloGroupStaff(tx *gorm.DB, ch models.Channel, senderID string) (string, error) {
 	var staff []string
 	q := tx.Model(&models.ZaloWhitelist{}).Where("tenant_id = ? AND zalo_user_id = ? AND status = ?", ch.TenantID, senderID, "active")
 	if ch.ChannelType == "zalo_oa" {
 		q = q.Where("(channel_id = ? OR channel_id = '' OR channel_id IS NULL)", ch.ID)
 	} else {
 		if ch.ExternalID == "" {
-			return "", "", errors.New("missing personal Zalo account")
+			return "", errors.New("missing personal Zalo account")
 		}
 		q = q.Where("channel_id = ?", ch.ID)
 	}
 	if err := q.Limit(2).Pluck("id", &staff).Error; err != nil {
-		return "", "", err
+		return "", err
 	}
 	if len(staff) > 1 {
-		return "", "", errors.New("ambiguous Zalo staff identity")
+		return "", errors.New("ambiguous Zalo staff identity")
 	}
 	if len(staff) == 1 {
-		return staff[0], "", nil
+		return staff[0], nil
 	}
-	customers := tx.Model(&models.ZaloCustomer{}).Where("tenant_id = ? AND status = ?", ch.TenantID, "approved")
 	if ch.ChannelType == "zalo_oa" {
-		customers = customers.Where("zalo_user_id = ?", senderID)
-	} else {
-		var links []models.PersonalZaloIdentityLink
-		if err := tx.Where("tenant_id = ? AND channel_id = ? AND account_external_id = ? AND sender_id = ? AND verified_at IS NOT NULL", ch.TenantID, ch.ID, ch.ExternalID, senderID).Find(&links).Error; err != nil {
-			return "", "", err
-		}
-		var target string
-		for _, l := range links {
-			switch l.Kind {
-			case "staff":
-				var n int64
-				err := tx.Model(&models.ZaloWhitelist{}).Joins("JOIN channels AS source ON source.id = zalo_whitelist.channel_id AND source.tenant_id = zalo_whitelist.tenant_id").
-					Where("zalo_whitelist.id = ? AND zalo_whitelist.tenant_id = ? AND zalo_whitelist.status = ? AND zalo_whitelist.zalo_user_id <> '' AND (source.id = ? OR source.channel_type = ?)", l.TargetID, ch.TenantID, "active", ch.ID, "zalo_oa").Count(&n).Error
-				if err != nil {
-					return "", "", err
-				}
-				if n == 1 {
-					return l.TargetID, "", nil
-				}
-			case "customer":
-				target = l.TargetID
-			}
-		}
-		if target == "" {
-			return "", "", nil
-		}
-		customers = customers.Where("id = ?", target)
+		return "", nil
 	}
-	var ids []string
-	if err := customers.Limit(2).Pluck("id", &ids).Error; err != nil {
-		return "", "", err
+	var links []models.PersonalZaloIdentityLink
+	if err := tx.Where("tenant_id = ? AND channel_id = ? AND account_external_id = ? AND sender_id = ? AND kind = ? AND verified_at IS NOT NULL", ch.TenantID, ch.ID, ch.ExternalID, senderID, "staff").Find(&links).Error; err != nil {
+		return "", err
 	}
-	if len(ids) == 1 {
-		return "", ids[0], nil
+	for _, l := range links {
+		var n int64
+		err := tx.Model(&models.ZaloWhitelist{}).Joins("JOIN channels AS source ON source.id = zalo_whitelist.channel_id AND source.tenant_id = zalo_whitelist.tenant_id").
+			Where("zalo_whitelist.id = ? AND zalo_whitelist.tenant_id = ? AND zalo_whitelist.status = ? AND zalo_whitelist.zalo_user_id <> '' AND (source.id = ? OR source.channel_type = ?)", l.TargetID, ch.TenantID, "active", ch.ID, "zalo_oa").Count(&n).Error
+		if err != nil {
+			return "", err
+		}
+		if n == 1 {
+			return l.TargetID, nil
+		}
 	}
-	return "", "", nil
+	return "", nil
 }
 
-// CurrentZaloGroupChannel reloads mutable switches before a guest write or
+// CurrentZaloGroupChannel reloads mutable switches before a group write or
 // reply. It never follows a personal Zalo account that has been replaced.
 func CurrentZaloGroupChannel(ctx context.Context, ch models.Channel, groupID string) (models.Channel, bool) {
 	var latest models.Channel
@@ -218,7 +182,7 @@ func (a ZaloGroupAccess) StillMatches(ctx context.Context, ch models.Channel, gr
 
 func (a ZaloGroupAccess) Matches(current ZaloGroupAccess) bool {
 	return a.Allowed && current.Allowed && a.CRMGroupID == current.CRMGroupID &&
-		a.GroupUpdatedMillis == current.GroupUpdatedMillis && a.Internal == current.Internal && a.Staff == current.Staff && a.Guest == current.Guest &&
+		a.GroupUpdatedMillis == current.GroupUpdatedMillis && a.Internal == current.Internal && a.Staff == current.Staff &&
 		slices.Equal(a.CustomerCodes, current.CustomerCodes)
 }
 

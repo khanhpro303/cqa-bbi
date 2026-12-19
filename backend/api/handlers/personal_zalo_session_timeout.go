@@ -212,7 +212,7 @@ func sendPersonalZaloSessionNoticeAt(ctx context.Context, cfg *config.Config, pa
 }
 
 func personalZaloDelayedCustomerAllowed(access engine.ZaloGroupAccess) bool {
-	return access.Allowed && !access.Guest && !access.Staff && !access.Internal
+	return access.Allowed && !access.Staff && !access.Internal
 }
 
 // GetChannelSessionDefaults returns the session texts a Zalo channel uses

@@ -222,10 +222,9 @@ func TestZaloScopeWaitCustomerAllowed(t *testing.T) {
 		queuedID string
 		want     bool
 	}{
-		{name: "verified customer", access: engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "crm"}, queuedID: "crm", want: true},
+		{name: "group customer", access: engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "crm"}, queuedID: "crm", want: true},
 		{name: "legacy task for current customer group", access: engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "crm"}, want: true},
 		{name: "unclassified", access: engine.ZaloGroupAccess{}},
-		{name: "customer guest", access: engine.ZaloGroupAccess{Allowed: true, Guest: true, CRMGroupID: "crm"}},
 		{name: "customer staff", access: engine.ZaloGroupAccess{Allowed: true, Staff: true, CRMGroupID: "crm"}},
 		{name: "internal staff", access: engine.ZaloGroupAccess{Allowed: true, Staff: true, Internal: true, CRMGroupID: "internal"}},
 		{name: "group reclassified", access: engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "new"}, queuedID: "old"},

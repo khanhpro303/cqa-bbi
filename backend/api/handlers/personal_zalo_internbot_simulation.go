@@ -66,14 +66,7 @@ func simulateComplaint(ctx context.Context, p *engine.GroupPermissionContext, re
 		log.Printf("[internbot] keep simulated write: %v", err)
 		return gin.H{"error": "complaint_unavailable", "message": "Chưa giữ được kết quả giả lập. Hãy chuyển cho nhân viên xử lý."}, true
 	}
-	body := gin.H{"status": "success", "action": out.Action, "staff_notified": true}
-	if p.GroupGuest || (p.PersonalZalo && p.ZaloGroupID != "") {
-		body["action"] = "recorded"
-		body["note"] = guestNote
-	} else {
-		body["case"] = customercases.ViewForBot(out.Case)
-	}
-	return body, false
+	return gin.H{"status": "success", "action": out.Action, "staff_notified": true, "case": customercases.ViewForBot(out.Case)}, false
 }
 
 func storeInternbotSimulation(ctx context.Context, turnID string, sim internbotSimulation) error {

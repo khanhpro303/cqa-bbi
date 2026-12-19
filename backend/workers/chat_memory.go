@@ -100,8 +100,9 @@ func webhookTime(ts string) time.Time {
 // An empty base prompt means the flow uses its own prompt, which this tweak
 // would replace, so nothing is added then.
 //
-// Guests and internal groups never load a customer profile.
-func appendChatMemoryContext(ctx context.Context, cfg *config.Config, channelMetadata, systemPrompt string, turn chatmemory.Turn, inherit bool) string {
+// A group chat reads memory only under its CRM codes (chatmemory.PromptContext
+// returns nothing for a group without them, e.g. an internal group).
+func appendChatMemoryContext(ctx context.Context, cfg *config.Config, channelMetadata, systemPrompt string, turn chatmemory.Turn) string {
 	if cfg == nil || !cfg.ChatMemory.Enabled || strings.TrimSpace(systemPrompt) == "" {
 		return systemPrompt
 	}
@@ -109,9 +110,6 @@ func appendChatMemoryContext(ctx context.Context, cfg *config.Config, channelMet
 		return systemPrompt
 	}
 	subjectType, subjectID := turn.Subject()
-	if subjectType == "group" && !inherit {
-		return systemPrompt
-	}
 	memo := chatmemory.PromptContext(ctx, turn.TenantID, turn.ChannelID, subjectType, subjectID, turn.CustomerCode, turn.CustomerCodes...)
 	if memo == "" {
 		return systemPrompt
@@ -146,12 +144,9 @@ func zaloOAGuestMemoryContext(ctx context.Context, channelMetadata string, turn 
 // the bot records complaints with complaint_record and knows what is still
 // being handled. Skipped when no system prompt is set, like the other
 // blocks, so the flow's own prompt is never replaced by this block alone.
-func appendComplaintContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string, listCases bool, systemPrompt string) string {
+func appendComplaintContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string, systemPrompt string) string {
 	if strings.TrimSpace(systemPrompt) == "" {
 		return systemPrompt
-	}
-	if !listCases {
-		subjectID = "" // no cases listed
 	}
 	block := customercases.BotContext(ctx, tenantID, channelID, subjectType, subjectID, customerCode, func(cases string) string {
 		return engine.BuildTaskPrompt(tenantID, engine.PromptComplaintBot, map[string]string{"cases": cases})

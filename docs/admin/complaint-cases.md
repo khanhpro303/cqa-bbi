@@ -7,12 +7,9 @@ Khi khách báo một vấn đề cần nhân viên xử lý (hàng lỗi, giao 
 Zalo OA và Zalo cá nhân chỉ tiếp nhận khiếu nại từ nhóm có mã KH trong CRM.
 Nhóm nội bộ và nhóm chưa phân loại không tạo khiếu nại khách, kể cả khi có người gọi bot.
 
-Trong nhóm khách, người chưa xác thực có thể gọi bot để báo bằng văn bản khi kênh
-bật ghi khiếu nại và bot có quyền ghi. Báo lỗi sản phẩm rõ ràng có thể được ghi
-ngay cả khi không gọi bot, khi đó bot im lặng. Case riêng theo người gửi không
-mang mã KH của nhóm, không lấy ảnh hay trích dẫn từ người khác. Bot chỉ xác nhận
-đã ghi nhận, không đưa lịch sử, mã phiếu hoặc ghi chú nhân viên vào nhóm.
-Internbot không soạn bản nháp cho người chưa xác thực trong nhóm.
+Trong nhóm khách, khiếu nại của bất kỳ ai không phải nhân viên đều ghi vào case
+của nhóm, theo mã KH của nhóm, kể cả người chưa liên kết tài khoản Zalo.
+Internbot giả lập đúng như vậy trong bản nháp gửi nhóm giám sát.
 
 ## Luồng
 
@@ -26,7 +23,7 @@ Internbot không soạn bản nháp cho người chưa xác thực trong nhóm.
    Model lỗi thì mở case mới (trùng còn hơn mất khiếu nại). Các báo cáo của cùng cuộc chat hoặc cùng mã KH được xử lý lần lượt (khoá trong MySQL), nên hai tin đến cùng lúc không mở hai case cho một vấn đề.
 5. **Lưới an toàn**: sau mỗi lượt, nếu tin `HANDOVER` mà bot không ghi case nào, hoặc bot ghi case nhưng cảnh báo không gửi được, nhóm cảnh báo nhận cảnh báo handover như trước (chỉ tính case của chính người nhắn trong lượt đó). Khi đó công cụ cũng dặn bot không hứa nhân viên sẽ liên hệ ngay. Khi tóm tắt phiên chat 1:1, vấn đề có `needs_case: true` (quy tắc ở prompt **Quy tắc phát hiện vấn đề và cảnh báo**) cũng đi qua decision model: phiên bot đã ghi thì chỉ gắn vào case cũ. Chỉ tạo case từ tóm tắt khi mọi tin của khách trong phiên đều có chữ ký Zalo hợp lệ. Phiên nhóm thì không tạo case từ tóm tắt (tóm tắt không biết vấn đề là của ai trong nhóm); vấn đề nặng vẫn vào cảnh báo phiên như cũ. Vấn đề chỉ bị bỏ khỏi cảnh báo phiên khi nhân viên đã được báo qua case.
 6. **Không lộ mã**: bot không nhận mã case. Mã ticket, số phiếu viết trong tiêu đề hay **Cập nhật cho khách** bị lọc trước khi bot đọc, và câu trả lời của bot cũng được lọc lần cuối trước khi gửi khách.
-7. **Khách trong nhóm của người khác**: khách đã duyệt nhưng không phải thành viên CRM của nhóm Zalo đang chat thì case của họ là của riêng họ (chỉ theo Zalo ID của họ), không xem hay gộp vào case của nhóm. Case đó được đánh dấu riêng tư: nhóm cũng không thấy nó dù trùng mã KH. Vì câu trả lời đi vào cả nhóm, bot không được đọc danh sách case, tiêu đề hay cập nhật của nhân viên cho người này, chỉ biết là đã ghi nhận.
+7. **Case trong nhóm là của nhóm**: ai không phải nhân viên báo vấn đề trong nhóm khách thì case thuộc nhóm, theo mã KH của nhóm, kể cả khi người đó là khách đã duyệt của shop khác. Bot nhận lại case như trong chat 1:1 (tiêu đề, trạng thái, **Cập nhật cho khách**), giống danh sách case của nhóm đã có trong prompt. Case cũ đã đánh dấu riêng tư vẫn giữ nguyên.
 9. **Tin gửi lại**: nếu một tin bị xử lý lại (Zalo gửi lại, lỗi mạng), bot không tính là khách hỏi lại lần nữa.
 8. **Chỉ webhook đã xác thực**: bot chỉ ghi case khi tin nhắn có chữ ký Zalo hợp lệ (cần `ZALO_OA_SECRET_KEY`). Có secret thì webhook mặc định ở chế độ `enforce`.
 

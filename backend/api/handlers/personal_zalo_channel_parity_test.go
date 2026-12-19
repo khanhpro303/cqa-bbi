@@ -115,7 +115,7 @@ func TestPersonalZaloChatbotFilesCRMGroupComplaintUnderGroupMySQL(t *testing.T) 
 	now := time.Now()
 	db.DB.Create(&models.Tenant{ID: tenant, Name: "t", Slug: "t-" + tenant[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now})
 	db.DB.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "chatbot_active", ValuePlain: "true", CreatedAt: now, UpdatedAt: now})
-	if err := db.DB.Create(&models.Channel{ID: channel, TenantID: tenant, ChannelType: "personal_zalo_import", Name: "Zalo", IsActive: true,
+	if err := db.DB.Create(&models.Channel{ID: channel, TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: "100", Name: "Zalo", IsActive: true,
 		PersonalZaloAutoReplyEnabled: true, CredentialsEncrypted: []byte("x"),
 		Metadata: `{"complaint_cases":true,"personal_zalo_group_reply_enabled":true}`, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
 		t.Fatal(err)
@@ -125,8 +125,14 @@ func TestPersonalZaloChatbotFilesCRMGroupComplaintUnderGroupMySQL(t *testing.T) 
 	if err := db.DB.Create(&group).Error; err != nil {
 		t.Fatal(err)
 	}
+	// The bot answers only in groups staff approved on this account.
+	if err := db.DB.Create(&models.PersonalZaloThreadApproval{ChannelID: channel, AccountExternalID: "100", ThreadType: "group",
+		ThreadID: group.ZaloGroupID, DisplayName: group.Name, Status: "approved", Present: true, FirstSeenAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		db.DB.Where("tenant_id = ?", tenant).Delete(&models.CRMGroup{})
+		db.DB.Where("channel_id = ?", channel).Delete(&models.PersonalZaloThreadApproval{})
 		db.DB.Where("tenant_id = ?", tenant).Delete(&models.Channel{})
 		db.DB.Where("tenant_id = ?", tenant).Delete(&models.AppSetting{})
 		db.DB.Where("id = ?", tenant).Delete(&models.Tenant{})
@@ -149,11 +155,12 @@ func TestPersonalZaloChatbotFilesCRMGroupComplaintUnderGroupMySQL(t *testing.T) 
 		t.Fatalf("complaint_record: %s (records %d)", out, len(recorded))
 	}
 	r := recorded[0]
-	if r.SubjectType != "group" || r.SubjectID != group.ZaloGroupID || r.CustomerCode != "KH01" || !r.MatchCustomerOnly || r.SubjectOnly {
+	if r.SubjectType != "group" || r.SubjectID != group.ZaloGroupID || r.CustomerCode != "KH01" || !r.MatchCustomerOnly {
 		t.Fatalf("Chatbot complaint scope = %+v", r)
 	}
-	if !strings.Contains(string(out), `\"action\":\"recorded\"`) {
-		t.Fatalf("a group reply must not get the case details: %s", out)
+	// The group's case is the group's own: same answer as in a 1:1 chat.
+	if !strings.Contains(string(out), `\"action\":\"created\"`) || !strings.Contains(string(out), `\"case\"`) {
+		t.Fatalf("a group reply must get the group's case: %s", out)
 	}
 }
 

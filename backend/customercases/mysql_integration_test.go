@@ -715,38 +715,6 @@ func TestRecordCaseCancelledDuringMatchMySQL(t *testing.T) {
 	}
 }
 
-// A guest in someone else's group matches only their own chat's cases, even
-// when the group has a case under the same customer code.
-func TestRecordSubjectOnlyMySQL(t *testing.T) {
-	connectTestMySQL(t)
-	ctx := context.Background()
-	tenantID, channelID := setupTenant(t)
-	stubAlerts(t)
-	model := &fakeModel{}
-	stubModel(t, model)
-	host, err := Record(ctx, Report{TenantID: tenantID, ChannelID: channelID, SubjectType: "group", SubjectID: "g-host", CustomerCode: "KH-SAME",
-		Source: SourceBot, Title: "Đơn của nhóm giao thiếu"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := Report{TenantID: tenantID, ChannelID: channelID, SubjectType: "user", SubjectID: "zu-guest", ZaloUserID: "zu-guest",
-		CustomerCode: "KH-SAME", SubjectOnly: true, Source: SourceBot, Title: "Đơn của tôi giao thiếu"}
-	out, err := Record(ctx, reportWithReceipt(r, host.Case))
-	if err != nil || out.Action != ActionCreated || len(model.inputs) != 0 || !out.Case.Private {
-		t.Fatalf("guest saw the group's case: %+v %v (model calls %d)", out, err, len(model.inputs))
-	}
-	// The other way: the group, matching by its customer code, does not see
-	// the guest's private case.
-	for _, c := range OpenCases(ctx, tenantID, "group", "g-host", "KH-SAME") {
-		if c.ID == out.Case.ID {
-			t.Fatal("group sees the guest's private case")
-		}
-	}
-	if cands, _ := Candidates(ctx, tenantID, "group", "g-host", "KH-SAME", 14*24*time.Hour); len(cands) != 1 {
-		t.Fatalf("group candidates = %d, want only its own", len(cands))
-	}
-}
-
 // A summary link counts as known to staff only when the case's current
 // opening reached them.
 func TestSummaryLinkNotifiedMySQL(t *testing.T) {

@@ -23,7 +23,7 @@ func personalZaloComplaintTurnID(req personalZaloChatbotRequest) string {
 	}, "\x00"))).String()
 }
 
-func attachPersonalZaloComplaintGrant(ctx context.Context, p *engine.GroupPermissionContext, req personalZaloChatbotRequest, staffGroup bool) {
+func attachPersonalZaloComplaintGrant(ctx context.Context, p *engine.GroupPermissionContext, req personalZaloChatbotRequest) {
 	p.Complaints = true
 	p.ComplaintTurnID = personalZaloComplaintTurnID(req)
 	// complaint_record gets only the token: it finds the turn's photos here.
@@ -33,8 +33,8 @@ func attachPersonalZaloComplaintGrant(ctx context.Context, p *engine.GroupPermis
 		p.ComplaintEvidence = &evidence
 	}
 	if req.ThreadType == personalZaloThreadGroup {
+		// complaint_record reads the sender's role in the group live.
 		p.ZaloGroupID = req.ThreadID
-		p.GroupGuest = !staffGroup
 	}
 }
 
@@ -88,7 +88,7 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 	}
 	staffGroup := staffGroupComplaint && req.ThreadType == personalZaloThreadGroup &&
 		identity.AgentType == "public" && identity.CRMGroupID != ""
-	attachPersonalZaloComplaintGrant(ctx, &p, req, staffGroup)
+	attachPersonalZaloComplaintGrant(ctx, &p, req)
 	p.Simulate = g.simulate
 	// A chat linked to a CRM group files its complaints under the group and
 	// its mã KH, as the OA does for a CRM group's members. Chatbot replies
@@ -98,12 +98,12 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 		if err != nil {
 			return err
 		}
-		if group.CustomerCode != "" {
-			p.ComplaintCRMGroupID, p.ComplaintCustomerCode = identity.CRMGroupID, group.CustomerCode
-			g.complaintCRMCode = group.CustomerCode
-		} else if p.Simulate {
+		if group.CustomerCode == "" {
+			// A group without a mã KH files no customer complaint.
 			return nil
 		}
+		p.ComplaintCRMGroupID, p.ComplaintCustomerCode = identity.CRMGroupID, group.CustomerCode
+		g.complaintCRMCode = group.CustomerCode
 	}
 	if identity.AgentType == "private" && req.ThreadType == personalZaloThreadUser {
 		p.ComplaintStaffID = identity.ID
@@ -157,7 +157,7 @@ func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *co
 	}
 	guide := ""
 	if complaints {
-		attachPersonalZaloComplaintGrant(ctx, &p, req, staffGroup)
+		attachPersonalZaloComplaintGrant(ctx, &p, req)
 		guide = personalZaloComplaintGuide(ctx, req, "")
 		if staffGroup && req.ThreadType == personalZaloThreadGroup {
 			guide += "\n" + engine.TaskPromptText(req.TenantID, engine.PromptPZStaffGroup)

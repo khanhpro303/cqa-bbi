@@ -122,12 +122,24 @@ func TestCurrentOAGroupOrderDraftAllowedMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Verification is not the group role: whoever is not staff writes as the
+	// group's customer, so a rejected customer's draft stays deliverable.
 	if err := testDB.Model(&customer).Update("status", "rejected").Error; err != nil {
 		t.Fatal(err)
 	}
-	assert(false, "sender revoked")
-	timeout(false)
+	assert(true, "sender verification does not change the group role")
+	timeout(true)
 	if err := testDB.Model(&customer).Update("status", "approved").Error; err != nil {
+		t.Fatal(err)
+	}
+	// A sender who became staff no longer writes as the customer.
+	staff := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, ZaloUserID: customer.ZaloUserID, Status: "active"}
+	if err := testDB.Create(&staff).Error; err != nil {
+		t.Fatal(err)
+	}
+	assert(false, "sender became staff")
+	timeout(false)
+	if err := testDB.Delete(&staff).Error; err != nil {
 		t.Fatal(err)
 	}
 

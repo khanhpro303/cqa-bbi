@@ -253,10 +253,16 @@ func TestWebDealerPromotionCatalogAndCustomerLookupMySQL(t *testing.T) {
 		"customer": customer, "OA without verified staff claim": unsignedOA, "unlinked personal sender": unrelatedSender, "group chat": group, "sandbox": sandbox,
 	} {
 		t.Run(name, func(t *testing.T) {
-			if result, body := call(p, list); result.Error != "forbidden_catalog" || len(result.Programs) != 0 {
+			want := "forbidden_catalog"
+			if p.ZaloGroupID != "" {
+				// A staff-tier token pinned to a group fails the live group
+				// grant, so every tool refuses it before the catalog check.
+				want = "forbidden_token"
+			}
+			if result, body := call(p, list); result.Error != want || len(result.Programs) != 0 {
 				t.Fatalf("catalog allowed without a verified staff 1:1 turn: %s", body)
 			}
-			if result, body := call(p, `{"source":"web_dealer","list_current":true,"details":true,"search":"ONLY-SOME"}`); result.Error != "forbidden_catalog" || len(result.Programs) != 0 {
+			if result, body := call(p, `{"source":"web_dealer","list_current":true,"details":true,"search":"ONLY-SOME"}`); result.Error != want || len(result.Programs) != 0 {
 				t.Fatalf("details allowed without a verified staff 1:1 turn: %s", body)
 			}
 		})

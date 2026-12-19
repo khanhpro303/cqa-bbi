@@ -212,20 +212,9 @@ func TestInternbotFF807HandoverCreatesOneWorkAssignedToMiaMySQL(t *testing.T) {
 		return postSignedCatalogReplayTurn(t, router, path, turn, importSecret, gatewaySecret)
 	}
 
-	// A guest in the same CRM group must not enter the Internbot pipeline.
-	if guest := post(); guest.Code != http.StatusNoContent {
-		t.Fatalf("unlinked customer status=%d", guest.Code)
-	}
-	customer := models.ZaloCustomer{ID: pkg.NewUUID(), TenantID: tenantID, ZaloUserID: "oa-ff807-customer", Name: "Khách thử", Status: "approved", CustomerCode: "S056"}
-	customerSender := customerID
-	for _, row := range []any{
-		&customer, &models.CRMGroupCustomer{GroupID: crmGroupID, ZaloCustomerID: customer.ID},
-		&models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID, AccountExternalID: accountID, Kind: "customer", TargetID: customer.ID, SenderID: &customerSender, VerifiedAt: &verifiedAt, ExpiresAt: now.Add(24 * time.Hour)},
-	} {
-		if err := database.Create(row).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
+	// The sender has no verified link or CRM membership (an Internbot channel
+	// cannot verify customers): as a member of the group they write as its
+	// customer, and Internbot drafts for them under the group's mã KH.
 	response := post()
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "Cần nhân viên xử lý") || !strings.Contains(response.Body.String(), "FF807") {
 		t.Fatalf("FF807 handover status=%d, contains_handover=%t, contains_model=%t", response.Code, strings.Contains(response.Body.String(), "Cần nhân viên xử lý"), strings.Contains(response.Body.String(), "FF807"))

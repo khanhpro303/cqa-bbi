@@ -141,7 +141,7 @@ func personalZaloInternalWorkChannel(ctx context.Context, channel models.Channel
 		return latest, false, nil
 	}
 	access, err := engine.ResolveZaloGroupAccess(ctx, latest, req.ThreadID, req.SenderID)
-	return latest, err == nil && access.Allowed && !access.Guest, err
+	return latest, err == nil && access.Allowed, err
 }
 
 func personalZaloTrackInternalWork(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, options personalZaloInternalWorkOptions) models.CustomerCase {

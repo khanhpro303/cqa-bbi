@@ -16,7 +16,7 @@ import (
 const ZaloERPPermissionHandoverAction = "Kiểm tra quyền tra cứu ERP, sau đó xác minh yêu cầu của khách và phản hồi trong cuộc trò chuyện."
 
 func zaloERPReadKey(p *GroupPermissionContext) string {
-	if p == nil || p.AgentType != "public" || p.DryRun || p.GroupGuest || p.TenantID == "" ||
+	if p == nil || p.AgentType != "public" || p.DryRun || p.TenantID == "" ||
 		p.ChannelID == "" || p.ZaloUserID == "" || p.TurnID == "" || p.ERPReadAttemptID == "" {
 		return ""
 	}

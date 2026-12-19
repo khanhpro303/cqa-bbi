@@ -157,7 +157,8 @@ func isPersonalZaloGroupStaff(ctx context.Context, channel models.Channel, sende
 
 func personalZaloGroupSpeaker(req personalZaloChatbotRequest, staff bool) string {
 	person := sha256.Sum256([]byte(personalZaloLegacyFlowScope(req) + "\x00" + req.SenderID))
-	role := "chưa xác thực"
+	// Whoever is not staff writes as the group's customer, as on the OA.
+	role := "khách"
 	if staff {
 		role = "nhân viên"
 	}

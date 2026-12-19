@@ -9,7 +9,7 @@ mới được gọi bot. Xem [quyền theo nhóm và người gửi](chatbot-se
 
 ## Bot làm gì khi bật
 
-- **Thành viên đã xác thực không cần từ khoá.** Tin đầu tiên trong nhóm mở phiên mà không gửi lời chào.
+- **Không cần từ khoá.** Tin đầu tiên trong nhóm mở phiên mà không gửi lời chào.
   Hết thời gian chờ thì phiên đóng mà không nhắn gì. Từ khoá vẫn dùng được: gõ từ
   khoá mở phiên khi chưa có phiên thì bot gửi lời chào như cũ; gõ từ khoá kết thúc
   thì bot chào tạm biệt, đóng phiên và quên cuộc hội thoại chung, tin kế tiếp mở
@@ -24,9 +24,10 @@ mới được gọi bot. Xem [quyền theo nhóm và người gửi](chatbot-se
   hỏi kế tiếp trong thẻ `<tin_nhom>`, mỗi dòng ghi giờ, tên và vai trò:
   `[10:31] Minh (khách): đơn hôm qua chưa về`. Câu hỏi có dạng
   `[Hùng (khách)]: còn đơn kia thì sao?`, nên bot biết ai đang hỏi và gọi đúng tên.
-- **Người chưa xác thực** phải gọi bot cho từng câu hỏi. Họ chỉ được hỏi tài liệu
-  công khai hoặc báo khiếu nại bằng chữ. Bot xử lý riêng từng lượt và không cấp
-  quyền xem lịch sử nhóm hay dữ liệu ERP cho họ.
+- Vai trò: `nhân viên` (nhân viên trong whitelist được phân công vào nhóm; trên
+  Zalo cá nhân cũng tính nhân viên là thành viên đã đồng bộ của nhóm) hoặc `khách`
+  (mọi người còn lại, kể cả người chưa liên kết tài khoản Zalo). Bot phục
+  vụ `khách` theo mã KH của nhóm, không theo mã riêng của người gửi.
 
 ## Nhân viên trong nhóm khách
 
@@ -46,7 +47,7 @@ bật chế độ trợ lý nhóm lẫn khi dùng phiên có từ khoá.
   câu bot vừa hỏi ("kho HCM", "lấy 10 cái") vẫn được. Nhân viên đang có menu số
   hoặc giỏ hàng dở cũng vậy. Nhân viên khác trong nhóm vẫn phải gọi bot.
 - **Từ khoá kết thúc** (`Bye Bull`) vẫn đóng phiên của cả nhóm như cũ.
-- Công tắc này không mở quyền cho người chưa xác thực hoặc nhóm chưa phân loại.
+- Công tắc này không mở quyền cho nhân viên chưa phân công vào nhóm hoặc nhóm chưa phân loại.
 - Tắt công tắc để quay lại cách cũ: tin nhân viên đi qua bộ lọc như tin khách.
 
 ## Không đổi

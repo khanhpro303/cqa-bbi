@@ -26,16 +26,16 @@ func personalZaloProductDefectReport(ctx context.Context, req personalZaloChatbo
 		LinkEvidence:   personalZaloCaseEvidence(req),
 	}
 	if req.ThreadType == personalZaloThreadGroup {
-		// Keep the same privacy boundary as the personal Zalo complaint tool.
-		// A customer who is not established as a CRM member keeps a user case.
+		// A group's defect is the group's case, under the group's live mã KH,
+		// as on the OA. Without that pin the report stays a user report, which
+		// currentPersonalGroupDefectAllowed refuses in a group.
 		report.ZaloGroupID, report.ChatGroup = req.ThreadID, req.SourceName
-		report.SubjectOnly = true
 		if identity.CRMGroupID != "" {
 			group, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
 			if err == nil && group.CustomerCode != "" {
 				report.SubjectType, report.SubjectID = "group", req.ThreadID
 				report.CustomerCode, report.CustomerName = group.CustomerCode, req.SourceName
-				report.SubjectOnly, report.MatchCustomerOnly = false, true
+				report.MatchCustomerOnly = true
 			}
 		}
 	}
@@ -72,7 +72,7 @@ func currentPersonalGroupDefectAllowed(ctx context.Context, source, version stri
 			return false
 		}
 	}
-	return a.StillMatches(ctx, latest, req.ThreadID, req.SenderID) && a.Allowed && !a.Internal && !a.Guest && !a.Staff && a.CRMGroupID == identity.CRMGroupID &&
+	return a.StillMatches(ctx, latest, req.ThreadID, req.SenderID) && a.Allowed && !a.Internal && !a.Staff && a.CRMGroupID == identity.CRMGroupID &&
 		report.SubjectType == "group" && len(a.CustomerCodes) > 0 && a.CustomerCodes[0] == report.CustomerCode
 }
 

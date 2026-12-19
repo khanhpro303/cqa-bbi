@@ -27,9 +27,6 @@ func verifiedComplaintCandidates(tx *gorm.DB, r Report) ([]models.CustomerCase, 
 	}
 
 	customerCode := r.CustomerCode
-	if r.SubjectOnly {
-		customerCode = ""
-	}
 	query := scopedComplaintCandidates(tx, r.TenantID, r.ChannelID, r.SubjectType, r.SubjectID,
 		customerCode, r.settings.ResolvedWindow(), r.MatchCustomerOnly)
 	if r.SubjectType == "user" && r.ChannelID != "" && !r.MatchCustomerOnly {
@@ -66,8 +63,8 @@ func verifiedComplaintCandidates(tx *gorm.DB, r Report) ([]models.CustomerCase, 
 func complaintLinkScope(r Report) caselink.Scope {
 	threadType, threadID := r.SubjectType, r.SubjectID
 	if r.ZaloGroupID != "" {
-		// A guest's complaint is owned by the guest, but its native Zalo
-		// message IDs are still scoped to the actual group they wrote in.
+		// Native Zalo message IDs are scoped to the group they were written
+		// in, whoever owns the case.
 		threadType, threadID = "group", r.ZaloGroupID
 	}
 	return caselink.Scope{TenantID: r.TenantID, ChannelID: r.ChannelID, ThreadType: threadType, ThreadID: threadID}

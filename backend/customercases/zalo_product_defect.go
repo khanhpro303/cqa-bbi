@@ -15,15 +15,10 @@ const (
 	zaloProductDefectType = "product_defect"
 )
 
-// IsZaloProductDefect separates product complaints from general staff requests
-// before the channel chooses which kind of record to save.
-func IsZaloProductDefect(ctx context.Context, tenantID, turnID, text string) bool {
-	return IsZaloProductDefectInContext(ctx, tenantID, turnID, text, "")
-}
-
-// IsZaloProductDefectInContext is IsZaloProductDefect with the recent chat
-// and what was read from its photos, so "this one" or a caption written
-// under another member's photo is understood. The decision is still about
+// IsZaloProductDefectInContext separates product complaints from general
+// staff requests before the channel chooses which kind of record to save. It
+// reads the recent chat and what was read from its photos, so "this one" or
+// a caption written under another member's photo is understood. The decision is still about
 // the sender's own text: a turn without text is never a defect report here.
 func IsZaloProductDefectInContext(ctx context.Context, tenantID, turnID, text, chatContext string) bool {
 	// A replay must stay in the complaint flow even if the model is now

@@ -210,7 +210,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		ctx, cancel := context.WithTimeout(c.Request.Context(), personalZaloRequestTimeout)
 		defer cancel()
 		var groupAccess engine.ZaloGroupAccess
-		if enforcePersonalZaloGroupAccess(c, ctx, cfg, req, internbotOnly, preflight, &groupAccess) {
+		if enforcePersonalZaloGroupAccess(c, ctx, req, &groupAccess) {
 			return
 		}
 		internbotBase := c.Request.Context()

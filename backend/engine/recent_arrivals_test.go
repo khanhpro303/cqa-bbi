@@ -20,7 +20,7 @@ func TestRecentArrivalPhotosStayInSignedAttempt(t *testing.T) {
 		ctx := t.Context()
 		RecordRecentArrivalSKUs(ctx, &p, []string{"old"})
 		RecordRecentArrivalSKUs(ctx, &p, []string{"A", "B"})
-		for _, change := range []func(*GroupPermissionContext){func(q *GroupPermissionContext) { q.GroupGuest = true }, func(q *GroupPermissionContext) { q.ChannelID = "new" }, func(q *GroupPermissionContext) { q.TurnID = "new" }, func(q *GroupPermissionContext) { q.ArrivalAttemptID = "other" }, func(q *GroupPermissionContext) { q.Groups = nil }} {
+		for _, change := range []func(*GroupPermissionContext){func(q *GroupPermissionContext) { q.ChannelID = "new" }, func(q *GroupPermissionContext) { q.TurnID = "new" }, func(q *GroupPermissionContext) { q.ArrivalAttemptID = "other" }, func(q *GroupPermissionContext) { q.Groups = nil }} {
 			q := p
 			change(&q)
 			if len(TakeRecentArrivalSKUs(ctx, &q)) > 0 {

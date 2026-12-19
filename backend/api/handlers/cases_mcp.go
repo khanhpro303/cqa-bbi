@@ -16,10 +16,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
-// guestNote is the tool's answer for someone reporting in a group they are not
-// a member of: the reply is read by the whole group.
-const guestNote = "Đã ghi nhận. Tin trả lời sẽ hiện cho cả nhóm: chỉ cảm ơn và nói em đã ghi nhận, không nhắc lại chi tiết hay các vấn đề trước đây của người này, không hứa nhân viên liên hệ ngay."
-
 // complaintsOffMessage is the tool's answer when complaint handling is off.
 const complaintsOffMessage = "Kênh này chưa bật ghi nhận khiếu nại. Hãy nói với khách em sẽ chuyển thông tin cho nhân viên phụ trách."
 
@@ -99,11 +95,8 @@ func handleComplaintTool(ctx context.Context, tenantID, agentType, permissionTok
 	// (customercases/complaint_photos.go); only where the candidates come
 	// from differs.
 	photoChat := complaintPhotoChatOfPermission(permissions)
-	var casePhotos []customercases.ComplaintPhoto
-	if !isLimitedGroupGuest(permissions) {
-		candidates, chatText := complaintToolPhotoCandidates(ctx, permissions, photoChat, report.TurnID)
-		casePhotos = customercases.ReportPhotos(ctx, report, chatText, candidates)
-	}
+	candidates, chatText := complaintToolPhotoCandidates(ctx, permissions, photoChat, report.TurnID)
+	casePhotos := customercases.ReportPhotos(ctx, report, chatText, candidates)
 	report.Images = customercases.ComplaintPhotoImages(casePhotos)
 	out, err := recordComplaint(ctx, report)
 	if err != nil {
@@ -120,21 +113,14 @@ func handleComplaintTool(ctx context.Context, tenantID, agentType, permissionTok
 		customercases.FinishComplaintPhotos(ctx, photoChat, report.TurnID, source, casePhotos, out.Case)
 	}
 	log.Printf("[cases] %s case %s for %s/%s (staff_notified=%t, %s)", out.Action, out.Case.ID, report.SubjectType, report.SubjectID, out.StaffNotified, out.Reason)
-	body := gin.H{"status": "success", "action": out.Action, "staff_notified": out.StaffNotified}
-	groupReply := permissions.GroupGuest || (permissions.PersonalZalo && permissions.ZaloGroupID != "")
-	if groupReply {
-		// The reply goes to the whole group: nothing about the case
-		// (whether it is new or old, title, status, staff updates) is
-		// returned, only that it was recorded.
-		body["action"] = "recorded"
-		body["note"] = guestNote
-	} else {
-		body["case"] = customercases.ViewForBot(out.Case)
-		if out.DeliveryStatus != "" {
-			body["delivery_status"] = out.DeliveryStatus
-		}
+	// A group's case is the group's own, and its open cases are already in
+	// the group's prompt: the view is the same in a group and in a 1:1 chat.
+	body := gin.H{"status": "success", "action": out.Action, "staff_notified": out.StaffNotified,
+		"case": customercases.ViewForBot(out.Case)}
+	if out.DeliveryStatus != "" {
+		body["delivery_status"] = out.DeliveryStatus
 	}
-	if !out.StaffNotified && !groupReply {
+	if !out.StaffNotified {
 		body["note"] = "Đã lưu vấn đề nhưng chưa báo trực tiếp được nhân viên. Chỉ nói với khách là em đã ghi nhận; không hứa nhân viên sẽ liên hệ ngay."
 	}
 	return result(body, false)
@@ -158,14 +144,13 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 	r := customercases.Report{
 		TenantID: p.TenantID, ChannelID: p.ChannelID, ZaloUserID: p.ZaloUserID, ZaloGroupID: p.ZaloGroupID,
 		SubjectType: "user", SubjectID: p.ZaloUserID, CustomerCode: p.CustomerCode,
-		Source: customercases.SourceBot, TurnID: p.TurnID, SubjectOnly: p.GroupGuest, Retry: p.Retry, Type: args.Type, Severity: args.Severity,
+		Source: customercases.SourceBot, TurnID: p.TurnID, Retry: p.Retry, Type: args.Type, Severity: args.Severity,
 		Title: args.Title, Detail: args.Detail, Evidence: args.Evidence,
 		Mentions: p.ComplaintMentions,
 	}
 	if p.ComplaintEvidence != nil {
 		r.LinkEvidence = *p.ComplaintEvidence
 	}
-	personalGroupStaff := p.PersonalZalo && p.ZaloGroupID != "" && !p.GroupGuest
 	personalDirectStaff := p.PersonalZalo && p.ZaloGroupID == "" && p.AgentType == "private"
 	if p.PersonalZalo {
 		if p.ComplaintTurnID == "" {
@@ -178,16 +163,13 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 		if err != nil || current.CustomerCode == "" || current.CustomerCode != p.ComplaintCustomerCode {
 			return customercases.Report{}, "Liên kết khách hàng của nhóm đã thay đổi."
 		}
-		r.CustomerCode, r.SubjectOnly, r.MatchCustomerOnly = current.CustomerCode, false, true
-		r.SubjectType, r.SubjectID = "group", p.ZaloGroupID
+		r.CustomerCode, r.MatchCustomerOnly = current.CustomerCode, true
 	}
 	if personalDirectStaff && (p.ComplaintCustomerCode == "" || p.ComplaintStaffID == "" || db.DB == nil) {
 		return customercases.Report{}, personalZaloComplaintNeedCode
 	}
-	// A group's cases belong to the group, except for a sender who is not a
-	// CRM member of it (GroupGuest): theirs stay their own, matched only with
-	// their own chat and customer code.
-	if p.ZaloGroupID != "" && !p.GroupGuest {
+	// A group's cases belong to the group, whoever reports them in it.
+	if p.ZaloGroupID != "" {
 		r.SubjectType, r.SubjectID = "group", p.ZaloGroupID
 	}
 	if db.DB != nil {
@@ -195,9 +177,17 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 		if err := db.DB.WithContext(ctx).Select("id, tenant_id, external_id, metadata, channel_type, is_active, personal_zalo_auto_reply_enabled").Where("id = ? AND tenant_id = ?", p.ChannelID, p.TenantID).First(&ch).Error; err != nil || !customercases.EnabledFor(ch.Metadata) {
 			return customercases.Report{}, complaintsOffMessage
 		}
-		if p.ZaloGroupID != "" && !liveZaloGroupGrant(ctx, p, true) {
-			return customercases.Report{}, "Nhóm hoặc người gửi không còn quyền ghi nhận khiếu nại."
+		// The sender's role in the group comes from the live shared policy,
+		// never from the token: staff report for the group's customer.
+		groupStaff := false
+		if p.ZaloGroupID != "" {
+			access, ok := liveZaloGroupGrant(ctx, p, true)
+			if !ok {
+				return customercases.Report{}, "Nhóm hoặc người gửi không còn quyền ghi nhận khiếu nại."
+			}
+			groupStaff = access.Staff
 		}
+		personalGroupStaff := p.PersonalZalo && groupStaff
 		if p.PersonalZalo {
 			meta, _ := decodeMetadataObject(ch.Metadata)
 			scope, _ := meta["sync_scope"].(string)
@@ -228,7 +218,7 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 			if refusal := applyPersonalZaloDirectComplaintSource(ctx, ch, p, &r); refusal != "" {
 				return customercases.Report{}, refusal
 			}
-		} else if !isLimitedGroupGuest(p) {
+		} else {
 			r.ReporterName = zaloPersonName(p.TenantID, p.ZaloUserID)
 			r.CustomerName = r.ReporterName
 		}
@@ -237,15 +227,14 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 			err := db.DB.WithContext(ctx).Select("name", "customer_code").
 				Where("tenant_id = ? AND channel_id = ? AND zalo_group_id = ?", p.TenantID, p.ChannelID, p.ZaloGroupID).
 				Limit(2).Find(&groups).Error
-			if !p.GroupGuest && (err != nil || len(groups) != 1) {
+			if err != nil || len(groups) != 1 {
 				return customercases.Report{}, "Chưa xác định được đúng nhóm trong CRM để ghi nhận khiếu nại."
 			}
-			if err == nil && len(groups) == 1 {
-				r.ChatGroup = groups[0].Name
-				if !p.GroupGuest {
-					r.CustomerName = groups[0].Name
-					r.CustomerCode = groups[0].CustomerCode
-				}
+			// The group is the customer; the sender stays the reporter.
+			r.ChatGroup, r.CustomerName = groups[0].Name, groups[0].Name
+			if !r.MatchCustomerOnly {
+				// A personal Zalo token already pinned the live code above.
+				r.CustomerCode = groups[0].CustomerCode
 			}
 		}
 	}
@@ -257,7 +246,7 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 		}
 		r.CustomerCode, r.CustomerName = code, name
 	}
-	if !p.PersonalZalo && !isLimitedGroupGuest(p) {
+	if !p.PersonalZalo {
 		r.SessionID = engine.ResolveActiveSessionID(ctx, p.ChannelID, p.ZaloUserID, p.ZaloGroupID)
 	}
 	return r, ""
