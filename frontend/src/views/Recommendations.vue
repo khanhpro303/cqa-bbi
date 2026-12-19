@@ -152,9 +152,11 @@
             :hint="`5–10 là vừa để nhân viên đọc nhanh.${def('top_n')}`" persistent-hint />
         </v-col>
       </v-row>
-      <div class="d-flex ga-2 mt-3">
-        <v-btn v-if="canEdit" color="primary" :loading="saving" @click="saveSettings">Lưu thông số</v-btn>
+      <!-- Reset sits at the far left, away from Save, which stays in view on a phone -->
+      <div class="d-flex align-center ga-2 mt-3 cqa-sticky-actions">
         <v-btn v-if="canEdit" variant="text" @click="resetDefaults">Về mặc định</v-btn>
+        <v-spacer />
+        <v-btn v-if="canEdit" color="primary" variant="flat" :loading="saving" @click="saveSettings">Lưu thông số</v-btn>
       </div>
     </v-card>
 

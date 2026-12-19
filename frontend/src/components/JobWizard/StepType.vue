@@ -102,3 +102,11 @@ const authStore = useAuthStore()
 defineProps<{ namePlaceholder?: string; editing?: boolean }>()
 const form = defineModel<Record<string, any>>('form', { required: true })
 </script>
+
+<style scoped>
+/* Each job type is its own block: room around it and a rule between, so a
+   description never reads as the start of the next option. */
+:deep(.v-radio) { padding-block: 10px; }
+:deep(.v-radio + .v-radio) { border-top: 1px solid var(--cqa-line, rgba(0, 0, 0, 0.08)); }
+:deep(.v-radio .v-label) { opacity: 1; align-items: flex-start; }
+</style>

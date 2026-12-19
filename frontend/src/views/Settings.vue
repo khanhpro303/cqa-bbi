@@ -4,7 +4,19 @@
 
     <v-row>
       <v-col cols="12" md="3">
-        <v-card class="pa-2">
+        <!-- Phone: one select instead of a list that pushes the content below the fold -->
+        <v-select
+          :model-value="activeTab"
+          :items="tabOptions"
+          item-title="title"
+          item-value="value"
+          :label="$t('settings')"
+          hide-details
+          class="d-md-none"
+          data-testid="settings-section-select"
+          @update:model-value="selectTab"
+        />
+        <v-card class="pa-2 d-none d-md-block">
           <v-list density="compact" nav>
             <v-list-item
               v-for="tab in tabs"
@@ -355,6 +367,10 @@ const allTabs = [
 const tabs = computed(() => allTabs.filter(tab =>
   tab.value === 'ai' || tab.value === 'analysis' ? canViewAI.value : authStore.canView('settings'),
 ))
+const tabOptions = computed(() => tabs.value.map(tab => ({
+  value: tab.value,
+  title: tab.value === 'notifications' ? notificationRoutesTabLabel.value : t(tab.label),
+})))
 const activeTab = computed(() => {
   const requested = typeof route.query.facebook_link === 'string' ? 'facebook' : route.query.tab
   return tabs.value.find(tab => tab.value === requested)?.value || tabs.value[0]?.value

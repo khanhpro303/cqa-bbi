@@ -189,7 +189,7 @@
         v-if="pendingCustomers.length > 0"
         type="warning"
         variant="tonal"
-        class="mb-4 elevation-2 border-warning"
+        class="mb-4 elevation-2 border-warning cqa-notice-bar"
         border="start"
       >
         <template #prepend>
@@ -426,7 +426,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { clearTenantCache, permissionDeniedMsg, clearPermissionDeniedMsg } from '../router'
 import { useTheme, useDisplay } from 'vuetify'
@@ -453,6 +453,14 @@ const { mdAndUp } = useDisplay()
 const { t } = useI18n()
 
 const drawer = ref(mdAndUp.value)
+// On a phone the 21-item menu is taller than the screen: open it with the current page in view.
+watch(drawer, async (open) => {
+  if (!open || mdAndUp.value) return
+  await nextTick()
+  setTimeout(() => {
+    document.querySelector('.app-sidebar .v-list-item--active')?.scrollIntoView({ block: 'center' })
+  }, 250)
+})
 const rail = ref(false)
 const isDark = computed(() => theme.global.current.value.dark)
 const isRail = computed(() => mdAndUp.value && rail.value)

@@ -406,8 +406,11 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const tenantId = computed(() => route.params.tenantId as string)
-const complaintView = ref<'board' | 'list'>('board')
-const internalWorkView = ref<'board' | 'list'>('board')
+// A phone has room for one column of a board at a time, so it opens on the list.
+const defaultBoardView = (): 'board' | 'list' =>
+  typeof window !== 'undefined' && window.innerWidth < 600 ? 'list' : 'board'
+const complaintView = ref<'board' | 'list'>(defaultBoardView())
+const internalWorkView = ref<'board' | 'list'>(defaultBoardView())
 const perPage = 20
 
 const authStore = useAuthStore()

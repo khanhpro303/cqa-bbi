@@ -143,7 +143,13 @@ const tenantId = computed(() => route.params.tenantId as string)
 const jobs = computed(() => jobStore.jobs.filter(job => job.tenant_id === tenantId.value))
 
 const viewStorageKey = 'cqa_jobs_view'
-const viewMode = ref<'table' | 'card'>(readLocalStorage(viewStorageKey) === 'card' ? 'card' : 'table')
+// Remembered choice wins; with none, a phone opens on cards (the table hides its status column).
+function initialViewMode(): 'table' | 'card' {
+  const saved = readLocalStorage(viewStorageKey)
+  if (saved === 'card' || saved === 'table') return saved
+  return typeof window !== 'undefined' && window.innerWidth < 600 ? 'card' : 'table'
+}
+const viewMode = ref<'table' | 'card'>(initialViewMode())
 watch(viewMode, mode => writeLocalStorage(viewStorageKey, mode))
 
 const { t } = useI18n()

@@ -6,8 +6,18 @@
           <v-icon start size="small" :icon="group.icon" />{{ group.title }}
           <v-icon end size="16">mdi-arrow-top-right</v-icon>
         </button>
+        <!-- Phone: the cloud's words overlap at that width, so show a ranked list instead -->
+        <ol v-if="group.items.length && isPhone" class="rank-list" :aria-label="group.title">
+          <li v-for="item in group.items.slice(0, PHONE_RANK_LIMIT)" :key="item.key">
+            <button type="button" class="rank-row" @click="openSegment(group.kind, item.key)">
+              <span class="rank-label">{{ item.label }}</span>
+              <strong class="rank-count">{{ item.count }}</strong>
+              <span class="rank-bar" :style="{ width: `${Math.max(4, (item.count / maxCount(group)) * 100)}%` }" aria-hidden="true" />
+            </button>
+          </li>
+        </ol>
         <ShapeWordcloud
-          v-if="group.items.length"
+          v-else-if="group.items.length"
           :items="group.items.slice(0, cloudLimit)"
           :title="group.title"
           @select="openSegment(group.kind, $event)"
@@ -175,11 +185,26 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import ShapeWordcloud from './ShapeWordcloud.vue'
 import { messengerIntentEntry, normalizeInsightLabel, type AggregateItem, type InsightRow } from '../utils/service-quality'
+
+const PHONE_RANK_LIMIT = 15
+const isPhone = ref(false)
+let phoneQuery: MediaQueryList | undefined
+const syncPhone = () => { isPhone.value = !!phoneQuery?.matches }
+onMounted(() => {
+  if (typeof window === 'undefined' || !window.matchMedia) return
+  phoneQuery = window.matchMedia('(max-width: 599.98px)')
+  syncPhone()
+  phoneQuery.addEventListener?.('change', syncPhone)
+})
+onBeforeUnmount(() => phoneQuery?.removeEventListener?.('change', syncPhone))
+function maxCount(group: { items: { count: number }[] }) {
+  return Math.max(1, ...group.items.slice(0, PHONE_RANK_LIMIT).map(item => item.count))
+}
 
 interface InsightGroup {
   kind: string
@@ -488,6 +513,11 @@ button { background: transparent; border: 0; font-family: inherit; }
 .segment-heading { font-size: 14px; font-weight: 600; }
 .segment-footer { font-size: 12px; line-height: 1.6; padding-top: 12px; }
 button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 3px; border-radius: 3px; }
+.rank-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.rank-row { position: relative; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; min-height: 40px; padding: 8px 4px 10px; text-align: left; cursor: pointer; font-size: 14px; color: inherit; }
+.rank-label { min-width: 0; overflow-wrap: anywhere; }
+.rank-count { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rank-bar { position: absolute; left: 4px; bottom: 2px; height: 3px; max-width: calc(100% - 8px); border-radius: 2px; background: var(--cloud-1); opacity: .55; }
 .empty-cloud { min-height: 220px; display: grid; place-content: center; }
 .insight-detail-card { display: flex; flex-direction: column; height: min(86vh, 780px); }
 .insight-detail-body { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }

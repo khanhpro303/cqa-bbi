@@ -240,6 +240,7 @@ export default {
   channel_info: 'Thông tin kênh',
   purge_conversations: 'Xóa cuộc chat',
   delete_channel: 'Xóa kênh chat',
+  more_actions: 'Thêm thao tác',
   delete_channel_confirm: 'Bạn có chắc chắn muốn xóa kênh này không?',
   delete_failed: 'Xóa thất bại',
   purge_conversations_confirm_msg: 'Xóa tất cả cuộc chat và tin nhắn của kênh {name}. Dữ liệu đánh giá QC liên quan cũng sẽ bị xóa. Bạn có thể đồng bộ lại sau khi xóa.',
@@ -406,6 +407,7 @@ export default {
   job_wizard_step_analysis_schedule: 'Lịch phân tích',
   job_wizard_step_schedule: 'Lịch chạy',
   job_wizard_step_confirm: 'Xác nhận',
+  job_wizard_step_counter: 'Bước {current}/{total} · {title}',
   run_now: 'Chạy ngay',
   last_run: 'Chạy lần cuối',
 

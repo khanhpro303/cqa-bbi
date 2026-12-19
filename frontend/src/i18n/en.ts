@@ -241,6 +241,7 @@ export default {
   channel_info: 'Channel Information',
   purge_conversations: 'Purge Conversations',
   delete_channel: 'Delete Channel',
+  more_actions: 'More actions',
   delete_channel_confirm: 'Are you sure you want to delete this channel?',
   delete_failed: 'Delete failed',
   purge_conversations_confirm_msg: 'Delete all conversations and messages of channel {name}. Related QC evaluation data will also be deleted. You can re-sync afterwards.',
@@ -407,6 +408,7 @@ export default {
   job_wizard_step_analysis_schedule: 'Analysis Schedule',
   job_wizard_step_schedule: 'Schedule',
   job_wizard_step_confirm: 'Confirm',
+  job_wizard_step_counter: 'Step {current}/{total} · {title}',
   run_now: 'Run Now',
   last_run: 'Last Run',
 
