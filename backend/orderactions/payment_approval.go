@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -72,8 +73,9 @@ func savePaymentApprovalOffer(ctx context.Context, chat PaymentReportChat, order
 
 // ConfirmReportedPayment approves only a held order that was explicitly
 // offered to the same requester. Commit rechecks debt after claiming the
-// approval and immediately before the Cloudify write. An empty reply with
-// handled=true drops the turn without a reply (see paymentChatCurrent).
+// approval, then the chat's group role immediately before the Cloudify
+// write. An empty reply with handled=true drops the turn without a reply
+// (see paymentChatCurrent).
 func ConfirmReportedPayment(ctx context.Context, chat PaymentReportChat, code, encryptionKey string, newWriter func() (Writer, error)) (string, bool) {
 	if db.RedisClient == nil || db.DB == nil || code == "" || newWriter == nil {
 		return paymentConfirmationUnavailable, true
@@ -118,10 +120,6 @@ func ConfirmReportedPayment(ctx context.Context, chat PaymentReportChat, code, e
 	if err != nil || writer == nil {
 		return paymentConfirmationUnavailable, true
 	}
-	// Again after the Cloudify read, right before the approval is written.
-	if !paymentChatCurrent(ctx, chat) {
-		return "", true
-	}
 	// Consume the particular offer so two codes from one reply menu cannot
 	// both be claimed, even if they use different order locks.
 	consumed, err := db.RedisClient.Eval(ctx,
@@ -130,10 +128,10 @@ func ConfirmReportedPayment(ctx context.Context, chat PaymentReportChat, code, e
 	if err != nil || consumed != 1 {
 		return paymentConfirmationUnavailable, true
 	}
-	return commitPaymentApproval(ctx, action, order.ID, order.Code, writer), true
+	return commitPaymentApproval(ctx, chat, action, order.ID, order.Code, writer), true
 }
 
-func commitPaymentApproval(ctx context.Context, source models.OrderAction, orderID int64, orderCode string, writer Writer) string {
+func commitPaymentApproval(ctx context.Context, chat PaymentReportChat, source models.OrderAction, orderID int64, orderCode string, writer Writer) string {
 	// One durable approval action per originally held create. Use a separate
 	// work key so this approval never replaces a live chat's ordinary draft.
 	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("zalo-payment-approval:"+source.ID)).String()
@@ -159,7 +157,7 @@ func commitPaymentApproval(ctx context.Context, source models.OrderAction, order
 			break
 		}
 		fallthrough
-	case StatusDebtHold, StatusDebtUnverified:
+	case StatusDebtHold, StatusDebtUnverified, StatusDeclined:
 		// These states have not sent the Cloudify write and can be tried
 		// again with a new successful payment check and customer offer.
 		reset := database.Model(&models.OrderAction{}).Where("id = ? AND status = ?", approval.ID, approval.Status).
@@ -176,7 +174,12 @@ func commitPaymentApproval(ctx context.Context, source models.OrderAction, order
 		}
 		return paymentConfirmationUnavailable
 	}
-	outcome, err := Commit(ctx, approval.ID, approval.ZaloUserID, writer)
+	outcome, err := Commit(ctx, approval.ID, approval.ZaloUserID, writer, func(ctx context.Context) bool {
+		return paymentChatCurrent(ctx, chat)
+	})
+	if errors.Is(err, ErrNoLongerAllowed) {
+		return ""
+	}
 	if err != nil {
 		return paymentConfirmationUnavailable
 	}

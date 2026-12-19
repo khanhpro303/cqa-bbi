@@ -206,14 +206,14 @@ func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *cha
 			return true, send("Dạ thông tin đơn đã thay đổi sau khi soạn bản nháp. Anh/chị gửi lại yêu cầu để em đối chiếu trước khi sửa ạ.")
 		}
 	}
-	// A revision check may have waited on Cloudify. Never commit with
-	// authority captured before that round trip.
-	if zaloGroupID != "" && protection.Revision != "" && !currentOAGroupOrderDraftAllowed(ctx, channel, draft) {
-		orderactions.Decline(ctx, draft.ID, senderID)
-		return true, nil
-	}
-	outcome, err := orderactions.Commit(ctx, draft.ID, senderID, client)
+	// The revision check and Commit's own reads wait on Cloudify. Commit
+	// rechecks the group right before the write.
+	outcome, err := orderactions.Commit(ctx, draft.ID, senderID, client, func(ctx context.Context) bool {
+		return zaloGroupID == "" || currentOAGroupOrderDraftAllowed(ctx, channel, draft)
+	})
 	switch {
+	case errors.Is(err, orderactions.ErrNoLongerAllowed):
+		return true, nil
 	case errors.Is(err, orderactions.ErrNotClaimable):
 		log.Printf("[order_draft] draft %s no longer pending when %s confirmed", draft.ID, senderID)
 	case err != nil:

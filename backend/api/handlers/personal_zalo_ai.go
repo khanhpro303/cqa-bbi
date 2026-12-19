@@ -438,11 +438,6 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			}
 		}
 		return result, err
-	case options.complaint && (native || (flow.PublicFlowIDSource == engine.LangflowSourceTenant && flow.APIKeySource == engine.LangflowSourceTenant)):
-		response, err := runPersonalZaloGuest(flowCtx, runner, ai.cfg, flow, req, options.scope, true, plan, options.memory,
-			strings.TrimSpace(handoverGuide+"\n\n"+replyGuide))
-		result.reply, _ = engine.ParseKnowledgeImageReply(response.Text, 0)
-		return result, err
 	default:
 		flowID, _ := plan.Flow(flow.PublicFlowID)
 		if !native && (flow.APIURL == "" || flow.PublicFlowID == "" || canonicalAIFlowID(flow.PublicFlowID) == canonicalAIFlowID(flow.FlowID) ||

@@ -162,6 +162,28 @@ func TestPersonalZaloChatbotFilesCRMGroupComplaintUnderGroupMySQL(t *testing.T) 
 	if !strings.Contains(string(out), `\"action\":\"created\"`) || !strings.Contains(string(out), `\"case\"`) {
 		t.Fatalf("a group reply must get the group's case: %s", out)
 	}
+
+	// Staff who call the bot in the group get the same pinned grant, without
+	// an ERP grant to carry a code, plus the staff guide.
+	staff := personalZaloDirectGrant{flow: engine.LangflowConfig{}, flowID: agents.RuntimeNative}
+	if err := staff.allowComplaints(t.Context(), stockFixtureSigningKey, req, identity, personalZaloComplaintTarget{}, true); err != nil {
+		t.Fatal(err)
+	}
+	p, err = engine.VerifyPermissionToken(staff.permission, stockFixtureSigningKey)
+	if err != nil || p.CustomerCode != "" || p.ComplaintCRMGroupID != group.ID || p.ComplaintCustomerCode != "KH01" ||
+		!strings.Contains(staff.complaintGuide, engine.TaskPromptText(tenant, engine.PromptPZStaffGroup)) {
+		t.Fatalf("staff grant was not pinned to the CRM group: %+v err=%v guide=%q", p, err, staff.complaintGuide)
+	}
+	// The group is relinked to another customer before the tool runs: the
+	// stale turn files nothing under the new code.
+	if err := db.DB.Model(&group).Update("customer_code", "KH02").Error; err != nil {
+		t.Fatal(err)
+	}
+	out, _ = json.Marshal(handleComplaintTool(context.Background(), tenant, "public", staff.permission, map[string]json.RawMessage{
+		"type": json.RawMessage(`"product_defect"`), "title": json.RawMessage(`"Mũ nứt"`), "detail": json.RawMessage(`"Mũ giao bị nứt"`)}))
+	if strings.Contains(string(out), `\"status\":\"success\"`) || len(recorded) != 1 {
+		t.Fatalf("relinked group filed a stale staff turn: %s (records %d)", out, len(recorded))
+	}
 }
 
 // A customer in a sales negotiation answers the bot's offer without the

@@ -239,11 +239,28 @@ func TestCheckReportedPaymentForHeldOrder(t *testing.T) {
 	if reply, handled := ConfirmReportedPayment(ctx, freshMessage(chat), action.OrderCode, "", newWriter); !handled || reply != "" || writer.calls != 0 {
 		t.Fatalf("approval after the sender's group role changed: reply=%q handled=%v writes=%d", reply, handled, writer.calls)
 	}
+	// The role changes while Cloudify is read: nothing found is shown or
+	// offered, and no approval is written.
+	stillCustomer(true, false)
+	if err := client.Del(ctx, paymentApprovalOfferKey(chat)).Err(); err != nil {
+		t.Fatal(err)
+	}
+	before = reportReads.Load()
+	if reply, handled := CheckReportedPayment(ctx, freshMessage(chat), "", ""); !handled || reply != "" || reportReads.Load() != before+1 {
+		t.Fatalf("report shown after the role changed during the Cloudify read: reply=%q handled=%v reads=%d", reply, handled, reportReads.Load()-before)
+	}
+	if n, err := client.Exists(ctx, paymentApprovalOfferKey(chat)).Result(); err != nil || n != 0 {
+		t.Fatalf("offer saved after the role changed: %d %v", n, err)
+	}
+	stillCustomer(true)
+	expect(freshMessage(chat), "", "XÁC NHẬN DUYỆT", 1)
 	stillCustomer(true, false)
 	if reply, handled := ConfirmReportedPayment(ctx, freshMessage(chat), action.OrderCode, "", newWriter); !handled || reply != "" || writer.calls != 0 {
 		t.Fatalf("approval written after the role changed during the Cloudify read: reply=%q handled=%v writes=%d", reply, handled, writer.calls)
 	}
+	// The declined approval was never sent, so a fresh offer can approve.
 	stillCustomer(true)
+	expect(freshMessage(chat), "", "XÁC NHẬN DUYỆT", 1)
 	other = freshMessage(chat)
 	other.SenderID = "other"
 	ConfirmReportedPayment(ctx, other, action.OrderCode, "", newWriter)

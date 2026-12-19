@@ -111,26 +111,50 @@ type Report struct {
 	settings       Settings
 	stream         string
 	materialUpdate bool
+	// groupAccess is the sender's group access the report was filed under
+	// (FileUnderGroup); Record checks it again where it writes.
+	groupAccess *engine.ZaloGroupAccess
 }
+
+// ErrGroupScopeChanged: the group, the sender's role in it or its codes
+// changed after the report was filed under the group, so nothing is written.
+var ErrGroupScopeChanged = errors.New("the group's access changed before the report was saved")
 
 // FileUnderGroup files a report made in a CRM customer group the same way on
 // every surface and path (bot tool, product-defect shortcut; Zalo OA and
 // personal Zalo): the group is the subject and the customer, named as in CRM,
-// under the group's live primary mã KH, and only cases of that mã KH match.
-// The sender stays the reporter.
-func (r *Report) FileUnderGroup(ctx context.Context, crmGroupID, zaloGroupID, customerCode string) error {
-	if db.DB == nil || crmGroupID == "" || zaloGroupID == "" || customerCode == "" {
+// under the primary mã KH of the sender's shared group access, and only
+// cases of that mã KH match. The sender stays the reporter. Record saves it
+// only while the shared policy still gives the sender that same access.
+func (r *Report) FileUnderGroup(ctx context.Context, access engine.ZaloGroupAccess, zaloGroupID string) error {
+	if db.DB == nil || !access.Allowed || access.Internal || access.CRMGroupID == "" || len(access.CustomerCodes) == 0 || zaloGroupID == "" {
 		return errors.New("CRM group unavailable")
 	}
 	var group models.CRMGroup
-	if err := db.DB.WithContext(ctx).Select("name").Where("id = ? AND tenant_id = ? AND zalo_group_id = ?", crmGroupID, r.TenantID, zaloGroupID).
+	if err := db.DB.WithContext(ctx).Select("name").Where("id = ? AND tenant_id = ? AND zalo_group_id = ?", access.CRMGroupID, r.TenantID, zaloGroupID).
 		Take(&group).Error; err != nil {
 		return err
 	}
 	r.SubjectType, r.SubjectID, r.ZaloGroupID = "group", zaloGroupID, zaloGroupID
 	r.ChatGroup, r.CustomerName = group.Name, group.Name
-	r.CustomerCode, r.MatchCustomerOnly = customerCode, true
+	r.CustomerCode, r.MatchCustomerOnly = access.CustomerCodes[0], true
+	r.groupAccess = &access
 	return nil
+}
+
+// groupScopeCurrent: a report filed under a group is written only while the
+// shared policy gives the sender the same access (group, role, codes) it was
+// filed under. The model calls before the write take seconds.
+func (r Report) groupScopeCurrent(ctx context.Context) bool {
+	if r.groupAccess == nil {
+		return true
+	}
+	var ch models.Channel
+	if db.DB.WithContext(ctx).Select("id, tenant_id, channel_type, external_id, is_active").
+		Where("id = ? AND tenant_id = ?", r.ChannelID, r.TenantID).Take(&ch).Error != nil {
+		return false
+	}
+	return r.groupAccess.StillMatches(ctx, ch, r.ZaloGroupID, r.ZaloUserID)
 }
 
 // Outcome is what Report did.
@@ -223,6 +247,9 @@ func Record(ctx context.Context, r Report) (Outcome, error) {
 		out, replayed = priorTurnOutcome(ctx, r.TenantID, r.TurnID)
 		if replayed && !replayInScope(ctx, r, out.Case.ID) {
 			return Outcome{}, errReplayOutOfScope
+		}
+		if replayed && !r.groupScopeCurrent(ctx) {
+			return Outcome{}, ErrGroupScopeChanged
 		}
 	}
 	if !replayed {
@@ -370,6 +397,10 @@ func decideAndWrite(ctx context.Context, r Report) (Outcome, error) {
 		}
 		matched, out.Reason, r.stream = d.Index, d.Reason, d.Stream
 		r.materialUpdate = d.MaterialUpdate
+	}
+	// After the naming and decision models, right before the write.
+	if !r.groupScopeCurrent(ctx) {
+		return Outcome{}, ErrGroupScopeChanged
 	}
 	if matched >= 0 {
 		saved, err := join(ctx, candidates[matched].ID, r)

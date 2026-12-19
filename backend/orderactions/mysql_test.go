@@ -88,7 +88,7 @@ func TestCommitApprovalActions(t *testing.T) {
 		t.Run(tc.kind, func(t *testing.T) {
 			action := draft(t, tc.kind)
 			writer := &fakeWriter{response: fmt.Sprintf(`{"code":200,"message":"Success","data":{"id":25458,"MA_HOA_DON":"CQA-260101-ABCDEF","TRANG_THAI_DUYET":%q}}`, tc.status)}
-			outcome, err := Commit(context.Background(), action.ID, "u", writer)
+			outcome, err := Commit(context.Background(), action.ID, "u", writer, allowCommit)
 			if err != nil || outcome.Status != StatusDone || outcome.OrderCode != action.OrderCode {
 				t.Fatalf("outcome = %+v, err = %v", outcome, err)
 			}
@@ -111,7 +111,7 @@ func TestCommitApprovalUnverifiedResponseIsUnknown(t *testing.T) {
 	}
 	for _, response := range responses {
 		action := draft(t, KindApprove)
-		outcome, err := Commit(context.Background(), action.ID, "u", &fakeWriter{response: response})
+		outcome, err := Commit(context.Background(), action.ID, "u", &fakeWriter{response: response}, allowCommit)
 		if err != nil || outcome.Status != StatusUnknown || status(t, action.ID) != StatusUnknown {
 			t.Errorf("response %q: outcome=%+v err=%v stored=%s", response, outcome, err, status(t, action.ID))
 		}
@@ -145,14 +145,14 @@ func TestCommitWritesExactlyOnce(t *testing.T) {
 	action := draft(t, KindCreate)
 	writer := &fakeWriter{response: `{"code":200,"message":"Success","data":{"id":25460,"MA_HOA_DON":"CQA-260101-ABCDEF"}}`}
 
-	if _, err := Commit(context.Background(), action.ID, "someone-else", writer); !errors.Is(err, ErrNotClaimable) {
+	if _, err := Commit(context.Background(), action.ID, "someone-else", writer, allowCommit); !errors.Is(err, ErrNotClaimable) {
 		t.Fatalf("another user confirmed: %v", err)
 	}
-	outcome, err := Commit(context.Background(), action.ID, "u", writer)
+	outcome, err := Commit(context.Background(), action.ID, "u", writer, allowCommit)
 	if err != nil || outcome.Status != StatusDone || outcome.OrderCode != "CQA-260101-ABCDEF" || writer.endpoint != "saorders/create" {
 		t.Fatalf("first confirm: %+v %v %s", outcome, err, writer.endpoint)
 	}
-	if _, err := Commit(context.Background(), action.ID, "u", writer); !errors.Is(err, ErrNotClaimable) {
+	if _, err := Commit(context.Background(), action.ID, "u", writer, allowCommit); !errors.Is(err, ErrNotClaimable) {
 		t.Fatalf("redelivered confirm: %v", err)
 	}
 	if writer.calls != 1 || status(t, action.ID) != StatusDone {
@@ -160,16 +160,44 @@ func TestCommitWritesExactlyOnce(t *testing.T) {
 	}
 }
 
+// allowCommit stands for a caller whose chat keeps its authority.
+func allowCommit(context.Context) bool { return true }
+
+// The caller's live check runs after Commit's own reads, right before the
+// write: a chat that lost its authority writes nothing.
+func TestCommitRechecksAuthorityBeforeTheWrite(t *testing.T) {
+	testDatabase(t)
+	action := draft(t, KindCreate)
+	writer := &fakeWriter{response: `{"code":200,"message":"Success","data":{"id":25460,"MA_HOA_DON":"CQA-260101-ABCDEF"}}`}
+	checked := 0
+	revoked := func(context.Context) bool {
+		checked++
+		if got := status(t, action.ID); got != StatusExecuting {
+			t.Errorf("checked while the draft was %s", got)
+		}
+		return false
+	}
+	if _, err := Commit(context.Background(), action.ID, "u", writer, revoked); !errors.Is(err, ErrNoLongerAllowed) {
+		t.Fatalf("revoked chat committed: %v", err)
+	}
+	if checked != 1 || writer.calls != 0 || status(t, action.ID) != StatusDeclined {
+		t.Fatalf("checks=%d writes=%d status=%s", checked, writer.calls, status(t, action.ID))
+	}
+	if _, err := Commit(context.Background(), action.ID, "u", writer, nil); err == nil || writer.calls != 0 {
+		t.Fatalf("commit without a check: %v", err)
+	}
+}
+
 func TestCommitOutcomes(t *testing.T) {
 	testDatabase(t)
 	rejected := draft(t, KindUpdate)
 	writer := &fakeWriter{err: fmt.Errorf("%w: HTTP 400", pkg.ErrCloudifyRejected)}
-	if outcome, _ := Commit(context.Background(), rejected.ID, "u", writer); outcome.Status != StatusFailed || writer.endpoint != "saorders/25458/update" {
+	if outcome, _ := Commit(context.Background(), rejected.ID, "u", writer, allowCommit); outcome.Status != StatusFailed || writer.endpoint != "saorders/25458/update" {
 		t.Errorf("rejected write: %+v %s", outcome, writer.endpoint)
 	}
 	timedOut := draft(t, KindCreate)
 	writer = &fakeWriter{err: context.DeadlineExceeded}
-	if outcome, _ := Commit(context.Background(), timedOut.ID, "u", writer); outcome.Status != StatusUnknown || !strings.Contains(outcome.Message, "CQA-260101-ABCDEF") {
+	if outcome, _ := Commit(context.Background(), timedOut.ID, "u", writer, allowCommit); outcome.Status != StatusUnknown || !strings.Contains(outcome.Message, "CQA-260101-ABCDEF") {
 		t.Errorf("timed-out write: %+v", outcome)
 	}
 }
@@ -188,7 +216,7 @@ func TestSaveSupersedesAndExpiry(t *testing.T) {
 	if _, ok := Pending(context.Background(), "tenant", "zalo_session:c:u"); ok {
 		t.Error("expired draft must not be pending")
 	}
-	if _, err := Commit(context.Background(), second.ID, "u", &fakeWriter{}); !errors.Is(err, ErrNotClaimable) {
+	if _, err := Commit(context.Background(), second.ID, "u", &fakeWriter{}, allowCommit); !errors.Is(err, ErrNotClaimable) {
 		t.Errorf("expired draft committed: %v", err)
 	}
 	third := draft(t, KindCancel)

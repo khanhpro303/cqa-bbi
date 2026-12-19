@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"strings"
 	"time"
@@ -60,6 +61,8 @@ type complaintArgs struct {
 	CustomerCode string `json:"customer_code"`
 }
 
+const zaloGroupComplaintAccessChanged = "Nhóm hoặc người gửi không còn quyền ghi nhận khiếu nại."
+
 // recordComplaint is customercases.Record; replaced in tests.
 var recordComplaint = customercases.Record
 
@@ -99,6 +102,10 @@ func handleComplaintTool(ctx context.Context, tenantID, agentType, permissionTok
 	casePhotos := customercases.ReportPhotos(ctx, report, chatText, candidates)
 	report.Images = customercases.ComplaintPhotoImages(casePhotos)
 	out, err := recordComplaint(ctx, report)
+	if errors.Is(err, customercases.ErrGroupScopeChanged) {
+		// As when the live grant refuses the turn up front.
+		return result(gin.H{"status": "error", "message": zaloGroupComplaintAccessChanged}, true)
+	}
 	if err != nil {
 		log.Printf("[cases] complaint_record failed for %s/%s: %v", report.SubjectType, report.SubjectID, err)
 		auditComplaint(tenantID, permissions, 500, 0)
@@ -176,7 +183,7 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 		if p.ZaloGroupID != "" {
 			var ok bool
 			if access, ok = liveZaloGroupGrant(ctx, p, true); !ok {
-				return customercases.Report{}, "Nhóm hoặc người gửi không còn quyền ghi nhận khiếu nại."
+				return customercases.Report{}, zaloGroupComplaintAccessChanged
 			}
 		}
 		if p.PersonalZalo {
@@ -238,7 +245,7 @@ func applyZaloGroupComplaintSource(ctx context.Context, ch models.Channel, acces
 	if len(access.CustomerCodes) == 0 || access.Internal {
 		return "Chưa xác định được đúng nhóm trong CRM để ghi nhận khiếu nại."
 	}
-	if r.FileUnderGroup(ctx, access.CRMGroupID, r.ZaloGroupID, access.CustomerCodes[0]) != nil {
+	if r.FileUnderGroup(ctx, access, r.ZaloGroupID) != nil {
 		return "Chưa xác định được đúng nhóm trong CRM để ghi nhận khiếu nại."
 	}
 	if !access.Staff {

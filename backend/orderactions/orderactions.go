@@ -207,11 +207,23 @@ type Outcome struct {
 // another user.
 var ErrNotClaimable = errors.New("order draft is not pending")
 
+// ErrNoLongerAllowed means the chat lost its right to write the draft while
+// Commit read Cloudify. Nothing was written and the draft is declined.
+var ErrNoLongerAllowed = errors.New("order draft no longer allowed")
+
 // Commit claims the draft (pending → executing, exactly once) and writes it to
 // Cloudify. A write Cloudify refused is "failed"; a write whose outcome is
 // unknown (timeout, dropped connection) is "unknown" and is never retried
 // automatically, because the order may already exist.
-func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome, error) {
+//
+// allowed is the caller's live authority check for the chat (its group
+// access, for a group). Commit runs it last, after its own Cloudify reads and
+// immediately before the write, so no write rests on authority read before
+// a slow round trip.
+func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed func(context.Context) bool) (Outcome, error) {
+	if allowed == nil {
+		return Outcome{}, errors.New("commit needs a live authority check")
+	}
 	now := time.Now()
 	claim := db.DB.WithContext(ctx).Model(&models.OrderAction{}).
 		Where("id = ? AND zalo_user_id = ? AND status = ? AND expires_at > ?", id, zaloUserID, StatusPending, now).
@@ -269,6 +281,10 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome,
 			return Outcome{Status: status, OrderCode: action.OrderCode, Message: message}, nil
 		}
 		defer release()
+	}
+	if !allowed(ctx) {
+		finish(writeCtx, action, StatusDeclined, "", "", "chat authority changed before the write")
+		return Outcome{Status: StatusDeclined, OrderCode: action.OrderCode}, ErrNoLongerAllowed
 	}
 	endpoint, body := orderWriteRequest(action, body)
 	raw, err := writer.WriteJSON(writeCtx, "POST", endpoint, body)

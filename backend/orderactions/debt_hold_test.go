@@ -146,7 +146,7 @@ func TestCommitApprovalChecksCurrentDebt(t *testing.T) {
 				}
 			}
 			writer := &fakeWriter{response: success}
-			outcome, err := Commit(ctx, action.ID, action.ZaloUserID, writer)
+			outcome, err := Commit(ctx, action.ID, action.ZaloUserID, writer, allowCommit)
 			if err != nil || outcome.Status != tc.status || writer.calls != tc.writes {
 				t.Fatalf("outcome=%+v error=%v writes=%d", outcome, err, writer.calls)
 			}
@@ -276,7 +276,7 @@ func TestConfirmCreateRefreshesDebt(t *testing.T) {
 				t.Fatal(err)
 			}
 			writer := &fakeWriter{response: `{"code":200,"data":{"id":1,"MA_HOA_DON":"CQA-TEST","TRANG_THAI_DUYET":"1"}}`}
-			outcome, err := Commit(ctx, action.ID, "u", writer)
+			outcome, err := Commit(ctx, action.ID, "u", writer, allowCommit)
 			if err != nil || outcome.Status != StatusDone || writer.calls != 1 || writer.endpoint != "saorders/create" || calls.Load() != before+1 {
 				t.Fatalf("outcome = %+v, err = %v, writes = %d, Cloudify debt reads = %d", outcome, err, writer.calls, calls.Load()-before)
 			}

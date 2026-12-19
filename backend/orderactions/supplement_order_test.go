@@ -106,7 +106,7 @@ func TestCommitNumberedOrderFamily(t *testing.T) {
 		if err := Save(t.Context(), action); err != nil {
 			t.Fatal(err)
 		}
-		got, err := Commit(t.Context(), action.ID, action.ZaloUserID, erp)
+		got, err := Commit(t.Context(), action.ID, action.ZaloUserID, erp, allowCommit)
 		if err != nil || got.Status != status || (code != "" && got.OrderCode != code) || len(erp.written) != writes {
 			t.Fatalf("commit=%+v, err=%v, written=%v; want %s %s, %d writes", got, err, erp.written, status, code, writes)
 		}

@@ -86,14 +86,13 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 		}
 		p = *current
 	}
-	staffGroup := staffGroupComplaint && req.ThreadType == personalZaloThreadGroup &&
-		identity.AgentType == "public" && identity.CRMGroupID != ""
 	attachPersonalZaloComplaintGrant(ctx, &p, req)
 	p.Simulate = g.simulate
 	// A chat linked to a CRM group files its complaints under the group and
-	// its mã KH, as the OA does for a CRM group's members. Chatbot replies
-	// and Internbot simulations alike.
-	if identity.CRMGroupID != "" && req.ThreadType == personalZaloThreadGroup && !staffGroup {
+	// its mã KH, whoever reports them, as the OA does. Chatbot replies and
+	// Internbot simulations alike. The token pins the group and the code, so
+	// a turn whose group was relinked meanwhile files nothing.
+	if identity.CRMGroupID != "" && req.ThreadType == personalZaloThreadGroup {
 		group, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
 		if err != nil {
 			return err
@@ -133,13 +132,13 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 		}
 	} else if p.ComplaintCRMGroupID != "" {
 		g.complaintGuide = personalZaloCRMGroupComplaintGuide(ctx, req, p.ComplaintCustomerCode)
-	} else {
-		g.complaintGuide = personalZaloComplaintGuide(ctx, req, p.CustomerCode)
-		if staffGroup {
+		if staffGroupComplaint {
 			// Staff who call the bot in a customer group report for the
 			// group's customer (see applyZaloGroupComplaintSource).
 			g.complaintGuide += "\n" + engine.TaskPromptText(req.TenantID, engine.PromptPZStaffGroup)
 		}
+	} else {
+		g.complaintGuide = personalZaloComplaintGuide(ctx, req, p.CustomerCode)
 	}
 	return nil
 }

@@ -484,10 +484,13 @@ func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req perso
 			return changedOrder
 		}
 	}
-	if !currentPersonalZaloOrderAllowed(ctx, req, identity, action, resource) {
+	// Commit rechecks the chat right before the write, after the slow reads.
+	outcome, err := orderactions.Commit(ctx, action.ID, req.SenderID, client, func(ctx context.Context) bool {
+		return currentPersonalZaloOrderAllowed(ctx, req, identity, action, resource)
+	})
+	if errors.Is(err, orderactions.ErrNoLongerAllowed) {
 		return noPermission
 	}
-	outcome, err := orderactions.Commit(ctx, action.ID, req.SenderID, client)
 	if errors.Is(err, orderactions.ErrNotClaimable) {
 		return ""
 	}

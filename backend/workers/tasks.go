@@ -1580,7 +1580,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				LinkEvidence: zaloOACaseEvidence(payload),
 			}
 			if groupEvent {
-				if err := report.FileUnderGroup(ctx, matchedGroup.ID, matchedGroup.ZaloGroupID, customerCode); err != nil {
+				if err := report.FileUnderGroup(ctx, groupAccess, matchedGroup.ZaloGroupID); err != nil {
 					return fmt.Errorf("read CRM group for a group defect: %w", err)
 				}
 			}
@@ -1594,6 +1594,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 			}
 			complaint, err := customercases.RecordZaloProductDefect(complaintCtx, report)
+			if errors.Is(err, customercases.ErrGroupScopeChanged) {
+				// The sender's group access changed while the models ran.
+				return nil
+			}
 			if err != nil {
 				return err
 			}

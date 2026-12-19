@@ -26,16 +26,12 @@ func personalZaloProductDefectReport(ctx context.Context, req personalZaloChatbo
 		LinkEvidence:   personalZaloCaseEvidence(req),
 	}
 	if req.ThreadType == personalZaloThreadGroup {
-		// A group's defect is the group's case, under the group's live mã KH,
-		// as on the OA. Without that pin the report stays a user report, which
-		// currentPersonalGroupDefectAllowed refuses in a group.
+		// A group's defect is the group's case, under the group's mã KH from
+		// the sender's shared group access, as on the OA. Without that pin
+		// the report stays a user report, which a group refuses below.
 		report.ZaloGroupID, report.ChatGroup = req.ThreadID, req.SourceName
-		if identity.CRMGroupID != "" {
-			group, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
-			if err == nil && group.CustomerCode != "" {
-				// Left a user report on failure, which a group refuses below.
-				_ = report.FileUnderGroup(ctx, identity.CRMGroupID, req.ThreadID, group.CustomerCode)
-			}
+		if a := req.groupAccess; a != nil && identity.CRMGroupID != "" && a.CRMGroupID == identity.CRMGroupID {
+			_ = report.FileUnderGroup(ctx, *a, req.ThreadID)
 		}
 	}
 	// The archive of a personal Zalo chat has no sender ids and lags

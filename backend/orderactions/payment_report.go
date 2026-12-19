@@ -105,12 +105,27 @@ func CheckReportedPayment(ctx context.Context, chat PaymentReportChat, code, enc
 	if !paymentChatCurrent(ctx, chat) {
 		return "", true
 	}
+	message, offer := reportedPaymentReply(ctx, actions, more, encryptionKey)
+	// The Cloudify reads take seconds: what they found is shown or offered
+	// only while the sender is still the group's customer.
+	if !paymentChatCurrent(ctx, chat) {
+		return "", true
+	}
+	if len(offer) > 0 && savePaymentApprovalOffer(ctx, chat, offer) != nil {
+		return paymentCheckUnavailable, true
+	}
+	return message, true
+}
+
+// reportedPaymentReply reads Cloudify for the held orders: the reply, and the
+// orders to offer for approval when their debt is verified clear.
+func reportedPaymentReply(ctx context.Context, actions []models.OrderAction, more bool, encryptionKey string) (string, []models.OrderAction) {
 	pending, message := pendingPaymentOrders(ctx, actions, encryptionKey)
 	if message != "" {
-		return message, true
+		return message, nil
 	}
 	if len(pending) == 0 && !more {
-		return "Dạ các đơn em tìm thấy đều đã được duyệt hoặc đã hủy trên Cloudify ạ.", true
+		return "Dạ các đơn em tìm thấy đều đã được duyệt hoặc đã hủy trên Cloudify ạ.", nil
 	}
 
 	// One fresh ledger read per exact ERP customer, regardless of order count.
@@ -131,16 +146,13 @@ func CheckReportedPayment(ctx context.Context, chat PaymentReportChat, code, enc
 		hold, err := customerdebt.CheckApprovalHold(debtCtx, db.DB, action.TenantID, encryptionKey, action.CustomerERPMA)
 		switch customerPaymentDebtStatus(hold, err) {
 		case StatusDebtHold:
-			return paymentOverdue, true
+			return paymentOverdue, nil
 		case StatusDebtUnverified:
-			return paymentCheckUnavailable, true
+			return paymentCheckUnavailable, nil
 		}
 	}
 	if len(pending) == 0 {
-		return "Dạ anh/chị nhắn “đã thanh toán” kèm mã đơn để em kiểm tra đúng đơn cần duyệt ạ.", true
-	}
-	if err := savePaymentApprovalOffer(ctx, chat, pending); err != nil {
-		return paymentCheckUnavailable, true
+		return "Dạ anh/chị nhắn “đã thanh toán” kèm mã đơn để em kiểm tra đúng đơn cần duyệt ạ.", nil
 	}
 	lines := make([]string, 0, len(pending))
 	for _, action := range pending {
@@ -154,7 +166,7 @@ func CheckReportedPayment(ctx context.Context, chat PaymentReportChat, code, enc
 	if more {
 		message += "\nNếu cần duyệt đơn khác, anh/chị nhắn “đã thanh toán” kèm mã đơn đó giúp em ạ."
 	}
-	return message, true
+	return message, pending
 }
 
 func findHeldPaymentOrders(ctx context.Context, chat PaymentReportChat, code string) ([]models.OrderAction, error) {
