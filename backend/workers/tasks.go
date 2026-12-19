@@ -1558,19 +1558,16 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
 			customercases.IsZaloProductDefectInContext(complaintCtx, matchedChannel.TenantID, turnID, userText,
 				customercases.ArchivedChatText(ctx, photoChat)) {
-			subjectType, subjectID := "user", payload.Sender.ID
-			if matchedGroup.ZaloGroupID != "" {
-				subjectType, subjectID = "group", matchedGroup.ZaloGroupID
-			}
 			report := customercases.Report{
 				TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID,
-				SubjectType: subjectType, SubjectID: subjectID,
-				ZaloUserID: payload.Sender.ID, ZaloGroupID: matchedGroup.ZaloGroupID,
-				ReporterName: customerRec.Name, CustomerName: customerName,
-				CustomerCode: customerCode, ChatGroup: matchedGroup.Name,
+				SubjectType: "user", SubjectID: payload.Sender.ID, ZaloUserID: payload.Sender.ID,
+				ReporterName: customerRec.Name, CustomerName: customerName, CustomerCode: customerCode,
 				TurnID: turnID, SessionID: activeSessionID, Detail: userText,
 				Mentions:     nativeMentions,
 				LinkEvidence: zaloOACaseEvidence(payload),
+			}
+			if groupEvent {
+				report.FileUnderGroup(matchedGroup.ZaloGroupID, matchedGroup.Name, customerCode)
 			}
 			casePhotos := customercases.ReportPhotos(complaintCtx, report, customercases.ArchivedChatText(ctx, photoChat),
 				customercases.ArchivedPhotoCandidates(ctx, photoChat, payload.Sender.ID, turnID))

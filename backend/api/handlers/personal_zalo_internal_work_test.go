@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -75,11 +78,11 @@ func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	identity, err := personalZaloGroupIdentity(t.Context(), channel, req)
+	access, err := engine.ResolveZaloGroupAccess(t.Context(), channel, req.ThreadID, req.SenderID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	access, err := engine.ResolveZaloGroupAccess(t.Context(), channel, req.ThreadID, req.SenderID)
+	identity, err := personalZaloGroupIdentity(channel, req, access)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +116,32 @@ func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
 		}
 	}
 	check(http.StatusOK)
+	t.Run("only the group's customer reports a payment", func(t *testing.T) {
+		redisAddr := os.Getenv("TEST_REDIS_ADDR")
+		if redisAddr == "" {
+			t.Skip("TEST_REDIS_ADDR not set")
+		}
+		client := redis.NewClient(&redis.Options{Addr: redisAddr, DB: 7})
+		oldRedis := db.RedisClient
+		db.RedisClient = client
+		t.Cleanup(func() { db.RedisClient = oldRedis; _ = client.Close() })
+		if err := database.AutoMigrate(&models.OrderAction{}); err != nil {
+			t.Fatal(err)
+		}
+		settings := map[string]models.AppSetting{"erp_integration_active": {ValuePlain: "true"}, "ai_agent_erp_token_public": {ValuePlain: "test-token"}}
+		const text = "đã thanh toán đơn DH9001"
+		reply, _, handled := readPersonalZaloOrderReply(t.Context(), &config.Config{}, req, identity, settings, text)
+		if !handled || reply == "" {
+			t.Fatalf("a member's payment report was not checked: %q %v", reply, handled)
+		}
+		staffTurn := req
+		staffAccess := access
+		staffAccess.Staff = true
+		staffTurn.groupAccess = &staffAccess
+		if reply, _, handled := readPersonalZaloOrderReply(t.Context(), &config.Config{}, staffTurn, identity, settings, text); handled {
+			t.Fatalf("staff reported a payment for the group's customer: %q", reply)
+		}
+	})
 	report := customercases.Report{SubjectType: "group", CustomerCode: "S001"}
 	if !currentPersonalGroupDefectAllowed(t.Context(), "personal_zalo", "", channel, req, identity, report) {
 		t.Fatal("valid complaint denied")
@@ -159,6 +188,11 @@ func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
 	}
 	if _, err := db.SetGroupCustomerCodes(database, tenant, group.ID, []string{"S002"}, "S002"); err != nil {
 		t.Fatal(err)
+	}
+	// The group's identity carries its mã KH: drafts and grants of the old
+	// turn no longer match once the group serves other codes.
+	if latest, err := personalZaloOrderIdentity(t.Context(), channel, req); err != nil || latest.ID != identity.ID || latest.OrderScope == identity.OrderScope {
+		t.Fatalf("relinked group kept the turn's order scope: %+v %v", latest, err)
 	}
 	report.CustomerCode = "S002"
 	action.CustomerCode = "S002"

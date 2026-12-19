@@ -25,27 +25,35 @@ const personalZaloOrderReplyLimit = 1800
 
 var personalZaloLegacyOrderCommand = regexp.MustCompile(`(?i)^(XÁC NHẬN|HỦY|HUỶ) (CQA-[0-9a-f]{12})$`)
 
-func personalZaloGroupIdentity(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) (personalZaloERPIdentity, error) {
-	if req.ThreadType != personalZaloThreadGroup {
+// personalZaloGroupIdentity is the ERP identity of a turn in a personal Zalo
+// group chat: the CRM customer group that the shared policy
+// (engine.ResolveZaloGroupAccess) resolved for the sender, never a lookup of
+// its own. The order scope carries the group's mã KH, so a group linked to
+// other codes since the turn began no longer matches the turn's drafts,
+// grants or delivery checks.
+func personalZaloGroupIdentity(channel models.Channel, req personalZaloChatbotRequest, access engine.ZaloGroupAccess) (personalZaloERPIdentity, error) {
+	if req.ThreadType != personalZaloThreadGroup || !access.Allowed || access.Internal ||
+		access.CRMGroupID == "" || len(access.CustomerCodes) == 0 {
 		return personalZaloERPIdentity{}, nil
-	}
-	groupID, err := personalZaloInternbotCRMGroup(ctx, channel, req.ThreadID)
-	if err != nil || groupID == "" {
-		return personalZaloERPIdentity{}, err
 	}
 	mode, err := decodePersonalZaloInternbotConfig(channel.Metadata)
 	if err != nil {
 		return personalZaloERPIdentity{}, err
 	}
+	scope := append([]string{req.AccountExternalID, access.CRMGroupID, mode.Mode, mode.Version}, access.CustomerCodes...)
 	return personalZaloERPIdentity{
-		AgentType: "public", ID: "crm-group:" + groupID, CRMGroupID: groupID,
-		OrderScope: personalZaloIdentityDigest(strings.Join([]string{req.AccountExternalID, groupID, mode.Mode, mode.Version}, "\x00")),
+		AgentType: "public", ID: "crm-group:" + access.CRMGroupID, CRMGroupID: access.CRMGroupID,
+		OrderScope: personalZaloIdentityDigest(strings.Join(scope, "\x00")),
 	}, nil
 }
 
 func personalZaloOrderIdentity(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) (personalZaloERPIdentity, error) {
 	if req.ThreadType == personalZaloThreadGroup {
-		return personalZaloGroupIdentity(ctx, channel, req)
+		access, err := engine.ResolveZaloGroupAccess(ctx, channel, req.ThreadID, req.SenderID)
+		if err != nil {
+			return personalZaloERPIdentity{}, err
+		}
+		return personalZaloGroupIdentity(channel, req, access)
 	}
 	identity, err := resolvePersonalZaloERPIdentity(ctx, channel, req)
 	if err != nil || identity.ID == "" {
@@ -295,8 +303,10 @@ func readPersonalZaloOrderReply(ctx context.Context, cfg *config.Config, req per
 	paymentCode, reportsPayment := orderactions.ParsePaymentReport(currentText)
 	approvalCode, confirmsApproval := orderactions.ParsePaymentApprovalConfirmation(currentText)
 	// currentText is the signed anchor bubble, including on a collected turn.
+	// A payment report is the customer's word: in a group only a member who
+	// is not staff gives it, as on the OA.
 	paymentTurn := (reportsPayment || confirmsApproval) && identity.AgentType == "public" &&
-		(req.ThreadType == personalZaloThreadGroup ||
+		((req.ThreadType == personalZaloThreadGroup && req.groupAccess != nil && !req.groupAccess.Staff) ||
 			(req.ThreadType == personalZaloThreadUser && req.ThreadID == req.SenderID))
 	agentToken := personalZaloERPAgentToken(settings, identity.AgentType)
 	if (reply == orderactions.ReplyNone && !paymentTurn) || identity.OrderScope == "" || agentToken == "" || db.RedisClient == nil {

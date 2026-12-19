@@ -33,9 +33,7 @@ func personalZaloProductDefectReport(ctx context.Context, req personalZaloChatbo
 		if identity.CRMGroupID != "" {
 			group, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
 			if err == nil && group.CustomerCode != "" {
-				report.SubjectType, report.SubjectID = "group", req.ThreadID
-				report.CustomerCode, report.CustomerName = group.CustomerCode, req.SourceName
-				report.MatchCustomerOnly = true
+				report.FileUnderGroup(req.ThreadID, req.SourceName, group.CustomerCode)
 			}
 		}
 	}

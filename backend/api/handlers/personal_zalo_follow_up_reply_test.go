@@ -70,7 +70,12 @@ func TestPersonalZaloFollowUpReplyChecksGroupCustomerMySQL(t *testing.T) {
 		if tc.quote != "" {
 			req.ZaloReply = &engine.ZaloReply{MessageID: tc.quote, Text: delivery.MessageText}
 		}
-		if err := capturePersonalZaloFollowUpReply(t.Context(), channel, req); err != nil {
+		// The access the shared policy resolved when the message arrived.
+		access, err := engine.ResolveZaloGroupAccess(t.Context(), channel, req.ThreadID, req.SenderID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := capturePersonalZaloFollowUpReply(t.Context(), channel, req, access); err != nil {
 			t.Fatal(err)
 		}
 		var got models.CampaignFollowUpDelivery

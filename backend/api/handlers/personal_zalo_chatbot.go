@@ -301,7 +301,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			return
 		}
 		if !groupAccess.Internal {
-			if err := capturePersonalZaloFollowUpReply(ctx, channel, req); err != nil {
+			if err := capturePersonalZaloFollowUpReply(ctx, channel, req, groupAccess); err != nil {
 				log.Printf("[campaign-follow-up] could not record personal Zalo reply for tenant %s: %v", channel.TenantID, err)
 			}
 
@@ -361,7 +361,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				return
 			}
 		} else if !groupAccess.Internal {
-			identity, err = personalZaloGroupIdentity(ctx, channel, req)
+			identity, err = personalZaloGroupIdentity(channel, req, groupAccess)
 			if err != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_erp_group_unavailable"})
 				return

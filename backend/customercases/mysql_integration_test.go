@@ -830,6 +830,44 @@ func TestRecordRetryAndReopenCooldownMySQL(t *testing.T) {
 	}
 }
 
+// A retried turn replays its saved case only while that case is still the
+// chat's: not after the group was linked to another mã KH, and never into
+// another group that reuses the turn id.
+func TestRecordRetryReplaysOnlyInScopeMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	ctx := context.Background()
+	tenantID, channelID := setupTenant(t)
+	stubAlerts(t)
+	stubModel(t, &fakeModel{})
+	r := Report{TenantID: tenantID, ChannelID: channelID, ZaloUserID: "zu-member", Source: SourceBot,
+		TurnID: "turn-retry-scope", Title: "Đơn của nhóm giao thiếu"}
+	r.FileUnderGroup("g-scope", "Nhóm A", "KH-A")
+	first, err := Record(ctx, r)
+	if err != nil || first.Action != ActionCreated || first.Case.CustomerCode != "KH-A" {
+		t.Fatalf("first report: %+v %v", first, err)
+	}
+	retry := r
+	retry.Retry = true
+	if out, err := Record(ctx, retry); err != nil || out.Case.ID != first.Case.ID {
+		t.Fatalf("an in-scope retry must replay the saved case: %+v %v", out, err)
+	}
+	relinked := retry
+	relinked.FileUnderGroup("g-scope", "Nhóm A", "KH-B")
+	if out, err := Record(ctx, relinked); !errors.Is(err, errReplayOutOfScope) || out.Case.ID != "" {
+		t.Fatalf("a retry after the group changed customer replayed the old case: %+v %v", out, err)
+	}
+	other := retry
+	other.FileUnderGroup("g-other", "Nhóm khác", "KH-A")
+	if out, err := Record(ctx, other); !errors.Is(err, errReplayOutOfScope) || out.Case.ID != "" {
+		t.Fatalf("another group replayed this group's case: %+v %v", out, err)
+	}
+	var cases int64
+	db.DB.Model(&models.CustomerCase{}).Where("tenant_id = ?", tenantID).Count(&cases)
+	if cases != 1 {
+		t.Fatalf("cases = %d, want 1", cases)
+	}
+}
+
 // The bot sees open cases and cases resolved in the last 14 days (so it can
 // tell a customer who asks that the problem was handled), never cancelled or
 // long-resolved ones.

@@ -113,6 +113,17 @@ type Report struct {
 	materialUpdate bool
 }
 
+// FileUnderGroup files a report made in a CRM customer group the same way on
+// every surface and path (bot tool, product-defect shortcut; Zalo OA and
+// personal Zalo): the group is the subject and the customer, under the
+// group's live primary mã KH, and only cases of that mã KH match. The sender
+// stays the reporter.
+func (r *Report) FileUnderGroup(zaloGroupID, groupName, customerCode string) {
+	r.SubjectType, r.SubjectID, r.ZaloGroupID = "group", zaloGroupID, zaloGroupID
+	r.ChatGroup, r.CustomerName = groupName, groupName
+	r.CustomerCode, r.MatchCustomerOnly = customerCode, true
+}
+
 // Outcome is what Report did.
 type Outcome struct {
 	Action string

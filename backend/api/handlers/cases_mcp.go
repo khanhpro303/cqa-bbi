@@ -238,8 +238,7 @@ func applyZaloGroupComplaintSource(ctx context.Context, ch models.Channel, acces
 		db.DB.WithContext(ctx).Select("name").Where("id = ? AND tenant_id = ?", access.CRMGroupID, ch.TenantID).Take(&group).Error != nil {
 		return "Chưa xác định được đúng nhóm trong CRM để ghi nhận khiếu nại."
 	}
-	r.CustomerCode, r.MatchCustomerOnly = access.CustomerCodes[0], true
-	r.ChatGroup, r.CustomerName = group.Name, group.Name
+	r.FileUnderGroup(r.ZaloGroupID, group.Name, access.CustomerCodes[0])
 	if !access.Staff {
 		r.ReporterName = zaloPersonName(ch.TenantID, r.ZaloUserID)
 		return ""

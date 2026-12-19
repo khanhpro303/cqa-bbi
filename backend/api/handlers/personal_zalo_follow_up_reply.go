@@ -15,16 +15,13 @@ import (
 // capturePersonalZaloFollowUpReply records the group customer's answers in
 // approved Chatbot groups. Internbot requests finish before this hook, so a supervisor's
 // internal simulation can never become a customer delivery response.
-func capturePersonalZaloFollowUpReply(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) error {
-	if req.ThreadType != personalZaloThreadGroup || req.MessageID == "" || req.DeliveryReceipt != "" || cloudifyorders.FollowUpReplyStatus(req.Text) == "" {
+func capturePersonalZaloFollowUpReply(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, access engine.ZaloGroupAccess) error {
+	if req.ThreadType != personalZaloThreadGroup || req.MessageID == "" || req.DeliveryReceipt != "" || cloudifyorders.FollowUpReplyStatus(req.Text) == "" ||
+		access.CRMGroupID == "" {
 		return nil
 	}
-	identity, err := personalZaloGroupIdentity(ctx, channel, req)
-	if err != nil || identity.CRMGroupID == "" {
-		return err
-	}
 	reply := cloudifyorders.FollowUpReply{
-		TenantID: req.TenantID, ChannelID: req.ChannelID, GroupID: identity.CRMGroupID, ZaloGroupID: req.ThreadID,
+		TenantID: req.TenantID, ChannelID: req.ChannelID, GroupID: access.CRMGroupID, ZaloGroupID: req.ThreadID,
 		SenderID: req.SenderID, SenderName: req.SenderName, MessageID: req.MessageID,
 		Text: req.Text, SentAt: req.SentAt,
 	}
@@ -38,7 +35,7 @@ func capturePersonalZaloFollowUpReply(ctx context.Context, channel models.Channe
 	}
 	// The same check as on the OA: any member who is not staff answers for
 	// the group's customer.
-	if ok, err := workers.GroupOrderCustomer(ctx, channel, identity.CRMGroupID, req.ThreadID, req.SenderID, delivery.CustomerMA, true); err != nil || !ok {
+	if ok, err := workers.GroupOrderCustomer(ctx, channel, access.CRMGroupID, req.ThreadID, req.SenderID, delivery.CustomerMA, true); err != nil || !ok {
 		return err
 	}
 	_, err = cloudifyorders.SaveCampaignFollowUpReply(ctx, db.DB, *delivery, status, reply)
