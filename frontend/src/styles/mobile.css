@@ -97,6 +97,14 @@
     mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 28px), transparent 100%);
   }
 
+  /* chip rows (periods, status filters) swipe sideways; the fade shows that more chips are there */
+  .v-chip-group:not(.v-chip-group--column) .v-slide-group__prev,
+  .v-chip-group:not(.v-chip-group--column) .v-slide-group__next { display: none; }
+  .v-chip-group:not(.v-chip-group--column) .v-slide-group__container {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+  }
+
   /* ---------- G5: dialogs ---------- */
   .v-dialog:not(.v-dialog--fullscreen) > .v-overlay__content {
     max-width: calc(100% - 16px) !important;
@@ -104,7 +112,30 @@
     margin: 8px;
   }
   .v-dialog > .v-overlay__content > .v-card { max-height: calc(100dvh - 16px); }
+  /* header and footer stay put, only the body scrolls */
+  .v-dialog > .v-overlay__content > .v-card { display: flex; flex-direction: column; overflow-y: auto; }
+  .v-dialog > .v-overlay__content > .v-card > .v-card-text { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  .v-dialog > .v-overlay__content > .v-card > .v-card-actions {
+    flex: 0 0 auto;
+    position: sticky;
+    bottom: 0;
+    background: rgb(var(--v-theme-surface));
+    border-top: 1px solid var(--cqa-line, rgba(0, 0, 0, 0.08));
+  }
   .v-dialog .v-card-actions { flex-wrap: wrap; gap: 4px 8px; padding: 8px 12px; }
+
+  /* ---------- G6: save bar that follows the screen on long forms ---------- */
+  .v-card:has(.cqa-sticky-actions) { overflow: visible; }
+  .cqa-sticky-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    margin-inline: -12px;
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    background: rgb(var(--v-theme-surface));
+    border-top: 1px solid var(--cqa-line, rgba(0, 0, 0, 0.1));
+    box-shadow: 0 -6px 12px -10px rgba(15, 23, 42, 0.25);
+  }
   .v-dialog .v-card-actions .v-btn { min-width: 0; }
 
   /* ---------- G9: small things ---------- */

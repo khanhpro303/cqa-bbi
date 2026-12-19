@@ -171,7 +171,7 @@
       <v-alert v-if="debtProblem" type="error" variant="tonal" density="compact" class="mt-4">{{ $t(debtProblem) }}</v-alert>
       <v-alert v-if="saveError" type="error" variant="tonal" density="compact" class="mt-4">{{ saveError }}</v-alert>
 
-      <div class="d-flex justify-end mt-6">
+      <div class="d-flex justify-end mt-6 cqa-sticky-actions">
         <v-btn variant="text" :to="`/${tenantId}/jobs/${jobId}`" class="mr-2">
           {{ $t('cancel') }}
         </v-btn>

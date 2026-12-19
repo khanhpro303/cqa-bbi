@@ -74,7 +74,7 @@
       </v-stepper>
 
       <v-alert v-if="submitError" type="error" variant="tonal" density="compact" class="mt-4">{{ submitError }}</v-alert>
-      <div class="d-flex justify-space-between mt-6">
+      <div class="d-flex justify-space-between mt-6 cqa-sticky-actions">
         <v-btn v-if="step > 1" variant="text" @click="step--">
           <v-icon start>mdi-chevron-left</v-icon>
           {{ $t('back') }}
@@ -85,7 +85,7 @@
             {{ $t('next') }}
             <v-icon end>mdi-chevron-right</v-icon>
           </v-btn>
-          <div v-if="!canProceed" class="text-caption text-error ml-2 align-self-center">
+          <div v-if="!canProceed && step > 1" class="text-caption text-error ml-2 align-self-center">
             {{ validationMessage }}
           </div>
         </template>

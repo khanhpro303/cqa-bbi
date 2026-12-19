@@ -12,7 +12,8 @@
         class="conversation-list-column"
         :class="{ 'conversation-list-column--work-source': mdAndUp && workSourceRequested }"
       >
-        <!-- Filters -->
+        <!-- Filters (folded behind one button on a phone) -->
+        <MobileFilters :active-count="activeFilterCount">
         <v-card class="mb-4" variant="outlined">
           <v-card-text class="pa-3">
             <v-row dense>
@@ -97,6 +98,7 @@
             </v-row>
           </v-card-text>
         </v-card>
+        </MobileFilters>
 
         <!-- Export Dialog -->
         <v-dialog v-model="showExportDialog" max-width="450">
@@ -680,6 +682,7 @@ import EvidenceTranscript from '../components/EvidenceTranscript.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
+import MobileFilters from '../components/MobileFilters.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -987,6 +990,8 @@ function restoreLightboxFocus() {
 
 const snackText = ref('')
 const searchQuery = ref('')
+const activeFilterCount = computed(() =>
+  [filterChannelType.value, filterChannelId.value, filterEvaluation.value, searchQuery.value].filter(Boolean).length)
 const messagesContainer = ref<HTMLElement | null>(null)
 const messagesList = ref<HTMLElement | null>(null)
 const workSourceRequested = ref(false)
