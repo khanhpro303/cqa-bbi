@@ -48,7 +48,8 @@ func TestZaloGroupComplaintFromUnlinkedMemberMySQL(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			p := engine.GroupPermissionContext{TenantID: tenant, ChannelID: ch.ID, ZaloGroupID: group.ZaloGroupID, GroupChat: true, PersonalZalo: kind == "personal_zalo_import", ZaloUserID: "456", AgentType: "public", AgentKey: "public", AgentTools: []string{"search_knowledge", "complaint_record"}, Complaints: true, TurnID: "turn", ComplaintTurnID: "turn", Retry: true}
+			p := engine.GroupPermissionContext{TenantID: tenant, ChannelID: ch.ID, ZaloGroupID: group.ZaloGroupID, GroupChat: true, PersonalZalo: kind == "personal_zalo_import", ZaloUserID: "456", AgentType: "public", AgentKey: "public", AgentTools: []string{"search_knowledge", "complaint_record"}, Complaints: true, TurnID: "turn", ComplaintTurnID: "turn", Retry: true,
+				ComplaintCRMGroupID: group.ID, ComplaintCustomerCode: "S001"}
 			sign, err := engine.SignPermissionToken(p, stockFixtureSigningKey)
 			if err != nil {
 				t.Fatal(err)
@@ -81,20 +82,31 @@ func TestZaloGroupComplaintFromUnlinkedMemberMySQL(t *testing.T) {
 			if out := call("complaint_record"); calls != 1 || !strings.Contains(out, "Thứ 5 giao kính mới") || !strings.Contains(out, "followup") {
 				t.Fatalf("group receipt: %s", out)
 			}
-			// A turn signed under a code the group has since dropped files
-			// nothing, on either surface.
-			relinked, signed := p, sign
-			relinked.CustomerCode = "S001"
-			if sign, err = engine.SignPermissionToken(relinked, stockFixtureSigningKey); err != nil {
+			// The turn was answered for S001. Once S002 is the primary, the
+			// complaint files nothing, even though S001 stays as a secondary
+			// code and ERP reads under it still pass.
+			now := time.Now()
+			codes := []models.CRMGroupCustomerCode{
+				{ID: pkg.NewUUID(), TenantID: tenant, GroupID: group.ID, CustomerCode: "S002", IsPrimary: true, CreatedAt: now, UpdatedAt: now},
+				{ID: pkg.NewUUID(), TenantID: tenant, GroupID: group.ID, CustomerCode: "S001", CreatedAt: now, UpdatedAt: now},
+			}
+			if err := tx.Create(&codes).Error; err != nil {
 				t.Fatal(err)
 			}
+			if out := call("complaint_record"); calls != 1 || !strings.Contains(out, zaloGroupComplaintAccessChanged) {
+				t.Fatalf("new primary: %s", out)
+			}
+			if err := tx.Where("group_id = ?", group.ID).Delete(&models.CRMGroupCustomerCode{}).Error; err != nil {
+				t.Fatal(err)
+			}
+			// A turn signed under a code the group has since dropped files
+			// nothing, on either surface.
 			if err := tx.Model(&group).Update("customer_code", "S002").Error; err != nil {
 				t.Fatal(err)
 			}
 			if out := call("complaint_record"); calls != 1 || !strings.Contains(out, "forbidden_token") {
 				t.Fatalf("relinked group: %s", out)
 			}
-			sign = signed
 			if err := tx.Model(&group).Update("customer_code", "S001").Error; err != nil {
 				t.Fatal(err)
 			}

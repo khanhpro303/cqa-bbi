@@ -216,10 +216,11 @@ var ErrNoLongerAllowed = errors.New("order draft no longer allowed")
 // unknown (timeout, dropped connection) is "unknown" and is never retried
 // automatically, because the order may already exist.
 //
-// allowed is the caller's live authority check for the chat (its group
-// access, for a group). Commit runs it last, after its own Cloudify reads and
-// immediately before the write, so no write rests on authority read before
-// a slow round trip.
+// allowed is the caller's live authority check for the chat: the same check
+// that admitted the confirmation. Commit runs it after its own Cloudify reads
+// (debt, order family), before showing anything they returned and
+// immediately before the write, so neither rests on authority read before a
+// slow round trip.
 func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed func(context.Context) bool) (Outcome, error) {
 	if allowed == nil {
 		return Outcome{}, errors.New("commit needs a live authority check")
@@ -245,9 +246,18 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed f
 		return Outcome{Status: StatusFailed, Message: failedText(action)}, nil
 	}
 
+	// The chat may lose its authority while Cloudify is read: nothing read
+	// is shown, and nothing is written, after that.
+	declined := func() (Outcome, error) {
+		finish(context.WithoutCancel(ctx), action, StatusDeclined, "", "", "chat authority changed before the write")
+		return Outcome{Status: StatusDeclined, OrderCode: action.OrderCode}, ErrNoLongerAllowed
+	}
 	if action.Kind == KindApprove {
 		status, message := verifyApprovalDebt(ctx, action)
 		if status != "" {
+			if !allowed(ctx) {
+				return declined()
+			}
 			finish(context.WithoutCancel(ctx), action, status, action.OrderCode, "", status)
 			return Outcome{Status: status, OrderCode: action.OrderCode, Message: message}, nil
 		}
@@ -273,6 +283,9 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed f
 		}
 		release, err := allocateSupplementOrder(ctx, &action, body, parentCode, writer, now)
 		if err != nil {
+			if !allowed(ctx) {
+				return declined()
+			}
 			status, message := StatusFamilyChanged, supplementOrderChangedText
 			if errors.Is(err, cloudifyorders.ErrOrderFamilyPending) {
 				status, message = StatusFamilyPending, supplementOrderPendingText
@@ -283,8 +296,7 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed f
 		defer release()
 	}
 	if !allowed(ctx) {
-		finish(writeCtx, action, StatusDeclined, "", "", "chat authority changed before the write")
-		return Outcome{Status: StatusDeclined, OrderCode: action.OrderCode}, ErrNoLongerAllowed
+		return declined()
 	}
 	endpoint, body := orderWriteRequest(action, body)
 	raw, err := writer.WriteJSON(writeCtx, "POST", endpoint, body)

@@ -46,9 +46,11 @@ func TestCurrentOAGroupOrderDraftAllowedMySQL(t *testing.T) {
 	}
 	draft := &models.OrderAction{ID: pkg.NewUUID(), Kind: orderactions.KindCreate, TenantID: tenant,
 		ChannelID: channel.ID, ZaloUserID: customer.ZaloUserID, ZaloGroupID: group.ZaloGroupID, CustomerCode: code}
+	// A confirmation arriving now carries the sender's access as it is now.
 	assert := func(want bool, label string) {
 		t.Helper()
-		if got := currentOAGroupOrderDraftAllowed(context.Background(), channel, draft); got != want {
+		arrival, _ := engine.ResolveZaloGroupAccess(t.Context(), channel, group.ZaloGroupID, customer.ZaloUserID)
+		if got := currentOAGroupOrderDraftAllowed(context.Background(), channel, draft, arrival); got != want {
 			t.Fatalf("%s: allowed=%t, want %t", label, got, want)
 		}
 	}
@@ -92,6 +94,23 @@ func TestCurrentOAGroupOrderDraftAllowedMySQL(t *testing.T) {
 	draft.Kind = orderactions.KindCreate
 	if err := testDB.Model(&models.ERPEndpoint{}).Where("tenant_id = ? AND group_id = ? AND resource = ?", tenant, group.ID, orderactions.ResourceOrderCreate).
 		Update("is_enabled", true).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// The group's codes change after the confirmation arrived and before the
+	// write: the confirmation's authority is gone even if the draft's code
+	// is still among them.
+	arrival, err := engine.ResolveZaloGroupAccess(t.Context(), channel, group.ZaloGroupID, customer.ZaloUserID)
+	if err != nil || !currentOAGroupOrderDraftAllowed(t.Context(), channel, draft, arrival) {
+		t.Fatalf("confirmation arriving now: %v", err)
+	}
+	if _, err := db.SetGroupCustomerCodes(testDB, tenant, group.ID, []string{"OTHER", code}, "OTHER"); err != nil {
+		t.Fatal(err)
+	}
+	if currentOAGroupOrderDraftAllowed(t.Context(), channel, draft, arrival) {
+		t.Fatal("a confirmation kept the authority it arrived with across a CRM edit")
+	}
+	if _, err := db.SetGroupCustomerCodes(testDB, tenant, group.ID, []string{code}, code); err != nil {
 		t.Fatal(err)
 	}
 

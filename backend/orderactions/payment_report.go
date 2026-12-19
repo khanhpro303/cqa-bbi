@@ -62,18 +62,27 @@ type PaymentReportChat struct {
 	TenantID, ChannelID, WorkKey, SenderID, GroupID string
 	CustomerCodes                                   []string
 	SentAt                                          time.Time
+	// Allowed is the surface's live check of the requester's ERP authority
+	// for this report (ERP on, order_create in their own scope): the same
+	// check that admitted the message, run again wherever Cloudify was read
+	// or is about to be written.
+	Allowed func(context.Context) bool
 }
 
 // groupCustomerNow is the shared group policy's live answer (a variable for tests).
 var groupCustomerNow = engine.ZaloGroupCustomerNow
 
-// paymentChatCurrent: in a group, a payment report is the group customer's
-// word. Right before Cloudify is read or written for it, the shared group
-// policy must still admit the sender as that customer, under the same codes,
-// on a channel that still serves the group; otherwise the turn is dropped
-// without a reply. A direct chat's sender was verified for this message by
-// its surface.
+// paymentChatCurrent: before Cloudify is read for a payment report, before
+// anything read is shown or offered, and right before the write, the
+// requester must still hold the ERP authority their surface checked
+// (chat.Allowed). In a group, a payment report is also the group customer's
+// word: the shared group policy must still admit the sender as that
+// customer, under the same codes, on a channel that still serves the group.
+// Otherwise the turn is dropped without a reply.
 func paymentChatCurrent(ctx context.Context, chat PaymentReportChat) bool {
+	if chat.Allowed == nil || !chat.Allowed(ctx) {
+		return false
+	}
 	return chat.GroupID == "" || groupCustomerNow(ctx, chat.TenantID, chat.ChannelID, chat.GroupID, chat.SenderID, chat.CustomerCodes)
 }
 

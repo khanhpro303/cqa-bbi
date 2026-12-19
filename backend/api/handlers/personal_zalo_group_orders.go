@@ -319,14 +319,30 @@ func readPersonalZaloOrderReply(ctx context.Context, cfg *config.Config, req per
 	p.PersonalZaloOrderScope = identity.OrderScope
 	workKey := chatOrderWorkKey(&p)
 	if paymentTurn {
-		if allowed, scope := orderactions.WriteScope(&p, resourceOrderCreate); !allowed || scope != "own" || !erpActiveForRole(settings, identity.AgentType) {
-			return "", grant, false
-		}
-		grant.turnID = "order-payment-report"
 		chat := orderactions.PaymentReportChat{
 			TenantID: req.TenantID, ChannelID: req.ChannelID, WorkKey: workKey,
 			SenderID: req.SenderID, GroupID: p.ZaloGroupID, CustomerCodes: p.CustomerCodes, SentAt: req.SentAt,
+			// ERP on and order_create in the requester's own scope: checked
+			// now and again by orderactions around every Cloudify read and
+			// the write.
+			Allowed: func(ctx context.Context) bool {
+				settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID,
+					append([]string{"ai_agent_erp_token_" + identity.AgentType, "ai_agent_erp_token"}, erpActivationKeys...)...)
+				if err != nil || personalZaloERPAgentToken(settings, identity.AgentType) == "" || !erpActiveForRole(settings, identity.AgentType) {
+					return false
+				}
+				current, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
+				if err != nil {
+					return false
+				}
+				allowed, scope := orderactions.WriteScope(&current, resourceOrderCreate)
+				return allowed && scope == "own"
+			},
 		}
+		if !chat.Allowed(ctx) {
+			return "", grant, false
+		}
+		grant.turnID = "order-payment-report"
 		if confirmsApproval {
 			grant.turnID = "order-payment-approval-confirmation"
 			message, handled := orderactions.ConfirmReportedPayment(ctx, chat, approvalCode, cfg.EncryptionKey, func() (orderactions.Writer, error) {

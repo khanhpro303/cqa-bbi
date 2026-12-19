@@ -32,11 +32,12 @@ func TestZaloOAComplaintUsesOnlyTheReceivingChannelMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	grant := &engine.GroupPermissionContext{TenantID: tenant, ChannelID: oa, ZaloUserID: "staff", ZaloGroupID: groupID, GroupChat: true, AgentType: "public", Complaints: true, CustomerCode: "KH-SAI"}
+	grant := &engine.GroupPermissionContext{TenantID: tenant, ChannelID: oa, ZaloUserID: "staff", ZaloGroupID: groupID, GroupChat: true, AgentType: "public", Complaints: true, CustomerCode: "KH-SAI",
+		ComplaintCRMGroupID: "a-other-channel", ComplaintCustomerCode: "KH-SAI"}
 	if report, refused := complaintReport(t.Context(), grant, complaintArgs{Title: "Mã của kênh khác"}); refused == "" {
 		t.Fatalf("accepted stale cross-channel scope: %+v", report)
 	}
-	grant.CustomerCode = "KH-DUNG"
+	grant.CustomerCode, grant.ComplaintCRMGroupID, grant.ComplaintCustomerCode = "KH-DUNG", "z-this-channel", "KH-DUNG"
 	report, refused := complaintReport(t.Context(), grant, complaintArgs{Title: "Thiếu hàng trong kiện"})
 	if refused != "" || report.ChannelID != oa || report.SubjectType != "group" || report.SubjectID != groupID || report.CustomerCode != "KH-DUNG" || report.ChatGroup != "Nhóm OA đúng" {
 		t.Fatalf("OA complaint scope: %+v / %q", report, refused)

@@ -70,6 +70,12 @@ func liveZaloGroupGrant(ctx context.Context, p *engine.GroupPermissionContext, c
 	if p.ComplaintCRMGroupID != "" && p.ComplaintCRMGroupID != a.CRMGroupID {
 		return deny, false
 	}
+	// Every surface signs a group complaint with the CRM group and primary
+	// mã KH the turn was answered for. A relinked group or a new primary
+	// refuses it, even while the old code stays on as a secondary one.
+	if complaint && (p.ComplaintCRMGroupID != a.CRMGroupID || len(a.CustomerCodes) == 0 || p.ComplaintCustomerCode != a.CustomerCodes[0]) {
+		return deny, false
+	}
 	if len(p.Groups) > 0 && !engine.CurrentZaloGroupERPGrant(ctx, p, a.CRMGroupID) {
 		return deny, false
 	}

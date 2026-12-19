@@ -346,14 +346,64 @@ func cleanupDeprecatedSchema() {
 	}
 
 	backfillCampaignImages()
-	dropComplaintGroupCustomerFallback()
+	retireComplaintGroupCustomerFallback()
 }
 
-// dropComplaintGroupCustomerFallback removes the old per-channel "Mã khách dự
-// phòng" map. A group's customer now comes only from CRM › Nhóm Zalo, so
-// nothing reads the key. Idempotent: it touches only rows that still hold it.
-func dropComplaintGroupCustomerFallback() {
+// complaintGroupCustomerFallbackRows lists, per personal Zalo channel, the
+// groups its old "Mã khách dự phòng" map named and the code it gave each.
+const complaintGroupCustomerFallbackRows = `
+	FROM channels AS binding
+	JOIN JSON_TABLE(JSON_KEYS(CASE WHEN JSON_VALID(binding.metadata) THEN binding.metadata END, '$.complaint_group_customers'), '$[*]'
+		COLUMNS (conversation_id VARCHAR(64) PATH '$')) AS mapping
+	LEFT JOIN conversations AS mapped ON mapped.id = mapping.conversation_id
+		AND mapped.tenant_id = binding.tenant_id AND mapped.channel_id = binding.id
+		AND mapped.external_conversation_id LIKE 'group:%'
+	WHERE binding.channel_type = 'personal_zalo_import'
+		AND COALESCE(TRIM(JSON_UNQUOTE(JSON_EXTRACT(binding.metadata,
+			CONCAT('$.complaint_group_customers.', JSON_QUOTE(mapping.conversation_id))))), '') <> ''`
+
+// retireComplaintGroupCustomerFallback removes the old per-channel "Mã khách
+// dự phòng" map: a group's customer now comes only from CRM › Nhóm Zalo. The
+// map also marked each group it named as a customer's chat, which kept that
+// group from ever being a staff-only alert destination. That mark moves to
+// CRM first, as an archived group under the same code: the bot does not
+// serve archived groups, every staff destination check already refuses a
+// group with an archived customer row, and staff can restore it from the
+// CRM archive. Only then is the key dropped. Idempotent.
+func retireComplaintGroupCustomerFallback() {
+	var unresolved int64
+	if err := DB.Raw(`SELECT COUNT(*)` + complaintGroupCustomerFallbackRows + ` AND mapped.id IS NULL`).Scan(&unresolved).Error; err != nil {
+		log.Printf("[db] failed to read the old complaint group customer map: %v", err)
+		return
+	}
 	res := DB.Exec(`
+		INSERT INTO crm_groups (id, tenant_id, name, description, zalo_group_id, channel_id, customer_code,
+			bot_internal, needs_management, created_at, updated_at, archived_at)
+		SELECT UUID(), binding.tenant_id,
+			LEFT(COALESCE(NULLIF(TRIM(mapped.customer_name), ''), SUBSTRING(mapped.external_conversation_id, 7)), 255),
+			'Mã khách dự phòng cũ của kênh Zalo cá nhân', SUBSTRING(mapped.external_conversation_id, 7), binding.id,
+			LEFT(TRIM(JSON_UNQUOTE(JSON_EXTRACT(binding.metadata,
+				CONCAT('$.complaint_group_customers.', JSON_QUOTE(mapping.conversation_id))))), 50),
+			0, 0, NOW(3), NOW(3), NOW(3)` + complaintGroupCustomerFallbackRows + `
+			AND mapped.id IS NOT NULL
+			AND NOT EXISTS (
+				SELECT 1 FROM crm_groups AS crm_group
+				WHERE crm_group.tenant_id = binding.tenant_id
+					AND TRIM(crm_group.zalo_group_id) = SUBSTRING(mapped.external_conversation_id, 7)
+					AND (crm_group.archived_at IS NOT NULL OR COALESCE(TRIM(crm_group.customer_code), '') <> ''
+						OR EXISTS (SELECT 1 FROM crm_group_customer_codes WHERE group_id = crm_group.id)
+						OR EXISTS (SELECT 1 FROM crm_group_customers WHERE group_id = crm_group.id)
+						OR EXISTS (SELECT 1 FROM crm_group_owners WHERE group_id = crm_group.id AND tenant_id = crm_group.tenant_id)))
+	`)
+	if res.Error != nil {
+		// Keep the map until its groups are marked in CRM.
+		log.Printf("[db] failed to move the old complaint group customer map to CRM: %v", res.Error)
+		return
+	}
+	if res.RowsAffected > 0 || unresolved > 0 {
+		log.Printf("[db] old complaint group customer map: %d group(s) kept as archived CRM customer groups, %d entr(ies) without a known group", res.RowsAffected, unresolved)
+	}
+	res = DB.Exec(`
 		UPDATE channels
 		SET metadata = JSON_REMOVE(metadata, '$.complaint_group_customers')
 		WHERE JSON_VALID(metadata) AND JSON_CONTAINS_PATH(metadata, 'one', '$.complaint_group_customers')

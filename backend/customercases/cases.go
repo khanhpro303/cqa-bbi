@@ -112,8 +112,10 @@ type Report struct {
 	stream         string
 	materialUpdate bool
 	// groupAccess is the sender's group access the report was filed under
-	// (FileUnderGroup); Record checks it again where it writes.
-	groupAccess *engine.ZaloGroupAccess
+	// (FileUnderGroup), and groupServing the surface's own check that its
+	// bot still serves the group; Record checks both again where it writes.
+	groupAccess  *engine.ZaloGroupAccess
+	groupServing func(context.Context) bool
 }
 
 // ErrGroupScopeChanged: the group, the sender's role in it or its codes
@@ -124,10 +126,12 @@ var ErrGroupScopeChanged = errors.New("the group's access changed before the rep
 // every surface and path (bot tool, product-defect shortcut; Zalo OA and
 // personal Zalo): the group is the subject and the customer, named as in CRM,
 // under the primary mã KH of the sender's shared group access, and only
-// cases of that mã KH match. The sender stays the reporter. Record saves it
-// only while the shared policy still gives the sender that same access.
-func (r *Report) FileUnderGroup(ctx context.Context, access engine.ZaloGroupAccess, zaloGroupID string) error {
-	if db.DB == nil || !access.Allowed || access.Internal || access.CRMGroupID == "" || len(access.CustomerCodes) == 0 || zaloGroupID == "" {
+// cases of that mã KH match. The sender stays the reporter. Record saves or
+// replays it only while serving (the surface's own check that the bot which
+// took the turn still serves the group) holds, the channel's cases are on and
+// the shared policy still gives the sender that same access.
+func (r *Report) FileUnderGroup(ctx context.Context, access engine.ZaloGroupAccess, zaloGroupID string, serving func(context.Context) bool) error {
+	if db.DB == nil || serving == nil || !access.Allowed || access.Internal || access.CRMGroupID == "" || len(access.CustomerCodes) == 0 || zaloGroupID == "" {
 		return errors.New("CRM group unavailable")
 	}
 	var group models.CRMGroup
@@ -138,23 +142,24 @@ func (r *Report) FileUnderGroup(ctx context.Context, access engine.ZaloGroupAcce
 	r.SubjectType, r.SubjectID, r.ZaloGroupID = "group", zaloGroupID, zaloGroupID
 	r.ChatGroup, r.CustomerName = group.Name, group.Name
 	r.CustomerCode, r.MatchCustomerOnly = access.CustomerCodes[0], true
-	r.groupAccess = &access
+	r.groupAccess, r.groupServing = &access, serving
 	return nil
 }
 
 // groupScopeCurrent: a report filed under a group is written only while the
-// shared policy gives the sender the same access (group, role, codes) it was
-// filed under. The model calls before the write take seconds.
+// surface still serves the group, the channel's cases are on and the shared
+// policy gives the sender the same access (group, role, codes) it was filed
+// under. The model calls before the write take seconds. The whole channel is
+// loaded: personal Zalo account owners are staff through its metadata.
 func (r Report) groupScopeCurrent(ctx context.Context) bool {
 	if r.groupAccess == nil {
 		return true
 	}
 	var ch models.Channel
-	if db.DB.WithContext(ctx).Select("id, tenant_id, channel_type, external_id, is_active").
-		Where("id = ? AND tenant_id = ?", r.ChannelID, r.TenantID).Take(&ch).Error != nil {
+	if db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", r.ChannelID, r.TenantID).Take(&ch).Error != nil {
 		return false
 	}
-	return r.groupAccess.StillMatches(ctx, ch, r.ZaloGroupID, r.ZaloUserID)
+	return EnabledFor(ch.Metadata) && r.groupServing(ctx) && r.groupAccess.StillMatches(ctx, ch, r.ZaloGroupID, r.ZaloUserID)
 }
 
 // Outcome is what Report did.

@@ -74,10 +74,12 @@ type GroupPermissionContext struct {
 	// ComplaintEvidence is source metadata collected before invoking the model.
 	ComplaintEvidence *caselink.Evidence `json:"complaint_evidence,omitempty"`
 	// Staff reporting in personal Zalo 1:1 uses a verified customer target
-	// independent of the code and permissions used for ERP lookups.
+	// independent of the code and permissions used for ERP lookups. In a
+	// Zalo group it is the group's primary mã KH when the turn arrived.
 	ComplaintCustomerCode string `json:"complaint_customer_code,omitempty"`
-	// ComplaintCRMGroupID pins a personal Zalo group complaint (Chatbot reply or
-	// Internbot simulation) to the CRM group the chat is linked to.
+	// ComplaintCRMGroupID pins a Zalo group complaint, on every surface (OA,
+	// personal Zalo Chatbot reply or Internbot simulation), to the CRM group
+	// the chat was linked to when the turn arrived.
 	ComplaintCRMGroupID string `json:"complaint_crm_group_id,omitempty"`
 	ComplaintStaffID    string `json:"complaint_staff_id,omitempty"`
 	// InternalWorkTurnID is the stable ID of the verified staff message this

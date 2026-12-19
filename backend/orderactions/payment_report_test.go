@@ -170,8 +170,18 @@ func TestCheckReportedPaymentForHeldOrder(t *testing.T) {
 	if err := db.DB.Create(&action).Error; err != nil {
 		t.Fatal(err)
 	}
+	// The surface's ERP check (ERP on, order_create own), answered in turn.
+	erpAnswers := []bool{true}
+	erpAllowed := func(answers ...bool) { erpAnswers = answers }
 	chat := PaymentReportChat{TenantID: tenant, ChannelID: action.ChannelID, WorkKey: action.WorkKey, SenderID: action.ZaloUserID,
-		GroupID: action.ZaloGroupID, CustomerCodes: []string{customerMA}, SentAt: now}
+		GroupID: action.ZaloGroupID, CustomerCodes: []string{customerMA}, SentAt: now,
+		Allowed: func(context.Context) bool {
+			answer := erpAnswers[0]
+			if len(erpAnswers) > 1 {
+				erpAnswers = erpAnswers[1:]
+			}
+			return answer
+		}}
 	// The live group policy (engine.ZaloGroupCustomerNow has its own test).
 	oldGroupCustomerNow := groupCustomerNow
 	t.Cleanup(func() { groupCustomerNow = oldGroupCustomerNow })
@@ -260,6 +270,21 @@ func TestCheckReportedPaymentForHeldOrder(t *testing.T) {
 	}
 	// The declined approval was never sent, so a fresh offer can approve.
 	stillCustomer(true)
+	expect(freshMessage(chat), "", "XÁC NHẬN DUYỆT", 1)
+	// ERP is switched off for the requester while Cloudify is read: nothing
+	// read is offered, and no approval is written.
+	erpAllowed(true, false)
+	before = reportReads.Load()
+	if reply, handled := CheckReportedPayment(ctx, freshMessage(chat), "", ""); !handled || reply != "" || reportReads.Load() != before+1 {
+		t.Fatalf("report shown after ERP was switched off: reply=%q handled=%v reads=%d", reply, handled, reportReads.Load()-before)
+	}
+	erpAllowed(true)
+	expect(freshMessage(chat), "", "XÁC NHẬN DUYỆT", 1)
+	erpAllowed(true, true, false)
+	if reply, handled := ConfirmReportedPayment(ctx, freshMessage(chat), action.OrderCode, "", newWriter); !handled || reply != "" || writer.calls != 0 {
+		t.Fatalf("approval written after ERP was switched off: reply=%q handled=%v writes=%d", reply, handled, writer.calls)
+	}
+	erpAllowed(true)
 	expect(freshMessage(chat), "", "XÁC NHẬN DUYỆT", 1)
 	other = freshMessage(chat)
 	other.SenderID = "other"

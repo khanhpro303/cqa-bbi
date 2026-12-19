@@ -73,9 +73,9 @@ func savePaymentApprovalOffer(ctx context.Context, chat PaymentReportChat, order
 
 // ConfirmReportedPayment approves only a held order that was explicitly
 // offered to the same requester. Commit rechecks debt after claiming the
-// approval, then the chat's group role immediately before the Cloudify
-// write. An empty reply with handled=true drops the turn without a reply
-// (see paymentChatCurrent).
+// approval; the requester's authority (paymentChatCurrent) is checked
+// before each Cloudify read, after it, and immediately before the write.
+// An empty reply with handled=true drops the turn without a reply.
 func ConfirmReportedPayment(ctx context.Context, chat PaymentReportChat, code, encryptionKey string, newWriter func() (Writer, error)) (string, bool) {
 	if db.RedisClient == nil || db.DB == nil || code == "" || newWriter == nil {
 		return paymentConfirmationUnavailable, true
@@ -107,6 +107,10 @@ func ConfirmReportedPayment(ctx context.Context, chat PaymentReportChat, code, e
 	orderCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	order, err := readPaymentOrder(orderCtx, action, encryptionKey)
 	cancel()
+	// What Cloudify returned is shown only to a requester still entitled.
+	if !paymentChatCurrent(ctx, chat) {
+		return "", true
+	}
 	if err != nil || order.ID != choice.ERPOrderID {
 		return paymentCheckUnavailable, true
 	}

@@ -210,7 +210,13 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 		}
 		switch {
 		case p.ZaloGroupID != "":
-			if refusal := applyZaloGroupComplaintSource(ctx, ch, access, &r); refusal != "" {
+			// The grant check is this tool's own: it covers the bot that
+			// took the turn (Chatbot or Internbot) on either surface.
+			serving := func(ctx context.Context) bool {
+				_, ok := liveZaloGroupGrant(ctx, p, true)
+				return ok
+			}
+			if refusal := applyZaloGroupComplaintSource(ctx, ch, access, serving, &r); refusal != "" {
 				return customercases.Report{}, refusal
 			}
 		case personalDirectStaff:
@@ -239,13 +245,13 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 // applyZaloGroupComplaintSource files a group's report the same way on every
 // surface: the group is the customer, under its live primary mã KH, and the
 // sender (staff or a member writing as the customer) stays the reporter.
-// A code the turn was signed under that has left the group already failed
-// liveZaloGroupGrant, so the live primary is the group's own.
-func applyZaloGroupComplaintSource(ctx context.Context, ch models.Channel, access engine.ZaloGroupAccess, r *customercases.Report) string {
+// liveZaloGroupGrant already refused a turn signed for another CRM group or
+// another primary, so the live primary is the one the turn was answered for.
+func applyZaloGroupComplaintSource(ctx context.Context, ch models.Channel, access engine.ZaloGroupAccess, serving func(context.Context) bool, r *customercases.Report) string {
 	if len(access.CustomerCodes) == 0 || access.Internal {
 		return "Chưa xác định được đúng nhóm trong CRM để ghi nhận khiếu nại."
 	}
-	if r.FileUnderGroup(ctx, access, r.ZaloGroupID) != nil {
+	if r.FileUnderGroup(ctx, access, r.ZaloGroupID, serving) != nil {
 		return "Chưa xác định được đúng nhóm trong CRM để ghi nhận khiếu nại."
 	}
 	if !access.Staff {

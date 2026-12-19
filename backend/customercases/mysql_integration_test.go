@@ -859,12 +859,18 @@ func TestRecordRetryReplaysOnlyInScopeMySQL(t *testing.T) {
 		}
 		return a
 	}
+	// The surface's own check that its bot still serves the group.
+	servingOn := true
+	serving := func(context.Context) bool { return servingOn }
 	r := Report{TenantID: tenantID, ChannelID: channelID, ZaloUserID: "zu-member", Source: SourceBot,
 		TurnID: "turn-retry-scope", Title: "Đơn của nhóm giao thiếu"}
-	if err := r.FileUnderGroup(ctx, access("g-scope"), "g-scope"); err != nil || r.CustomerName != groupA.Name || r.ChatGroup != groupA.Name || r.CustomerCode != "KH-A" {
+	if err := r.FileUnderGroup(ctx, access("g-scope"), "g-scope", nil); err == nil {
+		t.Fatal("a group report was filed without its surface's serving check")
+	}
+	if err := r.FileUnderGroup(ctx, access("g-scope"), "g-scope", serving); err != nil || r.CustomerName != groupA.Name || r.ChatGroup != groupA.Name || r.CustomerCode != "KH-A" {
 		t.Fatalf("group report not named as in CRM: %+v %v", r, err)
 	}
-	if err := r.FileUnderGroup(ctx, access("g-other"), "g-scope"); err == nil {
+	if err := r.FileUnderGroup(ctx, access("g-other"), "g-scope", serving); err == nil {
 		t.Fatal("a CRM group filed a report for another Zalo group")
 	}
 	first, err := Record(ctx, r)
@@ -885,14 +891,14 @@ func TestRecordRetryReplaysOnlyInScopeMySQL(t *testing.T) {
 		t.Fatalf("a retry filed before the group changed customer replayed: %+v %v", out, err)
 	}
 	relinked := retry
-	if err := relinked.FileUnderGroup(ctx, access("g-scope"), "g-scope"); err != nil || relinked.CustomerCode != "KH-B" {
+	if err := relinked.FileUnderGroup(ctx, access("g-scope"), "g-scope", serving); err != nil || relinked.CustomerCode != "KH-B" {
 		t.Fatal(err)
 	}
 	if out, err := Record(ctx, relinked); !errors.Is(err, errReplayOutOfScope) || out.Case.ID != "" {
 		t.Fatalf("a retry after the group changed customer replayed the old case: %+v %v", out, err)
 	}
 	other := retry
-	if err := other.FileUnderGroup(ctx, access("g-other"), "g-other"); err != nil {
+	if err := other.FileUnderGroup(ctx, access("g-other"), "g-other", serving); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := Record(ctx, other); !errors.Is(err, errReplayOutOfScope) || out.Case.ID != "" {
@@ -902,7 +908,7 @@ func TestRecordRetryReplaysOnlyInScopeMySQL(t *testing.T) {
 	// write (the models take seconds), writes nothing.
 	fresh := Report{TenantID: tenantID, ChannelID: channelID, ZaloUserID: "zu-member", Source: SourceBot,
 		TurnID: "turn-scope-change", Title: "Mũ giao bị nứt"}
-	if err := fresh.FileUnderGroup(ctx, access("g-scope"), "g-scope"); err != nil {
+	if err := fresh.FileUnderGroup(ctx, access("g-scope"), "g-scope", serving); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.DB.Model(&groupA).Update("customer_code", "KH-C").Error; err != nil {
@@ -911,10 +917,83 @@ func TestRecordRetryReplaysOnlyInScopeMySQL(t *testing.T) {
 	if out, err := Record(ctx, fresh); !errors.Is(err, ErrGroupScopeChanged) || out.Case.ID != "" {
 		t.Fatalf("a report was saved after the group changed customer: %+v %v", out, err)
 	}
+	// Nor once the surface stops serving the group (bot paused, approval
+	// revoked) or the channel's cases are switched off, whether the report
+	// is new or a retry of a saved one.
+	paused := Report{TenantID: tenantID, ChannelID: channelID, ZaloUserID: "zu-member", Source: SourceBot,
+		TurnID: "turn-surface-off", Title: "Thiếu phụ kiện"}
+	if err := paused.FileUnderGroup(ctx, access("g-scope"), "g-scope", serving); err != nil {
+		t.Fatal(err)
+	}
+	servingOn = false
+	if out, err := Record(ctx, paused); !errors.Is(err, ErrGroupScopeChanged) || out.Case.ID != "" {
+		t.Fatalf("a report was saved after the surface stopped serving the group: %+v %v", out, err)
+	}
+	servingOn = true
+	if err := db.DB.Model(&models.Channel{}).Where("id = ?", channelID).Update("metadata", `{"complaint_cases":false}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Record(ctx, paused); !errors.Is(err, ErrGroupScopeChanged) || out.Case.ID != "" {
+		t.Fatalf("a report was saved after the channel's cases were switched off: %+v %v", out, err)
+	}
+	if err := db.DB.Model(&models.Channel{}).Where("id = ?", channelID).Update("metadata", `{"complaint_cases":true}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	saved, err := Record(ctx, paused)
+	if err != nil || saved.Action != ActionCreated {
+		t.Fatalf("report once the group is served again: %+v %v", saved, err)
+	}
+	pausedRetry := paused
+	pausedRetry.Retry = true
+	servingOn = false
+	if out, err := Record(ctx, pausedRetry); !errors.Is(err, ErrGroupScopeChanged) || out.Case.ID != "" {
+		t.Fatalf("a retry replayed after the surface stopped serving the group: %+v %v", out, err)
+	}
 	var cases int64
 	db.DB.Model(&models.CustomerCase{}).Where("tenant_id = ?", tenantID).Count(&cases)
-	if cases != 1 {
-		t.Fatalf("cases = %d, want 1", cases)
+	if cases != 2 {
+		t.Fatalf("cases = %d, want 2", cases)
+	}
+}
+
+// A personal Zalo account owner who is still a tenant member is staff in
+// the account's groups through the channel's metadata. Record rechecks the
+// filed access against the whole channel, so the owner's report is saved.
+func TestGroupReportKeepsAccountOwnerStaffMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	ctx := context.Background()
+	tenantID, _ := setupTenant(t)
+	stubAlerts(t)
+	stubModel(t, &fakeModel{})
+	now := time.Now()
+	owner := pkg.NewUUID()
+	channel := models.Channel{ID: pkg.NewUUID(), TenantID: tenantID, ChannelType: "personal_zalo_import", ExternalID: "acct-" + owner[:8],
+		Name: "Zalo cá nhân", IsActive: true, CredentialsEncrypted: []byte("x"), CreatedAt: now, UpdatedAt: now,
+		Metadata: `{"complaint_cases":true,"account_owners":[{"account_external_id":"zu-owner","user_id":"` + owner + `"}]}`}
+	group := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channel.ID, ZaloGroupID: "g-owner", Name: "Shop chủ TK", CustomerCode: "KH-O"}
+	for _, row := range []any{
+		&channel,
+		&models.User{ID: owner, Email: owner + "@test.invalid", PasswordHash: "x", Name: "Chủ tài khoản", CreatedAt: now, UpdatedAt: now},
+		&models.UserTenant{UserID: owner, TenantID: tenantID, Role: "member"},
+		&group,
+		// Synced as a member of this group chat, so staff may use the bot here.
+		&models.CRMGroupZaloMember{GroupID: group.ID, SenderID: "zu-owner", ZaloGroupID: group.ZaloGroupID, AccountExternalID: channel.ExternalID, ChannelID: channel.ID},
+	} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	access, err := engine.ResolveZaloGroupAccess(ctx, channel, group.ZaloGroupID, "zu-owner")
+	if err != nil || !access.Allowed || !access.Staff {
+		t.Fatalf("owner access: %+v %v", access, err)
+	}
+	r := Report{TenantID: tenantID, ChannelID: channel.ID, ZaloUserID: "zu-owner", Source: SourceBot,
+		TurnID: "turn-owner", Title: "Khách báo hàng vỡ"}
+	if err := r.FileUnderGroup(ctx, access, group.ZaloGroupID, func(context.Context) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Record(ctx, r); err != nil || out.Action != ActionCreated || out.Case.CustomerCode != "KH-O" {
+		t.Fatalf("owner's group report: %+v %v", out, err)
 	}
 }
 

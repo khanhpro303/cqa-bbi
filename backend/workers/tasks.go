@@ -1580,7 +1580,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				LinkEvidence: zaloOACaseEvidence(payload),
 			}
 			if groupEvent {
-				if err := report.FileUnderGroup(ctx, groupAccess, matchedGroup.ZaloGroupID); err != nil {
+				serving := func(ctx context.Context) bool {
+					_, ok := engine.CurrentZaloGroupChannel(ctx, *matchedChannel, matchedGroup.ZaloGroupID)
+					return ok
+				}
+				if err := report.FileUnderGroup(ctx, groupAccess, matchedGroup.ZaloGroupID, serving); err != nil {
 					return fmt.Errorf("read CRM group for a group defect: %w", err)
 				}
 			}
@@ -1692,7 +1696,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			// reopening the bot or giving the sender access to other tools.
 			if (isCustomer || isWhitelisted) && orderactions.ParseShortReply(messageText) != orderactions.ReplyNone &&
 				!matchesSessionKeyword(userText, meta.SessionEndKeyword) {
-				if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, *matchedChannel, mayConfirmHandoverNote, mayConfirmOrderApproval); handled {
+				if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, *matchedChannel, groupAccess, mayConfirmHandoverNote, mayConfirmOrderApproval); handled {
 					return err
 				}
 			}
@@ -1945,7 +1949,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		})
 		stockQuantityFollowup := stockQuantityReply && followsStockQuantityQuestion(history())
 		if !stockQuantityFollowup {
-			if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, *matchedChannel, mayConfirmHandoverNote, mayConfirmOrderApproval); handled {
+			if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, *matchedChannel, groupAccess, mayConfirmHandoverNote, mayConfirmOrderApproval); handled {
 				if casualBudgetActive(ctx) {
 					engine.ResetCasualStreak(ctx, workKey)
 				}
@@ -2559,6 +2563,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			permCtx.CartTurn = engine.NewCartTurn(ctx, turnID, checkoutText)
 		}
 		permCtx.Complaints = complaintCases
+		if complaintCases && groupEvent {
+			// A customer group's complaints file under the CRM group and the
+			// primary mã KH this turn was answered for, as on personal Zalo.
+			permCtx.ComplaintCRMGroupID, permCtx.ComplaintCustomerCode = groupAccess.CRMGroupID, groupAccess.CustomerCodes[0]
+		}
 		if complaintCases && len(nativeMentions) <= 20 {
 			permCtx.ComplaintMentions = nativeMentions
 		}
