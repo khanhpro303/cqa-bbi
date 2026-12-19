@@ -5,8 +5,13 @@
       <h1 class="text-h5 font-weight-bold ml-2">{{ $t('create_job') }}</h1>
     </div>
 
-    <v-card class="pa-6">
-      <v-stepper v-model="step" :items="stepItems" :alt-labels="mdAndUp" hide-actions>
+    <v-card class="pa-3 pa-sm-6">
+      <!-- A phone has no room for the step strip: say which step this is instead. -->
+      <div v-if="xs" class="text-subtitle-2 font-weight-bold px-1 pb-2" data-testid="job-step-summary">
+        {{ t('job_wizard_step_counter', { current: step, total: stepItems.length, title: currentStepTitle }) }}
+      </div>
+      <v-progress-linear v-if="xs" :model-value="(step / stepItems.length) * 100" color="primary" height="4" rounded class="mb-3" />
+      <v-stepper v-model="step" :items="stepItems" :alt-labels="mdAndUp" :mobile="xs" hide-actions>
         <template #[`item.1`]>
           <StepType
             v-model:form="form"
@@ -121,7 +126,7 @@ import { RECONCILIATION_SEND_JOB, defaultRecConfig, recConfigProblem, recSchedul
 
 const route = useRoute()
 const router = useRouter()
-const { mdAndUp } = useDisplay()
+const { mdAndUp, xs } = useDisplay()
 const { t } = useI18n()
 const jobStore = useJobStore()
 
@@ -317,6 +322,8 @@ if (route.query.template === 'messenger-insights') {
   form.value.schedule_type = 'after_sync'
   form.value.output_schedule = 'none'
 }
+
+const currentStepTitle = computed(() => stepItems.value.find(item => item.value === step.value)?.title ?? '')
 
 const stepItems = computed(() => {
   if (isSePay.value) {

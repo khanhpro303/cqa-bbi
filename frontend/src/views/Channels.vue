@@ -144,7 +144,15 @@
               :title="$t('edit_channel')"
               @click="openChannelEditor(ch, $event)"
             />
-            <v-btn icon="mdi-delete" size="small" variant="text" color="error" @click="remove(ch.id)" />
+            <!-- Destructive action lives in its own menu, away from the settings button -->
+            <v-menu v-if="authStore.canEdit('channels')" location="bottom end">
+              <template #activator="{ props: menuProps }">
+                <v-btn v-bind="menuProps" icon="mdi-dots-vertical" size="small" variant="text" :aria-label="$t('more_actions')" />
+              </template>
+              <v-list density="compact">
+                <v-list-item prepend-icon="mdi-delete-outline" base-color="error" :title="$t('delete_channel')" @click="remove(ch.id)" />
+              </v-list>
+            </v-menu>
           </div>
         </v-card>
       </v-col>

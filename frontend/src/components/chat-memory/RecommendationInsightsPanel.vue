@@ -1019,12 +1019,21 @@ defineExpose({
   .results-tabs :deep(.v-slide-group__content) { flex: 1 1 0; min-width: 0; flex-wrap: wrap; }
   .results-tabs :deep(.v-tab) { flex: 1 1 auto; }
   .results-table, .results-table :deep(thead), .results-table tbody, .results-table tbody > tr, .results-table td { display: block; }
-  .results-table :deep(thead > tr), .results-table .result-row {
+  .results-table .result-row {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
   }
-  .results-table :deep(thead > tr) { gap: 4px; margin-bottom: 12px; }
-  .results-table :deep(th) { display: block; border: 0; border-radius: 4px; }
+  /* Card mode: the column headers stay usable as sort buttons, but as one
+     scrolling strip instead of a grey grid taller than a card. */
+  .results-table :deep(thead > tr) {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .results-table :deep(th) { display: block; flex: 0 0 auto; border: 0; border-radius: 4px; white-space: nowrap; }
+  .results-table :deep(th .sort-button) { min-height: 36px; width: auto; }
   .result-row {
     margin-bottom: 8px;
     padding: 4px;

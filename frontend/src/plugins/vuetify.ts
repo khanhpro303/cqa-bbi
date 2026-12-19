@@ -1,8 +1,10 @@
 import 'vuetify/styles'
 import '@mdi/font/css/materialdesignicons.css'
 import { createVuetify } from 'vuetify'
+import { en, vi } from 'vuetify/locale'
 
 export default createVuetify({
+  locale: { locale: 'vi', fallback: 'en', messages: { vi, en } },
   theme: {
     defaultTheme: 'light',
     themes: {
@@ -59,6 +61,19 @@ export default createVuetify({
       density: 'comfortable',
     },
     VSelect: {
+      variant: 'outlined',
+      density: 'comfortable',
+    },
+    // One field style everywhere: forms used to mix outlined inputs with filled textareas.
+    VTextarea: {
+      variant: 'outlined',
+      density: 'comfortable',
+    },
+    VAutocomplete: {
+      variant: 'outlined',
+      density: 'comfortable',
+    },
+    VCombobox: {
       variant: 'outlined',
       density: 'comfortable',
     },

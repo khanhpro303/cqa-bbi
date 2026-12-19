@@ -1,5 +1,5 @@
 <template>
-  <v-alert v-if="channels.length" type="warning" variant="tonal" class="mb-4 elevation-2" border="start">
+  <v-alert v-if="channels.length" type="warning" variant="tonal" class="mb-4 elevation-2 cqa-notice-bar" border="start">
     <template #prepend>
       <slot name="icon" :count="pendingCount" />
     </template>
