@@ -186,7 +186,7 @@ func TestCheckReportedPaymentForHeldOrder(t *testing.T) {
 	oldGroupCustomerNow := groupCustomerNow
 	t.Cleanup(func() { groupCustomerNow = oldGroupCustomerNow })
 	stillCustomer := func(answers ...bool) {
-		groupCustomerNow = func(context.Context, string, string, string, string, []string) bool {
+		groupCustomerNow = func(context.Context, string, string, string, string, string, []string) bool {
 			answer := answers[0]
 			if len(answers) > 1 {
 				answers = answers[1:]

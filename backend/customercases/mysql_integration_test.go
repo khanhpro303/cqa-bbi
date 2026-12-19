@@ -894,14 +894,14 @@ func TestRecordRetryReplaysOnlyInScopeMySQL(t *testing.T) {
 	if err := relinked.FileUnderGroup(ctx, access("g-scope"), "g-scope", serving); err != nil || relinked.CustomerCode != "KH-B" {
 		t.Fatal(err)
 	}
-	if out, err := Record(ctx, relinked); !errors.Is(err, errReplayOutOfScope) || out.Case.ID != "" {
+	if out, err := Record(ctx, relinked); !errors.Is(err, errReplayOutOfScope) || !errors.Is(err, ErrGroupScopeChanged) || out.Case.ID != "" {
 		t.Fatalf("a retry after the group changed customer replayed the old case: %+v %v", out, err)
 	}
 	other := retry
 	if err := other.FileUnderGroup(ctx, access("g-other"), "g-other", serving); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := Record(ctx, other); !errors.Is(err, errReplayOutOfScope) || out.Case.ID != "" {
+	if out, err := Record(ctx, other); !errors.Is(err, errReplayOutOfScope) || !errors.Is(err, ErrGroupScopeChanged) || out.Case.ID != "" {
 		t.Fatalf("another group replayed this group's case: %+v %v", out, err)
 	}
 	// A new report filed under the group, whose customer changes before the

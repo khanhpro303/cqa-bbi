@@ -49,7 +49,7 @@ func orderDraftReplyTime(payload ZaloWebhookPayload, groupID string) time.Time {
 }
 
 func readOAOrderPaymentReport(ctx context.Context, chat orderactions.PaymentReportChat, payload ZaloWebhookPayload,
-	customerCode, crmGroupID, encryptionKey string) (string, bool) {
+	customerCode, encryptionKey string) (string, bool) {
 	chat.SentAt = orderDraftReplyTime(payload, chat.GroupID)
 	paymentCode, reportsPayment := orderactions.ParsePaymentReport(payload.Message.Text)
 	approvalCode, confirmsApproval := orderactions.ParsePaymentApprovalConfirmation(payload.Message.Text)
@@ -67,7 +67,7 @@ func readOAOrderPaymentReport(ctx context.Context, chat orderactions.PaymentRepo
 		} else if strings.TrimSpace(settings["erp_api_url"].ValuePlain) == "" {
 			return false
 		}
-		permissions := engine.ResolvePermissionsWithGroup(chat.TenantID, chat.SenderID, customerCode, "public", crmGroupID)
+		permissions := engine.ResolvePermissionsWithGroup(chat.TenantID, chat.SenderID, customerCode, "public", chat.CRMGroupID)
 		allowed, scope := orderactions.WriteScope(&permissions, orderactions.ResourceOrderCreate)
 		return allowed && scope == "own"
 	}
@@ -212,6 +212,12 @@ func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *cha
 		checkCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 		defer cancel()
 		rows, err := client.SearchCustomEndpointWithBodyContext(checkCtx, "saorders/search", map[string]any{"SO_DON_HANG": draft.OrderCode})
+		// The read waits on Cloudify: the authority is checked again before
+		// anything it returned, or its failure, is acted on or answered.
+		if !allowed(ctx) {
+			orderactions.Decline(ctx, draft.ID, senderID)
+			return true, sendRefusal()
+		}
 		if err != nil {
 			return true, send(orderDraftERPDownMessage)
 		}

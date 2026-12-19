@@ -1544,9 +1544,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) {
 			chat := orderactions.PaymentReportChat{
 				TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID, WorkKey: workKey,
-				SenderID: payload.Sender.ID, GroupID: matchedGroup.ZaloGroupID, CustomerCodes: customerCodes,
+				SenderID: payload.Sender.ID, GroupID: matchedGroup.ZaloGroupID, CRMGroupID: matchedGroup.ID, CustomerCodes: customerCodes,
 			}
-			if reply, handled := readOAOrderPaymentReport(ctx, chat, payload, customerCode, matchedGroup.ID, cfg.EncryptionKey); handled {
+			if reply, handled := readOAOrderPaymentReport(ctx, chat, payload, customerCode, cfg.EncryptionKey); handled {
 				if reply == "" {
 					// The sender no longer speaks for the group's customer.
 					return nil

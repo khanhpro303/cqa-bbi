@@ -234,11 +234,12 @@ func (a ZaloGroupAccess) StillMatches(ctx context.Context, ch models.Channel, gr
 
 // ZaloGroupCustomerNow reports whether, right now, the channel still serves
 // the Zalo group and the shared policy admits the sender as the customer of
-// that group under exactly these codes: allowed, not staff, a customer group.
-// Every surface asks it right before acting on a group customer's word
-// outside the chat, e.g. before a payment report reads or writes Cloudify.
-func ZaloGroupCustomerNow(ctx context.Context, tenantID, channelID, groupID, senderID string, codes []string) bool {
-	if db.DB == nil || groupID == "" || senderID == "" || len(codes) == 0 {
+// that group under exactly these codes: allowed, not staff, a customer group,
+// resolved to the same CRM record (crmGroupID) the caller's ERP permissions
+// come from. Every surface asks it right before acting on a group customer's
+// word outside the chat, e.g. before a payment report reads or writes Cloudify.
+func ZaloGroupCustomerNow(ctx context.Context, tenantID, channelID, groupID, crmGroupID, senderID string, codes []string) bool {
+	if db.DB == nil || groupID == "" || crmGroupID == "" || senderID == "" || len(codes) == 0 {
 		return false
 	}
 	var ch models.Channel
@@ -250,7 +251,7 @@ func ZaloGroupCustomerNow(ctx context.Context, tenantID, channelID, groupID, sen
 		return false
 	}
 	access, err := ResolveZaloGroupAccess(ctx, latest, groupID, senderID)
-	if err != nil || !access.Allowed || access.Staff || access.Internal {
+	if err != nil || !access.Allowed || access.Staff || access.Internal || access.CRMGroupID != crmGroupID {
 		return false
 	}
 	want, got := slices.Clone(codes), slices.Clone(access.CustomerCodes)

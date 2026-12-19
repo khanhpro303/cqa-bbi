@@ -321,7 +321,7 @@ func readPersonalZaloOrderReply(ctx context.Context, cfg *config.Config, req per
 	if paymentTurn {
 		chat := orderactions.PaymentReportChat{
 			TenantID: req.TenantID, ChannelID: req.ChannelID, WorkKey: workKey,
-			SenderID: req.SenderID, GroupID: p.ZaloGroupID, CustomerCodes: p.CustomerCodes, SentAt: req.SentAt,
+			SenderID: req.SenderID, GroupID: p.ZaloGroupID, CRMGroupID: identity.CRMGroupID, CustomerCodes: p.CustomerCodes, SentAt: req.SentAt,
 			// ERP on and order_create in the requester's own scope: checked
 			// now and again by orderactions around every Cloudify read and
 			// the write.

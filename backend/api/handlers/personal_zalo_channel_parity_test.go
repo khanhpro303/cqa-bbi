@@ -140,6 +140,16 @@ func TestPersonalZaloChatbotFilesCRMGroupComplaintUnderGroupMySQL(t *testing.T) 
 
 	req := personalZaloChatbotRequest{TenantID: tenant, ChannelID: channel, AccountExternalID: "100", SenderID: "456",
 		ThreadID: group.ZaloGroupID, ThreadType: personalZaloThreadGroup, MessageID: "m1", Text: "Mũ giao bị nứt"}
+	// The access the turn arrived with, as the chatbot handler binds it.
+	var latest models.Channel
+	if err := db.DB.Take(&latest, "id = ?", channel).Error; err != nil {
+		t.Fatal(err)
+	}
+	arrival, err := engine.ResolveZaloGroupAccess(t.Context(), latest, group.ZaloGroupID, req.SenderID)
+	if err != nil || !arrival.Allowed {
+		t.Fatalf("arrival access: %+v %v", arrival, err)
+	}
+	bindPersonalGroupHistory(&req, &arrival)
 	identity := personalZaloERPIdentity{AgentType: agents.TierPublic, ID: "crm-group:" + group.ID, CRMGroupID: group.ID}
 	grant := personalZaloDirectGrant{flow: engine.LangflowConfig{}, flowID: agents.RuntimeNative}
 	if err := grant.allowComplaints(t.Context(), stockFixtureSigningKey, req, identity, personalZaloComplaintTarget{}, false); err != nil {
@@ -173,6 +183,31 @@ func TestPersonalZaloChatbotFilesCRMGroupComplaintUnderGroupMySQL(t *testing.T) 
 	if err != nil || p.CustomerCode != "" || p.ComplaintCRMGroupID != group.ID || p.ComplaintCustomerCode != "KH01" ||
 		!strings.Contains(staff.complaintGuide, engine.TaskPromptText(tenant, engine.PromptPZStaffGroup)) {
 		t.Fatalf("staff grant was not pinned to the CRM group: %+v err=%v guide=%q", p, err, staff.complaintGuide)
+	}
+	// KH02 becomes the primary (KH01 stays on) after the turn arrived but
+	// before its grant is signed: the grant keeps the arrival primary, so the
+	// complaint files nothing under the new one.
+	codes := []models.CRMGroupCustomerCode{
+		{ID: pkg.NewUUID(), TenantID: tenant, GroupID: group.ID, CustomerCode: "KH02", IsPrimary: true, CreatedAt: now, UpdatedAt: now},
+		{ID: pkg.NewUUID(), TenantID: tenant, GroupID: group.ID, CustomerCode: "KH01", CreatedAt: now, UpdatedAt: now},
+	}
+	if err := db.DB.Create(&codes).Error; err != nil {
+		t.Fatal(err)
+	}
+	late := personalZaloDirectGrant{flow: engine.LangflowConfig{}, flowID: agents.RuntimeNative}
+	if err := late.allowComplaints(t.Context(), stockFixtureSigningKey, req, identity, personalZaloComplaintTarget{}, false); err != nil {
+		t.Fatal(err)
+	}
+	if p, err = engine.VerifyPermissionToken(late.permission, stockFixtureSigningKey); err != nil || p.ComplaintCustomerCode != "KH01" {
+		t.Fatalf("a grant signed after the primary changed took the new primary: %+v err=%v", p, err)
+	}
+	out, _ = json.Marshal(handleComplaintTool(context.Background(), tenant, "public", late.permission, map[string]json.RawMessage{
+		"type": json.RawMessage(`"product_defect"`), "title": json.RawMessage(`"Mũ nứt"`), "detail": json.RawMessage(`"Mũ giao bị nứt"`)}))
+	if strings.Contains(string(out), `\"status\":\"success\"`) || len(recorded) != 1 {
+		t.Fatalf("a turn filed under a primary set after it arrived: %s (records %d)", out, len(recorded))
+	}
+	if err := db.DB.Where("group_id = ?", group.ID).Delete(&models.CRMGroupCustomerCode{}).Error; err != nil {
+		t.Fatal(err)
 	}
 	// The group is relinked to another customer before the tool runs: the
 	// stale turn files nothing under the new code.

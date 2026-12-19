@@ -251,6 +251,12 @@ func Record(ctx context.Context, r Report) (Outcome, error) {
 	if r.Retry && r.TurnID != "" {
 		out, replayed = priorTurnOutcome(ctx, r.TenantID, r.TurnID)
 		if replayed && !replayInScope(ctx, r, out.Case.ID) {
+			if r.groupAccess != nil {
+				// The saved case is from the group's earlier scope (another
+				// customer, or another group reusing the turn id): every
+				// surface treats it as the group's scope having changed.
+				return Outcome{}, fmt.Errorf("%w: %w", ErrGroupScopeChanged, errReplayOutOfScope)
+			}
 			return Outcome{}, errReplayOutOfScope
 		}
 		if replayed && !r.groupScopeCurrent(ctx) {

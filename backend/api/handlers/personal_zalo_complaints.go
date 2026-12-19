@@ -89,20 +89,18 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 	attachPersonalZaloComplaintGrant(ctx, &p, req)
 	p.Simulate = g.simulate
 	// A chat linked to a CRM group files its complaints under the group and
-	// its mã KH, whoever reports them, as the OA does. Chatbot replies and
-	// Internbot simulations alike. The token pins the group and the code, so
-	// a turn whose group was relinked meanwhile files nothing.
+	// its primary mã KH, whoever reports them, as the OA does. Chatbot
+	// replies and Internbot simulations alike. The token pins the group and
+	// the primary from the access the turn arrived with, so a turn whose
+	// group was relinked or got a new primary meanwhile files nothing.
 	if identity.CRMGroupID != "" && req.ThreadType == personalZaloThreadGroup {
-		group, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
-		if err != nil {
-			return err
-		}
-		if group.CustomerCode == "" {
+		a := req.groupAccess
+		if a == nil || !a.Allowed || a.Internal || a.CRMGroupID != identity.CRMGroupID || len(a.CustomerCodes) == 0 {
 			// A group without a mã KH files no customer complaint.
 			return nil
 		}
-		p.ComplaintCRMGroupID, p.ComplaintCustomerCode = identity.CRMGroupID, group.CustomerCode
-		g.complaintCRMCode = group.CustomerCode
+		p.ComplaintCRMGroupID, p.ComplaintCustomerCode = a.CRMGroupID, a.CustomerCodes[0]
+		g.complaintCRMCode = a.CustomerCodes[0]
 	}
 	if identity.AgentType == "private" && req.ThreadType == personalZaloThreadUser {
 		p.ComplaintStaffID = identity.ID

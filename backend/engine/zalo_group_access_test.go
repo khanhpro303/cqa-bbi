@@ -120,7 +120,7 @@ func TestZaloGroupAccessMySQL(t *testing.T) {
 
 // A group customer's word (e.g. a payment report) is acted on only while the
 // channel still serves the group and the sender is still its customer under
-// the same codes.
+// the same codes, through the same CRM record.
 func TestZaloGroupCustomerNowMySQL(t *testing.T) {
 	tenant := connectAIUsageMySQL(t)
 	real := db.DB
@@ -146,7 +146,7 @@ func TestZaloGroupCustomerNowMySQL(t *testing.T) {
 	create(&staff)
 	create(&models.CRMGroupEmployee{GroupID: group.ID, ZaloWhitelistID: staff.ID})
 	now := func(sender string, codes ...string) bool {
-		return ZaloGroupCustomerNow(t.Context(), tenant, ch.ID, group.ZaloGroupID, sender, codes)
+		return ZaloGroupCustomerNow(t.Context(), tenant, ch.ID, group.ZaloGroupID, group.ID, sender, codes)
 	}
 	if !now("member", "S001") {
 		t.Fatal("a member of the customer group was refused")
@@ -156,6 +156,11 @@ func TestZaloGroupCustomerNowMySQL(t *testing.T) {
 	}
 	if now(staff.ZaloUserID, "S001") {
 		t.Fatal("staff spoke for the group's customer")
+	}
+	// Permissions read from another CRM record with the same codes (the
+	// group was relinked to a new record) do not authorize this group.
+	if ZaloGroupCustomerNow(t.Context(), tenant, ch.ID, group.ZaloGroupID, pkg.NewUUID(), "member", []string{"S001"}) {
+		t.Fatal("a report authorized by another CRM record was accepted")
 	}
 	if err := tx.Model(&ch).Update("auto_reply_enabled", false).Error; err != nil {
 		t.Fatal(err)
