@@ -346,6 +346,23 @@ func cleanupDeprecatedSchema() {
 	}
 
 	backfillCampaignImages()
+	dropComplaintGroupCustomerFallback()
+}
+
+// dropComplaintGroupCustomerFallback removes the old per-channel "Mã khách dự
+// phòng" map. A group's customer now comes only from CRM › Nhóm Zalo, so
+// nothing reads the key. Idempotent: it touches only rows that still hold it.
+func dropComplaintGroupCustomerFallback() {
+	res := DB.Exec(`
+		UPDATE channels
+		SET metadata = JSON_REMOVE(metadata, '$.complaint_group_customers')
+		WHERE JSON_VALID(metadata) AND JSON_CONTAINS_PATH(metadata, 'one', '$.complaint_group_customers')
+	`)
+	if res.Error != nil {
+		log.Printf("[db] failed to drop channels.metadata complaint_group_customers: %v", res.Error)
+	} else if res.RowsAffected > 0 {
+		log.Printf("[db] dropped the old complaint group customer map from %d channel(s)", res.RowsAffected)
+	}
 }
 
 // backfillCampaignImages copies the legacy single-image column into the new

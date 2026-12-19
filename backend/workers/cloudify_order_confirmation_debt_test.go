@@ -67,7 +67,7 @@ func TestMySQLCloudifyReceiptConfirmationDebtReminder(t *testing.T) {
 	if err := database.AutoMigrate(
 		&models.Tenant{}, &models.Channel{}, &models.AppSetting{}, &models.Job{}, &models.CRMGroup{},
 		&models.CRMGroupCustomer{}, &models.CRMGroupCustomerCode{}, &models.ZaloCustomer{}, &models.ZaloCustomerCode{},
-		&models.ZaloWhitelist{}, &models.CloudifyOrderConfirmation{}, &models.CloudifyOrderSnapshot{}, &models.CachedCustomer{}, &models.NotificationLog{},
+		&models.ZaloWhitelist{}, &models.CRMGroupEmployee{}, &models.CloudifyOrderConfirmation{}, &models.CloudifyOrderSnapshot{}, &models.CachedCustomer{}, &models.NotificationLog{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -84,10 +84,13 @@ func TestMySQLCloudifyReceiptConfirmationDebtReminder(t *testing.T) {
 
 	const modeOn, staffOnly = customerdebt.HoldModeOn, customerdebt.HoldModeStaffOnly
 	for _, tc := range []struct {
-		name, mode, approval, fallBack           string
-		balance                                  int
-		foreignOrder, ledgerDown, sendDown       bool
-		unsafeStaffDestination                   bool
+		name, mode, approval, fallBack     string
+		balance                            int
+		foreignOrder, ledgerDown, sendDown bool
+		unsafeStaffDestination             bool
+		// unlinkedMember: a group member with no CRM link confirms for the
+		// group's customer; staffSender: staff never confirm for the customer.
+		unlinkedMember, staffSender              bool
 		wantOrder, wantDebt, wantSend, wantStaff int32
 	}{
 		{name: "pending with overdue balance", mode: modeOn, approval: "1", balance: 1250000, wantOrder: 1, wantDebt: 1, wantSend: 1},
@@ -102,6 +105,8 @@ func TestMySQLCloudifyReceiptConfirmationDebtReminder(t *testing.T) {
 		{name: "staff only already approved", mode: staffOnly, approval: "2", balance: 1250000, wantOrder: 1},
 		{name: "staff only rejects customer group as alert destination", mode: staffOnly, approval: "1", balance: 1250000, unsafeStaffDestination: true, wantOrder: 1, wantDebt: 1},
 		{name: "off", mode: customerdebt.HoldModeOff, approval: "1", balance: 1250000},
+		{name: "unlinked group member confirms for the group's customer", mode: modeOn, approval: "1", balance: 1250000, unlinkedMember: true, wantOrder: 1, wantDebt: 1, wantSend: 1},
+		{name: "staff reply is not the customer's confirmation", mode: modeOn, approval: "1", balance: 1250000, staffSender: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -237,17 +242,33 @@ func TestMySQLCloudifyReceiptConfirmationDebtReminder(t *testing.T) {
 			payload := ZaloWebhookPayload{EventName: "user_send_group_text", AppID: "app", OAID: "oa",
 				SignatureVerified: true, Timestamp: strconv.FormatInt(at.UnixMilli(), 10)}
 			payload.Sender.ID, payload.Recipient.ID = customer.ZaloUserID, group.ZaloGroupID
+			if tc.unlinkedMember {
+				payload.Sender.ID = "unlinked-member"
+			}
+			if tc.staffSender {
+				payload.Sender.ID = "staff-member"
+				staff := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, ZaloUserID: "staff-member", Name: "Staff", Status: "active"}
+				if err := database.Create(&staff).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
 			payload.Message.Text, payload.Message.MsgID, payload.Message.QuoteMsgID = "OK", "reply", "receipt"
 			adapter := &confirmationDebtAdapter{}
 			if tc.sendDown {
 				adapter.sendErr = errors.New("fixture Zalo unavailable")
 			}
 			for range 2 {
-				if handled, err := captureOrderConfirmation(ctx, cfg, payload, &channel, &group, creds, adapter); err != nil || !handled {
+				if handled, err := captureOrderConfirmation(ctx, cfg, payload, &channel, &group, creds, adapter); err != nil || handled == tc.staffSender {
 					t.Fatalf("handled = %v, err = %v", handled, err)
 				}
 			}
 			var stored models.CloudifyOrderConfirmation
+			if tc.staffSender {
+				if err := database.First(&stored, "id = ?", notice.ID).Error; err != nil || stored.ConfirmedAt != nil || len(adapter.messages) != 0 {
+					t.Fatalf("staff reply confirmed the order: %+v, %v", stored, err)
+				}
+				return
+			}
 			if err := database.First(&stored, "id = ?", notice.ID).Error; err != nil || stored.ConfirmedAt == nil || stored.MessageID != "reply" {
 				t.Fatalf("confirmation was not saved: %+v, %v", stored, err)
 			}

@@ -102,7 +102,23 @@ func ResolveZaloGroupAccess(ctx context.Context, ch models.Channel, groupID, sen
 	return access, nil
 }
 
-// zaloGroupStaff returns the active whitelist record of a staff sender, or "".
+// ZaloOwnerStaffPrefix marks a staff key that is a personal Zalo account's
+// owner (a CQA user id) rather than a whitelist record.
+const ZaloOwnerStaffPrefix = "owner:"
+
+// ZaloStaffID returns the staff key of a staff sender on this channel, or "":
+// the one staff definition for every surface. The key is the active whitelist
+// record, or ZaloOwnerStaffPrefix + user id for the owner of one of a personal
+// channel's accounts. Whether staff may use the bot in a particular group is
+// ResolveZaloGroupAccess's question.
+func ZaloStaffID(ctx context.Context, ch models.Channel, senderID string) (string, error) {
+	if db.DB == nil {
+		return "", errors.New("Zalo staff database unavailable")
+	}
+	return zaloGroupStaff(db.DB.WithContext(ctx), ch, senderID)
+}
+
+// zaloGroupStaff returns the staff key of a staff sender (see ZaloStaffID), or "".
 // The OA and personal account use different sender namespaces. A personal
 // account can only reuse an OA identity through a verified, account-bound link.
 func zaloGroupStaff(tx *gorm.DB, ch models.Channel, senderID string) (string, error) {
@@ -142,6 +158,38 @@ func zaloGroupStaff(tx *gorm.DB, ch models.Channel, senderID string) (string, er
 		if n == 1 {
 			return l.TargetID, nil
 		}
+	}
+	return zaloAccountOwner(tx, ch, senderID)
+}
+
+// zaloAccountOwner returns "owner:<user id>" when the sender is one of the
+// channel's own personal Zalo accounts and its owner is still a CQA member of
+// the tenant (Kênh chat › Chủ tài khoản): staff writing from that account.
+func zaloAccountOwner(tx *gorm.DB, ch models.Channel, senderID string) (string, error) {
+	var meta struct {
+		Owners []struct {
+			AccountExternalID string `json:"account_external_id"`
+			UserID            string `json:"user_id"`
+		} `json:"account_owners"`
+	}
+	if strings.TrimSpace(ch.Metadata) == "" {
+		return "", nil
+	}
+	if err := json.Unmarshal([]byte(ch.Metadata), &meta); err != nil {
+		return "", err
+	}
+	for _, owner := range meta.Owners {
+		if owner.AccountExternalID != senderID || owner.UserID == "" {
+			continue
+		}
+		var members int64
+		if err := tx.Model(&models.UserTenant{}).Where("tenant_id = ? AND user_id = ?", ch.TenantID, owner.UserID).Count(&members).Error; err != nil {
+			return "", err
+		}
+		if members > 0 {
+			return ZaloOwnerStaffPrefix + owner.UserID, nil
+		}
+		return "", nil // A former member's account grants nothing.
 	}
 	return "", nil
 }

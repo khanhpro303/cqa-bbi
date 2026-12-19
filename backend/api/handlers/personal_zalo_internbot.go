@@ -591,14 +591,14 @@ func personalZaloInternbotEligible(ctx context.Context, channel models.Channel, 
 
 func personalZaloInternbotIdentity(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) (personalZaloERPIdentity, bool, error) {
 	if req.ThreadType == personalZaloThreadGroup {
-		// Owners and linked staff; a customer link cannot authorize a group query.
-		staff, err := isPersonalZaloGroupStaff(ctx, channel, req.SenderID)
-		if staff || err != nil {
-			return personalZaloERPIdentity{}, staff, err
+		// The shared group policy decides the sender's role. Whoever is not
+		// staff in a CRM group with a mã KH writes as the group's customer:
+		// the draft looks up data for the group's customer, as a Zalo OA
+		// group chat does. Only staff read the draft.
+		access, err := engine.ResolveZaloGroupAccess(ctx, channel, req.ThreadID, req.SenderID)
+		if err != nil || access.Staff || !access.Allowed || access.Internal {
+			return personalZaloERPIdentity{}, access.Staff, err
 		}
-		// A group linked to a CRM group with a mã KH is that customer's
-		// care group: the draft looks up data for the group's customer, as
-		// a Zalo OA group chat does. Only staff read the draft.
 		identity, err := personalZaloGroupIdentity(ctx, channel, req)
 		return identity, false, err
 	}

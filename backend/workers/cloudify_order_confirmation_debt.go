@@ -20,9 +20,9 @@ func remindDebtAfterOrderConfirmation(ctx context.Context, cfg *config.Config, s
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	text, err := orderConfirmationDebtReply(ctx, cfg, notice, func(ma string) (bool, error) {
-		// The account and group must still be linked when the reminder is sent.
-		customer, err := confirmingCustomer(db.DB.WithContext(ctx), channel, group, senderID, ma, true)
-		return customer != nil, err
+		// The sender must still answer for the group's customer when the
+		// reminder is sent.
+		return GroupOrderCustomer(ctx, channel, group.ID, group.ZaloGroupID, senderID, ma, true)
 	})
 	if err != nil || text == "" {
 		return err

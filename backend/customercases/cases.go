@@ -201,6 +201,9 @@ func Record(ctx context.Context, r Report) (Outcome, error) {
 	var replayed bool
 	if r.Retry && r.TurnID != "" {
 		out, replayed = priorTurnOutcome(ctx, r.TenantID, r.TurnID)
+		if replayed && !replayInScope(ctx, r, out.Case.ID) {
+			return Outcome{}, errReplayOutOfScope
+		}
 	}
 	if !replayed {
 		out, err = decideAndWrite(ctx, r)
@@ -381,6 +384,15 @@ func candidateCases(ctx context.Context, tenantID, channelID, subjectType, subje
 }
 
 func scopedComplaintCandidates(tx *gorm.DB, tenantID, channelID, subjectType, subjectID, customerCode string, window time.Duration, matchCustomerOnly bool) *gorm.DB {
+	return complaintScope(tx, tenantID, channelID, subjectType, subjectID, customerCode, matchCustomerOnly).
+		Where("(status IN ? OR (status = ? AND resolved_at > ?))",
+			[]string{StatusOpen, StatusInProgress}, StatusResolved, time.Now().Add(-window))
+}
+
+// complaintScope is every case a chat's report may see or join, whatever
+// its status: the bot's case list, the candidates and a replayed turn all
+// stay inside it.
+func complaintScope(tx *gorm.DB, tenantID, channelID, subjectType, subjectID, customerCode string, matchCustomerOnly bool) *gorm.DB {
 	q := tx.Model(&models.CustomerCase{}).Where("tenant_id = ? AND case_kind = ?", tenantID, CaseKindComplaint)
 	if subjectType == "group" && channelID != "" {
 		// Zalo group IDs are channel scoped. A group report can only update
@@ -399,8 +411,20 @@ func scopedComplaintCandidates(tx *gorm.DB, tenantID, channelID, subjectType, su
 	} else {
 		q = q.Where("subject_type = ? AND subject_id = ?", subjectType, subjectID)
 	}
-	return q.Where("(status IN ? OR (status = ? AND resolved_at > ?))",
-		[]string{StatusOpen, StatusInProgress}, StatusResolved, time.Now().Add(-window))
+	return q
+}
+
+// errReplayOutOfScope: a retried turn's saved case is not the chat's
+// any more (its customer changed, or it predates the chat's current scope).
+var errReplayOutOfScope = errors.New("retried complaint turn is outside the chat's scope")
+
+// replayInScope reports whether a retried turn's saved case is still one the
+// report's chat may see. A replay never shows another chat's or customer's case.
+func replayInScope(ctx context.Context, r Report, caseID string) bool {
+	var n int64
+	err := complaintScope(db.DB.WithContext(ctx), r.TenantID, r.ChannelID, r.SubjectType, r.SubjectID, r.CustomerCode, r.MatchCustomerOnly).
+		Where("id = ?", caseID).Count(&n).Error
+	return err == nil && n == 1
 }
 
 // OpenCases returns the chat's (or the customer code's) cases that still

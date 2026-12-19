@@ -216,7 +216,6 @@
                 :channel-id="initialChannel.id"
                 :channel-type="initialChannel.channel_type"
                 :personal-alert-groups="selectablePersonalAlertGroups"
-                @validity="complaintSettingsValid = $event"
               />
             </v-window-item>
             <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-internal-work'" value="internal_work" role="tabpanel" :aria-labelledby="dialogId + '-internal-work-tab'" class="channel-editor__panel">
@@ -384,7 +383,6 @@ const editInternalWorkAlerts = computed({
     else editPersonalGroupSettings.value.internal_work_alerts = value
   },
 })
-const complaintSettingsValid = ref(true)
 let editOriginalMeta: Record<string, unknown> = {}
 let initialSettings: Record<string, unknown> = {}
 const hasLegacyLangflowOverride = ref(false)
@@ -442,7 +440,6 @@ watch(open, (isOpen, _, onCleanup) => {
   const metadata = readMetadata(channel.metadata)
   editTab.value = 'general'
   saveError.value = ''
-  complaintSettingsValid.value = true
   initialChannel.value = { ...channel }
   personalAlertGroups.value = { groups: [], status: 'ready' }
   personalGroupsStaffOnly.value = false
@@ -558,11 +555,6 @@ async function saveEdit() {
   const channel = initialChannel.value
   if (!channel || saving.value) return
   saveError.value = ''
-  if (channel.channel_type === 'personal_zalo_import' && !complaintSettingsValid.value) {
-    editTab.value = 'complaints'
-    saveError.value = t('personal_zalo_complaint_mapping_incomplete')
-    return
-  }
 
   if (unconfirmedPersonalGroupIds.value.length && (!canManageBotMode.value || !personalGroupsStaffOnly.value)) {
     saveError.value = t(canManageBotMode.value

@@ -118,8 +118,10 @@ func saveOrderApproval(ctx context.Context, database *gorm.DB, payload ZaloWebho
 	if ma == "" {
 		ma = notice.CustomerCode
 	}
-	customer, err := confirmingCustomer(tx, channel, group, payload.Sender.ID, ma, notice.CustomerMA != "")
-	if err != nil || customer == nil {
+	linked := func() (bool, error) {
+		return GroupOrderCustomer(ctx, channel, group.ID, group.ZaloGroupID, payload.Sender.ID, ma, notice.CustomerMA != "")
+	}
+	if ok, err := linked(); err != nil || !ok {
 		return false, nil, err
 	}
 	if matches, err := orderApprovalSnapshotMatches(tx, channel.TenantID, *notice); err != nil || !matches {
@@ -140,8 +142,7 @@ func saveOrderApproval(ctx context.Context, database *gorm.DB, payload ZaloWebho
 	}
 
 	// Recheck mutable CRM links after network calls before accepting consent.
-	customer, err = confirmingCustomer(tx, channel, group, payload.Sender.ID, ma, notice.CustomerMA != "")
-	if err != nil || customer == nil {
+	if ok, err := linked(); err != nil || !ok {
 		return false, nil, err
 	}
 	if matches, err := orderApprovalSnapshotMatches(tx, channel.TenantID, *notice); err != nil || !matches {
@@ -150,7 +151,7 @@ func saveOrderApproval(ctx context.Context, database *gorm.DB, payload ZaloWebho
 	result := tx.Model(&models.CloudifyOrderConfirmation{}).
 		Where("tenant_id = ? AND id = ? AND confirmed_at IS NULL", channel.TenantID, notice.ID).
 		Updates(map[string]any{
-			"confirmed_at": at, "sender_id": payload.Sender.ID, "sender_name": customer.Name,
+			"confirmed_at": at, "sender_id": payload.Sender.ID, "sender_name": zaloSenderCRMName(tx, channel.TenantID, payload.Sender.ID),
 			"message_id": replyID, "quote_message_id": payload.Message.QuoteMsgID, "reply_key": key,
 			"text": payload.Message.Text,
 		})
@@ -222,46 +223,28 @@ func mentionsOrderCode(text, code string) bool {
 	return regexp.MustCompile(pattern).MatchString(text)
 }
 
-func confirmingCustomer(tx *gorm.DB, channel models.Channel, group models.CRMGroup, senderID, orderCustomerCode string, exactMA bool) (*models.ZaloCustomer, error) {
-	var activeGroup models.CRMGroup
-	if err := tx.Select("id", "customer_code").
-		Where("tenant_id = ? AND id = ? AND channel_id = ? AND zalo_group_id = ?", channel.TenantID, group.ID, channel.ID, group.ZaloGroupID).
-		Take(&activeGroup).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil
-		}
-		return nil, err
+// GroupOrderCustomer reports whether a group message answers for an order's
+// customer, the same way on every surface (Zalo OA, personal Zalo): the
+// shared group policy admits the sender as the group's customer (any member
+// who is not staff), in the CRM group the notice or follow-up went to, and
+// that group still serves the order's mã KH.
+func GroupOrderCustomer(ctx context.Context, channel models.Channel, crmGroupID, zaloGroupID, senderID, ma string, exactMA bool) (bool, error) {
+	access, err := engine.ResolveZaloGroupAccess(ctx, channel, zaloGroupID, senderID)
+	if err != nil || !access.Allowed || access.Staff || access.Internal || access.CRMGroupID != crmGroupID {
+		return false, err
 	}
-	var groupCodes []string
-	if err := tx.Model(&models.CRMGroupCustomerCode{}).Where("tenant_id = ? AND group_id = ?", channel.TenantID, group.ID).
-		Pluck("customer_code", &groupCodes).Error; err != nil {
-		return nil, err
-	}
-	if !includesCustomerCode(groupCodes, activeGroup.CustomerCode, orderCustomerCode, exactMA) {
-		return nil, nil
-	}
-	var staff int64
-	if err := tx.Model(&models.ZaloWhitelist{}).Where("tenant_id = ? AND zalo_user_id = ? AND status = ? AND (channel_id = ? OR channel_id = '' OR channel_id IS NULL)", channel.TenantID, senderID, "active", channel.ID).
-		Count(&staff).Error; err != nil || staff > 0 {
-		return nil, err
-	}
+	return includesCustomerCode(access.CustomerCodes, "", ma, exactMA), nil
+}
 
-	var customers []models.ZaloCustomer
-	members := tx.Model(&models.CRMGroupCustomer{}).Select("zalo_customer_id").Where("group_id = ?", group.ID)
-	if err := tx.Where("tenant_id = ? AND zalo_user_id = ? AND status = ? AND id IN (?)", channel.TenantID, senderID, "approved", members).
-		Limit(2).Find(&customers).Error; err != nil || len(customers) != 1 {
-		return nil, err
+// zaloSenderCRMName is the CRM name of a group sender who is also a verified
+// customer, for the "confirmed by" column; "" for other members.
+func zaloSenderCRMName(tx *gorm.DB, tenantID, senderID string) string {
+	var names []string
+	if tx.Model(&models.ZaloCustomer{}).Where("tenant_id = ? AND zalo_user_id = ? AND status = ?", tenantID, senderID, "approved").
+		Limit(2).Pluck("name", &names).Error != nil || len(names) != 1 {
+		return ""
 	}
-	customer := &customers[0]
-	var customerCodes []string
-	if err := tx.Model(&models.ZaloCustomerCode{}).Where("tenant_id = ? AND zalo_customer_id = ?", channel.TenantID, customer.ID).
-		Pluck("customer_code", &customerCodes).Error; err != nil {
-		return nil, err
-	}
-	if !includesCustomerCode(customerCodes, customer.CustomerCode, orderCustomerCode, exactMA) {
-		return nil, nil
-	}
-	return customer, nil
+	return strings.TrimSpace(names[0])
 }
 
 func includesCustomerCode(codes []string, primary, want string, exactMA bool) bool {

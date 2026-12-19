@@ -220,7 +220,8 @@ func TestComplaintToolSimulatesForInternbotMySQL(t *testing.T) {
 	if err := db.DB.Model(&group).Update("customer_code", "KH02").Error; err != nil {
 		t.Fatal(err)
 	}
-	if out := call(groupToken); !strings.Contains(out, "Liên kết khách hàng của nhóm đã thay đổi") {
+	// The group's live mã KH changed: the signed code no longer matches.
+	if out := call(groupToken); !strings.Contains(out, "không còn quyền") {
 		t.Fatalf("stale linked group preview: %s", out)
 	}
 	claims := personalZaloInternbotClaims{

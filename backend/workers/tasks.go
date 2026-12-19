@@ -3900,8 +3900,8 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 		}
 
 		// A delayed timeout must honor the group's current classification and
-		// sender access. The group may have been archived, reclassified, or the
-		// sender may have lost membership since the session opened.
+		// sender access. The group may have been archived or reclassified, or the
+		// sender may have become staff, since the session opened.
 		var ch models.Channel
 		groupTimeoutAllowed := true
 		if payload.ZaloGroupID != "" {

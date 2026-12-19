@@ -9,10 +9,10 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
-func TestPersonalZaloFollowUpReplyChecksExactCustomerMySQL(t *testing.T) {
+func TestPersonalZaloFollowUpReplyChecksGroupCustomerMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupCustomer{}, &models.CRMGroupCustomerCode{},
-		&models.ZaloCustomer{}, &models.ZaloCustomerCode{}, &models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{},
+		&models.ZaloCustomer{}, &models.ZaloCustomerCode{}, &models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}, &models.CRMGroupEmployee{}, &models.CRMGroupZaloMember{},
 		&models.CampaignFollowUpDelivery{}, &models.Conversation{}, &models.Message{}); err != nil {
 		t.Fatal(err)
 	}
@@ -46,23 +46,24 @@ func TestPersonalZaloFollowUpReplyChecksExactCustomerMySQL(t *testing.T) {
 			ConversationID: "conversation", SenderType: "agent", ContentType: "text", Content: delivery.MessageText,
 			Attachments: "[]", RawData: original.rawData, SentAt: sent})
 	}
-	for _, fixture := range []struct{ id, sender, ma string }{
-		{"exact", "101", "S062 - Shop"},
-		{"other", "102", "S062"},
+	// Every member who is not staff answers for the group's customer, the
+	// same as on the OA; staff never do.
+	insert(&models.ZaloWhitelist{ID: "staff", TenantID: tenant, ChannelID: channel.ID, ZaloUserID: "104", Name: "Staff", Status: "active"})
+	for _, tc := range []struct{ id, sender, quote, text, want, groupCode string }{
+		{"301", "104", "202", "Nhận rồi nhưng đang thiếu 2 món", "", ""},
+		{"302", "103", "203", "Nhận rồi nhưng đang thiếu 2 món DHWS606343", "", ""},
+		{"303", "103", "201", "Nhận rồi nhưng đang thiếu 2 món DHWS606343", "", ""},
+		// The group no longer serves the exact mã KH of the order.
+		{"304", "103", "202", "Nhận rồi nhưng đang thiếu 2 món", "", "S062"},
+		{"305", "103", "202", "Nhận rồi nhưng đang thiếu 2 món", cloudifyorders.FollowUpReplyShortage, ""},
 	} {
-		insert(&models.ZaloCustomer{ID: fixture.id, TenantID: tenant, Name: fixture.id, Status: "approved", CustomerCode: fixture.ma})
-		insert(&models.CRMGroupCustomer{GroupID: group.ID, ZaloCustomerID: fixture.id})
-		insert(&models.PersonalZaloIdentityLink{ID: "link-" + fixture.id, TenantID: tenant, ChannelID: channel.ID,
-			AccountExternalID: channel.ExternalID, Kind: personalZaloCustomerIdentity, TargetID: fixture.id,
-			SenderID: &fixture.sender, VerifiedAt: &sent, ExpiresAt: sent})
-	}
-	for _, tc := range []struct{ id, sender, quote, text, want string }{
-		{"301", "103", "", "Nhận rồi nhưng đang thiếu 2 món DHWS606343", ""},
-		{"302", "102", "", "Nhận rồi nhưng đang thiếu 2 món DHWS606343", ""},
-		{"303", "101", "203", "Nhận rồi nhưng đang thiếu 2 món DHWS606343", ""},
-		{"304", "101", "201", "Nhận rồi nhưng đang thiếu 2 món DHWS606343", ""},
-		{"305", "101", "202", "Nhận rồi nhưng đang thiếu 2 món", cloudifyorders.FollowUpReplyShortage},
-	} {
+		code := delivery.CustomerMA
+		if tc.groupCode != "" {
+			code = tc.groupCode
+		}
+		if err := database.Model(&group).Update("customer_code", code).Error; err != nil {
+			t.Fatal(err)
+		}
 		req := personalZaloChatbotRequest{TenantID: tenant, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
 			ThreadType: personalZaloThreadGroup, ThreadID: group.ZaloGroupID, SenderID: tc.sender,
 			MessageID: tc.id, Text: tc.text, SentAt: now}

@@ -4,7 +4,6 @@ import {
   personalZaloGroupSettingsPatch,
   personalZaloHandoverGroupOptions,
   personalZaloHandoverStaffOptions,
-  readComplaintGroupCustomers,
   readPersonalZaloGroupSettings,
 } from '../components/channels/personalZaloGroupSettings'
 
@@ -33,7 +32,6 @@ describe('personal Zalo group settings', () => {
       complaint_fallback_group_id: '',
       complaint_fallback_personal_zalo_group_id: '',
       complaint_streams: [],
-      complaint_group_customers: {},
       internal_work_alerts: {
         enabled: false, notify_assignee: true, also_group: false, include_handover: false,
         default_group_id: '', default_personal_zalo_group_id: '', default_staff_id: '', streams: [],
@@ -56,7 +54,6 @@ describe('personal Zalo group settings', () => {
       complaint_resolved_days: 30,
       complaint_fallback_personal_zalo_group_id: 'fallback-personal',
       complaint_streams: [{ key: '', name: ' Bảo hành ', description: ' Hàng lỗi ', alert_group_id: 'warranty-group' }],
-      complaint_group_customers: { ' conversation-1 ': ' KH001 ' },
       chat_memory_issue_alerts: false,
       chat_memory_issue_zalo_recipient: { kind: 'none' },
       internal_work_alerts: {
@@ -85,7 +82,6 @@ describe('personal Zalo group settings', () => {
       complaint_fallback_group_id: '',
       complaint_fallback_personal_zalo_group_id: 'fallback-personal',
       complaint_streams: [{ key: 'bao_hanh', name: 'Bảo hành', description: 'Hàng lỗi', alert_group_id: 'warranty-group' }],
-      complaint_group_customers: { 'conversation-1': 'KH001' },
       chat_memory_issue_alerts: false,
       chat_memory_issue_zalo_recipient: { kind: 'none' },
       internal_work_alerts: {
@@ -94,8 +90,6 @@ describe('personal Zalo group settings', () => {
         streams: [{ key: 'kho', name: 'Kho', description: 'Soạn hàng', group_id: '', personal_zalo_group_id: '901', staff_id: 'staff-kho' }],
       },
     })
-
-    expect(readComplaintGroupCustomers({ ' group ': ' KH001 ', invalid: 123, ' ': 'KH002' })).toEqual({ group: 'KH001' })
   })
 
   it('preserves the staff-only preference while assistant mode is off', () => {

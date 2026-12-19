@@ -158,13 +158,6 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 		}
 		r.TurnID, r.Retry = p.ComplaintTurnID, true
 	}
-	if p.PersonalZalo && p.ComplaintCRMGroupID != "" && p.ZaloGroupID != "" {
-		current, err := engine.ResolvePersonalZaloGroupERPPermissions(ctx, p.TenantID, p.ChannelID, p.ZaloUserID, p.ZaloGroupID, p.ComplaintCRMGroupID)
-		if err != nil || current.CustomerCode == "" || current.CustomerCode != p.ComplaintCustomerCode {
-			return customercases.Report{}, "Liên kết khách hàng của nhóm đã thay đổi."
-		}
-		r.CustomerCode, r.MatchCustomerOnly = current.CustomerCode, true
-	}
 	if personalDirectStaff && (p.ComplaintCustomerCode == "" || p.ComplaintStaffID == "" || db.DB == nil) {
 		return customercases.Report{}, personalZaloComplaintNeedCode
 	}
@@ -177,17 +170,15 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 		if err := db.DB.WithContext(ctx).Select("id, tenant_id, external_id, metadata, channel_type, is_active, personal_zalo_auto_reply_enabled").Where("id = ? AND tenant_id = ?", p.ChannelID, p.TenantID).First(&ch).Error; err != nil || !customercases.EnabledFor(ch.Metadata) {
 			return customercases.Report{}, complaintsOffMessage
 		}
-		// The sender's role in the group comes from the live shared policy,
-		// never from the token: staff report for the group's customer.
-		groupStaff := false
+		// The sender's role and the group's customer come from the live
+		// shared policy, never from the token.
+		var access engine.ZaloGroupAccess
 		if p.ZaloGroupID != "" {
-			access, ok := liveZaloGroupGrant(ctx, p, true)
-			if !ok {
+			var ok bool
+			if access, ok = liveZaloGroupGrant(ctx, p, true); !ok {
 				return customercases.Report{}, "Nhóm hoặc người gửi không còn quyền ghi nhận khiếu nại."
 			}
-			groupStaff = access.Staff
 		}
-		personalGroupStaff := p.PersonalZalo && groupStaff
 		if p.PersonalZalo {
 			meta, _ := decodeMetadataObject(ch.Metadata)
 			scope, _ := meta["sync_scope"].(string)
@@ -210,32 +201,18 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 				return customercases.Report{}, complaintsOffMessage
 			}
 		}
-		if personalGroupStaff {
-			if refusal := applyPersonalZaloStaffComplaintSource(ctx, ch, &r); refusal != "" {
+		switch {
+		case p.ZaloGroupID != "":
+			if refusal := applyZaloGroupComplaintSource(ctx, ch, access, &r); refusal != "" {
 				return customercases.Report{}, refusal
 			}
-		} else if personalDirectStaff {
+		case personalDirectStaff:
 			if refusal := applyPersonalZaloDirectComplaintSource(ctx, ch, p, &r); refusal != "" {
 				return customercases.Report{}, refusal
 			}
-		} else {
+		default:
 			r.ReporterName = zaloPersonName(p.TenantID, p.ZaloUserID)
 			r.CustomerName = r.ReporterName
-		}
-		if p.ZaloGroupID != "" && !personalGroupStaff {
-			var groups []models.CRMGroup
-			err := db.DB.WithContext(ctx).Select("name", "customer_code").
-				Where("tenant_id = ? AND channel_id = ? AND zalo_group_id = ?", p.TenantID, p.ChannelID, p.ZaloGroupID).
-				Limit(2).Find(&groups).Error
-			if err != nil || len(groups) != 1 {
-				return customercases.Report{}, "Chưa xác định được đúng nhóm trong CRM để ghi nhận khiếu nại."
-			}
-			// The group is the customer; the sender stays the reporter.
-			r.ChatGroup, r.CustomerName = groups[0].Name, groups[0].Name
-			if !r.MatchCustomerOnly {
-				// A personal Zalo token already pinned the live code above.
-				r.CustomerCode = groups[0].CustomerCode
-			}
 		}
 	}
 	if code := strings.TrimSpace(args.CustomerCode); code != "" && p.AgentType == "private" && !personalDirectStaff {
@@ -250,6 +227,39 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 		r.SessionID = engine.ResolveActiveSessionID(ctx, p.ChannelID, p.ZaloUserID, p.ZaloGroupID)
 	}
 	return r, ""
+}
+
+// applyZaloGroupComplaintSource files a group's report the same way on every
+// surface: the group is the customer, under its live primary mã KH, and the
+// sender (staff or a member writing as the customer) stays the reporter.
+func applyZaloGroupComplaintSource(ctx context.Context, ch models.Channel, access engine.ZaloGroupAccess, r *customercases.Report) string {
+	var group models.CRMGroup
+	if len(access.CustomerCodes) == 0 || access.Internal ||
+		db.DB.WithContext(ctx).Select("name").Where("id = ? AND tenant_id = ?", access.CRMGroupID, ch.TenantID).Take(&group).Error != nil {
+		return "Chưa xác định được đúng nhóm trong CRM để ghi nhận khiếu nại."
+	}
+	r.CustomerCode, r.MatchCustomerOnly = access.CustomerCodes[0], true
+	r.ChatGroup, r.CustomerName = group.Name, group.Name
+	if !access.Staff {
+		r.ReporterName = zaloPersonName(ch.TenantID, r.ZaloUserID)
+		return ""
+	}
+	// Staff on any surface: the profile the shared policy matched.
+	staffID, err := engine.ZaloStaffID(ctx, ch, r.ZaloUserID)
+	if err != nil || staffID == "" {
+		return "Chưa xác định được nhân viên đã liên kết với kênh này."
+	}
+	var name []string
+	if userID, owner := strings.CutPrefix(staffID, engine.ZaloOwnerStaffPrefix); owner {
+		err = db.DB.WithContext(ctx).Model(&models.User{}).Where("id = ?", userID).Pluck("name", &name).Error
+	} else {
+		err = db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Where("id = ?", staffID).Pluck("name", &name).Error
+	}
+	if err != nil || len(name) != 1 {
+		return "Chưa xác định được nhân viên đã liên kết với kênh này."
+	}
+	r.ReporterName = strings.TrimSpace(name[0])
+	return ""
 }
 
 // complaintPhotoChatOfPermission is the chat a complaint_record token pins:

@@ -24,7 +24,7 @@ func TestInternbotCRMGroupScopeMySQL(t *testing.T) {
 	}
 	const tenant, channelID, otherChannel, account = "internbot-crm-tenant", "internbot-crm-channel", "internbot-crm-other", "111"
 	createFacebookOAuthTenant(t, database, tenant)
-	channel := models.Channel{ID: channelID, TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: account, Name: "Kho", Metadata: "{}", CredentialsEncrypted: []byte("x")}
+	channel := models.Channel{ID: channelID, TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: account, Name: "Kho", Metadata: "{}", CredentialsEncrypted: []byte("x"), IsActive: true}
 	other := models.Channel{ID: otherChannel, TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: "999", Name: "Khác", Metadata: "{}", CredentialsEncrypted: []byte("x")}
 	for _, ch := range []models.Channel{channel, other} {
 		if err := database.Create(&ch).Error; err != nil {

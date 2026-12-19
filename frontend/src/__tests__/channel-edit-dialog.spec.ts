@@ -115,7 +115,6 @@ beforeEach(() => {
       { id: 'self', name: 'Tài khoản gửi', zalo_user_id: '999', status: 'active', channel_id: 'personal', channel: { channel_type: 'personal_zalo_import', is_active: true, name: 'Personal Zalo' } },
     ] }
     if (url.endsWith('/sync-history')) return { data: { data: [], total: 0 } }
-    if (url === tenant + '/conversations') return { data: { data: [{ id: 'group-conversation', customer_name: 'Khách A' }], total: 1 } }
     return { data: [] }
   })
   api.put.mockReset().mockImplementation(async (_url: string, { metadata, ...fields }: Partial<Channel>) => {
@@ -375,9 +374,6 @@ describe.each([false, true])('channel editor on detail page = %s', (detail) => {
     await tabs[3]!.trigger('click')
     await flushPromises()
     await dialog.get('[data-testid="personal-zalo-complaint-cases"]').setValue(true)
-    await dialog.get('[data-testid="personal-zalo-complaint-add-mapping"]').trigger('click')
-    await dialog.get('[data-testid="personal-zalo-complaint-group-0"]').setValue('group-conversation')
-    await dialog.get('[data-testid="personal-zalo-complaint-customer-code-0"]').setValue(' KH001 ')
 
     await tabs[4]!.trigger('click')
     await flushPromises()
@@ -394,7 +390,7 @@ describe.each([false, true])('channel editor on detail page = %s', (detail) => {
       sync_scope: 'all', sync_files: true, session_keyword: 'Call Bull', session_timeout_minutes: 60,
       personal_zalo_group_reply_enabled: true, personal_zalo_handover_staff_id: 'staff', handover_alert_group_id: '',
       personal_zalo_handover_group_id: '',
-      complaint_cases: true, complaint_group_customers: { 'group-conversation': 'KH001' },
+      complaint_cases: true,
       internal_work_alerts: {
         enabled: true, notify_assignee: true, also_group: false, include_handover: false,
         default_group_id: '', default_personal_zalo_group_id: '', default_staff_id: 'staff',
@@ -771,26 +767,6 @@ describe('session timeout message', () => {
     await save(dialog)
     expect(JSON.parse(api.put.mock.calls[0]![1].metadata)).toEqual({ session_timeout_notice: true })
   })
-})
-
-it('blocks saving an incomplete personal Zalo complaint fallback mapping', async () => {
-  const { wrapper } = await mountPage(true)
-  await wrapper.get(editButton).trigger('click')
-  const dialog = wrapper.get('[role="dialog"]')
-  await dialog.findAll('button[role="tab"]').find(tab => tab.text() === en.complaint_settings_tab)!.trigger('click')
-  await flushPromises()
-  await dialog.get('[data-testid="personal-zalo-complaint-cases"]').setValue(true)
-  await dialog.get('[data-testid="personal-zalo-complaint-add-mapping"]').trigger('click')
-  await dialog.get('[data-testid="personal-zalo-complaint-group-0"]').setValue('group-conversation')
-  await dialog.findAll('button').find(button => button.text() === en.save_settings)!.trigger('click')
-  await flushPromises()
-
-  expect(api.put).not.toHaveBeenCalled()
-  expect(dialog.get('[role="alert"]').text()).toBe(en.personal_zalo_complaint_mapping_incomplete)
-
-  await dialog.get('[data-testid="personal-zalo-complaint-cases"]').setValue(false)
-  await dialog.findAll('button').find(button => button.text() === en.save_settings)!.trigger('click')
-  expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
 })
 
 it('creates an Internbot channel in setup mode before connecting Zalo', async () => {

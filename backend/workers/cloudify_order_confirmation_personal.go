@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"log"
 	"strings"
 	"time"
@@ -13,11 +12,10 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/realtime"
-	"gorm.io/gorm"
 )
 
-// PersonalOrderReply is a customer's message in a personal Zalo group linked
-// to a CRM group. The caller has already checked that the sender is not staff.
+// PersonalOrderReply is a member's message in a personal Zalo group linked
+// to a CRM group; GroupOrderCustomer decides whether it answers for the order.
 type PersonalOrderReply struct {
 	Channel        models.Channel
 	CRMGroupID     string
@@ -83,7 +81,7 @@ func CapturePersonalOrderConfirmation(ctx context.Context, cfg *config.Config, r
 		ma = notice.CustomerCode
 	}
 	linked := func(ma string) (bool, error) {
-		return personalGroupServesCustomer(db.DB.WithContext(ctx), r, ma)
+		return GroupOrderCustomer(ctx, r.Channel, r.CRMGroupID, r.ZaloGroupID, r.SenderID, ma, true)
 	}
 	if ok, err := linked(ma); err != nil || !ok {
 		return PersonalOrderConfirmation{}, err
@@ -172,27 +170,4 @@ func personalOrderNoticeForReply(notices []models.CloudifyOrderConfirmation, r P
 		return nil
 	}
 	return &notices[0]
-}
-
-// personalGroupServesCustomer checks the CRM group is still linked to this
-// personal Zalo group and still carries the order's customer code. On
-// personal Zalo every non-staff member of a linked group speaks for its
-// codes (the same rule as its ERP grant).
-func personalGroupServesCustomer(tx *gorm.DB, r PersonalOrderReply, ma string) (bool, error) {
-	var group models.CRMGroup
-	err := tx.Select("id", "customer_code").
-		Where("tenant_id = ? AND id = ? AND channel_id = ? AND CAST(zalo_group_id AS BINARY) = CAST(? AS BINARY)", r.Channel.TenantID, r.CRMGroupID, r.Channel.ID, r.ZaloGroupID).
-		Take(&group).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	var codes []string
-	if err := tx.Model(&models.CRMGroupCustomerCode{}).Where("tenant_id = ? AND group_id = ?", r.Channel.TenantID, group.ID).
-		Pluck("customer_code", &codes).Error; err != nil {
-		return false, err
-	}
-	return includesCustomerCode(codes, group.CustomerCode, ma, true), nil
 }
