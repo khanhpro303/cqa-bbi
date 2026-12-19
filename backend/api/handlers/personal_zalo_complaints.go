@@ -135,6 +135,11 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 		g.complaintGuide = personalZaloCRMGroupComplaintGuide(ctx, req, p.ComplaintCustomerCode)
 	} else {
 		g.complaintGuide = personalZaloComplaintGuide(ctx, req, p.CustomerCode)
+		if staffGroup {
+			// Staff who call the bot in a customer group report for the
+			// group's customer (see applyZaloGroupComplaintSource).
+			g.complaintGuide += "\n" + engine.TaskPromptText(req.TenantID, engine.PromptPZStaffGroup)
+		}
 	}
 	return nil
 }
@@ -147,7 +152,7 @@ func restrictPersonalZaloGuestTools(p *engine.GroupPermissionContext) {
 	}
 }
 
-func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *config.Config, flow engine.LangflowConfig, req personalZaloChatbotRequest, scope string, complaints, staffGroup bool, plan agents.Plan, memory, handoverGuide string) (engine.LangflowResult, error) {
+func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *config.Config, flow engine.LangflowConfig, req personalZaloChatbotRequest, scope string, complaints bool, plan agents.Plan, memory, handoverGuide string) (engine.LangflowResult, error) {
 	rules := plan.GuestKnowledgeRules()
 	if !complaints && (!rules.Knowledge || plan.Mode != agents.ModeAgent) {
 		return engine.RunPersonalZaloGuestKnowledge(ctx, client, flow, cfg.EncryptionKey, req.TenantID, scope, req.Text, "", "", memory, handoverGuide, false, rules)
@@ -159,9 +164,6 @@ func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *co
 	if complaints {
 		attachPersonalZaloComplaintGrant(ctx, &p, req)
 		guide = personalZaloComplaintGuide(ctx, req, "")
-		if staffGroup && req.ThreadType == personalZaloThreadGroup {
-			guide += "\n" + engine.TaskPromptText(req.TenantID, engine.PromptPZStaffGroup)
-		}
 	} else {
 		// A knowledge-only guest turn may carry a specialist scope, but it
 		// must never gain a write tool from that agent.

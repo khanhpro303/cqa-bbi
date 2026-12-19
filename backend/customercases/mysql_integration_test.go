@@ -839,9 +839,21 @@ func TestRecordRetryReplaysOnlyInScopeMySQL(t *testing.T) {
 	tenantID, channelID := setupTenant(t)
 	stubAlerts(t)
 	stubModel(t, &fakeModel{})
+	groupA := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID, ZaloGroupID: "g-scope", Name: "Nhóm A (CRM)"}
+	groupB := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID, ZaloGroupID: "g-other", Name: "Nhóm khác"}
+	for _, g := range []*models.CRMGroup{&groupA, &groupB} {
+		if err := db.DB.Create(g).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	r := Report{TenantID: tenantID, ChannelID: channelID, ZaloUserID: "zu-member", Source: SourceBot,
 		TurnID: "turn-retry-scope", Title: "Đơn của nhóm giao thiếu"}
-	r.FileUnderGroup("g-scope", "Nhóm A", "KH-A")
+	if err := r.FileUnderGroup(ctx, groupA.ID, "g-scope", "KH-A"); err != nil || r.CustomerName != groupA.Name || r.ChatGroup != groupA.Name {
+		t.Fatalf("group report not named as in CRM: %+v %v", r, err)
+	}
+	if err := r.FileUnderGroup(ctx, groupB.ID, "g-scope", "KH-A"); err == nil {
+		t.Fatal("a CRM group filed a report for another Zalo group")
+	}
 	first, err := Record(ctx, r)
 	if err != nil || first.Action != ActionCreated || first.Case.CustomerCode != "KH-A" {
 		t.Fatalf("first report: %+v %v", first, err)
@@ -852,12 +864,16 @@ func TestRecordRetryReplaysOnlyInScopeMySQL(t *testing.T) {
 		t.Fatalf("an in-scope retry must replay the saved case: %+v %v", out, err)
 	}
 	relinked := retry
-	relinked.FileUnderGroup("g-scope", "Nhóm A", "KH-B")
+	if err := relinked.FileUnderGroup(ctx, groupA.ID, "g-scope", "KH-B"); err != nil {
+		t.Fatal(err)
+	}
 	if out, err := Record(ctx, relinked); !errors.Is(err, errReplayOutOfScope) || out.Case.ID != "" {
 		t.Fatalf("a retry after the group changed customer replayed the old case: %+v %v", out, err)
 	}
 	other := retry
-	other.FileUnderGroup("g-other", "Nhóm khác", "KH-A")
+	if err := other.FileUnderGroup(ctx, groupB.ID, "g-other", "KH-A"); err != nil {
+		t.Fatal(err)
+	}
 	if out, err := Record(ctx, other); !errors.Is(err, errReplayOutOfScope) || out.Case.ID != "" {
 		t.Fatalf("another group replayed this group's case: %+v %v", out, err)
 	}

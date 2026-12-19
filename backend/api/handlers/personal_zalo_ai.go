@@ -299,7 +299,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			response, err = engine.RunPersonalZaloGuestDraft(flowCtx, runner, flow, ai.cfg.EncryptionKey,
 				req.TenantID, options.scope, req.Text, permission, prompt, guide, complaints, plan.GuestKnowledgeRules())
 		} else {
-			response, err = runPersonalZaloGuest(flowCtx, runner, ai.cfg, flow, req, options.scope, options.complaint, false, plan, options.memory,
+			response, err = runPersonalZaloGuest(flowCtx, runner, ai.cfg, flow, req, options.scope, options.complaint, plan, options.memory,
 				strings.TrimSpace(handoverGuide+"\n\n"+replyGuide))
 		}
 		if errors.Is(err, engine.ErrGuestKnowledgeNotConfigured) {
@@ -439,7 +439,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		}
 		return result, err
 	case options.complaint && (native || (flow.PublicFlowIDSource == engine.LangflowSourceTenant && flow.APIKeySource == engine.LangflowSourceTenant)):
-		response, err := runPersonalZaloGuest(flowCtx, runner, ai.cfg, flow, req, options.scope, true, options.staffGroupComplaint, plan, options.memory,
+		response, err := runPersonalZaloGuest(flowCtx, runner, ai.cfg, flow, req, options.scope, true, plan, options.memory,
 			strings.TrimSpace(handoverGuide+"\n\n"+replyGuide))
 		result.reply, _ = engine.ParseKnowledgeImageReply(response.Text, 0)
 		return result, err

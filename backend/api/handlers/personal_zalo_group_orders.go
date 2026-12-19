@@ -28,9 +28,9 @@ var personalZaloLegacyOrderCommand = regexp.MustCompile(`(?i)^(XÁC NHẬN|HỦY
 // personalZaloGroupIdentity is the ERP identity of a turn in a personal Zalo
 // group chat: the CRM customer group that the shared policy
 // (engine.ResolveZaloGroupAccess) resolved for the sender, never a lookup of
-// its own. The order scope carries the group's mã KH, so a group linked to
-// other codes since the turn began no longer matches the turn's drafts,
-// grants or delivery checks.
+// its own. The order scope (and so the order work key) stays the group's
+// across code changes, so held orders keep their payment flow; a turn whose
+// group changed codes is stopped by the live access checks instead.
 func personalZaloGroupIdentity(channel models.Channel, req personalZaloChatbotRequest, access engine.ZaloGroupAccess) (personalZaloERPIdentity, error) {
 	if req.ThreadType != personalZaloThreadGroup || !access.Allowed || access.Internal ||
 		access.CRMGroupID == "" || len(access.CustomerCodes) == 0 {
@@ -40,10 +40,9 @@ func personalZaloGroupIdentity(channel models.Channel, req personalZaloChatbotRe
 	if err != nil {
 		return personalZaloERPIdentity{}, err
 	}
-	scope := append([]string{req.AccountExternalID, access.CRMGroupID, mode.Mode, mode.Version}, access.CustomerCodes...)
 	return personalZaloERPIdentity{
 		AgentType: "public", ID: "crm-group:" + access.CRMGroupID, CRMGroupID: access.CRMGroupID,
-		OrderScope: personalZaloIdentityDigest(strings.Join(scope, "\x00")),
+		OrderScope: personalZaloIdentityDigest(strings.Join([]string{req.AccountExternalID, access.CRMGroupID, mode.Mode, mode.Version}, "\x00")),
 	}, nil
 }
 

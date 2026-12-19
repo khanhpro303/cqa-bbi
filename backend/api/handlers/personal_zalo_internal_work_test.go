@@ -189,10 +189,10 @@ func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
 	if _, err := db.SetGroupCustomerCodes(database, tenant, group.ID, []string{"S002"}, "S002"); err != nil {
 		t.Fatal(err)
 	}
-	// The group's identity carries its mã KH: drafts and grants of the old
-	// turn no longer match once the group serves other codes.
-	if latest, err := personalZaloOrderIdentity(t.Context(), channel, req); err != nil || latest.ID != identity.ID || latest.OrderScope == identity.OrderScope {
-		t.Fatalf("relinked group kept the turn's order scope: %+v %v", latest, err)
+	// The order scope stays the group's across code changes, so the group's
+	// held orders keep their work key and payment flow.
+	if latest, err := personalZaloOrderIdentity(t.Context(), channel, req); err != nil || latest.ID != identity.ID || latest.OrderScope != identity.OrderScope {
+		t.Fatalf("a code change moved the group's order scope: %+v %v", latest, err)
 	}
 	report.CustomerCode = "S002"
 	action.CustomerCode = "S002"

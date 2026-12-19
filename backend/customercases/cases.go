@@ -115,13 +115,22 @@ type Report struct {
 
 // FileUnderGroup files a report made in a CRM customer group the same way on
 // every surface and path (bot tool, product-defect shortcut; Zalo OA and
-// personal Zalo): the group is the subject and the customer, under the
-// group's live primary mã KH, and only cases of that mã KH match. The sender
-// stays the reporter.
-func (r *Report) FileUnderGroup(zaloGroupID, groupName, customerCode string) {
+// personal Zalo): the group is the subject and the customer, named as in CRM,
+// under the group's live primary mã KH, and only cases of that mã KH match.
+// The sender stays the reporter.
+func (r *Report) FileUnderGroup(ctx context.Context, crmGroupID, zaloGroupID, customerCode string) error {
+	if db.DB == nil || crmGroupID == "" || zaloGroupID == "" || customerCode == "" {
+		return errors.New("CRM group unavailable")
+	}
+	var group models.CRMGroup
+	if err := db.DB.WithContext(ctx).Select("name").Where("id = ? AND tenant_id = ? AND zalo_group_id = ?", crmGroupID, r.TenantID, zaloGroupID).
+		Take(&group).Error; err != nil {
+		return err
+	}
 	r.SubjectType, r.SubjectID, r.ZaloGroupID = "group", zaloGroupID, zaloGroupID
-	r.ChatGroup, r.CustomerName = groupName, groupName
+	r.ChatGroup, r.CustomerName = group.Name, group.Name
 	r.CustomerCode, r.MatchCustomerOnly = customerCode, true
+	return nil
 }
 
 // Outcome is what Report did.

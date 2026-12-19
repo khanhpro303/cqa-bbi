@@ -172,6 +172,19 @@ func TestCheckReportedPaymentForHeldOrder(t *testing.T) {
 	}
 	chat := PaymentReportChat{TenantID: tenant, ChannelID: action.ChannelID, WorkKey: action.WorkKey, SenderID: action.ZaloUserID,
 		GroupID: action.ZaloGroupID, CustomerCodes: []string{customerMA}, SentAt: now}
+	// The live group policy (engine.ZaloGroupCustomerNow has its own test).
+	oldGroupCustomerNow := groupCustomerNow
+	t.Cleanup(func() { groupCustomerNow = oldGroupCustomerNow })
+	stillCustomer := func(answers ...bool) {
+		groupCustomerNow = func(context.Context, string, string, string, string, []string) bool {
+			answer := answers[0]
+			if len(answers) > 1 {
+				answers = answers[1:]
+			}
+			return answer
+		}
+	}
+	stillCustomer(true)
 	expect := func(chat PaymentReportChat, code, want string, reads int32) string {
 		t.Helper()
 		before := reportReads.Load()
@@ -216,6 +229,21 @@ func TestCheckReportedPaymentForHeldOrder(t *testing.T) {
 
 	writer := &fakeWriter{response: fmt.Sprintf(`{"code":200,"data":{"id":12,"MA_HOA_DON":%q,"TRANG_THAI_DUYET":"2"}}`, action.OrderCode)}
 	newWriter := func() (Writer, error) { return writer, nil }
+	// A sender who no longer speaks for the group's customer (now staff, the
+	// group or channel changed) is dropped before Cloudify is read or written.
+	stillCustomer(false)
+	before := reportReads.Load()
+	if reply, handled := CheckReportedPayment(ctx, freshMessage(chat), "", ""); !handled || reply != "" || reportReads.Load() != before {
+		t.Fatalf("report after the sender's group role changed: reply=%q handled=%v reads=%d", reply, handled, reportReads.Load()-before)
+	}
+	if reply, handled := ConfirmReportedPayment(ctx, freshMessage(chat), action.OrderCode, "", newWriter); !handled || reply != "" || writer.calls != 0 {
+		t.Fatalf("approval after the sender's group role changed: reply=%q handled=%v writes=%d", reply, handled, writer.calls)
+	}
+	stillCustomer(true, false)
+	if reply, handled := ConfirmReportedPayment(ctx, freshMessage(chat), action.OrderCode, "", newWriter); !handled || reply != "" || writer.calls != 0 {
+		t.Fatalf("approval written after the role changed during the Cloudify read: reply=%q handled=%v writes=%d", reply, handled, writer.calls)
+	}
+	stillCustomer(true)
 	other = freshMessage(chat)
 	other.SenderID = "other"
 	ConfirmReportedPayment(ctx, other, action.OrderCode, "", newWriter)
@@ -249,7 +277,7 @@ func TestCheckReportedPaymentForHeldOrder(t *testing.T) {
 	expect(freshMessage(chat), "", "XÁC NHẬN DUYỆT", 1)
 
 	balance.Store(1500)
-	before := reportReads.Load()
+	before = reportReads.Load()
 	reply, handled = ConfirmReportedPayment(ctx, freshMessage(chat), action.OrderCode, "", newWriter)
 	if !handled || !strings.Contains(reply, "công nợ quá hạn") || writer.calls != 0 || reportReads.Load() <= before {
 		t.Fatalf("past-due balance reintroduced after prompt: reply=%q handled=%v writes=%d", reply, handled, writer.calls)

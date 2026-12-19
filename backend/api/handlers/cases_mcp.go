@@ -232,27 +232,26 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 // applyZaloGroupComplaintSource files a group's report the same way on every
 // surface: the group is the customer, under its live primary mã KH, and the
 // sender (staff or a member writing as the customer) stays the reporter.
+// A code the turn was signed under that has left the group already failed
+// liveZaloGroupGrant, so the live primary is the group's own.
 func applyZaloGroupComplaintSource(ctx context.Context, ch models.Channel, access engine.ZaloGroupAccess, r *customercases.Report) string {
-	var group models.CRMGroup
-	if len(access.CustomerCodes) == 0 || access.Internal ||
-		db.DB.WithContext(ctx).Select("name").Where("id = ? AND tenant_id = ?", access.CRMGroupID, ch.TenantID).Take(&group).Error != nil {
+	if len(access.CustomerCodes) == 0 || access.Internal {
 		return "Chưa xác định được đúng nhóm trong CRM để ghi nhận khiếu nại."
 	}
-	r.FileUnderGroup(r.ZaloGroupID, group.Name, access.CustomerCodes[0])
+	if r.FileUnderGroup(ctx, access.CRMGroupID, r.ZaloGroupID, access.CustomerCodes[0]) != nil {
+		return "Chưa xác định được đúng nhóm trong CRM để ghi nhận khiếu nại."
+	}
 	if !access.Staff {
 		r.ReporterName = zaloPersonName(ch.TenantID, r.ZaloUserID)
 		return ""
 	}
 	// Staff on any surface: the profile the shared policy matched.
-	staffID, err := engine.ZaloStaffID(ctx, ch, r.ZaloUserID)
-	if err != nil || staffID == "" {
-		return "Chưa xác định được nhân viên đã liên kết với kênh này."
-	}
 	var name []string
-	if userID, owner := strings.CutPrefix(staffID, engine.ZaloOwnerStaffPrefix); owner {
+	var err error
+	if userID, owner := strings.CutPrefix(access.StaffID, engine.ZaloOwnerStaffPrefix); owner {
 		err = db.DB.WithContext(ctx).Model(&models.User{}).Where("id = ?", userID).Pluck("name", &name).Error
 	} else {
-		err = db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Where("id = ?", staffID).Pluck("name", &name).Error
+		err = db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Where("id = ?", access.StaffID).Pluck("name", &name).Error
 	}
 	if err != nil || len(name) != 1 {
 		return "Chưa xác định được nhân viên đã liên kết với kênh này."

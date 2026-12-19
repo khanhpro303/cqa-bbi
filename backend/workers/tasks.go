@@ -942,8 +942,17 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// Never use a sender's private shop set as a fallback inside a group.
 		groupMember := hasGroup && groupAccess.Allowed
 		if groupEvent {
-			if !groupMember || matchedGroup.ID != groupAccess.CRMGroupID || groupAccess.Staff != isWhitelisted {
+			if !groupMember || matchedGroup.ID != groupAccess.CRMGroupID {
 				return nil
+			}
+			// The shared policy decides the sender's role in a group, and
+			// staff are the whitelist record it matched.
+			isWhitelisted = groupAccess.Staff
+			if whitelistRec.ID != groupAccess.StaffID {
+				whitelistRec = models.ZaloWhitelist{}
+				if isWhitelisted && db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", groupAccess.StaffID, matchedChannel.TenantID).Take(&whitelistRec).Error != nil {
+					return nil
+				}
 			}
 			// Whoever is not staff writes as this group's customer, verified
 			// or not, and is served under the group's codes below.
@@ -1538,6 +1547,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				SenderID: payload.Sender.ID, GroupID: matchedGroup.ZaloGroupID, CustomerCodes: customerCodes,
 			}
 			if reply, handled := readOAOrderPaymentReport(ctx, chat, payload, customerCode, matchedGroup.ID, cfg.EncryptionKey); handled {
+				if reply == "" {
+					// The sender no longer speaks for the group's customer.
+					return nil
+				}
 				if activeSessionID == "" {
 					archiveClosedTurn()
 				} else {
@@ -1567,7 +1580,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				LinkEvidence: zaloOACaseEvidence(payload),
 			}
 			if groupEvent {
-				report.FileUnderGroup(matchedGroup.ZaloGroupID, matchedGroup.Name, customerCode)
+				if err := report.FileUnderGroup(ctx, matchedGroup.ID, matchedGroup.ZaloGroupID, customerCode); err != nil {
+					return fmt.Errorf("read CRM group for a group defect: %w", err)
+				}
 			}
 			casePhotos := customercases.ReportPhotos(complaintCtx, report, customercases.ArchivedChatText(ctx, photoChat),
 				customercases.ArchivedPhotoCandidates(ctx, photoChat, payload.Sender.ID, turnID))

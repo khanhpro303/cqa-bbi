@@ -81,6 +81,23 @@ func TestZaloGroupComplaintFromUnlinkedMemberMySQL(t *testing.T) {
 			if out := call("complaint_record"); calls != 1 || !strings.Contains(out, "Thứ 5 giao kính mới") || !strings.Contains(out, "followup") {
 				t.Fatalf("group receipt: %s", out)
 			}
+			// A turn signed under a code the group has since dropped files
+			// nothing, on either surface.
+			relinked, signed := p, sign
+			relinked.CustomerCode = "S001"
+			if sign, err = engine.SignPermissionToken(relinked, stockFixtureSigningKey); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Model(&group).Update("customer_code", "S002").Error; err != nil {
+				t.Fatal(err)
+			}
+			if out := call("complaint_record"); calls != 1 || !strings.Contains(out, "forbidden_token") {
+				t.Fatalf("relinked group: %s", out)
+			}
+			sign = signed
+			if err := tx.Model(&group).Update("customer_code", "S001").Error; err != nil {
+				t.Fatal(err)
+			}
 			if p.PersonalZalo {
 				if err := tx.Model(&approval).Update("present", false).Error; err != nil {
 					t.Fatal(err)

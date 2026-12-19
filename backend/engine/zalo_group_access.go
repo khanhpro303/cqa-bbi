@@ -23,6 +23,10 @@ type ZaloGroupAccess struct {
 	Allowed, Internal, Staff bool
 	CRMGroupID               string
 	GroupUpdatedMillis       int64
+	// StaffID is the staff key the policy matched (see ZaloStaffID), so a
+	// surface names staff from it instead of looking staff up again. Which
+	// record matched is not part of a turn's access fingerprint; Staff is.
+	StaffID string `json:"-"`
 }
 
 // ResolveZaloGroupAccess is the one sender policy for group chats on every
@@ -68,7 +72,7 @@ func ResolveZaloGroupAccess(ctx context.Context, ch models.Channel, groupID, sen
 	if err != nil {
 		return deny, err
 	}
-	access := ZaloGroupAccess{CRMGroupID: group.ID, CustomerCodes: codes, Internal: group.BotInternal, Staff: staff != ""}
+	access := ZaloGroupAccess{CRMGroupID: group.ID, CustomerCodes: codes, Internal: group.BotInternal, Staff: staff != "", StaffID: staff}
 	if !group.UpdatedAt.IsZero() {
 		access.GroupUpdatedMillis = group.UpdatedAt.UnixMilli()
 	}
@@ -226,6 +230,33 @@ func CurrentZaloGroupChannel(ctx context.Context, ch models.Channel, groupID str
 func (a ZaloGroupAccess) StillMatches(ctx context.Context, ch models.Channel, groupID, senderID string) bool {
 	current, err := ResolveZaloGroupAccess(ctx, ch, groupID, senderID)
 	return err == nil && a.Matches(current)
+}
+
+// ZaloGroupCustomerNow reports whether, right now, the channel still serves
+// the Zalo group and the shared policy admits the sender as the customer of
+// that group under exactly these codes: allowed, not staff, a customer group.
+// Every surface asks it right before acting on a group customer's word
+// outside the chat, e.g. before a payment report reads or writes Cloudify.
+func ZaloGroupCustomerNow(ctx context.Context, tenantID, channelID, groupID, senderID string, codes []string) bool {
+	if db.DB == nil || groupID == "" || senderID == "" || len(codes) == 0 {
+		return false
+	}
+	var ch models.Channel
+	if db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", channelID, tenantID).Take(&ch).Error != nil {
+		return false
+	}
+	latest, ok := CurrentZaloGroupChannel(ctx, ch, groupID)
+	if !ok {
+		return false
+	}
+	access, err := ResolveZaloGroupAccess(ctx, latest, groupID, senderID)
+	if err != nil || !access.Allowed || access.Staff || access.Internal {
+		return false
+	}
+	want, got := slices.Clone(codes), slices.Clone(access.CustomerCodes)
+	slices.Sort(want)
+	slices.Sort(got)
+	return slices.Equal(want, got)
 }
 
 func (a ZaloGroupAccess) Matches(current ZaloGroupAccess) bool {

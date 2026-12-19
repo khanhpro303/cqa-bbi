@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/customerdebt"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 var (
@@ -63,12 +64,26 @@ type PaymentReportChat struct {
 	SentAt                                          time.Time
 }
 
+// groupCustomerNow is the shared group policy's live answer (a variable for tests).
+var groupCustomerNow = engine.ZaloGroupCustomerNow
+
+// paymentChatCurrent: in a group, a payment report is the group customer's
+// word. Right before Cloudify is read or written for it, the shared group
+// policy must still admit the sender as that customer, under the same codes,
+// on a channel that still serves the group; otherwise the turn is dropped
+// without a reply. A direct chat's sender was verified for this message by
+// its surface.
+func paymentChatCurrent(ctx context.Context, chat PaymentReportChat) bool {
+	return chat.GroupID == "" || groupCustomerNow(ctx, chat.TenantID, chat.ChannelID, chat.GroupID, chat.SenderID, chat.CustomerCodes)
+}
+
 const paymentCheckUnavailable = "Dạ em chưa xác minh được công nợ trên Cloudify. Anh/chị thử nhắn lại sau ít phút giúp em ạ."
 const paymentOverdue = "Dạ Cloudify vẫn ghi nhận công nợ quá hạn. Đơn chưa được duyệt để soạn. Nếu anh/chị vừa thanh toán, vui lòng thử lại sau khi kế toán cập nhật ạ."
 const paymentCandidateLimit = 4
 
 // CheckReportedPayment verifies the debt of the pending orders before offering
 // the customer a choice. The customer must explicitly confirm an order code.
+// An empty reply with handled=true drops the turn without a reply.
 func CheckReportedPayment(ctx context.Context, chat PaymentReportChat, code, encryptionKey string) (string, bool) {
 	actions, err := findHeldPaymentOrders(ctx, chat, code)
 	if err != nil {
@@ -86,6 +101,9 @@ func CheckReportedPayment(ctx context.Context, chat PaymentReportChat, code, enc
 	more := len(actions) > paymentCandidateLimit
 	if more {
 		actions = actions[:paymentCandidateLimit]
+	}
+	if !paymentChatCurrent(ctx, chat) {
+		return "", true
 	}
 	pending, message := pendingPaymentOrders(ctx, actions, encryptionKey)
 	if message != "" {

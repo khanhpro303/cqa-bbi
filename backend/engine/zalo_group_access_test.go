@@ -117,3 +117,50 @@ func TestZaloGroupAccessMySQL(t *testing.T) {
 		})
 	}
 }
+
+// A group customer's word (e.g. a payment report) is acted on only while the
+// channel still serves the group and the sender is still its customer under
+// the same codes.
+func TestZaloGroupCustomerNowMySQL(t *testing.T) {
+	tenant := connectAIUsageMySQL(t)
+	real := db.DB
+	tx := real.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	db.DB = tx
+	defer func() { tx.Rollback(); db.DB = real }()
+	create := func(row any) {
+		t.Helper()
+		if err := tx.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	create(&models.Tenant{ID: tenant, Name: "Test", Slug: tenant, Settings: "{}"})
+	ch := models.Channel{ID: pkg.NewUUID(), TenantID: tenant, ChannelType: "zalo_oa", ExternalID: pkg.NewUUID(), IsActive: true, AutoReplyEnabled: true,
+		Name: "OA", Metadata: "{}", CredentialsEncrypted: []byte("test")}
+	create(&ch)
+	group := models.CRMGroup{TenantID: tenant, ID: pkg.NewUUID(), ChannelID: ch.ID, Name: "Group", ZaloGroupID: pkg.NewUUID(), CustomerCode: "S001"}
+	create(&group)
+	staff := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: ch.ID, ZaloUserID: pkg.NewUUID(), Status: "active"}
+	create(&staff)
+	create(&models.CRMGroupEmployee{GroupID: group.ID, ZaloWhitelistID: staff.ID})
+	now := func(sender string, codes ...string) bool {
+		return ZaloGroupCustomerNow(t.Context(), tenant, ch.ID, group.ZaloGroupID, sender, codes)
+	}
+	if !now("member", "S001") {
+		t.Fatal("a member of the customer group was refused")
+	}
+	if now("member", "S002") || now("member") {
+		t.Fatal("a report granted under other codes was accepted")
+	}
+	if now(staff.ZaloUserID, "S001") {
+		t.Fatal("staff spoke for the group's customer")
+	}
+	if err := tx.Model(&ch).Update("auto_reply_enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if now("member", "S001") {
+		t.Fatal("a paused channel still acted for the group")
+	}
+}
