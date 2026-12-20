@@ -2,6 +2,11 @@ package workers
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,6 +16,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
 )
 
 func TestCurrentOAGroupOrderDraftAllowedMySQL(t *testing.T) {
@@ -164,6 +170,38 @@ func TestCurrentOAGroupOrderDraftAllowedMySQL(t *testing.T) {
 	if err := testDB.Delete(&staff).Error; err != nil {
 		t.Fatal(err)
 	}
+
+	// The ERP switch cannot be read (a database error): the draft check and
+	// the payment report say so, never "ERP off", which would decline the
+	// draft or drop the report.
+	const failSwitch = "test:fail-erp-switch-read"
+	var switchDown atomic.Bool
+	if err := testDB.Callback().Query().After("gorm:query").Register(failSwitch, func(q *gorm.DB) {
+		if switchDown.Load() && q.Statement.Table == "app_settings" && strings.Contains(fmt.Sprint(q.Statement.Vars), "erp_integration_active") {
+			_ = q.AddError(errors.New("injected ERP switch read failure"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = testDB.Callback().Query().Remove(failSwitch) })
+	arrival, err = engine.ResolveZaloGroupAccess(t.Context(), channel, group.ZaloGroupID, customer.ZaloUserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	switchDown.Store(true)
+	if ok, err := currentOAGroupOrderDraftAllowed(t.Context(), channel, draft, arrival); err == nil || ok {
+		t.Fatalf("an unreadable ERP switch answered allowed=%t err=%v", ok, err)
+	}
+	report := ZaloWebhookPayload{EventName: "user_send_group_text", Timestamp: strconv.FormatInt(time.Now().UnixMilli(), 10), SignatureVerified: true}
+	report.Sender.ID, report.Recipient.ID = customer.ZaloUserID, group.ZaloGroupID
+	report.Message.MsgID, report.Message.Text = "payment-report", "đã thanh toán"
+	chat := orderactions.PaymentReportChat{TenantID: tenant, ChannelID: channel.ID, WorkKey: "work", SenderID: customer.ZaloUserID,
+		GroupID: group.ZaloGroupID, CRMGroupID: group.ID, CustomerCodes: []string{code}}
+	if reply, handled := readOAOrderPaymentReport(t.Context(), chat, report, code, ""); !handled || reply != orderactions.PaymentCheckUnavailable {
+		t.Fatalf("payment report with an unreadable ERP switch: reply=%q handled=%t", reply, handled)
+	}
+	switchDown.Store(false)
+	assert(true, "ERP switch readable again")
 
 	if err := testDB.Model(&channel).Update("auto_reply_enabled", false).Error; err != nil {
 		t.Fatal(err)

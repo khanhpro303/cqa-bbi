@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -25,11 +26,22 @@ import (
 // follows the live group: approval and classification are rechecked.
 func TestZaloGroupComplaintFromUnlinkedMemberMySQL(t *testing.T) {
 	tx := facebookOAuthTestDatabase(t)
-	if err := tx.AutoMigrate(&models.AppSetting{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.CRMGroupEmployee{}, &models.CRMGroupCustomer{}, &models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}, &models.ERPAuditLog{}); err != nil {
+	if err := tx.AutoMigrate(&models.AppSetting{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.CRMGroupEmployee{}, &models.CRMGroupCustomer{}, &models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}, &models.ERPAuditLog{}, &models.AIAgent{}); err != nil {
 		t.Fatal(err)
 	}
 	tenant := pkg.NewUUID()
 	createFacebookOAuthTenant(t, tx, tenant)
+	// The answering agent reads its guides on demand: the first call of
+	// search_knowledge in a turn carries this one.
+	const knowledgeGuide = "GUIDE-FOR-KNOWLEDGE-CALLS"
+	agentTools := []string{"search_knowledge", "complaint_record", agents.ToolReadAgentPlaybook}
+	agentID := pkg.NewUUID()
+	if err := tx.Create(&models.AIAgent{ID: agentID, TenantID: tenant, Key: "public", Name: "public", Audience: agents.AudienceCustomer,
+		Runtime: agents.RuntimeLangflow, Tools: `["search_knowledge","complaint_record","read_agent_playbook"]`, KnowledgeTags: "[]",
+		Options:  `{"playbooks":{"kien-thuc":{"description":"Kiến thức","content":"` + knowledgeGuide + `","tools":["search_knowledge"],"tools_source":"manual"}}}`,
+		IsActive: true, CreatedAt: time.Now(), UpdatedAt: time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("JWT_SECRET", stockFixtureSigningKey)
 	t.Setenv("ENCRYPTION_KEY", stockFixtureSigningKey)
 	t.Setenv("DB_PASSWORD", "fixture")
@@ -60,7 +72,7 @@ func TestZaloGroupComplaintFromUnlinkedMemberMySQL(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			p := engine.GroupPermissionContext{TenantID: tenant, ChannelID: ch.ID, ZaloGroupID: group.ZaloGroupID, GroupChat: true, PersonalZalo: kind == "personal_zalo_import", ZaloUserID: "456", AgentType: "public", AgentKey: "public", AgentTools: []string{"search_knowledge", "complaint_record"}, Complaints: true, TurnID: "turn", ComplaintTurnID: "turn", Retry: true,
+			p := engine.GroupPermissionContext{TenantID: tenant, ChannelID: ch.ID, ZaloGroupID: group.ZaloGroupID, GroupChat: true, PersonalZalo: kind == "personal_zalo_import", ZaloUserID: "456", AgentType: "public", AgentKey: "public", AgentGuideID: agentID, AgentTools: agentTools, Complaints: true, TurnID: "turn", ComplaintTurnID: "turn", Retry: true,
 				ComplaintCRMGroupID: group.ID, ComplaintCustomerCode: "S001"}
 			sign, err := engine.SignPermissionToken(p, stockFixtureSigningKey)
 			if err != nil {
@@ -95,14 +107,20 @@ func TestZaloGroupComplaintFromUnlinkedMemberMySQL(t *testing.T) {
 				t.Fatalf("group receipt: %s", out)
 			}
 			// A database error reading the live grant answers "not available
-			// yet" for every tool of the turn, never forbidden_token.
+			// yet" for every tool of the turn, never forbidden_token, and
+			// that error alone: no guide rides on a tool the turn could not use.
 			failGrant.Store(true)
 			for _, tool := range []string{"complaint_record", "search_knowledge"} {
-				if out := call(tool); calls != 1 || !strings.Contains(out, "tool_unavailable") || strings.Contains(out, "forbidden_token") {
+				if out := call(tool); calls != 1 || !strings.Contains(out, "tool_unavailable") || strings.Contains(out, "forbidden_token") ||
+					strings.Contains(out, "huong_dan_nghiep_vu") {
 					t.Fatalf("%s with a failed grant read: %s", tool, out)
 				}
 			}
 			failGrant.Store(false)
+			// The guide was not spent: the turn's first usable call carries it.
+			if out := call("search_knowledge"); !strings.Contains(out, knowledgeGuide) {
+				t.Fatalf("search_knowledge once the grant reads again: %s", out)
+			}
 			// The turn was answered for S001. Once S002 is the primary, the
 			// complaint files nothing, even though S001 stays as a secondary
 			// code and ERP reads under it still pass.

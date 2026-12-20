@@ -339,19 +339,29 @@ func quietGroupCasualTurn(intent, zaloGroupID string) bool {
 // loadTenantSettings fetches the requested app settings for a tenant in a
 // single query, keyed by setting_key. Missing keys are simply absent.
 func loadTenantSettings(tenantID string, keys ...string) map[string]models.AppSetting {
+	out, err := readTenantSettings(context.Background(), tenantID, keys...)
+	if err != nil {
+		log.Printf("[worker] failed to load tenant settings for %s: %v", tenantID, err)
+		return make(map[string]models.AppSetting, len(keys))
+	}
+	return out
+}
+
+// readTenantSettings reads the tenant's settings by key. A query error is
+// returned as such, for checks where an unread setting must not read as off.
+func readTenantSettings(ctx context.Context, tenantID string, keys ...string) (map[string]models.AppSetting, error) {
 	out := make(map[string]models.AppSetting, len(keys))
 	if db.DB == nil || len(keys) == 0 {
-		return out
+		return out, nil
 	}
 	var rows []models.AppSetting
-	if err := db.DB.Where("tenant_id = ? AND setting_key IN ?", tenantID, keys).Find(&rows).Error; err != nil {
-		log.Printf("[worker] failed to load tenant settings for %s: %v", tenantID, err)
-		return out
+	if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND setting_key IN ?", tenantID, keys).Find(&rows).Error; err != nil {
+		return nil, err
 	}
 	for _, r := range rows {
 		out[r.SettingKey] = r
 	}
-	return out
+	return out, nil
 }
 
 // erpAgentTokenFor returns the tenant's ERP agent token for the given bot type

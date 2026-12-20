@@ -2,8 +2,8 @@ package orderactions
 
 import (
 	"context"
-	"errors"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -356,6 +356,23 @@ func TestCheckReportedPaymentForHeldOrder(t *testing.T) {
 	if !strings.Contains(reply, action.OrderCode) || !strings.Contains(reply, second.OrderCode) || writer.calls != 0 {
 		t.Fatalf("multi-order selection was not offered before writing: reply=%q writes=%d", reply, writer.calls)
 	}
+
+	// The group policy cannot be read right before the write (a database
+	// error): nothing is written, and the approval and its offer are handed
+	// back, so the customer's next confirmation approves.
+	policyReads := 0
+	groupCustomerNow = func(context.Context, string, string, string, string, string, []string) (bool, error) {
+		policyReads++
+		if policyReads == 3 {
+			return false, errors.New("injected database error")
+		}
+		return true, nil
+	}
+	reply, handled = ConfirmReportedPayment(ctx, freshMessage(chat), second.OrderCode, "", newWriter)
+	if !handled || reply != PaymentCheckUnavailable || writer.calls != 0 || policyReads != 3 {
+		t.Fatalf("approval with an unreadable policy at the write: reply=%q handled=%v writes=%d policy reads=%d", reply, handled, writer.calls, policyReads)
+	}
+	stillCustomer(true)
 
 	confirmChat := freshMessage(chat)
 	before = reportReads.Load()

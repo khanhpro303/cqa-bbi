@@ -107,6 +107,7 @@ func TestZaloScopeWaitChecksForStaffInTheOriginalChat(t *testing.T) {
 	// while the session lock is held.
 	var lockKey string
 	var readOutsideLock bool
+	var onChannelRead func()
 	err = fixture.Callback().Query().After("gorm:query").Register("test:scope-wait", func(tx *gorm.DB) {
 		switch row := tx.Statement.Dest.(type) {
 		case *models.Channel:
@@ -114,6 +115,10 @@ func TestZaloScopeWaitChecksForStaffInTheOriginalChat(t *testing.T) {
 				readOutsideLock = true
 			}
 			*row = channel
+			if read := onChannelRead; read != nil {
+				onChannelRead = nil
+				read()
+			}
 		case *[]models.Channel:
 			if slices.Contains(tx.Statement.Vars, any("verified-group-staff")) {
 				*row = []models.Channel{channel}
@@ -182,6 +187,15 @@ func TestZaloScopeWaitChecksForStaffInTheOriginalChat(t *testing.T) {
 	managerReply("oa_send_text", wait.SenderID, "after", "manager", "", at.Add(time.Second))
 	managerReply("oa_send_text", wait.SenderID, "older-replay", "manager", "", at.Add(-time.Second))
 	run(wait, 0)
+	// A staff reply that lands while the chat is read for the send still
+	// stops the notice: the reply mark is read last, right before the send.
+	late := wait
+	late.SenderID = "customer-late"
+	onChannelRead = func() { managerReply("oa_send_text", late.SenderID, "late", "manager", "", at.Add(time.Second)) }
+	run(late, 0)
+	if onChannelRead != nil {
+		t.Fatal("the chat was not read for the send")
+	}
 
 	verifiedDirect = false
 	guest := wait

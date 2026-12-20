@@ -28,6 +28,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"golang.org/x/text/unicode/norm"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Draft kinds.
@@ -159,13 +160,29 @@ func Save(ctx context.Context, action *models.OrderAction) error {
 	return nil
 }
 
+// savePendingDraft locks the chat's drafts first. unclaim takes the same
+// lock, so a draft handed back after an unreadable authority check never
+// becomes pending again beside a newer draft of the same chat.
 func savePendingDraft(tx *gorm.DB, action *models.OrderAction) error {
+	if _, err := lockChatDrafts(tx, action.TenantID, action.WorkKey); err != nil {
+		return err
+	}
 	if err := tx.Model(&models.OrderAction{}).
 		Where("tenant_id = ? AND work_key = ? AND status = ?", action.TenantID, action.WorkKey, StatusPending).
 		Update("status", StatusSuperseded).Error; err != nil {
 		return err
 	}
 	return tx.Create(action).Error
+}
+
+// lockChatDrafts locks every draft of one chat (tenant and work key) until
+// the transaction ends and returns their ids and creation times.
+func lockChatDrafts(tx *gorm.DB, tenantID, workKey string) ([]models.OrderAction, error) {
+	var drafts []models.OrderAction
+	err := tx.Model(&models.OrderAction{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id", "created_at").Where("tenant_id = ? AND work_key = ?", tenantID, workKey).
+		Find(&drafts).Error
+	return drafts, err
 }
 
 // Pending returns the chat's live draft, if any.
@@ -208,11 +225,15 @@ type Outcome struct {
 var ErrNotClaimable = errors.New("order draft is not pending")
 
 // ErrNoLongerAllowed means the chat lost its right to write the draft while
-// Commit read Cloudify. Nothing was written and the draft is declined. When
-// that right could not be read (a database error), Commit hands the draft
-// back instead (pending, as it was) and returns the error: nothing was
-// written and the next confirmation tries again.
+// Commit read Cloudify. Nothing was written and the draft is declined.
 var ErrNoLongerAllowed = errors.New("order draft no longer allowed")
+
+// ErrHandedBack means the chat's right to write the draft could not be read
+// (a database error) before anything was written: the draft is pending
+// again, exactly as it was, and the next confirmation tries it again. A
+// draft that a newer draft of the chat replaced in the meantime is
+// superseded instead, and Commit returns a plain error.
+var ErrHandedBack = errors.New("order draft handed back: the chat's authority could not be read")
 
 // Commit claims the draft (pending → executing, exactly once) and writes it to
 // Cloudify. A write Cloudify refused is "failed"; a write whose outcome is
@@ -256,10 +277,15 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed f
 	loaded := action
 	stopped := func(err error) (Outcome, error) {
 		if err != nil {
-			if released := unclaim(context.WithoutCancel(ctx), loaded); released != nil {
+			pending, released := unclaim(context.WithoutCancel(ctx), loaded)
+			switch {
+			case released != nil:
 				return Outcome{}, fmt.Errorf("recheck the chat's authority: %w (hand the draft back: %v)", err, released)
+			case pending:
+				return Outcome{}, fmt.Errorf("%w: %w", ErrHandedBack, err)
+			default:
+				return Outcome{}, fmt.Errorf("recheck the chat's authority: %w (a newer draft of the chat replaced it)", err)
 			}
-			return Outcome{}, fmt.Errorf("recheck the chat's authority: %w", err)
 		}
 		finish(context.WithoutCancel(ctx), action, StatusDeclined, "", "", "chat authority changed before the write")
 		return Outcome{Status: StatusDeclined, OrderCode: action.OrderCode}, ErrNoLongerAllowed
@@ -380,13 +406,34 @@ func validApprovalResponse(raw []byte, action models.OrderAction) bool {
 	return response.Data.ApprovalStatus == want
 }
 
-// unclaim hands a claimed draft back exactly as Commit loaded it (pending,
-// unconfirmed, with its own order code and payload), before anything was
-// written to Cloudify.
-func unclaim(ctx context.Context, loaded models.OrderAction) error {
-	return db.DB.WithContext(ctx).Model(&models.OrderAction{}).
-		Where("id = ? AND status = ?", loaded.ID, StatusExecuting).
-		Updates(map[string]any{"status": StatusPending, "confirmed_at": nil, "order_code": loaded.OrderCode, "payload": loaded.Payload}).Error
+// unclaim hands a claimed draft back exactly as Commit loaded it
+// (unconfirmed, with its own order code and payload), before anything was
+// written to Cloudify. It is pending again only while it is still the
+// chat's newest draft: Save superseded only the chat's pending drafts, so a
+// draft saved while this one was claimed has replaced it, and it is
+// superseded now. It holds the lock Save takes, so the two cannot cross.
+func unclaim(ctx context.Context, loaded models.OrderAction) (bool, error) {
+	pending := false
+	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		drafts, err := lockChatDrafts(tx, loaded.TenantID, loaded.WorkKey)
+		if err != nil {
+			return err
+		}
+		status := StatusPending
+		for _, draft := range drafts {
+			if draft.ID != loaded.ID && !draft.CreatedAt.Before(loaded.CreatedAt) {
+				status = StatusSuperseded
+			}
+		}
+		released := tx.Model(&models.OrderAction{}).Where("id = ? AND status = ?", loaded.ID, StatusExecuting).
+			Updates(map[string]any{"status": status, "confirmed_at": nil, "order_code": loaded.OrderCode, "payload": loaded.Payload})
+		if released.Error != nil {
+			return released.Error
+		}
+		pending = status == StatusPending && released.RowsAffected == 1
+		return nil
+	})
+	return pending && err == nil, err
 }
 
 func finish(ctx context.Context, action models.OrderAction, status, code, result, errText string) {
