@@ -678,6 +678,7 @@ func (z *ZaloOAAdapter) SendTextMessage(ctx context.Context, conversationID stri
 			}
 			return err
 		}
+		ctx = replyUnderway(ctx)
 	}
 	return nil
 }
@@ -1154,6 +1155,7 @@ func (z *ZaloOAAdapter) SendTrackedGroupTextMessage(ctx context.Context, groupID
 			}
 			return "", err
 		}
+		ctx = replyUnderway(ctx)
 		messageID = id
 	}
 	return messageID, nil

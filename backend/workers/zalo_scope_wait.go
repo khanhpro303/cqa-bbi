@@ -202,24 +202,28 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 		// The chat is read now, not when the wait started, as on every
 		// surface. Then the guest's session and, last before the send, the
 		// staff reply mark: a reply that lands meanwhile still stops it.
-		channel, creds, ok, err := zaloScopeWaitChat(ctx, cfg, payload)
+		still := func(ctx context.Context) (models.Channel, channels.ZaloOACredentials, bool, error) {
+			channel, creds, ok, err := zaloScopeWaitChat(ctx, cfg, payload)
+			if err != nil || !ok {
+				return channel, creds, false, err
+			}
+			if guestKey != "" {
+				sessionID, _, err := readZaloOAGuestSession(ctx, guestKey)
+				if err != nil || sessionID != payload.GuestSessionID {
+					return channel, creds, false, err
+				}
+			}
+			replied, err := zaloStaffReplied(ctx, payload.SentAtMS, keys)
+			return channel, creds, err == nil && !replied, err
+		}
+		channel, creds, ok, err := still(ctx)
 		if err != nil || !ok {
 			return err
 		}
-		if guestKey != "" {
-			sessionID, _, err := readZaloOAGuestSession(ctx, guestKey)
-			if err != nil || sessionID != payload.GuestSessionID {
-				return err
-			}
-		}
-		replied, err := zaloStaffReplied(ctx, payload.SentAtMS, keys)
-		if err != nil || replied {
-			return err
-		}
 		adapter := zalotoken.NewAdapter(channel.ID, creds, cfg.EncryptionKey)
-		// A send held up by a token refresh reads the chat again first.
+		// A send held up by a token refresh asks all of it again first.
 		ctx = channels.WithSendRecheck(ctx, func(ctx context.Context) (bool, error) {
-			_, _, ok, err := zaloScopeWaitChat(ctx, cfg, payload)
+			_, _, ok, err := still(ctx)
 			return ok, err
 		})
 		if payload.GroupID != "" {

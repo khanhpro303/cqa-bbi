@@ -350,6 +350,18 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed f
 	if ok, err := allowed(ctx); err != nil || !ok {
 		return stopped(err)
 	}
+	// The claim is still this Commit's: renew it, so the stale-commit sweep
+	// cannot close a draft whose write is about to go out, and never write a
+	// draft the sweep already closed.
+	renewed := db.DB.WithContext(ctx).Model(&models.OrderAction{}).
+		Where("id = ? AND status = ?", action.ID, StatusExecuting).
+		Update("updated_at", time.Now())
+	if renewed.Error != nil {
+		return stopped(fmt.Errorf("renew the order draft claim: %w", renewed.Error))
+	}
+	if renewed.RowsAffected != 1 {
+		return notClaimable, ErrNotClaimable
+	}
 	endpoint, body := orderWriteRequest(action, body)
 	raw, err := writer.WriteJSON(writeCtx, "POST", endpoint, body)
 	if err != nil {
@@ -472,7 +484,11 @@ func finish(ctx context.Context, action models.OrderAction, status, code, result
 			case <-time.After(wait):
 			}
 		}
-		if err = db.DB.WithContext(ctx).Model(&models.OrderAction{}).Where("id = ?", action.ID).Updates(updates).Error; err == nil {
+		// Only this Commit's claim is replaced: still executing, or closed by
+		// the sweep while the outcome was on its way.
+		if err = db.DB.WithContext(ctx).Model(&models.OrderAction{}).
+			Where("id = ? AND (status = ? OR (status = ? AND error = ?))", action.ID, StatusExecuting, StatusUnknown, staleCommitError).
+			Updates(updates).Error; err == nil {
 			return
 		}
 	}
@@ -482,9 +498,9 @@ func finish(ctx context.Context, action models.OrderAction, status, code, result
 // finishRetryWaits are the pauses before each attempt to record an outcome.
 var finishRetryWaits = []time.Duration{0, 200 * time.Millisecond, time.Second}
 
-// staleCommitAfter is far longer than any Commit runs (its Cloudify write
-// is bounded by pkg.CloudifyWriteTimeout): a draft still "executing" after
-// it was interrupted before recording what happened.
+// staleCommitAfter is far longer than a write takes once Commit renewed its
+// claim (the Cloudify write is bounded by pkg.CloudifyWriteTimeout): a draft
+// still "executing" after it was interrupted before recording what happened.
 const staleCommitAfter = 15 * time.Minute
 
 // staleCommitError is the error stored on a draft the sweep closed.
@@ -495,8 +511,11 @@ const staleCommitError = "commit interrupted: the write's outcome was never reco
 // as unknown: the write may have reached Cloudify, so the chat is told to
 // check there instead of "still processing" until the draft expires.
 func SweepStaleCommits(ctx context.Context) (int64, error) {
+	// The claim and Commit's renewal right before its write both set
+	// updated_at, so a draft past the cutoff has had no write in flight for
+	// longer than any write may take.
 	res := db.DB.WithContext(ctx).Model(&models.OrderAction{}).
-		Where("status = ? AND confirmed_at < ?", StatusExecuting, time.Now().Add(-staleCommitAfter)).
+		Where("status = ? AND updated_at < ?", StatusExecuting, time.Now().Add(-staleCommitAfter)).
 		Updates(map[string]any{"status": StatusUnknown, "error": staleCommitError})
 	return res.RowsAffected, res.Error
 }

@@ -27,6 +27,16 @@ func WithSendRecheck(ctx context.Context, check SendRecheck) context.Context {
 	return context.WithValue(ctx, sendRecheckKey{}, check)
 }
 
+// replyUnderway drops the check for the rest of one message once its first
+// chunk was delivered: the reply is finished rather than cut off (a cut-off
+// reply would also be retried from the start and sent twice).
+func replyUnderway(ctx context.Context) context.Context {
+	if ctx.Value(sendRecheckKey{}) == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, sendRecheckKey{}, SendRecheck(nil))
+}
+
 // recheckBeforeResend runs the attached check, if any.
 func recheckBeforeResend(ctx context.Context) error {
 	check, _ := ctx.Value(sendRecheckKey{}).(SendRecheck)

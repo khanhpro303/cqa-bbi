@@ -472,7 +472,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 	}
 
-	return func(ctx context.Context, t *asynq.Task) error {
+	return func(ctx context.Context, t *asynq.Task) (taskErr error) {
 		var payload ZaloWebhookPayload
 		if err := json.Unmarshal(t.Payload(), &payload); err != nil {
 			return fmt.Errorf("json.Unmarshal failed: %v: %w", err, asynq.SkipRetry)
@@ -2231,6 +2231,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				if !handover || staffHandoverEligible || caseState.Recorded || caseLookupErr != nil {
 					return
 				}
+				// A turn that will run again records its case or hands
+				// over then: only its last attempt falls back to staff.
+				if taskErr != nil && !isLastAttempt(ctx) {
+					return
+				}
 				bg := context.WithoutCancel(ctx)
 				if state, err := customercases.LookupComplaintTurn(bg, matchedChannel.TenantID, turnID); err != nil || state.Recorded {
 					return
@@ -3796,6 +3801,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		// Handover and work classification may have waited on another model.
 		// Recheck the sender and the ERP data used for this answer before storing or sending it.
+		var sendRecheck channels.SendRecheck
 		if groupEvent {
 			recheck := func(ctx context.Context) (bool, error) {
 				return currentOAGroupReplyAllowed(ctx, *matchedChannel, groupAccess, &permCtx)
@@ -3808,7 +3814,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return nil
 			}
 			// A send held up by a token refresh asks the same question again.
-			ctx = channels.WithSendRecheck(ctx, recheck)
+			sendRecheck = recheck
+			ctx = channels.WithSendRecheck(ctx, sendRecheck)
 		}
 
 		// Legacy raw history in Astra (see the user message above). The reply
@@ -3842,7 +3849,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		if len(lfRes.SePayReportPNG) > 0 && !action && !permissionHandover && replyText == modelReplyText {
 			reportAuthorizer, _ := agents.RuntimeFor(agents.RuntimeNative)
-			if err := sendZaloOASePayReport(agentCtx, adapter, reportAuthorizer, agentInput, matchedGroup.ZaloGroupID, lfRes.SePayReportPNG); err != nil {
+			if err := sendZaloOASePayReport(channels.WithSendRecheck(agentCtx, sendRecheck), adapter, reportAuthorizer, agentInput, matchedGroup.ZaloGroupID, lfRes.SePayReportPNG); err != nil {
 				log.Printf("[sepay] OA report image delivery unavailable for channel %s", matchedChannel.ID)
 			}
 			return nil

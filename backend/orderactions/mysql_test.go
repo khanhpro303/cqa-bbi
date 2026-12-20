@@ -293,7 +293,7 @@ func TestSweepStaleCommitsMarksInterruptedDraftsUnknown(t *testing.T) {
 		running.ID: time.Now().Add(-time.Minute),
 	} {
 		if err := db.DB.Model(&models.OrderAction{}).Where("id = ?", id).
-			Updates(map[string]any{"status": StatusExecuting, "confirmed_at": confirmed}).Error; err != nil {
+			UpdateColumns(map[string]any{"status": StatusExecuting, "confirmed_at": confirmed, "updated_at": confirmed}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -331,5 +331,27 @@ func TestCommitReadsTheDraftBeforeClaimingIt(t *testing.T) {
 	}
 	if got := status(t, action.ID); got != StatusPending {
 		t.Fatalf("the draft must stay pending, got %s", got)
+	}
+}
+
+// A Commit slower than the sweep cutoff never writes a draft the sweep
+// already closed as unknown, and never overwrites that state.
+func TestCommitDoesNotWriteADraftTheSweepClosed(t *testing.T) {
+	testDatabase(t)
+	action := draft(t, KindCreate)
+	writer := &fakeWriter{response: `{"code":200,"data":{"id":1,"MA_HOA_DON":"CQA-260101-ABCDEF"}}`}
+	sweptDuringCommit := func(context.Context) (bool, error) {
+		err := db.DB.Model(&models.OrderAction{}).Where("id = ?", action.ID).
+			Updates(map[string]any{"status": StatusUnknown, "error": staleCommitError}).Error
+		return true, err
+	}
+
+	_, err := Commit(t.Context(), action.ID, "u", writer, sweptDuringCommit)
+
+	if !errors.Is(err, ErrNotClaimable) || writer.calls != 0 {
+		t.Fatalf("err=%v writes=%d", err, writer.calls)
+	}
+	if got := status(t, action.ID); got != StatusUnknown {
+		t.Fatalf("status %s", got)
 	}
 }

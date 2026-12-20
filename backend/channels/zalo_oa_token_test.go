@@ -211,3 +211,31 @@ func TestSendWithoutRefreshDoesNotRunTheCheck(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+// Once the first chunk of a long reply is out, a refresh before a later
+// chunk finishes the reply instead of cutting it off.
+func TestLongReplyIsNotCutOffByALaterRecheck(t *testing.T) {
+	store := &fakeTokenStore{pair: ZaloTokenPair{AccessToken: "fresh", RefreshToken: "fresh-r"}}
+	sends := 0
+	adapter := newTestZaloAdapter(ZaloOACredentials{AccessToken: "expired"}, func(r *http.Request) (*http.Response, error) {
+		sends++
+		if sends == 2 {
+			return jsonResponse(`{"error":-216,"message":"Access token is invalid"}`), nil
+		}
+		return jsonResponse(`{"error":0,"data":{"group_id":"g1","message_id":"m1"}}`), nil
+	})
+	adapter.SetTokenStore(store)
+	ctx := WithSendRecheck(context.Background(), func(context.Context) (bool, error) {
+		t.Fatal("a reply already underway is finished")
+		return false, nil
+	})
+
+	text := strings.Repeat("dài ", zaloMaxTextRunes/2)
+	chunks := len(chunkMessageText(text, zaloMaxTextRunes))
+
+	err := adapter.SendGroupMessage(ctx, "g1", text)
+
+	if chunks < 2 || err != nil || sends != chunks+1 {
+		t.Fatalf("err=%v sends=%d", err, sends)
+	}
+}
