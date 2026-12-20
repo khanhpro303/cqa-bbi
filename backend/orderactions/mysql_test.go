@@ -355,3 +355,17 @@ func TestCommitDoesNotWriteADraftTheSweepClosed(t *testing.T) {
 		t.Fatalf("status %s", got)
 	}
 }
+
+// A cart whose order the sweep closed as unknown is never checked out again.
+func TestSweptCommitKeepsItsCartClosed(t *testing.T) {
+	testDatabase(t)
+	action := draft(t, KindCreate)
+	cart := models.OrderCart{ID: pkg.NewUUID(), DraftID: action.ID}
+	if err := db.DB.Model(&models.OrderAction{}).Where("id = ?", action.ID).
+		Updates(map[string]any{"cart_id": cart.ID, "status": StatusUnknown, "error": staleCommitError}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cartDraftUnderLock(db.DB, &cart, time.Now()); !errors.Is(err, ErrCartFinalizing) {
+		t.Fatalf("swept draft must keep the cart closed: %v", err)
+	}
+}

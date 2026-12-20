@@ -212,9 +212,9 @@ func TestSendWithoutRefreshDoesNotRunTheCheck(t *testing.T) {
 	}
 }
 
-// Once the first chunk of a long reply is out, a refresh before a later
-// chunk finishes the reply instead of cutting it off.
-func TestLongReplyIsNotCutOffByALaterRecheck(t *testing.T) {
+// A long reply whose later chunk is stopped by the recheck reports a partial
+// send: the caller must not retry it and send the first chunk again.
+func TestLongReplyStoppedMidwayIsReportedAsPartial(t *testing.T) {
 	store := &fakeTokenStore{pair: ZaloTokenPair{AccessToken: "fresh", RefreshToken: "fresh-r"}}
 	sends := 0
 	adapter := newTestZaloAdapter(ZaloOACredentials{AccessToken: "expired"}, func(r *http.Request) (*http.Response, error) {
@@ -225,17 +225,11 @@ func TestLongReplyIsNotCutOffByALaterRecheck(t *testing.T) {
 		return jsonResponse(`{"error":0,"data":{"group_id":"g1","message_id":"m1"}}`), nil
 	})
 	adapter.SetTokenStore(store)
-	ctx := WithSendRecheck(context.Background(), func(context.Context) (bool, error) {
-		t.Fatal("a reply already underway is finished")
-		return false, nil
-	})
+	ctx := WithSendRecheck(context.Background(), func(context.Context) (bool, error) { return false, nil })
 
-	text := strings.Repeat("dài ", zaloMaxTextRunes/2)
-	chunks := len(chunkMessageText(text, zaloMaxTextRunes))
+	err := adapter.SendGroupMessage(ctx, "g1", strings.Repeat("dài ", zaloMaxTextRunes/2))
 
-	err := adapter.SendGroupMessage(ctx, "g1", text)
-
-	if chunks < 2 || err != nil || sends != chunks+1 {
+	if !errors.Is(err, ErrPartiallySent) || !errors.Is(err, ErrSendNoLongerAllowed) || sends != 2 {
 		t.Fatalf("err=%v sends=%d", err, sends)
 	}
 }

@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
 
@@ -88,6 +90,43 @@ func (n personalZaloNoticeCheck) allowed(ctx context.Context, cfg *config.Config
 		return personalZaloIdentityDigest(current) == n.TextDigest, nil
 	}
 	return false, nil
+}
+
+// personalZaloNoticeSentTTL keeps a notice's delivery reservation for far
+// longer than any of its retries.
+const personalZaloNoticeSentTTL = 24 * time.Hour
+
+// deliveryKey names one notice across every attempt to send it: the wait
+// for one message, or the goodbye of one session.
+func (n personalZaloNoticeCheck) deliveryKey() string {
+	var parts []string
+	switch {
+	case n.Kind == personalZaloNoticeScopeWait && n.ScopeWait != nil:
+		p := n.ScopeWait
+		parts = []string{n.Kind, p.ChannelID, p.AccountExternalID, p.ThreadType, p.ThreadID, p.SenderID, p.MessageID,
+			strconv.FormatInt(p.SentAt.UnixMilli(), 10)}
+	case n.Kind == personalZaloNoticeSessionTimeout && n.Timeout != nil:
+		parts = []string{n.Kind, n.Timeout.ChannelID, n.Timeout.SessionKey, n.Timeout.SessionID}
+	default:
+		return ""
+	}
+	return "personal_zalo_notice_sent:" + personalZaloIdentityDigest(strings.Join(parts, "\x00"))
+}
+
+// reserve commits to sending the notice once: the first "yes" the gateway
+// gets is the only one. An attempt whose outcome CQA never heard (the
+// gateway sent, the answer was lost) asks again and is told to skip, so a
+// notice is sent at most once; one that failed after this point is lost
+// rather than sent twice.
+func (n personalZaloNoticeCheck) reserve(ctx context.Context) (bool, error) {
+	key := n.deliveryKey()
+	if key == "" {
+		return false, nil
+	}
+	if db.RedisClient == nil {
+		return false, errors.New("Redis is required for delayed personal Zalo notices")
+	}
+	return db.RedisClient.SetNX(ctx, key, "1", personalZaloNoticeSentTTL).Result()
 }
 
 func personalZaloNoticeKey(key string) []byte {
@@ -170,6 +209,9 @@ func NewPersonalZaloSessionNoticeCheckHandler(cfg *config.Config) gin.HandlerFun
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 4*time.Second)
 		defer cancel()
 		allowed, err := claims.Check.allowed(ctx, cfg)
+		if err == nil && allowed {
+			allowed, err = claims.Check.reserve(ctx)
+		}
 		switch {
 		case err != nil:
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "notice_check_unavailable"})

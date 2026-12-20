@@ -673,12 +673,14 @@ func (z *ZaloOAAdapter) SendTextMessage(ctx context.Context, conversationID stri
 			"message":   map[string]interface{}{"text": chunk},
 		}
 		if err := z.sendCSPayload(ctx, payload); err != nil {
+			if i > 0 {
+				return fmt.Errorf("zalo send message chunk %d/%d failed: %w: %w", i+1, len(chunks), ErrPartiallySent, err)
+			}
 			if len(chunks) > 1 {
 				return fmt.Errorf("zalo send message chunk %d/%d failed: %w", i+1, len(chunks), err)
 			}
 			return err
 		}
-		ctx = replyUnderway(ctx)
 	}
 	return nil
 }
@@ -1150,12 +1152,14 @@ func (z *ZaloOAAdapter) SendTrackedGroupTextMessage(ctx context.Context, groupID
 		}
 		id, err := z.sendGroupPayload(ctx, groupID, payload)
 		if err != nil {
+			if i > 0 {
+				return "", fmt.Errorf("zalo send group message chunk %d/%d failed: %w: %w", i+1, len(chunks), ErrPartiallySent, err)
+			}
 			if len(chunks) > 1 {
 				return "", fmt.Errorf("zalo send group message chunk %d/%d failed: %w", i+1, len(chunks), err)
 			}
 			return "", err
 		}
-		ctx = replyUnderway(ctx)
 		messageID = id
 	}
 	return messageID, nil

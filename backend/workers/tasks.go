@@ -2233,7 +2233,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 				// A turn that will run again records its case or hands
 				// over then: only its last attempt falls back to staff.
-				if taskErr != nil && !isLastAttempt(ctx) {
+				if taskErr != nil && !errors.Is(taskErr, asynq.SkipRetry) && !isLastAttempt(ctx) {
 					return
 				}
 				bg := context.WithoutCancel(ctx)
@@ -3843,6 +3843,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		if errors.Is(sendErr, channels.ErrSendNoLongerAllowed) {
 			return nil
+		}
+		if errors.Is(sendErr, channels.ErrPartiallySent) {
+			// Part of the reply is in the chat: a retry would repeat it.
+			return fmt.Errorf("failed to send the rest of a reply to Zalo: %w: %w", sendErr, asynq.SkipRetry)
 		}
 		if sendErr != nil {
 			return fmt.Errorf("failed to send reply to Zalo: %w", sendErr)

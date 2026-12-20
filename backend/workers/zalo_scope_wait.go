@@ -234,6 +234,9 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 		if errors.Is(err, channels.ErrSendNoLongerAllowed) {
 			return nil
 		}
+		if errors.Is(err, channels.ErrPartiallySent) {
+			return fmt.Errorf("send the rest of a Zalo scope wait reply: %w: %w", err, asynq.SkipRetry)
+		}
 		if err != nil {
 			return fmt.Errorf("send Zalo scope wait reply: %w", err)
 		}

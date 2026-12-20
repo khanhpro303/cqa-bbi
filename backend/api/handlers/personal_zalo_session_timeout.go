@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,9 +33,10 @@ const personalZaloGoodbyePendingTTL = 30 * time.Minute
 
 // closeIdlePersonalZaloSession deletes the session key only when it still
 // holds this session and nobody has used it since the task was scheduled. In
-// the same step it marks the session's goodbye pending (KEYS[2]), so a retry
-// of a goodbye that could not be sent finds it, and a newer session (the key
-// holding another session) makes it obsolete.
+// the same step it marks the session's goodbye pending (KEYS[2], one marker
+// per chat session key, ARGV[4] = session ID and idle cutoff), so a retry of
+// a goodbye that could not be sent finds it, and a newer session (open, or
+// closed with its own goodbye) makes it obsolete.
 // 1 = closed now, 0 = already gone or replaced, -1 = still in use.
 var closeIdlePersonalZaloSession = redis.NewScript(`
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then
@@ -45,35 +47,66 @@ if redis.call('PTTL', KEYS[1]) > tonumber(ARGV[2]) then
 end
 redis.call('DEL', KEYS[1])
 if KEYS[2] then
-	redis.call('SET', KEYS[2], ARGV[1], 'PX', ARGV[3])
+	redis.call('SET', KEYS[2], ARGV[4], 'PX', ARGV[3])
 end
 return 1
 `)
 
+// clearPersonalZaloGoodbye removes the pending marker only while it is still
+// this session's: a newer session's goodbye keeps its own.
+var clearPersonalZaloGoodbye = redis.NewScript(`
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+	return redis.call('DEL', KEYS[1])
+end
+return 0
+`)
+
+// personalZaloGoodbyePendingKey is one marker per chat session key: the
+// latest closed session's goodbye replaces an older one's.
 func personalZaloGoodbyePendingKey(payload workers.PersonalZaloSessionTimeoutPayload) string {
-	digest := sha256.Sum256([]byte(payload.SessionKey + "\x00" + payload.SessionID))
+	digest := sha256.Sum256([]byte(payload.SessionKey))
 	return "personal_zalo_goodbye_pending:" + hex.EncodeToString(digest[:])
 }
 
-// personalZaloGoodbyeStillPending: the session this goodbye closes is still
-// the chat's last one (its goodbye pending, no newer session under its key).
-// A Redis error is returned as such.
-func personalZaloGoodbyeStillPending(ctx context.Context, payload workers.PersonalZaloSessionTimeoutPayload) (bool, error) {
+// personalZaloGoodbyePendingValue names the closed session and the idle
+// cutoff fixed when it closed, so a retry later still treats a staff reply
+// written after that cutoff as an answer.
+func personalZaloGoodbyePendingValue(payload workers.PersonalZaloSessionTimeoutPayload, closedAt time.Time) string {
+	idleSince := closedAt.Add(-time.Duration(payload.TimeoutMinutes) * time.Minute)
+	return payload.SessionID + "\x00" + strconv.FormatInt(idleSince.UnixMilli(), 10)
+}
+
+// personalZaloGoodbyePending returns the idle cutoff of this session's
+// goodbye while it is still the chat's latest (pending, and no session open
+// under its key). A Redis error is returned as such.
+func personalZaloGoodbyePending(ctx context.Context, payload workers.PersonalZaloSessionTimeoutPayload) (time.Time, bool, error) {
 	if db.RedisClient == nil {
-		return false, errors.New("Redis is required for personal Zalo session goodbyes")
+		return time.Time{}, false, errors.New("Redis is required for personal Zalo session goodbyes")
 	}
 	pending, err := db.RedisClient.Get(ctx, personalZaloGoodbyePendingKey(payload)).Result()
-	if errors.Is(err, redis.Nil) || (err == nil && pending != payload.SessionID) {
-		return false, nil
+	if errors.Is(err, redis.Nil) {
+		return time.Time{}, false, nil
 	}
 	if err != nil {
-		return false, err
+		return time.Time{}, false, err
+	}
+	sessionID, cutoff, found := strings.Cut(pending, "\x00")
+	millis, parseErr := strconv.ParseInt(cutoff, 10, 64)
+	if !found || parseErr != nil || sessionID != payload.SessionID {
+		return time.Time{}, false, nil
 	}
 	_, err = db.RedisClient.Get(ctx, payload.SessionKey).Result()
 	if errors.Is(err, redis.Nil) {
-		return true, nil
+		return time.UnixMilli(millis), true, nil
 	}
-	return false, err
+	return time.Time{}, false, err
+}
+
+// personalZaloGoodbyeStillPending: the session this goodbye closes is still
+// the chat's last one.
+func personalZaloGoodbyeStillPending(ctx context.Context, payload workers.PersonalZaloSessionTimeoutPayload) (bool, error) {
+	_, pending, err := personalZaloGoodbyePending(ctx, payload)
+	return pending, err
 }
 
 // personalZaloTimeoutNoticeWanted reports whether this turn's session should
@@ -122,20 +155,26 @@ func HandlePersonalZaloSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc 
 			return nil
 		}
 		pendingKey := personalZaloGoodbyePendingKey(payload)
-		closed, err := closeIdlePersonalZaloSession.Run(ctx, db.RedisClient, []string{payload.SessionKey, pendingKey},
-			payload.SessionID, personalZaloTimeoutGrace.Milliseconds(), personalZaloGoodbyePendingTTL.Milliseconds()).Int()
+		_, err := closeIdlePersonalZaloSession.Run(ctx, db.RedisClient, []string{payload.SessionKey, pendingKey},
+			payload.SessionID, personalZaloTimeoutGrace.Milliseconds(), personalZaloGoodbyePendingTTL.Milliseconds(),
+			personalZaloGoodbyePendingValue(payload, time.Now())).Int()
 		if err != nil {
 			return fmt.Errorf("close idle personal Zalo session: %w", err)
 		}
-		if closed != 1 {
-			// Already closed: by this task's earlier try (its goodbye is
-			// still pending), or by a keyword, a handover or a newer session.
-			pending, err := personalZaloGoodbyeStillPending(ctx, payload)
-			if err != nil || !pending {
-				return err
-			}
+		// Closed now or by this task's earlier try: the goodbye is pending
+		// with the idle cutoff fixed at the close. Closed by a keyword, a
+		// handover or a newer session: nothing is pending for it.
+		idleSince, pending, err := personalZaloGoodbyePending(ctx, payload)
+		if err != nil {
+			return fmt.Errorf("read the pending personal Zalo goodbye: %w", err)
 		}
-		done := func() { _ = db.RedisClient.Del(context.WithoutCancel(ctx), pendingKey).Err() }
+		if !pending {
+			return nil
+		}
+		marker := payload.SessionID + "\x00" + strconv.FormatInt(idleSince.UnixMilli(), 10)
+		done := func() {
+			_ = clearPersonalZaloGoodbye.Run(context.WithoutCancel(ctx), db.RedisClient, []string{pendingKey}, marker).Err()
+		}
 		text, err := personalZaloTimeoutNoticeText(ctx, cfg, payload)
 		if err != nil {
 			return fmt.Errorf("personal Zalo session goodbye: %w", err)
@@ -155,7 +194,8 @@ func HandlePersonalZaloSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc 
 				return nil
 			}
 		}
-		status, err := sendPersonalZaloSessionNotice(ctx, cfg, payload, text)
+		status, err := sendPersonalZaloSessionNoticeAt(ctx, cfg, payload, text, idleSince,
+			personalZaloSessionTimeoutNotice(payload, text))
 		if err != nil {
 			// The goodbye stays pending: the task retries it.
 			return fmt.Errorf("personal Zalo session goodbye not sent: %w", err)
@@ -231,14 +271,6 @@ func claimPersonalZaloGroupTimeoutNotice(ctx context.Context, payload workers.Pe
 	claimed, err := claimPersonalZaloGroupGoodbye.Run(ctx, db.RedisClient,
 		[]string{"personal_zalo_timeout_notice:" + hex.EncodeToString(digest[:])}, payload.SessionID, window.Milliseconds()).Int()
 	return claimed == 1, err
-}
-
-// sendPersonalZaloSessionNotice asks the gateway to post text in the chat.
-// The gateway skips it when the chat is busy again or staff have answered by
-// hand since the session went idle.
-func sendPersonalZaloSessionNotice(ctx context.Context, cfg *config.Config, payload workers.PersonalZaloSessionTimeoutPayload, text string) (string, error) {
-	idleSince := time.Now().Add(-time.Duration(payload.TimeoutMinutes) * time.Minute)
-	return sendPersonalZaloSessionNoticeAt(ctx, cfg, payload, text, idleSince, personalZaloSessionTimeoutNotice(payload, text))
 }
 
 // sendPersonalZaloSessionNoticeAt posts a delayed message. check is the

@@ -10,6 +10,11 @@ import (
 // decided earlier: the caller drops the message instead of failing.
 var ErrSendNoLongerAllowed = errors.New("the chat no longer allows this send")
 
+// ErrPartiallySent means a long message failed after some of its chunks
+// reached Zalo: retrying the whole message would send those chunks again,
+// so the caller must not retry it.
+var ErrPartiallySent = errors.New("part of the message was already delivered")
+
 // SendRecheck is the live check a caller ran right before a send. False
 // means the send must not go out; an error means the check could not be
 // read, so the caller retries rather than send unchecked.
@@ -25,16 +30,6 @@ func WithSendRecheck(ctx context.Context, check SendRecheck) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, sendRecheckKey{}, check)
-}
-
-// replyUnderway drops the check for the rest of one message once its first
-// chunk was delivered: the reply is finished rather than cut off (a cut-off
-// reply would also be retried from the start and sent twice).
-func replyUnderway(ctx context.Context) context.Context {
-	if ctx.Value(sendRecheckKey{}) == nil {
-		return ctx
-	}
-	return context.WithValue(ctx, sendRecheckKey{}, SendRecheck(nil))
 }
 
 // recheckBeforeResend runs the attached check, if any.

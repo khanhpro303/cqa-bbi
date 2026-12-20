@@ -360,7 +360,16 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed f
 		return stopped(fmt.Errorf("renew the order draft claim: %w", renewed.Error))
 	}
 	if renewed.RowsAffected != 1 {
-		return notClaimable, ErrNotClaimable
+		// MySQL counts changed rows: a renewal in the claim's own
+		// millisecond changes nothing. Only a draft no longer executing
+		// (closed by the sweep) stops the write.
+		var current models.OrderAction
+		if err := db.DB.WithContext(ctx).Select("status").Take(&current, "id = ?", action.ID).Error; err != nil {
+			return stopped(fmt.Errorf("read the order draft claim: %w", err))
+		}
+		if current.Status != StatusExecuting {
+			return notClaimable, ErrNotClaimable
+		}
 	}
 	endpoint, body := orderWriteRequest(action, body)
 	raw, err := writer.WriteJSON(writeCtx, "POST", endpoint, body)
