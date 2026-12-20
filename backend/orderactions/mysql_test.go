@@ -196,7 +196,7 @@ func TestCommitRechecksAuthorityBeforeTheWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	failing := func(context.Context) (bool, error) { return false, errors.New("injected database error") }
-	if _, err := Commit(context.Background(), unread.ID, "u", writer, failing); err == nil || errors.Is(err, ErrNoLongerAllowed) {
+	if _, err := Commit(context.Background(), unread.ID, "u", writer, failing); !errors.Is(err, ErrHandedBack) || errors.Is(err, ErrNoLongerAllowed) {
 		t.Fatalf("unreadable authority: %v", err)
 	}
 	var after models.OrderAction
@@ -209,6 +209,39 @@ func TestCommitRechecksAuthorityBeforeTheWrite(t *testing.T) {
 	}
 	if outcome, err := Commit(context.Background(), unread.ID, "u", writer, allowCommit); err != nil || outcome.Status != StatusDone || writer.calls != 1 {
 		t.Fatalf("next confirmation: %+v %v writes=%d", outcome, err, writer.calls)
+	}
+}
+
+// A draft saved while another draft of the chat was claimed replaces it.
+// When the claimed draft's authority cannot be read, it is superseded, not
+// pending again: it can never be confirmed once the newer draft is handled.
+func TestUnreadableAuthorityNeverRevivesAReplacedDraft(t *testing.T) {
+	testDatabase(t)
+	ctx := context.Background()
+	claimed := draft(t, KindCreate)
+	var newer *models.OrderAction
+	failing := func(context.Context) (bool, error) {
+		newer = draft(t, KindCreate) // the customer asks for a new draft meanwhile
+		return false, errors.New("injected database error")
+	}
+	writer := &fakeWriter{response: `{"code":200,"message":"Success","data":{"id":25460,"MA_HOA_DON":"CQA-260101-ABCDEF"}}`}
+	if _, err := Commit(ctx, claimed.ID, "u", writer, failing); err == nil || errors.Is(err, ErrHandedBack) || errors.Is(err, ErrNoLongerAllowed) {
+		t.Fatalf("unreadable authority after a newer draft: %v", err)
+	}
+	if writer.calls != 0 || status(t, claimed.ID) != StatusSuperseded {
+		t.Fatalf("replaced draft: writes=%d status=%s", writer.calls, status(t, claimed.ID))
+	}
+	if pending, ok := Pending(ctx, "tenant", "zalo_session:c:u"); !ok || pending.ID != newer.ID {
+		t.Fatalf("pending draft = %+v %v, want the newer one", pending, ok)
+	}
+	if !Decline(ctx, newer.ID, "u") {
+		t.Fatal("decline the newer draft")
+	}
+	if pending, ok := Pending(ctx, "tenant", "zalo_session:c:u"); ok {
+		t.Fatalf("a replaced draft is pending again: %+v", pending)
+	}
+	if _, err := Commit(ctx, claimed.ID, "u", writer, allowCommit); !errors.Is(err, ErrNotClaimable) || writer.calls != 0 {
+		t.Fatalf("replaced draft confirmed: %v writes=%d", err, writer.calls)
 	}
 }
 

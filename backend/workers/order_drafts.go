@@ -59,14 +59,9 @@ func readOAOrderPaymentReport(ctx context.Context, chat orderactions.PaymentRepo
 	}
 	// ERP on and order_create in the sender's own scope: checked now and
 	// again by orderactions around every Cloudify read and the write.
-	chat.Allowed = func(context.Context) (bool, error) {
-		settings := loadTenantSettings(chat.TenantID, "erp_integration_active", "erp_api_url")
-		if flag, configured := settings["erp_integration_active"]; configured {
-			if flag.ValuePlain != "true" {
-				return false, nil
-			}
-		} else if strings.TrimSpace(settings["erp_api_url"].ValuePlain) == "" {
-			return false, nil
+	chat.Allowed = func(ctx context.Context) (bool, error) {
+		if on, err := publicERPActive(ctx, chat.TenantID); err != nil || !on {
+			return false, err
 		}
 		permissions := engine.ResolvePermissionsWithGroup(chat.TenantID, chat.SenderID, customerCode, "public", chat.CRMGroupID)
 		allowed, scope := orderactions.WriteScope(&permissions, orderactions.ResourceOrderCreate)
@@ -295,13 +290,8 @@ func currentOAGroupOrderDraftAllowed(ctx context.Context, channel models.Channel
 	default:
 		return false, nil
 	}
-	settings := loadTenantSettings(latest.TenantID, "erp_integration_active", "erp_api_url")
-	if flag, configured := settings["erp_integration_active"]; configured {
-		if flag.ValuePlain != "true" {
-			return false, nil
-		}
-	} else if strings.TrimSpace(settings["erp_api_url"].ValuePlain) == "" {
-		return false, nil
+	if on, err := publicERPActive(ctx, latest.TenantID); err != nil || !on {
+		return false, err
 	}
 	permissions, err := engine.ResolveCRMGroupERPPermissions(ctx, latest.TenantID, access.CRMGroupID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -317,6 +307,20 @@ func currentOAGroupOrderDraftAllowed(ctx context.Context, channel models.Channel
 	engine.LimitZaloGroupResources(&permissions)
 	allowed, scope := orderactions.WriteScope(&permissions, resource)
 	return allowed && scope == "own", nil
+}
+
+// publicERPActive reads the tenant's ERP switch for customer writes: the
+// integration flag, or a configured ERP URL where the flag was never saved.
+// A database error is returned as such, never as "off".
+func publicERPActive(ctx context.Context, tenantID string) (bool, error) {
+	settings, err := readTenantSettings(ctx, tenantID, "erp_integration_active", "erp_api_url")
+	if err != nil {
+		return false, err
+	}
+	if flag, configured := settings["erp_integration_active"]; configured {
+		return flag.ValuePlain == "true", nil
+	}
+	return strings.TrimSpace(settings["erp_api_url"].ValuePlain) != "", nil
 }
 
 func sameOAOrderCustomerCode(left, right string) bool {

@@ -199,8 +199,11 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 			}
 			defer engine.ReleaseSessionLock(context.WithoutCancel(ctx), lockKey, token)
 		}
-		replied, err := zaloStaffReplied(ctx, payload.SentAtMS, keys)
-		if err != nil || replied {
+		// The chat is read now, not when the wait started, as on every
+		// surface. Then the guest's session and, last before the send, the
+		// staff reply mark: a reply that lands meanwhile still stops it.
+		channel, creds, ok, err := zaloScopeWaitChat(ctx, cfg, payload)
+		if err != nil || !ok {
 			return err
 		}
 		if guestKey != "" {
@@ -209,10 +212,8 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 				return err
 			}
 		}
-		// The last check before sending, as on every surface: the chat is
-		// read now, not when the wait started.
-		channel, creds, ok, err := zaloScopeWaitChat(ctx, cfg, payload)
-		if err != nil || !ok {
+		replied, err := zaloStaffReplied(ctx, payload.SentAtMS, keys)
+		if err != nil || replied {
 			return err
 		}
 		adapter := zalotoken.NewAdapter(channel.ID, creds, cfg.EncryptionKey)

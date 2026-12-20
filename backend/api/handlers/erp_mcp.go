@@ -214,7 +214,9 @@ func ERPMCP(c *gin.Context) {
 	var turn mcpTurn
 	var callArgs map[string]json.RawMessage
 	reply := func(result gin.H) {
-		if req.Method == "tools/call" && toolStatus != "blocked" && !turn.invalid {
+		// A turn refused or not readable now gets its error alone: no
+		// guide or memory rides on a tool it could not use.
+		if req.Method == "tools/call" && toolStatus != "blocked" && !turn.invalid && !turn.unavailable {
 			result = withJITGuides(c.Request.Context(), tenantID, agentType, permissionToken, turn.permissions, toolName, result)
 			if failed, _ := result["isError"].(bool); !failed {
 				result = withJITMemories(c.Request.Context(), permissionToken, turn.permissions, toolName, callArgs, result)

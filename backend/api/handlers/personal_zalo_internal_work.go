@@ -132,14 +132,15 @@ func personalZaloInternalWorkChannel(ctx context.Context, channel models.Channel
 		if err != nil || !enabled {
 			return latest, false, err
 		}
-		settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, "chatbot_active")
-		if err != nil || !personalZaloChatbotMasterEnabled(settings) {
-			return latest, false, err
-		}
 		approved, err := personalZaloThreadApproved(ctx, req)
 		if err != nil || !approved {
 			return latest, false, err
 		}
+	}
+	// The tenant's master switch stops every bot, Chatbot and Internbot alike.
+	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, "chatbot_active")
+	if err != nil || !personalZaloChatbotMasterEnabled(settings) {
+		return latest, false, err
 	}
 	if latest.ID != channel.ID || latest.ExternalID != channel.ExternalID {
 		return latest, false, nil

@@ -17,7 +17,9 @@ import (
 // personalZaloProductDefectReport builds the report and returns the photos
 // attached to it, for finishPersonalZaloCasePhotos once it is saved. source
 // is the bot that took the turn ("personal_zalo" Chatbot or "internbot", of
-// that Internbot version); Internbot reports go to its supervisor only.
+// that Internbot version); Internbot reports go to its supervisor only. In a
+// group with no customer to file under (any more) it returns
+// customercases.ErrGroupScopeChanged before any photo is chosen.
 func personalZaloProductDefectReport(ctx context.Context, req personalZaloChatbotRequest, channel models.Channel, identity personalZaloERPIdentity, source, version, chat string) (customercases.Report, []personalZaloCasePhoto, error) {
 	report := customercases.Report{
 		TenantID: req.TenantID, ChannelID: channel.ID, SubjectType: "user", SubjectID: req.SenderID,
@@ -30,17 +32,18 @@ func personalZaloProductDefectReport(ctx context.Context, req personalZaloChatbo
 	if req.ThreadType == personalZaloThreadGroup {
 		// A group's defect is the group's case, under the group's mã KH from
 		// the sender's shared group access, as on the OA. Without that pin
-		// the report stays a user report, which a group refuses below; a
-		// database error retries the turn.
+		// nothing is filed; a database error retries the turn.
 		report.ZaloGroupID, report.ChatGroup = req.ThreadID, req.SourceName
-		if a := req.groupAccess; a != nil && identity.CRMGroupID != "" && a.CRMGroupID == identity.CRMGroupID {
-			serving := func(ctx context.Context) (bool, error) {
-				_, ok, err := personalGroupDefectChannel(ctx, source, version, channel, req)
-				return ok, err
-			}
-			if err := report.FileUnderGroup(ctx, *a, req.ThreadID, serving); err != nil && !errors.Is(err, customercases.ErrGroupScopeChanged) {
-				return customercases.Report{}, nil, err
-			}
+		a := req.groupAccess
+		if a == nil || identity.CRMGroupID == "" || a.CRMGroupID != identity.CRMGroupID {
+			return customercases.Report{}, nil, customercases.ErrGroupScopeChanged
+		}
+		serving := func(ctx context.Context) (bool, error) {
+			_, ok, err := personalGroupDefectChannel(ctx, source, version, channel, req)
+			return ok, err
+		}
+		if err := report.FileUnderGroup(ctx, *a, req.ThreadID, serving); err != nil {
+			return customercases.Report{}, nil, err
 		}
 	}
 	// The archive of a personal Zalo chat has no sender ids and lags
@@ -147,6 +150,10 @@ func handlePersonalZaloProductDefect(c *gin.Context, ctx context.Context, cfg *c
 		return true
 	}
 	report, photos, err := personalZaloProductDefectReport(ctx, req, latest, identity, "personal_zalo", "", chat)
+	if errors.Is(err, customercases.ErrGroupScopeChanged) {
+		c.Status(http.StatusNoContent)
+		return true
+	}
 	if err != nil {
 		c.Status(http.StatusServiceUnavailable)
 		return true
@@ -248,6 +255,9 @@ func (ai personalZaloAI) handleInternbotProductDefect(c *gin.Context, ctx contex
 		return true, http.StatusNoContent
 	}
 	report, photos, err := personalZaloProductDefectReport(ctx, req, latest, identity, "internbot", mode.Version, chat)
+	if errors.Is(err, customercases.ErrGroupScopeChanged) {
+		return true, http.StatusNoContent
+	}
 	if err != nil {
 		return true, http.StatusServiceUnavailable
 	}

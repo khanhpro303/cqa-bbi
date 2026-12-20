@@ -132,10 +132,21 @@ func ConfirmReportedPayment(ctx context.Context, chat PaymentReportChat, code, e
 	if err != nil || consumed != 1 {
 		return paymentConfirmationUnavailable, true
 	}
-	return commitPaymentApproval(ctx, chat, action, order.ID, order.Code, writer), true
+	reply, handedBack := commitPaymentApproval(ctx, chat, action, order.ID, order.Code, writer)
+	if handedBack {
+		// Nothing was written and the approval is pending again: the offer
+		// comes back for the rest of its life, unless a newer one replaced it.
+		if ttl := DraftTTL - time.Since(offer.OfferedAt); ttl > 0 {
+			db.RedisClient.SetNX(context.WithoutCancel(ctx), key, raw, ttl)
+		}
+	}
+	return reply, true
 }
 
-func commitPaymentApproval(ctx context.Context, chat PaymentReportChat, source models.OrderAction, orderID int64, orderCode string, writer Writer) string {
+// commitPaymentApproval reports handedBack when the requester's authority
+// could not be read before the write: nothing was written and the approval
+// is pending again (ErrHandedBack).
+func commitPaymentApproval(ctx context.Context, chat PaymentReportChat, source models.OrderAction, orderID int64, orderCode string, writer Writer) (string, bool) {
 	// One durable approval action per originally held create. Use a separate
 	// work key so this approval never replaces a live chat's ordinary draft.
 	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("zalo-payment-approval:"+source.ID)).String()
@@ -149,11 +160,11 @@ func commitPaymentApproval(ctx context.Context, chat PaymentReportChat, source m
 	}
 	database := db.DB.WithContext(ctx)
 	if err := database.Clauses(clause.OnConflict{DoNothing: true}).Create(&approval).Error; err != nil {
-		return paymentConfirmationUnavailable
+		return paymentConfirmationUnavailable, false
 	}
 	if err := database.Take(&approval, "id = ?", id).Error; err != nil || approval.OrderID != orderID ||
 		approval.OrderCode != orderCode || approval.CustomerERPMA != source.CustomerERPMA {
-		return paymentConfirmationUnavailable
+		return paymentConfirmationUnavailable, false
 	}
 	switch approval.Status {
 	case StatusPending:
@@ -167,25 +178,27 @@ func commitPaymentApproval(ctx context.Context, chat PaymentReportChat, source m
 		reset := database.Model(&models.OrderAction{}).Where("id = ? AND status = ?", approval.ID, approval.Status).
 			Updates(map[string]any{"status": StatusPending, "expires_at": now.Add(DraftTTL), "error": ""})
 		if reset.Error != nil || reset.RowsAffected != 1 {
-			return paymentConfirmationUnavailable
+			return paymentConfirmationUnavailable, false
 		}
 	case StatusDone:
-		return fmt.Sprintf("Dạ đơn %s đang chờ duyệt lại trên Cloudify. Anh/chị liên hệ nhân viên để kiểm tra giúp em ạ.", orderCode)
+		return fmt.Sprintf("Dạ đơn %s đang chờ duyệt lại trên Cloudify. Anh/chị liên hệ nhân viên để kiểm tra giúp em ạ.", orderCode), false
 	default:
 		// In particular, a timed-out or unverified write is never retried.
 		if message := ConfirmedDraftReply(approval); message != "" {
-			return message
+			return message, false
 		}
-		return paymentConfirmationUnavailable
+		return paymentConfirmationUnavailable, false
 	}
 	outcome, err := Commit(ctx, approval.ID, approval.ZaloUserID, writer, func(ctx context.Context) (bool, error) {
 		return paymentChatCurrent(ctx, chat)
 	})
-	if errors.Is(err, ErrNoLongerAllowed) {
-		return ""
+	switch {
+	case errors.Is(err, ErrNoLongerAllowed):
+		return "", false
+	case errors.Is(err, ErrHandedBack):
+		return PaymentCheckUnavailable, true
+	case err != nil:
+		return paymentConfirmationUnavailable, false
 	}
-	if err != nil {
-		return paymentConfirmationUnavailable
-	}
-	return outcome.Message
+	return outcome.Message, false
 }
