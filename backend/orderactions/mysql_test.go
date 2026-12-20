@@ -215,6 +215,8 @@ func TestCommitRechecksAuthorityBeforeTheWrite(t *testing.T) {
 // A draft saved while another draft of the chat was claimed replaces it.
 // When the claimed draft's authority cannot be read, it is superseded, not
 // pending again: it can never be confirmed once the newer draft is handled.
+// No clock decides it: the newer draft here carries an older timestamp, as
+// if saved by a process whose clock lags.
 func TestUnreadableAuthorityNeverRevivesAReplacedDraft(t *testing.T) {
 	testDatabase(t)
 	ctx := context.Background()
@@ -222,6 +224,10 @@ func TestUnreadableAuthorityNeverRevivesAReplacedDraft(t *testing.T) {
 	var newer *models.OrderAction
 	failing := func(context.Context) (bool, error) {
 		newer = draft(t, KindCreate) // the customer asks for a new draft meanwhile
+		if err := db.DB.Model(&models.OrderAction{}).Where("id = ?", newer.ID).
+			Update("created_at", claimed.CreatedAt.Add(-time.Minute)).Error; err != nil {
+			t.Fatal(err)
+		}
 		return false, errors.New("injected database error")
 	}
 	writer := &fakeWriter{response: `{"code":200,"message":"Success","data":{"id":25460,"MA_HOA_DON":"CQA-260101-ABCDEF"}}`}
@@ -242,6 +248,23 @@ func TestUnreadableAuthorityNeverRevivesAReplacedDraft(t *testing.T) {
 	}
 	if _, err := Commit(ctx, claimed.ID, "u", writer, allowCommit); !errors.Is(err, ErrNotClaimable) || writer.calls != 0 {
 		t.Fatalf("replaced draft confirmed: %v writes=%d", err, writer.calls)
+	}
+
+	// The chat's current draft shares its timestamp with an older one: it
+	// is handed back pending all the same, and a draft saved after the
+	// hand-back supersedes it as usual.
+	older := draft(t, KindCreate)
+	current := draft(t, KindCreate)
+	if err := db.DB.Model(&models.OrderAction{}).Where("id = ?", older.ID).Update("created_at", current.CreatedAt).Error; err != nil {
+		t.Fatal(err)
+	}
+	unreadable := func(context.Context) (bool, error) { return false, errors.New("injected database error") }
+	if _, err := Commit(ctx, current.ID, "u", writer, unreadable); !errors.Is(err, ErrHandedBack) || status(t, current.ID) != StatusPending {
+		t.Fatalf("current draft after an unreadable authority: %v status=%s", err, status(t, current.ID))
+	}
+	later := draft(t, KindCreate)
+	if status(t, current.ID) != StatusSuperseded || status(t, later.ID) != StatusPending {
+		t.Fatalf("after a later draft: current=%s later=%s", status(t, current.ID), status(t, later.ID))
 	}
 }
 
