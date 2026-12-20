@@ -50,8 +50,8 @@ func TestCurrentOAGroupOrderDraftAllowedMySQL(t *testing.T) {
 	assert := func(want bool, label string) {
 		t.Helper()
 		arrival, _ := engine.ResolveZaloGroupAccess(t.Context(), channel, group.ZaloGroupID, customer.ZaloUserID)
-		if got := currentOAGroupOrderDraftAllowed(context.Background(), channel, draft, arrival); got != want {
-			t.Fatalf("%s: allowed=%t, want %t", label, got, want)
+		if got, err := currentOAGroupOrderDraftAllowed(context.Background(), channel, draft, arrival); err != nil || got != want {
+			t.Fatalf("%s: allowed=%t err=%v, want %t", label, got, err, want)
 		}
 	}
 	timeout := func(want bool) {
@@ -101,14 +101,17 @@ func TestCurrentOAGroupOrderDraftAllowedMySQL(t *testing.T) {
 	// write: the confirmation's authority is gone even if the draft's code
 	// is still among them.
 	arrival, err := engine.ResolveZaloGroupAccess(t.Context(), channel, group.ZaloGroupID, customer.ZaloUserID)
-	if err != nil || !currentOAGroupOrderDraftAllowed(t.Context(), channel, draft, arrival) {
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := currentOAGroupOrderDraftAllowed(t.Context(), channel, draft, arrival); err != nil || !ok {
 		t.Fatalf("confirmation arriving now: %v", err)
 	}
 	if _, err := db.SetGroupCustomerCodes(testDB, tenant, group.ID, []string{"OTHER", code}, "OTHER"); err != nil {
 		t.Fatal(err)
 	}
-	if currentOAGroupOrderDraftAllowed(t.Context(), channel, draft, arrival) {
-		t.Fatal("a confirmation kept the authority it arrived with across a CRM edit")
+	if ok, err := currentOAGroupOrderDraftAllowed(t.Context(), channel, draft, arrival); err != nil || ok {
+		t.Fatalf("a confirmation kept the authority it arrived with across a CRM edit (err=%v)", err)
 	}
 	if _, err := db.SetGroupCustomerCodes(testDB, tenant, group.ID, []string{code}, code); err != nil {
 		t.Fatal(err)

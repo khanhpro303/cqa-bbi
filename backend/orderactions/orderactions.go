@@ -208,7 +208,10 @@ type Outcome struct {
 var ErrNotClaimable = errors.New("order draft is not pending")
 
 // ErrNoLongerAllowed means the chat lost its right to write the draft while
-// Commit read Cloudify. Nothing was written and the draft is declined.
+// Commit read Cloudify. Nothing was written and the draft is declined. When
+// that right could not be read (a database error), Commit hands the draft
+// back instead (pending, as it was) and returns the error: nothing was
+// written and the next confirmation tries again.
 var ErrNoLongerAllowed = errors.New("order draft no longer allowed")
 
 // Commit claims the draft (pending → executing, exactly once) and writes it to
@@ -221,7 +224,7 @@ var ErrNoLongerAllowed = errors.New("order draft no longer allowed")
 // (debt, order family), before showing anything they returned and
 // immediately before the write, so neither rests on authority read before a
 // slow round trip.
-func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed func(context.Context) bool) (Outcome, error) {
+func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed func(context.Context) (bool, error)) (Outcome, error) {
 	if allowed == nil {
 		return Outcome{}, errors.New("commit needs a live authority check")
 	}
@@ -247,16 +250,25 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed f
 	}
 
 	// The chat may lose its authority while Cloudify is read: nothing read
-	// is shown, and nothing is written, after that.
-	declined := func() (Outcome, error) {
+	// is shown, and nothing is written, after that. An authority that could
+	// not be read hands the draft back as it was loaded, for the next
+	// confirmation: nothing was written.
+	loaded := action
+	stopped := func(err error) (Outcome, error) {
+		if err != nil {
+			if released := unclaim(context.WithoutCancel(ctx), loaded); released != nil {
+				return Outcome{}, fmt.Errorf("recheck the chat's authority: %w (hand the draft back: %v)", err, released)
+			}
+			return Outcome{}, fmt.Errorf("recheck the chat's authority: %w", err)
+		}
 		finish(context.WithoutCancel(ctx), action, StatusDeclined, "", "", "chat authority changed before the write")
 		return Outcome{Status: StatusDeclined, OrderCode: action.OrderCode}, ErrNoLongerAllowed
 	}
 	if action.Kind == KindApprove {
 		status, message := verifyApprovalDebt(ctx, action)
 		if status != "" {
-			if !allowed(ctx) {
-				return declined()
+			if ok, err := allowed(ctx); err != nil || !ok {
+				return stopped(err)
 			}
 			finish(context.WithoutCancel(ctx), action, status, action.OrderCode, "", status)
 			return Outcome{Status: status, OrderCode: action.OrderCode, Message: message}, nil
@@ -283,8 +295,8 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed f
 		}
 		release, err := allocateSupplementOrder(ctx, &action, body, parentCode, writer, now)
 		if err != nil {
-			if !allowed(ctx) {
-				return declined()
+			if ok, checkErr := allowed(ctx); checkErr != nil || !ok {
+				return stopped(checkErr)
 			}
 			status, message := StatusFamilyChanged, supplementOrderChangedText
 			if errors.Is(err, cloudifyorders.ErrOrderFamilyPending) {
@@ -295,8 +307,8 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed f
 		}
 		defer release()
 	}
-	if !allowed(ctx) {
-		return declined()
+	if ok, err := allowed(ctx); err != nil || !ok {
+		return stopped(err)
 	}
 	endpoint, body := orderWriteRequest(action, body)
 	raw, err := writer.WriteJSON(writeCtx, "POST", endpoint, body)
@@ -366,6 +378,15 @@ func validApprovalResponse(raw []byte, action models.OrderAction) bool {
 		want = ApprovalStatusPending
 	}
 	return response.Data.ApprovalStatus == want
+}
+
+// unclaim hands a claimed draft back exactly as Commit loaded it (pending,
+// unconfirmed, with its own order code and payload), before anything was
+// written to Cloudify.
+func unclaim(ctx context.Context, loaded models.OrderAction) error {
+	return db.DB.WithContext(ctx).Model(&models.OrderAction{}).
+		Where("id = ? AND status = ?", loaded.ID, StatusExecuting).
+		Updates(map[string]any{"status": StatusPending, "confirmed_at": nil, "order_code": loaded.OrderCode, "payload": loaded.Payload}).Error
 }
 
 func finish(ctx context.Context, action models.OrderAction, status, code, result, errText string) {

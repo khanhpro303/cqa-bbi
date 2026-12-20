@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
 )
 
 const personalZaloOrderReplyLimit = 1800
@@ -48,7 +49,7 @@ func personalZaloGroupIdentity(channel models.Channel, req personalZaloChatbotRe
 
 func personalZaloOrderIdentity(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) (personalZaloERPIdentity, error) {
 	if req.ThreadType == personalZaloThreadGroup {
-		access, err := engine.ResolveZaloGroupAccess(ctx, channel, req.ThreadID, req.SenderID)
+		access, err := personalZaloArrivalAccess(req)
 		if err != nil {
 			return personalZaloERPIdentity{}, err
 		}
@@ -325,21 +326,32 @@ func readPersonalZaloOrderReply(ctx context.Context, cfg *config.Config, req per
 			// ERP on and order_create in the requester's own scope: checked
 			// now and again by orderactions around every Cloudify read and
 			// the write.
-			Allowed: func(ctx context.Context) bool {
+			Allowed: func(ctx context.Context) (bool, error) {
 				settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID,
 					append([]string{"ai_agent_erp_token_" + identity.AgentType, "ai_agent_erp_token"}, erpActivationKeys...)...)
-				if err != nil || personalZaloERPAgentToken(settings, identity.AgentType) == "" || !erpActiveForRole(settings, identity.AgentType) {
-					return false
+				if err != nil {
+					return false, err
+				}
+				if personalZaloERPAgentToken(settings, identity.AgentType) == "" || !erpActiveForRole(settings, identity.AgentType) {
+					return false, nil
 				}
 				current, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
+				if errors.Is(err, errPersonalZaloGroupScopeChanged) {
+					return false, nil
+				}
 				if err != nil {
-					return false
+					return false, err
 				}
 				allowed, scope := orderactions.WriteScope(&current, resourceOrderCreate)
-				return allowed && scope == "own"
+				return allowed && scope == "own", nil
 			},
 		}
-		if !chat.Allowed(ctx) {
+		allowed, err := chat.Allowed(ctx)
+		if err != nil {
+			grant.turnID = "order-payment-report"
+			return orderactions.PaymentCheckUnavailable, grant, true
+		}
+		if !allowed {
 			return "", grant, false
 		}
 		grant.turnID = "order-payment-report"
@@ -501,7 +513,7 @@ func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req perso
 		}
 	}
 	// Commit rechecks the chat right before the write, after the slow reads.
-	outcome, err := orderactions.Commit(ctx, action.ID, req.SenderID, client, func(ctx context.Context) bool {
+	outcome, err := orderactions.Commit(ctx, action.ID, req.SenderID, client, func(ctx context.Context) (bool, error) {
 		return currentPersonalZaloOrderAllowed(ctx, req, identity, action, resource)
 	})
 	if errors.Is(err, orderactions.ErrNoLongerAllowed) {
@@ -605,40 +617,50 @@ func replyPersonalZaloInternbotOrder(c *gin.Context, cfg *config.Config, req per
 
 // Revalidate after every Cloudify read. A group identity alone does not
 // establish that the sender is still verified and belongs to the group.
-func currentPersonalZaloOrderAllowed(ctx context.Context, req personalZaloChatbotRequest, identity personalZaloERPIdentity, action *models.OrderAction, resource string) bool {
+func currentPersonalZaloOrderAllowed(ctx context.Context, req personalZaloChatbotRequest, identity personalZaloERPIdentity, action *models.OrderAction, resource string) (bool, error) {
 	approval := orderactions.IsApprovalKind(action.Kind)
 	// Re-resolve the live Chatbot channel. An Internbot channel cannot
 	// confirm an order, including a stale draft created before a mode switch.
+	// A database error is returned as such, never as "no".
 	channel, enabled, err := personalZaloChatbotChannel(ctx, req)
 	if err != nil || !enabled {
-		return false
+		return false, err
 	}
 	if approved, err := personalZaloThreadApproved(ctx, req); err != nil || !approved {
-		return false
+		return false, err
 	}
 	latest, err := personalZaloOrderIdentity(ctx, channel, req)
-	if err != nil || latest.OrderScope != identity.OrderScope || latest.AgentType != action.AgentType {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if latest.OrderScope != identity.OrderScope || latest.AgentType != action.AgentType {
+		return false, nil
 	}
 	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID,
 		append([]string{"chatbot_active", "ai_agent_erp_token_" + latest.AgentType, "ai_agent_erp_token"}, erpActivationKeys...)...)
-	if err != nil || !personalZaloChatbotMasterEnabled(settings) || personalZaloERPAgentToken(settings, latest.AgentType) == "" {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if !personalZaloChatbotMasterEnabled(settings) || personalZaloERPAgentToken(settings, latest.AgentType) == "" {
+		return false, nil
 	}
 	permission, err := resolvePersonalZaloIdentityPermissions(ctx, req, latest)
+	if errors.Is(err, errPersonalZaloGroupScopeChanged) || errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, err
 	}
 	if req.ThreadType == personalZaloThreadGroup {
 		allowed, err := personalZaloGroupAccessForSideEffect(ctx, channel, req)
 		if err != nil || !allowed || approval || !erpActiveForRole(settings, latest.AgentType) {
-			return false
+			return false, err
 		}
 		engine.LimitZaloGroupResources(&permission)
 	}
 	if !personalZaloOrderAllowed(&permission, resource, action.CustomerCode) ||
 		(approval && (!orderApprovalToolAllowed(&permission) || !erpActiveForRole(settings, latest.AgentType))) {
-		return false
+		return false, nil
 	}
-	return true
+	return true, nil
 }

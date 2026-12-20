@@ -1584,8 +1584,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					_, ok, err := engine.CurrentZaloGroupChannel(ctx, *matchedChannel, matchedGroup.ZaloGroupID)
 					return ok, err
 				}
-				if err := report.FileUnderGroup(ctx, groupAccess, matchedGroup.ZaloGroupID, serving); err != nil {
-					return fmt.Errorf("read CRM group for a group defect: %w", err)
+				err := report.FileUnderGroup(ctx, groupAccess, matchedGroup.ZaloGroupID, serving)
+				if errors.Is(err, customercases.ErrGroupScopeChanged) {
+					return nil
+				}
+				if err != nil {
+					return fmt.Errorf("file a group defect under its CRM group: %w", err)
 				}
 			}
 			casePhotos := customercases.ReportPhotos(complaintCtx, report, customercases.ArchivedChatText(ctx, photoChat),
@@ -1598,7 +1602,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				if err != nil {
 					return fmt.Errorf("recheck the group before a defect report: %w", err)
 				}
-				if !ok || !ZaloGroupDefectAllowed(ctx, cfg, latest, userText) {
+				if !ok {
+					return nil
+				}
+				allowed, err := ZaloGroupDefectAllowed(ctx, cfg, latest, userText)
+				if err != nil {
+					return err
+				}
+				if !allowed {
 					return nil
 				}
 				current, err := engine.ResolveZaloGroupAccess(ctx, latest, matchedGroup.ZaloGroupID, payload.Sender.ID)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -233,7 +234,12 @@ func ERPMCP(c *gin.Context) {
 	// in its signed permission token: list and serve only those tools.
 	turn = verifiedMCPTurn(tenantID, agentType, permissionToken)
 	if p := turn.permissions; p != nil && p.ZaloGroupID != "" && db.DB != nil && !p.DryRun {
-		if _, ok, err := liveZaloGroupGrant(c.Request.Context(), p, false); err != nil || !ok {
+		_, ok, err := liveZaloGroupGrant(c.Request.Context(), p, false)
+		switch {
+		case err != nil:
+			log.Printf("[erp-mcp] group grant check failed for group %s: %v", p.ZaloGroupID, err)
+			turn.unavailable = true
+		case !ok:
 			turn = mcpTurn{invalid: true}
 		}
 	}
@@ -324,6 +330,10 @@ func ERPMCP(c *gin.Context) {
 		}
 		if agents.ToolWrites(params.Name) && agents.SePayLangflowWritesBlocked(c.Request.Context(), turn.permissions) {
 			reply(erpMCPResult([]byte(`{"error":"sepay_read_only","message":"Lượt tra cứu SePay chỉ được đọc dữ liệu và trả lời trong cuộc trò chuyện này."}`), true))
+			return
+		}
+		if turn.unavailable {
+			reply(erpMCPResult([]byte(`{"error":"tool_unavailable","message":"Chưa dùng được công cụ lúc này. Vui lòng thử lại sau."}`), true))
 			return
 		}
 		if refusal := turn.refuse(params.Name); refusal != "" {
@@ -631,6 +641,10 @@ func (e *erpMCPArgumentError) Error() string { return "Invalid or missing argume
 type mcpTurn struct {
 	permissions *engine.GroupPermissionContext
 	invalid     bool
+	// unavailable: the group turn's live grant could not be read (a
+	// database error). Its calls answer "not available yet", never a
+	// refusal the model would pass on as "not allowed".
+	unavailable bool
 }
 
 func verifiedMCPTurn(tenantID, agentType, permissionToken string) mcpTurn {

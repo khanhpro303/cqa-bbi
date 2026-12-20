@@ -2,6 +2,7 @@ package orderactions
 
 import (
 	"context"
+	"errors"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -175,23 +176,23 @@ func TestCheckReportedPaymentForHeldOrder(t *testing.T) {
 	erpAllowed := func(answers ...bool) { erpAnswers = answers }
 	chat := PaymentReportChat{TenantID: tenant, ChannelID: action.ChannelID, WorkKey: action.WorkKey, SenderID: action.ZaloUserID,
 		GroupID: action.ZaloGroupID, CustomerCodes: []string{customerMA}, SentAt: now,
-		Allowed: func(context.Context) bool {
+		Allowed: func(context.Context) (bool, error) {
 			answer := erpAnswers[0]
 			if len(erpAnswers) > 1 {
 				erpAnswers = erpAnswers[1:]
 			}
-			return answer
+			return answer, nil
 		}}
 	// The live group policy (engine.ZaloGroupCustomerNow has its own test).
 	oldGroupCustomerNow := groupCustomerNow
 	t.Cleanup(func() { groupCustomerNow = oldGroupCustomerNow })
 	stillCustomer := func(answers ...bool) {
-		groupCustomerNow = func(context.Context, string, string, string, string, string, []string) bool {
+		groupCustomerNow = func(context.Context, string, string, string, string, string, []string) (bool, error) {
 			answer := answers[0]
 			if len(answers) > 1 {
 				answers = answers[1:]
 			}
-			return answer
+			return answer, nil
 		}
 	}
 	stillCustomer(true)
@@ -248,6 +249,18 @@ func TestCheckReportedPaymentForHeldOrder(t *testing.T) {
 	}
 	if reply, handled := ConfirmReportedPayment(ctx, freshMessage(chat), action.OrderCode, "", newWriter); !handled || reply != "" || writer.calls != 0 {
 		t.Fatalf("approval after the sender's group role changed: reply=%q handled=%v writes=%d", reply, handled, writer.calls)
+	}
+	// The group policy could not be read (a database error): the requester
+	// is asked to try again, before Cloudify is read or written.
+	groupCustomerNow = func(context.Context, string, string, string, string, string, []string) (bool, error) {
+		return false, errors.New("injected database error")
+	}
+	before = reportReads.Load()
+	if reply, handled := CheckReportedPayment(ctx, freshMessage(chat), "", ""); !handled || reply != PaymentCheckUnavailable || reportReads.Load() != before {
+		t.Fatalf("report with an unreadable group policy: reply=%q handled=%v reads=%d", reply, handled, reportReads.Load()-before)
+	}
+	if reply, handled := ConfirmReportedPayment(ctx, freshMessage(chat), action.OrderCode, "", newWriter); !handled || reply != PaymentCheckUnavailable || writer.calls != 0 {
+		t.Fatalf("approval with an unreadable group policy: reply=%q handled=%v writes=%d", reply, handled, writer.calls)
 	}
 	// The role changes while Cloudify is read: nothing found is shown or
 	// offered, and no approval is written.

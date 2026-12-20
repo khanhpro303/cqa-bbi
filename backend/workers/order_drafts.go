@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
 )
 
 const (
@@ -58,20 +59,22 @@ func readOAOrderPaymentReport(ctx context.Context, chat orderactions.PaymentRepo
 	}
 	// ERP on and order_create in the sender's own scope: checked now and
 	// again by orderactions around every Cloudify read and the write.
-	chat.Allowed = func(context.Context) bool {
+	chat.Allowed = func(context.Context) (bool, error) {
 		settings := loadTenantSettings(chat.TenantID, "erp_integration_active", "erp_api_url")
 		if flag, configured := settings["erp_integration_active"]; configured {
 			if flag.ValuePlain != "true" {
-				return false
+				return false, nil
 			}
 		} else if strings.TrimSpace(settings["erp_api_url"].ValuePlain) == "" {
-			return false
+			return false, nil
 		}
 		permissions := engine.ResolvePermissionsWithGroup(chat.TenantID, chat.SenderID, customerCode, "public", chat.CRMGroupID)
 		allowed, scope := orderactions.WriteScope(&permissions, orderactions.ResourceOrderCreate)
-		return allowed && scope == "own"
+		return allowed && scope == "own", nil
 	}
-	if !chat.Allowed(ctx) {
+	if allowed, err := chat.Allowed(ctx); err != nil {
+		return orderactions.PaymentCheckUnavailable, true
+	} else if !allowed {
 		return "", false
 	}
 	if confirmsApproval {
@@ -183,30 +186,39 @@ func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *cha
 	// protected note, the ERP permission. It admits the confirmation here and
 	// runs again inside Commit after the Cloudify reads, before the write.
 	var refused string
-	allowed := func(ctx context.Context) bool {
+	allowed := func(ctx context.Context) (bool, error) {
 		refused = ""
+		if zaloGroupID != "" {
+			if ok, err := currentOAGroupOrderDraftAllowed(ctx, channel, draft, groupAccess); err != nil || !ok {
+				return false, err
+			}
+		}
 		switch {
-		case zaloGroupID != "" && !currentOAGroupOrderDraftAllowed(ctx, channel, draft, groupAccess):
-			return false
 		case approval && (protection.Revision == "" || mayConfirmApproval == nil || !mayConfirmApproval(ctx, draft.CustomerCode)):
 			refused = "Dạ quyền duyệt đơn đã thay đổi. Anh/chị kiểm tra lại quyền ERP và gửi yêu cầu mới giúp em ạ."
-			return false
+			return false, nil
 		case !approval && protection.Revision != "" && (mayConfirmNote == nil || !mayConfirmNote(ctx, draft.CustomerCode)):
 			refused = "Dạ quyền sửa đơn đã thay đổi. Anh/chị liên hệ nhân viên để kiểm tra giúp em ạ."
-			return false
+			return false, nil
 		}
-		return true
+		return true, nil
 	}
-	// A group that no longer admits the sender gets no reply.
-	sendRefusal := func() error {
-		if refused == "" {
-			return nil
+	// A refused check declines the draft; a group that no longer admits the
+	// sender gets no reply. A check that could not be read leaves the draft
+	// pending for the next confirmation.
+	stopped := func(err error) (bool, error) {
+		if err != nil {
+			log.Printf("[order_draft] draft %s: recheck the chat's authority: %v", draft.ID, err)
+			return true, send(orderDraftERPDownMessage)
 		}
-		return send(refused)
-	}
-	if !allowed(ctx) {
 		orderactions.Decline(ctx, draft.ID, senderID)
-		return true, sendRefusal()
+		if refused == "" {
+			return true, nil
+		}
+		return true, send(refused)
+	}
+	if ok, err := allowed(ctx); err != nil || !ok {
+		return stopped(err)
 	}
 	if protection.Revision != "" {
 		checkCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
@@ -214,9 +226,8 @@ func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *cha
 		rows, err := client.SearchCustomEndpointWithBodyContext(checkCtx, "saorders/search", map[string]any{"SO_DON_HANG": draft.OrderCode})
 		// The read waits on Cloudify: the authority is checked again before
 		// anything it returned, or its failure, is acted on or answered.
-		if !allowed(ctx) {
-			orderactions.Decline(ctx, draft.ID, senderID)
-			return true, sendRefusal()
+		if ok, checkErr := allowed(ctx); checkErr != nil || !ok {
+			return stopped(checkErr)
 		}
 		if err != nil {
 			return true, send(orderDraftERPDownMessage)
@@ -236,7 +247,11 @@ func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *cha
 	outcome, err := orderactions.Commit(ctx, draft.ID, senderID, client, allowed)
 	switch {
 	case errors.Is(err, orderactions.ErrNoLongerAllowed):
-		return true, sendRefusal()
+		// Commit declined the draft.
+		if refused == "" {
+			return true, nil
+		}
+		return true, send(refused)
 	case errors.Is(err, orderactions.ErrNotClaimable):
 		log.Printf("[order_draft] draft %s no longer pending when %s confirmed", draft.ID, senderID)
 	case err != nil:
@@ -252,22 +267,25 @@ func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *cha
 // current classification, sender membership, customer codes, channel switches
 // and ERP write permission, and to the sender's group access when the
 // confirmation arrived (arrival). A draft never carries authority across a
-// CRM edit.
-func currentOAGroupOrderDraftAllowed(ctx context.Context, channel models.Channel, draft *models.OrderAction, arrival engine.ZaloGroupAccess) bool {
+// CRM edit. A database error is returned as such, never as "no".
+func currentOAGroupOrderDraftAllowed(ctx context.Context, channel models.Channel, draft *models.OrderAction, arrival engine.ZaloGroupAccess) (bool, error) {
 	if draft == nil || draft.ZaloGroupID == "" || draft.ChannelID != channel.ID ||
 		draft.TenantID != channel.TenantID || draft.ZaloUserID == "" || draft.CustomerCode == "" {
-		return false
+		return false, nil
 	}
 	latest, ok, err := engine.CurrentZaloGroupChannel(ctx, channel, draft.ZaloGroupID)
 	if err != nil || !ok {
-		return false
+		return false, err
 	}
 	access, err := engine.ResolveZaloGroupAccess(ctx, latest, draft.ZaloGroupID, draft.ZaloUserID)
-	if err != nil || !access.Allowed || access.Internal || !access.Matches(arrival) ||
+	if err != nil {
+		return false, err
+	}
+	if !access.Allowed || access.Internal || !access.Matches(arrival) ||
 		!slices.ContainsFunc(access.CustomerCodes, func(code string) bool {
 			return sameOAOrderCustomerCode(code, draft.CustomerCode)
 		}) {
-		return false
+		return false, nil
 	}
 	resource := orderactions.ResourceOrderUpdate
 	switch draft.Kind {
@@ -275,23 +293,30 @@ func currentOAGroupOrderDraftAllowed(ctx context.Context, channel models.Channel
 		resource = orderactions.ResourceOrderCreate
 	case orderactions.KindUpdate:
 	default:
-		return false
+		return false, nil
 	}
 	settings := loadTenantSettings(latest.TenantID, "erp_integration_active", "erp_api_url")
 	if flag, configured := settings["erp_integration_active"]; configured {
 		if flag.ValuePlain != "true" {
-			return false
+			return false, nil
 		}
 	} else if strings.TrimSpace(settings["erp_api_url"].ValuePlain) == "" {
-		return false
+		return false, nil
 	}
 	permissions, err := engine.ResolveCRMGroupERPPermissions(ctx, latest.TenantID, access.CRMGroupID)
-	if err != nil || !slices.Equal(permissions.CustomerCodes, access.CustomerCodes) {
-		return false
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// Archived since the access was read.
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !slices.Equal(permissions.CustomerCodes, access.CustomerCodes) {
+		return false, nil
 	}
 	engine.LimitZaloGroupResources(&permissions)
 	allowed, scope := orderactions.WriteScope(&permissions, resource)
-	return allowed && scope == "own"
+	return allowed && scope == "own", nil
 }
 
 func sameOAOrderCustomerCode(left, right string) bool {

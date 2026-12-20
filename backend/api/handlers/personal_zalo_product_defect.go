@@ -18,7 +18,7 @@ import (
 // attached to it, for finishPersonalZaloCasePhotos once it is saved. source
 // is the bot that took the turn ("personal_zalo" Chatbot or "internbot", of
 // that Internbot version); Internbot reports go to its supervisor only.
-func personalZaloProductDefectReport(ctx context.Context, req personalZaloChatbotRequest, channel models.Channel, identity personalZaloERPIdentity, source, version, chat string) (customercases.Report, []personalZaloCasePhoto) {
+func personalZaloProductDefectReport(ctx context.Context, req personalZaloChatbotRequest, channel models.Channel, identity personalZaloERPIdentity, source, version, chat string) (customercases.Report, []personalZaloCasePhoto, error) {
 	report := customercases.Report{
 		TenantID: req.TenantID, ChannelID: channel.ID, SubjectType: "user", SubjectID: req.SenderID,
 		ZaloUserID: req.SenderID, ReporterName: req.SenderName, CustomerName: req.SenderName,
@@ -30,14 +30,17 @@ func personalZaloProductDefectReport(ctx context.Context, req personalZaloChatbo
 	if req.ThreadType == personalZaloThreadGroup {
 		// A group's defect is the group's case, under the group's mã KH from
 		// the sender's shared group access, as on the OA. Without that pin
-		// the report stays a user report, which a group refuses below.
+		// the report stays a user report, which a group refuses below; a
+		// database error retries the turn.
 		report.ZaloGroupID, report.ChatGroup = req.ThreadID, req.SourceName
 		if a := req.groupAccess; a != nil && identity.CRMGroupID != "" && a.CRMGroupID == identity.CRMGroupID {
 			serving := func(ctx context.Context) (bool, error) {
 				_, ok, err := personalGroupDefectChannel(ctx, source, version, channel, req)
 				return ok, err
 			}
-			_ = report.FileUnderGroup(ctx, *a, req.ThreadID, serving)
+			if err := report.FileUnderGroup(ctx, *a, req.ThreadID, serving); err != nil && !errors.Is(err, customercases.ErrGroupScopeChanged) {
+				return customercases.Report{}, nil, err
+			}
 		}
 	}
 	// The archive of a personal Zalo chat has no sender ids and lags
@@ -45,7 +48,7 @@ func personalZaloProductDefectReport(ctx context.Context, req personalZaloChatbo
 	// (personal_zalo_case_photos.go); the choice is the shared core's.
 	photos := customercases.ReportPhotos(ctx, report, chat, personalZaloCasePhotoCandidates(ctx, req))
 	report.Images = customercases.ComplaintPhotoImages(photos)
-	return report, photos
+	return report, photos, nil
 }
 
 // canFilePersonalGroupDefect: a database error is returned as such, for the
@@ -54,8 +57,9 @@ func canFilePersonalGroupDefect(ctx context.Context, source, version string, cfg
 	if req.ThreadType != personalZaloThreadGroup {
 		return true, nil
 	}
-	if !workers.ZaloGroupDefectAllowed(ctx, cfg, ch, req.Text) {
-		return false, nil
+	allowed, err := workers.ZaloGroupDefectAllowed(ctx, cfg, ch, req.Text)
+	if err != nil || !allowed {
+		return false, err
 	}
 	return currentPersonalGroupDefectAllowed(ctx, source, version, ch, req, identity, report)
 }
@@ -142,7 +146,11 @@ func handlePersonalZaloProductDefect(c *gin.Context, ctx context.Context, cfg *c
 		c.Status(http.StatusNoContent)
 		return true
 	}
-	report, photos := personalZaloProductDefectReport(ctx, req, latest, identity, "personal_zalo", "", chat)
+	report, photos, err := personalZaloProductDefectReport(ctx, req, latest, identity, "personal_zalo", "", chat)
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return true
+	}
 	canFile, err := canFilePersonalGroupDefect(ctx, "personal_zalo", "", cfg, latest, req, identity, report)
 	if err != nil {
 		c.Status(http.StatusServiceUnavailable)
@@ -239,7 +247,10 @@ func (ai personalZaloAI) handleInternbotProductDefect(c *gin.Context, ctx contex
 	if !eligible {
 		return true, http.StatusNoContent
 	}
-	report, photos := personalZaloProductDefectReport(ctx, req, latest, identity, "internbot", mode.Version, chat)
+	report, photos, err := personalZaloProductDefectReport(ctx, req, latest, identity, "internbot", mode.Version, chat)
+	if err != nil {
+		return true, http.StatusServiceUnavailable
+	}
 	canFile, err := canFilePersonalGroupDefect(ctx, "internbot", mode.Version, ai.cfg, latest, req, identity, report)
 	if err != nil {
 		return true, http.StatusServiceUnavailable

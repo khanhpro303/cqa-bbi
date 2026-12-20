@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -25,7 +27,7 @@ type ZaloGroupAccess struct {
 	GroupUpdatedMillis       int64
 	// StaffID is the staff key the policy matched (see ZaloStaffID), so a
 	// surface names staff from it instead of looking staff up again. Which
-	// record matched is not part of a turn's access fingerprint; Staff is.
+	// record matched is not part of a turn's access Fingerprint; Staff is.
 	StaffID string `json:"-"`
 }
 
@@ -243,32 +245,63 @@ func (a ZaloGroupAccess) StillMatches(ctx context.Context, ch models.Channel, gr
 // resolved to the same CRM record (crmGroupID) the caller's ERP permissions
 // come from. Every surface asks it right before acting on a group customer's
 // word outside the chat, e.g. before a payment report reads or writes Cloudify.
-func ZaloGroupCustomerNow(ctx context.Context, tenantID, channelID, groupID, crmGroupID, senderID string, codes []string) bool {
-	if db.DB == nil || groupID == "" || crmGroupID == "" || senderID == "" || len(codes) == 0 {
-		return false
+// A database error is returned as such, never as "no".
+func ZaloGroupCustomerNow(ctx context.Context, tenantID, channelID, groupID, crmGroupID, senderID string, codes []string) (bool, error) {
+	if groupID == "" || crmGroupID == "" || senderID == "" || len(codes) == 0 {
+		return false, nil
+	}
+	if db.DB == nil {
+		return false, errors.New("database unavailable")
 	}
 	var ch models.Channel
-	if db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", channelID, tenantID).Take(&ch).Error != nil {
-		return false
+	err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", channelID, tenantID).Take(&ch).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
 	}
 	latest, ok, err := CurrentZaloGroupChannel(ctx, ch, groupID)
 	if err != nil || !ok {
-		return false
+		return false, err
 	}
 	access, err := ResolveZaloGroupAccess(ctx, latest, groupID, senderID)
 	if err != nil || !access.Allowed || access.Staff || access.Internal || access.CRMGroupID != crmGroupID {
-		return false
+		return false, err
 	}
 	want, got := slices.Clone(codes), slices.Clone(access.CustomerCodes)
 	slices.Sort(want)
 	slices.Sort(got)
-	return slices.Equal(want, got)
+	return slices.Equal(want, got), nil
 }
 
+// Matches: both accesses admit the sender and have the same fingerprint
+// (group, role, codes, group edit time).
 func (a ZaloGroupAccess) Matches(current ZaloGroupAccess) bool {
-	return a.Allowed && current.Allowed && a.CRMGroupID == current.CRMGroupID &&
-		a.GroupUpdatedMillis == current.GroupUpdatedMillis && a.Internal == current.Internal && a.Staff == current.Staff &&
-		slices.Equal(a.CustomerCodes, current.CustomerCodes)
+	return a.Allowed && current.Allowed && a.Fingerprint() == current.Fingerprint()
+}
+
+// Fingerprint identifies an access wherever one is signed or keyed (a
+// delivery token, a chat history scope) and is what Matches compares: every
+// field except StaffID, which only names the staff record that matched. It
+// is versioned, so changing what an access is made of changes every
+// fingerprint on purpose, never by adding an unrelated field.
+func (a ZaloGroupAccess) Fingerprint() string {
+	codes := a.CustomerCodes
+	if len(codes) == 0 {
+		codes = nil
+	}
+	data, _ := json.Marshal(struct {
+		Version            int      `json:"v"`
+		CustomerCodes      []string `json:"codes"`
+		Allowed            bool     `json:"allowed"`
+		Internal           bool     `json:"internal"`
+		Staff              bool     `json:"staff"`
+		CRMGroupID         string   `json:"crm_group"`
+		GroupUpdatedMillis int64    `json:"group_updated"`
+	}{1, codes, a.Allowed, a.Internal, a.Staff, a.CRMGroupID, a.GroupUpdatedMillis})
+	sum := sha256.Sum256(data)
+	return "v1:" + hex.EncodeToString(sum[:])
 }
 
 // ZaloGroupResource is the ceiling for both transports, including verified

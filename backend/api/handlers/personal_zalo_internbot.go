@@ -591,11 +591,12 @@ func personalZaloInternbotEligible(ctx context.Context, channel models.Channel, 
 
 func personalZaloInternbotIdentity(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) (personalZaloERPIdentity, bool, error) {
 	if req.ThreadType == personalZaloThreadGroup {
-		// The shared group policy decides the sender's role. Whoever is not
-		// staff in a CRM group with a mã KH writes as the group's customer:
-		// the draft looks up data for the group's customer, as a Zalo OA
-		// group chat does. Only staff read the draft.
-		access, err := engine.ResolveZaloGroupAccess(ctx, channel, req.ThreadID, req.SenderID)
+		// The shared group policy decided the sender's role when the turn
+		// arrived (or, on delivery, the signed hash proved it still holds).
+		// Whoever is not staff in a CRM group with a mã KH writes as the
+		// group's customer: the draft looks up data for the group's
+		// customer, as a Zalo OA group chat does. Only staff read the draft.
+		access, err := personalZaloArrivalAccess(req)
 		if err != nil || access.Staff || !access.Allowed || access.Internal {
 			return personalZaloERPIdentity{}, access.Staff, err
 		}

@@ -2,10 +2,12 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +40,16 @@ func TestZaloGroupComplaintFromUnlinkedMemberMySQL(t *testing.T) {
 	if err := tx.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "ai_agent_erp_token_public", ValuePlain: token}).Error; err != nil {
 		t.Fatal(err)
 	}
+	var failGrant atomic.Bool
+	const failGrantName = "test:fail-live-group-grant-read"
+	if err := tx.Callback().Query().Before("gorm:query").Register(failGrantName, func(q *gorm.DB) {
+		if failGrant.Load() && q.Statement.Table == "crm_groups" {
+			q.AddError(errors.New("injected CRM group read failure"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Callback().Query().Remove(failGrantName) })
 	for _, kind := range []string{"zalo_oa", "personal_zalo_import"} {
 		t.Run(kind, func(t *testing.T) {
 			ch := models.Channel{ID: pkg.NewUUID(), TenantID: tenant, ChannelType: kind, ExternalID: "123", Name: "test", IsActive: true, AutoReplyEnabled: true, PersonalZaloAutoReplyEnabled: true, CredentialsEncrypted: []byte("test"), Metadata: `{"complaint_cases":true,"personal_zalo_group_reply_enabled":true}`}
@@ -82,6 +94,15 @@ func TestZaloGroupComplaintFromUnlinkedMemberMySQL(t *testing.T) {
 			if out := call("complaint_record"); calls != 1 || !strings.Contains(out, "Thứ 5 giao kính mới") || !strings.Contains(out, "followup") {
 				t.Fatalf("group receipt: %s", out)
 			}
+			// A database error reading the live grant answers "not available
+			// yet" for every tool of the turn, never forbidden_token.
+			failGrant.Store(true)
+			for _, tool := range []string{"complaint_record", "search_knowledge"} {
+				if out := call(tool); calls != 1 || !strings.Contains(out, "tool_unavailable") || strings.Contains(out, "forbidden_token") {
+					t.Fatalf("%s with a failed grant read: %s", tool, out)
+				}
+			}
+			failGrant.Store(false)
 			// The turn was answered for S001. Once S002 is the primary, the
 			// complaint files nothing, even though S001 stays as a secondary
 			// code and ERP reads under it still pass.

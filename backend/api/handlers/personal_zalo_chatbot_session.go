@@ -313,7 +313,7 @@ func replacePersonalZaloSession(ctx context.Context, key string, ttl time.Durati
 // Keep Redis sessions, bot replies and the model conversation in the same scope.
 func personalZaloHistoryKey(req personalZaloChatbotRequest, parts []string) string {
 	if req.ThreadType == personalZaloThreadGroup && req.groupAccess != nil {
-		parts = append(parts, personalZaloGroupAccessHash(*req.groupAccess))
+		parts = append(parts, req.groupAccess.Fingerprint())
 	}
 	return strings.Join(parts, "\x00")
 }

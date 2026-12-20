@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -130,6 +132,34 @@ func TestInternbotCRMGroupScopeMySQL(t *testing.T) {
 		if err != nil || staff || identity.AgentType != "" || identity.CRMGroupID != "" {
 			t.Errorf("group %s: identity=%+v staff=%t err=%v, want an unverified sender", groupID, identity, staff, err)
 		}
+	}
+
+	// A group turn's identity is the access it arrived under (a delivery
+	// binds the access its signed hash proves): the group is not read again
+	// to decide who the sender is, so a relink after that read cannot mix two
+	// reads in one decision. Live checks compare the group with it instead.
+	if err := database.Model(&models.CRMGroup{}).Where("id = ?", "grp-linked").Update("zalo_group_id", "5998").Error; err != nil {
+		t.Fatal(err)
+	}
+	if again, staff, err := personalZaloInternbotIdentity(ctx, channel, linked); err != nil || staff || !reflect.DeepEqual(again, identity) {
+		t.Errorf("Internbot identity after relink = %+v staff=%t err=%v, want the arrival identity %+v", again, staff, err, identity)
+	}
+	if order, err := personalZaloOrderIdentity(ctx, channel, linked); err != nil || !reflect.DeepEqual(order, identity) {
+		t.Errorf("order identity after relink = %+v err=%v, want the arrival identity %+v", order, err, identity)
+	}
+	if allowed, err := personalZaloGroupAccessForSideEffect(ctx, channel, linked); err != nil || allowed {
+		t.Errorf("side effect after relink allowed=%t err=%v, want refused", allowed, err)
+	}
+	if err := database.Model(&models.CRMGroup{}).Where("id = ?", "grp-linked").Update("zalo_group_id", "5001").Error; err != nil {
+		t.Fatal(err)
+	}
+	unbound := linked
+	unbound.groupAccess = nil
+	if _, _, err := personalZaloInternbotIdentity(ctx, channel, unbound); !errors.Is(err, errPersonalZaloGroupAccessUnbound) {
+		t.Errorf("Internbot identity without arrival access: err=%v", err)
+	}
+	if _, err := personalZaloOrderIdentity(ctx, channel, unbound); !errors.Is(err, errPersonalZaloGroupAccessUnbound) {
+		t.Errorf("order identity without arrival access: err=%v", err)
 	}
 
 	// A token signed for the linked group stops matching once the group is

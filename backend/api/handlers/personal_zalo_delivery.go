@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -50,11 +49,6 @@ func signPersonalZaloDeliveryClaims(key string, claims personalZaloDeliveryClaim
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(personalZaloDeliveryKey(key))
 }
 
-func personalZaloGroupAccessHash(access engine.ZaloGroupAccess) string {
-	data, _ := json.Marshal(access)
-	return personalZaloIdentityDigest(string(data))
-}
-
 func writePersonalZaloGroupReply(c *gin.Context, ctx context.Context, key string, req personalZaloChatbotRequest,
 	response gin.H, identity personalZaloERPIdentity, grant personalZaloDirectGrant,
 ) {
@@ -87,7 +81,7 @@ func writePersonalZaloGroupReply(c *gin.Context, ctx context.Context, key string
 	claims := personalZaloDeliveryClaims{
 		RegisteredClaims: jwt.RegisteredClaims{Subject: personalZaloDeliveryBinding(req), ExpiresAt: jwt.NewNumericDate(time.Now().Add(15 * time.Minute))},
 		Role:             identity.AgentType, IdentityID: identity.ID, Permissions: grant.grantHash,
-		TextDigest: personalZaloIdentityDigest(reply), GroupAccess: personalZaloGroupAccessHash(*access),
+		TextDigest: personalZaloIdentityDigest(reply), GroupAccess: access.Fingerprint(),
 	}
 	if grant.turnID != "" {
 		claims.Credential = personalZaloIdentityDigest(grant.agentToken)
@@ -184,7 +178,7 @@ func checkPersonalZaloDelivery(c *gin.Context, ctx context.Context, key string, 
 			c.Status(http.StatusServiceUnavailable)
 			return
 		}
-		if !access.Allowed || personalZaloGroupAccessHash(access) != claims.GroupAccess {
+		if !access.Allowed || access.Fingerprint() != claims.GroupAccess {
 			c.Status(http.StatusNoContent)
 			return
 		}

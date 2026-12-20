@@ -88,8 +88,8 @@ func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
 	}
 	bindPersonalGroupHistory(&req, &access)
 	action := &models.OrderAction{Kind: "create", AgentType: "public", CustomerCode: "S001"}
-	if !currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate) {
-		t.Fatal("authorized order denied")
+	if ok, err := currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate); err != nil || !ok {
+		t.Fatalf("authorized order denied: %v", err)
 	}
 	permissions, err := resolvePersonalZaloIdentityPermissions(t.Context(), req, identity)
 	if err != nil {
@@ -169,8 +169,8 @@ func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(http.StatusNoContent)
-	if currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate) {
-		t.Fatal("sender who became staff allowed to commit the customer order")
+	if ok, err := currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate); err != nil || ok {
+		t.Fatalf("sender who became staff allowed to commit the customer order (err=%v)", err)
 	}
 	req.MessageID = "work-2"
 	if _, err := recordPersonalZaloInternalWork(t.Context(), channel, req, "personal_zalo", "", "", "", personalZaloInternalWorkOptions{}); err != nil || writes != 1 {
@@ -196,8 +196,11 @@ func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
 	}
 	report.CustomerCode = "S002"
 	action.CustomerCode = "S002"
-	if allowed, err := currentPersonalGroupDefectAllowed(t.Context(), "personal_zalo", "", channel, req, identity, report); err != nil || allowed || currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate) {
-		t.Fatal("old turn inherited the new shop")
+	if allowed, err := currentPersonalGroupDefectAllowed(t.Context(), "personal_zalo", "", channel, req, identity, report); err != nil || allowed {
+		t.Fatalf("old turn inherited the new shop for a defect (err=%v)", err)
+	}
+	if ok, err := currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate); err != nil || ok {
+		t.Fatalf("old turn inherited the new shop for an order (err=%v)", err)
 	}
 	if err := database.Model(&approval).Update("present", false).Error; err != nil {
 		t.Fatal(err)

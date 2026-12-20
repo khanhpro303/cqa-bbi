@@ -103,9 +103,16 @@ func TestZaloScopeWaitChecksForStaffInTheOriginalChat(t *testing.T) {
 	var override string
 	var masterOff bool
 	verifiedDirect := true
+	// The chat is read for the send only once the wait is over: for a guest,
+	// while the session lock is held.
+	var lockKey string
+	var readOutsideLock bool
 	err = fixture.Callback().Query().After("gorm:query").Register("test:scope-wait", func(tx *gorm.DB) {
 		switch row := tx.Statement.Dest.(type) {
 		case *models.Channel:
+			if lockKey != "" && client.Exists(ctx, lockKey).Val() == 0 {
+				readOutsideLock = true
+			}
 			*row = channel
 		case *[]models.Channel:
 			if slices.Contains(tx.Statement.Vars, any("verified-group-staff")) {
@@ -187,7 +194,12 @@ func TestZaloScopeWaitChecksForStaffInTheOriginalChat(t *testing.T) {
 	if err := client.Set(ctx, guestKey, guest.GuestSessionID+":"+strconv.FormatInt(at.UnixMilli(), 10), time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}
+	lockKey = guestKey + ":lock"
 	run(guest, 1)
+	if readOutsideLock {
+		t.Fatal("the channel was read for the send before the guest session lock was held")
+	}
+	lockKey = ""
 	if err := client.Set(ctx, guestKey, "new-activation:"+strconv.FormatInt(at.UnixMilli(), 10), time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}

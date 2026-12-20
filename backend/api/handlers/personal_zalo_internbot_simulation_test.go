@@ -228,7 +228,7 @@ func TestComplaintToolSimulatesForInternbotMySQL(t *testing.T) {
 	}
 	// A plain draft (no ERP grant, no complaint) signs the group access its
 	// turn arrived under; one without it is never delivered to the group.
-	plain := personalZaloInternbotClaims{IdentityID: "crm-group:" + group.ID, Part: "text", GroupAccess: personalZaloGroupAccessHash(arrival)}
+	plain := personalZaloInternbotClaims{IdentityID: "crm-group:" + group.ID, Part: "text", GroupAccess: arrival.Fingerprint()}
 	if allowed, err := authorizePersonalZaloInternbotContent(t.Context(), sourceChannel, request, plain, nil); err != nil || !allowed {
 		t.Fatalf("plain group draft: allowed=%v err=%v", allowed, err)
 	}
@@ -255,7 +255,7 @@ func TestComplaintToolSimulatesForInternbotMySQL(t *testing.T) {
 	}
 	claims := personalZaloInternbotClaims{
 		IdentityID: "crm-group:" + group.ID, Part: "text", ComplaintCustomer: personalZaloIdentityDigest("KH01"),
-		GroupAccess: personalZaloGroupAccessHash(current),
+		GroupAccess: current.Fingerprint(),
 	}
 	if allowed, err := authorizePersonalZaloInternbotContent(t.Context(), sourceChannel, request, claims, nil); err != nil || allowed {
 		t.Fatalf("stale linked group delivery: allowed=%v err=%v", allowed, err)

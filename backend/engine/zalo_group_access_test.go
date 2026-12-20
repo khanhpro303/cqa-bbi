@@ -149,7 +149,12 @@ func TestZaloGroupCustomerNowMySQL(t *testing.T) {
 	create(&staff)
 	create(&models.CRMGroupEmployee{GroupID: group.ID, ZaloWhitelistID: staff.ID})
 	now := func(sender string, codes ...string) bool {
-		return ZaloGroupCustomerNow(t.Context(), tenant, ch.ID, group.ZaloGroupID, group.ID, sender, codes)
+		t.Helper()
+		ok, err := ZaloGroupCustomerNow(t.Context(), tenant, ch.ID, group.ZaloGroupID, group.ID, sender, codes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
 	}
 	if !now("member", "S001") {
 		t.Fatal("a member of the customer group was refused")
@@ -162,7 +167,7 @@ func TestZaloGroupCustomerNowMySQL(t *testing.T) {
 	}
 	// Permissions read from another CRM record with the same codes (the
 	// group was relinked to a new record) do not authorize this group.
-	if ZaloGroupCustomerNow(t.Context(), tenant, ch.ID, group.ZaloGroupID, pkg.NewUUID(), "member", []string{"S001"}) {
+	if ok, err := ZaloGroupCustomerNow(t.Context(), tenant, ch.ID, group.ZaloGroupID, pkg.NewUUID(), "member", []string{"S001"}); err != nil || ok {
 		t.Fatal("a report authorized by another CRM record was accepted")
 	}
 	if err := tx.Model(&ch).Update("auto_reply_enabled", false).Error; err != nil {

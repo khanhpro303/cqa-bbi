@@ -161,7 +161,7 @@ func TestCommitWritesExactlyOnce(t *testing.T) {
 }
 
 // allowCommit stands for a caller whose chat keeps its authority.
-func allowCommit(context.Context) bool { return true }
+func allowCommit(context.Context) (bool, error) { return true, nil }
 
 // The caller's live check runs after Commit's own reads, right before the
 // write: a chat that lost its authority writes nothing.
@@ -170,12 +170,12 @@ func TestCommitRechecksAuthorityBeforeTheWrite(t *testing.T) {
 	action := draft(t, KindCreate)
 	writer := &fakeWriter{response: `{"code":200,"message":"Success","data":{"id":25460,"MA_HOA_DON":"CQA-260101-ABCDEF"}}`}
 	checked := 0
-	revoked := func(context.Context) bool {
+	revoked := func(context.Context) (bool, error) {
 		checked++
 		if got := status(t, action.ID); got != StatusExecuting {
 			t.Errorf("checked while the draft was %s", got)
 		}
-		return false
+		return false, nil
 	}
 	if _, err := Commit(context.Background(), action.ID, "u", writer, revoked); !errors.Is(err, ErrNoLongerAllowed) {
 		t.Fatalf("revoked chat committed: %v", err)
@@ -185,6 +185,30 @@ func TestCommitRechecksAuthorityBeforeTheWrite(t *testing.T) {
 	}
 	if _, err := Commit(context.Background(), action.ID, "u", writer, nil); err == nil || writer.calls != 0 {
 		t.Fatalf("commit without a check: %v", err)
+	}
+
+	// An authority that could not be read (a database error) writes
+	// nothing and hands the draft back as it was: the customer's next
+	// confirmation commits it.
+	unread := draft(t, KindCreate)
+	var before models.OrderAction
+	if err := db.DB.First(&before, "id = ?", unread.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	failing := func(context.Context) (bool, error) { return false, errors.New("injected database error") }
+	if _, err := Commit(context.Background(), unread.ID, "u", writer, failing); err == nil || errors.Is(err, ErrNoLongerAllowed) {
+		t.Fatalf("unreadable authority: %v", err)
+	}
+	var after models.OrderAction
+	if err := db.DB.First(&after, "id = ?", unread.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if writer.calls != 0 || after.Status != StatusPending || after.ConfirmedAt != nil ||
+		after.OrderCode != before.OrderCode || after.Payload != before.Payload {
+		t.Fatalf("draft after an unreadable authority: writes=%d %+v", writer.calls, after)
+	}
+	if outcome, err := Commit(context.Background(), unread.ID, "u", writer, allowCommit); err != nil || outcome.Status != StatusDone || writer.calls != 1 {
+		t.Fatalf("next confirmation: %+v %v writes=%d", outcome, err, writer.calls)
 	}
 }
 

@@ -118,8 +118,9 @@ type Report struct {
 	groupServing func(context.Context) (bool, error)
 }
 
-// ErrGroupScopeChanged: the group, the sender's role in it or its codes
-// changed after the report was filed under the group, so nothing is written.
+// ErrGroupScopeChanged: the access names no CRM customer group (any more):
+// the group, the sender's role in it or its codes changed, before or after
+// the report was filed under the group, so nothing is written.
 var ErrGroupScopeChanged = errors.New("the group's access changed before the report was saved")
 
 // FileUnderGroup files a report made in a CRM customer group the same way on
@@ -130,15 +131,25 @@ var ErrGroupScopeChanged = errors.New("the group's access changed before the rep
 // replays it only while serving (the surface's own check that the bot which
 // took the turn still serves the group; a database error is returned as an
 // error, never as "no") holds, the channel's cases are on and the shared
-// policy still gives the sender that same access.
+// policy still gives the sender that same access. An access that names no
+// customer group, or a CRM group that no longer holds the chat, is
+// ErrGroupScopeChanged; a database error is returned as such, for the caller
+// to retry.
 func (r *Report) FileUnderGroup(ctx context.Context, access engine.ZaloGroupAccess, zaloGroupID string, serving func(context.Context) (bool, error)) error {
-	if db.DB == nil || serving == nil || !access.Allowed || access.Internal || access.CRMGroupID == "" || len(access.CustomerCodes) == 0 || zaloGroupID == "" {
-		return errors.New("CRM group unavailable")
+	if db.DB == nil || serving == nil {
+		return errors.New("filing a group report needs the database and the surface's serving check")
+	}
+	if !access.Allowed || access.Internal || access.CRMGroupID == "" || len(access.CustomerCodes) == 0 || zaloGroupID == "" {
+		return ErrGroupScopeChanged
 	}
 	var group models.CRMGroup
-	if err := db.DB.WithContext(ctx).Select("name").Where("id = ? AND tenant_id = ? AND zalo_group_id = ?", access.CRMGroupID, r.TenantID, zaloGroupID).
-		Take(&group).Error; err != nil {
-		return err
+	err := db.DB.WithContext(ctx).Select("name").Where("id = ? AND tenant_id = ? AND zalo_group_id = ?", access.CRMGroupID, r.TenantID, zaloGroupID).
+		Take(&group).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrGroupScopeChanged
+	}
+	if err != nil {
+		return fmt.Errorf("read the report's CRM group: %w", err)
 	}
 	r.SubjectType, r.SubjectID, r.ZaloGroupID = "group", zaloGroupID, zaloGroupID
 	r.ChatGroup, r.CustomerName = group.Name, group.Name

@@ -100,25 +100,25 @@ func ConfirmReportedPayment(ctx context.Context, chat PaymentReportChat, code, e
 		return paymentConfirmationUnavailable, true
 	}
 	defer release()
-	if !paymentChatCurrent(ctx, chat) {
-		return "", true
+	if current, err := paymentChatCurrent(ctx, chat); err != nil || !current {
+		return paymentCheckReply(err), true
 	}
 
 	orderCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	order, err := readPaymentOrder(orderCtx, action, encryptionKey)
 	cancel()
 	// What Cloudify returned is shown only to a requester still entitled.
-	if !paymentChatCurrent(ctx, chat) {
-		return "", true
+	if current, err := paymentChatCurrent(ctx, chat); err != nil || !current {
+		return paymentCheckReply(err), true
 	}
 	if err != nil || order.ID != choice.ERPOrderID {
-		return paymentCheckUnavailable, true
+		return PaymentCheckUnavailable, true
 	}
 	if closed := closedPaymentOrderMessage(order); closed != "" {
 		return closed, true
 	}
 	if order.ApprovalStatus != ApprovalStatusPending {
-		return paymentCheckUnavailable, true
+		return PaymentCheckUnavailable, true
 	}
 	writer, err := newWriter()
 	if err != nil || writer == nil {
@@ -178,7 +178,7 @@ func commitPaymentApproval(ctx context.Context, chat PaymentReportChat, source m
 		}
 		return paymentConfirmationUnavailable
 	}
-	outcome, err := Commit(ctx, approval.ID, approval.ZaloUserID, writer, func(ctx context.Context) bool {
+	outcome, err := Commit(ctx, approval.ID, approval.ZaloUserID, writer, func(ctx context.Context) (bool, error) {
 		return paymentChatCurrent(ctx, chat)
 	})
 	if errors.Is(err, ErrNoLongerAllowed) {
