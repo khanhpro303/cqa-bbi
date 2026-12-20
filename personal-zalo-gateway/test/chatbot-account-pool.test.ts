@@ -1847,28 +1847,29 @@ test('a delayed notice asks CQA again after the rate limiter wait, right before 
   const sendMessage = t.mock.fn(async (_text: string, _threadId: string, _type: number) => ({ message: { msgId: '7000101' } }));
   const { account, pool } = await connectFixture(t, { ownId: '10001', sendMessage });
   const recheckToken = 'signed-notice-recheck-token-0001';
+  const digest = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
   let verdict: 'allow' | 'deny' | 'error' = 'allow';
   const checks: Record<string, unknown>[] = [];
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     assert.equal(url, 'http://app:8080/api/internal/chatbot/personal-zalo/session-notice');
     checks.push(JSON.parse(String(init.body)));
-    if (verdict === 'error') return new Response(null, { status: 503 });
+    if (verdict === 'error') return new Response(null, { status: 401 });
     return verdict === 'allow' ? Response.json({ allowed: true }) : new Response(null, { status: 204 });
   });
 
   assert.equal(await pool.sendSessionNotice(account.id, {
-    threadType: 'group', threadId: '50005', text: 'Nhân viên sẽ trả lời', recheckToken,
+    threadType: 'group', threadId: '50005', text: 'Nhân viên sẽ trả lời', recheck: { token: recheckToken, textDigest: digest('Nhân viên sẽ trả lời') },
   }), 'sent');
   assert.equal(checks.length, 1);
   assert.equal(checks[0].notice_token, recheckToken);
   assert.equal(checks[0].thread_type, 'group');
   assert.equal(checks[0].thread_id, '50005');
-  assert.equal(checks[0].text_digest, createHash('sha256').update('Nhân viên sẽ trả lời', 'utf8').digest('hex'));
+  assert.equal(checks[0].text_digest, digest('Nhân viên sẽ trả lời'));
 
   // The second notice waits for the send interval; the group's access
   // changes in CQA meanwhile, and the check made after the wait sees it.
   const waiting = pool.sendSessionNotice(account.id, {
-    threadType: 'group', threadId: '50005', text: 'Nhân viên sẽ trả lời', recheckToken,
+    threadType: 'group', threadId: '50005', text: 'Nhân viên sẽ trả lời', recheck: { token: recheckToken, textDigest: digest('Nhân viên sẽ trả lời') },
   });
   await new Promise((resolve) => setTimeout(resolve, 1_000));
   assert.equal(checks.length, 1, 'no check before the limiter wait ends');
@@ -1876,10 +1877,13 @@ test('a delayed notice asks CQA again after the rate limiter wait, right before 
   assert.equal(await waiting, 'skipped_access');
   assert.equal(checks.length, 2);
 
+  // A check that cannot run (CQA down, auth failure, missing route) is not
+  // a "no": nothing is sent and CQA retries the notice. One attempt each.
   verdict = 'error';
   assert.equal(await pool.sendSessionNotice(account.id, {
-    threadType: 'user', threadId: '20002', text: 'Hẹn gặp lại', recheckToken,
+    threadType: 'user', threadId: '20002', text: 'Hẹn gặp lại', recheck: { token: recheckToken, textDigest: digest('Hẹn gặp lại') },
   }), 'check_unavailable');
+  assert.equal(checks.length, 3);
   assert.equal(sendMessage.mock.callCount(), 1);
 });
 

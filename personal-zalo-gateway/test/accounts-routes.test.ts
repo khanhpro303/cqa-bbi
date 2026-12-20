@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -324,7 +325,7 @@ test('a session notice passes its recheck token to the pool and reports a failed
   try {
     const url = `/api/v1/accounts/${account.id}/chatbot/session-notice`;
     const headers = { authorization: `Bearer ${adminSecret}` };
-    const payload = { threadType: 'group', threadId: '50005', text: 'Nhân viên sẽ trả lời', recheckToken: 'signed-notice-recheck-token-0001' };
+    const payload = { threadType: 'group', threadId: '50005', text: ' Nhân viên sẽ trả lời\uFEFF', recheckToken: 'signed-notice-recheck-token-0001' };
     for (const recheckToken of [42, 'short', 'x'.repeat(8_193)]) {
       assert.equal((await app.inject({ method: 'POST', url, headers, payload: { ...payload, recheckToken } })).statusCode, 400);
     }
@@ -332,7 +333,9 @@ test('a session notice passes its recheck token to the pool and reports a failed
     assert.equal(sent.statusCode, 200);
     assert.deepEqual(calls, [[account.id, {
       threadType: 'group', threadId: '50005', text: 'Nhân viên sẽ trả lời', idleSince: undefined,
-      recheckToken: 'signed-notice-recheck-token-0001',
+      // The digest binds the text as CQA sent it, before the gateway's trim.
+      recheck: { token: 'signed-notice-recheck-token-0001',
+        textDigest: createHash('sha256').update(' Nhân viên sẽ trả lời\uFEFF', 'utf8').digest('hex') },
     }]]);
     outcome = 'skipped_access';
     assert.deepEqual((await app.inject({ method: 'POST', url, headers, payload })).json(), { status: 'skipped_access' });

@@ -230,7 +230,7 @@ func TestPersonalZaloGroupScopeWaitKeepsArrivalAccessMySQL(t *testing.T) {
 // behind the internal HMAC middleware, which sets the request id.
 func callPersonalZaloNoticeCheck(t *testing.T, cfg *config.Config, tenant, channel, account string, notice map[string]string) int {
 	t.Helper()
-	digest := sha256.Sum256([]byte(strings.TrimSpace(notice["text"])))
+	digest := sha256.Sum256([]byte(notice["text"]))
 	body, _ := json.Marshal(map[string]string{
 		"request_id": "req-1", "tenant_id": tenant, "channel_id": channel, "account_external_id": account,
 		"thread_type": notice["threadType"], "thread_id": notice["threadId"],

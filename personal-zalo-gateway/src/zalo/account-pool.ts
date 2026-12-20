@@ -1018,7 +1018,7 @@ export class ZaloAccountPool {
     text: string;
     idleSince?: number;
     /** CQA's signed rule for this notice; asked again right before the send. */
-    recheckToken?: string;
+    recheck?: { token: string; textDigest: string };
   }): Promise<SessionNoticeOutcome> {
     const instance = this.instances.get(accountId);
     const chatbot = instance?.chatbot;
@@ -1050,13 +1050,13 @@ export class ZaloAccountPool {
     await chatbot.guards.rateLimiter.schedule(async (recordAttempt) => {
       // The limiter may have waited: check again right before sending.
       if (!this.canSendChatbotReply(accountId, instance)) return;
-      if (input.recheckToken) {
+      if (input.recheck) {
         // CQA's own rule first (the chat's group access, the channel's
         // switches), then the local busy/manual checks closest to the send.
         const account = await this.store.getAccount(accountId);
         if (!account || !this.chatbotAccountMatches(account, ownId)) return;
         const verdict = await authorizePersonalZaloSessionNotice(account, {
-          threadType: input.threadType, threadId: input.threadId, text: input.text, recheckToken: input.recheckToken,
+          threadType: input.threadType, threadId: input.threadId, textDigest: input.recheck.textDigest, recheckToken: input.recheck.token,
         });
         if (verdict === 'denied') {
           outcome = 'skipped_access';

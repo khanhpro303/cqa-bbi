@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"path"
 	"slices"
@@ -241,7 +242,8 @@ func recordPersonalZaloInternalWork(ctx context.Context, channel models.Channel,
 	}
 	latest, allowed, err := personalZaloInternalWorkChannel(ctx, channel, req, source)
 	if err != nil {
-		return casework.Result{}, err
+		// Could not tell: a storage fault the caller retries, never "no work".
+		return casework.Result{}, fmt.Errorf("%w: recheck the chat: %w", engine.ErrInternalWorkPersistence, err)
 	}
 	if !allowed {
 		return casework.Result{}, nil

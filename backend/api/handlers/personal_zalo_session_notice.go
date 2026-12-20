@@ -49,7 +49,7 @@ func personalZaloScopeWaitNotice(payload workers.PersonalZaloScopeWaitPayload) p
 
 func personalZaloSessionTimeoutNotice(payload workers.PersonalZaloSessionTimeoutPayload, text string) personalZaloNoticeCheck {
 	return personalZaloNoticeCheck{Kind: personalZaloNoticeSessionTimeout, Timeout: &payload,
-		TextDigest: personalZaloIdentityDigest(strings.TrimSpace(text))}
+		TextDigest: personalZaloIdentityDigest(text)}
 }
 
 // chat returns the chat the notice goes to: tenant, channel, account, thread.
@@ -72,9 +72,6 @@ func (n personalZaloNoticeCheck) allowed(ctx context.Context, cfg *config.Config
 	case n.Kind == personalZaloNoticeScopeWait && n.ScopeWait != nil:
 		return personalZaloScopeWaitStillWanted(ctx, *n.ScopeWait)
 	case n.Kind == personalZaloNoticeSessionTimeout && n.Timeout != nil:
-		if n.Timeout.ThreadType != personalZaloThreadGroup {
-			return true, nil
-		}
 		current, err := personalZaloTimeoutNoticeText(ctx, cfg, *n.Timeout)
 		if err != nil || current == "" {
 			return false, err
@@ -95,7 +92,8 @@ func personalZaloNoticeBinding(tenantID, channelID, accountExternalID, threadTyp
 }
 
 // signPersonalZaloNoticeRecheck binds the check to the chat and the exact
-// text the gateway is asked to send.
+// text the gateway is asked to send, byte for byte as CQA sends it (the
+// gateway hashes the text it receives, before its own trim).
 func signPersonalZaloNoticeRecheck(key string, check personalZaloNoticeCheck, text string, now time.Time) (string, error) {
 	if key == "" {
 		return "", errors.New("notice signing is unavailable")
@@ -107,7 +105,7 @@ func signPersonalZaloNoticeRecheck(key string, check personalZaloNoticeCheck, te
 	claims := personalZaloNoticeClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject: personalZaloNoticeBinding(tenantID, channelID, accountExternalID, threadType, threadID,
-				personalZaloIdentityDigest(strings.TrimSpace(text))),
+				personalZaloIdentityDigest(text)),
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(personalZaloNoticeRecheckTTL)),
 		},

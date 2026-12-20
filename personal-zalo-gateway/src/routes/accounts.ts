@@ -219,7 +219,10 @@ function registerAuthorizedAccountRoutes(app: FastifyInstance, deps: AccountRout
       const status = await deps.pool.sendSessionNotice(accountId, {
         threadType: body.threadType, threadId: body.threadId, text,
         idleSince: Number.isNaN(idleSince) ? undefined : idleSince,
-        ...(typeof body.recheckToken === 'string' && { recheckToken: body.recheckToken }),
+        // The digest binds the text exactly as CQA sent it, before the trim.
+        ...(typeof body.recheckToken === 'string' && typeof body.text === 'string' && { recheck: {
+          token: body.recheckToken, textDigest: createHash('sha256').update(body.text, 'utf8').digest('hex'),
+        } }),
       });
       if (status === 'unavailable') return reply.status(409).send({ error: 'account_not_connected' });
       // CQA could not run its last check: nothing was sent, CQA retries.

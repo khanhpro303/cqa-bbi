@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { personalZaloChatbotConfig, type PersonalZaloChatbotConfig } from '../config.js';
 import { logger } from '../logger.js';
 import { signInternalRequestBody } from '../sync/cqa-client.js';
@@ -1137,48 +1137,49 @@ export async function authorizePersonalZaloGroupAccess(
   return 'retryable';
 }
 
+const sessionNoticeCheckTimeoutMs = 3_000;
+
 /**
  * The last check before a delayed notice (scope-wait acknowledgement,
  * idle-session goodbye) leaves the rate limiter: CQA runs the notice's own
  * rule again from its signed recheck token. Only an explicit yes sends.
+ * One short attempt: the account's limiter is held meanwhile, and CQA
+ * retries the whole notice when the check cannot run ('retryable').
+ * textDigest is the sha256 of the text exactly as CQA sent it.
  */
 export async function authorizePersonalZaloSessionNotice(
   account: GatewayAccountRecord,
-  notice: { threadType: 'user' | 'group'; threadId: string; text: string; recheckToken: string },
+  notice: { threadType: 'user' | 'group'; threadId: string; textDigest: string; recheckToken: string },
 ): Promise<PersonalZaloDeliveryAuthorization> {
   const deployment = personalZaloChatbotConfig();
   const url = deployment && chatbotEndpoint(deployment.baseUrl);
   const accountExternalId = account.accountExternalId || account.zaloUid || '';
   if (!deployment || !url || deployment.secret.length < 32 || !/^\d{1,64}$/.test(accountExternalId) ||
-      !/^\d{1,64}$/.test(notice.threadId)) return 'denied';
-  const endpoint = `${url}/session-notice`;
-  const textDigest = createHash('sha256').update(notice.text, 'utf8').digest('hex');
-  for (let attempt = 0; attempt < deliveryAuthorizationAttempts; attempt++) {
-    const requestId = randomUUID();
-    const body = JSON.stringify({ request_id: requestId, tenant_id: account.tenantId, channel_id: account.channelId,
-      account_external_id: accountExternalId, thread_type: notice.threadType, thread_id: notice.threadId,
-      text_digest: textDigest, notice_token: notice.recheckToken });
-    const now = Date.now();
-    const signed = signInternalRequestBody(account.importSecret, body, requestId, now);
-    const chatbotSignature = signInternalRequestBody(deployment.secret, body, requestId, now).signature;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), deliveryReceiptTimeoutMs);
-    try {
-      const response = await fetch(endpoint, { method: 'POST', headers: {
-        'Content-Type': 'application/json', 'X-CQA-Request-Id': requestId, 'X-CQA-Timestamp': signed.timestamp,
-        'X-CQA-Signature': signed.signature, 'X-CQA-Chatbot-Signature': chatbotSignature,
-      }, body, signal: controller.signal, redirect: 'error' });
-      if (response.status === 204) return 'denied';
-      if (response.status === 200) {
-        const payload = await response.json().catch(() => null) as { allowed?: unknown } | null;
-        return payload?.allowed === true ? 'allowed' : 'denied';
-      }
-      void response.body?.cancel().catch(() => undefined);
-      if (response.status < 500) return 'denied';
-    } catch (error) {
-      logger.warn('[chatbot] CQA session notice check failed', error);
-    } finally { clearTimeout(timer); }
-    if (attempt + 1 < deliveryAuthorizationAttempts) await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+      !/^\d{1,64}$/.test(notice.threadId) || !/^[0-9a-f]{64}$/.test(notice.textDigest)) return 'denied';
+  const requestId = randomUUID();
+  const body = JSON.stringify({ request_id: requestId, tenant_id: account.tenantId, channel_id: account.channelId,
+    account_external_id: accountExternalId, thread_type: notice.threadType, thread_id: notice.threadId,
+    text_digest: notice.textDigest, notice_token: notice.recheckToken });
+  const now = Date.now();
+  const signed = signInternalRequestBody(account.importSecret, body, requestId, now);
+  const chatbotSignature = signInternalRequestBody(deployment.secret, body, requestId, now).signature;
+  try {
+    const response = await fetch(`${url}/session-notice`, { method: 'POST', headers: {
+      'Content-Type': 'application/json', 'X-CQA-Request-Id': requestId, 'X-CQA-Timestamp': signed.timestamp,
+      'X-CQA-Signature': signed.signature, 'X-CQA-Chatbot-Signature': chatbotSignature,
+    }, body, signal: AbortSignal.timeout(sessionNoticeCheckTimeoutMs), redirect: 'error' });
+    if (response.status === 204) return 'denied';
+    if (response.status === 200) {
+      const payload = await response.json().catch(() => null) as { allowed?: unknown } | null;
+      return payload?.allowed === true ? 'allowed' : 'denied';
+    }
+    void response.body?.cancel().catch(() => undefined);
+    // CQA answers 204 for a notice it no longer wants. An auth failure
+    // (clock skew), a missing route or a server error says nothing about
+    // the notice: CQA retries it.
+    if (response.status === 400) return 'denied';
+  } catch (error) {
+    logger.warn('[chatbot] CQA session notice check failed', error);
   }
   return 'retryable';
 }
