@@ -62,19 +62,28 @@ func TestInternbotCRMGroupScopeMySQL(t *testing.T) {
 	}
 
 	ctx := context.Background()
+	// A group turn carries the access it arrived with, as the chatbot
+	// handler binds it.
 	groupReq := func(groupID string) personalZaloChatbotRequest {
-		return personalZaloChatbotRequest{TenantID: tenant, ChannelID: channelID, AccountExternalID: account,
+		req := personalZaloChatbotRequest{TenantID: tenant, ChannelID: channelID, AccountExternalID: account,
 			ThreadType: personalZaloThreadGroup, ThreadID: groupID, SenderID: "222"}
+		access, err := engine.ResolveZaloGroupAccess(ctx, channel, groupID, req.SenderID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bindPersonalGroupHistory(&req, &access)
+		return req
 	}
+	linked := groupReq("5001")
 
-	identity, staff, err := personalZaloInternbotIdentity(ctx, channel, groupReq("5001"))
+	identity, staff, err := personalZaloInternbotIdentity(ctx, channel, linked)
 	if err != nil || staff {
 		t.Fatalf("linked group: staff=%t err=%v", staff, err)
 	}
 	if identity.AgentType != "public" || identity.CRMGroupID != "grp-linked" || identity.ID != "crm-group:grp-linked" {
 		t.Fatalf("linked group identity = %+v", identity)
 	}
-	perms, err := resolvePersonalZaloIdentityPermissions(ctx, groupReq("5001"), identity)
+	perms, err := resolvePersonalZaloIdentityPermissions(ctx, linked, identity)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +110,7 @@ func TestInternbotCRMGroupScopeMySQL(t *testing.T) {
 	}
 	flow := engine.LangflowConfig{APIURL: "https://lf.example", APIKey: "key", FlowID: "private", PublicFlowID: "public"}
 	for _, draft := range []bool{false, true} {
-		grant, err := preparePersonalZaloDirectGrant(ctx, cfg, groupReq("5001"), identity, flow, "s", settings, agents.Plan{Mode: agents.ModeLegacy}, draft)
+		grant, err := preparePersonalZaloDirectGrant(ctx, cfg, linked, identity, flow, "s", settings, agents.Plan{Mode: agents.ModeLegacy}, draft)
 		if err != nil || grant.erpPermissions == nil {
 			t.Fatalf("draft=%t: grant %+v err %v", draft, grant, err)
 		}
@@ -128,7 +137,7 @@ func TestInternbotCRMGroupScopeMySQL(t *testing.T) {
 	if err := database.Delete(&models.CRMGroup{}, "id = ?", "grp-linked").Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := resolvePersonalZaloIdentityPermissions(ctx, groupReq("5001"), identity); err == nil {
+	if _, err := resolvePersonalZaloIdentityPermissions(ctx, linked, identity); err == nil {
 		t.Error("archived CRM group still resolves permissions")
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
 )
 
 // Needs MySQL 8 (or MariaDB 10.11), e.g.
@@ -882,6 +883,23 @@ func TestRecordRetryReplaysOnlyInScopeMySQL(t *testing.T) {
 	if out, err := Record(ctx, retry); err != nil || out.Case.ID != first.Case.ID {
 		t.Fatalf("an in-scope retry must replay the saved case: %+v %v", out, err)
 	}
+	// A database error while checking the replay is an error to retry, not
+	// a scope change that would quietly drop the turn.
+	var failScopeCount atomic.Bool
+	const failScope = "test:fail-replay-scope-count"
+	if err := db.DB.Callback().Query().Before("gorm:query").Register(failScope, func(tx *gorm.DB) {
+		if _, count := tx.Statement.Dest.(*int64); count && failScopeCount.Load() && tx.Statement.Table == "customer_cases" {
+			tx.AddError(errors.New("injected scope read failure"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.DB.Callback().Query().Remove(failScope) })
+	failScopeCount.Store(true)
+	if out, err := Record(ctx, retry); err == nil || errors.Is(err, ErrGroupScopeChanged) || errors.Is(err, errReplayOutOfScope) || out.Case.ID != "" {
+		t.Fatalf("a failed scope read was reported as a scope change: %+v %v", out, err)
+	}
+	failScopeCount.Store(false)
 	// The group changes customer: the stale retry is refused, and so is a
 	// retry filed under the new customer (the saved case is the old one's).
 	if err := db.DB.Model(&groupA).Update("customer_code", "KH-B").Error; err != nil {

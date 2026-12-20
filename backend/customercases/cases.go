@@ -146,20 +146,36 @@ func (r *Report) FileUnderGroup(ctx context.Context, access engine.ZaloGroupAcce
 	return nil
 }
 
-// groupScopeCurrent: a report filed under a group is written only while the
+// checkGroupScope: a report filed under a group is written only while the
 // surface still serves the group, the channel's cases are on and the shared
 // policy gives the sender the same access (group, role, codes) it was filed
-// under. The model calls before the write take seconds. The whole channel is
-// loaded: personal Zalo account owners are staff through its metadata.
-func (r Report) groupScopeCurrent(ctx context.Context) bool {
+// under; otherwise ErrGroupScopeChanged. A database error is returned as
+// such, for the caller to retry. The model calls before the write take
+// seconds. The whole channel is loaded: personal Zalo account owners are
+// staff through its metadata.
+func (r Report) checkGroupScope(ctx context.Context) error {
 	if r.groupAccess == nil {
-		return true
+		return nil
 	}
 	var ch models.Channel
-	if db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", r.ChannelID, r.TenantID).Take(&ch).Error != nil {
-		return false
+	err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", r.ChannelID, r.TenantID).Take(&ch).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrGroupScopeChanged
 	}
-	return EnabledFor(ch.Metadata) && r.groupServing(ctx) && r.groupAccess.StillMatches(ctx, ch, r.ZaloGroupID, r.ZaloUserID)
+	if err != nil {
+		return fmt.Errorf("reload the report's channel: %w", err)
+	}
+	if !EnabledFor(ch.Metadata) || !r.groupServing(ctx) {
+		return ErrGroupScopeChanged
+	}
+	current, err := engine.ResolveZaloGroupAccess(ctx, ch, r.ZaloGroupID, r.ZaloUserID)
+	if err != nil {
+		return fmt.Errorf("resolve the group's access: %w", err)
+	}
+	if !r.groupAccess.Matches(current) {
+		return ErrGroupScopeChanged
+	}
+	return nil
 }
 
 // Outcome is what Report did.
@@ -250,17 +266,24 @@ func Record(ctx context.Context, r Report) (Outcome, error) {
 	var replayed bool
 	if r.Retry && r.TurnID != "" {
 		out, replayed = priorTurnOutcome(ctx, r.TenantID, r.TurnID)
-		if replayed && !replayInScope(ctx, r, out.Case.ID) {
-			if r.groupAccess != nil {
-				// The saved case is from the group's earlier scope (another
-				// customer, or another group reusing the turn id): every
-				// surface treats it as the group's scope having changed.
-				return Outcome{}, fmt.Errorf("%w: %w", ErrGroupScopeChanged, errReplayOutOfScope)
-			}
+	}
+	if replayed {
+		// A failed check is an error to retry, never a scope change.
+		inScope, err := replayInScope(ctx, r, out.Case.ID)
+		if err != nil {
+			return Outcome{}, fmt.Errorf("check the replayed case's scope: %w", err)
+		}
+		if !inScope && r.groupAccess != nil {
+			// The saved case is from the group's earlier scope (another
+			// customer, or another group reusing the turn id): every
+			// surface treats it as the group's scope having changed.
+			return Outcome{}, fmt.Errorf("%w: %w", ErrGroupScopeChanged, errReplayOutOfScope)
+		}
+		if !inScope {
 			return Outcome{}, errReplayOutOfScope
 		}
-		if replayed && !r.groupScopeCurrent(ctx) {
-			return Outcome{}, ErrGroupScopeChanged
+		if err := r.checkGroupScope(ctx); err != nil {
+			return Outcome{}, err
 		}
 	}
 	if !replayed {
@@ -410,8 +433,8 @@ func decideAndWrite(ctx context.Context, r Report) (Outcome, error) {
 		r.materialUpdate = d.MaterialUpdate
 	}
 	// After the naming and decision models, right before the write.
-	if !r.groupScopeCurrent(ctx) {
-		return Outcome{}, ErrGroupScopeChanged
+	if err := r.checkGroupScope(ctx); err != nil {
+		return Outcome{}, err
 	}
 	if matched >= 0 {
 		saved, err := join(ctx, candidates[matched].ID, r)
@@ -482,11 +505,11 @@ var errReplayOutOfScope = errors.New("retried complaint turn is outside the chat
 
 // replayInScope reports whether a retried turn's saved case is still one the
 // report's chat may see. A replay never shows another chat's or customer's case.
-func replayInScope(ctx context.Context, r Report, caseID string) bool {
+func replayInScope(ctx context.Context, r Report, caseID string) (bool, error) {
 	var n int64
 	err := complaintScope(db.DB.WithContext(ctx), r.TenantID, r.ChannelID, r.SubjectType, r.SubjectID, r.CustomerCode, r.MatchCustomerOnly).
 		Where("id = ?", caseID).Count(&n).Error
-	return err == nil && n == 1
+	return n == 1, err
 }
 
 // OpenCases returns the chat's (or the customer code's) cases that still

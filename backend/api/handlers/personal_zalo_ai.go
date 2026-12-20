@@ -360,6 +360,9 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			}
 			grant.reconciliationConfig = ai.cfg
 		}
+		if errors.Is(err, errPersonalZaloGroupScopeChanged) {
+			return result, err
+		}
 		if err != nil {
 			result.settingsError = true
 			return result, err

@@ -308,7 +308,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			complaint: complaints, plan: plan, conversation: conversation, memory: memory,
 			currentText: currentText, reconciliationMode: personalZaloReconciliationInternbot,
 		})
-		if errors.Is(err, errPersonalZaloReconciliationHandled) {
+		if errors.Is(err, errPersonalZaloReconciliationHandled) || errors.Is(err, errPersonalZaloGroupScopeChanged) {
 			return http.StatusNoContent
 		}
 		lookupBlocked := engine.ZaloERPReadBlocked(ctx, result.grant.erpPermissions)

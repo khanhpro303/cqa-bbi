@@ -716,7 +716,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				memory: memory, conversation: conversation, currentText: currentText,
 				reconciliationMode: personalZaloReconciliationChatbot, scopeWait: scopeWaitEligible,
 			})
-			if errors.Is(err, errPersonalZaloReconciliationHandled) {
+			if errors.Is(err, errPersonalZaloReconciliationHandled) || errors.Is(err, errPersonalZaloGroupScopeChanged) {
 				c.Status(http.StatusNoContent)
 				return
 			}

@@ -290,6 +290,16 @@ func authorizePersonalZaloInternbotContent(ctx context.Context, channel models.C
 	if err != nil || !allowed {
 		return false, err
 	}
+	if req.ThreadType == personalZaloThreadGroup {
+		// A delivery is a later request. The draft's signed grant hash and
+		// complaint digest stand for the scope it was made under, so the
+		// grant below is read against the group as it is now.
+		access, err := engine.ResolveZaloGroupAccess(ctx, channel, req.ThreadID, req.SenderID)
+		if err != nil {
+			return false, err
+		}
+		req.groupAccess = &access
+	}
 	identity, staff, err := personalZaloInternbotIdentity(ctx, channel, req)
 	if err != nil || staff || identity.ID != claims.IdentityID {
 		return false, err
@@ -301,6 +311,9 @@ func authorizePersonalZaloInternbotContent(ctx context.Context, channel models.C
 			return false, nil
 		}
 		current, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
+		if errors.Is(err, errPersonalZaloGroupScopeChanged) {
+			return false, nil
+		}
 		if err != nil || current.CustomerCode == "" || personalZaloIdentityDigest(current.CustomerCode) != claims.ComplaintCustomer {
 			return false, err
 		}
@@ -312,6 +325,9 @@ func authorizePersonalZaloInternbotContent(ctx context.Context, channel models.C
 			return false, nil
 		}
 		current, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
+		if errors.Is(err, errPersonalZaloGroupScopeChanged) {
+			return false, nil
+		}
 		if err != nil || personalZaloPermissionsHash(current) != claims.Permissions {
 			return false, err
 		}

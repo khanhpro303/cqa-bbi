@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,9 +52,24 @@ type personalZaloERPIdentity struct {
 
 // resolvePersonalZaloIdentityPermissions resolves the ERP permissions a
 // personal Zalo turn of identity runs with.
+// errPersonalZaloGroupScopeChanged: the CRM group's codes are no longer the
+// ones the turn arrived under. The turn ends quietly, as on the OA.
+var errPersonalZaloGroupScopeChanged = errors.New("the personal Zalo group's codes changed since the turn arrived")
+
+// resolvePersonalZaloIdentityPermissions is every personal Zalo ERP grant. A
+// CRM group's grant keeps the scope the turn arrived under (req.groupAccess),
+// as the OA keeps its arrival codes: read after the group's codes changed, it
+// is refused with errPersonalZaloGroupScopeChanged rather than re-scoped.
 func resolvePersonalZaloIdentityPermissions(ctx context.Context, req personalZaloChatbotRequest, identity personalZaloERPIdentity) (engine.GroupPermissionContext, error) {
 	if identity.CRMGroupID != "" {
-		return engine.ResolvePersonalZaloGroupERPPermissions(ctx, req.TenantID, req.ChannelID, req.SenderID, req.ThreadID, identity.CRMGroupID)
+		p, err := engine.ResolvePersonalZaloGroupERPPermissions(ctx, req.TenantID, req.ChannelID, req.SenderID, req.ThreadID, identity.CRMGroupID)
+		if err != nil {
+			return p, err
+		}
+		if a := req.groupAccess; a == nil || a.CRMGroupID != identity.CRMGroupID || !slices.Equal(p.CustomerCodes, a.CustomerCodes) {
+			return p, errPersonalZaloGroupScopeChanged
+		}
+		return p, nil
 	}
 	return engine.ResolvePersonalZaloERPPermissions(ctx, req.TenantID, req.ChannelID, req.SenderID, identity.AgentType, identity.Customer)
 }

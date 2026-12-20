@@ -3,7 +3,9 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -151,6 +153,9 @@ func TestPersonalZaloChatbotFilesCRMGroupComplaintUnderGroupMySQL(t *testing.T) 
 	}
 	bindPersonalGroupHistory(&req, &arrival)
 	identity := personalZaloERPIdentity{AgentType: agents.TierPublic, ID: "crm-group:" + group.ID, CRMGroupID: group.ID}
+	if p, err := resolvePersonalZaloIdentityPermissions(t.Context(), req, identity); err != nil || !slices.Equal(p.CustomerCodes, []string{"KH01"}) {
+		t.Fatalf("ERP grant under the arrival scope: %+v err=%v", p, err)
+	}
 	grant := personalZaloDirectGrant{flow: engine.LangflowConfig{}, flowID: agents.RuntimeNative}
 	if err := grant.allowComplaints(t.Context(), stockFixtureSigningKey, req, identity, personalZaloComplaintTarget{}, false); err != nil {
 		t.Fatal(err)
@@ -193,6 +198,14 @@ func TestPersonalZaloChatbotFilesCRMGroupComplaintUnderGroupMySQL(t *testing.T) 
 	}
 	if err := db.DB.Create(&codes).Error; err != nil {
 		t.Fatal(err)
+	}
+	// The turn's ERP grant and side effects keep the arrival scope too: under
+	// the new codes they are refused, not re-scoped.
+	if _, err := resolvePersonalZaloIdentityPermissions(t.Context(), req, identity); !errors.Is(err, errPersonalZaloGroupScopeChanged) {
+		t.Fatalf("ERP grant read under codes set after the turn arrived: %v", err)
+	}
+	if allowed, err := personalZaloGroupAccessForSideEffect(t.Context(), latest, req); err != nil || allowed {
+		t.Fatalf("side effect under codes set after the turn arrived: allowed=%v err=%v", allowed, err)
 	}
 	late := personalZaloDirectGrant{flow: engine.LangflowConfig{}, flowID: agents.RuntimeNative}
 	if err := late.allowComplaints(t.Context(), stockFixtureSigningKey, req, identity, personalZaloComplaintTarget{}, false); err != nil {

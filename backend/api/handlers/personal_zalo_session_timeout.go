@@ -169,18 +169,27 @@ func claimPersonalZaloGroupTimeoutNotice(ctx context.Context, payload workers.Pe
 // hand since the session went idle.
 func sendPersonalZaloSessionNotice(ctx context.Context, cfg *config.Config, payload workers.PersonalZaloSessionTimeoutPayload, text string) (string, error) {
 	idleSince := time.Now().Add(-time.Duration(payload.TimeoutMinutes) * time.Minute)
-	return sendPersonalZaloSessionNoticeAt(ctx, cfg, payload, text, idleSince)
+	return sendPersonalZaloSessionNoticeAt(ctx, cfg, payload, text, idleSince, func(ctx context.Context) (bool, error) {
+		if payload.ThreadType != personalZaloThreadGroup {
+			return true, nil
+		}
+		current, err := personalZaloTimeoutNoticeText(ctx, cfg, payload)
+		return current != "" && current == text, err
+	})
 }
 
-func sendPersonalZaloSessionNoticeAt(ctx context.Context, cfg *config.Config, payload workers.PersonalZaloSessionTimeoutPayload, text string, idleSince time.Time) (string, error) {
-	if payload.ThreadType == personalZaloThreadGroup {
-		current, err := personalZaloTimeoutNoticeText(ctx, cfg, payload)
-		if err != nil {
-			return "", err
-		}
-		if current == "" || current != text {
-			return "skipped_access", nil
-		}
+// sendPersonalZaloSessionNoticeAt posts a delayed message. still is the
+// caller's own check that the chat still wants this message; it runs last,
+// right before the gateway call, so a group whose authority changed while the
+// message waited gets nothing.
+func sendPersonalZaloSessionNoticeAt(ctx context.Context, cfg *config.Config, payload workers.PersonalZaloSessionTimeoutPayload, text string,
+	idleSince time.Time, still func(context.Context) (bool, error)) (string, error) {
+	ok, err := still(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "skipped_access", nil
 	}
 	if cfg.PersonalZaloGatewayBaseURL == "" {
 		return "", errors.New("PERSONAL_ZALO_GATEWAY_BASE_URL is not set")

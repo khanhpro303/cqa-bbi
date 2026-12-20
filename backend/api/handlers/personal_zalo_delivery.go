@@ -188,6 +188,9 @@ func checkPersonalZaloDelivery(c *gin.Context, ctx context.Context, key string, 
 			c.Status(http.StatusNoContent)
 			return
 		}
+		// The signed hash proves this is still the access the reply was
+		// made under: it is this delivery's arrival scope.
+		req.groupAccess = &access
 	}
 	if claims.Role != "" {
 		identity, err := personalZaloOrderIdentity(ctx, channel, req)
@@ -205,6 +208,10 @@ func checkPersonalZaloDelivery(c *gin.Context, ctx context.Context, key string, 
 				return
 			}
 			current, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
+			if errors.Is(err, errPersonalZaloGroupScopeChanged) {
+				c.Status(http.StatusNoContent)
+				return
+			}
 			if err != nil {
 				c.Status(http.StatusServiceUnavailable)
 				return
