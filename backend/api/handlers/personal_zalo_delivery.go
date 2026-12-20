@@ -73,8 +73,16 @@ func writePersonalZaloGroupReply(c *gin.Context, ctx context.Context, key string
 		c.Status(http.StatusServiceUnavailable)
 		return
 	}
-	if !enabled || !approved || !personalZaloChatbotMasterEnabled(settings) || channel.ExternalID != req.AccountExternalID ||
-		!access.StillMatches(ctx, channel, req.ThreadID, req.SenderID) {
+	if !enabled || !approved || !personalZaloChatbotMasterEnabled(settings) || channel.ExternalID != req.AccountExternalID {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	matches, err := access.StillMatches(ctx, channel, req.ThreadID, req.SenderID)
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	if !matches {
 		c.Status(http.StatusNoContent)
 		return
 	}

@@ -217,10 +217,13 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if req.ThreadType == personalZaloThreadGroup {
 			bindPersonalGroupHistory(&req, &groupAccess)
 			initial := req
-			check := func(checkCtx context.Context, source string) bool {
+			check := func(checkCtx context.Context, source string) (bool, error) {
 				channel := models.Channel{ID: initial.ChannelID, ExternalID: initial.AccountExternalID}
 				latest, allowed, err := personalZaloInternalWorkChannel(checkCtx, channel, initial, source)
-				return err == nil && allowed && groupAccess.StillMatches(checkCtx, latest, initial.ThreadID, initial.SenderID)
+				if err != nil || !allowed {
+					return false, err
+				}
+				return groupAccess.StillMatches(checkCtx, latest, initial.ThreadID, initial.SenderID)
 			}
 			ctx = engine.WithZaloGroupWorkCheck(ctx, check)
 			internbotBase = engine.WithZaloGroupWorkCheck(internbotBase, check)
@@ -834,9 +837,16 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			c.Status(http.StatusNoContent)
 			return
 		}
-		if req.ThreadType == personalZaloThreadGroup && !groupAccess.StillMatches(ctx, latestChannel, req.ThreadID, req.SenderID) {
-			c.Status(http.StatusNoContent)
-			return
+		if req.ThreadType == personalZaloThreadGroup {
+			matches, err := groupAccess.StillMatches(ctx, latestChannel, req.ThreadID, req.SenderID)
+			if err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "group_access_unavailable"})
+				return
+			}
+			if !matches {
+				c.Status(http.StatusNoContent)
+				return
+			}
 		}
 		if identity.AgentType != "" {
 			latestIdentity, err := personalZaloOrderIdentity(ctx, latestChannel, req)

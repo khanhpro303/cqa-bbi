@@ -624,9 +624,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			groupAccess = access
 			initialChannel := *matchedChannel
-			ctx = engine.WithZaloGroupWorkCheck(ctx, func(checkCtx context.Context, _ string) bool {
+			ctx = engine.WithZaloGroupWorkCheck(ctx, func(checkCtx context.Context, _ string) (bool, error) {
 				latest, enabled, err := engine.CurrentZaloGroupChannel(checkCtx, initialChannel, groupID)
-				return err == nil && enabled && access.StillMatches(checkCtx, latest, groupID, senderID)
+				if err != nil || !enabled {
+					return false, err
+				}
+				return access.StillMatches(checkCtx, latest, groupID, senderID)
 			})
 		}
 
@@ -3505,7 +3508,17 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		if groupEvent {
 			latest, ok, err := engine.CurrentZaloGroupChannel(ctx, *matchedChannel, matchedGroup.ZaloGroupID)
-			if err != nil || !ok || !groupAccess.StillMatches(ctx, latest, matchedGroup.ZaloGroupID, payload.Sender.ID) {
+			if err != nil {
+				return fmt.Errorf("recheck Zalo OA group channel: %w", err)
+			}
+			if !ok {
+				return nil
+			}
+			matches, err := groupAccess.StillMatches(ctx, latest, matchedGroup.ZaloGroupID, payload.Sender.ID)
+			if err != nil {
+				return fmt.Errorf("recheck Zalo OA group access: %w", err)
+			}
+			if !matches {
 				return nil
 			}
 			matchedChannel = &latest
@@ -3755,8 +3768,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		// Handover and work classification may have waited on another model.
 		// Recheck the sender and the ERP data used for this answer before storing or sending it.
-		if groupEvent && !currentOAGroupReplyAllowed(ctx, *matchedChannel, groupAccess, &permCtx) {
-			return nil
+		if groupEvent {
+			allowed, err := currentOAGroupReplyAllowed(ctx, *matchedChannel, groupAccess, &permCtx)
+			if err != nil {
+				return fmt.Errorf("recheck Zalo OA group reply: %w", err)
+			}
+			if !allowed {
+				return nil
+			}
 		}
 
 		// Legacy raw history in Astra (see the user message above). The reply
@@ -4896,14 +4915,20 @@ func currentOAGroupTimeoutAccess(ctx context.Context, payload SessionTimeoutPayl
 	return latest, err == nil && access.Allowed && !access.Staff && !access.Internal, err
 }
 
-func currentOAGroupReplyAllowed(ctx context.Context, ch models.Channel, access engine.ZaloGroupAccess, p *engine.GroupPermissionContext) bool {
+// currentOAGroupReplyAllowed: the channel still serves the group, the sender
+// keeps the turn's arrival access and the ERP data the answer used. A database
+// error is returned as such, so the turn is retried rather than dropped.
+func currentOAGroupReplyAllowed(ctx context.Context, ch models.Channel, access engine.ZaloGroupAccess, p *engine.GroupPermissionContext) (bool, error) {
 	latest, ok, err := engine.CurrentZaloGroupChannel(ctx, ch, p.ZaloGroupID)
-	if err != nil || !ok || !access.StillMatches(ctx, latest, p.ZaloGroupID, p.ZaloUserID) {
-		return false
+	if err != nil || !ok {
+		return false, err
+	}
+	matches, err := access.StillMatches(ctx, latest, p.ZaloGroupID, p.ZaloUserID)
+	if err != nil || !matches {
+		return false, err
 	}
 	if len(p.Groups) == 0 {
-		return true
+		return true, nil
 	}
-	granted, err := engine.CurrentZaloGroupERPGrant(ctx, p, access.CRMGroupID)
-	return err == nil && granted
+	return engine.CurrentZaloGroupERPGrant(ctx, p, access.CRMGroupID)
 }

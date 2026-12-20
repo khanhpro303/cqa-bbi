@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/hibiken/asynq"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -70,6 +72,10 @@ func TestPersonalZaloGroupScopeWaitKeepsArrivalAccessMySQL(t *testing.T) {
 
 	var mu sync.Mutex
 	var notices []map[string]string
+	var cfg *config.Config
+	// relinkInLimiter relinks the group while the notice waits in the
+	// gateway's rate limiter, after CQA's own pre-send check.
+	var relinkInLimiter atomic.Bool
 	// relinkDuringLookup relinks the group to a new CRM record (same mã KH)
 	// while CQA looks up the gateway account, just before the send.
 	var relinkDuringLookup atomic.Bool
@@ -95,17 +101,32 @@ func TestPersonalZaloGroupScopeWaitKeepsArrivalAccessMySQL(t *testing.T) {
 		case "/api/v1/accounts/gateway-account/chatbot/session-notice":
 			var body map[string]string
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			mu.Lock()
-			notices = append(notices, body)
-			mu.Unlock()
-			_ = json.NewEncoder(w).Encode(map[string]string{"status": "sent"})
+			if relinkInLimiter.CompareAndSwap(true, false) {
+				if err := relink(); err != nil {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+			}
+			// Right before its send the gateway asks CQA again.
+			status := callPersonalZaloNoticeCheck(t, cfg, tenant, channel, "100", body)
+			switch status {
+			case http.StatusOK:
+				mu.Lock()
+				notices = append(notices, body)
+				mu.Unlock()
+				_ = json.NewEncoder(w).Encode(map[string]string{"status": "sent"})
+			case http.StatusNoContent:
+				_ = json.NewEncoder(w).Encode(map[string]string{"status": "skipped_access"})
+			default:
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	t.Cleanup(gateway.Close)
 	t.Setenv("PERSONAL_ZALO_GATEWAY_ADMIN_SECRET", strings.Repeat("s", 32))
-	cfg := &config.Config{PersonalZaloGatewayBaseURL: gateway.URL}
+	cfg = &config.Config{PersonalZaloGatewayBaseURL: gateway.URL, EncryptionKey: strings.Repeat("k", 32)}
 	sent := func() int {
 		mu.Lock()
 		defer mu.Unlock()
@@ -185,4 +206,40 @@ func TestPersonalZaloGroupScopeWaitKeepsArrivalAccessMySQL(t *testing.T) {
 	if err := run(queued); err != nil || sent() != 1 {
 		t.Fatalf("relinked group wait: err=%v notices=%d", err, sent())
 	}
+
+	// A new turn under the new link: CQA's pre-send check passes, then the
+	// group is relinked again while the notice waits in the gateway's rate
+	// limiter. The gateway's last check (CQA, from the recheck token) sees
+	// it and nothing is sent.
+	if err := db.DB.Take(&latest, "id = ?", channel).Error; err != nil {
+		t.Fatal(err)
+	}
+	current, err := engine.ResolveZaloGroupAccess(t.Context(), latest, group.ZaloGroupID, req.SenderID)
+	if err != nil || !current.Allowed {
+		t.Fatalf("current access: %+v %v", current, err)
+	}
+	fresh := queued
+	fresh.MessageID, fresh.GroupAccess = "m2", &current
+	relinkInLimiter.Store(true)
+	if err := run(fresh); err != nil || sent() != 1 || relinkInLimiter.Load() {
+		t.Fatalf("group relinked in the gateway limiter: err=%v notices=%d", err, sent())
+	}
+}
+
+// callPersonalZaloNoticeCheck plays the gateway's callback: the CQA route
+// behind the internal HMAC middleware, which sets the request id.
+func callPersonalZaloNoticeCheck(t *testing.T, cfg *config.Config, tenant, channel, account string, notice map[string]string) int {
+	t.Helper()
+	digest := sha256.Sum256([]byte(strings.TrimSpace(notice["text"])))
+	body, _ := json.Marshal(map[string]string{
+		"request_id": "req-1", "tenant_id": tenant, "channel_id": channel, "account_external_id": account,
+		"thread_type": notice["threadType"], "thread_id": notice["threadId"],
+		"text_digest": fmt.Sprintf("%x", digest), "notice_token": notice["recheckToken"],
+	})
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.POST("/check", func(c *gin.Context) { c.Set("internal_request_id", "req-1") }, NewPersonalZaloSessionNoticeCheckHandler(cfg))
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/check", bytes.NewReader(body)))
+	return recorder.Code
 }

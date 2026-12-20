@@ -196,6 +196,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 	}, personalZaloAuth)
 	personalZaloChatbot.POST("", handlers.NewPersonalZaloChatbotHandler(cfg))
 	personalZaloChatbot.POST("/thread-access", handlers.CheckPersonalZaloGroupThreadAccess)
+	personalZaloChatbot.POST("/session-notice", handlers.NewPersonalZaloSessionNoticeCheckHandler(cfg))
 	personalZaloChatbot.POST("/internbot/delivery", handlers.NewPersonalZaloInternbotDeliveryHandler(cfg))
 	r.POST("/api/internal/imports/personal-zalo/roster", func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 12<<20)

@@ -72,8 +72,8 @@ func TestCurrentOAGroupOrderDraftAllowedMySQL(t *testing.T) {
 	}
 	engine.LimitZaloGroupResources(&grant)
 	grant.ZaloGroupID, grant.ZaloUserID = group.ZaloGroupID, customer.ZaloUserID
-	if !currentOAGroupReplyAllowed(t.Context(), channel, original, &grant) {
-		t.Fatal("current reply denied")
+	if allowed, err := currentOAGroupReplyAllowed(t.Context(), channel, original, &grant); err != nil || !allowed {
+		t.Fatalf("current reply denied: %v", err)
 	}
 	for _, kind := range []string{orderactions.KindCreate, orderactions.KindUpdate, orderactions.KindCancel, orderactions.KindApprove, orderactions.KindUnapprove} {
 		draft.Kind = kind
@@ -86,8 +86,8 @@ func TestCurrentOAGroupOrderDraftAllowedMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	assert(false, "write permission revoked")
-	if currentOAGroupReplyAllowed(t.Context(), channel, original, &grant) {
-		t.Fatal("reply retained revoked ERP permissions")
+	if allowed, err := currentOAGroupReplyAllowed(t.Context(), channel, original, &grant); err != nil || allowed {
+		t.Fatalf("reply retained revoked ERP permissions: %v", err)
 	}
 	draft.Kind = orderactions.KindUpdate
 	assert(true, "unrelated write permission remains")

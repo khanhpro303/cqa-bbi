@@ -202,12 +202,16 @@ function registerAuthorizedAccountRoutes(app: FastifyInstance, deps: AccountRout
 
   app.post('/api/v1/accounts/:accountId/chatbot/session-notice', async (request, reply) => {
     const { accountId } = request.params as { accountId: string };
-    const body = (request.body ?? {}) as { threadType?: unknown; threadId?: unknown; text?: unknown; idleSince?: unknown };
+    const body = (request.body ?? {}) as {
+      threadType?: unknown; threadId?: unknown; text?: unknown; idleSince?: unknown; recheckToken?: unknown;
+    };
     const text = typeof body.text === 'string' ? body.text.trim() : '';
     const idleSince = typeof body.idleSince === 'string' ? Date.parse(body.idleSince) : Number.NaN;
     if ((body.threadType !== 'user' && body.threadType !== 'group') || typeof body.threadId !== 'string' ||
         !/^[0-9]{1,64}$/.test(body.threadId) || !text || text.length > 4000 ||
-        (body.idleSince !== undefined && Number.isNaN(idleSince))) {
+        (body.idleSince !== undefined && Number.isNaN(idleSince)) ||
+        (body.recheckToken !== undefined &&
+          (typeof body.recheckToken !== 'string' || body.recheckToken.length < 16 || body.recheckToken.length > 8_192))) {
       return reply.status(400).send({ error: 'invalid_session_notice' });
     }
     if (!await deps.store.getAccount(accountId)) return reply.status(404).send({ error: 'account_not_found' });
@@ -215,8 +219,11 @@ function registerAuthorizedAccountRoutes(app: FastifyInstance, deps: AccountRout
       const status = await deps.pool.sendSessionNotice(accountId, {
         threadType: body.threadType, threadId: body.threadId, text,
         idleSince: Number.isNaN(idleSince) ? undefined : idleSince,
+        ...(typeof body.recheckToken === 'string' && { recheckToken: body.recheckToken }),
       });
       if (status === 'unavailable') return reply.status(409).send({ error: 'account_not_connected' });
+      // CQA could not run its last check: nothing was sent, CQA retries.
+      if (status === 'check_unavailable') return reply.status(503).send({ error: 'session_notice_check_unavailable' });
       return { status };
     } catch (error) {
       logger.warn(`[zalo:${accountId}] session notice failed`, error);

@@ -233,10 +233,15 @@ func CurrentZaloGroupChannel(ctx context.Context, ch models.Channel, groupID str
 }
 
 // StillMatches prevents delivering the result of a turn to a reclassified
-// group, or after the sender's role or set of shops has changed.
-func (a ZaloGroupAccess) StillMatches(ctx context.Context, ch models.Channel, groupID, senderID string) bool {
+// group, or after the sender's role or set of shops has changed. A database
+// error is returned as such, never as "no": the caller retries the turn
+// instead of dropping its answer or its work.
+func (a ZaloGroupAccess) StillMatches(ctx context.Context, ch models.Channel, groupID, senderID string) (bool, error) {
 	current, err := ResolveZaloGroupAccess(ctx, ch, groupID, senderID)
-	return err == nil && a.Matches(current)
+	if err != nil {
+		return false, err
+	}
+	return a.Matches(current), nil
 }
 
 // ZaloGroupCustomerNow reports whether, right now, the channel still serves

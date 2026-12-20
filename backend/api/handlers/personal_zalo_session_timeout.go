@@ -169,25 +169,22 @@ func claimPersonalZaloGroupTimeoutNotice(ctx context.Context, payload workers.Pe
 // hand since the session went idle.
 func sendPersonalZaloSessionNotice(ctx context.Context, cfg *config.Config, payload workers.PersonalZaloSessionTimeoutPayload, text string) (string, error) {
 	idleSince := time.Now().Add(-time.Duration(payload.TimeoutMinutes) * time.Minute)
-	return sendPersonalZaloSessionNoticeAt(ctx, cfg, payload, text, idleSince, func(ctx context.Context) (bool, error) {
-		if payload.ThreadType != personalZaloThreadGroup {
-			return true, nil
-		}
-		current, err := personalZaloTimeoutNoticeText(ctx, cfg, payload)
-		return current != "" && current == text, err
-	})
+	return sendPersonalZaloSessionNoticeAt(ctx, cfg, payload, text, idleSince, personalZaloSessionTimeoutNotice(payload, text))
 }
 
-// sendPersonalZaloSessionNoticeAt posts a delayed message. still is the
-// caller's own check that the chat still wants this message; it runs last,
-// right before the gateway's send call, so a group whose authority changed
-// while the message waited gets nothing. (The gateway checks only that the
-// chat is not busy and that no one answered by hand.)
+// sendPersonalZaloSessionNoticeAt posts a delayed message. check is the
+// notice's own rule that the chat still wants it (a group whose authority
+// changed while the message waited gets nothing). It runs right before the
+// gateway call, and the gateway runs it again through CQA, with the signed
+// recheck token, right before its send: the message can wait in the gateway's
+// rate limiter. (The gateway itself checks only that the chat is not busy and
+// that no one answered by hand.)
 func sendPersonalZaloSessionNoticeAt(ctx context.Context, cfg *config.Config, payload workers.PersonalZaloSessionTimeoutPayload, text string,
-	idleSince time.Time, still func(context.Context) (bool, error)) (string, error) {
+	idleSince time.Time, check personalZaloNoticeCheck) (string, error) {
 	if cfg.PersonalZaloGatewayBaseURL == "" {
 		return "", errors.New("PERSONAL_ZALO_GATEWAY_BASE_URL is not set")
 	}
+	text = strings.TrimSpace(text)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	accounts, err := listPersonalZaloGatewayAccountsContext(ctx, cfg.PersonalZaloGatewayBaseURL)
@@ -198,22 +195,27 @@ func sendPersonalZaloSessionNoticeAt(ctx context.Context, cfg *config.Config, pa
 	if account == nil || account.AccountExternalID != payload.AccountExternalID {
 		return "", errors.New("no gateway account for this channel")
 	}
-	ok, err := still(ctx)
+	ok, err := check.allowed(ctx, cfg)
 	if err != nil {
 		return "", err
 	}
 	if !ok {
 		return "skipped_access", nil
 	}
+	recheck, err := signPersonalZaloNoticeRecheck(cfg.EncryptionKey, check, text, time.Now())
+	if err != nil {
+		return "", err
+	}
 	var resp struct {
 		Status string `json:"status"`
 	}
 	err = personalZaloGatewayJSONContext(ctx, cfg.PersonalZaloGatewayBaseURL, http.MethodPost,
 		"/api/v1/accounts/"+url.PathEscape(account.ID)+"/chatbot/session-notice", map[string]string{
-			"threadType": payload.ThreadType,
-			"threadId":   payload.ThreadID,
-			"text":       text,
-			"idleSince":  idleSince.UTC().Format(time.RFC3339Nano),
+			"threadType":   payload.ThreadType,
+			"threadId":     payload.ThreadID,
+			"text":         text,
+			"idleSince":    idleSince.UTC().Format(time.RFC3339Nano),
+			"recheckToken": recheck,
 		}, &resp)
 	if err != nil {
 		return "", err

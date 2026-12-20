@@ -205,8 +205,8 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 		(onlyCaseID == "" || target.ID == onlyCaseID) {
 		// A message on verified work that only tags staff ("@Vi xử lý giúp")
 		// adds no facts, but still names the person in charge.
-		if !currentWorkAccess(ctx, turn.Source) {
-			return casework.Result{}, nil
+		if allowed, err := currentWorkAccess(ctx, turn.Source); err != nil || !allowed {
+			return casework.Result{}, err
 		}
 		assigned, err := assignInternalWorkFromTurn(ctx, input, target, staff)
 		if err == nil && turn.RequireWork && assigned.Work.ID == "" {
@@ -273,8 +273,8 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 		if reply != nil {
 			reply.ExpectedCaseID = target.ID
 			reply.AssigneeCandidates = input.AssigneeCandidates
-			if !currentWorkAccess(ctx, turn.Source) {
-				return casework.Result{}, nil
+			if allowed, err := currentWorkAccess(ctx, turn.Source); err != nil || !allowed {
+				return casework.Result{}, err
 			}
 			result, replyErr := casework.RecordReply(ctx, *reply)
 			saved, err = casework.Result{Work: result.Work, Event: result.Event, Repeated: result.Repeated}, replyErr
@@ -390,18 +390,29 @@ type zaloWorkCheckKey struct{}
 
 // WithZaloGroupWorkCheck pins the source group and sender at ingress. The
 // transport reloads their access after classification, just before each write.
-func WithZaloGroupWorkCheck(ctx context.Context, check func(context.Context, string) bool) context.Context {
+// check returns false when the group no longer admits the turn (nothing is
+// written) and an error when it could not tell, e.g. a database error: the
+// write is then reported as ErrInternalWorkPersistence, which every surface
+// retries, never as "no work".
+func WithZaloGroupWorkCheck(ctx context.Context, check func(context.Context, string) (bool, error)) context.Context {
 	return context.WithValue(ctx, zaloWorkCheckKey{}, check)
 }
 
-func currentWorkAccess(ctx context.Context, source string) bool {
-	check, ok := ctx.Value(zaloWorkCheckKey{}).(func(context.Context, string) bool)
-	return !ok || check(ctx, source)
+func currentWorkAccess(ctx context.Context, source string) (bool, error) {
+	check, ok := ctx.Value(zaloWorkCheckKey{}).(func(context.Context, string) (bool, error))
+	if !ok {
+		return true, nil
+	}
+	allowed, err := check(ctx, source)
+	if err != nil {
+		return false, fmt.Errorf("%w: recheck Zalo group access: %w", ErrInternalWorkPersistence, err)
+	}
+	return allowed, nil
 }
 
 func saveInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, input casework.Input) (casework.Result, error) {
-	if !currentWorkAccess(ctx, turn.Source) {
-		return casework.Result{}, nil
+	if allowed, err := currentWorkAccess(ctx, turn.Source); err != nil || !allowed {
+		return casework.Result{}, err
 	}
 	saved, err := casework.SaveOutcome(ctx, input)
 	if err != nil {

@@ -314,6 +314,37 @@ test('session notices are authenticated, validated and passed to the pool', asyn
   }
 });
 
+test('a session notice passes its recheck token to the pool and reports a failed check as retryable', async () => {
+  const calls: unknown[][] = [];
+  let outcome = 'sent';
+  const { app, account } = await fixture(async (...args) => {
+    calls.push(args);
+    return outcome;
+  });
+  try {
+    const url = `/api/v1/accounts/${account.id}/chatbot/session-notice`;
+    const headers = { authorization: `Bearer ${adminSecret}` };
+    const payload = { threadType: 'group', threadId: '50005', text: 'Nhân viên sẽ trả lời', recheckToken: 'signed-notice-recheck-token-0001' };
+    for (const recheckToken of [42, 'short', 'x'.repeat(8_193)]) {
+      assert.equal((await app.inject({ method: 'POST', url, headers, payload: { ...payload, recheckToken } })).statusCode, 400);
+    }
+    const sent = await app.inject({ method: 'POST', url, headers, payload });
+    assert.equal(sent.statusCode, 200);
+    assert.deepEqual(calls, [[account.id, {
+      threadType: 'group', threadId: '50005', text: 'Nhân viên sẽ trả lời', idleSince: undefined,
+      recheckToken: 'signed-notice-recheck-token-0001',
+    }]]);
+    outcome = 'skipped_access';
+    assert.deepEqual((await app.inject({ method: 'POST', url, headers, payload })).json(), { status: 'skipped_access' });
+    outcome = 'check_unavailable';
+    const unavailable = await app.inject({ method: 'POST', url, headers, payload });
+    assert.equal(unavailable.statusCode, 503);
+    assert.equal(unavailable.json().error, 'session_notice_check_unavailable');
+  } finally {
+    await app.close();
+  }
+});
+
 test('staff notifications require authenticated group requests and verified member IDs', async () => {
   const calls: unknown[][] = [];
   const { app, account } = await fixture(undefined, async (...args) => {
