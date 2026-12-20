@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/hibiken/asynq"
+	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -47,10 +50,16 @@ func TestPersonalZaloGroupScopeWaitKeepsArrivalAccessMySQL(t *testing.T) {
 
 	tenant, channel := pkg.NewUUID(), pkg.NewUUID()
 	now := time.Now()
+	const encryptionKey, importSecret, gatewaySecret = "0123456789abcdef0123456789abcdef",
+		"scope-wait-fixture-import-secret", "scope-wait-fixture-gateway-secret-32b"
+	credentials, err := pkg.Encrypt([]byte(`{"import_secret":"`+importSecret+`"}`), encryptionKey)
+	if err != nil {
+		t.Fatal(err)
+	}
 	db.DB.Create(&models.Tenant{ID: tenant, Name: "t", Slug: "t-" + tenant[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now})
 	db.DB.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "chatbot_active", ValuePlain: "true", CreatedAt: now, UpdatedAt: now})
 	if err := db.DB.Create(&models.Channel{ID: channel, TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: "100", Name: "Zalo", IsActive: true,
-		PersonalZaloAutoReplyEnabled: true, CredentialsEncrypted: []byte("x"),
+		PersonalZaloAutoReplyEnabled: true, CredentialsEncrypted: credentials,
 		Metadata: `{"personal_zalo_group_reply_enabled":true}`, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +117,7 @@ func TestPersonalZaloGroupScopeWaitKeepsArrivalAccessMySQL(t *testing.T) {
 				}
 			}
 			// Right before its send the gateway asks CQA again.
-			status := callPersonalZaloNoticeCheck(t, cfg, tenant, channel, "100", body)
+			status := callPersonalZaloNoticeCheck(t, cfg, tenant, channel, "100", body, importSecret, gatewaySecret)
 			switch status {
 			case http.StatusOK:
 				mu.Lock()
@@ -126,7 +135,7 @@ func TestPersonalZaloGroupScopeWaitKeepsArrivalAccessMySQL(t *testing.T) {
 	}))
 	t.Cleanup(gateway.Close)
 	t.Setenv("PERSONAL_ZALO_GATEWAY_ADMIN_SECRET", strings.Repeat("s", 32))
-	cfg = &config.Config{PersonalZaloGatewayBaseURL: gateway.URL, EncryptionKey: strings.Repeat("k", 32)}
+	cfg = &config.Config{PersonalZaloGatewayBaseURL: gateway.URL, EncryptionKey: encryptionKey}
 	sent := func() int {
 		mu.Lock()
 		defer mu.Unlock()
@@ -226,20 +235,50 @@ func TestPersonalZaloGroupScopeWaitKeepsArrivalAccessMySQL(t *testing.T) {
 	}
 }
 
-// callPersonalZaloNoticeCheck plays the gateway's callback: the CQA route
-// behind the internal HMAC middleware, which sets the request id.
-func callPersonalZaloNoticeCheck(t *testing.T, cfg *config.Config, tenant, channel, account string, notice map[string]string) int {
+// callPersonalZaloNoticeCheck plays the gateway's callback through the real
+// route auth: both HMAC signatures (the account's import secret and the
+// gateway deployment secret). A request missing either is refused first.
+func callPersonalZaloNoticeCheck(t *testing.T, cfg *config.Config, tenant, channel, account string, notice map[string]string,
+	importSecret, gatewaySecret string) int {
 	t.Helper()
 	digest := sha256.Sum256([]byte(notice["text"]))
+	requestID := pkg.NewUUID()
 	body, _ := json.Marshal(map[string]string{
-		"request_id": "req-1", "tenant_id": tenant, "channel_id": channel, "account_external_id": account,
+		"request_id": requestID, "tenant_id": tenant, "channel_id": channel, "account_external_id": account,
 		"thread_type": notice["threadType"], "thread_id": notice["threadId"],
 		"text_digest": fmt.Sprintf("%x", digest), "notice_token": notice["recheckToken"],
 	})
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.POST("/check", func(c *gin.Context) { c.Set("internal_request_id", "req-1") }, NewPersonalZaloSessionNoticeCheckHandler(cfg))
-	recorder := httptest.NewRecorder()
-	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/check", bytes.NewReader(body)))
-	return recorder.Code
+	auth := middleware.InternalHMACAuth(middleware.PersonalZaloChatbotSecretResolver(cfg.EncryptionKey, gatewaySecret), 5*time.Minute)
+	router.POST("/session-notice", auth, NewPersonalZaloSessionNoticeCheckHandler(cfg))
+	post := func(withChannel, withGateway bool) int {
+		timestamp := fmt.Sprint(time.Now().Unix())
+		sign := func(secret string) string {
+			mac := hmac.New(sha256.New, []byte(secret))
+			fmt.Fprintf(mac, "%s.%s.", timestamp, requestID)
+			mac.Write(body)
+			return hex.EncodeToString(mac.Sum(nil))
+		}
+		request := httptest.NewRequest(http.MethodPost, "/session-notice", bytes.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("X-CQA-Request-Id", requestID)
+		request.Header.Set("X-CQA-Timestamp", timestamp)
+		if withChannel {
+			request.Header.Set("X-CQA-Signature", sign(importSecret))
+		}
+		if withGateway {
+			request.Header.Set("X-CQA-Chatbot-Signature", sign(gatewaySecret))
+		}
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		return recorder.Code
+	}
+	if code := post(false, true); code != http.StatusUnauthorized {
+		t.Fatalf("callback without the account signature: %d", code)
+	}
+	if code := post(true, false); code != http.StatusUnauthorized {
+		t.Fatalf("callback without the gateway signature: %d", code)
+	}
+	return post(true, true)
 }

@@ -22,6 +22,9 @@ import (
 // moment, for every delayed notice.
 const personalZaloNoticeRecheckTTL = 10 * time.Minute
 
+// personalZaloNoticeAudience names what a recheck token is for.
+const personalZaloNoticeAudience = "cqa-personal-zalo-notice-recheck"
+
 const (
 	personalZaloNoticeScopeWait      = "scope_wait"
 	personalZaloNoticeSessionTimeout = "session_timeout"
@@ -72,6 +75,12 @@ func (n personalZaloNoticeCheck) allowed(ctx context.Context, cfg *config.Config
 	case n.Kind == personalZaloNoticeScopeWait && n.ScopeWait != nil:
 		return personalZaloScopeWaitStillWanted(ctx, *n.ScopeWait)
 	case n.Kind == personalZaloNoticeSessionTimeout && n.Timeout != nil:
+		// The goodbye belongs to the session it closes: a newer session
+		// (the customer wrote again meanwhile) makes it obsolete.
+		pending, err := personalZaloGoodbyeStillPending(ctx, *n.Timeout)
+		if err != nil || !pending {
+			return false, err
+		}
 		current, err := personalZaloTimeoutNoticeText(ctx, cfg, *n.Timeout)
 		if err != nil || current == "" {
 			return false, err
@@ -106,6 +115,7 @@ func signPersonalZaloNoticeRecheck(key string, check personalZaloNoticeCheck, te
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject: personalZaloNoticeBinding(tenantID, channelID, accountExternalID, threadType, threadID,
 				personalZaloIdentityDigest(text)),
+			Audience:  jwt.ClaimStrings{personalZaloNoticeAudience},
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(personalZaloNoticeRecheckTTL)),
 		},
@@ -145,7 +155,8 @@ func NewPersonalZaloSessionNoticeCheckHandler(cfg *config.Config) gin.HandlerFun
 		var claims personalZaloNoticeClaims
 		token, err := jwt.ParseWithClaims(body.NoticeToken, &claims, func(*jwt.Token) (interface{}, error) {
 			return personalZaloNoticeKey(cfg.EncryptionKey), nil
-		}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired())
+		}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithExpirationRequired(),
+			jwt.WithAudience(personalZaloNoticeAudience))
 		tenantID, channelID, accountExternalID, threadType, threadID := claims.Check.chat()
 		if err != nil || !token.Valid ||
 			claims.Subject != personalZaloNoticeBinding(body.TenantID, body.ChannelID, body.AccountExternalID,

@@ -1019,7 +1019,7 @@ export class ZaloAccountPool {
     idleSince?: number;
     /** CQA's signed rule for this notice; asked again right before the send. */
     recheck?: { token: string; textDigest: string };
-  }): Promise<SessionNoticeOutcome> {
+  }, requestClosed: () => boolean = () => false): Promise<SessionNoticeOutcome> {
     const instance = this.instances.get(accountId);
     const chatbot = instance?.chatbot;
     if (!instance?.api || !chatbot || this.shuttingDown || !this.canSendChatbotReply(accountId, instance)) return 'unavailable';
@@ -1049,7 +1049,7 @@ export class ZaloAccountPool {
     let outcome: SessionNoticeOutcome = 'unavailable';
     await chatbot.guards.rateLimiter.schedule(async (recordAttempt) => {
       // The limiter may have waited: check again right before sending.
-      if (!this.canSendChatbotReply(accountId, instance)) return;
+      if (requestClosed() || !this.canSendChatbotReply(accountId, instance)) return;
       if (input.recheck) {
         // CQA's own rule first (the chat's group access, the channel's
         // switches), then the local busy/manual checks closest to the send.
@@ -1076,7 +1076,7 @@ export class ZaloAccountPool {
         outcome = 'skipped_manual';
         return;
       }
-      if (!this.canSendChatbotReply(accountId, instance)) return;
+      if (requestClosed() || !this.canSendChatbotReply(accountId, instance)) return;
       chatbot.guards.echoShield.recordSent(threadKey, input.text);
       chatbot.guards.noticeEchoes.recordSent(threadKey, input.text);
       recordAttempt();

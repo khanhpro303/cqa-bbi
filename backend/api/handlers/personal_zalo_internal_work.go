@@ -2,13 +2,16 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"path"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
@@ -145,12 +148,25 @@ func personalZaloInternalWorkChannel(ctx context.Context, channel models.Channel
 	return latest, err == nil && access.Allowed, err
 }
 
-func personalZaloTrackInternalWork(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, options personalZaloInternalWorkOptions) models.CustomerCase {
-	result, _ := recordPersonalZaloInternalWork(ctx, channel, req, source, ref, history, action, options)
+// personalZaloTrackInternalWork records the turn's work. A storage fault
+// (engine.ErrInternalWorkPersistence, also a failed group recheck) is
+// returned for the caller to answer personalZaloRetryTurn.
+func personalZaloTrackInternalWork(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, options personalZaloInternalWorkOptions) (models.CustomerCase, error) {
+	result, err := recordPersonalZaloInternalWork(ctx, channel, req, source, ref, history, action, options)
 	if result.Event.Kind == "followup" {
 		notifyPersonalZaloWorkEvent(ctx, cfg, channel, req, result)
 	}
-	return result.Work
+	if errors.Is(err, engine.ErrInternalWorkPersistence) {
+		return result.Work, err
+	}
+	return result.Work, nil
+}
+
+// personalZaloRetryTurn answers a turn CQA could not finish for a passing
+// fault (storage, a group recheck that could not run): nothing was sent and
+// the gateway asks again (retry: true). Every surface retries such a turn.
+func personalZaloRetryTurn(c *gin.Context, code string) {
+	c.JSON(http.StatusServiceUnavailable, gin.H{"error": code, "retry": true})
 }
 
 // personalZaloTurnMentions lists the sender's tags in the order the messages

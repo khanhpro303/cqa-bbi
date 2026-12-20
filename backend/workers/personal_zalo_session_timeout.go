@@ -31,7 +31,7 @@ func NewPersonalZaloSessionTimeoutTask(payload PersonalZaloSessionTimeoutPayload
 	if err != nil {
 		return nil, err
 	}
-	// One try: the session is closed before the send, so a retry would find
-	// nothing to do anyway.
-	return asynq.NewTask(TypePersonalZaloSessionTimeout, payloadBytes, asynq.MaxRetry(0)), nil
+	// The close marks the goodbye pending, so a retry after a passing fault
+	// (Redis, MySQL, the gateway or its last check) still sends it once.
+	return asynq.NewTask(TypePersonalZaloSessionTimeout, payloadBytes, asynq.MaxRetry(3)), nil
 }

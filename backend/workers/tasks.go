@@ -2330,6 +2330,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		if quietGroupCasualTurn(intent, matchedGroup.ZaloGroupID) {
 			trackInternalWork("", userText, handoverHistory, "", zaloOAInternalWorkOptions{evaluateNew: true})
+			if staffHandoverEligible && errors.Is(trackWorkErr, engine.ErrInternalWorkPersistence) {
+				// Staff work retries; others' chatter tracks work best-effort.
+				return trackWorkErr
+			}
 			// In a customer group the owner and staff also talk to each other
 			// ("dạ", "ok anh", "chiều giao nhé"). Answering that chatter floods
 			// the group, so the bot stays silent and leaves closing to the idle
@@ -3943,6 +3947,10 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 		}
 
 		val, err := db.RedisClient.Get(ctx, payload.SessionKey).Result()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			// Redis could not tell: retry before anything is torn down.
+			return fmt.Errorf("read Zalo OA session: %w", err)
+		}
 		if err != nil || val == "" {
 			// Session already expired or deleted, nothing to do
 			log.Printf("[worker] session %s already expired or deleted from Redis", payload.SessionID)
@@ -3978,6 +3986,20 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 			}
 		}
 
+		// Load the 1:1 channel before the teardown: a database error retries
+		// the whole timeout instead of closing the session quietly.
+		if ch.ID == "" && !payload.Quiet {
+			err := db.DB.WithContext(ctx).Where("id = ? AND is_active = true", payload.ChannelID).First(&ch).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				log.Printf("[worker] channel not found or inactive: %v", err)
+				teardownSession(ctx, payload.SessionKey, payload.ZaloGroupID)
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("load Zalo OA channel for session timeout: %w", err)
+			}
+		}
+
 		// Close the session: delete the session key AND every sidecar flow-state
 		// key so an idle timeout leaves nothing for the next conversation to
 		// resume (matches the end-keyword / HANDOVER / CASUAL teardown). For a
@@ -3987,14 +4009,6 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 		if payload.Quiet || !groupTimeoutAllowed {
 			log.Printf("[worker] closed session %s quietly after idle timeout", payload.SessionID)
 			return nil
-		}
-
-		// Find the channel to get credentials
-		if ch.ID == "" {
-			if err := db.DB.Where("id = ? AND is_active = true", payload.ChannelID).First(&ch).Error; err != nil {
-				log.Printf("[worker] channel not found or inactive: %v", err)
-				return nil
-			}
 		}
 
 		credBytes, err := pkg.Decrypt(ch.CredentialsEncrypted, cfg.EncryptionKey)

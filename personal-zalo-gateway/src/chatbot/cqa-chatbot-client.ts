@@ -884,6 +884,16 @@ export async function requestPersonalZaloChatbotTurn(
     if (internbotTurnMessages.length > 0 && response.status === 503) {
       return { outcome: 'retryable', error: 'cqa_internbot_unavailable' };
     }
+    if (response.status === 503) {
+      // CQA marks a turn it could not finish for a passing fault (storage,
+      // a group recheck that could not run) and that sent nothing: ask again.
+      const payload = await response.json().catch(() => null) as { error?: unknown; retry?: unknown } | null;
+      if (payload?.retry === true) {
+        return { outcome: 'retryable', error: `cqa_${typeof payload.error === 'string' ? payload.error : 'unavailable'}` };
+      }
+      logger.warn('[chatbot] CQA rejected personal Zalo turn with HTTP 503');
+      return { outcome: 'unknown', error: 'cqa_http_503' };
+    }
     if (!response.ok) {
       logger.warn(`[chatbot] CQA rejected personal Zalo turn with HTTP ${response.status}`);
       return { outcome: 'unknown', error: `cqa_http_${response.status}` };
@@ -1154,8 +1164,9 @@ export async function authorizePersonalZaloSessionNotice(
   const deployment = personalZaloChatbotConfig();
   const url = deployment && chatbotEndpoint(deployment.baseUrl);
   const accountExternalId = account.accountExternalId || account.zaloUid || '';
-  if (!deployment || !url || deployment.secret.length < 32 || !/^\d{1,64}$/.test(accountExternalId) ||
-      !/^\d{1,64}$/.test(notice.threadId) || !/^[0-9a-f]{64}$/.test(notice.textDigest)) return 'denied';
+  if (!/^\d{1,64}$/.test(notice.threadId) || !/^[0-9a-f]{64}$/.test(notice.textDigest)) return 'denied';
+  // A gateway that cannot call CQA cannot tell: CQA retries the notice.
+  if (!deployment || !url || deployment.secret.length < 32 || !/^\d{1,64}$/.test(accountExternalId)) return 'retryable';
   const requestId = randomUUID();
   const body = JSON.stringify({ request_id: requestId, tenant_id: account.tenantId, channel_id: account.channelId,
     account_external_id: accountExternalId, thread_type: notice.threadType, thread_id: notice.threadId,
@@ -1168,15 +1179,16 @@ export async function authorizePersonalZaloSessionNotice(
       'Content-Type': 'application/json', 'X-CQA-Request-Id': requestId, 'X-CQA-Timestamp': signed.timestamp,
       'X-CQA-Signature': signed.signature, 'X-CQA-Chatbot-Signature': chatbotSignature,
     }, body, signal: AbortSignal.timeout(sessionNoticeCheckTimeoutMs), redirect: 'error' });
+    // CQA answers 204 for a notice it no longer wants and 200
+    // {"allowed":true} to send it. Anything else (an auth failure from clock
+    // skew, a missing route, a server error, a body cut by the timeout)
+    // says nothing about the notice: CQA retries it.
     if (response.status === 204) return 'denied';
     if (response.status === 200) {
-      const payload = await response.json().catch(() => null) as { allowed?: unknown } | null;
-      return payload?.allowed === true ? 'allowed' : 'denied';
+      const payload = await response.json() as { allowed?: unknown } | null;
+      return payload?.allowed === true ? 'allowed' : 'retryable';
     }
     void response.body?.cancel().catch(() => undefined);
-    // CQA answers 204 for a notice it no longer wants. An auth failure
-    // (clock skew), a missing route or a server error says nothing about
-    // the notice: CQA retries it.
     if (response.status === 400) return 'denied';
   } catch (error) {
     logger.warn('[chatbot] CQA session notice check failed', error);

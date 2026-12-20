@@ -22,6 +22,7 @@ func TestPersonalZaloApprovalRoutesRequireAuthentication(t *testing.T) {
 		{http.MethodPost, "/api/internal/imports/personal-zalo/roster/group-joined"},
 		{http.MethodPost, "/api/internal/imports/personal-zalo/roster/display-name"},
 		{http.MethodPost, "/api/internal/chatbot/personal-zalo/thread-access"},
+		{http.MethodPost, "/api/internal/chatbot/personal-zalo/session-notice"},
 	} {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, httptest.NewRequest(route.method, route.path, nil))

@@ -292,7 +292,8 @@ test('an existing account binding cannot be repointed to another channel', async
 test('session notices are authenticated, validated and passed to the pool', async () => {
   const calls: unknown[][] = [];
   const { app, account } = await fixture(async (...args) => {
-    calls.push(args);
+    calls.push(args.slice(0, 2));
+    assert.equal(typeof args[2], 'function', 'the pool can see when CQA stops waiting');
     return 'skipped_manual';
   });
   try {
@@ -319,7 +320,7 @@ test('a session notice passes its recheck token to the pool and reports a failed
   const calls: unknown[][] = [];
   let outcome = 'sent';
   const { app, account } = await fixture(async (...args) => {
-    calls.push(args);
+    calls.push(args.slice(0, 2));
     return outcome;
   });
   try {

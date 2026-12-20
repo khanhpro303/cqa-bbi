@@ -68,7 +68,13 @@ func (ai personalZaloAI) handleInternbotTurn(c *gin.Context, ctx context.Context
 		return true
 	}
 	if status := ai.generateInternbotDelivery(c, ctx, req, currentText, channel, settings); !c.Writer.Written() {
-		c.Status(status)
+		if status == http.StatusServiceUnavailable {
+			// Nothing was drafted: a passing fault the gateway retries,
+			// as it does for a collected Internbot turn.
+			personalZaloRetryTurn(c, "internbot_unavailable")
+		} else {
+			c.Status(status)
+		}
 	}
 	return true
 }

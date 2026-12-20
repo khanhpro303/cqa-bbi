@@ -223,7 +223,9 @@ function registerAuthorizedAccountRoutes(app: FastifyInstance, deps: AccountRout
         ...(typeof body.recheckToken === 'string' && typeof body.text === 'string' && { recheck: {
           token: body.recheckToken, textDigest: createHash('sha256').update(body.text, 'utf8').digest('hex'),
         } }),
-      });
+        // CQA stopped waiting (its own timeout): it will ask again, so a
+        // notice still queued here must not go out as well.
+      }, () => reply.raw.destroyed);
       if (status === 'unavailable') return reply.status(409).send({ error: 'account_not_connected' });
       // CQA could not run its last check: nothing was sent, CQA retries.
       if (status === 'check_unavailable') return reply.status(503).send({ error: 'session_notice_check_unavailable' });
