@@ -247,8 +247,8 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 				return customercases.Report{}, refusal, err
 			}
 		case personalDirectStaff:
-			if refusal := applyPersonalZaloDirectComplaintSource(ctx, ch, p, &r); refusal != "" {
-				return customercases.Report{}, refusal, nil
+			if refusal, err := applyPersonalZaloDirectComplaintSource(ctx, ch, p, &r); err != nil || refusal != "" {
+				return customercases.Report{}, refusal, err
 			}
 		default:
 			r.ReporterName = zaloPersonName(p.TenantID, p.ZaloUserID)

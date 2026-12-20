@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"os"
 	"testing"
 	"time"
@@ -259,7 +260,10 @@ func TestResolvePermissionsWithGroup(t *testing.T) {
 	defer db.DB.Exec("DELETE FROM erp_endpoints WHERE tenant_id = ?", tenantID)
 
 	// 3. Resolve permissions passing the groupID context
-	ctx := ResolvePermissionsWithGroup(tenantID, "some-zalo-user", "CUST-GMF", "public", groupID)
+	ctx, err := ResolvePermissionsWithGroup(t.Context(), tenantID, "some-zalo-user", "CUST-GMF", "public", groupID)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
 
 	if ctx.TenantID != tenantID {
 		t.Errorf("expected tenant ID %s, got %s", tenantID, ctx.TenantID)
@@ -411,6 +415,25 @@ func TestCustomerGroupPermissionForcesOwnScope(t *testing.T) {
 		rp := customerGroupPermission(models.ERPEndpoint{Resource: "debt", IsEnabled: true, ScopeType: scope})
 		if rp.ScopeType != "own" || !rp.IsEnabled || rp.Resource != "debt" {
 			t.Errorf("scope %q → %+v, want enabled debt with scope own", scope, rp)
+		}
+	}
+}
+
+// An unread grant is an error, never an empty ("no access") context.
+func TestResolvePermissionsWithGroupReportsUnreadGrant(t *testing.T) {
+	dsn := os.Getenv("CQA_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_TEST_MYSQL_DSN not set")
+	}
+	if err := db.Connect(dsn, false); err != nil {
+		t.Skipf("database not available: %v", err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct{ agentType, groupID string }{{"public", "g1"}, {"private", ""}, {"public", ""}} {
+		if _, err := ResolvePermissionsWithGroup(ctx, "tenant", "zalo-user", "S1", tc.agentType, tc.groupID); err == nil {
+			t.Fatalf("%s/%q: a failed read must return an error", tc.agentType, tc.groupID)
 		}
 	}
 }

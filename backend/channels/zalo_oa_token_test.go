@@ -147,3 +147,67 @@ func TestStoreRotationFailureSurfacesReauthError(t *testing.T) {
 		t.Fatalf("expected reauth error to propagate, got %v", err)
 	}
 }
+
+func TestResendAfterTokenRefreshAsksTheCallersCheckAgain(t *testing.T) {
+	cases := []struct {
+		name      string
+		allowed   bool
+		checkErr  error
+		wantSends int
+		wantErr   error
+	}{
+		{"still allowed", true, nil, 2, nil},
+		{"chat changed during the refresh", false, nil, 1, ErrSendNoLongerAllowed},
+		{"check unreadable", false, errors.New("db down"), 1, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeTokenStore{pair: ZaloTokenPair{AccessToken: "fresh", RefreshToken: "fresh-r"}}
+			sends := 0
+			adapter := newTestZaloAdapter(ZaloOACredentials{AccessToken: "expired"}, func(r *http.Request) (*http.Response, error) {
+				sends++
+				if sends == 1 {
+					return jsonResponse(`{"error":-216,"message":"Access token is invalid"}`), nil
+				}
+				return jsonResponse(`{"error":0,"data":{"group_id":"g1","message_id":"m1"}}`), nil
+			})
+			adapter.SetTokenStore(store)
+			checks := 0
+			ctx := WithSendRecheck(context.Background(), func(context.Context) (bool, error) {
+				checks++
+				return tc.allowed, tc.checkErr
+			})
+
+			err := adapter.SendGroupMessage(ctx, "g1", "xin chào")
+
+			if sends != tc.wantSends || checks != 1 {
+				t.Fatalf("sends=%d checks=%d, want sends=%d checks=1", sends, checks, tc.wantSends)
+			}
+			switch {
+			case tc.checkErr != nil:
+				if !errors.Is(err, tc.checkErr) || errors.Is(err, ErrSendNoLongerAllowed) {
+					t.Fatalf("an unreadable check must surface as its error, got %v", err)
+				}
+			case tc.wantErr != nil:
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("got %v, want %v", err, tc.wantErr)
+				}
+			case err != nil:
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestSendWithoutRefreshDoesNotRunTheCheck(t *testing.T) {
+	adapter := newTestZaloAdapter(ZaloOACredentials{AccessToken: "ok"}, func(r *http.Request) (*http.Response, error) {
+		return jsonResponse(`{"error":0,"data":{"group_id":"g1","message_id":"m1"}}`), nil
+	})
+	ctx := WithSendRecheck(context.Background(), func(context.Context) (bool, error) {
+		t.Fatal("the caller already checked right before this send")
+		return false, nil
+	})
+	if err := adapter.SendGroupMessage(ctx, "g1", "xin chào"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}

@@ -2,6 +2,7 @@ package workers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -110,7 +111,8 @@ func TestOAOrderDraftRechecksAuthorityAfterRevisionReadMySQL(t *testing.T) {
 			Body: io.NopCloser(strings.NewReader(`{"error":0,"data":{"message_id":"m1"}}`))}, nil
 	})
 	adapter := channels.NewZaloOAAdapter(channels.ZaloOACredentials{AccessToken: "access"})
-	mayConfirmNote := func(context.Context, string) bool { return true }
+	var noteErr error
+	mayConfirmNote := func(context.Context, string) (bool, error) { return noteErr == nil, noteErr }
 
 	confirm := func(label string) (*models.OrderAction, bool, error) {
 		t.Helper()
@@ -145,10 +147,19 @@ func TestOAOrderDraftRechecksAuthorityAfterRevisionReadMySQL(t *testing.T) {
 		len(sent) != 1 || !strings.Contains(sent[0], "thông tin đơn đã thay đổi") {
 		t.Fatalf("unchanged group: handled=%v err=%v reads=%d status=%s sent=%q", handled, err, reads.Load(), draft.Status, sent)
 	}
+	// An ERP grant that cannot be read is not a refusal: the draft stays
+	// pending for the next confirmation and nothing is read from Cloudify.
+	noteErr = errors.New("db down")
+	draft, handled, err = confirm("unreadable")
+	if !handled || err != nil || reads.Load() != 1 || draft.Status != orderactions.StatusPending ||
+		len(sent) != 2 || !strings.Contains(sent[1], "Chưa kết nối được hệ thống ERP") {
+		t.Fatalf("unreadable grant: handled=%v err=%v reads=%d status=%s sent=%q", handled, err, reads.Load(), draft.Status, sent)
+	}
+	noteErr = nil
 	// The group changes during the read: nothing read is answered.
 	changeGroup.Store(true)
 	draft, handled, err = confirm("changed")
-	if !handled || err != nil || reads.Load() != 2 || draft.Status != orderactions.StatusDeclined || len(sent) != 1 {
+	if !handled || err != nil || reads.Load() != 2 || draft.Status != orderactions.StatusDeclined || len(sent) != 2 {
 		t.Fatalf("changed group: handled=%v err=%v reads=%d status=%s sent=%q", handled, err, reads.Load(), draft.Status, sent)
 	}
 }

@@ -281,3 +281,55 @@ func TestSaveSupersedesAndExpiry(t *testing.T) {
 		t.Error("decline failed")
 	}
 }
+
+// A commit interrupted after its claim (a crash, or every attempt to record
+// the outcome refused) must not leave the draft "processing" until it
+// expires: the sweep marks it unknown, which tells the chat to check Cloudify.
+func TestSweepStaleCommitsMarksInterruptedDraftsUnknown(t *testing.T) {
+	testDatabase(t)
+	stale, running := draft(t, KindCreate), draft(t, KindUpdate)
+	for id, confirmed := range map[string]time.Time{
+		stale.ID:   time.Now().Add(-staleCommitAfter - time.Minute),
+		running.ID: time.Now().Add(-time.Minute),
+	} {
+		if err := db.DB.Model(&models.OrderAction{}).Where("id = ?", id).
+			Updates(map[string]any{"status": StatusExecuting, "confirmed_at": confirmed}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	n, err := SweepStaleCommits(t.Context())
+
+	if err != nil || n != 1 {
+		t.Fatalf("swept %d: %v", n, err)
+	}
+	if got := status(t, stale.ID); got != StatusUnknown {
+		t.Fatalf("interrupted commit: %s", got)
+	}
+	if got := status(t, running.ID); got != StatusExecuting {
+		t.Fatalf("a commit still running must be left alone: %s", got)
+	}
+	var swept models.OrderAction
+	if err := db.DB.First(&swept, "id = ?", stale.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reply := ConfirmedDraftReply(swept); !strings.Contains(reply, "chưa xác định") {
+		t.Fatalf("the chat must be told to check Cloudify, got %q", reply)
+	}
+}
+
+// A draft Commit could not read is never claimed: nothing leaves it
+// "executing" without a recorded outcome.
+func TestCommitReadsTheDraftBeforeClaimingIt(t *testing.T) {
+	testDatabase(t)
+	action := draft(t, KindCreate)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if _, err := Commit(ctx, action.ID, "u", &fakeWriter{}, allowCommit); err == nil {
+		t.Fatal("an unreadable draft must be an error")
+	}
+	if got := status(t, action.ID); got != StatusPending {
+		t.Fatalf("the draft must stay pending, got %s", got)
+	}
+}

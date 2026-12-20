@@ -1293,36 +1293,34 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				handoverActionSentAt = at
 			}
 		}
-		mayConfirmHandoverNote := func(_ context.Context, orderCustomer string) bool {
+		mayConfirmHandoverNote := func(ctx context.Context, orderCustomer string) (bool, error) {
 			if !payload.SignatureVerified || !publicChat || !isCustomer || orderCustomer == "" {
-				return false
+				return false, nil
 			}
-			settings := loadTenantSettings(matchedChannel.TenantID, "erp_integration_active", "erp_api_url")
-			if flag, configured := settings["erp_integration_active"]; configured {
-				if flag.ValuePlain != "true" {
-					return false
-				}
-			} else if strings.TrimSpace(settings["erp_api_url"].ValuePlain) == "" {
-				return false
+			if on, err := publicERPActive(ctx, matchedChannel.TenantID); err != nil || !on {
+				return false, err
 			}
-			permissions := engine.ResolvePermissionsWithGroup(matchedChannel.TenantID, payload.Sender.ID, customerCode,
+			permissions, err := engine.ResolvePermissionsWithGroup(ctx, matchedChannel.TenantID, payload.Sender.ID, customerCode,
 				agents.TierPublic, matchedGroup.ID)
+			if err != nil {
+				return false, err
+			}
 			allowed, scope := orderactions.WriteScope(&permissions, "order_update")
 			if !allowed || scope != "own" {
-				return false
+				return false, nil
 			}
 			for _, alias := range customerCodes {
 				code, _, _ := strings.Cut(strings.TrimSpace(alias), " - ")
 				if strings.EqualFold(code, orderCustomer) {
-					return true
+					return true, nil
 				}
 			}
 			code, _, _ := strings.Cut(strings.TrimSpace(customerCode), " - ")
-			return len(customerCodes) == 0 && strings.EqualFold(code, orderCustomer)
+			return len(customerCodes) == 0 && strings.EqualFold(code, orderCustomer), nil
 		}
-		mayConfirmOrderApproval := func(_ context.Context, orderCustomer string) bool {
+		mayConfirmOrderApproval := func(ctx context.Context, orderCustomer string) (bool, error) {
 			if !payload.SignatureVerified || matchedGroup.ZaloGroupID != "" {
-				return false
+				return false, nil
 			}
 			return mayConfirmOAOrderApproval(ctx, matchedChannel.TenantID, matchedChannel.ID, payload.Sender.ID, orderCustomer)
 		}
@@ -1372,8 +1370,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if resolvedPlan.Mode == agents.ModeSilent || !resolvedPlan.Allows(agents.ToolLookupOrder) {
 				return orderactions.ZaloHandoverOutcome{}
 			}
-			permissions := engine.ResolvePermissionsWithGroup(
+			permissions, err := engine.ResolvePermissionsWithGroup(actionCtx,
 				matchedChannel.TenantID, payload.Sender.ID, customerCode, agents.TierPublic, matchedGroup.ID)
+			if err != nil {
+				// The order lookup only enriches a handover: without it the
+				// request still goes to staff as a plain handover.
+				log.Printf("[handover-order] read the OA ERP grant: %v", err)
+				return orderactions.ZaloHandoverOutcome{}
+			}
 			permissions.CustomerCodes = customerCodes
 			permissions.ChannelID = matchedChannel.ID
 			permissions.ZaloGroupID = matchedGroup.ZaloGroupID
@@ -1579,11 +1583,18 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			ChannelID: matchedChannel.ID, SenderExternalID: payload.Sender.ID, SenderName: memSenderName,
 			AgentType: "public", GroupID: matchedGroup.ZaloGroupID,
 		})
+		isDefect := false
 		if (matchedGroup.ZaloGroupID == "" || customercases.EnabledFor(matchedChannel.Metadata)) &&
 			payload.SignatureVerified && isCustomer && !isWhitelisted && strings.TrimSpace(userText) != "" &&
-			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
-			customercases.IsZaloProductDefectInContext(complaintCtx, matchedChannel.TenantID, turnID, userText,
-				customercases.ArchivedChatText(ctx, photoChat)) {
+			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) {
+			var defectErr error
+			isDefect, defectErr = customercases.IsZaloProductDefectInContext(complaintCtx, matchedChannel.TenantID, turnID, userText,
+				customercases.ArchivedChatText(ctx, photoChat))
+			if defectErr != nil {
+				return fmt.Errorf("classify a Zalo defect turn: %w", defectErr)
+			}
+		}
+		if isDefect {
 			report := customercases.Report{
 				TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID,
 				SubjectType: "user", SubjectID: payload.Sender.ID, ZaloUserID: payload.Sender.ID,
@@ -2565,7 +2576,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			systemPromptToUse = appendGroupAssistantContext(matchedChannel.TenantID, systemPromptToUse)
 		}
 
-		permCtx := engine.ResolvePermissionsWithGroup(matchedChannel.TenantID, payload.Sender.ID, customerCode, agentType, matchedGroup.ID)
+		permCtx, err := engine.ResolvePermissionsWithGroup(ctx, matchedChannel.TenantID, payload.Sender.ID, customerCode, agentType, matchedGroup.ID)
+		if err != nil {
+			return fmt.Errorf("resolve the OA turn's ERP grant: %w", err)
+		}
 		// Carry the full mã KH set (owners of multiple shops) into the signed token
 		// so scope="own" aggregates across shops. CustomerCode remains the primary.
 		permCtx.CustomerCodes = customerCodes
@@ -3783,13 +3797,18 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// Handover and work classification may have waited on another model.
 		// Recheck the sender and the ERP data used for this answer before storing or sending it.
 		if groupEvent {
-			allowed, err := currentOAGroupReplyAllowed(ctx, *matchedChannel, groupAccess, &permCtx)
+			recheck := func(ctx context.Context) (bool, error) {
+				return currentOAGroupReplyAllowed(ctx, *matchedChannel, groupAccess, &permCtx)
+			}
+			allowed, err := recheck(ctx)
 			if err != nil {
 				return fmt.Errorf("recheck Zalo OA group reply: %w", err)
 			}
 			if !allowed {
 				return nil
 			}
+			// A send held up by a token refresh asks the same question again.
+			ctx = channels.WithSendRecheck(ctx, recheck)
 		}
 
 		// Legacy raw history in Astra (see the user message above). The reply
@@ -3814,6 +3833,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			sendErr = adapter.SendGroupMessage(ctx, matchedGroup.ZaloGroupID, replyText)
 		} else {
 			sendErr = adapter.SendTextMessage(ctx, payload.Sender.ID, replyText)
+		}
+		if errors.Is(sendErr, channels.ErrSendNoLongerAllowed) {
+			return nil
 		}
 		if sendErr != nil {
 			return fmt.Errorf("failed to send reply to Zalo: %w", sendErr)

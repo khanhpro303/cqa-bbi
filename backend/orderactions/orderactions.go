@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -250,6 +251,22 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed f
 		return Outcome{}, errors.New("commit needs a live authority check")
 	}
 	now := time.Now()
+	notClaimable := Outcome{Status: "", Message: "Đơn nháp này đã hết hạn hoặc đã được xử lý. Bạn gửi lại yêu cầu giúp mình nhé."}
+	// Read the draft before claiming it: once claimed, nothing but a
+	// recorded outcome (or handing it back) may leave it "executing".
+	var action models.OrderAction
+	err := db.DB.WithContext(ctx).
+		Where("id = ? AND zalo_user_id = ? AND status = ? AND expires_at > ?", id, zaloUserID, StatusPending, now).
+		Take(&action).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return notClaimable, ErrNotClaimable
+	}
+	if err != nil {
+		return Outcome{}, fmt.Errorf("load order draft: %w", err)
+	}
+	// Claimed exactly once. A pending draft's order code and payload change
+	// only while it is claimed, and a hand-back restores them, so the copy
+	// read above is the one being claimed.
 	claim := db.DB.WithContext(ctx).Model(&models.OrderAction{}).
 		Where("id = ? AND zalo_user_id = ? AND status = ? AND expires_at > ?", id, zaloUserID, StatusPending, now).
 		Updates(map[string]any{"status": StatusExecuting, "confirmed_at": now})
@@ -257,12 +274,9 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed f
 		return Outcome{}, fmt.Errorf("claim order draft: %w", claim.Error)
 	}
 	if claim.RowsAffected != 1 {
-		return Outcome{Status: "", Message: "Đơn nháp này đã hết hạn hoặc đã được xử lý. Bạn gửi lại yêu cầu giúp mình nhé."}, ErrNotClaimable
+		return notClaimable, ErrNotClaimable
 	}
-	var action models.OrderAction
-	if err := db.DB.WithContext(ctx).First(&action, "id = ?", id).Error; err != nil {
-		return Outcome{}, fmt.Errorf("load order draft: %w", err)
-	}
+	action.Status, action.ConfirmedAt = StatusExecuting, &now
 
 	var body map[string]any
 	if err := json.Unmarshal([]byte(action.Payload), &body); err != nil {
@@ -436,6 +450,9 @@ func unclaim(ctx context.Context, loaded models.OrderAction) (bool, error) {
 	return pending && err == nil, err
 }
 
+// finish records a claimed draft's outcome. A failed update is tried again
+// a few times; a draft whose outcome still could not be recorded stays
+// "executing" until SweepStaleCommits marks it unknown.
 func finish(ctx context.Context, action models.OrderAction, status, code, result, errText string) {
 	updates := map[string]any{"status": status, "result": truncate(result, 60000), "error": truncate(errText, 1000)}
 	if code != "" {
@@ -445,7 +462,63 @@ func finish(ctx context.Context, action models.OrderAction, status, code, result
 		updates["debt_hold"] = action.DebtHold
 		updates["payload"] = action.Payload
 	}
-	db.DB.WithContext(ctx).Model(&models.OrderAction{}).Where("id = ?", action.ID).Updates(updates)
+	var err error
+	for attempt, wait := range finishRetryWaits {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				log.Printf("[order_action] record outcome %s of draft %s: %v (last error %v)", status, action.ID, ctx.Err(), err)
+				return
+			case <-time.After(wait):
+			}
+		}
+		if err = db.DB.WithContext(ctx).Model(&models.OrderAction{}).Where("id = ?", action.ID).Updates(updates).Error; err == nil {
+			return
+		}
+	}
+	log.Printf("[order_action] record outcome %s of draft %s: %v", status, action.ID, err)
+}
+
+// finishRetryWaits are the pauses before each attempt to record an outcome.
+var finishRetryWaits = []time.Duration{0, 200 * time.Millisecond, time.Second}
+
+// staleCommitAfter is far longer than any Commit runs (its Cloudify write
+// is bounded by pkg.CloudifyWriteTimeout): a draft still "executing" after
+// it was interrupted before recording what happened.
+const staleCommitAfter = 15 * time.Minute
+
+// staleCommitError is the error stored on a draft the sweep closed.
+const staleCommitError = "commit interrupted: the write's outcome was never recorded"
+
+// SweepStaleCommits marks drafts left "executing" by an interrupted Commit
+// (a crash, or a database that refused every attempt to record the outcome)
+// as unknown: the write may have reached Cloudify, so the chat is told to
+// check there instead of "still processing" until the draft expires.
+func SweepStaleCommits(ctx context.Context) (int64, error) {
+	res := db.DB.WithContext(ctx).Model(&models.OrderAction{}).
+		Where("status = ? AND confirmed_at < ?", StatusExecuting, time.Now().Add(-staleCommitAfter)).
+		Updates(map[string]any{"status": StatusUnknown, "error": staleCommitError})
+	return res.RowsAffected, res.Error
+}
+
+// RunStaleCommitSweeper runs SweepStaleCommits every minute until ctx ends.
+func RunStaleCommitSweeper(ctx context.Context) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		if db.DB != nil {
+			if n, err := SweepStaleCommits(ctx); err != nil {
+				log.Printf("[order_action] sweep stale commits: %v", err)
+			} else if n > 0 {
+				log.Printf("[order_action] marked %d interrupted order commit(s) unknown", n)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 // ConfirmedDraftReply replays an already recorded write outcome. The caller

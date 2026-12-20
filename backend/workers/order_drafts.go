@@ -63,7 +63,10 @@ func readOAOrderPaymentReport(ctx context.Context, chat orderactions.PaymentRepo
 		if on, err := publicERPActive(ctx, chat.TenantID); err != nil || !on {
 			return false, err
 		}
-		permissions := engine.ResolvePermissionsWithGroup(chat.TenantID, chat.SenderID, customerCode, "public", chat.CRMGroupID)
+		permissions, err := engine.ResolvePermissionsWithGroup(ctx, chat.TenantID, chat.SenderID, customerCode, "public", chat.CRMGroupID)
+		if err != nil {
+			return false, err
+		}
 		allowed, scope := orderactions.WriteScope(&permissions, orderactions.ResourceOrderCreate)
 		return allowed && scope == "own", nil
 	}
@@ -112,7 +115,7 @@ func isPendingZaloOrderReply(ctx context.Context, tenantID, workKey, groupID str
 // handleOrderDraftReply runs before the intent classifier. New drafts accept
 // only the shared explicit commands once their summary was sent.
 func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *channels.ZaloOAAdapter, tenantID, workKey, zaloGroupID string,
-	payload ZaloWebhookPayload, channel models.Channel, groupAccess engine.ZaloGroupAccess, mayConfirmNote, mayConfirmApproval func(context.Context, string) bool) (bool, error) {
+	payload ZaloWebhookPayload, channel models.Channel, groupAccess engine.ZaloGroupAccess, mayConfirmNote, mayConfirmApproval func(context.Context, string) (bool, error)) (bool, error) {
 	at := orderDraftReplyTime(payload, zaloGroupID)
 	text, senderID := strings.TrimSpace(payload.Message.Text), payload.Sender.ID
 	short, legacy := orderactions.ParseShortReply(text), orderactions.ParseReply(text)
@@ -188,14 +191,30 @@ func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *cha
 				return false, err
 			}
 		}
+		// Each ERP check answers yes, no, or "could not read" (an error,
+		// which leaves the draft pending instead of declining it).
+		var check func(context.Context, string) (bool, error)
 		switch {
-		case approval && (protection.Revision == "" || mayConfirmApproval == nil || !mayConfirmApproval(ctx, draft.CustomerCode)):
+		case approval:
 			refused = "Dạ quyền duyệt đơn đã thay đổi. Anh/chị kiểm tra lại quyền ERP và gửi yêu cầu mới giúp em ạ."
-			return false, nil
-		case !approval && protection.Revision != "" && (mayConfirmNote == nil || !mayConfirmNote(ctx, draft.CustomerCode)):
+			if protection.Revision == "" || mayConfirmApproval == nil {
+				return false, nil
+			}
+			check = mayConfirmApproval
+		case protection.Revision != "":
 			refused = "Dạ quyền sửa đơn đã thay đổi. Anh/chị liên hệ nhân viên để kiểm tra giúp em ạ."
-			return false, nil
+			if mayConfirmNote == nil {
+				return false, nil
+			}
+			check = mayConfirmNote
+		default:
+			return true, nil
 		}
+		ok, err := check(ctx, draft.CustomerCode)
+		if err != nil || !ok {
+			return false, err
+		}
+		refused = ""
 		return true, nil
 	}
 	// A refused check declines the draft; a group that no longer admits the
@@ -329,54 +348,74 @@ func sameOAOrderCustomerCode(left, right string) bool {
 	return left != "" && strings.EqualFold(left, right)
 }
 
-func mayConfirmOAOrderApproval(ctx context.Context, tenantID, channelID, senderID, orderCustomer string) bool {
+// mayConfirmOAOrderApproval: the sender is active staff on this OA with the
+// private ERP order_update grant covering the order's customer. An error
+// means a part of that could not be read: the caller retries, never refuses.
+func mayConfirmOAOrderApproval(ctx context.Context, tenantID, channelID, senderID, orderCustomer string) (bool, error) {
 	if db.DB == nil || tenantID == "" || channelID == "" || senderID == "" || strings.TrimSpace(orderCustomer) == "" {
-		return false
+		return false, nil
 	}
 	var currentStaff models.ZaloWhitelist
-	if err := db.DB.WithContext(ctx).Where(
+	err := db.DB.WithContext(ctx).Where(
 		"tenant_id = ? AND (channel_id = ? OR channel_id = '' OR channel_id IS NULL) AND zalo_user_id = ? AND status = ?",
 		tenantID, channelID, senderID, "active",
-	).First(&currentStaff).Error; err != nil {
-		return false
+	).First(&currentStaff).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
 	}
-	settings := loadTenantSettings(tenantID, "erp_private_active", "erp_integration_active", "erp_api_url")
+	if err != nil {
+		return false, fmt.Errorf("read the approving staff member: %w", err)
+	}
+	settings, err := readTenantSettings(ctx, tenantID, "erp_private_active", "erp_integration_active", "erp_api_url")
+	if err != nil {
+		return false, fmt.Errorf("read the private ERP switch: %w", err)
+	}
 	if flag, configured := settings["erp_private_active"]; configured {
 		if flag.ValuePlain != "true" {
-			return false
+			return false, nil
 		}
 	} else if flag, configured := settings["erp_integration_active"]; configured {
 		if flag.ValuePlain != "true" {
-			return false
+			return false, nil
 		}
 	} else if strings.TrimSpace(settings["erp_api_url"].ValuePlain) == "" {
-		return false
+		return false, nil
 	}
 
-	permissions := engine.ResolvePermissionsWithGroup(tenantID, senderID, "", "private", "")
+	permissions, err := engine.ResolvePermissionsWithGroup(ctx, tenantID, senderID, "", "private", "")
+	if err != nil {
+		return false, err
+	}
 	allowed, scope := orderactions.WriteScope(&permissions, orderactions.ResourceOrderUpdate)
 	if !allowed {
-		return false
+		return false, nil
 	}
 	switch scope {
 	case "all":
-		return true
+		return true, nil
 	case "assigned":
 		var groupIDs []string
 		if err := db.DB.WithContext(ctx).Model(&models.CRMGroupEmployee{}).
 			Where("zalo_whitelist_id = ? AND group_id IN (?)", currentStaff.ID, db.ActiveCRMGroupIDs()).
-			Pluck("group_id", &groupIDs).Error; err != nil || len(groupIDs) == 0 {
-			return false
+			Pluck("group_id", &groupIDs).Error; err != nil {
+			return false, fmt.Errorf("read the staff member's assigned groups: %w", err)
+		}
+		if len(groupIDs) == 0 {
+			return false, nil
+		}
+		codes, err := db.ReadGroupCustomerCodes(ctx, tenantID, groupIDs)
+		if err != nil {
+			return false, fmt.Errorf("read the assigned groups' customer codes: %w", err)
 		}
 		want, _, _ := strings.Cut(strings.TrimSpace(orderCustomer), " - ")
-		for _, assigned := range db.GetGroupCustomerCodes(tenantID, groupIDs) {
+		for _, assigned := range codes {
 			code, _, _ := strings.Cut(strings.TrimSpace(assigned), " - ")
 			if strings.EqualFold(code, want) {
-				return true
+				return true, nil
 			}
 		}
 	}
-	return false
+	return false, nil
 }
 
 func exactCloudifyOrderRows(rows []map[string]any, orderCode string) []map[string]any {

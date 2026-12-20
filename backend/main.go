@@ -28,6 +28,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/jobevents"
 	"github.com/vietbui/chat-quality-agent/knowledge"
 	"github.com/vietbui/chat-quality-agent/opsreport"
+	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pancakelabels"
 	"github.com/vietbui/chat-quality-agent/promotions"
 	"github.com/vietbui/chat-quality-agent/recommend"
@@ -121,6 +122,8 @@ func main() {
 	go engine.RunInternalWorkRefinement(importCtx)
 	// Sales missions: start scheduled missions and send waiting openings.
 	go salesmissions.RunScheduler(importCtx)
+	// Order drafts an interrupted commit left "executing" become "unknown".
+	go orderactions.RunStaleCommitSweeper(importCtx)
 
 	// A separate, opt-in read-only CDP connection supplies CRM promotions.
 	var cdpPromotions promotions.Source

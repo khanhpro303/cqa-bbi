@@ -128,7 +128,13 @@ func handlePersonalZaloProductDefect(c *gin.Context, ctx context.Context, cfg *c
 	}
 	turnID := personalZaloComplaintTurnID(req)
 	chat := personalZaloCasePhotoChatText(ctx, req)
-	if !customercases.IsZaloProductDefectInContext(ctx, req.TenantID, turnID, req.Text, chat) {
+	isDefect, err := customercases.IsZaloProductDefectInContext(ctx, req.TenantID, turnID, req.Text, chat)
+	if err != nil {
+		// Nothing is written yet: the gateway asks again.
+		personalZaloRetryTurn(c, "defect_check_unavailable")
+		return true
+	}
+	if !isDefect {
 		return false
 	}
 	latest, enabled, err := personalZaloChatbotChannel(ctx, req)
@@ -222,7 +228,11 @@ func (ai personalZaloAI) handleInternbotProductDefect(c *gin.Context, ctx contex
 	}
 	turnID := personalZaloComplaintTurnID(req)
 	chat := personalZaloCasePhotoChatText(ctx, req)
-	if !customercases.IsZaloProductDefectInContext(ctx, req.TenantID, turnID, req.Text, chat) {
+	isDefect, err := customercases.IsZaloProductDefectInContext(ctx, req.TenantID, turnID, req.Text, chat)
+	if err != nil {
+		return true, http.StatusServiceUnavailable
+	}
+	if !isDefect {
 		return false, 0
 	}
 	// Classification can take several seconds. Reload the channel, mode and

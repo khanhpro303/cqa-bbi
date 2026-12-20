@@ -217,10 +217,18 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 			return err
 		}
 		adapter := zalotoken.NewAdapter(channel.ID, creds, cfg.EncryptionKey)
+		// A send held up by a token refresh reads the chat again first.
+		ctx = channels.WithSendRecheck(ctx, func(ctx context.Context) (bool, error) {
+			_, _, ok, err := zaloScopeWaitChat(ctx, cfg, payload)
+			return ok, err
+		})
 		if payload.GroupID != "" {
 			_, err = adapter.SendTrackedGroupTextMessage(ctx, payload.GroupID, message)
 		} else {
 			err = adapter.SendTextMessage(ctx, payload.SenderID, message)
+		}
+		if errors.Is(err, channels.ErrSendNoLongerAllowed) {
+			return nil
 		}
 		if err != nil {
 			return fmt.Errorf("send Zalo scope wait reply: %w", err)

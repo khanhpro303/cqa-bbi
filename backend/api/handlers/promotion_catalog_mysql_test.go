@@ -289,7 +289,10 @@ func TestWebDealerPromotionCatalogAndCustomerLookupMySQL(t *testing.T) {
 				create(&models.ZaloCustomerCode{ID: uuid.NewString(), TenantID: tenantID, ZaloCustomerID: buyer.ID,
 					CustomerCode: code, IsPrimary: i == 0})
 			}
-			pOA := engine.ResolvePermissions(tenantID, buyer.ZaloUserID, buyer.CustomerCode, agents.TierPublic)
+			pOA, err := engine.ResolvePermissions(t.Context(), tenantID, buyer.ZaloUserID, buyer.CustomerCode, agents.TierPublic)
+			if err != nil {
+				t.Fatalf("resolve OA permissions: %v", err)
+			}
 			pOA.ChannelID = oaChannel.ID
 			pOA.CustomerCodes = db.GetZaloCustomerCodes(tenantID, buyer.ID, buyer.CustomerCode)
 			create(&models.PersonalZaloIdentityLink{ID: uuid.NewString(), TenantID: tenantID, ChannelID: personalChannel.ID,

@@ -329,6 +329,11 @@ func (z *ZaloOAAdapter) doRequest(ctx context.Context, method, apiURL string, pa
 					return nil, fmt.Errorf("token refresh failed: %w", refreshErr)
 				}
 			}
+			// The refresh can wait on another replica: ask the caller's
+			// pre-send check again before the request goes out a second time.
+			if err := recheckBeforeResend(ctx); err != nil {
+				return nil, err
+			}
 			continue
 		}
 
@@ -789,6 +794,11 @@ func (z *ZaloOAAdapter) doRequestJSON(ctx context.Context, method, apiURL string
 				if refreshErr := z.refreshToken(ctx); refreshErr != nil {
 					return nil, fmt.Errorf("token refresh failed: %w", refreshErr)
 				}
+			}
+			// The refresh can wait on another replica: ask the caller's
+			// pre-send check again before the request goes out a second time.
+			if err := recheckBeforeResend(ctx); err != nil {
+				return nil, err
 			}
 			continue
 		}
@@ -1284,6 +1294,11 @@ func (z *ZaloOAAdapter) doRequestMultipart(ctx context.Context, apiURL, fieldNam
 					return nil, fmt.Errorf("token refresh failed: %w", refreshErr)
 				}
 			}
+			// The refresh can wait on another replica: ask the caller's
+			// pre-send check again before the request goes out a second time.
+			if err := recheckBeforeResend(ctx); err != nil {
+				return nil, err
+			}
 			continue
 		}
 
@@ -1361,6 +1376,11 @@ func (z *ZaloOAAdapter) doRequestQueryParams(ctx context.Context, method, apiURL
 				if refreshErr := z.refreshToken(ctx); refreshErr != nil {
 					return nil, fmt.Errorf("token refresh failed: %w", refreshErr)
 				}
+			}
+			// The refresh can wait on another replica: ask the caller's
+			// pre-send check again before the request goes out a second time.
+			if err := recheckBeforeResend(ctx); err != nil {
+				return nil, err
 			}
 			continue
 		}
