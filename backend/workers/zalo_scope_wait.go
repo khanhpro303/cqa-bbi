@@ -27,10 +27,14 @@ const (
 )
 
 type zaloScopeWaitPayload struct {
-	TenantID, ChannelID, AppID, OAID, GroupID, CRMGroupID, SenderID string
-	MessageIDs                                                      []string
-	SentAtMS                                                        int64
-	GuestSessionID                                                  string `json:",omitempty"`
+	TenantID, ChannelID, AppID, OAID, GroupID, SenderID string
+	MessageIDs                                          []string
+	SentAtMS                                            int64
+	GuestSessionID                                      string `json:",omitempty"`
+	// GroupAccess is the group access the turn arrived under; a group wait
+	// reaches the group only while it still matches
+	// (engine.ZaloScopeWaitGroupAllowed).
+	GroupAccess *engine.ZaloGroupAccess `json:",omitempty"`
 }
 
 // Keep the newest reply signal independently of the bounded OA batch history.
@@ -106,7 +110,7 @@ func RecordZaloOAGroupStaffReply(ctx context.Context, event ZaloWebhookPayload, 
 }
 
 func zaloScopeWaitForEvent(client *asynq.Client, channel models.Channel, creds channels.ZaloOACredentials,
-	group models.CRMGroup, event ZaloWebhookPayload) (zaloScopeWaitPayload, bool) {
+	group models.CRMGroup, access engine.ZaloGroupAccess, event ZaloWebhookPayload) (zaloScopeWaitPayload, bool) {
 	oaID := firstNonBlank(creds.OAId, channel.ExternalID)
 	at, timeOK := strictZaloWebhookTime(event.Timestamp)
 	if client == nil || !event.SignatureVerified || !timeOK || event.Sender.ID == "" ||
@@ -117,10 +121,14 @@ func zaloScopeWaitForEvent(client *asynq.Client, channel models.Channel, creds c
 	if len(ids) == 0 {
 		ids = []string{firstNonBlank(event.Message.MsgID, event.Message.AlternateID)}
 	}
-	return zaloScopeWaitPayload{
+	wait := zaloScopeWaitPayload{
 		TenantID: channel.TenantID, ChannelID: channel.ID, AppID: creds.AppID, OAID: oaID,
-		GroupID: group.ZaloGroupID, CRMGroupID: group.ID, SenderID: event.Sender.ID, MessageIDs: ids, SentAtMS: at.UnixMilli(),
-	}, true
+		GroupID: group.ZaloGroupID, SenderID: event.Sender.ID, MessageIDs: ids, SentAtMS: at.UnixMilli(),
+	}
+	if group.ZaloGroupID != "" {
+		wait.GroupAccess = &access
+	}
+	return wait, true
 }
 
 func enqueueZaloScopeWait(ctx context.Context, client *asynq.Client, wait zaloScopeWaitPayload, turnID string) error {
@@ -159,6 +167,11 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 		if payload.GuestSessionID != "" && payload.GroupID != "" {
 			return asynq.SkipRetry
 		}
+		if payload.GroupID != "" && payload.GroupAccess == nil {
+			// Queued before waits kept their arrival access: it cannot
+			// prove the group still matches the turn, so it stays quiet.
+			return nil
+		}
 		database := db.DB.WithContext(ctx)
 		var channel models.Channel
 		err := database.Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ? AND auto_reply_enabled = ?",
@@ -187,13 +200,6 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 		}
 		threadType, recipient := "direct", payload.SenderID
 		if payload.GroupID != "" {
-			access, err := engine.ResolveZaloGroupAccess(ctx, channel, payload.GroupID, payload.SenderID)
-			if err != nil {
-				return err
-			}
-			if !zaloScopeWaitCustomerAllowed(access, payload.CRMGroupID) {
-				return nil
-			}
 			threadType, recipient = "group", payload.GroupID
 		}
 		plain, err := pkg.Decrypt(channel.CredentialsEncrypted, cfg.EncryptionKey)
@@ -240,6 +246,16 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 				return err
 			}
 		}
+		if payload.GroupID != "" {
+			// The last check before sending, as on every surface.
+			access, err := engine.ResolveZaloGroupAccess(ctx, channel, payload.GroupID, payload.SenderID)
+			if err != nil {
+				return err
+			}
+			if !engine.ZaloScopeWaitGroupAllowed(payload.GroupAccess, access) {
+				return nil
+			}
+		}
 		adapter := zalotoken.NewAdapter(channel.ID, creds, cfg.EncryptionKey)
 		if payload.GroupID != "" {
 			_, err = adapter.SendTrackedGroupTextMessage(ctx, payload.GroupID, message)
@@ -251,11 +267,6 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 		}
 		return nil
 	}
-}
-
-func zaloScopeWaitCustomerAllowed(access engine.ZaloGroupAccess, queuedCRMGroupID string) bool {
-	return access.Allowed && !access.Staff && !access.Internal &&
-		(queuedCRMGroupID == "" || queuedCRMGroupID == access.CRMGroupID)
 }
 
 func zaloScopeWaitVerifiedDirect(database *gorm.DB, payload zaloScopeWaitPayload) (bool, error) {

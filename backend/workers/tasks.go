@@ -625,8 +625,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			groupAccess = access
 			initialChannel := *matchedChannel
 			ctx = engine.WithZaloGroupWorkCheck(ctx, func(checkCtx context.Context, _ string) bool {
-				latest, enabled := engine.CurrentZaloGroupChannel(checkCtx, initialChannel, groupID)
-				return enabled && access.StillMatches(checkCtx, latest, groupID, senderID)
+				latest, enabled, err := engine.CurrentZaloGroupChannel(checkCtx, initialChannel, groupID)
+				return err == nil && enabled && access.StillMatches(checkCtx, latest, groupID, senderID)
 			})
 		}
 
@@ -1015,7 +1015,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				handoverTurnID = casework.ZaloOAMessageTurnID(matchedChannel.ID, anchor)
 			}
 		}
-		scopeWait, canWaitForStaff := zaloScopeWaitForEvent(asynqClient, *matchedChannel, zaloCreds, matchedGroup, payload)
+		scopeWait, canWaitForStaff := zaloScopeWaitForEvent(asynqClient, *matchedChannel, zaloCreds, matchedGroup, groupAccess, payload)
 		canWaitForStaff = canWaitForStaff && !isWhitelisted
 		staffRequestRecipient, hasStaffRequestRecipient := engine.ReadZaloStaffRecipient(
 			matchedChannel.Metadata, engine.MetaStaffRequestZaloRecipient)
@@ -1580,9 +1580,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				LinkEvidence: zaloOACaseEvidence(payload),
 			}
 			if groupEvent {
-				serving := func(ctx context.Context) bool {
-					_, ok := engine.CurrentZaloGroupChannel(ctx, *matchedChannel, matchedGroup.ZaloGroupID)
-					return ok
+				serving := func(ctx context.Context) (bool, error) {
+					_, ok, err := engine.CurrentZaloGroupChannel(ctx, *matchedChannel, matchedGroup.ZaloGroupID)
+					return ok, err
 				}
 				if err := report.FileUnderGroup(ctx, groupAccess, matchedGroup.ZaloGroupID, serving); err != nil {
 					return fmt.Errorf("read CRM group for a group defect: %w", err)
@@ -1592,8 +1592,20 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				customercases.ArchivedPhotoCandidates(ctx, photoChat, payload.Sender.ID, turnID))
 			report.Images = customercases.ComplaintPhotoImages(casePhotos)
 			if groupEvent {
-				latest, ok := engine.CurrentZaloGroupChannel(ctx, *matchedChannel, matchedGroup.ZaloGroupID)
-				if !ok || !ZaloGroupDefectAllowed(ctx, cfg, latest, userText) || !groupAccess.StillMatches(ctx, latest, matchedGroup.ZaloGroupID, payload.Sender.ID) {
+				// A database error retries the turn; only a group the bot
+				// no longer serves, or a changed access, drops the report.
+				latest, ok, err := engine.CurrentZaloGroupChannel(ctx, *matchedChannel, matchedGroup.ZaloGroupID)
+				if err != nil {
+					return fmt.Errorf("recheck the group before a defect report: %w", err)
+				}
+				if !ok || !ZaloGroupDefectAllowed(ctx, cfg, latest, userText) {
+					return nil
+				}
+				current, err := engine.ResolveZaloGroupAccess(ctx, latest, matchedGroup.ZaloGroupID, payload.Sender.ID)
+				if err != nil {
+					return fmt.Errorf("recheck the sender's group access before a defect report: %w", err)
+				}
+				if !groupAccess.Matches(current) {
 					return nil
 				}
 			}
@@ -3481,8 +3493,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 		}
 		if groupEvent {
-			latest, ok := engine.CurrentZaloGroupChannel(ctx, *matchedChannel, matchedGroup.ZaloGroupID)
-			if !ok || !groupAccess.StillMatches(ctx, latest, matchedGroup.ZaloGroupID, payload.Sender.ID) {
+			latest, ok, err := engine.CurrentZaloGroupChannel(ctx, *matchedChannel, matchedGroup.ZaloGroupID)
+			if err != nil || !ok || !groupAccess.StillMatches(ctx, latest, matchedGroup.ZaloGroupID, payload.Sender.ID) {
 				return nil
 			}
 			matchedChannel = &latest
@@ -4865,18 +4877,22 @@ func currentOAGroupTimeoutAccess(ctx context.Context, payload SessionTimeoutPayl
 	if err := db.DB.WithContext(ctx).Where("id = ? AND channel_type = ? AND is_active = true", payload.ChannelID, "zalo_oa").First(&ch).Error; err != nil {
 		return ch, false, nil
 	}
-	latest, enabled := engine.CurrentZaloGroupChannel(ctx, ch, payload.ZaloGroupID)
-	if !enabled {
-		return latest, false, nil
+	latest, enabled, err := engine.CurrentZaloGroupChannel(ctx, ch, payload.ZaloGroupID)
+	if err != nil || !enabled {
+		return latest, false, err
 	}
 	access, err := engine.ResolveZaloGroupAccess(ctx, latest, payload.ZaloGroupID, payload.ZaloUserID)
 	return latest, err == nil && access.Allowed && !access.Staff && !access.Internal, err
 }
 
 func currentOAGroupReplyAllowed(ctx context.Context, ch models.Channel, access engine.ZaloGroupAccess, p *engine.GroupPermissionContext) bool {
-	latest, ok := engine.CurrentZaloGroupChannel(ctx, ch, p.ZaloGroupID)
-	if !ok || !access.StillMatches(ctx, latest, p.ZaloGroupID, p.ZaloUserID) {
+	latest, ok, err := engine.CurrentZaloGroupChannel(ctx, ch, p.ZaloGroupID)
+	if err != nil || !ok || !access.StillMatches(ctx, latest, p.ZaloGroupID, p.ZaloUserID) {
 		return false
 	}
-	return len(p.Groups) == 0 || engine.CurrentZaloGroupERPGrant(ctx, p, access.CRMGroupID)
+	if len(p.Groups) == 0 {
+		return true
+	}
+	granted, err := engine.CurrentZaloGroupERPGrant(ctx, p, access.CRMGroupID)
+	return err == nil && granted
 }

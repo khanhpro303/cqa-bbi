@@ -63,6 +63,8 @@ type complaintArgs struct {
 
 const zaloGroupComplaintAccessChanged = "Nhóm hoặc người gửi không còn quyền ghi nhận khiếu nại."
 
+const complaintUnavailable = "Chưa ghi nhận được lúc này. Hãy xin lỗi khách và nói em sẽ chuyển ngay cho nhân viên."
+
 // recordComplaint is customercases.Record; replaced in tests.
 var recordComplaint = customercases.Record
 
@@ -109,7 +111,7 @@ func handleComplaintTool(ctx context.Context, tenantID, agentType, permissionTok
 	if err != nil {
 		log.Printf("[cases] complaint_record failed for %s/%s: %v", report.SubjectType, report.SubjectID, err)
 		auditComplaint(tenantID, permissions, 500, 0)
-		return result(gin.H{"error": "complaint_unavailable", "message": "Chưa ghi nhận được lúc này. Hãy xin lỗi khách và nói em sẽ chuyển ngay cho nhân viên."}, true)
+		return result(gin.H{"error": "complaint_unavailable", "message": complaintUnavailable}, true)
 	}
 	auditComplaint(tenantID, permissions, 200, 1)
 	if len(casePhotos) > 0 {
@@ -182,7 +184,13 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 		var access engine.ZaloGroupAccess
 		if p.ZaloGroupID != "" {
 			var ok bool
-			if access, ok = liveZaloGroupGrant(ctx, p, true); !ok {
+			var err error
+			access, ok, err = liveZaloGroupGrant(ctx, p, true)
+			if err != nil {
+				log.Printf("[cases] complaint_record: group grant check failed for group %s: %v", p.ZaloGroupID, err)
+				return customercases.Report{}, complaintUnavailable
+			}
+			if !ok {
 				return customercases.Report{}, zaloGroupComplaintAccessChanged
 			}
 		}
@@ -212,9 +220,9 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 		case p.ZaloGroupID != "":
 			// The grant check is this tool's own: it covers the bot that
 			// took the turn (Chatbot or Internbot) on either surface.
-			serving := func(ctx context.Context) bool {
-				_, ok := liveZaloGroupGrant(ctx, p, true)
-				return ok
+			serving := func(ctx context.Context) (bool, error) {
+				_, ok, err := liveZaloGroupGrant(ctx, p, true)
+				return ok, err
 			}
 			if refusal := applyZaloGroupComplaintSource(ctx, ch, access, serving, &r); refusal != "" {
 				return customercases.Report{}, refusal
@@ -247,7 +255,7 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 // sender (staff or a member writing as the customer) stays the reporter.
 // liveZaloGroupGrant already refused a turn signed for another CRM group or
 // another primary, so the live primary is the one the turn was answered for.
-func applyZaloGroupComplaintSource(ctx context.Context, ch models.Channel, access engine.ZaloGroupAccess, serving func(context.Context) bool, r *customercases.Report) string {
+func applyZaloGroupComplaintSource(ctx context.Context, ch models.Channel, access engine.ZaloGroupAccess, serving func(context.Context) (bool, error), r *customercases.Report) string {
 	if len(access.CustomerCodes) == 0 || access.Internal {
 		return "Chưa xác định được đúng nhóm trong CRM để ghi nhận khiếu nại."
 	}

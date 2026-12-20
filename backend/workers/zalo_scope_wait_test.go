@@ -41,11 +41,11 @@ func TestZaloScopeWaitQueuesOnceFromVerifiedCustomerTime(t *testing.T) {
 	p.AppID, p.Recipient.ID = "app", "oa"
 	at := time.Now().Add(-20 * time.Second).Truncate(time.Millisecond)
 	p.Timestamp = strconv.FormatInt(at.UnixMilli(), 10)
-	if _, ok := zaloScopeWaitForEvent(client, channel, creds, models.CRMGroup{}, p); ok {
+	if _, ok := zaloScopeWaitForEvent(client, channel, creds, models.CRMGroup{}, engine.ZaloGroupAccess{}, p); ok {
 		t.Fatal("unsigned request may not queue a customer notice")
 	}
 	p.SignatureVerified = true
-	wait, ok := zaloScopeWaitForEvent(client, channel, creds, models.CRMGroup{}, p)
+	wait, ok := zaloScopeWaitForEvent(client, channel, creds, models.CRMGroup{}, engine.ZaloGroupAccess{}, p)
 	if !ok {
 		t.Fatal("signed request in the matching chat was rejected")
 	}
@@ -197,8 +197,10 @@ func TestZaloScopeWaitChecksForStaffInTheOriginalChat(t *testing.T) {
 	override = `{"text":"Bên em đang kiểm tra, anh/chị chờ giúp em nhé"}`
 	wantMessage = override
 	wait.GroupID = "group"
+	run(wait, 0) // A group wait queued without its arrival access is dropped.
+	wait.GroupAccess = &engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "crm", CustomerCodes: []string{"KH01"}}
 	managerReply("oa_send_group_text", wait.GroupID, "other-quote", "", "different-q", at.Add(time.Second))
-	run(wait, 0) // An old task for an unclassified group is dropped.
+	run(wait, 0) // The group is no longer classified as the turn's group.
 	managerReply("oa_send_group_text", wait.GroupID, "matching-quote", "", "customer-q", at.Add(time.Second))
 	run(wait, 0)
 
@@ -213,24 +215,4 @@ func TestZaloScopeWaitChecksForStaffInTheOriginalChat(t *testing.T) {
 
 	wait.GroupID, masterOff = "other-group", true
 	run(wait, 0)
-}
-
-func TestZaloScopeWaitCustomerAllowed(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		access   engine.ZaloGroupAccess
-		queuedID string
-		want     bool
-	}{
-		{name: "group customer", access: engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "crm"}, queuedID: "crm", want: true},
-		{name: "legacy task for current customer group", access: engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "crm"}, want: true},
-		{name: "unclassified", access: engine.ZaloGroupAccess{}},
-		{name: "customer staff", access: engine.ZaloGroupAccess{Allowed: true, Staff: true, CRMGroupID: "crm"}},
-		{name: "internal staff", access: engine.ZaloGroupAccess{Allowed: true, Staff: true, Internal: true, CRMGroupID: "internal"}},
-		{name: "group reclassified", access: engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "new"}, queuedID: "old"},
-	} {
-		if got := zaloScopeWaitCustomerAllowed(tc.access, tc.queuedID); got != tc.want {
-			t.Errorf("%s: allowed=%t, want %t", tc.name, got, tc.want)
-		}
-	}
 }

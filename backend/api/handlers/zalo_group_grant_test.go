@@ -184,42 +184,43 @@ func TestLiveZaloGroupGrantRechecksERPResourceAndCatalogScopeMySQL(t *testing.T)
 				CustomerCode: "S001", CustomerCodes: []string{"S001"}, Groups: []engine.GroupPermission{{GroupID: group.ID,
 					Resources: []engine.ResourcePermission{{Resource: "products", IsEnabled: true, ScopeType: "own",
 						ProductGroups: []string{"túi", "giày"}, Brands: []string{"ls2"}}}}}}
-			if _, ok := liveZaloGroupGrant(t.Context(), &permission, false); !ok {
-				latest, channelOK := engine.CurrentZaloGroupChannel(t.Context(), channel, group.ZaloGroupID)
+			if _, ok, err := liveZaloGroupGrant(t.Context(), &permission, false); err != nil || !ok {
+				latest, channelOK, channelErr := engine.CurrentZaloGroupChannel(t.Context(), channel, group.ZaloGroupID)
 				access, accessErr := engine.ResolveZaloGroupAccess(t.Context(), latest, group.ZaloGroupID, senderID)
 				current, currentErr := engine.ResolveCRMGroupERPPermissions(t.Context(), tenantID, group.ID)
-				t.Fatalf("unchanged current group ERP grant was denied: channel=%v access=%+v accessErr=%v current=%+v currentErr=%v resource=%v",
-					channelOK, access, accessErr, current, currentErr, engine.CurrentZaloGroupERPGrant(t.Context(), &permission, group.ID))
+				granted, grantErr := engine.CurrentZaloGroupERPGrant(t.Context(), &permission, group.ID)
+				t.Fatalf("unchanged current group ERP grant was denied: err=%v channel=%v/%v access=%+v accessErr=%v current=%+v currentErr=%v resource=%v/%v",
+					err, channelOK, channelErr, access, accessErr, current, currentErr, granted, grantErr)
 			}
 			// Whoever is not staff writes as the group's customer: a sender
 			// with no verified link or CRM membership gets the same grant.
 			unverified := permission
 			unverified.ZaloUserID = "unverified-" + senderID
-			if _, ok := liveZaloGroupGrant(t.Context(), &unverified, false); !ok {
+			if _, ok, err := liveZaloGroupGrant(t.Context(), &unverified, false); err != nil || !ok {
 				t.Fatal("an unverified group member lost the group's grant")
 			}
 			if err := database.Model(&endpoint).Update("product_groups", "Mũ").Error; err != nil {
 				t.Fatal(err)
 			}
-			if _, ok := liveZaloGroupGrant(t.Context(), &permission, false); ok {
+			if _, ok, err := liveZaloGroupGrant(t.Context(), &permission, false); err != nil || ok {
 				t.Fatal("stale product-group filter remained authorized")
 			}
 			if err := database.Model(&endpoint).Updates(map[string]any{"product_groups": "Giày, Túi", "brands": "Khác"}).Error; err != nil {
 				t.Fatal(err)
 			}
-			if _, ok := liveZaloGroupGrant(t.Context(), &permission, false); ok {
+			if _, ok, err := liveZaloGroupGrant(t.Context(), &permission, false); err != nil || ok {
 				t.Fatal("stale brand filter remained authorized")
 			}
 			if err := database.Model(&endpoint).Updates(map[string]any{"brands": "LS2", "is_enabled": false}).Error; err != nil {
 				t.Fatal(err)
 			}
-			if _, ok := liveZaloGroupGrant(t.Context(), &permission, false); ok {
+			if _, ok, err := liveZaloGroupGrant(t.Context(), &permission, false); err != nil || ok {
 				t.Fatal("disabled ERP resource remained authorized")
 			}
 			if err := database.Model(&endpoint).Update("is_enabled", true).Error; err != nil {
 				t.Fatal(err)
 			}
-			if _, ok := liveZaloGroupGrant(t.Context(), &permission, false); !ok {
+			if _, ok, err := liveZaloGroupGrant(t.Context(), &permission, false); err != nil || !ok {
 				t.Fatal("restored grant was denied")
 			}
 			if kind == "personal_zalo_import" {
@@ -227,7 +228,7 @@ func TestLiveZaloGroupGrantRechecksERPResourceAndCatalogScopeMySQL(t *testing.T)
 					Update("present", false).Error; err != nil {
 					t.Fatal(err)
 				}
-				if _, ok := liveZaloGroupGrant(t.Context(), &permission, false); ok {
+				if _, ok, err := liveZaloGroupGrant(t.Context(), &permission, false); err != nil || ok {
 					t.Fatal("grant survived a revoked group approval")
 				}
 				if err := database.Model(&models.PersonalZaloThreadApproval{}).Where("channel_id = ? AND thread_id = ?", channel.ID, group.ZaloGroupID).
@@ -241,7 +242,7 @@ func TestLiveZaloGroupGrantRechecksERPResourceAndCatalogScopeMySQL(t *testing.T)
 			if err := database.Where("group_id = ?", group.ID).Delete(&models.CRMGroupCustomerCode{}).Error; err != nil {
 				t.Fatal(err)
 			}
-			if _, ok := liveZaloGroupGrant(t.Context(), &permission, false); ok {
+			if _, ok, err := liveZaloGroupGrant(t.Context(), &permission, false); err != nil || ok {
 				t.Fatal("grant survived the group becoming internal")
 			}
 		})

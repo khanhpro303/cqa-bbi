@@ -1,13 +1,16 @@
 package engine
 
 import (
+	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
 )
 
 func TestZaloGroupAccessMySQL(t *testing.T) {
@@ -167,5 +170,51 @@ func TestZaloGroupCustomerNowMySQL(t *testing.T) {
 	}
 	if now("member", "S001") {
 		t.Fatal("a paused channel still acted for the group")
+	}
+}
+
+// A database error while rechecking that a channel still serves a group is
+// an error, never "no": a caller that can retry (a queued turn filing a
+// complaint) must not drop the turn as if the group were no longer served.
+func TestCurrentZaloGroupChannelReportsDatabaseErrorsMySQL(t *testing.T) {
+	tenant := connectAIUsageMySQL(t)
+	real := db.DB
+	tx := real.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	db.DB = tx
+	defer func() { tx.Rollback(); db.DB = real }()
+	if err := tx.Create(&models.Tenant{ID: tenant, Name: "Test", Slug: tenant, Settings: "{}"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	ch := models.Channel{ID: pkg.NewUUID(), TenantID: tenant, ChannelType: "zalo_oa", ExternalID: pkg.NewUUID(), IsActive: true, AutoReplyEnabled: true,
+		Name: "OA", Metadata: "{}", CredentialsEncrypted: []byte("test")}
+	if err := tx.Create(&ch).Error; err != nil {
+		t.Fatal(err)
+	}
+	var fail atomic.Bool
+	const name = "test:fail-chatbot-active-read"
+	if err := real.Callback().Query().Before("gorm:query").Register(name, func(q *gorm.DB) {
+		if _, settings := q.Statement.Dest.(*[]models.AppSetting); settings && fail.Load() {
+			q.AddError(errors.New("injected settings read failure"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = real.Callback().Query().Remove(name) }()
+
+	if _, serving, err := CurrentZaloGroupChannel(t.Context(), ch, "group"); err != nil || !serving {
+		t.Fatalf("serving channel: serving=%v err=%v", serving, err)
+	}
+	fail.Store(true)
+	if _, serving, err := CurrentZaloGroupChannel(t.Context(), ch, "group"); err == nil || serving {
+		t.Fatalf("a failed read was reported as a plain answer: serving=%v err=%v", serving, err)
+	}
+	fail.Store(false)
+	gone := ch
+	gone.ID = pkg.NewUUID()
+	if _, serving, err := CurrentZaloGroupChannel(t.Context(), gone, "group"); err != nil || serving {
+		t.Fatalf("a missing channel: serving=%v err=%v", serving, err)
 	}
 }

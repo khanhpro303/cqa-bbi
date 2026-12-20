@@ -143,7 +143,7 @@ func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
 		}
 	})
 	report := customercases.Report{SubjectType: "group", CustomerCode: "S001"}
-	if !currentPersonalGroupDefectAllowed(t.Context(), "personal_zalo", "", channel, req, identity, report) {
+	if allowed, err := currentPersonalGroupDefectAllowed(t.Context(), "personal_zalo", "", channel, req, identity, report); err != nil || !allowed {
 		t.Fatal("valid complaint denied")
 	}
 	if err := database.Model(&models.ERPEndpoint{}).Where("group_id = ?", group.ID).Update("is_enabled", false).Error; err != nil {
@@ -196,7 +196,7 @@ func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
 	}
 	report.CustomerCode = "S002"
 	action.CustomerCode = "S002"
-	if currentPersonalGroupDefectAllowed(t.Context(), "personal_zalo", "", channel, req, identity, report) || currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate) {
+	if allowed, err := currentPersonalGroupDefectAllowed(t.Context(), "personal_zalo", "", channel, req, identity, report); err != nil || allowed || currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate) {
 		t.Fatal("old turn inherited the new shop")
 	}
 	if err := database.Model(&approval).Update("present", false).Error; err != nil {

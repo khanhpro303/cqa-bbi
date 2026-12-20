@@ -180,17 +180,11 @@ func sendPersonalZaloSessionNotice(ctx context.Context, cfg *config.Config, payl
 
 // sendPersonalZaloSessionNoticeAt posts a delayed message. still is the
 // caller's own check that the chat still wants this message; it runs last,
-// right before the gateway call, so a group whose authority changed while the
-// message waited gets nothing.
+// right before the gateway's send call, so a group whose authority changed
+// while the message waited gets nothing. (The gateway checks only that the
+// chat is not busy and that no one answered by hand.)
 func sendPersonalZaloSessionNoticeAt(ctx context.Context, cfg *config.Config, payload workers.PersonalZaloSessionTimeoutPayload, text string,
 	idleSince time.Time, still func(context.Context) (bool, error)) (string, error) {
-	ok, err := still(ctx)
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return "skipped_access", nil
-	}
 	if cfg.PersonalZaloGatewayBaseURL == "" {
 		return "", errors.New("PERSONAL_ZALO_GATEWAY_BASE_URL is not set")
 	}
@@ -203,6 +197,13 @@ func sendPersonalZaloSessionNoticeAt(ctx context.Context, cfg *config.Config, pa
 	account := findPersonalZaloGatewayAccount(accounts, payload.TenantID, payload.ChannelID)
 	if account == nil || account.AccountExternalID != payload.AccountExternalID {
 		return "", errors.New("no gateway account for this channel")
+	}
+	ok, err := still(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "skipped_access", nil
 	}
 	var resp struct {
 		Status string `json:"status"`

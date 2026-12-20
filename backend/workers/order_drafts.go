@@ -258,8 +258,8 @@ func currentOAGroupOrderDraftAllowed(ctx context.Context, channel models.Channel
 		draft.TenantID != channel.TenantID || draft.ZaloUserID == "" || draft.CustomerCode == "" {
 		return false
 	}
-	latest, ok := engine.CurrentZaloGroupChannel(ctx, channel, draft.ZaloGroupID)
-	if !ok {
+	latest, ok, err := engine.CurrentZaloGroupChannel(ctx, channel, draft.ZaloGroupID)
+	if err != nil || !ok {
 		return false
 	}
 	access, err := engine.ResolveZaloGroupAccess(ctx, latest, draft.ZaloGroupID, draft.ZaloUserID)

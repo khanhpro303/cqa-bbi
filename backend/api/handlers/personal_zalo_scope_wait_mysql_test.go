@@ -3,7 +3,6 @@ package handlers
 import (
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -70,9 +70,25 @@ func TestPersonalZaloGroupScopeWaitKeepsArrivalAccessMySQL(t *testing.T) {
 
 	var mu sync.Mutex
 	var notices []map[string]string
+	// relinkDuringLookup relinks the group to a new CRM record (same mã KH)
+	// while CQA looks up the gateway account, just before the send.
+	var relinkDuringLookup atomic.Bool
+	relink := func() error {
+		if err := db.DB.Unscoped().Where("tenant_id = ? AND zalo_group_id = ?", tenant, group.ZaloGroupID).Delete(&models.CRMGroup{}).Error; err != nil {
+			return err
+		}
+		return db.DB.Create(&models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel, ZaloGroupID: group.ZaloGroupID,
+			Name: group.Name, CustomerCode: "KH01"}).Error
+	}
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/accounts":
+			if relinkDuringLookup.CompareAndSwap(true, false) {
+				if err := relink(); err != nil {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+			}
 			_ = json.NewEncoder(w).Encode(personalZaloGatewayListResponse{Accounts: []personalZaloGatewayAccountRecord{{
 				ID: "gateway-account", TenantID: tenant, ChannelID: channel, AccountExternalID: "100", ZaloUID: "100", Status: "connected",
 			}}})
@@ -145,7 +161,7 @@ func TestPersonalZaloGroupScopeWaitKeepsArrivalAccessMySQL(t *testing.T) {
 	// A group wait queued before arrival access was kept stays quiet.
 	legacy := queued
 	legacy.GroupAccess = nil
-	if err := run(legacy); !errors.Is(err, asynq.SkipRetry) || sent() != 0 {
+	if err := run(legacy); err != nil || sent() != 0 {
 		t.Fatalf("legacy group wait: err=%v notices=%d", err, sent())
 	}
 
@@ -159,14 +175,12 @@ func TestPersonalZaloGroupScopeWaitKeepsArrivalAccessMySQL(t *testing.T) {
 		t.Fatalf("matching group wait: err=%v notices=%v", err, notices)
 	}
 
-	// The group is relinked to a new CRM record with the same mã KH while
-	// the turn waited: the old turn's acknowledgement is not sent.
-	if err := db.DB.Unscoped().Delete(&group).Error; err != nil {
-		t.Fatal(err)
-	}
-	relinked := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel, ZaloGroupID: group.ZaloGroupID, Name: group.Name, CustomerCode: "KH01"}
-	if err := db.DB.Create(&relinked).Error; err != nil {
-		t.Fatal(err)
+	// The group is relinked to a new CRM record with the same mã KH right
+	// before the send (while the gateway account is looked up): the old
+	// turn's acknowledgement is not sent, then or on a later run.
+	relinkDuringLookup.Store(true)
+	if err := run(queued); err != nil || sent() != 1 || relinkDuringLookup.Load() {
+		t.Fatalf("group relinked before the send: err=%v notices=%d", err, sent())
 	}
 	if err := run(queued); err != nil || sent() != 1 {
 		t.Fatalf("relinked group wait: err=%v notices=%d", err, sent())

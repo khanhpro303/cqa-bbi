@@ -217,21 +217,46 @@ func TestComplaintToolSimulatesForInternbotMySQL(t *testing.T) {
 	if _, err := takeInternbotSimulations(t.Context(), turn); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.DB.Model(&group).Update("customer_code", "KH02").Error; err != nil {
-		t.Fatal(err)
-	}
-	// The group's live mã KH changed: the signed code no longer matches.
-	if out := call(groupToken); !strings.Contains(out, "không còn quyền") {
-		t.Fatalf("stale linked group preview: %s", out)
-	}
-	claims := personalZaloInternbotClaims{
-		IdentityID: "crm-group:" + group.ID, Part: "text", ComplaintCustomer: personalZaloIdentityDigest("KH01"),
-	}
 	var sourceChannel models.Channel
 	if err := db.DB.Take(&sourceChannel, "id = ?", channel).Error; err != nil {
 		t.Fatal(err)
 	}
 	request := personalZaloChatbotRequest{TenantID: tenant, ChannelID: channel, ThreadType: personalZaloThreadGroup, ThreadID: group.ZaloGroupID, SenderID: p.ZaloUserID}
+	arrival, err := engine.ResolveZaloGroupAccess(t.Context(), sourceChannel, group.ZaloGroupID, p.ZaloUserID)
+	if err != nil || !arrival.Allowed {
+		t.Fatalf("arrival access: %+v %v", arrival, err)
+	}
+	// A plain draft (no ERP grant, no complaint) signs the group access its
+	// turn arrived under; one without it is never delivered to the group.
+	plain := personalZaloInternbotClaims{IdentityID: "crm-group:" + group.ID, Part: "text", GroupAccess: personalZaloGroupAccessHash(arrival)}
+	if allowed, err := authorizePersonalZaloInternbotContent(t.Context(), sourceChannel, request, plain, nil); err != nil || !allowed {
+		t.Fatalf("plain group draft: allowed=%v err=%v", allowed, err)
+	}
+	unsigned := plain
+	unsigned.GroupAccess = ""
+	if allowed, err := authorizePersonalZaloInternbotContent(t.Context(), sourceChannel, request, unsigned, nil); err != nil || allowed {
+		t.Fatalf("group draft without its arrival access: allowed=%v err=%v", allowed, err)
+	}
+	if err := db.DB.Model(&group).Update("customer_code", "KH02").Error; err != nil {
+		t.Fatal(err)
+	}
+	// The group's codes changed on the same CRM record: the plain draft made
+	// under the old codes is no longer delivered.
+	if allowed, err := authorizePersonalZaloInternbotContent(t.Context(), sourceChannel, request, plain, nil); err != nil || allowed {
+		t.Fatalf("plain draft after the group's codes changed: allowed=%v err=%v", allowed, err)
+	}
+	// The group's live mã KH changed: the signed code no longer matches.
+	if out := call(groupToken); !strings.Contains(out, "không còn quyền") {
+		t.Fatalf("stale linked group preview: %s", out)
+	}
+	current, err := engine.ResolveZaloGroupAccess(t.Context(), sourceChannel, group.ZaloGroupID, p.ZaloUserID)
+	if err != nil || !current.Allowed {
+		t.Fatalf("current access: %+v %v", current, err)
+	}
+	claims := personalZaloInternbotClaims{
+		IdentityID: "crm-group:" + group.ID, Part: "text", ComplaintCustomer: personalZaloIdentityDigest("KH01"),
+		GroupAccess: personalZaloGroupAccessHash(current),
+	}
 	if allowed, err := authorizePersonalZaloInternbotContent(t.Context(), sourceChannel, request, claims, nil); err != nil || allowed {
 		t.Fatalf("stale linked group delivery: allowed=%v err=%v", allowed, err)
 	}

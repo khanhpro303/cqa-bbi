@@ -862,7 +862,8 @@ func TestRecordRetryReplaysOnlyInScopeMySQL(t *testing.T) {
 	}
 	// The surface's own check that its bot still serves the group.
 	servingOn := true
-	serving := func(context.Context) bool { return servingOn }
+	var servingErr error
+	serving := func(context.Context) (bool, error) { return servingOn, servingErr }
 	r := Report{TenantID: tenantID, ChannelID: channelID, ZaloUserID: "zu-member", Source: SourceBot,
 		TurnID: "turn-retry-scope", Title: "Đơn của nhóm giao thiếu"}
 	if err := r.FileUnderGroup(ctx, access("g-scope"), "g-scope", nil); err == nil {
@@ -900,6 +901,28 @@ func TestRecordRetryReplaysOnlyInScopeMySQL(t *testing.T) {
 		t.Fatalf("a failed scope read was reported as a scope change: %+v %v", out, err)
 	}
 	failScopeCount.Store(false)
+	// Nor is a failed read of what the turn already saved, or of whether
+	// the bot still serves the group: the retry writes nothing new.
+	var failPrior atomic.Bool
+	const failPriorRead = "test:fail-prior-turn-read"
+	if err := db.DB.Callback().Query().Before("gorm:query").Register(failPriorRead, func(tx *gorm.DB) {
+		if _, event := tx.Statement.Dest.(*models.CustomerCaseEvent); event && failPrior.Load() {
+			tx.AddError(errors.New("injected prior turn read failure"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.DB.Callback().Query().Remove(failPriorRead) })
+	failPrior.Store(true)
+	if out, err := Record(ctx, retry); err == nil || errors.Is(err, ErrGroupScopeChanged) || out.Case.ID != "" {
+		t.Fatalf("a failed read of the saved report did not stop the retry: %+v %v", out, err)
+	}
+	failPrior.Store(false)
+	servingErr = errors.New("injected serving check failure")
+	if out, err := Record(ctx, retry); err == nil || errors.Is(err, ErrGroupScopeChanged) || out.Case.ID != "" {
+		t.Fatalf("a failed serving check was reported as a scope change: %+v %v", out, err)
+	}
+	servingErr = nil
 	// The group changes customer: the stale retry is refused, and so is a
 	// retry filed under the new customer (the saved case is the old one's).
 	if err := db.DB.Model(&groupA).Update("customer_code", "KH-B").Error; err != nil {
@@ -1007,7 +1030,7 @@ func TestGroupReportKeepsAccountOwnerStaffMySQL(t *testing.T) {
 	}
 	r := Report{TenantID: tenantID, ChannelID: channel.ID, ZaloUserID: "zu-owner", Source: SourceBot,
 		TurnID: "turn-owner", Title: "Khách báo hàng vỡ"}
-	if err := r.FileUnderGroup(ctx, access, group.ZaloGroupID, func(context.Context) bool { return true }); err != nil {
+	if err := r.FileUnderGroup(ctx, access, group.ZaloGroupID, func(context.Context) (bool, error) { return true, nil }); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := Record(ctx, r); err != nil || out.Action != ActionCreated || out.Case.CustomerCode != "KH-O" {

@@ -35,3 +35,12 @@ func ResolveZaloScopeWaitMessage(ctx context.Context, tenantID string) (string, 
 	}
 	return text, nil
 }
+
+// ZaloScopeWaitGroupAllowed is the one rule, on every surface, for a delayed
+// "staff will answer" notice in a group: the wait kept the access its turn
+// arrived under, the group still gives the sender exactly that access, and
+// the sender writes as the group's customer (not staff, not in an internal
+// group). A wait queued without its arrival access never reaches a group.
+func ZaloScopeWaitGroupAllowed(arrival *ZaloGroupAccess, current ZaloGroupAccess) bool {
+	return arrival != nil && arrival.Matches(current) && current.Allowed && !current.Staff && !current.Internal
+}

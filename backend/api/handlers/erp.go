@@ -182,7 +182,11 @@ func ERPQuery(c *gin.Context) {
 	}
 	forbidden := permCtx.TenantID != tenantID || permCtx.AgentType != agentType
 	if !forbidden && permCtx.ZaloGroupID != "" && !permCtx.DryRun {
-		_, live := liveZaloGroupGrant(c.Request.Context(), permCtx, false)
+		_, live, err := liveZaloGroupGrant(c.Request.Context(), permCtx, false)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "erp_unavailable"})
+			return
+		}
 		forbidden = !live
 	}
 	if forbidden {

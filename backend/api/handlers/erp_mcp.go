@@ -233,7 +233,7 @@ func ERPMCP(c *gin.Context) {
 	// in its signed permission token: list and serve only those tools.
 	turn = verifiedMCPTurn(tenantID, agentType, permissionToken)
 	if p := turn.permissions; p != nil && p.ZaloGroupID != "" && db.DB != nil && !p.DryRun {
-		if _, ok := liveZaloGroupGrant(c.Request.Context(), p, false); !ok {
+		if _, ok, err := liveZaloGroupGrant(c.Request.Context(), p, false); err != nil || !ok {
 			turn = mcpTurn{invalid: true}
 		}
 	}

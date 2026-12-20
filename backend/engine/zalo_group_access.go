@@ -200,29 +200,34 @@ func zaloAccountOwner(tx *gorm.DB, ch models.Channel, senderID string) (string, 
 
 // CurrentZaloGroupChannel reloads mutable switches before a group write or
 // reply. It never follows a personal Zalo account that has been replaced.
-func CurrentZaloGroupChannel(ctx context.Context, ch models.Channel, groupID string) (models.Channel, bool) {
-	var latest models.Channel
+// serving is false once the channel no longer serves the group; err is a
+// database error, which a caller that can retry must not read as "no".
+func CurrentZaloGroupChannel(ctx context.Context, ch models.Channel, groupID string) (latest models.Channel, serving bool, err error) {
 	tx := db.DB.WithContext(ctx)
-	if err := tx.Where("id = ? AND tenant_id = ? AND channel_type = ? AND external_id = ? AND is_active = ?", ch.ID, ch.TenantID, ch.ChannelType, ch.ExternalID, true).Take(&latest).Error; err != nil {
-		return latest, false
+	err = tx.Where("id = ? AND tenant_id = ? AND channel_type = ? AND external_id = ? AND is_active = ?", ch.ID, ch.TenantID, ch.ChannelType, ch.ExternalID, true).Take(&latest).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return latest, false, nil
+	}
+	if err != nil {
+		return latest, false, err
 	}
 	var settings []models.AppSetting
 	if err := tx.Where("tenant_id = ? AND setting_key = ?", ch.TenantID, "chatbot_active").Find(&settings).Error; err != nil || (len(settings) > 0 && settings[0].ValuePlain != "true") {
-		return latest, false
+		return latest, false, err
 	}
 	if ch.ChannelType == "zalo_oa" {
-		return latest, latest.AutoReplyEnabled
+		return latest, latest.AutoReplyEnabled, nil
 	}
 	var approved int64
 	if err := tx.Model(&models.PersonalZaloThreadApproval{}).Where("channel_id = ? AND account_external_id = ? AND thread_type = ? AND thread_id = ? AND status = ? AND present = ?", ch.ID, ch.ExternalID, "group", groupID, "approved", true).Count(&approved).Error; err != nil || approved != 1 {
-		return latest, false
+		return latest, false, err
 	}
 	var meta struct {
 		Reply bool   `json:"personal_zalo_group_reply_enabled"`
 		Scope string `json:"sync_scope"`
 		Mode  string `json:"chatbot_mode"`
 	}
-	return latest, latest.PersonalZaloAutoReplyEnabled && json.Unmarshal([]byte(latest.Metadata), &meta) == nil && meta.Reply && meta.Scope != "direct" && meta.Mode != "internbot"
+	return latest, latest.PersonalZaloAutoReplyEnabled && json.Unmarshal([]byte(latest.Metadata), &meta) == nil && meta.Reply && meta.Scope != "direct" && meta.Mode != "internbot", nil
 }
 
 // StillMatches prevents delivering the result of a turn to a reclassified
@@ -246,8 +251,8 @@ func ZaloGroupCustomerNow(ctx context.Context, tenantID, channelID, groupID, crm
 	if db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", channelID, tenantID).Take(&ch).Error != nil {
 		return false
 	}
-	latest, ok := CurrentZaloGroupChannel(ctx, ch, groupID)
-	if !ok {
+	latest, ok, err := CurrentZaloGroupChannel(ctx, ch, groupID)
+	if err != nil || !ok {
 		return false
 	}
 	access, err := ResolveZaloGroupAccess(ctx, latest, groupID, senderID)
@@ -289,19 +294,23 @@ func LimitZaloGroupResources(p *GroupPermissionContext) {
 // CurrentZaloGroupERPGrant makes revoking or narrowing a CRM group's ERP grant
 // effective before the signed turn expires. A token may stay more restrictive
 // than current CRM configuration, but it can never retain a resource, product
-// group or brand that the group no longer grants.
-func CurrentZaloGroupERPGrant(ctx context.Context, p *GroupPermissionContext, crmGroupID string) bool {
+// group or brand that the group no longer grants. A database error is
+// returned as such.
+func CurrentZaloGroupERPGrant(ctx context.Context, p *GroupPermissionContext, crmGroupID string) (bool, error) {
 	current, err := ResolveCRMGroupERPPermissions(ctx, p.TenantID, crmGroupID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, err
 	}
 	LimitZaloGroupResources(&current)
 	if len(current.Groups) != 1 || current.Groups[0].GroupID != crmGroupID {
-		return false
+		return false, nil
 	}
 	for _, signedGroup := range p.Groups {
 		if signedGroup.GroupID != crmGroupID {
-			return false
+			return false, nil
 		}
 		for _, signed := range signedGroup.Resources {
 			if !signed.IsEnabled {
@@ -311,11 +320,11 @@ func CurrentZaloGroupERPGrant(ctx context.Context, p *GroupPermissionContext, cr
 				return live.Resource == signed.Resource && live.IsEnabled
 			})
 			if index < 0 || !sameZaloGroupResource(signed, current.Groups[0].Resources[index]) {
-				return false
+				return false, nil
 			}
 		}
 	}
-	return true
+	return true, nil
 }
 
 func sameZaloGroupResource(signed, current ResourcePermission) bool {

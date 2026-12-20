@@ -38,6 +38,7 @@ type personalZaloInternbotClaims struct {
 	Permissions       string   `json:"permissions,omitempty"`
 	Credential        string   `json:"credential,omitempty"`
 	ComplaintCustomer string   `json:"complaint_customer,omitempty"`
+	GroupAccess       string   `json:"group_access,omitempty"`
 	Part              string   `json:"part"`
 	Digest            string   `json:"hash"`
 	ImageID           string   `json:"image_id,omitempty"`
@@ -74,6 +75,14 @@ func buildPersonalZaloInternbotDelivery(key string, req personalZaloChatbotReque
 	}
 	if grant.complaintCRMCode != "" {
 		claims.ComplaintCustomer = personalZaloIdentityDigest(grant.complaintCRMCode)
+	}
+	if req.ThreadType == personalZaloThreadGroup {
+		// Every group draft signs the access its turn arrived under, as a
+		// Chatbot group reply does (writePersonalZaloGroupReply).
+		if req.groupAccess == nil {
+			return personalZaloInternbotDelivery{}, errors.New("an Internbot group draft needs its turn's arrival access")
+		}
+		claims.GroupAccess = personalZaloGroupAccessHash(*req.groupAccess)
 	}
 	if grant.turnID != "" {
 		claims.Permissions = grant.grantHash
@@ -291,12 +300,15 @@ func authorizePersonalZaloInternbotContent(ctx context.Context, channel models.C
 		return false, err
 	}
 	if req.ThreadType == personalZaloThreadGroup {
-		// A delivery is a later request. The draft's signed grant hash and
-		// complaint digest stand for the scope it was made under, so the
-		// grant below is read against the group as it is now.
+		// Each part goes out only while the group still gives the sender
+		// the access the draft signed (its turn's arrival access), as for a
+		// Chatbot group reply; that access is then this delivery's scope.
 		access, err := engine.ResolveZaloGroupAccess(ctx, channel, req.ThreadID, req.SenderID)
 		if err != nil {
 			return false, err
+		}
+		if claims.GroupAccess == "" || personalZaloGroupAccessHash(access) != claims.GroupAccess {
+			return false, nil
 		}
 		req.groupAccess = &access
 	}

@@ -29,3 +29,32 @@ func TestZaloScopeWaitMessageIsAnEditablePlainTextTemplate(t *testing.T) {
 		t.Fatal("message length must count supplementary characters as two UTF-16 code units")
 	}
 }
+
+func TestZaloScopeWaitGroupAllowed(t *testing.T) {
+	arrival := ZaloGroupAccess{Allowed: true, CRMGroupID: "crm", CustomerCodes: []string{"KH01", "KH02"}, GroupUpdatedMillis: 1}
+	with := func(change func(*ZaloGroupAccess)) ZaloGroupAccess {
+		a := arrival
+		a.CustomerCodes = append([]string(nil), arrival.CustomerCodes...)
+		change(&a)
+		return a
+	}
+	for _, tc := range []struct {
+		name    string
+		arrival *ZaloGroupAccess
+		current ZaloGroupAccess
+		want    bool
+	}{
+		{name: "group unchanged", arrival: &arrival, current: arrival, want: true},
+		{name: "queued without its arrival access", current: arrival},
+		{name: "unclassified now", arrival: &arrival, current: ZaloGroupAccess{}},
+		{name: "relinked to another CRM record", arrival: &arrival, current: with(func(a *ZaloGroupAccess) { a.CRMGroupID = "new" })},
+		{name: "codes changed on the same record", arrival: &arrival, current: with(func(a *ZaloGroupAccess) { a.CustomerCodes = []string{"KH02", "KH01"} })},
+		{name: "sender became staff", arrival: &arrival, current: with(func(a *ZaloGroupAccess) { a.Staff = true })},
+		{name: "staff turn", arrival: &ZaloGroupAccess{Allowed: true, Staff: true, CRMGroupID: "crm"}, current: ZaloGroupAccess{Allowed: true, Staff: true, CRMGroupID: "crm"}},
+		{name: "internal group", arrival: &ZaloGroupAccess{Allowed: true, Internal: true, CRMGroupID: "crm"}, current: ZaloGroupAccess{Allowed: true, Internal: true, CRMGroupID: "crm"}},
+	} {
+		if got := ZaloScopeWaitGroupAllowed(tc.arrival, tc.current); got != tc.want {
+			t.Errorf("%s: allowed=%t, want %t", tc.name, got, tc.want)
+		}
+	}
+}
