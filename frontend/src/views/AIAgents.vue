@@ -108,7 +108,7 @@
         <p class="flex-grow-1" style="min-width: 240px">{{ $t('ag_agents_intro') }}</p>
         <v-btn v-if="createKinds.length" color="primary" variant="flat" prepend-icon="mdi-plus" class="text-none" data-testid="agent-create" @click="openAgent('')">{{ $t('ag_create_agent') }}</v-btn>
       </div>
-      <AgentDirectory :agents="agents" :loaded="loaded" :teams-of="teamsOfAgent" @open="openAgent" />
+      <AgentDirectory :agents="agents" :loaded="loaded" :teams-of="teamsOfAgent" :channel-avatar-url="channelAvatarUrl" @open="openAgent" />
     </v-card>
 
     <!-- Teams -->
@@ -273,7 +273,7 @@
       :runtimes="runtimes"
       :readonly="!canEditAgent(editingAgentId)"
       :kinds="createKinds"
-      :team-names="editingAgentId ? teamsOfAgent(editingAgentId) : []"
+      :team-names="editingAgentId ? teamsOfAgent(editingAgentId).map(team => team.name) : []"
       :user-names="userNames"
       :knowledge-tags="knowledgeTags"
       :teammates="agents"
@@ -405,8 +405,8 @@ function audienceColor(a: string): string {
 
 const defaultTeam = computed(() => teams.value.find(team => team.is_default && team.is_active) || null)
 
-function teamsOfAgent(agentId: string): string[] {
-  return teams.value.filter(team => (team.memberships || []).some(m => m.agent_id === agentId) || team.members.some(a => a.id === agentId)).map(team => team.name)
+function teamsOfAgent(agentId: string): Team[] {
+  return teams.value.filter(team => (team.memberships || []).some(m => m.agent_id === agentId) || team.members.some(a => a.id === agentId))
 }
 
 // Members in team order with whether they can answer (membership on and
