@@ -19,33 +19,41 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
 )
 
 const personalZaloOrderReplyLimit = 1800
 
 var personalZaloLegacyOrderCommand = regexp.MustCompile(`(?i)^(XÁC NHẬN|HỦY|HUỶ) (CQA-[0-9a-f]{12})$`)
 
-func personalZaloGroupIdentity(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) (personalZaloERPIdentity, error) {
-	if req.ThreadType != personalZaloThreadGroup {
+// personalZaloGroupIdentity is the ERP identity of a turn in a personal Zalo
+// group chat: the CRM customer group that the shared policy
+// (engine.ResolveZaloGroupAccess) resolved for the sender, never a lookup of
+// its own. The order scope (and so the order work key) stays the group's
+// across code changes, so held orders keep their payment flow; a turn whose
+// group changed codes is stopped by the live access checks instead.
+func personalZaloGroupIdentity(channel models.Channel, req personalZaloChatbotRequest, access engine.ZaloGroupAccess) (personalZaloERPIdentity, error) {
+	if req.ThreadType != personalZaloThreadGroup || !access.Allowed || access.Internal ||
+		access.CRMGroupID == "" || len(access.CustomerCodes) == 0 {
 		return personalZaloERPIdentity{}, nil
-	}
-	groupID, err := personalZaloInternbotCRMGroup(ctx, channel, req.ThreadID)
-	if err != nil || groupID == "" {
-		return personalZaloERPIdentity{}, err
 	}
 	mode, err := decodePersonalZaloInternbotConfig(channel.Metadata)
 	if err != nil {
 		return personalZaloERPIdentity{}, err
 	}
 	return personalZaloERPIdentity{
-		AgentType: "public", ID: "crm-group:" + groupID, CRMGroupID: groupID,
-		OrderScope: personalZaloIdentityDigest(strings.Join([]string{req.AccountExternalID, groupID, mode.Mode, mode.Version}, "\x00")),
+		AgentType: "public", ID: "crm-group:" + access.CRMGroupID, CRMGroupID: access.CRMGroupID,
+		OrderScope: personalZaloIdentityDigest(strings.Join([]string{req.AccountExternalID, access.CRMGroupID, mode.Mode, mode.Version}, "\x00")),
 	}, nil
 }
 
 func personalZaloOrderIdentity(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) (personalZaloERPIdentity, error) {
 	if req.ThreadType == personalZaloThreadGroup {
-		return personalZaloGroupIdentity(ctx, channel, req)
+		access, err := personalZaloArrivalAccess(req)
+		if err != nil {
+			return personalZaloERPIdentity{}, err
+		}
+		return personalZaloGroupIdentity(channel, req, access)
 	}
 	identity, err := resolvePersonalZaloERPIdentity(ctx, channel, req)
 	if err != nil || identity.ID == "" {
@@ -295,8 +303,10 @@ func readPersonalZaloOrderReply(ctx context.Context, cfg *config.Config, req per
 	paymentCode, reportsPayment := orderactions.ParsePaymentReport(currentText)
 	approvalCode, confirmsApproval := orderactions.ParsePaymentApprovalConfirmation(currentText)
 	// currentText is the signed anchor bubble, including on a collected turn.
+	// A payment report is the customer's word: in a group only a member who
+	// is not staff gives it, as on the OA.
 	paymentTurn := (reportsPayment || confirmsApproval) && identity.AgentType == "public" &&
-		(req.ThreadType == personalZaloThreadGroup ||
+		((req.ThreadType == personalZaloThreadGroup && req.groupAccess != nil && !req.groupAccess.Staff) ||
 			(req.ThreadType == personalZaloThreadUser && req.ThreadID == req.SenderID))
 	agentToken := personalZaloERPAgentToken(settings, identity.AgentType)
 	if (reply == orderactions.ReplyNone && !paymentTurn) || identity.OrderScope == "" || agentToken == "" || db.RedisClient == nil {
@@ -310,14 +320,41 @@ func readPersonalZaloOrderReply(ctx context.Context, cfg *config.Config, req per
 	p.PersonalZaloOrderScope = identity.OrderScope
 	workKey := chatOrderWorkKey(&p)
 	if paymentTurn {
-		if allowed, scope := orderactions.WriteScope(&p, resourceOrderCreate); !allowed || scope != "own" || !erpActiveForRole(settings, identity.AgentType) {
+		chat := orderactions.PaymentReportChat{
+			TenantID: req.TenantID, ChannelID: req.ChannelID, WorkKey: workKey,
+			SenderID: req.SenderID, GroupID: p.ZaloGroupID, CRMGroupID: identity.CRMGroupID, CustomerCodes: p.CustomerCodes, SentAt: req.SentAt,
+			// ERP on and order_create in the requester's own scope: checked
+			// now and again by orderactions around every Cloudify read and
+			// the write.
+			Allowed: func(ctx context.Context) (bool, error) {
+				settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID,
+					append([]string{"ai_agent_erp_token_" + identity.AgentType, "ai_agent_erp_token"}, erpActivationKeys...)...)
+				if err != nil {
+					return false, err
+				}
+				if personalZaloERPAgentToken(settings, identity.AgentType) == "" || !erpActiveForRole(settings, identity.AgentType) {
+					return false, nil
+				}
+				current, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
+				if errors.Is(err, errPersonalZaloGroupScopeChanged) {
+					return false, nil
+				}
+				if err != nil {
+					return false, err
+				}
+				allowed, scope := orderactions.WriteScope(&current, resourceOrderCreate)
+				return allowed && scope == "own", nil
+			},
+		}
+		allowed, err := chat.Allowed(ctx)
+		if err != nil {
+			grant.turnID = "order-payment-report"
+			return orderactions.PaymentCheckUnavailable, grant, true
+		}
+		if !allowed {
 			return "", grant, false
 		}
 		grant.turnID = "order-payment-report"
-		chat := orderactions.PaymentReportChat{
-			TenantID: req.TenantID, ChannelID: req.ChannelID, WorkKey: workKey,
-			SenderID: req.SenderID, GroupID: p.ZaloGroupID, CustomerCodes: p.CustomerCodes, SentAt: req.SentAt,
-		}
 		if confirmsApproval {
 			grant.turnID = "order-payment-approval-confirmation"
 			message, handled := orderactions.ConfirmReportedPayment(ctx, chat, approvalCode, cfg.EncryptionKey, func() (orderactions.Writer, error) {
@@ -475,10 +512,13 @@ func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req perso
 			return changedOrder
 		}
 	}
-	if !currentPersonalZaloOrderAllowed(ctx, req, identity, action, resource) {
+	// Commit rechecks the chat right before the write, after the slow reads.
+	outcome, err := orderactions.Commit(ctx, action.ID, req.SenderID, client, func(ctx context.Context) (bool, error) {
+		return currentPersonalZaloOrderAllowed(ctx, req, identity, action, resource)
+	})
+	if errors.Is(err, orderactions.ErrNoLongerAllowed) {
 		return noPermission
 	}
-	outcome, err := orderactions.Commit(ctx, action.ID, req.SenderID, client)
 	if errors.Is(err, orderactions.ErrNotClaimable) {
 		return ""
 	}
@@ -577,40 +617,50 @@ func replyPersonalZaloInternbotOrder(c *gin.Context, cfg *config.Config, req per
 
 // Revalidate after every Cloudify read. A group identity alone does not
 // establish that the sender is still verified and belongs to the group.
-func currentPersonalZaloOrderAllowed(ctx context.Context, req personalZaloChatbotRequest, identity personalZaloERPIdentity, action *models.OrderAction, resource string) bool {
+func currentPersonalZaloOrderAllowed(ctx context.Context, req personalZaloChatbotRequest, identity personalZaloERPIdentity, action *models.OrderAction, resource string) (bool, error) {
 	approval := orderactions.IsApprovalKind(action.Kind)
 	// Re-resolve the live Chatbot channel. An Internbot channel cannot
 	// confirm an order, including a stale draft created before a mode switch.
+	// A database error is returned as such, never as "no".
 	channel, enabled, err := personalZaloChatbotChannel(ctx, req)
 	if err != nil || !enabled {
-		return false
+		return false, err
 	}
 	if approved, err := personalZaloThreadApproved(ctx, req); err != nil || !approved {
-		return false
+		return false, err
 	}
 	latest, err := personalZaloOrderIdentity(ctx, channel, req)
-	if err != nil || latest.OrderScope != identity.OrderScope || latest.AgentType != action.AgentType {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if latest.OrderScope != identity.OrderScope || latest.AgentType != action.AgentType {
+		return false, nil
 	}
 	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID,
 		append([]string{"chatbot_active", "ai_agent_erp_token_" + latest.AgentType, "ai_agent_erp_token"}, erpActivationKeys...)...)
-	if err != nil || !personalZaloChatbotMasterEnabled(settings) || personalZaloERPAgentToken(settings, latest.AgentType) == "" {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if !personalZaloChatbotMasterEnabled(settings) || personalZaloERPAgentToken(settings, latest.AgentType) == "" {
+		return false, nil
 	}
 	permission, err := resolvePersonalZaloIdentityPermissions(ctx, req, latest)
+	if errors.Is(err, errPersonalZaloGroupScopeChanged) || errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, err
 	}
 	if req.ThreadType == personalZaloThreadGroup {
 		allowed, err := personalZaloGroupAccessForSideEffect(ctx, channel, req)
 		if err != nil || !allowed || approval || !erpActiveForRole(settings, latest.AgentType) {
-			return false
+			return false, err
 		}
 		engine.LimitZaloGroupResources(&permission)
 	}
 	if !personalZaloOrderAllowed(&permission, resource, action.CustomerCode) ||
 		(approval && (!orderApprovalToolAllowed(&permission) || !erpActiveForRole(settings, latest.AgentType))) {
-		return false
+		return false, nil
 	}
-	return true
+	return true, nil
 }

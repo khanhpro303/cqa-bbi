@@ -44,16 +44,14 @@ func TestPersonalZaloGroupAssistantRouting(t *testing.T) {
 		_ = pool.Close()
 	})
 
-	channel := models.Channel{ID: uuid.NewString(), TenantID: "tenant", ChannelType: "personal_zalo_import",
+	channel := models.Channel{ID: uuid.NewString(), TenantID: "tenant", ChannelType: "personal_zalo_import", ExternalID: "123",
 		Metadata: `{"account_owners":[{"account_external_id":"456","user_id":"employee"},{"account_external_id":"678","user_id":"former"}]}`}
 	if err := database.Callback().Query().After("gorm:query").Register("test:personal_zalo_staff", func(q *gorm.DB) {
 		if !slices.Contains(q.Statement.Vars, any(channel.TenantID)) {
 			t.Error("membership query must be scoped to tenant")
 		}
-		if slices.Contains(q.Statement.Vars, any("employee")) {
-			q.Statement.Dest.(*models.UserTenant).UserID = "employee"
-		} else {
-			q.AddError(gorm.ErrRecordNotFound)
+		if members, ok := q.Statement.Dest.(*int64); ok && slices.Contains(q.Statement.Vars, any("employee")) {
+			*members, q.RowsAffected = 1, 1
 		}
 	}); err != nil {
 		t.Fatal(err)

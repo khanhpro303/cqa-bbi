@@ -42,6 +42,12 @@ type OrderAction struct {
 	Result  string `gorm:"type:text" json:"result"`
 	Error   string `gorm:"type:varchar(1000);not null;default:''" json:"error"`
 
+	// SupersededBy names the newer draft of the same chat saved while this
+	// one was pending or being committed. A draft carrying it is never
+	// actionable again: if its commit hands it back unwritten, it is
+	// superseded, not pending.
+	SupersededBy string `gorm:"type:char(36);not null;default:''" json:"-"`
+
 	ExpiresAt   time.Time  `gorm:"not null" json:"expires_at"`
 	ConfirmedAt *time.Time `json:"confirmed_at"`
 	CreatedAt   time.Time  `json:"created_at"`

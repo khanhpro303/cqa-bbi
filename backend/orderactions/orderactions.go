@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +29,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"golang.org/x/text/unicode/norm"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Draft kinds.
@@ -159,10 +161,21 @@ func Save(ctx context.Context, action *models.OrderAction) error {
 	return nil
 }
 
+// savePendingDraft supersedes the chat's earlier drafts and stores the new
+// one. A draft being committed right now (executing) keeps its status, for
+// its commit may still write it, but carries the mark too: if that commit
+// hands it back unwritten, unclaim reads the mark and supersedes it. No
+// clock decides which draft is newer.
 func savePendingDraft(tx *gorm.DB, action *models.OrderAction) error {
+	if action.ID == "" {
+		action.ID = uuid.NewString()
+	}
 	if err := tx.Model(&models.OrderAction{}).
-		Where("tenant_id = ? AND work_key = ? AND status = ?", action.TenantID, action.WorkKey, StatusPending).
-		Update("status", StatusSuperseded).Error; err != nil {
+		Where("tenant_id = ? AND work_key = ? AND status IN ?", action.TenantID, action.WorkKey, []string{StatusPending, StatusExecuting}).
+		Updates(map[string]any{
+			"status":        gorm.Expr("CASE WHEN status = ? THEN ? ELSE status END", StatusPending, StatusSuperseded),
+			"superseded_by": action.ID,
+		}).Error; err != nil {
 		return err
 	}
 	return tx.Create(action).Error
@@ -207,12 +220,48 @@ type Outcome struct {
 // another user.
 var ErrNotClaimable = errors.New("order draft is not pending")
 
+// ErrNoLongerAllowed means the chat lost its right to write the draft while
+// Commit read Cloudify. Nothing was written and the draft is declined.
+var ErrNoLongerAllowed = errors.New("order draft no longer allowed")
+
+// ErrHandedBack means the chat's right to write the draft could not be read
+// (a database error) before anything was written: the draft is pending
+// again, exactly as it was, and the next confirmation tries it again. A
+// draft that a newer draft of the chat replaced in the meantime is
+// superseded instead, and Commit returns a plain error.
+var ErrHandedBack = errors.New("order draft handed back: the chat's authority could not be read")
+
 // Commit claims the draft (pending → executing, exactly once) and writes it to
 // Cloudify. A write Cloudify refused is "failed"; a write whose outcome is
 // unknown (timeout, dropped connection) is "unknown" and is never retried
 // automatically, because the order may already exist.
-func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome, error) {
+//
+// allowed is the caller's live authority check for the chat: the same check
+// that admitted the confirmation. Commit runs it after its own Cloudify reads
+// (debt, order family), before showing anything they returned and
+// immediately before the write, so neither rests on authority read before a
+// slow round trip.
+func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed func(context.Context) (bool, error)) (Outcome, error) {
+	if allowed == nil {
+		return Outcome{}, errors.New("commit needs a live authority check")
+	}
 	now := time.Now()
+	notClaimable := Outcome{Status: "", Message: "Đơn nháp này đã hết hạn hoặc đã được xử lý. Bạn gửi lại yêu cầu giúp mình nhé."}
+	// Read the draft before claiming it: once claimed, nothing but a
+	// recorded outcome (or handing it back) may leave it "executing".
+	var action models.OrderAction
+	err := db.DB.WithContext(ctx).
+		Where("id = ? AND zalo_user_id = ? AND status = ? AND expires_at > ?", id, zaloUserID, StatusPending, now).
+		Take(&action).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return notClaimable, ErrNotClaimable
+	}
+	if err != nil {
+		return Outcome{}, fmt.Errorf("load order draft: %w", err)
+	}
+	// Claimed exactly once. A pending draft's order code and payload change
+	// only while it is claimed, and a hand-back restores them, so the copy
+	// read above is the one being claimed.
 	claim := db.DB.WithContext(ctx).Model(&models.OrderAction{}).
 		Where("id = ? AND zalo_user_id = ? AND status = ? AND expires_at > ?", id, zaloUserID, StatusPending, now).
 		Updates(map[string]any{"status": StatusExecuting, "confirmed_at": now})
@@ -220,12 +269,9 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome,
 		return Outcome{}, fmt.Errorf("claim order draft: %w", claim.Error)
 	}
 	if claim.RowsAffected != 1 {
-		return Outcome{Status: "", Message: "Đơn nháp này đã hết hạn hoặc đã được xử lý. Bạn gửi lại yêu cầu giúp mình nhé."}, ErrNotClaimable
+		return notClaimable, ErrNotClaimable
 	}
-	var action models.OrderAction
-	if err := db.DB.WithContext(ctx).First(&action, "id = ?", id).Error; err != nil {
-		return Outcome{}, fmt.Errorf("load order draft: %w", err)
-	}
+	action.Status, action.ConfirmedAt = StatusExecuting, &now
 
 	var body map[string]any
 	if err := json.Unmarshal([]byte(action.Payload), &body); err != nil {
@@ -233,9 +279,32 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome,
 		return Outcome{Status: StatusFailed, Message: failedText(action)}, nil
 	}
 
+	// The chat may lose its authority while Cloudify is read: nothing read
+	// is shown, and nothing is written, after that. An authority that could
+	// not be read hands the draft back as it was loaded, for the next
+	// confirmation: nothing was written.
+	loaded := action
+	stopped := func(err error) (Outcome, error) {
+		if err != nil {
+			pending, released := unclaim(context.WithoutCancel(ctx), loaded)
+			switch {
+			case released != nil:
+				return Outcome{}, fmt.Errorf("recheck the chat's authority: %w (hand the draft back: %v)", err, released)
+			case pending:
+				return Outcome{}, fmt.Errorf("%w: %w", ErrHandedBack, err)
+			default:
+				return Outcome{}, fmt.Errorf("recheck the chat's authority: %w (a newer draft of the chat replaced it)", err)
+			}
+		}
+		finish(context.WithoutCancel(ctx), action, StatusDeclined, "", "", "chat authority changed before the write")
+		return Outcome{Status: StatusDeclined, OrderCode: action.OrderCode}, ErrNoLongerAllowed
+	}
 	if action.Kind == KindApprove {
 		status, message := verifyApprovalDebt(ctx, action)
 		if status != "" {
+			if ok, err := allowed(ctx); err != nil || !ok {
+				return stopped(err)
+			}
 			finish(context.WithoutCancel(ctx), action, status, action.OrderCode, "", status)
 			return Outcome{Status: status, OrderCode: action.OrderCode, Message: message}, nil
 		}
@@ -261,6 +330,9 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome,
 		}
 		release, err := allocateSupplementOrder(ctx, &action, body, parentCode, writer, now)
 		if err != nil {
+			if ok, checkErr := allowed(ctx); checkErr != nil || !ok {
+				return stopped(checkErr)
+			}
 			status, message := StatusFamilyChanged, supplementOrderChangedText
 			if errors.Is(err, cloudifyorders.ErrOrderFamilyPending) {
 				status, message = StatusFamilyPending, supplementOrderPendingText
@@ -269,6 +341,30 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome,
 			return Outcome{Status: status, OrderCode: action.OrderCode, Message: message}, nil
 		}
 		defer release()
+	}
+	if ok, err := allowed(ctx); err != nil || !ok {
+		return stopped(err)
+	}
+	// The claim is still this Commit's: renew it, so the stale-commit sweep
+	// cannot close a draft whose write is about to go out, and never write a
+	// draft the sweep already closed.
+	renewed := db.DB.WithContext(ctx).Model(&models.OrderAction{}).
+		Where("id = ? AND status = ?", action.ID, StatusExecuting).
+		Update("updated_at", time.Now())
+	if renewed.Error != nil {
+		return stopped(fmt.Errorf("renew the order draft claim: %w", renewed.Error))
+	}
+	if renewed.RowsAffected != 1 {
+		// MySQL counts changed rows: a renewal in the claim's own
+		// millisecond changes nothing. Only a draft no longer executing
+		// (closed by the sweep) stops the write.
+		var current models.OrderAction
+		if err := db.DB.WithContext(ctx).Select("status").Take(&current, "id = ?", action.ID).Error; err != nil {
+			return stopped(fmt.Errorf("read the order draft claim: %w", err))
+		}
+		if current.Status != StatusExecuting {
+			return notClaimable, ErrNotClaimable
+		}
 	}
 	endpoint, body := orderWriteRequest(action, body)
 	raw, err := writer.WriteJSON(writeCtx, "POST", endpoint, body)
@@ -340,6 +436,39 @@ func validApprovalResponse(raw []byte, action models.OrderAction) bool {
 	return response.Data.ApprovalStatus == want
 }
 
+// unclaim hands a claimed draft back exactly as Commit loaded it
+// (unconfirmed, with its own order code and payload), before anything was
+// written to Cloudify. It is pending again unless a newer draft of the chat
+// was saved meanwhile (savePendingDraft marked it); then it is superseded.
+// It reads the mark under the row's lock, which Save's update also takes.
+func unclaim(ctx context.Context, loaded models.OrderAction) (bool, error) {
+	pending := false
+	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current models.OrderAction
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "status", "superseded_by").
+			Take(&current, "id = ?", loaded.ID).Error; err != nil {
+			return err
+		}
+		if current.Status != StatusExecuting {
+			return nil
+		}
+		status := StatusPending
+		if current.SupersededBy != "" {
+			status = StatusSuperseded
+		}
+		if err := tx.Model(&models.OrderAction{}).Where("id = ? AND status = ?", loaded.ID, StatusExecuting).
+			Updates(map[string]any{"status": status, "confirmed_at": nil, "order_code": loaded.OrderCode, "payload": loaded.Payload}).Error; err != nil {
+			return err
+		}
+		pending = status == StatusPending
+		return nil
+	})
+	return pending && err == nil, err
+}
+
+// finish records a claimed draft's outcome. A failed update is tried again
+// a few times; a draft whose outcome still could not be recorded stays
+// "executing" until SweepStaleCommits marks it unknown.
 func finish(ctx context.Context, action models.OrderAction, status, code, result, errText string) {
 	updates := map[string]any{"status": status, "result": truncate(result, 60000), "error": truncate(errText, 1000)}
 	if code != "" {
@@ -349,7 +478,100 @@ func finish(ctx context.Context, action models.OrderAction, status, code, result
 		updates["debt_hold"] = action.DebtHold
 		updates["payload"] = action.Payload
 	}
-	db.DB.WithContext(ctx).Model(&models.OrderAction{}).Where("id = ?", action.ID).Updates(updates)
+	var err error
+	for attempt, wait := range finishRetryWaits {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				log.Printf("[order_action] record outcome %s of draft %s: %v (last error %v)", status, action.ID, ctx.Err(), err)
+				return
+			case <-time.After(wait):
+			}
+		}
+		// Only this Commit's claim is replaced: still executing, or closed by
+		// the sweep while the outcome was on its way.
+		if err = db.DB.WithContext(ctx).Model(&models.OrderAction{}).
+			Where("id = ? AND (status = ? OR (status = ? AND error = ?))", action.ID, StatusExecuting, StatusUnknown, staleCommitError).
+			Updates(updates).Error; err == nil {
+			return
+		}
+	}
+	log.Printf("[order_action] record outcome %s of draft %s: %v", status, action.ID, err)
+}
+
+// finishRetryWaits are the pauses before each attempt to record an outcome.
+var finishRetryWaits = []time.Duration{0, 200 * time.Millisecond, time.Second}
+
+// staleCommitAfter is far longer than a write takes once Commit renewed its
+// claim (the Cloudify write is bounded by pkg.CloudifyWriteTimeout): a draft
+// still "executing" after it was interrupted before recording what happened.
+const staleCommitAfter = 15 * time.Minute
+
+// staleCommitError is the error stored on a draft the sweep closed.
+const staleCommitError = "commit interrupted: the write's outcome was never recorded"
+
+// SweepStaleCommits marks drafts left "executing" by an interrupted Commit
+// (a crash, or a database that refused every attempt to record the outcome)
+// as unknown: the write may have reached Cloudify, so the chat is told to
+// check there instead of "still processing" until the draft expires. The
+// draft's open cart is closed as uncertain in the same step: it is never
+// checked out a second time, and the chat may start a new cart.
+func SweepStaleCommits(ctx context.Context) (int64, error) {
+	cutoff := time.Now().Add(-staleCommitAfter)
+	var stale []models.OrderAction
+	if err := db.DB.WithContext(ctx).Select("id", "cart_id").
+		Where("status = ? AND updated_at < ?", StatusExecuting, cutoff).Limit(100).Find(&stale).Error; err != nil {
+		return 0, err
+	}
+	var swept int64
+	for _, draft := range stale {
+		err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			// The cart row first, then the draft: the order cart code locks in.
+			if draft.CartID != "" {
+				var cart models.OrderCart
+				err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Take(&cart, "id = ?", draft.CartID).Error
+				if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+					return err
+				}
+			}
+			closed := tx.Model(&models.OrderAction{}).
+				Where("id = ? AND status = ? AND updated_at < ?", draft.ID, StatusExecuting, cutoff).
+				Updates(map[string]any{"status": StatusUnknown, "error": staleCommitError})
+			if closed.Error != nil || closed.RowsAffected != 1 {
+				return closed.Error
+			}
+			swept++
+			if draft.CartID == "" {
+				return nil
+			}
+			return tx.Model(&models.OrderCart{}).Where("id = ? AND status = ?", draft.CartID, CartOpen).
+				Updates(map[string]any{"status": CartUncertain, "open_key": nil}).Error
+		})
+		if err != nil {
+			return swept, err
+		}
+	}
+	return swept, nil
+}
+
+// RunStaleCommitSweeper runs SweepStaleCommits every minute until ctx ends.
+func RunStaleCommitSweeper(ctx context.Context) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		if db.DB != nil {
+			if n, err := SweepStaleCommits(ctx); err != nil {
+				log.Printf("[order_action] sweep stale commits: %v", err)
+			} else if n > 0 {
+				log.Printf("[order_action] marked %d interrupted order commit(s) unknown", n)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 // ConfirmedDraftReply replays an already recorded write outcome. The caller

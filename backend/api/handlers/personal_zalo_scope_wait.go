@@ -36,13 +36,14 @@ func schedulePersonalZaloScopeWait(client *asynq.Client, req personalZaloChatbot
 	if client == nil {
 		return errors.New("personal Zalo scope wait queue is unavailable")
 	}
-	if req.MessageID == "" || req.SenderID == "" || req.SentAt.IsZero() {
+	if req.MessageID == "" || req.SenderID == "" || req.SentAt.IsZero() ||
+		(req.ThreadType == personalZaloThreadGroup && req.groupAccess == nil) {
 		return errors.New("personal Zalo scope wait request is incomplete")
 	}
 	task, err := workers.NewPersonalZaloScopeWaitTask(workers.PersonalZaloScopeWaitPayload{
 		TenantID: req.TenantID, ChannelID: channel.ID, AccountExternalID: req.AccountExternalID,
 		ThreadType: req.ThreadType, ThreadID: req.ThreadID, SenderID: req.SenderID,
-		MessageID: req.MessageID, SentAt: req.SentAt,
+		MessageID: req.MessageID, SentAt: req.SentAt, GroupAccess: req.groupAccess,
 	})
 	if err != nil {
 		return err
@@ -77,46 +78,26 @@ func HandlePersonalZaloScopeWaitTask(cfg *config.Config) asynq.HandlerFunc {
 			(payload.ThreadType != personalZaloThreadUser && payload.ThreadType != personalZaloThreadGroup) || payload.ThreadID == "" {
 			return asynq.SkipRetry
 		}
+		if payload.ThreadType == personalZaloThreadGroup && payload.GroupAccess == nil {
+			// Queued before waits kept their arrival access: it cannot
+			// prove the group still matches the turn, so it stays quiet.
+			return nil
+		}
 		if time.Since(payload.SentAt) < engine.ZaloScopeWaitDelay {
 			return errors.New("personal Zalo scope wait has not elapsed")
 		}
-		req := personalZaloChatbotRequest{
-			TenantID: payload.TenantID, ChannelID: payload.ChannelID, AccountExternalID: payload.AccountExternalID,
-			ThreadType: payload.ThreadType, ThreadID: payload.ThreadID, SenderID: payload.SenderID,
-			MessageID: payload.MessageID, SentAt: payload.SentAt,
-		}
-		channel, enabled, err := personalZaloChatbotChannel(ctx, req)
-		if err != nil || !enabled || channel.ExternalID != payload.AccountExternalID {
-			return err
-		}
-		allowed, err := personalZaloGroupAccessForSideEffect(ctx, channel, req)
-		if err != nil || !allowed {
-			return err
-		}
-		settings, err := loadPersonalZaloChatbotSettings(ctx, payload.TenantID, "chatbot_active")
-		if err != nil || !personalZaloChatbotMasterEnabled(settings) {
-			return err
-		}
-		approved, err := personalZaloThreadApproved(ctx, req)
-		if err != nil || !approved {
+		wanted, err := personalZaloScopeWaitStillWanted(ctx, payload)
+		if err != nil || !wanted {
 			return err
 		}
 		message, err := engine.ResolveZaloScopeWaitMessage(ctx, payload.TenantID)
 		if err != nil {
 			return fmt.Errorf("load personal Zalo scope wait message: %w", err)
 		}
-		staffReplied, err := personalZaloScopeWaitStaffReplied(ctx, req)
-		if err != nil || staffReplied {
-			return err
-		}
-		staffReplied, err = personalZaloGroupStaffRepliedSince(ctx, channel, req)
-		if err != nil || staffReplied {
-			return err
-		}
 		status, err := sendPersonalZaloSessionNoticeAt(ctx, cfg, workers.PersonalZaloSessionTimeoutPayload{
 			TenantID: payload.TenantID, ChannelID: payload.ChannelID, AccountExternalID: payload.AccountExternalID,
 			ThreadType: payload.ThreadType, ThreadID: payload.ThreadID, SenderID: payload.SenderID,
-		}, message, payload.SentAt)
+		}, message, payload.SentAt, personalZaloScopeWaitNotice(payload))
 		if err == nil {
 			log.Printf("[personal-zalo] channel %s: scope wait message %s", payload.ChannelID, status)
 		}
@@ -125,6 +106,60 @@ func HandlePersonalZaloScopeWaitTask(cfg *config.Config) asynq.HandlerFunc {
 		}
 		return err
 	}
+}
+
+// personalZaloScopeWaitStillWanted is the whole rule for the scope-wait
+// acknowledgement: the Chatbot still serves the waiting turn
+// (personalZaloScopeWaitChat) and no staff member has answered the chat since
+// the turn. It runs when the wait is due, before the gateway call, and again
+// when the gateway calls back right before its send.
+func personalZaloScopeWaitStillWanted(ctx context.Context, payload workers.PersonalZaloScopeWaitPayload) (bool, error) {
+	req := personalZaloChatbotRequest{
+		TenantID: payload.TenantID, ChannelID: payload.ChannelID, AccountExternalID: payload.AccountExternalID,
+		ThreadType: payload.ThreadType, ThreadID: payload.ThreadID, SenderID: payload.SenderID,
+		MessageID: payload.MessageID, SentAt: payload.SentAt, groupAccess: payload.GroupAccess,
+	}
+	if req.ThreadType == personalZaloThreadGroup && req.groupAccess == nil {
+		return false, nil
+	}
+	channel, allowed, err := personalZaloScopeWaitChat(ctx, req)
+	if err != nil || !allowed {
+		return false, err
+	}
+	staffReplied, err := personalZaloScopeWaitStaffReplied(ctx, req)
+	if err != nil || staffReplied {
+		return false, err
+	}
+	staffReplied, err = personalZaloGroupStaffRepliedSince(ctx, channel, req)
+	return err == nil && !staffReplied, err
+}
+
+// personalZaloScopeWaitChat returns the chat's channel while the Chatbot still
+// serves the waiting turn: the channel still runs the Chatbot in this chat,
+// the tenant's Chatbot is on, the chat is approved, and in a group the shared
+// rule (engine.ZaloScopeWaitGroupAllowed) still holds. It runs before the
+// wait's own checks and again right before the gateway sends.
+func personalZaloScopeWaitChat(ctx context.Context, req personalZaloChatbotRequest) (models.Channel, bool, error) {
+	channel, enabled, err := personalZaloChatbotChannel(ctx, req)
+	if err != nil || !enabled || channel.ExternalID != req.AccountExternalID {
+		return channel, false, err
+	}
+	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, "chatbot_active")
+	if err != nil || !personalZaloChatbotMasterEnabled(settings) {
+		return channel, false, err
+	}
+	approved, err := personalZaloThreadApproved(ctx, req)
+	if err != nil || !approved {
+		return channel, false, err
+	}
+	if req.ThreadType != personalZaloThreadGroup {
+		return channel, true, nil
+	}
+	current, err := engine.ResolveZaloGroupAccess(ctx, channel, req.ThreadID, req.SenderID)
+	if err != nil {
+		return channel, false, err
+	}
+	return channel, engine.ZaloScopeWaitGroupAllowed(req.groupAccess, current), nil
 }
 
 func personalZaloScopeWaitStaffKey(req personalZaloChatbotRequest) string {

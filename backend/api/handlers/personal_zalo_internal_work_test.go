@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -23,7 +26,7 @@ func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.AppSetting{}, &models.ERPEndpoint{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{},
 		&models.CRMGroupCustomer{}, &models.ZaloCustomer{}, &models.ZaloCustomerCode{},
-		&models.ZaloWhitelist{}, &models.CRMGroupZaloMember{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}); err != nil {
+		&models.ZaloWhitelist{}, &models.CRMGroupEmployee{}, &models.CRMGroupZaloMember{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}); err != nil {
 		t.Fatal(err)
 	}
 	tenant := pkg.NewUUID()
@@ -75,18 +78,18 @@ func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	identity, err := personalZaloGroupIdentity(t.Context(), channel, req)
+	access, err := engine.ResolveZaloGroupAccess(t.Context(), channel, req.ThreadID, req.SenderID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	access, err := engine.ResolveZaloGroupAccess(t.Context(), channel, req.ThreadID, req.SenderID)
+	identity, err := personalZaloGroupIdentity(channel, req, access)
 	if err != nil {
 		t.Fatal(err)
 	}
 	bindPersonalGroupHistory(&req, &access)
 	action := &models.OrderAction{Kind: "create", AgentType: "public", CustomerCode: "S001"}
-	if !currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate) {
-		t.Fatal("authorized order denied")
+	if ok, err := currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate); err != nil || !ok {
+		t.Fatalf("authorized order denied: %v", err)
 	}
 	permissions, err := resolvePersonalZaloIdentityPermissions(t.Context(), req, identity)
 	if err != nil {
@@ -113,8 +116,34 @@ func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
 		}
 	}
 	check(http.StatusOK)
+	t.Run("only the group's customer reports a payment", func(t *testing.T) {
+		redisAddr := os.Getenv("TEST_REDIS_ADDR")
+		if redisAddr == "" {
+			t.Skip("TEST_REDIS_ADDR not set")
+		}
+		client := redis.NewClient(&redis.Options{Addr: redisAddr, DB: 7})
+		oldRedis := db.RedisClient
+		db.RedisClient = client
+		t.Cleanup(func() { db.RedisClient = oldRedis; _ = client.Close() })
+		if err := database.AutoMigrate(&models.OrderAction{}); err != nil {
+			t.Fatal(err)
+		}
+		settings := map[string]models.AppSetting{"erp_integration_active": {ValuePlain: "true"}, "ai_agent_erp_token_public": {ValuePlain: "test-token"}}
+		const text = "đã thanh toán đơn DH9001"
+		reply, _, handled := readPersonalZaloOrderReply(t.Context(), &config.Config{}, req, identity, settings, text)
+		if !handled || reply == "" {
+			t.Fatalf("a member's payment report was not checked: %q %v", reply, handled)
+		}
+		staffTurn := req
+		staffAccess := access
+		staffAccess.Staff = true
+		staffTurn.groupAccess = &staffAccess
+		if reply, _, handled := readPersonalZaloOrderReply(t.Context(), &config.Config{}, staffTurn, identity, settings, text); handled {
+			t.Fatalf("staff reported a payment for the group's customer: %q", reply)
+		}
+	})
 	report := customercases.Report{SubjectType: "group", CustomerCode: "S001"}
-	if !currentPersonalGroupDefectAllowed(t.Context(), "personal_zalo", "", channel, req, identity, report) {
+	if allowed, err := currentPersonalGroupDefectAllowed(t.Context(), "personal_zalo", "", channel, req, identity, report); err != nil || !allowed {
 		t.Fatal("valid complaint denied")
 	}
 	if err := database.Model(&models.ERPEndpoint{}).Where("group_id = ?", group.ID).Update("is_enabled", false).Error; err != nil {
@@ -124,18 +153,30 @@ func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
 	if err := database.Model(&models.ERPEndpoint{}).Where("group_id = ?", group.ID).Update("is_enabled", true).Error; err != nil {
 		t.Fatal(err)
 	}
+	// CRM membership is not the group role: whoever is not staff writes as
+	// the group's customer.
 	if err := database.Delete(&member).Error; err != nil {
 		t.Fatal(err)
 	}
+	check(http.StatusOK)
+	if err := database.Create(&member).Error; err != nil {
+		t.Fatal(err)
+	}
+	// A sender who became staff, unassigned to this group, cannot finish
+	// the customer turn started before the change.
+	staff := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, ZaloUserID: sender, Name: "NV", Status: "active"}
+	if err := database.Create(&staff).Error; err != nil {
+		t.Fatal(err)
+	}
 	check(http.StatusNoContent)
-	if currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate) {
-		t.Fatal("revoked member allowed to commit order")
+	if ok, err := currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate); err != nil || ok {
+		t.Fatalf("sender who became staff allowed to commit the customer order (err=%v)", err)
 	}
 	req.MessageID = "work-2"
 	if _, err := recordPersonalZaloInternalWork(t.Context(), channel, req, "personal_zalo", "", "", "", personalZaloInternalWorkOptions{}); err != nil || writes != 1 {
-		t.Fatalf("revoked group member wrote work: writes=%d error=%v", writes, err)
+		t.Fatalf("sender who became staff wrote customer work: writes=%d error=%v", writes, err)
 	}
-	if err := database.Create(&member).Error; err != nil {
+	if err := database.Delete(&staff).Error; err != nil {
 		t.Fatal(err)
 	}
 	// An authorized customer owns both shops. A turn started in one cannot
@@ -148,10 +189,18 @@ func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
 	if _, err := db.SetGroupCustomerCodes(database, tenant, group.ID, []string{"S002"}, "S002"); err != nil {
 		t.Fatal(err)
 	}
+	// The order scope stays the group's across code changes, so the group's
+	// held orders keep their work key and payment flow.
+	if latest, err := personalZaloOrderIdentity(t.Context(), channel, req); err != nil || latest.ID != identity.ID || latest.OrderScope != identity.OrderScope {
+		t.Fatalf("a code change moved the group's order scope: %+v %v", latest, err)
+	}
 	report.CustomerCode = "S002"
 	action.CustomerCode = "S002"
-	if currentPersonalGroupDefectAllowed(t.Context(), "personal_zalo", "", channel, req, identity, report) || currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate) {
-		t.Fatal("old turn inherited the new shop")
+	if allowed, err := currentPersonalGroupDefectAllowed(t.Context(), "personal_zalo", "", channel, req, identity, report); err != nil || allowed {
+		t.Fatalf("old turn inherited the new shop for a defect (err=%v)", err)
+	}
+	if ok, err := currentPersonalZaloOrderAllowed(t.Context(), req, identity, action, resourceOrderCreate); err != nil || ok {
+		t.Fatalf("old turn inherited the new shop for an order (err=%v)", err)
 	}
 	if err := database.Model(&approval).Update("present", false).Error; err != nil {
 		t.Fatal(err)

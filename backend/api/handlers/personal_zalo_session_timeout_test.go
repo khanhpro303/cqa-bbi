@@ -2,7 +2,10 @@ package handlers
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/workers"
 )
 
 func TestPersonalZaloTimeoutNoticeConfig(t *testing.T) {
@@ -68,9 +72,8 @@ func TestPersonalZaloDelayedCustomerAllowed(t *testing.T) {
 		access engine.ZaloGroupAccess
 		want   bool
 	}{
-		{name: "verified customer", access: engine.ZaloGroupAccess{Allowed: true}, want: true},
+		{name: "group customer", access: engine.ZaloGroupAccess{Allowed: true}, want: true},
 		{name: "unclassified", access: engine.ZaloGroupAccess{}},
-		{name: "customer guest", access: engine.ZaloGroupAccess{Allowed: true, Guest: true}},
 		{name: "customer staff", access: engine.ZaloGroupAccess{Allowed: true, Staff: true}},
 		{name: "internal staff", access: engine.ZaloGroupAccess{Allowed: true, Staff: true, Internal: true}},
 	} {
@@ -134,5 +137,149 @@ func TestPersonalZaloIdleSessionClose(t *testing.T) {
 	}
 	if got := run(turn.SessionID); got != 0 {
 		t.Fatalf("second close=%d, want 0", got)
+	}
+}
+
+// A closed session's goodbye stays pending across retries until it is sent;
+// a newer session under the same key makes it obsolete, and a group's
+// goodbye claim stays with the session that took it.
+func TestPersonalZaloGoodbyePendingAcrossRetries(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	if err := client.Ping(t.Context()).Err(); err != nil {
+		t.Fatalf("connect to test Redis: %v", err)
+	}
+	previousRedis := db.RedisClient
+	db.RedisClient = client
+	t.Cleanup(func() {
+		db.RedisClient = previousRedis
+		_ = client.Close()
+	})
+	payload := workers.PersonalZaloSessionTimeoutPayload{TenantID: uuid.NewString(), ChannelID: uuid.NewString(),
+		AccountExternalID: "123", ThreadType: "group", ThreadID: "456", SenderID: "789",
+		SessionKey: "personal_zalo_session_test:" + uuid.NewString(), SessionID: "s1", TimeoutMinutes: 5}
+	pendingKey := personalZaloGoodbyePendingKey(payload)
+	t.Cleanup(func() { _ = client.Del(context.Background(), payload.SessionKey, pendingKey).Err() })
+	if err := client.Set(t.Context(), payload.SessionKey, "s1", 30*time.Second).Err(); err != nil {
+		t.Fatal(err)
+	}
+	closedAt := time.Now()
+	closeOnce := func() int {
+		got, err := closeIdlePersonalZaloSession.Run(t.Context(), client, []string{payload.SessionKey, pendingKey},
+			payload.SessionID, personalZaloTimeoutGrace.Milliseconds(), personalZaloGoodbyePendingTTL.Milliseconds(),
+			personalZaloGoodbyePendingValue(payload, closedAt)).Int()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	pending := func() bool {
+		got, err := personalZaloGoodbyeStillPending(t.Context(), payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if pending() {
+		t.Fatal("goodbye pending before the session closed")
+	}
+	if closeOnce() != 1 || !pending() {
+		t.Fatal("closing must leave the goodbye pending")
+	}
+	// A retry finds the session already closed and the goodbye still pending,
+	// with the idle cutoff fixed when it closed.
+	if closeOnce() != 0 || !pending() {
+		t.Fatal("retry lost the pending goodbye")
+	}
+	if idleSince, _, err := personalZaloGoodbyePending(t.Context(), payload); err != nil ||
+		idleSince.UnixMilli() != closedAt.Add(-5*time.Minute).UnixMilli() {
+		t.Fatalf("idle cutoff moved: %v %v", idleSince, err)
+	}
+	// The group claim stays with this session across retries.
+	for range 2 {
+		if claimed, err := claimPersonalZaloGroupTimeoutNotice(t.Context(), payload); err != nil || !claimed {
+			t.Fatalf("own claim: %t %v", claimed, err)
+		}
+	}
+	other := payload
+	other.SessionID, other.SenderID = "s9", "790"
+	if claimed, err := claimPersonalZaloGroupTimeoutNotice(t.Context(), other); err != nil || claimed {
+		t.Fatalf("second goodbye in the window: %t %v", claimed, err)
+	}
+	// The customer writes again: a newer session makes the old goodbye obsolete.
+	if err := client.Set(t.Context(), payload.SessionKey, "s2", 30*time.Second).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if pending() {
+		t.Fatal("goodbye of the old session would reach the new one")
+	}
+	// The newer session closes too: only its own goodbye is pending.
+	newer := payload
+	newer.SessionID = "s2"
+	if got, err := closeIdlePersonalZaloSession.Run(t.Context(), client, []string{payload.SessionKey, pendingKey},
+		"s2", int64(60_000), personalZaloGoodbyePendingTTL.Milliseconds(), personalZaloGoodbyePendingValue(newer, time.Now())).Int(); err != nil || got != 1 {
+		t.Fatalf("close the newer session: %d %v", got, err)
+	}
+	if pending() {
+		t.Fatal("an obsolete goodbye became eligible again after the newer session closed")
+	}
+	if still, err := personalZaloGoodbyeStillPending(t.Context(), newer); err != nil || !still {
+		t.Fatalf("the newer session's goodbye: %t %v", still, err)
+	}
+	digest := sha256.Sum256([]byte(strings.Join([]string{payload.TenantID, payload.ChannelID, payload.AccountExternalID, payload.ThreadID}, "\x00")))
+	_ = client.Del(t.Context(), "personal_zalo_timeout_notice:"+hex.EncodeToString(digest[:])).Err()
+}
+
+// The gateway's yes is given once per notice: an attempt whose answer was
+// lost asks again and is told to skip, so the chat never gets it twice.
+func TestPersonalZaloNoticeIsReservedOnce(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	previousRedis := db.RedisClient
+	db.RedisClient = client
+	t.Cleanup(func() {
+		db.RedisClient = previousRedis
+		_ = client.Close()
+	})
+	timeout := workers.PersonalZaloSessionTimeoutPayload{TenantID: uuid.NewString(), ChannelID: uuid.NewString(),
+		AccountExternalID: "123", ThreadType: "user", ThreadID: "456", SessionKey: "k:" + uuid.NewString(), SessionID: "s1"}
+	wait := workers.PersonalZaloScopeWaitPayload{TenantID: timeout.TenantID, ChannelID: timeout.ChannelID,
+		AccountExternalID: "123", ThreadType: "user", ThreadID: "456", SenderID: "456", MessageID: uuid.NewString(), SentAt: time.Now()}
+	for _, check := range []personalZaloNoticeCheck{personalZaloSessionTimeoutNotice(timeout, "bye"), personalZaloScopeWaitNotice(wait)} {
+		t.Cleanup(func() { _ = client.Del(context.Background(), check.deliveryKey()).Err() })
+		first, err := check.reserve(t.Context(), "attempt-1")
+		if err != nil || !first {
+			t.Fatalf("%s first: %t %v", check.Kind, first, err)
+		}
+		// An attempt that may have sent keeps it: the next one skips.
+		again, err := check.reserve(t.Context(), "attempt-2")
+		if err != nil || again {
+			t.Fatalf("%s again: %t %v", check.Kind, again, err)
+		}
+		// Only the attempt's own reservation goes back.
+		if err := check.release(t.Context(), "attempt-2"); err != nil {
+			t.Fatal(err)
+		}
+		if again, _ := check.reserve(t.Context(), "attempt-3"); again {
+			t.Fatalf("%s: another attempt released a reservation it did not hold", check.Kind)
+		}
+		// The gateway said attempt 1 did not send (a busy chat): the retry may.
+		if err := check.release(t.Context(), "attempt-1"); err != nil {
+			t.Fatal(err)
+		}
+		if retry, err := check.reserve(t.Context(), "attempt-4"); err != nil || !retry {
+			t.Fatalf("%s retry after a not-sent answer: %t %v", check.Kind, retry, err)
+		}
+	}
+	next := timeout
+	next.SessionID = "s2"
+	if personalZaloSessionTimeoutNotice(next, "bye").deliveryKey() == personalZaloSessionTimeoutNotice(timeout, "bye").deliveryKey() {
+		t.Fatal("another session's goodbye is another notice")
 	}
 }

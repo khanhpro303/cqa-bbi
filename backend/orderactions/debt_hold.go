@@ -71,7 +71,7 @@ func verifyApprovalDebt(ctx context.Context, action models.OrderAction) (status,
 		case StatusDebtHold:
 			return StatusDebtHold, paymentOverdue
 		case StatusDebtUnverified:
-			return StatusDebtUnverified, paymentCheckUnavailable
+			return StatusDebtUnverified, PaymentCheckUnavailable
 		}
 	}
 	return ApprovalDebtDecision(hold, err)

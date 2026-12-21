@@ -12,6 +12,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"gorm.io/gorm"
 )
 
 // ---------------------------------------------------------------------------
@@ -56,10 +57,6 @@ type GroupPermissionContext struct {
 	// PersonalZaloSessionID binds continuation state to the verified identity,
 	// account, effective permissions and personal chat session.
 	PersonalZaloSessionID string `json:"personal_zalo_session_id,omitempty"`
-	// GroupGuest: the sender is in a group chat without being a CRM member of
-	// it. Their complaints are their own, not the group's: complaint tools use
-	// the sender's chat and customer code, never the group's.
-	GroupGuest bool `json:"group_guest,omitempty"`
 	// TurnID identifies the chat turn the token was signed for; complaint
 	// reports carry it so the worker can tell what this turn recorded.
 	TurnID string `json:"turn_id,omitempty"`
@@ -78,10 +75,12 @@ type GroupPermissionContext struct {
 	// ComplaintEvidence is source metadata collected before invoking the model.
 	ComplaintEvidence *caselink.Evidence `json:"complaint_evidence,omitempty"`
 	// Staff reporting in personal Zalo 1:1 uses a verified customer target
-	// independent of the code and permissions used for ERP lookups.
+	// independent of the code and permissions used for ERP lookups. In a
+	// Zalo group it is the group's primary mã KH when the turn arrived.
 	ComplaintCustomerCode string `json:"complaint_customer_code,omitempty"`
-	// ComplaintCRMGroupID pins a personal Zalo group complaint (Chatbot reply or
-	// Internbot simulation) to the CRM group the chat is linked to.
+	// ComplaintCRMGroupID pins a Zalo group complaint, on every surface (OA,
+	// personal Zalo Chatbot reply or Internbot simulation), to the CRM group
+	// the chat was linked to when the turn arrived.
 	ComplaintCRMGroupID string `json:"complaint_crm_group_id,omitempty"`
 	ComplaintStaffID    string `json:"complaint_staff_id,omitempty"`
 	// InternalWorkTurnID is the stable ID of the verified staff message this
@@ -231,78 +230,92 @@ type permissionClaims struct {
 // ResolvePermissions — queries DB for customer's group permissions
 // ---------------------------------------------------------------------------
 
-// ResolvePermissions loads all CRM groups a customer belongs to and their
-// ERPEndpoint configs. For private agents, returns an empty groups list
-// (private = full access, enforced at gateway level).
 // ResolvePermissionsWithGroup loads CRM group permissions. If a specific groupID is provided,
 // it resolves permissions exclusively for that group. Otherwise, it resolves based on agentType.
-func ResolvePermissionsWithGroup(tenantID, zaloUserID, customerCode, agentType, groupID string) GroupPermissionContext {
-	ctx := GroupPermissionContext{
+// A sender with no grant gets an empty context and no error; an error means
+// the grant could not be read, so callers retry instead of refusing.
+func ResolvePermissionsWithGroup(ctx context.Context, tenantID, zaloUserID, customerCode, agentType, groupID string) (GroupPermissionContext, error) {
+	out := GroupPermissionContext{
 		TenantID:     tenantID,
 		ZaloUserID:   zaloUserID,
 		CustomerCode: customerCode,
 		AgentType:    agentType,
 	}
+	tx := db.DB.WithContext(ctx)
 
 	// 1. If a specific group context is provided, resolve permissions only for this group.
 	if groupID != "" {
 		var groups []models.CRMGroup
-		if err := db.DB.Where("id = ? AND tenant_id = ?", groupID, tenantID).Find(&groups).Error; err != nil || len(groups) == 0 {
-			return ctx
+		if err := tx.Where("id = ? AND tenant_id = ?", groupID, tenantID).Find(&groups).Error; err != nil {
+			return GroupPermissionContext{}, fmt.Errorf("read the CRM group: %w", err)
+		}
+		if len(groups) == 0 {
+			return out, nil
 		}
 
 		var endpoints []models.ERPEndpoint
-		db.DB.Where("tenant_id = ? AND group_id = ?", tenantID, groupID).Find(&endpoints)
+		if err := tx.Where("tenant_id = ? AND group_id = ?", tenantID, groupID).Find(&endpoints).Error; err != nil {
+			return GroupPermissionContext{}, fmt.Errorf("read the CRM group's ERP grant: %w", err)
+		}
 
 		var resources []ResourcePermission
 		for _, ep := range endpoints {
 			resources = append(resources, customerGroupPermission(ep))
 		}
 
-		ctx.Groups = []GroupPermission{
+		out.Groups = []GroupPermission{
 			{
 				GroupID:   groups[0].ID,
 				GroupName: groups[0].Name,
 				Resources: resources,
 			},
 		}
-		return ctx
+		return out, nil
 	}
 
 	// 2. Private agents load their permissions configured for the "private_bot" group
 	if agentType == "private" {
 		var endpoints []models.ERPEndpoint
-		db.DB.Where("tenant_id = ? AND group_id = ?", tenantID, "private_bot").Find(&endpoints)
+		if err := tx.Where("tenant_id = ? AND group_id = ?", tenantID, "private_bot").Find(&endpoints).Error; err != nil {
+			return GroupPermissionContext{}, fmt.Errorf("read the private ERP grant: %w", err)
+		}
 
 		var resources []ResourcePermission
 		for _, ep := range endpoints {
 			resources = append(resources, resourcePermissionFromEndpoint(ep))
 		}
 
-		ctx.Groups = []GroupPermission{
+		out.Groups = []GroupPermission{
 			{
 				GroupID:   "private_bot",
 				GroupName: "Private Chatbot",
 				Resources: resources,
 			},
 		}
-		return ctx
+		return out, nil
 	}
 
 	if zaloUserID == "" {
-		return ctx
+		return out, nil
 	}
 
 	// 3. Fallback to normal customer (public agent) resolution
 	var customer models.ZaloCustomer
-	if err := db.DB.Where("tenant_id = ? AND zalo_user_id = ? AND status = ?",
-		tenantID, zaloUserID, "approved").First(&customer).Error; err != nil {
-		return ctx
+	err := tx.Where("tenant_id = ? AND zalo_user_id = ? AND status = ?",
+		tenantID, zaloUserID, "approved").First(&customer).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return out, nil
+	}
+	if err != nil {
+		return GroupPermissionContext{}, fmt.Errorf("read the verified customer: %w", err)
 	}
 
 	var groupLinks []models.CRMGroupCustomer
-	if err := db.DB.Where("zalo_customer_id = ? AND group_id IN (?)", customer.ID, db.ActiveCRMGroupIDs()).Find(&groupLinks).Error; err != nil || len(groupLinks) == 0 {
-		return ctx
+	if err := tx.Where("zalo_customer_id = ? AND group_id IN (?)", customer.ID, db.ActiveCRMGroupIDs()).Find(&groupLinks).Error; err != nil {
+		return GroupPermissionContext{}, fmt.Errorf("read the customer's CRM groups: %w", err)
+	}
+	if len(groupLinks) == 0 {
+		return out, nil
 	}
 
 	groupIDs := make([]string, len(groupLinks))
@@ -311,14 +324,18 @@ func ResolvePermissionsWithGroup(tenantID, zaloUserID, customerCode, agentType, 
 	}
 
 	var groups []models.CRMGroup
-	db.DB.Where("id IN (?)", groupIDs).Find(&groups)
+	if err := tx.Where("id IN (?)", groupIDs).Find(&groups).Error; err != nil {
+		return GroupPermissionContext{}, fmt.Errorf("read the customer's CRM group names: %w", err)
+	}
 	groupNameMap := make(map[string]string)
 	for _, g := range groups {
 		groupNameMap[g.ID] = g.Name
 	}
 
 	var endpoints []models.ERPEndpoint
-	db.DB.Where("tenant_id = ? AND group_id IN (?)", tenantID, groupIDs).Find(&endpoints)
+	if err := tx.Where("tenant_id = ? AND group_id IN (?)", tenantID, groupIDs).Find(&endpoints).Error; err != nil {
+		return GroupPermissionContext{}, fmt.Errorf("read the customer's ERP grant: %w", err)
+	}
 
 	groupEndpointMap := make(map[string][]ResourcePermission)
 	for _, ep := range endpoints {
@@ -331,17 +348,17 @@ func ResolvePermissionsWithGroup(tenantID, zaloUserID, customerCode, agentType, 
 			GroupName: groupNameMap[gid],
 			Resources: groupEndpointMap[gid],
 		}
-		ctx.Groups = append(ctx.Groups, gp)
+		out.Groups = append(out.Groups, gp)
 	}
 
-	return ctx
+	return out, nil
 }
 
 // ResolvePermissions loads all CRM groups a customer belongs to and their
 // ERPEndpoint configs. For private agents, returns an empty groups list
 // (private = full access, enforced at gateway level).
-func ResolvePermissions(tenantID, zaloUserID, customerCode, agentType string) GroupPermissionContext {
-	return ResolvePermissionsWithGroup(tenantID, zaloUserID, customerCode, agentType, "")
+func ResolvePermissions(ctx context.Context, tenantID, zaloUserID, customerCode, agentType string) (GroupPermissionContext, error) {
+	return ResolvePermissionsWithGroup(ctx, tenantID, zaloUserID, customerCode, agentType, "")
 }
 
 // ResolvePrivateERPPermissions loads the tenant's configured private ERP grant.

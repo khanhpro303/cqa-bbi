@@ -41,7 +41,7 @@ func isCustomerDebtTool(name string) bool {
 }
 
 func customerDebtToolAllowed(p *engine.GroupPermissionContext, name string) bool {
-	if p == nil || p.GroupGuest || p.DryRun || !p.ToolAllowed(name) {
+	if p == nil || p.DryRun || !p.ToolAllowed(name) {
 		return false
 	}
 	allowed, scope, _ := p.IsResourceAllowed("debt")

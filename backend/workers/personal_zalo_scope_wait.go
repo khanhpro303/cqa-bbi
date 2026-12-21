@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/hibiken/asynq"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 const TypePersonalZaloScopeWait = "personal_zalo:scope_wait"
@@ -18,6 +19,9 @@ type PersonalZaloScopeWaitPayload struct {
 	SenderID          string    `json:"sender_id"`
 	MessageID         string    `json:"message_id"`
 	SentAt            time.Time `json:"sent_at"`
+	// GroupAccess is the group access the turn arrived under. The wait
+	// acknowledges that turn only while the group still matches it.
+	GroupAccess *engine.ZaloGroupAccess `json:"group_access,omitempty"`
 }
 
 func NewPersonalZaloScopeWaitTask(payload PersonalZaloScopeWaitPayload) (*asynq.Task, error) {

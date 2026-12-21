@@ -30,7 +30,6 @@ func TestZaloSessionStartForStaffCall(t *testing.T) {
 		{"staff talking to customer", "anh ơi, mai em giao nhé", groupRoleStaff, "s084", "S084", true, false, &on, zaloSessionStayClosed},
 		{"switch off", question, groupRoleStaff, "s084", "S084", true, false, &off, zaloSessionStayClosed},
 		{"customer calling", question, groupRoleCustomer, "s084", "S084", true, false, &on, zaloSessionStayClosed},
-		{"unverified sender", question, groupRoleUnverified, "s084", "S084", true, false, &on, zaloSessionStayClosed},
 		{"staff direct message", question, groupRoleStaff, "", "", false, false, &on, zaloSessionStayClosed},
 		{"staff internal group", question, groupRoleStaff, "internal", "", true, false, &on, zaloSessionStayClosed},
 		{"unlinked group", question, groupRoleStaff, "unlinked", "S084", false, false, &on, zaloSessionStayClosed},
@@ -72,31 +71,6 @@ func TestZaloOAGroupMessageEvent(t *testing.T) {
 		if zaloOAGroupMessageEvent(event) {
 			t.Errorf("%s must not enter the group message pipeline", event)
 		}
-	}
-}
-
-func TestZaloOAGroupGuestAddressedRequiresExplicitCallWithoutSession(t *testing.T) {
-	previousRedis := db.RedisClient
-	db.RedisClient = nil
-	t.Cleanup(func() { db.RedisClient = previousRedis })
-	meta := ChannelMetadata{SessionKeyword: "Chào Bull", GroupBotNames: "Bull;bot", GroupAssistant: true}
-	for _, tc := range []struct {
-		name, text, accountID string
-		want                  bool
-	}{
-		{"ordinary group line", "anh ơi, mai em giao nhé", "oa", false},
-		{"assistant mode alone", "cho em hỏi sản phẩm", "oa", false},
-		{"opening keyword", "Chào Bull", "oa", true},
-		{"configured name", "Bull ơi, tư vấn giúp em", "oa", true},
-		{"native account mention", "[@oa] tư vấn giúp em", "oa", true},
-		{"different account mention", "[@other] tư vấn giúp em", "oa", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := zaloOAGroupGuestAddressed(tc.accountID, tc.text, meta)
-			if got != tc.want {
-				t.Fatalf("addressed = %v, want %v", got, tc.want)
-			}
-		})
 	}
 }
 
@@ -205,7 +179,6 @@ func TestStaffCallOnlyOn(t *testing.T) {
 		{"staff in customer group, switch on", ChannelMetadata{GroupStaffCallOnly: &on}, "g1", true, "KH01", groupRoleStaff, true},
 		{"switch off", ChannelMetadata{GroupStaffCallOnly: &off}, "g1", true, "KH01", groupRoleStaff, false},
 		{"customer", ChannelMetadata{}, "g1", true, "KH01", groupRoleCustomer, false},
-		{"unverified member", ChannelMetadata{}, "g1", true, "KH01", groupRoleUnverified, false},
 		{"staff 1:1", ChannelMetadata{}, "", false, "", groupRoleStaff, false},
 		{"staff group without customer code", ChannelMetadata{}, "g1", true, "", groupRoleStaff, false},
 		{"group not in CRM", ChannelMetadata{}, "g1", false, "", groupRoleStaff, false},

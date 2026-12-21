@@ -22,6 +22,10 @@ const (
 	CartOrdered   = "ordered"
 	CartCancelled = "cancelled"
 	CartExpired   = "expired"
+	// CartUncertain: the cart's order commit was interrupted and its write
+	// may have reached Cloudify. The cart is closed (never checked out
+	// again) and the chat may start a new one.
+	CartUncertain = "uncertain"
 )
 
 // CartTTL is how long an untouched cart stays open. Every change extends it.

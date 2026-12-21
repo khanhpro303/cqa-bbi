@@ -240,7 +240,7 @@ func TestMySQLCartCheckoutGatheringS062(t *testing.T) {
 				t.Fatalf("replayed checkout touched the corrected cart: %v", reply)
 			}
 			if draft != nil {
-				if _, err := orderactions.Commit(ctx, draft.ID, permissions.ZaloUserID, nil); !errors.Is(err, orderactions.ErrNotClaimable) {
+				if _, err := orderactions.Commit(ctx, draft.ID, permissions.ZaloUserID, nil, func(context.Context) (bool, error) { return true, nil }); !errors.Is(err, orderactions.ErrNotClaimable) {
 					t.Fatalf("stale draft claim: %v", err)
 				}
 			}

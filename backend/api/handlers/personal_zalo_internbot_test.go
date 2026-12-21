@@ -342,6 +342,9 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			}
 		case *[]string:
 			switch {
+			case table == "zalo_whitelist" && (staff || slices.Contains(q.Statement.Vars, any(shopStaffID))):
+				// The shared staff definition (engine.ZaloStaffID) plucks ids.
+				*row = []string{"staff"}
 			case table == "zalo_customers" && slices.Contains(q.Statement.Vars, any("replay-a")):
 				*row = []string{"replay-a"}
 			case table == "zalo_customers" && slices.Contains(q.Statement.Vars, any("replay-b")):

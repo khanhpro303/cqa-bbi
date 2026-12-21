@@ -38,6 +38,7 @@ type personalZaloInternbotClaims struct {
 	Permissions       string   `json:"permissions,omitempty"`
 	Credential        string   `json:"credential,omitempty"`
 	ComplaintCustomer string   `json:"complaint_customer,omitempty"`
+	GroupAccess       string   `json:"group_access,omitempty"`
 	Part              string   `json:"part"`
 	Digest            string   `json:"hash"`
 	ImageID           string   `json:"image_id,omitempty"`
@@ -74,6 +75,15 @@ func buildPersonalZaloInternbotDelivery(key string, req personalZaloChatbotReque
 	}
 	if grant.complaintCRMCode != "" {
 		claims.ComplaintCustomer = personalZaloIdentityDigest(grant.complaintCRMCode)
+	}
+	if req.ThreadType == personalZaloThreadGroup {
+		// Every group draft signs the access its turn arrived under, as a
+		// Chatbot group reply does (writePersonalZaloGroupReply).
+		access, err := personalZaloArrivalAccess(req)
+		if err != nil {
+			return personalZaloInternbotDelivery{}, err
+		}
+		claims.GroupAccess = access.Fingerprint()
 	}
 	if grant.turnID != "" {
 		claims.Permissions = grant.grantHash
@@ -286,9 +296,20 @@ func internbotWorkEventDelivery(ctx context.Context, req personalZaloChatbotRequ
 
 func authorizePersonalZaloInternbotContent(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest,
 	claims personalZaloInternbotClaims, settings map[string]models.AppSetting) (bool, error) {
-	allowed, err := personalZaloGroupAccessForSideEffect(ctx, channel, req)
-	if err != nil || !allowed {
-		return false, err
+	if req.ThreadType == personalZaloThreadGroup {
+		// One read of the group decides this part: it goes out only while
+		// the group still gives the sender the access the draft signed (its
+		// turn's arrival access), as for a Chatbot group reply. That access
+		// is then this delivery's scope, identity included.
+		access, err := engine.ResolveZaloGroupAccess(ctx, channel, req.ThreadID, req.SenderID)
+		if err != nil {
+			return false, err
+		}
+		if !access.Allowed || access.Internal || claims.GroupAccess == "" ||
+			access.Fingerprint() != claims.GroupAccess {
+			return false, nil
+		}
+		req.groupAccess = &access
 	}
 	identity, staff, err := personalZaloInternbotIdentity(ctx, channel, req)
 	if err != nil || staff || identity.ID != claims.IdentityID {
@@ -301,6 +322,9 @@ func authorizePersonalZaloInternbotContent(ctx context.Context, channel models.C
 			return false, nil
 		}
 		current, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
+		if errors.Is(err, errPersonalZaloGroupScopeChanged) {
+			return false, nil
+		}
 		if err != nil || current.CustomerCode == "" || personalZaloIdentityDigest(current.CustomerCode) != claims.ComplaintCustomer {
 			return false, err
 		}
@@ -312,6 +336,9 @@ func authorizePersonalZaloInternbotContent(ctx context.Context, channel models.C
 			return false, nil
 		}
 		current, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
+		if errors.Is(err, errPersonalZaloGroupScopeChanged) {
+			return false, nil
+		}
 		if err != nil || personalZaloPermissionsHash(current) != claims.Permissions {
 			return false, err
 		}

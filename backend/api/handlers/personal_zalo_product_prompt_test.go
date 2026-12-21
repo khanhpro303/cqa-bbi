@@ -215,6 +215,7 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 				req.ThreadType = personalZaloThreadGroup
 				req.ThreadID = "product-supervisor-group"
 				identity.CRMGroupID = crmGroupID
+				req.groupAccess = &engine.ZaloGroupAccess{CRMGroupID: crmGroupID, CustomerCodes: []string{customerCode}, Allowed: true}
 			}
 
 			result, err := newPersonalZaloAI(cfg).generate(context.Background(), context.Background(), models.Channel{ID: channelID}, req, settings,
@@ -284,6 +285,7 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 		resourcesEnabled = true
 		request := personalZaloChatbotRequest{TenantID: tenantID, ChannelID: channelID, AccountExternalID: "10001",
 			ThreadType: personalZaloThreadGroup, ThreadID: "product-supervisor-group", SenderID: "20002", Text: taiDatAsk}
+		request.groupAccess = &engine.ZaloGroupAccess{CRMGroupID: crmGroupID, CustomerCodes: []string{customerCode}, Allowed: true}
 		channel := models.Channel{ID: channelID}
 		identity := personalZaloERPIdentity{ID: "product-prompt-customer", AgentType: "public", CRMGroupID: crmGroupID,
 			Customer: models.ZaloCustomer{ID: "product-prompt-customer", TenantID: tenantID, CustomerCode: customerCode}}

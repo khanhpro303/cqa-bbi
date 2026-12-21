@@ -238,6 +238,9 @@ func AutoMigrate() error {
 
 	// Clean up deprecated database schema from older versions
 	cleanupDeprecatedSchema()
+	if err := retireComplaintGroupCustomerFallback(); err != nil {
+		return fmt.Errorf("retire the old complaint group customer map: %w", err)
+	}
 
 	// Seed the multi-code join tables from the legacy single CustomerCode field
 	// so customers/groups approved before the feature resolve identically.
@@ -346,6 +349,81 @@ func cleanupDeprecatedSchema() {
 	}
 
 	backfillCampaignImages()
+}
+
+// complaintGroupCustomerFallbackRows lists, per personal Zalo channel, the
+// groups its old "Mã khách dự phòng" map named and the code it gave each.
+// A JSON_TABLE column takes the connection's collation, which need not be the
+// tables' (production tables are utf8mb4_unicode_ci), so the ids compare as
+// bytes, like every other JSON_TABLE join here.
+const complaintGroupCustomerFallbackRows = `
+	FROM channels AS binding
+	JOIN JSON_TABLE(JSON_KEYS(CASE WHEN JSON_VALID(binding.metadata) THEN binding.metadata END, '$.complaint_group_customers'), '$[*]'
+		COLUMNS (conversation_id VARCHAR(64) PATH '$')) AS mapping
+	LEFT JOIN conversations AS mapped ON mapped.id = CAST(mapping.conversation_id AS BINARY)
+		AND mapped.tenant_id = binding.tenant_id AND mapped.channel_id = binding.id
+		AND mapped.external_conversation_id LIKE 'group:%'
+	WHERE binding.channel_type = 'personal_zalo_import'
+		AND COALESCE(TRIM(JSON_UNQUOTE(JSON_EXTRACT(binding.metadata,
+			CONCAT('$.complaint_group_customers.', JSON_QUOTE(mapping.conversation_id))))), '') <> ''`
+
+// retireComplaintGroupCustomerFallback removes the old per-channel "Mã khách
+// dự phòng" map: a group's customer now comes only from CRM › Nhóm Zalo. The
+// map also marked each group it named as a customer's chat, which kept that
+// group from ever being a staff-only alert destination. That mark moves to
+// CRM first, as one archived group per Zalo group under the code of its most
+// recently active chat: the bot does not serve archived groups, every staff
+// destination check already refuses a group with an archived customer row,
+// and staff can restore it from the CRM archive. Nothing reads the map any
+// more, so a failed move stops the boot instead of losing the mark; only
+// once the marks are in CRM is the key dropped. Idempotent.
+func retireComplaintGroupCustomerFallback() error {
+	var unresolved int64
+	if err := DB.Raw(`SELECT COUNT(*)` + complaintGroupCustomerFallbackRows + ` AND mapped.id IS NULL`).Scan(&unresolved).Error; err != nil {
+		return fmt.Errorf("read the map: %w", err)
+	}
+	res := DB.Exec(`
+		INSERT INTO crm_groups (id, tenant_id, name, description, zalo_group_id, channel_id, customer_code,
+			bot_internal, needs_management, created_at, updated_at, archived_at)
+		SELECT UUID(), picked.tenant_id, picked.name, 'Mã khách dự phòng cũ của kênh Zalo cá nhân',
+			picked.zalo_group_id, picked.channel_id, picked.customer_code, 0, 0, NOW(3), NOW(3), NOW(3)
+		FROM (
+			SELECT binding.tenant_id, binding.id AS channel_id,
+				SUBSTRING(mapped.external_conversation_id, 7) AS zalo_group_id,
+				LEFT(COALESCE(NULLIF(TRIM(mapped.customer_name), ''), SUBSTRING(mapped.external_conversation_id, 7)), 255) AS name,
+				LEFT(TRIM(JSON_UNQUOTE(JSON_EXTRACT(binding.metadata,
+					CONCAT('$.complaint_group_customers.', JSON_QUOTE(mapping.conversation_id))))), 50) AS customer_code,
+				ROW_NUMBER() OVER (PARTITION BY binding.tenant_id, SUBSTRING(mapped.external_conversation_id, 7)
+					ORDER BY mapped.last_message_at IS NULL, mapped.last_message_at DESC, mapped.updated_at DESC, binding.id) AS pick` +
+		complaintGroupCustomerFallbackRows + `
+				AND mapped.id IS NOT NULL
+		) AS picked
+		WHERE picked.pick = 1 AND NOT EXISTS (
+			SELECT 1 FROM crm_groups AS crm_group
+			WHERE crm_group.tenant_id = picked.tenant_id AND TRIM(crm_group.zalo_group_id) = picked.zalo_group_id
+				AND (crm_group.archived_at IS NOT NULL OR COALESCE(TRIM(crm_group.customer_code), '') <> ''
+					OR EXISTS (SELECT 1 FROM crm_group_customer_codes WHERE group_id = crm_group.id)
+					OR EXISTS (SELECT 1 FROM crm_group_customers WHERE group_id = crm_group.id)
+					OR EXISTS (SELECT 1 FROM crm_group_owners WHERE group_id = crm_group.id AND tenant_id = crm_group.tenant_id)))
+	`)
+	if res.Error != nil {
+		return fmt.Errorf("mark its groups in CRM: %w", res.Error)
+	}
+	if res.RowsAffected > 0 || unresolved > 0 {
+		log.Printf("[db] old complaint group customer map: %d group(s) kept as archived CRM customer groups, %d entr(ies) without a known group", res.RowsAffected, unresolved)
+	}
+	res = DB.Exec(`
+		UPDATE channels
+		SET metadata = JSON_REMOVE(metadata, '$.complaint_group_customers')
+		WHERE JSON_VALID(metadata) AND JSON_CONTAINS_PATH(metadata, 'one', '$.complaint_group_customers')
+	`)
+	if res.Error != nil {
+		// The marks are already in CRM; the next boot drops the key.
+		log.Printf("[db] failed to drop channels.metadata complaint_group_customers: %v", res.Error)
+	} else if res.RowsAffected > 0 {
+		log.Printf("[db] dropped the old complaint group customer map from %d channel(s)", res.RowsAffected)
+	}
+	return nil
 }
 
 // backfillCampaignImages copies the legacy single-image column into the new

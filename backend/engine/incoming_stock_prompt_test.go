@@ -19,11 +19,9 @@ func TestIncomingStockGuardFollowsSignedGrant(t *testing.T) {
 	}
 	withoutTool := p
 	withoutTool.AgentTools = []string{"inventory_by_sku"}
-	guest := p
-	guest.GroupGuest = true
 	withoutScope := p
 	withoutScope.Groups = nil
-	for _, perms := range []*GroupPermissionContext{nil, &withoutTool, &guest, &withoutScope} {
+	for _, perms := range []*GroupPermissionContext{nil, &withoutTool, &withoutScope} {
 		input, prompt := AddERPLookupInstructions("Hàng sắp về không?", "base", perms, false, "")
 		if strings.Contains(input+prompt, ToolLookupIncomingStock) {
 			t.Fatalf("unexpected lookup capability with permissions %+v", perms)

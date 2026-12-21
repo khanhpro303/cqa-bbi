@@ -3,6 +3,7 @@ package orderactions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -170,8 +171,31 @@ func TestCheckReportedPaymentForHeldOrder(t *testing.T) {
 	if err := db.DB.Create(&action).Error; err != nil {
 		t.Fatal(err)
 	}
+	// The surface's ERP check (ERP on, order_create own), answered in turn.
+	erpAnswers := []bool{true}
+	erpAllowed := func(answers ...bool) { erpAnswers = answers }
 	chat := PaymentReportChat{TenantID: tenant, ChannelID: action.ChannelID, WorkKey: action.WorkKey, SenderID: action.ZaloUserID,
-		GroupID: action.ZaloGroupID, CustomerCodes: []string{customerMA}, SentAt: now}
+		GroupID: action.ZaloGroupID, CustomerCodes: []string{customerMA}, SentAt: now,
+		Allowed: func(context.Context) (bool, error) {
+			answer := erpAnswers[0]
+			if len(erpAnswers) > 1 {
+				erpAnswers = erpAnswers[1:]
+			}
+			return answer, nil
+		}}
+	// The live group policy (engine.ZaloGroupCustomerNow has its own test).
+	oldGroupCustomerNow := groupCustomerNow
+	t.Cleanup(func() { groupCustomerNow = oldGroupCustomerNow })
+	stillCustomer := func(answers ...bool) {
+		groupCustomerNow = func(context.Context, string, string, string, string, string, []string) (bool, error) {
+			answer := answers[0]
+			if len(answers) > 1 {
+				answers = answers[1:]
+			}
+			return answer, nil
+		}
+	}
+	stillCustomer(true)
 	expect := func(chat PaymentReportChat, code, want string, reads int32) string {
 		t.Helper()
 		before := reportReads.Load()
@@ -216,6 +240,65 @@ func TestCheckReportedPaymentForHeldOrder(t *testing.T) {
 
 	writer := &fakeWriter{response: fmt.Sprintf(`{"code":200,"data":{"id":12,"MA_HOA_DON":%q,"TRANG_THAI_DUYET":"2"}}`, action.OrderCode)}
 	newWriter := func() (Writer, error) { return writer, nil }
+	// A sender who no longer speaks for the group's customer (now staff, the
+	// group or channel changed) is dropped before Cloudify is read or written.
+	stillCustomer(false)
+	before := reportReads.Load()
+	if reply, handled := CheckReportedPayment(ctx, freshMessage(chat), "", ""); !handled || reply != "" || reportReads.Load() != before {
+		t.Fatalf("report after the sender's group role changed: reply=%q handled=%v reads=%d", reply, handled, reportReads.Load()-before)
+	}
+	if reply, handled := ConfirmReportedPayment(ctx, freshMessage(chat), action.OrderCode, "", newWriter); !handled || reply != "" || writer.calls != 0 {
+		t.Fatalf("approval after the sender's group role changed: reply=%q handled=%v writes=%d", reply, handled, writer.calls)
+	}
+	// The group policy could not be read (a database error): the requester
+	// is asked to try again, before Cloudify is read or written.
+	groupCustomerNow = func(context.Context, string, string, string, string, string, []string) (bool, error) {
+		return false, errors.New("injected database error")
+	}
+	before = reportReads.Load()
+	if reply, handled := CheckReportedPayment(ctx, freshMessage(chat), "", ""); !handled || reply != PaymentCheckUnavailable || reportReads.Load() != before {
+		t.Fatalf("report with an unreadable group policy: reply=%q handled=%v reads=%d", reply, handled, reportReads.Load()-before)
+	}
+	if reply, handled := ConfirmReportedPayment(ctx, freshMessage(chat), action.OrderCode, "", newWriter); !handled || reply != PaymentCheckUnavailable || writer.calls != 0 {
+		t.Fatalf("approval with an unreadable group policy: reply=%q handled=%v writes=%d", reply, handled, writer.calls)
+	}
+	// The role changes while Cloudify is read: nothing found is shown or
+	// offered, and no approval is written.
+	stillCustomer(true, false)
+	if err := client.Del(ctx, paymentApprovalOfferKey(chat)).Err(); err != nil {
+		t.Fatal(err)
+	}
+	before = reportReads.Load()
+	if reply, handled := CheckReportedPayment(ctx, freshMessage(chat), "", ""); !handled || reply != "" || reportReads.Load() != before+1 {
+		t.Fatalf("report shown after the role changed during the Cloudify read: reply=%q handled=%v reads=%d", reply, handled, reportReads.Load()-before)
+	}
+	if n, err := client.Exists(ctx, paymentApprovalOfferKey(chat)).Result(); err != nil || n != 0 {
+		t.Fatalf("offer saved after the role changed: %d %v", n, err)
+	}
+	stillCustomer(true)
+	expect(freshMessage(chat), "", "XÁC NHẬN DUYỆT", 1)
+	stillCustomer(true, false)
+	if reply, handled := ConfirmReportedPayment(ctx, freshMessage(chat), action.OrderCode, "", newWriter); !handled || reply != "" || writer.calls != 0 {
+		t.Fatalf("approval written after the role changed during the Cloudify read: reply=%q handled=%v writes=%d", reply, handled, writer.calls)
+	}
+	// The declined approval was never sent, so a fresh offer can approve.
+	stillCustomer(true)
+	expect(freshMessage(chat), "", "XÁC NHẬN DUYỆT", 1)
+	// ERP is switched off for the requester while Cloudify is read: nothing
+	// read is offered, and no approval is written.
+	erpAllowed(true, false)
+	before = reportReads.Load()
+	if reply, handled := CheckReportedPayment(ctx, freshMessage(chat), "", ""); !handled || reply != "" || reportReads.Load() != before+1 {
+		t.Fatalf("report shown after ERP was switched off: reply=%q handled=%v reads=%d", reply, handled, reportReads.Load()-before)
+	}
+	erpAllowed(true)
+	expect(freshMessage(chat), "", "XÁC NHẬN DUYỆT", 1)
+	erpAllowed(true, true, false)
+	if reply, handled := ConfirmReportedPayment(ctx, freshMessage(chat), action.OrderCode, "", newWriter); !handled || reply != "" || writer.calls != 0 {
+		t.Fatalf("approval written after ERP was switched off: reply=%q handled=%v writes=%d", reply, handled, writer.calls)
+	}
+	erpAllowed(true)
+	expect(freshMessage(chat), "", "XÁC NHẬN DUYỆT", 1)
 	other = freshMessage(chat)
 	other.SenderID = "other"
 	ConfirmReportedPayment(ctx, other, action.OrderCode, "", newWriter)
@@ -249,7 +332,7 @@ func TestCheckReportedPaymentForHeldOrder(t *testing.T) {
 	expect(freshMessage(chat), "", "XÁC NHẬN DUYỆT", 1)
 
 	balance.Store(1500)
-	before := reportReads.Load()
+	before = reportReads.Load()
 	reply, handled = ConfirmReportedPayment(ctx, freshMessage(chat), action.OrderCode, "", newWriter)
 	if !handled || !strings.Contains(reply, "công nợ quá hạn") || writer.calls != 0 || reportReads.Load() <= before {
 		t.Fatalf("past-due balance reintroduced after prompt: reply=%q handled=%v writes=%d", reply, handled, writer.calls)
@@ -273,6 +356,23 @@ func TestCheckReportedPaymentForHeldOrder(t *testing.T) {
 	if !strings.Contains(reply, action.OrderCode) || !strings.Contains(reply, second.OrderCode) || writer.calls != 0 {
 		t.Fatalf("multi-order selection was not offered before writing: reply=%q writes=%d", reply, writer.calls)
 	}
+
+	// The group policy cannot be read right before the write (a database
+	// error): nothing is written, and the approval and its offer are handed
+	// back, so the customer's next confirmation approves.
+	policyReads := 0
+	groupCustomerNow = func(context.Context, string, string, string, string, string, []string) (bool, error) {
+		policyReads++
+		if policyReads == 3 {
+			return false, errors.New("injected database error")
+		}
+		return true, nil
+	}
+	reply, handled = ConfirmReportedPayment(ctx, freshMessage(chat), second.OrderCode, "", newWriter)
+	if !handled || reply != PaymentCheckUnavailable || writer.calls != 0 || policyReads != 3 {
+		t.Fatalf("approval with an unreadable policy at the write: reply=%q handled=%v writes=%d policy reads=%d", reply, handled, writer.calls, policyReads)
+	}
+	stillCustomer(true)
 
 	confirmChat := freshMessage(chat)
 	before = reportReads.Load()

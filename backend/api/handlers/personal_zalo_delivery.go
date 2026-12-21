@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -50,11 +49,6 @@ func signPersonalZaloDeliveryClaims(key string, claims personalZaloDeliveryClaim
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(personalZaloDeliveryKey(key))
 }
 
-func personalZaloGroupAccessHash(access engine.ZaloGroupAccess) string {
-	data, _ := json.Marshal(access)
-	return personalZaloIdentityDigest(string(data))
-}
-
 func writePersonalZaloGroupReply(c *gin.Context, ctx context.Context, key string, req personalZaloChatbotRequest,
 	response gin.H, identity personalZaloERPIdentity, grant personalZaloDirectGrant,
 ) {
@@ -79,15 +73,23 @@ func writePersonalZaloGroupReply(c *gin.Context, ctx context.Context, key string
 		c.Status(http.StatusServiceUnavailable)
 		return
 	}
-	if !enabled || !approved || !personalZaloChatbotMasterEnabled(settings) || channel.ExternalID != req.AccountExternalID ||
-		!access.StillMatches(ctx, channel, req.ThreadID, req.SenderID) {
+	if !enabled || !approved || !personalZaloChatbotMasterEnabled(settings) || channel.ExternalID != req.AccountExternalID {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	matches, err := access.StillMatches(ctx, channel, req.ThreadID, req.SenderID)
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	if !matches {
 		c.Status(http.StatusNoContent)
 		return
 	}
 	claims := personalZaloDeliveryClaims{
 		RegisteredClaims: jwt.RegisteredClaims{Subject: personalZaloDeliveryBinding(req), ExpiresAt: jwt.NewNumericDate(time.Now().Add(15 * time.Minute))},
 		Role:             identity.AgentType, IdentityID: identity.ID, Permissions: grant.grantHash,
-		TextDigest: personalZaloIdentityDigest(reply), GroupAccess: personalZaloGroupAccessHash(*access),
+		TextDigest: personalZaloIdentityDigest(reply), GroupAccess: access.Fingerprint(),
 	}
 	if grant.turnID != "" {
 		claims.Credential = personalZaloIdentityDigest(grant.agentToken)
@@ -184,10 +186,13 @@ func checkPersonalZaloDelivery(c *gin.Context, ctx context.Context, key string, 
 			c.Status(http.StatusServiceUnavailable)
 			return
 		}
-		if !access.Allowed || personalZaloGroupAccessHash(access) != claims.GroupAccess {
+		if !access.Allowed || access.Fingerprint() != claims.GroupAccess {
 			c.Status(http.StatusNoContent)
 			return
 		}
+		// The signed hash proves this is still the access the reply was
+		// made under: it is this delivery's arrival scope.
+		req.groupAccess = &access
 	}
 	if claims.Role != "" {
 		identity, err := personalZaloOrderIdentity(ctx, channel, req)
@@ -205,6 +210,10 @@ func checkPersonalZaloDelivery(c *gin.Context, ctx context.Context, key string, 
 				return
 			}
 			current, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
+			if errors.Is(err, errPersonalZaloGroupScopeChanged) {
+				c.Status(http.StatusNoContent)
+				return
+			}
 			if err != nil {
 				c.Status(http.StatusServiceUnavailable)
 				return

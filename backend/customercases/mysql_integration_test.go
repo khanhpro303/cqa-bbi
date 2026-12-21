@@ -20,6 +20,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
 )
 
 // Needs MySQL 8 (or MariaDB 10.11), e.g.
@@ -715,38 +716,6 @@ func TestRecordCaseCancelledDuringMatchMySQL(t *testing.T) {
 	}
 }
 
-// A guest in someone else's group matches only their own chat's cases, even
-// when the group has a case under the same customer code.
-func TestRecordSubjectOnlyMySQL(t *testing.T) {
-	connectTestMySQL(t)
-	ctx := context.Background()
-	tenantID, channelID := setupTenant(t)
-	stubAlerts(t)
-	model := &fakeModel{}
-	stubModel(t, model)
-	host, err := Record(ctx, Report{TenantID: tenantID, ChannelID: channelID, SubjectType: "group", SubjectID: "g-host", CustomerCode: "KH-SAME",
-		Source: SourceBot, Title: "Đơn của nhóm giao thiếu"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := Report{TenantID: tenantID, ChannelID: channelID, SubjectType: "user", SubjectID: "zu-guest", ZaloUserID: "zu-guest",
-		CustomerCode: "KH-SAME", SubjectOnly: true, Source: SourceBot, Title: "Đơn của tôi giao thiếu"}
-	out, err := Record(ctx, reportWithReceipt(r, host.Case))
-	if err != nil || out.Action != ActionCreated || len(model.inputs) != 0 || !out.Case.Private {
-		t.Fatalf("guest saw the group's case: %+v %v (model calls %d)", out, err, len(model.inputs))
-	}
-	// The other way: the group, matching by its customer code, does not see
-	// the guest's private case.
-	for _, c := range OpenCases(ctx, tenantID, "group", "g-host", "KH-SAME") {
-		if c.ID == out.Case.ID {
-			t.Fatal("group sees the guest's private case")
-		}
-	}
-	if cands, _ := Candidates(ctx, tenantID, "group", "g-host", "KH-SAME", 14*24*time.Hour); len(cands) != 1 {
-		t.Fatalf("group candidates = %d, want only its own", len(cands))
-	}
-}
-
 // A summary link counts as known to staff only when the case's current
 // opening reached them.
 func TestSummaryLinkNotifiedMySQL(t *testing.T) {
@@ -859,6 +828,213 @@ func TestRecordRetryAndReopenCooldownMySQL(t *testing.T) {
 	out, err = Record(ctx, reportWithReceipt(r, first.Case))
 	if err != nil || out.Action != ActionFollowup || len(*alerts) != before+1 {
 		t.Fatalf("follow-up after an undelivered reopen must alert: %+v %v alerts %d→%d", out, err, before, len(*alerts))
+	}
+}
+
+// A retried turn replays its saved case only while that case is still the
+// chat's: not after the group was linked to another mã KH, and never into
+// another group that reuses the turn id.
+func TestRecordRetryReplaysOnlyInScopeMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	ctx := context.Background()
+	tenantID, channelID := setupTenant(t)
+	stubAlerts(t)
+	stubModel(t, &fakeModel{})
+	groupA := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID, ZaloGroupID: "g-scope", Name: "Nhóm A (CRM)", CustomerCode: "KH-A"}
+	groupB := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID, ZaloGroupID: "g-other", Name: "Nhóm khác", CustomerCode: "KH-A"}
+	for _, g := range []*models.CRMGroup{&groupA, &groupB} {
+		if err := db.DB.Create(g).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ch models.Channel
+	if err := db.DB.Take(&ch, "id = ?", channelID).Error; err != nil {
+		t.Fatal(err)
+	}
+	// The sender's access as the shared policy gives it now.
+	access := func(zaloGroupID string) engine.ZaloGroupAccess {
+		t.Helper()
+		a, err := engine.ResolveZaloGroupAccess(ctx, ch, zaloGroupID, "zu-member")
+		if err != nil || !a.Allowed || a.Staff {
+			t.Fatalf("member access in %s: %+v %v", zaloGroupID, a, err)
+		}
+		return a
+	}
+	// The surface's own check that its bot still serves the group.
+	servingOn := true
+	var servingErr error
+	serving := func(context.Context) (bool, error) { return servingOn, servingErr }
+	r := Report{TenantID: tenantID, ChannelID: channelID, ZaloUserID: "zu-member", Source: SourceBot,
+		TurnID: "turn-retry-scope", Title: "Đơn của nhóm giao thiếu"}
+	if err := r.FileUnderGroup(ctx, access("g-scope"), "g-scope", nil); err == nil {
+		t.Fatal("a group report was filed without its surface's serving check")
+	}
+	if err := r.FileUnderGroup(ctx, access("g-scope"), "g-scope", serving); err != nil || r.CustomerName != groupA.Name || r.ChatGroup != groupA.Name || r.CustomerCode != "KH-A" {
+		t.Fatalf("group report not named as in CRM: %+v %v", r, err)
+	}
+	if err := r.FileUnderGroup(ctx, access("g-other"), "g-scope", serving); err == nil {
+		t.Fatal("a CRM group filed a report for another Zalo group")
+	}
+	first, err := Record(ctx, r)
+	if err != nil || first.Action != ActionCreated || first.Case.CustomerCode != "KH-A" {
+		t.Fatalf("first report: %+v %v", first, err)
+	}
+	retry := r
+	retry.Retry = true
+	if out, err := Record(ctx, retry); err != nil || out.Case.ID != first.Case.ID {
+		t.Fatalf("an in-scope retry must replay the saved case: %+v %v", out, err)
+	}
+	// A database error while checking the replay is an error to retry, not
+	// a scope change that would quietly drop the turn.
+	var failScopeCount atomic.Bool
+	const failScope = "test:fail-replay-scope-count"
+	if err := db.DB.Callback().Query().Before("gorm:query").Register(failScope, func(tx *gorm.DB) {
+		if _, count := tx.Statement.Dest.(*int64); count && failScopeCount.Load() && tx.Statement.Table == "customer_cases" {
+			tx.AddError(errors.New("injected scope read failure"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.DB.Callback().Query().Remove(failScope) })
+	failScopeCount.Store(true)
+	if out, err := Record(ctx, retry); err == nil || errors.Is(err, ErrGroupScopeChanged) || errors.Is(err, errReplayOutOfScope) || out.Case.ID != "" {
+		t.Fatalf("a failed scope read was reported as a scope change: %+v %v", out, err)
+	}
+	failScopeCount.Store(false)
+	// Nor is a failed read of what the turn already saved, or of whether
+	// the bot still serves the group: the retry writes nothing new.
+	var failPrior atomic.Bool
+	const failPriorRead = "test:fail-prior-turn-read"
+	if err := db.DB.Callback().Query().Before("gorm:query").Register(failPriorRead, func(tx *gorm.DB) {
+		if _, event := tx.Statement.Dest.(*models.CustomerCaseEvent); event && failPrior.Load() {
+			tx.AddError(errors.New("injected prior turn read failure"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.DB.Callback().Query().Remove(failPriorRead) })
+	failPrior.Store(true)
+	if out, err := Record(ctx, retry); err == nil || errors.Is(err, ErrGroupScopeChanged) || out.Case.ID != "" {
+		t.Fatalf("a failed read of the saved report did not stop the retry: %+v %v", out, err)
+	}
+	failPrior.Store(false)
+	servingErr = errors.New("injected serving check failure")
+	if out, err := Record(ctx, retry); err == nil || errors.Is(err, ErrGroupScopeChanged) || out.Case.ID != "" {
+		t.Fatalf("a failed serving check was reported as a scope change: %+v %v", out, err)
+	}
+	servingErr = nil
+	// The group changes customer: the stale retry is refused, and so is a
+	// retry filed under the new customer (the saved case is the old one's).
+	if err := db.DB.Model(&groupA).Update("customer_code", "KH-B").Error; err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Record(ctx, retry); !errors.Is(err, ErrGroupScopeChanged) || out.Case.ID != "" {
+		t.Fatalf("a retry filed before the group changed customer replayed: %+v %v", out, err)
+	}
+	relinked := retry
+	if err := relinked.FileUnderGroup(ctx, access("g-scope"), "g-scope", serving); err != nil || relinked.CustomerCode != "KH-B" {
+		t.Fatal(err)
+	}
+	if out, err := Record(ctx, relinked); !errors.Is(err, errReplayOutOfScope) || !errors.Is(err, ErrGroupScopeChanged) || out.Case.ID != "" {
+		t.Fatalf("a retry after the group changed customer replayed the old case: %+v %v", out, err)
+	}
+	other := retry
+	if err := other.FileUnderGroup(ctx, access("g-other"), "g-other", serving); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Record(ctx, other); !errors.Is(err, errReplayOutOfScope) || !errors.Is(err, ErrGroupScopeChanged) || out.Case.ID != "" {
+		t.Fatalf("another group replayed this group's case: %+v %v", out, err)
+	}
+	// A new report filed under the group, whose customer changes before the
+	// write (the models take seconds), writes nothing.
+	fresh := Report{TenantID: tenantID, ChannelID: channelID, ZaloUserID: "zu-member", Source: SourceBot,
+		TurnID: "turn-scope-change", Title: "Mũ giao bị nứt"}
+	if err := fresh.FileUnderGroup(ctx, access("g-scope"), "g-scope", serving); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DB.Model(&groupA).Update("customer_code", "KH-C").Error; err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Record(ctx, fresh); !errors.Is(err, ErrGroupScopeChanged) || out.Case.ID != "" {
+		t.Fatalf("a report was saved after the group changed customer: %+v %v", out, err)
+	}
+	// Nor once the surface stops serving the group (bot paused, approval
+	// revoked) or the channel's cases are switched off, whether the report
+	// is new or a retry of a saved one.
+	paused := Report{TenantID: tenantID, ChannelID: channelID, ZaloUserID: "zu-member", Source: SourceBot,
+		TurnID: "turn-surface-off", Title: "Thiếu phụ kiện"}
+	if err := paused.FileUnderGroup(ctx, access("g-scope"), "g-scope", serving); err != nil {
+		t.Fatal(err)
+	}
+	servingOn = false
+	if out, err := Record(ctx, paused); !errors.Is(err, ErrGroupScopeChanged) || out.Case.ID != "" {
+		t.Fatalf("a report was saved after the surface stopped serving the group: %+v %v", out, err)
+	}
+	servingOn = true
+	if err := db.DB.Model(&models.Channel{}).Where("id = ?", channelID).Update("metadata", `{"complaint_cases":false}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Record(ctx, paused); !errors.Is(err, ErrGroupScopeChanged) || out.Case.ID != "" {
+		t.Fatalf("a report was saved after the channel's cases were switched off: %+v %v", out, err)
+	}
+	if err := db.DB.Model(&models.Channel{}).Where("id = ?", channelID).Update("metadata", `{"complaint_cases":true}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	saved, err := Record(ctx, paused)
+	if err != nil || saved.Action != ActionCreated {
+		t.Fatalf("report once the group is served again: %+v %v", saved, err)
+	}
+	pausedRetry := paused
+	pausedRetry.Retry = true
+	servingOn = false
+	if out, err := Record(ctx, pausedRetry); !errors.Is(err, ErrGroupScopeChanged) || out.Case.ID != "" {
+		t.Fatalf("a retry replayed after the surface stopped serving the group: %+v %v", out, err)
+	}
+	var cases int64
+	db.DB.Model(&models.CustomerCase{}).Where("tenant_id = ?", tenantID).Count(&cases)
+	if cases != 2 {
+		t.Fatalf("cases = %d, want 2", cases)
+	}
+}
+
+// A personal Zalo account owner who is still a tenant member is staff in
+// the account's groups through the channel's metadata. Record rechecks the
+// filed access against the whole channel, so the owner's report is saved.
+func TestGroupReportKeepsAccountOwnerStaffMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	ctx := context.Background()
+	tenantID, _ := setupTenant(t)
+	stubAlerts(t)
+	stubModel(t, &fakeModel{})
+	now := time.Now()
+	owner := pkg.NewUUID()
+	channel := models.Channel{ID: pkg.NewUUID(), TenantID: tenantID, ChannelType: "personal_zalo_import", ExternalID: "acct-" + owner[:8],
+		Name: "Zalo cá nhân", IsActive: true, CredentialsEncrypted: []byte("x"), CreatedAt: now, UpdatedAt: now,
+		Metadata: `{"complaint_cases":true,"account_owners":[{"account_external_id":"zu-owner","user_id":"` + owner + `"}]}`}
+	group := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channel.ID, ZaloGroupID: "g-owner", Name: "Shop chủ TK", CustomerCode: "KH-O"}
+	for _, row := range []any{
+		&channel,
+		&models.User{ID: owner, Email: owner + "@test.invalid", PasswordHash: "x", Name: "Chủ tài khoản", CreatedAt: now, UpdatedAt: now},
+		&models.UserTenant{UserID: owner, TenantID: tenantID, Role: "member"},
+		&group,
+		// Synced as a member of this group chat, so staff may use the bot here.
+		&models.CRMGroupZaloMember{GroupID: group.ID, SenderID: "zu-owner", ZaloGroupID: group.ZaloGroupID, AccountExternalID: channel.ExternalID, ChannelID: channel.ID},
+	} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	access, err := engine.ResolveZaloGroupAccess(ctx, channel, group.ZaloGroupID, "zu-owner")
+	if err != nil || !access.Allowed || !access.Staff {
+		t.Fatalf("owner access: %+v %v", access, err)
+	}
+	r := Report{TenantID: tenantID, ChannelID: channel.ID, ZaloUserID: "zu-owner", Source: SourceBot,
+		TurnID: "turn-owner", Title: "Khách báo hàng vỡ"}
+	if err := r.FileUnderGroup(ctx, access, group.ZaloGroupID, func(context.Context) (bool, error) { return true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := Record(ctx, r); err != nil || out.Action != ActionCreated || out.Case.CustomerCode != "KH-O" {
+		t.Fatalf("owner's group report: %+v %v", out, err)
 	}
 }
 

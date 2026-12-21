@@ -3,7 +3,9 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -115,7 +117,7 @@ func TestPersonalZaloChatbotFilesCRMGroupComplaintUnderGroupMySQL(t *testing.T) 
 	now := time.Now()
 	db.DB.Create(&models.Tenant{ID: tenant, Name: "t", Slug: "t-" + tenant[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now})
 	db.DB.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "chatbot_active", ValuePlain: "true", CreatedAt: now, UpdatedAt: now})
-	if err := db.DB.Create(&models.Channel{ID: channel, TenantID: tenant, ChannelType: "personal_zalo_import", Name: "Zalo", IsActive: true,
+	if err := db.DB.Create(&models.Channel{ID: channel, TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: "100", Name: "Zalo", IsActive: true,
 		PersonalZaloAutoReplyEnabled: true, CredentialsEncrypted: []byte("x"),
 		Metadata: `{"complaint_cases":true,"personal_zalo_group_reply_enabled":true}`, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
 		t.Fatal(err)
@@ -125,8 +127,14 @@ func TestPersonalZaloChatbotFilesCRMGroupComplaintUnderGroupMySQL(t *testing.T) 
 	if err := db.DB.Create(&group).Error; err != nil {
 		t.Fatal(err)
 	}
+	// The bot answers only in groups staff approved on this account.
+	if err := db.DB.Create(&models.PersonalZaloThreadApproval{ChannelID: channel, AccountExternalID: "100", ThreadType: "group",
+		ThreadID: group.ZaloGroupID, DisplayName: group.Name, Status: "approved", Present: true, FirstSeenAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		db.DB.Where("tenant_id = ?", tenant).Delete(&models.CRMGroup{})
+		db.DB.Where("channel_id = ?", channel).Delete(&models.PersonalZaloThreadApproval{})
 		db.DB.Where("tenant_id = ?", tenant).Delete(&models.Channel{})
 		db.DB.Where("tenant_id = ?", tenant).Delete(&models.AppSetting{})
 		db.DB.Where("id = ?", tenant).Delete(&models.Tenant{})
@@ -134,7 +142,20 @@ func TestPersonalZaloChatbotFilesCRMGroupComplaintUnderGroupMySQL(t *testing.T) 
 
 	req := personalZaloChatbotRequest{TenantID: tenant, ChannelID: channel, AccountExternalID: "100", SenderID: "456",
 		ThreadID: group.ZaloGroupID, ThreadType: personalZaloThreadGroup, MessageID: "m1", Text: "Mũ giao bị nứt"}
+	// The access the turn arrived with, as the chatbot handler binds it.
+	var latest models.Channel
+	if err := db.DB.Take(&latest, "id = ?", channel).Error; err != nil {
+		t.Fatal(err)
+	}
+	arrival, err := engine.ResolveZaloGroupAccess(t.Context(), latest, group.ZaloGroupID, req.SenderID)
+	if err != nil || !arrival.Allowed {
+		t.Fatalf("arrival access: %+v %v", arrival, err)
+	}
+	bindPersonalGroupHistory(&req, &arrival)
 	identity := personalZaloERPIdentity{AgentType: agents.TierPublic, ID: "crm-group:" + group.ID, CRMGroupID: group.ID}
+	if p, err := resolvePersonalZaloIdentityPermissions(t.Context(), req, identity); err != nil || !slices.Equal(p.CustomerCodes, []string{"KH01"}) {
+		t.Fatalf("ERP grant under the arrival scope: %+v err=%v", p, err)
+	}
 	grant := personalZaloDirectGrant{flow: engine.LangflowConfig{}, flowID: agents.RuntimeNative}
 	if err := grant.allowComplaints(t.Context(), stockFixtureSigningKey, req, identity, personalZaloComplaintTarget{}, false); err != nil {
 		t.Fatal(err)
@@ -149,11 +170,67 @@ func TestPersonalZaloChatbotFilesCRMGroupComplaintUnderGroupMySQL(t *testing.T) 
 		t.Fatalf("complaint_record: %s (records %d)", out, len(recorded))
 	}
 	r := recorded[0]
-	if r.SubjectType != "group" || r.SubjectID != group.ZaloGroupID || r.CustomerCode != "KH01" || !r.MatchCustomerOnly || r.SubjectOnly {
+	if r.SubjectType != "group" || r.SubjectID != group.ZaloGroupID || r.CustomerCode != "KH01" || !r.MatchCustomerOnly {
 		t.Fatalf("Chatbot complaint scope = %+v", r)
 	}
-	if !strings.Contains(string(out), `\"action\":\"recorded\"`) {
-		t.Fatalf("a group reply must not get the case details: %s", out)
+	// The group's case is the group's own: same answer as in a 1:1 chat.
+	if !strings.Contains(string(out), `\"action\":\"created\"`) || !strings.Contains(string(out), `\"case\"`) {
+		t.Fatalf("a group reply must get the group's case: %s", out)
+	}
+
+	// Staff who call the bot in the group get the same pinned grant, without
+	// an ERP grant to carry a code, plus the staff guide.
+	staff := personalZaloDirectGrant{flow: engine.LangflowConfig{}, flowID: agents.RuntimeNative}
+	if err := staff.allowComplaints(t.Context(), stockFixtureSigningKey, req, identity, personalZaloComplaintTarget{}, true); err != nil {
+		t.Fatal(err)
+	}
+	p, err = engine.VerifyPermissionToken(staff.permission, stockFixtureSigningKey)
+	if err != nil || p.CustomerCode != "" || p.ComplaintCRMGroupID != group.ID || p.ComplaintCustomerCode != "KH01" ||
+		!strings.Contains(staff.complaintGuide, engine.TaskPromptText(tenant, engine.PromptPZStaffGroup)) {
+		t.Fatalf("staff grant was not pinned to the CRM group: %+v err=%v guide=%q", p, err, staff.complaintGuide)
+	}
+	// KH02 becomes the primary (KH01 stays on) after the turn arrived but
+	// before its grant is signed: the grant keeps the arrival primary, so the
+	// complaint files nothing under the new one.
+	codes := []models.CRMGroupCustomerCode{
+		{ID: pkg.NewUUID(), TenantID: tenant, GroupID: group.ID, CustomerCode: "KH02", IsPrimary: true, CreatedAt: now, UpdatedAt: now},
+		{ID: pkg.NewUUID(), TenantID: tenant, GroupID: group.ID, CustomerCode: "KH01", CreatedAt: now, UpdatedAt: now},
+	}
+	if err := db.DB.Create(&codes).Error; err != nil {
+		t.Fatal(err)
+	}
+	// The turn's ERP grant and side effects keep the arrival scope too: under
+	// the new codes they are refused, not re-scoped.
+	if _, err := resolvePersonalZaloIdentityPermissions(t.Context(), req, identity); !errors.Is(err, errPersonalZaloGroupScopeChanged) {
+		t.Fatalf("ERP grant read under codes set after the turn arrived: %v", err)
+	}
+	if allowed, err := personalZaloGroupAccessForSideEffect(t.Context(), latest, req); err != nil || allowed {
+		t.Fatalf("side effect under codes set after the turn arrived: allowed=%v err=%v", allowed, err)
+	}
+	late := personalZaloDirectGrant{flow: engine.LangflowConfig{}, flowID: agents.RuntimeNative}
+	if err := late.allowComplaints(t.Context(), stockFixtureSigningKey, req, identity, personalZaloComplaintTarget{}, false); err != nil {
+		t.Fatal(err)
+	}
+	if p, err = engine.VerifyPermissionToken(late.permission, stockFixtureSigningKey); err != nil || p.ComplaintCustomerCode != "KH01" {
+		t.Fatalf("a grant signed after the primary changed took the new primary: %+v err=%v", p, err)
+	}
+	out, _ = json.Marshal(handleComplaintTool(context.Background(), tenant, "public", late.permission, map[string]json.RawMessage{
+		"type": json.RawMessage(`"product_defect"`), "title": json.RawMessage(`"Mũ nứt"`), "detail": json.RawMessage(`"Mũ giao bị nứt"`)}))
+	if strings.Contains(string(out), `\"status\":\"success\"`) || len(recorded) != 1 {
+		t.Fatalf("a turn filed under a primary set after it arrived: %s (records %d)", out, len(recorded))
+	}
+	if err := db.DB.Where("group_id = ?", group.ID).Delete(&models.CRMGroupCustomerCode{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// The group is relinked to another customer before the tool runs: the
+	// stale turn files nothing under the new code.
+	if err := db.DB.Model(&group).Update("customer_code", "KH02").Error; err != nil {
+		t.Fatal(err)
+	}
+	out, _ = json.Marshal(handleComplaintTool(context.Background(), tenant, "public", staff.permission, map[string]json.RawMessage{
+		"type": json.RawMessage(`"product_defect"`), "title": json.RawMessage(`"Mũ nứt"`), "detail": json.RawMessage(`"Mũ giao bị nứt"`)}))
+	if strings.Contains(string(out), `\"status\":\"success\"`) || len(recorded) != 1 {
+		t.Fatalf("relinked group filed a stale staff turn: %s (records %d)", out, len(recorded))
 	}
 }
 

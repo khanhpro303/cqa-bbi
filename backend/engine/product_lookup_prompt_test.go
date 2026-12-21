@@ -11,7 +11,7 @@ func TestProductLookupPromptRespectsToolAndResourceGrants(t *testing.T) {
 		agent           bool
 		tools           []string
 		products, stock bool
-		guest, draft    bool
+		dryRun, draft   bool
 		want, absent    string
 	}{
 		{name: "legacy draft", role: "public", products: true, stock: true, draft: true, want: productDraftPolicy, absent: productOAPolicy},
@@ -21,10 +21,10 @@ func TestProductLookupPromptRespectsToolAndResourceGrants(t *testing.T) {
 		{name: "staff SKU stock", role: "private", agent: true, tools: []string{"inventory_by_sku"}, stock: true, want: productSKUStockPolicy, absent: productPublicStockPolicy},
 		{name: "image and promotion tools", role: "public", agent: true, tools: []string{"search_product_by_image", "lookup_b2b_promotions"}, products: true, stock: true},
 		{name: "inventory tool without inventory grant", role: "public", agent: true, tools: []string{"inventory_by_sku"}, products: true},
-		{name: "unverified guest", role: "public", products: true, stock: true, guest: true},
+		{name: "sandbox turn", role: "public", products: true, stock: true, dryRun: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := GroupPermissionContext{AgentType: tc.role, AgentTools: tc.tools, GroupGuest: tc.guest,
+			p := GroupPermissionContext{AgentType: tc.role, AgentTools: tc.tools, DryRun: tc.dryRun,
 				Groups: []GroupPermission{{GroupID: "private_bot", Resources: []ResourcePermission{
 					{Resource: "products", IsEnabled: tc.products}, {Resource: "inventory", IsEnabled: tc.stock},
 				}}}}

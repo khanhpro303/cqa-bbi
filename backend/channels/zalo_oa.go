@@ -329,6 +329,11 @@ func (z *ZaloOAAdapter) doRequest(ctx context.Context, method, apiURL string, pa
 					return nil, fmt.Errorf("token refresh failed: %w", refreshErr)
 				}
 			}
+			// The refresh can wait on another replica: ask the caller's
+			// pre-send check again before the request goes out a second time.
+			if err := recheckBeforeResend(ctx); err != nil {
+				return nil, err
+			}
 			continue
 		}
 
@@ -668,6 +673,9 @@ func (z *ZaloOAAdapter) SendTextMessage(ctx context.Context, conversationID stri
 			"message":   map[string]interface{}{"text": chunk},
 		}
 		if err := z.sendCSPayload(ctx, payload); err != nil {
+			if i > 0 {
+				return fmt.Errorf("zalo send message chunk %d/%d failed: %w: %w", i+1, len(chunks), ErrPartiallySent, err)
+			}
 			if len(chunks) > 1 {
 				return fmt.Errorf("zalo send message chunk %d/%d failed: %w", i+1, len(chunks), err)
 			}
@@ -789,6 +797,11 @@ func (z *ZaloOAAdapter) doRequestJSON(ctx context.Context, method, apiURL string
 				if refreshErr := z.refreshToken(ctx); refreshErr != nil {
 					return nil, fmt.Errorf("token refresh failed: %w", refreshErr)
 				}
+			}
+			// The refresh can wait on another replica: ask the caller's
+			// pre-send check again before the request goes out a second time.
+			if err := recheckBeforeResend(ctx); err != nil {
+				return nil, err
 			}
 			continue
 		}
@@ -1139,6 +1152,9 @@ func (z *ZaloOAAdapter) SendTrackedGroupTextMessage(ctx context.Context, groupID
 		}
 		id, err := z.sendGroupPayload(ctx, groupID, payload)
 		if err != nil {
+			if i > 0 {
+				return "", fmt.Errorf("zalo send group message chunk %d/%d failed: %w: %w", i+1, len(chunks), ErrPartiallySent, err)
+			}
 			if len(chunks) > 1 {
 				return "", fmt.Errorf("zalo send group message chunk %d/%d failed: %w", i+1, len(chunks), err)
 			}
@@ -1284,6 +1300,11 @@ func (z *ZaloOAAdapter) doRequestMultipart(ctx context.Context, apiURL, fieldNam
 					return nil, fmt.Errorf("token refresh failed: %w", refreshErr)
 				}
 			}
+			// The refresh can wait on another replica: ask the caller's
+			// pre-send check again before the request goes out a second time.
+			if err := recheckBeforeResend(ctx); err != nil {
+				return nil, err
+			}
 			continue
 		}
 
@@ -1361,6 +1382,11 @@ func (z *ZaloOAAdapter) doRequestQueryParams(ctx context.Context, method, apiURL
 				if refreshErr := z.refreshToken(ctx); refreshErr != nil {
 					return nil, fmt.Errorf("token refresh failed: %w", refreshErr)
 				}
+			}
+			// The refresh can wait on another replica: ask the caller's
+			// pre-send check again before the request goes out a second time.
+			if err := recheckBeforeResend(ctx); err != nil {
+				return nil, err
 			}
 			continue
 		}

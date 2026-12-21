@@ -23,7 +23,7 @@ func personalZaloComplaintTurnID(req personalZaloChatbotRequest) string {
 	}, "\x00"))).String()
 }
 
-func attachPersonalZaloComplaintGrant(ctx context.Context, p *engine.GroupPermissionContext, req personalZaloChatbotRequest, staffGroup bool) {
+func attachPersonalZaloComplaintGrant(ctx context.Context, p *engine.GroupPermissionContext, req personalZaloChatbotRequest) {
 	p.Complaints = true
 	p.ComplaintTurnID = personalZaloComplaintTurnID(req)
 	// complaint_record gets only the token: it finds the turn's photos here.
@@ -33,8 +33,8 @@ func attachPersonalZaloComplaintGrant(ctx context.Context, p *engine.GroupPermis
 		p.ComplaintEvidence = &evidence
 	}
 	if req.ThreadType == personalZaloThreadGroup {
+		// complaint_record reads the sender's role in the group live.
 		p.ZaloGroupID = req.ThreadID
-		p.GroupGuest = !staffGroup
 	}
 }
 
@@ -86,24 +86,21 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 		}
 		p = *current
 	}
-	staffGroup := staffGroupComplaint && req.ThreadType == personalZaloThreadGroup &&
-		identity.AgentType == "public" && identity.CRMGroupID != ""
-	attachPersonalZaloComplaintGrant(ctx, &p, req, staffGroup)
+	attachPersonalZaloComplaintGrant(ctx, &p, req)
 	p.Simulate = g.simulate
 	// A chat linked to a CRM group files its complaints under the group and
-	// its mã KH, as the OA does for a CRM group's members. Chatbot replies
-	// and Internbot simulations alike.
-	if identity.CRMGroupID != "" && req.ThreadType == personalZaloThreadGroup && !staffGroup {
-		group, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
-		if err != nil {
-			return err
-		}
-		if group.CustomerCode != "" {
-			p.ComplaintCRMGroupID, p.ComplaintCustomerCode = identity.CRMGroupID, group.CustomerCode
-			g.complaintCRMCode = group.CustomerCode
-		} else if p.Simulate {
+	// its primary mã KH, whoever reports them, as the OA does. Chatbot
+	// replies and Internbot simulations alike. The token pins the group and
+	// the primary from the access the turn arrived with, so a turn whose
+	// group was relinked or got a new primary meanwhile files nothing.
+	if identity.CRMGroupID != "" && req.ThreadType == personalZaloThreadGroup {
+		a := req.groupAccess
+		if a == nil || !a.Allowed || a.Internal || a.CRMGroupID != identity.CRMGroupID || len(a.CustomerCodes) == 0 {
+			// A group without a mã KH files no customer complaint.
 			return nil
 		}
+		p.ComplaintCRMGroupID, p.ComplaintCustomerCode = a.CRMGroupID, a.CustomerCodes[0]
+		g.complaintCRMCode = a.CustomerCodes[0]
 	}
 	if identity.AgentType == "private" && req.ThreadType == personalZaloThreadUser {
 		p.ComplaintStaffID = identity.ID
@@ -133,6 +130,11 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 		}
 	} else if p.ComplaintCRMGroupID != "" {
 		g.complaintGuide = personalZaloCRMGroupComplaintGuide(ctx, req, p.ComplaintCustomerCode)
+		if staffGroupComplaint {
+			// Staff who call the bot in a customer group report for the
+			// group's customer (see applyZaloGroupComplaintSource).
+			g.complaintGuide += "\n" + engine.TaskPromptText(req.TenantID, engine.PromptPZStaffGroup)
+		}
 	} else {
 		g.complaintGuide = personalZaloComplaintGuide(ctx, req, p.CustomerCode)
 	}
@@ -147,7 +149,7 @@ func restrictPersonalZaloGuestTools(p *engine.GroupPermissionContext) {
 	}
 }
 
-func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *config.Config, flow engine.LangflowConfig, req personalZaloChatbotRequest, scope string, complaints, staffGroup bool, plan agents.Plan, memory, handoverGuide string) (engine.LangflowResult, error) {
+func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *config.Config, flow engine.LangflowConfig, req personalZaloChatbotRequest, scope string, complaints bool, plan agents.Plan, memory, handoverGuide string) (engine.LangflowResult, error) {
 	rules := plan.GuestKnowledgeRules()
 	if !complaints && (!rules.Knowledge || plan.Mode != agents.ModeAgent) {
 		return engine.RunPersonalZaloGuestKnowledge(ctx, client, flow, cfg.EncryptionKey, req.TenantID, scope, req.Text, "", "", memory, handoverGuide, false, rules)
@@ -157,11 +159,8 @@ func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *co
 	}
 	guide := ""
 	if complaints {
-		attachPersonalZaloComplaintGrant(ctx, &p, req, staffGroup)
+		attachPersonalZaloComplaintGrant(ctx, &p, req)
 		guide = personalZaloComplaintGuide(ctx, req, "")
-		if staffGroup && req.ThreadType == personalZaloThreadGroup {
-			guide += "\n" + engine.TaskPromptText(req.TenantID, engine.PromptPZStaffGroup)
-		}
 	} else {
 		// A knowledge-only guest turn may carry a specialist scope, but it
 		// must never gain a write tool from that agent.

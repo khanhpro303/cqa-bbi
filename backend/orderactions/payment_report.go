@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/customerdebt"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 var (
@@ -59,20 +60,57 @@ func ParsePaymentReport(text string) (code string, ok bool) {
 // PaymentReportChat is the verified requester's current chat and customer scope.
 type PaymentReportChat struct {
 	TenantID, ChannelID, WorkKey, SenderID, GroupID string
-	CustomerCodes                                   []string
-	SentAt                                          time.Time
+	// CRMGroupID is the CRM record the requester's ERP permissions come
+	// from. In a Zalo group the shared policy must still resolve the group
+	// to this record, so Allowed and the group check judge the same one.
+	CRMGroupID    string
+	CustomerCodes []string
+	SentAt        time.Time
+	// Allowed is the surface's live check of the requester's ERP authority
+	// for this report (ERP on, order_create in their own scope): the same
+	// check that admitted the message, run again wherever Cloudify was read
+	// or is about to be written. A database error is returned as such.
+	Allowed func(context.Context) (bool, error)
 }
 
-const paymentCheckUnavailable = "Dạ em chưa xác minh được công nợ trên Cloudify. Anh/chị thử nhắn lại sau ít phút giúp em ạ."
+// groupCustomerNow is the shared group policy's live answer (a variable for tests).
+var groupCustomerNow = engine.ZaloGroupCustomerNow
+
+// paymentChatCurrent: before Cloudify is read for a payment report, before
+// anything read is shown or offered, and right before the write, the
+// requester must still hold the ERP authority their surface checked
+// (chat.Allowed). In a group, a payment report is also the group customer's
+// word: the shared group policy must still admit the sender as that
+// customer, under the same codes and CRM record, on a channel that still
+// serves the group.
+// Otherwise the turn is dropped without a reply. A check that could not be
+// read (a database error) is an error: the requester is asked to try again.
+func paymentChatCurrent(ctx context.Context, chat PaymentReportChat) (bool, error) {
+	if chat.Allowed == nil {
+		return false, nil
+	}
+	if ok, err := chat.Allowed(ctx); err != nil || !ok {
+		return false, err
+	}
+	if chat.GroupID == "" {
+		return true, nil
+	}
+	return groupCustomerNow(ctx, chat.TenantID, chat.ChannelID, chat.GroupID, chat.CRMGroupID, chat.SenderID, chat.CustomerCodes)
+}
+
+// PaymentCheckUnavailable is the answer when a payment report could not be
+// checked now (Cloudify or the chat's authority could not be read).
+const PaymentCheckUnavailable = "Dạ em chưa xác minh được công nợ trên Cloudify. Anh/chị thử nhắn lại sau ít phút giúp em ạ."
 const paymentOverdue = "Dạ Cloudify vẫn ghi nhận công nợ quá hạn. Đơn chưa được duyệt để soạn. Nếu anh/chị vừa thanh toán, vui lòng thử lại sau khi kế toán cập nhật ạ."
 const paymentCandidateLimit = 4
 
 // CheckReportedPayment verifies the debt of the pending orders before offering
 // the customer a choice. The customer must explicitly confirm an order code.
+// An empty reply with handled=true drops the turn without a reply.
 func CheckReportedPayment(ctx context.Context, chat PaymentReportChat, code, encryptionKey string) (string, bool) {
 	actions, err := findHeldPaymentOrders(ctx, chat, code)
 	if err != nil {
-		return paymentCheckUnavailable, true
+		return PaymentCheckUnavailable, true
 	}
 	if len(actions) == 0 {
 		if code == "" {
@@ -81,18 +119,45 @@ func CheckReportedPayment(ctx context.Context, chat PaymentReportChat, code, enc
 		return "Dạ em chưa tìm thấy đơn này trong cuộc trò chuyện. Anh/chị kiểm tra lại mã đơn giúp em ạ.", true
 	}
 	if code != "" && len(actions) != 1 {
-		return paymentCheckUnavailable, true
+		return PaymentCheckUnavailable, true
 	}
 	more := len(actions) > paymentCandidateLimit
 	if more {
 		actions = actions[:paymentCandidateLimit]
 	}
+	if current, err := paymentChatCurrent(ctx, chat); err != nil || !current {
+		return paymentCheckReply(err), true
+	}
+	message, offer := reportedPaymentReply(ctx, actions, more, encryptionKey)
+	// The Cloudify reads take seconds: what they found is shown or offered
+	// only while the sender is still the group's customer.
+	if current, err := paymentChatCurrent(ctx, chat); err != nil || !current {
+		return paymentCheckReply(err), true
+	}
+	if len(offer) > 0 && savePaymentApprovalOffer(ctx, chat, offer) != nil {
+		return PaymentCheckUnavailable, true
+	}
+	return message, true
+}
+
+// paymentCheckReply answers a turn the chat's authority check stopped:
+// nothing when it was refused, "try again" when it could not be read.
+func paymentCheckReply(err error) string {
+	if err != nil {
+		return PaymentCheckUnavailable
+	}
+	return ""
+}
+
+// reportedPaymentReply reads Cloudify for the held orders: the reply, and the
+// orders to offer for approval when their debt is verified clear.
+func reportedPaymentReply(ctx context.Context, actions []models.OrderAction, more bool, encryptionKey string) (string, []models.OrderAction) {
 	pending, message := pendingPaymentOrders(ctx, actions, encryptionKey)
 	if message != "" {
-		return message, true
+		return message, nil
 	}
 	if len(pending) == 0 && !more {
-		return "Dạ các đơn em tìm thấy đều đã được duyệt hoặc đã hủy trên Cloudify ạ.", true
+		return "Dạ các đơn em tìm thấy đều đã được duyệt hoặc đã hủy trên Cloudify ạ.", nil
 	}
 
 	// One fresh ledger read per exact ERP customer, regardless of order count.
@@ -113,16 +178,13 @@ func CheckReportedPayment(ctx context.Context, chat PaymentReportChat, code, enc
 		hold, err := customerdebt.CheckApprovalHold(debtCtx, db.DB, action.TenantID, encryptionKey, action.CustomerERPMA)
 		switch customerPaymentDebtStatus(hold, err) {
 		case StatusDebtHold:
-			return paymentOverdue, true
+			return paymentOverdue, nil
 		case StatusDebtUnverified:
-			return paymentCheckUnavailable, true
+			return PaymentCheckUnavailable, nil
 		}
 	}
 	if len(pending) == 0 {
-		return "Dạ anh/chị nhắn “đã thanh toán” kèm mã đơn để em kiểm tra đúng đơn cần duyệt ạ.", true
-	}
-	if err := savePaymentApprovalOffer(ctx, chat, pending); err != nil {
-		return paymentCheckUnavailable, true
+		return "Dạ anh/chị nhắn “đã thanh toán” kèm mã đơn để em kiểm tra đúng đơn cần duyệt ạ.", nil
 	}
 	lines := make([]string, 0, len(pending))
 	for _, action := range pending {
@@ -136,7 +198,7 @@ func CheckReportedPayment(ctx context.Context, chat PaymentReportChat, code, enc
 	if more {
 		message += "\nNếu cần duyệt đơn khác, anh/chị nhắn “đã thanh toán” kèm mã đơn đó giúp em ạ."
 	}
-	return message, true
+	return message, pending
 }
 
 func findHeldPaymentOrders(ctx context.Context, chat PaymentReportChat, code string) ([]models.OrderAction, error) {
@@ -174,7 +236,7 @@ func pendingPaymentOrders(ctx context.Context, actions []models.OrderAction, enc
 	for _, action := range actions {
 		order, err := readPaymentOrder(ctx, action, encryptionKey)
 		if err != nil {
-			return nil, paymentCheckUnavailable
+			return nil, PaymentCheckUnavailable
 		}
 		if closed := closedPaymentOrderMessage(order); closed != "" {
 			if len(actions) == 1 {
@@ -184,7 +246,7 @@ func pendingPaymentOrders(ctx context.Context, actions []models.OrderAction, enc
 			action.OrderID = order.ID
 			pending = append(pending, action)
 		} else {
-			return nil, paymentCheckUnavailable
+			return nil, PaymentCheckUnavailable
 		}
 	}
 	return pending, ""

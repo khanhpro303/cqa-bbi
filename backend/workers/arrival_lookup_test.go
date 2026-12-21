@@ -81,7 +81,7 @@ func TestArrivalLookupBeforeHandover(t *testing.T) {
 
 func TestArrivalReviewOnlyOnEligibleHandover(t *testing.T) {
 	p := engine.GroupPermissionContext{TenantID: "tenant", AgentKey: "stock", AgentTools: []string{engine.ToolLookupIncomingStock}, Groups: []engine.GroupPermission{{Resources: []engine.ResourcePermission{{Resource: "inventory", IsEnabled: true}}}}}
-	for _, other := range []engine.GroupPermissionContext{{}, {GroupGuest: true, Groups: p.Groups}, {AgentKey: "orders", Groups: p.Groups}} {
+	for _, other := range []engine.GroupPermissionContext{{}, {AgentKey: "orders", Groups: p.Groups}} {
 		if got := EnforceArrivalHandover(t.Context(), "túi mới về", engine.HumanReviewMarker, &other, "signed", "agent"); got != engine.HumanReviewMarker {
 			t.Fatal(got)
 		}

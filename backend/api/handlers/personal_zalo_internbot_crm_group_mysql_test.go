@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +26,7 @@ func TestInternbotCRMGroupScopeMySQL(t *testing.T) {
 	}
 	const tenant, channelID, otherChannel, account = "internbot-crm-tenant", "internbot-crm-channel", "internbot-crm-other", "111"
 	createFacebookOAuthTenant(t, database, tenant)
-	channel := models.Channel{ID: channelID, TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: account, Name: "Kho", Metadata: "{}", CredentialsEncrypted: []byte("x")}
+	channel := models.Channel{ID: channelID, TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: account, Name: "Kho", Metadata: "{}", CredentialsEncrypted: []byte("x"), IsActive: true}
 	other := models.Channel{ID: otherChannel, TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: "999", Name: "Khác", Metadata: "{}", CredentialsEncrypted: []byte("x")}
 	for _, ch := range []models.Channel{channel, other} {
 		if err := database.Create(&ch).Error; err != nil {
@@ -62,19 +64,28 @@ func TestInternbotCRMGroupScopeMySQL(t *testing.T) {
 	}
 
 	ctx := context.Background()
+	// A group turn carries the access it arrived with, as the chatbot
+	// handler binds it.
 	groupReq := func(groupID string) personalZaloChatbotRequest {
-		return personalZaloChatbotRequest{TenantID: tenant, ChannelID: channelID, AccountExternalID: account,
+		req := personalZaloChatbotRequest{TenantID: tenant, ChannelID: channelID, AccountExternalID: account,
 			ThreadType: personalZaloThreadGroup, ThreadID: groupID, SenderID: "222"}
+		access, err := engine.ResolveZaloGroupAccess(ctx, channel, groupID, req.SenderID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bindPersonalGroupHistory(&req, &access)
+		return req
 	}
+	linked := groupReq("5001")
 
-	identity, staff, err := personalZaloInternbotIdentity(ctx, channel, groupReq("5001"))
+	identity, staff, err := personalZaloInternbotIdentity(ctx, channel, linked)
 	if err != nil || staff {
 		t.Fatalf("linked group: staff=%t err=%v", staff, err)
 	}
 	if identity.AgentType != "public" || identity.CRMGroupID != "grp-linked" || identity.ID != "crm-group:grp-linked" {
 		t.Fatalf("linked group identity = %+v", identity)
 	}
-	perms, err := resolvePersonalZaloIdentityPermissions(ctx, groupReq("5001"), identity)
+	perms, err := resolvePersonalZaloIdentityPermissions(ctx, linked, identity)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +112,7 @@ func TestInternbotCRMGroupScopeMySQL(t *testing.T) {
 	}
 	flow := engine.LangflowConfig{APIURL: "https://lf.example", APIKey: "key", FlowID: "private", PublicFlowID: "public"}
 	for _, draft := range []bool{false, true} {
-		grant, err := preparePersonalZaloDirectGrant(ctx, cfg, groupReq("5001"), identity, flow, "s", settings, agents.Plan{Mode: agents.ModeLegacy}, draft)
+		grant, err := preparePersonalZaloDirectGrant(ctx, cfg, linked, identity, flow, "s", settings, agents.Plan{Mode: agents.ModeLegacy}, draft)
 		if err != nil || grant.erpPermissions == nil {
 			t.Fatalf("draft=%t: grant %+v err %v", draft, grant, err)
 		}
@@ -123,12 +134,40 @@ func TestInternbotCRMGroupScopeMySQL(t *testing.T) {
 		}
 	}
 
+	// A group turn's identity is the access it arrived under (a delivery
+	// binds the access its signed hash proves): the group is not read again
+	// to decide who the sender is, so a relink after that read cannot mix two
+	// reads in one decision. Live checks compare the group with it instead.
+	if err := database.Model(&models.CRMGroup{}).Where("id = ?", "grp-linked").Update("zalo_group_id", "5998").Error; err != nil {
+		t.Fatal(err)
+	}
+	if again, staff, err := personalZaloInternbotIdentity(ctx, channel, linked); err != nil || staff || !reflect.DeepEqual(again, identity) {
+		t.Errorf("Internbot identity after relink = %+v staff=%t err=%v, want the arrival identity %+v", again, staff, err, identity)
+	}
+	if order, err := personalZaloOrderIdentity(ctx, channel, linked); err != nil || !reflect.DeepEqual(order, identity) {
+		t.Errorf("order identity after relink = %+v err=%v, want the arrival identity %+v", order, err, identity)
+	}
+	if allowed, err := personalZaloGroupAccessForSideEffect(ctx, channel, linked); err != nil || allowed {
+		t.Errorf("side effect after relink allowed=%t err=%v, want refused", allowed, err)
+	}
+	if err := database.Model(&models.CRMGroup{}).Where("id = ?", "grp-linked").Update("zalo_group_id", "5001").Error; err != nil {
+		t.Fatal(err)
+	}
+	unbound := linked
+	unbound.groupAccess = nil
+	if _, _, err := personalZaloInternbotIdentity(ctx, channel, unbound); !errors.Is(err, errPersonalZaloGroupAccessUnbound) {
+		t.Errorf("Internbot identity without arrival access: err=%v", err)
+	}
+	if _, err := personalZaloOrderIdentity(ctx, channel, unbound); !errors.Is(err, errPersonalZaloGroupAccessUnbound) {
+		t.Errorf("order identity without arrival access: err=%v", err)
+	}
+
 	// A token signed for the linked group stops matching once the group is
 	// archived: delivery authorization resolves the permissions again.
 	if err := database.Delete(&models.CRMGroup{}, "id = ?", "grp-linked").Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := resolvePersonalZaloIdentityPermissions(ctx, groupReq("5001"), identity); err == nil {
+	if _, err := resolvePersonalZaloIdentityPermissions(ctx, linked, identity); err == nil {
 		t.Error("archived CRM group still resolves permissions")
 	}
 }

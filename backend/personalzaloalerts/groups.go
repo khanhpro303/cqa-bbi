@@ -30,8 +30,6 @@ func HandoverGroup(metadata string) string {
 	return strings.TrimSpace(settings.GroupID)
 }
 
-const fallbackCustomerKey = "complaint_group_customers"
-
 var (
 	ErrConfirmationRequired = errors.New("confirm that the personal Zalo alert group contains only staff")
 	ErrGroupUnavailable     = errors.New("choose an approved internal group in this personal Zalo channel")
@@ -52,7 +50,7 @@ func ListGroups(ctx context.Context, channel models.Channel, confirmedOnly bool)
 		return nil, errors.New("personal Zalo alert groups are unavailable")
 	}
 
-	candidates := eligibleGroups(db.DB.WithContext(ctx), channel, false)
+	candidates := eligibleGroups(db.DB.WithContext(ctx), channel)
 	if confirmedOnly {
 		candidates = withConfirmedGroup(candidates)
 	}
@@ -61,8 +59,8 @@ func ListGroups(ctx context.Context, channel models.Channel, confirmedOnly bool)
 }
 
 // ValidateGroup uses the same recipient policy for configuration and delivery.
-// When a patch changes the channel's fallback customer mappings, pendingMetadata
-// is the merged metadata that would take effect with the selected alert group.
+// While a channel is being saved, pendingMetadata is the merged metadata that
+// would take effect with the selected alert group.
 func ValidateGroup(ctx context.Context, channel models.Channel, groupID string, pendingMetadata map[string]any) (Group, error) {
 	if db.DB == nil {
 		return Group{}, ErrGroupUnavailable
@@ -74,7 +72,7 @@ func ValidateGroupTx(tx *gorm.DB, channel models.Channel, groupID string, pendin
 	if !validChannelBinding(channel) || !personalZaloID.MatchString(groupID) || groupID == channel.ExternalID {
 		return Group{}, ErrGroupUnavailable
 	}
-	query := eligibleGroups(tx, channel, pendingMetadata != nil).
+	query := eligibleGroups(tx, channel).
 		Where("approval.thread_id = ?", groupID)
 	if pendingMetadata == nil {
 		query = withConfirmedGroup(query).Where("channel.is_active = ?", true)
@@ -82,18 +80,6 @@ func ValidateGroupTx(tx *gorm.DB, channel models.Channel, groupID string, pendin
 		confirmed, err := ConfirmedGroups(pendingMetadata[ConfirmedGroupsKey])
 		if err != nil || !slices.Contains(confirmed, groupID) {
 			return Group{}, ErrConfirmationRequired
-		}
-		conversationIDs, err := mappedConversationIDs(pendingMetadata)
-		if err != nil {
-			return Group{}, err
-		}
-		if len(conversationIDs) > 0 {
-			query = query.Where(`NOT EXISTS (
-				SELECT 1 FROM conversations AS pending
-				WHERE pending.tenant_id = channel.tenant_id AND pending.channel_id = channel.id
-					AND pending.external_conversation_id = CONCAT('group:', approval.thread_id)
-					AND pending.id IN ?
-			)`, conversationIDs)
 		}
 	}
 
@@ -113,10 +99,10 @@ func validChannelBinding(channel models.Channel) bool {
 		personalZaloID.MatchString(channel.ExternalID)
 }
 
-func eligibleGroups(database *gorm.DB, channel models.Channel, replaceChannelMapping bool) *gorm.DB {
+func eligibleGroups(database *gorm.DB, channel models.Channel) *gorm.DB {
 	// Eligibility is keyed by the raw group ID. A second CRM alias, including
 	// an archived one, may identify an apparently unlinked group as a customer chat.
-	query := database.Table("personal_zalo_thread_approvals AS approval").
+	return database.Table("personal_zalo_thread_approvals AS approval").
 		Select("approval.thread_id AS id, COALESCE(NULLIF(TRIM(approval.display_name), ''), approval.thread_id) AS name").
 		Joins("JOIN channels AS channel ON channel.id = approval.channel_id AND channel.external_id = approval.account_external_id").
 		Where("channel.tenant_id = ? AND channel.id = ? AND channel.external_id = ? AND channel.channel_type = ?",
@@ -131,18 +117,6 @@ func eligibleGroups(database *gorm.DB, channel models.Channel, replaceChannelMap
 					OR EXISTS (SELECT 1 FROM crm_group_customers WHERE group_id = crm_group.id)
                     OR EXISTS (SELECT 1 FROM crm_group_owners WHERE group_id = crm_group.id AND tenant_id = crm_group.tenant_id))
 		)`)
-
-	// A fallback customer code is also a customer assignment, even if there
-	// is no CRM group row and another personal account already mapped it.
-	mapping := database.Session(&gorm.Session{NewDB: true}).Table("conversations AS mapped").
-		Select("1").
-		Joins("JOIN channels AS binding ON binding.id = mapped.channel_id AND binding.tenant_id = mapped.tenant_id AND binding.channel_type = ?", "personal_zalo_import").
-		Where("mapped.tenant_id = channel.tenant_id AND mapped.external_conversation_id = CONCAT('group:', approval.thread_id)").
-		Where(`COALESCE(TRIM(JSON_UNQUOTE(JSON_EXTRACT(binding.metadata, CONCAT('$.complaint_group_customers.', JSON_QUOTE(mapped.id))))), '') <> ''`)
-	if replaceChannelMapping {
-		mapping = mapping.Where("binding.id <> channel.id")
-	}
-	return query.Where("NOT EXISTS (?)", mapping)
 }
 
 func withConfirmedGroup(query *gorm.DB) *gorm.DB {
@@ -167,28 +141,6 @@ func ConfirmedGroups(raw any) ([]string, error) {
 	for _, id := range ids {
 		if !personalZaloID.MatchString(id) {
 			return nil, ErrConfirmationRequired
-		}
-	}
-	return ids, nil
-}
-
-func mappedConversationIDs(metadata map[string]any) ([]string, error) {
-	value := metadata[fallbackCustomerKey]
-	if value == nil {
-		return nil, nil
-	}
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return nil, err
-	}
-	var mappings map[string]string
-	if err := json.Unmarshal(encoded, &mappings); err != nil {
-		return nil, err
-	}
-	ids := make([]string, 0, len(mappings))
-	for id, code := range mappings {
-		if id = strings.TrimSpace(id); id != "" && strings.TrimSpace(code) != "" {
-			ids = append(ids, id)
 		}
 	}
 	return ids, nil

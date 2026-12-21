@@ -31,17 +31,17 @@ duyệt nhóm đúng tài khoản khi dùng Chatbot.
 
 | Nhóm trong CRM | Bot xử lý thế nào |
 | --- | --- |
-| Có mã KH | Khách đã duyệt phải là thành viên và có đủ các mã KH của nhóm. Nhân viên cần whitelist và được phân công trong nhóm. Zalo cá nhân chấp nhận thành viên đã đồng bộ đúng tài khoản. |
+| Có mã KH | Mọi người không phải nhân viên được phục vụ như khách của nhóm, theo các mã KH của nhóm. Nhân viên cần whitelist và được phân công trong nhóm. Zalo cá nhân chấp nhận cả nhân viên là thành viên đã đồng bộ đúng tài khoản. |
 | Đánh dấu **Nhóm nội bộ** | Chỉ nhân viên có whitelist còn hiệu lực được gọi bot. Không cấp quyền ERP hay ghi khiếu nại khách. |
 | Chưa gắn mã và chưa đánh dấu nội bộ, chưa liên kết CRM hoặc đã lưu trữ | Bot im lặng, kể cả khi được gọi tên. Không tạo khiếu nại, đơn hay việc. |
 
-Trong nhóm khách, người chưa đủ điều kiện xác thực khách có thể gọi bot để hỏi
-tài liệu công khai hoặc báo vấn đề bằng chữ. Bot không cho họ tra giá, tồn kho,
-đơn, công nợ, lịch sử khiếu nại hoặc thao tác nghiệp vụ. Nhân viên có whitelist
-nhưng chưa có quan hệ với nhóm khách cũng không được dùng bot ở đó.
+Nhóm có mã KH là phòng chăm sóc của khách đó: mã KH của nhóm quyết định phạm vi,
+người gửi không cần xác thực riêng. Luật này giống nhau trên Zalo OA, Chatbot và
+Internbot của Zalo cá nhân. Nhân viên có whitelist nhưng chưa có quan hệ với nhóm
+khách thì không được dùng bot ở đó.
 
-Mọi người trong nhóm đều đọc được tin bot gửi. Vì vậy cả người đã xác thực chỉ
-được dùng tài nguyên sản phẩm, tồn kho và đơn hàng theo quyền CRM và bot đã cấp.
+Mọi người trong nhóm đều đọc được tin bot gửi. Vì vậy trong nhóm, bot chỉ dùng
+tài nguyên sản phẩm, tồn kho và đơn hàng theo quyền CRM và bot đã cấp.
 Tra công nợ và hồ sơ khách trong chat riêng đã xác thực.
 
 Khi cập nhật phiên bản, các nhóm thiếu mã KH mặc định chưa phân loại. Rà soát
@@ -81,8 +81,8 @@ cũ chưa có chữ ký sẽ bị bỏ qua.
   các mã đó. Công nợ không có mã KH bị từ chối (trước đây trả công nợ mọi khách).
 - Bot chỉ tra cứu công nợ, tóm tắt đối soát và gửi PDF đối soát trong chat riêng đã xác thực.
   Cả Zalo OA và Zalo cá nhân đều từ chối yêu cầu này trong nhóm, kể cả nhóm có người phụ trách.
-- Khách thiếu liên kết với nhóm hoặc thiếu quyền trên một mã của nhóm chỉ
-  được dùng chức năng công khai. Quyền tra cứu trong chat riêng không đi theo họ vào nhóm.
+- Trong nhóm khách, người không phải nhân viên luôn dùng quyền và mã KH của nhóm,
+  không dùng quyền riêng của họ. Quyền tra cứu trong chat riêng không đi theo họ vào nhóm.
 - Tạo/sửa/huỷ đơn: AI chỉ tạo bản nháp; giá lấy từ ERP; chỉ đúng người tạo nháp
   trả lời "1" mới ghi lên Cloudify.
 

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -946,19 +947,27 @@ func TestRefineInternalWorkRecordUpdatesDatabaseAndSkipsManualEdits(t *testing.T
 func TestZaloWorkRevalidatesBeforePersistence(t *testing.T) {
 	for _, source := range []string{"zalo_oa", "personal_zalo", "internbot"} {
 		allowed := true
-		ctx := WithZaloGroupWorkCheck(context.Background(), func(_ context.Context, got string) bool {
+		var checkErr error
+		ctx := WithZaloGroupWorkCheck(context.Background(), func(_ context.Context, got string) (bool, error) {
 			if got != source {
 				t.Fatalf("wrong source %q", got)
 			}
-			return allowed
+			return allowed, checkErr
 		})
-		if !currentWorkAccess(ctx, source) {
-			t.Fatal("valid source denied")
+		if ok, err := currentWorkAccess(ctx, source); err != nil || !ok {
+			t.Fatalf("valid source denied: %v", err)
 		}
 		allowed = false
 		result, err := saveInternalWorkOutcome(ctx, InternalWorkTurn{Source: source}, casework.Input{})
 		if err != nil || result.Work.ID != "" || result.Event.Kind != "" {
 			t.Fatalf("revoked %s wrote work: %+v, %v", source, result, err)
+		}
+		// A check that cannot tell (a database error) is a storage fault the
+		// surface retries, never "no work".
+		checkErr = errors.New("database is down")
+		result, err = saveInternalWorkOutcome(ctx, InternalWorkTurn{Source: source}, casework.Input{})
+		if !errors.Is(err, ErrInternalWorkPersistence) || !errors.Is(err, checkErr) || result.Work.ID != "" {
+			t.Fatalf("%s check error = %+v, %v; want ErrInternalWorkPersistence", source, result, err)
 		}
 	}
 }

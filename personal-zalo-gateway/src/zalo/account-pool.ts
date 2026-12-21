@@ -21,6 +21,7 @@ import {
   authorizePersonalZaloGroupAccess,
   authorizePersonalZaloInternbotDelivery,
   authorizePersonalZaloReconciliation,
+  authorizePersonalZaloSessionNotice,
   isChatbotEligibleMessage,
   requestPersonalZaloChatbotTurn,
   type ChatbotReplyImage,
@@ -152,7 +153,8 @@ interface AccountChatbotGuards {
   fileEchoes?: SelfEchoShield;
 }
 
-export type SessionNoticeOutcome = 'sent' | 'skipped_busy' | 'skipped_manual' | 'unavailable';
+export type SessionNoticeOutcome =
+  'sent' | 'skipped_busy' | 'skipped_manual' | 'skipped_access' | 'check_unavailable' | 'unavailable';
 export interface InternalWorkMedia {
   filename: string;
   data: Buffer;
@@ -1015,7 +1017,9 @@ export class ZaloAccountPool {
     threadId: string;
     text: string;
     idleSince?: number;
-  }): Promise<SessionNoticeOutcome> {
+    /** CQA's signed rule for this notice; asked again right before the send. */
+    recheck?: { token: string; textDigest: string };
+  }, requestClosed: () => boolean = () => false): Promise<SessionNoticeOutcome> {
     const instance = this.instances.get(accountId);
     const chatbot = instance?.chatbot;
     if (!instance?.api || !chatbot || this.shuttingDown || !this.canSendChatbotReply(accountId, instance)) return 'unavailable';
@@ -1045,7 +1049,25 @@ export class ZaloAccountPool {
     let outcome: SessionNoticeOutcome = 'unavailable';
     await chatbot.guards.rateLimiter.schedule(async (recordAttempt) => {
       // The limiter may have waited: check again right before sending.
-      if (!this.canSendChatbotReply(accountId, instance)) return;
+      if (requestClosed() || !this.canSendChatbotReply(accountId, instance)) return;
+      if (input.recheck) {
+        // CQA's own rule first (the chat's group access, the channel's
+        // switches), then the local busy/manual checks closest to the send.
+        const account = await this.store.getAccount(accountId);
+        if (!account || !this.chatbotAccountMatches(account, ownId)) return;
+        const verdict = await authorizePersonalZaloSessionNotice(account, {
+          threadType: input.threadType, threadId: input.threadId, textDigest: input.recheck.textDigest, recheckToken: input.recheck.token,
+        });
+        if (verdict === 'denied') {
+          outcome = 'skipped_access';
+          return;
+        }
+        if (verdict !== 'allowed') {
+          outcome = 'check_unavailable';
+          return;
+        }
+        if (!this.canSendChatbotReply(accountId, instance)) return;
+      }
       if (await busy()) {
         outcome = 'skipped_busy';
         return;
@@ -1054,7 +1076,7 @@ export class ZaloAccountPool {
         outcome = 'skipped_manual';
         return;
       }
-      if (!this.canSendChatbotReply(accountId, instance)) return;
+      if (requestClosed() || !this.canSendChatbotReply(accountId, instance)) return;
       chatbot.guards.echoShield.recordSent(threadKey, input.text);
       chatbot.guards.noticeEchoes.recordSent(threadKey, input.text);
       recordAttempt();

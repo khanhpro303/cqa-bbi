@@ -210,17 +210,20 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		ctx, cancel := context.WithTimeout(c.Request.Context(), personalZaloRequestTimeout)
 		defer cancel()
 		var groupAccess engine.ZaloGroupAccess
-		if enforcePersonalZaloGroupAccess(c, ctx, cfg, req, internbotOnly, preflight, &groupAccess) {
+		if enforcePersonalZaloGroupAccess(c, ctx, req, &groupAccess) {
 			return
 		}
 		internbotBase := c.Request.Context()
 		if req.ThreadType == personalZaloThreadGroup {
 			bindPersonalGroupHistory(&req, &groupAccess)
 			initial := req
-			check := func(checkCtx context.Context, source string) bool {
+			check := func(checkCtx context.Context, source string) (bool, error) {
 				channel := models.Channel{ID: initial.ChannelID, ExternalID: initial.AccountExternalID}
 				latest, allowed, err := personalZaloInternalWorkChannel(checkCtx, channel, initial, source)
-				return err == nil && allowed && groupAccess.StillMatches(checkCtx, latest, initial.ThreadID, initial.SenderID)
+				if err != nil || !allowed {
+					return false, err
+				}
+				return groupAccess.StillMatches(checkCtx, latest, initial.ThreadID, initial.SenderID)
 			}
 			ctx = engine.WithZaloGroupWorkCheck(ctx, check)
 			internbotBase = engine.WithZaloGroupWorkCheck(internbotBase, check)
@@ -301,7 +304,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			return
 		}
 		if !groupAccess.Internal {
-			if err := capturePersonalZaloFollowUpReply(ctx, channel, req); err != nil {
+			if err := capturePersonalZaloFollowUpReply(ctx, channel, req, groupAccess); err != nil {
 				log.Printf("[campaign-follow-up] could not record personal Zalo reply for tenant %s: %v", channel.TenantID, err)
 			}
 
@@ -361,7 +364,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				return
 			}
 		} else if !groupAccess.Internal {
-			identity, err = personalZaloGroupIdentity(ctx, channel, req)
+			identity, err = personalZaloGroupIdentity(channel, req, groupAccess)
 			if err != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_erp_group_unavailable"})
 				return
@@ -446,7 +449,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 					notifyPersonalZaloWorkEvent(ctx, cfg, channel, req, outcome)
 				}
 				if matchErr != nil {
-					c.JSON(http.StatusServiceUnavailable, gin.H{"error": "internal_work_unavailable"})
+					personalZaloRetryTurn(c, "internal_work_unavailable")
 					return
 				}
 				if matched {
@@ -487,7 +490,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 					return
 				}
 				if required || (staffCalled && errors.Is(workErr, engine.ErrInternalWorkPersistence)) {
-					c.JSON(http.StatusServiceUnavailable, gin.H{"error": "internal_work_unavailable"})
+					personalZaloRetryTurn(c, "internal_work_unavailable")
 					return
 				}
 			}
@@ -716,7 +719,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				memory: memory, conversation: conversation, currentText: currentText,
 				reconciliationMode: personalZaloReconciliationChatbot, scopeWait: scopeWaitEligible,
 			})
-			if errors.Is(err, errPersonalZaloReconciliationHandled) {
+			if errors.Is(err, errPersonalZaloReconciliationHandled) || errors.Is(err, errPersonalZaloGroupScopeChanged) {
 				c.Status(http.StatusNoContent)
 				return
 			}
@@ -799,9 +802,14 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		flowErr := err
 		reply = strings.TrimSpace(reply)
 		if !complaintTurn && !handover && !permissionFollowUp && !scopeWaitRequested && reply == "" && !(staffRequest && turn.RunFlow) {
-			personalZaloTrackInternalWork(ctx, cfg, channel, req, "personal_zalo",
+			if _, err := personalZaloTrackInternalWork(ctx, cfg, channel, req, "personal_zalo",
 				personalZaloHandoverScope(channel, req).InternalWorkReference(),
-				personalZaloHandoverHistory(ctx, channel, req), staffAction, personalZaloInternalWorkOptions{handover: staffAction != ""})
+				personalZaloHandoverHistory(ctx, channel, req), staffAction, personalZaloInternalWorkOptions{handover: staffAction != ""}); err != nil && staffRequest {
+				// Staff work retries; a customer's or ambient turn tracks
+				// work best-effort, as on Zalo OA.
+				personalZaloRetryTurn(c, "internal_work_unavailable")
+				return
+			}
 			c.Status(http.StatusNoContent)
 			return
 		}
@@ -834,9 +842,16 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			c.Status(http.StatusNoContent)
 			return
 		}
-		if req.ThreadType == personalZaloThreadGroup && !groupAccess.StillMatches(ctx, latestChannel, req.ThreadID, req.SenderID) {
-			c.Status(http.StatusNoContent)
-			return
+		if req.ThreadType == personalZaloThreadGroup {
+			matches, err := groupAccess.StillMatches(ctx, latestChannel, req.ThreadID, req.SenderID)
+			if err != nil {
+				personalZaloRetryTurn(c, "group_access_unavailable")
+				return
+			}
+			if !matches {
+				c.Status(http.StatusNoContent)
+				return
+			}
 		}
 		if identity.AgentType != "" {
 			latestIdentity, err := personalZaloOrderIdentity(ctx, latestChannel, req)
@@ -961,9 +976,11 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 						(productRequest && personalZaloHasHandoverDestination(latestChannel))})
 			trackedWork = workOutcome.Work
 			hasSavedWork := trackedWork.ID != "" && trackedWork.DisplayRef() != ""
+			// A customer's handover keeps its own fallback reply ("chưa chuyển
+			// được tin này") when its work cannot be saved; staff work retries.
 			if (!hasSavedWork && (requireWork || permissionFollowUp)) ||
 				(staffWork && errors.Is(workErr, engine.ErrInternalWorkPersistence)) {
-				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "internal_work_unavailable"})
+				personalZaloRetryTurn(c, "internal_work_unavailable")
 				return
 			}
 			req.WorkAttachmentNotice = casework.AttachmentNotice(trackedWork, personalZaloWorkAttachments(req))

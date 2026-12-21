@@ -27,10 +27,14 @@ const (
 )
 
 type zaloScopeWaitPayload struct {
-	TenantID, ChannelID, AppID, OAID, GroupID, CRMGroupID, SenderID string
-	MessageIDs                                                      []string
-	SentAtMS                                                        int64
-	GuestSessionID                                                  string `json:",omitempty"`
+	TenantID, ChannelID, AppID, OAID, GroupID, SenderID string
+	MessageIDs                                          []string
+	SentAtMS                                            int64
+	GuestSessionID                                      string `json:",omitempty"`
+	// GroupAccess is the group access the turn arrived under; a group wait
+	// reaches the group only while it still matches
+	// (engine.ZaloScopeWaitGroupAllowed).
+	GroupAccess *engine.ZaloGroupAccess `json:",omitempty"`
 }
 
 // Keep the newest reply signal independently of the bounded OA batch history.
@@ -106,7 +110,7 @@ func RecordZaloOAGroupStaffReply(ctx context.Context, event ZaloWebhookPayload, 
 }
 
 func zaloScopeWaitForEvent(client *asynq.Client, channel models.Channel, creds channels.ZaloOACredentials,
-	group models.CRMGroup, event ZaloWebhookPayload) (zaloScopeWaitPayload, bool) {
+	group models.CRMGroup, access engine.ZaloGroupAccess, event ZaloWebhookPayload) (zaloScopeWaitPayload, bool) {
 	oaID := firstNonBlank(creds.OAId, channel.ExternalID)
 	at, timeOK := strictZaloWebhookTime(event.Timestamp)
 	if client == nil || !event.SignatureVerified || !timeOK || event.Sender.ID == "" ||
@@ -117,10 +121,14 @@ func zaloScopeWaitForEvent(client *asynq.Client, channel models.Channel, creds c
 	if len(ids) == 0 {
 		ids = []string{firstNonBlank(event.Message.MsgID, event.Message.AlternateID)}
 	}
-	return zaloScopeWaitPayload{
+	wait := zaloScopeWaitPayload{
 		TenantID: channel.TenantID, ChannelID: channel.ID, AppID: creds.AppID, OAID: oaID,
-		GroupID: group.ZaloGroupID, CRMGroupID: group.ID, SenderID: event.Sender.ID, MessageIDs: ids, SentAtMS: at.UnixMilli(),
-	}, true
+		GroupID: group.ZaloGroupID, SenderID: event.Sender.ID, MessageIDs: ids, SentAtMS: at.UnixMilli(),
+	}
+	if group.ZaloGroupID != "" {
+		wait.GroupAccess = &access
+	}
+	return wait, true
 }
 
 func enqueueZaloScopeWait(ctx context.Context, client *asynq.Client, wait zaloScopeWaitPayload, turnID string) error {
@@ -159,53 +167,14 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 		if payload.GuestSessionID != "" && payload.GroupID != "" {
 			return asynq.SkipRetry
 		}
-		database := db.DB.WithContext(ctx)
-		var channel models.Channel
-		err := database.Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ? AND auto_reply_enabled = ?",
-			payload.ChannelID, payload.TenantID, "zalo_oa", true, true).Take(&channel).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if payload.GroupID != "" && payload.GroupAccess == nil {
+			// Queued before waits kept their arrival access: it cannot
+			// prove the group still matches the turn, so it stays quiet.
 			return nil
-		}
-		if err != nil {
-			return err
-		}
-		var setting models.AppSetting
-		err = database.Where("tenant_id = ? AND setting_key = ?", payload.TenantID, "chatbot_active").Take(&setting).Error
-		if err == nil && setting.ValuePlain != "true" {
-			return nil
-		}
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		// Older queued guest notices have no activation ID. Only a linked
-		// customer or staff member can receive an unscoped direct notice.
-		if payload.GroupID == "" && payload.GuestSessionID == "" {
-			verified, err := zaloScopeWaitVerifiedDirect(database, payload)
-			if err != nil || !verified {
-				return err
-			}
 		}
 		threadType, recipient := "direct", payload.SenderID
 		if payload.GroupID != "" {
-			access, err := engine.ResolveZaloGroupAccess(ctx, channel, payload.GroupID, payload.SenderID)
-			if err != nil {
-				return err
-			}
-			if !zaloScopeWaitCustomerAllowed(access, payload.CRMGroupID) {
-				return nil
-			}
 			threadType, recipient = "group", payload.GroupID
-		}
-		plain, err := pkg.Decrypt(channel.CredentialsEncrypted, cfg.EncryptionKey)
-		if err != nil {
-			return err
-		}
-		var creds channels.ZaloOACredentials
-		if err := json.Unmarshal(plain, &creds); err != nil {
-			return err
-		}
-		if payload.AppID != creds.AppID || payload.OAID != firstNonBlank(creds.OAId, channel.ExternalID) {
-			return nil
 		}
 		message, err := engine.ResolveZaloScopeWaitMessage(ctx, payload.TenantID)
 		if err != nil {
@@ -230,21 +199,43 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 			}
 			defer engine.ReleaseSessionLock(context.WithoutCancel(ctx), lockKey, token)
 		}
-		replied, err := zaloStaffReplied(ctx, payload.SentAtMS, keys)
-		if err != nil || replied {
+		// The chat is read now, not when the wait started, as on every
+		// surface. Then the guest's session and, last before the send, the
+		// staff reply mark: a reply that lands meanwhile still stops it.
+		still := func(ctx context.Context) (models.Channel, channels.ZaloOACredentials, bool, error) {
+			channel, creds, ok, err := zaloScopeWaitChat(ctx, cfg, payload)
+			if err != nil || !ok {
+				return channel, creds, false, err
+			}
+			if guestKey != "" {
+				sessionID, _, err := readZaloOAGuestSession(ctx, guestKey)
+				if err != nil || sessionID != payload.GuestSessionID {
+					return channel, creds, false, err
+				}
+			}
+			replied, err := zaloStaffReplied(ctx, payload.SentAtMS, keys)
+			return channel, creds, err == nil && !replied, err
+		}
+		channel, creds, ok, err := still(ctx)
+		if err != nil || !ok {
 			return err
 		}
-		if guestKey != "" {
-			sessionID, _, err := readZaloOAGuestSession(ctx, guestKey)
-			if err != nil || sessionID != payload.GuestSessionID {
-				return err
-			}
-		}
 		adapter := zalotoken.NewAdapter(channel.ID, creds, cfg.EncryptionKey)
+		// A send held up by a token refresh asks all of it again first.
+		ctx = channels.WithSendRecheck(ctx, func(ctx context.Context) (bool, error) {
+			_, _, ok, err := still(ctx)
+			return ok, err
+		})
 		if payload.GroupID != "" {
 			_, err = adapter.SendTrackedGroupTextMessage(ctx, payload.GroupID, message)
 		} else {
 			err = adapter.SendTextMessage(ctx, payload.SenderID, message)
+		}
+		if errors.Is(err, channels.ErrSendNoLongerAllowed) {
+			return nil
+		}
+		if errors.Is(err, channels.ErrPartiallySent) {
+			return fmt.Errorf("send the rest of a Zalo scope wait reply: %w: %w", err, asynq.SkipRetry)
 		}
 		if err != nil {
 			return fmt.Errorf("send Zalo scope wait reply: %w", err)
@@ -253,9 +244,62 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 	}
 }
 
-func zaloScopeWaitCustomerAllowed(access engine.ZaloGroupAccess, queuedCRMGroupID string) bool {
-	return access.Allowed && !access.Guest && !access.Staff && !access.Internal &&
-		(queuedCRMGroupID == "" || queuedCRMGroupID == access.CRMGroupID)
+// zaloScopeWaitChat decides, right before the send, whether a delayed
+// "staff will answer" notice may still go out, and through which channel:
+// the OA channel still answers (active, auto-reply on), the tenant's chatbot
+// switch is on, its credentials still name the OA the wait was queued for, a
+// direct notice reaches only a linked customer or staff member (or the guest
+// session it was queued for), and a group notice only while the group still
+// gives the sender the access the turn arrived under
+// (engine.ZaloScopeWaitGroupAllowed). A database error is returned as such.
+func zaloScopeWaitChat(ctx context.Context, cfg *config.Config, payload zaloScopeWaitPayload) (models.Channel, channels.ZaloOACredentials, bool, error) {
+	database := db.DB.WithContext(ctx)
+	var channel models.Channel
+	err := database.Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ? AND auto_reply_enabled = ?",
+		payload.ChannelID, payload.TenantID, "zalo_oa", true, true).Take(&channel).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return models.Channel{}, channels.ZaloOACredentials{}, false, nil
+	}
+	if err != nil {
+		return models.Channel{}, channels.ZaloOACredentials{}, false, err
+	}
+	var setting models.AppSetting
+	err = database.Where("tenant_id = ? AND setting_key = ?", payload.TenantID, "chatbot_active").Take(&setting).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return models.Channel{}, channels.ZaloOACredentials{}, false, err
+	}
+	if err == nil && setting.ValuePlain != "true" {
+		return models.Channel{}, channels.ZaloOACredentials{}, false, nil
+	}
+	// Older queued guest notices have no activation ID. Only a linked
+	// customer or staff member can receive an unscoped direct notice.
+	if payload.GroupID == "" && payload.GuestSessionID == "" {
+		verified, err := zaloScopeWaitVerifiedDirect(database, payload)
+		if err != nil || !verified {
+			return models.Channel{}, channels.ZaloOACredentials{}, false, err
+		}
+	}
+	plain, err := pkg.Decrypt(channel.CredentialsEncrypted, cfg.EncryptionKey)
+	if err != nil {
+		return models.Channel{}, channels.ZaloOACredentials{}, false, err
+	}
+	var creds channels.ZaloOACredentials
+	if err := json.Unmarshal(plain, &creds); err != nil {
+		return models.Channel{}, channels.ZaloOACredentials{}, false, err
+	}
+	if payload.AppID != creds.AppID || payload.OAID != firstNonBlank(creds.OAId, channel.ExternalID) {
+		return models.Channel{}, channels.ZaloOACredentials{}, false, nil
+	}
+	if payload.GroupID != "" {
+		access, err := engine.ResolveZaloGroupAccess(ctx, channel, payload.GroupID, payload.SenderID)
+		if err != nil {
+			return models.Channel{}, channels.ZaloOACredentials{}, false, err
+		}
+		if !engine.ZaloScopeWaitGroupAllowed(payload.GroupAccess, access) {
+			return models.Channel{}, channels.ZaloOACredentials{}, false, nil
+		}
+	}
+	return channel, creds, true, nil
 }
 
 func zaloScopeWaitVerifiedDirect(database *gorm.DB, payload zaloScopeWaitPayload) (bool, error) {

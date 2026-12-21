@@ -8,7 +8,7 @@ const productLookupHeading = "QUY TẮC TRA GIÁ, MÃ SKU VÀ TỒN KHO"
 
 // AddProductLookupInstruction uses the same signed resource and tool grants as ERP.
 func AddProductLookupInstruction(input, prompt string, permissions *GroupPermissionContext, draft bool) (string, string) {
-	if permissions == nil || permissions.GroupGuest || permissions.DryRun {
+	if permissions == nil || permissions.DryRun {
 		return input, prompt
 	}
 	if permissions.AgentType != "public" && permissions.AgentType != "private" {

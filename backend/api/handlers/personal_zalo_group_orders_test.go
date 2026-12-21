@@ -219,6 +219,9 @@ func TestPersonalZaloOrderInternbotPreviewGoesToSupervisor(t *testing.T) {
 		if threadType == personalZaloThreadUser {
 			req.ThreadID = req.SenderID
 			source = "Chat riêng"
+		} else {
+			// The access the group turn arrived with, as the handler binds it.
+			req.groupAccess = &engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "crm", CustomerCodes: []string{"S062"}}
 		}
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)

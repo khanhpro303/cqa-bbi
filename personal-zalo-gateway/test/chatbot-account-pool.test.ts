@@ -581,6 +581,30 @@ test('a persistent delivery authorization outage stops after bounded retries', a
   assert.equal((await pool.healthSnapshot()).failedChatbotTurns, 1);
 });
 
+test('a turn CQA marks as a passing fault is asked again; a plain 503 is not', async (t) => {
+  configureTestChatbot(t);
+  const sendMessage = t.mock.fn(async () => ({ message: { msgId: '7000301' } }));
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url !== 'http://app:8080/api/internal/chatbot/personal-zalo') return directReply({ reply: 'unused' });
+    calls++;
+    return Response.json({ error: 'group_access_unavailable', retry: true }, { status: 503 });
+  });
+  const { listener } = await connectFixture(t, { ownId: '10001', sendMessage });
+
+  await listener.message(directMessage('31004'));
+  assert.equal(calls, 3, 'retried up to the bounded attempts');
+
+  calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    return new Response('unavailable', { status: 503 });
+  });
+  await listener.message(directMessage('31005'));
+  assert.equal(calls, 1);
+  assert.equal(sendMessage.mock.callCount(), 0);
+});
+
 test('restored group reply is discarded when current access is denied', { timeout: 3000 }, async (t) => {
   configureTestChatbot(t);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pzgw-recovery-'));
@@ -1840,6 +1864,76 @@ test('a session-close notice goes to the chat and its echo is not a manual reply
 
   assert.equal(await pool.sendSessionNotice(account.id, { threadType: 'group', threadId: '50005', text: 'Nhóm', idleSince }), 'sent');
   assert.deepEqual(sendMessage.mock.calls[2]?.arguments, ['Nhóm', '50005', 1]);
+});
+
+test('a delayed notice asks CQA again after the rate limiter wait, right before the send', { timeout: 15_000 }, async (t) => {
+  configureTestChatbot(t);
+  const sendMessage = t.mock.fn(async (_text: string, _threadId: string, _type: number) => ({ message: { msgId: '7000101' } }));
+  const { account, pool } = await connectFixture(t, { ownId: '10001', sendMessage });
+  const recheckToken = 'signed-notice-recheck-token-0001';
+  const digest = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
+  let verdict: 'allow' | 'deny' | 'error' = 'allow';
+  const checks: Record<string, unknown>[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(url, 'http://app:8080/api/internal/chatbot/personal-zalo/session-notice');
+    checks.push(JSON.parse(String(init.body)));
+    if (verdict === 'error') return new Response(null, { status: 401 });
+    return verdict === 'allow' ? Response.json({ allowed: true }) : new Response(null, { status: 204 });
+  });
+
+  assert.equal(await pool.sendSessionNotice(account.id, {
+    threadType: 'group', threadId: '50005', text: 'Nhân viên sẽ trả lời', recheck: { token: recheckToken, textDigest: digest('Nhân viên sẽ trả lời') },
+  }), 'sent');
+  assert.equal(checks.length, 1);
+  assert.equal(checks[0].notice_token, recheckToken);
+  assert.equal(checks[0].thread_type, 'group');
+  assert.equal(checks[0].thread_id, '50005');
+  assert.equal(checks[0].text_digest, digest('Nhân viên sẽ trả lời'));
+
+  // The second notice waits for the send interval; the group's access
+  // changes in CQA meanwhile, and the check made after the wait sees it.
+  const waiting = pool.sendSessionNotice(account.id, {
+    threadType: 'group', threadId: '50005', text: 'Nhân viên sẽ trả lời', recheck: { token: recheckToken, textDigest: digest('Nhân viên sẽ trả lời') },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+  assert.equal(checks.length, 1, 'no check before the limiter wait ends');
+  verdict = 'deny';
+  assert.equal(await waiting, 'skipped_access');
+  assert.equal(checks.length, 2);
+
+  // A check that cannot run (CQA down, auth failure, missing route) is not
+  // a "no": nothing is sent and CQA retries the notice. One attempt each.
+  verdict = 'error';
+  assert.equal(await pool.sendSessionNotice(account.id, {
+    threadType: 'user', threadId: '20002', text: 'Hẹn gặp lại', recheck: { token: recheckToken, textDigest: digest('Hẹn gặp lại') },
+  }), 'check_unavailable');
+  assert.equal(checks.length, 3);
+  assert.equal(sendMessage.mock.callCount(), 1);
+});
+
+test('a delayed notice is not sent once CQA stopped waiting, nor on a malformed yes', { timeout: 15_000 }, async (t) => {
+  configureTestChatbot(t);
+  const sendMessage = t.mock.fn(async () => ({ message: { msgId: '7000201' } }));
+  const { account, pool } = await connectFixture(t, { ownId: '10001', sendMessage });
+  const digest = createHash('sha256').update('Nhân viên sẽ trả lời', 'utf8').digest('hex');
+  const recheck = { token: 'signed-notice-recheck-token-0002', textDigest: digest };
+  let checks = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    checks++;
+    return checks === 1 ? Response.json({ allowed: true }) : new Response('{"allowed":', { status: 200 });
+  });
+  const input = { threadType: 'group' as const, threadId: '50005', text: 'Nhân viên sẽ trả lời', recheck };
+  assert.equal(await pool.sendSessionNotice(account.id, input), 'sent');
+
+  // The next notice waits in the limiter; CQA's request closes meanwhile.
+  let closed = false;
+  const waiting = pool.sendSessionNotice(account.id, input, () => closed);
+  closed = true;
+  assert.equal(await waiting, 'unavailable');
+  assert.equal(checks, 1, 'a notice CQA no longer waits for is not checked or sent');
+
+  assert.equal(await pool.sendSessionNotice(account.id, input), 'check_unavailable');
+  assert.equal(sendMessage.mock.callCount(), 1);
 });
 
 test('a session-close notice is skipped after a manual reply or while the chat is busy', { timeout: 5_000 }, async (t) => {

@@ -417,10 +417,6 @@ func UpdateChannel(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_metadata", "details": err.Error()})
 				return
 			}
-			if err := validatePersonalZaloComplaintCustomers(c.Request.Context(), channel, req.Metadata, merged); err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_personal_zalo_chatbot_settings", "details": err.Error()})
-				return
-			}
 			if err := validatePersonalZaloChatbotMetadata(c.Request.Context(), channel, merged); err != nil {
 				code := "invalid_personal_zalo_chatbot_settings"
 				switch {

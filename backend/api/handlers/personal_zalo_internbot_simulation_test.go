@@ -106,11 +106,11 @@ func TestSimulateComplaintKeepsTheWouldBeRecord(t *testing.T) {
 		t.Fatalf("previews = %d", len(previewed))
 	}
 
-	// In a group the bot gets the guest answer, as the real tool gives.
+	// In a group the bot gets the group's case, as the real tool gives.
 	group := *p
-	group.ZaloGroupID, group.GroupGuest = "g1", true
+	group.ZaloGroupID = "g1"
 	body, _ = simulateComplaint(t.Context(), &group, report)
-	if body["action"] != "recorded" || body["case"] != nil || body["note"] != guestNote {
+	if body["action"] != customercases.ActionFollowup || body["case"] == nil {
 		t.Fatalf("group body = %+v", body)
 	}
 
@@ -156,7 +156,7 @@ func TestComplaintToolSimulatesForInternbotMySQL(t *testing.T) {
 	db.DB.Create(&models.Tenant{ID: tenant, Name: "t", Slug: "t-" + tenant[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now})
 	db.DB.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "chatbot_active", ValuePlain: "true", CreatedAt: now, UpdatedAt: now})
 	internbotOn := `{"complaint_cases":true,"chatbot_mode":"internbot","internbot_enabled":true}`
-	if err := db.DB.Create(&models.Channel{ID: channel, TenantID: tenant, ChannelType: "personal_zalo_import", Name: "Zalo", IsActive: true,
+	if err := db.DB.Create(&models.Channel{ID: channel, TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: "100", Name: "Zalo", IsActive: true,
 		CredentialsEncrypted: []byte("x"), Metadata: internbotOn, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -193,9 +193,8 @@ func TestComplaintToolSimulatesForInternbotMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	groupToken := p
-	groupToken.GroupGuest, groupToken.ZaloGroupID = true, group.ZaloGroupID
+	groupToken.ZaloGroupID = group.ZaloGroupID
 	groupToken.ComplaintCRMGroupID, groupToken.ComplaintCustomerCode = group.ID, group.CustomerCode
-	groupToken.CustomerCode = "SENDER"
 	priorPreview := previewComplaint
 	var scoped customercases.Report
 	previewComplaint = func(_ context.Context, report customercases.Report) (customercases.Outcome, error) {
@@ -203,26 +202,61 @@ func TestComplaintToolSimulatesForInternbotMySQL(t *testing.T) {
 		return customercases.Outcome{Action: customercases.ActionCreated}, nil
 	}
 	t.Cleanup(func() { previewComplaint = priorPreview })
+	// A token that carries a mã KH the group does not hold is refused.
+	foreign := groupToken
+	foreign.CustomerCode = "SENDER"
+	if out := call(foreign); !strings.Contains(out, "không còn quyền") {
+		t.Fatalf("a code outside the group was accepted: %s", out)
+	}
 	if out := call(groupToken); !strings.Contains(out, `\"status\":\"success\"`) {
 		t.Fatalf("linked group preview: %s", out)
 	}
-	if scoped.CustomerCode != "KH01" || !scoped.MatchCustomerOnly || scoped.SubjectOnly || scoped.SubjectID != group.ZaloGroupID {
+	if scoped.CustomerCode != "KH01" || !scoped.MatchCustomerOnly || scoped.SubjectID != group.ZaloGroupID {
 		t.Fatalf("preview used the wrong customer or scope: %+v", scoped)
 	}
 	if _, err := takeInternbotSimulations(t.Context(), turn); err != nil {
 		t.Fatal(err)
 	}
+	var sourceChannel models.Channel
+	if err := db.DB.Take(&sourceChannel, "id = ?", channel).Error; err != nil {
+		t.Fatal(err)
+	}
+	request := personalZaloChatbotRequest{TenantID: tenant, ChannelID: channel, ThreadType: personalZaloThreadGroup, ThreadID: group.ZaloGroupID, SenderID: p.ZaloUserID}
+	arrival, err := engine.ResolveZaloGroupAccess(t.Context(), sourceChannel, group.ZaloGroupID, p.ZaloUserID)
+	if err != nil || !arrival.Allowed {
+		t.Fatalf("arrival access: %+v %v", arrival, err)
+	}
+	// A plain draft (no ERP grant, no complaint) signs the group access its
+	// turn arrived under; one without it is never delivered to the group.
+	plain := personalZaloInternbotClaims{IdentityID: "crm-group:" + group.ID, Part: "text", GroupAccess: arrival.Fingerprint()}
+	if allowed, err := authorizePersonalZaloInternbotContent(t.Context(), sourceChannel, request, plain, nil); err != nil || !allowed {
+		t.Fatalf("plain group draft: allowed=%v err=%v", allowed, err)
+	}
+	unsigned := plain
+	unsigned.GroupAccess = ""
+	if allowed, err := authorizePersonalZaloInternbotContent(t.Context(), sourceChannel, request, unsigned, nil); err != nil || allowed {
+		t.Fatalf("group draft without its arrival access: allowed=%v err=%v", allowed, err)
+	}
 	if err := db.DB.Model(&group).Update("customer_code", "KH02").Error; err != nil {
 		t.Fatal(err)
 	}
-	if out := call(groupToken); !strings.Contains(out, "Liên kết khách hàng của nhóm đã thay đổi") {
+	// The group's codes changed on the same CRM record: the plain draft made
+	// under the old codes is no longer delivered.
+	if allowed, err := authorizePersonalZaloInternbotContent(t.Context(), sourceChannel, request, plain, nil); err != nil || allowed {
+		t.Fatalf("plain draft after the group's codes changed: allowed=%v err=%v", allowed, err)
+	}
+	// The group's live mã KH changed: the signed code no longer matches.
+	if out := call(groupToken); !strings.Contains(out, "không còn quyền") {
 		t.Fatalf("stale linked group preview: %s", out)
+	}
+	current, err := engine.ResolveZaloGroupAccess(t.Context(), sourceChannel, group.ZaloGroupID, p.ZaloUserID)
+	if err != nil || !current.Allowed {
+		t.Fatalf("current access: %+v %v", current, err)
 	}
 	claims := personalZaloInternbotClaims{
 		IdentityID: "crm-group:" + group.ID, Part: "text", ComplaintCustomer: personalZaloIdentityDigest("KH01"),
+		GroupAccess: current.Fingerprint(),
 	}
-	sourceChannel := models.Channel{ID: channel, TenantID: tenant}
-	request := personalZaloChatbotRequest{TenantID: tenant, ChannelID: channel, ThreadType: personalZaloThreadGroup, ThreadID: group.ZaloGroupID, SenderID: p.ZaloUserID}
 	if allowed, err := authorizePersonalZaloInternbotContent(t.Context(), sourceChannel, request, claims, nil); err != nil || allowed {
 		t.Fatalf("stale linked group delivery: allowed=%v err=%v", allowed, err)
 	}

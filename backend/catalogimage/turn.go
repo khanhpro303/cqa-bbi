@@ -62,7 +62,7 @@ func digest(parts []string) string {
 }
 
 func permitted(cfg *config.Config, perm *engine.GroupPermissionContext) bool {
-	if perm == nil || perm.ChannelID == "" || perm.TurnID == "" || perm.GroupGuest || db.RedisClient == nil ||
+	if perm == nil || perm.ChannelID == "" || perm.TurnID == "" || db.RedisClient == nil ||
 		!perm.ToolAllowed(agents.ToolSearchProductByImage) || !Configured(cfg, perm.TenantID) {
 		return false
 	}

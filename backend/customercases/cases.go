@@ -86,9 +86,6 @@ type Report struct {
 	SessionID string
 	// TurnID: the chat turn that made the report (bot reports).
 	TurnID string
-	// SubjectOnly: match only the chat's own cases, not others with the same
-	// customer code (a sender in a group they are not a member of).
-	SubjectOnly bool
 	// MatchCustomerOnly keeps a staff report on the configured customer even
 	// if the group has tickets from before its customer mapping changed.
 	MatchCustomerOnly bool
@@ -114,6 +111,90 @@ type Report struct {
 	settings       Settings
 	stream         string
 	materialUpdate bool
+	// groupAccess is the sender's group access the report was filed under
+	// (FileUnderGroup), and groupServing the surface's own check that its
+	// bot still serves the group; Record checks both again where it writes.
+	groupAccess  *engine.ZaloGroupAccess
+	groupServing func(context.Context) (bool, error)
+}
+
+// ErrGroupScopeChanged: the access names no CRM customer group (any more):
+// the group, the sender's role in it or its codes changed, before or after
+// the report was filed under the group, so nothing is written.
+var ErrGroupScopeChanged = errors.New("the group's access changed before the report was saved")
+
+// FileUnderGroup files a report made in a CRM customer group the same way on
+// every surface and path (bot tool, product-defect shortcut; Zalo OA and
+// personal Zalo): the group is the subject and the customer, named as in CRM,
+// under the primary mã KH of the sender's shared group access, and only
+// cases of that mã KH match. The sender stays the reporter. Record saves or
+// replays it only while serving (the surface's own check that the bot which
+// took the turn still serves the group; a database error is returned as an
+// error, never as "no") holds, the channel's cases are on and the shared
+// policy still gives the sender that same access. An access that names no
+// customer group, or a CRM group that no longer holds the chat, is
+// ErrGroupScopeChanged; a database error is returned as such, for the caller
+// to retry.
+func (r *Report) FileUnderGroup(ctx context.Context, access engine.ZaloGroupAccess, zaloGroupID string, serving func(context.Context) (bool, error)) error {
+	if db.DB == nil || serving == nil {
+		return errors.New("filing a group report needs the database and the surface's serving check")
+	}
+	if !access.Allowed || access.Internal || access.CRMGroupID == "" || len(access.CustomerCodes) == 0 || zaloGroupID == "" {
+		return ErrGroupScopeChanged
+	}
+	var group models.CRMGroup
+	err := db.DB.WithContext(ctx).Select("name").Where("id = ? AND tenant_id = ? AND zalo_group_id = ?", access.CRMGroupID, r.TenantID, zaloGroupID).
+		Take(&group).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrGroupScopeChanged
+	}
+	if err != nil {
+		return fmt.Errorf("read the report's CRM group: %w", err)
+	}
+	r.SubjectType, r.SubjectID, r.ZaloGroupID = "group", zaloGroupID, zaloGroupID
+	r.ChatGroup, r.CustomerName = group.Name, group.Name
+	r.CustomerCode, r.MatchCustomerOnly = access.CustomerCodes[0], true
+	r.groupAccess, r.groupServing = &access, serving
+	return nil
+}
+
+// checkGroupScope: a report filed under a group is written only while the
+// surface still serves the group, the channel's cases are on and the shared
+// policy gives the sender the same access (group, role, codes) it was filed
+// under; otherwise ErrGroupScopeChanged. A database error is returned as
+// such, for the caller to retry. The model calls before the write take
+// seconds. The whole channel is loaded: personal Zalo account owners are
+// staff through its metadata.
+func (r Report) checkGroupScope(ctx context.Context) error {
+	if r.groupAccess == nil {
+		return nil
+	}
+	var ch models.Channel
+	err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", r.ChannelID, r.TenantID).Take(&ch).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrGroupScopeChanged
+	}
+	if err != nil {
+		return fmt.Errorf("reload the report's channel: %w", err)
+	}
+	if !EnabledFor(ch.Metadata) {
+		return ErrGroupScopeChanged
+	}
+	serving, err := r.groupServing(ctx)
+	if err != nil {
+		return fmt.Errorf("check the bot still serves the group: %w", err)
+	}
+	if !serving {
+		return ErrGroupScopeChanged
+	}
+	current, err := engine.ResolveZaloGroupAccess(ctx, ch, r.ZaloGroupID, r.ZaloUserID)
+	if err != nil {
+		return fmt.Errorf("resolve the group's access: %w", err)
+	}
+	if !r.groupAccess.Matches(current) {
+		return ErrGroupScopeChanged
+	}
+	return nil
 }
 
 // Outcome is what Report did.
@@ -188,7 +269,14 @@ func Record(ctx context.Context, r Report) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
-	if !r.Retry || r.TurnID == "" || !hasPriorTurnOutcome(ctx, r.TenantID, r.TurnID) {
+	retried := r.Retry && r.TurnID != ""
+	saved := false
+	if retried {
+		if _, saved, err = priorTurnOutcome(ctx, r.TenantID, r.TurnID); err != nil {
+			return Outcome{}, fmt.Errorf("read the turn's saved report: %w", err)
+		}
+	}
+	if !saved {
 		// Named before the lock: the model call must not hold other
 		// reports of the same chat. A replay keeps what it saved.
 		r = nameReport(ctx, r)
@@ -202,8 +290,31 @@ func Record(ctx context.Context, r Report) (Outcome, error) {
 	defer unlock()
 	var out Outcome
 	var replayed bool
-	if r.Retry && r.TurnID != "" {
-		out, replayed = priorTurnOutcome(ctx, r.TenantID, r.TurnID)
+	if retried {
+		// A turn whose saved report cannot be read is retried, never
+		// written a second time.
+		if out, replayed, err = priorTurnOutcome(ctx, r.TenantID, r.TurnID); err != nil {
+			return Outcome{}, fmt.Errorf("read the turn's saved report: %w", err)
+		}
+	}
+	if replayed {
+		// A failed check is an error to retry, never a scope change.
+		inScope, err := replayInScope(ctx, r, out.Case.ID)
+		if err != nil {
+			return Outcome{}, fmt.Errorf("check the replayed case's scope: %w", err)
+		}
+		if !inScope && r.groupAccess != nil {
+			// The saved case is from the group's earlier scope (another
+			// customer, or another group reusing the turn id): every
+			// surface treats it as the group's scope having changed.
+			return Outcome{}, fmt.Errorf("%w: %w", ErrGroupScopeChanged, errReplayOutOfScope)
+		}
+		if !inScope {
+			return Outcome{}, errReplayOutOfScope
+		}
+		if err := r.checkGroupScope(ctx); err != nil {
+			return Outcome{}, err
+		}
 	}
 	if !replayed {
 		out, err = decideAndWrite(ctx, r)
@@ -324,12 +435,6 @@ func nameReport(ctx context.Context, r Report) Report {
 	return r
 }
 
-// hasPriorTurnOutcome reports whether a retried turn already saved a report.
-func hasPriorTurnOutcome(ctx context.Context, tenantID, turnID string) bool {
-	_, ok := priorTurnOutcome(ctx, tenantID, turnID)
-	return ok
-}
-
 // decideAndWrite matches the report against the candidates and writes it,
 // under the report's lock.
 func decideAndWrite(ctx context.Context, r Report) (Outcome, error) {
@@ -350,6 +455,10 @@ func decideAndWrite(ctx context.Context, r Report) (Outcome, error) {
 		}
 		matched, out.Reason, r.stream = d.Index, d.Reason, d.Stream
 		r.materialUpdate = d.MaterialUpdate
+	}
+	// After the naming and decision models, right before the write.
+	if err := r.checkGroupScope(ctx); err != nil {
+		return Outcome{}, err
 	}
 	if matched >= 0 {
 		saved, err := join(ctx, candidates[matched].ID, r)
@@ -384,6 +493,15 @@ func candidateCases(ctx context.Context, tenantID, channelID, subjectType, subje
 }
 
 func scopedComplaintCandidates(tx *gorm.DB, tenantID, channelID, subjectType, subjectID, customerCode string, window time.Duration, matchCustomerOnly bool) *gorm.DB {
+	return complaintScope(tx, tenantID, channelID, subjectType, subjectID, customerCode, matchCustomerOnly).
+		Where("(status IN ? OR (status = ? AND resolved_at > ?))",
+			[]string{StatusOpen, StatusInProgress}, StatusResolved, time.Now().Add(-window))
+}
+
+// complaintScope is every case a chat's report may see or join, whatever
+// its status: the bot's case list, the candidates and a replayed turn all
+// stay inside it.
+func complaintScope(tx *gorm.DB, tenantID, channelID, subjectType, subjectID, customerCode string, matchCustomerOnly bool) *gorm.DB {
 	q := tx.Model(&models.CustomerCase{}).Where("tenant_id = ? AND case_kind = ?", tenantID, CaseKindComplaint)
 	if subjectType == "group" && channelID != "" {
 		// Zalo group IDs are channel scoped. A group report can only update
@@ -402,8 +520,20 @@ func scopedComplaintCandidates(tx *gorm.DB, tenantID, channelID, subjectType, su
 	} else {
 		q = q.Where("subject_type = ? AND subject_id = ?", subjectType, subjectID)
 	}
-	return q.Where("(status IN ? OR (status = ? AND resolved_at > ?))",
-		[]string{StatusOpen, StatusInProgress}, StatusResolved, time.Now().Add(-window))
+	return q
+}
+
+// errReplayOutOfScope: a retried turn's saved case is not the chat's
+// any more (its customer changed, or it predates the chat's current scope).
+var errReplayOutOfScope = errors.New("retried complaint turn is outside the chat's scope")
+
+// replayInScope reports whether a retried turn's saved case is still one the
+// report's chat may see. A replay never shows another chat's or customer's case.
+func replayInScope(ctx context.Context, r Report, caseID string) (bool, error) {
+	var n int64
+	err := complaintScope(db.DB.WithContext(ctx), r.TenantID, r.ChannelID, r.SubjectType, r.SubjectID, r.CustomerCode, r.MatchCustomerOnly).
+		Where("id = ?", caseID).Count(&n).Error
+	return n == 1, err
 }
 
 // OpenCases returns the chat's (or the customer code's) cases that still
@@ -461,21 +591,29 @@ func LookupComplaintTurn(ctx context.Context, tenantID, turnID string) (Complain
 
 // priorTurnOutcome is what a turn already recorded (its latest report), for
 // a retried message: the retry must not open or follow up a case again.
-func priorTurnOutcome(ctx context.Context, tenantID, turnID string) (Outcome, bool) {
+func priorTurnOutcome(ctx context.Context, tenantID, turnID string) (Outcome, bool, error) {
 	var ev models.CustomerCaseEvent
-	if err := db.DB.WithContext(ctx).Model(&models.CustomerCaseEvent{}).
+	err := db.DB.WithContext(ctx).Model(&models.CustomerCaseEvent{}).
 		Select("customer_case_events.*").
 		Joins("JOIN customer_cases ON customer_cases.id = customer_case_events.case_id").
 		Where("customer_case_events.tenant_id = ? AND customer_case_events.turn_id = ? AND customer_case_events.actor = ? AND customer_cases.case_kind = ?",
 			tenantID, turnID, SourceBot, CaseKindComplaint).
-		Order("customer_case_events.created_at DESC").First(&ev).Error; err != nil {
-		return Outcome{}, false
+		Order("customer_case_events.created_at DESC").First(&ev).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return Outcome{}, false, nil
+	}
+	if err != nil {
+		return Outcome{}, false, err
 	}
 	var c models.CustomerCase
-	if err := db.DB.WithContext(ctx).Where("id = ? AND case_kind = ?", ev.CaseID, CaseKindComplaint).First(&c).Error; err != nil {
-		return Outcome{}, false
+	err = db.DB.WithContext(ctx).Where("id = ? AND case_kind = ?", ev.CaseID, CaseKindComplaint).First(&c).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return Outcome{}, false, nil
 	}
-	return complaintEventOutcome(c, ev, true), true
+	if err != nil {
+		return Outcome{}, false, err
+	}
+	return complaintEventOutcome(c, ev, true), true, nil
 }
 
 // caseNotified reports whether staff were told about the case's current
@@ -507,7 +645,7 @@ func create(ctx context.Context, r Report) (models.CustomerCase, string, error) 
 		SubjectType: r.SubjectType, SubjectID: r.SubjectID, ZaloUserID: r.ZaloUserID, ZaloGroupID: r.ZaloGroupID,
 		ReporterName: truncate(r.ReporterName, 250), CustomerName: truncate(r.CustomerName, 250), CustomerCode: truncate(r.CustomerCode, 60),
 		Type: r.Type, Severity: r.Severity, Title: r.Title, Detail: r.Detail, Evidence: r.Evidence,
-		Images: "[]", Status: StatusOpen, Source: r.Source, OpenedSessionID: r.SessionID, Private: r.SubjectOnly,
+		Images: "[]", Status: StatusOpen, Source: r.Source, OpenedSessionID: r.SessionID,
 		Stream:    r.stream,
 		CreatedAt: now, UpdatedAt: now,
 	}

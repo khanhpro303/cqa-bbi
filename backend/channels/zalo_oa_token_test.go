@@ -147,3 +147,121 @@ func TestStoreRotationFailureSurfacesReauthError(t *testing.T) {
 		t.Fatalf("expected reauth error to propagate, got %v", err)
 	}
 }
+
+func TestResendAfterTokenRefreshAsksTheCallersCheckAgain(t *testing.T) {
+	cases := []struct {
+		name      string
+		allowed   bool
+		checkErr  error
+		wantSends int
+		wantErr   error
+		checks    int
+	}{
+		{"still allowed", true, nil, 2, nil, 1},
+		{"chat changed during the refresh", false, nil, 1, ErrSendNoLongerAllowed, 1},
+		{"check unreadable", false, errors.New("db down"), 1, nil, len(recheckRetryWaits)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeTokenStore{pair: ZaloTokenPair{AccessToken: "fresh", RefreshToken: "fresh-r"}}
+			sends := 0
+			adapter := newTestZaloAdapter(ZaloOACredentials{AccessToken: "expired"}, func(r *http.Request) (*http.Response, error) {
+				sends++
+				if sends == 1 {
+					return jsonResponse(`{"error":-216,"message":"Access token is invalid"}`), nil
+				}
+				return jsonResponse(`{"error":0,"data":{"group_id":"g1","message_id":"m1"}}`), nil
+			})
+			adapter.SetTokenStore(store)
+			checks := 0
+			ctx := WithSendRecheck(context.Background(), func(context.Context) (bool, error) {
+				checks++
+				return tc.allowed, tc.checkErr
+			})
+
+			err := adapter.SendGroupMessage(ctx, "g1", "xin chào")
+
+			if sends != tc.wantSends || checks != tc.checks {
+				t.Fatalf("sends=%d checks=%d, want sends=%d checks=%d", sends, checks, tc.wantSends, tc.checks)
+			}
+			switch {
+			case tc.checkErr != nil:
+				if !errors.Is(err, tc.checkErr) || errors.Is(err, ErrSendNoLongerAllowed) {
+					t.Fatalf("an unreadable check must surface as its error, got %v", err)
+				}
+			case tc.wantErr != nil:
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("got %v, want %v", err, tc.wantErr)
+				}
+			case err != nil:
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestSendWithoutRefreshDoesNotRunTheCheck(t *testing.T) {
+	adapter := newTestZaloAdapter(ZaloOACredentials{AccessToken: "ok"}, func(r *http.Request) (*http.Response, error) {
+		return jsonResponse(`{"error":0,"data":{"group_id":"g1","message_id":"m1"}}`), nil
+	})
+	ctx := WithSendRecheck(context.Background(), func(context.Context) (bool, error) {
+		t.Fatal("the caller already checked right before this send")
+		return false, nil
+	})
+	if err := adapter.SendGroupMessage(ctx, "g1", "xin chào"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// A long reply whose later chunk is stopped by the recheck reports a partial
+// send: the caller must not retry it and send the first chunk again.
+func TestLongReplyStoppedMidwayIsReportedAsPartial(t *testing.T) {
+	store := &fakeTokenStore{pair: ZaloTokenPair{AccessToken: "fresh", RefreshToken: "fresh-r"}}
+	sends := 0
+	adapter := newTestZaloAdapter(ZaloOACredentials{AccessToken: "expired"}, func(r *http.Request) (*http.Response, error) {
+		sends++
+		if sends == 2 {
+			return jsonResponse(`{"error":-216,"message":"Access token is invalid"}`), nil
+		}
+		return jsonResponse(`{"error":0,"data":{"group_id":"g1","message_id":"m1"}}`), nil
+	})
+	adapter.SetTokenStore(store)
+	ctx := WithSendRecheck(context.Background(), func(context.Context) (bool, error) { return false, nil })
+
+	err := adapter.SendGroupMessage(ctx, "g1", strings.Repeat("dài ", zaloMaxTextRunes/2))
+
+	if !errors.Is(err, ErrPartiallySent) || !errors.Is(err, ErrSendNoLongerAllowed) || sends != 2 {
+		t.Fatalf("err=%v sends=%d", err, sends)
+	}
+}
+
+// A passing fault in the check is asked again: a long reply already partly
+// in the chat is finished, not cut off.
+func TestPassingRecheckFaultDoesNotCutOffAReply(t *testing.T) {
+	store := &fakeTokenStore{pair: ZaloTokenPair{AccessToken: "fresh", RefreshToken: "fresh-r"}}
+	sends := 0
+	adapter := newTestZaloAdapter(ZaloOACredentials{AccessToken: "expired"}, func(r *http.Request) (*http.Response, error) {
+		sends++
+		if sends == 2 {
+			return jsonResponse(`{"error":-216,"message":"Access token is invalid"}`), nil
+		}
+		return jsonResponse(`{"error":0,"data":{"group_id":"g1","message_id":"m1"}}`), nil
+	})
+	adapter.SetTokenStore(store)
+	checks := 0
+	ctx := WithSendRecheck(context.Background(), func(context.Context) (bool, error) {
+		checks++
+		if checks == 1 {
+			return false, errors.New("db blip")
+		}
+		return true, nil
+	})
+	text := strings.Repeat("dài ", zaloMaxTextRunes/2)
+	chunks := len(chunkMessageText(text, zaloMaxTextRunes))
+
+	err := adapter.SendGroupMessage(ctx, "g1", text)
+
+	if err != nil || checks != 2 || sends != chunks+1 {
+		t.Fatalf("err=%v checks=%d sends=%d chunks=%d", err, checks, sends, chunks)
+	}
+}

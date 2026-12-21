@@ -2,6 +2,11 @@ package workers
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -11,6 +16,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
 )
 
 func TestCurrentOAGroupOrderDraftAllowedMySQL(t *testing.T) {
@@ -46,10 +52,12 @@ func TestCurrentOAGroupOrderDraftAllowedMySQL(t *testing.T) {
 	}
 	draft := &models.OrderAction{ID: pkg.NewUUID(), Kind: orderactions.KindCreate, TenantID: tenant,
 		ChannelID: channel.ID, ZaloUserID: customer.ZaloUserID, ZaloGroupID: group.ZaloGroupID, CustomerCode: code}
+	// A confirmation arriving now carries the sender's access as it is now.
 	assert := func(want bool, label string) {
 		t.Helper()
-		if got := currentOAGroupOrderDraftAllowed(context.Background(), channel, draft); got != want {
-			t.Fatalf("%s: allowed=%t, want %t", label, got, want)
+		arrival, _ := engine.ResolveZaloGroupAccess(t.Context(), channel, group.ZaloGroupID, customer.ZaloUserID)
+		if got, err := currentOAGroupOrderDraftAllowed(context.Background(), channel, draft, arrival); err != nil || got != want {
+			t.Fatalf("%s: allowed=%t err=%v, want %t", label, got, err, want)
 		}
 	}
 	timeout := func(want bool) {
@@ -70,8 +78,8 @@ func TestCurrentOAGroupOrderDraftAllowedMySQL(t *testing.T) {
 	}
 	engine.LimitZaloGroupResources(&grant)
 	grant.ZaloGroupID, grant.ZaloUserID = group.ZaloGroupID, customer.ZaloUserID
-	if !currentOAGroupReplyAllowed(t.Context(), channel, original, &grant) {
-		t.Fatal("current reply denied")
+	if allowed, err := currentOAGroupReplyAllowed(t.Context(), channel, original, &grant); err != nil || !allowed {
+		t.Fatalf("current reply denied: %v", err)
 	}
 	for _, kind := range []string{orderactions.KindCreate, orderactions.KindUpdate, orderactions.KindCancel, orderactions.KindApprove, orderactions.KindUnapprove} {
 		draft.Kind = kind
@@ -84,14 +92,34 @@ func TestCurrentOAGroupOrderDraftAllowedMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	assert(false, "write permission revoked")
-	if currentOAGroupReplyAllowed(t.Context(), channel, original, &grant) {
-		t.Fatal("reply retained revoked ERP permissions")
+	if allowed, err := currentOAGroupReplyAllowed(t.Context(), channel, original, &grant); err != nil || allowed {
+		t.Fatalf("reply retained revoked ERP permissions: %v", err)
 	}
 	draft.Kind = orderactions.KindUpdate
 	assert(true, "unrelated write permission remains")
 	draft.Kind = orderactions.KindCreate
 	if err := testDB.Model(&models.ERPEndpoint{}).Where("tenant_id = ? AND group_id = ? AND resource = ?", tenant, group.ID, orderactions.ResourceOrderCreate).
 		Update("is_enabled", true).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// The group's codes change after the confirmation arrived and before the
+	// write: the confirmation's authority is gone even if the draft's code
+	// is still among them.
+	arrival, err := engine.ResolveZaloGroupAccess(t.Context(), channel, group.ZaloGroupID, customer.ZaloUserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := currentOAGroupOrderDraftAllowed(t.Context(), channel, draft, arrival); err != nil || !ok {
+		t.Fatalf("confirmation arriving now: %v", err)
+	}
+	if _, err := db.SetGroupCustomerCodes(testDB, tenant, group.ID, []string{"OTHER", code}, "OTHER"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := currentOAGroupOrderDraftAllowed(t.Context(), channel, draft, arrival); err != nil || ok {
+		t.Fatalf("a confirmation kept the authority it arrived with across a CRM edit (err=%v)", err)
+	}
+	if _, err := db.SetGroupCustomerCodes(testDB, tenant, group.ID, []string{code}, code); err != nil {
 		t.Fatal(err)
 	}
 
@@ -122,14 +150,58 @@ func TestCurrentOAGroupOrderDraftAllowedMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Verification is not the group role: whoever is not staff writes as the
+	// group's customer, so a rejected customer's draft stays deliverable.
 	if err := testDB.Model(&customer).Update("status", "rejected").Error; err != nil {
 		t.Fatal(err)
 	}
-	assert(false, "sender revoked")
-	timeout(false)
+	assert(true, "sender verification does not change the group role")
+	timeout(true)
 	if err := testDB.Model(&customer).Update("status", "approved").Error; err != nil {
 		t.Fatal(err)
 	}
+	// A sender who became staff no longer writes as the customer.
+	staff := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, ZaloUserID: customer.ZaloUserID, Status: "active"}
+	if err := testDB.Create(&staff).Error; err != nil {
+		t.Fatal(err)
+	}
+	assert(false, "sender became staff")
+	timeout(false)
+	if err := testDB.Delete(&staff).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// The ERP switch cannot be read (a database error): the draft check and
+	// the payment report say so, never "ERP off", which would decline the
+	// draft or drop the report.
+	const failSwitch = "test:fail-erp-switch-read"
+	var switchDown atomic.Bool
+	if err := testDB.Callback().Query().After("gorm:query").Register(failSwitch, func(q *gorm.DB) {
+		if switchDown.Load() && q.Statement.Table == "app_settings" && strings.Contains(fmt.Sprint(q.Statement.Vars), "erp_integration_active") {
+			_ = q.AddError(errors.New("injected ERP switch read failure"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = testDB.Callback().Query().Remove(failSwitch) })
+	arrival, err = engine.ResolveZaloGroupAccess(t.Context(), channel, group.ZaloGroupID, customer.ZaloUserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	switchDown.Store(true)
+	if ok, err := currentOAGroupOrderDraftAllowed(t.Context(), channel, draft, arrival); err == nil || ok {
+		t.Fatalf("an unreadable ERP switch answered allowed=%t err=%v", ok, err)
+	}
+	report := ZaloWebhookPayload{EventName: "user_send_group_text", Timestamp: strconv.FormatInt(time.Now().UnixMilli(), 10), SignatureVerified: true}
+	report.Sender.ID, report.Recipient.ID = customer.ZaloUserID, group.ZaloGroupID
+	report.Message.MsgID, report.Message.Text = "payment-report", "đã thanh toán"
+	chat := orderactions.PaymentReportChat{TenantID: tenant, ChannelID: channel.ID, WorkKey: "work", SenderID: customer.ZaloUserID,
+		GroupID: group.ZaloGroupID, CRMGroupID: group.ID, CustomerCodes: []string{code}}
+	if reply, handled := readOAOrderPaymentReport(t.Context(), chat, report, code, ""); !handled || reply != orderactions.PaymentCheckUnavailable {
+		t.Fatalf("payment report with an unreadable ERP switch: reply=%q handled=%t", reply, handled)
+	}
+	switchDown.Store(false)
+	assert(true, "ERP switch readable again")
 
 	if err := testDB.Model(&channel).Update("auto_reply_enabled", false).Error; err != nil {
 		t.Fatal(err)

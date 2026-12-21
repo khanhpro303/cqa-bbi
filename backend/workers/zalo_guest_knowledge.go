@@ -172,7 +172,7 @@ func handleZaloOAGuestKnowledge(
 		prompt = strings.TrimSpace(prompt + "\n\n" + engine.TaskPromptText(channel.TenantID, engine.PromptUnansweredHandover) +
 			"\n\nPhiên khách OA: nếu câu hỏi rõ nhưng tài liệu không đủ căn cứ, chỉ trả đúng marker " + engine.HumanReviewMarker + " trên một dòng; không tự suy đoán.")
 	}
-	scopeWait, canWaitForStaff := zaloScopeWaitForEvent(queue, channel, creds, models.CRMGroup{}, payload)
+	scopeWait, canWaitForStaff := zaloScopeWaitForEvent(queue, channel, creds, models.CRMGroup{}, engine.ZaloGroupAccess{}, payload)
 	if canWaitForStaff {
 		scopeWait.GuestSessionID = sessionID
 		prompt = strings.TrimSpace(prompt + "\n\n" + engine.ZaloScopeWaitGuide)

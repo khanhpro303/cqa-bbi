@@ -29,10 +29,10 @@ func TestERPMCPUndispatchedOrders(t *testing.T) {
 	]`
 	const pending = `"status_filter":"not_dispatched"`
 	for _, tc := range []struct {
-		name, args, wantError  string
-		personal, draft, guest bool
-		cloudifyResult         string
-		wantCodes, wantOrders  []string
+		name, args, wantError string
+		personal, draft       bool
+		cloudifyResult        string
+		wantCodes, wantOrders []string
 	}{
 		{name: "OA", args: pending, cloudifyResult: fixtureRows, wantCodes: []string{"S062", "LS22"}, wantOrders: []string{"DHWS900003", "DHWS900002", "DHWS900001", "DHWS900009"}},
 		{name: "personal Zalo", args: pending, personal: true, cloudifyResult: fixtureRows, wantCodes: []string{"S062", "LS22"}, wantOrders: []string{"DHWS900003", "DHWS900002", "DHWS900001", "DHWS900009"}},
@@ -41,7 +41,6 @@ func TestERPMCPUndispatchedOrders(t *testing.T) {
 		{name: "empty result", args: pending, cloudifyResult: "[]", wantCodes: []string{"S062", "LS22"}},
 		{name: "unavailable result", args: pending, cloudifyResult: "null", wantCodes: []string{"S062", "LS22"}, wantError: "erp_data_unavailable"},
 		{name: "foreign account", args: pending + `,"customer_code":"S999"`, wantError: "forbidden_scope"},
-		{name: "unverified group sender", args: pending, guest: true, wantError: "forbidden_scope"},
 		{name: "invalid filter", args: `"status_filter":"typo"`, wantError: "invalid_order_status_filter"},
 		{name: "conflicting order code", args: pending + `,"search":"DHWS123456"`, wantError: "invalid_order_status_filter"},
 	} {
@@ -49,7 +48,7 @@ func TestERPMCPUndispatchedOrders(t *testing.T) {
 			permissions := engine.GroupPermissionContext{
 				TenantID: stockFixtureTenant, AgentType: "public", ZaloUserID: "undispatched-test",
 				CustomerCode: "S062", CustomerCodes: []string{"S062 - Shop", "LS22 - Store"},
-				AgentKey: "sales", AgentTools: []string{"lookup_order"}, PersonalZalo: tc.personal, GroupGuest: tc.guest,
+				AgentKey: "sales", AgentTools: []string{"lookup_order"}, PersonalZalo: tc.personal,
 				Groups: []engine.GroupPermission{{GroupID: "group", Resources: []engine.ResourcePermission{
 					{Resource: "orders", IsEnabled: true, ScopeType: "own"},
 				}}},

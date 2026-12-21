@@ -38,10 +38,9 @@ const (
 	groupLogMaxRecent  = 12
 	groupLogMaxChars   = 500
 
-	groupRoleCustomer   = "khách"
-	groupRoleStaff      = "nhân viên"
-	groupRoleUnverified = "chưa xác thực"
-	groupRoleBot        = "bot"
+	groupRoleCustomer = "khách"
+	groupRoleStaff    = "nhân viên"
+	groupRoleBot      = "bot"
 )
 
 // groupLine is one message in a group's short log.
@@ -60,16 +59,13 @@ func groupAssistantOn(meta ChannelMetadata, zaloGroupID string, isCRMGroup bool,
 	return meta.GroupAssistant && zaloGroupID != "" && isCRMGroup && strings.TrimSpace(groupCustomerCode) != ""
 }
 
-// groupSpeaker labels the sender of a group message.
-func groupSpeaker(isWhitelisted, isCustomer bool, staffName, customerName string) (name, role string) {
-	switch {
-	case isCustomer:
+// groupSpeaker labels the sender of a group message. In a customer group
+// whoever is not staff writes as the group's customer.
+func groupSpeaker(isCustomer bool, staffName, customerName string) (name, role string) {
+	if isCustomer {
 		return firstNonBlank(customerName, "Khách"), groupRoleCustomer
-	case isWhitelisted:
-		return firstNonBlank(staffName, "Nhân viên"), groupRoleStaff
-	default:
-		return "Thành viên nhóm", groupRoleUnverified
 	}
+	return firstNonBlank(staffName, "Nhân viên"), groupRoleStaff
 }
 
 func firstNonBlank(values ...string) string {

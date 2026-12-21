@@ -15,7 +15,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
-	"gorm.io/gorm"
 )
 
 const (
@@ -122,42 +121,21 @@ func personalZaloCurrentSpeaker(req personalZaloChatbotRequest, staff bool) stri
 	return speaker
 }
 
-// isPersonalZaloGroupStaff tells whether a group sender is one of our staff:
-// a CQA member who owns the Zalo account, or a person an admin linked to a
-// whitelist profile for this account ("Xác thực người dùng chatbot" on the
-// channel page). Zalo OA user IDs are scoped to the OA, so an OA whitelist ID
-// never equals the same person's personal Zalo ID; only the link maps them.
+// isPersonalZaloGroupStaff tells whether a group sender is one of our staff,
+// by the one staff definition every surface uses (engine.ZaloStaffID): a
+// whitelisted or linked staff profile, or the owner of one of the channel's
+// Zalo accounts writing from it. Zalo OA user IDs are scoped to the OA, so an
+// OA whitelist ID never equals the same person's personal Zalo ID; only the
+// link maps them.
 func isPersonalZaloGroupStaff(ctx context.Context, channel models.Channel, senderID string) (bool, error) {
-	owners, err := decodePersonalZaloAccountOwners(channel.Metadata)
-	if err != nil {
-		return false, err
-	}
-	for _, owner := range owners {
-		if owner.AccountExternalID != senderID || owner.UserID == "" {
-			continue
-		}
-		var member models.UserTenant
-		err := db.DB.WithContext(ctx).Select("user_id").
-			Where("tenant_id = ? AND user_id = ?", channel.TenantID, owner.UserID).Take(&member).Error
-		if err == nil {
-			return true, nil
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return false, err
-		}
-		break // A former member can still hold a staff link.
-	}
-	// The link is stored for the sender's 1:1 identity on this account. A
-	// customer link alone grants nothing in a group.
-	direct := personalZaloChatbotRequest{TenantID: channel.TenantID, ChannelID: channel.ID,
-		AccountExternalID: channel.ExternalID, ThreadType: personalZaloThreadUser, ThreadID: senderID, SenderID: senderID}
-	identity, err := resolvePersonalZaloERPIdentity(ctx, channel, direct)
-	return identity.AgentType == "private", err
+	staff, err := engine.ZaloStaffID(ctx, channel, senderID)
+	return staff != "", err
 }
 
 func personalZaloGroupSpeaker(req personalZaloChatbotRequest, staff bool) string {
 	person := sha256.Sum256([]byte(personalZaloLegacyFlowScope(req) + "\x00" + req.SenderID))
-	role := "chưa xác thực"
+	// Whoever is not staff writes as the group's customer, as on the OA.
+	role := "khách"
 	if staff {
 		role = "nhân viên"
 	}

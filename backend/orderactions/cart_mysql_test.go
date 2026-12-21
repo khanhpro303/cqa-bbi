@@ -72,7 +72,7 @@ func TestCartLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	writer := &fakeWriter{response: `{"code":200,"message":"Success","data":{"id":25470,"MA_HOA_DON":"CQA-261119-ABCDEF"}}`}
-	outcome, err := Commit(ctx, confirm.ID, "u", writer)
+	outcome, err := Commit(ctx, confirm.ID, "u", writer, allowCommit)
 	if err != nil || outcome.Status != StatusDone || !strings.Contains(outcome.Message, "Đã lên đơn CQA-261119-ABCDEF") || !strings.Contains(outcome.Message, "5.330.000đ") {
 		t.Fatalf("commit: %+v %v", outcome, err)
 	}
@@ -125,7 +125,7 @@ func TestCartFailedCommitKeepsCart(t *testing.T) {
 	if err := Save(ctx, action); err != nil {
 		t.Fatal(err)
 	}
-	outcome, _ := Commit(ctx, action.ID, "u", &fakeWriter{err: errors.New("connection reset")})
+	outcome, _ := Commit(ctx, action.ID, "u", &fakeWriter{err: errors.New("connection reset")}, allowCommit)
 	if outcome.Status != StatusUnknown {
 		t.Fatalf("outcome %+v", outcome)
 	}

@@ -38,7 +38,6 @@ export interface PersonalZaloGroupSettings extends CampaignAlerts {
   complaint_fallback_group_id: string
   complaint_fallback_personal_zalo_group_id: string
   complaint_streams: ComplaintStream[]
-  complaint_group_customers: Record<string, string>
   internal_work_alerts: InternalWorkAlertSettings
 }
 
@@ -82,22 +81,6 @@ export interface PersonalZaloHandoverGroup {
   } | null
 }
 
-export function readComplaintGroupCustomers(value: unknown): Record<string, string> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
-  return Object.fromEntries(Object.entries(value).flatMap(([conversationID, customerCode]) => {
-    const normalizedID = conversationID.trim()
-    const normalizedCode = typeof customerCode === 'string' ? customerCode.trim() : ''
-    return normalizedID && normalizedCode ? [[normalizedID, normalizedCode]] : []
-  }))
-}
-
-function complaintGroupCustomersPatch(value: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(Object.entries(value).flatMap(([conversationID, customerCode]) => {
-    const normalizedID = conversationID.trim()
-    return normalizedID && typeof customerCode === 'string' ? [[normalizedID, customerCode.trim()]] : []
-  }))
-}
-
 export function readPersonalZaloGroupSettings(metadata: Record<string, unknown> = {}): PersonalZaloGroupSettings {
   return {
     ...readCampaignAlerts(metadata),
@@ -128,7 +111,6 @@ export function readPersonalZaloGroupSettings(metadata: Record<string, unknown> 
     complaint_fallback_personal_zalo_group_id: typeof metadata.complaint_fallback_personal_zalo_group_id === 'string'
       ? metadata.complaint_fallback_personal_zalo_group_id : '',
     complaint_streams: readComplaintStreams(metadata.complaint_streams),
-    complaint_group_customers: readComplaintGroupCustomers(metadata.complaint_group_customers),
     internal_work_alerts: readInternalWorkAlertSettings(metadata.internal_work_alerts),
   }
 }
@@ -159,7 +141,6 @@ export function personalZaloGroupSettingsPatch(settings: PersonalZaloGroupSettin
     complaint_fallback_group_id: settings.complaint_fallback_group_id || '',
     complaint_fallback_personal_zalo_group_id: settings.complaint_fallback_personal_zalo_group_id || '',
     complaint_streams: normalizeStreams(settings.complaint_streams),
-    complaint_group_customers: complaintGroupCustomersPatch(settings.complaint_group_customers),
     internal_work_alerts: normalizeInternalWorkAlertSettings(settings.internal_work_alerts),
   }
 }

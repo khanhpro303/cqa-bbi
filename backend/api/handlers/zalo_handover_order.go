@@ -100,7 +100,7 @@ func zaloHandoverReadGrant(tenantID, agentToken, permissionToken string) (*engin
 	}
 	permissions, err := engine.VerifyPermissionToken(permissionToken, cfg.EncryptionKey)
 	if err != nil || permissions.TenantID != tenantID || permissions.AgentType != agents.TierPublic ||
-		permissions.GroupGuest || permissions.DryRun || !permissions.ToolAllowed(agents.ToolLookupOrder) {
+		permissions.DryRun || !permissions.ToolAllowed(agents.ToolLookupOrder) {
 		return nil, nil
 	}
 	allowed, scope, _ := permissions.IsResourceAllowed("orders")

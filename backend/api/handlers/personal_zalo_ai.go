@@ -271,7 +271,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 					TenantID: req.TenantID, ChannelID: req.ChannelID, ZaloUserID: req.SenderID, AgentType: "public",
 					PersonalZalo: true, Simulate: true,
 				}
-				attachPersonalZaloComplaintGrant(ctx, &p, req, false)
+				attachPersonalZaloComplaintGrant(ctx, &p, req)
 				plan.Sign(&p)
 				restrictPersonalZaloGuestTools(&p)
 				var signErr error
@@ -299,7 +299,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			response, err = engine.RunPersonalZaloGuestDraft(flowCtx, runner, flow, ai.cfg.EncryptionKey,
 				req.TenantID, options.scope, req.Text, permission, prompt, guide, complaints, plan.GuestKnowledgeRules())
 		} else {
-			response, err = runPersonalZaloGuest(flowCtx, runner, ai.cfg, flow, req, options.scope, options.complaint, false, plan, options.memory,
+			response, err = runPersonalZaloGuest(flowCtx, runner, ai.cfg, flow, req, options.scope, options.complaint, plan, options.memory,
 				strings.TrimSpace(handoverGuide+"\n\n"+replyGuide))
 		}
 		if errors.Is(err, engine.ErrGuestKnowledgeNotConfigured) {
@@ -359,6 +359,9 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 				grant.reconciliationCurrent = string(current)
 			}
 			grant.reconciliationConfig = ai.cfg
+		}
+		if errors.Is(err, errPersonalZaloGroupScopeChanged) {
+			return result, err
 		}
 		if err != nil {
 			result.settingsError = true
@@ -437,11 +440,6 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 				return personalZaloAIResult{reply: "Dạ, em chưa ghi nhận được khiếu nại. Anh/chị thử nhắn lại mã khách đã xác nhận giúp em ạ."}, nil
 			}
 		}
-		return result, err
-	case options.complaint && (native || (flow.PublicFlowIDSource == engine.LangflowSourceTenant && flow.APIKeySource == engine.LangflowSourceTenant)):
-		response, err := runPersonalZaloGuest(flowCtx, runner, ai.cfg, flow, req, options.scope, true, options.staffGroupComplaint, plan, options.memory,
-			strings.TrimSpace(handoverGuide+"\n\n"+replyGuide))
-		result.reply, _ = engine.ParseKnowledgeImageReply(response.Text, 0)
 		return result, err
 	default:
 		flowID, _ := plan.Flow(flow.PublicFlowID)

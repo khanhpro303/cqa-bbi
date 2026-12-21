@@ -92,7 +92,8 @@ func TestPersonalZaloImportBindsAccountBeforeIngestion(t *testing.T) {
 
 func TestPersonalZaloFirstDirectTurnRequiresRosterBeforeSync(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.AppSetting{}, &models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}); err != nil {
+	if err := database.AutoMigrate(&models.AppSetting{}, &models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{},
+		&models.CustomerCase{}, &models.CustomerCaseEvent{}); err != nil {
 		t.Fatal(err)
 	}
 	createFacebookOAuthTenant(t, database, "tenant")

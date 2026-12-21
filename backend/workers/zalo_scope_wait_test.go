@@ -41,11 +41,11 @@ func TestZaloScopeWaitQueuesOnceFromVerifiedCustomerTime(t *testing.T) {
 	p.AppID, p.Recipient.ID = "app", "oa"
 	at := time.Now().Add(-20 * time.Second).Truncate(time.Millisecond)
 	p.Timestamp = strconv.FormatInt(at.UnixMilli(), 10)
-	if _, ok := zaloScopeWaitForEvent(client, channel, creds, models.CRMGroup{}, p); ok {
+	if _, ok := zaloScopeWaitForEvent(client, channel, creds, models.CRMGroup{}, engine.ZaloGroupAccess{}, p); ok {
 		t.Fatal("unsigned request may not queue a customer notice")
 	}
 	p.SignatureVerified = true
-	wait, ok := zaloScopeWaitForEvent(client, channel, creds, models.CRMGroup{}, p)
+	wait, ok := zaloScopeWaitForEvent(client, channel, creds, models.CRMGroup{}, engine.ZaloGroupAccess{}, p)
 	if !ok {
 		t.Fatal("signed request in the matching chat was rejected")
 	}
@@ -103,10 +103,22 @@ func TestZaloScopeWaitChecksForStaffInTheOriginalChat(t *testing.T) {
 	var override string
 	var masterOff bool
 	verifiedDirect := true
+	// The chat is read for the send only once the wait is over: for a guest,
+	// while the session lock is held.
+	var lockKey string
+	var readOutsideLock bool
+	var onChannelRead func()
 	err = fixture.Callback().Query().After("gorm:query").Register("test:scope-wait", func(tx *gorm.DB) {
 		switch row := tx.Statement.Dest.(type) {
 		case *models.Channel:
+			if lockKey != "" && client.Exists(ctx, lockKey).Val() == 0 {
+				readOutsideLock = true
+			}
 			*row = channel
+			if read := onChannelRead; read != nil {
+				onChannelRead = nil
+				read()
+			}
 		case *[]models.Channel:
 			if slices.Contains(tx.Statement.Vars, any("verified-group-staff")) {
 				*row = []models.Channel{channel}
@@ -175,6 +187,15 @@ func TestZaloScopeWaitChecksForStaffInTheOriginalChat(t *testing.T) {
 	managerReply("oa_send_text", wait.SenderID, "after", "manager", "", at.Add(time.Second))
 	managerReply("oa_send_text", wait.SenderID, "older-replay", "manager", "", at.Add(-time.Second))
 	run(wait, 0)
+	// A staff reply that lands while the chat is read for the send still
+	// stops the notice: the reply mark is read last, right before the send.
+	late := wait
+	late.SenderID = "customer-late"
+	onChannelRead = func() { managerReply("oa_send_text", late.SenderID, "late", "manager", "", at.Add(time.Second)) }
+	run(late, 0)
+	if onChannelRead != nil {
+		t.Fatal("the chat was not read for the send")
+	}
 
 	verifiedDirect = false
 	guest := wait
@@ -187,7 +208,12 @@ func TestZaloScopeWaitChecksForStaffInTheOriginalChat(t *testing.T) {
 	if err := client.Set(ctx, guestKey, guest.GuestSessionID+":"+strconv.FormatInt(at.UnixMilli(), 10), time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}
+	lockKey = guestKey + ":lock"
 	run(guest, 1)
+	if readOutsideLock {
+		t.Fatal("the channel was read for the send before the guest session lock was held")
+	}
+	lockKey = ""
 	if err := client.Set(ctx, guestKey, "new-activation:"+strconv.FormatInt(at.UnixMilli(), 10), time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}
@@ -197,8 +223,10 @@ func TestZaloScopeWaitChecksForStaffInTheOriginalChat(t *testing.T) {
 	override = `{"text":"Bên em đang kiểm tra, anh/chị chờ giúp em nhé"}`
 	wantMessage = override
 	wait.GroupID = "group"
+	run(wait, 0) // A group wait queued without its arrival access is dropped.
+	wait.GroupAccess = &engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "crm", CustomerCodes: []string{"KH01"}}
 	managerReply("oa_send_group_text", wait.GroupID, "other-quote", "", "different-q", at.Add(time.Second))
-	run(wait, 0) // An old task for an unclassified group is dropped.
+	run(wait, 0) // The group is no longer classified as the turn's group.
 	managerReply("oa_send_group_text", wait.GroupID, "matching-quote", "", "customer-q", at.Add(time.Second))
 	run(wait, 0)
 
@@ -213,25 +241,4 @@ func TestZaloScopeWaitChecksForStaffInTheOriginalChat(t *testing.T) {
 
 	wait.GroupID, masterOff = "other-group", true
 	run(wait, 0)
-}
-
-func TestZaloScopeWaitCustomerAllowed(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		access   engine.ZaloGroupAccess
-		queuedID string
-		want     bool
-	}{
-		{name: "verified customer", access: engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "crm"}, queuedID: "crm", want: true},
-		{name: "legacy task for current customer group", access: engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "crm"}, want: true},
-		{name: "unclassified", access: engine.ZaloGroupAccess{}},
-		{name: "customer guest", access: engine.ZaloGroupAccess{Allowed: true, Guest: true, CRMGroupID: "crm"}},
-		{name: "customer staff", access: engine.ZaloGroupAccess{Allowed: true, Staff: true, CRMGroupID: "crm"}},
-		{name: "internal staff", access: engine.ZaloGroupAccess{Allowed: true, Staff: true, Internal: true, CRMGroupID: "internal"}},
-		{name: "group reclassified", access: engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "new"}, queuedID: "old"},
-	} {
-		if got := zaloScopeWaitCustomerAllowed(tc.access, tc.queuedID); got != tc.want {
-			t.Errorf("%s: allowed=%t, want %t", tc.name, got, tc.want)
-		}
-	}
 }

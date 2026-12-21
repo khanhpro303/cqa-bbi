@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"gorm.io/gorm"
 )
 
 const (
@@ -243,29 +245,44 @@ end
 return 0
 `)
 
-func applyPersonalZaloDirectComplaintSource(ctx context.Context, ch models.Channel, p *engine.GroupPermissionContext, r *customercases.Report) string {
+// applyPersonalZaloDirectComplaintSource files a staff member's 1:1 report
+// under the customer code they named. A refusal is an answer for the staff
+// member; a database or cache error is returned as such (the tool reports
+// it as unavailable), never as "you are not staff" or "no such customer".
+func applyPersonalZaloDirectComplaintSource(ctx context.Context, ch models.Channel, p *engine.GroupPermissionContext, r *customercases.Report) (string, error) {
 	code := p.ComplaintCustomerCode
 	if !complaintCodeFormat.MatchString(code) || len(code) > 40 {
-		return personalZaloComplaintNeedCode
+		return personalZaloComplaintNeedCode, nil
 	}
 	identity, err := resolvePersonalZaloERPIdentity(ctx, ch, personalZaloChatbotRequest{
 		TenantID: ch.TenantID, ChannelID: ch.ID, AccountExternalID: ch.ExternalID,
 		ThreadType: personalZaloThreadUser, ThreadID: p.ZaloUserID, SenderID: p.ZaloUserID,
 	})
+	if err != nil {
+		return "", fmt.Errorf("resolve the reporting staff member: %w", err)
+	}
 	const unidentified = "Dạ, em chưa xác định được tên nhân viên trên kênh này. Em chưa ghi nhận khiếu nại ạ."
-	if err != nil || identity.AgentType != "private" || identity.ID != p.ComplaintStaffID {
-		return unidentified
+	if identity.AgentType != "private" || identity.ID != p.ComplaintStaffID {
+		return unidentified, nil
 	}
 	var reporter models.ZaloWhitelist
-	if err := personalZaloStaffOptions(db.DB.WithContext(ctx), ch).Select("zalo_whitelist.name").
-		Where("zalo_whitelist.id = ?", identity.ID).Take(&reporter).Error; err != nil || strings.TrimSpace(reporter.Name) == "" {
-		return unidentified
+	err = personalZaloStaffOptions(db.DB.WithContext(ctx), ch).Select("zalo_whitelist.name").
+		Where("zalo_whitelist.id = ?", identity.ID).Take(&reporter).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", fmt.Errorf("read the reporting staff member: %w", err)
 	}
-	name, reply := personalZaloComplaintCustomer(ctx, ch.TenantID, code)
+	if err != nil || strings.TrimSpace(reporter.Name) == "" {
+		return unidentified, nil
+	}
+	matches, err := lookupPersonalZaloComplaintCustomers(ctx, ch.TenantID, []string{code})
+	if err != nil {
+		return "", fmt.Errorf("look up the complaint's customer: %w", err)
+	}
+	name, reply := complaintCustomerFromCache(matches, code)
 	if reply != "" {
-		return reply
+		return reply, nil
 	}
 	r.CustomerCode, r.CustomerName, r.ReporterName = code, name, strings.TrimSpace(reporter.Name)
 	r.MatchCustomerOnly = true
-	return ""
+	return "", nil
 }

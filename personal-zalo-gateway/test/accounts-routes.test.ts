@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -291,7 +292,8 @@ test('an existing account binding cannot be repointed to another channel', async
 test('session notices are authenticated, validated and passed to the pool', async () => {
   const calls: unknown[][] = [];
   const { app, account } = await fixture(async (...args) => {
-    calls.push(args);
+    calls.push(args.slice(0, 2));
+    assert.equal(typeof args[2], 'function', 'the pool can see when CQA stops waiting');
     return 'skipped_manual';
   });
   try {
@@ -309,6 +311,39 @@ test('session notices are authenticated, validated and passed to the pool', asyn
     assert.deepEqual(calls, [[account.id, {
       threadType: 'group', threadId: '50005', text: 'Hẹn gặp lại', idleSince: Date.parse('2026-11-28T10:00:00Z'),
     }]]);
+  } finally {
+    await app.close();
+  }
+});
+
+test('a session notice passes its recheck token to the pool and reports a failed check as retryable', async () => {
+  const calls: unknown[][] = [];
+  let outcome = 'sent';
+  const { app, account } = await fixture(async (...args) => {
+    calls.push(args.slice(0, 2));
+    return outcome;
+  });
+  try {
+    const url = `/api/v1/accounts/${account.id}/chatbot/session-notice`;
+    const headers = { authorization: `Bearer ${adminSecret}` };
+    const payload = { threadType: 'group', threadId: '50005', text: ' Nhân viên sẽ trả lời\uFEFF', recheckToken: 'signed-notice-recheck-token-0001' };
+    for (const recheckToken of [42, 'short', 'x'.repeat(8_193)]) {
+      assert.equal((await app.inject({ method: 'POST', url, headers, payload: { ...payload, recheckToken } })).statusCode, 400);
+    }
+    const sent = await app.inject({ method: 'POST', url, headers, payload });
+    assert.equal(sent.statusCode, 200);
+    assert.deepEqual(calls, [[account.id, {
+      threadType: 'group', threadId: '50005', text: 'Nhân viên sẽ trả lời', idleSince: undefined,
+      // The digest binds the text as CQA sent it, before the gateway's trim.
+      recheck: { token: 'signed-notice-recheck-token-0001',
+        textDigest: createHash('sha256').update(' Nhân viên sẽ trả lời\uFEFF', 'utf8').digest('hex') },
+    }]]);
+    outcome = 'skipped_access';
+    assert.deepEqual((await app.inject({ method: 'POST', url, headers, payload })).json(), { status: 'skipped_access' });
+    outcome = 'check_unavailable';
+    const unavailable = await app.inject({ method: 'POST', url, headers, payload });
+    assert.equal(unavailable.statusCode, 503);
+    assert.equal(unavailable.json().error, 'session_notice_check_unavailable');
   } finally {
     await app.close();
   }

@@ -36,11 +36,10 @@ func captureCampaignFollowUpReply(ctx context.Context, payload ZaloWebhookPayloa
 	if ma == "" {
 		return nil
 	}
-	customer, err := confirmingCustomer(db.DB.WithContext(ctx), *channel, *group, payload.Sender.ID, ma, true)
-	if err != nil || customer == nil {
+	if ok, err := GroupOrderCustomer(ctx, *channel, group.ID, group.ZaloGroupID, payload.Sender.ID, ma, true); err != nil || !ok {
 		return err
 	}
-	reply.SenderName = customer.Name
+	reply.SenderName = zaloSenderCRMName(db.DB.WithContext(ctx), channel.TenantID, payload.Sender.ID)
 	_, err = cloudifyorders.SaveCampaignFollowUpReply(ctx, db.DB, *delivery, status, reply)
 	return err
 }

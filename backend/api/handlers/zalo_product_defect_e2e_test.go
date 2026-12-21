@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -279,6 +280,34 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 		cleared := assertOnlyComplaint(t, internbot.ID)
 		if cleared.AssigneeName != "" || cleared.AssigneeZaloID != "" || cleared.AssigneeWhitelistID != "" {
 			t.Fatalf("clearing the assignee left stale Zalo identity data: %+v", cleared)
+		}
+	})
+	groupTurn := personalZaloChatbotRequest{TenantID: tenant, ChannelID: internbot.ID, AccountExternalID: internbot.ExternalID,
+		ThreadType: personalZaloThreadGroup, ThreadID: internbotCustomerGroup, SenderID: "603", Text: report, SentAt: now}
+	// A group defect with no customer group to file under (none bound to the
+	// turn, or the bound one gone) stops before any photo is chosen, for the
+	// Chatbot and Internbot alike: the caller answers 204.
+	t.Run("group defect without a customer group", func(t *testing.T) {
+		gone := &engine.ZaloGroupAccess{Allowed: true, CRMGroupID: "gone-crm-group", CustomerCodes: []string{"S062"}}
+		for _, source := range []string{"personal_zalo", "internbot"} {
+			for _, bound := range []*engine.ZaloGroupAccess{nil, gone} {
+				req := groupTurn
+				req.groupAccess = bound
+				_, photos, err := personalZaloProductDefectReport(t.Context(), req, internbot, personalZaloERPIdentity{CRMGroupID: "gone-crm-group"}, source, mode.Version, report)
+				if !errors.Is(err, customercases.ErrGroupScopeChanged) || photos != nil {
+					t.Fatalf("%s, access bound=%t: err=%v photos=%d", source, bound != nil, err, len(photos))
+				}
+			}
+		}
+	})
+	// The tenant's master switch stops every bot at the write, as on arrival.
+	t.Run("Internbot write boundary follows the master switch", func(t *testing.T) {
+		if _, ok, err := personalZaloInternalWorkChannel(t.Context(), internbot, groupTurn, "internbot"); err != nil || !ok {
+			t.Fatalf("Internbot serving the group: ok=%t err=%v", ok, err)
+		}
+		save(&models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: "chatbot_active", ValuePlain: "false"})
+		if _, ok, err := personalZaloInternalWorkChannel(t.Context(), internbot, groupTurn, "internbot"); err != nil || ok {
+			t.Fatalf("Internbot wrote with the tenant's bots switched off: ok=%t err=%v", ok, err)
 		}
 	})
 }

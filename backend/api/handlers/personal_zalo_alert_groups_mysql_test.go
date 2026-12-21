@@ -25,7 +25,7 @@ import (
 func TestPersonalZaloAlertGroupsMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(
-		&models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.CRMGroupOwner{}, &models.ZaloCustomer{}, &models.Conversation{},
+		&models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.CRMGroupOwner{}, &models.ZaloCustomer{},
 		&models.PersonalZaloThreadApproval{},
 	); err != nil {
 		t.Fatal(err)
@@ -37,10 +37,7 @@ func TestPersonalZaloAlertGroupsMySQL(t *testing.T) {
 	createFacebookOAuthTenant(t, database, foreignTenantID)
 	channel := models.Channel{ID: "alert-bot", TenantID: tenantID, ChannelType: "personal_zalo_import", Name: "Bot",
 		ExternalID: "101", IsActive: true, CredentialsEncrypted: []byte("fixture"),
-		Metadata: `{"complaint_group_customers":{"old-mapping":"KH01"},"personal_zalo_alert_confirmed_groups":["301","309"]}`}
-	other := models.Channel{ID: "other-alert-bot", TenantID: tenantID, ChannelType: "personal_zalo_import", Name: "Other bot",
-		ExternalID: "102", IsActive: true, CredentialsEncrypted: []byte("fixture"),
-		Metadata: `{"complaint_group_customers":{"other-mapping":"KH02"}}`}
+		Metadata: `{"personal_zalo_alert_confirmed_groups":["301","309"]}`}
 	create := func(value any) {
 		t.Helper()
 		if err := database.Create(value).Error; err != nil {
@@ -48,16 +45,10 @@ func TestPersonalZaloAlertGroupsMySQL(t *testing.T) {
 		}
 	}
 	create(&channel)
-	create(&other)
 	foreign := models.Channel{ID: "foreign-alert-bot", TenantID: foreignTenantID, ChannelType: "personal_zalo_import", Name: "Foreign bot",
 		ExternalID: "103", IsActive: true, CredentialsEncrypted: []byte("fixture"), Metadata: "{}"}
 	create(&foreign)
 
-	create(&[]models.Conversation{
-		{ID: "old-mapping", TenantID: tenantID, ChannelID: channel.ID, ExternalConversationID: "group:305", Metadata: "{}"},
-		{ID: "other-mapping", TenantID: tenantID, ChannelID: other.ID, ExternalConversationID: "group:306", Metadata: "{}"},
-		{ID: "new-mapping", TenantID: tenantID, ChannelID: channel.ID, ExternalConversationID: "group:301", Metadata: "{}"},
-	})
 	create(&[]models.CRMGroup{
 		{ID: "customer-alias", TenantID: tenantID, ChannelID: channel.ID, Name: "Customer alias", ZaloGroupID: "302"},
 		{ID: "customer-primary-code", TenantID: tenantID, ChannelID: channel.ID, Name: "Customer primary code", ZaloGroupID: "303", CustomerCode: "KH03"},
@@ -79,7 +70,7 @@ func TestPersonalZaloAlertGroupsMySQL(t *testing.T) {
 			DisplayName: name, Status: state, Present: present, FirstSeenAt: now,
 		})
 	}
-	for _, id := range []string{"302", "303", "304", "305", "306", "307", "308", "309", "101", "not-digits"} {
+	for _, id := range []string{"302", "303", "304", "307", "308", "309", "101", "not-digits"} {
 		addApproval(id, channel.ExternalID, "", "approved", "group", true)
 	}
 	addApproval("301", channel.ExternalID, "Nhóm hỗ trợ", "approved", "group", true)
@@ -112,7 +103,7 @@ func TestPersonalZaloAlertGroupsMySQL(t *testing.T) {
 	}
 
 	// Saving and sending both recheck exactly the same group policy as the picker.
-	for _, excluded := range []string{"302", "303", "304", "305", "306", "307", "308", "310", "311", "312", "313", "101", "not-digits"} {
+	for _, excluded := range []string{"302", "303", "304", "307", "308", "310", "311", "312", "313", "101", "not-digits"} {
 		if _, err := personalzaloalerts.ValidateGroup(t.Context(), channel, excluded, nil); !errors.Is(err, personalzaloalerts.ErrGroupUnavailable) {
 			t.Errorf("group %q should be unavailable, got %v", excluded, err)
 		}
@@ -121,15 +112,13 @@ func TestPersonalZaloAlertGroupsMySQL(t *testing.T) {
 		t.Fatalf("valid group was refused: group=%+v, err=%v", group, err)
 	}
 
-	pending := map[string]any{
-		"complaint_group_customers":           map[string]string{"new-mapping": "KH05"},
-		personalzaloalerts.ConfirmedGroupsKey: []string{"301", "305", "306"},
+	// A save checks the confirmation it is about to store, not the saved one.
+	pending := map[string]any{personalzaloalerts.ConfirmedGroupsKey: []string{"308"}}
+	if group, err := personalzaloalerts.ValidateGroup(t.Context(), channel, "308", pending); err != nil || group.ID != "308" {
+		t.Fatalf("a group confirmed in the same save was refused: group=%+v, err=%v", group, err)
 	}
-	for groupID, allowed := range map[string]bool{"301": false, "305": true, "306": false} {
-		_, err := personalzaloalerts.ValidateGroup(t.Context(), channel, groupID, pending)
-		if allowed && err != nil || !allowed && !errors.Is(err, personalzaloalerts.ErrGroupUnavailable) {
-			t.Errorf("group %q with pending customer changes: expected allowed=%t, got %v", groupID, allowed, err)
-		}
+	if _, err := personalzaloalerts.ValidateGroup(t.Context(), channel, "301", pending); !errors.Is(err, personalzaloalerts.ErrConfirmationRequired) {
+		t.Fatalf("a group dropped from the pending confirmation must be refused, got %v", err)
 	}
 
 	validSettings := map[string]any{
@@ -152,10 +141,6 @@ func TestPersonalZaloAlertGroupsMySQL(t *testing.T) {
 	}
 	if err := database.Model(&channel).Update("is_active", true).Error; err != nil {
 		t.Fatal(err)
-	}
-	validSettings["complaint_group_customers"] = pending["complaint_group_customers"]
-	if err := validatePersonalZaloChatbotMetadata(t.Context(), channel, validSettings); !errors.Is(err, personalzaloalerts.ErrGroupUnavailable) {
-		t.Fatalf("expected refusal when mapping an alert group to a customer in the same save, got %v", err)
 	}
 
 	create(&models.CRMGroup{ID: "new-customer", TenantID: tenantID, ChannelID: channel.ID, Name: "Now used by a customer", ZaloGroupID: "301", CustomerCode: "KH06"})

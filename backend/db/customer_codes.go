@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"sort"
 	"strings"
 	"time"
@@ -64,12 +65,22 @@ func GetZaloCustomerCodes(tenantID, zaloCustomerID, fallback string) []string {
 // groups, falling back to each group's primary CRMGroup.CustomerCode when the
 // join table is empty for that group. De-duplicated and sorted for determinism.
 func GetGroupCustomerCodes(tenantID string, groupIDs []string) []string {
+	out, _ := ReadGroupCustomerCodes(context.Background(), tenantID, groupIDs)
+	return out
+}
+
+// ReadGroupCustomerCodes is GetGroupCustomerCodes for a caller that decides
+// a permission on the result: an unread table is an error, not "no codes".
+func ReadGroupCustomerCodes(ctx context.Context, tenantID string, groupIDs []string) ([]string, error) {
 	if len(groupIDs) == 0 {
-		return nil
+		return nil, nil
 	}
 	var rows []models.CRMGroupCustomerCode
 	out := []string{}
-	if err := DB.Where("group_id IN ? AND tenant_id = ?", groupIDs, tenantID).Find(&rows).Error; err == nil {
+	var firstErr error
+	if err := DB.WithContext(ctx).Where("group_id IN ? AND tenant_id = ?", groupIDs, tenantID).Find(&rows).Error; err != nil {
+		firstErr = err
+	} else {
 		for _, r := range rows {
 			out = append(out, r.CustomerCode)
 		}
@@ -77,7 +88,9 @@ func GetGroupCustomerCodes(tenantID string, groupIDs []string) []string {
 	if len(out) == 0 {
 		// Fallback: read the primary single field off each group.
 		var groups []models.CRMGroup
-		DB.Where("id IN ? AND tenant_id = ?", groupIDs, tenantID).Find(&groups)
+		if err := DB.WithContext(ctx).Where("id IN ? AND tenant_id = ?", groupIDs, tenantID).Find(&groups).Error; err != nil && firstErr == nil {
+			firstErr = err
+		}
 		for _, g := range groups {
 			if c := strings.TrimSpace(g.CustomerCode); c != "" {
 				out = append(out, c)
@@ -86,7 +99,7 @@ func GetGroupCustomerCodes(tenantID string, groupIDs []string) []string {
 	}
 	out = normalizeCustomerCodes(out)
 	sort.Strings(out)
-	return out
+	return out, firstErr
 }
 
 // SetZaloCustomerCodes replaces the full code set for a Zalo customer in one
