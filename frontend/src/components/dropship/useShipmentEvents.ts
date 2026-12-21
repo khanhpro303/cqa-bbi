@@ -1,4 +1,4 @@
-import { ref, watch } from 'vue'
+import { ref, shallowRef, watch } from 'vue'
 import api from '../../api'
 import type { Shipment, ShipmentEvent } from './shipping'
 
@@ -40,4 +40,34 @@ export function useShipmentEvents(baseUrl: () => string, shipment: () => Shipmen
   }, { immediate: true })
 
   return { events, loading, failed, loaded, load }
+}
+
+// The timelines of several shipments, by id, for a map that places a return
+// or an incident where it stopped. Each loads once per status (status time
+// and carrier status); a failed one waits for the next status. At most
+// `limit` are asked for at a time.
+export function useShipmentTimelines(baseUrl: () => string, shipments: () => Shipment[], limit = 12) {
+  const timelines = shallowRef<Record<string, ShipmentEvent[]>>({})
+  const asked = new Map<string, string>()
+  const statusKey = (shipment: Shipment) => `${baseUrl()}|${shipment.status_at ?? ''}|${shipment.carrier_status}`
+
+  watch(() => shipments().slice(0, limit).map(shipment => `${shipment.id}|${statusKey(shipment)}`).join(','), () => {
+    const wanted = shipments().slice(0, limit)
+    const ids = new Set(wanted.map(shipment => shipment.id))
+    for (const id of asked.keys()) if (!ids.has(id)) asked.delete(id)
+    if (Object.keys(timelines.value).some(id => !ids.has(id))) {
+      timelines.value = Object.fromEntries(Object.entries(timelines.value).filter(([id]) => ids.has(id)))
+    }
+    for (const shipment of wanted) {
+      const key = statusKey(shipment)
+      if (asked.get(shipment.id) === key) continue
+      asked.set(shipment.id, key)
+      void api.get(`${baseUrl()}/shipments/${shipment.id}/events`).then(({ data }) => {
+        if (asked.get(shipment.id) !== key) return
+        timelines.value = { ...timelines.value, [shipment.id]: Array.isArray(data?.events) ? data.events : [] }
+      }, () => undefined)
+    }
+  }, { immediate: true })
+
+  return timelines
 }

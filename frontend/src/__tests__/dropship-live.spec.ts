@@ -104,6 +104,26 @@ it('narrows the list to a route picked on the map', async () => {
   }
 })
 
+it('keeps an incident on the board map where its timeline stopped', async () => {
+  const timeline = [{ id: 'e1', code: '904', label: 'Đang giao', phase: 'delivering', at: '2026-12-16T03:00:00Z', source: 'webhook' }]
+  mocks.get.mockImplementation(async (url: string) => {
+    if (url === address + '/catalog') return { data: catalogFixture }
+    if (url === address + '/shipments') return { data: { shipments: [parcel('a', 'A1', 'exception', 'x'), parcel('b', 'B1', 'returned', 'x'), parcel('c', 'C1', 'pickup', 'x')] } }
+    if (url === address + '/shipments/a/events') return { data: { events: timeline } }
+    return { data: {} }
+  })
+  eventStream()
+  const wrapper = mountPage()
+  try {
+    await flushPromises()
+    // Only the incident needs its timeline: the others' place is their status.
+    expect(mocks.get.mock.calls.filter(([url]) => String(url).endsWith('/events')).map(([url]) => url)).toEqual([address + '/shipments/a/events'])
+    expect(wrapper.findComponent(ShipmentMap).props('timelines')).toEqual({ a: timeline })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('opens the customer card from a link, for an AI to capture', async () => {
   mocks.query = { code: 'gapblxae', share: '1' }
   const found = parcel('a', 'GAPBLXAE', 'delivering', '2026-12-16T03:00:00Z')

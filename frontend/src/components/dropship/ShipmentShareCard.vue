@@ -86,7 +86,8 @@ import {
 // status, the route, the journey and the catalog fields not kept for staff.
 // No fee, debt, customer code or internal reference is on it. The root's
 // data-capture names it for a person or an AI that screenshots it, and
-// data-ready turns "true" once the timeline and the map are drawn.
+// data-ready turns "true" once the timeline and the map are done (drawn,
+// or failed and said so).
 const props = defineProps<{
   shipment: Shipment
   catalog: ShippingCatalog

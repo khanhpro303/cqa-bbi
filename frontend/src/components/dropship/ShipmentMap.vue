@@ -50,9 +50,11 @@ const props = withDefaults(defineProps<{
   catalog: ShippingCatalog
   shipments: Shipment[]
   // One shipment's own map (detail sheet, customer card): labelled ends,
-  // and its timeline places a return or incident where it stopped.
+  // and its timeline (events) places a return or incident where it stopped.
   single?: boolean
   events?: ShipmentEvent[]
+  // On the board: the timelines loaded so far, by shipment id (needsTimeline).
+  timelines?: Record<string, ShipmentEvent[]>
   selectedId?: string
   highlightId?: string
   // Shipments a live update just moved: their vehicle ripples.
@@ -69,6 +71,7 @@ const props = withDefaults(defineProps<{
   animated: true,
   legend: true,
 })
+// ready: the map is drawn, or could not load and says so.
 const emit = defineEmits<{ pick: [ids: string[]]; ready: [] }>()
 const { t } = useI18n()
 const slots = useSlots()
@@ -78,7 +81,10 @@ const ready = ref(false)
 const failed = ref(false)
 const reducedMotion = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 const moving = computed(() => props.animated && !reducedMotion)
-const plan = computed(() => routePlan(props.catalog, props.shipments, { single: props.single, events: props.events }))
+const plan = computed(() => routePlan(props.catalog, props.shipments, {
+  single: props.single,
+  timelines: props.single && props.shipments[0] ? { [props.shipments[0].id]: props.events } : props.timelines,
+}))
 const focusKey = computed(() => {
   if (props.single) return ''
   const id = props.highlightId || props.selectedId
@@ -401,7 +407,10 @@ async function init(container: HTMLElement) {
     ready.value = true
     emit('ready')
   } catch {
-    if (canvas.value === container) failed.value = true
+    if (canvas.value !== container) return
+    failed.value = true
+    // Done as far as it goes: a card waiting for the map is not held up.
+    emit('ready')
   }
 }
 

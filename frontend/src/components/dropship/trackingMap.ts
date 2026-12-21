@@ -5,7 +5,7 @@ import {
 
 // What the tracking map draws, worked out from the shipments alone so the
 // Leaflet layer only paints it. Carriers send statuses, not positions: a
-// parcel sits on its route as far as its status has reached (trackProgress).
+// parcel sits on its route as far as its status has reached (mapProgress).
 
 export interface MapVehicle {
   key: string
@@ -34,6 +34,22 @@ export interface MapPlan {
   unplaced: number
 }
 
+// Where a parcel stands on its route, 0 (pickup) to 1 (delivery). A journey
+// that ended off the main track (returned, cancelled) rests at the pickup; a
+// return or incident still under way stays at the furthest step its timeline
+// reached, so it needs that timeline (needsTimeline).
+export function mapProgress(catalog: ShippingCatalog, phase: string | undefined, events: ShipmentEvent[] = []) {
+  const info = phaseInfo(catalog, phase)
+  if (info && info.step < 0 && info.terminal) return 0
+  return trackProgress(catalog, phase, events)
+}
+
+// A shipment on a route whose place only its timeline can tell.
+export function needsTimeline(catalog: ShippingCatalog, shipment: Shipment) {
+  const info = phaseInfo(catalog, shipment.phase)
+  return !!(shipment.route?.from && shipment.route?.to) && shipment.state === 'created' && !!info && info.step < 0 && !info.terminal
+}
+
 const tonePriority = ['error', 'warning', 'primary', 'info', 'success', 'grey']
 
 function stronger(a: string, b: string) {
@@ -43,8 +59,12 @@ function stronger(a: string, b: string) {
 // routePlan groups shipments by route (pickup province → delivery province).
 // On one shipment's own map (single) each parcel keeps its own vehicle, keyed
 // by its id so a status change moves it; on the board, parcels at the same
-// point of a route share one vehicle with their count.
-export function routePlan(catalog: ShippingCatalog, shipments: Shipment[], options: { single?: boolean; events?: ShipmentEvent[] } = {}): MapPlan {
+// point of a route share one vehicle with their count. timelines holds the
+// timelines known so far, by shipment id.
+export function routePlan(
+  catalog: ShippingCatalog, shipments: Shipment[],
+  options: { single?: boolean; timelines?: Record<string, ShipmentEvent[]> } = {},
+): MapPlan {
   const routes = new Map<string, MapRoute>()
   let unplaced = 0
   for (const shipment of shipments) {
@@ -63,7 +83,7 @@ export function routePlan(catalog: ShippingCatalog, shipments: Shipment[], optio
     const info = phaseInfo(catalog, shipment.phase)
     const terminal = shipment.state === 'created' && !!info?.terminal
     const tone = shipmentTone(catalog, shipment)
-    const t = from && to ? trackProgress(catalog, shipment.phase, options.single ? options.events : []) : 1
+    const t = from && to ? mapProgress(catalog, shipment.phase, options.timelines?.[shipment.id]) : 1
     route.ids.push(shipment.id)
     route.tone = route.ids.length === 1 ? tone : stronger(route.tone, tone)
     route.active ||= !terminal && shipment.state !== 'rejected'

@@ -339,6 +339,7 @@
               :selected-id="detailOpen ? selectedId : ''"
               :highlight-id="hoverId"
               :pulse-ids="freshIds"
+              :timelines="boardTimelines"
               @pick="pickFromMap"
             >
               <template #overlay>
@@ -617,6 +618,8 @@ import ShipmentCard from '../components/dropship/ShipmentCard.vue'
 import ShipmentDetail from '../components/dropship/ShipmentDetail.vue'
 import ShipmentMap from '../components/dropship/ShipmentMap.vue'
 import ShipmentShareDialog from '../components/dropship/ShipmentShareDialog.vue'
+import { needsTimeline } from '../components/dropship/trackingMap'
+import { useShipmentTimelines } from '../components/dropship/useShipmentEvents'
 import {
   brandOf, canCompleteIdentity, emptyCatalog, matchesFilter, needsIdentity, normalizeCatalog, orderCodePattern, shipmentCode, sourceProfile,
   type ActionResult, type BoardFilter, type BookingProfile, type ConnectionView, type Shipment, type ShippingCatalog,
@@ -679,6 +682,8 @@ const boardFilters = computed(() => boardFilterDefs.map(filter => ({
 })))
 // The map shows the whole filter; a route picked on it narrows the list.
 const boardShipments = computed(() => shipments.value.filter(shipment => matchesFilter(catalog.value, shipment, boardFilter.value)))
+// A return or incident on the map stays where its timeline stopped.
+const boardTimelines = useShipmentTimelines(() => baseURL.value, () => shipments.value.filter(shipment => needsTimeline(catalog.value, shipment)))
 const routeFilter = ref<{ ids: string[]; label: string } | null>(null)
 watch(boardFilter, () => { routeFilter.value = null })
 // What needs a person (problems, unconfirmed bookings) comes first; the rest

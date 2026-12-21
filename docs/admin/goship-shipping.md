@@ -91,7 +91,7 @@ Flow Langflow dùng node **MCP Tools**: bấm làm mới danh sách công cụ �
 
 Tab **Vận đơn & công nợ** có bản đồ bên cạnh danh sách (màn hình hẹp thì bấm **Bản đồ vận đơn** để mở).
 
-- Mỗi tuyến nối tỉnh gửi với tỉnh nhận mà hãng báo. Xe trên tuyến đứng theo trạng thái (lấy hàng, vận chuyển, đang giao, đã giao), là **vị trí ước tính**, không phải GPS, vì hãng không gửi tọa độ.
+- Mỗi tuyến nối tỉnh gửi với tỉnh nhận mà hãng báo. Xe trên tuyến đứng theo trạng thái (lấy hàng, vận chuyển, đang giao, đã giao), là **vị trí ước tính**, không phải GPS, vì hãng không gửi tọa độ. Đơn đang hoàn hay gặp sự cố đứng ở bước xa nhất mà hành trình đã tới; đơn đã hoàn hay đã hủy nằm ở điểm gửi.
 - Bấm xe hay tuyến có một đơn thì mở đơn đó; có nhiều đơn thì lọc danh sách theo tuyến.
 - Đơn chưa có tỉnh gửi hay nhận vẫn ở danh sách, chỉ không có trên bản đồ.
 - Chữ **Trực tiếp** cạnh tiêu đề nghĩa là trang đang nghe kênh sự kiện của công ty (SSE). Webhook của hãng tới thì danh sách, bản đồ và chi tiết đơn tự cập nhật, đơn vừa đổi trạng thái sáng lên vài giây. Chữ **Đang kết nối lại** nghĩa là trang đang nối lại, bấm **Tải lại danh sách** nếu cần.

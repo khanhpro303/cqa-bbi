@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { customerDetails, shipmentTone, trackProgress, type RoutePoint, type Shipment } from '../components/dropship/shipping'
-import { arcPath, arcPoint, routePlan } from '../components/dropship/trackingMap'
+import { arcPath, arcPoint, mapProgress, needsTimeline, routePlan } from '../components/dropship/trackingMap'
 import { catalogFixture } from './dropship-catalog.fixture'
 
 const saigon: RoutePoint = { code: '79', name: 'TP Hồ Chí Minh', lat: 10.78, lng: 106.7 }
@@ -61,8 +61,26 @@ describe('tracking map plan', () => {
   it('keeps one vehicle per parcel on its own map and reads its timeline', () => {
     const north = { from: saigon, to: hanoi }
     const events = [{ id: '1', code: '903', label: '', phase: 'in_transit', at: '', source: 'webhook' }]
-    const plan = routePlan(catalogFixture, [shipment({ id: 'x', phase: 'exception', route: north })], { single: true, events })
+    const plan = routePlan(catalogFixture, [shipment({ id: 'x', phase: 'exception', route: north })], { single: true, timelines: { x: events } })
     expect(plan.routes[0].vehicles).toEqual([{ key: 'x', ids: ['x'], t: 0.5, tone: 'error', icon: 'mdi-h', terminal: false }])
+  })
+
+  it('places a return or incident where its timeline stopped, on the board too', () => {
+    const north = { from: saigon, to: hanoi }
+    const delivering = [{ id: '1', code: '904', label: '', phase: 'delivering', at: '', source: 'webhook' }]
+    const incident = shipment({ id: 'x', phase: 'exception', route: north })
+    const returned = shipment({ id: 'r', phase: 'returned', route: north })
+    expect(needsTimeline(catalogFixture, incident)).toBe(true)
+    // Finished, on the track, or with nowhere to go: nothing to look up.
+    expect(needsTimeline(catalogFixture, returned)).toBe(false)
+    expect(needsTimeline(catalogFixture, shipment({ phase: 'delivering', route: north }))).toBe(false)
+    expect(needsTimeline(catalogFixture, shipment({ phase: 'exception', route: { to: hanoi } }))).toBe(false)
+
+    const plan = routePlan(catalogFixture, [incident, returned], { timelines: { x: delivering, r: delivering } })
+    expect(plan.routes[0].vehicles.map(vehicle => [vehicle.ids, vehicle.t])).toEqual([[['x'], 0.75], [['r'], 0]])
+    // A journey that ended off the track is back at the pickup.
+    expect(mapProgress(catalogFixture, 'returned', delivering)).toBe(0)
+    expect(mapProgress(catalogFixture, 'delivering')).toBe(0.75)
   })
 
   it('draws a route that starts and ends on its provinces and bows to the left', () => {
