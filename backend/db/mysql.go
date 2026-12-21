@@ -353,11 +353,14 @@ func cleanupDeprecatedSchema() {
 
 // complaintGroupCustomerFallbackRows lists, per personal Zalo channel, the
 // groups its old "Mã khách dự phòng" map named and the code it gave each.
+// A JSON_TABLE column takes the connection's collation, which need not be the
+// tables' (production tables are utf8mb4_unicode_ci), so the ids compare as
+// bytes, like every other JSON_TABLE join here.
 const complaintGroupCustomerFallbackRows = `
 	FROM channels AS binding
 	JOIN JSON_TABLE(JSON_KEYS(CASE WHEN JSON_VALID(binding.metadata) THEN binding.metadata END, '$.complaint_group_customers'), '$[*]'
 		COLUMNS (conversation_id VARCHAR(64) PATH '$')) AS mapping
-	LEFT JOIN conversations AS mapped ON mapped.id = mapping.conversation_id
+	LEFT JOIN conversations AS mapped ON mapped.id = CAST(mapping.conversation_id AS BINARY)
 		AND mapped.tenant_id = binding.tenant_id AND mapped.channel_id = binding.id
 		AND mapped.external_conversation_id LIKE 'group:%'
 	WHERE binding.channel_type = 'personal_zalo_import'
