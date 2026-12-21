@@ -57,6 +57,13 @@ func TestSePayPersonalGroupMySQL(t *testing.T) {
 		db.DB.Where("channel_id = ?", ch.ID).Delete(&models.PersonalZaloThreadApproval{})
 		db.DB.Delete(&ch)
 	})
+	bot := models.Channel{
+		ID: pkg.NewUUID(), TenantID: tenant, Name: "Paused Internbot", ChannelType: "personal_zalo_import",
+		ExternalID: "700002", IsActive: true, CredentialsEncrypted: []byte("fixture"),
+		Metadata: `{"chatbot_mode":"internbot","internbot_enabled":false}`,
+	}
+	must(db.DB.Create(&bot).Error)
+	t.Cleanup(func() { db.DB.Delete(&bot) })
 	approval := models.PersonalZaloThreadApproval{ChannelID: ch.ID, AccountExternalID: ch.ExternalID, ThreadType: "group", ThreadID: "700101", DisplayName: "Internal", Status: "approved", Present: true, FirstSeenAt: time.Now()}
 	must(db.DB.Create(&approval).Error)
 	staff := models.User{ID: pkg.NewUUID(), Email: pkg.NewUUID() + "@example.test", Name: "Linked staff", PasswordHash: "fixture"}
@@ -76,6 +83,8 @@ func TestSePayPersonalGroupMySQL(t *testing.T) {
 		DeliveryID     string   `json:"deliveryId"`
 		Text           string   `json:"text"`
 		StaffMemberIDs []string `json:"staffMemberIds"`
+
+		BotChannels map[string]string `json:"botChannels"`
 	}
 	posts := make(chan notice, 4)
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -125,12 +134,27 @@ func TestSePayPersonalGroupMySQL(t *testing.T) {
 		t.Fatalf("expected a single notice, got %d, %+v", len(posts), row)
 	}
 	post := <-posts
+	if len(post.BotChannels) != 1 || post.BotChannels[bot.ID] != bot.ExternalID {
+		t.Fatalf("missing paused Internbot binding: %+v", post.BotChannels)
+	}
 	if post.GroupID != approval.ThreadID || post.ChannelID != ch.ID || len(post.DeliveryID) != 64 || post.Text == "" ||
 		len(post.StaffMemberIDs) != 1 || post.StaffMemberIDs[0] != entry.ZaloUserID {
 		t.Fatalf("bad payload %+v", post)
 	}
 	dest, err := notifications.ResolveDestination(ctx, tenant, out)
 	must(err)
+	if result := d.SendTest(ctx, job, sepay.Event(tx)); result.Sent != 1 {
+		t.Fatalf("SePay test failed: %+v", result)
+	}
+	if test := <-posts; test.BotChannels[bot.ID] != bot.ExternalID {
+		t.Fatal("test send omitted the paused Internbot")
+	}
+	must(db.DB.Model(&bot).Update("is_active", false).Error)
+	must(dest.SendTest(ctx))
+	if test := <-posts; len(test.BotChannels) != 0 {
+		t.Fatalf("inactive channel trusted: %+v", test.BotChannels)
+	}
+	must(db.DB.Model(&bot).Update("is_active", true).Error)
 	must(db.DB.Delete(&membership).Error)
 	if dest.Notifier.Send(ctx, "", "staff removed") == nil || len(posts) != 0 {
 		t.Fatal("unlinked staff still usable")

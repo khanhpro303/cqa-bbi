@@ -1431,6 +1431,7 @@ export class ZaloAccountPool {
     height?: number;
     digest: string;
     staffMemberIds?: string[];
+    botChannels?: Map<string, string>;
   }, requestClosed: () => boolean = () => false): Promise<InternbotOrderDraftOutcome> {
     const instance = this.instances.get(accountId);
     const chatbot = instance?.chatbot;
@@ -1477,8 +1478,21 @@ export class ZaloAccountPool {
             }
             const staff = new Set(input.staffMemberIds);
             const memberIds = roster.members.map(({ id }) => id);
-            if (!memberIds.includes(input.accountExternalId) || memberIds.length < 2 ||
-                memberIds.some((id) => id !== input.accountExternalId && !staff.has(id))) {
+            if (!memberIds.includes(input.accountExternalId) || !memberIds.some((id) => staff.has(id))) {
+              outcome = 'group_absent';
+              return;
+            }
+            const unknown = new Set(memberIds.filter((id) => id !== input.accountExternalId && !staff.has(id)));
+            if (unknown.size && input.botChannels?.size) {
+              for (const account of await this.store.listAccounts()) {
+                const uid = input.botChannels.get(account.channelId);
+                if (uid && account.tenantId === input.tenantId && account.channelId !== input.channelId &&
+                    !account.syncBlockedReason && this.chatbotAccountMatches(account, uid)) {
+                  unknown.delete(uid);
+                }
+              }
+            }
+            if (unknown.size) {
               outcome = 'group_absent';
               return;
             }

@@ -179,6 +179,28 @@ func ApprovedPeer(ctx context.Context, ch models.Channel, uid string) bool {
 		Where("channel_id=? AND account_external_id=? AND thread_id=? AND thread_type=? AND status=? AND present=?", ch.ID, ch.ExternalID, uid, "user", "approved", true).Count(&n).Error == nil && n == 1
 }
 
+// Keep bot bindings separate from staff. The gateway checks each binding
+// against the connected account and still requires a staff member in the group.
+func groupBotChannels(ctx context.Context, channel models.Channel) (map[string]string, error) {
+	var bots []models.Channel
+	err := db.DB.WithContext(ctx).Select("id", "external_id").
+		Where("tenant_id = ? AND channel_type = ? AND is_active = ?", channel.TenantID, "personal_zalo_import", true).
+		Where("id <> ? AND external_id <> ?", channel.ID, channel.ExternalID).
+		Where(`personal_zalo_auto_reply_enabled = ? OR JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.chatbot_mode')) IN ?`,
+			true, []string{"chatbot", "internbot"}).
+		Find(&bots).Error
+	if err != nil {
+		return nil, err
+	}
+	bindings := make(map[string]string, len(bots))
+	for _, bot := range bots {
+		if personalZaloID.MatchString(bot.ExternalID) {
+			bindings[bot.ID] = bot.ExternalID
+		}
+	}
+	return bindings, nil
+}
+
 // verifiedStaffMemberIDs links current channel staff to tenant memberships.
 func verifiedStaffMemberIDs(ctx context.Context, channel models.Channel) ([]string, error) {
 	var ids []string

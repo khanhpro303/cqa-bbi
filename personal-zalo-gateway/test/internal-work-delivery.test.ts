@@ -272,3 +272,46 @@ test('staff notices and PNGs check the complete live roster before sending', asy
   assert.equal(await pool.sendInternbotOrderDraft(account.id, image), 'group_absent');
   assert.equal(send.mock.callCount(), 1);
 });
+
+test('staff notices allow only bound sibling bots alongside real staff', async (t) => {
+  const send = t.mock.fn(async () => ({}));
+  const members = ['10001', '20002', '40004'];
+  const { pool, store, account } = await connected(t, send, members);
+  const bot = await store.saveAccount({
+    tenantId: binding.tenantId, channelId: 'internbot', accountExternalId: '40004',
+    importEndpoint: account.importEndpoint, importSecret: 'fixture', displayName: 'Paused Internbot',
+  });
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+  await registerAccountRoutes(app, { store, syncService: {} as never, pool });
+  const post = async (kind: 'notice' | 'receipt', botChannels: Record<string, string> = { internbot: '40004' }) => {
+    const payload = {
+      ...binding, groupId: '30003', deliveryId: randomBytes(32).toString('hex'),
+      staffMemberIds: ['20002'], botChannels,
+      ...(kind === 'notice' ? { text: 'Test' } : { caption: 'Test', filename: 'report.png', imageBase64: png.toString('base64') }),
+    };
+    return (await app.inject({
+      method: 'POST', url: `/api/v1/accounts/${account.id}/staff/${kind}`,
+      headers: { authorization: `Bearer ${secret}` }, payload,
+    })).statusCode;
+  };
+  assert.equal(await post('notice'), 409);
+  await store.setAccountRuntime(bot.id, { status: 'connected', zaloUid: '40004' });
+  assert.equal(await post('notice', { internbot: '50005' }), 409);
+  assert.equal(await post('notice'), 204);
+  assert.equal(await post('receipt'), 204);
+  await store.setAccountRuntime(bot.id, { syncBlockedReason: 'channel_inactive' });
+  assert.equal(await post('notice'), 409);
+  await store.setAccountRuntime(bot.id, { syncBlockedReason: undefined });
+  members.push('99999');
+  assert.equal(await post('notice'), 409);
+  const foreign = await store.saveAccount({
+    tenantId: 'other', channelId: 'foreign', accountExternalId: '99999',
+    importEndpoint: account.importEndpoint, importSecret: 'fixture', displayName: 'Other tenant',
+  });
+  await store.setAccountRuntime(foreign.id, { status: 'connected', zaloUid: '99999' });
+  assert.equal(await post('notice', { internbot: '40004', foreign: '99999' }), 409);
+  members.splice(1, 3, '40004');
+  assert.equal(await post('receipt'), 409);
+  assert.equal(send.mock.callCount(), 2);
+});

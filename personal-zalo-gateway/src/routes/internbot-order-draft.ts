@@ -21,6 +21,7 @@ interface OrderDraftBody {
   imageBase64?: unknown;
   caption?: unknown;
   staffMemberIds?: unknown;
+  botChannels?: unknown;
 }
 
 export function registerInternbotOrderDraftRoute(
@@ -95,6 +96,7 @@ interface OrderNoticeBody {
   deliveryId?: unknown;
   text?: unknown;
   staffMemberIds?: unknown;
+  botChannels?: unknown;
 }
 
 const maxNoticeCharacters = 4_000;
@@ -175,6 +177,15 @@ function staffMemberIds(body: { staffMemberIds?: unknown; accountExternalId?: un
   return [...body.staffMemberIds].sort();
 }
 
+function botChannels(raw: unknown): Map<string, string> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  const bindings = new Map<string, string>();
+  for (const [channel, uid] of Object.entries(raw)) {
+    if (channel && typeof uid === 'string' && zaloId.test(uid)) bindings.set(channel, uid);
+  }
+  return bindings;
+}
+
 export function decodeOrderNoticeBody(body: OrderNoticeBody, staffOnly = false) {
   const thread = orderThread(body);
   const staff = staffOnly ? staffMemberIds(body, thread?.threadType === 'group') : undefined;
@@ -200,7 +211,7 @@ export function decodeOrderNoticeBody(body: OrderNoticeBody, staffOnly = false) 
   return {
     tenantId: body.tenantId, channelId: body.channelId, accountExternalId: body.accountExternalId,
     groupId: thread.threadId, threadType: thread.threadType, deliveryId: body.deliveryId, caption: body.text, digest,
-    ...(staff ? { staffMemberIds: staff } : {}),
+    ...(staff ? { staffMemberIds: staff, botChannels: botChannels(body.botChannels) } : {}),
   };
 }
 
@@ -240,6 +251,6 @@ function decodeOrderDraftBody(body: OrderDraftBody, staffOnly = false) {
   return {
     tenantId: body.tenantId, channelId: body.channelId, accountExternalId: body.accountExternalId,
     groupId: thread.threadId, threadType: thread.threadType, deliveryId: body.deliveryId, filename: body.filename, caption: body.caption,
-    image, width, height, digest, ...(staff ? { staffMemberIds: staff } : {}),
+    image, width, height, digest, ...(staff ? { staffMemberIds: staff, botChannels: botChannels(body.botChannels) } : {}),
   };
 }
