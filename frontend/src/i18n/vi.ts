@@ -1437,6 +1437,7 @@ export default {
   dropship_route_filter: 'Tuyến {route} · {count} đơn',
   dropship_route_filter_clear: 'Bỏ lọc tuyến',
   dropship_link_not_found: 'Không tìm thấy vận đơn trong đường link.',
+  dropship_link_ambiguous: 'Mã trong đường link khớp nhiều vận đơn, hãy chọn trong danh sách.',
   dropship_share: 'Báo khách',
   dropship_share_title: 'Ảnh báo khách',
   dropship_share_close: 'Đóng',

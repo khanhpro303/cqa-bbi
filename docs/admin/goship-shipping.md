@@ -98,11 +98,11 @@ Tab **Vận đơn & công nợ** có bản đồ bên cạnh danh sách (màn h�
 
 ### Báo khách
 
-Mở một vận đơn, bấm **Báo khách**. Thẻ chỉ có những gì khách được xem: trạng thái, tuyến, hành trình gần nhất, các trường catalog không dành riêng cho nhân viên và link tra cứu của hãng. Không có phí, tiền thu hộ, công nợ hay mã nội bộ.
+Mở một vận đơn, bấm **Báo khách** (có khi hãng đã nhận đơn và cấp mã vận đơn). Thẻ chỉ có những gì khách được xem: trạng thái, tuyến, hành trình gần nhất, các trường catalog không dành riêng cho nhân viên và link tra cứu của hãng. Không có phí, tiền thu hộ, công nợ hay mã nội bộ.
 
 - **Sao chép ảnh** hoặc **Tải ảnh PNG**: ảnh của thẻ để gửi khách.
 - **Sao chép nội dung**: cùng thông tin, dạng tin nhắn chữ.
-- **Link cho AI chụp**: link dạng `…/dropship?code=<mã vận đơn>&share=1` mở thẳng thẻ này (bỏ `&share=1` thì mở chi tiết vận đơn). Tác vụ trình duyệt hay agent chụp màn hình chờ phần tử `[data-capture="shipment-share-card"][data-ready="true"]` rồi chụp đúng phần tử đó. Link cần đăng nhập CQA như mọi trang khác.
+- **Link cho AI chụp**: link dạng `…/dropship?code=<mã vận đơn>&id=<id vận đơn>&share=1` mở thẳng thẻ của đúng vận đơn này (bỏ `&share=1` thì mở chi tiết vận đơn). Link tự gõ chỉ có `code` thì CQA chỉ mở khi mã khớp đúng một vận đơn, khớp nhiều thì chỉ lọc danh sách. Tác vụ trình duyệt hay agent chụp màn hình chờ phần tử `[data-capture="shipment-share-card"][data-ready="true"]` rồi chụp đúng phần tử đó. Link cần đăng nhập CQA như mọi trang khác.
 
 ## Lỗi thường gặp
 

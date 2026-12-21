@@ -50,6 +50,11 @@ export function needsTimeline(catalog: ShippingCatalog, shipment: Shipment) {
   return !!(shipment.route?.from && shipment.route?.to) && shipment.state === 'created' && !!info && info.step < 0 && !info.terminal
 }
 
+// The route a shipment rides: its pickup and delivery provinces.
+export function routeKey(shipment: Shipment) {
+  return `${shipment.route?.from?.code ?? ''}>${shipment.route?.to?.code ?? ''}`
+}
+
 const tonePriority = ['error', 'warning', 'primary', 'info', 'success', 'grey']
 
 function stronger(a: string, b: string) {
@@ -59,7 +64,8 @@ function stronger(a: string, b: string) {
 // routePlan groups shipments by route (pickup province → delivery province).
 // On one shipment's own map (single) each parcel keeps its own vehicle, keyed
 // by its id so a status change moves it; on the board, parcels at the same
-// point of a route share one vehicle with their count. timelines holds the
+// point of a route share one vehicle with their count, in the colour of the
+// most urgent, so no vehicle hides another. timelines holds the
 // timelines known so far, by shipment id.
 export function routePlan(
   catalog: ShippingCatalog, shipments: Shipment[],
@@ -74,7 +80,7 @@ export function routePlan(
       unplaced++
       continue
     }
-    const key = `${from?.code ?? ''}>${to?.code ?? ''}`
+    const key = routeKey(shipment)
     let route = routes.get(key)
     if (!route) {
       route = { key, from, to, ids: [], tone: 'grey', active: false, vehicles: [] }
@@ -87,10 +93,14 @@ export function routePlan(
     route.ids.push(shipment.id)
     route.tone = route.ids.length === 1 ? tone : stronger(route.tone, tone)
     route.active ||= !terminal && shipment.state !== 'rejected'
-    const vehicleKey = options.single ? shipment.id : `${key}|${tone}|${terminal ? 'end' : 'on'}|${t.toFixed(2)}`
+    const icon = info?.icon || 'mdi-truck-fast-outline'
+    const vehicleKey = options.single ? shipment.id : `${key}|${terminal ? 'end' : 'on'}|${t.toFixed(2)}`
     const vehicle = route.vehicles.find(item => item.key === vehicleKey)
-    if (vehicle) vehicle.ids.push(shipment.id)
-    else route.vehicles.push({ key: vehicleKey, ids: [shipment.id], t, tone, icon: info?.icon || 'mdi-truck-fast-outline', terminal })
+    if (!vehicle) route.vehicles.push({ key: vehicleKey, ids: [shipment.id], t, tone, icon, terminal })
+    else {
+      vehicle.ids.push(shipment.id)
+      if (stronger(tone, vehicle.tone) !== vehicle.tone) Object.assign(vehicle, { tone, icon })
+    }
   }
   return { routes: [...routes.values()], unplaced }
 }

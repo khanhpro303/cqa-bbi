@@ -289,6 +289,18 @@ export function shipmentCode(shipment: Shipment) {
   return shipment.display_code || shipment.tracking_code || shipment.carrier_code || shipment.client_ref
 }
 
+// The code a customer tracks a parcel by: the carrier's, never CQA's own
+// reference (the AI shipment tool shows the same).
+export function trackingNumber(shipment: Shipment) {
+  return shipment.display_code || shipment.tracking_code || shipment.carrier_code || ''
+}
+
+// A parcel the carrier took, with a code the customer can track: what the
+// customer card and the AI shipment tool show.
+export function canShare(shipment: Shipment) {
+  return shipment.state === 'created' && !!trackingNumber(shipment)
+}
+
 export function needsIdentity(shipment: Shipment) {
   return shipment.origin === 'carrier' && !shipment.assigned_at
 }

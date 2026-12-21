@@ -366,7 +366,7 @@
             <div class="board-list__bar">
               <v-chip v-if="routeFilter" closable color="primary" variant="tonal" prepend-icon="mdi-map-marker-path"
                 :close-label="t('dropship_route_filter_clear')" data-testid="route-filter" @click:close="routeFilter = null">
-                {{ t('dropship_route_filter', { route: routeFilter.label, count: routeFilter.ids.length }) }}
+                {{ t('dropship_route_filter', { route: routeFilter.label, count: visibleShipments.length }) }}
               </v-chip>
               <v-spacer />
               <v-btn class="board-list__map-toggle" size="small" variant="tonal" :prepend-icon="mapOpen ? 'mdi-map-minus' : 'mdi-map-outline'"
@@ -618,10 +618,11 @@ import ShipmentCard from '../components/dropship/ShipmentCard.vue'
 import ShipmentDetail from '../components/dropship/ShipmentDetail.vue'
 import ShipmentMap from '../components/dropship/ShipmentMap.vue'
 import ShipmentShareDialog from '../components/dropship/ShipmentShareDialog.vue'
-import { needsTimeline } from '../components/dropship/trackingMap'
+import { needsTimeline, routeKey } from '../components/dropship/trackingMap'
 import { useShipmentTimelines } from '../components/dropship/useShipmentEvents'
 import {
-  brandOf, canCompleteIdentity, emptyCatalog, matchesFilter, needsIdentity, normalizeCatalog, orderCodePattern, shipmentCode, sourceProfile,
+  brandOf, canCompleteIdentity, canShare, emptyCatalog, matchesFilter, needsIdentity, normalizeCatalog, orderCodePattern, shipmentCode, sourceProfile,
+  trackingNumber,
   type ActionResult, type BoardFilter, type BookingProfile, type ConnectionView, type Shipment, type ShippingCatalog,
   type ShippingQuote, type SourceProfile,
 } from '../components/dropship/shipping'
@@ -684,12 +685,13 @@ const boardFilters = computed(() => boardFilterDefs.map(filter => ({
 const boardShipments = computed(() => shipments.value.filter(shipment => matchesFilter(catalog.value, shipment, boardFilter.value)))
 // A return or incident on the map stays where its timeline stopped.
 const boardTimelines = useShipmentTimelines(() => baseURL.value, () => shipments.value.filter(shipment => needsTimeline(catalog.value, shipment)))
-const routeFilter = ref<{ ids: string[]; label: string } | null>(null)
+// A route picked on the map, kept by its key so live updates join it.
+const routeFilter = ref<{ key: string; label: string } | null>(null)
 watch(boardFilter, () => { routeFilter.value = null })
 // What needs a person (problems, unconfirmed bookings) comes first; the rest
 // keeps the server's newest-first order.
 const visibleShipments = computed(() => boardShipments.value
-  .filter(shipment => !routeFilter.value || routeFilter.value.ids.includes(shipment.id))
+  .filter(shipment => !routeFilter.value || routeKey(shipment) === routeFilter.value.key)
   .map((shipment, index) => ({ shipment, index, problem: matchesFilter(catalog.value, shipment, 'problem') }))
   .sort((a, b) => Number(b.problem) - Number(a.problem) || a.index - b.index)
   .map(item => item.shipment))
@@ -1012,7 +1014,7 @@ function pickFromMap(ids: string[]) {
   }
   if (!picked.length) return
   const route = picked[0].route
-  routeFilter.value = { ids: picked.map(shipment => shipment.id), label: [route?.from?.name, route?.to?.name].filter(Boolean).join(' → ') }
+  routeFilter.value = { key: routeKey(picked[0]), label: [route?.from?.name, route?.to?.name].filter(Boolean).join(' → ') }
 }
 
 // The customer card follows the list too, so a live update reaches it.
@@ -1020,11 +1022,14 @@ const shareOpen = ref(false)
 const shareId = ref('')
 const shareSnapshot = ref<Shipment | null>(null)
 const shareShipment = computed(() => shipments.value.find(item => item.id === shareId.value) || shareSnapshot.value)
-// This page with the shipment's code: it opens the customer card, for an AI
-// or a browser task to capture.
+// This page with the shipment's tracking code and id: it opens this very
+// customer card, for an AI or a browser task to capture.
 const shareLink = computed(() => {
-  const code = shareShipment.value ? shipmentCode(shareShipment.value) : ''
-  return code ? `${window.location.origin}${window.location.pathname}?code=${encodeURIComponent(code)}&share=1` : ''
+  const shipment = shareShipment.value
+  const code = shipment ? trackingNumber(shipment) : ''
+  if (!shipment || !code) return ''
+  const query = new URLSearchParams({ code, id: shipment.id, share: '1' })
+  return `${window.location.origin}${window.location.pathname}?${query}`
 })
 
 function openShare(shipment: Shipment) {
@@ -1033,14 +1038,17 @@ function openShare(shipment: Shipment) {
   shareOpen.value = true
 }
 
-// ?code=<code> opens that shipment, and &share=1 its customer card.
+// ?code=<code> opens that shipment, and &share=1 its customer card; &id=
+// (in a copied link) names the very shipment, as an order code may be on
+// several.
 function linkedCode() {
   const value = route.query?.code
   return typeof value === 'string' ? value.trim().slice(0, 100) : ''
 }
 
 // The link's code is looked up on its own, so a list refresh racing it (the
-// live stream opening) cannot hide the shipment.
+// live stream opening) cannot hide the shipment. A code that fits several
+// shipments opens none: the list shows them all.
 async function openLinked(code: string) {
   let found: Shipment[] = []
   try {
@@ -1049,16 +1057,20 @@ async function openLinked(code: string) {
   } catch {
     found = shipments.value
   }
+  const id = route.query?.id
   const wanted = code.toUpperCase()
-  const match = found.find(shipment => [
-    shipmentCode(shipment), shipment.tracking_code, shipment.carrier_code, shipment.client_ref,
-    shipment.order_reference, shipment.carrier_reference, shipment.order_code,
-  ].some(value => value?.toUpperCase() === wanted)) ?? (found.length === 1 ? found[0] : undefined)
-  if (!match) {
-    notify(t('dropship_link_not_found'), 'warning')
+  const matches = typeof id === 'string' && id
+    ? found.filter(shipment => shipment.id === id)
+    : found.filter(shipment => [
+      shipmentCode(shipment), shipment.tracking_code, shipment.carrier_code, shipment.client_ref,
+      shipment.order_reference, shipment.carrier_reference, shipment.order_code,
+    ].some(value => value?.toUpperCase() === wanted))
+  if (matches.length !== 1) {
+    notify(t(matches.length ? 'dropship_link_ambiguous' : 'dropship_link_not_found'), 'warning')
     return
   }
-  if (route.query?.share === '1') openShare(match)
+  const match = matches[0]
+  if (route.query?.share === '1' && canShare(match)) openShare(match)
   else openShipment(match)
 }
 

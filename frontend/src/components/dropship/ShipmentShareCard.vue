@@ -3,7 +3,7 @@
     class="share-card"
     :class="`share-card--${tone}`"
     data-capture="shipment-share-card"
-    :data-shipment="shipmentCode(shipment)"
+    :data-shipment="trackingNumber(shipment)"
     :data-ready="ready ? 'true' : 'false'"
     :aria-label="t('dropship_share_title')"
   >
@@ -21,7 +21,7 @@
     <section class="share-card__carrier">
       <CarrierLogo :provider="shipment.carrier_key || shipment.provider" :brand="brand" />
       <div class="min-w-0">
-        <div class="share-card__code">{{ shipmentCode(shipment) }}</div>
+        <div class="share-card__code">{{ trackingNumber(shipment) }}</div>
         <div class="share-card__muted">{{ carrierText }}</div>
       </div>
       <div v-if="expected" class="share-card__eta">
@@ -78,13 +78,13 @@ import ParcelCube from './ParcelCube.vue'
 import ShipmentMap from './ShipmentMap.vue'
 import ShipmentTrack from './ShipmentTrack.vue'
 import {
-  brandOf, customerDetails, formatTime, groupDetails, localized, phaseInfo, shipmentCode, shipmentTone,
+  brandOf, customerDetails, formatTime, groupDetails, localized, phaseInfo, shipmentTone, trackingNumber,
   type Shipment, type ShipmentEvent, type ShippingCatalog,
 } from './shipping'
 
 // What a customer may see of a shipment, laid out as one still picture: the
 // status, the route, the journey and the catalog fields not kept for staff.
-// No fee, debt, customer code or internal reference is on it. The root's
+// No fee, debt, customer code or CQA reference is on it. The root's
 // data-capture names it for a person or an AI that screenshots it, and
 // data-ready turns "true" once the timeline and the map are done (drawn,
 // or failed and said so).
@@ -95,6 +95,8 @@ const props = defineProps<{
   // The timeline request finished (it may have failed: the card still works).
   eventsLoaded: boolean
 }>()
+// ready: the card is complete (see data-ready), so a picture of it may be taken.
+const emit = defineEmits<{ ready: [boolean] }>()
 const { t, locale } = useI18n()
 const lang = computed(() => String(locale.value))
 
@@ -132,6 +134,7 @@ const latest = computed(() => props.events.slice(0, 4))
 const mapReady = ref(false)
 watch(() => props.shipment.id, () => { mapReady.value = false })
 const ready = computed(() => props.eventsLoaded && (mapReady.value || !hasRoute.value))
+watch(ready, value => emit('ready', value), { immediate: true })
 
 function statusLabel(state: string) {
   const key = 'dropship_status_' + state

@@ -40,7 +40,7 @@
           >
             {{ t('dropship_track_on_carrier') }}
           </v-btn>
-          <v-btn size="small" color="primary" variant="tonal" prepend-icon="mdi-image-outline" data-testid="shipment-share" @click="emit('share', shipment)">
+          <v-btn v-if="canShare(shipment)" size="small" color="primary" variant="tonal" prepend-icon="mdi-image-outline" data-testid="shipment-share" @click="emit('share', shipment)">
             {{ t('dropship_share') }}
           </v-btn>
         </div>
@@ -119,7 +119,7 @@ import ParcelCube from './ParcelCube.vue'
 import ShipmentMap from './ShipmentMap.vue'
 import ShipmentTrack from './ShipmentTrack.vue'
 import {
-  brandOf, formatMoney, formatTime, groupDetails, localized, phaseInfo, shipmentCode, shipmentTone, toneColor,
+  brandOf, canShare, formatMoney, formatTime, groupDetails, localized, phaseInfo, shipmentCode, shipmentTone, toneColor,
   type Shipment, type ShippingCatalog,
 } from './shipping'
 import { useShipmentEvents } from './useShipmentEvents'

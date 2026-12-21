@@ -17,10 +17,10 @@
         <v-btn variant="tonal" prepend-icon="mdi-text-box-outline" data-testid="share-copy-text" @click="copyText">
           {{ t('dropship_share_copy_text') }}
         </v-btn>
-        <v-btn variant="tonal" prepend-icon="mdi-content-copy" :loading="busy === 'copy'" :disabled="!!busy" data-testid="share-copy-image" @click="copyImage">
+        <v-btn variant="tonal" prepend-icon="mdi-content-copy" :loading="busy === 'copy'" :disabled="!!busy || !cardReady" data-testid="share-copy-image" @click="copyImage">
           {{ t('dropship_share_copy_image') }}
         </v-btn>
-        <v-btn color="primary" variant="flat" prepend-icon="mdi-download" :loading="busy === 'download'" :disabled="!!busy" data-testid="share-download" @click="download">
+        <v-btn color="primary" variant="flat" prepend-icon="mdi-download" :loading="busy === 'download'" :disabled="!!busy || !cardReady" data-testid="share-download" @click="download">
           {{ t('dropship_share_download') }}
         </v-btn>
       </v-card-actions>
@@ -29,7 +29,7 @@
           {{ t('dropship_share_sandbox_help') }}
         </v-alert>
         <div ref="stage" class="share-dialog__card">
-          <ShipmentShareCard :shipment="shipment" :catalog="catalog" :events="events" :events-loaded="loaded" />
+          <ShipmentShareCard :shipment="shipment" :catalog="catalog" :events="events" :events-loaded="loaded" @ready="value => cardReady = value" />
         </div>
       </v-card-text>
     </v-card>
@@ -41,7 +41,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ShipmentShareCard from './ShipmentShareCard.vue'
 import {
-  brandOf, customerDetails, formatTime, localized, phaseInfo, shipmentCode,
+  brandOf, customerDetails, formatTime, localized, phaseInfo, trackingNumber,
   type Shipment, type ShippingCatalog,
 } from './shipping'
 import { useShipmentEvents } from './useShipmentEvents'
@@ -62,8 +62,10 @@ const { t, locale } = useI18n()
 
 const stage = ref<HTMLElement | null>(null)
 const busy = ref<'' | 'copy' | 'download'>('')
+// The picture waits until the card has its timeline and map.
+const cardReady = ref(false)
 const { events, loaded } = useShipmentEvents(() => props.baseUrl, () => props.modelValue ? props.shipment : null)
-const code = computed(() => props.shipment ? shipmentCode(props.shipment) : '')
+const code = computed(() => props.shipment ? trackingNumber(props.shipment) : '')
 
 function card() {
   return stage.value?.querySelector<HTMLElement>('[data-capture="shipment-share-card"]') ?? null
@@ -142,7 +144,8 @@ function summary() {
   const updated = formatTime(shipment.status_at || shipment.updated_at, locale.value)
   const tracking = /^https:\/\//.test(shipment.tracking_url || '') ? shipment.tracking_url : ''
   return [
-    t('dropship_share_text_title', { code: shipmentCode(shipment), carrier }),
+    shipment.sandbox && t('dropship_share_sandbox'),
+    t('dropship_share_text_title', { code: trackingNumber(shipment), carrier }),
     status && t('dropship_share_text_status', { value: status }),
     route && t('dropship_share_text_route', { value: route }),
     expected && t('dropship_share_text_expected', { value: expected }),

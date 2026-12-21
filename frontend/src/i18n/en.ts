@@ -1438,6 +1438,7 @@ export default {
   dropship_route_filter: 'Route {route} · {count}',
   dropship_route_filter_clear: 'Clear route filter',
   dropship_link_not_found: 'The shipment in this link was not found.',
+  dropship_link_ambiguous: 'The code in this link matches several shipments: pick one from the list.',
   dropship_share: 'Send to customer',
   dropship_share_title: 'Customer update card',
   dropship_share_close: 'Close',

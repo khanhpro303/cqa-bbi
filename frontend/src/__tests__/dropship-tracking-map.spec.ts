@@ -49,8 +49,10 @@ describe('tracking map plan', () => {
     // The route shows its most urgent parcel.
     expect(toHanoi.tone).toBe('warning')
     expect(toHanoi.active).toBe(true)
-    expect(toHanoi.vehicles.map(vehicle => vehicle.ids)).toEqual([['a', 'b'], ['c']])
-    expect(toHanoi.vehicles[0]).toMatchObject({ t: 0.75, tone: 'primary', icon: 'mdi-d', terminal: false })
+    // A failed delivery stands where delivery is: one vehicle, in its colour,
+    // so neither hides the other.
+    expect(toHanoi.vehicles.map(vehicle => vehicle.ids)).toEqual([['a', 'b', 'c']])
+    expect(toHanoi.vehicles[0]).toMatchObject({ t: 0.75, tone: 'warning', icon: 'mdi-f', terminal: false })
 
     expect(toDanang.active).toBe(false)
     expect(toDanang.vehicles[0]).toMatchObject({ t: 1, tone: 'success', terminal: true })

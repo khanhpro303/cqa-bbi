@@ -54,6 +54,10 @@ describe('customer share card', () => {
     for (const hidden of ['250.000', '32.000', 'kệ 3', 'S200', 'CQA-SECRET-REF', 'DH-INTERNAL', 'dropship_status_tracking_only']) {
       expect(text).not.toContain(hidden)
     }
+    // Before the carrier gives a code, CQA's own reference is not shown in its place.
+    const uncoded = mountCard({ shipment: { ...parcel, display_code: '', carrier_code: '', tracking_code: '' } })
+    expect(uncoded.text()).not.toContain('CQA-SECRET-REF')
+    expect(uncoded.get('[data-capture]').attributes('data-shipment')).toBe('')
   })
 
   it('names itself for a screenshot and says when it is fully drawn', async () => {
@@ -69,6 +73,8 @@ describe('customer share card', () => {
     expect(drawn.get('[data-capture]').attributes('data-ready')).toBe('true')
 
     // Without a route there is no map to wait for.
+    expect(drawn.emitted('ready')).toEqual([[false], [true]])
+
     const unplaced = mountCard({ shipment: { ...parcel, route: undefined } })
     expect(unplaced.find('.map-stub').exists()).toBe(false)
     expect(unplaced.get('[data-capture]').attributes('data-ready')).toBe('true')
@@ -111,6 +117,31 @@ describe('share dialog', () => {
     await wrapper.get('[data-testid="share-copy-link"]').trigger('click')
     await flushPromises()
     expect(writeText).toHaveBeenLastCalledWith('https://cqa.example/t1/dropship?code=GAPBLXAE&share=1')
+  })
+
+  it('takes no picture before the card is complete and marks a test shipment', async () => {
+    mocks.get.mockResolvedValue({ data: { events } })
+    const writeText = vi.fn(async (_text: string) => undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    const wrapper = shallowMount(ShipmentShareDialog, {
+      props: { modelValue: true, shipment: { ...parcel, sandbox: true }, catalog: catalogFixture, baseUrl: '/b', link: '' },
+      global: {
+        renderStubDefaultSlot: true,
+        config: { warnHandler: () => undefined },
+        stubs: { VBtn: defineComponent({ props: { disabled: Boolean }, template: '<button :disabled="disabled"><slot /></button>' }) },
+      },
+    })
+    await flushPromises()
+    const download = () => wrapper.get('[data-testid="share-download"]')
+    expect(download().attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-testid="share-copy-image"]').attributes('disabled')).toBeDefined()
+    wrapper.findComponent(ShipmentShareCard).vm.$emit('ready', true)
+    await flushPromises()
+    expect(download().attributes('disabled')).toBeUndefined()
+
+    await wrapper.get('[data-testid="share-copy-text"]').trigger('click')
+    await flushPromises()
+    expect(writeText.mock.calls[0][0].split('\n')[0]).toBe('dropship_share_sandbox')
   })
 
   it('does not fetch while closed and says when copying fails', async () => {

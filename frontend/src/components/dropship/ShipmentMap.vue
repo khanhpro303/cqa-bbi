@@ -346,12 +346,13 @@ function render() {
   drawRoutes()
   drawVehicles()
   applyFocus()
-  // Frame the routes once, and again only when the set of routes changes,
-  // so a live update never pulls the map away from where someone looks.
+  // Frame the routes once, and again when the set of routes changes, until
+  // someone moves the map: a live update never pulls it away from where they
+  // look (the frame button brings the routes back).
   const signature = plan.value.routes.map(route => route.key).sort().join(',')
   if (signature !== fitted) {
     fitted = signature
-    fit(false)
+    if (!touched) fit(false)
   }
 }
 

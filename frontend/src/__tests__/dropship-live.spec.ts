@@ -43,6 +43,7 @@ function mountPage() {
       renderStubDefaultSlot: true,
       stubs: {
         ShipmentCard: false,
+        ShipmentDetail: false,
         ShipmentTrack: false,
         VBtn: defineComponent({ props: { disabled: Boolean }, template: '<button :disabled="disabled"><slot /></button>' }),
       },
@@ -82,23 +83,29 @@ it('says the board is live and lights up a shipment a carrier just moved', async
   }
 })
 
-it('narrows the list to a route picked on the map', async () => {
+it('narrows the list to a route picked on the map, and keeps it live', async () => {
+  let list = [parcel('a', 'A1', 'in_transit', ''), parcel('b', 'B1', 'pickup', ''), { ...parcel('c', 'C1', 'pickup', ''), route: undefined }]
   mocks.get.mockImplementation(async (url: string) => {
     if (url === address + '/catalog') return { data: catalogFixture }
-    if (url === address + '/shipments') {
-      return { data: { shipments: [parcel('a', 'A1', 'in_transit', ''), parcel('b', 'B1', 'pickup', ''), { ...parcel('c', 'C1', 'pickup', ''), route: undefined }] } }
-    }
+    if (url === address + '/shipments') return { data: { shipments: list } }
     return { data: {} }
   })
-  eventStream()
+  const stream = eventStream()
   const wrapper = mountPage()
+  const codes = () => wrapper.findAll('.shipment-card .shipment-card__code').map(code => code.text()).sort()
   try {
     await flushPromises()
     expect(wrapper.findAll('.shipment-card')).toHaveLength(3)
     wrapper.findComponent(ShipmentMap).vm.$emit('pick', ['a', 'b'])
     await flushPromises()
-    expect(wrapper.findAll('.shipment-card .shipment-card__code').map(code => code.text()).sort()).toEqual(['A1', 'B1'])
+    expect(codes()).toEqual(['A1', 'B1'])
     expect(wrapper.get('[data-testid="route-filter"]').text()).toContain('TP Hồ Chí Minh → Hà Nội')
+
+    // A parcel the carrier puts on that route joins the list.
+    list = [parcel('d', 'D1', 'booked', ''), ...list]
+    stream.send('dropship_shipments_updated')
+    await flushPromises()
+    expect(codes()).toEqual(['A1', 'B1', 'D1'])
   } finally {
     wrapper.unmount()
   }
@@ -139,8 +146,59 @@ it('opens the customer card from a link, for an AI to capture', async () => {
     const dialog = wrapper.findComponent(ShipmentShareDialog)
     expect(dialog.props('modelValue')).toBe(true)
     expect(dialog.props('shipment')).toMatchObject({ id: 'a' })
-    expect(dialog.props('link')).toContain('?code=GAPBLXAE&share=1')
+    expect(dialog.props('link')).toContain('?code=GAPBLXAE&id=a&share=1')
     expect(wrapper.find('.shipment-detail').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('opens the very shipment a copied link names, and none when a typed code fits several', async () => {
+  const first = { ...parcel('a', 'GAPBLXAE', 'delivering', 'x'), order_code: 'DH1' }
+  const second = { ...parcel('b', 'SPXVN01', 'pickup', 'x'), order_code: 'DH1' }
+  mocks.get.mockImplementation(async (url: string, config?: { params?: Record<string, string> }) => {
+    if (url === address + '/catalog') return { data: catalogFixture }
+    if (url === address + '/shipments') return { data: { shipments: config?.params?.q === 'DH1' ? [first, second] : [] } }
+    return { data: {} }
+  })
+  eventStream()
+
+  mocks.query = { code: 'DH1', id: 'b', share: '1' }
+  const linked = mountPage()
+  try {
+    await flushPromises()
+    expect(linked.findComponent(ShipmentShareDialog).props('shipment')).toMatchObject({ id: 'b' })
+  } finally {
+    linked.unmount()
+  }
+
+  mocks.query = { code: 'DH1', share: '1' }
+  const typed = mountPage()
+  try {
+    await flushPromises()
+    expect(typed.findComponent(ShipmentShareDialog).props('modelValue')).toBe(false)
+    expect(typed.text()).toContain('dropship_link_ambiguous')
+    expect(typed.findAll('.shipment-card')).toHaveLength(2)
+  } finally {
+    typed.unmount()
+  }
+})
+
+it('opens the sheet, not the customer card, for a parcel the carrier has not taken', async () => {
+  mocks.query = { code: 'CQA-9', share: '1' }
+  const pending = { ...parcel('a', '', 'booked', 'x'), carrier_code: '', state: 'unconfirmed', client_ref: 'CQA-9' }
+  mocks.get.mockImplementation(async (url: string) => {
+    if (url === address + '/catalog') return { data: catalogFixture }
+    if (url === address + '/shipments') return { data: { shipments: [pending] } }
+    return { data: {} }
+  })
+  eventStream()
+  const wrapper = mountPage()
+  try {
+    await flushPromises()
+    expect(wrapper.findComponent(ShipmentShareDialog).props('modelValue')).toBe(false)
+    expect(wrapper.find('.shipment-detail').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="shipment-share"]').exists()).toBe(false)
   } finally {
     wrapper.unmount()
   }
