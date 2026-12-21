@@ -62,14 +62,23 @@ by the resolved headers, so each user's permission token gets its own session,
 but the tool-list cache key ignores the resolved headers and would be shared
 across users if caching were on.
 
-The node's tool table (`tools_metadata`) is an allow-list in Langflow 1.10: a
-tool the server lists but the table lacks is dropped at run time, and an empty
-table drops every tool. In the editor, **Refresh MCP server** sends the stored
-`ERP_PERMISSION_TOKEN`, which expires after 5 minutes; CQA then lists no tools
-and Langflow saves an empty table, leaving the bot without ERP tools. After a
-deploy that adds a tool, add its name to the table instead (name, tags `[name]`,
-status `true`, no description, so the description stays CQA's), and check the
-saved flow still lists every tool.
+The node's tool table (`tools_metadata`) is an allow-list in Langflow: a tool
+the server lists but the saved table lacks is dropped at run time, and an empty
+table drops every tool. For a turn that runs as an agent, CQA clears the table
+of every node connected to `/mcp/erp/` in the `/run` request, so the agent gets
+exactly the tools the server lists for its signed permission token, read from the
+same server list as the native runtime. A tool added by a deploy, such as
+`read_agent_playbook`, needs no change in the flow. CQA finds those nodes by
+the server URL saved in the node, or by its name in Langflow's MCP server
+registry, and rereads the flow every 10 minutes.
+
+The saved table still applies to turns without an agent (AI Engine prompts) and
+to nodes of other MCP servers. For those, do not use **Refresh MCP server** in
+the editor: it sends the stored `ERP_PERMISSION_TOKEN`, which expires after 5
+minutes; CQA then lists no tools and Langflow saves an empty table. Add the
+tool's name to the table instead (name, tags `[name]`, status `true`, no
+description, so the description stays CQA's), and check the saved flow still
+lists every tool.
 
 Point the server URL at the app over the internal Docker network or the HTTPS
 domain, not at the VPS public IP over plain HTTP: both tokens travel in the

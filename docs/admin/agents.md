@@ -179,8 +179,10 @@ nháp mà không lưu:
 **Quay lại cách cũ:** đặt `options.inline_guides: true` cho agent. Agent đó nhận
 lại toàn bộ quy tắc trong prompt như trước và không có `read_agent_playbook`.
 
-Với Langflow, làm mới danh sách công cụ ở node **MCP Tools** để thấy
-`read_agent_playbook`, và kiểm tra node Agent nhận `system_prompt` của CQA. Luồng
+Với Langflow, lượt chạy theo agent lấy danh sách công cụ thẳng từ máy chủ MCP của
+CQA theo quyền đã ký, giống native. Bảng công cụ lưu trong node **MCP Tools** chỉ
+áp dụng cho lượt không có agent, nên không cần sửa flow để có `read_agent_playbook`
+hay công cụ mới. Chỉ cần kiểm tra node Agent nhận `system_prompt` của CQA. Luồng
 có bước RAG mặc định trước lượt gọi model vẫn đưa kết quả bước đó vào ngữ cảnh.
 
 ## Bật agent và chuyển prompt cũ
