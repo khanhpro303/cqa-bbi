@@ -6,7 +6,7 @@
         <ChannelAvatar
           :channel-type="channel.channel_type"
           :channel-id="channel.id"
-          :avatar-url="gatewayAccount?.avatar_url || channel.avatar_url"
+          :avatar-url="detailAvatarUrl"
           :name="channel.name"
           size="48"
         />
@@ -355,6 +355,7 @@
       v-model="editDialog"
       :tenant-id="tenantId"
       :channel="channel"
+      :avatar-url="detailAvatarUrl"
       :activator="editActivator"
       @saved="refreshEditedChannel"
     />
@@ -548,6 +549,12 @@ function formatSyncInterval(mins: number) {
 }
 
 const gatewayAccount = computed(() => gatewayState.value.account)
+const detailAvatarUrl = computed(() => {
+  if (isPersonalZalo.value && gatewayAccount.value?.avatar_url) return gatewayAccount.value.avatar_url
+  if (channel.value?.avatar_url) return channel.value.avatar_url
+  return channelStore.channels.find(item => item.id === channelId.value && item.tenant_id === tenantId.value &&
+    item.external_id === channel.value?.external_id)?.avatar_url
+})
 const gatewayStatusColor = computed(() => {
   if (!gatewayState.value.gateway_configured || !gatewayState.value.gateway_reachable) return 'warning'
   if (gatewayAccount.value?.status === 'connected') return 'success'

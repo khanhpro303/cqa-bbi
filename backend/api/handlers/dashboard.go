@@ -291,31 +291,43 @@ func ListNotificationLogs(c *gin.Context) {
 	if page < 1 {
 		page = 1
 	}
-	if perPage > 100 {
+	if perPage < 1 {
+		perPage = 20
+	} else if perPage > 100 {
 		perPage = 100
 	}
 
-	// Optional origin filter: "job" (AI task outputs), "campaign" (CRM campaign
-	// failure alerts), "handover" (chatbot handover-to-staff alerts) or
-	// "ai_failure" (AI-is-failing alerts). Any other
-	// value is ignored so the list stays unfiltered.
+	// Optional origin and delivery-status filters. Unknown values are ignored so
+	// older or malformed clients keep receiving an unfiltered list.
 	// scope is applied to a fresh builder for both the count and page queries so
 	// GORM never carries statement state between them.
 	source := c.Query("source")
+	status := c.Query("status")
 	scope := func(q *gorm.DB) *gorm.DB {
 		q = q.Where("tenant_id = ?", tenantID)
-		if source == "job" || source == "campaign" || source == "handover" || source == "ai_failure" {
+		switch source {
+		case "job", "campaign", "handover", "ai_failure", "internal_work", "order_debt_hold", "order_confirm_debt", "agent_memory_guard":
 			q = q.Where("source = ?", source)
+		}
+		switch status {
+		case "sent", "failed", "unconfirmed":
+			q = q.Where("status = ?", status)
 		}
 		return q
 	}
 
 	var total int64
-	scope(db.DB.Model(&models.NotificationLog{})).Count(&total)
+	if err := scope(db.DB.Model(&models.NotificationLog{})).Count(&total).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "log_load_failed"})
+		return
+	}
 
 	var logs []models.NotificationLog
-	scope(db.DB.Model(&models.NotificationLog{})).Order("sent_at DESC").
-		Offset((page - 1) * perPage).Limit(perPage).Find(&logs)
+	if err := scope(db.DB.Model(&models.NotificationLog{})).Order("sent_at DESC, id DESC").
+		Offset((page - 1) * perPage).Limit(perPage).Find(&logs).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "log_load_failed"})
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"data":     logs,

@@ -2,15 +2,20 @@ package handlers
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
 )
 
 func TestEnrichFacebookPageAvatarsForExistingChannels(t *testing.T) {
@@ -116,4 +121,38 @@ func encryptAvatarTestCredentials(t *testing.T, cfg *config.Config, value string
 		t.Fatal(err)
 	}
 	return encrypted
+}
+
+func TestGetChannelIncludesFacebookPageAvatar(t *testing.T) {
+	t.Setenv("JWT_SECRET", stockFixtureSigningKey)
+	t.Setenv("ENCRYPTION_KEY", facebookOAuthTestKey)
+	t.Setenv("DB_PASSWORD", "fixture")
+	database := openDryRunHandlerDB(t)
+	channel := models.Channel{ID: "page-detail", TenantID: "tenant-a", ChannelType: "facebook", ExternalID: "123", CredentialsEncrypted: []byte("fixture")}
+	if err := database.Callback().Query().After("gorm:query").Register("test:page-detail", func(tx *gorm.DB) {
+		if dest, ok := tx.Statement.Dest.(*models.Channel); ok {
+			*dest = channel
+			tx.RowsAffected = 1
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const photo = "https://scontent.example.fbcdn.net/page.jpg"
+	key := facebookAvatarKey{channel.TenantID, channel.ID, channel.ExternalID, sha256.Sum256(channel.CredentialsEncrypted)}
+	facebookPageAvatars.store(key, photo)
+	t.Cleanup(func() {
+		facebookPageAvatars.mu.Lock()
+		defer facebookPageAvatars.mu.Unlock()
+		delete(facebookPageAvatars.cache, key)
+	})
+	response := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(response)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/channels/"+channel.ID, nil)
+	ctx.Params = gin.Params{{Key: "channelId", Value: channel.ID}}
+	ctx.Set("tenant_id", channel.TenantID)
+	GetChannel(ctx)
+	var result ChannelResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != http.StatusOK || result.AvatarURL != photo {
+		t.Fatalf("status=%d avatar=%q err=%v", response.Code, result.AvatarURL, err)
+	}
 }

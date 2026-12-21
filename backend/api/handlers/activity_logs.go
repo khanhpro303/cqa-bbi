@@ -21,7 +21,9 @@ func ListActivityLogs(c *gin.Context) {
 	if page < 1 {
 		page = 1
 	}
-	if perPage > 100 {
+	if perPage < 1 {
+		perPage = 50
+	} else if perPage > 100 {
 		perPage = 100
 	}
 
@@ -31,13 +33,19 @@ func ListActivityLogs(c *gin.Context) {
 	}
 
 	var total int64
-	query.Model(&models.ActivityLog{}).Count(&total)
+	if err := query.Model(&models.ActivityLog{}).Count(&total).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "log_load_failed"})
+		return
+	}
 
 	var logs []models.ActivityLog
-	query.Order("created_at DESC").
+	if err := query.Order("created_at DESC, id DESC").
 		Offset((page - 1) * perPage).
 		Limit(perPage).
-		Find(&logs)
+		Find(&logs).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "log_load_failed"})
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"data":     logs,
