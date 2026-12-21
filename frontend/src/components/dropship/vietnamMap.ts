@@ -1,0 +1,30 @@
+import type { FeatureCollection, Geometry } from 'geojson'
+
+// Vietnam's 34 provinces (the map the delivery settings already ship, under
+// public/maps). The tracking map draws it as vector shapes, with no tile
+// server, so it works offline, sends no address anywhere, and an exported
+// picture of it is never blocked by another site's images.
+
+export interface ProvinceProperties {
+  code: string
+  name: string
+  nameEn?: string
+}
+
+let provinces: Promise<FeatureCollection<Geometry, ProvinceProperties>> | undefined
+
+export function loadVietnamProvinces() {
+  provinces ??= fetch(import.meta.env.BASE_URL + 'maps/vietnam-provinces.geojson')
+    .then(response => {
+      if (!response.ok) throw new Error('Vietnam map unavailable')
+      return response.json() as Promise<FeatureCollection<Geometry, ProvinceProperties>>
+    })
+    .catch(error => {
+      provinces = undefined
+      throw error
+    })
+  return provinces
+}
+
+// The mainland, without the far islands, so an empty map is not zoomed out.
+export const mainlandBounds: [[number, number], [number, number]] = [[8.4, 102.1], [23.4, 109.6]]

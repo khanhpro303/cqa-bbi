@@ -256,6 +256,8 @@ type ShipmentView struct {
 	DisplayCode  string         `json:"display_code"`
 	StatusAt     *time.Time     `json:"status_at,omitempty"`
 	DetailValues map[string]any `json:"details,omitempty"`
+	// Route places the pickup and delivery areas on the tracking map.
+	Route *ShipmentRoute `json:"route,omitempty"`
 }
 
 // ViewOf resolves one shipment for display.
@@ -278,6 +280,7 @@ func ViewOf(row models.DropshipShipment) ShipmentView {
 		DropshipShipment: row, Phase: phaseOf(row), StatusText: statusLabel(row),
 		Brand: carrier, CarrierName: brandName(carrier), SourceName: source,
 		DisplayCode: displayCode(row), StatusAt: row.CarrierUpdatedAt, DetailValues: details,
+		Route: routeOf(details),
 	}
 }
 

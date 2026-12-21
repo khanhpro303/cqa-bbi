@@ -2,7 +2,12 @@
   <div class="dropship-page">
     <div class="d-flex align-start flex-wrap ga-3 mb-5">
       <div>
-        <h1 class="text-h5 font-weight-bold">{{ t('nav_dropship') }}</h1>
+        <div class="d-flex align-center flex-wrap ga-2">
+          <h1 class="text-h5 font-weight-bold">{{ t('nav_dropship') }}</h1>
+          <span class="live-badge" :class="{ 'is-live': live }" role="status" :title="t('dropship_live_hint')" data-testid="dropship-live">
+            <span class="live-badge__dot" />{{ t(live ? 'dropship_live_on' : 'dropship_live_off') }}
+          </span>
+        </div>
         <p class="text-body-2 text-medium-emphasis mt-1 mb-0">{{ t('dropship_intro') }}</p>
       </div>
       <v-spacer />
@@ -27,7 +32,7 @@
       <v-tab v-if="isAdmin" value="connections" prepend-icon="mdi-connection">{{ t('dropship_connections_tab') }}</v-tab>
     </v-tabs>
 
-    <v-window v-model="tab">
+    <v-window v-model="tab" class="dropship-window">
       <v-window-item v-if="canWrite" value="create">
         <v-alert v-if="!groups.length && !loading" type="info" variant="tonal" class="mb-4">
           {{ t('dropship_no_groups') }}
@@ -324,39 +329,71 @@
           <v-btn type="submit" variant="tonal">{{ t('dropship_search_submit') }}</v-btn>
         </v-form>
 
-        <v-chip-group v-model="boardFilter" mandatory class="board-filters" :aria-label="t('dropship_board_filters')">
-          <v-chip
-            v-for="filter in boardFilters"
-            :key="filter.key"
-            :value="filter.key"
-            :color="filter.color"
-            variant="tonal"
-            :prepend-icon="filter.icon"
-            filter
-          >
-            {{ filter.label }}
-            <span class="board-filter__count">{{ filter.count }}</span>
-          </v-chip>
-        </v-chip-group>
-
         <v-progress-linear v-if="loadingShipments" indeterminate color="primary" class="mb-3" />
-        <div v-if="!visibleShipments.length && !loadingShipments" class="board-empty">
-          <v-icon size="48" class="mb-2">mdi-package-variant-closed</v-icon>
-          <div>{{ t(boardFilter === 'identity' ? 'dropship_no_waiting_shipments' : boardFilter === 'all' ? 'dropship_empty' : 'dropship_board_empty_filter') }}</div>
-        </div>
-        <div v-else class="board-grid">
-          <ShipmentCard
-            v-for="shipment in visibleShipments"
-            :key="shipment.id"
-            :shipment="shipment"
-            :catalog="catalog"
-            :can-write="canWrite"
-            :can-mark-paid="isAdmin && canMarkPaid(shipment)"
-            :selected="detailOpen && selectedId === shipment.id"
-            @open="openShipment"
-            @identity="openIdentity"
-            @paid="openPayment"
-          />
+        <div class="board-layout" :class="{ 'board-layout--map-open': mapOpen }">
+          <section class="board-map" :aria-label="t('dropship_map_title')">
+            <ShipmentMap
+              class="board-map__map"
+              :catalog="catalog"
+              :shipments="boardShipments"
+              :selected-id="detailOpen ? selectedId : ''"
+              :highlight-id="hoverId"
+              :pulse-ids="freshIds"
+              @pick="pickFromMap"
+            >
+              <template #overlay>
+                <span class="board-map__title"><v-icon size="16">mdi-map-marker-path</v-icon>{{ t('dropship_map_title') }}</span>
+              </template>
+            </ShipmentMap>
+          </section>
+          <div class="board-list">
+            <div class="board-filters" role="group" :aria-label="t('dropship_board_filters')">
+              <button
+                v-for="filter in boardFilters"
+                :key="filter.key"
+                type="button"
+                class="board-filter"
+                :class="[`board-filter--${filter.color || 'neutral'}`, { 'is-active': boardFilter === filter.key }]"
+                :aria-pressed="boardFilter === filter.key"
+                @click="boardFilter = filter.key"
+              >
+                <span class="board-filter__icon"><v-icon size="18">{{ filter.icon }}</v-icon></span>
+                <span class="board-filter__label">{{ filter.label }}</span>
+                <span class="board-filter__count">{{ filter.count }}</span>
+              </button>
+            </div>
+            <div class="board-list__bar">
+              <v-chip v-if="routeFilter" closable color="primary" variant="tonal" prepend-icon="mdi-map-marker-path"
+                :close-label="t('dropship_route_filter_clear')" data-testid="route-filter" @click:close="routeFilter = null">
+                {{ t('dropship_route_filter', { route: routeFilter.label, count: routeFilter.ids.length }) }}
+              </v-chip>
+              <v-spacer />
+              <v-btn class="board-list__map-toggle" size="small" variant="tonal" :prepend-icon="mapOpen ? 'mdi-map-minus' : 'mdi-map-outline'"
+                :aria-expanded="mapOpen" @click="mapOpen = !mapOpen">
+                {{ t(mapOpen ? 'dropship_map_hide' : 'dropship_map_show') }}
+              </v-btn>
+            </div>
+            <div v-if="!visibleShipments.length && !loadingShipments" class="board-empty">
+              <ParcelCube icon="mdi-package-variant-closed" tone="grey" :size="40" class="mx-auto mb-2" />
+              <div>{{ t(boardFilter === 'identity' ? 'dropship_no_waiting_shipments' : boardFilter === 'all' ? 'dropship_empty' : 'dropship_board_empty_filter') }}</div>
+            </div>
+            <div v-else class="board-grid">
+              <ShipmentCard
+                v-for="shipment in visibleShipments"
+                :key="shipment.id"
+                :shipment="shipment"
+                :catalog="catalog"
+                :can-write="canWrite"
+                :can-mark-paid="isAdmin && canMarkPaid(shipment)"
+                :selected="detailOpen && selectedId === shipment.id"
+                :fresh="freshIds.includes(shipment.id)"
+                @open="openShipment"
+                @identity="openIdentity"
+                @paid="openPayment"
+                @hover="id => hoverId = id"
+              />
+            </div>
+          </div>
         </div>
         <v-alert type="info" variant="tonal" density="compact" class="mt-5">
           {{ t('dropship_accounting_flow_help') }}
@@ -397,7 +434,16 @@
       class="shipment-drawer"
       :aria-label="t('dropship_detail_title')"
     >
-      <ShipmentDetail v-if="selectedShipment" :shipment="selectedShipment" :catalog="catalog" :base-url="baseURL" @close="detailOpen = false">
+      <ShipmentDetail
+        v-if="selectedShipment"
+        :shipment="selectedShipment"
+        :catalog="catalog"
+        :base-url="baseURL"
+        :live="live"
+        :fresh="freshIds.includes(selectedShipment.id)"
+        @close="detailOpen = false"
+        @share="openShare"
+      >
         <template #actions>
           <v-btn v-if="canWrite && needsIdentity(selectedShipment)" color="primary" size="small" variant="flat"
             prepend-icon="mdi-tag-plus-outline" @click="openIdentity(selectedShipment)">
@@ -542,6 +588,15 @@
       </v-card>
     </v-dialog>
 
+    <ShipmentShareDialog
+      v-model="shareOpen"
+      :shipment="shareShipment"
+      :catalog="catalog"
+      :base-url="baseURL"
+      :link="shareLink"
+      @notify="notify"
+    />
+
     <v-snackbar v-model="snackbar.show" :color="snackbar.color" timeout="5000" role="status">
       {{ snackbar.text }}
     </v-snackbar>
@@ -556,15 +611,18 @@ import api from '../api'
 import CarrierLogo from '../components/CarrierLogo.vue'
 import ConnectionCard from '../components/dropship/ConnectionCard.vue'
 import LocationPicker from '../components/dropship/LocationPicker.vue'
+import ParcelCube from '../components/dropship/ParcelCube.vue'
 import QuotePicker from '../components/dropship/QuotePicker.vue'
 import ShipmentCard from '../components/dropship/ShipmentCard.vue'
 import ShipmentDetail from '../components/dropship/ShipmentDetail.vue'
+import ShipmentMap from '../components/dropship/ShipmentMap.vue'
+import ShipmentShareDialog from '../components/dropship/ShipmentShareDialog.vue'
 import {
   brandOf, canCompleteIdentity, emptyCatalog, matchesFilter, needsIdentity, normalizeCatalog, orderCodePattern, shipmentCode, sourceProfile,
   type ActionResult, type BoardFilter, type BookingProfile, type ConnectionView, type Shipment, type ShippingCatalog,
   type ShippingQuote, type SourceProfile,
 } from '../components/dropship/shipping'
-import { useTenantEventRefresh } from '../composables/useTenantEvents'
+import { useQueuedRefresh, useTenantEvents } from '../composables/useTenantEvents'
 import { useAuthStore } from '../stores/auth'
 
 type Provider = string
@@ -619,10 +677,14 @@ const boardFilters = computed(() => boardFilterDefs.map(filter => ({
   label: t('dropship_filter_' + filter.key),
   count: shipments.value.filter(shipment => matchesFilter(catalog.value, shipment, filter.key)).length,
 })))
+// The map shows the whole filter; a route picked on it narrows the list.
+const boardShipments = computed(() => shipments.value.filter(shipment => matchesFilter(catalog.value, shipment, boardFilter.value)))
+const routeFilter = ref<{ ids: string[]; label: string } | null>(null)
+watch(boardFilter, () => { routeFilter.value = null })
 // What needs a person (problems, unconfirmed bookings) comes first; the rest
 // keeps the server's newest-first order.
-const visibleShipments = computed(() => shipments.value
-  .filter(shipment => matchesFilter(catalog.value, shipment, boardFilter.value))
+const visibleShipments = computed(() => boardShipments.value
+  .filter(shipment => !routeFilter.value || routeFilter.value.ids.includes(shipment.id))
   .map((shipment, index) => ({ shipment, index, problem: matchesFilter(catalog.value, shipment, 'problem') }))
   .sort((a, b) => Number(b.problem) - Number(a.problem) || a.index - b.index)
   .map(item => item.shipment))
@@ -638,6 +700,9 @@ const selectedSnapshot = ref<Shipment | null>(null)
 // The open shipment follows the list, so a webhook update shows at once.
 const selectedShipment = computed(() => shipments.value.find(item => item.id === selectedId.value) || selectedSnapshot.value)
 const savingPayment = ref(false)
+const hoverId = ref('')
+// On a narrow screen the map folds above the list; wide screens always show it.
+const mapOpen = ref(false)
 const createFormRef = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
 const snackbar = reactive({ show: false, text: '', color: 'success' })
 
@@ -913,6 +978,7 @@ async function loadShipments(showLoading = true) {
 async function searchShipments() {
   appliedShipmentSearch.value = shipmentSearch.value?.trim() || ''
   boardFilter.value = 'all'
+  routeFilter.value = null
   shipments.value = []
   try {
     await loadShipments()
@@ -932,9 +998,92 @@ function openShipment(shipment: Shipment) {
   detailOpen.value = true
 }
 
+// A vehicle or route on the map: one parcel opens, several narrow the list.
+function pickFromMap(ids: string[]) {
+  const picked = shipments.value.filter(shipment => ids.includes(shipment.id))
+  if (picked.length === 1) {
+    openShipment(picked[0])
+    return
+  }
+  if (!picked.length) return
+  const route = picked[0].route
+  routeFilter.value = { ids: picked.map(shipment => shipment.id), label: [route?.from?.name, route?.to?.name].filter(Boolean).join(' → ') }
+}
+
+// The customer card follows the list too, so a live update reaches it.
+const shareOpen = ref(false)
+const shareId = ref('')
+const shareSnapshot = ref<Shipment | null>(null)
+const shareShipment = computed(() => shipments.value.find(item => item.id === shareId.value) || shareSnapshot.value)
+// This page with the shipment's code: it opens the customer card, for an AI
+// or a browser task to capture.
+const shareLink = computed(() => {
+  const code = shareShipment.value ? shipmentCode(shareShipment.value) : ''
+  return code ? `${window.location.origin}${window.location.pathname}?code=${encodeURIComponent(code)}&share=1` : ''
+})
+
+function openShare(shipment: Shipment) {
+  shareId.value = shipment.id
+  shareSnapshot.value = shipment
+  shareOpen.value = true
+}
+
+// ?code=<code> opens that shipment, and &share=1 its customer card.
+function linkedCode() {
+  const value = route.query?.code
+  return typeof value === 'string' ? value.trim().slice(0, 100) : ''
+}
+
+// The link's code is looked up on its own, so a list refresh racing it (the
+// live stream opening) cannot hide the shipment.
+async function openLinked(code: string) {
+  let found: Shipment[] = []
+  try {
+    const { data } = await api.get(`${baseURL.value}/shipments`, { params: { q: code } })
+    found = Array.isArray(data?.shipments) ? data.shipments : []
+  } catch {
+    found = shipments.value
+  }
+  const wanted = code.toUpperCase()
+  const match = found.find(shipment => [
+    shipmentCode(shipment), shipment.tracking_code, shipment.carrier_code, shipment.client_ref,
+    shipment.order_reference, shipment.carrier_reference, shipment.order_code,
+  ].some(value => value?.toUpperCase() === wanted)) ?? (found.length === 1 ? found[0] : undefined)
+  if (!match) {
+    notify(t('dropship_link_not_found'), 'warning')
+    return
+  }
+  if (route.query?.share === '1') openShare(match)
+  else openShipment(match)
+}
+
+// A shipment a live update just moved glows for a few seconds, on its card,
+// its detail sheet and its vehicle on the map.
+const freshIds = ref<string[]>([])
+const freshTimers = new Map<string, ReturnType<typeof setTimeout>>()
+watch(() => shipments.value.map(shipment => [shipment.id, [shipment.state, shipment.phase, shipment.carrier_status, shipment.status_at].join('|')] as const),
+  (now, before) => {
+    if (!before?.length) return
+    const previous = new Map(before)
+    for (const [id, look] of now) {
+      const was = previous.get(id)
+      if (was !== undefined && was !== look) markFresh(id)
+    }
+  })
+
+function markFresh(id: string) {
+  if (!freshIds.value.includes(id)) freshIds.value = [...freshIds.value, id]
+  clearTimeout(freshTimers.get(id))
+  freshTimers.set(id, setTimeout(() => {
+    freshIds.value = freshIds.value.filter(item => item !== id)
+    freshTimers.delete(id)
+  }, 6000))
+}
+onUnmounted(() => freshTimers.forEach(timer => clearTimeout(timer)))
+
 // Escape closes the detail sheet, as it does a dialog.
 function closeOnEscape(event: KeyboardEvent) {
-  if (event.key === 'Escape' && !identityDialog.value && !paymentDialog.value) detailOpen.value = false
+  if (event.key === 'Escape' && !identityDialog.value && !paymentDialog.value && !shareOpen.value) detailOpen.value = false
 }
 watch(detailOpen, open => {
   if (open) window.addEventListener('keydown', closeOnEscape)
@@ -1406,16 +1555,37 @@ const connectionCards = computed(() => {
   }))
 })
 
-useTenantEventRefresh(() => tenantId.value, 'dropship_shipments_updated', async () => {
+// The tenant's live stream (SSE) says when a carrier moved a shipment; the
+// list, the map and an open sheet follow, and the header says it is live.
+const refreshShipments = useQueuedRefresh(async () => {
   await loadShipments(false).catch(() => undefined)
 })
-onMounted(loadAll)
+const { connected: live } = useTenantEvents(() => tenantId.value, event => {
+  if (event === 'dropship_shipments_updated') refreshShipments()
+}, refreshShipments)
+
+onMounted(async () => {
+  const code = linkedCode()
+  if (code) {
+    tab.value = 'shipments'
+    shipmentSearch.value = code
+    appliedShipmentSearch.value = code
+  }
+  await loadAll()
+  if (code) await openLinked(code)
+})
 </script>
 
 <style scoped>
 .dropship-page {
   max-width: 1440px;
   margin: 0 auto;
+}
+
+/* Clip, not hide: the window still hides a sliding tab, but is no scroll
+   container, so the board's map can stay in view while the list scrolls. */
+.dropship-window {
+  overflow: clip;
 }
 
 .board-search {
@@ -1426,28 +1596,234 @@ onMounted(loadAll)
   margin-bottom: 12px;
 }
 
+/* Live badge: the tenant stream is open and the board follows carriers. */
+.live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(var(--v-theme-on-surface), 0.06);
+  color: rgba(var(--v-theme-on-surface), 0.6);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.live-badge__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.live-badge.is-live {
+  background: rgba(var(--v-theme-success), 0.12);
+  color: rgb(var(--v-theme-success));
+}
+
+.live-badge.is-live .live-badge__dot {
+  box-shadow: 0 0 0 0 rgba(var(--v-theme-success), 0.6);
+  animation: live-pulse 1.8s ease-out infinite;
+}
+
+/* Status tiles: each filter with its count, the way a delivery dashboard
+   leads with what needs attention. */
 .board-filters {
-  margin-bottom: 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.board-filter {
+  --tile: rgba(var(--v-theme-on-surface), 0.7);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  gap: 2px 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
+  border-radius: 14px;
+  background: rgb(var(--v-theme-surface));
+  color: rgb(var(--v-theme-on-surface));
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.board-filter--error { --tile: rgb(var(--v-theme-error)); }
+.board-filter--primary { --tile: rgb(var(--v-theme-primary)); }
+.board-filter--warning { --tile: rgb(var(--v-theme-warning)); }
+.board-filter--success { --tile: rgb(var(--v-theme-success)); }
+
+.board-filter:hover {
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+  transform: translateY(-1px);
+}
+
+.board-filter:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+
+.board-filter.is-active {
+  border-color: var(--tile);
+  background: color-mix(in srgb, var(--tile) 8%, rgb(var(--v-theme-surface)));
+  box-shadow: inset 0 0 0 1px var(--tile);
+}
+
+.board-filter__icon {
+  display: grid;
+  grid-row: 1 / 3;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--tile) 14%, transparent);
+  color: var(--tile);
+}
+
+.board-filter__label {
+  overflow: hidden;
+  color: rgba(var(--v-theme-on-surface), 0.68);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .board-filter__count {
-  margin-left: 6px;
-  font-weight: 700;
+  font-size: 1.35rem;
+  font-weight: 800;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
+}
+
+/* The list beside a live map that stays in view while the list scrolls. */
+.board-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 46%);
+  grid-template-areas: 'list map';
+  align-items: start;
+  gap: 16px;
+}
+
+.board-map {
+  position: sticky;
+  top: 12px;
+  grid-area: map;
+  height: clamp(440px, calc(100vh - 260px), 720px);
+}
+
+.board-map__map {
+  height: 100%;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
+}
+
+.board-map__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(var(--v-theme-surface), 0.92);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.board-list {
+  grid-area: list;
+  min-width: 0;
+}
+
+.board-list__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 0;
+}
+
+.board-list__bar:has(> *:not(.v-spacer):not(.board-list__map-toggle)) {
+  margin-bottom: 12px;
+}
+
+.board-list__map-toggle {
+  display: none;
 }
 
 .board-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
   gap: 12px;
 }
 
 .board-empty {
-  padding: 48px 16px;
+  padding: 40px 16px;
   border: 1px dashed rgba(var(--v-theme-on-surface), 0.16);
-  border-radius: 14px;
+  border-radius: 16px;
   color: rgba(var(--v-theme-on-surface), 0.6);
   text-align: center;
+}
+
+@keyframes live-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(var(--v-theme-success), 0.6); }
+  80%, 100% { box-shadow: 0 0 0 7px rgba(var(--v-theme-success), 0); }
+}
+
+@media (min-width: 1500px) {
+  .board-filters {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1100px) {
+  .board-filters {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  }
+
+  .board-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'list';
+  }
+
+  .board-map {
+    position: static;
+    display: none;
+    height: 320px;
+    margin-bottom: 4px;
+  }
+
+  .board-layout--map-open {
+    grid-template-areas: 'map' 'list';
+  }
+
+  .board-layout--map-open .board-map {
+    display: block;
+  }
+
+  .board-list__bar {
+    margin-bottom: 12px;
+  }
+
+  .board-list__map-toggle {
+    display: inline-flex;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-badge.is-live .live-badge__dot {
+    animation: none;
+  }
+
+  .board-filter {
+    transition: none;
+  }
+
+  .board-filter:hover {
+    transform: none;
+  }
 }
 
 .field-label {

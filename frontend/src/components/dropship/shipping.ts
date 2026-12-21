@@ -136,6 +136,20 @@ export interface Shipment {
   tracking_code?: string
   tracking_url?: string
   details?: Record<string, unknown>
+  // The pickup and delivery provinces the server placed (dropship.ShipmentRoute).
+  route?: ShipmentRoute
+}
+
+export interface RoutePoint {
+  code: string
+  name: string
+  lat: number
+  lng: number
+}
+
+export interface ShipmentRoute {
+  from?: RoutePoint
+  to?: RoutePoint
 }
 
 export interface ShipmentEvent {
@@ -244,6 +258,25 @@ export function reachedStep(catalog: ShippingCatalog, phase: string | undefined,
   return events.reduce((best, event) => Math.max(best, phaseInfo(catalog, event.phase)?.step ?? -1), -1)
 }
 
+// How far along the main track a parcel is, 0 (booked) to 1 (delivered):
+// where the tracking map places it between its pickup and delivery areas.
+// Carriers send no position, so this is the status, not a GPS fix.
+export function trackProgress(catalog: ShippingCatalog, phase: string | undefined, events: ShipmentEvent[] = []) {
+  const track = trackPhases(catalog)
+  if (track.length < 2) return 0
+  const step = reachedStep(catalog, phase, events)
+  const index = track.findIndex(item => item.step === step)
+  return index <= 0 ? 0 : index / (track.length - 1)
+}
+
+// The colour a shipment shows in: its phase's tone, or before the carrier
+// confirms the booking, the booking state's.
+export function shipmentTone(catalog: ShippingCatalog, shipment: Shipment) {
+  if (shipment.state === 'rejected') return 'error'
+  if (shipment.state === 'creating' || shipment.state === 'unconfirmed') return 'warning'
+  return toneColor(phaseInfo(catalog, shipment.phase)?.tone || 'info')
+}
+
 export function sourceProfile(catalog: ShippingCatalog, key: string) {
   return catalog.sources.find(source => source.key === key)
 }
@@ -326,6 +359,14 @@ export function formatDetail(field: DetailField | undefined, value: unknown, loc
     default:
       return typeof value === 'object' ? JSON.stringify(value) : String(value)
   }
+}
+
+// customerDetails keeps what a customer may read, as the server's
+// CustomerDetails does: catalog fields not marked for staff. Keys the catalog
+// does not know stay with staff.
+export function customerDetails(catalog: ShippingCatalog, details: Record<string, unknown> | undefined) {
+  const open = new Set(catalog.detail_fields.filter(field => !field.staff).map(field => field.key))
+  return Object.fromEntries(Object.entries(details || {}).filter(([key]) => open.has(key)))
 }
 
 // groupDetails lays a shipment's details out by catalog group; keys the

@@ -87,6 +87,23 @@ Gán công cụ **Tra hành trình vận đơn** (`lookup_shipment`) cho agent t
 
 Flow Langflow dùng node **MCP Tools**: bấm làm mới danh sách công cụ để thấy `lookup_shipment`.
 
+## 6. Bản đồ theo dõi và báo khách
+
+Tab **Vận đơn & công nợ** có bản đồ bên cạnh danh sách (màn hình hẹp thì bấm **Bản đồ vận đơn** để mở).
+
+- Mỗi tuyến nối tỉnh gửi với tỉnh nhận mà hãng báo. Xe trên tuyến đứng theo trạng thái (lấy hàng, vận chuyển, đang giao, đã giao), là **vị trí ước tính**, không phải GPS, vì hãng không gửi tọa độ.
+- Bấm xe hay tuyến có một đơn thì mở đơn đó; có nhiều đơn thì lọc danh sách theo tuyến.
+- Đơn chưa có tỉnh gửi hay nhận vẫn ở danh sách, chỉ không có trên bản đồ.
+- Chữ **Trực tiếp** cạnh tiêu đề nghĩa là trang đang nghe kênh sự kiện của công ty (SSE). Webhook của hãng tới thì danh sách, bản đồ và chi tiết đơn tự cập nhật, đơn vừa đổi trạng thái sáng lên vài giây. Chữ **Đang kết nối lại** nghĩa là trang đang nối lại, bấm **Tải lại danh sách** nếu cần.
+
+### Báo khách
+
+Mở một vận đơn, bấm **Báo khách**. Thẻ chỉ có những gì khách được xem: trạng thái, tuyến, hành trình gần nhất, các trường catalog không dành riêng cho nhân viên và link tra cứu của hãng. Không có phí, tiền thu hộ, công nợ hay mã nội bộ.
+
+- **Sao chép ảnh** hoặc **Tải ảnh PNG**: ảnh của thẻ để gửi khách.
+- **Sao chép nội dung**: cùng thông tin, dạng tin nhắn chữ.
+- **Link cho AI chụp**: link dạng `…/dropship?code=<mã vận đơn>&share=1` mở thẳng thẻ này (bỏ `&share=1` thì mở chi tiết vận đơn). Tác vụ trình duyệt hay agent chụp màn hình chờ phần tử `[data-capture="shipment-share-card"][data-ready="true"]` rồi chụp đúng phần tử đó. Link cần đăng nhập CQA như mọi trang khác.
+
 ## Lỗi thường gặp
 
 | Thông báo | Cách xử lý |

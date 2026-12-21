@@ -1,14 +1,15 @@
 <template>
   <div class="shipment-detail">
-    <header class="shipment-detail__hero" :class="`bg-${heroColor}`">
-      <div class="d-flex align-start ga-3">
-        <div class="shipment-detail__icon">
-          <v-icon size="28">{{ phase?.icon || 'mdi-package-variant' }}</v-icon>
-        </div>
+    <header class="shipment-detail__hero" :class="[`bg-${heroColor}`, { 'is-fresh': fresh }]">
+      <div class="d-flex align-center ga-3">
+        <ParcelCube :icon="phase?.icon || 'mdi-package-variant'" :tone="heroColor" :size="44" :still="!moving" />
         <div class="flex-grow-1 min-w-0">
           <div class="text-h6 font-weight-bold">{{ phaseText }}</div>
           <div class="text-body-2">{{ shipment.status_label || shipment.carrier_status || '' }}</div>
-          <div v-if="updated" class="text-caption shipment-detail__muted">{{ t('dropship_updated_at', { time: updated }) }}</div>
+          <div class="d-flex flex-wrap align-center ga-2 text-caption shipment-detail__muted">
+            <span v-if="updated">{{ t('dropship_updated_at', { time: updated }) }}</span>
+            <span v-if="live" class="shipment-detail__live"><span class="shipment-detail__live-dot" />{{ t('dropship_live_on') }}</span>
+          </div>
         </div>
         <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('dropship_close_detail')" @click="emit('close')" />
       </div>
@@ -27,19 +28,36 @@
             <template v-if="shipment.source_name && shipment.source_name !== shipment.carrier_name"> · {{ t('dropship_via_source', { source: shipment.source_name }) }}</template>
           </div>
         </div>
-        <v-btn
-          v-if="trackingURL"
-          :href="trackingURL"
-          target="_blank"
-          rel="noopener noreferrer"
-          size="small"
-          variant="tonal"
-          append-icon="mdi-open-in-new"
-        >
-          {{ t('dropship_track_on_carrier') }}
-        </v-btn>
+        <div class="d-flex flex-wrap ga-2">
+          <v-btn
+            v-if="trackingURL"
+            :href="trackingURL"
+            target="_blank"
+            rel="noopener noreferrer"
+            size="small"
+            variant="tonal"
+            append-icon="mdi-open-in-new"
+          >
+            {{ t('dropship_track_on_carrier') }}
+          </v-btn>
+          <v-btn size="small" color="primary" variant="tonal" prepend-icon="mdi-image-outline" data-testid="shipment-share" @click="emit('share', shipment)">
+            {{ t('dropship_share') }}
+          </v-btn>
+        </div>
       </div>
-      <ShipmentTrack :catalog="catalog" :phase="shipment.phase" :events="events" :locale="lang" labels class="mt-5" />
+      <ShipmentMap
+        class="shipment-detail__map"
+        :catalog="catalog"
+        :shipments="[shipment]"
+        :events="events"
+        :pulse-ids="fresh ? [shipment.id] : []"
+        :legend="false"
+        single
+      />
+      <p v-if="shipment.route" class="shipment-detail__estimated">
+        <v-icon size="14">mdi-information-outline</v-icon> {{ t('dropship_map_estimated') }}
+      </p>
+      <ShipmentTrack :catalog="catalog" :phase="shipment.phase" :events="events" :locale="lang" labels class="mt-6" />
     </section>
 
     <section v-if="$slots.actions" class="shipment-detail__section shipment-detail__actions">
@@ -94,24 +112,35 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import api from '../../api'
 import CarrierLogo from '../CarrierLogo.vue'
+import ParcelCube from './ParcelCube.vue'
+import ShipmentMap from './ShipmentMap.vue'
 import ShipmentTrack from './ShipmentTrack.vue'
 import {
-  brandOf, formatMoney, formatTime, groupDetails, localized, phaseInfo, shipmentCode, toneColor,
-  type Shipment, type ShipmentEvent, type ShippingCatalog,
+  brandOf, formatMoney, formatTime, groupDetails, localized, phaseInfo, shipmentCode, shipmentTone, toneColor,
+  type Shipment, type ShippingCatalog,
 } from './shipping'
+import { useShipmentEvents } from './useShipmentEvents'
 
-const props = defineProps<{ shipment: Shipment; catalog: ShippingCatalog; baseUrl: string }>()
-const emit = defineEmits<{ close: [] }>()
+const props = defineProps<{
+  shipment: Shipment
+  catalog: ShippingCatalog
+  baseUrl: string
+  // The page's live stream is open: this sheet follows the carrier.
+  live?: boolean
+  // A live update just changed this shipment.
+  fresh?: boolean
+}>()
+const emit = defineEmits<{ close: []; share: [Shipment] }>()
 const { t, locale } = useI18n()
 const lang = computed(() => String(locale.value))
 
 const phase = computed(() => phaseInfo(props.catalog, props.shipment.phase))
 const brand = computed(() => brandOf(props.catalog, props.shipment.carrier_key || props.shipment.provider))
-const heroColor = computed(() => props.shipment.state === 'rejected' ? 'error' : toneColor(phase.value?.tone))
+const heroColor = computed(() => shipmentTone(props.catalog, props.shipment))
+const moving = computed(() => props.shipment.state === 'created' && !!phase.value && !phase.value.terminal)
 const phaseText = computed(() => props.shipment.state === 'created' && phase.value
   ? localized(phase.value, locale.value)
   : statusLabel(props.shipment.state))
@@ -136,31 +165,7 @@ const accountingLines = computed(() => {
   return lines.filter(line => line.value && line.value !== '—' || line.label === t('dropship_fee'))
 })
 
-const events = ref<ShipmentEvent[]>([])
-const loadingEvents = ref(false)
-const eventsFailed = ref(false)
-let request = 0
-
-async function loadEvents() {
-  const id = props.shipment.id
-  const current = ++request
-  loadingEvents.value = true
-  eventsFailed.value = false
-  try {
-    const { data } = await api.get(`${props.baseUrl}/shipments/${id}/events`)
-    if (current === request) events.value = Array.isArray(data?.events) ? data.events : []
-  } catch {
-    if (current === request) eventsFailed.value = true
-  } finally {
-    if (current === request) loadingEvents.value = false
-  }
-}
-
-// Reload when another shipment opens or a webhook moved this one.
-watch(() => [props.shipment.id, props.shipment.status_at, props.shipment.carrier_status], ([id], previous) => {
-  if (!previous || previous[0] !== id) events.value = []
-  void loadEvents()
-}, { immediate: true })
+const { events, loading: loadingEvents, failed: eventsFailed, load: loadEvents } = useShipmentEvents(() => props.baseUrl, () => props.shipment)
 
 function statusLabel(state: string) {
   const key = 'dropship_status_' + state
@@ -193,21 +198,52 @@ async function copy(value: string) {
 }
 
 .shipment-detail__hero {
-  padding: 20px 20px 18px;
+  position: relative;
+  overflow: hidden;
+  padding: 16px 20px 16px 12px;
+  background-image:
+    radial-gradient(120% 140% at 0% 0%, rgba(255, 255, 255, 0.24), transparent 55%),
+    repeating-linear-gradient(-55deg, rgba(255, 255, 255, 0.06) 0 14px, transparent 14px 28px);
 }
 
-.shipment-detail__icon {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.22);
-  flex-shrink: 0;
+.shipment-detail__hero.is-fresh {
+  animation: hero-fresh 1.2s ease-out 2;
 }
 
 .shipment-detail__muted {
-  opacity: 0.85;
+  opacity: 0.88;
+}
+
+.shipment-detail__live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  font-weight: 700;
+}
+
+.shipment-detail__live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: live-dot 1.6s ease-in-out infinite;
+}
+
+.shipment-detail__map {
+  height: 280px;
+  margin-top: 16px;
+}
+
+.shipment-detail__estimated {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 6px 0 0;
+  color: rgba(var(--v-theme-on-surface), 0.55);
+  font-size: 0.75rem;
 }
 
 .shipment-detail__section {
@@ -302,7 +338,43 @@ async function copy(value: string) {
   box-shadow: 0 0 0 4px rgba(var(--v-theme-primary), 0.15);
 }
 
+.is-latest .shipment-journey__dot::after {
+  position: absolute;
+  inset: -4px;
+  border: 2px solid rgba(var(--v-theme-primary), 0.5);
+  border-radius: 50%;
+  content: '';
+  animation: journey-ring 2.2s ease-out infinite;
+}
+
+.shipment-journey__dot {
+  position: relative;
+}
+
 .min-w-0 {
   min-width: 0;
+}
+
+@keyframes live-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+@keyframes journey-ring {
+  0% { opacity: 0.8; transform: scale(0.8); }
+  100% { opacity: 0; transform: scale(1.5); }
+}
+
+@keyframes hero-fresh {
+  0% { filter: brightness(1.25); }
+  100% { filter: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shipment-detail__hero.is-fresh,
+  .shipment-detail__live-dot,
+  .is-latest .shipment-journey__dot::after {
+    animation: none;
+  }
 }
 </style>

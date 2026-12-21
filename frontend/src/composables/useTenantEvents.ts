@@ -1,17 +1,19 @@
-import { onUnmounted } from 'vue'
+import { onUnmounted, ref } from 'vue'
 import api from '../api'
 
 /**
  * Listens to the tenant's Server-Sent Events stream (GET /tenants/:id/events)
  * and calls `onEvent` with each event name. Uses fetch rather than EventSource
  * so the Bearer token can be sent in the Authorization header. Reconnects with
- * backoff and stops when the calling component unmounts.
+ * backoff and stops when the calling component unmounts. `connected` is true
+ * while the stream is open, so a page can say its view is live.
  */
 export function useTenantEvents(tenantId: () => string, onEvent: (event: string) => void, onConnected?: () => void) {
   let controller: AbortController | null = null
   let stopped = false
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   let backoff = 1000
+  const connected = ref(false)
 
   async function connect() {
     if (stopped) return
@@ -36,6 +38,7 @@ export function useTenantEvents(tenantId: () => string, onEvent: (event: string)
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
       let buffer = ''
+      connected.value = true
       onConnected?.()
       for (;;) {
         const { value, done } = await reader.read()
@@ -52,6 +55,7 @@ export function useTenantEvents(tenantId: () => string, onEvent: (event: string)
     } catch {
       // fall through to reconnect
     }
+    if (controller === attempt) connected.value = false
     if (stopped || attempt.signal.aborted) return
     retryTimer = setTimeout(connect, backoff)
     backoff = Math.min(backoff * 2, 30000)
@@ -67,6 +71,7 @@ export function useTenantEvents(tenantId: () => string, onEvent: (event: string)
 
   function stop() {
     stopped = true
+    connected.value = false
     if (retryTimer !== null) clearTimeout(retryTimer)
     controller?.abort()
     window.removeEventListener('online', reconnect)
@@ -75,7 +80,7 @@ export function useTenantEvents(tenantId: () => string, onEvent: (event: string)
   window.addEventListener('online', reconnect)
   connect()
   onUnmounted(stop)
-  return { stop }
+  return { stop, connected }
 }
 
 // Refresh a REST snapshot on a matching signal and whenever the stream opens.
