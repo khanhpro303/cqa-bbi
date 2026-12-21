@@ -253,13 +253,28 @@ func TestPersonalZaloNoticeIsReservedOnce(t *testing.T) {
 		AccountExternalID: "123", ThreadType: "user", ThreadID: "456", SenderID: "456", MessageID: uuid.NewString(), SentAt: time.Now()}
 	for _, check := range []personalZaloNoticeCheck{personalZaloSessionTimeoutNotice(timeout, "bye"), personalZaloScopeWaitNotice(wait)} {
 		t.Cleanup(func() { _ = client.Del(context.Background(), check.deliveryKey()).Err() })
-		first, err := check.reserve(t.Context())
+		first, err := check.reserve(t.Context(), "attempt-1")
 		if err != nil || !first {
 			t.Fatalf("%s first: %t %v", check.Kind, first, err)
 		}
-		again, err := check.reserve(t.Context())
+		// An attempt that may have sent keeps it: the next one skips.
+		again, err := check.reserve(t.Context(), "attempt-2")
 		if err != nil || again {
 			t.Fatalf("%s again: %t %v", check.Kind, again, err)
+		}
+		// Only the attempt's own reservation goes back.
+		if err := check.release(t.Context(), "attempt-2"); err != nil {
+			t.Fatal(err)
+		}
+		if again, _ := check.reserve(t.Context(), "attempt-3"); again {
+			t.Fatalf("%s: another attempt released a reservation it did not hold", check.Kind)
+		}
+		// The gateway said attempt 1 did not send (a busy chat): the retry may.
+		if err := check.release(t.Context(), "attempt-1"); err != nil {
+			t.Fatal(err)
+		}
+		if retry, err := check.reserve(t.Context(), "attempt-4"); err != nil || !retry {
+			t.Fatalf("%s retry after a not-sent answer: %t %v", check.Kind, retry, err)
 		}
 	}
 	next := timeout

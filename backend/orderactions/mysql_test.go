@@ -379,16 +379,35 @@ func TestCommitDoesNotWriteADraftTheSweepClosed(t *testing.T) {
 	}
 }
 
-// A cart whose order the sweep closed as unknown is never checked out again.
-func TestSweptCommitKeepsItsCartClosed(t *testing.T) {
+// The sweep closes the cart of an interrupted commit: it is never checked
+// out again, and its chat is free to open a new cart.
+func TestSweptCommitClosesItsCart(t *testing.T) {
 	testDatabase(t)
 	action := draft(t, KindCreate)
-	cart := models.OrderCart{ID: pkg.NewUUID(), DraftID: action.ID}
-	if err := db.DB.Model(&models.OrderAction{}).Where("id = ?", action.ID).
-		Updates(map[string]any{"cart_id": cart.ID, "status": StatusUnknown, "error": staleCommitError}).Error; err != nil {
+	key := action.WorkKey
+	cart := models.OrderCart{ID: pkg.NewUUID(), TenantID: action.TenantID, OpenKey: &key, Status: CartOpen,
+		DraftID: action.ID, ExpiresAt: time.Now().Add(time.Hour)}
+	if err := db.DB.Create(&cart).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cartDraftUnderLock(db.DB, &cart, time.Now()); !errors.Is(err, ErrCartFinalizing) {
-		t.Fatalf("swept draft must keep the cart closed: %v", err)
+	stale := time.Now().Add(-staleCommitAfter - time.Minute)
+	if err := db.DB.Model(&models.OrderAction{}).Where("id = ?", action.ID).
+		UpdateColumns(map[string]any{"cart_id": cart.ID, "status": StatusExecuting, "confirmed_at": stale, "updated_at": stale}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if n, err := SweepStaleCommits(t.Context()); err != nil || n != 1 {
+		t.Fatalf("swept %d: %v", n, err)
+	}
+
+	var after models.OrderCart
+	if err := db.DB.First(&after, "id = ?", cart.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.Status != CartUncertain || after.OpenKey != nil {
+		t.Fatalf("cart %s open_key=%v", after.Status, after.OpenKey)
+	}
+	if status(t, action.ID) != StatusUnknown {
+		t.Fatalf("draft %s", status(t, action.ID))
 	}
 }

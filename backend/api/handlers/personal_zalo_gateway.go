@@ -417,12 +417,24 @@ func personalZaloGatewayJSONContext(ctx context.Context, baseURL, method, path s
 		return err
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return fmt.Errorf("gateway %s %s failed: %s", method, path, strings.TrimSpace(string(raw)))
+		return &personalZaloGatewayStatusError{method: method, path: path, code: resp.StatusCode, body: strings.TrimSpace(string(raw))}
 	}
 	if out == nil || len(raw) == 0 {
 		return nil
 	}
 	return json.Unmarshal(raw, out)
+}
+
+// personalZaloGatewayStatusError is a gateway answer other than 2xx: the
+// gateway was reached and said what happened.
+type personalZaloGatewayStatusError struct {
+	method, path string
+	code         int
+	body         string
+}
+
+func (e *personalZaloGatewayStatusError) Error() string {
+	return fmt.Sprintf("gateway %s %s failed: %s", e.method, e.path, e.body)
 }
 
 func findPersonalZaloGatewayAccount(accounts []personalZaloGatewayAccountRecord, tenantID, channelID string) *personalZaloGatewayAccountRecord {

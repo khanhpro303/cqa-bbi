@@ -155,10 +155,11 @@ func TestResendAfterTokenRefreshAsksTheCallersCheckAgain(t *testing.T) {
 		checkErr  error
 		wantSends int
 		wantErr   error
+		checks    int
 	}{
-		{"still allowed", true, nil, 2, nil},
-		{"chat changed during the refresh", false, nil, 1, ErrSendNoLongerAllowed},
-		{"check unreadable", false, errors.New("db down"), 1, nil},
+		{"still allowed", true, nil, 2, nil, 1},
+		{"chat changed during the refresh", false, nil, 1, ErrSendNoLongerAllowed, 1},
+		{"check unreadable", false, errors.New("db down"), 1, nil, len(recheckRetryWaits)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -180,8 +181,8 @@ func TestResendAfterTokenRefreshAsksTheCallersCheckAgain(t *testing.T) {
 
 			err := adapter.SendGroupMessage(ctx, "g1", "xin chào")
 
-			if sends != tc.wantSends || checks != 1 {
-				t.Fatalf("sends=%d checks=%d, want sends=%d checks=1", sends, checks, tc.wantSends)
+			if sends != tc.wantSends || checks != tc.checks {
+				t.Fatalf("sends=%d checks=%d, want sends=%d checks=%d", sends, checks, tc.wantSends, tc.checks)
 			}
 			switch {
 			case tc.checkErr != nil:
@@ -231,5 +232,36 @@ func TestLongReplyStoppedMidwayIsReportedAsPartial(t *testing.T) {
 
 	if !errors.Is(err, ErrPartiallySent) || !errors.Is(err, ErrSendNoLongerAllowed) || sends != 2 {
 		t.Fatalf("err=%v sends=%d", err, sends)
+	}
+}
+
+// A passing fault in the check is asked again: a long reply already partly
+// in the chat is finished, not cut off.
+func TestPassingRecheckFaultDoesNotCutOffAReply(t *testing.T) {
+	store := &fakeTokenStore{pair: ZaloTokenPair{AccessToken: "fresh", RefreshToken: "fresh-r"}}
+	sends := 0
+	adapter := newTestZaloAdapter(ZaloOACredentials{AccessToken: "expired"}, func(r *http.Request) (*http.Response, error) {
+		sends++
+		if sends == 2 {
+			return jsonResponse(`{"error":-216,"message":"Access token is invalid"}`), nil
+		}
+		return jsonResponse(`{"error":0,"data":{"group_id":"g1","message_id":"m1"}}`), nil
+	})
+	adapter.SetTokenStore(store)
+	checks := 0
+	ctx := WithSendRecheck(context.Background(), func(context.Context) (bool, error) {
+		checks++
+		if checks == 1 {
+			return false, errors.New("db blip")
+		}
+		return true, nil
+	})
+	text := strings.Repeat("dài ", zaloMaxTextRunes/2)
+	chunks := len(chunkMessageText(text, zaloMaxTextRunes))
+
+	err := adapter.SendGroupMessage(ctx, "g1", text)
+
+	if err != nil || checks != 2 || sends != chunks+1 {
+		t.Fatalf("err=%v checks=%d sends=%d chunks=%d", err, checks, sends, chunks)
 	}
 }

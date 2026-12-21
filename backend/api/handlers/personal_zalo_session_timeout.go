@@ -303,7 +303,7 @@ func sendPersonalZaloSessionNoticeAt(ctx context.Context, cfg *config.Config, pa
 	if !ok {
 		return "skipped_access", nil
 	}
-	recheck, err := signPersonalZaloNoticeRecheck(cfg.EncryptionKey, check, text, time.Now())
+	recheck, attemptID, err := signPersonalZaloNoticeRecheck(cfg.EncryptionKey, check, text, time.Now())
 	if err != nil {
 		return "", err
 	}
@@ -318,10 +318,32 @@ func sendPersonalZaloSessionNoticeAt(ctx context.Context, cfg *config.Config, pa
 			"idleSince":    idleSince.UTC().Format(time.RFC3339Nano),
 			"recheckToken": recheck,
 		}, &resp)
+	if personalZaloNoticeNotSent(resp.Status, err) {
+		// The gateway said it did not send it: the attempt's reservation,
+		// if its last check made one, goes back for the retry.
+		if releaseErr := check.release(context.WithoutCancel(ctx), attemptID); releaseErr != nil {
+			log.Printf("[personal-zalo] release a delayed notice reservation: %v", releaseErr)
+		}
+	}
 	if err != nil {
 		return "", err
 	}
 	return resp.Status, nil
+}
+
+// personalZaloNoticeNotSent: the gateway answered and the notice did not go
+// out (a busy chat, staff typing, its account not connected, CQA's check
+// unavailable). A lost answer, a gateway send failure or "sent" are not.
+func personalZaloNoticeNotSent(status string, err error) bool {
+	var gatewayErr *personalZaloGatewayStatusError
+	if errors.As(err, &gatewayErr) {
+		switch gatewayErr.code {
+		case http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusServiceUnavailable:
+			return true
+		}
+		return false
+	}
+	return err == nil && (status == "skipped_busy" || status == "skipped_manual" || status == "skipped_access")
 }
 
 func personalZaloDelayedCustomerAllowed(access engine.ZaloGroupAccess) bool {

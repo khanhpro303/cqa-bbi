@@ -15,7 +15,7 @@ type OrderCart struct {
 	ID       string  `gorm:"type:char(36);primaryKey" json:"id"`
 	TenantID string  `gorm:"type:char(36);not null;index:idx_ocart_tenant_status,priority:1" json:"tenant_id"`
 	OpenKey  *string `gorm:"type:varchar(255);uniqueIndex" json:"-"`
-	// Status: open | ordered | cancelled | expired.
+	// Status: open | ordered | cancelled | expired | uncertain.
 	Status    string `gorm:"type:varchar(16);not null;index:idx_ocart_tenant_status,priority:2" json:"status"`
 	AgentType string `gorm:"type:varchar(16);not null;default:''" json:"agent_type"`
 	// WorkKey is the worker's per-chat flow-state key (engine.BuildSessionKey).

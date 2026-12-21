@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -25,15 +26,15 @@ func TestPersonalZaloNoticeRecheckTokenIsBound(t *testing.T) {
 		ThreadType: personalZaloThreadUser, ThreadID: "456", SenderID: "456", MessageID: "m1", SentAt: time.Now()}
 	check := personalZaloScopeWaitNotice(payload)
 	text := "Nhân viên sẽ trả lời"
-	token, err := signPersonalZaloNoticeRecheck(cfg.EncryptionKey, check, text, time.Now())
+	token, _, err := signPersonalZaloNoticeRecheck(cfg.EncryptionKey, check, text, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	expired, err := signPersonalZaloNoticeRecheck(cfg.EncryptionKey, check, text, time.Now().Add(-personalZaloNoticeRecheckTTL-time.Minute))
+	expired, _, err := signPersonalZaloNoticeRecheck(cfg.EncryptionKey, check, text, time.Now().Add(-personalZaloNoticeRecheckTTL-time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreign, err := signPersonalZaloNoticeRecheck(strings.Repeat("x", 32), check, text, time.Now())
+	foreign, _, err := signPersonalZaloNoticeRecheck(strings.Repeat("x", 32), check, text, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,5 +70,25 @@ func TestPersonalZaloNoticeRecheckTokenIsBound(t *testing.T) {
 	}
 	if code := call(func(b map[string]string) { b["request_id"] = "req-2" }); code != http.StatusUnauthorized {
 		t.Errorf("request id mismatch: status %d", code)
+	}
+}
+
+func TestPersonalZaloNoticeNotSentOnlyForDefiniteAnswers(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		err    error
+		want   bool
+	}{
+		{"sent", nil, false},
+		{"skipped_busy", nil, true},
+		{"skipped_manual", nil, true},
+		{"", &personalZaloGatewayStatusError{code: http.StatusServiceUnavailable}, true},
+		{"", &personalZaloGatewayStatusError{code: http.StatusConflict}, true},
+		{"", &personalZaloGatewayStatusError{code: http.StatusBadGateway}, false},
+		{"", context.DeadlineExceeded, false},
+	} {
+		if got := personalZaloNoticeNotSent(tc.status, tc.err); got != tc.want {
+			t.Errorf("%q %v: got %t", tc.status, tc.err, got)
+		}
 	}
 }

@@ -513,15 +513,45 @@ const staleCommitError = "commit interrupted: the write's outcome was never reco
 // SweepStaleCommits marks drafts left "executing" by an interrupted Commit
 // (a crash, or a database that refused every attempt to record the outcome)
 // as unknown: the write may have reached Cloudify, so the chat is told to
-// check there instead of "still processing" until the draft expires.
+// check there instead of "still processing" until the draft expires. The
+// draft's open cart is closed as uncertain in the same step: it is never
+// checked out a second time, and the chat may start a new cart.
 func SweepStaleCommits(ctx context.Context) (int64, error) {
-	// The claim and Commit's renewal right before its write both set
-	// updated_at, so a draft past the cutoff has had no write in flight for
-	// longer than any write may take.
-	res := db.DB.WithContext(ctx).Model(&models.OrderAction{}).
-		Where("status = ? AND updated_at < ?", StatusExecuting, time.Now().Add(-staleCommitAfter)).
-		Updates(map[string]any{"status": StatusUnknown, "error": staleCommitError})
-	return res.RowsAffected, res.Error
+	cutoff := time.Now().Add(-staleCommitAfter)
+	var stale []models.OrderAction
+	if err := db.DB.WithContext(ctx).Select("id", "cart_id").
+		Where("status = ? AND updated_at < ?", StatusExecuting, cutoff).Limit(100).Find(&stale).Error; err != nil {
+		return 0, err
+	}
+	var swept int64
+	for _, draft := range stale {
+		err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			// The cart row first, then the draft: the order cart code locks in.
+			if draft.CartID != "" {
+				var cart models.OrderCart
+				err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Take(&cart, "id = ?", draft.CartID).Error
+				if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+					return err
+				}
+			}
+			closed := tx.Model(&models.OrderAction{}).
+				Where("id = ? AND status = ? AND updated_at < ?", draft.ID, StatusExecuting, cutoff).
+				Updates(map[string]any{"status": StatusUnknown, "error": staleCommitError})
+			if closed.Error != nil || closed.RowsAffected != 1 {
+				return closed.Error
+			}
+			swept++
+			if draft.CartID == "" {
+				return nil
+			}
+			return tx.Model(&models.OrderCart{}).Where("id = ? AND status = ?", draft.CartID, CartOpen).
+				Updates(map[string]any{"status": CartUncertain, "open_key": nil}).Error
+		})
+		if err != nil {
+			return swept, err
+		}
+	}
+	return swept, nil
 }
 
 // RunStaleCommitSweeper runs SweepStaleCommits every minute until ctx ends.

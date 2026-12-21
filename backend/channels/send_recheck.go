@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // ErrSendNoLongerAllowed means the chat stopped allowing a send that was
@@ -32,18 +33,34 @@ func WithSendRecheck(ctx context.Context, check SendRecheck) context.Context {
 	return context.WithValue(ctx, sendRecheckKey{}, check)
 }
 
+// recheckRetryWaits are the pauses before asking an unreadable check again.
+// A long reply may already be partly in the chat: a passing database fault
+// should not cut it off, so the check is asked again before giving up.
+var recheckRetryWaits = []time.Duration{0, 300 * time.Millisecond, time.Second}
+
 // recheckBeforeResend runs the attached check, if any.
 func recheckBeforeResend(ctx context.Context) error {
 	check, _ := ctx.Value(sendRecheckKey{}).(SendRecheck)
 	if check == nil {
 		return nil
 	}
-	allowed, err := check(ctx)
-	if err != nil {
-		return fmt.Errorf("recheck the chat before resending: %w", err)
+	var err error
+	for _, wait := range recheckRetryWaits {
+		if wait > 0 {
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("recheck the chat before resending: %w (last error: %v)", ctx.Err(), err)
+			case <-time.After(wait):
+			}
+		}
+		var allowed bool
+		allowed, err = check(ctx)
+		if err == nil {
+			if !allowed {
+				return ErrSendNoLongerAllowed
+			}
+			return nil
+		}
 	}
-	if !allowed {
-		return ErrSendNoLongerAllowed
-	}
-	return nil
+	return fmt.Errorf("recheck the chat before resending: %w", err)
 }

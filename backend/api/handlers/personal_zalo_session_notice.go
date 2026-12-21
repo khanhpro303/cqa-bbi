@@ -12,6 +12,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/workers"
@@ -113,20 +115,38 @@ func (n personalZaloNoticeCheck) deliveryKey() string {
 	return "personal_zalo_notice_sent:" + personalZaloIdentityDigest(strings.Join(parts, "\x00"))
 }
 
-// reserve commits to sending the notice once: the first "yes" the gateway
-// gets is the only one. An attempt whose outcome CQA never heard (the
-// gateway sent, the answer was lost) asks again and is told to skip, so a
-// notice is sent at most once; one that failed after this point is lost
-// rather than sent twice.
-func (n personalZaloNoticeCheck) reserve(ctx context.Context) (bool, error) {
+// reserve commits one attempt (attemptID, the recheck token's ID) to the
+// notice: the first "yes" the gateway gets is the only one. An attempt the
+// gateway answered as "not sent" releases it (release), so the retry may
+// send; an attempt whose outcome CQA never heard (it may have been sent)
+// keeps it, and the retry is told to skip: never sent twice.
+func (n personalZaloNoticeCheck) reserve(ctx context.Context, attemptID string) (bool, error) {
 	key := n.deliveryKey()
-	if key == "" {
+	if key == "" || attemptID == "" {
 		return false, nil
 	}
 	if db.RedisClient == nil {
 		return false, errors.New("Redis is required for delayed personal Zalo notices")
 	}
-	return db.RedisClient.SetNX(ctx, key, "1", personalZaloNoticeSentTTL).Result()
+	return db.RedisClient.SetNX(ctx, key, attemptID, personalZaloNoticeSentTTL).Result()
+}
+
+// releasePersonalZaloNotice drops an attempt's own reservation only.
+var releasePersonalZaloNotice = redis.NewScript(`
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+	return redis.call('DEL', KEYS[1])
+end
+return 0
+`)
+
+// release hands the notice back after the gateway said this attempt did
+// not send it.
+func (n personalZaloNoticeCheck) release(ctx context.Context, attemptID string) error {
+	key := n.deliveryKey()
+	if key == "" || attemptID == "" || db.RedisClient == nil {
+		return nil
+	}
+	return releasePersonalZaloNotice.Run(ctx, db.RedisClient, []string{key}, attemptID).Err()
 }
 
 func personalZaloNoticeKey(key string) []byte {
@@ -142,16 +162,19 @@ func personalZaloNoticeBinding(tenantID, channelID, accountExternalID, threadTyp
 // signPersonalZaloNoticeRecheck binds the check to the chat and the exact
 // text the gateway is asked to send, byte for byte as CQA sends it (the
 // gateway hashes the text it receives, before its own trim).
-func signPersonalZaloNoticeRecheck(key string, check personalZaloNoticeCheck, text string, now time.Time) (string, error) {
+// The token's ID names this attempt for the delivery reservation.
+func signPersonalZaloNoticeRecheck(key string, check personalZaloNoticeCheck, text string, now time.Time) (token, attemptID string, err error) {
 	if key == "" {
-		return "", errors.New("notice signing is unavailable")
+		return "", "", errors.New("notice signing is unavailable")
 	}
 	tenantID, channelID, accountExternalID, threadType, threadID := check.chat()
 	if tenantID == "" {
-		return "", errors.New("notice check names no chat")
+		return "", "", errors.New("notice check names no chat")
 	}
+	attemptID = uuid.NewString()
 	claims := personalZaloNoticeClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID: attemptID,
 			Subject: personalZaloNoticeBinding(tenantID, channelID, accountExternalID, threadType, threadID,
 				personalZaloIdentityDigest(text)),
 			Audience:  jwt.ClaimStrings{personalZaloNoticeAudience},
@@ -160,7 +183,8 @@ func signPersonalZaloNoticeRecheck(key string, check personalZaloNoticeCheck, te
 		},
 		Check: check,
 	}
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(personalZaloNoticeKey(key))
+	token, err = jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(personalZaloNoticeKey(key))
+	return token, attemptID, err
 }
 
 // NewPersonalZaloSessionNoticeCheckHandler answers the gateway's last check
@@ -210,7 +234,7 @@ func NewPersonalZaloSessionNoticeCheckHandler(cfg *config.Config) gin.HandlerFun
 		defer cancel()
 		allowed, err := claims.Check.allowed(ctx, cfg)
 		if err == nil && allowed {
-			allowed, err = claims.Check.reserve(ctx)
+			allowed, err = claims.Check.reserve(ctx, claims.ID)
 		}
 		switch {
 		case err != nil:

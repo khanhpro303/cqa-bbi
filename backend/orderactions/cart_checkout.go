@@ -36,13 +36,10 @@ func cartDraftUnderLock(tx *gorm.DB, cart *models.OrderCart, now time.Time) (boo
 	if err != nil {
 		return false, err
 	}
-	switch {
-	case draft.Status == StatusExecuting, draft.Status == StatusDone,
-		// The sweep closed an interrupted commit whose write may have
-		// reached Cloudify: the cart stays closed, never checked out twice.
-		draft.Status == StatusUnknown && draft.Error == staleCommitError:
+	switch draft.Status {
+	case StatusExecuting, StatusDone:
 		return false, ErrCartFinalizing
-	case draft.Status == StatusPending:
+	case StatusPending:
 		return draft.ExpiresAt.After(now), nil
 	default:
 		return false, nil
