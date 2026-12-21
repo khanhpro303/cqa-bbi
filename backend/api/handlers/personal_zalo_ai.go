@@ -413,9 +413,19 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		}
 		result.grant = grant
 		result.reply, result.images, err = grant.run(flowCtx, runner, channel, req)
-		result.orderSummary = personalZaloPreparedOrderReply(flowCtx, grant.erpPermissions)
-		if result.orderSummary != "" {
+		// Read with the turn's own context: the flow's may have run out
+		// together with the model.
+		summary, readErr := personalZaloPreparedOrder(ctx, grant.erpPermissions)
+		if readErr == nil && summary != "" {
+			result.orderSummary = summary
 			return result, nil
+		}
+		if readErr != nil {
+			// The turn prepared a draft that cannot be read now: no
+			// confirmation goes out, and the model's own text must not stand
+			// in for one. The model's error, if any, is kept as it is.
+			log.Printf("[personal-zalo-order] %v", readErr)
+			result.reply, result.images = personalZaloOrderDeliveryUnavailable, personalZaloImageSelection{}
 		}
 		if staffComplaint {
 			turnID := personalZaloComplaintTurnID(req)

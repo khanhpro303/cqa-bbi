@@ -5054,18 +5054,19 @@ const zaloOAIdleCloseWindow = 65 * time.Second
 
 // closeIdleZaloOASession reports whether it closed the session, with its
 // flow state. A group's session is shared by its members; with per-sender
-// sessions (perSenderGroup) each member's flow state hangs off its own key.
-// The session ends for all of them, so their state goes in the same step,
-// never the lock of a turn in flight. Keys are listed before the close: a
+// sessions (perSenderGroup) each member's flow state hangs off its own key,
+// beside the group's shared state. The session ends for all of them, so all
+// of it goes in the same step (as the group-wide clear does), never the lock
+// of a turn in flight. Keys are listed before the close: a
 // scan error retries the timeout with the session still open.
 func closeIdleZaloOASession(ctx context.Context, sessionKey, sessionID string, perSenderGroup bool) (bool, error) {
 	keys := engine.SessionStateKeys(sessionKey)
 	if perSenderGroup {
-		members, err := engine.GroupMemberFlowStateKeys(ctx, sessionKey)
+		sidecars, err := engine.GroupSessionSidecarKeys(ctx, sessionKey)
 		if err != nil {
 			return false, err
 		}
-		keys = append(keys, members...)
+		keys = append(keys, sidecars...)
 	}
 	n, err := closeIdleZaloOASessionScript.Run(ctx, db.RedisClient, keys, sessionID, zaloOAIdleCloseWindow.Milliseconds()).Int()
 	return n == 1, err

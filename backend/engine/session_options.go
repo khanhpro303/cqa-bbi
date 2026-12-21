@@ -132,24 +132,27 @@ func ResetGroupSessionForOpen(ctx context.Context, zaloGroupID string) error {
 	return err
 }
 
-// GroupMemberFlowStateKeys lists every sender's own flow-state key in a group
-// session with per-sender sessions (sessionKey + ":user:<sender>" and its
-// sidecars), leaving out the processing locks of turns in flight. A caller
-// deletes them in the same Redis step that closes the session, so a session
-// opened meanwhile keeps its state. A scan error is returned as such.
-func GroupMemberFlowStateKeys(ctx context.Context, sessionKey string) ([]string, error) {
+// GroupSessionSidecarKeys lists every key hung off a per-sender group
+// session (sessionKey + ":<anything>"): each sender's own flow state
+// (":user:<sender>" and its sidecars) and the group's shared state such as
+// recent history, pending turns and staff engagement. That is what the
+// group-wide clear removes for this chat, without the processing locks of
+// turns in flight. A caller deletes them in the same Redis step that closes
+// the session, so a session opened meanwhile keeps its state. A scan error is
+// returned as such.
+func GroupSessionSidecarKeys(ctx context.Context, sessionKey string) ([]string, error) {
 	if db.RedisClient == nil || strings.TrimSpace(sessionKey) == "" {
 		return nil, nil
 	}
 	var keys []string
-	iter := db.RedisClient.Scan(ctx, 0, sessionKey+":user:*", groupSessionScanCount).Iterator()
+	iter := db.RedisClient.Scan(ctx, 0, sessionKey+":*", groupSessionScanCount).Iterator()
 	for iter.Next(ctx) {
 		if key := iter.Val(); !strings.HasSuffix(key, ":lock") {
 			keys = append(keys, key)
 		}
 	}
 	if err := iter.Err(); err != nil {
-		return nil, fmt.Errorf("scan member flow state of %s: %w", sessionKey, err)
+		return nil, fmt.Errorf("scan the state of group session %s: %w", sessionKey, err)
 	}
 	return keys, nil
 }
