@@ -71,37 +71,40 @@ func TestPersonalZaloRosterChangesTrackKnownGroupsInInternbot(t *testing.T) {
 	}
 }
 
-func TestPersonalZaloChatbotReenableReviewsGroups(t *testing.T) {
+// Friends and groups follow one rule: anything first seen after the first
+// activation, including while Chatbot was off, waits for review.
+func TestPersonalZaloChatbotReenableReviewsNewContacts(t *testing.T) {
 	now := time.Now().UTC()
 	before := now.Add(-time.Hour)
-	existing := []models.PersonalZaloThreadApproval{
-		{ThreadType: "group", ThreadID: "100", Status: personalZaloApproved, Present: true},
-		{ThreadType: "group", ThreadID: "200", Status: personalZaloApproved, FirstSeenAt: before, DecidedAt: &before, DecidedBy: "admin"},
-		{ThreadType: "group", ThreadID: "300", Status: personalZaloRejected, Present: true},
-		{ThreadType: "group", ThreadID: "400", Status: personalZaloPending, Present: true},
+	var existing []models.PersonalZaloThreadApproval
+	var entries []personalZaloRosterEntry
+	for _, kind := range []string{personalZaloThreadUser, personalZaloThreadGroup} {
+		existing = append(existing,
+			models.PersonalZaloThreadApproval{ThreadType: kind, ThreadID: "100", Status: personalZaloApproved, Present: true},
+			models.PersonalZaloThreadApproval{ThreadType: kind, ThreadID: "200", Status: personalZaloApproved, FirstSeenAt: before, DecidedAt: &before, DecidedBy: "admin"},
+			models.PersonalZaloThreadApproval{ThreadType: kind, ThreadID: "300", Status: personalZaloRejected, Present: true},
+			models.PersonalZaloThreadApproval{ThreadType: kind, ThreadID: "400", Status: personalZaloPending, Present: true},
+		)
+		entries = append(entries, personalZaloRosterEntry{kind, "100", ""}, personalZaloRosterEntry{kind, "200", ""},
+			personalZaloRosterEntry{kind, "300", ""}, personalZaloRosterEntry{kind, "400", ""},
+			personalZaloRosterEntry{kind, "500", "Added while off"})
 	}
-	snapshot := personalZaloRosterSnapshot{AccountExternalID: "111", CapturedAt: now, Entries: []personalZaloRosterEntry{
-		{"group", "100", ""}, {"group", "200", ""}, {"group", "300", ""}, {"group", "400", ""},
-		{"group", "500", "Joined while off"}, {"user", "500", "New friend"},
-	}}
+	snapshot := personalZaloRosterSnapshot{AccountExternalID: "111", CapturedAt: now, Entries: entries}
 	changes := personalZaloRosterChanges("channel", snapshot, personalZaloRosterBaseline, false, nil, existing)
-	if len(changes) != 3 {
-		t.Fatalf("expected only the rejoined group and two new contacts to change: %+v", changes)
+	if len(changes) != 4 {
+		t.Fatalf("expected only the returning and new friend and group to change: %+v", changes)
 	}
 	for _, row := range changes {
-		want := personalZaloPending
-		if row.ThreadType == "user" {
-			want = personalZaloApproved
-		}
-		if row.Status != want || !row.Present || !row.FirstSeenAt.Equal(now) || row.DecidedAt != nil || row.DecidedBy != "" {
-			t.Errorf("expected fresh %s entry on re-enable, got %+v", want, row)
+		if (row.ThreadID != "200" && row.ThreadID != "500") || row.Status != personalZaloPending || !row.Present ||
+			!row.FirstSeenAt.Equal(now) || row.DecidedAt != nil || row.DecidedBy != "" {
+			t.Errorf("expected a fresh pending entry on re-enable, got %+v", row)
 		}
 	}
 }
 
-func TestPersonalZaloGroupAccessRequiresFirstActivation(t *testing.T) {
+func TestPersonalZaloAccessRequiresFirstActivation(t *testing.T) {
 	snapshot := personalZaloRosterSnapshot{AccountExternalID: "111", CapturedAt: time.Now(), Entries: []personalZaloRosterEntry{
-		{"group", "500", "Existing group"},
+		{"group", "500", "Existing group"}, {"user", "500", "Existing friend"},
 	}}
 	for _, tc := range []struct {
 		update personalZaloRosterUpdate
@@ -115,7 +118,7 @@ func TestPersonalZaloGroupAccessRequiresFirstActivation(t *testing.T) {
 		{personalZaloRosterRefresh, true, personalZaloPending},
 	} {
 		changes := personalZaloRosterChanges("channel", snapshot, tc.update, tc.first, nil, nil)
-		if len(changes) != 1 || changes[0].Status != tc.want {
+		if len(changes) != 2 || changes[0].Status != tc.want || changes[1].Status != tc.want {
 			t.Errorf("update=%d first=%t: want %s, got %+v", tc.update, tc.first, tc.want, changes)
 		}
 	}
@@ -353,15 +356,20 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	list(personalZaloApproved, 1)
 	toggle(true, "admin", http.StatusOK)
 	expectEvent()
-	list(personalZaloApproved, 2)
+	list(personalZaloApproved, 1)
 	list(personalZaloRejected, 1)
-	list(personalZaloPending, 2)
-	approved, err := personalZaloThreadApprovedFor(database, personalZaloChatbotRequest{
-		ChannelID: channelID, AccountExternalID: account, ThreadType: "group", ThreadID: offGroup.ThreadID, SentAt: time.Now(),
-	})
-	if err != nil || approved {
-		t.Fatalf("group joined while off bypassed review: approved=%t, err=%v", approved, err)
+	list(personalZaloPending, 3)
+	for _, entry := range []personalZaloRosterEntry{offFriend, offGroup} {
+		approved, err := personalZaloThreadApprovedFor(database, personalZaloChatbotRequest{
+			ChannelID: channelID, AccountExternalID: account, ThreadType: entry.ThreadType, ThreadID: entry.ThreadID, SentAt: time.Now(),
+		})
+		if err != nil || approved {
+			t.Fatalf("%s added while off bypassed review: approved=%t, err=%v", entry.ThreadType, approved, err)
+		}
 	}
+	decision("user", offFriend.ThreadID, personalZaloApproved, personalZaloPending, http.StatusNoContent)
+	expectEvent()
+	list(personalZaloApproved, 2)
 
 	decision("group", newGroup.ThreadID, personalZaloApproved, personalZaloPending, http.StatusNoContent)
 	expectEvent()
