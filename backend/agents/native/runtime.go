@@ -318,14 +318,18 @@ func withBudgetFeedback(text string, feedback budgetFeedback) string {
 // token carries it) and that the agent has. Without an agent token the MCP
 // server serves nothing, so the agent answers without tools.
 func (r *Runtime) agentTools(ctx context.Context, in agents.RunInput) ([]ai.ToolSpec, error) {
-	// The guide tool is never ticked: an agent that reads its guides on
-	// demand has it (Selection.ApplyTo signs it into the permission token).
-	guides := in.Agent.GuidesOnDemand()
-	allowed := func(name string) bool {
-		return in.Agent.HasTool(name) || (guides && name == agents.ToolReadAgentPlaybook)
-	}
-	if len(in.Agent.Tools) == 0 && !(guides && in.Agent.HasPlaybooks()) {
+	// Some tools are never ticked: Selection.ApplyTo signs them into the
+	// permission token. An agent with nothing to work with has no guides to
+	// read, but a staff turn still has its long-term memory.
+	hasWork := len(in.Agent.Tools) > 0 || (in.Agent.GuidesOnDemand() && in.Agent.HasPlaybooks())
+	if !hasWork && in.Tier != agents.TierPrivate {
 		return nil, nil
+	}
+	allowed := func(name string) bool {
+		if name == agents.ToolReadAgentPlaybook && !hasWork {
+			return false
+		}
+		return in.Agent.HasTool(name) || in.Agent.ComesWithTurn(name, in.Tier)
 	}
 	if in.AgentToken == "" || r.Tools == nil {
 		log.Printf("[agents/native] agent=%s has tools but this turn has no ERP agent token; answering without tools", in.Agent.Key)
