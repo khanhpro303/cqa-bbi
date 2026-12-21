@@ -4068,13 +4068,19 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 			}
 		}
 
+		perSenderGroup := payload.ZaloGroupID != "" && engine.PerSenderGroupSessions()
+
 		// Load the 1:1 channel before the teardown: a database error retries
 		// the whole timeout instead of closing the session quietly.
 		if ch.ID == "" && !payload.Quiet {
 			err := db.DB.WithContext(ctx).Where("id = ? AND is_active = true", payload.ChannelID).First(&ch).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				log.Printf("[worker] channel not found or inactive: %v", err)
-				teardownSession(ctx, payload.SessionKey, payload.ZaloGroupID)
+				// Closed with the same fence as below: a session extended or
+				// replaced during the read above is kept.
+				if _, err := closeIdleZaloOASession(ctx, payload.SessionKey, payload.SessionID, perSenderGroup); err != nil {
+					return fmt.Errorf("close the idle Zalo OA session: %w", err)
+				}
 				return nil
 			}
 			if err != nil {
@@ -4089,22 +4095,13 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 		// ran, so this happens in one Redis step, and only while the key
 		// still holds this session and is still idle: a session that was
 		// just extended or replaced is never torn down.
-		closed, err := closeIdleZaloOASession(ctx, payload.SessionKey, payload.SessionID)
+		closed, err := closeIdleZaloOASession(ctx, payload.SessionKey, payload.SessionID, perSenderGroup)
 		if err != nil {
 			return fmt.Errorf("close the idle Zalo OA session: %w", err)
 		}
 		if !closed {
 			log.Printf("[worker] session %s changed before its idle close, skipping timeout", payload.SessionID)
 			return nil
-		}
-		// A group's session is shared; with per-sender sessions each member's
-		// flow state hangs off their own key. The session ended for all of
-		// them, so theirs goes too, but never the (possibly new) session key
-		// or the lock of a turn in flight. Opening a session resets it anyway.
-		if payload.ZaloGroupID != "" && engine.PerSenderGroupSessions() {
-			if err := engine.ClearGroupMemberFlowState(ctx, payload.ZaloGroupID); err != nil {
-				log.Printf("[worker] clear member flow state of group %s: %v", payload.ZaloGroupID, err)
-			}
 		}
 		if payload.Quiet || !groupTimeoutAllowed {
 			log.Printf("[worker] closed session %s quietly after idle timeout", payload.SessionID)
@@ -5056,9 +5053,21 @@ return 1
 const zaloOAIdleCloseWindow = 65 * time.Second
 
 // closeIdleZaloOASession reports whether it closed the session, with its
-// flow state.
-func closeIdleZaloOASession(ctx context.Context, sessionKey, sessionID string) (bool, error) {
-	n, err := closeIdleZaloOASessionScript.Run(ctx, db.RedisClient, engine.SessionStateKeys(sessionKey), sessionID, zaloOAIdleCloseWindow.Milliseconds()).Int()
+// flow state. A group's session is shared by its members; with per-sender
+// sessions (perSenderGroup) each member's flow state hangs off its own key.
+// The session ends for all of them, so their state goes in the same step,
+// never the lock of a turn in flight. Keys are listed before the close: a
+// scan error retries the timeout with the session still open.
+func closeIdleZaloOASession(ctx context.Context, sessionKey, sessionID string, perSenderGroup bool) (bool, error) {
+	keys := engine.SessionStateKeys(sessionKey)
+	if perSenderGroup {
+		members, err := engine.GroupMemberFlowStateKeys(ctx, sessionKey)
+		if err != nil {
+			return false, err
+		}
+		keys = append(keys, members...)
+	}
+	n, err := closeIdleZaloOASessionScript.Run(ctx, db.RedisClient, keys, sessionID, zaloOAIdleCloseWindow.Milliseconds()).Int()
 	return n == 1, err
 }
 

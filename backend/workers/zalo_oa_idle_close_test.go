@@ -28,16 +28,16 @@ func TestZaloOAIdleCloseKeepsALiveSession(t *testing.T) {
 	if err := db.RedisClient.Set(ctx, key, "s1", 10*time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if closed, err := closeIdleZaloOASession(ctx, key, "s1"); err != nil || closed {
+	if closed, err := closeIdleZaloOASession(ctx, key, "s1", false); err != nil || closed {
 		t.Fatalf("extended session closed=%v err=%v", closed, err)
 	}
 	// Replaced by a new session.
 	db.RedisClient.Set(ctx, key, "s2", 30*time.Second)
-	if closed, err := closeIdleZaloOASession(ctx, key, "s1"); err != nil || closed {
+	if closed, err := closeIdleZaloOASession(ctx, key, "s1", false); err != nil || closed {
 		t.Fatalf("replaced session closed=%v err=%v", closed, err)
 	}
 	// Still this session and idle: closed.
-	if closed, err := closeIdleZaloOASession(ctx, key, "s2"); err != nil || !closed {
+	if closed, err := closeIdleZaloOASession(ctx, key, "s2", false); err != nil || !closed {
 		t.Fatalf("idle session closed=%v err=%v", closed, err)
 	}
 	payload := SessionTimeoutPayload{SessionKey: key, SessionID: "s2", ZaloUserID: "u"}
@@ -48,5 +48,31 @@ func TestZaloOAIdleCloseKeepsALiveSession(t *testing.T) {
 	db.RedisClient.Set(ctx, key, "s3", 10*time.Minute)
 	if wanted, err := zaloOAGoodbyeStillWanted(ctx, payload); err != nil || wanted {
 		t.Fatalf("goodbye into a new session wanted=%v err=%v", wanted, err)
+	}
+
+	// A per-sender group: members' flow state goes with the session, in the
+	// same step; the lock of a turn in flight and another chat's state stay.
+	group := key + ":group"
+	member, lock, other := group+":user:a", group+":user:b:lock", key+":other:user:c"
+	t.Cleanup(func() { db.RedisClient.Del(ctx, group, member, member+":pending_options", lock, other) })
+	db.RedisClient.Set(ctx, group, "g1", 10*time.Minute)
+	for _, k := range []string{member, member + ":pending_options", lock, other} {
+		db.RedisClient.Set(ctx, k, "x", 10*time.Minute)
+	}
+	if closed, err := closeIdleZaloOASession(ctx, group, "g1", true); err != nil || closed {
+		t.Fatalf("extended group session closed=%v err=%v", closed, err)
+	}
+	if n := db.RedisClient.Exists(ctx, member).Val(); n != 1 {
+		t.Fatal("a live group session lost a member's flow state")
+	}
+	db.RedisClient.Expire(ctx, group, 30*time.Second)
+	if closed, err := closeIdleZaloOASession(ctx, group, "g1", true); err != nil || !closed {
+		t.Fatalf("idle group session closed=%v err=%v", closed, err)
+	}
+	if n := db.RedisClient.Exists(ctx, group, member, member+":pending_options").Val(); n != 0 {
+		t.Fatalf("%d keys of the closed group session remain", n)
+	}
+	if n := db.RedisClient.Exists(ctx, lock, other).Val(); n != 2 {
+		t.Fatal("the close removed a turn's lock or another chat's state")
 	}
 }

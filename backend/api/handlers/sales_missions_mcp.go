@@ -134,11 +134,13 @@ func salesMissionToolsForTurn(ctx context.Context, tenantID string, p *engine.Gr
 	if len(tools) == 0 {
 		return nil
 	}
-	// Offer the tools only for a turn known to have a mission.
+	// Offer the tools only for a turn known to have a mission. Missions that
+	// cannot be read are not "no mission": the tools stay, and a call answers
+	// mission_unavailable ("thử lại sau").
 	missions, err := salesMissionsForTurn(ctx, tenantID, p)
 	if err != nil {
 		log.Printf("[sales-missions] list tools for tenant %s: %v", tenantID, err)
-		return nil
+		return tools
 	}
 	if len(missions) == 0 {
 		return nil
