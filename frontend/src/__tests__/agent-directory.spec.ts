@@ -34,10 +34,14 @@ const agents = [
   agent({ key: 'nb', name: 'Trợ lý nội bộ', audience: 'staff', tools: ['a'], options: { sepay_lookup: true } as Agent['options'] }),
   agent({ key: 'cn', name: 'Công nợ', audience: 'staff', is_active: false }),
 ]
-const teams: Record<string, string[]> = { kh: ['Mặc định'], nb: ['Mặc định'] }
+const defaultTeam = { id: 'default', name: 'Mặc định', channels: [] }
+const teams: Record<string, typeof defaultTeam[]> = { kh: [defaultTeam], nb: [defaultTeam] }
 
 function mountDirectory() {
-  return mount(AgentDirectory, { props: { agents, loaded: true, teamsOf: (id: string) => teams[id] || [] }, global })
+  return mount(AgentDirectory, {
+    props: { agents, loaded: true, teamsOf: (id: string) => teams[id] || [], channelAvatarUrl: () => '' },
+    global,
+  })
 }
 
 it('groups agents by audience with a count per section', () => {
@@ -45,6 +49,7 @@ it('groups agents by audience with a count per section', () => {
   const sections = wrapper.findAll('.section-toggle')
   expect(sections.map(s => s.attributes('data-section'))).toEqual(['customer', 'staff'])
   expect(sections[1]!.find('.count').text()).toBe('2')
+  expect(wrapper.get('[data-testid="agent-row-kh"] .team-chip').text()).toBe('Mặc định')
   expect(wrapper.get('[data-testid="agent-row-nb"]').text()).toContain('SePay')
   expect(wrapper.get('[data-testid="agent-row-cn"]').text()).toContain('ag_not_in_team')
 })

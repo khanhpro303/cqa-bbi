@@ -3,15 +3,17 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AIProviderIcon from '../AIProviderIcon.vue'
 import AIModelIcon from '../AIModelIcon.vue'
+import ChannelAvatar from '../channels/ChannelAvatar.vue'
 import { foldSearchText } from '../chat-memory/labels'
-import type { Agent } from './types'
+import type { Agent, Team, TeamChannel } from './types'
 
 // The agent list in the same grouped, collapsible layout as the CRM group
 // directory: filters on top, one section per audience, one row per agent.
 const props = defineProps<{
   agents: Agent[]
   loaded: boolean
-  teamsOf: (agentId: string) => string[]
+  teamsOf: (agentId: string) => Pick<Team, 'id' | 'name' | 'channels'>[]
+  channelAvatarUrl: (channel: TeamChannel) => string
 }>()
 const emit = defineEmits<{ open: [id: string] }>()
 const { t } = useI18n()
@@ -52,7 +54,7 @@ const filtered = computed(() => !!terms.value.length || noTeam.value || runtime.
 const rows = computed(() => props.agents.map(agent => {
   const teams = props.teamsOf(agent.id)
   const text = foldSearchText([agent.name, agent.key, agent.description, agent.provider, agent.model,
-    agent.runtime, ...teams].join(' '))
+    agent.runtime, ...teams.map(team => team.name)].join(' '))
   return { agent, teams, text }
 }))
 const matches = computed(() => rows.value.filter(row =>
@@ -175,7 +177,15 @@ watch([search, runtime, status, noTeam], () => { collapsed.value = new Set() })
             <span v-else class="runtime-meta">{{ a.langflow_flow_id ? t('ag_own_flow') : t('ag_engine_flow') }}</span>
           </div>
           <div class="agent-teams">
-            <span v-for="name in teams" :key="name" class="team-chip" :title="name">{{ name }}</span>
+            <span v-for="team in teams" :key="team.id" class="team-chip">
+              <span v-if="team.channels.length" class="team-chip-avatars">
+                <span v-for="channel in team.channels" :key="channel.id" role="img" :aria-label="channel.name">
+                  <ChannelAvatar :channel-type="channel.channel_type" :channel-id="channel.id"
+                    :avatar-url="channelAvatarUrl(channel)" size="16" variant="bare" aria-hidden="true" />
+                </span>
+              </span>
+              <span class="team-chip-name">{{ team.name }}</span>
+            </span>
             <span v-if="teams.length === 0" class="no-team">
               <v-icon size="14">mdi-alert-outline</v-icon>{{ t('ag_not_in_team') }}
             </span>
@@ -233,32 +243,34 @@ watch([search, runtime, status, noTeam], () => { collapsed.value = new Set() })
 .agent-avatar.tone-indigo { color: #657bb8; }
 .agent-avatar.tone-teal { color: #26897b; }
 .agent-badges, .agent-teams { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.agent-teams { padding-block: 10px; }
 .pill, .team-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 24px;
   padding: 0 9px;
   border-radius: 999px;
   font-size: .75rem;
   font-weight: 550;
-  white-space: nowrap;
 }
-.pill { background: rgba(var(--v-theme-primary), .08); color: rgb(var(--v-theme-primary)); }
+.pill { height: 24px; white-space: nowrap; background: rgba(var(--v-theme-primary), .08); color: rgb(var(--v-theme-primary)); }
 .pill-muted { background: rgba(var(--v-theme-on-surface), .06); color: var(--cqa-muted); }
 .pill-sales { background: rgba(244, 81, 30, .1); color: #d84315; }
 .tabular { font-variant-numeric: tabular-nums; }
 .team-chip {
-  display: inline-block;
-  line-height: 22px;
+  min-height: 24px;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  gap: 6px;
+  padding-block: 3px;
+  line-height: 1.3;
   border: 1px solid var(--cqa-line);
   background: rgb(var(--v-theme-surface));
   color: rgba(var(--v-theme-on-surface), .8);
   font-weight: 500;
 }
+.team-chip-avatars { display: flex; flex-wrap: wrap; flex: 0 0 auto; gap: 3px; max-width: 54px; }
+.team-chip-avatars > span { display: flex; }
+.team-chip-name { min-width: 0; overflow-wrap: anywhere; }
 .no-team { display: inline-flex; align-items: center; gap: 4px; font-size: .75rem; color: #986009; }
 .v-theme--dark .no-team { color: #ffbd56; }
 .agent-runtime { display: flex; flex-direction: column; min-width: 0; }
@@ -274,7 +286,7 @@ watch([search, runtime, status, noTeam], () => { collapsed.value = new Set() })
   .directory-search { grid-column: 1 / -1; }
   .agent-row { grid-template-columns: minmax(0, 1fr) minmax(140px, 22%) 96px; gap: 0 12px; }
   .agent-badges { grid-row: 2; grid-column: 1; padding: 0 0 12px 46px; }
-  .agent-teams { grid-row: 2; grid-column: 2 / -1; padding-bottom: 12px; }
+  .agent-teams { grid-row: 2; grid-column: 2 / -1; padding-block: 0 12px; }
 }
 @container directory (max-width: 640px) {
   .filters { grid-template-columns: repeat(3, minmax(0, 1fr)) 40px; gap: 8px; }
@@ -286,6 +298,7 @@ watch([search, runtime, status, noTeam], () => { collapsed.value = new Set() })
   .agent-name { width: 100%; }
   .agent-badges, .agent-teams { padding: 0; }
   .agent-badges { margin-inline-start: 46px; }
+  .agent-teams { flex: 0 0 calc(100% - 46px); margin-inline-start: 46px; order: 1; }
   .agent-runtime { display: none; }
   .agent-status { margin-inline-start: auto; }
   .section-toggle { padding: 12px; }

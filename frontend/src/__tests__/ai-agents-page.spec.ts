@@ -227,6 +227,33 @@ describe('Agents AI page', () => {
     }
   })
 
+  it('distinguishes same-named badges and refreshes their channel avatars in the agent list', async () => {
+    const channel = debtTeam.channels[0]!
+    const sameNameTeam = { ...debtTeam, name: defaultTeam.name, members: [customerAgent], memberships: [] }
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    mocks.get.mockImplementation(routeGet({ '/tenants/tenant-1/ai-teams': { teams: [defaultTeam, sameNameTeam] } }))
+    const wrapper = shallowMount(AIAgents, stubs)
+    try {
+      await flushPromises()
+      const badges = wrapper.get('[data-testid="agent-row-tro-ly-khach-hang"]').findAll('.team-chip')
+      expect(badges.map(badge => badge.text())).toEqual(['Mặc định', 'Mặc định'])
+      expect(badges[0]!.getComponent(ChannelAvatar).props('channelId')).toBe('oa')
+      expect(badges[1]!.getComponent(ChannelAvatar).props('avatarUrl')).toBe(channel.avatar_url)
+      expect(badges[1]!.get('[role="img"]').attributes('aria-label')).toBe(channel.name)
+
+      const avatarUrl = 'https://cdn.example.com/lan-updated.jpg'
+      mocks.get.mockImplementation(routeGet({
+        '/tenants/tenant-1/ai-teams': { teams: [defaultTeam, { ...sameNameTeam, channels: [{ ...channel, avatar_url: avatarUrl }] }] },
+      }))
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flushPromises()
+      expect(badges[1]!.getComponent(ChannelAvatar).props('avatarUrl')).toBe(avatarUrl)
+    } finally {
+      wrapper.unmount()
+      hidden.mockRestore()
+    }
+  })
+
   it('tells same-named teams apart and warns when a channel points at an empty one', async () => {
     const leftover = { ...debtTeam, id: 't9', name: 'Mặc định', default_agent_id: '', members: [], memberships: [],
       channels: [{ id: 'oa', name: 'OA BBI', channel_type: 'zalo_oa', ai_team_id: 't9' }], silent: ['customer', 'staff'] }
