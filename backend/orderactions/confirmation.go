@@ -2,11 +2,13 @@ package orderactions
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/db"
 )
 
@@ -56,14 +58,25 @@ func MarkConfirmationDelivered(ctx context.Context, id string, sentAt time.Time)
 
 // ConfirmationDeliveredBefore ties a short reply to a summary sent before
 // that inbound message. An older or retried event cannot confirm a newer draft.
-func ConfirmationDeliveredBefore(ctx context.Context, id string, replyAt time.Time) bool {
-	if db.RedisClient == nil || id == "" || replyAt.IsZero() {
-		return false
+//
+// A Redis error is returned as such, never as "not delivered": a reply whose
+// draft cannot be checked must not be read as an answer to something else.
+func ConfirmationDeliveredBefore(ctx context.Context, id string, replyAt time.Time) (bool, error) {
+	if id == "" || replyAt.IsZero() {
+		return false, nil
+	}
+	if db.RedisClient == nil {
+		// Without Redis no delivery can be marked (MarkConfirmationDelivered
+		// fails), so none was: "not delivered" is the fact, not a guess.
+		return false, nil
 	}
 	sentAt, err := db.RedisClient.Get(ctx, confirmationDeliveryKey(id)).Result()
+	if errors.Is(err, redis.Nil) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, fmt.Errorf("read the draft's delivery receipt: %w", err)
 	}
 	ms, err := strconv.ParseInt(sentAt, 10, 64)
-	return err == nil && ms > 0 && replyAt.UnixMilli() >= ms
+	return err == nil && ms > 0 && replyAt.UnixMilli() >= ms, nil
 }

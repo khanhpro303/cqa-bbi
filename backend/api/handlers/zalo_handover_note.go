@@ -243,7 +243,12 @@ func stageZaloHandoverNote(ctx context.Context, p *engine.GroupPermissionContext
 	if !p.PersonalZalo || !personalZaloOrderPreview(p) {
 		// Do not silently replace a different draft the customer might still be
 		// reading or about to confirm in this chat.
-		if _, pending := orderactions.Pending(ctx, p.TenantID, chatOrderWorkKey(p)); pending {
+		_, pending, err := orderactions.Pending(ctx, p.TenantID, chatOrderWorkKey(p))
+		if err != nil {
+			// Unknown is not "no other draft": staff check the order.
+			return fail
+		}
+		if pending {
 			fail.StaffEvidence = staffEvidence + " Cuộc trò chuyện đang có một bản nháp khác chờ xác nhận."
 			return fail
 		}
@@ -265,7 +270,7 @@ func stageZaloHandoverNote(ctx context.Context, p *engine.GroupPermissionContext
 		// the same path as a tool call from the live agent.
 		return orderactions.ZaloHandoverOutcome{Handled: true, OrderDraft: true}
 	}
-	summary := personalZaloPreparedOrder(ctx, p)
+	summary := personalZaloPreparedOrderReply(ctx, p)
 	if summary == "" {
 		return fail
 	}

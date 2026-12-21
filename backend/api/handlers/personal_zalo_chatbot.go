@@ -519,7 +519,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 					if receipt := stagePersonalZaloOrderDelivery(ctx, grant.erpPermissions, req, reply); receipt != "" {
 						response["delivery_receipt"] = receipt
 					} else {
-						response["reply"] = "Dạ chưa thể gửi bản xác nhận đơn. Anh/chị thử lại giúp em ạ."
+						response["reply"] = personalZaloOrderDeliveryUnavailable
 					}
 				}
 				if req.ThreadType == personalZaloThreadGroup && choiceTurn.Speaker != "" && sessionConfig.GroupAssistantMode {
@@ -632,7 +632,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		// the deal, and it opens the 1:1 session without the keyword, as on
 		// the OA.
 		negotiating := req.ThreadType == personalZaloThreadUser && identity.AgentType == agents.TierPublic &&
-			salesmissions.Negotiating(ctx, req.TenantID, personalZaloIdentityCodes(req.TenantID, identity))
+			salesmissions.Negotiating(ctx, req.TenantID, personalZaloIdentityCodes(req, identity))
 		if guest && !directSessionRequired {
 			turn = personalZaloTurn{RunFlow: true, FlowScope: personalZaloLegacyFlowScope(req)}
 		} else if directSessionRequired || !handover {
@@ -1070,7 +1070,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			if receipt := stagePersonalZaloOrderDelivery(ctx, directGrant.erpPermissions, req, reply); receipt != "" {
 				response["delivery_receipt"] = receipt
 			} else {
-				response["reply"] = "Dạ chưa thể gửi bản xác nhận đơn. Anh/chị thử lại giúp em ạ."
+				response["reply"] = personalZaloOrderDeliveryUnavailable
 			}
 		}
 		if !handover && req.ThreadType == personalZaloThreadGroup && groupTurn.Speaker != "" && sessionConfig.GroupAssistantMode {

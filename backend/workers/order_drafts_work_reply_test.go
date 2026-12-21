@@ -1,6 +1,7 @@
 package workers
 
 import (
+	"errors"
 	"strconv"
 	"testing"
 	"time"
@@ -36,9 +37,14 @@ func TestPendingZaloOrderReplyReadsOnlyMatchingDraft(t *testing.T) {
 		Summary: "fixture" + orderactions.ConfirmationFooter(orderactions.DraftTTL),
 	}
 	var reads int
+	var readFails bool
 	if err := database.Callback().Query().After("gorm:query").Register("test:pending-order", func(tx *gorm.DB) {
 		if row, ok := tx.Statement.Dest.(*models.OrderAction); ok {
 			reads++
+			if readFails {
+				_ = tx.AddError(errors.New("database unavailable"))
+				return
+			}
 			*row = draft
 		}
 	}); err != nil {
@@ -50,15 +56,29 @@ func TestPendingZaloOrderReplyReadsOnlyMatchingDraft(t *testing.T) {
 	}
 	payload.Message.MsgID, payload.Sender.ID, payload.Recipient.ID = "reply", "customer", "group"
 	payload.Message.Text = orderactions.ConfirmText
-	if !isPendingZaloOrderReply(t.Context(), "tenant", "work-key", "group", payload, false) {
+	pending := func(hasSession bool) bool {
+		t.Helper()
+		ok, err := isPendingZaloOrderReply(t.Context(), "tenant", "work-key", "group", payload, hasSession)
+		if err != nil {
+			t.Fatalf("pending order reply: %v", err)
+		}
+		return ok
+	}
+	if !pending(false) {
 		t.Fatal("valid pending confirmation must stay on its original route")
 	}
 	payload.Sender.ID = "other-customer"
-	if isPendingZaloOrderReply(t.Context(), "tenant", "work-key", "group", payload, false) {
+	if pending(false) {
 		t.Fatal("another customer's draft blocked case update")
 	}
 	payload.Sender.ID, payload.Message.Text = "customer", "Dạ cho em đổi qua size L."
-	if isPendingZaloOrderReply(t.Context(), "tenant", "work-key", "group", payload, true) || reads != 2 {
+	if pending(true) || reads != 2 {
 		t.Fatalf("ordinary case followup should skip the draft lookup, reads=%d", reads)
+	}
+	// An unreadable draft is not "no draft": the turn is retried instead of
+	// filing the confirmation as durable work.
+	payload.Message.Text, readFails = orderactions.ConfirmText, true
+	if ok, err := isPendingZaloOrderReply(t.Context(), "tenant", "work-key", "group", payload, false); ok || err == nil {
+		t.Fatalf("unreadable draft = %v, %v; want an error", ok, err)
 	}
 }

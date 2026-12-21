@@ -124,20 +124,20 @@ func TestPersonalZaloOrderAcknowledgementOpensOnlyItsDraft(t *testing.T) {
 	if _, err := acknowledgePersonalZaloOrder(t.Context(), different, now); err != nil {
 		t.Fatal(err)
 	}
-	if orderactions.ConfirmationDeliveredBefore(t.Context(), id, now) {
+	if deliveredBeforeForTest(t, id, now) {
 		t.Fatal("receipt from another chat opened the draft")
 	}
 	if handled, err := acknowledgePersonalZaloOrder(t.Context(), req, now); !handled || err != nil {
 		t.Fatalf("valid receipt not handled: %t, %v", handled, err)
 	}
-	if orderactions.ConfirmationDeliveredBefore(t.Context(), id, now.Add(-time.Second)) ||
-		!orderactions.ConfirmationDeliveredBefore(t.Context(), id, now.Add(time.Second)) ||
-		orderactions.ConfirmationDeliveredBefore(t.Context(), "older-draft", now.Add(time.Second)) {
+	if deliveredBeforeForTest(t, id, now.Add(-time.Second)) ||
+		!deliveredBeforeForTest(t, id, now.Add(time.Second)) ||
+		deliveredBeforeForTest(t, "older-draft", now.Add(time.Second)) {
 		t.Fatal("confirmation must follow the actual delivery of this draft")
 	}
 	req.DeliverySentAt = now.Add(time.Second)
 	if _, err := acknowledgePersonalZaloOrder(t.Context(), req, now); err != nil ||
-		!orderactions.ConfirmationDeliveredBefore(t.Context(), id, now) {
+		!deliveredBeforeForTest(t, id, now) {
 		t.Fatalf("a repeated receipt changed the original send time: %v", err)
 	}
 }
@@ -186,7 +186,7 @@ func TestPersonalZaloOrderInternbotPreviewStoresOnlySupervisorText(t *testing.T)
 		if err := stagePersonalZaloOrder(t.Context(), p, action, ""); err != nil {
 			t.Fatal(err)
 		}
-		text := personalZaloPreparedOrder(t.Context(), p)
+		text := preparedOrderForTest(t, p)
 		if !strings.Contains(text, "OF626") || !strings.Contains(text, "giả lập") ||
 			strings.Contains(text, "CQA-") || strings.Contains(text, orderactions.ConfirmationInstruction) || !action.ExpiresAt.IsZero() {
 			t.Fatalf("unexpected simulated order: %+v, summary %q", action, text)
@@ -300,5 +300,48 @@ func TestPersonalZaloGroupChatResource(t *testing.T) {
 		if got := personalZaloGroupChatResource(resource); got != want {
 			t.Errorf("%s = %t, want %t", resource, got, want)
 		}
+	}
+}
+
+// deliveredBeforeForTest is orderactions.ConfirmationDeliveredBefore for a
+// test whose Redis works.
+func deliveredBeforeForTest(t *testing.T, id string, replyAt time.Time) bool {
+	t.Helper()
+	delivered, err := orderactions.ConfirmationDeliveredBefore(t.Context(), id, replyAt)
+	if err != nil {
+		t.Fatalf("read the delivery receipt: %v", err)
+	}
+	return delivered
+}
+
+func preparedOrderForTest(t *testing.T, p *engine.GroupPermissionContext) string {
+	t.Helper()
+	summary, err := personalZaloPreparedOrder(t.Context(), p)
+	if err != nil {
+		t.Fatalf("read the prepared order: %v", err)
+	}
+	return summary
+}
+
+// A turn whose draft cannot be read must not let the model's own text stand
+// in for the confirmation: the customer is asked to try again.
+func TestPersonalZaloPreparedOrderUnreadableDraftAsksToRetry(t *testing.T) {
+	previousDB, previousRedis := db.DB, db.RedisClient
+	cache := &catalogReplayRedis{values: make(map[string]string)}
+	client := redis.NewClient(&redis.Options{Addr: "fixture"})
+	client.AddHook(cache)
+	db.DB, db.RedisClient = nil, client
+	t.Cleanup(func() { db.DB, db.RedisClient = previousDB, previousRedis; _ = client.Close() })
+	p := &engine.GroupPermissionContext{PersonalZalo: true, TenantID: "tenant", ChannelID: "channel",
+		ZaloUserID: "202", PersonalZaloOrderScope: "scope", TurnID: "turn-unreadable"}
+	if summary, err := personalZaloPreparedOrder(t.Context(), p); err != nil || summary != "" {
+		t.Fatalf("a turn without a receipt prepared no order: %q, %v", summary, err)
+	}
+	cache.values[personalZaloOrderReceiptKey(p.TurnID)] = "12345678-abcd-40ef-a123-0123456789ab"
+	if _, err := personalZaloPreparedOrder(t.Context(), p); err == nil {
+		t.Fatal("an unreadable draft must be an error, not \"no order\"")
+	}
+	if got := personalZaloPreparedOrderReply(t.Context(), p); got != personalZaloOrderDeliveryUnavailable {
+		t.Fatalf("reply = %q", got)
 	}
 }

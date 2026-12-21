@@ -23,6 +23,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/crmowners"
+	"github.com/vietbui/chat-quality-agent/customerdebt"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -181,19 +182,28 @@ func savePendingDraft(tx *gorm.DB, action *models.OrderAction) error {
 	return tx.Create(action).Error
 }
 
-// Pending returns the chat's live draft, if any.
-func Pending(ctx context.Context, tenantID, workKey string) (*models.OrderAction, bool) {
-	if workKey == "" || db.DB == nil {
-		return nil, false
+// Pending returns the chat's live draft, if any. A database error is
+// returned as such, never as "no draft": a caller that can retry does, and
+// one that cannot says the check is unavailable instead of acting as if the
+// chat had no draft.
+func Pending(ctx context.Context, tenantID, workKey string) (*models.OrderAction, bool, error) {
+	if workKey == "" {
+		return nil, false, nil
+	}
+	if db.DB == nil {
+		return nil, false, errors.New("order drafts database unavailable")
 	}
 	var action models.OrderAction
 	err := db.DB.WithContext(ctx).
 		Where("tenant_id = ? AND work_key = ? AND status = ? AND expires_at > ?", tenantID, workKey, StatusPending, time.Now()).
 		Order("created_at DESC").First(&action).Error
-	if err != nil {
-		return nil, false
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, false, nil
 	}
-	return &action, true
+	if err != nil {
+		return nil, false, fmt.Errorf("read the chat's pending order draft: %w", err)
+	}
+	return &action, true, nil
 }
 
 // Decline marks the draft as refused by its owner.
@@ -317,7 +327,11 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer, allowed f
 	parent, numbered := body[SupplementOrderParentField]
 	delete(body, SupplementOrderParentField)
 	if action.Kind == KindCreate {
-		if err := refreshCreateDebtHold(ctx, &action, body); err != nil {
+		if err := refreshCreateDebtHold(ctx, &action, body); errors.Is(err, customerdebt.ErrHoldSettingsUnavailable) {
+			// Unknown whether the debt rule applies: hand the draft back
+			// as loaded, as when the chat's authority could not be read.
+			return stopped(err)
+		} else if err != nil {
 			finish(writeCtx, action, StatusFailed, "", "", err.Error())
 			return Outcome{}, fmt.Errorf("refresh order debt hold: %w", err)
 		}

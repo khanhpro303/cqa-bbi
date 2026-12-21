@@ -93,12 +93,19 @@ func ClearSessionState(ctx context.Context, sessionKey string) error {
 	if db.RedisClient == nil {
 		return nil
 	}
+	return db.RedisClient.Del(ctx, SessionStateKeys(sessionKey)...).Err()
+}
+
+// SessionStateKeys are the base session key followed by every sidecar
+// flow-state key hung off it: what ClearSessionState deletes, for a caller
+// that must delete them in one step with a check of its own.
+func SessionStateKeys(sessionKey string) []string {
 	keys := make([]string, 0, len(sessionStateSuffixes)+1)
 	keys = append(keys, sessionKey)
 	for _, suffix := range sessionStateSuffixes {
 		keys = append(keys, sessionKey+suffix)
 	}
-	return db.RedisClient.Del(ctx, keys...).Err()
+	return keys
 }
 
 // groupSessionScanCount is the COUNT hint passed to Redis SCAN when sweeping a
@@ -123,6 +130,31 @@ func ClearGroupSessionState(ctx context.Context, zaloGroupID string) (int, error
 func ResetGroupSessionForOpen(ctx context.Context, zaloGroupID string) error {
 	_, err := clearGroupSessionState(ctx, zaloGroupID, true)
 	return err
+}
+
+// GroupSessionSidecarKeys lists every key hung off a per-sender group
+// session (sessionKey + ":<anything>"): each sender's own flow state
+// (":user:<sender>" and its sidecars) and the group's shared state such as
+// recent history, pending turns and staff engagement. That is what the
+// group-wide clear removes for this chat, without the processing locks of
+// turns in flight. A caller deletes them in the same Redis step that closes
+// the session, so a session opened meanwhile keeps its state. A scan error is
+// returned as such.
+func GroupSessionSidecarKeys(ctx context.Context, sessionKey string) ([]string, error) {
+	if db.RedisClient == nil || strings.TrimSpace(sessionKey) == "" {
+		return nil, nil
+	}
+	var keys []string
+	iter := db.RedisClient.Scan(ctx, 0, sessionKey+":*", groupSessionScanCount).Iterator()
+	for iter.Next(ctx) {
+		if key := iter.Val(); !strings.HasSuffix(key, ":lock") {
+			keys = append(keys, key)
+		}
+	}
+	if err := iter.Err(); err != nil {
+		return nil, fmt.Errorf("scan the state of group session %s: %w", sessionKey, err)
+	}
+	return keys, nil
 }
 
 func clearGroupSessionState(ctx context.Context, zaloGroupID string, keepLocks bool) (int, error) {

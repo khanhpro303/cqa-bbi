@@ -2,6 +2,8 @@ package salesmissions
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -16,10 +18,11 @@ import (
 // a signed customer-tier turn answered by a specialist agent. Its codes are
 // the ones the ERP tools treat as the customer's own (the signed codes, else
 // the CRM group's codes), labels stripped. Staff turns and the AI Engine bot
-// get none.
-func TurnCodes(tenantID string, p *engine.GroupPermissionContext) []string {
+// get none. A database error reading the group's codes is returned as such,
+// never as "no customer".
+func TurnCodes(ctx context.Context, tenantID string, p *engine.GroupPermissionContext) ([]string, error) {
 	if p == nil || p.AgentType != agents.TierPublic || p.AgentKey == "" || p.TenantID != tenantID {
-		return nil
+		return nil, nil
 	}
 	var codes []string
 	switch {
@@ -28,16 +31,22 @@ func TurnCodes(tenantID string, p *engine.GroupPermissionContext) []string {
 	case strings.TrimSpace(p.CustomerCode) != "":
 		codes = []string{p.CustomerCode}
 	case p.PersonalZalo:
-		return nil
+		return nil, nil
 	default:
 		groupIDs := make([]string, 0, len(p.Groups))
 		for _, g := range p.Groups {
 			groupIDs = append(groupIDs, g.GroupID)
 		}
-		if len(groupIDs) == 0 || db.DB == nil {
-			return nil
+		if len(groupIDs) == 0 {
+			return nil, nil
 		}
-		codes = db.GetGroupCustomerCodes(tenantID, groupIDs)
+		if db.DB == nil {
+			return nil, errors.New("sales missions database unavailable")
+		}
+		var err error
+		if codes, err = db.ReadGroupCustomerCodes(ctx, tenantID, groupIDs); err != nil {
+			return nil, fmt.Errorf("read the turn's group customer codes: %w", err)
+		}
 	}
 	out := make([]string, 0, len(codes))
 	seen := map[string]bool{}
@@ -52,29 +61,33 @@ func TurnCodes(tenantID string, p *engine.GroupPermissionContext) []string {
 			out = append(out, c)
 		}
 	}
-	return out
+	return out, nil
 }
 
-// ForTurn returns the missions the turn's agent works on in this chat.
+// ForTurn returns the missions the turn's agent works on in this chat. err:
+// the turn's customer could not be read, which is not "no missions".
 //
 // A sales test-console turn works only on its sandbox mission.
-func ForTurn(ctx context.Context, tenantID string, p *engine.GroupPermissionContext) []models.SalesMission {
-	codes := TurnCodes(tenantID, p)
-	if len(codes) == 0 {
-		return nil
+func ForTurn(ctx context.Context, tenantID string, p *engine.GroupPermissionContext) ([]models.SalesMission, error) {
+	codes, err := TurnCodes(ctx, tenantID, p)
+	if err != nil || len(codes) == 0 {
+		return nil, err
 	}
 	if p.SalesSandboxMissionID != "" {
 		return sandboxForTurn(ctx, tenantID, codes, p)
 	}
 	group := p.GroupChat || p.ZaloGroupID != ""
-	missions := ForChat(ctx, tenantID, codes, p.AgentKey)
+	missions, err := ForChat(ctx, tenantID, codes, p.AgentKey)
+	if err != nil {
+		return nil, err
+	}
 	out := missions[:0]
 	for _, m := range missions {
 		if ScopeAllows(m.ChatScope, group) {
 			out = append(out, m)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // PromptBlock is the negotiation guide with the chat's missions, for the
@@ -84,7 +97,13 @@ func PromptBlock(ctx context.Context, tenantID string, p *engine.GroupPermission
 	if p == nil || (p.DryRun && p.SalesSandboxMissionID == "") {
 		return ""
 	}
-	missions := ForTurn(ctx, tenantID, p)
+	missions, err := ForTurn(ctx, tenantID, p)
+	if err != nil {
+		// The guide is left out of this turn; the mission tools report the
+		// same fault if the agent calls them.
+		log.Printf("[sales-missions] prompt for tenant %s: %v", tenantID, err)
+		return ""
+	}
 	if len(missions) == 0 {
 		return ""
 	}

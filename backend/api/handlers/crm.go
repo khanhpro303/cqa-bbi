@@ -175,7 +175,13 @@ func ListCRMGroups(c *gin.Context) {
 	for i := range groups {
 		groups[i].NeedsManagement = groups[i].NeedsManagementExplicit || managed[groups[i].ID]
 		groups[i].OwnerCount = ownerCounts[groups[i].ID]
-		groups[i].CustomerCodes = db.GetGroupCustomerCodes(tenantID, []string{groups[i].ID})
+		// An unread code list must not show the group as having no mã KH.
+		codes, err := db.ReadGroupCustomerCodes(c.Request.Context(), tenantID, []string{groups[i].ID})
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_groups"})
+			return
+		}
+		groups[i].CustomerCodes = codes
 		for j := range groups[i].Customers {
 			groups[i].Customers[j].CustomerCodes = db.GetZaloCustomerCodes(tenantID, groups[i].Customers[j].ID, groups[i].Customers[j].CustomerCode)
 		}

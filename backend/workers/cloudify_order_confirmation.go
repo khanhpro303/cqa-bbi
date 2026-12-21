@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"regexp"
 	"slices"
@@ -48,11 +49,18 @@ func captureOrderConfirmation(ctx context.Context, cfg *config.Config, payload Z
 	// A plain short reply belongs to a delivered chatbot draft when there is one.
 	if channel.AutoReplyEnabled && payload.Message.QuoteMsgID == "" && orderactions.ParseShortReply(message) != orderactions.ReplyNone {
 		key := engine.BuildSessionKey(channel.ID, payload.Sender.ID, group.ZaloGroupID)
-		if draft, ok := orderactions.Pending(ctx, channel.TenantID, key); ok &&
-			draft.ZaloUserID == payload.Sender.ID && draft.ZaloGroupID == group.ZaloGroupID &&
-			orderactions.UsesShortConfirmation(draft.Summary) &&
-			orderactions.ConfirmationDeliveredBefore(ctx, draft.ID, orderDraftReplyTime(payload, group.ZaloGroupID)) {
-			return false, nil
+		draft, ok, err := orderactions.Pending(ctx, channel.TenantID, key)
+		if err != nil {
+			// Whether the reply belongs to a draft is unknown: retry the turn.
+			return false, err
+		}
+		if ok && draft.ZaloUserID == payload.Sender.ID && draft.ZaloGroupID == group.ZaloGroupID &&
+			orderactions.UsesShortConfirmation(draft.Summary) {
+			delivered, err := orderactions.ConfirmationDeliveredBefore(ctx, draft.ID, orderDraftReplyTime(payload, group.ZaloGroupID))
+			if err != nil || delivered {
+				// The reply belongs to the draft, or may: never to a notice.
+				return false, err
+			}
 		}
 	}
 	classify := func(ctx context.Context, orderCode, text string) (bool, error) {
@@ -148,10 +156,14 @@ func saveOrderApproval(ctx context.Context, database *gorm.DB, payload ZaloWebho
 	if matches, err := orderApprovalSnapshotMatches(tx, channel.TenantID, *notice); err != nil || !matches {
 		return false, nil, err
 	}
+	senderName, err := zaloSenderCRMName(tx, channel.TenantID, payload.Sender.ID)
+	if err != nil {
+		return false, nil, err
+	}
 	result := tx.Model(&models.CloudifyOrderConfirmation{}).
 		Where("tenant_id = ? AND id = ? AND confirmed_at IS NULL", channel.TenantID, notice.ID).
 		Updates(map[string]any{
-			"confirmed_at": at, "sender_id": payload.Sender.ID, "sender_name": zaloSenderCRMName(tx, channel.TenantID, payload.Sender.ID),
+			"confirmed_at": at, "sender_id": payload.Sender.ID, "sender_name": senderName,
 			"message_id": replyID, "quote_message_id": payload.Message.QuoteMsgID, "reply_key": key,
 			"text": payload.Message.Text,
 		})
@@ -237,14 +249,19 @@ func GroupOrderCustomer(ctx context.Context, channel models.Channel, crmGroupID,
 }
 
 // zaloSenderCRMName is the CRM name of a group sender who is also a verified
-// customer, for the "confirmed by" column; "" for other members.
-func zaloSenderCRMName(tx *gorm.DB, tenantID, senderID string) string {
+// customer, for the "confirmed by" column; "" for other members. A database
+// error is returned as such, never as "not a customer", like every other
+// read of the reply it is recorded with.
+func zaloSenderCRMName(tx *gorm.DB, tenantID, senderID string) (string, error) {
 	var names []string
-	if tx.Model(&models.ZaloCustomer{}).Where("tenant_id = ? AND zalo_user_id = ? AND status = ?", tenantID, senderID, "approved").
-		Limit(2).Pluck("name", &names).Error != nil || len(names) != 1 {
-		return ""
+	if err := tx.Model(&models.ZaloCustomer{}).Where("tenant_id = ? AND zalo_user_id = ? AND status = ?", tenantID, senderID, "approved").
+		Limit(2).Pluck("name", &names).Error; err != nil {
+		return "", fmt.Errorf("read the confirming customer's name: %w", err)
 	}
-	return strings.TrimSpace(names[0])
+	if len(names) != 1 {
+		return "", nil
+	}
+	return strings.TrimSpace(names[0]), nil
 }
 
 func includesCustomerCode(codes []string, primary, want string, exactMA bool) bool {

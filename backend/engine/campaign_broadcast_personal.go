@@ -114,7 +114,13 @@ func (b *campaignBroadcast) fireBroadcastPersonal(ctx context.Context, group mod
 		fail("broadcast_empty_message")
 		return
 	}
-	if b.guard(ctx, ActionCampaignBroadcast, group, db.GetGroupCustomerCodes(b.tenantID, []string{group.ID}), content) {
+	codes, err := db.ReadGroupCustomerCodes(ctx, b.tenantID, []string{group.ID})
+	if err != nil {
+		// The guard must see the group's real codes: nothing is sent.
+		fail("group_customer_code_unavailable")
+		return
+	}
+	if b.guard(ctx, ActionCampaignBroadcast, group, codes, content) {
 		run.Status = "skipped"
 		return
 	}

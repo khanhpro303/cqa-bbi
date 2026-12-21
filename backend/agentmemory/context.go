@@ -87,7 +87,11 @@ type TurnScope struct {
 // on-demand guides, those about topics. The rest rides along with the
 // tools and guides they are about. "" when there is none.
 func PromptBlock(ctx context.Context, p *engine.GroupPermissionContext, scope TurnScope) string {
-	v, ok := ViewerForTurn(ctx, p)
+	v, ok, err := ViewerForTurn(ctx, p)
+	if err != nil {
+		log.Printf("[agentmemory] prompt viewer: %v", err)
+		return ""
+	}
 	if !ok {
 		return ""
 	}
@@ -155,7 +159,11 @@ func sharesCode(a, b []string) bool {
 // TopicMemories are the viewer's memories placed in guide topic, about no
 // customer (those ride with the customer instead).
 func TopicMemories(ctx context.Context, p *engine.GroupPermissionContext, topic string) []models.AgentMemory {
-	v, ok := ViewerForTurn(ctx, p)
+	v, ok, err := ViewerForTurn(ctx, p)
+	if err != nil {
+		log.Printf("[agentmemory] topic viewer: %v", err)
+		return nil
+	}
 	if !ok || topic == "" {
 		return nil
 	}
@@ -192,7 +200,11 @@ func GuideAddendum(list []models.AgentMemory) string {
 // ForToolCall are the viewer's memories about the customers a tool call
 // names in its arguments or its result: they ride along with the result.
 func ForToolCall(ctx context.Context, p *engine.GroupPermissionContext, args map[string]json.RawMessage, result string) []models.AgentMemory {
-	v, ok := ViewerForTurn(ctx, p)
+	v, ok, err := ViewerForTurn(ctx, p)
+	if err != nil {
+		log.Printf("[agentmemory] tool call viewer: %v", err)
+		return nil
+	}
 	if !ok {
 		return nil
 	}

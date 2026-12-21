@@ -101,7 +101,7 @@ func TestSalesConsoleSandboxMySQL(t *testing.T) {
 	if _, _, err := salesmissions.Get(ctx, tenant, missionID); err != salesmissions.ErrNotFound {
 		t.Fatalf("sandbox opened on the missions page: %v", err)
 	}
-	if len(salesmissions.ForChat(ctx, tenant, []string{"S062"}, sales.Key)) != 0 || salesmissions.Negotiating(ctx, tenant, []string{"S062"}) {
+	if missions, err := salesmissions.ForChat(ctx, tenant, []string{"S062"}, sales.Key); err != nil || len(missions) != 0 || salesmissions.Negotiating(ctx, tenant, []string{"S062"}) {
 		t.Fatal("a real chat of S062 sees the sandbox mission")
 	}
 	if _, ok := salesmissions.PlanForCustomer(ctx, tenant, []string{"S062"}, false, agents.Plan{Mode: agents.ModeSilent}); ok {

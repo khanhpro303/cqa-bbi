@@ -108,8 +108,9 @@ func isSalesMissionTool(name string) bool {
 }
 
 // salesMissionsForTurn returns the missions of the turn's customer that the
-// turn's agent works on (salesmissions.TurnCodes).
-func salesMissionsForTurn(ctx context.Context, tenantID string, p *engine.GroupPermissionContext) []models.SalesMission {
+// turn's agent works on (salesmissions.TurnCodes). err: the customer could
+// not be read, which is not "no missions".
+func salesMissionsForTurn(ctx context.Context, tenantID string, p *engine.GroupPermissionContext) ([]models.SalesMission, error) {
 	return salesmissions.ForTurn(ctx, tenantID, p)
 }
 
@@ -130,7 +131,18 @@ func salesMissionToolsForTurn(ctx context.Context, tenantID string, p *engine.Gr
 			tools = append(tools, tool)
 		}
 	}
-	if len(tools) == 0 || len(salesMissionsForTurn(ctx, tenantID, p)) == 0 {
+	if len(tools) == 0 {
+		return nil
+	}
+	// Offer the tools only for a turn known to have a mission. Missions that
+	// cannot be read are not "no mission": the tools stay, and a call answers
+	// mission_unavailable ("thử lại sau").
+	missions, err := salesMissionsForTurn(ctx, tenantID, p)
+	if err != nil {
+		log.Printf("[sales-missions] list tools for tenant %s: %v", tenantID, err)
+		return tools
+	}
+	if len(missions) == 0 {
 		return nil
 	}
 	return tools
@@ -199,7 +211,11 @@ func runSalesMissionTool(ctx context.Context, tenantID string, p *engine.GroupPe
 	args.Note = truncateRunes(strings.TrimSpace(args.Note), 1000)
 	// Only a mission of this turn's customer, for this agent: a mission id
 	// from another chat is "not found", not "forbidden".
-	missions := salesMissionsForTurn(ctx, tenantID, p)
+	missions, err := salesMissionsForTurn(ctx, tenantID, p)
+	if err != nil {
+		log.Printf("[sales-missions] %s for tenant %s: %v", name, tenantID, err)
+		return result(gin.H{"error": "mission_unavailable", "message": "Chưa đọc được nhiệm vụ lúc này. Vui lòng thử lại sau."}, true)
+	}
 	idx := slices.IndexFunc(missions, func(m models.SalesMission) bool { return m.ID == args.MissionID })
 	if idx < 0 {
 		return result(gin.H{"error": "mission_not_found", "message": "Không có nhiệm vụ này cho khách đang chat."}, true)

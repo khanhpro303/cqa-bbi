@@ -149,7 +149,7 @@ func TestMySQLCartCheckoutGatheringS062(t *testing.T) {
 			if reply, failed := runCartTool(ctx, finish, checkout, cartArgs{}, deps); !failed || !strings.Contains(fmt.Sprint(reply["message"]), "chờ") {
 				t.Fatalf("checkout with unresolved lines: %v", reply)
 			}
-			if _, pending := orderactions.Pending(ctx, tenant, workKey); pending || notifications.Load() != 0 || personalZaloPreparedOrder(ctx, finish) != "" {
+			if _, pending := pendingDraftForTest(t, ctx, tenant, workKey); pending || notifications.Load() != 0 || preparedOrderForTest(t, finish) != "" {
 				t.Fatal("there must be no confirmation or preview while questions remain")
 			}
 			_, state, _ = orderactions.OpenCart(ctx, tenant, workKey)
@@ -203,13 +203,13 @@ func TestMySQLCartCheckoutGatheringS062(t *testing.T) {
 				t.Fatalf("checkout did not stage exactly once: %v", messages)
 			}
 
-			draft, pending := orderactions.Pending(ctx, tenant, workKey)
+			draft, pending := pendingDraftForTest(t, ctx, tenant, workKey)
 			if mode == "internbot" {
 				var count int64
 				if err := database.Model(&models.OrderAction{}).Where("cart_id = ?", initial.ID).Count(&count).Error; err != nil || count != 0 {
 					t.Fatalf("Internbot made an order action: count=%d err=%v", count, err)
 				}
-				summary := personalZaloPreparedOrder(ctx, answer)
+				summary := preparedOrderForTest(t, answer)
 				if pending || notifications.Load() != 0 || !strings.Contains(summary, visor.TEN) ||
 					!strings.Contains(summary, "Cloudify chưa thay đổi") || orderactions.UsesShortConfirmation(summary) ||
 					db.RedisClient.Exists(ctx, personalZaloOrderReceiptKey(answer.TurnID)).Val() != 0 {
@@ -218,7 +218,7 @@ func TestMySQLCartCheckoutGatheringS062(t *testing.T) {
 			} else if !pending || !strings.Contains(draft.Summary, visor.TEN) || strings.Contains(draft.Summary, "Router Lady") {
 				t.Fatalf("invalid final draft: %+v", draft)
 			}
-			if mode == "chatbot" && personalZaloPreparedOrder(ctx, answer) != draft.Summary {
+			if mode == "chatbot" && preparedOrderForTest(t, answer) != draft.Summary {
 				t.Fatal("Zalo Chatbot did not prepare the current draft for the customer")
 			}
 			if mode == "oa" && notifications.Load() != 1 {
@@ -233,7 +233,7 @@ func TestMySQLCartCheckoutGatheringS062(t *testing.T) {
 			if reply, failed := runCartTool(ctx, modify, checkout, cartArgs{}, deps); !failed {
 				t.Fatalf("correction alone submitted a new checkout: %v", reply)
 			}
-			if _, pending := orderactions.Pending(ctx, tenant, workKey); pending {
+			if _, pending := pendingDraftForTest(t, ctx, tenant, workKey); pending {
 				t.Fatal("previous version is still pending after a correction")
 			}
 			if reply, failed := runCartTool(ctx, answer, checkout, cartArgs{}, deps); failed || reply["message"] != "cart_checkout_already_staged" {
@@ -255,7 +255,7 @@ func TestMySQLCartCheckoutGatheringS062(t *testing.T) {
 				t.Fatalf("explicit final checkout of corrected version: %v", reply)
 			}
 			if mode != "internbot" {
-				current, ok := orderactions.Pending(ctx, tenant, workKey)
+				current, ok := pendingDraftForTest(t, ctx, tenant, workKey)
 				if !ok || current.ID == draft.ID || !strings.Contains(current.Summary, "2 cái") {
 					t.Fatalf("correction missing from new action: %+v", current)
 				}
@@ -293,7 +293,18 @@ func TestMySQLCartCheckoutRejectsSnapshotChangedDuringStockRead(t *testing.T) {
 	if staged || !errors.Is(err, orderactions.ErrCartChanged) {
 		t.Fatalf("stale snapshot staged=%v err=%v", staged, err)
 	}
-	if _, pending := orderactions.Pending(ctx, tenant, seed.WorkKey); pending {
+	if _, pending := pendingDraftForTest(t, ctx, tenant, seed.WorkKey); pending {
 		t.Fatal("stale checkout created a confirmable action")
 	}
+}
+
+// pendingDraftForTest is orderactions.Pending for a test that expects the
+// read to work.
+func pendingDraftForTest(t *testing.T, ctx context.Context, tenantID, workKey string) (*models.OrderAction, bool) {
+	t.Helper()
+	draft, ok, err := orderactions.Pending(ctx, tenantID, workKey)
+	if err != nil {
+		t.Fatalf("read the pending draft: %v", err)
+	}
+	return draft, ok
 }

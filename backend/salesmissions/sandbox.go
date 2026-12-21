@@ -206,18 +206,21 @@ func AnswerSandbox(ctx context.Context, tenantID, missionID, userID, text string
 
 // sandboxForTurn is the sandbox mission of a test-console turn, when it is
 // still open, for the role-played customer and the console's agent.
-func sandboxForTurn(ctx context.Context, tenantID string, codes []string, p *engine.GroupPermissionContext) []models.SalesMission {
+func sandboxForTurn(ctx context.Context, tenantID string, codes []string, p *engine.GroupPermissionContext) ([]models.SalesMission, error) {
 	var m models.SalesMission
 	if err := conn(ctx).Where("id = ? AND tenant_id = ? AND sandbox = ? AND customer_code IN ?", p.SalesSandboxMissionID, tenantID, true, codes).
 		First(&m).Error; err != nil {
-		return nil
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("load the sandbox mission: %w", err)
 	}
 	if m.AgentKey != "" && m.AgentKey != p.AgentKey {
-		return nil
+		return nil, nil
 	}
 	Refresh(ctx, &m)
 	if m.Status != StatusActive && m.Status != StatusAwaitingConfirm && m.Status != StatusNeedsManager {
-		return nil
+		return nil, nil
 	}
-	return []models.SalesMission{m}
+	return []models.SalesMission{m}, nil
 }

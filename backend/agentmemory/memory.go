@@ -18,6 +18,7 @@ package agentmemory
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -143,18 +144,23 @@ func (v Viewer) sees(m models.AgentMemory) bool {
 	return m.Scope == models.AgentMemoryCompany && (len(m.CustomerCodes) == 0 || v.Manager || v.Customers.Allows(m.CustomerCodes))
 }
 
-// ViewerForTurn is the staff member of a signed private turn.
-func ViewerForTurn(ctx context.Context, p *engine.GroupPermissionContext) (Viewer, bool) {
+// ViewerForTurn is the staff member of a signed private turn. ok is false
+// for a turn with no such staff member; err is a database error reading the
+// customers they look after, never a "no".
+func ViewerForTurn(ctx context.Context, p *engine.GroupPermissionContext) (Viewer, bool, error) {
 	if p == nil || !p.HasStaffIdentity() || p.TenantID == "" {
-		return Viewer{}, false
+		return Viewer{}, false, nil
 	}
 	v := Viewer{TenantID: p.TenantID, UserID: p.StaffUserID}
 	if p.StaffID != "" {
 		v.StaffIDs = []string{p.StaffID}
 	}
-	who := describeStaff(ctx, p.TenantID, p.StaffUserID, p.StaffID)
+	who, err := describeStaff(ctx, p.TenantID, p.StaffUserID, p.StaffID)
+	if err != nil {
+		return Viewer{}, false, err
+	}
 	if p.StaffID != "" && !who.activeStaff || who.userID != "" && !who.member {
-		return Viewer{}, false
+		return Viewer{}, false, nil
 	}
 	v.UserID, v.Name, v.Manager = who.userID, who.name, who.teachesCompany
 	// A turn sees the customers its person sees in the app, or the turn's
@@ -166,9 +172,17 @@ func ViewerForTurn(ctx context.Context, p *engine.GroupPermissionContext) (Viewe
 		v.Customers.All = allowed && scope == "all"
 	}
 	if !v.Customers.All {
-		v.Customers.Codes = lookedAfterCodes(ctx, p.TenantID, staffIDsOf(ctx, p.TenantID, who.userID, v.StaffIDs))
+		staffIDs, err := staffIDsOf(ctx, p.TenantID, who.userID, v.StaffIDs)
+		if err != nil {
+			return Viewer{}, false, err
+		}
+		codes, err := lookedAfterCodes(ctx, p.TenantID, staffIDs)
+		if err != nil {
+			return Viewer{}, false, err
+		}
+		v.Customers.Codes = codes
 	}
-	return v, true
+	return v, true, nil
 }
 
 // ViewerForUser is an app user: their memories with every Zalo staff record
@@ -186,46 +200,70 @@ func ViewerForUser(ctx context.Context, tenantID, userID string) (Viewer, error)
 	for _, s := range staff {
 		v.StaffIDs = append(v.StaffIDs, s.ID)
 	}
-	who := describeStaff(ctx, tenantID, userID, "")
+	who, err := describeStaff(ctx, tenantID, userID, "")
+	if err != nil {
+		return v, err
+	}
 	v.Name, v.Manager, v.Customers.All = who.name, who.teachesCompany, who.readsAllCustomers
 	if !v.Customers.All {
-		v.Customers.Codes = lookedAfterCodes(ctx, tenantID, v.StaffIDs)
+		codes, err := lookedAfterCodes(ctx, tenantID, v.StaffIDs)
+		if err != nil {
+			return v, err
+		}
+		v.Customers.Codes = codes
 	}
 	return v, nil
 }
 
-// staffIDsOf adds the Zalo staff records linked to userID to ids.
-func staffIDsOf(ctx context.Context, tenantID, userID string, ids []string) []string {
+// staffIDsOf adds the Zalo staff records linked to userID to ids. A database
+// error is returned as such: unread links are not "no other records".
+func staffIDsOf(ctx context.Context, tenantID, userID string, ids []string) ([]string, error) {
 	out := slices.Clone(ids)
-	if userID == "" || db.DB == nil {
-		return out
+	if userID == "" {
+		return out, nil
+	}
+	if db.DB == nil {
+		return nil, errNoDB
 	}
 	var linked []string
-	db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Where("tenant_id = ? AND user_id = ? AND user_id <> ''", tenantID, userID).
-		Pluck("id", &linked)
+	if err := db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Where("tenant_id = ? AND user_id = ? AND user_id <> ''", tenantID, userID).
+		Pluck("id", &linked).Error; err != nil {
+		return nil, fmt.Errorf("read the staff records linked to the user: %w", err)
+	}
 	for _, id := range linked {
 		if !slices.Contains(out, id) {
 			out = append(out, id)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // lookedAfterCodes are the customers of the CRM groups these staff records
-// look after.
-func lookedAfterCodes(ctx context.Context, tenantID string, staffIDs []string) []string {
-	if len(staffIDs) == 0 || db.DB == nil {
-		return nil
+// look after. A database error is returned as such: an unread list is not
+// "looks after no one".
+func lookedAfterCodes(ctx context.Context, tenantID string, staffIDs []string) ([]string, error) {
+	if len(staffIDs) == 0 {
+		return nil, nil
+	}
+	if db.DB == nil {
+		return nil, errNoDB
 	}
 	var groups []string
 	if err := db.DB.WithContext(ctx).Table("crm_group_employees AS membership").
 		Joins("JOIN crm_groups AS crm ON crm.id = membership.group_id AND crm.tenant_id = ? AND crm.archived_at IS NULL", tenantID).
 		Joins("JOIN zalo_whitelist AS staff ON staff.id = membership.zalo_whitelist_id AND staff.tenant_id = ? AND staff.status = ?", tenantID, "active").
 		Where("membership.zalo_whitelist_id IN ?", staffIDs).
-		Distinct().Pluck("membership.group_id", &groups).Error; err != nil || len(groups) == 0 {
-		return nil
+		Distinct().Pluck("membership.group_id", &groups).Error; err != nil {
+		return nil, fmt.Errorf("read the CRM groups staff look after: %w", err)
 	}
-	return NormalizeCodes(db.GetGroupCustomerCodes(tenantID, groups))
+	if len(groups) == 0 {
+		return nil, nil
+	}
+	codes, err := db.ReadGroupCustomerCodes(ctx, tenantID, groups)
+	if err != nil {
+		return nil, fmt.Errorf("read the looked-after groups' customer codes: %w", err)
+	}
+	return NormalizeCodes(codes), nil
 }
 
 // staffGrant is who a memory viewer is and what the workspace lets them do.
@@ -237,19 +275,23 @@ type staffGrant struct {
 }
 
 // describeStaff names the person and reads their workspace grants. Someone
-// who is not a member of the tenant (or no longer is) gets none.
-func describeStaff(ctx context.Context, tenantID, userID, staffID string) staffGrant {
+// who is not a member of the tenant (or no longer is) gets none. A database
+// error is returned as such, never as "not staff" or "not a member".
+func describeStaff(ctx context.Context, tenantID, userID, staffID string) (staffGrant, error) {
 	g := staffGrant{userID: userID}
 	if db.DB == nil {
-		return g
+		return g, errNoDB
 	}
 	if staffID != "" {
 		// The staff record the signed turn already names: read by id only.
 		var staff struct{ Name, UserID string }
 		err := db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Select("name", "user_id").
 			Where("id = ? AND tenant_id = ? AND status = ?", staffID, tenantID, "active").Take(&staff).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return g, fmt.Errorf("read the staff record: %w", err)
+		}
 		if err != nil || (userID != "" && userID != strings.TrimSpace(staff.UserID)) {
-			return g
+			return g, nil
 		}
 		g.activeStaff = true
 		g.name = strings.TrimSpace(staff.Name)
@@ -258,20 +300,28 @@ func describeStaff(ctx context.Context, tenantID, userID, staffID string) staffG
 		}
 	}
 	if userID == "" {
-		return g
+		return g, nil
 	}
 	g.userID = userID
 	var user models.User
-	if db.DB.WithContext(ctx).Select("id", "name", "email").Where("id = ?", userID).Take(&user).Error == nil && g.name == "" {
+	err := db.DB.WithContext(ctx).Select("id", "name", "email").Where("id = ?", userID).Take(&user).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return g, fmt.Errorf("read the user: %w", err)
+	}
+	if err == nil && g.name == "" {
 		g.name = strings.TrimSpace(firstNonBlank(user.Name, user.Email))
 	}
 	var member models.UserTenant
-	if db.DB.WithContext(ctx).Where("tenant_id = ? AND user_id = ?", tenantID, userID).Take(&member).Error == nil {
+	err = db.DB.WithContext(ctx).Where("tenant_id = ? AND user_id = ?", tenantID, userID).Take(&member).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return g, fmt.Errorf("read the workspace membership: %w", err)
+	}
+	if err == nil {
 		g.member = true
 		g.teachesCompany = CanTeachCompany(member.Role, member.Permissions)
 		g.readsAllCustomers = ReadsAllCustomers(member.Role, member.Permissions)
 	}
-	return g
+	return g, nil
 }
 
 func firstNonBlank(values ...string) string {
