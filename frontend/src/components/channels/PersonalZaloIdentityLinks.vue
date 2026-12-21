@@ -100,7 +100,7 @@
       </v-sheet>
 
       <ul v-if="links.length" class="identity-list">
-        <li v-for="{ link, person, name } in rows" :key="link.id" class="identity-row">
+        <li v-for="{ link, person, name } in pagedRows" :key="link.id" class="identity-row">
           <IdentityAvatar :name="name" :src="person?.avatar" :customer="link.kind === 'customer'" />
           <div class="identity-name">
             <strong>{{ name }}</strong>
@@ -122,6 +122,8 @@
           </v-btn>
         </li>
       </ul>
+      <v-pagination v-if="pageCount > 1" v-model="page" :length="pageCount"
+        :total-visible="5" density="compact" class="mt-3" />
 
       <v-dialog :model-value="Boolean(pendingRevoke)" max-width="440" :aria-label="revokeTitle"
         :persistent="revoking !== ''" @update:model-value="dismissRevoke" @after-leave="restoreFocus">
@@ -170,6 +172,7 @@ const kind = ref<IdentityKind>('staff')
 const targetId = ref<string | null>(null)
 const options = ref<IdentityOptions>({ staff: [], customers: [], pairing_enabled: false })
 const links = ref<IdentityLink[]>([])
+const page = ref(1)
 const issued = ref<IssuedLink | null>(null)
 const quickLink = ref(false)
 const approving = ref(false)
@@ -224,6 +227,9 @@ const rows = computed(() => {
     return { link, person, name: person?.name || link.target_id }
   })
 })
+const pageCount = computed(() => Math.max(1, Math.ceil(rows.value.length / 10)))
+const pagedRows = computed(() => rows.value.slice((page.value - 1) * 10, page.value * 10))
+watch(pageCount, (count) => { if (page.value > count) page.value = count })
 
 function sourceOptions(identityKind: IdentityKind) {
   return identityKind === 'staff' ? options.value.staff : options.value.customers

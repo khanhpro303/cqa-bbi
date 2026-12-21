@@ -51,6 +51,8 @@ type groupNotice struct {
 	ImageBase64       string   `json:"imageBase64,omitempty"`
 	Caption           string   `json:"caption,omitempty"`
 	StaffMemberIDs    []string `json:"staffMemberIds,omitempty"`
+
+	BotChannels map[string]string `json:"botChannels,omitempty"`
 }
 
 // SendGroupNotice sends text to a group that the caller has checked is an
@@ -65,7 +67,7 @@ func SendStaffText(ctx context.Context, cfg *config.Config, channel models.Chann
 	return sendStaffText(ctx, cfg, channel, recipient, isGroup, deliveryKey, text, false)
 }
 
-// SendVerifiedGroupNotice requires a fresh gateway roster containing only linked staff.
+// SendVerifiedGroupNotice requires a fresh roster of linked staff and verified tenant bots.
 func SendVerifiedGroupNotice(ctx context.Context, cfg *config.Config, channel models.Channel, groupID, deliveryKey, text string) error {
 	return sendStaffText(ctx, cfg, channel, groupID, true, deliveryKey, text, true)
 }
@@ -120,6 +122,10 @@ func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Chann
 			return err
 		}
 		part.StaffMemberIDs, err = verifiedStaffMemberIDs(ctx, channel)
+		if err != nil {
+			return err
+		}
+		part.BotChannels, err = groupBotChannels(ctx, channel)
 		if err != nil {
 			return err
 		}

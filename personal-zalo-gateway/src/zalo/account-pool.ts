@@ -1431,6 +1431,7 @@ export class ZaloAccountPool {
     height?: number;
     digest: string;
     staffMemberIds?: string[];
+    botChannels?: Map<string, string>;
   }, requestClosed: () => boolean = () => false): Promise<InternbotOrderDraftOutcome> {
     const instance = this.instances.get(accountId);
     const chatbot = instance?.chatbot;
@@ -1460,6 +1461,7 @@ export class ZaloAccountPool {
       await chatbot.guards.rateLimiter.schedule(async (recordAttempt) => {
         if (requestClosed() || !this.canSendChatbotReply(accountId, instance)) return;
         const direct = input.threadType === 'user';
+        let accounts: GatewayAccountRecord[] | undefined;
         if (!direct) {
           if (input.staffMemberIds) {
             let roster: GroupMembership | undefined;
@@ -1476,9 +1478,28 @@ export class ZaloAccountPool {
               return;
             }
             const staff = new Set(input.staffMemberIds);
+            // A bot also present on the whitelist cannot stand in for a staff recipient.
+            for (const uid of input.botChannels?.values() ?? []) staff.delete(uid);
             const memberIds = roster.members.map(({ id }) => id);
-            if (!memberIds.includes(input.accountExternalId) || memberIds.length < 2 ||
-                memberIds.some((id) => id !== input.accountExternalId && !staff.has(id))) {
+            if (!memberIds.includes(input.accountExternalId) || !memberIds.some((id) => staff.has(id))) {
+              outcome = 'group_absent';
+              return;
+            }
+            const unknown = new Set(memberIds.filter((id) => id !== input.accountExternalId && !staff.has(id)));
+            if (unknown.size && input.botChannels?.size) {
+              // Check all bindings in one snapshot. A saved connection can outlive its session.
+              accounts = await this.store.listAccounts();
+              for (const account of accounts) {
+                const uid = input.botChannels.get(account.channelId);
+                if (!uid || !unknown.has(uid) || account.tenantId !== input.tenantId || account.channelId === input.channelId ||
+                    account.syncBlockedReason || !this.chatbotAccountMatches(account, uid)) continue;
+                const bot = this.instances.get(account.id);
+                if (bot?.api && bot.chatbot?.guards.ownId === uid && this.canSendChatbotReply(account.id, bot)) {
+                  unknown.delete(uid);
+                }
+              }
+            }
+            if (unknown.size) {
               outcome = 'group_absent';
               return;
             }
@@ -1496,7 +1517,7 @@ export class ZaloAccountPool {
             }
           }
         }
-        const current = await this.store.getAccount(accountId);
+        const current = accounts ? accounts.find((account) => account.id === accountId) ?? null : await this.store.getAccount(accountId);
         if (requestClosed() || this.shuttingDown || !this.canSendChatbotReply(accountId, instance) ||
             !this.chatbotAccountMatches(current, input.accountExternalId)) return;
         if (current.tenantId !== input.tenantId || current.channelId !== input.channelId || current.importSecret !== bound.importSecret) {
