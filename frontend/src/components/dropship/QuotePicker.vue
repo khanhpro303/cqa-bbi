@@ -60,16 +60,18 @@ function money(amount: number) {
   gap: 12px;
   width: 100%;
   padding: 10px 12px;
-  border: 1px solid #e4e7ec;
-  border-radius: 10px;
-  background: #fff;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-radius: 12px;
+  background: rgb(var(--v-theme-surface));
+  color: rgb(var(--v-theme-on-surface));
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 
 .quote:hover:not(:disabled) {
   border-color: rgb(var(--v-theme-primary));
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
 }
 
 .quote:focus-visible {
@@ -79,6 +81,7 @@ function money(amount: number) {
 
 .quote--picked {
   border-color: rgb(var(--v-theme-primary));
+  background: rgba(var(--v-theme-primary), 0.05);
   box-shadow: 0 0 0 1px rgb(var(--v-theme-primary));
 }
 
@@ -108,8 +111,19 @@ function money(amount: number) {
 }
 
 .quote__fee {
-  font-weight: 700;
+  font-weight: 800;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.quote--picked .quote__fee {
+  color: rgb(var(--v-theme-primary));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quote {
+    transition: none;
+  }
 }
 
 .quote__check {

@@ -82,7 +82,7 @@ it('shows shipments as tracker cards, problems first, and opens the journey', as
     expect(cards[1].findAll('.shipment-track__step.is-done')).toHaveLength(4)
     expect(cards[0].text()).toContain('dropship_status_awaiting_identity')
     expect(wrapper.text()).toContain('dropship_filter_problem')
-    expect(wrapper.findAll('.board-filter__count').map(count => count.text())).toEqual(['2', '1', '1', '1', '0', '0'])
+    expect(wrapper.findAll('button.board-filter .board-filter__count').map(count => count.text())).toEqual(['2', '1', '1', '1', '0', '0'])
 
     await cards[1].trigger('click')
     await flushPromises()
@@ -150,6 +150,18 @@ it('connects Goship from its catalog profile and runs its webhook actions', asyn
     expect(registered.text()).toContain('dropship_action_unregister_webhook')
     // Test webhooks need the sandbox connection.
     expect(registered.findAll('button').find(button => button.text() === 'dropship_action_simulate_webhook')!.attributes('disabled')).toBeDefined()
+    // Environment, webhook upkeep and test tools stay folded in the technical details.
+    const details = registered.get('.connection-card__details')
+    expect(details.text()).toContain('dropship_action_unregister_webhook')
+    expect(details.text()).toContain('dropship_action_simulate_webhook')
+    expect(details.text()).toContain('https://cqa.example/api/v1/dropship/webhook/c1')
+    expect(registered.get('.connection-card__actions').text()).not.toContain('dropship_action_unregister_webhook')
+    const toggle = registered.get('[data-testid="connection-details-toggle"]')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(toggle.attributes('aria-controls')).toBe(details.attributes('id'))
+    expect(toggle.text()).toContain('dropship_connection_on_live · dropship_webhook_on')
+    await toggle.trigger('click')
+    expect(wrapper.get('[data-testid="connection-details-toggle"]').attributes('aria-expanded')).toBe('true')
   } finally {
     wrapper.unmount()
   }

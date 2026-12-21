@@ -40,6 +40,7 @@ function mountDropship() {
       stubs: {
         ShipmentCard: false,
         ConnectionCard: false,
+        BookingSummary: false,
         VAutocomplete: SelectStub,
         VCombobox: SelectStub,
         VTextField: FieldStub,
