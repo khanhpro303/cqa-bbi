@@ -36,8 +36,9 @@ const quotes = [
   { id: 'cmF0ZS1qbnQ=', carrier: 'jnt', carrier_name: 'J&T Express', service: 'Chuẩn', expected: '3 ngày', fee: 25000, own_account: true },
 ]
 
-function mountPage() {
+function mountPage(attachTo?: HTMLElement) {
   return shallowMount(Dropship, {
+    attachTo,
     global: {
       config: {
         warnHandler: (message) => {
@@ -48,6 +49,8 @@ function mountPage() {
       stubs: {
         LocationPicker: false,
         QuotePicker: false,
+        BookingSection: false,
+        BookingSummary: false,
         CarrierLogo: true,
         VTextField: InputStub,
         VCombobox: InputStub,
@@ -158,6 +161,65 @@ it('books through Goship from a picked quote, with a customer code and no group'
   // The pickup address is remembered for the next booking.
   expect(JSON.parse(localStorage.getItem('cqa.dropship.sender.tenant-fixture.goship.live') || '{}')).toMatchObject({ name: 'Shop A', ward_code: '10010' })
   wrapper.unmount()
+})
+
+it('sums the order up beside the numbered steps and jumps to a missing one', async () => {
+  serve([])
+  mocks.post.mockImplementation(async (url: string) => url === address + '/quotes/goship' ? { data: { quotes } } : { data: {} })
+  const scroll = vi.fn()
+  const scrollIntoView = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = scroll
+  const wrapper = mountPage(document.body)
+  try {
+    await flushPromises()
+    const summary = () => wrapper.get('[data-testid="booking-summary"]')
+    expect(['order', 'recipient', 'parcel', 'sender', 'quote'].map(key => wrapper.find(`#booking-step-${key}`).exists())).toEqual([true, true, true, true, true])
+    expect(summary().text()).toContain('dropship_summary_progress:{"done":0,"total":5}')
+    expect(summary().text()).toContain('dropship_summary_quote_pending')
+    const jumps = summary().findAll('.booking-summary__jump')
+    expect(jumps.map(jump => jump.text())).toEqual(['1dropship_booking_step_order', '2dropship_recipient', '3dropship_parcel', '4dropship_sender', '5dropship_quotes_title'])
+    // A missing step is one click away: its section scrolls in and its first field takes focus.
+    await jumps[1].trigger('click')
+    expect(scroll).toHaveBeenCalledOnce()
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('dropship_recipient_name')
+    // With nothing to type in yet (no quotes), the step itself takes focus.
+    await jumps[4].trigger('click')
+    expect(document.activeElement?.id).toBe('booking-step-quote')
+
+    await fill(wrapper, 'dropship_customer_code', 'S1')
+    await fill(wrapper, 'dropship_order_ref', 'SO-7')
+    await fill(wrapper, 'dropship_recipient_name', 'Trần B')
+    await fill(wrapper, 'dropship_phone', '0912121212', 0)
+    await fill(wrapper, 'dropship_address', '51 Lê Đại Hành', 0)
+    await fill(wrapper, 'dropship_description', 'Áo')
+    await fill(wrapper, 'dropship_declared_value', '200000')
+    await fill(wrapper, 'dropship_sender_name', 'Shop A')
+    await fill(wrapper, 'dropship_phone', '0913131313', 1)
+    await fill(wrapper, 'dropship_address', '195 Thạch Bàn', 1)
+    await fill(wrapper, 'dropship_province', '700', 0)
+    await fill(wrapper, 'dropship_ward', '70010', 0)
+    await fill(wrapper, 'dropship_province', '100', 1)
+    await fill(wrapper, 'dropship_ward', '10010', 1)
+    expect(summary().text()).toContain('dropship_summary_progress:{"done":4,"total":5}')
+    expect(summary().text()).toContain('TP Hồ Chí Minh')
+    expect(summary().text()).toContain('Trần B · 0912121212')
+
+    await wrapper.findAll('button').find(button => button.text() === 'dropship_quotes_get')!.trigger('click')
+    await flushPromises()
+    await wrapper.findAll('[role="radio"]')[1].trigger('click')
+    await flushPromises()
+    expect(summary().text()).toContain('dropship_summary_progress:{"done":5,"total":5}')
+    expect(summary().text()).toContain('dropship_summary_ready')
+    expect(summary().text()).not.toContain('dropship_summary_quote_pending')
+    expect(summary().get('.booking-summary__fee').text()).toMatch(/25\.000/)
+    // The submit lives in the summary and still submits the one form.
+    const submit = summary().findAll('button').find(button => button.text() === 'dropship_submit')!
+    expect(submit.attributes('type')).toBe('submit')
+    expect(submit.element.closest('form')?.classList.contains('booking-layout')).toBe(true)
+  } finally {
+    wrapper.unmount()
+    Element.prototype.scrollIntoView = scrollIntoView
+  }
 })
 
 it('offers the groups of a code on any surface and picks the only one', async () => {
