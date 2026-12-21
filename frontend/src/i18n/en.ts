@@ -1521,6 +1521,7 @@ export default {
   dropship_action_sync_shipments: 'Sync shipments',
   dropship_sync_hint: 'CQA reads new shipments back from the source every 30 minutes, in case a webhook was missed. Click to read the last 7 days now.',
   dropship_draft_applied: 'The form is filled with the shipment the AI assistant prepared. Check it, pick a quote, then book.',
+  dropship_draft_provider_missing: 'The form is filled with the shipment the AI assistant prepared, but {provider} is not connected, so another source is selected. Choose the source before getting quotes.',
   crm_directory_roster: 'Zalo groups to classify',
   crm_directory_bulk: 'Manage labels',
   crm_directory_mark: 'Mark for management',

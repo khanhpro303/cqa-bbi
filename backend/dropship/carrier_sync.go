@@ -29,15 +29,25 @@ const (
 	syncManualWindow = 7 * 24 * time.Hour
 	syncEvery        = 30 * time.Minute
 	syncPageSize     = 100
-	// syncMaxPages bounds one read (syncMaxPages × syncPageSize shipments).
-	syncMaxPages = 20
+	// syncSlice is the stretch of creation time one listing covers; the
+	// window is read slice by slice, newest first.
+	syncSlice = 12 * time.Hour
+	// syncMaxPages and a time budget bound one read (syncMaxPages ×
+	// syncPageSize shipments): the action answers within a page request's
+	// patience, the schedule within its own timeout.
+	syncMaxPages        = 20
+	syncManualBudget    = 40 * time.Second
+	syncScheduledBudget = 100 * time.Second
+	syncScheduledLimit  = 2 * time.Minute
 )
 
-// SyncResult counts what one read did.
+// SyncResult counts what one read did. Partial: a bound stopped it before
+// the oldest shipments of the window were read.
 type SyncResult struct {
-	Read   int `json:"read"`
-	Added  int `json:"added"`
-	Failed int `json:"failed"`
+	Read    int  `json:"read"`
+	Added   int  `json:"added"`
+	Failed  int  `json:"failed"`
+	Partial bool `json:"partial,omitempty"`
 }
 
 // goshipRecent lists the account's shipments created in [from, to], one
@@ -73,8 +83,10 @@ func goshipRecent(ctx context.Context, client *http.Client, base, token string, 
 }
 
 // SyncShipments reads the connection's shipments created since `since`
-// through the webhook intake.
-func (s *Service) SyncShipments(ctx context.Context, connection models.DropshipConnection, since time.Time) (SyncResult, error) {
+// through the webhook intake, for at most budget. Newest first: a read cut
+// short leaves out the oldest shipments, which the reads before saw while
+// they were new.
+func (s *Service) SyncShipments(ctx context.Context, connection models.DropshipConnection, since time.Time, budget time.Duration) (SyncResult, error) {
 	var result SyncResult
 	profile, ok := sourceProfile(connection.Provider)
 	if !ok || profile.recent == nil {
@@ -85,29 +97,42 @@ func (s *Service) SyncShipments(ctx context.Context, connection models.DropshipC
 		return result, errConnect
 	}
 	base, now := carrierBase(connection), time.Now()
-	for page := 1; page <= syncMaxPages; page++ {
-		orders, more, err := profile.recent(ctx, s.Client, base, token, since, now, page)
-		if err != nil {
-			return result, sourceReadError{err}
+	deadline, pages := now.Add(budget), 0
+	for to := now; to.After(since); {
+		from := to.Add(-syncSlice)
+		if from.Before(since) {
+			from = since
 		}
-		for _, order := range orders {
-			result.Read++
-			var known int64
-			if err := s.DB.WithContext(ctx).Model(&models.DropshipShipment{}).
-				Where("connection_id = ? AND carrier_code = ?", connection.ID, order.Code).Count(&known).Error; err != nil {
-				return result, err
+		for page := 1; ; page++ {
+			if pages == syncMaxPages || time.Now().After(deadline) {
+				result.Partial = true
+				return result, nil
 			}
-			row, err := s.syncCarrier(ctx, carrierHint(connection), order, false, &connection)
-			switch {
-			case err != nil:
-				result.Failed++
-			case known == 0 && row.ID != "":
-				result.Added++
+			pages++
+			orders, more, err := profile.recent(ctx, s.Client, base, token, from, to, page)
+			if err != nil {
+				return result, sourceReadError{err}
+			}
+			for _, order := range orders {
+				result.Read++
+				var known int64
+				if err := s.DB.WithContext(ctx).Model(&models.DropshipShipment{}).
+					Where("connection_id = ? AND carrier_code = ?", connection.ID, order.Code).Count(&known).Error; err != nil {
+					return result, err
+				}
+				row, err := s.syncCarrier(ctx, carrierHint(connection), order, false, &connection)
+				switch {
+				case err != nil:
+					result.Failed++
+				case known == 0 && row.ID != "":
+					result.Added++
+				}
+			}
+			if !more {
+				break
 			}
 		}
-		if !more {
-			break
-		}
+		to = from.Add(-time.Second) // the source's bounds are whole seconds, both included
 	}
 	return result, nil
 }
@@ -147,14 +172,15 @@ func (s *Service) syncAll(ctx context.Context) {
 		if len(connection.Token) == 0 {
 			continue
 		}
-		syncCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		result, err := s.SyncShipments(syncCtx, connection, time.Now().Add(-syncWindow))
+		syncCtx, cancel := context.WithTimeout(ctx, syncScheduledLimit)
+		result, err := s.SyncShipments(syncCtx, connection, time.Now().Add(-syncWindow), syncScheduledBudget)
 		cancel()
 		switch {
 		case err != nil && !errors.Is(err, context.Canceled):
 			log.Printf("[dropship] tenant=%s %s sync failed: %v", connection.TenantID, connection.Provider, err)
-		case result.Added > 0:
-			log.Printf("[dropship] tenant=%s %s sync added %d shipments a webhook missed", connection.TenantID, connection.Provider, result.Added)
+		case result.Added > 0 || result.Partial:
+			log.Printf("[dropship] tenant=%s %s sync added %d shipments a webhook missed (read %d, stopped early: %t)",
+				connection.TenantID, connection.Provider, result.Added, result.Read, result.Partial)
 		}
 	}
 }
@@ -168,7 +194,7 @@ func (e sourceReadError) Unwrap() error { return e.err }
 
 // syncAction runs ActionSyncShipments for RunConnectionAction.
 func (s *Service) syncAction(ctx context.Context, profile SourceProfile, connection models.DropshipConnection, result ActionResult, fault func(error) error) (ActionResult, error) {
-	synced, err := s.SyncShipments(ctx, connection, time.Now().Add(-syncManualWindow))
+	synced, err := s.SyncShipments(ctx, connection, time.Now().Add(-syncManualWindow), syncManualBudget)
 	if read := (sourceReadError{}); errors.As(err, &read) {
 		return result, fault(read.err)
 	}
@@ -179,6 +205,9 @@ func (s *Service) syncAction(ctx context.Context, profile SourceProfile, connect
 	result.Message = fmt.Sprintf("Đã đọc %d vận đơn tạo trong 7 ngày qua trên %s, thêm %d vận đơn CQA chưa có.", synced.Read, profile.Name, synced.Added)
 	if synced.Failed > 0 {
 		result.Message += fmt.Sprintf(" %d vận đơn chưa đọc được, CQA sẽ thử lại ở lần đồng bộ sau.", synced.Failed)
+	}
+	if synced.Partial {
+		result.Message += " Đã dừng sớm để không chờ quá lâu: vận đơn cũ hơn trong 7 ngày có thể chưa được đọc."
 	}
 	return result, nil
 }

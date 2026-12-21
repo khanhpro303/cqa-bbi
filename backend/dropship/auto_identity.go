@@ -109,23 +109,34 @@ type autoDecision struct {
 }
 
 func (s *Service) runAutoIdentity(ctx context.Context, job models.DropshipNotice) error {
-	database := s.DB.WithContext(ctx)
+	// The outcome is recorded with a context of its own: the attempt's may
+	// have run out on a slow Cloudify, and an unrecorded wait would make the
+	// job due again at once.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	record := s.DB.WithContext(recordCtx)
 	finish := func(state, note string) error {
-		return database.Model(&job).Where("state = ?", "queued").
+		return record.Model(&job).Where("state = ?", "queued").
 			Updates(map[string]any{"state": state, "message_id": clip(note, 150)}).Error
 	}
+	// later asks again while the answer may still change, then gives up.
+	later := func(row models.DropshipShipment, reason string, wait time.Duration) error {
+		if time.Since(row.CreatedAt) >= lookupHorizon {
+			return finish("skipped", reason)
+		}
+		return record.Model(&job).Where("state = ?", "queued").
+			Updates(map[string]any{"next_attempt": time.Now().Add(wait), "message_id": clip(reason, 150)}).Error
+	}
 	var row models.DropshipShipment
-	if err := database.Where("id = ?", job.ShipmentID).Take(&row).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := s.DB.WithContext(ctx).Where("id = ?", job.ShipmentID).Take(&row).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		return finish("skipped", "gone")
 	} else if err != nil {
 		return err
 	}
 	decision := s.decideIdentity(ctx, row)
 	if decision.reason != "" {
-		if decision.retry && time.Since(row.CreatedAt) < lookupHorizon {
-			wait := min(max(time.Since(job.CreatedAt)/4, 10*time.Minute), 6*time.Hour)
-			return database.Model(&job).Where("state = ?", "queued").
-				Updates(map[string]any{"next_attempt": time.Now().Add(wait), "message_id": clip(decision.reason, 150)}).Error
+		if decision.retry {
+			return later(row, decision.reason, min(max(time.Since(job.CreatedAt)/4, 10*time.Minute), 6*time.Hour))
 		}
 		return finish("skipped", decision.reason)
 	}
@@ -134,8 +145,8 @@ func (s *Service) runAutoIdentity(ctx context.Context, job models.DropshipNotice
 	switch {
 	case err == nil:
 		return finish("sent", "assigned:"+decision.input.CustomerCode)
-	case errors.Is(err, errOrderLookup) || errors.Is(err, errBusy):
-		return database.Model(&job).Where("state = ?", "queued").Update("next_attempt", time.Now().Add(10*time.Minute)).Error
+	case errors.Is(err, errOrderLookup) || errors.Is(err, errBusy) || ctx.Err() != nil:
+		return later(row, "assign_retry", 10*time.Minute)
 	case errors.As(err, &fault):
 		return finish("skipped", fault.Code)
 	default:
@@ -167,8 +178,20 @@ func (s *Service) decideIdentity(ctx context.Context, row models.DropshipShipmen
 	case order.CustomerMA == "":
 		return autoDecision{reason: "order_customer_unknown"}
 	}
+	// The parcel's age is the carrier's: CQA may learn of it days later (a
+	// lost webhook read back by the sync), so its earliest carrier event
+	// counts when it is older than the row.
+	born := row.CreatedAt
+	var first struct{ At *time.Time }
+	if err := s.DB.WithContext(ctx).Model(&models.DropshipShipmentEvent{}).Where("shipment_id = ?", row.ID).
+		Select("MIN(at) AS at").Scan(&first).Error; err != nil {
+		return autoDecision{reason: "events_unavailable", retry: true}
+	}
+	if first.At != nil && !first.At.IsZero() && first.At.Before(born) {
+		born = *first.At
+	}
 	created, ok := cloudifyorders.ListTime(order.Date)
-	if !ok || created.Before(row.CreatedAt.Add(-orderWindow)) || created.After(row.CreatedAt.Add(orderClockSkew)) {
+	if !ok || created.Before(born.Add(-orderWindow)) || created.After(born.Add(orderClockSkew)) {
 		return autoDecision{reason: "order_not_recent"}
 	}
 	groups, err := loadGroups(s.DB.WithContext(ctx), row.TenantID)

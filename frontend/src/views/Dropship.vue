@@ -1336,6 +1336,8 @@ async function saveIdentity() {
       order_code: identity.orderCode?.trim() || '',
       bill_shipping: identity.billShipping,
     })
+    // The filter choices count customers and groups: read them again.
+    filterOptions.value = null
     replaceShipment(data.shipment)
     identityDialog.value = false
     notify(t(replacing ? 'dropship_identity_replaced' : 'dropship_identity_saved'))
@@ -1348,6 +1350,7 @@ async function saveIdentity() {
 
 async function loadAll() {
   loading.value = true
+  filterOptions.value = null
   try {
     await Promise.all([loadCatalog(), loadConnections(), loadGroups(), loadShipments()])
   } catch (error) {
@@ -1602,7 +1605,8 @@ async function savePayment() {
 }
 
 function replaceShipment(next?: Shipment) {
-  if (!next || appliedShipmentSearch.value) {
+  // A searched or filtered list is read again: the parcel may no longer fit.
+  if (!next || listParams()) {
     void loadShipments(false).catch(() => undefined)
     return
   }
@@ -1702,7 +1706,11 @@ watch([pendingDraft, loading, connections], async () => {
   const pending = pendingDraft.value
   if (!pending || loading.value || !connections.value.length) return
   pendingDraft.value = null
-  if (pending.provider && availableProviders.value.some(provider => provider.value === pending.provider)) draft.provider = pending.provider
+  // A source the draft names but this company cannot book with is not
+  // swapped silently: staff are told to choose one.
+  const named = pending.provider
+  const providerMissing = !!named && !availableProviders.value.some(provider => provider.value === named)
+  if (named && !providerMissing) draft.provider = named
   // A new source clears the address codes first (see the source watcher).
   await nextTick()
   const recipient = Object.fromEntries(Object.entries(pending.recipient).filter(([, value]) => value)) as Record<string, string>
@@ -1712,10 +1720,11 @@ watch([pendingDraft, loading, connections], async () => {
   if (pending.order_reference) draft.order_reference = pending.order_reference
   if (pending.customer_code) draft.customer_code = pending.customer_code
   await nextTick()
-  const named = pending.group?.toLowerCase()
-  const group = named ? codeGroups.value.filter(item => groups.value.find(g => g.id === item.id)?.name.trim().toLowerCase() === named) : []
+  const groupName = pending.group?.toLowerCase()
+  const group = groupName ? codeGroups.value.filter(item => groups.value.find(g => g.id === item.id)?.name.trim().toLowerCase() === groupName) : []
   if (group.length === 1) draft.crm_group_id = group[0].id
-  notify(t('dropship_draft_applied'), 'info')
+  if (providerMissing) notify(t('dropship_draft_provider_missing', { provider: named }), 'warning')
+  else notify(t('dropship_draft_applied'), 'info')
 }, { flush: 'post' })
 </script>
 

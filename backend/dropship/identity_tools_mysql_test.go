@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -263,6 +264,17 @@ func TestAutoIdentityMySQL(t *testing.T) {
 			t.Fatalf("%s should wait for staff", test.reference)
 		}
 	}
+	// CQA learned of the parcel late (the sync read it back): its carrier
+	// events date it, and an order made since cannot be its order.
+	f.order("DH-AUTO-LATE", "KH1", time.Hour, "1")
+	late := f.parcel(carrierOrigin, "DH-AUTO-LATE", nil)
+	if err := f.db.Create(&models.DropshipShipmentEvent{ID: uuid.NewString(), TenantID: f.tenant, ShipmentID: late.ID, Key: "900-old",
+		At: time.Now().Add(-10 * 24 * time.Hour), Code: "900", Source: "lookup"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if job := run(late); job.State != "skipped" || job.MessageID != "order_not_recent" {
+		t.Fatalf("late parcel: job = %+v", job)
+	}
 	// Cloudify may learn the order later: asked again, not given up.
 	unknown := f.parcel(carrierOrigin, "DH-AUTO-LATER", nil)
 	if job := run(unknown); job.State != "queued" || job.MessageID != "order_unknown" || !job.NextAttempt.After(time.Now().Add(5*time.Minute)) {
@@ -291,7 +303,13 @@ func TestReplaceIdentityMySQL(t *testing.T) {
 	}
 	f.db.Model(&models.DropshipNotice{}).Where("shipment_id = ? AND kind = ?", row.ID, "tracking").Update("state", "sent")
 	f.db.Create(&models.DropshipNotice{ID: uuid.NewString(), ShipmentID: row.ID, Kind: "delivered", State: "queued", NextAttempt: time.Now().Add(time.Hour)})
+	sentToOld, waiting := f.notice(row.ID, "tracking"), f.notice(row.ID, "delivered")
 
+	// A version the caller did not check is refused.
+	stale := f.reload(row.ID).Version + 7
+	if _, err := f.service.ReplaceIdentity(ctx, f.tenant, f.bob, row.ID, IdentityInput{CustomerCode: "KH2", CRMGroupID: f.shared.ID, ExpectVersion: &stale}); !errors.Is(err, errState) {
+		t.Fatalf("stale version err = %v", err)
+	}
 	// Wrong customer: the right one, its order and its group.
 	if _, err := f.service.ReplaceIdentity(ctx, f.tenant, f.bob, row.ID, IdentityInput{CustomerCode: "KH2", CRMGroupID: f.shared.ID, OrderCode: "DH-R1"}); err != nil {
 		t.Fatal(err)
@@ -300,8 +318,20 @@ func TestReplaceIdentityMySQL(t *testing.T) {
 	if got.CustomerCode != "KH2" || got.CRMGroupID != f.shared.ID || got.ZaloGroupID != "zg-2" || got.OrderCode != "DH-R1" || got.AssignedBy != f.bob {
 		t.Fatalf("replaced row = %+v", got)
 	}
-	if f.notice(row.ID, "tracking").State != "queued" || f.notice(row.ID, "delivered").State != "skipped" {
-		t.Fatal("the new group hears about the parcel; the old group's pending notice is dropped")
+	// The new group hears about the parcel and gets what was still waiting,
+	// each as a new delivery: the old group's must not stand in for it.
+	tracking, delivered := f.notice(row.ID, "tracking"), f.notice(row.ID, "delivered")
+	if tracking.State != "queued" || tracking.ID == sentToOld.ID || delivered.State != "queued" || delivered.ID == waiting.ID {
+		t.Fatalf("readdressed notices: tracking %+v delivered %+v", tracking, delivered)
+	}
+	// Only the order changes, the group stays: the group is not told twice.
+	f.order("DH-R2", "KH2", time.Hour, "1")
+	f.db.Model(&models.DropshipNotice{}).Where("id = ?", tracking.ID).Update("state", "sent")
+	if _, err := f.service.ReplaceIdentity(ctx, f.tenant, f.bob, row.ID, IdentityInput{CustomerCode: "KH2", CRMGroupID: f.shared.ID, OrderCode: "DH-R2"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.reload(row.ID); got.OrderCode != "DH-R2" || f.notice(row.ID, "tracking").State != "sent" || f.notice(row.ID, "delivered").ID != delivered.ID {
+		t.Fatalf("order-only correction resent notices: %+v", got)
 	}
 	// Same customer, several groups and none named: staff must choose.
 	if _, err := f.service.ReplaceIdentity(ctx, f.tenant, f.bob, row.ID, IdentityInput{CustomerCode: "KH2"}); !errors.Is(err, errIdentityChoice) {
@@ -349,6 +379,13 @@ func TestAssignForAgentMySQL(t *testing.T) {
 	if again, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: row.CarrierCode, CustomerCode: "kh1"}); err != nil || again.Action != "unchanged" {
 		t.Fatalf("again = %+v, %v", again, err)
 	}
+	// A code typed in another letter case takes the company's spelling, and
+	// with it the customer's group.
+	lower := f.parcel(carrierOrigin, "", nil)
+	if typed, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: lower.CarrierCode, CustomerCode: "kh1"}); err != nil ||
+		typed.View.CustomerCode != "KH1" || typed.View.CRMGroupID != f.solo.ID {
+		t.Fatalf("typed in lower case = %+v, %v", typed, err)
+	}
 	// Wrong customer: corrected, with the group named by its name.
 	fixed, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: row.CarrierCode, CustomerCode: "KH2", Group: "nhóm chung"})
 	if err != nil || fixed.Action != "replaced" || fixed.View.CustomerCode != "KH2" || fixed.View.CRMGroupID != f.shared.ID || fixed.View.OrderCode != "" ||
@@ -382,6 +419,18 @@ func TestAssignForAgentMySQL(t *testing.T) {
 	}
 	if _, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: "NOPE", CustomerCode: "KH1"}); !errors.Is(err, errMissing) {
 		t.Fatalf("missing err = %v", err)
+	}
+	// Parcels of customers outside the scope are neither listed nor taken.
+	now := time.Now()
+	f.parcel(carrierOrigin, "DH-MIX", func(row *models.DropshipShipment) { row.CustomerCode, row.AssignedAt = "KH2", &now })
+	free := f.parcel(carrierOrigin, "DH-MIX", func(row *models.DropshipShipment) { row.CreatedAt = now.Add(-time.Minute) })
+	if mixed, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: "DH-MIX", CustomerCode: "KH1", MayActFor: onlyKH1}); err != nil ||
+		mixed.View.ID != free.ID || len(mixed.Matches) != 0 {
+		t.Fatalf("scoped match = %+v, %v", mixed, err)
+	}
+	f.parcel(carrierOrigin, "DH-HIDDEN", func(row *models.DropshipShipment) { row.CustomerCode, row.AssignedAt = "KH2", &now })
+	if hidden, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: "DH-HIDDEN", CustomerCode: "KH1", MayActFor: onlyKH1}); !errors.Is(err, errAgentScope) || len(hidden.Matches) != 0 {
+		t.Fatalf("hidden = %+v, %v", hidden, err)
 	}
 }
 
@@ -442,13 +491,19 @@ func TestSyncShipmentsMySQL(t *testing.T) {
 			"carrier_short_name": "ghn", "carrier_code": "GHN" + code, "updated_at": "21/12/2026 10:00"}
 	}
 	var pages []string
+	var windows [][2]int64
+	totalPages := "2"
 	f.service.Client = &http.Client{Transport: inboxTransport(func(request *http.Request) (*http.Response, error) {
 		if request.URL.Path != "/api/v2/shipments/search" || request.Header.Get("Authorization") != "Bearer token" {
 			return &http.Response{StatusCode: 404, Body: io.NopCloser(bytes.NewReader(nil)), Header: http.Header{}}, nil
 		}
-		page := request.URL.Query().Get("page")
+		query := request.URL.Query()
+		page := query.Get("page")
 		pages = append(pages, page)
-		body := map[string]any{"meta": map[string]any{"pagination": map[string]any{"current_page": len(pages), "total_pages": "2"}}}
+		from, _ := strconv.ParseInt(query.Get("from"), 10, 64)
+		to, _ := strconv.ParseInt(query.Get("to"), 10, 64)
+		windows = append(windows, [2]int64{from, to})
+		body := map[string]any{"meta": map[string]any{"pagination": map[string]any{"current_page": len(pages), "total_pages": totalPages}}}
 		if page == "1" {
 			body["data"] = []any{item("GSSYNC0", "DH-S0"), item("GSSYNC1", "DH-S1")}
 		} else {
@@ -457,11 +512,11 @@ func TestSyncShipmentsMySQL(t *testing.T) {
 		data, _ := json.Marshal(body)
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data)), Header: http.Header{"Content-Type": {"application/json"}}}, nil
 	})}
-	result, err := f.service.SyncShipments(ctx, connection, time.Now().Add(-time.Hour))
+	result, err := f.service.SyncShipments(ctx, connection, time.Now().Add(-time.Hour), time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Read != 3 || result.Added != 2 || result.Failed != 0 || strings.Join(pages, ",") != "1,2" {
+	if result.Read != 3 || result.Added != 2 || result.Failed != 0 || result.Partial || strings.Join(pages, ",") != "1,2" {
 		t.Fatalf("sync = %+v pages=%v", result, pages)
 	}
 	var count int64
@@ -469,10 +524,29 @@ func TestSyncShipmentsMySQL(t *testing.T) {
 	if count != 2 {
 		t.Fatalf("synced rows = %d", count)
 	}
-	if again, err := f.service.SyncShipments(ctx, connection, time.Now().Add(-time.Hour)); err != nil || again.Added != 0 {
+	if again, err := f.service.SyncShipments(ctx, connection, time.Now().Add(-time.Hour), time.Minute); err != nil || again.Added != 0 {
 		t.Fatalf("second sync = %+v, %v", again, err)
 	}
 	if got := f.reload(known.ID); got.CarrierStatus != "900" {
 		t.Fatalf("known parcel = %+v", got)
+	}
+
+	// A long window is read slice by slice, newest first, without gaps.
+	since := time.Now().Add(-20 * time.Hour)
+	pages, windows, totalPages = nil, nil, "1"
+	if _, err := f.service.SyncShipments(ctx, connection, since, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if len(windows) != 2 || windows[0][0] <= windows[1][0] || windows[1][1] != windows[0][0]-1 || windows[1][0] != since.Unix() {
+		t.Fatalf("slices = %v (since %d)", windows, since.Unix())
+	}
+	// A source that never runs out stops at the page bound and says so.
+	pages, totalPages = nil, "1000"
+	capped, err := f.service.SyncShipments(ctx, connection, since, time.Minute)
+	if err != nil || !capped.Partial || len(pages) != syncMaxPages {
+		t.Fatalf("capped sync = %+v pages=%d, %v", capped, len(pages), err)
+	}
+	if spent, err := f.service.SyncShipments(ctx, connection, since, 0); err != nil || !spent.Partial || spent.Read != 0 {
+		t.Fatalf("no budget = %+v, %v", spent, err)
 	}
 }

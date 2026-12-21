@@ -41,6 +41,8 @@ type DraftParcel struct {
 	DeclaredValue int64  `json:"declared_value,omitempty"`
 }
 
+var errDraftReference = &Fault{422, "dropship_order_reference_invalid"}
+
 // Normalize trims the draft and checks it against the booking form's
 // limits. missing names the required fields staff still have to give.
 func (d *BookingDraft) Normalize() (missing []string, err error) {
@@ -76,6 +78,10 @@ func (d *BookingDraft) Normalize() (missing []string, err error) {
 		if profile, ok := sourceProfile(d.Provider); !ok || !profile.CanCreate {
 			return nil, errInvalid
 		}
+	}
+	// The booking takes the reference as the carriers print it (validateInput).
+	if d.OrderReference != "" && !safeRef.MatchString(d.OrderReference) {
+		return nil, errDraftReference
 	}
 	p := d.Parcel
 	if p.WeightGrams < 0 || p.WeightGrams > 50000 || p.LengthCM < 0 || p.LengthCM > 200 || p.WidthCM < 0 || p.WidthCM > 200 ||

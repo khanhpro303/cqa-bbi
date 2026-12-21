@@ -42,7 +42,12 @@ var (
 	errAgentScope     = &Fault{403, "dropship_customer_forbidden"}
 )
 
-const agentMatchLimit = 5
+// assignScanLimit bounds the parcels one code is looked up in; agentMatchLimit
+// the ones listed back when it fits several.
+const (
+	assignScanLimit = 50
+	agentMatchLimit = 5
+)
 
 // AssignForAgent assigns the parcel `in.Code` names. user is the staff
 // member's app account, or assignedByAI when the chat has none.
@@ -63,22 +68,35 @@ func (s *Service) AssignForAgent(ctx context.Context, tenant, user string, in Ag
 	if !in.IncludeSandbox {
 		query = query.Where("sandbox = ?", false)
 	}
-	var rows []models.DropshipShipment
-	if err := query.Order("created_at DESC, id DESC").Limit(agentMatchLimit).Find(&rows).Error; err != nil {
+	// Parcels of customers outside the staff member's scope are neither
+	// changed nor listed: matching them only says the code is taken.
+	var found []models.DropshipShipment
+	if err := query.Order("created_at DESC, id DESC").Limit(assignScanLimit).Find(&found).Error; err != nil {
 		return out, err
 	}
-	switch len(rows) {
-	case 0:
+	rows := make([]models.DropshipShipment, 0, len(found))
+	for _, row := range found {
+		if row.CustomerCode == "" || may(row.CustomerCode) {
+			rows = append(rows, row)
+		}
+	}
+	switch {
+	case len(rows) == 0 && len(found) > 0:
+		return out, errAgentScope
+	case len(rows) == 0:
 		return out, errMissing
-	case 1:
-	default:
-		out.Matches = Views(rows)
+	case len(rows) > 1:
+		out.Matches = Views(rows[:min(len(rows), agentMatchLimit)])
 		return out, errAgentAmbiguous
 	}
 	row := rows[0]
 	assigned := row.AssignedAt != nil
-	if assigned && row.CustomerCode != "" && !may(row.CustomerCode) {
-		return out, errAgentScope
+	if in.CustomerCode != "" {
+		spelled, err := customerSpelling(s.DB.WithContext(ctx), tenant, in.CustomerCode)
+		if err != nil {
+			return out, err
+		}
+		in.CustomerCode = spelled
 	}
 	// What staff did not name stays as it is while the customer does.
 	sameCustomer := assigned && (in.CustomerCode == "" || strings.EqualFold(in.CustomerCode, row.CustomerCode))
@@ -106,7 +124,9 @@ func (s *Service) AssignForAgent(ctx context.Context, tenant, user string, in Ag
 	if !may(in.CustomerCode) {
 		return out, errAgentScope
 	}
-	input := IdentityInput{CustomerCode: in.CustomerCode, OrderCode: in.OrderCode}
+	// The parcel must still be the one checked above when it is saved.
+	version := row.Version
+	input := IdentityInput{CustomerCode: in.CustomerCode, OrderCode: in.OrderCode, ExpectVersion: &version}
 	if in.Group != "" {
 		groupID, customer, err := s.agentGroup(ctx, tenant, in.Group, in.CustomerCode)
 		if err != nil {

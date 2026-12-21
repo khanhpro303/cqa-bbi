@@ -131,7 +131,7 @@ it('fixes a wrong assignment from the detail sheet', async () => {
 })
 
 it('opens the booking form filled from the staff assistant link and drops the draft from the address', async () => {
-  const draft = { customer_code: 'KH1', order_reference: 'ĐH000016', recipient: { name: 'Chị Lan', phone: '0901234567', province: 'Hồ Chí Minh', ward: 'Bến Thành' },
+  const draft = { customer_code: 'KH1', order_reference: 'DH000016', recipient: { name: 'Chị Lan', phone: '0901234567', province: 'Hồ Chí Minh', ward: 'Bến Thành' },
     parcel: { description: 'Mũ bảo hiểm', weight_grams: 800 } }
   const bytes = new TextEncoder().encode(JSON.stringify(draft))
   const encoded = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
@@ -153,11 +153,34 @@ it('opens the booking form filled from the staff assistant link and drops the dr
     const value = (label: string) => (wrapper.get(`input[aria-label="${label}"]`).element as HTMLInputElement).value
     expect(value('dropship_recipient_name')).toBe('Chị Lan')
     expect(value('dropship_phone')).toBe('0901234567')
-    expect(value('dropship_order_ref')).toBe('ĐH000016')
+    expect(value('dropship_order_ref')).toBe('DH000016')
     expect(value('dropship_description')).toBe('Mũ bảo hiểm')
     expect(value('dropship_weight')).toBe('800')
     expect(wrapper.text()).toContain('dropship_draft_applied')
     expect(mocks.post).not.toHaveBeenCalled()
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('warns when the draft names a source the company cannot book with', async () => {
+  const draft = { provider: 'ghn', customer_code: 'KH1', order_reference: 'DH000017', recipient: { name: 'Anh Nam' }, parcel: { description: 'Áo' } }
+  const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(draft)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  window.history.replaceState(null, '', `/tenant-fixture/dropship?tab=create#draft=${encoded}`)
+  mocks.get.mockImplementation(async (url: string) => {
+    if (url === address + '/catalog') return { data: catalogFixture }
+    if (url === address + '/connections') {
+      return { data: { connections: [{ provider: 'goship', available: true, configured: true, enabled: true, sandbox: false, booking_environments: [false] }] } }
+    }
+    return { data: {} }
+  })
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+  const wrapper = mountPage()
+  try {
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.text()).toContain('dropship_draft_provider_missing')
+    expect(wrapper.text()).not.toContain('dropship_draft_applied')
   } finally {
     wrapper.unmount()
   }

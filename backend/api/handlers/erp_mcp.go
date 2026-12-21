@@ -693,6 +693,9 @@ func (t mcpTurn) filter(tools []erpMCPTool) []erpMCPTool {
 		if t.permissions.PersonalZalo && personalZaloRefusedTool(tool.Name) && !personalZaloMayDraftOrder(t.permissions, tool) {
 			continue
 		}
+		if shipmentStaffToolHidden(t.permissions, tool.Name) {
+			continue
+		}
 		if t.permissions.AgentTaskID != "" && !agents.ToolServesTasks(tool.Name) {
 			continue
 		}
@@ -728,6 +731,9 @@ func (t mcpTurn) refuse(name string) string {
 	// keep and keep nothing (handleAgentMemoryTool).
 	if t.permissions.DryRun && agents.ToolWrites(name) && !agents.IsMemoryTool(name) &&
 		!(t.permissions.SalesSandboxMissionID != "" && isSalesMissionTool(name)) {
+		return `{"error":"dry_run","message":"Đang chạy thử: công cụ ghi dữ liệu không được gọi."}`
+	}
+	if shipmentStaffToolHidden(t.permissions, name) {
 		return `{"error":"dry_run","message":"Đang chạy thử: công cụ ghi dữ liệu không được gọi."}`
 	}
 	if t.permissions.PersonalZalo && personalZaloRefusedTool(name) {

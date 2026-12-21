@@ -11,7 +11,7 @@ import (
 
 func TestBookingDraftLink(t *testing.T) {
 	draft := BookingDraft{
-		CustomerCode: " KH1 ", Group: "Nhóm Lan", OrderReference: "ĐH000016",
+		CustomerCode: " KH1 ", Group: "Nhóm Lan", OrderReference: "DH000016",
 		Recipient: DraftAddress{Name: "Chị Lan", Phone: "0901234567", Address: "12 Lê Lợi", Province: "TP. Hồ Chí Minh", Ward: "Phường Bến Thành"},
 		Parcel:    DraftParcel{Description: "Mũ bảo hiểm", WeightGrams: 800},
 	}
@@ -44,5 +44,10 @@ func TestBookingDraftLink(t *testing.T) {
 		if _, err := bad.Normalize(); !errors.Is(err, errInvalid) {
 			t.Fatalf("accepted %+v", bad)
 		}
+	}
+	// The booking takes the reference as carriers print it: no diacritics.
+	accented := BookingDraft{OrderReference: "ĐH000016"}
+	if _, err := accented.Normalize(); !errors.Is(err, errDraftReference) {
+		t.Fatalf("accented reference err = %v", err)
 	}
 }

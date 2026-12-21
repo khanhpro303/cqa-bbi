@@ -106,10 +106,13 @@ func handleShipmentTool(ctx context.Context, tenantID, agentType, permissionToke
 		writeAuditLog(tenantID, permissions, agents.ToolLookupShipment, scope, nil, args.CustomerCode, http.StatusForbidden, 0, "")
 		return result(gin.H{"status": "error", "message": err.Error()}, true)
 	}
-	// A parcel no customer has yet is found by its exact code: by a
-	// customer with its tracking code (status only), by staff with any code.
+	// A parcel no customer has yet is found by its exact code: by staff who
+	// see every customer with any code; by anyone narrower (a customer,
+	// staff limited to some customers) with its tracking code, and then its
+	// journey only.
+	everyone := permissions.AgentType == agents.TierPrivate && scope == "all"
 	unassigned := dropship.UnassignedTracking
-	if permissions.AgentType == agents.TierPrivate {
+	if everyone {
 		unassigned = dropship.UnassignedAny
 	}
 	found, err := dropship.FindForAgent(ctx, db.DB, tenantID, dropship.AgentQuery{
@@ -124,12 +127,14 @@ func handleShipmentTool(ctx context.Context, tenantID, agentType, permissionToke
 	staff := permissions.AgentType == agents.TierPrivate
 	engine.RecordZaloERPReadOutcome(ctx, permissions, agents.ToolLookupShipment, rawArgs, false)
 	writeAuditLog(tenantID, permissions, agents.ToolLookupShipment, scope, nil, args.Search, http.StatusOK, found.Total, "")
-	return result(shipmentLookupResult(found, days, staff, args), false)
+	return result(shipmentLookupResult(found, days, staff, everyone, args), false)
 }
 
 // shipmentLookupResult is what the model reads. Customers see their own
-// shipments without money or internal codes; staff can also see billing details.
-func shipmentLookupResult(found dropship.AgentResult, days int, staff bool, args shipmentLookupArgs) gin.H {
+// shipments without money or internal codes; staff can also see billing
+// details. everyone: staff who see every customer, the only readers of a
+// parcel no customer has yet beyond its journey.
+func shipmentLookupResult(found dropship.AgentResult, days int, staff, everyone bool, args shipmentLookupArgs) gin.H {
 	rows := make([]gin.H, 0, len(found.Shipments))
 	for _, item := range found.Shipments {
 		view := item.View
@@ -153,10 +158,10 @@ func shipmentLookupResult(found dropship.AgentResult, days int, staff bool, args
 		if view.OrderCode != "" {
 			reference = view.OrderCode // the Cloudify order CQA linked
 		}
-		// A customer reading a parcel the shop has not given anyone yet sees
-		// its journey only: who it goes to and which order it carries may be
-		// another customer's.
-		unclaimed := !staff && view.CustomerCode == ""
+		// A parcel the shop has not given anyone yet shows its journey only
+		// to a customer or to staff limited to some customers: who it goes
+		// to and which order it carries may be another customer's.
+		unclaimed := !everyone && view.CustomerCode == ""
 		if reference != "" && !strings.HasPrefix(reference, "EXT-") && !unclaimed {
 			row["ma_don"] = reference
 		}

@@ -1520,6 +1520,7 @@ export default {
   dropship_action_sync_shipments: 'Đồng bộ vận đơn',
   dropship_sync_hint: 'CQA tự đọc lại vận đơn mới trên nguồn mỗi 30 phút, phòng khi webhook bị lỡ. Bấm để đọc ngay 7 ngày qua.',
   dropship_draft_applied: 'Đã điền sẵn vận đơn do trợ lý AI soạn. Kiểm tra lại, chọn giá cước rồi bấm Tạo.',
+  dropship_draft_provider_missing: 'Đã điền sẵn vận đơn do trợ lý AI soạn, nhưng nguồn {provider} chưa bật nên form đang dùng nguồn khác. Chọn lại nguồn trước khi lấy giá cước.',
   crm_directory_roster: 'Nhóm Zalo chờ phân loại',
   crm_directory_bulk: 'Gán nhãn nhóm',
   crm_directory_mark: 'Gán nhãn Cần quản lý',

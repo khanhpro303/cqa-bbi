@@ -46,8 +46,8 @@ func TestShipmentLookupResultHidesMoneyAndInternalsFromCustomers(t *testing.T) {
 		}}},
 		Total: 1, ByPhase: map[string]int{dropship.PhaseDelivered: 1},
 	}
-	customer, _ := json.Marshal(shipmentLookupResult(found, 14, false, shipmentLookupArgs{}))
-	staff, _ := json.Marshal(shipmentLookupResult(found, 14, true, shipmentLookupArgs{}))
+	customer, _ := json.Marshal(shipmentLookupResult(found, 14, false, false, shipmentLookupArgs{}))
+	staff, _ := json.Marshal(shipmentLookupResult(found, 14, true, true, shipmentLookupArgs{}))
 
 	for _, want := range []string{`"ma_van_don":"GAPBLXAE"`, `"hang_van_chuyen":"Giao Hàng Nhanh"`, `"giai_doan":"Đã giao"`,
 		`"ma_don":"SML-003749"`, "Trần Văn B", "2360 g", `"trang_thai":"Giao thành công"`, `"trang_thai":"Chưa rõ trạng thái"`, `"cap_nhat_luc":"10:30 16/12/2026"`} {
@@ -203,7 +203,7 @@ func TestShipmentLookupResultUnclaimedParcelShowsJourneyOnly(t *testing.T) {
 	found := dropship.AgentResult{Shipments: []dropship.AgentShipment{{View: dropship.ViewOf(row), Events: []models.DropshipShipmentEvent{
 		{Code: "905", At: *row.CarrierUpdatedAt},
 	}}}, Total: 1}
-	customer, _ := json.Marshal(shipmentLookupResult(found, 14, false, shipmentLookupArgs{Search: "GAPBLXAE"}))
+	customer, _ := json.Marshal(shipmentLookupResult(found, 14, false, false, shipmentLookupArgs{Search: "GAPBLXAE"}))
 	for _, want := range []string{`"chua_gan_tai_khoan":true`, `"ma_van_don":"GAPBLXAE"`, `"giai_doan":"Đã giao"`, `"hanh_trinh"`, `"link_tra_cuu"`} {
 		if !strings.Contains(string(customer), want) {
 			t.Errorf("unclaimed result misses %s: %s", want, customer)
@@ -214,7 +214,7 @@ func TestShipmentLookupResultUnclaimedParcelShowsJourneyOnly(t *testing.T) {
 			t.Errorf("unclaimed result shows %q: %s", leak, customer)
 		}
 	}
-	staff, _ := json.Marshal(shipmentLookupResult(found, 14, true, shipmentLookupArgs{Search: "GAPBLXAE"}))
+	staff, _ := json.Marshal(shipmentLookupResult(found, 14, true, true, shipmentLookupArgs{Search: "GAPBLXAE"}))
 	if !strings.Contains(string(staff), `"chua_gan_khach":true`) || !strings.Contains(string(staff), "Trần Văn B") {
 		t.Errorf("staff see the loose parcel in full: %s", staff)
 	}
@@ -224,10 +224,20 @@ func TestShipmentStaffToolsRefuseOutsideTheirScope(t *testing.T) {
 	visible := shipmentToolVisible
 	t.Cleanup(func() { shipmentToolVisible = visible })
 	shipmentToolVisible = func(string) bool { return true }
-	writer := func(tier string, enabled bool) *engine.GroupPermissionContext {
+	grant := func(tier string, resources ...string) *engine.GroupPermissionContext {
+		granted := make([]engine.ResourcePermission, 0, len(resources))
+		for _, resource := range resources {
+			granted = append(granted, engine.ResourcePermission{Resource: resource, IsEnabled: true, ScopeType: "all"})
+		}
 		return &engine.GroupPermissionContext{TenantID: stockFixtureTenant, AgentType: tier, Groups: []engine.GroupPermission{{
-			GroupID: "private_bot", Resources: []engine.ResourcePermission{{Resource: "orders", IsEnabled: enabled, ScopeType: "all"}},
+			GroupID: "private_bot", Resources: granted,
 		}}}
+	}
+	writer := func(tier string, enabled bool) *engine.GroupPermissionContext {
+		if !enabled {
+			return grant(tier)
+		}
+		return grant(tier, "orders", resourceOrderUpdate)
 	}
 	call := func(permissions *engine.GroupPermissionContext, name string, args map[string]any) string {
 		raw := map[string]json.RawMessage{}
@@ -247,6 +257,31 @@ func TestShipmentStaffToolsRefuseOutsideTheirScope(t *testing.T) {
 	}
 	if got := call(writer(agents.TierPrivate, true), agents.ToolAssignShipment, map[string]any{"code": "GS1", "extra": 1}); !strings.Contains(got, "invalid_arguments") {
 		t.Errorf("unknown argument accepted: %s", got)
+	}
+	// Reading orders is not changing them: the assignment needs the update grant.
+	if got := call(grant(agents.TierPrivate, "orders"), agents.ToolAssignShipment, map[string]any{"code": "GS1"}); !strings.Contains(got, "forbidden_scope") {
+		t.Errorf("assigned with read access only: %s", got)
+	}
+	// A preview turn (dry run, Internbot draft) never saves an assignment.
+	for _, preview := range []func(*engine.GroupPermissionContext){
+		func(p *engine.GroupPermissionContext) { p.DryRun = true },
+		func(p *engine.GroupPermissionContext) { p.Simulate = true },
+		func(p *engine.GroupPermissionContext) { p.TurnID = internbotERPReadPrefix + "turn" },
+	} {
+		permissions := writer(agents.TierPrivate, true)
+		preview(permissions)
+		if got := call(permissions, agents.ToolAssignShipment, map[string]any{"code": "GS1"}); !strings.Contains(got, "dry_run") {
+			t.Errorf("assigned in a preview turn: %s", got)
+		}
+		turn := mcpTurn{permissions: permissions}
+		if refused := turn.refuse(agents.ToolAssignShipment); !strings.Contains(refused, "dry_run") {
+			t.Errorf("preview turn may call the assignment: %q", refused)
+		}
+		for _, tool := range turn.filter(shipmentStaffMCPTools(stockFixtureTenant)) {
+			if tool.Name == agents.ToolAssignShipment {
+				t.Error("preview turn lists the assignment")
+			}
+		}
 	}
 	got := call(writer(agents.TierPrivate, true), agents.ToolDraftShipment, map[string]any{
 		"customer_code": "KH1", "recipient": map[string]any{"name": "Chị Lan"}, "parcel": map[string]any{"weight_grams": 800},

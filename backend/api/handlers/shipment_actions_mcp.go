@@ -20,8 +20,10 @@ import (
 
 // Staff shipment tools: assign_shipment gives an imported parcel its
 // customer (the web page's rules, package dropship); draft_shipment fills
-// the web booking form for staff to check and book. Both need a staff turn
-// that may write orders, for a customer in the staff member's scope.
+// the web booking form for staff to check and book. assign_shipment writes:
+// it needs the order update grant, acts only for customers in that grant's
+// scope, and never runs in a preview turn. draft_shipment books nothing: it
+// needs the orders grant that reads them.
 
 func shipmentStaffMCPTools(tenantID string) []erpMCPTool {
 	text := map[string]any{"type": "string"}
@@ -35,7 +37,7 @@ func shipmentStaffMCPTools(tenantID string) []erpMCPTool {
 		{
 			Name:        agents.ToolAssignShipment,
 			Description: engine.TaskPromptInstructions(tenantID, engine.PromptShipmentAssignTool),
-			resource:    "orders",
+			resource:    resourceOrderUpdate,
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -88,6 +90,31 @@ func isShipmentStaffTool(name string) bool {
 	return name == agents.ToolAssignShipment || name == agents.ToolDraftShipment
 }
 
+// shipmentStaffToolHidden: a preview turn (a dry run, an Internbot draft)
+// never gets the tool that saves an assignment and queues notices.
+func shipmentStaffToolHidden(p *engine.GroupPermissionContext, name string) bool {
+	return name == agents.ToolAssignShipment && p != nil && (p.DryRun || personalZaloOrderPreview(p))
+}
+
+// writeScopeCustomers tells the customers a write grant's scope covers, as
+// the order drafts check them (loadDraftOrderByCode).
+func writeScopeCustomers(p *engine.GroupPermissionContext, scope string) func(string) bool {
+	var own, assigned []string
+	switch scope {
+	case "assigned":
+		groupIDs := make([]string, 0, len(p.Groups))
+		for _, group := range p.Groups {
+			groupIDs = append(groupIDs, group.GroupID)
+		}
+		assigned, _ = resolveGroupCustomerCodes(p.TenantID, groupIDs)
+	case "own":
+		own = ownCustomerCodesLeading(p, p.TenantID)
+	}
+	return func(customer string) bool {
+		return isOrderAuthorized(leadingCustomerCode(customer), scope, own, assigned)
+	}
+}
+
 // shipmentStaffFaults words the dropship refusals for the model.
 var shipmentStaffFaults = map[string]string{
 	"not_found":                         "Không thấy vận đơn tạo ngoài CQA nào mang mã này (vận đơn đặt trong CQA đã có khách).",
@@ -102,6 +129,7 @@ var shipmentStaffFaults = map[string]string{
 	"dropship_order_cancelled":          "Đơn hàng này đã hủy.",
 	"dropship_order_customer_unknown":   "Đơn hàng chưa có mã khách; cần customer_code.",
 	"dropship_order_customer_mismatch":  "Đơn hàng thuộc khách khác với customer_code.",
+	"dropship_order_reference_invalid":  "Mã đơn in trên vận đơn chỉ nhận chữ không dấu, số và - _ . /; hỏi nhân viên mã đúng như sẽ in (ví dụ DH000016).",
 	"invalid_input":                     "Tham số không hợp lệ.",
 }
 
@@ -116,7 +144,15 @@ func handleShipmentStaffTool(ctx context.Context, tenantID string, permissions *
 	if !shipmentToolVisible(tenantID) {
 		return result(gin.H{"error": "shipping_unavailable", "message": "Trang Vận chuyển chưa bật cho doanh nghiệp này."}, true)
 	}
-	if allowed, _ := orderactions.WriteScope(permissions, "orders"); !allowed {
+	if shipmentStaffToolHidden(permissions, name) {
+		return result(gin.H{"error": "dry_run", "message": "Đang chạy thử: công cụ ghi dữ liệu không được gọi."}, true)
+	}
+	resource := "orders"
+	if name == agents.ToolAssignShipment {
+		resource = resourceOrderUpdate
+	}
+	allowed, writeScope := orderactions.WriteScope(permissions, resource)
+	if !allowed {
 		return result(gin.H{"error": "forbidden_scope", "message": "Tài khoản này không được thao tác đơn hàng qua trợ lý."}, true)
 	}
 	decode := func(target any) bool {
@@ -128,6 +164,9 @@ func handleShipmentStaffTool(ctx context.Context, tenantID string, permissions *
 	mayActFor := func(customer string) bool {
 		_, _, err := deliveryCustomerScope(permissions, customer)
 		return err == nil
+	}
+	if name == agents.ToolAssignShipment {
+		mayActFor = writeScopeCustomers(permissions, writeScope)
 	}
 	fault := func(err error, extra gin.H) gin.H {
 		body := gin.H{"status": "error", "error": "shipping_data_unavailable", "message": "Chưa thực hiện được lúc này. Vui lòng thử lại sau."}

@@ -79,12 +79,12 @@ Tính phí cần các điều kiện như tạo đơn thật: công ty kế toá
 
 ### 4.2. Tự gán, sửa gán nhầm, lọc và đồng bộ
 
-- **CQA tự gán**: vận đơn tạo ngoài CQA mang mã đơn (Goship `order_id`) khớp đúng một đơn Cloudify chưa hủy, tạo trong 30 ngày trước vận đơn, có mã khách và khách có tối đa một nhóm nhận tin, thì CQA tự gán (chỉ theo dõi, không tính phí). Khách có nhiều nhóm, đơn đã hủy hay đơn cũ thì vẫn chờ nhân viên gán. Đơn Cloudify chưa có thì CQA hỏi lại trong 3 ngày. Thẻ vận đơn ghi **CQA tự gán**.
-- **Sửa định danh**: mở vận đơn đã gán, bấm **Sửa định danh**, chọn lại khách, nhóm và đơn. Chỉ có khi vận đơn chưa tính phí và chưa có phiếu nào. Tin chưa gửi cho nhóm cũ bị bỏ, nhóm mới nhận lại thông báo vận đơn; tin đã gửi không thu hồi được, Thông báo 3.2 đã gửi cho đơn cũ cũng không gửi lại.
+- **CQA tự gán**: vận đơn tạo ngoài CQA mang mã đơn (Goship `order_id`) khớp đúng một đơn Cloudify chưa hủy, tạo trong 30 ngày trước vận đơn (ngày vận đơn tính theo mốc sớm nhất hãng báo, kể cả khi CQA nhận vận đơn muộn), có mã khách và khách có tối đa một nhóm nhận tin, thì CQA tự gán (chỉ theo dõi, không tính phí). Khách có nhiều nhóm, đơn đã hủy hay đơn cũ thì vẫn chờ nhân viên gán. Đơn Cloudify chưa có thì CQA hỏi lại trong 3 ngày. Thẻ vận đơn ghi **CQA tự gán**.
+- **Sửa định danh**: mở vận đơn đã gán, bấm **Sửa định danh**, chọn lại khách, nhóm và đơn. Chỉ có khi vận đơn chưa tính phí và chưa có phiếu nào. Đổi sang nhóm khác thì nhóm mới nhận thông báo vận đơn và các tin còn chờ; tin đã gửi cho nhóm cũ không thu hồi được. Chỉ sửa khách hay mã đơn mà nhóm giữ nguyên thì nhóm không nhận lại tin. Thông báo 3.2 (đã lấy hàng) chỉ gửi một lần cho mỗi kiện: đã gửi cho đơn cũ thì không gửi lại cho đơn mới.
 - **Khách chưa có nhóm**: vận đơn vẫn được theo dõi, thẻ ghi **Chưa có nhóm nhận tin**. Tạo nhóm cho khách rồi bấm **Bổ sung định danh** để chọn nhóm, nhóm sẽ nhận thông báo vận đơn.
 - **Ai phụ trách**: thẻ và chi tiết ghi nhóm nhận tin, người tạo (đơn tạo từ CQA) hoặc người gán (đơn tạo ngoài CQA).
 - **Lọc**: dưới ô tìm mã có lọc theo khách (kể cả **Chưa gán khách**), nhóm và người tạo hoặc gán.
-- **Đồng bộ**: ngoài webhook, CQA đọc lại vận đơn tạo trong 3 ngày qua trên Goship mỗi 30 phút, nên webhook bị lỡ vẫn có vận đơn. Ở thẻ kết nối Goship bấm **Đồng bộ vận đơn** để đọc ngay 7 ngày qua.
+- **Đồng bộ**: ngoài webhook, CQA đọc lại vận đơn tạo trong 3 ngày qua trên Goship mỗi 30 phút, nên webhook bị lỡ vẫn có vận đơn. Ở thẻ kết nối Goship bấm **Đồng bộ vận đơn** để đọc ngay 7 ngày qua. CQA đọc vận đơn mới nhất trước và dừng sau khoảng 40 giây (lịch 30 phút: khoảng 100 giây) hoặc 2.000 vận đơn; khi dừng sớm, thông báo nói rõ vận đơn cũ hơn có thể chưa được đọc.
 
 ## 5. AI đọc vận đơn
 
@@ -92,13 +92,13 @@ Gán công cụ **Tra hành trình vận đơn** (`lookup_shipment`) cho agent t
 
 - Khách chỉ thấy vận đơn của mình, không thấy phí, tiền thu hộ hay mã nội bộ.
 - Nhân viên thấy đủ, kèm thống kê theo giai đoạn và vận đơn chưa gán khách.
-- Tra đúng mã vận đơn của vận đơn chưa gán khách: khách chỉ thấy trạng thái và hành trình (như trang tra cứu của hãng), nhân viên thấy đủ để gán.
+- Tra đúng mã vận đơn của vận đơn chưa gán khách: khách, và nhân viên chỉ được xem một số khách, chỉ thấy trạng thái và hành trình (như trang tra cứu của hãng); nhân viên xem được mọi khách tra được bằng mọi mã và thấy đủ để gán.
 - Mô tả công cụ và hướng dẫn trả lời sửa được ở **AI Engine** (`chatbot_shipment_tool`, `chatbot_shipment_guide`).
 
 Hai công cụ cho nhân viên (lượt nhân viên có quyền ghi đơn hàng, đúng phạm vi khách của nhân viên):
 
-- **Gán vận đơn cho khách** (`assign_shipment`): gán vận đơn tạo ngoài CQA theo mã vận đơn, mã khách, tên nhóm và mã đơn nhân viên nói; cũng sửa gán nhầm khi chưa tính phí. Không bật tính phí. Người gán là tài khoản CQA của nhân viên nếu Zalo của họ đã nối tài khoản, nếu không thẻ ghi **Trợ lý AI gán**.
-- **Soạn sẵn vận đơn** (`draft_shipment`): trợ lý gửi link mở form **Tạo vận đơn** đã điền sẵn người nhận, hàng và mã đơn. Nhân viên mở link, kiểm tra, chọn giá cước rồi tự bấm Tạo; trợ lý không tạo vận đơn thật. Thông tin nằm sau dấu `#` của link nên không đi qua máy chủ. Cần cài **app_url** trong Cài đặt.
+- **Gán vận đơn cho khách** (`assign_shipment`): gán vận đơn tạo ngoài CQA theo mã vận đơn, mã khách, tên nhóm và mã đơn nhân viên nói; cũng sửa gán nhầm khi chưa tính phí. Không bật tính phí. Cần quyền **Sửa đơn** của trợ lý nội bộ và chỉ làm cho khách trong phạm vi quyền đó; lượt chạy thử hay xem trước Internbot không gán thật. Mã khách gõ sai hoa/thường được đổi theo mã trong danh sách. Người gán là tài khoản CQA của nhân viên nếu Zalo của họ đã nối tài khoản, nếu không thẻ ghi **Trợ lý AI gán**.
+- **Soạn sẵn vận đơn** (`draft_shipment`): trợ lý gửi link mở form **Tạo vận đơn** đã điền sẵn người nhận, hàng và mã đơn. Nhân viên mở link, kiểm tra, chọn giá cước rồi tự bấm Tạo; trợ lý không tạo vận đơn thật. Thông tin nằm sau dấu `#` của link nên không đi qua máy chủ. Cần cài **app_url** trong Cài đặt. Mã đơn in trên vận đơn phải là chữ không dấu (DH000016, không phải ĐH000016) như form Tạo vận đơn yêu cầu; nguồn đặt trong link chưa bật thì form báo để nhân viên chọn lại.
 - Mô tả hai công cụ sửa ở **AI Engine** (`chatbot_shipment_assign_tool`, `chatbot_shipment_draft_tool`).
 
 Flow Langflow dùng node **MCP Tools**: bấm làm mới danh sách công cụ để thấy `lookup_shipment`.
