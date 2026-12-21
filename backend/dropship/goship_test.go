@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -194,6 +195,32 @@ func TestCatalogKeepsLegacyMilestonesAndResolvesBrands(t *testing.T) {
 	}
 	if ghn, _ := sourceProfile("ghn"); !ghn.oneEnvironment() {
 		t.Fatal("a direct carrier books in one environment at a time")
+	}
+}
+
+// Until the carrier assigns its code, Goship sends the text "NULL" for it
+// (booking reply, lookup and webhook) and builds the tracking link from it.
+func TestGoshipPlaceholderIsBlank(t *testing.T) {
+	event, err := parseGoshipEvent([]byte(`{"gcode":"GSLP2V2RY6","code":"NULL","order_id":"DS1","status":"900","fee":"NULL",
+		"tracking_url":"https://donhang.ghn.vn/?order_code=NULL","sorting_code":"null","carrier_short_name":"ghnv3","update_time":1797843971}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	order, err := event.order()
+	if err != nil || order.TrackingCode != "" || order.TrackingURL != "" || order.Fee != nil || order.Details["sorting_code"] != "" {
+		t.Fatalf("webhook order = %+v, %v", order, err)
+	}
+	var found goshipShipment
+	if err := json.Unmarshal([]byte(`{"id":"GSLP2V2RY6","order_id":"DS1","status_code":900,"carrier_code":"NULL",
+		"tracking_url":"https://donhang.ghn.vn/?order_code=NULL","total_fee":30400}`), &found); err != nil {
+		t.Fatal(err)
+	}
+	if order, err = found.order(); err != nil || order.TrackingCode != "" || order.TrackingURL != "" || order.Fee == nil || *order.Fee != 30400 {
+		t.Fatalf("lookup order = %+v, %v", order, err)
+	}
+	// A real code keeps its link.
+	if goshipTrackingURL("GAPBLXAE", "https://donhang.ghn.vn/?order_code=GAPBLXAE") == "" {
+		t.Fatal("tracking link dropped with a code")
 	}
 }
 
