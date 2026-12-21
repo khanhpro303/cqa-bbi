@@ -112,7 +112,7 @@ async function connected(t: TestContext, sendMessage: (...args: unknown[]) => Pr
   const { store, file, account } = await newStore(t);
   await store.setAccountRuntime(account.id, { sessionData: { cookie: [], imei: 'test-device', userAgent: 'test-agent' } });
   const listener = new TestListener();
-  t.mock.method(Zalo.prototype, 'login', async () => ({
+  const login = t.mock.method(Zalo.prototype, 'login', async () => ({
     listener, getOwnId: () => binding.accountExternalId, getUserInfo: async () => ({}),
     getAllFriends: async () => [], getAllGroups: async () => ({ gridVerMap: members ? { '30003': '1' } : {} }), sendMessage,
     getGroupInfo: async () => ({ gridInfoMap: { '30003': {
@@ -129,7 +129,7 @@ async function connected(t: TestContext, sendMessage: (...args: unknown[]) => Pr
   });
   await pool.bootstrapReconnects();
   assert.equal((await store.getAccount(account.id))?.status, 'connected');
-  return { pool, store, file, account, listener };
+  return { pool, store, file, account, listener, login };
 }
 
 function delivery(overrides: Partial<InternalWorkDelivery> = {}): InternalWorkDelivery {
@@ -276,7 +276,14 @@ test('staff notices and PNGs check the complete live roster before sending', asy
 test('staff notices allow only bound sibling bots alongside real staff', async (t) => {
   const send = t.mock.fn(async () => ({}));
   const members = ['10001', '20002', '40004'];
-  const { pool, store, account } = await connected(t, send, members);
+  const { pool, store, account, login } = await connected(t, send, members);
+  const connectBot = async (id: string, uid: string) => {
+    login.mock.mockImplementation(async () => ({
+      listener: new TestListener(), getOwnId: () => uid, getUserInfo: async () => ({}),
+    }));
+    await pool.reconnect(id, { cookie: [], imei: 'test-bot', userAgent: 'test-agent' });
+    assert.equal((await store.getAccount(id))?.status, 'connected');
+  };
   const bot = await store.saveAccount({
     tenantId: binding.tenantId, channelId: 'internbot', accountExternalId: '40004',
     importEndpoint: account.importEndpoint, importSecret: 'fixture', displayName: 'Paused Internbot',
@@ -284,10 +291,14 @@ test('staff notices allow only bound sibling bots alongside real staff', async (
   const app = Fastify({ logger: false });
   t.after(() => app.close());
   await registerAccountRoutes(app, { store, syncService: {} as never, pool });
-  const post = async (kind: 'notice' | 'receipt', botChannels: Record<string, string> = { internbot: '40004' }) => {
+  const post = async (
+    kind: 'notice' | 'receipt',
+    botChannels: Record<string, string> = { internbot: '40004' },
+    staffMemberIds = ['20002'],
+  ) => {
     const payload = {
       ...binding, groupId: '30003', deliveryId: randomBytes(32).toString('hex'),
-      staffMemberIds: ['20002'], botChannels,
+      staffMemberIds, botChannels,
       ...(kind === 'notice' ? { text: 'Test' } : { caption: 'Test', filename: 'report.png', imageBase64: png.toString('base64') }),
     };
     return (await app.inject({
@@ -297,6 +308,9 @@ test('staff notices allow only bound sibling bots alongside real staff', async (
   };
   assert.equal(await post('notice'), 409);
   await store.setAccountRuntime(bot.id, { status: 'connected', zaloUid: '40004' });
+  // A persisted status can predate the gateway restart.
+  assert.equal(await post('notice'), 409);
+  await connectBot(bot.id, '40004');
   assert.equal(await post('notice', { internbot: '50005' }), 409);
   assert.equal(await post('notice'), 204);
   assert.equal(await post('receipt'), 204);
@@ -309,9 +323,14 @@ test('staff notices allow only bound sibling bots alongside real staff', async (
     tenantId: 'other', channelId: 'foreign', accountExternalId: '99999',
     importEndpoint: account.importEndpoint, importSecret: 'fixture', displayName: 'Other tenant',
   });
-  await store.setAccountRuntime(foreign.id, { status: 'connected', zaloUid: '99999' });
+  await connectBot(foreign.id, '99999');
   assert.equal(await post('notice', { internbot: '40004', foreign: '99999' }), 409);
   members.splice(1, 3, '40004');
   assert.equal(await post('receipt'), 409);
-  assert.equal(send.mock.callCount(), 2);
+  assert.equal(await post('receipt', { internbot: '40004' }, ['40004']), 409);
+  members.push('20002');
+  assert.equal(await post('notice', { internbot: '40004' }, ['20002', '40004']), 204);
+  pool.disconnect(bot.id);
+  assert.equal(await post('notice'), 409);
+  assert.equal(send.mock.callCount(), 3);
 });
