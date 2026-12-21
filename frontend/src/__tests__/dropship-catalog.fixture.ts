@@ -29,7 +29,7 @@ export const catalogFixture: ShippingCatalog = normalizeCatalog({
         { key: 'token', label: 'Token API', label_en: 'API token', secret: true, required: true, max_length: 2048 },
         { key: 'webhook_secret', label: 'Client Secret (ký webhook)', label_en: 'Client secret', secret: true, required: true, min_length: 24, max_length: 200 },
       ],
-      actions: ['test', 'register_webhook', 'unregister_webhook', 'simulate_webhook'],
+      actions: ['test', 'register_webhook', 'unregister_webhook', 'simulate_webhook', 'sync_shipments'],
       statuses: [{ code: '902', label: 'Đang lấy hàng', phase: 'pickup' }, { code: '905', label: 'Giao thành công', phase: 'delivered' }],
     },
     {

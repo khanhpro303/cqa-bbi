@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"golang.org/x/text/runes"
@@ -150,6 +151,9 @@ type SourceProfile struct {
 	// probe makes one read-only call with a token on an API base; it tells
 	// which environment a rejected token belongs to.
 	probe func(ctx context.Context, client *http.Client, base, token string) error
+	// recent lists the shipments created at the source in [from, to], one
+	// page at a time, so a lost webhook is caught (see carrier_sync.go).
+	recent func(ctx context.Context, client *http.Client, base, token string, from, to time.Time, page int) ([]CarrierOrder, bool, error)
 }
 
 // Booking describes the booking form of a source, so the web form follows
@@ -320,7 +324,7 @@ var sourceCatalog = []SourceProfile{
 		Docs:      "https://doc.goship.io/api/shipment/shipment",
 		CanCreate: true, CanRefresh: true, WebhookAuth: "hmac", webhookSecretRequired: true, tokenFormat: "jwt",
 		Booking: Booking{Locations: true, Quotes: true, Sender: true}, readBackAfterCreate: true,
-		locations: goshipLocations, quotes: goshipQuotes, cancel: goshipCancel,
+		locations: goshipLocations, quotes: goshipQuotes, cancel: goshipCancel, recent: goshipRecent,
 		probe: func(ctx context.Context, client *http.Client, base, token string) error {
 			_, err := listGoshipWebhooks(ctx, client, base, token, "")
 			return err
@@ -332,7 +336,7 @@ var sourceCatalog = []SourceProfile{
 				"Client Secret của Goship API Account. CQA dùng để kiểm chữ ký x-goship-hmac-sha256 của mỗi webhook.",
 				"Goship API Account client secret. CQA checks each webhook's x-goship-hmac-sha256 signature with it."),
 		},
-		Actions:  []string{ActionTest, ActionRegisterWebhook, ActionUnregisterWebhook, ActionSimulateWebhook},
+		Actions:  []string{ActionTest, ActionRegisterWebhook, ActionUnregisterWebhook, ActionSimulateWebhook, ActionSyncShipments},
 		Statuses: goshipStatuses,
 	},
 	{

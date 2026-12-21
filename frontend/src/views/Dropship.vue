@@ -328,6 +328,14 @@
           />
           <v-btn type="submit" variant="tonal">{{ t('dropship_search_submit') }}</v-btn>
         </v-form>
+        <div class="board-search board-search--filters" role="group" :aria-label="t('dropship_list_filters')" data-testid="shipment-filters">
+          <v-autocomplete v-model="listFilter.customer" :items="filterItems.customers" :label="t('dropship_filter_customer')"
+            :loading="loadingFilters" density="compact" hide-details clearable data-testid="filter-customer" @focus="loadFilterOptions" />
+          <v-autocomplete v-model="listFilter.group" :items="filterItems.groups" :label="t('dropship_notice_group')"
+            :loading="loadingFilters" density="compact" hide-details clearable data-testid="filter-group" @focus="loadFilterOptions" />
+          <v-autocomplete v-model="listFilter.staff" :items="filterItems.staff" :label="t('dropship_filter_staff')"
+            :loading="loadingFilters" density="compact" hide-details clearable data-testid="filter-staff" @focus="loadFilterOptions" />
+        </div>
 
         <v-progress-linear v-if="loadingShipments" indeterminate color="primary" class="mb-3" />
         <div class="board-layout" :class="{ 'board-layout--map-open': mapOpen }">
@@ -454,6 +462,10 @@
             prepend-icon="mdi-tag-check-outline" @click="openIdentity(selectedShipment)">
             {{ t('dropship_complete_identity') }}
           </v-btn>
+          <v-btn v-if="canWrite && canReplaceIdentity(selectedShipment)" size="small" variant="text"
+            prepend-icon="mdi-tag-edit-outline" data-testid="replace-identity" @click="openReplaceIdentity(selectedShipment)">
+            {{ t('dropship_replace_identity') }}
+          </v-btn>
           <v-btn
             v-if="canWrite && selectedShipment.state !== 'rejected' && canRefreshShipment(selectedShipment)"
             size="small"
@@ -494,19 +506,22 @@
 
     <v-dialog v-model="identityDialog" max-width="520">
       <v-card>
-        <v-card-title>{{ t(identityCompleting ? 'dropship_complete_identity' : 'dropship_assign_identity') }}</v-card-title>
+        <v-card-title>{{ identityTitle }}</v-card-title>
         <v-card-subtitle v-if="identityShipment" class="d-flex align-center ga-2">
           <CarrierLogo :provider="identityShipment.carrier_key || identityShipment.provider" :brand="brandOf(catalog, identityShipment.carrier_key)" />
           <span>{{ carrierName(identityShipment) }} · {{ shipmentCode(identityShipment) }}</span>
         </v-card-subtitle>
         <v-card-text>
           <p class="text-body-2 mb-4">{{ t('dropship_assign_identity_help') }}</p>
+          <v-alert v-if="identityReplacing" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="identity-replace-help">
+            {{ t('dropship_replace_identity_help') }}
+          </v-alert>
           <v-alert v-if="identityOptionsFailed" type="error" variant="tonal" class="mb-3">
             {{ t('dropship_load_error') }}
             <v-btn size="small" variant="text" @click="loadIdentityGroups">{{ t('dropship_refresh') }}</v-btn>
           </v-alert>
           <v-text-field v-model.trim="identity.orderCode" :label="t('dropship_order_code')" maxlength="64"
-            :readonly="!!identityShipment?.order_code" :loading="orderLinkLoading" clearable
+            :readonly="!!identityShipment?.order_code && !identityReplacing" :loading="orderLinkLoading" clearable
             :error-messages="orderLinkError ? [orderLinkError] : []" :hint="t('dropship_order_code_hint')" persistent-hint
             class="mb-2" data-testid="identity-order-code" @blur="lookupOrderLink" @keydown.enter.prevent="lookupOrderLink" />
           <v-alert v-if="orderLink" type="info" variant="tonal" density="compact" class="mb-3" data-testid="identity-order-link">
@@ -515,9 +530,9 @@
             <div v-if="orderLink.cancelled" class="text-caption">{{ t('dropship_error_dropship_order_cancelled') }}</div>
           </v-alert>
           <v-combobox v-model="identity.customerCode" :items="identityCodes" :label="t('dropship_customer_code')"
-            :loading="loadingIdentity" maxlength="50" :clearable="!identityCompleting" :readonly="identityCompleting" />
+            :loading="loadingIdentity" maxlength="50" :clearable="!identityLocked" :readonly="identityLocked" />
           <v-autocomplete v-model="identity.groupId" :items="matchingIdentityGroups" item-title="name" item-value="id"
-            :label="t('dropship_notice_group')" :loading="loadingIdentity" :clearable="!identityCompleting" :readonly="identityCompleting"
+            :label="t('dropship_notice_group')" :loading="loadingIdentity" :clearable="!identityGroupLocked" :readonly="identityGroupLocked"
             :hint="identityCodeOnly ? t('dropship_notice_group_none') : ''" persistent-hint />
           <p v-if="identityMatches.length > 1" class="text-body-2 mb-3">{{ t('dropship_error_dropship_identity_choice_required') }}</p>
           <v-switch v-model="identity.billShipping" color="primary" density="compact" inset
@@ -534,7 +549,7 @@
           <v-btn variant="text" :disabled="savingIdentity" @click="identityDialog = false">{{ t('cancel') }}</v-btn>
           <v-btn color="primary" :loading="savingIdentity"
             :disabled="loadingIdentity || !identityReady || savingIdentity" @click="saveIdentity">
-            {{ t(identityCompleting ? 'dropship_complete_identity' : 'dropship_assign_identity') }}
+            {{ identityTitle }}
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -605,7 +620,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import api from '../api'
@@ -618,10 +633,12 @@ import ShipmentCard from '../components/dropship/ShipmentCard.vue'
 import ShipmentDetail from '../components/dropship/ShipmentDetail.vue'
 import ShipmentMap from '../components/dropship/ShipmentMap.vue'
 import ShipmentShareDialog from '../components/dropship/ShipmentShareDialog.vue'
+import { readBookingDraft, type BookingDraft } from '../components/dropship/bookingDraft'
 import { needsTimeline, routeKey } from '../components/dropship/trackingMap'
 import { useShipmentTimelines } from '../components/dropship/useShipmentEvents'
 import {
-  brandOf, canCompleteIdentity, canShare, emptyCatalog, matchesFilter, needsIdentity, normalizeCatalog, orderCodePattern, shipmentCode, sourceProfile,
+  brandOf, canCompleteIdentity, canReplaceIdentity, canShare, emptyCatalog, matchesFilter, needsIdentity, normalizeCatalog, orderCodePattern,
+  shipmentCode, sourceProfile,
   trackingNumber,
   type ActionResult, type BoardFilter, type BookingProfile, type ConnectionView, type Shipment, type ShippingCatalog,
   type ShippingQuote, type SourceProfile,
@@ -967,13 +984,56 @@ async function loadGroups() {
   groups.value = data.groups || []
 }
 
+// The list narrowed on the server by customer ("-": not assigned yet),
+// notice group or the person who booked or assigned the parcel. The choices
+// come from recent shipments, read when a filter is first opened.
+interface FilterOption { value: string; label: string; count: number }
+const listFilter = reactive<{ customer: string | null; group: string | null; staff: string | null }>({ customer: null, group: null, staff: null })
+const filterOptions = ref<{ customers: FilterOption[]; groups: FilterOption[]; staff: FilterOption[] } | null>(null)
+const loadingFilters = ref(false)
+const filterItems = computed(() => {
+  const options = filterOptions.value
+  const item = (option: FilterOption, label: string) => ({ value: option.value, title: `${label} (${option.count})` })
+  return {
+    customers: (options?.customers || []).map(option => item(option, option.value === '-' ? t('dropship_filter_unassigned') : option.label)),
+    groups: (options?.groups || []).map(option => item(option, option.label || t('dropship_group_removed'))),
+    staff: (options?.staff || []).map(option => item(option, option.label)),
+  }
+})
+
+async function loadFilterOptions() {
+  if (filterOptions.value || loadingFilters.value) return
+  loadingFilters.value = true
+  try {
+    const { data } = await api.get(`${baseURL.value}/shipment-filters`)
+    filterOptions.value = data.filters || null
+  } catch {
+    // The filters stay empty; the list and the search still work.
+  } finally {
+    loadingFilters.value = false
+  }
+}
+
+function listParams() {
+  const params: Record<string, string> = {}
+  if (appliedShipmentSearch.value) params.q = appliedShipmentSearch.value
+  if (listFilter.customer) params.customer = listFilter.customer
+  if (listFilter.group) params.group = listFilter.group
+  if (listFilter.staff) params.staff = listFilter.staff
+  return Object.keys(params).length ? params : undefined
+}
+
+watch(() => [listFilter.customer, listFilter.group, listFilter.staff], () => {
+  routeFilter.value = null
+  loadShipments().catch(error => notify(errorText(error, t('dropship_search_failed')), 'error'))
+})
+
 async function loadShipments(showLoading = true) {
   const request = ++shipmentRequest
   if (showLoading) loadingShipments.value = true
   try {
-    const { data } = await api.get(`${baseURL.value}/shipments`, appliedShipmentSearch.value
-      ? { params: { q: appliedShipmentSearch.value } }
-      : undefined)
+    const params = listParams()
+    const { data } = await api.get(`${baseURL.value}/shipments`, params ? { params } : undefined)
     if (request === shipmentRequest) shipments.value = data.shipments || []
   } catch (err) {
     if (request === shipmentRequest) throw err
@@ -1153,17 +1213,49 @@ const identityMatches = computed(() => {
 const identityCodeOnly = computed(() => !!identity.customerCode?.trim() && !identity.groupId && identityMatches.value.length === 0)
 const identityReady = computed(() => {
   if (orderLinkLoading.value || orderLinkError.value) return false
+  if (identityReplacing.value) {
+    // A correction changes something and never starts billing.
+    const shipment = identityShipment.value
+    const changed = (identity.customerCode?.trim() || '') !== (shipment?.customer_code || '') ||
+      (identity.groupId || '') !== (shipment?.crm_group_id || '') ||
+      (identity.orderCode?.trim() || '').toUpperCase() !== (shipment?.order_code || '').toUpperCase()
+    return changed && !identity.billShipping && (identityMatches.value.length === 1 || identityCodeOnly.value)
+  }
   if (identityCompleting.value) {
     const shipment = identityShipment.value
     const linksOrder = !shipment?.order_code && !!identity.orderCode?.trim()
-    return linksOrder || (identity.billShipping && !shipment?.bill_shipping)
+    const addsGroup = !shipment?.crm_group_id && !!identity.groupId
+    return linksOrder || addsGroup || (identity.billShipping && !shipment?.bill_shipping)
   }
   return identityMatches.value.length === 1 || identityCodeOnly.value
 })
 
+// Correcting a wrong assignment (dropship.ReplaceIdentity): customer, group
+// and order are chosen again, as on a first assignment.
+const identityReplacing = ref(false)
+// What an assigned parcel keeps while it is only completed.
+const identityLocked = computed(() => identityCompleting.value && !identityReplacing.value)
+// A parcel assigned without a group may get one when it is completed.
+const identityGroupLocked = computed(() => identityLocked.value && !!identityShipment.value?.crm_group_id)
+const identityTitle = computed(() => t(identityReplacing.value
+  ? 'dropship_replace_identity'
+  : identityCompleting.value ? 'dropship_complete_identity' : 'dropship_assign_identity'))
+watch(identityDialog, open => { if (!open) identityReplacing.value = false })
+// A group that does not serve the corrected customer is dropped.
+watch(() => identity.customerCode, code => {
+  if (!identityReplacing.value || !identity.groupId) return
+  const group = identityGroups.value.find(item => item.id === identity.groupId)
+  if (group && !group.customer_codes.includes(code?.trim() || '')) identity.groupId = null
+})
+
+function openReplaceIdentity(shipment: Shipment) {
+  openIdentity(shipment)
+  identityReplacing.value = true
+}
+
 // Reads whose order the code names, and fills the customer it belongs to.
 async function lookupOrderLink() {
-  if (identityShipment.value?.order_code) return
+  if (identityShipment.value?.order_code && !identityReplacing.value) return
   const code = identity.orderCode?.trim() || ''
   const request = ++orderLinkRequest
   orderLinkError.value = ''
@@ -1181,7 +1273,8 @@ async function lookupOrderLink() {
     const { data } = await api.get<{ order: OrderLink }>(`${baseURL.value}/order-link`, { params: { code } })
     if (request !== orderLinkRequest) return
     orderLink.value = data.order
-    if (!identityCompleting.value && !identity.customerCode && data.order.customer_code) {
+    if (data.order.customer_code && (identityReplacing.value || !identityCompleting.value && !identity.customerCode)) {
+      // A correction follows the order to its customer.
       identity.customerCode = data.order.customer_code
     }
   } catch (error) {
@@ -1236,7 +1329,8 @@ async function saveIdentity() {
   if (!identityShipment.value || !identityReady.value || savingIdentity.value) return
   try {
     savingIdentity.value = true
-    const { data } = await api.patch(`${baseURL.value}/shipments/${identityShipment.value.id}/identity`, {
+    const replacing = identityReplacing.value
+    const { data } = await api[replacing ? 'put' : 'patch'](`${baseURL.value}/shipments/${identityShipment.value.id}/identity`, {
       customer_code: identity.customerCode?.trim() || '',
       crm_group_id: identity.groupId || '',
       order_code: identity.orderCode?.trim() || '',
@@ -1244,7 +1338,7 @@ async function saveIdentity() {
     })
     replaceShipment(data.shipment)
     identityDialog.value = false
-    notify(t('dropship_identity_saved'))
+    notify(t(replacing ? 'dropship_identity_replaced' : 'dropship_identity_saved'))
   } catch (error) {
     notify(errorText(error, t('dropship_action_error')), 'error')
   } finally {
@@ -1591,6 +1685,38 @@ onMounted(async () => {
   await loadAll()
   if (code) await openLinked(code)
 })
+
+// A booking the staff chat assistant prepared (#draft=… in its link): the
+// form opens filled with it once the sources are known, for staff to check,
+// quote and book. The fragment is dropped from the address at once.
+const pendingDraft = ref<BookingDraft | null>(null)
+onMounted(() => {
+  const found = readBookingDraft(window.location.hash)
+  if (!found) return
+  window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
+  if (!canWrite.value) return
+  pendingDraft.value = found
+  tab.value = 'create'
+})
+watch([pendingDraft, loading, connections], async () => {
+  const pending = pendingDraft.value
+  if (!pending || loading.value || !connections.value.length) return
+  pendingDraft.value = null
+  if (pending.provider && availableProviders.value.some(provider => provider.value === pending.provider)) draft.provider = pending.provider
+  // A new source clears the address codes first (see the source watcher).
+  await nextTick()
+  const recipient = Object.fromEntries(Object.entries(pending.recipient).filter(([, value]) => value)) as Record<string, string>
+  Object.assign(draft.recipient, recipient, { province_code: '', district_code: '', ward_code: '' })
+  const parcel = Object.fromEntries(Object.entries(pending.parcel).filter(([, value]) => value !== undefined))
+  Object.assign(draft.parcel, parcel)
+  if (pending.order_reference) draft.order_reference = pending.order_reference
+  if (pending.customer_code) draft.customer_code = pending.customer_code
+  await nextTick()
+  const named = pending.group?.toLowerCase()
+  const group = named ? codeGroups.value.filter(item => groups.value.find(g => g.id === item.id)?.name.trim().toLowerCase() === named) : []
+  if (group.length === 1) draft.crm_group_id = group[0].id
+  notify(t('dropship_draft_applied'), 'info')
+}, { flush: 'post' })
 </script>
 
 <style scoped>
@@ -1611,6 +1737,15 @@ onMounted(async () => {
   gap: 8px;
   max-width: 640px;
   margin-bottom: 12px;
+}
+
+.board-search--filters {
+  max-width: 960px;
+  flex-wrap: wrap;
+}
+
+.board-search--filters > * {
+  flex: 1 1 200px;
 }
 
 /* Live badge: the tenant stream is open and the board follows carriers. */

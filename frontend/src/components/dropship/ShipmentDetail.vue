@@ -119,7 +119,7 @@ import ParcelCube from './ParcelCube.vue'
 import ShipmentMap from './ShipmentMap.vue'
 import ShipmentTrack from './ShipmentTrack.vue'
 import {
-  brandOf, canShare, formatMoney, formatTime, groupDetails, localized, phaseInfo, shipmentCode, shipmentTone, toneColor,
+  brandOf, canShare, formatMoney, formatTime, groupDetails, localized, noNoticeGroup, phaseInfo, shipmentCode, shipmentTone, toneColor,
   type Shipment, type ShippingCatalog,
 } from './shipping'
 import { useShipmentEvents } from './useShipmentEvents'
@@ -153,6 +153,10 @@ const accountingLines = computed(() => {
   const lines: { label: string; value: string; mono?: boolean }[] = [
     { label: t('dropship_client_ref'), value: s.client_ref, mono: true },
     { label: t('dropship_customer_code'), value: s.customer_code || t('dropship_status_awaiting_identity') },
+    { label: t('dropship_notice_group'), value: s.group_name || (noNoticeGroup(s) ? t('dropship_no_notice_group') : '') },
+    { label: t('dropship_order_code'), value: s.order_code || '', mono: true },
+    { label: t('dropship_created_by'), value: s.origin === 'carrier' ? '' : s.created_by_name || '' },
+    { label: t('dropship_assigned_by'), value: s.assigned_by_name || (s.assigned_via ? t('dropship_assigned_via_' + s.assigned_via) : '') },
     { label: s.origin === 'carrier' ? t('dropship_carrier_reference') : t('dropship_order_ref'), value: (s.origin === 'carrier' ? s.carrier_reference : s.order_reference) || '' },
     { label: t('dropship_fee'), value: formatMoney(s.carrier_fee, locale.value) },
     { label: t('dropship_debt'), value: s.debt_state ? statusLabel(s.debt_state) : '' },

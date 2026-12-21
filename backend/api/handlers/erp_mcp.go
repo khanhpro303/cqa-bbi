@@ -122,6 +122,9 @@ func erpMCPListedTools(tenantID, agentType string, preview, personalComplaint bo
 	tools = append(tools, deliveryMCPTool(tenantID), paymentAccountMCPTool(tenantID))
 	if shipmentToolVisible(tenantID) {
 		tools = append(tools, shipmentMCPTool(tenantID))
+		if agentType == agents.TierPrivate {
+			tools = append(tools, shipmentStaffMCPTools(tenantID)...)
+		}
 	}
 	return tools
 }
@@ -419,6 +422,10 @@ func ERPMCP(c *gin.Context) {
 		if params.Name == agents.ToolLookupShipment {
 			reply(redactOrderToolPrices(c.Request.Context(), turn.permissions,
 				handleShipmentTool(c.Request.Context(), tenantID, agentType, c.GetHeader("X-Permission-Token"), params.Arguments)))
+			return
+		}
+		if isShipmentStaffTool(params.Name) {
+			reply(handleShipmentStaffTool(c.Request.Context(), tenantID, turn.permissions, params.Name, params.Arguments))
 			return
 		}
 		if params.Name == agents.ToolLookupPaymentAccount {

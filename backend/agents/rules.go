@@ -81,6 +81,9 @@ var toolRules = map[string]ruleNeed{
 	// The lookup_shipment tool description and its "van-chuyen" guide.
 	engine.PromptShipmentTool:  {tools: []string{ToolLookupShipment}},
 	engine.PromptShipmentGuide: {tools: []string{ToolLookupShipment}},
+	// The staff shipment tools' descriptions.
+	engine.PromptShipmentAssignTool: {tools: []string{ToolAssignShipment}},
+	engine.PromptShipmentDraftTool:  {tools: []string{ToolDraftShipment}},
 	// The lookup_payment_account tool description.
 	engine.PromptPaymentAccountTool: {tools: []string{ToolLookupPaymentAccount}},
 

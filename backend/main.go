@@ -115,6 +115,7 @@ func main() {
 	dropshipService := dropship.New(db.DB, cfg.EncryptionKey)
 	go dropshipService.RunNotices(importCtx)
 	go dropshipService.RunAccounting(importCtx)
+	go dropshipService.RunCarrierSync(importCtx)
 	go handlers.RunProductAdvisoryImportWorker(importCtx, cfg)
 	go handlers.RunZaloWhitelistAvatarSync(importCtx, cfg.EncryptionKey)
 	go engine.RunPersonalZaloAttachmentArchive(importCtx)

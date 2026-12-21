@@ -138,6 +138,14 @@ export interface Shipment {
   details?: Record<string, unknown>
   // The pickup and delivery provinces the server placed (dropship.ShipmentRoute).
   route?: ShipmentRoute
+  // Who booked or assigned it, and the group its notices go to (Service.Views).
+  group_name?: string
+  created_by_name?: string
+  assigned_by_name?: string
+  // "auto": CQA matched the carrier's order code; "ai": a staff chat assistant.
+  assigned_via?: string
+  // A wrong assignment can still be corrected: no money has moved for it.
+  replaceable?: boolean
 }
 
 export interface RoutePoint {
@@ -305,11 +313,43 @@ export function needsIdentity(shipment: Shipment) {
   return shipment.origin === 'carrier' && !shipment.assigned_at
 }
 
-// An assigned parcel can still get its order linked or start billing; what
-// is set never changes.
+// An assigned parcel can still get its order linked, a notice group or
+// start billing; what is set never changes here (see canReplaceIdentity).
 export function canCompleteIdentity(shipment: Shipment) {
   return shipment.origin === 'carrier' && !!shipment.assigned_at && shipment.state === 'created' &&
-    (!shipment.order_code || (!shipment.sandbox && !shipment.bill_shipping && shipment.debt_state === 'tracking_only'))
+    (!shipment.order_code || !shipment.crm_group_id || (!shipment.sandbox && !shipment.bill_shipping && shipment.debt_state === 'tracking_only'))
+}
+
+// An imported parcel assigned to the wrong customer, group or order can be
+// corrected while no money has moved for it (the server decides).
+export function canReplaceIdentity(shipment: Shipment) {
+  return shipment.origin === 'carrier' && shipment.state === 'created' && !!shipment.assigned_at && !!shipment.replaceable
+}
+
+// Assigned and tracked, but no group hears about it.
+export function noNoticeGroup(shipment: Shipment) {
+  return shipment.state === 'created' && !!shipment.customer_code && !shipment.crm_group_id &&
+    (shipment.origin !== 'carrier' || !!shipment.assigned_at)
+}
+
+// A place name as people write it, for matching a source's own list:
+// no accents, no "Tỉnh", "Thành phố", "Phường", "Xã"... in front.
+export function placeKey(name: string) {
+  return name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase()
+    .replace(/[.,]/g, ' ')
+    .replace(/^\s*(tinh|thanh pho|tp|phuong|xa|thi tran|thi xa|dac khu|quan|huyen)\s+/, '')
+    .replace(/\s+/g, ' ').trim()
+}
+
+// The one place of a source's list a typed name names (undefined when none
+// or several fit).
+export function matchPlace<T extends { name: string }>(items: T[], name: string): T | undefined {
+  const wanted = placeKey(name)
+  if (!wanted) return undefined
+  const exact = items.filter(item => item.name.trim().toLowerCase() === name.trim().toLowerCase())
+  if (exact.length === 1) return exact[0]
+  const keyed = items.filter(item => placeKey(item.name) === wanted)
+  return keyed.length === 1 ? keyed[0] : undefined
 }
 
 // A shop order code ("ĐH000016", "DHWS060343"): what the parcel's order

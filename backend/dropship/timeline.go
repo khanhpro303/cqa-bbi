@@ -258,6 +258,17 @@ type ShipmentView struct {
 	DetailValues map[string]any `json:"details,omitempty"`
 	// Route places the pickup and delivery areas on the tracking map.
 	Route *ShipmentRoute `json:"route,omitempty"`
+	// Who booked the parcel in CQA and who assigned an imported one; filled
+	// by Service.Views. AssignedVia says when no person did: "auto" (CQA
+	// matched the carrier's order code) or "ai" (a staff chat assistant).
+	CreatedByName  string `json:"created_by_name,omitempty"`
+	AssignedByName string `json:"assigned_by_name,omitempty"`
+	AssignedVia    string `json:"assigned_via,omitempty"`
+	// GroupName names the group that receives the parcel's notices (also
+	// one no longer active); filled by Service.Views.
+	GroupName string `json:"group_name,omitempty"`
+	// Replaceable: a wrong assignment can still be corrected (Replaceable).
+	Replaceable bool `json:"replaceable,omitempty"`
 }
 
 // ViewOf resolves one shipment for display.
@@ -280,7 +291,7 @@ func ViewOf(row models.DropshipShipment) ShipmentView {
 		DropshipShipment: row, Phase: phaseOf(row), StatusText: statusLabel(row),
 		Brand: carrier, CarrierName: brandName(carrier), SourceName: source,
 		DisplayCode: displayCode(row), StatusAt: row.CarrierUpdatedAt, DetailValues: details,
-		Route: routeOf(details),
+		Route: routeOf(details), AssignedVia: assignedVia(row), Replaceable: Replaceable(row),
 	}
 }
 

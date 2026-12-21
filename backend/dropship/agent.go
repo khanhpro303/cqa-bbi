@@ -21,7 +21,17 @@ type AgentQuery struct {
 	IncludeSandbox bool
 	Limit          int
 	EventsPerItem  int
+	// Unassigned also reads parcels not assigned to any customer yet when
+	// Search names one exactly: UnassignedTracking by its tracking codes
+	// only (a customer holding the code, as on the carrier's own tracking
+	// page), UnassignedAny by any of its codes (staff).
+	Unassigned string
 }
+
+const (
+	UnassignedTracking = "tracking"
+	UnassignedAny      = "any"
+)
 
 // AgentShipment is one shipment with its latest timeline events.
 type AgentShipment struct {
@@ -78,10 +88,18 @@ func FindForAgent(ctx context.Context, database *gorm.DB, tenant string, q Agent
 	if !q.IncludeSandbox {
 		query = query.Where("sandbox = ?", false)
 	}
+	search := strings.TrimSpace(q.Search)
 	if q.Customers != nil {
-		query = query.Where("customer_code IN ?", q.Customers)
+		switch {
+		case search != "" && q.Unassigned == UnassignedTracking:
+			query = query.Where("customer_code IN ? OR customer_code = '' AND (carrier_code = ? OR tracking_code = ?)", q.Customers, search, search)
+		case search != "" && q.Unassigned == UnassignedAny:
+			query = query.Where("customer_code IN ? OR customer_code = ''", q.Customers)
+		default:
+			query = query.Where("customer_code IN ?", q.Customers)
+		}
 	}
-	if search := strings.TrimSpace(q.Search); search != "" {
+	if search != "" {
 		query = query.Where("order_code = ? OR order_reference = ? OR client_ref = ? OR carrier_reference = ? OR carrier_code = ? OR tracking_code = ?",
 			search, search, search, search, search, search)
 	} else if !q.Since.IsZero() {

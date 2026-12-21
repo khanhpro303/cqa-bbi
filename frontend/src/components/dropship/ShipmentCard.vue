@@ -47,9 +47,10 @@
       <span v-else-if="when" class="text-caption text-medium-emphasis flex-shrink-0" :title="exactTime">{{ when }}</span>
     </div>
 
-    <div v-if="recipient || expected" class="shipment-card__facts">
+    <div v-if="recipient || expected || staffText" class="shipment-card__facts">
       <span v-if="recipient" class="text-truncate"><v-icon size="14">mdi-account-outline</v-icon> {{ recipient }}</span>
       <span v-if="expected" class="text-truncate"><v-icon size="14">mdi-calendar-clock-outline</v-icon> {{ t('dropship_expected_short', { value: expected }) }}</span>
+      <span v-if="staffText" class="text-truncate" data-testid="shipment-staff"><v-icon size="14">mdi-account-tie-outline</v-icon> {{ staffText }}</span>
     </div>
 
     <div class="shipment-card__meta">
@@ -58,6 +59,17 @@
       </v-chip>
       <v-chip v-else-if="shipment.customer_code" size="x-small" variant="tonal" prepend-icon="mdi-account-outline">
         {{ shipment.customer_code }}
+      </v-chip>
+      <v-chip v-if="shipment.group_name" size="x-small" variant="tonal" prepend-icon="mdi-account-group-outline" data-testid="shipment-group">
+        {{ shipment.group_name }}
+      </v-chip>
+      <v-chip v-else-if="noNoticeGroup(shipment)" size="x-small" color="warning" variant="outlined" prepend-icon="mdi-bell-off-outline"
+        data-testid="shipment-no-group">
+        {{ t('dropship_no_notice_group') }}
+      </v-chip>
+      <v-chip v-if="viaLabel" size="x-small" variant="outlined" :prepend-icon="shipment.assigned_via === 'ai' ? 'mdi-robot-outline' : 'mdi-auto-fix'"
+        data-testid="shipment-assigned-via">
+        {{ viaLabel }}
       </v-chip>
       <v-chip v-if="shipment.sandbox" size="x-small" color="warning" variant="outlined">{{ t('dropship_sandbox') }}</v-chip>
       <v-chip v-if="showDebt" size="x-small" :color="debtColor(shipment.debt_state)" variant="tonal">
@@ -94,7 +106,7 @@ import { useI18n } from 'vue-i18n'
 import CarrierLogo from '../CarrierLogo.vue'
 import ShipmentTrack from './ShipmentTrack.vue'
 import {
-  brandOf, formatTime, localized, needsIdentity, phaseInfo, relativeTime, shipmentCode, shipmentTone,
+  brandOf, formatTime, localized, needsIdentity, noNoticeGroup, phaseInfo, relativeTime, shipmentCode, shipmentTone,
   type Shipment, type ShippingCatalog,
 } from './shipping'
 
@@ -126,6 +138,12 @@ const statusText = computed(() => props.shipment.status_label || props.shipment.
 const statusTime = computed(() => props.shipment.status_at || props.shipment.updated_at)
 const when = computed(() => relativeTime(statusTime.value, locale.value))
 const exactTime = computed(() => formatTime(statusTime.value, locale.value))
+// Who is behind the parcel: who booked it in CQA, or who assigned an
+// imported one.
+const staffText = computed(() => props.shipment.origin === 'carrier'
+  ? props.shipment.assigned_by_name || ''
+  : props.shipment.created_by_name || '')
+const viaLabel = computed(() => props.shipment.assigned_via ? t('dropship_assigned_via_' + props.shipment.assigned_via) : '')
 // Carrier-origin shipments are tracking only: their debt state says nothing.
 const showDebt = computed(() => !!props.shipment.debt_state && !['tracking_only', 'awaiting_identity'].includes(props.shipment.debt_state))
 

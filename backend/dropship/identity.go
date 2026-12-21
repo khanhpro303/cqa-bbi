@@ -130,15 +130,20 @@ func (s *Service) AssignIdentity(ctx context.Context, tenant, user, id string, i
 		var group models.CRMGroup
 		code := row.CustomerCode
 		if row.AssignedAt != nil {
-			// Completing: what is set stays as it is.
-			if input.CRMGroupID != "" && input.CRMGroupID != row.CRMGroupID || input.CustomerCode != "" && input.CustomerCode != row.CustomerCode ||
+			// Completing: what is set stays as it is; a group may be added
+			// to a parcel assigned without one.
+			if input.CRMGroupID != "" && row.CRMGroupID != "" && input.CRMGroupID != row.CRMGroupID || input.CustomerCode != "" && input.CustomerCode != row.CustomerCode ||
 				!input.BillShipping && row.BillShipping || input.OrderCode != "" && row.OrderCode != "" && !strings.EqualFold(input.OrderCode, row.OrderCode) {
 				return errState
 			}
 			if startBilling && !row.BillShipping && row.DebtState != trackingOnly {
 				return errState
 			}
-			if row.CRMGroupID != "" {
+			if row.CRMGroupID == "" && input.CRMGroupID != "" {
+				if group, err = completeGroup(tx, row, input.CRMGroupID, fields); err != nil {
+					return err
+				}
+			} else if row.CRMGroupID != "" {
 				err := tx.Where("tenant_id = ? AND id = ?", tenant, row.CRMGroupID).Take(&group).Error
 				if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 					return err

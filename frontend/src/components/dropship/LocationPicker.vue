@@ -36,7 +36,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
-import type { ShippingLocation } from './shipping'
+import { matchPlace, type ShippingLocation } from './shipping'
 
 // Province and ward from a shipping source's own list (2-level addresses).
 // The parent keeps the names for people and the codes for the source.
@@ -110,6 +110,18 @@ function pickWard(code: string | null) {
   emit('change', { ward: item?.name || '', ward_code: item?.code || '' })
 }
 
+// A name typed elsewhere (a draft the staff assistant prepared) is matched to
+// the source's list once it loads; an ambiguous name is left to pick.
+watch([provinces, () => props.address.province, () => props.address.province_code], () => {
+  if (props.address.province_code || !props.address.province) return
+  const item = matchPlace(provinces.value, props.address.province)
+  if (item) emit('change', { province: item.name, province_code: item.code })
+})
+watch([wards, () => props.address.ward, () => props.address.ward_code], () => {
+  if (props.address.ward_code || !props.address.ward) return
+  const item = matchPlace(wards.value, props.address.ward)
+  if (item) emit('change', { ward: item.name, ward_code: item.code })
+})
 watch(() => [props.baseUrl, props.provider, props.sandbox], () => { void loadProvinces() }, { immediate: true })
 watch(() => [props.baseUrl, props.provider, props.sandbox, props.address.province_code], () => {
   void loadWards(props.address.province_code)

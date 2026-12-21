@@ -73,9 +73,18 @@ Bấm **Gán định danh** trên vận đơn ở nhóm **Chờ gán**:
 2. **Mã khách hàng** và **Nhóm nhận thông báo**: như khi tạo vận đơn từ CQA.
 3. **Tính phí vận chuyển cho khách**: bật khi shop trả phí hộ và cần thu lại. CQA chờ hãng xác nhận phí, lập phiếu chi ERP, gửi tin công nợ kèm VietQR vào nhóm của khách, và lập phiếu thu khi kế toán xác nhận đã nhận tiền, giống vận đơn tạo từ CQA. Tắt thì vận đơn chỉ để theo dõi.
 
-Vận đơn đã gán vẫn **Bổ sung định danh** được: nối đơn Cloudify nếu còn thiếu, hoặc bật tính phí khi đang chỉ theo dõi. Mã khách, nhóm và đơn đã nối không đổi được, và đã bật tính phí thì không tắt lại.
+Vận đơn đã gán vẫn **Bổ sung định danh** được: nối đơn Cloudify nếu còn thiếu, thêm nhóm nhận tin nếu chưa có, hoặc bật tính phí khi đang chỉ theo dõi. Gán nhầm thì dùng **Sửa định danh** (mục 4.2); đã bật tính phí thì không tắt lại.
 
 Tính phí cần các điều kiện như tạo đơn thật: công ty kế toán của máy chủ, mã khách có trên Cloudify, nhóm không ẩn giá, vận đơn chưa hủy và có VietQR nhận tiền. Vận đơn nhập ngoài CQA chỉ tự động tính phí qua Goship, GHN hoặc GHTK khi hãng xác nhận phí, bên trả phí và không thu COD trong cùng lần cập nhật. Vận đơn Viettel Post nhập ngoài CQA vẫn dùng được để theo dõi. VietQR lấy theo mục **Dùng cho phí giao hàng chi hộ** trong **Báo đơn hàng Cloudify → VietQR thanh toán**; để trống thì dùng mã của phiếu xác nhận.
+
+### 4.2. Tự gán, sửa gán nhầm, lọc và đồng bộ
+
+- **CQA tự gán**: vận đơn tạo ngoài CQA mang mã đơn (Goship `order_id`) khớp đúng một đơn Cloudify chưa hủy, tạo trong 30 ngày trước vận đơn, có mã khách và khách có tối đa một nhóm nhận tin, thì CQA tự gán (chỉ theo dõi, không tính phí). Khách có nhiều nhóm, đơn đã hủy hay đơn cũ thì vẫn chờ nhân viên gán. Đơn Cloudify chưa có thì CQA hỏi lại trong 3 ngày. Thẻ vận đơn ghi **CQA tự gán**.
+- **Sửa định danh**: mở vận đơn đã gán, bấm **Sửa định danh**, chọn lại khách, nhóm và đơn. Chỉ có khi vận đơn chưa tính phí và chưa có phiếu nào. Tin chưa gửi cho nhóm cũ bị bỏ, nhóm mới nhận lại thông báo vận đơn; tin đã gửi không thu hồi được, Thông báo 3.2 đã gửi cho đơn cũ cũng không gửi lại.
+- **Khách chưa có nhóm**: vận đơn vẫn được theo dõi, thẻ ghi **Chưa có nhóm nhận tin**. Tạo nhóm cho khách rồi bấm **Bổ sung định danh** để chọn nhóm, nhóm sẽ nhận thông báo vận đơn.
+- **Ai phụ trách**: thẻ và chi tiết ghi nhóm nhận tin, người tạo (đơn tạo từ CQA) hoặc người gán (đơn tạo ngoài CQA).
+- **Lọc**: dưới ô tìm mã có lọc theo khách (kể cả **Chưa gán khách**), nhóm và người tạo hoặc gán.
+- **Đồng bộ**: ngoài webhook, CQA đọc lại vận đơn tạo trong 3 ngày qua trên Goship mỗi 30 phút, nên webhook bị lỡ vẫn có vận đơn. Ở thẻ kết nối Goship bấm **Đồng bộ vận đơn** để đọc ngay 7 ngày qua.
 
 ## 5. AI đọc vận đơn
 
@@ -83,7 +92,14 @@ Gán công cụ **Tra hành trình vận đơn** (`lookup_shipment`) cho agent t
 
 - Khách chỉ thấy vận đơn của mình, không thấy phí, tiền thu hộ hay mã nội bộ.
 - Nhân viên thấy đủ, kèm thống kê theo giai đoạn và vận đơn chưa gán khách.
+- Tra đúng mã vận đơn của vận đơn chưa gán khách: khách chỉ thấy trạng thái và hành trình (như trang tra cứu của hãng), nhân viên thấy đủ để gán.
 - Mô tả công cụ và hướng dẫn trả lời sửa được ở **AI Engine** (`chatbot_shipment_tool`, `chatbot_shipment_guide`).
+
+Hai công cụ cho nhân viên (lượt nhân viên có quyền ghi đơn hàng, đúng phạm vi khách của nhân viên):
+
+- **Gán vận đơn cho khách** (`assign_shipment`): gán vận đơn tạo ngoài CQA theo mã vận đơn, mã khách, tên nhóm và mã đơn nhân viên nói; cũng sửa gán nhầm khi chưa tính phí. Không bật tính phí. Người gán là tài khoản CQA của nhân viên nếu Zalo của họ đã nối tài khoản, nếu không thẻ ghi **Trợ lý AI gán**.
+- **Soạn sẵn vận đơn** (`draft_shipment`): trợ lý gửi link mở form **Tạo vận đơn** đã điền sẵn người nhận, hàng và mã đơn. Nhân viên mở link, kiểm tra, chọn giá cước rồi tự bấm Tạo; trợ lý không tạo vận đơn thật. Thông tin nằm sau dấu `#` của link nên không đi qua máy chủ. Cần cài **app_url** trong Cài đặt.
+- Mô tả hai công cụ sửa ở **AI Engine** (`chatbot_shipment_assign_tool`, `chatbot_shipment_draft_tool`).
 
 Flow Langflow dùng node **MCP Tools**: bấm làm mới danh sách công cụ để thấy `lookup_shipment`.
 

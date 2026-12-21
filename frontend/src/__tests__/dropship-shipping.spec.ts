@@ -54,10 +54,12 @@ describe('shipping catalog helpers', () => {
   })
 
   it('offers to complete an assigned parcel only while something is still missing', () => {
-    const assigned = { origin: 'carrier', assigned_at: '2026-12-18T03:00:00Z', debt_state: 'tracking_only' }
+    const assigned = { origin: 'carrier', assigned_at: '2026-12-18T03:00:00Z', debt_state: 'tracking_only', crm_group_id: 'g1' }
     expect(canCompleteIdentity(shipment({ origin: 'carrier' }))).toBe(false)
     expect(canCompleteIdentity(shipment(assigned))).toBe(true)
     expect(canCompleteIdentity(shipment({ ...assigned, order_code: 'DH1' }))).toBe(true)
+    // A parcel assigned without a notice group can still get one.
+    expect(canCompleteIdentity(shipment({ ...assigned, crm_group_id: '', order_code: 'DH1', bill_shipping: true, debt_state: 'awaiting_fee' }))).toBe(true)
     expect(canCompleteIdentity(shipment({ ...assigned, order_code: 'DH1', bill_shipping: true, debt_state: 'awaiting_fee' }))).toBe(false)
     expect(canCompleteIdentity(shipment({ ...assigned, order_code: 'DH1', sandbox: true }))).toBe(false)
     expect(canCompleteIdentity(shipment({ ...assigned, state: 'cancelled' }))).toBe(false)

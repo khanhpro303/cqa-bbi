@@ -106,9 +106,16 @@ func handleShipmentTool(ctx context.Context, tenantID, agentType, permissionToke
 		writeAuditLog(tenantID, permissions, agents.ToolLookupShipment, scope, nil, args.CustomerCode, http.StatusForbidden, 0, "")
 		return result(gin.H{"status": "error", "message": err.Error()}, true)
 	}
+	// A parcel no customer has yet is found by its exact code: by a
+	// customer with its tracking code (status only), by staff with any code.
+	unassigned := dropship.UnassignedTracking
+	if permissions.AgentType == agents.TierPrivate {
+		unassigned = dropship.UnassignedAny
+	}
 	found, err := dropship.FindForAgent(ctx, db.DB, tenantID, dropship.AgentQuery{
 		Customers: visible, Search: args.Search, Since: time.Now().AddDate(0, 0, -days), Status: args.Status,
 		IncludeSandbox: permissions.DryRun, Limit: shipmentLookupMaxItems, EventsPerItem: shipmentLookupEvents,
+		Unassigned: unassigned,
 	})
 	if err != nil {
 		writeAuditLog(tenantID, permissions, agents.ToolLookupShipment, scope, nil, args.Search, http.StatusBadGateway, 0, "")
@@ -146,11 +153,18 @@ func shipmentLookupResult(found dropship.AgentResult, days int, staff bool, args
 		if view.OrderCode != "" {
 			reference = view.OrderCode // the Cloudify order CQA linked
 		}
-		if reference != "" && !strings.HasPrefix(reference, "EXT-") {
+		// A customer reading a parcel the shop has not given anyone yet sees
+		// its journey only: who it goes to and which order it carries may be
+		// another customer's.
+		unclaimed := !staff && view.CustomerCode == ""
+		if reference != "" && !strings.HasPrefix(reference, "EXT-") && !unclaimed {
 			row["ma_don"] = reference
 		}
 		details := view.DetailValues
-		if staff {
+		if unclaimed {
+			row["chua_gan_tai_khoan"] = true
+			details = nil
+		} else if staff {
 			row["nguon"] = view.SourceName
 			if view.CarrierCode != view.DisplayCode {
 				row["ma_nguon"] = view.CarrierCode
