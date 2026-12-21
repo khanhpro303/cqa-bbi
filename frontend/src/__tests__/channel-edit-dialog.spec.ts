@@ -10,6 +10,7 @@ import { useAuthStore } from '../stores/auth'
 import { useChannelStore, type Channel } from '../stores/channels'
 import App from '../App.vue'
 import PersonalZaloBotModePicker from '../components/channels/PersonalZaloBotModePicker.vue'
+import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
 import Channels from '../views/Channels.vue'
 import ChannelDetail from '../views/Channels/ChannelDetail.vue'
 
@@ -1099,4 +1100,63 @@ it('renders the segmented bot mode toggle cleanly on both channel cards and the 
   expect(dialogToggle.classes()).not.toContain('bot-mode-toggle--compact')
   expect(dialogToggle.attributes('variant')).toBe('text')
   expect(dialogPicker.get('button[value="chatbot"]').classes()).toContain('bot-mode-option--active')
+})
+
+it.each(['.channel-name', '.channel-status', '.channel-actions'])('opens settings in one click on %s without navigating', async selector => {
+  const { wrapper, router } = await mountPage(false)
+  await wrapper.get(selector).trigger('click')
+  await flushPromises()
+  expect(wrapper.findAll('[role="dialog"]')).toHaveLength(1)
+  expect(wrapper.get('.channel-editor__name').text()).toBe(personal.name)
+  expect(router.currentRoute.value.path).toBe('/tenant/channels')
+  expect(api.put).not.toHaveBeenCalled()
+})
+
+it('keeps channel controls independent and the details route available', async () => {
+  const { wrapper, router } = await mountPage(false)
+  await wrapper.get('.channel-card input[type="checkbox"]').trigger('click')
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+  await wrapper.get('.channel-details').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.path).toBe('/tenant/channels/personal')
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+})
+
+it('routes a read-only card to details without opening settings', async () => {
+  const { wrapper, router } = await mountPage(false, false)
+  await wrapper.get('.channel-name').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.path).toBe('/tenant/channels/personal')
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+})
+
+it.each([false, true])('uses the gateway photo in settings when the channel has none (detail = %s)', async detail => {
+  const get = api.get.getMockImplementation()!
+  const photo = 'https://example.org/account.png'
+  api.get.mockImplementation(async (url: string) => url.endsWith('/personal-zalo-gateway')
+    ? { data: { gateway_configured: true, gateway_reachable: true, account_exists: true, account: { status: 'connected', avatar_url: photo } } }
+    : get(url))
+  const { wrapper } = await mountPage(detail)
+  await wrapper.get(editButton).trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[role="dialog"]').getComponent(ChannelAvatar).props('avatarUrl')).toBe(photo)
+})
+
+it('updates the open editor photo without resetting the draft when the channel list refreshes', async () => {
+  storedChannel.avatar_url = 'https://example.org/old.png'
+  const { wrapper } = await mountPage(false)
+  await wrapper.get('.channel-name').trigger('click')
+  const dialog = wrapper.get('[role="dialog"]')
+  const input = dialog.get<HTMLInputElement>(field(en.channel_name))
+  await input.setValue('Unsaved name')
+  storedChannel.avatar_url = 'https://example.org/new.png'
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  try {
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(dialog.getComponent(ChannelAvatar).props('avatarUrl')).toBe(storedChannel.avatar_url)
+    expect(input.element.value).toBe('Unsaved name')
+  } finally {
+    hidden.mockRestore()
+  }
 })

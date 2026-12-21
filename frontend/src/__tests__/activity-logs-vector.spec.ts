@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import { expect, it, vi } from 'vitest'
 import ActivityLogs from '../views/ActivityLogs.vue'
@@ -27,8 +27,14 @@ it('filters and renders chatbot vector outage and recovery events', async () => 
       { ...common, id: 'a1', action: 'knowledge.vector_search.error', detail: 'Đang tra tài liệu bằng từ khóa MySQL.', error_message: 'Tra cứu vector thất bại sau khi thử lại' },
       { ...common, id: 'a2', action: 'knowledge.vector_search.recovered', detail: 'Đã kết nối lại để tra cứu tài liệu bằng vector.' },
     ] } })
-  const wrapper = shallowMount(ActivityLogs, {
-    global: { mocks: { $t: (key: string) => key }, stubs: { VSelect: FilterSelect }, renderStubDefaultSlot: true },
+  const wrapper = mount(ActivityLogs, {
+    global: {
+      mocks: { $t: (key: string) => key },
+      stubs: {
+        VSelect: FilterSelect, DeleteLogsDialog: true, VCard: { template: '<div><slot /></div>' },
+        VBtn: true, VIcon: true, VSnackbar: true, VProgressLinear: true,
+      },
+    },
   })
   try {
     await flushPromises()

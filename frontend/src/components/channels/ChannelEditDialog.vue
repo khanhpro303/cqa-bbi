@@ -16,7 +16,7 @@
             <ChannelAvatar
               :channel-type="props.channel.channel_type"
               :channel-id="props.channel.id"
-              :avatar-url="props.channel.avatar_url"
+              :avatar-url="props.avatarUrl ?? props.channel.avatar_url"
               :name="props.channel.name"
               size="48"
             />
@@ -287,7 +287,7 @@ import {
 } from './personalZaloGroupSettings'
 import { readZaloGroupSettings, zaloGroupSettingsPatch } from './zaloGroupSettings'
 
-const props = defineProps<{ tenantId: string; channel: Channel; activator?: HTMLElement }>()
+const props = defineProps<{ tenantId: string; channel: Channel; avatarUrl?: string; activator?: HTMLElement }>()
 const open = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ saved: [channelId: string] }>()
 const { t } = useI18n()

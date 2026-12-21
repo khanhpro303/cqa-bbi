@@ -288,14 +288,15 @@
                     {{ c.due_lines.map(d => d.line).join(', ') }}
                   </div>
                 </td>
-                <td data-label="Chi tiết" class="text-right" @click.stop>
+                <td data-label="Chi tiết" class="text-right">
                   <v-btn
                     size="x-small"
                     color="primary"
                     variant="tonal"
                     prepend-icon="mdi-eye-outline"
                     :data-testid="`view-customer-${c.customer_code}`"
-                    @click="openCustomerDetail(c)"
+                    @click.stop="openCustomerDetail(c)"
+                    @keydown.enter.stop
                   >
                     Xem gợi ý
                   </v-btn>

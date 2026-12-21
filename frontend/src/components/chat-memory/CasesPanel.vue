@@ -207,24 +207,25 @@
             </template>
             <div v-else class="text-truncate" :class="{ 'text-medium-emphasis': !c.assignee_name }" :title="c.assignee_name || undefined">{{ c.assignee_name || '—' }}</div>
           </td>
-          <td v-if="internalWork" class="iw-action-cell text-right text-no-wrap" @click.stop>
-            <v-btn
-              v-if="isActive(c.status)"
-              size="x-small"
-              variant="tonal"
-              color="success"
-              rounded="pill"
-              prepend-icon="mdi-check"
-              class="iw-resolve-btn"
-              :loading="Boolean(resolvingIds[c.id])"
-              :disabled="Boolean(resolvingIds[c.id])"
-              :title="$t('iw_quick_resolve_hint')"
-              :aria-label="$t('iw_quick_resolve_aria', { title: c.title })"
-              :data-testid="`quick-resolve-${c.id}`"
-              @click.stop="quickResolve(c)"
-              @keydown.enter.stop
-              @keydown.space.stop
-            >{{ $t('iw_quick_resolve') }}</v-btn>
+          <td v-if="internalWork" class="iw-action-cell text-right text-no-wrap">
+            <span v-if="isActive(c.status)" class="d-inline-flex" @click.stop>
+              <v-btn
+                size="x-small"
+                variant="tonal"
+                color="success"
+                rounded="pill"
+                prepend-icon="mdi-check"
+                class="iw-resolve-btn"
+                :loading="Boolean(resolvingIds[c.id])"
+                :disabled="Boolean(resolvingIds[c.id])"
+                :title="$t('iw_quick_resolve_hint')"
+                :aria-label="$t('iw_quick_resolve_aria', { title: c.title })"
+                :data-testid="`quick-resolve-${c.id}`"
+                @click.stop="quickResolve(c)"
+                @keydown.enter.stop
+                @keydown.space.stop
+              >{{ $t('iw_quick_resolve') }}</v-btn>
+            </span>
             <span v-else class="text-medium-emphasis">—</span>
           </td>
         </tr>

@@ -1,15 +1,15 @@
 <template>
   <div>
-    <div class="d-flex align-center justify-space-between mb-6">
-      <h1 class="text-h5 font-weight-bold">{{ $t('channels') }}</h1>
+    <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-6">
+      <h1 class="text-h5 font-weight-bold my-0">{{ $t('channels') }}</h1>
       <v-btn v-if="authStore.canEdit('channels')" color="primary" prepend-icon="mdi-plus" @click="showDialog = true">
         {{ $t('connect_channel') }}
       </v-btn>
     </div>
 
-    <v-row>
-      <v-col v-for="ch in channelStore.channels" :key="ch.id" cols="12" sm="6" md="4">
-        <v-card class="pa-4 h-100 d-flex flex-column" style="cursor: pointer" @click="router.push(`/${tenantId}/channels/${ch.id}`)">
+    <div class="channel-grid">
+      <div v-for="ch in channelStore.channels" :key="ch.id" class="min-w-0">
+        <v-card class="channel-card pa-4 h-100 d-flex flex-column" :link="false" tabindex="-1" @click="openChannelCard(ch, $event)">
           <div class="d-flex align-center mb-3">
             <ChannelAvatar
               :channel-type="ch.channel_type"
@@ -20,8 +20,10 @@
               variant="bare"
               class="mr-3 flex-shrink-0"
             />
-            <div class="flex-grow-1">
-              <div class="text-subtitle-1 font-weight-bold">{{ ch.name }}</div>
+            <div class="flex-grow-1 min-w-0">
+              <button type="button" class="channel-name text-subtitle-1 font-weight-bold"
+                :aria-label="(authStore.canEdit('channels') ? $t('edit_channel') : $t('details')) + ' · ' + ch.name"
+                @click.stop="openChannelCard(ch, $event)">{{ ch.name }}</button>
               <v-chip size="x-small" :color="channelColor(ch.channel_type)" variant="tonal">
                 {{ channelLabel(ch.channel_type) }}
               </v-chip>
@@ -35,21 +37,28 @@
             <div class="text-right">
               <div class="text-h6 font-weight-bold">{{ ch.conversation_count || 0 }}</div>
               <div class="text-caption text-grey">{{ $t('conversations_unit') }}</div>
+              <v-btn class="channel-details" size="small" color="primary" variant="text" append-icon="mdi-arrow-right"
+                @click.stop="router.push(`/${tenantId}/channels/${ch.id}`)">
+                {{ $t('details') }}
+              </v-btn>
             </div>
           </div>
 
           <div class="d-flex align-center justify-space-between mb-2">
             <span class="text-caption text-grey">{{ $t('status') }}</span>
-            <div class="d-flex align-center ga-3" @click.stop>
-              <v-switch
-                :model-value="ch.is_active"
-                hide-details
-                density="compact"
-                color="success"
-                :disabled="!authStore.canEdit('channels')"
-                @update:model-value="toggleActive(ch)"
-              />
-              <span class="text-caption font-weight-medium" :class="ch.is_active ? 'text-success' : 'text-grey'">
+            <div class="d-flex align-center ga-3">
+              <span class="d-inline-flex" @click.stop>
+                <v-switch
+                  :aria-label="$t('status') + ' · ' + ch.name"
+                  :model-value="ch.is_active"
+                  hide-details
+                  density="compact"
+                  color="success"
+                  :disabled="!authStore.canEdit('channels')"
+                  @update:model-value="toggleActive(ch)"
+                />
+              </span>
+              <span class="channel-status text-caption font-weight-medium" :class="ch.is_active ? 'text-success' : 'text-grey'">
                 {{ ch.is_active ? $t('active') : $t('inactive') }}
               </span>
             </div>
@@ -59,9 +68,10 @@
             <div class="d-flex align-center justify-space-between bot-mode-row" :class="{ 'bot-mode-row--personal': personalZaloBots[ch.id] }">
               <div class="d-flex align-center bot-mode-row__label">
                 <span class="text-caption text-grey text-no-wrap">{{ $t(ch.channel_type === 'zalo_oa' || personalZaloBots[ch.id] ? 'personal_zalo_bot_mode' : 'chatbot_channel_autoreply_short') }}</span>
-                <div v-if="personalZaloBots[ch.id]" class="flex-shrink-0" @click.stop>
+                <div v-if="personalZaloBots[ch.id]" class="flex-shrink-0">
                   <PersonalZaloBotModePicker
                     v-if="canToggleAutoReply(ch)"
+                    @click.stop
                     compact
                     :model-value="personalZaloBots[ch.id]!.chatbot_mode"
                     :disabled="savingBotSettingsIds.has(ch.id)"
@@ -73,7 +83,7 @@
                   </v-chip>
                 </div>
               </div>
-              <div class="d-flex align-center ms-auto" :class="personalZaloBots[ch.id] ? 'bot-mode-row__status' : 'ga-3'" @click.stop>
+              <div class="d-flex align-center ms-auto" :class="personalZaloBots[ch.id] ? 'bot-mode-row__status' : 'ga-3'">
                 <template v-if="personalZaloBots[ch.id]?.chatbot_mode === 'internbot'">
                   <span v-if="!personalZaloBots[ch.id]?.supervisor_group_id" class="text-caption text-medium-emphasis text-no-wrap">
                     {{ $t('personal_zalo_internbot_no_group_selected') }}
@@ -81,25 +91,34 @@
                   <span v-else-if="chatbotStatusLoaded" class="text-caption font-weight-medium text-no-wrap" :class="ch.is_active && chatbotActive && personalZaloBots[ch.id]?.internbot_enabled ? 'text-success' : 'text-grey'">
                     {{ $t(ch.is_active && chatbotActive && personalZaloBots[ch.id]?.internbot_enabled ? 'chatbot_status_on' : 'chatbot_status_off') }}
                   </span>
-                  <v-btn v-else-if="chatbotStatusError" icon="mdi-refresh" size="x-small" variant="text" color="warning" :aria-label="$t('refresh')" :loading="chatbotStatusLoading" @click.stop="fetchChatbotStatus" />
+                  <span v-else-if="chatbotStatusError" class="d-inline-flex" @click.stop>
+                    <v-btn icon="mdi-refresh" size="x-small" variant="text" color="warning" :aria-label="$t('refresh')" :loading="chatbotStatusLoading" @click="fetchChatbotStatus" />
+                  </span>
                   <span v-else class="text-caption text-grey text-no-wrap">{{ $t('loading') }}</span>
                 </template>
                 <template v-else-if="ch.supports_auto_reply && chatbotStatusLoaded">
-                  <v-switch
-                    :model-value="ch.auto_reply_enabled && chatbotActive"
-                    hide-details
-                    density="compact"
-                    color="success"
-                    :loading="savingBotSettingsIds.has(ch.id)"
-                    :disabled="!canToggleAutoReply(ch) || !ch.is_active || !chatbotActive || savingBotSettingsIds.has(ch.id)"
-                    @update:model-value="(v: any) => toggleAutoReply(ch, !!v)"
-                  />
+                  <span class="d-inline-flex" @click.stop>
+                    <v-switch
+                      :aria-label="$t('chatbot_channel_autoreply_short') + ' · ' + ch.name"
+                      :model-value="ch.auto_reply_enabled && chatbotActive"
+                      hide-details
+                      density="compact"
+                      color="success"
+                      :loading="savingBotSettingsIds.has(ch.id)"
+                      :disabled="!canToggleAutoReply(ch) || !ch.is_active || !chatbotActive || savingBotSettingsIds.has(ch.id)"
+                      @update:model-value="(v: any) => toggleAutoReply(ch, !!v)"
+                    />
+                  </span>
                   <span class="text-caption font-weight-medium text-no-wrap" :class="(ch.auto_reply_enabled && chatbotActive) ? 'text-success' : 'text-grey'">
                     {{ (ch.auto_reply_enabled && chatbotActive) ? $t('chatbot_status_on') : $t('chatbot_status_off') }}
                   </span>
-                  <v-btn v-if="chatbotStatusError" icon="mdi-refresh" size="x-small" variant="text" color="warning" :title="$t('error')" :loading="chatbotStatusLoading" @click.stop="fetchChatbotStatus" />
+                  <span v-if="chatbotStatusError" class="d-inline-flex" @click.stop>
+                    <v-btn icon="mdi-refresh" size="x-small" variant="text" color="warning" :title="$t('error')" :loading="chatbotStatusLoading" @click="fetchChatbotStatus" />
+                  </span>
                 </template>
-                <v-btn v-else-if="ch.supports_auto_reply && chatbotStatusError" icon="mdi-refresh" size="x-small" variant="text" color="warning" :title="$t('error')" :loading="chatbotStatusLoading" @click.stop="fetchChatbotStatus" />
+                <span v-else-if="ch.supports_auto_reply && chatbotStatusError" class="d-inline-flex" @click.stop>
+                  <v-btn icon="mdi-refresh" size="x-small" variant="text" color="warning" :title="$t('error')" :loading="chatbotStatusLoading" @click="fetchChatbotStatus" />
+                </span>
                 <template v-else-if="ch.supports_auto_reply">
                   <v-progress-circular indeterminate size="20" width="2" color="grey" class="mx-3" />
                   <span class="text-caption text-grey text-no-wrap">{{ $t('loading') }}</span>
@@ -114,7 +133,7 @@
           <div class="d-flex align-center justify-space-between mb-2">
             <span class="text-caption text-grey">{{ $t('sync_status') }}</span>
             <v-chip size="x-small" :color="syncColor(ch.last_sync_status)" variant="tonal">
-              {{ ch.last_sync_status || '—' }}
+              {{ ch.last_sync_status === 'success' ? $t('sync_success') : ch.last_sync_status === 'error' ? $t('sync_error') : ch.last_sync_status || '—' }}
             </v-chip>
           </div>
           <div class="d-flex align-center justify-space-between mb-3">
@@ -123,16 +142,22 @@
           </div>
 
           <v-divider class="mb-3 mt-auto" />
-          <div class="d-flex ga-2 flex-wrap" @click.stop>
-            <v-btn v-if="authStore.canEdit('channels')" size="small" variant="tonal" color="primary" prepend-icon="mdi-sync" :loading="syncing.has(ch.id)" :disabled="!ch.is_active || syncing.has(ch.id)" @click="syncNow(ch)">
-              {{ $t('sync_now') }}
-            </v-btn>
-            <v-btn v-if="ch.channel_type !== 'personal_zalo_import' && ch.last_sync_status === 'error'" size="small" variant="tonal" color="warning" prepend-icon="mdi-link-variant" :loading="reauthing === ch.id" :disabled="!ch.is_active" @click="reauthChannel(ch.id)">
-              {{ $t('reauth') }}
-            </v-btn>
-            <v-btn size="small" variant="text" color="primary" :disabled="!ch.is_active" @click="testConn(ch.id)">
-              {{ $t('test_connection') }}
-            </v-btn>
+          <div class="channel-actions d-flex align-center ga-2 flex-wrap">
+            <span v-if="authStore.canEdit('channels')" class="d-inline-flex" @click.stop>
+              <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-sync" :loading="syncing.has(ch.id)" :disabled="!ch.is_active || syncing.has(ch.id)" @click="syncNow(ch)">
+                {{ $t('sync_now') }}
+              </v-btn>
+            </span>
+            <span v-if="ch.channel_type !== 'personal_zalo_import' && ch.last_sync_status === 'error'" class="d-inline-flex" @click.stop>
+              <v-btn size="small" variant="tonal" color="warning" prepend-icon="mdi-link-variant" :loading="reauthing === ch.id" :disabled="!ch.is_active" @click="reauthChannel(ch.id)">
+                {{ $t('reauth') }}
+              </v-btn>
+            </span>
+            <span class="d-inline-flex" @click.stop>
+              <v-btn size="small" variant="text" color="primary" :disabled="!ch.is_active" @click="testConn(ch.id)">
+                {{ $t('test_connection') }}
+              </v-btn>
+            </span>
             <v-spacer />
             <v-btn
               v-if="authStore.canEdit('channels')"
@@ -142,12 +167,12 @@
               color="primary"
               :aria-label="$t('edit_channel')"
               :title="$t('edit_channel')"
-              @click="openChannelEditor(ch, $event)"
+              @click.stop="openChannelEditor(ch, $event)"
             />
             <!-- Destructive action lives in its own menu, away from the settings button -->
             <v-menu v-if="authStore.canEdit('channels')" location="bottom end">
               <template #activator="{ props: menuProps }">
-                <v-btn v-bind="menuProps" icon="mdi-dots-vertical" size="small" variant="text" :aria-label="$t('more_actions')" />
+                <v-btn v-bind="menuProps" @click.stop icon="mdi-dots-vertical" size="small" variant="text" :aria-label="$t('more_actions')" />
               </template>
               <v-list density="compact">
                 <v-list-item prepend-icon="mdi-delete-outline" base-color="error" :title="$t('delete_channel')" @click="remove(ch.id)" />
@@ -155,8 +180,8 @@
             </v-menu>
           </div>
         </v-card>
-      </v-col>
-    </v-row>
+      </div>
+    </div>
 
     <div v-if="!channelStore.channels.length" class="text-center mt-12 pa-8">
       <v-icon size="64" color="grey-lighten-1" class="mb-4">mdi-chat-plus</v-icon>
@@ -321,6 +346,7 @@
       v-model="editDialog"
       :tenant-id="tenantId"
       :channel="editingChannel"
+      :avatar-url="channelAvatarUrl(editingChannel.id, editingChannel.avatar_url)"
       :activator="editActivator"
       @saved="refreshEditedChannels"
     />
@@ -685,10 +711,22 @@ function channelLabel(channelType: string) {
 }
 
 
+function openChannelCard(channel: Channel, event: MouseEvent) {
+  if (authStore.canEdit('channels')) openChannelEditor(channel, event)
+  else void router.push(`/${tenantId.value}/channels/${channel.id}`)
+}
+
 function openChannelEditor(channel: Channel, event: MouseEvent) {
   editingChannel.value = channel
   editActivator.value = event.currentTarget as HTMLElement
   editDialog.value = true
+
+  // The list's gateway lookup can time out. Recover just this photo without delaying the dialog.
+  if (channel.channel_type === 'personal_zalo_import' && !channelAvatarUrl(channel.id, channel.avatar_url)) {
+    void channelStore.fetchPersonalZaloGatewayState(tenantId.value, channel.id).then(({ account }) => {
+      if (account?.avatar_url && !channel.avatar_url) channel.avatar_url = account.avatar_url
+    }).catch(() => { /* Keep the channel icon until the next list refresh. */ })
+  }
 }
 
 function refreshEditedChannels() {
@@ -708,6 +746,29 @@ const syncIntervalOptions = computed(() => [
 </script>
 
 <style scoped>
+.channel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 16px;
+}
+.channel-card { cursor: pointer; }
+.channel-card:hover, .channel-card:focus-within { box-shadow: var(--cqa-shadow-float) !important; }
+.channel-name {
+  display: block;
+  color: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.channel-name:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); }
+.channel-details { padding-inline: 4px; margin-top: 4px; }
+.channel-actions { row-gap: 4px; }
+.channel-actions > span { cursor: default; }
+.channel-actions :deep(.v-btn) { padding-inline: 8px; }
+.channel-actions :deep(.v-btn--icon) { padding-inline: 0; }
+
 .bot-mode-row {
   gap: 8px;
 }
@@ -721,6 +782,7 @@ const syncIntervalOptions = computed(() => [
 .bot-mode-row__label {
   gap: 6px;
   min-width: 0;
+  flex-wrap: wrap;
 }
 
 .bot-mode-row__status {
