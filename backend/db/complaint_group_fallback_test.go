@@ -14,6 +14,12 @@ import (
 // mark in CRM, as an archived customer group the bot does not serve.
 func TestRetireComplaintGroupCustomerFallbackKeepsCustomerGroupsOutOfStaffAlerts(t *testing.T) {
 	database := promptMigrationTestDatabase(t)
+	// Production's tables are utf8mb4_unicode_ci (docker-compose), while the
+	// driver's connection collation is another one: the migration must not
+	// depend on the two matching.
+	if err := database.Exec("ALTER DATABASE `" + database.Migrator().CurrentDatabase() + "` COLLATE utf8mb4_unicode_ci").Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := database.AutoMigrate(&models.Tenant{}, &models.Channel{}, &models.Conversation{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{},
 		&models.CRMGroupCustomer{}, &models.CRMGroupOwner{}); err != nil {
 		t.Fatal(err)
