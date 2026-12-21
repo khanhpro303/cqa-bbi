@@ -426,10 +426,14 @@ func List(ctx context.Context, tenantID, status string) ([]models.SalesMission, 
 // ForChat returns the missions the answering agent works on for a chat whose
 // verified customer codes are codes: active, awaiting confirmation, or
 // waiting for a manager (so the agent does not reopen the price). A mission
-// tied to another agent is left out.
-func ForChat(ctx context.Context, tenantID string, codes []string, agentKey string) []models.SalesMission {
-	if db.DB == nil || tenantID == "" || len(codes) == 0 {
-		return nil
+// tied to another agent is left out. A database error is returned as such:
+// unread missions are not "no missions".
+func ForChat(ctx context.Context, tenantID string, codes []string, agentKey string) ([]models.SalesMission, error) {
+	if tenantID == "" || len(codes) == 0 {
+		return nil, nil
+	}
+	if db.DB == nil {
+		return nil, errors.New("sales missions: no database")
 	}
 	upper := make([]string, 0, len(codes))
 	for _, c := range codes {
@@ -438,15 +442,14 @@ func ForChat(ctx context.Context, tenantID string, codes []string, agentKey stri
 		}
 	}
 	if len(upper) == 0 {
-		return nil
+		return nil, nil
 	}
 	var rows []models.SalesMission
 	err := conn(ctx).Where("tenant_id = ? AND customer_code IN ? AND status IN ? AND sandbox = ?", tenantID, upper,
 		[]string{StatusActive, StatusAwaitingConfirm, StatusNeedsManager}, false).
 		Order("created_at").Limit(10).Find(&rows).Error
 	if err != nil {
-		log.Printf("[sales-missions] load missions for chat: %v", err)
-		return nil
+		return nil, fmt.Errorf("load missions for chat: %w", err)
 	}
 	out := rows[:0]
 	for i := range rows {
@@ -459,7 +462,7 @@ func ForChat(ctx context.Context, tenantID string, codes []string, agentKey stri
 			out = append(out, m)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // Refresh brings a mission up to date: it expires after its deadline, and a

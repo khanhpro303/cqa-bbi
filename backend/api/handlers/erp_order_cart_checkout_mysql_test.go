@@ -149,7 +149,7 @@ func TestMySQLCartCheckoutGatheringS062(t *testing.T) {
 			if reply, failed := runCartTool(ctx, finish, checkout, cartArgs{}, deps); !failed || !strings.Contains(fmt.Sprint(reply["message"]), "chờ") {
 				t.Fatalf("checkout with unresolved lines: %v", reply)
 			}
-			if _, pending := pendingDraftForTest(t, ctx, tenant, workKey); pending || notifications.Load() != 0 || personalZaloPreparedOrder(ctx, finish) != "" {
+			if _, pending := pendingDraftForTest(t, ctx, tenant, workKey); pending || notifications.Load() != 0 || preparedOrderForTest(t, finish) != "" {
 				t.Fatal("there must be no confirmation or preview while questions remain")
 			}
 			_, state, _ = orderactions.OpenCart(ctx, tenant, workKey)
@@ -209,7 +209,7 @@ func TestMySQLCartCheckoutGatheringS062(t *testing.T) {
 				if err := database.Model(&models.OrderAction{}).Where("cart_id = ?", initial.ID).Count(&count).Error; err != nil || count != 0 {
 					t.Fatalf("Internbot made an order action: count=%d err=%v", count, err)
 				}
-				summary := personalZaloPreparedOrder(ctx, answer)
+				summary := preparedOrderForTest(t, answer)
 				if pending || notifications.Load() != 0 || !strings.Contains(summary, visor.TEN) ||
 					!strings.Contains(summary, "Cloudify chưa thay đổi") || orderactions.UsesShortConfirmation(summary) ||
 					db.RedisClient.Exists(ctx, personalZaloOrderReceiptKey(answer.TurnID)).Val() != 0 {
@@ -218,7 +218,7 @@ func TestMySQLCartCheckoutGatheringS062(t *testing.T) {
 			} else if !pending || !strings.Contains(draft.Summary, visor.TEN) || strings.Contains(draft.Summary, "Router Lady") {
 				t.Fatalf("invalid final draft: %+v", draft)
 			}
-			if mode == "chatbot" && personalZaloPreparedOrder(ctx, answer) != draft.Summary {
+			if mode == "chatbot" && preparedOrderForTest(t, answer) != draft.Summary {
 				t.Fatal("Zalo Chatbot did not prepare the current draft for the customer")
 			}
 			if mode == "oa" && notifications.Load() != 1 {

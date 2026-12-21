@@ -55,9 +55,12 @@ func captureOrderConfirmation(ctx context.Context, cfg *config.Config, payload Z
 			return false, err
 		}
 		if ok && draft.ZaloUserID == payload.Sender.ID && draft.ZaloGroupID == group.ZaloGroupID &&
-			orderactions.UsesShortConfirmation(draft.Summary) &&
-			orderactions.ConfirmationDeliveredBefore(ctx, draft.ID, orderDraftReplyTime(payload, group.ZaloGroupID)) {
-			return false, nil
+			orderactions.UsesShortConfirmation(draft.Summary) {
+			delivered, err := orderactions.ConfirmationDeliveredBefore(ctx, draft.ID, orderDraftReplyTime(payload, group.ZaloGroupID))
+			if err != nil || delivered {
+				// The reply belongs to the draft, or may: never to a notice.
+				return false, err
+			}
 		}
 	}
 	classify := func(ctx context.Context, orderCode, text string) (bool, error) {

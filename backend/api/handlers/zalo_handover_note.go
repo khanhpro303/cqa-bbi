@@ -270,7 +270,7 @@ func stageZaloHandoverNote(ctx context.Context, p *engine.GroupPermissionContext
 		// the same path as a tool call from the live agent.
 		return orderactions.ZaloHandoverOutcome{Handled: true, OrderDraft: true}
 	}
-	summary := personalZaloPreparedOrder(ctx, p)
+	summary := personalZaloPreparedOrderReply(ctx, p)
 	if summary == "" {
 		return fail
 	}

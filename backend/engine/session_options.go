@@ -93,12 +93,19 @@ func ClearSessionState(ctx context.Context, sessionKey string) error {
 	if db.RedisClient == nil {
 		return nil
 	}
+	return db.RedisClient.Del(ctx, SessionStateKeys(sessionKey)...).Err()
+}
+
+// SessionStateKeys are the base session key followed by every sidecar
+// flow-state key hung off it: what ClearSessionState deletes, for a caller
+// that must delete them in one step with a check of its own.
+func SessionStateKeys(sessionKey string) []string {
 	keys := make([]string, 0, len(sessionStateSuffixes)+1)
 	keys = append(keys, sessionKey)
 	for _, suffix := range sessionStateSuffixes {
 		keys = append(keys, sessionKey+suffix)
 	}
-	return db.RedisClient.Del(ctx, keys...).Err()
+	return keys
 }
 
 // groupSessionScanCount is the COUNT hint passed to Redis SCAN when sweeping a
@@ -123,6 +130,21 @@ func ClearGroupSessionState(ctx context.Context, zaloGroupID string) (int, error
 func ResetGroupSessionForOpen(ctx context.Context, zaloGroupID string) error {
 	_, err := clearGroupSessionState(ctx, zaloGroupID, true)
 	return err
+}
+
+// ClearGroupMemberFlowState deletes every sender's own flow state in a group
+// with per-sender sessions ("...:group:<gid>:user:<sender>" and its
+// sidecars), keeping the processing locks of turns in flight. It never
+// touches the group's shared session key: a caller that has just closed the
+// session in one step uses it so a session opened meanwhile survives.
+func ClearGroupMemberFlowState(ctx context.Context, zaloGroupID string) error {
+	if db.RedisClient == nil {
+		return nil
+	}
+	if strings.TrimSpace(zaloGroupID) == "" {
+		return fmt.Errorf("clear group member flow state: empty zalo group id")
+	}
+	return deleteScannedSessionKeys(ctx, []string{fmt.Sprintf("zalo_session:*:group:%s:user:*", zaloGroupID)}, true)
 }
 
 func clearGroupSessionState(ctx context.Context, zaloGroupID string, keepLocks bool) (int, error) {
@@ -162,6 +184,27 @@ func clearGroupSessionState(ctx context.Context, zaloGroupID string, keepLocks b
 		return 0, fmt.Errorf("clear group session: del %d keys: %w", len(keys), err)
 	}
 	return len(keys), nil
+}
+
+// deleteScannedSessionKeys deletes the keys matching patterns, keeping
+// ":lock" keys when keepLocks.
+func deleteScannedSessionKeys(ctx context.Context, patterns []string, keepLocks bool) error {
+	var keys []string
+	for _, pattern := range patterns {
+		iter := db.RedisClient.Scan(ctx, 0, pattern, groupSessionScanCount).Iterator()
+		for iter.Next(ctx) {
+			if key := iter.Val(); !keepLocks || !strings.HasSuffix(key, ":lock") {
+				keys = append(keys, key)
+			}
+		}
+		if err := iter.Err(); err != nil {
+			return fmt.Errorf("scan %q: %w", pattern, err)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	return db.RedisClient.Del(ctx, keys...).Err()
 }
 
 // ResolveNumericSelection resolves a bare-number reply against a previously

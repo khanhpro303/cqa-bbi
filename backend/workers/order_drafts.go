@@ -141,8 +141,15 @@ func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *cha
 	reply := legacy
 	if orderactions.UsesShortConfirmation(draft.Summary) {
 		reply = short
-		if reply != orderactions.ReplyNone && !orderactions.ConfirmationDeliveredBefore(ctx, draft.ID, at) {
-			return true, send(orderactions.ConfirmationUnavailableText)
+		if reply != orderactions.ReplyNone {
+			delivered, err := orderactions.ConfirmationDeliveredBefore(ctx, draft.ID, at)
+			if err != nil {
+				// Nothing was sent or written yet: the turn is retried.
+				return false, err
+			}
+			if !delivered {
+				return true, send(orderactions.ConfirmationUnavailableText)
+			}
 		}
 	} else if db.RedisClient != nil {
 		if n, err := db.RedisClient.Exists(ctx, workKey+engine.PendingOptionsSuffix).Result(); err == nil && n > 0 {

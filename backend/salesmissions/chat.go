@@ -74,10 +74,13 @@ func ForTurn(ctx context.Context, tenantID string, p *engine.GroupPermissionCont
 		return nil, err
 	}
 	if p.SalesSandboxMissionID != "" {
-		return sandboxForTurn(ctx, tenantID, codes, p), nil
+		return sandboxForTurn(ctx, tenantID, codes, p)
 	}
 	group := p.GroupChat || p.ZaloGroupID != ""
-	missions := ForChat(ctx, tenantID, codes, p.AgentKey)
+	missions, err := ForChat(ctx, tenantID, codes, p.AgentKey)
+	if err != nil {
+		return nil, err
+	}
 	out := missions[:0]
 	for _, m := range missions {
 		if ScopeAllows(m.ChatScope, group) {

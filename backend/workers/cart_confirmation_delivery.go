@@ -14,10 +14,18 @@ import (
 
 const cartConfirmationRetryPrefix = "zalo-cart-confirmation-retry:"
 
-func retryCartConfirmation(ctx context.Context, id string) bool {
-	return db.RedisClient != nil &&
-		!orderactions.ConfirmationDeliveredBefore(ctx, id, time.Now()) &&
-		db.RedisClient.GetDel(ctx, cartConfirmationRetryPrefix+id).Err() == nil
+// retryCartConfirmation: the cart's confirmation was never delivered and a
+// retry of it is owed (and now claimed). A Redis error reading the receipt is
+// returned as such, so the turn is retried rather than re-sent blind.
+func retryCartConfirmation(ctx context.Context, id string) (bool, error) {
+	if db.RedisClient == nil {
+		return false, nil
+	}
+	delivered, err := orderactions.ConfirmationDeliveredBefore(ctx, id, time.Now())
+	if err != nil || delivered {
+		return false, err
+	}
+	return db.RedisClient.GetDel(ctx, cartConfirmationRetryPrefix+id).Err() == nil, nil
 }
 
 func deliverOAOrderDraftFallback(ctx context.Context, adapter *channels.ZaloOAAdapter, groupID, senderID, text string, draft *models.OrderAction) error {

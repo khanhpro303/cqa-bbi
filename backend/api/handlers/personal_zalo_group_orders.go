@@ -188,27 +188,51 @@ func personalZaloOrderDraftResult(p *engine.GroupPermissionContext, action *mode
 	return result
 }
 
-func personalZaloPreparedOrder(ctx context.Context, p *engine.GroupPermissionContext) string {
+// personalZaloPreparedOrder returns the summary of the order this turn
+// prepared, or "" when it prepared none. A read error is returned as such:
+// the turn did prepare a draft, and the model's own reply must not go out in
+// place of a confirmation that could not be read.
+func personalZaloPreparedOrder(ctx context.Context, p *engine.GroupPermissionContext) (string, error) {
 	if p == nil || p.PersonalZaloOrderScope == "" || db.RedisClient == nil {
-		return ""
+		return "", nil
 	}
 	if personalZaloOrderPreview(p) {
-		return db.RedisClient.Get(ctx, personalZaloOrderPreviewKey(p.TurnID)).Val()
+		value, err := db.RedisClient.Get(ctx, personalZaloOrderPreviewKey(p.TurnID)).Result()
+		if err == redis.Nil {
+			return "", nil
+		}
+		return value, err
 	}
 	value, err := db.RedisClient.Get(ctx, personalZaloOrderReceiptKey(p.TurnID)).Result()
+	if err == redis.Nil {
+		return "", nil
+	}
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("read the order receipt for turn %s: %w", p.TurnID, err)
 	}
 	// The model has already answered; a retry would run it again. Without the
 	// summary the draft is not shown, and it cannot be confirmed unshown.
 	action, ok, err := orderactions.Pending(ctx, p.TenantID, chatOrderWorkKey(p))
 	if err != nil {
-		log.Printf("[personal-zalo-order] read the prepared draft for turn %s: %v", p.TurnID, err)
+		return "", fmt.Errorf("read the prepared draft for turn %s: %w", p.TurnID, err)
 	}
 	if !ok || action.ID != value {
-		return ""
+		return "", nil
 	}
-	return action.Summary
+	return action.Summary, nil
+}
+
+// personalZaloPreparedOrderReply is what the customer sees for a turn that
+// prepared an order: the draft's summary, or, when the draft could not be
+// read, the same "try again" a failed confirmation delivery gets. Staging then
+// finds no matching draft, so no confirmation is ever sent for it.
+func personalZaloPreparedOrderReply(ctx context.Context, p *engine.GroupPermissionContext) string {
+	summary, err := personalZaloPreparedOrder(ctx, p)
+	if err != nil {
+		log.Printf("[personal-zalo-order] %v", err)
+		return personalZaloOrderDeliveryUnavailable
+	}
+	return summary
 }
 
 func personalZaloOrderSendKey(receipt string) string { return "personal-zalo-order-send:" + receipt }
@@ -398,7 +422,12 @@ func readPersonalZaloOrderReply(ctx context.Context, cfg *config.Config, req per
 	if err != nil || !personalZaloOrderMatches(&action, req) || !orderactions.UsesShortConfirmation(action.Summary) {
 		return "", grant, bound != ""
 	}
-	if !orderactions.ConfirmationDeliveredBefore(ctx, action.ID, req.SentAt) {
+	delivered, err := orderactions.ConfirmationDeliveredBefore(ctx, action.ID, req.SentAt)
+	if err != nil {
+		// The draft may be fine: ask for the confirmation again, not a new draft.
+		return personalZaloOrderCheckUnavailable, grant, true
+	}
+	if !delivered {
 		return orderactions.ConfirmationUnavailableText, grant, true
 	}
 	if bound == "" {
@@ -431,9 +460,16 @@ func personalZaloOrderMatches(action *models.OrderAction, req personalZaloChatbo
 		!req.SentAt.Before(action.CreatedAt)
 }
 
+// personalZaloOrderDeliveryUnavailable answers a turn whose order
+// confirmation cannot be shown or staged; nothing was written.
+const personalZaloOrderDeliveryUnavailable = "Dạ chưa thể gửi bản xác nhận đơn. Anh/chị thử lại giúp em ạ."
+
+// personalZaloOrderCheckUnavailable: something the confirmation needs could
+// not be read now; the draft stays as it is.
+const personalZaloOrderCheckUnavailable = "Dạ em chưa thể kiểm tra để ghi đơn. Anh/chị thử gửi lại câu xác nhận sau ít phút ạ."
+
 func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req personalZaloChatbotRequest, identity personalZaloERPIdentity,
 	p engine.GroupPermissionContext, action *models.OrderAction) string {
-	const temporarilyUnavailable = "Dạ em chưa thể kiểm tra để ghi đơn. Anh/chị thử gửi lại câu xác nhận sau ít phút ạ."
 	const noPermission = "Dạ phiên chat này hiện chưa có quyền ghi hoặc xác minh kết quả ghi đơn."
 	const changedOrder = "Dạ đơn đã thay đổi sau khi lên bản nháp. Anh/chị gửi lại yêu cầu để em kiểm tra và lập bản xác nhận mới ạ."
 	approval := orderactions.IsApprovalKind(action.Kind)
@@ -450,15 +486,15 @@ func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req perso
 		return orderactions.ConfirmedDraftReply(*action)
 	}
 	if db.RedisClient == nil {
-		return temporarilyUnavailable
+		return personalZaloOrderCheckUnavailable
 	}
 	proof, err := db.RedisClient.Get(ctx, personalZaloOrderSourceKey(action.ID)).Result()
 	if err != nil {
-		return temporarilyUnavailable
+		return personalZaloOrderCheckUnavailable
 	}
 	erpURL, erpDB, login, password, err := loadCloudifyCredentials(req.TenantID, cfg)
 	if err != nil || erpURL == "" || login == "" || password == "" {
-		return temporarilyUnavailable
+		return personalZaloOrderCheckUnavailable
 	}
 	client := &pkg.CloudifyClient{BaseURL: erpURL, DB: erpDB, Login: login, Password: password}
 
@@ -478,14 +514,14 @@ func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req perso
 	if action.Kind == orderactions.KindUpdate || approval {
 		release, locked := orderactions.TryLockZaloOrderWrite(ctx, req.TenantID, action.OrderCode)
 		if !locked {
-			return temporarilyUnavailable
+			return personalZaloOrderCheckUnavailable
 		}
 		defer release()
 	}
 	if action.Kind == orderactions.KindUpdate {
 		row, unchanged, err := readUnchangedOrder()
 		if err != nil {
-			return temporarilyUnavailable
+			return personalZaloOrderCheckUnavailable
 		}
 		if !unchanged {
 			orderactions.Decline(ctx, action.ID, req.SenderID)
@@ -496,14 +532,14 @@ func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req perso
 
 	needed, err := personalZaloOrderStockNeeded(action.Payload, existing)
 	if err != nil {
-		return temporarilyUnavailable
+		return personalZaloOrderCheckUnavailable
 	}
 	if len(needed) > 0 {
 		// Available stock of just these SKUs, read now in one LIST_MA_HANG
 		// request, so the order never takes more than Cloudify can promise.
 		stock, ok := freshAvailableStock(ctx, client, personalZaloOrderStockSKUs(action.Payload, needed))
 		if !ok {
-			return temporarilyUnavailable
+			return personalZaloOrderCheckUnavailable
 		}
 		if sku := personalZaloOrderShortSKU(needed, stock.Quantities); sku != "" {
 			orderactions.Decline(ctx, action.ID, req.SenderID)
@@ -516,7 +552,7 @@ func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req perso
 	if action.Kind == orderactions.KindUpdate || approval {
 		_, unchanged, err := readUnchangedOrder()
 		if err != nil {
-			return temporarilyUnavailable
+			return personalZaloOrderCheckUnavailable
 		}
 		if !unchanged {
 			orderactions.Decline(ctx, action.ID, req.SenderID)
@@ -534,7 +570,7 @@ func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req perso
 		return ""
 	}
 	if err != nil {
-		return temporarilyUnavailable
+		return personalZaloOrderCheckUnavailable
 	}
 	action.Status, action.OrderCode = outcome.Status, outcome.OrderCode
 	if action.Kind == orderactions.KindCreate && outcome.Status == orderactions.StatusDone {

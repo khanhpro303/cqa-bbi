@@ -3404,8 +3404,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					return err
 				}
 				if pending && draft.ID == cart.DraftID &&
-					draft.ZaloUserID == payload.Sender.ID && draft.ZaloGroupID == matchedGroup.ZaloGroupID && retryCartConfirmation(ctx, draft.ID) {
-					return deliverOAOrderDraftFallback(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, draft.Summary, draft)
+					draft.ZaloUserID == payload.Sender.ID && draft.ZaloGroupID == matchedGroup.ZaloGroupID {
+					owed, err := retryCartConfirmation(ctx, draft.ID)
+					if err != nil {
+						return err
+					}
+					if owed {
+						return deliverOAOrderDraftFallback(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, draft.Summary, draft)
+					}
 				}
 			}
 		}
@@ -4076,9 +4082,13 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 			}
 		}
 
-		// The customer may have written while the checks above ran. Close the
-		// session only if it is still this one and still idle, in one Redis
-		// step, so a session that was just extended is never torn down.
+		// Close the session: delete the session key AND every sidecar
+		// flow-state key so an idle timeout leaves nothing for the next
+		// conversation to resume (matches the end-keyword / HANDOVER / CASUAL
+		// teardown). The customer may have written while the checks above
+		// ran, so this happens in one Redis step, and only while the key
+		// still holds this session and is still idle: a session that was
+		// just extended or replaced is never torn down.
 		closed, err := closeIdleZaloOASession(ctx, payload.SessionKey, payload.SessionID)
 		if err != nil {
 			return fmt.Errorf("close the idle Zalo OA session: %w", err)
@@ -4087,13 +4097,15 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 			log.Printf("[worker] session %s changed before its idle close, skipping timeout", payload.SessionID)
 			return nil
 		}
-
-		// Close the session: delete the session key AND every sidecar flow-state
-		// key so an idle timeout leaves nothing for the next conversation to
-		// resume (matches the end-keyword / HANDOVER / CASUAL teardown). For a
-		// per-sender group session the per-user sidecars live off the per-user
-		// work key, so wipe the whole group rather than just the base key.
-		teardownSession(ctx, payload.SessionKey, payload.ZaloGroupID)
+		// A group's session is shared; with per-sender sessions each member's
+		// flow state hangs off their own key. The session ended for all of
+		// them, so theirs goes too, but never the (possibly new) session key
+		// or the lock of a turn in flight. Opening a session resets it anyway.
+		if payload.ZaloGroupID != "" && engine.PerSenderGroupSessions() {
+			if err := engine.ClearGroupMemberFlowState(ctx, payload.ZaloGroupID); err != nil {
+				log.Printf("[worker] clear member flow state of group %s: %v", payload.ZaloGroupID, err)
+			}
+		}
 		if payload.Quiet || !groupTimeoutAllowed {
 			log.Printf("[worker] closed session %s quietly after idle timeout", payload.SessionID)
 			return nil
@@ -5024,8 +5036,9 @@ func getProductsByWebNameFromCache(ctx context.Context, tenantID, webName string
 	return results, nil
 }
 
-// closeIdleZaloOASessionScript deletes the session key only while it still
-// holds this session and has not been extended past the timeout window.
+// closeIdleZaloOASessionScript deletes the session key and its sidecars
+// (KEYS[2..]) only while the key still holds this session and has not been
+// extended past the timeout window.
 var closeIdleZaloOASessionScript = redis.NewScript(`
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then
 	return 0
@@ -5034,16 +5047,18 @@ local ttl = redis.call('PTTL', KEYS[1])
 if ttl > tonumber(ARGV[2]) then
 	return 0
 end
-return redis.call('DEL', KEYS[1])
+redis.call('DEL', unpack(KEYS))
+return 1
 `)
 
 // zaloOAIdleCloseWindow: a session with more time left than this was
 // extended by a newer message and is not idle.
 const zaloOAIdleCloseWindow = 65 * time.Second
 
-// closeIdleZaloOASession reports whether it closed the session.
+// closeIdleZaloOASession reports whether it closed the session, with its
+// flow state.
 func closeIdleZaloOASession(ctx context.Context, sessionKey, sessionID string) (bool, error) {
-	n, err := closeIdleZaloOASessionScript.Run(ctx, db.RedisClient, []string{sessionKey}, sessionID, zaloOAIdleCloseWindow.Milliseconds()).Int()
+	n, err := closeIdleZaloOASessionScript.Run(ctx, db.RedisClient, engine.SessionStateKeys(sessionKey), sessionID, zaloOAIdleCloseWindow.Milliseconds()).Int()
 	return n == 1, err
 }
 

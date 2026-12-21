@@ -413,7 +413,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		}
 		result.grant = grant
 		result.reply, result.images, err = grant.run(flowCtx, runner, channel, req)
-		result.orderSummary = personalZaloPreparedOrder(flowCtx, grant.erpPermissions)
+		result.orderSummary = personalZaloPreparedOrderReply(flowCtx, grant.erpPermissions)
 		if result.orderSummary != "" {
 			return result, nil
 		}
