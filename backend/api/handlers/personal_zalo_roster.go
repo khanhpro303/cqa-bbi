@@ -346,13 +346,13 @@ func personalZaloRosterChanges(channelID string, snapshot personalZaloRosterSnap
 	for _, row := range existing {
 		byKey[personalZaloRosterEntryKey{row.ThreadType, row.ThreadID}] = row
 	}
-	// Only the first activation can seed group access. Ordinary Chatbot
-	// re-enables still seed friends, unlike a return from Internbot.
-	initialActivation := firstRoster && (update == personalZaloRosterBaseline ||
+	// Only the first activation seeds access, for friends and groups alike.
+	// Memberships are not watched while Chatbot is off, so a later re-enable
+	// (by hand or on schedule) cannot tell old contacts from ones added meanwhile.
+	autoApprove := firstRoster && (update == personalZaloRosterBaseline ||
 		update == personalZaloRosterResumeChatbot || update == personalZaloRosterEnableInternbot)
 	var changes []models.PersonalZaloThreadApproval
 	for _, entry := range snapshot.Entries {
-		autoApprove := initialActivation || (update == personalZaloRosterBaseline && entry.ThreadType == personalZaloThreadUser)
 		key := personalZaloRosterEntryKey{entry.ThreadType, entry.ThreadID}
 		row, known := byKey[key]
 		delete(byKey, key)
