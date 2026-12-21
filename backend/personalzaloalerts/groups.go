@@ -186,8 +186,15 @@ func groupBotChannels(ctx context.Context, channel models.Channel) (map[string]s
 	err := db.DB.WithContext(ctx).Select("id", "external_id").
 		Where("tenant_id = ? AND channel_type = ? AND is_active = ?", channel.TenantID, "personal_zalo_import", true).
 		Where("id <> ? AND external_id <> ?", channel.ID, channel.ExternalID).
-		Where(`personal_zalo_auto_reply_enabled = ? OR JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.chatbot_mode')) IN ?`,
-			true, []string{"chatbot", "internbot"}).
+		// A paused legacy Chatbot has no mode. Only a bot session linked to
+		// this account's imported conversation distinguishes it from a plain import.
+		Where(`(personal_zalo_auto_reply_enabled = ? OR JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.chatbot_mode')) IN ?
+			OR (JSON_EXTRACT(metadata, '$.chatbot_mode') IS NULL AND EXISTS (
+				SELECT 1 FROM conversations AS c
+				JOIN chat_sessions AS s ON s.conversation_id = c.id AND s.tenant_id = c.tenant_id AND s.channel_id = c.channel_id
+				WHERE c.tenant_id = channels.tenant_id AND c.channel_id = channels.id
+					AND s.source = ? AND JSON_UNQUOTE(JSON_EXTRACT(c.metadata, '$.account_external_id')) = channels.external_id
+			)))`, true, []string{"chatbot", "internbot"}, models.ChatSessionSourcePersonalZalo).
 		Find(&bots).Error
 	if err != nil {
 		return nil, err

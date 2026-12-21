@@ -154,6 +154,46 @@ func TestSePayPersonalGroupMySQL(t *testing.T) {
 	if test := <-posts; len(test.BotChannels) != 0 {
 		t.Fatalf("inactive channel trusted: %+v", test.BotChannels)
 	}
+
+	// An import-only account and a paused legacy Chatbot have the same settings.
+	legacy := models.Channel{
+		ID: pkg.NewUUID(), TenantID: tenant, Name: "Personal Zalo", ChannelType: ch.ChannelType,
+		ExternalID: "700003", IsActive: true, CredentialsEncrypted: []byte("fixture"), Metadata: "{}",
+	}
+	must(db.DB.Create(&legacy).Error)
+	t.Cleanup(func() { db.DB.Delete(&legacy) })
+	conv := models.Conversation{
+		ID: pkg.NewUUID(), TenantID: tenant, ChannelID: legacy.ID, ExternalConversationID: "user:700201",
+		Metadata: `{"account_external_id":"700003","thread_type":"user"}`,
+	}
+	must(db.DB.Create(&conv).Error)
+	t.Cleanup(func() { db.DB.Delete(&conv) })
+	checkLegacy := func(reason string, want string) {
+		t.Helper()
+		must(dest.SendTest(ctx))
+		if got := (<-posts).BotChannels[legacy.ID]; got != want {
+			t.Fatalf("%s: legacy bot UID = %q, want %q", reason, got, want)
+		}
+	}
+	checkLegacy("imported conversation alone", "")
+	session := models.ChatSession{
+		ID: "pz:" + pkg.NewUUID(), TenantID: tenant, ChannelID: legacy.ID, ConversationID: conv.ID,
+		SubjectType: "user", SubjectID: "700201", Source: models.ChatSessionSourceInternbot,
+		StartedAt: time.Now(), LastActivityAt: time.Now(), Intents: "[]", Products: "[]", Issues: "[]",
+	}
+	must(db.DB.Create(&session).Error)
+	t.Cleanup(func() { db.DB.Delete(&session) })
+	checkLegacy("unrelated session source", "")
+	must(db.DB.Model(&session).Update("source", models.ChatSessionSourcePersonalZalo).Error)
+	checkLegacy("personal Chatbot session on the same account", legacy.ExternalID)
+	must(db.DB.Model(&session).Update("tenant_id", pkg.NewUUID()).Error)
+	checkLegacy("session from another tenant", "")
+	must(db.DB.Model(&session).Updates(map[string]any{"tenant_id": tenant, "channel_id": ch.ID}).Error)
+	checkLegacy("session from another channel", "")
+	must(db.DB.Model(&session).Update("channel_id", legacy.ID).Error)
+	must(db.DB.Model(&conv).Update("metadata", `{"account_external_id":"700004"}`).Error)
+	checkLegacy("different Zalo account", "")
+
 	must(db.DB.Model(&bot).Update("is_active", true).Error)
 	must(db.DB.Delete(&membership).Error)
 	if dest.Notifier.Send(ctx, "", "staff removed") == nil || len(posts) != 0 {
