@@ -46,8 +46,8 @@ func TestShipmentLookupResultHidesMoneyAndInternalsFromCustomers(t *testing.T) {
 		}}},
 		Total: 1, ByPhase: map[string]int{dropship.PhaseDelivered: 1},
 	}
-	customer, _ := json.Marshal(shipmentLookupResult(found, 14, false, shipmentLookupArgs{}))
-	staff, _ := json.Marshal(shipmentLookupResult(found, 14, true, shipmentLookupArgs{}))
+	customer, _ := json.Marshal(shipmentLookupResult(found, 14, false, false, shipmentLookupArgs{}))
+	staff, _ := json.Marshal(shipmentLookupResult(found, 14, true, true, shipmentLookupArgs{}))
 
 	for _, want := range []string{`"ma_van_don":"GAPBLXAE"`, `"hang_van_chuyen":"Giao Hàng Nhanh"`, `"giai_doan":"Đã giao"`,
 		`"ma_don":"SML-003749"`, "Trần Văn B", "2360 g", `"trang_thai":"Giao thành công"`, `"trang_thai":"Chưa rõ trạng thái"`, `"cap_nhat_luc":"10:30 16/12/2026"`} {
@@ -192,5 +192,107 @@ func TestLookupShipmentMCPTool(t *testing.T) {
 	}
 	if result, text = call("fixture-agent-token", staff, `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"lookup_shipment","arguments":{}}}`); result["isError"] != true {
 		t.Fatalf("call while hidden = %v", result)
+	}
+}
+
+// A customer who holds the tracking code of a parcel the shop has not given
+// anyone yet sees its journey only: not whose order it is or where it goes.
+func TestShipmentLookupResultUnclaimedParcelShowsJourneyOnly(t *testing.T) {
+	row := shipmentFixture()
+	row.CustomerCode = ""
+	found := dropship.AgentResult{Shipments: []dropship.AgentShipment{{View: dropship.ViewOf(row), Events: []models.DropshipShipmentEvent{
+		{Code: "905", At: *row.CarrierUpdatedAt},
+	}}}, Total: 1}
+	customer, _ := json.Marshal(shipmentLookupResult(found, 14, false, false, shipmentLookupArgs{Search: "GAPBLXAE"}))
+	for _, want := range []string{`"chua_gan_tai_khoan":true`, `"ma_van_don":"GAPBLXAE"`, `"giai_doan":"Đã giao"`, `"hanh_trinh"`, `"link_tra_cuu"`} {
+		if !strings.Contains(string(customer), want) {
+			t.Errorf("unclaimed result misses %s: %s", want, customer)
+		}
+	}
+	for _, leak := range []string{"SML-003749", "Trần Văn B", "Chương Mỹ", "thong_tin", "ma_don"} {
+		if strings.Contains(string(customer), leak) {
+			t.Errorf("unclaimed result shows %q: %s", leak, customer)
+		}
+	}
+	staff, _ := json.Marshal(shipmentLookupResult(found, 14, true, true, shipmentLookupArgs{Search: "GAPBLXAE"}))
+	if !strings.Contains(string(staff), `"chua_gan_khach":true`) || !strings.Contains(string(staff), "Trần Văn B") {
+		t.Errorf("staff see the loose parcel in full: %s", staff)
+	}
+}
+
+func TestShipmentStaffToolsRefuseOutsideTheirScope(t *testing.T) {
+	visible := shipmentToolVisible
+	t.Cleanup(func() { shipmentToolVisible = visible })
+	shipmentToolVisible = func(string) bool { return true }
+	grant := func(tier string, resources ...string) *engine.GroupPermissionContext {
+		granted := make([]engine.ResourcePermission, 0, len(resources))
+		for _, resource := range resources {
+			granted = append(granted, engine.ResourcePermission{Resource: resource, IsEnabled: true, ScopeType: "all"})
+		}
+		return &engine.GroupPermissionContext{TenantID: stockFixtureTenant, AgentType: tier, Groups: []engine.GroupPermission{{
+			GroupID: "private_bot", Resources: granted,
+		}}}
+	}
+	writer := func(tier string, enabled bool) *engine.GroupPermissionContext {
+		if !enabled {
+			return grant(tier)
+		}
+		return grant(tier, "orders", resourceOrderUpdate)
+	}
+	call := func(permissions *engine.GroupPermissionContext, name string, args map[string]any) string {
+		raw := map[string]json.RawMessage{}
+		for key, value := range args {
+			raw[key], _ = json.Marshal(value)
+		}
+		body, _ := json.Marshal(handleShipmentStaffTool(t.Context(), stockFixtureTenant, permissions, name, raw))
+		return string(body)
+	}
+	for _, name := range []string{agents.ToolAssignShipment, agents.ToolDraftShipment} {
+		if got := call(writer(agents.TierPublic, true), name, map[string]any{"code": "GS1"}); !strings.Contains(got, "forbidden_token") {
+			t.Errorf("%s ran on a customer turn: %s", name, got)
+		}
+		if got := call(writer(agents.TierPrivate, false), name, map[string]any{"code": "GS1"}); !strings.Contains(got, "forbidden_scope") {
+			t.Errorf("%s ran without order write access: %s", name, got)
+		}
+	}
+	if got := call(writer(agents.TierPrivate, true), agents.ToolAssignShipment, map[string]any{"code": "GS1", "extra": 1}); !strings.Contains(got, "invalid_arguments") {
+		t.Errorf("unknown argument accepted: %s", got)
+	}
+	// Reading orders is not changing them: the assignment needs the update grant.
+	if got := call(grant(agents.TierPrivate, "orders"), agents.ToolAssignShipment, map[string]any{"code": "GS1"}); !strings.Contains(got, "forbidden_scope") {
+		t.Errorf("assigned with read access only: %s", got)
+	}
+	// A preview turn (dry run, Internbot draft) never saves an assignment.
+	for _, preview := range []func(*engine.GroupPermissionContext){
+		func(p *engine.GroupPermissionContext) { p.DryRun = true },
+		func(p *engine.GroupPermissionContext) { p.Simulate = true },
+		func(p *engine.GroupPermissionContext) { p.TurnID = internbotERPReadPrefix + "turn" },
+	} {
+		permissions := writer(agents.TierPrivate, true)
+		preview(permissions)
+		if got := call(permissions, agents.ToolAssignShipment, map[string]any{"code": "GS1"}); !strings.Contains(got, "dry_run") {
+			t.Errorf("assigned in a preview turn: %s", got)
+		}
+		turn := mcpTurn{permissions: permissions}
+		if refused := turn.refuse(agents.ToolAssignShipment); !strings.Contains(refused, "dry_run") {
+			t.Errorf("preview turn may call the assignment: %q", refused)
+		}
+		for _, tool := range turn.filter(shipmentStaffMCPTools(stockFixtureTenant)) {
+			if tool.Name == agents.ToolAssignShipment {
+				t.Error("preview turn lists the assignment")
+			}
+		}
+	}
+	got := call(writer(agents.TierPrivate, true), agents.ToolDraftShipment, map[string]any{
+		"customer_code": "KH1", "recipient": map[string]any{"name": "Chị Lan"}, "parcel": map[string]any{"weight_grams": 800},
+	})
+	for _, want := range []string{"need_more", "order_reference", "recipient.phone", "parcel.description"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("draft without the required fields: %s", got)
+		}
+	}
+	shipmentToolVisible = func(string) bool { return false }
+	if got := call(writer(agents.TierPrivate, true), agents.ToolDraftShipment, nil); !strings.Contains(got, "shipping_unavailable") {
+		t.Errorf("tool ran with shipping off: %s", got)
 	}
 }

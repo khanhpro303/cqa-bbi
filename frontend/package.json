@@ -13,6 +13,7 @@
     "axios": "^1.13.6",
     "chart.js": "^4.5.1",
     "dompurify": "^3.5.1",
+    "html-to-image": "1.11.13",
     "leaflet": "1.9.4",
     "marked": "^18.4.2",
     "pinia": "^3.0.4",

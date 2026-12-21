@@ -99,7 +99,19 @@
         >
           {{ t('dropship_action_unregister_webhook') }}
         </v-btn>
+        <v-btn
+          v-if="has('sync_shipments')"
+          variant="tonal"
+          prepend-icon="mdi-cloud-sync-outline"
+          :title="t('dropship_sync_hint')"
+          :disabled="!connection.configured || unsaved || !!busy"
+          :loading="busy === 'sync_shipments'"
+          @click="run('sync_shipments')"
+        >
+          {{ t('dropship_action_sync_shipments') }}
+        </v-btn>
       </div>
+      <p v-if="has('sync_shipments') && connection.configured" class="text-caption text-medium-emphasis mt-1 mb-0">{{ t('dropship_sync_hint') }}</p>
 
       <p v-if="unsaved && profile.actions.length" class="text-caption text-warning mt-2 mb-0">{{ t('dropship_save_before_action') }}</p>
 

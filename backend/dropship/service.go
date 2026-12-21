@@ -462,23 +462,9 @@ func sourceLocated(a *Address) bool {
 	return locationCode.MatchString(a.ProvinceCode) && locationCode.MatchString(a.WardCode) && strings.TrimSpace(a.DistrictCode) == ""
 }
 
+// List is Find by reference alone.
 func (s *Service) List(ctx context.Context, tenant, reference string) ([]models.DropshipShipment, error) {
-	rows := make([]models.DropshipShipment, 0)
-	reference = strings.TrimSpace(reference)
-	if len(reference) > 100 {
-		return rows, errInvalid
-	}
-	query := s.DB.WithContext(ctx).Where("tenant_id = ?", tenant)
-	limit := 250
-	if reference != "" {
-		query = query.Where(
-			"order_code = ? OR order_reference = ? OR client_ref = ? OR carrier_reference = ? OR carrier_code = ? OR tracking_code = ?",
-			reference, reference, reference, reference, reference, reference,
-		)
-		limit = 25
-	}
-	err := query.Order("created_at DESC, id DESC").Limit(limit).Find(&rows).Error
-	return rows, err
+	return s.Find(ctx, tenant, ShipmentFilter{Reference: reference})
 }
 
 // TenantConnected reports a tenant that has saved a carrier connection. Like
