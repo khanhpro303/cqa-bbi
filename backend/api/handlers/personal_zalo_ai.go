@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -78,7 +79,7 @@ func personalZaloAgentPlan(ctx context.Context, req personalZaloChatbotRequest, 
 	// agent joins the agents the channel's coordinator picks from.
 	if err == nil && tier == agents.TierPublic && identity.AgentType == "public" && plan.Mode != agents.ModeLegacy {
 		group := req.ThreadType == personalZaloThreadGroup
-		if salesPlan, ok := salesmissions.PlanForCustomer(ctx, req.TenantID, personalZaloIdentityCodes(req.TenantID, identity), group, plan); ok {
+		if salesPlan, ok := salesmissions.PlanForCustomer(ctx, req.TenantID, personalZaloIdentityCodes(req, identity), group, plan); ok {
 			log.Printf("[sales-missions] personal Zalo channel %s: sales agent joins (%s)", req.ChannelID, salesPlan.LogFields())
 			plan = salesPlan
 		}
@@ -109,15 +110,20 @@ func (ai personalZaloAI) runner(req personalZaloChatbotRequest, identity persona
 }
 
 // personalZaloIdentityCodes are the mã KH a verified personal Zalo turn acts
-// for: the CRM group's codes for a linked group chat, else the customer's.
-func personalZaloIdentityCodes(tenantID string, identity personalZaloERPIdentity) []string {
+// for: in a linked group chat, the codes the shared group policy gave the
+// turn when it arrived (req.groupAccess, as its ERP grant), never a read of
+// its own; else the customer's.
+func personalZaloIdentityCodes(req personalZaloChatbotRequest, identity personalZaloERPIdentity) []string {
 	if identity.CRMGroupID != "" {
-		return db.GetGroupCustomerCodes(tenantID, []string{identity.CRMGroupID})
+		if a := req.groupAccess; a != nil && a.CRMGroupID == identity.CRMGroupID {
+			return slices.Clone(a.CustomerCodes)
+		}
+		return nil
 	}
 	if identity.Customer.ID == "" {
 		return nil
 	}
-	return db.GetZaloCustomerCodes(tenantID, identity.Customer.ID, identity.Customer.CustomerCode)
+	return db.GetZaloCustomerCodes(req.TenantID, identity.Customer.ID, identity.Customer.CustomerCode)
 }
 
 // routePersonalZaloAgent lets the channel's coordinator pick the agent for a

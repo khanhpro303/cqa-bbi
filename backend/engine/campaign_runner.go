@@ -209,7 +209,13 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 	default:
 		content, attachmentIDs := pickContent(b.content, b.attachmentIDs, b.reminderContent,
 			segmentHasSuccessfulRun(b.tenantID, seg.ID))
-		if b.guard(ctx, ActionCampaignBroadcast, group, db.GetGroupCustomerCodes(b.tenantID, []string{group.ID}), content) {
+		codes, codesErr := db.ReadGroupCustomerCodes(ctx, b.tenantID, []string{group.ID})
+		if codesErr != nil {
+			// The guard must see the group's real codes: nothing is sent.
+			run.Status, run.FailCount, run.ErrorMessage = "error", 1, "group_customer_code_unavailable"
+			break
+		}
+		if b.guard(ctx, ActionCampaignBroadcast, group, codes, content) {
 			run.Status = "skipped"
 			break
 		}

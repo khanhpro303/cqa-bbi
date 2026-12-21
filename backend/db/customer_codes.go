@@ -61,16 +61,11 @@ func GetZaloCustomerCodes(tenantID, zaloCustomerID, fallback string) []string {
 	return nil
 }
 
-// GetGroupCustomerCodes returns every customer code assigned to the given CRM
-// groups, falling back to each group's primary CRMGroup.CustomerCode when the
-// join table is empty for that group. De-duplicated and sorted for determinism.
-func GetGroupCustomerCodes(tenantID string, groupIDs []string) []string {
-	out, _ := ReadGroupCustomerCodes(context.Background(), tenantID, groupIDs)
-	return out
-}
-
-// ReadGroupCustomerCodes is GetGroupCustomerCodes for a caller that decides
-// a permission on the result: an unread table is an error, not "no codes".
+// ReadGroupCustomerCodes returns every customer code assigned to the given
+// CRM groups, falling back to each group's primary CRMGroup.CustomerCode when
+// the join table is empty for that group. De-duplicated and sorted for
+// determinism. An unread table is an error, never "no codes": there is no
+// variant that drops it.
 func ReadGroupCustomerCodes(ctx context.Context, tenantID string, groupIDs []string) ([]string, error) {
 	if len(groupIDs) == 0 {
 		return nil, nil

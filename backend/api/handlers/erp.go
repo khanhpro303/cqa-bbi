@@ -2114,7 +2114,11 @@ func resolveOwnCustomerCodes(permCtx *engine.GroupPermissionContext, tenantID st
 	for _, grp := range permCtx.Groups {
 		groupIDs = append(groupIDs, grp.GroupID)
 	}
-	return db.GetGroupCustomerCodes(tenantID, groupIDs)
+	// Known debt, left to the ERP scope rework (user decision, 2026-12-21):
+	// an unread code list still reads as "no own codes" here. Every other
+	// caller of the group code read reports the error.
+	codes, _ := db.ReadGroupCustomerCodes(context.Background(), tenantID, groupIDs)
+	return codes
 }
 
 // ownCustomerCodesLeading reduces resolveOwnCustomerCodes to bare leading codes

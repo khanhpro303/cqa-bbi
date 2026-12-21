@@ -248,7 +248,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	// not drafted at all.
 	var smallTalk workers.DirectSmallTalkResult
 	if !linked && req.ThreadType == personalZaloThreadUser && !requestedHandover && identity.AgentType == agents.TierPublic &&
-		!salesmissions.Negotiating(ctx, req.TenantID, personalZaloIdentityCodes(req.TenantID, identity)) {
+		!salesmissions.Negotiating(ctx, req.TenantID, personalZaloIdentityCodes(req, identity)) {
 		session, err := parsePersonalZaloSessionConfig(channel, ai.cfg)
 		if err != nil {
 			return http.StatusServiceUnavailable

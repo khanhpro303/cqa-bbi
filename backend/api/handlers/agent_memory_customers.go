@@ -272,7 +272,7 @@ func findMemoryCustomers(ctx context.Context, p *engine.GroupPermissionContext, 
 }
 
 // attachMemoryGroupCodes fills each group's customer codes (its own code
-// when it has no list, as db.GetGroupCustomerCodes) and whether the staff
+// when it has no list, as db.ReadGroupCustomerCodes) and whether the staff
 // member looks after it.
 func attachMemoryGroupCodes(ctx context.Context, tenantID string, groups []memoryGroupRow, yours []string) error {
 	if len(groups) == 0 {

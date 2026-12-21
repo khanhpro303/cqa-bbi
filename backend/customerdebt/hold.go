@@ -192,7 +192,7 @@ func CheckHoldFresh(ctx context.Context, database *gorm.DB, tenantID, encryption
 func checkCreationHold(ctx context.Context, database *gorm.DB, tenantID, encryptionKey, customerCode string, useCache bool) (Hold, error) {
 	settings, err := holdLoadSettings(ctx, database, tenantID)
 	if err != nil {
-		return holdFailure(tenantID, HoldModeOff, err)
+		return holdFailure(tenantID, HoldModeOff, fmt.Errorf("%w: %w", ErrHoldSettingsUnavailable, err))
 	}
 	hold := Hold{Mode: settings.Mode, Reason: HoldReasonOff}
 	if settings.Mode == HoldModeOff {
@@ -374,6 +374,11 @@ func normalizeHoldSettings(settings HoldSettings) HoldSettings {
 	settings.ExemptCustomerCodes = codes
 	return settings
 }
+
+// ErrHoldSettingsUnavailable: the tenant's debt-hold settings could not be
+// read, so whether the rule is on is unknown. Its Hold says Off only because
+// it has to say something: a caller must not read it as "the rule is off".
+var ErrHoldSettingsUnavailable = errors.New("debt-hold settings unavailable")
 
 func holdFailure(tenantID, mode string, err error) (Hold, error) {
 	hold := Hold{Mode: mode, Reason: HoldReasonERPError}

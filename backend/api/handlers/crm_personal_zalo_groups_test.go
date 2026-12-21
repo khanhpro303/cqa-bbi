@@ -93,7 +93,7 @@ func TestCRMLinksPersonalZaloGroupOnceByZaloIDMySQL(t *testing.T) {
 	if err := database.Where("tenant_id = ? AND zalo_group_id = ?", tenant, "9001").Take(&group).Error; err != nil {
 		t.Fatal(err)
 	}
-	if group.CustomerCode != "S042" || len(db.GetGroupCustomerCodes(tenant, []string{group.ID})) != 2 {
+	if group.CustomerCode != "S042" || len(groupCodesForTest(t, tenant, []string{group.ID})) != 2 {
 		t.Fatalf("wrong customer identity: %+v", group)
 	}
 	for _, test := range []struct {
@@ -250,7 +250,7 @@ func TestCRMDiscoversPersonalZaloGroupsWithoutMessagesMySQL(t *testing.T) {
 		`{"name":"Nhóm chưa phân loại","channel_id":"personal-a","personal_zalo_group_id":"9007"}`, http.StatusCreated)
 	var internal models.CRMGroup
 	if err := database.Where("tenant_id = ? AND zalo_group_id = ?", tenant, "9006").Take(&internal).Error; err != nil ||
-		!internal.BotInternal || internal.CustomerCode != "" || len(db.GetGroupCustomerCodes(tenant, []string{internal.ID})) != 0 {
+		!internal.BotInternal || internal.CustomerCode != "" || len(groupCodesForTest(t, tenant, []string{internal.ID})) != 0 {
 		t.Fatalf("internal group classification was not saved exclusively: %+v, %v", internal, err)
 	}
 	request(http.MethodPut, "/groups/"+internal.ID, "admin",
@@ -267,4 +267,15 @@ func TestCRMDiscoversPersonalZaloGroupsWithoutMessagesMySQL(t *testing.T) {
 			t.Fatalf("discovery created %d records in %T: %v", count, model, err)
 		}
 	}
+}
+
+// groupCodesForTest reads a CRM group's codes for a test that expects the
+// read to work.
+func groupCodesForTest(t *testing.T, tenantID string, groupIDs []string) []string {
+	t.Helper()
+	codes, err := db.ReadGroupCustomerCodes(t.Context(), tenantID, groupIDs)
+	if err != nil {
+		t.Fatalf("read group customer codes: %v", err)
+	}
+	return codes
 }

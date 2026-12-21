@@ -963,8 +963,16 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			isWhitelisted = groupAccess.Staff
 			if whitelistRec.ID != groupAccess.StaffID {
 				whitelistRec = models.ZaloWhitelist{}
-				if isWhitelisted && db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", groupAccess.StaffID, matchedChannel.TenantID).Take(&whitelistRec).Error != nil {
-					return nil
+				if isWhitelisted {
+					err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", groupAccess.StaffID, matchedChannel.TenantID).Take(&whitelistRec).Error
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						// The staff record went away since the policy matched it.
+						return nil
+					}
+					if err != nil {
+						// Nothing was sent yet: retry rather than drop the turn.
+						return fmt.Errorf("load the Zalo OA group staff record: %w", err)
+					}
 				}
 			}
 			// Whoever is not staff writes as this group's customer, verified
@@ -1682,10 +1690,19 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// has expired. Interactive replies and explicit bot/session commands keep
 		// their specialized handling below. Collected turns retain their session
 		// fence above, so a delayed flush cannot update work from a stale session.
-		if liveHandoverEligible && !explicitCustomerStaffRequest && len(payload.ResolvedReplies) > 0 && !(botAccountMentioned && userText == "") &&
+		durableReply := liveHandoverEligible && !explicitCustomerStaffRequest && len(payload.ResolvedReplies) > 0 && !(botAccountMentioned && userText == "") &&
 			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
-			!zaloTurnHasInteractiveState(ctx, workKey, userText) &&
-			!isPendingZaloOrderReply(ctx, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, activeSessionID != "") {
+			!zaloTurnHasInteractiveState(ctx, workKey, userText)
+		if durableReply {
+			// A reply to the chat's order draft is not durable work. Whether
+			// there is one is unknown on a database error: retry the turn.
+			orderReply, err := isPendingZaloOrderReply(ctx, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, activeSessionID != "")
+			if err != nil {
+				return err
+			}
+			durableReply = !orderReply
+		}
+		if durableReply {
 			matched, outcomes, err := recordZaloOADurableReplyWork(ctx, *matchedChannel, matchedGroup.ZaloGroupID, memSenderName,
 				payload, nativeMentions, workAttachments)
 			for _, outcome := range outcomes {
@@ -1743,7 +1760,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			// reopening the bot or giving the sender access to other tools.
 			if (isCustomer || isWhitelisted) && orderactions.ParseShortReply(messageText) != orderactions.ReplyNone &&
 				!matchesSessionKeyword(userText, meta.SessionEndKeyword) {
-				if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, *matchedChannel, groupAccess, mayConfirmHandoverNote, mayConfirmOrderApproval); handled {
+				// An error before the draft was read (handled false) retries the turn.
+				if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, *matchedChannel, groupAccess, mayConfirmHandoverNote, mayConfirmOrderApproval); handled || err != nil {
 					return err
 				}
 			}
@@ -1996,7 +2014,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		})
 		stockQuantityFollowup := stockQuantityReply && followsStockQuantityQuestion(history())
 		if !stockQuantityFollowup {
-			if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, *matchedChannel, groupAccess, mayConfirmHandoverNote, mayConfirmOrderApproval); handled {
+			handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, *matchedChannel, groupAccess, mayConfirmHandoverNote, mayConfirmOrderApproval)
+			if !handled && err != nil {
+				// The draft could not be read: nothing was sent, retry the turn.
+				return err
+			}
+			if handled {
 				if casualBudgetActive(ctx) {
 					engine.ResetCasualStreak(ctx, workKey)
 				}
@@ -3375,7 +3398,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		if permCtx.Retry && permCtx.CartTurn != nil {
 			if cart, _, open := orderactions.OpenCart(ctx, matchedChannel.TenantID, workKey); open && cart.CheckoutTurnID == permCtx.CartTurn.ID {
-				if draft, pending := orderactions.Pending(ctx, matchedChannel.TenantID, workKey); pending && draft.ID == cart.DraftID &&
+				draft, pending, err := orderactions.Pending(ctx, matchedChannel.TenantID, workKey)
+				if err != nil {
+					// Before the model runs: retry instead of drafting the cart again.
+					return err
+				}
+				if pending && draft.ID == cart.DraftID &&
 					draft.ZaloUserID == payload.Sender.ID && draft.ZaloGroupID == matchedGroup.ZaloGroupID && retryCartConfirmation(ctx, draft.ID) {
 					return deliverOAOrderDraftFallback(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, draft.Summary, draft)
 				}
@@ -3638,8 +3666,13 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			case undelivered != "":
 				var confirmation *models.OrderAction
 				if orderactions.UsesShortConfirmation(undelivered) {
-					if draft, ok := orderactions.Pending(ctx, matchedChannel.TenantID, workKey); ok &&
-						draft.Summary == undelivered && draft.ZaloUserID == payload.Sender.ID && draft.ZaloGroupID == matchedGroup.ZaloGroupID {
+					draft, ok, err := orderactions.Pending(ctx, matchedChannel.TenantID, workKey)
+					if err != nil {
+						// The model has run and its receipt is taken: a retry
+						// would run the turn twice. Send nothing.
+						return fmt.Errorf("check the undelivered order draft: %w: %w", err, asynq.SkipRetry)
+					}
+					if ok && draft.Summary == undelivered && draft.ZaloUserID == payload.Sender.ID && draft.ZaloGroupID == matchedGroup.ZaloGroupID {
 						confirmation = draft
 					} else {
 						log.Printf("[order_draft] fallback confirmation is no longer current")
@@ -4012,7 +4045,7 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 			return fmt.Errorf("failed to get session TTL: %w", err)
 		}
 
-		if ttl > 65*time.Second {
+		if ttl > zaloOAIdleCloseWindow {
 			log.Printf("[worker] session %s was extended (remaining TTL: %v), skipping timeout", payload.SessionID, ttl)
 			return nil
 		}
@@ -4041,6 +4074,18 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 			if err != nil {
 				return fmt.Errorf("load Zalo OA channel for session timeout: %w", err)
 			}
+		}
+
+		// The customer may have written while the checks above ran. Close the
+		// session only if it is still this one and still idle, in one Redis
+		// step, so a session that was just extended is never torn down.
+		closed, err := closeIdleZaloOASession(ctx, payload.SessionKey, payload.SessionID)
+		if err != nil {
+			return fmt.Errorf("close the idle Zalo OA session: %w", err)
+		}
+		if !closed {
+			log.Printf("[worker] session %s changed before its idle close, skipping timeout", payload.SessionID)
+			return nil
 		}
 
 		// Close the session: delete the session key AND every sidecar flow-state
@@ -4084,13 +4129,33 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 
 		adapter := zalotoken.NewAdapter(ch.ID, zaloCreds, cfg.EncryptionKey)
 
+		// The goodbye belongs to the session it closed. Asked right before
+		// the send, and again before a resend after a token refresh.
+		still := func(ctx context.Context) (bool, error) {
+			return zaloOAGoodbyeStillWanted(ctx, payload)
+		}
+		if wanted, err := still(ctx); err != nil || !wanted {
+			if err != nil {
+				// The session is already closed, so a retry would find
+				// nothing to close: the goodbye is dropped, not sent unchecked.
+				return fmt.Errorf("recheck the Zalo OA idle goodbye: %w: %w", err, asynq.SkipRetry)
+			}
+			log.Printf("[worker] session %s: the chat moved on, idle goodbye not sent", payload.SessionID)
+			return nil
+		}
+		sendCtx := channels.WithSendRecheck(ctx, still)
+
 		var sendErr error
 		if payload.ZaloGroupID != "" {
-			sendErr = adapter.SendGroupMessage(ctx, payload.ZaloGroupID, timeoutMsg)
+			sendErr = adapter.SendGroupMessage(sendCtx, payload.ZaloGroupID, timeoutMsg)
 		} else {
-			sendErr = adapter.SendMessage(ctx, payload.ZaloUserID, timeoutMsg)
+			sendErr = adapter.SendMessage(sendCtx, payload.ZaloUserID, timeoutMsg)
 		}
 
+		if errors.Is(sendErr, channels.ErrSendNoLongerAllowed) {
+			log.Printf("[worker] session %s: the chat moved on during the send, idle goodbye dropped", payload.SessionID)
+			return nil
+		}
 		if sendErr != nil {
 			log.Printf("[worker] failed to send session timeout message: %v", sendErr)
 			return sendErr
@@ -4959,10 +5024,59 @@ func getProductsByWebNameFromCache(ctx context.Context, tenantID, webName string
 	return results, nil
 }
 
+// closeIdleZaloOASessionScript deletes the session key only while it still
+// holds this session and has not been extended past the timeout window.
+var closeIdleZaloOASessionScript = redis.NewScript(`
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+	return 0
+end
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl > tonumber(ARGV[2]) then
+	return 0
+end
+return redis.call('DEL', KEYS[1])
+`)
+
+// zaloOAIdleCloseWindow: a session with more time left than this was
+// extended by a newer message and is not idle.
+const zaloOAIdleCloseWindow = 65 * time.Second
+
+// closeIdleZaloOASession reports whether it closed the session.
+func closeIdleZaloOASession(ctx context.Context, sessionKey, sessionID string) (bool, error) {
+	n, err := closeIdleZaloOASessionScript.Run(ctx, db.RedisClient, []string{sessionKey}, sessionID, zaloOAIdleCloseWindow.Milliseconds()).Int()
+	return n == 1, err
+}
+
+// zaloOAGoodbyeStillWanted: no newer session started in the chat since the
+// idle close, and a group still admits the sender as its customer. A Redis
+// or database error is returned as such.
+func zaloOAGoodbyeStillWanted(ctx context.Context, payload SessionTimeoutPayload) (bool, error) {
+	_, err := db.RedisClient.Get(ctx, payload.SessionKey).Result()
+	if err == nil {
+		return false, nil
+	}
+	if !errors.Is(err, redis.Nil) {
+		return false, err
+	}
+	if payload.ZaloGroupID == "" {
+		return true, nil
+	}
+	_, allowed, err := currentOAGroupTimeoutAccess(ctx, payload)
+	return allowed, err
+}
+
+// currentOAGroupTimeoutAccess: whether the group's idle goodbye may still be
+// sent. A channel that is gone or off closes the session quietly; a database
+// error is returned as such, so the timeout is retried before anything is
+// torn down.
 func currentOAGroupTimeoutAccess(ctx context.Context, payload SessionTimeoutPayload) (models.Channel, bool, error) {
 	var ch models.Channel
-	if err := db.DB.WithContext(ctx).Where("id = ? AND channel_type = ? AND is_active = true", payload.ChannelID, "zalo_oa").First(&ch).Error; err != nil {
+	err := db.DB.WithContext(ctx).Where("id = ? AND channel_type = ? AND is_active = true", payload.ChannelID, "zalo_oa").First(&ch).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return ch, false, nil
+	}
+	if err != nil {
+		return ch, false, err
 	}
 	latest, enabled, err := engine.CurrentZaloGroupChannel(ctx, ch, payload.ZaloGroupID)
 	if err != nil || !enabled {

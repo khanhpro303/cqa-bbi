@@ -237,14 +237,14 @@ func TestUnreadableAuthorityNeverRevivesAReplacedDraft(t *testing.T) {
 	if writer.calls != 0 || status(t, claimed.ID) != StatusSuperseded {
 		t.Fatalf("replaced draft: writes=%d status=%s", writer.calls, status(t, claimed.ID))
 	}
-	if pending, ok := Pending(ctx, "tenant", "zalo_session:c:u"); !ok || pending.ID != newer.ID {
-		t.Fatalf("pending draft = %+v %v, want the newer one", pending, ok)
+	if pending, ok, err := Pending(ctx, "tenant", "zalo_session:c:u"); err != nil || !ok || pending.ID != newer.ID {
+		t.Fatalf("pending draft = %+v %v %v, want the newer one", pending, ok, err)
 	}
 	if !Decline(ctx, newer.ID, "u") {
 		t.Fatal("decline the newer draft")
 	}
-	if pending, ok := Pending(ctx, "tenant", "zalo_session:c:u"); ok {
-		t.Fatalf("a replaced draft is pending again: %+v", pending)
+	if pending, ok, err := Pending(ctx, "tenant", "zalo_session:c:u"); err != nil || ok {
+		t.Fatalf("a replaced draft is pending again: %+v %v", pending, err)
 	}
 	if _, err := Commit(ctx, claimed.ID, "u", writer, allowCommit); !errors.Is(err, ErrNotClaimable) || writer.calls != 0 {
 		t.Fatalf("replaced draft confirmed: %v writes=%d", err, writer.calls)
@@ -289,11 +289,11 @@ func TestSaveSupersedesAndExpiry(t *testing.T) {
 	if status(t, first.ID) != StatusSuperseded {
 		t.Errorf("older draft should be superseded, got %s", status(t, first.ID))
 	}
-	if pending, ok := Pending(context.Background(), "tenant", "zalo_session:c:u"); !ok || pending.ID != second.ID {
-		t.Errorf("pending draft = %+v %v", pending, ok)
+	if pending, ok, err := Pending(context.Background(), "tenant", "zalo_session:c:u"); err != nil || !ok || pending.ID != second.ID {
+		t.Errorf("pending draft = %+v %v %v", pending, ok, err)
 	}
 	db.DB.Model(&models.OrderAction{}).Where("id = ?", second.ID).Update("expires_at", time.Now().Add(-time.Minute))
-	if _, ok := Pending(context.Background(), "tenant", "zalo_session:c:u"); ok {
+	if _, ok, err := Pending(context.Background(), "tenant", "zalo_session:c:u"); err != nil || ok {
 		t.Error("expired draft must not be pending")
 	}
 	if _, err := Commit(context.Background(), second.ID, "u", &fakeWriter{}, allowCommit); !errors.Is(err, ErrNotClaimable) {
@@ -409,5 +409,22 @@ func TestSweptCommitClosesItsCart(t *testing.T) {
 	}
 	if status(t, action.ID) != StatusUnknown {
 		t.Fatalf("draft %s", status(t, action.ID))
+	}
+}
+
+// Unreadable debt-hold settings are not "the rule is off": nothing is
+// written and the draft is handed back for the next confirmation.
+func TestCommitHandsBackWhenDebtHoldSettingsAreUnreadable(t *testing.T) {
+	testDatabase(t)
+	action := draft(t, KindCreate)
+	if err := db.DB.Migrator().DropTable(&models.AppSetting{}); err != nil {
+		t.Fatal(err)
+	}
+	writer := &fakeWriter{response: `{"code":200,"message":"Success","data":{"id":25460,"MA_HOA_DON":"CQA-260101-ABCDEF"}}`}
+	if _, err := Commit(context.Background(), action.ID, "u", writer, allowCommit); !errors.Is(err, ErrHandedBack) {
+		t.Fatalf("commit with unreadable settings: %v", err)
+	}
+	if writer.calls != 0 || status(t, action.ID) != StatusPending {
+		t.Fatalf("writes=%d status=%s, want nothing written and the draft pending", writer.calls, status(t, action.ID))
 	}
 }

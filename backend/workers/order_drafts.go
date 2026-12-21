@@ -92,24 +92,24 @@ func readOAOrderPaymentReport(ctx context.Context, chat orderactions.PaymentRepo
 
 // isPendingZaloOrderReply leaves eligible order replies on their existing
 // route. It only reads state and cannot authorize a confirmation.
-func isPendingZaloOrderReply(ctx context.Context, tenantID, workKey, groupID string, payload ZaloWebhookPayload, hasSession bool) bool {
+func isPendingZaloOrderReply(ctx context.Context, tenantID, workKey, groupID string, payload ZaloWebhookPayload, hasSession bool) (bool, error) {
 	at := orderDraftReplyTime(payload, groupID)
 	if at.IsZero() {
-		return false
+		return false, nil
 	}
 	text := strings.TrimSpace(payload.Message.Text)
 	short, legacy := orderactions.ParseShortReply(text), orderactions.ParseReply(text)
 	if short == orderactions.ReplyNone && (!hasSession || legacy == orderactions.ReplyNone) {
-		return false
+		return false, nil
 	}
-	draft, ok := orderactions.Pending(ctx, tenantID, workKey)
-	if !ok || draft.ZaloUserID != payload.Sender.ID || draft.ZaloGroupID != groupID || at.Before(draft.CreatedAt) {
-		return false
+	draft, ok, err := orderactions.Pending(ctx, tenantID, workKey)
+	if err != nil || !ok || draft.ZaloUserID != payload.Sender.ID || draft.ZaloGroupID != groupID || at.Before(draft.CreatedAt) {
+		return false, err
 	}
 	if orderactions.UsesShortConfirmation(draft.Summary) {
-		return short != orderactions.ReplyNone
+		return short != orderactions.ReplyNone, nil
 	}
-	return legacy != orderactions.ReplyNone
+	return legacy != orderactions.ReplyNone, nil
 }
 
 // handleOrderDraftReply runs before the intent classifier. New drafts accept
@@ -122,7 +122,11 @@ func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *cha
 	if at.IsZero() || (short == orderactions.ReplyNone && legacy == orderactions.ReplyNone) {
 		return false, nil
 	}
-	draft, ok := orderactions.Pending(ctx, tenantID, workKey)
+	draft, ok, err := orderactions.Pending(ctx, tenantID, workKey)
+	if err != nil {
+		// Nothing was sent or written yet: the turn is retried.
+		return false, err
+	}
 	if !ok || draft.ZaloUserID != senderID || draft.ZaloGroupID != zaloGroupID || at.Before(draft.CreatedAt) {
 		return false, nil
 	}

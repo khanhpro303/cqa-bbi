@@ -91,9 +91,9 @@ func (f memoryFixture) turn(staffID, userID string) *engine.GroupPermissionConte
 
 func (f memoryFixture) viewer(t *testing.T, staffID, userID string) Viewer {
 	t.Helper()
-	v, ok := ViewerForTurn(context.Background(), f.turn(staffID, userID))
-	if !ok {
-		t.Fatal("no viewer for a staff turn")
+	v, ok, err := ViewerForTurn(context.Background(), f.turn(staffID, userID))
+	if err != nil || !ok {
+		t.Fatalf("no viewer for a staff turn: %v", err)
 	}
 	return v
 }
@@ -320,10 +320,10 @@ func TestCompanyMemoriesNeedAIConfiguration(t *testing.T) {
 	if err := db.DB.Where("tenant_id = ? AND user_id = ?", f.tenantID, f.adminUser).Delete(&models.UserTenant{}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if gone, ok := ViewerForTurn(ctx, f.turn(f.adminStaff, f.adminUser)); ok {
+	if gone, ok, _ := ViewerForTurn(ctx, f.turn(f.adminStaff, f.adminUser)); ok {
 		t.Fatalf("former member still has a memory viewer: %+v", gone)
 	}
-	if gone, ok := ViewerForTurn(ctx, f.turn(f.adminStaff, "")); ok {
+	if gone, ok, _ := ViewerForTurn(ctx, f.turn(f.adminStaff, "")); ok {
 		t.Fatalf("former member still has a memory viewer through the whitelist: %+v", gone)
 	}
 }
@@ -361,7 +361,7 @@ func TestCompanyCustomerMemoriesFollowCustomerReach(t *testing.T) {
 	// ERP grant limited to his own customers.
 	turn := f.turn(f.memberStaff, f.memberUser)
 	turn.Groups = []engine.GroupPermission{{GroupID: "private_bot", Resources: []engine.ResourcePermission{{Resource: "customers", IsEnabled: true, ScopeType: "own"}}}}
-	nam, _ := ViewerForTurn(ctx, turn)
+	nam, _, _ := ViewerForTurn(ctx, turn)
 	seen, err := Visible(ctx, nam)
 	if err != nil {
 		t.Fatal(err)
@@ -379,7 +379,7 @@ func TestCompanyCustomerMemoriesFollowCustomerReach(t *testing.T) {
 	if err := db.DB.Delete(&models.CRMGroup{ID: f.groupID}).Error; err != nil {
 		t.Fatal(err)
 	}
-	archived, _ := ViewerForTurn(ctx, turn)
+	archived, _, _ := ViewerForTurn(ctx, turn)
 	if archived.Customers.Allows([]string{"S084"}) {
 		t.Fatal("archived CRM group still grants customer reach")
 	}
@@ -398,14 +398,14 @@ func TestCompanyCustomerMemoriesFollowCustomerReach(t *testing.T) {
 		Update("permissions", `{"crm":"r"}`).Error; err != nil {
 		t.Fatal(err)
 	}
-	nam, _ = ViewerForTurn(ctx, turn)
+	nam, _, _ = ViewerForTurn(ctx, turn)
 	if seen, _ := Visible(ctx, nam); !ids(seen)[other.Memory.ID] || !ids(seen)[mixed.Memory.ID] {
 		t.Fatal("CRM read sees every company customer memory")
 	}
 	if err := db.DB.Model(&models.ZaloWhitelist{}).Where("id = ?", f.memberStaff).Update("status", "pending").Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := ViewerForTurn(ctx, turn); ok {
+	if _, ok, _ := ViewerForTurn(ctx, turn); ok {
 		t.Fatal("inactive staff record still authorizes a signed Zalo turn")
 	}
 }

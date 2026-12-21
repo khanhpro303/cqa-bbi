@@ -3,6 +3,7 @@ package orderactions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -24,6 +25,11 @@ const (
 
 func refreshCreateDebtHold(ctx context.Context, action *models.OrderAction, body map[string]any) error {
 	hold, err := customerdebt.CheckHoldFresh(ctx, db.DB, action.TenantID, os.Getenv("ENCRYPTION_KEY"), action.CustomerERPMA)
+	if errors.Is(err, customerdebt.ErrHoldSettingsUnavailable) {
+		// Whether the rule is on is unknown: the order is not written
+		// without it. Commit hands the draft back (nothing was written).
+		return err
+	}
 	if err != nil {
 		// A report failure must not carry the draft-time warning into the order.
 		hold.Blocked = false

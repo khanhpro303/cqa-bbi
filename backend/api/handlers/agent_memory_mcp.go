@@ -108,7 +108,12 @@ func handleAgentMemoryTool(ctx context.Context, tenantID string, p *engine.Group
 	if p == nil || p.TenantID != tenantID || !p.ToolAllowed(name) || p.AgentTaskID != "" {
 		return result(gin.H{"error": "forbidden_token"}, true)
 	}
-	viewer, ok := agentmemory.ViewerForTurn(ctx, p)
+	viewer, ok, err := agentmemory.ViewerForTurn(ctx, p)
+	if err != nil {
+		// Not a refusal: the person may use memory, it is just unreadable now.
+		log.Printf("[agent-memory] viewer for tenant %s: %v", tenantID, err)
+		return result(gin.H{"error": "memory_unavailable", "message": "Chưa đọc được trí nhớ lúc này. Vui lòng thử lại sau."}, true)
+	}
 	if !ok {
 		return result(gin.H{"error": "no_staff_identity",
 			"message": "Chỉ nhân viên đã xác thực chat 1:1 với trợ lý mới dùng được trí nhớ dài hạn."}, true)

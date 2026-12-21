@@ -632,7 +632,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		// the deal, and it opens the 1:1 session without the keyword, as on
 		// the OA.
 		negotiating := req.ThreadType == personalZaloThreadUser && identity.AgentType == agents.TierPublic &&
-			salesmissions.Negotiating(ctx, req.TenantID, personalZaloIdentityCodes(req.TenantID, identity))
+			salesmissions.Negotiating(ctx, req.TenantID, personalZaloIdentityCodes(req, identity))
 		if guest && !directSessionRequired {
 			turn = personalZaloTurn{RunFlow: true, FlowScope: personalZaloLegacyFlowScope(req)}
 		} else if directSessionRequired || !handover {

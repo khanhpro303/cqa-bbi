@@ -11,7 +11,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
@@ -142,10 +141,10 @@ func TestBulkLinkPersonalZaloGroupsMySQL(t *testing.T) {
 	if err := database.Where("tenant_id = ? AND zalo_group_id = ?", tenant, "9001").Take(&g).Error; err != nil || g.CustomerCode != "S062" || g.ChannelID != "personal-a" {
 		t.Fatalf("9001 group = %+v %v (code spelled as in ERP)", g, err)
 	}
-	if codes := db.GetGroupCustomerCodes(tenant, []string{g.ID}); !slices.Equal(codes, wantCodes) {
+	if codes := groupCodesForTest(t, tenant, []string{g.ID}); !slices.Equal(codes, wantCodes) {
 		t.Fatalf("9001 group codes = %v, want %v", codes, wantCodes)
 	}
-	if codes := db.GetGroupCustomerCodes(tenant, []string{out.Results[1].GroupID}); len(codes) != 2 {
+	if codes := groupCodesForTest(t, tenant, []string{out.Results[1].GroupID}); len(codes) != 2 {
 		t.Fatalf("roster group codes = %v", codes)
 	}
 	res = request(http.MethodGet, "/suggestions", "")

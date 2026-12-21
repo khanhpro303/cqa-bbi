@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm/clause"
@@ -82,6 +84,11 @@ func ConfirmReportedPayment(ctx context.Context, chat PaymentReportChat, code, e
 	}
 	key := paymentApprovalOfferKey(chat)
 	raw, err := db.RedisClient.Get(ctx, key).Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		// An unread offer is not "no offer": the customer is asked to try
+		// again, not to report the payment anew.
+		return PaymentCheckUnavailable, true
+	}
 	var offer paymentApprovalOffer
 	if err != nil || json.Unmarshal([]byte(raw), &offer) != nil || offer.ID == "" || !chat.SentAt.After(offer.OfferedAt) {
 		return paymentConfirmationUnavailable, true
@@ -91,7 +98,10 @@ func ConfirmReportedPayment(ctx context.Context, chat PaymentReportChat, code, e
 		return paymentConfirmationUnavailable, true
 	}
 	actions, err := findHeldPaymentOrders(ctx, chat, code)
-	if err != nil || len(actions) != 1 || actions[0].ID != choice.ActionID {
+	if err != nil {
+		return PaymentCheckUnavailable, true
+	}
+	if len(actions) != 1 || actions[0].ID != choice.ActionID {
 		return paymentConfirmationUnavailable, true
 	}
 	action := actions[0]
@@ -129,7 +139,11 @@ func ConfirmReportedPayment(ctx context.Context, chat PaymentReportChat, code, e
 	consumed, err := db.RedisClient.Eval(ctx,
 		`if redis.call("GET",KEYS[1]) == ARGV[1] then return redis.call("DEL",KEYS[1]) end return 0`,
 		[]string{key}, raw).Int()
-	if err != nil || consumed != 1 {
+	if err != nil {
+		// Whether the offer was consumed is unknown; nothing was written.
+		return PaymentCheckUnavailable, true
+	}
+	if consumed != 1 {
 		return paymentConfirmationUnavailable, true
 	}
 	reply, handedBack := commitPaymentApproval(ctx, chat, action, order.ID, order.Code, writer)
@@ -137,7 +151,11 @@ func ConfirmReportedPayment(ctx context.Context, chat PaymentReportChat, code, e
 		// Nothing was written and the approval is pending again: the offer
 		// comes back for the rest of its life, unless a newer one replaced it.
 		if ttl := DraftTTL - time.Since(offer.OfferedAt); ttl > 0 {
-			db.RedisClient.SetNX(context.WithoutCancel(ctx), key, raw, ttl)
+			if err := db.RedisClient.SetNX(context.WithoutCancel(ctx), key, raw, ttl).Err(); err != nil {
+				// The customer is told to try again; without the offer the
+				// retry is answered with how to report the payment anew.
+				log.Printf("[payment-approval] restore the offer for order %s: %v", action.OrderCode, err)
+			}
 		}
 	}
 	return reply, true

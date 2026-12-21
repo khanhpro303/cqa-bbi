@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -198,7 +199,12 @@ func personalZaloPreparedOrder(ctx context.Context, p *engine.GroupPermissionCon
 	if err != nil {
 		return ""
 	}
-	action, ok := orderactions.Pending(ctx, p.TenantID, chatOrderWorkKey(p))
+	// The model has already answered; a retry would run it again. Without the
+	// summary the draft is not shown, and it cannot be confirmed unshown.
+	action, ok, err := orderactions.Pending(ctx, p.TenantID, chatOrderWorkKey(p))
+	if err != nil {
+		log.Printf("[personal-zalo-order] read the prepared draft for turn %s: %v", p.TurnID, err)
+	}
 	if !ok || action.ID != value {
 		return ""
 	}
@@ -215,7 +221,12 @@ func stagePersonalZaloOrderDelivery(ctx context.Context, p *engine.GroupPermissi
 	if err != nil {
 		return ""
 	}
-	action, ok := orderactions.Pending(ctx, p.TenantID, chatOrderWorkKey(p))
+	// Without a receipt the reply goes out unstaged, and a confirmation of it
+	// is answered as unavailable: never as a write.
+	action, ok, err := orderactions.Pending(ctx, p.TenantID, chatOrderWorkKey(p))
+	if err != nil {
+		log.Printf("[personal-zalo-order] stage the draft delivery for turn %s: %v", p.TurnID, err)
+	}
 	if !ok || action.ID != id || action.Summary != summary {
 		return ""
 	}
