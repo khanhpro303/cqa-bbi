@@ -134,9 +134,10 @@
               <p v-if="sandbox && profile.key === 'goship'" class="text-caption text-medium-emphasis mb-0">{{ t('dropship_goship_sandbox_hint') }}</p>
             </section>
 
-            <section v-if="has('register_webhook') && connection.webhook_url" class="connection-card__block">
+            <!-- A registration outlives its secret: removing it never needs the URL. -->
+            <section v-if="registeredHook || has('unregister_webhook') && connection.webhook_registered" class="connection-card__block">
               <div class="field-label">{{ t('dropship_webhook_url') }}</div>
-              <div class="webhook-box">
+              <div v-if="registeredHook && connection.webhook_url" class="webhook-box">
                 <code>{{ connection.webhook_url }}</code>
                 <v-btn icon="mdi-content-copy" size="x-small" variant="text" :aria-label="t('dropship_copy')" @click="copy(connection.webhook_url)" />
               </div>
@@ -269,6 +270,10 @@ const detailsHint = computed(() => [
   t(props.connection.sandbox ? 'dropship_connection_on_sandbox' : 'dropship_connection_on_live'),
   props.connection.webhook_registered ? t('dropship_webhook_on') : '',
 ].filter(Boolean).join(' · '))
+
+// CQA registers this source's webhook itself, so its address is upkeep
+// detail; a source without that action shows it up front to be pasted.
+const registeredHook = computed(() => !!props.connection.webhook_url && has('register_webhook'))
 
 function has(action: string) {
   return props.profile.actions?.includes(action)

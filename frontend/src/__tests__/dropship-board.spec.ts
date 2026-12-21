@@ -166,3 +166,26 @@ it('connects Goship from its catalog profile and runs its webhook actions', asyn
     wrapper.unmount()
   }
 })
+
+it('keeps "Remove webhook" for a registration whose webhook secret is gone', async () => {
+  // Registered at Goship, but no secret saved, so the server sends no webhook URL.
+  const connection = { provider: 'goship', available: true, configured: true, enabled: true, sandbox: false, sandbox_only: false, shop_id: '', webhook_registered: true }
+  mocks.get.mockImplementation(async (url: string) => {
+    if (url === address + '/catalog') return { data: catalogFixture }
+    if (url === address + '/connections') return { data: { connections: [connection] } }
+    return { data: {} }
+  })
+  mocks.post.mockImplementation(async () => ({ data: { result: { ok: true, message: 'ok' } } }))
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+  const wrapper = mountPage()
+  try {
+    await flushPromises()
+    const details = wrapper.findAll('.connection-card')[0].get('.connection-card__details')
+    expect(details.find('.webhook-box').exists()).toBe(false)
+    await details.findAll('button').find(button => button.text() === 'dropship_action_unregister_webhook')!.trigger('click')
+    await flushPromises()
+    expect(mocks.post).toHaveBeenCalledWith(address + '/connections/goship/actions/unregister_webhook', { sandbox: false })
+  } finally {
+    wrapper.unmount()
+  }
+})
