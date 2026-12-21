@@ -187,16 +187,16 @@
                 <v-card-text>
                   <v-text-field v-model.trim="draft.parcel.description" :label="t('dropship_description')" :rules="requiredRules" maxlength="250" />
                   <v-row>
-                    <v-col cols="12" sm="6">
+                    <v-col cols="12">
                       <v-text-field v-model.number="draft.parcel.weight_grams" type="number" min="1" :label="t('dropship_weight')" :rules="positiveRules" />
                     </v-col>
-                    <v-col cols="4" sm="2">
+                    <v-col cols="4">
                       <v-text-field v-model.number="draft.parcel.length_cm" type="number" min="1" :label="t('dropship_length')" :rules="positiveRules" />
                     </v-col>
-                    <v-col cols="4" sm="2">
+                    <v-col cols="4">
                       <v-text-field v-model.number="draft.parcel.width_cm" type="number" min="1" :label="t('dropship_width')" :rules="positiveRules" />
                     </v-col>
-                    <v-col cols="4" sm="2">
+                    <v-col cols="4">
                       <v-text-field v-model.number="draft.parcel.height_cm" type="number" min="1" :label="t('dropship_height')" :rules="positiveRules" />
                     </v-col>
                   </v-row>

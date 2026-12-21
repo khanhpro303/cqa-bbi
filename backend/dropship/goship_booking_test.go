@@ -182,6 +182,9 @@ func TestCreateGoshipBooksTheQuoteAndCleansUpCarrierErrors(t *testing.T) {
 		{204, ``, true},
 		{200, `{"code":200,"status":"success"}`, true},
 		{200, `{"code":404,"status":"Error","data":"Resource Not Found"}`, true},
+		// The live API (sandbox, 2026-12) answers a second delete like this.
+		{404, `{"code":404,"status":"error","data":[],"message":"Resource Not Found"}`, true},
+		{404, `{"code":404,"status":"error","data":[],"message":"Not Found"}`, false},
 		{200, `{"code":400,"status":"error","message":"Không thể hủy"}`, false},
 		{200, `{"code":200}`, false},
 		{200, `{"code":200.4,"status":"success"}`, false},

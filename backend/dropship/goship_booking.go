@@ -357,9 +357,10 @@ func goshipCancel(ctx context.Context, client *http.Client, base, token, code st
 		return errCarrier
 	}
 	var reply struct {
-		Code   flexNumber `json:"code"`
-		Status flexString `json:"status"`
-		Data   flexString `json:"data"`
+		Code    flexNumber `json:"code"`
+		Status  flexString `json:"status"`
+		Data    flexString `json:"data"`
+		Message flexString `json:"message"`
 	}
 	if json.Unmarshal(data, &reply) != nil {
 		return errCarrier
@@ -372,7 +373,10 @@ func goshipCancel(ctx context.Context, client *http.Client, base, token, code st
 	if resp.StatusCode == http.StatusOK && replied == http.StatusOK && strings.EqualFold(status, "success") {
 		return nil
 	}
-	if replied == http.StatusNotFound && strings.EqualFold(status, "error") && strings.EqualFold(strings.TrimSpace(string(reply.Data)), "resource not found") {
+	// A shipment that is already gone: Goship's documented reply names it in
+	// data, the live API sends {"data":[],"message":"Resource Not Found"}.
+	if replied == http.StatusNotFound && strings.EqualFold(status, "error") &&
+		(strings.EqualFold(string(reply.Data), "resource not found") || strings.EqualFold(string(reply.Message), "resource not found")) {
 		return nil
 	}
 	if replied >= 400 && replied < 500 && strings.EqualFold(status, "error") {
