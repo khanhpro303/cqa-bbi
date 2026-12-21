@@ -97,7 +97,8 @@ it('shows an inbound shipment on the existing SSE stream and assigns it by deale
     expect(wrapper.text()).toContain('dropship_status_awaiting_identity')
     await wrapper.findAll('button').find(button => button.text() === 'dropship_assign_identity')!.trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('dropship_import_tracking_only')
+    expect(wrapper.text()).toContain('dropship_accounting_disabled_tracking')
+    expect(wrapper.find('input[aria-label="dropship_bill_shipping"]').exists()).toBe(false)
     // The create form has a customer code field too; the dialog's comes last.
     await wrapper.findAll('input[aria-label="dropship_customer_code"]').at(-1)!.setValue('S148')
     await wrapper.findAll('button').filter(button => button.text() === 'dropship_assign_identity').at(-1)!.trigger('click')
@@ -120,6 +121,7 @@ it('links the Cloudify order from the carrier reference, fills its customer and 
     state: 'created', debt_state: 'awaiting_identity',
   }
   mocks.get.mockImplementation(async (url: string) => {
+    if (url === address + '/accounting') return { data: { enabled: true, branch_field: 'branch_id', branch_id: 12 } }
     if (url === address + '/shipments') return { data: { shipments: [incoming] } }
     if (url === address + '/identity-options') {
       return { data: { groups: [{ id: 'crm-1', name: 'Đại lý thử', customer_codes: ['S148'] }] } }
@@ -189,7 +191,9 @@ it.each(['qr_sent', 'qr_recipient_review'])('requires exact payment details from
     debt_amount: 25000, payment_account_suffix: 'AB98',
   }
   mocks.get.mockImplementation(async (url: string) => ({
-    data: url.endsWith('/shipments') ? { shipments: [shipment] } : {},
+    data: url.endsWith('/shipments')
+      ? { shipments: [shipment] }
+      : url.endsWith('/accounting') ? { enabled: true, branch_field: 'branch_id', branch_id: 12 } : {},
   }))
   mocks.post.mockResolvedValue({ data: {} })
   vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))

@@ -82,6 +82,13 @@ func (s *Service) MarkPaid(ctx context.Context, tenant, user, id string, input P
 		if err != nil {
 			return err
 		}
+		enabled, err := accountingEnabledLocked(ctx, tx, tenant)
+		if err != nil {
+			return err
+		}
+		if !enabled {
+			return &Fault{409, "dropship_erp_required"}
+		}
 		if row.Sandbox || row.FeeReview || row.ExpenseRef == nil || row.DebtERPID <= 0 {
 			return errState
 		}
@@ -143,6 +150,13 @@ func (s *Service) RefreshAccounting(ctx context.Context, tenant, id string) erro
 		row, err := lockedShipment(tx, tenant, id)
 		if err != nil {
 			return err
+		}
+		enabled, err := accountingEnabledLocked(ctx, tx, tenant)
+		if err != nil {
+			return err
+		}
+		if !enabled {
+			return &Fault{409, "dropship_erp_required"}
 		}
 		switch row.DebtState {
 		case "expense_check", "expense_review", "receipt_check", "receipt_review":
@@ -227,6 +241,19 @@ func updateVoucherJob(tx *gorm.DB, job *models.DropshipVoucherJob, fields map[st
 	return nil
 }
 
+// delayPausedVoucher leaves the durable phase and version intact while moving
+// a disabled company's job behind other tenants in the worker batch.
+func delayPausedVoucher(tx *gorm.DB, job models.DropshipVoucherJob) error {
+	result := voucherJobQuery(tx, job).UpdateColumn("next_attempt", time.Now().Add(time.Minute))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return errBusy
+	}
+	return nil
+}
+
 func (s *Service) openVoucherGateway(ctx context.Context, row models.DropshipShipment) (voucherGateway, error) {
 	return s.openPinnedVoucherGateway(ctx, row)
 }
@@ -250,6 +277,17 @@ func (s *Service) advanceAccounting(ctx context.Context, job models.DropshipVouc
 	readMovement func(context.Context, models.DropshipShipment, models.DropshipVoucherJob, voucherProof) (int64, error),
 ) error {
 	database := s.DB.WithContext(ctx)
+	var gate struct{ TenantID string }
+	if err := database.Model(&models.DropshipShipment{}).Select("tenant_id").Where("id = ?", job.ShipmentID).Take(&gate).Error; err != nil {
+		return err
+	}
+	settings, err := s.AccountingSettings(ctx, gate.TenantID)
+	if err != nil || !settings.Enabled {
+		// Keep the durable job at its current phase without claiming a worker
+		// lease. A short delay prevents one disabled company from filling the
+		// batch and starving enabled companies; re-enabling resumes this job.
+		return errors.Join(err, delayPausedVoucher(database, job))
+	}
 	// A durable lease covers the entire bounded iteration. Claiming bumps the
 	// version so a worker holding a stale query result cannot perform a write.
 	if err := updateVoucherJob(database, &job, map[string]any{"next_attempt": time.Now().Add(voucherClaimDuration)}); err != nil {
@@ -260,10 +298,10 @@ func (s *Service) advanceAccounting(ctx context.Context, job models.DropshipVouc
 		return err
 	}
 	if row.FeeReview {
-		return s.moveVoucher(ctx, row, &job, phaseHeld, "shipment_fee_review", 0)
+		return s.moveVoucher(ctx, row, &job, settings, phaseHeld, "shipment_fee_review", 0)
 	}
 	if !validVoucherShipment(row, job) {
-		return s.moveVoucher(ctx, row, &job, phaseHeld, job.Kind+"_review", 0)
+		return s.moveVoucher(ctx, row, &job, settings, phaseHeld, job.Kind+"_review", 0)
 	}
 	input := voucherJobInput(row, job)
 	gateway, err := openGateway(ctx, row)
@@ -294,17 +332,17 @@ func (s *Service) advanceAccounting(ctx context.Context, job models.DropshipVouc
 	}
 	switch {
 	case !found && job.Phase == phaseQueued:
-		return s.writeVoucher(ctx, gateway, row, job, input, voucherProof{})
+		return s.writeVoucher(ctx, gateway, row, job, settings, input, voucherProof{})
 	case !found:
 		return s.deferVoucher(ctx, row, job, false)
 	case !proof.Posted && (job.Phase == phaseQueued || job.Phase == phaseCreated):
-		return s.writeVoucher(ctx, gateway, row, job, input, proof)
+		return s.writeVoucher(ctx, gateway, row, job, settings, input, proof)
 	case !proof.Posted:
 		return s.deferVoucher(ctx, row, job, true)
 	case job.Kind == "receipt":
 		return s.completeVoucher(ctx, row, job, proof, 0)
 	case job.Phase != phaseLedger:
-		return s.moveVoucher(ctx, row, &job, phaseLedger, "expense_check", proof.ID)
+		return s.moveVoucher(ctx, row, &job, settings, phaseLedger, "expense_check", proof.ID)
 	default:
 		amount, err := readMovement(ctx, row, job, proof)
 		if err != nil || amount <= 0 || amount != job.Amount {
@@ -386,14 +424,15 @@ func voucherJobInput(row models.DropshipShipment, job models.DropshipVoucherJob)
 	}
 }
 
-func (s *Service) writeVoucher(ctx context.Context, gateway voucherGateway, row models.DropshipShipment, job models.DropshipVoucherJob, input voucherInput, draft voucherProof) error {
+func (s *Service) writeVoucher(ctx context.Context, gateway voucherGateway, row models.DropshipShipment, job models.DropshipVoucherJob,
+	settings AccountingSettings, input voucherInput, draft voucherProof) error {
 	externalID := draft.ID
 	priorPhase := job.Phase
 	nextPhase := phaseCreated
 	if externalID > 0 {
 		nextPhase = phasePosting
 	}
-	if err := s.moveVoucher(ctx, row, &job, nextPhase, job.Kind+"_check", externalID); err != nil {
+	if err := s.moveVoucher(ctx, row, &job, settings, nextPhase, job.Kind+"_check", externalID); err != nil {
 		return err
 	}
 	if job.Phase == phaseHeld {
@@ -428,13 +467,25 @@ func (s *Service) writeVoucher(ctx context.Context, gateway voucherGateway, row 
 	return updateVoucherJob(s.DB.WithContext(persistCtx), &job, fields)
 }
 
-func (s *Service) moveVoucher(ctx context.Context, row models.DropshipShipment, job *models.DropshipVoucherJob, phase, status string, id int64) error {
+func (s *Service) moveVoucher(ctx context.Context, row models.DropshipShipment, job *models.DropshipVoucherJob,
+	settings AccountingSettings, phase, status string, id int64) error {
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		current, err := lockedShipment(tx, row.TenantID, row.ID)
 		if err != nil {
 			return err
 		}
 		writing := phase == phaseCreated || phase == phasePosting
+		if writing {
+			// ERP lookups can outlast a settings change. Check again when
+			// reserving the write, before changing the durable job phase.
+			locked, err := queryAccountingSettings(ctx, tx, row.TenantID, true)
+			if err != nil {
+				return err
+			}
+			if !locked.Enabled || locked != settings {
+				return errBusy
+			}
+		}
 		fields := map[string]any{"phase": phase, "next_attempt": time.Now()}
 		if current.FeeReview {
 			phase, status = phaseHeld, "shipment_fee_review"
@@ -472,6 +523,13 @@ func (s *Service) deferVoucher(ctx context.Context, row models.DropshipShipment,
 		current, err := lockedShipment(tx, row.TenantID, row.ID)
 		if err != nil {
 			return err
+		}
+		enabled, err := accountingEnabledLocked(ctx, tx, row.TenantID)
+		if err != nil {
+			return err
+		}
+		if !enabled {
+			return delayPausedVoucher(tx, job)
 		}
 		if current.FeeReview {
 			return updateVoucherJob(tx, &job, map[string]any{"phase": phaseHeld})

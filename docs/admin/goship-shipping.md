@@ -32,7 +32,7 @@ Trang **Giao hàng Dropship > Kết nối hãng vận chuyển** (chỉ owner/ad
 
 Tab **Tạo vận đơn**, chọn nguồn **Goship**:
 
-1. Nhập mã khách hàng (bắt buộc; gõ mã hoặc tên để tìm trong danh sách khách) và mã đơn. Đơn thật chỉ nhận mã có trong danh sách khách hàng hoặc đã gắn cho nhóm CRM, để gõ nhầm mã không sinh chứng từ công nợ sai.
+1. Nhập mã khách hàng và mã đơn. Có thể gõ mã hoặc tên để tìm trong danh sách khách. Khi công ty bật kế toán, đơn thật chỉ nhận mã có trong danh sách khách hàng hoặc đã gắn cho nhóm CRM để tránh ghi nhầm công nợ.
    Khi Goship bật cả môi trường thật và thử nghiệm, form có nút chọn **Thật / Thử nghiệm** (mặc định Thật).
 2. Chọn tỉnh và phường của người gửi và người nhận (địa chỉ 2 cấp mới, danh sách lấy từ Goship). Địa chỉ người gửi được nhớ cho lần sau.
 3. Nhập kích thước, cân nặng, giá trị hàng rồi bấm **Xem giá các hãng**. CQA hỏi Goship giá của mọi hãng nhận tuyến này, xếp rẻ nhất lên đầu, kèm thời gian giao và tỷ lệ giao thành công.
@@ -40,16 +40,23 @@ Tab **Tạo vận đơn**, chọn nguồn **Goship**:
 
 Cách tính tiền giữ như các nguồn khác: shop trả phí vận chuyển, khách không trả tiền khi nhận (không thu hộ). Nếu hãng từ chối sau khi Goship nhận đơn, CQA ghi nhớ mã đơn lỗi, tự hủy nó trên Goship và hiện lý do của hãng; webhook về sau của đơn lỗi đó bị bỏ qua. Bấm tạo lại thì CQA hủy xong đơn lỗi trước rồi mới đặt đơn mới, nên một đơn không bao giờ có hai vận đơn sống. Nếu Goship từ chối lệnh hủy, mã đơn lỗi hiện ở mục "Đơn lỗi chưa hủy được" để nhân viên kiểm tra trên Goship, CQA chỉ cho tạo lại khi Goship xác nhận đã hủy hoặc mã vận đơn cũ không còn tồn tại.
 
-Nếu Goship báo "Đơn lỗi" sau khi đã nhận đơn, vận đơn chuyển sang chờ kế toán xem lại phí, không tự ghi công nợ.
+### Kế toán phí vận chuyển theo công ty
 
-Tạo đơn thật cần công ty kế toán mà máy chủ đã cấu hình (`CQA_DROPSHIP_BBI_TENANT_ID`), vì mỗi đơn thật sinh chứng từ công nợ. Môi trường thử nghiệm thì công ty nào cũng tạo được.
+Công ty đã bật kết nối Goship thật có thể tạo đơn thật. Chủ công ty hoặc quản trị viên có thể vào **Giao hàng Dropship → Kết nối hãng vận chuyển → Kế toán phí vận chuyển** để chọn cách xử lý cho công ty đang mở.
+
+- **Tắt** (mặc định cho công ty mới). CQA theo dõi vận đơn, cập nhật phí và gửi thông báo hành trình như thường lệ. Đơn tạo từ CQA trong thời gian này không phát sinh chứng từ hay VietQR, kể cả khi bật kế toán về sau.
+- **Bật**. Nhập tên trường và ID chi nhánh trên Cloudify rồi lưu. CQA dùng kết nối Cloudify, tên chi nhánh và tài khoản VietQR của chính công ty. Trước khi đặt đơn thật, CQA kiểm tra mã khách, chi nhánh và tài khoản nhận tiền. Nếu thiếu thông tin, CQA dừng để tránh bỏ sót công nợ. Nếu Goship báo lỗi sau khi nhận đơn, kế toán cần kiểm tra lại phí.
+
+Khi tắt kế toán, các tác vụ ghi chứng từ và gửi tin công nợ đang chờ sẽ tạm dừng. Bật lại để tiếp tục với cấu hình đã gắn với đơn. Thao tác này không hủy chứng từ đã ghi hay yêu cầu đã gửi đi. Đơn thử nghiệm không ghi sổ.
+
+Nếu máy chủ đã bật và cấu hình đầy đủ kế toán BBI trước đây, CQA tiếp tục dùng cấu hình đó cho đúng công ty cho đến lần đầu lưu cài đặt riêng.
 
 ### Nhóm nhận thông báo
 
 Nhóm khách **không bắt buộc**. Mã khách hàng là thứ gắn vận đơn với khách; nhóm chỉ là nơi nhận thông báo, có thể là nhóm Zalo OA hay nhóm Zalo cá nhân (bất kỳ kênh nào đã đăng ký cách gửi).
 
 - Không chọn nhóm: vận đơn vẫn tạo và theo dõi bình thường, chỉ không gửi tin vào nhóm. Tin công nợ và VietQR chờ nhân viên xử lý.
-- Nhóm gắn một mã khách: nhận cả thông báo hành trình lẫn tin công nợ và VietQR.
+- Nhóm gắn một mã khách nhận thông báo hành trình và có thể nhận tin công nợ kèm VietQR khi đơn được tính phí cho khách.
 - Nhóm gắn nhiều mã khách: chỉ nhận thông báo hành trình. Tin công nợ chờ kiểm tra, để khách này không thấy nợ của khách khác.
 - Nhóm chưa nhận được tin (ví dụ Zalo cá nhân chưa bật Chatbot hoặc nhóm chưa được duyệt) hiện chữ "chưa sẵn sàng" và không được tự chọn. Thông báo của nhóm đó chờ tối đa 24 giờ, thưa dần; quá hạn thì tin hành trình bỏ qua, tin công nợ chuyển nhân viên kiểm tra.
 - Nhóm có chủ đại lý (ẩn giá) không bao giờ nhận tin công nợ hay VietQR.
@@ -75,7 +82,7 @@ Bấm **Gán định danh** trên vận đơn ở nhóm **Chờ gán**:
 
 Vận đơn đã gán vẫn **Bổ sung định danh** được: nối đơn Cloudify nếu còn thiếu, hoặc bật tính phí khi đang chỉ theo dõi. Mã khách, nhóm và đơn đã nối không đổi được, và đã bật tính phí thì không tắt lại.
 
-Tính phí cần các điều kiện như tạo đơn thật: công ty kế toán của máy chủ, mã khách có trên Cloudify, nhóm không ẩn giá, vận đơn chưa hủy và có VietQR nhận tiền. Vận đơn nhập ngoài CQA chỉ tự động tính phí qua Goship, GHN hoặc GHTK khi hãng xác nhận phí, bên trả phí và không thu COD trong cùng lần cập nhật. Vận đơn Viettel Post nhập ngoài CQA vẫn dùng được để theo dõi. VietQR lấy theo mục **Dùng cho phí giao hàng chi hộ** trong **Báo đơn hàng Cloudify → VietQR thanh toán**; để trống thì dùng mã của phiếu xác nhận.
+Để tính phí, công ty cần bật kế toán phí vận chuyển và có mã khách hợp lệ, kết nối Cloudify cùng tài khoản VietQR nhận tiền. Vận đơn phải chưa hủy và nhóm nhận tin phải được phép xem giá. Vận đơn nhập ngoài CQA chỉ tự động tính phí qua Goship, GHN hoặc GHTK khi hãng xác nhận phí, bên trả phí và không thu COD trong cùng lần cập nhật. Vận đơn Viettel Post nhập ngoài CQA vẫn dùng được để theo dõi. VietQR lấy theo mục **Dùng cho phí giao hàng chi hộ** trong **Báo đơn hàng Cloudify → VietQR thanh toán**; để trống thì dùng mã của phiếu xác nhận.
 
 ## 5. AI đọc vận đơn
 

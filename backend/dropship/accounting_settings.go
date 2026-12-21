@@ -1,0 +1,152 @@
+package dropship
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+const dropshipAccountingSettingKey = "dropship_accounting"
+
+// AccountingSettings controls the optional Cloudify accounting side of
+// Dropship for one tenant. Carrier booking remains independent of this switch.
+type AccountingSettings struct {
+	Enabled     bool   `json:"enabled"`
+	BranchField string `json:"branch_field"`
+	BranchID    int64  `json:"branch_id"`
+}
+
+// Both the API and stored settings require an explicit billing choice.
+// A missing or null flag must never silently disable accounting.
+func (s *AccountingSettings) UnmarshalJSON(data []byte) error {
+	var input struct {
+		Enabled     *bool  `json:"enabled"`
+		BranchField string `json:"branch_field"`
+		BranchID    int64  `json:"branch_id"`
+	}
+	if err := json.Unmarshal(data, &input); err != nil {
+		return err
+	}
+	if input.Enabled == nil {
+		return errInvalid
+	}
+	*s = AccountingSettings{Enabled: *input.Enabled, BranchField: input.BranchField, BranchID: input.BranchID}
+	return nil
+}
+
+func normalizeAccountingSettings(settings AccountingSettings) AccountingSettings {
+	settings.BranchField = strings.TrimSpace(settings.BranchField)
+	return settings
+}
+
+func validateAccountingSettings(settings AccountingSettings) error {
+	settings = normalizeAccountingSettings(settings)
+	if settings.BranchField == "" && settings.BranchID == 0 && !settings.Enabled {
+		return nil
+	}
+	if !branchFieldPattern.MatchString(settings.BranchField) || settings.BranchID <= 0 {
+		return errInvalid
+	}
+	return nil
+}
+
+// AccountingSettings returns the tenant setting. The environment fallback is
+// limited to the former explicitly enabled BBI tenant so an existing complete
+// installation keeps working until its setting is saved through the UI.
+func (s *Service) AccountingSettings(ctx context.Context, tenant string) (AccountingSettings, error) {
+	if s == nil {
+		return AccountingSettings{}, errors.New("missing dropship service")
+	}
+	return loadAccountingSettings(ctx, s.DB, tenant)
+}
+
+func loadAccountingSettings(ctx context.Context, database *gorm.DB, tenant string) (AccountingSettings, error) {
+	return queryAccountingSettings(ctx, database, tenant, false)
+}
+
+func queryAccountingSettings(ctx context.Context, database *gorm.DB, tenant string, lock bool) (AccountingSettings, error) {
+	if database == nil || strings.TrimSpace(tenant) == "" {
+		return AccountingSettings{}, errors.New("missing accounting tenant")
+	}
+	var rows []models.AppSetting
+	query := database.WithContext(ctx)
+	if lock {
+		query = query.Clauses(clause.Locking{Strength: "SHARE"})
+	}
+	if err := query.Where("tenant_id = ? AND setting_key = ?", tenant, dropshipAccountingSettingKey).Limit(1).Find(&rows).Error; err != nil {
+		return AccountingSettings{}, err
+	}
+	if len(rows) == 0 {
+		return legacyAccountingSettings(tenant), nil
+	}
+	var settings AccountingSettings
+	if err := json.Unmarshal([]byte(rows[0].ValuePlain), &settings); err != nil {
+		return AccountingSettings{}, errors.New("invalid dropship accounting setting")
+	}
+	settings = normalizeAccountingSettings(settings)
+	if err := validateAccountingSettings(settings); err != nil {
+		return AccountingSettings{}, err
+	}
+	return settings, nil
+}
+
+func legacyAccountingSettings(tenant string) AccountingSettings {
+	if os.Getenv("CQA_DROPSHIP_ACCOUNTING_ENABLED") != "true" || !bbiProductionTenant(tenant) {
+		return AccountingSettings{}
+	}
+	settings := AccountingSettings{
+		Enabled:     true,
+		BranchField: strings.TrimSpace(os.Getenv("CQA_DROPSHIP_ERP_BRANCH_FIELD")),
+	}
+	id, err := strconv.ParseInt(strings.TrimSpace(os.Getenv("CQA_DROPSHIP_ERP_BRANCH_ID")), 10, 64)
+	if err != nil || id <= 0 || !branchFieldPattern.MatchString(settings.BranchField) {
+		// An incomplete legacy setup must still fail ERP preflight. Never
+		// silently turn a billed booking into a tracking-only shipment.
+		return AccountingSettings{Enabled: true}
+	}
+	settings.BranchID = id
+	return settings
+}
+
+// SaveAccountingSettings stores only local tenant configuration. ERP and bank
+// verification still happens at the existing booking and billing boundaries.
+func (s *Service) SaveAccountingSettings(ctx context.Context, tenant string, settings AccountingSettings) error {
+	if s == nil || s.DB == nil || strings.TrimSpace(tenant) == "" {
+		return errors.New("missing accounting tenant")
+	}
+	settings = normalizeAccountingSettings(settings)
+	if err := validateAccountingSettings(settings); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	row := models.AppSetting{
+		ID: pkg.NewUUID(), TenantID: tenant, SettingKey: dropshipAccountingSettingKey,
+		ValuePlain: string(raw), CreatedAt: now, UpdatedAt: now,
+	}
+	return s.DB.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
+		DoUpdates: clause.Assignments(map[string]any{
+			"value_plain": row.ValuePlain, "value_encrypted": nil, "updated_at": now,
+		}),
+	}).Create(&row).Error
+}
+
+// accountingEnabledLocked holds a shared lock on the tenant setting inside the
+// caller's transaction so it cannot be disabled between the check and insert.
+func accountingEnabledLocked(ctx context.Context, database *gorm.DB, tenant string) (bool, error) {
+	settings, err := queryAccountingSettings(ctx, database, tenant, true)
+	return settings.Enabled, err
+}

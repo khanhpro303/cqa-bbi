@@ -448,8 +448,7 @@ func GetTenantMe(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"role":        role,
 		"permissions": perms,
-		// Only the server-named accounting tenant books paid orders with
-		// Cloudify vouchers; others track carrier shipments.
+		// Carrier availability is independent of this accounting preference.
 		"dropship_accounting": dropship.AccountingTenant(middleware.GetTenantID(c)),
 	})
 }

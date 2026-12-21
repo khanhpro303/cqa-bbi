@@ -236,14 +236,16 @@ func TestFindReceiptRequiresExactBankAccount(t *testing.T) {
 	}
 }
 
-func TestBBICloudifyHostGate(t *testing.T) {
+func TestTrustedCloudifyHostGate(t *testing.T) {
 	for host, want := range map[string]bool{
 		"https://bbiapi.cloudify.vn": true, "https://bbi.cloudify.vn/": true,
 		"http://bbiapi.cloudify.vn": false, "https://bbiapi.cloudify.vn.evil.test": false,
-		"https://other.cloudify.vn": false, "https://bbiapi.cloudify.vn:8443": false,
+		"https://other.cloudify.vn": true, "https://cloudify.vn": false,
+		"https://bbiapi.cloudify.vn:8443": false, "https://user@bbiapi.cloudify.vn": false,
+		"https://bbiapi.cloudify.vn/path": false, "https://bbiapi.cloudify.vn/?next=evil": false,
 	} {
-		if got := isBBICloudifyHost(host); got != want {
-			t.Errorf("isBBICloudifyHost(%q)=%v want %v", host, got, want)
+		if got := isTrustedCloudifyHost(host); got != want {
+			t.Errorf("isTrustedCloudifyHost(%q)=%v want %v", host, got, want)
 		}
 	}
 }

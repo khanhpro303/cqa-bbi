@@ -112,6 +112,7 @@ func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
 	now := pkg.ToVN(time.Now())
 	for key, value := range map[string]string{
 		cloudifyorders.KeyPaymentAccountNo: "1000234", cloudifyorders.KeyPaymentBankBIN: "970422", cloudifyorders.KeyPaymentAccountName: "CONG TY BBI",
+		dropshipAccountingSettingKey: `{"enabled":true,"branch_field":"branch_id","branch_id":7}`,
 	} {
 		setting := models.AppSetting{ID: uuid.NewString(), TenantID: row.TenantID, SettingKey: key, ValuePlain: value}
 		if err := database.Create(&setting).Error; err != nil {
@@ -152,6 +153,18 @@ func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
 		}
 		return movement, nil
 	}
+	setAccounting := func(enabled bool) {
+		t.Helper()
+		value := `{"enabled":false}`
+		if enabled {
+			value = `{"enabled":true,"branch_field":"branch_id","branch_id":7}`
+		}
+		if err := database.Model(&models.AppSetting{}).
+			Where("tenant_id = ? AND setting_key = ?", row.TenantID, dropshipAccountingSettingKey).
+			Update("value_plain", value).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	step := func(kind string) {
 		t.Helper()
 		if err := service.advanceAccounting(ctx, loadJob(kind), openGateway, readMovement); err != nil {
@@ -160,6 +173,43 @@ func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
 	}
 
 	payment := PaymentInput{Reference: "BANK-TX-01", Amount: 4024, AccountSuffix: "0234", Date: now.Format(voucherDateLayout)}
+	if err := database.Model(&models.AppSetting{}).Where("tenant_id = ? AND setting_key = ?", row.TenantID, dropshipAccountingSettingKey).
+		Update("value_plain", "{").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := service.advanceAccounting(ctx, job, openGateway, readMovement); err == nil {
+		t.Fatal("missing configuration error")
+	}
+	if after := loadJob("expense"); after.Phase != job.Phase || after.Version != job.Version || !after.NextAttempt.After(time.Now()) {
+		t.Fatal("bad configuration did not defer the pending voucher")
+	}
+	if err := database.Model(&job).UpdateColumn("next_attempt", time.Now().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	setAccounting(false)
+	paused := loadJob("expense")
+	if err := service.advanceAccounting(ctx, paused, openGateway, readMovement); err != nil {
+		t.Fatal(err)
+	}
+	if after := loadJob("expense"); after.Phase != paused.Phase || after.Version != paused.Version || !after.NextAttempt.After(paused.NextAttempt) {
+		t.Fatalf("disabled accounting changed a pending voucher: before=%+v after=%+v", paused, after)
+	}
+	// Even a worker that already finished its ERP lookup cannot reserve a write.
+	previous := AccountingSettings{Enabled: true, BranchField: "branch_id", BranchID: 7}
+	if err := service.writeVoucher(ctx, gateway, row, paused, previous, voucherJobInput(row, paused), voucherProof{}); !errors.Is(err, errBusy) ||
+		gateway.created["expense"] != 0 || loadJob("expense").Phase != phaseQueued {
+		t.Fatalf("paused expense reached the ERP: %v", err)
+	}
+	var fault *Fault
+	if err := service.RefreshAccounting(ctx, row.TenantID, row.ID); !errors.As(err, &fault) || fault.Code != "dropship_erp_required" {
+		t.Fatalf("disabled accounting allowed a manual refresh: %v", err)
+	}
+	setAccounting(true)
+	previous.BranchID = 8
+	if err := service.writeVoucher(ctx, gateway, row, paused, previous, voucherJobInput(row, paused), voucherProof{}); !errors.Is(err, errBusy) ||
+		gateway.created["expense"] != 0 || loadJob("expense").Phase != phaseQueued {
+		t.Fatalf("stale branch reached the ERP: %v", err)
+	}
 	if err := service.MarkPaid(ctx, row.TenantID, "admin", row.ID, payment); !errors.Is(err, errState) {
 		t.Fatalf("accepted money before expense verification: %v", err)
 	}
@@ -200,11 +250,18 @@ func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
 	if got := state(); got.DebtState != "qr_recipient_review" {
 		t.Fatalf("shipment without a notice group must wait for staff payment confirmation: %+v", got)
 	}
+	setAccounting(false)
+	if err := service.MarkPaid(ctx, row.TenantID, "admin", row.ID, payment); !errors.As(err, &fault) || fault.Code != "dropship_erp_required" {
+		t.Fatalf("disabled accounting allowed payment confirmation: %v", err)
+	}
+	if got := state(); got.PaymentRef != nil || count(&models.DropshipVoucherJob{}, "receipt") != 0 {
+		t.Fatalf("disabled payment confirmation changed accounting records: %+v", got)
+	}
+	setAccounting(true)
 
 	wrongPayment := payment
 	wrongPayment.Amount--
 	amountErr := service.MarkPaid(ctx, row.TenantID, "admin", row.ID, wrongPayment)
-	var fault *Fault
 	if !errors.As(amountErr, &fault) || fault.Code != "payment_amount_mismatch" {
 		t.Fatalf("wrong amount should be rejected: %v", amountErr)
 	}
@@ -287,10 +344,10 @@ func TestBBIProductionTenantUsesServerAllowlist(t *testing.T) {
 	tenantID := uuid.NewString()
 	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", tenantID)
 	if !bbiProductionTenant(tenantID) || bbiProductionTenant(uuid.NewString()) {
-		t.Fatal("only the configured BBI tenant can use production accounting")
+		t.Fatal("the legacy server configuration belongs to the configured BBI tenant only")
 	}
 	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", "")
 	if bbiProductionTenant(tenantID) {
-		t.Fatal("missing BBI tenant authorization must fail closed")
+		t.Fatal("a missing legacy company ID must not select any tenant")
 	}
 }

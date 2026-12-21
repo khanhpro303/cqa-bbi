@@ -119,9 +119,6 @@ func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([
 		profile, _ := sourceProfile(provider)
 		view := ConnectionView{Provider: provider, Available: true, Sandbox: true, SandboxOnly: profile.SandboxOnly, BookingEnvironments: []bool{}}
 		for _, sandbox := range []bool{false, true} {
-			if !sandbox && !bbiProductionTenant(tenant) {
-				continue // only the accounting tenant books real (billed) shipments
-			}
 			if slices.ContainsFunc(rows, func(row models.DropshipConnection) bool {
 				return row.Provider == provider && row.Sandbox == sandbox && row.Enabled && len(row.Token) != 0
 			}) {
@@ -489,10 +486,11 @@ func TenantConnected(tenant string) bool {
 	return tenantConnected(cqadb.DB, tenant)
 }
 
-// AccountingTenant reports the one tenant the server lets book paid orders
-// with Cloudify vouchers. Other tenants track their carrier shipments.
+// AccountingTenant exposes the accounting preference to the tenant UI.
+// Booking and voucher writes check the setting on the server independently.
 func AccountingTenant(tenant string) bool {
-	return bbiProductionTenant(tenant)
+	settings, err := loadAccountingSettings(context.Background(), cqadb.DB, tenant)
+	return err == nil && settings.Enabled
 }
 
 func tenantConnected(database *gorm.DB, tenant string) bool {
@@ -507,11 +505,20 @@ func tenantConnected(database *gorm.DB, tenant string) bool {
 	return err == nil && len(ids) > 0
 }
 
-// The BBI accounting profile may only be used by its server-configured CQA tenant.
+// Identifies the legacy installation for settings fallback and tool visibility.
 func bbiProductionTenant(tenant string) bool {
 	configured := strings.TrimSpace(os.Getenv("CQA_DROPSHIP_BBI_TENANT_ID"))
 	id, err := uuid.Parse(configured)
-	return err == nil && id != uuid.Nil && id.String() == tenant
+	return err == nil && id != uuid.Nil && strings.EqualFold(id.String(), tenant)
+}
+
+// A definitive refusal can be retried under a new billing mode only while
+// there is no shipment or financial commitment to move between modes.
+func canSwitchRejectedBookingMode(row models.DropshipShipment, next string) bool {
+	return row.State == "rejected" && row.Origin == "cqa" && !row.Sandbox &&
+		(row.DebtState == trackingOnly && next == "awaiting_fee" || row.DebtState == "awaiting_fee" && next == trackingOnly) &&
+		row.CarrierCode == "" && row.CarrierKey == nil && row.CarrierFee == nil && !row.FeeReview &&
+		row.ExpenseRef == nil && row.ReceiptRef == nil && row.PaymentRef == nil && row.DebtAmount == 0 && row.DebtERPID == 0
 }
 
 func (s *Service) Create(ctx context.Context, tenant, user string, input Input) (models.DropshipShipment, error) {
@@ -527,8 +534,16 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 	}
 	var accounting accountingScope
 	var accountingErr error
-	if !*input.Sandbox && bbiProductionTenant(tenant) {
-		accounting, accountingErr = prepareAccounting(ctx, s.DB, tenant, s.Key)
+	var bill bool
+	if !*input.Sandbox {
+		settings, err := s.AccountingSettings(ctx, tenant)
+		if err != nil {
+			return row, err
+		}
+		bill = settings.Enabled
+		if bill && (input.ExpectedAccounting == nil || *input.ExpectedAccounting) {
+			accounting, accountingErr = prepareAccounting(ctx, s.DB, tenant, s.Key)
+		}
 	}
 	var connection models.DropshipConnection
 	var token string
@@ -579,10 +594,16 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 			}
 		}
 		if !connection.Sandbox {
-			if !bbiProductionTenant(tenant) {
-				return errUnsupportedTenant
+			// Do not switch billing modes between ERP preflight and reservation.
+			enabled, err := accountingEnabledLocked(ctx, tx, tenant)
+			if err != nil {
+				return err
 			}
-			// A real booking is billed to the customer code.
+			if enabled != bill || input.ExpectedAccounting != nil && *input.ExpectedAccounting != enabled {
+				return &Fault{409, "dropship_accounting_changed"}
+			}
+		}
+		if bill {
 			known, err := knownCustomer(tx, tenant, input.CustomerCode)
 			if err != nil {
 				return err
@@ -605,20 +626,28 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 			return errConnect
 		}
 		send = true
+		debtState := "awaiting_fee"
+		if !connection.Sandbox && !bill {
+			debtState = trackingOnly
+		}
 		if exists {
-			if row.AccountingBranch != accounting.Branch || row.AccountingScope != accounting.Fingerprint {
-				return &Fault{409, "dropship_erp_required"}
-			}
 			if row.ZaloGroupID != group.ZaloGroupID || row.ChannelID != group.ChannelID {
 				return errGroup
 			}
-			row.State = "creating"
-			return tx.Model(&row).Update("state", row.State).Error
+			fields := map[string]any{"state": "creating"}
+			if row.AccountingBranch != accounting.Branch || row.AccountingScope != accounting.Fingerprint || row.DebtState != debtState {
+				if !canSwitchRejectedBookingMode(row, debtState) {
+					return &Fault{409, "dropship_erp_required"}
+				}
+				fields["accounting_scope"], fields["accounting_branch"] = accounting.Fingerprint, accounting.Branch
+				fields["debt_state"] = debtState
+			}
+			return tx.Model(&row).Updates(fields).Error
 		}
 		row = models.DropshipShipment{
 			ID: uuid.NewString(), TenantID: tenant, ConnectionID: connection.ID, RequestID: input.RequestID, ClientRef: "DS" + strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", "")[:24]), Sandbox: connection.Sandbox,
 			OrderReference: input.OrderReference, Provider: input.Provider, CRMGroupID: group.ID, ChannelID: group.ChannelID,
-			ZaloGroupID: group.ZaloGroupID, CustomerCode: input.CustomerCode, CreatedBy: user, State: "creating", DebtState: "awaiting_fee",
+			ZaloGroupID: group.ZaloGroupID, CustomerCode: input.CustomerCode, CreatedBy: user, State: "creating", DebtState: debtState,
 			AccountingBranch: accounting.Branch, AccountingScope: accounting.Fingerprint,
 		}
 		return tx.Create(&row).Error

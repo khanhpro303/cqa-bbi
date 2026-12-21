@@ -199,6 +199,17 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 		return s.handOverPickup(ctx, job, row)
 	}
 	debtNotice := strings.HasPrefix(job.Kind, "debt_")
+	var settings AccountingSettings
+	if debtNotice {
+		var err error
+		settings, err = s.AccountingSettings(ctx, row.TenantID)
+		if err != nil || !settings.Enabled {
+			// Accounting notices resume from this queued job when the company
+			// enables accounting again. Delay it so other companies' notices can
+			// use the batch, while shipment tracking remains independent.
+			return errors.Join(err, s.delayNotice(database, job))
+		}
+	}
 	if row.Sandbox || debtNotice && (row.FeeReview || row.PaymentRef != nil || row.DebtState != "qr_queued") {
 		return database.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
 	}
@@ -272,8 +283,17 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 		if err != nil {
 			return err
 		}
-		if strings.HasPrefix(job.Kind, "debt_") && (current.DebtState != "qr_queued" || current.PaymentRef != nil) {
-			return tx.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
+		if debtNotice {
+			if current.DebtState != "qr_queued" || current.PaymentRef != nil {
+				return tx.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
+			}
+			locked, err := queryAccountingSettings(ctx, tx, current.TenantID, true)
+			if err != nil {
+				return err
+			}
+			if !locked.Enabled || locked != settings {
+				return s.delayNotice(tx, job)
+			}
 		}
 		if err := checkBinding(tx, current, debtNotice); err != nil {
 			if debtNotice && errors.Is(err, errGroup) {

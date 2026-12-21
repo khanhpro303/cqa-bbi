@@ -30,7 +30,7 @@ func TestDropshipRoutesOpenToEveryTenant(t *testing.T) {
 		{"unset", "", bbi, false},
 		{"malformed", "invalid", bbi, false},
 		{"different tenant", bbi, other, false},
-		{"BBI", bbi, bbi, true},
+		{"legacy ID alone does not enable accounting", bbi, bbi, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", tc.configured)

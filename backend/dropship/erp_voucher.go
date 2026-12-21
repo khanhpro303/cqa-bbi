@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -102,8 +101,12 @@ func loadVoucherGateway(ctx context.Context, database *gorm.DB, tenant, key stri
 	if database == nil || strings.TrimSpace(tenant) == "" {
 		return nil, errors.New("missing voucher tenant")
 	}
-	if os.Getenv("CQA_DROPSHIP_ACCOUNTING_ENABLED") != "true" || !bbiProductionTenant(tenant) {
-		return nil, errors.New("dropship accounting requires explicitly enabled BBI single-writer operation")
+	settings, err := loadAccountingSettings(ctx, database, tenant)
+	if err != nil {
+		return nil, err
+	}
+	if !settings.Enabled {
+		return nil, errors.New("dropship accounting is disabled for this tenant")
 	}
 	keys := []string{"erp_api_url", "erp_api_db", "erp_api_username", "erp_api_password", "erp_branch_name"}
 	var rows []models.AppSetting
@@ -133,14 +136,14 @@ func loadVoucherGateway(ctx context.Context, database *gorm.DB, tenant, key stri
 	if client.BaseURL == "" || client.DB == "" || client.Login == "" || client.Password == "" {
 		return nil, errors.New("Cloudify voucher connection is not configured")
 	}
-	if !isBBICloudifyHost(client.BaseURL) {
-		return nil, errors.New("Cloudify voucher accounting is only configured for BBI")
+	if !isTrustedCloudifyHost(client.BaseURL) {
+		return nil, errors.New("Cloudify voucher accounting requires a trusted Cloudify host")
 	}
 	branch := strings.TrimSpace(values["erp_branch_name"].ValuePlain)
-	field := strings.TrimSpace(os.Getenv("CQA_DROPSHIP_ERP_BRANCH_FIELD"))
-	branchID, err := strconv.ParseInt(strings.TrimSpace(os.Getenv("CQA_DROPSHIP_ERP_BRANCH_ID")), 10, 64)
+	field := settings.BranchField
+	branchID := settings.BranchID
 	if branch == "" || len(branch) > 160 || strings.ContainsAny(branch, "\x00\r\n") ||
-		!branchFieldPattern.MatchString(field) || err != nil || branchID <= 0 {
+		!branchFieldPattern.MatchString(field) || branchID <= 0 {
 		return nil, errors.New("verified Cloudify voucher branch is not configured")
 	}
 	fingerprint := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{
@@ -149,13 +152,14 @@ func loadVoucherGateway(ctx context.Context, database *gorm.DB, tenant, key stri
 	return &cloudifyVoucherGateway{client: client, scope: accountingScope{Branch: branch, Fingerprint: fingerprint, field: field, branchID: branchID}}, nil
 }
 
-func isBBICloudifyHost(baseURL string) bool {
+func isTrustedCloudifyHost(baseURL string) bool {
 	parsed, err := url.Parse(baseURL)
-	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Port() != "" {
+	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Port() != "" ||
+		(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return false
 	}
-	host := strings.ToLower(parsed.Hostname())
-	return host == "bbiapi.cloudify.vn" || host == "bbi.cloudify.vn"
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	return host != "cloudify.vn" && strings.HasSuffix(host, ".cloudify.vn")
 }
 
 func (g *cloudifyVoucherGateway) CreateVoucher(ctx context.Context, input voucherInput) (int64, error) {
