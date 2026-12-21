@@ -245,6 +245,12 @@ it('uses the saved carrier mode for booking until the connection edit is saved',
     await wrapper.get('input[aria-label="dropship_sandbox"]').setValue(true)
     await wrapper.get('input[aria-label="dropship_webhook_secret"]').setValue('test-only-callback-key-123')
     expect(wrapper.text()).not.toContain('dropship_sandbox_hint')
+    // The switch sits in the folded details: the card still says what Save sends.
+    const card = wrapper.get('.connection-card')
+    expect(card.get('[data-testid="connection-details-toggle"]').attributes('aria-expanded')).toBe('false')
+    expect(card.get('.connection-card__toggle-hint').text()).toBe('dropship_connection_on_sandbox · dropship_unsaved')
+    expect(card.text()).toContain('dropship_environment_sandbox')
+    expect(card.text()).toContain('dropship_save_to_apply_environment')
 
     await wrapper.findAll('button').find(button => button.text() === 'dropship_save_connection')!.trigger('click')
     await flushPromises()

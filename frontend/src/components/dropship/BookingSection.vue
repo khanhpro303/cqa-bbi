@@ -1,5 +1,5 @@
 <template>
-  <section class="booking-section" :class="{ 'booking-section--done': done }" :aria-labelledby="headingId">
+  <section class="booking-section" :class="{ 'booking-section--done': done }" :aria-labelledby="headingId" tabindex="-1">
     <header class="booking-section__head">
       <span class="booking-section__step" aria-hidden="true">
         <v-icon v-if="done" size="16">mdi-check-bold</v-icon>
@@ -33,11 +33,17 @@ const headingId = `booking-step-${useId()}`
 <style scoped>
 .booking-section {
   --step: rgba(var(--v-theme-on-surface), 0.55);
+  /* Clears the mobile app bar when a summary link scrolls a step in. */
+  scroll-margin-top: 64px;
   padding: 16px 18px 6px;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
   border-radius: 16px;
   background: rgb(var(--v-theme-surface));
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.booking-section:focus {
+  outline: none;
 }
 
 .booking-section:focus-within {

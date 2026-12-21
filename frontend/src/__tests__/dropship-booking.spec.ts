@@ -182,6 +182,9 @@ it('sums the order up beside the numbered steps and jumps to a missing one', asy
     await jumps[1].trigger('click')
     expect(scroll).toHaveBeenCalledOnce()
     expect(document.activeElement?.getAttribute('aria-label')).toBe('dropship_recipient_name')
+    // With nothing to type in yet (no quotes), the step itself takes focus.
+    await jumps[4].trigger('click')
+    expect(document.activeElement?.id).toBe('booking-step-quote')
 
     await fill(wrapper, 'dropship_customer_code', 'S1')
     await fill(wrapper, 'dropship_order_ref', 'SO-7')
@@ -210,7 +213,9 @@ it('sums the order up beside the numbered steps and jumps to a missing one', asy
     expect(summary().text()).not.toContain('dropship_summary_quote_pending')
     expect(summary().get('.booking-summary__fee').text()).toMatch(/25\.000/)
     // The submit lives in the summary and still submits the one form.
-    expect(summary().findAll('button').some(button => button.text() === 'dropship_submit')).toBe(true)
+    const submit = summary().findAll('button').find(button => button.text() === 'dropship_submit')!
+    expect(submit.attributes('type')).toBe('submit')
+    expect(submit.element.closest('form')?.classList.contains('booking-layout')).toBe(true)
   } finally {
     wrapper.unmount()
     Element.prototype.scrollIntoView = scrollIntoView

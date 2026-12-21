@@ -1545,6 +1545,8 @@ export default {
   dropship_connection_on_live: 'Live environment',
   dropship_connection_on_sandbox: 'Sandbox environment',
   dropship_webhook_on: 'Webhook registered',
+  dropship_unsaved: 'Not saved',
+  dropship_save_to_apply_environment: 'You changed the environment. Save the connection to apply it.',
   crm_directory_roster: 'Zalo groups to classify',
   crm_directory_bulk: 'Manage labels',
   crm_directory_mark: 'Mark for management',

@@ -922,6 +922,8 @@ const filled = (...values: unknown[]) => values.every(value => !!String(value ??
 const positive = (...values: unknown[]) => values.every(value => Number(value) > 0)
 function addressReady(address: BookingAddress) {
   if (!filled(address.name, address.phone, address.address, address.province, address.ward)) return false
+  // Picked from the source's list: a name without its code is not picked yet.
+  if (booking.value.locations && selectedConnection.value) return filled(address.province_code, address.ward_code)
   if (draft.provider === 'viettelpost') return positive(address.province_id, address.ward_id)
   if (draft.provider === 'vnpost') return filled(address.province_code, address.ward_code)
   return true
@@ -1736,6 +1738,10 @@ const connectionCards = computed(() => {
 // the last report came.
 const connectionStats = computed(() => {
   const list = connectionCards.value.map(item => item.connection)
+  // CQA knows a registration it made; for a source set up by hand, a
+  // webhook that arrived is the only sign.
+  const receiving = connectionCards.value.filter(({ profile, connection }) => connection.configured &&
+    (profile.actions?.includes('register_webhook') ? connection.webhook_registered : !!connection.last_webhook_at)).length
   const last = list.reduce((latest, connection) => {
     const at = Date.parse(connection.last_webhook_at || '')
     return Number.isNaN(at) || at <= latest ? latest : at
@@ -1745,7 +1751,7 @@ const connectionStats = computed(() => {
       value: `${list.filter(connection => connection.available && connection.configured).length}/${list.length}` },
     { key: 'booking', icon: 'mdi-truck-fast-outline', color: 'primary', label: t('dropship_connections_stat_booking'), value: String(availableProviders.value.length) },
     { key: 'webhook', icon: 'mdi-webhook', color: 'info', label: t('dropship_connections_stat_webhook'),
-      value: String(list.filter(connection => connection.configured && (connection.webhook_registered || connection.last_webhook_at)).length) },
+      value: String(receiving) },
     { key: 'last', icon: 'mdi-access-point-check', color: last ? 'success' : '', label: t('dropship_connections_stat_last'), text: true,
       value: last ? relativeTime(new Date(last).toISOString(), String(locale.value)) : t('dropship_connections_stat_none') },
   ]

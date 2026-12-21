@@ -180,11 +180,33 @@ it('keeps "Remove webhook" for a registration whose webhook secret is gone', asy
   const wrapper = mountPage()
   try {
     await flushPromises()
+    // A registration CQA made counts as receiving webhooks.
+    expect(wrapper.findAll('[data-testid="connection-overview"] .board-filter__count')[2].text()).toBe('1')
     const details = wrapper.findAll('.connection-card')[0].get('.connection-card__details')
     expect(details.find('.webhook-box').exists()).toBe(false)
     await details.findAll('button').find(button => button.text() === 'dropship_action_unregister_webhook')!.trigger('click')
     await flushPromises()
     expect(mocks.post).toHaveBeenCalledWith(address + '/connections/goship/actions/unregister_webhook', { sandbox: false })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('counts a source as receiving webhooks only while CQA is registered there', async () => {
+  // Goship was registered once, then removed: an old webhook time stays.
+  const connection = { provider: 'goship', available: true, configured: true, enabled: true, sandbox: false, sandbox_only: false, shop_id: '',
+    webhook_configured: true, webhook_url: 'https://cqa.example/api/v1/dropship/webhook/c1', last_webhook_at: '2026-12-20T03:00:00Z' }
+  mocks.get.mockImplementation(async (url: string) => {
+    if (url === address + '/catalog') return { data: catalogFixture }
+    if (url === address + '/connections') return { data: { connections: [connection] } }
+    return { data: {} }
+  })
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+  const wrapper = mountPage()
+  try {
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="connection-overview"] .board-filter__count')[2].text()).toBe('0')
+    expect(wrapper.findAll('.connection-card')[0].findAll('button').some(button => button.text() === 'dropship_action_register_webhook')).toBe(true)
   } finally {
     wrapper.unmount()
   }

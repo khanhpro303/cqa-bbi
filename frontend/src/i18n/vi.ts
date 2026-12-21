@@ -1544,6 +1544,8 @@ export default {
   dropship_connection_on_live: 'Môi trường thật',
   dropship_connection_on_sandbox: 'Môi trường thử nghiệm',
   dropship_webhook_on: 'Đã đăng ký webhook',
+  dropship_unsaved: 'Chưa lưu',
+  dropship_save_to_apply_environment: 'Bạn vừa đổi môi trường. Bấm Lưu kết nối để áp dụng.',
   crm_directory_roster: 'Nhóm Zalo chờ phân loại',
   crm_directory_bulk: 'Gán nhãn nhóm',
   crm_directory_mark: 'Gán nhãn Cần quản lý',

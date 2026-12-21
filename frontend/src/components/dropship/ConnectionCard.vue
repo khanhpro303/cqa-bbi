@@ -7,7 +7,7 @@
           <span class="text-subtitle-1 font-weight-bold">{{ profile.name }}</span>
           <v-chip v-if="profile.recommended" size="x-small" color="primary" variant="flat" prepend-icon="mdi-star">{{ t('dropship_recommended') }}</v-chip>
           <v-chip size="x-small" variant="tonal">{{ t(profile.kind === 'aggregator' ? 'dropship_kind_aggregator' : 'dropship_kind_direct') }}</v-chip>
-          <v-chip v-if="connection.sandbox" size="x-small" color="warning" variant="tonal" prepend-icon="mdi-flask-outline">{{ t('dropship_environment_sandbox') }}</v-chip>
+          <v-chip v-if="sandbox" size="x-small" color="warning" variant="tonal" prepend-icon="mdi-flask-outline">{{ t('dropship_environment_sandbox') }}</v-chip>
         </div>
         <p class="text-body-2 text-medium-emphasis mb-0 mt-1">{{ profile.summary }}</p>
       </div>
@@ -90,7 +90,10 @@
         </v-btn>
       </div>
       <p v-if="has('sync_shipments') && connection.configured" class="text-caption text-medium-emphasis mt-2 mb-0">{{ t('dropship_sync_hint') }}</p>
-      <p v-if="unsaved && profile.actions.length" class="text-caption text-warning mt-2 mb-0">{{ t('dropship_save_before_action') }}</p>
+      <!-- The switch may be folded away: the pending change shows here too. -->
+      <p v-if="unsaved" class="text-caption text-warning mt-2 mb-0" role="status">
+        {{ t(profile.actions.length ? 'dropship_save_before_action' : 'dropship_save_to_apply_environment') }}
+      </p>
 
       <v-alert v-if="result" :type="result.ok ? 'success' : 'warning'" variant="tonal" density="compact" class="mt-3" role="status">
         <div>{{ result.message }}</div>
@@ -115,7 +118,7 @@
         >
           <v-icon size="18">mdi-tune-variant</v-icon>
           <span class="connection-card__toggle-title">{{ t('dropship_connection_details') }}</span>
-          <span class="connection-card__toggle-hint">{{ detailsHint }}</span>
+          <span class="connection-card__toggle-hint" :class="{ 'text-warning': unsaved }">{{ detailsHint }}</span>
           <v-icon size="18" class="connection-card__chevron">mdi-chevron-down</v-icon>
         </button>
         <v-expand-transition>
@@ -264,10 +267,12 @@ const health = computed(() => {
   return { color: 'success', icon: 'mdi-check-circle-outline', text: t('dropship_connection_configured') }
 })
 
-// What the folded details hold, in one line: the saved environment and
-// whether CQA is registered for the source's webhooks.
+// What the folded details hold, in one line: the environment the switch
+// shows (and that Save sends), whether that is saved yet, and whether CQA is
+// registered for the source's webhooks.
 const detailsHint = computed(() => [
-  t(props.connection.sandbox ? 'dropship_connection_on_sandbox' : 'dropship_connection_on_live'),
+  t(sandbox.value ? 'dropship_connection_on_sandbox' : 'dropship_connection_on_live'),
+  unsaved.value ? t('dropship_unsaved') : '',
   props.connection.webhook_registered ? t('dropship_webhook_on') : '',
 ].filter(Boolean).join(' · '))
 

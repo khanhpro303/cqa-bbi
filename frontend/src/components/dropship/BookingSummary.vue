@@ -124,7 +124,10 @@ function jump(id: string) {
   if (!section) return
   const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   section.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
-  section.querySelector<HTMLElement>('input:not([disabled]), textarea:not([disabled]), button:not([disabled])')?.focus({ preventScroll: true })
+  // The first field that takes input, else the section itself (it has
+  // tabindex -1), so focus never stays behind on this panel.
+  const target = section.querySelector<HTMLElement>('input:not([disabled]), textarea:not([disabled]), button:not([disabled])') || section
+  target.focus({ preventScroll: true })
 }
 </script>
 
@@ -253,9 +256,12 @@ function jump(id: string) {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: rgb(var(--v-theme-success));
   font-size: 0.82rem;
   font-weight: 600;
+}
+
+.booking-summary__ready .v-icon {
+  color: rgb(var(--v-theme-success));
 }
 
 /* The same route strip as a shipment card: pickup, a dashed lane, drop-off. */
@@ -358,7 +364,6 @@ function jump(id: string) {
 }
 
 .booking-summary__fee strong {
-  color: rgb(var(--v-theme-primary));
   font-size: 1.15rem;
   font-weight: 800;
   white-space: nowrap;

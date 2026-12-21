@@ -116,9 +116,6 @@ function money(amount: number) {
   font-variant-numeric: tabular-nums;
 }
 
-.quote--picked .quote__fee {
-  color: rgb(var(--v-theme-primary));
-}
 
 @media (prefers-reduced-motion: reduce) {
   .quote {
