@@ -7,8 +7,13 @@
       </v-btn>
     </div>
 
+    <v-alert v-if="listFailed" type="error" variant="tonal" class="mb-4">
+      {{ $t('channel_list_failed') }}
+      <v-btn class="channel-list-retry" size="small" variant="text" @click="loadChannels">{{ $t('retry') }}</v-btn>
+    </v-alert>
+    <v-progress-linear v-if="listLoading" indeterminate color="primary" :aria-label="$t('loading')" />
     <div class="channel-grid">
-      <div v-for="ch in channelStore.channels" :key="ch.id" class="min-w-0">
+      <div v-for="ch in tenantChannels" :key="ch.id" class="min-w-0">
         <v-card class="channel-card pa-4 h-100 d-flex flex-column" :link="false" tabindex="-1" @click="openChannelCard(ch, $event)">
           <div class="d-flex align-center mb-3">
             <ChannelAvatar
@@ -113,11 +118,11 @@
                     {{ (ch.auto_reply_enabled && chatbotActive) ? $t('chatbot_status_on') : $t('chatbot_status_off') }}
                   </span>
                   <span v-if="chatbotStatusError" class="d-inline-flex" @click.stop>
-                    <v-btn icon="mdi-refresh" size="x-small" variant="text" color="warning" :title="$t('error')" :loading="chatbotStatusLoading" @click="fetchChatbotStatus" />
+                    <v-btn icon="mdi-refresh" size="x-small" variant="text" color="warning" :aria-label="$t('refresh')" :title="$t('refresh')" :loading="chatbotStatusLoading" @click="fetchChatbotStatus" />
                   </span>
                 </template>
                 <span v-else-if="ch.supports_auto_reply && chatbotStatusError" class="d-inline-flex" @click.stop>
-                  <v-btn icon="mdi-refresh" size="x-small" variant="text" color="warning" :title="$t('error')" :loading="chatbotStatusLoading" @click="fetchChatbotStatus" />
+                  <v-btn icon="mdi-refresh" size="x-small" variant="text" color="warning" :aria-label="$t('refresh')" :title="$t('refresh')" :loading="chatbotStatusLoading" @click="fetchChatbotStatus" />
                 </span>
                 <template v-else-if="ch.supports_auto_reply">
                   <v-progress-circular indeterminate size="20" width="2" color="grey" class="mx-3" />
@@ -148,7 +153,7 @@
                 {{ $t('sync_now') }}
               </v-btn>
             </span>
-            <span v-if="ch.channel_type !== 'personal_zalo_import' && ch.last_sync_status === 'error'" class="d-inline-flex" @click.stop>
+            <span v-if="authStore.canEdit('channels') && ch.channel_type !== 'personal_zalo_import' && ch.last_sync_status === 'error'" class="d-inline-flex" @click.stop>
               <v-btn size="small" variant="tonal" color="warning" prepend-icon="mdi-link-variant" :loading="reauthing === ch.id" :disabled="!ch.is_active" @click="reauthChannel(ch.id)">
                 {{ $t('reauth') }}
               </v-btn>
@@ -170,7 +175,7 @@
               @click.stop="openChannelEditor(ch, $event)"
             />
             <!-- Destructive action lives in its own menu, away from the settings button -->
-            <v-menu v-if="authStore.canEdit('channels')" location="bottom end">
+            <v-menu v-if="canDeleteChannel" location="bottom end">
               <template #activator="{ props: menuProps }">
                 <v-btn v-bind="menuProps" @click.stop icon="mdi-dots-vertical" size="small" variant="text" :aria-label="$t('more_actions')" />
               </template>
@@ -183,7 +188,7 @@
       </div>
     </div>
 
-    <div v-if="!channelStore.channels.length" class="text-center mt-12 pa-8">
+    <div v-if="!listLoading && !listFailed && !tenantChannels.length" class="text-center mt-12 pa-8">
       <v-icon size="64" color="grey-lighten-1" class="mb-4">mdi-chat-plus</v-icon>
       <div class="text-h6 text-grey-darken-1 mb-2">{{ $t('no_chat_channels') }}</div>
       <div class="text-body-2 text-grey mb-4" style="max-width: 500px; margin: 0 auto;">
@@ -342,7 +347,7 @@
     </v-dialog>
 
     <ChannelEditDialog
-      v-if="editingChannel"
+      v-if="editingChannel && editingChannel.tenant_id === tenantId && authStore.canEdit('channels')"
       v-model="editDialog"
       :tenant-id="tenantId"
       :channel="editingChannel"
@@ -363,7 +368,7 @@ import { useI18n } from 'vue-i18n'
 import { isAxiosError } from 'axios'
 import { useChannelStore, type Channel } from '../stores/channels'
 import { useChatbotStore } from '../stores/chatbot'
-import { useAuthStore } from '../stores/auth'
+import { hasTenantPermission, useAuthStore } from '../stores/auth'
 import api from '../api'
 import FacebookPageConnect from '../components/channels/FacebookPageConnect.vue'
 import ChannelEditDialog from '../components/channels/ChannelEditDialog.vue'
@@ -379,9 +384,13 @@ const channelStore = useChannelStore()
 const chatbotStore = useChatbotStore()
 const authStore = useAuthStore()
 const tenantId = computed(() => route.params.tenantId as string)
+const tenantChannels = computed(() => channelStore.channels.filter(ch => ch.tenant_id === tenantId.value))
+const canDeleteChannel = computed(() => hasTenantPermission(authStore.tenantPerms, 'channels', 'd'))
+const listLoading = ref(true)
+const listFailed = ref(false)
 const refreshChannelAvatars = computed(() =>
   authStore.canView('channels') &&
-  channelStore.channels.some(channel => channel.channel_type === 'personal_zalo_import'),
+  tenantChannels.value.some(channel => channel.channel_type === 'personal_zalo_import'),
 )
 const channelAvatarUrl = useChannelAvatarRefresh(tenantId, refreshChannelAvatars)
 
@@ -405,7 +414,7 @@ const chatbotStatusLoaded = computed(() => chatbotStore.isLoaded(tenantId.value)
 const chatbotStatusLoading = computed(() => chatbotStore.isLoading(tenantId.value))
 const chatbotStatusError = computed(() => chatbotStore.hasError(tenantId.value))
 const canCreateInternbot = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms?.role ?? ''))
-const personalZaloBots = computed(() => Object.fromEntries(channelStore.channels
+const personalZaloBots = computed(() => Object.fromEntries(tenantChannels.value
   .filter(channel => channel.channel_type === 'personal_zalo_import')
   .map(channel => [channel.id, readPersonalZaloBotSettings(channel.metadata)])))
 
@@ -476,15 +485,26 @@ watch(showDialog, (open) => {
   if (open) newChannel.personal_sync_files = false
 })
 
+async function loadChannels() {
+  listLoading.value = true
+  listFailed.value = false
+  try {
+    await channelStore.fetchChannels(tenantId.value)
+  } catch {
+    listFailed.value = true
+  } finally {
+    listLoading.value = false
+  }
+}
+
 onMounted(() => {
-  channelStore.fetchChannels(tenantId.value)
+  void loadChannels()
   fetchChatbotStatus()
 
   // Check if returning from OAuth callback
   const params = new URLSearchParams(window.location.search)
   if (params.get('zalo_auth') === 'success') {
     showSnack(t('zalo_auth_success'), 'success')
-    channelStore.fetchChannels(tenantId.value)
     window.history.replaceState({}, '', window.location.pathname)
   } else if (params.get('zalo_auth') === 'error') {
     showSnack(params.get('message') || t('zalo_auth_failed'), 'error')
@@ -678,7 +698,7 @@ function gatewayAccountNeedsConnection(error: string | undefined) {
 }
 
 async function remove(channelId: string) {
-  if (!confirm(t('delete_channel_confirm'))) return
+  if (!canDeleteChannel.value || !confirm(t('delete_channel_confirm'))) return
   try {
     await channelStore.deleteChannel(tenantId.value, channelId)
   } catch (err: any) {
@@ -712,11 +732,13 @@ function channelLabel(channelType: string) {
 
 
 function openChannelCard(channel: Channel, event: MouseEvent) {
+  if (channel.tenant_id !== tenantId.value) return
   if (authStore.canEdit('channels')) openChannelEditor(channel, event)
   else void router.push(`/${tenantId.value}/channels/${channel.id}`)
 }
 
 function openChannelEditor(channel: Channel, event: MouseEvent) {
+  if (channel.tenant_id !== tenantId.value || !authStore.canEdit('channels')) return
   editingChannel.value = channel
   editActivator.value = event.currentTarget as HTMLElement
   editDialog.value = true
@@ -724,6 +746,7 @@ function openChannelEditor(channel: Channel, event: MouseEvent) {
   // The list's gateway lookup can time out. Recover just this photo without delaying the dialog.
   if (channel.channel_type === 'personal_zalo_import' && !channelAvatarUrl(channel.id, channel.avatar_url)) {
     void channelStore.fetchPersonalZaloGatewayState(tenantId.value, channel.id).then(({ account }) => {
+      if (editingChannel.value !== channel || tenantId.value !== channel.tenant_id) return
       if (account?.avatar_url && !channel.avatar_url) channel.avatar_url = account.avatar_url
     }).catch(() => { /* Keep the channel icon until the next list refresh. */ })
   }

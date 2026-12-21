@@ -84,3 +84,24 @@ it('limits activity-log deletion to owners and permits admins to manage notifica
   expect(notifications.text()).not.toContain(entry.recipient)
   notifications.unmount()
 })
+
+it('returns to the last available page if another user deletes the current page', async () => {
+  const wrapper = mount(NotificationLogs, { global })
+  await flushPromises()
+  api.get.mockResolvedValueOnce({ data: { data: [], total: 1 } })
+    .mockResolvedValueOnce({ data: { data: [entry], total: 1 } })
+  await wrapper.get('.next').trigger('click')
+  await flushPromises()
+  expect(api.get).toHaveBeenLastCalledWith('/tenants/t1/notification-logs', { params: { page: 1, per_page: 20 } })
+  expect(wrapper.text()).toContain(entry.recipient)
+  wrapper.unmount()
+})
+
+it('labels automatic guard and order confirmation notifications', async () => {
+  const data = ['agent_memory_guard', 'order_confirm_debt'].map(source => ({ ...entry, source, id: source }))
+  api.get.mockResolvedValueOnce({ data: { data, total: 2 } })
+  const wrapper = mount(NotificationLogs, { global })
+  await flushPromises()
+  expect(wrapper.findAll('.delivery-source').map(cell => cell.text())).toEqual(['AI dừng tác vụ', 'Xác nhận đơn công nợ'])
+  wrapper.unmount()
+})

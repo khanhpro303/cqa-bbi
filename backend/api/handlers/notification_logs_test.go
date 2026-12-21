@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -82,12 +83,16 @@ func TestListNotificationLogsFiltersCountAndPage(t *testing.T) {
 
 func TestListNotificationLogsRecognizesSupportedSourceAndStatusValues(t *testing.T) {
 	for _, tc := range []struct {
-		name, source, status string
-		filtered             bool
+		name, source, status   string
+		wantSource, wantStatus bool
 	}{
-		{"debt alerts", "order_debt_hold", "unconfirmed", true},
-		{"successful internal work", "internal_work", "sent", true},
-		{"unknown values", "unexpected", "queued", false},
+		{"debt alerts", "order_debt_hold", "unconfirmed", true, true},
+		{"confirmed order", "order_confirm_debt", "sent", true, true},
+		{"guard", "agent_memory_guard", "failed", true, true},
+		{"successful internal work", "internal_work", "sent", true, true},
+		{"unknown source", "unexpected", "failed", false, true},
+		{"unknown status", "job", "queued", true, false},
+		{"unknown values", "unexpected", "queued", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database := openDryRunHandlerDB(t)
@@ -108,11 +113,37 @@ func TestListNotificationLogsRecognizesSupportedSourceAndStatusValues(t *testing
 			ctx.Set("tenant_id", "tenant-a")
 			ListNotificationLogs(ctx)
 
-			filtersApplied := strings.Contains(pageQuery, "source = ?") && strings.Contains(pageQuery, "status = ?") &&
-				slices.Contains(pageVars, any(tc.source)) && slices.Contains(pageVars, any(tc.status))
-			if response.Code != http.StatusOK || filtersApplied != tc.filtered {
+			if response.Code != http.StatusOK || !strings.Contains(pageQuery, "tenant_id = ?") ||
+				strings.Contains(pageQuery, "source = ?") != tc.wantSource || slices.Contains(pageVars, any(tc.source)) != tc.wantSource ||
+				strings.Contains(pageQuery, "status = ?") != tc.wantStatus || slices.Contains(pageVars, any(tc.status)) != tc.wantStatus {
 				t.Fatalf("filters not applied: status=%d sql=%s vars=%v", response.Code, pageQuery, pageVars)
 			}
 		})
+	}
+}
+
+func TestListLogsReturnsErrorWhenDatabaseFails(t *testing.T) {
+	for name, handler := range map[string]gin.HandlerFunc{"activity": ListActivityLogs, "notifications": ListNotificationLogs} {
+		for _, stage := range []string{"count", "page"} {
+			t.Run(name+"/"+stage, func(t *testing.T) {
+				database := openDryRunHandlerDB(t)
+				if err := database.Callback().Query().Before("gorm:query").Register("test:fail-log-query", func(tx *gorm.DB) {
+					_, counting := tx.Statement.Dest.(*int64)
+					if counting == (stage == "count") {
+						tx.AddError(errors.New("private database failure"))
+					}
+				}); err != nil {
+					t.Fatal(err)
+				}
+				response := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(response)
+				ctx.Request = httptest.NewRequest(http.MethodGet, "/logs", nil)
+				ctx.Set("tenant_id", "tenant-a")
+				handler(ctx)
+				if response.Code != http.StatusInternalServerError || strings.Contains(response.Body.String(), "private database failure") {
+					t.Fatalf("status %d body %s", response.Code, response.Body.String())
+				}
+			})
+		}
 	}
 }

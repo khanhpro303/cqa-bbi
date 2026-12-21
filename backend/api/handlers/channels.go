@@ -330,6 +330,11 @@ func GetChannel(c *gin.Context) {
 	}
 	cfg, _ := config.Load()
 	enrichPersonalZaloImportResponse(c, &resp, channel, cfg, true)
+	if cfg != nil && channel.ChannelType == "facebook" {
+		results := []ChannelResponse{resp}
+		facebookPageAvatars.enrich(c.Request.Context(), cfg, []models.Channel{channel}, results)
+		resp.AvatarURL = results[0].AvatarURL
+	}
 	var convCount int64
 	db.DB.Model(&models.Conversation{}).Where("channel_id = ? AND tenant_id = ?", channelID, tenantID).Count(&convCount)
 	resp.ConversationCount = convCount

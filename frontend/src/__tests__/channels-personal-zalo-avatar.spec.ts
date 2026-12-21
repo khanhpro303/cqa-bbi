@@ -32,6 +32,7 @@ vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string) => key }),
 }))
 vi.mock('../stores/auth', () => ({
+  hasTenantPermission: () => false,
   useAuthStore: () => ({ canView: () => true, canEdit: () => true, tenantPerms: mocks.tenantPermissions() }),
 }))
 

@@ -83,6 +83,8 @@ const sourceOptions = computed(() => [
   { value: 'handover', title: t('log_handover'), icon: 'mdi-account-arrow-right-outline' },
   { value: 'ai_failure', title: t('log_ai_failure'), icon: 'mdi-alert-circle-outline' },
   { value: 'internal_work', title: t('iw_alert_tab'), icon: 'mdi-clipboard-check-outline' },
+  { value: 'agent_memory_guard', title: t('log_agent_guard'), icon: 'mdi-shield-alert-outline' },
+  { value: 'order_confirm_debt', title: t('log_order_confirm_debt'), icon: 'mdi-receipt-text-check-outline' },
   { value: 'order_debt_hold', title: t('log_debt_hold'), icon: 'mdi-cash-clock' },
 ])
 const statuses = computed(() => [

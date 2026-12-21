@@ -116,6 +116,8 @@ async function loadLogs() {
     if (current !== request) return
     logs.value = Array.isArray(data) ? data : data.data ?? []
     total.value = data.total ?? logs.value.length
+    const lastPage = Math.max(1, totalPages.value)
+    if (page.value > lastPage) page.value = lastPage
     if (!logs.value.some(log => log.id === expandedId.value)) expandedId.value = ''
   } catch {
     if (current === request) failed.value = true

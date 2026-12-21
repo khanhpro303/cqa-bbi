@@ -1160,3 +1160,45 @@ it('updates the open editor photo without resetting the draft when the channel l
     hidden.mockRestore()
   }
 })
+
+it('hides cached cards and closes their settings when changing tenants', async () => {
+  const { wrapper, router } = await mountPage(false)
+  await wrapper.get('.channel-name').trigger('click')
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+  await router.push('/other/channels')
+  await flushPromises()
+  expect(wrapper.find('.channel-card').exists()).toBe(false)
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+})
+
+it('offers a retry instead of showing an empty channel list on failure', async () => {
+  api.get.mockRejectedValueOnce(new Error('offline'))
+  const { wrapper } = await mountPage(false)
+  expect(wrapper.text()).not.toContain(en.no_chat_channels)
+  await wrapper.get('.channel-list-retry').trigger('click')
+  await flushPromises()
+  expect(wrapper.findAll('.channel-card')).toHaveLength(2)
+  expect(wrapper.find('.channel-list-retry').exists()).toBe(false)
+})
+
+it.each([
+  ['member', false, false],
+  ['member', true, false],
+  ['admin', true, true],
+] as const)('checks channel actions independently for %s with edit=%s', async (role, edit, canDelete) => {
+  const { wrapper, channelStore } = await mountPage(false, edit, undefined, role)
+  channelStore.channels = [{ ...personal, channel_type: 'zalo_oa', last_sync_status: 'error' }]
+  await flushPromises()
+  expect(wrapper.get('.channel-card').text().includes(en.reauth)).toBe(edit)
+  expect(wrapper.find('.channel-card v-menu').exists()).toBe(canDelete)
+})
+
+it.each(['tenant', 'other'])('uses a listed Zalo photo only for the current tenant (cache = %s)', async tenantId => {
+  const { wrapper, channelStore } = await mountPage(true)
+  const photo = 'https://example.org/listed.png'
+  channelStore.channels = [{ ...personal, tenant_id: tenantId, avatar_url: photo }]
+  await wrapper.get(editButton).trigger('click')
+  await flushPromises()
+  const avatar = wrapper.get('[role="dialog"]').getComponent(ChannelAvatar)
+  expect(avatar.props('avatarUrl') || '').toBe(tenantId === 'tenant' ? photo : '')
+})

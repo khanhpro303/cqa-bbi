@@ -291,7 +291,9 @@ func ListNotificationLogs(c *gin.Context) {
 	if page < 1 {
 		page = 1
 	}
-	if perPage > 100 {
+	if perPage < 1 {
+		perPage = 20
+	} else if perPage > 100 {
 		perPage = 100
 	}
 
@@ -304,7 +306,7 @@ func ListNotificationLogs(c *gin.Context) {
 	scope := func(q *gorm.DB) *gorm.DB {
 		q = q.Where("tenant_id = ?", tenantID)
 		switch source {
-		case "job", "campaign", "handover", "ai_failure", "internal_work", "order_debt_hold":
+		case "job", "campaign", "handover", "ai_failure", "internal_work", "order_debt_hold", "order_confirm_debt", "agent_memory_guard":
 			q = q.Where("source = ?", source)
 		}
 		switch status {
@@ -315,11 +317,17 @@ func ListNotificationLogs(c *gin.Context) {
 	}
 
 	var total int64
-	scope(db.DB.Model(&models.NotificationLog{})).Count(&total)
+	if err := scope(db.DB.Model(&models.NotificationLog{})).Count(&total).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "log_load_failed"})
+		return
+	}
 
 	var logs []models.NotificationLog
-	scope(db.DB.Model(&models.NotificationLog{})).Order("sent_at DESC").
-		Offset((page - 1) * perPage).Limit(perPage).Find(&logs)
+	if err := scope(db.DB.Model(&models.NotificationLog{})).Order("sent_at DESC, id DESC").
+		Offset((page - 1) * perPage).Limit(perPage).Find(&logs).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "log_load_failed"})
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"data":     logs,
