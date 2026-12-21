@@ -285,5 +285,7 @@ export default {
   "sq_turn_count": "{onTime}/{answered} lượt",
   "sq_seconds": "{count} giây",
   "sq_minutes": "{count} phút",
-  "sq_hours": "{count} giờ"
+  "sq_hours": "{count} giờ",
+  "sq_classification_btn": "Phân loại",
+  "sq_classification_badge_aria": "Nguồn đang dùng: {source}"
 }

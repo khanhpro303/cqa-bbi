@@ -28,6 +28,27 @@
         >
           {{ t('sq_response_threshold') }}
         </v-btn>
+        <v-btn
+          ref="classifyTriggerRef"
+          variant="outlined"
+          prepend-icon="mdi-tag-outline"
+          class="sq-classify-btn"
+          :aria-expanded="classifyDrawerOpen"
+          aria-controls="classification-drawer"
+          :aria-label="`${t('sq_classification_btn')} (${t('sq_classification_badge_aria', { source: labelSource === 'pancake' ? 'Pancake' : 'Meta' })})`"
+          @click="openClassifyDrawer"
+        >
+          <span>{{ t('sq_classification_btn') }}</span>
+          <v-chip
+            size="x-small"
+            variant="tonal"
+            :color="labelSource === 'pancake' ? 'primary' : 'info'"
+            class="ml-2 sq-source-badge"
+            aria-hidden="true"
+          >
+            {{ labelSource === 'pancake' ? 'Pancake' : 'Meta' }}
+          </v-chip>
+        </v-btn>
         <v-btn color="primary" prepend-icon="mdi-refresh" :loading="loading" @click="loadReport(true, reportScope)">
           {{ t('sq_refresh') }}
         </v-btn>
@@ -116,7 +137,12 @@
       </v-card-text>
     </v-card>
 
-    <MetaLabelsPanel class="mb-6" />
+    <MetaLabelsPanel
+      v-model:drawer-open="classifyDrawerOpen"
+      :return-focus-el="classifyTriggerEl"
+      class="mb-6"
+      @source-change="labelSource = $event"
+    />
 
     <v-progress-linear v-if="loading && report" indeterminate color="primary" class="mb-3" />
     <v-alert v-if="loading && loadedBatchCount" type="info" variant="tonal" density="compact" class="mb-3">
@@ -607,6 +633,7 @@ import {
   type OrderOutcome,
   type ServiceQualityStatus,
 } from '../utils/service-quality'
+import { readStoredLabelSource, type LabelSource } from '../utils/meta-labels'
 
 interface Policy {
   timezone: string
@@ -733,6 +760,18 @@ const resolving = ref(false)
 const policyDialog = ref(false)
 const savingPolicy = ref(false)
 const reanalysingStale = ref(false)
+const classifyDrawerOpen = ref(false)
+const labelSource = ref<LabelSource>(readStoredLabelSource())
+const classifyTriggerRef = ref<{ $el?: HTMLElement } | HTMLElement | null>(null)
+const classifyTriggerEl = computed<HTMLElement | null>(() => {
+  const target = classifyTriggerRef.value
+  if (!target) return null
+  if (typeof HTMLElement !== 'undefined' && target instanceof HTMLElement) return target
+  return typeof target === 'object' && '$el' in target && target.$el instanceof HTMLElement ? target.$el : null
+})
+function openClassifyDrawer() {
+  classifyDrawerOpen.value = true
+}
 const policyForm = ref<Policy>({ timezone: 'Asia/Ho_Chi_Minh', work_start: '08:00', work_end: '22:00', all_day: false, target_minutes: 5, overdue_minutes: 15 })
 const snackbar = ref(false)
 const snackText = ref('')
@@ -1457,6 +1496,7 @@ watch(tenantId, () => {
   detailDialog.value = false
   resolveDialog.value = false
   policyDialog.value = false
+  classifyDrawerOpen.value = false
   selectedRow.value = null
   resolveTarget.value = null
   channelId.value = ''
@@ -1637,6 +1677,16 @@ onBeforeUnmount(() => {
 
 .quality-analysis-panels :deep(.v-expansion-panel-title__overlay) {
   border-radius: inherit;
+}
+
+.sq-classify-btn :deep(.v-btn__content) {
+  display: inline-flex;
+  align-items: center;
+}
+
+.sq-source-badge {
+  font-weight: 600;
+  letter-spacing: 0;
 }
 
 .sq-channel-select {
