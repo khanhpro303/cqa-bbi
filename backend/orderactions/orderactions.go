@@ -161,29 +161,24 @@ func Save(ctx context.Context, action *models.OrderAction) error {
 	return nil
 }
 
-// savePendingDraft locks the chat's drafts first. unclaim takes the same
-// lock, so a draft handed back after an unreadable authority check never
-// becomes pending again beside a newer draft of the same chat.
+// savePendingDraft supersedes the chat's earlier drafts and stores the new
+// one. A draft being committed right now (executing) keeps its status, for
+// its commit may still write it, but carries the mark too: if that commit
+// hands it back unwritten, unclaim reads the mark and supersedes it. No
+// clock decides which draft is newer.
 func savePendingDraft(tx *gorm.DB, action *models.OrderAction) error {
-	if _, err := lockChatDrafts(tx, action.TenantID, action.WorkKey); err != nil {
-		return err
+	if action.ID == "" {
+		action.ID = uuid.NewString()
 	}
 	if err := tx.Model(&models.OrderAction{}).
-		Where("tenant_id = ? AND work_key = ? AND status = ?", action.TenantID, action.WorkKey, StatusPending).
-		Update("status", StatusSuperseded).Error; err != nil {
+		Where("tenant_id = ? AND work_key = ? AND status IN ?", action.TenantID, action.WorkKey, []string{StatusPending, StatusExecuting}).
+		Updates(map[string]any{
+			"status":        gorm.Expr("CASE WHEN status = ? THEN ? ELSE status END", StatusPending, StatusSuperseded),
+			"superseded_by": action.ID,
+		}).Error; err != nil {
 		return err
 	}
 	return tx.Create(action).Error
-}
-
-// lockChatDrafts locks every draft of one chat (tenant and work key) until
-// the transaction ends and returns their ids and creation times.
-func lockChatDrafts(tx *gorm.DB, tenantID, workKey string) ([]models.OrderAction, error) {
-	var drafts []models.OrderAction
-	err := tx.Model(&models.OrderAction{}).Clauses(clause.Locking{Strength: "UPDATE"}).
-		Select("id", "created_at").Where("tenant_id = ? AND work_key = ?", tenantID, workKey).
-		Find(&drafts).Error
-	return drafts, err
 }
 
 // Pending returns the chat's live draft, if any.
@@ -443,29 +438,29 @@ func validApprovalResponse(raw []byte, action models.OrderAction) bool {
 
 // unclaim hands a claimed draft back exactly as Commit loaded it
 // (unconfirmed, with its own order code and payload), before anything was
-// written to Cloudify. It is pending again only while it is still the
-// chat's newest draft: Save superseded only the chat's pending drafts, so a
-// draft saved while this one was claimed has replaced it, and it is
-// superseded now. It holds the lock Save takes, so the two cannot cross.
+// written to Cloudify. It is pending again unless a newer draft of the chat
+// was saved meanwhile (savePendingDraft marked it); then it is superseded.
+// It reads the mark under the row's lock, which Save's update also takes.
 func unclaim(ctx context.Context, loaded models.OrderAction) (bool, error) {
 	pending := false
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		drafts, err := lockChatDrafts(tx, loaded.TenantID, loaded.WorkKey)
-		if err != nil {
+		var current models.OrderAction
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "status", "superseded_by").
+			Take(&current, "id = ?", loaded.ID).Error; err != nil {
 			return err
 		}
+		if current.Status != StatusExecuting {
+			return nil
+		}
 		status := StatusPending
-		for _, draft := range drafts {
-			if draft.ID != loaded.ID && !draft.CreatedAt.Before(loaded.CreatedAt) {
-				status = StatusSuperseded
-			}
+		if current.SupersededBy != "" {
+			status = StatusSuperseded
 		}
-		released := tx.Model(&models.OrderAction{}).Where("id = ? AND status = ?", loaded.ID, StatusExecuting).
-			Updates(map[string]any{"status": status, "confirmed_at": nil, "order_code": loaded.OrderCode, "payload": loaded.Payload})
-		if released.Error != nil {
-			return released.Error
+		if err := tx.Model(&models.OrderAction{}).Where("id = ? AND status = ?", loaded.ID, StatusExecuting).
+			Updates(map[string]any{"status": status, "confirmed_at": nil, "order_code": loaded.OrderCode, "payload": loaded.Payload}).Error; err != nil {
+			return err
 		}
-		pending = status == StatusPending && released.RowsAffected == 1
+		pending = status == StatusPending
 		return nil
 	})
 	return pending && err == nil, err
