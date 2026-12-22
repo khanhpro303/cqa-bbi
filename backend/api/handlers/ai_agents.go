@@ -143,11 +143,15 @@ func refuseWhileAgentsOff(c *gin.Context) bool {
 	case err != nil:
 		agentServerError(c, "read the AI Agents switch", err)
 	case !on:
-		c.JSON(http.StatusConflict, gin.H{"error": "ai_agents_off", "message": "Agents AI đang tắt nên mọi bot dừng. Bật Agents AI trước rồi làm lại."})
+		agentsOffError(c)
 	default:
 		return false
 	}
 	return true
+}
+
+func agentsOffError(c *gin.Context) {
+	c.JSON(http.StatusConflict, gin.H{"error": "ai_agents_off", "message": "Agents AI đang tắt nên mọi bot dừng. Bật Agents AI trước rồi làm lại."})
 }
 
 // MigrateAIAgents makes the tenant's first two agents without turning them

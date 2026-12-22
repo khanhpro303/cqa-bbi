@@ -178,20 +178,6 @@ func TestAgentTaskRunThroughERPMCPMySQL(t *testing.T) {
 		t.Fatalf("the credential outlived its task: %v", got)
 	}
 
-	// An action waiting for a person is not approved while AI Agents is off.
-	if err := agentswitch.Set(db.DB, tenant, false); err != nil {
-		t.Fatal(err)
-	}
-	if w, out := agentsTestRequest(t, func(c *gin.Context) {
-		c.Params = gin.Params{{Key: "taskId", Value: id}}
-		AgentTasksAPI{}.answer(c)
-	}, http.MethodPost, "", tenant, "owner", map[string]any{"decision": "approve", "approval_id": "any"}); w.Code != http.StatusConflict || out["error"] != "ai_agents_off" {
-		t.Fatalf("approve while AI Agents is off = %d %v", w.Code, out)
-	}
-	if err := agentswitch.Set(db.DB, tenant, true); err != nil {
-		t.Fatal(err)
-	}
-
 	// Only agents that can run tasks are offered and accepted.
 	seller, err := agents.SaveAgent(ctx, tenant, "admin", agents.Agent{Key: "khach", Name: "CSKH", Audience: agents.AudienceCustomer,
 		Runtime: agents.RuntimeNative, Provider: "openai", Model: "gpt-5-mini", SystemPrompt: "Bạn là trợ lý.", IsActive: true})

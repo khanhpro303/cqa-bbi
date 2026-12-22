@@ -601,6 +601,10 @@ func (s Store) answer(ctx context.Context, tenantID, id, userID, approvalID, not
 			if q.Kind != AskApproval || q.Action == nil || approvalID != q.Action.ID {
 				return ErrNotWaiting
 			}
+			// The action is the agent's own work: it stays pending while off.
+			if err := agentswitch.Require(tx, tenantID); err != nil {
+				return err
+			}
 			until := now.Add(actionWait)
 			t.WaitUntil = &until
 			set["status"] = SendingAction

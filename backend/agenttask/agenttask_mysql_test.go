@@ -297,6 +297,17 @@ func TestEmailWaitsForApprovalAndSendsOnceMySQL(t *testing.T) {
 	if !ok || q.Action == nil || q.Action.ID == "" {
 		t.Fatalf("missing approval ID: %+v", q)
 	}
+	// While AI Agents is off the email stays waiting for its approval.
+	if err := agentswitch.Set(f.store.DB, f.tenant, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.ApproveAction(ctx, f.tenant, root.ID, f.user, q.Action.ID, "", box.RunAction); !errors.Is(err, agentswitch.ErrOff) ||
+		mailer.sent.Load() != 0 || f.status(t, root.ID) != WaitingHuman {
+		t.Fatalf("approval while AI Agents is off: %v, sent %d, %s", err, mailer.sent.Load(), f.status(t, root.ID))
+	}
+	if err := agentswitch.Set(f.store.DB, f.tenant, true); err != nil {
+		t.Fatal(err)
+	}
 	requestCtx, cancelRequest := context.WithCancel(ctx)
 	defer cancelRequest()
 	run := func(sendCtx context.Context, task models.AgentTask, action Action) (string, error) {

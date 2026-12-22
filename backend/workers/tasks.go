@@ -2382,6 +2382,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			case casualDecisionQuiet:
 				return nil
 			case casualDecisionSend:
+				// The switch may have been turned off while the model wrote.
+				if on, err := agents.Enabled(ctx, matchedChannel.TenantID); err != nil || !on {
+					return err
+				}
 				// Always as plain text: never let model output become a
 				// Zalo message template.
 				if err := adapter.SendTextMessage(ctx, payload.Sender.ID, casual.Reply.Text); err != nil {

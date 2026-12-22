@@ -68,11 +68,12 @@ func TestMigrateSingleSwitchMySQL(t *testing.T) {
 		if on, err := Enabled(ctx, tc.tenantID); err != nil || on != tc.want {
 			t.Errorf("%s: on = %t %v, want %t", name, on, err, tc.want)
 		}
-		// A release rolled back to the two switches answers with agents.
-		var retired models.AppSetting
-		must(t, db.DB.Where("tenant_id = ? AND setting_key = ?", tc.tenantID, retiredEnabledKey).Take(&retired).Error)
-		if retired.ValuePlain != "true" {
-			t.Errorf("%s: retired switch = %q", name, retired.ValuePlain)
+		// A release rolled back to the two switches answers with agents where
+		// there are some.
+		var retired string
+		must(t, db.DB.Model(&models.AppSetting{}).Where("tenant_id = ? AND setting_key = ?", tc.tenantID, retiredEnabledKey).Pluck("value_plain", &retired).Error)
+		if want := map[bool]string{true: "", false: "true"}[tc.tenantID == noChat]; retired != want {
+			t.Errorf("%s: retired switch = %q, want %q", name, retired, want)
 		}
 	}
 	for tier, want := range map[string]struct{ key, prompt, preparedPrompt string }{

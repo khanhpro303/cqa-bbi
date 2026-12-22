@@ -16,8 +16,8 @@ import (
 const (
 	singleSwitchMigrationKey = "migration_single_ai_agents_switch_v1"
 	// retiredEnabledKey chose between the AI Engine bot and agents while a
-	// tenant had both. Nothing reads it now; it is left on so that a release
-	// rolled back to that choice still answers with agents.
+	// tenant had both. Nothing reads it now; turnOn keeps it on so that a
+	// release rolled back to that choice still answers with agents.
 	retiredEnabledKey = "ai_agents_enabled"
 )
 
@@ -81,17 +81,24 @@ func migrateTenantSwitch(tx *gorm.DB, tenantID string) error {
 			}
 		}
 	}
-	if err := StartSwitch(tx, tenantID, on); err != nil {
+	// A tenant that stays off keeps the retired switch as it was: it has no
+	// agents yet, so a release rolled back would have nobody to answer with.
+	var err error
+	if on {
+		err = turnOn(tx, tenantID)
+	} else {
+		err = agentswitch.Set(tx, tenantID, false)
+	}
+	if err != nil {
 		return err
 	}
 	log.Printf("[agents] tenant %s: AI Agents on=%t (answered by agents before: %t)", tenantID, on, hadAgents)
 	return nil
 }
 
-// StartSwitch stores the switch of a tenant that is new to it, together with
-// the retired one.
-func StartSwitch(tx *gorm.DB, tenantID string, on bool) error {
-	if err := agentswitch.Set(tx, tenantID, on); err != nil {
+// turnOn stores the switch as on, together with the retired one.
+func turnOn(tx *gorm.DB, tenantID string) error {
+	if err := agentswitch.Set(tx, tenantID, true); err != nil {
 		return err
 	}
 	return tx.Clauses(clause.OnConflict{

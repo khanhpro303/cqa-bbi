@@ -65,12 +65,13 @@ func SetEnabled(ctx context.Context, tenantID, actorID string, enabled bool) err
 		return err
 	}
 	return d.Transaction(func(tx *gorm.DB) error {
-		if enabled {
-			if _, err := ensureDefaults(tx, tenantID, actorID); err != nil {
-				return err
-			}
+		if !enabled {
+			return agentswitch.Set(tx, tenantID, false)
 		}
-		return agentswitch.Set(tx, tenantID, enabled)
+		if _, err := ensureDefaults(tx, tenantID, actorID); err != nil {
+			return err
+		}
+		return turnOn(tx, tenantID)
 	})
 }
 
