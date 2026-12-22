@@ -50,4 +50,8 @@ func TestListTenantsCarriesEachTenantsBannerCropMySQL(t *testing.T) {
 	if len(got) != 2 || crops[f.tenant] != "[10,20,30]" || crops[plain] != "" {
 		t.Fatalf("unexpected tenants: %+v", got)
 	}
+	// This member may only read messages, so the list offers no banner editing.
+	if got[0].CanEditBanners || got[1].CanEditBanners {
+		t.Fatalf("read-only member offered banner editing: %+v", got)
+	}
 }

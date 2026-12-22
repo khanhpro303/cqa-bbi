@@ -51,3 +51,38 @@ export function parseBannerOffsets(raw?: string | null): number[] {
   }
   return banners.map(() => DEFAULT_BANNER_OFFSET)
 }
+
+/** A photo the company uploaded itself, as the API lists it. */
+export interface TenantBanner {
+  id: string
+  /** Vertical focal point in percent. */
+  offset: number
+  /** 48px data URL. */
+  tiny: string
+}
+
+/** One photo ready to show, whether the company's own or a default one. */
+export interface BannerSlide {
+  key: string
+  /** Set for the company's own photos: `full` and `card` are then API paths that need sign-in. */
+  id?: string
+  alt: string
+  offset: number
+  tiny: string
+  full: string
+  card: string
+}
+
+/** A company's own photos, or the default ones (cropped by `offsets`) when it has none. */
+export function bannerSlides(tenantId: string, own?: TenantBanner[] | null, offsets?: string | null): BannerSlide[] {
+  if (own?.length) {
+    return own.map(({ id, offset, tiny }) => {
+      const path = `/tenants/${encodeURIComponent(tenantId)}/banners/${encodeURIComponent(id)}`
+      return { key: id, id, alt: '', offset: clampBannerOffset(offset), tiny, full: `${path}/full`, card: `${path}/card` }
+    })
+  }
+  const crops = parseBannerOffsets(offsets)
+  return banners.map((banner, i) => ({
+    key: banner.src, alt: banner.alt, offset: crops[i]!, tiny: banner.tiny, full: banner.src, card: banner.card,
+  }))
+}

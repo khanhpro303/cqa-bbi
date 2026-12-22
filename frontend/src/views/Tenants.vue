@@ -35,6 +35,7 @@
         :size="cardSize"
         :can-delete="isAdmin()"
         @delete="confirmDelete(tenant)"
+        @edit-banners="editingBannersId = tenant.id"
       />
     </div>
     <div v-else-if="loading" class="tenants-skeleton" role="status" :aria-label="$t('loading')" />
@@ -46,6 +47,18 @@
     <p v-if="tenantStore.tenants.length && !shownTenants.length" class="text-center text-medium-emphasis mt-8">
       {{ $t('tenant_search_empty', { query: search }) }}
     </p>
+
+    <BannerManager
+      v-if="editingBanners"
+      :key="editingBanners.id"
+      :model-value="true"
+      :tenant-id="editingBanners.id"
+      :tenant-name="editingBanners.name"
+      :images="editingBanners.banners || []"
+      :offsets="editingBanners.banner_offsets"
+      @update:model-value="editingBannersId = ''"
+      @update:images="saveBanners"
+    />
 
     <!-- Create Tenant Dialog -->
     <v-dialog v-model="showDialog" max-width="500">
@@ -99,10 +112,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import TenantCard from '../components/tenants/TenantCard.vue'
 import { useTenantStore } from '../stores/tenants'
 import { useAuthStore } from '../stores/auth'
+import type { TenantBanner } from '../components/dashboard/banners'
+import { writeCachedBannerImages } from '../components/dashboard/dashboardCache'
+
+const BannerManager = defineAsyncComponent(() => import('../components/dashboard/BannerManager.vue'))
 
 const tenantStore = useTenantStore()
 const authStore = useAuthStore()
@@ -146,6 +163,15 @@ const shownTenants = computed(() => {
     .map((tenant, order) => ({ tenant, order }))
     .filter(({ tenant }) => plainText(`${tenant.name} ${tenant.slug}`).includes(query))
 })
+
+const editingBannersId = ref('')
+const editingBanners = computed(() => tenantStore.tenants.find(tenant => tenant.id === editingBannersId.value))
+
+function saveBanners(images: TenantBanner[]) {
+  if (!editingBanners.value) return
+  editingBanners.value.banners = images
+  writeCachedBannerImages(editingBanners.value.id, images)
+}
 
 async function load() {
   loading.value = true

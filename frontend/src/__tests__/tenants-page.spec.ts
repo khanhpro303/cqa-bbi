@@ -129,6 +129,17 @@ describe('company card photos', () => {
     expect(parseBannerOffsets('not json')).toEqual([50, 50, 50])
   })
 
+  it('opens on the company photo, and offers editing to whoever may change it', () => {
+    const own = { banners: [{ id: 'x', offset: 5, tiny: 'data:x' }], can_edit_banners: true }
+    const card = mountCard({ order: 2, tenant: tenant('a', own) })
+    expect(card.findAll('img')).toHaveLength(1)
+    expect(card.find('img').attributes('style')).toContain('50% 5%')
+    expect(card.text()).toContain('banner_manage')
+    expect(card.text()).not.toContain('tenant_delete')
+    card.unmount()
+    expect(mountCard().text()).not.toContain('banner_manage')
+  })
+
   it('plays the photos on hover, skips ones still loading, and returns to the cover', async () => {
     vi.useFakeTimers()
     const card = mountCard()

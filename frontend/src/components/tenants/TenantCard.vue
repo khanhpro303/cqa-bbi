@@ -3,7 +3,7 @@
     ref="root"
     class="tenant-card"
     :class="[`tenant-card--${size}`, { 'is-active': active }]"
-    :style="{ '--tenant-glow': `url(${cover.banner.tiny})`, '--tenant-order': order }"
+    :style="{ '--tenant-glow': `url(${cover.tiny})`, '--tenant-order': order }"
     @pointerenter="onPointerEnter"
     @pointermove="onPointerMove"
     @pointerleave="onPointerLeave"
@@ -12,17 +12,16 @@
   >
     <div class="tenant-card__frame">
       <div class="tenant-card__media" aria-hidden="true">
-        <img
+        <BannerPhoto
           v-for="(item, i) in visibleSlides"
-          :key="item.banner.card"
+          :key="item.key"
           class="tenant-card__img"
           :class="{ 'is-shown': i === slide }"
-          :src="item.banner.card"
-          :style="{ objectPosition: `50% ${item.offset}%`, backgroundImage: i === 0 ? `url(${item.banner.tiny})` : undefined }"
+          :slide="item"
+          size="card"
+          :placeholder="i === 0"
           alt=""
-          decoding="async"
-          draggable="false"
-          @load="loaded.add(i)"
+          @load="loaded.add(item.key)"
         />
       </div>
       <div class="tenant-card__light" aria-hidden="true" />
@@ -45,7 +44,7 @@
         </span>
       </div>
 
-      <v-menu v-if="canDelete" location="bottom end">
+      <v-menu v-if="canDelete || tenant.can_edit_banners" location="bottom end">
         <template #activator="{ props: menu }">
           <v-btn
             v-bind="menu"
@@ -57,7 +56,8 @@
           />
         </template>
         <v-list density="compact">
-          <v-list-item prepend-icon="mdi-delete-outline" base-color="error" :title="$t('tenant_delete')" @click="emit('delete')" />
+          <v-list-item v-if="tenant.can_edit_banners" prepend-icon="mdi-image-edit-outline" :title="$t('banner_manage')" @click="emit('edit-banners')" />
+          <v-list-item v-if="canDelete" prepend-icon="mdi-delete-outline" base-color="error" :title="$t('tenant_delete')" @click="emit('delete')" />
         </v-list>
       </v-menu>
     </div>
@@ -68,7 +68,8 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { Tenant } from '../../stores/tenants'
-import { banners, parseBannerOffsets } from '../dashboard/banners'
+import BannerPhoto from '../dashboard/BannerPhoto.vue'
+import { bannerSlides } from '../dashboard/banners'
 
 const props = withDefaults(defineProps<{
   tenant: Tenant
@@ -79,19 +80,19 @@ const props = withDefaults(defineProps<{
   canDelete?: boolean
 }>(), { order: 0, size: 'regular' })
 
-const emit = defineEmits<{ delete: [] }>()
+const emit = defineEmits<{ delete: []; 'edit-banners': [] }>()
 
 const FIRST_SLIDE_MS = 1100
 const SLIDE_MS = 3000
 
-// The dashboard's banners, cropped as this tenant saved them. Neighbouring
-// cards start on different photos so the page doesn't repeat itself.
+// The dashboard's banners, cropped as this tenant saved them. A company's own
+// first photo is its cover; companies on the default photos start on different
+// ones, so the page doesn't repeat itself.
 const slides = computed(() => {
-  const offsets = parseBannerOffsets(props.tenant.banner_offsets)
-  return banners.map((_, i) => {
-    const index = (props.order + i) % banners.length
-    return { banner: banners[index]!, offset: offsets[index]! }
-  })
+  const { id, banners, banner_offsets: offsets } = props.tenant
+  const all = bannerSlides(id, banners, offsets)
+  const start = banners?.length ? 0 : props.order % all.length
+  return [...all.slice(start), ...all.slice(0, start)]
 })
 const cover = computed(() => slides.value[0]!)
 
@@ -100,7 +101,7 @@ const focused = ref(false)
 const active = computed(() => hovered.value || focused.value)
 
 const slide = ref(0)
-const loaded = reactive(new Set<number>())
+const loaded = reactive(new Set<string>())
 // The other photos are only fetched once someone shows interest in the card.
 const armed = ref(false)
 const visibleSlides = computed(() => (armed.value ? slides.value : slides.value.slice(0, 1)))
@@ -114,7 +115,7 @@ function reducedMotion() {
 function schedule(delay: number) {
   timer = setTimeout(() => {
     const next = (slide.value + 1) % slides.value.length
-    if (loaded.has(next)) slide.value = next // never fade to a photo still downloading
+    if (loaded.has(slides.value[next]!.key)) slide.value = next // never fade to a photo still downloading
     schedule(SLIDE_MS)
   }, delay)
 }
@@ -128,6 +129,7 @@ watch(active, (on) => {
     slide.value = 0
   }
 })
+watch(slides, () => { slide.value = 0 })
 onBeforeUnmount(() => clearTimeout(timer))
 
 const root = ref<HTMLElement | null>(null)

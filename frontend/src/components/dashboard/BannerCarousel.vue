@@ -16,8 +16,8 @@
         show-arrows="hover"
       >
         <v-carousel-item
-          v-for="(banner, index) in banners"
-          :key="banner.src"
+          v-for="(banner, index) in slides"
+          :key="banner.key"
           eager
         >
           <div
@@ -29,17 +29,17 @@
             @pointerup="onPointerUp"
             @pointercancel="onPointerUp"
           >
-            <img
+            <BannerPhoto
               class="banner-img"
               :class="{
                 'is-pending': offsetsLoading,
                 'is-revealing': hasBeenPending && !offsetsLoading,
               }"
-              :src="banner.src"
-              :alt="banner.alt"
-              :style="{ objectPosition: `50% ${offsets[index]}%` }"
+              :slide="banner"
+              size="full"
+              :offset="offsets[index]"
+              :placeholder="!!banner.id"
               :fetchpriority="index === 0 ? 'high' : 'auto'"
-              draggable="false"
             />
 
             <div v-if="editingIndex === index" class="banner-edit-hint">
@@ -56,21 +56,42 @@
           </div>
         </v-carousel-item>
       </v-carousel>
+      <v-btn
+        v-if="canEdit && editingIndex === null"
+        class="banner-manage"
+        icon="mdi-image-edit-outline"
+        size="small"
+        variant="flat"
+        :aria-label="$t('banner_manage')"
+        :title="$t('banner_manage')"
+        @click="managing = true"
+      />
     </div>
+    <BannerManager
+      v-if="managing"
+      v-model="managing"
+      :tenant-id="tenantId"
+      :images="images || []"
+      :offsets="props.offsets"
+      @update:images="emit('update:images', $event)"
+    />
   </v-card>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive, watch } from 'vue'
+import { ref, computed, defineAsyncComponent, reactive, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 import api from '../../api'
 import { writeCachedBannerOffsets } from './dashboardCache'
+import BannerPhoto from './BannerPhoto.vue'
 import {
-  banners,
+  bannerSlides,
   clampBannerOffset as clamp,
   DEFAULT_BANNER_OFFSET as DEFAULT_OFFSET,
-  parseBannerOffsets as parseOffsets,
+  type TenantBanner,
 } from './banners'
+
+const BannerManager = defineAsyncComponent(() => import('./BannerManager.vue'))
 
 // Shared banner: the crop mask stays fixed (object-fit cover); only the vertical
 // focal point (objectPosition Y, 0-100%) is adjustable. Admins double-click + drag
@@ -79,6 +100,8 @@ import {
 const props = withDefaults(defineProps<{
   // JSON array string of percentages, e.g. "[50,30,70]". Comes from GET /dashboard.
   offsets?: string | null
+  // The company's own photos; without any, the default ones show.
+  images?: TenantBanner[]
   // True only on first uncached load while GET /dashboard is resolving banner_offsets.
   offsetsLoading?: boolean
   // Only admins (settings:w) may reposition and save.
@@ -91,10 +114,13 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   'update:offsets': [value: string]
+  'update:images': [value: TenantBanner[]]
 }>()
 
 const DRAG_SENSITIVITY = 0.4 // % of object-position per pixel dragged
 
+const slides = computed(() => bannerSlides(props.tenantId, props.images, props.offsets))
+const managing = ref(false)
 const slide = ref(0)
 const paused = ref(false)
 const saving = ref(false)
@@ -108,27 +134,31 @@ watch(
   },
 )
 
-// Per-banner vertical focal point (%). Index-aligned with `banners`.
-const offsets = reactive<number[]>(parseOffsets(props.offsets))
+// Per-banner vertical focal point (%). Index-aligned with `slides`.
+const offsets = reactive<number[]>(slides.value.map(banner => banner.offset))
 
 const { smAndDown } = useDisplay()
 const bannerHeight = computed(() => (smAndDown.value ? 160 : 220))
 
 // Re-sync if the parent loads the dashboard payload after mount.
-watch(
-  () => props.offsets,
-  (raw) => {
-    if (editingIndex.value !== null) return // don't clobber an in-progress edit
-    const next = parseOffsets(raw)
-    next.forEach((v, i) => { offsets[i] = v })
-  },
-)
+watch(slides, (next) => {
+  if (editingIndex.value !== null) return // don't clobber an in-progress edit
+  offsets.splice(0, offsets.length, ...next.map(banner => banner.offset))
+  if (slide.value >= next.length) slide.value = 0
+})
 
 async function persistOffsets() {
   if (!props.canEdit) return
   saving.value = true
-  const serialized = JSON.stringify(offsets)
   try {
+    if (props.images?.length) {
+      const { data } = await api.put<{ banners: TenantBanner[] }>(`/tenants/${props.tenantId}/banners`, {
+        banners: slides.value.map((banner, i) => ({ id: banner.id, offset: offsets[i] })),
+      })
+      emit('update:images', data.banners)
+      return
+    }
+    const serialized = JSON.stringify(offsets)
     await api.put(`/tenants/${props.tenantId}/settings`, {
       key: 'banner_offsets',
       value: serialized,
@@ -214,11 +244,28 @@ function onPointerUp() {
   pointer-events: none;
 }
 
+.banner-manage {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  background: rgba(0, 0, 0, 0.5) !important;
+  color: #fff !important;
+}
+
+@media (hover: hover) {
+  .banner-manage { opacity: 0; transition: opacity 150ms ease; }
+  .banner-carousel:hover .banner-manage,
+  .banner-manage:focus-visible { opacity: 1; }
+}
+
 .banner-img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover; /* fixed crop mask */
+  background-size: cover;
+  background-position: center;
   user-select: none;
   -webkit-user-drag: none;
 }
