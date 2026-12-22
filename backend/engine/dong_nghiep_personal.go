@@ -11,6 +11,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/notifications"
+	"github.com/vietbui/chat-quality-agent/tenantpath"
 )
 
 var sendDongNghiepPersonal = channels.SendPersonalZaloInternalWork
@@ -64,7 +65,7 @@ func boundedDongNghiepPersonalText(text, tenantID, caseID string) string {
 	if db.DB != nil {
 		base = strings.TrimRight(notifications.AppBaseURL(tenantID), "/")
 	}
-	suffix := "…\nXem việc và tài liệu: " + base + "/" + url.PathEscape(tenantID) + "/chat-memory?" + query.Encode()
+	suffix := "…\nXem việc và tài liệu: " + base + "/" + url.PathEscape(tenantpath.For(tenantID)) + "/chat-memory?" + query.Encode()
 	room := maxUnits - len(utf16.Encode([]rune(suffix)))
 	if room <= 0 {
 		suffix, room = "…", maxUnits-1

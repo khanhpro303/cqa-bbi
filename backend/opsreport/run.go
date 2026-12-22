@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/tenantpath"
 )
 
 // runTimeout bounds one report run, AI calls included.
@@ -132,7 +133,7 @@ func activePages(r *Report) int {
 // ReportLink is the report page address for a stored report.
 func ReportLink(tenantID, reportID string) string {
 	base := strings.TrimRight(notifications.AppBaseURL(tenantID), "/")
-	return fmt.Sprintf("%s/%s/ops-reports?id=%s", base, tenantID, reportID)
+	return fmt.Sprintf("%s/%s/ops-reports?id=%s", base, tenantpath.For(tenantID), reportID)
 }
 
 // imageSender is implemented by the Zalo group notifier.

@@ -823,7 +823,8 @@ const displayMessageContentMap = computed<Record<string, string>>(() => {
 })
 
 function shareConversation() {
-  const url = `${window.location.origin}/${tenantId.value}/messages?conv=${selectedConvId.value}`
+  const { href } = router.resolve({ path: `/${tenantId.value}/messages`, query: { conv: selectedConvId.value } })
+  const url = `${window.location.origin}${href}`
   navigator.clipboard.writeText(url)
   snackText.value = 'Đã sao chép link'
   snackbar.value = true

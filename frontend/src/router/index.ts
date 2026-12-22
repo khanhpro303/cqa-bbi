@@ -3,6 +3,7 @@ import { hasTenantPermission, useAuthStore, type TenantPermissions } from '../st
 import api from '../api'
 import { rememberInternalWorkReturnTarget } from '../utils/internal-work-return'
 import { sepayOAuthCallbackKeys } from '../utils/sepay-oauth'
+import { forgetTenantPaths, rememberTenantPaths, tenantIDForPath, withTenantPaths } from './tenant-paths'
 
 // Permission denied message (set by guard, consumed by layout)
 export let permissionDeniedMsg = ''
@@ -13,8 +14,21 @@ const validTenantIds = new Set<string>()
 let loadedPermsTenantId = ''
 const pendingTenantPerms = new WeakMap<RouteLocationNormalized, TenantPermissions>()
 
+const tenantIDPattern = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+// The company ID behind a short address such as /bbi, or undefined when the
+// segment is an ID already or names no company this person belongs to.
+async function findTenantID(segment: string): Promise<string | undefined> {
+  if (validTenantIds.has(segment) || tenantIDPattern.test(segment)) return undefined
+  if (!tenantIDForPath(segment)) {
+    const { data } = await api.get('/tenants')
+    rememberTenantPaths(data)
+  }
+  return tenantIDForPath(segment)
+}
+
 const router = createRouter({
-  history: createWebHistory(),
+  history: withTenantPaths(createWebHistory()),
   routes: [
     {
       path: '/setup',
@@ -239,15 +253,24 @@ router.beforeEach(async (to) => {
   // and navigation items do not pop in after mount.
   if (to.meta.validateTenant && to.params.tenantId) {
     const tid = to.params.tenantId as string
+    try {
+      const tenantId = await findTenantID(tid)
+      if (tenantId) {
+        return { name: to.name!, params: { ...to.params, tenantId }, query: to.query, hash: to.hash, replace: true }
+      }
+    } catch {
+      return { name: 'not-found' }
+    }
     const authStore = useAuthStore()
     const needsPerms = loadedPermsTenantId !== tid || !authStore.tenantPerms.role
     let permissions: TenantPermissions
     try {
-      const [requestedPermissions] = await Promise.all([
+      const [requestedPermissions, tenant] = await Promise.all([
         needsPerms ? authStore.fetchTenantPermissions(tid) : authStore.tenantPerms,
         validTenantIds.has(tid) ? undefined : api.get(`/tenants/${tid}`),
       ])
       permissions = requestedPermissions
+      if (tenant) rememberTenantPaths([tenant.data])
       validTenantIds.add(tid)
     } catch {
       return { name: 'not-found' }
@@ -304,6 +327,7 @@ router.onError((error) => {
 // Clear cache on logout
 export function clearTenantCache() {
   validTenantIds.clear()
+  forgetTenantPaths()
   loadedPermsTenantId = ''
 }
 

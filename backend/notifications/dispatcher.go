@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/tenantpath"
 )
 
 // OutputConfig represents a single output destination from job.outputs JSON.
@@ -109,7 +110,7 @@ func (d *Dispatcher) SendJobResults(ctx context.Context, job models.Job, run mod
 
 		// Use custom template if configured
 		body := defaultBody
-		link := fmt.Sprintf("%s/%s/jobs/%s", d.getBaseURL(job.TenantID), job.TenantID, job.ID)
+		link := fmt.Sprintf("%s/%s/jobs/%s", d.getBaseURL(job.TenantID), tenantpath.For(job.TenantID), job.ID)
 		if output.Template == "custom" && output.CustomTemplate != "" {
 			body = d.renderCustomTemplate(output.CustomTemplate, job.Name, total, passed, failed, issues, defaultBody, link)
 		}
@@ -148,7 +149,7 @@ func (d *Dispatcher) SendJobError(ctx context.Context, job models.Job, run model
 	}
 
 	subject := fmt.Sprintf("[CQA] %s - CHẠY LỖI", job.Name)
-	link := fmt.Sprintf("%s/%s/jobs/%s", d.getBaseURL(job.TenantID), job.TenantID, job.ID)
+	link := fmt.Sprintf("%s/%s/jobs/%s", d.getBaseURL(job.TenantID), tenantpath.For(job.TenantID), job.ID)
 
 	for i, output := range outputs {
 		output.DeliveryKey = fmt.Sprintf("job:error:%s:%d", run.ID, i)
