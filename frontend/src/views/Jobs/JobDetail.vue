@@ -1334,6 +1334,7 @@ interface CustomerCodeRow {
 import { archivedMediaCaption, parseImageMessagePayload, parseStructuredMessageText, type ImageMessageView } from '../../utils/message-render'
 import { Line } from 'vue-chartjs'
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, PointElement, LineElement, Title, Tooltip, Filler, Legend } from 'chart.js'
+import '../../plugins/chart-font'
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, PointElement, LineElement, Title, Tooltip, Filler, Legend)
 

@@ -26,7 +26,7 @@ Keep operational values visually stable; preserve content hierarchy under locali
 
 ## Visual language
 
-Use the Vuetify light/dark themes and their `primary`, `surface`, `background`, and semantic status colors. Cards use the configured rounded `lg` shape and light elevation or outlined variants. Typography follows Vuetify type classes. Spacing uses Vuetify utilities and the existing 8px-oriented rhythm. Motion should be functional and brief. Use Material Design Icons already shipped with the app.
+Use the Vuetify light/dark themes and their `primary`, `surface`, `background`, and semantic status colors. Cards use the configured rounded `lg` shape and light elevation or outlined variants. Typography follows Vuetify type classes. The one text font is Google Sans, self-hosted and set through `--cqa-font` (see `frontend/public/assets/fonts/README.md`); components never name a font, except monospace for code. Spacing uses Vuetify utilities and the existing 8px-oriented rhythm. Motion should be functional and brief. Use Material Design Icons already shipped with the app.
 
 ## Components
 

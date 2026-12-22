@@ -123,6 +123,7 @@ import {
   Tooltip,
   Legend,
 } from 'chart.js'
+import '../../plugins/chart-font'
 import type { CampaignStats, CampaignStatus } from './types'
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend)
