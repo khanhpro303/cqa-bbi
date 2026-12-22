@@ -181,21 +181,19 @@ func currentDongNghiepDeliveryTarget(ctx context.Context, schedule models.Intern
 		return false
 	}
 	var count int64
-	err := db.DB.WithContext(ctx).Table("customer_cases AS c").
+	tx := db.DB.WithContext(ctx)
+	peers := db.ZaloStaffPeers(tx, db.ZaloStaffScope{TenantID: schedule.TenantID, ChannelID: channelID})
+	err := tx.Table("customer_cases AS c").
 		Joins("JOIN internal_work_reminder_schedules AS s ON s.case_id = c.id AND s.tenant_id = c.tenant_id").
-		Joins("JOIN zalo_whitelist AS zw ON zw.id = c.assignee_whitelist_id AND zw.tenant_id = c.tenant_id").
-		Joins("JOIN channels AS ch ON ch.id = zw.channel_id AND ch.tenant_id = zw.tenant_id").
+		Joins("JOIN (?) AS peer ON peer.whitelist_id = c.assignee_whitelist_id", peers).
+		Joins("JOIN channels AS ch ON ch.id = peer.channel_id AND ch.tenant_id = c.tenant_id").
 		Where("c.id = ? AND c.tenant_id = ? AND c.case_kind = ?", work.ID, schedule.TenantID, "internal_work").
 		Where("c.status IN ? AND c.assignee_id = ? AND c.assignee_whitelist_id = ? AND c.assignee_zalo_id = ?",
 			[]string{"open", "in_progress"}, work.AssigneeID, work.AssigneeWhitelistID, recipient).
 		Where("s.id = ? AND s.is_active = ? AND s.version = ? AND s.claim_token = ?",
 			schedule.ID, true, schedule.Version, schedule.ClaimToken).
-		Where("zw.user_id = ? AND zw.channel_id = ? AND zw.zalo_user_id = ? AND zw.status = ?",
-			work.AssigneeID, channelID, recipient, "active").
-		Where(`NOT EXISTS (SELECT 1 FROM zalo_whitelist ambiguous
-			WHERE ambiguous.tenant_id = zw.tenant_id AND ambiguous.channel_id = zw.channel_id
-			  AND ambiguous.zalo_user_id = zw.zalo_user_id AND ambiguous.status = 'active'
-			  AND ambiguous.user_id <> zw.user_id)`).
+		Where("peer.user_id = ? AND peer.peer_id = ?", work.AssigneeID, recipient).
+		Where("NOT EXISTS (SELECT 1 FROM (?) AS ambiguous WHERE ambiguous.peer_id = peer.peer_id AND ambiguous.user_id <> peer.user_id)", peers).
 		Where("ch.channel_type IN ? AND ch.is_active = ?", []string{"zalo_oa", "personal_zalo_import"}, true).
 		Count(&count).Error
 	return err == nil && count == 1

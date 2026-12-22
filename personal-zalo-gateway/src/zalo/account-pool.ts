@@ -41,6 +41,7 @@ import {
   readGroupMemberships,
   staleGroupMemberships,
   type GroupMembership,
+  type GroupMembershipMember,
   type GroupMembershipSnapshot,
 } from './group-memberships.js';
 import { findContacts, groupContacts, readAccountContacts, type ContactQuery, type ContactSnapshot } from './contacts.js';
@@ -219,7 +220,15 @@ export type InternbotOrderDraftOutcome =
   | 'group_absent'
   | 'roster_unavailable'
   | 'delivery_conflict'
-  | 'unknown';
+  | 'unknown'
+  | GroupUnverified;
+
+// A staff notice held back: these live members are neither the staff the
+// backend listed nor one of the tenant's connected bots.
+export interface GroupUnverified {
+  outcome: 'group_unverified';
+  members: GroupMembershipMember[];
+}
 
 const manualReplyMemoryMs = 2 * 24 * 60 * 60_000;
 
@@ -1529,7 +1538,7 @@ export class ZaloAccountPool {
             // A bot also present on the whitelist cannot stand in for a staff recipient.
             for (const uid of input.botChannels?.values() ?? []) staff.delete(uid);
             const memberIds = roster.members.map(({ id }) => id);
-            if (!memberIds.includes(input.accountExternalId) || !memberIds.some((id) => staff.has(id))) {
+            if (!memberIds.includes(input.accountExternalId)) {
               outcome = 'group_absent';
               return;
             }
@@ -1548,6 +1557,10 @@ export class ZaloAccountPool {
               }
             }
             if (unknown.size) {
+              outcome = { outcome: 'group_unverified', members: roster.members.filter(({ id }) => unknown.has(id)) };
+              return;
+            }
+            if (!memberIds.some((id) => staff.has(id))) {
               outcome = 'group_absent';
               return;
             }

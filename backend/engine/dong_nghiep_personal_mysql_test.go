@@ -39,6 +39,7 @@ func TestMySQLDongNghiepSourceBotAndSeparateReminder(t *testing.T) {
 	insert(&models.Tenant{ID: tenant, Name: "Routing test", Slug: "routing-" + tenant, Settings: "{}"})
 	insert(&personal)
 	insert(&oa)
+	linked := map[string]string{}
 	for _, staff := range []struct{ user, name, personalUID, oaUID, role string }{
 		{manager, "Quản lý", "1100002", "2100002", "owner"},
 		{chau, "Châu", "1100003", "2100003", "member"},
@@ -46,6 +47,7 @@ func TestMySQLDongNghiepSourceBotAndSeparateReminder(t *testing.T) {
 		insert(&models.User{ID: staff.user, Name: staff.name, Email: staff.user + "@example.test"})
 		insert(&models.UserTenant{TenantID: tenant, UserID: staff.user, Role: staff.role, Permissions: "{}"})
 		whitelistID := pkg.NewUUID()
+		linked[staff.user] = whitelistID
 		insert(&models.ZaloWhitelist{ID: whitelistID, TenantID: tenant, ChannelID: oa.ID, UserID: staff.user,
 			Name: staff.name, ZaloUserID: staff.oaUID, Status: "active"})
 		uid := staff.personalUID
@@ -155,9 +157,9 @@ func TestMySQLDongNghiepSourceBotAndSeparateReminder(t *testing.T) {
 		}
 		group := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: personal.ID, ZaloGroupID: "22001", Name: "Kho"}
 		insert(&group)
-		member := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: personal.ID, UserID: chau, ZaloUserID: "1100003", Name: "Châu", Status: "active"}
-		insert(&member)
-		insert(&models.CRMGroupEmployee{GroupID: group.ID, ZaloWhitelistID: member.ID})
+		// The group's employee is the OA whitelist record linked to this account.
+		membership := models.CRMGroupEmployee{GroupID: group.ID, ZaloWhitelistID: linked[chau]}
+		insert(&membership)
 		insert(&models.PersonalZaloThreadApproval{ChannelID: personal.ID, AccountExternalID: personal.ExternalID, ThreadType: "group", ThreadID: group.ZaloGroupID, Status: "approved", Present: true, FirstSeenAt: at})
 		t.Cleanup(func() {
 			db.DB.Where("group_id=?", group.ID).Delete(&models.CRMGroupEmployee{})
@@ -176,9 +178,26 @@ func TestMySQLDongNghiepSourceBotAndSeparateReminder(t *testing.T) {
 			parts++
 			return "123456789", nil
 		}
+		groups, err := casework.ListManagedWorkDeliveryGroups(ctx, tenant, manager)
+		if err != nil || len(groups) != 1 || groups[0].ID != group.ID {
+			t.Fatalf("group with linked staff is not offered: %+v, %v", groups, err)
+		}
 		dispatch()
 		if parts != 2 {
 			t.Fatalf("expected group text and media, got %d", parts)
+		}
+
+		// The same employee also recorded on the personal channel itself.
+		own := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: personal.ID, UserID: chau, ZaloUserID: "1100003", Name: "Châu", Status: "active"}
+		insert(&own)
+		if err := db.DB.Delete(&membership).Error; err != nil {
+			t.Fatal(err)
+		}
+		insert(&models.CRMGroupEmployee{GroupID: group.ID, ZaloWhitelistID: own.ID})
+		input.IdempotencyKey = "personal-team-own-record"
+		dispatch()
+		if parts != 4 {
+			t.Fatalf("expected group text and media for the channel's own record, got %d", parts)
 		}
 	})
 }

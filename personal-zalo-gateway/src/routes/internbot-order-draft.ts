@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { GatewayStore } from '../store/file-store.js';
-import type { ZaloAccountPool } from '../zalo/account-pool.js';
+import type { GroupUnverified, ZaloAccountPool } from '../zalo/account-pool.js';
 
 const zaloId = /^\d{1,64}$/;
 const deliveryId = /^[0-9a-f]{64}$/;
@@ -66,6 +66,7 @@ function registerReceiptRoute(
     } catch {
       return reply.status(503).send({ error: 'order_draft_transport_unavailable' });
     }
+    if (typeof outcome === 'object') return reply.status(409).send(unverifiedGroupBody(outcome));
     switch (outcome) {
       case 'sent':
         return reply.status(204).send();
@@ -85,6 +86,18 @@ function registerReceiptRoute(
         return reply.status(503).send({ error: 'supervisor_roster_unavailable' });
     }
   });
+}
+
+const maxListedMembers = 10;
+
+// Names the accounts that held a staff notice back, so the person who set it
+// up knows whom to link or remove.
+function unverifiedGroupBody({ members }: GroupUnverified) {
+  return {
+    error: 'group_members_unverified',
+    total: members.length,
+    members: members.slice(0, maxListedMembers).map(({ id, name }) => ({ id, name: Array.from(name).slice(0, 80).join('') })),
+  };
 }
 
 interface OrderNoticeBody {
@@ -137,6 +150,7 @@ function registerNoticeRoute(
     } catch {
       return reply.status(503).send({ error: 'order_notice_transport_unavailable' });
     }
+    if (typeof outcome === 'object') return reply.status(409).send(unverifiedGroupBody(outcome));
     switch (outcome) {
       case 'sent':
         return reply.status(204).send();

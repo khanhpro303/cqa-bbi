@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,6 +88,7 @@ func TestSePayPersonalGroupMySQL(t *testing.T) {
 		BotChannels map[string]string `json:"botChannels"`
 	}
 	posts := make(chan notice, 4)
+	var refusal string // a 409 body, for a group the gateway cannot verify
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/v1/accounts":
@@ -97,6 +99,11 @@ func TestSePayPersonalGroupMySQL(t *testing.T) {
 				t.Error(err)
 			}
 			posts <- body
+			if refusal != "" {
+				w.WriteHeader(http.StatusConflict)
+				fmt.Fprint(w, refusal)
+				return
+			}
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
@@ -149,6 +156,57 @@ func TestSePayPersonalGroupMySQL(t *testing.T) {
 	if test := <-posts; test.BotChannels[bot.ID] != bot.ExternalID {
 		t.Fatal("test send omitted the paused Internbot")
 	}
+
+	// Staff recorded on an OA and linked to this account are staff here too,
+	// with or without a CQA login.
+	oa := models.Channel{ID: pkg.NewUUID(), TenantID: tenant, Name: "OA", ChannelType: "zalo_oa", ExternalID: "800001", IsActive: true, CredentialsEncrypted: []byte("fixture"), Metadata: "{}"}
+	must(db.DB.Create(&oa).Error)
+	t.Cleanup(func() {
+		db.DB.Where("tenant_id = ?", tenant).Delete(&models.PersonalZaloIdentityLink{})
+		db.DB.Where("tenant_id = ?", tenant).Delete(&models.ZaloWhitelist{})
+		db.DB.Delete(&oa)
+	})
+	verified := time.Now()
+	link := func(peer, user, status, account string, verifiedAt *time.Time) {
+		t.Helper()
+		record := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: oa.ID, UserID: user, ZaloUserID: "8" + peer, Name: peer, Status: status}
+		must(db.DB.Create(&record).Error)
+		must(db.DB.Create(&models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: ch.ID, AccountExternalID: account,
+			Kind: "staff", TargetID: record.ID, SenderID: &peer, VerifiedAt: verifiedAt, ExpiresAt: time.Now().Add(time.Hour)}).Error)
+	}
+	link("700301", staff.ID, "active", ch.ExternalID, &verified)
+	link("700302", "", "active", ch.ExternalID, &verified)
+	link("700303", staff.ID, "active", ch.ExternalID, nil)            // invited, not verified
+	link("700304", staff.ID, "active", "700009", &verified)           // seen by another account
+	link("700305", pkg.NewUUID(), "active", ch.ExternalID, &verified) // left the workspace
+	link("700306", staff.ID, "pending", ch.ExternalID, &verified)     // revoked on the OA
+	checkStaff := func(want ...string) {
+		t.Helper()
+		must(dest.SendTest(ctx))
+		if got := (<-posts).StaffMemberIDs; !slices.Equal(got, want) {
+			t.Fatalf("staff = %v, want %v", got, want)
+		}
+	}
+	checkStaff("700201", "700301", "700302")
+	must(db.DB.Model(&entry).Update("status", "pending").Error)
+	checkStaff("700301", "700302")
+	must(db.DB.Model(&entry).Update("status", "active").Error)
+
+	refusal = `{"error":"group_members_unverified","total":3,"members":[{"id":"700401","name":"Anh Tư"},{"id":"700402","name":""}]}`
+	err = dest.SendTest(ctx)
+	<-posts
+	var unverified *personalzaloalerts.UnverifiedMembersError
+	if !errors.As(err, &unverified) || unverified.Total != 3 || errors.Is(err, personalzaloalerts.ErrUnconfirmed) {
+		t.Fatalf("unverified members: %v", err)
+	}
+	for _, part := range []string{ch.Name, "Anh Tư", "ID 700402", "1 tài khoản khác"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Fatalf("%q does not name %q", err, part)
+		}
+	}
+	refusal = ""
+	must(db.DB.Where("tenant_id = ?", tenant).Delete(&models.PersonalZaloIdentityLink{}).Error)
+
 	must(db.DB.Model(&bot).Update("is_active", false).Error)
 	must(dest.SendTest(ctx))
 	if test := <-posts; len(test.BotChannels) != 0 {
@@ -196,8 +254,8 @@ func TestSePayPersonalGroupMySQL(t *testing.T) {
 
 	must(db.DB.Model(&bot).Update("is_active", true).Error)
 	must(db.DB.Delete(&membership).Error)
-	if dest.Notifier.Send(ctx, "", "staff removed") == nil || len(posts) != 0 {
-		t.Fatal("unlinked staff still usable")
+	if err := dest.Notifier.Send(ctx, "", "staff removed"); !errors.Is(err, personalzaloalerts.ErrNoLinkedStaff) || len(posts) != 0 {
+		t.Fatalf("unlinked staff still usable: %v", err)
 	}
 	must(db.DB.Create(&membership).Error)
 	must(db.DB.Model(&approval).Update("present", false).Error)
