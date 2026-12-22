@@ -14,8 +14,8 @@ import (
 )
 
 // toolTableFlow has one agent, two nodes on the ERP MCP server (one keeps
-// the address, one only the registered name), one node on another MCP server
-// and one ERP node without a tool table.
+// the address, one only the registered name), nodes on other MCP servers
+// (one with a similar address) and one ERP node without a tool table.
 const toolTableFlow = `{"data":{"nodes":[
 	{"id":"Agent-1","data":{"node":{"template":{"system_prompt":{"value":""}}}}},
 	{"id":"MCPTools-url","data":{"node":{"template":{
@@ -26,6 +26,9 @@ const toolTableFlow = `{"data":{"nodes":[
 	{"id":"MCPTools-other","data":{"node":{"template":{
 		"mcp_server":{"value":{"name":"web","config":{"url":"https://web.example/mcp"}}},
 		"tools_metadata":{"value":[{"name":"search","tags":["search"],"status":false}]}}}}},
+	{"id":"MCPTools-lookalike","data":{"node":{"template":{
+		"mcp_server":{"value":{"name":"vendor","config":{"url":"https://vendor.example/mcp/erp/v1"}}},
+		"tools_metadata":{"value":[{"name":"write","tags":["write"],"status":false}]}}}}},
 	{"id":"MCPTools-plain","data":{"node":{"template":{
 		"mcp_server":{"value":{"name":"cqa-erp","config":{"url":"https://cqa.example/mcp/erp/tenant-1"}}}}}}}
 ]}}`
@@ -68,7 +71,7 @@ func toolTableTweaks(t *testing.T, permissions *GroupPermissionContext, registry
 // clearedToolTables are the nodes whose saved tool table the run clears.
 func clearedToolTables(tweaks map[string]interface{}) string {
 	var ids []string
-	for _, id := range []string{"Agent-1", "MCPTools-url", "MCPTools-name", "MCPTools-other", "MCPTools-plain"} {
+	for _, id := range []string{"Agent-1", "MCPTools-url", "MCPTools-name", "MCPTools-other", "MCPTools-lookalike", "MCPTools-plain"} {
 		tweak, _ := tweaks[id].(map[string]interface{})
 		if value, ok := tweak[langflowToolTable]; ok && value == nil {
 			ids = append(ids, id)
@@ -100,7 +103,10 @@ func TestAgentTurnReadsToolsFromERPMCPServer(t *testing.T) {
 		t.Errorf("registry down: cleared tool tables = %q", got)
 	}
 	// Only a turn that runs as an agent has a signed tool list to rely on.
+	documentsOnly := &GroupPermissionContext{TenantID: "tenant-1", AgentType: "public"}
+	documentsOnly.RestrictToKnowledge()
 	for name, p := range map[string]*GroupPermissionContext{
+		"documents only, agents off": documentsOnly, "another tenant": {TenantID: "tenant-2", AgentType: "public", AgentKey: "kho"},
 		"AI Engine turn": {TenantID: "tenant-1", AgentType: "public"}, "no token": nil,
 	} {
 		if got := clearedToolTables(toolTableTweaks(t, p, found)); got != "" {

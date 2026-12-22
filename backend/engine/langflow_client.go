@@ -73,7 +73,7 @@ const (
 
 type agentNodeCacheEntry struct {
 	nodeIDs        []string
-	erpToolNodeIDs []string // MCP Tools nodes on the ERP MCP server
+	erpToolNodes   []erpToolNode
 	provider       string
 	model          string
 	expiresAt      time.Time
@@ -161,16 +161,16 @@ func (l *LangflowClient) resolveFlowDiscovery(ctx context.Context, apiURL, apiKe
 		nodeIDs = fallbackAgentNodeIDs
 		ttl = agentNodeCacheNegativeTTL
 	}
-	var erpToolNodeIDs []string
+	var erpToolNodes []erpToolNode
 	if err == nil {
 		var toolErr error
-		if erpToolNodeIDs, toolErr = l.erpToolNodeIDs(ctx, apiURL, apiKey, body); toolErr != nil {
+		if erpToolNodes, toolErr = l.findERPToolNodes(ctx, apiURL, apiKey, body); toolErr != nil {
 			log.Printf("[langflow] ERP tool node discovery for flow %s failed (err=%v); the flow's saved tool table applies", flowID, toolErr)
 			ttl = agentNodeCacheNegativeTTL
 		}
 	}
 
-	entry = agentNodeCacheEntry{nodeIDs: nodeIDs, erpToolNodeIDs: erpToolNodeIDs, expiresAt: now.Add(ttl), modelExpiresAt: now.Add(flowModelCacheTTL)}
+	entry = agentNodeCacheEntry{nodeIDs: nodeIDs, erpToolNodes: erpToolNodes, expiresAt: now.Add(ttl), modelExpiresAt: now.Add(flowModelCacheTTL)}
 	if flowModel, parseErr := ParseLangflowFlowModel(body); parseErr == nil {
 		entry.provider = ai.NormalizeProvider(flowModel.Provider)
 		entry.model = strings.TrimSpace(flowModel.Model)

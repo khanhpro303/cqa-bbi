@@ -65,7 +65,7 @@ across users if caching were on.
 The node's tool table (`tools_metadata`) is an allow-list in Langflow: a tool
 the server lists but the saved table lacks is dropped at run time, and an empty
 table drops every tool. For a turn that runs as an agent, CQA clears the table
-of every node connected to `/mcp/erp/` in the `/run` request, so the agent gets
+of every node connected to `/mcp/erp/<tenant-id>` in the `/run` request, so the agent gets
 exactly the tools the server lists for its signed permission token, read from the
 same server list as the native runtime. A tool added by a deploy, such as
 `read_agent_playbook`, needs no change in the flow. CQA finds those nodes by

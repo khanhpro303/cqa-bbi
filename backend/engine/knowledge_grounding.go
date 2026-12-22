@@ -22,13 +22,22 @@ func WithKnowledgeGrounding(tenantID, prompt string) string {
 	return strings.TrimSpace(prompt + "\n\n" + KnowledgeGrounding(tenantID))
 }
 
+// knowledgeOnlyAgentKey marks a document-only turn that runs as no agent, so
+// that its (short) tool list applies.
+const knowledgeOnlyAgentKey = "knowledge-only"
+
+// RunsAsAgent reports whether a configured specialist agent answers the turn.
+func (p GroupPermissionContext) RunsAsAgent() bool {
+	return p.AgentKey != "" && p.AgentKey != knowledgeOnlyAgentKey
+}
+
 // RestrictToKnowledge enforces a document-only grant even when the flow's
 // MCP server supplies its own agent credential. Agent playbooks can contain
 // operational guidance outside the document audience, so clear that grant.
 func (p *GroupPermissionContext) RestrictToKnowledge() {
 	allowed := p.ToolAllowed("search_knowledge")
 	if p.AgentKey == "" {
-		p.AgentKey = "knowledge-only"
+		p.AgentKey = knowledgeOnlyAgentKey
 	}
 	p.AgentGuideID = ""
 	p.AgentTools = nil
