@@ -346,8 +346,10 @@ func TestBBIProductionTenantUsesServerAllowlist(t *testing.T) {
 	if !bbiProductionTenant(tenantID) || bbiProductionTenant(uuid.NewString()) {
 		t.Fatal("the legacy server configuration belongs to the configured BBI tenant only")
 	}
-	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", "")
-	if bbiProductionTenant(tenantID) {
-		t.Fatal("a missing legacy company ID must not select any tenant")
+	for _, id := range []string{"", "   ", "invalid", "x" + tenantID + "y", uuid.Nil.String()} {
+		t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", id)
+		if bbiProductionTenant(tenantID) || bbiProductionTenant(uuid.Nil.String()) {
+			t.Errorf("invalid BBI ID %q must not enable shipping tools", id)
+		}
 	}
 }
