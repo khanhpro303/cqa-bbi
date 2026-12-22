@@ -141,7 +141,7 @@ func (s *Service) drainNotices(ctx context.Context) error {
 		}
 	}
 	jobs = nil
-	if err := s.DB.WithContext(ctx).Where("state = ? AND next_attempt <= ? AND kind <> ?", "queued", time.Now(), pickupNotice).
+	if err := s.DB.WithContext(ctx).Where("state = ? AND next_attempt <= ? AND kind NOT IN ?", "queued", time.Now(), []string{pickupNotice, autoIdentityJob}).
 		Order("next_attempt, id").Limit(30).Find(&jobs).Error; err != nil {
 		return err
 	}
@@ -153,7 +153,10 @@ func (s *Service) drainNotices(ctx context.Context) error {
 			log.Printf("[dropship] could not advance notice %s", job.ID)
 		}
 	}
-	return s.drainPickups(ctx)
+	if err := s.drainPickups(ctx); err != nil {
+		return err
+	}
+	return s.drainAutoIdentity(ctx)
 }
 
 // TB3.2 hand-overs read the order from Cloudify, which may be slow or down.

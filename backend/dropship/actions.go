@@ -176,6 +176,9 @@ func (s *Service) RunConnectionAction(ctx context.Context, tenant, provider, act
 		result.Message = "Đã gỡ webhook của CQA trên " + profile.Name + "."
 		return result, nil
 
+	case ActionSyncShipments:
+		return s.syncAction(ctx, profile, connection, result, sourceFault)
+
 	case ActionSimulateWebhook:
 		if !connection.Sandbox {
 			return result, errSandboxOnly

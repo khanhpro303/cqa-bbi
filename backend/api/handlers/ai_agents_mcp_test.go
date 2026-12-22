@@ -38,6 +38,11 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 	served[paymentAccountMCPTool("fixture").Name] = true
 	served[shipmentMCPTool("fixture").Name] = true
 	listed := map[string]bool{}
+	// Staff shipment tools: listed to the staff tier once shipping is on.
+	for _, tool := range shipmentStaffMCPTools("fixture") {
+		served[tool.Name] = true
+		listed[tool.Name] = true
+	}
 	for _, agentType := range []string{"public", "private"} {
 		tools := append(erpMCPToolsForAgent(agentType), listedOrderTools()...)
 		tools = append(tools, recommendTools("fixture")...)
@@ -196,7 +201,7 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 			continue // Requires a signed run of an agent task.
 		}
 		if !tool.Hidden && tool.Name != agents.ToolB2BPromotions && tool.Name != agents.ToolSearchProductByImage && tool.Name != agents.ToolLookupShipment &&
-			tool.Name != agents.ToolReconcileKiotVietInvoices && !isCustomerDebtTool(tool.Name) && !isOrderApprovalTool(tool.Name) && tool.Group != agents.ToolGroupReconciliation && tool.Group != agents.ToolGroupSales {
+			!isShipmentStaffTool(tool.Name) && tool.Name != agents.ToolReconcileKiotVietInvoices && !isCustomerDebtTool(tool.Name) && !isOrderApprovalTool(tool.Name) && tool.Group != agents.ToolGroupReconciliation && tool.Group != agents.ToolGroupSales {
 			wantLegacy = append(wantLegacy, tool.Name)
 		}
 	}

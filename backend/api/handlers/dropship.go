@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/dropship"
 )
 
@@ -130,11 +131,33 @@ func RegisterDropshipRoutes(public, tenant *gin.RouterGroup, encryptionKey strin
 			return
 		}
 		row, err := service().AssignIdentity(c.Request.Context(), middleware.GetTenantID(c), middleware.GetUserID(c), c.Param("id"), input)
-		dropshipReply(c, gin.H{"shipment": dropship.ViewOf(row)}, err)
+		dropshipIdentityReply(c, service(), row, err)
+	})
+	// Corrects an imported parcel assigned to the wrong customer, group or
+	// order, while no money has moved for it (dropship.Replaceable).
+	shipping.PUT("/shipments/:id/identity", write, func(c *gin.Context) {
+		var input dropship.IdentityInput
+		if !bindDropship(c, &input) {
+			return
+		}
+		row, err := service().ReplaceIdentity(c.Request.Context(), middleware.GetTenantID(c), middleware.GetUserID(c), c.Param("id"), input)
+		dropshipIdentityReply(c, service(), row, err)
 	})
 	shipping.GET("/shipments", read, func(c *gin.Context) {
-		rows, err := service().List(c.Request.Context(), middleware.GetTenantID(c), c.Query("q"))
-		dropshipReply(c, gin.H{"shipments": dropship.Views(rows)}, err)
+		ctx, tenant := c.Request.Context(), middleware.GetTenantID(c)
+		rows, err := service().Find(ctx, tenant, dropship.ShipmentFilter{
+			Reference: c.Query("q"), Customer: c.Query("customer"), Group: c.Query("group"), Staff: c.Query("staff"),
+		})
+		if err != nil {
+			dropshipReply(c, nil, err)
+			return
+		}
+		views, err := service().Views(ctx, tenant, rows)
+		dropshipReply(c, gin.H{"shipments": views}, err)
+	})
+	shipping.GET("/shipment-filters", read, func(c *gin.Context) {
+		options, err := service().ListFilters(c.Request.Context(), middleware.GetTenantID(c))
+		dropshipReply(c, gin.H{"filters": options}, err)
 	})
 	shipping.GET("/shipments/:id/events", read, func(c *gin.Context) {
 		rows, err := service().Events(c.Request.Context(), middleware.GetTenantID(c), c.Param("id"))
@@ -186,6 +209,17 @@ func dropshipReply(c *gin.Context, payload gin.H, err error) {
 		return
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": "dropship_unavailable"})
+}
+
+// dropshipIdentityReply answers an assignment with the parcel as the list
+// shows it (with the names of who booked and assigned it).
+func dropshipIdentityReply(c *gin.Context, service *dropship.Service, row models.DropshipShipment, err error) {
+	if err != nil {
+		dropshipReply(c, nil, err)
+		return
+	}
+	view, err := service.View(c.Request.Context(), middleware.GetTenantID(c), row)
+	dropshipReply(c, gin.H{"shipment": view}, err)
 }
 
 // dropshipRequestHost is the host the browser called. The bundled nginx

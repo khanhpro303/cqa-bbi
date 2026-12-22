@@ -2,7 +2,12 @@
   <div class="dropship-page">
     <div class="d-flex align-start flex-wrap ga-3 mb-5">
       <div>
-        <h1 class="text-h5 font-weight-bold">{{ t('nav_dropship') }}</h1>
+        <div class="d-flex align-center flex-wrap ga-2">
+          <h1 class="text-h5 font-weight-bold">{{ t('nav_dropship') }}</h1>
+          <span class="live-badge" :class="{ 'is-live': live }" role="status" :title="t('dropship_live_hint')" data-testid="dropship-live">
+            <span class="live-badge__dot" />{{ t(live ? 'dropship_live_on' : 'dropship_live_off') }}
+          </span>
+        </div>
         <p class="text-body-2 text-medium-emphasis mt-1 mb-0">{{ t('dropship_intro') }}</p>
       </div>
       <v-spacer />
@@ -30,7 +35,7 @@
       <v-tab v-if="isAdmin" value="connections" prepend-icon="mdi-connection">{{ t('dropship_connections_tab') }}</v-tab>
     </v-tabs>
 
-    <v-window v-model="tab">
+    <v-window v-model="tab" class="dropship-window">
       <v-window-item v-if="canWrite" value="create">
         <v-alert v-if="!groups.length && !loading" type="info" variant="tonal" class="mb-4">
           {{ t('dropship_no_groups') }}
@@ -39,12 +44,28 @@
           {{ t('dropship_no_provider') }}
         </v-alert>
 
-        <v-form ref="createFormRef" :disabled="creating" @submit.prevent="createShipment">
-          <v-card class="mb-4">
-            <v-card-title class="text-subtitle-1 font-weight-bold">{{ t('dropship_create_tab') }}</v-card-title>
-            <v-card-text>
+        <v-form ref="createFormRef" class="booking-layout" :disabled="creating" @submit.prevent="createShipment">
+          <div class="booking-steps">
+            <BookingSection v-bind="bookingStep.order" icon="mdi-clipboard-text-outline" :subtitle="t('dropship_booking_step_order_hint')">
+              <template v-if="environmentItems.length > 1" #actions>
+                <div class="booking-environment">
+                  <span class="booking-environment__label">{{ t('dropship_environment') }}</span>
+                  <v-btn-toggle
+                    :model-value="bookingSandbox"
+                    mandatory
+                    divided
+                    density="compact"
+                    variant="outlined"
+                    color="primary"
+                    :aria-label="t('dropship_environment')"
+                    @update:model-value="(value: boolean) => environmentChoice = value"
+                  >
+                    <v-btn v-for="item in environmentItems" :key="String(item.value)" :value="item.value" size="small">{{ item.title }}</v-btn>
+                  </v-btn-toggle>
+                </div>
+              </template>
               <v-row>
-                <v-col cols="12" md="4">
+                <v-col cols="12" md="6">
                   <v-select
                     v-model="draft.provider"
                     :items="availableProviders"
@@ -68,7 +89,15 @@
                     </template>
                   </v-select>
                 </v-col>
-                <v-col cols="12" md="4">
+                <v-col cols="12" md="6">
+                  <v-text-field
+                    v-model.trim="draft.order_reference"
+                    :label="t('dropship_order_ref')"
+                    :rules="requiredRules"
+                    maxlength="80"
+                  />
+                </v-col>
+                <v-col cols="12" md="6">
                   <v-combobox
                     v-model="draft.customer_code"
                     v-model:search="customerSearch"
@@ -82,7 +111,7 @@
                     maxlength="50"
                   />
                 </v-col>
-                <v-col cols="12" md="4">
+                <v-col cols="12" md="6">
                   <v-select
                     v-model="draft.crm_group_id"
                     :items="codeGroups"
@@ -95,80 +124,54 @@
                     clearable
                   />
                 </v-col>
-                <v-col v-if="environmentItems.length > 1" cols="12">
-                  <div class="text-caption text-medium-emphasis mb-1">{{ t('dropship_environment') }}</div>
-                  <v-btn-toggle
-                    :model-value="bookingSandbox"
-                    mandatory
-                    density="comfortable"
-                    variant="outlined"
-                    color="primary"
-                    @update:model-value="(value: boolean) => environmentChoice = value"
-                  >
-                    <v-btn v-for="item in environmentItems" :key="String(item.value)" :value="item.value">{{ item.title }}</v-btn>
-                  </v-btn-toggle>
+              </v-row>
+            </BookingSection>
+
+            <BookingSection v-bind="bookingStep.recipient" icon="mdi-account-outline" :subtitle="t('dropship_booking_step_recipient_hint')">
+              <v-row>
+                <v-col cols="12" sm="6">
+                  <v-text-field v-model.trim="draft.recipient.name" :label="t('dropship_recipient_name')" :rules="requiredRules" maxlength="160" />
+                </v-col>
+                <v-col cols="12" sm="6">
+                  <v-text-field v-model.trim="draft.recipient.phone" :label="t('dropship_phone')" :rules="requiredRules" maxlength="20" inputmode="tel" />
                 </v-col>
                 <v-col cols="12">
-                  <v-text-field
-                    v-model.trim="draft.order_reference"
-                    :label="t('dropship_order_ref')"
-                    :rules="requiredRules"
-                    maxlength="80"
+                  <v-text-field v-model.trim="draft.recipient.address" :label="t('dropship_address')" :rules="requiredRules" maxlength="500" />
+                </v-col>
+                <v-col v-if="booking.locations && selectedConnection" cols="12">
+                  <LocationPicker
+                    :base-url="baseURL"
+                    :provider="draft.provider"
+                    :sandbox="bookingSandbox"
+                    :address="draft.recipient"
+                    @change="value => Object.assign(draft.recipient, value)"
                   />
                 </v-col>
-              </v-row>
-            </v-card-text>
-          </v-card>
-
-          <v-row>
-            <v-col cols="12" lg="7">
-              <v-card height="100%">
-                <v-card-title class="text-subtitle-1 font-weight-bold">{{ t('dropship_recipient') }}</v-card-title>
-                <v-card-text>
-                  <v-row>
-                    <v-col cols="12" sm="6">
-                      <v-text-field v-model.trim="draft.recipient.name" :label="t('dropship_recipient_name')" :rules="requiredRules" maxlength="160" />
-                    </v-col>
-                    <v-col cols="12" sm="6">
-                      <v-text-field v-model.trim="draft.recipient.phone" :label="t('dropship_phone')" :rules="requiredRules" maxlength="20" inputmode="tel" />
-                    </v-col>
-                    <v-col cols="12">
-                      <v-text-field v-model.trim="draft.recipient.address" :label="t('dropship_address')" :rules="requiredRules" maxlength="500" />
-                    </v-col>
-                    <v-col v-if="booking.locations && selectedConnection" cols="12">
-                      <LocationPicker
-                        :base-url="baseURL"
-                        :provider="draft.provider"
-                        :sandbox="bookingSandbox"
-                        :address="draft.recipient"
-                        @change="value => Object.assign(draft.recipient, value)"
-                      />
-                    </v-col>
-                    <template v-else>
-                      <v-col cols="12" sm="6">
-                        <v-text-field v-model.trim="draft.recipient.province" :label="t('dropship_province')" :rules="requiredRules" maxlength="120" />
-                      </v-col>
-                      <v-col cols="12" sm="6">
-                        <v-text-field v-model.trim="draft.recipient.district" :label="t('dropship_district')" maxlength="120" />
-                      </v-col>
-                      <v-col cols="12" sm="6">
-                        <v-text-field v-model.trim="draft.recipient.ward" :label="t('dropship_ward')" :rules="requiredRules" maxlength="120" />
-                      </v-col>
-                      <v-col cols="12" sm="6">
-                        <v-text-field v-model.trim="draft.recipient.street" :label="t('dropship_street')" maxlength="160" />
-                      </v-col>
-                    </template>
-                    <template v-if="draft.provider === 'viettelpost'">
-                      <v-col cols="12" sm="4">
-                        <v-text-field v-model.number="draft.recipient.province_id" type="number" min="1" :label="t('dropship_province_id')" :rules="positiveRules" />
-                      </v-col>
-                      <v-col cols="12" sm="4">
-                        <v-text-field v-model.number="draft.recipient.district_id" type="number" min="1" :label="t('dropship_district_id')" :hint="t('dropship_district_id_hint')" persistent-hint />
-                      </v-col>
-                      <v-col cols="12" sm="4">
-                        <v-text-field v-model.number="draft.recipient.ward_id" type="number" min="1" :label="t('dropship_ward_id')" :rules="positiveRules" />
-                      </v-col>
-                    </template>
+                <template v-else>
+                  <v-col cols="12" sm="6">
+                    <v-text-field v-model.trim="draft.recipient.province" :label="t('dropship_province')" :rules="requiredRules" maxlength="120" />
+                  </v-col>
+                  <v-col cols="12" sm="6">
+                    <v-text-field v-model.trim="draft.recipient.district" :label="t('dropship_district')" maxlength="120" />
+                  </v-col>
+                  <v-col cols="12" sm="6">
+                    <v-text-field v-model.trim="draft.recipient.ward" :label="t('dropship_ward')" :rules="requiredRules" maxlength="120" />
+                  </v-col>
+                  <v-col cols="12" sm="6">
+                    <v-text-field v-model.trim="draft.recipient.street" :label="t('dropship_street')" maxlength="160" />
+                  </v-col>
+                </template>
+                <template v-if="draft.provider === 'viettelpost'">
+                  <v-col cols="12" sm="4">
+                    <v-text-field v-model.number="draft.recipient.province_id" type="number" min="1" :label="t('dropship_province_id')" :rules="positiveRules" />
+                  </v-col>
+                  <v-col cols="12" sm="4">
+                    <v-text-field v-model.number="draft.recipient.district_id" type="number" min="1" :label="t('dropship_district_id')" :hint="t('dropship_district_id_hint')" persistent-hint />
+                  </v-col>
+                  <v-col cols="12" sm="4">
+                    <v-text-field v-model.number="draft.recipient.ward_id" type="number" min="1" :label="t('dropship_ward_id')" :rules="positiveRules" />
+                  </v-col>
+                </template>
                 <template v-else-if="draft.provider === 'vnpost'">
                   <v-col cols="12" sm="4">
                     <v-text-field v-model.trim="draft.recipient.province_code" :label="t('dropship_vnpost_province')" :rules="requiredRules" maxlength="20" />
@@ -180,46 +183,42 @@
                     <v-text-field v-model.trim="draft.recipient.ward_code" :label="t('dropship_vnpost_ward')" :rules="requiredRules" maxlength="20" />
                   </v-col>
                 </template>
-                  </v-row>
-                </v-card-text>
-              </v-card>
-            </v-col>
-            <v-col cols="12" lg="5">
-              <v-card height="100%">
-                <v-card-title class="text-subtitle-1 font-weight-bold">{{ t('dropship_parcel') }}</v-card-title>
-                <v-card-text>
+              </v-row>
+            </BookingSection>
+
+            <BookingSection v-bind="bookingStep.parcel" icon="mdi-cube-outline" :subtitle="t('dropship_booking_step_parcel_hint')">
+              <v-row>
+                <v-col cols="12">
                   <v-text-field v-model.trim="draft.parcel.description" :label="t('dropship_description')" :rules="requiredRules" maxlength="250" />
-                  <v-row>
-                    <v-col cols="12" sm="6">
-                      <v-text-field v-model.number="draft.parcel.weight_grams" type="number" min="1" :label="t('dropship_weight')" :rules="positiveRules" />
-                    </v-col>
-                    <v-col cols="4" sm="2">
-                      <v-text-field v-model.number="draft.parcel.length_cm" type="number" min="1" :label="t('dropship_length')" :rules="positiveRules" />
-                    </v-col>
-                    <v-col cols="4" sm="2">
-                      <v-text-field v-model.number="draft.parcel.width_cm" type="number" min="1" :label="t('dropship_width')" :rules="positiveRules" />
-                    </v-col>
-                    <v-col cols="4" sm="2">
-                      <v-text-field v-model.number="draft.parcel.height_cm" type="number" min="1" :label="t('dropship_height')" :rules="positiveRules" />
-                    </v-col>
-                  </v-row>
+                </v-col>
+                <v-col cols="12" sm="6" md="3">
+                  <v-text-field v-model.number="draft.parcel.weight_grams" type="number" min="1" :label="t('dropship_weight')" :rules="positiveRules" />
+                </v-col>
+                <v-col cols="4" md="3">
+                  <v-text-field v-model.number="draft.parcel.length_cm" type="number" min="1" :label="t('dropship_length')" :rules="positiveRules" />
+                </v-col>
+                <v-col cols="4" md="3">
+                  <v-text-field v-model.number="draft.parcel.width_cm" type="number" min="1" :label="t('dropship_width')" :rules="positiveRules" />
+                </v-col>
+                <v-col cols="4" md="3">
+                  <v-text-field v-model.number="draft.parcel.height_cm" type="number" min="1" :label="t('dropship_height')" :rules="positiveRules" />
+                </v-col>
+                <v-col cols="12" sm="6">
                   <v-text-field v-model.number="draft.parcel.declared_value" type="number" min="1" :label="t('dropship_declared_value')" :rules="positiveRules" />
+                </v-col>
+                <v-col v-if="draft.provider === 'ghtk' || draft.provider === 'viettelpost' || draft.provider === 'vnpost'" cols="12" sm="6">
                   <v-text-field
-                    v-if="draft.provider === 'ghtk' || draft.provider === 'viettelpost' || draft.provider === 'vnpost'"
                     v-model.trim="draft.parcel.service_code"
                     :label="t(draft.provider === 'viettelpost' ? 'dropship_vtp_service_code' : 'dropship_service_code')"
                     :rules="draft.provider === 'ghtk' ? [] : requiredRules"
                     maxlength="80"
                   />
-                </v-card-text>
-              </v-card>
-            </v-col>
-          </v-row>
+                </v-col>
+              </v-row>
+            </BookingSection>
 
-          <v-card v-if="booking.sender" class="mt-4">
-            <v-card-title class="text-subtitle-1 font-weight-bold">{{ t('dropship_sender') }}</v-card-title>
-            <v-card-text>
-              <v-row dense>
+            <BookingSection v-if="booking.sender" v-bind="bookingStep.sender" icon="mdi-storefront-outline" :subtitle="t('dropship_booking_step_sender_hint')">
+              <v-row>
                 <v-col cols="12" sm="6"><v-text-field v-model.trim="draft.sender.name" :label="t('dropship_sender_name')" :rules="requiredRules" /></v-col>
                 <v-col cols="12" sm="6"><v-text-field v-model.trim="draft.sender.phone" :label="t('dropship_phone')" :rules="requiredRules" inputmode="tel" /></v-col>
                 <v-col cols="12"><v-text-field v-model.trim="draft.sender.address" :label="t('dropship_address')" :rules="requiredRules" /></v-col>
@@ -260,55 +259,63 @@
                   </v-col>
                 </template>
               </v-row>
-            </v-card-text>
-          </v-card>
+            </BookingSection>
 
-          <v-card v-if="booking.quotes" class="mt-4">
-            <v-card-title class="d-flex align-center flex-wrap ga-2 text-subtitle-1 font-weight-bold">
-              <span>{{ t('dropship_quotes_title') }}</span>
-              <v-spacer />
-              <v-btn
-                variant="tonal"
-                color="primary"
-                prepend-icon="mdi-cash-multiple"
-                :loading="quoting"
-                :disabled="!quoteReady || creating"
-                @click="loadQuotes"
-              >
-                {{ quotes.length ? t('dropship_quotes_refresh') : t('dropship_quotes_get') }}
-              </v-btn>
-            </v-card-title>
-            <v-card-text>
-              <p v-if="!quoteReady" class="text-body-2 text-medium-emphasis mb-0">{{ t('dropship_quotes_need_route') }}</p>
-              <p v-else-if="quoteError" class="text-body-2 text-error mb-0">{{ quoteError }}</p>
-              <p v-else-if="quoted && !quotes.length" class="text-body-2 mb-0">{{ t('dropship_quotes_empty') }}</p>
-              <QuotePicker v-if="quotes.length" v-model="draft.quote" :quotes="quotes" :catalog="catalog" :disabled="creating" />
-              <p v-if="quotes.length && !draft.quote" class="text-body-2 text-medium-emphasis mt-2 mb-0">{{ t('dropship_quotes_pick') }}</p>
-            </v-card-text>
-          </v-card>
-
-          <v-alert v-if="selectedConnection && bookingSandbox" type="info" variant="tonal" class="mt-4">
-            {{ t('dropship_sandbox_hint') }}
-          </v-alert>
-
-          <v-card class="mt-4 pa-4">
-            <div class="d-flex align-center flex-wrap ga-3">
-              <div class="text-caption text-medium-emphasis flex-grow-1">
-                {{ t('dropship_submit_hint') }}
-
+            <BookingSection v-if="booking.quotes" v-bind="bookingStep.quote" icon="mdi-cash-multiple" :subtitle="t('dropship_booking_step_quote_hint')">
+              <template #actions>
+                <v-btn
+                  variant="tonal"
+                  color="primary"
+                  prepend-icon="mdi-cash-multiple"
+                  :loading="quoting"
+                  :disabled="!quoteReady || creating"
+                  @click="loadQuotes"
+                >
+                  {{ quotes.length ? t('dropship_quotes_refresh') : t('dropship_quotes_get') }}
+                </v-btn>
+              </template>
+              <div class="pb-3">
+                <p v-if="!quoteReady" class="booking-note mb-0"><v-icon size="16">mdi-information-outline</v-icon>{{ t('dropship_quotes_need_route') }}</p>
+                <p v-else-if="quoteError" class="text-body-2 text-error mb-0">{{ quoteError }}</p>
+                <p v-else-if="quoted && !quotes.length" class="text-body-2 mb-0">{{ t('dropship_quotes_empty') }}</p>
+                <QuotePicker v-if="quotes.length" v-model="draft.quote" :quotes="quotes" :catalog="catalog" :disabled="creating" />
+                <p v-if="quotes.length && !draft.quote" class="text-body-2 text-medium-emphasis mt-2 mb-0">{{ t('dropship_quotes_pick') }}</p>
               </div>
-              <v-btn
-                type="submit"
-                color="primary"
-                size="large"
-                prepend-icon="mdi-truck-fast-outline"
-                :loading="creating"
-                :disabled="!availableProviders.length || !bookingSandbox && !accountingLoaded || booking.quotes && !draft.quote"
-              >
-                {{ lastCreateFailed ? t('dropship_retry') : t('dropship_submit') }}
-              </v-btn>
-            </div>
-          </v-card>
+            </BookingSection>
+          </div>
+
+          <div class="booking-aside">
+            <BookingSummary
+              :catalog="catalog"
+              :provider="draft.provider"
+              :provider-name="draft.provider ? providerName(draft.provider) : ''"
+              :sandbox="!!selectedConnection && bookingSandbox"
+              :from="booking.sender ? areaOf(draft.sender) : t('dropship_summary_shop_pickup')"
+              :to="areaOf(draft.recipient)"
+              :facts="summaryFacts"
+              :steps="bookingSteps"
+              :quote="pickedQuote"
+              :quote-pending="booking.quotes && !pickedQuote"
+            >
+              <template #footer>
+                <v-alert v-if="selectedConnection && bookingSandbox" type="info" variant="tonal" density="compact" icon="mdi-flask-outline">
+                  {{ t('dropship_sandbox_hint') }}
+                </v-alert>
+                <v-btn
+                  type="submit"
+                  color="primary"
+                  size="large"
+                  block
+                  prepend-icon="mdi-truck-fast-outline"
+                  :loading="creating"
+                  :disabled="!availableProviders.length || !bookingSandbox && !accountingLoaded || booking.quotes && !draft.quote"
+                >
+                  {{ lastCreateFailed ? t('dropship_retry') : t('dropship_submit') }}
+                </v-btn>
+                <p class="text-caption text-medium-emphasis mb-0">{{ t('dropship_submit_hint') }}</p>
+              </template>
+            </BookingSummary>
+          </div>
         </v-form>
       </v-window-item>
 
@@ -326,40 +333,81 @@
           />
           <v-btn type="submit" variant="tonal">{{ t('dropship_search_submit') }}</v-btn>
         </v-form>
-
-        <v-chip-group v-model="boardFilter" mandatory class="board-filters" :aria-label="t('dropship_board_filters')">
-          <v-chip
-            v-for="filter in boardFilters"
-            :key="filter.key"
-            :value="filter.key"
-            :color="filter.color"
-            variant="tonal"
-            :prepend-icon="filter.icon"
-            filter
-          >
-            {{ filter.label }}
-            <span class="board-filter__count">{{ filter.count }}</span>
-          </v-chip>
-        </v-chip-group>
+        <div class="board-search board-search--filters" role="group" :aria-label="t('dropship_list_filters')" data-testid="shipment-filters">
+          <v-autocomplete v-model="listFilter.customer" :items="filterItems.customers" :label="t('dropship_filter_customer')"
+            :loading="loadingFilters" density="compact" hide-details clearable data-testid="filter-customer" @focus="loadFilterOptions" />
+          <v-autocomplete v-model="listFilter.group" :items="filterItems.groups" :label="t('dropship_notice_group')"
+            :loading="loadingFilters" density="compact" hide-details clearable data-testid="filter-group" @focus="loadFilterOptions" />
+          <v-autocomplete v-model="listFilter.staff" :items="filterItems.staff" :label="t('dropship_filter_staff')"
+            :loading="loadingFilters" density="compact" hide-details clearable data-testid="filter-staff" @focus="loadFilterOptions" />
+        </div>
 
         <v-progress-linear v-if="loadingShipments" indeterminate color="primary" class="mb-3" />
-        <div v-if="!visibleShipments.length && !loadingShipments" class="board-empty">
-          <v-icon size="48" class="mb-2">mdi-package-variant-closed</v-icon>
-          <div>{{ t(boardFilter === 'identity' ? 'dropship_no_waiting_shipments' : boardFilter === 'all' ? 'dropship_empty' : 'dropship_board_empty_filter') }}</div>
-        </div>
-        <div v-else class="board-grid">
-          <ShipmentCard
-            v-for="shipment in visibleShipments"
-            :key="shipment.id"
-            :shipment="shipment"
-            :catalog="catalog"
-            :can-write="canWrite"
-            :can-mark-paid="accounting.enabled && isAdmin && canMarkPaid(shipment)"
-            :selected="detailOpen && selectedId === shipment.id"
-            @open="openShipment"
-            @identity="openIdentity"
-            @paid="openPayment"
-          />
+        <div class="board-layout" :class="{ 'board-layout--map-open': mapOpen }">
+          <section class="board-map" :aria-label="t('dropship_map_title')">
+            <ShipmentMap
+              class="board-map__map"
+              :catalog="catalog"
+              :shipments="boardShipments"
+              :selected-id="detailOpen ? selectedId : ''"
+              :highlight-id="hoverId"
+              :pulse-ids="freshIds"
+              :timelines="boardTimelines"
+              @pick="pickFromMap"
+            >
+              <template #overlay>
+                <span class="board-map__title"><v-icon size="16">mdi-map-marker-path</v-icon>{{ t('dropship_map_title') }}</span>
+              </template>
+            </ShipmentMap>
+          </section>
+          <div class="board-list">
+            <div class="board-filters" role="group" :aria-label="t('dropship_board_filters')">
+              <button
+                v-for="filter in boardFilters"
+                :key="filter.key"
+                type="button"
+                class="board-filter"
+                :class="[`board-filter--${filter.color || 'neutral'}`, { 'is-active': boardFilter === filter.key }]"
+                :aria-pressed="boardFilter === filter.key"
+                @click="boardFilter = filter.key"
+              >
+                <span class="board-filter__icon"><v-icon size="18">{{ filter.icon }}</v-icon></span>
+                <span class="board-filter__label">{{ filter.label }}</span>
+                <span class="board-filter__count">{{ filter.count }}</span>
+              </button>
+            </div>
+            <div class="board-list__bar">
+              <v-chip v-if="routeFilter" closable color="primary" variant="tonal" prepend-icon="mdi-map-marker-path"
+                :close-label="t('dropship_route_filter_clear')" data-testid="route-filter" @click:close="routeFilter = null">
+                {{ t('dropship_route_filter', { route: routeFilter.label, count: visibleShipments.length }) }}
+              </v-chip>
+              <v-spacer />
+              <v-btn class="board-list__map-toggle" size="small" variant="tonal" :prepend-icon="mapOpen ? 'mdi-map-minus' : 'mdi-map-outline'"
+                :aria-expanded="mapOpen" @click="mapOpen = !mapOpen">
+                {{ t(mapOpen ? 'dropship_map_hide' : 'dropship_map_show') }}
+              </v-btn>
+            </div>
+            <div v-if="!visibleShipments.length && !loadingShipments" class="board-empty">
+              <ParcelCube icon="mdi-package-variant-closed" tone="grey" :size="40" class="mx-auto mb-2" />
+              <div>{{ t(boardFilter === 'identity' ? 'dropship_no_waiting_shipments' : boardFilter === 'all' ? 'dropship_empty' : 'dropship_board_empty_filter') }}</div>
+            </div>
+            <div v-else class="board-grid">
+              <ShipmentCard
+                v-for="shipment in visibleShipments"
+                :key="shipment.id"
+                :shipment="shipment"
+                :catalog="catalog"
+                :can-write="canWrite"
+                :can-mark-paid="accounting.enabled && isAdmin && canMarkPaid(shipment)"
+                :selected="detailOpen && selectedId === shipment.id"
+                :fresh="freshIds.includes(shipment.id)"
+                @open="openShipment"
+                @identity="openIdentity"
+                @paid="openPayment"
+                @hover="id => hoverId = id"
+              />
+            </div>
+          </div>
         </div>
         <v-alert v-if="accounting.enabled" type="info" variant="tonal" density="compact" class="mt-5">
           {{ t('dropship_accounting_flow_help') }}
@@ -399,25 +447,34 @@
                 @click="saveAccounting">{{ t('save') }}</v-btn>
             </v-card-actions>
           </v-card>
-          <v-alert type="info" variant="tonal" icon="mdi-webhook" class="mb-4">{{ t('dropship_connections_intro') }}</v-alert>
-          <v-row>
-            <v-col
+          <div class="board-filters connection-overview" role="list" :aria-label="t('dropship_connections_tab')" data-testid="connection-overview">
+            <div
+              v-for="stat in connectionStats"
+              :key="stat.key"
+              role="listitem"
+              class="board-filter board-filter--static"
+              :class="`board-filter--${stat.color || 'neutral'}`"
+            >
+              <span class="board-filter__icon"><v-icon size="18">{{ stat.icon }}</v-icon></span>
+              <span class="board-filter__label">{{ stat.label }}</span>
+              <span class="board-filter__count" :class="{ 'board-filter__count--text': stat.text }">{{ stat.value }}</span>
+            </div>
+          </div>
+          <p class="connection-intro"><v-icon size="16">mdi-information-outline</v-icon>{{ t('dropship_connections_intro') }}</p>
+          <div class="connection-grid">
+            <ConnectionCard
               v-for="item in connectionCards"
               :key="item.profile.key"
-              cols="12"
-              :md="item.profile.recommended ? 12 : 6"
-            >
-              <ConnectionCard
-                :profile="item.profile"
-                :connection="item.connection"
-                :brand="brandOf(catalog, item.profile.brand)"
-                :busy="connectionBusy[item.profile.key]"
-                :result="connectionResults[item.profile.key]"
-                @save="payload => saveConnection(item.profile.key, payload)"
-                @action="(action, input) => runConnectionAction(item.profile.key, action, input)"
-              />
-            </v-col>
-          </v-row>
+              :class="{ 'connection-grid__wide': item.profile.recommended }"
+              :profile="item.profile"
+              :connection="item.connection"
+              :brand="brandOf(catalog, item.profile.brand)"
+              :busy="connectionBusy[item.profile.key]"
+              :result="connectionResults[item.profile.key]"
+              @save="payload => saveConnection(item.profile.key, payload)"
+              @action="(action, input) => runConnectionAction(item.profile.key, action, input)"
+            />
+          </div>
         </template>
       </v-window-item>
     </v-window>
@@ -430,7 +487,16 @@
       class="shipment-drawer"
       :aria-label="t('dropship_detail_title')"
     >
-      <ShipmentDetail v-if="selectedShipment" :shipment="selectedShipment" :catalog="catalog" :base-url="baseURL" @close="detailOpen = false">
+      <ShipmentDetail
+        v-if="selectedShipment"
+        :shipment="selectedShipment"
+        :catalog="catalog"
+        :base-url="baseURL"
+        :live="live"
+        :fresh="freshIds.includes(selectedShipment.id)"
+        @close="detailOpen = false"
+        @share="openShare"
+      >
         <template #actions>
           <v-btn v-if="canWrite && needsIdentity(selectedShipment)" color="primary" size="small" variant="flat"
             prepend-icon="mdi-tag-plus-outline" @click="openIdentity(selectedShipment)">
@@ -439,6 +505,10 @@
           <v-btn v-else-if="canWrite && canCompleteSelectedIdentity(selectedShipment)" size="small" variant="tonal"
             prepend-icon="mdi-tag-check-outline" @click="openIdentity(selectedShipment)">
             {{ t('dropship_complete_identity') }}
+          </v-btn>
+          <v-btn v-if="canWrite && canReplaceIdentity(selectedShipment)" size="small" variant="text"
+            prepend-icon="mdi-tag-edit-outline" data-testid="replace-identity" @click="openReplaceIdentity(selectedShipment)">
+            {{ t('dropship_replace_identity') }}
           </v-btn>
           <v-btn
             v-if="canWrite && selectedShipment.state !== 'rejected' && canRefreshShipment(selectedShipment)"
@@ -480,19 +550,22 @@
 
     <v-dialog v-model="identityDialog" max-width="520">
       <v-card>
-        <v-card-title>{{ t(identityCompleting ? 'dropship_complete_identity' : 'dropship_assign_identity') }}</v-card-title>
+        <v-card-title>{{ identityTitle }}</v-card-title>
         <v-card-subtitle v-if="identityShipment" class="d-flex align-center ga-2">
           <CarrierLogo :provider="identityShipment.carrier_key || identityShipment.provider" :brand="brandOf(catalog, identityShipment.carrier_key)" />
           <span>{{ carrierName(identityShipment) }} · {{ shipmentCode(identityShipment) }}</span>
         </v-card-subtitle>
         <v-card-text>
           <p class="text-body-2 mb-4">{{ t('dropship_assign_identity_help') }}</p>
+          <v-alert v-if="identityReplacing" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="identity-replace-help">
+            {{ t('dropship_replace_identity_help') }}
+          </v-alert>
           <v-alert v-if="identityOptionsFailed" type="error" variant="tonal" class="mb-3">
             {{ t('dropship_load_error') }}
             <v-btn size="small" variant="text" @click="loadIdentityGroups">{{ t('dropship_refresh') }}</v-btn>
           </v-alert>
           <v-text-field v-model.trim="identity.orderCode" :label="t('dropship_order_code')" maxlength="64"
-            :readonly="!!identityShipment?.order_code" :loading="orderLinkLoading" clearable
+            :readonly="!!identityShipment?.order_code && !identityReplacing" :loading="orderLinkLoading" clearable
             :error-messages="orderLinkError ? [orderLinkError] : []" :hint="t('dropship_order_code_hint')" persistent-hint
             class="mb-2" data-testid="identity-order-code" @blur="lookupOrderLink" @keydown.enter.prevent="lookupOrderLink" />
           <v-alert v-if="orderLink" type="info" variant="tonal" density="compact" class="mb-3" data-testid="identity-order-link">
@@ -501,9 +574,9 @@
             <div v-if="orderLink.cancelled" class="text-caption">{{ t('dropship_error_dropship_order_cancelled') }}</div>
           </v-alert>
           <v-combobox v-model="identity.customerCode" :items="identityCodes" :label="t('dropship_customer_code')"
-            :loading="loadingIdentity" maxlength="50" :clearable="!identityCompleting" :readonly="identityCompleting" />
+            :loading="loadingIdentity" maxlength="50" :clearable="!identityLocked" :readonly="identityLocked" />
           <v-autocomplete v-model="identity.groupId" :items="matchingIdentityGroups" item-title="name" item-value="id"
-            :label="t('dropship_notice_group')" :loading="loadingIdentity" :clearable="!identityCompleting" :readonly="identityCompleting"
+            :label="t('dropship_notice_group')" :loading="loadingIdentity" :clearable="!identityGroupLocked" :readonly="identityGroupLocked"
             :hint="identityCodeOnly ? t('dropship_notice_group_none') : ''" persistent-hint />
           <p v-if="identityMatches.length > 1" class="text-body-2 mb-3">{{ t('dropship_error_dropship_identity_choice_required') }}</p>
           <v-switch v-if="showIdentityBilling" v-model="identity.billShipping" color="primary" density="compact" inset
@@ -521,7 +594,7 @@
           <v-btn variant="text" :disabled="savingIdentity" @click="identityDialog = false">{{ t('cancel') }}</v-btn>
           <v-btn color="primary" :loading="savingIdentity"
             :disabled="loadingIdentity || !identityReady || savingIdentity" @click="saveIdentity">
-            {{ t(identityCompleting ? 'dropship_complete_identity' : 'dropship_assign_identity') }}
+            {{ identityTitle }}
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -576,6 +649,15 @@
       </v-card>
     </v-dialog>
 
+    <ShipmentShareDialog
+      v-model="shareOpen"
+      :shipment="shareShipment"
+      :catalog="catalog"
+      :base-url="baseURL"
+      :link="shareLink"
+      @notify="notify"
+    />
+
     <v-snackbar v-model="snackbar.show" :color="snackbar.color" timeout="5000" role="status">
       {{ snackbar.text }}
     </v-snackbar>
@@ -583,22 +665,32 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import api from '../api'
 import CarrierLogo from '../components/CarrierLogo.vue'
+import BookingSection from '../components/dropship/BookingSection.vue'
+import BookingSummary from '../components/dropship/BookingSummary.vue'
 import ConnectionCard from '../components/dropship/ConnectionCard.vue'
 import LocationPicker from '../components/dropship/LocationPicker.vue'
+import ParcelCube from '../components/dropship/ParcelCube.vue'
 import QuotePicker from '../components/dropship/QuotePicker.vue'
 import ShipmentCard from '../components/dropship/ShipmentCard.vue'
 import ShipmentDetail from '../components/dropship/ShipmentDetail.vue'
+import ShipmentMap from '../components/dropship/ShipmentMap.vue'
+import ShipmentShareDialog from '../components/dropship/ShipmentShareDialog.vue'
+import { readBookingDraft, type BookingDraft } from '../components/dropship/bookingDraft'
+import { needsTimeline, routeKey } from '../components/dropship/trackingMap'
+import { useShipmentTimelines } from '../components/dropship/useShipmentEvents'
 import {
-  brandOf, canCompleteIdentity, emptyCatalog, matchesFilter, needsIdentity, normalizeCatalog, orderCodePattern, shipmentCode, sourceProfile,
+  brandOf, canCompleteIdentity, canReplaceIdentity, canShare, emptyCatalog, formatMoney, matchesFilter, needsIdentity, normalizeCatalog, orderCodePattern,
+  relativeTime, shipmentCode, sourceProfile,
+  trackingNumber,
   type ActionResult, type BoardFilter, type BookingProfile, type ConnectionView, type Shipment, type ShippingCatalog,
   type ShippingQuote, type SourceProfile,
 } from '../components/dropship/shipping'
-import { useTenantEventRefresh } from '../composables/useTenantEvents'
+import { useQueuedRefresh, useTenantEvents } from '../composables/useTenantEvents'
 import { useAuthStore } from '../stores/auth'
 
 type Provider = string
@@ -665,10 +757,17 @@ const boardFilters = computed(() => boardFilterDefs.map(filter => ({
   label: t('dropship_filter_' + filter.key),
   count: shipments.value.filter(shipment => matchesFilter(catalog.value, shipment, filter.key)).length,
 })))
+// The map shows the whole filter; a route picked on it narrows the list.
+const boardShipments = computed(() => shipments.value.filter(shipment => matchesFilter(catalog.value, shipment, boardFilter.value)))
+// A return or incident on the map stays where its timeline stopped.
+const boardTimelines = useShipmentTimelines(() => baseURL.value, () => shipments.value.filter(shipment => needsTimeline(catalog.value, shipment)))
+// A route picked on the map, kept by its key so live updates join it.
+const routeFilter = ref<{ key: string; label: string } | null>(null)
+watch(boardFilter, () => { routeFilter.value = null })
 // What needs a person (problems, unconfirmed bookings) comes first; the rest
 // keeps the server's newest-first order.
-const visibleShipments = computed(() => shipments.value
-  .filter(shipment => matchesFilter(catalog.value, shipment, boardFilter.value))
+const visibleShipments = computed(() => boardShipments.value
+  .filter(shipment => !routeFilter.value || routeKey(shipment) === routeFilter.value.key)
   .map((shipment, index) => ({ shipment, index, problem: matchesFilter(catalog.value, shipment, 'problem') }))
   .sort((a, b) => Number(b.problem) - Number(a.problem) || a.index - b.index)
   .map(item => item.shipment))
@@ -684,6 +783,9 @@ const selectedSnapshot = ref<Shipment | null>(null)
 // The open shipment follows the list, so a webhook update shows at once.
 const selectedShipment = computed(() => shipments.value.find(item => item.id === selectedId.value) || selectedSnapshot.value)
 const savingPayment = ref(false)
+const hoverId = ref('')
+// On a narrow screen the map folds above the list; wide screens always show it.
+const mapOpen = ref(false)
 const createFormRef = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
 const snackbar = reactive({ show: false, text: '', color: 'success' })
 
@@ -861,6 +963,56 @@ function locatedAddress(address: { province: string; province_code: string; ward
   return { province: address.province, province_code: address.province_code, ward: address.ward, ward_code: address.ward_code }
 }
 
+// The booking form's steps, numbered in the order shown, and whether each
+// already has what booking needs. Display only: the form's rules and the
+// submit stay the judges.
+type BookingAddress = typeof draft.sender | typeof draft.recipient
+const filled = (...values: unknown[]) => values.every(value => !!String(value ?? '').trim())
+const positive = (...values: unknown[]) => values.every(value => Number(value) > 0)
+function addressReady(address: BookingAddress) {
+  if (!filled(address.name, address.phone, address.address, address.province, address.ward)) return false
+  // Picked from the source's list: a name without its code is not picked yet.
+  if (booking.value.locations && selectedConnection.value) return filled(address.province_code, address.ward_code)
+  if (draft.provider === 'viettelpost') return positive(address.province_id, address.ward_id)
+  if (draft.provider === 'vnpost') return filled(address.province_code, address.ward_code)
+  return true
+}
+const bookingSteps = computed(() => {
+  const parcel = draft.parcel
+  const steps = [
+    { key: 'order', title: t('dropship_booking_step_order'), done: filled(draft.provider, draft.customer_code, draft.order_reference) },
+    { key: 'recipient', title: t('dropship_recipient'), done: addressReady(draft.recipient) },
+    {
+      key: 'parcel', title: t('dropship_parcel'),
+      done: filled(parcel.description) && positive(parcel.weight_grams, parcel.length_cm, parcel.width_cm, parcel.height_cm, parcel.declared_value) &&
+        (draft.provider !== 'viettelpost' && draft.provider !== 'vnpost' || filled(parcel.service_code)),
+    },
+  ]
+  if (booking.value.sender) steps.push({ key: 'sender', title: t('dropship_sender'), done: addressReady(draft.sender) })
+  if (booking.value.quotes) steps.push({ key: 'quote', title: t('dropship_quotes_title'), done: !!draft.quote })
+  return steps.map(step => ({ ...step, id: `booking-step-${step.key}` }))
+})
+const bookingStep = computed(() => Object.fromEntries(bookingSteps.value.map(({ key, id, title, done }, index) => [key, { id, step: index + 1, title, done }])))
+const pickedQuote = computed(() => quotes.value.find(quote => quote.id === draft.quote))
+
+function areaOf(address: { province: string; ward: string; district?: string }) {
+  return address.province || address.district || address.ward || ''
+}
+
+const summaryFacts = computed(() => {
+  const parcel = draft.parcel
+  const customer = customerItems.value.find(item => item.value === draft.customer_code)?.title || draft.customer_code || ''
+  const size = positive(parcel.length_cm, parcel.width_cm, parcel.height_cm) ? `${parcel.length_cm}×${parcel.width_cm}×${parcel.height_cm} cm` : ''
+  return [
+    { icon: 'mdi-account-tie-outline', label: t('dropship_customer_code'), value: customer },
+    { icon: 'mdi-account-group-outline', label: t('dropship_notice_group'), value: codeGroups.value.find(group => group.id === draft.crm_group_id)?.title || '' },
+    { icon: 'mdi-receipt-text-outline', label: t('dropship_order_ref'), value: draft.order_reference },
+    { icon: 'mdi-account-outline', label: t('dropship_recipient'), value: [draft.recipient.name, draft.recipient.phone].filter(Boolean).join(' · ') },
+    { icon: 'mdi-cube-outline', label: t('dropship_parcel'), value: [positive(parcel.weight_grams) ? `${parcel.weight_grams} g` : '', size].filter(Boolean).join(' · ') },
+    { icon: 'mdi-shield-check-outline', label: t('dropship_declared_value'), value: positive(parcel.declared_value) ? formatMoney(parcel.declared_value, String(locale.value)) : '' },
+  ]
+})
+
 // A source's address codes only mean something to that source and
 // environment: switching either picks the province and ward again.
 watch(() => [draft.provider, bookingSandbox.value], (now, before) => {
@@ -944,13 +1096,56 @@ async function loadGroups() {
   groups.value = data.groups || []
 }
 
+// The list narrowed on the server by customer ("-": not assigned yet),
+// notice group or the person who booked or assigned the parcel. The choices
+// come from recent shipments, read when a filter is first opened.
+interface FilterOption { value: string; label: string; count: number }
+const listFilter = reactive<{ customer: string | null; group: string | null; staff: string | null }>({ customer: null, group: null, staff: null })
+const filterOptions = ref<{ customers: FilterOption[]; groups: FilterOption[]; staff: FilterOption[] } | null>(null)
+const loadingFilters = ref(false)
+const filterItems = computed(() => {
+  const options = filterOptions.value
+  const item = (option: FilterOption, label: string) => ({ value: option.value, title: `${label} (${option.count})` })
+  return {
+    customers: (options?.customers || []).map(option => item(option, option.value === '-' ? t('dropship_filter_unassigned') : option.label)),
+    groups: (options?.groups || []).map(option => item(option, option.label || t('dropship_group_removed'))),
+    staff: (options?.staff || []).map(option => item(option, option.label)),
+  }
+})
+
+async function loadFilterOptions() {
+  if (filterOptions.value || loadingFilters.value) return
+  loadingFilters.value = true
+  try {
+    const { data } = await api.get(`${baseURL.value}/shipment-filters`)
+    filterOptions.value = data.filters || null
+  } catch {
+    // The filters stay empty; the list and the search still work.
+  } finally {
+    loadingFilters.value = false
+  }
+}
+
+function listParams() {
+  const params: Record<string, string> = {}
+  if (appliedShipmentSearch.value) params.q = appliedShipmentSearch.value
+  if (listFilter.customer) params.customer = listFilter.customer
+  if (listFilter.group) params.group = listFilter.group
+  if (listFilter.staff) params.staff = listFilter.staff
+  return Object.keys(params).length ? params : undefined
+}
+
+watch(() => [listFilter.customer, listFilter.group, listFilter.staff], () => {
+  routeFilter.value = null
+  loadShipments().catch(error => notify(errorText(error, t('dropship_search_failed')), 'error'))
+})
+
 async function loadShipments(showLoading = true) {
   const request = ++shipmentRequest
   if (showLoading) loadingShipments.value = true
   try {
-    const { data } = await api.get(`${baseURL.value}/shipments`, appliedShipmentSearch.value
-      ? { params: { q: appliedShipmentSearch.value } }
-      : undefined)
+    const params = listParams()
+    const { data } = await api.get(`${baseURL.value}/shipments`, params ? { params } : undefined)
     if (request === shipmentRequest) shipments.value = data.shipments || []
   } catch (err) {
     if (request === shipmentRequest) throw err
@@ -962,6 +1157,7 @@ async function loadShipments(showLoading = true) {
 async function searchShipments() {
   appliedShipmentSearch.value = shipmentSearch.value?.trim() || ''
   boardFilter.value = 'all'
+  routeFilter.value = null
   shipments.value = []
   try {
     await loadShipments()
@@ -981,9 +1177,102 @@ function openShipment(shipment: Shipment) {
   detailOpen.value = true
 }
 
+// A vehicle or route on the map: one parcel opens, several narrow the list.
+function pickFromMap(ids: string[]) {
+  const picked = shipments.value.filter(shipment => ids.includes(shipment.id))
+  if (picked.length === 1) {
+    openShipment(picked[0])
+    return
+  }
+  if (!picked.length) return
+  const route = picked[0].route
+  routeFilter.value = { key: routeKey(picked[0]), label: [route?.from?.name, route?.to?.name].filter(Boolean).join(' → ') }
+}
+
+// The customer card follows the list too, so a live update reaches it.
+const shareOpen = ref(false)
+const shareId = ref('')
+const shareSnapshot = ref<Shipment | null>(null)
+const shareShipment = computed(() => shipments.value.find(item => item.id === shareId.value) || shareSnapshot.value)
+// This page with the shipment's tracking code and id: it opens this very
+// customer card, for an AI or a browser task to capture.
+const shareLink = computed(() => {
+  const shipment = shareShipment.value
+  const code = shipment ? trackingNumber(shipment) : ''
+  if (!shipment || !code) return ''
+  const query = new URLSearchParams({ code, id: shipment.id, share: '1' })
+  return `${window.location.origin}${window.location.pathname}?${query}`
+})
+
+function openShare(shipment: Shipment) {
+  shareId.value = shipment.id
+  shareSnapshot.value = shipment
+  shareOpen.value = true
+}
+
+// ?code=<code> opens that shipment, and &share=1 its customer card; &id=
+// (in a copied link) names the very shipment, as an order code may be on
+// several.
+function linkedCode() {
+  const value = route.query?.code
+  return typeof value === 'string' ? value.trim().slice(0, 100) : ''
+}
+
+// The link's code is looked up on its own, so a list refresh racing it (the
+// live stream opening) cannot hide the shipment. A code that fits several
+// shipments opens none: the list shows them all.
+async function openLinked(code: string) {
+  let found: Shipment[] = []
+  try {
+    const { data } = await api.get(`${baseURL.value}/shipments`, { params: { q: code } })
+    found = Array.isArray(data?.shipments) ? data.shipments : []
+  } catch {
+    found = shipments.value
+  }
+  const id = route.query?.id
+  const wanted = code.toUpperCase()
+  const matches = typeof id === 'string' && id
+    ? found.filter(shipment => shipment.id === id)
+    : found.filter(shipment => [
+      shipmentCode(shipment), shipment.tracking_code, shipment.carrier_code, shipment.client_ref,
+      shipment.order_reference, shipment.carrier_reference, shipment.order_code,
+    ].some(value => value?.toUpperCase() === wanted))
+  if (matches.length !== 1) {
+    notify(t(matches.length ? 'dropship_link_ambiguous' : 'dropship_link_not_found'), 'warning')
+    return
+  }
+  const match = matches[0]
+  if (route.query?.share === '1' && canShare(match)) openShare(match)
+  else openShipment(match)
+}
+
+// A shipment a live update just moved glows for a few seconds, on its card,
+// its detail sheet and its vehicle on the map.
+const freshIds = ref<string[]>([])
+const freshTimers = new Map<string, ReturnType<typeof setTimeout>>()
+watch(() => shipments.value.map(shipment => [shipment.id, [shipment.state, shipment.phase, shipment.carrier_status, shipment.status_at].join('|')] as const),
+  (now, before) => {
+    if (!before?.length) return
+    const previous = new Map(before)
+    for (const [id, look] of now) {
+      const was = previous.get(id)
+      if (was !== undefined && was !== look) markFresh(id)
+    }
+  })
+
+function markFresh(id: string) {
+  if (!freshIds.value.includes(id)) freshIds.value = [...freshIds.value, id]
+  clearTimeout(freshTimers.get(id))
+  freshTimers.set(id, setTimeout(() => {
+    freshIds.value = freshIds.value.filter(item => item !== id)
+    freshTimers.delete(id)
+  }, 6000))
+}
+onUnmounted(() => freshTimers.forEach(timer => clearTimeout(timer)))
+
 // Escape closes the detail sheet, as it does a dialog.
 function closeOnEscape(event: KeyboardEvent) {
-  if (event.key === 'Escape' && !identityDialog.value && !paymentDialog.value) detailOpen.value = false
+  if (event.key === 'Escape' && !identityDialog.value && !paymentDialog.value && !shareOpen.value) detailOpen.value = false
 }
 watch(detailOpen, open => {
   if (open) window.addEventListener('keydown', closeOnEscape)
@@ -1037,17 +1326,49 @@ const identityMatches = computed(() => {
 const identityCodeOnly = computed(() => !!identity.customerCode?.trim() && !identity.groupId && identityMatches.value.length === 0)
 const identityReady = computed(() => {
   if (orderLinkLoading.value || orderLinkError.value) return false
+  if (identityReplacing.value) {
+    // A correction changes something and never starts billing.
+    const shipment = identityShipment.value
+    const changed = (identity.customerCode?.trim() || '') !== (shipment?.customer_code || '') ||
+      (identity.groupId || '') !== (shipment?.crm_group_id || '') ||
+      (identity.orderCode?.trim() || '').toUpperCase() !== (shipment?.order_code || '').toUpperCase()
+    return changed && !identity.billShipping && (identityMatches.value.length === 1 || identityCodeOnly.value)
+  }
   if (identityCompleting.value) {
     const shipment = identityShipment.value
     const linksOrder = !shipment?.order_code && !!identity.orderCode?.trim()
-    return linksOrder || (identity.billShipping && !shipment?.bill_shipping)
+    const addsGroup = !shipment?.crm_group_id && !!identity.groupId
+    return linksOrder || addsGroup || (identity.billShipping && !shipment?.bill_shipping)
   }
   return identityMatches.value.length === 1 || identityCodeOnly.value
 })
 
+// Correcting a wrong assignment (dropship.ReplaceIdentity): customer, group
+// and order are chosen again, as on a first assignment.
+const identityReplacing = ref(false)
+// What an assigned parcel keeps while it is only completed.
+const identityLocked = computed(() => identityCompleting.value && !identityReplacing.value)
+// A parcel assigned without a group may get one when it is completed.
+const identityGroupLocked = computed(() => identityLocked.value && !!identityShipment.value?.crm_group_id)
+const identityTitle = computed(() => t(identityReplacing.value
+  ? 'dropship_replace_identity'
+  : identityCompleting.value ? 'dropship_complete_identity' : 'dropship_assign_identity'))
+watch(identityDialog, open => { if (!open) identityReplacing.value = false })
+// A group that does not serve the corrected customer is dropped.
+watch(() => identity.customerCode, code => {
+  if (!identityReplacing.value || !identity.groupId) return
+  const group = identityGroups.value.find(item => item.id === identity.groupId)
+  if (group && !group.customer_codes.includes(code?.trim() || '')) identity.groupId = null
+})
+
+function openReplaceIdentity(shipment: Shipment) {
+  openIdentity(shipment)
+  identityReplacing.value = true
+}
+
 // Reads whose order the code names, and fills the customer it belongs to.
 async function lookupOrderLink() {
-  if (identityShipment.value?.order_code) return
+  if (identityShipment.value?.order_code && !identityReplacing.value) return
   const code = identity.orderCode?.trim() || ''
   const request = ++orderLinkRequest
   orderLinkError.value = ''
@@ -1065,7 +1386,8 @@ async function lookupOrderLink() {
     const { data } = await api.get<{ order: OrderLink }>(`${baseURL.value}/order-link`, { params: { code } })
     if (request !== orderLinkRequest) return
     orderLink.value = data.order
-    if (!identityCompleting.value && !identity.customerCode && data.order.customer_code) {
+    if (data.order.customer_code && (identityReplacing.value || !identityCompleting.value && !identity.customerCode)) {
+      // A correction follows the order to its customer.
       identity.customerCode = data.order.customer_code
     }
   } catch (error) {
@@ -1125,15 +1447,18 @@ async function saveIdentity() {
   if (!identityShipment.value || !identityReady.value || savingIdentity.value) return
   try {
     savingIdentity.value = true
-    const { data } = await api.patch(`${baseURL.value}/shipments/${identityShipment.value.id}/identity`, {
+    const replacing = identityReplacing.value
+    const { data } = await api[replacing ? 'put' : 'patch'](`${baseURL.value}/shipments/${identityShipment.value.id}/identity`, {
       customer_code: identity.customerCode?.trim() || '',
       crm_group_id: identity.groupId || '',
       order_code: identity.orderCode?.trim() || '',
       bill_shipping: identity.billShipping,
     })
+    // The filter choices count customers and groups: read them again.
+    filterOptions.value = null
     replaceShipment(data.shipment)
     identityDialog.value = false
-    notify(t('dropship_identity_saved'))
+    notify(t(replacing ? 'dropship_identity_replaced' : 'dropship_identity_saved'))
   } catch (error) {
     notify(errorText(error, t('dropship_action_error')), 'error')
   } finally {
@@ -1143,6 +1468,7 @@ async function saveIdentity() {
 
 async function loadAll() {
   loading.value = true
+  filterOptions.value = null
   try {
     await Promise.all([loadCatalog(), loadConnections(), loadGroups(), loadShipments(), loadAccounting()])
   } catch (error) {
@@ -1461,7 +1787,8 @@ async function savePayment() {
 }
 
 function replaceShipment(next?: Shipment) {
-  if (!next || appliedShipmentSearch.value) {
+  // A searched or filtered list is read again: the parcel may no longer fit.
+  if (!next || listParams()) {
     void loadShipments(false).catch(() => undefined)
     return
   }
@@ -1525,16 +1852,98 @@ const connectionCards = computed(() => {
   }))
 })
 
-useTenantEventRefresh(() => tenantId.value, 'dropship_shipments_updated', async () => {
+// The connections at a glance, in the board's tile style: how many sources
+// are set up, how many can book now, how many report by webhook and when
+// the last report came.
+const connectionStats = computed(() => {
+  const list = connectionCards.value.map(item => item.connection)
+  // CQA knows a registration it made; for a source set up by hand, a
+  // webhook that arrived is the only sign.
+  const receiving = connectionCards.value.filter(({ profile, connection }) => connection.configured &&
+    (profile.actions?.includes('register_webhook') ? connection.webhook_registered : !!connection.last_webhook_at)).length
+  const last = list.reduce((latest, connection) => {
+    const at = Date.parse(connection.last_webhook_at || '')
+    return Number.isNaN(at) || at <= latest ? latest : at
+  }, 0)
+  return [
+    { key: 'connected', icon: 'mdi-connection', color: 'success', label: t('dropship_connections_stat_connected'),
+      value: `${list.filter(connection => connection.available && connection.configured).length}/${list.length}` },
+    { key: 'booking', icon: 'mdi-truck-fast-outline', color: 'primary', label: t('dropship_connections_stat_booking'), value: String(availableProviders.value.length) },
+    { key: 'webhook', icon: 'mdi-webhook', color: 'info', label: t('dropship_connections_stat_webhook'),
+      value: String(receiving) },
+    { key: 'last', icon: 'mdi-access-point-check', color: last ? 'success' : '', label: t('dropship_connections_stat_last'), text: true,
+      value: last ? relativeTime(new Date(last).toISOString(), String(locale.value)) : t('dropship_connections_stat_none') },
+  ]
+})
+
+// The tenant's live stream (SSE) says when a carrier moved a shipment; the
+// list, the map and an open sheet follow, and the header says it is live.
+const refreshShipments = useQueuedRefresh(async () => {
   await loadShipments(false).catch(() => undefined)
 })
-onMounted(loadAll)
+const { connected: live } = useTenantEvents(() => tenantId.value, event => {
+  if (event === 'dropship_shipments_updated') refreshShipments()
+}, refreshShipments)
+
+onMounted(async () => {
+  const code = linkedCode()
+  if (code) {
+    tab.value = 'shipments'
+    shipmentSearch.value = code
+    appliedShipmentSearch.value = code
+  }
+  await loadAll()
+  if (code) await openLinked(code)
+})
+
+// A booking the staff chat assistant prepared (#draft=… in its link): the
+// form opens filled with it once the sources are known, for staff to check,
+// quote and book. The fragment is dropped from the address at once.
+const pendingDraft = ref<BookingDraft | null>(null)
+onMounted(() => {
+  const found = readBookingDraft(window.location.hash)
+  if (!found) return
+  window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
+  if (!canWrite.value) return
+  pendingDraft.value = found
+  tab.value = 'create'
+})
+watch([pendingDraft, loading, connections], async () => {
+  const pending = pendingDraft.value
+  if (!pending || loading.value || !connections.value.length) return
+  pendingDraft.value = null
+  // A source the draft names but this company cannot book with is not
+  // swapped silently: staff are told to choose one.
+  const named = pending.provider
+  const providerMissing = !!named && !availableProviders.value.some(provider => provider.value === named)
+  if (named && !providerMissing) draft.provider = named
+  // A new source clears the address codes first (see the source watcher).
+  await nextTick()
+  const recipient = Object.fromEntries(Object.entries(pending.recipient).filter(([, value]) => value)) as Record<string, string>
+  Object.assign(draft.recipient, recipient, { province_code: '', district_code: '', ward_code: '' })
+  const parcel = Object.fromEntries(Object.entries(pending.parcel).filter(([, value]) => value !== undefined))
+  Object.assign(draft.parcel, parcel)
+  if (pending.order_reference) draft.order_reference = pending.order_reference
+  if (pending.customer_code) draft.customer_code = pending.customer_code
+  await nextTick()
+  const groupName = pending.group?.toLowerCase()
+  const group = groupName ? codeGroups.value.filter(item => groups.value.find(g => g.id === item.id)?.name.trim().toLowerCase() === groupName) : []
+  if (group.length === 1) draft.crm_group_id = group[0].id
+  if (providerMissing) notify(t('dropship_draft_provider_missing', { provider: named }), 'warning')
+  else notify(t('dropship_draft_applied'), 'info')
+}, { flush: 'post' })
 </script>
 
 <style scoped>
 .dropship-page {
   max-width: 1440px;
   margin: 0 auto;
+}
+
+/* Clip, not hide: the window still hides a sliding tab, but is no scroll
+   container, so the board's map can stay in view while the list scrolls. */
+.dropship-window {
+  overflow: clip;
 }
 
 .board-search {
@@ -1545,28 +1954,348 @@ onMounted(loadAll)
   margin-bottom: 12px;
 }
 
+.board-search--filters {
+  max-width: 960px;
+  flex-wrap: wrap;
+}
+
+.board-search--filters > * {
+  flex: 1 1 200px;
+}
+
+/* Live badge: the tenant stream is open and the board follows carriers. */
+.live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(var(--v-theme-on-surface), 0.06);
+  color: rgba(var(--v-theme-on-surface), 0.6);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.live-badge__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.live-badge.is-live {
+  background: rgba(var(--v-theme-success), 0.12);
+  color: rgb(var(--v-theme-success));
+}
+
+.live-badge.is-live .live-badge__dot {
+  box-shadow: 0 0 0 0 rgba(var(--v-theme-success), 0.6);
+  animation: live-pulse 1.8s ease-out infinite;
+}
+
+/* Status tiles: each filter with its count, the way a delivery dashboard
+   leads with what needs attention. */
 .board-filters {
-  margin-bottom: 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.board-filter {
+  --tile: rgba(var(--v-theme-on-surface), 0.7);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  gap: 2px 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
+  border-radius: 14px;
+  background: rgb(var(--v-theme-surface));
+  color: rgb(var(--v-theme-on-surface));
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.board-filter--error { --tile: rgb(var(--v-theme-error)); }
+.board-filter--primary { --tile: rgb(var(--v-theme-primary)); }
+.board-filter--warning { --tile: rgb(var(--v-theme-warning)); }
+.board-filter--success { --tile: rgb(var(--v-theme-success)); }
+.board-filter--info { --tile: rgb(var(--v-theme-info)); }
+
+.board-filter:hover {
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+  transform: translateY(-1px);
+}
+
+.board-filter:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+
+.board-filter.is-active {
+  border-color: var(--tile);
+  background: color-mix(in srgb, var(--tile) 8%, rgb(var(--v-theme-surface)));
+  box-shadow: inset 0 0 0 1px var(--tile);
+}
+
+.board-filter__icon {
+  display: grid;
+  grid-row: 1 / 3;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--tile) 14%, transparent);
+  color: var(--tile);
+}
+
+.board-filter__label {
+  overflow: hidden;
+  color: rgba(var(--v-theme-on-surface), 0.68);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .board-filter__count {
-  margin-left: 6px;
-  font-weight: 700;
+  font-size: 1.35rem;
+  font-weight: 800;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
+}
+
+.board-filter__count--text {
+  overflow: hidden;
+  font-size: 1rem;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A tile that only reports (the connections overview), not a filter. */
+.board-filter--static,
+.board-filter--static:hover {
+  box-shadow: none;
+  cursor: default;
+  transform: none;
+}
+
+.board-filters.connection-overview {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+
+.connection-intro {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 16px;
+  color: rgba(var(--v-theme-on-surface), 0.68);
+  font-size: 0.875rem;
+}
+
+.connection-intro .v-icon {
+  margin-top: 2px;
+  color: rgb(var(--v-theme-info));
+}
+
+.connection-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr));
+  align-items: stretch;
+  gap: 16px;
+}
+
+.connection-grid__wide {
+  grid-column: 1 / -1;
+}
+
+/* The list beside a live map that stays in view while the list scrolls. */
+.board-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 46%);
+  grid-template-areas: 'list map';
+  align-items: start;
+  gap: 16px;
+}
+
+.board-map {
+  position: sticky;
+  top: 12px;
+  grid-area: map;
+  height: clamp(440px, calc(100vh - 260px), 720px);
+}
+
+.board-map__map {
+  height: 100%;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
+}
+
+.board-map__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(var(--v-theme-surface), 0.92);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.board-list {
+  grid-area: list;
+  min-width: 0;
+}
+
+.board-list__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 0;
+}
+
+.board-list__bar:has(> *:not(.v-spacer):not(.board-list__map-toggle)) {
+  margin-bottom: 12px;
+}
+
+.board-list__map-toggle {
+  display: none;
 }
 
 .board-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
   gap: 12px;
 }
 
 .board-empty {
-  padding: 48px 16px;
+  padding: 40px 16px;
   border: 1px dashed rgba(var(--v-theme-on-surface), 0.16);
-  border-radius: 14px;
+  border-radius: 16px;
   color: rgba(var(--v-theme-on-surface), 0.6);
   text-align: center;
+}
+
+/* Booking: numbered steps beside a summary that stays in view, the way the
+   board keeps its map beside the list. */
+.booking-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 360px);
+  align-items: start;
+  gap: 16px;
+}
+
+.booking-steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+}
+
+.booking-aside {
+  position: sticky;
+  top: 12px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  border-radius: 16px;
+  overscroll-behavior: contain;
+}
+
+.booking-environment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.booking-environment__label {
+  color: rgba(var(--v-theme-on-surface), 0.6);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.booking-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px dashed rgba(var(--v-theme-on-surface), 0.16);
+  border-radius: 12px;
+  color: rgba(var(--v-theme-on-surface), 0.64);
+  font-size: 0.875rem;
+}
+
+@keyframes live-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(var(--v-theme-success), 0.6); }
+  80%, 100% { box-shadow: 0 0 0 7px rgba(var(--v-theme-success), 0); }
+}
+
+@media (min-width: 1500px) {
+  .board-filters {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1100px) {
+  .board-filters {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  }
+
+  .board-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'list';
+  }
+
+  .board-map {
+    position: static;
+    display: none;
+    height: 320px;
+    margin-bottom: 4px;
+  }
+
+  .board-layout--map-open {
+    grid-template-areas: 'map' 'list';
+  }
+
+  .board-layout--map-open .board-map {
+    display: block;
+  }
+
+  .board-list__bar {
+    margin-bottom: 12px;
+  }
+
+  .board-list__map-toggle {
+    display: inline-flex;
+  }
+
+  .booking-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .booking-aside {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-badge.is-live .live-badge__dot {
+    animation: none;
+  }
+
+  .board-filter {
+    transition: none;
+  }
+
+  .board-filter:hover {
+    transform: none;
+  }
 }
 
 .field-label {

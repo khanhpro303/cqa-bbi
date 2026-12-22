@@ -94,6 +94,43 @@ func knownCustomer(database *gorm.DB, tenant, code string) (bool, error) {
 	return false, nil
 }
 
+// customerSpelling is the company's own spelling of a customer code typed
+// by hand (a chat): the code itself when a list knows it, else the one
+// known code that differs only in letter case. A code no list knows, or one
+// several known codes fit, is kept as typed.
+func customerSpelling(database *gorm.DB, tenant, code string) (string, error) {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return code, nil
+	}
+	lookups := []*gorm.DB{
+		database.Model(&models.CRMGroup{}).Select("TRIM(customer_code)").Where("tenant_id = ? AND LOWER(TRIM(customer_code)) = LOWER(?)", tenant, code),
+		database.Model(&models.CRMGroupCustomerCode{}).Select("TRIM(customer_code)").Where("tenant_id = ? AND LOWER(TRIM(customer_code)) = LOWER(?)", tenant, code),
+		database.Model(&models.CachedCustomer{}).Select("TRIM(ma)").Where("tenant_id = ? AND LOWER(TRIM(ma)) = LOWER(?)", tenant, code),
+	}
+	spellings := map[string]bool{}
+	for _, lookup := range lookups {
+		var found []string
+		if err := lookup.Limit(10).Find(&found).Error; err != nil {
+			return code, err
+		}
+		for _, value := range found {
+			if value == code {
+				return code, nil
+			}
+			if strings.EqualFold(value, code) {
+				spellings[value] = true
+			}
+		}
+	}
+	if len(spellings) == 1 {
+		for value := range spellings {
+			return value, nil
+		}
+	}
+	return code, nil
+}
+
 // likePattern escapes LIKE wildcards; part matches anywhere, else a prefix.
 func likePattern(value string, part bool) string {
 	value = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(value)

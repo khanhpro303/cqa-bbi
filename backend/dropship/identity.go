@@ -22,6 +22,10 @@ type IdentityInput struct {
 	// BillShipping bills the carrier's fee to the customer: the expense
 	// voucher, the VietQR debt notice, then the receipt once paid.
 	BillShipping bool `json:"bill_shipping"`
+	// ExpectVersion, when set, is the version of the parcel the caller
+	// checked (the staff assistant checks whose parcel it is): a parcel
+	// changed since is refused, not overwritten.
+	ExpectVersion *uint64 `json:"-"`
 }
 
 var errIdentityChoice = &Fault{409, "dropship_identity_choice_required"}
@@ -130,22 +134,27 @@ func (s *Service) AssignIdentity(ctx context.Context, tenant, user, id string, i
 		if err != nil {
 			return err
 		}
-		if row.Origin != carrierOrigin || row.State != "created" {
+		if row.Origin != carrierOrigin || row.State != "created" || input.ExpectVersion != nil && row.Version != *input.ExpectVersion {
 			return errState
 		}
 		fields := map[string]any{}
 		var group models.CRMGroup
 		code := row.CustomerCode
 		if row.AssignedAt != nil {
-			// Completing: what is set stays as it is.
-			if input.CRMGroupID != "" && input.CRMGroupID != row.CRMGroupID || input.CustomerCode != "" && input.CustomerCode != row.CustomerCode ||
+			// Completing: what is set stays as it is; a group may be added
+			// to a parcel assigned without one.
+			if input.CRMGroupID != "" && row.CRMGroupID != "" && input.CRMGroupID != row.CRMGroupID || input.CustomerCode != "" && input.CustomerCode != row.CustomerCode ||
 				!input.BillShipping && row.BillShipping || input.OrderCode != "" && row.OrderCode != "" && !strings.EqualFold(input.OrderCode, row.OrderCode) {
 				return errState
 			}
 			if startBilling && !row.BillShipping && row.DebtState != trackingOnly {
 				return errState
 			}
-			if row.CRMGroupID != "" {
+			if row.CRMGroupID == "" && input.CRMGroupID != "" {
+				if group, err = completeGroup(tx, row, input.CRMGroupID, row.BillShipping || startBilling, fields); err != nil {
+					return err
+				}
+			} else if row.CRMGroupID != "" {
 				err := tx.Where("tenant_id = ? AND id = ?", tenant, row.CRMGroupID).Take(&group).Error
 				if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 					return err

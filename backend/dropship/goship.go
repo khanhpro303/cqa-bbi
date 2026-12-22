@@ -45,6 +45,11 @@ const (
 
 var goshipVN = time.FixedZone("ICT", 7*60*60)
 
+// goshipBlank reports a value Goship sends for "not known yet": an empty
+// text or the text "NULL" (a booking's carrier_code and tracking_number until
+// the carrier assigns one). Both decoders below read it as absent.
+func goshipBlank(text string) bool { return text == "" || strings.EqualFold(text, "null") }
+
 // flexString accepts a JSON string, number, bool or null.
 type flexString string
 
@@ -56,7 +61,10 @@ func (s *flexString) UnmarshalJSON(data []byte) error {
 	}
 	var text string
 	if err := json.Unmarshal(data, &text); err == nil {
-		*s = flexString(strings.TrimSpace(text))
+		if text = strings.TrimSpace(text); goshipBlank(text) {
+			text = ""
+		}
+		*s = flexString(text)
 		return nil
 	}
 	var number json.Number
@@ -96,8 +104,7 @@ func (n *flexNumber) UnmarshalJSON(data []byte) error {
 		if json.Unmarshal(data, &text) != nil {
 			return fmt.Errorf("not a number")
 		}
-		text = strings.TrimSpace(text)
-		if text == "" {
+		if text = strings.TrimSpace(text); goshipBlank(text) {
 			*n = flexNumber{}
 			return nil
 		}
@@ -218,6 +225,16 @@ func safeTrackingURL(raw string) string {
 	return parsed.String()
 }
 
+// goshipTrackingURL keeps the carrier's tracking page only with the
+// carrier's code: until the carrier assigns one, Goship builds the link from
+// its placeholder (…?order_code=NULL).
+func goshipTrackingURL(code, link flexString) string {
+	if code == "" {
+		return ""
+	}
+	return string(link)
+}
+
 // order turns a status webhook into the common update.
 func (e goshipEvent) order() (CarrierOrder, error) {
 	code := string(e.GCode)
@@ -229,7 +246,7 @@ func (e goshipEvent) order() (CarrierOrder, error) {
 	order := CarrierOrder{
 		Code: code, Reference: string(e.OrderID), Status: status, UpdatedAt: at,
 		Carrier: brandKey(string(e.CarrierShortName), ""), TrackingCode: string(e.Code),
-		TrackingURL: string(e.TrackingURL), StatusLabel: string(e.StatusText), Source: sourceWebhook,
+		TrackingURL: goshipTrackingURL(e.Code, e.TrackingURL), StatusLabel: string(e.StatusText), Source: sourceWebhook,
 	}
 	if fee, ok := e.Fee.money(); ok && *fee >= 0 {
 		order.Fee = fee
@@ -578,7 +595,7 @@ func (g goshipShipment) order() (CarrierOrder, error) {
 	order := CarrierOrder{
 		Code: code, Reference: string(g.OrderID), Status: status, StatusLabel: string(g.StatusText),
 		Carrier: brandKey(string(g.CarrierShortName), string(g.CarrierName)), TrackingCode: string(g.CarrierCode),
-		TrackingURL: string(g.TrackingURL), Source: sourceLookup,
+		TrackingURL: goshipTrackingURL(g.CarrierCode, g.TrackingURL), Source: sourceLookup,
 	}
 	if fee, ok := g.TotalFee.money(); ok && *fee >= 0 {
 		order.Fee = fee

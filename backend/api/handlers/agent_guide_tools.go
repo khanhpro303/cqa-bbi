@@ -23,6 +23,9 @@ func mcpToolDescriptions(tenantID, tier string) map[string]string {
 	tools = append(tools, erpMCPCartTools...)
 	tools = append(tools, erpMCPOrderTools...)
 	tools = append(tools, knowledgeMCPTool(tenantID), complaintMCPTool(), deliveryMCPTool(tenantID), paymentAccountMCPTool(tenantID), shipmentMCPTool(tenantID))
+	if tier == agents.TierPrivate {
+		tools = append(tools, shipmentStaffMCPTools(tenantID)...)
+	}
 	tools = append(tools, recommendTools(tenantID)...)
 	tools = append(tools, reconciliationMCPTools()...)
 	tools = append(tools, salesMissionMCPTools()...)
