@@ -26,7 +26,8 @@ ARG VERSION=v1
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=${VERSION}" -o /cqa-server . && \
-    CGO_ENABLED=0 go build -ldflags="-s -w" -o /catalog-image-sync ./cmd/catalog-image-sync
+    CGO_ENABLED=0 go build -ldflags="-s -w" -o /catalog-image-sync ./cmd/catalog-image-sync && \
+    CGO_ENABLED=0 go build -ldflags="-s -w" -o /redis-copy ./cmd/redis-copy
 
 # PyTorch CPU uses glibc. Keep the encoder in the app's network namespace so
 # image bytes travel only to its numeric loopback endpoint.
@@ -60,6 +61,7 @@ WORKDIR /app
 
 COPY --from=backend-builder /cqa-server /app/cqa-server
 COPY --from=backend-builder /catalog-image-sync /app/catalog-image-sync
+COPY --from=backend-builder /redis-copy /app/redis-copy
 COPY --from=frontend-builder /app/frontend/dist /app/static
 COPY --from=vietqr-builder /app/vietqr-node /app/vietqr-node
 COPY --chmod=0755 scripts/start_cqa_app.sh /app/start-cqa-app
