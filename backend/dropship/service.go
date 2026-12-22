@@ -472,13 +472,6 @@ func TenantConnected(tenant string) bool {
 	return tenantConnected(cqadb.DB, tenant)
 }
 
-// AccountingTenant exposes the accounting preference to the tenant UI.
-// Booking and voucher writes check the setting on the server independently.
-func AccountingTenant(tenant string) bool {
-	settings, err := loadAccountingSettings(context.Background(), cqadb.DB, tenant)
-	return err == nil && settings.Enabled
-}
-
 func tenantConnected(database *gorm.DB, tenant string) bool {
 	if bbiProductionTenant(tenant) {
 		return true
@@ -491,11 +484,16 @@ func tenantConnected(database *gorm.DB, tenant string) bool {
 	return err == nil && len(ids) > 0
 }
 
-// Identifies the legacy installation for settings fallback and tool visibility.
+// The installation that predates per-company setup: it keeps its tool
+// visibility and has its former accounting variables adopted at startup.
+func bbiTenantID() (string, bool) {
+	id, err := uuid.Parse(strings.TrimSpace(os.Getenv("CQA_DROPSHIP_BBI_TENANT_ID")))
+	return id.String(), err == nil && id != uuid.Nil
+}
+
 func bbiProductionTenant(tenant string) bool {
-	configured := strings.TrimSpace(os.Getenv("CQA_DROPSHIP_BBI_TENANT_ID"))
-	id, err := uuid.Parse(configured)
-	return err == nil && id != uuid.Nil && strings.EqualFold(id.String(), tenant)
+	id, ok := bbiTenantID()
+	return ok && strings.EqualFold(id, tenant)
 }
 
 // A definitive refusal can be retried under a new billing mode only while

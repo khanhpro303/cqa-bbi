@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -59,9 +60,8 @@ func validateAccountingSettings(settings AccountingSettings) error {
 	return nil
 }
 
-// AccountingSettings returns the tenant setting. The environment fallback is
-// limited to the former explicitly enabled BBI tenant so an existing complete
-// installation keeps working until its setting is saved through the UI.
+// AccountingSettings returns the tenant's stored setting. A company that never
+// saved one has accounting off.
 func (s *Service) AccountingSettings(ctx context.Context, tenant string) (AccountingSettings, error) {
 	if s == nil {
 		return AccountingSettings{}, errors.New("missing dropship service")
@@ -86,7 +86,7 @@ func queryAccountingSettings(ctx context.Context, database *gorm.DB, tenant stri
 		return AccountingSettings{}, err
 	}
 	if len(rows) == 0 {
-		return legacyAccountingSettings(tenant), nil
+		return AccountingSettings{}, nil
 	}
 	var settings AccountingSettings
 	if err := json.Unmarshal([]byte(rows[0].ValuePlain), &settings); err != nil {
@@ -97,6 +97,33 @@ func queryAccountingSettings(ctx context.Context, database *gorm.DB, tenant stri
 		return AccountingSettings{}, err
 	}
 	return settings, nil
+}
+
+// AdoptLegacyAccounting stores the former environment-based setup as the BBI
+// tenant's setting, once, so the database is the only source read at runtime.
+// A setting saved earlier is left as it is. Startup stops on an incomplete
+// setup rather than let paid shipments become tracking-only.
+func (s *Service) AdoptLegacyAccounting(ctx context.Context) error {
+	tenant, ok := bbiTenantID()
+	if !ok {
+		return nil
+	}
+	settings := legacyAccountingSettings(tenant)
+	if !settings.Enabled {
+		return nil
+	}
+	var stored int64
+	if err := s.DB.WithContext(ctx).Model(&models.AppSetting{}).
+		Where("tenant_id = ? AND setting_key = ?", tenant, dropshipAccountingSettingKey).Count(&stored).Error; err != nil {
+		return err
+	}
+	if stored > 0 {
+		return nil
+	}
+	if err := s.SaveAccountingSettings(ctx, tenant, settings); err != nil {
+		return fmt.Errorf("adopt the former dropship accounting setup (check CQA_DROPSHIP_ERP_BRANCH_FIELD and _ID): %w", err)
+	}
+	return nil
 }
 
 func legacyAccountingSettings(tenant string) AccountingSettings {
@@ -149,4 +176,24 @@ func (s *Service) SaveAccountingSettings(ctx context.Context, tenant string, set
 func accountingEnabledLocked(ctx context.Context, database *gorm.DB, tenant string) (bool, error) {
 	settings, err := queryAccountingSettings(ctx, database, tenant, true)
 	return settings.Enabled, err
+}
+
+// requireAccountingLocked refuses a manual accounting action for a company
+// that has accounting off.
+func requireAccountingLocked(ctx context.Context, tx *gorm.DB, tenant string) error {
+	enabled, err := accountingEnabledLocked(ctx, tx, tenant)
+	if err != nil {
+		return err
+	}
+	if !enabled {
+		return &Fault{409, "dropship_erp_required"}
+	}
+	return nil
+}
+
+// accountingUnchangedLocked re-reads the setting before a money write is
+// reserved: ERP lookups can outlast a settings change.
+func accountingUnchangedLocked(ctx context.Context, tx *gorm.DB, tenant string, seen AccountingSettings) (bool, error) {
+	locked, err := queryAccountingSettings(ctx, tx, tenant, true)
+	return locked.Enabled && locked == seen, err
 }

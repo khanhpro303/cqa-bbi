@@ -7,7 +7,7 @@ import { catalogFixture } from './dropship-catalog.fixture'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), post: vi.fn(), put: vi.fn(), role: 'owner' }))
 vi.mock('../api', () => ({ default: { get: mocks.get, patch: mocks.patch, post: mocks.post, put: mocks.put } }))
-vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: () => true, tenantPerms: { role: mocks.role, dropshipAccounting: false } }) }))
+vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: () => true, tenantPerms: { role: mocks.role } }) }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 'tenant-fixture' } }) }))
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string, values?: Record<string, unknown>) => values ? `${key}:${JSON.stringify(values)}` : key, locale: { value: 'vi' } }),
@@ -57,6 +57,7 @@ function mountPage(attachTo?: HTMLElement) {
         QuotePicker: false,
         BookingSection: false,
         BookingSummary: false,
+        AccountingSettingsCard: false,
         CarrierLogo: true,
         VTextField: InputStub,
         VCombobox: InputStub,

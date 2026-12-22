@@ -462,24 +462,32 @@ func TestTenantConnectedMySQL(t *testing.T) {
 	tenant, other := uuid.NewString(), uuid.NewString()
 	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", "")
 
-	if TenantConnected(tenant) || AccountingTenant(tenant) {
+	accountingOn := func(id string) bool {
+		t.Helper()
+		settings, err := New(db, "").AccountingSettings(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return settings.Enabled
+	}
+	if TenantConnected(tenant) || accountingOn(tenant) {
 		t.Fatal("a new tenant has no carrier yet")
 	}
 	if err := db.Create(&models.DropshipConnection{ID: uuid.NewString(), TenantID: tenant, Provider: "goship"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if !TenantConnected(tenant) || TenantConnected(other) || AccountingTenant(tenant) {
+	if !TenantConnected(tenant) || TenantConnected(other) || accountingOn(tenant) {
 		t.Fatal("a saved carrier connection turns shipping on for its own tenant only, without accounting")
 	}
 	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", other)
 	t.Setenv("CQA_DROPSHIP_ACCOUNTING_ENABLED", "false")
-	if !TenantConnected(other) || AccountingTenant(other) {
+	if !TenantConnected(other) || accountingOn(other) {
 		t.Fatal("legacy tool visibility must not imply that accounting is enabled")
 	}
 	if err := New(db, "").SaveAccountingSettings(t.Context(), tenant, AccountingSettings{Enabled: true, BranchField: "branch_id", BranchID: 8}); err != nil {
 		t.Fatal(err)
 	}
-	if !AccountingTenant(tenant) || AccountingTenant(other) {
+	if !accountingOn(tenant) || accountingOn(other) {
 		t.Fatal("accounting must only be enabled for the configured company")
 	}
 }

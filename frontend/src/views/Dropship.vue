@@ -417,36 +417,8 @@
       <v-window-item value="connections">
         <v-alert v-if="!isAdmin" type="warning" variant="tonal">{{ t('dropship_admin_only') }}</v-alert>
         <template v-else>
-          <v-card class="mb-4" variant="outlined">
-            <v-card-title class="d-flex align-center ga-2 text-subtitle-1 font-weight-bold">
-              <v-icon icon="mdi-cash-sync" />
-              {{ t('dropship_accounting_settings') }}
-            </v-card-title>
-            <v-card-text>
-              <p class="text-body-2 text-medium-emphasis mb-4">{{ t('dropship_accounting_settings_help') }}</p>
-              <v-alert v-if="accountingLoadError" type="error" variant="tonal" density="compact" class="mb-3">
-                {{ t('dropship_accounting_settings_load_error') }}
-                <v-btn size="small" variant="text" @click="retryAccounting">{{ t('retry') }}</v-btn>
-              </v-alert>
-              <v-switch v-model="accountingDraft.enabled" color="primary" inset :label="t('dropship_accounting_enabled')"
-                :disabled="savingAccounting || !accountingLoaded" data-testid="accounting-enabled" />
-              <v-row v-if="accountingDraft.enabled" dense>
-                <v-col cols="12" md="8">
-                  <v-text-field v-model.trim="accountingDraft.branch_field" :label="t('dropship_accounting_branch_field')"
-                    :hint="t('dropship_accounting_branch_field_help')" :rules="branchFieldRules" maxlength="80" persistent-hint />
-                </v-col>
-                <v-col cols="12" md="4">
-                  <v-text-field v-model.number="accountingDraft.branch_id" type="number" min="1" step="1"
-                    :label="t('dropship_accounting_branch_id')" :rules="accountingBranchIDRules" />
-                </v-col>
-              </v-row>
-            </v-card-text>
-            <v-card-actions>
-              <v-spacer />
-              <v-btn color="primary" variant="tonal" :loading="savingAccounting" :disabled="!accountingLoaded"
-                @click="saveAccounting">{{ t('save') }}</v-btn>
-            </v-card-actions>
-          </v-card>
+          <AccountingSettingsCard :accounting="accounting" :loaded="accountingLoaded" :load-error="accountingLoadError"
+            :saving="savingAccounting" @save="saveAccounting" @retry="retryAccounting" />
           <div class="board-filters connection-overview" role="list" :aria-label="t('dropship_connections_tab')" data-testid="connection-overview">
             <div
               v-for="stat in connectionStats"
@@ -670,6 +642,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import api from '../api'
 import CarrierLogo from '../components/CarrierLogo.vue'
+import AccountingSettingsCard from '../components/dropship/AccountingSettingsCard.vue'
 import BookingSection from '../components/dropship/BookingSection.vue'
 import BookingSummary from '../components/dropship/BookingSummary.vue'
 import ConnectionCard from '../components/dropship/ConnectionCard.vue'
@@ -683,6 +656,7 @@ import ShipmentShareDialog from '../components/dropship/ShipmentShareDialog.vue'
 import { readBookingDraft, type BookingDraft } from '../components/dropship/bookingDraft'
 import { needsTimeline, routeKey } from '../components/dropship/trackingMap'
 import { useShipmentTimelines } from '../components/dropship/useShipmentEvents'
+import { useAccountingSettings, type AccountingSettings } from '../components/dropship/useAccountingSettings'
 import {
   brandOf, canCompleteIdentity, canReplaceIdentity, canShare, emptyCatalog, formatMoney, matchesFilter, needsIdentity, normalizeCatalog, orderCodePattern,
   relativeTime, shipmentCode, sourceProfile,
@@ -715,12 +689,6 @@ interface CustomerOption {
   name?: string
 }
 
-interface AccountingSettings {
-  enabled: boolean
-  branch_field: string
-  branch_id: number | null
-}
-
 const route = useRoute()
 const authStore = useAuthStore()
 const { t, locale } = useI18n()
@@ -733,12 +701,14 @@ const connections = ref<Connection[]>([])
 const catalog = ref<ShippingCatalog>(emptyCatalog())
 const groups = ref<CRMGroup[]>([])
 const shipments = ref<Shipment[]>([])
-const accounting = reactive<AccountingSettings>({ enabled: false, branch_field: '', branch_id: null })
-const accountingDraft = reactive<AccountingSettings>({ enabled: false, branch_field: '', branch_id: null })
-const savingAccounting = ref(false)
-const accountingLoaded = ref(false)
-const accountingLoadError = ref(false)
-let accountingRequest = 0
+const {
+  accounting,
+  loaded: accountingLoaded,
+  loadError: accountingLoadError,
+  saving: savingAccounting,
+  load: loadAccounting,
+  save: putAccounting,
+} = useAccountingSettings(baseURL)
 const loading = ref(false)
 const loadingShipments = ref(false)
 const boardFilter = ref<BoardFilter>('all')
@@ -888,13 +858,6 @@ const availableProviders = computed(() => connections.value
   .map(connection => ({ value: connection.provider, label: providerName(connection.provider) })))
 const requiredRules = computed(() => [(value: unknown) => !!String(value ?? '').trim() || t('dropship_required')])
 const positiveRules = computed(() => [(value: unknown) => Number(value) > 0 || t('dropship_positive')])
-const branchFieldPattern = /^[A-Za-z_][A-Za-z0-9_]{0,79}$/
-const branchFieldRules = computed(() => [
-  (value: unknown) => branchFieldPattern.test(String(value || '')) || t('dropship_accounting_branch_field_invalid'),
-])
-const accountingBranchIDRules = computed(() => [
-  (value: unknown) => Number.isSafeInteger(Number(value)) && Number(value) > 0 || t('dropship_accounting_branch_id_invalid'),
-])
 watch([() => draft.customer_code, groups], () => {
   const options = codeGroups.value
   const ready = options.filter(group => group.ready)
@@ -1611,36 +1574,6 @@ async function saveConnection(provider: Provider, payload: Record<string, unknow
   }
 }
 
-async function loadAccounting() {
-  const request = ++accountingRequest
-  const tenant = tenantId.value
-  // Fail closed while the tenant-scoped setting is read. A stale enabled
-  // value must never expose billing controls for another company.
-  accounting.enabled = false
-  accounting.branch_field = ''
-  accounting.branch_id = null
-  accountingDraft.enabled = false
-  accountingDraft.branch_field = ''
-  accountingDraft.branch_id = null
-  accountingLoaded.value = false
-  accountingLoadError.value = false
-  try {
-    const { data } = await api.get<AccountingSettings>(`${baseURL.value}/accounting`)
-    if (request !== accountingRequest || tenant !== tenantId.value) return
-    if (typeof data?.enabled !== 'boolean') throw new Error('invalid accounting settings')
-    accounting.enabled = data.enabled === true
-    accounting.branch_field = data.branch_field || ''
-    accounting.branch_id = Number(data.branch_id) > 0 ? Number(data.branch_id) : null
-    accountingDraft.enabled = accounting.enabled
-    accountingDraft.branch_field = accounting.branch_field
-    accountingDraft.branch_id = accounting.branch_id
-    accountingLoaded.value = true
-  } catch (error) {
-    if (request === accountingRequest && tenant === tenantId.value) accountingLoadError.value = true
-    throw error
-  }
-}
-
 async function retryAccounting() {
   try {
     await loadAccounting()
@@ -1649,24 +1582,12 @@ async function retryAccounting() {
   }
 }
 
-async function saveAccounting() {
-  const branchField = accountingDraft.enabled ? accountingDraft.branch_field.trim() : accounting.branch_field
-  const branchID = accountingDraft.enabled ? Number(accountingDraft.branch_id) : Number(accounting.branch_id) || 0
-  if (!accountingLoaded.value || savingAccounting.value || accountingDraft.enabled &&
-    (!branchFieldPattern.test(branchField) || !Number.isSafeInteger(branchID) || branchID <= 0)) return
-  savingAccounting.value = true
+async function saveAccounting(settings: AccountingSettings) {
   try {
-    await api.put(`${baseURL.value}/accounting`, {
-      enabled: accountingDraft.enabled,
-      branch_field: branchField,
-      branch_id: branchID || 0,
-    })
-    await loadAccounting()
+    await putAccounting(settings)
     notify(t('dropship_accounting_settings_saved'))
   } catch (error) {
     notify(errorText(error, t('dropship_action_error')), 'error')
-  } finally {
-    savingAccounting.value = false
   }
 }
 

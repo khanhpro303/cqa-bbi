@@ -25,7 +25,6 @@ func TestDropshipAccountingAccessMySQL(t *testing.T) {
 		c.Set("tenant_permissions", `{"orders":"rw"}`)
 	})
 	RegisterDropshipRoutes(api, tenant, "")
-	tenant.GET("/me", GetTenantMe)
 	request := func(role, id, method, path, body string, status int) map[string]any {
 		t.Helper()
 		req := httptest.NewRequest(method, "/api/v1/tenants/"+id+path, strings.NewReader(body))
@@ -55,11 +54,8 @@ func TestDropshipAccountingAccessMySQL(t *testing.T) {
 	if got := request("admin", second, "GET", path, "", 200); got["enabled"] != false || got["branch_id"] != float64(0) {
 		t.Fatalf("another company's settings = %v", got)
 	}
-	if got := request("owner", first, "GET", "/me", "", 200); got["dropship_accounting"] != true {
-		t.Fatalf("missing accounting capability = %v", got)
-	}
 	request("owner", first, "PUT", path, `{"enabled":false}`, 200)
-	if got := request("owner", first, "GET", "/me", "", 200); got["dropship_accounting"] != false {
-		t.Fatalf("stale accounting capability = %v", got)
+	if got := request("member", first, "GET", path, "", 200); got["enabled"] != false {
+		t.Fatalf("switched-off settings = %v", got)
 	}
 }

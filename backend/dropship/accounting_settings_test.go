@@ -83,6 +83,28 @@ func TestAccountingSettingsRoundTripMySQL(t *testing.T) {
 	t.Setenv("CQA_DROPSHIP_ERP_BRANCH_ID", "99")
 
 	service := New(database, "")
+	stored := func(want AccountingSettings) {
+		t.Helper()
+		if got, err := service.AccountingSettings(t.Context(), tenant); err != nil || got != want {
+			t.Fatalf("AccountingSettings()=%+v, %v want %+v", got, err, want)
+		}
+	}
+	adopt := func() {
+		t.Helper()
+		if err := service.AdoptLegacyAccounting(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored(AccountingSettings{}) // the environment is not read at runtime
+	t.Setenv("CQA_DROPSHIP_ERP_BRANCH_ID", "")
+	if service.AdoptLegacyAccounting(t.Context()) == nil {
+		t.Fatal("an incomplete former setup must stop startup")
+	}
+	stored(AccountingSettings{})
+	t.Setenv("CQA_DROPSHIP_ERP_BRANCH_ID", "99")
+	adopt()
+	stored(AccountingSettings{Enabled: true, BranchField: "LEGACY_BRANCH_ID", BranchID: 99})
+
 	want := AccountingSettings{Enabled: true, BranchField: "DON_VI_ID", BranchID: 7}
 	if err := service.SaveAccountingSettings(t.Context(), tenant, want); err != nil {
 		t.Fatal(err)

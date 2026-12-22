@@ -290,11 +290,11 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 			if current.DebtState != "qr_queued" || current.PaymentRef != nil {
 				return tx.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
 			}
-			locked, err := queryAccountingSettings(ctx, tx, current.TenantID, true)
+			unchanged, err := accountingUnchangedLocked(ctx, tx, current.TenantID, settings)
 			if err != nil {
 				return err
 			}
-			if !locked.Enabled || locked != settings {
+			if !unchanged {
 				return s.delayNotice(tx, job)
 			}
 		}

@@ -82,12 +82,8 @@ func (s *Service) MarkPaid(ctx context.Context, tenant, user, id string, input P
 		if err != nil {
 			return err
 		}
-		enabled, err := accountingEnabledLocked(ctx, tx, tenant)
-		if err != nil {
+		if err := requireAccountingLocked(ctx, tx, tenant); err != nil {
 			return err
-		}
-		if !enabled {
-			return &Fault{409, "dropship_erp_required"}
 		}
 		if row.Sandbox || row.FeeReview || row.ExpenseRef == nil || row.DebtERPID <= 0 {
 			return errState
@@ -151,12 +147,8 @@ func (s *Service) RefreshAccounting(ctx context.Context, tenant, id string) erro
 		if err != nil {
 			return err
 		}
-		enabled, err := accountingEnabledLocked(ctx, tx, tenant)
-		if err != nil {
+		if err := requireAccountingLocked(ctx, tx, tenant); err != nil {
 			return err
-		}
-		if !enabled {
-			return &Fault{409, "dropship_erp_required"}
 		}
 		switch row.DebtState {
 		case "expense_check", "expense_review", "receipt_check", "receipt_review":
@@ -478,11 +470,11 @@ func (s *Service) moveVoucher(ctx context.Context, row models.DropshipShipment, 
 		if writing {
 			// ERP lookups can outlast a settings change. Check again when
 			// reserving the write, before changing the durable job phase.
-			locked, err := queryAccountingSettings(ctx, tx, row.TenantID, true)
+			unchanged, err := accountingUnchangedLocked(ctx, tx, row.TenantID, settings)
 			if err != nil {
 				return err
 			}
-			if !locked.Enabled || locked != settings {
+			if !unchanged {
 				return errBusy
 			}
 		}
