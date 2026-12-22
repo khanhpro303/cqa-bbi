@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { aggregateProductDemand, collectProductNames, layoutTreemap, type AIProductGroup } from '../utils/quality-charts'
+import { aggregateProductDemand, collectProductNames, type AIProductGroup } from '../utils/quality-charts'
+import { layoutTreemap, TILE_GAP, TILE_LINE_HEIGHT, TILE_PADDING, type MeasureText } from '../utils/treemap'
 import { aggregateInsights, type InsightRow } from '../utils/service-quality'
 
 const from = '2026-09-01T00:00:00Z'
@@ -71,23 +72,43 @@ describe('CSKH chart data', () => {
   })
 })
 
-describe('treemap geometry', () => {
-  it('preserves count proportions with bounded, non-overlapping rectangles', () => {
-    const items = [30, 12, 8, 4, 1].map((count, i) => ({ key: String(i), label: String(i), count, conversationIds: [] }))
-    const tiles = layoutTreemap(items)
-    const total = items.reduce((sum, item) => sum + item.count, 0)
-    expect(tiles).toHaveLength(items.length)
-    for (const tile of tiles) {
-      expect(tile.width * tile.height / 10000).toBeCloseTo(tile.count / total)
-      expect(tile.x).toBeGreaterThanOrEqual(0)
-      expect(tile.y).toBeGreaterThanOrEqual(0)
-      expect(tile.x + tile.width).toBeLessThanOrEqual(100.00001)
-      expect(tile.y + tile.height).toBeLessThanOrEqual(100.00001)
+describe('treemap layout', () => {
+  const measure: MeasureText = (text, fontSize, bold) => text.length * fontSize * (bold ? 0.62 : 0.55)
+  const products = (entries: [string, number][]) => entries.map(([label, count]) => ({ key: label, label, count, conversationIds: [] }))
+  const typical = products([['Kính', 7], ['E-24', 5], ['full face', 2], ['kính tráng gương', 2], ['Kính ngắn', 1], ['classic full', 1], ['mặt hàm', 1], ['Heli C', 1]])
+  const crowded = products([['Mũ bảo hiểm fullface LS2 FF818', 9], ['Tai nghe Bluetooth gắn mũ bảo hiểm', 3], ...Array.from({ length: 18 }, (_, i): [string, number] => [`Mũ bảo hiểm trẻ em có kính ${i}`, 1])])
+
+  it.each([[470, 210], [300, 260], [760, 170], [180, 120]])('keeps every label whole and areas proportional at %ix%i', (width, height) => {
+    for (const items of [typical, crowded]) {
+      const { tiles, hidden } = layoutTreemap(items, width, height, measure)
+      expect([...tiles.map(tile => tile.item), ...hidden].map(item => item.key).sort()).toEqual(items.map(item => item.key).sort())
+      const total = tiles.reduce((sum, tile) => sum + tile.item.count, 0)
+      for (const tile of tiles) {
+        expect(tile.width * tile.height / ((width + TILE_GAP) * (height + TILE_GAP))).toBeCloseTo(tile.item.count / total)
+        expect(tile.x + tile.width - TILE_GAP).toBeLessThanOrEqual(width + 1e-6)
+        expect(tile.y + tile.height - TILE_GAP).toBeLessThanOrEqual(height + 1e-6)
+        expect(tile.fontSize).toBeGreaterThanOrEqual(11)
+        expect(tile.lines.map(line => line.text).filter(Boolean).join(' ')).toBe(tile.item.label)
+        expect(tile.lines.at(-1)!.count).toBe(tile.item.count)
+        for (const line of tile.lines) {
+          const lineWidth = measure(line.text, tile.fontSize, false) + (line.count === undefined ? 0 : measure(String(line.count), tile.fontSize, true))
+          expect(lineWidth).toBeLessThanOrEqual(tile.width - TILE_GAP - TILE_PADDING * 2)
+        }
+        expect(tile.lines.length * tile.fontSize * TILE_LINE_HEIGHT).toBeLessThanOrEqual(tile.height - TILE_GAP - TILE_PADDING * 2)
+      }
+      for (let i = 0; i < tiles.length; i++) for (let j = i + 1; j < tiles.length; j++) {
+        const a = tiles[i]!, b = tiles[j]!
+        expect(a.x + a.width <= b.x + 1e-6 || b.x + b.width <= a.x + 1e-6 || a.y + a.height <= b.y + 1e-6 || b.y + b.height <= a.y + 1e-6).toBe(true)
+      }
     }
-    for (let i = 0; i < tiles.length; i++) for (let j = i + 1; j < tiles.length; j++) {
-      const a = tiles[i]!, b = tiles[j]!
-      expect(a.x + a.width <= b.x + 1e-8 || b.x + b.width <= a.x + 1e-8 || a.y + a.height <= b.y + 1e-8 || b.y + b.height <= a.y + 1e-8).toBe(true)
-    }
-    expect(layoutTreemap([])).toEqual([])
+  })
+
+  it('leaves out names that cannot be read instead of cutting them, and keeps the most asked product', () => {
+    expect(layoutTreemap(typical, 470, 210, measure).hidden).toEqual([])
+    const { tiles, hidden } = layoutTreemap(crowded, 300, 200, measure)
+    expect(hidden.length).toBeGreaterThan(0)
+    expect(tiles.map(tile => tile.item.count)).toContain(9)
+    expect(layoutTreemap(typical, 5, 5, measure)).toEqual({ tiles: [], hidden: typical })
+    expect(layoutTreemap([], 470, 210, measure)).toEqual({ tiles: [], hidden: [] })
   })
 })

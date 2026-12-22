@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({ post: vi.fn() }))
 vi.mock('../api', () => ({ default: { post: mocks.post } }))
 const Container = defineComponent({ setup: (_, { slots, attrs }) => () => h('div', attrs, slots.default?.()) })
 const Button = defineComponent({ setup: (_, { slots, attrs }) => () => h('button', attrs, slots.default?.()) })
+const Menu = defineComponent({ setup: (_, { slots }) => () => h('div', [slots.activator?.({ props: {} }), slots.default?.()]) })
 const Select = defineComponent({
   props: ['modelValue', 'items', 'label'], emits: ['update:modelValue'],
   setup: (props, { emit }) => () => h('select', { value: props.modelValue, 'aria-label': props.label, onChange: (event: Event) => emit('update:modelValue', (event.target as HTMLSelectElement).value) }, props.items.map((item: { title: string; value: string }) => h('option', { value: item.value }, item.title))),
@@ -27,7 +28,7 @@ const scope = { from: '2026-09-01', to: '2026-09-30', channel_id: 'page-one' }
 const wrappers: VueWrapper[] = []
 function render(source = rows, enabled = true, allowReportRefresh = true) {
   const i18n = createI18n({ legacy: false, locale: 'vi', messages: { vi: viMessages, en: enMessages } })
-  const wrapper = mount(ServiceQualityCharts, { props: { rows: source, from: '2026-09-01T00:00:00Z', to: '2026-10-01T00:00:00Z', scope, tenantId: 'tenant-one', productGroupingEnabled: enabled, allowReportRefresh }, global: { plugins: [i18n], stubs: { VCard: Container, VIcon: Container, VDivider: Container, VProgressCircular: Container, VBtn: Button, VSelect: Select, RouterLink: defineComponent({ props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) }) } } })
+  const wrapper = mount(ServiceQualityCharts, { props: { rows: source, from: '2026-09-01T00:00:00Z', to: '2026-10-01T00:00:00Z', scope, tenantId: 'tenant-one', productGroupingEnabled: enabled, allowReportRefresh }, global: { plugins: [i18n], stubs: { VCard: Container, VIcon: Container, VDivider: Container, VProgressCircular: Container, VBtn: Button, VMenu: Menu, VSelect: Select, RouterLink: defineComponent({ props: ['to'], setup: (props, { slots }) => () => h('a', { href: props.to }, slots.default?.()) }) } } })
   wrappers.push(wrapper)
   return { wrapper, i18n }
 }
@@ -58,112 +59,42 @@ describe('ServiceQuality AI chart carousel', () => {
     expect(mocks.post).toHaveBeenCalledTimes(1)
   })
 
-  it('shrinks every narrow tile label until the full product name and count fit on one line', async () => {
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains('treemap-tile') ? 4 : 0
-    })
-    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains('treemap-tile') ? 18 : 0
-    })
-    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      if (!this.classList.contains('tile-text')) return 0
-      return Math.ceil(100 * ((Number.parseFloat(this.style.fontSize) || 13) / 13))
-    })
-    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
-      if (!this.classList.contains('tile-text')) return 0
-      return 16 * ((Number.parseFloat(this.style.fontSize) || 13) / 13)
-    })
-
-    const { wrapper } = render()
-    await flushPromises()
-    await wrapper.get('button[aria-label="Biểu đồ tiếp theo"]').trigger('click')
-    await flushPromises()
-
-    const labels = wrapper.findAll<HTMLElement>('.tile-text')
-    expect(labels.map(label => label.text())).toEqual(['E-24 1', 'FF818 1'])
-    for (const label of labels) {
-      const fittedSize = Number.parseFloat(label.element.style.fontSize)
-      expect(fittedSize).toBeLessThan(1)
-      expect(Math.ceil(100 * (fittedSize / 13))).toBeLessThanOrEqual(4)
-      expect(16 * (fittedSize / 13)).toBeLessThanOrEqual(16)
-    }
-  })
-
-  it('scales the complete label when browser font rounding prevents an ultra-small tile from fitting', async () => {
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains('treemap-tile') ? 0 : 0
-    })
-    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains('treemap-tile') ? 0 : 0
-    })
-    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains('tile-text') ? 5 : 0
-    })
-    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains('tile-text') ? 4 : 0
-    })
-
-    const { wrapper } = render()
-    await flushPromises()
-    await wrapper.get('button[aria-label="Biểu đồ tiếp theo"]').trigger('click')
-    await flushPromises()
-
-    for (const label of wrapper.findAll<HTMLElement>('.tile-text')) {
-      expect(label.element.style.fontSize).toBe('0.1px')
-      expect(label.element.style.transform).toBe('scale(0.2)')
-      expect(5 * 0.2).toBeLessThanOrEqual(1)
-      expect(4 * 0.2).toBeLessThanOrEqual(1)
-    }
-  })
-
-  it('refits labels after tile resize and releases the observer lifecycle', async () => {
-    let tileWidth = 46
-    let resizeCallback: ResizeObserverCallback | undefined
-    let frameCallback: FrameRequestCallback | undefined
+  it('lays tiles out for the real size, lists products that do not fit, and releases the observer', async () => {
+    let size = { width: 480, height: 200 }
+    let resized: (() => void) | undefined
     const observe = vi.fn()
-    const unobserve = vi.fn()
     const disconnect = vi.fn()
-    class ResizeObserverStub {
-      constructor(callback: ResizeObserverCallback) { resizeCallback = callback }
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { resized = callback }
       observe = observe
-      unobserve = unobserve
+      unobserve = vi.fn()
       disconnect = disconnect
-    }
-    vi.stubGlobal('ResizeObserver', ResizeObserverStub)
-    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frameCallback = callback; return 1 })
-    vi.stubGlobal('cancelAnimationFrame', vi.fn())
-    vi.spyOn(Node.prototype, 'isConnected', 'get').mockReturnValue(true)
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains('treemap-tile') ? tileWidth : 0
     })
-    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains('treemap-tile') ? 18 : 0
-    })
-    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      if (!this.classList.contains('tile-text')) return 0
-      return Math.ceil(100 * ((Number.parseFloat(this.style.fontSize) || 13) / 13))
-    })
-    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
-      if (!this.classList.contains('tile-text')) return 0
-      return Math.ceil(16 * ((Number.parseFloat(this.style.fontSize) || 13) / 13))
-    })
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('product-treemap') ? size.width : 0 })
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('product-treemap') ? size.height : 0 })
 
     const { wrapper } = render()
     await flushPromises()
     await wrapper.get('button[aria-label="Biểu đồ tiếp theo"]').trigger('click')
     await flushPromises()
-    expect(observe).toHaveBeenCalledTimes(2)
-    const firstTile = wrapper.get<HTMLElement>('.treemap-tile').element
-    const firstLabel = wrapper.get<HTMLElement>('.tile-text').element
-    const initialSize = Number.parseFloat(firstLabel.style.fontSize)
+    expect(observe).toHaveBeenCalledOnce()
+    expect(wrapper.findAll('.treemap-tile')).toHaveLength(2)
+    expect(wrapper.get('.product-list-button').text()).toBe('Danh sách')
+    const before = wrapper.get('.treemap-tile').attributes('style')
 
-    tileWidth = 20
-    resizeCallback!([{ target: firstTile } as unknown as ResizeObserverEntry], {} as ResizeObserver)
-    frameCallback!(0)
-    expect(Number.parseFloat(firstLabel.style.fontSize)).toBeLessThan(initialSize)
+    size = { width: 300, height: 200 }
+    resized!()
+    await flushPromises()
+    expect(wrapper.findAll('.treemap-tile')).toHaveLength(2)
+    expect(wrapper.get('.treemap-tile').attributes('style')).not.toBe(before)
 
-    await wrapper.get('select').setValue('high')
-    expect(unobserve).toHaveBeenCalled()
+    size = { width: 70, height: 34 }
+    resized!()
+    await flushPromises()
+    expect(wrapper.findAll('.treemap-tile')).toHaveLength(1)
+    expect(wrapper.get('.product-list-button').text()).toBe('+1 khác')
+    expect(wrapper.findAll('.product-list li').map(item => item.text())).toEqual(['E-241', 'FF8181'])
+
     wrappers.splice(wrappers.indexOf(wrapper), 1)
     wrapper.unmount()
     expect(disconnect).toHaveBeenCalledOnce()

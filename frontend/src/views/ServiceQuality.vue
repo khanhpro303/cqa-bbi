@@ -1530,7 +1530,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.messenger-source-card { height: 370px; display: flex; flex-direction: column; }
+.messenger-source-card { height: 410px; display: flex; flex-direction: column; }
 .messenger-source-list { overflow-y: auto; min-height: 0; }
 .messenger-source-page { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
 .messenger-source-page + .messenger-source-page { border-top: thin solid rgba(var(--v-border-color), var(--v-border-opacity)); }

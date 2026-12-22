@@ -45,39 +45,3 @@ export function aggregateProductDemand(rows: InsightRow[], from: string, to: str
   }))
   return aggregateInsights(selected, from, to).products
 }
-
-export interface TreemapTile extends AggregateItem {
-  x: number
-  y: number
-  width: number
-  height: number
-}
-
-/** Balanced binary treemap: each rectangle's area is proportional to its count. */
-export function layoutTreemap(items: AggregateItem[]): TreemapTile[] {
-  const tiles: TreemapTile[] = []
-  function split(group: AggregateItem[], x: number, y: number, width: number, height: number) {
-    if (!group.length) return
-    if (group.length === 1) {
-      tiles.push({ ...group[0]!, x, y: y / 0.6, width, height: height / 0.6 })
-      return
-    }
-    const total = group.reduce((sum, item) => sum + item.count, 0)
-    let index = 1
-    let subtotal = group[0]!.count
-    while (index < group.length - 1 && Math.abs(subtotal + group[index]!.count - total / 2) < Math.abs(subtotal - total / 2)) {
-      subtotal += group[index]!.count
-      index++
-    }
-    const ratio = subtotal / total
-    if (width >= height) {
-      split(group.slice(0, index), x, y, width * ratio, height)
-      split(group.slice(index), x + width * ratio, y, width * (1 - ratio), height)
-    } else {
-      split(group.slice(0, index), x, y, width, height * ratio)
-      split(group.slice(index), x, y + height * ratio, width, height * (1 - ratio))
-    }
-  }
-  split(items.filter(item => item.count > 0), 0, 0, 100, 60)
-  return tiles
-}
