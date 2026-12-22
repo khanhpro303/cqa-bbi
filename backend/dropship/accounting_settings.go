@@ -106,6 +106,9 @@ func queryAccountingSettings(ctx context.Context, database *gorm.DB, tenant stri
 func (s *Service) AdoptLegacyAccounting(ctx context.Context) error {
 	tenant, ok := bbiTenantID()
 	if !ok {
+		if legacyAccountingEnabled() {
+			return errors.New("CQA_DROPSHIP_BBI_TENANT_ID must be a valid non-zero UUID when CQA_DROPSHIP_ACCOUNTING_ENABLED=true")
+		}
 		return nil
 	}
 	settings := legacyAccountingSettings(tenant)
@@ -120,14 +123,20 @@ func (s *Service) AdoptLegacyAccounting(ctx context.Context) error {
 	if stored > 0 {
 		return nil
 	}
-	if err := s.SaveAccountingSettings(ctx, tenant, settings); err != nil {
+	// Another instance may have saved a setting since the check above.
+	// Only the web API may replace an existing setting.
+	if err := s.writeAccountingSettings(ctx, tenant, settings, clause.OnConflict{DoNothing: true}); err != nil {
 		return fmt.Errorf("adopt the former dropship accounting setup (check CQA_DROPSHIP_ERP_BRANCH_FIELD and _ID): %w", err)
 	}
 	return nil
 }
 
+func legacyAccountingEnabled() bool {
+	return os.Getenv("CQA_DROPSHIP_ACCOUNTING_ENABLED") == "true"
+}
+
 func legacyAccountingSettings(tenant string) AccountingSettings {
-	if os.Getenv("CQA_DROPSHIP_ACCOUNTING_ENABLED") != "true" || !bbiProductionTenant(tenant) {
+	if !legacyAccountingEnabled() || !bbiProductionTenant(tenant) {
 		return AccountingSettings{}
 	}
 	settings := AccountingSettings{
@@ -147,6 +156,13 @@ func legacyAccountingSettings(tenant string) AccountingSettings {
 // SaveAccountingSettings stores only local tenant configuration. ERP and bank
 // verification still happens at the existing booking and billing boundaries.
 func (s *Service) SaveAccountingSettings(ctx context.Context, tenant string, settings AccountingSettings) error {
+	return s.writeAccountingSettings(ctx, tenant, settings, clause.OnConflict{
+		Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value_plain", "value_encrypted", "updated_at"}),
+	})
+}
+
+func (s *Service) writeAccountingSettings(ctx context.Context, tenant string, settings AccountingSettings, conflict clause.OnConflict) error {
 	if s == nil || s.DB == nil || strings.TrimSpace(tenant) == "" {
 		return errors.New("missing accounting tenant")
 	}
@@ -163,12 +179,7 @@ func (s *Service) SaveAccountingSettings(ctx context.Context, tenant string, set
 		ID: pkg.NewUUID(), TenantID: tenant, SettingKey: dropshipAccountingSettingKey,
 		ValuePlain: string(raw), CreatedAt: now, UpdatedAt: now,
 	}
-	return s.DB.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
-		DoUpdates: clause.Assignments(map[string]any{
-			"value_plain": row.ValuePlain, "value_encrypted": nil, "updated_at": now,
-		}),
-	}).Create(&row).Error
+	return s.DB.WithContext(ctx).Clauses(conflict).Create(&row).Error
 }
 
 // accountingEnabledLocked holds a shared lock on the tenant setting inside the

@@ -49,7 +49,7 @@ Công ty đã bật kết nối Goship thật có thể tạo đơn thật. Ch�
 
 Khi tắt kế toán, các tác vụ ghi chứng từ và gửi tin công nợ đang chờ sẽ tạm dừng. Bật lại để tiếp tục với cấu hình đã gắn với đơn. Thao tác này không hủy chứng từ đã ghi hay yêu cầu đã gửi đi. Đơn thử nghiệm không ghi sổ.
 
-Nếu máy chủ đã bật kế toán BBI bằng biến môi trường trước đây, CQA lưu cấu hình đó thành cài đặt của đúng công ty khi khởi động lần đầu; từ đó chỉ cài đặt trên giao diện có tác dụng.
+Nếu máy chủ vẫn bật kế toán BBI qua biến môi trường cũ, CQA yêu cầu ID công ty BBI hợp lệ khi khởi động. Nếu công ty chưa có cài đặt kế toán, CQA nhập cấu hình cũ một lần và dừng khởi động nếu thiếu thông tin chi nhánh. CQA giữ nguyên mọi cài đặt đã lưu trên giao diện, kể cả khi quản trị viên vừa tắt kế toán trong lúc máy chủ khởi động.
 
 ### Nhóm nhận thông báo
 

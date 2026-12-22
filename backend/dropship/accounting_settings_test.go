@@ -56,7 +56,25 @@ func TestLegacyAccountingSettingsRequiresCompleteExplicitConfiguration(t *testin
 	}
 }
 
-func TestAccountingSettingsRoundTripMySQL(t *testing.T) {
+func TestAdoptLegacyAccountingRequiresBBITenantWhenEnabled(t *testing.T) {
+	service := &Service{}
+	t.Setenv("CQA_DROPSHIP_ERP_BRANCH_FIELD", "DON_VI_ID")
+	t.Setenv("CQA_DROPSHIP_ERP_BRANCH_ID", "7")
+	for _, id := range []string{"", "   ", "invalid", "x" + uuid.NewString() + "y", uuid.Nil.String()} {
+		t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", id)
+		t.Setenv("CQA_DROPSHIP_ACCOUNTING_ENABLED", "true")
+		if err := service.AdoptLegacyAccounting(t.Context()); err == nil || !strings.Contains(err.Error(), "CQA_DROPSHIP_BBI_TENANT_ID") {
+			t.Errorf("tenant %q: expected a startup error naming the tenant variable, got %v", id, err)
+		}
+		t.Setenv("CQA_DROPSHIP_ACCOUNTING_ENABLED", "false")
+		if err := service.AdoptLegacyAccounting(t.Context()); err != nil {
+			t.Errorf("disabled legacy setup should not require a BBI tenant: %v", err)
+		}
+	}
+}
+
+func accountingSettingsTestDB(t *testing.T) (*gorm.DB, string) {
+	t.Helper()
 	dsn := os.Getenv("CQA_DROPSHIP_TEST_MYSQL_DSN")
 	if dsn == "" {
 		t.Skip("CQA_DROPSHIP_TEST_MYSQL_DSN not set")
@@ -81,7 +99,46 @@ func TestAccountingSettingsRoundTripMySQL(t *testing.T) {
 	t.Setenv("CQA_DROPSHIP_ACCOUNTING_ENABLED", "true")
 	t.Setenv("CQA_DROPSHIP_ERP_BRANCH_FIELD", "LEGACY_BRANCH_ID")
 	t.Setenv("CQA_DROPSHIP_ERP_BRANCH_ID", "99")
+	return database, tenant
+}
 
+func TestAdoptLegacyAccountingPreservesConcurrentSaveMySQL(t *testing.T) {
+	database, tenant := accountingSettingsTestDB(t)
+	pool, err := database.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Give startup its own callbacks. The web save commits on another
+	// connection after startup's existence check, just before its INSERT.
+	startup, err := gorm.Open(mysql.New(mysql.Config{Conn: pool, SkipInitializeWithVersion: true}), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := New(database, "")
+	want := AccountingSettings{Enabled: false, BranchField: "WEB_BRANCH_ID", BranchID: 12}
+	saved := false
+	if err := startup.Callback().Create().Before("gorm:create").Register("test:save_accounting", func(tx *gorm.DB) {
+		if err := web.SaveAccountingSettings(t.Context(), tenant, want); err != nil {
+			_ = tx.AddError(err)
+			return
+		}
+		saved = true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(startup, "").AdoptLegacyAccounting(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !saved {
+		t.Fatal("concurrent web save did not run")
+	}
+	if got, err := web.AccountingSettings(t.Context(), tenant); err != nil || got != want {
+		t.Fatalf("startup overwrote the web save: got %+v, %v, want %+v", got, err, want)
+	}
+}
+
+func TestAccountingSettingsRoundTripMySQL(t *testing.T) {
+	database, tenant := accountingSettingsTestDB(t)
 	service := New(database, "")
 	stored := func(want AccountingSettings) {
 		t.Helper()
@@ -134,6 +191,11 @@ func TestAccountingSettingsRoundTripMySQL(t *testing.T) {
 	if err != nil || got != want {
 		t.Fatalf("disabled settings = %+v, %v want %+v", got, err, want)
 	}
+	adopt()
+	stored(want)
+	t.Setenv("CQA_DROPSHIP_ERP_BRANCH_ID", "")
+	adopt()
+	stored(want)
 	for _, raw := range []string{"null", "{}", `{"enabled":null}`} {
 		if err := database.Model(&models.AppSetting{}).Where("tenant_id = ? AND setting_key = ?", tenant, dropshipAccountingSettingKey).
 			Update("value_plain", raw).Error; err != nil {

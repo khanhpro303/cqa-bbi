@@ -487,7 +487,12 @@ func tenantConnected(database *gorm.DB, tenant string) bool {
 // The installation that predates per-company setup: it keeps its tool
 // visibility and has its former accounting variables adopted at startup.
 func bbiTenantID() (string, bool) {
-	id, err := uuid.Parse(strings.TrimSpace(os.Getenv("CQA_DROPSHIP_BBI_TENANT_ID")))
+	configured := strings.TrimSpace(os.Getenv("CQA_DROPSHIP_BBI_TENANT_ID"))
+	// Parse alone also accepts arbitrary characters in place of braces.
+	if uuid.Validate(configured) != nil {
+		return "", false
+	}
+	id, err := uuid.Parse(configured)
 	return id.String(), err == nil && id != uuid.Nil
 }
 
