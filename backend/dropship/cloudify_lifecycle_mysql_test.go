@@ -38,11 +38,15 @@ func TestCloudifyCashExpenseAndBankReceiptMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&models.DropshipShipment{}, &models.DropshipShipmentEvent{}, &models.DropshipVoucherJob{}, &models.DropshipDocument{}, &models.DropshipNotice{}); err != nil {
+	if err := db.AutoMigrate(&models.DropshipShipment{}, &models.DropshipShipmentEvent{}, &models.DropshipVoucherJob{}, &models.DropshipDocument{}, &models.DropshipNotice{}, &models.AppSetting{}); err != nil {
 		t.Fatal(err)
 	}
 
 	tenant, today := uuid.NewString(), pkg.ToVN(time.Now())
+	if err := db.Create(&models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: dropshipAccountingSettingKey,
+		ValuePlain: `{"enabled":true,"branch_field":"branch_id","branch_id":7}`}).Error; err != nil {
+		t.Fatal(err)
+	}
 	server := newCloudifyLedgerFixture(t)
 	gateway := &cloudifyVoucherGateway{client: voucherTestClient(server.URL),
 		scope: accountingScope{Branch: fixtureBranch, Fingerprint: "fixture", field: "branch_id", branchID: 7}}

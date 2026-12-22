@@ -302,7 +302,9 @@ func TestBillImportedParcelMySQL(t *testing.T) {
 	ctx := t.Context()
 	service := New(db, uuid.NewString()[:32])
 	tenant := uuid.NewString()
-	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", tenant)
+	if err := service.SaveAccountingSettings(ctx, tenant, AccountingSettings{Enabled: true, BranchField: "branch_id", BranchID: 7}); err != nil {
+		t.Fatal(err)
+	}
 	scope := accountingScope{Branch: "Chi nhánh 1", Fingerprint: "fixture-" + tenant[:8]}
 	prepare, check := prepareAccounting, checkAccountingScope
 	prepareAccounting = func(context.Context, *gorm.DB, string, string) (accountingScope, error) { return scope, nil }

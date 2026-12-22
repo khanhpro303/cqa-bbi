@@ -116,6 +116,9 @@ func main() {
 	defer stopImports()
 	handlers.RegisterDropshipSurfaces(cfg)
 	dropshipService := dropship.New(db.DB, cfg.EncryptionKey)
+	if err := dropshipService.AdoptLegacyAccounting(importCtx); err != nil {
+		log.Fatalf("Failed to adopt dropship accounting settings: %v", err)
+	}
 	go dropshipService.RunNotices(importCtx)
 	go dropshipService.RunAccounting(importCtx)
 	go dropshipService.RunCarrierSync(importCtx)

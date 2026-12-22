@@ -12,7 +12,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
-	"github.com/vietbui/chat-quality-agent/dropship"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -448,9 +447,6 @@ func GetTenantMe(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"role":        role,
 		"permissions": perms,
-		// Only the server-named accounting tenant books paid orders with
-		// Cloudify vouchers; others track carrier shipments.
-		"dropship_accounting": dropship.AccountingTenant(middleware.GetTenantID(c)),
 	})
 }
 

@@ -34,6 +34,23 @@ func RegisterDropshipRoutes(public, tenant *gin.RouterGroup, encryptionKey strin
 	read := middleware.RequirePermission("orders", "r")
 	write := middleware.RequirePermission("orders", "w")
 	admin := middleware.RequireRole("owner", "admin")
+	shipping.GET("/accounting", read, func(c *gin.Context) {
+		settings, err := service().AccountingSettings(c.Request.Context(), middleware.GetTenantID(c))
+		c.Header("Cache-Control", "no-store")
+		result := gin.H{"enabled": settings.Enabled}
+		if middleware.IsTenantManager(c) {
+			result["branch_field"], result["branch_id"] = settings.BranchField, settings.BranchID
+		}
+		dropshipReply(c, result, err)
+	})
+	shipping.PUT("/accounting", admin, func(c *gin.Context) {
+		var input dropship.AccountingSettings
+		if !bindDropship(c, &input) {
+			return
+		}
+		err := service().SaveAccountingSettings(c.Request.Context(), middleware.GetTenantID(c), input)
+		dropshipReply(c, gin.H{"success": true}, err)
+	})
 	shipping.GET("/catalog", read, func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
 			"sources": dropship.Sources(), "phases": dropship.Phases(),
