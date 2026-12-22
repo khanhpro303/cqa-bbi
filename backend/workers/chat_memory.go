@@ -129,9 +129,10 @@ func startZaloOAGuestMemory(ctx context.Context, cfg *config.Config, channel mod
 }
 
 // zaloOAGuestMemoryContext is what earlier guest sessions of this sender's own
-// 1:1 chat taught (none from when they were verified or staff), when the channel turns on "Bot dùng hồ sơ khách", as for a
-// personal Zalo guest. The guest prompt is always built by CQA, so unlike
-// appendChatMemoryContext no AI Engine system prompt is needed.
+// 1:1 chat taught (none from when they were verified or staff), when the
+// channel turns on "Bot dùng hồ sơ khách", as for a personal Zalo guest. The
+// guest prompt is always built by CQA, so unlike appendChatMemoryContext no AI
+// Engine system prompt is needed.
 func zaloOAGuestMemoryContext(ctx context.Context, channelMetadata string, turn chatmemory.Turn) string {
 	if !chatmemory.ChannelSettingsFrom(channelMetadata).ProfileInPrompt {
 		return ""
