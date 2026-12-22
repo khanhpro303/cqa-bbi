@@ -252,6 +252,10 @@ func TestKnowledgeChatPreviewRunsConfiguredPublicFlowWithPreviewCredential(t *te
 	if !strings.Contains(prompt, engine.KnowledgeGroundingPrompt) || !strings.Contains(prompt, "chưa xác thực") {
 		t.Fatalf("Langflow prompt did not use customer knowledge instructions: %q", prompt)
 	}
+	if !strings.Contains(prompt, engine.TaskPromptText("tenant-a", engine.PromptZaloFollowUp)) ||
+		strings.Contains(prompt, engine.TaskPromptText("tenant-a", engine.PromptOrderRequest)) {
+		t.Fatalf("customer preview does not read the reply rules a guest turn reads: %q", prompt)
+	}
 	const listTools = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
 	list := callKnowledgePreviewMCPWithPermission(t, "tenant-a", request.AgentToken, request.PermissionToken, listTools)
 	result, _ := list["result"].(map[string]any)
