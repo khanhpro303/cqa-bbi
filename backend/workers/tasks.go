@@ -4013,9 +4013,9 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 		// sender access. The group may have been archived or reclassified, or the
 		// sender may have become staff, since the session opened.
 		var ch models.Channel
-		groupTimeoutAllowed := true
+		noticeAllowed := true
 		if payload.ZaloGroupID != "" {
-			ch, groupTimeoutAllowed, err = currentOAGroupTimeoutAccess(ctx, payload)
+			ch, noticeAllowed, err = currentOAGroupTimeoutAccess(ctx, payload)
 			if err != nil {
 				return fmt.Errorf("revalidate Zalo OA timeout group access: %w", err)
 			}
@@ -4039,6 +4039,10 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 			if err != nil {
 				return fmt.Errorf("load Zalo OA channel for session timeout: %w", err)
 			}
+			// With AI Agents off no bot says goodbye (a group was asked above).
+			if noticeAllowed, err = agentswitch.Enabled(db.DB.WithContext(ctx), ch.TenantID); err != nil {
+				return fmt.Errorf("read the AI Agents switch for session timeout: %w", err)
+			}
 		}
 
 		// Close the session: delete the session key AND every sidecar
@@ -4056,7 +4060,7 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 			log.Printf("[worker] session %s changed before its idle close, skipping timeout", payload.SessionID)
 			return nil
 		}
-		if payload.Quiet || !groupTimeoutAllowed {
+		if payload.Quiet || !noticeAllowed {
 			log.Printf("[worker] closed session %s quietly after idle timeout", payload.SessionID)
 			return nil
 		}

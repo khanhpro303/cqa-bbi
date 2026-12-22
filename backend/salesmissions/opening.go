@@ -465,11 +465,19 @@ func SendOpening(ctx context.Context, tenantID, id string, req OpeningRequest) (
 		releaseOpening(ctx, tenantID, id)
 		return m, err
 	}
-	if err := agentswitch.Require(conn(ctx), tenantID); err != nil {
-		if req.Auto {
-			return m, errors.Join(err, holdOpening(ctx, m))
+	// Asked before the AI writes and again before the message goes out: the
+	// switch may be turned off in between.
+	stopped := func() error {
+		err := agentswitch.Require(conn(ctx), tenantID)
+		if err != nil && req.Auto {
+			return errors.Join(err, holdOpening(ctx, m))
 		}
-		releaseOpening(ctx, tenantID, id)
+		if err != nil {
+			releaseOpening(ctx, tenantID, id)
+		}
+		return err
+	}
+	if err := stopped(); err != nil {
 		return m, err
 	}
 	text := strings.TrimSpace(req.Text)
@@ -527,6 +535,9 @@ func SendOpening(ctx context.Context, tenantID, id string, req OpeningRequest) (
 		if leaksFloor(m, text) {
 			return fail(OpeningFailed, "", c.Label(), "lời chào AI viết có giá sàn nên không gửi", c.Key, errors.New("opening names the floor price"))
 		}
+	}
+	if err := stopped(); err != nil {
+		return m, err
 	}
 	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()

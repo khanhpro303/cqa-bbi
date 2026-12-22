@@ -134,6 +134,42 @@ func TestOpeningMySQL(t *testing.T) {
 		t.Fatalf("opening while AI Agents is off: %v, sent %q", err, sent)
 	}
 	must(agentswitch.Set(db.DB, tenant, true))
+	// Turned off while the AI writes: nothing goes out. An automatic opening
+	// waits for the switch, one a person asked for is given back to them.
+	write, realNow := writeOpening, now
+	now = func() time.Time { return at.Add(24 * time.Hour) } // the chat is quiet
+	writeOpening = func(context.Context, models.SalesMission, string) (string, error) {
+		must(agentswitch.Set(db.DB, tenant, false))
+		return opening, nil
+	}
+	for _, auto := range []bool{true, false} {
+		must(agentswitch.Set(db.DB, tenant, true))
+		if !MarkOpening(ctx, tenant, m.ID) {
+			t.Fatal("opening still claimed")
+		}
+		_, err := SendOpening(ctx, tenant, m.ID, OpeningRequest{Auto: auto})
+		var held models.SalesMission
+		must(db.DB.Where("id = ?", m.ID).Take(&held).Error)
+		if want := map[bool]string{true: OpeningWaiting, false: ""}[auto]; !errors.Is(err, agentswitch.ErrOff) || len(sent) != 0 || held.OpeningStatus != want {
+			t.Fatalf("auto=%t, switched off while writing: %v, sent %q, status %q", auto, err, sent, held.OpeningStatus)
+		}
+	}
+	followUpWrite := writeFollowUp
+	writeFollowUp = func(context.Context, models.SalesMission, models.SalesMissionQuestion) (string, error) {
+		must(agentswitch.Set(db.DB, tenant, false))
+		return "Dạ giá đó được ạ", nil
+	}
+	question := models.SalesMissionQuestion{ID: pkg.NewUUID(), TenantID: tenant, MissionID: m.ID, Status: QuestionAnswered, ChatChannelID: oa, ChatUserID: "oa-user-1", AskedAt: at, ExpiresAt: at.Add(time.Hour)}
+	must(db.DB.Create(&question).Error)
+	must(agentswitch.Set(db.DB, tenant, true))
+	followUp(ctx, question, m)
+	must(db.DB.Where("id = ?", question.ID).Take(&question).Error)
+	if len(sent) != 0 || question.FollowUp != "skipped" {
+		t.Fatalf("follow-up switched off while writing: sent %q, follow_up %q", sent, question.FollowUp)
+	}
+	must(db.DB.Delete(&question).Error)
+	writeOpening, writeFollowUp, now = write, followUpWrite, realNow
+	must(agentswitch.Set(db.DB, tenant, true))
 
 	if !MarkOpening(ctx, tenant, m.ID) || MarkOpening(ctx, tenant, m.ID) {
 		t.Fatal("one opening at a time")
