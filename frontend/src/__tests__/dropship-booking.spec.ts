@@ -5,9 +5,9 @@ import { defineComponent } from 'vue'
 import Dropship from '../views/Dropship.vue'
 import { catalogFixture } from './dropship-catalog.fixture'
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), post: vi.fn(), put: vi.fn() }))
+const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), post: vi.fn(), put: vi.fn(), role: 'owner' }))
 vi.mock('../api', () => ({ default: { get: mocks.get, patch: mocks.patch, post: mocks.post, put: mocks.put } }))
-vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: () => true, tenantPerms: { role: 'owner', dropshipAccounting: false } }) }))
+vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: () => true, tenantPerms: { role: mocks.role } }) }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 'tenant-fixture' } }) }))
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string, values?: Record<string, unknown>) => values ? `${key}:${JSON.stringify(values)}` : key, locale: { value: 'vi' } }),
@@ -23,6 +23,12 @@ const ToggleStub = defineComponent({
   props: { modelValue: Boolean },
   emits: ['update:modelValue'],
   template: '<div role="group" :data-value="String(modelValue)"><slot /></div>',
+})
+
+const SwitchStub = defineComponent({
+  props: { modelValue: Boolean, label: String },
+  emits: ['update:modelValue'],
+  template: '<input type="checkbox" :aria-label="label" :checked="modelValue" @change="$emit(\'update:modelValue\', $event.target.checked)">',
 })
 
 const address = '/tenants/tenant-fixture/dropship'
@@ -51,12 +57,14 @@ function mountPage(attachTo?: HTMLElement) {
         QuotePicker: false,
         BookingSection: false,
         BookingSummary: false,
+        AccountingSettingsCard: false,
         CarrierLogo: true,
         VTextField: InputStub,
         VCombobox: InputStub,
         VAutocomplete: InputStub,
         VSelect: InputStub,
         VBtnToggle: ToggleStub,
+        VSwitch: SwitchStub,
         VForm: defineComponent({
           setup(_, { expose }) {
             expose({ validate: async () => ({ valid: true }) })
@@ -79,6 +87,7 @@ function serve(groups: unknown[], environments?: boolean[]) {
       const sandbox = !!environments?.includes(true)
       return { data: { connections: [{ provider: 'goship', available: true, configured: true, enabled: true, sandbox, shop_id: '', booking_environments: environments }] } }
     }
+    if (url === address + '/accounting') return { data: { enabled: false } }
     if (url === address + '/groups') return { data: { groups } }
     if (url === address + '/shipments') return { data: { shipments: [] } }
     if (url === address + '/locations/goship') {
@@ -90,6 +99,7 @@ function serve(groups: unknown[], environments?: boolean[]) {
 }
 
 afterEach(() => {
+  mocks.role = 'owner'
   vi.unstubAllGlobals()
   vi.clearAllMocks()
   localStorage.clear()
@@ -153,7 +163,7 @@ it('books through Goship from a picked quote, with a customer code and no group'
   await flushPromises()
   const [, body] = mocks.post.mock.calls.find(([url]) => url === address + '/shipments')!
   expect(body).toMatchObject({
-    provider: 'goship', sandbox: false, customer_code: 'S999', crm_group_id: '', quote: 'cmF0ZS1qbnQ=',
+    provider: 'goship', sandbox: false, expected_accounting: false, customer_code: 'S999', crm_group_id: '', quote: 'cmF0ZS1qbnQ=',
     recipient: { province: 'TP Hồ Chí Minh', province_code: '700', ward: 'Phường Sài Gòn', ward_code: '70010' },
     sender: { name: 'Shop A', province_code: '100', ward_code: '10010' },
   })
@@ -269,11 +279,117 @@ it('does not pick a group its surface cannot reach yet, and says why', async () 
   wrapper.unmount()
 })
 
-it('says why a company that cannot book for real sees no source', async () => {
+it('shows the standard connection notice when no booking environment is available', async () => {
   serve([], [])
   const wrapper = mountPage()
   await flushPromises()
-  expect(wrapper.text()).toContain('dropship_no_provider_live')
+  expect(wrapper.text()).toContain('dropship_no_provider')
+  wrapper.unmount()
+})
+
+it('saves accounting per company and retains its branch while disabled', async () => {
+  serve([])
+  let saved = { enabled: false, branch_field: '', branch_id: 0 }
+  const baseGet = mocks.get.getMockImplementation()!
+  mocks.get.mockImplementation(async (url: string, options?: { params?: Record<string, unknown> }) => {
+    if (url === address + '/accounting') return { data: saved }
+    return baseGet(url, options)
+  })
+  mocks.put.mockImplementation(async (_url: string, payload: typeof saved) => {
+    saved = { ...payload }
+    return { data: { success: true } }
+  })
+  const wrapper = mountPage()
+  await flushPromises()
+  expect(wrapper.text()).toContain('dropship_accounting_settings')
+  const save = wrapper.findAll('button').find(button => button.text() === 'save')!
+  await wrapper.get('input[aria-label="dropship_accounting_enabled"]').setValue(true)
+  await fill(wrapper, 'dropship_accounting_branch_field', ' branch_id ')
+  await fill(wrapper, 'dropship_accounting_branch_id', '1.5')
+  await save.trigger('click')
+  expect(mocks.put).not.toHaveBeenCalled()
+  await fill(wrapper, 'dropship_accounting_branch_id', '12')
+  expect(wrapper.text()).toContain('dropship_accounting_paused_help')
+  await save.trigger('click')
+  await flushPromises()
+  expect(mocks.put).toHaveBeenCalledWith(address + '/accounting', {
+    enabled: true, branch_field: 'branch_id', branch_id: 12,
+  })
+  expect(wrapper.text()).toContain('dropship_policy_title')
+  await fill(wrapper, 'dropship_accounting_branch_field', 'unsaved')
+  await wrapper.get('input[aria-label="dropship_accounting_enabled"]').setValue(false)
+  await save.trigger('click')
+  await flushPromises()
+  expect(mocks.put).toHaveBeenCalledWith(address + '/accounting', {
+    enabled: false,
+    branch_field: 'branch_id',
+    branch_id: 12,
+  })
+  expect(wrapper.text()).toContain('dropship_accounting_paused_help')
+  wrapper.unmount()
+})
+
+it('locks accounting settings when their tenant value cannot be loaded', async () => {
+  serve([])
+  mocks.get.mockImplementation(async (url: string) => {
+    if (url === address + '/accounting') throw new Error('offline')
+    if (url === address + '/catalog') return { data: catalogFixture }
+    if (url === address + '/connections') return { data: { connections: [] } }
+    if (url === address + '/groups') return { data: { groups: [] } }
+    if (url === address + '/shipments') return { data: { shipments: [] } }
+    return { data: {} }
+  })
+  const wrapper = mountPage()
+  await flushPromises()
+  expect(wrapper.text()).toContain('dropship_accounting_settings_load_error')
+  expect(wrapper.get('input[aria-label="dropship_accounting_enabled"]').attributes('disabled')).toBeDefined()
+  const save = wrapper.findAll('button').find(button => button.text() === 'save')!
+  expect(save.attributes('disabled')).toBeDefined()
+  await save.trigger('click')
+  expect(mocks.put).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
+it('accepts the enabled-only accounting view returned to order staff', async () => {
+  mocks.role = 'member'
+  serve([], [false])
+  const baseGet = mocks.get.getMockImplementation()!
+  mocks.get.mockImplementation(async (url: string, options?: { params?: Record<string, unknown> }) => {
+    if (url === address + '/accounting') return { data: { enabled: true } }
+    return baseGet(url, options)
+  })
+  const wrapper = mountPage()
+  await flushPromises()
+  expect(wrapper.text()).toContain('dropship_policy_title')
+  expect(wrapper.text()).not.toContain('dropship_accounting_settings_load_error')
+  expect(wrapper.text()).not.toContain('dropship_no_provider')
+  wrapper.unmount()
+})
+
+it('lets an admin turn off an incomplete legacy accounting setting', async () => {
+  serve([])
+  let enabled = true
+  mocks.get.mockImplementation(async (url: string) => {
+    if (url === address + '/accounting') return { data: { enabled, branch_field: '', branch_id: 0 } }
+    if (url === address + '/catalog') return { data: catalogFixture }
+    if (url === address + '/connections') return { data: { connections: [] } }
+    if (url === address + '/groups') return { data: { groups: [] } }
+    if (url === address + '/shipments') return { data: { shipments: [] } }
+    return { data: {} }
+  })
+  mocks.put.mockImplementation(async () => {
+    enabled = false
+    return { data: { success: true } }
+  })
+  const wrapper = mountPage()
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('dropship_accounting_settings_load_error')
+  await wrapper.get('input[aria-label="dropship_accounting_enabled"]').setValue(false)
+  await wrapper.findAll('button').find(button => button.text() === 'save')!.trigger('click')
+  await flushPromises()
+  expect(mocks.put).toHaveBeenCalledWith(address + '/accounting', {
+    enabled: false, branch_field: '', branch_id: 0,
+  })
   wrapper.unmount()
 })
 

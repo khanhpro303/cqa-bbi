@@ -42,15 +42,17 @@ type Parcel struct {
 }
 
 type Input struct {
-	Sandbox        *bool   `json:"sandbox"`
-	RequestID      string  `json:"request_id"`
-	Provider       string  `json:"provider"`
-	CRMGroupID     string  `json:"crm_group_id"`
-	CustomerCode   string  `json:"customer_code"`
-	OrderReference string  `json:"order_reference"`
-	Recipient      Address `json:"recipient"`
-	Sender         Address `json:"sender"`
-	Parcel         Parcel  `json:"parcel"`
+	// Optional stale-form guard. Only the server setting decides whether to bill.
+	ExpectedAccounting *bool   `json:"expected_accounting,omitempty"`
+	Sandbox            *bool   `json:"sandbox"`
+	RequestID          string  `json:"request_id"`
+	Provider           string  `json:"provider"`
+	CRMGroupID         string  `json:"crm_group_id"`
+	CustomerCode       string  `json:"customer_code"`
+	OrderReference     string  `json:"order_reference"`
+	Recipient          Address `json:"recipient"`
+	Sender             Address `json:"sender"`
+	Parcel             Parcel  `json:"parcel"`
 	// Quote is the id of the price quote the user picked, for a source that
 	// books from quotes (Booking.Quotes).
 	Quote string `json:"quote"`

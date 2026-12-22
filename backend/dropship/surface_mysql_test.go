@@ -67,7 +67,8 @@ func TestNoticesFollowTheGroupSurfaceMySQL(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&models.DropshipShipment{}, &models.DropshipNotice{}, &models.Tenant{}, &models.Channel{},
-		&models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.CRMGroupOwner{}, &models.ZaloCustomer{}, &models.CachedCustomer{}); err != nil {
+		&models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.CRMGroupOwner{}, &models.ZaloCustomer{}, &models.CachedCustomer{},
+		&models.AppSetting{}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
@@ -86,6 +87,10 @@ func TestNoticesFollowTheGroupSurfaceMySQL(t *testing.T) {
 		if err := db.Create(record).Error; err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := db.Create(&models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: dropshipAccountingSettingKey,
+		ValuePlain: `{"enabled":true,"branch_field":"branch_id","branch_id":7}`}).Error; err != nil {
+		t.Fatal(err)
 	}
 
 	// Groups on any registered surface are offered; others are not. The
@@ -151,6 +156,45 @@ func TestNoticesFollowTheGroupSurfaceMySQL(t *testing.T) {
 	if !strings.Contains(surface.texts[0], "Công ty Mẫu") || strings.Contains(surface.texts[0], "BBI") {
 		t.Fatalf("notice text = %q", surface.texts[0])
 	}
+	setAccounting := func(enabled bool) {
+		t.Helper()
+		value := `{"enabled":false}`
+		if enabled {
+			value = `{"enabled":true,"branch_field":"branch_id","branch_id":7}`
+		}
+		if err := db.Model(&models.AppSetting{}).Where("tenant_id = ? AND setting_key = ?", tenant, dropshipAccountingSettingKey).
+			Update("value_plain", value).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Model(&models.AppSetting{}).Where("tenant_id = ? AND setting_key = ?", tenant, dropshipAccountingSettingKey).
+		Update("value_plain", "{").Error; err != nil {
+		t.Fatal(err)
+	}
+	pending := models.DropshipNotice{ID: uuid.NewString(), ShipmentID: shipment(true, "qr_queued").ID,
+		Kind: "debt_text", State: "queued", NextAttempt: time.Now().Add(-time.Second)}
+	if err := db.Create(&pending).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := service.sendNotice(ctx, pending); err == nil {
+		t.Fatal("missing configuration error")
+	}
+	if err := db.Take(&pending, "id = ?", pending.ID).Error; err != nil || pending.State != "queued" || !pending.NextAttempt.After(time.Now()) {
+		t.Fatalf("bad configuration did not defer the pending notice: %+v, %v", pending, err)
+	}
+	setAccounting(false)
+	pausedDebt := shipment(true, "qr_queued")
+	if job := notice(pausedDebt, "debt_text"); job.State != "queued" || job.UnreachableSince != nil || !job.NextAttempt.After(time.Now()) {
+		t.Fatalf("disabled accounting consumed a debt notice: %+v", job)
+	}
+	if err := db.Take(&pausedDebt, "id = ?", pausedDebt.ID).Error; err != nil || pausedDebt.DebtState != "qr_queued" {
+		t.Fatalf("disabled accounting changed debt state to %q: %v", pausedDebt.DebtState, err)
+	}
+	offTracking := shipment(false, trackingOnly)
+	if job := notice(offTracking, "tracking"); job.State != "skipped" {
+		t.Fatalf("disabled accounting blocked independent tracking processing: %+v", job)
+	}
+	setAccounting(true)
 
 	// A surface that cannot reach the group yet makes the notice wait.
 	surface.notReady = errors.New("account offline")

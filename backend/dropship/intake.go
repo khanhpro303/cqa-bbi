@@ -271,7 +271,9 @@ func applyCarrierUpdate(tx *gorm.DB, row models.DropshipShipment, order CarrierO
 		fee = order.Fee
 	}
 
-	billable := row.Origin != carrierOrigin || row.BillShipping
+	// A tracking-only booking stays that way across callbacks and later
+	// changes to the company's accounting preference.
+	billable := row.DebtState != trackingOnly && (row.Origin != carrierOrigin || row.BillShipping)
 	needsReview := billable && needsCarrierFeeReview(row, order)
 	if needsReview {
 		fields["fee_review"] = true

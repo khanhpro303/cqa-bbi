@@ -1,6 +1,7 @@
 package dropship
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	cqadb "github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -236,10 +238,10 @@ func TestGoshipWebhookLifecycleMySQL(t *testing.T) {
 		}) {
 		t.Fatalf("booking environments = %+v, %v", views, err)
 	}
-	// Another company books in sandbox only: real bookings are billed.
+	// Carrier credentials alone decide which environments a company can use.
 	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", uuid.NewString())
 	if views, _ := service.Connections(ctx, tenant, false); !slices.ContainsFunc(views, func(v ConnectionView) bool {
-		return v.Provider == "goship" && slices.Equal(v.BookingEnvironments, []bool{true})
+		return v.Provider == "goship" && slices.Equal(v.BookingEnvironments, []bool{false, true})
 	}) {
 		t.Fatalf("booking environments of a non-accounting tenant = %+v", views)
 	}
@@ -451,7 +453,7 @@ func TestTenantConnectedMySQL(t *testing.T) {
 	}
 	sqlDB, _ := db.DB()
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&models.DropshipConnection{}); err != nil {
+	if err := db.AutoMigrate(&models.DropshipConnection{}, &models.AppSetting{}); err != nil {
 		t.Fatal(err)
 	}
 	previous := cqadb.DB
@@ -460,17 +462,205 @@ func TestTenantConnectedMySQL(t *testing.T) {
 	tenant, other := uuid.NewString(), uuid.NewString()
 	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", "")
 
-	if TenantConnected(tenant) || AccountingTenant(tenant) {
+	accountingOn := func(id string) bool {
+		t.Helper()
+		settings, err := New(db, "").AccountingSettings(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return settings.Enabled
+	}
+	if TenantConnected(tenant) || accountingOn(tenant) {
 		t.Fatal("a new tenant has no carrier yet")
 	}
 	if err := db.Create(&models.DropshipConnection{ID: uuid.NewString(), TenantID: tenant, Provider: "goship"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if !TenantConnected(tenant) || TenantConnected(other) || AccountingTenant(tenant) {
+	if !TenantConnected(tenant) || TenantConnected(other) || accountingOn(tenant) {
 		t.Fatal("a saved carrier connection turns shipping on for its own tenant only, without accounting")
 	}
 	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", other)
-	if !TenantConnected(other) || !AccountingTenant(other) {
-		t.Fatal("the server-named accounting tenant is always on")
+	t.Setenv("CQA_DROPSHIP_ACCOUNTING_ENABLED", "false")
+	if !TenantConnected(other) || accountingOn(other) {
+		t.Fatal("legacy tool visibility must not imply that accounting is enabled")
+	}
+	if err := New(db, "").SaveAccountingSettings(t.Context(), tenant, AccountingSettings{Enabled: true, BranchField: "branch_id", BranchID: 8}); err != nil {
+		t.Fatal(err)
+	}
+	if !accountingOn(tenant) || accountingOn(other) {
+		t.Fatal("accounting must only be enabled for the configured company")
+	}
+}
+
+// Exercise the live booking path without contacting a real carrier or ERP.
+func TestLiveBookingWithoutAccountingMySQL(t *testing.T) {
+	dsn := os.Getenv("CQA_DROPSHIP_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_DROPSHIP_TEST_MYSQL_DSN is not set")
+	}
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, _ := db.DB()
+	t.Cleanup(func() { _ = pool.Close() })
+	if err := db.AutoMigrate(&models.AppSetting{}, &models.DropshipConnection{}, &models.DropshipShipment{}, &models.DropshipShipmentEvent{},
+		&models.DropshipNotice{}, &models.DropshipVoucherJob{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.CachedCustomer{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	service := New(db, uuid.NewString()[:32])
+	tenant, other, user := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	token, err := pkg.Encrypt([]byte("test-token"), service.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := models.DropshipConnection{ID: uuid.NewString(), TenantID: tenant, Provider: "goship", Token: token, Enabled: true}
+	if err := db.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	config := AccountingSettings{Enabled: true, BranchField: "branch_id", BranchID: 7}
+	if err := service.SaveAccountingSettings(ctx, other, config); err != nil {
+		t.Fatal(err)
+	}
+	var posts int
+	code := "GSLIVE001"
+	service.Client = &http.Client{Transport: inboxTransport(func(req *http.Request) (*http.Response, error) {
+		switch req.Method + " " + req.URL.Host + req.URL.Path {
+		case "POST api.goship.io/api/v2/shipments":
+			posts++
+			if code == "" {
+				return goshipReply(422, `{"code":422,"status":"error"}`)
+			}
+			return inboxJSON(map[string]any{"code": 200, "id": code, "shipment_status": 901, "cod": 0})
+		case "GET api.goship.io/api/v2/shipments/search":
+			return inboxJSON(map[string]any{"code": 200, "data": []any{map[string]any{"id": code, "status_code": 901, "total_fee": 22000, "payer": 1, "cod": 0}}})
+		}
+		t.Errorf("unexpected carrier request %s", req.URL)
+		return nil, errCarrier
+	})}
+	sandbox := false
+	input := Input{
+		Sandbox: &sandbox, RequestID: uuid.NewString(), Provider: "goship", CustomerCode: "LOCAL1", OrderReference: "SO-1", Quote: "cmF0ZQ==",
+		Sender:    Address{Name: "Shop", Phone: "0913131313", Address: "195 Thạch Bàn", Province: "Hà Nội", Ward: "Ba Đình", ProvinceCode: "100", WardCode: "10010"},
+		Recipient: Address{Name: "B", Phone: "0912121212", Address: "51 Lê Đại Hành", Province: "HCM", Ward: "Sài Gòn", ProvinceCode: "700", WardCode: "70010"},
+		Parcel:    Parcel{Description: "Áo", WeightGrams: 500, LengthCM: 20, WidthCM: 15, HeightCM: 10},
+	}
+	if _, err := service.Create(ctx, other, user, input); !errors.Is(err, errConnect) || posts != 0 {
+		t.Fatalf("a company cannot use another company's carrier: %v, posts=%d", err, posts)
+	}
+	row, err := service.Create(ctx, tenant, user, input)
+	if err != nil || row.State != "created" || row.Sandbox || row.DebtState != trackingOnly || row.AccountingScope != "" ||
+		row.BillShipping || row.CarrierFee == nil || *row.CarrierFee != 22000 || posts != 1 {
+		t.Fatalf("live booking = %+v, %v, posts=%d", row, err, posts)
+	}
+	if err := service.SaveAccountingSettings(ctx, tenant, config); err != nil {
+		t.Fatal(err)
+	}
+	replay, err := service.Create(ctx, tenant, user, input)
+	if err != nil || replay.ID != row.ID || posts != 1 {
+		t.Fatalf("replayed booking = %+v, %v, posts=%d", replay, err, posts)
+	}
+	fee := int64(27000)
+	updated, err := service.saveCarrier(ctx, row, CarrierOrder{Code: row.CarrierCode, Status: "903", Fee: &fee, BillingTermsMismatch: true})
+	if err != nil || updated.DebtState != trackingOnly || updated.FeeReview || updated.CarrierStatus != "903" || updated.CarrierFee == nil || *updated.CarrierFee != fee {
+		t.Fatalf("tracking-only callback after enabling accounting = %+v, %v", updated, err)
+	}
+	var jobs int64
+	if err := db.Model(&models.DropshipVoucherJob{}).Where("shipment_id = ?", row.ID).Count(&jobs).Error; err != nil || jobs != 0 {
+		t.Fatalf("unexpected voucher jobs=%d, err=%v", jobs, err)
+	}
+	input.RequestID, input.OrderReference = uuid.NewString(), "SO-2"
+	var fault *Fault
+	expected := false
+	input.ExpectedAccounting = &expected
+	if _, err := service.Create(ctx, tenant, user, input); !errors.As(err, &fault) || fault.Code != "dropship_accounting_changed" || posts != 1 {
+		t.Fatalf("stale booking mode accepted: %v, posts=%d", err, posts)
+	}
+	expected = true
+	if _, err := service.Create(ctx, tenant, user, input); !errors.Is(err, errCustomerUnknown) || posts != 1 {
+		t.Fatalf("billed order skipped customer verification: %v, posts=%d", err, posts)
+	}
+	if err := db.Create(&models.CachedCustomer{ID: uuid.NewString(), TenantID: tenant, MA: input.CustomerCode, HO_VA_TEN: "Shop"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Create(ctx, tenant, user, input); !errors.As(err, &fault) || fault.Code != "dropship_erp_required" || posts != 1 {
+		t.Fatalf("billed order skipped ERP verification: %v, posts=%d", err, posts)
+	}
+
+	// With accounting explicitly enabled, a verified booking still goes
+	// through the existing fee confirmation and voucher queue.
+	prepare, check := prepareAccounting, checkAccountingScope
+	t.Cleanup(func() { prepareAccounting, checkAccountingScope = prepare, check })
+	scope := accountingScope{Branch: "Shop", Fingerprint: tenant}
+	prepareAccounting = func(context.Context, *gorm.DB, string, string) (accountingScope, error) { return scope, nil }
+	checkAccountingScope = func(_ context.Context, _ *gorm.DB, id, _ string, got accountingScope) error {
+		if got != scope || id != tenant {
+			return errInvalid
+		}
+		return nil
+	}
+	if _, err := service.Create(ctx, tenant, user, input); !errors.Is(err, errBank) || posts != 1 {
+		t.Fatalf("missing payment account: %v, posts=%d", err, posts)
+	}
+	for key, value := range map[string]string{
+		cloudifyorders.KeyPaymentAccountNo: "1000234", cloudifyorders.KeyPaymentBankBIN: "970422", cloudifyorders.KeyPaymentAccountName: "SHOP TEST",
+	} {
+		if err := db.Create(&models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: key, ValuePlain: value}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	code = "GSLIVE002"
+	billed, err := service.Create(ctx, tenant, user, input)
+	if err != nil || billed.DebtState != "expense_queued" || billed.AccountingScope != scope.Fingerprint || posts != 2 {
+		t.Fatalf("billed live booking = %+v, %v, posts=%d", billed, err, posts)
+	}
+	if err := db.Model(&models.DropshipVoucherJob{}).Where("shipment_id = ? AND kind = ?", billed.ID, "expense").Count(&jobs).Error; err != nil || jobs != 1 {
+		t.Fatalf("expected one shipping expense, got %d, err=%v", jobs, err)
+	}
+	for _, retry := range []struct {
+		ref    string
+		enable bool
+	}{{"GSLIVE003", true}, {"GSLIVE004", false}} {
+		t.Run(retry.ref, func(t *testing.T) {
+			setMode := func(on bool) {
+				t.Helper()
+				config.Enabled, expected = on, on
+				if err := service.SaveAccountingSettings(ctx, tenant, config); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setMode(!retry.enable)
+			input.RequestID, input.OrderReference = uuid.NewString(), retry.ref
+			before := posts
+			code = ""
+			rejected, err := service.Create(ctx, tenant, user, input)
+			if err != nil || rejected.State != "rejected" {
+				t.Fatalf("expected rejection, got %s, %v", rejected.State, err)
+			}
+			setMode(retry.enable)
+			code = retry.ref
+			// A refusal carrying financial evidence must stay pinned.
+			if err := db.Model(&rejected).UpdateColumn("expense_ref", "existing").Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := service.Create(ctx, tenant, user, input); !errors.As(err, &fault) || fault.Code != "dropship_erp_required" || posts != before+1 {
+				t.Fatalf("retry moved an existing expense: %v, posts=%d", err, posts-before)
+			}
+			if err := db.Model(&rejected).UpdateColumn("expense_ref", nil).Error; err != nil {
+				t.Fatal(err)
+			}
+			created, err := service.Create(ctx, tenant, user, input)
+			if err != nil || created.State != "created" || created.ID != rejected.ID || created.ClientRef != rejected.ClientRef || posts != before+2 {
+				t.Fatalf("retry after mode change: state=%s, err=%v, posts=%d", created.State, err, posts-before)
+			}
+			if retry.enable {
+				if created.DebtState != "expense_queued" || created.AccountingScope != scope.Fingerprint {
+					t.Fatalf("retry lost accounting: %+v", created)
+				}
+			} else if created.DebtState != trackingOnly || created.AccountingScope != "" || created.AccountingBranch != "" {
+				t.Fatalf("retry retained accounting: %+v", created)
+			}
+		})
 	}
 }

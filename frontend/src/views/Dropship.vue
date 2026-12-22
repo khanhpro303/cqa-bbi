@@ -21,9 +21,12 @@
       </v-btn>
     </div>
 
-    <v-alert v-if="authStore.tenantPerms.dropshipAccounting" type="info" variant="tonal" class="mb-5" icon="mdi-cash-sync">
+    <v-alert v-if="accounting.enabled" type="info" variant="tonal" class="mb-5" icon="mdi-cash-sync">
       <div class="font-weight-bold">{{ t('dropship_policy_title') }}</div>
       <div class="text-body-2">{{ t('dropship_policy_body') }}</div>
+    </v-alert>
+    <v-alert v-else-if="accountingLoaded" type="info" variant="tonal" class="mb-5" icon="mdi-pause-circle-outline">
+      {{ t('dropship_accounting_paused_help') }}
     </v-alert>
 
     <v-tabs v-model="tab" color="primary" show-arrows class="mb-4">
@@ -38,7 +41,7 @@
           {{ t('dropship_no_groups') }}
         </v-alert>
         <v-alert v-if="!availableProviders.length && !loading" type="warning" variant="tonal" class="mb-4">
-          {{ t(liveBookingBlocked ? 'dropship_no_provider_live' : 'dropship_no_provider') }}
+          {{ t('dropship_no_provider') }}
         </v-alert>
 
         <v-form ref="createFormRef" class="booking-layout" :disabled="creating" @submit.prevent="createShipment">
@@ -305,7 +308,7 @@
                   block
                   prepend-icon="mdi-truck-fast-outline"
                   :loading="creating"
-                  :disabled="!availableProviders.length || booking.quotes && !draft.quote"
+                  :disabled="!availableProviders.length || !bookingSandbox && !accountingLoaded || booking.quotes && !draft.quote"
                 >
                   {{ lastCreateFailed ? t('dropship_retry') : t('dropship_submit') }}
                 </v-btn>
@@ -395,7 +398,7 @@
                 :shipment="shipment"
                 :catalog="catalog"
                 :can-write="canWrite"
-                :can-mark-paid="isAdmin && canMarkPaid(shipment)"
+                :can-mark-paid="accounting.enabled && isAdmin && canMarkPaid(shipment)"
                 :selected="detailOpen && selectedId === shipment.id"
                 :fresh="freshIds.includes(shipment.id)"
                 @open="openShipment"
@@ -406,7 +409,7 @@
             </div>
           </div>
         </div>
-        <v-alert type="info" variant="tonal" density="compact" class="mt-5">
+        <v-alert v-if="accounting.enabled" type="info" variant="tonal" density="compact" class="mt-5">
           {{ t('dropship_accounting_flow_help') }}
         </v-alert>
       </v-window-item>
@@ -414,6 +417,8 @@
       <v-window-item value="connections">
         <v-alert v-if="!isAdmin" type="warning" variant="tonal">{{ t('dropship_admin_only') }}</v-alert>
         <template v-else>
+          <AccountingSettingsCard :accounting="accounting" :loaded="accountingLoaded" :load-error="accountingLoadError"
+            :saving="savingAccounting" @save="saveAccounting" @retry="retryAccounting" />
           <div class="board-filters connection-overview" role="list" :aria-label="t('dropship_connections_tab')" data-testid="connection-overview">
             <div
               v-for="stat in connectionStats"
@@ -469,7 +474,7 @@
             prepend-icon="mdi-tag-plus-outline" @click="openIdentity(selectedShipment)">
             {{ t('dropship_assign_identity') }}
           </v-btn>
-          <v-btn v-else-if="canWrite && canCompleteIdentity(selectedShipment)" size="small" variant="tonal"
+          <v-btn v-else-if="canWrite && canCompleteSelectedIdentity(selectedShipment)" size="small" variant="tonal"
             prepend-icon="mdi-tag-check-outline" @click="openIdentity(selectedShipment)">
             {{ t('dropship_complete_identity') }}
           </v-btn>
@@ -502,7 +507,7 @@
             {{ t('dropship_accounting_refresh') }}
           </v-btn>
           <v-btn
-            v-if="isAdmin && canMarkPaid(selectedShipment)"
+            v-if="accounting.enabled && isAdmin && canMarkPaid(selectedShipment)"
             size="small"
             color="success"
             variant="tonal"
@@ -546,14 +551,15 @@
             :label="t('dropship_notice_group')" :loading="loadingIdentity" :clearable="!identityGroupLocked" :readonly="identityGroupLocked"
             :hint="identityCodeOnly ? t('dropship_notice_group_none') : ''" persistent-hint />
           <p v-if="identityMatches.length > 1" class="text-body-2 mb-3">{{ t('dropship_error_dropship_identity_choice_required') }}</p>
-          <v-switch v-model="identity.billShipping" color="primary" density="compact" inset
+          <v-switch v-if="showIdentityBilling" v-model="identity.billShipping" color="primary" density="compact" inset
             :disabled="!identityCanBill || identityShipment?.bill_shipping" hide-details class="mt-2" data-testid="identity-bill-shipping"
             :label="t('dropship_bill_shipping')" />
-          <p class="text-body-2 mb-0">
+          <p v-if="showIdentityBilling" class="text-body-2 mb-0">
             {{ identity.billShipping
               ? t('dropship_bill_shipping_help', { fee: money(identityShipment?.carrier_fee) })
               : identityShipment?.sandbox ? t('dropship_bill_shipping_sandbox') : t('dropship_import_tracking_only') }}
           </p>
+          <p v-else class="text-body-2 mb-0">{{ t('dropship_accounting_disabled_tracking') }}</p>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
@@ -636,6 +642,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import api from '../api'
 import CarrierLogo from '../components/CarrierLogo.vue'
+import AccountingSettingsCard from '../components/dropship/AccountingSettingsCard.vue'
 import BookingSection from '../components/dropship/BookingSection.vue'
 import BookingSummary from '../components/dropship/BookingSummary.vue'
 import ConnectionCard from '../components/dropship/ConnectionCard.vue'
@@ -649,6 +656,7 @@ import ShipmentShareDialog from '../components/dropship/ShipmentShareDialog.vue'
 import { readBookingDraft, type BookingDraft } from '../components/dropship/bookingDraft'
 import { needsTimeline, routeKey } from '../components/dropship/trackingMap'
 import { useShipmentTimelines } from '../components/dropship/useShipmentEvents'
+import { useAccountingSettings, type AccountingSettings } from '../components/dropship/useAccountingSettings'
 import {
   brandOf, canCompleteIdentity, canReplaceIdentity, canShare, emptyCatalog, formatMoney, matchesFilter, needsIdentity, normalizeCatalog, orderCodePattern,
   relativeTime, shipmentCode, sourceProfile,
@@ -693,6 +701,14 @@ const connections = ref<Connection[]>([])
 const catalog = ref<ShippingCatalog>(emptyCatalog())
 const groups = ref<CRMGroup[]>([])
 const shipments = ref<Shipment[]>([])
+const {
+  accounting,
+  loaded: accountingLoaded,
+  loadError: accountingLoadError,
+  saving: savingAccounting,
+  load: loadAccounting,
+  save: putAccounting,
+} = useAccountingSettings(baseURL)
 const loading = ref(false)
 const loadingShipments = ref(false)
 const boardFilter = ref<BoardFilter>('all')
@@ -832,7 +848,7 @@ const codeGroups = computed(() => {
 const groupHint = computed(() => {
   if ((draft.customer_code || '').trim() && !codeGroups.value.length) return t('dropship_notice_group_none')
   if (selectedGroup.value?.ready === false) return t('dropship_group_not_ready')
-  if (selectedGroup.value && selectedGroup.value.debt_ready === false && authStore.tenantPerms.dropshipAccounting) return t('dropship_notice_group_debt')
+  if (selectedGroup.value && selectedGroup.value.debt_ready === false && accounting.enabled) return t('dropship_notice_group_debt')
   return t('dropship_notice_group_hint')
 })
 const booking = computed<BookingProfile>(() => sourceProfile(catalog.value, draft.provider)?.booking ?? legacyBooking(draft.provider))
@@ -840,10 +856,6 @@ const availableProviders = computed(() => connections.value
   .filter(connection => connection.available && connection.configured && connection.enabled && canBook(connection.provider) &&
     (connection.booking_environments ?? [connection.sandbox]).length > 0)
   .map(connection => ({ value: connection.provider, label: providerName(connection.provider) })))
-// Connected, but only real bookings are on and this company cannot make
-// them (real bookings are billed through the accounting company).
-const liveBookingBlocked = computed(() => connections.value.some(connection => connection.available && connection.configured &&
-  connection.enabled && canBook(connection.provider) && connection.booking_environments?.length === 0))
 const requiredRules = computed(() => [(value: unknown) => !!String(value ?? '').trim() || t('dropship_required')])
 const positiveRules = computed(() => [(value: unknown) => Number(value) > 0 || t('dropship_positive')])
 watch([() => draft.customer_code, groups], () => {
@@ -1257,7 +1269,8 @@ watch(() => identity.orderCode, (code) => {
 })
 // Completing an assigned parcel: its customer and group stay as they are.
 const identityCompleting = computed(() => !!identityShipment.value?.assigned_at)
-const identityCanBill = computed(() => !!identityShipment.value && !identityShipment.value.sandbox &&
+const showIdentityBilling = computed(() => accounting.enabled || !!identityShipment.value?.bill_shipping)
+const identityCanBill = computed(() => accounting.enabled && !!identityShipment.value && !identityShipment.value.sandbox &&
   (!identityShipment.value.assigned_at || identityShipment.value.debt_state === 'tracking_only'))
 const matchingIdentityGroups = computed(() => identityGroups.value.filter(group =>
   !identity.customerCode || group.customer_codes.includes(identity.customerCode)))
@@ -1388,6 +1401,11 @@ function openIdentity(shipment: Shipment) {
   if (identity.orderCode && !shipment.order_code) void lookupOrderLink()
 }
 
+function canCompleteSelectedIdentity(shipment: Shipment) {
+  if (!canCompleteIdentity(shipment)) return false
+  return !shipment.order_code || accounting.enabled || !!shipment.bill_shipping
+}
+
 async function saveIdentity() {
   if (!identityShipment.value || !identityReady.value || savingIdentity.value) return
   try {
@@ -1415,7 +1433,7 @@ async function loadAll() {
   loading.value = true
   filterOptions.value = null
   try {
-    await Promise.all([loadCatalog(), loadConnections(), loadGroups(), loadShipments()])
+    await Promise.all([loadCatalog(), loadConnections(), loadGroups(), loadShipments(), loadAccounting()])
   } catch (error) {
     notify(errorText(error, t('dropship_load_error')), 'error')
   } finally {
@@ -1433,6 +1451,10 @@ function positiveOrNull(value: number | null) {
 }
 
 async function createShipment() {
+  if (!bookingSandbox.value && !accountingLoaded.value) {
+    notify(t('dropship_accounting_not_ready'), 'error')
+    return
+  }
   const validation = await createFormRef.value?.validate()
   const connection = selectedConnection.value
   if (!validation?.valid || creating.value || !connection) return
@@ -1447,6 +1469,7 @@ async function createShipment() {
       request_id: requestId,
       provider: draft.provider,
       sandbox: bookingSandbox.value,
+      expected_accounting: bookingSandbox.value ? undefined : accounting.enabled,
       crm_group_id: draft.crm_group_id,
       customer_code: draft.customer_code,
       order_reference: draft.order_reference,
@@ -1551,6 +1574,23 @@ async function saveConnection(provider: Provider, payload: Record<string, unknow
   }
 }
 
+async function retryAccounting() {
+  try {
+    await loadAccounting()
+  } catch (error) {
+    notify(errorText(error, t('dropship_load_error')), 'error')
+  }
+}
+
+async function saveAccounting(settings: AccountingSettings) {
+  try {
+    await putAccounting(settings)
+    notify(t('dropship_accounting_settings_saved'))
+  } catch (error) {
+    notify(errorText(error, t('dropship_action_error')), 'error')
+  }
+}
+
 // Admin actions a source offers (test, register or remove CQA's webhook,
 // simulate one in sandbox), named by its catalog profile.
 async function runConnectionAction(provider: Provider, action: string, input: Record<string, unknown>) {
@@ -1574,7 +1614,7 @@ const accountingReviewStates = new Set([
 ])
 
 function canRefreshAccounting(shipment: Shipment) {
-  return isAdmin.value && !shipment.sandbox && accountingReviewStates.has(shipment.debt_state)
+  return accounting.enabled && isAdmin.value && !shipment.sandbox && accountingReviewStates.has(shipment.debt_state)
 }
 
 async function refreshAccounting(shipment: Shipment) {

@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,34 +19,22 @@ func TestDropshipRoutesOpenToEveryTenant(t *testing.T) {
 		c.Set("tenant_id", c.Param("tenantId"))
 		c.Set("tenant_role", "owner")
 	})
-	tenant.GET("/me", GetTenantMe)
 	RegisterDropshipRoutes(api, tenant, "")
 
 	for _, tc := range []struct {
 		name, configured, tenant string
-		accounting               bool
 	}{
-		{"unset", "", bbi, false},
-		{"malformed", "invalid", bbi, false},
-		{"different tenant", bbi, other, false},
-		{"BBI", bbi, bbi, true},
+		{"unset", "", bbi},
+		{"malformed", "invalid", bbi},
+		{"different tenant", bbi, other},
+		{"former BBI tenant", bbi, bbi},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", tc.configured)
-			path := "/api/v1/tenants/" + tc.tenant
-
-			status := httptest.NewRecorder()
-			router.ServeHTTP(status, httptest.NewRequest(http.MethodGet, path+"/me", nil))
-			var body struct {
-				Accounting *bool `json:"dropship_accounting"`
-			}
-			if err := json.Unmarshal(status.Body.Bytes(), &body); status.Code != http.StatusOK || err != nil || body.Accounting == nil || *body.Accounting != tc.accounting {
-				t.Fatalf("unexpected tenant capability: %d %s", status.Code, status.Body)
-			}
 
 			// Every tenant reaches the shipping API; a bad body is the only refusal.
 			response := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodPost, path+"/dropship/shipments", strings.NewReader("{"))
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/tenants/"+tc.tenant+"/dropship/shipments", strings.NewReader("{"))
 			request.Header.Set("Content-Type", "application/json")
 			router.ServeHTTP(response, request)
 			if response.Code != http.StatusBadRequest {

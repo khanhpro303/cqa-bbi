@@ -114,7 +114,14 @@ func (s *Service) AssignIdentity(ctx context.Context, tenant, user, id string, i
 	var accountingErr error
 	startBilling := input.BillShipping && !current.BillShipping
 	if startBilling {
-		if current.Sandbox || !bbiProductionTenant(tenant) {
+		if current.Sandbox {
+			return current, errUnsupportedTenant
+		}
+		settings, err := s.AccountingSettings(ctx, tenant)
+		if err != nil {
+			return current, err
+		}
+		if !settings.Enabled {
 			return current, errUnsupportedTenant
 		}
 		accounting, accountingErr = prepareAccounting(ctx, s.DB, tenant, s.Key)
@@ -200,6 +207,13 @@ func (s *Service) AssignIdentity(ctx context.Context, tenant, user, id string, i
 			}
 		}
 		if startBilling && !row.BillShipping {
+			enabled, err := accountingEnabledLocked(ctx, tx, tenant)
+			if err != nil {
+				return err
+			}
+			if !enabled {
+				return errUnsupportedTenant
+			}
 			if err := s.checkBilling(ctx, tx, tenant, row, code, group, accounting, accountingErr); err != nil {
 				return err
 			}

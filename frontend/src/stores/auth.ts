@@ -14,7 +14,6 @@ interface User {
 
 export interface TenantPermissions {
   role: string
-  dropshipAccounting?: boolean
   permissions: Record<string, string> // { channels: "rw", messages: "r", jobs: "", settings: "" }
 }
 
@@ -52,7 +51,7 @@ export const useAuthStore = defineStore('auth', () => {
       if (data.permissions) {
         try { perms = JSON.parse(data.permissions) || {} } catch { perms = {} }
       }
-      return { role: data.role || '', permissions: perms, dropshipAccounting: data.dropship_accounting === true }
+      return { role: data.role || '', permissions: perms }
     } catch {
       return { role: '', permissions: {} }
     }
