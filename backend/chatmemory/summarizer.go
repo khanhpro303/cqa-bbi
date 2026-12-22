@@ -293,7 +293,16 @@ func (s *Service) SummarizeSession(ctx context.Context, sessionID string) error 
 	if IsPersonal(sess) || sess.SubjectType == "group" {
 		profileQuery = personalCustomerScope(profileQuery, sess.CustomerCode, sess.CustomerCodes)
 	}
-	hasProfile := profileQuery.First(&profile).Error == nil
+	// Someone who was a verified customer or staff and is now a guest: their
+	// profile holds what they could see then. This session neither reads it
+	// nor changes it.
+	setAside := false
+	if isOAGuest(sess) {
+		if setAside, err = hadOAAccess(ctx, sess.TenantID, sess.ChannelID, sess.SubjectID); err != nil {
+			return fail(err)
+		}
+	}
+	hasProfile := !setAside && profileQuery.First(&profile).Error == nil
 	if !hasProfile {
 		// A new Zalo group for a customer who had one before (the old CRM
 		// group was archived or deleted) starts from that customer's profile.
@@ -347,6 +356,9 @@ func (s *Service) SummarizeSession(ctx context.Context, sessionID string) error 
 			return res.Error
 		}
 		published = true
+		if setAside {
+			return nil
+		}
 		return upsertProfile(tx, sess, profile, hasProfile, result, model)
 	})
 	if err != nil || !published {
@@ -1118,6 +1130,22 @@ func (s *Service) ApplyVectorRetention(ctx context.Context) {
 	}
 }
 
+// isOAGuest reports a 1:1 Zalo OA session of a sender who was not verified.
+func isOAGuest(sess models.ChatSession) bool {
+	return !IsPersonal(sess) && sess.SubjectType == "user" && sess.AgentType != "private" && sess.CustomerCode == "" && len(sess.CustomerCodes) == 0
+}
+
+// hadOAAccess reports whether a Zalo user ever chatted 1:1 with the OA as
+// staff or as a verified customer.
+func hadOAAccess(ctx context.Context, tenantID, channelID, zaloUserID string) (bool, error) {
+	var ids []string
+	err := db.DB.WithContext(ctx).Model(&models.ChatSession{}).
+		Where("tenant_id = ? AND channel_id = ? AND subject_type = 'user' AND subject_id = ?", tenantID, channelID, zaloUserID).
+		Where("(agent_type = 'private' OR COALESCE(customer_code, '') <> '' OR customer_codes IS NOT NULL)").
+		Limit(1).Pluck("id", &ids).Error
+	return len(ids) > 0, err
+}
+
 // PromptContext returns what the chatbot may know about this chat from past
 // sessions: the profile card and the latest session summary. Empty when
 // nothing is known.
@@ -1125,15 +1153,31 @@ func (s *Service) ApplyVectorRetention(ctx context.Context) {
 // Groups require the exact scope returned by GroupMemoryScope. Only a
 // single-code group can inherit another group's profile for the same code.
 func PromptContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string, sharedCodes ...string) string {
-	return promptContext(ctx, tenantID, channelID, subjectType, subjectID, customerCode, false, sharedCodes)
+	return promptContext(ctx, tenantID, channelID, subjectType, subjectID, customerCode, chatScope, sharedCodes)
+}
+
+// OAGuestPromptContext reads memory for an unverified sender's 1:1 Zalo OA
+// chat: only what their guest sessions taught. Sessions from when they were a
+// verified customer or staff can hold orders, debts or internal work.
+func OAGuestPromptContext(ctx context.Context, tenantID, channelID, zaloUserID string) string {
+	return promptContext(ctx, tenantID, channelID, "user", zaloUserID, "", guestScope, nil)
 }
 
 // PersonalPromptContext reads memory under this chat's current customer scope.
 func PersonalPromptContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string, sharedCodes ...string) string {
-	return promptContext(ctx, tenantID, channelID, subjectType, subjectID, customerCode, true, sharedCodes)
+	return promptContext(ctx, tenantID, channelID, subjectType, subjectID, customerCode, personalScope, sharedCodes)
 }
 
-func promptContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string, personal bool, sharedCodes []string) string {
+// memoryScope says whose earlier sessions a chat may read.
+type memoryScope int
+
+const (
+	chatScope     memoryScope = iota // a verified Zalo OA chat; a group by its codes
+	personalScope                    // a personal Zalo chat, by its current customer
+	guestScope                       // an unverified Zalo OA sender
+)
+
+func promptContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string, scope memoryScope, sharedCodes []string) string {
 	if db.DB == nil || subjectID == "" || (subjectType == "group" && customerCode == "" && len(sharedCodes) == 0) {
 		return ""
 	}
@@ -1143,14 +1187,20 @@ func promptContext(ctx context.Context, tenantID, channelID, subjectType, subjec
 		tenantID, channelID, subjectType, subjectID)
 	lastQuery := db.DB.WithContext(ctx).Where("tenant_id = ? AND channel_id = ? AND subject_type = ? AND subject_id = ? AND status = 'summarized' AND summarized_at > ?",
 		tenantID, channelID, subjectType, subjectID, since)
-	if personal || subjectType == "group" {
+	if scope != chatScope || subjectType == "group" {
 		profileQuery = personalCustomerScope(profileQuery, customerCode, sharedCodes)
 		lastQuery = personalCustomerScope(lastQuery, customerCode, sharedCodes).Where("agent_type <> 'private'")
 	}
-	if personal {
+	if scope == personalScope {
 		lastQuery = lastQuery.Where("agent_type = 'public' AND source IN ?", []string{models.ChatSessionSourcePersonalZalo, models.ChatSessionSourceInternbot})
 	}
-	hasCard := profileQuery.First(&p).Error == nil && strings.TrimSpace(p.Card) != ""
+	readsCard := true
+	if scope == guestScope {
+		// The card merges every session, so one with more access rules it out.
+		had, err := hadOAAccess(ctx, tenantID, channelID, subjectID)
+		readsCard = err == nil && !had
+	}
+	hasCard := readsCard && profileQuery.First(&p).Error == nil && strings.TrimSpace(p.Card) != ""
 	var last models.ChatSession
 	hasLast := lastQuery.Order("last_activity_at DESC").First(&last).Error == nil
 	if !hasCard && !hasLast && len(sharedCodes) == 0 && inheritsByCustomerCode(subjectType, customerCode) {

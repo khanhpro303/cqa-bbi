@@ -149,4 +149,14 @@ func TestZaloOAGuestChatMemoryMySQL(t *testing.T) {
 	if got := zaloOAGuestMemoryContext(ctx, `{}`, turn); got != "" {
 		t.Fatalf("guest memory with the switch off = %q", got)
 	}
+	// The same sender was a verified customer before: that memory is not a guest's.
+	t.Cleanup(func() { testDB.Where("tenant_id = ?", tenant).Delete(&models.ChatSession{}) })
+	if err := testDB.Create(&models.ChatSession{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, SubjectType: "user", SubjectID: guest,
+		CustomerCode: "KH01", AgentType: "public", Status: "summarized", Summary: "Nợ 45 triệu.", SummarizedAt: &now,
+		Intents: "[]", Products: "[]", Issues: "[]", StartedAt: now, LastActivityAt: now, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := zaloOAGuestMemoryContext(ctx, channel.Metadata, turn); got != "" {
+		t.Fatalf("a former customer reads as a guest %q", got)
+	}
 }

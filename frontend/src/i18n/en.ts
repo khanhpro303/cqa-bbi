@@ -2158,7 +2158,7 @@ export default {
   cm_profile_risk_flags: "Watch out for",
   chat_memory_settings_title: "Customer insights",
   chat_memory_profile_in_prompt: "Bot uses customer profiles when replying",
-  chat_memory_profile_in_prompt_hint: "Appends the customer card and last session summary to the system prompt (needs a system prompt in AI Engine). Unverified 1:1 guests are remembered too, only within their own chat. In groups, the profile follows the group's customer code, as on personal Zalo.",
+  chat_memory_profile_in_prompt_hint: "Appends the customer card and last session summary to the system prompt (needs a system prompt in AI Engine). Unverified 1:1 guests are remembered too, only from their own sessions while unverified. In groups, the profile follows the group's customer code, as on personal Zalo.",
   personal_zalo_chat_memory_profile_in_prompt_hint: "When chat memory is enabled for the system, AI summarizes customer sessions after messages sync. This switch lets the chatbot use the customer card and latest summary. Internbot uses them automatically in eligible chats.",
   chat_memory_issue_alerts: "Send issue alerts from session summaries",
   chat_memory_issue_alerts_hint: "Sends high-severity issues in chat sessions to the recipient selected below.",
