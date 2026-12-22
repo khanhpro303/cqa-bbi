@@ -311,6 +311,7 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 		name         string
 		customerCode string
 		customerName string
+		verified     bool
 		staffGroup   bool
 		// groupCustomer: a non-staff sender in a customer group.
 		groupCustomer bool
@@ -322,7 +323,9 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 		turn   personalZaloChatbotRequest
 	}{
 		{name: "direct guest", turn: personalZaloChatbotRequest{SchemaVersion: personalZaloDirectProtocol, ThreadType: personalZaloThreadUser, SenderID: "456", ThreadID: "456"}},
-		{name: "direct verified", customerCode: customer.CustomerCode, turn: personalZaloChatbotRequest{SchemaVersion: personalZaloDirectProtocol, ThreadType: personalZaloThreadUser, SenderID: verifiedID, ThreadID: verifiedID}},
+		// Without an ERP grant the agent's token names no customer: the case is
+		// filed under the verified chat, with a receipt.
+		{name: "direct verified", verified: true, turn: personalZaloChatbotRequest{SchemaVersion: personalZaloDirectProtocol, ThreadType: personalZaloThreadUser, SenderID: verifiedID, ThreadID: verifiedID}},
 		// Unlinked members of a customer group write as the group's customer.
 		{name: "unlinked member calls bot", groupCustomer: true, customerCode: unlinkedGroupCode, turn: personalZaloChatbotRequest{SchemaVersion: "personal-zalo-chatbot-v2", ThreadType: personalZaloThreadGroup, SenderID: "789", ThreadID: "987", BotMentioned: true}},
 		{name: "unlinked member in assistant mode without mention", groupCustomer: true, defect: true, customerCode: unlinkedGroupCode, text: "Kính guest 790 vừa giao bị nứt rồi em", turn: personalZaloChatbotRequest{SchemaVersion: "personal-zalo-chatbot-v2", ThreadType: personalZaloThreadGroup, SenderID: "790", ThreadID: "987"}},
@@ -385,7 +388,7 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 				if tc.defect && attempt == 0 {
 					wantReply = personalZaloCaseRecorded + " Em đã chuyển thông tin cho nhân viên phụ trách ạ."
 				}
-				if turn.ThreadType == personalZaloThreadUser && tc.customerCode != "" {
+				if tc.verified {
 					var saved models.CustomerCase
 					err := database.Select("receipt_code").Where("tenant_id = ? AND channel_id = ? AND zalo_user_id = ? AND case_kind = ?",
 						tenant, ch.ID, turn.SenderID, "complaint").Take(&saved).Error

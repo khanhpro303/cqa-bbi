@@ -510,6 +510,10 @@ func (a AgentTasksAPI) answer(c *gin.Context) {
 	}
 	var err error
 	if req.Decision == "approve" {
+		// The approved action is the agent's own work: it stays pending.
+		if refuseWhileAgentsOff(c) {
+			return
+		}
 		box := agentTaskToolbox
 		box.Store = store
 		err = store.ApproveAction(ctx, tenantID, id, userID, req.ApprovalID, text, box.RunAction)

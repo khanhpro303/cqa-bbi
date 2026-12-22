@@ -3542,6 +3542,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return nil
 			}
 			matchedChannel = &latest
+		} else if on, err := agents.Enabled(ctx, matchedChannel.TenantID); err != nil {
+			return fmt.Errorf("recheck the AI Agents switch: %w", err)
+		} else if !on {
+			return nil
 		}
 		if reconciliationSkillID != "" {
 			skillResult := finishReconciliationSkill(ctx, cfg, reconciliationSkillID)
@@ -3792,23 +3796,23 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 
 		// Handover and work classification may have waited on another model.
-		// Recheck the sender and the ERP data used for this answer before storing or sending it.
-		var sendRecheck channels.SendRecheck
-		if groupEvent {
-			recheck := func(ctx context.Context) (bool, error) {
+		// Recheck that this chat still gets the answer before storing or sending
+		// it: AI Agents on and, in a group, the sender and the ERP data used.
+		sendRecheck := func(ctx context.Context) (bool, error) {
+			if groupEvent {
 				return currentOAGroupReplyAllowed(ctx, *matchedChannel, groupAccess, &permCtx)
 			}
-			allowed, err := recheck(ctx)
-			if err != nil {
-				return fmt.Errorf("recheck Zalo OA group reply: %w", err)
-			}
-			if !allowed {
-				return nil
-			}
-			// A send held up by a token refresh asks the same question again.
-			sendRecheck = recheck
-			ctx = channels.WithSendRecheck(ctx, sendRecheck)
+			return agents.Enabled(ctx, matchedChannel.TenantID)
 		}
+		allowed, err := sendRecheck(ctx)
+		if err != nil {
+			return fmt.Errorf("recheck Zalo OA reply: %w", err)
+		}
+		if !allowed {
+			return nil
+		}
+		// A send held up by a token refresh asks the same question again.
+		ctx = channels.WithSendRecheck(ctx, sendRecheck)
 
 		// Legacy raw history in Astra (see the user message above). The reply
 		// is recorded in chat memory by the adapter when it is sent.

@@ -158,6 +158,12 @@ describe('AgentTaskAnswer', () => {
     await state.send({ decision: 'reject', text: '' })
     expect(mocks.post).toHaveBeenLastCalledWith('/tenants/tenant-1/agent-tasks/child/answer', { decision: 'reject', text: '', approval_id: 'approval-2' })
     expect(wrapper.emitted('notify')?.[1]).toEqual(['at_answer_conflict', 'error'])
+
+    // Still waiting: it can be approved once AI Agents is on again.
+    mocks.post.mockRejectedValueOnce({ response: { status: 409, data: { error: 'ai_agents_off' } } })
+    await state.send({ decision: 'approve', text: '' })
+    expect(wrapper.emitted('notify')?.[2]).toEqual(['ag_off_error', 'error'])
+    expect(wrapper.emitted('answered')).toHaveLength(2)
   })
 
   it('shows approve and reject only to the person who gave the task or the owner', () => {

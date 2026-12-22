@@ -194,7 +194,10 @@ Mỗi công ty có **một công tắc** cho mọi bot, đổi được ở tran
 - **Không cần tắt từng kênh trước.** Hộp xác nhận liệt kê các kênh sẽ dừng. Công tắc riêng của kênh giữ nguyên, nên bật lại là các kênh đó chạy tiếp.
 - **Khi đang tắt thì không bật được bot ở kênh**, không giao được việc mới cho agent: API trả `409 {"error":"ai_agents_off"}` và giao diện nói rõ lý do. Các cài đặt khác của kênh vẫn sửa được.
 - **Màn chạy thử vẫn dùng được khi tắt**, để soạn và thử agent trước khi bật.
-- Các tính năng AI không phải bot (đánh giá chất lượng, phân tích CRM, đọc ảnh, báo đơn...) không phụ thuộc công tắc này, trừ khi chúng gửi tin qua bot của kênh.
+- **Tắt giữa lúc agent đang soạn**: câu trả lời soạn xong không được gửi. Email chờ duyệt không duyệt được khi đang tắt; thao tác trình duyệt đã duyệt thì chờ bật lại mới chạy.
+- **Ai đổi được**: bật cần vai trò Owner hoặc Admin, quyền Sửa AI Agents và quyền Xem AI Engines. Tắt được ở trang Tổng quan với quyền Sửa AI Engines.
+- Các tính năng AI không phải bot (đánh giá chất lượng, phân tích CRM, đọc ảnh...) không phụ thuộc công tắc này.
+- **Tin soạn sẵn không dùng AI vẫn gửi** theo cài đặt của từng tính năng: nhắc việc và báo cáo cho quản lý của Đồng nghiệp, báo đơn Cloudify qua Zalo OA, nhắc nợ quá hạn kèm xác nhận đơn, báo kết quả nhiệm vụ bán hàng cho nhân viên. Báo đơn Cloudify qua Zalo cá nhân dừng theo công tắc này.
 - **Bật lần đầu** khi chưa có agent thì hệ thống tạo **Trợ lý khách hàng** (`tro-ly-khach-hang`) và **Trợ lý nội bộ** (`tro-ly-noi-bo`), cả hai có mọi công cụ, chạy theo flow Langflow của AI Engine và nằm trong Bộ điều phối **Mặc định**.
 
 Trong code, công tắc nằm ở package `agentswitch` (khoá `chatbot_active` trong `app_settings`). Mọi chỗ cần biết bot có được chạy không đều đọc qua package này.
@@ -207,7 +210,7 @@ Trước đây có hai công tắc: "AI Chatbot" (dừng mọi bot) và "Agents 
 |---|---|
 | "AI Chatbot" tắt | Tắt |
 | Bot chạy bằng agent | Bật, không đổi gì |
-| Bot AI Engine đang trả lời | Bật. Đối tượng nào chưa có agent thì agent được tạo từ đúng prompt AI Engine cũ; agent đã có giữ nguyên prompt của nó |
+| Bot AI Engine đang trả lời | Bật. Trong mỗi Bộ điều phối đang gắn với kênh (kể cả Mặc định), đối tượng nào chưa có agent thì được thêm agent tạo từ đúng prompt AI Engine cũ; agent đã có giữ nguyên prompt của nó |
 | Chưa có kênh Zalo nào | Tắt |
 
 ## Trang Agents AI

@@ -82,7 +82,7 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		{TenantID: tenantID, SettingKey: "ai_engine_langflow_flow_id", ValuePlain: "private"},
 		{TenantID: tenantID, SettingKey: "ai_engine_langflow_public_flow_id", ValuePlain: "public"},
 	}
-	agentsOn := true
+	agentsOn, turnOff := true, false
 	approvedCustomer := false
 	audience := agents.AudienceCustomer
 	agentTools := []string{"search_knowledge"}
@@ -158,6 +158,9 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			body = `{"data":{"nodes":[{"id":"Agent-fixture","data":{"node":{"template":{"system_prompt":{}}}}}]}}`
 		case "langflow.test/api/v1/run/public":
 			flowCalls++
+			if turnOff {
+				agentsOn = false
+			}
 			permission := req.Header.Get("X-Langflow-Global-Var-ERP_PERMISSION_TOKEN")
 			scope, err := engine.VerifyPermissionToken(permission, key)
 			if err != nil || scope.TenantID != tenantID || scope.AgentType != agents.TierPublic || !scope.DryRun ||
@@ -426,6 +429,13 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	}
 
 	agentsOn, audience, agentTools = true, agents.AudienceCustomer, []string{"search_knowledge"}
+	// Turned off while the agent writes: the answer is not sent.
+	turnOff = true
+	resetResult()
+	send(question, "user_send_text", true)
+	assertResult(question, "", 1)
+	agentsOn, turnOff = true, false
+
 	t.Run("guest handover requires a lookup receipt", func(t *testing.T) {
 		metadata := channel.Metadata
 		channel.Metadata = strings.TrimSuffix(metadata, "}") + `,"unanswered_handover_enabled":true,"handover_alert_group_id":"fixture-manager"}`

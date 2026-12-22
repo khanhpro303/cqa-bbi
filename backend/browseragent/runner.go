@@ -171,6 +171,8 @@ func (r Runner) Run(ctx context.Context, tenant, id string) error {
 			return nil
 		case errors.Is(err, ErrLeaseLost):
 			return nil
+		case errors.Is(err, agentswitch.ErrOff):
+			return r.hold(ctx, &task)
 		case errors.Is(err, ErrTaskBudget) || errors.Is(err, context.DeadlineExceeded):
 			return r.finish(ctx, &task, "budget_exhausted")
 		default:
@@ -212,7 +214,7 @@ func (r Runner) advance(ctx context.Context, task *models.BrowserTask, model Mod
 			return r.review(ctx, task, "approval_schema_changed")
 		}
 		if _, err := r.resumeApproval(ctx, task, browser, approval); err != nil {
-			if errors.Is(err, ErrLeaseLost) || ctx.Err() != nil {
+			if errors.Is(err, ErrLeaseLost) || errors.Is(err, agentswitch.ErrOff) || ctx.Err() != nil {
 				return err
 			}
 			return r.review(ctx, task, "approval_resume_unavailable")

@@ -127,7 +127,11 @@ async function send(body: { text?: string, decision?: string, budget_usd?: numbe
     emit('notify', t(body.decision === 'approve' ? 'at_approved' : 'at_answered'))
     emit('answered', props.task.id)
   } catch (err) {
-    const status = (err as { response?: { status?: number } })?.response?.status
+    const { status, data } = (err as { response?: { status?: number, data?: { error?: string } } })?.response ?? {}
+    if (data?.error === 'ai_agents_off') {
+      emit('notify', t('ag_off_error'), 'error')
+      return
+    }
     emit('notify', t(status === 409 ? 'at_answer_conflict' : status === 403 ? 'at_approve_owner_only' : 'at_answer_failed'), 'error')
     if (status === 409) emit('answered', props.task.id)
   } finally {

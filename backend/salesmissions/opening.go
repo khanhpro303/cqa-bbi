@@ -529,15 +529,17 @@ func SendOpening(ctx context.Context, tenantID, id string, req OpeningRequest) (
 	actor := ActorManager
 	if text == "" {
 		actor = ActorBot
-		if text, err = writeOpening(ctx, m, contactGroupID(c)); err != nil {
-			return fail(OpeningFailed, "", c.Label(), "AI chưa viết được lời chào", c.Key, err)
-		}
-		if leaksFloor(m, text) {
-			return fail(OpeningFailed, "", c.Label(), "lời chào AI viết có giá sàn nên không gửi", c.Key, errors.New("opening names the floor price"))
-		}
+		text, err = writeOpening(ctx, m, contactGroupID(c))
 	}
-	if err := stopped(); err != nil {
-		return m, err
+	// The agents may have been stopped while one was writing.
+	if off := stopped(); off != nil {
+		return m, off
+	}
+	if err != nil {
+		return fail(OpeningFailed, "", c.Label(), "AI chưa viết được lời chào", c.Key, err)
+	}
+	if actor == ActorBot && leaksFloor(m, text) {
+		return fail(OpeningFailed, "", c.Label(), "lời chào AI viết có giá sàn nên không gửi", c.Key, errors.New("opening names the floor price"))
 	}
 	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()

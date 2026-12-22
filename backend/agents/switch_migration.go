@@ -2,7 +2,6 @@ package agents
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -17,8 +16,8 @@ import (
 const (
 	singleSwitchMigrationKey = "migration_single_ai_agents_switch_v1"
 	// retiredEnabledKey chose between the AI Engine bot and agents while a
-	// tenant had both. Nothing reads it now; the migration leaves it on so
-	// that a release rolled back to that choice still answers with agents.
+	// tenant had both. Nothing reads it now; it is left on so that a release
+	// rolled back to that choice still answers with agents.
 	retiredEnabledKey = "ai_agents_enabled"
 )
 
@@ -53,8 +52,13 @@ func MigrateSingleSwitch(ctx context.Context) error {
 }
 
 func migrateTenantSwitch(tx *gorm.DB, tenantID string) error {
+	// Someone may be using either switch on the release that is stopping.
+	if err := lockTenantForTeamChange(tx, tenantID); err != nil {
+		return err
+	}
 	var rows []models.AppSetting
-	if err := tx.Where("tenant_id = ? AND setting_key IN ?", tenantID, []string{agentswitch.SettingKey, retiredEnabledKey}).Find(&rows).Error; err != nil {
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND setting_key IN ?", tenantID,
+		[]string{agentswitch.SettingKey, retiredEnabledKey}).Find(&rows).Error; err != nil {
 		return err
 	}
 	on, hadAgents := true, false
@@ -72,53 +76,66 @@ func migrateTenantSwitch(tx *gorm.DB, tenantID string) error {
 			return err
 		}
 		if on = chats > 0; on {
-			// In its own savepoint: agents that cannot be made for one tenant
-			// must not stop the release for all. Its chats then stay with
-			// people, and the health check of the channel says why.
-			if err := tx.Transaction(func(tx *gorm.DB) error { return ensureAnsweringTeam(tx, tenantID) }); err != nil {
-				log.Printf("[agents] WARNING tenant %s: its AI Engine bot could not become agents: %v", tenantID, err)
+			if err := ensureAnsweringTeams(tx, tenantID); err != nil {
+				return err
 			}
 		}
 	}
-	if err := agentswitch.Set(tx, tenantID, on); err != nil {
-		return err
-	}
-	retired := models.AppSetting{ID: uuid.NewString(), TenantID: tenantID, SettingKey: retiredEnabledKey, ValuePlain: "true"}
-	if err := tx.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
-		DoUpdates: clause.AssignmentColumns([]string{"value_plain", "updated_at"}),
-	}).Create(&retired).Error; err != nil {
+	if err := StartSwitch(tx, tenantID, on); err != nil {
 		return err
 	}
 	log.Printf("[agents] tenant %s: AI Agents on=%t (answered by agents before: %t)", tenantID, on, hadAgents)
 	return nil
 }
 
-// ensureAnsweringTeam gives the tenant an active default team with an agent
-// for customers and one for staff, adding only what is missing: the AI Engine
-// bot answered both, whatever teams had been prepared for the day agents
-// would be turned on.
-func ensureAnsweringTeam(tx *gorm.DB, tenantID string) error {
-	if err := lockTenantForTeamChange(tx, tenantID); err != nil {
+// StartSwitch stores the switch of a tenant that is new to it, together with
+// the retired one.
+func StartSwitch(tx *gorm.DB, tenantID string, on bool) error {
+	if err := agentswitch.Set(tx, tenantID, on); err != nil {
 		return err
 	}
-	missing := []string{AudienceCustomer, AudienceStaff}
-	var team models.AITeam
-	err := tx.Where("tenant_id = ? AND is_default = ? AND is_active = ? AND kind = ?", tenantID, true, true, "").Order("created_at").Take(&team).Error
-	switch {
-	case err == nil:
+	return tx.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value_plain", "updated_at"}),
+	}).Create(&models.AppSetting{ID: uuid.NewString(), TenantID: tenantID, SettingKey: retiredEnabledKey, ValuePlain: "true"}).Error
+}
+
+// ensureAnsweringTeams gives every team that a chat reaches, the default one
+// and those set on channels, an agent for customers and one for staff, adding
+// only what is missing: the AI Engine bot answered both on every channel,
+// whatever teams had been prepared for the day agents would be turned on.
+// The caller holds the tenant's team lock.
+func ensureAnsweringTeams(tx *gorm.DB, tenantID string) error {
+	onChannels := tx.Session(&gorm.Session{NewDB: true}).Model(&models.Channel{}).Select("ai_team_id").
+		Where("tenant_id = ? AND channel_type IN ? AND ai_team_id IS NOT NULL", tenantID, ChatChannelTypes)
+	var teams []models.AITeam
+	if err := tx.Where("tenant_id = ? AND is_active = ? AND kind = ? AND (is_default = ? OR id IN (?))", tenantID, true, "", true, onChannels).
+		Order("created_at, id").Find(&teams).Error; err != nil {
+		return err
+	}
+	hasDefault := false
+	for _, team := range teams {
+		hasDefault = hasDefault || team.IsDefault
 		members, err := loadMembers(tx, tenantID, team.ID, true)
 		if err != nil {
 			return err
 		}
-		missing = slices.DeleteFunc(missing, func(audience string) bool {
+		missing := slices.DeleteFunc([]string{AudienceCustomer, AudienceStaff}, func(audience string) bool {
 			return slices.ContainsFunc(members, func(a Agent) bool { return a.Serves(audience) })
 		})
-	case !errors.Is(err, gorm.ErrRecordNotFound):
-		return err
+		if len(missing) == 0 {
+			continue
+		}
+		ids, err := firstAgents(tx, tenantID, "", missing)
+		if err != nil {
+			return err
+		}
+		if err := joinTeam(tx, team, "", ids); err != nil {
+			return err
+		}
 	}
-	if len(missing) == 0 {
+	if hasDefault {
 		return nil
 	}
-	return createDefaultTeam(tx, tenantID, "", missing)
+	return createDefaultTeam(tx, tenantID, "")
 }

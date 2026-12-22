@@ -767,18 +767,42 @@ func ensureDefaults(tx *gorm.DB, tenantID, actorID string) (created bool, err er
 	if err := tx.Model(&models.AIAgent{}).Where("tenant_id = ? AND kind = ?", tenantID, "").Count(&count).Error; err != nil || count > 0 {
 		return false, err
 	}
-	return true, createDefaultTeam(tx, tenantID, actorID, []string{AudienceCustomer, AudienceStaff})
+	return true, createDefaultTeam(tx, tenantID, actorID)
 }
 
-// createDefaultTeam puts the tenant's first agent of each audience, made from
-// the AI Engine prompts, into its default team. Every channel without its own
-// team answers through that team. An agent that exists already is turned on
-// and otherwise used as it is. The caller holds the tenant's team lock.
-func createDefaultTeam(tx *gorm.DB, tenantID, actorID string, audiences []string) error {
+// createDefaultTeam puts the tenant's first agent of each audience into its
+// default team. Every channel without its own team answers through that team.
+// The caller holds the tenant's team lock.
+func createDefaultTeam(tx *gorm.DB, tenantID, actorID string) error {
+	ids, err := firstAgents(tx, tenantID, actorID, []string{AudienceCustomer, AudienceStaff})
+	if err != nil {
+		return err
+	}
+	// The tenant may still have its default team (its agents were removed and
+	// deleted). Use that team instead of creating a second one, which would
+	// leave an empty default team answering the channels.
+	var team models.AITeam
+	err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("tenant_id = ? AND is_default = ? AND kind = ?", tenantID, true, "").Order("created_at").First(&team).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		team = models.AITeam{
+			ID: uuid.NewString(), TenantID: tenantID, Name: "Mặc định", DefaultAgentID: ids[0],
+			Options: mustJSON(TeamOptions{}), IsDefault: true, CreatedAt: time.Now(),
+		}
+	} else if err != nil {
+		return err
+	}
+	return joinTeam(tx, team, actorID, ids)
+}
+
+// firstAgents returns the ids of the tenant's first agent of each audience,
+// made from the AI Engine prompts. One that exists already is turned on and
+// otherwise used as it is.
+func firstAgents(tx *gorm.DB, tenantID, actorID string, audiences []string) ([]string, error) {
 	prompts := map[string]string{}
 	var settings []models.AppSetting
 	if err := tx.Where("tenant_id = ? AND setting_key IN ?", tenantID, []string{LegacyPublicPromptKey, LegacyInternalPromptKey}).Find(&settings).Error; err != nil {
-		return err
+		return nil, err
 	}
 	for _, s := range settings {
 		prompts[s.SettingKey] = s.ValuePlain
@@ -801,43 +825,57 @@ func createDefaultTeam(tx *gorm.DB, tenantID, actorID string, audiences []string
 	first = slices.DeleteFunc(first, func(a Agent) bool { return !slices.Contains(audiences, a.Audience) })
 	ids := make([]string, len(first))
 	for i, a := range first {
-		a, err := Normalize(a)
+		row, err := agentRowForKey(tx, tenantID, a.Key, a.Audience)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		var row models.AIAgent
-		err = tx.Select("id").Where("tenant_id = ? AND `key` = ? AND kind = ?", tenantID, a.Key, "").Take(&row).Error
-		switch {
-		case err == nil:
-			err = tx.Model(&row).Update("is_active", true).Error
-		case errors.Is(err, gorm.ErrRecordNotFound):
-			row = models.AIAgent{ID: uuid.NewString(), TenantID: tenantID, UpdatedBy: actorID, CreatedAt: now, UpdatedAt: now}
-			a.ApplyTo(&row)
-			if err = tx.Create(&row).Error; err == nil {
-				err = recordRevision(tx, row, actorID, now)
+		if row.ID != "" {
+			if err := tx.Model(&row).Update("is_active", true).Error; err != nil {
+				return nil, err
 			}
+			ids[i] = row.ID
+			continue
 		}
-		if err != nil {
-			return err
+		a.Key = row.Key
+		if a, err = Normalize(a); err != nil {
+			return nil, err
+		}
+		row = models.AIAgent{ID: uuid.NewString(), TenantID: tenantID, UpdatedBy: actorID, CreatedAt: now, UpdatedAt: now}
+		a.ApplyTo(&row)
+		if err := tx.Create(&row).Error; err != nil {
+			return nil, err
+		}
+		if err := recordRevision(tx, row, actorID, now); err != nil {
+			return nil, err
 		}
 		ids[i] = row.ID
 	}
-	// The tenant may still have its default team (its agents were removed and
-	// deleted). Use that team instead of creating a second one, which would
-	// leave an empty default team answering the channels.
-	var team models.AITeam
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("tenant_id = ? AND is_default = ? AND kind = ?", tenantID, true, "").Order("created_at").First(&team).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		team = models.AITeam{
-			ID: uuid.NewString(), TenantID: tenantID, Name: "Mặc định", DefaultAgentID: ids[0],
-			Options: mustJSON(TeamOptions{}), IsDefault: true, CreatedAt: now,
+	return ids, nil
+}
+
+// agentRowForKey finds the chat agent named key that serves audience. Another
+// agent may hold that key, such as a sales agent (keys are unique across
+// kinds) or one given a new audience: key-2, key-3... are tried then. The row
+// has no ID when no agent exists yet under the key it returns.
+func agentRowForKey(tx *gorm.DB, tenantID, key, audience string) (models.AIAgent, error) {
+	for n, candidate := 2, key; ; n++ {
+		var row models.AIAgent
+		err := tx.Select("id", "kind", "audience").Where("tenant_id = ? AND `key` = ?", tenantID, candidate).Take(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return models.AIAgent{Key: candidate}, nil
 		}
-	} else if err != nil {
-		return err
+		if err != nil || row.Kind == "" && (Agent{Audience: row.Audience}).Serves(audience) {
+			return row, err
+		}
+		candidate = fmt.Sprintf("%s-%d", key, n)
 	}
+}
+
+// joinTeam puts agents at the end of a team, or turns their place in it back
+// on, and turns the team on.
+func joinTeam(tx *gorm.DB, team models.AITeam, actorID string, ids []string) error {
 	var members []models.AITeamMember
-	if err := tx.Where("tenant_id = ? AND team_id = ?", tenantID, team.ID).Find(&members).Error; err != nil {
+	if err := tx.Where("tenant_id = ? AND team_id = ?", team.TenantID, team.ID).Find(&members).Error; err != nil {
 		return err
 	}
 	next, isMember := 0, map[string]bool{}
@@ -848,16 +886,16 @@ func createDefaultTeam(tx *gorm.DB, tenantID, actorID string, audiences []string
 	if !isMember[team.DefaultAgentID] {
 		team.DefaultAgentID = ids[0]
 	}
-	team.IsActive, team.UpdatedBy, team.UpdatedAt = true, actorID, now
+	team.IsActive, team.UpdatedBy, team.UpdatedAt = true, actorID, time.Now()
 	if err := tx.Save(&team).Error; err != nil {
 		return err
 	}
 	for i, id := range ids {
-		member := models.AITeamMember{TeamID: team.ID, AgentID: id, TenantID: tenantID, Position: next + i, Enabled: true}
+		var err error
 		if isMember[id] {
 			err = tx.Model(&models.AITeamMember{}).Where("team_id = ? AND agent_id = ?", team.ID, id).Update("enabled", true).Error
 		} else {
-			err = tx.Create(&member).Error
+			err = tx.Create(&models.AITeamMember{TeamID: team.ID, AgentID: id, TenantID: team.TenantID, Position: next + i, Enabled: true}).Error
 		}
 		if err != nil {
 			return err

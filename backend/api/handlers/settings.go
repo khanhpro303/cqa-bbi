@@ -983,7 +983,12 @@ func SaveSetting(c *gin.Context) {
 		return
 	}
 	if req.Key == agentswitch.SettingKey {
-		if !switchAIAgents(c, agentswitch.On(req.Value)) {
+		on := agentswitch.On(req.Value)
+		if on && !mayTurnAgentsOn(c) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
+			return
+		}
+		if !switchAIAgents(c, on) {
 			return
 		}
 	} else {

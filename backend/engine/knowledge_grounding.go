@@ -26,8 +26,9 @@ func WithKnowledgeGrounding(tenantID, prompt string) string {
 // that its (short) tool list applies.
 const knowledgeOnlyAgentKey = "knowledge-only"
 
-// noAgentKey marks a chat turn that no agent answers (RevokeTools).
-const noAgentKey = "no-agent"
+// noAgentKey marks a chat turn that no agent answers (RevokeTools). It is not
+// a valid agent key, so no configured agent can carry it.
+const noAgentKey = "(no agent)"
 
 // RunsAsAgent reports whether a configured specialist agent answers the turn.
 func (p GroupPermissionContext) RunsAsAgent() bool {

@@ -51,7 +51,7 @@
               hide-details
               density="compact"
               :loading="togglingChatbot"
-              :disabled="togglingChatbot || !authStore.canEdit('ai_engines')"
+              :disabled="togglingChatbot || !canToggleChatbot"
               :aria-label="$t('chatbot_master_label')"
               data-testid="dashboard-agent-switch"
               @update:model-value="v => askToggleChatbot(!!v)"
@@ -456,6 +456,10 @@ const isAdmin = computed(() => {
 
 const canViewChatbot = computed(() => authStore.canView('ai_engines'))
 const chatbotActive = computed(() => chatbotStore.isActive(tenantId.value))
+// Whoever may edit AI Engines can stop the agents. Starting them asks for the
+// same grant as the switch on the AI Agents page.
+const canToggleChatbot = computed(() => authStore.canEdit('ai_engines') &&
+  (chatbotActive.value || (isAdmin.value && authStore.canEdit('ai_agent_management'))))
 const chatbotStatusLoaded = computed(() => chatbotStore.isLoaded(tenantId.value))
 const chatbotStatusLoading = computed(() => chatbotStore.isLoading(tenantId.value))
 const chatbotStatusError = computed(() => chatbotStore.hasError(tenantId.value))
@@ -475,7 +479,7 @@ const confirmChatbot = ref(false)
 const pendingChatbot = ref(false)
 
 function askToggleChatbot(value: boolean) {
-  if (!authStore.canEdit('ai_engines') || value === chatbotActive.value) return
+  if (!canToggleChatbot.value || value === chatbotActive.value) return
   pendingChatbot.value = value
   confirmChatbot.value = true
 }

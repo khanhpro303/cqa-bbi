@@ -85,10 +85,6 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 			return err
 		}
 		p = *current
-		if len(p.Groups) == 0 && p.CustomerCode == "" {
-			// No ERP grant: the case still belongs to the verified customer.
-			p.CustomerCode = identity.Customer.CustomerCode
-		}
 	}
 	attachPersonalZaloComplaintGrant(ctx, &p, req)
 	p.Simulate = g.simulate

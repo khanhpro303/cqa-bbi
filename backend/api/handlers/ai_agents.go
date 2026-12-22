@@ -71,6 +71,14 @@ func SaveAIAgentSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, out)
 }
 
+// mayTurnAgentsOn is the grant that PUT /settings/ai-agents asks for: turning
+// on makes the first agents and lets them answer every chat. Anyone who may
+// edit AI Engines can still stop them, from the Dashboard.
+func mayTurnAgentsOn(c *gin.Context) bool {
+	return middleware.IsTenantManager(c) && middleware.HasTenantPermission(c, models.PermAIAgentManagement, "w") &&
+		middleware.HasTenantPermission(c, models.PermAIEngines, "r")
+}
+
 // switchAIAgents stores the switch and logs who used it; false means the
 // error response is written.
 func switchAIAgents(c *gin.Context, enabled bool) bool {

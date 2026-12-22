@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -89,4 +90,26 @@ func TestAIAgentsSwitchStopsEveryChannelMySQL(t *testing.T) {
 		t.Fatalf("turn off from the Agents page: %d %v", w.Code, out)
 	}
 	status(false)
+}
+
+// A new workspace starts with AI Agents off, stored: an older release would
+// read a missing switch as on.
+func TestNewTenantStartsWithAgentsOffMySQL(t *testing.T) {
+	connectAgentsConsoleMySQL(t)
+	slug := "new-" + pkg.NewUUID()[:8]
+	w, out := agentsTestRequest(t, CreateTenant, http.MethodPost, "", "", "owner", gin.H{"name": "Mới tạo", "slug": slug})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create = %d %v", w.Code, out)
+	}
+	id := out["id"].(string)
+	t.Cleanup(func() {
+		for _, row := range []any{&models.AppSetting{}, &models.UserTenant{}} {
+			db.DB.Where("tenant_id = ?", id).Delete(row)
+		}
+		db.DB.Where("id = ?", id).Delete(&models.Tenant{})
+	})
+	var row models.AppSetting
+	if err := db.DB.Where("tenant_id = ? AND setting_key = ?", id, agentswitch.SettingKey).Take(&row).Error; err != nil || row.ValuePlain != "false" {
+		t.Fatalf("switch of a new workspace = %q, %v", row.ValuePlain, err)
+	}
 }

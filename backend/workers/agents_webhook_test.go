@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -180,7 +181,7 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 				t.Errorf("agent turn permissions = %+v, %v", permissions, err)
 			}
 			body = fmt.Sprintf(`{"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, answer)
-		case "openapi.zalo.me/v3.0/oa/group/message":
+		case "openapi.zalo.me/v3.0/oa/group/message", "openapi.zalo.me/v3.0/oa/message/cs":
 			var reply struct {
 				Message struct{ Text string }
 			}
@@ -199,9 +200,13 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 		LangflowPublicFlowID: "public", ChatbotSessionWelcomeMessage: "Xin chào."}
 	handle := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)
 	message := question
+	direct := false
 	send := func() error {
 		payload := ZaloWebhookPayload{EventName: "user_send_group_text", OAID: "oa", SignatureVerified: true}
 		payload.Sender.ID, payload.Recipient.ID, payload.Message.Text = "sender", group.ZaloGroupID, message
+		if direct {
+			payload.EventName, payload.Recipient.ID = "user_send_text", "oa"
+		}
 		task, err := NewZaloWebhookTask(payload)
 		if err != nil {
 			t.Fatal(err)
@@ -324,6 +329,46 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 		t.Fatalf("turn while AI Agents is off: replies %v, flow calls %d, runs %d, error %v", replies, flowCalls, len(runtime.inputs), err)
 	}
 	agentsEnabled = true
+
+	t.Run("turned off while a private chat is answered", func(t *testing.T) {
+		addr := os.Getenv("TEST_REDIS_ADDR")
+		if addr == "" {
+			t.Skip("TEST_REDIS_ADDR not set")
+		}
+		client := redis.NewClient(&redis.Options{Addr: addr})
+		sessionKey := engine.BuildSessionKey(group.ChannelID, "sender", "")
+		if err := client.Set(t.Context(), sessionKey, "open-session", time.Minute).Err(); err != nil {
+			t.Fatal(err)
+		}
+		everyone := nativeStock
+		everyone.Audience = agents.AudienceAll
+		db.RedisClient, members, direct = client, []models.AIAgent{everyone}, true
+		t.Cleanup(func() {
+			client.Del(context.Background(), sessionKey)
+			_ = client.Close()
+			db.RedisClient, members, direct = nil, []models.AIAgent{nativeStock}, false
+			runtime.onRun, agentsEnabled = nil, true
+		})
+		for _, off := range []bool{false, true} {
+			runtime.onRun = func(context.Context) { agentsEnabled = !off }
+			replies = nil
+			runs := len(runtime.inputs)
+			var want []string
+			if !off {
+				want = []string{runtime.text}
+			}
+			if err := send(); err != nil || len(runtime.inputs) != runs+1 || !slices.Equal(replies, want) {
+				t.Fatalf("turned off meanwhile = %t: replies %v, runs %d, error %v", off, replies, len(runtime.inputs)-runs, err)
+			}
+			if !off {
+				select {
+				case <-usageDone:
+				case <-time.After(3 * time.Second):
+					t.Fatal("private turn usage write did not finish")
+				}
+			}
+		}
+	})
 
 	t.Run("stored variant line choice", func(t *testing.T) {
 		addr := os.Getenv("TEST_REDIS_ADDR")

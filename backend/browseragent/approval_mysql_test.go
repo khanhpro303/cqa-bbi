@@ -14,7 +14,7 @@ import (
 )
 
 func TestApprovalBeforeBrowserDispatchMySQL(t *testing.T) {
-	for _, scenario := range []string{"approve", "reject", "uncertain", "budget"} {
+	for _, scenario := range []string{"approve", "reject", "uncertain", "budget", "agents off"} {
 		t.Run(scenario, func(t *testing.T) {
 			s := mysqlFixture(t)
 			ctx := t.Context()
@@ -24,6 +24,7 @@ func TestApprovalBeforeBrowserDispatchMySQL(t *testing.T) {
 				t.Fatal(err)
 			}
 			var clicks int
+			var turnOff bool
 			var browserLease string
 			browser := fixtureBrowser{tools: []ai.ToolSpec{{Name: "browser_snapshot"}, {Name: "browser_click"}}, invoke: func(name string, _ json.RawMessage) (playwright.Result, error) {
 				if name == "browser_click" {
@@ -31,6 +32,10 @@ func TestApprovalBeforeBrowserDispatchMySQL(t *testing.T) {
 					if scenario == "uncertain" {
 						return playwright.Result{}, errors.New("connection dropped")
 					}
+				}
+				if turnOff {
+					// While the approved page loads.
+					switchAgents(t, s, task.TenantID, false)
 				}
 				page := "- button \"Submit\" [ref=e1]"
 				if clicks > 0 {
@@ -79,6 +84,21 @@ func TestApprovalBeforeBrowserDispatchMySQL(t *testing.T) {
 			}
 			if err := s.Decide(ctx, task.TenantID, task.ID, action.ID, "second", true, time.Now()); !errors.Is(err, ErrApprovalConflict) {
 				t.Fatalf("duplicate approval: %v", err)
+			}
+			if scenario == "agents off" {
+				turnOff = true
+				if err := r.Run(ctx, task.TenantID, task.ID); err != nil {
+					t.Fatal(err)
+				}
+				held, err := s.Get(ctx, task.TenantID, task.ID)
+				if err != nil || held.Status != Queued || clicks != 0 {
+					t.Fatalf("held=%+v clicks=%d err=%v", held, clicks, err)
+				}
+				if kept, err := PendingApproval(held); err != nil || kept.State != "approved" {
+					t.Fatalf("approval while off = %+v, %v", kept, err)
+				}
+				turnOff, browserLease = false, ""
+				switchAgents(t, s, task.TenantID, true)
 			}
 			if err := r.Run(ctx, task.TenantID, task.ID); err != nil {
 				t.Fatal(err)

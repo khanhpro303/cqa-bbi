@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -192,6 +193,10 @@ func (r Runner) resumeApproval(ctx context.Context, task *models.BrowserTask, br
 		current, err := PendingApproval(*t)
 		if err != nil || current.ID != action.ID || current.State != "approved" {
 			return ErrApprovalConflict
+		}
+		// The page took a while to load: the agents may have been stopped.
+		if err := agentswitch.Require(tx, t.TenantID); err != nil {
+			return err
 		}
 		step, err := currentStep(tx, t)
 		if err != nil {

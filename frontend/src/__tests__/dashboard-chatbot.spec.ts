@@ -92,4 +92,26 @@ describe('Dashboard chatbot status lifecycle', () => {
     expect(dialog.props('modelValue')).toBe(false)
     wrapper.unmount()
   })
+
+  it('lets an AI Engines editor stop the agents but not start them', async () => {
+    let active = true
+    mocks.get.mockImplementation(async (url: string) => ({
+      data: url.endsWith('/chatbot/status') ? { active, channels: [] } : {},
+    }))
+    const opens = async (role: string, permissions: Record<string, string>) => {
+      const { wrapper, auth } = mountDashboard()
+      auth.tenantPerms = { role, permissions }
+      await flushPromises()
+      ;(wrapper.vm as any).askToggleChatbot(!active)
+      await flushPromises()
+      const open = wrapper.getComponent(AgentSwitchDialog).props('modelValue')
+      wrapper.unmount()
+      return open
+    }
+    expect(await opens('member', { ai_engines: 'rw' })).toBe(true)
+    active = false
+    expect(await opens('member', { ai_engines: 'rw', ai_agent_management: 'rw' })).toBe(false)
+    expect(await opens('admin', { ai_engines: 'rw' })).toBe(false)
+    expect(await opens('admin', { ai_engines: 'rw', ai_agent_management: 'rw' })).toBe(true)
+  })
 })

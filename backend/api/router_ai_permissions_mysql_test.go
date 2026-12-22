@@ -167,11 +167,15 @@ func TestSensitiveAIPermissionsMySQL(t *testing.T) {
 	call(http.MethodPost, "/crm/groups/group-fixture/erp/endpoints/toggle", "{}", http.StatusForbidden)
 
 	setGrant("admin", `{"ai_engines":"rw"}`)
+	// Editing AI Engines is enough to stop every agent, not to start them.
+	call(http.MethodPut, "/settings", `{"key":"chatbot_active","value":"true"}`, http.StatusForbidden)
+	call(http.MethodPut, "/settings", `{"key":"chatbot_active","value":"false"}`, http.StatusOK)
 	call(http.MethodPatch, "/settings/ai-engines", `{"system_prompt_crm_analysis":"CRM only"}`, http.StatusOK)
 	readSettings(map[string]string{"ai_engine_system_prompt": "workspace-specific prompt", "ai_engine_system_prompt_crm_analysis": "CRM only"})
 	call(http.MethodPut, "/crm/groups/group-fixture/erp/endpoints", "{}", http.StatusBadRequest)
 
-	setGrant("member", `{"ai_engines":"rw","crm":"rw"}`)
+	setGrant("member", `{"ai_engines":"rw","ai_agent_management":"rw","crm":"rw"}`)
+	call(http.MethodPut, "/settings", `{"key":"chatbot_active","value":"true"}`, http.StatusForbidden)
 	call(http.MethodPut, "/crm/groups/group-fixture/erp/endpoints", "{}", http.StatusForbidden)
 	call(http.MethodGet, "/settings/ai/tasks", "", http.StatusForbidden)
 

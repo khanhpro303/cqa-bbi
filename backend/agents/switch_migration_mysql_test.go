@@ -39,6 +39,17 @@ func TestMigrateSingleSwitchMySQL(t *testing.T) {
 	must(t, db.DB.Model(&models.AIAgent{}).Where("tenant_id = ? AND `key` = ?", prepared, LegacyStaffAgentKey).Update("is_active", false).Error)
 	must(t, db.DB.Model(&models.AIAgent{}).Where("tenant_id = ? AND `key` = ?", prepared, LegacyCustomerAgentKey).Update("system_prompt", "Prompt đã soạn").Error)
 
+	// Also prepared: one channel already has its own team, for customers only,
+	// and a sales agent took the key of the first customer agent.
+	assigned, assignedChannels := seedTenant(t, public, internal)
+	_, err = SaveAgent(ctx, assigned, "admin", Agent{Key: LegacyCustomerAgentKey, Name: "Sales", Kind: KindSales, SystemPrompt: "Bán hàng", IsActive: true})
+	must(t, err)
+	debt, err := SaveAgent(ctx, assigned, "admin", Agent{Key: "cong-no", Name: "Công nợ", Audience: AudienceCustomer, SystemPrompt: "Nhắc nợ", IsActive: true})
+	must(t, err)
+	team, err := SaveTeam(ctx, assigned, "admin", TeamInput{Name: "Công nợ", DefaultAgentID: debt.ID, Members: []MemberInput{{AgentID: debt.ID, Enabled: true}}})
+	must(t, err)
+	must(t, SetChannelTeam(ctx, assigned, assignedChannels[0], team.ID))
+
 	// AutoMigrate ran on this database before; let the move run again.
 	reset := func() {
 		must(t, db.DB.Where(&models.DataMigration{Key: singleSwitchMigrationKey}).Delete(&models.DataMigration{}).Error)
@@ -52,7 +63,7 @@ func TestMigrateSingleSwitchMySQL(t *testing.T) {
 		want     bool
 	}{
 		"old bot answering": {oldBot, true}, "bots stopped": {stopped, false}, "agents answering": {withAgents, true},
-		"no chat channel": {noChat, false}, "agents prepared": {prepared, true},
+		"no chat channel": {noChat, false}, "agents prepared": {prepared, true}, "channel with its own team": {assigned, true},
 	} {
 		if on, err := Enabled(ctx, tc.tenantID); err != nil || on != tc.want {
 			t.Errorf("%s: on = %t %v, want %t", name, on, err, tc.want)
@@ -76,6 +87,16 @@ func TestMigrateSingleSwitchMySQL(t *testing.T) {
 		plan, err = PlanTurn(ctx, prepared, preparedChannels[1], tier)
 		if err != nil || plan.AgentKey() != want.key || plan.Selection.Agent.SystemPrompt != want.preparedPrompt {
 			t.Errorf("prepared agents, %s plan = %+v %v", tier, plan, err)
+		}
+	}
+	// The channel's own team keeps its customer agent and now serves staff too.
+	for _, tc := range []struct{ channel, tier, key, prompt string }{
+		{assignedChannels[0], TierPublic, "cong-no", "Nhắc nợ"}, {assignedChannels[0], TierPrivate, LegacyStaffAgentKey, internal},
+		{assignedChannels[1], TierPublic, LegacyCustomerAgentKey + "-2", public}, {assignedChannels[1], TierPrivate, LegacyStaffAgentKey, internal},
+	} {
+		plan, err := PlanTurn(ctx, assigned, tc.channel, tc.tier)
+		if err != nil || plan.AgentKey() != tc.key || plan.Selection.Agent.SystemPrompt != tc.prompt {
+			t.Errorf("channel with its own team, %s = %+v %v, want agent %s", tc.tier, plan, err, tc.key)
 		}
 	}
 	var agents int64

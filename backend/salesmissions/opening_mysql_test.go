@@ -138,11 +138,15 @@ func TestOpeningMySQL(t *testing.T) {
 	// waits for the switch, one a person asked for is given back to them.
 	write, realNow := writeOpening, now
 	now = func() time.Time { return at.Add(24 * time.Hour) } // the chat is quiet
+	var writeErr error
 	writeOpening = func(context.Context, models.SalesMission, string) (string, error) {
 		must(agentswitch.Set(db.DB, tenant, false))
-		return opening, nil
+		return opening, writeErr
 	}
-	for _, auto := range []bool{true, false} {
+	for i, auto := range []bool{true, false, true, false} {
+		if i == 2 {
+			writeErr = errors.New("model stopped too") // not reported as a failed opening
+		}
 		must(agentswitch.Set(db.DB, tenant, true))
 		if !MarkOpening(ctx, tenant, m.ID) {
 			t.Fatal("opening still claimed")
