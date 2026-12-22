@@ -36,6 +36,12 @@
 /* Vuetify has no min-width utility; flex children need it to truncate. */
 .min-w-0 { min-width: 0 !important; }
 
+/* Tabs and steppers: Vuetify hides everything outside the window, which cuts
+   the floating label of an outlined field on the first row. Only a sideways
+   slide needs hiding, so clip that axis alone. Clip makes no scroll container
+   either, so sticky content inside a tab keeps working. */
+.v-window:not(.v-carousel) { overflow: visible; overflow-x: clip; }
+
 /* ---------- Floating card ---------- */
 .cqa-floating {
   font-family: var(--cqa-font);
