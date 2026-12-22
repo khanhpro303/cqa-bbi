@@ -12,7 +12,7 @@
           {{ $t(quickLink ? 'personal_zalo_identity_use_code' : 'personal_zalo_identity_quick_link') }}
         </v-btn>
         <v-btn size="small" variant="text" prepend-icon="mdi-refresh"
-          :loading="loading" :disabled="busy" @click="refresh">
+          :loading="loading" :disabled="busy" @click="refreshAll">
           {{ $t('refresh') }}
         </v-btn>
       </div>
@@ -38,12 +38,49 @@
         <v-alert v-if="conversationError" type="error" variant="tonal" density="compact" class="mb-3">
           {{ $t('personal_zalo_identity_chat_load_error') }}
         </v-alert>
+        <v-alert v-if="notice" type="warning" variant="tonal" density="compact" class="mb-3">
+          {{ $t(notice) }}
+        </v-alert>
+        <div class="identity-choice">
+          <span :id="`${formId}-kind`" class="identity-choice-label">{{ $t('personal_zalo_identity_kind') }}</span>
+          <v-chip-group :model-value="kind" column mandatory selected-class="text-primary" role="group"
+            :aria-labelledby="`${formId}-kind`" :disabled="busy" @update:model-value="selectKind">
+            <v-chip v-for="option in kindOptions" :key="option.value" :value="option.value" size="small" variant="outlined"
+              role="button" :aria-pressed="kind === option.value">
+              {{ option.title }}
+            </v-chip>
+          </v-chip-group>
+        </div>
+        <div class="identity-choice">
+          <span :id="`${formId}-scope`" class="identity-choice-label">{{ $t('personal_zalo_identity_scope') }}</span>
+          <v-chip-group :model-value="scope" column mandatory selected-class="text-primary" role="group"
+            :aria-labelledby="`${formId}-scope`" :disabled="busy" @update:model-value="selectScope">
+            <v-chip v-for="option in contactScopes" :key="option" :value="option" size="small" variant="outlined"
+              role="button" :aria-pressed="scope === option">
+              {{ $t(`personal_zalo_identity_scope_${option}`) }}
+            </v-chip>
+          </v-chip-group>
+        </div>
+        <v-autocomplete v-if="scope === 'group'" :model-value="group" v-model:search="groupSearch" :items="groupOptions"
+          :label="$t('personal_zalo_identity_group')" :no-data-text="$t('personal_zalo_identity_no_group')"
+          density="compact" variant="outlined" hide-details clearable no-filter return-object item-title="name" item-value="id"
+          :disabled="busy" :loading="loadingGroups" class="identity-field identity-group" @update:model-value="selectGroup" />
         <div class="identity-fields">
           <v-autocomplete v-model="conversationId" v-model:search="conversationSearch" :items="conversationOptions"
-            :label="$t('personal_zalo_identity_direct_chat')" :no-data-text="$t('personal_zalo_identity_no_direct_chat')"
+            :label="$t('personal_zalo_identity_direct_chat')" :no-data-text="$t(noPersonText)"
             density="compact" variant="outlined" hide-details clearable no-filter
-            :disabled="busy" :loading="searching" class="identity-field" />
-          <v-autocomplete v-model="targetId" v-model:search="staffSearch" :items="targetOptions" :label="$t('personal_zalo_identity_staff')"
+            :disabled="busy || (scope === 'group' && !group)" :loading="searching" class="identity-field">
+            <template #item="{ props: itemProps, item }">
+              <v-list-item v-bind="itemProps" :title="item.name || item.detail" :subtitle="item.name ? item.detail : undefined">
+                <template #prepend>
+                  <IdentityAvatar class="me-3" style="--avatar-size: 32px" :name="item.name || item.detail" :src="item.avatar"
+                    :customer="kind === 'customer'" />
+                </template>
+              </v-list-item>
+            </template>
+          </v-autocomplete>
+          <v-autocomplete v-model="targetId" v-model:search="staffSearch" :items="targetOptions"
+            :label="$t(kind === 'staff' ? 'personal_zalo_identity_staff' : 'personal_zalo_identity_customer')"
             density="compact" variant="outlined" hide-details :disabled="busy" :loading="loading"
             class="identity-field">
             <template #item="{ props: itemProps, item }">
@@ -59,6 +96,12 @@
             {{ $t('personal_zalo_identity_approve') }}
           </v-btn>
         </div>
+        <p v-if="contactTotal > contactsShown" class="text-caption text-medium-emphasis mt-2">
+          {{ $t('personal_zalo_identity_contacts_more', { shown: contactsShown, total: contactTotal }) }}
+        </p>
+        <v-alert v-if="selectedConversation?.stranger" type="warning" variant="tonal" density="compact" class="mt-3">
+          {{ $t('personal_zalo_identity_stranger') }}
+        </v-alert>
       </form>
       <form v-else class="identity-form" @submit.prevent="issue">
         <div class="identity-fields">
@@ -142,7 +185,7 @@
 
 <script setup lang="ts">
 import { isAxiosError } from 'axios'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import IdentityAvatar from './IdentityAvatar.vue'
@@ -152,9 +195,25 @@ type IdentityOption = { id: string; name: string; avatar?: string; channel_name?
 type IdentityOptions = { staff: IdentityOption[]; customers: IdentityOption[]; pairing_enabled: boolean }
 type DirectConversation = { id: string; name: string; sender_id: string }
 type GroupSender = { sender_id: string; name: string; group_name?: string }
-// A person to link: a synced 1:1 chat ("c:" + id) or a sender seen in a
-// customer group ("g:" + Zalo ID). Staff often only talk in groups.
-type StaffCandidate = { key: string; title: string }
+type ContactSource = 'friend' | 'request_received' | 'request_sent' | 'group_member'
+type Contact = { id: string; name: string; avatar?: string; sources: ContactSource[] }
+type ContactPage = { contacts: Contact[]; total: number; sources: Partial<Record<ContactSource, string>> }
+type ZaloGroup = { id: string; name: string }
+// A person to link: a synced 1:1 chat ("c:" + id), a sender seen in a customer
+// group ("g:" + Zalo ID), or someone the account itself sees on Zalo without
+// any message ("p:" + Zalo ID). evidence is what the server checks again.
+type StaffCandidate = {
+  key: string
+  senderId: string
+  name: string
+  // Tells people with the same name apart: where the account sees them, and the Zalo ID.
+  detail: string
+  avatar?: string
+  stranger?: boolean
+  evidence: Record<string, string>
+}
+const contactScopes = ['all', 'requests', 'friends', 'group'] as const
+type ContactScope = typeof contactScopes[number]
 type IdentityLink = {
   id: string
   kind: IdentityKind
@@ -168,6 +227,7 @@ type IssuedLink = IdentityLink & { verification_command: string; name: string }
 const props = defineProps<{ tenantId: string; channelId: string; accountBound: boolean; channelAllowsPairing: boolean }>()
 const { t, locale } = useI18n()
 const endpoint = computed(() => `/tenants/${props.tenantId}/channels/${props.channelId}/personal-zalo/identity-links`)
+const formId = useId()
 const kind = ref<IdentityKind>('staff')
 const targetId = ref<string | null>(null)
 const options = ref<IdentityOptions>({ staff: [], customers: [], pairing_enabled: false })
@@ -184,6 +244,16 @@ const conversations = ref<StaffCandidate[]>([])
 const searching = ref(false)
 const conversationError = ref(false)
 const conversationRefresh = ref(0)
+const scope = ref<ContactScope>('all')
+const group = ref<ZaloGroup | null>(null)
+const groupSearch = ref('')
+const groupOptions = ref<ZaloGroup[]>([])
+const loadingGroups = ref(false)
+const groupsError = ref(false)
+const contactNotice = ref('')
+const contactTotal = ref(0)
+const contactsShown = ref(0)
+let rereadContacts = false
 const pendingRevoke = ref<IdentityLink | null>(null)
 const loading = ref(false)
 const issuing = ref(false)
@@ -208,9 +278,12 @@ const targetOptions = computed(() => sourceOptions(kind.value).map((person) => (
   person,
 })))
 const conversationOptions = computed(() => conversations.value.map((candidate) => ({
-  title: candidate.title,
+  ...candidate,
+  title: [candidate.name, candidate.detail].filter(Boolean).join(' · '),
   value: candidate.key,
 })))
+const notice = computed(() => scope.value === 'group' && groupsError.value ? 'personal_zalo_identity_contacts_error' : contactNotice.value)
+const noPersonText = computed(() => scope.value === 'all' ? 'personal_zalo_identity_no_direct_chat' : 'personal_zalo_identity_no_contact')
 const selectedConversation = computed(() => conversationOptions.value.find((item) => item.value === conversationId.value))
 const selectedStaff = computed(() => targetOptions.value.find((item) => item.value === targetId.value))
 const canApprove = computed(() => selectedConversation.value && selectedStaff.value &&
@@ -253,14 +326,37 @@ function expiry(value: string) {
 function selectKind(value: IdentityKind) {
   kind.value = value
   targetId.value = null
+  staffSearch.value = ''
+}
+
+function clearPerson() {
+  conversationId.value = null
+  conversationSearch.value = ''
+  conversations.value = []
+}
+
+function selectScope(value: ContactScope) {
+  scope.value = value
+  group.value = null
+  groupSearch.value = ''
+  clearPerson()
+}
+
+function selectGroup(value: ZaloGroup | null) {
+  group.value = value
+  clearPerson()
+}
+
+function refreshAll() {
+  // Only this button asks Zalo again. Everything else can use the recent list.
+  rereadContacts = true
+  return refresh()
 }
 
 function toggleQuickLink() {
   quickLink.value = !quickLink.value
   selectKind('staff')
-  conversationId.value = null
-  conversationSearch.value = ''
-  staffSearch.value = ''
+  selectScope('all')
   approvalNotice.value = null
   error.value = ''
 }
@@ -303,7 +399,7 @@ async function refresh() {
   }
 }
 
-watch([quickLink, conversationSearch, conversationRefresh], ([open, search], previous, onCleanup) => {
+watch([quickLink, conversationSearch, conversationRefresh, scope, group], ([open, search], previous, onCleanup) => {
   searching.value = false
   conversationError.value = false
   if (!open) return
@@ -313,36 +409,29 @@ watch([quickLink, conversationSearch, conversationRefresh], ([open, search], pre
   if (selected && search && !selectedLabel) conversationId.value = null
   if (selectedLabel && !refreshRequested) return
   if (!conversationId.value) conversations.value = []
+  contactNotice.value = ''
+  contactTotal.value = contactsShown.value = 0
+  if (scope.value === 'group' && !group.value) return
 
   const controller = new AbortController()
   searching.value = true
   const timer = setTimeout(async () => {
     try {
-      const request = { params: { q: selectedLabel ? '' : search }, signal: controller.signal }
-      const [direct, groups] = await Promise.allSettled([
-        api.get<DirectConversation[]>(`${endpoint.value}/direct-conversations`, request),
-        api.get<GroupSender[]>(`${endpoint.value}/group-senders`, request),
+      const q = selectedLabel ? '' : search
+      let messaged: StaffCandidate[] = []
+      let contacts: StaffCandidate[] = []
+      const show = () => {
+        if (controller.signal.aborted) return
+        const known = new Set(messaged.map((candidate) => candidate.senderId))
+        const data = [...messaged, ...contacts.filter((candidate) => !known.has(candidate.senderId))]
+        const retained = conversations.value.find((candidate) => candidate.key === conversationId.value)
+        conversations.value = retained && !data.some((candidate) => candidate.key === retained.key) ? [retained, ...data] : data
+      }
+      // Reading Zalo can take seconds. Whoever has written shows up without waiting for it.
+      await Promise.all([
+        scope.value === 'all' && loadMessagedPeople(q, controller.signal).then((people) => { messaged = people; show() }),
+        loadContacts(q, controller.signal).then((people) => { contacts = people; show() }),
       ])
-      if (controller.signal.aborted) return
-      if (direct.status === 'rejected' && groups.status === 'rejected') throw direct.reason
-      const directChats = direct.status === 'fulfilled' ? direct.value.data || [] : []
-      const directSenders = new Set(directChats.map((chat) => chat.sender_id))
-      const data: StaffCandidate[] = [
-        ...directChats.map((chat) => ({
-          key: `c:${chat.id}`,
-          title: chat.name ? `${chat.name} · ${chat.sender_id}` : chat.sender_id,
-        })),
-        ...(groups.status === 'fulfilled' ? groups.value.data || [] : [])
-          .filter((sender) => !directSenders.has(sender.sender_id))
-          .map((sender) => ({
-            key: `g:${sender.sender_id}`,
-            title: [sender.name, sender.group_name ? t('personal_zalo_identity_in_group', { group: sender.group_name }) : '',
-              sender.sender_id].filter(Boolean).join(' · '),
-          })),
-      ]
-      const retained = conversations.value.find((candidate) => candidate.key === conversationId.value)
-      conversations.value = retained && !data.some((candidate) => candidate.key === retained.key) ? [retained, ...data] : data
-      if (direct.status === 'rejected' || groups.status === 'rejected') conversationError.value = true
     } catch {
       if (!controller.signal.aborted) conversationError.value = true
     } finally {
@@ -355,6 +444,105 @@ watch([quickLink, conversationSearch, conversationRefresh], ([open, search], pre
   })
 })
 
+// People with a synced message: 1:1 chats, then senders seen only in groups.
+async function loadMessagedPeople(q: string, signal: AbortSignal): Promise<StaffCandidate[]> {
+  const request = { params: { q }, signal }
+  const [direct, groups] = await Promise.allSettled([
+    api.get<DirectConversation[]>(`${endpoint.value}/direct-conversations`, request),
+    api.get<GroupSender[]>(`${endpoint.value}/group-senders`, request),
+  ])
+  if (signal.aborted) return []
+  if (direct.status === 'rejected' || groups.status === 'rejected') conversationError.value = true
+  const directChats = direct.status === 'fulfilled' ? direct.value.data || [] : []
+  const directSenders = new Set(directChats.map((chat) => chat.sender_id))
+  return [
+    ...directChats.map((chat) => ({
+      key: `c:${chat.id}`,
+      senderId: chat.sender_id,
+      name: chat.name,
+      detail: chat.sender_id,
+      evidence: { conversation_id: chat.id },
+    })),
+    ...(groups.status === 'fulfilled' ? groups.value.data || [] : [])
+      .filter((sender) => !directSenders.has(sender.sender_id))
+      .map((sender) => ({
+        key: `g:${sender.sender_id}`,
+        senderId: sender.sender_id,
+        name: sender.name,
+        detail: [sender.group_name ? t('personal_zalo_identity_in_group', { group: sender.group_name }) : '',
+          sender.sender_id].filter(Boolean).join(' · '),
+        evidence: { group_sender_id: sender.sender_id },
+      })),
+  ]
+}
+
+// People the Zalo account sees on its own. Losing this list only costs a
+// notice: whoever has already written can still be linked.
+async function loadContacts(q: string, signal: AbortSignal): Promise<StaffCandidate[]> {
+  const selectedGroup = group.value
+  try {
+    const { data } = await api.get<ContactPage>(`${endpoint.value}/contacts`, { signal, params: {
+      q,
+      ...(selectedGroup ? { group_id: selectedGroup.id } : scope.value !== 'all' && { scope: scope.value }),
+      ...(rereadContacts && { refresh: true }),
+    } })
+    if (signal.aborted) return []
+    rereadContacts = false
+    const contacts = data.contacts || []
+    contactTotal.value = data.total || 0
+    contactsShown.value = contacts.length
+    const states = Object.values(data.sources || {})
+    if (states.includes('partial')) contactNotice.value = 'personal_zalo_identity_group_partial'
+    if (states.includes('unavailable')) contactNotice.value = 'personal_zalo_identity_contacts_partial'
+    return contacts.map((contact) => {
+      const known = contact.sources.find((source) => source === 'friend' || source === 'group_member')
+      return {
+        key: `p:${contact.id}`,
+        senderId: contact.id,
+        name: contact.name,
+        detail: `${selectedGroup
+          ? t('personal_zalo_identity_in_group', { group: selectedGroup.name })
+          : t(`personal_zalo_identity_source_${known || contact.sources[0]}`)} · ${contact.id}`,
+        avatar: contact.avatar,
+        stranger: !known,
+        evidence: { contact_id: contact.id, ...(selectedGroup && { contact_group_id: selectedGroup.id }) },
+      }
+    })
+  } catch {
+    if (!signal.aborted) {
+      contactNotice.value = selectedGroup ? 'personal_zalo_identity_group_error' : 'personal_zalo_identity_contacts_error'
+    }
+    return []
+  }
+}
+
+watch([scope, groupSearch, conversationRefresh], ([current, search], _previous, onCleanup) => {
+  if (current !== 'group' || (group.value && group.value.name === search)) return
+  const controller = new AbortController()
+  loadingGroups.value = true
+  const timer = setTimeout(async () => {
+    try {
+      const { data } = await api.get<{ items: ZaloGroup[]; status: string }>(
+        `/tenants/${props.tenantId}/channels/${props.channelId}/personal-zalo/groups`,
+        { params: { q: search, limit: 50 }, signal: controller.signal })
+      if (controller.signal.aborted) return
+      groupOptions.value = (data.items || []).map(({ id, name }) => ({ id, name: name || id }))
+      groupsError.value = data.status !== 'ready'
+    } catch {
+      if (controller.signal.aborted) return
+      groupOptions.value = []
+      groupsError.value = true
+    } finally {
+      if (!controller.signal.aborted) loadingGroups.value = false
+    }
+  }, search ? 250 : 0)
+  onCleanup(() => {
+    clearTimeout(timer)
+    controller.abort()
+    loadingGroups.value = false
+  })
+})
+
 watch(staffSearch, (search) => {
   if (quickLink.value && search && selectedStaff.value && selectedStaff.value.title !== search) {
     targetId.value = null
@@ -362,18 +550,15 @@ watch(staffSearch, (search) => {
 })
 
 async function approve() {
-  if (!props.accountBound || !quickLink.value || busy.value || !canApprove.value || !targetId.value) return
+  const person = selectedConversation.value
+  if (!props.accountBound || !quickLink.value || busy.value || !canApprove.value || !person || !targetId.value) return
   approving.value = true
   error.value = ''
   approvalNotice.value = null
-  const name = targetName('staff', targetId.value)
+  const name = targetName(kind.value, targetId.value)
   try {
-    const selected = conversationId.value || ''
-    const source = selected.startsWith('g:')
-      ? { group_sender_id: selected.slice(2) }
-      : { conversation_id: selected.replace(/^c:/, '') }
-    const { data: link } = await api.post<IdentityLink>(`${endpoint.value}/approve-staff`, {
-      ...source,
+    const { data: link } = await api.post<IdentityLink>(`${endpoint.value}/approve-${kind.value}`, {
+      ...person.evidence,
       target_id: targetId.value,
     })
     links.value = [link, ...links.value.filter((existing) => existing.id !== link.id)]
@@ -389,6 +574,9 @@ async function approve() {
       'personal_zalo_identity_conversation_not_found',
       'personal_zalo_identity_target_not_found',
       'personal_zalo_staff_approval_conflict',
+      'personal_zalo_identity_sender_is_staff',
+      'personal_zalo_account_not_connected',
+      'personal_zalo_contacts_unavailable',
     ].includes(code)) {
       error.value = code
     } else {
@@ -504,8 +692,11 @@ onMounted(refresh)
 .identity-description { margin: 12px 0 16px; }
 .identity-form { background: var(--cqa-tint); padding: 16px; border-radius: 12px; }
 .identity-fields { display: grid; align-items: center; grid-template-columns: 1fr 1.5fr auto; gap: 12px; }
+.identity-choice { display: flex; align-items: center; flex-wrap: wrap; gap: 0 10px; margin-bottom: 6px; }
+.identity-choice-label { font-size: .8125rem; color: var(--cqa-muted); min-width: 5.5rem; }
+.identity-group { margin-bottom: 12px; }
 .identity-field { flex: 1 1 14rem; min-width: 0; }
-.identity-fields :deep(.v-field) { background: rgb(var(--v-theme-surface)); }
+.identity-fields :deep(.v-field), .identity-group :deep(.v-field) { background: rgb(var(--v-theme-surface)); }
 .identity-fields :deep(.v-btn) { min-height: 40px; }
 .identity-list { margin: 12px 0 0; padding: 0; }
 .identity-row {
