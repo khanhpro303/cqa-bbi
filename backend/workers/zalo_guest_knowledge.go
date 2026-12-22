@@ -164,13 +164,17 @@ func handleZaloOAGuestKnowledge(
 		if err != nil {
 			return fmt.Errorf("sign OA guest agent scope: %w", err)
 		}
-		prompt = plan.BasePrompt()
+		// The channel's own rules below (handover, waiting for staff) come
+		// after the shared reply rules, so they have the last word.
+		prompt = plan.GuestPrompt(channel.TenantID, false)
 	}
 	// Only advertise the mandatory unresolved-question marker when this
 	// channel has both the capability and a concrete staff destination.
 	if guestHandoverEnabled {
 		prompt = strings.TrimSpace(prompt + "\n\n" + engine.TaskPromptText(channel.TenantID, engine.PromptUnansweredHandover) +
-			"\n\nPhiên khách OA: nếu câu hỏi rõ nhưng tài liệu không đủ căn cứ, chỉ trả đúng marker " + engine.HumanReviewMarker + " trên một dòng; không tự suy đoán.")
+			"\n\nPhiên khách OA: nếu câu hỏi rõ nhưng tài liệu không đủ căn cứ, trả marker " + engine.HumanReviewMarker + " đúng định dạng bàn giao ở trên; không tự suy đoán.")
+	} else if canAnswer {
+		prompt = strings.TrimSpace(prompt + "\n\n" + engine.GuestNoHandoverGuide)
 	}
 	scopeWait, canWaitForStaff := zaloScopeWaitForEvent(queue, channel, creds, models.CRMGroup{}, engine.ZaloGroupAccess{}, payload)
 	if canWaitForStaff {
@@ -231,21 +235,24 @@ func handleZaloOAGuestKnowledge(
 	// A configured guest handover is an explicit channel capability. Consume
 	// the model marker here so it becomes a staff alert and never leaks to the
 	// customer as an internal control token.
-	if reply == engine.HumanReviewMarker && guestHandoverEnabled && engine.HasUnansweredLookup(ctx, &scope) {
+	staffAction, wantsHandover := guestHandoverRequest(reply)
+	if wantsHandover && guestHandoverEnabled && engine.HasUnansweredLookup(ctx, &scope) {
 		alert := engine.HandoverAlert{
-			TenantID:   channel.TenantID,
-			Channel:    channel,
-			ZaloUserID: payload.Sender.ID,
-			Message:    text,
-			Reason:     "Bot đã tra cứu và chưa xác nhận được câu trả lời.",
+			TenantID:    channel.TenantID,
+			Channel:     channel,
+			ZaloUserID:  payload.Sender.ID,
+			Message:     text,
+			Reason:      "Bot đã tra cứu và chưa xác nhận được câu trả lời.",
+			StaffAction: staffAction,
 		}
 		staffAdapter := zalotoken.NewAdapter(channel.ID, creds, cfg.EncryptionKey)
 		staffAdapter.SetSentObserver(nil)
 		delivered, hasDestination := engine.NotifyUnansweredHandover(ctx, staffAdapter, channel,
 			handoverGroupID, "", turnID, alert)
 		reply, imageIDs = unansweredCustomerReply(delivered, hasDestination), nil
-	} else if strings.Contains(reply, engine.HumanReviewMarker) || isUnansweredHandoverAction(reply) {
-		// Malformed or unverified handovers must never expose the internal marker.
+	} else if strings.Contains(reply, engine.HumanReviewMarker) || strings.Contains(reply, engine.ZaloProductRequestPrefix) || isUnansweredHandoverAction(reply) {
+		// Malformed or unverified handovers must never expose the internal
+		// marker or the goods line written for staff.
 		reply, imageIDs = engine.GuestKnowledgeUnavailableReply, nil
 	}
 	waitForStaff := engine.IsZaloScopeWaitReply(reply)
@@ -286,6 +293,23 @@ func handleZaloOAGuestKnowledge(
 		logChatbotAIUsage(channel.TenantID, channel.ID, payload.Sender.ID, "", "public", "", plan.AgentKey(), "", result, text, result.Text)
 	}
 	return nil
+}
+
+// guestHandoverRequest reads the two handover formats the prompt teaches: the
+// marker alone, or the marker and one line with the goods the guest needs
+// (engine.ZaloProductRequestPrefix), which only staff see.
+func guestHandoverRequest(reply string) (staffAction string, ok bool) {
+	marker, action, more := strings.Cut(reply, "\n")
+	if strings.TrimSpace(marker) != engine.HumanReviewMarker {
+		return "", false
+	}
+	if !more {
+		return "", true
+	}
+	if strings.Contains(strings.TrimSpace(action), "\n") {
+		return "", false
+	}
+	return engine.ZaloProductRequestAction(action)
 }
 
 // GuestScopeWaitNeedsStaff distinguishes a request from small talk when the

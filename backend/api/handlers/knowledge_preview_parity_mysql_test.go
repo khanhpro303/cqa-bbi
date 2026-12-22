@@ -105,6 +105,9 @@ func TestKnowledgeChatPreviewUsesOATeamAndKnowledgeScopeMySQL(t *testing.T) {
 	if !strings.Contains(oaRun.SystemPrompt, specialistPrompt) || !strings.Contains(oaRun.SystemPrompt, engine.KnowledgeGroundingPrompt) {
 		t.Fatalf("OA preview did not combine the selected agent's prompt with document grounding")
 	}
+	if !strings.Contains(oaRun.SystemPrompt, engine.TaskPromptText(tenant, engine.PromptZaloFollowUp)) {
+		t.Fatal("OA preview on a native agent lacks the shared reply rules")
+	}
 	scope, err := engine.VerifyPermissionToken(oaRun.PermissionToken, knowledgePreviewTestKey)
 	if err != nil {
 		t.Fatal(err)
