@@ -135,6 +135,13 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 	http.DefaultTransport = stockTestTransport(func(req *http.Request) (*http.Response, error) {
 		var body string
 		switch req.URL.Host + req.URL.Path {
+		case "langflow.test/api/v1/flows/agent-flow":
+			// The flow was saved before the guide tool existed.
+			body = `{"data":{"nodes":[
+				{"id":"Agent-1","data":{"node":{"template":{"system_prompt":{"value":""}}}}},
+				{"id":"MCPTools-1","data":{"node":{"template":{
+					"mcp_server":{"value":{"name":"cqa-erp","config":{"url":"https://cqa.test/mcp/erp/tenant"}}},
+					"tools_metadata":{"value":[{"name":"search_products","tags":["search_products"],"status":true}]}}}}}]}}`
 		case "langflow.test/api/v1/run/agent-flow":
 			flowCalls++
 			var input struct {
@@ -161,6 +168,10 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 			}
 			if prompts == 0 {
 				t.Errorf("no system prompt tweak in %v", input.Tweaks)
+			}
+			mcpNode, _ := input.Tweaks["MCPTools-1"].(map[string]any)
+			if table, cleared := mcpNode["tools_metadata"]; !cleared || table != nil {
+				t.Errorf("the flow's saved tool table still hides the agent's tools: %v", input.Tweaks)
 			}
 			permissions, err := engine.VerifyPermissionToken(req.Header.Get("X-Langflow-Global-Var-ERP_PERMISSION_TOKEN"), key)
 			if err != nil || permissions.AgentType != "public" || permissions.AgentKey != "kho" ||

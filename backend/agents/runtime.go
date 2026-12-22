@@ -38,6 +38,14 @@ func (s Selection) ApplyTo(p *engine.GroupPermissionContext) {
 	}
 }
 
+// ComesWithTurn reports whether name is a tool the harness gives a turn of
+// the agent on tier without it being ticked: the ones ApplyTo signs into the
+// permission token. The ERP MCP server still decides, from that token,
+// whether this turn has it (memory needs a verified staff member).
+func (a Agent) ComesWithTurn(name, tier string) bool {
+	return (name == ToolReadAgentPlaybook && a.GuidesOnDemand()) || (tier == TierPrivate && IsMemoryTool(name))
+}
+
 // Runtime runs one agent turn. The Langflow runtime sends the composed
 // prompt to a Langflow flow; the native runtime (separate work) calls the
 // provider with the agent's tools directly.
