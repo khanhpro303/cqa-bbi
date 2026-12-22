@@ -253,13 +253,17 @@ type PromptPart struct {
 // prompt and its tool rules: the follow-up rules (the stock part only for an
 // agent that can look stock up), the order request rules for one with
 // product or order tools, and the tenant's section rules that apply to the
-// agent. Zalo OA, personal Zalo and the test consoles all build them here,
+// agent. A signed plan (ForGrant) gets the rules about the tools of its
+// grant. Zalo OA, personal Zalo and the test consoles all build them here,
 // so a test turn reads what a real one does. allowQuiet: see
 // engine.ZaloReplyGuide; personalZalo adds the section rules of the
 // personal Zalo section.
 func (p Plan) ReplyGuideParts(tenantID string, allowQuiet, personalZalo bool) []PromptPart {
 	if p.Mode != ModeAgent {
 		return nil
+	}
+	if p.signed != nil {
+		p.Selection.Agent.Tools = p.signed.tools // this copy of the plan only
 	}
 	part := func(key string) PromptPart {
 		prompt, _ := engine.LookupTaskPrompt(key)
@@ -269,7 +273,7 @@ func (p Plan) ReplyGuideParts(tenantID string, allowQuiet, personalZalo bool) []
 		}
 		return PromptPart{Key: key, Title: prompt.Title, Source: source, Tools: tools, Text: strings.TrimSpace(engine.TaskPromptText(tenantID, key))}
 	}
-	onDemand := p.GuidesOnDemand()
+	onDemand := p.readsGuides()
 	inline := func(key string) bool {
 		return p.UsesRule(key) && !(onDemand && slices.Contains(inlineOnlyRules, key))
 	}
@@ -469,31 +473,17 @@ func (p Plan) GuestKnowledgeRules() engine.GuestKnowledgeRules {
 	}
 }
 
-// DocumentsOnly is the plan of a turn signed to search documents and nothing
-// else (engine.GroupPermissionContext.RestrictToKnowledge): the agent keeps
-// only that tool, so rules about its other tools stay out. The turn cannot
-// read guides, so the rules about searching documents go in the prompt.
-func (p Plan) DocumentsOnly() Plan {
-	p = p.WithoutGuideReading()
-	var tools []string
-	if AnswersFromDocuments(p.Selection.Agent) {
-		tools = []string{toolSearchKnowledge}
-	}
-	p.Selection.Agent.Tools = tools
-	p.Selection.Agent.Options.InlineGuides = true
-	return p
-}
-
 // GuestPrompt is what the answering agent adds to the guest rules
-// (engine.PromptGuestKnowledge) on a Zalo OA guest turn: its own prompt, then
-// the shared reply rules every chat reads (ReplyGuideParts), led by the line
-// that keeps them inside the guest rules above. The document test console
-// uses it too, so it shows what a guest turn reads.
-func (p Plan) GuestPrompt(tenantID string, personalZalo bool) string {
-	guide := p.DocumentsOnly().ReplyGuide(tenantID, false, personalZalo)
-	if guide == "" {
-		return p.BasePrompt()
+// (engine.PromptGuestKnowledge) on the turn of an unverified guest signed
+// with g: its own prompt, then the shared reply rules every chat reads
+// (ReplyGuideParts), led by the line that keeps all of it inside the guest
+// rules above. Zalo OA, personal Zalo (live and Internbot drafts) and the
+// document test console all build a guest turn here; each channel adds its own
+// blocks after it.
+func (p Plan) GuestPrompt(g *engine.GroupPermissionContext, allowQuiet bool) string {
+	prompt := joinGuide(p.BasePrompt(), p.ForGrant(g).ReplyGuide(g.TenantID, allowQuiet, g.PersonalZalo))
+	if prompt == "" {
+		return ""
 	}
-	lead := strings.TrimSpace(engine.TaskPromptText(tenantID, engine.PromptPZGuestChannelLead))
-	return strings.TrimSpace(p.BasePrompt() + "\n\n" + strings.TrimSpace(lead+"\n"+guide))
+	return strings.TrimSpace(engine.TaskPromptText(g.TenantID, engine.PromptPZGuestChannelLead)) + "\n" + prompt
 }

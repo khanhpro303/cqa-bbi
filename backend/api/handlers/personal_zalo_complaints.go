@@ -149,31 +149,23 @@ func restrictPersonalZaloGuestTools(p *engine.GroupPermissionContext) {
 	}
 }
 
-func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *config.Config, flow engine.LangflowConfig, req personalZaloChatbotRequest, scope string, complaints bool, plan agents.Plan, memory, handoverGuide string) (engine.LangflowResult, error) {
-	rules := plan.GuestKnowledgeRules()
-	if !complaints && !rules.Knowledge {
-		return engine.RunPersonalZaloGuestKnowledge(ctx, client, flow, cfg.EncryptionKey, req.TenantID, scope, req.Text, "", "", memory, handoverGuide, false, rules)
-	}
-	p := engine.GroupPermissionContext{
-		TenantID: req.TenantID, ChannelID: req.ChannelID, ZaloUserID: req.SenderID, AgentType: "public", PersonalZalo: true,
-	}
-	guide := ""
-	if complaints {
-		attachPersonalZaloComplaintGrant(ctx, &p, req)
-		guide = personalZaloComplaintGuide(ctx, req, "")
-	} else {
+// personalZaloGuestGrant is what an unverified sender's turn may use: public
+// documents and, on a turn that takes complaints, complaint_record (simulated
+// for an Internbot draft).
+func personalZaloGuestGrant(ctx context.Context, req personalZaloChatbotRequest, plan agents.Plan, complaints, draft bool) engine.GroupPermissionContext {
+	if !complaints {
 		// A knowledge-only guest turn may carry a specialist scope, but it
 		// must never gain a write tool from that agent.
-		p.DryRun = true
+		return personalZaloDocumentGrant(req, "public", plan, true)
 	}
+	p := engine.GroupPermissionContext{
+		TenantID: req.TenantID, ChannelID: req.ChannelID, ZaloUserID: req.SenderID, AgentType: "public",
+		PersonalZalo: true, Simulate: draft,
+	}
+	attachPersonalZaloComplaintGrant(ctx, &p, req)
 	plan.Sign(&p)
 	restrictPersonalZaloGuestTools(&p)
-	permission, err := engine.SignPermissionToken(p, cfg.EncryptionKey)
-	if err != nil {
-		return engine.LangflowResult{}, err
-	}
-	return engine.RunPersonalZaloGuestKnowledge(ctx, client, flow, cfg.EncryptionKey, req.TenantID, scope,
-		req.Text, permission, guide, memory, handoverGuide, complaints, rules)
+	return p
 }
 
 func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, state customercases.ComplaintTurn, reply, staffAction string, forceHandover, staffGroup, arrivalAnswered bool,

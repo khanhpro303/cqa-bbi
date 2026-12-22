@@ -40,11 +40,11 @@ func TestGuestKnowledgeWithoutAnEligibleAgentBypassesLangflow(t *testing.T) {
 func TestInternbotGuestDraftWithoutFlowNeedsStaff(t *testing.T) {
 	const text = "Kiểm tra đơn hàng giúp em ạ"
 	rules := GuestKnowledgeRules{Knowledge: true}
-	draft, err := RunPersonalZaloGuestDraft(t.Context(), nil, LangflowConfig{}, "", "", "", text, "", "", "", false, rules)
+	draft, err := RunPersonalZaloGuest(t.Context(), nil, LangflowConfig{}, "", "", "", text, "", "", "", "", false, true, rules)
 	if err != nil || draft.Text != HumanReviewMarker {
 		t.Fatalf("guest draft without a flow got %q, %v", draft.Text, err)
 	}
-	if _, err := RunPersonalZaloGuestKnowledge(t.Context(), nil, LangflowConfig{}, "", "", "", text, "", "", "", "", false, rules); !errors.Is(err, ErrGuestKnowledgeNotConfigured) {
+	if _, err := RunPersonalZaloGuest(t.Context(), nil, LangflowConfig{}, "", "", "", text, "", "", "", "", false, false, rules); !errors.Is(err, ErrGuestKnowledgeNotConfigured) {
 		t.Fatalf("ordinary guest turn got %v, want the agent path", err)
 	}
 }

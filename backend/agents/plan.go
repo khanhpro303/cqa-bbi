@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/vietbui/chat-quality-agent/engine"
 )
@@ -25,26 +26,30 @@ type Plan struct {
 	Selection Selection
 	// Reason is a short note for logs.
 	Reason string
-	// noGuides: the turn cannot read guides (WithoutGuideReading).
-	noGuides bool
+	// signed is what the turn's grant lets the agent use, once it is signed
+	// (ForGrant); nil means all the agent has.
+	signed *signedTools
 }
 
-// WithoutGuideReading is the plan of a turn that cannot read the agent's
-// guides, such as a guest signed to documents only: no guide index, and a
-// section rule every agent follows stays in the prompt even when the AI
-// mapped it to tools. A rule the administrator gated by tools is about
-// tools the turn does not have, so it stays out as before.
-func (p Plan) WithoutGuideReading() Plan {
-	p.noGuides = true
-	return p
+// signedTools is the part of a turn's grant the reply rules follow.
+type signedTools struct {
+	tools []string
+	// guides: the turn can read the agent's guides.
+	guides bool
 }
 
-// ForGrant is the plan as the signed grant g lets the turn use it: a grant
-// that cannot read guides (engine.GroupPermissionContext.RestrictToKnowledge
-// clears the guide grant) gets WithoutGuideReading.
+// ForGrant is the plan as the signed grant g lets the turn use it. A grant
+// narrowed after Sign, such as a guest's
+// (engine.GroupPermissionContext.RestrictToKnowledge), has fewer tools than
+// the agent and reads no guides: the reply rules (ReplyGuideParts) then are
+// those about the signed tools, in the prompt itself. The agent keeps its
+// tools for everything else the plan answers (Allows, UsesRule).
 func (p Plan) ForGrant(g *engine.GroupPermissionContext) Plan {
-	if p.GuidesOnDemand() && (g == nil || g.AgentGuideID == "") {
-		return p.WithoutGuideReading()
+	p.signed = &signedTools{guides: g.AgentGuideID != ""}
+	for _, tool := range p.Selection.Agent.Tools {
+		if slices.Contains(g.AgentTools, tool) {
+			p.signed.tools = append(p.signed.tools, tool)
+		}
 	}
 	return p
 }

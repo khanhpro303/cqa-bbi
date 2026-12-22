@@ -2652,7 +2652,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if groupAccess.Internal {
 			permCtx.RestrictToKnowledge()
 		}
-		// The prompt lists guides only when the grant can read them.
+		// The reply rules follow the tools and guides the turn was signed with.
 		agentPlan = agentPlan.ForGrant(&permCtx)
 		if payload.SignatureVerified && engine.IncomingStockToolAllowed(&permCtx) {
 			permCtx.ArrivalAttemptID = uuid.NewString()

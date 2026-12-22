@@ -165,7 +165,7 @@ func runKnowledgePreview(ctx context.Context, cfg *config.Config, client *engine
 		if !engine.RunsWithoutLangflow(runner) && (flow.PublicFlowIDSource != engine.LangflowSourceTenant || strings.EqualFold(flow.PublicFlowID, flow.FlowID)) {
 			return "", errAgentConsoleFlow
 		}
-		result, err := engine.PreviewOAGuestKnowledge(ctx, runner, flow, cfg.EncryptionKey, tenantID, sessionID, question, permission, plan.GuestPrompt(tenantID, scope.PersonalZalo), plan.GuestKnowledgeRules())
+		result, err := engine.PreviewOAGuestKnowledge(ctx, runner, flow, cfg.EncryptionKey, tenantID, sessionID, question, permission, plan.GuestPrompt(&scope, false), plan.GuestKnowledgeRules())
 		return result.Text, err
 	}
 

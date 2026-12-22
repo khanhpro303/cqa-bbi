@@ -212,8 +212,9 @@ func internbotPreviewOrderTools(plan agents.Plan, listed []erpMCPTool) []string 
 	return tools
 }
 
-// internbotGuestAudience follows the guest draft (engine.RunPersonalZaloGuestDraft):
-// a knowledge preview token, no complaint permission, and a dry-run agent scope.
+// internbotGuestAudience follows the guest draft that answers from documents
+// (engine.RunPersonalZaloGuest): a knowledge preview token and a dry-run agent
+// scope. A draft that takes a complaint simulates it, which is not listed here.
 func internbotGuestAudience(tenantID string, flow engine.LangflowConfig, plan agents.Plan) internbotAudience {
 	if plan.Mode != agents.ModeAgent {
 		return internbotAudience{Status: internbotNoAgent, Tools: []string{}, Agents: []string{}}
