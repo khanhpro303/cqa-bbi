@@ -133,3 +133,23 @@ export interface BulkDelete {
   count: number
   more?: boolean
 }
+
+// What POST .../agent-sessions/review answers (backend/agentreview).
+export interface ReviewRule {
+  title: string
+  text: string
+}
+
+export interface ReviewFinding {
+  cause: string
+  title: string
+  detail: string
+  fix: string
+  runs: string[]
+  rule?: ReviewRule
+}
+
+export interface ReviewReport {
+  summary: string
+  findings: ReviewFinding[]
+}

@@ -114,8 +114,8 @@ jobs:
         env:
           CQA_TEST_MYSQL_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/cqa_dropship_test?parseTime=true&loc=UTC&charset=utf8mb4
         run: >-
-          go test -p 1 ./agentsession ./agents/native ./api/handlers
-          -run 'Test(Recorded.*MySQL|StaleRunReadsInterruptedAndPrunesMySQL|NativeTurnRecordsItsSessionMySQL|ERPMCPRecordsToolCallsInTheTurnSessionMySQL|ERPMCPRecordsArtifactsMySQL|BrowserTasksReadAsAgentSessionsMySQL|AgentSessionsPageAcrossProvidersOnTiesMySQL|BrowserTasksDeleteAndPruneMySQL|AgentSessionsDeleteRoutesMySQL)$' -count=1
+          go test -p 1 ./agentsession ./agents ./agents/native ./api/handlers
+          -run 'Test(Recorded.*MySQL|StaleRunReadsInterruptedAndPrunesMySQL|NativeTurnRecordsItsSessionMySQL|ERPMCPRecordsToolCallsInTheTurnSessionMySQL|ERPMCPRecordsArtifactsMySQL|BrowserTasksReadAsAgentSessionsMySQL|AgentSessionsPageAcrossProvidersOnTiesMySQL|BrowserTasksDeleteAndPruneMySQL|AgentSessionsDeleteRoutesMySQL|AgentSessionReviewMySQL|SectionRulesMySQL)$' -count=1
       - name: Verify agent tasks (multi-agent) against MySQL
         working-directory: backend
         env:

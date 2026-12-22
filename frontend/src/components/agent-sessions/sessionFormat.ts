@@ -21,6 +21,12 @@ export function isActive(session: Pick<AgentSession, 'status'>): boolean {
   return ACTIVE_STATUSES.has(session.status)
 }
 
+// The AI reviews recorded agent turns that have ended (agentreview.Reviewable);
+// a browser task has steps of its own kind.
+export function reviewable(session: Pick<AgentSession, 'id' | 'status'>): boolean {
+  return session.id.startsWith('run:') && !isActive(session)
+}
+
 // "lookup_order" -> "Lookup order"
 export function humanize(code: string): string {
   const text = String(code || '').replace(/[_-]+/g, ' ').trim()

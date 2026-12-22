@@ -149,7 +149,18 @@ func (p Plan) sectionRuleIsGuide(rule engine.TaskPromptRule) bool {
 // A playbook or rule whose AI tool mapping is stale (a tool or its
 // description changed) is mapped again in the background.
 func (p Plan) Guides(tenantID string, personalZalo bool) []Guide {
-	if !p.GuidesOnDemand() || p.noGuides {
+	if !p.readsGuides() {
+		return nil
+	}
+	return p.guidesOf(tenantID, p.sectionRules(tenantID, personalZalo))
+}
+
+func (p Plan) readsGuides() bool { return p.GuidesOnDemand() && !p.noGuides }
+
+// guidesOf is Guides with the turn's section rules already read (the prompt
+// needs them too: one turn reads them once).
+func (p Plan) guidesOf(tenantID string, rules []engine.TaskPromptRule) []Guide {
+	if !p.readsGuides() {
 		return nil
 	}
 	var out []Guide
@@ -170,7 +181,6 @@ func (p Plan) Guides(tenantID string, personalZalo bool) []Guide {
 		}
 		out = append(out, Guide{Key: b.key, Summary: info.Title, JITTools: jit, render: render})
 	}
-	rules := p.sectionRules(tenantID, personalZalo)
 	for _, rule := range rules {
 		if !p.sectionRuleIsGuide(rule) {
 			continue // it stays in the prompt (ReplyGuideParts)

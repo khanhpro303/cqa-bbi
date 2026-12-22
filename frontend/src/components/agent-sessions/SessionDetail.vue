@@ -14,6 +14,17 @@
         <v-spacer />
         <v-btn icon="mdi-refresh" variant="text" size="small" :loading="loading" :aria-label="$t('as_refresh')" @click="$emit('refresh')" />
         <v-btn
+          v-if="canReview && reviewable(session)"
+          size="small"
+          variant="text"
+          color="primary"
+          prepend-icon="mdi-creation-outline"
+          data-testid="session-review"
+          @click="$emit('review')"
+        >
+          {{ $t('as_review_one') }}
+        </v-btn>
+        <v-btn
           v-if="session.deletable"
           icon="mdi-delete-outline"
           variant="text"
@@ -187,7 +198,7 @@ import { artifactIcon, artifactOfEvent } from '../artifacts/artifactKinds'
 import type { AgentSession, SessionAction, SessionEvent, SessionPlanItem } from './types'
 import {
   errorLabel, formatCost, formatNumber, formatTime, isActive, livePlan, personKind, personName, planProgress, pretty,
-  runtimeLabel, sessionDuration, sourceMeta, statusMeta, toolLabel, totalTokens, workLink, workMeta,
+  reviewable, runtimeLabel, sessionDuration, sourceMeta, statusMeta, toolLabel, totalTokens, workLink, workMeta,
   type Translator,
 } from './sessionFormat'
 
@@ -199,6 +210,7 @@ const props = defineProps<{
   locale: string
   loading?: boolean
   acting?: string
+  canReview?: boolean
 }>()
 defineEmits<{
   (event: 'act', action: SessionAction, note: string): void
@@ -206,6 +218,7 @@ defineEmits<{
   (event: 'refresh'): void
   (event: 'back'): void
   (event: 'delete'): void
+  (event: 'review'): void
 }>()
 
 const notes = reactive<Record<string, string>>({})

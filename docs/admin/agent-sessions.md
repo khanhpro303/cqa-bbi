@@ -48,6 +48,38 @@ trình duyệt" cũ; link cũ `?tab=browser-tasks` vẫn mở đúng tab mới.
 - Trang tự làm mới khi có phiên mới (tín hiệu `agent_sessions_updated`) và đọc
   lại mỗi 5 giây khi còn phiên đang chạy.
 
+## AI soát phiên
+
+Bấm **AI soát phiên**, chọn tối đa 10 phiên rồi bấm **AI soát** (hoặc bấm
+**AI soát phiên này** trong chi tiết). AI của tenant đọc các bước agent đã làm
+cùng vai trò, hướng dẫn, quy tắc và công cụ agent đang có, rồi trả về: nguyên
+nhân, bằng chứng (phiên nào), việc nên làm, và một quy tắc gợi ý khi đúng là
+thiếu cách làm. Nên chọn cả phiên tốt và phiên chưa tốt cùng loại việc.
+
+- Không lưu kết quả, không sửa vai trò hay quy tắc của agent, không gửi tin,
+  không chạy lại lượt chat. Như khi mở xem trước prompt hoặc khi có tin chat,
+  cẩm nang có danh sách công cụ đã cũ được AI ghép lại công cụ ở nền. Quản lý tự
+  chép quy tắc sang **AI Engines → Prompt tác vụ** nếu đồng ý.
+- AI được yêu cầu chọn cách sửa nhỏ nhất: sửa hay rút gọn quy tắc cũ trước khi
+  thêm quy tắc mới; gốc ở công cụ hay tài liệu thì nói đúng chỗ đó. Không thấy
+  gì cần sửa là kết quả hợp lệ.
+- AI đọc trang bị của agent đúng như màn hình xem trước prompt
+  (`buildPromptPreview`), kèm vai trò của đội đang trả lời kênh đó. Đây là cấu
+  hình hiện tại chứ không phải lúc phiên chạy.
+- Tên, mã khách, tên nhóm gắn với phiên, số điện thoại và mọi dãy từ 9 chữ số
+  được che trước khi gửi cho AI. Tên trùng từ thông thường ("Anh", "Hàng") chỉ
+  được che khi đi sau lời xưng hô hoặc trước "ơi". Không che được tên người khác
+  nằm trong nội dung tin, và tên một chữ viết thường (ví dụ "lan"). Quy tắc gợi
+  ý còn dính thông tin đã che thì bị bỏ.
+- Nhận định không dẫn được phiên nào trong các phiên đã chọn thì bị bỏ.
+- Prompt sửa được ở AI Engines (**Agents: AI soát phiên agent**), model chọn ở tab
+  **Model tác vụ**, chi phí ghi vào nhật ký chi phí theo tác vụ `agent_run_review`.
+- Chỉ dùng API key AI của chính tenant, không dùng key chung của máy chủ.
+- Chỉ soát phiên chat, console và việc giao đã xong; không soát tác vụ trình duyệt.
+- Cần quyền ghi `ai_agent_management` và quyền đọc `ai_engines`, tối đa 6 lần mỗi
+  phút một người; phiên nào người dùng không xem được thì không soát được. Mỗi
+  lần soát ghi nhật ký hoạt động (`agent_sessions.review`).
+
 ## Lưu trữ và xóa
 
 - Lưu 2 tầng, dọn mỗi giờ (lần đầu 1 phút sau khi khởi động):
@@ -79,6 +111,10 @@ trình duyệt" cũ; link cũ `?tab=browser-tasks` vẫn mở đúng tab mới.
   trả `{sessions, next, sources}`. `state`: `active`, `attention`, `done`, `failed`.
 - `GET /api/v1/tenants/:id/agent-sessions/:sessionId` trả `{session, events}`.
   `sessionId` có dạng `run:<id>` hoặc `browser:<taskId>`.
+- `POST /api/v1/tenants/:id/agent-sessions/review` body `{ids}` (tối đa 10) trả
+  `{summary, findings: [{cause, title, detail, fix, runs, rule}]}`. 409
+  `agent_session_not_reviewable` khi có phiên chưa xong hoặc tác vụ trình duyệt, 409 `ai_not_configured` khi chưa
+  có model, 502 `ai_review_failed` khi AI không trả lời được.
 - `DELETE /api/v1/tenants/:id/agent-sessions/:sessionId`: xóa 1 phiên. 404 khi
   không thấy, 409 `agent_session_not_deletable` khi phiên đang chạy hoặc thiếu quyền.
 - `POST /api/v1/tenants/:id/agent-sessions/delete` body `{ids}` (tối đa 200) trả

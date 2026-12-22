@@ -3,11 +3,14 @@ package agents
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"gorm.io/gorm"
 )
 
 // Section rules: saved under a section with an optional tool gate, added to
@@ -66,6 +69,24 @@ func TestSectionRulesMySQL(t *testing.T) {
 	if g := onDemand.ReplyGuide(tenantID, false, false); has(g, sales) || !has(g, everyone) ||
 		!strings.Contains(g, "- "+sectionGuideKey(sales.ID)+": "+sales.Title) {
 		t.Fatalf("on-demand sales agent: %s", g)
+	}
+	// Building the prompt reads the section rules once, for the rules and
+	// for the guide index.
+	reads := 0
+	const counter = "test:count_section_rules"
+	if err := db.DB.Callback().Query().After("gorm:query").Register(counter, func(tx *gorm.DB) {
+		if tx.Statement.Table == "app_settings" && strings.Contains(fmt.Sprint(tx.Statement.Vars...), "ai-task-rule:@") {
+			reads++
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	onDemand.ReplyGuide(tenantID, false, false)
+	if err := db.DB.Callback().Query().Remove(counter); err != nil {
+		t.Fatal(err)
+	}
+	if reads != 1 {
+		t.Fatalf("section rules read %d times for one prompt", reads)
 	}
 	guides := onDemand.Guides(tenantID, false)
 	if i := slices.IndexFunc(guides, func(g Guide) bool { return g.Key == sectionGuideKey(sales.ID) }); i < 0 ||

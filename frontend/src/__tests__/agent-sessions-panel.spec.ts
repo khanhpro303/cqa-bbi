@@ -6,6 +6,7 @@ import AgentSessionsPanel from '../components/agent-sessions/AgentSessionsPanel.
 import SessionTimeline from '../components/agent-sessions/SessionTimeline.vue'
 import SessionDetail from '../components/agent-sessions/SessionDetail.vue'
 import SessionRetentionDialog from '../components/agent-sessions/SessionRetentionDialog.vue'
+import SessionReviewDialog from '../components/agent-sessions/SessionReviewDialog.vue'
 import SessionDeleteMatchingDialog from '../components/agent-sessions/SessionDeleteMatchingDialog.vue'
 import AIAgents from '../views/AIAgents.vue'
 import { useAuthStore } from '../stores/auth'
@@ -81,7 +82,7 @@ function page(sessions: AgentSession[], next: unknown = null) {
   return { data: { sessions, next, sources: [{ key: 'chat' }, { key: 'console' }, { key: 'browser', can_create: true }] } }
 }
 
-const mountOptions = { props: { tenantId: 'tenant-1', agents: [agent] as any[], canEdit: true }, global }
+const mountOptions = { props: { tenantId: 'tenant-1', agents: [agent] as any[], canEdit: true, canReview: true }, global }
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -303,7 +304,7 @@ describe('Agent sessions panel', () => {
     await flushPromises()
     const vm = wrapper.vm as any
 
-    vm.startSelect()
+    vm.startSelect('delete')
     await flushPromises()
     await wrapper.find('[data-testid="session-run:live"]').trigger('click')
     expect(vm.selected).toEqual([])
@@ -320,6 +321,60 @@ describe('Agent sessions panel', () => {
     expect(vm.sessions.map((row: AgentSession) => row.id)).toEqual(['browser:t2', 'run:live'])
     expect(vm.confirmIds).toEqual([])
     wrapper.unmount()
+  })
+
+  it('sends the picked sessions to the AI review and opens one it cites', async () => {
+    // Seen but not the viewer's to delete: it can still be reviewed.
+    const first = session({ id: 'run:first', deletable: false })
+    const second = session({ id: 'run:second', deletable: true })
+    const live = session({ id: 'run:live', status: 'running' })
+    mocks.get.mockResolvedValue(page([first, live, browserSession]))
+    const wrapper = shallowMount(AgentSessionsPanel, mountOptions)
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await wrapper.find('[data-testid="sessions-review-mode"]').trigger('click')
+    expect(wrapper.find('[data-testid="sessions-delete-selected"]').exists()).toBe(false)
+    await wrapper.find('[data-testid="session-run:live"]').trigger('click')
+    await wrapper.find('[data-testid="session-browser:task-1"]').trigger('click')
+    expect(vm.selected).toEqual([])
+    await wrapper.find('[data-testid="session-run:first"]').trigger('click')
+
+    // A search takes the first pick off the list; it stays picked.
+    mocks.get.mockResolvedValue(page([second]))
+    vm.filters.q = 'second'
+    await vi.advanceTimersByTimeAsync(400)
+    await flushPromises()
+    // "Select all" adds the rows shown, and pressed again takes only them off.
+    const all = wrapper.find('[data-testid="sessions-select-all"]')
+    await all.trigger('click')
+    expect(vm.selected).toEqual(['run:first', 'run:second'])
+    await all.trigger('click')
+    expect(vm.selected).toEqual(['run:first'])
+    await wrapper.find('[data-testid="session-run:second"]').trigger('click')
+    await wrapper.find('[data-testid="sessions-review-selected"]').trigger('click')
+    const dialog = wrapper.findComponent(SessionReviewDialog)
+    expect(dialog.props('modelValue')).toBe(true)
+    expect((dialog.props('sessions') as AgentSession[]).map(row => row.id)).toEqual(['run:first', 'run:second'])
+
+    mocks.get.mockResolvedValue({ data: { session: second, events: [] } })
+    dialog.vm.$emit('open', 'run:second')
+    await flushPromises()
+    expect(vm.selecting).toBe(false)
+    expect(vm.selectedId).toBe('run:second')
+
+    vm.reviewDialog = false
+    vm.askReview([])
+    vm.askReview(Array.from({ length: 11 }, () => first))
+    expect(vm.reviewDialog).toBe(false)
+    wrapper.unmount()
+
+    // Without the right to read the AI Engine rules there is no review.
+    mocks.get.mockResolvedValue(page([first]))
+    const editor = shallowMount(AgentSessionsPanel, { props: { ...mountOptions.props, canReview: false }, global })
+    await flushPromises()
+    expect(editor.find('[data-testid="sessions-review-mode"]').exists()).toBe(false)
+    expect(editor.findComponent(SessionReviewDialog).exists()).toBe(false)
+    editor.unmount()
   })
 
   it('deletes the open session from its detail and closes it', async () => {
@@ -535,5 +590,54 @@ describe('AI Agents sessions tab', () => {
     await flushPromises()
     expect(member.find('[data-testid="tab-sessions"]').exists()).toBe(false)
     member.unmount()
+  })
+})
+
+describe('AI review of sessions', () => {
+  const picked = [session({ id: 'run:a', title: 'Hỏi tồn FF901' }), session({ id: 'run:b' })]
+  const props = { modelValue: true, tenantId: 'tenant-1', sessions: picked, canEditRules: true }
+
+  it('shows causes, cited sessions and a rule to copy', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    mocks.post.mockResolvedValueOnce({ data: { summary: 'Thiếu quy tắc.', findings: [
+      { cause: 'rule_missing', title: 'Không hỏi lại', detail: 'd', fix: 'f', runs: ['run:a'], rule: { title: 'Hỏi lại', text: 'Thiếu mã thì hỏi.' } },
+    ] } })
+    const wrapper = shallowMount(SessionReviewDialog, { props, global })
+    await flushPromises()
+    expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/agent-sessions/review', { ids: ['run:a', 'run:b'] }, expect.objectContaining({ timeout: 270000 }))
+    expect(wrapper.find('[data-testid="session-review-finding-0"]').text()).toContain('Hỏi tồn FF901')
+    expect(wrapper.find('[data-testid="session-review-rules-link"]').exists()).toBe(true)
+    await wrapper.find('[data-testid="session-review-copy-0"]').trigger('click')
+    expect(writeText).toHaveBeenCalledWith('Hỏi lại\nThiếu mã thì hỏi.')
+    ;(wrapper.vm as any).open('run:a')
+    expect(wrapper.emitted('open')).toEqual([['run:a']])
+    expect(wrapper.emitted('update:modelValue')).toEqual([[false]])
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('says when nothing needs fixing, and when the AI failed', async () => {
+    mocks.post.mockResolvedValueOnce({ data: { summary: '', findings: [] } })
+    const wrapper = shallowMount(SessionReviewDialog, { props, global })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="session-review-none"]').exists()).toBe(true)
+    mocks.post.mockRejectedValueOnce({ response: { status: 502, data: { error: 'ai_review_failed' } } })
+    await (wrapper.vm as any).review()
+    expect((wrapper.vm as any).error).toBe('as_review_failed')
+    wrapper.unmount()
+  })
+
+  it('drops an answer that arrives after the dialog closed', async () => {
+    let answer: (value: unknown) => void = () => {}
+    mocks.post.mockReturnValueOnce(new Promise(resolve => { answer = resolve }))
+    const wrapper = shallowMount(SessionReviewDialog, { props, global })
+    const signal = mocks.post.mock.calls[0][2].signal as AbortSignal
+    await wrapper.setProps({ modelValue: false })
+    expect(signal.aborted).toBe(true)
+    answer({ data: { summary: 'muộn', findings: [] } })
+    await flushPromises()
+    expect((wrapper.vm as any).report).toBe(null)
+    wrapper.unmount()
   })
 })
