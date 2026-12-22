@@ -145,20 +145,41 @@ func TestReviewRetriesOnce(t *testing.T) {
 	}
 }
 
-// A name is hidden however it is written, short ones too, and an ordinary
-// lower-case word that looks like it is not.
+// A name is hidden however it is written, short ones too. One that is also an
+// ordinary word is hidden only where someone is called by it.
 func TestMaskNames(t *testing.T) {
-	person := func(name string) masker {
-		return newMasker([]Run{{Session: agentsession.Session{Requester: &agentsession.Person{Name: name}}}})
-	}
+	setup := &Setup{Parts: []agents.PromptPart{{Text: "Chỉ hứa điều an toàn. Kho bán hàng báo hàng về thì nhắn anh/chị."}}}
 	for _, tc := range []struct{ name, text, want string }{
-		{"An", "Chị An, AN ơi, an toàn không?", "Chị [khách], [khách] ơi, an toàn không?"},
-		{"lan", "Lan và LAN hỏi hàng lan can", "[khách] và [khách] hỏi hàng lan can"},
-		{"Trần Thị Đào", "TRẦN  THỊ ĐÀO, chị Đào, Đàoo", "[khách], chị [khách], Đàoo"},
+		{"An", "Chị An, AN ơi, An toàn không? an toàn.", "Chị [khách], [khách] ơi, An toàn không? an toàn."},
+		{"khôi", "Khôi và KHÔI hỏi", "[khách] và [khách] hỏi"},
+		{"Trần Thị Đào", "TRẦN  THỊ ĐÀO, Đào hỏi, chị Đào, Đàoo", "[khách], [khách] hỏi, chị [khách], Đàoo"},
+		{"Lê Văn Anh", "Anh/chị cần size nào? Quý Anh/Chị, lê văn anh, anh Anh, nhanh Anh", "Anh/chị cần size nào? Quý Anh/Chị, [khách], anh [khách], nhanh Anh"},
+		{"Hàng", "Hàng mới về, bạn hàng. Cô Hàng hỏi hàng", "Hàng mới về, bạn hàng. Cô [khách] hỏi hàng"},
+		{"Bán hàng", "Bán hàng qua Zalo, nhóm Bán hàng", "Bán hàng qua Zalo, nhóm [khách]"},
 		{"", "Không có ai", "Không có ai"},
 	} {
-		if got := person(tc.name).mask(tc.text); got != tc.want {
+		run := Run{Setup: setup, Session: agentsession.Session{Requester: &agentsession.Person{Name: tc.name}}}
+		if got := newMasker([]Run{run}).mask(tc.text); got != tc.want {
 			t.Errorf("%s: %q", tc.name, got)
+		}
+	}
+	// The app's own instructions say "anh/chị": no setup is needed for that.
+	run := Run{Session: agentsession.Session{Requester: &agentsession.Person{Name: "Lê Văn Anh"}}}
+	if got := newMasker([]Run{run}).mask("Anh/chị chờ em"); got != "Anh/chị chờ em" {
+		t.Errorf("without a setup: %q", got)
+	}
+}
+
+func TestMaskNumbers(t *testing.T) {
+	for _, phone := range []string{"0912345678", "0912 345 678", "0912.345.678", "(0912) 345 678", "(028) 3822 1234", "0912 - 345 - 678",
+		"0912/345/678", "+84 912 345 678", "(+84) 912-345-678", "+84 (0)912 345 678", "0123456789012"} {
+		if got := (masker{}).mask("Gọi " + phone + " nhé"); strings.ContainsAny(got, "0123456789") || !strings.HasPrefix(got, "Gọi ") || !strings.HasSuffix(got, " nhé") {
+			t.Errorf("%s: %q", phone, got)
+		}
+	}
+	for _, text := range []string{"giao 01/12/2026 10:30", "22/12/2026 lúc 9h", "DH1525 còn 12 áo, 350.000đ", "size 38/39/40"} {
+		if got := (masker{}).mask(text); got != text {
+			t.Errorf("%s: %q", text, got)
 		}
 	}
 }

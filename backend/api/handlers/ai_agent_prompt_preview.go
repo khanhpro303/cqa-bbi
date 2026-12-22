@@ -125,6 +125,9 @@ type promptPreview struct {
 	Tokens int `json:"tokens"`
 }
 
+// onPersonalZalo marks a rule or guide of the personal Zalo section.
+const onPersonalZalo = "Chỉ trên Zalo cá nhân."
+
 func buildPromptPreview(ctx context.Context, tenantID string, plan agents.Plan, tier string) promptPreview {
 	out := promptPreview{Parts: []agents.PromptPart{}, Context: []agents.PromptPart{}}
 	base := strings.TrimSpace(plan.Selection.SystemPrompt())
@@ -157,10 +160,21 @@ func buildPromptPreview(ctx context.Context, tenantID string, plan agents.Plan, 
 	// Guides are not in the prompt: the agent reads each one on demand, or
 	// gets it with the first result of a tool it is about.
 	guideTurn := agents.GuideTurn{TenantID: tenantID, Permissions: &scope}
-	for _, g := range plan.Guides(tenantID, false) {
+	guides := plan.Guides(tenantID, false)
+	everywhere := len(guides)
+	for _, g := range plan.Guides(tenantID, true) {
+		if !slices.ContainsFunc(guides[:everywhere], func(o agents.Guide) bool { return o.Key == g.Key }) {
+			guides = append(guides, g)
+		}
+	}
+	for i, g := range guides {
 		if text := g.Render(guideTurn); text != "" {
+			where := ""
+			if i >= everywhere {
+				where = onPersonalZalo + " "
+			}
 			out.Context = append(out.Context, agents.PromptPart{Key: "guide:" + g.Key, Title: g.Summary, Source: "guide", Tools: g.JITTools,
-				When: "Agent tự đọc qua " + agents.ToolReadAgentPlaybook + " (topic " + g.Key + ") khi cần, hoặc nhận kèm kết quả lần đầu gọi công cụ liên quan.", Text: text})
+				When: where + "Agent tự đọc qua " + agents.ToolReadAgentPlaybook + " (topic " + g.Key + ") khi cần, hoặc nhận kèm kết quả lần đầu gọi công cụ liên quan.", Text: text})
 		}
 	}
 	for _, cp := range previewContextParts {
@@ -178,7 +192,7 @@ func buildPromptPreview(ctx context.Context, tenantID string, plan agents.Plan, 
 	oa := plan.ReplyGuideParts(tenantID, false, false)
 	for _, part := range plan.ReplyGuideParts(tenantID, false, true) {
 		if !slices.ContainsFunc(oa, func(o agents.PromptPart) bool { return o.Key == part.Key }) {
-			part.When = "Chỉ trên Zalo cá nhân."
+			part.When = onPersonalZalo
 			out.Context = append(out.Context, part)
 		}
 	}

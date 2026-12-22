@@ -8,6 +8,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 const (
@@ -17,14 +19,24 @@ const (
 	minCode = 3
 )
 
-// longNumber matches phone, account and identity numbers, however they are
-// spaced: nine digits or more.
-var longNumber = regexp.MustCompile(`\+?\d(?:[ .\-]?\d){8,}`)
+// longNumber matches phone, account and identity numbers: nine digits or
+// more however they are spaced, and a phone number (0xx or 84 first) also with
+// brackets, slashes or wider gaps. A date is not one: it has no two digits
+// after the 0.
+var longNumber = regexp.MustCompile(`(?:\+?84` + phoneGap + `\d|\(?0\d{2})(?:` + phoneGap + `\d){6,}|\+?\d(?:[ .\-]?\d){8,}`)
+
+const phoneGap = `[ \x{A0}().\-–/]{0,3}`
+
+// addressed are the words people put before a name. A name that is also an
+// ordinary word ("Anh", "Hàng") is a name only after one of them, or before
+// "ơi".
+const addressed = `(?i:anh|chị|em|cô|chú|bác|dì|ông|bà|bạn|cháu|thầy|a|c|đại lý|shop|nhóm)\s+`
 
 // masker hides who a chat is with: the names and codes its runs are
 // labelled with, and every long number. Rules are for every customer, so
 // the AI does not need them, and a rule that still carries one is refused.
-// Names of other people inside the messages are not known here.
+// Names of other people inside the messages are not known here, and an
+// ordinary word used as a name without a form of address is left alone.
 type masker struct{ secrets []*regexp.Regexp }
 
 func newMasker(runs []Run) masker {
@@ -34,19 +46,29 @@ func newMasker(runs []Run) masker {
 			patterns[s] = `(?i)` + regexp.QuoteMeta(s)
 		}
 	}
+	instructions := instructionText(runs)
 	name := func(s string) {
 		words := strings.Fields(s)
-		switch {
-		case len(words) > 1:
-			patterns[strings.Join(words, " ")] = `(?i)` + quoteWords(words)
-		case len(words) == 1 && utf8.RuneCountInString(words[0]) > 1:
+		if len(words) == 0 || utf8.RuneCountInString(s) < 2 {
+			return
+		}
+		s = strings.Join(words, " ")
+		written := quoteWords(words)
+		if len(words) == 1 {
 			// In lower case one word ("lan", "an") is ordinary Vietnamese.
-			w := words[0]
-			first, size := utf8.DecodeRuneInString(w)
-			patterns[w] = `(?:` + regexp.QuoteMeta(string(unicode.ToUpper(first))+strings.ToLower(w[size:])) + `|` + regexp.QuoteMeta(strings.ToUpper(w)) + `)`
-			if w != strings.ToLower(w) {
-				patterns[w] += `|` + regexp.QuoteMeta(w)
+			first, size := utf8.DecodeRuneInString(s)
+			written = regexp.QuoteMeta(string(unicode.ToUpper(first))+strings.ToLower(s[size:])) + `|` + regexp.QuoteMeta(strings.ToUpper(s))
+			if s != strings.ToLower(s) {
+				written += `|` + regexp.QuoteMeta(s)
 			}
+		}
+		switch ordinary := regexp.MustCompile(regexp.QuoteMeta(strings.ToLower(s))); {
+		case len(findWords(instructions, ordinary)) > 0:
+			patterns[s] = addressed + `(` + written + `)|(` + written + `)\s+(?i:ơi)`
+		case len(words) > 1:
+			patterns[s] = `(?i)` + written
+		default:
+			patterns[s] = written
 		}
 	}
 	for _, run := range runs {
@@ -75,6 +97,27 @@ func newMasker(runs []Run) masker {
 	return m
 }
 
+// instructionText is what agents are told, by the app and by the runs'
+// setups. A name found there in lower case is an ordinary word: hiding it
+// everywhere would blank out "anh/chị" for a customer called Anh.
+func instructionText(runs []Run) string {
+	var b strings.Builder
+	for _, p := range engine.TaskPrompts() {
+		b.WriteString(p.Instructions + "\n")
+	}
+	var seen []*Setup
+	for _, run := range runs {
+		if run.Setup == nil || slices.Contains(seen, run.Setup) {
+			continue
+		}
+		seen = append(seen, run.Setup)
+		for _, p := range run.Setup.Parts {
+			b.WriteString(p.Text + "\n")
+		}
+	}
+	return b.String()
+}
+
 // quoteWords matches words however they are spaced.
 func quoteWords(words []string) string {
 	quoted := make([]string, len(words))
@@ -86,28 +129,43 @@ func quoteWords(words []string) string {
 
 func (m masker) mask(text string) string {
 	for _, s := range m.secrets {
-		text = replaceWords(text, s, maskedPerson)
+		var b strings.Builder
+		at := 0
+		for _, loc := range findWords(text, s) {
+			b.WriteString(text[at:loc[0]])
+			b.WriteString(maskedPerson)
+			at = loc[1]
+		}
+		b.WriteString(text[at:])
+		text = b.String()
 	}
 	return longNumber.ReplaceAllString(text, maskedNumber)
 }
 
-// replaceWords replaces the matches that are not part of a longer word.
-// (regexp's \b only knows ASCII letters.)
-func replaceWords(text string, pattern *regexp.Regexp, with string) string {
-	var b strings.Builder
-	at := 0
-	for _, loc := range pattern.FindAllStringIndex(text, -1) {
+// clip is mask, then the first n characters. Only the start of a long text is
+// masked: eight times n, so that a name or number cut there is never kept.
+func (m masker) clip(text string, n int) string { return clip(m.mask(clip(text, 8*n)), n) }
+
+// findWords returns where pattern matches and is not part of a longer word:
+// its group when it has one, else the whole match. (regexp's \b only knows
+// ASCII letters.)
+func findWords(text string, pattern *regexp.Regexp) [][2]int {
+	var out [][2]int
+	for _, loc := range pattern.FindAllStringSubmatchIndex(text, -1) {
 		before, _ := utf8.DecodeLastRuneInString(text[:loc[0]])
 		after, _ := utf8.DecodeRuneInString(text[loc[1]:])
 		if wordRune(before) || wordRune(after) {
 			continue
 		}
-		b.WriteString(text[at:loc[0]])
-		b.WriteString(with)
-		at = loc[1]
+		found := [2]int{loc[0], loc[1]}
+		for i := 2; i < len(loc); i += 2 {
+			if loc[i] >= 0 {
+				found = [2]int{loc[i], loc[i+1]}
+			}
+		}
+		out = append(out, found)
 	}
-	b.WriteString(text[at:])
-	return b.String()
+	return out
 }
 
 func wordRune(r rune) bool {

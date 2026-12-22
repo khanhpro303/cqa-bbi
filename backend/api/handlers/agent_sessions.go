@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -131,7 +132,6 @@ func (a AgentSessionsAPI) review(c *gin.Context) {
 	ctx, viewer := c.Request.Context(), agentSessionViewer(c)
 	tenantID := middleware.GetTenantID(c)
 	runs := make([]agentreview.Run, 0, len(req.IDs))
-	setups := map[string]*agentreview.Setup{}
 	for i, id := range req.IDs {
 		if slices.Contains(req.IDs[:i], id) {
 			continue
@@ -148,14 +148,11 @@ func (a AgentSessionsAPI) review(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "agent_session_not_reviewable"})
 			return
 		}
-		key := session.Agent.ID + "\x00" + session.Agent.Tier
-		if _, ok := setups[key]; !ok {
-			if setups[key], err = agentReviewSetup(ctx, tenantID, session.Agent); err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "agent_sessions_unavailable"})
-				return
-			}
-		}
-		runs = append(runs, agentreview.Run{Session: *session, Events: events, Setup: setups[key]})
+		runs = append(runs, agentreview.Run{Session: *session, Events: events})
+	}
+	if err := setUpReviewRuns(ctx, tenantID, runs); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "agent_sessions_unavailable"})
+		return
 	}
 	report, err := agentreview.Review(ctx, tenantID, runs, a.Ask)
 	switch {
@@ -173,25 +170,55 @@ func (a AgentSessionsAPI) review(c *gin.Context) {
 	c.JSON(http.StatusOK, report)
 }
 
-// agentReviewSetup is what the agent of a run is given now, from the prompt
-// preview of the agent editor; nil when the run had no agent or it is gone.
-func agentReviewSetup(ctx context.Context, tenantID string, ref agentsession.AgentRef) (*agentreview.Setup, error) {
-	if ref.ID == "" {
-		return nil, nil
+// setUpReviewRuns adds to each run what its agent is given now, from the prompt
+// preview of the agent editor; none for a run whose agent is gone. Runs of one
+// agent in one team share a setup.
+func setUpReviewRuns(ctx context.Context, tenantID string, runs []agentreview.Run) error {
+	setups := map[string]*agentreview.Setup{}
+	for i := range runs {
+		ref := runs[i].Session.Agent
+		if ref.ID == "" {
+			continue
+		}
+		agent, err := agents.GetAgent(ctx, tenantID, ref.ID)
+		if errors.Is(err, agents.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		team, err := reviewTeam(ctx, tenantID, agent, runs[i].Session.Channel)
+		if err != nil {
+			return err
+		}
+		tier := cmp.Or(ref.Tier, agents.TierPublic)
+		key := agent.ID + "\x00" + tier + "\x00" + team.ID
+		if setups[key] == nil {
+			preview := buildPromptPreview(ctx, tenantID, agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Team: team, Agent: agent}}, tier)
+			setups[key] = &agentreview.Setup{Name: agent.Name, Audience: agent.Audience, Tools: agent.Tools, Parts: slices.Concat(preview.Parts, preview.Context)}
+		}
+		runs[i].Setup = setups[key]
 	}
-	agent, err := agents.GetAgent(ctx, tenantID, ref.ID)
-	if errors.Is(err, agents.ErrNotFound) {
-		return nil, nil
+	return nil
+}
+
+// reviewTeam is the team whose persona the agent speaks with on a channel: the
+// sales team for a sales agent, else the channel's team when the agent is in
+// it.
+func reviewTeam(ctx context.Context, tenantID string, agent agents.Agent, channel *agentsession.Ref) (agents.Team, error) {
+	if agent.IsSales() {
+		team, _, err := agents.SalesTeam(ctx, tenantID)
+		return team, err
 	}
-	if err != nil {
-		return nil, err
+	channelID := ""
+	if channel != nil {
+		channelID = channel.ID
 	}
-	tier := ref.Tier
-	if tier == "" {
-		tier = agents.TierPublic
+	team, _, err := agents.TeamForChannel(ctx, tenantID, channelID)
+	if err != nil || !slices.ContainsFunc(team.Members, func(a agents.Agent) bool { return a.ID == agent.ID }) {
+		return agents.Team{}, err
 	}
-	preview := buildPromptPreview(ctx, tenantID, agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Agent: agent}}, tier)
-	return &agentreview.Setup{Name: agent.Name, Audience: agent.Audience, Tools: agent.Tools, Parts: slices.Concat(preview.Parts, preview.Context)}, nil
+	return team, nil
 }
 
 // deleteOne deletes one run: 404 when the viewer cannot see it, 409 when

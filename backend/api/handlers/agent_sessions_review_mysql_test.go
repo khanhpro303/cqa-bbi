@@ -45,13 +45,26 @@ func TestAgentSessionReviewMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The team that answers when a channel has none of its own.
+	team := models.AITeam{ID: uuid.NewString(), TenantID: tenant, Name: "Đội kho", PersonaPrompt: "Xưng em, gọi quý khách.", Options: "{}", IsActive: true, IsDefault: true}
+	for _, row := range []any{&team, &models.AITeamMember{TeamID: team.ID, AgentID: agent.ID, TenantID: tenant, Enabled: true}} {
+		if err := database.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	ended := run(tenant, agent.ID, agentsession.StatusSucceeded, at)
 	working := run(tenant, agent.ID, agentsession.StatusRunning, time.Now().UTC())
 	sold := run(tenant, seller.ID, agentsession.StatusSucceeded, at)
 	foreign := run(other, "", agentsession.StatusSucceeded, at)
 
-	if _, _, err := engine.SaveTaskPromptRule(context.Background(), tenant, "", engine.TaskPromptRule{Group: agents.SectionPersonalZalo, Title: "Ký tên", Value: "Ký tên Mia cuối tin."}); err != nil {
-		t.Fatal(err)
+	for _, rule := range []engine.TaskPromptRule{
+		{Title: "Ký tên", Value: "Ký tên Mia cuối tin."},
+		{Title: "Báo tồn", Value: "Báo tồn theo size.", Tools: []string{"inventory_by_sku"}},
+	} {
+		rule.Group = agents.SectionPersonalZalo
+		if _, _, err := engine.SaveTaskPromptRule(context.Background(), tenant, "", rule); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	calls, input := 0, ""
@@ -107,10 +120,11 @@ func TestAgentSessionReviewMySQL(t *testing.T) {
 	if res.Code != http.StatusOK || calls != 1 || !strings.Contains(res.Body.String(), `"runs":["`+ended+`"]`) {
 		t.Fatalf("review = %d %s, calls %d", res.Code, res.Body.String(), calls)
 	}
-	// The agent's own prompt, guide and tools, the rules every bot follows,
-	// and a personal Zalo rule marked as one.
-	for _, want := range []string{"Vai trò kho hàng.", "Tra theo mã trước.", "inventory_by_sku", "FF901", "lookup_order", "XỬ LÝ TIN NỐI TIẾP TRÊN ZALO",
-		`"when":"Chỉ trên Zalo cá nhân.","text":"Ký tên\nKý tên Mia cuối tin."`} {
+	// The team's persona, the agent's own prompt, guide and tools, the rules
+	// every bot follows, and a personal Zalo rule and guide marked as such.
+	for _, want := range []string{"Xưng em, gọi quý khách.", "Vai trò kho hàng.", "Tra theo mã trước.", "inventory_by_sku", "FF901", "lookup_order", "XỬ LÝ TIN NỐI TIẾP TRÊN ZALO",
+		`"when":"Chỉ trên Zalo cá nhân.","text":"Ký tên\nKý tên Mia cuối tin."`,
+		`"title":"Báo tồn","source":"guide","when":"Chỉ trên Zalo cá nhân. Agent tự đọc`, "Báo tồn theo size."} {
 		if !strings.Contains(input, want) {
 			t.Errorf("the AI was not told %q", want)
 		}

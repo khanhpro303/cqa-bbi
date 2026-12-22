@@ -533,7 +533,10 @@ function checkIcon(session: AgentSession): string {
 
 function selectAll() {
   for (const session of sessions.value) pickedRows.set(session.id, session)
-  selected.value = allSelected.value ? [] : [...pickableIds.value]
+  // Only the rows on the list: picks from an earlier search stay.
+  const shown = new Set(pickableIds.value)
+  const others = selected.value.filter(id => !shown.has(id))
+  selected.value = allSelected.value ? others : [...others, ...shown]
 }
 
 function askReview(picked: AgentSession[]) {

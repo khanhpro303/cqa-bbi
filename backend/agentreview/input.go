@@ -118,7 +118,7 @@ func describeSetup(code string, s Setup, runes int, hide masker) setupInput {
 	}
 	each := min(maxPartRunes, max(minPartRunes, runes/max(1, len(s.Parts))))
 	for _, p := range s.Parts {
-		out.Parts = append(out.Parts, partInput{Title: hide.mask(p.Title), Source: p.Source, When: p.When, Tools: p.Tools, Text: clip(hide.mask(p.Text), each)})
+		out.Parts = append(out.Parts, partInput{Title: hide.mask(p.Title), Source: p.Source, When: p.When, Tools: p.Tools, Text: hide.clip(p.Text, each)})
 	}
 	return out
 }
@@ -146,17 +146,16 @@ func describeTools(tenantID string) []toolInput {
 
 func describeRun(code string, run Run, stepRunes int, hide masker) runInput {
 	s := run.Session
-	text := func(v string, n int) string { return clip(hide.mask(v), n) }
 	out := runInput{
-		ID: code, Agent: s.Agent.Name, Status: s.Status, Error: text(s.Error, maxStepRunes),
-		Request: text(s.Brief, maxRequestRunes), FinalReply: text(s.Answer, maxAnswerRunes),
+		ID: code, Agent: hide.mask(s.Agent.Name), Status: s.Status, Error: hide.clip(s.Error, maxStepRunes),
+		Request: hide.clip(s.Brief, maxRequestRunes), FinalReply: hide.clip(s.Answer, maxAnswerRunes),
 		Steps: []stepInput{}, StepsGone: s.StepsPruned,
 	}
 	if out.Agent == "" {
 		out.Agent = s.Agent.Key
 	}
 	if out.Request == "" {
-		out.Request = text(s.Title, maxRequestRunes)
+		out.Request = hide.clip(s.Title, maxRequestRunes)
 	}
 	if s.Channel != nil {
 		out.Channel = s.Channel.Type
@@ -177,8 +176,8 @@ func describeRun(code string, run Run, stepRunes int, hide masker) runInput {
 	each := min(maxStepRunes, max(minStepRunes, stepRunes/len(events)))
 	for _, e := range events {
 		out.Steps = append(out.Steps, stepInput{
-			Kind: e.Kind, Tool: e.Tool, Status: e.Status, Error: text(e.Name, minStepRunes),
-			Input: text(inputText(e.Input), each/3), Output: text(e.Output, each), Text: text(e.Text, each),
+			Kind: e.Kind, Tool: e.Tool, Status: e.Status, Error: hide.clip(e.Name, minStepRunes),
+			Input: hide.clip(inputText(e.Input), each/3), Output: hide.clip(e.Output, each), Text: hide.clip(e.Text, each),
 		})
 	}
 	return out

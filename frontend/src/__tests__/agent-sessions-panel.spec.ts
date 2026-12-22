@@ -344,6 +344,12 @@ describe('Agent sessions panel', () => {
     vm.filters.q = 'second'
     await vi.advanceTimersByTimeAsync(400)
     await flushPromises()
+    // "Select all" adds the rows shown, and pressed again takes only them off.
+    const all = wrapper.find('[data-testid="sessions-select-all"]')
+    await all.trigger('click')
+    expect(vm.selected).toEqual(['run:first', 'run:second'])
+    await all.trigger('click')
+    expect(vm.selected).toEqual(['run:first'])
     await wrapper.find('[data-testid="session-run:second"]').trigger('click')
     await wrapper.find('[data-testid="sessions-review-selected"]').trigger('click')
     const dialog = wrapper.findComponent(SessionReviewDialog)
