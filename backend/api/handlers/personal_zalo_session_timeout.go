@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -224,7 +225,7 @@ func personalZaloTimeoutNoticeText(ctx context.Context, cfg *config.Config, payl
 			return "", accessErr
 		}
 	}
-	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, "chatbot_active")
+	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, agentswitch.SettingKey)
 	if err != nil || !personalZaloChatbotMasterEnabled(settings) {
 		return "", err
 	}

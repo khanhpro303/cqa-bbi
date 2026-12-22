@@ -63,8 +63,8 @@ bật chế độ trợ lý nhóm lẫn khi dùng phiên có từ khoá.
   định có quy tắc: tin của nhân viên chỉ IN_SCOPE khi họ đang nói với bot. Tenant
   đã sửa prompt này trong AI Engine thì cần thêm quy tắc đó hoặc bấm khôi phục mặc
   định.
-- **Trợ lý nhóm: cách trả lời trong nhóm**: nối vào system prompt của bot. Cần có
-  system prompt trong AI Engine; nếu để trống, flow dùng prompt riêng của nó và
+- **Trợ lý nhóm: cách trả lời trong nhóm**: nối vào system prompt của agent.
+  Agent chạy Langflow mà để trống system prompt thì flow dùng prompt riêng của nó và
   phần này không được nối.
 
 ## Chi phí và lưu ý

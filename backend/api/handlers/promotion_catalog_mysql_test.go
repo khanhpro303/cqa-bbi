@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -180,7 +181,7 @@ func TestWebDealerPromotionCatalogAndCustomerLookupMySQL(t *testing.T) {
 		}
 		flow := engine.LangflowConfig{APIURL: "http://127.0.0.1", FlowID: "private", PublicFlowID: "public"}
 		grant, err := preparePersonalZaloDirectGrant(t.Context(), &config.Config{EncryptionKey: stockFixtureSigningKey},
-			req, identity, flow, "fixture", settings, agents.Plan{}, draft)
+			req, identity, flow, "fixture", settings, agentstest.Plan(""), draft)
 		if err != nil || grant.erpPermissions == nil {
 			t.Fatalf("prepare linked Personal Zalo ERP grant: %v", err)
 		}

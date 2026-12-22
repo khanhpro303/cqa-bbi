@@ -73,6 +73,9 @@ func (a BrowserTaskAPI) create(c *gin.Context) {
 		AgentID  string `json:"agent_id"`
 		EntryURL string `json:"entry_url"`
 	}
+	if refuseWhileAgentsOff(c) {
+		return
+	}
 	ctx := c.Request.Context()
 	tenant := middleware.GetTenantID(c)
 	settings, err := a.current(ctx, tenant)

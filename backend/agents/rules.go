@@ -21,8 +21,6 @@ import (
 //     are about, so a debt agent is not taught stock rules it cannot use.
 //   - messageTemplates are not prompts: the code sends them to people as is
 //     (engine.TaskKindMessage), so agents never add them to a prompt.
-//
-// The AI Engine bot (agents off) has every tool, so it gets every rule.
 
 // ruleNeed is the tools that make a rule relevant: any tool named, or any
 // tool of a catalog group.
@@ -204,16 +202,19 @@ func TaskPromptRunWhen(prompt engine.TaskPrompt) string {
 		return prompt.Description
 	}
 	names := slices.Concat(need.tools, need.groups)
-	return prompt.Description + " Khi bật Agents AI, agent cần ít nhất một công cụ hoặc nhóm công cụ sau: " + strings.Join(names, ", ") + "."
+	return prompt.Description + " Agent cần ít nhất một công cụ hoặc nhóm công cụ sau: " + strings.Join(names, ", ") + "."
 }
 
 // UsesRule reports whether the task prompt key belongs in the answering
-// bot's prompt this turn as far as tools go: shared rules always, tool rules
+// agent's prompt this turn as far as tools go: shared rules always, tool rules
 // when the agent has a tool they are about. Callers still check the rule's
 // own condition (a customer turn, a verified sender, a channel setting).
 func (p Plan) UsesRule(key string) bool {
+	if p.Mode != ModeAgent {
+		return false
+	}
 	need, ok := toolRules[key]
-	if !ok || p.Mode != ModeAgent {
+	if !ok {
 		return true
 	}
 	a := p.Selection.Agent
@@ -248,14 +249,17 @@ type PromptPart struct {
 }
 
 // ReplyGuideParts are the blocks every chat path adds after the agent's own
-// prompt and its tool rules: the follow-up rules (the stock part only for a
-// bot that can look stock up), the order request rules for a bot with
+// prompt and its tool rules: the follow-up rules (the stock part only for an
+// agent that can look stock up), the order request rules for one with
 // product or order tools, and the tenant's section rules that apply to the
 // agent. Zalo OA, personal Zalo and the test consoles all build them here,
 // so a test turn reads what a real one does. allowQuiet: see
 // engine.ZaloReplyGuide; personalZalo adds the section rules of the
 // personal Zalo section.
 func (p Plan) ReplyGuideParts(tenantID string, allowQuiet, personalZalo bool) []PromptPart {
+	if p.Mode != ModeAgent {
+		return nil
+	}
 	part := func(key string) PromptPart {
 		prompt, _ := engine.LookupTaskPrompt(key)
 		source, tools := "shared", []string(nil)
@@ -320,7 +324,7 @@ func JoinReplyGuide(parts []PromptPart) string {
 
 // sectionRules are the tenant's section rules that apply to this bot: rules
 // of the personal Zalo section only on personal Zalo, and a rule gated by
-// tools only when the agent has one of them (the AI Engine bot has all).
+// tools only when the agent has one of them.
 func (p Plan) sectionRules(tenantID string, personalZalo bool) []engine.TaskPromptRule {
 	rules, err := engine.SectionRules(context.Background(), tenantID)
 	if err != nil {
@@ -332,13 +336,10 @@ func (p Plan) sectionRules(tenantID string, personalZalo bool) []engine.TaskProm
 	})
 }
 
-// HasAnyTool reports whether the answering bot has one of tools; an empty
-// list is every bot, and the AI Engine bot has every tool.
+// HasAnyTool reports whether the answering agent has one of tools; an empty
+// list is every agent.
 func (p Plan) HasAnyTool(tools []string) bool {
-	if len(tools) == 0 || p.Mode != ModeAgent {
-		return true
-	}
-	return slices.ContainsFunc(tools, p.Selection.Agent.HasTool)
+	return p.Mode == ModeAgent && (len(tools) == 0 || slices.ContainsFunc(tools, p.Selection.Agent.HasTool))
 }
 
 // SectionPersonalZalo is the AI Engine section of the personal Zalo prompts:
@@ -419,7 +420,7 @@ func ToolRules() map[string][]string {
 // no candidate is kept the plan is left as it was and false is returned.
 func (p *Plan) KeepCandidates(keep func(Agent) bool) bool {
 	if p.Mode != ModeAgent {
-		return true
+		return false
 	}
 	var kept []Agent
 	for _, a := range p.Selection.Candidates {

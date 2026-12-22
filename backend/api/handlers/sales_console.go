@@ -261,7 +261,7 @@ func NewSalesConsoleMessage(cfg *config.Config) gin.HandlerFunc {
 // has none.
 func salesConsolePrompt(ctx context.Context, tenantID string, plan agents.Plan, scope engine.GroupPermissionContext,
 	message string, history []chatmemory.RecentTurn) (string, string) {
-	prompt := strings.TrimSpace(plan.BasePrompt(""))
+	prompt := strings.TrimSpace(plan.BasePrompt())
 	// Signed like the real turn, so the mission block pre-loads the
 	// customer data of the agent's own read tools.
 	signed := scope

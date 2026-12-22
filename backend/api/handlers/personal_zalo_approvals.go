@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -182,7 +183,7 @@ func CheckPersonalZaloGroupThreadAccess(c *gin.Context) {
 		return
 	}
 	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID,
-		append([]string{"chatbot_active", "ai_agent_erp_token_public", "ai_agent_erp_token_private", "ai_agent_erp_token"}, erpActivationKeys...)...)
+		append([]string{agentswitch.SettingKey, "ai_agent_erp_token_public", "ai_agent_erp_token_private", "ai_agent_erp_token"}, erpActivationKeys...)...)
 	if err != nil {
 		c.Status(http.StatusServiceUnavailable)
 		return

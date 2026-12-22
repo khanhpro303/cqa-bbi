@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -82,6 +83,7 @@ func TestOAOrderDraftRechecksAuthorityAfterRevisionReadMySQL(t *testing.T) {
 		&models.Tenant{ID: tenant, Name: "Tenant", Slug: "tenant-" + tenant[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now},
 		&channel, &group,
 		&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "erp_integration_active", ValuePlain: "true"},
+		&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: agentswitch.SettingKey, ValuePlain: "true"},
 		&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "erp_api_url", ValuePlain: erp.URL},
 		&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "erp_api_username", ValuePlain: "bot"},
 		&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "erp_api_password", ValuePlain: "secret"},

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
@@ -218,8 +219,7 @@ func CurrentZaloGroupChannel(ctx context.Context, ch models.Channel, groupID str
 	if err != nil {
 		return latest, false, err
 	}
-	var settings []models.AppSetting
-	if err := tx.Where("tenant_id = ? AND setting_key = ?", ch.TenantID, "chatbot_active").Find(&settings).Error; err != nil || (len(settings) > 0 && settings[0].ValuePlain != "true") {
+	if on, err := agentswitch.Enabled(tx, ch.TenantID); err != nil || !on {
 		return latest, false, err
 	}
 	if ch.ChannelType == "zalo_oa" {

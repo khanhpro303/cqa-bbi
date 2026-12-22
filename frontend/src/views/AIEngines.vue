@@ -71,7 +71,7 @@
 
           <div v-if="visited.has('prompts')" v-show="section === 'prompts'">
             <TaskPromptsCard :tenant-id="tenantId" :can-open-agents="canOpenAgents" :engine-prompts="enginePrompts"
-              :agents-on="agentsOn" @open-engine-prompt="openPromptModal" />
+              @open-engine-prompt="openPromptModal" />
           </div>
 
           <v-card v-show="section === 'memory'" data-testid="astra-config">
@@ -135,9 +135,6 @@
         </v-card-title>
         <v-card-text>
           <p class="text-body-2 text-medium-emphasis mb-4">{{ t(currentPrompt.hint) }}</p>
-          <v-alert v-if="agentsOn && currentPrompt.group === 'chatbot'" type="info" variant="tonal" density="compact" class="mb-3">
-            {{ t('ag_engine_agents_on') }}
-          </v-alert>
           <v-textarea v-model="promptModalText" :readonly="promptModalReadonly || saving" data-testid="prompt-modal-text"
             :label="t('task_prompt_instructions')" rows="15" variant="outlined" class="font-monospace" hide-details />
           <v-alert v-if="promptError" type="error" variant="tonal" class="mt-3" role="alert">{{ promptError }}</v-alert>
@@ -238,32 +235,23 @@ const groupFilterModal = ref(false)
 const missingGroupResources = ref<string[]>([])
 
 const promptModalOpen = ref(false)
-const promptModalType = ref<EnginePrompt['key']>('public')
+const promptModalType = ref<EnginePrompt['key']>('crm_analysis')
 const promptModalText = ref('')
 const promptError = ref('')
 const messengerInsightsDefaultPrompt = ref('')
 const crmAnalysisDefaultPrompt = ref('')
-const agentsOn = ref(false)
 const promptFields = {
-  public: 'system_prompt', internal: 'system_prompt_internal',
   crm_analysis: 'system_prompt_crm_analysis', messenger_insights: 'system_prompt_messenger_insights',
 } as const
 
-const enginePrompts = computed(() => {
-  const chatbotReadonly = !canEdit.value || agentsOn.value
-  return [
-    { key: 'public', group: 'chatbot', title: t('engine_prompt_public'), description: t('engine_public_desc'),
-      hint: 'langflow_system_prompt_hint', value: langflow.systemPrompt, default: '', readonly: chatbotReadonly },
-    { key: 'internal', group: 'chatbot', title: t('engine_prompt_internal'), description: t('engine_internal_desc'),
-      hint: 'langflow_system_prompt_internal_hint', value: langflow.systemPromptInternal, default: '', readonly: chatbotReadonly },
-    { key: 'crm_analysis', group: 'crm', title: t('engine_prompt_zalo'), description: t('crm_system_prompt_crm_analysis_hint'),
-      hint: 'crm_system_prompt_crm_analysis_hint', value: langflow.systemPromptCrmAnalysis || crmAnalysisDefaultPrompt.value,
-      default: crmAnalysisDefaultPrompt.value, readonly: !canEdit.value },
-    { key: 'messenger_insights', group: 'crm', title: t('engine_prompt_messenger'), description: t('messenger_insights_system_prompt_hint'),
-      hint: 'messenger_insights_system_prompt_note', value: langflow.systemPromptMessengerInsights || messengerInsightsDefaultPrompt.value,
-      default: messengerInsightsDefaultPrompt.value, readonly: !canEdit.value },
-  ] satisfies EnginePrompt[]
-})
+const enginePrompts = computed(() => [
+  { key: 'crm_analysis', group: 'crm', title: t('engine_prompt_zalo'), description: t('crm_system_prompt_crm_analysis_hint'),
+    hint: 'crm_system_prompt_crm_analysis_hint', value: langflow.systemPromptCrmAnalysis || crmAnalysisDefaultPrompt.value,
+    default: crmAnalysisDefaultPrompt.value, readonly: !canEdit.value },
+  { key: 'messenger_insights', group: 'crm', title: t('engine_prompt_messenger'), description: t('messenger_insights_system_prompt_hint'),
+    hint: 'messenger_insights_system_prompt_note', value: langflow.systemPromptMessengerInsights || messengerInsightsDefaultPrompt.value,
+    default: messengerInsightsDefaultPrompt.value, readonly: !canEdit.value },
+] satisfies EnginePrompt[])
 const currentPrompt = computed(() => enginePrompts.value.find(p => p.key === promptModalType.value)!)
 const promptModalReadonly = computed(() => currentPrompt.value.readonly)
 
@@ -280,8 +268,6 @@ async function savePromptModal() {
   const text = promptModalText.value
   const value = prompt.key === 'crm_analysis' && text.trim() === prompt.default.trim() ? '' : text
   if (!await save('prompts', { [promptFields[prompt.key]]: value })) return
-  if (prompt.key === 'public') langflow.systemPrompt = value
-  if (prompt.key === 'internal') langflow.systemPromptInternal = value
   if (prompt.key === 'crm_analysis') langflow.systemPromptCrmAnalysis = value
   if (prompt.key === 'messenger_insights') langflow.systemPromptMessengerInsights = value
   promptModalOpen.value = false
@@ -292,8 +278,6 @@ const langflow = reactive({
   flowId: '',
   publicFlowId: '',
   token: '',
-  systemPrompt: '',
-  systemPromptInternal: '',
   systemPromptCrmAnalysis: '',
   systemPromptMessengerInsights: '',
 })
@@ -369,13 +353,10 @@ async function loadSettings() {
     const { data } = await api.get(`/tenants/${tenantId.value}/settings`)
     const settings = data.settings
     if (!settings || typeof settings !== 'object') throw new Error('missing settings')
-    agentsOn.value = settings.ai_agents_enabled === 'true'
 
     langflow.baseUrl = settings.ai_engine_langflow_url || ''
     langflow.flowId = settings.ai_engine_langflow_flow_id || ''
     langflow.publicFlowId = settings.ai_engine_langflow_public_flow_id || ''
-    langflow.systemPrompt = settings.ai_engine_system_prompt || ''
-    langflow.systemPromptInternal = settings.ai_engine_system_prompt_internal || ''
     langflow.systemPromptCrmAnalysis = settings.ai_engine_system_prompt_crm_analysis || ''
     langflow.systemPromptMessengerInsights = settings.ai_engine_system_prompt_messenger_insights || ''
     messengerInsightsDefaultPrompt.value = settings.ai_engine_system_prompt_messenger_insights_default || ''
@@ -453,10 +434,7 @@ async function save(panel: 'langflow' | 'memory' | 'prompts', prompt?: Record<st
     return true
   } catch (err: any) {
     const message = err.response?.data?.error || t('error')
-    if (panel === 'prompts' && message === 'chatbot_prompt_managed_by_agents') {
-      agentsOn.value = true
-      promptError.value = t('engine_prompt_locked')
-    } else if (panel === 'prompts') promptError.value = message
+    if (panel === 'prompts') promptError.value = message
     else showSnack(message, 'error')
     return false
   } finally {

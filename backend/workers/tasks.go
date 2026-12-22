@@ -20,6 +20,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agentmemory"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/casework"
@@ -209,8 +210,6 @@ type ChannelMetadata struct {
 	LangflowAPIKey       string `json:"langflow_api_key"`
 	LangflowFlowID       string `json:"langflow_flow_id"`
 	LangflowPublicFlowID string `json:"langflow_public_flow_id"`
-	SystemPrompt         string `json:"system_prompt"`
-	SystemPromptInternal string `json:"system_prompt_internal"`
 
 	AstraDBAPIEndpoint string `json:"astradb_api_endpoint"`
 	AstraDBToken       string `json:"astradb_token"`
@@ -223,7 +222,7 @@ type ChannelMetadata struct {
 // runs on the staff flow, even if an agent was set up with it.
 func agentTurnFlow(plan agents.Plan, lf engine.LangflowConfig, tier string) (flowID, source string) {
 	flowID, source = lf.FlowFor(tier)
-	if plan.Mode != agents.ModeAgent || tier == agents.TierPrivate {
+	if tier == agents.TierPrivate {
 		if id, own := plan.Flow(flowID); own {
 			return id, "agent"
 		}
@@ -256,19 +255,6 @@ func agentTurnFlow(plan agents.Plan, lf engine.LangflowConfig, tier string) (flo
 // result the rest of the turn (reply parsing, cost log) works with.
 func langflowResultFromRun(res agents.RunResult) engine.LangflowResult {
 	return res.LangflowResult()
-}
-
-// selectSystemPrompt returns the flow-appropriate system prompt. The private
-// staff flow gets the internal (ALL-scope) prompt; everything else gets the
-// public (OWN-scope) prompt. An empty internal prompt intentionally returns ""
-// so the private flow falls back to its own SYSTEM_PROMPT global — it must NOT
-// fall back to the public prompt, whose "never ask the customer to identify
-// themselves" rule is wrong for an internal bot that looks up other customers.
-func selectSystemPrompt(agentType, publicPrompt, internalPrompt string) string {
-	if agentType == "private" {
-		return internalPrompt
-	}
-	return publicPrompt
 }
 
 const (
@@ -782,27 +768,25 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		// Load every tenant setting this turn needs in ONE query instead of one
 		// round-trip per key (was 7 sequential SELECTs on every message).
-		tenantSettings := loadTenantSettings(matchedChannel.TenantID,
-			"chatbot_active",
+		// The AI Agents switch is one of them, so an unread row must not pass
+		// for "off" and drop the message: the turn is retried.
+		tenantSettings, err := readTenantSettings(ctx, matchedChannel.TenantID,
+			agentswitch.SettingKey,
 			"ai_engine_langflow_url",
 			"ai_engine_langflow_token",
 			"ai_engine_langflow_flow_id",
 			"ai_engine_langflow_public_flow_id",
-			"ai_engine_system_prompt",
-			"ai_engine_system_prompt_internal",
 		)
-
-		// Check if chatbot is active (defaults to true if setting is not found)
-		chatbotActive := true
-		if activeSetting, ok := tenantSettings["chatbot_active"]; ok {
-			chatbotActive = (activeSetting.ValuePlain == "true")
+		if err != nil {
+			return fmt.Errorf("read the OA turn's settings: %w", err)
 		}
 
-		// Auto-reply requires BOTH the tenant master switch (chatbot_active) AND the
+		// Auto-reply requires BOTH the tenant's AI Agents switch AND the
 		// per-channel flag. AutoReplyEnabled comes from the already-loaded channel (no extra query).
-		if !chatbotActive || !matchedChannel.AutoReplyEnabled {
-			log.Printf("[zalo-drop] reason=auto_reply_off tenant=%s master=%v channel=%s auto_reply=%v sender=%s",
-				matchedChannel.TenantID, chatbotActive, matchedChannel.ID, matchedChannel.AutoReplyEnabled, payload.Sender.ID)
+		agentsOn := agentswitch.On(tenantSettings[agentswitch.SettingKey].ValuePlain)
+		if !agentsOn || !matchedChannel.AutoReplyEnabled {
+			log.Printf("[zalo-drop] reason=auto_reply_off tenant=%s agents=%v channel=%s auto_reply=%v sender=%s",
+				matchedChannel.TenantID, agentsOn, matchedChannel.ID, matchedChannel.AutoReplyEnabled, payload.Sender.ID)
 			return nil
 		}
 
@@ -842,25 +826,6 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			PublicFlowID: meta.LangflowPublicFlowID,
 		}, tenantSettings, cfg)
 		lfTenantCfg := engine.ResolveTenantLangflowConfig(tenantSettings, cfg)
-
-		// System prompt is optional and per-tenant only — an empty value means
-		// "use the SYSTEM_PROMPT global variable configured inside Langflow",
-		// so there is no env/global fallback here.
-		if meta.SystemPrompt == "" {
-			if setting, ok := tenantSettings["ai_engine_system_prompt"]; ok && setting.ValuePlain != "" {
-				meta.SystemPrompt = setting.ValuePlain
-			}
-		}
-		// Internal/private flow system prompt. Same per-tenant, DB-only, no-fallback
-		// semantics as the public prompt above. An empty value means "use the
-		// private flow's own SYSTEM_PROMPT global" — it deliberately does NOT fall
-		// back to the public prompt, whose OWN-scope "never ask for identity" rule
-		// is wrong for an internal ALL-scope staff bot.
-		if meta.SystemPromptInternal == "" {
-			if setting, ok := tenantSettings["ai_engine_system_prompt_internal"]; ok && setting.ValuePlain != "" {
-				meta.SystemPromptInternal = setting.ValuePlain
-			}
-		}
 
 		// Astra DB Configuration Fallbacks
 		if meta.AstraDBAPIEndpoint == "" {
@@ -1353,7 +1318,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 				return agents.Plan{}, false
 			}
-			if payload.SignatureVerified && plan.Mode != agents.ModeLegacy {
+			if payload.SignatureVerified {
 				if salesPlan, ok := salesmissions.PlanForCustomer(actionCtx, matchedChannel.TenantID, customerCodes, matchedGroup.ZaloGroupID != "", plan); ok {
 					plan = salesPlan
 				}
@@ -2040,9 +2005,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 		}
 
-		// Specialist agents: when the tenant has turned them on, the channel's
-		// team ("Bộ điều phối") picks the agent that answers, and the agent's
-		// prompt, flow and tools replace the AI Engine prompt for this turn.
+		// The channel's team ("Bộ điều phối") picks the agent that answers,
+		// with its own prompt, flow and tools.
 		// The tier (and with it the data scope) still comes from the sender.
 		turnTier := agents.TierPublic
 		if isWhitelisted && matchedGroup.ZaloGroupID == "" {
@@ -2059,7 +2023,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// agent joins the agents the channel's coordinator picks from, message
 		// by message (it answers alone when the channel has no agent for
 		// customers).
-		if turnTier == agents.TierPublic && payload.SignatureVerified && agentPlan.Mode != agents.ModeLegacy {
+		if turnTier == agents.TierPublic && payload.SignatureVerified {
 			if salesPlan, ok := salesmissions.PlanForCustomer(ctx, matchedChannel.TenantID, customerCodes, matchedGroup.ZaloGroupID != "", agentPlan); ok {
 				log.Printf("[sales-missions] channel %s sender %s: sales agent joins (%s)", matchedChannel.ID, payload.Sender.ID, salesPlan.LogFields())
 				agentPlan = salesPlan
@@ -2184,7 +2148,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// A customer the agents are negotiating with: a bare counter-offer
 		// ("1tr6 được không", "ok lấy") is part of the deal, not small talk.
 		if (intent == "CASUAL" || intent == "OUT_OF_SCOPE") && turnTier == agents.TierPublic && payload.SignatureVerified &&
-			agentPlan.Mode == agents.ModeAgent && salesmissions.Negotiating(ctx, matchedChannel.TenantID, customerCodes) {
+			salesmissions.Negotiating(ctx, matchedChannel.TenantID, customerCodes) {
 			log.Printf("[sales-missions] customer %s has an open mission; treating %s reply as IN_SCOPE", payload.Sender.ID, intent)
 			intent = "IN_SCOPE"
 		}
@@ -2205,13 +2169,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		agentPlan.Remember(ctx, workKey, sessionTTL)
 
-		// The prompt this turn starts from: the answering agent's, or the AI
-		// Engine prompt for the tier when agents are off.
-		basePrompt := agentPlan.BasePrompt(selectSystemPrompt(turnTier, meta.SystemPrompt, meta.SystemPromptInternal))
+		// The prompt this turn starts from: the answering agent's.
+		basePrompt := agentPlan.BasePrompt()
 
 		// Complaint cases: a complaint goes to the bot, which records it as a
 		// case (complaint_record) and answers the customer itself. The guide
-		// rides on the system prompt, so without one the legacy handover path
+		// rides on the system prompt, so without one the plain handover path
 		// stays; an agent without complaint_record leaves complaints to it too.
 		// Only a webhook with a verified Zalo signature may write cases:
 		// otherwise anyone who knows the URL could file them as any customer.
@@ -2419,6 +2382,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			case casualDecisionQuiet:
 				return nil
 			case casualDecisionSend:
+				// The switch may have been turned off while the model wrote.
+				if on, err := agents.Enabled(ctx, matchedChannel.TenantID); err != nil || !on {
+					return err
+				}
 				// Always as plain text: never let model output become a
 				// Zalo message template.
 				if err := adapter.SendTextMessage(ctx, payload.Sender.ID, casual.Reply.Text); err != nil {
@@ -2591,10 +2558,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			agentType = "private"
 		}
 
-		// Each flow gets its own system prompt: the internal/ALL-scope prompt for
-		// the private staff flow, the public/OWN-scope prompt otherwise, or the
-		// answering agent's prompt. Empty maps to the flow's own SYSTEM_PROMPT
-		// global (see selectSystemPrompt).
+		// The answering agent's prompt. Empty leaves the flow's own
+		// SYSTEM_PROMPT global in place.
 		systemPromptToUse := basePrompt
 		systemPromptToUse = appendChatMemoryContext(ctx, cfg, matchedChannel.Metadata, systemPromptToUse, memTurn)
 		if canWaitForStaff && !complaintHandover && strings.TrimSpace(systemPromptToUse) != "" {
@@ -2694,13 +2659,13 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		// Đồng nghiệp: a verified staff member chatting with the agent that
 		// holds the internal work tools.
-		if permCtx.VerifiedZaloOAInbox && agentPlan.Mode == agents.ModeAgent && agentPlan.UsesRule(engine.PromptInternalWorkGuide) {
+		if permCtx.VerifiedZaloOAInbox && agentPlan.UsesRule(engine.PromptInternalWorkGuide) {
 			systemPromptToUse = engine.AppendInternalWorkGuide(systemPromptToUse, matchedChannel.TenantID, whitelistRec.Name, time.Now())
 		}
 		// Sales missions: a customer the manager gave the agent a lot to sell
 		// to. Only a signed customer turn answered by an agent with the mission
 		// tools; the brief holds no floor price (package salesmissions).
-		if payload.SignatureVerified && agentPlan.Mode == agents.ModeAgent && agentPlan.UsesRule(engine.PromptSalesMissionGuide) {
+		if payload.SignatureVerified && agentPlan.UsesRule(engine.PromptSalesMissionGuide) {
 			systemPromptToUse = salesmissions.AppendPrompt(ctx, matchedChannel.TenantID, &permCtx, systemPromptToUse)
 		}
 		reconciliationSkillID, reconciliationGuide, reconciliationCurrent := beginZaloOAReconciliationSkill(
@@ -2764,11 +2729,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		productAllowed, _, productGroups := permCtx.IsResourceAllowed("products")
 		productBrands, allProductBrands := permCtx.ResolveBrandFilter("products")
-		canReadVariants, variantPermissions := zaloOAProductVariantAccess(agentPlan, groupEvent, productAllowed, &permCtx)
+		canReadVariants := productAllowed && agentPlan.Allows("search_product_variants")
 		filterAgentVariants := func(products []map[string]interface{}) []map[string]interface{} {
-			if variantPermissions == nil {
-				return products
-			}
 			visible := products[:0]
 			for _, product := range products {
 				group := getMapString(product, "LIST_TEN_NHOM_VTHH", "list_ten_nhom_vthh", "group")
@@ -2913,21 +2875,19 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 
 			prompt, buttons := engine.BuildExactWebStockPicker(webName)
-			if agentPlan.Mode == agents.ModeAgent {
-				allowedButtons := buttons[:0]
-				for _, button := range buttons {
-					tool := "inventory_by_line"
-					if strings.HasPrefix(button.Payload, "#choose_flow_type:skucuthe:") {
-						tool = "inventory_by_sku"
-					}
-					if agentPlan.Allows(tool) {
-						allowedButtons = append(allowedButtons, button)
-					}
+			allowedButtons := buttons[:0]
+			for _, button := range buttons {
+				tool := "inventory_by_line"
+				if strings.HasPrefix(button.Payload, "#choose_flow_type:skucuthe:") {
+					tool = "inventory_by_sku"
 				}
-				buttons = allowedButtons
-				if len(buttons) == 0 {
-					return noAgentTool()
+				if agentPlan.Allows(tool) {
+					allowedButtons = append(allowedButtons, button)
 				}
+			}
+			buttons = allowedButtons
+			if len(buttons) == 0 {
+				return noAgentTool()
 			}
 			text := channels.BuildButtonOptionsAsText(prompt, buttons)
 			engine.StorePendingOptions(ctx, workKey, buttons, meta.SessionTimeout)
@@ -3229,7 +3189,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if len(childProducts) == 1 {
 				p := childProducts[0]
 				sku := getMapString(p, "MA", "code", "ma")
-				sendProductDetailsDirectly(ctx, adapter, matchedChannel.TenantID, sku, matchedGroup.ZaloGroupID, payload.Sender.ID, variantPermissions)
+				sendProductDetailsDirectly(ctx, adapter, matchedChannel.TenantID, sku, matchedGroup.ZaloGroupID, payload.Sender.ID, &permCtx)
 				return nil
 			}
 
@@ -3289,7 +3249,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if len(childProducts) == 1 {
 				p := childProducts[0]
 				sku := getMapString(p, "MA", "code", "ma")
-				sendProductDetailsDirectly(ctx, adapter, matchedChannel.TenantID, sku, matchedGroup.ZaloGroupID, payload.Sender.ID, variantPermissions)
+				sendProductDetailsDirectly(ctx, adapter, matchedChannel.TenantID, sku, matchedGroup.ZaloGroupID, payload.Sender.ID, &permCtx)
 				return nil
 			}
 
@@ -3339,7 +3299,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return noAgentTool()
 			}
 			sku := strings.TrimPrefix(userText, "#show_product_detail:")
-			sendProductDetailsDirectly(ctx, adapter, matchedChannel.TenantID, sku, matchedGroup.ZaloGroupID, payload.Sender.ID, variantPermissions)
+			sendProductDetailsDirectly(ctx, adapter, matchedChannel.TenantID, sku, matchedGroup.ZaloGroupID, payload.Sender.ID, &permCtx)
 			return nil
 		}
 
@@ -3361,10 +3321,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		permissionToken, err := engine.SignPermissionToken(permCtx, cfg.EncryptionKey)
 		if err != nil {
-			log.Printf("[worker] failed to sign permission token: %v", err)
-			if agentPlan.Mode == agents.ModeAgent {
-				return err
-			}
+			return fmt.Errorf("sign the OA turn's permission token: %w", err)
 		}
 
 		// Per-sender Langflow memory: in a group, scope the session_id to the sender
@@ -3589,6 +3546,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return nil
 			}
 			matchedChannel = &latest
+		} else if on, err := agents.Enabled(ctx, matchedChannel.TenantID); err != nil {
+			return fmt.Errorf("recheck the AI Agents switch: %w", err)
+		} else if !on {
+			return nil
 		}
 		if reconciliationSkillID != "" {
 			skillResult := finishReconciliationSkill(ctx, cfg, reconciliationSkillID)
@@ -3839,23 +3800,23 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 
 		// Handover and work classification may have waited on another model.
-		// Recheck the sender and the ERP data used for this answer before storing or sending it.
-		var sendRecheck channels.SendRecheck
-		if groupEvent {
-			recheck := func(ctx context.Context) (bool, error) {
+		// Recheck that this chat still gets the answer before storing or sending
+		// it: AI Agents on and, in a group, the sender and the ERP data used.
+		sendRecheck := func(ctx context.Context) (bool, error) {
+			if groupEvent {
 				return currentOAGroupReplyAllowed(ctx, *matchedChannel, groupAccess, &permCtx)
 			}
-			allowed, err := recheck(ctx)
-			if err != nil {
-				return fmt.Errorf("recheck Zalo OA group reply: %w", err)
-			}
-			if !allowed {
-				return nil
-			}
-			// A send held up by a token refresh asks the same question again.
-			sendRecheck = recheck
-			ctx = channels.WithSendRecheck(ctx, sendRecheck)
+			return agents.Enabled(ctx, matchedChannel.TenantID)
 		}
+		allowed, err := sendRecheck(ctx)
+		if err != nil {
+			return fmt.Errorf("recheck Zalo OA reply: %w", err)
+		}
+		if !allowed {
+			return nil
+		}
+		// A send held up by a token refresh asks the same question again.
+		ctx = channels.WithSendRecheck(ctx, sendRecheck)
 
 		// Legacy raw history in Astra (see the user message above). The reply
 		// is recorded in chat memory by the adapter when it is sent.
@@ -4060,9 +4021,9 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 		// sender access. The group may have been archived or reclassified, or the
 		// sender may have become staff, since the session opened.
 		var ch models.Channel
-		groupTimeoutAllowed := true
+		noticeAllowed := true
 		if payload.ZaloGroupID != "" {
-			ch, groupTimeoutAllowed, err = currentOAGroupTimeoutAccess(ctx, payload)
+			ch, noticeAllowed, err = currentOAGroupTimeoutAccess(ctx, payload)
 			if err != nil {
 				return fmt.Errorf("revalidate Zalo OA timeout group access: %w", err)
 			}
@@ -4086,6 +4047,10 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 			if err != nil {
 				return fmt.Errorf("load Zalo OA channel for session timeout: %w", err)
 			}
+			// With AI Agents off no bot says goodbye (a group was asked above).
+			if noticeAllowed, err = agentswitch.Enabled(db.DB.WithContext(ctx), ch.TenantID); err != nil {
+				return fmt.Errorf("read the AI Agents switch for session timeout: %w", err)
+			}
 		}
 
 		// Close the session: delete the session key AND every sidecar
@@ -4103,7 +4068,7 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 			log.Printf("[worker] session %s changed before its idle close, skipping timeout", payload.SessionID)
 			return nil
 		}
-		if payload.Quiet || !groupTimeoutAllowed {
+		if payload.Quiet || !noticeAllowed {
 			log.Printf("[worker] closed session %s quietly after idle timeout", payload.SessionID)
 			return nil
 		}
@@ -4318,13 +4283,11 @@ func sendProductDetailsDirectly(ctx context.Context, adapter *channels.ZaloOAAda
 		_ = adapter.SendMessage(ctx, senderID, "Không tìm thấy thông tin chi tiết cho mã SKU: "+sku)
 		return
 	}
-	if permissions != nil {
-		allowed, _, groups := permissions.IsResourceAllowed("products")
-		brands, allBrands := permissions.ResolveBrandFilter("products")
-		if !allowed || !engine.WarehouseProductAllowed(p.LIST_TEN_NHOM_VTHH, p.NHAN_HIEU_NAME, groups, brands, allBrands) {
-			_ = sendChatReply(ctx, adapter, zaloGroupID, senderID, "Không tìm thấy thông tin chi tiết cho mã SKU: "+sku)
-			return
-		}
+	allowed, _, groups := permissions.IsResourceAllowed("products")
+	brands, allBrands := permissions.ResolveBrandFilter("products")
+	if !allowed || !engine.WarehouseProductAllowed(p.LIST_TEN_NHOM_VTHH, p.NHAN_HIEU_NAME, groups, brands, allBrands) {
+		_ = sendChatReply(ctx, adapter, zaloGroupID, senderID, "Không tìm thấy thông tin chi tiết cho mã SKU: "+sku)
+		return
 	}
 
 	// Format price nicely
@@ -4362,21 +4325,6 @@ func sendProductDetailsDirectly(ctx context.Context, adapter *channels.ZaloOAAda
 	} else {
 		_ = adapter.SendMessage(ctx, senderID, reply)
 	}
-}
-
-// zaloOAProductVariantAccess keeps legacy direct-chat behavior, while every
-// group path must carry the current CRM product grant into cached lookups.
-func zaloOAProductVariantAccess(plan agents.Plan, groupEvent, productAllowed bool, permissions *engine.GroupPermissionContext) (bool, *engine.GroupPermissionContext) {
-	if !plan.Allows("search_product_variants") {
-		return false, nil
-	}
-	if groupEvent || plan.Mode == agents.ModeAgent {
-		if !productAllowed {
-			return false, permissions
-		}
-		return true, permissions
-	}
-	return true, nil
 }
 
 // priceRangeReplyByWebName builds a price-range reply for ONE exact product-line

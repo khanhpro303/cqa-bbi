@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/api/contracts"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -127,12 +128,8 @@ func TestPersonalZaloFirstDirectTurnRequiresRosterBeforeSync(t *testing.T) {
 	preflight := req
 	preflight.DeliveryToken, preflight.DeliveryPart, preflight.DeliveryDigest = "invalid", "text", strings.Repeat("a", 64)
 	check(preflight, http.StatusNoContent, "")
-	setting := models.AppSetting{ID: "master", TenantID: channel.TenantID, SettingKey: "chatbot_active", ValuePlain: "false"}
-	if err := database.Create(&setting).Error; err != nil {
-		t.Fatal(err)
-	}
-	check(req, http.StatusNoContent, "")
-	if err := database.Model(&setting).Update("value_plain", "true").Error; err != nil {
+	check(req, http.StatusNoContent, "") // AI Agents never turned on
+	if err := agentstest.TurnOn(t.Context(), channel.TenantID); err != nil {
 		t.Fatal(err)
 	}
 	if err := database.Model(&channel).Update("metadata", `{"sync_scope":"group"}`).Error; err != nil {

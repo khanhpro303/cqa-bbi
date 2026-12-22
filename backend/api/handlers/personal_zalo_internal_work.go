@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
@@ -138,7 +139,7 @@ func personalZaloInternalWorkChannel(ctx context.Context, channel models.Channel
 		}
 	}
 	// The tenant's master switch stops every bot, Chatbot and Internbot alike.
-	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, "chatbot_active")
+	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, agentswitch.SettingKey)
 	if err != nil || !personalZaloChatbotMasterEnabled(settings) {
 		return latest, false, err
 	}

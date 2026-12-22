@@ -503,7 +503,7 @@ describe('Session cleanup dialogs', () => {
 describe('AI Agents sessions tab', () => {
   it('shows the sessions tab to owners and admins and keeps old browser links working', async () => {
     const apiRoutes: Record<string, unknown> = {
-      '/tenants/tenant-1/settings/ai-agents': { enabled: true, has_agents: true, drift: [] },
+      '/tenants/tenant-1/settings/ai-agents': { enabled: true, has_agents: true },
       '/tenants/tenant-1/ai-agent-tools': { tools: [], runtimes: ['native', 'langflow'] },
       '/tenants/tenant-1/ai-agents': { agents: [agent] },
       '/tenants/tenant-1/ai-teams': { teams: [] },

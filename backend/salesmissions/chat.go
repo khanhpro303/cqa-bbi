@@ -17,8 +17,8 @@ import (
 // TurnCodes is the verified customer of a chat turn that may run a mission:
 // a signed customer-tier turn answered by a specialist agent. Its codes are
 // the ones the ERP tools treat as the customer's own (the signed codes, else
-// the CRM group's codes), labels stripped. Staff turns and the AI Engine bot
-// get none. A database error reading the group's codes is returned as such,
+// the CRM group's codes), labels stripped. Staff turns and work that
+// runs as no agent get none. A database error reading the group's codes is returned as such,
 // never as "no customer".
 func TurnCodes(ctx context.Context, tenantID string, p *engine.GroupPermissionContext) ([]string, error) {
 	if p == nil || p.AgentType != agents.TierPublic || p.AgentKey == "" || p.TenantID != tenantID {

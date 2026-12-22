@@ -17,9 +17,6 @@ func TestSalesAgentsAndCoordinatorMySQL(t *testing.T) {
 	connectTestMySQL(t)
 	ctx := context.Background()
 	tenant, chans := seedTenant(t, "Prompt khách hàng", "Prompt nội bộ")
-	if _, err := MigrateLegacy(ctx, tenant, "u1"); err != nil {
-		t.Fatal(err)
-	}
 	must(t, SetEnabled(ctx, tenant, "u1", true))
 	if _, ok, err := SalesTeam(ctx, tenant); err != nil || ok {
 		t.Fatalf("no sales coordinator before a sales agent: ok=%v err=%v", ok, err)

@@ -5,6 +5,10 @@ a tenant's Native or Langflow agent when creating the task. CQA runs Planner,
 Executor and Verifier, stores step checkpoints in MySQL and schedules work
 through a dedicated Redis/Asynq queue.
 
+While the tenant's [AI Agents switch](./agents.md#cong-tac-agents-ai) is off,
+queued tasks wait, a running task returns to the queue at its next step, and
+new tasks are refused. They continue when the switch is on again.
+
 ## Configure the runner
 
 Browser Tasks is enabled when `BROWSER_TASK_RUNNER_URL` is set. The optional

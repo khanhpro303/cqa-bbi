@@ -8,12 +8,14 @@ import BrowserSettingsCard from '../components/ai-agents/BrowserSettingsCard.vue
 import AgentEditorDialog from '../components/ai-agents/AgentEditorDialog.vue'
 import TeamEditorDialog from '../components/ai-agents/TeamEditorDialog.vue'
 import AgentSwitchCard from '../components/ai-agents/AgentSwitchCard.vue'
+import AgentSwitchDialog from '../components/ai-agents/AgentSwitchDialog.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import ToolHelp from '../components/ai-agents/ToolHelp.vue'
 import SePayConnectionCard from '../components/settings/SePayConnectionCard.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
 import AIEngines from '../views/AIEngines.vue'
 import { useAuthStore } from '../stores/auth'
+import { useChatbotStore } from '../stores/chatbot'
 import type { Agent, ToolInfo } from '../components/ai-agents/types'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn(), replace: vi.fn() }))
@@ -40,7 +42,7 @@ const tools: ToolInfo[] = [
   { name: 'complaint_record', group: 'complaints', tiers: both, writes: true },
   { name: 'draft_order_create', group: 'orders', tiers: both, writes: true, hidden: true },
 ]
-const customerAgent = { id: 'a1', key: 'tro-ly-khach-hang', name: 'Trợ lý khách hàng', description: '', audience: 'customer', runtime: 'langflow', langflow_flow_id: '', provider: '', model: '', tools: ['lookup_debt'], knowledge_tags: [], options: { legacy_source: 'ai_engine_system_prompt' }, is_active: true }
+const customerAgent = { id: 'a1', key: 'tro-ly-khach-hang', name: 'Trợ lý khách hàng', description: '', audience: 'customer', runtime: 'langflow', langflow_flow_id: '', provider: '', model: '', tools: ['lookup_debt'], knowledge_tags: [], options: {}, is_active: true }
 const staffAgent = { ...customerAgent, id: 'a2', key: 'tro-ly-noi-bo', name: 'Trợ lý nội bộ', audience: 'staff', options: {} }
 const debtAgent = { ...customerAgent, id: 'a3', key: 'cong-no', name: 'Bot công nợ', options: {} }
 const defaultTeam = {
@@ -61,7 +63,8 @@ const debtTeam = {
 function routeGet(overrides: Record<string, unknown> = {}) {
   return async (url: string) => {
     const table: Record<string, unknown> = {
-      '/tenants/tenant-1/settings/ai-agents': { enabled: true, has_agents: true, drift: ['tro-ly-khach-hang'] },
+      '/tenants/tenant-1/settings/ai-agents': { enabled: true, has_agents: true },
+      '/tenants/tenant-1/chatbot/status': { active: true, channels: [] },
       '/tenants/tenant-1/ai-agent-tools': { tools, runtimes: ['langflow'] },
       '/tenants/tenant-1/ai-agents': { agents: [customerAgent, staffAgent, debtAgent] },
       '/tenants/tenant-1/ai-teams': { teams: [defaultTeam, debtTeam] },
@@ -159,7 +162,7 @@ describe('Agents AI page', () => {
   })
 
   it('shows the task models tab while the agent switch is off', async () => {
-    mocks.get.mockImplementation(routeGet({ '/tenants/tenant-1/settings/ai-agents': { enabled: false, has_agents: false, drift: [] } }))
+    mocks.get.mockImplementation(routeGet({ '/tenants/tenant-1/settings/ai-agents': { enabled: false, has_agents: false } }))
     const wrapper = shallowMount(AIAgents, stubs)
     await flushPromises()
     const vm = wrapper.vm as any
@@ -751,11 +754,11 @@ describe('Team editor', () => {
 })
 
 describe('Agent switch', () => {
-  const props = { tenantId: 'tenant-1', canSwitch: true, agents: [customerAgent] as any[], teams: [defaultTeam, debtTeam] as any[] }
+  const props = { tenantId: 'tenant-1', canSwitch: true, teams: [defaultTeam, debtTeam] as any[] }
 
   it('turns agents on after confirming and warns about silent teams', async () => {
-    mocks.put.mockResolvedValue({ data: { enabled: true, has_agents: true, drift: [] } })
-    const wrapper = shallowMount(AgentSwitchCard, { props: { ...props, settings: { enabled: false, has_agents: true, drift: [] } }, ...stubs })
+    mocks.put.mockResolvedValue({ data: { enabled: true, has_agents: true } })
+    const wrapper = shallowMount(AgentSwitchCard, { props: { ...props, settings: { enabled: false, has_agents: true } }, ...stubs })
     const vm = wrapper.vm as any
     vm.askSwitch(true)
     expect(vm.confirmSwitch).toBe(true)
@@ -763,22 +766,35 @@ describe('Agent switch', () => {
     expect(mocks.put).not.toHaveBeenCalled()
     await vm.applySwitch()
     expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-agents', { enabled: true })
-    expect(wrapper.emitted('update:settings')?.[0]).toEqual([{ enabled: true, has_agents: true, drift: [] }])
+    expect(wrapper.emitted('update:settings')?.[0]).toEqual([{ enabled: true, has_agents: true }])
     expect(wrapper.emitted('changed')).toHaveLength(1)
   })
 
-  it('copies the AI Engine prompts again for drifted agents', async () => {
-    mocks.post.mockResolvedValue({ data: { created: false, refreshed: ['tro-ly-khach-hang'] } })
-    const wrapper = shallowMount(AgentSwitchCard, { props: { ...props, settings: { enabled: false, has_agents: true, drift: ['tro-ly-khach-hang'] } }, ...stubs })
-    expect(wrapper.find('[data-testid="agent-drift"]').exists()).toBe(true)
-    expect((wrapper.vm as any).driftNames).toBe('Trợ lý khách hàng')
-    await (wrapper.vm as any).refresh()
-    expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-agents/migrate', { refresh: true })
-    expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-agents')
+  it('names the channels that stop, then shares the new state with the other pages', async () => {
+    const bots = [{ id: 'c1', name: 'OA BBI', channel_type: 'zalo_oa', bot: 'chatbot' }, { id: 'c2', name: 'Zalo Lan', channel_type: 'personal_zalo_import', bot: 'internbot' }]
+    mocks.get.mockImplementation(routeGet({ '/tenants/tenant-1/chatbot/status': { active: true, channels: bots } }))
+    mocks.put.mockResolvedValue({ data: { enabled: false, has_agents: true } })
+    const wrapper = shallowMount(AgentSwitchCard, { props: { ...props, settings: { enabled: true, has_agents: true } }, ...stubs })
+    const vm = wrapper.vm as any
+    vm.askSwitch(false)
+    await flushPromises()
+    const dialog = wrapper.getComponent(AgentSwitchDialog)
+    expect(dialog.props()).toMatchObject({ modelValue: true, turnOn: false })
+    const opened = shallowMount(AgentSwitchDialog, { props: { modelValue: true, tenantId: 'tenant-1', turnOn: false }, ...stubs })
+    await flushPromises()
+    const channels = opened.get('[data-testid="agent-switch-channels"]').text()
+    expect(channels).toContain('ag_switch_channels_off')
+    expect(channels).toContain('OA BBI')
+    expect(channels).toContain('Zalo Lan (Internbot)')
+    dialog.vm.$emit('confirm')
+    await flushPromises()
+    expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-agents', { enabled: false })
+    expect(useChatbotStore().isActive('tenant-1')).toBe(false)
+    expect(useChatbotStore().isLoaded('tenant-1')).toBe(true)
   })
 
-  it('offers copying the prompts before the first switch, to owners and admins only', async () => {
-    const off = { enabled: false, has_agents: false, drift: [] }
+  it('offers making the first agents before the first switch, to owners and admins only', async () => {
+    const off = { enabled: false, has_agents: false }
     const owner = shallowMount(AgentSwitchCard, { props: { ...props, settings: off }, ...stubs })
     expect(owner.find('[data-testid="agent-migrate"]').exists()).toBe(true)
     const viewer = shallowMount(AgentSwitchCard, { props: { ...props, canSwitch: false, settings: off }, ...stubs })
@@ -803,10 +819,9 @@ describe('AI Engines page', () => {
     wrapper.unmount()
   })
 
-  it('shows the two chatbot prompts read-only and keeps them on save', async () => {
+  it('has no bot prompt left to edit: only the CRM prompts', async () => {
     mocks.get.mockImplementation(async (url: string) => ({
       data: url.endsWith('/settings') ? { settings: {
-        ai_agents_enabled: 'true',
         ai_engine_system_prompt: 'public prompt',
         ai_engine_system_prompt_internal: 'internal prompt',
         ai_engine_system_prompt_crm_analysis: 'Zalo prompt',
@@ -815,16 +830,8 @@ describe('AI Engines page', () => {
     const wrapper = shallowMount(AIEngines, { ...stubs, global: { ...stubs.global, stubs: { RouterLink: true } } })
     await flushPromises()
     const vm = wrapper.vm as any
-    expect(vm.enginePrompts.filter((p: { readonly: boolean }) => p.readonly).map((p: { key: string }) => p.key))
-      .toEqual(['public', 'internal'])
-    vm.openPromptModal('public')
-    expect(vm.promptModalReadonly).toBe(true)
-    vm.promptModalText = 'changed'
-    await vm.savePromptModal()
-    expect(vm.langflow.systemPrompt).toBe('public prompt')
-    // Other prompts stay editable.
+    expect(vm.enginePrompts.map((p: { key: string }) => p.key)).toEqual(['crm_analysis', 'messenger_insights'])
     vm.openPromptModal('crm_analysis')
-    expect(vm.promptModalReadonly).toBe(false)
     vm.promptModalText = 'new crm'
     await vm.savePromptModal()
     expect(mocks.patch).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-engines', {

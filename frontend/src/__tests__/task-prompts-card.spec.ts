@@ -40,12 +40,14 @@ describe('TaskPromptsCard', () => {
     mocks.get.mockResolvedValueOnce({ data: { data: [prompt('helper', 'chatbot')] } })
     const view = await mountCard()
     await view.setProps({ enginePrompts: [
-      { key: 'public', group: 'chatbot', title: 'Public', value: 'Bot', description: '', hint: '', default: '', readonly: true },
+      { key: 'messenger_insights', group: 'crm', title: 'Messenger', value: 'Hội thoại', description: '', hint: '', default: '', readonly: true },
       { key: 'crm_analysis', group: 'crm', title: 'CRM', value: 'Phân tích Zalo', description: '', hint: '', default: '', readonly: false },
     ] })
     const vm = view.vm as any
     expect(vm.groups.map((group: { key: string }) => group.key)).toEqual(['chatbot', 'crm'])
-    expect(view.get('[data-testid="task-prompt-group-chatbot"]').text()).toContain('Public')
+    vm.openGroups = ['crm']
+    await flushPromises()
+    expect(view.get('[data-testid="task-prompt-group-crm"]').text()).toContain('Messenger')
     vm.search = 'phan tich zalo'
     await flushPromises()
     expect(vm.openGroups).toEqual(['crm'])

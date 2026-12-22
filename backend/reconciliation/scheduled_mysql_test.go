@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -48,6 +49,9 @@ func seedScheduled(t *testing.T, metadata string) scheduledFixture {
 	must(&models.Tenant{ID: f.tenantID, Name: "t", Slug: "t-" + f.tenantID[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now})
 	must(&models.Channel{ID: f.channelID, TenantID: f.tenantID, ChannelType: "personal_zalo_import", Name: "Zalo BBI", ExternalID: "500001",
 		CredentialsEncrypted: []byte("x"), Metadata: metadata, IsActive: true, PersonalZaloAutoReplyEnabled: true, CreatedAt: now, UpdatedAt: now})
+	if err := agentswitch.Set(db.DB, f.tenantID, true); err != nil {
+		t.Fatal(err)
+	}
 	must(&models.ZaloCustomer{ID: f.customerID, TenantID: f.tenantID, Name: "Anh Hùng", Status: "approved", CustomerCode: "KH01",
 		NeedsManagement: true, CreatedAt: now, UpdatedAt: now})
 	must(&models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: f.tenantID, ChannelID: f.channelID, AccountExternalID: "500001",

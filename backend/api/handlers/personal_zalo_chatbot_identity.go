@@ -18,6 +18,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -325,7 +326,7 @@ func personalZaloIdentityPairingEnabled(ctx context.Context, channel models.Chan
 	if scope, _ := metadata["sync_scope"].(string); scope == "group" {
 		return false, nil
 	}
-	settings, err := loadPersonalZaloChatbotSettings(ctx, channel.TenantID, "chatbot_active")
+	settings, err := loadPersonalZaloChatbotSettings(ctx, channel.TenantID, agentswitch.SettingKey)
 	return err == nil && personalZaloChatbotMasterEnabled(settings), err
 }
 

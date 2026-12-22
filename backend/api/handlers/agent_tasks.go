@@ -17,6 +17,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
@@ -291,6 +292,8 @@ func agentTaskError(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "agent_task_not_found"})
 	case errors.Is(err, agenttask.ErrEnded), errors.Is(err, agenttask.ErrNotRunning), errors.Is(err, agenttask.ErrNotWaiting):
 		c.JSON(http.StatusConflict, gin.H{"error": "agent_task_conflict", "message": err.Error()})
+	case errors.Is(err, agentswitch.ErrOff):
+		agentsOffError(c)
 	case errors.Is(err, agenttask.ErrInvalid), errors.Is(err, agenttask.ErrInvalidLimits):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "message": err.Error()})
 	default:
@@ -379,6 +382,9 @@ func (a AgentTasksAPI) create(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+		return
+	}
+	if refuseWhileAgentsOff(c) {
 		return
 	}
 	ctx := c.Request.Context()

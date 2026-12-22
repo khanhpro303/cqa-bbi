@@ -7,12 +7,14 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -95,10 +97,10 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 		case *[]models.ERPEndpoint:
 			*row = []models.ERPEndpoint{{Resource: "inventory", IsEnabled: true, ScopeType: "own"}, {Resource: "products", IsEnabled: true, ScopeType: "own"}}
 		case *[]models.AppSetting:
-			*row = []models.AppSetting{{SettingKey: "chatbot_active", ValuePlain: "true"}, {SettingKey: "ai_agent_erp_token_public", ValuePlain: "fixture-public-token"}}
+			*row = []models.AppSetting{{SettingKey: agentswitch.SettingKey, ValuePlain: fmt.Sprint(agentsEnabled)}, {SettingKey: "ai_agent_erp_token_public", ValuePlain: "fixture-public-token"}}
 		case *models.AppSetting:
 			for _, v := range tx.Statement.Vars {
-				if v == agents.EnabledSettingKey {
+				if v == agentswitch.SettingKey {
 					row.ValuePlain = fmt.Sprint(agentsEnabled)
 				}
 			}
@@ -129,8 +131,6 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 
 	var replies []string
 	flowCalls := 0
-	var legacyInput string
-	var deliveredPicker bool
 	transport := http.DefaultTransport
 	http.DefaultTransport = stockTestTransport(func(req *http.Request) (*http.Response, error) {
 		var body string
@@ -181,23 +181,7 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 				t.Errorf("agent turn permissions = %+v, %v", permissions, err)
 			}
 			body = fmt.Sprintf(`{"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, answer)
-		case "langflow.test/api/v1/run/public":
-			if agentsEnabled {
-				t.Error("the AI Engine flow ran instead of the agent's")
-			}
-			var input struct {
-				Text string `json:"input_value"`
-			}
-			if err := json.NewDecoder(req.Body).Decode(&input); err != nil {
-				return nil, err
-			}
-			legacyInput = input.Text
-			if deliveredPicker {
-				key := engine.BuildSessionKey(group.ChannelID, "sender", group.ZaloGroupID)
-				engine.RecordPromptDelivery(req.Context(), key, "Anh/chị chọn kỳ công nợ giúp em.", nil)
-			}
-			body = fmt.Sprintf(`{"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, answer)
-		case "openapi.zalo.me/v3.0/oa/group/message":
+		case "openapi.zalo.me/v3.0/oa/group/message", "openapi.zalo.me/v3.0/oa/message/cs":
 			var reply struct {
 				Message struct{ Text string }
 			}
@@ -216,9 +200,13 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 		LangflowPublicFlowID: "public", ChatbotSessionWelcomeMessage: "Xin chào."}
 	handle := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)
 	message := question
+	direct := false
 	send := func() error {
 		payload := ZaloWebhookPayload{EventName: "user_send_group_text", OAID: "oa", SignatureVerified: true}
 		payload.Sender.ID, payload.Recipient.ID, payload.Message.Text = "sender", group.ZaloGroupID, message
+		if direct {
+			payload.EventName, payload.Recipient.ID = "user_send_text", "oa"
+		}
 		task, err := NewZaloWebhookTask(payload)
 		if err != nil {
 			t.Fatal(err)
@@ -332,20 +320,57 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 		t.Fatalf("silent turn: replies %v, flow calls %d, error %v", replies, flowCalls, err)
 	}
 
+	// AI Agents off: no agent runs and nothing is sent, whatever the channel
+	// and its team are set to.
+	members = []models.AIAgent{nativeStock}
+	team.DefaultAgentID = nativeStock.ID
 	agentsEnabled = false
-	if err := send(); err != nil || len(replies) != 1 || replies[0] != answer || !strings.Contains(legacyInput, "QUY TẮC TRA GIÁ, MÃ SKU VÀ TỒN KHO") {
-		t.Errorf("AI Engine product turn: replies=%v input=%q error=%v", replies, legacyInput, err)
+	if err := send(); err != nil || flowCalls != 0 || len(replies) != 0 || len(runtime.inputs) != 2 {
+		t.Fatalf("turn while AI Agents is off: replies %v, flow calls %d, runs %d, error %v", replies, flowCalls, len(runtime.inputs), err)
 	}
-	if strings.Count(legacyInput, "## Khi lượt chat chưa thể tra cứu khuyến mãi B2B") != 1 {
-		t.Error("OA AI Engine turn did not receive B2B fallback guidance in the input")
-	}
-	select {
-	case <-usageDone:
-	case <-time.After(3 * time.Second):
-		t.Fatal("AI Engine usage write did not finish")
-	}
+	agentsEnabled = true
 
-	t.Run("stored variant line choice with agents off and on", func(t *testing.T) {
+	t.Run("turned off while a private chat is answered", func(t *testing.T) {
+		addr := os.Getenv("TEST_REDIS_ADDR")
+		if addr == "" {
+			t.Skip("TEST_REDIS_ADDR not set")
+		}
+		client := redis.NewClient(&redis.Options{Addr: addr})
+		sessionKey := engine.BuildSessionKey(group.ChannelID, "sender", "")
+		if err := client.Set(t.Context(), sessionKey, "open-session", time.Minute).Err(); err != nil {
+			t.Fatal(err)
+		}
+		everyone := nativeStock
+		everyone.Audience = agents.AudienceAll
+		db.RedisClient, members, direct = client, []models.AIAgent{everyone}, true
+		t.Cleanup(func() {
+			client.Del(context.Background(), sessionKey)
+			_ = client.Close()
+			db.RedisClient, members, direct = nil, []models.AIAgent{nativeStock}, false
+			runtime.onRun, agentsEnabled = nil, true
+		})
+		for _, off := range []bool{false, true} {
+			runtime.onRun = func(context.Context) { agentsEnabled = !off }
+			replies = nil
+			runs := len(runtime.inputs)
+			var want []string
+			if !off {
+				want = []string{runtime.text}
+			}
+			if err := send(); err != nil || len(runtime.inputs) != runs+1 || !slices.Equal(replies, want) {
+				t.Fatalf("turned off meanwhile = %t: replies %v, runs %d, error %v", off, replies, len(runtime.inputs)-runs, err)
+			}
+			if !off {
+				select {
+				case <-usageDone:
+				case <-time.After(3 * time.Second):
+					t.Fatal("private turn usage write did not finish")
+				}
+			}
+		}
+	})
+
+	t.Run("stored variant line choice", func(t *testing.T) {
 		addr := os.Getenv("TEST_REDIS_ADDR")
 		if addr == "" {
 			t.Skip("TEST_REDIS_ADDR not set")
@@ -357,8 +382,6 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 		}
 		db.RedisClient = client
 		t.Cleanup(func() { db.RedisClient = nil; _ = client.Close() })
-		members = []models.AIAgent{nativeStock}
-		team.DefaultAgentID = nativeStock.ID
 		workKey := engine.BuildSessionKey(group.ChannelID, "sender", group.ZaloGroupID)
 		message = "[@oa] " + question
 		if err := send(); err != nil {
@@ -370,32 +393,26 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 			t.Fatal("initial fixture turn did not finish")
 		}
 		message = "[@oa] 1"
-		for _, enabled := range []bool{false, true} {
-			agentsEnabled = enabled
-			options := engine.BuildProductVariantLineChoices([]string{"LS2 FF901", "LS2 FF901 Carbon"}, "price", "đen bóng", "L", "")
-			engine.StorePendingOptions(ctx, workKey, options, 30)
-			previousRuns := len(runtime.inputs)
-			legacyInput = ""
-			if err := send(); err != nil {
-				t.Fatal(err)
-			}
-			select {
-			case <-usageDone:
-			case <-time.After(3 * time.Second):
-				t.Fatal("variant selection usage write did not finish")
-			}
-			input := legacyInput
-			if enabled {
-				if len(runtime.inputs) != previousRuns+1 {
-					t.Fatal("expected the selected variant to continue through the agent")
-				}
-				input = runtime.inputs[previousRuns].Input
-			}
-			if !strings.Contains(input, `Tiếp tục tra cứu theo lựa chọn dòng đã lưu (dữ liệu): web_name="LS2 FF901", intent="price", màu="đen bóng", size="L"`) || strings.Contains(input, `web_name="LS2 FF901 Carbon"`) {
-				t.Fatalf("agent enabled=%v lost the exact selected variant", enabled)
-			}
+		options := engine.BuildProductVariantLineChoices([]string{"LS2 FF901", "LS2 FF901 Carbon"}, "price", "đen bóng", "L", "")
+		engine.StorePendingOptions(ctx, workKey, options, 30)
+		previousRuns := len(runtime.inputs)
+		if err := send(); err != nil {
+			t.Fatal(err)
 		}
-		agentsEnabled, deliveredPicker = false, true
+		select {
+		case <-usageDone:
+		case <-time.After(3 * time.Second):
+			t.Fatal("variant selection usage write did not finish")
+		}
+		if len(runtime.inputs) != previousRuns+1 {
+			t.Fatal("expected the selected variant to continue through the agent")
+		}
+		if input := runtime.inputs[previousRuns].Input; !strings.Contains(input, `Tiếp tục tra cứu theo lựa chọn dòng đã lưu (dữ liệu): web_name="LS2 FF901", intent="price", màu="đen bóng", size="L"`) || strings.Contains(input, `web_name="LS2 FF901 Carbon"`) {
+			t.Fatal("the agent lost the exact selected variant")
+		}
+		runtime.onRun = func(ctx context.Context) {
+			engine.RecordPromptDelivery(ctx, workKey, "Anh/chị chọn kỳ công nợ giúp em.", nil)
+		}
 		message = "[@oa] Cho mình xem công nợ"
 		replies = nil
 		if err := send(); err != nil {
@@ -415,10 +432,14 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 type recordingRuntime struct {
 	text   string
 	inputs []agents.RunInput
+	onRun  func(context.Context)
 }
 
-func (r *recordingRuntime) Run(_ context.Context, in agents.RunInput) (agents.RunResult, error) {
+func (r *recordingRuntime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult, error) {
 	r.inputs = append(r.inputs, in)
+	if r.onRun != nil {
+		r.onRun(ctx)
+	}
 	return agents.RunResult{Text: r.text, Usage: agents.Usage{Provider: "openai", Model: "gpt-5-mini", InputTokens: 10, OutputTokens: 2, HasUsage: true}}, nil
 }
 
@@ -431,8 +452,7 @@ func TestAgentTurnFlow(t *testing.T) {
 		plan       agents.Plan
 		tier, want string
 	}{
-		{agents.Plan{Mode: agents.ModeLegacy}, agents.TierPublic, "public"},
-		{agents.Plan{Mode: agents.ModeLegacy}, agents.TierPrivate, "staff"},
+		{agentPlan(""), agents.TierPrivate, "staff"},
 		{agentPlan(""), agents.TierPublic, "public"},
 		{agentPlan("debt"), agents.TierPublic, "debt"},
 		{agentPlan("debt"), agents.TierPrivate, "debt"},
@@ -446,9 +466,6 @@ func TestAgentTurnFlow(t *testing.T) {
 	lf.PublicFlowID = ""
 	if got, _ := agentTurnFlow(agentPlan(""), lf, agents.TierPublic); got != "" {
 		t.Errorf("public specialist used the missing public flow's staff fallback %q", got)
-	}
-	if got, _ := agentTurnFlow(agents.Plan{Mode: agents.ModeLegacy}, lf, agents.TierPublic); got != lf.FlowID {
-		t.Errorf("legacy staff fallback = %q, want %q", got, lf.FlowID)
 	}
 	lf.FlowID, lf.PublicFlowID = "37593e48-052f-4be3-abcc-94a21465b3aa", "{37593E48-052F-4BE3-ABCC-94A21465B3AA}"
 	if got, _ := agentTurnFlow(agentPlan(lf.PublicFlowID), lf, agents.TierPublic); got != "" {

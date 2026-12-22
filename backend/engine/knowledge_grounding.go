@@ -26,9 +26,19 @@ func WithKnowledgeGrounding(tenantID, prompt string) string {
 // that its (short) tool list applies.
 const knowledgeOnlyAgentKey = "knowledge-only"
 
+// noAgentKey marks a chat turn that no agent answers (RevokeTools). It is not
+// a valid agent key, so no configured agent can carry it.
+const noAgentKey = "(no agent)"
+
 // RunsAsAgent reports whether a configured specialist agent answers the turn.
 func (p GroupPermissionContext) RunsAsAgent() bool {
-	return p.AgentKey != "" && p.AgentKey != knowledgeOnlyAgentKey
+	return p.AgentKey != "" && p.AgentKey != knowledgeOnlyAgentKey && p.AgentKey != noAgentKey
+}
+
+// RevokeTools leaves the grant of a chat turn that no agent answers with no
+// tool, instead of the every-tool grant of the server's own work.
+func (p *GroupPermissionContext) RevokeTools() {
+	p.AgentKey, p.AgentTools, p.AgentGuideID, p.KnowledgeTags = noAgentKey, nil, "", nil
 }
 
 // RestrictToKnowledge enforces a document-only grant even when the flow's

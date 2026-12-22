@@ -17,6 +17,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
@@ -537,6 +538,14 @@ func followUp(ctx context.Context, q models.SalesMissionQuestion, m models.Sales
 	var ch models.Channel
 	if err := conn(ctx).Where("id = ? AND tenant_id = ? AND is_active = ?", q.ChatChannelID, m.TenantID, true).Take(&ch).Error; err != nil {
 		log.Printf("[sales-missions] mission %s: chat channel %s unusable: %v", m.ID, q.ChatChannelID, err)
+		return
+	}
+	// The switch may be turned off while the AI writes.
+	if err := agentswitch.Require(conn(ctx), m.TenantID); err != nil {
+		if errors.Is(err, agentswitch.ErrOff) {
+			status = "skipped"
+		}
+		log.Printf("[sales-missions] mission %s: follow-up not sent: %v", m.ID, err)
 		return
 	}
 	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)

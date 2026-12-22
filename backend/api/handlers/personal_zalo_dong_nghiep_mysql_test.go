@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -290,7 +291,7 @@ func TestPersonalZaloDongNghiepAgentToolsMySQL(t *testing.T) {
 		t.Fatalf("resetting the channel preserved the scheduled reminder = %v", result)
 	}
 
-	create(&models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: "chatbot_active", ValuePlain: "false"})
+	must(agentswitch.Set(db.DB, tenant, false))
 	if _, enabled, err := loadDongNghiepScope(ctx, turn(managerZalo, "Giao việc")); err != nil || enabled {
 		t.Fatalf("disabled personal chatbot enabled=%v err=%v", enabled, err)
 	}

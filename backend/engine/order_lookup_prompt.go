@@ -42,13 +42,9 @@ func AddOrderLookupInstruction(input, prompt string, permissions *GroupPermissio
 		return input, prompt
 	}
 
-	fixed := orderFixedPolicy
-	if permissions.AgentKey == "" {
-		fixed += "\n" + orderLegacyToolPolicy
-	}
 	today := pkg.ToVN(time.Now()).Format(time.DateOnly)
 	guide := "\n\n" + orderLookupHeading + "\nNgày hiện tại theo giờ Việt Nam: " + today + "\n" + ComposeTaskPrompt(
-		TaskPromptInstructions(permissions.TenantID, PromptPublicOrderLookup), fixed+"\n\n"+roleRules, nil)
+		TaskPromptInstructions(permissions.TenantID, PromptPublicOrderLookup), orderFixedPolicy+"\n\n"+roleRules, nil)
 	if strings.TrimSpace(prompt) == "" {
 		if !strings.HasSuffix(input, guide) {
 			input += guide
@@ -68,8 +64,6 @@ const orderFixedPolicy = `QUY TẮC CỐ ĐỊNH CỦA HỆ THỐNG
 - Tra theo khoảng là tra ngày tạo đơn. Dùng from và to theo kết quả. Khi có orders_summary, dùng trường đó cho tổng số đơn, tổng tiền, tổng số lượng và số theo từng trạng thái. Danh sách orders có tối đa 20 đơn để tham khảo. Dùng status_name nguyên nghĩa. Nếu tổng bằng 0, nói rõ không thấy đơn trong phạm vi vừa tra. Khi kết quả chỉ có một đơn tra theo mã, dùng order_id, status_name, date và total của đơn đó.
 - Khi khách hỏi phiếu xuất kho, tra theo mã đơn và đọc export_slips. Mảng rỗng nghĩa là chưa có phiếu nếu lần tra thành công. Khi export_slips_unavailable=true, nói chưa kiểm tra được phiếu mới nhất. Chỉ dùng trạng thái đơn hoặc dữ liệu giao hàng để xác nhận việc giao hàng.
 - Với câu hỏi sắp giao, ưu tiên nêu các đơn mà ERP xác nhận đang giao hoặc chờ giao. Chỉ nêu ngày hẹn khi chính đơn đó có scheduled_delivery_date. Giữ riêng trạng thái ERP, ngày hẹn và ngày giao thực tế. Không suy ra lịch giao hoặc cam kết giao từ ngày tạo đơn hay trạng thái “Đang thực hiện”. Nếu kết quả thiếu dữ liệu hoặc trạng thái chưa rõ, nói phần chưa xác nhận được.`
-
-const orderLegacyToolPolicy = `- Với flow cũ chỉ có ERP API Caller, dùng resource="orders" và các tham số được API Caller hỗ trợ. Nếu thiếu tham số tra đơn chưa đi thì báo chưa kiểm tra được loại đơn này.`
 
 const orderPublicHeading = "KHÁCH HÀNG ĐÃ XÁC THỰC"
 

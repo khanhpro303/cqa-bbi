@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
@@ -50,11 +51,14 @@ func TestPersonalZaloInternbotModeTransitions(t *testing.T) {
 
 func TestPersonalZaloInternbotRosterAndConfigurationMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.PersonalZaloInternbotRoster{}, &models.PersonalZaloRosterState{}, &models.PersonalZaloThreadApproval{}); err != nil {
+	if err := database.AutoMigrate(&models.AppSetting{}, &models.PersonalZaloInternbotRoster{}, &models.PersonalZaloRosterState{}, &models.PersonalZaloThreadApproval{}); err != nil {
 		t.Fatal(err)
 	}
 	const tenant, channelID, account = "internbot-tenant", "internbot-channel", "111"
 	createFacebookOAuthTenant(t, database, tenant)
+	if err := agentswitch.Set(database, tenant, true); err != nil {
+		t.Fatal(err)
+	}
 	channel := models.Channel{
 		ID: channelID, TenantID: tenant, ChannelType: "personal_zalo_import", Name: "Zalo cá nhân",
 		IsActive: true, PersonalZaloAutoReplyEnabled: true, ExternalID: account, CredentialsEncrypted: []byte("fixture"), Metadata: `{"sync_scope":"all"}`,

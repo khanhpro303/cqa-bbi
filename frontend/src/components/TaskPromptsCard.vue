@@ -42,12 +42,13 @@
           </v-chip>
         </v-expansion-panel-title>
         <v-expansion-panel-text>
+          <!-- Every bot answers with an agent: its own prompt is there. -->
+          <div v-if="group.key === 'chatbot'" class="agent-notice" data-testid="agents-prompt-notice">
+            <v-icon size="18">mdi-robot-outline</v-icon>
+            <span>{{ t('ag_engine_prompts_note') }}</span>
+            <v-btn v-if="canOpenAgents" size="small" variant="outlined" :to="`/${tenantId}/ai-agents`">{{ t('ag_engine_open_agents') }}</v-btn>
+          </div>
           <template v-if="group.engine.length">
-            <div v-if="group.key === 'chatbot' && agentsOn" class="agent-notice" data-testid="agents-on-notice">
-              <v-icon size="18">mdi-lock-outline</v-icon>
-              <span>{{ t('ag_engine_agents_on') }}</span>
-              <v-btn v-if="canOpenAgents" size="small" variant="outlined" :to="`/${tenantId}/ai-agents`">{{ t('ag_engine_open_agents') }}</v-btn>
-            </div>
             <v-list density="compact" class="py-0 task-prompt-list">
               <v-list-item v-for="item in group.engine" :key="item.key" :data-testid="`engine-prompt-${item.key}`"
                 @click="emit('open-engine-prompt', item.key)">
@@ -483,11 +484,11 @@ interface PromptRuleRevision {
   rule: CustomPromptRule
 }
 
-// The four system prompts are backed by the engine settings endpoint.
+// The two CRM system prompts are backed by the engine settings endpoint.
 // They participate in search and grouping, never in task-specific rules or saves.
 export interface EnginePrompt {
-  key: 'public' | 'internal' | 'crm_analysis' | 'messenger_insights'
-  group: 'chatbot' | 'crm'
+  key: 'crm_analysis' | 'messenger_insights'
+  group: 'crm'
   title: string
   description: string
   value: string
@@ -499,7 +500,6 @@ export interface EnginePrompt {
 const props = defineProps<{
   tenantId: string
   canOpenAgents?: boolean
-  agentsOn?: boolean
   enginePrompts?: EnginePrompt[]
 }>()
 const emit = defineEmits<{ 'open-engine-prompt': [key: EnginePrompt['key']] }>()
@@ -635,7 +635,9 @@ const groups = computed(() => {
       order.push(key)
     }
   }
-  return order.map(key => ({
+  // The chatbot's rules come first, then the group of the engine prompts.
+  const listed = order.includes('chatbot') ? ['chatbot', ...order.filter(key => key !== 'chatbot')] : order
+  return listed.map(key => ({
     engine: engineByGroup[key] || [],
     key, label: groupLabels[key] || key, tasks: byGroup[key], sectionRules: sectionByGroup[key] || [],
     total: byGroup[key].reduce((count, task) => count + 1 + task.rules.length, 0)

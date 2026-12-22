@@ -505,7 +505,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 
 			// The operational status endpoints expose only what the channel and job
 			// screens need. Provider credentials and runtime setup stay protected.
-			tenant.GET("/chatbot/status", middleware.RequireAnyPermission("channels:r", "settings:r", models.PermAIEngines+":r"), handlers.GetChatbotStatus)
+			tenant.GET("/chatbot/status", middleware.RequireAnyPermission("channels:r", "settings:r", models.PermAIEngines+":r", models.PermAIAgentManagement+":r"), handlers.GetChatbotStatus)
 			tenant.GET("/jobs/:jobId/ai-status", middleware.RequirePermission("jobs", "r"), handlers.GetJobAIStatus)
 
 			// Settings

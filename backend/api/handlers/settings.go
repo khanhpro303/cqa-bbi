@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -116,7 +117,7 @@ func settingReadScope(key string) (scope string, secret bool) {
 	case "exchange_rate_vnd", "app_url", "onboarding_dismissed", "banner_offsets",
 		"timezone", "language", "date_format", "notification_enabled", "sync_interval":
 		return models.PermSettings, false
-	case "chatbot_active", agents.EnabledSettingKey,
+	case agentswitch.SettingKey,
 		"ai_engine_langflow_url", "ai_engine_langflow_flow_id", "ai_engine_langflow_public_flow_id",
 		"ai_engine_system_prompt", "ai_engine_system_prompt_internal", ai.MessengerInsightsPromptSettingKey, engine.CRMAnalysisPromptSettingKey,
 		"erp_api_url", "erp_api_db", "erp_api_username", "astradb_api_endpoint", "astradb_keyspace", "astradb_collection", "astradb_product_collection":
@@ -139,16 +140,6 @@ func settingReadScope(key string) (scope string, secret bool) {
 		}
 	}
 	return "", false
-}
-
-func GetChatbotStatus(c *gin.Context) {
-	var row models.AppSetting
-	err := db.DB.Where("tenant_id = ? AND setting_key = ?", middleware.GetTenantID(c), "chatbot_active").Take(&row).Error
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "settings_load_failed"})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"active": row.ValuePlain != "false"})
 }
 
 func GetJobAIStatus(c *gin.Context) {
@@ -448,12 +439,6 @@ func SaveAIEnginesSettings(c *gin.Context) {
 		if req.LangflowPublicFlowID == nil {
 			req.LangflowPublicFlowID = &empty
 		}
-		if req.SystemPrompt == nil {
-			req.SystemPrompt = &empty
-		}
-		if req.SystemPromptInternal == nil {
-			req.SystemPromptInternal = &empty
-		}
 		if req.SystemPromptCrmAnalysis == nil {
 			req.SystemPromptCrmAnalysis = &empty
 		}
@@ -468,9 +453,10 @@ func SaveAIEnginesSettings(c *gin.Context) {
 		}
 	}
 
-	specialistAgentsEnabled, err := agents.Enabled(c.Request.Context(), tenantID)
-	if err != nil {
-		agentServerError(c, "get enabled setting", err)
+	// Agents carry their own prompts. A page loaded before that still sends
+	// the two chatbot prompts: tell it instead of dropping an edit.
+	if c.Request.Method == http.MethodPatch && (req.SystemPrompt != nil || req.SystemPromptInternal != nil) {
+		c.JSON(http.StatusConflict, gin.H{"error": "chatbot_prompt_managed_by_agents"})
 		return
 	}
 	cfg, _ := config.Load()
@@ -490,18 +476,7 @@ func SaveAIEnginesSettings(c *gin.Context) {
 	}
 
 	// Audit: hash prompt cũ để ghi cũ→mới (không bao giờ log nội dung prompt).
-	oldPrompt := getPlainSetting(tenantID, "ai_engine_system_prompt")
-	oldPromptInternal := getPlainSetting(tenantID, "ai_engine_system_prompt_internal")
 	oldMessengerPrompt := getPlainSetting(tenantID, ai.MessengerInsightsPromptSettingKey)
-	// Reject a stale partial edit before any other field is persisted. Full PUT
-	// requests retain the legacy behavior and silently preserve these originals.
-	if specialistAgentsEnabled && c.Request.Method == http.MethodPatch && (req.SystemPrompt != nil || req.SystemPromptInternal != nil) {
-		c.JSON(http.StatusConflict, gin.H{"error": "chatbot_prompt_managed_by_agents"})
-		return
-	}
-	if specialistAgentsEnabled {
-		req.SystemPrompt, req.SystemPromptInternal = nil, nil
-	}
 
 	if isOwner && (req.LangflowBaseURL != nil || req.LangflowToken != nil) {
 		if cfg == nil {
@@ -541,26 +516,6 @@ func SaveAIEnginesSettings(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "ai_engine_settings_save_failed"})
 			return
 		}
-	}
-
-	// Once chats are answered by specialist agents, the two chatbot prompts
-	// here are the copy agents were made from and the rollback if agents are
-	// turned off: the AI Engine page shows them read-only and saving it must
-	// not change or clear them.
-	// System prompt (plain text, optional). Empty clears the override so the
-	// agent falls back to the SYSTEM_PROMPT global variable inside Langflow.
-	// This applies to the public / OWN-scope flow.
-	if err := savePlain("ai_engine_system_prompt", req.SystemPrompt); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "ai_engine_settings_save_failed"})
-		return
-	}
-
-	// Internal system prompt for the private / ALL-scope staff flow (plain text,
-	// optional). Empty clears it so the private flow uses its own SYSTEM_PROMPT
-	// global — it does NOT inherit the public prompt above.
-	if err := savePlain("ai_engine_system_prompt_internal", req.SystemPromptInternal); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "ai_engine_settings_save_failed"})
-		return
 	}
 
 	// CRM Customer Analysis system prompt
@@ -629,16 +584,6 @@ func SaveAIEnginesSettings(c *gin.Context) {
 		} else {
 			db.DB.Where("tenant_id = ? AND setting_key = 'astradb_token'", tenantID).Delete(&models.AppSetting{})
 		}
-	}
-
-	uid, uemail, ip := middleware.GetUserID(c), middleware.GetUserEmail(c), c.ClientIP()
-	if req.SystemPrompt != nil && *req.SystemPrompt != oldPrompt {
-		db.LogActivity(tenantID, uid, uemail, "ai.system_prompt_updated", "settings", "ai_engine_system_prompt",
-			fmt.Sprintf("System prompt (public): hash %s→%s", shortHash(oldPrompt), shortHash(*req.SystemPrompt)), "", ip)
-	}
-	if req.SystemPromptInternal != nil && *req.SystemPromptInternal != oldPromptInternal {
-		db.LogActivity(tenantID, uid, uemail, "ai.system_prompt_updated", "settings", "ai_engine_system_prompt_internal",
-			fmt.Sprintf("System prompt (internal): hash %s→%s", shortHash(oldPromptInternal), shortHash(*req.SystemPromptInternal)), "", ip)
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "saved"})
@@ -1015,7 +960,7 @@ var allowedSettingKeys = map[string]string{
 	"banner_offsets":       models.PermSettings,
 	"default_ai_provider":  models.PermAIConfiguration,
 	"default_ai_model":     models.PermAIConfiguration,
-	"chatbot_active":       models.PermAIEngines,
+	agentswitch.SettingKey: models.PermAIEngines,
 }
 
 func SaveSetting(c *gin.Context) {
@@ -1037,7 +982,18 @@ func SaveSetting(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
 		return
 	}
-	upsertSetting(tenantID, req.Key, req.Value, nil)
+	if req.Key == agentswitch.SettingKey {
+		on := agentswitch.On(req.Value)
+		if on && !mayTurnAgentsOn(c) {
+			c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
+			return
+		}
+		if !switchAIAgents(c, on) {
+			return
+		}
+	} else {
+		upsertSetting(tenantID, req.Key, req.Value, nil)
+	}
 	c.JSON(http.StatusOK, gin.H{"message": "saved"})
 }
 

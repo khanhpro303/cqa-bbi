@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -49,11 +50,14 @@ func taskQuery(db *gorm.DB, task *models.BrowserTask) *gorm.DB {
 	return db.Model(&models.BrowserTask{}).Where("tenant_id = ? AND id = ?", task.TenantID, task.ID)
 }
 
+// Claim takes a queued task, or a running one with a lapsed lease. The tasks
+// of a tenant whose AI Agents switch is off wait until it is on again.
 func (s Store) Claim(ctx context.Context, tenant, id string, now time.Time, duration time.Duration) (models.BrowserTask, bool, error) {
 	task := models.BrowserTask{TenantID: tenant, ID: id}
 	var claimed bool
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		r := taskQuery(tx, &task).Where("status = ? OR (status = ? AND lease_until <= ?)", Queued, Running, now).
+			Where("tenant_id IN (?)", agentswitch.Tenants(tx)).
 			Updates(map[string]any{"lease": gorm.Expr("CASE WHEN status = ? AND approval_by <> '' THEN lease ELSE lease + 1 END", Queued), "lease_until": now.Add(duration), "status": Running})
 		if r.Error != nil || r.RowsAffected == 0 {
 			return r.Error

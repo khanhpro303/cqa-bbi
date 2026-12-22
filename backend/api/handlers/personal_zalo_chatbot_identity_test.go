@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/api/contracts"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -53,6 +54,9 @@ func TestPersonalZaloIdentityLinksMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	createFacebookOAuthTenant(t, database, "pair-tenant")
+	if err := agentswitch.Set(database, "pair-tenant", true); err != nil {
+		t.Fatal(err)
+	}
 	createFacebookOAuthTenant(t, database, "other-tenant")
 	channel := models.Channel{ID: "personal", TenantID: "pair-tenant", ChannelType: "personal_zalo_import", ExternalID: "100",
 		Name: "Personal", IsActive: true, PersonalZaloAutoReplyEnabled: true, CredentialsEncrypted: []byte("test"), Metadata: "{}"}

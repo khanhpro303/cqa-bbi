@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -148,6 +149,7 @@ func TestZaloGroupCustomerNowMySQL(t *testing.T) {
 	staff := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: ch.ID, ZaloUserID: pkg.NewUUID(), Status: "active"}
 	create(&staff)
 	create(&models.CRMGroupEmployee{GroupID: group.ID, ZaloWhitelistID: staff.ID})
+	create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: agentswitch.SettingKey, ValuePlain: "true"})
 	now := func(sender string, codes ...string) bool {
 		t.Helper()
 		ok, err := ZaloGroupCustomerNow(t.Context(), tenant, ch.ID, group.ZaloGroupID, group.ID, sender, codes)
@@ -198,10 +200,13 @@ func TestCurrentZaloGroupChannelReportsDatabaseErrorsMySQL(t *testing.T) {
 	if err := tx.Create(&ch).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := agentswitch.Set(tx, tenant, true); err != nil {
+		t.Fatal(err)
+	}
 	var fail atomic.Bool
 	const name = "test:fail-chatbot-active-read"
 	if err := real.Callback().Query().Before("gorm:query").Register(name, func(q *gorm.DB) {
-		if _, settings := q.Statement.Dest.(*[]models.AppSetting); settings && fail.Load() {
+		if _, settings := q.Statement.Dest.(*models.AppSetting); settings && fail.Load() {
 			q.AddError(errors.New("injected settings read failure"))
 		}
 	}); err != nil {

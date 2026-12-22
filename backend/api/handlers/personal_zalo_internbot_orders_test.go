@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/crmowners"
@@ -198,6 +199,9 @@ func TestPersonalZaloOrderReceiptRoutesToApprovedCustomerGroupMySQL(t *testing.T
 	const tenantID, channelID, accountID = "receipt-tenant", "personal", "111"
 	const approvedGroupID, unapprovedGroupID, oaGroupID = "555", "666", "777"
 	createFacebookOAuthTenant(t, database, tenantID)
+	if err := agentswitch.Set(database, tenantID, true); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	channels := []models.Channel{
 		{ID: channelID, TenantID: tenantID, ChannelType: "personal_zalo_import", Name: "Personal", ExternalID: accountID, IsActive: true,

@@ -164,7 +164,7 @@ func handleZaloOAGuestKnowledge(
 		if err != nil {
 			return fmt.Errorf("sign OA guest agent scope: %w", err)
 		}
-		prompt = plan.BasePrompt("")
+		prompt = plan.BasePrompt()
 	}
 	// Only advertise the mandatory unresolved-question marker when this
 	// channel has both the capability and a concrete staff destination.
@@ -202,6 +202,12 @@ func handleZaloOAGuestKnowledge(
 	if sessionErr != nil || currentSession != sessionID {
 		return sessionErr
 	}
+	// AI Agents may have been turned off while the agent was writing.
+	stillOn := func(ctx context.Context) (bool, error) { return agents.Enabled(ctx, channel.TenantID) }
+	if on, switchErr := stillOn(ctx); switchErr != nil || !on {
+		return switchErr
+	}
+	ctx = channels.WithSendRecheck(ctx, stillOn)
 	if errors.Is(err, engine.ErrGuestKnowledgeNotConfigured) {
 		return adapter.SendTextMessage(ctx, payload.Sender.ID, engine.GuestKnowledgeUnavailableReply)
 	}
@@ -259,7 +265,12 @@ func handleZaloOAGuestKnowledge(
 		reply = botEmptyAnswerMessage
 		imageIDs = nil
 	}
-	if err := adapter.SendTextMessage(ctx, payload.Sender.ID, reply); err != nil {
+	if on, err := stillOn(ctx); err != nil || !on {
+		return err
+	}
+	if err := adapter.SendTextMessage(ctx, payload.Sender.ID, reply); errors.Is(err, channels.ErrSendNoLongerAllowed) {
+		return nil
+	} else if err != nil {
 		return fmt.Errorf("send guest knowledge reply: %w", err)
 	}
 	if reply != botEmptyAnswerMessage && len(imageIDs) > 0 {

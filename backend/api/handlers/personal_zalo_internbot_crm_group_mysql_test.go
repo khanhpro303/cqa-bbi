@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -112,7 +112,7 @@ func TestInternbotCRMGroupScopeMySQL(t *testing.T) {
 	}
 	flow := engine.LangflowConfig{APIURL: "https://lf.example", APIKey: "key", FlowID: "private", PublicFlowID: "public"}
 	for _, draft := range []bool{false, true} {
-		grant, err := preparePersonalZaloDirectGrant(ctx, cfg, linked, identity, flow, "s", settings, agents.Plan{Mode: agents.ModeLegacy}, draft)
+		grant, err := preparePersonalZaloDirectGrant(ctx, cfg, linked, identity, flow, "s", settings, agentstest.Plan(""), draft)
 		if err != nil || grant.erpPermissions == nil {
 			t.Fatalf("draft=%t: grant %+v err %v", draft, grant, err)
 		}

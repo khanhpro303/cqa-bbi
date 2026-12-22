@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hibiken/asynq"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/browseragent"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
@@ -94,6 +95,7 @@ func (q *BrowserQueue) poll(ctx context.Context) error {
 	var tasks []models.BrowserTask
 	err := q.runner.Store.DB.WithContext(ctx).Select("tenant_id", "id").
 		Where("status = ? OR (status = ? AND lease_until <= ?)", browseragent.Queued, browseragent.Running, now).
+		Where("tenant_id IN (?)", agentswitch.Tenants(q.runner.Store.DB)).
 		Order("updated_at, id").Limit(100).Find(&tasks).Error
 	if err != nil {
 		return err

@@ -56,11 +56,6 @@
           </v-alert>
 
           <div v-else-if="caps" class="internbot-caps-sections">
-            <div v-if="caps.agents_enabled" class="internbot-caps-agents-note">
-              <v-icon size="15" color="info" class="flex-shrink-0" aria-hidden="true">mdi-account-group-outline</v-icon>
-              <span>{{ $t('internbot_caps_agents_on') }}</span>
-            </div>
-
             <section
               v-for="section in audiences"
               :key="section.key"
@@ -397,19 +392,6 @@ onMounted(() => { void load() })
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-
-.internbot-caps-agents-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  padding: 7px 10px;
-  border-radius: 8px;
-  font-size: 0.78125rem;
-  line-height: 1.45;
-  background: rgba(var(--v-theme-info), 0.07);
-  border: 1px solid rgba(var(--v-theme-info), 0.18);
-  color: rgba(var(--v-theme-on-surface), 0.8);
 }
 
 .internbot-caps-section {

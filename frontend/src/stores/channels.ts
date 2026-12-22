@@ -90,7 +90,6 @@ export interface InternbotAudience {
 // What Internbot can look up on a channel with today's settings
 // (GET /channels/:id/personal-zalo/internbot-capabilities).
 export interface InternbotCapabilities {
-  agents_enabled: boolean
   guest: InternbotAudience
   verified: InternbotAudience
   crm_group: InternbotAudience

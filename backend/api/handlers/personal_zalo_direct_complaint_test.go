@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -66,6 +67,9 @@ func TestPersonalZaloDirectStaffComplaintsMySQL(t *testing.T) {
 
 	const tenant, otherTenant, sender, staffName = "staff-case-tenant", "other-case-tenant", "456", "Nhân viên Ánh"
 	createFacebookOAuthTenant(t, database, tenant)
+	if err := agentstest.TurnOn(t.Context(), tenant); err != nil {
+		t.Fatal(err)
+	}
 	createFacebookOAuthTenant(t, database, otherTenant)
 	ch := models.Channel{ID: uuid.NewString(), TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: "123",
 		Name: "Personal", CredentialsEncrypted: []byte("fixture"), IsActive: true, PersonalZaloAutoReplyEnabled: true, Metadata: `{"complaint_cases":true}`}

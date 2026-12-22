@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -37,6 +37,7 @@ func TestCurrentOAGroupOrderDraftAllowedMySQL(t *testing.T) {
 		&models.Tenant{ID: tenant, Name: "Tenant", Slug: "tenant-" + tenant[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now},
 		&channel, &group, &customer,
 		&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "erp_integration_active", ValuePlain: "true"},
+		&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: agentswitch.SettingKey, ValuePlain: "true"},
 		&models.CRMGroupCustomerCode{ID: pkg.NewUUID(), TenantID: tenant, GroupID: group.ID, CustomerCode: code, IsPrimary: true, CreatedAt: now, UpdatedAt: now},
 		&models.ZaloCustomerCode{ID: pkg.NewUUID(), TenantID: tenant, ZaloCustomerID: customer.ID, CustomerCode: code, CreatedAt: now, UpdatedAt: now},
 		&models.CRMGroupCustomer{GroupID: group.ID, ZaloCustomerID: customer.ID},
@@ -211,27 +212,9 @@ func TestCurrentOAGroupOrderDraftAllowedMySQL(t *testing.T) {
 	if err := testDB.Model(&channel).Update("auto_reply_enabled", true).Error; err != nil {
 		t.Fatal(err)
 	}
-	setting := models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "chatbot_active", ValuePlain: "false", CreatedAt: now, UpdatedAt: now}
-	if err := testDB.Create(&setting).Error; err != nil {
+	if err := agentswitch.Set(testDB, tenant, false); err != nil {
 		t.Fatal(err)
 	}
-	assert(false, "tenant chatbot disabled")
+	assert(false, "AI Agents turned off")
 	timeout(false)
-}
-
-func TestZaloOAGroupLegacyProductVariantsRequireCurrentGrant(t *testing.T) {
-	legacy := agents.Plan{Mode: agents.ModeLegacy}
-	permissions := engine.GroupPermissionContext{Groups: []engine.GroupPermission{{
-		GroupID: "group", Resources: []engine.ResourcePermission{{Resource: "products", IsEnabled: false}},
-	}}}
-	if allowed, current := zaloOAProductVariantAccess(legacy, true, false, &permissions); allowed || current != &permissions {
-		t.Fatalf("group legacy access = %t, %p", allowed, current)
-	}
-	if allowed, current := zaloOAProductVariantAccess(legacy, false, false, &permissions); !allowed || current != nil {
-		t.Fatalf("direct legacy access = %t, %p", allowed, current)
-	}
-	permissions.Groups[0].Resources[0].IsEnabled = true
-	if allowed, current := zaloOAProductVariantAccess(legacy, true, true, &permissions); !allowed || current != &permissions {
-		t.Fatalf("enabled group legacy access = %t, %p", allowed, current)
-	}
 }

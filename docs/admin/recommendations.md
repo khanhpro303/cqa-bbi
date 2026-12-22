@@ -21,7 +21,7 @@ Mã `_DK` được gom về dòng thật. Nhóm hàng trong "Nhóm hàng không 
 
 ## Lúc chat (tầng 2.1 đến 4.2)
 
-MCP tool `recommend_products` (gán cho trợ lý ở Agents AI; bot một prompt cũ có sẵn mọi tool):
+MCP tool `recommend_products` (gán cho trợ lý ở Agents AI):
 
 - **Sản phẩm đang bàn** = giỏ hàng đang lên của cuộc chat + `products` agent truyền vào.
 - **Query** = `normalize(w · khẩu vị + (1 − w) · trung bình vector sản phẩm đang bàn)`, `w` mặc định 0.4. Thiếu một phía thì dùng phía còn lại; thiếu cả hai thì tool trả `no_signal` để bot hỏi khách quan tâm mẫu nào.

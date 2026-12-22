@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/catalogimage"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customercases"
@@ -22,18 +23,17 @@ import (
 
 type personalZaloAI struct {
 	cfg         *config.Config
-	langflow    *engine.LangflowClient
 	scoped      *engine.LangflowClient
 	settingKeys []string
 }
 
 func newPersonalZaloAI(cfg *config.Config) personalZaloAI {
 	keys := append([]string{
-		"chatbot_active", "ai_engine_system_prompt", "ai_engine_system_prompt_internal",
+		agentswitch.SettingKey,
 		"ai_agent_erp_token_public", "ai_agent_erp_token_private", "ai_agent_erp_token",
 	}, engine.LangflowSettingKeys...)
 	return personalZaloAI{
-		cfg: cfg, langflow: engine.NewLangflowClient(cfg), scoped: engine.NewLangflowPreviewClient(cfg),
+		cfg: cfg, scoped: engine.NewLangflowPreviewClient(cfg),
 		settingKeys: append(keys, erpActivationKeys...),
 	}
 }
@@ -77,7 +77,7 @@ func personalZaloAgentPlan(ctx context.Context, req personalZaloChatbotRequest, 
 	}
 	// A verified customer with an open sales mission: the mission's sales
 	// agent joins the agents the channel's coordinator picks from.
-	if err == nil && tier == agents.TierPublic && identity.AgentType == "public" && plan.Mode != agents.ModeLegacy {
+	if err == nil && tier == agents.TierPublic && identity.AgentType == "public" {
 		group := req.ThreadType == personalZaloThreadGroup
 		if salesPlan, ok := salesmissions.PlanForCustomer(ctx, req.TenantID, personalZaloIdentityCodes(req, identity), group, plan); ok {
 			log.Printf("[sales-missions] personal Zalo channel %s: sales agent joins (%s)", req.ChannelID, salesPlan.LogFields())
@@ -165,11 +165,7 @@ func (ai personalZaloAI) routeDraftAgent(ctx context.Context, channel models.Cha
 
 // personalZaloAgentScope signs the selected specialist's document grant
 // for guest and fallback turns without a verified ERP identity.
-// Legacy turns return empty values and keep their existing preview behavior.
 func personalZaloAgentScope(cfg *config.Config, req personalZaloChatbotRequest, agentType string, plan agents.Plan, dryRun bool) (permission, agentToken string, err error) {
-	if plan.Mode != agents.ModeAgent {
-		return "", "", nil
-	}
 	if cfg == nil || cfg.EncryptionKey == "" {
 		return "", "", errors.New("specialist permission signing is unavailable")
 	}
@@ -286,7 +282,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 					return result, signErr
 				}
 				guide = personalZaloComplaintGuide(ctx, req, "")
-				prompt = strings.TrimSpace(plan.BasePrompt(settings["ai_engine_system_prompt"].ValuePlain) + "\n\n" +
+				prompt = strings.TrimSpace(plan.BasePrompt() + "\n\n" +
 					engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotDraft))
 			} else if plan.KeepGuestCandidates(false) {
 				var scopeErr error
@@ -295,7 +291,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 					result.settingsError = true
 					return result, scopeErr
 				}
-				prompt = strings.TrimSpace(plan.BasePrompt(settings["ai_engine_system_prompt"].ValuePlain) + "\n\n" +
+				prompt = strings.TrimSpace(plan.BasePrompt() + "\n\n" +
 					engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotDraft))
 			}
 			if options.memory != "" {
@@ -389,7 +385,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		// Đồng nghiệp: a verified staff member chatting 1:1 with the agent
 		// that holds the internal work tools.
 		if !options.draft && options.identity.AgentType == agents.TierPrivate && req.ThreadType == personalZaloThreadUser &&
-			plan.Mode == agents.ModeAgent && plan.UsesRule(engine.PromptInternalWorkGuide) {
+			plan.UsesRule(engine.PromptInternalWorkGuide) {
 			grant.replyGuide = engine.AppendInternalWorkGuide(grant.replyGuide, req.TenantID,
 				dongNghiepStaffName(ctx, req.TenantID, options.identity.ID), time.Now())
 		}
@@ -398,7 +394,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			grant.replyGuide = strings.TrimSpace(grant.replyGuide + "\n\n" + grant.staffMemory)
 		}
 		// Sales missions: same guide and brief as the OA bot (no floor price).
-		if p := grant.erpPermissions; p != nil && plan.Mode == agents.ModeAgent && plan.UsesRule(engine.PromptSalesMissionGuide) {
+		if p := grant.erpPermissions; p != nil && plan.UsesRule(engine.PromptSalesMissionGuide) {
 			grant.replyGuide = salesmissions.AppendPrompt(flowCtx, req.TenantID, p, grant.replyGuide)
 		}
 		if !options.draft {
@@ -463,7 +459,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			canonicalAIFlowID(flowID) == canonicalAIFlowID(flow.FlowID)) {
 			return result, nil
 		}
-		prompt := strings.TrimSpace(plan.BasePrompt(settings["ai_engine_system_prompt"].ValuePlain))
+		prompt := strings.TrimSpace(plan.BasePrompt())
 		if prompt != "" {
 			// Never the whole prompt: an empty one keeps the flow's own.
 			if options.memory != "" {
@@ -476,22 +472,14 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			input, prompt = engine.AddProductAdviceInstruction(req.TenantID, input, prompt)
 		}
 		input, prompt = (engine.PromotionTurnGuidance{}).AddFallback(input, prompt)
-		var reply string
-		var err error
-		if plan.Mode == agents.ModeAgent {
-			permission, agentToken, scopeErr := personalZaloAgentScope(ai.cfg, req, "public", plan, false)
-			if scopeErr != nil {
-				result.settingsError = true
-				return result, scopeErr
-			}
-			response, runErr := runner.RunFlowWithCustomerUsage(flowCtx, options.scope, options.scope,
-				input, flow.APIURL, flow.APIKey, flowID, "", permission, agentToken, prompt)
-			reply, err = response.Text, runErr
-		} else {
-			reply, err = ai.langflow.RunFlowWithOverrides(flowCtx, options.scope, options.scope,
-				input, flow.APIURL, flow.APIKey, flowID, prompt)
+		permission, agentToken, err := personalZaloAgentScope(ai.cfg, req, "public", plan, false)
+		if err != nil {
+			result.settingsError = true
+			return result, err
 		}
-		result.reply, _ = engine.ParseKnowledgeImageReply(reply, 0)
+		response, err := runner.RunFlowWithCustomerUsage(flowCtx, options.scope, options.scope,
+			input, flow.APIURL, flow.APIKey, flowID, "", permission, agentToken, prompt)
+		result.reply, _ = engine.ParseKnowledgeImageReply(response.Text, 0)
 		return result, err
 	}
 }

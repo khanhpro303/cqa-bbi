@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -119,7 +120,6 @@ func TestInternbotFF807HandoverCreatesOneWorkAssignedToMiaMySQL(t *testing.T) {
 	}))
 	t.Cleanup(classifier.Close)
 	settings := map[string]string{
-		"chatbot_active":                    "true",
 		"ai_engine_system_prompt":           "Trợ lý BBI kiểm thử.",
 		"ai_engine_langflow_public_flow_id": "ff807-public",
 		"ai_engine_langflow_token":          "ff807-flow-key",
@@ -132,6 +132,9 @@ func TestInternbotFF807HandoverCreatesOneWorkAssignedToMiaMySQL(t *testing.T) {
 		if err := database.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenantID, SettingKey: key, ValuePlain: value}).Error; err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := agents.SetEnabled(t.Context(), tenantID, "test", true); err != nil {
+		t.Fatal(err)
 	}
 
 	replayText := engine.HumanReviewMarker + "\nPhản hồi khách: Dạ, em nhờ nhân viên kiểm tra giúp anh/chị ạ.\nViệc cần làm: " + fallbackAction

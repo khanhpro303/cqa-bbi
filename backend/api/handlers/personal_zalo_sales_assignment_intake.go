@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -317,13 +318,12 @@ func checkSalesAssignmentCreateAccess(tx *gorm.DB, req personalZaloChatbotReques
 	if err != nil {
 		return err
 	}
-	var enabled models.AppSetting
-	err = tx.Clauses(lock).Where("tenant_id = ? AND setting_key = ?", req.TenantID, agents.EnabledSettingKey).Take(&enabled).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && strings.TrimSpace(enabled.ValuePlain) != "true") {
-		return errSalesAssignmentRevoked
-	}
+	enabled, err := agentswitch.Enabled(tx.Clauses(lock), req.TenantID)
 	if err != nil {
 		return err
+	}
+	if !enabled {
+		return errSalesAssignmentRevoked
 	}
 	var team models.AITeam
 	err = tx.Clauses(lock).Where("tenant_id = ? AND kind = ?", req.TenantID, agents.KindSales).Order("created_at, id").First(&team).Error

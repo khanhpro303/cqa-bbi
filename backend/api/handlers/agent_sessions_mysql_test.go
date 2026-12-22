@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/browseragent"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -158,6 +159,9 @@ func TestBrowserTasksReadAsAgentSessionsMySQL(t *testing.T) {
 		if err := database.Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := agentswitch.Set(database, tenant, true); err != nil {
+		t.Fatal(err)
 	}
 	store := browseragent.Store{DB: database}
 	ctx := context.Background()

@@ -151,7 +151,7 @@ func restrictPersonalZaloGuestTools(p *engine.GroupPermissionContext) {
 
 func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *config.Config, flow engine.LangflowConfig, req personalZaloChatbotRequest, scope string, complaints bool, plan agents.Plan, memory, handoverGuide string) (engine.LangflowResult, error) {
 	rules := plan.GuestKnowledgeRules()
-	if !complaints && (!rules.Knowledge || plan.Mode != agents.ModeAgent) {
+	if !complaints && !rules.Knowledge {
 		return engine.RunPersonalZaloGuestKnowledge(ctx, client, flow, cfg.EncryptionKey, req.TenantID, scope, req.Text, "", "", memory, handoverGuide, false, rules)
 	}
 	p := engine.GroupPermissionContext{

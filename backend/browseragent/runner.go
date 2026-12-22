@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/browseragent/playwright"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -138,6 +139,15 @@ func (r Runner) Run(ctx context.Context, tenant, id string) error {
 		if err == nil && (current.Status != Running || current.Lease != task.Lease) {
 			return nil
 		}
+		if err == nil {
+			on, switchErr := agentswitch.Enabled(r.Store.DB.WithContext(run), tenant)
+			if switchErr != nil {
+				return r.release(ctx, &task, switchErr)
+			}
+			if !on {
+				return r.hold(ctx, &task)
+			}
+		}
 		if err == nil && r.Policy != nil {
 			settings, loadErr := r.Policy(run, tenant)
 			if loadErr != nil {
@@ -161,6 +171,8 @@ func (r Runner) Run(ctx context.Context, tenant, id string) error {
 			return nil
 		case errors.Is(err, ErrLeaseLost):
 			return nil
+		case errors.Is(err, agentswitch.ErrOff):
+			return r.hold(ctx, &task)
 		case errors.Is(err, ErrTaskBudget) || errors.Is(err, context.DeadlineExceeded):
 			return r.finish(ctx, &task, "budget_exhausted")
 		default:
@@ -202,7 +214,7 @@ func (r Runner) advance(ctx context.Context, task *models.BrowserTask, model Mod
 			return r.review(ctx, task, "approval_schema_changed")
 		}
 		if _, err := r.resumeApproval(ctx, task, browser, approval); err != nil {
-			if errors.Is(err, ErrLeaseLost) || ctx.Err() != nil {
+			if errors.Is(err, ErrLeaseLost) || errors.Is(err, agentswitch.ErrOff) || ctx.Err() != nil {
 				return err
 			}
 			return r.review(ctx, task, "approval_resume_unavailable")
@@ -417,6 +429,16 @@ func (r Runner) release(ctx context.Context, task *models.BrowserTask, cause err
 		return nil
 	})
 	return errors.Join(cause, err)
+}
+
+// hold queues the task again when AI Agents is turned off during its run.
+// Its time limit stands still until it runs again.
+func (r Runner) hold(ctx context.Context, task *models.BrowserTask) error {
+	return r.Store.Update(ctx, task, func(tx *gorm.DB, t *models.BrowserTask) error {
+		now := time.Now()
+		t.Status, t.LeaseUntil, t.CapacityAt = Queued, nil, &now
+		return taskLog(tx, t, "agents_off", "")
+	})
 }
 
 type verificationError struct{ Verdict }

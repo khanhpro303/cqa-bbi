@@ -70,15 +70,15 @@ func TestAgentsLifecycleMySQL(t *testing.T) {
 	tenantID, channels := seedTenant(t, public, internal)
 	oa, personal, facebook := channels[0], channels[1], channels[2]
 
-	// Off: the AI Engine path answers.
-	if plan, err := PlanTurn(ctx, tenantID, oa, TierPublic); err != nil || plan.Mode != ModeLegacy {
+	// Never turned on: no bot answers.
+	if plan, err := PlanTurn(ctx, tenantID, oa, TierPublic); err != nil || plan.Mode != ModeSilent || plan.Reason != "agents_off" {
 		t.Fatalf("plan before enabling = %+v %v", plan, err)
 	}
 
-	// Turning on copies the AI Engine prompts, unchanged, into two agents.
+	// The first agents start from the AI Engine prompts, unchanged.
 	must(t, SetEnabled(ctx, tenantID, "admin", true))
-	if created, err := MigrateLegacy(ctx, tenantID, "admin"); err != nil || created {
-		t.Fatalf("second migration = %v %v", created, err)
+	if created, err := EnsureDefaults(ctx, tenantID, "admin"); err != nil || created {
+		t.Fatalf("second set of first agents = %v %v", created, err)
 	}
 	for tier, want := range map[string]struct{ key, prompt string }{
 		TierPublic:  {LegacyCustomerAgentKey, public},
@@ -89,13 +89,13 @@ func TestAgentsLifecycleMySQL(t *testing.T) {
 			if err != nil || plan.Mode != ModeAgent || plan.Selection.Agent.Key != want.key {
 				t.Fatalf("%s plan on %s = %+v %v", tier, ch, plan, err)
 			}
-			// A migrated agent keeps its prompt, after the core prompt of an
-			// agent that reads its guides on demand.
-			if got := plan.BasePrompt("unused"); got != agentCorePrompt+"\n\n"+want.prompt {
-				t.Errorf("%s prompt changed by migration: %q", tier, got)
+			// The prompt follows the core prompt of an agent that reads its
+			// guides on demand.
+			if got := plan.BasePrompt(); got != agentCorePrompt+"\n\n"+want.prompt {
+				t.Errorf("%s prompt changed by the copy: %q", tier, got)
 			}
 			if len(plan.Selection.Agent.Tools) != len(AllToolNames()) || plan.Selection.Agent.LangflowFlowID != "" {
-				t.Errorf("legacy agent must keep every tool and the AI Engine flow: %+v", plan.Selection.Agent)
+				t.Errorf("the first agents must have every tool and the AI Engine flow: %+v", plan.Selection.Agent)
 			}
 		}
 	}
@@ -117,7 +117,7 @@ func TestAgentsLifecycleMySQL(t *testing.T) {
 
 	plan, err := PlanTurn(ctx, tenantID, personal, TierPublic)
 	if err != nil || plan.Mode != ModeAgent || plan.Selection.Agent.Key != "cong-no" ||
-		plan.BasePrompt("") != agentCorePrompt+"\n\nXưng em.\n\nChỉ trả lời về công nợ." || plan.Allows(ToolComplaintRecord) {
+		plan.BasePrompt() != agentCorePrompt+"\n\nXưng em.\n\nChỉ trả lời về công nợ." || plan.Allows(ToolComplaintRecord) {
 		t.Errorf("debt plan = %+v %v", plan, err)
 	}
 	// The debt team has no staff agent: staff on that account get people.
@@ -195,24 +195,7 @@ func TestAgentsLifecycleMySQL(t *testing.T) {
 		t.Errorf("cross-tenant channel = %v", err)
 	}
 
-	// AI Engine prompt edited after the copy: drift, then refresh.
-	must(t, db.DB.Model(&models.AppSetting{}).Where("tenant_id = ? AND setting_key = ?", tenantID, LegacyPublicPromptKey).
-		Update("value_plain", "Prompt khách hàng v2").Error)
-	drift, err := LegacyDrift(ctx, tenantID)
-	must(t, err)
-	if len(drift) != 1 || drift[0] != LegacyCustomerAgentKey {
-		t.Errorf("drift = %v", drift)
-	}
-	refreshed, err := RefreshLegacyPrompts(ctx, tenantID, "admin")
-	must(t, err)
-	if len(refreshed) != 1 {
-		t.Errorf("refreshed = %v", refreshed)
-	}
-	if drift, _ := LegacyDrift(ctx, tenantID); len(drift) != 0 {
-		t.Errorf("drift after refresh = %v", drift)
-	}
-
-	// Back to the default team, then the team can go; off returns to legacy.
+	// Back to the default team, then the team can go.
 	must(t, SetChannelTeam(ctx, tenantID, personal, ""))
 	must(t, DeleteTeam(ctx, tenantID, team.ID))
 	must(t, DeleteAgent(ctx, tenantID, debt.ID))
@@ -231,8 +214,13 @@ func TestAgentsLifecycleMySQL(t *testing.T) {
 	}
 
 	must(t, SetEnabled(ctx, tenantID, "admin", false))
-	if plan, _ := PlanTurn(ctx, tenantID, personal, TierPublic); plan.Mode != ModeLegacy {
-		t.Errorf("plan after turning off = %+v", plan)
+	if plan, err := PlanTurn(ctx, tenantID, personal, TierPublic); err != nil || plan.Mode != ModeSilent || plan.Reason != "agents_off" {
+		t.Errorf("plan after turning off = %+v %v", plan, err)
+	}
+	// A console still tries the channel's agents while they are off.
+	must(t, db.DB.Model(&models.AITeam{}).Where("tenant_id = ? AND is_default = ?", tenantID, true).Update("is_active", true).Error)
+	if plan, err := ChannelPlan(ctx, tenantID, personal, TierPublic); err != nil || plan.Selection.Agent.Key != LegacyCustomerAgentKey || plan.Mode != ModeAgent {
+		t.Errorf("console plan while off = %+v %v", plan, err)
 	}
 }
 
@@ -241,17 +229,17 @@ func isValidation(err error, field string) bool {
 	return errors.As(err, &verr) && verr.Field == field
 }
 
-// Copying the AI Engine prompts again after the copied agents were removed
-// and deleted refills the existing default team instead of creating a
-// second, undeletable one; another team can take over as default.
-func TestMigrateAgainReusesDefaultTeamMySQL(t *testing.T) {
+// Making the first agents again, after they were removed and deleted, refills
+// the existing default team instead of creating a second, undeletable one;
+// another team can take over as default.
+func TestFirstAgentsReuseDefaultTeamMySQL(t *testing.T) {
 	connectTestMySQL(t)
 	ctx := context.Background()
 	tenantID, channels := seedTenant(t, "Prompt khách", "Prompt nội bộ")
 	oa := channels[0]
 
-	if created, err := MigrateLegacy(ctx, tenantID, "admin"); err != nil || !created {
-		t.Fatalf("first migration = %v %v", created, err)
+	if created, err := EnsureDefaults(ctx, tenantID, "admin"); err != nil || !created {
+		t.Fatalf("first copy = %v %v", created, err)
 	}
 	teams, err := ListTeams(ctx, tenantID)
 	must(t, err)
@@ -266,7 +254,7 @@ func TestMigrateAgainReusesDefaultTeamMySQL(t *testing.T) {
 		must(t, DeleteAgent(ctx, tenantID, m.ID))
 	}
 
-	if created, err := MigrateLegacy(ctx, tenantID, "admin"); err != nil || !created {
+	if created, err := EnsureDefaults(ctx, tenantID, "admin"); err != nil || !created {
 		t.Fatalf("second copy = %v %v", created, err)
 	}
 	teams, err = ListTeams(ctx, tenantID)
@@ -325,7 +313,7 @@ func TestAgentDefaultTeamSurvivesConcurrentDeleteMySQL(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	tenantID, _ := seedTenant(t, "Prompt khách", "Prompt nội bộ")
-	_, err := MigrateLegacy(ctx, tenantID, "admin")
+	_, err := EnsureDefaults(ctx, tenantID, "admin")
 	must(t, err)
 	target, err := SaveTeam(ctx, tenantID, "admin", TeamInput{Name: "Khác"})
 	must(t, err)
@@ -385,7 +373,7 @@ func TestDefaultTeamPromotionReleasesLegacyChannelLinksMySQL(t *testing.T) {
 	ctx := t.Context()
 	tenantID, channels := seedTenant(t, "Prompt khách", "Prompt nội bộ")
 	oa, personal := channels[0], channels[1]
-	_, err := MigrateLegacy(ctx, tenantID, "admin")
+	_, err := EnsureDefaults(ctx, tenantID, "admin")
 	must(t, err)
 	teams, err := ListTeams(ctx, tenantID)
 	must(t, err)

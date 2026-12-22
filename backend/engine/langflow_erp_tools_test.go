@@ -106,8 +106,8 @@ func TestAgentTurnReadsToolsFromERPMCPServer(t *testing.T) {
 	documentsOnly := &GroupPermissionContext{TenantID: "tenant-1", AgentType: "public"}
 	documentsOnly.RestrictToKnowledge()
 	for name, p := range map[string]*GroupPermissionContext{
-		"documents only, agents off": documentsOnly, "another tenant": {TenantID: "tenant-2", AgentType: "public", AgentKey: "kho"},
-		"AI Engine turn": {TenantID: "tenant-1", AgentType: "public"}, "no token": nil,
+		"documents only": documentsOnly, "another tenant": {TenantID: "tenant-2", AgentType: "public", AgentKey: "kho"},
+		"no agent": {TenantID: "tenant-1", AgentType: "public"}, "no token": nil,
 	} {
 		if got := clearedToolTables(toolTableTweaks(t, p, found)); got != "" {
 			t.Errorf("%s: cleared tool tables = %q", name, got)

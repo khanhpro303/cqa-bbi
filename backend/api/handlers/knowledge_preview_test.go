@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -132,6 +133,9 @@ func TestKnowledgeChatPreviewRunsConfiguredPublicFlowWithPreviewCredential(t *te
 		t.Fatal(err)
 	}
 	if err := database.Callback().Query().After("gorm:query").Register("fixture:preview", func(q *gorm.DB) {
+		if agentstest.Serve(q, "tenant-a", "") {
+			return
+		}
 		switch rows := q.Statement.Dest.(type) {
 		case *[]models.AppSetting:
 			if q.Statement.Vars[0] == "tenant-a" {

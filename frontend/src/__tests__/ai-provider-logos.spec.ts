@@ -490,7 +490,7 @@ describe('AI provider brand logos', () => {
     ])
 
     api.get.mockImplementation(async (url: string) => {
-      if (url.endsWith('/settings/ai-agents')) return { data: { enabled: true, has_agents: true, drift: [] } }
+      if (url.endsWith('/settings/ai-agents')) return { data: { enabled: true, has_agents: true } }
       if (url.endsWith('/ai-agent-tools')) return { data: { tools: [], runtimes: ['langflow', 'native'] } }
       if (url.endsWith('/ai-agents')) {
         return { data: { agents: [{ id: 'a1', key: 'nat', name: 'Native Bot', description: '', audience: 'customer', runtime: 'native', langflow_flow_id: '', provider: 'gemini', model: 'gemini-2.5-flash', tools: [], knowledge_tags: [], options: {}, is_active: true }] } }

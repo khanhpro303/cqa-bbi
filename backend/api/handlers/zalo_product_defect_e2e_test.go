@@ -16,6 +16,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -49,6 +51,9 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 	t.Setenv("ENCRYPTION_KEY", key)
 	t.Setenv("DB_PASSWORD", "fixture")
 	createFacebookOAuthTenant(t, database, tenant)
+	if err := agentstest.TurnOn(t.Context(), tenant); err != nil {
+		t.Fatal(err)
+	}
 	save := func(row any) {
 		t.Helper()
 		if err := database.Create(row).Error; err != nil {
@@ -305,7 +310,9 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 		if _, ok, err := personalZaloInternalWorkChannel(t.Context(), internbot, groupTurn, "internbot"); err != nil || !ok {
 			t.Fatalf("Internbot serving the group: ok=%t err=%v", ok, err)
 		}
-		save(&models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: "chatbot_active", ValuePlain: "false"})
+		if err := agentswitch.Set(database, tenant, false); err != nil {
+			t.Fatal(err)
+		}
 		if _, ok, err := personalZaloInternalWorkChannel(t.Context(), internbot, groupTurn, "internbot"); err != nil || ok {
 			t.Fatalf("Internbot wrote with the tenant's bots switched off: ok=%t err=%v", ok, err)
 		}

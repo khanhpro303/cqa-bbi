@@ -29,6 +29,7 @@ func TestPlaywrightRunnerRealApprovalMySQL(t *testing.T) {
 	ctx := t.Context()
 	entry := strings.TrimSuffix(target, "/go") + "/click"
 	task := models.BrowserTask{TenantID: uuid.NewString(), ID: uuid.NewString(), EntryURL: entry, Goal: "Check fixture button"}
+	switchAgents(t, store, task.TenantID, true)
 	if err := store.Create(ctx, &task); err != nil {
 		t.Fatal(err)
 	}

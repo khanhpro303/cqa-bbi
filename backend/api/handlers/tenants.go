@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -120,7 +121,13 @@ func CreateTenant(c *gin.Context) {
 		UpdatedAt: now,
 	}
 
-	if err := db.DB.Create(&tenant).Error; err != nil {
+	err := db.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&tenant).Error; err != nil {
+			return err
+		}
+		return agentswitch.Set(tx, tenant.ID, false)
+	})
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "create_tenant_failed"})
 		return
 	}

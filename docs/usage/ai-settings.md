@@ -5,7 +5,7 @@ CQA sử dụng AI để đọc và đánh giá cuộc chat. Bạn cần lưu AP
 Cấu hình AI chia làm hai chỗ:
 
 - **Cài đặt › Cấu hình AI**: chìa khoá. API key (và Base URL nếu dùng proxy) của từng nhà cung cấp, token 9router, nút **Kiểm tra key** và nút **Làm mới danh sách model**.
-- **Agents AI › Model tác vụ**: cách dùng. Model mặc định, model của chatbot Langflow, model của từng agent và model riêng cho từng tác vụ, chia nhóm **Quanh chatbot** và **Nghiệp vụ khác**. Tab này dùng được cả khi chưa bật agent.
+- **Agents AI › Model tác vụ**: cách dùng. Model mặc định, model của chatbot Langflow, model của từng agent và model riêng cho từng tác vụ, chia nhóm **Quanh chatbot** và **Nghiệp vụ khác**. Tab này dùng được cả khi Agents AI đang tắt.
 
 ## Lưu API key
 

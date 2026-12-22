@@ -90,6 +90,9 @@ func SalesMissionOpening(c *gin.Context) {
 		salesMissionError(c, err)
 		return
 	}
+	if refuseWhileAgentsOff(c) {
+		return
+	}
 	if !salesmissions.MarkOpening(ctx, tenantID, id) {
 		c.JSON(http.StatusConflict, gin.H{"error": "opening_busy", "message": "Bot đang gửi lời chào cho nhiệm vụ này, chờ một chút."})
 		return

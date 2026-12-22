@@ -48,9 +48,6 @@ func AddProductLookupInstruction(input, prompt string, permissions *GroupPermiss
 	if permissions.AgentType == "public" {
 		parts = append(parts, productPublicStockPolicy)
 	}
-	if permissions.AgentKey == "" {
-		parts = append(parts, productLegacyToolPolicy)
-	}
 	if draft {
 		parts = append(parts, productDraftPolicy)
 	} else if permissions.PersonalZalo {
@@ -90,7 +87,6 @@ const productPublicStockPolicy = `- Với khách và bản nháp trả lời kh�
 - Nếu hỏi số tồn chính xác mà chưa nói cần bao nhiêu, hỏi "` + PublicStockQuantityQuestion + `" và chờ khách trả lời. Nếu đã có số lượng cần trong câu hiện tại hoặc cuộc trao đổi đang tiếp nối, đi tra đủ/thiếu ngay.
 - Khi khách trả lời "5 cái" hoặc "5" sau câu hỏi số lượng, đó là số lượng cần của sản phẩm đang tra. Giữ đúng mẫu, màu, size và SKU đã xác nhận trong cuộc trao đổi với chính người đang hỏi. Chỉ thay thuộc tính khách vừa sửa. Nếu còn nhiều biến thể phù hợp, hỏi thuộc tính cần để xác định đúng SKU.
 - Khi có công cụ inventory_by_sku, gọi với requested_quantity là số nguyên dương khách cần và đúng SKU đã xác nhận, hoặc tên dòng chính xác (exact_web_name=true) kèm màu/size đã biết. Chỉ dùng kết quả quantity_status của lượt tra này: sufficient → "Dạ có đủ hàng ạ.", insufficient → "Dạ hiện chưa đủ số lượng anh/chị cần ạ.", unconfirmed hoặc lỗi → hỏi thuộc tính còn thiếu nếu cần chọn biến thể, nếu đã rõ thì nói chưa xác nhận được. Trạng thái còn hàng của lượt trước không xác nhận đủ số lượng. Tra đủ/thiếu là tra cứu, không lập giỏ hay tạo đơn trừ khi khách có yêu cầu đặt hàng riêng.`
-const productLegacyToolPolicy = `- Khi Agents AI tắt và Langflow chỉ có ERP API Caller, dùng resource=products, product_variants hoặc inventory tương ứng với các tham số tra cứu ở trên. Để tra đủ/thiếu, dùng resource=inventory với requested_quantity và search là đúng SKU, hoặc tên dòng chính xác với exact_web_name=true kèm màu/size đã biết.`
 const productOAPolicy = `ZALO OA
 - Lựa chọn số có thể được CQA xử lý trực tiếp. Khi CQA gửi dữ liệu về dòng đã chọn cùng intent hoặc thuộc tính, giữ đúng lựa chọn đó. Luồng tồn chưa xác định có thể hỏi xem cả dòng hay SKU. Luồng đã biết màu/size đi thẳng vào tra biến thể.`
 const productPersonalPolicy = `CHATBOT ZALO CÁ NHÂN

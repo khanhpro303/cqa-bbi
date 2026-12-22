@@ -16,6 +16,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -75,16 +76,16 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	var recordLookup bool
 	flowAnswer := answer
 	settings := []models.AppSetting{
-		{TenantID: tenantID, SettingKey: "chatbot_active", ValuePlain: "true"},
+		{TenantID: tenantID, SettingKey: agentswitch.SettingKey, ValuePlain: "true"},
 		{TenantID: tenantID, SettingKey: "ai_engine_langflow_url", ValuePlain: "https://langflow.test"},
 		{TenantID: tenantID, SettingKey: "ai_engine_langflow_token", ValueEncrypted: langflowToken},
 		{TenantID: tenantID, SettingKey: "ai_engine_langflow_flow_id", ValuePlain: "private"},
 		{TenantID: tenantID, SettingKey: "ai_engine_langflow_public_flow_id", ValuePlain: "public"},
 	}
-	agentsOn := false
+	agentsOn, turnOff := true, false
 	approvedCustomer := false
 	audience := agents.AudienceCustomer
-	var agentTools []string
+	agentTools := []string{"search_knowledge"}
 	err = database.Callback().Query().After("gorm:query").Register("test:oa-guest-knowledge", func(tx *gorm.DB) {
 		switch row := tx.Statement.Dest.(type) {
 		case *[]models.Channel:
@@ -111,11 +112,12 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			}
 			*row = models.Message{Content: originalText, ContentType: "text", SenderName: "Nhân viên thử"}
 		case *[]models.AppSetting:
+			settings[0].ValuePlain = fmt.Sprint(agentsOn)
 			*row = settings
 		case *models.AppSetting:
 			for _, value := range tx.Statement.Vars {
-				if value == agents.EnabledSettingKey && agentsOn {
-					row.ValuePlain = "true"
+				if value == agentswitch.SettingKey {
+					row.ValuePlain = fmt.Sprint(agentsOn)
 				}
 			}
 		case *models.AITeam:
@@ -156,15 +158,16 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			body = `{"data":{"nodes":[{"id":"Agent-fixture","data":{"node":{"template":{"system_prompt":{}}}}}]}}`
 		case "langflow.test/api/v1/run/public":
 			flowCalls++
+			if turnOff {
+				agentsOn = false
+			}
 			permission := req.Header.Get("X-Langflow-Global-Var-ERP_PERMISSION_TOKEN")
 			scope, err := engine.VerifyPermissionToken(permission, key)
 			if err != nil || scope.TenantID != tenantID || scope.AgentType != agents.TierPublic || !scope.DryRun ||
 				len(scope.Groups) != 0 || !slices.Equal(scope.AgentTools, []string{"search_knowledge"}) {
 				t.Errorf("guest knowledge permission scope = %+v, err = %v", scope, err)
-			} else if agentsOn && (scope.AgentKey != "bao-hanh" || !slices.Equal(scope.KnowledgeTags, []string{"bảo hành"})) {
+			} else if scope.AgentKey != "bao-hanh" || !slices.Equal(scope.KnowledgeTags, []string{"bảo hành"}) {
 				t.Errorf("guest specialist scope lost agent or tags: %+v", scope)
-			} else if !agentsOn && (scope.AgentKey == "" || len(scope.KnowledgeTags) != 0) {
-				t.Errorf("legacy guest scope must be limited without filtering knowledge tags: %+v", scope)
 			}
 			if recordLookup {
 				if scope == nil || scope.UnansweredLookupID == "" || scope.ZaloUserID != senderID {
@@ -196,8 +199,8 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 				t.Errorf("OA Langflow system prompt missing the native reply: %q", prompt)
 			}
 			hasProductAdvice := strings.Contains(prompt, "3–4 gạch đầu dòng thật ngắn") && strings.Contains(prompt, "Giữ nguyên mã tiêu chuẩn")
-			if hasProductAdvice == agentsOn {
-				t.Errorf("product advice in guest prompt = %t, specialist = %t", hasProductAdvice, agentsOn)
+			if wantAdvice := slices.Contains(agentTools, "search_products"); hasProductAdvice != wantAdvice {
+				t.Errorf("product advice in guest prompt = %t, agent tools = %v", hasProductAdvice, agentTools)
 			}
 			if !strings.Contains(prompt, engine.KnowledgeImageMarker) {
 				t.Error("guest prompt lacks knowledge image rules")
@@ -205,7 +208,7 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			if !strings.Contains(prompt, engine.KnowledgeGroundingPrompt) {
 				t.Error("guest prompt lacks shared knowledge grounding")
 			}
-			if agentsOn && !strings.Contains(prompt, "Tư vấn bảo hành.") {
+			if !strings.Contains(prompt, "Tư vấn bảo hành.") {
 				t.Error("guest specialist prompt missing")
 			}
 			answerText := flowAnswer
@@ -390,11 +393,12 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		audience  string
 		tools     []string
 	}{
-		{question, "user_send_text", true, answer, 1, false, "", nil},
-		{"FF901 còn size L không?", "user_send_text", true, engine.GuestKnowledgeVerificationReply, 1, false, "", nil},
-		{"Công nợ của tôi bao nhiêu?", "user_send_text", true, engine.GuestKnowledgeVerificationReply, 1, false, "", nil},
-		{question, "user_send_text", false, "", 0, false, "", nil},
-		{question, "user_send_group_text", true, "", 0, false, "", nil},
+		{question, "user_send_text", true, answer, 1, true, agents.AudienceCustomer, []string{"search_knowledge", "search_products"}},
+		{"FF901 còn size L không?", "user_send_text", true, engine.GuestKnowledgeVerificationReply, 1, true, agents.AudienceCustomer, []string{"search_knowledge"}},
+		{"Công nợ của tôi bao nhiêu?", "user_send_text", true, engine.GuestKnowledgeVerificationReply, 1, true, agents.AudienceCustomer, []string{"search_knowledge"}},
+		{question, "user_send_text", false, "", 0, true, agents.AudienceCustomer, []string{"search_knowledge"}},
+		{question, "user_send_group_text", true, "", 0, true, agents.AudienceCustomer, []string{"search_knowledge"}},
+		{question, "user_send_text", true, "", 0, false, agents.AudienceCustomer, []string{"search_knowledge"}},
 		{question, "user_send_text", true, answer, 1, true, agents.AudienceCustomer, []string{"search_knowledge"}},
 		{question, "user_send_text", true, engine.GuestKnowledgeUnavailableReply, 0, true, agents.AudienceCustomer, []string{"lookup_debt"}},
 		{"FF901 còn size L không?", "user_send_text", true, engine.GuestKnowledgeUnavailableReply, 0, true, agents.AudienceCustomer, []string{"lookup_debt"}},
@@ -424,7 +428,14 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		}
 	}
 
-	agentsOn, audience, agentTools = false, agents.AudienceCustomer, nil
+	agentsOn, audience, agentTools = true, agents.AudienceCustomer, []string{"search_knowledge"}
+	// Turned off while the agent writes: the answer is not sent.
+	turnOff = true
+	resetResult()
+	send(question, "user_send_text", true)
+	assertResult(question, "", 1)
+	agentsOn, turnOff = true, false
+
 	t.Run("guest handover requires a lookup receipt", func(t *testing.T) {
 		metadata := channel.Metadata
 		channel.Metadata = strings.TrimSuffix(metadata, "}") + `,"unanswered_handover_enabled":true,"handover_alert_group_id":"fixture-manager"}`

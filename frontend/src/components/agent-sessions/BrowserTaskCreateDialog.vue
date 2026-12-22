@@ -102,8 +102,8 @@ async function submit() {
     emit('update:modelValue', false)
     emit('notify', t('as_create_done'), 'success')
     if (data?.id) emit('created', String(data.id))
-  } catch {
-    emit('notify', t('as_create_failed'), 'error')
+  } catch (e: any) {
+    emit('notify', t(e?.response?.data?.error === 'ai_agents_off' ? 'ag_off_error' : 'as_create_failed'), 'error')
   } finally {
     creating.value = false
   }

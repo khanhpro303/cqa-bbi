@@ -82,6 +82,7 @@ func TestBrowserPartialUsageMySQL(t *testing.T) {
 	ctx := t.Context()
 	deadline := time.Now().Add(time.Minute)
 	task := models.BrowserTask{ID: uuid.NewString(), TenantID: uuid.NewString(), DeadlineAt: &deadline, Goal: "fixture"}
+	switchAgents(t, s, task.TenantID, true)
 	if err := s.Create(ctx, &task); err != nil {
 		t.Fatal(err)
 	}

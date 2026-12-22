@@ -270,7 +270,7 @@ func runAgentConsoleReply(ctx context.Context, cfg *config.Config, client *engin
 		rules.ERP = &previewRules
 	}
 	rules.Memory = agentmemory.PromptBlock(ctx, &scope, agentmemory.TurnScope{GuidesOnDemand: plan.GuidesOnDemand()})
-	input, prompt := workers.AddTurnRules(message, plan.BasePrompt(""), rules, nil)
+	input, prompt := workers.AddTurnRules(message, plan.BasePrompt(), rules, nil)
 	return runConsoleTurn(ctx, cfg, client, consoleTurn{
 		tenantID: scope.TenantID, tier: scope.AgentType, plan: plan, sessionID: scope.ZaloUserID, message: message,
 		input: input, scope: scope, systemPrompt: prompt, meter: &agents.MeterOptions{Feedback: budgetFeedback},

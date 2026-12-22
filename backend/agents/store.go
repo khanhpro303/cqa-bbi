@@ -4,28 +4,27 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-// EnabledSettingKey is the tenant switch that moves chat replies from the
-// AI Engine prompts to agents. Off (or absent) keeps the old path, which
-// still reads the old prompt settings untouched.
-const EnabledSettingKey = "ai_agents_enabled"
-
-// Legacy AI Engine prompt settings the migration copies from.
+// AI Engine prompt settings of the bot that answered before agents. The
+// tenant's first agents start from them (EnsureDefaults); nothing else reads
+// them.
 const (
 	LegacyPublicPromptKey   = "ai_engine_system_prompt"
 	LegacyInternalPromptKey = "ai_engine_system_prompt_internal"
 )
 
-// Keys of the agents created from the legacy prompts.
+// Keys of the tenant's first agents, one for customers and one for staff.
 const (
 	LegacyCustomerAgentKey = "tro-ly-khach-hang"
 	LegacyStaffAgentKey    = "tro-ly-noi-bo"
@@ -49,45 +48,31 @@ func database(ctx context.Context) (*gorm.DB, error) {
 	return db.DB.WithContext(ctx), nil
 }
 
-// Enabled reports whether the tenant answers chats with agents.
+// Enabled reports whether the tenant's agents may work (package agentswitch).
 func Enabled(ctx context.Context, tenantID string) (bool, error) {
 	d, err := database(ctx)
 	if err != nil {
 		return false, err
 	}
-	var s models.AppSetting
-	err = d.Select("value_plain").Where("tenant_id = ? AND setting_key = ?", tenantID, EnabledSettingKey).First(&s).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return strings.TrimSpace(s.ValuePlain) == "true", nil
+	return agentswitch.Enabled(d, tenantID)
 }
 
-// SetEnabled turns agents on or off for the tenant. Turning on copies the
-// AI Engine prompts into agents first when the tenant has none.
+// SetEnabled turns the tenant's agents on or off. A tenant without agents
+// gets its first ones before they are turned on.
 func SetEnabled(ctx context.Context, tenantID, actorID string, enabled bool) error {
 	d, err := database(ctx)
 	if err != nil {
 		return err
 	}
-	if enabled {
-		if _, err := MigrateLegacy(ctx, tenantID, actorID); err != nil {
+	return d.Transaction(func(tx *gorm.DB) error {
+		if !enabled {
+			return agentswitch.Set(tx, tenantID, false)
+		}
+		if _, err := ensureDefaults(tx, tenantID, actorID); err != nil {
 			return err
 		}
-	}
-	value := "false"
-	if enabled {
-		value = "true"
-	}
-	now := time.Now()
-	row := models.AppSetting{ID: uuid.NewString(), TenantID: tenantID, SettingKey: EnabledSettingKey, ValuePlain: value, CreatedAt: now, UpdatedAt: now}
-	return d.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
-		DoUpdates: clause.Assignments(map[string]any{"value_plain": value, "updated_at": now}),
-	}).Create(&row).Error
+		return turnOn(tx, tenantID)
+	})
 }
 
 // TeamForChannel returns the team that answers through channelID: the
@@ -251,9 +236,6 @@ func SaveAgent(ctx context.Context, tenantID, actorID string, in Agent) (Agent, 
 			in.Key = saved.Key
 			// Like the key, the kind is chosen once.
 			in.Kind = saved.Kind
-			if in.Options.LegacySource == "" {
-				in.Options.LegacySource = FromModel(saved).Options.LegacySource
-			}
 		}
 		a, err := Normalize(in)
 		if err != nil {
@@ -629,7 +611,7 @@ func ListTeams(ctx context.Context, tenantID string) ([]TeamDetail, error) {
 }
 
 // lockTenantForTeamChange serializes default changes, channel and Sales-agent
-// frontier assignments, team deletion and legacy migration for a tenant.
+// frontier assignments, team deletion and the first agents of a tenant.
 func lockTenantForTeamChange(tx *gorm.DB, tenantID string) error {
 	var tenant models.Tenant
 	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", tenantID).First(&tenant).Error
@@ -763,202 +745,162 @@ func SetChannelTeam(ctx context.Context, tenantID, channelID, teamID string) err
 	})
 }
 
-// MigrateLegacy copies the AI Engine prompts into two agents (customers and
-// staff) and a default team holding both, unless the tenant already has
-// agents. Every channel without its own team answers through the default
-// team, so turning agents on changes nothing a customer sees: same prompt,
-// same Langflow flow (the agents keep following the AI Engine flows), same
-// tools. created is false when the tenant already had agents.
-func MigrateLegacy(ctx context.Context, tenantID, actorID string) (created bool, err error) {
+// EnsureDefaults gives a tenant without agents its first two (customers and
+// staff) and a default team holding both. created is false when the tenant
+// already has agents that answer chats; sales agents only work on missions.
+func EnsureDefaults(ctx context.Context, tenantID, actorID string) (created bool, err error) {
 	d, err := database(ctx)
 	if err != nil {
 		return false, err
 	}
 	err = d.Transaction(func(tx *gorm.DB) error {
-		if err := lockTenantForTeamChange(tx, tenantID); err != nil {
-			return err
-		}
-		var count int64
-		if err := tx.Model(&models.AIAgent{}).Where("tenant_id = ?", tenantID).Count(&count).Error; err != nil {
-			return err
-		}
-		if count > 0 {
-			return nil
-		}
-		prompts := map[string]string{}
-		var settings []models.AppSetting
-		if err := tx.Where("tenant_id = ? AND setting_key IN ?", tenantID, []string{LegacyPublicPromptKey, LegacyInternalPromptKey}).Find(&settings).Error; err != nil {
-			return err
-		}
-		for _, s := range settings {
-			prompts[s.SettingKey] = s.ValuePlain
-		}
-		now := time.Now()
-		legacy := []Agent{
-			{
-				Key: LegacyCustomerAgentKey, Name: "Trợ lý khách hàng",
-				Description: "Trả lời khách hàng và mọi nhóm chat Zalo. Chuyển từ system prompt khách hàng của AI Engine.",
-				Audience:    AudienceCustomer, Runtime: RuntimeLangflow, SystemPrompt: prompts[LegacyPublicPromptKey],
-				Tools: AllToolNames(), IsActive: true, Options: Options{LegacySource: LegacyPublicPromptKey},
-			},
-			{
-				Key: LegacyStaffAgentKey, Name: "Trợ lý nội bộ",
-				Description: "Trả lời nhân viên nội bộ trong chat riêng. Chuyển từ system prompt nội bộ của AI Engine.",
-				Audience:    AudienceStaff, Runtime: RuntimeLangflow, SystemPrompt: prompts[LegacyInternalPromptKey],
-				Tools: AllToolNames(), IsActive: true, Options: Options{LegacySource: LegacyInternalPromptKey},
-			},
-		}
-		ids := make([]string, len(legacy))
-		for i, a := range legacy {
-			a, err := Normalize(a)
-			if err != nil {
-				return err
-			}
-			row := models.AIAgent{ID: uuid.NewString(), TenantID: tenantID, UpdatedBy: actorID, CreatedAt: now, UpdatedAt: now}
-			a.ApplyTo(&row)
-			if err := tx.Create(&row).Error; err != nil {
-				return err
-			}
-			if err := recordRevision(tx, row, actorID, now); err != nil {
-				return err
-			}
-			ids[i] = row.ID
-		}
-		// The tenant may still have its default team from an earlier
-		// migration (the agents were removed from it and deleted). Put the
-		// new agents into that team instead of creating a second one, so
-		// copying again never leaves an empty default team answering the
-		// channels next to an undeletable duplicate.
-		var team models.AITeam
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("tenant_id = ? AND is_default = ?", tenantID, true).Order("created_at").First(&team).Error
-		switch {
-		case err == nil:
-			var existing []models.AITeamMember
-			if err := tx.Where("tenant_id = ? AND team_id = ?", tenantID, team.ID).Find(&existing).Error; err != nil {
-				return err
-			}
-			next, defaultIsMember := 0, false
-			for _, m := range existing {
-				if m.Position >= next {
-					next = m.Position + 1
-				}
-				if m.AgentID == team.DefaultAgentID {
-					defaultIsMember = true
-				}
-			}
-			if team.DefaultAgentID == "" || !defaultIsMember {
-				team.DefaultAgentID = ids[0]
-			}
-			team.IsActive = true
-			team.UpdatedBy = actorID
-			team.UpdatedAt = now
-			if err := tx.Save(&team).Error; err != nil {
-				return err
-			}
-			for i, id := range ids {
-				if err := tx.Create(&models.AITeamMember{TeamID: team.ID, AgentID: id, TenantID: tenantID, Position: next + i, Enabled: true}).Error; err != nil {
-					return err
-				}
-			}
-		case errors.Is(err, gorm.ErrRecordNotFound):
-			team = models.AITeam{
-				ID: uuid.NewString(), TenantID: tenantID, Name: "Mặc định", DefaultAgentID: ids[0],
-				Options: mustJSON(TeamOptions{}), IsDefault: true, IsActive: true,
-				UpdatedBy: actorID, CreatedAt: now, UpdatedAt: now,
-			}
-			if err := tx.Create(&team).Error; err != nil {
-				return err
-			}
-			for i, id := range ids {
-				if err := tx.Create(&models.AITeamMember{TeamID: team.ID, AgentID: id, TenantID: tenantID, Position: i, Enabled: true}).Error; err != nil {
-					return err
-				}
-			}
-		default:
-			return err
-		}
-		created = true
-		return nil
+		created, err = ensureDefaults(tx, tenantID, actorID)
+		return err
 	})
 	return created, err
 }
 
-// RefreshLegacyPrompts copies the current AI Engine prompts into the agents
-// that were created from them. Use it when the AI Engine prompts were
-// edited after the migration and before anyone edited the agents. It
-// returns the keys of the agents it updated.
-func RefreshLegacyPrompts(ctx context.Context, tenantID, actorID string) ([]string, error) {
-	d, err := database(ctx)
-	if err != nil {
-		return nil, err
+func ensureDefaults(tx *gorm.DB, tenantID, actorID string) (created bool, err error) {
+	if err := lockTenantForTeamChange(tx, tenantID); err != nil {
+		return false, err
 	}
-	var updated []string
-	err = d.Transaction(func(tx *gorm.DB) error {
-		var settings []models.AppSetting
-		if err := tx.Where("tenant_id = ? AND setting_key IN ?", tenantID, []string{LegacyPublicPromptKey, LegacyInternalPromptKey}).Find(&settings).Error; err != nil {
-			return err
-		}
-		prompts := map[string]string{}
-		for _, s := range settings {
-			prompts[s.SettingKey] = s.ValuePlain
-		}
-		var rows []models.AIAgent
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ?", tenantID).Find(&rows).Error; err != nil {
-			return err
-		}
-		now := time.Now()
-		for _, row := range rows {
-			agent := FromModel(row)
-			if agent.HasPlaybooks() {
-				continue
-			}
-			source := agent.Options.LegacySource
-			prompt, ok := prompts[source]
-			if source == "" || !ok || prompt == row.SystemPrompt {
-				continue
-			}
-			row.SystemPrompt = prompt
-			row.UpdatedBy = actorID
-			row.UpdatedAt = now
-			if err := tx.Save(&row).Error; err != nil {
-				return err
-			}
-			if err := recordRevision(tx, row, actorID, now); err != nil {
-				return err
-			}
-			updated = append(updated, row.Key)
-		}
-		return nil
-	})
-	return updated, err
+	var count int64
+	if err := tx.Model(&models.AIAgent{}).Where("tenant_id = ? AND kind = ?", tenantID, "").Count(&count).Error; err != nil || count > 0 {
+		return false, err
+	}
+	return true, createDefaultTeam(tx, tenantID, actorID)
 }
 
-// LegacyDrift lists the agents whose prompt no longer matches the AI Engine
-// prompt it was copied from.
-func LegacyDrift(ctx context.Context, tenantID string) ([]string, error) {
-	d, err := database(ctx)
+// createDefaultTeam puts the tenant's first agent of each audience into its
+// default team. Every channel without its own team answers through that team.
+// The caller holds the tenant's team lock.
+func createDefaultTeam(tx *gorm.DB, tenantID, actorID string) error {
+	ids, err := firstAgents(tx, tenantID, actorID, []string{AudienceCustomer, AudienceStaff})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var settings []models.AppSetting
-	if err := d.Where("tenant_id = ? AND setting_key IN ?", tenantID, []string{LegacyPublicPromptKey, LegacyInternalPromptKey}).Find(&settings).Error; err != nil {
-		return nil, err
+	// The tenant may still have its default team (its agents were removed and
+	// deleted). Use that team instead of creating a second one, which would
+	// leave an empty default team answering the channels.
+	var team models.AITeam
+	err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("tenant_id = ? AND is_default = ? AND kind = ?", tenantID, true, "").Order("created_at").First(&team).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		team = models.AITeam{
+			ID: uuid.NewString(), TenantID: tenantID, Name: "Mặc định", DefaultAgentID: ids[0],
+			Options: mustJSON(TeamOptions{}), IsDefault: true, CreatedAt: time.Now(),
+		}
+	} else if err != nil {
+		return err
 	}
+	return joinTeam(tx, team, actorID, ids)
+}
+
+// firstAgents returns the ids of the tenant's first agent of each audience,
+// made from the AI Engine prompts. One that exists already is turned on and
+// otherwise used as it is.
+func firstAgents(tx *gorm.DB, tenantID, actorID string, audiences []string) ([]string, error) {
 	prompts := map[string]string{}
+	var settings []models.AppSetting
+	if err := tx.Where("tenant_id = ? AND setting_key IN ?", tenantID, []string{LegacyPublicPromptKey, LegacyInternalPromptKey}).Find(&settings).Error; err != nil {
+		return nil, err
+	}
 	for _, s := range settings {
 		prompts[s.SettingKey] = s.ValuePlain
 	}
-	var rows []models.AIAgent
-	if err := d.Where("tenant_id = ?", tenantID).Find(&rows).Error; err != nil {
-		return nil, err
+	now := time.Now()
+	first := []Agent{
+		{
+			Key: LegacyCustomerAgentKey, Name: "Trợ lý khách hàng",
+			Description: "Trả lời khách hàng và mọi nhóm chat Zalo.",
+			Audience:    AudienceCustomer, Runtime: RuntimeLangflow, SystemPrompt: prompts[LegacyPublicPromptKey],
+			Tools: AllToolNames(), IsActive: true,
+		},
+		{
+			Key: LegacyStaffAgentKey, Name: "Trợ lý nội bộ",
+			Description: "Trả lời nhân viên nội bộ trong chat riêng.",
+			Audience:    AudienceStaff, Runtime: RuntimeLangflow, SystemPrompt: prompts[LegacyInternalPromptKey],
+			Tools: AllToolNames(), IsActive: true,
+		},
 	}
-	var drift []string
-	for _, row := range rows {
-		agent := FromModel(row)
-		if source := agent.Options.LegacySource; !agent.HasPlaybooks() && source != "" && prompts[source] != row.SystemPrompt {
-			drift = append(drift, row.Key)
+	first = slices.DeleteFunc(first, func(a Agent) bool { return !slices.Contains(audiences, a.Audience) })
+	ids := make([]string, len(first))
+	for i, a := range first {
+		row, err := agentRowForKey(tx, tenantID, a.Key, a.Audience)
+		if err != nil {
+			return nil, err
+		}
+		if row.ID != "" {
+			if err := tx.Model(&row).Update("is_active", true).Error; err != nil {
+				return nil, err
+			}
+			ids[i] = row.ID
+			continue
+		}
+		a.Key = row.Key
+		if a, err = Normalize(a); err != nil {
+			return nil, err
+		}
+		row = models.AIAgent{ID: uuid.NewString(), TenantID: tenantID, UpdatedBy: actorID, CreatedAt: now, UpdatedAt: now}
+		a.ApplyTo(&row)
+		if err := tx.Create(&row).Error; err != nil {
+			return nil, err
+		}
+		if err := recordRevision(tx, row, actorID, now); err != nil {
+			return nil, err
+		}
+		ids[i] = row.ID
+	}
+	return ids, nil
+}
+
+// agentRowForKey finds the chat agent named key that serves audience. Another
+// agent may hold that key, such as a sales agent (keys are unique across
+// kinds) or one given a new audience: key-2, key-3... are tried then. The row
+// has no ID when no agent exists yet under the key it returns.
+func agentRowForKey(tx *gorm.DB, tenantID, key, audience string) (models.AIAgent, error) {
+	for n, candidate := 2, key; ; n++ {
+		var row models.AIAgent
+		err := tx.Select("id", "kind", "audience").Where("tenant_id = ? AND `key` = ?", tenantID, candidate).Take(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return models.AIAgent{Key: candidate}, nil
+		}
+		if err != nil || row.Kind == "" && (Agent{Audience: row.Audience}).Serves(audience) {
+			return row, err
+		}
+		candidate = fmt.Sprintf("%s-%d", key, n)
+	}
+}
+
+// joinTeam puts agents at the end of a team, or turns their place in it back
+// on, and turns the team on.
+func joinTeam(tx *gorm.DB, team models.AITeam, actorID string, ids []string) error {
+	var members []models.AITeamMember
+	if err := tx.Where("tenant_id = ? AND team_id = ?", team.TenantID, team.ID).Find(&members).Error; err != nil {
+		return err
+	}
+	next, isMember := 0, map[string]bool{}
+	for _, m := range members {
+		next = max(next, m.Position+1)
+		isMember[m.AgentID] = true
+	}
+	if !isMember[team.DefaultAgentID] {
+		team.DefaultAgentID = ids[0]
+	}
+	team.IsActive, team.UpdatedBy, team.UpdatedAt = true, actorID, time.Now()
+	if err := tx.Save(&team).Error; err != nil {
+		return err
+	}
+	for i, id := range ids {
+		var err error
+		if isMember[id] {
+			err = tx.Model(&models.AITeamMember{}).Where("team_id = ? AND agent_id = ?", team.ID, id).Update("enabled", true).Error
+		} else {
+			err = tx.Create(&models.AITeamMember{TeamID: team.ID, AgentID: id, TenantID: team.TenantID, Position: next + i, Enabled: true}).Error
+		}
+		if err != nil {
+			return err
 		}
 	}
-	return drift, nil
+	return nil
 }

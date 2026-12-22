@@ -94,7 +94,8 @@ func NewKnowledgeChatPreview(cfg *config.Config) gin.HandlerFunc {
 				return
 			}
 		}
-		plan, err := agents.PlanTurn(ctx, tenantID, channelID, req.AgentType)
+		// The console also tries agents before AI Agents is turned on.
+		plan, err := agents.ChannelPlan(ctx, tenantID, channelID, req.AgentType)
 		if err != nil {
 			log.Printf("[knowledge-preview] tenant=%s failed to select agent (%T)", tenantID, err)
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "preview_unavailable"})
@@ -164,7 +165,7 @@ func runKnowledgePreview(ctx context.Context, cfg *config.Config, client *engine
 		if !engine.RunsWithoutLangflow(runner) && (flow.PublicFlowIDSource != engine.LangflowSourceTenant || strings.EqualFold(flow.PublicFlowID, flow.FlowID)) {
 			return "", errAgentConsoleFlow
 		}
-		result, err := engine.PreviewOAGuestKnowledge(ctx, runner, flow, cfg.EncryptionKey, tenantID, sessionID, question, permission, plan.BasePrompt(""), plan.GuestKnowledgeRules())
+		result, err := engine.PreviewOAGuestKnowledge(ctx, runner, flow, cfg.EncryptionKey, tenantID, sessionID, question, permission, plan.BasePrompt(), plan.GuestKnowledgeRules())
 		return result.Text, err
 	}
 
@@ -172,18 +173,11 @@ func runKnowledgePreview(ctx context.Context, cfg *config.Config, client *engine
 	if !engine.RunsWithoutLangflow(runner) && (flowID == "" || (!ownFlow && flow.FlowIDSource != engine.LangflowSourceTenant)) {
 		return "", errAgentConsoleFlow
 	}
-	var saved models.AppSetting
-	if plan.Mode == agents.ModeLegacy {
-		err := db.DB.WithContext(ctx).Where("tenant_id = ? AND setting_key = ?", tenantID, agents.LegacyInternalPromptKey).Take(&saved).Error
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return "", err
-		}
-	}
 	token, err := signKnowledgePreviewToken(cfg.EncryptionKey, tenantID, tier)
 	if err != nil {
 		return "", err
 	}
-	input, prompt := engine.AddZaloReplyGuide(question, plan.BasePrompt(saved.ValuePlain), engine.KnowledgeGrounding(tenantID))
+	input, prompt := engine.AddZaloReplyGuide(question, plan.BasePrompt(), engine.KnowledgeGrounding(tenantID))
 	if scope.ToolAllowed(knowledgeMCPToolName) {
 		input, prompt = engine.AddKnowledgeImageInstruction(tenantID, input, prompt)
 	}

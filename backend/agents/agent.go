@@ -65,9 +65,6 @@ type Options struct {
 	Temperature *float64 `json:"temperature,omitempty"`
 	// SePayLookup enables read-only SePay tools on verified staff turns.
 	SePayLookup bool `json:"sepay_lookup,omitempty"`
-	// LegacySource names the AI Engine setting the prompt was copied from
-	// when the tenant moved to agents (see MigrateLegacy).
-	LegacySource string `json:"legacy_source,omitempty"`
 	// AssignmentChannelID is the personal Zalo account where a human can
 	// start the guided mission-assignment workflow for this Sales agent.
 	AssignmentChannelID string `json:"assignment_channel_id,omitempty"`

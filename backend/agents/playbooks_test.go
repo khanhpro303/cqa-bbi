@@ -50,8 +50,8 @@ func TestReplyGuideListsGuidesInsteadOfToolRules(t *testing.T) {
 	if strings.Contains(plain.ReplyGuide("t", false, false), "HƯỚNG DẪN NGHIỆP VỤ") {
 		t.Error("an agent without guides must not get an empty index")
 	}
-	if g := (Plan{Mode: ModeLegacy}).Guides("t", false); g != nil {
-		t.Error("the AI Engine bot keeps its rules inline")
+	if g := (Plan{Mode: ModeSilent}).Guides("t", false); g != nil {
+		t.Error("a turn without an agent has no guides")
 	}
 }
 

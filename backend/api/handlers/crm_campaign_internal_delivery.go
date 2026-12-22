@@ -119,10 +119,6 @@ func campaignInternalAssistantChannel(ctx context.Context, channel models.Channe
 	if err != nil || !enabled {
 		return false, err
 	}
-	settings, err := loadPersonalZaloChatbotSettings(ctx, channel.TenantID, "chatbot_active")
-	if err != nil || !personalZaloChatbotMasterEnabled(settings) {
-		return false, err
-	}
 	team, ok, err := agents.TeamForChannel(ctx, channel.TenantID, channel.ID)
 	if err != nil || !ok {
 		return false, err

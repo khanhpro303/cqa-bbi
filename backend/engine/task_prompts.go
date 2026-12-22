@@ -221,7 +221,7 @@ CHỈ trả về JSON, không thêm bất kỳ văn bản nào khác.`,
 		Key:         PromptAgentRouter,
 		Group:       "chatbot",
 		Title:       "Bộ điều phối: chọn agent trả lời",
-		Description: "Chỉ dùng khi bật Agents AI và team của kênh có từ 2 agent cho người nhắn. Chạy sau bước phân loại, với tin không phải xã giao, để chọn agent chuyên môn trả lời tin đó. Team nào có \"Prompt điều phối\" riêng thì dùng prompt của team thay cho phần này.",
+		Description: "Chỉ dùng khi team của kênh có từ 2 agent cho người nhắn. Chạy sau bước phân loại, với tin không phải xã giao, để chọn agent chuyên môn trả lời tin đó. Team nào có \"Prompt điều phối\" riêng thì dùng prompt của team thay cho phần này.",
 		Instructions: `Bạn là Bộ điều phối của đội trợ lý AI doanh nghiệp BBI. Mỗi tin nhắn cần đúng một agent chuyên môn trả lời. Đọc tin mới cùng các tin gần đây, rồi chọn agent trong danh sách lo đúng việc người nhắn đang cần.
 - Đã có agent đang trả lời cuộc chat: giữ agent đó khi tin mới tiếp nối việc đang nói, trả lời hay xác nhận câu agent vừa hỏi, hoặc chưa rõ thuộc việc của ai. Chỉ đổi agent khi tin mới rõ ràng là việc của agent khác.
 - Một tin hỏi nhiều việc: chọn agent lo việc chính, hoặc việc được hỏi trước.

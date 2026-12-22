@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -60,7 +61,13 @@ func TestCampaignInternalDeliveryChecksFrontierAndAliases(t *testing.T) {
 	const tenant = "tenant"
 	createFacebookOAuthTenant(t, database, tenant)
 	createFacebookOAuthTenant(t, database, "other")
-	create(&models.AppSetting{ID: "enabled", TenantID: tenant, SettingKey: agents.EnabledSettingKey, ValuePlain: "true"})
+	setSwitch := func(on bool) {
+		t.Helper()
+		if err := agentswitch.Set(database, tenant, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setSwitch(true)
 	for _, id := range []string{"staff-team", "customer-team"} {
 		create(&models.AITeam{ID: id, TenantID: tenant, Name: id, IsActive: true, Options: "{}"})
 	}
@@ -139,12 +146,9 @@ func TestCampaignInternalDeliveryChecksFrontierAndAliases(t *testing.T) {
 		}
 	}
 
-	master := models.AppSetting{ID: "master", TenantID: tenant, SettingKey: "chatbot_active", ValuePlain: "false"}
-	create(&master)
+	setSwitch(false)
 	assert(oa, "601", false)
-	if err := database.Model(&master).Update("value_plain", "true").Error; err != nil {
-		t.Fatal(err)
-	}
+	setSwitch(true)
 	assert(oa, "601", true)
 
 	// Once the same frontier can answer customers, the staff group loses

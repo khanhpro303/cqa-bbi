@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/hibiken/asynq"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -132,7 +133,7 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 
 func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin.HandlerFunc {
 	ai := newPersonalZaloAI(cfg)
-	activationKeys := append([]string{"chatbot_active"}, erpActivationKeys...)
+	activationKeys := append([]string{agentswitch.SettingKey}, erpActivationKeys...)
 	// Schedules the idle-timeout message (personal_zalo_session_timeout.go).
 	var timeoutQueue *asynq.Client
 	if cfg.RedisURL != "" {
@@ -1236,9 +1237,10 @@ func loadPersonalZaloChatbotSettings(ctx context.Context, tenantID string, keys 
 	return settings, nil
 }
 
+// personalZaloChatbotMasterEnabled reads the tenant's AI Agents switch from
+// settings loaded with agentswitch.SettingKey.
 func personalZaloChatbotMasterEnabled(settings map[string]models.AppSetting) bool {
-	setting, exists := settings["chatbot_active"]
-	return !exists || setting.ValuePlain == "true"
+	return agentswitch.On(settings[agentswitch.SettingKey].ValuePlain)
 }
 
 func personalZaloTextBoundary(text string, limit int) int {

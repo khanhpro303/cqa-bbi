@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -77,10 +78,6 @@ func dongNghiepChannelEnabled(channel models.Channel) bool {
 
 func dongNghiepScopeForChannel(ctx context.Context, channel models.Channel) (dongNghiepScope, bool, error) {
 	scope := dongNghiepScope{channel: channel}
-	active, err := dongNghiepMasterEnabled(db.DB.WithContext(ctx), channel.TenantID)
-	if err != nil || !active {
-		return scope, false, err
-	}
 	plan, err := agents.PlanTurn(ctx, channel.TenantID, channel.ID, agents.TierPrivate)
 	if err != nil || plan.Mode != agents.ModeAgent {
 		return scope, false, err
@@ -99,15 +96,6 @@ func dongNghiepScopeForChannel(ctx context.Context, channel models.Channel) (don
 		"dong_nghiep", scope.agent.ID, scope.agent.Key, scope.channel.ID,
 	}, "\x00"))
 	return scope, true, nil
-}
-
-func dongNghiepMasterEnabled(database *gorm.DB, tenantID string) (bool, error) {
-	var setting models.AppSetting
-	err := database.Select("value_plain").Where("tenant_id = ? AND setting_key = ?", tenantID, "chatbot_active").Take(&setting).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return true, nil
-	}
-	return err == nil && setting.ValuePlain == "true", err
 }
 
 func dongNghiepSessionID(req personalZaloChatbotRequest) string {
@@ -376,7 +364,7 @@ func confirmDongNghiepStaff(tx *gorm.DB, req personalZaloChatbotRequest, scope d
 	if channel.ID == "" {
 		return casework.ErrManagedForbidden
 	}
-	active, err := dongNghiepMasterEnabled(locked.Session(&gorm.Session{}), req.TenantID)
+	active, err := agentswitch.Enabled(locked.Session(&gorm.Session{}), req.TenantID)
 	if err != nil {
 		return err
 	}

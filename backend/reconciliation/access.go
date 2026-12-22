@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/recommend/offerdata"
@@ -115,15 +116,11 @@ func Authorize(ctx context.Context, database *gorm.DB, target Target) (Access, e
 }
 
 func checkReconciliationBotEnabled(tx *gorm.DB, tenantID string) error {
-	var setting models.AppSetting
-	err := tx.Where("tenant_id = ? AND setting_key = ?", tenantID, "chatbot_active").Take(&setting).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil // Existing Zalo bot settings default to enabled when absent.
-	}
+	on, err := agentswitch.Enabled(tx, tenantID)
 	if err != nil {
-		return accessReadError("tenant bot setting", err)
+		return accessReadError("AI Agents switch", err)
 	}
-	if setting.TenantID != tenantID || setting.SettingKey != "chatbot_active" || setting.ValuePlain != "true" {
+	if !on {
 		return ErrAccessDenied
 	}
 	return nil
