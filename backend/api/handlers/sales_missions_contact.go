@@ -63,14 +63,10 @@ func sendSalesPersonalZaloText(ctx context.Context, channel models.Channel, thre
 // sales missions: it is taken as the answer when the person has a question
 // from the bot waiting.
 func personalZaloSalesManagerReply(ctx context.Context, req personalZaloChatbotRequest, identity personalZaloERPIdentity) salesmissions.ManagerReply {
-	if req.ThreadType != personalZaloThreadUser || identity.AgentType != "private" || identity.ID == "" || db.DB == nil {
+	// The resolved identity already names the CQA user, whether the person is
+	// on this channel's whitelist or linked from an OA's.
+	if req.ThreadType != personalZaloThreadUser || identity.AgentType != "private" || identity.StaffUserID == "" || db.DB == nil {
 		return salesmissions.ManagerReply{}
 	}
-	var staff models.ZaloWhitelist
-	if err := db.DB.WithContext(ctx).Select("user_id").Where("tenant_id = ? AND id = ? AND status = ?", req.TenantID, identity.ID, "active").
-		Where("channel_id = ? OR channel_id = '' OR channel_id IS NULL", req.ChannelID).
-		Take(&staff).Error; err != nil || strings.TrimSpace(staff.UserID) == "" {
-		return salesmissions.ManagerReply{}
-	}
-	return salesmissions.HandleManagerReply(ctx, req.TenantID, staff.UserID, req.Text)
+	return salesmissions.HandleManagerReply(ctx, req.TenantID, identity.StaffUserID, req.Text)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -19,6 +20,9 @@ const HandoverGroupKey = "personal_zalo_handover_group_id"
 // ConfirmedGroupsKey contains staff-only destinations confirmed by an owner or admin.
 const ConfirmedGroupsKey = "personal_zalo_alert_confirmed_groups"
 
+// maxStaffMembers is the gateway's limit for one staff notice.
+const maxStaffMembers = 1000
+
 // HandoverGroup reads the selected personal Zalo alert destination.
 func HandoverGroup(metadata string) string {
 	var settings struct {
@@ -33,7 +37,9 @@ func HandoverGroup(metadata string) string {
 var (
 	ErrConfirmationRequired = errors.New("confirm that the personal Zalo alert group contains only staff")
 	ErrGroupUnavailable     = errors.New("choose an approved internal group in this personal Zalo channel")
-	personalZaloID          = regexp.MustCompile("^[0-9]{1,64}$")
+	// ErrNoLinkedStaff is shown to the person who set up the notice.
+	ErrNoLinkedStaff = errors.New("chưa có nhân viên nào được liên kết với tài khoản Zalo này. Liên kết nhân viên trong phần cài đặt kênh, hoặc chọn kênh Zalo đã liên kết nhân viên")
+	personalZaloID   = regexp.MustCompile("^[0-9]{1,64}$")
 )
 
 type Group struct {
@@ -208,20 +214,43 @@ func groupBotChannels(ctx context.Context, channel models.Channel) (map[string]s
 	return bindings, nil
 }
 
-// verifiedStaffMemberIDs links current channel staff to tenant memberships.
+// verifiedStaffMemberIDs lists the Zalo IDs, as this account sees them, of
+// everyone the shared staff definition accepts on the channel: its own
+// whitelist, staff linked from an OA whitelist and its account owners. A record
+// still tied to a CQA user who left the workspace does not count.
 func verifiedStaffMemberIDs(ctx context.Context, channel models.Channel) ([]string, error) {
+	tx := db.DB.WithContext(ctx)
 	var ids []string
-	err := db.DB.WithContext(ctx).Table("zalo_whitelist AS entry").
-		Joins("JOIN user_tenants AS staff ON staff.tenant_id = entry.tenant_id AND staff.user_id = entry.user_id").
-		Where("entry.tenant_id = ? AND entry.channel_id = ? AND entry.status = ?", channel.TenantID, channel.ID, "active").
-		Where("entry.zalo_user_id <> ? AND REGEXP_LIKE(entry.zalo_user_id, ?, 'c')", channel.ExternalID, personalZaloID.String()).
-		Distinct("entry.zalo_user_id").Order("entry.zalo_user_id").
-		Limit(1001).Pluck("entry.zalo_user_id", &ids).Error
+	err := tx.Table("(?) AS peer", db.ZaloStaffPeers(tx, db.ZaloStaffScope{TenantID: channel.TenantID, ChannelID: channel.ID})).
+		Joins("LEFT JOIN user_tenants AS staff ON staff.tenant_id = ? AND staff.user_id = peer.user_id", channel.TenantID).
+		Where("peer.link_account IN ?", []string{"", channel.ExternalID}).
+		Where("peer.user_id = '' OR staff.user_id IS NOT NULL").
+		Pluck("peer.peer_id", &ids).Error
 	if err != nil {
 		return nil, err
 	}
-	if len(ids) == 0 || len(ids) > 1000 {
-		return nil, errors.New("unable to verify staff for the personal Zalo group")
+	// The caller may hold the channel across several sends; owners are read as
+	// they are now, like the records above.
+	var current models.Channel
+	if err := tx.Select("id", "tenant_id", "metadata").
+		Take(&current, "id = ? AND tenant_id = ?", channel.ID, channel.TenantID).Error; err != nil {
+		return nil, err
+	}
+	owners, err := db.ZaloAccountOwners(tx, current)
+	if err != nil {
+		return nil, err
+	}
+	for account := range owners {
+		ids = append(ids, account)
+	}
+	ids = slices.DeleteFunc(ids, func(id string) bool { return id == channel.ExternalID || !personalZaloID.MatchString(id) })
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	if len(ids) == 0 {
+		return nil, ErrNoLinkedStaff
+	}
+	if len(ids) > maxStaffMembers {
+		return nil, fmt.Errorf("personal Zalo channel has more than %d linked staff", maxStaffMembers)
 	}
 	return ids, nil
 }

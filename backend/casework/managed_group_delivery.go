@@ -52,7 +52,7 @@ type ManagedWorkGroupDeliveryDestination struct {
 
 // ListManagedWorkDeliveryGroups returns internal groups containing at least one
 // employee the actor may assign work to. A group is omitted unless every CRM
-// employee row resolves to an active whitelist entry on the group's active Zalo account.
+// employee row resolves to a verified peer on the group's active Zalo account.
 func ListManagedWorkDeliveryGroups(ctx context.Context, tenantID, actorID string) ([]ManagedWorkDeliveryGroup, error) {
 	tx := db.DB.WithContext(ctx)
 	actor, err := managedMember(tx, strings.TrimSpace(tenantID), strings.TrimSpace(actorID), false)
@@ -68,16 +68,11 @@ func ListManagedWorkDeliveryGroups(ctx context.Context, tenantID, actorID string
 		Where(`EXISTS (
 			SELECT 1
 			FROM crm_group_employees candidate
-			JOIN zalo_whitelist candidate_whitelist
-			  ON candidate_whitelist.id = candidate.zalo_whitelist_id
-			 AND candidate_whitelist.tenant_id = crm_groups.tenant_id
-			 AND candidate_whitelist.channel_id = crm_groups.channel_id
-			 AND candidate_whitelist.status = 'active'
-			 AND COALESCE(TRIM(candidate_whitelist.user_id), '') <> ''
-			 AND COALESCE(TRIM(candidate_whitelist.zalo_user_id), '') <> ''
+			JOIN (?) AS peer ON peer.whitelist_id = candidate.zalo_whitelist_id
+			 AND peer.channel_id = crm_groups.channel_id
 			WHERE candidate.group_id = crm_groups.id
-			  AND candidate_whitelist.user_id IN (?)
-		)`, assignable).
+			  AND peer.user_id IN (?)
+		)`, managedStaffPeers(tx, actor.TenantID), assignable).
 		Order("crm_groups.name, crm_groups.id").
 		Scan(&groups).Error
 	if err != nil {
@@ -152,46 +147,20 @@ func ManagedWorkGroupDestinationTx(tx *gorm.DB, tenantID, crmGroupID, actorID, a
 	if err != nil {
 		return destination, ErrManagedGroupDestination
 	}
-	recipientQuery := tx.Model(&models.ZaloWhitelist{}).Where("tenant_id=? AND status=?", tenantID, "active").
-		Select("zalo_whitelist.*").
-		Where("zalo_whitelist.channel_id = ? AND zalo_whitelist.user_id = ?", group.ChannelID, assigneeUserID)
-	if whitelistID != "" {
-		recipientQuery = recipientQuery.Where("zalo_whitelist.id = ?", whitelistID)
-	}
-	if lock {
-		recipientQuery = recipientQuery.Clauses(clause.Locking{Strength: "SHARE"})
-	}
-	var recipients []models.ZaloWhitelist
-	if err := recipientQuery.Order("zalo_whitelist.updated_at DESC, zalo_whitelist.id").Limit(2).Find(&recipients).Error; err != nil {
-		return destination, err
-	}
-	if len(recipients) != 1 {
-		return destination, ErrManagedRecipient
-	}
-	recipient := recipients[0]
-	if len(recipient.ZaloUserID) > 128 || strings.TrimSpace(recipient.ZaloUserID) != recipient.ZaloUserID {
-		return destination, ErrManagedRecipient
-	}
-
+	peers := db.ZaloStaffPeers(tx, db.ZaloStaffScope{TenantID: tenantID, ChannelID: group.ChannelID, Lock: lock})
 	memberQuery := tx.Table("crm_group_employees AS membership").
-		Select(`whitelist.id AS whitelist_id, whitelist.user_id,
-			whitelist.zalo_user_id, whitelist.name`).
-		Joins(`JOIN zalo_whitelist AS whitelist
-			ON whitelist.id = membership.zalo_whitelist_id
-			AND whitelist.tenant_id = ?
-			AND whitelist.channel_id = ?
-			AND whitelist.status = 'active'
-			AND COALESCE(TRIM(whitelist.user_id), '') <> ''
-			AND COALESCE(TRIM(whitelist.zalo_user_id), '') <> ''`, tenantID, group.ChannelID).
-		Joins("JOIN user_tenants AS staff ON staff.tenant_id = whitelist.tenant_id AND staff.user_id = whitelist.user_id").
+		Select("peer.whitelist_id, peer.user_id, peer.peer_id AS zalo_user_id, peer.name, peer.link_account").
+		Joins("JOIN (?) AS peer ON peer.whitelist_id = membership.zalo_whitelist_id", peers).
+		Joins("JOIN user_tenants AS staff ON staff.tenant_id = ? AND staff.user_id = peer.user_id", tenantID).
 		Where("membership.group_id = ?", group.ID)
 	if lock {
 		memberQuery = memberQuery.Clauses(clause.Locking{Strength: "SHARE"})
 	}
-	var members []ManagedWorkGroupMember
-	if err := memberQuery.Scan(&members).Error; err != nil {
+	var memberPeers []managedGroupPeer
+	if err := memberQuery.Scan(&memberPeers).Error; err != nil {
 		return destination, err
 	}
+	members := ownRecordsFirst(memberPeers, func(m ManagedWorkGroupMember) string { return m.WhitelistID })
 	var membershipCount int64
 	if err := tx.Model(&models.CRMGroupEmployee{}).Where("group_id = ?", group.ID).Count(&membershipCount).Error; err != nil {
 		return destination, err
@@ -200,7 +169,26 @@ func ManagedWorkGroupDestinationTx(tx *gorm.DB, tenantID, crmGroupID, actorID, a
 		return destination, ErrManagedGroupDestination
 	}
 
-	foundRecipient := false
+	// The assignee as one of this group's employees: someone with two Zalo
+	// accounts is mentioned by the one that is in the group.
+	var candidates []managedGroupPeer
+	for _, peer := range memberPeers {
+		if strings.TrimSpace(peer.UserID) == assigneeUserID && (whitelistID == "" || peer.WhitelistID == whitelistID) {
+			candidates = append(candidates, peer)
+		}
+	}
+	if len(candidates) == 0 {
+		return destination, ErrManagedGroupDestination
+	}
+	recipients := ownRecordsFirst(candidates, func(m ManagedWorkGroupMember) string { return m.UserID })
+	if len(recipients) != 1 {
+		return destination, ErrManagedRecipient
+	}
+	recipient := recipients[0]
+	if len(recipient.ZaloUserID) > 128 || strings.TrimSpace(recipient.ZaloUserID) != recipient.ZaloUserID {
+		return destination, ErrManagedRecipient
+	}
+
 	foundActor := managedAdmin(actor)
 	seenWhitelist := make(map[string]bool, len(members))
 	seenZaloUser := make(map[string]bool, len(members))
@@ -219,11 +207,8 @@ func ManagedWorkGroupDestinationTx(tx *gorm.DB, tenantID, crmGroupID, actorID, a
 		seenWhitelist[members[i].WhitelistID] = true
 		seenZaloUser[members[i].ZaloUserID] = true
 		foundActor = foundActor || members[i].UserID == actor.UserID
-		if members[i].WhitelistID == recipient.ID && members[i].UserID == assigneeUserID && members[i].ZaloUserID == recipient.ZaloUserID {
-			foundRecipient = true
-		}
 	}
-	if !foundRecipient || !foundActor {
+	if !foundActor {
 		return destination, ErrManagedGroupDestination
 	}
 	sort.Slice(members, func(i, j int) bool { return members[i].ZaloUserID < members[j].ZaloUserID })
@@ -236,12 +221,33 @@ func ManagedWorkGroupDestinationTx(tx *gorm.DB, tenantID, crmGroupID, actorID, a
 		Channel:               channel,
 		CRMGroupID:            group.ID,
 		ZaloGroupID:           strings.TrimSpace(group.ZaloGroupID),
-		WhitelistID:           recipient.ID,
+		WhitelistID:           recipient.WhitelistID,
 		MentionUserID:         strings.TrimSpace(recipient.ZaloUserID),
 		ExpectedMemberUserIDs: expectedMemberUserIDs,
 		ExpectedMembers:       members,
 	}
 	return destination, nil
+}
+
+type managedGroupPeer struct {
+	ManagedWorkGroupMember
+	LinkAccount string
+}
+
+// ownRecordsFirst keeps identity links only where the channel has no whitelist
+// record of its own with the same key.
+func ownRecordsFirst(peers []managedGroupPeer, key func(ManagedWorkGroupMember) string) []ManagedWorkGroupMember {
+	own := make(map[string]bool, len(peers))
+	for _, peer := range peers {
+		own[key(peer.ManagedWorkGroupMember)] = own[key(peer.ManagedWorkGroupMember)] || peer.LinkAccount == ""
+	}
+	members := make([]ManagedWorkGroupMember, 0, len(peers))
+	for _, peer := range peers {
+		if peer.LinkAccount == "" || !own[key(peer.ManagedWorkGroupMember)] {
+			members = append(members, peer.ManagedWorkGroupMember)
+		}
+	}
+	return members
 }
 
 func visibleManagedWorkGroups(tx *gorm.DB, actor models.UserTenant) *gorm.DB {
@@ -253,11 +259,17 @@ func visibleManagedWorkGroups(tx *gorm.DB, actor models.UserTenant) *gorm.DB {
 	// to publish a task to a group they cannot participate in.
 	return query.Where(`EXISTS (
 		SELECT 1 FROM crm_group_employees actor_membership
-		JOIN zalo_whitelist actor_whitelist ON actor_whitelist.id = actor_membership.zalo_whitelist_id
-			AND actor_whitelist.tenant_id = crm_groups.tenant_id AND actor_whitelist.channel_id = crm_groups.channel_id
-			AND actor_whitelist.status = 'active' AND TRIM(actor_whitelist.zalo_user_id) <> ''
-		WHERE actor_membership.group_id = crm_groups.id AND actor_whitelist.user_id = ?
-	)`, actor.UserID)
+		JOIN (?) AS peer ON peer.whitelist_id = actor_membership.zalo_whitelist_id
+			AND peer.channel_id = crm_groups.channel_id
+		WHERE actor_membership.group_id = crm_groups.id AND peer.user_id = ?
+	)`, managedStaffPeers(tx, actor.TenantID), actor.UserID)
+}
+
+// managedStaffPeers lists the tenant's staff per Zalo account, so that a
+// group's CRM employees are found by the ID they have on the group's account,
+// whichever channel their whitelist record belongs to.
+func managedStaffPeers(tx *gorm.DB, tenantID string) *gorm.DB {
+	return db.ZaloStaffPeers(tx.Session(&gorm.Session{NewDB: true}), db.ZaloStaffScope{TenantID: tenantID})
 }
 
 func internalManagedWorkGroups(tx *gorm.DB, tenantID string) *gorm.DB {
@@ -279,23 +291,16 @@ func internalManagedWorkGroups(tx *gorm.DB, tenantID string) *gorm.DB {
 		Where(`NOT EXISTS (
 			SELECT 1
 			FROM crm_group_employees employee
-			LEFT JOIN zalo_whitelist employee_whitelist
-			  ON employee_whitelist.id = employee.zalo_whitelist_id
-			 AND employee_whitelist.tenant_id = crm_groups.tenant_id
-			 AND employee_whitelist.channel_id = crm_groups.channel_id
-			 AND employee_whitelist.status = 'active'
-			 AND COALESCE(TRIM(employee_whitelist.user_id), '') <> ''
-			 AND COALESCE(TRIM(employee_whitelist.zalo_user_id), '') <> ''
+			LEFT JOIN (?) AS peer ON peer.whitelist_id = employee.zalo_whitelist_id
+			 AND peer.channel_id = crm_groups.channel_id AND peer.user_id <> ''
 			LEFT JOIN user_tenants employee_staff
-			  ON employee_staff.tenant_id = employee_whitelist.tenant_id
-			 AND employee_staff.user_id = employee_whitelist.user_id
+			  ON employee_staff.tenant_id = crm_groups.tenant_id
+			 AND employee_staff.user_id = peer.user_id
 			WHERE employee.group_id = crm_groups.id
 			  AND (employee_staff.user_id IS NULL OR EXISTS (
-				SELECT 1 FROM zalo_whitelist ambiguous
-				WHERE ambiguous.tenant_id = employee_whitelist.tenant_id
-				  AND ambiguous.channel_id = employee_whitelist.channel_id
-				  AND ambiguous.zalo_user_id = employee_whitelist.zalo_user_id
-				  AND ambiguous.status = 'active' AND ambiguous.user_id <> employee_whitelist.user_id
+				SELECT 1 FROM (?) AS ambiguous
+				WHERE ambiguous.channel_id = peer.channel_id
+				  AND ambiguous.peer_id = peer.peer_id AND ambiguous.user_id <> peer.user_id
 			  ))
-		)`)
+		)`, managedStaffPeers(tx, tenantID), managedStaffPeers(tx, tenantID))
 }

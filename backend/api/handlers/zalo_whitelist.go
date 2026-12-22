@@ -392,13 +392,22 @@ func UpdateZaloWhitelistUser(c *gin.Context) {
 			return err
 		}
 		now := time.Now()
+		status := item.Status
+		if status == models.ZaloWhitelistRevoked && userID != "" {
+			status = "active"
+			if item.ZaloUserID == "" {
+				status = "pending" // the invite was never scanned
+			}
+		}
 		if err := tx.Model(&item).Updates(map[string]any{
 			"user_id":    userID,
+			"status":     status,
 			"updated_at": now,
 		}).Error; err != nil {
 			return err
 		}
 		item.UserID = userID
+		item.Status = status
 		item.UpdatedAt = now
 		if userID != "" && item.Status == "active" {
 			if err := backfillInternalWorkForWhitelist(tx, item, usersByID[userID], actor); err != nil {

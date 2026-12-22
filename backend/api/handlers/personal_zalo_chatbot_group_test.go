@@ -50,8 +50,8 @@ func TestPersonalZaloGroupAssistantRouting(t *testing.T) {
 		if !slices.Contains(q.Statement.Vars, any(channel.TenantID)) {
 			t.Error("membership query must be scoped to tenant")
 		}
-		if members, ok := q.Statement.Dest.(*int64); ok && slices.Contains(q.Statement.Vars, any("employee")) {
-			*members, q.RowsAffected = 1, 1
+		if members, ok := q.Statement.Dest.(*[]string); ok && q.Statement.Table == "user_tenants" && slices.Contains(q.Statement.Vars, any("employee")) {
+			*members, q.RowsAffected = []string{"employee"}, 1
 		}
 	}); err != nil {
 		t.Fatal(err)

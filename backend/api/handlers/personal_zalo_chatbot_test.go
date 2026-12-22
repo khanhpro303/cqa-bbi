@@ -204,7 +204,7 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 			switch {
 			case oaLinkedGroup && strings.Contains(q.Statement.SQL.String(), "crm_groups.zalo_group_id"):
 				*row = []string{"oa-linked-group"}
-			case table == "zalo_whitelist" && staffVerified.Load() && slices.Contains(q.Statement.Vars, any("789")):
+			case table == "peer" && staffVerified.Load() && slices.Contains(q.Statement.Vars, any("789")):
 				*row = []string{"staff"}
 			case table == "zalo_customers" && customerVerified.Load() && slices.Contains(q.Statement.Vars, any("customer")):
 				*row = []string{"customer"}
