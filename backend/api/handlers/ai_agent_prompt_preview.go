@@ -32,6 +32,23 @@ var previewContextParts = []struct{ key, when string }{
 	{engine.PromptInternalWorkGuide, "Khi nhân viên đã xác thực chat riêng với kênh bật Đồng nghiệp và agent có công cụ việc nội bộ (kèm thời điểm hiện tại và tên người nhắn)."},
 }
 
+// conditionalParts are the previewContextParts plan's agent can get, among
+// keys when given.
+func conditionalParts(tenantID string, plan agents.Plan, keys ...string) (out []agents.PromptPart) {
+	for _, cp := range previewContextParts {
+		if !plan.UsesRule(cp.key) || (len(keys) > 0 && !slices.Contains(keys, cp.key)) {
+			continue
+		}
+		p, _ := engine.LookupTaskPrompt(cp.key)
+		source, tools := agents.TaskPromptScope(cp.key)
+		text := strings.TrimSpace(engine.TaskPromptInstructions(tenantID, cp.key))
+		if text != "" {
+			out = append(out, agents.PromptPart{Key: cp.key, Title: p.Title, Source: source, Tools: tools, When: cp.when, Text: text})
+		}
+	}
+	return out
+}
+
 // AIAgentPromptPreview shows the prompt an agent being edited would read on a
 // customer turn on Zalo OA: its prompt (with the coordinator's voice), the
 // blocks every such turn adds (workers.AddTurnRules, the same function the
@@ -177,17 +194,7 @@ func buildPromptPreview(ctx context.Context, tenantID string, plan agents.Plan, 
 				When: where + "Agent tự đọc qua " + agents.ToolReadAgentPlaybook + " (topic " + g.Key + ") khi cần, hoặc nhận kèm kết quả lần đầu gọi công cụ liên quan.", Text: text})
 		}
 	}
-	for _, cp := range previewContextParts {
-		if !plan.UsesRule(cp.key) {
-			continue
-		}
-		p, _ := engine.LookupTaskPrompt(cp.key)
-		source, tools := agents.TaskPromptScope(cp.key)
-		text := strings.TrimSpace(engine.TaskPromptInstructions(tenantID, cp.key))
-		if text != "" {
-			out.Context = append(out.Context, agents.PromptPart{Key: cp.key, Title: p.Title, Source: source, Tools: tools, When: cp.when, Text: text})
-		}
-	}
+	out.Context = append(out.Context, conditionalParts(tenantID, plan)...)
 	// Section rules of the personal Zalo section ride only on personal Zalo.
 	oa := plan.ReplyGuideParts(tenantID, false, false)
 	for _, part := range plan.ReplyGuideParts(tenantID, false, true) {

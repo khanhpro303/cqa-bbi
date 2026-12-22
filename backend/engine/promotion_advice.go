@@ -33,16 +33,20 @@ func PromotionAdvice(tenantID, tier string) string {
 	return strings.TrimSpace(guide) + "\n\n" + suffix
 }
 
+func (p PromotionTurnGuidance) fallbackGuide() string {
+	reply := promotionFallbackSource
+	if p.MissingDealerCode {
+		reply = promotionFallbackCode
+	}
+	return promotionFallbackGuide + "\n\n" + reply
+}
+
 // AddFallback adds safe guidance to turns without an available B2B lookup.
 func (p PromotionTurnGuidance) AddFallback(input, prompt string) (string, string) {
 	if p.Lookup != "" {
 		return input, prompt
 	}
-	reply := promotionFallbackSource
-	if p.MissingDealerCode {
-		reply = promotionFallbackCode
-	}
-	guide := promotionFallbackGuide + "\n\n" + reply
+	guide := p.fallbackGuide()
 	if strings.TrimSpace(prompt) == "" {
 		// Keep the current message and its conversation boundary at the end
 		// when the Langflow flow owns the system prompt.

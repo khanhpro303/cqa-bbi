@@ -50,7 +50,7 @@ func TestInternbotGuestDraftWithoutFlowNeedsStaff(t *testing.T) {
 }
 
 func TestGuestComplaintOnlyPromptDoesNotRequireDocumentSearch(t *testing.T) {
-	prompt := guestComplaintOnlyPrompt
+	prompt := GuestComplaintOnlyPrompt
 	if !strings.Contains(prompt, "complaint_record") || !strings.Contains(prompt, GuestVerificationMarker) ||
 		!strings.Contains(prompt, GuestKnowledgeUnavailableReply) || strings.Contains(prompt, "search_knowledge") {
 		t.Fatalf("complaint-only prompt = %q", prompt)

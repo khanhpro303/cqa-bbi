@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -147,16 +148,22 @@ func TestReviewDescribesGuestRunsAsGuestsMySQL(t *testing.T) {
 			SetupID: row.ID, Status: agentsession.StatusSucceeded, Title: "Hỏi", Brief: "Bảo hành bao lâu?", Answer: "Dạ một năm.", StartedAt: at, UpdatedAt: at}).Error)
 		return "run:" + id
 	}
-	guest := func(complaints bool) string {
-		grant := engine.GroupPermissionContext{TenantID: tenant, AgentType: agents.TierPublic, Complaints: complaints}
+	guest := func(complaints, personalZalo bool) string {
+		grant := engine.GroupPermissionContext{TenantID: tenant, AgentType: agents.TierPublic, Complaints: complaints, PersonalZalo: personalZalo}
 		plan.Sign(&grant)
 		restrictPersonalZaloGuestTools(&grant)
 		return record(plan.GuestTurn(&grant, false).Setup, grant)
 	}
-	asked, complained := guest(false), guest(true)
-	grant := engine.GroupPermissionContext{TenantID: tenant, AgentType: agents.TierPublic}
-	plan.Sign(&grant)
-	customer := record(plan.Setup(agents.TierPublic, false, false, plan.ReplyGuideParts(tenant, false, false)), grant)
+	asked, complained := guest(false, false), guest(true, true)
+	verified := func(narrow func(*engine.GroupPermissionContext)) string {
+		grant := engine.GroupPermissionContext{TenantID: tenant, AgentType: agents.TierPublic}
+		plan.Sign(&grant)
+		narrow(&grant)
+		plan := plan.ForGrant(&grant)
+		return record(plan.Setup(agents.TierPublic, false, false, plan.ReplyGuideParts(tenant, false, false)), grant)
+	}
+	customer := verified(func(*engine.GroupPermissionContext) {})
+	internal := verified((*engine.GroupPermissionContext).RestrictToKnowledge) // an internal Zalo OA group
 
 	type setup struct {
 		ID    string
@@ -209,7 +216,9 @@ func TestReviewDescribesGuestRunsAsGuestsMySQL(t *testing.T) {
 			t.Errorf("run %d: tools %v, then %q", i, got[i].Tools, in.Runs[i].Then)
 		}
 		if reads(got[i], engine.PromptGuestKnowledge) != (i < 2) || reads(got[i], engine.PromptPZGuestComplaint) != (i == 1) ||
-			reads(got[i], engine.PromptZaloStockFollowUp) != (i == 2) || reads(got[i], engine.PromptComplaintBot) != (i > 0) {
+			reads(got[i], engine.PromptZaloStockFollowUp) != (i == 2) || reads(got[i], engine.PromptComplaintBot) != (i > 0) ||
+			reads(got[i], engine.PromptPZKnowledgeImages) != (i == 1) || reads(got[i], engine.PromptKnowledgeImages) != (i != 1) ||
+			reads(got[i], engine.PromptGroupAssistant) != (i == 2) || strings.Contains(fmt.Sprint(got[i].Parts), engine.GuestPromotionGuide()) != (i < 2) {
 			t.Errorf("run %d is described with %+v", i, got[i].Parts)
 		}
 	}
@@ -218,9 +227,22 @@ func TestReviewDescribesGuestRunsAsGuestsMySQL(t *testing.T) {
 	agent.Tools = append(agent.Tools, "lookup_debt")
 	agent, err = agents.SaveAgent(ctx, tenant, "owner", agent)
 	must(err)
-	review(asked, customer)
-	if in.Runs[0].Then != "same" || in.Runs[1].Then == "same" || len(in.Past) != 1 {
+	got = review(asked, customer, internal)
+	if in.Runs[0].Then != "same" || in.Runs[1].Then == "same" || in.Runs[2].Then != "same" || len(in.Past) != 1 {
 		t.Errorf("after a tool was added: runs %+v, past %+v", in.Runs, in.Past)
+	}
+	// Nor for a turn kept to documents, which is described by them.
+	if got[2].Guest || !slices.Equal(got[2].Tools, []string{"search_knowledge"}) || reads(got[2], engine.PromptZaloStockFollowUp) {
+		t.Errorf("the turn kept to documents is described with %+v", got[2])
+	}
+
+	// An agent that no longer takes complaints has no rule about them.
+	agent.Tools = slices.DeleteFunc(agent.Tools, func(tool string) bool { return tool == agents.ToolComplaintRecord })
+	agent, err = agents.SaveAgent(ctx, tenant, "owner", agent)
+	must(err)
+	got = review(complained)
+	if in.Runs[0].Then == "same" || len(in.Past) != 1 || in.Past[0].Tools == nil || reads(got[0], engine.PromptPZGuestComplaint) {
+		t.Errorf("after complaints were taken away: past %+v, now %+v", in.Past, got)
 	}
 
 	rule, _ := engine.LookupTaskPrompt(engine.PromptGuestKnowledge)

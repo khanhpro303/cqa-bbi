@@ -322,9 +322,10 @@ func TestPersonalZaloGuestRunRecordsItsSetup(t *testing.T) {
 	installNativeRuntime(t, &answerModel{})
 	runtime := &setupRuntime{}
 	agents.RegisterRuntime(agents.RuntimeNative, runtime)
+	tools := []string{"search_knowledge", "lookup_debt", agents.ToolComplaintRecord}
 	run := func(sender, text string, options personalZaloAIOptions) string {
 		t.Helper()
-		plan := nativePlan("search_knowledge", "lookup_debt", agents.ToolComplaintRecord)
+		plan := nativePlan(tools...)
 		plan.Selection.Agent.ID = "kho-id"
 		plan.Selection.Candidates = []agents.Agent{plan.Selection.Agent}
 		options.guest, options.scope, options.plan = true, "pz-scope", plan
@@ -339,6 +340,17 @@ func TestPersonalZaloGuestRunRecordsItsSetup(t *testing.T) {
 		for _, private := range []string{sender, text, "thích mũ"} {
 			if strings.Contains(runtime.setup, private) {
 				t.Errorf("the setup holds %q from the chat", private)
+			}
+		}
+		if runtime.setup != "" {
+			var setup agents.Setup
+			if err := json.Unmarshal([]byte(runtime.setup), &setup); err != nil {
+				t.Fatal(err)
+			}
+			for _, part := range setup.Parts() {
+				if !strings.Contains(runtime.prompt, part.Text) {
+					t.Errorf("the setup holds %s, which the agent did not read", part.Key)
+				}
 			}
 		}
 		return runtime.setup
@@ -362,5 +374,12 @@ func TestPersonalZaloGuestRunRecordsItsSetup(t *testing.T) {
 		if strings.Contains(body, "Nêu kỳ công nợ.") {
 			t.Error("the setup has a rule about a tool the guest does not have")
 		}
+	}
+	// Without documents the agent only takes complaints, and is told so.
+	tools = []string{agents.ToolComplaintRecord}
+	var setup agents.Setup
+	if err := json.Unmarshal([]byte(run("guest-1", "Áo bị rách", personalZaloAIOptions{complaint: true})), &setup); err != nil ||
+		!strings.HasPrefix(runtime.prompt, engine.GuestComplaintOnlyPrompt) || !slices.ContainsFunc(setup.Rules, func(p agents.PromptPart) bool { return p.Text == engine.GuestComplaintOnlyPrompt }) {
+		t.Errorf("complaints only: setup %+v, %v, prompt %q", setup, err, runtime.prompt)
 	}
 }

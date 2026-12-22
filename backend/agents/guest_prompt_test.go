@@ -70,19 +70,22 @@ func TestGuestPromptSectionRules(t *testing.T) {
 // the guest does not have.
 func TestGuestTurnRecordsWhatItReads(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		tools      []string
-		complaints bool
-		want       []string
+		name                     string
+		tools                    []string
+		complaints, personalZalo bool
+		first, last              []string
 	}{
-		{"documents", []string{toolSearchKnowledge, "lookup_debt"}, false, []string{engine.PromptGuestKnowledge}},
-		{"documents and products", []string{toolSearchKnowledge, "search_products"}, false, []string{engine.PromptGuestKnowledge, engine.PromptProductAdvice}},
-		{"documents and complaints", []string{toolSearchKnowledge, ToolComplaintRecord}, true, []string{engine.PromptGuestKnowledge, engine.PromptPZGuestComplaint}},
-		{"complaints only", []string{ToolComplaintRecord}, true, []string{engine.PromptPZGuestComplaint}},
+		{"documents", []string{toolSearchKnowledge, "lookup_debt"}, false, false,
+			[]string{engine.PromptGuestKnowledge}, []string{engine.PromptKnowledgeImages, "b2b_promotion_fallback"}},
+		{"documents and products", []string{toolSearchKnowledge, "search_products"}, false, false,
+			[]string{engine.PromptGuestKnowledge, engine.PromptProductAdvice}, []string{engine.PromptKnowledgeImages, "b2b_promotion_fallback"}},
+		{"documents and complaints", []string{toolSearchKnowledge, ToolComplaintRecord}, true, true,
+			[]string{engine.PromptGuestKnowledge, engine.PromptPZGuestComplaint}, []string{engine.PromptPZKnowledgeImages, "b2b_promotion_fallback"}},
+		{"complaints only", []string{ToolComplaintRecord}, true, true, []string{"guest_complaint_only", engine.PromptPZGuestComplaint}, nil},
 	} {
 		plan := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "a", SystemPrompt: "Tư vấn.", Tools: tc.tools,
 			Options: Options{Playbooks: map[string]Playbook{"doi-tra": {Description: "Đổi trả", Content: "Nội dung cẩm nang."}}}}}}
-		grant := guestGrant(plan, false)
+		grant := guestGrant(plan, tc.personalZalo)
 		if grant.Complaints = tc.complaints; tc.complaints {
 			grant.AgentTools = append(grant.AgentTools, ToolComplaintRecord)
 		}
@@ -90,7 +93,10 @@ func TestGuestTurnRecordsWhatItReads(t *testing.T) {
 		setup := turn.Setup
 		setup.SignedTools = grant.AgentTools
 
-		read := turn.Rules.Prompt + "\n" + turn.Prompt + "\n" + turn.Rules.Complaint
+		read := strings.Join([]string{turn.Rules.Prompt, turn.Prompt, turn.Rules.Complaint, turn.Rules.Images}, "\n")
+		if turn.Rules.Knowledge {
+			read += "\n" + engine.GuestPromotionGuide() // as the engine adds it
+		}
 		var keys []string
 		for _, part := range setup.Parts() {
 			keys = append(keys, part.Key)
@@ -102,7 +108,7 @@ func TestGuestTurnRecordsWhatItReads(t *testing.T) {
 		if left := strings.TrimSpace(read); left != "" {
 			t.Errorf("%s: the turn reads what is not recorded: %q", tc.name, left)
 		}
-		want := append(append([]string{"agent"}, tc.want...), engine.PromptPZGuestChannelLead, engine.PromptZaloFollowUp, engine.PromptZaloClosingEnding)
+		want := slices.Concat([]string{"agent"}, tc.first, []string{engine.PromptPZGuestChannelLead, engine.PromptZaloFollowUp, engine.PromptZaloClosingEnding}, tc.last)
 		if !setup.Guest || !slices.Equal(keys, want) {
 			t.Errorf("%s: guest %t, parts %v, want %v", tc.name, setup.Guest, keys, want)
 		}

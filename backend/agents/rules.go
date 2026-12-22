@@ -475,7 +475,7 @@ func (p *Plan) KeepGuestCandidates(complaints bool) bool {
 
 // GuestTurn is what a plan gives the turn of an unverified guest.
 type GuestTurn struct {
-	// Rules are the guest rules the prompt opens with.
+	// Rules are the guest rules around Prompt.
 	Rules engine.GuestKnowledgeRules
 	// Prompt is what the answering agent adds to them: its own prompt, then
 	// the shared reply rules every chat reads (ReplyGuideParts), led by the
@@ -497,11 +497,15 @@ func (p Plan) GuestTurn(g *engine.GroupPermissionContext, allowQuiet bool) Guest
 		rules = append(rules, taskPromptPart(g.TenantID, key))
 		return rules[len(rules)-1].Text
 	}
-	if out.Rules.Knowledge {
+	switch {
+	case out.Rules.Knowledge:
 		out.Rules.Prompt = read(engine.PromptGuestKnowledge)
 		if p.UsesRule(engine.PromptProductAdvice) {
 			out.Rules.Prompt += "\n\n" + read(engine.PromptProductAdvice)
 		}
+	case g.Complaints:
+		out.Rules.Prompt = engine.GuestComplaintOnlyPrompt
+		rules = append(rules, PromptPart{Key: "guest_complaint_only", Title: "Chỉ tiếp nhận khiếu nại (agent không có tài liệu)", Source: "shared", Text: out.Rules.Prompt})
 	}
 	if g.Complaints {
 		out.Rules.Complaint = read(engine.PromptPZGuestComplaint)
@@ -510,7 +514,16 @@ func (p Plan) GuestTurn(g *engine.GroupPermissionContext, allowQuiet bool) Guest
 	if prompt := joinGuide(p.BasePrompt(), JoinReplyGuide(reply)); prompt != "" {
 		out.Prompt = read(engine.PromptPZGuestChannelLead) + "\n" + prompt
 	}
-	out.Setup = p.Setup(g.AgentType, allowQuiet, g.PersonalZalo, append(rules, reply...))
+	rules = append(rules, reply...)
+	if out.Rules.Knowledge {
+		images := engine.PromptKnowledgeImages
+		if g.PersonalZalo {
+			images = engine.PromptPZKnowledgeImages
+		}
+		out.Rules.Images = read(images)
+		rules = append(rules, PromptPart{Key: "b2b_promotion_fallback", Title: "Khi chưa tra được khuyến mãi B2B", Source: "shared", Text: engine.GuestPromotionGuide()})
+	}
+	out.Setup = p.Setup(g.AgentType, allowQuiet, g.PersonalZalo, rules)
 	out.Setup.Guest = true
 	return out
 }

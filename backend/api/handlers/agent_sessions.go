@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"slices"
@@ -203,45 +204,46 @@ func setUpReviewRuns(ctx context.Context, tenantID string, runs []agentreview.Ru
 		}
 		plan := agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Team: team, Agent: agent}}
 		tier := cmp.Or(ref.Tier, agents.TierPublic)
-		key := agent.ID + "\x00" + tier + "\x00" + team.ID
-		var guest *agents.Setup
+		var now *agents.Setup
 		if was := runs[i].AtRun; was != nil {
-			at := key + "\x00" + ref.Setup
-			if today[at] == nil {
-				today[at] = setupToday(tenantID, plan, *was)
+			key := agent.ID + " " + team.ID + " " + ref.Setup
+			if today[key] == nil {
+				today[key] = setupToday(tenantID, plan, *was)
 			}
-			runs[i].Now = today[at]
-			if was.Guest {
-				guest = runs[i].Now
-				key = strings.Join(append([]string{key, "guest", strconv.FormatBool(was.PersonalZalo)}, guest.Tools()...), "\x00")
-			}
+			now = today[key]
+			runs[i].Now = now
+			// The turn may have been signed for less than its agent has.
+			plan.Selection.Agent.Tools = now.Tools()
+			plan.Selection.Agent.Options.InlineGuides = agent.Options.InlineGuides || !now.ReadsGuides()
 		}
+		guest := now != nil && now.Guest
+		key := fmt.Sprintf("%s %s %s %t %q %t %t %t", agent.ID, team.ID, tier, plan.GuidesOnDemand(), plan.Selection.Agent.Tools,
+			guest, guest && now.PersonalZalo, guest && now.AllowQuiet)
 		if setups[key] == nil {
-			setups[key] = reviewSetup(ctx, tenantID, plan, tier, guest)
+			setups[key] = reviewSetup(ctx, tenantID, plan, tier, now)
 		}
 		runs[i].Setup = setups[key]
 	}
 	return nil
 }
 
-// reviewSetup is what the agent of plan is given today, as the prompt preview
-// lists it. guest is its setup for an unverified guest, when the run answered
-// one: the preview is then of an agent with that turn's tools only, after the
-// blocks of the guest turn itself.
-func reviewSetup(ctx context.Context, tenantID string, plan agents.Plan, tier string, guest *agents.Setup) *agentreview.Setup {
-	agent := &plan.Selection.Agent
-	var parts []agents.PromptPart
-	if guest != nil {
-		agent.Tools, agent.Options.InlineGuides = guest.Tools(), true
-		parts = guest.Parts()
+// reviewSetup is what the agent of plan is given today: as the prompt preview
+// lists it, or for a run that answered an unverified guest, what now (its
+// setup today) holds with the blocks such a turn may add.
+func reviewSetup(ctx context.Context, tenantID string, plan agents.Plan, tier string, now *agents.Setup) *agentreview.Setup {
+	agent := plan.Selection.Agent
+	out := &agentreview.Setup{Name: agent.Name, Audience: agent.Audience, Tools: agent.Tools}
+	if now != nil && now.Guest {
+		blocks := []string{engine.PromptChatMemoryContext, engine.PromptComplaintBot}
+		if !now.PersonalZalo {
+			blocks = append(blocks, engine.PromptUnansweredHandover)
+		}
+		out.Guest, out.Parts = true, append(now.Parts(), conditionalParts(tenantID, plan, blocks...)...)
+		return out
 	}
 	preview := buildPromptPreview(ctx, tenantID, plan, tier)
-	for _, part := range slices.Concat(preview.Parts, preview.Context) {
-		if guest == nil || !slices.ContainsFunc(parts, func(p agents.PromptPart) bool { return p.Key == part.Key }) {
-			parts = append(parts, part)
-		}
-	}
-	return &agentreview.Setup{Name: agent.Name, Audience: agent.Audience, Guest: guest != nil, Tools: agent.Tools, Parts: parts}
+	out.Parts = slices.Concat(preview.Parts, preview.Context)
+	return out
 }
 
 // keptSetups are the setups recorded with runs, by id.
@@ -279,7 +281,7 @@ func setupToday(tenantID string, plan agents.Plan, was agents.Setup) *agents.Set
 	plan.Sign(&grant)
 	var now agents.Setup
 	if was.Guest {
-		grant.Complaints = slices.Contains(was.SignedTools, agents.ToolComplaintRecord)
+		grant.Complaints = slices.Contains(was.SignedTools, agents.ToolComplaintRecord) && plan.Allows(agents.ToolComplaintRecord)
 		restrictPersonalZaloGuestTools(&grant)
 		now = plan.GuestTurn(&grant, was.AllowQuiet).Setup
 	} else {

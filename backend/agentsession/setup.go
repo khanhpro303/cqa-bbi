@@ -18,15 +18,25 @@ import (
 type setupKey struct{}
 
 type turnSetup struct {
-	agentKey string
-	describe func(signedTools []string) string
+	agentID, agentKey string
+	describe          func(signedTools []string) string
 }
 
-// WithSetup makes describe the setup of the runs agentKey starts under ctx.
+// WithSetup makes describe the setup of the runs the agent starts under ctx.
 // describe gets the tools the turn was signed with. Another agent started
 // under ctx does not take it.
-func WithSetup(ctx context.Context, agentKey string, describe func(signedTools []string) string) context.Context {
-	return context.WithValue(ctx, setupKey{}, turnSetup{agentKey, describe})
+func WithSetup(ctx context.Context, agentID, agentKey string, describe func(signedTools []string) string) context.Context {
+	return context.WithValue(ctx, setupKey{}, turnSetup{agentID, agentKey, describe})
+}
+
+// AgentIDFrom returns the id of the agent planned under ctx when its key is
+// agentKey, or "". A run named by key alone gets it: by the time the run is
+// written, another agent may have the key.
+func AgentIDFrom(ctx context.Context, agentKey string) string {
+	if s, ok := ctx.Value(setupKey{}).(turnSetup); ok && agentKey != "" && s.agentKey == agentKey {
+		return s.agentID
+	}
+	return ""
 }
 
 // SetupFrom returns the setup text of a run of agentKey under ctx, or "".

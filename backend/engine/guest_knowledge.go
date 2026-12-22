@@ -20,6 +20,13 @@ const (
 // a request for goods to staff, which this channel cannot do.
 const GuestNoHandoverGuide = `Phiên khách OA: kênh này chưa bật chuyển câu hỏi của khách chưa xác thực cho nhân viên. Bỏ qua các bước chuyển admin, dòng việc nội bộ và mã tiếp nhận ở trên. Không nói đã chuyển hoặc sẽ chuyển nhân viên. Khi tài liệu không đủ căn cứ, trả lời theo quy tắc dành cho khách chưa xác thực.`
 
+// guestPromotion: a guest has no dealer code, so no B2B promotion lookup.
+var guestPromotion = PromotionTurnGuidance{MissingDealerCode: true}
+
+// GuestPromotionGuide is what a guest answered from documents is told about
+// B2B promotions.
+func GuestPromotionGuide() string { return guestPromotion.fallbackGuide() }
+
 var ErrGuestKnowledgeNotConfigured = errors.New("public knowledge flow is not configured")
 
 // GuestKnowledgeRules are the guest rules of a turn, as the answering agent's
@@ -27,11 +34,12 @@ var ErrGuestKnowledgeNotConfigured = errors.New("public knowledge flow is not co
 type GuestKnowledgeRules struct {
 	// Knowledge: the agent answers the guest from documents.
 	Knowledge bool
-	// Prompt is what the turn's prompt opens with; without Knowledge it opens
-	// with guestComplaintOnlyPrompt instead.
+	// Prompt is what the turn's prompt opens with.
 	Prompt string
 	// Complaint is the rule of a turn that takes complaints.
 	Complaint string
+	// Images is the channel's rule for pictures found in documents.
+	Images string
 }
 
 // RunGuestKnowledgeWithMemory answers a Zalo OA guest with an MCP credential
@@ -52,7 +60,7 @@ func runOAGuestKnowledge(ctx context.Context, client FlowRunner, flow LangflowCo
 	if rules.Knowledge {
 		prompt = WithKnowledgeGrounding(tenantID, prompt)
 	}
-	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, sessionID, text, permission, "", PromptKnowledgeImages, prompt, memory, false, false, rules)
+	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, sessionID, text, permission, "", prompt, memory, false, false, rules)
 }
 
 func guestKnowledgeSessionID(tenantID, scope string) string {
@@ -74,16 +82,16 @@ func guestKnowledgeSessionID(tenantID, scope string) string {
 // refuse goes to them (HumanReviewMarker) instead of a fixed reply. The same
 // guest grant still prevents access to ERP.
 func RunPersonalZaloGuest(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, scope, text, permission, prompt, complaintGuide, memory string, complaints, draft bool, rules GuestKnowledgeRules) (LangflowResult, error) {
-	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, guestKnowledgeSessionID(tenantID, scope), text, permission, complaintGuide, PromptPZKnowledgeImages, prompt, memory, complaints, draft, rules)
+	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, guestKnowledgeSessionID(tenantID, scope), text, permission, complaintGuide, prompt, memory, complaints, draft, rules)
 }
 
-// guestComplaintOnlyPrompt opens the turn of an agent without document
+// GuestComplaintOnlyPrompt opens the turn of an agent without document
 // access: only a complaint turn can reach it.
-const guestComplaintOnlyPrompt = "Bạn là trợ lý ghi nhận khiếu nại. Trả lời bằng tiếng Việt. Chỉ dùng công cụ complaint_record theo hướng dẫn dưới đây. " +
+const GuestComplaintOnlyPrompt = "Bạn là trợ lý ghi nhận khiếu nại. Trả lời bằng tiếng Việt. Chỉ dùng công cụ complaint_record theo hướng dẫn dưới đây. " +
 	"Nếu khách chỉ muốn tra giá, tồn kho, đơn hàng hay công nợ, chỉ trả " + GuestVerificationMarker + " trên một dòng. " +
 	"Nếu khách cần tư vấn ngoài phạm vi khiếu nại, chỉ trả câu sau: " + GuestKnowledgeUnavailableReply
 
-func runGuestKnowledgeWithMemory(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, session, text, permission, guide, imagePromptKey, publicPrompt, memory string, complaints, draft bool, rules GuestKnowledgeRules) (LangflowResult, error) {
+func runGuestKnowledgeWithMemory(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, session, text, permission, guide, publicPrompt, memory string, complaints, draft bool, rules GuestKnowledgeRules) (LangflowResult, error) {
 	unavailable := GuestKnowledgeUnavailableReply
 	if draft {
 		unavailable = HumanReviewMarker
@@ -103,9 +111,6 @@ func runGuestKnowledgeWithMemory(ctx context.Context, client FlowRunner, flow La
 		return LangflowResult{}, err
 	}
 	prompt := rules.Prompt
-	if !rules.Knowledge {
-		prompt = guestComplaintOnlyPrompt
-	}
 	if publicPrompt = strings.TrimSpace(publicPrompt); publicPrompt != "" {
 		prompt += "\n\n" + publicPrompt
 	}
@@ -117,8 +122,8 @@ func runGuestKnowledgeWithMemory(ctx context.Context, client FlowRunner, flow La
 	}
 	input := text
 	if rules.Knowledge {
-		input, prompt = addKnowledgeImageInstruction(input, prompt, TaskPromptText(tenantID, imagePromptKey))
-		input, prompt = (PromotionTurnGuidance{MissingDealerCode: true}).AddFallback(input, prompt)
+		input, prompt = addKnowledgeImageInstruction(input, prompt, rules.Images)
+		input, prompt = guestPromotion.AddFallback(input, prompt)
 	}
 	result, err := client.RunFlowWithCustomerUsage(ctx, session, session, input,
 		flow.APIURL, flow.APIKey, flow.PublicFlowID, "", permission, token, prompt)

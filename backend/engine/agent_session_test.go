@@ -49,17 +49,20 @@ func TestAgentRunMetaLabelsTheTurn(t *testing.T) {
 	}
 }
 
-// The run gets the setup its turn was planned with and the tools it was signed
-// with; a run of another agent under the same turn gets none.
+// The run gets the setup and the agent its turn was planned with, and the tools
+// it was signed with; a run of another agent under the same turn gets none.
 func TestAgentRunMetaTakesTheTurnSetup(t *testing.T) {
 	token, err := SignPermissionToken(GroupPermissionContext{TenantID: "t1", AgentKey: "kho", AgentTools: []string{"inventory_by_sku"}},
 		"01234567890123456789012345678901")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := agentsession.WithSetup(context.Background(), "kho", func(tools []string) string { return "bản 1: " + strings.Join(tools, ",") })
-	if got := AgentRunMeta(ctx, token, agentsession.Meta{}).Setup; got != "bản 1: inventory_by_sku" {
-		t.Errorf("setup = %q", got)
+	ctx := agentsession.WithSetup(context.Background(), "a1", "kho", func(tools []string) string { return "bản 1: " + strings.Join(tools, ",") })
+	if got := AgentRunMeta(ctx, token, agentsession.Meta{}); got.Setup != "bản 1: inventory_by_sku" || got.AgentID != "a1" {
+		t.Errorf("setup = %q of agent %q", got.Setup, got.AgentID)
+	}
+	if got := AgentRunMeta(ctx, token, agentsession.Meta{AgentKey: "ke-toan"}).AgentID; got != "" {
+		t.Errorf("another agent's run is of agent %q", got)
 	}
 	for name, got := range map[string]agentsession.Meta{
 		"another agent":   AgentRunMeta(ctx, token, agentsession.Meta{AgentKey: "ke-toan"}),
