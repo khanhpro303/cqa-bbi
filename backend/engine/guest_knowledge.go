@@ -15,6 +15,11 @@ const (
 	GuestKnowledgeUnavailableReply  = "Dạ, hiện em chưa tra được tài liệu tư vấn. Anh/chị vui lòng thử lại sau hoặc liên hệ nhân viên hỗ trợ ạ."
 )
 
+// GuestNoHandoverGuide follows the shared reply rules on a Zalo OA channel
+// that does not hand guest questions to staff: those rules describe passing
+// a request for goods to staff, which this channel cannot do.
+const GuestNoHandoverGuide = `Phiên khách OA: kênh này chưa bật chuyển câu hỏi của khách chưa xác thực cho nhân viên. Bỏ qua các bước chuyển admin, dòng việc nội bộ và mã tiếp nhận ở trên. Không nói đã chuyển hoặc sẽ chuyển nhân viên. Khi tài liệu không đủ căn cứ, trả lời theo quy tắc dành cho khách chưa xác thực.`
+
 var ErrGuestKnowledgeNotConfigured = errors.New("public knowledge flow is not configured")
 
 // RunGuestKnowledge calls the tenant's public flow with an MCP credential that

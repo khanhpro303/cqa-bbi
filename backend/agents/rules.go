@@ -469,8 +469,8 @@ func (p Plan) GuestKnowledgeRules() engine.GuestKnowledgeRules {
 
 // DocumentsOnly is the plan of a turn signed to search documents and nothing
 // else (engine.GroupPermissionContext.RestrictToKnowledge): the agent keeps
-// only that tool, so rules about its other tools stay out, and the turn
-// cannot read guides.
+// only that tool, so rules about its other tools stay out. The turn cannot
+// read guides, so the rules about searching documents go in the prompt.
 func (p Plan) DocumentsOnly() Plan {
 	p = p.WithoutGuideReading()
 	var tools []string
@@ -478,6 +478,7 @@ func (p Plan) DocumentsOnly() Plan {
 		tools = []string{toolSearchKnowledge}
 	}
 	p.Selection.Agent.Tools = tools
+	p.Selection.Agent.Options.InlineGuides = true
 	return p
 }
 

@@ -172,7 +172,9 @@ func handleZaloOAGuestKnowledge(
 	// channel has both the capability and a concrete staff destination.
 	if guestHandoverEnabled {
 		prompt = strings.TrimSpace(prompt + "\n\n" + engine.TaskPromptText(channel.TenantID, engine.PromptUnansweredHandover) +
-			"\n\nPhiên khách OA: nếu câu hỏi rõ nhưng tài liệu không đủ căn cứ, chỉ trả đúng marker " + engine.HumanReviewMarker + " trên một dòng; không tự suy đoán.")
+			"\n\nPhiên khách OA: nếu câu hỏi rõ nhưng tài liệu không đủ căn cứ, trả marker " + engine.HumanReviewMarker + " đúng định dạng bàn giao ở trên; không tự suy đoán.")
+	} else if canAnswer {
+		prompt = strings.TrimSpace(prompt + "\n\n" + engine.GuestNoHandoverGuide)
 	}
 	scopeWait, canWaitForStaff := zaloScopeWaitForEvent(queue, channel, creds, models.CRMGroup{}, engine.ZaloGroupAccess{}, payload)
 	if canWaitForStaff {
@@ -248,8 +250,9 @@ func handleZaloOAGuestKnowledge(
 		delivered, hasDestination := engine.NotifyUnansweredHandover(ctx, staffAdapter, channel,
 			handoverGroupID, "", turnID, alert)
 		reply, imageIDs = unansweredCustomerReply(delivered, hasDestination), nil
-	} else if strings.Contains(reply, engine.HumanReviewMarker) || isUnansweredHandoverAction(reply) {
-		// Malformed or unverified handovers must never expose the internal marker.
+	} else if strings.Contains(reply, engine.HumanReviewMarker) || strings.Contains(reply, engine.ZaloProductRequestPrefix) || isUnansweredHandoverAction(reply) {
+		// Malformed or unverified handovers must never expose the internal
+		// marker or the goods line written for staff.
 		reply, imageIDs = engine.GuestKnowledgeUnavailableReply, nil
 	}
 	waitForStaff := engine.IsZaloScopeWaitReply(reply)

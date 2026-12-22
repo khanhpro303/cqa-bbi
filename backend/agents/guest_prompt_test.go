@@ -15,12 +15,14 @@ import (
 // A Zalo OA guest reads the tenant's section rules a personal Zalo guest
 // reads, except those of the personal Zalo section and those about tools a
 // guest does not have. A rule for every agent stays, also when the AI mapped
-// it to a tool.
+// it to a tool, and so does a rule about searching documents: the guest
+// cannot read it as a guide.
 func TestGuestPromptSectionRules(t *testing.T) {
 	rules := map[string]engine.TaskPromptRule{
 		"everyone": {Group: "chatbot", Title: "Xưng hô", Value: "Luôn xưng em, gọi khách là anh/chị."},
 		"mapped":   {Group: "chatbot", Title: "Hỏi kỳ", Value: "Hỏi rõ thời gian.", AITools: []string{"lookup_debt"}},
 		"gated":    {Group: "chatbot", Title: "Tra công nợ", Value: "Nêu kỳ công nợ.", Tools: []string{"lookup_debt"}},
+		"docs":     {Group: "chatbot", Title: "Tra tài liệu", Value: "Nêu tên tài liệu đã dùng.", Tools: []string{toolSearchKnowledge}},
 		"personal": {Group: SectionPersonalZalo, Title: "Zalo cá nhân", Value: "Ký tên cuối tin."},
 	}
 	serveSectionRules(t, rules)
@@ -29,7 +31,7 @@ func TestGuestPromptSectionRules(t *testing.T) {
 		plan := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "a", SystemPrompt: "Tư vấn.",
 			Tools: []string{toolSearchKnowledge, "lookup_debt"}, Options: Options{InlineGuides: inline}}}}
 		oa := plan.GuestPrompt("t", false)
-		if !has(oa, "everyone") || !has(oa, "mapped") || has(oa, "gated") || has(oa, "personal") {
+		if !has(oa, "everyone") || !has(oa, "mapped") || !has(oa, "docs") || has(oa, "gated") || has(oa, "personal") {
 			t.Errorf("OA guest (inline guides %t): %s", inline, oa)
 		}
 		personal := plan.GuestPrompt("t", true)

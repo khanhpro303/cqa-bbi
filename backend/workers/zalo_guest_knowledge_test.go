@@ -73,6 +73,7 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	}
 	managerGroupID := strconv.FormatInt(time.Now().UnixMicro(), 10)
 	var staffAlerts int
+	var staffNotice string
 	var recordLookup bool
 	flowAnswer := answer
 	settings := []models.AppSetting{
@@ -211,7 +212,7 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			if !strings.Contains(prompt, "Tư vấn bảo hành.") {
 				t.Error("guest specialist prompt missing")
 			}
-			assertGuestPromptOrder(t, prompt, recordLookup)
+			assertGuestPromptOrder(t, prompt, strings.Contains(channel.Metadata, `"unanswered_handover_enabled":true`))
 			answerText := flowAnswer
 			if erpQuestion { // The guest prompt asks for the verification marker.
 				answerText = engine.GuestVerificationMarker
@@ -233,6 +234,7 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 				t.Errorf("handover did not reach the configured staff group: %+v", notice)
 			}
 			staffAlerts++
+			staffNotice = notice.Message.Text
 			body = fmt.Sprintf(`{"error":0,"data":{"group_id":%q,"message_id":"fixture-receipt"}}`, managerGroupID)
 		case "openapi.zalo.me/v3.0/oa/message/cs":
 			var reply struct {
@@ -437,6 +439,21 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	assertResult(question, "", 1)
 	agentsOn, turnOff = true, false
 
+	goodsLine := engine.ZaloProductRequestPrefix + " tìm kính đen cho mẫu khách hỏi"
+	t.Run("internal goods line stays internal without handover", func(t *testing.T) {
+		defer func() { flowAnswer = answer }()
+		for _, model := range []string{goodsLine, "Dạ, mẫu này có kính trong.\n" + goodsLine, engine.HumanReviewMarker + "\n" + goodsLine} {
+			flowAnswer = model
+			resetResult()
+			send(question, "user_send_text", true)
+			assertResult(question, engine.GuestKnowledgeUnavailableReply, 1)
+			<-usageLogs
+		}
+		if staffAlerts != 0 {
+			t.Fatalf("a channel without handover sent %d staff alerts", staffAlerts)
+		}
+	})
+
 	t.Run("guest handover requires a lookup receipt", func(t *testing.T) {
 		metadata := channel.Metadata
 		channel.Metadata = strings.TrimSuffix(metadata, "}") + `,"unanswered_handover_enabled":true,"handover_alert_group_id":"fixture-manager"}`
@@ -449,7 +466,9 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			{engine.HumanReviewMarker, engine.GuestKnowledgeUnavailableReply, false, 0},
 			{engine.HumanReviewMarker + "\nCâu thêm của model", engine.GuestKnowledgeUnavailableReply, true, 0},
 			{"Anh/chị hỏi mẫu nón nào ạ?", "Anh/chị hỏi mẫu nón nào ạ?", false, 0},
-			{engine.HumanReviewMarker + "\n" + engine.ZaloProductRequestPrefix + " tìm kính đen cho mẫu khách hỏi", unansweredCustomerReply(true, true), true, 1},
+			{goodsLine, engine.GuestKnowledgeUnavailableReply, true, 0},
+			{"Dạ, mẫu này có kính trong.\n" + goodsLine, engine.GuestKnowledgeUnavailableReply, true, 0},
+			{engine.HumanReviewMarker + "\n" + goodsLine, unansweredCustomerReply(true, true), true, 1},
 			{engine.HumanReviewMarker, unansweredCustomerReply(true, true), true, 1},
 			{engine.HumanReviewMarker, unansweredCustomerReply(true, true), true, 1},
 		} {
@@ -459,6 +478,9 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			assertResult(question, tc.want, 1)
 			if staffAlerts != tc.alerts {
 				t.Fatalf("staff alerts = %d, want %d", staffAlerts, tc.alerts)
+			}
+			if strings.Contains(tc.model, goodsLine) && tc.alerts > 0 && !strings.Contains(staffNotice, "Việc cần làm: tìm kính đen cho mẫu khách hỏi") {
+				t.Fatalf("staff alert lacks the goods the guest needs: %q", staffNotice)
 			}
 			select {
 			case <-usageLogs:
@@ -522,6 +544,8 @@ func assertGuestPromptOrder(t *testing.T, prompt string, handover bool) {
 	}
 	if handover {
 		blocks = append(blocks, engine.TaskPromptText("tenant", engine.PromptUnansweredHandover), "Phiên khách OA:")
+	} else {
+		blocks = append(blocks, engine.GuestNoHandoverGuide)
 	}
 	blocks = append(blocks, engine.KnowledgeGroundingPrompt)
 	at := 0
@@ -532,6 +556,9 @@ func assertGuestPromptOrder(t *testing.T, prompt string, handover bool) {
 			return
 		}
 		at += i + len(block)
+	}
+	if handover && strings.Contains(prompt, engine.GuestNoHandoverGuide) {
+		t.Error("guest prompt of a channel with handover forbids it")
 	}
 	for _, key := range []string{engine.PromptOrderRequest, engine.PromptZaloStockFollowUp} {
 		if strings.Contains(prompt, engine.TaskPromptText("tenant", key)) {
