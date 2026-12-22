@@ -55,7 +55,8 @@ export interface AgentSession {
   brief?: string
   answer?: string
   error?: string
-  agent: { id?: string, key?: string, name?: string, model?: string, tier?: string }
+  // setup: id of what the agent was given for this run (same id, same setup).
+  agent: { id?: string, key?: string, name?: string, model?: string, tier?: string, setup?: string }
   requester?: SessionPerson
   group?: SessionRef
   channel?: SessionRef

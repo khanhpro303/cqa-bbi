@@ -150,9 +150,9 @@ func (w *writer) apply(o op) {
 	var err error
 	switch o.kind {
 	case opStart:
-		err = upsertSession(db, o, true)
+		err = startSession(db, o)
 	case opAttach:
-		err = upsertSession(db, o, false)
+		err = upsertSession(db, o, false, "")
 	case opEvent:
 		err = w.addEvent(db, o)
 	case opFinish:
@@ -178,7 +178,8 @@ var metaColumns = []string{
 	"turn_id", "requester_id", "requester_name", "customer_code", "group_id", "group_name", "zalo_group_id",
 }
 
-func upsertSession(db *gorm.DB, o op, start bool) error {
+// upsertSession writes the run; setupID is kept only when this creates it.
+func upsertSession(db *gorm.DB, o op, start bool, setupID string) error {
 	m := o.meta
 	row := models.AgentSession{
 		ID: o.sessionID, TenantID: o.tenantID, Source: clipRunes(m.Source, 24), Runtime: clipRunes(m.Runtime, 24),
@@ -188,7 +189,7 @@ func upsertSession(db *gorm.DB, o op, start bool) error {
 		ChannelID: clipRunes(m.ChannelID, 36), ConversationKey: clipRunes(m.ConversationKey, 191), TurnID: clipRunes(m.TurnID, 64),
 		RequesterID: clipRunes(m.RequesterID, 128), RequesterName: clipRunes(m.RequesterName, 255),
 		CustomerCode: clipRunes(m.CustomerCode, 64), GroupID: clipRunes(m.GroupID, 64), GroupName: clipRunes(m.GroupName, 255),
-		ZaloGroupID: clipRunes(m.ZaloGroupID, 128), StartedAt: o.at, UpdatedAt: o.at,
+		ZaloGroupID: clipRunes(m.ZaloGroupID, 128), SetupID: setupID, StartedAt: o.at, UpdatedAt: o.at,
 	}
 	if row.AgentID == "" && row.AgentKey != "" {
 		// A Langflow run knows its agent by key: keep the agent's id too, so

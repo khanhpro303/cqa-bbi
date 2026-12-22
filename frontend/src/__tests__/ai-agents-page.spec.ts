@@ -632,12 +632,58 @@ describe('Agent editor', () => {
     // The previous version is selected, not the one in use.
     expect(vm.selectedRevision.id).toBe('r1')
     expect(wrapper.text()).toContain('Lan')
+    // Saved before versions kept the whole setup: the page says so.
+    expect(wrapper.find('[data-testid="revision-partial"]').exists()).toBe(true)
     vm.restoreRevision(vm.selectedRevision)
     expect(vm.draft.system_prompt).toBe('Bản cũ')
     expect(vm.draft.name).toBe('Bot nợ')
     expect(vm.tab).toBe('config')
     expect(vm.dirty).toBe(true)
     expect(mocks.put).not.toHaveBeenCalled()
+  })
+
+  it('puts a whole version back in the draft', async () => {
+    mocks.get.mockImplementation(routeGet({
+      '/tenants/tenant-1/ai-agents/a3/revisions': { revisions: [
+        { id: 'r9', agent_id: 'a3', name: 'Bot nợ', description: '', system_prompt: 'Bản cũ', edited_by: '', created_at: '2026-12-20T03:00:00Z',
+          complete: true, audience: 'staff', runtime: 'native', langflow_flow_id: '', provider: 'openai', model: 'm-1', tools: ['lookup_debt', 'retired_tool'],
+          knowledge_tags: ['no'], options: { playbooks: { 'nhac-no': { description: 'Nhắc nợ', content: 'Nhắc nhẹ.' } } } },
+      ] },
+    }))
+    const wrapper = shallowMount(AgentEditorDialog, { props: { ...base, modelValue: true, agentId: 'a3' }, ...stubs })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.tab = 'revisions'
+    await flushPromises()
+    expect(wrapper.find('[data-testid="revision-partial"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="revision-other-fields"]').text()).toContain('ag_revision_field_playbooks')
+    vm.restoreRevision(vm.selectedRevision)
+    expect(vm.draft).toMatchObject({ audience: 'staff', runtime: 'native', model: 'm-1', knowledge_tags: ['no'], is_active: true })
+    expect(vm.draft.options.playbooks['nhac-no'].content).toBe('Nhắc nhẹ.')
+    expect(vm.draft.tools).not.toContain('retired_tool')
+    expect(mocks.put).not.toHaveBeenCalled()
+    // Without the tool catalog every tool would look retired.
+    await wrapper.setProps({ catalog: [] })
+    vm.tab = 'revisions'
+    await flushPromises()
+    expect(wrapper.find('[data-testid="revision-restore"]').attributes('disabled')).toBe('true')
+  })
+
+  it('drops the versions of an agent that is no longer open', async () => {
+    let answer: (value: unknown) => void = () => {}
+    const route = routeGet({ '/tenants/tenant-1/ai-agents/a1/revisions': { revisions: [] } })
+    mocks.get.mockImplementation((url: string) => url.endsWith('/a3/revisions') ? new Promise(resolve => { answer = resolve }) : route(url))
+    const wrapper = shallowMount(AgentEditorDialog, { props: { ...base, modelValue: true, agentId: 'a3' }, ...stubs })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.tab = 'revisions'
+    await flushPromises()
+    await wrapper.setProps({ agentId: 'a1' })
+    await flushPromises()
+    answer({ data: { revisions: [{ id: 'r9', agent_id: 'a3', name: 'Bot nợ', description: '', system_prompt: 'Của a3', edited_by: '', created_at: '2026-12-20T03:00:00Z' }] } })
+    await flushPromises()
+    expect(vm.revisions).toEqual([])
+    expect(vm.selectedRevision).toBeNull()
   })
 
   it.each([false, true])('preserves MCP drafts on revisions and protects closing (agent readonly %s)', async readonly => {

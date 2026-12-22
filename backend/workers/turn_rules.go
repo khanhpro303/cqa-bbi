@@ -37,6 +37,9 @@ type TurnRules struct {
 	// Memory is the staff member's long-term memory block
 	// (agentmemory.PromptBlock); "" on other turns.
 	Memory string
+	// OnReplyGuide, when set, gets the reply guide blocks as read for this
+	// turn, for its setup (agents.Plan.Setup).
+	OnReplyGuide func([]agents.PromptPart)
 }
 
 // AddTurnRules adds r's rules to input and prompt (see engine.AddZaloReplyGuide
@@ -93,6 +96,9 @@ func AddTurnRules(input, prompt string, r TurnRules, record func(agents.PromptPa
 	}
 	parts := r.Plan.ReplyGuideParts(r.TenantID, r.AllowQuiet, r.PersonalZalo)
 	input, prompt = engine.AddZaloReplyGuide(input, prompt, agents.JoinReplyGuide(parts)+r.ReplyContext)
+	if r.OnReplyGuide != nil {
+		r.OnReplyGuide(parts)
+	}
 	if record != nil {
 		for _, part := range parts {
 			record(part)

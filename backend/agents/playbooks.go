@@ -60,7 +60,9 @@ type Guide struct {
 	// JITTools: the first call of one of them in a turn returns the guide
 	// with the result, when the agent has not read it yet.
 	JITTools []string
-	render   func(GuideTurn) string
+	// rule is the text of a section rule, the same for every turn.
+	rule   string
+	render func(GuideTurn) string
 }
 
 // GuideTurn is what a guide is rendered for: the signed scope of the turn.
@@ -187,7 +189,7 @@ func (p Plan) guidesOf(tenantID string, rules []engine.TaskPromptRule) []Guide {
 			continue // it stays in the prompt (ReplyGuideParts)
 		}
 		text := rule.Text()
-		out = append(out, Guide{Key: sectionGuideKey(rule.ID), Summary: rule.Title, JITTools: sectionRuleGuideTools(rule),
+		out = append(out, Guide{Key: sectionGuideKey(rule.ID), Summary: rule.Title, JITTools: sectionRuleGuideTools(rule), rule: text,
 			render: func(GuideTurn) string { return text }})
 	}
 	p.refreshStaleGuides(tenantID, rules)

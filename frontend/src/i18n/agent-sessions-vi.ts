@@ -50,6 +50,7 @@ export default {
   as_ctx_channel: 'Kênh',
   as_ctx_customer: 'Mã khách hàng',
   as_ctx_agent: 'Agent',
+  as_ctx_setup: 'Bản cấu hình',
   as_ctx_model: 'Model',
   as_ctx_works: 'Việc liên quan',
   as_ctx_target: 'Trang đích',

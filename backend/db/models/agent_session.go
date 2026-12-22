@@ -23,6 +23,8 @@ type AgentSession struct {
 	Tier     string `gorm:"type:varchar(16);not null;default:''"`
 	Model    string `gorm:"type:varchar(160);not null;default:''"`
 	FlowID   string `gorm:"type:varchar(64);not null;default:''"`
+	// SetupID is the AgentSetup the run started with; empty when not kept.
+	SetupID string `gorm:"type:char(32);not null;default:'';index"`
 	// Status: running | succeeded | failed.
 	Status string `gorm:"type:varchar(16);not null;default:''"`
 	Title  string `gorm:"type:varchar(255);not null;default:''"`
@@ -50,6 +52,17 @@ type AgentSession struct {
 	// StepsPrunedAt is when retention dropped the run's steps (its events);
 	// the run itself stays for the longer runs tier (agentsession.Policy).
 	StepsPrunedAt *time.Time `gorm:"type:datetime(3);index:idx_agent_session_steps,priority:2"`
+}
+
+// AgentSetup is what an agent was given for the runs that name it: role,
+// team voice, rules, guides, tools and model, as one text. Its id comes from
+// the text, so an unchanged setup is stored once however many runs use it.
+// It holds configuration only, nothing from a chat.
+type AgentSetup struct {
+	ID        string    `gorm:"type:char(32);primaryKey"`
+	TenantID  string    `gorm:"type:char(36);not null;index"`
+	Body      string    `gorm:"type:mediumtext;not null"`
+	CreatedAt time.Time `gorm:"type:datetime(3);not null"`
 }
 
 // AgentSessionEvent is one readable step of an AgentSession: the request,

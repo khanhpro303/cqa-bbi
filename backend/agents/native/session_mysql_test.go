@@ -12,6 +12,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -28,7 +29,7 @@ func TestNativeTurnRecordsItsSessionMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := database.AutoMigrate(&models.AgentSession{}, &models.AgentSessionEvent{}, &models.AgentSessionLink{}); err != nil {
+	if err := database.AutoMigrate(&models.AgentSession{}, &models.AgentSessionEvent{}, &models.AgentSessionLink{}, &models.AgentSetup{}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, stop := context.WithCancel(context.Background())
@@ -42,8 +43,13 @@ func TestNativeTurnRecordsItsSessionMySQL(t *testing.T) {
 	tools := &fakeTools{listed: catalog}
 	agent := debtAgent()
 	agent.TenantID, agent.ID = "t1", uuid.NewString()
-	permission := "perm-" + uuid.NewString()
-	if _, err := newRuntime(model, tools).Run(context.Background(), agents.RunInput{
+	permission, err := engine.SignPermissionToken(engine.GroupPermissionContext{TenantID: "t1", AgentKey: agent.Key, AgentTools: agent.Tools},
+		"01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Agent: agent}}
+	if _, err := newRuntime(model, tools).Run(agents.WithSetup(context.Background(), plan.Setup(agents.TierPublic, false, false, nil)), agents.RunInput{
 		Agent: agent, Tier: agents.TierPublic, SessionID: "conv-1", SenderID: "khach-1", Input: "nợ bao nhiêu",
 		AgentToken: "agent-public", PermissionToken: permission,
 	}); err != nil {
@@ -71,6 +77,10 @@ func TestNativeTurnRecordsItsSessionMySQL(t *testing.T) {
 	if session.Runtime != agentsession.RuntimeNative || session.Requester == nil || session.Requester.ID != "khach-1" ||
 		session.Agent.Model != "openai/gpt-5-mini-2025" || session.Usage == nil || session.Usage.InputTokens != 2500 || session.Answer != "Dạ, công nợ là 0đ ạ." {
 		t.Fatalf("session = %+v", session)
+	}
+	kept, err := agentsession.Setups(context.Background(), database, "t1", []string{session.Agent.Setup})
+	if body := kept[session.Agent.Setup]; err != nil || !strings.Contains(body, agent.ID) {
+		t.Errorf("setup %q = %q %v", session.Agent.Setup, body, err)
 	}
 	var got []string
 	for _, e := range events {

@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/realtime"
 )
 
@@ -172,11 +173,20 @@ func (a AgentSessionsAPI) review(c *gin.Context) {
 
 // setUpReviewRuns adds to each run what its agent is given now, from the prompt
 // preview of the agent editor; none for a run whose agent is gone. Runs of one
-// agent in one team share a setup.
+// agent in one team share a setup. A run that kept its own setup gets it too,
+// with the same description of today's to compare it with.
 func setUpReviewRuns(ctx context.Context, tenantID string, runs []agentreview.Run) error {
-	setups := map[string]*agentreview.Setup{}
+	kept, err := keptSetups(ctx, tenantID, runs)
+	if err != nil {
+		return err
+	}
+	setups, today := map[string]*agentreview.Setup{}, map[string]*agents.Setup{}
 	for i := range runs {
 		ref := runs[i].Session.Agent
+		if was := kept[ref.Setup]; was != nil {
+			runs[i].AtRun = was
+			ref.ID = was.Agent.ID // the page may name a later agent with this key
+		}
 		if ref.ID == "" {
 			continue
 		}
@@ -198,8 +208,56 @@ func setUpReviewRuns(ctx context.Context, tenantID string, runs []agentreview.Ru
 			setups[key] = &agentreview.Setup{Name: agent.Name, Audience: agent.Audience, Tools: agent.Tools, Parts: slices.Concat(preview.Parts, preview.Context)}
 		}
 		runs[i].Setup = setups[key]
+		if was := runs[i].AtRun; was != nil {
+			key += "\x00" + ref.Setup
+			if today[key] == nil {
+				today[key] = setupToday(tenantID, agent, team, *was)
+			}
+			runs[i].Now = today[key]
+		}
 	}
 	return nil
+}
+
+// keptSetups are the setups recorded with runs, by id.
+func keptSetups(ctx context.Context, tenantID string, runs []agentreview.Run) (map[string]*agents.Setup, error) {
+	var ids []string
+	for _, run := range runs {
+		if id := run.Session.Agent.Setup; id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	bodies, err := agentsession.Setups(ctx, db.DB, tenantID, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]*agents.Setup{}
+	for id, body := range bodies {
+		var setup agents.Setup
+		if err := json.Unmarshal([]byte(body), &setup); err != nil {
+			// The review still works without it, as for a run that kept none.
+			log.Printf("[agentreview] tenant=%s read setup %s: %v", tenantID, id, err)
+			continue
+		}
+		out[id] = &setup
+	}
+	return out, nil
+}
+
+// setupToday is the setup a turn like the one of was would have now: today's
+// agent, signed the way that turn was. A turn signed for less than its agent
+// has was kept to documents (engine.GroupPermissionContext.RestrictToKnowledge).
+func setupToday(tenantID string, agent agents.Agent, team agents.Team, was agents.Setup) *agents.Setup {
+	plan := agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Team: team, Agent: agent}}
+	var full, grant engine.GroupPermissionContext
+	agents.Selection{Agent: was.Agent}.ApplyTo(&full)
+	plan.Sign(&grant)
+	if slices.ContainsFunc(full.AgentTools, func(tool string) bool { return !slices.Contains(was.SignedTools, tool) }) {
+		grant.RestrictToKnowledge()
+	}
+	plan = plan.ForGrant(&grant)
+	now := plan.Setup(was.Tier, was.AllowQuiet, was.PersonalZalo, plan.ReplyGuideParts(tenantID, was.AllowQuiet, was.PersonalZalo))
+	return &now
 }
 
 // reviewTeam is the team whose persona the agent speaks with on a channel: the

@@ -319,6 +319,8 @@ func recordRevision(tx *gorm.DB, a models.AIAgent, actorID string, at time.Time)
 	rev := models.AIAgentRevision{
 		ID: uuid.NewString(), TenantID: a.TenantID, AgentID: a.ID, Name: a.Name,
 		Description: a.Description, SystemPrompt: a.SystemPrompt, Tools: a.Tools,
+		Audience: a.Audience, Runtime: a.Runtime, LangflowFlowID: a.LangflowFlowID, Provider: a.Provider, Model: a.Model,
+		KnowledgeTags: a.KnowledgeTags, Options: a.Options,
 		EditedBy: actorID, CreatedAt: at,
 	}
 	if err := tx.Create(&rev).Error; err != nil {
@@ -336,15 +338,34 @@ func recordRevision(tx *gorm.DB, a models.AIAgent, actorID string, at time.Time)
 	return nil
 }
 
+// Revision is a saved version of an agent, decoded.
+type Revision struct {
+	models.AIAgentRevision
+	// Complete is false on a version saved before the whole setup was kept:
+	// only its name, description and prompt can be put back.
+	Complete      bool     `json:"complete"`
+	Tools         []string `json:"tools"`
+	KnowledgeTags []string `json:"knowledge_tags"`
+	Options       Options  `json:"options"`
+}
+
 // ListRevisions returns an agent's saved versions, newest first.
-func ListRevisions(ctx context.Context, tenantID, agentID string) ([]models.AIAgentRevision, error) {
+func ListRevisions(ctx context.Context, tenantID, agentID string) ([]Revision, error) {
 	d, err := database(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var rows []models.AIAgentRevision
 	err = d.Where("tenant_id = ? AND agent_id = ?", tenantID, agentID).Order("created_at DESC").Limit(maxRevisionsKept).Find(&rows).Error
-	return rows, err
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Revision, 0, len(rows))
+	for _, row := range rows {
+		a := FromModel(models.AIAgent{Tools: row.Tools, KnowledgeTags: row.KnowledgeTags, Options: row.Options})
+		out = append(out, Revision{AIAgentRevision: row, Complete: row.Runtime != "", Tools: a.Tools, KnowledgeTags: a.KnowledgeTags, Options: a.Options})
+	}
+	return out, nil
 }
 
 // DeleteAgent removes an agent that no team uses.

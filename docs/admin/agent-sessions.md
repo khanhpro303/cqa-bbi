@@ -28,6 +28,23 @@ trình duyệt" cũ; link cũ `?tab=browser-tasks` vẫn mở đúng tab mới.
 - Tác vụ trình duyệt không ghi lại: trang đọc thẳng bảng `browser_tasks`. Nút
   duyệt, từ chối, xác nhận đã kiểm tra do backend gửi kèm phiên (`actions`),
   giao diện chỉ gọi đúng đường dẫn đó.
+- Mỗi phiên ghi **bản cấu hình** (`agent_sessions.setup_id`): agent đã được trang
+  bị gì lúc chạy. Nội dung nằm ở bảng `agent_setups`, mã tính từ chính nội dung
+  nên cùng mã là cùng cấu hình, chạy bao nhiêu lượt cũng chỉ lưu một bản.
+  - Gồm: agent (vai trò, công cụ, nhãn tài liệu, cẩm nang tự viết, cài đặt,
+    model), giọng của Bộ điều phối, các quy tắc trả lời của lượt đó và công cụ
+    được ký cho người đang hỏi. Vì vậy hai người khác quyền có thể ra hai mã.
+  - Lấy từ chính những gì lượt chat đang giữ trong bộ nhớ khi ghép prompt
+    (`agents.Plan.Setup`), không đọc lại từ cài đặt. Có người sửa agent, Bộ điều
+    phối hay quy tắc ngay lúc đó thì phiên vẫn giữ đúng bản đã dùng.
+  - Lưu nền cùng lúc với phiên. Lưu lỗi thì phiên vẫn được ghi, chỉ để trống mã;
+    chạy lại cùng lượt không đổi mã đã có.
+  - Không gồm phần viết riêng cho từng lượt (tra cứu ERP theo khách và ngày, tư
+    vấn sản phẩm, ảnh, khuyến mãi, trí nhớ), chữ của cẩm nang có sẵn trong app và
+    nội dung flow trên Langflow. Cẩm nang nào đã đọc thì xem ở các bước của phiên.
+  - Hiện chỉ ghi cho lượt chat trên Zalo OA và lượt trên Zalo cá nhân của người
+    đã xác thực. Khách chưa xác thực, bản nháp Internbot, việc giao trong app và
+    màn hình thử để trống mã.
 - Tham số tool có khóa nhạy cảm (`token`, `password`, `secret`, `api_key`,
   `authorization`, `otp`, `cookie`) bị che trước khi lưu. Văn bản dài bị cắt.
 - Ghi bất đồng bộ, không chặn lượt chat; hàng đợi đầy thì bỏ sự kiện và ghi log.
@@ -52,7 +69,7 @@ trình duyệt" cũ; link cũ `?tab=browser-tasks` vẫn mở đúng tab mới.
 
 Bấm **AI soát phiên**, chọn tối đa 10 phiên rồi bấm **AI soát** (hoặc bấm
 **AI soát phiên này** trong chi tiết). AI của tenant đọc các bước agent đã làm
-cùng vai trò, hướng dẫn, quy tắc và công cụ agent đang có, rồi trả về: nguyên
+cùng vai trò, hướng dẫn, quy tắc và công cụ của agent, rồi trả về: nguyên
 nhân, bằng chứng (phiên nào), việc nên làm, và một quy tắc gợi ý khi đúng là
 thiếu cách làm. Nên chọn cả phiên tốt và phiên chưa tốt cùng loại việc.
 
@@ -64,8 +81,10 @@ thiếu cách làm. Nên chọn cả phiên tốt và phiên chưa tốt cùng l
   thêm quy tắc mới; gốc ở công cụ hay tài liệu thì nói đúng chỗ đó. Không thấy
   gì cần sửa là kết quả hợp lệ.
 - AI đọc trang bị của agent đúng như màn hình xem trước prompt
-  (`buildPromptPreview`), kèm vai trò của đội đang trả lời kênh đó. Đây là cấu
-  hình hiện tại chứ không phải lúc phiên chạy.
+  (`buildPromptPreview`), kèm giọng của đội. Đây là cấu hình hiện tại. Phiên có bản
+  cấu hình thì AI đọc thêm những điểm lúc chạy khác hiện tại (công cụ, model, nhãn
+  tài liệu, cài đặt, quy tắc), để tìm đúng nguyên nhân và không đề xuất lại việc đã
+  sửa. Phiên không có bản cấu hình thì AI được báo rõ là không biết.
 - Tên, mã khách, tên nhóm gắn với phiên, số điện thoại và mọi dãy từ 9 chữ số
   được che trước khi gửi cho AI. Tên trùng từ thông thường ("Anh", "Hàng") chỉ
   được che khi đi sau lời xưng hô hoặc trước "ơi". Không che được tên người khác
@@ -92,6 +111,7 @@ thiếu cách làm. Nên chọn cả phiên tốt và phiên chưa tốt cùng l
   `ai_agent_management` và `sales_agent_management` vì áp dụng cả phiên Sales).
   Lưu trong `app_settings`, khóa
   `agent_session_retention`. Để 0 là dùng mặc định của máy chủ.
+- Bản cấu hình được xóa khi không còn phiên nào trong hạn dùng tới nó.
 - Phiên đang chạy (chưa quá 15 phút không cập nhật) và tác vụ trình duyệt chưa
   xong (đang chờ, đang chạy, chờ duyệt, chờ kiểm tra) không bao giờ bị dọn hay xóa.
 - Xóa tay trên trang: nút xóa trong chi tiết phiên, chọn nhiều phiên rồi
