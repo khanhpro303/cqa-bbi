@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agentreview"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
@@ -23,6 +26,8 @@ import (
 // keeps its own store (browser tasks).
 type AgentSessionsAPI struct {
 	Hub agentsession.Hub
+	// Ask is how a review asks the tenant's AI; nil turns reviews off.
+	Ask agentreview.Ask
 }
 
 // NewAgentSessionsAPI reads recorded runs and the given providers' runs.
@@ -41,13 +46,14 @@ func NewAgentSessionsAPI(providers ...agentsession.Provider) AgentSessionsAPI {
 
 // Register mounts the routes: managers who may read agent settings see
 // every agent's work (chats included), as for browser tasks. Deleting runs
-// takes the edit grant. Workspace retention also affects Sales runs.
+// and having the AI review them take the edit grant. Workspace retention also affects Sales runs.
 func (a AgentSessionsAPI) Register(tenant *gin.RouterGroup) {
 	group := tenant.Group("/agent-sessions", middleware.RequireRole("owner", "admin"), middleware.RequirePermission(models.PermAIAgentManagement, "r"))
 	write := middleware.RequirePermission(models.PermAIAgentManagement, "w")
 	group.GET("", a.list)
 	group.GET("/retention", a.retention)
 	group.PUT("/retention", write, middleware.RequirePermission(models.PermSalesAgentManagement, "w"), a.saveRetention)
+	group.POST("/review", write, a.review)
 	group.POST("/delete", write, a.deleteIDs)
 	group.POST("/delete-matching", write, a.deleteMatching)
 	group.GET("/:sessionId", a.get)
@@ -108,6 +114,54 @@ func (a AgentSessionsAPI) get(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, gin.H{"session": session, "events": events})
+}
+
+// review has the tenant's AI read the runs picked on the page and say what
+// caused what went wrong. The answer goes back to the page only: nothing is
+// stored and no agent changes. Each run is read as the viewer may read it.
+func (a AgentSessionsAPI) review(c *gin.Context) {
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || len(req.IDs) == 0 || len(req.IDs) > agentreview.MaxRuns {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+		return
+	}
+	ctx, viewer := c.Request.Context(), agentSessionViewer(c)
+	runs := make([]agentreview.Run, 0, len(req.IDs))
+	for i, id := range req.IDs {
+		if slices.Contains(req.IDs[:i], id) {
+			continue
+		}
+		session, events, err := a.Hub.Get(ctx, viewer, id)
+		switch {
+		case errors.Is(err, agentsession.ErrNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "agent_session_not_found"})
+			return
+		case err != nil:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "agent_sessions_unavailable"})
+			return
+		case !agentreview.Ended(*session):
+			c.JSON(http.StatusConflict, gin.H{"error": "agent_session_running"})
+			return
+		}
+		runs = append(runs, agentreview.Run{Session: *session, Events: events})
+	}
+	tenantID := middleware.GetTenantID(c)
+	report, err := agentreview.Review(ctx, tenantID, runs, a.Ask)
+	switch {
+	case errors.Is(err, agentreview.ErrNoAI):
+		c.JSON(http.StatusConflict, gin.H{"error": "ai_not_configured"})
+		return
+	case err != nil:
+		log.Printf("[agentreview] tenant=%s runs=%d: %v", tenantID, len(runs), err)
+		c.JSON(http.StatusBadGateway, gin.H{"error": "ai_review_failed"})
+		return
+	}
+	detail, _ := json.Marshal(map[string]any{"ids": req.IDs, "findings": len(report.Findings)})
+	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "agent_sessions.review", "agent_session", "", string(detail), "", c.ClientIP())
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, report)
 }
 
 // deleteOne deletes one run: 404 when the viewer cannot see it, 409 when

@@ -1,0 +1,116 @@
+package handlers
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentreview"
+	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentsession"
+	"github.com/vietbui/chat-quality-agent/db/models"
+)
+
+// A review reads the picked runs as the viewer may read them, with what
+// their agent was given, and leaves everything as it was.
+func TestAgentSessionReviewMySQL(t *testing.T) {
+	database := agentSessionsMySQL(t)
+	if err := database.AutoMigrate(&models.ActivityLog{}); err != nil {
+		t.Fatal(err)
+	}
+	tenant, other := uuid.NewString(), uuid.NewString()
+	agent := models.AIAgent{ID: uuid.NewString(), TenantID: tenant, Key: "kho", Name: "Trợ lý kho", Runtime: "native", SystemPrompt: "Vai trò kho hàng.",
+		Tools: `["inventory_by_sku"]`, KnowledgeTags: "[]", Options: `{"playbooks":{"tra-ton":{"description":"Tra tồn","content":"Tra theo mã trước."}}}`}
+	seller := models.AIAgent{ID: uuid.NewString(), TenantID: tenant, Key: "sale", Name: "Sale", Kind: agents.KindSales, Runtime: "native", Tools: "[]", KnowledgeTags: "[]", Options: "{}"}
+	at := time.Now().UTC().Truncate(time.Millisecond).Add(-time.Hour)
+	run := func(tenantID, agentID, status string, updated time.Time) string {
+		id := strings.ReplaceAll(uuid.NewString(), "-", "")
+		row := models.AgentSession{ID: id, TenantID: tenantID, Source: agentsession.SourceChat, AgentID: agentID, Status: status,
+			Title: "Còn hàng không", Brief: "Mã FF901 còn size L không?", Answer: "Em chưa tra được.", StartedAt: at, UpdatedAt: updated}
+		if err := database.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		return "run:" + id
+	}
+	for _, row := range []any{
+		&models.Tenant{ID: tenant, Name: "T", Slug: "t-" + tenant, Settings: "{}"},
+		&models.Tenant{ID: other, Name: "O", Slug: "o-" + other, Settings: "{}"}, &agent, &seller,
+	} {
+		if err := database.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ended := run(tenant, agent.ID, agentsession.StatusSucceeded, at)
+	working := run(tenant, agent.ID, agentsession.StatusRunning, time.Now().UTC())
+	sold := run(tenant, seller.ID, agentsession.StatusSucceeded, at)
+	foreign := run(other, "", agentsession.StatusSucceeded, at)
+
+	calls, input := 0, ""
+	api := NewAgentSessionsAPI()
+	api.Ask = func(_ context.Context, tenantID, _, in string) (string, error) {
+		if tenantID != tenant {
+			t.Errorf("asked the AI of tenant %s", tenantID)
+		}
+		calls, input = calls+1, in
+		return `{"summary":"Agent không tra tồn.","findings":[{"cause":"rule_not_followed","title":"Không gọi công cụ","detail":"d","fix":"f","runs":["P1"]}]}`, nil
+	}
+	const path = "/t/agent-sessions/review"
+	reader := agentSessionsRouter(api, tenant, `{"ai_agent_management":"r"}`)
+	writer := agentSessionsRouter(api, tenant, `{"ai_agent_management":"rw"}`)
+	body := func(ids ...string) string { return `{"ids":["` + strings.Join(ids, `","`) + `"]}` }
+	tooMany := make([]string, agentreview.MaxRuns+1)
+	for i := range tooMany {
+		tooMany[i] = "run:x"
+	}
+	for name, tc := range map[string]struct {
+		body string
+		code int
+	}{
+		"nothing picked":       {`{"ids":[]}`, http.StatusBadRequest},
+		"too many":             {body(tooMany...), http.StatusBadRequest},
+		"still at work":        {body(ended, working), http.StatusConflict},
+		"another tenant's run": {body(ended, foreign), http.StatusNotFound},
+		"a Sales agent's run":  {body(sold), http.StatusNotFound},
+		"a run that never was": {body("run:" + uuid.NewString()), http.StatusNotFound},
+		"an id of no provider": {body("nope"), http.StatusNotFound},
+	} {
+		if res := sessionCall(writer, http.MethodPost, path, tc.body); res.Code != tc.code {
+			t.Errorf("%s = %d %s", name, res.Code, res.Body.String())
+		}
+	}
+	if res := sessionCall(reader, http.MethodPost, path, body(ended)); res.Code != http.StatusForbidden {
+		t.Errorf("read-only review = %d", res.Code)
+	}
+	if calls != 0 {
+		t.Fatalf("a refused review asked the AI %d times", calls)
+	}
+
+	var before, after models.AIAgent
+	database.First(&before, "id = ?", agent.ID)
+	res := sessionCall(writer, http.MethodPost, path, body(ended, ended))
+	if res.Code != http.StatusOK || calls != 1 || !strings.Contains(res.Body.String(), `"runs":["`+ended+`"]`) {
+		t.Fatalf("review = %d %s, calls %d", res.Code, res.Body.String(), calls)
+	}
+	for _, want := range []string{"Vai trò kho hàng.", "Tra theo mã trước.", "inventory_by_sku", "FF901", "lookup_order"} {
+		if !strings.Contains(input, want) {
+			t.Errorf("the AI was not told %q", want)
+		}
+	}
+	if strings.Contains(input, `"P2"`) {
+		t.Error("a run picked twice was read twice")
+	}
+	database.First(&after, "id = ?", agent.ID)
+	var logged int64
+	database.Model(&models.ActivityLog{}).Where("tenant_id = ? AND action = ?", tenant, "agent_sessions.review").Count(&logged)
+	if before.Options != after.Options || before.Tools != after.Tools || !before.UpdatedAt.Equal(after.UpdatedAt) || logged != 1 {
+		t.Errorf("the review changed the agent or was not logged (%d)", logged)
+	}
+
+	api.Ask = nil
+	if res := sessionCall(agentSessionsRouter(api, tenant, `{"ai_agent_management":"rw"}`), http.MethodPost, path, body(ended)); res.Code != http.StatusConflict {
+		t.Errorf("no AI = %d", res.Code)
+	}
+}

@@ -97,6 +97,7 @@
       :agents="agents"
       :can-edit="canEdit"
       :can-edit-retention="canEdit && canEditSales"
+      :can-edit-rules="authStore.canEdit('ai_engines')"
       @open-agent="openAgent"
       @notify="showSnack"
     />

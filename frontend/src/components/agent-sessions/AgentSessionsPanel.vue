@@ -35,6 +35,7 @@
         />
         <v-spacer />
         <v-btn icon="mdi-refresh" variant="text" :loading="loading" :aria-label="$t('as_refresh')" data-testid="sessions-refresh" @click="reload" />
+        <v-btn v-if="canEdit" variant="outlined" prepend-icon="mdi-creation-outline" data-testid="sessions-review-mode" @click="startSelect">{{ $t('as_review_mode') }}</v-btn>
         <v-menu location="bottom end">
           <template #activator="{ props: menu }">
             <v-btn v-bind="menu" variant="outlined" prepend-icon="mdi-broom" data-testid="sessions-cleanup">{{ $t('as_cleanup') }}</v-btn>
@@ -84,11 +85,16 @@
           <v-btn size="small" variant="text" :disabled="!deletableIds.length" data-testid="sessions-select-all" @click="selectAll">
             {{ allSelected ? $t('as_select_none') : $t('as_select_all') }}
           </v-btn>
+          <v-btn size="small" variant="outlined" prepend-icon="mdi-creation-outline" :disabled="!selected.length || selected.length > MAX_REVIEW" :title="$t('as_review_hint', { n: MAX_REVIEW })"
+            data-testid="sessions-review-selected" @click="askReview(sessions.filter(session => selected.includes(session.id)))">
+            {{ $t('as_review') }}
+          </v-btn>
           <v-btn size="small" color="error" variant="flat" :disabled="!selected.length" data-testid="sessions-delete-selected" @click="askDelete(selected)">
             {{ $t('delete') }}
           </v-btn>
           <v-btn size="small" variant="text" icon="mdi-close" :aria-label="$t('cancel')" data-testid="sessions-select-stop" @click="stopSelect" />
         </div>
+        <div v-if="selecting" class="px-3 py-2 text-caption text-medium-emphasis">{{ $t('as_review_hint', { n: MAX_REVIEW }) }}</div>
         <div v-if="!loading && !sessions.length" class="pa-8 text-center text-medium-emphasis" data-testid="sessions-empty">
           <v-icon size="36" class="mb-2">mdi-robot-outline</v-icon>
           <div>{{ filtered ? $t('as_empty_filtered') : $t('as_empty') }}</div>
@@ -152,6 +158,8 @@
           :locale="intlLocale"
           :loading="detailLoading"
           :acting="acting"
+          :can-review="canEdit"
+          @review="askReview([detail.session])"
           @act="act"
           @refresh="refreshAll"
           @delete="askDelete([detail.session.id])"
@@ -190,6 +198,15 @@
       </v-card>
     </v-dialog>
 
+    <SessionReviewDialog
+      v-if="canEdit"
+      v-model="reviewDialog"
+      :tenant-id="tenantId"
+      :sessions="reviewing"
+      :can-edit-rules="canEditRules"
+      @open="openReviewed"
+      @notify="(text: string, color?: string) => $emit('notify', text, color)"
+    />
     <SessionDeleteMatchingDialog
       v-if="canEdit"
       v-model="deleteMatchingDialog"
@@ -218,6 +235,7 @@ import type { Agent } from '../ai-agents/types'
 import SessionDetail from './SessionDetail.vue'
 import BrowserTaskCreateDialog from './BrowserTaskCreateDialog.vue'
 import SessionDeleteMatchingDialog from './SessionDeleteMatchingDialog.vue'
+import SessionReviewDialog from './SessionReviewDialog.vue'
 import SessionRetentionDialog from './SessionRetentionDialog.vue'
 import type { AgentSession, BrowserGrant, SessionAction, SessionCursor, SessionEvent, SessionPage, SessionSource } from './types'
 import { isActive, personName, relativeTime, runtimeLabel, sourceMeta, statusMeta, workMeta, type Translator } from './sessionFormat'
@@ -227,10 +245,12 @@ const POLL_MS = 5000
 const SEARCH_DEBOUNCE_MS = 350
 // Runs one delete request takes (agentsession.MaxDeleteIDs).
 const MAX_DELETE = 200
+// Runs the AI reads in one review (agentreview.MaxRuns).
+const MAX_REVIEW = 10
 // Sent by the backend whenever a recorded run changes (agentsession writer).
 const LIVE_EVENT = 'agent_sessions_updated'
 
-const props = defineProps<{ tenantId: string, agents: Agent[], canEdit: boolean, canEditRetention?: boolean }>()
+const props = defineProps<{ tenantId: string, agents: Agent[], canEdit: boolean, canEditRetention?: boolean, canEditRules?: boolean }>()
 const emit = defineEmits<{
   (event: 'open-agent', id: string): void
   (event: 'notify', text: string, color?: string): void
@@ -264,13 +284,15 @@ const grants = ref<BrowserGrant[]>([])
 const grantsLoading = ref(false)
 const grantsLoaded = ref(false)
 const browserUnavailable = ref(false)
-// Picking runs to delete: rows toggle instead of opening.
+// Picking runs to review or delete: rows toggle instead of opening.
 const selecting = ref(false)
 const selected = ref<string[]>([])
 const confirmIds = ref<string[]>([])
 const deleting = ref(false)
 const deleteMatchingDialog = ref(false)
 const retentionDialog = ref(false)
+const reviewDialog = ref(false)
+const reviewing = ref<AgentSession[]>([])
 
 let listVersion = 0
 let listLoadingVersion = 0
@@ -500,6 +522,17 @@ function selectAll() {
   selected.value = allSelected.value ? [] : [...deletableIds.value]
 }
 
+function askReview(picked: AgentSession[]) {
+  if (!picked.length || picked.length > MAX_REVIEW) return
+  reviewing.value = picked
+  reviewDialog.value = true
+}
+
+function openReviewed(id: string) {
+  stopSelect()
+  void select(id)
+}
+
 function askDelete(ids: string[]) {
   if (ids.length) confirmIds.value = [...ids]
 }
@@ -642,7 +675,7 @@ defineExpose({
   sessions, sources, next, filters, selectedId, detail, detailError, error, createDialog, grants, browserUnavailable,
   loadList, loadMore, loadDetail, refreshAll, select, back, act, openCreate, onCreated, loadGrants, configSubtitle,
   selecting, selected, confirmIds, deleteMatchingDialog, retentionDialog, scopeLabels, filterParams,
-  startSelect, stopSelect, onRow, selectAll, askDelete, deleteIds, onDeletedMatching,
+  startSelect, stopSelect, onRow, selectAll, askReview, openReviewed, reviewDialog, reviewing, askDelete, deleteIds, onDeletedMatching,
 })
 </script>
 

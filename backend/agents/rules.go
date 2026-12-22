@@ -159,6 +159,7 @@ var standalonePrompts = []string{
 	engine.PromptBusinessScope, // added to the classifiers' prompts
 	engine.PromptAgentRouter,
 	engine.PromptAgentGuideToolMapper,
+	engine.PromptAgentRunReview,
 	engine.PromptGroupClassifier,
 	engine.PromptZaloHandoverContext,
 	engine.PromptPZInternbotCollection,
@@ -284,14 +285,15 @@ func (p Plan) ReplyGuideParts(tenantID string, allowQuiet, personalZalo bool) []
 	if inline(engine.PromptOrderRequest) {
 		parts = append(parts, part(engine.PromptOrderRequest))
 	}
-	for _, rule := range p.sectionRules(tenantID, personalZalo) {
+	rules := p.sectionRules(tenantID, personalZalo)
+	for _, rule := range rules {
 		// On demand, a rule about tools is a guide (Plan.Guides).
 		if onDemand && p.sectionRuleIsGuide(rule) {
 			continue
 		}
 		parts = append(parts, PromptPart{Key: "rule:" + rule.ID, Title: rule.Title, Source: "custom", Tools: rule.Tools, Text: rule.Text()})
 	}
-	if index := GuideIndex(p.Guides(tenantID, personalZalo)); index != "" {
+	if index := GuideIndex(p.guidesOf(tenantID, rules)); index != "" {
 		parts = append(parts, PromptPart{Key: GuideIndexKey, Title: "Mục lục hướng dẫn nghiệp vụ (đọc khi cần qua MCP)", Source: "guide", Text: index})
 	}
 	return slices.DeleteFunc(parts, func(part PromptPart) bool { return part.Text == "" })
