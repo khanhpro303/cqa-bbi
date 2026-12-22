@@ -2,10 +2,8 @@
 
 > **Scope:** This is the **internal / staff** prompt — ALL scope. It serves
 > whitelisted internal staff on the **private** Langflow flow and may look up
-> data across **any** customer. It maps to the admin "Internal System Prompt"
-> field (`ai_engine_system_prompt_internal`) and is selected per request by
-> `selectSystemPrompt(agentType, ...)` in `backend/workers/tasks.go` when
-> `agentType="private"`.
+> data across **any** customer. It belongs in the system prompt of an agent for
+> staff (**Agents AI → sửa agent**, see [agents.md](./agents.md)).
 >
 > The **public / customer** counterpart (OWN scope) lives in
 > [`system-prompt.md`](./system-prompt.md). This internal prompt does **NOT**
@@ -14,9 +12,9 @@
 > customers by code/name.
 >
 > **This file is not read by the backend.** It is the source-of-truth copy an
-> admin pastes into the AI Engines "Internal System Prompt" field (or sets as the
-> private flow's Langflow `SYSTEM_PROMPT` global). Leaving the field empty makes
-> the private flow fall back to its own Langflow `SYSTEM_PROMPT` global.
+> admin pastes into the agent (or sets as the private flow's Langflow
+> `SYSTEM_PROMPT` global). An agent on Langflow with an empty prompt falls back
+> to its flow's own `SYSTEM_PROMPT` global.
 > **Paste ONLY the content below the horizontal rule** — everything in this
 > blockquote is repo orientation for humans and must not go into the prompt
 > field; pasting file paths / function names into the prompt is just noise the
@@ -35,7 +33,7 @@
 > change to the other so the two flows route identically.
 
 <!-- ════════════════════════════════════════════════════════════════════════
-     PASTE EVERYTHING BELOW THIS LINE INTO THE "Internal System Prompt" FIELD.
+     PASTE EVERYTHING BELOW THIS LINE INTO THE AGENT'S SYSTEM PROMPT.
      The blockquote above is repo orientation only — do NOT paste it.
      ════════════════════════════════════════════════════════════════════════ -->
 

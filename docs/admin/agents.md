@@ -1,6 +1,6 @@
 # Agent chuyên môn và Bộ điều phối
 
-Trước đây mỗi tầng có một bot làm tất cả: một prompt cho khách (bot public), một prompt cho nội bộ (bot private), Zalo OA và Zalo cá nhân dùng chung. Từ bản này, bot có thể chia thành nhiều **agent** chuyên môn (ví dụ bot công nợ, bot sản phẩm/kho/đơn, bot hỗ trợ marketing). Mỗi kênh Zalo OA hoặc Zalo cá nhân trả lời qua một **Bộ điều phối** (team), Bộ điều phối giữ danh sách agent được trả lời qua kênh đó.
+Mọi bot của CQA là **agent**. Một công ty có thể có nhiều agent chuyên môn (ví dụ bot công nợ, bot sản phẩm/kho/đơn, bot hỗ trợ marketing). Mỗi kênh Zalo OA hoặc Zalo cá nhân trả lời qua một **Bộ điều phối** (team), Bộ điều phối giữ danh sách agent được trả lời qua kênh đó.
 
 ## Khái niệm
 
@@ -14,11 +14,12 @@ Trước đây mỗi tầng có một bot làm tất cả: một prompt cho khá
 2. Tìm Bộ điều phối của kênh, lấy các agent đang bật phục vụ đối tượng đó.
 3. Chọn agent: chỉ có một thì lấy agent đó. Nhiều hơn thì **Bộ điều phối chọn theo nội dung tin** (xem mục dưới); khi chưa cần hỏi hoặc hỏi không được thì dùng agent đang giữ cuộc chat, không có thì agent mặc định của Bộ điều phối nếu hợp, không thì agent đầu danh sách.
 4. Không agent nào phục vụ đối tượng đó: bot **im lặng** với người này trên kênh đó, tin nhắn vẫn vào lịch sử chat để nhân viên trả lời. Ví dụ một Zalo cá nhân chỉ có bot công nợ cho khách thì nhân viên nhắn vào sẽ không được bot trả lời. Danh sách Bộ điều phối trả về `silent` để giao diện cảnh báo.
-5. Khi không đọc được cấu hình hoặc không tìm thấy Bộ điều phối khả dụng sau khi bật agent, bot để nhân viên xử lý lượt chat.
+5. Khi không đọc được cấu hình hoặc không tìm thấy Bộ điều phối khả dụng, bot để nhân viên xử lý lượt chat.
+6. **Agents AI tắt thì không agent nào trả lời**, trên mọi kênh (xem [Công tắc Agents AI](#cong-tac-agents-ai)).
 
 ## Bộ điều phối chọn agent theo nội dung
 
-Chỉ chạy khi agent đang bật và Bộ điều phối của kênh có **từ 2 agent** cho đối tượng của người nhắn. Bộ điều phối chỉ có một agent cho đối tượng đó thì không tốn thêm lượt gọi AI nào.
+Chỉ chạy khi Bộ điều phối của kênh có **từ 2 agent** cho đối tượng của người nhắn. Bộ điều phối chỉ có một agent cho đối tượng đó thì không tốn thêm lượt gọi AI nào.
 
 - **Khi nào hỏi**: Zalo OA hỏi sau bước phân loại tin, chỉ với tin `IN_SCOPE`, và tin `HANDOVER` khi kênh bật Khiếu nại (để khiếu nại đến được agent có `complaint_record`). Tin xã giao (kể cả khi đang có giỏ hàng mở) và tin trả lời câu backend vừa hỏi (chọn kỳ đơn, chọn số) thì ở lại agent hiện tại, không gọi AI. Khách chưa xác thực trên OA (bot tài liệu) cũng được chọn agent. Zalo cá nhân hỏi với mọi tin có chữ gửi cho bot (nhắn riêng, hoặc gọi bot trong nhóm); tin chỉ có ảnh ở lại agent hiện tại.
 - **Bộ điều phối đọc gì**: danh sách agent ứng viên (mã, tên, **mô tả**, đánh dấu agent mặc định), agent đang giữ cuộc chat, vài tin gần nhất (Zalo OA, như bước phân loại) và tin mới. Zalo cá nhân giữ lịch sử trong Langflow nên Bộ điều phối chỉ đọc tin mới. Tin của khách được đánh dấu là dữ liệu, không phải chỉ dẫn.
@@ -60,16 +61,16 @@ Chấm câu trả lời theo tiêu chí đạt trước khi so chi phí trên l�
 
 ### Chi phí theo agent
 
-Mỗi lượt chatbot Zalo OA ghi mã agent đã trả lời vào nhật ký chi phí AI (`ai_usage_logs.agent_key`). Biểu đồ chi phí ở trang chủ có thêm khung **Theo agent**: chi phí chatbot gộp theo agent (tên agent, agent đã xoá hiện bằng mã), lượt của bot AI Engine gộp vào một cột riêng. Chi phí gọi Bộ điều phối và bước phân loại tin không nằm trong nhật ký này (như trước). Zalo cá nhân chưa ghi chi phí chatbot.
+Mỗi lượt chatbot Zalo OA ghi mã agent đã trả lời vào nhật ký chi phí AI (`ai_usage_logs.agent_key`). Biểu đồ chi phí ở trang chủ có thêm khung **Theo agent**: chi phí chatbot gộp theo agent (tên agent, agent đã xoá hiện bằng mã), lượt của bot AI Engine cũ (trước khi mọi bot là agent) gộp vào một cột riêng. Chi phí gọi Bộ điều phối và bước phân loại tin không nằm trong nhật ký này (như trước). Zalo cá nhân chưa ghi chi phí chatbot.
 
 ## Agent thay đổi gì trong một lượt chat
 
-- **Prompt**: giọng chung của Bộ điều phối + prompt của agent, thay cho system prompt của AI Engine. Phần ngữ cảnh (trí nhớ chat, giỏ hàng, khiếu nại, hướng dẫn hệ thống) vẫn được nối thêm như trước.
+- **Prompt**: giọng chung của Bộ điều phối + prompt của agent. Phần ngữ cảnh (trí nhớ chat, giỏ hàng, khiếu nại, hướng dẫn hệ thống) vẫn được nối thêm như trước.
 - **Flow**: flow Langflow riêng của agent nếu có, không thì flow của AI Engine cho tầng đó. Agent phục vụ khách không được chạy trên flow nội bộ (API từ chối, và luồng chat cũng chặn).
 - **Công cụ**: token ký mang `agent_key` và danh sách công cụ của agent. Máy chủ MCP `/mcp/erp/:tenantId` chỉ liệt kê và chỉ chạy các công cụ đó; gọi công cụ khác nhận lỗi `tool_not_allowed`. Agent không có công cụ nào thì không gọi được công cụ nào.
 - **Việc backend làm thay bot** cũng theo công cụ của agent: ghi khiếu nại thành case chỉ khi agent có `complaint_record`; giỏ hàng chỉ khi agent có công cụ `order_cart_*`; tra đơn đang giao trả lời thẳng chỉ khi agent có `lookup_order`; ghi chú tư vấn sản phẩm và hướng dẫn tồn kho chỉ khi agent có công cụ nhóm sản phẩm.
 - **Tài liệu**: token mang `knowledge_tags` của agent. Agent có nhãn thì `search_knowledge` chỉ tra tài liệu mang ít nhất một nhãn đó (gắn nhãn ở trang Tài liệu chatbot, `GET /knowledge/tags` liệt kê nhãn đang dùng). Agent không có nhãn tra tài liệu mà tầng bảo mật của lượt chat được đọc.
-- **Quy tắc hệ thống nối thêm** là prompt tác vụ trong AI Engine → Prompt cho các tác vụ AI, sửa một chỗ cho mọi agent. Quy tắc về một công cụ chỉ được nối khi agent đang trả lời có công cụ đó (bảng dưới, `agents/rules.go`); bot AI Engine (agent tắt) có mọi công cụ nên nhận mọi quy tắc như trước. Prompt nào có mã hệ thống đọc (ví dụ `[CQA_REQUEST_HUMAN_REVIEW]`) thì không lưu được nếu xoá mã đó.
+- **Quy tắc hệ thống nối thêm** là prompt tác vụ trong AI Engine → Prompt cho các tác vụ AI, sửa một chỗ cho mọi agent. Quy tắc về một công cụ chỉ được nối khi agent đang trả lời có công cụ đó (bảng dưới, `agents/rules.go`). Prompt nào có mã hệ thống đọc (ví dụ `[CQA_REQUEST_HUMAN_REVIEW]`) thì không lưu được nếu xoá mã đó.
 
 | Quy tắc | Nối khi agent có |
 |---|---|
@@ -185,32 +186,47 @@ CQA theo quyền đã ký, giống native. Bảng công cụ lưu trong node **M
 hay công cụ mới. Chỉ cần kiểm tra node Agent nhận `system_prompt` của CQA. Luồng
 có bước RAG mặc định trước lượt gọi model vẫn đưa kết quả bước đó vào ngữ cảnh.
 
-## Bật agent và chuyển prompt cũ
+## Công tắc Agents AI
 
-- **Công tắc** `ai_agents_enabled` (trang **Agents AI**, chỉ chủ sở hữu hoặc quản trị viên đổi được). Tắt (mặc định): mọi thứ chạy như trước bằng prompt AI Engine.
-- **Lần bật đầu tiên** chép hai system prompt của AI Engine thành hai agent: **Trợ lý khách hàng** (`tro-ly-khach-hang`, đối tượng khách) và **Trợ lý nội bộ** (`tro-ly-noi-bo`, đối tượng nhân viên), cả hai có mọi công cụ và đi theo flow của AI Engine, nằm trong Bộ điều phối **Mặc định** không có giọng chung. Nhờ vậy ngay sau khi bật, khách thấy y như cũ: cùng prompt (chép nguyên văn), cùng flow, cùng công cụ. Nếu đã xoá hết agent rồi chép lại, hai agent mới được thêm vào Bộ điều phối mặc định đang có (giữ giọng chung, tên), không tạo Bộ điều phối thứ hai.
-- Có thể **chép trước mà chưa bật** (`POST /settings/ai-agents/migrate`) để chia prompt thành các agent rồi mới bật.
-- Khi agent đang bật, hai prompt chatbot ở trang AI Engine là **bản gốc để quay lại**: lưu trang AI Engine không đổi và không xoá chúng. Tắt công tắc là quay về bot cũ ngay.
-- Prompt AI Engine đổi sau khi đã chép (ví dụ sửa lúc agent đang tắt): `GET /settings/ai-agents` trả `drift` là các agent lệch với bản gốc; `POST /settings/ai-agents/migrate` với `{"refresh": true}` chép lại vào các agent đó (ghi đè chỉnh sửa trong agent).
+Mỗi công ty có **một công tắc** cho mọi bot, đổi được ở trang **Tổng quan** và trang **Agents AI**. Công ty mới bắt đầu ở trạng thái tắt.
+
+- **Tắt là dừng hẳn**: bot không trả lời tin Zalo OA, Zalo cá nhân và Internbot; việc giao cho agent, việc trình duyệt và lời chào của nhiệm vụ bán hàng nằm chờ. Tin nhắn vẫn vào lịch sử để nhân viên trả lời. Việc đang chờ chạy tiếp khi bật lại.
+- **Không cần tắt từng kênh trước.** Hộp xác nhận liệt kê các kênh sẽ dừng. Công tắc riêng của kênh giữ nguyên, nên bật lại là các kênh đó chạy tiếp.
+- **Khi đang tắt thì không bật được bot ở kênh**, không giao được việc mới cho agent: API trả `409 {"error":"ai_agents_off"}` và giao diện nói rõ lý do. Các cài đặt khác của kênh vẫn sửa được.
+- **Màn chạy thử vẫn dùng được khi tắt**, để soạn và thử agent trước khi bật.
+- Các tính năng AI không phải bot (đánh giá chất lượng, phân tích CRM, đọc ảnh, báo đơn...) không phụ thuộc công tắc này, trừ khi chúng gửi tin qua bot của kênh.
+- **Bật lần đầu** khi chưa có agent thì hệ thống tạo **Trợ lý khách hàng** (`tro-ly-khach-hang`) và **Trợ lý nội bộ** (`tro-ly-noi-bo`), cả hai có mọi công cụ, chạy theo flow Langflow của AI Engine và nằm trong Bộ điều phối **Mặc định**.
+
+Trong code, công tắc nằm ở package `agentswitch` (khoá `chatbot_active` trong `app_settings`). Mọi chỗ cần biết bot có được chạy không đều đọc qua package này.
+
+### Chuyển từ bot AI Engine cũ
+
+Trước đây có hai công tắc: "AI Chatbot" (dừng mọi bot) và "Agents AI" (chọn giữa bot AI Engine và agent). Bot AI Engine đã được bỏ. Lần chạy đầu của bản mới chuyển từng công ty một lần (`agents.MigrateSingleSwitch`):
+
+| Trước đó | Sau khi chuyển |
+|---|---|
+| "AI Chatbot" tắt | Tắt |
+| Bot chạy bằng agent | Bật, không đổi gì |
+| Bot AI Engine đang trả lời | Bật. Đối tượng nào chưa có agent thì agent được tạo từ đúng prompt AI Engine cũ; agent đã có giữ nguyên prompt của nó |
+| Chưa có kênh Zalo nào | Tắt |
 
 ## Trang Agents AI
 
 Menu **Agents AI** (quyền settings) có công tắc ở đầu trang và ba tab:
 
-- **Công tắc**: bật, tắt agent (hỏi lại trước khi đổi, cảnh báo Bộ điều phối nào sẽ im lặng với ai). Chưa có agent thì có nút chép prompt AI Engine thành agent mà chưa bật. Agent lệch với prompt gốc (`drift`) hiện thành thông báo kèm nút **Chép lại từ AI Engine** (hỏi lại vì ghi đè prompt agent; bản cũ vẫn còn trong lịch sử).
+- **Công tắc**: bật, tắt mọi bot (hỏi lại trước khi đổi, liệt kê kênh đang chạy bot và cảnh báo Bộ điều phối nào sẽ im lặng với ai). Chưa có agent thì có nút tạo hai agent đầu tiên mà chưa bật.
 - **Agent chuyên môn**: danh sách agent (đối tượng, số công cụ, flow riêng hay flow AI Engine, nằm trong Bộ điều phối nào). Cửa sổ sửa agent có tên, mã (chỉ đặt lúc tạo, tự sinh từ tên), mô tả, đối tượng, bật/tắt, system prompt, danh sách công cụ MCP theo nhóm (đánh dấu công cụ ghi dữ liệu), runtime, flow Langflow riêng, nhãn tài liệu. Tab **Lịch sử phiên bản** so prompt của từng bản với bản đang soạn và đưa một bản cũ vào bản soạn (bấm Lưu mới áp dụng). Agent đang nằm trong Bộ điều phối thì không xoá được.
 - **Bộ điều phối**: mỗi thẻ có giọng chung, agent theo thứ tự (ngôi sao là agent mặc định), ai trả lời khách và nhân viên, cảnh báo im lặng, các kênh đang dùng. Cửa sổ sửa cho đổi thứ tự, bật/tắt từng agent trong bộ, thêm/gỡ agent và xem ngay ai sẽ trả lời. Phần "Tự chọn agent theo nội dung" có prompt điều phối riêng của Bộ điều phối, số phút giữ agent và công tắc không cho chuyển lượt (xem mục Bộ điều phối chọn agent). Nút **Thử** mở màn chạy thử.
 - **Kênh**: chọn Bộ điều phối cho từng kênh Zalo OA và Zalo cá nhân (hoặc theo mặc định), kèm agent sẽ trả lời khách và nhân viên trên kênh đó.
-
-Khi agent đang bật, trang **AI Engines** hiện hai prompt chatbot ở chế độ chỉ xem kèm đường dẫn sang Agents AI.
 
 ## API (theo tenant, `/api/v1/tenants/:tenantId`)
 
 | Method | Đường dẫn | Quyền | Việc |
 |---|---|---|---|
-| GET | `/settings/ai-agents` | settings:r | `{enabled, has_agents, drift}` |
-| PUT | `/settings/ai-agents` | owner/admin | `{enabled}`; bật lần đầu thì chép prompt |
-| POST | `/settings/ai-agents/migrate` | owner/admin | chép prompt AI Engine (chưa bật), `{refresh}` để chép lại |
+| GET | `/settings/ai-agents` | settings:r | `{enabled, has_agents}` |
+| PUT | `/settings/ai-agents` | owner/admin | `{enabled}`; bật lần đầu thì tạo hai agent đầu tiên |
+| GET | `/chatbot/status` | xem kênh, cài đặt, AI Engines hoặc AI Agents | `{active, channels}`: công tắc và các kênh đang bật bot |
+| POST | `/settings/ai-agents/migrate` | owner/admin | tạo hai agent đầu tiên mà chưa bật |
 | GET | `/ai-agent-tools` | settings:r | danh mục công cụ (nhóm, tầng, có ghi dữ liệu không) và runtime cài được |
 | GET/POST | `/ai-agents` | settings:r / settings:w | danh sách (không kèm prompt) / tạo |
 | GET/PUT/DELETE | `/ai-agents/:agentId` | settings:r / w / w | xem (kèm prompt), lưu (gửi đủ mọi trường), xoá (chỉ khi không nằm trong Bộ điều phối nào) |
@@ -229,7 +245,6 @@ Lỗi kiểm tra trả `400 {"error":"invalid_agent","field":...,"message":...}`
 - Agent `native` trên Zalo cá nhân vẫn chạy qua flow Langflow của tầng (xem Runtime native).
 - Khách chưa xác thực nhắn Zalo cá nhân vẫn dùng bot tài liệu cho khách lạ như trước (chỉ đọc tài liệu công khai); agent áp dụng cho người đã xác thực và nhóm chat.
 - Nhóm chat trên Zalo cá nhân chạy không có token quyền ERP (như trước), nên ở đó agent đổi prompt và flow nhưng danh sách công cụ không được máy chủ MCP lọc theo agent.
-- `system_prompt` đặt trong metadata của từng kênh OA (không có trên giao diện) bị bỏ qua khi agent đang bật.
 - Zalo cá nhân: Bộ điều phối chỉ đọc tin mới (lịch sử ở Langflow), và lượt chatbot Zalo cá nhân chưa ghi chi phí AI nên chưa có trong biểu đồ theo agent.
 - Agent chưa tự chuyển lượt giữa câu trả lời (không có mã chuyển agent trong câu trả lời); việc đổi agent do Bộ điều phối làm trước khi trả lời.
 - Các nút bấm trong tin nhắn bot đã gửi (chọn mẫu, xem tồn) vẫn được backend trả lời như trước, kể cả khi agent hiện tại không có công cụ sản phẩm.

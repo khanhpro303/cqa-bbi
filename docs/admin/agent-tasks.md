@@ -4,6 +4,10 @@ Tab **AI Agents → Giao việc** cho người có quyền AI Agents giao việc
 agent ngay trên app, không cần Zalo. Agent nhận việc tự làm, có thể chia việc
 con cho agent khác, hỏi lại người giao, tạo file và soạn email chờ duyệt.
 
+Khi [công tắc Agents AI](./agents.md#cong-tac-agents-ai) tắt, lượt đang chạy
+dở được làm nốt, việc còn lại nằm chờ và không giao được việc mới. Bật lại thì
+việc đang chờ chạy tiếp.
+
 ## Khác Bộ điều phối thế nào
 
 | | Bộ điều phối (tab có sẵn) | Giao việc (tab này) |

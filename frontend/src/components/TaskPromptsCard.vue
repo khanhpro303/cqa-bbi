@@ -635,7 +635,9 @@ const groups = computed(() => {
       order.push(key)
     }
   }
-  return order.map(key => ({
+  // The chatbot's rules come first, then the group of the engine prompts.
+  const listed = order.includes('chatbot') ? ['chatbot', ...order.filter(key => key !== 'chatbot')] : order
+  return listed.map(key => ({
     engine: engineByGroup[key] || [],
     key, label: groupLabels[key] || key, tasks: byGroup[key], sectionRules: sectionByGroup[key] || [],
     total: byGroup[key].reduce((count, task) => count + 1 + task.rules.length, 0)

@@ -27,7 +27,7 @@ trong Langflow tự quyết định khi nào gọi.
   thường, Unicode NFC, một khoảng trắng) nên gõ "Công Nợ" hay "công nợ" là một.
   Khi lượt chat do một agent chuyên môn có nhãn trả lời (token quyền ký có
   `agent_key` và `knowledge_tags`), `search_knowledge` chỉ tra tài liệu mang ít
-  nhất một nhãn đó. Agent không có nhãn, hoặc bot chưa bật agent, tra mọi tài
+  nhất một nhãn đó. Agent không có nhãn tra mọi tài
   liệu tầng đó được đọc như trước. Nhãn đọc từ MySQL lúc tra, đổi nhãn có hiệu
   lực ngay, không cần nhúng lại. Ô "Chỉ tài liệu có nhãn" trong "Thử tra" cho
   xem trước kết quả của một agent có các nhãn đó.
