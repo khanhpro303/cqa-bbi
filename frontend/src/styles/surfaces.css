@@ -9,7 +9,11 @@
  *   .cqa-panel      bordered block inside a dialog (tables, diagrams, lists)
  */
 :root {
-  --cqa-font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  /* The one font of the app (declared in public/assets/fonts). Vuetify reads
+     it through its own two variables, so nothing else names a text font. */
+  --cqa-font: 'Google Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --v-font-body: var(--cqa-font);
+  --v-font-heading: var(--cqa-font);
   --cqa-radius: 16px;
   --cqa-radius-inner: 12px;
 }
