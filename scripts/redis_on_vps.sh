@@ -55,7 +55,7 @@ new_redis() {
 # The app image holds the copy tool, and the app service holds the current
 # REDIS_URL. The new URL is passed by name so it stays out of `ps`.
 copy_keys() {
-  TARGET_REDIS_URL="$new_url" "${app_compose[@]}" run --rm --no-deps -T --pull never \
+  TARGET_REDIS_URL="$new_url" "${app_compose[@]}" run --rm --no-deps -T \
     -e TARGET_REDIS_URL --entrypoint /app/redis-copy app "${copy_args[@]}" "$@"
 }
 

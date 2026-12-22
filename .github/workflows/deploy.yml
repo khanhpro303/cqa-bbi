@@ -10,6 +10,7 @@ on:
       - 'scripts/catalog_image_diagnose.mjs'
       - 'scripts/test_catalog_image_operations.py'
       - 'scripts/deploy_vps_images.sh'
+      - 'scripts/redis_on_vps.sh'
       - 'scripts/test_deploy_workflow.py'
       - 'scripts/retain_deploy_backups.py'
       - 'scripts/test_retain_deploy_backups.py'
