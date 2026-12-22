@@ -265,6 +265,12 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.PUT("", middleware.RequireRole("owner", "admin"), handlers.UpdateTenant)
 			tenant.DELETE("", middleware.RequireRole("owner"), handlers.DeleteTenant)
 
+			// Banner photos: every member sees them, settings editors change them
+			tenant.GET("/banners/:bannerId/:size", handlers.GetTenantBannerImage)
+			tenant.POST("/banners", middleware.RequirePermission(models.PermSettings, "w"), handlers.UploadTenantBanner)
+			tenant.PUT("/banners", middleware.RequirePermission(models.PermSettings, "w"), handlers.UpdateTenantBanners)
+			tenant.DELETE("/banners/:bannerId", middleware.RequirePermission(models.PermSettings, "w"), handlers.DeleteTenantBanner)
+
 			// Channels
 			tenant.GET("/channels", middleware.RequirePermission("channels", "r"), handlers.ListChannels)
 			tenant.GET("/facebook/connect/config", middleware.RequirePermission("channels", "w"), facebookPageOAuth.Config)
