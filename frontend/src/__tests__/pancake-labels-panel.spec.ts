@@ -10,6 +10,7 @@ import enMessages from '../i18n/en'
 const calls: string[] = []
 vi.mock('../api', () => ({ default: { get: async (url: string, options: any) => {
   calls.push(`${url}?${options?.params?.channel_id || ''}`)
+  if (url.endsWith('/label-source')) return { data: { default_source: 'pancake' } }
   return { data: {
     source: 'pancake',
     pages: [{ id: 'page-a', name: 'Gara', is_active: true }], channel_id: options?.params?.channel_id || '', enabled: true,
@@ -34,8 +35,8 @@ const Table = defineComponent({
   ]),
 })
 let wrapper: VueWrapper | undefined
-beforeEach(() => { calls.length = 0; localStorage.setItem('cqa.labelSource', 'pancake') })
-afterEach(() => { wrapper?.unmount(); wrapper = undefined; localStorage.clear() })
+beforeEach(() => { calls.length = 0 })
+afterEach(() => { wrapper?.unmount(); wrapper = undefined; sessionStorage.clear() })
 
 describe('Pancake label source', () => {
   it('reads the Pancake report and reuses the Meta layout with Pancake texts', async () => {
@@ -45,7 +46,7 @@ describe('Pancake label source', () => {
       ...stubs, VDataTable: Table, VTooltip: true, VDialog: true, WarningBatch: true, VSelect: true, VTextField: true, VIcon: true,
     } } })
     await flushPromises()
-    expect(calls[0]).toBe('/tenants/tenant/pancake-labels?')
+    expect(calls).toEqual(['/tenants/tenant/label-source?', '/tenants/tenant/pancake-labels?'])
     // All-pages view asks to pick one Page.
     expect(wrapper.text()).toContain('Chọn một Fanpage')
     ;(wrapper.vm as any).channelId = 'page-a'

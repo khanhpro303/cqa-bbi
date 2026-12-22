@@ -108,6 +108,8 @@ export default {
   "sq_chart_all_potential": "All: high, medium, low",
   "sq_chart_empty": "No lead potential data in this period.",
   "sq_chart_products_empty": "No products for this potential level in this period.",
+  "sq_chart_products_list": "List",
+  "sq_chart_products_more": "+{count} more",
   "sq_chart_product_count": "{product}: {count} conversations",
   "sq_chart_lead_scope": "Fresh AI analyses in the period. Excludes {count} unknown or spam conversations.",
   "sq_chart_product_scope": "Products grouped by AI · Top 20 in the period. Each conversation counts once per product; high, medium and low potential only.",

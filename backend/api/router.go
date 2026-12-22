@@ -334,6 +334,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			quality.PUT("/service-quality/policy", middleware.RequirePermission("settings", "w"), handlers.SaveServiceQualityPolicy)
 			quality.POST("/service-quality/:conversationId/resolve", middleware.RequirePermission(models.PermServiceQuality, "w"), handlers.ResolveServiceConversation)
 			quality.POST("/service-quality/:conversationId/reanalyse", middleware.RequirePermission("jobs", "w"), handlers.ReanalyseServiceConversation)
+			quality.GET("/label-source", handlers.GetLabelSource)
 			quality.GET("/messenger-labels", handlers.GetMessengerLabels)
 			quality.POST("/messenger-labels/:channelId/catalog", middleware.RequirePermission("settings", "w"), handlers.RefreshMessengerLabelCatalog)
 			quality.PUT("/messenger-labels/:channelId/policy", middleware.RequirePermission("settings", "w"), handlers.SaveMessengerLabelPolicy)

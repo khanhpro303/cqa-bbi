@@ -287,13 +287,13 @@ beforeEach(() => {
   mocks.canEditServiceQuality = true
   mocks.canEditJobs = false
   mocks.canViewMessages = false
-  localStorage.clear()
+  sessionStorage.clear()
   setupDefaultApi()
 })
 
 afterEach(() => {
   wrappers.splice(0).forEach(w => w.unmount())
-  localStorage.clear()
+  sessionStorage.clear()
   vi.restoreAllMocks()
 })
 
@@ -393,10 +393,57 @@ describe('Classification button and side drawer', () => {
       .slice(callCountBeforeSave)
       .filter(([u]) => String(u).includes('/pancake-labels'))
     expect(pancakeGetsAfterSave).toHaveLength(1)
-    expect(localStorage.getItem('cqa.labelSource')).toBe('pancake')
+    expect(sessionStorage.getItem('cqa.labelSource.tenant-one')).toBe('pancake')
     expect(wrapper.find('#classification-drawer').exists()).toBe(false)
     expect(wrapper.get('.sq-source-badge').text()).toBe('Pancake')
     expect(wrapper.text()).toContain('Khách Pancake')
+  })
+
+  it.each([true, false])('opens the source the company enabled for every member (can edit settings: %s)', async canEditSettings => {
+    mocks.canEditSettings = canEditSettings
+    mocks.tenantRole = canEditSettings ? 'owner' : 'member'
+    let resolveSource!: (value: unknown) => void
+    const labels = mocks.get.getMockImplementation()!
+    mocks.get.mockImplementation((url: string, options?: any) => url.endsWith('/label-source')
+      ? new Promise(resolve => { resolveSource = resolve })
+      : labels(url, options))
+    localStorage.setItem('cqa.labelSource', 'meta') // choice saved by older versions
+
+    const { wrapper } = mountServiceQuality('vi')
+    await flushPromises()
+    // No wrong source is shown or fetched while the default is unknown.
+    expect(wrapper.find('.sq-source-badge').exists()).toBe(false)
+    expect(wrapper.get('.sq-classify-btn').attributes('disabled')).toBeDefined()
+
+    resolveSource({ data: { default_source: 'pancake' } })
+    await flushPromises()
+    expect(wrapper.get('.sq-source-badge').text()).toBe('Pancake')
+    const urls = mocks.get.mock.calls.map(([url]) => String(url))
+    expect(urls.some(url => url.endsWith('/pancake-labels'))).toBe(true)
+    expect(urls.some(url => url.endsWith('/messenger-labels'))).toBe(false)
+    expect(sessionStorage.length).toBe(0)
+    localStorage.removeItem('cqa.labelSource')
+  })
+
+  it("keeps a member's own choice in the same tab and falls back to Meta when the default cannot load", async () => {
+    sessionStorage.setItem('cqa.labelSource.tenant-one', 'pancake')
+    const chosen = mountServiceQuality('vi').wrapper
+    await flushPromises()
+    expect(chosen.get('.sq-source-badge').text()).toBe('Pancake')
+    expect(mocks.get.mock.calls.some(([url]) => String(url).endsWith('/label-source'))).toBe(false)
+    chosen.unmount()
+    wrappers.length = 0
+
+    sessionStorage.clear()
+    const labels = mocks.get.getMockImplementation()!
+    mocks.get.mockImplementation(async (url: string, options?: any) => {
+      if (url.endsWith('/label-source')) throw new Error('offline')
+      return labels(url, options)
+    })
+    const fallback = mountServiceQuality('vi').wrapper
+    await flushPromises()
+    expect(fallback.get('.sq-source-badge').text()).toBe('Meta')
+    expect(fallback.text()).toContain('Khách Meta')
   })
 
   it('asks confirmation before closing via X, Esc, or overlay when there are unsaved changes', async () => {

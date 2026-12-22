@@ -234,8 +234,8 @@ import type {
 } from '../utils/meta-labels'
 import {
   classifiedCount,
-  readStoredLabelSource,
-  writeStoredLabelSource,
+  readChosenLabelSource,
+  rememberChosenLabelSource,
 } from '../utils/meta-labels'
 
 const props = withDefaults(defineProps<{
@@ -261,7 +261,7 @@ const canEditTokens = computed(() => authStore.tenantPerms?.role === 'owner')
 const canViewMessages = computed(() => authStore.canView('messages'))
 const canSync = computed(() => authStore.canEdit('service_quality'))
 
-const source = ref<LabelSource>(readStoredLabelSource())
+const source = ref<LabelSource>(readChosenLabelSource(tenantId.value) ?? 'meta')
 const isPancake = computed(() => source.value === 'pancake')
 const apiBase = computed(() => isPancake.value ? 'pancake-labels' : 'messenger-labels')
 const sourceDisplayName = computed(() => isPancake.value ? 'Pancake' : 'Meta')
@@ -399,6 +399,33 @@ function scheduleRefresh() {
   refreshTimer = window.setTimeout(() => loadData(false), refreshSeconds.value * 1000)
 }
 
+// Opens the member's own choice for this tab, otherwise the source the company
+// enabled. A choice made while the default is loading wins.
+async function openInitialSource() {
+  const tenant = tenantId.value
+  let initial = readChosenLabelSource(tenant)
+  if (!initial) {
+    const sequence = ++requestSequence
+    loading.value = true
+    try {
+      const { data: response } = await api.get<{ default_source?: LabelSource }>(`/tenants/${tenant}/label-source`)
+      initial = response.default_source === 'pancake' ? 'pancake' : 'meta'
+    } catch {
+      initial = 'meta'
+    }
+    if (disposed || sequence !== requestSequence) return
+  }
+  suppressWatchReload = true
+  try {
+    source.value = initial
+  } finally {
+    suppressWatchReload = false
+  }
+  // The watcher stays silent when the source did not change.
+  emit('source-change', initial)
+  await loadData(true)
+}
+
 async function loadData(force = false) {
   if (loading.value && !force) return
   if (force) activeController?.abort()
@@ -442,6 +469,7 @@ function applySelectionAndReload(nextSource: LabelSource, nextChannelId: string)
   try {
     if (source.value !== nextSource) {
       source.value = nextSource
+      rememberChosenLabelSource(tenantId.value, nextSource)
     }
     channelId.value = nextChannelId
     statusFilter.value = 'all'
@@ -554,7 +582,6 @@ watch(channelId, () => {
 }, { flush: 'sync' })
 
 watch(source, value => {
-  writeStoredLabelSource(value)
   emit('source-change', value)
   if (suppressWatchReload) return
   clearIntakeTimer()
@@ -582,12 +609,11 @@ watch(tenantId, () => {
     suppressWatchReload = false
   }
   setDrawerOpen(false)
-  loadData(true)
+  void openInitialSource()
 })
 
 onMounted(() => {
-  emit('source-change', source.value)
-  loadData(true)
+  void openInitialSource()
 })
 
 onBeforeUnmount(() => {

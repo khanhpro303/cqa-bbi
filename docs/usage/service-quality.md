@@ -51,7 +51,7 @@ Chỉ admin/owner được thêm hoặc xóa tác vụ tổng hợp. Khi chưa t
 Khối **Nguồn dữ liệu Messenger** chiếm nửa chiều ngang trên desktop; carousel biểu đồ nằm ở nửa còn lại. Trên điện thoại, hai khối xếp dọc.
 
 - **Phân bố tiềm năng**: pie chart gồm cao, vừa, thấp từ phân tích AI mới trong kỳ. Spam và chưa rõ được loại khỏi tỷ lệ. Bấm một mức trong chú thích để xem sản phẩm tương ứng.
-- **Sản phẩm được hỏi nhiều nhất**: treemap Top 20, lọc theo cao/vừa/thấp hoặc cả ba. Mỗi hội thoại chỉ được tính một lần cho mỗi sản phẩm, kể cả khách hỏi lại hoặc có nhiều SKU cùng mẫu.
+- **Sản phẩm được hỏi nhiều nhất**: treemap Top 20, lọc theo cao/vừa/thấp hoặc cả ba. Mỗi hội thoại chỉ được tính một lần cho mỗi sản phẩm, kể cả khách hỏi lại hoặc có nhiều SKU cùng mẫu. Ô càng to và càng đậm thì càng được hỏi nhiều. Tên sản phẩm luôn hiện đủ; sản phẩm có ô quá nhỏ để đọc nằm trong nút **+n khác**, mở ra danh sách đầy đủ kèm số hội thoại.
 
 AI gom các tên sản phẩm hiện có trong báo cáo về nhóm thống nhất trước khi đếm: bỏ brand **EGO, LS2, BULLDOG, YOHE, ZEUS**, viết mã liền như **FF818**, gộp **Mũ bảo hiểm E-24 / Mũ E-24 / E-24** thành **E-24**. Prompt của tác vụ Messenger Insights cũng áp dụng các yêu cầu này cho phân tích mới. Nội dung trích dẫn gốc được giữ nguyên.
 
@@ -62,6 +62,8 @@ Các mục này là kết quả AI. Chúng không phản ánh việc nhân viên
 ## Phạm vi và phân quyền
 
 Mục **Phân loại thủ công trên Meta Inbox** là bộ đếm riêng theo dữ liệu nhãn tự tạo trên Meta. Không dùng kết quả AI và không phụ thuộc bộ lọc ngày của KPI phản hồi. Xem [quy trình nhãn Meta](./meta-inbox-labels.md).
+
+**Nguồn phân loại mặc định (Meta hoặc Pancake)** theo cấu hình công ty, giống nhau cho mọi thành viên: hệ thống mở nguồn đang được bật trên nhiều Fanpage hoạt động hơn. Bằng nhau hoặc chưa bật nguồn nào thì mở Meta. Mỗi người vẫn đổi nguồn được trong nút **Phân loại**; lựa chọn đó chỉ giữ trong tab trình duyệt đang mở.
 
 - Dữ liệu hiện nhận diện bên trả lời là **Fanpage**, chưa xác định được nhân viên cụ thể hoặc phân biệt chắc chắn bot với người trực. Dùng số liệu để đánh giá vận hành Fanpage; việc chấm từng nhân viên cần bổ sung dữ liệu phân công/người gửi từ nguồn hỗ trợ.
 - Cảnh báo đang nằm trong giao diện. Tính năng này không tự gửi Messenger, email hoặc thông báo ra bên ngoài.

@@ -75,23 +75,33 @@ export interface LabelsReport {
   }
 }
 
-export const LABEL_SOURCE_STORAGE_KEY = 'cqa.labelSource'
+const labelSourcePrefix = 'cqa.labelSource.'
+const labelSourceKey = (tenantId: string) => `${labelSourcePrefix}${tenantId}`
 
-export function readStoredLabelSource(): LabelSource {
+// A member's own choice lasts for the browser tab only. A new visit opens the
+// company's source again, so everyone starts from the same view.
+export function readChosenLabelSource(tenantId: string): LabelSource | null {
   try {
-    if (typeof localStorage !== 'undefined' && typeof localStorage.getItem === 'function') {
-      return localStorage.getItem(LABEL_SOURCE_STORAGE_KEY) === 'pancake' ? 'pancake' : 'meta'
-    }
+    const value = sessionStorage.getItem(labelSourceKey(tenantId))
+    return value === 'meta' || value === 'pancake' ? value : null
+  } catch {
+    return null
+  }
+}
+
+export function rememberChosenLabelSource(tenantId: string, value: LabelSource): void {
+  try {
+    sessionStorage.setItem(labelSourceKey(tenantId), value)
   } catch {
     // Ignore storage unavailability
   }
-  return 'meta'
 }
 
-export function writeStoredLabelSource(value: LabelSource): void {
+/** The next person to sign in on this tab must not inherit the choice. */
+export function forgetChosenLabelSources(): void {
   try {
-    if (typeof localStorage !== 'undefined' && typeof localStorage.setItem === 'function') {
-      localStorage.setItem(LABEL_SOURCE_STORAGE_KEY, value)
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith(labelSourcePrefix)) sessionStorage.removeItem(key)
     }
   } catch {
     // Ignore storage unavailability

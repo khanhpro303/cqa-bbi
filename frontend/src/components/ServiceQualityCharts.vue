@@ -39,12 +39,26 @@
       <template v-else>
         <div v-if="!productGroupingAvailable" class="chart-empty text-medium-emphasis"><span>{{ t('sq_product_grouping_disabled') }} <router-link :to="`/${tenantId}/jobs`">{{ t('sq_ai_jobs_link') }}</router-link></span></div>
         <template v-else>
-        <v-select v-model="filter" class="potential-filter" :items="filterOptions" :label="t('sq_chart_potential_filter')" density="compact" variant="outlined" hide-details />
+        <div class="product-toolbar">
+          <v-select v-model="filter" class="potential-filter" :items="filterOptions" :label="t('sq_chart_potential_filter')" density="compact" variant="outlined" hide-details />
+          <v-menu v-if="showTreemap" location="bottom end" :offset="6">
+            <template #activator="{ props: menu }">
+              <v-btn v-bind="menu" class="product-list-button" variant="text" size="small" prepend-icon="mdi-format-list-numbered">
+                {{ treemap.hidden.length ? t('sq_chart_products_more', { count: treemap.hidden.length }) : t('sq_chart_products_list') }}
+              </v-btn>
+            </template>
+            <v-card class="product-list" elevation="8">
+              <ol>
+                <li v-for="product in products" :key="product.key"><span>{{ product.label }}</span><strong>{{ product.count }}</strong></li>
+              </ol>
+            </v-card>
+          </v-menu>
+        </div>
         <div v-if="grouping || refreshingReport" class="chart-empty product-empty text-medium-emphasis" role="status"><v-progress-circular indeterminate size="30" /><span>{{ t(refreshingReport ? 'sq_chart_refreshing_report' : 'sq_chart_ai_grouping') }}</span></div>
         <div v-else-if="groupingError" class="chart-empty product-empty text-error" role="alert"><span>{{ t(groupingTooLarge ? 'sq_chart_ai_too_large' : 'sq_chart_ai_error') }}</span><v-btn v-if="!groupingTooLarge" variant="text" size="small" @click="retryGrouping">{{ t('sq_retry') }}</v-btn></div>
-        <div v-else-if="tiles.length" class="product-treemap" role="list" :aria-label="t('sq_chart_products')">
-          <div v-for="(tile, index) in tiles" :key="tile.key" v-fit-text class="treemap-tile" role="listitem" tabindex="0" :title="t('sq_chart_product_count', { product: tile.label, count: tile.count })" :aria-label="t('sq_chart_product_count', { product: tile.label, count: tile.count })" :style="{ left: `${tile.x}%`, top: `${tile.y}%`, width: `${tile.width}%`, height: `${tile.height}%`, background: tileColors[index % tileColors.length] }">
-            <span class="tile-text">{{ tile.label }} <b>{{ tile.count }}</b></span>
+        <div v-else-if="showTreemap" ref="treemapEl" class="product-treemap" role="list" :aria-label="t('sq_chart_products')" :style="{ '--tile-hue': colors[filter] || '#0e7490' }">
+          <div v-for="tile in treemap.tiles" :key="tile.item.key" class="treemap-tile" role="listitem" tabindex="0" :title="t('sq_chart_product_count', { product: tile.item.label, count: tile.item.count })" :aria-label="t('sq_chart_product_count', { product: tile.item.label, count: tile.item.count })" :style="tileStyle(tile)">
+            <span v-for="(line, index) in tile.lines" :key="index" class="tile-line">{{ line.text }} <b v-if="line.count !== undefined">{{ line.count }}</b></span>
           </div>
         </div>
         <div v-else class="chart-empty product-empty text-medium-emphasis"><v-icon size="36">mdi-package-variant-closed</v-icon><span>{{ t('sq_chart_products_empty') }}</span></div>
@@ -58,10 +72,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch, type ObjectDirective } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { aggregateInsights, type AggregateItem, type InsightRow } from '../utils/service-quality'
-import { aggregateProductDemand, collectProductNames, layoutTreemap, potentialLevels, type AIProductGroup, type PotentialFilter } from '../utils/quality-charts'
+import { aggregateProductDemand, collectProductNames, potentialLevels, type AIProductGroup, type PotentialFilter } from '../utils/quality-charts'
+import { layoutTreemap, TILE_GAP, TILE_LINE_HEIGHT, type TreemapTile } from '../utils/treemap'
+import { useTextMeasure } from '../composables/useTextMeasure'
 import api from '../api'
 import { PRODUCT_GROUPING_REQUEST_TIMEOUT_MS } from '../utils/product-grouping-report'
 
@@ -72,7 +88,6 @@ const slide = ref(0)
 const filter = ref<PotentialFilter>('all')
 const titles = computed(() => [t('sq_chart_potential'), t('sq_chart_products')])
 const colors: Record<string, string> = { converted: '#7c3aed', high: '#047857', medium: '#0369a1', low: '#b45309' }
-const tileColors = ['#0369a1', '#047857', '#6d28d9', '#b45309', '#0e7490', '#be123c']
 const aggregates = computed(() => aggregateInsights(props.rows, props.from, props.to))
 const leadQuality = computed(() => props.leadQuality || aggregates.value.leadQuality)
 const leads = computed(() => potentialLevels.map(level => ({ level, count: leadQuality.value.find(item => item.key === level)?.count || 0 })))
@@ -96,72 +111,41 @@ const snapshotConflict = ref(false)
 const sourceNames = computed(() => collectProductNames(props.rows, props.from, props.to))
 const groupingSignature = computed(() => JSON.stringify([props.tenantId, props.scope, sourceNames.value, !!props.productGroupingEnabled, props.productGroupingVersion]))
 const reportRefreshKey = computed(() => JSON.stringify([props.tenantId, props.scope]))
-const tiles = computed(() => layoutTreemap(aggregateProductDemand(props.rows, props.from, props.to, filter.value, groups.value).slice(0, 20)))
+const products = computed(() => aggregateProductDemand(props.rows, props.from, props.to, filter.value, groups.value).slice(0, 20))
+const showTreemap = computed(() => productGroupingAvailable.value && !grouping.value && !refreshingReport.value && !groupingError.value && products.value.length > 0)
 
-const maxTileFontSize = 13
-const minTileFontSize = 0.1
+const treemapEl = ref<HTMLElement | null>(null)
+const treemapSize = ref({ width: 480, height: 200 })
+const measureText = useTextMeasure(treemapEl, () => products.value.map(product => product.label).join(' '))
+const treemap = computed(() => layoutTreemap(products.value, treemapSize.value.width, treemapSize.value.height, measureText.value))
 
-/** Fit the complete product label and count to the tile's real pixel dimensions. */
-function fitTileText(tile: HTMLElement) {
-  const text = tile.querySelector<HTMLElement>('.tile-text')
-  if (!text) return
-  const availableWidth = Math.max(tile.clientWidth, 1)
-  const availableHeight = Math.max(tile.clientHeight, 1)
-
-  const fits = () => text.scrollWidth <= availableWidth && text.scrollHeight <= availableHeight
-  text.style.transform = 'none'
-  text.style.fontSize = `${maxTileFontSize}px`
-  if (fits()) return
-
-  text.style.fontSize = `${minTileFontSize}px`
-  if (!fits()) {
-    const scale = Math.min(
-      1,
-      availableWidth / Math.max(text.scrollWidth, 1),
-      availableHeight / Math.max(text.scrollHeight, 1),
-    )
-    text.style.transform = `scale(${scale})`
-    return
-  }
-
-  let lower = minTileFontSize
-  let upper = maxTileFontSize
-  while (upper - lower > 0.1) {
-    const candidate = (lower + upper) / 2
-    text.style.fontSize = `${candidate}px`
-    if (fits()) lower = candidate
-    else upper = candidate
-  }
-  text.style.fontSize = `${Math.max(minTileFontSize, Math.floor(lower * 10) / 10)}px`
+function readTreemapSize() {
+  const width = treemapEl.value?.clientWidth || 0
+  const height = treemapEl.value?.clientHeight || 0
+  if (width && height && (width !== treemapSize.value.width || height !== treemapSize.value.height)) treemapSize.value = { width, height }
 }
+const treemapObserver = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(readTreemapSize)
+watch(treemapEl, (element, previous) => {
+  if (previous) treemapObserver?.unobserve(previous)
+  if (!element) return
+  readTreemapSize()
+  treemapObserver?.observe(element)
+}, { flush: 'post' })
 
-const pendingResizeTiles = new Set<HTMLElement>()
-let resizeFrame: number | undefined
-function scheduleTileFit(tile: HTMLElement) {
-  pendingResizeTiles.add(tile)
-  if (resizeFrame !== undefined) return
-  resizeFrame = requestAnimationFrame(() => {
-    for (const pendingTile of pendingResizeTiles) {
-      if (pendingTile.isConnected) fitTileText(pendingTile)
-    }
-    pendingResizeTiles.clear()
-    resizeFrame = undefined
-  })
-}
-const tileResizeObserver = typeof ResizeObserver === 'undefined'
-  ? undefined
-  : new ResizeObserver(entries => entries.forEach(entry => scheduleTileFit(entry.target as HTMLElement)))
-const vFitText: ObjectDirective<HTMLElement> = {
-  mounted(tile) {
-    fitTileText(tile)
-    tileResizeObserver?.observe(tile)
-    void document.fonts?.ready.then(() => { if (tile.isConnected) fitTileText(tile) })
-  },
-  updated: fitTileText,
-  beforeUnmount(tile) {
-    pendingResizeTiles.delete(tile)
-    tileResizeObserver?.unobserve(tile)
-  },
+/** Shade carries the count too: the most asked product stands out most from the card. */
+function tileStyle(tile: TreemapTile) {
+  const counts = products.value.map(product => product.count)
+  const most = Math.max(...counts)
+  const least = Math.min(...counts)
+  return {
+    left: `${tile.x}px`,
+    top: `${tile.y}px`,
+    width: `${tile.width - TILE_GAP}px`,
+    height: `${tile.height - TILE_GAP}px`,
+    fontSize: `${tile.fontSize}px`,
+    lineHeight: TILE_LINE_HEIGHT,
+    '--tile-weight': most === least ? 0.5 : (tile.item.count - least) / (most - least),
+  }
 }
 
 async function loadGroups() {
@@ -227,9 +211,7 @@ watch(() => props.reportVersion, () => { if (refreshingReport.value || (disabled
 onBeforeUnmount(() => {
   requestSequence++
   controller?.abort()
-  tileResizeObserver?.disconnect()
-  if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame)
-  pendingResizeTiles.clear()
+  treemapObserver?.disconnect()
 })
 const pieSegments = computed(() => {
   let angle = -Math.PI / 2
@@ -247,7 +229,7 @@ const pieDescription = computed(() => pieSegments.value.map(segment => segment.d
 </script>
 
 <style scoped>
-.quality-charts { display: flex; flex-direction: column; height: 370px; }
+.quality-charts { display: flex; flex-direction: column; height: 410px; }
 .chart-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px 4px 16px; }
 .chart-heading h2 { min-width: 0; margin: 0; font-size: 16px; line-height: 1.5; }
 .chart-navigation { display: flex; align-items: center; flex-shrink: 0; }
@@ -261,15 +243,29 @@ const pieDescription = computed(() => pieSegments.value.map(segment => segment.d
 .legend-row { display: grid; grid-template-columns: 10px 1fr auto auto; align-items: center; gap: 8px; text-align: left; font-size: 13px; width: 100%; padding: 12px 0; color: inherit; border: 0; background: transparent; cursor: pointer; }
 .legend-row:hover { color: rgb(var(--v-theme-primary)); }
 .legend-dot { width: 10px; height: 10px; border-radius: 50%; }
-.potential-filter { max-width: 270px; margin-bottom: 12px; }
-.product-treemap { position: relative; height: calc(100% - 56px); min-height: 100px; }
-.treemap-tile { position: absolute; box-sizing: border-box; min-width: 1px; min-height: 1px; border-radius: 6px; box-shadow: inset 0 0 0 2px rgb(var(--v-theme-surface)); color: white; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 0; text-align: center; }
-.treemap-tile .tile-text { display: block; flex: 0 0 auto; white-space: nowrap; line-height: 1.2; transform-origin: center; }
-.treemap-tile .tile-text b { font-weight: 800; }
-.treemap-tile:focus { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
+.product-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.potential-filter { flex: 0 1 270px; min-width: 0; }
+.product-list-button { flex-shrink: 0; letter-spacing: normal; text-transform: none; }
+.product-list { min-width: 240px; max-width: min(360px, 90vw); max-height: 320px; overflow-y: auto; }
+.product-list ol { margin: 0; padding: 8px 16px 8px 40px; font-size: 13px; }
+.product-list li { padding: 5px 0; }
+.product-list li::marker { color: rgba(var(--v-theme-on-surface), .6); font-variant-numeric: tabular-nums; }
+.product-list li span { display: inline-block; vertical-align: top; width: calc(100% - 40px); overflow-wrap: anywhere; }
+.product-list li strong { display: inline-block; width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
+.product-treemap { position: relative; height: calc(100% - 52px); min-height: 100px; }
+/* Labels are laid out to fit, so nothing here may wrap or change text width. */
+.treemap-tile { position: absolute; box-sizing: border-box; border-radius: 6px; color: white; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; letter-spacing: normal; font-weight: 400; background: color-mix(in oklab, var(--tile-hue), black calc(var(--tile-weight) * 28%)); }
+.v-theme--dark .treemap-tile { background: color-mix(in oklab, var(--tile-hue), black calc((1 - var(--tile-weight)) * 28%)); }
+.treemap-tile .tile-line { white-space: nowrap; }
+.treemap-tile b { font-weight: 700; }
+.treemap-tile:hover { filter: brightness(1.12); }
+.treemap-tile:focus-visible { outline: 2px solid rgb(var(--v-theme-on-surface)); outline-offset: 1px; z-index: 1; }
 .chart-note { margin: 0; padding: 12px 16px; line-height: 1.4; font-size: 12px; }
 .chart-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; height: 100%; }
-.product-empty { height: calc(100% - 56px); }
+.product-empty { height: calc(100% - 52px); }
+@media (max-width: 599px) {
+  .quality-charts { height: 460px; }
+}
 @media (max-width: 400px) {
   .chart-heading { gap: 0; padding-left: 12px; }
   .chart-navigation { gap: 0; }

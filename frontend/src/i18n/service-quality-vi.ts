@@ -108,6 +108,8 @@ export default {
   "sq_chart_all_potential": "Tất cả: cao, vừa, thấp",
   "sq_chart_empty": "Chưa có dữ liệu tiềm năng trong kỳ.",
   "sq_chart_products_empty": "Chưa có sản phẩm ở mức tiềm năng này trong kỳ.",
+  "sq_chart_products_list": "Danh sách",
+  "sq_chart_products_more": "+{count} khác",
   "sq_chart_product_count": "{product}: {count} hội thoại",
   "sq_chart_lead_scope": "Phân tích AI mới trong kỳ. Không tính {count} hội thoại chưa rõ tiềm năng hoặc spam.",
   "sq_chart_product_scope": "AI gom tên sản phẩm · Top 20 trong kỳ. Mỗi hội thoại tính một lần cho từng sản phẩm; chỉ gồm tiềm năng cao, vừa, thấp.",

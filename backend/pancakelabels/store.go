@@ -255,6 +255,31 @@ func PancakeEnabled(database *gorm.DB, channel models.Channel) (bool, error) {
 	return err == nil && state.Enabled, err
 }
 
+// DefaultSource is the label source the company actually uses: the one enabled
+// on more active Pages. Meta wins ties, including when nothing is enabled.
+func DefaultSource(database *gorm.DB, tenantID string) (string, error) {
+	enabledPages := func(state any) (int64, error) {
+		var count int64
+		err := database.Model(&models.Channel{}).
+			Where("tenant_id = ? AND channel_type = ? AND is_active = ?", tenantID, "facebook", true).
+			Where("id IN (?)", database.Model(state).Select("channel_id").Where("tenant_id = ? AND enabled = ?", tenantID, true)).
+			Count(&count).Error
+		return count, err
+	}
+	meta, err := enabledPages(&models.MessengerLabelState{})
+	if err != nil {
+		return "", err
+	}
+	pancake, err := enabledPages(&models.PancakeLabelState{})
+	if err != nil {
+		return "", err
+	}
+	if pancake > meta {
+		return "pancake", nil
+	}
+	return "meta", nil
+}
+
 // PSIDIndex maps customer PSID to CQA conversation for one Page channel.
 type PSIDIndex struct {
 	mu    sync.Mutex

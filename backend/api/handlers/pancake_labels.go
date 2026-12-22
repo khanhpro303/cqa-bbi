@@ -40,6 +40,17 @@ func GetPancakeLabels(c *gin.Context) {
 	c.JSON(http.StatusOK, report)
 }
 
+// GetLabelSource tells the panel which label source to open by default, so every
+// member of the company starts from the same view.
+func GetLabelSource(c *gin.Context) {
+	source, err := pancakelabels.DefaultSource(db.DB.WithContext(c.Request.Context()), middleware.GetTenantID(c))
+	if err != nil {
+		pancakeLabelError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"default_source": source})
+}
+
 type pancakeTokenRequest struct {
 	Token string `json:"token"`
 }
