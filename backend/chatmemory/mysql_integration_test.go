@@ -215,6 +215,85 @@ func TestPipelineMySQL(t *testing.T) {
 	}
 }
 
+// Someone who lost their access chats with the OA as a guest: the bot tells
+// them only what their guest sessions said, and those sessions neither read
+// nor change what was learned while they had access.
+func TestZaloOAGuestReadsOnlyGuestSessionsMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	SetEnabled(true)
+	defer SetEnabled(false)
+	ctx := context.Background()
+	now := time.Now()
+	tenantID, channelID := pkg.NewUUID(), pkg.NewUUID()
+	for _, row := range []any{
+		&models.Tenant{ID: tenantID, Name: "t", Slug: "t-" + tenantID[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now},
+		&models.Channel{ID: channelID, TenantID: tenantID, ChannelType: "zalo_oa", Name: "OA", CredentialsEncrypted: []byte("x"), Metadata: "{}", CreatedAt: now, UpdatedAt: now},
+	} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Other tests index a limited batch of the summaries they find.
+	t.Cleanup(func() {
+		db.DB.Where("tenant_id = ?", tenantID).Delete(&models.ChatSession{})
+		db.DB.Where("tenant_id = ?", tenantID).Delete(&models.ChatCustomerProfile{})
+	})
+	var input string
+	answer := ""
+	s := &Service{cfg: &config.Config{ChatbotSessionTimeout: 30},
+		summarize: func(_ context.Context, _, _, in string) (ai.AIResponse, string, string, error) {
+			input = in
+			return ai.AIResponse{Content: answer}, "openai", "test-model", nil
+		}}
+	s.cfg.ChatMemory.Enabled = true
+	// chat records one session of the user and summarizes it.
+	at := now.Add(-48 * time.Hour).Truncate(time.Second)
+	chat := func(user, code, agentType, summary, trait, card string) {
+		t.Helper()
+		at = at.Add(time.Hour)
+		turn := Turn{TenantID: tenantID, ChannelID: channelID, SessionID: pkg.NewUUID(), ZaloUserID: user, CustomerCode: code, AgentType: agentType}
+		for i, text := range []string{"cho mình hỏi", "mẫu này đổi size được không"} {
+			RecordInbound(ctx, turn, Inbound{MessageID: turn.SessionID[:8] + "-" + string(rune('a'+i)), Text: text, SentAt: at.Add(time.Duration(i) * time.Minute)})
+		}
+		answer = `{"summary":"` + summary + `","outcome":"answered","sentiment":"neutral","issues":[],"profile":{"note":"` + trait + `"},"card":"` + card + `"}`
+		if err := s.SummarizeSession(ctx, turn.SessionID); err != nil {
+			t.Fatal(err)
+		}
+		var sess models.ChatSession
+		if err := db.DB.First(&sess, "id = ?", turn.SessionID).Error; err != nil || sess.Status != "summarized" {
+			t.Fatalf("session %q: %s %v", summary, sess.Status, err)
+		}
+	}
+	for name, access := range map[string]struct{ code, agentType string }{
+		"former customer": {"KH01", "public"},
+		"former staff":    {"", "private"},
+	} {
+		user := "zu-" + pkg.NewUUID()[:8]
+		chat(user, access.code, access.agentType, "Nợ 45 triệu.", "bí mật", "Thẻ cũ có công nợ.")
+		if got := OAGuestPromptContext(ctx, tenantID, channelID, user); got != "" {
+			t.Errorf("%s reads %q", name, got)
+		}
+		chat(user, "", "public", "Hỏi đổi size.", "mới", "Thẻ của khách lạ.")
+		if strings.Contains(input, "bí mật") {
+			t.Errorf("%s: the guest session was summarized with the old profile:\n%s", name, input)
+		}
+		if got := OAGuestPromptContext(ctx, tenantID, channelID, user); !strings.Contains(got, "Hỏi đổi size.") || strings.Contains(got, "45 triệu") || strings.Contains(got, "Thẻ") {
+			t.Errorf("%s reads %q", name, got)
+		}
+		// Verified again: what was known is still there.
+		if got := PromptContext(ctx, tenantID, channelID, "user", user, access.code); !strings.Contains(got, "Thẻ cũ có công nợ.") {
+			t.Errorf("%s verified again reads %q", name, got)
+		}
+	}
+
+	guest := "zu-" + pkg.NewUUID()[:8]
+	chat(guest, "", "public", "Hỏi đổi size.", "xưng em", "Thẻ của khách lạ.")
+	chat(guest, "", "public", "Hỏi bảo hành.", "xưng em", "Thẻ mới.")
+	if got := OAGuestPromptContext(ctx, tenantID, channelID, guest); !strings.Contains(input, "xưng em") || !strings.Contains(got, "Thẻ mới.") || !strings.Contains(got, "Hỏi bảo hành.") {
+		t.Errorf("a guest who was never verified reads %q", got)
+	}
+}
+
 // A recreated Zalo group for the same mã KH inherits the earlier group's
 // memory; raw Zalo messages past retention are deleted, other channels kept.
 func TestGroupMemoryByCustomerCodeAndMessageRetentionMySQL(t *testing.T) {
