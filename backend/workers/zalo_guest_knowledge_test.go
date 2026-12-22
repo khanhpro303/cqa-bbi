@@ -211,6 +211,7 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			if !strings.Contains(prompt, "Tư vấn bảo hành.") {
 				t.Error("guest specialist prompt missing")
 			}
+			assertGuestPromptOrder(t, prompt, recordLookup)
 			answerText := flowAnswer
 			if erpQuestion { // The guest prompt asks for the verification marker.
 				answerText = engine.GuestVerificationMarker
@@ -448,6 +449,7 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			{engine.HumanReviewMarker, engine.GuestKnowledgeUnavailableReply, false, 0},
 			{engine.HumanReviewMarker + "\nCâu thêm của model", engine.GuestKnowledgeUnavailableReply, true, 0},
 			{"Anh/chị hỏi mẫu nón nào ạ?", "Anh/chị hỏi mẫu nón nào ạ?", false, 0},
+			{engine.HumanReviewMarker + "\n" + engine.ZaloProductRequestPrefix + " tìm kính đen cho mẫu khách hỏi", unansweredCustomerReply(true, true), true, 1},
 			{engine.HumanReviewMarker, unansweredCustomerReply(true, true), true, 1},
 			{engine.HumanReviewMarker, unansweredCustomerReply(true, true), true, 1},
 		} {
@@ -505,4 +507,55 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	assertResult(question, "", 0)
 
 	t.Run("five-day native reply updates durable work without another handoff", runDurableWork)
+}
+
+// The guest rules open the prompt, the shared reply rules follow the agent's
+// own prompt, and the channel's handover and the evidence rules come last.
+func assertGuestPromptOrder(t *testing.T, prompt string, handover bool) {
+	t.Helper()
+	blocks := []string{
+		engine.TaskPromptText("tenant", engine.PromptGuestKnowledge),
+		"Tư vấn bảo hành.",
+		engine.TaskPromptText("tenant", engine.PromptPZGuestChannelLead),
+		engine.TaskPromptText("tenant", engine.PromptZaloFollowUp),
+		engine.TaskPromptText("tenant", engine.PromptZaloClosingEnding),
+	}
+	if handover {
+		blocks = append(blocks, engine.TaskPromptText("tenant", engine.PromptUnansweredHandover), "Phiên khách OA:")
+	}
+	blocks = append(blocks, engine.KnowledgeGroundingPrompt)
+	at := 0
+	for _, block := range blocks {
+		i := strings.Index(prompt[at:], block)
+		if i < 0 {
+			t.Errorf("guest prompt lacks this block, or has it out of order: %.80q", block)
+			return
+		}
+		at += i + len(block)
+	}
+	for _, key := range []string{engine.PromptOrderRequest, engine.PromptZaloStockFollowUp} {
+		if strings.Contains(prompt, engine.TaskPromptText("tenant", key)) {
+			t.Errorf("guest prompt has %s, about tools the guest does not have", key)
+		}
+	}
+}
+
+func TestGuestHandoverRequest(t *testing.T) {
+	goods := engine.ZaloProductRequestPrefix + " tìm kính đen"
+	for _, tc := range []struct {
+		name, reply, action string
+		ok                  bool
+	}{
+		{"marker alone", engine.HumanReviewMarker, "", true},
+		{"marker and the goods line", engine.HumanReviewMarker + "\n" + goods, "tìm kính đen", true},
+		{"marker and a blank line before the goods", engine.HumanReviewMarker + "\n\n" + goods, "tìm kính đen", true},
+		{"marker and other text", engine.HumanReviewMarker + "\nCâu thêm của model", "", false},
+		{"text after the goods line", engine.HumanReviewMarker + "\n" + goods + "\nCâu thêm", "", false},
+		{"text before the marker", "Dạ\n" + engine.HumanReviewMarker, "", false},
+		{"ordinary answer", "Dạ, bảo hành 12 tháng ạ.", "", false},
+	} {
+		if action, ok := guestHandoverRequest(tc.reply); action != tc.action || ok != tc.ok {
+			t.Errorf("%s: got %q %t, want %q %t", tc.name, action, ok, tc.action, tc.ok)
+		}
+	}
 }

@@ -398,7 +398,7 @@ Nếu lượt làm thay đổi yêu cầu, thêm dữ kiện, tăng mức ưu ti
 		Key:          PromptPZGuestChannelLead,
 		Group:        "personal_zalo",
 		Title:        "Internbot với khách chưa xác thực: câu dẫn prompt kênh",
-		Description:  "Zalo cá nhân, Internbot soạn nháp cho khách chưa xác thực: đặt trước system prompt (khách hàng) của AI Engine, để prompt kênh chỉ áp dụng trong giới hạn dành cho khách chưa xác thực.",
+		Description:  "Khách chưa xác thực: đặt trước hướng dẫn của kênh trên Zalo cá nhân (kể cả bản nháp Internbot) và trước quy tắc chung trên Zalo OA, để các hướng dẫn đó chỉ áp dụng trong giới hạn dành cho khách chưa xác thực.",
 		Instructions: `Hướng dẫn của kênh, áp dụng trong phạm vi các quy tắc dành cho khách chưa xác thực ở trên:`,
 	},
 	{

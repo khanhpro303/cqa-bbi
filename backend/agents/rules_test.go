@@ -201,6 +201,54 @@ func TestReplyGuideFollowsTools(t *testing.T) {
 	}
 }
 
+// A Zalo OA guest reads the same shared rules as a personal Zalo guest, led
+// by the line that keeps them inside the guest rules. The turn may only search
+// documents, so rules about the agent's other tools and the guide index, which
+// it cannot read, stay out.
+func TestGuestPromptSharesTheReplyRules(t *testing.T) {
+	const persona = "Tư vấn bảo hành."
+	lead := engine.TaskPromptText("t", engine.PromptPZGuestChannelLead)
+	agent := func(inline bool, tools ...string) Plan {
+		return Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "a", SystemPrompt: persona, Tools: tools,
+			Options: Options{InlineGuides: inline, Playbooks: map[string]Playbook{"doi-tra": {Description: "Đổi trả", Content: "Nội dung cẩm nang."}}}}}}
+	}
+	for _, tc := range []struct {
+		name string
+		plan Plan
+	}{
+		{"documents, guides on demand", agent(false, toolSearchKnowledge)},
+		{"documents, guides inline", agent(true, toolSearchKnowledge)},
+		{"every kind of tool, guides on demand", agent(false, toolSearchKnowledge, "search_products", ToolLookupOrder)},
+		{"every kind of tool, guides inline", agent(true, toolSearchKnowledge, "search_products", ToolLookupOrder)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.plan.GuestPrompt("t", false)
+			// What a personal Zalo guest of a documents agent reads.
+			shared := agent(false, toolSearchKnowledge).WithoutGuideReading().ReplyGuide("t", false, true)
+			if want := tc.plan.BasePrompt() + "\n\n" + lead + "\n" + shared; got != want {
+				t.Fatalf("guest prompt = %q\nwant %q", got, want)
+			}
+			for _, key := range []string{engine.PromptOrderRequest, engine.PromptZaloStockFollowUp} {
+				if strings.Contains(got, engine.TaskPromptText("t", key)) {
+					t.Errorf("guest prompt has %s, about tools the guest does not have", key)
+				}
+			}
+			if strings.Contains(strings.TrimPrefix(got, tc.plan.BasePrompt()), "doi-tra") {
+				t.Error("guest prompt lists a guide the guest cannot read")
+			}
+		})
+	}
+	tools := []string{toolSearchKnowledge, "search_products"}
+	plan := agent(true, tools...)
+	plan.GuestPrompt("t", false)
+	if !slices.Equal(plan.Selection.Agent.Tools, tools) {
+		t.Fatalf("building the guest prompt changed the agent's tools: %v", plan.Selection.Agent.Tools)
+	}
+	if got := (Plan{Mode: ModeSilent, Selection: plan.Selection}).GuestPrompt("t", false); got != "" {
+		t.Fatalf("a turn no agent answers has a guest prompt: %q", got)
+	}
+}
+
 // Every section that takes section rules holds a bot rule, so a rule added
 // there is read by the bots like the rules around it.
 func TestSectionRuleGroupsHoldBotRules(t *testing.T) {

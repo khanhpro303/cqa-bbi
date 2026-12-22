@@ -466,3 +466,31 @@ func (p Plan) GuestKnowledgeRules() engine.GuestKnowledgeRules {
 		ProductAdvice: p.UsesRule(engine.PromptProductAdvice),
 	}
 }
+
+// DocumentsOnly is the plan of a turn signed to search documents and nothing
+// else (engine.GroupPermissionContext.RestrictToKnowledge): the agent keeps
+// only that tool, so rules about its other tools stay out, and the turn
+// cannot read guides.
+func (p Plan) DocumentsOnly() Plan {
+	p = p.WithoutGuideReading()
+	var tools []string
+	if AnswersFromDocuments(p.Selection.Agent) {
+		tools = []string{toolSearchKnowledge}
+	}
+	p.Selection.Agent.Tools = tools
+	return p
+}
+
+// GuestPrompt is what the answering agent adds to the guest rules
+// (engine.PromptGuestKnowledge) on a Zalo OA guest turn: its own prompt, then
+// the shared reply rules every chat reads (ReplyGuideParts), led by the line
+// that keeps them inside the guest rules above. The document test console
+// uses it too, so it shows what a guest turn reads.
+func (p Plan) GuestPrompt(tenantID string, personalZalo bool) string {
+	guide := p.DocumentsOnly().ReplyGuide(tenantID, false, personalZalo)
+	if guide == "" {
+		return p.BasePrompt()
+	}
+	lead := strings.TrimSpace(engine.TaskPromptText(tenantID, engine.PromptPZGuestChannelLead))
+	return strings.TrimSpace(p.BasePrompt() + "\n\n" + strings.TrimSpace(lead+"\n"+guide))
+}
