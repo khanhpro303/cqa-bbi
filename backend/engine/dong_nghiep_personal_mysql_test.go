@@ -187,6 +187,19 @@ func TestMySQLDongNghiepSourceBotAndSeparateReminder(t *testing.T) {
 			t.Fatalf("expected group text and media, got %d", parts)
 		}
 
+		// Their second Zalo account, on the channel itself but not in the group,
+		// does not take the assignment over.
+		second := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: personal.ID, UserID: chau, ZaloUserID: "1100009", Name: "Châu 2", Status: "active"}
+		insert(&second)
+		input.IdempotencyKey = "personal-team-second-account"
+		dispatch()
+		if parts != 4 {
+			t.Fatalf("expected group text and media beside a second account, got %d", parts)
+		}
+		if err := db.DB.Delete(&second).Error; err != nil {
+			t.Fatal(err)
+		}
+
 		// The same employee also recorded on the personal channel itself.
 		own := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: personal.ID, UserID: chau, ZaloUserID: "1100003", Name: "Châu", Status: "active"}
 		insert(&own)
@@ -196,7 +209,7 @@ func TestMySQLDongNghiepSourceBotAndSeparateReminder(t *testing.T) {
 		insert(&models.CRMGroupEmployee{GroupID: group.ID, ZaloWhitelistID: own.ID})
 		input.IdempotencyKey = "personal-team-own-record"
 		dispatch()
-		if parts != 4 {
+		if parts != 6 {
 			t.Fatalf("expected group text and media for the channel's own record, got %d", parts)
 		}
 	})

@@ -229,7 +229,14 @@ func verifiedStaffMemberIDs(ctx context.Context, channel models.Channel) ([]stri
 	if err != nil {
 		return nil, err
 	}
-	owners, err := db.ZaloAccountOwners(tx, channel)
+	// The caller may hold the channel across several sends; owners are read as
+	// they are now, like the records above.
+	var current models.Channel
+	if err := tx.Select("id", "tenant_id", "metadata").
+		Take(&current, "id = ? AND tenant_id = ?", channel.ID, channel.TenantID).Error; err != nil {
+		return nil, err
+	}
+	owners, err := db.ZaloAccountOwners(tx, current)
 	if err != nil {
 		return nil, err
 	}

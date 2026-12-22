@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -12,7 +13,9 @@ import (
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/realtime"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 type TenantUserResponse struct {
@@ -459,17 +462,32 @@ func RemoveUserFromTenant(c *gin.Context) {
 		return
 	}
 
-	result := db.DB.Where("user_id = ? AND tenant_id = ?", userID, tenantID).
-		Delete(&models.UserTenant{})
-	if result.RowsAffected == 0 {
+	// Their Zalo staff records end with the membership: a record left active
+	// would keep them staff in chats and internal group notices.
+	err := db.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		result := tx.Where("user_id = ? AND tenant_id = ?", userID, tenantID).Delete(&models.UserTenant{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		if !hasHandlerTable(tx, &models.ZaloWhitelist{}) {
+			return nil
+		}
+		return tx.Model(&models.ZaloWhitelist{}).
+			Where("tenant_id = ? AND user_id = ?", tenantID, userID).
+			Updates(map[string]any{"user_id": "", "status": models.ZaloWhitelistRevoked}).Error
+	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user_not_in_tenant"})
 		return
 	}
-	if hasHandlerTable(db.DB, &models.ZaloWhitelist{}) {
-		_ = db.DB.Model(&models.ZaloWhitelist{}).
-			Where("tenant_id = ? AND user_id = ?", tenantID, userID).
-			Update("user_id", "").Error
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "user_remove_failed"})
+		return
 	}
+	realtime.Publish(c.Request.Context(), tenantID, realtime.EventZaloWhitelistUpdated)
 
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "user.removed", "user", userID,
 		fmt.Sprintf("Gỡ user %s khỏi tenant", userID), "", c.ClientIP())

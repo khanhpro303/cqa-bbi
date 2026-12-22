@@ -148,26 +148,8 @@ func ManagedWorkGroupDestinationTx(tx *gorm.DB, tenantID, crmGroupID, actorID, a
 		return destination, ErrManagedGroupDestination
 	}
 	peers := db.ZaloStaffPeers(tx, db.ZaloStaffScope{TenantID: tenantID, ChannelID: group.ChannelID, Lock: lock})
-	const peerColumns = "peer.whitelist_id, peer.user_id, peer.peer_id AS zalo_user_id, peer.name, peer.link_account"
-	recipientQuery := tx.Table("(?) AS peer", peers).Select(peerColumns).Where("peer.user_id = ?", assigneeUserID)
-	if whitelistID != "" {
-		recipientQuery = recipientQuery.Where("peer.whitelist_id = ?", whitelistID)
-	}
-	var recipientPeers []managedGroupPeer
-	if err := recipientQuery.Scan(&recipientPeers).Error; err != nil {
-		return destination, err
-	}
-	recipients := ownRecordsFirst(recipientPeers, func(m ManagedWorkGroupMember) string { return m.UserID })
-	if len(recipients) != 1 {
-		return destination, ErrManagedRecipient
-	}
-	recipient := recipients[0]
-	if len(recipient.ZaloUserID) > 128 || strings.TrimSpace(recipient.ZaloUserID) != recipient.ZaloUserID {
-		return destination, ErrManagedRecipient
-	}
-
 	memberQuery := tx.Table("crm_group_employees AS membership").
-		Select(peerColumns).
+		Select("peer.whitelist_id, peer.user_id, peer.peer_id AS zalo_user_id, peer.name, peer.link_account").
 		Joins("JOIN (?) AS peer ON peer.whitelist_id = membership.zalo_whitelist_id", peers).
 		Joins("JOIN user_tenants AS staff ON staff.tenant_id = ? AND staff.user_id = peer.user_id", tenantID).
 		Where("membership.group_id = ?", group.ID)
@@ -187,7 +169,26 @@ func ManagedWorkGroupDestinationTx(tx *gorm.DB, tenantID, crmGroupID, actorID, a
 		return destination, ErrManagedGroupDestination
 	}
 
-	foundRecipient := false
+	// The assignee as one of this group's employees: someone with two Zalo
+	// accounts is mentioned by the one that is in the group.
+	var candidates []managedGroupPeer
+	for _, peer := range memberPeers {
+		if strings.TrimSpace(peer.UserID) == assigneeUserID && (whitelistID == "" || peer.WhitelistID == whitelistID) {
+			candidates = append(candidates, peer)
+		}
+	}
+	if len(candidates) == 0 {
+		return destination, ErrManagedGroupDestination
+	}
+	recipients := ownRecordsFirst(candidates, func(m ManagedWorkGroupMember) string { return m.UserID })
+	if len(recipients) != 1 {
+		return destination, ErrManagedRecipient
+	}
+	recipient := recipients[0]
+	if len(recipient.ZaloUserID) > 128 || strings.TrimSpace(recipient.ZaloUserID) != recipient.ZaloUserID {
+		return destination, ErrManagedRecipient
+	}
+
 	foundActor := managedAdmin(actor)
 	seenWhitelist := make(map[string]bool, len(members))
 	seenZaloUser := make(map[string]bool, len(members))
@@ -206,11 +207,8 @@ func ManagedWorkGroupDestinationTx(tx *gorm.DB, tenantID, crmGroupID, actorID, a
 		seenWhitelist[members[i].WhitelistID] = true
 		seenZaloUser[members[i].ZaloUserID] = true
 		foundActor = foundActor || members[i].UserID == actor.UserID
-		if members[i].WhitelistID == recipient.WhitelistID && members[i].UserID == assigneeUserID && members[i].ZaloUserID == recipient.ZaloUserID {
-			foundRecipient = true
-		}
 	}
-	if !foundRecipient || !foundActor {
+	if !foundActor {
 		return destination, ErrManagedGroupDestination
 	}
 	sort.Slice(members, func(i, j int) bool { return members[i].ZaloUserID < members[j].ZaloUserID })

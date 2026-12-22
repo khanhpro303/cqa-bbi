@@ -1152,6 +1152,7 @@ export default {
   users_whitelist_col_actions: 'Actions',
   users_whitelist_status_linked: 'Linked',
   users_whitelist_status_pending: 'Pending QR Scan',
+  users_whitelist_status_revoked: 'Revoked',
   users_whitelist_tooltip_qr: 'View QR Code',
   users_whitelist_tooltip_delete: 'Remove from whitelist',
   users_whitelist_empty: 'No staff in the Zalo whitelist yet.',
