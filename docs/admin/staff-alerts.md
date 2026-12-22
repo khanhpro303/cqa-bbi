@@ -27,9 +27,11 @@ Trên kênh Zalo cá nhân, ô **Nhóm nội bộ** hiển thị các nhóm đã
 
 Quy tắc chọn người nhận giống nhau trên cả hai loại kênh.
 
-1. Khi bật *Nhắn riêng người phụ trách*, bot ưu tiên nhân viên được tag và giao việc. Trên Zalo cá nhân, bot kiểm tra danh tính nhân viên trên tài khoản đang dùng. Nếu không tìm được liên kết cá nhân phù hợp, bot có thể dùng whitelist OA của cùng nhân viên.
+1. Khi bật *Nhắn riêng người phụ trách*, bot ưu tiên nhân viên được tag và giao việc.
 2. Không nhắn được người phụ trách, hoặc việc chưa có người nhận: **nhân viên cụ thể** của luồng, không có thì **nhóm nội bộ** của luồng.
 3. Luồng không chọn ai, hoặc việc không thuộc luồng nào: nơi nhận ở mục *Khi việc không thuộc luồng nào*.
+
+Khi nhắn riêng, bot ưu tiên kênh nhận việc nếu xác minh được đúng nhân viên trên kênh đó. Nếu thiếu liên kết, bot vẫn dùng kênh đã đăng ký cho nhân viên. Khi OA từ chối tin nhắn, chẳng hạn do quá 7 ngày chưa tương tác, hệ thống thử nhắn cho cùng người qua Zalo cá nhân nếu có đúng một chatbot đang bật và được phép nhắn cho họ. Tin đã gửi một phần hoặc chưa rõ kết quả sẽ không được gửi lại qua kênh khác. Nhóm vẫn nhận qua kênh đã cấu hình.
 
 Có từ 2 luồng thì AI đọc tên và chi tiết việc rồi chọn luồng theo tên và mô tả (prompt **Xếp việc nội bộ vào luồng**, AI Engine › Việc nội bộ). Chỉ 1 luồng thì không gọi AI. Nội dung tin sửa ở **Tin báo việc nội bộ mới** (cùng nhóm).
 
