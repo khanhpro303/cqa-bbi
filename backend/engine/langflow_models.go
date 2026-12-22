@@ -337,7 +337,12 @@ func requestLangflowFlow(ctx context.Context, client *http.Client, method, apiUR
 	if apiURL == "" || flowID == "" {
 		return nil, &LangflowFlowModelError{Code: "flow_not_configured", Message: "Thiếu Langflow URL hoặc Flow ID."}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("%s/api/v1/flows/%s", apiURL, url.PathEscape(flowID)), bytes.NewReader(payload))
+	return requestLangflow(ctx, client, method, fmt.Sprintf("%s/api/v1/flows/%s", apiURL, url.PathEscape(flowID)), apiKey, version, payload)
+}
+
+// requestLangflow calls one of Langflow's management endpoints.
+func requestLangflow(ctx context.Context, client *http.Client, method, endpoint, apiKey, version string, payload []byte) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return nil, fmt.Errorf("create Langflow flow request: %w", err)
 	}
@@ -348,8 +353,8 @@ func requestLangflowFlow(ctx context.Context, client *http.Client, method, apiUR
 	if version != "" {
 		req.Header.Set("If-Match", strconv.Quote(version))
 	}
-	// /flows authenticates the Langflow API key via x-api-key. Sending it as
-	// an Authorization bearer can cause the JWT middleware to reject it.
+	// These endpoints authenticate the Langflow API key via x-api-key. Sending
+	// it as an Authorization bearer can cause the JWT middleware to reject it.
 	if apiKey != "" {
 		req.Header.Set("x-api-key", apiKey)
 	}

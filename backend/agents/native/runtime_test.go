@@ -12,6 +12,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 // scriptedModel answers each request with the next scripted reply and keeps
@@ -504,5 +505,43 @@ func TestRunOffersGuideToolToOnDemandAgent(t *testing.T) {
 	playbooksOnly.Options.Playbooks = map[string]agents.Playbook{"quy-trinh": {Description: "d", Content: "c"}}
 	if got := strings.Join(offered(playbooksOnly), ","); got != agents.ToolReadAgentPlaybook {
 		t.Errorf("agent with only playbooks offered %s", got)
+	}
+}
+
+// Every tool ApplyTo signs into a turn must be offered to the model, or the
+// native runtime silently has fewer tools than the grant (and Langflow).
+func TestRunOffersEveryToolSignedIntoTheTurn(t *testing.T) {
+	offered := func(agent agents.Agent, tier string, listed []string) string {
+		specs := make([]ai.ToolSpec, len(listed))
+		for i, name := range listed {
+			specs[i] = ai.ToolSpec{Name: name}
+		}
+		model := &scriptedModel{replies: []ai.ToolChatResponse{reply("Dạ.", 10)}}
+		if _, err := newRuntime(model, &fakeTools{listed: specs}).Run(context.Background(), agents.RunInput{
+			Agent: agent, Tier: tier, Input: "hi", AgentToken: "a"}); err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, tool := range model.requests[0].Tools {
+			names = append(names, tool.Name)
+		}
+		return strings.Join(names, ",")
+	}
+	for _, p := range []engine.GroupPermissionContext{
+		{AgentType: agents.TierPrivate, StaffID: "staff-1"}, {AgentType: agents.TierPrivate}, {AgentType: agents.TierPublic},
+	} {
+		agents.Selection{Agent: debtAgent()}.ApplyTo(&p)
+		if got, want := offered(debtAgent(), p.AgentType, p.AgentTools), strings.Join(p.AgentTools, ","); got != want {
+			t.Errorf("%s turn (staff %q) offered %s, signed %s", p.AgentType, p.StaffID, got, want)
+		}
+	}
+	toolless := debtAgent()
+	toolless.Tools = nil
+	listed := append([]string{agents.ToolReadAgentPlaybook, "lookup_debt"}, agents.MemoryTools...)
+	if got, want := offered(toolless, agents.TierPrivate, listed), strings.Join(agents.MemoryTools, ","); got != want {
+		t.Errorf("staff agent without tools offered %s, want %s", got, want)
+	}
+	if got := offered(toolless, agents.TierPublic, listed); got != "" {
+		t.Errorf("customer agent without tools offered %s", got)
 	}
 }

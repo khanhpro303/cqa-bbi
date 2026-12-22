@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -31,6 +32,11 @@ type TenantResponse struct {
 	Slug          string `json:"slug"`
 	ChannelsCount int64  `json:"channels_count"`
 	JobsCount     int64  `json:"jobs_count"`
+	// The tenant list carries what its cards need to show the banners: the
+	// company's own photos, or the crop of the photos that ship with the app.
+	Banners        []TenantBanner `json:"banners,omitempty"`
+	BannerOffsets  string         `json:"banner_offsets,omitempty"`
+	CanEditBanners bool           `json:"can_edit_banners,omitempty"`
 }
 
 var slugRegex = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*[a-z0-9]$`)
@@ -45,8 +51,10 @@ func ListTenants(c *gin.Context) {
 	}
 
 	tenantIDs := make([]string, len(userTenants))
+	canEditBanners := make(map[string]bool, len(userTenants))
 	for i, ut := range userTenants {
 		tenantIDs[i] = ut.TenantID
+		canEditBanners[ut.TenantID] = models.HasMemberPermission(ut.Role, ut.Permissions, models.PermSettings, "w")
 	}
 
 	if len(tenantIDs) == 0 {
@@ -57,17 +65,25 @@ func ListTenants(c *gin.Context) {
 	var tenants []models.Tenant
 	db.DB.Where("id IN ?", tenantIDs).Find(&tenants)
 
+	banners, err := loadTenantBannerSettings(db.DB, tenantIDs...)
+	if err != nil {
+		log.Printf("list tenants: banners unavailable: %v", err)
+	}
+
 	results := make([]TenantResponse, len(tenants))
 	for i, t := range tenants {
 		var channelsCount, jobsCount int64
 		db.DB.Model(&models.Channel{}).Where("tenant_id = ?", t.ID).Count(&channelsCount)
 		db.DB.Model(&models.Job{}).Where("tenant_id = ?", t.ID).Count(&jobsCount)
 		results[i] = TenantResponse{
-			ID:            t.ID,
-			Name:          t.Name,
-			Slug:          t.Slug,
-			ChannelsCount: channelsCount,
-			JobsCount:     jobsCount,
+			ID:             t.ID,
+			Name:           t.Name,
+			Slug:           t.Slug,
+			ChannelsCount:  channelsCount,
+			JobsCount:      jobsCount,
+			Banners:        banners[t.ID].Banners,
+			BannerOffsets:  banners[t.ID].Offsets,
+			CanEditBanners: canEditBanners[t.ID],
 		}
 	}
 

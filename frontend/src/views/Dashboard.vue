@@ -71,10 +71,12 @@
     <!-- Banner image carousel -->
     <BannerCarousel
       :offsets="bannerOffsets"
+      :images="bannerImages"
       :offsets-loading="!bannerOffsetsReady"
       :can-edit="isAdmin"
       :tenant-id="tenantId"
       @update:offsets="onBannerOffsetsUpdated"
+      @update:images="onBannerImagesUpdated"
     />
 
     <h1 class="text-h6 font-weight-bold d-md-none mb-3">{{ $t('dashboard') }}</h1>
@@ -403,6 +405,7 @@ import { useAuthStore } from '../stores/auth'
 import { useChatbotStore } from '../stores/chatbot'
 import AiCostCarousel from '../components/dashboard/AiCostCarousel.vue'
 import BannerCarousel from '../components/dashboard/BannerCarousel.vue'
+import type { TenantBanner } from '../components/dashboard/banners'
 import DailyTrendChart from '../components/dashboard/DailyTrendChart.vue'
 import DashboardChartSkeleton from '../components/dashboard/DashboardChartSkeleton.vue'
 import SePayCashflowCard from '../components/dashboard/SePayCashflowCard.vue'
@@ -413,8 +416,10 @@ import {
   computeActivityCapacity,
 } from '../components/dashboard/activityLayout'
 import {
+  readCachedBannerImages,
   readCachedBannerOffsets,
   readCachedDemoStatus,
+  writeCachedBannerImages,
   writeCachedBannerOffsets,
   writeCachedDemoStatus,
 } from '../components/dashboard/dashboardCache'
@@ -499,6 +504,7 @@ const exchangeRate = ref(26000)
 const initialCachedOffsets = readCachedBannerOffsets(tenantId.value)
 const bannerOffsets = ref<string | null>(initialCachedOffsets ?? null)
 const bannerOffsetsReady = ref(initialCachedOffsets !== undefined)
+const bannerImages = ref<TenantBanner[]>(readCachedBannerImages(tenantId.value))
 const dashboardLoaded = ref(false)
 const dashboardLoading = ref(true)
 const showInitialSkeleton = computed(() => !dashboardLoaded.value && dashboardLoading.value)
@@ -516,6 +522,11 @@ const totalMessages = computed(() => messagesByDay.value.reduce((sum, d) => sum 
 function onBannerOffsetsUpdated(value: string) {
   bannerOffsets.value = value
   bannerOffsetsReady.value = true
+}
+
+function onBannerImagesUpdated(images: TenantBanner[]) {
+  bannerImages.value = images
+  writeCachedBannerImages(tenantId.value, images)
 }
 
 // Date filter + presets
@@ -619,6 +630,7 @@ async function loadDashboard() {
     bannerOffsets.value = nextOffsets
     bannerOffsetsReady.value = true
     writeCachedBannerOffsets(id, nextOffsets)
+    onBannerImagesUpdated(data.banners ?? [])
 
     qcAlerts.value = data.qc_alerts || []
     classRecent.value = data.classification_recent || []
@@ -673,6 +685,7 @@ watch(tenantId, (id) => {
   const cachedOffsets = readCachedBannerOffsets(id)
   bannerOffsets.value = cachedOffsets ?? null
   bannerOffsetsReady.value = cachedOffsets !== undefined
+  bannerImages.value = readCachedBannerImages(id)
   demoStatus.value = readCachedDemoStatus(id)
   dashboardLoaded.value = false
   for (const stat of stats.value) stat.value = 0

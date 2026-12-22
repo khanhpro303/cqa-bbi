@@ -13,6 +13,7 @@ import {
   BarElement, CategoryScale, Chart as ChartJS, LinearScale, Tooltip,
   type ChartData, type ChartOptions,
 } from 'chart.js'
+import '../../plugins/chart-font'
 import { formatDashboardDate, formatCashflowPeriod } from './chartDate'
 
 ChartJS.register(BarElement, CategoryScale, LinearScale, Tooltip)

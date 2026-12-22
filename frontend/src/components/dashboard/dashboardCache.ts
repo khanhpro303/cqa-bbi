@@ -1,3 +1,4 @@
+import type { TenantBanner } from './banners'
 import { readJsonStorage, readLocalStorage, writeJsonStorage, writeLocalStorage } from '../../utils/storage'
 
 export interface CachedDemoStatus {
@@ -6,6 +7,7 @@ export interface CachedDemoStatus {
 }
 
 const bannerOffsetsKey = (tenantId: string) => `cqa_banner_offsets:${tenantId}`
+const bannerImagesKey = (tenantId: string) => `cqa_banner_images:${tenantId}`
 const demoStatusKey = (tenantId: string) => `cqa_demo_status:${tenantId}`
 
 /**
@@ -21,6 +23,17 @@ export function readCachedBannerOffsets(tenantId: string): string | undefined {
 export function writeCachedBannerOffsets(tenantId: string, offsets: string | null | undefined): void {
   if (!tenantId) return
   writeLocalStorage(bannerOffsetsKey(tenantId), offsets ?? '')
+}
+
+/** The company's own photos as last seen, so a repeat visit doesn't flash the default ones. */
+export function readCachedBannerImages(tenantId: string): TenantBanner[] {
+  const cached = tenantId ? readJsonStorage<TenantBanner[]>(bannerImagesKey(tenantId)) : null
+  return Array.isArray(cached) ? cached : []
+}
+
+export function writeCachedBannerImages(tenantId: string, images: TenantBanner[]): void {
+  if (!tenantId) return
+  writeJsonStorage(bannerImagesKey(tenantId), images)
 }
 
 export function readCachedDemoStatus(tenantId: string): CachedDemoStatus | null {
