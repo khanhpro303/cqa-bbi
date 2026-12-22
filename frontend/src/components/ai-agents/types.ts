@@ -14,7 +14,6 @@ export const SALES_TOOL_GROUP = 'sales'
 export interface AgentOptions {
   max_tool_calls?: number
   temperature?: number | null
-  legacy_source?: string
   sepay_lookup?: boolean
   // Personal Zalo account used by staff to assign missions to this Sales agent.
   assignment_channel_id?: string
@@ -174,7 +173,6 @@ export interface KnowledgeTag {
 export interface AgentSettings {
   enabled: boolean
   has_agents: boolean
-  drift: string[]
 }
 
 // A 400 from the agents API names the field to show the message next to.

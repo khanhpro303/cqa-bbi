@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"image"
 	"image/png"
@@ -86,7 +88,7 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	var collectionModelURL string
 	var pauseDuringFlow atomic.Bool
 	var denyApproval atomic.Bool
-	var tenantCredentials atomic.Bool
+	var knowledgeImage atomic.Bool // the model attaches a document image
 	var requestHandover atomic.Bool
 	var staffVerified atomic.Bool
 	var customerVerified atomic.Bool
@@ -95,7 +97,7 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	var erpPaused atomic.Bool
 	var disableERPDuringNextTurn atomic.Bool
 	var revokeOnNextTurn atomic.Bool
-	agentsEnabled := false
+	twoCustomerAgents := false
 	customerVerified.Store(true)
 	imagePrivate := false
 	imageReads := 0
@@ -137,14 +139,21 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 			if denyERPRead.Load() && slices.Contains(q.Statement.Vars, any("ai_agent_erp_token_public")) {
 				row.ValuePlain = "fixture-public-erp"
 			}
-			if agentsEnabled && slices.Contains(q.Statement.Vars, any(agents.EnabledSettingKey)) {
-				row.ValuePlain = "true"
+			if slices.Contains(q.Statement.Vars, any(agentswitch.SettingKey)) {
+				row.ValuePlain = strconv.FormatBool(masterEnabled)
 			}
 		case *models.AITeam:
 			*row = models.AITeam{ID: "test-team", DefaultAgentID: "first-agent", IsActive: true}
 		case *[]models.AITeamMember:
 			*row = []models.AITeamMember{{AgentID: "first-agent"}, {AgentID: "second-agent"}}
 		case *[]models.AIAgent:
+			if !twoCustomerAgents {
+				customers, staff := agentstest.Agent("Hỗ trợ khách hàng."), agentstest.Agent("Hỗ trợ nhân viên.")
+				customers.ID, customers.Key, customers.Audience = "first-agent", "first", agents.AudienceCustomer
+				staff.ID, staff.Key, staff.Audience = "second-agent", "second", agents.AudienceStaff
+				*row = []models.AIAgent{agentstest.Row(customers, channel.TenantID), agentstest.Row(staff, channel.TenantID)}
+				return
+			}
 			*row = []models.AIAgent{
 				{ID: "first-agent", Key: "first", Audience: agents.AudienceCustomer, IsActive: true},
 				{ID: "second-agent", Key: "second", Audience: agents.AudienceCustomer, IsActive: true},
@@ -154,8 +163,9 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 				t.Error("settings query did not scope to tenant")
 			}
 			*row = []models.AppSetting{
-				{SettingKey: "chatbot_active", ValuePlain: strconv.FormatBool(masterEnabled)},
+				{SettingKey: agentswitch.SettingKey, ValuePlain: strconv.FormatBool(masterEnabled)},
 				{SettingKey: "ai_engine_langflow_public_flow_id", ValuePlain: publicFlow},
+				{SettingKey: "ai_engine_langflow_token", ValuePlain: "fixture-langflow-key"},
 			}
 			if collectionModelURL != "" {
 				*row = append(*row,
@@ -169,23 +179,11 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 					*row = append(*row, models.AppSetting{SettingKey: flag, ValuePlain: strconv.FormatBool(!erpPaused.Load())})
 				}
 			}
-			if tenantCredentials.Load() {
-				*row = append(*row, models.AppSetting{SettingKey: "ai_engine_langflow_token", ValuePlain: "fixture-langflow-key"})
-			}
-			if requestHandover.Load() {
-				*row = append(*row, models.AppSetting{SettingKey: "ai_engine_system_prompt", ValuePlain: "Hỗ trợ khách hàng."})
-			}
 			if staffVerified.Load() {
-				*row = append(*row,
-					models.AppSetting{SettingKey: "ai_agent_erp_token_private", ValuePlain: "fixture-private-erp"},
-					models.AppSetting{SettingKey: "ai_engine_system_prompt_internal", ValuePlain: "Hỗ trợ nhân viên."},
-				)
+				*row = append(*row, models.AppSetting{SettingKey: "ai_agent_erp_token_private", ValuePlain: "fixture-private-erp"})
 			}
 			if customerERP.Load() {
-				*row = append(*row,
-					models.AppSetting{SettingKey: "ai_agent_erp_token_public", ValuePlain: "fixture-public-erp"},
-					models.AppSetting{SettingKey: "ai_engine_system_prompt", ValuePlain: "Hỗ trợ khách hàng."},
-				)
+				*row = append(*row, models.AppSetting{SettingKey: "ai_agent_erp_token_public", ValuePlain: "fixture-public-erp"})
 			}
 		case *models.ZaloWhitelist:
 			if !slices.Contains(q.Statement.Vars, any(channel.ID)) {
@@ -325,9 +323,11 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 		if guest {
 			tweak, _ := input.Tweaks["Agent-fixture"].(map[string]any)
 			prompt, _ := tweak["system_prompt"].(string)
-			if resolveKnowledgePreviewAgent(key, channel.TenantID, token) != "public" ||
-				r.Header.Get("X-LANGFLOW-GLOBAL-VAR-ERP_PERMISSION_TOKEN") != "" ||
-				input.Tweaks["permission_token"] != nil || input.Tweaks["customer_code"] != nil ||
+			scope, err := engine.VerifyPermissionToken(r.Header.Get("X-LANGFLOW-GLOBAL-VAR-ERP_PERMISSION_TOKEN"), key)
+			if err != nil || !slices.Equal(scope.AgentTools, []string{"search_knowledge"}) || len(scope.Groups) != 0 || scope.CustomerCode != "" {
+				t.Errorf("guest turn may only search documents: %+v (%v)", scope, err)
+			}
+			if resolveKnowledgePreviewAgent(key, channel.TenantID, token) != "public" || input.Tweaks["customer_code"] != nil ||
 				input.Text != gobyQuestion || !strings.Contains(prompt, "Khách trong phiên này chưa xác thực") ||
 				!strings.Contains(prompt, "3–4 gạch đầu dòng thật ngắn") {
 				t.Error("guest flow did not receive only the public knowledge credential and guest prompt")
@@ -383,43 +383,45 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 				// The worker must use the ERP receipt even without the handover marker.
 				reply = "Em chưa xem được giá ạ."
 			}
-		} else if input.Tweaks["permission_token"] != nil || input.Tweaks["customer_code"] != nil {
-			t.Error("knowledge-only turn must have no ERP permission or customer code")
-		} else if erpPaused.Load() {
+		} else {
+			// Documents only: the agent's signed scope without any ERP grant.
+			signed, _ := input.Tweaks["permission_token"].(string)
+			permissions, err := engine.VerifyPermissionToken(signed, key)
+			if err != nil || permissions.AgentKey == "" || len(permissions.Groups) != 0 || permissions.CustomerCode != "" || input.Tweaks["customer_code"] != nil {
+				t.Errorf("knowledge-only turn must have no ERP permission or customer code: %+v (%v)", permissions, err)
+			}
 			wantRole := "public"
 			if staff {
 				wantRole = "private"
 			}
-			if sessionDuringERP.Load() == input.SessionID || resolveKnowledgePreviewAgent(key, channel.TenantID, token) != wantRole {
-				t.Error("ERP-disabled conversation reused ERP memory or credentials")
+			if resolveKnowledgePreviewAgent(key, channel.TenantID, token) != wantRole {
+				t.Errorf("Langflow did not receive a %s knowledge-only token", wantRole)
 			}
-		} else if tenantCredentials.Load() {
-			if resolveKnowledgePreviewAgent(key, channel.TenantID, token) != "public" {
-				t.Error("Langflow did not receive a public knowledge-only token")
+			tweak, _ := input.Tweaks["Agent-fixture"].(map[string]any)
+			prompt, _ := tweak["system_prompt"].(string)
+			if !strings.Contains(prompt, "XỬ LÝ TIN NỐI TIẾP TRÊN ZALO") || !strings.Contains(prompt, "[KB_IMAGE:") {
+				t.Error("Langflow did not receive the shared reply rules or the knowledge-image instructions")
 			}
-			if requestHandover.Load() {
-				tweak, _ := input.Tweaks["Agent-fixture"].(map[string]any)
-				prompt, _ := tweak["system_prompt"].(string)
+			photo := strings.HasSuffix(input.Text, "Khách gửi ảnh đính kèm.")
+			switch {
+			case erpPaused.Load():
+				if sessionDuringERP.Load() == input.SessionID {
+					t.Error("ERP-disabled conversation reused ERP memory")
+				}
+			case requestHandover.Load():
 				if channel.Metadata != "{}" && !strings.Contains(prompt, "Nếu xác định được đầu việc") {
 					t.Error("verified flow did not receive the shared handover rule")
 				}
 				reply = personalZaloAIHandoverMarker + "\n" + staffAction
-			} else if !strings.Contains(input.Text, "Tin nhắn hiện tại:\nTra giúp sản phẩm") || !strings.Contains(input.Text, "search_knowledge") {
-				t.Error("Langflow did not receive the knowledge-image instructions")
-			}
-			reply += "\n[KB_IMAGE:" + imageID + "]"
-		} else if strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nKhách gửi ảnh đính kèm.") {
-			if !strings.Contains(input.Text, testPersonalPhotoDescription) {
+			case photo && !strings.Contains(prompt+input.Text, testPersonalPhotoDescription):
 				t.Error("Langflow did not get the input photo description")
 			}
-		} else if token != "" || (!strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nTra giúp sản phẩm") &&
-			!strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nĐúng rồi ạ") &&
-			!strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nHello")) ||
-			!strings.Contains(input.Text, "XỬ LÝ TIN NỐI TIẾP TRÊN ZALO") {
-			t.Error("legacy Langflow turn unexpectedly changed")
+			if knowledgeImage.Load() {
+				reply += "\n[KB_IMAGE:" + imageID + "]"
+			}
 		}
-		if strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nĐúng rồi ạ") &&
-			strings.Contains(input.Text, "Nhân viên: Anh/chị chọn size M màu đen phải không ạ?") {
+		if strings.HasSuffix(input.Text, "Đúng rồi ạ") &&
+			strings.Contains(string(raw), "Nhân viên: Anh/chị chọn size M màu đen phải không ạ?") {
 			reply = "Dạ, em ghi nhận anh/chị chọn màu đen ạ."
 		}
 		_, _ = fmt.Fprintf(w, `{"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, reply)
@@ -625,7 +627,7 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 		t.Fatalf("ineligible requests called Langflow %d times", calls)
 	}
 	customerVerified.Store(false)
-	tenantCredentials.Store(true)
+	knowledgeImage.Store(true)
 	for i, question := range []string{"Báo giá LS2 FF901", "Còn hàng không?", "Đơn hàng của tôi tới đâu?", "Xem công nợ"} {
 		fresh.RequestID, fresh.Text = fmt.Sprintf("guest-erp-%d", i), question
 		if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusOK ||
@@ -644,7 +646,7 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 		t.Fatalf("guest knowledge: status=%d calls=%d body=%s", guestResponse.Code, flowCalls.Load(), guestResponse.Body)
 	}
 	channel.Metadata = ""
-	tenantCredentials.Store(false)
+	knowledgeImage.Store(false)
 	customerVerified.Store(true)
 	fresh.RequestID, fresh.Text = "public-greeting", "Hello"
 	// A greeting reaches the agent like any other message, as on the OA:
@@ -677,7 +679,7 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	}
 
 	pauseDuringFlow.Store(false)
-	tenantCredentials.Store(true)
+	knowledgeImage.Store(true)
 	fresh.RequestID, fresh.MessageID = "public-image", "msg-3"
 	response := submit(fresh, secret, gatewaySecret)
 	var output struct {
@@ -992,7 +994,7 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 		staffVerified.Store(false)
 		customerVerified.Store(true)
 		customerERP.Store(false)
-		tenantCredentials.Store(false)
+		knowledgeImage.Store(false)
 		erpPaused.Store(false)
 		reads := 0
 		stubPersonalPhotoReader(t, testPersonalPhotoDescription, func(_ []zaloimage.PersonalPhoto) { reads++ })
@@ -1037,7 +1039,7 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 		staffVerified.Store(false)
 		// Guests are answered only from the tenant's own public flow and key;
 		// the photo subtest above switched the tenant key off.
-		tenantCredentials.Store(true)
+		knowledgeImage.Store(true)
 		req := fresh
 		req.ThreadType, req.SenderID = personalZaloThreadUser, req.ThreadID
 		sessionKey := personalZaloSessionKey(req)
@@ -1126,14 +1128,14 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 			send("explicitly-disabled-request", handoverRequest, http.StatusOK, personalZaloHandoverUnavailable, 0)
 		})
 
-		agentsEnabled = true
+		twoCustomerAgents = true
 		customerVerified.Store(false)
 		if !personalZaloAgentPlan(t.Context(), req, personalZaloERPIdentity{}).NeedsRouting() {
 			t.Fatal("fixture must enable routing with two eligible agents")
 		}
 		previousAsk := agentRouterAsk
 		t.Cleanup(func() {
-			agentsEnabled = false
+			twoCustomerAgents = false
 			agentRouterAsk = previousAsk
 		})
 		var routerCalls int

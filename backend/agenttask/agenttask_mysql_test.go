@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/driver/mysql"
@@ -59,6 +60,9 @@ func mysqlFixture(t *testing.T) fixture {
 		t.Fatal(err)
 	}
 	if err := gdb.Create(&models.UserTenant{UserID: f.user, TenantID: f.tenant, Role: "admin"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := agentswitch.Set(gdb, f.tenant, true); err != nil {
 		t.Fatal(err)
 	}
 	save := func(a agents.Agent) agents.Agent {
@@ -111,6 +115,25 @@ func args(v map[string]any) map[string]json.RawMessage {
 		out[k] = raw
 	}
 	return out
+}
+
+// Work given while AI Agents is off stays queued and starts once it is on.
+func TestTaskWaitsWhileAgentsAreOffMySQL(t *testing.T) {
+	f := mysqlFixture(t)
+	root := f.root(t, "Đối soát công nợ", Limits{MaxDepth: 1, MaxChildren: 2, MaxTree: 3, MaxRuns: 5, RunToolCalls: 5, HumanWaitHours: 1, BudgetUSD: 1})
+	if err := agentswitch.Set(f.store.DB, f.tenant, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := f.store.Claim(t.Context(), f.tenant, root.ID, time.Now(), time.Minute); err != nil || ok {
+		t.Fatalf("claimed while off: %v %v", ok, err)
+	}
+	if got := f.status(t, root.ID); got != Queued {
+		t.Fatalf("status while off = %s", got)
+	}
+	if err := agentswitch.Set(f.store.DB, f.tenant, true); err != nil {
+		t.Fatal(err)
+	}
+	f.claim(t, root.ID)
 }
 
 func TestDelegateGuardsMySQL(t *testing.T) {

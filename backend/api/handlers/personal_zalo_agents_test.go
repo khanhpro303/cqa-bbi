@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -18,7 +19,7 @@ import (
 )
 
 // A verified 1:1 personal Zalo turn takes the answering agent's prompt and
-// flow; with agents off it keeps the AI Engine prompt for the tier.
+// flow, never the AI Engine prompts.
 func TestPersonalZaloDirectGrantUsesAgent(t *testing.T) {
 	ctx := context.Background()
 	cfg := &config.Config{EncryptionKey: stockFixtureSigningKey}
@@ -34,13 +35,14 @@ func TestPersonalZaloDirectGrantUsesAgent(t *testing.T) {
 	customer := personalZaloERPIdentity{ID: "c1", AgentType: "public"}
 	staff := personalZaloERPIdentity{ID: "s1", AgentType: "private"}
 
-	grant, err := preparePersonalZaloDirectGrant(ctx, cfg, req, customer, flow, "s", settings, agents.Plan{Mode: agents.ModeLegacy}, false)
-	if err != nil || grant.prompt != "Prompt khách." || grant.flowID != "public" {
-		t.Fatalf("legacy customer grant = %+v %v", grant, err)
+	grant, err := preparePersonalZaloDirectGrant(ctx, cfg, req, staff, flow, "s", settings, agentstest.Plan("Hỗ trợ nhân viên."), false)
+	if err != nil || grant.prompt != "Hỗ trợ nhân viên." || grant.flowID != "private" {
+		t.Fatalf("staff grant = %+v %v", grant, err)
 	}
-	grant, err = preparePersonalZaloDirectGrant(ctx, cfg, req, staff, flow, "s", settings, agents.Plan{}, false)
-	if err != nil || grant.prompt != "Prompt nội bộ." || grant.flowID != "private" {
-		t.Fatalf("legacy staff grant = %+v %v", grant, err)
+	// Without an agent there is nothing to say and no tool to call.
+	grant, err = preparePersonalZaloDirectGrant(ctx, cfg, req, customer, flow, "s", settings, agents.Plan{Mode: agents.ModeSilent}, false)
+	if err != nil || grant.prompt != "" || grant.permission != "" || grant.showImages || grant.productAdvice {
+		t.Fatalf("grant without an agent = %+v %v", grant, err)
 	}
 
 	plan := func(flowID string) agents.Plan {
@@ -78,9 +80,6 @@ func TestPersonalZaloDirectGrantUsesAgent(t *testing.T) {
 	stock.Selection.Agent.Options.InlineGuides = true
 	if g, err := preparePersonalZaloDirectGrant(ctx, cfg, req, customer, flow, "s", settings, stock, false); err != nil || !g.productAdvice || g.guidesOnDemand {
 		t.Errorf("inline product agent: product advice %t, %v", g.productAdvice, err)
-	}
-	if g, _ := preparePersonalZaloDirectGrant(ctx, cfg, req, customer, flow, "s", settings, agents.Plan{Mode: agents.ModeLegacy}, false); !g.showImages || !g.productAdvice {
-		t.Errorf("AI Engine bot lost rules: images %t, product advice %t", g.showImages, g.productAdvice)
 	}
 	grant, err = preparePersonalZaloDirectGrant(ctx, cfg, req, customer, flow, "s", settings, plan(""), false)
 	if err != nil || grant.flowID != "public" {
@@ -128,8 +127,12 @@ func TestPersonalZaloAgentScopeForGroupAndGuestDraft(t *testing.T) {
 	if err != nil || directPermission.AgentGuideID != "" || !slices.Equal(directPermission.AgentTools, []string{"search_knowledge"}) {
 		t.Fatalf("direct guest draft permission = %+v %v", directPermission, err)
 	}
-	if legacyPermission, legacyToken, legacyErr := personalZaloAgentScope(cfg, req, "public", agents.Plan{Mode: agents.ModeLegacy}, true); legacyErr != nil || legacyPermission != "" || legacyToken != "" {
-		t.Fatalf("legacy scope changed = %q %q %v", legacyPermission, legacyToken, legacyErr)
+	silentToken, _, err := personalZaloAgentScope(cfg, req, "public", agents.Plan{Mode: agents.ModeSilent}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := engine.VerifyPermissionToken(silentToken, stockFixtureSigningKey); err != nil || p.ToolAllowed("search_knowledge") {
+		t.Fatalf("scope without an agent = %+v %v", p, err)
 	}
 	if _, _, err := personalZaloAgentScope(&config.Config{}, req, "public", plan, true); err == nil {
 		t.Fatal("specialist scope must fail closed without a signing key")
@@ -208,8 +211,9 @@ func TestRoutePersonalZaloAgent(t *testing.T) {
 	if plan := routePersonalZaloAgent(context.Background(), cfg, req, start, 30); plan.Selection.Agent.Key != "kho" || len(inputs) != 1 {
 		t.Fatalf("image-only turn was routed: %+v", plan.Selection)
 	}
-	legacy := agents.Plan{Mode: agents.ModeLegacy}
-	if plan := routePersonalZaloAgent(context.Background(), cfg, req, legacy, 30); plan.Mode != agents.ModeLegacy || len(inputs) != 1 {
-		t.Fatalf("legacy turn was routed: %+v", plan)
+	req.Text = "còn nợ bao nhiêu?"
+	silent := agents.Plan{Mode: agents.ModeSilent, Selection: sel}
+	if plan := routePersonalZaloAgent(context.Background(), cfg, req, silent, 30); plan.Mode != agents.ModeSilent || len(inputs) != 1 {
+		t.Fatalf("a turn without an agent was routed: %+v", plan)
 	}
 }

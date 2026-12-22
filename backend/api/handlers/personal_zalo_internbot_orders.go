@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/crmowners"
@@ -263,7 +264,7 @@ func personalZaloCustomerReceiptAllowed(ctx context.Context, channel models.Chan
 	if err != nil || !enabled {
 		return false, err
 	}
-	settings, err := loadPersonalZaloChatbotSettings(ctx, channel.TenantID, "chatbot_active")
+	settings, err := loadPersonalZaloChatbotSettings(ctx, channel.TenantID, agentswitch.SettingKey)
 	if err != nil || !personalZaloChatbotMasterEnabled(settings) {
 		return false, err
 	}

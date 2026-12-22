@@ -122,7 +122,7 @@ async function submit() {
     emit('update:modelValue', false)
   } catch (err) {
     const code = (err as { response?: { data?: { error?: string } } })?.response?.data?.error
-    error.value = t(code === 'agent_cannot_run_tasks' ? 'at_err_agent' : 'at_err_create')
+    error.value = t(code === 'ai_agents_off' ? 'ag_off_error' : code === 'agent_cannot_run_tasks' ? 'at_err_agent' : 'at_err_create')
   } finally {
     saving.value = false
   }

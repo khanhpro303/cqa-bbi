@@ -7,9 +7,6 @@
         </div>
         <div class="d-flex align-center flex-wrap ga-2 min-w-0 flex-grow-1">
           <span class="editor-title text-truncate">{{ isNew ? $t('ag_new_agent') : (draft.name || draft.key) }}</span>
-          <v-chip v-if="draft.options.legacy_source" size="x-small" variant="tonal" color="info">
-            {{ $t('ag_legacy_badge') }}
-          </v-chip>
           <v-chip v-if="isSales" size="x-small" variant="tonal" color="deep-orange" data-testid="agent-sales-badge">
             {{ $t('ag_badge_sales') }}
           </v-chip>

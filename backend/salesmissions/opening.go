@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/realtime"
@@ -455,10 +456,19 @@ func MarkOpening(ctx context.Context, tenantID, id string) bool {
 // SendOpening sends the mission's opening message to the customer now: the
 // manager's text or one the AI writes, in the chat asked for or the best
 // reachable one. The outcome is kept on the mission (OpeningStatus...) and
-// its history. The caller has claimed the opening with MarkOpening.
+// its history. The caller has claimed the opening with MarkOpening. While AI
+// Agents is off nothing is sent (agentswitch.ErrOff): an automatic opening
+// waits for the schedule loop, which takes it up once the switch is on.
 func SendOpening(ctx context.Context, tenantID, id string, req OpeningRequest) (models.SalesMission, error) {
 	m, err := openingMission(ctx, tenantID, id)
 	if err != nil {
+		releaseOpening(ctx, tenantID, id)
+		return m, err
+	}
+	if err := agentswitch.Require(conn(ctx), tenantID); err != nil {
+		if req.Auto {
+			return m, errors.Join(err, holdOpening(ctx, m))
+		}
 		releaseOpening(ctx, tenantID, id)
 		return m, err
 	}
@@ -596,6 +606,13 @@ func waitForQuiet(ctx context.Context, m models.SalesMission, c Contact, at time
 	m.OpeningStatus, m.OpeningVia, m.OpeningNextAt, m.OpeningWaitSince = OpeningWaiting, c.Label(), &next, &since
 	realtime.Publish(context.WithoutCancel(ctx), m.TenantID, realtime.EventSalesMissionsUpdated)
 	return m, ErrOpeningWaiting
+}
+
+// holdOpening leaves an automatic opening waiting, due at once.
+func holdOpening(ctx context.Context, m models.SalesMission) error {
+	at := now()
+	return conn(context.WithoutCancel(ctx)).Model(&models.SalesMission{}).Where("id = ?", m.ID).Updates(map[string]any{
+		"opening_status": OpeningWaiting, "opening_error": "", "opening_next_at": at, "opening_wait_since": nil, "updated_at": at}).Error
 }
 
 func releaseOpening(ctx context.Context, tenantID, id string) {

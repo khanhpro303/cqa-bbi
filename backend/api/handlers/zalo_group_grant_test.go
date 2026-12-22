@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -31,6 +32,9 @@ func TestZaloGroupComplaintFromUnlinkedMemberMySQL(t *testing.T) {
 	}
 	tenant := pkg.NewUUID()
 	createFacebookOAuthTenant(t, tx, tenant)
+	if err := agentswitch.Set(tx, tenant, true); err != nil {
+		t.Fatal(err)
+	}
 	// The answering agent reads its guides on demand: the first call of
 	// search_knowledge in a turn carries this one.
 	const knowledgeGuide = "GUIDE-FOR-KNOWLEDGE-CALLS"
@@ -181,6 +185,9 @@ func TestLiveZaloGroupGrantRechecksERPResourceAndCatalogScopeMySQL(t *testing.T)
 		t.Run(kind, func(t *testing.T) {
 			tenantID := pkg.NewUUID()
 			createFacebookOAuthTenant(t, database, tenantID)
+			if err := agentswitch.Set(database, tenantID, true); err != nil {
+				t.Fatal(err)
+			}
 			accountID := fmt.Sprintf("123%d", index)
 			senderID := fmt.Sprintf("456%d", index)
 			channel := models.Channel{ID: pkg.NewUUID(), TenantID: tenantID, ChannelType: kind, ExternalID: accountID,

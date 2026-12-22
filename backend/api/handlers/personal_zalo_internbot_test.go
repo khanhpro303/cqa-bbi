@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"net/http"
 	"net/http/httptest"
@@ -246,6 +248,9 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	var supervisorServesCustomer bool
 	var replayGroup, allowDefect bool
 	if err := database.Callback().Query().After("gorm:query").Register("test:internbot", func(q *gorm.DB) {
+		if agentstest.Serve(q, channel.TenantID, "Hướng dẫn tiếng Việt của tenant") {
+			return
+		}
 		table := q.Statement.Table
 		if q.Statement.Schema != nil {
 			table = q.Statement.Schema.Table
@@ -303,9 +308,9 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			}
 		case *[]models.AppSetting:
 			*row = []models.AppSetting{
-				{SettingKey: "chatbot_active", ValuePlain: "true"},
-				{SettingKey: "ai_engine_system_prompt", ValuePlain: "Hướng dẫn tiếng Việt của tenant"},
+				{SettingKey: agentswitch.SettingKey, ValuePlain: "true"},
 				{SettingKey: "ai_engine_langflow_public_flow_id", ValuePlain: "tenant-public"},
+				{SettingKey: "ai_engine_langflow_flow_id", ValuePlain: "internal-flow"},
 				{SettingKey: "ai_engine_langflow_token", ValuePlain: "tenant-flow-key"},
 				{SettingKey: "ai_provider", ValuePlain: "openrouter"},
 				{SettingKey: "ai_base_url", ValuePlain: classifier.URL},
@@ -442,11 +447,13 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		token := r.Header.Get("X-LANGFLOW-GLOBAL-VAR-CQA_ERP_AGENT_TOKEN")
 		permission := r.Header.Get("X-LANGFLOW-GLOBAL-VAR-ERP_PERMISSION_TOKEN")
 		if requestBody.Input != stockQuestion {
-			if permission == "" {
-				if resolveKnowledgePreviewAgent(key, channel.TenantID, token) != "public" || !strings.Contains(prompt, "Khách trong phiên này chưa xác thực") {
-					t.Error("unverified direct customer did not get a knowledge-only credential")
+			grant, err := engine.VerifyPermissionToken(permission, key)
+			if err == nil && len(grant.Groups) == 0 && grant.CustomerCode == "" {
+				if resolveKnowledgePreviewAgent(key, channel.TenantID, token) != "public" || !strings.Contains(prompt, "Khách trong phiên này chưa xác thực") ||
+					!slices.Equal(grant.AgentTools, []string{"search_knowledge"}) {
+					t.Errorf("unverified direct customer did not get a knowledge-only credential: %+v", grant)
 				}
-			} else if grant, err := engine.VerifyPermissionToken(permission, key); err != nil || !((grant.ZaloGroupID == "789" && grant.CustomerCode == "S001") || (grant.ZaloGroupID == "62022" && grant.CustomerCode == "S062")) {
+			} else if err != nil || !((grant.ZaloGroupID == "789" && grant.CustomerCode == "S001") || (grant.ZaloGroupID == "62022" && grant.CustomerCode == "S062")) {
 				t.Errorf("verified group turn did not get its scoped CRM grant: %+v / %v", grant, err)
 			}
 		}

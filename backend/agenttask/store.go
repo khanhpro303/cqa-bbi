@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -379,20 +380,23 @@ func (s Store) ListRoots(ctx context.Context, tenantID string, q Query) ([]model
 }
 
 // Ready lists tasks to run: queued, or running with a lapsed lease (the
-// worker that held it stopped).
+// worker that held it stopped). The tasks of a tenant whose AI Agents switch
+// is off wait until it is on again.
 func (s Store) Ready(ctx context.Context, now time.Time, limit int) ([]models.AgentTask, error) {
 	var tasks []models.AgentTask
 	err := s.DB.WithContext(ctx).Select("tenant_id", "id").
 		Where("status = ? OR (status = ? AND lease_until <= ?)", Queued, Running, now).
+		Where("tenant_id IN (?)", agentswitch.Tenants(s.DB)).
 		Order("updated_at, id").Limit(limit).Find(&tasks).Error
 	return tasks, err
 }
 
-// Claim takes a ready task for one run, until now+lease.
+// Claim takes a ready task (see Ready) for one run, until now+lease.
 func (s Store) Claim(ctx context.Context, tenantID, id string, now time.Time, lease time.Duration) (models.AgentTask, bool, error) {
 	until := now.Add(lease)
 	res := s.DB.WithContext(ctx).Model(&models.AgentTask{}).
 		Where("tenant_id = ? AND id = ? AND (status = ? OR (status = ? AND lease_until <= ?))", tenantID, id, Queued, Running, now).
+		Where("tenant_id IN (?)", agentswitch.Tenants(s.DB)).
 		Updates(map[string]any{"status": Running, "lease_until": until, "runs": gorm.Expr("runs + 1"), "updated_at": now})
 	if res.Error != nil || res.RowsAffected == 0 {
 		return models.AgentTask{}, false, res.Error

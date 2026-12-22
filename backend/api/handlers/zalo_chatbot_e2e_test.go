@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -75,6 +76,9 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 	var expectBatch, unclassified, internal bool
 	sender := customer // the sender of the current case
 	if err := database.Callback().Query().After("gorm:query").Register("fixture:oa-chatbot", func(q *gorm.DB) {
+		if agentstest.Serve(q, channel.TenantID, "") {
+			return
+		}
 		switch dest := q.Statement.Dest.(type) {
 		case *models.Channel:
 			*dest = channel
@@ -120,11 +124,11 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 			}
 		case *[]models.AppSetting:
 			if expectBatch && slices.Contains(q.Statement.Vars, any("ai_provider")) {
-				*dest = []models.AppSetting{
-					{SettingKey: "ai_provider", ValuePlain: "openrouter"},
-					{SettingKey: "ai_base_url", ValuePlain: "https://classifier.test"},
-					{SettingKey: "ai_api_key_openrouter", ValuePlain: "fixture"},
-				}
+				*dest = append(*dest,
+					models.AppSetting{SettingKey: "ai_provider", ValuePlain: "openrouter"},
+					models.AppSetting{SettingKey: "ai_base_url", ValuePlain: "https://classifier.test"},
+					models.AppSetting{SettingKey: "ai_api_key_openrouter", ValuePlain: "fixture"},
+				)
 			}
 		}
 	}); err != nil {

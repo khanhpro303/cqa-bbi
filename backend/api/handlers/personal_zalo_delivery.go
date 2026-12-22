@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/workers"
@@ -68,7 +69,7 @@ func writePersonalZaloGroupReply(c *gin.Context, ctx context.Context, key string
 		c.Status(http.StatusServiceUnavailable)
 		return
 	}
-	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, "chatbot_active")
+	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, agentswitch.SettingKey)
 	if err != nil {
 		c.Status(http.StatusServiceUnavailable)
 		return

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -43,6 +44,7 @@ func TestOpeningMySQL(t *testing.T) {
 	oa, oldOA, personal := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
 	account := "9" + strconv.FormatInt(time.Now().UnixNano()%1e9, 10)
 	must(db.DB.Create(&models.Tenant{ID: tenant, Name: "t", Slug: "op-" + tenant[:8], Settings: "{}", CreatedAt: at, UpdatedAt: at}).Error)
+	must(agentswitch.Set(db.DB, tenant, true))
 	for _, ch := range []models.Channel{
 		{ID: oa, ChannelType: "zalo_oa", Name: "BBI", ExternalID: "oa-" + tenant[:8]},
 		{ID: oldOA, ChannelType: "zalo_oa", Name: "BBI cũ", ExternalID: "oa-old-" + tenant[:8]},
@@ -126,6 +128,12 @@ func TestOpeningMySQL(t *testing.T) {
 		sent = append(sent, ch.Name+"|"+threadType+"|"+threadID+"|"+text)
 		return "sent", nil
 	}
+
+	must(agentswitch.Set(db.DB, tenant, false))
+	if _, err := SendOpening(ctx, tenant, m.ID, OpeningRequest{}); !errors.Is(err, agentswitch.ErrOff) || len(sent) != 0 {
+		t.Fatalf("opening while AI Agents is off: %v, sent %q", err, sent)
+	}
+	must(agentswitch.Set(db.DB, tenant, true))
 
 	if !MarkOpening(ctx, tenant, m.ID) || MarkOpening(ctx, tenant, m.ID) {
 		t.Fatal("one opening at a time")

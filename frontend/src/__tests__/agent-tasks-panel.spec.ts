@@ -212,7 +212,7 @@ describe('AgentTaskCreateDialog', () => {
 describe('AI Agents coordination tab', () => {
   it('shows the tab with the agents read grant and opens a run on the sessions tab', async () => {
     const apiRoutes: Record<string, unknown> = {
-      '/tenants/tenant-1/settings/ai-agents': { enabled: true, has_agents: true, drift: [] },
+      '/tenants/tenant-1/settings/ai-agents': { enabled: true, has_agents: true },
       '/tenants/tenant-1/ai-agent-tools': { tools: [], runtimes: ['native'] },
       '/tenants/tenant-1/ai-agents': { agents: [] },
       '/tenants/tenant-1/ai-teams': { teams: [] },

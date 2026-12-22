@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/agents/native"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -136,9 +137,9 @@ func TestPersonalZaloDirectGrantForNativeAgent(t *testing.T) {
 		t.Fatalf("native permission = %+v %v", permission, err)
 	}
 	// The same turn on Langflow without a flow still has nothing to run.
-	legacy, err := preparePersonalZaloDirectGrant(ctx, cfg, req, customer, engine.LangflowConfig{}, "s", settings, agents.Plan{Mode: agents.ModeLegacy}, false)
-	if err != nil || legacy.flowID != "" {
-		t.Fatalf("Langflow grant without a flow = %+v %v", legacy, err)
+	langflow, err := preparePersonalZaloDirectGrant(ctx, cfg, req, customer, engine.LangflowConfig{}, "s", settings, agentstest.Plan("Tư vấn."), false)
+	if err != nil || langflow.flowID != "" {
+		t.Fatalf("Langflow grant without a flow = %+v %v", langflow, err)
 	}
 	// The runner follows the agent's runtime; an Internbot draft is not
 	// kept in the session transcript.
@@ -151,8 +152,8 @@ func TestPersonalZaloDirectGrantForNativeAgent(t *testing.T) {
 	if runner, _ := ai.runner(req, staff, nativePlan(), false).(agents.NativeTurn); runner.Tier != agents.TierPrivate || runner.Forget {
 		t.Fatalf("staff native runner = %+v", runner)
 	}
-	if _, langflow := ai.runner(req, customer, agents.Plan{Mode: agents.ModeLegacy}, false).(*engine.LangflowClient); !langflow {
-		t.Fatal("a legacy turn must run on Langflow")
+	if _, ok := ai.runner(req, customer, agentstest.Plan("Tư vấn."), false).(*engine.LangflowClient); !ok {
+		t.Fatal("an agent on Langflow must run on Langflow")
 	}
 }
 

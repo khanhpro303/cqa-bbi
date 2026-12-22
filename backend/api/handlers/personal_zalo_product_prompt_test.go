@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -164,43 +165,35 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 	tests := []struct {
 		name          string
 		draft         bool
-		agent         bool
 		tools         []string
 		resources     bool
 		wantRule      bool
-		wantBase      string
-		wantAgentKey  string
 		wantDraftRule bool
 		wantOrderRule bool
 		// onDemand: the agent reads its rules with read_agent_playbook, so
 		// the prompt lists the guides and inlines none of them.
 		onDemand bool
 	}{
-		{name: "chatbot agents off", resources: true, wantRule: true, wantBase: basePrompt, wantOrderRule: true},
-		{name: "chatbot agent on", agent: true, tools: productTools, resources: true, wantRule: true, wantBase: agentPrompt, wantAgentKey: "product-lookup", wantOrderRule: true},
-		{name: "chatbot agent without product tools", agent: true, tools: []string{"lookup_order"}, resources: true, wantBase: agentPrompt, wantAgentKey: "product-lookup", wantOrderRule: true},
-		{name: "chatbot product tools without product resources", agent: true, tools: productTools, wantBase: agentPrompt, wantAgentKey: "product-lookup", wantOrderRule: true},
-		{name: "internbot agents off", draft: true, resources: true, wantRule: true, wantBase: basePrompt, wantDraftRule: true, wantOrderRule: true},
-		{name: "internbot agent on", draft: true, agent: true, tools: productTools, resources: true, wantRule: true, wantBase: agentPrompt, wantAgentKey: "product-lookup", wantDraftRule: true, wantOrderRule: true},
-		{name: "internbot agent without product tools", draft: true, agent: true, tools: []string{"lookup_debt"}, resources: true, wantBase: agentPrompt, wantAgentKey: "product-lookup"},
-		{name: "internbot product tools without product resources", draft: true, agent: true, tools: productTools, wantBase: agentPrompt, wantAgentKey: "product-lookup", wantOrderRule: true},
-		{name: "chatbot agent reading guides on demand", agent: true, onDemand: true, tools: productTools, resources: true, wantBase: agentPrompt, wantAgentKey: "product-lookup"},
-		{name: "internbot agent reading guides on demand", draft: true, agent: true, onDemand: true, tools: productTools, resources: true, wantBase: agentPrompt, wantAgentKey: "product-lookup"},
+		{name: "chatbot agent on", tools: productTools, resources: true, wantRule: true, wantOrderRule: true},
+		{name: "chatbot agent without product tools", tools: []string{"lookup_order"}, resources: true, wantOrderRule: true},
+		{name: "chatbot product tools without product resources", tools: productTools, wantOrderRule: true},
+		{name: "internbot agent on", draft: true, tools: productTools, resources: true, wantRule: true, wantDraftRule: true, wantOrderRule: true},
+		{name: "internbot agent without product tools", draft: true, tools: []string{"lookup_debt"}, resources: true},
+		{name: "internbot product tools without product resources", draft: true, tools: productTools, wantOrderRule: true},
+		{name: "chatbot agent reading guides on demand", onDemand: true, tools: productTools, resources: true},
+		{name: "internbot agent reading guides on demand", draft: true, onDemand: true, tools: productTools, resources: true},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			resourcesEnabled = test.resources
 			captured = capturedRequest{}
-			plan := agents.Plan{Mode: agents.ModeLegacy}
-			if test.agent {
-				agent := agents.Agent{
-					ID: "product-lookup-agent", Key: "product-lookup", Audience: agents.AudienceCustomer,
-					SystemPrompt: agentPrompt, Tools: append([]string(nil), test.tools...), IsActive: true,
-					Options: agents.Options{InlineGuides: !test.onDemand},
-				}
-				plan = agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Agent: agent, Candidates: []agents.Agent{agent}}}
+			agent := agents.Agent{
+				ID: "product-lookup-agent", Key: "product-lookup", Audience: agents.AudienceCustomer,
+				SystemPrompt: agentPrompt, Tools: append([]string(nil), test.tools...), IsActive: true,
+				Options: agents.Options{InlineGuides: !test.onDemand},
 			}
+			plan := agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Agent: agent, Candidates: []agents.Agent{agent}}}
 
 			req := personalZaloChatbotRequest{
 				TenantID: tenantID, ChannelID: channelID, AccountExternalID: "10001",
@@ -232,11 +225,11 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 			if got := strings.Contains(captured.prompt, "https://dealers.bbi.vn/"); got != test.wantOrderRule {
 				t.Errorf("shared dealer order rule present = %t, want %t", got, test.wantOrderRule)
 			}
-			if !strings.Contains(captured.prompt, test.wantBase) {
-				t.Errorf("base prompt %q was not retained:\n%s", test.wantBase, captured.prompt)
+			if !strings.Contains(captured.prompt, agentPrompt) || strings.Contains(captured.prompt, basePrompt) {
+				t.Errorf("the turn must run on the agent's prompt, not on AI Engine's:\n%s", captured.prompt)
 			}
-			if captured.permission.AgentKey != test.wantAgentKey {
-				t.Errorf("signed agent key = %q, want %q", captured.permission.AgentKey, test.wantAgentKey)
+			if captured.permission.AgentKey != "product-lookup" {
+				t.Errorf("signed agent key = %q", captured.permission.AgentKey)
 			}
 			wantTools := test.tools
 			if test.onDemand {
@@ -246,7 +239,7 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 					t.Errorf("on-demand agent lacks its guide grant or index: guide=%q\n%s", captured.permission.AgentGuideID, captured.prompt)
 				}
 			}
-			if test.agent && !equalStringSets(captured.permission.AgentTools, wantTools) {
+			if !equalStringSets(captured.permission.AgentTools, wantTools) {
 				t.Errorf("signed tools = %v, want %v", captured.permission.AgentTools, wantTools)
 			}
 			for _, resource := range []string{"products", "inventory"} {
@@ -290,7 +283,7 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 		identity := personalZaloERPIdentity{ID: "product-prompt-customer", AgentType: "public", CRMGroupID: crmGroupID,
 			Customer: models.ZaloCustomer{ID: "product-prompt-customer", TenantID: tenantID, CustomerCode: customerCode}}
 		ai := newPersonalZaloAI(cfg)
-		options := personalZaloAIOptions{scope: "tai-dat-accessory", identity: identity, plan: agents.Plan{Mode: agents.ModeLegacy}, draft: true}
+		options := personalZaloAIOptions{scope: "tai-dat-accessory", identity: identity, plan: agentstest.Plan(basePrompt), draft: true}
 		previous := []string{"13:30 Nhân viên: Mình đang hỏi mái che dòng LS2 MX436 phải không ạ?"}
 		options.conversation = internbotConversation(tenantID, previous)
 		result, err := ai.generate(t.Context(), t.Context(), channel, request, settings, options)

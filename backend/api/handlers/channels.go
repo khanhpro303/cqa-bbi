@@ -504,9 +504,14 @@ func UpdateChannel(c *gin.Context) {
 		updates["metadata"] = metadata
 	}
 
+	chatbotOn := req.AutoReplyEnabled != nil && *req.AutoReplyEnabled && !channelAutoReplyEnabled(channel)
 	if channel.ChannelType == "personal_zalo_import" {
 		if (req.AutoReplyEnabled != nil || internbotPatch.present()) && !canManagePersonalZaloBotMode(c) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "insufficient_role"})
+			return
+		}
+		internbotOn := internbotPatch.Enabled != nil && *internbotPatch.Enabled && channelBot(channel) != personalZaloInternbotMode
+		if (chatbotOn || internbotOn) && refuseWhileAgentsOff(c) {
 			return
 		}
 		ctx := c.Request.Context()
@@ -537,6 +542,9 @@ func UpdateChannel(c *gin.Context) {
 			realtime.Publish(ctx, tenantID, realtime.EventPersonalZaloApprovalsUpdated)
 		}
 	} else {
+		if chatbotOn && refuseWhileAgentsOff(c) {
+			return
+		}
 		result := db.DB.Model(&models.Channel{}).Where("id = ? AND tenant_id = ?", channelID, tenantID).Updates(updates)
 		if result.RowsAffected == 0 {
 			c.JSON(http.StatusNotFound, gin.H{"error": "channel_not_found"})

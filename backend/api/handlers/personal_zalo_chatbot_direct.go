@@ -55,7 +55,7 @@ type personalZaloDirectGrant struct {
 	complaintCRMCode string
 	showImages       bool
 	// productAdvice adds the product advice rule (the agent has product
-	// tools, or the AI Engine bot answers).
+	// tools).
 	kiotViet              bool
 	productAdvice         bool
 	skipStockPick         bool
@@ -71,7 +71,7 @@ type personalZaloDirectGrant struct {
 }
 
 // preparePersonalZaloDirectGrant builds a verified 1:1 turn. plan says who
-// answers it: an agent's prompt, flow and tools, or the AI Engine prompt.
+// answers it, with its prompt, flow and tools.
 func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req personalZaloChatbotRequest, identity personalZaloERPIdentity, flow engine.LangflowConfig, sessionScope string, settings map[string]models.AppSetting, plan agents.Plan, draft bool) (personalZaloDirectGrant, error) {
 	// An agent that reads its guides on demand gets the product advice and
 	// ERP rules from read_agent_playbook, not in its prompt.
@@ -85,10 +85,6 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 	}
 	flowID, flowSource := flow.FlowFor(identity.AgentType)
 	flowID, _ = plan.Flow(flowID)
-	promptKey := "ai_engine_system_prompt"
-	if identity.AgentType == "private" {
-		promptKey = "ai_engine_system_prompt_internal"
-	}
 	if native {
 		flowID = agents.RuntimeNative
 	} else if flow.APIURL == "" || flowID == "" || canonicalAIFlowID(flow.PublicFlowID) == canonicalAIFlowID(flow.FlowID) ||
@@ -96,7 +92,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		return grant, nil
 	}
 	grant.flowID = flowID
-	grant.prompt = strings.TrimSpace(plan.BasePrompt(settings[promptKey].ValuePlain))
+	grant.prompt = strings.TrimSpace(plan.BasePrompt())
 	permissions := engine.GroupPermissionContext{
 		TenantID: req.TenantID, ChannelID: req.ChannelID, ZaloUserID: req.SenderID,
 		AgentType: identity.AgentType, PersonalZalo: true,

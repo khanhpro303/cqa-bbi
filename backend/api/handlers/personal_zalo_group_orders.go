@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -684,7 +685,7 @@ func currentPersonalZaloOrderAllowed(ctx context.Context, req personalZaloChatbo
 		return false, nil
 	}
 	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID,
-		append([]string{"chatbot_active", "ai_agent_erp_token_" + latest.AgentType, "ai_agent_erp_token"}, erpActivationKeys...)...)
+		append([]string{agentswitch.SettingKey, "ai_agent_erp_token_" + latest.AgentType, "ai_agent_erp_token"}, erpActivationKeys...)...)
 	if err != nil {
 		return false, err
 	}

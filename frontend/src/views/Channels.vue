@@ -130,7 +130,7 @@
                 </template>
               </div>
             </div>
-            <div v-if="!chatbotActive" class="text-right mt-n1">
+            <div v-if="chatbotStatusLoaded && !chatbotActive" class="text-right mt-n1" data-testid="agents-off-hint">
               <span class="text-caption text-grey">{{ $t('chatbot_master_off_hint') }}</span>
             </div>
           </div>
@@ -407,7 +407,7 @@ const snackText = ref('')
 const snackColor = ref('success')
 
 // Per-channel auto-reply is capability-driven by the backend; the tenant master
-// switch (chatbot_active) gates every supported channel.
+// switch (AI Agents, stores/chatbot) gates every supported channel.
 const savingBotSettingsIds = reactive(new Set<string>())
 const chatbotActive = computed(() => chatbotStore.isActive(tenantId.value))
 const chatbotStatusLoaded = computed(() => chatbotStore.isLoaded(tenantId.value))
@@ -459,7 +459,10 @@ async function toggleAutoReply(ch: any, val: boolean) {
     await channelStore.fetchChannels(tenantId.value)
   } catch (e: any) {
     const code = e?.response?.data?.error
-    const message = code === 'personal_zalo_roster_unavailable'
+    if (code === 'ai_agents_off') void fetchChatbotStatus()
+    const message = code === 'ai_agents_off'
+      ? t('ag_off_error')
+      : code === 'personal_zalo_roster_unavailable'
       ? t('personal_zalo_roster_unavailable')
       : code === 'personal_zalo_roster_conflict'
         ? t('personal_zalo_roster_conflict')

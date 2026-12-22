@@ -19,6 +19,7 @@ import (
 	mysqlDriver "github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -88,6 +89,13 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 		ZaloGroupID: "support-chat-" + suffix}
 	var silentAgent, duplicateOA, customerTurn, verifyTaggedStaff bool
 	err = database.Callback().Query().After("gorm:query").Register("test:oa-erp-handoff", func(tx *gorm.DB) {
+		if _, team := tx.Statement.Dest.(*models.AITeam); team && silentAgent {
+			_ = tx.AddError(gorm.ErrRecordNotFound)
+			return
+		}
+		if agentstest.Serve(tx, channel.TenantID, "") {
+			return
+		}
 		switch row := tx.Statement.Dest.(type) {
 		case *models.Channel:
 			*row = channel
@@ -102,12 +110,6 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 				*row = append(*row, other)
 			}
 		case *models.AppSetting:
-			if silentAgent && slices.Contains(tx.Statement.Vars, any("ai_agents_enabled")) {
-				*row = models.AppSetting{ValuePlain: "true"}
-			} else {
-				_ = tx.AddError(gorm.ErrRecordNotFound)
-			}
-		case *models.AITeam:
 			_ = tx.AddError(gorm.ErrRecordNotFound)
 		case *models.CRMGroup:
 			*row = wrongGroup

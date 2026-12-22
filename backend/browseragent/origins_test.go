@@ -140,6 +140,7 @@ func TestNewWebsiteWaitsForApprovalMySQL(t *testing.T) {
 	s := mysqlFixture(t)
 	ctx := t.Context()
 	task := models.BrowserTask{ID: uuid.NewString(), TenantID: uuid.NewString(), Goal: "read vendor orders", EntryURL: "https://portal.example.org/start"}
+	switchAgents(t, s, task.TenantID, true)
 	if err := s.Create(ctx, &task); err != nil {
 		t.Fatal(err)
 	}

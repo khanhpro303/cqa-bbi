@@ -291,7 +291,7 @@ func ToolWrites(name string) bool {
 	return !ok || t.Writes
 }
 
-// AllToolNames is the shared legacy toolset for both bot tiers. It
+// AllToolNames is the toolset of the tenant's first agents, for both tiers. It
 // includes hidden tools and excludes tools reserved for a role or sales agents.
 func AllToolNames() []string {
 	names := make([]string, 0, len(toolCatalog))

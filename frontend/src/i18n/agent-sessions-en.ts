@@ -95,6 +95,7 @@ export default {
   as_ev_failed: 'Failed',
   as_ev_needs_review: 'Needs a manual check',
   as_ev_reconnecting: 'Browser disconnected, reconnecting',
+  as_ev_agents_off: 'Paused because AI Agents is off; continues once it is on',
   as_ev_waiting_capacity: 'Waiting for a free Browser MCP slot',
   as_ev_reviewed: 'Review confirmed',
   as_ev_tool_status_ok: 'Succeeded',

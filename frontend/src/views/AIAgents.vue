@@ -10,7 +10,6 @@
         v-model:settings="settings"
         :tenant-id="tenantId"
         :can-switch="canSwitch"
-        :agents="agents"
         :teams="teams"
         @changed="reloadData"
         @notify="showSnack"
@@ -357,7 +356,7 @@ const loading = ref(false)
 const loaded = ref(false)
 const loadError = ref('')
 
-const settings = ref<AgentSettings>({ enabled: false, has_agents: false, drift: [] })
+const settings = ref<AgentSettings>({ enabled: false, has_agents: false })
 const catalog = ref<ToolInfo[]>([])
 const sharedRules = ref<ToolRuleRef[]>([])
 const builtinGuides = ref<BuiltinGuide[]>([])
@@ -524,7 +523,7 @@ async function setChannelTeam(channelId: string, teamId: string) {
 
 async function loadSettings() {
   const { data } = await api.get(`/tenants/${tenantId.value}/settings/ai-agents`)
-  settings.value = { enabled: !!data.enabled, has_agents: !!data.has_agents, drift: data.drift || [] }
+  settings.value = { enabled: !!data.enabled, has_agents: !!data.has_agents }
 }
 async function loadCatalog() {
   const { data } = await api.get(`/tenants/${tenantId.value}/ai-agent-tools`)

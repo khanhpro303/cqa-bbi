@@ -70,7 +70,7 @@ func TestUsesRule(t *testing.T) {
 	stock := agent("inventory_by_sku")
 	docs := agent("search_knowledge")
 	sales := agent("order_cart_view", "lookup_order", "complaint_record")
-	legacy := Plan{Mode: ModeLegacy}
+	silent := Plan{Mode: ModeSilent}
 	for _, tc := range []struct {
 		name string
 		plan Plan
@@ -94,15 +94,15 @@ func TestUsesRule(t *testing.T) {
 		{"sales agent, cart", sales, engine.PromptOrderCart, true},
 		{"sales agent, order lookup", sales, engine.PromptPublicOrderLookup, true},
 		{"sales agent, staff complaint", sales, engine.PromptPZStaffCode, true},
-		{"AI Engine bot, stock rules", legacy, engine.PromptPublicStockRules, true},
-		{"AI Engine bot, complaints", legacy, engine.PromptComplaintBot, true},
+		{"no agent, stock rules", silent, engine.PromptPublicStockRules, false},
+		{"no agent, handover (shared)", silent, engine.PromptUnansweredHandover, false},
 	} {
 		if got := tc.plan.UsesRule(tc.rule); got != tc.want {
 			t.Errorf("%s: UsesRule = %t, want %t", tc.name, got, tc.want)
 		}
 	}
 	// The older helpers agree with the rule table.
-	for _, p := range []Plan{debt, stock, docs, sales, legacy} {
+	for _, p := range []Plan{debt, stock, docs, sales, silent} {
 		if p.UsesRule(engine.PromptOrderCart) != p.TakesOrders() ||
 			p.UsesRule(engine.PromptComplaintBot) != p.Allows(ToolComplaintRecord) ||
 			p.UsesRule(engine.PromptPublicStockRules) != p.AllowsGroup(ToolGroupProducts) {
@@ -134,8 +134,8 @@ func TestKeepCandidatesForGuests(t *testing.T) {
 	if only.KeepCandidates(AnswersFromDocuments) || only.Selection.Agent.Key != "cong-no" {
 		t.Fatalf("no-docs plan = %+v", only.Selection)
 	}
-	if legacy := (Plan{Mode: ModeLegacy}); !legacy.KeepCandidates(AnswersFromDocuments) {
-		t.Fatal("the AI Engine bot always answers guests")
+	if silent := (Plan{Mode: ModeSilent}); silent.KeepCandidates(AnswersFromDocuments) {
+		t.Fatal("a turn without an agent answers guests")
 	}
 }
 
@@ -158,8 +158,8 @@ func TestKeepGuestCandidatesPreservesPersonalZaloComplaints(t *testing.T) {
 	}
 }
 
-// ReplyGuide gives every bot the follow-up rules, and the stock follow-up and
-// order request rules only to a bot that can look products up or handle
+// ReplyGuide gives every agent the follow-up rules, and the stock follow-up and
+// order request rules only to one that can look products up or handle
 // orders: a sales agent with only its mission tools reads neither.
 func TestReplyGuideFollowsTools(t *testing.T) {
 	agent := func(tools ...string) Plan {
@@ -179,7 +179,6 @@ func TestReplyGuideFollowsTools(t *testing.T) {
 		quiet                bool
 		wantStock, wantOrder bool
 	}{
-		{"AI Engine bot", Plan{Mode: ModeLegacy}, false, true, true},
 		{"sales agent, mission tools only", agent(ToolSalesMissionOffer, ToolSalesMissionClose, ToolSalesMissionAsk), false, false, false},
 		{"sales agent with product search", agent(ToolSalesMissionOffer, "search_products"), false, true, true},
 		{"order lookup agent", agent(ToolLookupOrder), false, false, true},
@@ -244,7 +243,7 @@ func TestTaskPromptScope(t *testing.T) {
 	}
 	sales := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Tools: []string{ToolSalesMissionOffer}}}}
 	if !sales.HasAnyTool(nil) || !sales.HasAnyTool([]string{"lookup_debt", ToolSalesMissionOffer}) || sales.HasAnyTool([]string{"lookup_debt"}) ||
-		!(Plan{Mode: ModeLegacy}).HasAnyTool([]string{"lookup_debt"}) {
+		(Plan{Mode: ModeSilent}).HasAnyTool([]string{"lookup_debt"}) {
 		t.Fatal("HasAnyTool")
 	}
 }

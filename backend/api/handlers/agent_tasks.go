@@ -381,6 +381,9 @@ func (a AgentTasksAPI) create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
+	if refuseWhileAgentsOff(c) {
+		return
+	}
 	ctx := c.Request.Context()
 	tenantID, userID := middleware.GetTenantID(c), middleware.GetUserID(c)
 	agent, err := agents.GetAgent(ctx, tenantID, strings.TrimSpace(req.AgentID))

@@ -14,7 +14,7 @@ func TestProductLookupPromptRespectsToolAndResourceGrants(t *testing.T) {
 		dryRun, draft   bool
 		want, absent    string
 	}{
-		{name: "legacy draft", role: "public", products: true, stock: true, draft: true, want: productDraftPolicy, absent: productOAPolicy},
+		{name: "draft without an agent", role: "public", products: true, stock: true, draft: true, want: productDraftPolicy, absent: productOAPolicy},
 		{name: "price only", role: "public", agent: true, tools: []string{"search_products"}, products: true, want: productSearchPolicy, absent: productSKUStockPolicy},
 		{name: "variant without inventory grant", role: "public", agent: true, tools: []string{"search_product_variants"}, products: true, want: productVariantPolicy, absent: productVariantStockPolicy},
 		{name: "variant with inventory grant", role: "public", agent: true, tools: []string{"search_product_variants"}, products: true, stock: true, want: productVariantStockPolicy, absent: productSKUStockPolicy},

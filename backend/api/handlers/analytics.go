@@ -38,9 +38,9 @@ type aiCostRow struct {
 	CallCount    int64   `json:"call_count"`
 }
 
-// legacyAgentCostLabel names the chatbot spend of the AI Engine bot in the
-// per-agent cost chart.
-const legacyAgentCostLabel = "Bot AI Engine (chưa dùng agent)"
+// legacyAgentCostLabel names the chatbot spend of the retired AI Engine bot in
+// the per-agent cost chart.
+const legacyAgentCostLabel = "Bot AI Engine (cũ)"
 
 // GetAICostAnalytics returns AI spend grouped by day, OA channel, employee or
 // answering agent,
@@ -130,7 +130,7 @@ func GetAICostAnalytics(c *gin.Context) {
 			Scan(&rows)
 	case "agent":
 		// Chatbot spend by the specialist agent that answered. Turns of the
-		// AI Engine bot (agents off, or logged before agents) share one bar;
+		// AI Engine bot, logged before agents answered every chat, share one bar;
 		// a deleted agent keeps its key as the label.
 		base().
 			Where("ai_usage_logs.source = ?", "chatbot").

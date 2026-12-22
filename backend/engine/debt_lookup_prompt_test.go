@@ -62,11 +62,11 @@ func TestAddDebtLookupInstructionEligibility(t *testing.T) {
 		t.Fatal("a signed secondary customer code should allow the debt instruction")
 	}
 
-	legacy := *public
-	legacy.AgentKey = ""
-	legacy.AgentTools = nil
-	if _, prompt := AddDebtLookupInstruction("question", "base", &legacy, false); !strings.Contains(prompt, debtPolicyHead) {
-		t.Fatal("the agents-off bot should receive the debt instruction when signed scope and identity allow it")
+	noAgent := *public
+	noAgent.AgentKey = ""
+	noAgent.AgentTools = nil
+	if _, prompt := AddDebtLookupInstruction("question", "base", &noAgent, false); !strings.Contains(prompt, debtPolicyHead) {
+		t.Fatal("a turn that runs as no agent should receive the debt instruction when signed scope and identity allow it")
 	}
 }
 

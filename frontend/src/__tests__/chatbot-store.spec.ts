@@ -58,6 +58,7 @@ describe('chatbot status store', () => {
     await store.fetchStatus('tenant-1')
 
     expect(store.isLoaded('tenant-1')).toBe(false)
+    expect(store.isActive('tenant-1')).toBe(false)
     expect(store.hasError('tenant-1')).toBe(true)
     expect(store.isLoading('tenant-1')).toBe(false)
   })

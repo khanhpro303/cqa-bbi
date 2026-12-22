@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -57,6 +58,9 @@ func TestStaffGroupWebhookAnswersInOpeningTurn(t *testing.T) {
 		Metadata: `{"session_keyword":"Chào Bull; Hi Bull","group_staff_call_only":true,"group_bot_names":"Bull;bot"}`}
 	var pendingOrder *models.OrderAction
 	err = database.Callback().Query().After("gorm:query").Register("test:staff-session", func(tx *gorm.DB) {
+		if agentstest.Serve(tx, group.TenantID, "") {
+			return
+		}
 		switch row := tx.Statement.Dest.(type) {
 		case *models.Channel:
 			*row = channel

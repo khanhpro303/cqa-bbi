@@ -30,9 +30,9 @@
       </v-card>
     </v-dialog>
 
-    <!-- Tenant chatbot master switch -->
+    <!-- AI Agents switch: every bot of the tenant stops and starts with it -->
     <v-card v-if="canViewChatbot" class="pa-4 mb-4" variant="tonal" :color="chatbotActive ? 'primary' : 'grey-lighten-2'">
-      <!-- Master switch -->
+      <!-- Same switch as on the AI Agents page -->
       <div class="d-flex align-center flex-wrap ga-3">
         <v-icon :color="chatbotActive ? 'primary' : 'grey'" size="large">mdi-robot</v-icon>
         <div>
@@ -52,7 +52,9 @@
               density="compact"
               :loading="togglingChatbot"
               :disabled="togglingChatbot || !authStore.canEdit('ai_engines')"
-              @update:model-value="toggleChatbot"
+              :aria-label="$t('chatbot_master_label')"
+              data-testid="dashboard-agent-switch"
+              @update:model-value="v => askToggleChatbot(!!v)"
             />
             <v-btn v-if="chatbotStatusError" icon="mdi-refresh" size="small" variant="text" color="warning" :title="$t('error')" :loading="chatbotStatusLoading" @click="fetchChatbotStatus" />
           </template>
@@ -67,6 +69,15 @@
         </div>
       </div>
     </v-card>
+
+    <AgentSwitchDialog
+      v-if="canViewChatbot"
+      v-model="confirmChatbot"
+      :tenant-id="tenantId"
+      :turn-on="pendingChatbot"
+      :busy="togglingChatbot"
+      @confirm="toggleChatbot"
+    />
 
     <!-- Banner image carousel -->
     <BannerCarousel
@@ -404,6 +415,7 @@ import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import { useChatbotStore } from '../stores/chatbot'
 import AiCostCarousel from '../components/dashboard/AiCostCarousel.vue'
+import AgentSwitchDialog from '../components/ai-agents/AgentSwitchDialog.vue'
 import BannerCarousel from '../components/dashboard/BannerCarousel.vue'
 import type { TenantBanner } from '../components/dashboard/banners'
 import DailyTrendChart from '../components/dashboard/DailyTrendChart.vue'
@@ -459,12 +471,19 @@ watch([tenantId, canViewChatbot], ([id, canView]) => {
   if (id && canView) fetchChatbotStatus()
 }, { immediate: true })
 
-async function toggleChatbot(val: any) {
-  if (!authStore.canEdit('ai_engines')) return
-  const targetTenantId = tenantId.value
-  const requestedActive = !!val
+const confirmChatbot = ref(false)
+const pendingChatbot = ref(false)
+
+function askToggleChatbot(value: boolean) {
+  if (!authStore.canEdit('ai_engines') || value === chatbotActive.value) return
+  pendingChatbot.value = value
+  confirmChatbot.value = true
+}
+
+async function toggleChatbot() {
   try {
-    await chatbotStore.updateStatus(targetTenantId, requestedActive)
+    await chatbotStore.updateStatus(tenantId.value, pendingChatbot.value)
+    confirmChatbot.value = false
   } catch (e: any) {
     alert(t('chatbot_toggle_error') + ': ' + (e.response?.data?.error || e.message))
   }

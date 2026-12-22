@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -68,6 +69,9 @@ func TestCampaignOfferPersonalChatbotSendsTextThenImagesMySQL(t *testing.T) {
 	}
 	const tenantID, channelID, accountID, groupID = "offer-tenant", "offer-personal", "111", "555"
 	createFacebookOAuthTenant(t, database, tenantID)
+	if err := agentswitch.Set(database, tenantID, true); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	channel := models.Channel{ID: channelID, TenantID: tenantID, ChannelType: "personal_zalo_import", Name: "Personal", ExternalID: accountID, IsActive: true,
 		PersonalZaloAutoReplyEnabled: true, Metadata: `{"chatbot_mode":"chatbot","personal_zalo_group_reply_enabled":true}`, CredentialsEncrypted: []byte("fixture")}

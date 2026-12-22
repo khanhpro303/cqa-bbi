@@ -33,7 +33,6 @@ describe('Internbot capabilities panel', () => {
 
   it('toggles open and closed cleanly with accessible accordion attributes', async () => {
     api.get.mockResolvedValueOnce({ data: {
-      agents_enabled: false,
       guest: { status: 'ready', tools: ['search_knowledge'], agents: [] },
       verified: { status: 'ready', tools: ['search_products'], agents: [] },
       blocked: [],
@@ -66,7 +65,6 @@ describe('Internbot capabilities panel', () => {
 
   it('lists what each audience can use, what is blocked, with the tool explanations', async () => {
     api.get.mockResolvedValueOnce({ data: {
-      agents_enabled: false,
       guest: { status: 'ready', tools: ['search_knowledge'], agents: [] },
       verified: { status: 'ready', tools: ['search_products', 'lookup_order', 'search_knowledge'], agents: [] },
       crm_group: { status: 'ready', tools: ['lookup_debt', 'search_knowledge'], agents: [] },
@@ -104,7 +102,6 @@ describe('Internbot capabilities panel', () => {
 
   it('explains why an audience gets less, and which agents answer', async () => {
     api.get.mockResolvedValueOnce({ data: {
-      agents_enabled: true,
       guest: { status: 'no_document_agent', tools: [], agents: [] },
       verified: { status: 'erp_off', tools: ['search_knowledge'], agents: ['Tư vấn'] },
       crm_group: { status: 'erp_off', tools: ['search_knowledge'], agents: ['Tư vấn'] },
@@ -113,7 +110,6 @@ describe('Internbot capabilities panel', () => {
     const wrapper = mountCaps()
     await flushPromises()
 
-    expect(wrapper.text()).toContain(vi_.internbot_caps_agents_on)
     expect(wrapper.get('[data-testid="internbot-caps-guest"]').text()).toContain(vi_.internbot_caps_status_no_document_agent)
     const verified = wrapper.get('[data-testid="internbot-caps-verified"]')
     expect(verified.text()).toContain(vi_.internbot_caps_status_erp_off)
@@ -126,7 +122,6 @@ describe('Internbot capabilities panel', () => {
   it('offers a retry when loading fails and reloads on click', async () => {
     api.get.mockRejectedValueOnce(new Error('offline'))
     api.get.mockResolvedValueOnce({ data: {
-      agents_enabled: false,
       guest: { status: 'ready', tools: ['search_knowledge'], agents: [] },
       verified: { status: 'ready', tools: ['search_knowledge'], agents: [] },
       blocked: [],

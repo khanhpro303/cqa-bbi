@@ -96,6 +96,7 @@ export default {
   as_ev_failed: 'Thất bại',
   as_ev_needs_review: 'Cần kiểm tra thủ công',
   as_ev_reconnecting: 'Mất kết nối trình duyệt, đang nối lại',
+  as_ev_agents_off: 'Tạm dừng vì Agents AI đang tắt, chạy tiếp khi bật lại',
   as_ev_waiting_capacity: 'Đang chờ chỗ trống trên Browser MCP',
   as_ev_reviewed: 'Đã xác nhận kiểm tra',
   as_ev_tool_status_ok: 'Thành công',

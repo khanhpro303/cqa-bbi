@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -20,13 +21,11 @@ import (
 // Specialist agents and the coordinator teams ("Bộ điều phối") that answer
 // through each Zalo OA or personal Zalo account. See docs/admin/agents.md.
 
-// agentSettingsResponse is the state of the tenant switch.
+// agentSettingsResponse is the state of the tenant's AI Agents switch
+// (package agentswitch).
 type agentSettingsResponse struct {
 	Enabled   bool `json:"enabled"`
 	HasAgents bool `json:"has_agents"`
-	// Drift lists agents copied from an AI Engine prompt that has changed
-	// since (POST /settings/ai-agents/migrate with refresh copies it again).
-	Drift []string `json:"drift"`
 }
 
 func agentSettings(ctx context.Context, tenantID string) (agentSettingsResponse, error) {
@@ -34,21 +33,14 @@ func agentSettings(ctx context.Context, tenantID string) (agentSettingsResponse,
 	if err != nil {
 		return agentSettingsResponse{}, err
 	}
-	drift, err := agents.LegacyDrift(ctx, tenantID)
-	if err != nil {
-		return agentSettingsResponse{}, err
-	}
-	if drift == nil {
-		drift = []string{}
-	}
 	enabled, err := agents.Enabled(ctx, tenantID)
 	if err != nil {
 		return agentSettingsResponse{}, err
 	}
-	return agentSettingsResponse{Enabled: enabled, HasAgents: len(list) > 0, Drift: drift}, nil
+	return agentSettingsResponse{Enabled: enabled, HasAgents: len(list) > 0}, nil
 }
 
-// GetAIAgentSettings returns whether chats are answered by agents.
+// GetAIAgentSettings returns whether the tenant's agents may work.
 func GetAIAgentSettings(c *gin.Context) {
 	out, err := agentSettings(c.Request.Context(), middleware.GetTenantID(c))
 	if err != nil {
@@ -58,8 +50,8 @@ func GetAIAgentSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, out)
 }
 
-// SaveAIAgentSettings turns agents on or off. Turning on the first time
-// copies the AI Engine prompts into two agents and a default team.
+// SaveAIAgentSettings turns the tenant's agents, and with them every bot, on
+// or off. Turning on the first time makes the first two agents.
 func SaveAIAgentSettings(c *gin.Context) {
 	var req struct {
 		Enabled *bool `json:"enabled"`
@@ -68,18 +60,10 @@ func SaveAIAgentSettings(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
-	tenantID := middleware.GetTenantID(c)
-	ctx := c.Request.Context()
-	if err := agents.SetEnabled(ctx, tenantID, middleware.GetUserID(c), *req.Enabled); err != nil {
-		agentServerError(c, "set enabled", err)
+	if !switchAIAgents(c, *req.Enabled) {
 		return
 	}
-	state := "off"
-	if *req.Enabled {
-		state = "on"
-	}
-	logAgentActivity(c, "ai.agents_switched", "settings", agents.EnabledSettingKey, "Agents "+state)
-	out, err := agentSettings(ctx, tenantID)
+	out, err := agentSettings(c.Request.Context(), middleware.GetTenantID(c))
 	if err != nil {
 		agentServerError(c, "get settings", err)
 		return
@@ -87,39 +71,89 @@ func SaveAIAgentSettings(c *gin.Context) {
 	c.JSON(http.StatusOK, out)
 }
 
-// MigrateAIAgents copies the AI Engine prompts into agents without turning
-// them on (to split them before switching), or with refresh copies changed
-// AI Engine prompts into the agents made from them.
-func MigrateAIAgents(c *gin.Context) {
-	var req struct {
-		Refresh bool `json:"refresh"`
+// switchAIAgents stores the switch and logs who used it; false means the
+// error response is written.
+func switchAIAgents(c *gin.Context, enabled bool) bool {
+	if err := agents.SetEnabled(c.Request.Context(), middleware.GetTenantID(c), middleware.GetUserID(c), enabled); err != nil {
+		agentServerError(c, "set enabled", err)
+		return false
 	}
-	if c.Request.ContentLength > 0 {
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
-			return
-		}
+	state := "off"
+	if enabled {
+		state = "on"
 	}
-	tenantID, actor := middleware.GetTenantID(c), middleware.GetUserID(c)
-	ctx := c.Request.Context()
-	created, err := agents.MigrateLegacy(ctx, tenantID, actor)
+	logAgentActivity(c, "ai.agents_switched", "settings", agentswitch.SettingKey, "Agents "+state)
+	return true
+}
+
+// GetChatbotStatus returns the AI Agents switch for the pages that show or
+// depend on it, with the channels whose own bot is on: the ones that stop or
+// start together with it.
+func GetChatbotStatus(c *gin.Context) {
+	tenantID, ctx := middleware.GetTenantID(c), c.Request.Context()
+	active, err := agents.Enabled(ctx, tenantID)
+	var channels []models.Channel
+	if err == nil {
+		err = db.DB.WithContext(ctx).Select("id", "name", "channel_type", "is_active", "auto_reply_enabled", "personal_zalo_auto_reply_enabled", "metadata").
+			Where("tenant_id = ? AND channel_type IN ? AND is_active = ?", tenantID, agents.ChatChannelTypes, true).
+			Order("name, id").Find(&channels).Error
+	}
 	if err != nil {
-		agentServerError(c, "migrate", err)
+		log.Printf("[agents] read the AI Agents switch tenant=%s: %v", tenantID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "settings_load_failed"})
 		return
 	}
-	refreshed := []string{}
-	if req.Refresh && !created {
-		keys, err := agents.RefreshLegacyPrompts(ctx, tenantID, actor)
-		if err != nil {
-			agentServerError(c, "refresh", err)
-			return
+	bots := []gin.H{}
+	for _, ch := range channels {
+		if bot := channelBot(ch); bot != "" {
+			bots = append(bots, gin.H{"id": ch.ID, "name": ch.Name, "channel_type": ch.ChannelType, "bot": bot})
 		}
-		refreshed = append(refreshed, keys...)
 	}
-	if created || len(refreshed) > 0 {
-		logAgentActivity(c, "ai.agents_migrated", "ai_agent", "", fmt.Sprintf("created=%t refreshed=%s", created, strings.Join(refreshed, ",")))
+	c.JSON(http.StatusOK, gin.H{"active": active, "channels": bots})
+}
+
+// channelBot is the bot the channel's own switches turn on ("" for none):
+// the chatbot, or Internbot on a personal Zalo account.
+func channelBot(ch models.Channel) string {
+	if channelAutoReplyEnabled(ch) {
+		return personalZaloChatbotMode
 	}
-	c.JSON(http.StatusOK, gin.H{"created": created, "refreshed": refreshed})
+	if ch.ChannelType == "personal_zalo_import" {
+		if bot, err := decodePersonalZaloInternbotConfig(ch.Metadata); err == nil && bot.Mode == personalZaloInternbotMode && bot.Enabled {
+			return personalZaloInternbotMode
+		}
+	}
+	return ""
+}
+
+// refuseWhileAgentsOff answers a request that only makes sense while AI
+// Agents is on, such as turning a channel's bot on or giving an agent a task:
+// it would look accepted and nothing would happen.
+func refuseWhileAgentsOff(c *gin.Context) bool {
+	on, err := agents.Enabled(c.Request.Context(), middleware.GetTenantID(c))
+	switch {
+	case err != nil:
+		agentServerError(c, "read the AI Agents switch", err)
+	case !on:
+		c.JSON(http.StatusConflict, gin.H{"error": "ai_agents_off", "message": "Agents AI đang tắt nên mọi bot dừng. Bật Agents AI trước rồi làm lại."})
+	default:
+		return false
+	}
+	return true
+}
+
+// MigrateAIAgents makes the tenant's first two agents without turning them
+// on, to edit and try them before.
+func MigrateAIAgents(c *gin.Context) {
+	created, err := agents.EnsureDefaults(c.Request.Context(), middleware.GetTenantID(c), middleware.GetUserID(c))
+	if err != nil {
+		agentServerError(c, "create the first agents", err)
+		return
+	}
+	if created {
+		logAgentActivity(c, "ai.agents_migrated", "ai_agent", "", "created=true")
+	}
+	c.JSON(http.StatusOK, gin.H{"created": created})
 }
 
 func agentRuntimes() []string {

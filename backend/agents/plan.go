@@ -9,18 +9,17 @@ import (
 
 // How a turn is answered.
 const (
-	// ModeLegacy answers with the AI Engine prompts when agents are off.
-	ModeLegacy = "legacy"
 	// ModeAgent answers with Plan.Selection.
 	ModeAgent = "agent"
-	// ModeSilent leaves the chat to people: agents are on and the channel's
-	// team has no agent for the sender's audience (for example a staff-only
-	// account receiving a customer message). This is a setting, not an
-	// error, so the AI Engine bot does not step in.
+	// ModeSilent leaves the chat to people: AI Agents is off, or the
+	// channel's team has no agent for the sender's audience (for example a
+	// staff-only account receiving a customer message). This is a setting,
+	// not an error.
 	ModeSilent = "silent"
 )
 
-// Plan says who answers a turn.
+// Plan says who answers a turn. Any plan but a ModeAgent one, the zero Plan
+// included, has no agent and so no prompt, no tools and no rules.
 type Plan struct {
 	Mode      string
 	Selection Selection
@@ -58,8 +57,14 @@ func PlanTurn(ctx context.Context, tenantID, channelID, tier string) (Plan, erro
 		return Plan{Mode: ModeSilent, Reason: "enabled_lookup_failed"}, err
 	}
 	if !enabled {
-		return Plan{Mode: ModeLegacy, Reason: "agents_off"}, nil
+		return Plan{Mode: ModeSilent, Reason: "agents_off"}, nil
 	}
+	return ChannelPlan(ctx, tenantID, channelID, tier)
+}
+
+// ChannelPlan is PlanTurn without the AI Agents switch, for a console that
+// tries the channel's agents before they are turned on.
+func ChannelPlan(ctx context.Context, tenantID, channelID, tier string) (Plan, error) {
 	team, ok, err := TeamForChannel(ctx, tenantID, channelID)
 	if err != nil {
 		return Plan{Mode: ModeSilent, Reason: "team_lookup_failed"}, err
@@ -79,8 +84,8 @@ func (p Plan) Agent() (Selection, bool) {
 	return p.Selection, p.Mode == ModeAgent
 }
 
-// AgentKey is the answering agent's key, or "" when the AI Engine bot
-// answers. Usage logs carry it so AI cost can be split per agent.
+// AgentKey is the answering agent's key, or "" when no agent answers. Usage
+// logs carry it so AI cost can be split per agent.
 func (p Plan) AgentKey() string {
 	if p.Mode != ModeAgent {
 		return ""
@@ -89,39 +94,30 @@ func (p Plan) AgentKey() string {
 }
 
 // BasePrompt is the prompt the turn starts from before context is added:
-// the agent's (with the team voice) in agent mode, else legacyPrompt.
-func (p Plan) BasePrompt(legacyPrompt string) string {
-	if p.Mode == ModeAgent {
-		return p.Selection.SystemPrompt()
+// the agent's, with the team voice. Empty leaves a Langflow flow its own
+// prompt.
+func (p Plan) BasePrompt() string {
+	if p.Mode != ModeAgent {
+		return ""
 	}
-	return legacyPrompt
+	return p.Selection.SystemPrompt()
 }
 
-// Allows reports whether the answering bot may call tool. The AI Engine bot
-// has every tool of its tier.
+// Allows reports whether the answering agent may call tool.
 func (p Plan) Allows(tool string) bool {
-	if p.Mode != ModeAgent {
-		return true
-	}
-	return p.Selection.Agent.HasTool(tool)
+	return p.Mode == ModeAgent && p.Selection.Agent.HasTool(tool)
 }
 
-// AllowsGroup reports whether the answering bot has any tool of a catalog
+// AllowsGroup reports whether the answering agent has any tool of a catalog
 // group (ToolGroupProducts...). The worker uses it for work it does on the
-// bot's behalf, such as adding product notes to the prompt.
+// agent's behalf, such as adding product notes to the prompt.
 func (p Plan) AllowsGroup(group string) bool {
-	if p.Mode != ModeAgent {
-		return true
-	}
-	return p.Selection.Agent.HasToolGroup(group)
+	return p.Mode == ModeAgent && p.Selection.Agent.HasToolGroup(group)
 }
 
-// TakesOrders reports whether the answering bot runs the chat order cart.
+// TakesOrders reports whether the answering agent runs the chat order cart.
 func (p Plan) TakesOrders() bool {
-	if p.Mode != ModeAgent {
-		return true
-	}
-	return p.Selection.Agent.HasCartTools()
+	return p.Mode == ModeAgent && p.Selection.Agent.HasCartTools()
 }
 
 // Flow returns the Langflow flow for the turn: the agent's own flow when it
@@ -134,11 +130,13 @@ func (p Plan) Flow(tierFlowID string) (flowID string, agentFlow bool) {
 }
 
 // Sign applies the agent to the permission context before it is signed (see
-// Selection.ApplyTo). Legacy turns are left as they are.
+// Selection.ApplyTo). A plan without an agent leaves it no tool.
 func (p Plan) Sign(perm *engine.GroupPermissionContext) {
-	if p.Mode == ModeAgent {
-		p.Selection.ApplyTo(perm)
+	if p.Mode != ModeAgent {
+		perm.RevokeTools()
+		return
 	}
+	p.Selection.ApplyTo(perm)
 }
 
 // LogFields is "mode=… agent=… team=… reason=…" for routing log lines.

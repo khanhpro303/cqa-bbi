@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -27,16 +28,70 @@ func mysqlFixture(t *testing.T) Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sql.Close() })
-	if err := db.AutoMigrate(&models.BrowserTask{}, &models.BrowserTaskStep{}, &models.BrowserTaskLog{}); err != nil {
+	if err := db.AutoMigrate(&models.BrowserTask{}, &models.BrowserTaskStep{}, &models.BrowserTaskLog{}, &models.AppSetting{}); err != nil {
 		t.Fatal(err)
 	}
 	return Store{db}
+}
+
+func switchAgents(t *testing.T, s Store, tenantID string, on bool) {
+	t.Helper()
+	if err := agentswitch.Set(s.DB, tenantID, on); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// AI Agents off keeps a queued task waiting, and puts one that was running
+// back in the queue with its time limit paused.
+func TestTaskWaitsWhileAgentsAreOffMySQL(t *testing.T) {
+	s := mysqlFixture(t)
+	ctx := t.Context()
+	task := models.BrowserTask{ID: uuid.NewString(), TenantID: uuid.NewString(), AgentID: "fixture", Goal: "read"}
+	if err := s.Create(ctx, &task); err != nil {
+		t.Fatal(err)
+	}
+	claim := func() (models.BrowserTask, bool) {
+		t.Helper()
+		got, ok, err := s.Claim(ctx, task.TenantID, task.ID, time.Now(), time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got, ok
+	}
+	if _, ok := claim(); ok {
+		t.Fatal("claimed while the switch was never set")
+	}
+	switchAgents(t, s, task.TenantID, true)
+	running, ok := claim()
+	if !ok {
+		t.Fatal("not claimed while on")
+	}
+	switchAgents(t, s, task.TenantID, false)
+	if err := (Runner{Store: s}).hold(ctx, &running); err != nil {
+		t.Fatal(err)
+	}
+	held, err := s.Get(ctx, task.TenantID, task.ID)
+	if err != nil || held.Status != Queued || held.LeaseUntil != nil || held.CapacityAt == nil {
+		t.Fatalf("held = %+v, %v", held, err)
+	}
+	logs, err := s.Logs(ctx, task.TenantID, task.ID, 0, 10)
+	if err != nil || len(logs) == 0 || logs[len(logs)-1].Kind != "agents_off" {
+		t.Fatalf("logs = %+v, %v", logs, err)
+	}
+	if _, ok := claim(); ok {
+		t.Fatal("claimed while off")
+	}
+	switchAgents(t, s, task.TenantID, true)
+	if _, ok := claim(); !ok {
+		t.Fatal("not claimed after turning on again")
+	}
 }
 
 func TestCheckpointResumesAfterLeaseExpiryMySQL(t *testing.T) {
 	s := mysqlFixture(t)
 	ctx := t.Context()
 	task := models.BrowserTask{ID: uuid.NewString(), TenantID: uuid.NewString(), AgentID: "fixture", Goal: "read"}
+	switchAgents(t, s, task.TenantID, true)
 	if err := s.Create(ctx, &task); err != nil {
 		t.Fatal(err)
 	}

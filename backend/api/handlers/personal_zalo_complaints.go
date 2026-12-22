@@ -85,6 +85,10 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 			return err
 		}
 		p = *current
+		if len(p.Groups) == 0 && p.CustomerCode == "" {
+			// No ERP grant: the case still belongs to the verified customer.
+			p.CustomerCode = identity.Customer.CustomerCode
+		}
 	}
 	attachPersonalZaloComplaintGrant(ctx, &p, req)
 	p.Simulate = g.simulate
@@ -151,7 +155,7 @@ func restrictPersonalZaloGuestTools(p *engine.GroupPermissionContext) {
 
 func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *config.Config, flow engine.LangflowConfig, req personalZaloChatbotRequest, scope string, complaints bool, plan agents.Plan, memory, handoverGuide string) (engine.LangflowResult, error) {
 	rules := plan.GuestKnowledgeRules()
-	if !complaints && (!rules.Knowledge || plan.Mode != agents.ModeAgent) {
+	if !complaints && !rules.Knowledge {
 		return engine.RunPersonalZaloGuestKnowledge(ctx, client, flow, cfg.EncryptionKey, req.TenantID, scope, req.Text, "", "", memory, handoverGuide, false, rules)
 	}
 	p := engine.GroupPermissionContext{

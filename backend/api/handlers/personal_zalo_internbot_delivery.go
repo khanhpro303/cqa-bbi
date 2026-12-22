@@ -14,6 +14,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -111,7 +112,7 @@ func buildPersonalZaloInternbotDelivery(key string, req personalZaloChatbotReque
 }
 
 func NewPersonalZaloInternbotDeliveryHandler(cfg *config.Config) gin.HandlerFunc {
-	keys := append([]string{"chatbot_active", "ai_agent_erp_token_public"}, erpActivationKeys...)
+	keys := append([]string{agentswitch.SettingKey, "ai_agent_erp_token_public"}, erpActivationKeys...)
 	return func(c *gin.Context) {
 		var body struct {
 			personalZaloChatbotRequest

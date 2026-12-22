@@ -11,6 +11,7 @@ import (
 
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -263,13 +264,8 @@ func zaloScopeWaitChat(ctx context.Context, cfg *config.Config, payload zaloScop
 	if err != nil {
 		return models.Channel{}, channels.ZaloOACredentials{}, false, err
 	}
-	var setting models.AppSetting
-	err = database.Where("tenant_id = ? AND setting_key = ?", payload.TenantID, "chatbot_active").Take(&setting).Error
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+	if on, err := agentswitch.Enabled(database, payload.TenantID); err != nil || !on {
 		return models.Channel{}, channels.ZaloOACredentials{}, false, err
-	}
-	if err == nil && setting.ValuePlain != "true" {
-		return models.Channel{}, channels.ZaloOACredentials{}, false, nil
 	}
 	// Older queued guest notices have no activation ID. Only a linked
 	// customer or staff member can receive an unscoped direct notice.

@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -21,6 +22,9 @@ func TestZaloOAComplaintUsesOnlyTheReceivingChannelMySQL(t *testing.T) {
 	}
 	tenant, oa, personal := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
 	createFacebookOAuthTenant(t, database, tenant)
+	if err := agentswitch.Set(database, tenant, true); err != nil {
+		t.Fatal(err)
+	}
 	const groupID = "same-zalo-id"
 	for _, row := range []any{
 		&models.Channel{ID: oa, TenantID: tenant, ChannelType: "zalo_oa", IsActive: true, AutoReplyEnabled: true, CredentialsEncrypted: []byte("{}"), Metadata: `{"complaint_cases":true}`},

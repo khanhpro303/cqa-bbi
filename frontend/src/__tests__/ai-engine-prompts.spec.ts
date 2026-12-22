@@ -38,8 +38,6 @@ describe('Messenger insights prompt settings', () => {
       data: url.endsWith('/settings') ? { settings: {
         ai_engine_langflow_flow_id: 'saved-flow',
         astradb_product_collection: 'products',
-        ai_engine_system_prompt: 'public prompt',
-        ai_engine_system_prompt_internal: 'internal prompt',
         ai_engine_system_prompt_crm_analysis: 'Zalo prompt',
         ai_engine_system_prompt_messenger_insights: 'Messenger override',
         ai_engine_system_prompt_messenger_insights_default: 'Default {{rules}}',
@@ -53,7 +51,7 @@ describe('Messenger insights prompt settings', () => {
     const langflowSection = wrapper.get('[data-testid="langflow-config"]')
     expect(wrapper.find('[data-testid="crm-system-prompts"]').exists()).toBe(false)
     const catalog = wrapper.getComponent(TaskPromptsCard)
-    expect(catalog.props('enginePrompts')!.map((p: { group: string }) => p.group)).toEqual(['chatbot', 'chatbot', 'crm', 'crm'])
+    expect(catalog.props('enginePrompts')!.map((p: { group: string }) => p.group)).toEqual(['crm', 'crm'])
     expect(langflowSection.findAll('v-text-field-stub')).toHaveLength(4)
     expect(langflowSection.text()).toContain('test_connection')
     const vm = wrapper.vm as any
@@ -124,10 +122,10 @@ describe('Messenger insights prompt settings', () => {
     vm.langflow.token = masked
     vm.astradb.collection = 'new-memory'
     vm.astradb.token = masked
-    vm.openPromptModal('internal')
-    vm.promptModalText = 'Updated staff prompt'
+    vm.openPromptModal('crm_analysis')
+    vm.promptModalText = 'Updated CRM prompt'
     await vm.savePromptModal()
-    expect(mocks.patch.mock.calls[0][1]).toEqual({ system_prompt_internal: 'Updated staff prompt' })
+    expect(mocks.patch.mock.calls[0][1]).toEqual({ system_prompt_crm_analysis: 'Updated CRM prompt' })
     await vm.save('memory')
     expect(mocks.patch.mock.calls[1][1]).toEqual({
       astradb_collection: 'new-memory', astradb_token: masked, astradb_keyspace: '', astradb_api_endpoint: '',
@@ -155,38 +153,17 @@ describe('Messenger insights prompt settings', () => {
     view.unmount()
   })
 
-  it('locks only the chatbot originals while agents answer and keeps failed saves editable', async () => {
-    mocks.get.mockResolvedValueOnce({ data: { settings: { ai_agents_enabled: 'true' } } })
+  it('keeps a prompt editable when its save fails', async () => {
     const view = await mountSettings()
     const vm = view.vm as any
-    for (const key of ['public', 'internal']) {
-      vm.openPromptModal(key)
-      expect(vm.promptModalReadonly).toBe(true)
-      await vm.savePromptModal()
-    }
-    expect(mocks.patch).not.toHaveBeenCalled()
     vm.openPromptModal('crm_analysis')
-    expect(vm.promptModalReadonly).toBe(false)
     vm.promptModalText = 'retry this'
     mocks.patch.mockRejectedValueOnce(new Error('offline'))
     await vm.savePromptModal()
     expect(vm.promptModalOpen).toBe(true)
+    expect(vm.promptModalReadonly).toBe(false)
     expect(vm.promptModalText).toBe('retry this')
-    expect(vm.langflow.systemPromptCrmAnalysis).toBe('')
-    view.unmount()
-  })
-
-  it('retains a draft and locks the originals if agents start answering mid-edit', async () => {
-    const view = await mountSettings()
-    const vm = view.vm as any
-    vm.openPromptModal('public')
-    vm.promptModalText = 'my draft'
-    mocks.patch.mockRejectedValueOnce({ response: { status: 409, data: { error: 'chatbot_prompt_managed_by_agents' } } })
-    await vm.savePromptModal()
-    expect(vm.promptModalOpen).toBe(true)
-    expect(vm.promptModalReadonly).toBe(true)
-    expect(vm.promptModalText).toBe('my draft')
-    expect(vm.langflow.systemPrompt).toBe('public prompt')
+    expect(vm.langflow.systemPromptCrmAnalysis).toBe('Zalo prompt')
     view.unmount()
   })
 

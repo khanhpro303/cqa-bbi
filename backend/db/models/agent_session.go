@@ -18,7 +18,7 @@ type AgentSession struct {
 	Source  string `gorm:"type:varchar(24);not null;default:''"`
 	Runtime string `gorm:"type:varchar(24);not null;default:''"`
 	AgentID string `gorm:"type:char(36);not null;default:''"`
-	// AgentKey is the specialist agent; empty for the single-bot AI Engine path.
+	// AgentKey is the specialist agent; empty for the retired AI Engine bot.
 	AgentKey string `gorm:"type:varchar(64);not null;default:''"`
 	Tier     string `gorm:"type:varchar(16);not null;default:''"`
 	Model    string `gorm:"type:varchar(160);not null;default:''"`

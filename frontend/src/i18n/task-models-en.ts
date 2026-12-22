@@ -1,7 +1,7 @@
 // Strings for the "Model tác vụ" tab of Agents AI (per-task AI models).
 export default {
   ag_tab_models: 'Task models',
-  tm_intro: 'Pick the AI model for the chatbot and each task. This works with agents off too, since the legacy bot uses it. API keys, the 9router token and model lists live in',
+  tm_intro: 'Pick the AI model for the chatbot and each task. Side tasks (analysis, summaries...) use this even while AI Agents is off. API keys, the 9router token and model lists live in',
   tm_keys_link: 'Settings › AI configuration',
   tm_reload: 'Reload',
   tm_default_title: 'Default model',

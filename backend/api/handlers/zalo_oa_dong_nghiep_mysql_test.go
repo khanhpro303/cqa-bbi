@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -249,7 +250,7 @@ func TestZaloOAInboxDongNghiepMiaChauThreePDFsMySQL(t *testing.T) {
 		t.Fatalf("revoked OA staff tools = %+v", got)
 	}
 	must(db.DB.Model(&managerLink).Update("status", "active").Error)
-	create(&models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: "chatbot_active", ValuePlain: "false"})
+	must(agentswitch.Set(db.DB, tenant, false))
 	if got := visibleDongNghiepMCPTools(ctx, tenant, agents.TierPrivate, mcpTurn{permissions: permission}); len(got) != 0 {
 		t.Fatalf("disabled chatbot exposed OA tools = %+v", got)
 	}

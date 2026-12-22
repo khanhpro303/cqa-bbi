@@ -40,7 +40,7 @@ const agentCorePrompt = `CÁCH LÀM VIỆC
 func (a Agent) GuidesOnDemand() bool { return !a.Options.InlineGuides }
 
 // GuidesOnDemand reports whether the answering agent reads its guides on
-// demand. The AI Engine bot keeps every rule in its prompt.
+// demand.
 func (p Plan) GuidesOnDemand() bool {
 	return p.Mode == ModeAgent && p.Selection.Agent.GuidesOnDemand()
 }

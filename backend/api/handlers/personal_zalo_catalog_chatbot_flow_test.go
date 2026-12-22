@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"net/http"
 	"net/http/httptest"
@@ -91,6 +93,9 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 	verifiedAt := now.Add(-24 * time.Hour)
 	linkedSender := customerID
 	if err := database.Callback().Query().After("gorm:query").Register("test:catalog-chatbot-flow", func(query *gorm.DB) {
+		if agentstest.Serve(query, tenantID, "Hỗ trợ khách tìm đúng sản phẩm và kiểm tra tồn kho trước khi trả lời.") {
+			return
+		}
 		switch row := query.Statement.Dest.(type) {
 		case *models.Channel:
 			if !slices.Contains(query.Statement.Vars, any(channelID)) || !slices.Contains(query.Statement.Vars, any(tenantID)) {
@@ -102,13 +107,12 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 			*row = models.PersonalZaloThreadApproval{FirstSeenAt: now.Add(-48 * time.Hour)}
 		case *[]models.AppSetting:
 			*row = []models.AppSetting{
-				{SettingKey: "chatbot_active", ValuePlain: "true"},
+				{SettingKey: agentswitch.SettingKey, ValuePlain: "true"},
 				{SettingKey: "erp_integration_active", ValuePlain: "true"},
 				{SettingKey: "ai_engine_langflow_public_flow_id", ValuePlain: "catalog-public-flow"},
 				{SettingKey: "ai_engine_langflow_token", ValuePlain: "catalog-flow-key"},
 				{SettingKey: "ai_agent_erp_token_public", ValuePlain: "catalog-public-erp"},
 				{SettingKey: "catalog_image_tool_personal_zalo", ValuePlain: "true"},
-				{SettingKey: "ai_engine_system_prompt", ValuePlain: "Hỗ trợ khách tìm đúng sản phẩm và kiểm tra tồn kho trước khi trả lời."},
 			}
 		case *models.AppSetting:
 			if slices.Contains(query.Statement.Vars, any("ai_agent_erp_token_public")) {

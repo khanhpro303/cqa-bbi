@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/api/handlers"
 	"github.com/vietbui/chat-quality-agent/browseragent"
 	"github.com/vietbui/chat-quality-agent/browseragent/playwright"
@@ -73,6 +74,10 @@ func TestBrowserSettingsAPI(t *testing.T) {
 			t.Fatal(w.Body.String())
 		}
 		return out
+	}
+	send("POST", "", gin.H{}, 409) // no task while AI Agents is off
+	if err := agentswitch.Set(database, tenant, true); err != nil {
+		t.Fatal(err)
 	}
 	role = "admin"
 	send("GET", "/settings", nil, 403)

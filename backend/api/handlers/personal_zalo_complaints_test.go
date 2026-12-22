@@ -18,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customercases"
@@ -76,6 +77,9 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 
 	tenant := uuid.NewString()
 	createFacebookOAuthTenant(t, database, tenant)
+	if err := agentstest.TurnOn(t.Context(), tenant); err != nil {
+		t.Fatal(err)
+	}
 	credentials, err := pkg.Encrypt([]byte(`{"import_secret":"`+channelSecret+`"}`), key)
 	if err != nil {
 		t.Fatal(err)

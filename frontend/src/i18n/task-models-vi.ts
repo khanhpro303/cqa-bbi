@@ -1,7 +1,7 @@
 // Strings for the "Model tác vụ" tab of Agents AI (per-task AI models).
 export default {
   ag_tab_models: 'Model tác vụ',
-  tm_intro: 'Chọn model AI cho chatbot và từng tác vụ. Phần này chạy cả khi chưa bật agent, vì bot cũ cũng dùng. API key, token 9router và danh sách model nằm ở',
+  tm_intro: 'Chọn model AI cho chatbot và từng tác vụ. Tác vụ phụ (phân tích, tóm tắt...) dùng phần này cả khi Agents AI đang tắt. API key, token 9router và danh sách model nằm ở',
   tm_keys_link: 'Cài đặt › Cấu hình AI',
   tm_reload: 'Tải lại',
   tm_default_title: 'Model mặc định',

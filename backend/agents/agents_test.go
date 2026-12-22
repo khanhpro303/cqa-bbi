@@ -77,15 +77,15 @@ func TestFromModelBadJSONHasNoTools(t *testing.T) {
 		t.Errorf("malformed columns must decode as empty lists: %+v", a)
 	}
 	var stored models.AIAgent
-	Agent{Key: "k", Tools: []string{"lookup_debt"}, Options: Options{LegacySource: LegacyPublicPromptKey}}.ApplyTo(&stored)
+	Agent{Key: "k", Tools: []string{"lookup_debt"}, Options: Options{InlineGuides: true}}.ApplyTo(&stored)
 	back := FromModel(stored)
-	if !reflect.DeepEqual(back.Tools, []string{"lookup_debt"}) || back.Options.LegacySource != LegacyPublicPromptKey {
+	if !reflect.DeepEqual(back.Tools, []string{"lookup_debt"}) || !back.Options.InlineGuides {
 		t.Errorf("round trip lost data: %+v", back)
 	}
 }
 
 func TestCatalogToolsServeBothTiers(t *testing.T) {
-	// Imported legacy tools are shared, so each legacy audience must
+	// The first two agents get every shared tool, so each audience must
 	// normalize cleanly.
 	for _, audience := range []string{AudienceCustomer, AudienceStaff, AudienceAll} {
 		if _, err := normalizeTools(AllToolNames(), audience); err != nil {
@@ -166,7 +166,7 @@ func TestSelectionSystemPrompt(t *testing.T) {
 		t.Errorf("composed prompt = %q", got)
 	}
 	sel.Team.PersonaPrompt = "  "
-	// A migrated agent with no team voice sends exactly the old prompt.
+	// Without a team voice the agent's prompt is sent as it is.
 	if got := sel.SystemPrompt(); got != "Tra công nợ." {
 		t.Errorf("prompt without persona = %q", got)
 	}
@@ -177,24 +177,25 @@ func TestSelectionSystemPrompt(t *testing.T) {
 }
 
 func TestPlan(t *testing.T) {
-	legacy := Plan{Mode: ModeLegacy}
-	if legacy.BasePrompt("cũ") != "cũ" || !legacy.Allows(ToolComplaintRecord) || !legacy.TakesOrders() || !legacy.AllowsGroup(ToolGroupProducts) {
-		t.Error("legacy plan must behave like the AI Engine bot")
-	}
-	if id, own := legacy.Flow("tier-flow"); id != "tier-flow" || own {
-		t.Errorf("legacy flow = %s %v", id, own)
-	}
-	var zero Plan
-	if zero.BasePrompt("cũ") != "cũ" || !zero.Allows("lookup_debt") {
-		t.Error("zero plan must behave like legacy")
+	// No agent answers: whatever team the plan names, nothing may be read,
+	// called or said on its behalf.
+	team := teamFixture()
+	unused, _ := team.Pick(AudienceCustomer)
+	for name, off := range map[string]Plan{"zero": {}, "silent": {Mode: ModeSilent, Selection: unused}} {
+		if off.BasePrompt() != "" || off.Allows("lookup_debt") || off.TakesOrders() || off.AllowsGroup(ToolGroupProducts) ||
+			off.AgentKey() != "" || off.HasAnyTool(nil) || off.ReplyGuide("t", false, false) != "" {
+			t.Errorf("%s plan answers without an agent", name)
+		}
+		if id, own := off.Flow("tier-flow"); id != "tier-flow" || own {
+			t.Errorf("%s plan flow = %s %v", name, id, own)
+		}
+		signed := engine.GroupPermissionContext{TenantID: "t", AgentKey: "cu", AgentTools: []string{"lookup_debt"}}
+		off.Sign(&signed)
+		if signed.ToolAllowed("lookup_debt") || signed.ToolAllowed("search_knowledge") || signed.RunsAsAgent() {
+			t.Errorf("%s plan signed tools: %+v", name, signed)
+		}
 	}
 	p := engine.GroupPermissionContext{TenantID: "t"}
-	legacy.Sign(&p)
-	if p.AgentKey != "" || !p.ToolAllowed("anything") {
-		t.Error("legacy plan must not restrict tools")
-	}
-
-	team := teamFixture()
 	team.Members[1].Tools = []string{"find_customer", "lookup_debt"}
 	team.Members[1].LangflowFlowID = "debt-flow"
 	team.Members[1].KnowledgeTags = []string{"công nợ"}
@@ -207,7 +208,7 @@ func TestPlan(t *testing.T) {
 	if id, own := plan.Flow("tier-flow"); id != "debt-flow" || !own {
 		t.Errorf("agent flow = %s %v", id, own)
 	}
-	if plan.BasePrompt("cũ") != sel.SystemPrompt() {
+	if plan.BasePrompt() != sel.SystemPrompt() {
 		t.Error("agent plan must use the agent prompt")
 	}
 	plan.Sign(&p)

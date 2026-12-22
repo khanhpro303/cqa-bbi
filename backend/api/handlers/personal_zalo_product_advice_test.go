@@ -16,7 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -124,12 +124,11 @@ func TestPersonalZaloGobyAdvisoryMySQL(t *testing.T) {
 	}
 	identity := personalZaloERPIdentity{ID: staff.ID, AgentType: "private"}
 	settings := map[string]models.AppSetting{
-		"erp_private_active":               {ValuePlain: "true"},
-		"ai_agent_erp_token_private":       {ValuePlain: "fixture-private-erp"},
-		"ai_engine_system_prompt_internal": {ValuePlain: "Hỗ trợ nhân viên."},
+		"erp_private_active":         {ValuePlain: "true"},
+		"ai_agent_erp_token_private": {ValuePlain: "fixture-private-erp"},
 	}
 	flow := engine.LangflowConfig{APIURL: server.URL, APIKey: "fixture-key", FlowID: "private", PublicFlowID: "public"}
-	grant, err := preparePersonalZaloDirectGrant(ctx, cfg, req, identity, flow, "fixture-session", settings, agents.Plan{}, false)
+	grant, err := preparePersonalZaloDirectGrant(ctx, cfg, req, identity, flow, "fixture-session", settings, agentstest.Plan("Hỗ trợ nhân viên."), false)
 	if err != nil {
 		t.Fatal(err)
 	}

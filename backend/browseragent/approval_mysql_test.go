@@ -19,6 +19,7 @@ func TestApprovalBeforeBrowserDispatchMySQL(t *testing.T) {
 			s := mysqlFixture(t)
 			ctx := t.Context()
 			task := models.BrowserTask{ID: uuid.NewString(), TenantID: uuid.NewString(), Goal: "send fixture", EntryURL: "https://example.org/fixture?tab=report#/today"}
+			switchAgents(t, s, task.TenantID, true)
 			if err := s.Create(ctx, &task); err != nil {
 				t.Fatal(err)
 			}

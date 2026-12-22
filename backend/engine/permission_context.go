@@ -143,7 +143,8 @@ type GroupPermissionContext struct {
 }
 
 // ToolAllowed reports whether the turn's agent may call the MCP tool name.
-// Turns that run as no agent (the AI Engine path) may call every tool.
+// Work the server runs itself, as no agent, may call every tool; a chat turn
+// always carries its agent (see agents.Plan.ApplyTo).
 func (p GroupPermissionContext) ToolAllowed(name string) bool {
 	if p.AgentKey == "" {
 		return true

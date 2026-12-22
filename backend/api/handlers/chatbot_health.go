@@ -11,6 +11,7 @@ import (
 	"github.com/hibiken/asynq"
 
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -59,13 +60,15 @@ func GetChatbotHealth(c *gin.Context) {
 	checks := []HealthCheck{}
 	add := func(h HealthCheck) { checks = append(checks, h) }
 
-	// 1. Master switch.
-	var active models.AppSetting
-	if err := db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "chatbot_active").First(&active).Error; err == nil && active.ValuePlain != "true" {
-		add(HealthCheck{Key: "chatbot_active", Label: "Công tắc AI chatbot", Status: "error", Detail: "Đang tắt", Fix: "Bật công tắc AI chatbot ở trang Cài đặt."})
-	} else {
-		add(HealthCheck{Key: "chatbot_active", Label: "Công tắc AI chatbot", Status: "ok", Detail: "Đang bật"})
+	// 1. The AI Agents switch.
+	agentsSwitch := HealthCheck{Key: agentswitch.SettingKey, Label: "Công tắc AI Agents", Status: "ok", Detail: "Đang bật"}
+	if on, err := agents.Enabled(ctx, tenantID); err != nil {
+		agentsSwitch.Status, agentsSwitch.Detail = "error", "Không đọc được công tắc: "+err.Error()
+	} else if !on {
+		agentsSwitch.Status, agentsSwitch.Detail = "error", "Đang tắt nên mọi bot dừng"
+		agentsSwitch.Fix = "Bật AI Agents ở trang Tổng quan hoặc trang Agents AI."
 	}
+	add(agentsSwitch)
 
 	// 2. Redis + worker queue.
 	if db.RedisClient == nil {
@@ -114,6 +117,14 @@ func GetChatbotHealth(c *gin.Context) {
 
 		if !channelAutoReplyEnabled(ch) {
 			add(HealthCheck{Key: "auto_reply", Channel: ch.Name, Label: "Tự động trả lời", Status: "warn", Detail: "Đang tắt trên kênh này", Fix: "Bật \"Tự động trả lời\" của kênh ở trang Kênh."})
+		}
+
+		// The channel's coordinator needs an agent for customers or staff.
+		staff, staffErr := agents.ChannelPlan(ctx, tenantID, ch.ID, agents.TierPrivate)
+		customer, customerErr := agents.ChannelPlan(ctx, tenantID, ch.ID, agents.TierPublic)
+		if staffErr == nil && customerErr == nil && staff.Mode != agents.ModeAgent && customer.Mode != agents.ModeAgent {
+			add(HealthCheck{Key: "agent", Channel: ch.Name, Label: "Agent trả lời", Status: "error", Detail: "Kênh chưa có agent nào nên bot im lặng",
+				Fix: "Mở trang Agents AI, bật Bộ điều phối của kênh và thêm agent vào đó."})
 		}
 
 		for _, agent := range []struct{ typ, label string }{{"private", "Flow nội bộ (nhân viên)"}, {"public", "Flow khách hàng / nhóm"}} {

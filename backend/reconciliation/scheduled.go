@@ -140,7 +140,7 @@ func ScheduledSenderMode(ctx context.Context, database *gorm.DB, channel models.
 	}
 	if err := checkReconciliationBotEnabled(database.WithContext(ctx), channel.TenantID); err != nil {
 		if errors.Is(err, ErrAccessDenied) {
-			return "", scheduledErr("tenant_bot_off", "Chatbot toàn hệ thống đang tắt.")
+			return "", scheduledErr("tenant_bot_off", "Agents AI đang tắt nên bot không gửi tin.")
 		}
 		return "", err
 	}

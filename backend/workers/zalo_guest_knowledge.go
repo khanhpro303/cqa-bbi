@@ -164,7 +164,7 @@ func handleZaloOAGuestKnowledge(
 		if err != nil {
 			return fmt.Errorf("sign OA guest agent scope: %w", err)
 		}
-		prompt = plan.BasePrompt("")
+		prompt = plan.BasePrompt()
 	}
 	// Only advertise the mandatory unresolved-question marker when this
 	// channel has both the capability and a concrete staff destination.

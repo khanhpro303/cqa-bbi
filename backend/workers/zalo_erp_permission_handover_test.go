@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"io"
 	"net/http"
@@ -70,6 +71,9 @@ func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
 	manager := models.CRMGroup{ID: "management", TenantID: channel.TenantID, ChannelID: channel.ID,
 		ZaloGroupID: "staff-chat-" + suffix}
 	err = database.Callback().Query().After("gorm:query").Register("test:oa-erp-handoff", func(tx *gorm.DB) {
+		if agentstest.Serve(tx, channel.TenantID, "") {
+			return
+		}
 		switch row := tx.Statement.Dest.(type) {
 		case *[]models.Channel:
 			*row = []models.Channel{channel}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -227,7 +228,7 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 				(p.ZaloGroupID == "" && scope == "group") || (p.ZaloGroupID != "" && (!groups || scope == "direct")) {
 				return customercases.Report{}, complaintsOffMessage, nil
 			}
-			settings, err := loadPersonalZaloChatbotSettings(ctx, p.TenantID, "chatbot_active")
+			settings, err := loadPersonalZaloChatbotSettings(ctx, p.TenantID, agentswitch.SettingKey)
 			if err != nil {
 				return customercases.Report{}, "", fmt.Errorf("load the chatbot switch: %w", err)
 			}

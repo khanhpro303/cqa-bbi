@@ -121,7 +121,7 @@ var chatbotRulePrompts = []TaskPrompt{
 		Instructions: `CÁCH TRÌNH BÀY KẾT QUẢ TRA ĐƠN
 - Trả lời ngắn gọn bằng ngôn ngữ người nhắn. Nêu trạng thái và khoảng đã tra trước, bổ sung mã đơn, giá trị hoặc dòng hàng khi liên quan đến câu hỏi.
 - Với câu hỏi về nhiều đơn, nêu tổng hoặc số đơn theo trạng thái khi kết quả có tổng hợp. Nếu người nhắn hỏi cụ thể đơn nào, liệt kê tối đa 5 đơn gần nhất phù hợp và ghi rõ nếu danh sách chỉ là một phần của kết quả.`,
-		Format: orderFixedPolicy + "\n" + orderLegacyToolPolicy + "\n\n" + orderPublicHeading + "\n" + orderPublicPolicy + "\n\n" + orderDraftPolicy + "\n\n" + orderPrivatePolicy,
+		Format: orderFixedPolicy + "\n\n" + orderPublicHeading + "\n" + orderPublicPolicy + "\n\n" + orderDraftPolicy + "\n\n" + orderPrivatePolicy,
 	},
 	{
 		Key:         PromptDebtLookup,

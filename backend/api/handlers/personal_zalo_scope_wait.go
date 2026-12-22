@@ -12,6 +12,7 @@ import (
 
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -144,7 +145,7 @@ func personalZaloScopeWaitChat(ctx context.Context, req personalZaloChatbotReque
 	if err != nil || !enabled || channel.ExternalID != req.AccountExternalID {
 		return channel, false, err
 	}
-	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, "chatbot_active")
+	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, agentswitch.SettingKey)
 	if err != nil || !personalZaloChatbotMasterEnabled(settings) {
 		return channel, false, err
 	}

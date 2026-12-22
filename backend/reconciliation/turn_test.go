@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -113,7 +114,7 @@ func TestReconciliationPersonalPreflightChecksExactLiveGrantAndRevocation(t *tes
 			*row = models.Channel{ID: target.ChannelID, TenantID: target.TenantID, ExternalID: target.AccountExternalID,
 				ChannelType: "personal_zalo_import", IsActive: true, PersonalZaloAutoReplyEnabled: true, Metadata: channelMetadata}
 		case *models.AppSetting:
-			tx.AddError(gorm.ErrRecordNotFound)
+			*row = models.AppSetting{TenantID: target.TenantID, SettingKey: agentswitch.SettingKey, ValuePlain: "true"}
 		case *models.PersonalZaloThreadApproval:
 			*row = models.PersonalZaloThreadApproval{ChannelID: target.ChannelID, AccountExternalID: target.AccountExternalID,
 				ThreadType: "user", ThreadID: target.SenderID, Status: "approved", Present: true}

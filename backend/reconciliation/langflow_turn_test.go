@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -86,7 +87,7 @@ func TestExistingAgentReconciliationSkillBindsReceiptAndRendersNumericSummary(t 
 			*row = models.Channel{ID: target.ChannelID, TenantID: target.TenantID, ExternalID: target.AccountExternalID,
 				ChannelType: "zalo_oa", IsActive: true, AutoReplyEnabled: true}
 		case *models.AppSetting:
-			tx.AddError(gorm.ErrRecordNotFound)
+			*row = models.AppSetting{TenantID: target.TenantID, SettingKey: agentswitch.SettingKey, ValuePlain: "true"}
 		case *[]models.AppSetting:
 			prompt, _ := engine.LookupTaskPrompt(engine.PromptReconciliationSkill)
 			if !slices.Contains(tx.Statement.Vars, any(prompt.SettingKey())) {

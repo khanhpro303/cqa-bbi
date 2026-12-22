@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -136,6 +137,9 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	createFacebookOAuthTenant(t, database, tenant)
+	if err := agentswitch.Set(database, tenant, true); err != nil {
+		t.Fatal(err)
+	}
 	channel := models.Channel{ID: channelID, TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: account,
 		Name: "Bound Zalo", Metadata: `{"personal_zalo_group_reply_enabled":true}`, CredentialsEncrypted: credentials}
 	if err := database.Create(&channel).Error; err != nil {

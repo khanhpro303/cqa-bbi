@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"net/http"
 	"net/http/httptest"
@@ -96,6 +98,9 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := database.Callback().Query().After("gorm:query").Register("test:catalog-internbot", func(q *gorm.DB) {
+		if agentstest.Serve(q, channel.TenantID, "Trả lời dựa trên dữ liệu sản phẩm và tồn kho đã được cấp quyền.") {
+			return
+		}
 		table := q.Statement.Table
 		if q.Statement.Schema != nil {
 			table = q.Statement.Schema.Table
@@ -124,8 +129,7 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 			*row = taiDatCatalogProductRows(channel.TenantID)
 		case *[]models.AppSetting:
 			*row = []models.AppSetting{
-				{SettingKey: "chatbot_active", ValuePlain: "true"},
-				{SettingKey: "ai_engine_system_prompt", ValuePlain: "Trả lời dựa trên dữ liệu sản phẩm và tồn kho đã được cấp quyền."},
+				{SettingKey: agentswitch.SettingKey, ValuePlain: "true"},
 				{SettingKey: "ai_engine_langflow_public_flow_id", ValuePlain: "catalog-public"},
 				{SettingKey: "ai_engine_langflow_token", ValuePlain: "catalog-flow-key"},
 				{SettingKey: "ai_provider", ValuePlain: "openrouter"},

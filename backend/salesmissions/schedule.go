@@ -5,6 +5,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/realtime"
@@ -12,6 +13,7 @@ import (
 
 // The schedule loop starts missions at their start time and sends the
 // openings that wait: on a quiet chat, or after a restart cut a send short.
+// The missions of a tenant whose AI Agents switch is off wait until it is on.
 
 // scheduleEvery is how often the loop looks.
 const scheduleEvery = 30 * time.Second
@@ -41,6 +43,7 @@ func Tick(ctx context.Context) {
 	at := now()
 	var due []models.SalesMission
 	if err := conn(ctx).Where("status = ? AND sandbox = ? AND start_at IS NOT NULL AND start_at <= ?", StatusScheduled, false, at).
+		Where("tenant_id IN (?)", agentswitch.Tenants(conn(ctx))).
 		Order("start_at").Limit(20).Find(&due).Error; err != nil {
 		log.Printf("[sales-missions] schedule: %v", err)
 		return
@@ -64,6 +67,7 @@ func Tick(ctx context.Context) {
 	if err := conn(ctx).Select("id", "tenant_id").
 		Where("status = ? AND sandbox = ? AND ((opening_status = ? AND opening_next_at <= ?) OR (opening_status = ? AND open_first = ? AND updated_at < ?))",
 			StatusActive, false, OpeningWaiting, at, OpeningSending, true, at.Add(-openingStale)).
+		Where("tenant_id IN (?)", agentswitch.Tenants(conn(ctx))).
 		Limit(20).Find(&waiting).Error; err != nil {
 		log.Printf("[sales-missions] schedule openings: %v", err)
 		return

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -53,7 +55,7 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 	t.Setenv("ENCRYPTION_KEY", key)
 	t.Setenv("DB_PASSWORD", "fixture")
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.AppSetting{}, &models.AITeam{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{},
+	if err := database.AutoMigrate(&models.AppSetting{}, &models.AIAgent{}, &models.AIAgentRevision{}, &models.AITeam{}, &models.AITeamMember{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{},
 		&models.ERPEndpoint{}, &models.CachedProduct{}, &models.ERPGroupRateLimit{}, &models.ERPAuditLog{}, &models.ProductAdvisory{}, &models.PersonalZaloThreadApproval{},
 		&models.CRMGroupCustomer{}, &models.CRMGroupEmployee{}, &models.CRMGroupOwner{},
 		&models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}, &models.CustomerCase{},
@@ -167,7 +169,8 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 		grant, err := engine.VerifyPermissionToken(permission, key)
 		internalTurn := strings.Contains(payload.Input, "Sản phẩm khách báo bị nứt")
 		if internalTurn {
-			if permission != "" {
+			// The agent may still search documents, with no customer or group data.
+			if err != nil || len(grant.Groups) != 0 || grant.CustomerCode != "" || !slices.Equal(grant.AgentTools, []string{"search_knowledge"}) {
 				t.Errorf("internal staff discussion received a customer ERP grant: %+v / %v", grant, err)
 			}
 		} else if err != nil || grant.AgentType != "public" || grant.ZaloUserID != staff || grant.CustomerCode != "FIXTURE01" {
@@ -204,12 +207,21 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 	}))
 	t.Cleanup(fixture.Close)
 	for k, v := range map[string]string{
-		"chatbot_active": "true", "erp_integration_active": "true", "ai_agent_erp_token_public": erpToken,
+		"erp_integration_active": "true", "ai_agent_erp_token_public": erpToken,
 		"ai_engine_langflow_public_flow_id": "public-fixture", "ai_engine_langflow_token": "fake-flow-key",
 		"ai_engine_system_prompt": "Trợ lý nhóm thử.", "ai_provider": "openrouter", "ai_base_url": fixture.URL,
 		"ai_api_key_openrouter": "fake-provider-key",
 	} {
 		if err := database.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: k, ValuePlain: v}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := agents.SetEnabled(t.Context(), tenant, "test", true); err != nil {
+		t.Fatal(err)
+	}
+	agentsActive := func(active bool) {
+		t.Helper()
+		if err := database.Model(&models.AIAgent{}).Where("tenant_id = ?", tenant).Update("is_active", active).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -418,9 +430,7 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 		if err := database.Model(&models.Channel{}).Where("id = ?", channel).Update("metadata", startMetadata).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := database.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "ai_agents_enabled", ValuePlain: "true"}).Error; err != nil {
-			t.Fatal(err)
-		}
+		agentsActive(false)
 		before := flowCalls.Load()
 		res := submit(t, taskText+" giúp kho", true)
 		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "đã chuyển") || flowCalls.Load() != before || sendAttempts.Load() != 5 {
@@ -430,9 +440,7 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 	})
 
 	t.Run("out-of-scope staff request persists before sending", func(t *testing.T) {
-		if err := database.Where("tenant_id = ? AND setting_key = ?", tenant, "ai_agents_enabled").Delete(&models.AppSetting{}).Error; err != nil {
-			t.Fatal(err)
-		}
+		agentsActive(true)
 		res := submit(t, "Nhiệm vụ ngoài phạm vi", true)
 		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "đã chuyển") || sendAttempts.Load() != 6 {
 			t.Fatalf("out-of-scope result: %d %s, sends=%d", res.Code, res.Body, sendAttempts.Load())

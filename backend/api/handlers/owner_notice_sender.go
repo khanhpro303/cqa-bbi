@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
@@ -238,7 +239,7 @@ func (s *ownerNoticeSender) sendPersonalZalo(ctx context.Context, channel models
 	if strings.TrimSpace(s.cfg.PersonalZaloGatewayBaseURL) == "" {
 		return errors.New("personal Zalo gateway is not configured")
 	}
-	settings, err := loadPersonalZaloChatbotSettings(ctx, channel.TenantID, "chatbot_active")
+	settings, err := loadPersonalZaloChatbotSettings(ctx, channel.TenantID, agentswitch.SettingKey)
 	if err != nil || !personalZaloChatbotMasterEnabled(settings) {
 		return errors.New("chatbot is off")
 	}

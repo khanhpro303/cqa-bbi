@@ -139,13 +139,13 @@ func TestRoute(t *testing.T) {
 		t.Error("stuck to an agent that is not a candidate")
 	}
 
-	// One candidate, or the AI Engine bot: no coordinator call.
+	// One candidate, or no agent at all: no coordinator call.
 	single := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "kho"}, Candidates: []Agent{{Key: "kho"}}}}
-	legacy := Plan{Mode: ModeLegacy, Selection: routerPlan(t, TeamOptions{}).Selection}
+	silent := Plan{Mode: ModeSilent, Selection: routerPlan(t, TeamOptions{}).Selection}
 	ask, calls = answer(`{"agent":"cong-no"}`, nil)
 	single.Route(context.Background(), "", ask, "x")
-	legacy.Route(context.Background(), "", ask, "x")
-	if *calls != 0 || single.NeedsRouting() || legacy.NeedsRouting() || legacy.StickTo("cong-no") || legacy.AgentKey() != "" {
+	silent.Route(context.Background(), "", ask, "x")
+	if *calls != 0 || single.NeedsRouting() || silent.NeedsRouting() || silent.StickTo("cong-no") || silent.AgentKey() != "" {
 		t.Errorf("routing ran without a choice: calls %d", *calls)
 	}
 }

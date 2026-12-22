@@ -2,14 +2,12 @@ package handlers
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -149,14 +147,7 @@ func TestPatchAIEngineSettingsRejectsAgentManagedChatbotPrompt(t *testing.T) {
 	db.DB = database
 	t.Cleanup(func() { db.DB = previous })
 	mutated := false
-	_ = database.Callback().Query().Replace("gorm:query", func(tx *gorm.DB) {
-		where := fmt.Sprint(tx.Statement.Clauses["WHERE"].Expression)
-		if strings.Contains(where, agents.EnabledSettingKey) {
-			tx.Statement.ReflectValue.FieldByName("ValuePlain").SetString("true")
-			return
-		}
-		tx.AddError(gorm.ErrRecordNotFound)
-	})
+	_ = database.Callback().Query().Replace("gorm:query", func(tx *gorm.DB) { tx.AddError(gorm.ErrRecordNotFound) })
 	_ = database.Callback().Create().Replace("gorm:create", func(tx *gorm.DB) { mutated = true })
 	_ = database.Callback().Delete().Replace("gorm:delete", func(tx *gorm.DB) { mutated = true })
 

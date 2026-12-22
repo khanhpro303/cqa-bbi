@@ -28,6 +28,7 @@ func (b fixtureBrowser) CallTool(_ context.Context, name string, args json.RawMe
 func TestRetryReplanMySQL(t *testing.T) {
 	s := mysqlFixture(t)
 	task := models.BrowserTask{ID: uuid.NewString(), TenantID: uuid.NewString(), Goal: "inspect"}
+	switchAgents(t, s, task.TenantID, true)
 	if err := s.Create(t.Context(), &task); err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +69,7 @@ func TestBudgetSurvivesRestartMySQL(t *testing.T) {
 	s := mysqlFixture(t)
 	deadline := time.Now().Add(time.Minute)
 	task := models.BrowserTask{ID: uuid.NewString(), TenantID: uuid.NewString(), Goal: "inspect", Tokens: maxTokens - 100, DeadlineAt: &deadline}
+	switchAgents(t, s, task.TenantID, true)
 	if err := s.Create(t.Context(), &task); err != nil {
 		t.Fatal(err)
 	}

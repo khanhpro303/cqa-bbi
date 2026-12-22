@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/artifactview"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -133,8 +134,14 @@ func TestAgentTaskRunThroughERPMCPMySQL(t *testing.T) {
 		return agents.RunResult{Text: "xong"}, nil
 	}))
 
-	w, out := agentsTestRequest(t, AgentTasksAPI{}.create, http.MethodPost, "", tenant, "owner",
-		map[string]any{"agent_id": agent.ID, "goal": "Lập file đối soát công nợ tháng 11"})
+	assign := map[string]any{"agent_id": agent.ID, "goal": "Lập file đối soát công nợ tháng 11"}
+	if w, out := agentsTestRequest(t, AgentTasksAPI{}.create, http.MethodPost, "", tenant, "owner", assign); w.Code != http.StatusConflict || out["error"] != "ai_agents_off" {
+		t.Fatalf("create while AI Agents is off = %d %v", w.Code, out)
+	}
+	if err := agentswitch.Set(db.DB, tenant, true); err != nil {
+		t.Fatal(err)
+	}
+	w, out := agentsTestRequest(t, AgentTasksAPI{}.create, http.MethodPost, "", tenant, "owner", assign)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create = %d %v", w.Code, out)
 	}

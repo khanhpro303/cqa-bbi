@@ -85,8 +85,8 @@ func TestSectionRulesMySQL(t *testing.T) {
 	if g := debtAgent.ReplyGuide(tenantID, false, false); has(g, sales) || !has(g, everyone) {
 		t.Fatalf("debt agent: %s", g)
 	}
-	if g := (Plan{Mode: ModeLegacy}).ReplyGuide(tenantID, false, false); !has(g, sales) {
-		t.Fatalf("AI Engine bot misses a gated rule: %s", g)
+	if g := (Plan{Mode: ModeSilent}).ReplyGuide(tenantID, false, false); g != "" {
+		t.Fatalf("a turn without an agent got rules: %s", g)
 	}
 	// The task rule still rides on its task.
 	if text := engine.TaskPromptText(tenantID, engine.PromptOrderRequest); !strings.Contains(text, task.Text()) {

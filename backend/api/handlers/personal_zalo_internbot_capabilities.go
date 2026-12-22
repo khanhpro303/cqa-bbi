@@ -38,14 +38,14 @@ const (
 	// prices (nothing recorded, no deal closed); live negotiation is the
 	// chatbot's.
 	internbotBlockedSalesMission = "sales_mission"
-	internbotAgentType            = "public"
+	internbotAgentType           = "public"
 )
 
 type internbotAudience struct {
 	Status string   `json:"status"`
 	Tools  []string `json:"tools"`
-	// Agents are the names of the agents that may answer this audience when
-	// Agents AI is on; Tools is what any of them may use.
+	// Agents are the names of the agents that may answer this audience;
+	// Tools is what any of them may use.
 	Agents []string `json:"agents"`
 }
 
@@ -55,9 +55,8 @@ type internbotBlockedTool struct {
 }
 
 type internbotCapabilities struct {
-	AgentsEnabled bool              `json:"agents_enabled"`
-	Guest         internbotAudience `json:"guest"`
-	Verified      internbotAudience `json:"verified"`
+	Guest    internbotAudience `json:"guest"`
+	Verified internbotAudience `json:"verified"`
 	// CRMGroup is a group chat linked to a CRM group with a mã KH: the draft
 	// runs the same grant as a verified customer, scoped to the group's mã KH.
 	CRMGroup internbotAudience `json:"crm_group"`
@@ -100,7 +99,9 @@ func GetPersonalZaloInternbotCapabilities(c *gin.Context) {
 	// The customer audiences below are the public tier. Linked staff in a 1:1
 	// chat get the Internbot draft as a direct reply with their own internal
 	// access, as in Chatbot mode (personal_zalo_internbot_staff.go).
-	plan, err := agents.PlanTurn(ctx, channel.TenantID, channel.ID, agents.TierPublic)
+	// The switch is read with the settings: while it is off the screen still
+	// names the agents.
+	plan, err := agents.ChannelPlan(ctx, channel.TenantID, channel.ID, agents.TierPublic)
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "internbot_capabilities_unavailable"})
 		return
@@ -127,10 +128,10 @@ func GetPersonalZaloInternbotCapabilities(c *gin.Context) {
 // internbotCapabilitiesFor describes Internbot on a channel. complaintsOn is
 // the channel's complaint handling switch.
 func internbotCapabilitiesFor(tenantID string, settings map[string]models.AppSetting, flow engine.LangflowConfig, plan agents.Plan, complaintsOn bool) internbotCapabilities {
-	out := internbotCapabilities{AgentsEnabled: plan.Mode != agents.ModeLegacy, Simulated: []string{}, Blocked: []internbotBlockedTool{}}
+	out := internbotCapabilities{Simulated: []string{}, Blocked: []internbotBlockedTool{}}
 	listed := erpMCPListedTools(tenantID, internbotAgentType, false, false)
 	simulated := map[string]bool{}
-	if complaintsOn && plan.Mode != agents.ModeSilent && personalZaloChatbotMasterEnabled(settings) {
+	if complaintsOn && personalZaloChatbotMasterEnabled(settings) {
 		for _, name := range internbotUsableTools(plan, listed, false, internbotSimulatedTool) {
 			simulated[name] = true
 			out.Simulated = append(out.Simulated, name)
@@ -201,7 +202,7 @@ func internbotPreviewOrderTools(plan agents.Plan, listed []erpMCPTool) []string 
 		if tool.resource != resourceOrderCreate && tool.resource != resourceOrderUpdate {
 			continue
 		}
-		if plan.Mode == agents.ModeAgent && !slices.ContainsFunc(plan.Selection.Candidates, func(agent agents.Agent) bool {
+		if !slices.ContainsFunc(plan.Selection.Candidates, func(agent agents.Agent) bool {
 			return agent.HasTool(tool.Name)
 		}) {
 			continue
@@ -214,7 +215,7 @@ func internbotPreviewOrderTools(plan agents.Plan, listed []erpMCPTool) []string 
 // internbotGuestAudience follows the guest draft (engine.RunPersonalZaloGuestDraft):
 // a knowledge preview token, no complaint permission, and a dry-run agent scope.
 func internbotGuestAudience(tenantID string, flow engine.LangflowConfig, plan agents.Plan) internbotAudience {
-	if plan.Mode == agents.ModeSilent {
+	if plan.Mode != agents.ModeAgent {
 		return internbotAudience{Status: internbotNoAgent, Tools: []string{}, Agents: []string{}}
 	}
 	if !plan.KeepGuestCandidates(false) {
@@ -232,7 +233,7 @@ func internbotGuestAudience(tenantID string, flow engine.LangflowConfig, plan ag
 // gives a public identity (preparePersonalZaloDirectGrant): the ERP token
 // when ERP is on, else a knowledge preview token.
 func internbotVerifiedAudience(tenantID string, settings map[string]models.AppSetting, flow engine.LangflowConfig, plan agents.Plan) internbotAudience {
-	if plan.Mode == agents.ModeSilent {
+	if plan.Mode != agents.ModeAgent {
 		return internbotAudience{Status: internbotNoAgent, Tools: []string{}, Agents: []string{}}
 	}
 	names := internbotAgentNames(plan)
@@ -253,19 +254,15 @@ func internbotVerifiedAudience(tenantID string, settings map[string]models.AppSe
 }
 
 // internbotUsableTools keeps the listed tools keep accepts that a Personal
-// Zalo customer turn may call: through each candidate agent's signed scope
-// when agents are on.
+// Zalo customer turn may call: through each candidate agent's signed scope.
 func internbotUsableTools(plan agents.Plan, listed []erpMCPTool, dryRun bool, keep func(string) bool) []string {
-	scopes := []engine.GroupPermissionContext{{AgentType: internbotAgentType, PersonalZalo: true, DryRun: dryRun}}
-	if plan.Mode == agents.ModeAgent {
-		scopes = scopes[:0]
-		for _, a := range plan.Selection.Candidates {
-			sel := plan.Selection
-			sel.Agent = a
-			p := engine.GroupPermissionContext{AgentType: internbotAgentType, PersonalZalo: true, DryRun: dryRun}
-			sel.ApplyTo(&p)
-			scopes = append(scopes, p)
-		}
+	var scopes []engine.GroupPermissionContext
+	for _, a := range plan.Selection.Candidates {
+		sel := plan.Selection
+		sel.Agent = a
+		p := engine.GroupPermissionContext{AgentType: internbotAgentType, PersonalZalo: true, DryRun: dryRun}
+		sel.ApplyTo(&p)
+		scopes = append(scopes, p)
 	}
 	allowed := map[string]bool{}
 	for i := range scopes {

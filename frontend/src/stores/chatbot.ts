@@ -2,8 +2,19 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import api from '../api'
 
+// A channel whose own bot switch is on: it stops and starts with AI Agents.
+export interface BotChannel {
+  id: string
+  name: string
+  channel_type: string
+  bot: 'chatbot' | 'internbot'
+}
+
+// The AI Agents switch (GET /chatbot/status), shared by every page that shows
+// or depends on it. While it is off no bot of the tenant works.
 export const useChatbotStore = defineStore('chatbot', () => {
   const activeByTenant = ref<Record<string, boolean>>({})
+  const channelsByTenant = ref<Record<string, BotChannel[]>>({})
   const loadingByTenant = ref<Record<string, boolean>>({})
   const errorByTenant = ref<Record<string, boolean>>({})
   const mutatingByTenant = ref<Record<string, boolean>>({})
@@ -17,7 +28,11 @@ export const useChatbotStore = defineStore('chatbot', () => {
   }
 
   function isActive(tenantId: string) {
-    return activeByTenant.value[tenantId] ?? true
+    return activeByTenant.value[tenantId] ?? false
+  }
+
+  function botChannels(tenantId: string) {
+    return channelsByTenant.value[tenantId] ?? []
   }
 
   function isLoading(tenantId: string) {
@@ -64,6 +79,7 @@ export const useChatbotStore = defineStore('chatbot', () => {
         const active = data?.active === true
         if (requestVersionByTenant.get(tenantId) === version) {
           commitActive(tenantId, active)
+          channelsByTenant.value[tenantId] = data?.channels ?? []
         }
         return active
       } catch {
@@ -125,6 +141,7 @@ export const useChatbotStore = defineStore('chatbot', () => {
     mutatingByTenant,
     isLoaded,
     isActive,
+    botChannels,
     isLoading,
     hasError,
     isMutating,

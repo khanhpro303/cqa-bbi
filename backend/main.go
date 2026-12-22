@@ -76,6 +76,9 @@ func main() {
 	if err := db.AutoMigrate(); err != nil {
 		log.Fatalf("Failed to run migrations: %v", err)
 	}
+	if err := agents.MigrateSingleSwitch(context.Background()); err != nil {
+		log.Fatalf("Failed to move tenants to the AI Agents switch: %v", err)
+	}
 	imageRetentionCtx, stopImageRetention := context.WithCancel(context.Background())
 	defer stopImageRetention()
 	go customercases.RunImageRetention(imageRetentionCtx)
