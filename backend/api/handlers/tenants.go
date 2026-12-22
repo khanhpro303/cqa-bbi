@@ -18,6 +18,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/recommend"
+	"github.com/vietbui/chat-quality-agent/tenantpath"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -28,9 +29,11 @@ type CreateTenantRequest struct {
 }
 
 type TenantResponse struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Slug          string `json:"slug"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Slug string `json:"slug"`
+	// Path is the first segment of the company's page addresses.
+	Path          string `json:"path"`
 	ChannelsCount int64  `json:"channels_count"`
 	JobsCount     int64  `json:"jobs_count"`
 	// The tenant list carries what its cards need to show the banners: the
@@ -80,6 +83,7 @@ func ListTenants(c *gin.Context) {
 			ID:             t.ID,
 			Name:           t.Name,
 			Slug:           t.Slug,
+			Path:           tenantpath.Of(t),
 			ChannelsCount:  channelsCount,
 			JobsCount:      jobsCount,
 			Banners:        banners[t.ID].Banners,
@@ -100,6 +104,11 @@ func CreateTenant(c *gin.Context) {
 
 	if !slugRegex.MatchString(req.Slug) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_slug", "details": "slug must be lowercase alphanumeric with hyphens"})
+		return
+	}
+
+	if !tenantpath.Usable(req.Slug) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "slug_reserved", "details": "slug is already an address of the app"})
 		return
 	}
 
@@ -145,6 +154,7 @@ func CreateTenant(c *gin.Context) {
 		ID:   tenant.ID,
 		Name: tenant.Name,
 		Slug: tenant.Slug,
+		Path: tenantpath.Of(tenant),
 	})
 }
 
@@ -165,6 +175,7 @@ func GetTenant(c *gin.Context) {
 		ID:            tenant.ID,
 		Name:          tenant.Name,
 		Slug:          tenant.Slug,
+		Path:          tenantpath.Of(tenant),
 		ChannelsCount: channelsCount,
 		JobsCount:     jobsCount,
 	})

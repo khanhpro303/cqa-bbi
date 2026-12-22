@@ -20,6 +20,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/reconciliation"
+	"github.com/vietbui/chat-quality-agent/tenantpath"
 	"gorm.io/gorm"
 )
 
@@ -713,7 +714,7 @@ func (rn *Runner) fail(job models.Job, run *models.JobRun, err error) (*models.J
 // JobLink is the job page address.
 func JobLink(job models.Job) string {
 	base := strings.TrimRight(notifications.AppBaseURL(job.TenantID), "/")
-	return fmt.Sprintf("%s/%s/jobs/%s", base, job.TenantID, job.ID)
+	return fmt.Sprintf("%s/%s/jobs/%s", base, tenantpath.For(job.TenantID), job.ID)
 }
 
 func reportText(s Summary, link string) string {

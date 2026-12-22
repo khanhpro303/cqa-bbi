@@ -422,6 +422,7 @@
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { clearTenantCache, permissionDeniedMsg, clearPermissionDeniedMsg } from '../router'
+import { rememberTenantPaths } from '../router/tenant-paths'
 import { useTheme, useDisplay } from 'vuetify'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
@@ -499,6 +500,7 @@ watch(tenantId, async (id) => {
     if (!tenants.value.length) {
       try {
         const { data } = await api.get('/tenants')
+        rememberTenantPaths(data)
         tenants.value = data
       } catch { /* ignore */ }
     }

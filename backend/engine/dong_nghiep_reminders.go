@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/notifications"
+	"github.com/vietbui/chat-quality-agent/tenantpath"
 )
 
 const (
@@ -332,10 +333,10 @@ func dongNghiepDocumentLinks(ctx context.Context, work models.CustomerCase, mana
 	if db.DB == nil {
 		return ""
 	}
-	base := strings.TrimRight(notifications.AppBaseURL(work.TenantID), "/")
+	base := strings.TrimRight(notifications.AppBaseURL(work.TenantID), "/") + "/" + url.PathEscape(tenantpath.For(work.TenantID))
 	if managed.DeliveryGroupID != "" {
 		query := url.Values{"tab": {"internal-work"}, "case": {work.ID}}
-		return fmt.Sprintf("Xem việc và tài liệu: %s/%s/chat-memory?%s", base, url.PathEscape(work.TenantID), query.Encode())
+		return fmt.Sprintf("Xem việc và tài liệu: %s/chat-memory?%s", base, query.Encode())
 	}
 	var attachments []models.InternalWorkAttachment
 	if db.DB.WithContext(ctx).Where("tenant_id = ? AND case_id = ?", work.TenantID, work.ID).
@@ -350,7 +351,7 @@ func dongNghiepDocumentLinks(ctx context.Context, work models.CustomerCase, mana
 			name = "Tệp đính kèm"
 		}
 		query := url.Values{"tab": {"internal-work"}, "case": {work.ID}, "attachment": {attachment.ID}}
-		fmt.Fprintf(&b, "\n• %s: %s/%s/chat-memory?%s", name, base, url.PathEscape(work.TenantID), query.Encode())
+		fmt.Fprintf(&b, "\n• %s: %s/chat-memory?%s", name, base, query.Encode())
 	}
 	return b.String()
 }

@@ -229,7 +229,7 @@ async function createTenant() {
   } catch (e: any) {
     snackbarColor.value = 'error'
     const err = e?.response?.data?.error
-    snackbarText.value = err === 'invalid_request' ? 'Vui lòng kiểm tra lại thông tin' : err === 'slug_already_exists' ? 'Slug đã tồn tại' : err || 'Lỗi tạo công ty'
+    snackbarText.value = err === 'invalid_request' ? 'Vui lòng kiểm tra lại thông tin' : err === 'slug_already_exists' ? 'Slug đã tồn tại' : err === 'slug_reserved' ? 'Slug này trùng đường dẫn của hệ thống, hãy chọn tên khác' : err || 'Lỗi tạo công ty'
     snackbar.value = true
   } finally {
     creating.value = false

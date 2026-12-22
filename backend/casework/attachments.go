@@ -12,6 +12,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/tenantpath"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
@@ -112,7 +113,7 @@ func AttachmentNotice(work models.CustomerCase, sources []models.WorkAttachmentS
 	if err != nil || link.Scheme != "https" || link.Hostname() == "" || link.User != nil || link.RawQuery != "" || link.Fragment != "" || strings.TrimRight(link.Path, "/") != "" {
 		return ""
 	}
-	link.Path = "/" + work.TenantID + "/chat-memory"
+	link.Path = "/" + tenantpath.For(work.TenantID) + "/chat-memory"
 	link.RawQuery = url.Values{
 		"tab": {"internal-work"}, "case": {work.ID}, "attachment": {attachmentID(work.ID, attachments[0])},
 	}.Encode()

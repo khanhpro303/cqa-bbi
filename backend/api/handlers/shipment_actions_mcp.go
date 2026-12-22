@@ -16,6 +16,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/orderactions"
+	"github.com/vietbui/chat-quality-agent/tenantpath"
 )
 
 // Staff shipment tools: assign_shipment gives an imported parcel its
@@ -254,7 +255,7 @@ func handleShipmentStaffTool(ctx context.Context, tenantID string, permissions *
 			return result(gin.H{"error": "app_url_missing", "message": "Chưa cấu hình địa chỉ web của ứng dụng (Cài đặt > app_url), nên chưa tạo được link."}, true)
 		}
 		writeAuditLog(tenantID, permissions, agents.ToolDraftShipment, "draft", nil, draft.OrderReference, http.StatusOK, 1, "")
-		return result(gin.H{"status": "success", "link": dropship.DraftLink(base, tenantID, draft),
+		return result(gin.H{"status": "success", "link": dropship.DraftLink(base, tenantpath.For(tenantID), draft),
 			"message": "Đã soạn sẵn. Gửi link cho nhân viên: mở link, kiểm tra thông tin, chọn giá cước rồi bấm Tạo vận đơn. Vận đơn chưa được tạo."}, false)
 	}
 	return result(gin.H{"error": "tool_not_found"}, true)

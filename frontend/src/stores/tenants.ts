@@ -1,12 +1,15 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import api from '../api'
+import { rememberTenantPaths } from '../router/tenant-paths'
 import type { TenantBanner } from '../components/dashboard/banners'
 
 export interface Tenant {
   id: string
   name: string
   slug: string
+  /** First segment of the company's page addresses, chosen by the backend. */
+  path?: string
   channels_count?: number
   jobs_count?: number
   /** Saved banner crop: JSON array of percentages, e.g. "[50,30,70]". */
@@ -22,11 +25,13 @@ export const useTenantStore = defineStore('tenants', () => {
 
   async function fetchTenants() {
     const { data } = await api.get('/tenants')
+    rememberTenantPaths(data)
     tenants.value = data
   }
 
   async function createTenant(name: string, slug: string) {
     const { data } = await api.post('/tenants', { name, slug })
+    rememberTenantPaths([data])
     tenants.value.push(data)
     return data
   }
