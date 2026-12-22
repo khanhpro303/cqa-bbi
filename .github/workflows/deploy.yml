@@ -80,6 +80,10 @@ jobs:
           CGO_ENABLED=0 go build -o /tmp/cqa-server .
       - name: Test and build frontend
         working-directory: frontend
+        env:
+          # Same limit as the Dockerfile build: the type check no longer fits
+          # in Node's default heap.
+          NODE_OPTIONS: --max-old-space-size=4096
         run: |
           npm ci
           npx vitest run
