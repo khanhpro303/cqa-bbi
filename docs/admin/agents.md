@@ -82,7 +82,7 @@ Mỗi lượt chatbot Zalo OA ghi mã agent đã trả lời vào nhật ký chi
 | Hướng dẫn khiếu nại và mọi prompt khiếu nại của Zalo cá nhân | `complaint_record` |
 | Chuyển người khi bot không có căn cứ, trợ lý nhóm, lời dặn hồ sơ khách, lời dặn chat riêng / phiên chưa có quyền ERP / chuyển nhân viên / Internbot của Zalo cá nhân | mọi agent (không gắn công cụ) |
 
-  **Khách chưa xác thực** trên Zalo OA, Zalo cá nhân (kể cả bản nháp Internbot) và ô thử tài liệu đọc cùng một khung (`Plan.GuestPrompt`): quy tắc dành cho khách chưa xác thực → prompt của agent → quy tắc trả lời dùng chung và quy tắc do người quản lý viết (mục Zalo cá nhân chỉ nối trên Zalo cá nhân) → phần riêng của kênh. Phần riêng của Zalo OA là bàn giao, chờ nhân viên, tin được trích dẫn, trả lời dựa trên tài liệu, trí nhớ chat. Phần riêng của Zalo cá nhân là bàn giao (hoặc lời dặn soạn nháp), tin gần đây, chờ nhân viên, trả lời dựa trên tài liệu, khiếu nại, trí nhớ chat.
+  **Khách chưa xác thực** trên Zalo OA, Zalo cá nhân (kể cả bản nháp Internbot) và ô thử tài liệu đọc cùng một khung (`Plan.GuestPrompt`): quy tắc dành cho khách chưa xác thực → câu dẫn giữ mọi phần sau trong giới hạn đó → prompt của agent → quy tắc trả lời dùng chung và quy tắc do người quản lý viết (mục Zalo cá nhân chỉ nối trên Zalo cá nhân) → phần riêng của kênh. Phần riêng của Zalo OA là bàn giao, chờ nhân viên, tin được trích dẫn, trả lời dựa trên tài liệu, trí nhớ chat. Phần riêng của Zalo cá nhân là bàn giao (hoặc lời dặn soạn nháp), tin gần đây, chờ nhân viên, trả lời dựa trên tài liệu, khiếu nại, trí nhớ chat.
 
   **Quy tắc đi theo quyền đã ký** (`Plan.ForGrant`): lượt bị thu hẹp quyền (khách chưa xác thực, nhóm Zalo cá nhân chưa gắn khách, nhóm nội bộ trên Zalo OA) chỉ đọc quy tắc gắn với công cụ mà lượt đó được ký. Các lượt này không đọc được cẩm nang nên quy tắc được nối thẳng vào prompt, không có mục lục cẩm nang. Thường chỉ có `search_knowledge`; kênh Zalo cá nhân bật tiếp nhận khiếu nại có thêm `complaint_record` cho khách nhắn riêng. Trên Zalo OA, kênh chưa bật chuyển câu hỏi cho nhân viên có thêm câu dặn bot không hứa chuyển (`GuestNoHandoverGuide`). Quy tắc không gắn công cụ áp dụng cho cả khách lạ: quy tắc chỉ dành cho đại lý thì ghi rõ điều đó trong nội dung hoặc gắn công cụ tương ứng.
 
@@ -99,7 +99,7 @@ Mỗi agent chọn **runtime**: `langflow` (mặc định, chạy trên flow Lan
 - **Phần còn lại của lượt chat giữ nguyên**: xử lý `[RICH_MESSAGE_SENT]`, chuyển người hỗ trợ, ảnh tài liệu/sản phẩm, bỏ mã case, ghi chi phí AI (token cộng dồn mọi lần gọi model trong lượt, tính theo model thật của agent).
 - **Thời gian**: một lượt native (mọi lần gọi model và công cụ, kể cả thử lại) tối đa 2 phút.
 - **Lỗi**: thiếu khoá API, mã model sai, khoá bị từ chối thì bot trả lời câu "chưa trả lời được" ngay, không thử lại; lỗi tạm thời (quá tải, mạng) thì thử lại như với Langflow.
-- **Phạm vi**: runtime native chạy cho Zalo OA (chat riêng và nhóm). Trên Zalo cá nhân, trí nhớ hội thoại vẫn nằm trong Langflow (lịch sử chat chỉ được nhập về sau vài phút), nên agent native ở đó vẫn trả lời qua flow Langflow của tầng với prompt và công cụ của agent.
+- **Phạm vi**: runtime native chạy cho Zalo OA và Zalo cá nhân (chat riêng, nhóm và bản nháp Internbot). Trên Zalo cá nhân, tin gần đây nằm trong prompt, còn các lượt hỏi đáp của phiên do backend giữ.
 
 ## Nạp hướng dẫn nghiệp vụ theo yêu cầu
 
@@ -249,8 +249,7 @@ Lỗi kiểm tra trả `400 {"error":"invalid_agent","field":...,"message":...}`
 
 ## Giới hạn hiện tại
 
-- Agent `native` trên Zalo cá nhân vẫn chạy qua flow Langflow của tầng (xem Runtime native).
-- Nhóm chat trên Zalo cá nhân chạy không có token quyền ERP (như trước), nên ở đó agent đổi prompt và flow nhưng danh sách công cụ không được máy chủ MCP lọc theo agent.
+- Nhóm chat trên Zalo cá nhân chưa gắn khách không có quyền ERP: lượt đó được ký chỉ với `search_knowledge`.
 - Zalo cá nhân: Bộ điều phối chỉ đọc tin mới (lịch sử ở Langflow), và lượt chatbot Zalo cá nhân chưa ghi chi phí AI nên chưa có trong biểu đồ theo agent.
 - Agent chưa tự chuyển lượt giữa câu trả lời (không có mã chuyển agent trong câu trả lời); việc đổi agent do Bộ điều phối làm trước khi trả lời.
 - Các nút bấm trong tin nhắn bot đã gửi (chọn mẫu, xem tồn) vẫn được backend trả lời như trước, kể cả khi agent hiện tại không có công cụ sản phẩm.

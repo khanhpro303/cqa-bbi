@@ -397,8 +397,8 @@ Nếu lượt làm thay đổi yêu cầu, thêm dữ kiện, tăng mức ưu ti
 	{
 		Key:          PromptPZGuestChannelLead,
 		Group:        "personal_zalo",
-		Title:        "Khách chưa xác thực: câu dẫn quy tắc dùng chung",
-		Description:  "Khách chưa xác thực trên Zalo OA và Zalo cá nhân (kể cả bản nháp Internbot): đặt sau prompt của agent, trước quy tắc trả lời dùng chung và hướng dẫn của kênh, để các quy tắc đó chỉ áp dụng trong giới hạn dành cho khách chưa xác thực.",
+		Title:        "Khách chưa xác thực: câu dẫn trước prompt của agent",
+		Description:  "Khách chưa xác thực trên Zalo OA và Zalo cá nhân (kể cả bản nháp Internbot): đặt trước prompt của agent, quy tắc trả lời dùng chung và hướng dẫn của kênh, để tất cả chỉ áp dụng trong giới hạn dành cho khách chưa xác thực.",
 		Instructions: `Hướng dẫn của kênh, áp dụng trong phạm vi các quy tắc dành cho khách chưa xác thực ở trên:`,
 	},
 	{

@@ -224,7 +224,7 @@ func TestGuestPromptSharesTheReplyRules(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got := tc.plan.GuestPrompt(guestGrant(tc.plan, false), false)
 			shared := engine.TaskPromptText("t", engine.PromptZaloFollowUp) + "\n" + engine.TaskPromptText("t", engine.PromptZaloClosingEnding)
-			if want := tc.plan.BasePrompt() + "\n\n" + lead + "\n" + shared; got != want {
+			if want := lead + "\n" + tc.plan.BasePrompt() + "\n\n" + shared; got != want {
 				t.Fatalf("guest prompt = %q\nwant %q", got, want)
 			}
 			if personal := tc.plan.GuestPrompt(guestGrant(tc.plan, true), false); personal != got {
@@ -235,7 +235,7 @@ func TestGuestPromptSharesTheReplyRules(t *testing.T) {
 					t.Errorf("guest prompt has %s, about tools the guest does not have", key)
 				}
 			}
-			if strings.Contains(strings.TrimPrefix(got, tc.plan.BasePrompt()), "doi-tra") {
+			if strings.Contains(got, "doi-tra") {
 				t.Error("guest prompt lists a guide the guest cannot read")
 			}
 		})

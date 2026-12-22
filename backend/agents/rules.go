@@ -476,15 +476,14 @@ func (p Plan) GuestKnowledgeRules() engine.GuestKnowledgeRules {
 // GuestPrompt is what the answering agent adds to the guest rules
 // (engine.PromptGuestKnowledge) on the turn of an unverified guest signed
 // with g: its own prompt, then the shared reply rules every chat reads
-// (ReplyGuideParts), led by the line that keeps them inside the guest rules
-// above. Zalo OA, personal Zalo (live and Internbot drafts) and the document
-// test console all build a guest turn here; each channel adds its own blocks
-// after it.
+// (ReplyGuideParts), led by the line that keeps all of it inside the guest
+// rules above. Zalo OA, personal Zalo (live and Internbot drafts) and the
+// document test console all build a guest turn here; each channel adds its own
+// blocks after it.
 func (p Plan) GuestPrompt(g *engine.GroupPermissionContext, allowQuiet bool) string {
-	guide := p.ForGrant(g).ReplyGuide(g.TenantID, allowQuiet, g.PersonalZalo)
-	if guide == "" {
-		return p.BasePrompt()
+	prompt := joinGuide(p.BasePrompt(), p.ForGrant(g).ReplyGuide(g.TenantID, allowQuiet, g.PersonalZalo))
+	if prompt == "" {
+		return ""
 	}
-	lead := strings.TrimSpace(engine.TaskPromptText(g.TenantID, engine.PromptPZGuestChannelLead))
-	return strings.TrimSpace(p.BasePrompt() + "\n\n" + strings.TrimSpace(lead+"\n"+guide))
+	return strings.TrimSpace(engine.TaskPromptText(g.TenantID, engine.PromptPZGuestChannelLead)) + "\n" + prompt
 }

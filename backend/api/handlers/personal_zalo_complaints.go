@@ -149,25 +149,23 @@ func restrictPersonalZaloGuestTools(p *engine.GroupPermissionContext) {
 	}
 }
 
-// personalZaloGuestScope signs what an unverified sender's turn may use:
-// public documents and, on a turn that takes complaints, complaint_record
-// (simulated for an Internbot draft).
-func personalZaloGuestScope(ctx context.Context, cfg *config.Config, req personalZaloChatbotRequest, plan agents.Plan, complaints, draft bool) (p engine.GroupPermissionContext, permission string, err error) {
+// personalZaloGuestGrant is what an unverified sender's turn may use: public
+// documents and, on a turn that takes complaints, complaint_record (simulated
+// for an Internbot draft).
+func personalZaloGuestGrant(ctx context.Context, req personalZaloChatbotRequest, plan agents.Plan, complaints, draft bool) engine.GroupPermissionContext {
 	if !complaints {
 		// A knowledge-only guest turn may carry a specialist scope, but it
 		// must never gain a write tool from that agent.
-		p, permission, _, err = personalZaloAgentScope(cfg, req, "public", plan, true)
-		return p, permission, err
+		return personalZaloDocumentGrant(req, "public", plan, true)
 	}
-	p = engine.GroupPermissionContext{
+	p := engine.GroupPermissionContext{
 		TenantID: req.TenantID, ChannelID: req.ChannelID, ZaloUserID: req.SenderID, AgentType: "public",
 		PersonalZalo: true, Simulate: draft,
 	}
 	attachPersonalZaloComplaintGrant(ctx, &p, req)
 	plan.Sign(&p)
 	restrictPersonalZaloGuestTools(&p)
-	permission, err = engine.SignPermissionToken(p, cfg.EncryptionKey)
-	return p, permission, err
+	return p
 }
 
 func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, state customercases.ComplaintTurn, reply, staffAction string, forceHandover, staffGroup, arrivalAnswered bool,

@@ -163,14 +163,10 @@ func (ai personalZaloAI) routeDraftAgent(ctx context.Context, channel models.Cha
 	return routePersonalZaloAgent(ctx, ai.cfg, req, plan, minutes)
 }
 
-// personalZaloAgentScope signs the selected specialist's document grant
-// for guest and fallback turns without a verified ERP identity. p is the
-// grant as signed, for the prompt to follow (agents.Plan.ForGrant).
-func personalZaloAgentScope(cfg *config.Config, req personalZaloChatbotRequest, agentType string, plan agents.Plan, dryRun bool) (p engine.GroupPermissionContext, permission, agentToken string, err error) {
-	if cfg == nil || cfg.EncryptionKey == "" {
-		return p, "", "", errors.New("specialist permission signing is unavailable")
-	}
-	p = engine.GroupPermissionContext{
+// personalZaloDocumentGrant is the selected specialist's document grant for
+// guest and fallback turns without a verified ERP identity.
+func personalZaloDocumentGrant(req personalZaloChatbotRequest, agentType string, plan agents.Plan, dryRun bool) engine.GroupPermissionContext {
+	p := engine.GroupPermissionContext{
 		TenantID: req.TenantID, ChannelID: req.ChannelID, ZaloUserID: req.SenderID,
 		AgentType: agentType, PersonalZalo: true, DryRun: dryRun,
 	}
@@ -179,6 +175,17 @@ func personalZaloAgentScope(cfg *config.Config, req personalZaloChatbotRequest, 
 		p.GroupChat, p.ZaloGroupID = true, req.ThreadID
 	}
 	p.RestrictToKnowledge()
+	return p
+}
+
+// personalZaloAgentScope signs personalZaloDocumentGrant with the agent token
+// that goes with it. p is the grant as signed, for the prompt to follow
+// (agents.Plan.ForGrant).
+func personalZaloAgentScope(cfg *config.Config, req personalZaloChatbotRequest, agentType string, plan agents.Plan, dryRun bool) (p engine.GroupPermissionContext, permission, agentToken string, err error) {
+	if cfg == nil || cfg.EncryptionKey == "" {
+		return p, "", "", errors.New("specialist permission signing is unavailable")
+	}
+	p = personalZaloDocumentGrant(req, agentType, plan, dryRun)
 	permission, err = engine.SignPermissionToken(p, cfg.EncryptionKey)
 	if err != nil {
 		return p, "", "", err
@@ -275,14 +282,17 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 
 	switch {
 	case options.guest:
-		signed, permission, err := personalZaloGuestScope(ctx, ai.cfg, req, plan, complaints, options.draft)
+		// flowCtx: what this turn reads before the model answers must not use
+		// up the time kept for telling staff.
+		signed := personalZaloGuestGrant(flowCtx, req, plan, complaints, options.draft)
+		permission, err := engine.SignPermissionToken(signed, ai.cfg.EncryptionKey)
 		if err != nil {
 			result.settingsError = true
 			return result, err
 		}
 		complaintGuide := ""
 		if complaints {
-			complaintGuide = personalZaloComplaintGuide(ctx, req, "")
+			complaintGuide = personalZaloComplaintGuide(flowCtx, req, "")
 		}
 		channelGuide := handoverGuide
 		if options.draft {

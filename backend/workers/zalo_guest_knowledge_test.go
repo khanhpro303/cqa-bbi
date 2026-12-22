@@ -531,14 +531,14 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	t.Run("five-day native reply updates durable work without another handoff", runDurableWork)
 }
 
-// The guest rules open the prompt, the shared reply rules follow the agent's
-// own prompt, and the channel's handover and the evidence rules come last.
+// The guest rules open the prompt, the line that keeps the rest inside them
+// leads the agent's own prompt and the shared reply rules, and the channel's handover and the evidence rules come last.
 func assertGuestPromptOrder(t *testing.T, prompt string, handover bool) {
 	t.Helper()
 	blocks := []string{
 		engine.TaskPromptText("tenant", engine.PromptGuestKnowledge),
-		"Tư vấn bảo hành.",
 		engine.TaskPromptText("tenant", engine.PromptPZGuestChannelLead),
+		"Tư vấn bảo hành.",
 		engine.TaskPromptText("tenant", engine.PromptZaloFollowUp),
 		engine.TaskPromptText("tenant", engine.PromptZaloClosingEnding),
 	}

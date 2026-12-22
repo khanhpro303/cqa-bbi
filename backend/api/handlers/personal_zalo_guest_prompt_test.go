@@ -88,25 +88,25 @@ func TestPersonalZaloUnverifiedTurnsReadTheSharedPrompt(t *testing.T) {
 	}{
 		{
 			name: "live guest", options: personalZaloAIOptions{guest: true, canHandover: true, memory: "Khách từng hỏi mũ."},
-			opens:   []string{text(engine.PromptGuestKnowledge), persona, role, lead},
+			opens:   []string{text(engine.PromptGuestKnowledge), lead, persona, role},
 			channel: []string{text(engine.PromptPZHandover), conversation, engine.KnowledgeGrounding("tenant"), "Khách từng hỏi mũ."},
 			tools:   []string{"search_knowledge"},
 		},
 		{
 			name: "live guest with complaints", options: personalZaloAIOptions{guest: true, canHandover: true, complaint: true},
-			opens:   []string{text(engine.PromptGuestKnowledge), persona, role, lead},
+			opens:   []string{text(engine.PromptGuestKnowledge), lead, persona, role},
 			channel: []string{text(engine.PromptPZHandover), conversation, engine.KnowledgeGrounding("tenant"), text(engine.PromptPZGuestComplaint)},
 			tools:   []string{agents.ToolComplaintRecord, "search_knowledge"},
 		},
 		{
 			name: "guest draft", options: personalZaloAIOptions{guest: true, draft: true, memory: "Khách từng hỏi mũ."},
-			opens:   []string{text(engine.PromptGuestKnowledge), persona, role, lead},
+			opens:   []string{text(engine.PromptGuestKnowledge), lead, persona, role},
 			channel: []string{text(engine.PromptPZInternbotDraft), conversation, engine.KnowledgeGrounding("tenant"), "Khách từng hỏi mũ."},
 			tools:   []string{"search_knowledge"},
 		},
 		{
 			name: "guest draft with complaints", options: personalZaloAIOptions{guest: true, draft: true, complaint: true},
-			opens:   []string{text(engine.PromptGuestKnowledge), persona, role, lead},
+			opens:   []string{text(engine.PromptGuestKnowledge), lead, persona, role},
 			channel: []string{text(engine.PromptPZInternbotDraft), conversation, engine.KnowledgeGrounding("tenant"), text(engine.PromptPZGuestComplaint)},
 			tools:   []string{agents.ToolComplaintRecord, "search_knowledge"},
 		},
@@ -223,5 +223,86 @@ func TestPersonalZaloGuestDraftRunsOnTheAgentThatAnswersGuests(t *testing.T) {
 	if len(sent.Tools) != 1 || sent.Tools[0].Name != "search_knowledge" ||
 		!strings.Contains(sent.System, docs.SystemPrompt) || strings.Contains(sent.System, debt.SystemPrompt) {
 		t.Fatalf("draft ran with tools %+v and prompt %q", sent.Tools, sent.System)
+	}
+}
+
+// The grant of an unverified sender: documents only as a dry run, and on a
+// turn that takes complaints complaint_record for that turn, simulated for an
+// Internbot draft. No other tool of the agent and no guide.
+func TestPersonalZaloGuestGrant(t *testing.T) {
+	savedDB, savedRedis := db.DB, db.RedisClient
+	db.DB, db.RedisClient = nil, nil
+	t.Cleanup(func() { db.DB, db.RedisClient = savedDB, savedRedis })
+	docs := []string{"search_knowledge"}
+	for _, tc := range []struct {
+		name              string
+		tools             []string
+		complaints, draft bool
+		group             bool
+		want              []string
+	}{
+		{name: "live", tools: []string{"search_knowledge", "lookup_debt", agents.ToolComplaintRecord}, want: docs},
+		{name: "draft", tools: []string{"search_knowledge", "lookup_debt", agents.ToolComplaintRecord}, draft: true, want: docs},
+		{name: "draft in a group", tools: []string{"search_knowledge"}, draft: true, group: true, want: docs},
+		{name: "live complaint", tools: []string{"search_knowledge", "lookup_debt", agents.ToolComplaintRecord}, complaints: true, want: []string{"search_knowledge", agents.ToolComplaintRecord}},
+		{name: "draft complaint", tools: []string{"search_knowledge", agents.ToolComplaintRecord}, complaints: true, draft: true, want: []string{"search_knowledge", agents.ToolComplaintRecord}},
+		{name: "complaint-only agent", tools: []string{"lookup_debt", agents.ToolComplaintRecord}, complaints: true, want: []string{agents.ToolComplaintRecord}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := nativePlan(tc.tools...)
+			plan.Selection.Agent.ID, plan.Selection.Agent.KnowledgeTags = "kho-id", []string{"bảo hành"}
+			req := personalZaloChatbotRequest{TenantID: "tenant", ChannelID: "channel", ThreadType: personalZaloThreadUser,
+				ThreadID: "guest-1", SenderID: "guest-1", MessageID: "m1", Text: "Mũ bị nứt"}
+			if tc.group {
+				req.ThreadType, req.ThreadID = personalZaloThreadGroup, "group-1"
+			}
+			p := personalZaloGuestGrant(context.Background(), req, plan, tc.complaints, tc.draft)
+			if p.TenantID != "tenant" || p.ChannelID != "channel" || p.ZaloUserID != "guest-1" || p.AgentType != agents.TierPublic ||
+				!p.PersonalZalo || p.AgentKey != "kho" || p.AgentGuideID != "" || p.CustomerCode != "" || len(p.Groups) != 0 ||
+				!slices.Equal(p.KnowledgeTags, []string{"bảo hành"}) || !slices.Equal(p.AgentTools, tc.want) {
+				t.Errorf("grant = %+v", p)
+			}
+			if p.Complaints != tc.complaints || p.DryRun == tc.complaints || p.Simulate != (tc.complaints && tc.draft) ||
+				(p.ComplaintTurnID != "") != tc.complaints || p.GroupChat != tc.group || (p.ZaloGroupID != "") != tc.group {
+				t.Errorf("complaint and group fields = %+v", p)
+			}
+		})
+	}
+}
+
+// A guest complaint turn keeps time after the model to recheck the channel and
+// tell staff: what it reads for the prompt runs on the flow's own deadline.
+func TestPersonalZaloGuestComplaintReadsOnTheFlowDeadline(t *testing.T) {
+	t.Setenv("JWT_SECRET", stockFixtureSigningKey)
+	t.Setenv("ENCRYPTION_KEY", stockFixtureSigningKey)
+	t.Setenv("DB_PASSWORD", "fixture")
+	serveTenantSectionRules(t, "tenant", nil)
+	type flowKey struct{}
+	reads := 0
+	if err := db.DB.Callback().Query().After("gorm:query").Register("test:case-context", func(tx *gorm.DB) {
+		if tx.Statement.Table != (models.CustomerCase{}).TableName() {
+			return
+		}
+		reads++
+		if tx.Statement.Context.Value(flowKey{}) == nil {
+			t.Errorf("read outside the flow's deadline: %s", tx.Statement.SQL.String())
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	installNativeRuntime(t, &answerModel{})
+	plan := nativePlan("search_knowledge", agents.ToolComplaintRecord)
+	req := personalZaloChatbotRequest{
+		TenantID: "tenant", ChannelID: "channel", ThreadType: personalZaloThreadUser, ThreadID: "guest-1",
+		SenderID: "guest-1", MessageID: "m1", Text: "Mũ bị nứt",
+	}
+	if _, err := newPersonalZaloAI(&config.Config{EncryptionKey: stockFixtureSigningKey}).generate(
+		context.Background(), context.WithValue(context.Background(), flowKey{}, true),
+		models.Channel{ID: "channel", TenantID: "tenant"}, req, map[string]models.AppSetting{},
+		personalZaloAIOptions{scope: "pz-scope", plan: plan, guest: true, complaint: true}); err != nil {
+		t.Fatal(err)
+	}
+	if reads == 0 {
+		t.Fatal("the turn read no open complaints")
 	}
 }
