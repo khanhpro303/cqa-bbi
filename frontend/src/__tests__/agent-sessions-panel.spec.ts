@@ -82,7 +82,7 @@ function page(sessions: AgentSession[], next: unknown = null) {
   return { data: { sessions, next, sources: [{ key: 'chat' }, { key: 'console' }, { key: 'browser', can_create: true }] } }
 }
 
-const mountOptions = { props: { tenantId: 'tenant-1', agents: [agent] as any[], canEdit: true }, global }
+const mountOptions = { props: { tenantId: 'tenant-1', agents: [agent] as any[], canEdit: true, canReview: true }, global }
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -304,7 +304,7 @@ describe('Agent sessions panel', () => {
     await flushPromises()
     const vm = wrapper.vm as any
 
-    vm.startSelect()
+    vm.startSelect('delete')
     await flushPromises()
     await wrapper.find('[data-testid="session-run:live"]').trigger('click')
     expect(vm.selected).toEqual([])
@@ -324,38 +324,51 @@ describe('Agent sessions panel', () => {
   })
 
   it('sends the picked sessions to the AI review and opens one it cites', async () => {
-    const done = session({ id: 'run:done', deletable: true })
-    const done2 = session({ id: 'run:done2', deletable: true })
-    mocks.get.mockResolvedValue(page([done, done2]))
+    // Seen but not the viewer's to delete: it can still be reviewed.
+    const first = session({ id: 'run:first', deletable: false })
+    const second = session({ id: 'run:second', deletable: true })
+    const live = session({ id: 'run:live', status: 'running' })
+    mocks.get.mockResolvedValue(page([first, live, browserSession]))
     const wrapper = shallowMount(AgentSessionsPanel, mountOptions)
     await flushPromises()
     const vm = wrapper.vm as any
     await wrapper.find('[data-testid="sessions-review-mode"]').trigger('click')
-    expect(vm.selecting).toBe(true)
-    vm.askReview([])
-    expect(vm.reviewDialog).toBe(false)
-    vm.askReview(Array.from({ length: 11 }, () => done))
-    expect(vm.reviewDialog).toBe(false)
-    vm.selectAll()
+    expect(wrapper.find('[data-testid="sessions-delete-selected"]').exists()).toBe(false)
+    await wrapper.find('[data-testid="session-run:live"]').trigger('click')
+    await wrapper.find('[data-testid="session-browser:task-1"]').trigger('click')
+    expect(vm.selected).toEqual([])
+    await wrapper.find('[data-testid="session-run:first"]').trigger('click')
+
+    // A search takes the first pick off the list; it stays picked.
+    mocks.get.mockResolvedValue(page([second]))
+    vm.filters.q = 'second'
+    await vi.advanceTimersByTimeAsync(400)
     await flushPromises()
+    await wrapper.find('[data-testid="session-run:second"]').trigger('click')
     await wrapper.find('[data-testid="sessions-review-selected"]').trigger('click')
     const dialog = wrapper.findComponent(SessionReviewDialog)
     expect(dialog.props('modelValue')).toBe(true)
-    expect((dialog.props('sessions') as AgentSession[]).map(row => row.id)).toEqual(['run:done', 'run:done2'])
+    expect((dialog.props('sessions') as AgentSession[]).map(row => row.id)).toEqual(['run:first', 'run:second'])
 
-    mocks.get.mockResolvedValue({ data: { session: done2, events: [] } })
-    dialog.vm.$emit('open', 'run:done2')
+    mocks.get.mockResolvedValue({ data: { session: second, events: [] } })
+    dialog.vm.$emit('open', 'run:second')
     await flushPromises()
     expect(vm.selecting).toBe(false)
-    expect(vm.selectedId).toBe('run:done2')
+    expect(vm.selectedId).toBe('run:second')
+
+    vm.reviewDialog = false
+    vm.askReview([])
+    vm.askReview(Array.from({ length: 11 }, () => first))
+    expect(vm.reviewDialog).toBe(false)
     wrapper.unmount()
 
-    mocks.get.mockResolvedValue(page([done]))
-    const reader = shallowMount(AgentSessionsPanel, { props: { ...mountOptions.props, canEdit: false }, global })
+    // Without the right to read the AI Engine rules there is no review.
+    mocks.get.mockResolvedValue(page([first]))
+    const editor = shallowMount(AgentSessionsPanel, { props: { ...mountOptions.props, canReview: false }, global })
     await flushPromises()
-    expect(reader.find('[data-testid="sessions-review-mode"]').exists()).toBe(false)
-    expect(reader.findComponent(SessionReviewDialog).exists()).toBe(false)
-    reader.unmount()
+    expect(editor.find('[data-testid="sessions-review-mode"]').exists()).toBe(false)
+    expect(editor.findComponent(SessionReviewDialog).exists()).toBe(false)
+    editor.unmount()
   })
 
   it('deletes the open session from its detail and closes it', async () => {

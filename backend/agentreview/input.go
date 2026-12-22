@@ -1,14 +1,12 @@
 package agentreview
 
 import (
-	"context"
 	"encoding/json"
 	"slices"
 	"strings"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
-	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 // What the AI reads, in characters. The shares keep a review of ten long
@@ -20,29 +18,37 @@ const (
 	minStepRunes    = 200
 	maxSteps        = 60
 	allStepRunes    = 60000 // shared by every run
-	allGuideRunes   = 40000 // shared by every agent
-	maxRoleRunes    = 6000
+	maxPartRunes    = 5000
+	minPartRunes    = 300
+	allPartRunes    = 60000 // shared by every agent
 	maxToolRunes    = 200
-	maxBuiltinRunes = 1200
 )
 
-type agentInput struct {
-	Name     string       `json:"name"`
-	Audience string       `json:"audience,omitempty"`
-	Role     string       `json:"role,omitempty"`
-	Tools    []string     `json:"tools"`
-	Guides   []guideInput `json:"guides,omitempty"`
+// Setup is what an agent is given today: its tools and the blocks of its
+// prompt with the guides it can read, as the agent editor's prompt preview
+// lists them. The caller builds it with that same preview, so a review never
+// has its own idea of which rule reaches which agent.
+type Setup struct {
+	Name     string
+	Audience string
+	Tools    []string
+	Parts    []agents.PromptPart
 }
 
-type guideInput struct {
-	Topic string `json:"topic"`
-	Text  string `json:"text"`
+type setupInput struct {
+	ID       string      `json:"id"`
+	Name     string      `json:"name"`
+	Audience string      `json:"audience,omitempty"`
+	Tools    []string    `json:"tools"`
+	Parts    []partInput `json:"parts"`
 }
 
-type ruleInput struct {
-	Title string   `json:"title"`
-	Text  string   `json:"text"`
-	Tools []string `json:"tools,omitempty"`
+type partInput struct {
+	Title  string   `json:"title"`
+	Source string   `json:"source"`
+	When   string   `json:"when,omitempty"`
+	Tools  []string `json:"tools,omitempty"`
+	Text   string   `json:"text"`
 }
 
 type toolInput struct {
@@ -53,6 +59,7 @@ type toolInput struct {
 type runInput struct {
 	ID         string      `json:"id"`
 	Agent      string      `json:"agent"`
+	Setup      string      `json:"setup,omitempty"`
 	Channel    string      `json:"channel,omitempty"`
 	Asker      string      `json:"asker,omitempty"`
 	Status     string      `json:"status"`
@@ -74,93 +81,46 @@ type stepInput struct {
 	Text   string `json:"text,omitempty"`
 }
 
-// reviewInput is the JSON the AI reads: the runs and what their agents were
-// given. It reads settings only; in particular it does not go through
-// Plan.Guides, which can start a new tool mapping in the background.
-func reviewInput(ctx context.Context, tenantID string, runs []Run, hide masker) (string, error) {
+// reviewInput is the JSON the AI reads: the runs, and what their agents are
+// given today.
+func reviewInput(tenantID string, runs []Run, hide masker) (string, error) {
 	var in struct {
-		Agents []agentInput `json:"agents"`
-		Rules  []ruleInput  `json:"rules"`
+		Setups []setupInput `json:"setups"`
 		Tools  []toolInput  `json:"tools"`
 		Runs   []runInput   `json:"runs"`
 	}
-	in.Agents, in.Rules = []agentInput{}, []ruleInput{}
-	var used []agents.Agent
-	seen := map[string]bool{}
-	for _, run := range runs {
-		id := run.Session.Agent.ID
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		a, ok, err := agentOf(ctx, tenantID, id)
-		if err != nil {
-			return "", err
-		}
-		if ok {
-			used = append(used, a)
-		}
-	}
-	for _, a := range used {
-		in.Agents = append(in.Agents, describeAgent(a, allGuideRunes/len(used)))
-	}
-	rules, err := rulesInForce(ctx, tenantID, used)
-	if err != nil {
-		return "", err
-	}
-	in.Rules = append(in.Rules, rules...)
+	in.Setups = []setupInput{}
 	in.Tools = describeTools(tenantID)
+	var setups []*Setup
 	for i, run := range runs {
-		in.Runs = append(in.Runs, describeRun(runCode(i), run, allStepRunes/len(runs), hide))
+		out := describeRun(runCode(i), run, allStepRunes/len(runs), hide)
+		if run.Setup != nil {
+			at := slices.Index(setups, run.Setup)
+			if at < 0 {
+				at, setups = len(setups), append(setups, run.Setup)
+			}
+			out.Setup = setupCode(at)
+		}
+		in.Runs = append(in.Runs, out)
+	}
+	for i, setup := range setups {
+		in.Setups = append(in.Setups, describeSetup(setupCode(i), *setup, allPartRunes/len(setups), hide))
 	}
 	// json.Marshal escapes < and >, so no text can pose as markup.
 	raw, err := json.Marshal(in)
 	return string(raw), err
 }
 
-func describeAgent(a agents.Agent, guideRunes int) agentInput {
-	out := agentInput{Name: a.Name, Audience: a.Audience, Role: clip(a.SystemPrompt, maxRoleRunes), Tools: a.Tools}
+func describeSetup(code string, s Setup, runes int, hide masker) setupInput {
+	out := setupInput{ID: code, Name: hide.mask(s.Name), Audience: s.Audience, Tools: s.Tools, Parts: []partInput{}}
 	if out.Tools == nil {
 		out.Tools = []string{}
 	}
-	topics := make([]string, 0, len(a.Options.Playbooks))
-	for topic := range a.Options.Playbooks {
-		topics = append(topics, topic)
-	}
-	slices.Sort(topics)
-	for _, topic := range topics {
-		book := a.Options.Playbooks[topic]
-		out.Guides = append(out.Guides, guideInput{Topic: topic + ": " + book.Description, Text: clip(book.Content, guideRunes/len(topics))})
+	each := min(maxPartRunes, max(minPartRunes, runes/max(1, len(s.Parts))))
+	for _, p := range s.Parts {
+		out.Parts = append(out.Parts, partInput{Title: hide.mask(p.Title), Source: p.Source, When: p.When, Tools: p.Tools, Text: clip(hide.mask(p.Text), each)})
 	}
 	return out
-}
-
-// rulesInForce are the tenant's section rules and the built-in tool rules
-// that reach one of these agents.
-func rulesInForce(ctx context.Context, tenantID string, used []agents.Agent) ([]ruleInput, error) {
-	reaches := func(tools []string) bool {
-		return len(tools) == 0 || slices.ContainsFunc(used, func(a agents.Agent) bool { return slices.ContainsFunc(tools, a.HasTool) })
-	}
-	var out []ruleInput
-	custom, err := engine.SectionRules(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range custom {
-		if reaches(r.Tools) {
-			out = append(out, ruleInput{Title: r.Title, Text: r.Value, Tools: r.Tools})
-		}
-	}
-	for _, p := range engine.TaskPrompts() {
-		scope, tools := agents.TaskPromptScope(p.Key)
-		if scope != "tool" || !reaches(tools) {
-			continue
-		}
-		if text := clip(engine.TaskPromptInstructions(tenantID, p.Key), maxBuiltinRunes); text != "" {
-			out = append(out, ruleInput{Title: p.Title, Text: text, Tools: tools})
-		}
-	}
-	return out, nil
 }
 
 // describeTools lists every tool an agent can be given, with the start of

@@ -14,7 +14,7 @@
         <v-spacer />
         <v-btn icon="mdi-refresh" variant="text" size="small" :loading="loading" :aria-label="$t('as_refresh')" @click="$emit('refresh')" />
         <v-btn
-          v-if="canReview && !active"
+          v-if="canReview && reviewable(session)"
           size="small"
           variant="text"
           color="primary"
@@ -198,7 +198,7 @@ import { artifactIcon, artifactOfEvent } from '../artifacts/artifactKinds'
 import type { AgentSession, SessionAction, SessionEvent, SessionPlanItem } from './types'
 import {
   errorLabel, formatCost, formatNumber, formatTime, isActive, livePlan, personKind, personName, planProgress, pretty,
-  runtimeLabel, sessionDuration, sourceMeta, statusMeta, toolLabel, totalTokens, workLink, workMeta,
+  reviewable, runtimeLabel, sessionDuration, sourceMeta, statusMeta, toolLabel, totalTokens, workLink, workMeta,
   type Translator,
 } from './sessionFormat'
 

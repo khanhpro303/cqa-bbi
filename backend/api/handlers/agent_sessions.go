@@ -53,7 +53,8 @@ func (a AgentSessionsAPI) Register(tenant *gin.RouterGroup) {
 	group.GET("", a.list)
 	group.GET("/retention", a.retention)
 	group.PUT("/retention", write, middleware.RequirePermission(models.PermSalesAgentManagement, "w"), a.saveRetention)
-	group.POST("/review", write, a.review)
+	// A review reads the tenant's prompts and rules, as the prompt preview.
+	group.POST("/review", write, middleware.RequirePermission(models.PermAIEngines, "r"), middleware.RateLimit(6), a.review)
 	group.POST("/delete", write, a.deleteIDs)
 	group.POST("/delete-matching", write, a.deleteMatching)
 	group.GET("/:sessionId", a.get)
@@ -128,7 +129,9 @@ func (a AgentSessionsAPI) review(c *gin.Context) {
 		return
 	}
 	ctx, viewer := c.Request.Context(), agentSessionViewer(c)
+	tenantID := middleware.GetTenantID(c)
 	runs := make([]agentreview.Run, 0, len(req.IDs))
+	setups := map[string]*agentreview.Setup{}
 	for i, id := range req.IDs {
 		if slices.Contains(req.IDs[:i], id) {
 			continue
@@ -141,13 +144,19 @@ func (a AgentSessionsAPI) review(c *gin.Context) {
 		case err != nil:
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "agent_sessions_unavailable"})
 			return
-		case !agentreview.Ended(*session):
-			c.JSON(http.StatusConflict, gin.H{"error": "agent_session_running"})
+		case !agentreview.Reviewable(*session):
+			c.JSON(http.StatusConflict, gin.H{"error": "agent_session_not_reviewable"})
 			return
 		}
-		runs = append(runs, agentreview.Run{Session: *session, Events: events})
+		key := session.Agent.ID + "\x00" + session.Agent.Tier
+		if _, ok := setups[key]; !ok {
+			if setups[key], err = agentReviewSetup(ctx, tenantID, session.Agent); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "agent_sessions_unavailable"})
+				return
+			}
+		}
+		runs = append(runs, agentreview.Run{Session: *session, Events: events, Setup: setups[key]})
 	}
-	tenantID := middleware.GetTenantID(c)
 	report, err := agentreview.Review(ctx, tenantID, runs, a.Ask)
 	switch {
 	case errors.Is(err, agentreview.ErrNoAI):
@@ -162,6 +171,27 @@ func (a AgentSessionsAPI) review(c *gin.Context) {
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "agent_sessions.review", "agent_session", "", string(detail), "", c.ClientIP())
 	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, report)
+}
+
+// agentReviewSetup is what the agent of a run is given now, from the prompt
+// preview of the agent editor; nil when the run had no agent or it is gone.
+func agentReviewSetup(ctx context.Context, tenantID string, ref agentsession.AgentRef) (*agentreview.Setup, error) {
+	if ref.ID == "" {
+		return nil, nil
+	}
+	agent, err := agents.GetAgent(ctx, tenantID, ref.ID)
+	if errors.Is(err, agents.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	tier := ref.Tier
+	if tier == "" {
+		tier = agents.TierPublic
+	}
+	preview := buildPromptPreview(ctx, tenantID, agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Agent: agent}}, tier)
+	return &agentreview.Setup{Name: agent.Name, Audience: agent.Audience, Tools: agent.Tools, Parts: slices.Concat(preview.Parts, preview.Context)}, nil
 }
 
 // deleteOne deletes one run: 404 when the viewer cannot see it, 409 when

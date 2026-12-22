@@ -1,6 +1,8 @@
 package agentreview
 
 import (
+	"cmp"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -11,8 +13,8 @@ import (
 const (
 	maskedPerson = "[khách]"
 	maskedNumber = "[số]"
-	// minSecret: shorter names and codes would hide ordinary words.
-	minSecret = 3
+	// minCode: shorter codes would hide ordinary words.
+	minCode = 3
 )
 
 // longNumber matches phone, account and identity numbers, however they are
@@ -22,41 +24,64 @@ var longNumber = regexp.MustCompile(`\+?\d(?:[ .\-]?\d){8,}`)
 // masker hides who a chat is with: the names and codes its runs are
 // labelled with, and every long number. Rules are for every customer, so
 // the AI does not need them, and a rule that still carries one is refused.
+// Names of other people inside the messages are not known here.
 type masker struct{ secrets []*regexp.Regexp }
 
 func newMasker(runs []Run) masker {
-	var words []string
-	add := func(s string) {
-		s = strings.TrimSpace(s)
-		if utf8.RuneCountInString(s) >= minSecret && !slices.Contains(words, s) {
-			words = append(words, s)
+	patterns := map[string]string{} // name or code -> pattern
+	code := func(s string) {
+		if s = strings.TrimSpace(s); utf8.RuneCountInString(s) >= minCode {
+			patterns[s] = `(?i)` + regexp.QuoteMeta(s)
+		}
+	}
+	name := func(s string) {
+		words := strings.Fields(s)
+		switch {
+		case len(words) > 1:
+			patterns[strings.Join(words, " ")] = `(?i)` + quoteWords(words)
+		case len(words) == 1 && utf8.RuneCountInString(words[0]) > 1:
+			// In lower case one word ("lan", "an") is ordinary Vietnamese.
+			w := words[0]
+			first, size := utf8.DecodeRuneInString(w)
+			patterns[w] = `(?:` + regexp.QuoteMeta(string(unicode.ToUpper(first))+strings.ToLower(w[size:])) + `|` + regexp.QuoteMeta(strings.ToUpper(w)) + `)`
+			if w != strings.ToLower(w) {
+				patterns[w] += `|` + regexp.QuoteMeta(w)
+			}
 		}
 	}
 	for _, run := range runs {
 		s := run.Session
-		add(s.CustomerCode)
-		add(s.ZaloGroupID)
+		code(s.CustomerCode)
+		code(s.ZaloGroupID)
 		if s.Requester != nil {
-			add(s.Requester.Name)
-			add(s.Requester.ID)
+			code(s.Requester.ID)
+			name(s.Requester.Name)
+			// "Nguyễn Thị Lan" is called "chị Lan" in the chat.
+			if words := strings.Fields(s.Requester.Name); len(words) > 1 {
+				name(words[len(words)-1])
+			}
 		}
 		if s.Group != nil {
-			add(s.Group.Name)
+			name(s.Group.Name)
 		}
 	}
 	// Longest first: a full name goes before the short name inside it.
-	slices.SortStableFunc(words, func(a, b string) int { return len(b) - len(a) })
+	words := slices.Collect(maps.Keys(patterns))
+	slices.SortFunc(words, func(a, b string) int { return cmp.Or(len(b)-len(a), strings.Compare(a, b)) })
 	var m masker
 	for _, w := range words {
-		pattern := regexp.QuoteMeta(w)
-		if strings.ContainsFunc(w, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsDigit(r) }) {
-			// One plain word ("Lan") is matched as written: in lower case
-			// it is often an ordinary word.
-			pattern = `(?i)` + pattern
-		}
-		m.secrets = append(m.secrets, regexp.MustCompile(pattern))
+		m.secrets = append(m.secrets, regexp.MustCompile(patterns[w]))
 	}
 	return m
+}
+
+// quoteWords matches words however they are spaced.
+func quoteWords(words []string) string {
+	quoted := make([]string, len(words))
+	for i, w := range words {
+		quoted[i] = regexp.QuoteMeta(w)
+	}
+	return strings.Join(quoted, `\s+`)
 }
 
 func (m masker) mask(text string) string {

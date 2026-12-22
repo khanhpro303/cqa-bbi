@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 // A review reads the picked runs as the viewer may read them, with what
@@ -48,6 +50,10 @@ func TestAgentSessionReviewMySQL(t *testing.T) {
 	sold := run(tenant, seller.ID, agentsession.StatusSucceeded, at)
 	foreign := run(other, "", agentsession.StatusSucceeded, at)
 
+	if _, _, err := engine.SaveTaskPromptRule(context.Background(), tenant, "", engine.TaskPromptRule{Group: agents.SectionPersonalZalo, Title: "Ký tên", Value: "Ký tên Mia cuối tin."}); err != nil {
+		t.Fatal(err)
+	}
+
 	calls, input := 0, ""
 	api := NewAgentSessionsAPI()
 	api.Ask = func(_ context.Context, tenantID, _, in string) (string, error) {
@@ -57,9 +63,14 @@ func TestAgentSessionReviewMySQL(t *testing.T) {
 		calls, input = calls+1, in
 		return `{"summary":"Agent không tra tồn.","findings":[{"cause":"rule_not_followed","title":"Không gọi công cụ","detail":"d","fix":"f","runs":["P1"]}]}`, nil
 	}
-	const path = "/t/agent-sessions/review"
-	reader := agentSessionsRouter(api, tenant, `{"ai_agent_management":"r"}`)
-	writer := agentSessionsRouter(api, tenant, `{"ai_agent_management":"rw"}`)
+	const (
+		path     = "/t/agent-sessions/review"
+		reviewer = `{"ai_agent_management":"rw","ai_engines":"r"}`
+	)
+	// A router of its own per call: the route allows a few reviews a minute.
+	post := func(permissions, body string) *httptest.ResponseRecorder {
+		return sessionCall(agentSessionsRouter(api, tenant, permissions), http.MethodPost, path, body)
+	}
 	body := func(ids ...string) string { return `{"ids":["` + strings.Join(ids, `","`) + `"]}` }
 	tooMany := make([]string, agentreview.MaxRuns+1)
 	for i := range tooMany {
@@ -77,12 +88,14 @@ func TestAgentSessionReviewMySQL(t *testing.T) {
 		"a run that never was": {body("run:" + uuid.NewString()), http.StatusNotFound},
 		"an id of no provider": {body("nope"), http.StatusNotFound},
 	} {
-		if res := sessionCall(writer, http.MethodPost, path, tc.body); res.Code != tc.code {
+		if res := post(reviewer, tc.body); res.Code != tc.code {
 			t.Errorf("%s = %d %s", name, res.Code, res.Body.String())
 		}
 	}
-	if res := sessionCall(reader, http.MethodPost, path, body(ended)); res.Code != http.StatusForbidden {
-		t.Errorf("read-only review = %d", res.Code)
+	for _, permissions := range []string{`{"ai_agent_management":"r","ai_engines":"r"}`, `{"ai_agent_management":"rw"}`} {
+		if res := post(permissions, body(ended)); res.Code != http.StatusForbidden {
+			t.Errorf("review with %s = %d", permissions, res.Code)
+		}
 	}
 	if calls != 0 {
 		t.Fatalf("a refused review asked the AI %d times", calls)
@@ -90,11 +103,14 @@ func TestAgentSessionReviewMySQL(t *testing.T) {
 
 	var before, after models.AIAgent
 	database.First(&before, "id = ?", agent.ID)
-	res := sessionCall(writer, http.MethodPost, path, body(ended, ended))
+	res := post(reviewer, body(ended, ended))
 	if res.Code != http.StatusOK || calls != 1 || !strings.Contains(res.Body.String(), `"runs":["`+ended+`"]`) {
 		t.Fatalf("review = %d %s, calls %d", res.Code, res.Body.String(), calls)
 	}
-	for _, want := range []string{"Vai trò kho hàng.", "Tra theo mã trước.", "inventory_by_sku", "FF901", "lookup_order"} {
+	// The agent's own prompt, guide and tools, the rules every bot follows,
+	// and a personal Zalo rule marked as one.
+	for _, want := range []string{"Vai trò kho hàng.", "Tra theo mã trước.", "inventory_by_sku", "FF901", "lookup_order", "XỬ LÝ TIN NỐI TIẾP TRÊN ZALO",
+		`"when":"Chỉ trên Zalo cá nhân.","text":"Ký tên\nKý tên Mia cuối tin."`} {
 		if !strings.Contains(input, want) {
 			t.Errorf("the AI was not told %q", want)
 		}
@@ -109,8 +125,17 @@ func TestAgentSessionReviewMySQL(t *testing.T) {
 		t.Errorf("the review changed the agent or was not logged (%d)", logged)
 	}
 
+	busy := agentSessionsRouter(api, tenant, reviewer)
+	last := 0
+	for range 7 {
+		last = sessionCall(busy, http.MethodPost, path, body(ended)).Code
+	}
+	if last != http.StatusTooManyRequests {
+		t.Errorf("the seventh review in a minute = %d", last)
+	}
+
 	api.Ask = nil
-	if res := sessionCall(agentSessionsRouter(api, tenant, `{"ai_agent_management":"rw"}`), http.MethodPost, path, body(ended)); res.Code != http.StatusConflict {
+	if res := post(reviewer, body(ended)); res.Code != http.StatusConflict {
 		t.Errorf("no AI = %d", res.Code)
 	}
 }

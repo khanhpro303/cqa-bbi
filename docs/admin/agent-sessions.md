@@ -61,14 +61,19 @@ thiếu cách làm. Nên chọn cả phiên tốt và phiên chưa tốt cùng l
 - AI được yêu cầu chọn cách sửa nhỏ nhất: sửa hay rút gọn quy tắc cũ trước khi
   thêm quy tắc mới; gốc ở công cụ hay tài liệu thì nói đúng chỗ đó. Không thấy gì
   cần sửa là kết quả hợp lệ.
+- AI đọc trang bị của agent đúng như màn hình xem trước prompt (`buildPromptPreview`),
+  là cấu hình hiện tại chứ không phải lúc phiên chạy.
 - Tên, mã khách, tên nhóm gắn với phiên và mọi dãy từ 9 chữ số được che trước khi
-  gửi cho AI. Tên người khác nằm trong nội dung tin thì không che được. Quy tắc
-  gợi ý còn dính thông tin đã che thì bị bỏ.
+  gửi cho AI. Không che được tên người khác nằm trong nội dung tin, và tên một chữ
+  viết thường (ví dụ "lan"). Quy tắc gợi ý còn dính thông tin đã che thì bị bỏ.
 - Nhận định không dẫn được phiên nào trong các phiên đã chọn thì bị bỏ.
 - Prompt sửa được ở AI Engines (**Agents: AI soát phiên agent**), model chọn ở tab
   **Model tác vụ**, chi phí ghi vào nhật ký chi phí theo tác vụ `agent_run_review`.
-- Cần quyền ghi `ai_agent_management`; phiên nào người dùng không xem được thì
-  không soát được. Mỗi lần soát ghi nhật ký hoạt động (`agent_sessions.review`).
+- Chỉ dùng API key AI của chính tenant, không dùng key chung của máy chủ.
+- Chỉ soát phiên chat, console và việc giao đã xong; không soát tác vụ trình duyệt.
+- Cần quyền ghi `ai_agent_management` và quyền đọc `ai_engines`, tối đa 6 lần mỗi
+  phút một người; phiên nào người dùng không xem được thì không soát được. Mỗi
+  lần soát ghi nhật ký hoạt động (`agent_sessions.review`).
 
 ## Lưu trữ và xóa
 
@@ -103,7 +108,7 @@ thiếu cách làm. Nên chọn cả phiên tốt và phiên chưa tốt cùng l
   `sessionId` có dạng `run:<id>` hoặc `browser:<taskId>`.
 - `POST /api/v1/tenants/:id/agent-sessions/review` body `{ids}` (tối đa 10) trả
   `{summary, findings: [{cause, title, detail, fix, runs, rule}]}`. 409
-  `agent_session_running` khi có phiên chưa xong, 409 `ai_not_configured` khi chưa
+  `agent_session_not_reviewable` khi có phiên chưa xong hoặc tác vụ trình duyệt, 409 `ai_not_configured` khi chưa
   có model, 502 `ai_review_failed` khi AI không trả lời được.
 - `DELETE /api/v1/tenants/:id/agent-sessions/:sessionId`: xóa 1 phiên. 404 khi
   không thấy, 409 `agent_session_not_deletable` khi phiên đang chạy hoặc thiếu quyền.
