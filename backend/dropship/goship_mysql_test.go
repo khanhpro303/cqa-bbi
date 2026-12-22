@@ -480,7 +480,6 @@ func TestTenantConnectedMySQL(t *testing.T) {
 		t.Fatal("a saved carrier connection turns shipping on for its own tenant only, without accounting")
 	}
 	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", other)
-	t.Setenv("CQA_DROPSHIP_ACCOUNTING_ENABLED", "false")
 	if !TenantConnected(other) || accountingOn(other) {
 		t.Fatal("legacy tool visibility must not imply that accounting is enabled")
 	}

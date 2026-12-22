@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -99,70 +96,9 @@ func queryAccountingSettings(ctx context.Context, database *gorm.DB, tenant stri
 	return settings, nil
 }
 
-// AdoptLegacyAccounting stores the former environment-based setup as the BBI
-// tenant's setting, once, so the database is the only source read at runtime.
-// A setting saved earlier is left as it is. Startup stops on an incomplete
-// setup rather than let paid shipments become tracking-only.
-func (s *Service) AdoptLegacyAccounting(ctx context.Context) error {
-	tenant, ok := bbiTenantID()
-	if !ok {
-		if legacyAccountingEnabled() {
-			return errors.New("CQA_DROPSHIP_BBI_TENANT_ID must be a valid non-zero UUID when CQA_DROPSHIP_ACCOUNTING_ENABLED=true")
-		}
-		return nil
-	}
-	settings := legacyAccountingSettings(tenant)
-	if !settings.Enabled {
-		return nil
-	}
-	var stored int64
-	if err := s.DB.WithContext(ctx).Model(&models.AppSetting{}).
-		Where("tenant_id = ? AND setting_key = ?", tenant, dropshipAccountingSettingKey).Count(&stored).Error; err != nil {
-		return err
-	}
-	if stored > 0 {
-		return nil
-	}
-	// Another instance may have saved a setting since the check above.
-	// Only the web API may replace an existing setting.
-	if err := s.writeAccountingSettings(ctx, tenant, settings, clause.OnConflict{DoNothing: true}); err != nil {
-		return fmt.Errorf("adopt the former dropship accounting setup (check CQA_DROPSHIP_ERP_BRANCH_FIELD and _ID): %w", err)
-	}
-	return nil
-}
-
-func legacyAccountingEnabled() bool {
-	return os.Getenv("CQA_DROPSHIP_ACCOUNTING_ENABLED") == "true"
-}
-
-func legacyAccountingSettings(tenant string) AccountingSettings {
-	if !legacyAccountingEnabled() || !bbiProductionTenant(tenant) {
-		return AccountingSettings{}
-	}
-	settings := AccountingSettings{
-		Enabled:     true,
-		BranchField: strings.TrimSpace(os.Getenv("CQA_DROPSHIP_ERP_BRANCH_FIELD")),
-	}
-	id, err := strconv.ParseInt(strings.TrimSpace(os.Getenv("CQA_DROPSHIP_ERP_BRANCH_ID")), 10, 64)
-	if err != nil || id <= 0 || !branchFieldPattern.MatchString(settings.BranchField) {
-		// An incomplete legacy setup must still fail ERP preflight. Never
-		// silently turn a billed booking into a tracking-only shipment.
-		return AccountingSettings{Enabled: true}
-	}
-	settings.BranchID = id
-	return settings
-}
-
 // SaveAccountingSettings stores only local tenant configuration. ERP and bank
 // verification still happens at the existing booking and billing boundaries.
 func (s *Service) SaveAccountingSettings(ctx context.Context, tenant string, settings AccountingSettings) error {
-	return s.writeAccountingSettings(ctx, tenant, settings, clause.OnConflict{
-		Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
-		DoUpdates: clause.AssignmentColumns([]string{"value_plain", "value_encrypted", "updated_at"}),
-	})
-}
-
-func (s *Service) writeAccountingSettings(ctx context.Context, tenant string, settings AccountingSettings, conflict clause.OnConflict) error {
 	if s == nil || s.DB == nil || strings.TrimSpace(tenant) == "" {
 		return errors.New("missing accounting tenant")
 	}
@@ -179,7 +115,10 @@ func (s *Service) writeAccountingSettings(ctx context.Context, tenant string, se
 		ID: pkg.NewUUID(), TenantID: tenant, SettingKey: dropshipAccountingSettingKey,
 		ValuePlain: string(raw), CreatedAt: now, UpdatedAt: now,
 	}
-	return s.DB.WithContext(ctx).Clauses(conflict).Create(&row).Error
+	return s.DB.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value_plain", "value_encrypted", "updated_at"}),
+	}).Create(&row).Error
 }
 
 // accountingEnabledLocked holds a shared lock on the tenant setting inside the
