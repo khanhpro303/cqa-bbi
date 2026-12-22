@@ -33,20 +33,22 @@
           variant="outlined"
           prepend-icon="mdi-tag-outline"
           class="sq-classify-btn"
+          :disabled="!labelSource"
           :aria-expanded="classifyDrawerOpen"
           aria-controls="classification-drawer"
-          :aria-label="`${t('sq_classification_btn')} (${t('sq_classification_badge_aria', { source: labelSource === 'pancake' ? 'Pancake' : 'Meta' })})`"
+          :aria-label="labelSourceName ? `${t('sq_classification_btn')} (${t('sq_classification_badge_aria', { source: labelSourceName })})` : t('sq_classification_btn')"
           @click="openClassifyDrawer"
         >
           <span>{{ t('sq_classification_btn') }}</span>
           <v-chip
+            v-if="labelSourceName"
             size="x-small"
             variant="tonal"
             :color="labelSource === 'pancake' ? 'primary' : 'info'"
             class="ml-2 sq-source-badge"
             aria-hidden="true"
           >
-            {{ labelSource === 'pancake' ? 'Pancake' : 'Meta' }}
+            {{ labelSourceName }}
           </v-chip>
         </v-btn>
         <v-btn color="primary" prepend-icon="mdi-refresh" :loading="loading" @click="loadReport(true, reportScope)">
@@ -633,7 +635,7 @@ import {
   type OrderOutcome,
   type ServiceQualityStatus,
 } from '../utils/service-quality'
-import { readStoredLabelSource, type LabelSource } from '../utils/meta-labels'
+import type { LabelSource } from '../utils/meta-labels'
 
 interface Policy {
   timezone: string
@@ -761,7 +763,9 @@ const policyDialog = ref(false)
 const savingPolicy = ref(false)
 const reanalysingStale = ref(false)
 const classifyDrawerOpen = ref(false)
-const labelSource = ref<LabelSource>(readStoredLabelSource())
+// Unknown until the panel has resolved the company's default source.
+const labelSource = ref<LabelSource | null>(null)
+const labelSourceName = computed(() => labelSource.value === null ? '' : labelSource.value === 'pancake' ? 'Pancake' : 'Meta')
 const classifyTriggerRef = ref<{ $el?: HTMLElement } | HTMLElement | null>(null)
 const classifyTriggerEl = computed<HTMLElement | null>(() => {
   const target = classifyTriggerRef.value
@@ -851,6 +855,7 @@ const staleInsightGroups = computed(() => {
 const staleInsightCount = computed(() => [...staleInsightGroups.value.values()].reduce((total, ids) => total + ids.length, 0))
 
 watch([statusFilter, search, tenantId], () => { conversationPage.value = 1 })
+watch(tenantId, () => { labelSource.value = null })
 
 async function viewQueue() {
   if (!report.value) return

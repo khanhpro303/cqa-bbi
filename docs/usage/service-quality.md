@@ -63,6 +63,8 @@ Các mục này là kết quả AI. Chúng không phản ánh việc nhân viên
 
 Mục **Phân loại thủ công trên Meta Inbox** là bộ đếm riêng theo dữ liệu nhãn tự tạo trên Meta. Không dùng kết quả AI và không phụ thuộc bộ lọc ngày của KPI phản hồi. Xem [quy trình nhãn Meta](./meta-inbox-labels.md).
 
+**Nguồn phân loại mặc định (Meta hoặc Pancake)** theo cấu hình công ty, giống nhau cho mọi thành viên: hệ thống mở nguồn đang được bật trên nhiều Fanpage hoạt động hơn. Bằng nhau hoặc chưa bật nguồn nào thì mở Meta. Mỗi người vẫn đổi nguồn được trong nút **Phân loại**; lựa chọn đó chỉ giữ trong tab trình duyệt đang mở.
+
 - Dữ liệu hiện nhận diện bên trả lời là **Fanpage**, chưa xác định được nhân viên cụ thể hoặc phân biệt chắc chắn bot với người trực. Dùng số liệu để đánh giá vận hành Fanpage; việc chấm từng nhân viên cần bổ sung dữ liệu phân công/người gửi từ nguồn hỗ trợ.
 - Cảnh báo đang nằm trong giao diện. Tính năng này không tự gửi Messenger, email hoặc thông báo ra bên ngoài.
 - Quyền đọc tin nhắn cho phép xem báo cáo; quyền sửa tin nhắn cho phép đánh dấu xử lý; quyền sửa cài đặt cho phép đổi giờ trực/ngưỡng; quyền sửa tác vụ cho phép tạo phân tích AI.
