@@ -464,10 +464,8 @@ func (s *Service) List(ctx context.Context, tenant, reference string) ([]models.
 	return s.Find(ctx, tenant, ShipmentFilter{Reference: reference})
 }
 
-// TenantConnected reports a tenant that has saved a carrier connection. Like
-// KiotViet and SePay, shipping needs no switch: once a company connects a
-// carrier, its webhooks, notices and the AI shipment tool run. The configured
-// BBI tenant also keeps access without a saved carrier connection.
+// TenantConnected checks whether shipping tools are available for a tenant.
+// The configured BBI tenant qualifies even without a saved carrier connection.
 func TenantConnected(tenant string) bool {
 	return tenantConnected(cqadb.DB, tenant)
 }
@@ -484,7 +482,6 @@ func tenantConnected(database *gorm.DB, tenant string) bool {
 	return err == nil && len(ids) > 0
 }
 
-// The BBI override only controls shipping tool visibility.
 func bbiTenantID() (string, bool) {
 	configured := strings.TrimSpace(os.Getenv("CQA_DROPSHIP_BBI_TENANT_ID"))
 	// Parse alone also accepts arbitrary characters in place of braces.
