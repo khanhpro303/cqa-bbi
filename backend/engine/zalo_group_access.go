@@ -124,6 +124,11 @@ func ZaloStaffID(ctx context.Context, ch models.Channel, senderID string) (strin
 	return zaloGroupStaff(db.DB.WithContext(ctx), ch, senderID)
 }
 
+// ZaloStaffIDTx is ZaloStaffID inside the caller's transaction.
+func ZaloStaffIDTx(tx *gorm.DB, ch models.Channel, senderID string) (string, error) {
+	return zaloGroupStaff(tx, ch, senderID)
+}
+
 // zaloGroupStaff returns the staff key of a staff sender (see ZaloStaffID), or "".
 // The OA and personal account use different sender namespaces. A personal
 // account can only reuse an OA identity through a verified, account-bound link.

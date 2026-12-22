@@ -11,6 +11,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"gorm.io/gorm"
 )
 
@@ -121,13 +122,31 @@ func ListPersonalZaloGroupSenders(c *gin.Context) {
 }
 
 func ApprovePersonalZaloStaffLink(c *gin.Context) {
-	// One source of evidence: a synced 1:1 chat, or a sender seen in a group.
+	approvePersonalZaloIdentity(c, personalZaloStaffIdentity)
+}
+
+func ApprovePersonalZaloCustomerLink(c *gin.Context) {
+	approvePersonalZaloIdentity(c, personalZaloCustomerIdentity)
+}
+
+func approvePersonalZaloIdentity(c *gin.Context, kind string) {
+	// One source of evidence: a synced 1:1 chat, a sender seen in a group, or a
+	// contact the connected account sees (in one of its groups, if named).
 	var req struct {
 		ConversationID string `json:"conversation_id" binding:"omitempty,max=36"`
 		GroupSenderID  string `json:"group_sender_id" binding:"omitempty,max=64"`
+		ContactID      string `json:"contact_id" binding:"omitempty,max=64"`
+		ContactGroupID string `json:"contact_group_id" binding:"omitempty,max=64,excluded_without=ContactID"`
 		TargetID       string `json:"target_id" binding:"required,max=36"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil || (req.ConversationID == "") == (req.GroupSenderID == "") {
+	err := c.ShouldBindJSON(&req)
+	evidence := 0
+	for _, value := range []string{req.ConversationID, req.GroupSenderID, req.ContactID} {
+		if value != "" {
+			evidence++
+		}
+	}
+	if err != nil || evidence != 1 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
@@ -139,25 +158,51 @@ func ApprovePersonalZaloStaffLink(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "personal_zalo_account_not_bound"})
 		return
 	}
+	if req.ContactID != "" {
+		// Ask the gateway before the transaction: it may have to read Zalo.
+		found, err := personalZaloContactExists(c.Request.Context(), channel, req.ContactID, req.ContactGroupID)
+		if err != nil {
+			writePersonalZaloContactsError(c, channel.ID, err)
+			return
+		}
+		if !found {
+			c.JSON(http.StatusNotFound, gin.H{"error": "personal_zalo_identity_conversation_not_found"})
+			return
+		}
+	}
 	var (
 		link      models.PersonalZaloIdentityLink
 		errorCode = "personal_zalo_identity_target_not_found"
 	)
 	now := time.Now().UTC()
-	err := db.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
-		if _, err := loadPersonalZaloIdentitySource(tx, channel, personalZaloStaffIdentity, req.TargetID); err != nil {
+	err = db.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if _, err := loadPersonalZaloIdentitySource(tx, channel, kind, req.TargetID); err != nil {
 			return err
 		}
-		senderID, err := personalZaloStaffEvidence(tx, channel, req.ConversationID, req.GroupSenderID, now)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			errorCode = "personal_zalo_identity_conversation_not_found"
-			return err
+		senderID := req.ContactID
+		if senderID == "" {
+			var err error
+			senderID, err = personalZaloStaffEvidence(tx, channel, req.ConversationID, req.GroupSenderID, now)
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				errorCode = "personal_zalo_identity_conversation_not_found"
+				return err
+			}
+			if err != nil {
+				return err
+			}
 		}
-		if err != nil {
-			return err
+		if kind == personalZaloCustomerIdentity {
+			// Staff access always wins, so this link would never take effect.
+			staffID, err := engine.ZaloStaffIDTx(tx, channel, senderID)
+			if err != nil {
+				return err
+			}
+			if staffID != "" {
+				return errPersonalZaloSenderIsStaff
+			}
 		}
 		var localStaff models.ZaloWhitelist
-		err = tx.Select("id").Where("tenant_id = ? AND channel_id = ? AND zalo_user_id = ? AND status = ?",
+		err := tx.Select("id").Where("tenant_id = ? AND channel_id = ? AND zalo_user_id = ? AND status = ?",
 			channel.TenantID, channel.ID, senderID, "active").Take(&localStaff).Error
 		if err == nil && localStaff.ID != req.TargetID {
 			return gorm.ErrDuplicatedKey
@@ -166,19 +211,21 @@ func ApprovePersonalZaloStaffLink(c *gin.Context) {
 			return err
 		}
 		var changed bool
-		link, changed, err = savePersonalZaloStaffApproval(tx, channel, req.TargetID, senderID, now)
+		link, changed, err = savePersonalZaloIdentityApproval(tx, channel, kind, req.TargetID, senderID, now)
 		if err != nil || !changed {
 			return err
 		}
 		return tx.Create(&models.ActivityLog{
 			ID: uuid.NewString(), TenantID: channel.TenantID, UserID: middleware.GetUserID(c), UserEmail: middleware.GetUserEmail(c),
-			Action: "personal_zalo.staff_approved", ResourceType: "channel", ResourceID: channel.ID, Detail: link.ID,
+			Action: "personal_zalo." + kind + "_approved", ResourceType: "channel", ResourceID: channel.ID, Detail: link.ID,
 			IPAddress: c.ClientIP(), CreatedAt: now,
 		}).Error
 	})
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": errorCode})
+	case errors.Is(err, errPersonalZaloSenderIsStaff):
+		c.JSON(http.StatusConflict, gin.H{"error": "personal_zalo_identity_sender_is_staff"})
 	case personalZaloDuplicateIdentity(err):
 		c.JSON(http.StatusConflict, gin.H{"error": "personal_zalo_staff_approval_conflict"})
 	case err != nil:
@@ -221,13 +268,13 @@ func personalZaloStaffEvidence(tx *gorm.DB, channel models.Channel, conversation
 	return senderID, nil
 }
 
-func savePersonalZaloStaffApproval(tx *gorm.DB, channel models.Channel, targetID, senderID string, now time.Time) (models.PersonalZaloIdentityLink, bool, error) {
+func savePersonalZaloIdentityApproval(tx *gorm.DB, channel models.Channel, kind, targetID, senderID string, now time.Time) (models.PersonalZaloIdentityLink, bool, error) {
 	var link models.PersonalZaloIdentityLink
-	err := personalZaloIdentityLinks(tx, channel).Where("kind = ? AND target_id = ?", personalZaloStaffIdentity, targetID).Take(&link).Error
+	err := personalZaloIdentityLinks(tx, channel).Where("kind = ? AND target_id = ?", kind, targetID).Take(&link).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		link = models.PersonalZaloIdentityLink{
 			ID: uuid.NewString(), TenantID: channel.TenantID, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
-			Kind: personalZaloStaffIdentity, TargetID: targetID, SenderID: &senderID, VerifiedAt: &now, ExpiresAt: now, CreatedAt: now,
+			Kind: kind, TargetID: targetID, SenderID: &senderID, VerifiedAt: &now, ExpiresAt: now, CreatedAt: now,
 		}
 		err := tx.Create(&link).Error
 		return link, err == nil, err
@@ -241,7 +288,7 @@ func savePersonalZaloStaffApproval(tx *gorm.DB, channel models.Channel, targetID
 		}
 		return link, false, nil
 	}
-	// Consume any pending code for this staff profile when the admin approves the chat.
+	// Consume any pending code for this profile when the admin approves the person.
 	updated := personalZaloIdentityLinks(tx, channel).Where("id = ? AND verified_at IS NULL", link.ID).Updates(map[string]any{
 		"sender_id": senderID, "verified_at": now, "invite_digest": nil,
 	})
