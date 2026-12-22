@@ -110,6 +110,7 @@ func AutoMigrate() error {
 		&models.AgentSession{},
 		&models.AgentSessionEvent{},
 		&models.AgentSessionLink{},
+		&models.AgentSetup{},
 		&models.AgentTask{},
 		&models.AgentTaskEvent{},
 		&models.AgentTaskFile{},

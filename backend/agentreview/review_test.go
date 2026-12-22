@@ -18,7 +18,7 @@ func testRuns() []Run {
 		{Title: "Ký tên", Source: "custom", When: "Chỉ trên Zalo cá nhân.", Text: "Ký tên cuối tin."},
 	}}
 	return []Run{
-		{Setup: setup, Session: agentsession.Session{ID: "run:a", Status: agentsession.StatusSucceeded, CustomerCode: "KH0042",
+		{Now: setup, Session: agentsession.Session{ID: "run:a", Status: agentsession.StatusSucceeded, CustomerCode: "KH0042",
 			Brief: "Chị Nguyễn Thị Lan (0912 345 678) hỏi đơn DH15, hàng lan can còn không?", Answer: "Dạ chị Lan chờ em.",
 			Agent:     agentsession.AgentRef{Name: "CSKH"},
 			Requester: &agentsession.Person{ID: "zalo-778899", Name: "Nguyễn Thị Lan", Kind: "customer"},
@@ -53,7 +53,8 @@ func TestReviewInputHidesPeople(t *testing.T) {
 		t.Fatalf("input: %v %+v", err, in)
 	}
 	first, second := in.Runs[0], in.Runs[1]
-	if parts := in.Setups[0].Parts; len(parts) != 2 || parts[1].When != "Chỉ trên Zalo cá nhân." || first.Setup != in.Setups[0].ID || second.Setup != "" {
+	if parts := in.Setups[0].Parts; len(parts) != 2 || parts[1].When != "Chỉ trên Zalo cá nhân." || first.Setup != in.Setups[0].ID || second.Setup != "" ||
+		in.Setups[0].AtRun || in.Setups[0].Now != nil {
 		t.Errorf("setups: %+v", in.Setups)
 	}
 	if first.ID != "P1" || first.Asker != "customer" || len(first.Steps) != 1 || first.Steps[0].Tool != "lookup_order" ||
@@ -62,6 +63,49 @@ func TestReviewInputHidesPeople(t *testing.T) {
 	}
 	if second.Agent != "kho" || second.Request != "Hỏi tồn" || !second.StepsGone {
 		t.Errorf("second run: %+v", second)
+	}
+}
+
+// Runs are read against what their agent had then, with what changed since
+// next to it, so a fix already made is not asked for again.
+func TestReviewInputTellsWhatChangedSince(t *testing.T) {
+	part := func(key, text string) agents.PromptPart { return agents.PromptPart{Key: key, Title: key, Text: text} }
+	atRun := &Setup{Tools: []string{"lookup_order"}, Parts: []agents.PromptPart{part("agent", "Vai trò cũ."), part("rule:1", "Giữ nguyên."), part("rule:2", "Đã bỏ.")}}
+	now := &Setup{Tools: []string{"lookup_order", "inventory_by_sku"}, Parts: []agents.PromptPart{part("agent", "Vai trò mới."), part("rule:1", "Giữ nguyên."), part("rule:3", "Thêm sau.")}}
+	same := &Setup{Tools: atRun.Tools, Parts: atRun.Parts}
+	runs := []Run{{Setup: atRun, Now: now}, {Setup: atRun, Now: now}, {Setup: atRun, Now: same}, {Setup: atRun}, {Now: now}, {}}
+	raw, err := reviewInput("", runs, newMasker(runs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var in struct {
+		Setups []setupInput `json:"setups"`
+		Runs   []runInput   `json:"runs"`
+	}
+	if err := json.Unmarshal([]byte(raw), &in); err != nil {
+		t.Fatal(err)
+	}
+	var named []string
+	for _, run := range in.Runs {
+		named = append(named, run.Setup)
+	}
+	if strings.Join(named, ",") != "A1,A1,A2,A3,A4," || len(in.Setups) != 4 {
+		t.Fatalf("runs name %q of %d setups", named, len(in.Setups))
+	}
+	changed := in.Setups[0]
+	if !changed.AtRun || changed.Parts[0].Text != "Vai trò cũ." || changed.Now == nil || len(changed.Now.Tools) != 2 ||
+		len(changed.Now.Parts) != 2 || changed.Now.Parts[0].Text != "Vai trò mới." || changed.Now.Parts[1].Text != "Thêm sau." ||
+		len(changed.Now.Removed) != 1 || changed.Now.Removed[0] != "rule:2" {
+		t.Errorf("changed setup = %+v, now %+v", changed, changed.Now)
+	}
+	if s := in.Setups[1]; !s.AtRun || s.Now != nil {
+		t.Errorf("unchanged setup = %+v", s)
+	}
+	if s := in.Setups[2]; !s.AtRun || s.Now == nil || !s.Now.AgentGone {
+		t.Errorf("setup of a deleted agent = %+v", s)
+	}
+	if s := in.Setups[3]; s.AtRun || s.Now != nil || s.Parts[0].Text != "Vai trò mới." {
+		t.Errorf("run without its setup = %+v", s)
 	}
 }
 

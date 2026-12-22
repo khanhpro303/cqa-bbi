@@ -10,7 +10,7 @@ import (
 func TestAgentRunMetaLabelsTheTurn(t *testing.T) {
 	token, err := SignPermissionToken(GroupPermissionContext{
 		TenantID: "t1", AgentType: "public", ZaloUserID: "khach-1", ChannelID: "ch-1", CustomerCode: "KH1",
-		AgentKey: "kho", ComplaintTurnID: "turn-9",
+		AgentKey: "kho", AgentTeamID: "doi-1", AgentSavedAt: 1700000000123, ComplaintTurnID: "turn-9",
 		Groups: []GroupPermission{{GroupID: "g-1", GroupName: "Đại lý cấp 1"}},
 	}, "01234567890123456789012345678901")
 	if err != nil {
@@ -20,7 +20,7 @@ func TestAgentRunMetaLabelsTheTurn(t *testing.T) {
 	meta := AgentRunMeta(ctx, token, agentsession.Meta{Runtime: agentsession.RuntimeLangflow, AgentKey: "set-by-runtime"})
 	if meta.ChannelID != "ch-1" || meta.RequesterID != "khach-1" || meta.RequesterName != "Anh Minh" || meta.CustomerCode != "KH1" ||
 		meta.TurnID != "turn-9" || meta.GroupID != "g-1" || meta.GroupName != "Đại lý cấp 1" || meta.Tier != "public" ||
-		meta.AgentKey != "set-by-runtime" || meta.Source != "" {
+		meta.AgentKey != "set-by-runtime" || meta.TeamID != "doi-1" || meta.AgentSavedAt != 1700000000123 || meta.Source != "" {
 		t.Fatalf("meta = %+v", meta)
 	}
 

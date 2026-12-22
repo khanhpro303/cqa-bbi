@@ -36,7 +36,7 @@ func agentSessionsMySQL(t *testing.T) *gorm.DB {
 	}
 	if err := database.AutoMigrate(&models.Tenant{}, &models.User{}, &models.AppSetting{}, &models.AIAgent{}, &models.Channel{},
 		&models.CRMGroup{}, &models.ZaloCustomer{}, &models.ZaloWhitelist{}, &models.CustomerCase{}, &models.CustomerCaseEvent{},
-		&models.AgentSession{}, &models.AgentSessionEvent{}, &models.AgentSessionLink{},
+		&models.AgentSession{}, &models.AgentSessionEvent{}, &models.AgentSessionLink{}, &models.AgentSetup{},
 		&models.BrowserTask{}, &models.BrowserTaskStep{}, &models.BrowserTaskLog{}); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestERPMCPRecordsToolCallsInTheTurnSessionMySQL(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
-	agentsession.Enable(ctx, database)
+	agentsession.Enable(ctx, database, nil)
 
 	toolContext, _ := gin.CreateTestContext(httptest.NewRecorder())
 	request := httptest.NewRequest(http.MethodPost, "/mcp/erp/"+tenant, nil)
@@ -334,7 +334,7 @@ func TestERPMCPRecordsArtifactsMySQL(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
-	agentsession.Enable(ctx, database)
+	agentsession.Enable(ctx, database, nil)
 
 	grant := &engine.GroupPermissionContext{TenantID: tenant, AgentType: "private", TurnID: "turn-art", AgentKey: "ke-toan"}
 	result := func(text string) gin.H { return gin.H{"content": []gin.H{{"type": "text", "text": text}}} }

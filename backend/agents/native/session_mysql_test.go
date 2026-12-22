@@ -33,7 +33,7 @@ func TestNativeTurnRecordsItsSessionMySQL(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
-	agentsession.Enable(ctx, database)
+	agentsession.Enable(ctx, database, nil)
 
 	model := &scriptedModel{replies: []ai.ToolChatResponse{
 		reply("Em tra công nợ trước.", 1000, call("c1", "lookup_debt", `{"search":"tháng này"}`), call("c2", "lookup_order", `{}`)),

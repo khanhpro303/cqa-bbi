@@ -3,6 +3,7 @@ package agents
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
@@ -101,6 +102,8 @@ type Team struct {
 	IsActive       bool        `json:"is_active"`
 	Options        TeamOptions `json:"options"`
 	Members        []Agent     `json:"members"`
+	// SavedAt is when the team was last saved.
+	SavedAt time.Time `json:"-"`
 }
 
 // TeamFromModel decodes a stored team; members are filled by the caller.
@@ -108,7 +111,7 @@ func TeamFromModel(m models.AITeam) Team {
 	t := Team{
 		ID: m.ID, TenantID: m.TenantID, Name: m.Name, Kind: m.Kind, PersonaPrompt: m.PersonaPrompt,
 		RouterPrompt: m.RouterPrompt, DefaultAgentID: m.DefaultAgentID,
-		IsDefault: m.IsDefault, IsActive: m.IsActive,
+		IsDefault: m.IsDefault, IsActive: m.IsActive, SavedAt: m.UpdatedAt,
 	}
 	if m.Options != "" {
 		_ = json.Unmarshal([]byte(m.Options), &t.Options)
@@ -169,6 +172,24 @@ func (t Team) Pick(audience string) (Selection, bool) {
 	return sel, true
 }
 
+// voice is the team whose persona the agent speaks with: a sales agent
+// brought in by a customer's mission keeps its own coordinator's.
+func (s Selection) voice() Team {
+	if s.SalesTeam != nil && s.Agent.IsSales() {
+		return *s.SalesTeam
+	}
+	return s.Team
+}
+
+// SavedAt is when what the turn is planned with, the agent and the team it
+// speaks for, was last saved, in Unix milliseconds; 0 when not known.
+func (s Selection) SavedAt() int64 {
+	if s.Agent.SavedAt.IsZero() {
+		return 0
+	}
+	return max(s.Agent.SavedAt.UnixMilli(), s.voice().SavedAt.UnixMilli())
+}
+
 // SystemPrompt is the agent's base prompt for this team: the team's shared
 // voice, then the agent's own prompt. Context sections (customer card, cart,
 // complaints...) are appended by the caller as before. With no persona the
@@ -176,10 +197,7 @@ func (t Team) Pick(audience string) (Selection, bool) {
 // demand starts with the core prompt (how to work and read guides) when it
 // has a prompt; an empty prompt still leaves the flow's own prompt in place.
 func (s Selection) SystemPrompt() string {
-	persona := strings.TrimSpace(s.Team.PersonaPrompt)
-	if s.SalesTeam != nil && s.Agent.IsSales() {
-		persona = strings.TrimSpace(s.SalesTeam.PersonaPrompt)
-	}
+	persona := strings.TrimSpace(s.voice().PersonaPrompt)
 	prompt := s.Agent.SystemPrompt
 	if persona != "" && strings.TrimSpace(prompt) == "" {
 		prompt = persona

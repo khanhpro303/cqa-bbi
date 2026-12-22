@@ -38,6 +38,10 @@ func PermissionRunMeta(p *GroupPermissionContext, meta agentsession.Meta) agents
 	fill(&meta.RequesterID, p.ZaloUserID)
 	fill(&meta.ZaloGroupID, p.ZaloGroupID)
 	fill(&meta.AgentKey, p.AgentKey)
+	fill(&meta.TeamID, p.AgentTeamID)
+	if meta.AgentSavedAt == 0 {
+		meta.AgentSavedAt = p.AgentSavedAt
+	}
 	fill(&meta.Tier, p.AgentType)
 	fill(&meta.CustomerCode, p.CustomerCode)
 	for _, turn := range []string{p.TurnID, p.ComplaintTurnID, p.InternalWorkTurnID} {

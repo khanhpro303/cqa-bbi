@@ -47,7 +47,7 @@ type AIAgent struct {
 func (AIAgent) TableName() string { return "ai_agents" }
 
 // AIAgentRevision is a saved copy of an agent's editable fields, written on
-// every save so staff can compare and restore prompts.
+// every save so staff can compare versions and put one back.
 type AIAgentRevision struct {
 	ID           string    `gorm:"type:char(36);primaryKey" json:"id"`
 	TenantID     string    `gorm:"type:char(36);not null;index" json:"tenant_id"`
@@ -58,6 +58,16 @@ type AIAgentRevision struct {
 	Tools        string    `gorm:"type:json" json:"-"`
 	EditedBy     string    `gorm:"type:char(36);not null;default:''" json:"edited_by"`
 	CreatedAt    time.Time `gorm:"index:idx_ai_agent_rev_agent,priority:2" json:"created_at"`
+
+	// The rest of what an edit can change. Runtime is empty on versions saved
+	// before these were kept: they hold the fields above only.
+	Audience       string `gorm:"type:varchar(16);not null;default:''" json:"audience"`
+	Runtime        string `gorm:"type:varchar(16);not null;default:''" json:"runtime"`
+	LangflowFlowID string `gorm:"type:varchar(64);not null;default:''" json:"langflow_flow_id"`
+	Provider       string `gorm:"type:varchar(32);not null;default:''" json:"provider"`
+	Model          string `gorm:"type:varchar(128);not null;default:''" json:"model"`
+	KnowledgeTags  string `gorm:"type:json" json:"-"`
+	Options        string `gorm:"type:json" json:"-"`
 }
 
 func (AIAgentRevision) TableName() string { return "ai_agent_revisions" }

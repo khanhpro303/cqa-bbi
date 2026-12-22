@@ -469,6 +469,15 @@ describe('Session transcript', () => {
     expect(wrapper.find('[data-testid="ev-answer"]').text()).toContain('Đơn đã giao.')
   })
 
+  it('shows which version of the setup the run had', () => {
+    const run = session()
+    const wrapper = shallowMount(SessionDetail, {
+      props: { tenantId: 'tenant-1', session: { ...run, agent: { ...run.agent, setup: '0a1b2c3d4e5f60718293a4b5c6d7e8f9' } }, events: [], tr, locale: 'vi-VN' },
+      global,
+    })
+    expect(wrapper.find('[data-testid="fact-setup"]').text()).toBe('0a1b2c3d')
+  })
+
   it('shows who asked, from which group and for which work', () => {
     const wrapper = shallowMount(SessionDetail, {
       props: { tenantId: 'tenant-1', session: session({ customer_code: 'KH01' }), events: [], tr, locale: 'vi-VN' },
@@ -477,6 +486,8 @@ describe('Session transcript', () => {
     expect(wrapper.find('[data-testid="fact-requester"]').text()).toContain('Lan')
     expect(wrapper.find('[data-testid="fact-group"]').text()).toContain('Nhóm Đại lý A')
     expect(wrapper.find('[data-testid="fact-customer"]').text()).toContain('KH01')
+    // A run recorded without its setup does not show a version.
+    expect(wrapper.find('[data-testid="fact-setup"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="session-work-7c9e6679-7425-40de-944b-e07fc1f90ae7"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="session-actions"]').exists()).toBe(false)
   })

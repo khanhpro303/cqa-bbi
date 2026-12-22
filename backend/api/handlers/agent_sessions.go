@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -168,57 +167,6 @@ func (a AgentSessionsAPI) review(c *gin.Context) {
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "agent_sessions.review", "agent_session", "", string(detail), "", c.ClientIP())
 	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, report)
-}
-
-// setUpReviewRuns adds to each run what its agent is given now, from the prompt
-// preview of the agent editor; none for a run whose agent is gone. Runs of one
-// agent in one team share a setup.
-func setUpReviewRuns(ctx context.Context, tenantID string, runs []agentreview.Run) error {
-	setups := map[string]*agentreview.Setup{}
-	for i := range runs {
-		ref := runs[i].Session.Agent
-		if ref.ID == "" {
-			continue
-		}
-		agent, err := agents.GetAgent(ctx, tenantID, ref.ID)
-		if errors.Is(err, agents.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		team, err := reviewTeam(ctx, tenantID, agent, runs[i].Session.Channel)
-		if err != nil {
-			return err
-		}
-		tier := cmp.Or(ref.Tier, agents.TierPublic)
-		key := agent.ID + "\x00" + tier + "\x00" + team.ID
-		if setups[key] == nil {
-			preview := buildPromptPreview(ctx, tenantID, agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Team: team, Agent: agent}}, tier)
-			setups[key] = &agentreview.Setup{Name: agent.Name, Audience: agent.Audience, Tools: agent.Tools, Parts: slices.Concat(preview.Parts, preview.Context)}
-		}
-		runs[i].Setup = setups[key]
-	}
-	return nil
-}
-
-// reviewTeam is the team whose persona the agent speaks with on a channel: the
-// sales team for a sales agent, else the channel's team when the agent is in
-// it.
-func reviewTeam(ctx context.Context, tenantID string, agent agents.Agent, channel *agentsession.Ref) (agents.Team, error) {
-	if agent.IsSales() {
-		team, _, err := agents.SalesTeam(ctx, tenantID)
-		return team, err
-	}
-	channelID := ""
-	if channel != nil {
-		channelID = channel.ID
-	}
-	team, _, err := agents.TeamForChannel(ctx, tenantID, channelID)
-	if err != nil || !slices.ContainsFunc(team.Members, func(a agents.Agent) bool { return a.ID == agent.ID }) {
-		return agents.Team{}, err
-	}
-	return team, nil
 }
 
 // deleteOne deletes one run: 404 when the viewer cannot see it, 409 when

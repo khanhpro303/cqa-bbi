@@ -101,9 +101,12 @@ func (r Recorded) Prune(ctx context.Context, policies Policies, now time.Time) e
 		Limit(5000).Delete(&models.AgentSessionEvent{}).Error; err != nil {
 		return err
 	}
-	return db.Where("created_at < ?", runs).
+	if err := db.Where("created_at < ?", runs).
 		Where("NOT EXISTS (SELECT 1 FROM agent_sessions s WHERE s.tenant_id = agent_session_links.tenant_id AND s.id = agent_session_links.session_id)").
-		Limit(5000).Delete(&models.AgentSessionLink{}).Error
+		Limit(5000).Delete(&models.AgentSessionLink{}).Error; err != nil {
+		return err
+	}
+	return pruneSetups(db, policies, now)
 }
 
 // pruneBatches runs batch until it finds less than a full batch, at most

@@ -28,6 +28,20 @@ trình duyệt" cũ; link cũ `?tab=browser-tasks` vẫn mở đúng tab mới.
 - Tác vụ trình duyệt không ghi lại: trang đọc thẳng bảng `browser_tasks`. Nút
   duyệt, từ chối, xác nhận đã kiểm tra do backend gửi kèm phiên (`actions`),
   giao diện chỉ gọi đúng đường dẫn đó.
+- Mỗi phiên ghi **bản cấu hình** (`agent_sessions.setup_id`): agent đã được trang
+  bị gì lúc chạy, gồm vai trò, giọng của Bộ điều phối, quy tắc, cẩm nang, công cụ,
+  nhãn tài liệu, runtime, model. Nội dung nằm ở bảng `agent_setups`, mã tính từ
+  chính nội dung nên cùng mã là cùng cấu hình, chạy bao nhiêu lượt cũng chỉ lưu
+  một bản. Sửa agent, Bộ điều phối, quy tắc AI Engines hay bản triển khai mới có
+  chữ khác đều ra mã mới.
+  - Lấy từ màn hình xem trước prompt (`buildPromptPreview`), chạy nền sau khi
+    lượt bắt đầu, không làm chậm và không làm hỏng lượt chat.
+  - Token quyền mang mốc lưu của agent và Bộ điều phối. Nếu có người lưu lại
+    trước khi bản cấu hình được ghi, hoặc hàng đợi đầy hay lỗi, phiên để trống
+    mã, không ghi mã sai. Quy tắc AI Engines không có mốc lưu nên chỉ được ghi
+    trong vòng 1 phút sau khi lượt bắt đầu.
+  - Đây là cấu hình đầy đủ của agent. Khách chưa xác thực và nhóm chat có thể nhận
+    ít hơn. Nội dung flow trên Langflow nằm ngoài app nên chỉ lưu mã flow riêng.
 - Tham số tool có khóa nhạy cảm (`token`, `password`, `secret`, `api_key`,
   `authorization`, `otp`, `cookie`) bị che trước khi lưu. Văn bản dài bị cắt.
 - Ghi bất đồng bộ, không chặn lượt chat; hàng đợi đầy thì bỏ sự kiện và ghi log.
@@ -52,7 +66,7 @@ trình duyệt" cũ; link cũ `?tab=browser-tasks` vẫn mở đúng tab mới.
 
 Bấm **AI soát phiên**, chọn tối đa 10 phiên rồi bấm **AI soát** (hoặc bấm
 **AI soát phiên này** trong chi tiết). AI của tenant đọc các bước agent đã làm
-cùng vai trò, hướng dẫn, quy tắc và công cụ agent đang có, rồi trả về: nguyên
+cùng vai trò, hướng dẫn, quy tắc và công cụ của agent, rồi trả về: nguyên
 nhân, bằng chứng (phiên nào), việc nên làm, và một quy tắc gợi ý khi đúng là
 thiếu cách làm. Nên chọn cả phiên tốt và phiên chưa tốt cùng loại việc.
 
@@ -64,8 +78,9 @@ thiếu cách làm. Nên chọn cả phiên tốt và phiên chưa tốt cùng l
   thêm quy tắc mới; gốc ở công cụ hay tài liệu thì nói đúng chỗ đó. Không thấy
   gì cần sửa là kết quả hợp lệ.
 - AI đọc trang bị của agent đúng như màn hình xem trước prompt
-  (`buildPromptPreview`), kèm vai trò của đội đang trả lời kênh đó. Đây là cấu
-  hình hiện tại chứ không phải lúc phiên chạy.
+  (`buildPromptPreview`), kèm giọng của đội. Phiên có bản cấu hình thì AI đọc đúng
+  bản lúc chạy, kèm những gì đã đổi từ đó đến nay để không đề xuất lại việc đã
+  sửa. Phiên cũ chưa có bản cấu hình thì đọc cấu hình hiện tại và AI được báo rõ.
 - Tên, mã khách, tên nhóm gắn với phiên, số điện thoại và mọi dãy từ 9 chữ số
   được che trước khi gửi cho AI. Tên trùng từ thông thường ("Anh", "Hàng") chỉ
   được che khi đi sau lời xưng hô hoặc trước "ơi". Không che được tên người khác
@@ -92,6 +107,7 @@ thiếu cách làm. Nên chọn cả phiên tốt và phiên chưa tốt cùng l
   `ai_agent_management` và `sales_agent_management` vì áp dụng cả phiên Sales).
   Lưu trong `app_settings`, khóa
   `agent_session_retention`. Để 0 là dùng mặc định của máy chủ.
+- Bản cấu hình được xóa khi không còn phiên nào trong hạn dùng tới nó.
 - Phiên đang chạy (chưa quá 15 phút không cập nhật) và tác vụ trình duyệt chưa
   xong (đang chờ, đang chạy, chờ duyệt, chờ kiểm tra) không bao giờ bị dọn hay xóa.
 - Xóa tay trên trang: nút xóa trong chi tiết phiên, chọn nhiều phiên rồi

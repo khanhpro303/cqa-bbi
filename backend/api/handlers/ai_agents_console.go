@@ -184,6 +184,8 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 			grant := scope
 			plan.Sign(&grant)
 			grant.AgentTools = agentConsoleCatalogTools(grant.AgentTools)
+			// Labels of the saved agent: an edit keeps the test chat going.
+			grant.AgentTeamID, grant.AgentSavedAt = "", 0
 			sessionScope += "/" + team.ID + "/" + req.ContextType + "/" + contextID + "/" + personalZaloPermissionsHash(grant)
 		}
 		if tier == agents.TierPrivate && !useERP {

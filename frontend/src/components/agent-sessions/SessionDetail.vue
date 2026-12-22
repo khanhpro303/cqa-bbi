@@ -284,6 +284,7 @@ const facts = computed<Fact[]>(() => {
     { key: 'works', label: t('as_ctx_works'), value: s.works?.length ? String(s.works.length) : '' },
     { key: 'target', label: t('as_ctx_target'), value: s.target?.url || '' },
     { key: 'agent', label: t('as_ctx_agent'), value: [agentName.value, runtimeLabel(s.runtime)].filter(Boolean).join(' · ') },
+    { key: 'setup', label: t('as_ctx_setup'), value: s.agent.setup?.slice(0, 8) || '' },
     { key: 'usage', label: t('as_ctx_usage'), value: tokens ? formatNumber(tokens, props.locale) : '' },
     { key: 'cost', label: t('as_ctx_cost'), value: formatCost(s.usage?.cost_usd) },
   ]

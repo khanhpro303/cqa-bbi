@@ -49,6 +49,7 @@ export default {
   as_ctx_channel: 'Channel',
   as_ctx_customer: 'Customer code',
   as_ctx_agent: 'Agent',
+  as_ctx_setup: 'Setup version',
   as_ctx_model: 'Model',
   as_ctx_works: 'Related work',
   as_ctx_target: 'Target page',

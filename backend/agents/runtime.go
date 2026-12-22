@@ -17,6 +17,7 @@ import (
 // data scope in the context are left as the caller resolved them.
 func (s Selection) ApplyTo(p *engine.GroupPermissionContext) {
 	p.AgentKey = s.Agent.Key
+	p.AgentTeamID, p.AgentSavedAt = s.voice().ID, s.SavedAt()
 	p.AgentTools = append([]string{}, s.Agent.Tools...)
 	p.KnowledgeTags = append([]string(nil), s.Agent.KnowledgeTags...)
 	p.AgentGuideID = ""

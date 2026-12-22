@@ -97,6 +97,17 @@ export interface AgentRevision {
   system_prompt: string
   edited_by: string
   created_at: string
+  // False on a revision saved before the whole setup was kept: the fields
+  // below are then empty.
+  complete?: boolean
+  audience?: Audience
+  runtime?: string
+  langflow_flow_id?: string
+  provider?: string
+  model?: string
+  tools?: string[]
+  knowledge_tags?: string[]
+  options?: AgentOptions
 }
 
 // How Sales agents work with the person in charge of a mission (sales

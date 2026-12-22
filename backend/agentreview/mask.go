@@ -107,12 +107,14 @@ func instructionText(runs []Run) string {
 	}
 	var seen []*Setup
 	for _, run := range runs {
-		if run.Setup == nil || slices.Contains(seen, run.Setup) {
-			continue
-		}
-		seen = append(seen, run.Setup)
-		for _, p := range run.Setup.Parts {
-			b.WriteString(p.Text + "\n")
+		for _, setup := range []*Setup{run.Setup, run.Now} {
+			if setup == nil || slices.Contains(seen, setup) {
+				continue
+			}
+			seen = append(seen, setup)
+			for _, p := range setup.Parts {
+				b.WriteString(p.Text + "\n")
+			}
 		}
 	}
 	return b.String()

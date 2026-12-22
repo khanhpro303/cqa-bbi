@@ -58,6 +58,9 @@ type AgentRef struct {
 	Name  string `json:"name,omitempty"`
 	Model string `json:"model,omitempty"`
 	Tier  string `json:"tier,omitempty"`
+	// Setup is the id of what the agent was given for this run (Setups);
+	// empty when it was not kept.
+	Setup string `json:"setup,omitempty"`
 }
 
 // Person is who asked. Kind: customer | staff | user (a web user).

@@ -285,7 +285,7 @@ func DeleteTenant(c *gin.Context) {
 		}
 		// Agent runs: recorded sessions and browser tasks, with their steps.
 		for _, model := range []any{
-			&models.AgentSessionEvent{}, &models.AgentSessionLink{}, &models.AgentSession{},
+			&models.AgentSessionEvent{}, &models.AgentSessionLink{}, &models.AgentSession{}, &models.AgentSetup{},
 			&models.BrowserTaskLog{}, &models.BrowserTaskStep{}, &models.BrowserTask{},
 			&models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.AgentTask{},
 		} {

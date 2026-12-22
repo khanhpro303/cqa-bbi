@@ -63,12 +63,14 @@ func TenantAsk(cfg *config.Config) Ask {
 }
 
 // Run is a recorded run and its steps, as the viewer may read them. Setup is
-// its agent as it is now, nil when the agent is gone; runs of one agent share
-// it.
+// what its agent was given when it ran, nil when that was not kept; Now is
+// what the agent is given today, nil when the agent is gone. Runs with the
+// same setup share it.
 type Run struct {
 	Session agentsession.Session
 	Events  []agentsession.EventView
 	Setup   *Setup
+	Now     *Setup
 }
 
 // Rule is a rule the AI suggests: text for the manager to copy.
