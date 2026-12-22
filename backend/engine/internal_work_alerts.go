@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/vietbui/chat-quality-agent/casework"
@@ -398,19 +400,61 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 		groupID = group.PersonalZaloGroupID
 	}
 
-	send := func(target models.Channel, recipient string, isGroup bool, kind string) error {
+	send := func(target models.Channel, recipient string, dest internalWorkAlertTarget) error {
+		isGroup := dest.Kind == "group"
 		deliver := func(body, deliveryKey string) error {
+			if !isGroup && target.ID != channel.ID {
+				if uid := workPeerOnChannel(ctx, channel, dest); uid != "" {
+					target, recipient = channel, uid
+				}
+			}
+			// Only work DMs can switch accounts. Both attempts share one receipt.
+			if !isGroup && target.ChannelType == "zalo_oa" {
+				oa, setupErr := aiFailureSenderFor(target)
+				err := setupErr
+				if setupErr == nil {
+					err = oa.SendTextMessage(ctx, recipient, body)
+				}
+				recordInternalWorkAlertLog(ctx, work.TenantID, target.ChannelType, recipient, body, err)
+				if err == nil {
+					return nil
+				}
+				if setupErr == nil && !workOARejected(err) {
+					return channels.ErrInternalWorkSendUnconfirmed
+				}
+				bot, uid := workPersonalBackup(ctx, channel.TenantID, dest)
+				if uid == "" {
+					return err
+				}
+				target, recipient = bot, uid
+			}
 			err := sendInternalWorkAlert(ctx, target, recipient, isGroup, deliveryKey, body)
 			recordInternalWorkAlertLog(ctx, work.TenantID, target.ChannelType, recipient, body, err)
 			return err
 		}
 		if len(updates) == 0 {
-			body := buildInternalWorkAlert(ctx, channel, work, stream, kind)
+			body := buildInternalWorkAlert(ctx, channel, work, stream, dest.Kind)
 			return deliver(body, "internal_work:"+work.ID)
 		}
 		result := updates[0]
 		body := InternalWorkNotice(result)
 		key := "internal_work_followup:" + zaloWorkDigest(work.TenantID, result.Event.ID, target.ID, fmt.Sprint(isGroup), recipient)
+		if !isGroup && db.RedisClient != nil {
+			// Honor unexpired receipts from the previous sender before switching
+			// to an employee-scoped key that survives address changes.
+			state, err := db.RedisClient.Get(ctx, key).Result()
+			if err == nil && state == "confirmed" {
+				return nil
+			}
+			if !errors.Is(err, redis.Nil) {
+				return channels.ErrInternalWorkSendUnconfirmed
+			}
+			employee := dest.StaffID
+			if dest.Kind == "assignee" {
+				employee = firstNonEmpty(work.AssigneeID, work.AssigneeWhitelistID)
+			}
+			key = "internal_work_followup:" + zaloWorkDigest(work.TenantID, result.Event.ID, "dm", employee)
+		}
 		// A pending or uncertain receipt must not redirect this update to
 		// another employee or the fallback group on replay.
 		sendErr := channels.ErrInternalWorkSendUnconfirmed
@@ -422,13 +466,28 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 		}
 		return sendErr
 	}
-	for _, target := range people {
+	var attempted internalWorkAlertTarget
+	for _, person := range people {
+		target, ok := workAlertEmployee(ctx, channel.TenantID, person)
+		if !ok {
+			log.Printf("[internal-work-alert] work %s: cannot verify %s identity", work.ID, person.Kind)
+			continue
+		}
+		if (target.StaffID != "" && attempted.StaffID == target.StaffID) || (target.UserID != "" && attempted.UserID == target.UserID) {
+			continue
+		}
 		sender, recipient, err := resolveWorkAlertStaff(ctx, channel, target)
+		if err != nil {
+			if uid := workPeerOnChannel(ctx, channel, target); uid != "" {
+				sender, recipient, err = channel, uid, nil
+			}
+		}
 		if err != nil {
 			log.Printf("[internal-work-alert] work %s: %s not reachable: %v", work.ID, target.Kind, err)
 			continue
 		}
-		err = send(sender, recipient, false, target.Kind)
+		attempted = target
+		err = send(sender, recipient, target)
 		if errors.Is(err, channels.ErrInternalWorkSendUnconfirmed) {
 			return false, true
 		}
@@ -453,7 +512,7 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 			log.Printf("[internal-work-alert] work %s: group %s not usable: %v", work.ID, groupID, err)
 			recordInternalWorkAlertLog(ctx, work.TenantID, "zalo", groupID, "", err)
 		} else {
-			groupErr := send(target, recipient.ID, true, "group")
+			groupErr := send(target, recipient.ID, group)
 			delivered = delivered || groupErr == nil
 			unconfirmed = errors.Is(groupErr, personalzaloalerts.ErrUnconfirmed) || errors.Is(groupErr, channels.ErrInternalWorkSendUnconfirmed)
 		}
@@ -462,6 +521,92 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 		log.Printf("[internal-work-alert] channel %s: work %s has no assignee and no one is set to receive it", channel.ID, work.ID)
 	}
 	return delivered, unconfirmed
+}
+
+func workOARejected(err error) bool {
+	if err == nil || errors.Is(err, channels.ErrPartiallySent) || errors.Is(err, channels.ErrInternalWorkSendUnconfirmed) {
+		return false
+	}
+	var rejection *channels.ZaloAPIError
+	return errors.As(err, &rejection) || errors.Is(err, channels.ErrZaloReauthRequired) || errors.Is(err, channels.ErrInternalWorkUnavailable)
+}
+
+func workAlertEmployee(ctx context.Context, tenantID string, person internalWorkAlertTarget) (internalWorkAlertTarget, bool) {
+	if person.StaffID == "" {
+		return person, person.UserID != ""
+	}
+	var staff models.ZaloWhitelist
+	err := db.DB.WithContext(ctx).Select("user_id").Where("tenant_id = ? AND id = ? AND status = ? AND TRIM(zalo_user_id) <> ''",
+		tenantID, person.StaffID, "active").Take(&staff).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) && person.Kind == "assignee" && person.UserID != "" {
+		// A removed whitelist entry may still have a current CQA user binding.
+		person.StaffID = ""
+		return person, true
+	}
+	if err != nil || (person.UserID != "" && staff.UserID != "" && person.UserID != staff.UserID) {
+		return person, false
+	}
+	person.UserID = firstNonEmpty(staff.UserID, person.UserID)
+	return person, true
+}
+
+// Resolve the same employee on another account without reusing a Zalo UID.
+func workPeerOnChannel(ctx context.Context, ch models.Channel, person internalWorkAlertTarget) string {
+	if person.UserID != "" {
+		peer, err := casework.ResolveManagedWorkDeliveryTarget(ctx, ch.TenantID, ch.ID, person.UserID)
+		if err != nil || peer.AccountExternalID != ch.ExternalID || peer.ChannelType != ch.ChannelType {
+			return ""
+		}
+		return peer.RecipientID
+	}
+	// An employee without a CQA login can still have an explicitly verified
+	// link from this personal account to the exact whitelist row.
+	if person.StaffID == "" || ch.ChannelType != "personal_zalo_import" {
+		return ""
+	}
+	tx := db.DB.WithContext(ctx)
+	var current models.Channel
+	if err := tx.Where("tenant_id = ? AND id = ? AND channel_type = ? AND external_id = ?", ch.TenantID, ch.ID, ch.ChannelType, ch.ExternalID).
+		Take(&current).Error; err != nil || !casework.ManagedWorkDeliveryChannelEligible(current) {
+		return ""
+	}
+	var link models.PersonalZaloIdentityLink
+	if err := tx.Where("tenant_id = ? AND channel_id = ? AND account_external_id = ? AND kind = ? AND target_id = ?",
+		ch.TenantID, ch.ID, ch.ExternalID, "staff", person.StaffID).
+		Where("verified_at IS NOT NULL AND sender_id IS NOT NULL").Take(&link).Error; err != nil || link.SenderID == nil {
+		return ""
+	}
+	uid := *link.SenderID
+	verified, err := casework.VerifiedMentionAssignee(tx, ch.TenantID, ch.ID, uid, "")
+	if err != nil || verified.AssigneeWhitelistID != person.StaffID || !personalzaloalerts.ApprovedPeer(ctx, ch, uid) {
+		return ""
+	}
+	return uid
+}
+
+func workPersonalBackup(ctx context.Context, tenantID string, person internalWorkAlertTarget) (models.Channel, string) {
+	if current, ok := workAlertEmployee(ctx, tenantID, person); !ok || current != person {
+		return models.Channel{}, ""
+	}
+	var bots []models.Channel
+	if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND channel_type = ? AND is_active = ? AND personal_zalo_auto_reply_enabled = ?",
+		tenantID, "personal_zalo_import", true, true).Find(&bots).Error; err != nil {
+		return models.Channel{}, ""
+	}
+	var selected models.Channel
+	var recipient string
+	for _, bot := range bots {
+		if !casework.ManagedWorkDeliveryChannelEligible(bot) {
+			continue
+		}
+		if uid := workPeerOnChannel(ctx, bot, person); uid != "" {
+			if recipient != "" {
+				return models.Channel{}, "" // No unique chatbot for this employee.
+			}
+			selected, recipient = bot, uid
+		}
+	}
+	return selected, recipient
 }
 
 // Only the transport varies by account. Both use the same routing, message
