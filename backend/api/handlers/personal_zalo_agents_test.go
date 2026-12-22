@@ -168,7 +168,7 @@ func TestPersonalZaloAgentScopeForGroupAndGuestDraft(t *testing.T) {
 	}
 	client := engine.NewLangflowClient(cfg)
 	result, err := engine.RunPersonalZaloGuest(context.Background(), client, flow, cfg.EncryptionKey,
-		req.TenantID, "group-draft", "soạn câu trả lời", permissionToken, "Viết ngắn gọn.", "", "", false, true, plan.GuestKnowledgeRules())
+		req.TenantID, "group-draft", "soạn câu trả lời", permissionToken, "Viết ngắn gọn.", "", "", false, true, plan.GuestTurn(&signed, false).Rules)
 	if err != nil || result.Text != "draft ok" || sentPermission != permissionToken ||
 		resolveKnowledgePreviewAgent(cfg.EncryptionKey, req.TenantID, sentAgentToken) != "public" {
 		t.Fatalf("draft specialist scope was not propagated: result=%+v permission=%q token=%q err=%v",

@@ -306,3 +306,61 @@ func TestPersonalZaloGuestComplaintReadsOnTheFlowDeadline(t *testing.T) {
 		t.Fatal("the turn read no open complaints")
 	}
 }
+
+// A live guest turn records its setup: one for every guest an agent answers,
+// another for the turns that take complaints, with nothing from the chat. An
+// Internbot draft records none.
+func TestPersonalZaloGuestRunRecordsItsSetup(t *testing.T) {
+	t.Setenv("JWT_SECRET", stockFixtureSigningKey)
+	t.Setenv("ENCRYPTION_KEY", stockFixtureSigningKey)
+	t.Setenv("DB_PASSWORD", "fixture")
+	serveTenantSectionRules(t, "tenant", map[string]engine.TaskPromptRule{
+		"docs":      {Group: "chatbot", Title: "Tra tài liệu", Value: "Nêu tên tài liệu đã dùng.", Tools: []string{"search_knowledge"}},
+		"debt":      {Group: "chatbot", Title: "Tra công nợ", Value: "Nêu kỳ công nợ.", Tools: []string{"lookup_debt"}},
+		"complaint": {Group: "complaints", Title: "Khiếu nại", Value: "Xin ảnh lỗi trước.", Tools: []string{agents.ToolComplaintRecord}},
+	})
+	installNativeRuntime(t, &answerModel{})
+	runtime := &setupRuntime{}
+	agents.RegisterRuntime(agents.RuntimeNative, runtime)
+	run := func(sender, text string, options personalZaloAIOptions) string {
+		t.Helper()
+		plan := nativePlan("search_knowledge", "lookup_debt", agents.ToolComplaintRecord)
+		plan.Selection.Agent.ID = "kho-id"
+		plan.Selection.Candidates = []agents.Agent{plan.Selection.Agent}
+		options.guest, options.scope, options.plan = true, "pz-scope", plan
+		options.conversation, options.memory = "10:01 Khách: "+text, "Khách "+sender+" thích mũ."
+		runtime.setup = ""
+		req := personalZaloChatbotRequest{TenantID: "tenant", ChannelID: "channel", ThreadType: personalZaloThreadUser,
+			ThreadID: sender, SenderID: sender, MessageID: "m-" + sender, Text: text}
+		if _, err := newPersonalZaloAI(&config.Config{EncryptionKey: stockFixtureSigningKey}).generate(t.Context(), t.Context(),
+			models.Channel{ID: "channel", TenantID: "tenant"}, req, nil, options); err != nil {
+			t.Fatal(err)
+		}
+		for _, private := range []string{sender, text, "thích mũ"} {
+			if strings.Contains(runtime.setup, private) {
+				t.Errorf("the setup holds %q from the chat", private)
+			}
+		}
+		return runtime.setup
+	}
+	asked := run("guest-1", "Bảo hành bao lâu?", personalZaloAIOptions{})
+	complained := run("guest-1", "Áo bị rách", personalZaloAIOptions{complaint: true})
+	if asked == "" || complained == "" || asked == complained {
+		t.Fatalf("setups = %q and %q", asked, complained)
+	}
+	if other := run("guest-2", "Có giao tỉnh không?", personalZaloAIOptions{}); other != asked {
+		t.Error("two guests of one agent have two setups")
+	}
+	if draft := run("guest-1", "Bảo hành bao lâu?", personalZaloAIOptions{draft: true}); draft != "" {
+		t.Error("an Internbot draft recorded a setup")
+	}
+	for body, tools := range map[string][]string{asked: {"search_knowledge"}, complained: {"search_knowledge", agents.ToolComplaintRecord}} {
+		var setup agents.Setup
+		if err := json.Unmarshal([]byte(body), &setup); err != nil || !setup.Guest || !setup.PersonalZalo || !slices.Equal(setup.Tools(), tools) {
+			t.Errorf("setup = %+v, %v", setup, err)
+		}
+		if strings.Contains(body, "Nêu kỳ công nợ.") {
+			t.Error("the setup has a rule about a tool the guest does not have")
+		}
+	}
+}

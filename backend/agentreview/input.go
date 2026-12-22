@@ -31,14 +31,17 @@ const (
 type Setup struct {
 	Name     string
 	Audience string
-	Tools    []string
-	Parts    []agents.PromptPart
+	// Guest is what the agent is given for an unverified guest.
+	Guest bool
+	Tools []string
+	Parts []agents.PromptPart
 }
 
 type setupInput struct {
 	ID       string      `json:"id"`
 	Name     string      `json:"name"`
 	Audience string      `json:"audience,omitempty"`
+	Guest    bool        `json:"guest,omitempty"`
 	Tools    []string    `json:"tools"`
 	Parts    []partInput `json:"parts"`
 }
@@ -151,7 +154,7 @@ func reviewInput(tenantID string, runs []Run, hide masker) (string, error) {
 }
 
 func describeSetup(code string, s Setup, runes int, hide masker) setupInput {
-	out := setupInput{ID: code, Name: hide.mask(s.Name), Audience: s.Audience, Tools: s.Tools, Parts: []partInput{}}
+	out := setupInput{ID: code, Name: hide.mask(s.Name), Audience: s.Audience, Guest: s.Guest, Tools: s.Tools, Parts: []partInput{}}
 	if out.Tools == nil {
 		out.Tools = []string{}
 	}
@@ -173,8 +176,7 @@ func describePast(was agents.Setup, now *agents.Setup, runes int, hide masker) (
 	if now == nil {
 		now = &agents.Setup{}
 	}
-	if !slices.Equal(was.Agent.Tools, now.Agent.Tools) {
-		tools := append([]string{}, was.Agent.Tools...)
+	if tools := was.Tools(); !slices.Equal(tools, now.Tools()) {
 		out.Tools = &tools
 	}
 	if on := runsOn(was.Agent); on != runsOn(now.Agent) {

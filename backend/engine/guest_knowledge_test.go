@@ -12,7 +12,7 @@ import (
 func TestGuestKnowledgeLeavesERPQuestionsToTheAgent(t *testing.T) {
 	for _, text := range []string{"FF901 giá?", "Còn size L không?", "Xem công nợ"} {
 		t.Run(text, func(t *testing.T) {
-			_, err := RunGuestKnowledge(context.Background(), nil, LangflowConfig{}, "", "", "", text)
+			_, err := RunGuestKnowledgeWithMemory(context.Background(), nil, LangflowConfig{}, "", "", "", text, "", "", "", GuestKnowledgeRules{Knowledge: true})
 			if !errors.Is(err, ErrGuestKnowledgeNotConfigured) {
 				t.Fatalf("got %v, want the agent path", err)
 			}
@@ -29,7 +29,7 @@ func TestGuestKnowledgeWithoutAnEligibleAgentBypassesLangflow(t *testing.T) {
 		{"Đơn nào sắp giao?", GuestKnowledgeUnavailableReply},
 	} {
 		t.Run(tc.text, func(t *testing.T) {
-			result, err := RunGuestKnowledgeWithScope(context.Background(), nil, LangflowConfig{}, "", "", "", tc.text, "", "", GuestKnowledgeRules{})
+			result, err := RunGuestKnowledgeWithMemory(context.Background(), nil, LangflowConfig{}, "", "", "", tc.text, "", "", "", GuestKnowledgeRules{})
 			if err != nil || result.Text != tc.want {
 				t.Fatalf("got %q, %v, want %q", result.Text, err, tc.want)
 			}
@@ -50,7 +50,7 @@ func TestInternbotGuestDraftWithoutFlowNeedsStaff(t *testing.T) {
 }
 
 func TestGuestComplaintOnlyPromptDoesNotRequireDocumentSearch(t *testing.T) {
-	prompt := guestKnowledgePrompt("", GuestKnowledgeRules{})
+	prompt := guestComplaintOnlyPrompt
 	if !strings.Contains(prompt, "complaint_record") || !strings.Contains(prompt, GuestVerificationMarker) ||
 		!strings.Contains(prompt, GuestKnowledgeUnavailableReply) || strings.Contains(prompt, "search_knowledge") {
 		t.Fatalf("complaint-only prompt = %q", prompt)
@@ -73,7 +73,7 @@ func TestGuestKnowledgeRejectsSharedOrPrivateFlowConfiguration(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			flow := good
 			change(&flow)
-			_, err := RunGuestKnowledge(context.Background(), nil, flow, "site-key", "tenant", "scope", "Chính sách đổi trả?")
+			_, err := RunGuestKnowledgeWithMemory(context.Background(), nil, flow, "site-key", "tenant", "scope", "Chính sách đổi trả?", "", "", "", GuestKnowledgeRules{Knowledge: true})
 			if !errors.Is(err, ErrGuestKnowledgeNotConfigured) {
 				t.Fatalf("got %v, want guest configuration error", err)
 			}

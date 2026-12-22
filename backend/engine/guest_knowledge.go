@@ -22,26 +22,23 @@ const GuestNoHandoverGuide = `Phiên khách OA: kênh này chưa bật chuyển 
 
 var ErrGuestKnowledgeNotConfigured = errors.New("public knowledge flow is not configured")
 
-// RunGuestKnowledge calls the tenant's public flow with an MCP credential that
-// exposes only public documents. It supplies no ERP grant or customer identity.
-func RunGuestKnowledge(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, scope, text string) (LangflowResult, error) {
-	return RunGuestKnowledgeWithScope(ctx, client, flow, key, tenantID, scope, text, "", "", GuestKnowledgeRules{Knowledge: true, ProductAdvice: true})
-}
-
-// GuestKnowledgeRules selects the guest prompts the answering agent can use.
+// GuestKnowledgeRules are the guest rules of a turn, as the answering agent's
+// tools give them (agents.Plan.GuestTurn).
 type GuestKnowledgeRules struct {
-	Knowledge     bool
-	ProductAdvice bool
+	// Knowledge: the agent answers the guest from documents.
+	Knowledge bool
+	// Prompt is what the turn's prompt opens with; without Knowledge it opens
+	// with guestComplaintOnlyPrompt instead.
+	Prompt string
+	// Complaint is the rule of a turn that takes complaints.
+	Complaint string
 }
 
-// RunGuestKnowledgeWithScope adds a specialist's signed scope and prompt to a public guest turn.
-func RunGuestKnowledgeWithScope(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, scope, text, permission, prompt string, rules GuestKnowledgeRules) (LangflowResult, error) {
-	return RunGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, prompt, "", rules)
-}
-
-// RunGuestKnowledgeWithMemory is RunGuestKnowledgeWithScope for a Zalo OA
-// guest whose own 1:1 chat has memory (chatmemory PromptContext), added to
-// the prompt as for a personal Zalo guest; "" adds nothing.
+// RunGuestKnowledgeWithMemory answers a Zalo OA guest with an MCP credential
+// that exposes only public documents: no ERP grant, no customer identity.
+// permission and prompt are the agent's signed scope and what it adds to the
+// guest rules. memory is what the guest's own 1:1 chat taught (chatmemory
+// PromptContext), added as for a personal Zalo guest; "" adds nothing.
 func RunGuestKnowledgeWithMemory(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, scope, text, permission, prompt, memory string, rules GuestKnowledgeRules) (LangflowResult, error) {
 	return runOAGuestKnowledge(ctx, client, flow, key, tenantID, guestKnowledgeSessionID(tenantID, scope), text, permission, prompt, memory, rules)
 }
@@ -80,19 +77,11 @@ func RunPersonalZaloGuest(ctx context.Context, client FlowRunner, flow LangflowC
 	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, guestKnowledgeSessionID(tenantID, scope), text, permission, complaintGuide, PromptPZKnowledgeImages, prompt, memory, complaints, draft, rules)
 }
 
-func guestKnowledgePrompt(tenantID string, rules GuestKnowledgeRules) string {
-	if !rules.Knowledge {
-		// Only a complaint turn can reach Langflow without document access.
-		return "Bạn là trợ lý ghi nhận khiếu nại. Trả lời bằng tiếng Việt. Chỉ dùng công cụ complaint_record theo hướng dẫn dưới đây. " +
-			"Nếu khách chỉ muốn tra giá, tồn kho, đơn hàng hay công nợ, chỉ trả " + GuestVerificationMarker + " trên một dòng. " +
-			"Nếu khách cần tư vấn ngoài phạm vi khiếu nại, chỉ trả câu sau: " + GuestKnowledgeUnavailableReply
-	}
-	prompt := TaskPromptText(tenantID, PromptGuestKnowledge)
-	if rules.ProductAdvice {
-		prompt += "\n\n" + TaskPromptText(tenantID, PromptProductAdvice)
-	}
-	return prompt
-}
+// guestComplaintOnlyPrompt opens the turn of an agent without document
+// access: only a complaint turn can reach it.
+const guestComplaintOnlyPrompt = "Bạn là trợ lý ghi nhận khiếu nại. Trả lời bằng tiếng Việt. Chỉ dùng công cụ complaint_record theo hướng dẫn dưới đây. " +
+	"Nếu khách chỉ muốn tra giá, tồn kho, đơn hàng hay công nợ, chỉ trả " + GuestVerificationMarker + " trên một dòng. " +
+	"Nếu khách cần tư vấn ngoài phạm vi khiếu nại, chỉ trả câu sau: " + GuestKnowledgeUnavailableReply
 
 func runGuestKnowledgeWithMemory(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, session, text, permission, guide, imagePromptKey, publicPrompt, memory string, complaints, draft bool, rules GuestKnowledgeRules) (LangflowResult, error) {
 	unavailable := GuestKnowledgeUnavailableReply
@@ -113,12 +102,15 @@ func runGuestKnowledgeWithMemory(ctx context.Context, client FlowRunner, flow La
 	if err != nil {
 		return LangflowResult{}, err
 	}
-	prompt := guestKnowledgePrompt(tenantID, rules)
+	prompt := rules.Prompt
+	if !rules.Knowledge {
+		prompt = guestComplaintOnlyPrompt
+	}
 	if publicPrompt = strings.TrimSpace(publicPrompt); publicPrompt != "" {
 		prompt += "\n\n" + publicPrompt
 	}
 	if complaints {
-		prompt += "\n\n" + TaskPromptText(tenantID, PromptPZGuestComplaint) + "\n\n" + guide
+		prompt += "\n\n" + rules.Complaint + "\n\n" + guide
 	}
 	if memory = strings.TrimSpace(memory); memory != "" {
 		prompt += "\n\n" + memory

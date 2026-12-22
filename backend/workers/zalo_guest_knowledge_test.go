@@ -16,6 +16,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -87,6 +88,7 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	approvedCustomer := false
 	audience := agents.AudienceCustomer
 	agentTools := []string{"search_knowledge"}
+	agentRuntime := ""
 	err = database.Callback().Query().After("gorm:query").Register("test:oa-guest-knowledge", func(tx *gorm.DB) {
 		switch row := tx.Statement.Dest.(type) {
 		case *[]models.Channel:
@@ -127,7 +129,7 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			*row = []models.AITeamMember{{TeamID: "team", AgentID: "agent", Enabled: true}}
 		case *[]models.AIAgent:
 			var agent models.AIAgent
-			agents.Agent{Key: "bao-hanh", Audience: audience, IsActive: true,
+			agents.Agent{Key: "bao-hanh", Audience: audience, IsActive: true, Runtime: agentRuntime,
 				SystemPrompt: "Tư vấn bảo hành.", Tools: agentTools, KnowledgeTags: []string{"bảo hành"}}.ApplyTo(&agent)
 			agent.ID, agent.TenantID = "agent", tenantID
 			*row = []models.AIAgent{agent}
@@ -438,6 +440,34 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	send(question, "user_send_text", true)
 	assertResult(question, "", 1)
 	agentsOn, turnOff = true, false
+
+	t.Run("the run records the guest setup", func(t *testing.T) {
+		runtime := &recordingRuntime{text: answer}
+		recorded := ""
+		runtime.onRun = func(ctx context.Context) {
+			recorded = engine.AgentRunMeta(ctx, runtime.inputs[0].PermissionToken, agentsession.Meta{}).Setup
+		}
+		agents.RegisterRuntime(agents.RuntimeNative, runtime)
+		agentRuntime = agents.RuntimeNative
+		defer func() { agentRuntime = ""; agents.RegisterRuntime(agents.RuntimeNative, nil) }()
+		resetResult()
+		send(question, "user_send_text", true)
+		assertResult(question, answer, 0)
+		<-usageLogs
+		var setup agents.Setup
+		if err := json.Unmarshal([]byte(recorded), &setup); err != nil || !setup.Guest || setup.PersonalZalo ||
+			setup.Tier != agents.TierPublic || !slices.Equal(setup.Tools(), []string{"search_knowledge"}) {
+			t.Fatalf("setup = %+v, %v", setup, err)
+		}
+		for _, part := range setup.Parts() {
+			if !strings.Contains(runtime.inputs[0].SystemPrompt, part.Text) {
+				t.Errorf("recorded %s was not in the prompt", part.Key)
+			}
+		}
+		if strings.Contains(recorded, question) || strings.Contains(recorded, senderID) {
+			t.Error("the setup holds something from the chat")
+		}
+	})
 
 	goodsLine := engine.ZaloProductRequestPrefix + " tìm kính đen cho mẫu khách hỏi"
 	t.Run("internal goods line stays internal without handover", func(t *testing.T) {

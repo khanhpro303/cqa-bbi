@@ -212,10 +212,6 @@ func TestTurnRuleDefaults(t *testing.T) {
 			}
 		}
 	}
-	guest := guestKnowledgePrompt("", GuestKnowledgeRules{Knowledge: true, ProductAdvice: true})
-	if !strings.HasSuffix(guest, "\n\n"+TaskPromptText("", PromptProductAdvice)) {
-		t.Error("guest prompt should end with the product advice rules")
-	}
 	staff := BuildTaskPrompt("", PromptPZStaffCode, map[string]string{"customer_code": "KH123"})
 	if !strings.HasSuffix(staff, "\n\nMã khách đã xác thực: KH123") {
 		t.Errorf("staff code prompt = %q", staff)
