@@ -42,6 +42,7 @@ function mountLinks(accountBound = true, channelAllowsPairing = true) {
         VListItem: { props: ['title'], template: '<div>{{ title }}<slot name="append" /></div>' },
         VDialog: dialog,
         VCard: { props: ['title'], template: '<div>{{ title }}<slot /></div>' },
+        VChipGroup: { name: 'TestChips', props: ['modelValue'], emits: ['update:modelValue'], template: '<div><slot /></div>' },
       },
     },
   })
@@ -269,5 +270,135 @@ describe('personal Zalo identity link management', () => {
 
     expect(api.delete).toHaveBeenCalledWith(`${endpoint}/link-3`)
     expect(wrapper.text()).not.toContain(en.personal_zalo_identity_verified)
+  })
+
+  describe('people the Zalo account sees without any message', () => {
+    type Reply = unknown | (() => Promise<unknown>)
+    // Replies by the last part of the path. Anything else is an empty list.
+    function serve(replies: Record<string, Reply>) {
+      api.get.mockImplementation(async (path: string) => {
+        const reply = replies[path.split('/').at(-1)!]
+        return { data: typeof reply === 'function' ? await reply() : reply ?? [] }
+      })
+    }
+    const options = {
+      staff: [{ id: 'staff', name: 'An' }], customers: [{ id: 'customer', name: 'Bình', customer_code: 'C01' }],
+    }
+    const selects = (wrapper: ReturnType<typeof mountLinks>) => wrapper.findAllComponents({ name: 'TestSelect' })
+    const chips = (wrapper: ReturnType<typeof mountLinks>) => wrapper.findAllComponents({ name: 'TestChips' })
+    const contactCalls = () => api.get.mock.calls.filter(([path]) => path === `${endpoint}/contacts`).map(([, config]) => config.params)
+
+    it('lists whoever has written first and links a friend request to a customer', async () => {
+      let answer = (_: unknown) => {}
+      serve({
+        options,
+        'direct-conversations': [{ id: 'chat', name: 'An', sender_id: '1024' }],
+        contacts: () => new Promise((resolve) => { answer = resolve }),
+      })
+      api.post.mockResolvedValue({ data: {
+        id: 'link', kind: 'customer', target_id: 'customer', expires_at: expiresAt, verified_at: '2026-12-01', sender_id: '4096',
+      } })
+      const wrapper = mountLinks(true, false)
+      await flushPromises()
+      // A slow Zalo account must not hold back the people CQA already knows.
+      await vi.waitFor(() => expect(selects(wrapper)[0].text()).toBe('An · 1024'))
+      answer({ total: 45, sources: { friend: 'ready' }, contacts: [
+        { id: '1024', name: 'An', sources: ['friend'] },
+        { id: '2048', name: 'Chi', sources: ['request_sent', 'friend'] },
+        { id: '4096', name: 'Bình', sources: ['request_received'] },
+      ] })
+      await flushPromises()
+      expect(selects(wrapper)[0].findAll('option').map((option) => option.text())).toEqual([
+        'An · 1024', `Chi · ${en.personal_zalo_identity_source_friend} · 2048`,
+        `Bình · ${en.personal_zalo_identity_source_request_received} · 4096`,
+      ])
+      expect(wrapper.text()).toContain('45 Zalo contacts match, showing 3.')
+
+      await chips(wrapper)[0].vm.$emit('update:modelValue', 'customer')
+      await flushPromises()
+      const [person, target] = selects(wrapper)
+      await person.setValue('p:2048')
+      expect(wrapper.text()).not.toContain(en.personal_zalo_identity_stranger)
+      await person.setValue('p:4096')
+      expect(wrapper.text()).toContain(en.personal_zalo_identity_stranger)
+      expect(target.text()).toBe('Bình · C01')
+      await target.setValue('customer')
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(api.post).toHaveBeenCalledExactlyOnceWith(`${endpoint}/approve-customer`, { contact_id: '4096', target_id: 'customer' })
+      expect(wrapper.text()).toContain('Bình is now linked to this channel.')
+    })
+
+    it('narrows the search to friend requests, friends or one group', async () => {
+      serve({
+        options,
+        groups: { status: 'ready', items: [{ id: '77', name: 'Kho BBI' }] },
+        contacts: { total: 1, sources: { group_member: 'partial' }, contacts: [{ id: '4096', name: 'Hà', sources: ['group_member'] }] },
+      })
+      api.post.mockResolvedValue({ data: { id: 'link', kind: 'staff', target_id: 'staff', expires_at: expiresAt } })
+      const wrapper = mountLinks(true, false)
+      await vi.waitFor(() => expect(contactCalls()).toEqual([{ q: '' }]))
+      const messagedCalls = () => api.get.mock.calls.filter(([path]) => /direct-conversations|group-senders/.test(path)).length
+      const before = messagedCalls()
+      for (const [index, scope] of ['requests', 'friends'].entries()) {
+        chips(wrapper)[1].vm.$emit('update:modelValue', scope)
+        await vi.waitFor(() => expect(contactCalls()).toHaveLength(index + 2))
+        expect(contactCalls().at(-1)).toEqual({ q: '', scope })
+      }
+
+      chips(wrapper)[1].vm.$emit('update:modelValue', 'group')
+      await vi.waitFor(() => expect(selects(wrapper)[0].props('items')).toEqual([{ id: '77', name: 'Kho BBI' }]))
+      // No group chosen yet, so there is nobody to ask for.
+      expect(contactCalls()).toHaveLength(3)
+      selects(wrapper)[0].vm.$emit('update:modelValue', { id: '77', name: 'Kho BBI' })
+      await vi.waitFor(() => expect(selects(wrapper)[1].text()).toBe('Hà · in group Kho BBI · 4096'))
+      expect(contactCalls().at(-1)).toEqual({ q: '', group_id: '77' })
+      expect(messagedCalls()).toBe(before)
+      expect(wrapper.text()).toContain(en.personal_zalo_identity_group_partial)
+      await selects(wrapper)[1].setValue('p:4096')
+      await selects(wrapper)[2].setValue('staff')
+      await wrapper.get('form').trigger('submit')
+      expect(api.post).toHaveBeenCalledWith(`${endpoint}/approve-staff`, {
+        contact_id: '4096', contact_group_id: '77', target_id: 'staff',
+      })
+    })
+
+    it('keeps the old search working when Zalo contacts cannot be read, and re-reads only on refresh', async () => {
+      const down = async () => { throw new Error('gateway down') }
+      serve({ options, contacts: down, 'direct-conversations': [{ id: 'chat', name: 'An', sender_id: '1024' }] })
+      const wrapper = mountLinks(true, false)
+      await vi.waitFor(() => expect(wrapper.text()).toContain(en.personal_zalo_identity_contacts_error))
+      expect(wrapper.text()).not.toContain(en.personal_zalo_identity_chat_load_error)
+      expect(selects(wrapper)[0].text()).toBe('An · 1024')
+
+      serve({ options, contacts: { total: 0, sources: { friend: 'ready' }, contacts: [] } })
+      await wrapper.findAll('button').find((button) => button.text() === en.refresh)!.trigger('click')
+      await vi.waitFor(() => expect(contactCalls().at(-1)).toEqual({ q: '', refresh: true }))
+      await flushPromises()
+      expect(wrapper.text()).not.toContain(en.personal_zalo_identity_contacts_error)
+      selects(wrapper)[0].vm.$emit('update:search', 'Hà')
+      await vi.waitFor(() => expect(contactCalls().at(-1)).toEqual({ q: 'Hà' }))
+    })
+
+    it('says when the group list cannot be read', async () => {
+      serve({ options, contacts: { contacts: [] }, groups: { status: 'waiting', items: [] } })
+      const wrapper = mountLinks(true, false)
+      await flushPromises()
+      chips(wrapper)[1].vm.$emit('update:modelValue', 'group')
+      await vi.waitFor(() => expect(wrapper.text()).toContain(en.personal_zalo_identity_contacts_error))
+    })
+
+    it.each(['personal_zalo_identity_sender_is_staff', 'personal_zalo_account_not_connected',
+      'personal_zalo_contacts_unavailable'] as const)('explains %s', async (code) => {
+      serve({ options, contacts: { total: 1, sources: {}, contacts: [{ id: '4096', name: 'Hà', sources: ['friend'] }] } })
+      api.post.mockRejectedValue(Object.assign(new Error(code), { isAxiosError: true, response: { data: { error: code } } }))
+      const wrapper = mountLinks(true, false)
+      await vi.waitFor(() => expect(selects(wrapper)[0].text()).toContain('Hà'))
+      await selects(wrapper)[0].setValue('p:4096')
+      await selects(wrapper)[1].setValue('staff')
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(wrapper.text()).toContain(en[code])
+    })
   })
 })

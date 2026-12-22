@@ -10,6 +10,7 @@ import { registerInternalWorkDeliveryRoute } from './internal-work-delivery.js';
 import type { GatewayStore } from '../store/file-store.js';
 import type { SyncService } from '../sync/sync-service.js';
 import type { ZaloAccountPool } from '../zalo/account-pool.js';
+import { contactSources, type ContactSource } from '../zalo/contacts.js';
 
 interface AccountRouteDeps {
   store: GatewayStore;
@@ -94,6 +95,33 @@ function registerAuthorizedAccountRoutes(app: FastifyInstance, deps: AccountRout
         : 'group_membership_unavailable';
       return reply.status(code === 'account_not_connected' || code === 'account_connection_changed' ? 409 : 503)
         .send({ error: code });
+    }
+  });
+
+  // People the account can see, for an admin to link to a CQA profile.
+  app.get('/api/v1/accounts/:accountId/contacts', async (request, reply) => {
+    const { accountId } = request.params as { accountId: string };
+    if (!await deps.store.getAccount(accountId)) return reply.status(404).send({ error: 'account_not_found' });
+    const { q, id, group_id: groupId, sources, refresh, limit = '30' } = request.query as Record<string, unknown>;
+    const wanted = typeof sources === 'string' ? sources.split(',') : undefined;
+    const validID = (value: unknown) => value === undefined || (typeof value === 'string' && /^\d{1,64}$/.test(value));
+    if ((q !== undefined && (typeof q !== 'string' || q.length > 256)) || !validID(id) || !validID(groupId) ||
+        (sources !== undefined && !wanted?.every((source) => contactSources.includes(source as ContactSource))) ||
+        (refresh !== undefined && refresh !== '1') || typeof limit !== 'string' || !/^(?:[1-9]\d?|100)$/.test(limit)) {
+      return reply.status(400).send({ error: 'invalid_contact_query' });
+    }
+    try {
+      return await deps.pool.getContacts(accountId, {
+        search: q as string | undefined, id: id as string | undefined, groupId: groupId as string | undefined,
+        sources: wanted as ContactSource[] | undefined, refresh: refresh === '1', limit: Number(limit),
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : '';
+      if (reason === 'account_not_connected' || reason === 'account_connection_changed') {
+        return reply.status(409).send({ error: reason });
+      }
+      logger.warn(`[zalo:${accountId}] contacts unavailable`, error);
+      return reply.status(503).send({ error: 'zalo_contacts_unavailable' });
     }
   });
 

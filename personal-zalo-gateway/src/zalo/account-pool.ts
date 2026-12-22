@@ -43,6 +43,7 @@ import {
   type GroupMembership,
   type GroupMembershipSnapshot,
 } from './group-memberships.js';
+import { findContacts, groupContacts, readAccountContacts, type ContactQuery, type ContactSnapshot } from './contacts.js';
 
 const require = createRequire(import.meta.url);
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -61,8 +62,14 @@ const internbotContinuationIdleMs = 210_000;
 const groupMembershipCacheMs = 5 * 60_000;
 const groupMembershipStaleMs = 30 * 60_000;
 const maxGroupMembershipCacheEntries = 100;
+const contactCacheMs = 5 * 60_000;
+// Partial results and the Refresh button may ask Zalo again, but not in a burst.
+const contactRetryMs = 30_000;
+const maxContactCacheEntries = 20;
 
 type RosterAccountBinding = Pick<GatewayAccountRecord, 'id' | 'accountExternalId' | 'tenantId' | 'channelId' | 'importSecret'>;
+
+type ContactRead = { startedAt: number; complete: boolean; snapshot: Promise<ContactSnapshot> };
 
 type RosterDelta = {
   kind: 'friend-added';
@@ -271,6 +278,7 @@ export class ZaloAccountPool {
     group: GroupMembership;
   }>();
   private readonly groupMembershipReads = new Map<string, Promise<GroupMembershipSnapshot>>();
+  private readonly contactReads = new Map<string, ContactRead>();
   private shuttingDown = false;
 
   constructor(private readonly store: GatewayStore) {}
@@ -351,6 +359,46 @@ export class ZaloAccountPool {
       this.groupMembershipCache.delete(this.groupMembershipCache.keys().next().value ?? '');
     }
     this.groupMembershipCache.set(key, { capturedAt, group });
+  }
+
+  // The people an admin can link to a profile: everyone the account knows, or
+  // the members of one of its groups.
+  async getContacts(accountId: string, query: ContactQuery & { groupId?: string; refresh?: boolean }): Promise<ContactSnapshot & { total: number }> {
+    const account = await this.store.getAccount(accountId);
+    const instance = this.instances.get(accountId);
+    const ownId = account?.zaloUid || '';
+    if (this.shuttingDown || !instance || !instance.api || !this.canSendChatbotReply(accountId, instance) ||
+        !this.chatbotAccountMatches(account, ownId)) {
+      throw new Error('account_not_connected');
+    }
+    const key = JSON.stringify([account.id, account.tenantId, account.channelId, ownId, instance.generation, query.groupId ?? '']);
+    let read = this.contactReads.get(key);
+    const age = Date.now() - (read?.startedAt ?? 0);
+    if (!read || age > contactCacheMs || (age > contactRetryMs && (query.refresh || !read.complete))) {
+      const next: ContactRead = {
+        startedAt: Date.now(),
+        complete: false,
+        snapshot: query.groupId
+          ? this.getGroupMemberships(accountId, [query.groupId], true).then(groupContacts)
+          : readAccountContacts(instance.api, ownId),
+      };
+      // A failed read stays here until the retry delay is over, so typing in the
+      // search box cannot turn a Zalo outage into a stream of requests.
+      next.snapshot.then(({ sources }) => {
+        next.complete = Object.values(sources).every((status) => status === 'ready');
+      }, () => {});
+      this.contactReads.delete(key);
+      if (this.contactReads.size >= maxContactCacheEntries) this.contactReads.delete(this.contactReads.keys().next().value ?? '');
+      this.contactReads.set(key, next);
+      read = next;
+    }
+    const snapshot = await read.snapshot;
+    const current = await this.store.getAccount(accountId);
+    if (!this.canSendChatbotReply(accountId, instance) || !this.chatbotAccountMatches(current, ownId) ||
+        current.tenantId !== account.tenantId || current.channelId !== account.channelId) {
+      throw new Error('account_connection_changed');
+    }
+    return findContacts(snapshot, query);
   }
 
   async bootstrapReconnects(): Promise<void> {
