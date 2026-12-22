@@ -127,16 +127,13 @@ var inlineOnlyRules = []string{engine.PromptZaloStockFollowUp, engine.PromptOrde
 
 const sectionGuidePrefix = "quy-tac-"
 
-// sectionRuleIsGuide reports whether an agent reading on demand gets rule as
-// a guide instead of in its prompt. A rule gated by the administrator's
-// tools is one. A rule for every agent that the AI mapped to tools is one
-// only when the agent has one of them and the turn can read guides, so no
-// agent loses a rule it followed before the mapping.
+// sectionRuleIsGuide reports whether a turn that reads guides gets rule as
+// one instead of in its prompt. A rule gated by the administrator's tools is
+// one. A rule for every agent that the AI mapped to tools is one only when
+// the agent has one of them, so no agent loses a rule it followed before the
+// mapping.
 func (p Plan) sectionRuleIsGuide(rule engine.TaskPromptRule) bool {
-	if len(rule.Tools) > 0 {
-		return true
-	}
-	return len(rule.AITools) > 0 && !p.noGuides && p.HasAnyTool(rule.AITools)
+	return len(rule.Tools) > 0 || (len(rule.AITools) > 0 && p.HasAnyTool(rule.AITools))
 }
 
 // Guides lists the topics this turn's agent may read: the built-in guides of
@@ -155,7 +152,11 @@ func (p Plan) Guides(tenantID string, personalZalo bool) []Guide {
 	return p.guidesOf(tenantID, p.sectionRules(tenantID, personalZalo))
 }
 
-func (p Plan) readsGuides() bool { return p.GuidesOnDemand() && !p.noGuides }
+// readsGuides reports whether this turn gets its rules about tools as guides:
+// the agent reads on demand and the turn's grant, once signed, can read them.
+func (p Plan) readsGuides() bool {
+	return p.GuidesOnDemand() && (p.signed == nil || p.signed.guides)
+}
 
 // guidesOf is Guides with the turn's section rules already read (the prompt
 // needs them too: one turn reads them once).

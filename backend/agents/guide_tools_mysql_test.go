@@ -155,10 +155,14 @@ func TestSectionRuleAIToolsMySQL(t *testing.T) {
 	if g := inline.ReplyGuide(tenantID, false, false); !has(g, price) || !has(g, tone) {
 		t.Fatalf("inline agent lost a rule:\n%s", g)
 	}
-	// A guest turn cannot read guides: a rule for every agent stays inline.
-	if got := onDemand.ForGrant(&engine.GroupPermissionContext{AgentGuideID: "a"}); got.noGuides {
-		t.Fatal("a grant that reads guides lost them")
+	// A turn signed with all the agent has reads what the unsigned plan says.
+	onDemand.Selection.Agent.ID = "a"
+	full := &engine.GroupPermissionContext{}
+	onDemand.Sign(full)
+	if got := onDemand.ForGrant(full).ReplyGuide(tenantID, false, false); got != g {
+		t.Fatalf("a full grant changed the reply guide:\n%s", got)
 	}
+	// A guest turn cannot read guides: a rule for every agent stays inline.
 	guest := onDemand.ForGrant(&engine.GroupPermissionContext{})
 	if g := guest.ReplyGuide(tenantID, false, false); !has(g, price) || !has(g, tone) || strings.Contains(g, ToolReadAgentPlaybook) {
 		t.Fatalf("guest reply guide:\n%s", g)

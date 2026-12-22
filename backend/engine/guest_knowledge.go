@@ -65,24 +65,19 @@ func guestKnowledgeSessionID(tenantID, scope string) string {
 	return fmt.Sprintf("zalo-guest-%x", sha256.Sum256([]byte(tenantID+"\x00"+scope)))
 }
 
-// RunPersonalZaloGuestKnowledge uses the public knowledge grant and the
-// Personal Zalo attachment policy. The optional complaint permission is
-// scoped to the current turn.
+// RunPersonalZaloGuest answers an unverified sender on personal Zalo with the
+// public knowledge grant and the Personal Zalo attachment policy.
 //
-// memory is what earlier sessions taught about this chat (chatmemory
-// PromptContext), added to the prompt; "" adds nothing.
-func RunPersonalZaloGuestKnowledge(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, scope, text, permission, guide, memory, handoverGuide string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
-	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, guestKnowledgeSessionID(tenantID, scope), text, permission, guide, PromptPZKnowledgeImages, handoverGuide, memory, complaints, false, rules)
-}
-
-// RunPersonalZaloGuestDraft uses the guest knowledge grant with the tenant's
-// public writing instructions. complaints adds the complaint guide; the
-// permission then carries a simulated complaint grant (Internbot), so no
-// record is changed.
-func RunPersonalZaloGuestDraft(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, scope, text, permission, publicPrompt, guide string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
-	// Let a staff draft consider the actual conversation before deciding that it needs human help.
-	// The same guest token still prevents access to ERP.
-	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, guestKnowledgeSessionID(tenantID, scope), text, permission, guide, PromptPZKnowledgeImages, publicPrompt, "", complaints, true, rules)
+// prompt is what the agent and the channel add to the guest rules, as for a
+// Zalo OA guest. complaints adds complaintGuide; permission then carries a
+// complaint grant scoped to the current turn. memory is what earlier sessions
+// taught about this chat (chatmemory PromptContext); "" adds nothing.
+//
+// draft is an Internbot draft: staff read it, so what the guest rules would
+// refuse goes to them (HumanReviewMarker) instead of a fixed reply. The same
+// guest grant still prevents access to ERP.
+func RunPersonalZaloGuest(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, scope, text, permission, prompt, complaintGuide, memory string, complaints, draft bool, rules GuestKnowledgeRules) (LangflowResult, error) {
+	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, guestKnowledgeSessionID(tenantID, scope), text, permission, complaintGuide, PromptPZKnowledgeImages, prompt, memory, complaints, draft, rules)
 }
 
 func guestKnowledgePrompt(tenantID string, rules GuestKnowledgeRules) string {
@@ -120,11 +115,7 @@ func runGuestKnowledgeWithMemory(ctx context.Context, client FlowRunner, flow La
 	}
 	prompt := guestKnowledgePrompt(tenantID, rules)
 	if publicPrompt = strings.TrimSpace(publicPrompt); publicPrompt != "" {
-		if imagePromptKey == PromptPZKnowledgeImages {
-			prompt += "\n\n" + TaskPromptText(tenantID, PromptPZGuestChannelLead) + "\n" + publicPrompt
-		} else {
-			prompt += "\n\n" + publicPrompt
-		}
+		prompt += "\n\n" + publicPrompt
 	}
 	if complaints {
 		prompt += "\n\n" + TaskPromptText(tenantID, PromptPZGuestComplaint) + "\n\n" + guide

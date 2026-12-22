@@ -2,6 +2,7 @@ package agents
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,31 +13,54 @@ import (
 	"gorm.io/gorm"
 )
 
-// A Zalo OA guest reads the tenant's section rules a personal Zalo guest
-// reads, except those of the personal Zalo section and those about tools a
-// guest does not have. A rule for every agent stays, also when the AI mapped
-// it to a tool, and so does a rule about searching documents: the guest
-// cannot read it as a guide.
+// guestGrant is plan signed for an unverified guest: documents only, plus the
+// tools of keep.
+func guestGrant(plan Plan, personalZalo bool, keep ...string) *engine.GroupPermissionContext {
+	g := &engine.GroupPermissionContext{TenantID: "t", PersonalZalo: personalZalo}
+	plan.Sign(g)
+	g.RestrictToKnowledge()
+	g.AgentTools = append(g.AgentTools, keep...)
+	return g
+}
+
+// Guests read the same section rules on Zalo OA and on personal Zalo, which
+// adds only its own section: the rules for every agent, also when the AI
+// mapped them to a tool, and the rules about a tool the turn was signed with,
+// in the prompt since a guest reads no guides. A rule about any other tool of
+// the agent stays out.
 func TestGuestPromptSectionRules(t *testing.T) {
 	rules := map[string]engine.TaskPromptRule{
 		"everyone": {Group: "chatbot", Title: "Xưng hô", Value: "Luôn xưng em, gọi khách là anh/chị."},
 		"mapped":   {Group: "chatbot", Title: "Hỏi kỳ", Value: "Hỏi rõ thời gian.", AITools: []string{"lookup_debt"}},
 		"gated":    {Group: "chatbot", Title: "Tra công nợ", Value: "Nêu kỳ công nợ.", Tools: []string{"lookup_debt"}},
 		"docs":     {Group: "chatbot", Title: "Tra tài liệu", Value: "Nêu tên tài liệu đã dùng.", Tools: []string{toolSearchKnowledge}},
+		"case":     {Group: "complaints", Title: "Khiếu nại", Value: "Xin ảnh lỗi trước.", Tools: []string{ToolComplaintRecord}},
 		"personal": {Group: SectionPersonalZalo, Title: "Zalo cá nhân", Value: "Ký tên cuối tin."},
 	}
 	serveSectionRules(t, rules)
-	has := func(prompt, name string) bool { return strings.Contains(prompt, rules[name].Text()) }
 	for _, inline := range []bool{false, true} {
 		plan := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "a", SystemPrompt: "Tư vấn.",
-			Tools: []string{toolSearchKnowledge, "lookup_debt"}, Options: Options{InlineGuides: inline}}}}
-		oa := plan.GuestPrompt("t", false)
-		if !has(oa, "everyone") || !has(oa, "mapped") || !has(oa, "docs") || has(oa, "gated") || has(oa, "personal") {
-			t.Errorf("OA guest (inline guides %t): %s", inline, oa)
-		}
-		personal := plan.GuestPrompt("t", true)
-		if !has(personal, "everyone") || !has(personal, "mapped") || has(personal, "gated") || !has(personal, "personal") {
-			t.Errorf("personal Zalo guest (inline guides %t): %s", inline, personal)
+			Tools: []string{toolSearchKnowledge, "lookup_debt", ToolComplaintRecord}, Options: Options{InlineGuides: inline}}}}
+		for _, tc := range []struct {
+			name  string
+			grant *engine.GroupPermissionContext
+			want  []string
+		}{
+			{"OA guest", guestGrant(plan, false), []string{"docs", "everyone", "mapped"}},
+			{"personal Zalo guest", guestGrant(plan, true), []string{"docs", "everyone", "mapped", "personal"}},
+			{"personal Zalo guest who may complain", guestGrant(plan, true, ToolComplaintRecord), []string{"case", "docs", "everyone", "mapped", "personal"}},
+		} {
+			prompt := plan.GuestPrompt(tc.grant, false)
+			var got []string
+			for name, rule := range rules {
+				if strings.Contains(prompt, rule.Text()) {
+					got = append(got, name)
+				}
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("%s (inline guides %t) reads rules %v, want %v", tc.name, inline, got, tc.want)
+			}
 		}
 	}
 }

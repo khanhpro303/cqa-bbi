@@ -201,10 +201,10 @@ func TestReplyGuideFollowsTools(t *testing.T) {
 	}
 }
 
-// A Zalo OA guest reads the same shared rules as a personal Zalo guest, led
-// by the line that keeps them inside the guest rules. The turn may only search
-// documents, so rules about the agent's other tools and the guide index, which
-// it cannot read, stay out.
+// A guest reads the same shared rules whatever the channel and however the
+// agent reads its guides, led by the line that keeps them inside the guest
+// rules. The turn may only search documents, so rules about the agent's other
+// tools and the guide index, which it cannot read, stay out.
 func TestGuestPromptSharesTheReplyRules(t *testing.T) {
 	const persona = "Tư vấn bảo hành."
 	lead := engine.TaskPromptText("t", engine.PromptPZGuestChannelLead)
@@ -222,11 +222,13 @@ func TestGuestPromptSharesTheReplyRules(t *testing.T) {
 		{"every kind of tool, guides inline", agent(true, toolSearchKnowledge, "search_products", ToolLookupOrder)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := tc.plan.GuestPrompt("t", false)
-			// What a personal Zalo guest of a documents agent reads.
-			shared := agent(false, toolSearchKnowledge).WithoutGuideReading().ReplyGuide("t", false, true)
+			got := tc.plan.GuestPrompt(guestGrant(tc.plan, false), false)
+			shared := engine.TaskPromptText("t", engine.PromptZaloFollowUp) + "\n" + engine.TaskPromptText("t", engine.PromptZaloClosingEnding)
 			if want := tc.plan.BasePrompt() + "\n\n" + lead + "\n" + shared; got != want {
 				t.Fatalf("guest prompt = %q\nwant %q", got, want)
+			}
+			if personal := tc.plan.GuestPrompt(guestGrant(tc.plan, true), false); personal != got {
+				t.Fatalf("personal Zalo guest prompt = %q\nwant the OA's %q", personal, got)
 			}
 			for _, key := range []string{engine.PromptOrderRequest, engine.PromptZaloStockFollowUp} {
 				if strings.Contains(got, engine.TaskPromptText("t", key)) {
@@ -240,11 +242,12 @@ func TestGuestPromptSharesTheReplyRules(t *testing.T) {
 	}
 	tools := []string{toolSearchKnowledge, "search_products"}
 	plan := agent(true, tools...)
-	plan.GuestPrompt("t", false)
-	if !slices.Equal(plan.Selection.Agent.Tools, tools) {
-		t.Fatalf("building the guest prompt changed the agent's tools: %v", plan.Selection.Agent.Tools)
+	grant := guestGrant(plan, false)
+	plan.GuestPrompt(grant, false)
+	if signed := plan.ForGrant(grant); !slices.Equal(plan.Selection.Agent.Tools, tools) || !signed.Allows("search_products") {
+		t.Fatalf("the guest prompt changed the agent's tools: %v", plan.Selection.Agent.Tools)
 	}
-	if got := (Plan{Mode: ModeSilent, Selection: plan.Selection}).GuestPrompt("t", false); got != "" {
+	if got := (Plan{Mode: ModeSilent, Selection: plan.Selection}).GuestPrompt(grant, false); got != "" {
 		t.Fatalf("a turn no agent answers has a guest prompt: %q", got)
 	}
 }

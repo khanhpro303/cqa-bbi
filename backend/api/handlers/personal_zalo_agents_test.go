@@ -107,7 +107,7 @@ func TestPersonalZaloAgentScopeForGroupAndGuestDraft(t *testing.T) {
 		ID: "agent", Key: "bao-hanh", Tools: []string{"search_knowledge", "complaint_record"}, KnowledgeTags: []string{"bảo hành"},
 	}}}
 
-	permissionToken, agentToken, err := personalZaloAgentScope(cfg, req, "public", plan, true)
+	signed, permissionToken, agentToken, err := personalZaloAgentScope(cfg, req, "public", plan, true)
 	if err != nil || permissionToken == "" || agentToken == "" {
 		t.Fatalf("group/draft scope = %q %q %v", permissionToken, agentToken, err)
 	}
@@ -117,9 +117,13 @@ func TestPersonalZaloAgentScopeForGroupAndGuestDraft(t *testing.T) {
 		permission.AgentGuideID != "" || !slices.Equal(permission.AgentTools, []string{"search_knowledge"}) {
 		t.Fatalf("group/draft permission = %+v %v", permission, err)
 	}
+	// The prompt follows the grant as signed.
+	if !slices.Equal(signed.AgentTools, permission.AgentTools) || signed.AgentGuideID != "" || !signed.GroupChat {
+		t.Fatalf("returned scope = %+v, signed %+v", signed, permission)
+	}
 	directReq := req
 	directReq.ThreadType = personalZaloThreadUser
-	directToken, _, err := personalZaloAgentScope(cfg, directReq, "public", plan, true)
+	_, directToken, _, err := personalZaloAgentScope(cfg, directReq, "public", plan, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,14 +131,14 @@ func TestPersonalZaloAgentScopeForGroupAndGuestDraft(t *testing.T) {
 	if err != nil || directPermission.AgentGuideID != "" || !slices.Equal(directPermission.AgentTools, []string{"search_knowledge"}) {
 		t.Fatalf("direct guest draft permission = %+v %v", directPermission, err)
 	}
-	silentToken, _, err := personalZaloAgentScope(cfg, req, "public", agents.Plan{Mode: agents.ModeSilent}, true)
+	_, silentToken, _, err := personalZaloAgentScope(cfg, req, "public", agents.Plan{Mode: agents.ModeSilent}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p, err := engine.VerifyPermissionToken(silentToken, stockFixtureSigningKey); err != nil || p.ToolAllowed("search_knowledge") {
 		t.Fatalf("scope without an agent = %+v %v", p, err)
 	}
-	if _, _, err := personalZaloAgentScope(&config.Config{}, req, "public", plan, true); err == nil {
+	if _, _, _, err := personalZaloAgentScope(&config.Config{}, req, "public", plan, true); err == nil {
 		t.Fatal("specialist scope must fail closed without a signing key")
 	}
 
@@ -163,8 +167,8 @@ func TestPersonalZaloAgentScopeForGroupAndGuestDraft(t *testing.T) {
 		APIKeySource: engine.LangflowSourceTenant, PublicFlowIDSource: engine.LangflowSourceTenant,
 	}
 	client := engine.NewLangflowClient(cfg)
-	result, err := engine.RunPersonalZaloGuestDraft(context.Background(), client, flow, cfg.EncryptionKey,
-		req.TenantID, "group-draft", "soạn câu trả lời", permissionToken, "Viết ngắn gọn.", "", false, plan.GuestKnowledgeRules())
+	result, err := engine.RunPersonalZaloGuest(context.Background(), client, flow, cfg.EncryptionKey,
+		req.TenantID, "group-draft", "soạn câu trả lời", permissionToken, "Viết ngắn gọn.", "", "", false, true, plan.GuestKnowledgeRules())
 	if err != nil || result.Text != "draft ok" || sentPermission != permissionToken ||
 		resolveKnowledgePreviewAgent(cfg.EncryptionKey, req.TenantID, sentAgentToken) != "public" {
 		t.Fatalf("draft specialist scope was not propagated: result=%+v permission=%q token=%q err=%v",

@@ -1,0 +1,227 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+)
+
+// serveTenantSectionRules answers the settings query with rules, without a
+// database: every other query finds nothing.
+func serveTenantSectionRules(t *testing.T, tenantID string, rules map[string]engine.TaskPromptRule) {
+	t.Helper()
+	database, err := gorm.Open(mysql.New(mysql.Config{DSN: "fixture@tcp(127.0.0.1:3306)/fixture", SkipInitializeWithVersion: true}),
+		&gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings []models.AppSetting
+	for id, rule := range rules {
+		value, err := json.Marshal(rule)
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings = append(settings, models.AppSetting{ID: id, TenantID: tenantID, SettingKey: "ai-task-rule:@" + rule.Group + ":" + id, ValuePlain: string(value)})
+	}
+	if err := database.Callback().Query().After("gorm:query").Register("test:tenant-section-rules", func(tx *gorm.DB) {
+		if rows, ok := tx.Statement.Dest.(*[]models.AppSetting); ok && slices.Contains(tx.Statement.Vars, any("ai-task-rule:@%")) {
+			*rows = slices.Clone(settings)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	savedDB, savedRedis := db.DB, db.RedisClient
+	db.DB, db.RedisClient = database, nil
+	t.Cleanup(func() {
+		db.DB, db.RedisClient = savedDB, savedRedis
+		if pool, err := database.DB(); err == nil {
+			_ = pool.Close()
+		}
+	})
+}
+
+// An unverified sender on personal Zalo, in a live reply, an Internbot draft
+// or a group, reads the prompt a Zalo OA guest reads: the agent's role and
+// the team's voice, then the shared rules about the tools the turn was signed
+// with, whether the agent reads its guides on demand or inline. What the
+// channel adds comes after them.
+func TestPersonalZaloUnverifiedTurnsReadTheSharedPrompt(t *testing.T) {
+	const (
+		persona      = "Xưng em."
+		role         = "Trả lời về hàng hoá."
+		conversation = "<tin_gan_day>\n10:01 Khách: Chào shop\n</tin_gan_day>"
+	)
+	rules := map[string]engine.TaskPromptRule{
+		"everyone":  {Group: "chatbot", Title: "Xưng hô", Value: "Gọi khách là anh/chị."},
+		"mapped":    {Group: "chatbot", Title: "Hỏi kỳ", Value: "Hỏi rõ thời gian.", AITools: []string{"lookup_debt"}},
+		"docs":      {Group: "chatbot", Title: "Tra tài liệu", Value: "Nêu tên tài liệu đã dùng.", Tools: []string{"search_knowledge"}},
+		"debt":      {Group: "chatbot", Title: "Tra công nợ", Value: "Nêu kỳ công nợ.", Tools: []string{"lookup_debt"}},
+		"complaint": {Group: "complaints", Title: "Khiếu nại", Value: "Xin ảnh lỗi trước.", Tools: []string{agents.ToolComplaintRecord}},
+		"personal":  {Group: agents.SectionPersonalZalo, Title: "Zalo cá nhân", Value: "Ký tên cuối tin."},
+	}
+	t.Setenv("JWT_SECRET", stockFixtureSigningKey)
+	t.Setenv("ENCRYPTION_KEY", stockFixtureSigningKey)
+	t.Setenv("DB_PASSWORD", "fixture")
+	serveTenantSectionRules(t, "tenant", rules)
+	model := &answerModel{}
+	installNativeRuntime(t, model)
+	text := func(key string) string { return strings.TrimSpace(engine.TaskPromptText("tenant", key)) }
+	lead := text(engine.PromptPZGuestChannelLead)
+
+	for _, tc := range []struct {
+		name    string
+		options personalZaloAIOptions
+		group   bool
+		// opens and channel are the blocks around the shared part, in order.
+		opens, channel []string
+		tools          []string
+	}{
+		{
+			name: "live guest", options: personalZaloAIOptions{guest: true, canHandover: true, memory: "Khách từng hỏi mũ."},
+			opens:   []string{text(engine.PromptGuestKnowledge), persona, role, lead},
+			channel: []string{text(engine.PromptPZHandover), conversation, engine.KnowledgeGrounding("tenant"), "Khách từng hỏi mũ."},
+			tools:   []string{"search_knowledge"},
+		},
+		{
+			name: "live guest with complaints", options: personalZaloAIOptions{guest: true, canHandover: true, complaint: true},
+			opens:   []string{text(engine.PromptGuestKnowledge), persona, role, lead},
+			channel: []string{text(engine.PromptPZHandover), conversation, engine.KnowledgeGrounding("tenant"), text(engine.PromptPZGuestComplaint)},
+			tools:   []string{agents.ToolComplaintRecord, "search_knowledge"},
+		},
+		{
+			name: "guest draft", options: personalZaloAIOptions{guest: true, draft: true, memory: "Khách từng hỏi mũ."},
+			opens:   []string{text(engine.PromptGuestKnowledge), persona, role, lead},
+			channel: []string{text(engine.PromptPZInternbotDraft), conversation, engine.KnowledgeGrounding("tenant"), "Khách từng hỏi mũ."},
+			tools:   []string{"search_knowledge"},
+		},
+		{
+			name: "guest draft with complaints", options: personalZaloAIOptions{guest: true, draft: true, complaint: true},
+			opens:   []string{text(engine.PromptGuestKnowledge), persona, role, lead},
+			channel: []string{text(engine.PromptPZInternbotDraft), conversation, engine.KnowledgeGrounding("tenant"), text(engine.PromptPZGuestComplaint)},
+			tools:   []string{agents.ToolComplaintRecord, "search_knowledge"},
+		},
+		{
+			name: "group", group: true, options: personalZaloAIOptions{canHandover: true, memory: "Khách từng hỏi mũ."},
+			opens:   []string{persona, role, "Khách từng hỏi mũ.", text(engine.PromptPZHandover)},
+			channel: []string{conversation, engine.KnowledgeGrounding("tenant")},
+		},
+	} {
+		for _, inline := range []bool{false, true} {
+			name := tc.name + ", guides on demand"
+			if inline {
+				name = tc.name + ", guides inline"
+			}
+			t.Run(name, func(t *testing.T) {
+				model.requests = nil
+				plan := nativePlan("search_knowledge", "search_products", "lookup_debt", agents.ToolComplaintRecord)
+				plan.Selection.Agent.ID = "kho-id"
+				plan.Selection.Agent.Options.InlineGuides = inline
+				plan.Selection.Candidates = []agents.Agent{plan.Selection.Agent}
+				options := tc.options
+				options.scope, options.plan, options.conversation = "pz-scope", plan, conversation
+				req := personalZaloChatbotRequest{
+					TenantID: "tenant", ChannelID: "channel", ThreadType: personalZaloThreadUser, ThreadID: "guest-1",
+					SenderID: "guest-1", MessageID: "m1", Text: "Bảo hành bao lâu?",
+				}
+				ending := engine.PromptZaloClosingEnding
+				if tc.group {
+					req.ThreadType, req.ThreadID = personalZaloThreadGroup, "group-1"
+				}
+				if tc.group || options.draft {
+					ending = engine.PromptZaloQuietEnding
+				}
+				channel := models.Channel{ID: "channel", TenantID: "tenant", Metadata: `{"personal_zalo_handover_group_id":"staff-group"}`}
+				result, err := newPersonalZaloAI(&config.Config{EncryptionKey: stockFixtureSigningKey}).
+					generate(context.Background(), context.Background(), channel, req, map[string]models.AppSetting{}, options)
+				if err != nil || result.reply == "" || len(model.requests) != 1 {
+					t.Fatalf("result = %+v, %d model calls, %v", result, len(model.requests), err)
+				}
+				sent := model.requests[0]
+				var tools []string
+				for _, tool := range sent.Tools {
+					tools = append(tools, tool.Name)
+				}
+				slices.Sort(tools)
+				// The tools of a group turn need a live group check, which this
+				// fixture has no database for (see TestPersonalZaloNativeAgentAnswersGroup).
+				if !tc.group && !slices.Equal(tools, tc.tools) {
+					t.Errorf("tools = %v, want %v", tools, tc.tools)
+				}
+				blocks := slices.Concat(tc.opens, []string{text(engine.PromptZaloFollowUp), text(ending)}, tc.channel)
+				at := 0
+				for _, block := range blocks {
+					i := strings.Index(sent.System[at:], block)
+					if i < 0 {
+						t.Fatalf("the prompt lacks this block, or has it out of order: %.80q\n%s", block, sent.System)
+					}
+					at += i + len(block)
+				}
+				for name, want := range map[string]bool{
+					"everyone": true, "mapped": true, "docs": true, "personal": true,
+					"debt": false, "complaint": options.complaint,
+				} {
+					if got := strings.Contains(sent.System, rules[name].Text()); got != want {
+						t.Errorf("section rule %q in the prompt = %t, want %t", name, got, want)
+					}
+				}
+				if want := map[bool]int{true: 1}[options.guest]; strings.Count(sent.System, lead) != want {
+					t.Errorf("guest lead appears %d times, want %d", strings.Count(sent.System, lead), want)
+				}
+				for _, key := range []string{engine.PromptOrderRequest, engine.PromptZaloStockFollowUp} {
+					if strings.Contains(sent.System, text(key)) {
+						t.Errorf("the prompt has %s, about tools the turn does not have", key)
+					}
+				}
+				if strings.Contains(sent.System, "- tai-lieu:") {
+					t.Error("the prompt lists guides the turn cannot read")
+				}
+			})
+		}
+	}
+}
+
+// The coordinator picks an Internbot draft's agent among all of the team's. A
+// guest draft then runs on an agent that can answer a guest: its model, its
+// prompt and its tools.
+func TestPersonalZaloGuestDraftRunsOnTheAgentThatAnswersGuests(t *testing.T) {
+	t.Setenv("JWT_SECRET", stockFixtureSigningKey)
+	t.Setenv("ENCRYPTION_KEY", stockFixtureSigningKey)
+	t.Setenv("DB_PASSWORD", "fixture")
+	savedDB, savedRedis := db.DB, db.RedisClient
+	db.DB, db.RedisClient = nil, nil
+	t.Cleanup(func() { db.DB, db.RedisClient = savedDB, savedRedis })
+	model := &answerModel{}
+	installNativeRuntime(t, model)
+	plan := nativePlan("lookup_debt")
+	debt := plan.Selection.Agent
+	docs := debt
+	docs.Key, docs.SystemPrompt, docs.Tools = "tu-van", "Tư vấn từ tài liệu.", []string{"search_knowledge"}
+	plan.Selection.Candidates = []agents.Agent{debt, docs}
+	req := personalZaloChatbotRequest{
+		TenantID: "tenant", ChannelID: "channel", ThreadType: personalZaloThreadUser, ThreadID: "guest-1",
+		SenderID: "guest-1", MessageID: "m1", Text: "Bảo hành bao lâu?",
+	}
+	if _, err := newPersonalZaloAI(&config.Config{EncryptionKey: stockFixtureSigningKey}).generate(context.Background(), context.Background(),
+		models.Channel{ID: "channel", TenantID: "tenant"}, req, map[string]models.AppSetting{},
+		personalZaloAIOptions{scope: "pz-scope", plan: plan, guest: true, draft: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(model.requests) != 1 {
+		t.Fatalf("model calls = %d", len(model.requests))
+	}
+	sent := model.requests[0]
+	if len(sent.Tools) != 1 || sent.Tools[0].Name != "search_knowledge" ||
+		!strings.Contains(sent.System, docs.SystemPrompt) || strings.Contains(sent.System, debt.SystemPrompt) {
+		t.Fatalf("draft ran with tools %+v and prompt %q", sent.Tools, sent.System)
+	}
+}

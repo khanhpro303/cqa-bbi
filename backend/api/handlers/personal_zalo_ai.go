@@ -164,12 +164,13 @@ func (ai personalZaloAI) routeDraftAgent(ctx context.Context, channel models.Cha
 }
 
 // personalZaloAgentScope signs the selected specialist's document grant
-// for guest and fallback turns without a verified ERP identity.
-func personalZaloAgentScope(cfg *config.Config, req personalZaloChatbotRequest, agentType string, plan agents.Plan, dryRun bool) (permission, agentToken string, err error) {
+// for guest and fallback turns without a verified ERP identity. p is the
+// grant as signed, for the prompt to follow (agents.Plan.ForGrant).
+func personalZaloAgentScope(cfg *config.Config, req personalZaloChatbotRequest, agentType string, plan agents.Plan, dryRun bool) (p engine.GroupPermissionContext, permission, agentToken string, err error) {
 	if cfg == nil || cfg.EncryptionKey == "" {
-		return "", "", errors.New("specialist permission signing is unavailable")
+		return p, "", "", errors.New("specialist permission signing is unavailable")
 	}
-	p := engine.GroupPermissionContext{
+	p = engine.GroupPermissionContext{
 		TenantID: req.TenantID, ChannelID: req.ChannelID, ZaloUserID: req.SenderID,
 		AgentType: agentType, PersonalZalo: true, DryRun: dryRun,
 	}
@@ -180,13 +181,20 @@ func personalZaloAgentScope(cfg *config.Config, req personalZaloChatbotRequest, 
 	p.RestrictToKnowledge()
 	permission, err = engine.SignPermissionToken(p, cfg.EncryptionKey)
 	if err != nil {
-		return "", "", err
+		return p, "", "", err
 	}
 	agentToken, err = signKnowledgePreviewToken(cfg.EncryptionKey, req.TenantID, agentType)
 	if err != nil {
-		return "", "", err
+		return p, "", "", err
 	}
-	return permission, agentToken, nil
+	return p, permission, agentToken, nil
+}
+
+// joinPersonalZaloPrompt joins the blocks of a prompt that are not blank.
+func joinPersonalZaloPrompt(blocks ...string) string {
+	return strings.TrimSpace(strings.Join(slices.DeleteFunc(blocks, func(block string) bool {
+		return strings.TrimSpace(block) == ""
+	}), "\n\n"))
 }
 
 type personalZaloAIResult struct {
@@ -225,6 +233,15 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		// No agent of this channel's team serves the sender: people answer.
 		return personalZaloAIResult{}, nil
 	}
+	complaints := options.complaint
+	if options.guest && options.draft {
+		// The chatbot narrows a guest's agents before its coordinator picks
+		// one; a draft's agent was picked among all of them.
+		complaints = complaints && plan.KeepGuestCandidates(true) && plan.Allows(agents.ToolComplaintRecord)
+		if !complaints {
+			plan.KeepGuestCandidates(false)
+		}
+	}
 	// The cost of the turn goes to the agent that answers it, also after the
 	// coordinator or a sales mission picked another one.
 	ctx = engine.WithUsageAgentKey(ctx, plan.AgentKey())
@@ -236,21 +253,17 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 	if !options.draft && options.canHandover {
 		handoverGuide = personalZaloAIHandoverGuide(channel, personalZaloAIHandoverGuideEligible(req, options.staffRequest))
 	}
-	guidePlan := plan
-	if options.guest || options.identity.AgentType == "" {
-		// Signed to documents only: the turn cannot read guides.
-		guidePlan = plan.WithoutGuideReading()
-	}
-	replyParts := guidePlan.ReplyGuideParts(req.TenantID, options.draft || req.ThreadType == personalZaloThreadGroup, true)
-	replyGuide := strings.TrimSpace(agents.JoinReplyGuide(replyParts) + "\n\n" + options.conversation)
+	allowQuiet := options.draft || req.ThreadType == personalZaloThreadGroup
+	// turnGuide follows the shared reply rules on every path below.
+	turnGuide := options.conversation
 	if options.scopeWait && !options.draft {
-		replyGuide = strings.TrimSpace(replyGuide + "\n\n" + engine.ZaloScopeWaitGuide)
+		turnGuide = joinPersonalZaloPrompt(turnGuide, engine.ZaloScopeWaitGuide)
 	}
 	// Customer and guest turns answered from documents follow the same
 	// evidence rules as on the OA (AI Engine "Trả lời dựa trên tài liệu").
 	if !options.staffRequest && options.identity.AgentType != agents.TierPrivate &&
 		plan.UsesRule(engine.PromptGuestKnowledge) {
-		replyGuide = strings.TrimSpace(replyGuide + "\n\n" + engine.KnowledgeGrounding(req.TenantID))
+		turnGuide = joinPersonalZaloPrompt(turnGuide, engine.KnowledgeGrounding(req.TenantID))
 	}
 	if req.Text == "" {
 		if personalZaloTurnHasPhoto(req) {
@@ -262,48 +275,24 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 
 	switch {
 	case options.guest:
-		var response engine.LangflowResult
-		var err error
-		if options.draft {
-			var permission, prompt, guide string
-			complaints := options.complaint && plan.KeepGuestCandidates(true) && plan.Allows(agents.ToolComplaintRecord)
-			if complaints {
-				// The chatbot's guest complaint grant, simulated (Internbot).
-				p := engine.GroupPermissionContext{
-					TenantID: req.TenantID, ChannelID: req.ChannelID, ZaloUserID: req.SenderID, AgentType: "public",
-					PersonalZalo: true, Simulate: true,
-				}
-				attachPersonalZaloComplaintGrant(ctx, &p, req)
-				plan.Sign(&p)
-				restrictPersonalZaloGuestTools(&p)
-				var signErr error
-				if permission, signErr = engine.SignPermissionToken(p, ai.cfg.EncryptionKey); signErr != nil {
-					result.settingsError = true
-					return result, signErr
-				}
-				guide = personalZaloComplaintGuide(ctx, req, "")
-				prompt = strings.TrimSpace(plan.BasePrompt() + "\n\n" +
-					engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotDraft))
-			} else if plan.KeepGuestCandidates(false) {
-				var scopeErr error
-				permission, _, scopeErr = personalZaloAgentScope(ai.cfg, req, "public", plan, true)
-				if scopeErr != nil {
-					result.settingsError = true
-					return result, scopeErr
-				}
-				prompt = strings.TrimSpace(plan.BasePrompt() + "\n\n" +
-					engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotDraft))
-			}
-			if options.memory != "" {
-				prompt = strings.TrimSpace(prompt + "\n\n" + options.memory)
-			}
-			prompt = strings.TrimSpace(prompt + "\n\n" + replyGuide)
-			response, err = engine.RunPersonalZaloGuestDraft(flowCtx, runner, flow, ai.cfg.EncryptionKey,
-				req.TenantID, options.scope, req.Text, permission, prompt, guide, complaints, plan.GuestKnowledgeRules())
-		} else {
-			response, err = runPersonalZaloGuest(flowCtx, runner, ai.cfg, flow, req, options.scope, options.complaint, plan, options.memory,
-				strings.TrimSpace(handoverGuide+"\n\n"+replyGuide))
+		signed, permission, err := personalZaloGuestScope(ctx, ai.cfg, req, plan, complaints, options.draft)
+		if err != nil {
+			result.settingsError = true
+			return result, err
 		}
+		complaintGuide := ""
+		if complaints {
+			complaintGuide = personalZaloComplaintGuide(ctx, req, "")
+		}
+		channelGuide := handoverGuide
+		if options.draft {
+			channelGuide = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotDraft)
+		}
+		// The channel's own rules come after the shared ones, so they have
+		// the last word, as on the OA.
+		prompt := joinPersonalZaloPrompt(plan.GuestPrompt(&signed, allowQuiet), channelGuide, turnGuide)
+		response, err := engine.RunPersonalZaloGuest(flowCtx, runner, flow, ai.cfg.EncryptionKey, req.TenantID, options.scope,
+			req.Text, permission, prompt, complaintGuide, options.memory, complaints, options.draft, plan.GuestKnowledgeRules())
 		if errors.Is(err, engine.ErrGuestKnowledgeNotConfigured) {
 			result.reply = engine.GuestKnowledgeUnavailableReply
 			return result, nil
@@ -378,7 +367,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		conversationKey := strings.Join([]string{req.AccountExternalID, req.ThreadType, req.ThreadID}, "\x00")
 		catalogGuide, cleanup := catalogimage.PrepareTurn(flowCtx, ai.cfg, grant.advicePermissions, conversationKey, catalogImageMessages(req))
 		defer cleanup()
-		grant.replyGuide = replyGuide + catalogGuide
+		grant.replyGuide = joinPersonalZaloPrompt(plan.ReplyGuide(req.TenantID, allowQuiet, true), turnGuide) + catalogGuide
 		if p := grant.erpPermissions; p != nil && p.PersonalZaloOrderScope != "" && plan.UsesRule(engine.PromptOrderCart) {
 			grant.replyGuide = workers.AppendOrderCartContext(flowCtx, req.TenantID, chatOrderWorkKey(p), p, grant.replyGuide)
 		}
@@ -459,6 +448,11 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			canonicalAIFlowID(flowID) == canonicalAIFlowID(flow.FlowID)) {
 			return result, nil
 		}
+		signed, permission, agentToken, err := personalZaloAgentScope(ai.cfg, req, "public", plan, false)
+		if err != nil {
+			result.settingsError = true
+			return result, err
+		}
 		prompt := strings.TrimSpace(plan.BasePrompt())
 		if prompt != "" {
 			// Never the whole prompt: an empty one keeps the flow's own.
@@ -467,16 +461,12 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			}
 		}
 		input, prompt := addPersonalZaloHandoverGuide(req.Text, prompt, handoverGuide)
-		input, prompt = engine.AddZaloReplyGuide(input, prompt, replyGuide)
+		input, prompt = engine.AddZaloReplyGuide(input, prompt,
+			joinPersonalZaloPrompt(plan.ForGrant(&signed).ReplyGuide(req.TenantID, allowQuiet, true), turnGuide))
 		if plan.UsesRule(engine.PromptProductAdvice) && !plan.GuidesOnDemand() {
 			input, prompt = engine.AddProductAdviceInstruction(req.TenantID, input, prompt)
 		}
 		input, prompt = (engine.PromotionTurnGuidance{}).AddFallback(input, prompt)
-		permission, agentToken, err := personalZaloAgentScope(ai.cfg, req, "public", plan, false)
-		if err != nil {
-			result.settingsError = true
-			return result, err
-		}
 		response, err := runner.RunFlowWithCustomerUsage(flowCtx, options.scope, options.scope,
 			input, flow.APIURL, flow.APIKey, flowID, "", permission, agentToken, prompt)
 		result.reply, _ = engine.ParseKnowledgeImageReply(response.Text, 0)

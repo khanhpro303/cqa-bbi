@@ -166,7 +166,7 @@ func handleZaloOAGuestKnowledge(
 		}
 		// The channel's own rules below (handover, waiting for staff) come
 		// after the shared reply rules, so they have the last word.
-		prompt = plan.GuestPrompt(channel.TenantID, false)
+		prompt = plan.GuestPrompt(&scope, false)
 	}
 	// Only advertise the mandatory unresolved-question marker when this
 	// channel has both the capability and a concrete staff destination.
