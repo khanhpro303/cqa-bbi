@@ -1,0 +1,57 @@
+# Redis for the CQA app, on the same host as the app.
+#
+# This is its own Compose project so that the image deploy
+# (scripts/deploy_vps_images.sh), which only accepts the four production
+# services, never recreates or removes it. Set it up and move the app onto it
+# with scripts/redis_on_vps.sh. Nothing outside the app's network can reach it.
+name: cqa-redis
+
+services:
+  redis:
+    image: ${CQA_REDIS_IMAGE:-redis:8.12.2-alpine}
+    container_name: cqa-redis
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?run scripts/redis_on_vps.sh prepare}
+      # Queued tasks must never be evicted, so a full Redis refuses writes.
+      REDIS_MAXMEMORY: ${REDIS_MAXMEMORY:-256mb}
+    user: redis
+    # The password goes in through a file: arguments are visible in `ps`.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        printf 'requirepass %s\n' "$$REDIS_PASSWORD" > /run/redis/redis.conf
+        exec redis-server /run/redis/redis.conf --dir /data \
+          --appendonly yes --appendfsync everysec \
+          --maxmemory "$$REDIS_MAXMEMORY" --maxmemory-policy noeviction
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - data:/data
+    tmpfs:
+      - /run/redis:mode=1777
+    networks:
+      - app
+    mem_limit: 512m
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  app:
+    external: true
+    name: ${CQA_APP_NETWORK:-cqa-personal-zalo_default}
+
+volumes:
+  data:

@@ -93,6 +93,11 @@ jobs:
         env:
           TEST_REDIS_ADDR: 127.0.0.1:6379
         run: go test ./conversationturn ./api/handlers ./workers ./engine -run 'Test(Wait|PersonalZaloInternbotSignedDelivery|PersonalZalo.*Handover|PersonalZaloMayMatchExistingWork|PreparePersonalZaloExistingHandover|SendPersonalZaloPreparedHandover|ZaloTurn|ZaloHandover|ZaloOA.*Handover|ZaloOAHandsOffConfirmedERPRefusalWithSavedWork|ZaloOAGuestDirectMessage|ZaloScopeWait)' -count=1
+      - name: Verify the Redis copy tool against Redis
+        working-directory: backend
+        env:
+          TEST_REDIS_ADDR: 127.0.0.1:6379
+        run: go test ./cmd/redis-copy -count=1
       - name: Verify Zalo staff handoff, complaints and internal work alerts
         working-directory: backend
         env:
