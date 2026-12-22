@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"strconv"
@@ -215,12 +216,11 @@ func GetDashboard(c *gin.Context) {
 		}
 	}
 
-	// Banner carousel vertical focal points (shared across all viewers). Stored as
-	// a JSON array of percentages, e.g. "[50,30,70]". Empty when never customized.
-	bannerOffsets := ""
-	var bannerSetting models.AppSetting
-	if db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "banner_offsets").First(&bannerSetting).Error == nil {
-		bannerOffsets = bannerSetting.ValuePlain
+	// Banner carousel, shared across all viewers: the company's own photos, or
+	// the crop of the default ones as a JSON array of percentages.
+	banners, err := loadTenantBannerSettings(db.DB, tenantID)
+	if err != nil {
+		log.Printf("dashboard: banners unavailable: tenant=%s: %v", tenantID, err)
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -237,7 +237,8 @@ func GetDashboard(c *gin.Context) {
 		"cost_by_day":              costs.ByDay,
 		"messages_by_day":          messagesByDay,
 		"exchange_rate":            exchangeRate,
-		"banner_offsets":           bannerOffsets,
+		"banners":                  banners[tenantID].Banners,
+		"banner_offsets":           banners[tenantID].Offsets,
 	})
 }
 

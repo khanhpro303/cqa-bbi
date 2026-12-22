@@ -1,13 +1,19 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import api from '../api'
+import type { TenantBanner } from '../components/dashboard/banners'
 
-interface Tenant {
+export interface Tenant {
   id: string
   name: string
   slug: string
   channels_count?: number
   jobs_count?: number
+  /** Saved banner crop: JSON array of percentages, e.g. "[50,30,70]". */
+  banner_offsets?: string
+  /** The company's own banner photos; absent when it uses the default ones. */
+  banners?: TenantBanner[]
+  can_edit_banners?: boolean
 }
 
 export const useTenantStore = defineStore('tenants', () => {

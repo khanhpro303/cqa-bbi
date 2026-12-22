@@ -59,7 +59,8 @@ func fill(dst *string, value string) {
 }
 
 // peekPermissionToken decodes a permission token's claims without verifying
-// it. Only for labels: authorization always uses VerifyPermissionToken.
+// it. Only for labels and the shape of a Langflow request: authorization
+// always uses VerifyPermissionToken.
 func peekPermissionToken(token string) *GroupPermissionContext {
 	if strings.TrimSpace(token) == "" {
 		return nil

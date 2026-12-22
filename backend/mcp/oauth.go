@@ -116,15 +116,17 @@ var consentPageTmpl = template.Must(template.New("consent").Parse(`<!DOCTYPE htm
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chat Quality Agent — Xác thực MCP</title>
+<link rel="stylesheet" href="/assets/fonts/google-sans-v14.css">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f5f5; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
+  body { font-family: 'Google Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f5f5; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
   .card { background: white; border-radius: 12px; padding: 40px; max-width: 420px; width: 100%; box-shadow: 0 2px 12px rgba(0,0,0,0.1); }
   h1 { font-size: 20px; margin-bottom: 8px; color: #1a1a1a; }
   .subtitle { font-size: 14px; color: #666; margin-bottom: 24px; }
   .client-info { background: #f0f4ff; border-radius: 8px; padding: 12px; margin-bottom: 20px; font-size: 13px; }
   .client-info strong { color: #3b5998; }
   label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 4px; color: #333; }
+  input, button { font-family: inherit; }
   input { width: 100%; padding: 10px 12px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; margin-bottom: 12px; }
   input:focus { outline: none; border-color: #3b5998; box-shadow: 0 0 0 2px rgba(59,89,152,0.1); }
   .btn { width: 100%; padding: 12px; background: #3b5998; color: white; border: none; border-radius: 6px; font-size: 15px; cursor: pointer; font-weight: 500; }

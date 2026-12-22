@@ -13,6 +13,7 @@ import {
   Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Filler, Legend,
   type ChartData, type ChartOptions,
 } from 'chart.js'
+import '../../plugins/chart-font'
 import { formatDashboardDate } from './chartDate'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Filler, Legend)

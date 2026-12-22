@@ -28,21 +28,14 @@
     :color="isDark ? undefined : 'white'"
     class="app-sidebar border-e"
   >
-    <!-- Logo -->
-    <v-list-item :class="isRail ? 'px-2 py-3' : 'px-4 py-3'">
-      <template #prepend v-if="!isRail">
-        <img :src="logoUrl" style="width: 28px; height: 28px; object-fit: contain; margin-right: 8px;" alt="Logo" />
-      </template>
-      <v-list-item-title v-if="!isRail" class="text-subtitle-2 font-weight-bold text-primary" style="white-space: normal; line-height: 1.3">
-        BBI CRM Agent
-      </v-list-item-title>
-      <div v-else class="d-flex justify-center w-100">
-        <img :src="logoUrl" style="width: 28px; height: 28px; object-fit: contain;" alt="Logo" />
-      </div>
-      <template #append>
-        <v-btn v-if="mdAndUp && !rail" icon="mdi-chevron-left" variant="text" size="small" @click="rail = true" />
-      </template>
-    </v-list-item>
+    <!-- Logo: back to the company list -->
+    <div class="sidebar-brand" :class="{ 'sidebar-brand--rail': isRail }">
+      <RouterLink to="/" class="sidebar-brand__link" :aria-label="$t('manage_tenants')" :title="$t('manage_tenants')" @click="onNavClick">
+        <img :src="logoUrl" class="sidebar-brand__logo" alt="" />
+        <span v-if="!isRail" class="text-subtitle-2 font-weight-bold text-primary sidebar-brand__name">BBI CRM Agent</span>
+      </RouterLink>
+      <v-btn v-if="mdAndUp && !rail" icon="mdi-chevron-left" variant="text" size="small" @click="rail = true" />
+    </div>
 
     <v-divider />
 
@@ -901,6 +894,51 @@ async function deleteGlobalCustomer(customerId: string) {
 </script>
 
 <style scoped>
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 56px;
+  padding: 6px 8px;
+}
+
+.sidebar-brand__link {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 8px;
+  text-decoration: none;
+  transition: background-color 150ms ease;
+}
+
+.sidebar-brand--rail .sidebar-brand__link {
+  justify-content: center;
+  padding: 0;
+}
+
+.sidebar-brand__link:hover {
+  background: rgba(var(--v-theme-primary), 0.08);
+}
+
+.sidebar-brand__link:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+}
+
+.sidebar-brand__logo {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.sidebar-brand__name {
+  line-height: 1.3;
+}
+
 .app-sidebar :deep(.v-navigation-drawer__content) {
   --sidebar-scroll-thumb: var(--app-scrollbar-thumb, rgba(var(--v-theme-on-surface), 0.16));
   overscroll-behavior: contain;

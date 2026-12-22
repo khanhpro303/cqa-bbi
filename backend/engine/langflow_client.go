@@ -73,6 +73,7 @@ const (
 
 type agentNodeCacheEntry struct {
 	nodeIDs        []string
+	erpToolNodes   []erpToolNode
 	provider       string
 	model          string
 	expiresAt      time.Time
@@ -160,8 +161,16 @@ func (l *LangflowClient) resolveFlowDiscovery(ctx context.Context, apiURL, apiKe
 		nodeIDs = fallbackAgentNodeIDs
 		ttl = agentNodeCacheNegativeTTL
 	}
+	var erpToolNodes []erpToolNode
+	if err == nil {
+		var toolErr error
+		if erpToolNodes, toolErr = l.findERPToolNodes(ctx, apiURL, apiKey, body); toolErr != nil {
+			log.Printf("[langflow] ERP tool node discovery for flow %s failed (err=%v); the flow's saved tool table applies", flowID, toolErr)
+			ttl = agentNodeCacheNegativeTTL
+		}
+	}
 
-	entry = agentNodeCacheEntry{nodeIDs: nodeIDs, expiresAt: now.Add(ttl), modelExpiresAt: now.Add(flowModelCacheTTL)}
+	entry = agentNodeCacheEntry{nodeIDs: nodeIDs, erpToolNodes: erpToolNodes, expiresAt: now.Add(ttl), modelExpiresAt: now.Add(flowModelCacheTTL)}
 	if flowModel, parseErr := ParseLangflowFlowModel(body); parseErr == nil {
 		entry.provider = ai.NormalizeProvider(flowModel.Provider)
 		entry.model = strings.TrimSpace(flowModel.Model)
@@ -399,6 +408,7 @@ func (l *LangflowClient) RunFlowWithCustomerUsage(ctx context.Context, sessionID
 	}
 
 	l.applySystemPromptTweak(ctx, tweaks, apiURL, apiKey, flowID, systemPrompt)
+	l.applyAgentToolsTweak(ctx, tweaks, apiURL, apiKey, flowID, permissionToken)
 
 	payload := map[string]interface{}{
 		"input_value": message,
