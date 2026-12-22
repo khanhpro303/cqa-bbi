@@ -58,7 +58,7 @@
                     <div class="d-flex align-center ga-1">
                       <span class="text-body-2 font-weight-medium text-truncate">{{ item.name }}</span>
                       <v-chip size="x-small" :color="item.status === 'active' ? 'success' : 'warning'" variant="tonal" class="flex-shrink-0">
-                        {{ item.status === 'active' ? $t('users_whitelist_status_linked') : $t('users_whitelist_status_pending') }}
+                        {{ item.status === 'active' ? $t('users_whitelist_status_linked') : $t(item.status === 'revoked' ? 'users_whitelist_status_revoked' : 'users_whitelist_status_pending') }}
                       </v-chip>
                     </div>
                     <div class="text-caption text-medium-emphasis text-truncate">

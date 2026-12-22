@@ -259,8 +259,9 @@ test('staff notices and PNGs check the complete live roster before sending', asy
     caption: 'Confidential notice', staffMemberIds: ['20002', '40004'],
   };
   const image = { ...input, deliveryId: 'd'.repeat(64), image: png, filename: 'report.png', width: 1, height: 1 };
-  assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'group_absent');
-  assert.equal(await pool.sendInternbotOrderDraft(account.id, image), 'group_absent');
+  const unverified = { outcome: 'group_unverified', members: [{ id: '99999', name: '' }] };
+  assert.deepEqual(await pool.sendInternbotOrderDraft(account.id, input), unverified);
+  assert.deepEqual(await pool.sendInternbotOrderDraft(account.id, image), unverified);
   members[2] = 'incomplete';
   assert.equal(await pool.sendInternbotOrderDraft(account.id, image), 'roster_unavailable');
   assert.equal(send.mock.callCount(), 0);
@@ -269,6 +270,8 @@ test('staff notices and PNGs check the complete live roster before sending', asy
   assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'sent');
   assert.equal(send.mock.callCount(), 1);
   members.push('99999');
+  assert.deepEqual(await pool.sendInternbotOrderDraft(account.id, image), unverified);
+  members.splice(0, 1);
   assert.equal(await pool.sendInternbotOrderDraft(account.id, image), 'group_absent');
   assert.equal(send.mock.callCount(), 1);
 });
@@ -291,6 +294,7 @@ test('staff notices allow only bound sibling bots alongside real staff', async (
   const app = Fastify({ logger: false });
   t.after(() => app.close());
   await registerAccountRoutes(app, { store, syncService: {} as never, pool });
+  let answer: unknown;
   const post = async (
     kind: 'notice' | 'receipt',
     botChannels: Record<string, string> = { internbot: '40004' },
@@ -301,10 +305,12 @@ test('staff notices allow only bound sibling bots alongside real staff', async (
       staffMemberIds, botChannels,
       ...(kind === 'notice' ? { text: 'Test' } : { caption: 'Test', filename: 'report.png', imageBase64: png.toString('base64') }),
     };
-    return (await app.inject({
+    const response = await app.inject({
       method: 'POST', url: `/api/v1/accounts/${account.id}/staff/${kind}`,
       headers: { authorization: `Bearer ${secret}` }, payload,
-    })).statusCode;
+    });
+    answer = response.body ? response.json() : undefined;
+    return response.statusCode;
   };
   assert.equal(await post('notice'), 409);
   await store.setAccountRuntime(bot.id, { status: 'connected', zaloUid: '40004' });
@@ -318,7 +324,10 @@ test('staff notices allow only bound sibling bots alongside real staff', async (
   assert.equal(await post('notice'), 409);
   await store.setAccountRuntime(bot.id, { syncBlockedReason: undefined });
   members.push('99999');
-  assert.equal(await post('notice'), 409);
+  for (const kind of ['notice', 'receipt'] as const) {
+    assert.equal(await post(kind), 409);
+    assert.deepEqual(answer, { error: 'group_members_unverified', total: 1, members: [{ id: '99999', name: '' }] });
+  }
   const foreign = await store.saveAccount({
     tenantId: 'other', channelId: 'foreign', accountExternalId: '99999',
     importEndpoint: account.importEndpoint, importSecret: 'fixture', displayName: 'Other tenant',

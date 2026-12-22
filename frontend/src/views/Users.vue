@@ -93,7 +93,7 @@
                         <v-list-item-title class="text-body-2 font-weight-medium">{{ listItem.name }}</v-list-item-title>
                         <v-list-item-subtitle class="text-caption">
                           <span v-if="listItem.channelName">OA: {{ listItem.channelName }}</span>
-                          <span v-if="listItem.status !== 'active'">{{ listItem.channelName ? ' · ' : '' }}{{ $t('users_whitelist_status_pending') }}</span>
+                          <span v-if="listItem.status !== 'active'">{{ listItem.channelName ? ' · ' : '' }}{{ $t(listItem.status === 'revoked' ? 'users_whitelist_status_revoked' : 'users_whitelist_status_pending') }}</span>
                           <span v-if="listItem.mappedOtherUser">{{ (listItem.channelName || listItem.status !== 'active') ? ' · ' : '' }}{{ $t('users_whitelist_mapped_other', { name: listItem.mappedOtherUser }) }}</span>
                         </v-list-item-subtitle>
                         <template v-if="mappedWhitelistIdsForUser(u.user_id).includes(listItem.id)" #append>
@@ -253,7 +253,7 @@
                 </td>
                 <td>
                   <v-chip size="x-small" :color="item.status === 'active' ? 'success' : 'warning'" variant="tonal">
-                    {{ item.status === 'active' ? $t('users_whitelist_status_linked') : $t('users_whitelist_status_pending') }}
+                    {{ item.status === 'active' ? $t('users_whitelist_status_linked') : $t(item.status === 'revoked' ? 'users_whitelist_status_revoked' : 'users_whitelist_status_pending') }}
                   </v-chip>
                 </td>
                 <td>{{ new Date(item.created_at).toLocaleString() }}</td>

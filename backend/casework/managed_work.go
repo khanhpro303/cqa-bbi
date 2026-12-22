@@ -321,6 +321,9 @@ func managedBatchRecipient(tx *gorm.DB, input ManagedCreateInput, userID string)
 			if err := tx.Where("tenant_id=? AND id=?", input.TenantID, group.WhitelistID).Take(&recipient.Staff).Error; err != nil {
 				return recipient, err
 			}
+			// Their ID on the group's account, not the one on the channel of
+			// the whitelist record.
+			recipient.Staff.ZaloUserID = group.MentionUserID
 			recipient.GroupAccount = group.Channel.ExternalID
 		} else {
 			staff, err := managedRecipient(tx, input.TenantID, userID, "", true)

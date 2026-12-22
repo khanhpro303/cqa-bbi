@@ -132,19 +132,23 @@ func ZaloStaffIDTx(tx *gorm.DB, ch models.Channel, senderID string) (string, err
 
 // zaloGroupStaff returns the staff key of a staff sender (see ZaloStaffID), or "".
 // The OA and personal account use different sender namespaces. A personal
-// account can only reuse an OA identity through a verified, account-bound link.
+// account can only reuse an OA identity through a verified, account-bound link
+// (db.ZaloStaffPeers).
 func zaloGroupStaff(tx *gorm.DB, ch models.Channel, senderID string) (string, error) {
 	var staff []string
-	q := tx.Model(&models.ZaloWhitelist{}).Where("tenant_id = ? AND zalo_user_id = ? AND status = ?", ch.TenantID, senderID, "active")
+	var q *gorm.DB
 	if ch.ChannelType == "zalo_oa" {
-		q = q.Where("(channel_id = ? OR channel_id = '' OR channel_id IS NULL)", ch.ID)
+		q = tx.Model(&models.ZaloWhitelist{}).Select("id").
+			Where("tenant_id = ? AND zalo_user_id = ? AND status = ?", ch.TenantID, senderID, "active").
+			Where("(channel_id = ? OR channel_id = '' OR channel_id IS NULL)", ch.ID)
 	} else {
 		if ch.ExternalID == "" {
 			return "", errors.New("missing personal Zalo account")
 		}
-		q = q.Where("channel_id = ?", ch.ID)
+		q = tx.Table("(?) AS peer", db.ZaloStaffPeers(tx, db.ZaloStaffScope{TenantID: ch.TenantID, ChannelID: ch.ID})).
+			Select("peer.whitelist_id").Where("peer.peer_id = ? AND peer.link_account IN ?", senderID, []string{"", ch.ExternalID})
 	}
-	if err := q.Limit(2).Pluck("id", &staff).Error; err != nil {
+	if err := q.Limit(2).Find(&staff).Error; err != nil {
 		return "", err
 	}
 	if len(staff) > 1 {
@@ -156,21 +160,6 @@ func zaloGroupStaff(tx *gorm.DB, ch models.Channel, senderID string) (string, er
 	if ch.ChannelType == "zalo_oa" {
 		return "", nil
 	}
-	var links []models.PersonalZaloIdentityLink
-	if err := tx.Where("tenant_id = ? AND channel_id = ? AND account_external_id = ? AND sender_id = ? AND kind = ? AND verified_at IS NOT NULL", ch.TenantID, ch.ID, ch.ExternalID, senderID, "staff").Find(&links).Error; err != nil {
-		return "", err
-	}
-	for _, l := range links {
-		var n int64
-		err := tx.Model(&models.ZaloWhitelist{}).Joins("JOIN channels AS source ON source.id = zalo_whitelist.channel_id AND source.tenant_id = zalo_whitelist.tenant_id").
-			Where("zalo_whitelist.id = ? AND zalo_whitelist.tenant_id = ? AND zalo_whitelist.status = ? AND zalo_whitelist.zalo_user_id <> '' AND (source.id = ? OR source.channel_type = ?)", l.TargetID, ch.TenantID, "active", ch.ID, "zalo_oa").Count(&n).Error
-		if err != nil {
-			return "", err
-		}
-		if n == 1 {
-			return l.TargetID, nil
-		}
-	}
 	return zaloAccountOwner(tx, ch, senderID)
 }
 
@@ -178,32 +167,11 @@ func zaloGroupStaff(tx *gorm.DB, ch models.Channel, senderID string) (string, er
 // channel's own personal Zalo accounts and its owner is still a CQA member of
 // the tenant (Kênh chat › Chủ tài khoản): staff writing from that account.
 func zaloAccountOwner(tx *gorm.DB, ch models.Channel, senderID string) (string, error) {
-	var meta struct {
-		Owners []struct {
-			AccountExternalID string `json:"account_external_id"`
-			UserID            string `json:"user_id"`
-		} `json:"account_owners"`
+	owners, err := db.ZaloAccountOwners(tx, ch, senderID)
+	if err != nil || owners[senderID] == "" {
+		return "", err // A former member's account grants nothing.
 	}
-	if strings.TrimSpace(ch.Metadata) == "" {
-		return "", nil
-	}
-	if err := json.Unmarshal([]byte(ch.Metadata), &meta); err != nil {
-		return "", err
-	}
-	for _, owner := range meta.Owners {
-		if owner.AccountExternalID != senderID || owner.UserID == "" {
-			continue
-		}
-		var members int64
-		if err := tx.Model(&models.UserTenant{}).Where("tenant_id = ? AND user_id = ?", ch.TenantID, owner.UserID).Count(&members).Error; err != nil {
-			return "", err
-		}
-		if members > 0 {
-			return ZaloOwnerStaffPrefix + owner.UserID, nil
-		}
-		return "", nil // A former member's account grants nothing.
-	}
-	return "", nil
+	return ZaloOwnerStaffPrefix + owners[senderID], nil
 }
 
 // CurrentZaloGroupChannel reloads mutable switches before a group write or

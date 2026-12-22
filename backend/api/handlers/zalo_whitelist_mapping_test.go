@@ -361,4 +361,27 @@ func TestWhitelistUserMappingAndInternalWorkPermissionsMySQL(t *testing.T) {
 	if patchResp.Case.AssigneeID != "" || patchResp.Case.AssigneeWhitelistID != "" || patchResp.Case.AssigneeZaloID != "" || patchResp.Case.AssigneeName != "" {
 		t.Fatalf("clear assignee left fields set: %+v", patchResp.Case)
 	}
+
+	// Removing a member ends their staff record; assigning it to a current
+	// member again brings it back without a new QR scan.
+	record := func(id string) (item models.ZaloWhitelist) {
+		t.Helper()
+		if err := database.Take(&item, "id = ?", id).Error; err != nil {
+			t.Fatal(err)
+		}
+		return item
+	}
+	doReq("owner", "admin-1", http.MethodDelete, "/users/minh", "", http.StatusOK)
+	if got := record("wl-minh"); got.UserID != "" || got.Status != models.ZaloWhitelistRevoked {
+		t.Fatalf("removed member is still staff: %+v", got)
+	}
+	doReq("owner", "admin-1", http.MethodDelete, "/users/minh", "", http.StatusNotFound)
+	doReq("admin", "admin-1", http.MethodPut, "/zalo-whitelist/wl-minh/user", `{"user_id":""}`, http.StatusOK)
+	if got := record("wl-minh"); got.Status != models.ZaloWhitelistRevoked {
+		t.Fatalf("clearing the user restored a revoked record: %+v", got)
+	}
+	doReq("admin", "admin-1", http.MethodPut, "/zalo-whitelist/wl-minh/user", `{"user_id":"chau"}`, http.StatusOK)
+	if got := record("wl-minh"); got.UserID != "chau" || got.Status != "active" {
+		t.Fatalf("reassigned record is not active: %+v", got)
+	}
 }

@@ -123,7 +123,7 @@ func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Chann
 		}
 		part.StaffMemberIDs, err = verifiedStaffMemberIDs(ctx, channel)
 		if err != nil {
-			return err
+			return onChannel(channel, err)
 		}
 		part.BotChannels, err = groupBotChannels(ctx, channel)
 		if err != nil {
@@ -161,7 +161,35 @@ func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Chann
 		return fmt.Errorf("%w: gateway request failed", ErrUnconfirmed)
 	}
 	defer resp.Body.Close()
-	return noticeResponseError(resp)
+	return onChannel(channel, noticeResponseError(resp))
+}
+
+// UnverifiedMembersError is a staff notice held back because the live group
+// has accounts that are neither verified staff nor one of the tenant's bots.
+type UnverifiedMembersError struct {
+	Total int
+	Names []string // the first few, as the sending account sees them
+}
+
+func (e *UnverifiedMembersError) Error() string {
+	list := strings.Join(e.Names, ", ")
+	if more := e.Total - len(e.Names); list != "" && more > 0 {
+		list += fmt.Sprintf(" và %d tài khoản khác", more)
+	}
+	if list != "" {
+		list = " (" + list + ")"
+	}
+	return fmt.Sprintf("nhóm có %d tài khoản chưa xác minh là nhân viên%s nên thông báo nội bộ chưa được gửi. Liên kết các tài khoản này với nhân viên trong phần cài đặt kênh, hoặc đưa họ ra khỏi nhóm", e.Total, list)
+}
+
+// onChannel names the sending account in the errors a person has to act on:
+// staff are linked per account, so the same group can pass on another one.
+func onChannel(channel models.Channel, err error) error {
+	var unverified *UnverifiedMembersError
+	if errors.Is(err, ErrNoLinkedStaff) || errors.As(err, &unverified) {
+		return fmt.Errorf("Kênh %q: %w", channel.Name, err)
+	}
+	return err
 }
 
 func findNoticeAccount(ctx context.Context, baseURL, secret string, channel models.Channel) (string, error) {
@@ -227,10 +255,25 @@ func noticeResponseError(resp *http.Response) error {
 	detail := fmt.Errorf("personal Zalo group notice gateway returned HTTP %d", status)
 	if status == http.StatusConflict || status == http.StatusServiceUnavailable {
 		var response struct {
-			Error string `json:"error"`
+			Error   string `json:"error"`
+			Total   int    `json:"total"`
+			Members []struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"members"`
 		}
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&response)
 		switch response.Error {
+		case "group_members_unverified":
+			unverified := &UnverifiedMembersError{Total: max(response.Total, len(response.Members))}
+			for _, member := range response.Members {
+				name := strings.TrimSpace(member.Name)
+				if name == "" {
+					name = "ID " + member.ID
+				}
+				unverified.Names = append(unverified.Names, name)
+			}
+			return unverified
 		case "delivery_id_conflict":
 			return fmt.Errorf("%w: %v", ErrUnconfirmed, detail)
 		case "order_notice_transport_unavailable", "account_not_connected", "group_roster_unavailable", "supervisor_roster_unavailable":

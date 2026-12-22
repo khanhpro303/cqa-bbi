@@ -1151,6 +1151,7 @@ export default {
   users_whitelist_col_actions: 'Hành động',
   users_whitelist_status_linked: 'Đã liên kết',
   users_whitelist_status_pending: 'Chờ quét QR',
+  users_whitelist_status_revoked: 'Đã thu hồi',
   users_whitelist_tooltip_qr: 'Xem mã QR',
   users_whitelist_tooltip_delete: 'Xóa khỏi whitelist',
   users_whitelist_empty: 'Chưa có nhân viên nào trong whitelist Zalo.',
