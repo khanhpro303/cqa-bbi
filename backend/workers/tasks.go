@@ -3440,6 +3440,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			CustomerCodes:  permCtx.CustomerCodes,
 			GuidesOnDemand: agentPlan.GuidesOnDemand() && permCtx.AgentGuideID != "",
 		})
+		var setup agents.Setup
+		rules.OnReplyGuide = func(parts []agents.PromptPart) {
+			setup = agentPlan.Setup(turnTier, rules.AllowQuiet, rules.PersonalZalo, parts)
+		}
 		langflowInput, systemPromptToUse = AddTurnRules(langflowInput, systemPromptToUse, rules, nil)
 		// botFailureReply tells staff the bot failed this customer (an error
 		// on the last attempt, or an empty answer) and, when the channel
@@ -3488,9 +3492,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// conversation; everything else calls Langflow (passing Zalo Sender ID
 		// as zaloUserID, customerCode, and permissionToken).
 		var lfRes engine.LangflowResult
-		agentCtx := ctx
+		agentCtx := agents.WithSetup(ctx, setup)
 		if turnTier == agents.TierPrivate && matchedGroup.ZaloGroupID == "" {
-			agentCtx = withSePayCollectedOAInbox(ctx, payload, *matchedChannel, zaloCreds, activeSessionID)
+			agentCtx = withSePayCollectedOAInbox(agentCtx, payload, *matchedChannel, zaloCreds, activeSessionID)
 		}
 		agentInput := agents.RunInput{
 			Agent: agentPlan.Selection.Agent, Tier: turnTier, SessionID: langflowSessionID, SenderID: payload.Sender.ID,

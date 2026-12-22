@@ -8,37 +8,20 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"gorm.io/gorm"
 )
 
-// Runs with the same setup share one stored copy, a run keeps the setup it
-// started with, and nothing about a setup can fail or hold up a run.
+// Runs with the same setup share one stored copy, a run keeps the one it
+// started with, and a setup that cannot be stored never costs the run.
 func TestRecordedRunsNameTheirSetupMySQL(t *testing.T) {
 	db := mysqlDB(t)
 	flush, _ := testWriter(t, db)
-	w := active.Load()
-	tenant, agentID, ctx := uuid.NewString(), uuid.NewString(), context.Background()
-	body, fail := "bản 1", error(nil)
-	var asked []SetupRef
-	w.setupSource = func(_ context.Context, ref SetupRef) (string, error) {
-		asked = append(asked, ref)
-		return body, fail
-	}
-	keep := func() {
-		flush()
-		for {
-			select {
-			case job := <-w.setups:
-				w.keepSetup(ctx, job)
-			default:
-				return
-			}
-		}
-	}
-	meta := Meta{AgentID: agentID, TeamID: "team-1", Tier: "public", AgentSavedAt: 1700000000123, Brief: "Hỏi tồn"}
-	run := func(key string, meta Meta) (string, time.Time) {
-		started := Start(tenant, key, meta)
+	tenant, ctx := uuid.NewString(), context.Background()
+	run := func(key, setup string) string {
+		t.Helper()
+		started := Start(tenant, key, Meta{AgentID: uuid.NewString(), Setup: setup, Brief: "Hỏi tồn"})
 		started.Finish(Outcome{Answer: "Còn hàng"})
-		keep()
+		flush()
 		var row models.AgentSession
 		if err := db.First(&row, "id = ?", started.ID()).Error; err != nil {
 			t.Fatal(err)
@@ -46,22 +29,24 @@ func TestRecordedRunsNameTheirSetupMySQL(t *testing.T) {
 		if row.Status != StatusSucceeded {
 			t.Fatalf("run %s = %s", key, row.Status)
 		}
-		return row.SetupID, row.UpdatedAt
+		return row.SetupID
 	}
 
-	first, _ := run("a", meta)
-	if first != SetupID(tenant, "bản 1") || len(asked) != 1 || asked[0] != (SetupRef{TenantID: tenant, AgentID: agentID, TeamID: "team-1", Tier: "public", SavedAt: 1700000000123}) {
-		t.Fatalf("setup = %q, asked %+v", first, asked)
+	first := run("a", "bản 1")
+	if first != SetupID(tenant, "bản 1") || run("b", "bản 1") != first {
+		t.Errorf("the same setup has two ids, first %q", first)
 	}
-	if second, _ := run("b", meta); second != first {
-		t.Errorf("the same setup has two ids: %q %q", first, second)
+	if got := run("c", "bản 2"); got != SetupID(tenant, "bản 2") || got == first {
+		t.Errorf("a changed setup = %q", got)
 	}
-	body = "bản 2"
-	if third, _ := run("c", meta); third == first || third != SetupID(tenant, "bản 2") {
-		t.Errorf("a changed setup = %q", third)
+	if got := run("a", "bản 2"); got != first {
+		t.Errorf("a retried run changed its setup to %q", got)
 	}
-	if again, _ := run("a", meta); again != first {
-		t.Errorf("a retried run changed its setup to %q", again)
+	if got := run("none", ""); got != "" {
+		t.Errorf("a run without a setup names %q", got)
+	}
+	if got := run("none", "bản 2"); got != "" {
+		t.Errorf("the retry of a run without a setup claimed %q", got)
 	}
 	var stored int64
 	db.Model(&models.AgentSetup{}).Where("tenant_id = ?", tenant).Count(&stored)
@@ -78,66 +63,30 @@ func TestRecordedRunsNameTheirSetupMySQL(t *testing.T) {
 		t.Errorf("another tenant read %v %v", got, err)
 	}
 
-	// Edited in between, a failing source, an unknown agent, a turn signed
-	// without the label: the run is recorded without a setup.
-	for name, err := range map[string]error{"changed": ErrSetupChanged, "failed": errors.New("down")} {
-		if fail = err; true {
-			if id, _ := run(name, meta); id != "" {
-				t.Errorf("%s: setup %q", name, id)
-			}
+	if err := db.Callback().Create().Before("gorm:create").Register("test:no-setup", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*models.AgentSetup); ok {
+			_ = tx.AddError(errors.New("down"))
 		}
+	}); err != nil {
+		t.Fatal(err)
 	}
-	fail, asked = nil, nil
-	if id, _ := run("no agent", Meta{AgentSavedAt: 1}); id != "" {
-		t.Errorf("no agent: setup %q", id)
-	}
-	if id, _ := run("no label", Meta{AgentID: agentID}); id != "" || len(asked) != 0 {
-		t.Errorf("no label: setup %q, asked %v", id, asked)
-	}
-	// Described too late: what is read now may not be what the run had.
-	late := Start(tenant, "late", meta)
-	flush()
-	job := <-w.setups
-	job.at = time.Now().Add(-2 * setupMaxWait)
-	w.keepSetup(ctx, job)
-	if len(asked) != 0 {
-		t.Errorf("run %s was described late", late.ID())
-	}
-	// A full queue drops the setup, never the run.
-	w.setups = make(chan setupJob)
-	full := Start(tenant, "full", meta)
-	flush()
-	var row models.AgentSession
-	if err := db.First(&row, "id = ?", full.ID()).Error; err != nil || row.SetupID != "" {
-		t.Errorf("run with a full queue = %+v %v", row, err)
+	if got := run("not stored", "bản 3"); got != "" {
+		t.Errorf("a setup that was not stored is named %q", got)
 	}
 }
 
-// Naming the setup leaves the run's place in the list alone, and a setup goes
-// after the last run that can have it.
+// A setup stays as long as a kept run names it, however old it is.
 func TestRecordedSetupRetentionMySQL(t *testing.T) {
 	db := mysqlDB(t)
-	tenant := uuid.NewString()
-	t.Setenv("AGENT_SESSION_RETENTION_DAYS", "1")
-	t.Setenv("AGENT_SESSION_RUN_RETENTION_DAYS", "3")
-	now := time.Now().UTC().Truncate(time.Millisecond)
-	day := 24 * time.Hour
-	row := models.AgentSession{ID: sessionID(tenant, "x"), TenantID: tenant, Status: StatusSucceeded, StartedAt: now.Add(-day), UpdatedAt: now.Add(-day)}
-	if err := db.Create(&row).Error; err != nil {
-		t.Fatal(err)
-	}
-	save := func(id, body string, at time.Time) {
-		if err := saveSetup(db, setupJob{sessionID: id, at: at, ref: SetupRef{TenantID: tenant}}, body); err != nil {
+	tenant, now := uuid.NewString(), time.Now().UTC().Truncate(time.Millisecond)
+	for _, body := range []string{"đang dùng", "không còn phiên"} {
+		if err := db.Create(&models.AgentSetup{ID: SetupID(tenant, body), TenantID: tenant, Body: body, CreatedAt: now.AddDate(-1, 0, 0)}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	save(row.ID, "đang dùng", now.Add(-10*day))
-	save(row.ID, "đang dùng", now.Add(-day))
-	save("gone", "vừa qua hạn", now.Add(-3*day-time.Hour))
-	save("gone", "cũ", now.Add(-5*day))
-	var after models.AgentSession
-	if err := db.First(&after, "id = ?", row.ID).Error; err != nil || after.SetupID != SetupID(tenant, "đang dùng") || !after.UpdatedAt.Equal(row.UpdatedAt) {
-		t.Fatalf("run = %+v %v", after, err)
+	if err := db.Create(&models.AgentSession{ID: sessionID(tenant, "x"), TenantID: tenant, SetupID: SetupID(tenant, "đang dùng"),
+		Status: StatusSucceeded, StartedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
 	}
 	policies, err := LoadPolicies(context.Background(), db)
 	if err != nil {
@@ -147,8 +96,28 @@ func TestRecordedSetupRetentionMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	var kept []string
-	db.Model(&models.AgentSetup{}).Where("tenant_id = ?", tenant).Order("last_used_at DESC").Pluck("body", &kept)
-	if policies.Loosest().RunsDays == 3 && (len(kept) != 2 || kept[0] != "đang dùng" || kept[1] != "vừa qua hạn") {
+	db.Model(&models.AgentSetup{}).Where("tenant_id = ?", tenant).Pluck("body", &kept)
+	if len(kept) != 1 || kept[0] != "đang dùng" {
 		t.Errorf("kept %q", kept)
+	}
+}
+
+// A run of a deleted agent does not take the name of a new agent that reuses
+// its key.
+func TestRecordedRunKeepsItsDeletedAgentMySQL(t *testing.T) {
+	db := mysqlDB(t)
+	tenant, gone := uuid.NewString(), uuid.NewString()
+	reused := models.AIAgent{ID: uuid.NewString(), TenantID: tenant, Key: "kho", Name: "Kho mới", Tools: "[]", KnowledgeTags: "[]", Options: "{}"}
+	if err := db.Create(&reused).Error; err != nil {
+		t.Fatal(err)
+	}
+	old := &Session{Agent: AgentRef{ID: gone, Key: "kho"}}
+	unnamed := &Session{Agent: AgentRef{Key: "kho"}}
+	nameAgents(db, tenant, []*Session{old, unnamed})
+	if old.Agent.ID != gone || old.Agent.Name != "" {
+		t.Errorf("run of the deleted agent = %+v", old.Agent)
+	}
+	if unnamed.Agent.ID != reused.ID {
+		t.Errorf("run with a key only = %+v", unnamed.Agent)
 	}
 }

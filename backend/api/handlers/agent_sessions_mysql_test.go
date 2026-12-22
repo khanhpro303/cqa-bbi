@@ -81,7 +81,7 @@ func TestERPMCPRecordsToolCallsInTheTurnSessionMySQL(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
-	agentsession.Enable(ctx, database, nil)
+	agentsession.Enable(ctx, database)
 
 	toolContext, _ := gin.CreateTestContext(httptest.NewRecorder())
 	request := httptest.NewRequest(http.MethodPost, "/mcp/erp/"+tenant, nil)
@@ -334,7 +334,7 @@ func TestERPMCPRecordsArtifactsMySQL(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
-	agentsession.Enable(ctx, database, nil)
+	agentsession.Enable(ctx, database)
 
 	grant := &engine.GroupPermissionContext{TenantID: tenant, AgentType: "private", TurnID: "turn-art", AgentKey: "ke-toan"}
 	result := func(text string) gin.H { return gin.H{"content": []gin.H{{"type": "text", "text": text}}} }

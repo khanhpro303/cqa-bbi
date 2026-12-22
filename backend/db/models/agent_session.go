@@ -24,7 +24,7 @@ type AgentSession struct {
 	Model    string `gorm:"type:varchar(160);not null;default:''"`
 	FlowID   string `gorm:"type:varchar(64);not null;default:''"`
 	// SetupID is the AgentSetup the run started with; empty when not kept.
-	SetupID string `gorm:"type:char(32);not null;default:''"`
+	SetupID string `gorm:"type:char(32);not null;default:'';index"`
 	// Status: running | succeeded | failed.
 	Status string `gorm:"type:varchar(16);not null;default:''"`
 	Title  string `gorm:"type:varchar(255);not null;default:''"`
@@ -59,12 +59,10 @@ type AgentSession struct {
 // the text, so an unchanged setup is stored once however many runs use it.
 // It holds configuration only, nothing from a chat.
 type AgentSetup struct {
-	ID       string `gorm:"type:char(32);primaryKey"`
-	TenantID string `gorm:"type:char(36);not null;index"`
-	Body     string `gorm:"type:mediumtext;not null"`
-	// LastUsedAt is the start of the last run with it (retention).
-	CreatedAt  time.Time `gorm:"type:datetime(3);not null"`
-	LastUsedAt time.Time `gorm:"type:datetime(3);not null;index"`
+	ID        string    `gorm:"type:char(32);primaryKey"`
+	TenantID  string    `gorm:"type:char(36);not null;index"`
+	Body      string    `gorm:"type:mediumtext;not null"`
+	CreatedAt time.Time `gorm:"type:datetime(3);not null"`
 }
 
 // AgentSessionEvent is one readable step of an AgentSession: the request,

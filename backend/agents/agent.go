@@ -8,7 +8,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -108,8 +107,6 @@ type Agent struct {
 	KnowledgeTags  []string `json:"knowledge_tags"`
 	Options        Options  `json:"options"`
 	IsActive       bool     `json:"is_active"`
-	// SavedAt is when the agent was last saved.
-	SavedAt time.Time `json:"-"`
 }
 
 // IsSales reports whether the agent works on sales missions.
@@ -163,7 +160,7 @@ func FromModel(m models.AIAgent) Agent {
 		ID: m.ID, TenantID: m.TenantID, Key: m.Key, Name: m.Name,
 		Description: m.Description, Audience: m.Audience, Kind: m.Kind, Runtime: m.Runtime,
 		LangflowFlowID: m.LangflowFlowID, Provider: m.Provider, Model: m.Model,
-		SystemPrompt: m.SystemPrompt, IsActive: m.IsActive, SavedAt: m.UpdatedAt,
+		SystemPrompt: m.SystemPrompt, IsActive: m.IsActive,
 		Tools: []string{}, KnowledgeTags: []string{},
 	}
 	if m.Tools != "" {

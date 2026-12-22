@@ -14,6 +14,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -236,6 +237,10 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 	nativeStock.ID, nativeStock.TenantID = "agent-kho", group.TenantID
 	members = []models.AIAgent{nativeStock, staff}
 	runtime := &recordingRuntime{text: "Dạ mẫu này còn 2 đôi ạ."}
+	recorded := ""
+	runtime.onRun = func(ctx context.Context) {
+		recorded = engine.AgentRunMeta(ctx, runtime.inputs[len(runtime.inputs)-1].PermissionToken, agentsession.Meta{}).Setup
+	}
 	agents.RegisterRuntime(agents.RuntimeNative, runtime)
 	t.Cleanup(func() { agents.RegisterRuntime(agents.RuntimeNative, nil) })
 	replies, flowCalls = nil, 0
@@ -249,6 +254,24 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 	if in.Agent.Key != "kho" || in.Tier != agents.TierPublic || !strings.HasPrefix(in.Input, question) ||
 		!strings.HasPrefix(in.SystemPrompt, "CÁCH LÀM VIỆC") || !strings.Contains(in.SystemPrompt, "Xưng em, gọi anh/chị.\n\nBạn là bot kho.") {
 		t.Errorf("native run input = %+v", in)
+	}
+	// The recorded setup is what this very turn was given.
+	var setup agents.Setup
+	if err := json.Unmarshal([]byte(recorded), &setup); err != nil || setup.Tier != agents.TierPublic || setup.TeamID != team.ID || !setup.AllowQuiet ||
+		setup.Agent.ID != "agent-kho" || setup.Agent.Model != "gpt-5-mini" ||
+		!slices.Equal(setup.SignedTools, []string{"inventory_by_sku", "search_products", agents.ToolReadAgentPlaybook}) {
+		t.Errorf("recorded setup = %+v, %v", setup, err)
+	}
+	if !strings.HasPrefix(in.SystemPrompt, setup.Prompt) || setup.Prompt == "" || len(setup.Rules) == 0 {
+		t.Errorf("the recorded prompt is not the turn's: %q", setup.Prompt)
+	}
+	for _, rule := range setup.Rules {
+		if !strings.HasPrefix(rule.Key, "guide:") && !strings.Contains(in.SystemPrompt, strings.TrimSpace(rule.Text)) {
+			t.Errorf("recorded rule %s was not in the prompt", rule.Key)
+		}
+	}
+	if strings.Contains(recorded, question) {
+		t.Error("the setup holds the message")
 	}
 	// The stock agent lists its stock guide and reads it on demand; see the
 	// debt agent below.

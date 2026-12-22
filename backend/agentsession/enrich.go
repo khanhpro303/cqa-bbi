@@ -53,7 +53,8 @@ func nameAgents(db *gorm.DB, tenantID string, sessions []*Session) {
 	}
 	for _, s := range sessions {
 		row, ok := byID[s.Agent.ID]
-		if !ok {
+		if !ok && s.Agent.ID == "" {
+			// A run that names its agent never takes a later one with the same key.
 			row, ok = byKey[s.Agent.Key]
 		}
 		if !ok {

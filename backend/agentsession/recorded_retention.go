@@ -106,7 +106,7 @@ func (r Recorded) Prune(ctx context.Context, policies Policies, now time.Time) e
 		Limit(5000).Delete(&models.AgentSessionLink{}).Error; err != nil {
 		return err
 	}
-	return pruneSetups(db, policies, now)
+	return pruneSetups(db)
 }
 
 // pruneBatches runs batch until it finds less than a full batch, at most

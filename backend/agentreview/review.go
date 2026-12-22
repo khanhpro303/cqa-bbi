@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -63,14 +64,15 @@ func TenantAsk(cfg *config.Config) Ask {
 }
 
 // Run is a recorded run and its steps, as the viewer may read them. Setup is
-// what its agent was given when it ran, nil when that was not kept; Now is
-// what the agent is given today, nil when the agent is gone. Runs with the
-// same setup share it.
+// its agent as it is now, nil when the agent is gone; runs of one agent share
+// it.
 type Run struct {
 	Session agentsession.Session
 	Events  []agentsession.EventView
 	Setup   *Setup
-	Now     *Setup
+	// AtRun is the setup the run started with, nil when it was not kept. Now
+	// is the same description of today's, nil when the agent is gone.
+	AtRun, Now *agents.Setup
 }
 
 // Rule is a rule the AI suggests: text for the manager to copy.
@@ -191,6 +193,8 @@ func usableRule(r *Rule, hide masker) *Rule {
 func runCode(i int) string { return fmt.Sprintf("P%d", i+1) }
 
 func setupCode(i int) string { return fmt.Sprintf("A%d", i+1) }
+
+func pastCode(i int) string { return fmt.Sprintf("B%d", i+1) }
 
 func clip(s string, n int) string {
 	s = strings.TrimSpace(s)

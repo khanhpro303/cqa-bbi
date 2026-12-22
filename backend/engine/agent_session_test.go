@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/vietbui/chat-quality-agent/agentsession"
@@ -10,7 +11,7 @@ import (
 func TestAgentRunMetaLabelsTheTurn(t *testing.T) {
 	token, err := SignPermissionToken(GroupPermissionContext{
 		TenantID: "t1", AgentType: "public", ZaloUserID: "khach-1", ChannelID: "ch-1", CustomerCode: "KH1",
-		AgentKey: "kho", AgentTeamID: "doi-1", AgentSavedAt: 1700000000123, ComplaintTurnID: "turn-9",
+		AgentKey: "kho", ComplaintTurnID: "turn-9",
 		Groups: []GroupPermission{{GroupID: "g-1", GroupName: "Đại lý cấp 1"}},
 	}, "01234567890123456789012345678901")
 	if err != nil {
@@ -20,7 +21,7 @@ func TestAgentRunMetaLabelsTheTurn(t *testing.T) {
 	meta := AgentRunMeta(ctx, token, agentsession.Meta{Runtime: agentsession.RuntimeLangflow, AgentKey: "set-by-runtime"})
 	if meta.ChannelID != "ch-1" || meta.RequesterID != "khach-1" || meta.RequesterName != "Anh Minh" || meta.CustomerCode != "KH1" ||
 		meta.TurnID != "turn-9" || meta.GroupID != "g-1" || meta.GroupName != "Đại lý cấp 1" || meta.Tier != "public" ||
-		meta.AgentKey != "set-by-runtime" || meta.TeamID != "doi-1" || meta.AgentSavedAt != 1700000000123 || meta.Source != "" {
+		meta.AgentKey != "set-by-runtime" || meta.Source != "" {
 		t.Fatalf("meta = %+v", meta)
 	}
 
@@ -45,5 +46,28 @@ func TestAgentRunMetaLabelsTheTurn(t *testing.T) {
 	}
 	if got := AgentRunMeta(context.Background(), "not-a-token", agentsession.Meta{FlowID: "f"}); got.FlowID != "f" || got.ChannelID != "" {
 		t.Fatalf("bad token meta = %+v", got)
+	}
+}
+
+// The run gets the setup its turn was planned with and the tools it was signed
+// with; a run of another agent under the same turn gets none.
+func TestAgentRunMetaTakesTheTurnSetup(t *testing.T) {
+	token, err := SignPermissionToken(GroupPermissionContext{TenantID: "t1", AgentKey: "kho", AgentTools: []string{"inventory_by_sku"}},
+		"01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := agentsession.WithSetup(context.Background(), "kho", func(tools []string) string { return "bản 1: " + strings.Join(tools, ",") })
+	if got := AgentRunMeta(ctx, token, agentsession.Meta{}).Setup; got != "bản 1: inventory_by_sku" {
+		t.Errorf("setup = %q", got)
+	}
+	for name, got := range map[string]agentsession.Meta{
+		"another agent":   AgentRunMeta(ctx, token, agentsession.Meta{AgentKey: "ke-toan"}),
+		"an unsigned run": AgentRunMeta(ctx, "", agentsession.Meta{AgentKey: "kho"}),
+		"no setup said":   AgentRunMeta(context.Background(), token, agentsession.Meta{}),
+	} {
+		if got.Setup != "" {
+			t.Errorf("%s: setup %q", name, got.Setup)
+		}
 	}
 }

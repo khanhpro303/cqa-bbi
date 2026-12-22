@@ -2,23 +2,23 @@ package agentsession
 
 import (
 	"context"
+	"slices"
 	"testing"
-	"time"
 )
 
-// A setup that cannot be described never takes the server down with it, and
-// one that was cut short is not kept (the writer has no database here).
-func TestSetupTroubleStaysInTheBackground(t *testing.T) {
-	stopped, cancel := context.WithCancel(context.Background())
-	for name, source := range map[string]SetupSource{
-		"panics":  func(context.Context, SetupRef) (string, error) { panic("bad template") },
-		"cut off": func(context.Context, SetupRef) (string, error) { cancel(); return "một nửa", nil },
+func TestSetupBelongsToItsAgent(t *testing.T) {
+	var signed []string
+	ctx := WithSetup(context.Background(), "kho", func(tools []string) string { signed = tools; return "bản 1" })
+	if got := SetupFrom(ctx, "kho", []string{"a"}); got != "bản 1" || !slices.Equal(signed, []string{"a"}) {
+		t.Errorf("setup = %q, signed %v", got, signed)
+	}
+	for name, got := range map[string]string{
+		"another agent started under it": SetupFrom(ctx, "ke-toan", nil),
+		"a run that names no agent":      SetupFrom(WithSetup(ctx, "", func([]string) string { return "x" }), "", nil),
+		"a path that says no setup":      SetupFrom(context.Background(), "kho", nil),
 	} {
-		called := false
-		w := &writer{setupSource: func(ctx context.Context, ref SetupRef) (string, error) { called = true; return source(ctx, ref) }}
-		w.keepSetup(stopped, setupJob{at: time.Now()})
-		if !called {
-			t.Errorf("%s: the source was not asked", name)
+		if got != "" {
+			t.Errorf("%s: %q", name, got)
 		}
 	}
 }

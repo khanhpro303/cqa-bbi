@@ -24,43 +24,46 @@ const (
 	maxToolRunes    = 200
 )
 
-// Setup is what an agent is given: its tools and the blocks of its prompt with
-// the guides it can read, as the agent editor's prompt preview lists them, and
-// what it runs on. The caller builds it with that same preview, so a review
-// never has its own idea of which rule reaches which agent. Its JSON is the
-// text a run's setup is kept as (agentsession.SetupSource).
+// Setup is what an agent is given today: its tools and the blocks of its
+// prompt with the guides it can read, as the agent editor's prompt preview
+// lists them. The caller builds it with that same preview, so a review never
+// has its own idea of which rule reaches which agent.
 type Setup struct {
-	Name          string              `json:"name"`
-	Audience      string              `json:"audience"`
-	Tier          string              `json:"tier"`
-	TeamID        string              `json:"team_id,omitempty"`
-	Runtime       string              `json:"runtime"`
-	FlowID        string              `json:"flow_id,omitempty"`
-	Provider      string              `json:"provider,omitempty"`
-	Model         string              `json:"model,omitempty"`
-	Tools         []string            `json:"tools"`
-	KnowledgeTags []string            `json:"knowledge_tags"`
-	Options       agents.Options      `json:"options"`
-	Parts         []agents.PromptPart `json:"parts"`
+	Name     string
+	Audience string
+	Tools    []string
+	Parts    []agents.PromptPart
 }
 
 type setupInput struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Audience string `json:"audience,omitempty"`
-	// AtRun says the setup is the one the runs had, not today's.
-	AtRun bool        `json:"at_run"`
-	Tools []string    `json:"tools"`
-	Parts []partInput `json:"parts"`
-	Now   *nowInput   `json:"now,omitempty"`
+	ID       string      `json:"id"`
+	Name     string      `json:"name"`
+	Audience string      `json:"audience,omitempty"`
+	Tools    []string    `json:"tools"`
+	Parts    []partInput `json:"parts"`
 }
 
-// nowInput is what changed in a setup since the runs that had it.
-type nowInput struct {
-	AgentGone bool        `json:"agent_gone,omitempty"`
-	Tools     []string    `json:"tools,omitempty"`
-	Parts     []partInput `json:"parts,omitempty"`
-	Removed   []string    `json:"removed,omitempty"`
+// What a run's setup was when it ran: today's, one of pastInput, or not known.
+const (
+	setupSame    = "same"
+	setupUnknown = "unknown"
+)
+
+// pastInput is how the setup of a run differed from today's. A field that is
+// absent did not differ.
+type pastInput struct {
+	ID    string    `json:"id"`
+	Agent string    `json:"agent"`
+	Tools *[]string `json:"tools,omitempty"`
+	// RunsOn is the runtime, provider and model.
+	RunsOn        *string         `json:"runs_on,omitempty"`
+	KnowledgeTags *[]string       `json:"knowledge_tags,omitempty"`
+	Options       *agents.Options `json:"options,omitempty"`
+	// Parts were worded differently or have been removed since.
+	Parts []partInput `json:"parts,omitempty"`
+	// Added are the titles of parts the run did not have.
+	Added     []string `json:"added_since,omitempty"`
+	AgentGone bool     `json:"agent_gone,omitempty"`
 }
 
 type partInput struct {
@@ -80,6 +83,7 @@ type runInput struct {
 	ID         string      `json:"id"`
 	Agent      string      `json:"agent"`
 	Setup      string      `json:"setup,omitempty"`
+	SetupThen  string      `json:"setup_then"`
 	Channel    string      `json:"channel,omitempty"`
 	Asker      string      `json:"asker,omitempty"`
 	Status     string      `json:"status"`
@@ -101,96 +105,121 @@ type stepInput struct {
 	Text   string `json:"text,omitempty"`
 }
 
-// reviewInput is the JSON the AI reads: the runs, what their agents were given
-// and what changed in that since.
+// reviewInput is the JSON the AI reads: the runs, what their agents are given
+// today, and how that differed when they ran.
 func reviewInput(tenantID string, runs []Run, hide masker) (string, error) {
 	var in struct {
 		Setups []setupInput `json:"setups"`
+		Past   []pastInput  `json:"past_setups"`
 		Tools  []toolInput  `json:"tools"`
 		Runs   []runInput   `json:"runs"`
 	}
+	in.Past = []pastInput{}
 	in.Setups = []setupInput{}
 	in.Tools = describeTools(tenantID)
-	type given struct{ setup, now *Setup }
-	var setups []given
+	var setups []*Setup
+	then := map[[2]*agents.Setup]string{}
 	for i, run := range runs {
 		out := describeRun(runCode(i), run, allStepRunes/len(runs), hide)
-		if g := (given{run.Setup, run.Now}); g != (given{}) {
-			at := slices.Index(setups, g)
+		if run.Setup != nil {
+			at := slices.Index(setups, run.Setup)
 			if at < 0 {
-				at, setups = len(setups), append(setups, g)
+				at, setups = len(setups), append(setups, run.Setup)
 			}
 			out.Setup = setupCode(at)
 		}
+		pair := [2]*agents.Setup{run.AtRun, run.Now}
+		if then[pair] == "" {
+			then[pair] = setupUnknown
+			if run.AtRun != nil {
+				then[pair] = setupSame
+				if past, differs := describePast(*run.AtRun, run.Now, allPartRunes/len(runs), hide); differs {
+					past.ID = pastCode(len(in.Past))
+					in.Past, then[pair] = append(in.Past, past), past.ID
+				}
+			}
+		}
+		out.SetupThen = then[pair]
 		in.Runs = append(in.Runs, out)
 	}
-	for i, g := range setups {
-		in.Setups = append(in.Setups, describeSetup(setupCode(i), g.setup, g.now, allPartRunes/len(setups), hide))
+	for i, setup := range setups {
+		in.Setups = append(in.Setups, describeSetup(setupCode(i), *setup, allPartRunes/len(setups), hide))
 	}
 	// json.Marshal escapes < and >, so no text can pose as markup.
 	raw, err := json.Marshal(in)
 	return string(raw), err
 }
 
-// describeSetup describes the setup the runs had and what changed since, or
-// today's when theirs was not kept. One of the two is set.
-func describeSetup(code string, atRun, now *Setup, runes int, hide masker) setupInput {
-	s := atRun
-	if s == nil {
-		s = now
-	}
-	out := setupInput{ID: code, Name: hide.mask(s.Name), Audience: s.Audience, AtRun: atRun != nil, Tools: s.Tools, Parts: []partInput{}}
+func describeSetup(code string, s Setup, runes int, hide masker) setupInput {
+	out := setupInput{ID: code, Name: hide.mask(s.Name), Audience: s.Audience, Tools: s.Tools, Parts: []partInput{}}
 	if out.Tools == nil {
 		out.Tools = []string{}
 	}
-	var changed []agents.PromptPart
-	if atRun != nil {
-		out.Now, changed = setupChanges(*atRun, now, hide)
-	}
-	each := min(maxPartRunes, max(minPartRunes, runes/max(1, len(s.Parts)+len(changed))))
-	describe := func(p agents.PromptPart) partInput {
-		return partInput{Title: hide.mask(p.Title), Source: p.Source, When: p.When, Tools: p.Tools, Text: hide.clip(p.Text, each)}
-	}
+	each := min(maxPartRunes, max(minPartRunes, runes/max(1, len(s.Parts))))
 	for _, p := range s.Parts {
-		out.Parts = append(out.Parts, describe(p))
-	}
-	for _, p := range changed {
-		out.Now.Parts = append(out.Now.Parts, describe(p))
+		out.Parts = append(out.Parts, describePart(p, each, hide))
 	}
 	return out
 }
 
-// setupChanges is how today's setup differs from the one runs had, and the
-// parts that are new or worded differently; nil when nothing the AI reads
-// changed. now is nil when the agent is gone.
-func setupChanges(atRun Setup, now *Setup, hide masker) (*nowInput, []agents.PromptPart) {
+func describePart(p agents.PromptPart, runes int, hide masker) partInput {
+	return partInput{Title: hide.mask(p.Title), Source: p.Source, When: p.When, Tools: p.Tools, Text: hide.clip(p.Text, runes)}
+}
+
+// describePast says how was, the setup of a run, differs from now's; now is
+// nil when the agent is gone, and then everything it had is told.
+func describePast(was agents.Setup, now *agents.Setup, runes int, hide masker) (pastInput, bool) {
+	out := pastInput{Agent: hide.mask(was.Agent.Name), AgentGone: now == nil}
 	if now == nil {
-		return &nowInput{AgentGone: true}, nil
+		now = &agents.Setup{}
 	}
-	had, has := map[string]string{}, map[string]bool{}
-	for _, p := range atRun.Parts {
-		had[p.Key] = p.Text
+	if !slices.Equal(was.Agent.Tools, now.Agent.Tools) {
+		tools := append([]string{}, was.Agent.Tools...)
+		out.Tools = &tools
 	}
-	var out nowInput
+	if on := runsOn(was.Agent); on != runsOn(now.Agent) {
+		out.RunsOn = &on
+	}
+	if !slices.Equal(was.Agent.KnowledgeTags, now.Agent.KnowledgeTags) {
+		tags := append([]string{}, was.Agent.KnowledgeTags...)
+		out.KnowledgeTags = &tags
+	}
+	if options := ownOptions(was.Agent); inputText(options) != inputText(ownOptions(now.Agent)) {
+		out.Options = &options
+	}
+	today := map[string]agents.PromptPart{}
+	for _, p := range now.Parts() {
+		today[p.Key] = p
+	}
 	var changed []agents.PromptPart
-	for _, p := range now.Parts {
-		has[p.Key] = true
-		if text, ok := had[p.Key]; !ok || text != p.Text {
+	for _, p := range was.Parts() {
+		same, ok := today[p.Key]
+		delete(today, p.Key)
+		if !ok || p.Text != same.Text || p.Title != same.Title || !slices.Equal(p.Tools, same.Tools) {
 			changed = append(changed, p)
 		}
 	}
-	for _, p := range atRun.Parts {
-		if !has[p.Key] {
-			out.Removed = append(out.Removed, hide.mask(p.Title))
+	each := min(maxPartRunes, max(minPartRunes, runes/max(1, len(changed))))
+	for _, p := range changed {
+		out.Parts = append(out.Parts, describePart(p, each, hide))
+	}
+	for _, p := range now.Parts() {
+		if _, added := today[p.Key]; added && !out.AgentGone {
+			out.Added = append(out.Added, hide.mask(p.Title))
 		}
 	}
-	if !slices.Equal(atRun.Tools, now.Tools) {
-		out.Tools = append([]string{}, now.Tools...)
-	}
-	if len(changed) == 0 && out.Removed == nil && out.Tools == nil {
-		return nil, nil
-	}
-	return &out, changed
+	return out, out.AgentGone || out.Tools != nil || out.RunsOn != nil || out.KnowledgeTags != nil || out.Options != nil ||
+		len(out.Parts) > 0 || len(out.Added) > 0
+}
+
+func runsOn(a agents.Agent) string {
+	return strings.Join(strings.Fields(a.Runtime+" "+a.Provider+" "+a.Model+" "+a.LangflowFlowID), " ")
+}
+
+// ownOptions are the options without the playbooks, which are parts.
+func ownOptions(a agents.Agent) agents.Options {
+	a.Options.Playbooks = nil
+	return a.Options
 }
 
 // describeTools lists every tool an agent can be given, with the start of

@@ -93,7 +93,7 @@ func main() {
 	agentsession.RegisterPruner("browser", browseragent.Store{DB: db.DB})
 	// Agent task trees (the "Điều phối" page) follow the same retention.
 	agentsession.RegisterPruner("task", handlers.AgentTaskStore())
-	agentsession.Enable(agentSessionCtx, db.DB, handlers.AgentRunSetup)
+	agentsession.Enable(agentSessionCtx, db.DB)
 
 	// Chat memory: record every Zalo OA chatbot turn in MySQL, then summarize
 	// idle sessions into customer profiles, issue alerts and a summary index.

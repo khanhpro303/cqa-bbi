@@ -15,8 +15,9 @@ import (
 // shown to managers and decide nothing.
 func AgentRunMeta(ctx context.Context, permissionToken string, meta agentsession.Meta) agentsession.Meta {
 	fill(&meta.Source, agentsession.SourceFrom(ctx))
-	if p := peekPermissionToken(permissionToken); p != nil {
-		meta = PermissionRunMeta(p, meta)
+	signed := peekPermissionToken(permissionToken)
+	if signed != nil {
+		meta = PermissionRunMeta(signed, meta)
 	}
 	if scope, ok := AIUsageScopeFrom(ctx); ok {
 		fill(&meta.ChannelID, scope.ChannelID)
@@ -25,6 +26,9 @@ func AgentRunMeta(ctx context.Context, permissionToken string, meta agentsession
 		fill(&meta.GroupID, scope.GroupID)
 		fill(&meta.Tier, scope.AgentType)
 		fill(&meta.AgentKey, scope.AgentKey)
+	}
+	if signed != nil {
+		meta.Setup = agentsession.SetupFrom(ctx, meta.AgentKey, signed.AgentTools)
 	}
 	return meta
 }
@@ -38,10 +42,6 @@ func PermissionRunMeta(p *GroupPermissionContext, meta agentsession.Meta) agents
 	fill(&meta.RequesterID, p.ZaloUserID)
 	fill(&meta.ZaloGroupID, p.ZaloGroupID)
 	fill(&meta.AgentKey, p.AgentKey)
-	fill(&meta.TeamID, p.AgentTeamID)
-	if meta.AgentSavedAt == 0 {
-		meta.AgentSavedAt = p.AgentSavedAt
-	}
 	fill(&meta.Tier, p.AgentType)
 	fill(&meta.CustomerCode, p.CustomerCode)
 	for _, turn := range []string{p.TurnID, p.ComplaintTurnID, p.InternalWorkTurnID} {

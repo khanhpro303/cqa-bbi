@@ -111,11 +111,6 @@ type GroupPermissionContext struct {
 	// (read_agent_playbook). It binds them to this exact agent, even if the
 	// original agent is deleted and its key is later reused.
 	AgentGuideID string `json:"agent_guide_id,omitempty"`
-	// AgentTeamID and AgentSavedAt (Unix milliseconds) say which saved agent
-	// and team voice the turn was planned with, so its recorded run keeps
-	// that setup (agentsession.SetupRef). Labels only: they grant nothing.
-	AgentTeamID  string `json:"agent_team_id,omitempty"`
-	AgentSavedAt int64  `json:"agent_saved_at,omitempty"`
 	// SePayLangflow fields are set only for the live verified staff turn that
 	// owns the Langflow execution. No model argument can set them.
 	SePayLangflowTurnID  string `json:"sepay_langflow_turn_id,omitempty"`

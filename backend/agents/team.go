@@ -3,7 +3,6 @@ package agents
 import (
 	"encoding/json"
 	"strings"
-	"time"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
@@ -102,8 +101,6 @@ type Team struct {
 	IsActive       bool        `json:"is_active"`
 	Options        TeamOptions `json:"options"`
 	Members        []Agent     `json:"members"`
-	// SavedAt is when the team was last saved.
-	SavedAt time.Time `json:"-"`
 }
 
 // TeamFromModel decodes a stored team; members are filled by the caller.
@@ -111,7 +108,7 @@ func TeamFromModel(m models.AITeam) Team {
 	t := Team{
 		ID: m.ID, TenantID: m.TenantID, Name: m.Name, Kind: m.Kind, PersonaPrompt: m.PersonaPrompt,
 		RouterPrompt: m.RouterPrompt, DefaultAgentID: m.DefaultAgentID,
-		IsDefault: m.IsDefault, IsActive: m.IsActive, SavedAt: m.UpdatedAt,
+		IsDefault: m.IsDefault, IsActive: m.IsActive,
 	}
 	if m.Options != "" {
 		_ = json.Unmarshal([]byte(m.Options), &t.Options)
@@ -179,15 +176,6 @@ func (s Selection) voice() Team {
 		return *s.SalesTeam
 	}
 	return s.Team
-}
-
-// SavedAt is when what the turn is planned with, the agent and the team it
-// speaks for, was last saved, in Unix milliseconds; 0 when not known.
-func (s Selection) SavedAt() int64 {
-	if s.Agent.SavedAt.IsZero() {
-		return 0
-	}
-	return max(s.Agent.SavedAt.UnixMilli(), s.voice().SavedAt.UnixMilli())
 }
 
 // SystemPrompt is the agent's base prompt for this team: the team's shared

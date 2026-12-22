@@ -48,12 +48,9 @@ type op struct {
 }
 
 type writer struct {
-	db    *gorm.DB
-	queue chan op
-	// setups are the started runs whose setup is still to be kept.
-	setups      chan setupJob
-	setupSource SetupSource
-	publish     func(context.Context, string, string)
+	db      *gorm.DB
+	queue   chan op
+	publish func(context.Context, string, string)
 	// inline publishes on the writer's goroutine (tests).
 	inline  bool
 	dropped atomic.Int64
@@ -72,10 +69,9 @@ func enabled() bool { return active.Load() != nil }
 
 // Enable starts recording to db until ctx ends, and the hourly retention
 // pass that keeps what each tenant's policy allows (this store's runs and
-// every store registered with RegisterPruner). setups describes what each
-// run's agent was given; nil keeps none. While a writer runs, calling it
-// again changes nothing.
-func Enable(ctx context.Context, db *gorm.DB, setups SetupSource) {
+// every store registered with RegisterPruner). While a writer runs,
+// calling it again changes nothing.
+func Enable(ctx context.Context, db *gorm.DB) {
 	if db == nil {
 		return
 	}
@@ -85,17 +81,15 @@ func Enable(ctx context.Context, db *gorm.DB, setups SetupSource) {
 		return
 	}
 	w := newWriter(db)
-	w.setupSource = setups
 	active.Store(w)
 	RegisterPruner(recordedPrunerName, Recorded{DB: db})
 	go w.run(ctx)
-	go w.runSetups(ctx)
 	go runRetention(ctx, db)
 }
 
 func newWriter(db *gorm.DB) *writer {
 	return &writer{
-		db: db, queue: make(chan op, queueSize), setups: make(chan setupJob, setupQueueSize),
+		db: db, queue: make(chan op, queueSize),
 		publish: realtime.Publish, counts: map[string]int{}, lastPublish: map[string]time.Time{}, pending: map[string]bool{},
 	}
 }
@@ -156,12 +150,9 @@ func (w *writer) apply(o op) {
 	var err error
 	switch o.kind {
 	case opStart:
-		var agentID string
-		if agentID, err = upsertSession(db, o, true); err == nil {
-			w.queueSetup(o, agentID)
-		}
+		err = startSession(db, o)
 	case opAttach:
-		_, err = upsertSession(db, o, false)
+		err = upsertSession(db, o, false, "")
 	case opEvent:
 		err = w.addEvent(db, o)
 	case opFinish:
@@ -187,8 +178,8 @@ var metaColumns = []string{
 	"turn_id", "requester_id", "requester_name", "customer_code", "group_id", "group_name", "zalo_group_id",
 }
 
-// upsertSession writes the run and returns the id of its agent, if known.
-func upsertSession(db *gorm.DB, o op, start bool) (string, error) {
+// upsertSession writes the run; setupID is kept only when this creates it.
+func upsertSession(db *gorm.DB, o op, start bool, setupID string) error {
 	m := o.meta
 	row := models.AgentSession{
 		ID: o.sessionID, TenantID: o.tenantID, Source: clipRunes(m.Source, 24), Runtime: clipRunes(m.Runtime, 24),
@@ -198,7 +189,7 @@ func upsertSession(db *gorm.DB, o op, start bool) (string, error) {
 		ChannelID: clipRunes(m.ChannelID, 36), ConversationKey: clipRunes(m.ConversationKey, 191), TurnID: clipRunes(m.TurnID, 64),
 		RequesterID: clipRunes(m.RequesterID, 128), RequesterName: clipRunes(m.RequesterName, 255),
 		CustomerCode: clipRunes(m.CustomerCode, 64), GroupID: clipRunes(m.GroupID, 64), GroupName: clipRunes(m.GroupName, 255),
-		ZaloGroupID: clipRunes(m.ZaloGroupID, 128), StartedAt: o.at, UpdatedAt: o.at,
+		ZaloGroupID: clipRunes(m.ZaloGroupID, 128), SetupID: setupID, StartedAt: o.at, UpdatedAt: o.at,
 	}
 	if row.AgentID == "" && row.AgentKey != "" {
 		// A Langflow run knows its agent by key: keep the agent's id too, so
@@ -229,7 +220,7 @@ func upsertSession(db *gorm.DB, o op, start bool) (string, error) {
 			clause.Assignment{Column: clause.Column{Name: "ended_at"}, Value: gorm.Expr("NULL")},
 		)
 	}
-	return row.AgentID, db.Clauses(clause.OnConflict{DoUpdates: set}).Create(&row).Error
+	return db.Clauses(clause.OnConflict{DoUpdates: set}).Create(&row).Error
 }
 
 func (w *writer) addEvent(db *gorm.DB, o op) error {

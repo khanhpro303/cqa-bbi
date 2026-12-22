@@ -242,6 +242,9 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		guidePlan = plan.WithoutGuideReading()
 	}
 	replyParts := guidePlan.ReplyGuideParts(req.TenantID, options.draft || req.ThreadType == personalZaloThreadGroup, true)
+	if !options.guest && !options.draft && options.identity.AgentType != "" {
+		flowCtx = agents.WithSetup(flowCtx, guidePlan.Setup(options.identity.AgentType, req.ThreadType == personalZaloThreadGroup, true, replyParts))
+	}
 	replyGuide := strings.TrimSpace(agents.JoinReplyGuide(replyParts) + "\n\n" + options.conversation)
 	if options.scopeWait && !options.draft {
 		replyGuide = strings.TrimSpace(replyGuide + "\n\n" + engine.ZaloScopeWaitGuide)

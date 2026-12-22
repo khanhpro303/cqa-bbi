@@ -2,37 +2,66 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/db"
-	"github.com/vietbui/chat-quality-agent/db/models"
-	"github.com/vietbui/chat-quality-agent/engine"
 )
 
-// A signed turn says which saved agent and team voice it was planned with.
-func TestSignedTurnNamesItsSetup(t *testing.T) {
-	at := time.UnixMilli(1700000000123)
-	agent := FromModel(models.AIAgent{ID: "a", Key: "kho", UpdatedAt: at})
-	team := TeamFromModel(models.AITeam{ID: "doi", PersonaPrompt: "Xưng em.", UpdatedAt: at.Add(time.Second)})
-	older := TeamFromModel(models.AITeam{ID: "ban-hang", PersonaPrompt: "Xưng mình.", UpdatedAt: at.Add(-time.Second)})
-	seller := agent
-	seller.Kind = KindSales
-	for name, tc := range map[string]struct {
-		selection Selection
-		team      string
-		savedAt   int64
-	}{
-		"the team was saved last":            {Selection{Agent: agent, Team: team}, "doi", 1700000001123},
-		"a sales agent keeps its own voice":  {Selection{Agent: seller, Team: team, SalesTeam: &older}, "ban-hang", 1700000000123},
-		"another agent of a mission's turn":  {Selection{Agent: agent, Team: team, SalesTeam: &older}, "doi", 1700000001123},
-		"no team (a task given on the app)":  {Selection{Agent: agent}, "", 1700000000123},
-		"an agent that was never saved here": {Selection{Agent: Agent{Key: "nháp"}, Team: team}, "doi", 0},
-	} {
-		var p engine.GroupPermissionContext
-		tc.selection.ApplyTo(&p)
-		if p.AgentTeamID != tc.team || p.AgentSavedAt != tc.savedAt {
-			t.Errorf("%s: team %q saved %d", name, p.AgentTeamID, p.AgentSavedAt)
+// The setup of a turn is what it was planned with, also when the agent, its
+// team or a rule is saved again before the run starts.
+func TestSetupIsWhatTheTurnHeld(t *testing.T) {
+	agent := Agent{ID: "a", Key: "kho", SystemPrompt: "Vai trò.", Tools: []string{"inventory_by_sku"},
+		Options: Options{Playbooks: map[string]Playbook{"doi-tra": {Description: "Đổi trả", Content: "Đổi trong bảy ngày."}}}}
+	plan := Plan{Mode: ModeAgent, Selection: Selection{Agent: agent, Team: Team{ID: "doi", PersonaPrompt: "Xưng em."}}}
+	reply := []PromptPart{
+		{Key: "chung", Text: "Trả lời ngắn."},
+		{Key: "guides", Text: "Mục lục.", rules: []PromptPart{{Key: "guide:quy-tac-1", Source: "guide", Text: "Báo kho gần nhất."}}},
+	}
+	ctx := WithSetup(context.Background(), plan.Setup(TierPublic, true, false, reply))
+	read := func(tools ...string) (string, Setup) {
+		t.Helper()
+		body := agentsession.SetupFrom(ctx, "kho", tools)
+		var s Setup
+		must(t, json.Unmarshal([]byte(body), &s))
+		return body, s
+	}
+	body, s := read("inventory_by_sku", ToolReadAgentPlaybook)
+	if again, _ := read("inventory_by_sku", ToolReadAgentPlaybook); again != body {
+		t.Error("the same turn reads differently")
+	}
+	if fewer, _ := read("inventory_by_sku"); fewer == body {
+		t.Error("a turn signed with fewer tools has the same setup")
+	}
+	if s.TeamID != "doi" || s.Tier != TierPublic || !s.AllowQuiet || s.PersonalZalo || len(s.SignedTools) != 2 || s.Agent.ID != "a" {
+		t.Errorf("setup = %+v", s)
+	}
+	var keys []string
+	text := ""
+	for _, p := range s.Parts() {
+		keys, text = append(keys, p.Key), text+p.Text+"\n"
+	}
+	if want := []string{"agent", "chung", "guides", "guide:quy-tac-1", "playbook:doi-tra"}; !slices.Equal(keys, want) {
+		t.Errorf("parts = %v", keys)
+	}
+	for _, want := range []string{"Xưng em.", "Vai trò.", "Báo kho gần nhất.", "Đổi trong bảy ngày."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the setup misses %q", want)
+		}
+	}
+}
+
+// A sales agent brought in by a mission keeps its own team's voice.
+func TestSetupNamesTheTeamThatSpeaks(t *testing.T) {
+	sales := Team{ID: "ban-hang", PersonaPrompt: "Xưng mình."}
+	for kind, want := range map[string]string{KindSales: "ban-hang", "": "doi"} {
+		plan := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "x", Kind: kind}, Team: Team{ID: "doi"}, SalesTeam: &sales}}
+		if got := plan.Setup(TierPublic, false, false, nil).TeamID; got != want {
+			t.Errorf("kind %q speaks for %q", kind, got)
 		}
 	}
 }

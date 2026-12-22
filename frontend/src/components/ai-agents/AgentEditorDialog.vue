@@ -567,6 +567,7 @@
                   variant="tonal"
                   prepend-icon="mdi-backup-restore"
                   data-testid="revision-restore"
+                  :disabled="selectedRevision.complete && !catalog.length"
                   @click="restoreRevision(selectedRevision)"
                 >{{ $t('ag_revision_restore') }}</v-btn>
               </div>
@@ -1024,6 +1025,7 @@ async function load() {
   keyTouched.value = false
   revisions.value = []
   revisionsLoaded.value = false
+  revisionsLoading.value = false
   selectedRevision.value = null
   toolQuery.value = ''
   openPanels.value = []
@@ -1053,16 +1055,19 @@ async function load() {
 
 async function loadRevisions() {
   if (isNew.value || revisionsLoaded.value) return
+  // Another agent may be opened before this answers.
+  const request = loadRequest
   revisionsLoading.value = true
   try {
     const { data } = await api.get(`/tenants/${props.tenantId}/ai-agents/${props.agentId}/revisions`)
+    if (request !== loadRequest) return
     revisions.value = data.revisions || []
     revisionsLoaded.value = true
     selectedRevision.value = revisions.value[1] || revisions.value[0] || null
   } catch {
-    emit('notify', t('ag_load_failed'), 'error')
+    if (request === loadRequest) emit('notify', t('ag_load_failed'), 'error')
   } finally {
-    revisionsLoading.value = false
+    if (request === loadRequest) revisionsLoading.value = false
   }
 }
 

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/realtime"
 )
 
@@ -167,6 +169,108 @@ func (a AgentSessionsAPI) review(c *gin.Context) {
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "agent_sessions.review", "agent_session", "", string(detail), "", c.ClientIP())
 	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, report)
+}
+
+// setUpReviewRuns adds to each run what its agent is given now, from the prompt
+// preview of the agent editor; none for a run whose agent is gone. Runs of one
+// agent in one team share a setup. A run that kept its own setup gets it too,
+// with the same description of today's to compare it with.
+func setUpReviewRuns(ctx context.Context, tenantID string, runs []agentreview.Run) error {
+	kept, err := keptSetups(ctx, tenantID, runs)
+	if err != nil {
+		return err
+	}
+	setups, today := map[string]*agentreview.Setup{}, map[string]*agents.Setup{}
+	for i := range runs {
+		ref := runs[i].Session.Agent
+		if was := kept[ref.Setup]; was != nil {
+			runs[i].AtRun = was
+			ref.ID = was.Agent.ID // the page may name a later agent with this key
+		}
+		if ref.ID == "" {
+			continue
+		}
+		agent, err := agents.GetAgent(ctx, tenantID, ref.ID)
+		if errors.Is(err, agents.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		team, err := reviewTeam(ctx, tenantID, agent, runs[i].Session.Channel)
+		if err != nil {
+			return err
+		}
+		tier := cmp.Or(ref.Tier, agents.TierPublic)
+		key := agent.ID + "\x00" + tier + "\x00" + team.ID
+		if setups[key] == nil {
+			preview := buildPromptPreview(ctx, tenantID, agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Team: team, Agent: agent}}, tier)
+			setups[key] = &agentreview.Setup{Name: agent.Name, Audience: agent.Audience, Tools: agent.Tools, Parts: slices.Concat(preview.Parts, preview.Context)}
+		}
+		runs[i].Setup = setups[key]
+		if was := runs[i].AtRun; was != nil {
+			key += "\x00" + ref.Setup
+			if today[key] == nil {
+				today[key] = setupToday(tenantID, agent, team, *was)
+			}
+			runs[i].Now = today[key]
+		}
+	}
+	return nil
+}
+
+// keptSetups are the setups recorded with runs, by id.
+func keptSetups(ctx context.Context, tenantID string, runs []agentreview.Run) (map[string]*agents.Setup, error) {
+	var ids []string
+	for _, run := range runs {
+		if id := run.Session.Agent.Setup; id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	bodies, err := agentsession.Setups(ctx, db.DB, tenantID, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]*agents.Setup{}
+	for id, body := range bodies {
+		var setup agents.Setup
+		if err := json.Unmarshal([]byte(body), &setup); err != nil {
+			// The review still works without it, as for a run that kept none.
+			log.Printf("[agentreview] tenant=%s read setup %s: %v", tenantID, id, err)
+			continue
+		}
+		out[id] = &setup
+	}
+	return out, nil
+}
+
+// setupToday is the setup a turn like the one of was would have now.
+func setupToday(tenantID string, agent agents.Agent, team agents.Team, was agents.Setup) *agents.Setup {
+	plan := agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Team: team, Agent: agent}}
+	if !slices.Contains(was.SignedTools, agents.ToolReadAgentPlaybook) {
+		plan = plan.ForGrant(&engine.GroupPermissionContext{AgentTools: was.SignedTools})
+	}
+	now := plan.Setup(was.Tier, was.AllowQuiet, was.PersonalZalo, plan.ReplyGuideParts(tenantID, was.AllowQuiet, was.PersonalZalo))
+	return &now
+}
+
+// reviewTeam is the team whose persona the agent speaks with on a channel: the
+// sales team for a sales agent, else the channel's team when the agent is in
+// it.
+func reviewTeam(ctx context.Context, tenantID string, agent agents.Agent, channel *agentsession.Ref) (agents.Team, error) {
+	if agent.IsSales() {
+		team, _, err := agents.SalesTeam(ctx, tenantID)
+		return team, err
+	}
+	channelID := ""
+	if channel != nil {
+		channelID = channel.ID
+	}
+	team, _, err := agents.TeamForChannel(ctx, tenantID, channelID)
+	if err != nil || !slices.ContainsFunc(team.Members, func(a agents.Agent) bool { return a.ID == agent.ID }) {
+		return agents.Team{}, err
+	}
+	return team, nil
 }
 
 // deleteOne deletes one run: 404 when the viewer cannot see it, 409 when
