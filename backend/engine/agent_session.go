@@ -15,8 +15,9 @@ import (
 // shown to managers and decide nothing.
 func AgentRunMeta(ctx context.Context, permissionToken string, meta agentsession.Meta) agentsession.Meta {
 	fill(&meta.Source, agentsession.SourceFrom(ctx))
-	if p := peekPermissionToken(permissionToken); p != nil {
-		meta = PermissionRunMeta(p, meta)
+	signed := peekPermissionToken(permissionToken)
+	if signed != nil {
+		meta = PermissionRunMeta(signed, meta)
 	}
 	if scope, ok := AIUsageScopeFrom(ctx); ok {
 		fill(&meta.ChannelID, scope.ChannelID)
@@ -25,6 +26,9 @@ func AgentRunMeta(ctx context.Context, permissionToken string, meta agentsession
 		fill(&meta.GroupID, scope.GroupID)
 		fill(&meta.Tier, scope.AgentType)
 		fill(&meta.AgentKey, scope.AgentKey)
+	}
+	if signed != nil {
+		meta.Setup = agentsession.SetupFrom(ctx, meta.AgentKey, signed.AgentTools)
 	}
 	return meta
 }

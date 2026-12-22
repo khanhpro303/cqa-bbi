@@ -110,6 +110,8 @@ type Meta struct {
 	GroupID         string
 	GroupName       string
 	ZaloGroupID     string
+	// Setup is the text of what the agent was given (WithSetup).
+	Setup string
 	// Brief is the request the run serves (the user's message, a task goal).
 	Brief string
 }

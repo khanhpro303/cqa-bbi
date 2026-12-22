@@ -247,6 +247,9 @@ type PromptPart struct {
 	// turn (empty: every turn).
 	When string `json:"when,omitempty"`
 	Text string `json:"text"`
+	// rules are the section rules the guide index lists, with their text
+	// (Plan.Setup).
+	rules []PromptPart
 }
 
 // ReplyGuideParts are the blocks every chat path adds after the agent's own
@@ -297,8 +300,9 @@ func (p Plan) ReplyGuideParts(tenantID string, allowQuiet, personalZalo bool) []
 		}
 		parts = append(parts, PromptPart{Key: "rule:" + rule.ID, Title: rule.Title, Source: "custom", Tools: rule.Tools, Text: rule.Text()})
 	}
-	if index := GuideIndex(p.guidesOf(tenantID, rules)); index != "" {
-		parts = append(parts, PromptPart{Key: GuideIndexKey, Title: "Mục lục hướng dẫn nghiệp vụ (đọc khi cần qua MCP)", Source: "guide", Text: index})
+	guides := p.guidesOf(tenantID, rules)
+	if index := GuideIndex(guides); index != "" {
+		parts = append(parts, PromptPart{Key: GuideIndexKey, Title: "Mục lục hướng dẫn nghiệp vụ (đọc khi cần qua MCP)", Source: "guide", Text: index, rules: ruleGuides(guides)})
 	}
 	return slices.DeleteFunc(parts, func(part PromptPart) bool { return part.Text == "" })
 }

@@ -65,6 +65,73 @@ func TestReviewInputHidesPeople(t *testing.T) {
 	}
 }
 
+// The AI is told, per run, what was different when it ran: every kind of
+// change, with the text the run had.
+func TestReviewInputTellsWhatTheRunHad(t *testing.T) {
+	setup := func(change func(*agents.Setup)) *agents.Setup {
+		s := &agents.Setup{Prompt: "Vai trò.", Agent: agents.Agent{Name: "Kho", Runtime: "native", Provider: "openai", Model: "m-1",
+			Tools: []string{"lookup_order"}, KnowledgeTags: []string{"kho"},
+			Options: agents.Options{Playbooks: map[string]agents.Playbook{"doi-tra": {Description: "Đổi trả", Content: "Bảy ngày."}}}},
+			Rules: []agents.PromptPart{{Key: "ky-ten", Title: "Ký tên", Text: "Ký tên cuối tin."}}}
+		change(s)
+		return s
+	}
+	past := func(atRun, now *agents.Setup) (string, *pastInput) {
+		t.Helper()
+		runs := []Run{{AtRun: atRun, Now: now, Session: agentsession.Session{ID: "run:a"}}, {AtRun: atRun, Now: now, Session: agentsession.Session{ID: "run:b"}}}
+		raw, err := reviewInput("", runs, newMasker(runs))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var in struct {
+			Past []pastInput `json:"past_setups"`
+			Runs []runInput  `json:"runs"`
+		}
+		if err := json.Unmarshal([]byte(raw), &in); err != nil || len(in.Past) > 1 || in.Runs[0].SetupThen != in.Runs[1].SetupThen {
+			t.Fatalf("input: %v %s", err, raw)
+		}
+		if len(in.Past) == 0 {
+			return in.Runs[0].SetupThen, nil
+		}
+		if in.Past[0].ID != in.Runs[0].SetupThen {
+			t.Errorf("the run names %q, the setup is %q", in.Runs[0].SetupThen, in.Past[0].ID)
+		}
+		return in.Runs[0].SetupThen, &in.Past[0]
+	}
+	now := setup(func(*agents.Setup) {})
+	if then, p := past(nil, now); then != setupUnknown || p != nil {
+		t.Errorf("a setup that was not kept = %q %+v", then, p)
+	}
+	// Stored empty lists come back as none.
+	if then, p := past(setup(func(s *agents.Setup) { s.SignedTools, s.Agent.Options.Delegates = []string{"x"}, []string{} }), now); then != setupSame || p != nil {
+		t.Errorf("the same setup = %q %+v", then, p)
+	}
+	for name, tc := range map[string]struct {
+		was  func(*agents.Setup)
+		told func(pastInput) bool
+	}{
+		"had no tools":      {func(s *agents.Setup) { s.Agent.Tools = nil }, func(p pastInput) bool { return p.Tools != nil && len(*p.Tools) == 0 }},
+		"had another model": {func(s *agents.Setup) { s.Agent.Model = "m-0" }, func(p pastInput) bool { return p.RunsOn != nil && *p.RunsOn == "native openai m-0" }},
+		"had no tags":       {func(s *agents.Setup) { s.Agent.KnowledgeTags = nil }, func(p pastInput) bool { return p.KnowledgeTags != nil && len(*p.KnowledgeTags) == 0 }},
+		"had another option": {func(s *agents.Setup) { s.Agent.Options.MaxToolCalls = 3 }, func(p pastInput) bool {
+			return p.Options != nil && p.Options.MaxToolCalls == 3 && p.Options.Playbooks == nil
+		}},
+		"had another role":    {func(s *agents.Setup) { s.Prompt = "Vai cũ." }, func(p pastInput) bool { return len(p.Parts) == 1 && p.Parts[0].Text == "Vai cũ." }},
+		"had a rule now gone": {func(s *agents.Setup) { s.Rules = append(s.Rules, agents.PromptPart{Key: "cu", Text: "Quy tắc cũ."}) }, func(p pastInput) bool { return len(p.Parts) == 1 && p.Parts[0].Text == "Quy tắc cũ." }},
+		"lacked a rule":       {func(s *agents.Setup) { s.Rules = nil }, func(p pastInput) bool { return len(p.Parts) == 0 && slices.Equal(p.Added, []string{"Ký tên"}) }},
+		"had another guide": {func(s *agents.Setup) {
+			s.Agent.Options.Playbooks = map[string]agents.Playbook{"doi-tra": {Description: "Đổi trả", Content: "Ba ngày."}}
+		}, func(p pastInput) bool { return p.Options == nil && len(p.Parts) == 1 && p.Parts[0].Text == "Ba ngày." }},
+	} {
+		if _, p := past(setup(tc.was), now); p == nil || !tc.told(*p) {
+			t.Errorf("%s: the AI was told %+v", name, p)
+		}
+	}
+	if _, p := past(now, nil); p == nil || !p.AgentGone || p.Tools == nil || len(p.Parts) != 3 || p.Added != nil {
+		t.Errorf("a deleted agent: %+v", p)
+	}
+}
+
 // Ten long runs stay within the shared budget, whatever they hold.
 func TestReviewInputIsBounded(t *testing.T) {
 	long := strings.Repeat("ký tự ", 20000)

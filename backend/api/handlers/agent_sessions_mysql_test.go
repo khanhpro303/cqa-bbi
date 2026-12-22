@@ -36,7 +36,7 @@ func agentSessionsMySQL(t *testing.T) *gorm.DB {
 	}
 	if err := database.AutoMigrate(&models.Tenant{}, &models.User{}, &models.AppSetting{}, &models.AIAgent{}, &models.Channel{},
 		&models.CRMGroup{}, &models.ZaloCustomer{}, &models.ZaloWhitelist{}, &models.CustomerCase{}, &models.CustomerCaseEvent{},
-		&models.AgentSession{}, &models.AgentSessionEvent{}, &models.AgentSessionLink{},
+		&models.AgentSession{}, &models.AgentSessionEvent{}, &models.AgentSessionLink{}, &models.AgentSetup{},
 		&models.BrowserTask{}, &models.BrowserTaskStep{}, &models.BrowserTaskLog{}); err != nil {
 		t.Fatal(err)
 	}

@@ -377,7 +377,11 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		conversationKey := strings.Join([]string{req.AccountExternalID, req.ThreadType, req.ThreadID}, "\x00")
 		catalogGuide, cleanup := catalogimage.PrepareTurn(flowCtx, ai.cfg, grant.advicePermissions, conversationKey, catalogImageMessages(req))
 		defer cleanup()
-		grant.replyGuide = joinPersonalZaloPrompt(plan.ReplyGuide(req.TenantID, allowQuiet, true), turnGuide) + catalogGuide
+		replyParts := plan.ReplyGuideParts(req.TenantID, allowQuiet, true)
+		if !options.draft {
+			flowCtx = agents.WithSetup(flowCtx, plan.Setup(options.identity.AgentType, allowQuiet, true, replyParts))
+		}
+		grant.replyGuide = joinPersonalZaloPrompt(agents.JoinReplyGuide(replyParts), turnGuide) + catalogGuide
 		if p := grant.erpPermissions; p != nil && p.PersonalZaloOrderScope != "" && plan.UsesRule(engine.PromptOrderCart) {
 			grant.replyGuide = workers.AppendOrderCartContext(flowCtx, req.TenantID, chatOrderWorkKey(p), p, grant.replyGuide)
 		}

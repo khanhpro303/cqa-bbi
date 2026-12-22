@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -69,6 +70,9 @@ type Run struct {
 	Session agentsession.Session
 	Events  []agentsession.EventView
 	Setup   *Setup
+	// AtRun is the setup the run started with, nil when it was not kept. Now
+	// is the same description of today's, nil when the agent is gone.
+	AtRun, Now *agents.Setup
 }
 
 // Rule is a rule the AI suggests: text for the manager to copy.
@@ -189,6 +193,8 @@ func usableRule(r *Rule, hide masker) *Rule {
 func runCode(i int) string { return fmt.Sprintf("P%d", i+1) }
 
 func setupCode(i int) string { return fmt.Sprintf("A%d", i+1) }
+
+func pastCode(i int) string { return fmt.Sprintf("B%d", i+1) }
 
 func clip(s string, n int) string {
 	s = strings.TrimSpace(s)

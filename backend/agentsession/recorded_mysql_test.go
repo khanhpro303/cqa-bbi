@@ -30,7 +30,7 @@ func mysqlDB(t *testing.T) *gorm.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sql.Close() })
-	if err := db.AutoMigrate(&models.Tenant{}, &models.AgentSession{}, &models.AgentSessionEvent{}, &models.AgentSessionLink{},
+	if err := db.AutoMigrate(&models.Tenant{}, &models.AgentSession{}, &models.AgentSessionEvent{}, &models.AgentSessionLink{}, &models.AgentSetup{},
 		&models.AIAgent{}, &models.Channel{}, &models.CRMGroup{}, &models.ZaloCustomer{}, &models.ZaloWhitelist{},
 		&models.CustomerCase{}, &models.CustomerCaseEvent{}, &models.AppSetting{}); err != nil {
 		t.Fatal(err)

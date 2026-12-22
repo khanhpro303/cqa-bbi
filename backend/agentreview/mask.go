@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
@@ -106,7 +107,14 @@ func instructionText(runs []Run) string {
 		b.WriteString(p.Instructions + "\n")
 	}
 	var seen []*Setup
+	var past []*agents.Setup
 	for _, run := range runs {
+		if run.AtRun != nil && !slices.Contains(past, run.AtRun) {
+			past = append(past, run.AtRun)
+			for _, p := range run.AtRun.Parts() {
+				b.WriteString(p.Text + "\n")
+			}
+		}
 		if run.Setup == nil || slices.Contains(seen, run.Setup) {
 			continue
 		}

@@ -238,7 +238,7 @@ func recordedSession(row models.AgentSession) Session {
 	}
 	s := Session{
 		ID: row.ID, Source: row.Source, Runtime: row.Runtime, Status: status, Title: row.Title, Error: row.Error,
-		Agent:        AgentRef{ID: row.AgentID, Key: row.AgentKey, Model: row.Model, Tier: row.Tier},
+		Agent:        AgentRef{ID: row.AgentID, Key: row.AgentKey, Model: row.Model, Tier: row.Tier, Setup: row.SetupID},
 		CustomerCode: row.CustomerCode, Works: []Work{}, ToolCalls: row.ToolCalls, ToolErrors: row.ToolErrors,
 		StartedAt: row.StartedAt, UpdatedAt: row.UpdatedAt, EndedAt: row.EndedAt, ZaloGroupID: row.ZaloGroupID,
 		StepsPruned: row.StepsPrunedAt != nil,

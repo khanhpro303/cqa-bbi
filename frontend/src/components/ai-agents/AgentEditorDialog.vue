@@ -567,12 +567,18 @@
                   variant="tonal"
                   prepend-icon="mdi-backup-restore"
                   data-testid="revision-restore"
+                  :disabled="selectedRevision.complete && !catalog.length"
                   @click="restoreRevision(selectedRevision)"
                 >{{ $t('ag_revision_restore') }}</v-btn>
               </div>
               <div v-if="selectedRevision.name !== draft.name || selectedRevision.description !== draft.description" class="text-caption text-medium-emphasis mb-2">
                 {{ $t('ag_field_name') }}: <strong>{{ selectedRevision.name }}</strong>
                 <span v-if="selectedRevision.description"> · {{ selectedRevision.description }}</span>
+              </div>
+              <div v-if="!selectedRevision.complete" class="text-caption text-medium-emphasis mb-2" data-testid="revision-partial">{{ $t('ag_revision_partial') }}</div>
+              <div v-else-if="revisionOtherFields.length" class="d-flex align-center flex-wrap ga-1 text-caption text-medium-emphasis mb-2" data-testid="revision-other-fields">
+                {{ $t('ag_revision_also_differs') }}
+                <v-chip v-for="field in revisionOtherFields" :key="field" size="x-small" variant="tonal">{{ $t(`ag_revision_field_${field}`) }}</v-chip>
               </div>
               <div v-if="revisionView === 'full'" class="prompt-view">{{ selectedRevision.system_prompt || '—' }}</div>
               <div v-else class="prompt-view diff-view">
@@ -659,6 +665,7 @@ import PromptPreviewDialog from './PromptPreviewDialog.vue'
 import BrowserAgentSettings from './BrowserAgentSettings.vue'
 import AgentGuidesEditor from './AgentGuidesEditor.vue'
 import { useAuthStore } from '../../stores/auth'
+import { draftFromRevision, revisionDifferences } from './revisions'
 import type { Agent, AgentKind, AgentRevision, BuiltinGuide, KnowledgeTag, ToolInfo, ToolRuleRef } from './types'
 import { SALES_REQUIRED_TOOLS, SALES_TOOL_GROUP, emptyAgent, errorCodeOf, fieldErrorOf } from './types'
 import {
@@ -904,6 +911,7 @@ const revisionDiff = computed(() => selectedRevision.value
   ? diffLines(selectedRevision.value.system_prompt || '', draft.value.system_prompt || '')
   : [])
 const revisionStats = computed(() => diffStats(revisionDiff.value))
+const revisionOtherFields = computed(() => selectedRevision.value ? revisionDifferences(selectedRevision.value, draft.value) : [])
 
 function serialize(a: Agent): string {
   return JSON.stringify({ ...a, tools: [...a.tools].sort(), knowledge_tags: [...a.knowledge_tags] })
@@ -1017,6 +1025,7 @@ async function load() {
   keyTouched.value = false
   revisions.value = []
   revisionsLoaded.value = false
+  revisionsLoading.value = false
   selectedRevision.value = null
   toolQuery.value = ''
   openPanels.value = []
@@ -1046,23 +1055,24 @@ async function load() {
 
 async function loadRevisions() {
   if (isNew.value || revisionsLoaded.value) return
+  // Another agent may be opened before this answers.
+  const request = loadRequest
   revisionsLoading.value = true
   try {
     const { data } = await api.get(`/tenants/${props.tenantId}/ai-agents/${props.agentId}/revisions`)
+    if (request !== loadRequest) return
     revisions.value = data.revisions || []
     revisionsLoaded.value = true
     selectedRevision.value = revisions.value[1] || revisions.value[0] || null
   } catch {
-    emit('notify', t('ag_load_failed'), 'error')
+    if (request === loadRequest) emit('notify', t('ag_load_failed'), 'error')
   } finally {
-    revisionsLoading.value = false
+    if (request === loadRequest) revisionsLoading.value = false
   }
 }
 
 function restoreRevision(rev: AgentRevision) {
-  draft.value.name = rev.name
-  draft.value.description = rev.description || ''
-  draft.value.system_prompt = rev.system_prompt || ''
+  draft.value = draftFromRevision(draft.value, rev, props.catalog.map(tool => tool.name))
   tab.value = 'config'
   emit('notify', t('ag_revision_restored', { time: formatTime(rev.created_at) }), 'info')
 }

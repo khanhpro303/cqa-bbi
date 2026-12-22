@@ -12,6 +12,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agents/agentstest"
+	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -274,6 +275,52 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 		})
 	}
 
+	t.Run("the run records the setup of a live turn only", func(t *testing.T) {
+		resourcesEnabled = true
+		runtime := &setupRuntime{}
+		previous, had := agents.RuntimeFor(agents.RuntimeNative)
+		agents.RegisterRuntime(agents.RuntimeNative, runtime)
+		t.Cleanup(func() {
+			if !had {
+				previous = nil
+			}
+			agents.RegisterRuntime(agents.RuntimeNative, previous)
+		})
+		agent := agents.Agent{ID: "product-lookup-agent", TenantID: tenantID, Key: "product-lookup", Audience: agents.AudienceCustomer, IsActive: true,
+			Runtime: agents.RuntimeNative, Provider: "openai", Model: "gpt-5-mini", SystemPrompt: agentPrompt, Tools: slices.Clone(productTools)}
+		plan := agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Agent: agent, Candidates: []agents.Agent{agent}}}
+		req := personalZaloChatbotRequest{TenantID: tenantID, ChannelID: channelID, AccountExternalID: "10001",
+			ThreadType: personalZaloThreadUser, ThreadID: "20002", SenderID: "20002", Text: "Mũ đen XL còn không?"}
+		identity := personalZaloERPIdentity{ID: "product-prompt-customer", AgentType: "public",
+			Customer: models.ZaloCustomer{ID: "product-prompt-customer", TenantID: tenantID, Status: "approved", CustomerCode: customerCode}}
+		for _, draft := range []bool{false, true} {
+			runtime.setup = ""
+			if _, err := newPersonalZaloAI(cfg).generate(t.Context(), t.Context(), models.Channel{ID: channelID}, req, settings,
+				personalZaloAIOptions{scope: "setup-session", identity: identity, plan: plan, draft: draft}); err != nil {
+				t.Fatal(err)
+			}
+			if draft {
+				if runtime.setup != "" {
+					t.Error("an Internbot draft recorded a setup")
+				}
+				continue
+			}
+			var setup agents.Setup
+			if err := json.Unmarshal([]byte(runtime.setup), &setup); err != nil || !setup.PersonalZalo || setup.AllowQuiet || setup.Tier != agents.TierPublic ||
+				setup.Agent.ID != agent.ID || !equalStringSets(setup.SignedTools, append(slices.Clone(productTools), agents.ToolReadAgentPlaybook)) {
+				t.Errorf("setup = %+v, %v", setup, err)
+			}
+			if !strings.Contains(runtime.prompt, setup.Prompt) || len(setup.Rules) == 0 {
+				t.Errorf("the recorded prompt is not the turn's: %q", setup.Prompt)
+			}
+			for _, rule := range setup.Rules {
+				if !strings.HasPrefix(rule.Key, "guide:") && !strings.Contains(runtime.prompt, strings.TrimSpace(rule.Text)) {
+					t.Errorf("recorded rule %s was not in the prompt", rule.Key)
+				}
+			}
+		}
+	})
+
 	t.Run("Tài Đạt keeps the accessory price and included screws", func(t *testing.T) {
 		resourcesEnabled = true
 		request := personalZaloChatbotRequest{TenantID: tenantID, ChannelID: channelID, AccountExternalID: "10001",
@@ -313,6 +360,15 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 			}
 		}
 	})
+}
+
+// setupRuntime keeps the prompt of a run and the setup it would record.
+type setupRuntime struct{ prompt, setup string }
+
+func (r *setupRuntime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult, error) {
+	r.prompt = in.SystemPrompt
+	r.setup = engine.AgentRunMeta(ctx, in.PermissionToken, agentsession.Meta{}).Setup
+	return agents.RunResult{Text: "Dạ còn ạ."}, nil
 }
 
 func equalStringSets(left, right []string) bool {
