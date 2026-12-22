@@ -41,7 +41,7 @@ func TestSetupTodayFollowsTheGrantOfTheTurn(t *testing.T) {
 			}
 			was := at(agent)
 			agent.Tools = append(slices.Clone(agent.Tools), "inventory_by_sku", "order_cart_update")
-			got, want := texts(*setupToday("t", agent, agents.Team{}, was)), texts(at(agent))
+			got, want := texts(*setupToday("t", agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Agent: agent}}, was)), texts(at(agent))
 			if !slices.Equal(got, want) {
 				t.Errorf("today = %v, a turn now gets %v", got, want)
 			}

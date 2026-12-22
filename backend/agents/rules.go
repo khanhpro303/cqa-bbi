@@ -252,6 +252,17 @@ type PromptPart struct {
 	rules []PromptPart
 }
 
+// taskPromptPart is the AI Engine rule key of a bot prompt, as the tenant
+// wrote it.
+func taskPromptPart(tenantID, key string) PromptPart {
+	prompt, _ := engine.LookupTaskPrompt(key)
+	source, tools := "shared", []string(nil)
+	if need, ok := toolRules[key]; ok {
+		source, tools = "tool", ruleTools(need)
+	}
+	return PromptPart{Key: key, Title: prompt.Title, Source: source, Tools: tools, Text: strings.TrimSpace(engine.TaskPromptText(tenantID, key))}
+}
+
 // ReplyGuideParts are the blocks every chat path adds after the agent's own
 // prompt and its tool rules: the follow-up rules (the stock part only for an
 // agent that can look stock up), the order request rules for one with
@@ -268,14 +279,7 @@ func (p Plan) ReplyGuideParts(tenantID string, allowQuiet, personalZalo bool) []
 	if p.signed != nil {
 		p.Selection.Agent.Tools = p.signed.tools // this copy of the plan only
 	}
-	part := func(key string) PromptPart {
-		prompt, _ := engine.LookupTaskPrompt(key)
-		source, tools := "shared", []string(nil)
-		if need, ok := toolRules[key]; ok {
-			source, tools = "tool", ruleTools(need)
-		}
-		return PromptPart{Key: key, Title: prompt.Title, Source: source, Tools: tools, Text: strings.TrimSpace(engine.TaskPromptText(tenantID, key))}
-	}
+	part := func(key string) PromptPart { return taskPromptPart(tenantID, key) }
 	onDemand := p.readsGuides()
 	inline := func(key string) bool {
 		return p.UsesRule(key) && !(onDemand && slices.Contains(inlineOnlyRules, key))
@@ -469,25 +473,57 @@ func (p *Plan) KeepGuestCandidates(complaints bool) bool {
 	})
 }
 
-// GuestKnowledgeRules gives the guest flow the same tool rules as other turns.
-func (p Plan) GuestKnowledgeRules() engine.GuestKnowledgeRules {
-	return engine.GuestKnowledgeRules{
-		Knowledge:     p.UsesRule(engine.PromptGuestKnowledge),
-		ProductAdvice: p.UsesRule(engine.PromptProductAdvice),
-	}
+// GuestTurn is what a plan gives the turn of an unverified guest.
+type GuestTurn struct {
+	// Rules are the guest rules around Prompt.
+	Rules engine.GuestKnowledgeRules
+	// Prompt is what the answering agent adds to them: its own prompt, then
+	// the shared reply rules every chat reads (ReplyGuideParts), led by the
+	// line that keeps all of it inside the guest rules above. "" without an
+	// agent.
+	Prompt string
+	// Setup is all of the above, for the run to record (WithSetup).
+	Setup Setup
 }
 
-// GuestPrompt is what the answering agent adds to the guest rules
-// (engine.PromptGuestKnowledge) on the turn of an unverified guest signed
-// with g: its own prompt, then the shared reply rules every chat reads
-// (ReplyGuideParts), led by the line that keeps all of it inside the guest
-// rules above. Zalo OA, personal Zalo (live and Internbot drafts) and the
-// document test console all build a guest turn here; each channel adds its own
-// blocks after it.
-func (p Plan) GuestPrompt(g *engine.GroupPermissionContext, allowQuiet bool) string {
-	prompt := joinGuide(p.BasePrompt(), p.ForGrant(g).ReplyGuide(g.TenantID, allowQuiet, g.PersonalZalo))
-	if prompt == "" {
-		return ""
+// GuestTurn is the turn of an unverified guest signed with g. Zalo OA,
+// personal Zalo (live and Internbot drafts) and the document test console all
+// build a guest turn here; each channel adds its own blocks after it.
+func (p Plan) GuestTurn(g *engine.GroupPermissionContext, allowQuiet bool) GuestTurn {
+	p = p.ForGrant(g)
+	out := GuestTurn{Rules: engine.GuestKnowledgeRules{Knowledge: p.UsesRule(engine.PromptGuestKnowledge)}}
+	var rules []PromptPart
+	read := func(key string) string {
+		rules = append(rules, taskPromptPart(g.TenantID, key))
+		return rules[len(rules)-1].Text
 	}
-	return strings.TrimSpace(engine.TaskPromptText(g.TenantID, engine.PromptPZGuestChannelLead)) + "\n" + prompt
+	switch {
+	case out.Rules.Knowledge:
+		out.Rules.Prompt = read(engine.PromptGuestKnowledge)
+		if p.UsesRule(engine.PromptProductAdvice) {
+			out.Rules.Prompt += "\n\n" + read(engine.PromptProductAdvice)
+		}
+	case g.Complaints:
+		out.Rules.Prompt = engine.GuestComplaintOnlyPrompt
+		rules = append(rules, PromptPart{Key: "guest_complaint_only", Title: "Chỉ tiếp nhận khiếu nại (agent không có tài liệu)", Source: "shared", Text: out.Rules.Prompt})
+	}
+	if g.Complaints {
+		out.Rules.Complaint = read(engine.PromptPZGuestComplaint)
+	}
+	reply := p.ReplyGuideParts(g.TenantID, allowQuiet, g.PersonalZalo)
+	if prompt := joinGuide(p.BasePrompt(), JoinReplyGuide(reply)); prompt != "" {
+		out.Prompt = read(engine.PromptPZGuestChannelLead) + "\n" + prompt
+	}
+	rules = append(rules, reply...)
+	if out.Rules.Knowledge {
+		images := engine.PromptKnowledgeImages
+		if g.PersonalZalo {
+			images = engine.PromptPZKnowledgeImages
+		}
+		out.Rules.Images = read(images)
+		rules = append(rules, PromptPart{Key: "b2b_promotion_fallback", Title: "Khi chưa tra được khuyến mãi B2B", Source: "shared", Text: engine.GuestPromotionGuide()})
+	}
+	out.Setup = p.Setup(g.AgentType, allowQuiet, g.PersonalZalo, rules)
+	out.Setup.Guest = true
+	return out
 }

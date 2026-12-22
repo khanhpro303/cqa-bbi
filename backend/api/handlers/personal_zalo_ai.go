@@ -298,11 +298,15 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		if options.draft {
 			channelGuide = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotDraft)
 		}
+		guest := plan.GuestTurn(&signed, allowQuiet)
+		if !options.draft {
+			flowCtx = agents.WithSetup(flowCtx, guest.Setup)
+		}
 		// The channel's own rules come after the shared ones, so they have
 		// the last word, as on the OA.
-		prompt := joinPersonalZaloPrompt(plan.GuestPrompt(&signed, allowQuiet), channelGuide, turnGuide)
+		prompt := joinPersonalZaloPrompt(guest.Prompt, channelGuide, turnGuide)
 		response, err := engine.RunPersonalZaloGuest(flowCtx, runner, flow, ai.cfg.EncryptionKey, req.TenantID, options.scope,
-			req.Text, permission, prompt, complaintGuide, options.memory, complaints, options.draft, plan.GuestKnowledgeRules())
+			req.Text, permission, prompt, complaintGuide, options.memory, complaints, options.draft, guest.Rules)
 		if errors.Is(err, engine.ErrGuestKnowledgeNotConfigured) {
 			result.reply = engine.GuestKnowledgeUnavailableReply
 			return result, nil

@@ -27,6 +27,7 @@ func AgentRunMeta(ctx context.Context, permissionToken string, meta agentsession
 		fill(&meta.Tier, scope.AgentType)
 		fill(&meta.AgentKey, scope.AgentKey)
 	}
+	fill(&meta.AgentID, agentsession.AgentIDFrom(ctx, meta.AgentKey))
 	if signed != nil {
 		meta.Setup = agentsession.SetupFrom(ctx, meta.AgentKey, signed.AgentTools)
 	}

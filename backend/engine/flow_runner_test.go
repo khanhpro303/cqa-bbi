@@ -20,8 +20,8 @@ func (*flowlessFake) RunsWithoutLangflow() bool { return true }
 // guest still gets only the knowledge token.
 func TestGuestKnowledgeRunsOnFlowlessRunner(t *testing.T) {
 	runner := &flowlessFake{}
-	res, err := RunGuestKnowledgeWithScope(context.Background(), runner, LangflowConfig{}, "01234567890123456789012345678901",
-		"tenant", "scope", "Chính sách đổi trả?", "permission", "Prompt agent.", GuestKnowledgeRules{Knowledge: true})
+	res, err := RunGuestKnowledgeWithMemory(context.Background(), runner, LangflowConfig{}, "01234567890123456789012345678901",
+		"tenant", "scope", "Chính sách đổi trả?", "permission", "Prompt agent.", "", GuestKnowledgeRules{Knowledge: true})
 	if err != nil || res.Text == "" || res.Text == GuestKnowledgeUnavailableReply {
 		t.Fatalf("result = %+v %v", res, err)
 	}
@@ -30,7 +30,7 @@ func TestGuestKnowledgeRunsOnFlowlessRunner(t *testing.T) {
 	}
 	// ERP questions reach the agent too: the guest prompt decides and
 	// answers with GuestVerificationMarker (no keyword guard first).
-	res, err = RunGuestKnowledgeWithScope(context.Background(), runner, LangflowConfig{}, "01234567890123456789012345678901", "tenant", "scope", "giá bao nhiêu", "permission", "", GuestKnowledgeRules{Knowledge: true})
+	res, err = RunGuestKnowledgeWithMemory(context.Background(), runner, LangflowConfig{}, "01234567890123456789012345678901", "tenant", "scope", "giá bao nhiêu", "permission", "", "", GuestKnowledgeRules{Knowledge: true})
 	if err != nil || res.Text == "" || res.Text == GuestKnowledgeVerificationReply {
 		t.Fatalf("ERP question = %+v %v", res, err)
 	}

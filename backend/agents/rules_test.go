@@ -153,7 +153,7 @@ func TestKeepGuestCandidatesPreservesPersonalZaloComplaints(t *testing.T) {
 	}
 	withComplaints := start
 	if !withComplaints.KeepGuestCandidates(true) || withComplaints.Selection.Agent.ID != complaints.ID ||
-		len(withComplaints.Selection.Candidates) != 2 || withComplaints.GuestKnowledgeRules().Knowledge {
+		len(withComplaints.Selection.Candidates) != 2 || withComplaints.UsesRule(engine.PromptGuestKnowledge) {
 		t.Fatalf("complaint-enabled candidates = %+v", withComplaints.Selection)
 	}
 }
@@ -222,12 +222,12 @@ func TestGuestPromptSharesTheReplyRules(t *testing.T) {
 		{"every kind of tool, guides inline", agent(true, toolSearchKnowledge, "search_products", ToolLookupOrder)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := tc.plan.GuestPrompt(guestGrant(tc.plan, false), false)
+			got := tc.plan.GuestTurn(guestGrant(tc.plan, false), false).Prompt
 			shared := engine.TaskPromptText("t", engine.PromptZaloFollowUp) + "\n" + engine.TaskPromptText("t", engine.PromptZaloClosingEnding)
 			if want := lead + "\n" + tc.plan.BasePrompt() + "\n\n" + shared; got != want {
 				t.Fatalf("guest prompt = %q\nwant %q", got, want)
 			}
-			if personal := tc.plan.GuestPrompt(guestGrant(tc.plan, true), false); personal != got {
+			if personal := tc.plan.GuestTurn(guestGrant(tc.plan, true), false).Prompt; personal != got {
 				t.Fatalf("personal Zalo guest prompt = %q\nwant the OA's %q", personal, got)
 			}
 			for _, key := range []string{engine.PromptOrderRequest, engine.PromptZaloStockFollowUp} {
@@ -243,11 +243,11 @@ func TestGuestPromptSharesTheReplyRules(t *testing.T) {
 	tools := []string{toolSearchKnowledge, "search_products"}
 	plan := agent(true, tools...)
 	grant := guestGrant(plan, false)
-	plan.GuestPrompt(grant, false)
+	plan.GuestTurn(grant, false)
 	if signed := plan.ForGrant(grant); !slices.Equal(plan.Selection.Agent.Tools, tools) || !signed.Allows("search_products") {
 		t.Fatalf("the guest prompt changed the agent's tools: %v", plan.Selection.Agent.Tools)
 	}
-	if got := (Plan{Mode: ModeSilent, Selection: plan.Selection}).GuestPrompt(grant, false); got != "" {
+	if got := (Plan{Mode: ModeSilent, Selection: plan.Selection}).GuestTurn(grant, false).Prompt; got != "" {
 		t.Fatalf("a turn no agent answers has a guest prompt: %q", got)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"slices"
@@ -201,22 +202,48 @@ func setUpReviewRuns(ctx context.Context, tenantID string, runs []agentreview.Ru
 		if err != nil {
 			return err
 		}
+		plan := agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Team: team, Agent: agent}}
 		tier := cmp.Or(ref.Tier, agents.TierPublic)
-		key := agent.ID + "\x00" + tier + "\x00" + team.ID
+		var now *agents.Setup
+		if was := runs[i].AtRun; was != nil {
+			key := agent.ID + " " + team.ID + " " + ref.Setup
+			if today[key] == nil {
+				today[key] = setupToday(tenantID, plan, *was)
+			}
+			now = today[key]
+			runs[i].Now = now
+			// The turn may have been signed for less than its agent has.
+			plan.Selection.Agent.Tools = now.Tools()
+			plan.Selection.Agent.Options.InlineGuides = agent.Options.InlineGuides || !now.ReadsGuides()
+		}
+		guest := now != nil && now.Guest
+		key := fmt.Sprintf("%s %s %s %t %q %t %t %t", agent.ID, team.ID, tier, plan.GuidesOnDemand(), plan.Selection.Agent.Tools,
+			guest, guest && now.PersonalZalo, guest && now.AllowQuiet)
 		if setups[key] == nil {
-			preview := buildPromptPreview(ctx, tenantID, agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Team: team, Agent: agent}}, tier)
-			setups[key] = &agentreview.Setup{Name: agent.Name, Audience: agent.Audience, Tools: agent.Tools, Parts: slices.Concat(preview.Parts, preview.Context)}
+			setups[key] = reviewSetup(ctx, tenantID, plan, tier, now)
 		}
 		runs[i].Setup = setups[key]
-		if was := runs[i].AtRun; was != nil {
-			key += "\x00" + ref.Setup
-			if today[key] == nil {
-				today[key] = setupToday(tenantID, agent, team, *was)
-			}
-			runs[i].Now = today[key]
-		}
 	}
 	return nil
+}
+
+// reviewSetup is what the agent of plan is given today: as the prompt preview
+// lists it, or for a run that answered an unverified guest, what now (its
+// setup today) holds with the blocks such a turn may add.
+func reviewSetup(ctx context.Context, tenantID string, plan agents.Plan, tier string, now *agents.Setup) *agentreview.Setup {
+	agent := plan.Selection.Agent
+	out := &agentreview.Setup{Name: agent.Name, Audience: agent.Audience, Tools: agent.Tools}
+	if now != nil && now.Guest {
+		blocks := []string{engine.PromptChatMemoryContext, engine.PromptComplaintBot}
+		if !now.PersonalZalo {
+			blocks = append(blocks, engine.PromptUnansweredHandover)
+		}
+		out.Guest, out.Parts = true, append(now.Parts(), conditionalParts(tenantID, plan, blocks...)...)
+		return out
+	}
+	preview := buildPromptPreview(ctx, tenantID, plan, tier)
+	out.Parts = slices.Concat(preview.Parts, preview.Context)
+	return out
 }
 
 // keptSetups are the setups recorded with runs, by id.
@@ -244,19 +271,29 @@ func keptSetups(ctx context.Context, tenantID string, runs []agentreview.Run) (m
 	return out, nil
 }
 
-// setupToday is the setup a turn like the one of was would have now: today's
-// agent, signed the way that turn was. A turn signed for less than its agent
-// has was kept to documents (engine.GroupPermissionContext.RestrictToKnowledge).
-func setupToday(tenantID string, agent agents.Agent, team agents.Team, was agents.Setup) *agents.Setup {
-	plan := agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Team: team, Agent: agent}}
-	var full, grant engine.GroupPermissionContext
-	agents.Selection{Agent: was.Agent}.ApplyTo(&full)
+// setupToday is the setup a turn like the one of was would have now: plan is
+// today's agent, signed the way that turn was. A turn signed for less than its
+// agent has was kept to documents
+// (engine.GroupPermissionContext.RestrictToKnowledge), a guest's also to the
+// complaint tool on a turn that took complaints.
+func setupToday(tenantID string, plan agents.Plan, was agents.Setup) *agents.Setup {
+	grant := engine.GroupPermissionContext{TenantID: tenantID, AgentType: was.Tier, PersonalZalo: was.PersonalZalo}
 	plan.Sign(&grant)
-	if slices.ContainsFunc(full.AgentTools, func(tool string) bool { return !slices.Contains(was.SignedTools, tool) }) {
-		grant.RestrictToKnowledge()
+	var now agents.Setup
+	if was.Guest {
+		grant.Complaints = slices.Contains(was.SignedTools, agents.ToolComplaintRecord) && plan.Allows(agents.ToolComplaintRecord)
+		restrictPersonalZaloGuestTools(&grant)
+		now = plan.GuestTurn(&grant, was.AllowQuiet).Setup
+	} else {
+		var full engine.GroupPermissionContext
+		agents.Selection{Agent: was.Agent}.ApplyTo(&full)
+		if slices.ContainsFunc(full.AgentTools, func(tool string) bool { return !slices.Contains(was.SignedTools, tool) }) {
+			grant.RestrictToKnowledge()
+		}
+		plan = plan.ForGrant(&grant)
+		now = plan.Setup(was.Tier, was.AllowQuiet, was.PersonalZalo, plan.ReplyGuideParts(tenantID, was.AllowQuiet, was.PersonalZalo))
 	}
-	plan = plan.ForGrant(&grant)
-	now := plan.Setup(was.Tier, was.AllowQuiet, was.PersonalZalo, plan.ReplyGuideParts(tenantID, was.AllowQuiet, was.PersonalZalo))
+	now.SignedTools = grant.AgentTools
 	return &now
 }
 

@@ -66,6 +66,26 @@ func TestSetupNamesTheTeamThatSpeaks(t *testing.T) {
 	}
 }
 
+// A sales mission tells the coordinator about one customer. The agent does not
+// read it, and its setup stays the same for every customer.
+func TestSetupLeavesTheMissionOut(t *testing.T) {
+	sales := Agent{ID: "s", Key: "sales", Kind: KindSales, Description: "Bán hàng."}
+	setup := func(mission string) string {
+		base := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{ID: "a", Key: "a"}}}
+		plan := base.WithSales(Plan{Mode: ModeAgent, Selection: Selection{Agent: sales}}, true, mission)
+		if mission != "" && !strings.Contains(plan.Selection.Agent.Description, mission) {
+			t.Fatalf("the coordinator is not told %q", mission)
+		}
+		body, err := json.Marshal(plan.Setup(TierPublic, false, false, nil))
+		must(t, err)
+		return string(body)
+	}
+	one, two := setup("Bán 100 mũ cho KH001"), setup("Bán 50 áo cho KH002")
+	if one != two || strings.Contains(one, "KH001") {
+		t.Errorf("setups of two missions: %s and %s", one, two)
+	}
+}
+
 // Every field an edit can change is in the agent's version; a version saved
 // before that says so.
 func TestRecordedRevisionKeepsTheSetupMySQL(t *testing.T) {

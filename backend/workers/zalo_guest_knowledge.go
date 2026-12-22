@@ -151,8 +151,9 @@ func handleZaloOAGuestKnowledge(
 	handoverGroupID := engine.ParseHandoverAlertGroupID(channel.Metadata)
 	guestHandoverEnabled := canAnswer && payload.SignatureVerified && meta.UnansweredHandoverEnabled && handoverGroupID != ""
 	turnID := complaintTurnID(channel.ID, payload)
-	var permission, prompt string
+	var permission string
 	var scope engine.GroupPermissionContext
+	var guest agents.GuestTurn
 	if canAnswer {
 		scope = engine.GroupPermissionContext{TenantID: channel.TenantID, ChannelID: channel.ID, AgentType: agents.TierPublic, DryRun: true}
 		if guestHandoverEnabled {
@@ -164,10 +165,12 @@ func handleZaloOAGuestKnowledge(
 		if err != nil {
 			return fmt.Errorf("sign OA guest agent scope: %w", err)
 		}
-		// The channel's own rules below (handover, waiting for staff) come
-		// after the shared reply rules, so they have the last word.
-		prompt = plan.GuestPrompt(&scope, false)
+		guest = plan.GuestTurn(&scope, false)
+		ctx = agents.WithSetup(ctx, guest.Setup)
 	}
+	// The channel's own rules below (handover, waiting for staff) come after
+	// the shared reply rules, so they have the last word.
+	prompt := guest.Prompt
 	// Only advertise the mandatory unresolved-question marker when this
 	// channel has both the capability and a concrete staff destination.
 	if guestHandoverEnabled {
@@ -201,7 +204,7 @@ func handleZaloOAGuestKnowledge(
 	if memoryEnabled && canAnswer {
 		memory = zaloOAGuestMemoryContext(ctx, channel.Metadata, memTurn)
 	}
-	result, err := engine.RunGuestKnowledgeWithMemory(ctx, runner, flow, cfg.EncryptionKey, channel.TenantID, sessionScope, text, permission, prompt, memory, plan.GuestKnowledgeRules())
+	result, err := engine.RunGuestKnowledgeWithMemory(ctx, runner, flow, cfg.EncryptionKey, channel.TenantID, sessionScope, text, permission, prompt, memory, guest.Rules)
 	currentSession, _, sessionErr := readZaloOAGuestSession(ctx, key)
 	if sessionErr != nil || currentSession != sessionID {
 		return sessionErr

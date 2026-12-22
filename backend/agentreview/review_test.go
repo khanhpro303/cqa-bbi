@@ -72,7 +72,8 @@ func TestReviewInputTellsWhatTheRunHad(t *testing.T) {
 		s := &agents.Setup{Prompt: "Vai trò.", Agent: agents.Agent{Name: "Kho", Runtime: "native", Provider: "openai", Model: "m-1",
 			Tools: []string{"lookup_order"}, KnowledgeTags: []string{"kho"},
 			Options: agents.Options{Playbooks: map[string]agents.Playbook{"doi-tra": {Description: "Đổi trả", Content: "Bảy ngày."}}}},
-			Rules: []agents.PromptPart{{Key: "ky-ten", Title: "Ký tên", Text: "Ký tên cuối tin."}}}
+			SignedTools: []string{"lookup_order", agents.ToolReadAgentPlaybook},
+			Rules:       []agents.PromptPart{{Key: "ky-ten", Title: "Ký tên", Text: "Ký tên cuối tin."}}}
 		change(s)
 		return s
 	}
@@ -103,16 +104,19 @@ func TestReviewInputTellsWhatTheRunHad(t *testing.T) {
 		t.Errorf("a setup that was not kept = %q %+v", then, p)
 	}
 	// Stored empty lists come back as none.
-	if then, p := past(setup(func(s *agents.Setup) { s.SignedTools, s.Agent.Options.Delegates = []string{"x"}, []string{} }), now); then != setupSame || p != nil {
+	if then, p := past(setup(func(s *agents.Setup) {
+		s.SignedTools, s.Agent.Options.Delegates = append(s.SignedTools, "x"), []string{}
+	}), now); then != setupSame || p != nil {
 		t.Errorf("the same setup = %q %+v", then, p)
 	}
 	for name, tc := range map[string]struct {
 		was  func(*agents.Setup)
 		told func(pastInput) bool
 	}{
-		"had no tools":      {func(s *agents.Setup) { s.Agent.Tools = nil }, func(p pastInput) bool { return p.Tools != nil && len(*p.Tools) == 0 }},
-		"had another model": {func(s *agents.Setup) { s.Agent.Model = "m-0" }, func(p pastInput) bool { return p.RunsOn != nil && *p.RunsOn == "native openai m-0" }},
-		"had no tags":       {func(s *agents.Setup) { s.Agent.KnowledgeTags = nil }, func(p pastInput) bool { return p.KnowledgeTags != nil && len(*p.KnowledgeTags) == 0 }},
+		"had no tools":           {func(s *agents.Setup) { s.Agent.Tools = nil }, func(p pastInput) bool { return p.Tools != nil && len(*p.Tools) == 0 }},
+		"was signed fewer tools": {func(s *agents.Setup) { s.SignedTools = nil }, func(p pastInput) bool { return p.Tools != nil && len(*p.Tools) == 0 && len(p.Added) == 1 }},
+		"had another model":      {func(s *agents.Setup) { s.Agent.Model = "m-0" }, func(p pastInput) bool { return p.RunsOn != nil && *p.RunsOn == "native openai m-0" }},
+		"had no tags":            {func(s *agents.Setup) { s.Agent.KnowledgeTags = nil }, func(p pastInput) bool { return p.KnowledgeTags != nil && len(*p.KnowledgeTags) == 0 }},
 		"had another option": {func(s *agents.Setup) { s.Agent.Options.MaxToolCalls = 3 }, func(p pastInput) bool {
 			return p.Options != nil && p.Options.MaxToolCalls == 3 && p.Options.Playbooks == nil
 		}},

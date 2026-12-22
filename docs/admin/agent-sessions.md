@@ -39,12 +39,17 @@ trình duyệt" cũ; link cũ `?tab=browser-tasks` vẫn mở đúng tab mới.
     phối hay quy tắc ngay lúc đó thì phiên vẫn giữ đúng bản đã dùng.
   - Lưu nền cùng lúc với phiên. Lưu lỗi thì phiên vẫn được ghi, chỉ để trống mã;
     chạy lại cùng lượt không đổi mã đã có.
+  - Không gồm mô tả agent: chỉ Bộ điều phối đọc, và nhiệm vụ bán hàng ghi thêm
+    việc của từng khách vào đó.
   - Không gồm phần viết riêng cho từng lượt (tra cứu ERP theo khách và ngày, tư
     vấn sản phẩm, ảnh, khuyến mãi, trí nhớ), chữ của cẩm nang có sẵn trong app và
     nội dung flow trên Langflow. Cẩm nang nào đã đọc thì xem ở các bước của phiên.
-  - Hiện chỉ ghi cho lượt chat trên Zalo OA và lượt trên Zalo cá nhân của người
-    đã xác thực. Khách chưa xác thực, bản nháp Internbot, việc giao trong app và
-    màn hình thử để trống mã.
+  - Lượt của khách chưa xác thực (nhắn riêng trên Zalo OA và Zalo cá nhân) ghi
+    thêm mọi quy tắc cố định của lượt đó: trả lời khách chưa xác thực, tư vấn sản
+    phẩm, khiếu nại, ảnh tài liệu, khuyến mãi. Mọi khách như vậy của một agent dùng
+    chung một mã, lượt có tiếp nhận khiếu nại là một mã khác.
+  - Chưa có mã: nhóm Zalo cá nhân chưa gắn khách, bản nháp Internbot, việc giao
+    trong app và màn hình thử.
 - Tham số tool có khóa nhạy cảm (`token`, `password`, `secret`, `api_key`,
   `authorization`, `otp`, `cookie`) bị che trước khi lưu. Văn bản dài bị cắt.
 - Ghi bất đồng bộ, không chặn lượt chat; hàng đợi đầy thì bỏ sự kiện và ghi log.
@@ -85,6 +90,9 @@ thiếu cách làm. Nên chọn cả phiên tốt và phiên chưa tốt cùng l
   cấu hình thì AI đọc thêm những điểm lúc chạy khác hiện tại (công cụ, model, nhãn
   tài liệu, cài đặt, quy tắc), để tìm đúng nguyên nhân và không đề xuất lại việc đã
   sửa. Phiên không có bản cấu hình thì AI được báo rõ là không biết.
+  Phiên có bản cấu hình thì AI đọc trang bị theo đúng quyền của lượt đó: khách chưa
+  xác thực, hay nhóm nội bộ chỉ được tra tài liệu, không bị đọc nhầm thành khách đã
+  xác thực.
 - Tên, mã khách, tên nhóm gắn với phiên, số điện thoại và mọi dãy từ 9 chữ số
   được che trước khi gửi cho AI. Tên trùng từ thông thường ("Anh", "Hàng") chỉ
   được che khi đi sau lời xưng hô hoặc trước "ơi". Không che được tên người khác

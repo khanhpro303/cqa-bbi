@@ -25,6 +25,9 @@ type Setup struct {
 	// AllowQuiet and PersonalZalo pick the reply rules (Plan.ReplyGuideParts).
 	AllowQuiet   bool `json:"allow_quiet,omitempty"`
 	PersonalZalo bool `json:"personal_zalo,omitempty"`
+	// Guest is the turn of an unverified guest (Plan.GuestTurn): Rules then
+	// open with the guest rules.
+	Guest bool `json:"guest,omitempty"`
 	// SignedTools are the tools of the turn: the agent's, less what this
 	// person may not use, with the ones the harness adds.
 	SignedTools []string `json:"signed_tools"`
@@ -42,6 +45,9 @@ func (p Plan) Setup(tier string, allowQuiet, personalZalo bool, reply []PromptPa
 		Tier: tier, TeamID: p.Selection.voice().ID, AllowQuiet: allowQuiet, PersonalZalo: personalZalo,
 		SignedTools: []string{}, Agent: p.Selection.Agent, Prompt: strings.TrimSpace(p.BasePrompt()), Rules: []PromptPart{},
 	}
+	// The coordinator reads the description, not the agent, and a sales
+	// mission adds the customer's own work to it for one turn (WithSales).
+	out.Agent.Description = ""
 	for _, part := range reply {
 		out.Rules = append(append(out.Rules, part), part.rules...)
 	}
@@ -51,7 +57,7 @@ func (p Plan) Setup(tier string, allowQuiet, personalZalo bool, reply []PromptPa
 // WithSetup records s on the run its agent starts under ctx, with the tools
 // the turn is signed with.
 func WithSetup(ctx context.Context, s Setup) context.Context {
-	return agentsession.WithSetup(ctx, s.Agent.Key, func(signedTools []string) string {
+	return agentsession.WithSetup(ctx, s.Agent.ID, s.Agent.Key, func(signedTools []string) string {
 		s := s
 		s.SignedTools = append([]string{}, signedTools...)
 		raw, err := json.Marshal(s)
@@ -63,10 +69,21 @@ func WithSetup(ctx context.Context, s Setup) context.Context {
 	})
 }
 
-// Parts are the texts of the setup: the prompt, the rules and the agent's own
-// playbooks.
+// Tools are the agent's tools the turn was signed with.
+func (s Setup) Tools() []string {
+	return slices.DeleteFunc(append([]string{}, s.Agent.Tools...), func(tool string) bool { return !slices.Contains(s.SignedTools, tool) })
+}
+
+// ReadsGuides reports whether the turn could read guides on demand.
+func (s Setup) ReadsGuides() bool { return slices.Contains(s.SignedTools, ToolReadAgentPlaybook) }
+
+// Parts are the texts of the setup: the prompt, the rules and, on a turn that
+// could read them, the agent's own playbooks.
 func (s Setup) Parts() []PromptPart {
 	out := append([]PromptPart{{Key: "agent", Title: "Prompt của agent", Source: "agent", Text: s.Prompt}}, s.Rules...)
+	if !s.ReadsGuides() {
+		return out
+	}
 	books := s.Agent.Options.Playbooks
 	for _, key := range slices.Sorted(maps.Keys(books)) {
 		out = append(out, PromptPart{Key: "playbook:" + key, Title: books[key].Description, Source: "guide", Tools: books[key].Tools, Text: books[key].Content})
