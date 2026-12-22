@@ -75,7 +75,8 @@ export interface LabelsReport {
   }
 }
 
-const labelSourceKey = (tenantId: string) => `cqa.labelSource.${tenantId}`
+const labelSourcePrefix = 'cqa.labelSource.'
+const labelSourceKey = (tenantId: string) => `${labelSourcePrefix}${tenantId}`
 
 // A member's own choice lasts for the browser tab only. A new visit opens the
 // company's source again, so everyone starts from the same view.
@@ -91,6 +92,17 @@ export function readChosenLabelSource(tenantId: string): LabelSource | null {
 export function rememberChosenLabelSource(tenantId: string, value: LabelSource): void {
   try {
     sessionStorage.setItem(labelSourceKey(tenantId), value)
+  } catch {
+    // Ignore storage unavailability
+  }
+}
+
+/** The next person to sign in on this tab must not inherit the choice. */
+export function forgetChosenLabelSources(): void {
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith(labelSourcePrefix)) sessionStorage.removeItem(key)
+    }
   } catch {
     // Ignore storage unavailability
   }

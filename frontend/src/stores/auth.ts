@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { PERMISSION_GROUPS } from '../utils/memberPermissions'
+import { forgetChosenLabelSources } from '../utils/meta-labels'
 import api from '../api'
 import axios from 'axios'
 
@@ -79,6 +80,7 @@ export const useAuthStore = defineStore('auth', () => {
     accessToken.value = token
     localStorage.setItem('cqa_access_token', token)
     sessionStorage.removeItem(skipFacebookAutoLoginKey)
+    forgetChosenLabelSources()
     // Refresh token is now set as HttpOnly cookie by backend
     await fetchProfile()
   }
@@ -87,6 +89,7 @@ export const useAuthStore = defineStore('auth', () => {
     const { data } = await api.post('/auth/register', { name, email, password })
     accessToken.value = data.access_token
     localStorage.setItem('cqa_access_token', data.access_token)
+    forgetChosenLabelSources()
     await fetchProfile()
   }
 
