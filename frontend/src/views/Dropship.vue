@@ -35,7 +35,7 @@
       <v-tab v-if="isAdmin" value="connections" prepend-icon="mdi-connection">{{ t('dropship_connections_tab') }}</v-tab>
     </v-tabs>
 
-    <v-window v-model="tab" class="dropship-window">
+    <v-window v-model="tab">
       <v-window-item v-if="canWrite" value="create">
         <v-alert v-if="!groups.length && !loading" type="info" variant="tonal" class="mb-4">
           {{ t('dropship_no_groups') }}
@@ -1859,12 +1859,6 @@ watch([pendingDraft, loading, connections], async () => {
 .dropship-page {
   max-width: 1440px;
   margin: 0 auto;
-}
-
-/* Clip, not hide: the window still hides a sliding tab, but is no scroll
-   container, so the board's map can stay in view while the list scrolls. */
-.dropship-window {
-  overflow: clip;
 }
 
 .board-search {
