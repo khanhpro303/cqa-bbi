@@ -1,31 +1,51 @@
 <template>
   <div>
-    <div class="d-flex align-center justify-space-between mb-6">
-      <h1 class="text-h5 font-weight-bold">{{ $t('tenants') }}</h1>
+    <header class="tenants-head">
+      <div class="tenants-head__text">
+        <h1 class="text-h5 font-weight-bold">{{ $t('manage_tenants') }}</h1>
+        <p v-if="tenantStore.tenants.length" class="text-body-2 text-medium-emphasis">{{ $t('tenants_hint') }}</p>
+      </div>
+      <v-text-field
+        v-if="tenantStore.tenants.length > SEARCH_FROM"
+        v-model="search"
+        class="tenants-head__search"
+        :label="$t('tenant_search')"
+        prepend-inner-icon="mdi-magnify"
+        density="compact"
+        bg-color="surface"
+        clearable
+        hide-details
+      />
       <v-btn v-if="isAdmin()" color="primary" prepend-icon="mdi-plus" @click="showDialog = true">{{ $t('create_tenant') }}</v-btn>
+    </header>
+
+    <v-alert v-if="loadFailed" type="error" variant="tonal" class="mb-4">
+      {{ $t('tenants_load_failed') }}
+      <template #append>
+        <v-btn variant="text" size="small" @click="load">{{ $t('retry') }}</v-btn>
+      </template>
+    </v-alert>
+
+    <div v-if="tenantStore.tenants.length" class="tenants-grid" :class="`tenants-grid--${cardSize}`">
+      <TenantCard
+        v-for="{ tenant, order } in shownTenants"
+        :key="tenant.id"
+        :tenant="tenant"
+        :order="order"
+        :size="cardSize"
+        :can-delete="isAdmin()"
+        @delete="confirmDelete(tenant)"
+      />
     </div>
-    <v-row>
-      <v-col v-for="tenant in tenantStore.tenants" :key="tenant.id" cols="12" sm="6" md="4">
-        <v-card class="pa-4 cursor-pointer" hover @click="selectTenant(tenant)">
-          <div class="d-flex align-center">
-            <v-card-title class="flex-grow-1 pa-0 text-truncate" style="min-width: 0">{{ tenant.name }}</v-card-title>
-            <v-btn v-if="isAdmin()" icon="mdi-delete" size="x-small" variant="text" color="error" class="flex-shrink-0" @click.stop="confirmDelete(tenant)" />
-          </div>
-          <v-card-subtitle class="pl-0 text-truncate">{{ tenant.slug }}</v-card-subtitle>
-          <v-card-text class="d-flex ga-4">
-            <v-chip size="small" color="primary" variant="tonal">
-              {{ $t('channels_count', { count: tenant.channels_count || 0 }) }}
-            </v-chip>
-            <v-chip size="small" color="secondary" variant="tonal">
-              {{ $t('jobs_count', { count: tenant.jobs_count || 0 }) }}
-            </v-chip>
-          </v-card-text>
-        </v-card>
-      </v-col>
-    </v-row>
-    <div v-if="!tenantStore.tenants.length" class="text-center text-grey mt-12">
-      {{ $t('no_data') }}
+    <div v-else-if="loading" class="tenants-skeleton" role="status" :aria-label="$t('loading')" />
+    <div v-else-if="!loadFailed" class="tenants-empty">
+      <v-icon size="56" color="primary" aria-hidden="true">mdi-domain</v-icon>
+      <h2 class="text-h6 font-weight-bold">{{ $t('tenants_empty_title') }}</h2>
+      <p class="text-body-2 text-medium-emphasis">{{ $t(isAdmin() ? 'tenants_empty_admin' : 'tenants_empty_member') }}</p>
     </div>
+    <p v-if="tenantStore.tenants.length && !shownTenants.length" class="text-center text-medium-emphasis mt-8">
+      {{ $t('tenant_search_empty', { query: search }) }}
+    </p>
 
     <!-- Create Tenant Dialog -->
     <v-dialog v-model="showDialog" max-width="500">
@@ -79,12 +99,11 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import TenantCard from '../components/tenants/TenantCard.vue'
 import { useTenantStore } from '../stores/tenants'
 import { useAuthStore } from '../stores/auth'
 
-const router = useRouter()
 const tenantStore = useTenantStore()
 const authStore = useAuthStore()
 const isAdmin = () => authStore.user?.is_admin === true
@@ -97,23 +116,50 @@ const snackbar = ref(false)
 const snackbarText = ref('')
 const snackbarColor = ref('success')
 
+// Lowercase without Vietnamese diacritics
+function plainText(text: string) {
+  return text.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd')
+}
+
 // Auto-generate slug from name
 watch(() => form.value.name, (name) => {
-  form.value.slug = name
-    .toLowerCase()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '') // remove diacritics
-    .replace(/đ/g, 'd').replace(/Đ/g, 'd')
+  form.value.slug = plainText(name)
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '')
 })
 
-onMounted(() => {
-  tenantStore.fetchTenants()
+const SEARCH_FROM = 6
+const search = ref<string | null>('')
+const loading = ref(true)
+const loadFailed = ref(false)
+
+// The fewer companies, the more room each one gets.
+const cardSize = computed(() => {
+  const count = tenantStore.tenants.length
+  return count === 1 ? 'hero' : count === 2 ? 'large' : 'regular'
 })
 
-function selectTenant(tenant: { id: string }) {
-  router.push(`/${tenant.id}`)
+// `order` is the place in the full list, so searching never changes a card's photo.
+const shownTenants = computed(() => {
+  const query = plainText(search.value || '')
+  return tenantStore.tenants
+    .map((tenant, order) => ({ tenant, order }))
+    .filter(({ tenant }) => plainText(`${tenant.name} ${tenant.slug}`).includes(query))
+})
+
+async function load() {
+  loading.value = true
+  loadFailed.value = false
+  try {
+    await tenantStore.fetchTenants()
+  } catch {
+    loadFailed.value = true
+  } finally {
+    loading.value = false
+  }
 }
+
+onMounted(load)
 
 const deleteDialog = ref(false)
 const deleting = ref(false)
@@ -133,11 +179,6 @@ async function doDelete() {
     snackbarColor.value = 'success'
     snackbarText.value = 'Đã xóa công ty'
     snackbar.value = true
-    if (!tenantStore.tenants.length) {
-      router.push('/tenants')
-    } else if (tenantStore.currentTenant) {
-      router.push(`/${tenantStore.currentTenant.id}`)
-    }
   } catch (e: any) {
     snackbarColor.value = 'error'
     snackbarText.value = e?.response?.data?.error || 'Lỗi xóa công ty'
@@ -169,3 +210,49 @@ async function createTenant() {
   }
 }
 </script>
+
+<style scoped>
+.tenants-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  margin-bottom: 24px;
+}
+.tenants-head__text { flex: 1 1 220px; min-width: 0; }
+.tenants-head__text :is(h1, p),
+.tenants-empty :is(h2, p) { margin-block: 0; }
+.tenants-head__text p,
+.tenants-empty p { margin-top: 4px; }
+.tenants-empty h2 { margin-top: 16px; }
+.tenants-head__search { flex: 0 1 260px; }
+
+.tenants-grid { display: grid; gap: 24px; }
+.tenants-grid--large { grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); }
+.tenants-grid--regular { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
+
+.tenants-skeleton {
+  height: clamp(300px, calc(100dvh - 180px), 760px);
+  border-radius: 20px;
+  background: rgba(var(--v-theme-on-surface), 0.06);
+  animation: tenants-pulse 1.4s ease-in-out infinite alternate;
+}
+@keyframes tenants-pulse { to { opacity: 0.5; } }
+
+.tenants-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(48px, 12vh, 120px) 24px;
+  text-align: center;
+}
+
+@media (max-width: 599px) {
+  .tenants-head { margin-bottom: 16px; }
+  .tenants-head__search { flex: 1 1 100%; order: 3; }
+  .tenants-grid { gap: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tenants-skeleton { animation: none; }
+}
+</style>

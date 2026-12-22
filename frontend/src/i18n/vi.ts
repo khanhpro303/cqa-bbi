@@ -187,6 +187,16 @@ export default {
   tenant_slug: 'Mã công ty',
   channels_count: '{count} kênh',
   jobs_count: '{count} công việc',
+  tenants_hint: 'Chọn công ty để vào làm việc.',
+  tenant_open: 'Vào làm việc',
+  tenant_more: 'Tuỳ chọn cho {name}',
+  tenant_delete: 'Xóa công ty',
+  tenant_search: 'Tìm công ty',
+  tenant_search_empty: 'Không có công ty nào khớp với "{query}".',
+  tenants_empty_title: 'Chưa có công ty nào',
+  tenants_empty_admin: 'Thêm công ty đầu tiên để kết nối kênh chat và giao việc cho AI.',
+  tenants_empty_member: 'Bạn chưa được thêm vào công ty nào. Hãy nhờ quản trị viên thêm bạn.',
+  tenants_load_failed: 'Không tải được danh sách công ty.',
 
   // Channels
   channels: 'Kênh chat',

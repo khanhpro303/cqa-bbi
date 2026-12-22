@@ -188,6 +188,16 @@ export default {
   tenant_slug: 'Company Code',
   channels_count: '{count} channels',
   jobs_count: '{count} jobs',
+  tenants_hint: 'Choose a company to start working.',
+  tenant_open: 'Open',
+  tenant_more: 'Options for {name}',
+  tenant_delete: 'Delete company',
+  tenant_search: 'Search companies',
+  tenant_search_empty: 'No company matches "{query}".',
+  tenants_empty_title: 'No companies yet',
+  tenants_empty_admin: 'Add your first company to connect chat channels and put AI to work.',
+  tenants_empty_member: 'You are not in any company yet. Ask an admin to add you.',
+  tenants_load_failed: 'Could not load the company list.',
 
   // Channels
   channels: 'Channels',

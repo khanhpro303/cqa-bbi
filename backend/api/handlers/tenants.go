@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -31,6 +32,9 @@ type TenantResponse struct {
 	Slug          string `json:"slug"`
 	ChannelsCount int64  `json:"channels_count"`
 	JobsCount     int64  `json:"jobs_count"`
+	// BannerOffsets is the tenant's saved banner crop, a JSON array of
+	// percentages. Only the tenant list carries it; empty when never customized.
+	BannerOffsets string `json:"banner_offsets,omitempty"`
 }
 
 var slugRegex = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*[a-z0-9]$`)
@@ -57,6 +61,18 @@ func ListTenants(c *gin.Context) {
 	var tenants []models.Tenant
 	db.DB.Where("id IN ?", tenantIDs).Find(&tenants)
 
+	// The company cards crop the banners the way each tenant's dashboard does.
+	var bannerSettings []models.AppSetting
+	if err := db.DB.Select("tenant_id", "value_plain").
+		Where("tenant_id IN ? AND setting_key = ?", tenantIDs, "banner_offsets").
+		Find(&bannerSettings).Error; err != nil {
+		log.Printf("list tenants: banner offsets unavailable: %v", err)
+	}
+	bannerOffsets := make(map[string]string, len(bannerSettings))
+	for _, s := range bannerSettings {
+		bannerOffsets[s.TenantID] = s.ValuePlain
+	}
+
 	results := make([]TenantResponse, len(tenants))
 	for i, t := range tenants {
 		var channelsCount, jobsCount int64
@@ -68,6 +84,7 @@ func ListTenants(c *gin.Context) {
 			Slug:          t.Slug,
 			ChannelsCount: channelsCount,
 			JobsCount:     jobsCount,
+			BannerOffsets: bannerOffsets[t.ID],
 		}
 	}
 

@@ -65,9 +65,12 @@ import { ref, computed, reactive, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 import api from '../../api'
 import { writeCachedBannerOffsets } from './dashboardCache'
-import doiNguG20 from '../../assets/banners/doi-ngu-g20.jpg'
-import doiNguBbi from '../../assets/banners/doi-ngu-bbi.jpg'
-import khoArthur from '../../assets/banners/kho-arthur.jpg'
+import {
+  banners,
+  clampBannerOffset as clamp,
+  DEFAULT_BANNER_OFFSET as DEFAULT_OFFSET,
+  parseBannerOffsets as parseOffsets,
+} from './banners'
 
 // Shared banner: the crop mask stays fixed (object-fit cover); only the vertical
 // focal point (objectPosition Y, 0-100%) is adjustable. Admins double-click + drag
@@ -90,13 +93,6 @@ const emit = defineEmits<{
   'update:offsets': [value: string]
 }>()
 
-const banners = [
-  { src: doiNguBbi, alt: 'Đội ngũ BBI' },
-  { src: doiNguG20, alt: 'Đội ngũ G20' },
-  { src: khoArthur, alt: 'Kho Arthur' },
-]
-
-const DEFAULT_OFFSET = 50
 const DRAG_SENSITIVITY = 0.4 // % of object-position per pixel dragged
 
 const slide = ref(0)
@@ -117,29 +113,6 @@ const offsets = reactive<number[]>(parseOffsets(props.offsets))
 
 const { smAndDown } = useDisplay()
 const bannerHeight = computed(() => (smAndDown.value ? 160 : 220))
-
-function clamp(value: number): number {
-  return Math.min(100, Math.max(0, value))
-}
-
-function parseOffsets(raw?: string | null): number[] {
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw)
-      if (Array.isArray(parsed)) {
-        return banners.map((_, i) => {
-          const val = parsed[i]
-          if (val === null || val === undefined || val === '') return DEFAULT_OFFSET
-          const num = Number(val)
-          return Number.isFinite(num) ? clamp(num) : DEFAULT_OFFSET
-        })
-      }
-    } catch {
-      // ignore malformed value, fall back to defaults
-    }
-  }
-  return banners.map(() => DEFAULT_OFFSET)
-}
 
 // Re-sync if the parent loads the dashboard payload after mount.
 watch(

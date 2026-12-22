@@ -2,12 +2,14 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import api from '../api'
 
-interface Tenant {
+export interface Tenant {
   id: string
   name: string
   slug: string
   channels_count?: number
   jobs_count?: number
+  /** Saved banner crop: JSON array of percentages, e.g. "[50,30,70]". */
+  banner_offsets?: string
 }
 
 export const useTenantStore = defineStore('tenants', () => {
