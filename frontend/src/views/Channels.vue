@@ -129,7 +129,7 @@
                       @update:model-value="(v: any) => toggleAutoReply(ch, !!v)"
                     />
                   </span>
-                  <span class="text-caption font-weight-medium text-no-wrap" :class="(ch.auto_reply_enabled && chatbotActive) ? 'text-success' : 'text-grey'">
+                  <span class="channel-bot__state text-caption font-weight-medium text-no-wrap" :class="(ch.auto_reply_enabled && chatbotActive) ? 'text-success' : 'text-grey'">
                     {{ (ch.auto_reply_enabled && chatbotActive) ? $t('chatbot_status_on') : $t('chatbot_status_off') }}
                   </span>
                   <span v-if="chatbotStatusError" class="d-inline-flex" @click.stop>
@@ -861,7 +861,7 @@ const syncIntervalOptions = computed(() => [
 }
 
 .bot-mode-row__status {
-  gap: 6px;
+  gap: 12px;
   flex-shrink: 0;
 }
 
@@ -872,10 +872,12 @@ const syncIntervalOptions = computed(() => [
   display: grid;
   align-items: center;
   column-gap: 12px;
-  padding: 8px 16px;
+  padding: 12px 16px;
 }
 .channel-view--list .channel-card {
-  grid-template: "avatar name name status" "bot bot bot bot" "sync sync sync sync" "count count actions actions" / 32px minmax(0, 1fr) auto 52px;
+  --action-size: 36px;
+  --action-gap: 8px;
+  grid-template: "avatar name status" "bot bot bot" "sync sync sync" "count count count" "actions actions actions" / 32px minmax(0, 1fr) 52px;
   row-gap: 8px;
 }
 .channel-columns { display: none; }
@@ -891,7 +893,7 @@ const syncIntervalOptions = computed(() => [
   overflow: hidden;
   padding: 0;
 }
-.channel-view--list .channel-count { grid-area: count; text-align: start; white-space: nowrap; }
+.channel-view--list .channel-count { grid-area: count; display: flex; align-items: baseline; gap: 4px; white-space: nowrap; }
 .channel-view--list .channel-active { grid-area: status; }
 .channel-view--list .channel-bot { grid-area: bot; }
 .channel-view--list .channel-sync { grid-area: sync; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
@@ -907,9 +909,19 @@ const syncIntervalOptions = computed(() => [
 
 /* Row actions keep their names for screen readers and show them on hover. */
 .channel-view--list .channel-details { justify-self: end; margin: 0; }
-.channel-view--list .channel-actions { justify-self: end; flex-wrap: nowrap; gap: 0; margin-inline-end: 36px; }
+.channel-view--list .channel-actions {
+  justify-self: end;
+  flex-wrap: nowrap;
+  gap: var(--action-gap);
+  margin-inline-end: calc(var(--action-size) + var(--action-gap)); /* room for the details arrow */
+}
 .channel-view--list .channel-details,
-.channel-view--list .channel-actions :deep(.v-btn) { min-width: 36px; padding-inline: 0; }
+.channel-view--list .channel-actions :deep(.v-btn) {
+  width: var(--action-size);
+  min-width: var(--action-size);
+  height: var(--action-size);
+  padding-inline: 0;
+}
 .channel-view--list .channel-details :deep(.v-btn__append),
 .channel-view--list .channel-actions :deep(.v-btn__prepend) { margin-inline: 0; }
 .channel-view--list .channel-details :deep(.v-btn__content),
@@ -922,25 +934,19 @@ const syncIntervalOptions = computed(() => [
   white-space: nowrap;
 }
 
-/* Too narrow for the count and six actions side by side. */
-@container channel-view (max-width: 335px) {
+@container channel-view (min-width: 760px) {
   .channel-view--list .channel-card {
-    grid-template: "avatar name status" "bot bot bot" "sync sync sync" "count count count" "actions actions actions" / 32px minmax(0, 1fr) 52px;
+    --action-size: 32px;
+    column-gap: 20px;
+    grid-template: "avatar name count status actions" ". bot bot sync sync" / 32px minmax(0, 1fr) 148px 52px 232px;
   }
-  .channel-view--list .channel-count { display: flex; align-items: baseline; gap: 4px; }
-}
-
-@container channel-view (min-width: 640px) {
-  .channel-view--list .channel-card {
-    grid-template: "avatar name count status actions" ". bot bot sync sync" / 32px minmax(0, 1fr) 148px 56px 216px;
-  }
-  .channel-view--list .channel-count { display: flex; align-items: baseline; gap: 4px; }
 }
 
 @container channel-view (min-width: 1080px) {
   .channel-view--list .channel-card,
   .channel-columns {
-    grid-template: "avatar name count status bot sync actions" / 32px minmax(0, 1fr) 72px 60px 292px 146px 216px;
+    grid-template: "avatar name count status bot sync actions" / 32px minmax(0, 1fr) 64px 60px 212px 146px 232px;
+    column-gap: 24px;
   }
   .channel-columns { display: grid; padding-block: 0; }
   .channel-columns__name { grid-column: avatar / name; }
@@ -952,6 +958,7 @@ const syncIntervalOptions = computed(() => [
   .channel-columns__actions { grid-area: actions; text-align: end; }
   .channel-view--list .channel-count { justify-content: flex-end; }
   .channel-view--list .channel-count__unit,
+  .channel-view--list .channel-bot__state,
   .channel-view--list .channel-bot .channel-label,
   .channel-view--list .channel-sync .channel-label { display: none; }
 }
