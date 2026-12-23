@@ -33,6 +33,19 @@
         data-testid="artifact-html"
       />
 
+      <!-- Word file: the same closed frame -->
+      <iframe
+        v-else-if="preview.kind === 'docx'"
+        class="av-frame"
+        sandbox="allow-popups"
+        referrerpolicy="no-referrer"
+        :title="preview.name"
+        :srcdoc="docxDoc"
+        data-testid="artifact-docx"
+      />
+
+      <PdfPages v-else-if="preview.kind === 'pdf' && file" :blob="file" />
+
       <!-- Sheets -->
       <div v-else-if="preview.kind === 'table'" class="av-tables" data-testid="artifact-table">
         <v-tabs v-if="tables.length > 1" v-model="sheet" density="compact" color="primary" show-arrows class="av-sheets">
@@ -66,16 +79,18 @@
 
       <div v-else class="av-state text-medium-emphasis" data-testid="artifact-binary">
         <v-icon size="40" class="mb-2">mdi-file-outline</v-icon>
-        <div>{{ $t('art_no_preview') }}</div>
+        <div>{{ $t(preview.too_large ? 'art_too_large' : 'art_no_preview') }}</div>
       </div>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import type { ArtifactRef } from '../../stores/artifactPanel'
 import { framedHTML, loadBlob, loadPreview, renderMarkdown, type ArtifactPreview } from './artifactKinds'
+
+const PdfPages = defineAsyncComponent(() => import('./PdfPages.vue'))
 
 const props = defineProps<{ artifact: ArtifactRef, source?: boolean }>()
 const emit = defineEmits<{ (e: 'loaded', preview: ArtifactPreview): void }>()
@@ -85,6 +100,9 @@ const loading = ref(false)
 const error = ref(false)
 const sheet = ref(0)
 const imageURL = ref('')
+// The file itself, for the kinds drawn here (pdf).
+const file = shallowRef<Blob | null>(null)
+const docxDoc = ref('')
 let request = 0
 
 const hasSource = computed(() => preview.value?.kind === 'markdown' || preview.value?.kind === 'html')
@@ -109,14 +127,22 @@ async function load() {
   error.value = false
   preview.value = null
   sheet.value = 0
+  file.value = null
+  docxDoc.value = ''
   dropImage()
   try {
     const data = await loadPreview(props.artifact)
     if (id !== request) return
-    if (data.kind === 'image') {
+    if (data.kind === 'image' || data.kind === 'pdf' || data.kind === 'docx') {
       const blob = await loadBlob(props.artifact)
       if (id !== request) return
-      imageURL.value = URL.createObjectURL(blob)
+      if (data.kind === 'image') imageURL.value = URL.createObjectURL(blob)
+      else if (data.kind === 'pdf') file.value = blob
+      else {
+        const html = await import('./docx').then(m => m.docxHTML(blob))
+        if (id !== request) return
+        docxDoc.value = framedHTML(html)
+      }
     }
     preview.value = data
     emit('loaded', data)

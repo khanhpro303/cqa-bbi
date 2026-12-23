@@ -1,5 +1,5 @@
-// Strings for the artifact panel: files an AI agent made (sheets, reports),
-// opened beside the page.
+// Strings for the artifact panel: files an AI agent made (sheets, reports)
+// and attachments of messages, opened beside the page.
 export default {
   art_section: 'Artifacts',
   art_open: 'Open',
@@ -13,12 +13,16 @@ export default {
   art_collapse: 'Shrink',
   art_close: 'Close',
   art_resize: 'Drag to resize',
-  art_load_failed: 'Could not open the artifact.',
+  art_load_failed: 'Could not open the file.',
   art_retry: 'Retry',
   art_truncated: 'Long file: showing the beginning. Download it to see all.',
   art_empty_table: 'The table has no rows.',
   art_rows: '{shown} / {total} rows',
   art_no_preview: 'This kind of file has no preview. Download it to open.',
+  art_too_large: 'This file is too large to preview. Download it to open.',
+  art_pdf_locked: 'This PDF has a password. Download it to open.',
+  art_pdf_failed: 'Could not read this PDF. Download it to open.',
+  art_open_large: 'Open larger',
   art_kind_markdown: 'Document',
   art_kind_text: 'Text',
   art_kind_code: 'JSON',
@@ -27,5 +31,7 @@ export default {
   art_kind_csv: 'CSV table',
   art_kind_html: 'HTML report',
   art_kind_image: 'Image',
+  art_kind_pdf: 'PDF',
+  art_kind_docx: 'Word document',
   art_kind_binary: 'File',
 }

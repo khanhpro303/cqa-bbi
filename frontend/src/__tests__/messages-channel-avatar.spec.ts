@@ -36,6 +36,9 @@ vi.mock('../components/MessengerJourneyPanel.vue', () => ({
   default: defineComponent({ setup: () => () => null }),
 }))
 
+// Shows what opens the menu, not the menu.
+const MenuStub = defineComponent({ setup: (_, { slots }) => () => slots.activator?.({ props: {} }) })
+
 const Container = defineComponent({
   setup: (_, { slots, attrs }) => () => h('div', attrs, slots.default?.()),
 })
@@ -144,6 +147,7 @@ function mountMessages(channels: Channel[], conversations: Conversation[], messa
         VExpandTransition: Container,
         VSpacer: HiddenStub,
         VDialog: HiddenStub,
+        VMenu: MenuStub,
         VTabs: HiddenStub,
         VTab: HiddenStub,
         VProgressCircular: HiddenStub,
@@ -466,7 +470,7 @@ describe('Messages channel placeholders and avatars', () => {
     }
   })
 
-  it('renders the saved photo and downloads a stored file by its original name', async () => {
+  it('renders the saved photo and downloads a stored file without a preview by its original name', async () => {
     const photo = new Blob(['photo'], { type: 'image/jpeg' })
     const file = new Blob(['file'])
     const fetch = vi.fn().mockResolvedValue({ ok: true, blob: async () => photo })
@@ -481,7 +485,7 @@ describe('Messages channel placeholders and avatars', () => {
     const sentAt = '2026-11-27T08:00:00Z'
     const originalImageUrl = 'https://photo-stal-33.zdn.vn/gr/jpg/example.jpg'
     const localImagePath = 'tenant-1/conv-1/personal-zalo/photo.jpg'
-    const fileName = 'Báo giá.pdf'
+    const fileName = 'Báo giá.rar'
     const wrapper = mountMessages([], [{
       id: 'conv-1',
       channel_id: 'ch-pz',

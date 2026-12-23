@@ -1,12 +1,13 @@
-// How the artifact panel names, fetches and renders an agent's artifacts.
-// The server reads every artifact into one of these preview kinds (package
-// artifactview), so a new store of agent files needs no new renderer.
+// How the artifact panel names, fetches and renders a file: an agent's
+// artifact or an attachment of a message. The server reads every file into
+// one of these preview kinds (package artifactview), so a new store of files
+// needs no new renderer.
 import { marked } from 'marked'
 import DOMPurify, { type DOMPurify as Purifier } from 'dompurify'
 import api from '../../api'
 import type { ArtifactRef } from '../../stores/artifactPanel'
 
-export type ArtifactKind = 'markdown' | 'text' | 'code' | 'table' | 'html' | 'image' | 'binary'
+export type ArtifactKind = 'markdown' | 'text' | 'code' | 'table' | 'html' | 'image' | 'pdf' | 'docx' | 'binary'
 
 export interface ArtifactTable {
   name?: string
@@ -24,6 +25,7 @@ export interface ArtifactPreview {
   text?: string
   tables?: ArtifactTable[]
   truncated?: boolean
+  too_large?: boolean
 }
 
 // kindOf mirrors the server's artifactview.KindOf, for icons before the
@@ -34,6 +36,8 @@ export function kindOf(name: string, contentType = ''): ArtifactKind {
   const ext = dot >= 0 ? name.slice(dot).toLowerCase() : ''
   if (media === 'text/markdown' || ext === '.md' || ext === '.markdown') return 'markdown'
   if (media === 'text/csv' || ext === '.csv' || ext === '.xlsx' || media.includes('spreadsheetml')) return 'table'
+  if (media.includes('wordprocessingml.document') || ext === '.docx') return 'docx'
+  if (media === 'application/pdf' || ext === '.pdf') return 'pdf'
   if (media === 'text/html' || ext === '.html' || ext === '.htm') return 'html'
   if (media === 'application/json' || ext === '.json') return 'code'
   if (media.startsWith('image/') || ['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext)) return 'image'
@@ -48,6 +52,8 @@ const icons: Record<ArtifactKind, string> = {
   table: 'mdi-table-large',
   html: 'mdi-file-chart-outline',
   image: 'mdi-file-image-outline',
+  pdf: 'mdi-file-pdf-box',
+  docx: 'mdi-file-word-outline',
   binary: 'mdi-file-outline',
 }
 
@@ -107,6 +113,17 @@ export function safeHref(href: string): boolean {
     }
     return dec !== '.' && dec !== '..' && !/[/\\]/.test(dec)
   })
+}
+
+// A stored attachment of a message as an artifact. localPath is
+// {tenant}/{conversation}/…/{file}; the server serves it to people who may
+// read messages. Null for a path of another shape or a kind with no preview.
+export function artifactOfMessageFile(name: string, localPath = ''): ArtifactRef | null {
+  const segments = localPath.split('/')
+  if (segments.length < 3 || segments.some(s => !s || s === '.' || s === '..')) return null
+  if (kindOf(name) === 'binary') return null
+  const [tenantId, ...rest] = segments
+  return { id: localPath, name, tenantId, href: `/message-files/${rest.map(encodeURIComponent).join('/')}` }
 }
 
 // A session step of kind "artifact" carries the artifact in its input.
