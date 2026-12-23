@@ -102,7 +102,7 @@ func sendStaffImage(ctx context.Context, cfg *config.Config, channel models.Chan
 func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, kind string, part groupNotice, verifyRoster bool) (sendErr error) {
 	defer func() {
 		if sendErr != nil {
-			log.Printf("[personal-zalo] %s not sent: channel=%s recipient=%s: %s", kind, channel.ID, recipient, logReason(sendErr))
+			log.Printf("[personal-zalo] %s not sent: channel=%s recipient=%s: %s", kind, channel.ID, recipient, LogReason(sendErr))
 		}
 	}()
 	if channel.ChannelType != "personal_zalo_import" || !channel.IsActive || channel.TenantID == "" || channel.ID == "" ||
@@ -253,8 +253,9 @@ func onChannel(channel models.Channel, err error) error {
 	return err
 }
 
-// logReason leaves the names of group members out of the log.
-func logReason(err error) string {
+// LogReason is err for a server log: the names of group members stay in the
+// app, where the person who set up the notice needs them.
+func LogReason(err error) string {
 	var unverified *UnverifiedMembersError
 	if errors.As(err, &unverified) {
 		return fmt.Sprintf("group has %d unverified members", unverified.Total)

@@ -415,7 +415,7 @@ func recordAIFailureLog(ctx context.Context, tenantID, channelType, recipient, b
 	}
 	if sendErr != nil {
 		entry.Status, entry.ErrorMessage = "failed", sendErr.Error()
-		log.Printf("[ai-failure] alert to %s %s failed: %v", channelType, recipient, sendErr)
+		log.Printf("[ai-failure] alert to %s %s failed: %s", channelType, recipient, personalzaloalerts.LogReason(sendErr))
 	}
 	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()

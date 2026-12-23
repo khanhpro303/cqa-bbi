@@ -170,7 +170,7 @@ func TestNoticeRefusalTellsAPersonWhatToDo(t *testing.T) {
 }
 
 func TestNoticeLogOmitsMemberNames(t *testing.T) {
-	got := logReason(onChannel(models.Channel{Name: "Bibiai"}, &UnverifiedMembersError{Total: 2, Names: []string{"Anh Tư"}}))
+	got := LogReason(onChannel(models.Channel{Name: "Bibiai"}, &UnverifiedMembersError{Total: 2, Names: []string{"Anh Tư"}}))
 	if strings.Contains(got, "Anh Tư") || !strings.Contains(got, "2 unverified") {
 		t.Fatalf("log reason = %q", got)
 	}
