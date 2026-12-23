@@ -158,8 +158,9 @@ func (known mentionNames) longestFirst() []string {
 	return names
 }
 
-// find matches "@name" in text. A shared name, and a one-word name that may be
-// the start of a longer one, stay plain text: no badge beats a wrong one.
+// find matches "@name" in text. A shared name stays plain text, and so does one
+// that may be the start of a longer name ("Sales Admin" in "@Sales Admin 2", or
+// a single word before a capital): no badge beats a wrong one.
 func (known mentionNames) find(text string, names []string) []mentionRef {
 	var found []mentionRef
 	for offset := 0; ; {
@@ -178,7 +179,8 @@ func (known mentionNames) find(text string, names []string) []mentionRef {
 				continue
 			}
 			follow, _ := utf8.DecodeRuneInString(strings.TrimLeft(rest, " "))
-			longer := !strings.Contains(name, " ") && strings.HasPrefix(rest, " ") && (unicode.IsUpper(follow) || follow == '-')
+			longer := strings.HasPrefix(rest, " ") && (unicode.IsDigit(follow) ||
+				(!strings.Contains(name, " ") && (unicode.IsUpper(follow) || follow == '-')))
 			if known[name] != "" && !longer {
 				found = append(found, mentionRef{UserID: known[name], Tag: "@" + name})
 				offset += len(name)

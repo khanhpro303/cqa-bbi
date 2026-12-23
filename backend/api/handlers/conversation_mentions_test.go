@@ -27,6 +27,7 @@ func TestConversationMentionRefsPreferStoredIDsAndMatchOlderMessagesByName(t *te
 		message("email", "gửi a@Cao Trinh", "{}"),
 		message("longer-word", "@Cao Trinhh ơi", "{}"),
 		message("longer-name", "@Cao Minh ơi", "{}"),
+		message("numbered", "@Cao Trinh 2 ơi", "{}"),
 		message("one-word", "@Cao xem đơn", "{}"),
 		message("end", "xong @Cao", "{}"),
 	}, roster)
