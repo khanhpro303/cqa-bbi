@@ -28,7 +28,7 @@
 
     <div v-if="tenantStore.tenants.length" class="tenants-grid" :class="`tenants-grid--${cardSize}`">
       <TenantCard
-        v-for="{ tenant, order } in shownTenants"
+        v-for="(tenant, order) in shownTenants"
         :key="tenant.id"
         :tenant="tenant"
         :order="order"
@@ -55,7 +55,6 @@
       :tenant-id="editingBanners.id"
       :tenant-name="editingBanners.name"
       :images="editingBanners.banners || []"
-      :offsets="editingBanners.banner_offsets"
       @update:model-value="editingBannersId = ''"
       @update:images="saveBanners"
     />
@@ -156,12 +155,9 @@ const cardSize = computed(() => {
   return count === 1 ? 'hero' : count === 2 ? 'large' : 'regular'
 })
 
-// `order` is the place in the full list, so searching never changes a card's photo.
 const shownTenants = computed(() => {
   const query = plainText(search.value || '')
-  return tenantStore.tenants
-    .map((tenant, order) => ({ tenant, order }))
-    .filter(({ tenant }) => plainText(`${tenant.name} ${tenant.slug}`).includes(query))
+  return tenantStore.tenants.filter(tenant => plainText(`${tenant.name} ${tenant.slug}`).includes(query))
 })
 
 const editingBannersId = ref('')

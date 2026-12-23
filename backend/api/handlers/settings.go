@@ -114,7 +114,7 @@ func GetSettings(c *gin.Context) {
 
 func settingReadScope(key string) (scope string, secret bool) {
 	switch key {
-	case "exchange_rate_vnd", "app_url", "onboarding_dismissed", "banner_offsets",
+	case "exchange_rate_vnd", "app_url", "onboarding_dismissed",
 		"timezone", "language", "date_format", "notification_enabled", "sync_interval":
 		return models.PermSettings, false
 	case agentswitch.SettingKey,
@@ -957,7 +957,6 @@ var allowedSettingKeys = map[string]string{
 	"date_format":          models.PermSettings,
 	"notification_enabled": models.PermSettings,
 	"sync_interval":        models.PermSettings,
-	"banner_offsets":       models.PermSettings,
 	"default_ai_provider":  models.PermAIConfiguration,
 	"default_ai_model":     models.PermAIConfiguration,
 	agentswitch.SettingKey: models.PermAIEngines,

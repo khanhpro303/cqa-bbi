@@ -3,7 +3,7 @@
     ref="root"
     class="tenant-card"
     :class="[`tenant-card--${size}`, { 'is-active': active }]"
-    :style="{ '--tenant-glow': `url(${cover.tiny})`, '--tenant-order': order }"
+    :style="{ '--tenant-glow': cover && `url(${cover.tiny})`, '--tenant-order': order }"
     @pointerenter="onPointerEnter"
     @pointermove="onPointerMove"
     @pointerleave="onPointerLeave"
@@ -14,15 +14,15 @@
       <div class="tenant-card__media" aria-hidden="true">
         <BannerPhoto
           v-for="(item, i) in visibleSlides"
-          :key="item.key"
+          :key="item.id"
           class="tenant-card__img"
           :class="{ 'is-shown': i === slide }"
           :slide="item"
           size="card"
           :placeholder="i === 0"
-          alt=""
-          @load="loaded.add(item.key)"
+          @load="loaded.add(item.id)"
         />
+        <BannerPlaceholder v-if="!cover" class="tenant-card__placeholder" />
       </div>
       <div class="tenant-card__light" aria-hidden="true" />
       <div class="tenant-card__scrim" aria-hidden="true" />
@@ -69,11 +69,12 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import type { Tenant } from '../../stores/tenants'
 import BannerPhoto from '../dashboard/BannerPhoto.vue'
+import BannerPlaceholder from '../dashboard/BannerPlaceholder.vue'
 import { bannerSlides } from '../dashboard/banners'
 
 const props = withDefaults(defineProps<{
   tenant: Tenant
-  /** Position in the list: picks the cover photo and staggers the entrance. */
+  /** Position in the list: staggers the entrance. */
   order?: number
   /** Fewer companies on the page means bigger cards. */
   size?: 'hero' | 'large' | 'regular'
@@ -85,16 +86,9 @@ const emit = defineEmits<{ delete: []; 'edit-banners': [] }>()
 const FIRST_SLIDE_MS = 1100
 const SLIDE_MS = 3000
 
-// The dashboard's banners, cropped as this tenant saved them. A company's own
-// first photo is its cover; companies on the default photos start on different
-// ones, so the page doesn't repeat itself.
-const slides = computed(() => {
-  const { id, banners, banner_offsets: offsets } = props.tenant
-  const all = bannerSlides(id, banners, offsets)
-  const start = banners?.length ? 0 : props.order % all.length
-  return [...all.slice(start), ...all.slice(0, start)]
-})
-const cover = computed(() => slides.value[0]!)
+// The dashboard's banners, cropped as this tenant saved them.
+const slides = computed(() => bannerSlides(props.tenant.id, props.tenant.banners))
+const cover = computed(() => slides.value[0])
 
 const hovered = ref(false)
 const focused = ref(false)
@@ -115,14 +109,14 @@ function reducedMotion() {
 function schedule(delay: number) {
   timer = setTimeout(() => {
     const next = (slide.value + 1) % slides.value.length
-    if (loaded.has(slides.value[next]!.key)) slide.value = next // never fade to a photo still downloading
+    if (loaded.has(slides.value[next]!.id)) slide.value = next // never fade to a photo still downloading
     schedule(SLIDE_MS)
   }, delay)
 }
 
 watch(active, (on) => {
   clearTimeout(timer)
-  if (on && !reducedMotion()) {
+  if (on && slides.value.length > 1 && !reducedMotion()) {
     armed.value = true
     schedule(FIRST_SLIDE_MS)
   } else {
@@ -182,7 +176,7 @@ function onFocusOut(event: FocusEvent) {
   position: absolute;
   inset: 24px 12px -14px;
   border-radius: 32px;
-  background: var(--tenant-glow) center / cover;
+  background: var(--tenant-glow, rgb(var(--v-theme-primary))) center / cover;
   filter: blur(26px) saturate(1.5);
   opacity: 0;
   transition: opacity 600ms ease;
@@ -229,6 +223,14 @@ function onFocusOut(event: FocusEvent) {
 /* The cover stays underneath, so a crossfade never shows the bare frame. */
 .tenant-card__img:first-child { opacity: 1; }
 .tenant-card.is-active .tenant-card__img.is-shown { transform: scale(1.07); }
+
+/* White on brand red, with the icon clear of the name below. */
+.tenant-card__media .tenant-card__placeholder {
+  --ink: 255, 255, 255;
+  place-items: start center;
+  padding-top: 72px;
+  background-color: color-mix(in srgb, rgb(var(--v-theme-primary)) 72%, #000);
+}
 
 .tenant-card__scrim {
   position: absolute;

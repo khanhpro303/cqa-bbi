@@ -262,7 +262,6 @@ describe('Dashboard Recent Activity layout and badges', () => {
             cost_this_month: 2,
             cost_by_day: [{ date: '2026-11-29', input_tokens: 100, output_tokens: 50, total_cost: 1 }],
             exchange_rate: 26000,
-            banner_offsets: '[50,50,50]',
             qc_alerts: qcAlerts,
             classification_recent: classRecent,
             messages_by_day: [],

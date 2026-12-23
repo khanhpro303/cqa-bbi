@@ -17,44 +17,37 @@
         <p class="text-body-2 text-medium-emphasis mt-0 mb-4">{{ $t('banner_intro') }}</p>
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
 
-        <template v-if="items.length">
-          <ul class="banner-list">
-            <li v-for="(item, i) in slides" :key="item.key" class="banner-row">
-              <div class="banner-row__frame">
-                <BannerPhoto class="banner-row__img" :slide="item" size="card" :alt="$t('banner_photo', { n: i + 1 })" placeholder />
-                <span v-if="i === 0" class="banner-row__cover">{{ $t('banner_cover') }}</span>
-              </div>
-              <div v-if="deletingId === item.id" class="banner-row__tools">
-                <span class="text-body-2 flex-grow-1">{{ $t('banner_delete_confirm') }}</span>
-                <v-btn size="small" variant="text" @click="deletingId = ''">{{ $t('cancel') }}</v-btn>
-                <v-btn size="small" variant="flat" color="error" :loading="busy" @click="remove(item.id!)">{{ $t('delete') }}</v-btn>
-              </div>
-              <div v-else class="banner-row__tools">
-                <v-icon size="18" class="text-medium-emphasis" aria-hidden="true">mdi-arrow-up-down</v-icon>
-                <v-slider
-                  :model-value="item.offset"
-                  :min="0"
-                  :max="100"
-                  :step="1"
-                  :aria-label="$t('banner_crop', { n: i + 1 })"
-                  color="primary"
-                  density="compact"
-                  hide-details
-                  @update:model-value="crop(i, $event)"
-                />
-                <v-btn icon="mdi-arrow-up" size="small" variant="text" :disabled="busy || i === 0" :aria-label="$t('banner_move_up', { n: i + 1 })" @click="move(i, i - 1)" />
-                <v-btn icon="mdi-arrow-down" size="small" variant="text" :disabled="busy || i === items.length - 1" :aria-label="$t('banner_move_down', { n: i + 1 })" @click="move(i, i + 1)" />
-                <v-btn icon="mdi-delete-outline" size="small" variant="text" color="error" :disabled="busy" :aria-label="$t('banner_delete', { n: i + 1 })" @click="deletingId = item.id!" />
-              </div>
-            </li>
-          </ul>
-        </template>
-        <template v-else>
-          <div class="banner-defaults" aria-hidden="true">
-            <BannerPhoto v-for="item in slides" :key="item.key" class="banner-defaults__img" :slide="item" size="card" alt="" />
-          </div>
-          <p class="text-body-2 mt-3 mb-0">{{ $t('banner_using_default') }}</p>
-        </template>
+        <ul v-if="items.length" class="banner-list">
+          <li v-for="(item, i) in slides" :key="item.id" class="banner-row">
+            <div class="banner-row__frame">
+              <BannerPhoto class="banner-row__img" :slide="item" size="card" :alt="$t('banner_photo', { n: i + 1 })" placeholder />
+              <span v-if="i === 0" class="banner-row__cover">{{ $t('banner_cover') }}</span>
+            </div>
+            <div v-if="deletingId === item.id" class="banner-row__tools">
+              <span class="text-body-2 flex-grow-1">{{ $t('banner_delete_confirm') }}</span>
+              <v-btn size="small" variant="text" @click="deletingId = ''">{{ $t('cancel') }}</v-btn>
+              <v-btn size="small" variant="flat" color="error" :loading="busy" @click="remove(item.id)">{{ $t('delete') }}</v-btn>
+            </div>
+            <div v-else class="banner-row__tools">
+              <v-icon size="18" class="text-medium-emphasis" aria-hidden="true">mdi-arrow-up-down</v-icon>
+              <v-slider
+                :model-value="item.offset"
+                :min="0"
+                :max="100"
+                :step="1"
+                :aria-label="$t('banner_crop', { n: i + 1 })"
+                color="primary"
+                density="compact"
+                hide-details
+                @update:model-value="crop(i, $event)"
+              />
+              <v-btn icon="mdi-arrow-up" size="small" variant="text" :disabled="busy || i === 0" :aria-label="$t('banner_move_up', { n: i + 1 })" @click="move(i, i - 1)" />
+              <v-btn icon="mdi-arrow-down" size="small" variant="text" :disabled="busy || i === items.length - 1" :aria-label="$t('banner_move_down', { n: i + 1 })" @click="move(i, i + 1)" />
+              <v-btn icon="mdi-delete-outline" size="small" variant="text" color="error" :disabled="busy" :aria-label="$t('banner_delete', { n: i + 1 })" @click="deletingId = item.id" />
+            </div>
+          </li>
+        </ul>
+        <p v-else class="text-body-2 mb-0">{{ $t('banner_empty') }}</p>
 
         <label
           v-if="items.length < MAX_BANNERS"
@@ -95,8 +88,6 @@ const props = defineProps<{
   tenantId: string
   tenantName?: string
   images: TenantBanner[]
-  /** Crop of the default photos, shown while the company has none of its own. */
-  offsets?: string | null
 }>()
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
@@ -110,7 +101,7 @@ const { t, te } = useI18n()
 const { smAndDown } = useDisplay()
 
 const items = ref<TenantBanner[]>([...props.images])
-const slides = computed(() => bannerSlides(props.tenantId, items.value, props.offsets))
+const slides = computed(() => bannerSlides(props.tenantId, items.value))
 const busy = ref(false)
 const uploading = ref(false)
 const dragOver = ref(false)
@@ -250,9 +241,6 @@ onBeforeUnmount(() => clearTimeout(cropTimer))
   font-weight: 500;
 }
 .banner-row__tools { display: flex; align-items: center; gap: 4px; min-height: 44px; padding-top: 4px; }
-
-.banner-defaults { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.banner-defaults__img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; opacity: 0.75; }
 
 .banner-drop {
   position: relative;

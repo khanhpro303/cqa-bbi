@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, h, nextTick, ref } from 'vue'
+import { defineComponent, h, ref } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import BannerManager from '../components/dashboard/BannerManager.vue'
 import BannerCarousel from '../components/dashboard/BannerCarousel.vue'
-import { bannerSlides, banners, type TenantBanner } from '../components/dashboard/banners'
+import { bannerSlides, type TenantBanner } from '../components/dashboard/banners'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn(), prepare: vi.fn() }))
 vi.mock('../api', () => ({ default: mocks }))
@@ -57,18 +57,18 @@ afterEach(() => {
 })
 
 describe('banner slides', () => {
-  it('uses the company photos when it has some, the default ones otherwise', () => {
-    expect(bannerSlides('co', [], '[10,20,30]').map(s => [s.full, s.offset])).toEqual(banners.map((b, i) => [b.src, (i + 1) * 10]))
-    const own = bannerSlides('co', [photo('a', 140)], '[10,20,30]')
-    expect(own).toHaveLength(1)
-    expect(own[0]).toMatchObject({ id: 'a', offset: 100, card: '/tenants/co/banners/a/card' })
+  it('shows only the photos of the company', () => {
+    expect(bannerSlides('co', undefined)).toEqual([])
+    expect(bannerSlides('co', [photo('a', 140)])).toEqual([
+      { id: 'a', offset: 100, tiny: 'data:a', full: '/tenants/co/banners/a/full', card: '/tenants/co/banners/a/card' },
+    ])
   })
 })
 
 describe('banner manager', () => {
   it('uploads several photos one by one and skips one it cannot read', async () => {
     open([])
-    expect(wrapper!.text()).toContain('banner_using_default')
+    expect(wrapper!.text()).toContain('banner_empty')
     mocks.prepare.mockRejectedValueOnce(new Error('bad'))
     mocks.post.mockResolvedValueOnce({ data: { banners: [photo('a')] } }).mockResolvedValueOnce({ data: { banners: [photo('a'), photo('b')] } })
     await pick('broken.heic', 'one.jpg', 'two.jpg')
@@ -118,7 +118,7 @@ describe('banner manager', () => {
     expect(wrapper!.get('[role="alert"]').text()).toBe('banner_err_banners_changed')
   })
 
-  it('asks before deleting', async () => {
+  it('asks before deleting, the last photo included', async () => {
     open([photo('a')])
     mocks.delete.mockResolvedValue({ data: { banners: [] } })
     await button('banner_delete:1').trigger('click')
@@ -126,12 +126,12 @@ describe('banner manager', () => {
     await button('delete').trigger('click')
     await flushPromises()
     expect(mocks.delete).toHaveBeenCalledWith('/tenants/co/banners/a')
-    expect(wrapper!.text()).toContain('banner_using_default')
+    expect(wrapper!.text()).toContain('banner_empty')
   })
 })
 
-describe('dashboard carousel with company photos', () => {
-  it('shows them and saves a dragged crop to their own list', async () => {
+describe('dashboard carousel', () => {
+  it('shows the company photos and saves a dragged crop', async () => {
     mocks.put.mockResolvedValue({ data: { banners: [photo('a', 30)] } })
     wrapper = mount(BannerCarousel, { props: { tenantId: 'co', images: [photo('a', 30)], canEdit: true }, global })
     await flushPromises()
@@ -141,7 +141,17 @@ describe('dashboard carousel with company photos', () => {
     await flushPromises()
     expect(mocks.put).toHaveBeenCalledWith('/tenants/co/banners', { banners: [{ id: 'a', offset: 30 }] })
     expect(wrapper.emitted('update:images')).toEqual([[[photo('a', 30)]]])
-    expect(wrapper.emitted('update:offsets')).toBeUndefined()
-    await nextTick()
+  })
+
+  it('shows a placeholder without photos, with the upload only for editors', async () => {
+    const show = (props = {}) => (wrapper = mount(BannerCarousel, { props: { tenantId: 'co', images: [], ...props }, global }))
+    expect(show({ loading: true, canEdit: true }).text()).toBe('')
+    wrapper!.unmount()
+    expect(show().text()).toBe('banner_none')
+    wrapper!.unmount()
+    show({ canEdit: true })
+    expect(wrapper!.findAll('button')).toHaveLength(1)
+    await button('banner_upload').trigger('click')
+    await vi.waitFor(() => expect(wrapper!.findComponent(BannerManager).exists()).toBe(true))
   })
 })

@@ -32,8 +32,8 @@ import (
 
 // A company's own banner photos, shown on its dashboard and its card in the
 // company list. The list lives in one setting and the files under the tenant's
-// folder, so deleting the tenant removes both. No list means the photos that
-// ship with the app, cropped by "banner_offsets".
+// folder, so deleting the tenant removes both. A company without photos shows a
+// placeholder.
 const (
 	tenantBannersKey       = "banner_images"
 	maxTenantBanners       = 8
@@ -50,13 +50,12 @@ const (
 var tenantFilesRoot = "/var/lib/cqa/files"
 
 var (
-	errTooManyBanners  = errors.New("too_many_banners")
-	errBannersChanged  = errors.New("banners_changed")
-	errInvalidBanner   = errors.New("invalid_image")
-	errBannerTooLarge  = errors.New("image_too_large")
-	errBannerNotFound  = errors.New("banner_not_found")
-	tenantBannerSizes  = map[string]int{"full": tenantBannerFullSide, "card": tenantBannerCardSide}
-	tenantBannerFields = []string{tenantBannersKey, "banner_offsets"}
+	errTooManyBanners = errors.New("too_many_banners")
+	errBannersChanged = errors.New("banners_changed")
+	errInvalidBanner  = errors.New("invalid_image")
+	errBannerTooLarge = errors.New("image_too_large")
+	errBannerNotFound = errors.New("banner_not_found")
+	tenantBannerSizes = map[string]int{"full": tenantBannerFullSide, "card": tenantBannerCardSide}
 )
 
 // TenantBanner is one photo in display order; the first is the cover.
@@ -78,66 +77,60 @@ func parseTenantBanners(raw string) []TenantBanner {
 	return banners
 }
 
-type tenantBannerSettings struct {
-	Banners []TenantBanner
-	Offsets string
-}
-
-// loadTenantBannerSettings returns an entry for every requested tenant.
-func loadTenantBannerSettings(tx *gorm.DB, tenantIDs ...string) (map[string]tenantBannerSettings, error) {
-	result := make(map[string]tenantBannerSettings, len(tenantIDs))
+// loadTenantBanners returns an entry for every requested tenant.
+func loadTenantBanners(tx *gorm.DB, tenantIDs ...string) (map[string][]TenantBanner, error) {
+	result := make(map[string][]TenantBanner, len(tenantIDs))
 	for _, id := range tenantIDs {
-		result[id] = tenantBannerSettings{Banners: []TenantBanner{}}
+		result[id] = []TenantBanner{}
 	}
 	var rows []models.AppSetting
-	err := tx.Select("tenant_id", "setting_key", "value_plain").
-		Where("tenant_id IN ? AND setting_key IN ?", tenantIDs, tenantBannerFields).Find(&rows).Error
+	err := tx.Select("tenant_id", "value_plain").
+		Where("tenant_id IN ? AND setting_key = ?", tenantIDs, tenantBannersKey).Find(&rows).Error
 	if err != nil {
 		return result, err
 	}
 	for _, row := range rows {
-		entry := result[row.TenantID]
-		if row.SettingKey == tenantBannersKey {
-			entry.Banners = parseTenantBanners(row.ValuePlain)
-		} else {
-			entry.Offsets = row.ValuePlain
-		}
-		result[row.TenantID] = entry
+		result[row.TenantID] = parseTenantBanners(row.ValuePlain)
 	}
 	return result, nil
 }
 
-// changeTenantBanners applies one edit under a lock on the tenant row, so two
-// admins editing at once cannot drop each other's photos.
 func changeTenantBanners(c *gin.Context, change func([]TenantBanner) ([]TenantBanner, error)) ([]TenantBanner, error) {
-	tenantID := middleware.GetTenantID(c)
 	var next []TenantBanner
-	err := db.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
-		var tenant models.Tenant
-		if err := tx.Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", tenantID).Take(&tenant).Error; err != nil {
-			return err
-		}
-		current, err := loadTenantBannerSettings(tx, tenantID)
-		if err != nil {
-			return err
-		}
-		if next, err = change(current[tenantID].Banners); err != nil {
-			return err
-		}
-		value, err := json.Marshal(next)
-		if err != nil {
-			return err
-		}
-		now := time.Now()
-		return tx.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
-			DoUpdates: clause.AssignmentColumns([]string{"value_plain", "updated_at"}),
-		}).Create(&models.AppSetting{
-			ID: pkg.NewUUID(), TenantID: tenantID, SettingKey: tenantBannersKey,
-			ValuePlain: string(value), CreatedAt: now, UpdatedAt: now,
-		}).Error
+	err := db.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) (err error) {
+		next, err = editTenantBanners(tx, middleware.GetTenantID(c), change)
+		return err
 	})
 	return next, err
+}
+
+// editTenantBanners applies one edit under a lock on the tenant row, so two
+// admins editing at once cannot drop each other's photos.
+func editTenantBanners(tx *gorm.DB, tenantID string, change func([]TenantBanner) ([]TenantBanner, error)) ([]TenantBanner, error) {
+	var tenant models.Tenant
+	if err := tx.Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", tenantID).Take(&tenant).Error; err != nil {
+		return nil, err
+	}
+	current, err := loadTenantBanners(tx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	next, err := change(current[tenantID])
+	if err != nil {
+		return nil, err
+	}
+	value, err := json.Marshal(next)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	return next, tx.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value_plain", "updated_at"}),
+	}).Create(&models.AppSetting{
+		ID: pkg.NewUUID(), TenantID: tenantID, SettingKey: tenantBannersKey,
+		ValuePlain: string(value), CreatedAt: now, UpdatedAt: now,
+	}).Error
 }
 
 func writeTenantBanners(c *gin.Context, status int, banners []TenantBanner, err error) {
@@ -148,8 +141,8 @@ func writeTenantBanners(c *gin.Context, status int, banners []TenantBanner, err 
 		// The current list lets the page catch up without a reload.
 		body := gin.H{"error": err.Error()}
 		tenantID := middleware.GetTenantID(c)
-		if current, loadErr := loadTenantBannerSettings(db.DB, tenantID); loadErr == nil {
-			body["banners"] = current[tenantID].Banners
+		if current, loadErr := loadTenantBanners(db.DB, tenantID); loadErr == nil {
+			body["banners"] = current[tenantID]
 		}
 		c.JSON(http.StatusConflict, body)
 	case errors.Is(err, errBannerNotFound), errors.Is(err, gorm.ErrRecordNotFound):
@@ -190,15 +183,8 @@ func UploadTenantBanner(c *gin.Context) {
 		return
 	}
 
-	banner := TenantBanner{ID: pkg.NewUUID(), Offset: defaultBannerOffset}
-	tiny, err := encodeBannerJPEG(photo, tenantBannerTinySide, 60)
+	banner, err := storeTenantBanner(tenantID, photo, defaultBannerOffset)
 	if err != nil {
-		writeTenantBanners(c, 0, nil, err)
-		return
-	}
-	banner.Tiny = "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(tiny)
-	if err := saveTenantBannerFiles(tenantID, banner.ID, photo); err != nil {
-		removeTenantBannerFiles(tenantID, banner.ID)
 		writeTenantBanners(c, 0, nil, err)
 		return
 	}
@@ -242,7 +228,7 @@ func UpdateTenantBanners(c *gin.Context) {
 				return nil, errBannersChanged
 			}
 			banner := current[i]
-			banner.Offset = min(100, max(0, wanted.Offset))
+			banner.Offset = clampBannerOffset(wanted.Offset)
 			next = append(next, banner)
 		}
 		return next, nil
@@ -250,8 +236,7 @@ func UpdateTenantBanners(c *gin.Context) {
 	writeTenantBanners(c, http.StatusOK, banners, err)
 }
 
-// DeleteTenantBanner removes one photo. Removing the last one brings back the
-// photos that ship with the app.
+// DeleteTenantBanner removes one photo, the last one included.
 func DeleteTenantBanner(c *gin.Context) {
 	bannerID := c.Param("bannerId")
 	banners, err := changeTenantBanners(c, func(current []TenantBanner) ([]TenantBanner, error) {
@@ -323,6 +308,27 @@ func readTenantBannerUpload(c *gin.Context) (image.Image, error) {
 		return nil, errInvalidBanner
 	}
 	return photo, nil
+}
+
+// storeTenantBanner writes the files of a new photo; the caller adds it to the list.
+func storeTenantBanner(tenantID string, photo image.Image, offset float64) (TenantBanner, error) {
+	tiny, err := encodeBannerJPEG(photo, tenantBannerTinySide, 60)
+	if err != nil {
+		return TenantBanner{}, err
+	}
+	banner := TenantBanner{
+		ID: pkg.NewUUID(), Offset: clampBannerOffset(offset),
+		Tiny: "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(tiny),
+	}
+	if err := saveTenantBannerFiles(tenantID, banner.ID, photo); err != nil {
+		removeTenantBannerFiles(tenantID, banner.ID)
+		return TenantBanner{}, err
+	}
+	return banner, nil
+}
+
+func clampBannerOffset(offset float64) float64 {
+	return min(100, max(0, offset))
 }
 
 func saveTenantBannerFiles(tenantID, bannerID string, photo image.Image) error {
