@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/vietbui/chat-quality-agent/agentmemory"
+	"github.com/vietbui/chat-quality-agent/customercode"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -74,12 +75,12 @@ func parseMemoryHints(hints []string) []memoryHint {
 		if utf8.RuneCountInString(h) > memoryCustomerHintRunes {
 			h = string([]rune(h)[:memoryCustomerHintRunes])
 		}
-		folded := foldGroupText(h)
+		folded := customercode.Fold(h)
 		if folded == "" || seen[folded] {
 			continue
 		}
 		seen[folded] = true
-		q := memoryHint{raw: h, code: compactCode(h), tokens: groupTokens(stripBusinessPrefix(folded))}
+		q := memoryHint{raw: h, code: customercode.Compact(h), tokens: groupTokens(stripBusinessPrefix(folded))}
 		if digits := onlyDigits(h); len(digits) >= memoryPhoneDigits {
 			q.phone = digits[len(digits)-memoryPhoneDigits:]
 		}
@@ -104,7 +105,7 @@ func onlyDigits(s string) string {
 // nameWords are the words a name is matched on.
 func nameWords(name string) map[string]bool {
 	out := map[string]bool{}
-	for _, t := range groupTokens(stripBusinessPrefix(foldGroupText(name))) {
+	for _, t := range groupTokens(stripBusinessPrefix(customercode.Fold(name))) {
 		out[t] = true
 	}
 	return out
@@ -162,7 +163,7 @@ func matchMemoryCustomers(hints []memoryHint, customers []memoryCustomerRow, gro
 	for _, h := range hints {
 		for _, c := range customers {
 			switch {
-			case h.code != "" && compactCode(c.Code) == h.code:
+			case h.code != "" && customercode.Compact(c.Code) == h.code:
 				add(c.Code, memoryCustomer{Name: c.Name, Match: "code", Hint: h.raw})
 			case h.phone != "" && strings.HasSuffix(onlyDigits(c.Phone), h.phone):
 				add(c.Code, memoryCustomer{Name: c.Name, Match: "phone", Hint: h.raw})
@@ -173,7 +174,7 @@ func matchMemoryCustomers(hints []memoryHint, customers []memoryCustomerRow, gro
 			}
 		}
 		for _, g := range groups {
-			byCode := h.code != "" && slices.ContainsFunc(g.Codes, func(code string) bool { return compactCode(code) == h.code })
+			byCode := h.code != "" && slices.ContainsFunc(g.Codes, func(code string) bool { return customercode.Compact(code) == h.code })
 			if !byCode && !coversHint(nameWords(g.Name), h.tokens) {
 				continue
 			}

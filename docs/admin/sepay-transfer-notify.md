@@ -46,10 +46,21 @@ gửi lại, nhật ký và realtime là dùng chung. SePay là loại đầu ti
 1. **Cài đặt › Ngân hàng (SePay)** (chủ tài khoản): copy địa chỉ webhook, bấm "Tạo khoá mới"
    (HMAC-SHA256, khuyên dùng) rồi lưu. Khoá chỉ hiện một lần, lưu mã hoá.
 2. **Tác vụ AI › Tạo mới › Báo tiền chuyển khoản (SePay)**: chọn tiền vào/ra, tài khoản
-   (để trống = mọi tài khoản), số tiền tối thiểu, có ghi tên khách khi mã thanh toán trùng mã KH;
+   (để trống = mọi tài khoản), số tiền tối thiểu, có ghi tên khách theo mã KH hay không (xem "Nhận ra khách");
    chọn nơi nhận rồi lưu. Trang tác vụ có "Gửi thử", danh sách giao dịch, "Gửi lại", "Báo ngay".
    "Gửi lại" áp dụng cho lần gửi đã báo lỗi. Nếu chưa rõ kết quả, hãy kiểm tra nơi nhận trước khi báo lại.
 3. Mẫu tin báo: **AI Engine › Prompt cho các tác vụ AI › Cảnh báo › Báo tiền vào tài khoản (SePay)**.
+
+## Nhận ra khách
+
+- Tìm mã KH trong mã thanh toán SePay gửi về; không khớp khách nào thì tìm trong nội dung chuyển khoản.
+  SePay chỉ nhận tiền tố mã thanh toán từ 2 đến 5 chữ cái, nên mã một chữ cái như `S052` luôn lấy từ nội dung.
+- Khớp trọn mã gốc với mã ERP (`backend/customercode`, dùng chung với gợi ý mã KH của nhóm Zalo trong CRM):
+  `S052` khớp `S052 - Đen Helmets`, không khớp `S0520`. Dãy toàn số trong nội dung không được coi là mã KH.
+- Đúng một khách: dòng `Khách: ...`. Nhiều mã cùng khớp (mã chính và mã ký gửi, hoặc nội dung ghi hai mã):
+  tin vẫn gửi, liệt kê tối đa 5 mã và ghi cần xác nhận, không tự chọn.
+- Mẫu tin: `{neu_khach}`/`{khach}` cho một khách, `{neu_nhieu_khach}`/`{cac_khach}` cho nhiều mã. Mẫu đã sửa từ trước
+  mà chưa có `{cac_khach}` thì danh sách hiện ở dòng `{khach}`.
 
 ## Cấu hình trên my.sepay.vn
 

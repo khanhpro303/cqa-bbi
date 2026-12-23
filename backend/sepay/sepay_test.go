@@ -139,7 +139,7 @@ func TestRenderNotice(t *testing.T) {
 	tx := p.Transaction("t1", []byte(samplePayload), time.Now())
 	tpl, _ := engine.LookupTaskPrompt(engine.PromptSePayTransferAlert)
 	cfg := Config{Directions: []string{"in"}, Accounts: []Account{{Number: "1017588888", Label: "VCB công ty"}}}
-	got := RenderNotice(tpl.Instructions, cfg, tx, "Cửa hàng An (KH0123)", false)
+	got := RenderNotice(tpl.Instructions, cfg, tx, []string{"Cửa hàng An (KH0123)"}, false)
 	for _, want := range []string{"Tiền vào 5.000.000đ", "VCB công ty (••8888)", "KH0123 chuyen tien", "Mã thanh toán: KH0123", "Khách: Cửa hàng An (KH0123)", "105.000.000đ", "11:08 02/07/2024", "FT24012345678"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("notice lacks %q:\n%s", want, got)
@@ -149,8 +149,8 @@ func TestRenderNotice(t *testing.T) {
 		t.Fatalf("full account number in notice:\n%s", got)
 	}
 	tx.Code, tx.Accumulated, tx.ReferenceCode = "", 0, ""
-	got = RenderNotice(tpl.Instructions, Config{}, tx, "", true)
-	for _, gone := range []string{"Mã thanh toán", "Khách:", "Số dư", "tham chiếu"} {
+	got = RenderNotice(tpl.Instructions, Config{}, tx, nil, true)
+	for _, gone := range []string{"Mã thanh toán", "Khách:", "Số dư", "tham chiếu", "xác nhận"} {
 		if strings.Contains(got, gone) {
 			t.Fatalf("empty line %q kept:\n%s", gone, got)
 		}
@@ -180,5 +180,53 @@ func TestFormatVNDAndMask(t *testing.T) {
 	}
 	if MaskAccount("1017588888") != "••8888" || MaskAccount("12") != "12" {
 		t.Fatal(MaskAccount("1017588888"))
+	}
+}
+
+func TestMatchCustomers(t *testing.T) {
+	rows := []models.CachedCustomer{
+		{MA: "BINHAN", HO_VA_TEN: "Bình An"},
+		{MA: "KH0123", HO_VA_TEN: "Cửa hàng An"},
+		{MA: "S052 - Đen Helmets", HO_VA_TEN: "Đen Helmets"},
+		{MA: "S0520 - Tài Đạt", HO_VA_TEN: "Tài Đạt"},
+		{MA: "S063", HO_VA_TEN: "Hoàng Long"},
+		{MA: "S063 - Ký gửi", HO_VA_TEN: "Hoàng Long"},
+		{MA: "S063 - Ký gửi", HO_VA_TEN: "Hoàng Long"},
+		{MA: "2024001", HO_VA_TEN: "Mã toàn số"},
+	}
+	for _, tc := range []struct{ name, code, memo, want string }{
+		{"payment code", "KH0123", "KH0123 thanh toan", "Cửa hàng An (KH0123)"},
+		{"root in the payment code", "S052", "", "S052 - Đen Helmets"},
+		{"root in the memo only", "", "S052", "S052 - Đen Helmets"},
+		{"memo wrapped by the bank", "", "MBVCB.2024001.s052 chuyen tien.CT tu 0071000 toi 1017588888", "S052 - Đen Helmets"},
+		{"longer root is another customer", "", "S0520 tt don", "S0520 - Tài Đạt"},
+		{"main and consignment codes", "", "S063 tra tien", "Hoàng Long (S063)|Hoàng Long (S063 - Ký gửi)"},
+		{"two customers in one memo", "", "KH0123 va S052", "Cửa hàng An (KH0123)|S052 - Đen Helmets"},
+		{"payment code without a customer", "DH1001", "S052 DH1001", "S052 - Đen Helmets"},
+		{"code without digits", "BINHAN", "", "Bình An (BINHAN)"},
+		{"words and numbers are not codes", "", "BINHAN chuyen 2024001", ""},
+		{"unknown", "", "S05 S999", ""},
+	} {
+		if got := strings.Join(matchCustomers(rows, models.SePayTransaction{Code: tc.code, Content: tc.memo}), "|"); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestRenderNoticeSeveralCustomers(t *testing.T) {
+	tx := models.SePayTransaction{Gateway: "VCB", Content: "S063", TransferType: DirectionIn, TransferAmount: 1000}
+	two := []string{"Hoàng Long (S063)", "Hoàng Long (S063 - Ký gửi)"}
+	tpl, _ := engine.LookupTaskPrompt(engine.PromptSePayTransferAlert)
+	got := RenderNotice(tpl.Instructions, Config{}, tx, two, false)
+	if !strings.Contains(got, "⚠️ Khách cần xác nhận (trùng nhiều mã): Hoàng Long (S063); Hoàng Long (S063 - Ký gửi)") || strings.Contains(got, "\nKhách: ") {
+		t.Fatalf("notice:\n%s", got)
+	}
+	// A template the tenant saved earlier has no {cac_khach} line.
+	got = RenderNotice("{neu_khach}Khách: {khach}", Config{}, tx, two, false)
+	if got != "Khách: cần xác nhận, trùng nhiều mã: Hoàng Long (S063); Hoàng Long (S063 - Ký gửi)" {
+		t.Fatalf("old template: %q", got)
+	}
+	if got := joinCustomers([]string{"1", "2", "3", "4", "5", "6", "7"}); got != "1; 2; 3; 4; 5 và 2 mã khác" {
+		t.Fatalf("long list: %q", got)
 	}
 }

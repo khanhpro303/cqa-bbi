@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"log"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/vietbui/chat-quality-agent/customercode"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/jobevents"
@@ -31,6 +33,8 @@ const (
 	MaxAccounts    = 50
 	MaxLabelLength = 80
 	MaxMemoRunes   = 300
+	// maxListedCustomers bounds the codes listed when a transfer fits several.
+	maxListedCustomers = 5
 )
 
 // Config is jobs.rules_config of this job type.
@@ -42,8 +46,8 @@ type Config struct {
 	Accounts []Account `json:"accounts"`
 	// MinAmount skips smaller transactions (0 = every amount).
 	MinAmount int64 `json:"min_amount"`
-	// MatchCustomer looks the SePay payment code up among ERP customer codes
-	// (mã KH) and names the customer in the notice.
+	// MatchCustomer looks for an ERP customer code (mã KH) in the SePay payment
+	// code, else in the transfer memo, and names the customer in the notice.
 	MatchCustomer bool `json:"match_customer"`
 }
 
@@ -185,42 +189,88 @@ func Spec(database func() *gorm.DB) jobevents.Spec {
 		Render: func(ctx context.Context, job models.Job, ev jobevents.Event, outputType string) jobevents.Message {
 			tx, _ := ev.Data.(models.SePayTransaction)
 			cfg := ParseConfig(job.RulesConfig)
-			customer := ""
-			if cfg.MatchCustomer {
-				customer = LookupCustomer(ctx, database(), job.TenantID, tx.Code)
+			var customers []string
+			if cfg.MatchCustomer && !ev.Test { // the sample memo is not a customer's
+				customers = LookupCustomers(ctx, database(), job.TenantID, tx)
 			}
 			template := engine.TaskPromptInstructions(job.TenantID, engine.PromptSePayTransferAlert)
-			text := RenderNotice(template, cfg, tx, customer, ev.Test)
+			text := RenderNotice(template, cfg, tx, customers, ev.Test)
 			return FormatFor(outputType, text)
 		},
 		Load: LoadEvent,
 	}
 }
 
-// LookupCustomer names the ERP customer whose code (mã KH) equals the SePay
-// payment code. The code comes from SePay's own recognition; nothing is
-// parsed out of the transfer memo here.
-func LookupCustomer(ctx context.Context, database *gorm.DB, tenantID, code string) string {
-	code = strings.TrimSpace(code)
-	if code == "" || database == nil {
-		return ""
+// LookupCustomers names every ERP customer whose code (mã KH) the transfer
+// carries: in the payment code SePay recognized, else written in the memo.
+// SePay only recognizes prefixes of 2 to 5 letters, so codes such as S052 reach
+// us in the memo alone. A root code selects all its labelled variants (S052 and
+// "S052 - Đen Helmets ký gửi"); more than one result means staff must confirm.
+// Matching runs in memory: the memo never becomes part of a query.
+func LookupCustomers(ctx context.Context, database *gorm.DB, tenantID string, tx models.SePayTransaction) []string {
+	if database == nil || strings.TrimSpace(tx.Code+tx.Content) == "" {
+		return nil
 	}
-	var c models.CachedCustomer
+	var rows []models.CachedCustomer
 	if err := database.WithContext(ctx).Select("ma", "ho_va_ten").
-		Where("tenant_id = ? AND ma = ?", tenantID, code).Limit(1).Find(&c).Error; err != nil || c.MA == "" {
-		return ""
+		Where("tenant_id = ? AND ma <> ''", tenantID).Order("ma").Find(&rows).Error; err != nil {
+		log.Printf("[sepay] tenant %s: customer lookup failed: %v", tenantID, err)
+		return nil
 	}
-	if name := strings.TrimSpace(c.HO_VA_TEN); name != "" {
-		return name + " (" + c.MA + ")"
+	return matchCustomers(rows, tx)
+}
+
+func matchCustomers(rows []models.CachedCustomer, tx models.SePayTransaction) []string {
+	codes := make([]string, len(rows))
+	for i, c := range rows {
+		codes[i] = c.MA
 	}
-	return c.MA
+	found := customercode.MatchText(tx.Code, codes)
+	if code := strings.TrimSpace(tx.Code); code != "" && len(found) == 0 {
+		for i, c := range codes {
+			if strings.EqualFold(strings.TrimSpace(c), code) {
+				found = append(found, i)
+			}
+		}
+	}
+	if len(found) == 0 {
+		found = customercode.MatchText(tx.Content, codes)
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, i := range found {
+		if key := strings.ToLower(strings.TrimSpace(codes[i])); !seen[key] {
+			seen[key] = true
+			out = append(out, customerLabel(rows[i]))
+		}
+	}
+	return out
+}
+
+// customerLabel is "Name (code)", or the code alone when it already spells
+// the name out ("S052 - Đen Helmets").
+func customerLabel(c models.CachedCustomer) string {
+	code, name := strings.TrimSpace(c.MA), strings.TrimSpace(c.HO_VA_TEN)
+	if name == "" || strings.Contains(" "+customercode.Fold(code)+" ", " "+customercode.Fold(name)+" ") {
+		return code
+	}
+	return name + " (" + code + ")"
+}
+
+// joinCustomers lists the possible customers of one transfer on one line.
+func joinCustomers(customers []string) string {
+	if len(customers) <= maxListedCustomers {
+		return strings.Join(customers, "; ")
+	}
+	return fmt.Sprintf("%s và %d mã khác", strings.Join(customers[:maxListedCustomers], "; "), len(customers)-maxListedCustomers)
 }
 
 // TestNotice is the first line of a notice sent with "Gửi thử".
 const TestNotice = "🧪 TIN GỬI THỬ, không phải giao dịch thật"
 
-// RenderNotice fills the message template for one transaction.
-func RenderNotice(template string, cfg Config, tx models.SePayTransaction, customer string, test bool) string {
+// RenderNotice fills the message template for one transaction. With several
+// possible customers none is chosen: the notice lists them for staff to confirm.
+func RenderNotice(template string, cfg Config, tx models.SePayTransaction, customers []string, test bool) string {
 	direction := "Tiền vào"
 	if tx.TransferType == DirectionOut {
 		direction = "Tiền ra"
@@ -233,6 +283,17 @@ func RenderNotice(template string, cfg Config, tx models.SePayTransaction, custo
 	if memo == "" {
 		memo = "(trống)"
 	}
+	customer, candidates := "", ""
+	switch {
+	case len(customers) == 1:
+		customer = customers[0]
+	case len(customers) > 1:
+		candidates = joinCustomers(customers)
+		// A template saved before {cac_khach} existed still has to say it.
+		if !strings.Contains(template, "{cac_khach}") {
+			customer = "cần xác nhận, trùng nhiều mã: " + candidates
+		}
+	}
 	vars := map[string]string{
 		"chieu":         direction,
 		"so_tien":       FormatVND(tx.TransferAmount),
@@ -241,15 +302,17 @@ func RenderNotice(template string, cfg Config, tx models.SePayTransaction, custo
 		"noi_dung":      memo,
 		"ma_thanh_toan": tx.Code,
 		"khach":         customer,
+		"cac_khach":     candidates,
 		"so_du":         FormatVND(tx.Accumulated),
 		"gio":           tx.TransactionDate.In(vietnam).Format("15:04 02/01/2006"),
 		"ma_tham_chieu": tx.ReferenceCode,
 	}
 	show := map[string]bool{
-		"neu_ma":         tx.Code != "",
-		"neu_khach":      customer != "",
-		"neu_so_du":      tx.Accumulated > 0,
-		"neu_tham_chieu": tx.ReferenceCode != "",
+		"neu_ma":          tx.Code != "",
+		"neu_khach":       customer != "",
+		"neu_nhieu_khach": candidates != "",
+		"neu_so_du":       tx.Accumulated > 0,
+		"neu_tham_chieu":  tx.ReferenceCode != "",
 	}
 	text := strings.TrimSpace(engine.FillMessageTemplate(template, vars, show))
 	if test {

@@ -41,6 +41,7 @@ Tài khoản: {tai_khoan}
 Nội dung CK: {noi_dung}
 {neu_ma}Mã thanh toán: {ma_thanh_toan}
 {neu_khach}Khách: {khach}
+{neu_nhieu_khach}⚠️ Khách cần xác nhận (trùng nhiều mã): {cac_khach}
 {neu_so_du}Số dư sau GD: {so_du}
 Thời gian: {gio}
 {neu_tham_chieu}Mã tham chiếu: {ma_tham_chieu}`,
@@ -52,8 +53,10 @@ Thời gian: {gio}
 			{Name: "noi_dung", Description: "Nội dung chuyển khoản do người chuyển gõ (tối đa 300 ký tự)", Example: "KH0123 thanh toan don hang"},
 			{Name: "neu_ma", Description: "Đặt ở đầu một dòng: dòng đó chỉ hiện khi SePay nhận ra mã thanh toán (mã này không in ra)", Line: true},
 			{Name: "ma_thanh_toan", Description: "Mã thanh toán SePay tách từ nội dung (theo Cấu trúc mã thanh toán trên my.sepay.vn)", Example: "DH1001"},
-			{Name: "neu_khach", Description: "Đặt ở đầu một dòng: dòng đó chỉ hiện khi tìm được khách theo mã thanh toán (bật trong tác vụ)", Line: true},
-			{Name: "khach", Description: "Tên và mã KH tìm được theo mã thanh toán", Example: "Cửa hàng An Phát (KH0123)"},
+			{Name: "neu_khach", Description: "Đặt ở đầu một dòng: dòng đó chỉ hiện khi tìm được đúng một khách theo mã KH (bật trong tác vụ)", Line: true},
+			{Name: "khach", Description: "Tên và mã KH tìm được từ mã thanh toán hoặc nội dung chuyển khoản", Example: "Cửa hàng An Phát (KH0123)"},
+			{Name: "neu_nhieu_khach", Description: "Đặt ở đầu một dòng: dòng đó chỉ hiện khi mã trong giao dịch trùng nhiều mã KH, bot không tự chọn", Line: true},
+			{Name: "cac_khach", Description: "Các mã KH có thể đúng, cách nhau bằng dấu chấm phẩy (tối đa 5 mã)", Example: "S052 - Đen Helmets; S052 - Đen Helmets ký gửi"},
 			{Name: "neu_so_du", Description: "Đặt ở đầu một dòng: dòng đó chỉ hiện khi ngân hàng có gửi số dư", Line: true},
 			{Name: "so_du", Description: "Số dư tài khoản sau giao dịch", Example: "105.000.000đ"},
 			{Name: "gio", Description: "Giờ ngân hàng ghi nhận giao dịch (giờ Việt Nam)", Example: "11:08 02/07/2026"},

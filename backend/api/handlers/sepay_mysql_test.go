@@ -303,3 +303,32 @@ func TestSePayWebhookWithoutKeyRejectsEverythingMySQL(t *testing.T) {
 		t.Fatal("unknown tenant got a settings row")
 	}
 }
+
+func TestSePayNoticeListsEveryCodeOfTheSameRootMySQL(t *testing.T) {
+	tenant, cfg, fake := setupSePayMySQL(t)
+	now := time.Now()
+	for _, c := range [][2]string{{"S052", "Đen Helmets"}, {"S052 - Đen Helmets ký gửi", "Đen Helmets"}, {"S0520", "Tài Đạt"}, {"S071 - Phượt 4P", "Phượt 4P"}} {
+		if err := db.DB.Create(&models.CachedCustomer{ID: pkg.NewUUID(), TenantID: tenant, MA: c[0], HO_VA_TEN: c[1], CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	createSePayJob(t, tenant, "all", sepay.Config{Directions: []string{"in"}, MatchCustomer: true})
+	send := func(id int64, memo string) string {
+		body := strings.Replace(sepayBody(id, "1017588888", 5_000_000), `"code":"KH0123","content":"KH0123 thanh toan"`, `"code":null,"content":"`+memo+`"`, 1)
+		sent := fake.count()
+		if w := postSePay(t, cfg, tenant, body, true); w.Code != http.StatusOK {
+			t.Fatalf("webhook: %d", w.Code)
+		}
+		waitFor(t, "notice", func() bool { return fake.count() == sent+1 })
+		return fake.sent[sent].Body
+	}
+	if got := send(900101, "S071"); !strings.Contains(got, "\nKhách: S071 - Phượt 4P\n") {
+		t.Fatalf("one customer:\n%s", got)
+	}
+	if got := send(900102, "S052"); !strings.Contains(got, "cần xác nhận (trùng nhiều mã): Đen Helmets (S052); S052 - Đen Helmets ký gửi\n") || strings.Contains(got, "S0520") {
+		t.Fatalf("several codes:\n%s", got)
+	}
+	if got := send(900103, "tien hang"); strings.Contains(got, "Khách") {
+		t.Fatalf("no code:\n%s", got)
+	}
+}
