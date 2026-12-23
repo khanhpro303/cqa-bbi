@@ -119,6 +119,12 @@
             <a v-if="session.agent.id" href="#" class="sd-link" @click.prevent="$emit('open-agent', session.agent.id)">{{ fact.value }}</a>
             <span v-else>{{ fact.value }}</span>
           </template>
+          <ChannelLabel v-else-if="fact.key === 'channel'" :channel-id="session.channel?.id" :channel-type="session.source" :name="fact.value" />
+          <span v-else-if="fact.key === 'requester'" class="sd-person">
+            <IdentityAvatar :name="fact.value" size="20" />
+            {{ fact.value }}
+            <v-chip v-if="fact.badge" size="x-small" variant="tonal">{{ fact.badge }}</v-chip>
+          </span>
           <template v-else-if="fact.key === 'target'">
             <a :href="session.target?.url" target="_blank" rel="noopener noreferrer" class="sd-link">{{ fact.value }}</a>
           </template>
@@ -193,6 +199,8 @@
 import { computed, reactive, watch } from 'vue'
 import { getActivePinia } from 'pinia'
 import SessionTimeline from './SessionTimeline.vue'
+import ChannelLabel from '../channels/ChannelLabel.vue'
+import IdentityAvatar from '../channels/IdentityAvatar.vue'
 import { useArtifactPanelStore, type ArtifactRef } from '../../stores/artifactPanel'
 import { artifactIcon, artifactOfEvent } from '../artifacts/artifactKinds'
 import type { AgentSession, SessionAction, SessionEvent, SessionPlanItem } from './types'
@@ -367,6 +375,7 @@ function inputReady(action: SessionAction): boolean {
 .sd-facts dt { color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); white-space: nowrap; }
 .sd-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .sd-link { color: rgb(var(--v-theme-primary)); text-decoration: none; }
+.sd-person { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .sd-link:hover { text-decoration: underline; }
 .sd-chip-text { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sd-card {

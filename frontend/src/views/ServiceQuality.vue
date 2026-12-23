@@ -60,7 +60,7 @@
     <v-card class="dashboard-filter-card mb-4" variant="outlined">
       <v-card-text>
         <div class="d-flex flex-wrap align-end ga-3 sq-filter-row">
-          <v-select
+          <ChannelSelect
             v-model="channelId"
             :items="channelOptions"
             item-title="title"
@@ -299,7 +299,9 @@
           <template #item.customer_name="{ item }">
             <div class="py-2 conversation-customer-cell">
               <div class="font-weight-medium conversation-customer-text">{{ item.customer_name || t('sq_customer_fallback') }}</div>
-              <div class="text-caption text-medium-emphasis conversation-customer-text">{{ item.channel_name }}</div>
+              <div class="text-caption text-medium-emphasis conversation-customer-text">
+                <ChannelLabel :channel-id="item.channel_id" channel-type="facebook" :name="item.channel_name" size="16" />
+              </div>
             </div>
           </template>
           <template #item.status="{ item }">
@@ -622,6 +624,8 @@ import MetaLabelsPanel from '../components/MetaLabelsPanel.vue'
 import ServiceQualityCharts from '../components/ServiceQualityCharts.vue'
 import InsightWordcloudPanel from '../components/InsightWordcloudPanel.vue'
 import EvidenceTranscript from '../components/EvidenceTranscript.vue'
+import ChannelLabel from '../components/channels/ChannelLabel.vue'
+import ChannelSelect from '../components/channels/ChannelSelect.vue'
 import { useEvidenceChannels } from '../composables/useEvidenceChannels'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -813,7 +817,7 @@ const canResolve = computed(() => authStore.canEdit('service_quality'))
 const canEditPolicy = computed(() => authStore.canEdit('settings'))
 const channelOptions = computed(() => [
   { title: t('sq_all_pages'), value: '' },
-  ...pageCatalog.value.map(page => ({ title: page.name, value: page.id })),
+  ...pageCatalog.value.map(page => ({ title: page.name, value: page.id, channel_type: 'facebook' })),
 ])
 const statusOptions = computed(() => [
   { title: t('sq_all_statuses'), value: 'all' },

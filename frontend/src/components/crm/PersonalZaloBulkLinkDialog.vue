@@ -85,7 +85,9 @@
               </td>
               <td>
                 <div class="font-weight-medium">{{ row.name }}</div>
-                <div class="text-caption text-medium-emphasis">{{ row.channel_name }}</div>
+                <div class="text-caption text-medium-emphasis">
+                  <ChannelLabel :channel-id="row.channel_id" channel-type="personal_zalo_import" :name="row.channel_name" size="16" />
+                </div>
                 <div v-if="row.status === 'failed'" class="text-caption text-error" role="alert">{{ row.error }}</div>
               </td>
               <td>
@@ -158,6 +160,7 @@
 
 <script setup lang="ts">
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import ChannelLabel from '../channels/ChannelLabel.vue'
 import api from '../../api'
 
 // PersonalZaloBulkLinkDialog links many existing personal Zalo groups to

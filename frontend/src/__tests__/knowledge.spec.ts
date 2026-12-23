@@ -570,7 +570,7 @@ describe('Knowledge playground', () => {
   function mountPlayground() {
     return shallowMount(KnowledgePlayground, {
       props: { base, isAdmin: true },
-      global: { stubs: { VSelect: PreviewChannelField }, renderStubDefaultSlot: true },
+      global: { stubs: { ChannelSelect: false, VSelect: PreviewChannelField }, renderStubDefaultSlot: true },
     })
   }
 

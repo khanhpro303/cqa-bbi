@@ -26,7 +26,7 @@
           <div v-if="codes" class="text-caption text-medium-emphasis text-truncate" :title="codes">{{ codes }}</div>
         </td>
         <td v-if="!compact">
-          <ChannelBadge :kind="s.channel_kind" :name="s.channel_name" :title="s.channel_name" />
+          <ChannelBadge :kind="s.channel_kind" :channel-id="s.channel_id" :name="s.channel_name" :title="s.channel_name" />
         </td>
         <td>
           <button

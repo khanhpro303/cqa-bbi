@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { foldSearchText } from '../chat-memory/labels'
+import ChannelLabel from '../channels/ChannelLabel.vue'
 
 type Group = {
   id: string
@@ -9,6 +10,7 @@ type Group = {
   customer_code?: string
   customer_codes?: string[]
   description?: string
+  channel_id?: string
   channel?: { name?: string; channel_type?: string }
   zalo_group_id?: string
   zalo_group_link?: string
@@ -164,7 +166,11 @@ watch([search, channel, managed, () => props.archived], () => {
                   <v-icon size="20" class="chevron">{{ selected === group.id ? 'mdi-chevron-down' : 'mdi-chevron-right' }}</v-icon>
                   <span>
                     <span class="name">{{ group.name }}</span>
-                    <span class="subtitle">{{ sourceLabel }}<template v-if="group.channel?.name"> · {{ group.channel.name }}</template></span>
+                    <span class="subtitle">
+                      <ChannelLabel v-if="group.channel?.name" :channel-id="group.channel_id" :channel-type="group.channel.channel_type"
+                        :name="group.channel.name" size="16">{{ sourceLabel }} · {{ group.channel.name }}</ChannelLabel>
+                      <template v-else>{{ sourceLabel }}</template>
+                    </span>
                   </span>
                 </button>
               </h3>

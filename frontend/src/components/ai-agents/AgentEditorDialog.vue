@@ -137,7 +137,7 @@
               <v-icon size="18" class="mr-2 text-medium-emphasis">mdi-cellphone-message</v-icon>
               {{ $t('ag_sales_assignment_frontier_title') }}
             </div>
-            <v-select
+            <ChannelSelect
               v-model="draft.options.assignment_channel_id"
               :items="assignmentChannelItems"
               :label="$t('ag_sales_assignment_frontier')"
@@ -659,6 +659,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import AIProviderIcon from '../AIProviderIcon.vue'
 import AIModelIcon from '../AIModelIcon.vue'
+import ChannelSelect from '../channels/ChannelSelect.vue'
 import ToolHelp from './ToolHelp.vue'
 import { type AIProvider, ensureModelCatalog, isAIProvider, isModelCatalogLoading, modelOptionsFor } from '../../composables/aiModelCatalog'
 import PromptPreviewDialog from './PromptPreviewDialog.vue'
@@ -846,7 +847,7 @@ const assignmentChannelsLoading = ref(false)
 let assignmentChannelsRequest = 0
 const assignmentChannelItems = computed(() => assignmentChannels.value
   .filter(channel => channel.channel_type === 'personal_zalo_import')
-  .map(channel => ({ title: channel.name, value: channel.id })))
+  .map(channel => ({ title: channel.name, value: channel.id, channel_type: channel.channel_type })))
 
 watch(() => [isSales.value, props.tenantId, props.modelValue] as const, async ([sales, tenantId, open]) => {
   const request = ++assignmentChannelsRequest
