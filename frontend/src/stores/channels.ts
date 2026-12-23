@@ -121,7 +121,14 @@ export const useChannelStore = defineStore('channels', () => {
   /** Loads the list only when this tenant's channels are neither here nor on their way. */
   async function ensureChannels(tenantId: string): Promise<void> {
     if (pendingList?.tenantId === tenantId) return pendingList.done
-    if (channels.value.some(channel => channel.tenant_id === tenantId)) return
+    if (channels.value.some(channel => channel.tenant_id === tenantId)) {
+      // Back on this tenant before another tenant's list arrived: drop that answer.
+      if (pendingList) {
+        channelListRequest++
+        pendingList = null
+      }
+      return
+    }
     return fetchChannels(tenantId)
   }
 

@@ -92,6 +92,20 @@ describe('channel photo and logo', () => {
     expect(rows[2]!.get('img').attributes('src')).toContain('zalo-logo')
     expect(rows[3]!.text()).toBe('mdi-email-outline')
   })
+
+  it('still names a saved channel that is not in the options', async () => {
+    await useChannelStore().ensureChannels('t1')
+    const wrapper = mount(ChannelSelect, {
+      props: { items: [] },
+      // Vuetify hands the slot the bare value when no option matches it.
+      global: { stubs: { ...stubs, VSelect: { template: '<div><p v-for="item in [\'pz\', \'gone\']"><slot name="selection" :item="item" /></p></div>' } } },
+    })
+    const fields = wrapper.findAll('p')
+    expect(fields[0]!.get('img').attributes('src')).toBe(photo)
+    expect(fields[0]!.text()).toBe('Bibiai')
+    expect(fields[1]!.text()).toContain('gone')
+    expect(fields[1]!.text()).not.toContain('mdi-forum-outline')
+  })
 })
 
 describe('ensureChannels', () => {
@@ -102,6 +116,18 @@ describe('ensureChannels', () => {
     expect(api.get).toHaveBeenCalledTimes(1)
     await store.ensureChannels('t2')
     expect(api.get).toHaveBeenLastCalledWith('/tenants/t2/channels')
+  })
+
+  it('ignores a late answer for a tenant the user already left', async () => {
+    const store = useChannelStore()
+    await store.ensureChannels('t1')
+    let answer = (_: unknown) => {}
+    api.get.mockReturnValueOnce(new Promise(resolve => { answer = resolve }))
+    const left = store.ensureChannels('t2')
+    await store.ensureChannels('t1')
+    answer({ data: [{ id: 'z', tenant_id: 't2', name: 'Khác', channel_type: 'facebook' }] })
+    await left
+    expect(store.channels.map(channel => channel.id)).toEqual(['pz', 'oa'])
   })
 
   it('tries again after a failed load', async () => {

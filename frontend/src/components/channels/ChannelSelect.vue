@@ -42,12 +42,27 @@ const props = withDefaults(defineProps<{
 
 const { describeChannel } = useChannelDirectory()
 
-function iconOf(item: ChannelOption): string { return item.icon || (item[props.itemValue] ? '' : 'mdi-forum-outline') }
-function titleOf(item: ChannelOption) { return item[props.itemTitle] }
-function avatarOf(item: ChannelOption) {
-  const channel = describeChannel({
-    id: item[props.itemChannelId || props.itemValue], type: item.channel_type, avatarUrl: item.avatar_url,
+// A saved value missing from the list (channel turned off or deleted, or options
+// still loading) reaches the slot as the bare value instead of an option.
+function optionOf(item: unknown): ChannelOption {
+  return item && typeof item === 'object' ? item : { [props.itemValue]: item }
+}
+function channelOf(item: unknown) {
+  const option = optionOf(item)
+  return describeChannel({
+    id: option[props.itemChannelId || props.itemValue], type: option.channel_type, avatarUrl: option.avatar_url,
   })
+}
+function iconOf(item: unknown): string {
+  const option = optionOf(item)
+  return option.icon || (option[props.itemValue] ? '' : 'mdi-forum-outline')
+}
+function titleOf(item: unknown): string {
+  const option = optionOf(item)
+  return option[props.itemTitle] || channelOf(item).name || String(option[props.itemValue] ?? '')
+}
+function avatarOf(item: unknown) {
+  const channel = channelOf(item)
   return { channelId: channel.id, channelType: channel.type, avatarUrl: channel.avatarUrl }
 }
 </script>
