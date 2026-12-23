@@ -835,6 +835,7 @@ export default {
   sync_files_hint: 'Download and save files, images from chat to server. Increases storage usage.',
   sync_files_hint_short: 'Download and save files, images from chat to server.',
   attachment_download_failed: 'Could not download the attachment.',
+  attachment_no_preview: 'No preview for this kind of file. Click to download.',
   create_personal_zalo: 'Create Personal Zalo Channel',
   edit_channel: 'Chat Channel Settings',
   general_settings: 'General Settings',

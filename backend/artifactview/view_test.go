@@ -1,9 +1,15 @@
 package artifactview
 
 import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -19,6 +25,10 @@ func TestKindOf(t *testing.T) {
 		{"a.png", "image/png", KindImage},
 		{"a.txt", "text/plain; charset=utf-8", KindText},
 		{"a.zip", "application/zip", KindBinary},
+		{"YCSC101339.PDF", "", KindPDF},
+		{"a.docx", "", KindDocx},
+		{"a", docxType, KindDocx},
+		{"a.doc", "application/msword", KindBinary},
 		{"a", "", KindBinary},
 	} {
 		if got := KindOf(c.name, c.typ); got != c.want {
@@ -98,5 +108,134 @@ func TestPreviewTextKinds(t *testing.T) {
 	}
 	if v := Preview("x.txt", "text/plain", []byte{'a', 0xff}); v.Text != "a\uFFFD" {
 		t.Fatalf("invalid utf-8 = %q", v.Text)
+	}
+}
+
+func zipOf(t *testing.T, files map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	for name, data := range files {
+		f, err := w.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestPreviewOfficeFilesStayWithinTheirBounds(t *testing.T) {
+	if v := Preview("hop-dong.docx", "", zipOf(t, map[string][]byte{"word/document.xml": []byte("<w/>")})); v.Kind != KindDocx {
+		t.Fatalf("docx = %+v", v)
+	}
+	if v := Preview("hong.docx", "", []byte("not a zip")); v.Kind != KindBinary {
+		t.Fatalf("broken docx = %+v", v)
+	}
+	bomb := zipOf(t, map[string][]byte{"word/document.xml": make([]byte, maxArchiveBytes+1)})
+	for _, name := range []string{"bomb.docx", "bomb.xlsx"} {
+		if v := Preview(name, "", bomb); v.Kind != KindBinary {
+			t.Fatalf("%s = %+v", name, v)
+		}
+	}
+}
+
+func TestPreviewReadsUTF16Text(t *testing.T) {
+	var data bytes.Buffer
+	_ = binary.Write(&data, binary.LittleEndian, append([]uint16{0xFEFF}, utf16.Encode([]rune("Khách trả hàng"))...))
+	if v := Preview("ghi-chu.txt", "", data.Bytes()); v.Text != "Khách trả hàng" {
+		t.Fatalf("text = %q", v.Text)
+	}
+}
+
+type unread struct{ t *testing.T }
+
+func (u unread) Read([]byte) (int, error) {
+	u.t.Error("the file was read")
+	return 0, errors.New("read")
+}
+
+func TestPreviewFileReadsOnlyWhatAPreviewNeeds(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		size  int64
+		kind  string
+		large bool
+	}{
+		{"a.pdf", 10, KindPDF, false},
+		{"a.png", 10, KindImage, false},
+		{"a.zip", MaxFileBytes + 1, KindBinary, false},
+		{"a.pdf", MaxFileBytes + 1, KindBinary, true},
+		{"a.txt", MaxFileBytes + 1, KindBinary, true},
+	} {
+		v, err := PreviewFile(t.Context(), c.name, "", c.size, unread{t})
+		if err != nil || v.Kind != c.kind || v.TooLarge != c.large || int64(v.Size) != c.size {
+			t.Errorf("%s (%d bytes) = %+v, %v", c.name, c.size, v, err)
+		}
+	}
+	if v, err := PreviewFile(t.Context(), "a.txt", "", 3, strings.NewReader("abc")); err != nil || v.Text != "abc" {
+		t.Fatalf("text = %+v, %v", v, err)
+	}
+}
+
+func TestPreviewDocxBoundsItsMarkupWhateverItIsNamed(t *testing.T) {
+	markup := append([]byte("<w>"), bytes.Repeat([]byte("a"), maxDocxXML)...)
+	for _, name := range []string{"word/document.xml", "word/media/image1.png"} {
+		if v := Preview("a.docx", "", zipOf(t, map[string][]byte{name: markup})); v.Kind != KindBinary {
+			t.Errorf("markup in %s = %s", name, v.Kind)
+		}
+	}
+	picture := append([]byte{0x89, 'P', 'N', 'G'}, make([]byte, maxDocxXML)...)
+	if v := Preview("a.docx", "", zipOf(t, map[string][]byte{"word/document.xml": []byte("<w/>"), "word/media/image1.png": picture})); v.Kind != KindDocx {
+		t.Errorf("a large picture = %s", v.Kind)
+	}
+}
+
+func TestPreviewRefusesAnArchiveWithFalseSizes(t *testing.T) {
+	data := zipOf(t, map[string][]byte{"word/document.xml": append([]byte("<w>"), make([]byte, 1<<20)...)})
+	// The central directory entry declares 10 bytes.
+	entry := bytes.LastIndex(data, []byte("PK\x01\x02"))
+	binary.LittleEndian.PutUint32(data[entry+24:], 10)
+	if v := Preview("a.docx", "", data); v.Kind != KindBinary {
+		t.Fatalf("view = %+v", v)
+	}
+}
+
+func TestPreviewXLSXKeepsWideRowsWithinTheColumnCut(t *testing.T) {
+	f := excelize.NewFile()
+	row := make([]any, MaxColumns+40)
+	for i := range row {
+		row[i] = i
+	}
+	_ = f.SetSheetRow("Sheet1", "A1", &row)
+	_ = f.SetSheetRow("Sheet1", "A2", &row)
+	buf, err := f.WriteToBuffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := Preview("rong.xlsx", "", buf.Bytes())
+	if v.Kind != KindTable || !v.Truncated || len(v.Tables[0].Columns) != MaxColumns || len(v.Tables[0].Rows[0]) != MaxColumns {
+		t.Fatalf("view = %+v", v)
+	}
+}
+
+func TestPreviewFileGivesUpItsTurnWithTheRequest(t *testing.T) {
+	for range cap(previews) {
+		previews <- struct{}{}
+	}
+	defer func() {
+		for range cap(previews) {
+			<-previews
+		}
+	}()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := PreviewFile(ctx, "a.txt", "", 1, unread{t}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
 	}
 }

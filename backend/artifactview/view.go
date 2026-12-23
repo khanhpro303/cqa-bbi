@@ -1,20 +1,26 @@
-// Package artifactview turns a file an agent made (an artifact) into what
-// the app's artifact panel shows: one normalized preview per kind, so every
-// store that keeps agent files (task files today) answers the panel the
-// same way and the panel needs one renderer per kind, not per store.
+// Package artifactview turns a file (an agent's artifact, an attachment of a
+// message) into what the app's artifact panel shows: one normalized preview
+// per kind, so every store that keeps files answers the panel the same way
+// and the panel needs one renderer per kind, not per store.
 package artifactview
 
 import (
+	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"path"
+	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
+	"golang.org/x/text/encoding/unicode"
 )
 
 // Kinds of preview.
@@ -25,6 +31,9 @@ const (
 	KindTable    = "table"
 	KindHTML     = "html"
 	KindImage    = "image"
+	// KindPDF and KindDocx: the panel draws the file itself.
+	KindPDF  = "pdf"
+	KindDocx = "docx"
 	// KindBinary: the panel offers the download only.
 	KindBinary = "binary"
 )
@@ -36,7 +45,23 @@ const (
 	MaxColumns   = 60
 	MaxSheets    = 10
 	maxCellRunes = 2000
+	// MaxFileBytes is the largest file with a preview.
+	MaxFileBytes = 20 << 20
+	// An Office file is a zip: how far it may unpack.
+	maxArchiveBytes = 64 << 20
+	maxArchiveFiles = 2048
+	// maxDocxXML bounds the markup of a Word file, which the browser lays out
+	// on the page's own thread.
+	maxDocxXML = 3 << 20
+	// maxSheetXML bounds the markup of a workbook.
+	maxSheetXML = 32 << 20
+	// maxSheetTime ends the count of a workbook's rows.
+	maxSheetTime = 3 * time.Second
 )
+
+// previews bounds the files PreviewFile parses at once: a person hovers over
+// many, and an Office file takes far more memory than its size.
+var previews = make(chan struct{}, 2)
 
 // Table is a sheet (xlsx) or the table of a csv.
 type Table struct {
@@ -60,9 +85,14 @@ type View struct {
 	Tables []Table `json:"tables,omitempty"`
 	// Truncated: the preview leaves part of the file out.
 	Truncated bool `json:"truncated,omitempty"`
+	// TooLarge: the file is over MaxFileBytes, so it is a download only.
+	TooLarge bool `json:"too_large,omitempty"`
 }
 
-const xlsxType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+const (
+	xlsxType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	docxType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+)
 
 // KindOf names the preview kind of a file from its content type, or its
 // extension when the type is generic.
@@ -79,6 +109,10 @@ func KindOf(name, contentType string) string {
 		return KindTable
 	case media == xlsxType || ext == ".xlsx":
 		return KindTable
+	case media == docxType || ext == ".docx":
+		return KindDocx
+	case media == "application/pdf" || ext == ".pdf":
+		return KindPDF
 	case media == "text/html" || ext == ".html" || ext == ".htm":
 		return KindHTML
 	case media == "application/json" || ext == ".json":
@@ -90,6 +124,32 @@ func KindOf(name, contentType string) string {
 	default:
 		return KindBinary
 	}
+}
+
+// PreviewFile previews a file of size bytes, reading it only when its preview
+// needs the content. It waits its turn until ctx ends.
+func PreviewFile(ctx context.Context, name, contentType string, size int64, r io.Reader) (View, error) {
+	v := View{Kind: KindOf(name, contentType), Name: name, ContentType: contentType, Size: int(size)}
+	switch {
+	case v.Kind == KindBinary:
+		return v, nil
+	case size > MaxFileBytes:
+		v.Kind, v.TooLarge = KindBinary, true
+		return v, nil
+	case v.Kind == KindPDF || v.Kind == KindImage:
+		return v, nil
+	}
+	select {
+	case previews <- struct{}{}:
+		defer func() { <-previews }()
+	case <-ctx.Done():
+		return View{}, ctx.Err()
+	}
+	data, err := io.ReadAll(io.LimitReader(r, MaxFileBytes))
+	if err != nil {
+		return View{}, err
+	}
+	return Preview(name, contentType, data), nil
 }
 
 // Preview reads data as the panel shows it. A file that does not parse as
@@ -124,13 +184,74 @@ func Preview(name, contentType string, data []byte) View {
 		}
 	case KindMarkdown, KindText, KindHTML:
 		v.Text, v.Truncated = text(data)
+	case KindDocx:
+		if checkArchive(data, maxDocxXML) != nil {
+			v.Kind = KindBinary
+		}
 	}
 	return v
 }
 
+// checkArchive refuses an Office file that is no zip or unpacks beyond the
+// preview's bounds, maxXML of it markup. It unpacks every entry, because the
+// sizes a zip declares may be false and other readers do not check them.
+func checkArchive(data []byte, maxXML int64) error {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return err
+	}
+	if len(zr.File) > maxArchiveFiles {
+		return errors.New("artifactview: too many files in the archive")
+	}
+	left := int64(maxArchiveBytes)
+	for _, f := range zr.File {
+		size, xml, err := unpackedSize(f, left)
+		if err != nil {
+			return err
+		}
+		left -= size
+		if xml {
+			maxXML -= size
+		}
+		if left < 0 || maxXML < 0 {
+			return errors.New("artifactview: the archive unpacks too large")
+		}
+	}
+	return nil
+}
+
+// unpackedSize reads an entry, to just past limit, for its true size and
+// whether it is markup: by its content, since any part may have any name.
+func unpackedSize(f *zip.File, limit int64) (size int64, xml bool, err error) {
+	r, err := f.Open()
+	if err != nil {
+		return 0, false, err
+	}
+	defer r.Close()
+	head := make([]byte, 512)
+	n, err := io.ReadFull(r, head)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return 0, false, err
+	}
+	start := bytes.TrimSpace(bytes.TrimPrefix(head[:n], []byte("\uFEFF")))
+	rest, err := io.Copy(io.Discard, io.LimitReader(r, max(limit-int64(n)+1, 0)))
+	return int64(n) + rest, len(start) == 0 || start[0] == '<', err
+}
+
+// decode is data without a BOM, and as UTF-8 when its BOM says UTF-16 (what
+// Notepad and Excel call "Unicode").
+func decode(data []byte) []byte {
+	if bytes.HasPrefix(data, []byte{0xFF, 0xFE}) || bytes.HasPrefix(data, []byte{0xFE, 0xFF}) {
+		if out, err := unicode.UTF16(unicode.LittleEndian, unicode.UseBOM).NewDecoder().Bytes(data); err == nil {
+			return out
+		}
+	}
+	return bytes.TrimPrefix(data, []byte("\uFEFF"))
+}
+
 // text is data as valid UTF-8, without a BOM, cut to MaxTextBytes.
 func text(data []byte) (string, bool) {
-	data = bytes.TrimPrefix(data, []byte("\uFEFF"))
+	data = decode(data)
 	cut := len(data) > MaxTextBytes
 	if cut {
 		data = data[:MaxTextBytes]
@@ -177,7 +298,7 @@ func table(name string, records [][]string) (Table, bool) {
 }
 
 func csvTable(data []byte) ([]Table, bool, error) {
-	r := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(data, []byte("\uFEFF"))))
+	r := csv.NewReader(bytes.NewReader(decode(data)))
 	r.FieldsPerRecord = -1
 	r.LazyQuotes = true
 	var records [][]string
@@ -203,6 +324,9 @@ func csvTable(data []byte) ([]Table, bool, error) {
 }
 
 func sheets(data []byte) ([]Table, bool, error) {
+	if err := checkArchive(data, maxSheetXML); err != nil {
+		return nil, false, err
+	}
 	f, err := excelize.OpenReader(bytes.NewReader(data))
 	if err != nil {
 		return nil, false, err
@@ -214,7 +338,12 @@ func sheets(data []byte) ([]Table, bool, error) {
 		names = names[:MaxSheets]
 	}
 	out := make([]Table, 0, len(names))
+	deadline := time.Now().Add(maxSheetTime)
 	for _, name := range names {
+		if time.Now().After(deadline) {
+			cut = true
+			break
+		}
 		rows, err := f.Rows(name)
 		if err != nil {
 			return nil, false, err
@@ -222,6 +351,10 @@ func sheets(data []byte) ([]Table, bool, error) {
 		var records [][]string
 		total := 0
 		for rows.Next() {
+			if time.Now().After(deadline) {
+				cut = true
+				break
+			}
 			total++
 			if len(records) > MaxRows { // the header and MaxRows rows
 				continue
@@ -231,7 +364,8 @@ func sheets(data []byte) ([]Table, bool, error) {
 				rows.Close()
 				return nil, false, err
 			}
-			records = append(records, cols)
+			// One column past the cut tells table that there were more.
+			records = append(records, slices.Clone(cols[:min(len(cols), MaxColumns+1)]))
 		}
 		rows.Close()
 		t, more := table(name, records)

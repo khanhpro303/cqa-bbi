@@ -1,5 +1,5 @@
-// Strings for the artifact panel: files an AI agent made (sheets, reports),
-// opened beside the page.
+// Strings for the artifact panel: files an AI agent made (sheets, reports)
+// and attachments of messages, opened beside the page.
 export default {
   art_section: 'Artifact',
   art_open: 'Mở',
@@ -13,12 +13,16 @@ export default {
   art_collapse: 'Thu nhỏ',
   art_close: 'Đóng',
   art_resize: 'Kéo để đổi độ rộng',
-  art_load_failed: 'Không mở được artifact.',
+  art_load_failed: 'Không mở được file.',
   art_retry: 'Thử lại',
   art_truncated: 'File dài nên chỉ hiện phần đầu. Tải về để xem đủ.',
   art_empty_table: 'Bảng chưa có dòng nào.',
   art_rows: '{shown} / {total} dòng',
   art_no_preview: 'Chưa xem trước được loại file này. Tải về để mở.',
+  art_too_large: 'File lớn quá nên không xem trước được. Tải về để mở.',
+  art_pdf_locked: 'PDF này có mật khẩu. Tải về để mở.',
+  art_pdf_failed: 'Không đọc được PDF này. Tải về để mở.',
+  art_open_large: 'Mở lớn',
   art_kind_markdown: 'Tài liệu',
   art_kind_text: 'Văn bản',
   art_kind_code: 'JSON',
@@ -27,5 +31,7 @@ export default {
   art_kind_csv: 'Bảng CSV',
   art_kind_html: 'Báo cáo HTML',
   art_kind_image: 'Ảnh',
+  art_kind_pdf: 'PDF',
+  art_kind_docx: 'Tài liệu Word',
   art_kind_binary: 'File',
 }

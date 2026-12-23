@@ -834,6 +834,7 @@ export default {
   sync_files_hint: 'Tải và lưu file, ảnh từ cuộc chat lên server. Tăng dung lượng lưu trữ.',
   sync_files_hint_short: 'Tải và lưu file, ảnh từ cuộc chat lên server.',
   attachment_download_failed: 'Không tải được tệp đính kèm.',
+  attachment_no_preview: 'Loại file này chưa xem trước được. Bấm để tải về.',
   create_personal_zalo: 'Tạo kênh Zalo cá nhân',
   edit_channel: 'Cài đặt kênh chat',
   general_settings: 'Cài đặt chung',
