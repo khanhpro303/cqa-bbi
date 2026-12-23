@@ -49,7 +49,8 @@ func adoptBundledBanners(ctx context.Context, slug string) error {
 	var tenant models.Tenant
 	var added []TenantBanner
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		err := tx.Select("id").Where("slug = ?", slug).Take(&tenant).Error
+		// Locked from the first read: an upload still being saved must be seen.
+		err := tx.Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).Where("slug = ?", slug).Take(&tenant).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}
