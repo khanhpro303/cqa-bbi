@@ -17,20 +17,7 @@
     </v-card>
     <template v-else-if="jobs.length">
       <div class="d-flex mb-3">
-        <div class="job-view-toggle d-inline-flex pa-1 ga-1" role="group" :aria-label="$t('job_view_mode')">
-          <v-btn
-            class="text-none" size="small" prepend-icon="mdi-table"
-            :variant="viewMode === 'table' ? 'tonal' : 'text'"
-            :color="viewMode === 'table' ? 'primary' : undefined"
-            :aria-pressed="viewMode === 'table'" @click="viewMode = 'table'"
-          >{{ $t('job_view_table') }}</v-btn>
-          <v-btn
-            class="text-none" size="small" prepend-icon="mdi-view-grid-outline"
-            :variant="viewMode === 'card' ? 'tonal' : 'text'"
-            :color="viewMode === 'card' ? 'primary' : undefined"
-            :aria-pressed="viewMode === 'card'" @click="viewMode = 'card'"
-          >{{ $t('job_view_cards') }}</v-btn>
-        </div>
+        <ViewModeToggle v-model="viewMode" :label="$t('job_view_mode')" :options="viewOptions" />
       </div>
       <div v-if="viewMode === 'card'" class="job-card-grid">
         <v-card v-for="job in jobs" :key="job.id" tag="article" variant="flat" border :elevation="0" class="job-card d-flex flex-column pa-4">
@@ -135,6 +122,7 @@ import { useI18n } from 'vue-i18n'
 import { useJobStore, type Job } from '../../stores/jobs'
 import { useAuthStore } from '../../stores/auth'
 import { readLocalStorage, writeLocalStorage } from '../../utils/storage'
+import ViewModeToggle from '../../components/ViewModeToggle.vue'
 
 const route = useRoute()
 const jobStore = useJobStore()
@@ -153,6 +141,10 @@ const viewMode = ref<'table' | 'card'>(initialViewMode())
 watch(viewMode, mode => writeLocalStorage(viewStorageKey, mode))
 
 const { t } = useI18n()
+const viewOptions = computed(() => [
+  { value: 'table' as const, icon: 'mdi-table', label: t('job_view_table') },
+  { value: 'card' as const, icon: 'mdi-view-grid-outline', label: t('job_view_cards') },
+])
 const isAdmin = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
 const hasProductGrouping = computed(() => jobs.value.some(job => job.job_type === 'messenger_product_groups'))
 const hasProductRecommendations = computed(() => jobs.value.some(job => job.job_type === 'product_recommendations'))
@@ -221,12 +213,6 @@ async function remove(job: Job) {
 .jobs-title {
   font-size: 1.25rem;
   line-height: 1.4;
-}
-
-.job-view-toggle {
-  background: rgb(var(--v-theme-surface));
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 8px;
 }
 
 .job-card-grid {

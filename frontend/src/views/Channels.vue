@@ -12,10 +12,22 @@
       <v-btn class="channel-list-retry" size="small" variant="text" @click="loadChannels">{{ $t('retry') }}</v-btn>
     </v-alert>
     <v-progress-linear v-if="listLoading" indeterminate color="primary" :aria-label="$t('loading')" />
-    <div class="channel-grid">
+    <div v-if="tenantChannels.length" class="d-flex mb-3">
+      <ViewModeToggle v-model="viewMode" :label="$t('channel_view_mode')" :options="viewOptions" />
+    </div>
+    <!-- Both views share one markup per channel, so every control and permission rule stays the same; only the layout changes. -->
+    <div class="channel-view" :class="`channel-view--${viewMode}`">
+      <div v-if="isList && tenantChannels.length" class="channel-columns text-caption text-medium-emphasis" aria-hidden="true">
+        <span class="channel-columns__name">{{ $t('channel_name') }}</span>
+        <span class="channel-columns__count">{{ $t('conversations_unit') }}</span>
+        <span class="channel-columns__status">{{ $t('status') }}</span>
+        <span class="channel-columns__bot">{{ $t('personal_zalo_bot_mode') }}</span>
+        <span class="channel-columns__sync">{{ $t('sync_status') }}</span>
+        <span class="channel-columns__actions">{{ $t('actions') }}</span>
+      </div>
       <div v-for="ch in tenantChannels" :key="ch.id" class="min-w-0">
-        <v-card class="channel-card pa-4 h-100 d-flex flex-column" :link="false" tabindex="-1" @click="openChannelCard(ch, $event)">
-          <div class="d-flex align-center mb-3">
+        <v-card class="channel-card" :link="false" tabindex="-1" @click="openChannelCard(ch, $event)">
+          <div class="channel-head">
             <ChannelAvatar
               :channel-type="ch.channel_type"
               :channel-id="ch.id"
@@ -23,10 +35,10 @@
               :name="ch.name"
               size="32"
               variant="bare"
-              class="mr-3 flex-shrink-0"
+              class="channel-avatar flex-shrink-0"
             />
-            <div class="flex-grow-1 min-w-0">
-              <button type="button" class="channel-name text-subtitle-1 font-weight-bold"
+            <div class="channel-identity flex-grow-1 min-w-0">
+              <button type="button" class="channel-name text-subtitle-1 font-weight-bold" :title="isList ? ch.name : undefined"
                 :aria-label="(authStore.canEdit('channels') ? $t('edit_channel') : $t('details')) + ' · ' + ch.name"
                 @click.stop="openChannelCard(ch, $event)">{{ ch.name }}</button>
               <v-chip size="x-small" :color="channelColor(ch.channel_type)" variant="tonal">
@@ -39,18 +51,21 @@
                 Account: {{ ch.external_id }}
               </div>
             </div>
-            <div class="text-right">
-              <div class="text-h6 font-weight-bold">{{ ch.conversation_count || 0 }}</div>
-              <div class="text-caption text-grey">{{ $t('conversations_unit') }}</div>
+            <div class="channel-summary">
+              <div class="channel-count">
+                <div class="text-h6 font-weight-bold">{{ ch.conversation_count || 0 }}</div>
+                <div class="channel-count__unit text-caption text-grey">{{ $t('conversations_unit') }}</div>
+              </div>
               <v-btn class="channel-details" size="small" color="primary" variant="text" append-icon="mdi-arrow-right"
+                :title="isList ? $t('details') : undefined"
                 @click.stop="router.push(`/${tenantId}/channels/${ch.id}`)">
                 {{ $t('details') }}
               </v-btn>
             </div>
           </div>
 
-          <div class="d-flex align-center justify-space-between mb-2">
-            <span class="text-caption text-grey">{{ $t('status') }}</span>
+          <div class="channel-field channel-active">
+            <span class="channel-label text-caption text-grey">{{ $t('status') }}</span>
             <div class="d-flex align-center ga-3">
               <span class="d-inline-flex" @click.stop>
                 <v-switch
@@ -69,10 +84,10 @@
             </div>
           </div>
 
-          <div v-if="ch.supports_auto_reply || personalZaloBots[ch.id]" class="mb-2">
+          <div v-if="ch.supports_auto_reply || personalZaloBots[ch.id]" class="channel-bot">
             <div class="d-flex align-center justify-space-between bot-mode-row" :class="{ 'bot-mode-row--personal': personalZaloBots[ch.id] }">
               <div class="d-flex align-center bot-mode-row__label">
-                <span class="text-caption text-grey text-no-wrap">{{ $t(ch.channel_type === 'zalo_oa' || personalZaloBots[ch.id] ? 'personal_zalo_bot_mode' : 'chatbot_channel_autoreply_short') }}</span>
+                <span class="channel-label text-caption text-grey text-no-wrap">{{ $t(ch.channel_type === 'zalo_oa' || personalZaloBots[ch.id] ? 'personal_zalo_bot_mode' : 'chatbot_channel_autoreply_short') }}</span>
                 <div v-if="personalZaloBots[ch.id]" class="flex-shrink-0">
                   <PersonalZaloBotModePicker
                     v-if="canToggleAutoReply(ch)"
@@ -135,35 +150,37 @@
             </div>
           </div>
 
-          <div class="d-flex align-center justify-space-between mb-2">
-            <span class="text-caption text-grey">{{ $t('sync_status') }}</span>
-            <v-chip size="x-small" :color="syncColor(ch.last_sync_status)" variant="tonal">
-              {{ ch.last_sync_status === 'success' ? $t('sync_success') : ch.last_sync_status === 'error' ? $t('sync_error') : ch.last_sync_status || '—' }}
-            </v-chip>
-          </div>
-          <div class="d-flex align-center justify-space-between mb-3">
-            <span class="text-caption text-grey">{{ $t('last_sync') }}</span>
-            <span class="text-body-2">{{ ch.last_sync_at ? new Date(ch.last_sync_at).toLocaleString() : '—' }}</span>
+          <div class="channel-sync">
+            <div class="channel-field">
+              <span class="channel-label text-caption text-grey">{{ $t('sync_status') }}</span>
+              <v-chip size="x-small" :color="syncColor(ch.last_sync_status)" variant="tonal">
+                {{ ch.last_sync_status === 'success' ? $t('sync_success') : ch.last_sync_status === 'error' ? $t('sync_error') : ch.last_sync_status || '—' }}
+              </v-chip>
+            </div>
+            <div class="channel-field">
+              <span class="channel-label text-caption text-grey">{{ $t('last_sync') }}</span>
+              <span class="channel-synced-at text-body-2">{{ ch.last_sync_at ? new Date(ch.last_sync_at).toLocaleString() : '—' }}</span>
+            </div>
           </div>
 
-          <v-divider class="mb-3 mt-auto" />
-          <div class="channel-actions d-flex align-center ga-2 flex-wrap">
+          <v-divider v-if="!isList" class="mb-3 mt-auto" />
+          <div class="channel-actions">
             <span v-if="authStore.canEdit('channels')" class="d-inline-flex" @click.stop>
-              <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-sync" :loading="syncing.has(ch.id)" :disabled="!ch.is_active || syncing.has(ch.id)" @click="syncNow(ch)">
+              <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-sync" :title="isList ? $t('sync_now') : undefined" :loading="syncing.has(ch.id)" :disabled="!ch.is_active || syncing.has(ch.id)" @click="syncNow(ch)">
                 {{ $t('sync_now') }}
               </v-btn>
             </span>
             <span v-if="authStore.canEdit('channels') && ch.channel_type !== 'personal_zalo_import' && ch.last_sync_status === 'error'" class="d-inline-flex" @click.stop>
-              <v-btn size="small" variant="tonal" color="warning" prepend-icon="mdi-link-variant" :loading="reauthing === ch.id" :disabled="!ch.is_active" @click="reauthChannel(ch.id)">
+              <v-btn size="small" variant="tonal" color="warning" prepend-icon="mdi-link-variant" :title="isList ? $t('reauth') : undefined" :loading="reauthing === ch.id" :disabled="!ch.is_active" @click="reauthChannel(ch.id)">
                 {{ $t('reauth') }}
               </v-btn>
             </span>
             <span class="d-inline-flex" @click.stop>
-              <v-btn size="small" variant="text" color="primary" :disabled="!ch.is_active" @click="testConn(ch.id)">
+              <v-btn size="small" variant="text" color="primary" :prepend-icon="isList ? 'mdi-connection' : undefined" :title="isList ? $t('test_connection') : undefined" :disabled="!ch.is_active" @click="testConn(ch.id)">
                 {{ $t('test_connection') }}
               </v-btn>
             </span>
-            <v-spacer />
+            <v-spacer v-if="!isList" />
             <v-btn
               v-if="authStore.canEdit('channels')"
               icon="mdi-cog"
@@ -373,10 +390,12 @@ import api from '../api'
 import FacebookPageConnect from '../components/channels/FacebookPageConnect.vue'
 import ChannelEditDialog from '../components/channels/ChannelEditDialog.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
+import ViewModeToggle from '../components/ViewModeToggle.vue'
 import ChannelSelect from '../components/channels/ChannelSelect.vue'
 import PersonalZaloBotModePicker from '../components/channels/PersonalZaloBotModePicker.vue'
 import { readPersonalZaloBotSettings, type PersonalZaloBotMode } from '../components/channels/personalZaloBotSettings'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
+import { readLocalStorage, writeLocalStorage } from '../utils/storage'
 
 const route = useRoute()
 const router = useRouter()
@@ -394,6 +413,16 @@ const refreshChannelAvatars = computed(() =>
   tenantChannels.value.some(channel => channel.channel_type === 'personal_zalo_import'),
 )
 const channelAvatarUrl = useChannelAvatarRefresh(tenantId, refreshChannelAvatars)
+
+const viewStorageKey = 'cqa_channels_view'
+type ChannelView = 'card' | 'list'
+const viewMode = ref<ChannelView>(readLocalStorage(viewStorageKey) === 'list' ? 'list' : 'card')
+watch(viewMode, mode => writeLocalStorage(viewStorageKey, mode))
+const viewOptions = computed(() => [
+  { value: 'list' as const, icon: 'mdi-format-list-bulleted', label: t('channel_view_list') },
+  { value: 'card' as const, icon: 'mdi-view-grid-outline', label: t('channel_view_cards') },
+])
+const isList = computed(() => viewMode.value === 'list')
 
 const showDialog = ref(false)
 const editDialog = ref(false)
@@ -773,11 +802,30 @@ const syncIntervalOptions = computed(() => [
 </script>
 
 <style scoped>
-.channel-grid {
+.channel-view { container: channel-view / inline-size; }
+.channel-view--card {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
   gap: 16px;
 }
+.channel-view--card .channel-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 16px;
+}
+.channel-head { display: flex; align-items: center; margin-bottom: 12px; }
+.channel-avatar { margin-inline-end: 12px; }
+.channel-summary { text-align: end; }
+.channel-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.channel-bot { margin-bottom: 8px; }
+.channel-sync { margin-bottom: 12px; }
+.channel-sync > :last-child { margin-bottom: 0; }
 .channel-card { cursor: pointer; }
 .channel-card:hover, .channel-card:focus-within { box-shadow: var(--cqa-shadow-float) !important; }
 .channel-name {
@@ -791,7 +839,7 @@ const syncIntervalOptions = computed(() => [
 }
 .channel-name:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); }
 .channel-details { padding-inline: 4px; margin-top: 4px; }
-.channel-actions { row-gap: 4px; }
+.channel-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
 .channel-actions > span { cursor: default; }
 .channel-actions :deep(.v-btn) { padding-inline: 8px; }
 .channel-actions :deep(.v-btn--icon) { padding-inline: 0; }
@@ -815,5 +863,96 @@ const syncIntervalOptions = computed(() => [
 .bot-mode-row__status {
   gap: 6px;
   flex-shrink: 0;
+}
+
+/* List view: one row per channel. It adapts to the space the page has, not to the window. */
+.channel-view--list { display: flex; flex-direction: column; gap: 8px; }
+.channel-view--list .channel-card,
+.channel-columns {
+  display: grid;
+  align-items: center;
+  column-gap: 12px;
+  padding: 8px 16px;
+}
+.channel-view--list .channel-card {
+  grid-template: "avatar name name status" "bot bot bot bot" "sync sync sync sync" "count count actions actions" / 32px minmax(0, 1fr) auto 52px;
+  row-gap: 8px;
+}
+.channel-columns { display: none; }
+.channel-view--list .channel-head,
+.channel-view--list .channel-summary { display: contents; }
+.channel-view--list .channel-avatar { grid-area: avatar; margin: 0; }
+.channel-view--list .channel-identity { grid-area: name; }
+.channel-view--list .channel-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  padding: 0;
+}
+.channel-view--list .channel-count { grid-area: count; text-align: start; white-space: nowrap; }
+.channel-view--list .channel-active { grid-area: status; }
+.channel-view--list .channel-bot { grid-area: bot; }
+.channel-view--list .channel-sync { grid-area: sync; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.channel-view--list .channel-details,
+.channel-view--list .channel-actions { grid-area: actions; }
+.channel-view--list .channel-field,
+.channel-view--list .channel-bot,
+.channel-view--list .channel-sync { margin: 0; }
+.channel-view--list .channel-field { gap: 8px; }
+/* The switch already says on or off, and the time sits beside the sync result. */
+.channel-view--list .channel-active :is(.channel-label, .channel-status),
+.channel-view--list .channel-sync .channel-field:last-child .channel-label { display: none; }
+
+/* Row actions keep their names for screen readers and show them on hover. */
+.channel-view--list .channel-details { justify-self: end; margin: 0; }
+.channel-view--list .channel-actions { justify-self: end; flex-wrap: nowrap; gap: 0; margin-inline-end: 36px; }
+.channel-view--list .channel-details,
+.channel-view--list .channel-actions :deep(.v-btn) { min-width: 36px; padding-inline: 0; }
+.channel-view--list .channel-details :deep(.v-btn__append),
+.channel-view--list .channel-actions :deep(.v-btn__prepend) { margin-inline: 0; }
+.channel-view--list .channel-details :deep(.v-btn__content),
+.channel-view--list .channel-actions :deep(.v-btn:not(.v-btn--icon) .v-btn__content) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Too narrow for the count and six actions side by side. */
+@container channel-view (max-width: 335px) {
+  .channel-view--list .channel-card {
+    grid-template: "avatar name status" "bot bot bot" "sync sync sync" "count count count" "actions actions actions" / 32px minmax(0, 1fr) 52px;
+  }
+  .channel-view--list .channel-count { display: flex; align-items: baseline; gap: 4px; }
+}
+
+@container channel-view (min-width: 640px) {
+  .channel-view--list .channel-card {
+    grid-template: "avatar name count status actions" ". bot bot sync sync" / 32px minmax(0, 1fr) 148px 56px 216px;
+  }
+  .channel-view--list .channel-count { display: flex; align-items: baseline; gap: 4px; }
+}
+
+@container channel-view (min-width: 1080px) {
+  .channel-view--list .channel-card,
+  .channel-columns {
+    grid-template: "avatar name count status bot sync actions" / 32px minmax(0, 1fr) 72px 60px 292px 146px 216px;
+  }
+  .channel-columns { display: grid; padding-block: 0; }
+  .channel-columns__name { grid-column: avatar / name; }
+  .channel-columns__count { grid-area: count; text-align: end; }
+  .channel-columns__count::first-letter { text-transform: uppercase; }
+  .channel-columns__status { grid-area: status; }
+  .channel-columns__bot { grid-area: bot; }
+  .channel-columns__sync { grid-area: sync; }
+  .channel-columns__actions { grid-area: actions; text-align: end; }
+  .channel-view--list .channel-count { justify-content: flex-end; }
+  .channel-view--list .channel-count__unit,
+  .channel-view--list .channel-bot .channel-label,
+  .channel-view--list .channel-sync .channel-label { display: none; }
 }
 </style>
