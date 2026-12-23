@@ -139,6 +139,7 @@ describe('Settings > AI configuration', () => {
     finishSave()
     await saving
     expect(vm.drafts.openai.apiKey).toBe('newer-o')
+    expect(vm.providerNotices.openai).toMatchObject({ dirty: true, notice: null })
     wrapper.unmount()
   })
 
@@ -239,11 +240,20 @@ describe('Settings > AI configuration', () => {
     expect(mocks.post).toHaveBeenLastCalledWith('/tenants/tenant-1/settings/ai/test', {
       provider: 'openai', api_key: settings.ai_api_key_openai, base_url: '', model: '',
     })
+    expect(vm.providerNotices.openai.notice.status).toBe('active')
+    vm.drafts.openai.apiKey = 'sk-new'
+    expect(vm.providerNotices.openai.notice).toBeNull()
+    await vm.testProvider('openai')
+    expect(vm.providerNotices.openai.notice.status).toBe('replace')
     vm.drafts.gemini.apiKey = 'g-key'
     await vm.testProvider('gemini')
     expect(mocks.post).toHaveBeenLastCalledWith('/tenants/tenant-1/settings/ai/test', {
       provider: 'gemini', api_key: 'g-key', base_url: '', model: 'gemini-2.5-flash',
     })
+    expect(vm.providerNotices.gemini.notice.status).toBe('unsaved')
+    mocks.post.mockRejectedValueOnce({ response: { data: { error: 'api_test_failed', details: 'bad key' } } })
+    await vm.testProvider('gemini')
+    expect(vm.providerNotices.gemini.notice).toEqual({ status: 'test_failed', detail: 'bad key' })
     wrapper.unmount()
   })
 

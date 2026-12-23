@@ -22,16 +22,7 @@
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">
       {{ error }}
     </v-alert>
-    <v-alert
-      v-else-if="notice"
-      :type="notice === 'active' || notice === 'saved' ? 'success' : 'info'"
-      variant="tonal"
-      density="compact"
-      class="mb-4"
-      data-testid="kiotviet-notice"
-    >
-      {{ t(`kiotviet_notice_${notice}`, { action: t('kiotviet_save_verify') }) }}
-    </v-alert>
+    <ConnectionNotice v-else :notice="notice" name="KiotViet" :save-label="t('kiotviet_save_verify')" class="mb-4" />
 
     <v-skeleton-loader v-if="loading" type="list-item-two-line, list-item-two-line" />
     <template v-else>
@@ -114,10 +105,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import { useAuthStore } from '../../stores/auth'
+import { useConnectionNotice } from '../../composables/connectionNotice'
+import ConnectionNotice from '../ConnectionNotice.vue'
 
 interface KiotVietConfig {
   connected?: boolean
@@ -125,10 +118,6 @@ interface KiotVietConfig {
   client_id?: string
   verified_at?: string
 }
-
-// active: the saved connection was tested; unsaved: tested, nothing saved yet;
-// replace: tested, but another saved connection is still in use; saved: just saved.
-type Notice = 'active' | 'unsaved' | 'replace' | 'saved'
 
 const props = defineProps<{ tenantId: string; readonly?: boolean }>()
 const { t, locale } = useI18n()
@@ -149,15 +138,14 @@ const savedClientId = ref('')
 const verifiedAt = ref('')
 const showSecret = ref(false)
 const error = ref('')
-const notice = ref<Notice | null>(null)
+// The server stores the retailer in lowercase.
+const { notice, markSaved, start: startRequest } = useConnectionNotice(() => [retailer.value.toLowerCase(), clientId.value, clientSecret.value])
 const busy = computed(() => loading.value || saving.value || testing.value || disconnecting.value)
 let requestVersion = 0
 
 const sameSavedIdentity = computed(() =>
-  // The server stores the retailer in lowercase.
   retailer.value.trim().toLowerCase() === savedRetailer.value.toLowerCase() && clientId.value.trim() === savedClientId.value,
 )
-const hasUnsavedChanges = computed(() => !sameSavedIdentity.value || !!clientSecret.value.trim())
 const formReady = computed(() => {
   if (!retailer.value.trim() || !clientId.value.trim()) return false
   return !!clientSecret.value.trim() || (connected.value && sameSavedIdentity.value)
@@ -172,6 +160,7 @@ function applyConfig(config: KiotVietConfig) {
   verifiedAt.value = config.verified_at || ''
   clientSecret.value = ''
   showSecret.value = false
+  markSaved(connected.value)
 }
 
 function errorMessage(cause: any) {
@@ -187,7 +176,6 @@ async function load() {
   const version = ++requestVersion
   clientSecret.value = ''
   error.value = ''
-  notice.value = null
   if (!props.tenantId || !canManage.value) return
   loading.value = true
   try {
@@ -215,12 +203,10 @@ async function test() {
   const tenant = props.tenantId
   testing.value = true
   error.value = ''
-  notice.value = null
+  const result = startRequest()
   try {
     await api.post(`/tenants/${tenant}/settings/kiotviet/test`, payload())
-    if (version === requestVersion) {
-      notice.value = !connected.value ? 'unsaved' : hasUnsavedChanges.value ? 'replace' : 'active'
-    }
+    if (version === requestVersion) result.passed()
   } catch (cause) {
     if (version === requestVersion) error.value = errorMessage(cause)
   } finally {
@@ -235,14 +221,12 @@ async function save() {
   const tenant = props.tenantId
   saving.value = true
   error.value = ''
-  notice.value = null
+  startRequest()
   try {
     const { data } = await api.put<KiotVietConfig>(`/tenants/${tenant}/settings/kiotviet`, payload())
     if (version !== requestVersion) return
     applyConfig(data || {})
-    // Let the field watcher react to the applied config before showing the result.
-    await nextTick()
-    if (version === requestVersion) notice.value = 'saved'
+    startRequest().saved()
   } catch (cause) {
     if (version === requestVersion) error.value = errorMessage(cause)
   } finally {
@@ -257,7 +241,7 @@ async function disconnect() {
   const tenant = props.tenantId
   disconnecting.value = true
   error.value = ''
-  notice.value = null
+  startRequest()
   try {
     await api.delete(`/tenants/${tenant}/settings/kiotviet`)
     if (version === requestVersion) {
@@ -275,8 +259,6 @@ function formatDate(value: string) {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale.value)
 }
-
-watch([retailer, clientId, clientSecret], () => { notice.value = null })
 
 watch([() => props.tenantId, canManage], () => {
   requestVersion++

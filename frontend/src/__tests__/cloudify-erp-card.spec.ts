@@ -25,6 +25,7 @@ function render() {
       canEdit: true,
       saving: false,
       testing: false,
+      notice: null,
       resourceLabels: { products: 'Sản phẩm', orders: 'Đơn hàng' },
       scopeOptions: [{ title: 'Tất cả', value: 'all' }, { title: 'Của họ', value: 'own' }],
     },

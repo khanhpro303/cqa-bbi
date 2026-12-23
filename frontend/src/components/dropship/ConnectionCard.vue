@@ -92,10 +92,10 @@
       <p v-if="has('sync_shipments') && connection.configured" class="text-caption text-medium-emphasis mt-2 mb-0">{{ t('dropship_sync_hint') }}</p>
       <!-- The switch may be folded away: the pending change shows here too. -->
       <p v-if="unsaved" class="text-caption text-warning mt-2 mb-0" role="status">
-        {{ t(profile.actions.length ? 'dropship_save_before_action' : 'dropship_save_to_apply_environment') }}
+        {{ t(profile.actions.length ? 'dropship_save_before_action' : 'dropship_save_to_apply') }}
       </p>
 
-      <v-alert v-if="result" :type="result.ok ? 'success' : 'warning'" variant="tonal" density="compact" class="mt-3" role="status">
+      <v-alert v-if="result && !unsaved" :type="result.ok ? 'success' : 'warning'" variant="tonal" density="compact" class="mt-3" role="status">
         <div>{{ result.message }}</div>
         <ul v-if="result.webhooks?.length" class="connection-card__hooks">
           <li v-for="hook in result.webhooks" :key="hook.id">
@@ -118,7 +118,7 @@
         >
           <v-icon size="18">mdi-tune-variant</v-icon>
           <span class="connection-card__toggle-title">{{ t('dropship_connection_details') }}</span>
-          <span class="connection-card__toggle-hint" :class="{ 'text-warning': unsaved }">{{ detailsHint }}</span>
+          <span class="connection-card__toggle-hint" :class="{ 'text-warning': environmentChanged }">{{ detailsHint }}</span>
           <v-icon size="18" class="connection-card__chevron">mdi-chevron-down</v-icon>
         </button>
         <v-expand-transition>
@@ -200,6 +200,7 @@
 import { computed, reactive, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CarrierLogo from '../CarrierLogo.vue'
+import { useConnectionNotice } from '../../composables/connectionNotice'
 import {
   localized, relativeTime,
   type ActionResult, type CarrierBrand, type ConnectionField, type ConnectionView, type SourceProfile,
@@ -233,6 +234,13 @@ const simulatedCode = ref('')
 const detailsOpen = ref(false)
 const detailsId = `connection-details-${useId()}`
 
+// Actions run on the saved connection and environment, then reload the form.
+// While it holds edits they wait for a save, so a test never reports on the
+// old token, "remove webhook" never hits the wrong environment, and typed
+// values are not lost.
+const environmentChanged = computed(() => sandbox.value !== props.connection.sandbox)
+const { dirty: unsaved, markSaved } = useConnectionNotice(() => [sandbox.value, ...props.profile.fields.map(field => values[field.key])])
+
 // A saved connection resets the form; secrets are never sent back, so their
 // fields start empty and keep the saved value unless the admin types one.
 watch(() => props.connection, connection => {
@@ -241,15 +249,12 @@ watch(() => props.connection, connection => {
   }
   enabled.value = connection.enabled
   sandbox.value = connection.sandbox
+  markSaved(connection.configured)
 }, { immediate: true })
 
 watch(() => props.result, result => {
   if (result?.shipment?.carrier_code?.startsWith('GSSIM')) simulatedCode.value = result.shipment.carrier_code
 })
-
-// Actions run on the saved environment; while the switch shows another one,
-// they wait for a save so "remove webhook" never hits the wrong one.
-const unsaved = computed(() => sandbox.value !== props.connection.sandbox)
 
 const statusItems = computed(() => props.profile.statuses.map(status => ({ value: status.code, title: `${status.code} · ${status.label}` })))
 watch(statusItems, items => {
@@ -272,7 +277,7 @@ const health = computed(() => {
 // registered for the source's webhooks.
 const detailsHint = computed(() => [
   t(sandbox.value ? 'dropship_connection_on_sandbox' : 'dropship_connection_on_live'),
-  unsaved.value ? t('dropship_unsaved') : '',
+  environmentChanged.value ? t('dropship_unsaved') : '',
   props.connection.webhook_registered ? t('dropship_webhook_on') : '',
 ].filter(Boolean).join(' · '))
 

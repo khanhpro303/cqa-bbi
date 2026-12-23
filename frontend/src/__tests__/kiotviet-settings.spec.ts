@@ -82,15 +82,15 @@ it('tests credentials separately from saving and clears the secret after a succe
     await flushPromises()
     expect(api.post).toHaveBeenCalledWith('/tenants/tenant/settings/kiotviet/test', payload)
     expect(api.put).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('kiotviet_notice_unsaved')
+    expect(wrapper.text()).toContain('conn_notice_unsaved')
 
     await wrapper.findAll('button').find(item => item.text() === 'kiotviet_save_verify')?.trigger('click')
     await flushPromises()
     expect(api.put).toHaveBeenCalledWith('/tenants/tenant/settings/kiotviet', payload)
     expect(secret.element.value).toBe('')
     expect(wrapper.text()).toContain('kiotviet_connected')
-    expect(wrapper.text()).toContain('kiotviet_notice_saved')
-    expect(wrapper.text()).not.toContain('kiotviet_notice_unsaved')
+    expect(wrapper.text()).toContain('conn_notice_saved')
+    expect(wrapper.text()).not.toContain('conn_notice_unsaved')
   } finally {
     wrapper.unmount()
   }
@@ -109,10 +109,10 @@ it.each([
     if (field) await wrapper.get(`input[aria-label="${field}"]`).setValue(value)
     await wrapper.findAll('button').find(item => item.text() === 'test_connection')?.trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-testid="kiotviet-notice"]').text()).toBe(`kiotviet_notice_${notice}`)
+    expect(wrapper.get('[data-testid="connection-notice"]').text()).toBe(`conn_notice_${notice}`)
 
     await wrapper.get('input[aria-label="kiotviet_client_id"]').setValue('another-client')
-    expect(wrapper.find('[data-testid="kiotviet-notice"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="connection-notice"]').exists()).toBe(false)
   } finally {
     wrapper.unmount()
   }

@@ -10,6 +10,10 @@
       {{ t(state.enabled ? 'firecrawl_on' : 'firecrawl_off') }}
     </v-alert>
     <v-progress-linear v-if="operation === 'load'" indeterminate :aria-label="t('firecrawl_title')" />
+    <v-alert v-else-if="!state" type="error" variant="tonal" density="compact" role="alert" data-testid="firecrawl-load-error">
+      {{ t('firecrawl_load_failed') }}
+      <v-btn type="button" variant="text" size="small" @click="load">{{ t('retry') }}</v-btn>
+    </v-alert>
 
     <form v-if="state" @submit.prevent="save(false)">
       <v-text-field
@@ -26,18 +30,17 @@
         data-testid="firecrawl-key"
       />
 
-      <div v-if="!readonly" class="d-flex flex-wrap ga-2 mt-4">
+      <ConnectionNotice :notice="notice" name="Firecrawl" :save-label="t('save')" class="mt-3" />
+
+      <div v-if="!readonly" class="d-flex flex-wrap align-center ga-2 mt-4">
         <v-btn v-if="state.has_key" type="button" variant="text" color="error" :disabled="!!operation" :loading="operation === 'clear'" data-testid="firecrawl-clear" @click="save(true)">{{ t('dp_clear_key') }}</v-btn>
         <v-spacer />
-        <v-btn type="button" variant="outlined" :loading="operation === 'test'" :disabled="!state.enabled || !!operation || !!apiKey.trim()" data-testid="firecrawl-test" @click="test">{{ t('dp_test') }}</v-btn>
+        <span v-if="state.enabled && dirty" class="text-caption text-medium-emphasis" role="status" data-testid="firecrawl-save-first">{{ t('conn_save_before_test') }}</span>
+        <v-btn type="button" variant="outlined" :loading="operation === 'test'" :disabled="!state.enabled || !!operation || dirty" data-testid="firecrawl-test" @click="test">{{ t('dp_test') }}</v-btn>
         <v-btn type="submit" color="primary" :loading="operation === 'save'" :disabled="!apiKey.trim() || !!operation">{{ t('save') }}</v-btn>
       </div>
     </form>
 
-    <v-alert v-if="feedback" :type="feedback.type" variant="tonal" density="compact" class="mt-3" data-testid="firecrawl-feedback">
-      {{ feedback.message }}
-      <v-btn v-if="!state" type="button" variant="text" size="small" @click="load">{{ t('kb_retry') }}</v-btn>
-    </v-alert>
   </v-card>
 </template>
 
@@ -45,6 +48,8 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
+import { useConnectionNotice } from '../composables/connectionNotice'
+import ConnectionNotice from './ConnectionNotice.vue'
 
 interface FirecrawlState {
   has_key: boolean
@@ -57,20 +62,26 @@ const endpoint = computed(() => `/tenants/${props.tenantId}/knowledge/firecrawl`
 const state = ref<FirecrawlState | null>(null)
 const apiKey = ref('')
 const operation = ref<'load' | 'save' | 'clear' | 'test' | null>(null)
-const feedback = ref<{ type: 'success' | 'error'; message: string } | null>(null)
+const { notice, dirty, markSaved, start: startRequest } = useConnectionNotice(() => [apiKey.value])
 let version = 0
+
+function apply(data: FirecrawlState) {
+  state.value = data
+  apiKey.value = ''
+  markSaved(data.enabled)
+}
 
 async function load() {
   const request = ++version
   state.value = null
   apiKey.value = ''
-  feedback.value = null
+  startRequest()
   operation.value = 'load'
   try {
     const { data } = await api.get<FirecrawlState>(endpoint.value)
-    if (request === version) state.value = data
+    if (request === version) apply(data)
   } catch {
-    if (request === version) feedback.value = { type: 'error', message: t('firecrawl_load_failed') }
+    // The card offers a retry while there is no state.
   } finally {
     if (request === version) operation.value = null
   }
@@ -82,15 +93,14 @@ async function save(clearKey: boolean) {
   if (operation.value || !state.value || (!clearKey && !key)) return
   const request = version
   operation.value = clearKey ? 'clear' : 'save'
-  feedback.value = null
+  const saving = startRequest()
   try {
     const { data } = await api.put<FirecrawlState>(endpoint.value, clearKey ? { clear_key: true } : { api_key: key })
     if (request !== version) return
-    state.value = data
-    apiKey.value = ''
-    feedback.value = { type: 'success', message: t(clearKey ? 'firecrawl_cleared' : 'firecrawl_saved') }
+    apply(data)
+    startRequest().saved()
   } catch {
-    if (request === version) feedback.value = { type: 'error', message: t('firecrawl_save_failed') }
+    if (request === version) saving.saveFailed()
   } finally {
     if (request === version) operation.value = null
   }
@@ -98,18 +108,17 @@ async function save(clearKey: boolean) {
 
 async function test() {
   if (props.readonly) return
-  if (operation.value || !state.value?.enabled || apiKey.value.trim()) return
+  if (operation.value || !state.value?.enabled || dirty.value) return
   const request = version
   operation.value = 'test'
-  feedback.value = null
+  const testing = startRequest()
   try {
     const { data } = await api.post<{ ok: boolean; message?: string }>(`${endpoint.value}/test`)
     if (request !== version) return
-    feedback.value = data.ok
-      ? { type: 'success', message: t('firecrawl_test_ok') }
-      : { type: 'error', message: data.message || t('firecrawl_test_failed') }
+    if (data.ok) testing.passed()
+    else testing.testFailed(data.message)
   } catch {
-    if (request === version) feedback.value = { type: 'error', message: t('firecrawl_test_failed') }
+    if (request === version) testing.testFailed()
   } finally {
     if (request === version) operation.value = null
   }
