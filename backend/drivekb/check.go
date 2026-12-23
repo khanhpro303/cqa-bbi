@@ -358,14 +358,19 @@ func (s *Service) saveTags(ctx context.Context, src models.DriveKnowledgeSource,
 	if tooLarge(f, src.MaxFileKB) {
 		live = nil
 	}
+	values := map[string]any{
+		"tags_md5": f.MD5, "access_tags": models.KnowledgeTagList(tags.Access), "topic_tags": models.KnowledgeTagList(tags.Topics),
+		"tag_error": tags.Err, "live_tags": models.KnowledgeTagList(live),
+		"error": "", "retry_at": nil, "retry_count": 0,
+	}
+	if f.LoadedMD5 == f.MD5 && len(live) != len(tags.Access) {
+		// An edit was undone after its tags had closed the note: load the
+		// same version once more to open it again.
+		values["index_key"] = ""
+	}
 	return s.guarded(ctx, src, func(tx *gorm.DB) error {
 		return tx.Model(&models.DriveKnowledgeFile{}).
-			Where("tenant_id = ? AND file_id = ? AND md5 = ?", f.TenantID, f.FileID, f.MD5).
-			Updates(map[string]any{
-				"tags_md5": f.MD5, "access_tags": models.KnowledgeTagList(tags.Access), "topic_tags": models.KnowledgeTagList(tags.Topics),
-				"tag_error": tags.Err, "live_tags": models.KnowledgeTagList(live),
-				"error": "", "retry_at": nil, "retry_count": 0,
-			}).Error
+			Where("tenant_id = ? AND file_id = ? AND md5 = ?", f.TenantID, f.FileID, f.MD5).Updates(values).Error
 	})
 }
 

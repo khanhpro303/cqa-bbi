@@ -444,6 +444,20 @@ func TestSyncTagChangesMySQL(t *testing.T) {
 	if got := FileState(h.file(id), []string{"kho-van"}, 1024); got != StateBadTag {
 		t.Fatalf("state = %s", got)
 	}
+
+	// Undoing that edit gives back the very version that is loaded already:
+	// it opens again with the next load.
+	h.drive.note(id, testRoot, "Giá.md", tagged("quyen/kho-van", "Giá cho cả hai"))
+	h.hourLater()
+	h.wantReadable(id, "kho-van", false)
+	if got := FileState(h.file(id), []string{"kho-van"}, 1024); got != StateWaiting {
+		t.Fatalf("state = %s", got)
+	}
+	h.syncNow()
+	h.wantReadable(id, "kho-van", true)
+	if h.embeds != 2 {
+		t.Fatal("an undone edit was embedded again")
+	}
 }
 
 func TestSyncDeleteRestoreAndPurgeMySQL(t *testing.T) {
