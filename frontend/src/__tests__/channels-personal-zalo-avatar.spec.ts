@@ -302,4 +302,29 @@ describe('Channels avatar rendering', () => {
 
     wrapper.unmount()
   })
+
+  it('switches to the list view with the same channel controls and remembers the choice', async () => {
+    localStorage.removeItem('cqa_channels_view')
+    mocks.tenantPermissions.mockReturnValue({ role: 'owner' })
+    const channels = [makeChannel({ is_active: true }), makeChannel({ id: 'ch-fb', channel_type: 'facebook', name: 'BBI Fanpage' })]
+    const wrapper = mountChannels(channels)
+    await flushPromises()
+
+    const names = () => wrapper.findAll('article .channel-name').map(name => name.text())
+    const switches = () => wrapper.findAllComponents(VSwitchStub).length
+    const cardView = { names: names(), switches: switches() }
+    expect(wrapper.find('.channel-view--card').exists()).toBe(true)
+
+    wrapper.getComponent({ name: 'ViewModeToggle' }).vm.$emit('update:modelValue', 'list')
+    await nextTick()
+    expect(wrapper.find('.channel-view--list').exists()).toBe(true)
+    expect({ names: names(), switches: switches() }).toEqual(cardView)
+    wrapper.unmount()
+
+    const reopened = mountChannels(channels)
+    await flushPromises()
+    expect(reopened.find('.channel-view--list').exists()).toBe(true)
+    reopened.unmount()
+    localStorage.removeItem('cqa_channels_view')
+  })
 })
