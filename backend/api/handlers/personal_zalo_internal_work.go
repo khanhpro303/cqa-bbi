@@ -437,33 +437,40 @@ func personalZaloRecordQuotedWork(ctx context.Context, channel models.Channel, r
 	}
 	matched := len(matchedMessages)
 	if matched > 0 && matched < sourceMessages && len(req.InternbotTurnMessages) > 0 {
-		remaining := make([]personalZaloRecentMessage, 0, sourceMessages-matched)
-		parts := make([]string, 0, sourceMessages-matched)
-		anchorMatched := matchedMessages[req.MessageID]
-		for _, message := range req.InternbotTurnMessages {
-			if matchedMessages[message.MessageID] {
-				continue
-			}
-			remaining = append(remaining, message)
-			if text := strings.TrimSpace(message.Text); text != "" {
-				parts = append(parts, text)
-			}
-		}
-		req.InternbotTurnMessages = remaining
-		req.Text = strings.Join(parts, "\n")
-		req.WorkMessageID = remaining[len(remaining)-1].MessageID
-		if anchorMatched {
-			req.ZaloReply = nil
-			req.InternbotText = ""
-			req.Mentions = nil
-			req.ImageAttachments = nil
-			req.SourceAttachments = nil
-		}
+		dropPersonalZaloTurnMessages(req, matchedMessages)
 	}
 	// A collected turn can contain a reply to old work and a separate fresh
 	// request. Record the exact linked bubbles, then let the remaining turn keep
 	// flowing unless every source bubble was matched to durable work.
 	return matched > 0 && matched == sourceMessages, outcomes, nil
+}
+
+// dropPersonalZaloTurnMessages takes messages that are already dealt with out of
+// a collected turn, at least one of which stays. MessageID and SentAt remain the
+// anchor's even when the anchor itself is dropped: the gateway's delivery
+// checks are bound to them.
+func dropPersonalZaloTurnMessages(req *personalZaloChatbotRequest, done map[string]bool) {
+	remaining := make([]personalZaloRecentMessage, 0, len(req.InternbotTurnMessages))
+	parts := make([]string, 0, len(req.InternbotTurnMessages))
+	for _, message := range req.InternbotTurnMessages {
+		if done[message.MessageID] {
+			continue
+		}
+		remaining = append(remaining, message)
+		if text := strings.TrimSpace(message.Text); text != "" {
+			parts = append(parts, text)
+		}
+	}
+	req.InternbotTurnMessages = remaining
+	req.Text = strings.Join(parts, "\n")
+	req.WorkMessageID = remaining[len(remaining)-1].MessageID
+	if done[req.MessageID] {
+		req.ZaloReply = nil
+		req.InternbotText = ""
+		req.Mentions = nil
+		req.ImageAttachments = nil
+		req.SourceAttachments = nil
+	}
 }
 
 func personalZaloHasQuotedWorkCandidate(req personalZaloChatbotRequest) bool {

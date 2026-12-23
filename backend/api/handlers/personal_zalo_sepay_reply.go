@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -19,8 +21,9 @@ import (
 // to the reader Zalo OA uses too (sepay.CaptureStaffReply). It runs before the
 // chatbot's group policy: the notice's group may not be a chatbot group, and
 // Internbot never answers staff in a group. It reports whether the request is
-// answered.
-func capturePersonalZaloSePayReply(c *gin.Context, ctx context.Context, cfg *config.Config, req personalZaloChatbotRequest, currentText string) bool {
+// answered. Other messages collected in the same turn stay in req, and
+// currentText becomes the newest of them.
+func capturePersonalZaloSePayReply(c *gin.Context, ctx context.Context, cfg *config.Config, req *personalZaloChatbotRequest, currentText *string) bool {
 	if req.ThreadType != personalZaloThreadGroup || req.DeliveryReceipt != "" {
 		return false
 	}
@@ -38,17 +41,17 @@ func capturePersonalZaloSePayReply(c *gin.Context, ctx context.Context, cfg *con
 			add(message.MessageID, message.Text, message.SentAt, message.ZaloReply)
 		}
 	}
-	add(req.MessageID, currentText, req.SentAt, req.ZaloReply)
+	add(req.MessageID, *currentText, req.SentAt, req.ZaloReply)
 	if len(replies) == 0 {
 		return false
 	}
 
-	channel, _, err := personalZaloInternbotChannel(ctx, req)
+	channel, _, err := personalZaloInternbotChannel(ctx, *req)
 	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && channel.ExternalID != req.AccountExternalID) {
 		return false
 	}
 	var answers []*sepay.ReplyAnswer
-	captured := false
+	captured := map[string]bool{}
 	for _, reply := range replies {
 		if err != nil {
 			break
@@ -57,25 +60,47 @@ func capturePersonalZaloSePayReply(c *gin.Context, ctx context.Context, cfg *con
 		var answer *sepay.ReplyAnswer
 		var handled bool
 		answer, handled, err = sepay.CaptureStaffReply(ctx, db.DB, cfg, reply)
-		captured = captured || handled
-		answers = append(answers, answer)
+		if handled {
+			captured[reply.MessageID] = true
+		}
+		if answer != nil {
+			answers = append(answers, answer)
+		}
+	}
+	if len(answers) > 0 {
+		// The gateway sends the answers: it must not wait for them here.
+		go func() {
+			for _, answer := range answers {
+				answer.Send(context.WithoutCancel(ctx), db.DB)
+			}
+		}()
 	}
 	if err != nil {
+		// A repeated turn skips the replies already read.
 		log.Printf("[sepay] personal Zalo channel %s: read reply to a transfer notice: %v", req.ChannelID, err)
+		personalZaloRetryTurn(c, "sepay_reply_unavailable")
+		return true
 	}
-	if !captured {
-		if err != nil {
-			personalZaloRetryTurn(c, "sepay_reply_unavailable")
-			return true
-		}
+	if len(captured) == 0 {
 		return false
 	}
-	c.Status(http.StatusNoContent)
-	// The gateway sends the answers; let it finish this request first.
-	go func() {
-		for _, answer := range answers {
-			answer.Send(context.WithoutCancel(ctx), db.DB)
-		}
-	}()
-	return true
+	if len(captured) >= len(req.InternbotTurnMessages) {
+		c.Status(http.StatusNoContent)
+		return true
+	}
+	if len(answers) > 0 {
+		// Reading the reply took most of this request's time. The gateway
+		// repeats the turn at once, and the other messages get all of it.
+		personalZaloRetryTurn(c, "sepay_reply_read")
+		return true
+	}
+	dropPersonalZaloTurnMessages(req, captured)
+	// A reply can tag the bot it answers. That tag must not make the bot answer
+	// the other messages: they call it by their own tags and words or not at all.
+	req.BotMentioned = slices.ContainsFunc(req.InternbotTurnMessages, func(m personalZaloRecentMessage) bool { return m.BotMentioned })
+	if captured[req.MessageID] {
+		req.GroupWakeText = nil
+	}
+	*currentText = strings.TrimSpace(req.InternbotTurnMessages[len(req.InternbotTurnMessages)-1].Text)
+	return false
 }

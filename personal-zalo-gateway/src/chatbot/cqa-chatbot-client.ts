@@ -442,6 +442,7 @@ export interface RecentThreadMessage {
   source_attachments?: SourceAttachment[];
   catalog_image_attachments?: Array<{ url: string }>;
   mentions?: ZaloPersonMention[];
+  bot_mentioned?: boolean;
   zalo_reply?: ZaloReplyContext;
   zalo_reply_chain?: ZaloReplyContext[];
   reply_to?: string;
@@ -707,8 +708,9 @@ function internbotTurnMessage(
     text,
     sent_at: new Date(message.timestamp).toISOString(),
   };
-  const mentions = groupMentionTurn(message, accountExternalId).mentions;
+  const { mentions, botMentioned } = groupMentionTurn(message, accountExternalId);
   if (mentions?.length) entry.mentions = mentions;
+  if (botMentioned) entry.bot_mentioned = true;
   const images = inboundImageAttachments(message.attachments);
   if (images.length) entry.image_attachments = images;
   const sources = inboundSourceAttachments(message.msgId, message.attachments);

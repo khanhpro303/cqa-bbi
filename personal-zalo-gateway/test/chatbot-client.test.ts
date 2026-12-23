@@ -427,6 +427,32 @@ test('native person mentions stay attached to each collected turn member', () =>
   assert.deepEqual(payload.internbot_turn_messages, payload.turn_messages);
 });
 
+test('a collected turn says which of its messages tag the bot', () => {
+  const now = Date.now();
+  const group = (msgId: string, timestamp: number, tag: string, uid: string): IncomingGatewayMessage => ({
+    ...message(timestamp),
+    msgId,
+    threadType: 'group',
+    threadId: '50005',
+    content: `${tag} kiểm tra giúp`,
+    mentions: tag ? [{ uid, pos: 0, len: tag.length }] : undefined,
+  });
+  const chatter = group('30001', now - 900, '', '');
+  const colleague = group('30002', now - 600, '@Lan', '20004');
+  const bot = group('30003', now - 300, '@Bot', account.accountExternalId!);
+  const flags = (members: IncomingGatewayMessage[]) => {
+    const request = buildChatbotRequest(
+      account, members.at(-1)!, deployment, now, undefined, false, members, true, 'chatbot',
+    );
+    assert.ok(request);
+    const payload = JSON.parse(request.body);
+    return [payload.bot_mentioned, payload.turn_messages.map((member: { bot_mentioned?: boolean }) => member.bot_mentioned)];
+  };
+  assert.deepEqual(flags([chatter, colleague, bot]), [true, [undefined, undefined, true]]);
+  assert.deepEqual(flags([bot, { ...chatter, timestamp: now }]), [true, [true, undefined]]);
+  assert.deepEqual(flags([chatter, colleague]), [undefined, [undefined, undefined]]);
+});
+
 test('a group delivery receipt preserves the original identity and is independently signed', async (t) => {
   t.after(() => {
     delete process.env.PERSONAL_ZALO_CHATBOT_BASE_URL;

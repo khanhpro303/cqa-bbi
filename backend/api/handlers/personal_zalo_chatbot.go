@@ -117,6 +117,9 @@ type personalZaloRecentMessage struct {
 	CatalogImageAttachments []personalZaloPhoto `json:"catalog_image_attachments,omitempty" binding:"omitempty,max=4,dive"`
 
 	Mentions []engine.InternalWorkMention `json:"mentions,omitempty"`
+	// BotMentioned is set in a collected turn on each message that tags the
+	// bot; the request's own flag says that one of them does.
+	BotMentioned bool `json:"bot_mentioned,omitempty"`
 
 	ImageAttachments  []personalZaloPhoto           `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
 	SourceAttachments []models.WorkAttachmentSource `json:"source_attachments,omitempty" binding:"omitempty,max=8,dive"`
@@ -210,7 +213,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 
 		ctx, cancel := context.WithTimeout(c.Request.Context(), personalZaloRequestTimeout)
 		defer cancel()
-		if capturePersonalZaloSePayReply(c, ctx, cfg, req, currentText) {
+		if capturePersonalZaloSePayReply(c, ctx, cfg, &req, &currentText) {
 			return
 		}
 		var groupAccess engine.ZaloGroupAccess
