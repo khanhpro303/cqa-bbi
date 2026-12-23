@@ -261,10 +261,10 @@ func TestSearchCustomersWholeCodes(t *testing.T) {
 // "Đúng rồi" can only mean a customer the notice named.
 func TestShownCustomers(t *testing.T) {
 	found := []models.CachedCustomer{{MA: "KH0123", HO_VA_TEN: "Cửa hàng An"}}
-	if got := shownCustomers("Khách: Cửa hàng An (KH0123)", found); len(got) != 1 || got[0] != "KH0123" {
+	if got := shownCustomers("Khách: {khach}", "Khách: Cửa hàng An (KH0123)", found); len(got) != 1 || got[0] != "KH0123" {
 		t.Fatalf("named: %v", got)
 	}
-	if got := shownCustomers("Nội dung CK: KH0123 thanh toan", found); got != nil {
+	if got := shownCustomers("{noi_dung}", "Cửa hàng An (KH0123) thanh toan", found); got != nil {
 		t.Fatalf("memo only: %v", got)
 	}
 }

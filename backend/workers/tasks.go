@@ -619,7 +619,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					Channel: *matchedChannel, ThreadID: groupID, SenderID: senderID,
 					MessageID: firstNonBlank(payload.Message.MsgID, payload.Message.AlternateID),
 					QuotedID:  payload.Message.QuoteMsgID, Text: payload.Message.Text,
-					SentAt: webhookTime(payload.Timestamp),
+					SentAt: sentTime(payload.Timestamp),
 				})
 				if err != nil {
 					return fmt.Errorf("read reply to a transfer notice: %w", err)

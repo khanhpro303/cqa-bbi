@@ -32,6 +32,7 @@ type sepayReplyModel struct {
 	results []string // tool results the model was shown
 	rounds  []func(input string) []ai.ToolCall
 	err     error
+	cutOff  bool // stops without saying that it is done
 }
 
 func (m *sepayReplyModel) ChatWithTools(_ context.Context, req ai.ToolChatRequest) (ai.ToolChatResponse, error) {
@@ -45,7 +46,10 @@ func (m *sepayReplyModel) ChatWithTools(_ context.Context, req ai.ToolChatReques
 		m.results = append(m.results, last.Text)
 	}
 	if len(m.rounds) == 0 {
-		return ai.ToolChatResponse{}, nil
+		if m.cutOff { // an answer without content
+			return ai.ToolChatResponse{}, nil
+		}
+		m.rounds = append(m.rounds, func(string) []ai.ToolCall { return []ai.ToolCall{sepayCall("finish_reading", nil)} })
 	}
 	calls := m.rounds[0](req.Messages[0].Text)
 	m.rounds = m.rounds[1:]
@@ -371,10 +375,16 @@ func testSePayStaffReply(t *testing.T, surface string) {
 		t.Fatalf("a reply read halfway was saved: %+v", tx)
 	}
 	model.err = nil
+	model.cutOff = true
+	reply(staff, third, "S052 mã chính", record("5.000.000đ", "S052"))
+	if got := answer(9); !strings.Contains(got, "chưa đọc xong") || transaction(base+3).CustomerCode != "" {
+		t.Fatalf("a cut-off reading was saved:\n%s", got)
+	}
+	model.cutOff = false
 
 	// Codes that differ only by accents are different customers.
 	reply(staff, third, "S100 Hạ", record("5.000.000đ", "S100 - Hạ"))
-	answer(9)
+	answer(10)
 	if tx := transaction(base + 3); tx.CustomerCode != "S100 - Hạ" {
 		t.Fatalf("accents: %+v", tx)
 	}
@@ -392,7 +402,7 @@ func testSePayStaffReply(t *testing.T, surface string) {
 	if handled, err := capture("21", time.Now().Add(-time.Minute)); !handled || err != nil {
 		t.Fatalf("late reply: %v %v", handled, err)
 	}
-	if got := answer(10); !strings.Contains(got, "đã có xác nhận mới hơn") || !strings.Contains(got, "S100 - Hạ") || strings.Contains(got, "✅") {
+	if got := answer(11); !strings.Contains(got, "đã có xác nhận mới hơn") || !strings.Contains(got, "S100 - Hạ") || strings.Contains(got, "✅") {
 		t.Fatalf("late reply:\n%s", got)
 	}
 	if tx := transaction(base + 3); tx.CustomerCode != "S100 - Hạ" {
@@ -412,7 +422,7 @@ func testSePayStaffReply(t *testing.T, surface string) {
 	if handled, err := capture("22", time.Now()); !handled || err != nil {
 		t.Fatalf("revoked: %v %v", handled, err)
 	}
-	if tx := transaction(base + 3); tx.CustomerCode != "S100 - Hạ" || fake.count() != 10 {
+	if tx := transaction(base + 3); tx.CustomerCode != "S100 - Hạ" || fake.count() != 11 {
 		t.Fatalf("a revoked staff member confirmed: %+v (sent %d)", tx, fake.count())
 	}
 	setStaff("active")
@@ -438,14 +448,46 @@ func testSePayStaffReply(t *testing.T, surface string) {
 		Update("lease_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
 		t.Fatal(err)
 	}
+	// A transfer that arrived since is not what the reply was about.
+	notice(base+4, 7_000_000, "S101")
 	resume()
-	if got := answer(11); !strings.Contains(got, "Đen Helmets (S052)") {
+	if in := model.inputs[len(model.inputs)-1]; strings.Contains(in, "7.000.000đ") || !strings.Contains(in, "5.000.000đ") {
+		t.Fatalf("resumed input: %s", in)
+	}
+	if got := answer(13); !strings.Contains(got, "Đen Helmets (S052)") {
 		t.Fatalf("resumed:\n%s", got)
 	}
 	resume()
-	if tx := transaction(base + 3); tx.CustomerCode != "S052" || fake.count() != 11 {
+	if tx := transaction(base + 3); tx.CustomerCode != "S052" || fake.count() != 13 {
 		t.Fatalf("resumed row: %+v (sent %d)", tx, fake.count())
 	}
+
+	// The Zalo account now belongs to someone else: what its former owner sent
+	// is not theirs to confirm.
+	model.rounds = []func(string) []ai.ToolCall{func(string) []ai.ToolCall { panic("app stopped") }}
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = capture("24", time.Now())
+	}()
+	setStaff("inactive")
+	other := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, ZaloUserID: "1" + staff, Name: "Lan", Status: "active"}
+	add(&other)
+	if err := db.DB.Exec("DELETE FROM zalo_whitelist WHERE id = ?", whitelist.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DB.Model(&other).Update("zalo_user_id", staff).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DB.Model(&models.SePayNoticeMessage{}).Where("channel_id = ? AND message_id = ?", channel.ID, "24"+unique).
+		Update("lease_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	model.rounds = []func(string) []ai.ToolCall{record("5.000.000đ", "S360 - Duy Anh Motorbikes")}
+	resume()
+	if tx := transaction(base + 3); tx.CustomerCode != "S052" || fake.count() != 13 {
+		t.Fatalf("a former staff member's reply was given to another: %+v", tx)
+	}
+	model.rounds = nil
 
 	// Once the group is a customer's, its replies are no longer read.
 	if err := db.DB.Model(&group).Update("customer_code", "S101").Error; err != nil {

@@ -66,7 +66,7 @@ gửi lại, nhật ký và realtime là dùng chung. SePay là loại đầu ti
 ## Nhân viên xác nhận khách bằng cách trả lời tin báo
 
 1. Trong nhóm Zalo nhận tin báo, nhân viên bấm **Trả lời** vào tin của bot rồi ghi mã KH hoặc tên khách.
-   Nếu tin báo đã có một khách gợi ý, chỉ cần trả lời "đúng rồi".
+   Nếu chính tin báo đó đã ghi một khách gợi ý, chỉ cần trả lời "đúng rồi".
 2. AI đọc tin, tra khách ERP rồi ghi khách vào giao dịch. Bot báo lại trong nhóm những gì đã ghi.
 3. Mã trùng nhiều khách (mã chính và mã ký gửi) hoặc không tìm thấy: bot hỏi lại, chưa ghi gì.
 4. Một tin có thể xác nhận nhiều giao dịch, mỗi dòng một số tiền và một mã. AI ghép theo số tiền với các giao dịch

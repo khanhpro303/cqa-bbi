@@ -207,7 +207,8 @@ func Spec(database func() *gorm.DB) jobevents.Spec {
 			}
 			var about messageAbout
 			if ParseConfig(job.RulesConfig).MatchCustomer {
-				about.Shown = shownCustomers(msg.Body, lookupCustomers(ctx, database(), job.TenantID, tx))
+				template := engine.TaskPromptInstructions(job.TenantID, engine.PromptSePayTransferAlert)
+				about.Shown = shownCustomers(template, msg.Body, lookupCustomers(ctx, database(), job.TenantID, tx))
 			}
 			trackMessage(ctx, database(), models.SePayNoticeMessage{
 				TenantID: tx.TenantID, TransactionID: tx.ID, Kind: models.SePayMessageNotice, About: about.json(),
