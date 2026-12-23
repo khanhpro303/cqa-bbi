@@ -28,22 +28,30 @@ func (s Selection) ApplyTo(p *engine.GroupPermissionContext) {
 		}
 	}
 	// Long-term memory comes with the verified staff member, whatever the
-	// agent: it is a capability of the harness, not a ticked tool.
-	if p.HasStaffIdentity() {
-		for _, tool := range MemoryTools {
+	// agent: it is a capability of the harness, not a ticked tool. So do
+	// their own assistants, with the right to have them.
+	add := func(tools []string) {
+		for _, tool := range tools {
 			if !slices.Contains(p.AgentTools, tool) {
 				p.AgentTools = append(p.AgentTools, tool)
 			}
 		}
+	}
+	if p.HasStaffIdentity() {
+		add(MemoryTools)
+	}
+	if p.Assistants != nil && p.AgentType == TierPrivate {
+		add(AssistantTools)
 	}
 }
 
 // ComesWithTurn reports whether name is a tool the harness gives a turn of
 // the agent on tier without it being ticked: the ones ApplyTo signs into the
 // permission token. The ERP MCP server still decides, from that token,
-// whether this turn has it (memory needs a verified staff member).
+// whether this turn has it (memory needs a verified staff member, their
+// assistants the right to have them).
 func (a Agent) ComesWithTurn(name, tier string) bool {
-	return (name == ToolReadAgentPlaybook && a.GuidesOnDemand()) || (tier == TierPrivate && IsMemoryTool(name))
+	return (name == ToolReadAgentPlaybook && a.GuidesOnDemand()) || (tier == TierPrivate && (IsMemoryTool(name) || IsAssistantTool(name)))
 }
 
 // Runtime runs one agent turn. The Langflow runtime sends the composed

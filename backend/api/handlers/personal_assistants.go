@@ -3,12 +3,14 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
@@ -73,28 +75,13 @@ func (p personalAssistant) agent() agents.Agent {
 
 // list returns the person's assistants and what each is on now.
 func (a personalAssistantsAPI) list(c *gin.Context) {
-	ctx, tenantID, userID := c.Request.Context(), middleware.GetTenantID(c), middleware.GetUserID(c)
-	own, err := agents.ListAgentsOf(ctx, tenantID, userID)
-	if err != nil || userID == "" {
-		agentServerError(c, "list personal assistants", err)
+	ctx, person := c.Request.Context(), requestPerson(c)
+	out, err := assistantsOf(ctx, person)
+	if err != nil {
+		agentError(c, "list personal assistants", err)
 		return
 	}
-	mine := make(map[string]bool, len(own))
-	for _, listed := range own {
-		mine[listed.ID] = true
-	}
-	out := make([]personalAssistant, len(own))
-	for i, listed := range own {
-		full, err := agents.GetPersonalAgent(ctx, tenantID, userID, listed.ID)
-		if err != nil {
-			agentError(c, "get personal assistant", err)
-			return
-		}
-		out[i] = personalAssistantOf(full)
-		// One deleted since is no teammate any more.
-		out[i].Delegates = slices.DeleteFunc(out[i].Delegates, func(id string) bool { return !mine[id] })
-	}
-	open, err := AgentTaskStore().OpenOf(ctx, tenantID, userID)
+	open, err := AgentTaskStore().OpenOf(ctx, person.tenantID, person.userID)
 	if err != nil {
 		agentServerError(c, "list open work", err)
 		return
@@ -114,44 +101,108 @@ func (a personalAssistantsAPI) list(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"assistants": out, "work": work})
 }
 
-// options lists what the form offers: the tools and what each still needs,
-// the providers the company has a key for, and the limits in force; enabled is
-// the company's AI Agents switch, without which no work starts.
-func (a personalAssistantsAPI) options(c *gin.Context) {
-	ctx, tenantID := c.Request.Context(), middleware.GetTenantID(c)
-	limits, _, err := agenttask.LoadLimits(ctx, db.DB, tenantID)
+// assistantsOf returns a person's assistants, oldest first.
+func assistantsOf(ctx context.Context, person workspacePerson) ([]personalAssistant, error) {
+	if person.userID == "" {
+		return nil, agents.ErrNotFound
+	}
+	own, err := agents.ListAgentsOf(ctx, person.tenantID, person.userID)
 	if err != nil {
-		agentServerError(c, "load limits", err)
-		return
+		return nil, err
 	}
-	enabled, err := agentswitch.Enabled(db.DB.WithContext(ctx), tenantID)
-	if err != nil {
-		agentServerError(c, "load the AI Agents switch", err)
-		return
+	mine := make(map[string]bool, len(own))
+	for _, listed := range own {
+		mine[listed.ID] = true
 	}
-	type providerView struct {
-		Provider     string `json:"provider"`
-		DefaultModel string `json:"default_model"`
-	}
-	providers := []providerView{}
-	for _, provider := range ai.Providers {
-		if a.hasKey(tenantID, provider) {
-			providers = append(providers, providerView{Provider: provider, DefaultModel: ai.DefaultModel(provider)})
+	out := make([]personalAssistant, len(own))
+	for i, listed := range own {
+		full, err := agents.GetPersonalAgent(ctx, person.tenantID, person.userID, listed.ID)
+		if err != nil {
+			return nil, err
 		}
+		out[i] = personalAssistantOf(full)
+		// One deleted since is no teammate any more.
+		out[i].Delegates = slices.DeleteFunc(out[i].Delegates, func(id string) bool { return !mine[id] })
+	}
+	return out, nil
+}
+
+// assistantChoices is what a person may give their assistants: the tools and
+// what each still needs, the providers the company has a key for, and the
+// limits in force; enabled is the company's AI Agents switch, without which
+// no work starts.
+type assistantChoices struct {
+	Tools     []agents.PersonalTool `json:"tools"`
+	Providers []assistantProvider   `json:"providers"`
+	Enabled   bool                  `json:"enabled"`
+	Limits    assistantLimits       `json:"limits"`
+}
+
+type assistantProvider struct {
+	Provider     string `json:"provider"`
+	DefaultModel string `json:"default_model"`
+}
+
+type assistantLimits struct {
+	Agents       int     `json:"agents"`
+	OpenTasks    int     `json:"open_tasks"`
+	BudgetUSD    float64 `json:"budget_usd"`
+	MaxBudgetUSD float64 `json:"max_budget_usd"`
+}
+
+func (a personalAssistantsAPI) options(c *gin.Context) {
+	choices, err := a.choices(c.Request.Context(), requestPerson(c))
+	if err != nil {
+		agentServerError(c, "load the choices for assistants", err)
+		return
 	}
 	c.Header("Cache-Control", "private, no-store")
-	c.JSON(http.StatusOK, gin.H{
-		"tools":     agents.PersonalTools(func(perm string) bool { return middleware.HasTenantPermission(c, perm, "r") }),
-		"providers": providers,
-		"enabled":   enabled,
-		"limits": gin.H{"agents": limits.PersonalAgents, "open_tasks": limits.PersonalOpen,
-			"budget_usd": limits.TreeBudget(agents.Agent{OwnerUserID: middleware.GetUserID(c)}, 0), "max_budget_usd": limits.PersonalBudgetUSD},
-	})
+	c.JSON(http.StatusOK, choices)
+}
+
+func (a personalAssistantsAPI) choices(ctx context.Context, person workspacePerson) (assistantChoices, error) {
+	limits, _, err := agenttask.LoadLimits(ctx, db.DB, person.tenantID)
+	if err != nil {
+		return assistantChoices{}, err
+	}
+	enabled, err := agentswitch.Enabled(db.DB.WithContext(ctx), person.tenantID)
+	if err != nil {
+		return assistantChoices{}, err
+	}
+	out := assistantChoices{
+		Tools:     agents.PersonalTools(func(perm string) bool { return person.may(perm, "r") }),
+		Providers: []assistantProvider{},
+		Enabled:   enabled,
+		Limits: assistantLimits{Agents: limits.PersonalAgents, OpenTasks: limits.PersonalOpen,
+			BudgetUSD: limits.TreeBudget(agents.Agent{OwnerUserID: person.userID}, 0), MaxBudgetUSD: limits.PersonalBudgetUSD},
+	}
+	// The company's own choice of AI comes first, with its model.
+	company, err := engine.TenantDefaultAIModel(person.tenantID)
+	if err != nil {
+		return assistantChoices{}, err
+	}
+	for _, provider := range ai.Providers {
+		switch {
+		case !a.hasKey(person.tenantID, provider):
+		case provider == company.Provider:
+			out.Providers = slices.Insert(out.Providers, 0, assistantProvider{Provider: provider, DefaultModel: company.Model})
+		default:
+			out.Providers = append(out.Providers, assistantProvider{Provider: provider, DefaultModel: ai.DefaultModel(provider)})
+		}
+	}
+	return out, nil
 }
 
 func (a personalAssistantsAPI) hasKey(tenantID, provider string) bool {
 	key, _, err := engine.TenantProviderCredentials(tenantID, a.cfg, provider)
 	return err == nil && key != ""
+}
+
+// errTooManyAssistants: the person already has limit assistants.
+type errTooManyAssistants struct{ limit int }
+
+func (e errTooManyAssistants) Error() string {
+	return fmt.Sprintf("bạn đã có đủ %d trợ lý", e.limit)
 }
 
 func (a personalAssistantsAPI) save(c *gin.Context) {
@@ -161,32 +212,47 @@ func (a personalAssistantsAPI) save(c *gin.Context) {
 		return
 	}
 	in.ID = c.Param("assistantId")
-	ctx, tenantID, userID := c.Request.Context(), middleware.GetTenantID(c), middleware.GetUserID(c)
-	limits, _, err := agenttask.LoadLimits(ctx, db.DB, tenantID)
-	if err != nil {
-		agentServerError(c, "load limits", err)
-		return
-	}
-	if err := a.check(ctx, tenantID, userID, in, limits); err != nil {
-		agentError(c, "validate personal assistant", err)
-		return
-	}
-	saved, err := agents.SavePersonalAgent(ctx, tenantID, userID, in.agent(), limits.PersonalAgents)
-	if errors.Is(err, agents.ErrTooManyPersonal) {
-		c.JSON(http.StatusConflict, gin.H{"error": "too_many_assistants", "limit": limits.PersonalAgents})
+	saved, err := a.store(c.Request.Context(), requestPerson(c), in)
+	var tooMany errTooManyAssistants
+	if errors.As(err, &tooMany) {
+		c.JSON(http.StatusConflict, gin.H{"error": "too_many_assistants", "limit": tooMany.limit})
 		return
 	}
 	if err != nil {
 		agentError(c, "save personal assistant", err)
 		return
 	}
+	c.JSON(http.StatusOK, saved)
+}
+
+// store creates (without an ID) or changes one of the person's assistants.
+func (a personalAssistantsAPI) store(ctx context.Context, person workspacePerson, in personalAssistant) (personalAssistant, error) {
+	limits, _, err := agenttask.LoadLimits(ctx, db.DB, person.tenantID)
+	if err != nil {
+		return personalAssistant{}, err
+	}
+	if err := a.check(ctx, person.tenantID, person.userID, in, limits); err != nil {
+		return personalAssistant{}, err
+	}
+	saved, err := agents.SavePersonalAgent(ctx, person.tenantID, person.userID, in.agent(), limits.PersonalAgents)
+	if errors.Is(err, agents.ErrTooManyPersonal) {
+		return personalAssistant{}, errTooManyAssistants{limits.PersonalAgents}
+	}
+	if err != nil {
+		return personalAssistant{}, err
+	}
 	action := "personal_assistant.updated"
 	if in.ID == "" {
 		action = "personal_assistant.created"
 	}
 	// Without its name or purpose: the activity log is open to colleagues.
-	logAgentActivity(c, action, "ai_agent", saved.ID, "model="+saved.Provider+"/"+saved.Model)
-	c.JSON(http.StatusOK, personalAssistantOf(saved))
+	person.log(action, "ai_agent", saved.ID, "model="+saved.Provider+"/"+saved.Model)
+	return personalAssistantOf(saved), nil
+}
+
+// sameAssistantName compares names but for case and how accents are encoded.
+func sameAssistantName(a, b string) bool {
+	return strings.EqualFold(norm.NFC.String(strings.TrimSpace(a)), norm.NFC.String(strings.TrimSpace(b)))
 }
 
 // check refuses what would only fail once the assistant works.
@@ -197,16 +263,20 @@ func (a personalAssistantsAPI) check(ctx context.Context, tenantID, userID strin
 	if provider := strings.ToLower(strings.TrimSpace(in.Provider)); ai.ValidProvider(provider) && !a.hasKey(tenantID, provider) {
 		return &agents.ValidationError{Field: "provider", Message: "công ty chưa kết nối nhà cung cấp này"}
 	}
-	if len(in.Delegates) == 0 {
-		return nil
-	}
 	own, err := agents.ListAgentsOf(ctx, tenantID, userID)
 	if err != nil {
 		return err
 	}
-	mine := map[string]bool{}
+	mine, taken, kept := map[string]bool{}, false, false
 	for _, mate := range own {
 		mine[mate.ID] = true
+		same := sameAssistantName(mate.Name, in.Name)
+		taken = taken || (same && mate.ID != in.ID)
+		kept = kept || (same && mate.ID == in.ID)
+	}
+	// Work is given by name in chat: one name, one assistant.
+	if taken && !kept {
+		return &agents.ValidationError{Field: "name", Message: "bạn đã có trợ lý tên này"}
 	}
 	for _, id := range in.Delegates {
 		if !mine[id] {

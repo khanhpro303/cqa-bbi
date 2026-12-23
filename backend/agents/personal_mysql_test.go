@@ -111,3 +111,49 @@ func TestPersonalAssistantsStayWithTheirOwnerMySQL(t *testing.T) {
 		t.Errorf("%d revisions of a removed assistant", revisions)
 	}
 }
+
+// A chat turn runs a person's assistants only with the right to have them,
+// and while the company's agents work.
+func TestOwnAssistantsMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	tenant, _ := seedTenant(t, "", "")
+	ctx := t.Context()
+	member := func(role, permissions string) string {
+		id := uuid.NewString()
+		must(t, db.DB.Create(&models.User{ID: id, Email: id + "@example.test", PasswordHash: "x", Name: role}).Error)
+		must(t, db.DB.Create(&models.UserTenant{UserID: id, TenantID: tenant, Role: role, Permissions: permissions}).Error)
+		t.Cleanup(func() {
+			db.DB.Where("tenant_id = ? AND user_id = ?", tenant, id).Delete(&models.UserTenant{})
+			db.DB.Where("id = ?", id).Delete(&models.User{})
+		})
+		return id
+	}
+	owner, staff := member("owner", ""), member("member", `{"personal_assistants":"w"}`)
+	reader, other := member("member", `{"personal_assistants":"r"}`), member("member", `{"ai_agents":"w"}`)
+	granted := func(user, turn string) bool {
+		t.Helper()
+		grant, err := OwnAssistants(ctx, tenant, user, turn)
+		must(t, err)
+		if grant != nil && (grant.UserID != user || grant.TurnID != turn) {
+			t.Errorf("grant = %+v", grant)
+		}
+		return grant != nil
+	}
+	must(t, SetEnabled(ctx, tenant, owner, true))
+	for name, c := range map[string]struct {
+		user, turn string
+		want       bool
+	}{
+		"owner": {owner, "t1", true}, "staff with the right": {staff, "t1", true},
+		"read only": {reader, "t1", false}, "another right": {other, "t1", false},
+		"not a member": {uuid.NewString(), "t1", false}, "nobody": {"", "t1", false}, "no message": {staff, "", false},
+	} {
+		if got := granted(c.user, c.turn); got != c.want {
+			t.Errorf("%s: granted = %v", name, got)
+		}
+	}
+	must(t, SetEnabled(ctx, tenant, owner, false))
+	if granted(owner, "t1") || granted(staff, "t1") {
+		t.Error("granted while the company's agents are off")
+	}
+}

@@ -5,7 +5,9 @@ import (
 	"errors"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"gorm.io/gorm"
 )
 
@@ -31,6 +33,31 @@ func TaskPermission(ownerUserID string) string {
 		return models.PermPersonalAssistants
 	}
 	return models.PermAIAgentManagement
+}
+
+// OwnAssistants is the grant of a chat turn to run userID's personal
+// assistants; nil without the right to have them, or while the company has
+// its agents switched off. The caller has proven that userID, a current
+// member, wrote the message turnID names in their own chat with the bot.
+func OwnAssistants(ctx context.Context, tenantID, userID, turnID string) (*engine.AssistantsGrant, error) {
+	if userID == "" || turnID == "" {
+		return nil, nil
+	}
+	d, err := database(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if on, err := agentswitch.Enabled(d, tenantID); err != nil || !on {
+		return nil, err
+	}
+	var member models.UserTenant
+	if err := d.Select("role", "permissions").Where("tenant_id = ? AND user_id = ?", tenantID, userID).Limit(1).Find(&member).Error; err != nil {
+		return nil, err
+	}
+	if !models.HasMemberPermission(member.Role, member.Permissions, models.PermPersonalAssistants, "w") {
+		return nil, nil
+	}
+	return &engine.AssistantsGrant{UserID: userID, TurnID: turnID}, nil
 }
 
 // ErrTooManyPersonal: the person already has as many assistants as allowed.

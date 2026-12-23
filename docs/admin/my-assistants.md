@@ -3,7 +3,7 @@
 Mỗi nhân viên tự tạo các trợ lý AI riêng: đặt tên, viết lời dặn, chọn công cụ,
 chọn model và mức chi phí, chọn trợ lý nào được giao việc cho trợ lý nào. Trợ lý
 nhận việc, tự làm, chia việc cho nhau, hỏi lại khi thiếu thông tin và trả kết
-quả ngay trên trang.
+quả. Nhân viên làm việc với trợ lý trên trang này hoặc [qua Zalo](#dùng-qua-zalo).
 
 Trợ lý riêng dùng chung một lõi với agent của công ty: cùng bảng `ai_agents`,
 cùng bộ chạy [Giao việc](./agent-tasks.md), cùng công cụ và cùng bộ kiểm quyền.
@@ -42,6 +42,47 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
 - Trợ lý riêng không trả lời chat, không vào Bộ điều phối và không hiện ở danh
   sách agent của công ty.
 - Xóa một người khỏi công ty thì xóa luôn các trợ lý của người đó.
+
+## Dùng qua Zalo
+
+Người có quyền **Trợ lý cá nhân** (Sửa) nhắn riêng với trợ lý nội bộ để tạo trợ
+lý, sửa lời dặn, giao việc, trả lời câu trợ lý hỏi, xem kết quả và dừng việc. Áp
+dụng như nhau cho Zalo OA và Zalo cá nhân (chế độ Chatbot và Internbot).
+
+Điều kiện:
+
+- **Agents AI** đang bật và kênh có agent trả lời nhân viên.
+- Người nhắn đã được liên kết với tài khoản trên chính kênh đó: Whitelist có gắn
+  tài khoản với OA, Whitelist hoặc liên kết nhân viên đã xác minh với Zalo cá nhân.
+- Với OA: tin có chữ ký webhook hợp lệ, và đã đặt mã ERP nội bộ
+  (`ai_agent_erp_token_private`).
+
+Cách hoạt động:
+
+- Backend ký vào token của lượt chat (`assistants`) rằng người này được dùng trợ
+  lý của mình. Chỉ lượt có phần ký này mới thấy ba công cụ `my_assistants`,
+  `save_my_assistant`, `my_assistant_work`. Không cần tick công cụ cho agent, và
+  tick cũng không mở được cho người khác.
+- Lượt đó có thêm một khối trong prompt: lời dặn **Trợ lý riêng: tạo trợ lý và
+  giao việc qua chat** (AI Engine, nhóm Việc nội bộ), danh sách trợ lý và tối đa 5
+  việc đang chờ họ trả lời.
+- Bước phân loại tin nhắn chat riêng vẫn chạy như cũ, chỉ đọc thêm lời dặn **Trợ
+  lý riêng: phân loại tin nhắn của người có trợ lý** cùng danh sách trên, để việc
+  giao cho trợ lý không bị coi là ngoài phạm vi, xã giao hay cần gặp nhân viên.
+- Người không có quyền, khách, nhóm chat, hoặc khi Agents AI tắt: công cụ, prompt
+  và bước phân loại tin giữ nguyên như trước.
+- Mỗi lần gọi công cụ đều đọc lại quyền. Kiểm tra và giới hạn giống hệt trang.
+- Một tin nhắn giao cho mỗi trợ lý tối đa một việc và trả lời mỗi việc một lần,
+  nên tin bị xử lý lại không tạo việc trùng hay trả lời nhầm câu hỏi mới.
+- Sửa trợ lý thì bot thấy bản ngay trước lần sửa cuối, để báo đã đổi gì và lưu
+  lại bản đó khi người dùng muốn.
+- Xóa trợ lý và duyệt gửi email chỉ làm trên trang; bot đưa liên kết.
+- Trang **Trợ lý của tôi** chỉ người đó thấy, còn đoạn chat với bot được lưu như
+  mọi cuộc chat khác: đồng nghiệp có quyền **Hội thoại** đọc được, kể cả kết quả
+  bot kể lại trong đó.
+
+Bot chưa tự nhắn khi trợ lý hỏi hoặc làm xong. Người giao hỏi "xong chưa" thì bot
+đọc tiến độ.
 
 ## Giới hạn
 

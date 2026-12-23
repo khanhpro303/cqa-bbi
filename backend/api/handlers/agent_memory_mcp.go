@@ -130,7 +130,7 @@ func handleAgentMemoryTool(ctx context.Context, tenantID string, p *engine.Group
 			Replaces      []string `json:"replaces"`
 			CustomerHints []string `json:"customer_hints"`
 		}
-		if !decodeMemoryArgs(args, &in) {
+		if !decodeToolArgs(args, &in) {
 			return result(gin.H{"error": "invalid_arguments"}, true)
 		}
 		note := agentmemory.Note{
@@ -188,7 +188,7 @@ func handleAgentMemoryTool(ctx context.Context, tenantID string, p *engine.Group
 			CustomerCode string `json:"customer_code"`
 			Topic        string `json:"topic"`
 		}
-		if !decodeMemoryArgs(args, &in) {
+		if !decodeToolArgs(args, &in) {
 			return result(gin.H{"error": "invalid_arguments"}, true)
 		}
 		list, total, err := agentmemory.Recall(ctx, viewer, agentmemory.Query{Text: in.Query, CustomerCodes: []string{in.CustomerCode}, Topic: in.Topic})
@@ -201,7 +201,7 @@ func handleAgentMemoryTool(ctx context.Context, tenantID string, p *engine.Group
 		var in struct {
 			MemoryID string `json:"memory_id"`
 		}
-		if !decodeMemoryArgs(args, &in) || strings.TrimSpace(in.MemoryID) == "" {
+		if !decodeToolArgs(args, &in) || strings.TrimSpace(in.MemoryID) == "" {
 			return result(gin.H{"error": "invalid_arguments", "field": "memory_id"}, true)
 		}
 		if p.DryRun || p.Simulate {
@@ -216,7 +216,7 @@ func handleAgentMemoryTool(ctx context.Context, tenantID string, p *engine.Group
 	return result(gin.H{"error": "unknown_tool"}, true)
 }
 
-func decodeMemoryArgs(args map[string]json.RawMessage, out any) bool {
+func decodeToolArgs(args map[string]json.RawMessage, out any) bool {
 	data, err := json.Marshal(args)
 	if err != nil {
 		return false

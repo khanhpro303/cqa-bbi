@@ -252,7 +252,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		if err != nil {
 			return http.StatusServiceUnavailable
 		}
-		smallTalk = personalZaloDirectSmallTalk(ctx, channel, session, req, identity)
+		smallTalk = personalZaloDirectSmallTalk(ctx, channel, session, req, identity, "")
 		if smallTalk.Quiet || smallTalk.Reply != "" {
 			label = "CASUAL"
 		}
@@ -265,7 +265,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	}
 	handover := !linked && !complaints && (requestedHandover || label == "HANDOVER" || smallTalk.Label == "HANDOVER" && customercases.EnabledFor(channel.Metadata))
 	if !linked && label == "" && smallTalk.Label == "" && !handover && !complaints && customercases.EnabledFor(channel.Metadata) {
-		handover = workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)
+		handover = workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text, "")
 	}
 	arrivalAnswered := false
 	var result personalZaloAIResult
@@ -373,7 +373,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		// did not record, or a request for a person, is handed over.
 		arrivalAnswered = !requestedHandover && !handover && len(simulated) == 0 && workers.ArrivalAnswered(ctx, result.grant.erpPermissions, result.reply)
 		if complaints && !handover && len(simulated) == 0 &&
-			(requestedHandover || label == "HANDOVER" || smallTalk.Label == "HANDOVER" || (!arrivalAnswered && workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text))) {
+			(requestedHandover || label == "HANDOVER" || smallTalk.Label == "HANDOVER" || (!arrivalAnswered && workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text, ""))) {
 			handover = true
 		}
 		if handover {

@@ -27,7 +27,8 @@ import (
 // (PromptPZInternbotDraft, PromptPZInternbotRecent, PromptPZInternbotHandover),
 // the same tools, the same wait for a turn written in several bubbles, and
 // the same simulation: order and complaint writes are only simulated, cancel
-// stays refused. Staff in group chats stay silent.
+// stays refused. What they have their personal assistants do is real. Staff
+// in group chats stay silent.
 
 // replyInternbotStaff runs the Internbot draft for a staff member's 1:1 turn
 // and answers them in the same chat. The gateway sends it like a Chatbot
@@ -60,7 +61,7 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 	if err != nil {
 		return http.StatusServiceUnavailable
 	}
-	if smallTalk := personalZaloDirectSmallTalk(ctx, channel, session, req, identity); smallTalk.Quiet {
+	if smallTalk := personalZaloDirectSmallTalk(ctx, channel, session, req, identity, personalZaloSenderRule(ctx, req, identity)); smallTalk.Quiet {
 		return http.StatusNoContent
 	} else if smallTalk.Reply != "" {
 		if status := recheckInternbotStaffReply(ctx, req, mode); status != http.StatusOK {

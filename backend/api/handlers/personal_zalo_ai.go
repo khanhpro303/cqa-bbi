@@ -41,6 +41,7 @@ func newPersonalZaloAI(cfg *config.Config) personalZaloAI {
 type personalZaloAIOptions struct {
 	scope               string
 	identity            personalZaloERPIdentity
+	senderRule          string // personalZaloSenderRule
 	guest               bool
 	complaint           bool
 	staffGroupComplaint bool
@@ -396,9 +397,12 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			grant.replyGuide = engine.AppendInternalWorkGuide(grant.replyGuide, req.TenantID,
 				dongNghiepStaffName(ctx, req.TenantID, options.identity.ID), time.Now())
 		}
-		// What this staff member taught the AI (long-term memory).
-		if grant.staffMemory != "" {
-			grant.replyGuide = strings.TrimSpace(grant.replyGuide + "\n\n" + grant.staffMemory)
+		// What this staff member taught the AI (long-term memory), and the
+		// assistants they run from this chat.
+		for _, block := range []string{grant.staffMemory, grant.assistants} {
+			if block != "" {
+				grant.replyGuide = strings.TrimSpace(grant.replyGuide + "\n\n" + block)
+			}
 		}
 		// Sales missions: same guide and brief as the OA bot (no floor price).
 		if p := grant.erpPermissions; p != nil && plan.UsesRule(engine.PromptSalesMissionGuide) {
@@ -441,7 +445,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			}
 			if target.reply != "" {
 				if refusal != "" || strings.Contains(result.reply, personalZaloComplaintCodeMarker) ||
-					workers.PersonalZaloComplaintNeedsHandover(flowCtx, req.TenantID, req.Text) {
+					workers.PersonalZaloComplaintNeedsHandover(flowCtx, req.TenantID, req.Text, options.senderRule) {
 					return personalZaloAIResult{reply: target.ask(ctx)}, nil
 				}
 				result.complaint = false

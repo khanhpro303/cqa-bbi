@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -136,6 +137,26 @@ func recordAgentTaskCost(ctx context.Context, t models.AgentTask, agentKey strin
 	}, usage.Provider, usage.Model, usage)
 }
 
+// workspacePerson is who gives tasks and has assistants made: the member
+// signed in on the app, or the one behind a chat turn (chatPerson).
+type workspacePerson struct {
+	agentTaskGrant
+	tenantID, userID, email string
+	// from is where they act from, for the activity log: an IP or "zalo".
+	from string
+}
+
+func requestPerson(c *gin.Context) workspacePerson {
+	return workspacePerson{
+		agentTaskGrant: agentTaskGrant{role: middleware.GetTenantRole(c), permissions: c.GetString("tenant_permissions")},
+		tenantID:       middleware.GetTenantID(c), userID: middleware.GetUserID(c), email: middleware.GetUserEmail(c), from: c.ClientIP(),
+	}
+}
+
+func (p workspacePerson) log(action, resourceType, resourceID, detail string) {
+	db.LogActivity(p.tenantID, p.userID, p.email, action, resourceType, resourceID, detail, "", p.from)
+}
+
 // agentTaskGrant is a person's workspace grant, read fresh for a task run.
 type agentTaskGrant struct{ role, permissions string }
 
@@ -255,8 +276,11 @@ func agentTaskDecides(t models.AgentTask, userID, role string) bool {
 
 // forViewer names who reads the views.
 func (n agentTaskNames) forViewer(c *gin.Context) agentTaskNames {
-	n.viewer, n.viewerRole = middleware.GetUserID(c), middleware.GetTenantRole(c)
-	n.viewerHas = func(permission, action string) bool { return middleware.HasTenantPermission(c, permission, action) }
+	return n.forPerson(requestPerson(c))
+}
+
+func (n agentTaskNames) forPerson(p workspacePerson) agentTaskNames {
+	n.viewer, n.viewerRole, n.viewerHas = p.userID, p.role, p.may
 	return n
 }
 
@@ -384,6 +408,28 @@ func agentTaskUserIDs(tasks []models.AgentTask, events []models.AgentTaskEvent) 
 	return ids
 }
 
+// Refusals of giving or answering a task, beside the store's.
+var (
+	errPermissionDenied  = errors.New("tài khoản chưa có quyền làm việc này")
+	errAgentTaskDecision = errors.New("Chỉ người giao việc hoặc chủ tài khoản duyệt được thao tác này.")
+	// errAlreadyAnswered: the message being processed again has answered this
+	// task; what the task asks now is a new question.
+	errAlreadyAnswered = errors.New("tin nhắn này đã trả lời việc đó rồi")
+)
+
+// errBudgetRange: the budget a person gives is not above what the work has
+// spent, or is over their cap.
+type errBudgetRange struct{ over, max float64 }
+
+func (e errBudgetRange) Error() string {
+	if e.over >= e.max {
+		return fmt.Sprintf("việc này đã dùng %.2f USD, hết trần %.2f USD cho mỗi việc: quản trị nâng trần thì mới làm tiếp được, hoặc dừng việc", e.over, e.max)
+	}
+	return fmt.Sprintf("ngân sách của cả việc phải trên %.2f và không quá %.2f USD", e.over, e.max)
+}
+
+func (e errBudgetRange) Unwrap() error { return agenttask.ErrInvalid }
+
 // errAgentTaskRestricted: the tree holds data the viewer may not see
 // (agentTaskNames.sees).
 var errAgentTaskRestricted = errors.New("Việc này có dữ liệu đơn hàng, khách hàng hoặc công nợ mà tài khoản của bạn chưa được xem.")
@@ -392,6 +438,12 @@ func agentTaskError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, errAgentTaskRestricted):
 		c.JSON(http.StatusForbidden, gin.H{"error": "agent_task_restricted", "message": err.Error()})
+	case errors.Is(err, errAgentTaskDecision):
+		c.JSON(http.StatusForbidden, gin.H{"error": "agent_task_decision_forbidden", "message": err.Error()})
+	case errors.Is(err, errPermissionDenied):
+		c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
+	case errors.Is(err, agenttask.ErrAgentRefused):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "agent_cannot_run_tasks"})
 	case errors.Is(err, agenttask.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "agent_task_not_found"})
 	case errors.Is(err, agenttask.ErrEnded), errors.Is(err, agenttask.ErrNotRunning), errors.Is(err, agenttask.ErrNotWaiting):
@@ -543,59 +595,73 @@ func (a AgentTasksAPI) agents(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"agents": out, "max_budget_usd": limits.MaxBudget(scope.OwnerUserID)})
 }
 
+// agentTaskInput is a task a person gives.
+type agentTaskInput struct {
+	AgentID   string          `json:"agent_id"`
+	Title     string          `json:"title"`
+	Goal      string          `json:"goal"`
+	Expected  string          `json:"expected"`
+	Inputs    json.RawMessage `json:"inputs"`
+	BudgetUSD float64         `json:"budget_usd"`
+	// once names the task when it may be given again (a chat message that is
+	// processed twice); see agenttask.NewTask.ID.
+	once string
+}
+
 func (a AgentTasksAPI) create(c *gin.Context) {
-	var req struct {
-		AgentID   string          `json:"agent_id"`
-		Title     string          `json:"title"`
-		Goal      string          `json:"goal"`
-		Expected  string          `json:"expected"`
-		Inputs    json.RawMessage `json:"inputs"`
-		BudgetUSD float64         `json:"budget_usd"`
-	}
+	var req agentTaskInput
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
-	if refuseWhileAgentsOff(c) {
-		return
-	}
-	ctx := c.Request.Context()
-	tenantID, userID := middleware.GetTenantID(c), middleware.GetUserID(c)
-	agent, err := agents.GetAnyAgent(ctx, tenantID, strings.TrimSpace(req.AgentID))
-	if err != nil || !agent.CanRunTasks() || !agent.WorksFor(userID) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "agent_cannot_run_tasks"})
-		return
-	}
-	if !middleware.HasTenantPermission(c, agent.TaskPermission(), "w") {
-		c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
-		return
-	}
-	limits, _, err := agenttask.LoadLimits(ctx, db.DB, tenantID)
+	person := requestPerson(c)
+	t, err := giveAgentTask(c.Request.Context(), person, req)
 	if err != nil {
 		agentTaskError(c, err)
 		return
 	}
-	if req.BudgetUSD < 0 || req.BudgetUSD > limits.MaxBudget(agent.OwnerUserID) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
-		return
+	c.JSON(http.StatusCreated, gin.H{"task": loadAgentTaskNames(c.Request.Context(), person.tenantID, []string{person.userID}).forPerson(person).view(t)})
+}
+
+// giveAgentTask gives a task to one of the company's agents or of the
+// person's own assistants, and starts it.
+func giveAgentTask(ctx context.Context, person workspacePerson, in agentTaskInput) (models.AgentTask, error) {
+	if err := agentswitch.Require(db.DB.WithContext(ctx), person.tenantID); err != nil {
+		return models.AgentTask{}, err
+	}
+	agent, err := agents.GetAnyAgent(ctx, person.tenantID, strings.TrimSpace(in.AgentID))
+	if err != nil && !errors.Is(err, agents.ErrNotFound) {
+		return models.AgentTask{}, err
+	}
+	if err != nil || !agent.CanRunTasks() || !agent.WorksFor(person.userID) {
+		return models.AgentTask{}, agenttask.ErrAgentRefused
+	}
+	if !person.may(agent.TaskPermission(), "w") {
+		return models.AgentTask{}, errPermissionDenied
+	}
+	limits, _, err := agenttask.LoadLimits(ctx, db.DB, person.tenantID)
+	if err != nil {
+		return models.AgentTask{}, err
+	}
+	if most := limits.MaxBudget(agent.OwnerUserID); in.BudgetUSD < 0 || in.BudgetUSD > most {
+		return models.AgentTask{}, errBudgetRange{0, most}
 	}
 	t, err := AgentTaskStore().CreateRoot(ctx, agenttask.NewTask{
-		TenantID: tenantID, AgentID: agent.ID, OwnerUserID: agent.OwnerUserID, Title: req.Title, Goal: req.Goal, Expected: req.Expected,
-		Inputs: req.Inputs, BudgetUSD: limits.TreeBudget(agent, req.BudgetUSD),
-	}, userID, limits)
+		ID: in.once, TenantID: person.tenantID, AgentID: agent.ID, OwnerUserID: agent.OwnerUserID, Title: in.Title, Goal: in.Goal, Expected: in.Expected,
+		Inputs: in.Inputs, BudgetUSD: limits.TreeBudget(agent, in.BudgetUSD),
+	}, person.userID, limits)
 	if err != nil {
-		agentTaskError(c, err)
-		return
+		return t, err
 	}
 	title := t.Title
 	if t.OwnerUserID != "" {
 		title = "" // the activity log is open to colleagues
 	}
-	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "agent_tasks.create", "agent_task", t.ID, title, "", c.ClientIP())
+	person.log("agent_tasks.create", "agent_task", t.ID, title)
 	if agentTaskWake != nil {
 		agentTaskWake(t)
 	}
-	c.JSON(http.StatusCreated, gin.H{"task": loadAgentTaskNames(ctx, tenantID, []string{userID}).forViewer(c).view(t)})
+	return t, nil
 }
 
 // get returns the whole tree of the task: its tasks, history and files.
@@ -674,22 +740,29 @@ func (a AgentTasksAPI) get(c *gin.Context) {
 }
 
 // agentTaskLoad reads the task of the request for a viewer who may do act to
-// its tree; else it has answered the request. A tree the viewer may not
-// follow reads as not found.
+// its tree; else it has answered the request.
 func agentTaskLoad(c *gin.Context, store agenttask.Store, act agentTaskAct) (models.AgentTask, bool) {
-	t, err := store.Get(c.Request.Context(), middleware.GetTenantID(c), c.Param("taskId"))
-	viewer := agentTaskNames{}.forViewer(c)
+	t, err := agentTaskFor(c.Request.Context(), store, requestPerson(c), c.Param("taskId"), act)
+	if err != nil {
+		agentTaskError(c, err)
+	}
+	return t, err == nil
+}
+
+// agentTaskFor reads a task for a person who may do act to its tree. A tree
+// they may not follow reads as not found.
+func agentTaskFor(ctx context.Context, store agenttask.Store, person workspacePerson, id string, act agentTaskAct) (models.AgentTask, error) {
+	t, err := store.Get(ctx, person.tenantID, id)
+	viewer := agentTaskNames{}.forPerson(person)
 	switch {
 	case err != nil:
-		agentTaskError(c, err)
+		return t, err
 	case !viewer.may(t, agentTaskRead):
-		agentTaskError(c, agenttask.ErrNotFound)
+		return t, agenttask.ErrNotFound
 	case !viewer.may(t, act):
-		c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
-	default:
-		return t, true
+		return t, errPermissionDenied
 	}
-	return t, false
+	return t, nil
 }
 
 // agentTaskOpen is agentTaskLoad for a request that reads what the tree
@@ -763,45 +836,53 @@ func (a AgentTasksAPI) session(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"session": session, "events": events})
 }
 
-// answer applies a reply, an approval decision or a higher budget.
+// agentTaskAnswerInput is a person's answer to what a task waits for: a
+// reply, an approval decision or a higher budget.
+type agentTaskAnswerInput struct {
+	Text       string  `json:"text"`
+	Decision   string  `json:"decision"`
+	ApprovalID string  `json:"approval_id"`
+	BudgetUSD  float64 `json:"budget_usd"`
+	// message is the chat message that brings the answer: it answers a task
+	// once, however often it is processed. "" on the page.
+	message string
+}
+
 func (a AgentTasksAPI) answer(c *gin.Context) {
-	var req struct {
-		Text       string  `json:"text"`
-		Decision   string  `json:"decision"`
-		ApprovalID string  `json:"approval_id"`
-		BudgetUSD  float64 `json:"budget_usd"`
-	}
+	var req agentTaskAnswerInput
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
-	ctx := c.Request.Context()
-	tenantID, userID := middleware.GetTenantID(c), middleware.GetUserID(c)
-	id := c.Param("taskId")
-	text := strings.TrimSpace(req.Text)
-	store := AgentTaskStore()
-	t, ok := agentTaskLoad(c, store, agentTaskAnswer)
-	if !ok {
-		return
-	}
-	limits, _, err := agenttask.LoadLimits(ctx, db.DB, tenantID)
-	if err != nil {
+	if err := answerAgentTask(c.Request.Context(), requestPerson(c), c.Param("taskId"), req); err != nil {
 		agentTaskError(c, err)
 		return
 	}
-	if req.Decision != "" {
-		if !agentTaskDecides(t, userID, middleware.GetTenantRole(c)) {
-			c.JSON(http.StatusForbidden, gin.H{"error": "agent_task_decision_forbidden",
-				"message": "Chỉ người giao việc hoặc chủ tài khoản duyệt được thao tác này."})
-			return
-		}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// answerAgentTask applies a person's answer and lets the task run again.
+func answerAgentTask(ctx context.Context, person workspacePerson, id string, in agentTaskAnswerInput) error {
+	tenantID, userID := person.tenantID, person.userID
+	text := strings.TrimSpace(in.Text)
+	store := AgentTaskStore()
+	t, err := agentTaskFor(ctx, store, person, id, agentTaskAnswer)
+	if err != nil {
+		return err
 	}
-	if req.Decision == "approve" {
+	limits, _, err := agenttask.LoadLimits(ctx, db.DB, tenantID)
+	if err != nil {
+		return err
+	}
+	if in.Decision != "" && !agentTaskDecides(t, userID, person.role) {
+		return errAgentTaskDecision
+	}
+	if in.Decision == "approve" {
 		box := agentTaskToolbox
 		box.Store = store
-		err = store.ApproveAction(ctx, tenantID, id, userID, req.ApprovalID, text, box.RunAction)
+		err = store.ApproveAction(ctx, tenantID, id, userID, in.ApprovalID, text, box.RunAction)
 	} else {
-		viewer := agentTaskNames{}.forViewer(c)
+		viewer := agentTaskNames{}.forPerson(person)
 		_, err = store.Answer(ctx, tenantID, id, userID, func(tx agenttask.Store, t models.AgentTask, q agenttask.Question) (string, any, error) {
 			// Under the task's lock: a run marks the root before it asks, so
 			// this row names the data behind the question.
@@ -812,56 +893,72 @@ func (a AgentTasksAPI) answer(c *gin.Context) {
 			if !viewer.sees(root) {
 				return "", nil, errAgentTaskRestricted
 			}
-			if req.Decision != "" && q.Kind != agenttask.AskApproval {
+			if in.Decision != "" && q.Kind != agenttask.AskApproval {
 				return "", nil, agenttask.ErrNotWaiting
+			}
+			data := map[string]any{}
+			if in.message != "" {
+				if done, err := tx.AnsweredBy(ctx, tenantID, id, in.message); err != nil || done {
+					return "", nil, cmp.Or(err, errAlreadyAnswered)
+				}
+				data["message"] = in.message
 			}
 			switch q.Kind {
 			case agenttask.AskApproval:
-				if req.Decision != "reject" {
+				if in.Decision != "reject" {
 					return "", nil, agenttask.ErrInvalid
 				}
-				if req.ApprovalID == "" || q.Action == nil || req.ApprovalID != q.Action.ID {
+				if in.ApprovalID == "" || q.Action == nil || in.ApprovalID != q.Action.ID {
 					return "", nil, agenttask.ErrNotWaiting
 				}
-				return text, map[string]string{"decision": "Từ chối"}, nil
+				data["decision"] = "Từ chối"
+				return text, data, nil
 			case agenttask.AskBudget:
-				if req.BudgetUSD <= root.SpentUSD || req.BudgetUSD > limits.MaxBudget(t.OwnerUserID) {
-					return "", nil, agenttask.ErrInvalid
+				if most := limits.MaxBudget(t.OwnerUserID); in.BudgetUSD <= root.SpentUSD || in.BudgetUSD > most {
+					return "", nil, errBudgetRange{root.SpentUSD, most}
 				}
-				if err := tx.RaiseBudget(ctx, tenantID, t.RootID, req.BudgetUSD); err != nil {
+				if err := tx.RaiseBudget(ctx, tenantID, t.RootID, in.BudgetUSD); err != nil {
 					return "", nil, err
 				}
-				return fmt.Sprintf("Nâng ngân sách lên %.2f USD", req.BudgetUSD), map[string]float64{"budget_usd": req.BudgetUSD}, nil
+				data["budget_usd"] = in.BudgetUSD
+				return fmt.Sprintf("Nâng ngân sách lên %.2f USD", in.BudgetUSD), data, nil
 			default:
 				if text == "" || len([]rune(text)) > 4000 {
 					return "", nil, agenttask.ErrInvalid
 				}
-				return text, nil, nil
+				return text, data, nil
 			}
 		})
 	}
 	if err != nil {
-		agentTaskError(c, err)
-		return
+		return err
 	}
-	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "agent_tasks.answer", "agent_task", id, req.Decision, "", c.ClientIP())
+	person.log("agent_tasks.answer", "agent_task", id, in.Decision)
 	if agentTaskWake != nil {
 		agentTaskWake(t)
+	}
+	return nil
+}
+
+func (a AgentTasksAPI) cancel(c *gin.Context) {
+	if err := stopAgentTask(c.Request.Context(), requestPerson(c), c.Param("taskId")); err != nil {
+		agentTaskError(c, err)
+		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-func (a AgentTasksAPI) cancel(c *gin.Context) {
-	tenantID, userID := middleware.GetTenantID(c), middleware.GetUserID(c)
-	if _, ok := agentTaskLoad(c, AgentTaskStore(), agentTaskStop); !ok {
-		return
+// stopAgentTask stops a task and what is under it.
+func stopAgentTask(ctx context.Context, person workspacePerson, id string) error {
+	store := AgentTaskStore()
+	if _, err := agentTaskFor(ctx, store, person, id, agentTaskStop); err != nil {
+		return err
 	}
-	if err := AgentTaskStore().Cancel(c.Request.Context(), tenantID, c.Param("taskId"), agenttask.UserActor(userID)); err != nil {
-		agentTaskError(c, err)
-		return
+	if err := store.Cancel(ctx, person.tenantID, id, agenttask.UserActor(person.userID)); err != nil {
+		return err
 	}
-	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "agent_tasks.cancel", "agent_task", c.Param("taskId"), "", "", c.ClientIP())
-	c.JSON(http.StatusOK, gin.H{"ok": true})
+	person.log("agent_tasks.cancel", "agent_task", id, "")
+	return nil
 }
 
 // remove deletes an ended tree (by its root).

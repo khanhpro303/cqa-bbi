@@ -173,6 +173,16 @@ func DefaultAITaskModel(tenantDefault AITaskModel) AITaskModel {
 	return tenantDefault
 }
 
+// TenantDefaultAIModel is the provider and model the tenant's AI runs on when
+// nothing else is chosen.
+func TenantDefaultAIModel(tenantID string) (AITaskModel, error) {
+	byKey, err := loadTenantAISettings(tenantID)
+	if err != nil {
+		return AITaskModel{}, err
+	}
+	return DefaultAITaskModel(AITaskModel{Provider: byKey["ai_provider"].ValuePlain, Model: byKey["ai_model"].ValuePlain}), nil
+}
+
 func selectTaskAIModel(override, fallback, tenantDefault AITaskModel, baseURL string) (AITaskModel, string, []string) {
 	if tenantDefault.Provider == "" {
 		tenantDefault.Provider = fallback.Provider
