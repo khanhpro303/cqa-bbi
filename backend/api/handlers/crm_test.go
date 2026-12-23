@@ -24,3 +24,19 @@ func TestNormalizeZaloWhitelistMemberUserIDsTrimsDeduplicatesAndLimits(t *testin
 		t.Fatalf("unexpected members: %#v", members)
 	}
 }
+
+// The customer list draws each province by code, and rows cached before codes
+// were stored only have the name.
+func TestCachedProvinceCode(t *testing.T) {
+	for _, tc := range []struct{ province, code, want string }{
+		{"Hồ Chí Minh", "79", "79"},
+		{"Hà Nội", "", "01"},
+		{"Thanh Hoá", "", "38"},
+		{"", "", ""},
+		{"Không có trong danh mục", "", ""},
+	} {
+		if got := cachedProvinceCode(tc.province, tc.code); got != tc.want {
+			t.Errorf("cachedProvinceCode(%q, %q) = %q, want %q", tc.province, tc.code, got, tc.want)
+		}
+	}
+}

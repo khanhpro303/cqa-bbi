@@ -1,9 +1,10 @@
 import type { FeatureCollection, Geometry } from 'geojson'
 
 // Vietnam's 34 provinces (the map the delivery settings already ship, under
-// public/maps). The tracking map draws it as vector shapes, with no tile
-// server, so it works offline, sends no address anywhere, and an exported
-// picture of it is never blocked by another site's images.
+// public/maps). The tracking map and the province shapes (provinceShapes.ts)
+// draw it as vectors, with no tile server, so it works offline, sends no
+// address anywhere, and an exported picture of it is never blocked by another
+// site's images.
 
 export interface ProvinceProperties {
   code: string
