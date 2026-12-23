@@ -12,7 +12,7 @@
         data-testid="agent-memory-all" @update:model-value="load"
       />
       <v-spacer />
-      <v-btn color="primary" prepend-icon="mdi-bookmark-plus-outline" data-testid="agent-memory-add" @click="openEditor()">{{ $t('amem_add') }}</v-btn>
+      <v-btn color="primary" prepend-icon="mdi-bookmark-plus-outline" data-testid="agent-memory-add" data-guide="memory-add" @click="openEditor()">{{ $t('amem_add') }}</v-btn>
     </div>
     <div v-else class="d-flex align-center mb-2">
       <v-icon size="18" color="warning" class="mr-2">mdi-bookmark-multiple-outline</v-icon>

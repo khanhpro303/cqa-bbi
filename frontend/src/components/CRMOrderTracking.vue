@@ -1,7 +1,7 @@
 <template>
   <v-card>
     <v-card-text>
-      <form class="tracking-filters" role="search" @submit.prevent="searchOrders">
+      <form class="tracking-filters" role="search" data-guide="crm-orders" @submit.prevent="searchOrders">
         <v-text-field
           v-model="query"
           :label="$t('crm_order_tracking_search')"

@@ -6,6 +6,7 @@ import Settings from '../views/Settings.vue'
 import SectionPage from '../components/SectionPage.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import WorkCalendarSettings from '../components/settings/WorkCalendarSettings.vue'
+import { useGuideStore } from '../stores/guide'
 import { resetAIModelCatalog, useAIModelCatalog } from '../composables/aiModelCatalog'
 
 const mocks = vi.hoisted(() => ({
@@ -62,6 +63,16 @@ describe('Settings > AI configuration', () => {
     })
     mocks.put.mockReset().mockResolvedValue({ data: { message: 'saved' } })
     mocks.post.mockReset().mockResolvedValue({ data: { provider: 'openai', message: 'API key works' } })
+  })
+
+  it('opens the guide for new users from the help section, whatever the person may edit', async () => {
+    mocks.canEdit.mockReturnValue(false)
+    mocks.query = { tab: 'guide' }
+    const wrapper = await mountSettings()
+    expect(wrapper.getComponent(SectionPage).props('groups').flatMap(group => group.items.map(item => item.key))).toContain('guide')
+    await wrapper.get('[data-testid="settings-guide-open"]').trigger('click')
+    expect(useGuideStore().view).toBe('home')
+    wrapper.unmount()
   })
 
   it('shows the OpenRouter model field and mounts task priorities inline', async () => {

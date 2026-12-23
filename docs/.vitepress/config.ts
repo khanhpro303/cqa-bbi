@@ -31,6 +31,7 @@ export default defineConfig({
       {
         text: 'Sử dụng',
         items: [
+          { text: 'Hướng dẫn cho người dùng mới', link: '/usage/new-user-guide' },
           { text: 'Cấu hình chung', link: '/usage/general-settings' },
           { text: 'Cấu hình AI', link: '/usage/ai-settings' },
           { text: 'Kết nối Zalo OA', link: '/usage/channels' },

@@ -14,7 +14,7 @@
     </header>
 
     <div class="section-layout">
-      <v-card tag="nav" class="section-nav" :aria-label="title">
+      <v-card tag="nav" class="section-nav" :aria-label="title" data-guide="section-menu">
         <v-list nav density="compact" prepend-gap="12" bg-color="transparent">
           <template v-for="group in visibleGroups" :key="group.title">
             <v-list-subheader>{{ group.title }}</v-list-subheader>
@@ -43,12 +43,13 @@
         bg-color="surface"
         hide-details
         data-testid="section-select"
+        data-guide="section-menu"
         @update:model-value="key => router.replace(linkTo(key))"
       >
         <template #subheader="{ props: item }"><v-list-subheader :title="String(item.heading)" /></template>
       </v-select>
 
-      <div class="section-content"><slot /></div>
+      <div class="section-content" data-guide="settings-section"><slot /></div>
     </div>
   </div>
 </template>

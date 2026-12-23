@@ -12,7 +12,7 @@
     </v-tabs>
 
     <!-- Complaint cases -->
-    <v-card v-if="tab === 'cases' && canCases" class="pa-3 pa-md-4">
+    <v-card v-if="tab === 'cases' && canCases" class="pa-3 pa-md-4" data-guide="cases">
       <div v-if="complaintView === 'list'" class="d-flex justify-end mb-3">
         <v-btn-toggle v-model="complaintView" mandatory density="compact" variant="outlined" color="primary">
           <v-btn value="board" prepend-icon="mdi-view-column-outline">Kanban</v-btn>
@@ -39,7 +39,7 @@
       <CasesPanel v-else :tenant-id="tenantId" :can-delete="canDeleteCases" :deleted-session-id="deletedSessionId" @open-session="openSessionById" @open-conversation="openConversation" />
     </v-card>
 
-    <v-card v-if="tab === 'internal-work' && canInternalWork" class="pa-3 pa-md-4">
+    <v-card v-if="tab === 'internal-work' && canInternalWork" class="pa-3 pa-md-4" data-guide="work">
       <div v-if="internalWorkView === 'list'" class="d-flex justify-end mb-3">
         <v-btn-toggle v-model="internalWorkView" mandatory density="compact" variant="outlined" color="primary">
           <v-btn value="board" prepend-icon="mdi-view-column-outline">Kanban</v-btn>

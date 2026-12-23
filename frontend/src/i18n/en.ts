@@ -8,6 +8,7 @@ import agentSessions from './agent-sessions-en'
 import agentTasks from './agent-tasks-en'
 import agentMemory from './agent-memory-en'
 import artifacts from './artifacts-en'
+import guide from './guide-en'
 
 export default {
   ...serviceQuality,
@@ -19,6 +20,7 @@ export default {
   ...agentTasks,
   ...agentMemory,
   ...artifacts,
+  ...guide,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',
@@ -568,6 +570,7 @@ export default {
   settings_group_ai: 'AI & analysis',
   settings_group_connections: 'Notifications & connections',
   settings_group_company: 'Company',
+  settings_group_help: 'Help',
   page_section: 'Settings section',
   ai_config: 'AI Configuration',
   analysis_settings: 'Analysis',

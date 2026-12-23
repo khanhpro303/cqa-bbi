@@ -1,0 +1,194 @@
+import type { TenantPermissions } from '../../stores/auth'
+import { hasTenantPermission } from '../../stores/auth'
+
+/*
+ * What the guide for new users can show. One chapter per page of the side menu.
+ *
+ * A chapter never says who may open its page: the guide only offers pages that
+ * are in the person's own menu. To guide people through another page, add a
+ * chapter here, its texts (guide_<step>_title / _text) in i18n/guide-*.ts, and
+ * data-guide="<target>" on the element to light up. guide-chapters.spec.ts fails
+ * when one of the three is missing.
+ */
+
+export interface GuideAccess {
+  role: string
+  /** Owner or admin. */
+  manager: boolean
+  view: (resource: string) => boolean
+  edit: (resource: string) => boolean
+}
+
+export interface GuideStep {
+  /** Prefix of the texts: guide_<key>_title and guide_<key>_text. */
+  key: string
+  /** A data-guide name on the page. The whole page lights up while it is missing. */
+  target: string
+  /** Opens the right tab of the page. */
+  query?: Record<string, string>
+  when?: (access: GuideAccess) => boolean
+}
+
+export type GuidePreviewKind = 'chat' | 'board' | 'list' | 'form' | 'chart'
+
+export interface GuideChapter {
+  /** First segment of the page address after the company. */
+  page: string
+  preview: GuidePreviewKind
+  /** How much of this person's work happens here. The highest ones make up the tour. */
+  weight: (access: GuideAccess) => number
+  steps: GuideStep[]
+}
+
+/** The tour stays short enough to finish; other chapters wait under "more". */
+export const MAIN_CHAPTERS = 5
+
+export const GUIDE_CHAPTERS: GuideChapter[] = [
+  {
+    page: 'channels',
+    preview: 'list',
+    weight: a => a.edit('channels') ? 100 : 10,
+    steps: [
+      { key: 'channels_connect', target: 'channels-connect', when: a => a.edit('channels') },
+      { key: 'channels_view', target: 'page', when: a => !a.edit('channels') },
+    ],
+  },
+  {
+    page: 'settings',
+    preview: 'form',
+    // Only an owner can save the AI keys the rest of the app runs on.
+    weight: a => a.role === 'owner' ? 95 : 50,
+    steps: [
+      { key: 'settings_ai', target: 'settings-section', query: { tab: 'ai' }, when: a => a.role === 'owner' },
+      { key: 'settings_sections', target: 'section-menu', when: a => a.role !== 'owner' },
+    ],
+  },
+  {
+    page: 'ai-agents',
+    preview: 'board',
+    weight: a => a.edit('ai_agent_management') ? 90 : 40,
+    steps: [
+      { key: 'agents_teams', target: 'agents-tabs' },
+      {
+        key: 'agents_create', target: 'agents-create', query: { tab: 'agents' },
+        when: a => a.edit('ai_agent_management') || a.edit('sales_agent_management'),
+      },
+    ],
+  },
+  {
+    page: 'knowledge',
+    preview: 'chat',
+    weight: a => a.manager ? 85 : a.edit('knowledge') ? 75 : 45,
+    steps: [
+      { key: 'knowledge_add', target: 'knowledge-add', when: a => a.edit('knowledge') },
+      { key: 'knowledge_try', target: 'knowledge-try' },
+    ],
+  },
+  {
+    page: 'users',
+    preview: 'list',
+    weight: () => 80,
+    steps: [
+      { key: 'users_create', target: 'users-create', when: a => a.manager },
+      { key: 'users_zalo', target: 'users-zalo', when: a => a.manager },
+    ],
+  },
+  {
+    page: 'chat-memory',
+    preview: 'board',
+    weight: a => a.manager ? 70 : a.edit('cases') ? 95 : 78,
+    steps: [
+      { key: 'cases', target: 'cases', query: { tab: 'cases' }, when: a => a.view('cases') },
+      { key: 'work_assign', target: 'work', query: { tab: 'internal-work' }, when: a => a.manager },
+      { key: 'work_mine', target: 'work', query: { tab: 'internal-work' }, when: a => !a.manager },
+    ],
+  },
+  {
+    page: 'service-quality',
+    preview: 'chart',
+    weight: a => a.manager ? 60 : a.edit('service_quality') ? 90 : 42,
+    steps: [
+      { key: 'quality_resolve', target: 'quality-queue', when: a => a.edit('service_quality') },
+      { key: 'quality_view', target: 'quality-queue', when: a => !a.edit('service_quality') },
+    ],
+  },
+  {
+    page: 'messages',
+    preview: 'chat',
+    weight: a => a.manager ? 45 : 80,
+    steps: [{ key: 'messages', target: 'messages' }],
+  },
+  {
+    page: 'crm',
+    preview: 'list',
+    weight: a => a.manager ? 65 : a.edit('crm') ? 85 : 72,
+    steps: [
+      { key: 'crm_groups', target: 'crm-groups', query: { tab: 'groups' }, when: a => a.view('crm') },
+      { key: 'crm_orders', target: 'crm-orders', query: { tab: 'order_tracking' }, when: a => a.view('orders') },
+    ],
+  },
+  {
+    page: 'dropship',
+    preview: 'board',
+    weight: a => a.manager ? 40 : a.edit('orders') ? 65 : 55,
+    steps: [
+      { key: 'dropship_track', target: 'dropship-track' },
+      { key: 'dropship_create', target: 'dropship-create', when: a => a.edit('orders') },
+    ],
+  },
+  {
+    page: 'jobs',
+    preview: 'chart',
+    weight: a => a.edit('jobs') ? 48 : 30,
+    steps: [
+      { key: 'jobs_create', target: 'jobs-create', when: a => a.edit('jobs') },
+      { key: 'jobs_view', target: 'page', when: a => !a.edit('jobs') },
+    ],
+  },
+  {
+    page: 'ops-reports',
+    preview: 'chart',
+    weight: () => 35,
+    steps: [{ key: 'reports', target: 'reports' }],
+  },
+  {
+    page: 'sales-missions',
+    preview: 'chat',
+    weight: a => a.edit('sales_missions') ? 34 : 15,
+    steps: [{ key: 'missions', target: 'missions' }],
+  },
+  {
+    page: 'agent-memory',
+    preview: 'list',
+    weight: () => 20,
+    steps: [{ key: 'memory', target: 'memory-add' }],
+  },
+]
+
+/** First and last stop of every tour: the menu, and where to replay the guide. */
+export const GUIDE_START: GuideStep = { key: 'menu', target: 'menu' }
+export const GUIDE_END: GuideStep = { key: 'replay', target: 'profile' }
+
+export interface GuidePlan {
+  main: GuideChapter[]
+  more: GuideChapter[]
+}
+
+export function guideAccess(tenant: TenantPermissions): GuideAccess {
+  return {
+    role: tenant.role,
+    manager: tenant.role === 'owner' || tenant.role === 'admin',
+    view: resource => hasTenantPermission(tenant, resource, 'r'),
+    edit: resource => hasTenantPermission(tenant, resource, 'w'),
+  }
+}
+
+/** The chapters for one person: pages in their menu, the ones they work in most first. */
+export function planGuide(menuPages: string[], access: GuideAccess): GuidePlan {
+  const chapters = GUIDE_CHAPTERS
+    .filter(chapter => menuPages.includes(chapter.page))
+    .map(chapter => ({ ...chapter, steps: chapter.steps.filter(step => !step.when || step.when(access)) }))
+    .filter(chapter => chapter.steps.length)
+    .sort((a, b) => b.weight(access) - a.weight(access))
+  return { main: chapters.slice(0, MAIN_CHAPTERS), more: chapters.slice(MAIN_CHAPTERS) }
+}

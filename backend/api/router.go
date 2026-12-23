@@ -243,6 +243,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 		authed.GET("/profile", handlers.GetProfile)
 		authed.PUT("/profile", handlers.UpdateProfile)
 		authed.PUT("/profile/password", handlers.ChangeProfilePassword)
+		authed.PUT("/profile/guide", handlers.MarkGuideSeen)
 		authed.POST("/profile/avatar", handlers.UploadProfileAvatar)
 		authed.PUT("/profile/avatar", handlers.PickProfileMascot)
 		authed.DELETE("/profile/avatar", handlers.DeleteProfileAvatar)

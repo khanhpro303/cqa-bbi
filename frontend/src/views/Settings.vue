@@ -263,6 +263,15 @@
     </v-card>
 
     <NotificationRoutesSettings v-if="activeTab === 'notifications'" :tenant-id="tenantId" />
+    <v-card v-if="activeTab === 'guide'" class="pa-4 pa-sm-6" data-testid="settings-guide">
+      <div class="text-subtitle-1 font-weight-bold mb-1">
+        <v-icon start size="small">mdi-compass-outline</v-icon>
+        {{ $t('guide_name') }}
+      </div>
+      <p class="text-body-2 text-medium-emphasis mb-4">{{ $t('guide_settings_text') }}</p>
+      <v-btn color="primary" prepend-icon="mdi-play" data-testid="settings-guide-open" @click="guide.open()">{{ $t('guide_open') }}</v-btn>
+    </v-card>
+
     <SePaySettings v-if="activeTab === 'sepay'" :tenant-id="tenantId" />
     <DeliveryGeographySettings
       v-if="activeTab === 'delivery-geography'"
@@ -292,6 +301,7 @@ import NotificationRoutesSettings from '../components/settings/NotificationRoute
 import WorkCalendarSettings from '../components/settings/WorkCalendarSettings.vue'
 import { notificationRoutesText } from '../components/settings/notificationRoutesLocale'
 import { useAuthStore } from '../stores/auth'
+import { useGuideStore } from '../stores/guide'
 import {
   type AIProvider,
   clearNineRouterModels,
@@ -315,6 +325,7 @@ const DeliveryGeographySettings = defineAsyncComponent(() => import('../componen
 
 const route = useRoute()
 const authStore = useAuthStore()
+const guide = useGuideStore()
 const i18n = useI18n()
 const t = i18n.t
 const locale = i18n.locale ?? ref('vi')
@@ -348,6 +359,9 @@ const groups = computed<SectionGroup[]>(() => {
       { key: 'delivery-geography', title: t('delivery_geography_tab'), icon: 'mdi-map-marker-radius-outline' },
       { key: 'general', title: t('general'), icon: 'mdi-cog-outline' },
     ] : [] },
+    { title: t('settings_group_help'), items: [
+      { key: 'guide', title: t('guide_name'), icon: 'mdi-compass-outline' },
+    ] },
   ]
 })
 const activeTab = computed(() => {

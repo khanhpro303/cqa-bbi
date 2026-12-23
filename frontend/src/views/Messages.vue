@@ -10,6 +10,7 @@
         v-if="mdAndUp || !selectedConvId"
         cols="12" :md="selectedConvId ? 5 : 12" :lg="selectedConvId ? 4 : 12"
         class="conversation-list-column"
+        data-guide="messages"
         :class="{ 'conversation-list-column--work-source': mdAndUp && workSourceRequested }"
       >
         <!-- Filters (folded behind one button on a phone) -->
@@ -1370,7 +1371,8 @@ onMounted(async () => {
     filterChannelId.value = route.query.channel_id as string
   }
 
-  await channelStore.fetchChannels(tenantId.value)
+  // Staff who read messages may not see the channel list: it only fills a filter.
+  if (authStore.canView('channels')) await channelStore.fetchChannels(tenantId.value)
   await loadConversations()
   await loadEvaluationMap()
 

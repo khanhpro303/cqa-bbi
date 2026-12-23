@@ -1,7 +1,7 @@
 <template>
   <!-- Mobile app bar -->
   <v-app-bar v-if="!mdAndUp" density="compact" color="primary" flat>
-    <v-app-bar-nav-icon @click="drawer = !drawer" />
+    <v-app-bar-nav-icon data-guide="menu profile" @click="drawer = !drawer" />
     <v-app-bar-title class="text-body-2 font-weight-bold d-flex align-center text-truncate" style="min-width: 0">
       <span class="text-truncate">BBI CRM</span>
       <v-chip
@@ -78,7 +78,7 @@
     <v-divider v-if="tenantId" class="mb-1" />
 
     <!-- Nav items -->
-    <v-list density="comfortable" nav class="px-2">
+    <v-list density="comfortable" nav class="px-2" data-guide="menu">
       <v-list-item
         v-for="item in navItems"
         :key="item.route"
@@ -122,7 +122,7 @@
         </div>
 
         <!-- User info with clickable avatar for profile -->
-        <div v-if="!isRail" class="mt-2 d-flex align-center">
+        <div v-if="!isRail" class="mt-2 d-flex align-center" data-guide="profile">
           <IdentityAvatar :name="userLabel" :src="authStore.user?.avatar" size="32" class="mr-2 cursor-pointer" @click="profileDialog = true" />
           <div class="text-body-2 text-truncate flex-grow-1 cursor-pointer" style="cursor: pointer" @click="profileDialog = true">
             {{ userLabel }}
@@ -131,7 +131,7 @@
         </div>
 
         <!-- Avatar when rail mode (clickable for profile) -->
-        <IdentityAvatar v-if="isRail" :name="userLabel" :src="authStore.user?.avatar" size="28" class="mt-2 cursor-pointer" @click="profileDialog = true" />
+        <IdentityAvatar v-if="isRail" data-guide="profile" :name="userLabel" :src="authStore.user?.avatar" size="28" class="mt-2 cursor-pointer" @click="profileDialog = true" />
 
         <!-- Expand rail -->
         <v-btn
@@ -147,8 +147,9 @@
   </v-navigation-drawer>
 
   <v-main class="bg-background">
-    <v-container fluid class="pa-4 pa-md-6">
-      <OnboardingWizard />
+    <v-container fluid class="pa-4 pa-md-6" data-guide="page">
+      <!-- Company setup: its steps and its close button all need this permission. -->
+      <OnboardingWizard v-if="authStore.canEdit('settings')" />
 
       <!-- Update notification banner -->
       <v-alert
@@ -227,6 +228,14 @@
   <!-- An agent's artifact (report, sheet) opened from any page -->
   <ArtifactPanel />
 
+  <GuideHost
+    v-if="tenantId && guide.view !== 'closed'"
+    :key="tenantId"
+    :menu="navItems"
+    :base="`/${tenantId}`"
+    @later="showSnack($t('guide_later_hint'), 'info')"
+  />
+
   <!-- Profile Dialog -->
   <v-dialog v-model="profileDialog" max-width="500" persistent>
     <v-card>
@@ -241,6 +250,16 @@
 
       <v-card-text>
         <ProfileAvatar class="mb-6" />
+
+        <!-- Guide for new users, whenever they want it again -->
+        <button type="button" class="profile-guide mb-6" :disabled="!tenantId" data-testid="profile-guide" @click="openGuide">
+          <v-icon color="primary" aria-hidden="true">mdi-compass-outline</v-icon>
+          <span>
+            <strong>{{ $t('guide_open') }}</strong>
+            <small>{{ $t(tenantId ? 'guide_open_text' : 'guide_open_no_company') }}</small>
+          </span>
+          <v-icon v-if="tenantId" size="20" aria-hidden="true">mdi-chevron-right</v-icon>
+        </button>
 
         <!-- Display name -->
         <v-text-field
@@ -414,7 +433,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, defineAsyncComponent, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { clearTenantCache, permissionDeniedMsg, clearPermissionDeniedMsg } from '../router'
 import { rememberTenantPaths } from '../router/tenant-paths'
@@ -423,6 +442,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { useCampaignWarningsStore } from '../stores/campaignWarnings'
 import { useChannelStore } from '../stores/channels'
+import { useGuideStore } from '../stores/guide'
 import { useArtifactRail } from '../composables/useArtifactRail'
 import ArtifactPanel from '../components/artifacts/ArtifactPanel.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
@@ -434,6 +454,8 @@ import api from '../api'
 import FacebookAccountManager from '../components/FacebookAccountManager.vue'
 import ProfileAvatar from '../components/profile/ProfileAvatar.vue'
 
+const GuideHost = defineAsyncComponent(() => import('../components/guide/GuideHost.vue'))
+
 const logoUrl = '/assets/brand/icons/icon-192.png?v=2'
 
 const route = useRoute()
@@ -441,6 +463,7 @@ const router = useRouter()
 const authStore = useAuthStore()
 const campaignWarningsStore = useCampaignWarningsStore()
 const channelStore = useChannelStore()
+const guide = useGuideStore()
 const theme = useTheme()
 const { mdAndUp } = useDisplay()
 const { t } = useI18n()
@@ -615,6 +638,18 @@ watch(profileDialog, async (val) => {
 })
 watch(() => route.query.facebook_link, (result) => {
   if (typeof result === 'string' && route.name !== 'settings') profileDialog.value = true
+}, { immediate: true })
+
+function openGuide() {
+  profileDialog.value = false
+  guide.open()
+}
+// The steps belong to one company and one set of permissions.
+watch(tenantId, (_id, previous) => { if (previous) guide.close() })
+// A new user gets the guide once, on the home page of their company. Links into
+// other pages (a task from Zalo, say) are left alone.
+watch(() => route.name === 'dashboard' && !!authStore.tenantPerms.role && authStore.user?.guide_seen === false && !profileDialog.value, (isNew) => {
+  if (isNew && guide.view === 'closed') guide.open()
 }, { immediate: true })
 
 const navItems = computed(() => {
@@ -808,6 +843,7 @@ watch(pendingCustomers, (newCustomers) => {
 
 onUnmounted(() => {
   stopPolling()
+  guide.close()
 })
 
 async function openGlobalApproveModal() {
@@ -969,6 +1005,28 @@ async function deleteGlobalCustomer(customerId: string) {
     scrollbar-color: var(--sidebar-scroll-thumb) transparent;
   }
 }
+
+.profile-guide {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid rgba(var(--v-theme-primary), 0.28);
+  border-radius: 12px;
+  background: rgba(var(--v-theme-primary), 0.05);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+.profile-guide span { flex: 1; min-width: 0; }
+.profile-guide strong { display: block; font-size: 0.9375rem; font-weight: 600; }
+.profile-guide small { display: block; font-size: 0.8125rem; line-height: 1.4; opacity: 0.72; }
+.profile-guide:hover:enabled { background: rgba(var(--v-theme-primary), 0.1); }
+.profile-guide:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
+.profile-guide:disabled { border-color: rgba(var(--v-border-color), var(--v-border-opacity)); background: none; cursor: default; }
 
 .update-cmd-code {
   background: rgba(var(--v-theme-on-surface), 0.08);

@@ -13,8 +13,11 @@ type User struct {
 	IsAdmin      bool      `gorm:"default:false" json:"is_admin"`
 	TokenVersion int       `gorm:"default:0" json:"-"` // incremented on refresh to revoke old tokens
 	Language     string    `gorm:"type:varchar(10);default:'vi'" json:"language"` // vi | en
-	CreatedAt    time.Time `gorm:"not null" json:"created_at"`
-	UpdatedAt    time.Time `gorm:"not null" json:"updated_at"`
+	// When they first answered the app guide for new users. Until then it opens
+	// by itself; see handlers.MarkGuideSeen.
+	GuideSeenAt *time.Time `json:"-"`
+	CreatedAt   time.Time  `gorm:"not null" json:"created_at"`
+	UpdatedAt   time.Time  `gorm:"not null" json:"updated_at"`
 
 	Tenants []Tenant `gorm:"many2many:user_tenants;" json:"tenants,omitempty"`
 }

@@ -22,7 +22,7 @@
       <template #append><v-btn size="small" variant="text" @click="loadAll">{{ $t('retry') }}</v-btn></template>
     </v-alert>
 
-    <v-tabs v-model="tab" color="primary" class="mb-4" show-arrows>
+    <v-tabs v-model="tab" color="primary" class="mb-4" show-arrows data-guide="agents-tabs">
       <v-tab v-if="canViewAgents" value="agents" data-testid="tab-agents">
         <v-icon start size="small">mdi-robot-outline</v-icon>{{ $t('ag_tab_agents') }}
         <v-chip size="x-small" class="ml-2" variant="tonal">{{ agents.length }}</v-chip>
@@ -107,7 +107,7 @@
     <v-card v-if="tab === 'agents' && canViewAgents" class="cqa-floating" variant="flat" elevation="0" data-testid="panel-agents">
       <div class="cqa-floating-head">
         <p class="flex-grow-1" style="min-width: 240px">{{ $t('ag_agents_intro') }}</p>
-        <v-btn v-if="createKinds.length" color="primary" variant="flat" prepend-icon="mdi-plus" class="text-none" data-testid="agent-create" @click="openAgent('')">{{ $t('ag_create_agent') }}</v-btn>
+        <v-btn v-if="createKinds.length" color="primary" variant="flat" prepend-icon="mdi-plus" class="text-none" data-testid="agent-create" data-guide="agents-create" @click="openAgent('')">{{ $t('ag_create_agent') }}</v-btn>
       </div>
       <AgentDirectory :agents="agents" :loaded="loaded" :teams-of="teamsOfAgent" :channel-avatar-url="channelAvatarUrl" @open="openAgent" />
     </v-card>

@@ -6,7 +6,7 @@
     </v-tabs>
     <SePayJournal v-if="tab === 'journal'" :key="tenantId" :tenant-id="tenantId" />
     <section v-else>
-    <div class="d-flex align-center flex-wrap ga-2 mb-4">
+    <div class="d-flex align-center flex-wrap ga-2 mb-4" data-guide="reports">
       <h1 class="text-h5 font-weight-bold">Báo cáo vận hành</h1>
       <v-spacer />
       <v-select

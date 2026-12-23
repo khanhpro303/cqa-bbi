@@ -238,6 +238,7 @@
         id="conversation-queue"
         ref="conversationQueue"
         class="conversation-queue"
+        data-guide="quality-queue"
         tabindex="-1"
         aria-labelledby="conversation-queue-title"
       >
