@@ -95,6 +95,17 @@ func webhookTime(ts string) time.Time {
 	return t
 }
 
+// sentTime is Zalo's own time of a webhook message, however old: ingestion has
+// already refused stale ones, so an old time means the task waited. Zero when
+// there is none.
+func sentTime(ts string) time.Time {
+	ms, err := strconv.ParseInt(strings.TrimSpace(ts), 10, 64)
+	if err != nil || ms <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms)
+}
+
 // appendChatMemoryContext adds what earlier sessions taught about this chat to
 // the system prompt, when the channel turns on "bot uses customer profiles".
 // An empty base prompt means the flow uses its own prompt, which this tweak

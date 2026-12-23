@@ -170,6 +170,30 @@ test('order notices require admin auth, plain text and exact account binding', a
   }
 });
 
+test('a sent notice returns the id of its Zalo message', async () => {
+  let sentId: string | undefined = '90001';
+  const { app, account } = await fixture(undefined, async (_account, _input, _closed, onSent) => {
+    if (sentId) (onSent as (id: string) => void)(sentId);
+    return 'sent';
+  });
+  const request = {
+    method: 'POST' as const, url: `/api/v1/accounts/${account.id}/orders/notice`,
+    headers: { authorization: `Bearer ${adminSecret}` }, payload: orderNoticePayload,
+  };
+  try {
+    const sent = await app.inject(request);
+    assert.equal(sent.statusCode, 204);
+    assert.equal(sent.headers['x-zalo-message-id'], '90001');
+    // A repeated delivery sends nothing, so there is no id to give.
+    sentId = undefined;
+    const repeated = await app.inject(request);
+    assert.equal(repeated.statusCode, 204);
+    assert.equal(repeated.headers['x-zalo-message-id'], undefined);
+  } finally {
+    await app.close();
+  }
+});
+
 test('order notices can go to one person instead of a group', async () => {
   const calls: unknown[][] = [];
   const { app, account } = await fixture(undefined, async (...args) => {

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -38,16 +39,25 @@ type sepayFakeSender struct {
 	mu   sync.Mutex
 	sent []sepaySentMessage
 	fail error
+	// thread makes the sender report Zalo messages of this group.
+	thread string
 }
 
-func (f *sepayFakeSender) send(_ context.Context, _ string, output notifications.OutputConfig, msg jobevents.Message) (string, error) {
+// messageID is the Zalo id of the n-th message sent (from 1).
+func (f *sepayFakeSender) messageID(n int) string { return fmt.Sprintf("%s%04d", f.thread, n) }
+
+func (f *sepayFakeSender) send(_ context.Context, _ string, output notifications.OutputConfig, msg jobevents.Message) (jobevents.Receipt, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail != nil {
-		return output.ChatID, f.fail
+		return jobevents.Receipt{Recipient: output.ChatID}, f.fail
 	}
 	f.sent = append(f.sent, sepaySentMessage{Output: output, Body: msg.Body})
-	return output.ChatID, nil
+	receipt := jobevents.Receipt{Recipient: output.ChatID}
+	if f.thread != "" {
+		receipt.SentMessage = notifications.SentMessage{ThreadID: f.thread, MessageID: f.messageID(len(f.sent))}
+	}
+	return receipt, nil
 }
 
 func (f *sepayFakeSender) count() int {
@@ -76,7 +86,7 @@ func setupSePayMySQL(t *testing.T) (string, *config.Config, *sepayFakeSender) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		for _, m := range []any{&models.SePayTransaction{}, &models.JobEventDelivery{}, &models.Job{}, &models.NotificationLog{}, &models.AppSetting{}, &models.CachedCustomer{}} {
+		for _, m := range []any{&models.SePayTransaction{}, &models.SePayNoticeMessage{}, &models.ActivityLog{}, &models.JobEventDelivery{}, &models.Job{}, &models.NotificationLog{}, &models.AppSetting{}, &models.CachedCustomer{}} {
 			db.DB.Where("tenant_id = ?", tenant).Delete(m)
 		}
 		db.DB.Where("id = ?", tenant).Delete(&models.Tenant{})
@@ -243,7 +253,7 @@ func TestSePayFailedNoticeCanBeResentMySQL(t *testing.T) {
 	fake.mu.Unlock()
 	d := jobevents.NewDispatcher(db.DB)
 	started, resume := make(chan struct{}), make(chan struct{})
-	d.Send = func(ctx context.Context, tenantID string, output notifications.OutputConfig, msg jobevents.Message) (string, error) {
+	d.Send = func(ctx context.Context, tenantID string, output notifications.OutputConfig, msg jobevents.Message) (jobevents.Receipt, error) {
 		close(started)
 		<-resume
 		return fake.send(ctx, tenantID, output, msg)
@@ -301,5 +311,34 @@ func TestSePayWebhookWithoutKeyRejectsEverythingMySQL(t *testing.T) {
 	db.DB.Model(&models.AppSetting{}).Where("setting_key = ? AND tenant_id NOT IN (SELECT id FROM tenants)", sepay.KeyLastError).Count(&n)
 	if n != 0 {
 		t.Fatal("unknown tenant got a settings row")
+	}
+}
+
+func TestSePayNoticeListsEveryCodeOfTheSameRootMySQL(t *testing.T) {
+	tenant, cfg, fake := setupSePayMySQL(t)
+	now := time.Now()
+	for _, c := range [][2]string{{"S052", "Đen Helmets"}, {"S052 - Đen Helmets ký gửi", "Đen Helmets"}, {"S0520", "Tài Đạt"}, {"S071 - Phượt 4P", "Phượt 4P"}} {
+		if err := db.DB.Create(&models.CachedCustomer{ID: pkg.NewUUID(), TenantID: tenant, MA: c[0], HO_VA_TEN: c[1], CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	createSePayJob(t, tenant, "all", sepay.Config{Directions: []string{"in"}, MatchCustomer: true})
+	send := func(id int64, memo string) string {
+		body := strings.Replace(sepayBody(id, "1017588888", 5_000_000), `"code":"KH0123","content":"KH0123 thanh toan"`, `"code":null,"content":"`+memo+`"`, 1)
+		sent := fake.count()
+		if w := postSePay(t, cfg, tenant, body, true); w.Code != http.StatusOK {
+			t.Fatalf("webhook: %d", w.Code)
+		}
+		waitFor(t, "notice", func() bool { return fake.count() == sent+1 })
+		return fake.sent[sent].Body
+	}
+	if got := send(900101, "S071"); !strings.Contains(got, "\nKhách: S071 - Phượt 4P\n") {
+		t.Fatalf("one customer:\n%s", got)
+	}
+	if got := send(900102, "S052"); !strings.Contains(got, "cần xác nhận (trùng nhiều mã): Đen Helmets (S052); S052 - Đen Helmets ký gửi\n") || strings.Contains(got, "S0520") {
+		t.Fatalf("several codes:\n%s", got)
+	}
+	if got := send(900103, "tien hang"); strings.Contains(got, "Khách") {
+		t.Fatalf("no code:\n%s", got)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,6 +132,62 @@ func TestSePayTransactionJournalFiltersPaginationDeleteAndReplay(t *testing.T) {
 		t.Fatalf("clamped page response = %#v", journal)
 	}
 
+	// Attaching a customer by hand, and finding the money of one customer.
+	if err := db.DB.Create(&models.CachedCustomer{ID: pkg.NewUUID(), TenantID: tenantID, MA: "S101 - Helmets4u", HO_VA_TEN: "Helmets4u", CreatedAt: baseTime, UpdatedAt: baseTime}).Error; err != nil {
+		t.Fatal(err)
+	}
+	group.PUT("/ops-reports/sepay/transactions/:txId/customer", middleware.RequirePermission("reports", "r"), middleware.RequirePermission("crm", "w"), SetSePayTransactionCustomer)
+	group.GET("/ops-reports/sepay/customers", SearchSePayCustomers)
+	setCustomer := func(tenant, body, permissions string) int {
+		req := httptest.NewRequest(http.MethodPut, "/tenants/"+tenant+"/ops-reports/sepay/transactions/"+rows[4].ID+"/customer", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Role", "member")
+		req.Header.Set("X-Permissions", permissions)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w.Code
+	}
+	count := func(query string) int64 {
+		t.Helper()
+		response := request(http.MethodGet, "/tenants/"+tenantID+"/ops-reports/sepay/transactions?"+query, "member", `{"reports":"r"}`)
+		journal = sepayJournalResponse{}
+		if err := json.Unmarshal(response.Body.Bytes(), &journal); err != nil || response.Code != http.StatusOK {
+			t.Fatalf("%s: %d %v", query, response.Code, err)
+		}
+		return journal.Totals.TransactionCount
+	}
+	const editor = `{"reports":"r","crm":"rw"}`
+	for _, tc := range []struct {
+		tenant, body, permissions string
+		want                      int
+	}{
+		{tenantID, `{"customer_code":"S101 - Helmets4u"}`, `{"reports":"r","crm":"r"}`, http.StatusForbidden},
+		{otherTenantID, `{"customer_code":""}`, editor, http.StatusNotFound},
+		{tenantID, `{}`, editor, http.StatusBadRequest},
+		{tenantID, `{"customer_code":"S101"}`, editor, http.StatusBadRequest},
+		{tenantID, `{"customer_code":"S101 - Helmets4u"}`, editor, http.StatusOK},
+	} {
+		if got := setCustomer(tc.tenant, tc.body, tc.permissions); got != tc.want {
+			t.Fatalf("set customer %+v: %d", tc, got)
+		}
+	}
+	if n := count("customer_code=" + url.QueryEscape("S101 - Helmets4u")); n != 1 || journal.Transactions[0].CustomerSource != sepay.CustomerFromManual ||
+		journal.Transactions[0].CustomerConfirmedBy != "owner@example.test" || journal.Totals.MoneyOut != 456000 {
+		t.Fatalf("customer's transactions: %d %#v", n, journal)
+	}
+	if confirmed, open := count("customer=confirmed"), count("customer=unconfirmed"); confirmed != 1 || open != 20 {
+		t.Fatalf("confirmed %d, unconfirmed %d", confirmed, open)
+	}
+	if got := setCustomer(tenantID, `{"customer_code":""}`, editor); got != http.StatusOK || count("customer=confirmed") != 0 {
+		t.Fatalf("customer not removed: %d", got)
+	}
+	if response := request(http.MethodGet, "/tenants/"+tenantID+"/ops-reports/sepay/customers?q=helmets", "member", ""); !strings.Contains(response.Body.String(), `"code":"S101 - Helmets4u"`) {
+		t.Fatalf("customer search: %s", response.Body.String())
+	}
+	if err := db.DB.Create(&models.SePayNoticeMessage{ID: pkg.NewUUID(), TenantID: tenantID, TransactionID: rows[4].ID, ChannelID: "c", ThreadID: "t", OutputGroupID: "g", Kind: models.SePayMessageNotice, CreatedAt: baseTime}).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	delivery := models.JobEventDelivery{
 		ID: pkg.NewUUID(), TenantID: tenantID, JobID: pkg.NewUUID(), EventType: sepay.EventTransaction,
 		EventKey: strconv.FormatInt(rows[4].SePayID, 10), Status: "sent", CreatedAt: baseTime, UpdatedAt: baseTime,
@@ -157,11 +214,12 @@ func TestSePayTransactionJournalFiltersPaginationDeleteAndReplay(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("delete status = %d: %s", response.Code, response.Body.String())
 	}
-	var transactionCount, deliveryCount, tombstoneCount int64
+	var transactionCount, deliveryCount, tombstoneCount, messageCount int64
+	db.DB.Model(&models.SePayNoticeMessage{}).Where("tenant_id = ?", tenantID).Count(&messageCount)
 	db.DB.Model(&models.SePayTransaction{}).Where("id = ?", rows[4].ID).Count(&transactionCount)
 	db.DB.Model(&models.JobEventDelivery{}).Where("id = ?", delivery.ID).Count(&deliveryCount)
 	db.DB.Model(&models.SePayTransactionDeletion{}).Where("tenant_id = ? AND sepay_id = ?", tenantID, rows[4].SePayID).Count(&tombstoneCount)
-	if transactionCount != 0 || deliveryCount != 1 || tombstoneCount != 1 {
+	if messageCount != 0 || transactionCount != 0 || deliveryCount != 1 || tombstoneCount != 1 {
 		t.Fatalf("delete state transaction=%d delivery=%d tombstone=%d", transactionCount, deliveryCount, tombstoneCount)
 	}
 

@@ -210,6 +210,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 
 		ctx, cancel := context.WithTimeout(c.Request.Context(), personalZaloRequestTimeout)
 		defer cancel()
+		if capturePersonalZaloSePayReply(c, ctx, cfg, req, currentText) {
+			return
+		}
 		var groupAccess engine.ZaloGroupAccess
 		if enforcePersonalZaloGroupAccess(c, ctx, req, &groupAccess) {
 			return

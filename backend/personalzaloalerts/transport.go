@@ -28,6 +28,9 @@ import (
 var ErrUnconfirmed = errors.New("chưa xác nhận được tin đã vào Zalo hay chưa, hãy xem trong Zalo trước khi gửi lại")
 
 const (
+	// noticeMessageIDHeader carries the id of the Zalo message a notice became.
+	noticeMessageIDHeader = "X-Zalo-Message-Id"
+
 	maxGroupNoticeRunes = 4000
 	maxAccountsResponse = 4 << 20
 )
@@ -65,18 +68,21 @@ func SendGroupNotice(ctx context.Context, cfg *config.Config, channel models.Cha
 
 // SendStaffText expects a validated internal group or an active whitelist entry.
 func SendStaffText(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, text string) error {
-	return sendStaffText(ctx, cfg, channel, recipient, isGroup, deliveryKey, text, false)
+	_, err := sendStaffText(ctx, cfg, channel, recipient, isGroup, deliveryKey, text, false)
+	return err
 }
 
 // SendVerifiedGroupNotice requires a fresh roster of linked staff and verified tenant bots.
-func SendVerifiedGroupNotice(ctx context.Context, cfg *config.Config, channel models.Channel, groupID, deliveryKey, text string) error {
+// It returns the id of the Zalo message, or "" when the gateway did not give
+// one (an older gateway, or a delivery it had already completed).
+func SendVerifiedGroupNotice(ctx context.Context, cfg *config.Config, channel models.Channel, groupID, deliveryKey, text string) (string, error) {
 	return sendStaffText(ctx, cfg, channel, groupID, true, deliveryKey, text, true)
 }
 
-func sendStaffText(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, text string, verifyRoster bool) error {
+func sendStaffText(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, text string, verifyRoster bool) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" || strings.ContainsRune(text, '\x00') || utf8.RuneCountInString(text) > maxGroupNoticeRunes {
-		return errors.New("invalid personal Zalo notice")
+		return "", errors.New("invalid personal Zalo notice")
 	}
 	return sendStaffPart(ctx, cfg, channel, recipient, isGroup, deliveryKey, "notice", groupNotice{Text: text}, verifyRoster)
 }
@@ -96,10 +102,11 @@ func sendStaffImage(ctx context.Context, cfg *config.Config, channel models.Chan
 	if len(png) == 0 || len(png) > 2<<20 || !strings.HasSuffix(filename, ".png") || caption == "" {
 		return errors.New("invalid personal Zalo image")
 	}
-	return sendStaffPart(ctx, cfg, channel, recipient, isGroup, deliveryKey, "receipt", groupNotice{Filename: filename, ImageBase64: base64.StdEncoding.EncodeToString(png), Caption: caption}, verifyRoster)
+	_, err := sendStaffPart(ctx, cfg, channel, recipient, isGroup, deliveryKey, "receipt", groupNotice{Filename: filename, ImageBase64: base64.StdEncoding.EncodeToString(png), Caption: caption}, verifyRoster)
+	return err
 }
 
-func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, kind string, part groupNotice, verifyRoster bool) (sendErr error) {
+func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, kind string, part groupNotice, verifyRoster bool) (messageID string, sendErr error) {
 	defer func() {
 		if sendErr != nil {
 			log.Printf("[personal-zalo] %s not sent: channel=%s recipient=%s: %s", kind, channel.ID, recipient, LogReason(sendErr))
@@ -107,17 +114,17 @@ func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Chann
 	}()
 	if channel.ChannelType != "personal_zalo_import" || !channel.IsActive || channel.TenantID == "" || channel.ID == "" ||
 		!zaloNoticeID.MatchString(channel.ExternalID) || !zaloNoticeID.MatchString(recipient) || recipient == channel.ExternalID || strings.TrimSpace(deliveryKey) == "" {
-		return errors.New("invalid personal Zalo staff destination")
+		return "", errors.New("invalid personal Zalo staff destination")
 	}
 	secret := strings.TrimSpace(os.Getenv("PERSONAL_ZALO_GATEWAY_ADMIN_SECRET"))
 	if cfg == nil || len(secret) < 32 {
-		return errors.New("personal Zalo gateway is not configured")
+		return "", errors.New("personal Zalo gateway is not configured")
 	}
 	baseURL := strings.TrimRight(strings.TrimSpace(cfg.PersonalZaloGatewayBaseURL), "/")
 	base, err := url.Parse(baseURL)
 	if err != nil || base.Host == "" || (base.Scheme != "http" && base.Scheme != "https") ||
 		base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" {
-		return errors.New("invalid personal Zalo gateway address")
+		return "", errors.New("invalid personal Zalo gateway address")
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -125,21 +132,21 @@ func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Chann
 	route := "/orders/"
 	if verifyRoster {
 		if _, err := ValidateGroup(ctx, channel, recipient, nil); err != nil {
-			return err
+			return "", err
 		}
 		part.StaffMemberIDs, err = verifiedStaffMemberIDs(ctx, channel)
 		if err != nil {
-			return onChannel(channel, err)
+			return "", onChannel(channel, err)
 		}
 		part.BotChannels, err = groupBotChannels(ctx, channel)
 		if err != nil {
-			return err
+			return "", err
 		}
 		route = "/staff/"
 	}
 	accountID, err := findNoticeAccount(ctx, baseURL, secret, channel)
 	if err != nil {
-		return onChannel(channel, err)
+		return "", onChannel(channel, err)
 	}
 
 	// Retain the existing group text key to deduplicate retries across upgrades.
@@ -159,15 +166,21 @@ func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Chann
 	part.DeliveryID = hex.EncodeToString(id[:])
 	payload, err := json.Marshal(part)
 	if err != nil {
-		return err
+		return "", err
 	}
 	resp, err := requestNoticeGateway(ctx, http.MethodPost, baseURL+"/api/v1/accounts/"+url.PathEscape(accountID)+route+kind, secret, bytes.NewReader(payload))
 	if err != nil {
 		// A transport error can occur after the gateway has accepted the notice.
-		return fmt.Errorf("%w: gateway request failed", ErrUnconfirmed)
+		return "", fmt.Errorf("%w: gateway request failed", ErrUnconfirmed)
 	}
 	defer resp.Body.Close()
-	return onChannel(channel, noticeResponseError(resp))
+	if err := noticeResponseError(resp); err != nil {
+		return "", onChannel(channel, err)
+	}
+	if id := resp.Header.Get(noticeMessageIDHeader); zaloNoticeID.MatchString(id) {
+		messageID = id
+	}
+	return messageID, nil
 }
 
 // UnverifiedMembersError is a staff notice held back because the live group

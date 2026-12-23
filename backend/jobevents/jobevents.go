@@ -56,6 +56,8 @@ type Event struct {
 type Message struct {
 	Subject string
 	Body    string
+	// Data is for the spec's own Sent hook; it is not sent.
+	Data any
 }
 
 // Spec connects one job type to one event type.
@@ -66,6 +68,8 @@ type Spec struct {
 	Match func(job models.Job, ev Event) bool
 	// Render builds the notice for an output type ("zalo", "telegram", "email").
 	Render func(ctx context.Context, job models.Job, ev Event, outputType string) Message
+	// Sent, when set, is told of every real notice that reached an output.
+	Sent func(ctx context.Context, job models.Job, ev Event, output notifications.OutputConfig, msg Message, receipt Receipt)
 	// Load rebuilds an event from its key, for a manual resend.
 	Load func(ctx context.Context, database *gorm.DB, tenantID, key string) (Event, error)
 }
@@ -103,16 +107,28 @@ func jobTypesFor(eventType string) []string {
 	return out
 }
 
+// Receipt says where one message went. Recipient is what the notification log
+// shows; SentMessage is empty for outputs that do not report their messages.
+type Receipt struct {
+	Recipient string
+	notifications.SentMessage
+}
+
 // Sender sends one message to one output. Tests replace it.
-type Sender func(ctx context.Context, tenantID string, output notifications.OutputConfig, msg Message) (recipient string, err error)
+type Sender func(ctx context.Context, tenantID string, output notifications.OutputConfig, msg Message) (Receipt, error)
 
 // DefaultSender resolves the output like the job dispatcher does and sends.
-func DefaultSender(ctx context.Context, tenantID string, output notifications.OutputConfig, msg Message) (string, error) {
+func DefaultSender(ctx context.Context, tenantID string, output notifications.OutputConfig, msg Message) (Receipt, error) {
 	destination, err := notifications.ResolveDestination(ctx, tenantID, output)
 	if err != nil {
-		return destination.Recipient, err
+		return Receipt{Recipient: destination.Recipient}, err
 	}
-	return destination.Recipient, destination.Notifier.Send(ctx, msg.Subject, msg.Body)
+	receipt := Receipt{Recipient: destination.Recipient}
+	if tracked, ok := destination.Notifier.(notifications.TrackedNotifier); ok {
+		receipt.SentMessage, err = tracked.SendTracked(ctx, msg.Subject, msg.Body)
+		return receipt, err
+	}
+	return receipt, destination.Notifier.Send(ctx, msg.Subject, msg.Body)
 }
 
 // Dispatcher fires events at jobs.
@@ -244,7 +260,7 @@ func (d *Dispatcher) sendTo(ctx context.Context, spec Spec, job models.Job, ev E
 		output := outputs[i]
 		output.DeliveryKey = fmt.Sprintf("event:%s:%d", row.ID, i)
 		msg := spec.Render(ctx, job, ev, output.Type)
-		recipient, err := d.Send(ctx, job.TenantID, output, msg)
+		receipt, err := d.Send(ctx, job.TenantID, output, msg)
 		status, errMsg := "sent", ""
 		if err != nil {
 			status, errMsg = "failed", err.Error()
@@ -253,9 +269,12 @@ func (d *Dispatcher) sendTo(ctx context.Context, spec Spec, job models.Job, ev E
 			log.Printf("[jobevents] job %s event %s/%s output %d (%s) failed: %s", job.ID, ev.Type, ev.Key, i, output.Type, personalzaloalerts.LogReason(err))
 		} else {
 			outcome.Sent++
+			if spec.Sent != nil {
+				spec.Sent(context.WithoutCancel(ctx), job, ev, output, msg, receipt)
+			}
 		}
 		if d.Log != nil {
-			d.Log(job, row.ID, notifications.OutputChannelType(ctx, job.TenantID, output), recipient, msg.Subject, msg.Body, status, errMsg)
+			d.Log(job, row.ID, notifications.OutputChannelType(ctx, job.TenantID, output), receipt.Recipient, msg.Subject, msg.Body, status, errMsg)
 		}
 	}
 	switch {

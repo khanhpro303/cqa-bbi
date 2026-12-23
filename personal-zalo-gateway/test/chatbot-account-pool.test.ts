@@ -160,15 +160,18 @@ test('owner notices go 1:1 to one person without a group roster check', async (t
 
 test('order notices without an image are sent as plain group text once per delivery id', async (t) => {
   configureTestChatbot(t);
-  const chatSend = t.mock.fn(async () => ({}));
+  const chatSend = t.mock.fn(async () => ({ message: { msgId: 90001 }, attachment: [] }));
   const { account, pool } = await connectFixture(t, { ownId: '10001', groupIds: ['50005'], sendMessage: chatSend });
   const input = {
     tenantId: 'test-tenant', channelId: 'test-channel', accountExternalId: '10001', groupId: '50005',
     deliveryId: 'e'.repeat(64), caption: 'Dạ đơn hàng DH900001 của anh/chị đang được giao ạ.', digest: 'f'.repeat(64),
   };
-  assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'sent');
-  assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'sent');
+  const ids: string[] = [];
+  const send = () => pool.sendInternbotOrderDraft(account.id, input, undefined, (id) => ids.push(id));
+  assert.equal(await send(), 'sent');
+  assert.equal(await send(), 'sent');
   assert.equal(chatSend.mock.callCount(), 1);
+  assert.deepEqual(ids, ['90001']);
   assert.deepEqual(chatSend.mock.calls[0]?.arguments, [input.caption, '50005', 1]);
   assert.equal(await pool.sendInternbotOrderDraft(account.id, { ...input, digest: '0'.repeat(64) }), 'delivery_conflict');
 });
