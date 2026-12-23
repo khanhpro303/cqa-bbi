@@ -630,7 +630,8 @@ func sanitizeMentionUserIDs(in []string) models.JSONStringSlice {
 	return out
 }
 
-const maxChartDays = 31
+// The screen groups long ranges by week or month, so a whole year may come through.
+const maxChartDays = 366
 
 // GetCampaignStats aggregates CampaignRun rows for the dashboard.
 func GetCampaignStats(c *gin.Context) {
@@ -984,7 +985,11 @@ func buildByDay(start, end time.Time, loc *time.Location, perDay map[string]int)
 	days := []time.Time{}
 	cur := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, loc)
 	last := time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, loc)
-	for !cur.After(last) && len(days) < maxChartDays {
+	// A longer range keeps its newest days.
+	if first := last.AddDate(0, 0, 1-maxChartDays); cur.Before(first) {
+		cur = first
+	}
+	for !cur.After(last) {
 		days = append(days, cur)
 		cur = cur.AddDate(0, 0, 1)
 	}

@@ -170,7 +170,7 @@ describe('Cloudify customers', () => {
   it('pages ten at a time and starts over when a filter changes', async () => {
     const w = await list(Array.from({ length: 12 }, (_, index) => customer(`KH-${index + 1}`, index === 11 ? { cqa_phone: '0900000012', zalo_user_id: 'z' } : {})))
     expect(codes(w)).toHaveLength(10)
-    expect(w.get('.foot').text()).toContain('"from":1,"to":10,"total":12')
+    expect(w.get('.cqa-foot').text()).toContain('"from":1,"to":10,"total":12')
     await w.findAll('nav button')[1]!.trigger('click')
     expect(codes(w)).toEqual(['KH-11', 'KH-12'])
     await status(w, 'linked').trigger('click')

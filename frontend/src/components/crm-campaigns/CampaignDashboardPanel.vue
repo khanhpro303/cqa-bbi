@@ -1,242 +1,156 @@
 <template>
-  <div>
-    <!-- Header row: optional title + time filter (presets + from/to range) -->
-    <div class="d-flex align-center flex-wrap mb-3 ga-2">
-      <slot name="title" />
-      <v-spacer class="d-none d-md-block" />
-      <v-chip-group :model-value="datePreset" selected-class="text-primary">
-        <v-chip
-          v-for="p in presets"
-          :key="p.value"
-          :value="p.value"
-          size="small"
-          variant="outlined"
-          @click="emit('preset', p.value)"
-        >
-          {{ p.label }}
-        </v-chip>
-      </v-chip-group>
-      <v-text-field
-        :model-value="dateFrom"
-        type="date"
-        density="compact"
-        variant="outlined"
-        hide-details
-        class="date-time-field"
-        style="max-width: 165px"
-        @update:model-value="(v: string) => emit('update:dateFrom', v)"
-      />
-      <v-text-field
-        :model-value="dateTo"
-        type="date"
-        density="compact"
-        variant="outlined"
-        hide-details
-        class="date-time-field"
-        style="max-width: 165px"
-        @update:model-value="(v: string) => emit('update:dateTo', v)"
-      />
+  <div class="campaign-stats" :aria-busy="loading">
+    <v-progress-linear v-if="loading" indeterminate color="primary" height="2" class="busy" />
+    <div class="range">
+      <ViewModeToggle v-model="preset" :label="$t('dash_range')" :options="presets" />
+      <div class="days">
+        <v-text-field v-model="dateFrom" type="date" density="compact" variant="outlined" hide-details :aria-label="$t('date_from')" :max="dateTo || undefined" />
+        <span aria-hidden="true">–</span>
+        <v-text-field v-model="dateTo" type="date" density="compact" variant="outlined" hide-details :aria-label="$t('date_to')" :min="dateFrom || undefined" />
+      </div>
     </div>
 
-    <!-- Stat cards -->
-    <v-row dense class="mb-2">
-      <v-col cols="6" md="3">
-        <v-card variant="tonal" color="primary" class="stat-card">
-          <div class="stat-num">{{ stats?.campaignsThisMonth ?? '—' }}</div>
-          <div class="stat-label">{{ firstCardLabel || $t('dash_campaigns_month') }}</div>
-        </v-card>
-      </v-col>
-      <v-col cols="6" md="3">
-        <v-card variant="tonal" color="teal" class="stat-card">
-          <div class="stat-num">{{ (stats?.messagesSentThisMonth ?? 0).toLocaleString() }}</div>
-          <div class="stat-label">{{ $t('dash_messages_sent') }}</div>
-        </v-card>
-      </v-col>
-      <v-col cols="6" md="3">
-        <v-card variant="tonal" color="success" class="stat-card">
-          <div class="stat-num">{{ stats ? stats.successRate.toFixed(1) + '%' : '—' }}</div>
-          <div class="stat-label">{{ $t('dash_success_rate') }}</div>
-        </v-card>
-      </v-col>
-      <v-col cols="6" md="3">
-        <v-card variant="tonal" color="indigo" class="stat-card">
-          <div class="stat-num">{{ stats?.upcomingRuns ?? '—' }}</div>
-          <div class="stat-label">{{ $t('dash_upcoming') }}</div>
-        </v-card>
-      </v-col>
-    </v-row>
+    <StatusTiles :items="tiles" :label="$t('dash_overview')" />
 
-    <!-- By-day chart -->
-    <v-card variant="outlined" class="pa-3 mb-3">
-      <div class="text-body-2 font-weight-bold mb-2">{{ $t('dash_by_day') }}</div>
-      <div style="height: 240px">
-        <Bar v-if="hasChartData" :data="chartData" :options="chartOptions" />
-        <div v-else class="chart-empty">
-          <v-icon size="48" color="grey-lighten-1">mdi-chart-bar</v-icon>
-          <div class="chart-empty-text">{{ $t('dash_no_chart_data') }}</div>
+    <div v-if="failed" class="cqa-empty" role="alert">
+      <v-icon size="34" aria-hidden="true">mdi-cloud-alert-outline</v-icon>
+      <span>{{ $t('dash_load_failed') }}</span>
+      <v-btn size="small" variant="tonal" class="text-none" prepend-icon="mdi-refresh" @click="emit('retry')">{{ $t('retry') }}</v-btn>
+    </div>
+    <div v-else class="body" :class="{ 'is-scoped': scoped }">
+      <section class="block">
+        <h3>{{ $t(`dash_by_${grouped.span}`) }}</h3>
+        <p v-if="peak" class="hint">{{ $t('dash_peak', { count: peak.value.toLocaleString(locale), when: peak.title }) }}</p>
+        <CountBars v-if="peak" :label="$t('dash_messages_sent')" :bars="bars" />
+        <v-skeleton-loader v-else-if="!stats" type="image" />
+        <div v-else class="cqa-empty">
+          <v-icon size="34" aria-hidden="true">mdi-chart-bar</v-icon>
+          <span>{{ $t('dash_no_chart_data') }}</span>
         </div>
-      </div>
-    </v-card>
+      </section>
 
-    <!-- Recent campaigns -->
-    <div class="text-body-2 font-weight-bold mb-2">{{ $t('dash_recent') }}</div>
-    <v-table density="compact">
-      <thead>
-        <tr>
-          <th>{{ $t('campaign_name') }}</th>
-          <th>{{ $t('status') }}</th>
-          <th class="text-right">{{ $t('campaign_sent_month') }}</th>
-          <th class="text-right">{{ $t('dash_fail') }}</th>
-          <th>{{ $t('dash_last_run') }}</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="r in stats?.recent || []" :key="r.id">
-          <td class="font-weight-medium">{{ r.name }}</td>
-          <td>
-            <v-chip :color="statusColor(r.status)" size="x-small" variant="flat">
-              {{ $t('campaign_status_' + r.status) }}
-            </v-chip>
-          </td>
-          <td class="text-right">{{ r.sent.toLocaleString() }}</td>
-          <td class="text-right text-error">{{ r.fail.toLocaleString() }}</td>
-          <td class="text-caption">{{ formatDateTime(r.lastRunAt) }}</td>
-        </tr>
-        <tr v-if="!loading && (stats?.recent?.length ?? 0) === 0">
-          <td colspan="5" class="text-center py-6 text-grey text-body-2">{{ $t('no_data') }}</td>
-        </tr>
-      </tbody>
-    </v-table>
+      <section class="block">
+        <h3 v-if="!scoped">{{ $t('dash_recent') }}</h3>
+        <ul v-if="stats?.recent.length" class="recent">
+          <li v-for="row in stats.recent" :key="row.id" :style="{ '--share': row.sent / mostSent }">
+            <div class="line">
+              <strong :title="row.name">{{ row.name }}</strong>
+              <span class="sent">{{ $t('dash_messages', { count: row.sent.toLocaleString(locale) }) }}</span>
+            </div>
+            <span v-if="!scoped" class="share" aria-hidden="true"></span>
+            <div class="line">
+              <CampaignStatusPill :status="row.status" />
+              <span v-if="row.fail" class="fail"><v-icon size="14" aria-hidden="true">mdi-alert-circle-outline</v-icon>{{ $t('dash_fail_count', { count: row.fail.toLocaleString(locale) }) }}</span>
+              <span class="last">{{ row.lastRunAt ? $t('dash_last_run_at', { time: formatRunTime(row.lastRunAt) }) : $t('dash_never_run') }}</span>
+            </div>
+          </li>
+        </ul>
+        <v-skeleton-loader v-else-if="!stats" type="list-item-two-line@4" />
+        <div v-else class="cqa-empty">
+          <v-icon size="34" aria-hidden="true">mdi-bullhorn-outline</v-icon>
+          <span>{{ $t('campaign_empty') }}</span>
+        </div>
+      </section>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
+/** Numbers of the campaigns over a range of days: tiles, messages over time and each campaign's share. */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Bar } from 'vue-chartjs'
-import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  BarElement,
-  Title,
-  Tooltip,
-  Legend,
-} from 'chart.js'
-import '../../plugins/chart-font'
-import type { CampaignStats, CampaignStatus } from './types'
-
-ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend)
-
-const { t } = useI18n()
-
-interface DatePreset {
-  label: string
-  value: string
-}
+import { formatDashboardDate, groupDays, type DaySum } from '../dashboard/chartDate'
+import CountBars from '../dashboard/CountBars.vue'
+import StatusTiles, { type StatusTile } from '../StatusTiles.vue'
+import ViewModeToggle from '../ViewModeToggle.vue'
+import CampaignStatusPill from './CampaignStatusPill.vue'
+import { formatRunTime } from './campaigns'
+import type { CampaignStats } from './types'
+import { CAMPAIGN_DATE_PRESETS, type CampaignDatePreset } from './useCampaignDateRange'
 
 const props = defineProps<{
   stats: CampaignStats | null
   loading: boolean
-  dateFrom: string
-  dateTo: string
-  datePreset: string
-  presets: DatePreset[]
-  firstCardLabel?: string
+  failed?: boolean
+  /** The numbers are of one campaign, not of all of them. */
+  scoped?: boolean
 }>()
+const emit = defineEmits<{ retry: [] }>()
+const preset = defineModel<CampaignDatePreset | ''>('preset', { required: true })
+const dateFrom = defineModel<string>('dateFrom', { required: true })
+const dateTo = defineModel<string>('dateTo', { required: true })
 
-const emit = defineEmits<{
-  preset: [string]
-  'update:dateFrom': [string]
-  'update:dateTo': [string]
-}>()
+const { t, locale } = useI18n()
+const presets = computed(() => CAMPAIGN_DATE_PRESETS.map(value => ({ value, label: t(`dash_range_${value}`) })))
 
-const chartData = computed(() => ({
-  labels: (props.stats?.byDay ?? []).map((d) => formatChartDate(d.date)),
-  datasets: [
-    {
-      label: t('dash_messages_sent'),
-      data: (props.stats?.byDay ?? []).map((d) => d.sent),
-      backgroundColor: 'rgba(211,47,47,0.65)',
-      borderRadius: 4,
-    },
-  ],
-}))
-
-// Treat "no rows" and "all-zero rows" alike — both should show the empty mask
-// instead of a flat baseline chart.
-const hasChartData = computed(() => {
-  const days = props.stats?.byDay ?? []
-  return days.length > 0 && days.some((d) => d.sent > 0)
+const tiles = computed<StatusTile[]>(() => {
+  const stats = props.stats
+  // The server says 100% when nothing was sent, which reads as a success that never was.
+  const sent = !!stats && (stats.messagesSentThisMonth > 0 || stats.successRate < 100)
+  return [
+    { value: 'campaigns', label: t(props.scoped ? 'dash_segments' : 'dash_campaigns_month'), icon: props.scoped ? 'mdi-calendar-sync-outline' : 'mdi-bullhorn-outline', count: stats?.campaignsThisMonth },
+    { value: 'sent', label: t('dash_messages_sent'), icon: 'mdi-send-check-outline', tone: 'primary', count: stats?.messagesSentThisMonth },
+    { value: 'success', label: t('dash_success_rate'), icon: 'mdi-check-decagram-outline', tone: 'success', count: sent ? `${stats.successRate.toLocaleString(locale.value, { maximumFractionDigits: 1 })}%` : undefined },
+    { value: 'upcoming', label: t('dash_upcoming'), icon: 'mdi-calendar-clock-outline', tone: 'info', count: stats?.upcomingRuns },
+  ]
 })
 
-const chartOptions = {
-  responsive: true,
-  maintainAspectRatio: false,
-  plugins: { legend: { display: false } },
-  scales: { y: { beginAtZero: true } },
-}
+const grouped = computed(() => groupDays((props.stats?.byDay ?? []).map(day => ({ date: day.date, value: day.sent }))))
+const bars = computed(() => grouped.value.bars.map(bar => ({ name: barName(bar), title: barTitle(bar), value: bar.value })))
+/** The tallest bar in words. None when every bar is zero: then there is nothing to draw. */
+const peak = computed(() => bars.value.reduce<typeof bars.value[number] | undefined>((best, bar) => bar.value > (best?.value ?? 0) ? bar : best, undefined))
+const mostSent = computed(() => Math.max(1, ...(props.stats?.recent ?? []).map(row => row.sent)))
 
-function formatChartDate(dateStr: string): string {
-  const parts = dateStr.split('T')[0].split('-')
-  if (parts.length === 3) return `${parseInt(parts[2])}/${parseInt(parts[1])}`
-  return dateStr
-}
-function formatDateTime(iso?: string): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-function statusColor(s: CampaignStatus): string {
-  return { draft: 'grey', active: 'success', paused: 'warning', done: 'blue-grey' }[s]
-}
+const barName = (bar: DaySum) => grouped.value.span === 'month' ? `${bar.from.slice(5, 7)}/${bar.from.slice(0, 4)}` : formatDashboardDate(bar.from)
+const barTitle = (bar: DaySum) => bar.from === bar.to ? formatDashboardDate(bar.from, true) : `${formatDashboardDate(bar.from)} – ${formatDashboardDate(bar.to, true)}`
 </script>
 
 <style scoped>
-.stat-card {
-  padding: 14px 16px;
-  text-align: center;
-}
-.stat-num {
-  font-size: 1.6rem;
-  font-weight: 800;
-  line-height: 1.1;
-}
-.stat-label {
-  font-size: 0.75rem;
-  opacity: 0.85;
-  margin-top: 4px;
+.campaign-stats { position: relative; container: campaign-stats / inline-size; letter-spacing: normal; }
+.busy { position: absolute; inset: 0 0 auto; z-index: 1; }
+.range { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; padding: 14px 20px; border-bottom: 1px solid var(--cqa-line); }
+.days { display: flex; align-items: center; gap: 8px; color: var(--cqa-muted); }
+.days > .v-text-field { width: 150px; }
+.days :deep(.v-field) { border-radius: 10px; font-size: .875rem; --v-field-padding-start: 12px; --v-field-padding-end: 8px; }
+.days :deep(input::-webkit-calendar-picker-indicator) { opacity: .65; cursor: pointer; }
+
+.body { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr); }
+.block { display: flex; flex-direction: column; min-width: 0; padding: 18px 20px 20px; }
+.block + .block { border-inline-start: 1px solid var(--cqa-line); }
+h3 { margin: 0; font-size: .9375rem; font-weight: 650; line-height: 1.4; }
+.hint { margin: 2px 0 12px; color: var(--cqa-muted); font-size: .8125rem; }
+.block > .cqa-empty { flex: 1; justify-content: center; min-height: 220px; }
+
+.recent { display: grid; margin: 6px 0 0; padding: 0; list-style: none; }
+.recent li { display: grid; gap: 7px; padding: 12px 0; }
+.recent li + li { border-top: 1px solid var(--cqa-line); }
+.recent li:last-child { padding-bottom: 0; }
+.line { display: flex; align-items: center; gap: 6px 10px; min-width: 0; color: var(--cqa-muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.line strong { flex: 1; min-width: 0; overflow: hidden; color: rgb(var(--v-theme-on-surface)); font-size: .875rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.sent { flex: none; color: rgb(var(--v-theme-on-surface)); font-weight: 600; }
+.fail { display: inline-flex; align-items: center; gap: 3px; color: color-mix(in srgb, rgb(var(--v-theme-error)) 78%, rgb(var(--v-theme-on-surface))); }
+.last { margin-inline-start: auto; text-align: end; }
+/* How much of the biggest sender this campaign sent. */
+.share { height: 4px; overflow: hidden; border-radius: 2px; background: rgba(var(--v-theme-on-surface), .07); }
+.share::after {
+  content: ''; display: block; height: 100%; border-radius: inherit; background: rgb(var(--v-theme-primary));
+  transform: scaleX(var(--share)); transform-origin: left; transition: transform .5s cubic-bezier(.2, .8, .2, 1);
 }
 
-/* Empty-state mask for the by-day chart. */
-.chart-empty {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  border: 1px dashed rgba(var(--v-border-color), 0.4);
-  border-radius: 8px;
-  background: rgba(var(--v-theme-on-surface), 0.02);
-}
-.chart-empty-text {
-  font-size: 0.85rem;
-  color: rgba(var(--v-theme-on-surface), 0.55);
-}
+/* One campaign: its line sits under the chart, across the whole width. */
+.body.is-scoped { grid-template-columns: minmax(0, 1fr); }
+.is-scoped .block + .block { border-inline-start: 0; border-top: 1px solid var(--cqa-line); padding-block: 6px 16px; }
+.is-scoped .recent { margin: 0; }
 
-/* Give the native calendar picker icon room from the field border. */
-.date-time-field :deep(input[type='date']) {
-  padding-right: 4px;
+@container campaign-stats (max-width: 860px) {
+  .body { grid-template-columns: minmax(0, 1fr); }
+  .block + .block { border-inline-start: 0; border-top: 1px solid var(--cqa-line); }
 }
-.date-time-field :deep(input[type='date']::-webkit-calendar-picker-indicator) {
-  margin-inline-start: 8px;
-  margin-inline-end: 2px;
-  opacity: 0.65;
-  cursor: pointer;
+@container campaign-stats (max-width: 600px) {
+  .range { padding: 14px; }
+  .days { width: 100%; }
+  .days > .v-text-field { width: 0; flex: 1; }
+  .block { padding-inline: 14px; }
 }
-.date-time-field :deep(input[type='date']::-webkit-calendar-picker-indicator:hover) {
-  opacity: 1;
-}
+@media (prefers-reduced-motion: reduce) { .share::after { transition: none; } }
 </style>

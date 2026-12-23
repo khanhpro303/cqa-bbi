@@ -1,6 +1,6 @@
 <template>
-  <ul v-if="parentCounts" class="promo-parent-grid" role="list" :aria-label="label">
-    <li v-for="group in parentGroups" :key="group.code">
+  <ul v-if="parentCounts" ref="shelf" class="promo-parent-grid" role="list" :aria-label="label">
+    <li v-for="group in shownParents" :key="group.code">
       <button
         type="button"
         class="promo-parent-card"
@@ -22,18 +22,22 @@
           <v-icon v-else size="20" aria-hidden="true">mdi-image-off-outline</v-icon>
         </span>
         <span class="promo-parent-copy">
-          <span class="promo-parent-code">{{ group.hasParent ? 'Mã cha' : 'SKU' }} {{ group.code }}</span>
           <strong class="promo-parent-name" :title="group.name">{{ group.name }}</strong>
+          <span class="promo-parent-code">{{ group.hasParent ? 'Mã cha' : 'SKU' }} {{ group.code }}</span>
+          <span class="promo-parent-count">{{ number.format(group.total) }} SKU trong CTKM</span>
         </span>
-        <span class="promo-parent-count">
-          {{ number.format(group.total) }} SKU trong CTKM
-          <v-icon size="16" aria-hidden="true">mdi-chevron-right</v-icon>
-        </span>
+        <v-icon size="16" class="promo-parent-open" aria-hidden="true">mdi-chevron-right</v-icon>
+      </button>
+    </li>
+    <li v-if="parentGroups.length > room || unfolded">
+      <button type="button" class="promo-parent-card promo-parent-more" :aria-expanded="unfolded" @click="unfolded = !unfolded">
+        <v-icon size="18" aria-hidden="true">{{ unfolded ? 'mdi-chevron-up' : 'mdi-dots-horizontal' }}</v-icon>
+        {{ unfolded ? 'Thu gọn' : `Xem thêm ${number.format(parentGroups.length - shownParents.length)} mã` }}
       </button>
     </li>
   </ul>
-  <ul v-else class="promo-product-grid" role="list" :aria-label="label">
-    <li v-for="item in items" :key="item.sku">
+  <ul v-else ref="shelf" class="promo-product-grid" :class="{ 'is-few': few }" role="list" :aria-label="label">
+    <li v-for="item in shownItems" :key="item.sku">
       <v-tooltip location="top" max-width="280" open-on-click interactive :open-delay="140" :close-delay="160" :eager="false">
         <template #activator="{ props: activatorProps }">
           <button v-bind="activatorProps" type="button" class="promo-product" :aria-label="item.accessibleLabel">
@@ -52,7 +56,12 @@
               <v-icon v-else size="24" aria-hidden="true">mdi-image-off-outline</v-icon>
               <span v-if="item.discount" class="promo-product-discount">−{{ item.discount }}</span>
             </span>
-            <span class="promo-product-sku">{{ item.sku }}</span>
+            <span v-if="few" class="promo-product-about">
+              <span class="promo-product-name">{{ item.name }}</span>
+              <span class="promo-product-sku">{{ item.sku }}</span>
+              <span class="promo-product-price">Giá lẻ {{ item.price }}</span>
+            </span>
+            <span v-else class="promo-product-sku">{{ item.sku }}</span>
           </button>
         </template>
         <div class="promo-product-details">
@@ -63,10 +72,17 @@
         </div>
       </v-tooltip>
     </li>
+    <li v-if="shownItems.length < items.length">
+      <button type="button" class="promo-product promo-product-more" aria-haspopup="dialog"
+        :aria-label="`${label}: xem tất cả ${number.format(items.length)} SKU`" @click="openVariants(everything, $event)">
+        <span class="promo-product-image">+{{ number.format(items.length - shownItems.length) }}</span>
+        <span class="promo-product-sku">Xem hết</span>
+      </button>
+    </li>
   </ul>
 
   <v-dialog
-    v-if="selectedParent"
+    v-if="opened"
     v-model="variantsOpen"
     class="promo-variants-dialog justify-end"
     content-class="promo-variants-overlay"
@@ -81,11 +97,9 @@
     <v-card class="promo-variants-card" rounded="0">
       <header class="promo-variants-header">
         <div class="promo-variants-title">
-          <p class="promo-variants-context">{{ label }} · {{ selectedParent.hasParent ? 'Mã cha' : 'SKU' }} {{ selectedParent.code }}</p>
-          <h3 :id="variantHeadingId">{{ selectedParent.name }}</h3>
-          <p class="promo-variants-context">
-            {{ number.format(selectedParent.total) }} SKU trong CTKM<template v-if="selectedParent.total !== selectedParent.variants.length"> · {{ number.format(selectedParent.variants.length) }} SKU ở mục này</template>
-          </p>
+          <p class="promo-variants-context">{{ opened.context }}</p>
+          <h3 :id="variantHeadingId">{{ opened.name }}</h3>
+          <p class="promo-variants-context">{{ opened.summary }}</p>
         </div>
         <v-btn
           icon="mdi-close"
@@ -95,7 +109,7 @@
         />
       </header>
 
-      <div v-if="selectedParent.variants.length > 1 || variantQuery" class="promo-variants-search">
+      <div v-if="opened.variants.length > 1 || variantQuery" class="promo-variants-search">
         <v-text-field
           v-model="variantQuery"
           label="Tìm theo SKU hoặc tên sản phẩm"
@@ -168,6 +182,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, useId, watch } from 'vue'
+import { useElementWidth } from '../../composables/useElementWidth'
 import { safeProductImageUrl } from '../../utils/recommend-job'
 import { promotionParentKey, promotionSKUKey, type PromotionProducts } from './promotion-products'
 
@@ -178,6 +193,8 @@ const props = defineProps<{
   products?: PromotionProducts
   discounts?: Record<string, number>
   parentCounts?: ReadonlyMap<string, number>
+  /** Lines of products to show before the rest folds away. All of them when left out. */
+  rows?: number
 }>()
 
 const failedImages = reactive(new Set<string>())
@@ -229,20 +246,49 @@ const parentGroups = computed(() => {
   })
 })
 
+// How many fit in the lines given: the same sizes as in the styles below.
+const tile = { product: 64, parent: 210, gap: 8 }
+const shelf = ref<HTMLElement | null>(null)
+const width = useElementWidth(shelf)
+const unfolded = ref(false)
+const room = computed(() => {
+  if (!props.rows || !width.value || (few.value && !props.parentCounts)) return Infinity
+  const size = props.parentCounts ? tile.parent : tile.product
+  return Math.max(1, Math.floor((width.value + tile.gap) / (size + tile.gap))) * props.rows
+})
+/** Two or three products leave room to say their names and prices. */
+const few = computed(() => items.value.length <= 3)
+/** Everything when it fits, or one less to leave a place for the tile that opens the rest. */
+const fold = <T>(list: T[]) => list.length > room.value ? list.slice(0, room.value - 1) : list
+const shownItems = computed(() => fold(items.value))
+const shownParents = computed(() => unfolded.value ? parentGroups.value : fold(parentGroups.value))
+
 const variantPageSize = 24
 const variantHeadingId = useId()
-const selectedCode = ref<string>()
+/** Opens the drawer on the whole list instead of one parent. */
+const everything = Symbol('everything')
+const selectedCode = ref<string | typeof everything>()
 const variantsOpen = ref(false)
 const variantQuery = ref<string | null>('')
 const variantPage = ref(1)
 const variantScroll = ref<HTMLElement | null>(null)
 let parentTrigger: HTMLButtonElement | null = null
 
-const selectedParent = computed(() => props.parentCounts && selectedCode.value
-  ? parentGroups.value.find(group => group.code === selectedCode.value)
-  : undefined)
+const opened = computed(() => {
+  const here = (count: number) => `${number.format(count)} SKU ở mục này`
+  if (selectedCode.value === everything) {
+    return { context: 'Danh sách SKU', name: props.label, summary: here(items.value.length), variants: items.value }
+  }
+  const group = props.parentCounts && parentGroups.value.find(group => group.code === selectedCode.value)
+  return group && {
+    context: `${props.label} · ${group.hasParent ? 'Mã cha' : 'SKU'} ${group.code}`,
+    name: group.name,
+    summary: `${number.format(group.total)} SKU trong CTKM${group.total === group.variants.length ? '' : ` · ${here(group.variants.length)}`}`,
+    variants: group.variants,
+  }
+})
 const matchedVariants = computed(() => {
-  const variants = selectedParent.value?.variants ?? []
+  const variants = opened.value?.variants ?? []
   const query = variantQuery.value?.trim().normalize('NFC').toLowerCase()
   if (!query) return variants
   return variants.filter(item => item.sku.toLowerCase().includes(query) || item.name.normalize('NFC').toLowerCase().includes(query))
@@ -251,8 +297,8 @@ const variantPageCount = computed(() => Math.max(1, Math.ceil(matchedVariants.va
 const variantStart = computed(() => (variantPage.value - 1) * variantPageSize)
 const visibleVariants = computed(() => matchedVariants.value.slice(variantStart.value, variantStart.value + variantPageSize))
 
-watch(selectedParent, group => {
-  if (!group) variantsOpen.value = false
+watch(opened, list => {
+  if (!list) variantsOpen.value = false
 })
 watch(variantPageCount, count => {
   variantPage.value = Math.min(variantPage.value, count)
@@ -261,7 +307,7 @@ watch([variantPage, variantQuery], () => {
   if (variantScroll.value) variantScroll.value.scrollTop = 0
 })
 
-function openVariants(code: string, event: MouseEvent) {
+function openVariants(code: string | typeof everything, event: MouseEvent) {
   parentTrigger = event.currentTarget as HTMLButtonElement
   selectedCode.value = code
   variantQuery.value = ''
@@ -294,17 +340,18 @@ function restoreParentFocus() {
 
 .promo-parent-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 175px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
   gap: 8px;
 }
 
 .promo-parent-card {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
   height: 100%;
+  min-height: 66px;
   padding: 8px;
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   border-radius: 10px;
@@ -313,6 +360,21 @@ function restoreParentFocus() {
   text-align: start;
   cursor: pointer;
   transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.promo-parent-open {
+  color: rgba(var(--v-theme-on-surface), 0.5);
+}
+
+.promo-parent-more {
+  grid-template-columns: auto;
+  grid-auto-flow: column;
+  justify-content: center;
+  gap: 6px;
+  border-style: dashed;
+  background: transparent;
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 
 .promo-parent-card:hover {
@@ -327,8 +389,9 @@ function restoreParentFocus() {
 }
 
 .promo-parent-copy {
-  display: grid;
-  gap: 3px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
   min-width: 0;
 }
 
@@ -349,19 +412,9 @@ function restoreParentFocus() {
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+  width: 100%;
   font-size: 0.8rem;
   line-height: 1.3;
-}
-
-.promo-parent-count {
-  display: flex;
-  grid-column: 1 / -1;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  width: 100%;
-  padding-top: 6px;
-  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
 
 .promo-variants-dialog :deep(.promo-variants-overlay) {
@@ -474,11 +527,6 @@ function restoreParentFocus() {
   cursor: default;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .promo-parent-card {
-    transition: none;
-  }
-}
 
 .promo-product {
   display: flex;
@@ -508,10 +556,20 @@ function restoreParentFocus() {
   width: 60px;
   height: 60px;
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 8px;
+  border-radius: 10px;
   overflow: hidden;
   background: rgb(var(--v-theme-surface));
   color: rgba(var(--v-theme-on-surface), 0.54);
+  transition: border-color 160ms ease, transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.promo-product-more .promo-product-image {
+  border-style: dashed;
+  background: rgba(var(--promo-tone, var(--v-theme-primary)), 0.08);
+  color: inherit;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .promo-parent-image {
@@ -535,6 +593,7 @@ function restoreParentFocus() {
 .promo-product:hover .promo-product-image,
 .promo-product:focus-visible .promo-product-image {
   border-color: rgb(var(--promo-tone, var(--v-theme-primary)));
+  transform: translateY(-2px);
 }
 
 .promo-product-sku {
@@ -560,10 +619,58 @@ function restoreParentFocus() {
   font-weight: 700;
 }
 
+.is-few {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+}
+
+.is-few .promo-product {
+  flex-direction: row;
+  gap: 10px;
+  width: 100%;
+  text-align: start;
+}
+
+.is-few .promo-product-image {
+  flex: none;
+}
+
+.promo-product-about {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.promo-product-name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.is-few .promo-product-sku,
+.promo-product-price {
+  text-align: start;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .promo-product-details {
   display: grid;
   gap: 2px;
   overflow-wrap: anywhere;
   font-size: 0.8rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .promo-parent-card,
+  .promo-product-image {
+    transition: none;
+    transform: none !important;
+  }
 }
 </style>

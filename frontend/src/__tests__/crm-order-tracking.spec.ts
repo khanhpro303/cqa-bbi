@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { defineComponent, h, inject, provide, ref } from 'vue'
+import { defineComponent, h, ref } from 'vue'
 import { createI18n } from 'vue-i18n'
 import CRMOrderTracking from '../components/CRMOrderTracking.vue'
 import vietnamese from '../i18n/vi'
@@ -11,32 +11,16 @@ vi.mock('../api', () => ({ default: { get, post } }))
 vi.mock('../composables/useTenantEvents', () => ({ useTenantEventRefresh: subscribe }))
 
 const stubs = {
-  ...Object.fromEntries(['VCard', 'VCardText', 'VTextField', 'VSelect', 'VAlert', 'VChip',
-    'VExpansionPanelText', 'VSpacer', 'VTable', 'VPagination'].map(name => [name, true])),
-  VBtn: defineComponent({
-    setup: (_, { attrs, slots }) => () => h(attrs.href ? 'a' : 'button', slots.default?.()),
-  }),
-  VExpansionPanels: defineComponent({
+  ...Object.fromEntries(['VCard', 'VIcon', 'VProgressLinear', 'VSkeletonLoader', 'VAlert', 'VTable', 'VPagination'].map(name => [name, true])),
+  VTextField: defineComponent({
     props: { modelValue: String },
     emits: ['update:modelValue'],
-    setup(props, { emit, slots }) {
-      provide('toggle-order', (id: string) => emit('update:modelValue', props.modelValue === id ? undefined : id))
-      return () => h('div', slots.default?.())
-    },
+    setup: (props, { emit }) => () => h('input', {
+      type: 'search', value: props.modelValue, onInput: (event: Event) => emit('update:modelValue', (event.target as HTMLInputElement).value),
+    }),
   }),
-  VExpansionPanel: defineComponent({
-    props: { value: { type: String, required: true } },
-    setup(props, { slots }) {
-      provide('order-id', props.value)
-      return () => h('div', slots.default?.())
-    },
-  }),
-  VExpansionPanelTitle: defineComponent({
-    setup: (_, { slots }) => {
-      const toggle = inject<(id: string) => void>('toggle-order')
-      const id = inject<string>('order-id', '')
-      return () => h('button', { onClick: () => toggle?.(id) }, slots.default?.())
-    },
+  VBtn: defineComponent({
+    setup: (_, { attrs, slots }) => () => h(attrs.href ? 'a' : 'button', slots.default?.()),
   }),
   VFileInput: defineComponent({
     emits: ['update:modelValue'],
@@ -225,4 +209,57 @@ it('uploads the selected JPEG as multipart, then previews and downloads it uncha
   expect(wrapper.get('img').attributes('src')).toBe('blob:screenshot')
   expect(wrapper.get('a[download]').attributes('download')).toBe('zalo-ĐH000016.jpg')
   expect(wrapper.find('input[type=file]').exists()).toBe(false)
+})
+
+it('shows what each confirmation holds and loads the one chosen', async () => {
+  const counts = { all: 41, pending: 12, confirmed: 29 }
+  const answer = (total: number) => ({ data: { data: [{ ...baseOrder, status: '5', total: 2910000 }], total, page: 1, page_size: 20, counts } })
+  get.mockResolvedValueOnce(answer(41)).mockResolvedValueOnce(answer(12))
+  await render()
+  const tile = (name: string) => wrapper.get(`[data-testid="order-status-${name}"]`)
+  expect(['all', 'pending', 'confirmed'].map(name => tile(name).get('.status-count').text())).toEqual(['41', '12', '29'])
+  expect(wrapper.text()).toContain('1–20 trong 41 đơn')
+  expect(wrapper.get('button.row').text()).toContain('2.910.000')
+  // Five steps to a finished order; "Đang giao" is the fourth.
+  expect(wrapper.findAll('.steps > .is-past')).toHaveLength(3)
+  expect(wrapper.findAll('.steps > .is-now')).toHaveLength(1)
+
+  await tile('pending').trigger('click')
+  await flushPromises()
+  expect(get).toHaveBeenLastCalledWith(endpoint, expect.objectContaining({ params: { q: '', confirmation: 'pending', page: 1 } }))
+  expect(wrapper.text()).toContain('1–12 trong 12 đơn')
+})
+
+it('leaves the total open until it is known, then takes the live one', async () => {
+  const { total: _unknown, ...order } = { total: 0, ...baseOrder }
+  get.mockResolvedValueOnce({ data: { data: [order], total: 1, page: 1, page_size: 20 } })
+    .mockResolvedValueOnce({ data: { data: { status: '1', status_name: 'Đang thực hiện', total: 4285000, note: '', lines: [] } } })
+  await render()
+  expect(wrapper.get('button.row .money').text()).toBe('—')
+  await wrapper.get('button.row').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('button.row .money').text()).toContain('4.285.000')
+})
+
+it('searches when typing pauses and clears both filters with one request', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    get.mockResolvedValue({ data: { data: [], total: 0, page: 1, page_size: 20 } })
+    await render()
+    await wrapper.get('input[type=search]').setValue(' S084 ')
+    expect(get).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(get).toHaveBeenLastCalledWith(endpoint, expect.objectContaining({ params: { q: 'S084', confirmation: 'all', page: 1 } }))
+    await wrapper.get('[data-testid="order-status-confirmed"]').trigger('click')
+    expect(get).toHaveBeenCalledTimes(3)
+    await flushPromises()
+
+    await button('Bỏ hết bộ lọc').trigger('click')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(get).toHaveBeenCalledTimes(4)
+    expect(get).toHaveBeenLastCalledWith(endpoint, expect.objectContaining({ params: { q: '', confirmation: 'all', page: 1 } }))
+  } finally {
+    vi.useRealTimers()
+  }
 })

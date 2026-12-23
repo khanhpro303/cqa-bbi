@@ -190,8 +190,10 @@ async function mountCampaignList(campaigns: Campaign[] = sampleCampaigns) {
         VChip: passthrough('span'),
         VDialog: passthrough('div'),
         VIcon: true,
+        VAvatar: true,
         VSpacer: true,
         VTable: VTableStub,
+        VTextField: defineComponent({ name: 'VTextField', emits: ['update:modelValue'], setup: () => () => h('input') }),
         VBtn: VBtnStub,
         CampaignDashboardModal: CampaignDashboardModalStub,
         CampaignFormDialog: CampaignFormDialogStub,
@@ -412,8 +414,9 @@ describe('CampaignList table UI/UX', () => {
       const rows = wrapper.findAll('.campaign-table tbody tr.campaign-row')
       expect(rows).toHaveLength(3)
 
-      // Follow-up row keeps description, kind, linked-groups chip, and 3 horizontal action buttons
-      expect(rows[0]!.get('.campaign-name-desc').text()).toBe('—')
+      // Follow-up row keeps its channel, kind, linked-groups chip, and 3 horizontal action buttons
+      expect(rows[0]!.find('.campaign-name-desc').exists()).toBe(false)
+      expect(rows[0]!.get('.channel-label').text()).toBe('OA Chính')
       expect(rows[0]!.text()).toContain('Chăm sóc sau mốc Cloudify')
       expect(rows[0]!.get('.campaign-col-groups').text()).toContain('Tất cả nhóm liên kết')
       expect(rows[0]!.get('.campaign-actions').findAll('button').map((b) => b.attributes('data-icon'))).toEqual([
@@ -463,6 +466,26 @@ describe('CampaignList table UI/UX', () => {
     expect(source).toMatch(/\.campaign-table :deep\(thead th\)[\s\S]*white-space:\s*nowrap;/)
     expect(source).toMatch(/\.campaign-col-status,\s*\.campaign-col-groups,\s*\.campaign-col-sent,\s*\.campaign-col-actions[\s\S]*width:\s*1%;[\s\S]*white-space:\s*nowrap;/)
     expect(source).toMatch(/\.campaign-actions[\s\S]*flex-wrap:\s*nowrap;/)
+  })
+
+  it('counts campaigns by status, and the tiles and the search narrow the same list', async () => {
+    const wrapper = await mountCampaignList()
+    const names = () => wrapper.findAll('.campaign-name-title').map(name => name.text())
+    const count = (status: string) => wrapper.get(`[data-testid="campaign-status-${status}"] .status-count`).text()
+    try {
+      expect(['all', 'active', 'paused', 'draft', 'done'].map(count)).toEqual(['3', '2', '1', '0', '0'])
+      await wrapper.get('[data-testid="campaign-status-paused"]').trigger('click')
+      expect(names()).toEqual(['Chào hàng sản phẩm mới tháng 12'])
+
+      // The counts follow the search; the group is found without its accents or case.
+      await wrapper.getComponent({ name: 'VTextField' }).vm.$emit('update:modelValue', 'scoyco vn')
+      expect(['all', 'active', 'paused'].map(count)).toEqual(['1', '1', '0'])
+      expect(wrapper.find('[data-testid="campaign-empty"]').text()).toContain('Không có chiến dịch nào khớp.')
+      await wrapper.get('[data-testid="campaign-empty"] button').trigger('click')
+      expect(names()).toHaveLength(3)
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('stops row dashboard drill-down when clicking action buttons', async () => {

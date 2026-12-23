@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import { createI18n } from 'vue-i18n'
 import CRMPromotions from '../components/crm/CRMPromotions.vue'
+import { headlineOf, timingOf, type Program } from '../components/crm/promotions'
 import en from '../i18n/en'
 import viMessages from '../i18n/vi'
 
@@ -87,6 +88,9 @@ const pending = {
 
 let wrapper: VueWrapper
 const button = (label: string) => wrapper.findAll('button').find(item => item.text() === label)
+const ticket = (code: string) => wrapper.findAll('.promo-ticket').find(item => item.text().includes(code))!
+const scope = (name: string) => wrapper.get(`[data-testid="promo-scope-${name}"]`)
+const detail = () => wrapper.get('.promo-detail')
 
 beforeEach(() => vi.resetAllMocks())
 afterEach(() => wrapper?.unmount())
@@ -235,11 +239,15 @@ it('uses exact cached products for thumbnails and retail prices and shows a plac
   } })
   await render(false, true, 'web_dealer')
 
-  expect(wrapper.get('.promo-card--gift').text()).toContain('Mua hàng tặng hàng')
-  const discounted = wrapper.get('.promo-card--discount')
-  expect(discounted.text()).toContain('Giảm 10% cho tối đa 1 món')
-  expect(discounted.get('[aria-label="Sản phẩm giảm giá"]').get('.promo-product-sku').text()).toBe('A-02')
-  const [cached, missing] = wrapper.get('.promo-card--gift [aria-label="Sản phẩm mua"]').findAll('.promo-product')
+  expect(ticket('DISCOUNT').get('.stub').text()).toContain('10%')
+  await ticket('DISCOUNT').trigger('click')
+  expect(detail().classes()).toContain('is-discount')
+  expect(detail().text()).toContain('Giảm 10% cho tối đa 1 món')
+  expect(detail().get('[aria-label="Sản phẩm giảm giá"]').get('.promo-product-sku').text()).toBe('A-02')
+  await ticket('B2B-5').trigger('click')
+  expect(detail().classes()).toContain('is-gift')
+  expect(detail().text()).toContain('Mua hàng tặng hàng')
+  const [cached, missing] = detail().get('[aria-label="Sản phẩm mua"]').findAll('.promo-product')
   expect(cached!.get('img').attributes('src')).toBe('https://example.test/a.jpg')
   const formattedPrice = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(1200000)
   expect(cached!.attributes('aria-label')).toBe(`Mũ bảo hiểm, SKU A-01, giá lẻ ${formattedPrice}`)
@@ -248,7 +256,8 @@ it('uses exact cached products for thumbnails and retail prices and shows a plac
   await gift.get('img').trigger('error')
   expect(gift.find('img').exists()).toBe(false)
   expect(gift.attributes('aria-label')).toContain('Kính quà tặng, SKU B-01')
-  expect(wrapper.get('[aria-label="Tổng quan khuyến mãi"]').findAll('.promo-kpi-item')).toHaveLength(2)
+  expect(wrapper.find('[data-testid="promo-scope-pending"]').exists()).toBe(false)
+  expect(scope('all').get('.status-count').text()).toBe('2')
 })
 
 it('keeps the current list mounted through window focus and polling refreshes', async () => {
@@ -261,27 +270,29 @@ it('keeps the current list mounted through window focus and polling refreshes', 
       .mockReturnValueOnce(new Promise(resolve => { finishRefresh = resolve }))
       .mockReturnValueOnce(new Promise((_, reject) => { failRefresh = reject }))
     await render(false)
-    const original = wrapper.get('.promo-card').element
+    const original = [wrapper.get('.promo-ticket').element, detail().element]
+    const mounted = () => [wrapper.get('.promo-ticket').element, detail().element]
 
     window.dispatchEvent(new Event('focus'))
     await flushPromises()
     expect(get).toHaveBeenCalledTimes(2)
-    expect(wrapper.get('.promo-card').element).toBe(original)
+    expect(mounted()).toEqual(original)
     await vi.advanceTimersByTimeAsync(60_000)
     expect(get).toHaveBeenCalledTimes(2)
 
     const updated = { ...catalog, programs: [{ ...catalog.programs[0], program_name: 'Chương trình đã cập nhật' }] }
     finishRefresh({ data: updated })
     await flushPromises()
-    expect(wrapper.get('.promo-card').element).toBe(original)
-    expect(wrapper.get('.promo-card').text()).toContain('Chương trình đã cập nhật')
+    expect(mounted()).toEqual(original)
+    expect(wrapper.get('.promo-ticket').text()).toContain('Chương trình đã cập nhật')
+    expect(detail().text()).toContain('Chương trình đã cập nhật')
 
     await vi.advanceTimersByTimeAsync(60_000)
     expect(get).toHaveBeenCalledTimes(3)
-    expect(wrapper.get('.promo-card').element).toBe(original)
+    expect(mounted()).toEqual(original)
     failRefresh(new Error('Temporary connection error'))
     await flushPromises()
-    expect(wrapper.get('.promo-card').element).toBe(original)
+    expect(mounted()).toEqual(original)
     expect(wrapper.text()).not.toContain('Không thể tải danh sách khuyến mãi B2B')
   } finally {
     visibility.mockRestore()
@@ -358,7 +369,7 @@ it('uses the synced discount type to distinguish 80 percent from 80 dong', async
   } })
   await render(false, true, 'web_dealer')
 
-  const [percent, amount] = wrapper.findAll('.promo-condition-row')
+  const [percent, amount] = wrapper.findAll('.rule')
   expect(percent!.text()).toContain('Giảm 80% cho tối đa 1 món')
   const dong = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(80)
   expect(amount!.text()).toContain(`Giảm ${dong} cho tối đa 1 món`)
@@ -410,8 +421,9 @@ it('preselects a discovered program and saves its explicit audience and gift rul
   await render(true)
 
   expect(wrapper.get('ul[aria-label="Chờ duyệt"]').text()).toContain('CTKM mới từ CDP')
-  expect(wrapper.get('ul[aria-label="Chờ duyệt"]').text()).toContain('Tặng 1 món')
-  expect(wrapper.get('ul[aria-label="Chờ duyệt"] [aria-label="Quà tặng"] .promo-product-sku').text()).toBe('B-01')
+  expect(detail().text()).toContain('NEW-5')
+  expect(detail().text()).toContain('Tặng 1 món')
+  expect(detail().get('[aria-label="Quà tặng"] .promo-product-sku').text()).toBe('B-01')
   await button('Duyệt cho đại lý')!.trigger('click')
   await flushPromises()
   const dialog = wrapper.get('[role="dialog"]')
@@ -461,11 +473,12 @@ it('labels inactive and incomplete programs and prevents approval from a stale s
   } })
   await render(true)
 
-  expect(wrapper.text()).toContain('Chưa bật trên CDP')
-  expect(wrapper.text()).toContain('Chưa có thể lệ đủ để duyệt')
-  const reviewButtons = wrapper.findAll('button').filter(item => item.text() === 'Duyệt cho đại lý')
-  expect(reviewButtons).toHaveLength(1)
-  expect(reviewButtons[0]?.attributes('disabled')).toBeDefined()
+  await ticket('DRAFT-2').trigger('click')
+  expect(detail().text()).toContain('Chưa bật trên CDP')
+  expect(detail().text()).toContain('Chưa có thể lệ đủ để duyệt')
+  expect(button('Duyệt cho đại lý')).toBeUndefined()
+  await ticket('NEW-5').trigger('click')
+  expect(button('Duyệt cho đại lý')?.attributes('disabled')).toBeDefined()
 })
 
 it('warns that a limited discovery is incomplete and keeps approved programs visible', async () => {
@@ -567,11 +580,13 @@ it('switches between pending and approved views, clears filters, and opens appro
   expect(wrapper.find('ul[aria-label="Chờ duyệt"]').exists()).toBe(true)
   expect(wrapper.find('ul[aria-label="Đã duyệt và đang áp dụng"]').exists()).toBe(true)
 
-  await button('Chờ duyệt (1)')!.trigger('click')
+  expect(scope('pending').get('.status-count').text()).toBe('1')
+  await scope('pending').trigger('click')
   expect(wrapper.find('ul[aria-label="Chờ duyệt"]').exists()).toBe(true)
   expect(wrapper.find('ul[aria-label="Đã duyệt và đang áp dụng"]').exists()).toBe(false)
 
-  await button('Đã duyệt (1)')!.trigger('click')
+  expect(scope('running').get('.status-count').text()).toBe('1')
+  await scope('running').trigger('click')
   expect(wrapper.find('ul[aria-label="Chờ duyệt"]').exists()).toBe(false)
   expect(wrapper.find('ul[aria-label="Đã duyệt và đang áp dụng"]').exists()).toBe(true)
 
@@ -586,5 +601,145 @@ it('switches between pending and approved views, clears filters, and opens appro
   await wrapper.get('button[aria-label="Sửa phạm vi B2B-5"]').trigger('click')
   await flushPromises()
   const dialog = wrapper.get('[role="dialog"]')
-  expect(dialog.find('.promo-approval--focused').text()).toContain('B2B-5')
+  expect(dialog.find('.is-focused').text()).toContain('B2B-5')
+})
+
+it('shows one program at a time and keeps it chosen through a refresh and an approval', async () => {
+  const other = { ...catalog.programs[0], program_code: 'B2B-6', program_name: 'Mua găng tặng túi' }
+  get.mockResolvedValueOnce({ data: { ...catalog, programs: [...catalog.programs, other], pending_programs: [pending] } })
+    .mockResolvedValueOnce({ data: { ...catalog, programs: [{ ...pending, audience: other.audience }, ...catalog.programs, other], pending_programs: [] } })
+    .mockResolvedValueOnce({ data: { ...catalog, programs: catalog.programs, pending_programs: [] } })
+  await render(true)
+  expect(wrapper.findAll('.promo-detail')).toHaveLength(1)
+  expect(detail().text()).toContain('NEW-5')
+
+  // The arrow keys walk the tickets across both groups.
+  document.body.appendChild(wrapper.element)
+  await ticket('NEW-5').trigger('keydown', { key: 'ArrowDown' })
+  expect(detail().text()).toContain('B2B-5')
+  await ticket('B2B-6').trigger('click')
+  expect(ticket('B2B-6').attributes('aria-current')).toBe('true')
+
+  await wrapper.get('button[aria-label="Tải lại khuyến mãi B2B"]').trigger('click')
+  await flushPromises()
+  expect(detail().text()).toContain('B2B-6')
+  // Gone from the source: the first one left takes its place.
+  await wrapper.get('button[aria-label="Tải lại khuyến mãi B2B"]').trigger('click')
+  await flushPromises()
+  expect(detail().text()).toContain('B2B-5')
+})
+
+it('filters once typing pauses and not again when Enter came first', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    get.mockResolvedValue({ data: catalog })
+    await render(false)
+    const field = wrapper.get('input[aria-label="Tên chương trình, sản phẩm hoặc SKU"]')
+    await field.setValue('kí')
+    await vi.advanceTimersByTimeAsync(300)
+    await field.setValue('kính')
+    await vi.advanceTimersByTimeAsync(399)
+    expect(get).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(get).toHaveBeenLastCalledWith(endpoint, expect.objectContaining({ params: { search: 'kính', customer_code: undefined } }))
+    await field.setValue('mũ')
+    await wrapper.get('form').trigger('submit')
+    expect(get).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(get).toHaveBeenCalledTimes(3)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('folds what does not fit behind a tile that opens every SKU', async () => {
+  // A shelf 352px wide takes five products a line.
+  vi.stubGlobal('ResizeObserver', class {
+    private seen: (entries: { contentRect: { width: number } }[]) => void
+    constructor(seen: (entries: { contentRect: { width: number } }[]) => void) { this.seen = seen }
+    observe(target: HTMLElement) { if (target.tagName === 'UL') this.seen([{ contentRect: { width: 352 } }]) }
+    unobserve() {}
+    disconnect() {}
+  })
+  try {
+    const skus = Array.from({ length: 21 }, (_, index) => `A-${String(index + 1).padStart(2, '0')}`)
+    get.mockResolvedValue({ data: { ...catalog, programs: [{ ...catalog.programs[0], conditions: [{ buy_skus: skus, gift_quantity: 1, gift_skus: ['B-01'] }] }] } })
+    await render(false)
+    await flushPromises()
+    const bought = wrapper.get('[aria-label="Sản phẩm mua"]')
+    expect(bought.findAll('.promo-product:not(.promo-product-more)')).toHaveLength(19)
+    const more = bought.get('.promo-product-more')
+    expect(more.text()).toContain('+2')
+    await more.trigger('click')
+    expect(wrapper.get('[role="dialog"]').text()).toContain('21 SKU ở mục này')
+    expect(wrapper.findAll('.promo-variant-row')).toHaveLength(21)
+    expect(wrapper.find('[aria-label="Quà tặng"] .promo-product-more').exists()).toBe(false)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('opens each of two Web Dealer programs that share a code', async () => {
+  const twin = (source_id: string, program_name: string) => ({ ...catalog.programs[0], source: 'web_dealer', source_id, program_name })
+  get.mockResolvedValue({ data: { ...catalog, programs: [twin('11', 'Tháng này'), twin('12', 'Tháng sau')] } })
+  await render(false, true, 'web_dealer')
+  const tickets = wrapper.findAll('.promo-ticket')
+  expect(tickets).toHaveLength(2)
+  await tickets[1]!.trigger('click')
+  await flushPromises()
+  expect(detail().text()).toContain('Tháng sau')
+})
+
+it('closes the sheet of a narrow screen once its program is approved, and never swaps it for the next one', async () => {
+  vi.stubGlobal('ResizeObserver', class {
+    private seen: (entries: { contentRect: { width: number } }[]) => void
+    constructor(seen: (entries: { contentRect: { width: number } }[]) => void) { this.seen = seen }
+    observe() { this.seen([{ contentRect: { width: 360 } }]) }
+    unobserve() {}
+    disconnect() {}
+  })
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  try {
+    const next = { ...pending, program_code: 'NEW-6', program_name: 'Chương trình kế tiếp' }
+    get.mockResolvedValueOnce({ data: { ...catalog, pending_programs: [pending, next] } })
+      .mockResolvedValue({ data: { ...catalog, pending_programs: [next] } })
+    await render(true)
+    await scope('pending').trigger('click')
+    expect(wrapper.find('.promo-detail').exists()).toBe(false)
+    await ticket('NEW-5').trigger('click')
+    expect(detail().text()).toContain('CTKM mới từ CDP')
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(ticket('NEW-6')).toBeDefined()
+    expect(wrapper.find('.promo-detail').exists()).toBe(false)
+  } finally {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+describe('reading a program', () => {
+  const now = Date.parse('2026-12-10T00:00:00Z')
+  const program = (extra: Partial<Program>): Program => ({ program_code: 'X', program_name: 'X', conditions: [], ...extra })
+
+  it('says how long is left and when it is about to end', () => {
+    expect(timingOf(program({ starts_at: '2026-12-01T00:00:00Z', ends_at: '2026-12-19T00:00:00Z' }), now))
+      .toEqual({ phase: 'running', text: 'Còn 9 ngày', gone: 0.5, urgent: false })
+    expect(timingOf(program({ ends_at: '2026-12-10T05:00:00Z' }), now)).toMatchObject({ text: 'Còn 5 giờ', gone: undefined, urgent: true })
+    expect(timingOf(program({ starts_at: '2026-12-12T12:00:00Z' }), now)).toMatchObject({ phase: 'upcoming', text: 'Bắt đầu sau 3 ngày' })
+    expect(timingOf(program({ ends_at: '2026-12-09T00:00:00Z' }), now).phase).toBe('ended')
+    // The source writes the zero date for "no limit".
+    expect(timingOf(program({ starts_at: '0001-01-01T00:00:00Z', ends_at: '0001-01-01T00:00:00Z' }), now)).toMatchObject({ phase: 'running', text: 'Không giới hạn ngày kết thúc' })
+  })
+
+  it('puts the best discount on the stub and never a number of gifts', () => {
+    expect(headlineOf(program({ conditions: [{ discount_type: 'percent', discount_value: 15 }, { discount_percent_by_sku: { A: 25 } }] }))).toEqual({ lead: 'Giảm đến', value: '25%' })
+    expect(headlineOf(program({ conditions: [{ discount_type: 'percent', discount_value: 15 }] }))).toEqual({ lead: 'Giảm', value: '15%' })
+    expect(headlineOf(program({ conditions: [{ discount_type: 'amount', discount_value: 1_500_000 }] }))).toEqual({ lead: 'Giảm', value: '1,5tr' })
+    // The stub never promises more than the rule gives.
+    expect([50_000, 12_550, 1_250_000, 1_234_567, 500].map(value => headlineOf(program({ conditions: [{ discount_type: 'amount', discount_value: value }] })).value))
+      .toEqual(['50k', '12,55k', '1,25tr', '1.234.567đ', '500đ'])
+    expect(headlineOf(program({ conditions: [{ gift_quantity: 3, gift_skus: ['A', 'B'] }] }))).toEqual({ lead: 'Tặng quà' })
+  })
 })

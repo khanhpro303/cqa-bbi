@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
 import ProvinceShape from '../geo/ProvinceShape.vue'
+import StatusTiles, { type StatusTile } from '../StatusTiles.vue'
 import { readLocalStorage, writeLocalStorage } from '../../utils/storage'
 import { linkStatuses, searchRows, tallyProvinces, toRow, type CustomerRow, type LinkStatus } from './cloudifyCustomers'
 
@@ -17,7 +18,7 @@ const { t } = useI18n()
 const pageSize = 10
 // One, two or three even rows of tiles, whatever the width: 6 = 6×1 = 3×2 = 2×3.
 const tilesPerPage = 6
-const statusLooks: { value: LinkStatus | 'all'; icon: string }[] = [
+const statusLooks: Pick<StatusTile<LinkStatus | 'all'>, 'value' | 'icon' | 'tone'>[] = [
   { value: 'all', icon: 'mdi-account-multiple-outline' },
   ...linkStatuses,
 ]
@@ -47,7 +48,9 @@ const matches = computed(() => searched.value.filter(row => inProvince(row) && i
 const statuses = computed(() => {
   const pool = searched.value.filter(inProvince)
   return statusLooks.map(look => ({
-    ...look, count: look.value === 'all' ? pool.length : pool.filter(row => row.status === look.value).length,
+    ...look,
+    label: t(`crm_cloudify_status_${look.value}`),
+    count: look.value === 'all' ? pool.length : pool.filter(row => row.status === look.value).length,
   }))
 })
 const provinces = computed(() => tallyProvinces(rows.value, searched.value, status.value))
@@ -168,18 +171,9 @@ async function saveAssign() {
   <v-card class="cqa-floating customers" :aria-label="t('crm_cloudify_customers')" tag="section">
     <v-progress-linear v-if="loading" indeterminate color="primary" height="2" class="busy" />
 
-    <div class="statuses" role="group" :aria-label="t('crm_cloudify_status')">
-      <button v-for="item in statuses" :key="item.value" type="button" class="status" :class="`is-${item.value}`"
-        :aria-pressed="status === item.value" :data-testid="`cloudify-status-${item.value}`" @click="status = item.value">
-        <span class="status-icon" aria-hidden="true"><v-icon size="20">{{ item.icon }}</v-icon></span>
-        <span class="status-text">
-          <span class="status-count">{{ item.count.toLocaleString('vi') }}</span>
-          <span class="status-name">{{ t(`crm_cloudify_status_${item.value}`) }}</span>
-        </span>
-      </button>
-    </div>
+    <StatusTiles v-model="status" :items="statuses" :label="t('crm_cloudify_status')" testid="cloudify-status" />
 
-    <div class="tools">
+    <div class="cqa-tools">
       <v-text-field v-model="search" data-testid="cloudify-search" prepend-inner-icon="mdi-magnify" clearable single-line
         hide-details density="compact" :placeholder="t('crm_cloudify_search')" :aria-label="t('crm_cloudify_search')" />
       <v-btn-toggle v-if="provinceCount" :model-value="view" mandatory density="compact" variant="outlined" color="primary" divided class="views"
@@ -189,7 +183,7 @@ async function saveAssign() {
           <span class="view-name">{{ t(`crm_cloudify_view_${item.value}`) }}</span>
         </v-btn>
       </v-btn-toggle>
-      <v-btn variant="outlined" prepend-icon="mdi-refresh" class="refresh text-none" data-testid="cloudify-refresh"
+      <v-btn variant="outlined" prepend-icon="mdi-refresh" class="cqa-tool-icon text-none" data-testid="cloudify-refresh"
         :loading="loading" @click="load">
         {{ t('crm_cloudify_refresh') }}
       </v-btn>
@@ -277,19 +271,19 @@ async function saveAssign() {
       </TransitionGroup>
 
       <v-skeleton-loader v-else-if="loading" type="list-item-avatar-two-line@6" />
-      <div v-else-if="failed" class="nothing" role="alert">
+      <div v-else-if="failed" class="cqa-empty" role="alert">
         <v-icon size="34" color="error" aria-hidden="true">mdi-cloud-alert-outline</v-icon>
         <span>{{ t('crm_cloudify_load_error') }}</span>
         <v-btn size="small" variant="tonal" class="text-none" @click="load">{{ t('crm_cloudify_refresh') }}</v-btn>
       </div>
-      <div v-else class="nothing" data-testid="cloudify-empty">
+      <div v-else class="cqa-empty" data-testid="cloudify-empty">
         <v-icon size="34" aria-hidden="true">mdi-account-search-outline</v-icon>
         <span>{{ t(filtered ? 'crm_cloudify_no_match' : 'crm_cloudify_empty') }}</span>
         <v-btn v-if="filtered" size="small" variant="tonal" class="text-none" @click="clearFilters">{{ t('crm_cloudify_clear_filters') }}</v-btn>
       </div>
     </div>
 
-    <footer v-if="view === 'list' && matches.length" class="foot">
+    <footer v-if="view === 'list' && matches.length" class="cqa-foot">
       <span role="status">{{ t('crm_cloudify_range', range) }}</span>
       <v-pagination v-if="pageCount > 1" v-model="page" :length="pageCount" :total-visible="5" density="compact" size="small"
         active-color="primary" />
@@ -331,41 +325,11 @@ async function saveAssign() {
 .customers { container: customers / inline-size; overflow: clip; }
 .busy { position: absolute; inset: 0 0 auto; z-index: 3; }
 
-.statuses { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--cqa-line); }
-.status {
-  --tone: var(--v-theme-on-surface);
-  position: relative; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 13px 20px;
-  border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer;
-  transition: background-color .18s ease;
-}
-.status.is-linked { --tone: var(--v-theme-success); }
-.status.is-pending_qr { --tone: var(--v-theme-warning); }
-.status + .status { border-inline-start: 1px solid var(--cqa-line); }
-.status::after {
-  content: ''; position: absolute; inset: auto 0 -1px; height: 3px; border-radius: 3px 3px 0 0;
-  background: rgb(var(--v-theme-primary)); transform: scaleX(0); transition: transform .25s cubic-bezier(.2, .8, .2, 1);
-}
-.status[aria-pressed='true']::after { transform: none; }
-.status:hover, .status[aria-pressed='true'] { background: var(--cqa-tint); }
-.status-icon {
-  display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 11px;
-  color: color-mix(in srgb, rgb(var(--tone)) 78%, rgb(var(--v-theme-on-surface))); background: rgba(var(--tone), .12);
-}
-.is-all .status-icon, .is-unconfigured .status-icon { color: var(--cqa-muted); background: rgba(var(--v-theme-on-surface), .06); }
-.status-text { min-width: 0; }
-.status-count { display: block; font-size: 1.25rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.status-name { display: block; font-size: .8125rem; line-height: 1.4; color: var(--cqa-muted); }
-
-.tools { display: flex; gap: 12px; padding: 14px 20px 12px; }
-.tools > .v-text-field { flex: 1; min-width: 0; }
-.tools :deep(.v-field) { border-radius: 10px; font-size: .875rem; }
-.tools :deep(input::placeholder) { opacity: .7; }
-.refresh { height: 40px; letter-spacing: normal; }
 .views { flex: none; height: 40px; }
 .views .v-btn { letter-spacing: normal; }
 .views, .views .v-btn { border-color: rgba(var(--v-theme-on-surface), .16); }
 /* Quiet until needed: one strong button per row would shout over the customers. */
-.refresh, .action { border-color: rgba(var(--v-theme-on-surface), .16); }
+.action { border-color: rgba(var(--v-theme-on-surface), .16); }
 li.row:hover .action, .action:focus-visible { color: rgb(var(--v-theme-primary)); border-color: rgba(var(--v-theme-primary), .45); }
 
 .provinces { padding: 0 20px 16px; }
@@ -389,7 +353,7 @@ li.row:hover .action, .action:focus-visible { color: rgb(var(--v-theme-primary))
 .tile-name { display: block; font-size: .8125rem; font-weight: 600; line-height: 1.35; overflow-wrap: break-word; }
 .tile-count { display: block; font-size: .75rem; line-height: 1.4; color: var(--cqa-muted); font-variant-numeric: tabular-nums; }
 
-.status:focus-visible, .tile:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
+.tile:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
 
 .list { border-top: 1px solid var(--cqa-line); }
 .rows { margin: 0; padding: 0; list-style: none; }
@@ -437,15 +401,6 @@ li .phones, li .link { display: flex; flex-direction: column; align-items: flex-
 .verify { display: inline-flex; align-items: center; gap: 2px; }
 .verify code { font-size: .75rem; font-weight: 600; white-space: nowrap; }
 
-.nothing { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 48px 20px; font-size: .875rem; color: var(--cqa-muted); text-align: center; }
-
-.foot {
-  position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  min-height: 48px; padding: 6px 14px 6px 20px; border-top: 1px solid var(--cqa-line);
-  background: rgb(var(--v-theme-surface)); font-size: .8125rem; color: var(--cqa-muted); font-variant-numeric: tabular-nums;
-}
-.foot > span { white-space: nowrap; }
-
 .target { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
 
 .customer-enter-active { transition: opacity .26s ease, transform .26s cubic-bezier(.2, .8, .2, 1); transition-delay: calc(var(--index) * 18ms); }
@@ -467,16 +422,6 @@ li .phones, li .link { display: flex; flex-direction: column; align-items: flex-
   .is-readonly .row { grid-template-columns: 52px minmax(0, 1.3fr) minmax(0, 1fr); grid-template-areas: 'shape who link' 'shape address phones'; }
 }
 @container customers (max-width: 600px) {
-  .statuses { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .status { gap: 10px; padding: 12px 14px; }
-  .status:nth-child(3) { border-inline-start: 0; }
-  .status:nth-child(n + 3) { border-top: 1px solid var(--cqa-line); }
-  .status-icon { width: 34px; height: 34px; }
-  .status-count { font-size: 1.125rem; }
-  .status-name { font-size: .75rem; }
-  .tools { padding: 14px; gap: 8px; }
-  .refresh { min-width: 40px; padding: 0; font-size: 0; }
-  .refresh :deep(.v-btn__prepend) { margin: 0; font-size: 1.125rem; }
   .views .v-btn { min-width: 40px; padding: 0; }
   .views :deep(.v-btn__prepend) { margin: 0; font-size: 1.125rem; }
   .view-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -495,9 +440,6 @@ li .phones, li .link { display: flex; flex-direction: column; align-items: flex-
   .row > .shape { --shape-size: 48px; }
   .row > .action { height: 36px; }
   li .link { align-items: flex-end; }
-  .foot { padding: 6px 6px 6px 14px; }
-  /* No room for page numbers: previous, this page, next. */
-  .foot :deep(.v-pagination__item:not(.v-pagination__item--is-active)) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .customers *, .customers *::after { transition: none !important; animation: none !important; }
