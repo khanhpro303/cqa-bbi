@@ -642,6 +642,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .geography {
+  container: geography / inline-size;
   --geo-height: clamp(540px, 74vh, 780px);
   position: relative;
   overflow: visible;
@@ -841,7 +842,9 @@ onBeforeUnmount(() => {
   .zone, .row-move, .row-enter-active, .savebar-enter-active, .savebar-leave-active, .province-chevron, .zone-meter span { transition: none; }
   .province-detail { animation: none; }
 }
-@media (max-width: 1100px) {
+/* Map and list side by side need room in the card itself: the app sidebar and
+   the settings menu both take from the window width. */
+@container geography (max-width: 760px) {
   .geography-body {
     height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: none;
     grid-template-areas: "zones" "map" "list";

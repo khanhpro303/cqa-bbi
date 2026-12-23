@@ -44,7 +44,9 @@
         hide-details
         data-testid="section-select"
         @update:model-value="key => router.replace(linkTo(key))"
-      />
+      >
+        <template #subheader="{ props: item }"><v-list-subheader :title="String(item.heading)" /></template>
+      </v-select>
 
       <div class="section-content"><slot /></div>
     </div>
@@ -78,8 +80,10 @@ const root = ref<HTMLElement | null>(null)
 
 // A group the user may not see any item of has no heading either.
 const visibleGroups = computed(() => props.groups.filter(group => group.items.length))
+// Typing a letter in v-select picks the first item whose own title matches, headings
+// included. A heading has no title of its own, so only sections can be picked.
 const selectItems = computed(() => visibleGroups.value.flatMap(group => [
-  { type: 'subheader', title: group.title },
+  { type: 'subheader', title: '', heading: group.title },
   ...group.items.map(item => ({ title: item.title, value: item.key, props: { prependIcon: item.icon, prependGap: 12 } })),
 ]))
 const activeIcon = computed(() => visibleGroups.value.flatMap(group => group.items).find(item => item.key === props.active)?.icon)

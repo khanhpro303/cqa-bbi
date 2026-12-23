@@ -62,10 +62,12 @@ describe('SectionPage', () => {
   it('offers the same sections in the narrow-screen select', async () => {
     const { router, wrapper } = await mountPage()
     const select = wrapper.getComponent({ name: 'VSelect' })
-    expect(select.props('items').map((item: { type?: string; title: string }) => [item.type, item.title])).toEqual([
+    expect(select.props('items').map((item: { type?: string; title: string; heading?: string }) => [item.type, item.title || item.heading])).toEqual([
       ['subheader', 'AI'], [undefined, 'Cấu hình AI'],
       ['subheader', 'Công ty'], [undefined, 'Lịch làm việc'], [undefined, 'Chung'],
     ])
+    // v-select matches typed letters against titles: a heading must not match.
+    expect(select.props('items').filter((item: { type?: string }) => item.type).every((item: { title: string }) => !item.title)).toBe(true)
     expect(select.props('prependInnerIcon')).toBe('mdi-robot-outline')
     select.vm.$emit('update:modelValue', 'calendar')
     await flushPromises()
