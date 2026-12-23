@@ -98,6 +98,27 @@ function registerAuthorizedAccountRoutes(app: FastifyInstance, deps: AccountRout
     }
   });
 
+  // Names and photos for Zalo IDs that CQA already has from a member list.
+  app.get('/api/v1/accounts/:accountId/profiles', async (request, reply) => {
+    const { accountId } = request.params as { accountId: string };
+    const account = await deps.store.getAccount(accountId);
+    if (!account) return reply.status(404).send({ error: 'account_not_found' });
+    const { ids: rawIDs } = request.query as { ids?: unknown };
+    const ids = typeof rawIDs === 'string' ? [...new Set(rawIDs.split(','))] : [];
+    if (ids.length === 0 || ids.length > 100 || ids.some((id) => !/^\d{1,64}$/.test(id))) {
+      return reply.status(400).send({ error: 'invalid_profile_query' });
+    }
+    try {
+      return await deps.pool.getProfiles(accountId, ids);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'account_not_connected') {
+        return reply.status(409).send({ error: error.message });
+      }
+      logger.warn(`[zalo:${accountId}] profiles unavailable`, error);
+      return reply.status(503).send({ error: 'zalo_profiles_unavailable' });
+    }
+  });
+
   // People the account can see, for an admin to link to a CQA profile.
   app.get('/api/v1/accounts/:accountId/contacts', async (request, reply) => {
     const { accountId } = request.params as { accountId: string };

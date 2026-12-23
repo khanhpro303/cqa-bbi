@@ -10,6 +10,7 @@ type CRMGroupZaloMember struct {
 	AccountExternalID string `gorm:"type:varchar(64);not null;index:idx_crm_group_zalo_member_scope,priority:2" json:"-"`
 	ChannelID         string `gorm:"type:char(36);not null;index:idx_crm_group_zalo_member_scope,priority:1" json:"-"`
 	Name              string `gorm:"type:varchar(255);not null;default:''" json:"name"`
+	Avatar            string `gorm:"type:text" json:"avatar,omitempty"`
 
 	Group CRMGroup `gorm:"foreignKey:GroupID;references:ID;constraint:OnDelete:CASCADE" json:"-"`
 }

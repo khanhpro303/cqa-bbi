@@ -82,7 +82,7 @@ func TestCRMManagedGroupsFromPersonalRosterMySQL(t *testing.T) {
 	})
 	r.POST("/management", middleware.RequireRole("admin", "owner"), SetCRMGroupManagement(cfg))
 	r.GET("/groups", ListCRMGroups)
-	r.GET("/customers", ListCRMManagedUnverifiedCustomers)
+	r.GET("/customers", ListCRMManagedUnverifiedCustomers(cfg))
 	r.GET("/counts", ListPersonalZaloCRMMemberCounts(cfg))
 	request := func(method, path, role, body string, status int) string {
 		t.Helper()
@@ -256,5 +256,113 @@ func TestCRMManagedGroupsIgnoreCompanyAccountsMySQL(t *testing.T) {
 	groups, err := db.ManagedCustomerGroupIDs(database, tenant)
 	if err != nil || !groups["managed"] || !groups["shared"] || !groups["no-metadata"] || groups["company-only"] {
 		t.Fatalf("managed groups = %v %v", groups, err)
+	}
+}
+
+// Member lists of a personal Zalo account carry bare IDs. The pending list
+// still names people, and keeps doing so when the gateway or a later member
+// list has no profiles.
+func TestCRMUnverifiedProfilesMySQL(t *testing.T) {
+	database := facebookOAuthTestDatabase(t)
+	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupZaloMember{}, &models.PersonalZaloIdentityLink{}, &models.ZaloCustomer{},
+		&models.CRMGroupOwner{}, &models.CRMGroupCustomerCode{}); err != nil {
+		t.Fatal(err)
+	}
+	const tenant = "unverified-profiles-tenant"
+	createFacebookOAuthTenant(t, database, tenant)
+	if err := database.Create(&[]models.Channel{
+		{ID: "pz", TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: "400", Name: "Zalo", Metadata: "{}", CredentialsEncrypted: []byte("fixture")},
+		{ID: "oa", TenantID: tenant, ChannelType: "zalo_oa", ExternalID: "500", Name: "OA", Metadata: "{}", CredentialsEncrypted: []byte("fixture")},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Create(&[]models.CRMGroup{
+		{ID: "one", TenantID: tenant, ChannelID: "pz", ZaloGroupID: "921", Name: "One", NeedsManagementExplicit: true},
+		{ID: "two", TenantID: tenant, ChannelID: "pz", ZaloGroupID: "922", Name: "Two", NeedsManagementExplicit: true},
+		{ID: "gmf", TenantID: tenant, ChannelID: "oa", ZaloGroupID: "gmf-1", Name: "GMF", NeedsManagementExplicit: true},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	save := func(group, zaloGroup, channel, account string, members ...models.CRMGroupZaloMember) {
+		t.Helper()
+		if err := db.SaveCRMGroupZaloMembers(database, tenant, group, zaloGroup, channel, account, time.Now(), true, members); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bare := []models.CRMGroupZaloMember{{SenderID: "401"}, {SenderID: "402"}}
+	save("one", "921", "pz", "400", bare...)
+	save("two", "922", "pz", "400", bare[0])
+	save("gmf", "gmf-1", "oa", "500", models.CRMGroupZaloMember{SenderID: "501", Name: "Khách OA", Avatar: "https://zalo.test/501.jpg"})
+
+	var asked []string
+	online := true
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/accounts":
+			_ = json.NewEncoder(w).Encode(map[string]any{"accounts": []map[string]string{{
+				"id": "account", "tenantId": tenant, "channelId": "pz", "accountExternalId": "400", "zaloUid": "400",
+			}}})
+		case online && r.URL.Path == "/api/v1/accounts/account/profiles":
+			asked = append(asked, r.URL.Query().Get("ids"))
+			_ = json.NewEncoder(w).Encode(map[string]any{"account_external_id": "400", "profiles": []map[string]string{
+				{"id": "401", "name": "Anh Tư", "avatar": "https://zalo.test/401.jpg"},
+				{"id": "402", "name": "Chị Năm", "avatar": "javascript:alert(1)"},
+				{"id": "999", "name": "Người lạ"},
+			}})
+		default:
+			http.Error(w, "offline", http.StatusServiceUnavailable)
+		}
+	}))
+	defer gateway.Close()
+	t.Setenv("PERSONAL_ZALO_GATEWAY_ADMIN_SECRET", strings.Repeat("f", 32))
+	r := gin.New()
+	r.Use(func(c *gin.Context) { c.Set("tenant_id", tenant) })
+	r.GET("/customers", ListCRMManagedUnverifiedCustomers(&config.Config{PersonalZaloGatewayBaseURL: gateway.URL}))
+	list := func() map[string]db.ManagedUnverifiedCustomer {
+		t.Helper()
+		response := httptest.NewRecorder()
+		r.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/customers", nil))
+		var body struct {
+			Customers []db.ManagedUnverifiedCustomer `json:"customers"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || response.Code != http.StatusOK {
+			t.Fatalf("%d %s", response.Code, response.Body)
+		}
+		people := make(map[string]db.ManagedUnverifiedCustomer)
+		for _, customer := range body.Customers {
+			people[customer.ZaloUserID] = customer
+		}
+		if len(people) != 3 {
+			t.Fatalf("people = %+v", people)
+		}
+		return people
+	}
+	check := func(step string) {
+		t.Helper()
+		people := list()
+		if p := people["401"]; p.Name != "Anh Tư" || p.Avatar != "https://zalo.test/401.jpg" || len(p.Groups) != 2 ||
+			p.ChannelID != "pz" || p.ChannelType != "personal_zalo_import" || p.Groups[0].ZaloGroupID != "921" {
+			t.Fatalf("%s: %+v", step, p)
+		}
+		if p := people["402"]; p.Name != "Chị Năm" || p.Avatar != "" {
+			t.Fatalf("%s: %+v", step, p)
+		}
+		if p := people["501"]; p.Name != "Khách OA" || p.Avatar != "https://zalo.test/501.jpg" || p.ChannelType != "zalo_oa" {
+			t.Fatalf("%s: %+v", step, p)
+		}
+	}
+	check("first read")
+	if !slices.Equal(asked, []string{"401,402"}) {
+		t.Fatalf("asked the gateway for %v", asked)
+	}
+	online = false
+	check("gateway offline")
+	save("one", "921", "pz", "400", bare...)
+	save("two", "922", "pz", "400", bare[0])
+	check("bare member list")
+
+	var members int64
+	if err := database.Model(&models.CRMGroupZaloMember{}).Count(&members).Error; err != nil || members != 4 {
+		t.Fatalf("members = %d %v", members, err)
 	}
 }

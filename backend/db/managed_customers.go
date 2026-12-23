@@ -15,16 +15,22 @@ import (
 )
 
 type ManagedUnverifiedCustomerGroup struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ZaloGroupID string `json:"zalo_group_id"`
 }
 
 // ManagedUnverifiedCustomer is a read-only roster projection, never a CRM row.
 type ManagedUnverifiedCustomer struct {
 	ID         string                           `json:"id"`
 	Name       string                           `json:"name"`
+	Avatar     string                           `json:"avatar,omitempty"`
 	ZaloUserID string                           `json:"zalo_user_id"`
 	Groups     []ManagedUnverifiedCustomerGroup `json:"groups"`
+	// A Zalo ID only means something within the channel that sees it.
+	ChannelID         string `json:"channel_id"`
+	ChannelType       string `json:"channel_type"`
+	AccountExternalID string `json:"-"`
 }
 
 // Management follows CRM memberships and exact Zalo identities in their
@@ -38,7 +44,7 @@ const managedMembershipCTE = `
 		  AND (g.channel_id = '' OR g.channel_id IS NULL OR ch.id IS NOT NULL)
 	),
 	roster AS (
-		SELECT m.group_id, m.channel_id, m.account_external_id, m.sender_id, m.name,
+		SELECT m.group_id, m.channel_id, m.account_external_id, m.sender_id, m.name, m.avatar,
 		       g.tenant_id, ch.channel_type
 		FROM crm_group_zalo_members m
 		JOIN active_groups g ON g.id = m.group_id AND g.zalo_group_id = m.zalo_group_id
@@ -109,7 +115,7 @@ const managedMembershipCTE = `
 		JOIN active_groups g ON g.id = membership.group_id AND g.needs_management = TRUE
 	),
 	pending_members AS (
-		SELECT m.group_id, m.channel_id, m.account_external_id, m.sender_id, m.name
+		SELECT m.group_id, m.channel_id, m.channel_type, m.account_external_id, m.sender_id, m.name, m.avatar
 		FROM roster m
 		JOIN active_groups g ON g.id = m.group_id AND g.needs_management = TRUE
 		WHERE NOT EXISTS (
@@ -179,12 +185,12 @@ func ListManagedUnverifiedCustomers(database *gorm.DB, tenantID string) ([]Manag
 	}
 
 	type rosterRow struct {
-		ChannelID, AccountExternalID, SenderID, Name, GroupID, GroupName string
+		ChannelID, ChannelType, AccountExternalID, SenderID, Name, Avatar, GroupID, GroupName, ZaloGroupID string
 	}
 	var rows []rosterRow
 	err := database.Raw(managedMembershipCTE+`
-		SELECT m.channel_id, m.account_external_id, m.sender_id, m.name,
-		       g.id AS group_id, g.name AS group_name
+		SELECT m.channel_id, m.channel_type, m.account_external_id, m.sender_id, m.name, COALESCE(m.avatar, '') AS avatar,
+		       g.id AS group_id, g.name AS group_name, g.zalo_group_id
 		FROM pending_members m
 		JOIN active_groups g ON g.id = m.group_id
 		ORDER BY m.channel_id, m.account_external_id, m.sender_id, g.name, g.id
@@ -206,19 +212,26 @@ func ListManagedUnverifiedCustomers(database *gorm.DB, tenantID string) ([]Manag
 			digest := sha256.Sum256([]byte(key))
 			entry = &groupedCustomer{
 				Customer: ManagedUnverifiedCustomer{
-					ID: "roster_" + hex.EncodeToString(digest[:16]), Name: strings.TrimSpace(row.Name),
+					ID: "roster_" + hex.EncodeToString(digest[:16]), Name: strings.TrimSpace(row.Name), Avatar: row.Avatar,
 					ZaloUserID: row.SenderID, Groups: make([]ManagedUnverifiedCustomerGroup, 0, 1),
+					ChannelID: row.ChannelID, ChannelType: row.ChannelType, AccountExternalID: row.AccountExternalID,
 				},
 				SeenGroup: make(map[string]bool),
 			}
 			grouped[key] = entry
 			order = append(order, key)
-		} else if entry.Customer.Name == "" && strings.TrimSpace(row.Name) != "" {
+		}
+		if entry.Customer.Name == "" {
 			entry.Customer.Name = strings.TrimSpace(row.Name)
+		}
+		if entry.Customer.Avatar == "" {
+			entry.Customer.Avatar = row.Avatar
 		}
 		if !entry.SeenGroup[row.GroupID] {
 			entry.SeenGroup[row.GroupID] = true
-			entry.Customer.Groups = append(entry.Customer.Groups, ManagedUnverifiedCustomerGroup{ID: row.GroupID, Name: row.GroupName})
+			entry.Customer.Groups = append(entry.Customer.Groups, ManagedUnverifiedCustomerGroup{
+				ID: row.GroupID, Name: row.GroupName, ZaloGroupID: row.ZaloGroupID,
+			})
 		}
 	}
 	sort.Strings(order)
@@ -262,7 +275,7 @@ func SaveCRMGroupZaloMembers(database *gorm.DB, tenantID, groupID, zaloGroupID, 
 		}
 		normalized = append(normalized, models.CRMGroupZaloMember{
 			GroupID: groupID, ZaloGroupID: zaloGroupID, SenderID: senderID,
-			AccountExternalID: accountID, ChannelID: channelID, Name: name,
+			AccountExternalID: accountID, ChannelID: channelID, Name: name, Avatar: strings.TrimSpace(member.Avatar),
 		})
 	}
 	if !complete && len(normalized) == 0 {
@@ -291,6 +304,27 @@ func SaveCRMGroupZaloMembers(database *gorm.DB, tenantID, groupID, zaloGroupID, 
 			return nil
 		}
 
+		// Most member lists carry bare IDs. A name or photo read earlier still
+		// belongs to the same person, so a new list must not wipe it.
+		var known []models.CRMGroupZaloMember
+		if err := tx.Select("sender_id", "name", "COALESCE(avatar, '') AS avatar").
+			Where("group_id = ? AND channel_id = ? AND account_external_id = ?", groupID, channelID, accountID).
+			Find(&known).Error; err != nil {
+			return fmt.Errorf("save CRM group Zalo members: read known profiles: %w", err)
+		}
+		profiles := make(map[string]models.CRMGroupZaloMember, len(known))
+		for _, member := range known {
+			profiles[member.SenderID] = member
+		}
+		for i := range normalized {
+			profile := profiles[normalized[i].SenderID]
+			if normalized[i].Name == "" {
+				normalized[i].Name = profile.Name
+			}
+			if normalized[i].Avatar == "" {
+				normalized[i].Avatar = profile.Avatar
+			}
+		}
 		if err := tx.Where("group_id = ?", groupID).Delete(&models.CRMGroupZaloMember{}).Error; err != nil {
 			return fmt.Errorf("save CRM group Zalo members: replace old roster: %w", err)
 		}
@@ -307,4 +341,12 @@ func SaveCRMGroupZaloMembers(database *gorm.DB, tenantID, groupID, zaloGroupID, 
 		}
 		return nil
 	})
+}
+
+// SaveCRMZaloMemberProfile records how one person looks on Zalo in every group
+// where the connected account sees them. It never adds a member.
+func SaveCRMZaloMemberProfile(database *gorm.DB, channelID, accountID, senderID, name, avatar string) error {
+	return database.Model(&models.CRMGroupZaloMember{}).
+		Where("channel_id = ? AND account_external_id = ? AND sender_id = ?", channelID, accountID, senderID).
+		Updates(map[string]any{"name": name, "avatar": avatar}).Error
 }
