@@ -1,0 +1,192 @@
+package handlers
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+)
+
+func TestDriveKnowledgeRightsMySQL(t *testing.T) {
+	dsn := os.Getenv("CQA_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_TEST_MYSQL_DSN not set")
+	}
+	database, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal("connect to test MySQL")
+	}
+	if err := database.AutoMigrate(&models.Tenant{}, &models.User{}); err != nil {
+		t.Fatal(err)
+	}
+	tables := []any{&models.KnowledgeAccessTag{}, &models.DriveKnowledgeSource{}, &models.DriveKnowledgeFile{}, &models.DriveKnowledgeChunk{},
+		&models.InternalWorkStaffProfile{}, &models.UserTenant{}, &models.ActivityLog{}}
+	if err := database.AutoMigrate(tables...); err != nil {
+		t.Fatal(err)
+	}
+	previousDB := db.DB
+	db.DB = database
+	tenant, other := pkg.NewUUID(), pkg.NewUUID()
+	users := make([]models.User, 4)
+	for i := range users {
+		id := pkg.NewUUID()
+		users[i] = models.User{ID: id, Email: id + "@drive.test", Name: "Drive test"}
+	}
+	t.Cleanup(func() {
+		db.DB = previousDB
+		for _, table := range tables {
+			if err := database.Where("tenant_id IN ?", []string{tenant, other}).Delete(table).Error; err != nil {
+				t.Error(err)
+			}
+		}
+		if err := database.Delete(&users).Error; err != nil {
+			t.Error(err)
+		}
+		if err := database.Delete(&models.Tenant{ID: tenant}).Error; err != nil {
+			t.Error(err)
+		}
+		if sqlDB, err := database.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+
+	if err := database.Create(&models.Tenant{ID: tenant, Name: "Drive test", Slug: tenant, Settings: "{}"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Create(&users).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Two people in one department, typed differently; one who left the tenant.
+	for i, department := range []string{"Mua hàng", " mua  HÀNG", "Kho vận", ""} {
+		user := users[i].ID
+		if err := database.Create(&models.InternalWorkStaffProfile{TenantID: tenant, UserID: user, Department: department}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if i != 2 {
+			if err := database.Create(&models.UserTenant{TenantID: tenant, UserID: user, Role: "member"}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	now := time.Now()
+	note := func(tenantID, id, md5, loaded string, live ...string) models.DriveKnowledgeFile {
+		return models.DriveKnowledgeFile{
+			TenantID: tenantID, FileID: id, Name: id + ".md", Path: "Areas/" + id + ".md", MD5: md5, TagsMD5: md5, LoadedMD5: loaded,
+			ModifiedAt: now, AccessTags: live, LiveTags: live, LoadedAt: &now,
+		}
+	}
+	gone := note(tenant, "gone", "a", "a", "noi-bo")
+	gone.RemovedAt = &now
+	if err := database.Create(&[]models.DriveKnowledgeFile{
+		note(tenant, "gia", "a", "a", "mua-hang"), note(tenant, "luat", "a", "a", "noi-bo"), note(tenant, "bao-hanh", "a", "a", "khach-hang"),
+		note(tenant, "nhap", "a", ""), note(tenant, "moi", "a", "", "noi-bo"), gone, note(other, "khac", "a", "a", "noi-bo"),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Create(&models.DriveKnowledgeSource{TenantID: tenant, Enabled: true, MaxFileKB: 1024}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	h := NewDriveKnowledge(&config.Config{EncryptionKey: strings.Repeat("k", 32)})
+	call := func(handler gin.HandlerFunc, method, query, body string, want int) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Set("tenant_id", tenant)
+		c.Request = httptest.NewRequest(method, "/?"+query, strings.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		handler(c)
+		if rec.Code != want {
+			t.Fatalf("%s %s %s: got %d, want %d: %s", method, query, body, rec.Code, want, rec.Body.String())
+		}
+		out := map[string]any{}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	names := func(query string) []string {
+		t.Helper()
+		out := []string{}
+		for _, item := range call(h.Files, http.MethodGet, query, "", http.StatusOK)["items"].([]any) {
+			out = append(out, item.(map[string]any)["file_id"].(string))
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	overview := call(h.Get, http.MethodGet, "", "", http.StatusOK)
+	if got := overview["departments"].([]any); len(got) != 1 || got[0].(map[string]any)["name"] != "mua hàng" || got[0].(map[string]any)["people"] != float64(2) {
+		t.Fatalf("departments = %v", got)
+	}
+	if got := overview["unknown_tags"].([]any); len(got) != 3 {
+		t.Fatalf("unknown tags = %v", got)
+	}
+	// Without a rights table nobody reads anything.
+	for _, reader := range []string{"customer", "staff", "department"} {
+		if got := names("reader=" + reader + "&department=mua+h%C3%A0ng"); len(got) != 0 {
+			t.Fatalf("%s reads %v without rights", reader, got)
+		}
+	}
+
+	for _, body := range []string{
+		`{"tag":"a/b","audience":"internal"}`, `{"tag":"","audience":"internal"}`, `{"tag":"x","audience":"everyone"}`, `{"tag":"x","audience":"department"}`,
+	} {
+		call(h.SaveRight, http.MethodPut, "", body, http.StatusBadRequest)
+	}
+	call(h.SaveRight, http.MethodPut, "", `{"tag":"quyen/Mua-Hang","audience":"department","departments":["Mua Hàng"]}`, http.StatusOK)
+	call(h.SaveRight, http.MethodPut, "", `{"tag":"khach-hang","audience":"external"}`, http.StatusOK)
+	overview = call(h.SaveRight, http.MethodPut, "", `{"tag":"noi-bo","audience":"internal"}`, http.StatusOK)
+	if got := overview["states"].(map[string]any); got["ready"] != float64(3) || got["waiting"] != float64(1) || got["no_tag"] != float64(1) {
+		t.Fatalf("states = %v", got)
+	}
+
+	for query, want := range map[string][]string{
+		"reader=customer": {"bao-hanh"},
+		"reader=staff":    {"bao-hanh", "luat"},
+		"reader=department&department=" + url.QueryEscape("mua hàng"): {"bao-hanh", "gia", "luat"},
+		"reader=department&department=" + url.QueryEscape("kho vận"):  {"bao-hanh", "luat"},
+		"state=no_tag": {"nhap"},
+		"q=GIA":        {"gia"},
+		"":             {"bao-hanh", "gia", "luat", "moi", "nhap"},
+	} {
+		if got := names(query); !slices.Equal(got, want) {
+			t.Errorf("%q: got %v, want %v", query, got, want)
+		}
+	}
+
+	// Taking the right away closes the notes at once.
+	call(h.DeleteRight, http.MethodDelete, "tag=noi-bo", "", http.StatusOK)
+	if got := names("reader=staff"); !slices.Equal(got, []string{"bao-hanh"}) {
+		t.Fatalf("after delete: %v", got)
+	}
+
+	call(h.Save, http.MethodPut, "", `{"max_file_kb":0}`, http.StatusBadRequest)
+	call(h.Save, http.MethodPut, "", `{"max_file_kb":10,"folder":"https://evil.example/folders/abcdefghijkl"}`, http.StatusBadRequest)
+	call(h.Save, http.MethodPut, "", `{"max_file_kb":10,"folder":"abcdefghijkl","credentials":"{}"}`, http.StatusUnprocessableEntity)
+	call(h.Save, http.MethodPut, "", `{"max_file_kb":10,"load_from_hour":0,"load_to_hour":0}`, http.StatusOK)
+	call(h.Sync, http.MethodPost, "", "", http.StatusAccepted)
+	overview = call(h.Disconnect, http.MethodDelete, "", "", http.StatusOK)
+	if src := overview["source"].(map[string]any); src["enabled"] != false || src["max_file_kb"] != float64(10) {
+		t.Fatalf("source = %v", src)
+	}
+	call(h.Sync, http.MethodPost, "", "", http.StatusConflict)
+	if got := names("reader=customer"); len(got) != 0 {
+		t.Fatalf("still readable after disconnect: %v", got)
+	}
+}

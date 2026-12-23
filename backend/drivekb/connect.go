@@ -1,0 +1,134 @@
+package drivekb
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/pkg"
+)
+
+// ErrNotConnected is returned for an action that needs a connected folder.
+var ErrNotConnected = errors.New("drive is not connected")
+
+// Settings are the limits an admin can change.
+type Settings struct {
+	MaxFileKB    int
+	LoadFromHour int
+	LoadToHour   int
+}
+
+// DefaultSettings loads notes of up to 1 MB between 22:00 and 06:00.
+var DefaultSettings = Settings{MaxFileKB: 1024, LoadFromHour: 22, LoadToHour: 6}
+
+// Valid reports whether the limits are usable.
+func (s Settings) Valid() bool {
+	return s.MaxFileKB >= 1 && s.MaxFileKB <= maxNoteBytes>>10 &&
+		s.LoadFromHour >= 0 && s.LoadFromHour <= 23 && s.LoadToHour >= 0 && s.LoadToHour <= 23
+}
+
+// GetSource returns the tenant's source, or nil when none was ever set.
+func GetSource(ctx context.Context, tenantID string) (*models.DriveKnowledgeSource, error) {
+	var found []models.DriveKnowledgeSource
+	if err := db.DB.WithContext(ctx).Where("tenant_id = ?", tenantID).Limit(1).Find(&found).Error; err != nil || len(found) == 0 {
+		return nil, err
+	}
+	return &found[0], nil
+}
+
+// Connect checks the folder with Google and saves it. Empty credentials keep
+// the stored key file. The next run lists the folder; content is loaded at
+// night or on request, so an admin can review the files first.
+func (s *Service) Connect(ctx context.Context, tenantID string, credentials []byte, folderID string, settings Settings) error {
+	current, err := GetSource(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	var encrypted []byte
+	if len(credentials) == 0 {
+		if current == nil || len(current.CredentialsEncrypted) == 0 {
+			return coded(ErrCredentials, errors.New("a key file is required"))
+		}
+		encrypted = current.CredentialsEncrypted
+		if credentials, err = pkg.Decrypt(encrypted, s.encryptionKey); err != nil {
+			return coded(ErrCredentials, errors.New("stored key file cannot be decrypted"))
+		}
+	} else if encrypted, err = pkg.Encrypt(credentials, s.encryptionKey); err != nil {
+		return err
+	}
+	client, err := s.newClient(credentials)
+	if err != nil {
+		return err
+	}
+	folder, err := client.folder(ctx, folderID)
+	if err != nil {
+		return err
+	}
+	row := models.DriveKnowledgeSource{
+		TenantID: tenantID, CredentialsEncrypted: encrypted, ClientEmail: client.email,
+		FolderID: folder.ID, FolderName: truncateRunes(folder.Name, 255), SharedDriveID: folder.DriveID, Enabled: true,
+		MaxFileKB: settings.MaxFileKB, LoadFromHour: settings.LoadFromHour, LoadToHour: settings.LoadToHour,
+	}
+	// Dropping the bookmark lists the folder again, and dropping the lease
+	// stops a worker that still syncs the previous folder.
+	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
+			return err
+		}
+		if current == nil || current.FolderID == folder.ID {
+			return nil
+		}
+		// Notes of the previous folder close now, not when the new one has
+		// been listed. Those found in both come back with that listing.
+		return markRemoved(tx, tenantID, s.now(), "removed_at IS NULL")
+	})
+}
+
+// SaveSettings changes the limits only.
+func (s *Service) SaveSettings(ctx context.Context, tenantID string, settings Settings) error {
+	return updateConnected(ctx, tenantID, map[string]any{
+		"max_file_kb": settings.MaxFileKB, "load_from_hour": settings.LoadFromHour, "load_to_hour": settings.LoadToHour,
+	})
+}
+
+// RequestSync asks for a check and a load as soon as possible.
+func (s *Service) RequestSync(ctx context.Context, tenantID string) error {
+	return updateConnected(ctx, tenantID, map[string]any{"sync_requested_at": s.now(), "next_check_at": nil})
+}
+
+func updateConnected(ctx context.Context, tenantID string, values map[string]any) error {
+	src, err := GetSource(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if src == nil || !src.Enabled {
+		return ErrNotConnected
+	}
+	return db.DB.WithContext(ctx).Model(&models.DriveKnowledgeSource{}).
+		Where("tenant_id = ? AND enabled = ?", tenantID, true).Updates(values).Error
+}
+
+// Disconnect forgets the key file and hides every note at once. The copies
+// are purged after the same grace period as a deleted note.
+func (s *Service) Disconnect(ctx context.Context, tenantID string) error {
+	now := s.now()
+	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := updateSource(tx, tenantID, map[string]any{
+			"credentials_encrypted": nil, "client_email": "", "enabled": false, "page_token": "", "lease_token": "", "lease_until": nil,
+			"sync_requested_at": nil, "next_check_at": nil, "error": "", "error_count": 0,
+		}); err != nil {
+			return err
+		}
+		return markRemoved(tx, tenantID, now, "removed_at IS NULL")
+	})
+}
+
+func markRemoved(tx *gorm.DB, tenantID string, at time.Time, where string, args ...any) error {
+	return tx.Model(&models.DriveKnowledgeFile{}).Where("tenant_id = ?", tenantID).Where(where, args...).
+		Update("removed_at", at).Error
+}

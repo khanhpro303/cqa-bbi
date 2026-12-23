@@ -23,6 +23,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/drivekb"
 	"github.com/vietbui/chat-quality-agent/dropship"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/jobevents"
@@ -115,6 +116,8 @@ func main() {
 	knowledgeService.ResumePending()
 	go knowledgeService.RunIndexRetries(memoryCtx)
 	go knowledge.RunDocumentSummaries(memoryCtx, cfg)
+	// Notes from Google Drive, kept apart from the documents above.
+	go drivekb.New(cfg).Run(memoryCtx)
 
 	importCtx, stopImports := context.WithCancel(context.Background())
 	defer stopImports()
