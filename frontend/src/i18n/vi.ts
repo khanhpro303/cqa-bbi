@@ -160,7 +160,7 @@ export default {
   crm_cloudify_map_hint: 'Tỉnh cao hơn có nhiều khách hơn. Kéo ngang để xoay.',
   crm_cloudify_map_customers: 'khách',
   crm_cloudify_map_covered: 'ở {count} tỉnh/thành',
-  crm_cloudify_map_share: '{share}% tổng số khách',
+  crm_cloudify_map_share: '{share}% của {all} khách',
   crm_cloudify_map_none: 'Chưa có khách ở đây.',
   crm_cloudify_map_all: 'Cả nước',
   crm_cloudify_map_open: 'Xem {count} khách trong danh sách',

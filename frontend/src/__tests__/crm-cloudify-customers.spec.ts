@@ -188,10 +188,12 @@ describe('Cloudify customers', () => {
     const tiles = () => w.findAll('.tile').map(tile => tile.get('.tile-name').text())
     const turn = (way: string) => w.get(`[data-testid="cloudify-provinces-${way}"]`)
     expect(tiles()).toEqual(['Tỉnh 01', 'Tỉnh 04', 'Tỉnh 08', 'Tỉnh 11', 'Tỉnh 12', 'Tỉnh 14'])
-    expect(turn('prev').attributes('disabled')).toBeDefined()
     await turn('next').trigger('click')
     expect(tiles()).toEqual(['Tỉnh 15', 'Tỉnh 79'])
-    expect(turn('next').attributes('disabled')).toBeDefined()
+    await turn('next').trigger('click')
+    expect(tiles()[0]).toBe('Tỉnh 01')
+    await turn('prev').trigger('click')
+    expect(tiles()).toEqual(['Tỉnh 15', 'Tỉnh 79'])
 
     // Its tile may be a page away: the button still names what is filtered.
     await province(w, '79').trigger('click')
@@ -286,6 +288,11 @@ describe('Cloudify customers on the map', () => {
     expect(card.get('.total').text()).toContain('2')
     expect(card.get('.total').text()).toContain('"share":"50"')
     expect(card.findAll('.legend b').map(count => count.text())).toEqual(['0', '1', '1'])
+    // One status only: its count beside the numbers of the others would not add up.
+    await status(w, 'pending_qr').trigger('click')
+    expect(w.get('.relief .total').text()).toContain('"share":"100","all":"1"')
+    expect(w.find('.relief .legend').exists()).toBe(false)
+    await status(w, 'all').trigger('click')
 
     land(w).vm.$emit('update:active', '22')
     await flushPromises()
@@ -308,6 +315,16 @@ describe('Cloudify customers on the map', () => {
     await w.get('[data-testid="cloudify-map-open"]').trigger('click')
     expect(codes(w)).toEqual(['DEMO-01'])
     expect(province(w, 'unknown').attributes('aria-pressed')).toBe('true')
+  })
+
+  it('keeps its swipes from the CRM tabs, which swipe too', async () => {
+    const swiped = vi.fn()
+    const w = await map()
+    w.element.addEventListener('touchend', swiped)
+    await w.get('.scene').trigger('touchend')
+    await w.get('[data-testid="cloudify-view-list"]').trigger('click')
+    await w.get('.tiles').trigger('touchend', { changedTouches: [{ clientX: 0, clientY: 0 }] })
+    expect(swiped).not.toHaveBeenCalled()
   })
 
   it('offers no map while no address names a province', async () => {

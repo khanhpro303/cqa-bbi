@@ -30,17 +30,34 @@ const most = computed(() => Math.max(1, ...ranking.value.map(item => item.count)
 const chosen = computed(() => props.selected === null ? undefined : props.provinces.find(item => item.key === props.selected))
 const iconOf = (row: CustomerRow) => linkStatuses.find(look => look.value === row.status)!.icon
 
+const panel = ref<HTMLElement>()
+// The province a keyboard user just opened or left: their focus moves along.
+let followed: string | null = null
 function choose(key: string) {
   active.value = ''
+  followed = panel.value?.querySelector(':focus-visible') ? key : null
   emit('update:selected', key === props.selected ? null : key)
+}
+function follow(side: Element) {
+  if (followed === null) return
+  const target = side.querySelector<HTMLElement>(`[data-key="${followed}"]`) || side.querySelector('button')
+  followed = null
+  target?.focus()
+}
+/** Picked on the map: on a phone the panel that tells about it may be below the screen. */
+function pick(code: string) {
+  choose(byCode.value.get(code)!.key)
+  const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  panel.value?.scrollIntoView?.({ block: 'nearest', behavior: still ? 'instant' : 'smooth' })
 }
 </script>
 
 <template>
   <div class="explore">
-    <div class="scene">
+    <!-- A swipe turns the map; the CRM tabs around it would take it as "next tab". -->
+    <div class="scene" @touchend.stop>
       <ProvinceRelief v-model:active="active" class="relief" :values="values" :selected="chosen?.code" :label="t('crm_cloudify_map_label')"
-        @select="code => choose(byCode.get(code)!.key)">
+        @select="pick">
         <template #card="{ code, label }">
           <CloudifyProvinceSummary :code="code" :name="label" :tally="byCode.get(code)" :all="all" />
         </template>
@@ -49,8 +66,8 @@ function choose(key: string) {
       <p class="hint">{{ t('crm_cloudify_map_hint') }}</p>
     </div>
 
-    <aside class="panel">
-      <Transition name="panel" mode="out-in">
+    <aside ref="panel" class="panel">
+      <Transition name="panel" mode="out-in" @enter="follow">
         <section v-if="chosen" :key="chosen.key || 'unknown'" class="side" data-testid="cloudify-map-province">
           <v-btn size="small" variant="text" class="back text-none" prepend-icon="mdi-arrow-left" data-testid="cloudify-map-back"
             @click="choose(chosen.key)">
@@ -77,7 +94,7 @@ function choose(key: string) {
           <p class="sub">{{ t('crm_cloudify_map_covered', { count: ranking.filter(item => item.key).length }) }}</p>
           <ul v-if="ranking.length" class="scroll ranks" @pointerleave="active = ''">
             <li v-for="item in ranking" :key="item.key || 'unknown'">
-              <button type="button" class="rank" :class="{ 'is-active': item.code && item.code === active }" :data-testid="`cloudify-rank-${item.key || 'unknown'}`"
+              <button type="button" class="rank" :class="{ 'is-active': item.code && item.code === active }" :data-key="item.key" :data-testid="`cloudify-rank-${item.key || 'unknown'}`"
                 @pointerenter="active = item.code" @focus="active = item.code" @blur="active = ''" @click="choose(item.key)">
                 <ProvinceShape :code="item.code" :name="item.name" size="30" />
                 <span class="rank-name">{{ item.name || t('crm_cloudify_province_unknown') }}</span>

@@ -160,7 +160,7 @@ export default {
   crm_cloudify_map_hint: 'Taller provinces have more customers. Drag sideways to turn.',
   crm_cloudify_map_customers: 'customers',
   crm_cloudify_map_covered: 'in {count} provinces',
-  crm_cloudify_map_share: '{share}% of all customers',
+  crm_cloudify_map_share: '{share}% of {all} customers',
   crm_cloudify_map_none: 'No customers here yet.',
   crm_cloudify_map_all: 'All provinces',
   crm_cloudify_map_open: 'See {count} customers in the list',

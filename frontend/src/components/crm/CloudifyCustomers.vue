@@ -60,11 +60,10 @@ const shownProvinces = computed(() => provinces.value.slice((provincePage.value 
 const chosenProvince = computed(() => provinces.value.find(item => item.key === province.value)?.name || t('crm_cloudify_province_unknown'))
 const turn = ref<'next' | 'prev'>('next')
 
-function showProvinces(target: number) {
-  const next = Math.min(provincePages.value, Math.max(1, target))
-  if (next === provincePage.value) return
-  turn.value = next > provincePage.value ? 'next' : 'prev'
-  provincePage.value = next
+/** One page on or back, around the ends. */
+function turnProvinces(way: 'next' | 'prev') {
+  turn.value = way
+  provincePage.value = (provincePage.value - 1 + (way === 'next' ? 1 : -1) + provincePages.value) % provincePages.value + 1
 }
 function show(name: ViewName) {
   chosenView.value = name
@@ -84,11 +83,11 @@ watch([search, status, province], () => { page.value = 1 })
 watch(pageCount, count => { if (page.value > count) page.value = count })
 watch(provinces, list => {
   if (province.value !== null && !list.some(item => item.key === province.value)) province.value = null
-  showProvinces(provincePage.value)
+  provincePage.value = Math.min(provincePage.value, provincePages.value)
 })
 // Chosen on the map, or anywhere else: the tiles open at it.
 watch(province, key => {
-  if (key !== null) showProvinces(Math.floor(provinces.value.findIndex(item => item.key === key) / tilesPerPage) + 1)
+  if (key !== null) provincePage.value = Math.floor(provinces.value.findIndex(item => item.key === key) / tilesPerPage) + 1
 })
 
 let request = 0
@@ -199,7 +198,7 @@ async function saveAssign() {
     <CloudifyMap v-if="view === 'map'" v-model:selected="province" :provinces="provinces" :customers="matches"
       @list="show('list')" @clear="clearFilters" />
 
-    <section v-if="provinceCount && view === 'list'" class="provinces" aria-labelledby="cloudify-provinces-title">
+    <section v-if="provinceCount && view === 'list'" class="provinces" aria-labelledby="cloudify-provinces-title" @touchend.stop>
       <header class="provinces-head">
         <h2 id="cloudify-provinces-title">{{ t('crm_cloudify_provinces') }}</h2>
         <p>{{ t('crm_cloudify_provinces_hint') }}</p>
@@ -209,15 +208,15 @@ async function saveAssign() {
         </v-btn>
         <div v-if="provincePages > 1" class="turner" role="group" :aria-label="t('crm_cloudify_provinces_total', { count: provinceCount })">
           <v-btn icon="mdi-chevron-left" size="small" density="comfortable" variant="text" data-testid="cloudify-provinces-prev"
-            :disabled="provincePage === 1" :aria-label="t('crm_cloudify_provinces_prev')" @click="showProvinces(provincePage - 1)" />
+            :aria-label="t('crm_cloudify_provinces_prev')" @click="turnProvinces('prev')" />
           <span role="status">{{ provincePage }}/{{ provincePages }}</span>
           <v-btn icon="mdi-chevron-right" size="small" density="comfortable" variant="text" data-testid="cloudify-provinces-next"
-            :disabled="provincePage === provincePages" :aria-label="t('crm_cloudify_provinces_next')" @click="showProvinces(provincePage + 1)" />
+            :aria-label="t('crm_cloudify_provinces_next')" @click="turnProvinces('next')" />
         </div>
       </header>
       <!-- Always one page of tiles, so the customers below never move. -->
       <Transition :name="`turn-${turn}`" mode="out-in">
-        <div :key="provincePage" v-touch="{ left: () => showProvinces(provincePage + 1), right: () => showProvinces(provincePage - 1) }"
+        <div :key="provincePage" v-touch="{ left: () => turnProvinces('next'), right: () => turnProvinces('prev') }"
           class="tiles" role="group" aria-labelledby="cloudify-provinces-title">
           <button v-for="item in shownProvinces" :key="item.key || 'unknown'" type="button" class="tile"
             :class="{ 'is-empty': !item.count }" :aria-pressed="province === item.key"

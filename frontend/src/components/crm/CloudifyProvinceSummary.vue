@@ -16,6 +16,8 @@ const props = defineProps<{
 const { t } = useI18n()
 
 const parts = computed(() => linkStatuses.map(look => ({ ...look, count: props.tally?.statuses[look.value] || 0 })))
+// With a status filter on, the count is one status: nothing left to break down.
+const whole = computed(() => parts.value.reduce((sum, part) => sum + part.count, 0) === props.tally?.count)
 const share = computed(() => {
   const percent = 100 * (props.tally?.count || 0) / Math.max(1, props.all)
   return percent && percent < 1 ? '<1' : String(Math.round(percent))
@@ -34,12 +36,12 @@ const share = computed(() => {
     <template v-if="tally?.count">
       <p class="total">
         <b>{{ tally.count.toLocaleString('vi') }}</b> {{ t('crm_cloudify_map_customers') }}
-        <span>{{ t('crm_cloudify_map_share', { share }) }}</span>
+        <span>{{ t('crm_cloudify_map_share', { share, all: all.toLocaleString('vi') }) }}</span>
       </p>
-      <div class="bar" aria-hidden="true">
+      <div v-if="whole" class="bar" aria-hidden="true">
         <span v-for="part in parts.filter(item => item.count)" :key="part.value" :class="`is-${part.value}`" :style="{ flexGrow: part.count }" />
       </div>
-      <ul class="legend">
+      <ul v-if="whole" class="legend">
         <li v-for="part in parts" :key="part.value" :class="[`is-${part.value}`, { none: !part.count }]">
           <v-icon size="15" aria-hidden="true">{{ part.icon }}</v-icon>
           <span>{{ t(`crm_cloudify_status_${part.value}`) }}</span>
