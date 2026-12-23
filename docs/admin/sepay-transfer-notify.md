@@ -12,7 +12,7 @@ Mỗi tác vụ **Báo tiền chuyển khoản (SePay)** đang bật sẽ lọc 
 
 ## Nhật ký thu chi
 
-Mở **Báo cáo vận hành → Nhật ký thu chi** để xem giao dịch SePay đã gửi về CQA. Người có quyền đọc báo cáo có thể tìm theo ngân hàng, tài khoản, nội dung hoặc mã giao dịch và lọc theo thu, chi hoặc khoảng ngày (giờ Việt Nam). Tổng thu, tổng chi và chênh lệch tính trên tất cả các trang phù hợp với bộ lọc.
+Mở **Báo cáo vận hành → Nhật ký thu chi** để xem giao dịch SePay đã gửi về CQA. Người có quyền đọc báo cáo có thể tìm theo ngân hàng, tài khoản, nội dung, khách hàng hoặc mã giao dịch và lọc theo thu, chi hoặc khoảng ngày (giờ Việt Nam). Tổng thu, tổng chi và chênh lệch tính trên tất cả các trang phù hợp với bộ lọc.
 
 Chủ workspace có thể chọn biểu tượng thùng rác cạnh từng giao dịch trong nhật ký hoặc mở **Cài đặt → SePay → Tài khoản SePay đã gửi về → Xem giao dịch**. Kiểm tra tài khoản, số tiền và mã SePay trước khi xác nhận **Xoá vĩnh viễn**.
 
@@ -34,6 +34,7 @@ SePay ──POST /api/v1/webhooks/sepay/<tenantId>──▶ kiểm tra chữ ký
 - SePay gửi lại cùng giao dịch → trả 200, không báo lần hai.
 - Giao dịch đã lưu nhưng chưa báo (server khởi động lại giữa chừng) được xử lý lại sau 1 phút.
 - Nội dung chuyển khoản chỉ được chèn vào tin báo như chữ thường; không đưa vào AI, SQL hay lệnh.
+- Nhóm Zalo: CQA nhớ mã tin nhắn của mỗi tin báo (`sepay_notice_messages`) để đọc tin nhân viên trả lời.
 
 ## Cơ chế dùng chung: tác vụ chạy theo sự kiện
 
@@ -61,6 +62,50 @@ gửi lại, nhật ký và realtime là dùng chung. SePay là loại đầu ti
   tin vẫn gửi, liệt kê tối đa 5 mã và ghi cần xác nhận, không tự chọn.
 - Mẫu tin: `{neu_khach}`/`{khach}` cho một khách, `{neu_nhieu_khach}`/`{cac_khach}` cho nhiều mã. Mẫu đã sửa từ trước
   mà chưa có `{cac_khach}` thì danh sách hiện ở dòng `{khach}`.
+
+## Nhân viên xác nhận khách bằng cách trả lời tin báo
+
+1. Trong nhóm Zalo nhận tin báo, nhân viên bấm **Trả lời** vào tin của bot rồi ghi mã KH hoặc tên khách.
+   Nếu tin báo đã có một khách gợi ý, chỉ cần trả lời "đúng rồi".
+2. AI đọc tin, tra khách ERP rồi ghi khách vào giao dịch. Bot báo lại trong nhóm những gì đã ghi.
+3. Mã trùng nhiều khách (mã chính và mã ký gửi) hoặc không tìm thấy: bot hỏi lại, chưa ghi gì.
+4. Một tin có thể xác nhận nhiều giao dịch, mỗi dòng một số tiền và một mã. AI ghép theo số tiền với các giao dịch
+   đã báo trong nhóm đó 3 ngày gần nhất (tối đa 20).
+5. Ghi nhầm thì trả lời lại tin báo, hoặc trả lời tin bot vừa ghi nhận. Lần xác nhận sau cùng được giữ, lịch sử nằm trong nhật ký hoạt động.
+
+Điều kiện:
+
+- Người trả lời phải là nhân viên đã liên kết trên đúng kênh Zalo đó. Tin của người khác bị bỏ qua.
+- Nhóm phải là nhóm nội bộ, không gắn khách. Không cần bật tự động trả lời.
+- Phải bấm **Trả lời** vào tin của bot. Tin nhắn thường trong nhóm không được đọc. Tin báo gửi trước bản cập nhật này cũng không đọc được.
+- Tài khoản Zalo đang chạy bot không tự xác nhận được, vì tin của chính bot không được đọc.
+- AI lỗi: bot nói rõ là chưa đọc xong để nhân viên gửi lại hoặc chọn khách trong nhật ký.
+
+Cách khác: **Báo cáo vận hành → Nhật ký thu chi**, bấm **Gắn khách**, **Xác nhận** hoặc **Sửa** ở từng giao dịch
+(cần quyền xem báo cáo và quyền sửa CRM). Bộ lọc **Khách hàng** lọc giao dịch đã hoặc chưa xác nhận.
+
+Chỉnh sửa: prompt đọc tin ở **AI Engine › Cảnh báo › SePay: đọc tin nhân viên xác nhận khách**, mẫu tin báo lại ở
+**SePay: bot báo đã ghi nhận khách**, mô hình ở **Agents AI › Model tác vụ › SePay: đọc tin xác nhận khách**.
+
+## Dữ liệu cho công nợ và đối soát
+
+Khách của giao dịch nằm ngay trên `sepay_transactions`:
+
+| Cột | Ý nghĩa |
+|---|---|
+| `customer_code`, `customer_name` | Mã KH đầy đủ như ERP (`cached_customers.ma`) và tên lúc xác nhận. Rỗng khi chưa ai xác nhận |
+| `customer_confirmed_at`, `customer_confirmed_by`, `customer_confirmed_ref` | Lúc xác nhận, tên và định danh người xác nhận |
+| `customer_source` | `staff_reply` (trả lời trong nhóm) hoặc `manual` (chọn trong nhật ký) |
+| `customer_message_id` | Tin Zalo đã xác nhận |
+| `suggested_customer_code`, `suggested_customer_name` | Khách đoán từ mã trong giao dịch. Chỉ là gợi ý |
+
+Quy tắc cho luồng làm sau:
+
+- Tính tiền của khách **chỉ dùng** `customer_code` với `customer_confirmed_at IS NOT NULL`. Không cộng tiền theo cột `suggested_*`.
+- Index `(tenant_id, customer_code, transaction_date)` phục vụ câu hỏi "khách X đã chuyển bao nhiêu từ ngày A đến ngày B".
+  Qua API: `GET /ops-reports/sepay/transactions?customer_code=...&from=...&to=...` trả giao dịch và tổng thu, chi.
+- Ghi khách luôn qua `sepay.SetCustomer`: hàm này kiểm tra mã với ERP và giữ các cột khớp nhau.
+- Khách có thể đổi sau khi xác nhận, nên đọc lại khi tính, đừng sao chép ra bảng khác.
 
 ## Cấu hình trên my.sepay.vn
 

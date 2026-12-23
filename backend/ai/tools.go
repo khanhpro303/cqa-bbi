@@ -99,6 +99,7 @@ var (
 	_ ToolCaller = (*OpenAIProvider)(nil)
 	_ ToolCaller = (*ClaudeProvider)(nil)
 	_ ToolCaller = (*GeminiProvider)(nil)
+	_ ToolCaller = (*fallbackProvider)(nil)
 )
 
 // withToolRetry retries a tool-calling request like withRetry does.

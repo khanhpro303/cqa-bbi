@@ -151,14 +151,16 @@ function registerNoticeRoute(
     }
 
     let outcome;
+    let messageId = '';
     try {
-      outcome = await pool.sendInternbotOrderDraft(accountId, decoded, () => reply.raw.destroyed);
+      outcome = await pool.sendInternbotOrderDraft(accountId, decoded, () => reply.raw.destroyed, (id) => { messageId = id; });
     } catch {
       return reply.status(503).send({ error: 'order_notice_transport_unavailable' });
     }
     if (typeof outcome === 'object') return reply.status(heldNoticeStatus(outcome)).send(heldNoticeBody(outcome));
     switch (outcome) {
       case 'sent':
+        if (messageId) reply.header('x-zalo-message-id', messageId);
         return reply.status(204).send();
       case 'in_progress':
         return reply.status(202).send({ status: 'delivery_in_progress' });

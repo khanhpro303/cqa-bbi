@@ -139,18 +139,21 @@ func TestRenderNotice(t *testing.T) {
 	tx := p.Transaction("t1", []byte(samplePayload), time.Now())
 	tpl, _ := engine.LookupTaskPrompt(engine.PromptSePayTransferAlert)
 	cfg := Config{Directions: []string{"in"}, Accounts: []Account{{Number: "1017588888", Label: "VCB công ty"}}}
-	got := RenderNotice(tpl.Instructions, cfg, tx, []string{"Cửa hàng An (KH0123)"}, false)
+	got := RenderNotice(tpl.Instructions, cfg, tx, []string{"Cửa hàng An (KH0123)"}, true, false)
 	for _, want := range []string{"Tiền vào 5.000.000đ", "VCB công ty (••8888)", "KH0123 chuyen tien", "Mã thanh toán: KH0123", "Khách: Cửa hàng An (KH0123)", "105.000.000đ", "11:08 02/07/2024", "FT24012345678"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("notice lacks %q:\n%s", want, got)
 		}
 	}
+	if !strings.HasSuffix(got, "Trả lời tin này kèm mã KH để ghi nhận khách.") {
+		t.Fatalf("a Zalo notice should invite a reply:\n%s", got)
+	}
 	if strings.Contains(got, "1017588888") {
 		t.Fatalf("full account number in notice:\n%s", got)
 	}
 	tx.Code, tx.Accumulated, tx.ReferenceCode = "", 0, ""
-	got = RenderNotice(tpl.Instructions, Config{}, tx, nil, true)
-	for _, gone := range []string{"Mã thanh toán", "Khách:", "Số dư", "tham chiếu", "xác nhận"} {
+	got = RenderNotice(tpl.Instructions, Config{}, tx, nil, false, true)
+	for _, gone := range []string{"Mã thanh toán", "Khách:", "Số dư", "tham chiếu", "xác nhận", "Trả lời"} {
 		if strings.Contains(got, gone) {
 			t.Fatalf("empty line %q kept:\n%s", gone, got)
 		}
@@ -207,7 +210,7 @@ func TestMatchCustomers(t *testing.T) {
 		{"words and numbers are not codes", "", "BINHAN chuyen 2024001", ""},
 		{"unknown", "", "S05 S999", ""},
 	} {
-		if got := strings.Join(matchCustomers(rows, models.SePayTransaction{Code: tc.code, Content: tc.memo}), "|"); got != tc.want {
+		if got := strings.Join(customerLabels(matchCustomers(rows, models.SePayTransaction{Code: tc.code, Content: tc.memo})), "|"); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}
@@ -217,12 +220,12 @@ func TestRenderNoticeSeveralCustomers(t *testing.T) {
 	tx := models.SePayTransaction{Gateway: "VCB", Content: "S063", TransferType: DirectionIn, TransferAmount: 1000}
 	two := []string{"Hoàng Long (S063)", "Hoàng Long (S063 - Ký gửi)"}
 	tpl, _ := engine.LookupTaskPrompt(engine.PromptSePayTransferAlert)
-	got := RenderNotice(tpl.Instructions, Config{}, tx, two, false)
+	got := RenderNotice(tpl.Instructions, Config{}, tx, two, false, false)
 	if !strings.Contains(got, "⚠️ Khách cần xác nhận (trùng nhiều mã): Hoàng Long (S063); Hoàng Long (S063 - Ký gửi)") || strings.Contains(got, "\nKhách: ") {
 		t.Fatalf("notice:\n%s", got)
 	}
 	// A template the tenant saved earlier has no {cac_khach} line.
-	got = RenderNotice("{neu_khach}Khách: {khach}", Config{}, tx, two, false)
+	got = RenderNotice("{neu_khach}Khách: {khach}", Config{}, tx, two, false, false)
 	if got != "Khách: cần xác nhận, trùng nhiều mã: Hoàng Long (S063); Hoàng Long (S063 - Ký gửi)" {
 		t.Fatalf("old template: %q", got)
 	}

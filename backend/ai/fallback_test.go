@@ -161,3 +161,33 @@ type visionFallbackTestClient struct{ fallbackTestClient }
 func (p visionFallbackTestClient) AnalyzeImages(_ context.Context, _, _ string, images []ImageInput) (AIResponse, error) {
 	return AIResponse{Content: string(images[0].Data)}, nil
 }
+
+type toolStub struct {
+	AIProvider
+	calls int
+	err   error
+}
+
+func (s *toolStub) ChatWithTools(_ context.Context, req ToolChatRequest) (ToolChatResponse, error) {
+	s.calls++
+	if s.err != nil {
+		return ToolChatResponse{}, s.err
+	}
+	return ToolChatResponse{ToolCalls: []ToolCall{{ID: "1", Name: req.Tools[0].Name}}}, nil
+}
+
+func TestFallbackProviderCallsToolsOnTheBackup(t *testing.T) {
+	down := &toolStub{err: &providerHTTPError{status: http.StatusTooManyRequests}}
+	backup := &toolStub{}
+	client := NewFallbackProvider([]ProviderCandidate{
+		{Client: down, Provider: "gemini", Model: "a"}, {Client: backup, Provider: "claude", Model: "b"},
+	})
+	resp, err := client.(ToolCaller).ChatWithTools(t.Context(), ToolChatRequest{Tools: []ToolSpec{{Name: "record"}}})
+	if err != nil || len(resp.ToolCalls) != 1 || resp.ToolCalls[0].Name != "record" || resp.Provider != "claude" || resp.Model != "b" {
+		t.Fatalf("backup answer: %+v %v", resp, err)
+	}
+	backup.err = &providerHTTPError{status: http.StatusBadRequest}
+	if _, err := client.(ToolCaller).ChatWithTools(t.Context(), ToolChatRequest{}); err == nil || down.calls != 2 || backup.calls != 2 {
+		t.Fatalf("both failing: %v (%d, %d)", err, down.calls, backup.calls)
+	}
+}

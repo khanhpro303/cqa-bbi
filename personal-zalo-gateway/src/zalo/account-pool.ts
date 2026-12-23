@@ -1481,6 +1481,8 @@ export class ZaloAccountPool {
    * Sends a Cloudify order receipt page (an image with its caption) or, with
    * no image, an order notice text (a delivery list notice) to a customer
    * group or an Internbot supervisor group, at most once per delivery id.
+   * onSent gets the Zalo id of a text sent by this call, so CQA can recognize
+   * a later reply to it.
    */
   async sendInternbotOrderDraft(accountId: string, input: {
     tenantId: string;
@@ -1499,7 +1501,7 @@ export class ZaloAccountPool {
     digest: string;
     staffMemberIds?: string[];
     botChannels?: Map<string, string>;
-  }, requestClosed: () => boolean = () => false): Promise<InternbotOrderDraftOutcome> {
+  }, requestClosed: () => boolean = () => false, onSent?: (messageId: string) => void): Promise<InternbotOrderDraftOutcome> {
     const instance = this.instances.get(accountId);
     const chatbot = instance?.chatbot;
     if (!instance?.api || !chatbot || this.shuttingDown || !this.canSendChatbotReply(accountId, instance)) {
@@ -1609,7 +1611,9 @@ export class ZaloAccountPool {
             }],
           }, input.groupId, threadType);
         } else {
-          await instance.api.sendMessage(input.caption, input.groupId, threadType);
+          const sent = await instance.api.sendMessage(input.caption, input.groupId, threadType);
+          const messageId = String(sent?.message?.msgId ?? '');
+          if (outboundMessageId.test(messageId) && messageId !== '0') onSent?.(messageId);
         }
         await this.store.completeOrderDraftDelivery(
           accountId,

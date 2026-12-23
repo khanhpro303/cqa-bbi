@@ -16,6 +16,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/jobevents"
+	"github.com/vietbui/chat-quality-agent/notifications"
 	"gorm.io/gorm"
 )
 
@@ -191,36 +192,50 @@ func Spec(database func() *gorm.DB) jobevents.Spec {
 			cfg := ParseConfig(job.RulesConfig)
 			var customers []string
 			if cfg.MatchCustomer && !ev.Test { // the sample memo is not a customer's
-				customers = LookupCustomers(ctx, database(), job.TenantID, tx)
+				customers = customerLabels(lookupCustomers(ctx, database(), job.TenantID, tx))
 			}
 			template := engine.TaskPromptInstructions(job.TenantID, engine.PromptSePayTransferAlert)
-			text := RenderNotice(template, cfg, tx, customers, ev.Test)
+			// Only a Zalo reply is read back (CaptureStaffReply).
+			canReply := outputType == "zalo" && !ev.Test
+			text := RenderNotice(template, cfg, tx, customers, canReply, ev.Test)
 			return FormatFor(outputType, text)
+		},
+		Sent: func(ctx context.Context, job models.Job, ev jobevents.Event, output notifications.OutputConfig, receipt jobevents.Receipt) {
+			if tx, ok := ev.Data.(models.SePayTransaction); ok {
+				trackMessage(ctx, database(), tx, output, receipt, models.SePayMessageNotice)
+			}
 		},
 		Load: LoadEvent,
 	}
 }
 
-// LookupCustomers names every ERP customer whose code (mã KH) the transfer
+// lookupCustomers finds every ERP customer whose code (mã KH) the transfer
 // carries: in the payment code SePay recognized, else written in the memo.
 // SePay only recognizes prefixes of 2 to 5 letters, so codes such as S052 reach
 // us in the memo alone. A root code selects all its labelled variants (S052 and
 // "S052 - Đen Helmets ký gửi"); more than one result means staff must confirm.
 // Matching runs in memory: the memo never becomes part of a query.
-func LookupCustomers(ctx context.Context, database *gorm.DB, tenantID string, tx models.SePayTransaction) []string {
+func lookupCustomers(ctx context.Context, database *gorm.DB, tenantID string, tx models.SePayTransaction) []models.CachedCustomer {
 	if database == nil || strings.TrimSpace(tx.Code+tx.Content) == "" {
 		return nil
 	}
-	var rows []models.CachedCustomer
-	if err := database.WithContext(ctx).Select("ma", "ho_va_ten").
-		Where("tenant_id = ? AND ma <> ''", tenantID).Order("ma").Find(&rows).Error; err != nil {
+	rows, err := loadCustomers(ctx, database, tenantID)
+	if err != nil {
 		log.Printf("[sepay] tenant %s: customer lookup failed: %v", tenantID, err)
 		return nil
 	}
 	return matchCustomers(rows, tx)
 }
 
-func matchCustomers(rows []models.CachedCustomer, tx models.SePayTransaction) []string {
+// loadCustomers reads the code and name of every ERP customer.
+func loadCustomers(ctx context.Context, database *gorm.DB, tenantID string) ([]models.CachedCustomer, error) {
+	var rows []models.CachedCustomer
+	err := database.WithContext(ctx).Select("ma", "ho_va_ten").
+		Where("tenant_id = ? AND ma <> ''", tenantID).Order("ma").Find(&rows).Error
+	return rows, err
+}
+
+func matchCustomers(rows []models.CachedCustomer, tx models.SePayTransaction) []models.CachedCustomer {
 	codes := make([]string, len(rows))
 	for i, c := range rows {
 		codes[i] = c.MA
@@ -236,21 +251,34 @@ func matchCustomers(rows []models.CachedCustomer, tx models.SePayTransaction) []
 	if len(found) == 0 {
 		found = customercode.MatchText(tx.Content, codes)
 	}
-	var out []string
+	return pickCustomers(rows, found)
+}
+
+// pickCustomers returns the rows at indexes, one per code.
+func pickCustomers(rows []models.CachedCustomer, indexes []int) []models.CachedCustomer {
+	var out []models.CachedCustomer
 	seen := map[string]bool{}
-	for _, i := range found {
-		if key := strings.ToLower(strings.TrimSpace(codes[i])); !seen[key] {
+	for _, i := range indexes {
+		if key := strings.ToLower(strings.TrimSpace(rows[i].MA)); !seen[key] {
 			seen[key] = true
-			out = append(out, customerLabel(rows[i]))
+			out = append(out, rows[i])
 		}
+	}
+	return out
+}
+
+func customerLabels(rows []models.CachedCustomer) []string {
+	var out []string
+	for _, c := range rows {
+		out = append(out, customerLabel(c.MA, c.HO_VA_TEN))
 	}
 	return out
 }
 
 // customerLabel is "Name (code)", or the code alone when it already spells
 // the name out ("S052 - Đen Helmets").
-func customerLabel(c models.CachedCustomer) string {
-	code, name := strings.TrimSpace(c.MA), strings.TrimSpace(c.HO_VA_TEN)
+func customerLabel(code, name string) string {
+	code, name = strings.TrimSpace(code), strings.TrimSpace(name)
 	if name == "" || strings.Contains(" "+customercode.Fold(code)+" ", " "+customercode.Fold(name)+" ") {
 		return code
 	}
@@ -270,7 +298,8 @@ const TestNotice = "🧪 TIN GỬI THỬ, không phải giao dịch thật"
 
 // RenderNotice fills the message template for one transaction. With several
 // possible customers none is chosen: the notice lists them for staff to confirm.
-func RenderNotice(template string, cfg Config, tx models.SePayTransaction, customers []string, test bool) string {
+// canReply says that a reply to this message is read (CaptureStaffReply).
+func RenderNotice(template string, cfg Config, tx models.SePayTransaction, customers []string, canReply, test bool) string {
 	direction := "Tiền vào"
 	if tx.TransferType == DirectionOut {
 		direction = "Tiền ra"
@@ -313,6 +342,7 @@ func RenderNotice(template string, cfg Config, tx models.SePayTransaction, custo
 		"neu_nhieu_khach": candidates != "",
 		"neu_so_du":       tx.Accumulated > 0,
 		"neu_tham_chieu":  tx.ReferenceCode != "",
+		"neu_tra_loi":     canReply,
 	}
 	text := strings.TrimSpace(engine.FillMessageTemplate(template, vars, show))
 	if test {

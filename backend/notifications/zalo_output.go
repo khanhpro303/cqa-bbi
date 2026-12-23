@@ -101,6 +101,15 @@ func (n *internalOANotifier) Send(ctx context.Context, subject, body string) err
 	}
 	return n.sender.Send(ctx, subject, body)
 }
+
+func (n *internalOANotifier) SendTracked(ctx context.Context, subject, body string) (SentMessage, error) {
+	if err := n.HealthCheck(ctx); err != nil {
+		return SentMessage{}, err
+	}
+	id, err := n.sender.SendTrackedText(ctx, strings.TrimSpace(subject+"\n\n"+body))
+	return SentMessage{ThreadID: n.sender.ZaloGroupID(), MessageID: id}, err
+}
+
 func (n *internalOANotifier) SendImage(ctx context.Context, image []byte, filename string) error {
 	if err := n.HealthCheck(ctx); err != nil {
 		return err
@@ -120,11 +129,17 @@ func (n *personalGroupNotifier) HealthCheck(ctx context.Context) error {
 }
 
 func (n *personalGroupNotifier) Send(ctx context.Context, subject, body string) error {
+	_, err := n.SendTracked(ctx, subject, body)
+	return err
+}
+
+func (n *personalGroupNotifier) SendTracked(ctx context.Context, subject, body string) (SentMessage, error) {
 	key := n.key
 	if key == "" {
 		key = "notification:" + pkg.NewUUID()
 	}
-	return personalzaloalerts.SendVerifiedGroupNotice(ctx, n.cfg, n.channel, n.groupID, key, strings.TrimSpace(subject+"\n\n"+body))
+	id, err := personalzaloalerts.SendVerifiedGroupNotice(ctx, n.cfg, n.channel, n.groupID, key, strings.TrimSpace(subject+"\n\n"+body))
+	return SentMessage{ThreadID: n.groupID, MessageID: id}, err
 }
 
 func (n *personalGroupNotifier) SendImage(ctx context.Context, image []byte, filename string) error {

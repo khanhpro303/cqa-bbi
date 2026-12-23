@@ -361,6 +361,8 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.GET("/jobs", middleware.RequirePermission("jobs", "r"), handlers.ListJobs)
 			tenant.GET("/ops-reports", middleware.RequirePermission("reports", "r"), handlers.ListOpsReports)
 			tenant.GET("/ops-reports/sepay/transactions", middleware.RequirePermission("reports", "r"), handlers.ListSePayTransactions)
+			tenant.GET("/ops-reports/sepay/customers", middleware.RequirePermission("reports", "r"), middleware.RequirePermission("crm", "r"), middleware.RateLimit(60), handlers.SearchSePayCustomers)
+			tenant.PUT("/ops-reports/sepay/transactions/:txId/customer", middleware.RequirePermission("reports", "r"), middleware.RequirePermission("crm", "w"), handlers.SetSePayTransactionCustomer)
 			tenant.GET("/ops-reports/:reportId", middleware.RequirePermission("reports", "r"), handlers.GetOpsReport)
 			tenant.GET("/ops-reports/:reportId/chart.png", middleware.RequirePermission("reports", "r"), handlers.GetOpsReportChart)
 			tenant.POST("/jobs/:jobId/ops-report", middleware.RequirePermission("jobs", "w"), middleware.RequirePermission("messages", "r"), middleware.RateLimit(6), handlers.PreviewOpsReport)

@@ -63,6 +63,7 @@ func AITaskModelOptions() []AITaskModelOption {
 		{AITaskModelSetting{Key: PromptComplaintPhotos}, "Chọn ảnh bằng chứng khiếu nại trong nhóm", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptChatMemorySummary}, "Tóm tắt bộ nhớ khách hàng", "Chatbot", "text"},
 		{AITaskModelSetting{Key: AITaskOrderApproval}, "Nhận diện duyệt đơn Cloudify", "ERP", "text"},
+		{AITaskModelSetting{Key: PromptSePayReplyReader}, "SePay: đọc tin xác nhận khách", "ERP", "text"},
 		{AITaskModelSetting{Key: AITaskCustomerLocation}, "Phân loại miền, tỉnh và tọa độ khách hàng", "ERP", "text"},
 		{AITaskModelSetting{Key: PromptInventoryKeyword}, "Trích từ khóa tồn kho", "ERP", "text"},
 		{AITaskModelSetting{Key: PromptProductCodeMatch}, "Đối chiếu mã sản phẩm", "ERP", "text"},

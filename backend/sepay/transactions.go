@@ -248,6 +248,7 @@ func (p *Processor) Process(ctx context.Context, tx models.SePayTransaction) err
 	if tx.Status == StatusProcessed {
 		return nil
 	}
+	p.suggestCustomer(ctx, tx)
 	if _, err := p.Dispatcher.Fire(ctx, Event(tx)); err != nil {
 		return err
 	}

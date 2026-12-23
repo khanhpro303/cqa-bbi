@@ -75,6 +75,23 @@ func (p *fallbackProvider) AnalyzeImages(ctx context.Context, system, input stri
 	})
 }
 
+// ChatWithTools sends one request of a tool conversation. Each request picks
+// its candidate anew: the messages carry the whole conversation.
+func (p *fallbackProvider) ChatWithTools(ctx context.Context, req ToolChatRequest) (ToolChatResponse, error) {
+	var out ToolChatResponse
+	response, err := p.run(ctx, func(ctx context.Context, client AIProvider) (AIResponse, error) {
+		caller, ok := client.(ToolCaller)
+		if !ok {
+			return AIResponse{}, errToolsUnavailable
+		}
+		var err error
+		out, err = caller.ChatWithTools(ctx, req)
+		return out.AIResponse, err
+	})
+	out.AIResponse = response
+	return out, err
+}
+
 type schemaFallbackProvider struct{ *fallbackProvider }
 
 func (p *schemaFallbackProvider) AnalyzeJSONSchema(ctx context.Context, system, input string, schema map[string]interface{}) (AIResponse, error) {
@@ -94,7 +111,10 @@ func (p *schemaFallbackProvider) AnalyzeJSONSchema(ctx context.Context, system, 
 
 type fallbackAvailableKey struct{}
 
-var errVisionUnavailable = errors.New("configured AI provider does not support images")
+var (
+	errVisionUnavailable = errors.New("configured AI provider does not support images")
+	errToolsUnavailable  = errors.New("configured AI provider does not support tool calls")
+)
 
 func (p *fallbackProvider) run(ctx context.Context, call func(context.Context, AIProvider) (AIResponse, error)) (AIResponse, error) {
 	var failures []error
@@ -181,7 +201,7 @@ func canFailOver(err error) bool {
 	case 0:
 		var networkErr net.Error
 		return errors.As(err, &networkErr) || errors.Is(err, io.EOF) ||
-			errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, errVisionUnavailable) || errors.Is(err, errVideoUnavailable)
+			errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, errVisionUnavailable) || errors.Is(err, errToolsUnavailable) || errors.Is(err, errVideoUnavailable)
 	default:
 		return status >= 500 && status <= 599
 	}
