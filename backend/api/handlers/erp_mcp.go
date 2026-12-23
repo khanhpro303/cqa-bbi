@@ -110,7 +110,7 @@ func erpMCPListedTools(tenantID, agentType string, preview, personalComplaint bo
 		tools = slices.DeleteFunc(tools, func(tool erpMCPTool) bool { return tool.Name == agents.ToolB2BPromotions })
 	} else {
 		for i := range tools {
-			if isB2BPromotionTool(tools[i]) {
+			if tools[i].Name == agents.ToolB2BPromotions {
 				tools[i].Description = engine.PromotionAdvice(tenantID, agentType)
 				break
 			}
@@ -284,12 +284,6 @@ func ERPMCP(c *gin.Context) {
 			listed = slices.DeleteFunc(listed, func(tool erpMCPTool) bool {
 				return isCustomerDebtTool(tool.Name) && (!erpActive || !customerDebtToolAllowed(turn.permissions, tool.Name))
 			})
-		}
-		// Langflow can discover the server's tools before a customer turn has
-		// a signed grant. Only a signed turn can use a channel's access policy.
-		if turn.permissions != nil && slices.ContainsFunc(listed, isB2BPromotionTool) &&
-			!promotionToolAllowedForBot(c.Request.Context(), turn.permissions) {
-			listed = slices.DeleteFunc(listed, isB2BPromotionTool)
 		}
 		if slices.ContainsFunc(listed, isCatalogImageTool) && !catalogImageMCPVisible(c.Request.Context(), tenantID, turn.permissions) {
 			listed = slices.DeleteFunc(listed, isCatalogImageTool)

@@ -51,16 +51,16 @@ func TestPromotionFailuresForEachBotModeAndAgentState(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, mode := range promotionBotModes {
+	for _, mode := range []string{"zalo_oa", "personal_zalo", "internbot"} {
 		for _, agentEnabled := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/agents=%t", mode, agentEnabled), func(t *testing.T) {
 				p := engine.GroupPermissionContext{
-					TenantID: tenantID, AgentType: agents.TierPublic, PersonalZalo: mode != promotionBotOA,
+					TenantID: tenantID, AgentType: agents.TierPublic, PersonalZalo: mode != "zalo_oa",
 					Groups: []engine.GroupPermission{{Resources: []engine.ResourcePermission{
 						{Resource: "products", IsEnabled: true, ScopeType: "own", AllBrands: true},
 					}}},
 				}
-				if mode == promotionBotInternbot {
+				if mode == "internbot" {
 					p.TurnID = internbotERPReadPrefix + "fixture-turn"
 				}
 				if agentEnabled {
@@ -87,7 +87,7 @@ func TestPromotionFailuresForEachBotModeAndAgentState(t *testing.T) {
 							t.Fatal(err)
 						}
 						guide := PromotionPromptForTurn(t.Context(), permission)
-						input, prompt := engine.AddERPLookupInstructions("", "Prompt nền", permission, mode == promotionBotInternbot, guide.Lookup)
+						input, prompt := engine.AddERPLookupInstructions("", "Prompt nền", permission, mode == "internbot", guide.Lookup)
 						_, prompt = guide.AddFallback(input, prompt)
 						if !strings.Contains(prompt, scenario.promptPart) || guide.MissingDealerCode != (scenario.name == "missing code") {
 							t.Fatalf("wrong B2B guidance for %s: %q", scenario.name, prompt)

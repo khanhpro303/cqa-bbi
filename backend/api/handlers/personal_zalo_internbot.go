@@ -14,7 +14,6 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/casework"
-	"github.com/vietbui/chat-quality-agent/catalogimage"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -29,7 +28,7 @@ import (
 
 const personalZaloInternbotProtocol = "personal-zalo-internbot-v1"
 const internbotDeliveryReserve = 6 * time.Second
-const internbotERPReadPrefix = catalogimage.InternbotTurnPrefix
+const internbotERPReadPrefix = "internbot-erp:"
 const personalZaloInternbotTagGuide = `Trong tin nhắn hiện tại, mỗi đoạn [tag Zalo: "…"] chứa tên hiển thị của một người được gắn thẻ. Hãy đọc tên đó như một tên riêng. Nếu khách dùng tag để gọi người đó, hãy trả lời phần họ hỏi sau lời gọi. Nếu câu hỏi nói về người được tag, hãy giữ tên đó làm ngữ cảnh.`
 
 func redactPersonalZaloInternbotSecrets(text string) string {

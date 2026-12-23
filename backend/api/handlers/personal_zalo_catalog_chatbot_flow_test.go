@@ -112,7 +112,6 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 				{SettingKey: "ai_engine_langflow_public_flow_id", ValuePlain: "catalog-public-flow"},
 				{SettingKey: "ai_engine_langflow_token", ValuePlain: "catalog-flow-key"},
 				{SettingKey: "ai_agent_erp_token_public", ValuePlain: "catalog-public-erp"},
-				{SettingKey: "catalog_image_tool_personal_zalo", ValuePlain: "true"},
 			}
 		case *models.AppSetting:
 			if slices.Contains(query.Statement.Vars, any("ai_agent_erp_token_public")) {

@@ -106,9 +106,6 @@ func TestOACatalogImageMissRecordsHandoverForSignedAttempt(t *testing.T) {
 		case *[]models.AppSetting:
 			*rows = []models.AppSetting{
 				{SettingKey: "erp_integration_active", ValuePlain: "true"},
-				{SettingKey: "catalog_image_tool_zalo_oa", ValuePlain: "true"},
-				{SettingKey: "catalog_image_tool_personal_zalo", ValuePlain: "true"},
-				{SettingKey: "catalog_image_tool_internbot", ValuePlain: "true"},
 			}
 		case *[]models.CachedProduct:
 			*rows = []models.CachedProduct{{TenantID: tenant, MA: "CAT-01", MA_CHA: "CAT", LIST_TEN_NHOM_VTHH: "Nón"}}
@@ -189,15 +186,9 @@ func TestOACatalogImageMissRecordsHandoverForSignedAttempt(t *testing.T) {
 func TestCatalogImageToolReusesCacheWithinScope(t *testing.T) {
 	const tenant, collection = "tenant-catalog-permissions", "catalog_images_v1"
 	const channel, account, thread = "channel", "account", "thread"
-	key, _ := catalogimage.SettingKey(catalogimage.BotModePersonalZalo)
-	enabled := true
 	var readCount int
 	installCatalogImagePermissionDB(t, func(query *gorm.DB) {
 		switch rows := query.Statement.Dest.(type) {
-		case *[]models.AppSetting:
-			if enabled {
-				*rows = []models.AppSetting{{SettingKey: key, ValuePlain: "true"}}
-			}
 		case *[]models.CachedProduct:
 			readCount++
 			if !slices.Contains(query.Statement.Vars, any(tenant)) || !strings.Contains(query.Statement.SQL.String(), "tenant_id = ? AND ma IN") {
@@ -278,12 +269,10 @@ func TestCatalogImageToolReusesCacheWithinScope(t *testing.T) {
 	if got := search(&perm, ref); got.State != "no_visible_match" {
 		t.Fatalf("cached candidates escaped changed visibility: %+v", got)
 	}
-	enabled = false
-	if got := search(&perm, ref); got.State != "forbidden_scope" {
-		t.Fatalf("old turn ignored opt-out: %+v", got)
-	}
-	enabled = true
 	perm.AgentKey = "agent-without-tool"
+	if got := search(&perm, ref); got.State != "forbidden_scope" {
+		t.Fatalf("agent without selected tool searched the catalog: %+v", got)
+	}
 	if got, done := catalogimage.PrepareTurn(ctx, cfg, &perm, conversation, messages); got != "" {
 		done()
 		t.Fatalf("agent without selected tool was offered references: %q", got)
