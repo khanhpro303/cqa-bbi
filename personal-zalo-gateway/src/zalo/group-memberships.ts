@@ -38,6 +38,7 @@ interface GroupMembershipAPI {
 const memberProfileBatchSize = 40;
 const membershipReadBudgetMs = 10_000;
 const memberNamesBudgetMs = 3_000;
+const memberProfilesBudgetMs = 4_000;
 // The backend reads at most this many members of one group.
 const maxListedMembers = 1_000;
 const versionedZaloID = /^(\d{1,64})(?:_\d+)?$/;
@@ -238,6 +239,31 @@ export async function readDeliveryRoster(api: GroupMembershipAPI, groupID: strin
     return { status: 'ready', memberIds: ids };
   } catch {
     return { status: 'unreadable' };
+  }
+}
+
+// readMemberProfiles reads the name and photo people show on Zalo. A profile
+// Zalo leaves out is missing from the result, so a caller can tell "no answer"
+// from "no name". Batches read before an outage are kept.
+export async function readMemberProfiles(
+  api: Pick<GroupMembershipAPI, 'getGroupMembersInfo'>, ids: string[],
+): Promise<{ complete: boolean; profiles: Map<string, GroupMembershipMember> }> {
+  const deadline = Date.now() + memberProfilesBudgetMs;
+  const profiles = new Map<string, GroupMembershipMember>();
+  try {
+    for (let offset = 0; offset < ids.length; offset += memberProfileBatchSize) {
+      const batch = ids.slice(offset, offset + memberProfileBatchSize);
+      const result = await withinBudget(api.getGroupMembersInfo(batch), deadline);
+      for (const [rawID, profile] of Object.entries(result?.profiles ?? {})) {
+        const id = normalizeZaloID(rawID);
+        if (!id || !batch.includes(id)) continue;
+        const avatar = profileAvatar(profile);
+        profiles.set(id, { id, name: profileName(profile), ...(avatar && { avatar }) });
+      }
+    }
+    return { complete: true, profiles };
+  } catch {
+    return { complete: false, profiles };
   }
 }
 

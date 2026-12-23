@@ -214,14 +214,8 @@ it.each([false, true])('keeps the managed customer empty and error states distin
   const card = wrapper.get('[aria-labelledby="crm-managed-unverified-title"]')
   expect(card.text()).toContain('crm_managed_unverified_title')
   expect(card.text().includes('crm_managed_unverified_error')).toBe(failed)
-  expect(card.find('v-list-stub').exists()).toBe(false)
-  const count = card.find('v-chip-stub')
-  expect(count.exists()).toBe(!failed)
-  if (!failed) {
-    expect(count.text()).toBe('0')
-    expect(count.attributes('size')).toBe('x-small')
-    expect(count.attributes('color')).toBeUndefined()
-  }
+  expect(card.text().includes('crm_unverified_done')).toBe(!failed)
+  expect(card.get('[data-testid="unverified-toggle"]').attributes('disabled')).toBeDefined()
 })
 
 it('refreshes the group count and open member dialog after an addition and after coming online', async () => {
