@@ -23,7 +23,8 @@ trong Langflow tự quyết định khi nào gọi.
   các tác vụ AI, sửa được, không hard-code.
 
 - **Nhãn chủ đề** (ví dụ `công nợ`, `bảo hành`): mỗi tài liệu có thể gắn tối đa
-  20 nhãn khi thêm hoặc trong "Cài đặt tài liệu". Nhãn được chuẩn hoá (chữ
+  20 nhãn khi thêm, bằng nút "Gắn nhãn" ở từng dòng của bảng tài liệu, hoặc
+  trong "Cài đặt tài liệu". Nhãn được chuẩn hoá (chữ
   thường, Unicode NFC, một khoảng trắng) nên gõ "Công Nợ" hay "công nợ" là một.
   Khi lượt chat do một agent chuyên môn có nhãn trả lời (token quyền ký có
   `agent_key` và `knowledge_tags`), `search_knowledge` chỉ tra tài liệu mang ít
