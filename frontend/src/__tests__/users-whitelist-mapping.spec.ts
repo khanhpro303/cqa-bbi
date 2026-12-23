@@ -11,11 +11,13 @@ const mocks = vi.hoisted(() => ({
   put: vi.fn(),
   delete: vi.fn(),
   updateRole: vi.fn(),
+  fetchProfile: vi.fn().mockResolvedValue(undefined),
+  fetchUsers: vi.fn().mockResolvedValue(undefined),
   authRole: 'admin',
   users: [
     { user_id: 'u-chau', name: 'Nguyễn Châu', email: 'chau@bbi.vn', role: 'member', permissions: '' },
     { user_id: 'u-minh', name: 'Trần Minh', email: 'minh@bbi.vn', role: 'member', permissions: '' },
-  ],
+  ] as Array<{ user_id: string, name: string, email: string, role: string, permissions: string, avatar?: string }>,
   channels: [
     { id: 'oa-1', name: 'Zalo OA BBI', channel_type: 'zalo_oa', external_id: 'oa-ext-1', is_active: true },
   ],
@@ -33,14 +35,15 @@ vi.mock('../composables/useTenantEvents', () => ({
 }))
 vi.mock('../stores/auth', () => ({
   useAuthStore: () => ({
-    user: { id: 'admin-1' },
+    user: { id: 'admin-1', avatar: 'mascot:panda' },
     tenantPerms: { role: mocks.authRole, permissions: '' },
+    fetchProfile: mocks.fetchProfile,
   }),
 }))
 vi.mock('../stores/users', () => ({
   useUserStore: () => ({
     users: mocks.users,
-    fetchUsers: vi.fn().mockResolvedValue(undefined),
+    fetchUsers: mocks.fetchUsers,
     inviteUser: vi.fn(),
     updateRole: mocks.updateRole,
     removeUser: vi.fn(),
@@ -86,6 +89,30 @@ describe('Users view Zalo whitelist mapping', () => {
     })
     mocks.put.mockReset()
     mocks.post.mockReset()
+    mocks.fetchUsers.mockClear()
+    mocks.fetchProfile.mockClear()
+  })
+
+  it('draws each account with the avatar the API gives it, and the signed-in one with its current avatar', async () => {
+    const users = mocks.users
+    mocks.users = [
+      { ...users[0]!, avatar: 'photo:0b8f7c3e-3d0e-4a53-9d8e-0c1f5a5e7b11' },
+      { ...users[1]!, avatar: 'https://s120.zadn.vn/minh.jpg' },
+      { ...users[0]!, user_id: 'admin-1', name: 'Quản trị', avatar: 'mascot:fox' },
+    ]
+    try {
+      const wrapper = shallowMount(Users, {
+        global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true, stubs: { IdentityAvatar: false } },
+      })
+      await flushPromises()
+      const photoOf = (name: string) => wrapper.findAll('tr').find(row => row.text().includes(name))!.get('img').attributes('src')
+      expect(photoOf('Nguyễn Châu')).toBe('/api/v1/avatars/0b8f7c3e-3d0e-4a53-9d8e-0c1f5a5e7b11')
+      expect(photoOf('Trần Minh')).toBe('https://s120.zadn.vn/minh.jpg')
+      expect(photoOf('Quản trị')).toContain('panda')
+      wrapper.unmount()
+    } finally {
+      mocks.users = users
+    }
   })
 
   it.each(['event', 'reconnect'])('updates the displayed Sales Admin 2 avatar on %s', async signal => {
@@ -122,6 +149,9 @@ describe('Users view Zalo whitelist mapping', () => {
     expect(mocks.get).toHaveBeenCalledTimes(2)
     expect(mocks.get).toHaveBeenLastCalledWith('/tenants/t1/zalo-whitelist')
     expect(avatarSrc()).toBe(newAvatar)
+    // The link also decides the default avatar of the linked account.
+    expect(mocks.fetchUsers).toHaveBeenCalledTimes(2)
+    expect(mocks.fetchProfile).toHaveBeenCalledTimes(1)
     expect(mocks.put).not.toHaveBeenCalled()
     wrapper.unmount()
   })

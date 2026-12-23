@@ -11,6 +11,10 @@ interface User {
   name: string
   is_admin: boolean
   language: string
+  /** What to show; see safeAvatarUrl. */
+  avatar?: string
+  /** Shown once the user removes their own avatar. */
+  zalo_avatar?: string
 }
 
 export interface TenantPermissions {
@@ -105,6 +109,20 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  /** Uploads a cropped photo, picks a mascot by name, or (null) removes the user's own avatar. */
+  async function updateAvatar(next: Blob | string | null) {
+    const path = '/profile/avatar'
+    const send = () => {
+      if (next === null) return api.delete(path)
+      if (typeof next === 'string') return api.put(path, { mascot: next })
+      const form = new FormData()
+      form.append('image', next, 'avatar.jpg')
+      return api.post(path, form, { headers: { 'Content-Type': 'multipart/form-data' } })
+    }
+    const { data } = await send()
+    if (user.value) user.value = { ...user.value, avatar: data.avatar, zalo_avatar: data.zalo_avatar }
+  }
+
   async function logout() {
     try { await api.post('/auth/logout') } catch { /* ignore */ }
     user.value = null
@@ -114,5 +132,5 @@ export const useAuthStore = defineStore('auth', () => {
     sessionStorage.setItem(skipFacebookAutoLoginKey, '1')
   }
 
-  return { user, accessToken, isAuthenticated, tenantPerms, canView, canEdit, fetchTenantPermissions, login, loginWithFacebook, completeFacebookRedirect, register, fetchProfile, updateProfile, logout }
+  return { user, accessToken, isAuthenticated, tenantPerms, canView, canEdit, fetchTenantPermissions, login, loginWithFacebook, completeFacebookRedirect, register, fetchProfile, updateProfile, updateAvatar, logout }
 })

@@ -24,6 +24,8 @@ type TenantUserResponse struct {
 	Name        string `json:"name"`
 	Role        string `json:"role"`
 	Permissions string `json:"permissions"`
+	// Avatar is set where a page draws the user; see db.UserAvatars.
+	Avatar string `json:"avatar,omitempty"`
 }
 
 func ListTenantUsers(c *gin.Context) {
@@ -49,8 +51,24 @@ func ListTenantUsers(c *gin.Context) {
 			})
 		}
 	}
+	addUserAvatars(c, tenantID, results)
 
 	c.JSON(http.StatusOK, results)
+}
+
+// addUserAvatars is best effort: the list is still useful with initials.
+func addUserAvatars(c *gin.Context, tenantID string, users []TenantUserResponse) {
+	ids := make([]string, len(users))
+	for i, user := range users {
+		ids[i] = user.UserID
+	}
+	avatars, err := db.UserAvatars(db.DB.WithContext(c.Request.Context()), tenantID, ids...)
+	if err != nil {
+		log.Printf("tenant users: tenant=%s: load avatars: %v", tenantID, err)
+	}
+	for i := range users {
+		users[i].Avatar = avatars[users[i].UserID]
+	}
 }
 
 // primaryOwnerID is the tenant's first owner (earliest account). Other owners
@@ -256,13 +274,16 @@ func InviteUser(c *gin.Context) {
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "user.invited", "user", user.ID,
 		fmt.Sprintf("Mời %s (%s) vào tenant với vai trò %s", user.Name, user.Email, req.Role), "", c.ClientIP())
 
-	c.JSON(http.StatusOK, TenantUserResponse{
+	// An existing account can already have an avatar.
+	invited := []TenantUserResponse{{
 		UserID:      user.ID,
 		Email:       user.Email,
 		Name:        user.Name,
 		Role:        req.Role,
 		Permissions: permissions,
-	})
+	}}
+	addUserAvatars(c, tenantID, invited)
+	c.JSON(http.StatusOK, invited[0])
 }
 
 func UpdateUserRole(c *gin.Context) {

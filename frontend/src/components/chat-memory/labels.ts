@@ -427,6 +427,7 @@ export interface SystemUserOption {
   name: string
   email: string
   role: string
+  avatar: string
 }
 
 /** Normalize Vietnamese diacritics and case so dropdown search matches with or without tone marks. */
@@ -447,7 +448,7 @@ export function matchesFoldedSearch(query: string, fields: Array<string | null |
 
 /** Build concise display titles while keeping full email/role searchable in dropdown menus. */
 export function buildSystemUserOptions(
-  users: Array<{ user_id: string; name?: string; email: string; role?: string }>,
+  users: Array<{ user_id: string; name?: string; email: string; role?: string; avatar?: string }>,
 ): SystemUserOption[] {
   const counts = new Map<string, number>()
   for (const u of users) {
@@ -466,6 +467,7 @@ export function buildSystemUserOptions(
       name: displayName || u.email,
       email: u.email || '',
       role: u.role || '',
+      avatar: u.avatar || '',
     }
   })
 }

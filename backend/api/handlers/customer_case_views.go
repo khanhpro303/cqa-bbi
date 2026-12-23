@@ -1,12 +1,14 @@
 package handlers
 
 import (
+	"slices"
 	"strings"
 	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/vietbui/chat-quality-agent/customercases"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
@@ -167,10 +169,28 @@ func resolveCaseAssigneeAvatars(conn *gorm.DB, tenantID string, views []customer
 	if len(views) == 0 {
 		return nil
 	}
+	// An avatar the assignee chose wins over every Zalo photo below.
+	var assigneeIDs []string
+	for _, view := range views {
+		if view.AssigneeID != "" && !slices.Contains(assigneeIDs, view.AssigneeID) {
+			assigneeIDs = append(assigneeIDs, view.AssigneeID)
+		}
+	}
+	ownAvatars, err := db.OwnUserAvatars(conn, assigneeIDs...)
+	if err != nil {
+		return err
+	}
+	for i := range views {
+		views[i].AssigneeAvatar = ownAvatars[views[i].AssigneeID]
+	}
+
 	needsLookup := false
 	personalSenderIDs := make([]string, 0)
 	seenSenders := make(map[string]struct{})
 	for _, view := range views {
+		if view.AssigneeAvatar != "" {
+			continue
+		}
 		if view.AssigneeWhitelistID != "" || view.AssigneeZaloID != "" || view.AssigneeID != "" {
 			needsLookup = true
 		}
@@ -253,6 +273,9 @@ func resolveCaseAssigneeAvatars(conn *gorm.DB, tenantID string, views []customer
 
 	for i := range views {
 		view := &views[i]
+		if view.AssigneeAvatar != "" {
+			continue
+		}
 		if view.AssigneeWhitelistID != "" {
 			if matched, ok := byID[view.AssigneeWhitelistID]; ok && matched.Avatar != "" {
 				view.AssigneeAvatar = matched.Avatar

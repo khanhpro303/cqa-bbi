@@ -1,10 +1,26 @@
 // Shared rules for drawing a person (staff, customer, system user) without a
 // component-specific copy: which photo is safe, which letters and which color.
 
-/** Only plain https photos are shown, the same rule the backend applies to stored avatars. */
+const mascotFiles = import.meta.glob<string>('../assets/mascots/*.webp', {
+  eager: true, import: 'default', query: '?url&no-inline',
+})
+
+/** The ready-made avatars: name (saved in the account) and picture. */
+export const mascots = Object.entries(mascotFiles).map(([path, url]) => ({
+  name: path.slice(path.lastIndexOf('/') + 1, -'.webp'.length), url,
+}))
+const mascotUrls = new Map(mascots.map(({ name, url }) => [`mascot:${name}`, url]))
+
+/**
+ * The picture of an avatar, or '' when it cannot be shown. A system user can have
+ * `mascot:<name>` or `photo:<uuid>` (uploaded); everyone else has a plain https
+ * photo, the same rule the backend applies to stored avatars.
+ */
 export function safeAvatarUrl(raw?: string | null): string {
   const value = (raw || '').trim()
   if (!value || value.length > 2048) return ''
+  if (value.startsWith('mascot:')) return mascotUrls.get(value) || ''
+  if (/^photo:[0-9a-f-]{36}$/.test(value)) return `/api/v1/avatars/${value.slice('photo:'.length)}`
   try {
     const url = new URL(value)
     return url.protocol === 'https:' && url.hostname && !url.username && !url.password ? value : ''

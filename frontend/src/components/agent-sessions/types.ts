@@ -10,6 +10,7 @@ export interface SessionPerson {
   id?: string
   name?: string
   kind?: 'customer' | 'staff' | 'user' | string
+  avatar?: string
 }
 
 export interface SessionWork {

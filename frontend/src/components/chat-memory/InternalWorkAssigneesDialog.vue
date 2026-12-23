@@ -89,7 +89,7 @@
                   <template #item="{ props: itemProps, item: listItem }">
                     <v-list-item v-bind="itemProps" :title="undefined" density="comfortable">
                       <template #prepend>
-                        <IdentityAvatar :name="listItem.name" size="28" class="mr-3" />
+                        <IdentityAvatar :name="listItem.name" :src="listItem.avatar" size="28" class="mr-3" />
                       </template>
                       <v-list-item-title class="d-flex align-center ga-2 text-body-2 font-weight-medium">
                         <span class="text-truncate">{{ listItem.name }}</span>
@@ -154,7 +154,7 @@
                       <template #item="{ props: itemProps, item: listItem }">
                         <v-list-item v-bind="itemProps" :title="undefined" density="comfortable">
                           <template #prepend>
-                            <IdentityAvatar :name="listItem.name" size="28" class="mr-3" />
+                            <IdentityAvatar :name="listItem.name" :src="listItem.avatar" size="28" class="mr-3" />
                           </template>
                           <v-list-item-title class="text-body-2 font-weight-medium">{{ listItem.name }}</v-list-item-title>
                           <v-list-item-subtitle v-if="listItem.email" class="text-caption">{{ listItem.email }}</v-list-item-subtitle>

@@ -65,9 +65,10 @@ type AgentRef struct {
 
 // Person is who asked. Kind: customer | staff | user (a web user).
 type Person struct {
-	ID   string `json:"id,omitempty"`
-	Name string `json:"name,omitempty"`
-	Kind string `json:"kind,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Kind   string `json:"kind,omitempty"`
+	Avatar string `json:"avatar,omitempty"` // web users only; see db.UserAvatars
 }
 
 // Ref names a channel or a group.

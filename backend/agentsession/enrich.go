@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
 )
@@ -21,6 +22,7 @@ func Enricher(db *gorm.DB) func(ctx context.Context, tenantID string, sessions [
 		nameChannels(db, tenantID, sessions)
 		nameGroups(db, tenantID, sessions)
 		namePeople(db, tenantID, sessions)
+		attachAvatars(db, tenantID, sessions)
 		attachWorks(db, tenantID, sessions)
 	}
 }
@@ -222,6 +224,24 @@ func namePeople(db *gorm.DB, tenantID string, sessions []*Session) {
 				s.Requester.Name = name
 				break
 			}
+		}
+	}
+}
+
+func attachAvatars(tx *gorm.DB, tenantID string, sessions []*Session) {
+	users := set{}
+	for _, s := range sessions {
+		if s.Requester != nil && s.Requester.Kind == "user" {
+			users.add(s.Requester.ID)
+		}
+	}
+	avatars, err := db.UserAvatars(tx, tenantID, users.list()...)
+	if err != nil {
+		return
+	}
+	for _, s := range sessions {
+		if s.Requester != nil && s.Requester.Kind == "user" {
+			s.Requester.Avatar = avatars[s.Requester.ID]
 		}
 	}
 }

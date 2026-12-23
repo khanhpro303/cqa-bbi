@@ -626,9 +626,11 @@ function mappedWhitelistItemsForUser(userId: string) {
   return whitelist.value.filter(w => w.user_id === userId)
 }
 
-// System accounts have no photo of their own: use the one from their linked Zalo staff.
+// Their own avatar, else their linked Zalo photo: the API decides. The signed-in
+// user can change theirs while this page is open.
 function systemUserAvatar(userId: string): string {
-  return mappedWhitelistItemsForUser(userId).map(w => safeAvatarUrl(w.avatar)).find(Boolean) || ''
+  if (userId === authStore.user?.id) return authStore.user.avatar || ''
+  return userStore.users.find(user => user.user_id === userId)?.avatar || ''
 }
 
 // The name the "system users" tab shows, so the initials and color match there and here.
@@ -757,13 +759,18 @@ watch(tenantId, async next => {
 useTenantEvents(() => tenantId.value, async (event) => {
   if (event !== 'zalo_whitelist_updated') return
   const wasPending = activeInvite.value?.status === 'pending' ? activeInvite.value.id : null
-  await fetchWhitelist(true)
+  await refreshLinks()
   if (wasPending && whitelist.value.some((w) => w.id === wasPending && w.status === 'active')) {
     qrDialog.value = false
     activeInvite.value = null
     showSnack(t('users_whitelist_toast_linked_live'), 'success')
   }
-}, () => { void fetchWhitelist(true) })
+}, () => { void refreshLinks() })
+
+// A Zalo link also gives a user their default avatar, the signed-in one included.
+function refreshLinks() {
+  return Promise.allSettled([fetchWhitelist(true), userStore.fetchUsers(tenantId.value), authStore.fetchProfile()])
+}
 
 async function fetchWhitelist(silent = false) {
   const tenant = tenantId.value

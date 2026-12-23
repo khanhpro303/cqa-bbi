@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -161,6 +163,13 @@ func ListInternalWorkAssigneeOptions(c *gin.Context) {
 		return
 	}
 
+	// Each option is one Zalo account: it keeps that account's photo unless the
+	// person chose an avatar of their own.
+	ownAvatars, err := db.OwnUserAvatars(conn, slices.Collect(maps.Keys(usersByID))...)
+	if err != nil {
+		log.Printf("assignee options: tenant=%s: load avatars: %v", tenantID, err)
+	}
+
 	options := make([]InternalWorkAssigneeOption, 0, len(list))
 	for _, item := range list {
 		user, ok := usersByID[strings.TrimSpace(item.UserID)]
@@ -183,7 +192,7 @@ func ListInternalWorkAssigneeOptions(c *gin.Context) {
 			UserID:      user.UserID,
 			ZaloUserID:  strings.TrimSpace(item.ZaloUserID),
 			Name:        displayName,
-			Avatar:      personalZaloMemberAvatar(item.Avatar),
+			Avatar:      firstNonEmpty(ownAvatars[user.UserID], personalZaloMemberAvatar(item.Avatar)),
 			ChannelID:   item.ChannelID,
 			ChannelName: channelName,
 			UserName:    user.Name,

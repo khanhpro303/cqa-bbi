@@ -7,7 +7,7 @@ import ChannelLabel from '../components/channels/ChannelLabel.vue'
 import ChannelSelect from '../components/channels/ChannelSelect.vue'
 import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
 import { useChannelStore } from '../stores/channels'
-import { avatarInitials, avatarTone, safeAvatarUrl } from '../utils/avatar'
+import { avatarInitials, avatarTone, mascots, safeAvatarUrl } from '../utils/avatar'
 
 const api = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock('../api', () => ({ default: api }))
@@ -58,6 +58,19 @@ describe('IdentityAvatar', () => {
     expect(safeAvatarUrl(` ${photo} `)).toBe(photo)
     expect(safeAvatarUrl('http://cdn.example.com/a.jpg')).toBe('')
     expect(safeAvatarUrl('https://user:pass@cdn.example.com/a.jpg')).toBe('')
+  })
+
+  it('resolves the avatar a system user chose: a mascot or an uploaded photo', () => {
+    expect(mascots.length).toBeGreaterThan(30)
+    // The backend saves these names and refuses any other shape.
+    for (const { name, url } of mascots) {
+      expect(name).toMatch(/^[a-z0-9-]{1,40}$/)
+      expect(safeAvatarUrl(`mascot:${name}`)).toBe(url)
+    }
+    expect(safeAvatarUrl('mascot:gone')).toBe('')
+    const id = '0b8f7c3e-3d0e-4a53-9d8e-0c1f5a5e7b11'
+    expect(safeAvatarUrl(`photo:${id}`)).toBe(`/api/v1/avatars/${id}`)
+    expect(safeAvatarUrl('photo:../../profile')).toBe('')
   })
 })
 
