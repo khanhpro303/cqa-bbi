@@ -1,15 +1,19 @@
 package sepay
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/ai"
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
@@ -260,19 +264,102 @@ func TestSearchCustomersWholeCodes(t *testing.T) {
 
 // "Đúng rồi" can only mean a customer the notice named.
 func TestShownCustomers(t *testing.T) {
-	found := []models.CachedCustomer{{MA: "KH0123", HO_VA_TEN: "Cửa hàng An"}}
+	one := []models.CachedCustomer{{MA: "KH0123", HO_VA_TEN: "Cửa hàng An"}}
+	two := append(one[:1:1], models.CachedCustomer{MA: "KH0123 ký gửi", HO_VA_TEN: "Cửa hàng An"})
 	tx := models.SePayTransaction{Content: "Cửa hàng An (KH0123) thanh toan", TransferType: DirectionIn}
 	for _, tc := range []struct {
 		template string
+		found    []models.CachedCustomer
 		want     int
 	}{
-		{"{noi_dung}\n{neu_khach}Khách: {khach}", 1},
-		{"{noi_dung}", 0},                         // only the memo spells it out
-		{"{noi_dung}\n{neu_ma}Khách: {khach}", 0}, // the line is hidden: no payment code
+		{"{noi_dung}\n{neu_khach}Khách: {khach}", one, 1},
+		{"{noi_dung}", one, 0},                         // only the memo spells it out
+		{"{noi_dung}\n{neu_ma}Khách: {khach}", one, 0}, // the line is hidden: no payment code
+		{"{noi_dung}\n{neu_nhieu_khach}Cần xác nhận: {cac_khach}", two, 2},
+		// The warning shows, the list does not.
+		{"{noi_dung}\n{neu_nhieu_khach}Có nhiều mã KH\n{neu_ma}{cac_khach}", two, 0},
 	} {
 		render := func(labels []string) string { return RenderNotice(tc.template, Config{}, tx, labels, true, false) }
-		if got := shownCustomers(render(customerLabels(found)), render(nil), found); len(got) != tc.want {
+		if got := shownCustomers(render, tc.found); len(got) != tc.want {
 			t.Errorf("%q: %v", tc.template, got)
 		}
+	}
+}
+
+type replyModel struct {
+	ai.AIProvider
+	rounds []ai.ToolChatResponse
+	last   string // what the AI was told last
+}
+
+func (m *replyModel) ChatWithTools(_ context.Context, req ai.ToolChatRequest) (ai.ToolChatResponse, error) {
+	m.last = req.Messages[len(req.Messages)-1].Text
+	if len(m.rounds) == 0 {
+		return ai.ToolChatResponse{}, errors.New("no more rounds")
+	}
+	resp := m.rounds[0]
+	m.rounds = m.rounds[1:]
+	return resp, nil
+}
+
+// A confirmation the AI could not note is never dropped without a word: the
+// reading fails, which the bot says in the group, or goes on.
+func TestReplyReadingNeverEndsWithAnOpenDecision(t *testing.T) {
+	say := func(text string) ai.ToolChatResponse {
+		return ai.ToolChatResponse{Message: ai.ToolChatMessage{Role: ai.RoleAssistant, Text: text}}
+	}
+	use := func(calls ...string) ai.ToolChatResponse {
+		var resp ai.ToolChatResponse
+		for _, call := range calls {
+			name, args, _ := strings.Cut(call, " ")
+			resp.ToolCalls = append(resp.ToolCalls, ai.ToolCall{ID: name, Name: name, Arguments: json.RawMessage(args)})
+		}
+		resp.Message = ai.ToolChatMessage{Role: ai.RoleAssistant, ToolCalls: resp.ToolCalls}
+		return resp
+	}
+	const (
+		finish  = "finish_reading {}"
+		ok1     = `record_customer {"transaction":"GD1","customer_code":"S101"}`
+		ok2     = `record_customer {"transaction":"GD2","customer_code":"S101"}`
+		bad1    = `record_customer {"transaction":"GD1","customer_code":"S999"}`
+		bad2    = `record_customer {"transaction":"GD2","customer_code":"S999"}`
+		nowhere = `record_customer {"transaction":"GD9","customer_code":"S101"}`
+		ask1    = `ask_staff {"transactions":"GD1","question":"Mã nào ạ?"}`
+	)
+	for _, tc := range []struct {
+		name   string
+		rounds []ai.ToolChatResponse
+		done   bool
+		order  int
+	}{
+		{"small talk said twice", []ai.ToolChatResponse{say("Không có gì ạ"), say("Tin này không cần ghi")}, true, 0},
+		{"empty, then prose", []ai.ToolChatResponse{say(""), say("Đã hiểu, khách S101")}, false, 0},
+		{"asking about one of two refused", []ai.ToolChatResponse{use(bad1, bad2), use(ask1), use(finish)}, false, 0},
+		{"one asked, the other made good", []ai.ToolChatResponse{use(bad1, bad2), use(ask1, ok2), use(finish)}, true, 1},
+		{"no code", []ai.ToolChatResponse{use(`record_customer {"transaction":"GD1","customer_code":""}`), use(finish)}, false, 0},
+		{"no code, then made good", []ai.ToolChatResponse{use(`record_customer {"transaction":"GD1"}`), use(ok1), use(finish)}, true, 1},
+		{"broken arguments", []ai.ToolChatResponse{use(`record_customer {"transaction":"GD1"`), use(finish), use(finish)}, false, 0},
+		{"a code of the wrong type", []ai.ToolChatResponse{use(`record_customer {"transaction":"GD1","customer_code":101}`, ok2), use(finish)}, false, 1},
+		{"an unknown tool", []ai.ToolChatResponse{use(`save_customer {"transaction":"GD1"}`), use(finish)}, false, 0},
+		{"an unknown transaction beside a good one", []ai.ToolChatResponse{use(nowhere, ok1), use(finish)}, false, 1},
+		{"the AI confirms after being told", []ai.ToolChatResponse{use(nowhere, ok1), use(finish), use(ok2), use(finish)}, true, 2},
+		{"told, but nothing was decided", []ai.ToolChatResponse{use(nowhere), use(finish), use(finish)}, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := &replyModel{rounds: tc.rounds}
+			saved := ReplyModel
+			ReplyModel = func(string, *config.Config) (engine.TenantAIProvider, error) {
+				return engine.TenantAIProvider{Client: model, Provider: "test", Model: "test"}, nil
+			}
+			t.Cleanup(func() { ReplyModel = saved })
+			turn := &replyTurn{chosen: map[string]string{}, scope: &replyScope{
+				customers: []models.CachedCustomer{{MA: "S101", HO_VA_TEN: "Helmets4u"}}, main: 1,
+				items: []replyItem{{ref: "GD1", tx: models.SePayTransaction{ID: "one"}}, {ref: "GD2", tx: models.SePayTransaction{ID: "two"}}},
+			}}
+			err := turn.run(t.Context(), nil, "Nhung", "S101")
+			if (err == nil) != tc.done || len(turn.order) != tc.order || len(model.rounds) != 0 {
+				t.Fatalf("err %v, decided %v, rounds left %d, last told %q", err, turn.order, len(model.rounds), model.last)
+			}
+		})
 	}
 }
