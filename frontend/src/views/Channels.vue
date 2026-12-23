@@ -861,7 +861,7 @@ const syncIntervalOptions = computed(() => [
 }
 
 .bot-mode-row__status {
-  gap: 12px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -903,6 +903,7 @@ const syncIntervalOptions = computed(() => [
 .channel-view--list .channel-bot,
 .channel-view--list .channel-sync { margin: 0; }
 .channel-view--list .channel-field { gap: 8px; }
+.channel-view--list .bot-mode-row__status { gap: 12px; }
 /* The switch already says on or off, and the time sits beside the sync result. */
 .channel-view--list .channel-active :is(.channel-label, .channel-status),
 .channel-view--list .channel-sync .channel-field:last-child .channel-label { display: none; }
