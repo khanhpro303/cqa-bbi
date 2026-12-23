@@ -53,7 +53,7 @@ func authorizeAgentTaskERP(ctx context.Context, tenantID, wrapped, permissionTok
 	if err != nil || task.Status != agenttask.Running {
 		return "", ""
 	}
-	agent, err := agents.GetAgent(ctx, tenantID, task.AgentID)
+	agent, err := agents.GetAnyAgent(ctx, tenantID, task.AgentID)
 	if err != nil || agent.Key != scope.AgentKey {
 		return "", ""
 	}

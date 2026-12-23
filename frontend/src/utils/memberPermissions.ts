@@ -20,6 +20,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
   { key: 'knowledge', label: 'Knowledge', hint: 'Tài liệu bot, tư vấn sản phẩm' },
   { key: 'ai_agents', label: 'Gợi ý sản phẩm', hint: 'Cấu hình, theo dõi và làm mới gợi ý sản phẩm' },
   { key: 'sales_missions', label: 'Nhiệm vụ bán hàng', hint: 'Giao nhiệm vụ bán hàng cho bot (sửa = giao, dừng, thử tư vấn)' },
+  { key: 'personal_assistants', label: 'Trợ lý cá nhân', hint: 'Trang Trợ lý của tôi: tự tạo trợ lý AI riêng và giao việc (sửa = tạo, giao việc). Có tốn chi phí AI.' },
   { key: 'logs', label: 'Nhật ký', hint: 'Nhật ký hoạt động, chi phí AI, thông báo' },
   { key: 'settings', label: 'Cài đặt hệ thống', hint: 'Cài đặt chung, lịch làm việc, địa bàn, thông báo và danh sách người dùng' },
   { key: 'ai_engines', label: 'AI Engines', hint: 'Langflow, prompt hệ thống, tích hợp ERP, KiotViet và SePay MCP', protected: true },

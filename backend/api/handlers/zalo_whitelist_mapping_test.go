@@ -217,7 +217,7 @@ func TestWhitelistUserMappingAndInternalWorkPermissionsMySQL(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.AutoMigrate(&models.UserTenant{}); err != nil {
+	if err := database.AutoMigrate(&models.UserTenant{}, &models.AIAgent{}, &models.AIAgentRevision{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -371,7 +371,17 @@ func TestWhitelistUserMappingAndInternalWorkPermissionsMySQL(t *testing.T) {
 		}
 		return item
 	}
+	for _, owner := range []string{"minh", "chau"} {
+		if err := database.Create(&models.AIAgent{ID: "assistant-" + owner, TenantID: tenant, Key: "rieng-" + owner, Name: "Trợ lý", OwnerUserID: owner, Tools: "[]", KnowledgeTags: "[]", Options: "{}"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	doReq("owner", "admin-1", http.MethodDelete, "/users/minh", "", http.StatusOK)
+	// Their own assistants go with them; a colleague's stay.
+	var assistants []string
+	if err := database.Model(&models.AIAgent{}).Where("tenant_id = ?", tenant).Pluck("id", &assistants).Error; err != nil || !slices.Equal(assistants, []string{"assistant-chau"}) {
+		t.Fatalf("assistants after a member left = %v (%v)", assistants, err)
+	}
 	if got := record("wl-minh"); got.UserID != "" || got.Status != models.ZaloWhitelistRevoked {
 		t.Fatalf("removed member is still staff: %+v", got)
 	}

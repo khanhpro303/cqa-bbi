@@ -16,10 +16,7 @@ func AddDebtLookupInstruction(input, prompt string, permissions *GroupPermission
 		return input, prompt
 	}
 
-	guide := debtLookupInstruction(permissions.TenantID, permissions.AgentType, internbot)
-	if permissions.AgentTaskID != "" {
-		guide = debtPolicyHead + "\n" + strings.TrimSpace(TaskPromptInstructions(permissions.TenantID, PromptDebtLookup)) + "\n\n" + debtTaskPolicy
-	}
+	guide := debtLookupInstruction(permissions, internbot)
 	if strings.TrimSpace(prompt) == "" {
 		if strings.HasSuffix(input, "\n\n"+guide) {
 			return input, prompt
@@ -57,15 +54,18 @@ func debtLookupInstructionAllowed(permissions *GroupPermissionContext) bool {
 	return false
 }
 
-func debtLookupInstruction(tenantID, agentType string, internbot bool) string {
-	common := strings.TrimSpace(TaskPromptInstructions(tenantID, PromptDebtLookup))
-	mode := debtLivePublicPolicy
-	if agentType == "private" {
-		mode = debtLivePrivatePolicy
-	} else if internbot {
-		mode = debtInternbotPolicy
+func debtLookupInstruction(permissions *GroupPermissionContext, internbot bool) string {
+	rules := debtFixedPolicy + "\n" + debtLivePublicPolicy
+	switch {
+	case permissions.AgentTaskID != "":
+		rules = debtTaskPolicy
+	case permissions.AgentType == "private":
+		rules = debtFixedPolicy + "\n" + debtLivePrivatePolicy
+	case internbot:
+		rules = debtFixedPolicy + "\n" + debtInternbotPolicy
 	}
-	return debtPolicyHead + "\n" + common + "\n\n" + debtFixedPolicy + "\n" + mode
+	common := strings.TrimSpace(TaskPromptInstructions(permissions.TenantID, PromptDebtLookup))
+	return debtPolicyHead + "\n" + common + "\n\n" + rules
 }
 
 // The fixed part keeps only the security and selection contract of each

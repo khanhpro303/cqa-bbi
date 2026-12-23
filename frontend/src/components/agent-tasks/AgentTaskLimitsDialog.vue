@@ -14,7 +14,7 @@
               :min="0"
               :max="field.max"
               :step="field.step || 1"
-              :prefix="field.key === 'budget_usd' ? '$' : undefined"
+              :prefix="field.key.endsWith('budget_usd') ? '$' : undefined"
               :label="$t(`at_limit_${field.key}`)"
               :hint="$t('at_limit_default', { value: view?.default[field.key] ?? '' })"
               persistent-hint
@@ -67,7 +67,15 @@ const FIELDS: { key: NumberKey, max: number, step?: number }[] = [
   { key: 'run_tool_calls', max: 60 },
   { key: 'human_wait_hours', max: 336 },
   { key: 'budget_usd', max: 100, step: 0.5 },
+  { key: 'personal_agents', max: 20 },
+  { key: 'personal_open', max: 20 },
+  { key: 'personal_budget_usd', max: 100, step: 0.5 },
 ]
+// All zero: the server's defaults.
+const EMPTY: TaskLimits = {
+  max_depth: 0, max_children: 0, max_tree: 0, max_runs: 0, run_tool_calls: 0, human_wait_hours: 0, budget_usd: 0,
+  personal_agents: 0, personal_open: 0, personal_budget_usd: 0, email_route_id: '',
+}
 
 const props = defineProps<{ modelValue: boolean, tenantId: string, view: TaskLimitsView | null, canEdit: boolean }>()
 const emit = defineEmits<{
@@ -77,7 +85,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const { routes, loading: routesLoading } = useNotificationRoutes(computed(() => props.tenantId))
 
-const form = reactive<TaskLimits>({ max_depth: 0, max_children: 0, max_tree: 0, max_runs: 0, run_tool_calls: 0, human_wait_hours: 0, budget_usd: 0, email_route_id: '' })
+const form = reactive<TaskLimits>({ ...EMPTY })
 const saving = ref(false)
 const error = ref('')
 
@@ -113,6 +121,6 @@ function save() {
 }
 
 function reset() {
-  void put({ max_depth: 0, max_children: 0, max_tree: 0, max_runs: 0, run_tool_calls: 0, human_wait_hours: 0, budget_usd: 0, email_route_id: '' })
+  void put({ ...EMPTY })
 }
 </script>

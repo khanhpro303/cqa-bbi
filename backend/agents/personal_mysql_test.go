@@ -1,0 +1,113 @@
+package agents
+
+import (
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+)
+
+func personalDraft(name string) Agent {
+	return Agent{Name: name, Provider: "openai", Model: "gpt-5-mini", SystemPrompt: "Bạn là trợ lý.", IsActive: true, Tools: []string{ToolCreateFile}}
+}
+
+// A personal assistant belongs to one person: the company's screens, teams
+// and saves never touch it, and neither does a colleague.
+func TestPersonalAssistantsStayWithTheirOwnerMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	tenant, _ := seedTenant(t, "", "")
+	ctx := t.Context()
+	an, binh := uuid.NewString(), uuid.NewString()
+
+	company, err := SaveAgent(ctx, tenant, an, Agent{Key: "ke-toan", Name: "Kế toán", Audience: AudienceStaff, Runtime: RuntimeNative,
+		Provider: "openai", Model: "gpt-5-mini", SystemPrompt: "x", IsActive: true})
+	must(t, err)
+	draft := personalDraft("Trợ lý đơn hàng")
+	draft.Audience, draft.Runtime = AudienceCustomer, RuntimeLangflow // not the person's to choose
+	draft.Options.TaskBudgetUSD = 1.5
+	own, err := SavePersonalAgent(ctx, tenant, an, draft, 2)
+	must(t, err)
+	if own.Kind != KindPersonal || own.OwnerUserID != an || own.Audience != AudienceStaff || own.Runtime != RuntimeNative || own.Options.TaskBudgetUSD != 1.5 || !own.CanRunTasks() {
+		t.Fatalf("assistant = %+v", own)
+	}
+
+	list, err := ListAgents(ctx, tenant)
+	must(t, err)
+	if len(list) != 1 || list[0].ID != company.ID {
+		t.Errorf("company agents = %+v", list)
+	}
+	if list, err = ListAgentsOf(ctx, tenant, an); err != nil || len(list) != 1 || list[0].ID != own.ID {
+		t.Errorf("own assistants = %+v, %v", list, err)
+	}
+	if _, err := GetAgent(ctx, tenant, own.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a company screen opened a personal assistant: %v", err)
+	}
+	if _, err := GetPersonalAgent(ctx, tenant, binh, own.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a colleague opened it: %v", err)
+	}
+	if _, err := GetPersonalAgent(ctx, tenant, an, company.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a company agent read as personal: %v", err)
+	}
+
+	stolen := own
+	if _, err := SaveAgent(ctx, tenant, binh, stolen); err == nil {
+		t.Error("the company's editor saved a personal assistant")
+	}
+	stolen.Kind = ""
+	if _, err := SaveAgent(ctx, tenant, binh, stolen); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the company's editor took a personal assistant: %v", err)
+	}
+	if _, err := SavePersonalAgent(ctx, tenant, binh, own, 2); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a colleague saved it: %v", err)
+	}
+	takeover := personalDraft("Chiếm")
+	takeover.ID = company.ID
+	if _, err := SavePersonalAgent(ctx, tenant, an, takeover, 2); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a company agent became personal: %v", err)
+	}
+	if _, err := SaveTeam(ctx, tenant, an, TeamInput{Name: "Nhóm", Members: []MemberInput{{AgentID: own.ID}}}); err == nil {
+		t.Error("a personal assistant joined a coordinator")
+	}
+	for name, err := range map[string]error{"company": DeleteAgent(ctx, tenant, own.ID), "colleague": DeletePersonalAgent(ctx, tenant, binh, own.ID),
+		"company agent": DeletePersonalAgent(ctx, tenant, an, company.ID)} {
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("delete through %s = %v", name, err)
+		}
+	}
+
+	// The limit counts one person's own; changing one needs no free place.
+	if _, err := SavePersonalAgent(ctx, tenant, an, personalDraft("Trợ lý kho"), 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SavePersonalAgent(ctx, tenant, an, personalDraft("Thứ ba"), 2); !errors.Is(err, ErrTooManyPersonal) {
+		t.Errorf("a third of two assistants: %v", err)
+	}
+	own.Name = "Trợ lý đơn"
+	if own, err = SavePersonalAgent(ctx, tenant, an, own, 1); err != nil || own.Name != "Trợ lý đơn" {
+		t.Errorf("rename at the limit = %q, %v", own.Name, err)
+	}
+	other, err := SavePersonalAgent(ctx, tenant, binh, personalDraft("Của Bình"), 2)
+	must(t, err)
+
+	names, err := AgentNames(ctx, tenant)
+	if err != nil || names[own.ID] != "Trợ lý đơn" || names[company.ID] != "Kế toán" {
+		t.Errorf("names = %v, %v", names, err)
+	}
+
+	// Leaving the company takes the person's assistants, and only theirs.
+	must(t, DeletePersonalAgentsOf(db.DB, tenant, an))
+	must(t, DeletePersonalAgentsOf(db.DB, tenant, ""))
+	var left []string
+	must(t, db.DB.Model(&models.AIAgent{}).Where("tenant_id = ?", tenant).Order("created_at").Pluck("id", &left).Error)
+	if !slices.Equal(left, []string{company.ID, other.ID}) {
+		t.Errorf("agents left = %v", left)
+	}
+	var revisions int64
+	must(t, db.DB.Model(&models.AIAgentRevision{}).Where("agent_id = ?", own.ID).Count(&revisions).Error)
+	if revisions != 0 {
+		t.Errorf("%d revisions of a removed assistant", revisions)
+	}
+}

@@ -79,12 +79,13 @@ func (r Runner) Run(ctx context.Context, tenantID, id string) error {
 		}
 	}
 	if root.BudgetUSD > 0 && root.SpentUSD >= root.BudgetUSD {
-		q := Question{Kind: AskBudget, Text: fmt.Sprintf("Cây việc \"%s\" đã dùng %.2f/%.2f USD. Nâng ngân sách để chạy tiếp?", root.Title, root.SpentUSD, root.BudgetUSD)}
+		q := Question{Kind: AskBudget, Text: fmt.Sprintf("Cây việc \"%s\" đã dùng %.2f/%.2f USD. Nâng ngân sách để chạy tiếp?", root.Title, root.SpentUSD, root.BudgetUSD),
+			BudgetUSD: root.BudgetUSD, SpentUSD: root.SpentUSD}
 		_, err := r.Store.Ask(ctx, tenantID, id, systemActor, q, limits.HumanWait())
 		return err
 	}
-	agent, err := agents.GetAgent(ctx, tenantID, t.AgentID)
-	if err != nil || !agent.CanRunTasks() {
+	agent, err := agents.GetAnyAgent(ctx, tenantID, t.AgentID)
+	if err != nil || !agent.CanRunTasks() || !agent.WorksFor(t.CreatedBy) {
 		return fail("Agent đã bị xóa, tắt, hoặc không chạy được việc giao (cần agent nội bộ chạy native).")
 	}
 	events, err := r.Store.Events(ctx, tenantID, []string{id}, historyEvents)

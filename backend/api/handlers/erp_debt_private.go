@@ -37,7 +37,10 @@ const debtPeriodPromptText = "Anh/chị muốn xem đối chiếu công nợ tro
 // code (e.g. "S001_1") instead of re-typing the ambiguous prefix forever.
 // Mirrors ordersCustomerPickByCodeText, including the "tất cả" escape that the
 // Pick stage honours (isAllCustomersReply) to guarantee the loop can terminate.
-const debtCustomerPickByCodeText = "Có nhiều khách khớp. Anh/chị cho mình mã khách cụ thể nhé (ví dụ: S001), hoặc nhắn \"tất cả\"."
+const (
+	debtCustomerPickByCodeText   = debtCustomerPickCodeOnlyText + ", hoặc nhắn \"tất cả\"."
+	debtCustomerPickCodeOnlyText = "Có nhiều khách khớp. Anh/chị cho mình mã khách cụ thể nhé (ví dụ: S001)"
+)
 
 // customerCacheResolveLimit caps how many customer codes a single private-bot
 // debt lookup may resolve from the local cache, keeping DS_KHACH_HANG bounded.
@@ -236,13 +239,21 @@ type debtCustomerCandidate struct {
 // candidate's code + name so the staff member can choose a concrete code
 // (e.g. "S001_1") or reply "tất cả". Falls back to the static prompt when no
 // candidates are available (cache lookup miss), so the caller never sends an
-// empty list. Pure (no DB) → unit-testable.
-func renderDebtCustomerPickText(candidates []debtCustomerCandidate) string {
+// empty list. offerAll: "tất cả" is one of the answers. Pure (no DB) →
+// unit-testable.
+func renderDebtCustomerPickText(candidates []debtCustomerCandidate, offerAll bool) string {
 	if len(candidates) == 0 {
+		if !offerAll {
+			return debtCustomerPickCodeOnlyText + "."
+		}
 		return debtCustomerPickByCodeText
 	}
 	var b strings.Builder
-	b.WriteString("Có nhiều khách khớp. Anh/chị chọn giúp mình mã khách cụ thể (hoặc nhắn \"tất cả\"):")
+	b.WriteString("Có nhiều khách khớp. Anh/chị chọn giúp mình mã khách cụ thể")
+	if offerAll {
+		b.WriteString(" (hoặc nhắn \"tất cả\")")
+	}
+	b.WriteString(":")
 	for _, c := range candidates {
 		// c.Code may carry the full "S001_1 - Huy" label (it is the stored value
 		// the ERP query needs); show only the leading code so the list stays
@@ -292,7 +303,7 @@ func debtCustomerCandidates(tenantID string, codes []string) []debtCustomerCandi
 // fresh-turn and StagePick multi-match branches so a token that maps to several
 // codes (e.g. "S001" → S001_1, S001_2) shows the real codes instead of looping.
 func sendDebtCustomerPickPrompt(ctx context.Context, tenantID string, permCtx *engine.GroupPermissionContext, codes []string) error {
-	text := renderDebtCustomerPickText(debtCustomerCandidates(tenantID, codes))
+	text := renderDebtCustomerPickText(debtCustomerCandidates(tenantID, codes), true)
 	return sendPrivateDebtPrompt(ctx, tenantID, permCtx, text)
 }
 

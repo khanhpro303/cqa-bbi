@@ -2,6 +2,7 @@ package agents
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -319,5 +320,36 @@ func TestCustomerDataPermissionsOfTaskTools(t *testing.T) {
 		if got := strings.Join(CustomerDataPermissions(tool.Name), ","); got != want[tool.Name] {
 			t.Errorf("%s: %q, want %q", tool.Name, got, want[tool.Name])
 		}
+	}
+}
+
+// What a person may tick on their assistant works on a task, and names what
+// they lack to have it used for them.
+func TestPersonalTools(t *testing.T) {
+	needs := map[string][]string{}
+	for _, tool := range PersonalTools(func(perm string) bool { return perm == models.PermOrders }) {
+		info, known := LookupTool(tool.Name)
+		if !known || !info.Tasks || info.Hidden {
+			t.Errorf("%s does not work on a task", tool.Name)
+		}
+		needs[tool.Name] = tool.Needs
+	}
+	if got, ok := needs[ToolLookupOrder]; !ok || !slices.Equal(got, []string{models.PermCRM}) {
+		t.Errorf("needs of %s = %v", ToolLookupOrder, got)
+	}
+	if got, ok := needs[ToolLookupShipment]; !ok || len(got) != 0 {
+		t.Errorf("needs of %s = %v", ToolLookupShipment, got)
+	}
+	if _, ok := needs[ToolCreateFile]; ok {
+		t.Error("create_file comes with every task: there is nothing to tick")
+	}
+	if _, ok := needs[ToolLookupDebt]; ok {
+		t.Error("lookup_debt needs a chat")
+	}
+	// A tool that would never work is refused, not saved in silence.
+	draft := personalDraft("Trợ lý")
+	draft.Key, draft.Kind, draft.OwnerUserID, draft.Tools = "rieng-1", KindPersonal, "user", []string{ToolLookupDebt}
+	if _, err := Normalize(draft); err == nil {
+		t.Error("a tool that needs a chat was accepted")
 	}
 }

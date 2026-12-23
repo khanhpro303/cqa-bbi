@@ -6,6 +6,7 @@ import taskModels from './task-models-en'
 import customerDebt from './customer-debt-en'
 import agentSessions from './agent-sessions-en'
 import agentTasks from './agent-tasks-en'
+import myAssistants from './my-assistants-en'
 import agentMemory from './agent-memory-en'
 import artifacts from './artifacts-en'
 
@@ -17,6 +18,7 @@ export default {
   ...customerDebt,
   ...agentSessions,
   ...agentTasks,
+  ...myAssistants,
   ...agentMemory,
   ...artifacts,
   qualityInsight,

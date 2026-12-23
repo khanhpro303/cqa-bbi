@@ -6,6 +6,7 @@ import AgentTasksPanel from '../components/agent-tasks/AgentTasksPanel.vue'
 import AgentTaskDetail from '../components/agent-tasks/AgentTaskDetail.vue'
 import AgentTaskAnswer from '../components/agent-tasks/AgentTaskAnswer.vue'
 import AgentTaskCreateDialog from '../components/agent-tasks/AgentTaskCreateDialog.vue'
+import AgentTaskSession from '../components/agent-tasks/AgentTaskSession.vue'
 import AIAgents from '../views/AIAgents.vue'
 import { useAuthStore } from '../stores/auth'
 import { isOpen, treeOrder, type AgentTask, type TaskTree } from '../components/agent-tasks/types'
@@ -118,6 +119,73 @@ describe('AgentTasksPanel', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="tasks-create"]').exists()).toBe(false)
   })
+
+  it('shows managers the work of personal assistants apart, without giving or answering it', async () => {
+    routes()
+    const wrapper = shallowMount(AgentTasksPanel, { props: { tenantId: 'tenant-1', canEdit: true }, global })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.select('root')
+    await flushPromises()
+    mocks.get.mockClear()
+    vm.shown = 'personal'
+    await flushPromises()
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/agent-tasks', { params: { status: 'open', limit: 30, scope: 'personal' } })
+    expect(mocks.get.mock.calls.some(([url]) => String(url).endsWith('/inbox'))).toBe(false)
+    expect(vm.inbox).toEqual([])
+    expect(vm.selectedId).toBe('')
+    expect(wrapper.find('[data-testid="tasks-create"]').exists()).toBe(false)
+  })
+
+  it("keeps a person's own tasks to themselves and opens runs in place", async () => {
+    routes()
+    const wrapper = shallowMount(AgentTasksPanel, { props: { tenantId: 'tenant-1', canEdit: true, mine: true }, global })
+    await flushPromises()
+    for (const [path, params] of [['', { status: 'open', limit: 30, scope: 'mine' }], ['/inbox', { scope: 'mine' }], ['/agents', { scope: 'mine' }]] as const) {
+      expect(mocks.get).toHaveBeenCalledWith(`/tenants/tenant-1/agent-tasks${path}`, { params })
+    }
+    expect(wrapper.find('[data-testid="tasks-scope"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tasks-limits"]').exists()).toBe(false)
+
+    const vm = wrapper.vm as any
+    vm.select('root')
+    await flushPromises()
+    wrapper.findComponent(AgentTaskDetail).vm.$emit('open-session', 'run:abc', 'child')
+    await flushPromises()
+    const run = wrapper.findComponent(AgentTaskSession)
+    expect(run.props()).toMatchObject({ taskId: 'child', sessionId: 'run:abc' })
+    expect(wrapper.emitted('open-session')).toBeUndefined()
+    run.vm.$emit('back')
+    await flushPromises()
+    expect(wrapper.findComponent(AgentTaskDetail).exists()).toBe(true)
+  })
+})
+
+describe('AgentTaskSession', () => {
+  it('follows the run at work and keeps it once it has ended', async () => {
+    mocks.get.mockRejectedValueOnce({ response: { status: 404 } })
+    const wrapper = mount(AgentTaskSession, { props: { tenantId: 'tenant-1', taskId: 'root' }, global, shallow: true })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="task-session-none"]').text()).toBe('at_session_starting')
+
+    // The next step arrives with the live event.
+    const [, name, refresh] = mocks.live.mock.calls[0]
+    expect(name).toBe('agent_sessions_updated')
+    mocks.get.mockResolvedValue({ data: { session: { id: 'run:abc' }, events: [] } })
+    await refresh()
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/agent-tasks/root/session', { params: {} })
+    await refresh()
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/agent-tasks/root/session', { params: { id: 'run:abc' } })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="task-session-none"]').exists()).toBe(false)
+  })
+
+  it('says when an old run is no longer kept', async () => {
+    mocks.get.mockRejectedValueOnce({ response: { status: 404 } })
+    const wrapper = mount(AgentTaskSession, { props: { tenantId: 'tenant-1', taskId: 'root', sessionId: 'run:old' }, global, shallow: true })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="task-session-none"]').text()).toBe('at_session_gone')
+  })
 })
 
 describe('AgentTaskDetail', () => {
@@ -133,7 +201,9 @@ describe('AgentTaskDetail', () => {
     expect(wrapper.findComponent(AgentTaskAnswer).exists()).toBe(true)
     const link = wrapper.find('[data-testid="task-session-2"]')
     await link.trigger('click')
-    expect(wrapper.emitted('open-session')?.[0]).toEqual(['run:abc'])
+    expect(wrapper.emitted('open-session')?.[0]).toEqual(['run:abc', 'root'])
+    // Watching live is for the person's own tasks.
+    expect(wrapper.find('[data-testid="task-live-root"]').exists()).toBe(false)
 
     const vm = wrapper.vm as any
     expect(wrapper.find('[data-testid="task-delete"]').exists()).toBe(false)
@@ -186,12 +256,34 @@ describe('AgentTaskAnswer', () => {
     expect(isOpen('sending_action')).toBe(true)
   })
 
+  it('leaves the answer to the person the assistant works for', () => {
+    const wrapper = mount(AgentTaskAnswer, { props: { tenantId: 'tenant-1', task: task({ ...waiting, can_answer: false, can_decide: false }), canEdit: true }, global, shallow: true })
+    expect(wrapper.find('[data-testid="task-approve"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="task-answer-note"]').exists()).toBe(false)
+  })
+
   it('raises the budget above what the tree spent', () => {
     const wrapper = mount(AgentTaskAnswer, {
       props: { tenantId: 'tenant-1', task: task({ status: 'waiting_human', spent_usd: 2.4, budget_usd: 2, question: { kind: 'budget', text: 'Hết', at: '' } }), canEdit: true },
       global, shallow: true,
     })
     expect((wrapper.vm as any).$.setupState.budget).toBeGreaterThan(2.4)
+  })
+
+  it('counts what the whole tree spent when a sub-task asks for budget', () => {
+    const asks = (budget_usd: number, spent_usd: number) => mount(AgentTaskAnswer, {
+      props: {
+        tenantId: 'tenant-1', canEdit: true, maxBudget: 5,
+        task: task({ id: 'child', parent_id: 'root', status: 'waiting_human', spent_usd: 0.4, budget_usd: undefined, question: { kind: 'budget', text: 'Hết', at: '', budget_usd, spent_usd } }),
+      },
+      global, shallow: true,
+    })
+    const state = (asks(2, 2.1).vm as any).$.setupState
+    expect(state.budget).toBeGreaterThan(2.1)
+    expect(state.budget).toBeLessThanOrEqual(5)
+    const full = asks(5, 5.1)
+    expect(full.find('[data-testid="task-budget-cap"]').exists()).toBe(true)
+    expect(full.find('[data-testid="task-raise-budget"]').exists()).toBe(false)
   })
 })
 
@@ -216,7 +308,7 @@ describe('AgentTaskCreateDialog', () => {
   it('gives a task to the chosen agent', async () => {
     mocks.post.mockResolvedValue({ data: { task: task({ status: 'queued' }) } })
     const wrapper = mount(AgentTaskCreateDialog, {
-      props: { modelValue: false, tenantId: 'tenant-1', defaultBudget: 2, agents: [{ id: 'lead', key: 'truong-nhom', name: 'Trưởng nhóm', description: '', delegates: [] }] },
+      props: { modelValue: false, tenantId: 'tenant-1', maxBudget: 5, agents: [{ id: 'lead', key: 'truong-nhom', name: 'Trưởng nhóm', description: '', delegates: [], budget_usd: 2 }] },
       global, shallow: true,
     })
     await wrapper.setProps({ modelValue: true })
@@ -229,6 +321,22 @@ describe('AgentTaskCreateDialog', () => {
       agent_id: 'lead', title: '', goal: 'Lập file đối soát', expected: '', budget_usd: 0,
     })
     expect(wrapper.emitted('created')).toHaveLength(1)
+
+    // Above what the person may set: not sent.
+    state.form.goal = 'Lập file'
+    state.form.budget_usd = 6
+    expect(state.ready).toBe(false)
+    state.form.budget_usd = 5
+    mocks.post.mockRejectedValueOnce({ response: { status: 409, data: { error: 'agent_task_too_many_open' } } })
+    await state.submit()
+    expect(state.error).toBe('at_err_too_many_open')
+  })
+
+  it('starts with the agent it was opened for', async () => {
+    const agents = ['lead', 'mail'].map(id => ({ id, key: id, name: id, description: '', delegates: [], budget_usd: 2 }))
+    const wrapper = mount(AgentTaskCreateDialog, { props: { modelValue: false, tenantId: 'tenant-1', agents, agentId: 'mail' }, global, shallow: true })
+    await wrapper.setProps({ modelValue: true })
+    expect((wrapper.vm as any).$.setupState.form.agent_id).toBe('mail')
   })
 })
 

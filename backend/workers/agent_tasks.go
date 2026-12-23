@@ -5,14 +5,24 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/hibiken/asynq"
 	"github.com/vietbui/chat-quality-agent/agenttask"
+	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
 const agentTaskQueueName = "agent_tasks"
+const personalTaskQueueName = "agent_tasks_personal"
 const agentTaskType = "agent_task:run"
+
+// Runs at once per queue. Work with personal assistants has its own workers:
+// however much of it waits, the company's tasks keep theirs.
+const (
+	agentTaskConcurrency    = 3
+	personalTaskConcurrency = 2
+)
 
 // agentTaskPoll is how often the queue looks for ready tasks (new
 // sub-tasks, parents whose sub-tasks ended, answered questions, lapsed
@@ -28,9 +38,9 @@ type agentTaskKey struct {
 // job, so a restart or a second server never runs a task twice at once
 // (the runner's claim holds a lease on the row).
 type AgentTaskQueue struct {
-	runner agenttask.Runner
-	server *asynq.Server
-	client *asynq.Client
+	runner  agenttask.Runner
+	servers []*asynq.Server
+	client  *asynq.Client
 }
 
 func NewAgentTaskQueue(redisURL string, runner agenttask.Runner) (*AgentTaskQueue, error) {
@@ -38,18 +48,25 @@ func NewAgentTaskQueue(redisURL string, runner agenttask.Runner) (*AgentTaskQueu
 	if err != nil {
 		return nil, errors.New("agent tasks require a valid Redis URL")
 	}
+	server := func(queue string, concurrency int) *asynq.Server {
+		return asynq.NewServer(opt, asynq.Config{Concurrency: concurrency, Queues: map[string]int{queue: 1}, ShutdownTimeout: 10 * time.Second})
+	}
 	return &AgentTaskQueue{
 		runner: runner, client: asynq.NewClient(opt),
-		server: asynq.NewServer(opt, asynq.Config{Concurrency: 3, Queues: map[string]int{agentTaskQueueName: 1}, ShutdownTimeout: 10 * time.Second}),
+		servers: []*asynq.Server{server(agentTaskQueueName, agentTaskConcurrency), server(personalTaskQueueName, personalTaskConcurrency)},
 	}, nil
 }
 
-func (q *AgentTaskQueue) Enqueue(ctx context.Context, tenant, id string) error {
-	body, err := json.Marshal(agentTaskKey{tenant, id})
+func (q *AgentTaskQueue) Enqueue(ctx context.Context, t models.AgentTask) error {
+	body, err := json.Marshal(agentTaskKey{t.TenantID, t.ID})
 	if err != nil {
 		return err
 	}
-	_, err = q.client.EnqueueContext(ctx, asynq.NewTask(agentTaskType, body), asynq.Queue(agentTaskQueueName),
+	queue := agentTaskQueueName
+	if t.OwnerUserID != "" {
+		queue = personalTaskQueueName
+	}
+	_, err = q.client.EnqueueContext(ctx, asynq.NewTask(agentTaskType, body), asynq.Queue(queue),
 		asynq.Timeout(agenttask.DefaultRunTimeout+time.Minute), asynq.MaxRetry(2), asynq.Unique(20*time.Second))
 	if errors.Is(err, asynq.ErrDuplicateTask) {
 		return nil
@@ -58,10 +75,10 @@ func (q *AgentTaskQueue) Enqueue(ctx context.Context, tenant, id string) error {
 }
 
 // Wake runs the task soon instead of at the next poll.
-func (q *AgentTaskQueue) Wake(tenant, id string) {
+func (q *AgentTaskQueue) Wake(t models.AgentTask) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := q.Enqueue(ctx, tenant, id); err != nil {
+	if err := q.Enqueue(ctx, t); err != nil {
 		log.Printf("[agent-tasks] wake unavailable: %T", err)
 	}
 }
@@ -75,15 +92,21 @@ func (q *AgentTaskQueue) Start(ctx context.Context) error {
 		}
 		return q.runner.Run(ctx, key.TenantID, key.ID)
 	})
-	if err := q.server.Start(mux); err != nil {
-		return err
+	for _, server := range q.servers {
+		if err := server.Start(mux); err != nil {
+			return err
+		}
 	}
 	go q.redrive(ctx)
 	return nil
 }
 
 func (q *AgentTaskQueue) Close() {
-	q.server.Shutdown()
+	var stopped sync.WaitGroup
+	for _, server := range q.servers {
+		stopped.Go(server.Shutdown)
+	}
+	stopped.Wait()
 	_ = q.client.Close()
 }
 
@@ -107,13 +130,15 @@ func (q *AgentTaskQueue) poll(ctx context.Context) error {
 	if err := q.runner.Store.ExpireWaits(ctx, now); err != nil {
 		return err
 	}
-	tasks, err := q.runner.Store.Ready(ctx, now, 100)
-	if err != nil {
-		return err
-	}
-	for _, t := range tasks {
-		if err := q.Enqueue(ctx, t.TenantID, t.ID); err != nil {
+	for _, personal := range []bool{false, true} {
+		tasks, err := q.runner.Store.Ready(ctx, now, personal, 100)
+		if err != nil {
 			return err
+		}
+		for _, t := range tasks {
+			if err := q.Enqueue(ctx, t); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

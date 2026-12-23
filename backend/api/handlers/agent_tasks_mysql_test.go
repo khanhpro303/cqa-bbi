@@ -161,7 +161,11 @@ func TestAgentTaskRunThroughERPMCPMySQL(t *testing.T) {
 	// The artifact panel reads a preview of the file; the download stays whole.
 	gin.SetMode(gin.TestMode)
 	fileRoutes := gin.New()
-	fileRoutes.GET("/agent-tasks/:taskId/files/:fileId", func(c *gin.Context) { c.Set("tenant_id", tenant); AgentTasksAPI{}.file(c) })
+	fileRoutes.GET("/agent-tasks/:taskId/files/:fileId", func(c *gin.Context) {
+		c.Set("tenant_id", tenant)
+		c.Set("tenant_role", "owner")
+		AgentTasksAPI{}.file(c)
+	})
 	preview := httptest.NewRecorder()
 	fileRoutes.ServeHTTP(preview, httptest.NewRequest(http.MethodGet, agenttask.FileHref(id, files[0].ID)+"?view=1", nil))
 	var view artifactview.View

@@ -60,3 +60,8 @@ it('keeps a delayed permission update out of the newly opened workspace', async 
 
   expect(store.users).toEqual([user])
 })
+
+it('leaves personal assistants off until someone turns them on', () => {
+  expect(PERMISSION_GROUPS.find(g => g.key === 'personal_assistants')).toBeTruthy()
+  for (const preset of PERMISSION_PRESETS) expect(presetPermissions(preset.key)?.personal_assistants).toBe('')
+})

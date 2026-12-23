@@ -31,12 +31,15 @@ const (
 	// PermSalesMissions: sales missions (r = see them, w = assign, edit,
 	// pause, cancel).
 	PermSalesMissions = "sales_missions"
+	// PermPersonalAssistants: a staff member's own AI assistants (r = open
+	// the page, w = create them and give them work).
+	PermPersonalAssistants = "personal_assistants"
 )
 
 // MemberPermissionGroups lists every group in display order.
 var MemberPermissionGroups = []string{
 	PermChannels, PermMessages, PermServiceQuality, PermCases, PermReports, PermJobs, PermCRM,
-	PermOrders, PermKnowledge, PermAIAgents, PermSalesAgents, PermSalesMissions, PermLogs, PermSettings,
+	PermOrders, PermKnowledge, PermAIAgents, PermSalesAgents, PermSalesMissions, PermPersonalAssistants, PermLogs, PermSettings,
 	PermAIEngines, PermAIAgentManagement, PermAIConfiguration, PermSalesAgentManagement,
 }
 
