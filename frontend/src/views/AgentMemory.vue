@@ -16,7 +16,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import AgentMemoryList from '../components/agent-memory/AgentMemoryList.vue'
@@ -28,4 +28,5 @@ const tenantId = computed(() => route.params.tenantId as string)
 // Held jobs are about customers: the CRM read permission, as on the server.
 const canGuard = computed(() => authStore.canView('crm'))
 const tab = ref<'memories' | 'guard'>(route.query.tab === 'guard' ? 'guard' : 'memories')
+watch(() => route.query.tab, (wanted) => { if (wanted === 'memories' || wanted === 'guard') tab.value = wanted })
 </script>

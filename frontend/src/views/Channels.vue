@@ -2,7 +2,7 @@
   <div>
     <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-6">
       <h1 class="text-h5 font-weight-bold my-0">{{ $t('channels') }}</h1>
-      <v-btn v-if="authStore.canEdit('channels')" color="primary" prepend-icon="mdi-plus" @click="showDialog = true">
+      <v-btn v-if="authStore.canEdit('channels')" color="primary" prepend-icon="mdi-plus" data-guide="channels-connect" @click="showDialog = true">
         {{ $t('connect_channel') }}
       </v-btn>
     </div>

@@ -11,6 +11,7 @@ import type { Conversation, Message } from '../stores/conversations'
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   replace: vi.fn(),
+  canView: vi.fn(),
 }))
 const routeQuery = ref<Record<string, string>>({})
 
@@ -30,7 +31,7 @@ vi.mock('vuetify', () => ({
   useDisplay: () => ({ mdAndUp: ref(true) }),
 }))
 vi.mock('../stores/auth', () => ({
-  useAuthStore: () => ({ canView: () => true, canEdit: () => true }),
+  useAuthStore: () => ({ canView: mocks.canView, canEdit: () => true }),
 }))
 vi.mock('../components/MessengerJourneyPanel.vue', () => ({
   default: defineComponent({ setup: () => () => null }),
@@ -161,7 +162,18 @@ function mountMessages(channels: Channel[], conversations: Conversation[], messa
 describe('Messages channel placeholders and avatars', () => {
   beforeEach(() => {
     Object.values(mocks).forEach((mock) => mock.mockReset())
+    mocks.canView.mockReturnValue(true)
     routeQuery.value = {}
+  })
+
+  it('opens the conversations of staff who may not see the channel list', async () => {
+    mocks.canView.mockImplementation((resource: string) => resource !== 'channels')
+    const wrapper = mountMessages([], [])
+    await flushPromises()
+    const asked = mocks.get.mock.calls.map(([url]) => url)
+    expect(asked).toContain('/tenants/tenant-1/conversations')
+    expect(asked).not.toContain('/tenants/tenant-1/channels')
+    wrapper.unmount()
   })
 
   it('focuses the newest work message and steps through related messages only', async () => {

@@ -39,11 +39,11 @@
         data-testid="kb-tag-filter"
       />
       <v-spacer />
-      <template v-if="canEdit">
+      <div v-if="canEdit" class="d-flex flex-wrap ga-2" data-guide="knowledge-add">
         <v-btn color="primary" prepend-icon="mdi-upload" @click="uploadDialog = true">{{ $t('kb_upload') }}</v-btn>
         <v-btn variant="outlined" prepend-icon="mdi-text-box-plus-outline" @click="textDialog = true">{{ $t('kb_add_text') }}</v-btn>
         <v-btn variant="outlined" prepend-icon="mdi-link-variant" data-testid="kb-add-link" @click="linkDialog = true">{{ $t('kb_add_link') }}</v-btn>
-      </template>
+      </div>
     </div>
 
     <v-alert v-if="listError" type="error" variant="tonal" density="compact" class="mb-3">

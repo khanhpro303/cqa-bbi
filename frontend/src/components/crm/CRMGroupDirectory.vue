@@ -117,7 +117,7 @@ watch([search, channel, managed, () => props.archived], () => {
 
 <template>
   <div class="directory cqa-directory" :aria-busy="loading">
-    <div class="filters">
+    <div class="filters" data-guide="crm-groups">
       <v-text-field v-model="search" data-testid="crm-group-search" class="directory-search"
         :placeholder="t('crm_directory_search')" :aria-label="t('crm_directory_search')"
         prepend-inner-icon="mdi-magnify" clearable single-line hide-details density="compact" />

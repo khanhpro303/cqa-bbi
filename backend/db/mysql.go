@@ -237,6 +237,9 @@ func AutoMigrate() error {
 	if err := migrateMemberPermissionGroups(serviceQualityPermissionMigrationKey, models.ExpandServiceQualityPermission); err != nil {
 		return fmt.Errorf("migrate service quality permissions: %w", err)
 	}
+	if err := markGuideSeenByCurrentUsers(); err != nil {
+		return fmt.Errorf("mark the app guide as seen by current users: %w", err)
+	}
 
 	// Clean up deprecated database schema from older versions
 	cleanupDeprecatedSchema()

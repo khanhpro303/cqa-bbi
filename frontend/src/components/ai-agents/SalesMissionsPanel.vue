@@ -1,7 +1,7 @@
 <template>
   <div data-testid="panel-missions">
     <v-card class="pa-4 pa-sm-5 mb-4">
-      <div class="d-flex align-start flex-wrap ga-3 mb-3">
+      <div class="d-flex align-start flex-wrap ga-3 mb-3" data-guide="missions">
         <div class="text-body-2 text-medium-emphasis flex-grow-1" style="min-width: 260px">{{ $t('sm_intro') }}</div>
         <v-btn-toggle v-model="filter" density="compact" variant="outlined" mandatory divided data-testid="sm-filter">
           <v-btn value="open" size="small">{{ $t('sm_filter_open') }}</v-btn>

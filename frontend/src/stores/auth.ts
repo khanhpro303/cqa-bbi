@@ -15,6 +15,8 @@ interface User {
   avatar?: string
   /** Shown once the user removes their own avatar. */
   zalo_avatar?: string
+  /** False until they answer the guide for new users; only then it opens by itself. */
+  guide_seen?: boolean
 }
 
 export interface TenantPermissions {
@@ -123,6 +125,13 @@ export const useAuthStore = defineStore('auth', () => {
     if (user.value) user.value = { ...user.value, avatar: data.avatar, zalo_avatar: data.zalo_avatar }
   }
 
+  /** The person started or closed the guide for new users: stop opening it by itself. */
+  async function markGuideSeen() {
+    if (!user.value || user.value.guide_seen) return
+    user.value.guide_seen = true
+    try { await api.put('/profile/guide') } catch { /* It opens once more at the next sign-in. */ }
+  }
+
   async function logout() {
     try { await api.post('/auth/logout') } catch { /* ignore */ }
     user.value = null
@@ -132,5 +141,5 @@ export const useAuthStore = defineStore('auth', () => {
     sessionStorage.setItem(skipFacebookAutoLoginKey, '1')
   }
 
-  return { user, accessToken, isAuthenticated, tenantPerms, canView, canEdit, fetchTenantPermissions, login, loginWithFacebook, completeFacebookRedirect, register, fetchProfile, updateProfile, updateAvatar, logout }
+  return { user, accessToken, isAuthenticated, tenantPerms, canView, canEdit, fetchTenantPermissions, login, loginWithFacebook, completeFacebookRedirect, register, fetchProfile, updateProfile, updateAvatar, markGuideSeen, logout }
 })

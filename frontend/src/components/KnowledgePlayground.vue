@@ -1,5 +1,5 @@
 <template>
-  <v-card variant="outlined" class="knowledge-playground mb-5">
+  <v-card variant="outlined" class="knowledge-playground mb-5" data-guide="knowledge-try">
     <v-tabs v-model="mode" color="primary" density="compact" class="playground-tabs" :aria-label="t('kb_playground_label')">
       <v-tab id="kb-chat-tab" value="chat" aria-controls="kb-chat-panel" prepend-icon="mdi-chat-outline">
         {{ t('kb_chat_tab') }}

@@ -30,7 +30,7 @@
     </v-alert>
 
     <v-tabs v-model="tab" color="primary" show-arrows class="mb-4">
-      <v-tab v-if="canWrite" value="create" prepend-icon="mdi-package-variant-plus">{{ t('dropship_create_tab') }}</v-tab>
+      <v-tab v-if="canWrite" value="create" prepend-icon="mdi-package-variant-plus" data-guide="dropship-create">{{ t('dropship_create_tab') }}</v-tab>
       <v-tab value="shipments" prepend-icon="mdi-truck-check-outline">{{ t('dropship_shipments_tab') }}</v-tab>
       <v-tab v-if="isAdmin" value="connections" prepend-icon="mdi-connection">{{ t('dropship_connections_tab') }}</v-tab>
     </v-tabs>
@@ -361,7 +361,7 @@
             </ShipmentMap>
           </section>
           <div class="board-list">
-            <div class="board-filters" role="group" :aria-label="t('dropship_board_filters')">
+            <div class="board-filters" role="group" :aria-label="t('dropship_board_filters')" data-guide="dropship-track">
               <button
                 v-for="filter in boardFilters"
                 :key="filter.key"
@@ -697,6 +697,9 @@ const isAdmin = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms
 const canWrite = computed(() => authStore.canEdit('orders'))
 const baseURL = computed(() => `/tenants/${tenantId.value}/dropship`)
 const tab = ref('shipments')
+watch(() => route.query?.tab, (wanted) => {
+  if (wanted === 'shipments' || (wanted === 'create' && canWrite.value) || (wanted === 'connections' && isAdmin.value)) tab.value = wanted
+}, { immediate: true })
 const connections = ref<Connection[]>([])
 const catalog = ref<ShippingCatalog>(emptyCatalog())
 const groups = ref<CRMGroup[]>([])

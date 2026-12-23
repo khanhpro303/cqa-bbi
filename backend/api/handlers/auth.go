@@ -444,7 +444,24 @@ func GetProfile(c *gin.Context) {
 	c.JSON(http.StatusOK, struct {
 		models.User
 		profileAvatar
-	}{user, avatar})
+		GuideSeen bool `json:"guide_seen"`
+	}{user, avatar, user.GuideSeenAt != nil})
+}
+
+// MarkGuideSeen records that the user started or closed the app guide, so it no
+// longer opens by itself. The first answer counts; replaying the guide later
+// changes nothing.
+func MarkGuideSeen(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	err := db.DB.WithContext(c.Request.Context()).Model(&models.User{}).
+		Where("id = ? AND guide_seen_at IS NULL", userID).
+		UpdateColumn("guide_seen_at", time.Now()).Error
+	if err != nil {
+		log.Printf("profile: user=%s: mark guide seen: %v", userID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "update_failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"guide_seen": true})
 }
 
 // GetTenantMe returns current user's role and permissions within a tenant.

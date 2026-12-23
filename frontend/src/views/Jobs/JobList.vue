@@ -5,7 +5,7 @@
       <div class="d-flex ga-2 flex-wrap justify-end">
         <v-btn v-if="isAdmin && !hasProductGrouping && !loadingJobs" color="primary" prepend-icon="mdi-plus" :loading="creatingGrouping" @click="addProductGrouping">{{ $t('sq_add_product_grouping') }}</v-btn>
         <v-btn v-if="isAdmin && !hasProductRecommendations && !loadingJobs" color="primary" variant="tonal" prepend-icon="mdi-plus" :loading="creatingRecommendations" @click="addProductRecommendations">{{ $t('rec_add_job') }}</v-btn>
-        <v-btn v-if="authStore.canEdit('jobs')" color="primary" prepend-icon="mdi-plus" :to="`/${tenantId}/jobs/create`">
+        <v-btn v-if="authStore.canEdit('jobs')" color="primary" prepend-icon="mdi-plus" data-guide="jobs-create" :to="`/${tenantId}/jobs/create`">
           {{ $t('create_job') }}
         </v-btn>
       </div>

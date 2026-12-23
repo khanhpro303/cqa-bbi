@@ -200,7 +200,7 @@ const rows = computed<Row[]>(() => {
   --chat-radius: 10px;
   --chat-tight: 10px;
 }
-:global(.v-theme--dark) .evidence-chat--zalo {
+.v-theme--dark .evidence-chat--zalo {
   --chat-bg: rgba(var(--v-theme-on-surface), 0.06);
   --chat-in-bg: rgba(var(--v-theme-on-surface), 0.12);
   --chat-in-fg: rgb(var(--v-theme-on-surface));

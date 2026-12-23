@@ -33,7 +33,7 @@
       </div>
       <v-spacer class="board-spacer" />
       <slot name="view-switch" />
-      <v-btn v-if="options.can_create" color="primary" aria-label="Tạo việc" data-testid="managed-work-create" class="board-create" @click="openCreate()">
+      <v-btn v-if="options.can_create" color="primary" aria-label="Tạo việc" data-testid="managed-work-create" data-guide="work-create" class="board-create" @click="openCreate()">
         <v-icon>mdi-plus</v-icon><span class="board-label ml-2">Tạo việc</span>
       </v-btn>
     </div>
