@@ -626,18 +626,21 @@ func testSePayReplyInCollectedTurn(t *testing.T, cfg *config.Config, group *mode
 		// As the gateway builds it: the last message is also the request's own.
 		for j, m := range tt.messages {
 			member := personalZaloRecentMessage{MessageID: fmt.Sprintf("4%s%d%d", notice, i, j), SenderID: staff, SenderName: "Nhung",
-				Text: m.text, SentAt: start.Add(time.Duration(j) * time.Millisecond), BotMentioned: m.tag == "bot"}
+				Text: m.text, SentAt: start.Add(time.Duration(j) * time.Millisecond)}
 			if m.confirmation {
 				member.ZaloReply = &engine.ZaloReply{MessageID: notice}
 			}
-			if m.tag != "" && m.tag != "bot" { // the text without its tags
+			req.GroupWakeText = nil
+			if m.tag == "bot" {
+				req.BotMentioned = true
+				req.TurnCalls = append(req.TurnCalls, personalZaloTurnCall{MessageID: member.MessageID, BotMentioned: true})
+			} else if m.tag != "" { // the text without its tags
 				wake := strings.TrimPrefix(m.text, "@"+m.tag+" ")
-				member.GroupWakeText = &wake
+				req.GroupWakeText = &wake
+				req.TurnCalls = append(req.TurnCalls, personalZaloTurnCall{MessageID: member.MessageID, WakeText: &wake})
 			}
-			req.GroupWakeText = member.GroupWakeText
 			req.TurnMessages = append(req.TurnMessages, member)
 			req.MessageID, req.SentAt, req.Text, req.ZaloReply = member.MessageID, member.SentAt, member.Text, member.ZaloReply
-			req.BotMentioned = req.BotMentioned || member.BotMentioned
 		}
 		deliver := func() *httptest.ResponseRecorder {
 			req.RequestID = pkg.NewUUID()

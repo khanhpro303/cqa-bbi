@@ -96,14 +96,18 @@ func capturePersonalZaloSePayReply(c *gin.Context, ctx context.Context, cfg *con
 	dropPersonalZaloTurnMessages(req, captured)
 	// Only the messages left can call the bot: a confirmation may tag it, and
 	// one of them may tag a colleague who has the bot's name.
+	calls := make(map[string]personalZaloTurnCall, len(req.TurnCalls))
+	for _, call := range req.TurnCalls {
+		calls[call.MessageID] = call
+	}
 	req.BotMentioned = false
 	wake := make([]string, 0, len(req.InternbotTurnMessages))
 	for _, message := range req.InternbotTurnMessages {
-		req.BotMentioned = req.BotMentioned || message.BotMentioned
-		text := message.Text
-		if message.GroupWakeText != nil {
-			text = *message.GroupWakeText
+		call, text := calls[message.MessageID], message.Text
+		if call.WakeText != nil {
+			text = *call.WakeText
 		}
+		req.BotMentioned = req.BotMentioned || call.BotMentioned
 		wake = append(wake, text)
 	}
 	wakeText := strings.Join(wake, "\n")

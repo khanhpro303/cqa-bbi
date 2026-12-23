@@ -191,8 +191,9 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 	)
 	personalZaloChatbot := r.Group("/api/internal/chatbot/personal-zalo", func(c *gin.Context) {
 		// A turn carries the recent thread too (recent_messages, at most
-		// 6 KB from the gateway); the rest is headroom.
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
+		// 6 KB from the gateway); the rest is headroom. The gateway trims the
+		// conversation to 32 KiB, then adds turn_calls.
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 		c.Next()
 	}, personalZaloAuth)
 	personalZaloChatbot.POST("", handlers.NewPersonalZaloChatbotHandler(cfg))

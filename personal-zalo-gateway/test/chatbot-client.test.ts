@@ -427,7 +427,7 @@ test('native person mentions stay attached to each collected turn member', () =>
   assert.deepEqual(payload.internbot_turn_messages, payload.turn_messages);
 });
 
-test('a collected turn says how each of its messages calls the bot', () => {
+test('a collected turn says whom each of its messages calls', () => {
   const now = Date.now();
   const group = (msgId: string, timestamp: number, tag: string, uid: string): IncomingGatewayMessage => ({
     ...message(timestamp),
@@ -440,28 +440,35 @@ test('a collected turn says how each of its messages calls the bot', () => {
   const chatter = group('30001', now - 900, '', '');
   const colleague = group('30002', now - 600, '@Lan', '20004');
   const bot = group('30003', now - 300, '@Bot', account.accountExternalId!);
-  const flags = (members: IncomingGatewayMessage[]) => {
+  const build = (members: IncomingGatewayMessage[]) => {
     const request = buildChatbotRequest(
       account, members.at(-1)!, deployment, now, undefined, false, members, true, 'chatbot',
     );
     assert.ok(request);
-    const payload = JSON.parse(request.body);
-    return [payload.bot_mentioned, payload.turn_messages.map(
-      (member: { bot_mentioned?: boolean; group_wake_text?: string }) => member.bot_mentioned ?? member.group_wake_text,
-    )];
+    const { turn_calls: calls, ...conversation } = JSON.parse(request.body);
+    return { calls, conversation, bytes: Buffer.byteLength(JSON.stringify(conversation)) };
   };
   // A tagged colleague may have the bot's name: that text goes without the tag.
-  assert.deepEqual(flags([chatter, colleague, bot]), [true, [undefined, 'kiểm tra giúp', true]]);
-  assert.deepEqual(flags([bot, { ...chatter, timestamp: now }]), [true, [true, undefined]]);
-  assert.deepEqual(flags([chatter, colleague]), [undefined, [undefined, 'kiểm tra giúp']]);
+  const lan = { message_id: '30002', wake_text: 'kiểm tra giúp' };
+  const tagged = { message_id: '30003', bot_mentioned: true };
+  assert.deepEqual(build([chatter, colleague, bot]).calls, [lan, tagged]);
+  assert.deepEqual(build([bot, { ...chatter, timestamp: now }]).calls, [tagged]);
+  assert.deepEqual(build([chatter, colleague]).calls, [lan]);
+  assert.equal(build([chatter]).calls, undefined);
 
-  // An oversized turn gives these texts up before anything the bot reads.
-  const long = Array.from({ length: 6 }, (_, i) => ({ ...colleague, msgId: `3001${i}`, timestamp: now - 100 + i, content: `@Lan ${'"'.repeat(900)}` }));
-  const request = buildChatbotRequest(account, long.at(-1)!, deployment, now, undefined, false, long, true, 'chatbot');
-  assert.ok(request);
-  const payload = JSON.parse(request.body);
-  assert.ok(payload.internbot_turn_messages);
-  assert.deepEqual(payload.turn_messages.map((member: { group_wake_text?: string }) => member.group_wake_text), long.map(() => undefined));
+  // The calls take no room from the conversation: it is trimmed only once it
+  // outgrows 32 KiB by itself, and the turn still says whom it calls.
+  const cap = 32 * 1024;
+  const long = (length: number) => build([...Array.from({ length: 6 }, (_, i) => ({
+    ...colleague, msgId: `3001${i}`, content: `@Lan ${'"'.repeat(length)}`,
+  })), bot]);
+  let length = 900;
+  while (long(length + 1).conversation.internbot_turn_messages) length++;
+  const full = long(length);
+  const trimmed = long(length + 1);
+  assert.ok(full.bytes <= cap && full.bytes > cap - 50, `${full.bytes}`);
+  assert.ok(trimmed.bytes < cap);
+  assert.deepEqual([full.calls.length, trimmed.calls.length], [7, 7]);
 });
 
 test('a group delivery receipt preserves the original identity and is independently signed', async (t) => {

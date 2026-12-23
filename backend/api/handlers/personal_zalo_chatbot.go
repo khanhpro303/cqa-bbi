@@ -101,6 +101,17 @@ type personalZaloChatbotRequest struct {
 	// first and including the request's anchor message as the final entry. Only
 	// the Internbot protocol accepts it.
 	InternbotTurnMessages []personalZaloRecentMessage `json:"internbot_turn_messages,omitempty" binding:"omitempty,max=15,dive"`
+	// TurnCalls has the collected messages with Zalo tags. BotMentioned above
+	// says that one of them tags the bot, GroupWakeText is the anchor's.
+	TurnCalls []personalZaloTurnCall `json:"turn_calls,omitempty" binding:"omitempty,max=15"`
+}
+
+// personalZaloTurnCall says whether a collected message tags the bot, or else
+// what it reads without its tags, where a typed bot name is looked for.
+type personalZaloTurnCall struct {
+	MessageID    string  `json:"message_id"`
+	BotMentioned bool    `json:"bot_mentioned,omitempty"`
+	WakeText     *string `json:"wake_text,omitempty"`
 }
 
 type personalZaloRecentMessage struct {
@@ -117,10 +128,6 @@ type personalZaloRecentMessage struct {
 	CatalogImageAttachments []personalZaloPhoto `json:"catalog_image_attachments,omitempty" binding:"omitempty,max=4,dive"`
 
 	Mentions []engine.InternalWorkMention `json:"mentions,omitempty"`
-	// How each message of a collected turn calls the bot. The request's own
-	// BotMentioned says that one of them tags it, its GroupWakeText is the anchor's.
-	BotMentioned  bool    `json:"bot_mentioned,omitempty"`
-	GroupWakeText *string `json:"group_wake_text,omitempty" binding:"omitempty,max=2000"`
 
 	ImageAttachments  []personalZaloPhoto           `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
 	SourceAttachments []models.WorkAttachmentSource `json:"source_attachments,omitempty" binding:"omitempty,max=8,dive"`

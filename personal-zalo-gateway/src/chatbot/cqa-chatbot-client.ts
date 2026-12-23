@@ -375,12 +375,7 @@ export function buildChatbotRequest(
     return omitted;
   };
   let body = JSON.stringify(payload);
-  if (grouped && Buffer.byteLength(body) > 32 * 1024) {
-    // Never trade the conversation below for these repeated texts.
-    for (const member of payload.turn_messages as RecentThreadMessage[]) delete member.group_wake_text;
-    body = JSON.stringify(payload);
-  }
-  // The signed endpoint caps requests at 32 KiB. Keep the collected messages
+  // The signed endpoint caps the conversation at 32 KiB. Keep the collected messages
   // intact and trim the oldest optional context first if escaped text is large.
   if (grouped && Buffer.byteLength(body) > 32 * 1024) {
     delete payload.internbot_turn_messages;
@@ -419,6 +414,16 @@ export function buildChatbotRequest(
     }
     if (Buffer.byteLength(body) > 32 * 1024) return null;
   }
+  if (grouped) {
+    // Who each collected message calls. Added after the trimming above, in room
+    // the endpoint keeps for it, so it never costs the turn any of its content.
+    const calls = internbotTurnMessages.flatMap((member) => {
+      const { botMentioned, wakeText } = groupMentionTurn(member, accountExternalId);
+      return botMentioned || wakeText !== undefined
+        ? [{ message_id: member.msgId.slice(0, 128), bot_mentioned: botMentioned, wake_text: wakeText }] : [];
+    });
+    if (calls.length) body = JSON.stringify({ ...payload, turn_calls: calls });
+  }
   const signed = signInternalRequestBody(account.importSecret, body, requestId, now);
   const chatbotSignature = signInternalRequestBody(deployment.secret, body, requestId, now).signature;
   return { url, body, ...signed, chatbotSignature };
@@ -447,8 +452,6 @@ export interface RecentThreadMessage {
   source_attachments?: SourceAttachment[];
   catalog_image_attachments?: Array<{ url: string }>;
   mentions?: ZaloPersonMention[];
-  bot_mentioned?: boolean;
-  group_wake_text?: string;
   zalo_reply?: ZaloReplyContext;
   zalo_reply_chain?: ZaloReplyContext[];
   reply_to?: string;
@@ -714,10 +717,8 @@ function internbotTurnMessage(
     text,
     sent_at: new Date(message.timestamp).toISOString(),
   };
-  const { mentions, botMentioned, wakeText } = groupMentionTurn(message, accountExternalId);
+  const mentions = groupMentionTurn(message, accountExternalId).mentions;
   if (mentions?.length) entry.mentions = mentions;
-  if (botMentioned) entry.bot_mentioned = true;
-  if (wakeText !== undefined) entry.group_wake_text = wakeText;
   const images = inboundImageAttachments(message.attachments);
   if (images.length) entry.image_attachments = images;
   const sources = inboundSourceAttachments(message.msgId, message.attachments);
