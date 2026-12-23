@@ -586,6 +586,40 @@ func TestLeaseStopsAWorkerWhoseSourceChangedMySQL(t *testing.T) {
 	if rows != 0 {
 		t.Fatal("a worker without the lease wrote to the ledger")
 	}
+
+	// Passages that the current worker is still loading are not its to clean.
+	if err := db.DB.Create(&models.DriveKnowledgeChunk{ID: pkg.NewUUID(), TenantID: h.tenant, FileID: "notea000000001", Version: "loading"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.sweep(context.Background(), src); !errors.Is(err, errLeaseLost) {
+		t.Fatalf("sweep: %v", err)
+	}
+	if db.DB.Model(&models.DriveKnowledgeChunk{}).Where("tenant_id = ?", h.tenant).Count(&rows); rows != 1 {
+		t.Fatal("a worker without the lease deleted passages")
+	}
+}
+
+func TestAnotherFolderClosesTheOldNotesAtOnceMySQL(t *testing.T) {
+	h := newHarness(t)
+	h.right("noi-bo", models.AccessInternal)
+	h.drive.folder("folderb0000001", testRoot, "B")
+	h.drive.note("notea000000001", testRoot, "A.md", tagged("quyen/noi-bo", "Nội quy"))
+	h.drive.note("noteb000000001", "folderb0000001", "B.md", tagged("quyen/noi-bo", "Quy trình"))
+	h.syncNow()
+	h.wantReadable("notea000000001", "noi-bo", true)
+	embeds := h.embeds
+
+	if err := h.svc.Connect(context.Background(), h.tenant, nil, "folderb0000001", DefaultSettings); err != nil {
+		t.Fatal(err)
+	}
+	h.wantReadable("notea000000001", "noi-bo", false)
+	h.wantReadable("noteb000000001", "noi-bo", false)
+	h.tick()
+	h.wantReadable("notea000000001", "noi-bo", false)
+	h.wantReadable("noteb000000001", "noi-bo", true)
+	if h.embeds != embeds || h.text("noteb000000001") != "Quy trình" {
+		t.Fatalf("the shared note was loaded again: %d embeddings", h.embeds-embeds)
+	}
 }
 
 func TestConnectChecksFolderAndKeyMySQL(t *testing.T) {

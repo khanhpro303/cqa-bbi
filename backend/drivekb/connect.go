@@ -80,7 +80,17 @@ func (s *Service) Connect(ctx context.Context, tenantID string, credentials []by
 	}
 	// Dropping the bookmark lists the folder again, and dropping the lease
 	// stops a worker that still syncs the previous folder.
-	return db.DB.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
+	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
+			return err
+		}
+		if current == nil || current.FolderID == folder.ID {
+			return nil
+		}
+		// Notes of the previous folder close now, not when the new one has
+		// been listed. Those found in both come back with that listing.
+		return markRemoved(tx, tenantID, s.now(), "removed_at IS NULL")
+	})
 }
 
 // SaveSettings changes the limits only.

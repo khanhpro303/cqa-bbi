@@ -221,17 +221,21 @@ func decodeVector(b []byte) []float32 {
 
 // sweep purges notes removed longer than purgeAfter ago and every passage
 // that belongs to no current note version. Nothing here is visible to
-// readers any more, so a failure only means trying again later.
-func (s *Service) sweep(ctx context.Context, tenantID string) error {
-	if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND removed_at < ?", tenantID, s.now().Add(-purgeAfter)).
-		Delete(&models.DriveKnowledgeFile{}).Error; err != nil {
+// readers any more, so a failure only means trying again later. Only the
+// lease holder may do it: to anyone else, passages that another worker is
+// loading right now look stale.
+func (s *Service) sweep(ctx context.Context, src models.DriveKnowledgeSource) error {
+	if err := s.guarded(ctx, src, func(tx *gorm.DB) error {
+		return tx.Where("tenant_id = ? AND removed_at < ?", src.TenantID, s.now().Add(-purgeAfter)).
+			Delete(&models.DriveKnowledgeFile{}).Error
+	}); err != nil {
 		return err
 	}
 	for {
 		var stale []models.DriveKnowledgeChunk
 		if err := db.DB.WithContext(ctx).Table("drive_knowledge_chunks AS c").Select("c.id, c.tags").
 			Joins("LEFT JOIN drive_knowledge_files AS f ON f.tenant_id = c.tenant_id AND f.file_id = c.file_id AND f.version = c.version").
-			Where("c.tenant_id = ? AND f.file_id IS NULL", tenantID).Limit(sweepBatch).Find(&stale).Error; err != nil {
+			Where("c.tenant_id = ? AND f.file_id IS NULL", src.TenantID).Limit(sweepBatch).Find(&stale).Error; err != nil {
 			return err
 		}
 		if len(stale) == 0 {
@@ -254,7 +258,9 @@ func (s *Service) sweep(ctx context.Context, tenantID string) error {
 				vectors = vectors[n:]
 			}
 		}
-		if err := db.DB.WithContext(ctx).Where("id IN ?", ids).Delete(&models.DriveKnowledgeChunk{}).Error; err != nil {
+		if err := s.guarded(ctx, src, func(tx *gorm.DB) error {
+			return tx.Where("id IN ?", ids).Delete(&models.DriveKnowledgeChunk{}).Error
+		}); err != nil {
 			return err
 		}
 	}

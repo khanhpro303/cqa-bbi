@@ -202,12 +202,16 @@ func (s *Service) runTenant(parent context.Context, tenantID string) {
 		return
 	}
 	if src.Enabled {
-		if err := s.sync(ctx, &src); err != nil && ctx.Err() == nil && !errors.Is(err, errLeaseLost) {
+		err := s.sync(ctx, &src)
+		if errors.Is(err, errLeaseLost) {
+			return
+		}
+		if err != nil && ctx.Err() == nil {
 			log.Printf("[drivekb] tenant=%s sync: %v", tenantID, err)
 			s.saveFailure(ctx, src, err)
 		}
 	}
-	if err := s.sweep(ctx, tenantID); err != nil && ctx.Err() == nil {
+	if err := s.sweep(ctx, src); err != nil && ctx.Err() == nil && !errors.Is(err, errLeaseLost) {
 		log.Printf("[drivekb] tenant=%s cleanup: %v", tenantID, err)
 	}
 }
