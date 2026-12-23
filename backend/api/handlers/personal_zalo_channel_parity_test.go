@@ -246,10 +246,10 @@ func TestPersonalZaloSalesNegotiationOpensWithoutKeyword(t *testing.T) {
 	req := personalZaloChatbotRequest{TenantID: pkg.NewUUID(), ChannelID: pkg.NewUUID(), AccountExternalID: "123",
 		ThreadID: "456", ThreadType: personalZaloThreadUser, SenderID: "456", Text: "1tr6 được không em"}
 	t.Cleanup(func() { _ = db.RedisClient.Del(context.Background(), personalZaloSessionKey(req)).Err() })
-	if closed, err := planPersonalZaloTurnFor(t.Context(), session, req, false, false); err != nil || closed.RunFlow {
+	if closed, err := planPersonalZaloTurn(t.Context(), session, req, false); err != nil || closed.RunFlow {
 		t.Fatalf("closed session answered without the keyword: %+v err=%v", closed, err)
 	}
-	opened, err := planPersonalZaloTurnFor(t.Context(), session, req, false, true)
+	opened, err := planPersonalZaloTurnFor(t.Context(), session, req, false, func() bool { return true })
 	if err != nil || !opened.RunFlow || opened.Reply != "" || opened.SessionID == "" {
 		t.Fatalf("negotiating customer turn = %+v err=%v", opened, err)
 	}

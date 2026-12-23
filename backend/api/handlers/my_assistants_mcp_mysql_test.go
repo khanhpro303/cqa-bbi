@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -44,7 +45,12 @@ func (f chatFixture) member(t *testing.T, user, permissions string) {
 // user, and returns the answer and whether the tool refused.
 func (f chatFixture) say(t *testing.T, user, turn, tool string, args map[string]any) (map[string]any, bool) {
 	t.Helper()
-	p := engine.GroupPermissionContext{TenantID: f.tenant, AgentType: agents.TierPrivate, PersonalZalo: true,
+	return f.sayOn(t, "", user, turn, tool, args)
+}
+
+func (f chatFixture) sayOn(t *testing.T, channelID, user, turn, tool string, args map[string]any) (map[string]any, bool) {
+	t.Helper()
+	p := engine.GroupPermissionContext{TenantID: f.tenant, ChannelID: channelID, AgentType: agents.TierPrivate, PersonalZalo: true,
 		Assistants: &engine.AssistantsGrant{UserID: user, TurnID: turn}}
 	agents.Selection{Agent: agents.Agent{Key: "noi-bo"}}.ApplyTo(&p)
 	raw := map[string]json.RawMessage{}
@@ -57,6 +63,33 @@ func (f chatFixture) say(t *testing.T, user, turn, tool string, args map[string]
 		t.Fatalf("%s: %v", tool, err)
 	}
 	return body, result["isError"].(bool)
+}
+
+// chatOn is a channel whose bot user writes to in their own chat, as Zalo user
+// zaloID.
+func (f chatFixture) chatOn(t *testing.T, user, zaloID, channelType, metadata string) string {
+	t.Helper()
+	if err := db.DB.AutoMigrate(&models.Channel{}, &models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}); err != nil {
+		t.Fatal(err)
+	}
+	id, account := pkg.NewUUID(), strconv.FormatInt(time.Now().UnixNano(), 10)
+	channel := models.Channel{ID: id, TenantID: f.tenant, ChannelType: channelType, ExternalID: account, Name: channelType, IsActive: true,
+		PersonalZaloAutoReplyEnabled: true, Metadata: metadata, CredentialsEncrypted: []byte("x")}
+	now := time.Now()
+	for _, row := range []any{&channel,
+		&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: channel.ID, UserID: user, ZaloUserID: zaloID, Status: "active"},
+		&models.PersonalZaloThreadApproval{ChannelID: channel.ID, AccountExternalID: account, ThreadType: "user", ThreadID: zaloID, Status: "approved", Present: true, FirstSeenAt: now},
+	} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		db.DB.Where("id = ?", channel.ID).Delete(&models.Channel{})
+		db.DB.Where("channel_id = ?", channel.ID).Delete(&models.ZaloWhitelist{})
+		db.DB.Where("channel_id = ?", channel.ID).Delete(&models.PersonalZaloThreadApproval{})
+	})
+	return channel.ID
 }
 
 // ok is say for a call that must work; refused for one that must not, with
@@ -262,6 +295,51 @@ func TestMyAssistantWorkByChatMySQL(t *testing.T) {
 		if strings.Contains(row.Detail, "Báo cáo") {
 			t.Errorf("the activity log, open to colleagues, tells %q", row.Detail)
 		}
+	}
+}
+
+// The bot writes back in the chat work was given in only where it can write
+// first and the company lets it, and the person is told which it is.
+func TestWorkByChatIsReportedWhereTheBotCanWriteMySQL(t *testing.T) {
+	f := newChatFixture(t)
+	limits := agenttask.Limits{PersonalOpen: 10}
+	if err := agenttask.SaveLimits(t.Context(), db.DB, f.tenant, limits); err != nil {
+		t.Fatal(err)
+	}
+	f.ok(t, "user-1", "m0", agents.ToolSaveMyAssistant, map[string]any{"name": "Kho", "instructions": "Đếm kho."})
+	oa := f.chatOn(t, "user-1", "10001", "zalo_oa", "{}")
+	chatbot := f.chatOn(t, "user-1", "10001", "personal_zalo_import", `{"chatbot_mode":"chatbot"}`)
+	internbot := f.chatOn(t, "user-1", "10001", "personal_zalo_import", `{"chatbot_mode":"internbot"}`)
+	give := func(channel, turn string) (string, string) {
+		t.Helper()
+		body, failed := f.sayOn(t, channel, "user-1", turn, agents.ToolMyAssistantWork, map[string]any{"action": "give", "assistant": "Kho", "goal": "Đếm " + turn})
+		if failed {
+			t.Fatalf("give on %q: %v", channel, body)
+		}
+		var task models.AgentTask
+		if err := db.DB.Where("id = ?", body["task"].(map[string]any)["task_id"]).Take(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+		return task.NoticeChannelID, body["notice"].(string)
+	}
+	for turn, c := range map[string]struct {
+		channel string
+		writes  bool
+	}{"oa": {oa, true}, "chatbot": {chatbot, true}, "internbot": {internbot, false}, "none": {"", false}} {
+		want := ""
+		if c.writes {
+			want = c.channel
+		}
+		if channel, notice := give(c.channel, turn); channel != want || strings.Contains(notice, "tự nhắn vào đoạn chat này") != c.writes {
+			t.Errorf("%s: notices on %q, told %q", turn, channel, notice)
+		}
+	}
+	limits.PersonalNoticesOff = true
+	if err := agenttask.SaveLimits(t.Context(), db.DB, f.tenant, limits); err != nil {
+		t.Fatal(err)
+	}
+	if channel, notice := give(oa, "off"); channel != "" || strings.Contains(notice, "tự nhắn vào đoạn chat này") {
+		t.Errorf("turned off: notices on %q, told %q", channel, notice)
 	}
 }
 

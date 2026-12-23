@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"net/url"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -16,12 +15,11 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/agenttask"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
-	"github.com/vietbui/chat-quality-agent/notifications"
-	"github.com/vietbui/chat-quality-agent/tenantpath"
 )
 
 // "Trợ lý của tôi" by chat: a staff member makes personal assistants, gives
@@ -142,7 +140,7 @@ func handleAssistantTool(ctx context.Context, tenantID, agentType string, p *eng
 	person, err := chatPerson(ctx, p)
 	var body any
 	if err == nil {
-		chat := assistantChat{person: person, turnID: p.Assistants.TurnID}
+		chat := assistantChat{person: person, turnID: p.Assistants.TurnID, channelID: p.ChannelID}
 		switch name {
 		case agents.ToolMyAssistants:
 			body, err = chat.show(ctx, args)
@@ -202,19 +200,28 @@ type assistantChat struct {
 	person workspacePerson
 	// turnID names the message being answered.
 	turnID string
+	// channelID is the channel of the chat.
+	channelID string
+}
+
+// noticeChannel is the chat's channel when its bot can write to the person
+// there first, to tell them what their assistants ask and did; "" when it
+// cannot (an Internbot channel) or the company turned that off.
+func (a assistantChat) noticeChannel(ctx context.Context) (string, error) {
+	limits, _, err := agenttask.LoadLimits(ctx, db.DB, a.person.tenantID)
+	if err != nil || limits.PersonalNoticesOff || a.channelID == "" {
+		return "", err
+	}
+	target, err := casework.ResolveManagedWorkDeliveryTarget(ctx, a.person.tenantID, a.channelID, a.person.userID)
+	if errors.Is(err, casework.ErrManagedRecipient) || errors.Is(err, casework.ErrManagedForbidden) {
+		return "", nil
+	}
+	return target.ChannelID, err
 }
 
 // page links the person to their assistants on the app, or to one task.
 func (a assistantChat) page(taskID string) string {
-	base := strings.TrimRight(strings.TrimSpace(notifications.ConfiguredAppBaseURL(a.person.tenantID)), "/")
-	if base == "" {
-		return ""
-	}
-	link := base + "/" + tenantpath.For(a.person.tenantID) + "/my-assistants"
-	if taskID != "" {
-		link += "?task=" + url.QueryEscape(taskID)
-	}
-	return link
+	return agenttask.MyAssistantsLink(a.person.tenantID, taskID)
 }
 
 // team is the person's assistants, found by name.
@@ -588,6 +595,9 @@ func (a assistantChat) give(ctx context.Context, name string, in agentTaskInput)
 	}
 	in.AgentID = mate.ID
 	in.once = uuid.NewSHA1(assistantTaskNamespace, []byte(strings.Join([]string{a.person.tenantID, a.person.userID, a.turnID, mate.ID}, "\x00"))).String()
+	if in.noticeChannelID, err = a.noticeChannel(ctx); err != nil {
+		return nil, err
+	}
 	t, err := giveAgentTask(ctx, a.person, in)
 	if errors.Is(err, agenttask.ErrGiven) {
 		return gin.H{"task": a.taskLine(team, t), "already_given": true, "goal": t.Goal,
@@ -596,5 +606,9 @@ func (a assistantChat) give(ctx context.Context, name string, in agentTaskInput)
 	if err != nil {
 		return nil, err
 	}
-	return gin.H{"task": a.taskLine(team, t), "page": a.page(t.ID)}, nil
+	notice := "Bot sẽ tự nhắn vào đoạn chat này khi trợ lý cần hỏi hoặc làm xong."
+	if t.NoticeChannelID == "" {
+		notice = "Ở đoạn chat này bot không tự nhắn trước: người dùng hỏi lại khi muốn biết trợ lý hỏi gì hoặc đã xong chưa."
+	}
+	return gin.H{"task": a.taskLine(team, t), "page": a.page(t.ID), "notice": notice}, nil
 }

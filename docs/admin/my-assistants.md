@@ -81,8 +81,35 @@ Cách hoạt động:
   mọi cuộc chat khác: đồng nghiệp có quyền **Hội thoại** đọc được, kể cả kết quả
   bot kể lại trong đó.
 
-Bot chưa tự nhắn khi trợ lý hỏi hoặc làm xong. Người giao hỏi "xong chưa" thì bot
-đọc tiến độ.
+### Bot tự nhắn lại
+
+Việc giao qua chat thì bot tự nhắn khi trợ lý cần người giao trả lời, và khi việc
+xong, không làm được hoặc hết hạn chờ.
+
+- Bot chỉ nhắn vào **đoạn chat riêng giữa người giao và chính bot đã nhận việc**. Việc
+  giao trên trang thì báo trên trang.
+- Mỗi lần trợ lý hỏi là một tin, mỗi việc xong là một tin. Việc con do các trợ lý
+  chia cho nhau không nhắn riêng lúc xong; việc con cần hỏi thì có nhắn.
+- Nhắn được qua Zalo OA và Zalo cá nhân ở chế độ Chatbot đang bật tự động trả lời.
+  Kênh Internbot không tự nhắn trước, bot nói rõ điều này ngay lúc nhận việc.
+- Ngay trước khi gửi, hệ thống kiểm tra lại: người đó còn quyền **Trợ lý cá nhân**,
+  còn liên kết trên kênh đó, kênh và Agents AI còn bật. Thiếu một điều thì không nhắn.
+- Zalo từ chối thì thử lại, tối đa 3 lần, cách nhau 5 phút. Tin không rõ đã tới hay
+  chưa: Zalo cá nhân thử lại được vì gateway nhận ra tin trùng; OA không thử lại, để
+  người nhận không bị nhắn hai lần. Riêng khi máy chủ dừng đúng lúc đang gửi qua OA
+  thì người nhận có thể thấy hai tin giống nhau.
+- Lịch sử việc ghi lại đã nhắn hay lý do không nhắn được. Việc và kết quả luôn xem
+  được trên trang, hoặc hỏi bot.
+- Tin đợi khi đoạn chat còn **đơn nháp chờ xác nhận**, hoặc người giao còn **câu hỏi
+  của Sales agent chưa trả lời**, để một chữ "ok" không bị hiểu nhầm là duyệt đơn hay
+  duyệt giá. Tin gửi ngay khi việc đó xong hoặc hết hạn.
+- Trả lời tin bot nhắn thì không cần gõ từ khóa mở phiên, dù phiên chat đã đóng: suốt
+  lúc trợ lý còn chờ trả lời, và trong thời gian một phiên sau tin báo xong. Người
+  giao gõ từ khóa kết thúc thì bot thôi nghe, cho tới khi có tin nhắn mới.
+- Hai mẫu tin sửa được ở **AI Engine → Việc nội bộ**: **Trợ lý riêng: tin báo trợ
+  lý cần hỏi** và **Trợ lý riêng: tin báo việc đã xong**.
+- Tắt cho cả công ty: **Agents AI → Giao việc → Giới hạn → Bot nhắn Zalo khi trợ lý
+  riêng cần hỏi hoặc làm xong**. Lúc tắt, người giao hỏi "xong chưa" thì bot đọc tiến độ.
 
 ## Giới hạn
 

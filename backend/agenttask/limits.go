@@ -39,6 +39,9 @@ type Limits struct {
 	PersonalAgents    int     `json:"personal_agents"`
 	PersonalOpen      int     `json:"personal_open"`
 	PersonalBudgetUSD float64 `json:"personal_budget_usd"`
+	// PersonalNoticesOff keeps bots from writing first to the people who give
+	// their assistants work by chat (see NoticeChannelID).
+	PersonalNoticesOff bool `json:"personal_notices_off,omitempty"`
 	// EmailRouteID is the email notification route approved emails go
 	// through; empty: the first email route that can send.
 	EmailRouteID string `json:"email_route_id,omitempty"`

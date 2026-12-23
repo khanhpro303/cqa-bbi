@@ -127,6 +127,8 @@ var messageTemplates = []string{
 	engine.PromptInternalWorkReminderMessage,
 	engine.PromptInternalWorkManagerProgress,
 	engine.PromptInternalWorkManagerDue,
+	engine.PromptMyAssistantAsks,
+	engine.PromptMyAssistantDone,
 	engine.PromptReconSendZaloText,
 	engine.PromptReconSendEmailSubject,
 	engine.PromptReconSendEmailText,

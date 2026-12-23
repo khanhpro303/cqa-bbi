@@ -78,6 +78,9 @@ const (
 	// zaloSessionSalesMission: a customer the sales agents are negotiating
 	// with answers without the opening keyword (package salesmissions).
 	zaloSessionSalesMission
+	// zaloSessionNotice: a staff member answers what their personal assistant
+	// wrote here (agenttask.WroteHere).
+	zaloSessionNotice
 )
 
 // zaloSessionStartFor decides how a turn without an active session should

@@ -1,0 +1,263 @@
+package agenttask
+
+import (
+	"context"
+	"log"
+	"net/url"
+	"strings"
+	"time"
+	"unicode/utf16"
+
+	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/notifications"
+	"github.com/vietbui/chat-quality-agent/tenantpath"
+	"gorm.io/gorm"
+)
+
+// Work given in a person's own chat with a bot (NoticeChannelID) is reported
+// there: when a task asks them something, and when the work ends. The task
+// keeps the message it owes (NoticeAt), written with the change that owes it,
+// and there is only one: what goes out tells the task as it is then, and an
+// answer or a stop takes it back. Package workers sends them.
+
+const (
+	// noticeRetry is how long a try may take before the next one.
+	noticeRetry = 5 * time.Minute
+	noticeTries = 3
+)
+
+type noticeCause int
+
+const (
+	noticeAsked noticeCause = iota
+	noticeEnded             // news of the root only: a part's end is its parent's to use
+)
+
+// owe adds to a change of a task the message it owes the person from now on.
+func owe(set map[string]any, cause noticeCause, now time.Time) {
+	due := "notice_channel_id <> ''"
+	if cause == noticeEnded {
+		due += " AND parent_id = ''"
+	}
+	set["notice_at"] = gorm.Expr("IF("+due+", ?, NULL)", now)
+	set["notice_tries"] = 0
+}
+
+// DueNotices lists the tasks whose message is to go out now, oldest first.
+func (s Store) DueNotices(ctx context.Context, now time.Time, limit int) ([]models.AgentTask, error) {
+	var tasks []models.AgentTask
+	err := s.DB.WithContext(ctx).Select("tenant_id", "id", "notice_at").Where("notice_at <= ?", now).
+		Where("tenant_id IN (?)", agentswitch.Tenants(s.DB)).
+		Order("notice_at, id").Limit(limit).Find(&tasks).Error
+	return tasks, err
+}
+
+// TakeNotice takes the message a due task owes for one try, and reads the
+// task as it is now. A try nobody closes is made again after noticeRetry.
+func (s Store) TakeNotice(ctx context.Context, due models.AgentTask, now time.Time) (models.AgentTask, bool, error) {
+	next := now.Add(noticeRetry).Truncate(time.Millisecond) // as the column keeps it
+	res := s.DB.WithContext(ctx).Model(&models.AgentTask{}).
+		Where("tenant_id = ? AND id = ? AND notice_at = ?", due.TenantID, due.ID, due.NoticeAt).
+		UpdateColumns(map[string]any{"notice_at": next, "notice_tries": gorm.Expr("notice_tries + 1")})
+	if res.Error != nil || res.RowsAffected == 0 {
+		return models.AgentTask{}, false, res.Error
+	}
+	t, err := s.Get(ctx, due.TenantID, due.ID)
+	return t, err == nil && t.NoticeAt != nil && t.NoticeAt.Equal(next), err
+}
+
+// LastNoticeTry reports whether the try t was taken for is the last.
+func LastNoticeTry(t models.AgentTask) bool { return t.NoticeTries >= noticeTries }
+
+// CloseNotice ends what TakeNotice took: the message went out (sent), or it
+// will not. note, when set, goes into the task's history. A message the task
+// came to owe since then stays owed.
+func (s Store) CloseNotice(ctx context.Context, t models.AgentTask, sent bool, note string) error {
+	set := map[string]any{"notice_at": gorm.Expr("IF(notice_at = ?, NULL, notice_at)", t.NoticeAt)}
+	if sent {
+		set["noticed_at"] = time.Now()
+	}
+	if err := s.DB.WithContext(ctx).Model(&models.AgentTask{}).Where("tenant_id = ? AND id = ?", t.TenantID, t.ID).UpdateColumns(set).Error; err != nil {
+		return err
+	}
+	if note == "" {
+		return nil
+	}
+	return s.Note(ctx, t, EventNotified, systemActor, note, nil)
+}
+
+// MayHaveArrived leaves what TakeNotice took to its next try, and opens the
+// chat to the person's answer now: they may have the message already.
+func (s Store) MayHaveArrived(ctx context.Context, t models.AgentTask) error {
+	return s.DB.WithContext(ctx).Model(&models.AgentTask{}).Where("tenant_id = ? AND id = ?", t.TenantID, t.ID).
+		UpdateColumn("noticed_at", time.Now()).Error
+}
+
+// HoldNotice puts off what TakeNotice took until at, without counting a try:
+// the chat is in the middle of something the message must not cut into.
+func (s Store) HoldNotice(ctx context.Context, t models.AgentTask, at time.Time) error {
+	return s.DB.WithContext(ctx).Model(&models.AgentTask{}).
+		Where("tenant_id = ? AND id = ? AND notice_at = ?", t.TenantID, t.ID, t.NoticeAt).
+		UpdateColumns(map[string]any{"notice_at": at, "notice_tries": gorm.Expr("notice_tries - 1")}).Error
+}
+
+// EndChat forgets the notices the holder of grant got in their chat on the
+// channel: they said goodbye there, and what they write next is not an answer.
+func EndChat(ctx context.Context, tenantID, channelID string, grant *engine.AssistantsGrant) {
+	if grant == nil || channelID == "" {
+		return
+	}
+	// Read first: an UPDATE by these columns locks every task of the company.
+	var ids []string
+	err := db.DB.WithContext(ctx).Model(&models.AgentTask{}).
+		Where("tenant_id = ? AND owner_user_id = ? AND notice_channel_id = ? AND noticed_at IS NOT NULL", tenantID, grant.UserID, channelID).
+		Pluck("id", &ids).Error
+	if err == nil && len(ids) > 0 {
+		err = db.DB.WithContext(ctx).Model(&models.AgentTask{}).Where("id IN ?", ids).UpdateColumn("noticed_at", nil).Error
+	}
+	if err != nil {
+		log.Printf("[my-assistants] channel %s: forget the notices of the chat: %v", channelID, err)
+	}
+}
+
+// WroteHere reports whether what the holder of grant says in their chat on the
+// channel may answer a notice there: one whose question is still open, or one
+// sent within the last while. The bot spoke first, so no opening keyword is due.
+func WroteHere(ctx context.Context, tenantID, channelID string, grant *engine.AssistantsGrant, while time.Duration) bool {
+	if grant == nil || channelID == "" {
+		return false
+	}
+	var n int64
+	err := db.DB.WithContext(ctx).Model(&models.AgentTask{}).
+		Where("tenant_id = ? AND owner_user_id = ? AND notice_channel_id = ? AND noticed_at IS NOT NULL", tenantID, grant.UserID, channelID).
+		Where("status = ? OR noticed_at > ?", WaitingHuman, time.Now().Add(-while)).Count(&n).Error
+	if err != nil {
+		log.Printf("[my-assistants] channel %s: read the notices of the chat: %v", channelID, err)
+	}
+	return n > 0
+}
+
+// reported lists the works of a person whose end was told to them in the last
+// while, newest first.
+func (s Store) reported(ctx context.Context, tenantID, userID string, while time.Duration, limit int) ([]models.AgentTask, error) {
+	var tasks []models.AgentTask
+	err := s.DB.WithContext(ctx).Select("id", "agent_id", "title", "status").
+		Where("tenant_id = ? AND owner_user_id = ? AND parent_id = '' AND status IN ?", tenantID, userID, []string{Succeeded, Failed}).
+		Where("notice_at IS NULL AND noticed_at >= ended_at AND noticed_at > ?", time.Now().Add(-while)).
+		Order("noticed_at DESC, id").Limit(limit).Find(&tasks).Error
+	return tasks, err
+}
+
+// MyAssistantsLink opens the person's assistants on the app, or one of their
+// tasks; "" while the app's address is not set.
+func MyAssistantsLink(tenantID, taskID string) string {
+	base := strings.TrimRight(strings.TrimSpace(notifications.ConfiguredAppBaseURL(tenantID)), "/")
+	if base == "" {
+		return ""
+	}
+	link := base + "/" + tenantpath.For(tenantID) + "/my-assistants"
+	if taskID != "" {
+		link += "?task=" + url.QueryEscape(taskID)
+	}
+	return link
+}
+
+// What a notice shows; the rest is on the page. The units are UTF-16, as Zalo
+// counts; the OA adapter splits a message of more than 1,800.
+const (
+	noticeMaxUnits     = 1800
+	noticeMaxBodyUnits = 1200
+	noticeMaxListRunes = 300
+	noticeMaxFiles     = 5
+)
+
+// NoticeText is the message a task owes its person, from the templates in
+// AI Engine; "" when the task neither asks nor has ended.
+func (s Store) NoticeText(ctx context.Context, t models.AgentTask) (string, error) {
+	root := t
+	if t.ParentID != "" {
+		var err error
+		if root, err = s.Get(ctx, t.TenantID, t.RootID); err != nil {
+			return "", err
+		}
+	}
+	name := "Trợ lý"
+	if a, err := agents.GetAnyAgent(ctx, t.TenantID, t.AgentID); err == nil {
+		name = a.Name
+	} else {
+		log.Printf("[my-assistants] notice of task %s: read its assistant: %v", t.ID, err)
+	}
+	link := MyAssistantsLink(t.TenantID, t.RootID)
+	vars := map[string]string{"tro_ly": name, "viec": root.Title, "lien_ket": link}
+	var template string
+	var show map[string]bool
+	body := t.Result
+	q, asks := ReadQuestion(t.Question)
+	switch {
+	case t.Status == WaitingHuman && asks:
+		template, body = engine.PromptMyAssistantAsks, q.Text
+		vars["lua_chon"] = clip(strings.Join(q.Options, " / "), noticeMaxListRunes)
+		if q.Until != nil {
+			vars["han"] = tenantTime(t.TenantID, *q.Until)
+		}
+		show = map[string]bool{"neu_lua_chon": len(q.Options) > 0, "neu_tra_loi": q.Kind != AskApproval, "neu_duyet": q.Kind == AskApproval, "neu_han": q.Until != nil}
+	case t.Status == Succeeded || t.Status == Failed:
+		template = engine.PromptMyAssistantDone
+		if t.Status == Failed {
+			body = t.Error
+		}
+		files, err := s.Files(ctx, t.TenantID, t.RootID)
+		if err != nil {
+			return "", err
+		}
+		names := make([]string, 0, noticeMaxFiles)
+		for _, f := range files[:min(len(files), noticeMaxFiles)] {
+			names = append(names, f.Name)
+		}
+		vars["file"] = clip(strings.Join(names, ", "), noticeMaxListRunes)
+		more := len(files) > 0 || zaloUnits(strings.TrimSpace(body)) > noticeMaxBodyUnits
+		show = map[string]bool{"neu_xong": t.Status == Succeeded, "neu_loi": t.Status == Failed, "neu_file": len(files) > 0, "neu_xem_them": more && link != ""}
+	default:
+		return "", nil
+	}
+	body = strings.TrimSpace(body)
+	write := func(bodyUnits int) string {
+		vars["noi_dung"] = clipUnits(body, bodyUnits)
+		return strings.TrimSpace(engine.FillMessageTemplate(engine.TaskPromptText(t.TenantID, template), vars, show))
+	}
+	text := write(noticeMaxBodyUnits)
+	if zaloUnits(text) > noticeMaxUnits {
+		// The body gives way, so the link stays whole.
+		show["neu_xem_them"] = link != ""
+		over := zaloUnits(write(noticeMaxBodyUnits)) - noticeMaxUnits
+		text = write(min(zaloUnits(body), noticeMaxBodyUnits) - over)
+	}
+	return clipUnits(text, noticeMaxUnits), nil
+}
+
+func zaloUnits(text string) int { return len(utf16.Encode([]rune(text))) }
+
+// clipUnits cuts text to what limit UTF-16 units hold.
+func clipUnits(text string, limit int) string {
+	if zaloUnits(text) <= limit {
+		return text
+	}
+	room := limit - 1
+	for at, r := range text {
+		if room -= utf16.RuneLen(r); room < 0 {
+			return strings.TrimSpace(text[:at]) + "…"
+		}
+	}
+	return text
+}
+
+func tenantTime(tenantID string, at time.Time) string {
+	if loc, err := time.LoadLocation(engine.TenantTimezone(tenantID)); err == nil {
+		at = at.In(loc)
+	}
+	return at.Format("15:04 02/01")
+}

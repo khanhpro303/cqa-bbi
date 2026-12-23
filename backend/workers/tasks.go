@@ -1739,6 +1739,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 		}
 		sessionTTL := time.Duration(meta.SessionTimeout)*time.Minute + time.Minute
+		saysGoodbye := matchesSessionKeyword(userText, meta.SessionEndKeyword)
+		if saysGoodbye && isWhitelisted && matchedGroup.ZaloGroupID == "" {
+			agenttask.EndChat(ctx, matchedChannel.TenantID, matchedChannel.ID,
+				zaloOAAssistants(ctx, payload, *matchedChannel, zaloCreds, activeSessionID, verifiedInboxStaffUser))
+		}
 		if activeSessionID == "" {
 			// A delivered draft has its own expiry, independent of the
 			// conversational session. The signed reply can settle it without
@@ -1756,6 +1761,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if start == zaloSessionStayClosed && isCustomer && matchedGroup.ZaloGroupID == "" && payload.SignatureVerified &&
 				salesmissions.Negotiating(ctx, matchedChannel.TenantID, customerCodes) {
 				start = zaloSessionSalesMission
+			}
+			// So does a staff member whose assistant wrote to them here.
+			if start == zaloSessionStayClosed && isWhitelisted && matchedGroup.ZaloGroupID == "" && !saysGoodbye &&
+				agenttask.WroteHere(ctx, matchedChannel.TenantID, matchedChannel.ID,
+					zaloOAAssistants(ctx, payload, *matchedChannel, zaloCreds, "", verifiedInboxStaffUser), sessionTTL) {
+				start = zaloSessionNotice
 			}
 			// A normal handoff closes the bot session. A verified customer can
 			// still add a size, condition or packing detail without calling the bot

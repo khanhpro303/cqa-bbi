@@ -185,6 +185,7 @@ const EVENT_ICON: Record<string, string> = {
   assigned: 'mdi-clipboard-arrow-right-outline', run: 'mdi-robot-outline', delegated: 'mdi-source-branch', child_done: 'mdi-check-all',
   waiting: 'mdi-timer-sand', asked: 'mdi-account-question-outline', answered: 'mdi-reply-outline', file: 'mdi-file-outline',
   finished: 'mdi-check-circle-outline', failed: 'mdi-alert-circle-outline', cancelled: 'mdi-cancel', action_result: 'mdi-email-check-outline',
+  notified: 'mdi-message-arrow-right-outline',
 }
 function eventIcon(kind: string) { return EVENT_ICON[kind] || 'mdi-circle-small' }
 function eventColor(kind: string) { return kind === 'failed' ? 'error' : kind === 'finished' ? 'success' : kind === 'asked' ? 'warning' : undefined }

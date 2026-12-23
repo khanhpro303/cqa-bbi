@@ -105,6 +105,8 @@ export interface TaskLimits {
   personal_agents: number
   personal_open: number
   personal_budget_usd: number
+  /** Bots do not write first to the people who give their assistants work by chat. */
+  personal_notices_off?: boolean
   email_route_id?: string
 }
 

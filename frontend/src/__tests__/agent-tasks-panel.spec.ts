@@ -6,6 +6,7 @@ import AgentTasksPanel from '../components/agent-tasks/AgentTasksPanel.vue'
 import AgentTaskDetail from '../components/agent-tasks/AgentTaskDetail.vue'
 import AgentTaskAnswer from '../components/agent-tasks/AgentTaskAnswer.vue'
 import AgentTaskCreateDialog from '../components/agent-tasks/AgentTaskCreateDialog.vue'
+import AgentTaskLimitsDialog from '../components/agent-tasks/AgentTaskLimitsDialog.vue'
 import AgentTaskSession from '../components/agent-tasks/AgentTaskSession.vue'
 import AIAgents from '../views/AIAgents.vue'
 import { useAuthStore } from '../stores/auth'
@@ -135,6 +136,26 @@ describe('AgentTasksPanel', () => {
     expect(vm.inbox).toEqual([])
     expect(vm.selectedId).toBe('')
     expect(wrapper.find('[data-testid="tasks-create"]').exists()).toBe(false)
+  })
+
+  it('turns the Zalo notices of personal assistants off and on again', async () => {
+    const limits = { max_depth: 3, budget_usd: 2 } as any
+    mocks.put.mockResolvedValue({ data: {} })
+    const wrapper = shallowMount(AgentTaskLimitsDialog, {
+      props: { modelValue: true, tenantId: 'tenant-1', canEdit: true, view: { limits, default: limits, custom: false, email_ready: true, runner_ready: true } }, global,
+    })
+    const vm = wrapper.vm as any
+    expect(vm.noticesOn).toBe(true)
+    vm.noticesOn = false
+    vm.save()
+    await flushPromises()
+    expect(mocks.put.mock.calls[0]).toMatchObject(['/tenants/tenant-1/agent-tasks/limits', { max_depth: 3, personal_notices_off: true }])
+
+    await wrapper.setProps({ view: { limits: { ...limits, personal_notices_off: true }, default: limits, custom: true, email_ready: true, runner_ready: true } })
+    expect(vm.noticesOn).toBe(false)
+    vm.reset()
+    await flushPromises()
+    expect(mocks.put.mock.calls[1]?.[1]).toMatchObject({ max_depth: 0, personal_notices_off: false })
   })
 
   it("keeps a person's own tasks to themselves and opens runs in place", async () => {

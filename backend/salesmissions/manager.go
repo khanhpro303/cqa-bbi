@@ -414,6 +414,21 @@ func (r ManagerReply) FollowUp(ctx context.Context) {
 	}
 }
 
+// waitingFor lists the questions the employee userID has not answered yet.
+func waitingFor(ctx context.Context, tenantID, userID string) ([]models.SalesMissionQuestion, error) {
+	var waiting []models.SalesMissionQuestion
+	err := conn(ctx).Where("tenant_id = ? AND owner_user_id = ? AND status = ? AND expires_at > ? AND sandbox = ?", tenantID, userID, QuestionPending, now(), false).
+		Order("asked_at").Limit(20).Find(&waiting).Error
+	return waiting, err
+}
+
+// ExpectsReply reports whether the next message of the employee userID to a
+// bot answers a sales question (HandleManagerReply).
+func ExpectsReply(ctx context.Context, tenantID, userID string) (bool, error) {
+	waiting, err := waitingFor(ctx, tenantID, userID)
+	return len(waiting) > 0, err
+}
+
 var codeInText = regexp.MustCompile(`(?i)\bNV[A-Z0-9]{4}\b`)
 
 // HandleManagerReply treats a message from the employee userID as the answer
@@ -424,9 +439,8 @@ func HandleManagerReply(ctx context.Context, tenantID, userID, text string) Mana
 	if userID == "" || text == "" || conn(ctx) == nil {
 		return ManagerReply{}
 	}
-	var waiting []models.SalesMissionQuestion
-	if err := conn(ctx).Where("tenant_id = ? AND owner_user_id = ? AND status = ? AND expires_at > ? AND sandbox = ?", tenantID, userID, QuestionPending, now(), false).
-		Order("asked_at").Limit(20).Find(&waiting).Error; err != nil || len(waiting) == 0 {
+	waiting, err := waitingFor(ctx, tenantID, userID)
+	if err != nil || len(waiting) == 0 {
 		return ManagerReply{}
 	}
 	var picked *models.SalesMissionQuestion

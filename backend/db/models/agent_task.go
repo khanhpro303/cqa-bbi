@@ -20,11 +20,20 @@ type AgentTask struct {
 	// OwnerUserID is set on every task of a tree given to a personal
 	// assistant: its owner (also CreatedBy). Empty on the company's trees.
 	OwnerUserID string `gorm:"type:varchar(36);not null;default:''"`
-	AgentID     string `gorm:"type:varchar(36);not null;index:idx_agent_task_agent"`
-	Title       string `gorm:"size:200;not null"`
-	Goal        string `gorm:"type:text;not null"`
-	Expected    string `gorm:"type:text"`
-	Inputs      []byte `gorm:"type:json"`
+	// NoticeChannelID is set on every task of a tree given in the owner's own
+	// chat with a bot: the channel whose bot writes to them there when a task
+	// asks or the work ends. NoticeAt is when the message the task owes them
+	// goes out (nil: none), NoticeTries how often it was tried, and NoticedAt
+	// when the last one went out.
+	NoticeChannelID string     `gorm:"type:varchar(36);not null;default:''"`
+	NoticeAt        *time.Time `gorm:"type:datetime(3);index:idx_agent_task_notice"`
+	NoticeTries     int        `gorm:"not null;default:0"`
+	NoticedAt       *time.Time `gorm:"type:datetime(3)"`
+	AgentID         string     `gorm:"type:varchar(36);not null;index:idx_agent_task_agent"`
+	Title           string     `gorm:"size:200;not null"`
+	Goal            string     `gorm:"type:text;not null"`
+	Expected        string     `gorm:"type:text"`
+	Inputs          []byte     `gorm:"type:json"`
 	// GoalHash finds the same work given again down one branch (a loop).
 	GoalHash string `gorm:"size:64;not null"`
 	Status   string `gorm:"size:32;not null;index:idx_agent_task_ready,priority:1"`

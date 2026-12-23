@@ -108,6 +108,7 @@ export default {
   at_event_failed: 'lỗi',
   at_event_cancelled: 'dừng',
   at_event_action_result: 'kết quả thao tác',
+  at_event_notified: 'báo qua Zalo',
 
   at_limits_title: 'Giới hạn khi agent làm việc',
   at_limits_intro: 'Rào chắn để agent không giao việc vòng vo, chạy mãi hay tốn tiền. Để 0 là dùng mặc định.',
@@ -125,6 +126,8 @@ export default {
   at_limit_email_route: 'Kênh gửi email đã duyệt',
   at_limit_email_route_hint: 'Lấy từ Cài đặt > Thông báo. Email chỉ gửi tới người trong công ty, sau khi bạn duyệt.',
   at_limit_email_route_auto: 'Tự chọn kênh email đầu tiên đang bật',
+  at_limit_personal_notices: 'Bot nhắn Zalo khi trợ lý riêng cần hỏi hoặc làm xong',
+  at_limit_personal_notices_hint: 'Chỉ nhắn vào đoạn chat riêng mà nhân viên đã giao việc. Việc giao trên trang thì xem trên trang.',
   at_limits_reset: 'Về mặc định',
   at_limits_failed: 'Không lưu được giới hạn.',
   at_limits_saved: 'Đã lưu giới hạn.',
