@@ -23,7 +23,7 @@ const TextField = defineComponent({
 function mountCard() {
   return shallowMount(FirecrawlCard, {
     props: { tenantId: 't1' },
-    global: { stubs: { VTextField: TextField }, renderStubDefaultSlot: true },
+    global: { stubs: { VTextField: TextField, ConnectionNotice: false, VAlert: { template: '<div><slot /></div>' } }, renderStubDefaultSlot: true },
   })
 }
 
@@ -48,7 +48,7 @@ describe('FirecrawlCard', () => {
       await flushPromises()
       expect(mocks.put).toHaveBeenCalledWith(path, { api_key: 'fc-new-key' })
       expect(input.element.value).toBe('')
-      expect(wrapper.get('[data-testid="firecrawl-feedback"]').text()).toBe('firecrawl_saved')
+      expect(wrapper.get('[data-testid="connection-notice"]').text()).toBe('conn_notice_saved')
     } finally {
       wrapper.unmount()
     }
@@ -61,15 +61,17 @@ describe('FirecrawlCard', () => {
       await wrapper.get('[data-testid="firecrawl-test"]').trigger('click')
       await flushPromises()
       expect(mocks.post).toHaveBeenCalledWith(`${path}/test`)
-      expect(wrapper.get('[data-testid="firecrawl-feedback"]').text()).toBe('firecrawl_test_ok')
+      expect(wrapper.get('[data-testid="connection-notice"]').text()).toBe('conn_notice_active')
 
       mocks.put.mockResolvedValueOnce({ data: cleared })
       await wrapper.get<HTMLInputElement>('[data-testid="firecrawl-key"]').setValue('fc-unsaved')
+      expect(wrapper.find('[data-testid="connection-notice"]').exists()).toBe(false)
+      expect(wrapper.get('[data-testid="firecrawl-save-first"]').text()).toBe('conn_save_before_test')
       await wrapper.get('[data-testid="firecrawl-clear"]').trigger('click')
       await flushPromises()
       expect(mocks.put).toHaveBeenCalledWith(path, { clear_key: true })
       expect(wrapper.find('[data-testid="firecrawl-clear"]').exists()).toBe(false)
-      expect(wrapper.get('[data-testid="firecrawl-feedback"]').text()).toBe('firecrawl_cleared')
+      expect(wrapper.get('[data-testid="connection-notice"]').text()).toBe('conn_notice_saved')
     } finally {
       wrapper.unmount()
     }

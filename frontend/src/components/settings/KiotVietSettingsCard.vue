@@ -11,6 +11,7 @@
       <v-chip
         :color="connected ? 'success' : 'grey'"
         :prepend-icon="connected ? 'mdi-check-circle' : 'mdi-link-off'"
+        class="flex-shrink-0"
         size="small"
         variant="tonal"
       >
@@ -21,9 +22,7 @@
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">
       {{ error }}
     </v-alert>
-    <v-alert v-else-if="testPassed" type="success" variant="tonal" density="compact" class="mb-4">
-      {{ t('kiotviet_test_ok') }}
-    </v-alert>
+    <ConnectionNotice v-else :notice="notice" name="KiotViet" :save-label="t('kiotviet_save_verify')" class="mb-4" />
 
     <v-skeleton-loader v-if="loading" type="list-item-two-line, list-item-two-line" />
     <template v-else>
@@ -110,6 +109,8 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import { useAuthStore } from '../../stores/auth'
+import { useConnectionNotice } from '../../composables/connectionNotice'
+import ConnectionNotice from '../ConnectionNotice.vue'
 
 interface KiotVietConfig {
   connected?: boolean
@@ -137,12 +138,13 @@ const savedClientId = ref('')
 const verifiedAt = ref('')
 const showSecret = ref(false)
 const error = ref('')
-const testPassed = ref(false)
+// The server stores the retailer in lowercase.
+const { notice, markSaved, start: startRequest } = useConnectionNotice(() => [retailer.value.toLowerCase(), clientId.value, clientSecret.value])
 const busy = computed(() => loading.value || saving.value || testing.value || disconnecting.value)
 let requestVersion = 0
 
 const sameSavedIdentity = computed(() =>
-  retailer.value.trim() === savedRetailer.value && clientId.value.trim() === savedClientId.value,
+  retailer.value.trim().toLowerCase() === savedRetailer.value.toLowerCase() && clientId.value.trim() === savedClientId.value,
 )
 const formReady = computed(() => {
   if (!retailer.value.trim() || !clientId.value.trim()) return false
@@ -158,6 +160,7 @@ function applyConfig(config: KiotVietConfig) {
   verifiedAt.value = config.verified_at || ''
   clientSecret.value = ''
   showSecret.value = false
+  markSaved(connected.value)
 }
 
 function errorMessage(cause: any) {
@@ -173,7 +176,6 @@ async function load() {
   const version = ++requestVersion
   clientSecret.value = ''
   error.value = ''
-  testPassed.value = false
   if (!props.tenantId || !canManage.value) return
   loading.value = true
   try {
@@ -201,10 +203,10 @@ async function test() {
   const tenant = props.tenantId
   testing.value = true
   error.value = ''
-  testPassed.value = false
+  const result = startRequest()
   try {
     await api.post(`/tenants/${tenant}/settings/kiotviet/test`, payload())
-    if (version === requestVersion) testPassed.value = true
+    if (version === requestVersion) result.passed()
   } catch (cause) {
     if (version === requestVersion) error.value = errorMessage(cause)
   } finally {
@@ -219,10 +221,12 @@ async function save() {
   const tenant = props.tenantId
   saving.value = true
   error.value = ''
-  testPassed.value = false
+  startRequest()
   try {
     const { data } = await api.put<KiotVietConfig>(`/tenants/${tenant}/settings/kiotviet`, payload())
-    if (version === requestVersion) applyConfig(data || {})
+    if (version !== requestVersion) return
+    applyConfig(data || {})
+    startRequest().saved()
   } catch (cause) {
     if (version === requestVersion) error.value = errorMessage(cause)
   } finally {
@@ -237,6 +241,7 @@ async function disconnect() {
   const tenant = props.tenantId
   disconnecting.value = true
   error.value = ''
+  startRequest()
   try {
     await api.delete(`/tenants/${tenant}/settings/kiotviet`)
     if (version === requestVersion) {
@@ -254,8 +259,6 @@ function formatDate(value: string) {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale.value)
 }
-
-watch([retailer, clientId, clientSecret], () => { testPassed.value = false })
 
 watch([() => props.tenantId, canManage], () => {
   requestVersion++

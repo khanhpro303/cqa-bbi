@@ -63,6 +63,7 @@
                   prepend-inner-icon="mdi-badge-account-outline" hide-details />
               </div>
             </div>
+            <ConnectionNotice :notice="langflowNotice" name="Langflow" :save-label="t('save')" class="mx-4 mx-sm-6 mb-4" />
             <div v-if="canEdit" class="panel-actions">
               <v-btn v-if="isOwner" variant="outlined" :loading="testing" @click="testConnection">{{ t('test_connection') }}</v-btn>
               <v-btn color="primary" variant="flat" :loading="saving" @click="save('langflow')">{{ t('save') }}</v-btn>
@@ -105,7 +106,7 @@
           <CloudifyErpCard ref="erpCard" v-if="visited.has('erp')" v-show="section === 'erp'"
             :erp="erp" :private-endpoints="privateEndpoints" :list-ten-nhom-vthh="listTenNhomVthh"
             :list-nhan-hieu="listNhanHieu" :gateway-url="gatewayUrl" :is-owner="isOwner" :can-edit="canEdit"
-            :saving="savingERP" :testing="testingERP" :resource-labels="resourceLabels" :scope-options="scopeOptions"
+            :saving="savingERP" :testing="testingERP" :notice="erpNotice" :resource-labels="resourceLabels" :scope-options="scopeOptions"
             @test="testERPConnection" @save="saveERP" @copy="copyToClipboard" />
         </template>
 
@@ -166,6 +167,8 @@ import CloudifyOrderWatchCard from '../components/CloudifyOrderWatchCard.vue'
 import KiotVietSettingsCard from '../components/settings/KiotVietSettingsCard.vue'
 import SePayConnectionCard from '../components/settings/SePayConnectionCard.vue'
 import { useAuthStore } from '../stores/auth'
+import { useConnectionNotice } from '../composables/connectionNotice'
+import ConnectionNotice from '../components/ConnectionNotice.vue'
 import TaskPromptsCard, { type EnginePrompt } from '../components/TaskPromptsCard.vue'
 import DocumentParserCard from '../components/DocumentParserCard.vue'
 import FirecrawlCard from '../components/FirecrawlCard.vue'
@@ -298,6 +301,13 @@ const astradb = reactive({
   collection: '',
 })
 
+const { notice: langflowNotice, markSaved: markLangflowSaved, start: startLangflow } = useConnectionNotice(() =>
+  [langflow.baseUrl, langflow.token, langflow.flowId, langflow.publicFlowId])
+const { notice: erpNotice, markSaved: markERPSaved, start: startERP } = useConnectionNotice(() =>
+  [erp.url, erp.dbName, erp.username, erp.password])
+const langflowReady = () => !!langflow.baseUrl && !!langflow.flowId
+const erpReady = () => !!erp.url && !!erp.username && !!erp.password
+
 const listTenNhomVthh = ref<string[]>([])
 
 const resourceLabels: Record<string, string> = {
@@ -384,6 +394,9 @@ async function loadSettings() {
       astradb.token = settings.astradb_token
     }
 
+    markLangflowSaved(langflowReady())
+    markERPSaved(erpReady())
+
     if (data.private_endpoints && data.private_endpoints.length > 0) {
       privateEndpoints.value = privateEndpoints.value.map(ep => {
         const dbEp = data.private_endpoints.find((d: any) => d.resource === ep.resource)
@@ -427,14 +440,20 @@ async function save(panel: 'langflow' | 'memory' | 'prompts', prompt?: Record<st
   const connection = !isOwner.value || panel === 'prompts' ? {} : panel === 'langflow'
     ? { langflow_base_url: langflow.baseUrl, langflow_token: langflow.token }
     : { astradb_api_endpoint: astradb.apiEndpoint, astradb_token: astradb.token }
+  const request = panel === 'langflow' ? startLangflow() : null
+  const ready = langflowReady()
   try {
     await api.patch(`/tenants/${tenantId.value}/settings/ai-engines`, { ...changes, ...connection })
-    showSnack(t('success'), 'success')
+    if (request) {
+      markLangflowSaved(ready, request.submitted)
+      request.saved()
+    } else showSnack(panel === 'memory' ? t('conn_notice_saved', { name: 'Astra DB' }) : t('success'), 'success')
     void healthCard.value?.run?.()
     return true
   } catch (err: any) {
     const message = err.response?.data?.error || t('error')
     if (panel === 'prompts') promptError.value = message
+    else if (request) request.saveFailed(err.response?.data?.message || err.response?.data?.error)
     else showSnack(message, 'error')
     return false
   } finally {
@@ -443,11 +462,12 @@ async function save(panel: 'langflow' | 'memory' | 'prompts', prompt?: Record<st
 }
 
 async function testConnection() {
-  if (!langflow.baseUrl || !langflow.flowId) {
-    showSnack('Vui lòng nhập Base URL và Flow ID', 'warning')
+  const request = startLangflow()
+  if (!langflowReady()) {
+    request.testFailed(t('conn_need_langflow'))
     return
   }
-  
+
   testing.value = true
   try {
     const { data } = await api.post(`/tenants/${tenantId.value}/settings/ai-engines/test`, {
@@ -456,9 +476,9 @@ async function testConnection() {
       langflow_public_flow_id: langflow.publicFlowId,
       langflow_token: langflow.token,
     })
-    showSnack(data.message || 'Kết nối thành công', 'success')
+    request.passed((data.warnings || []).join(' '))
   } catch (err: any) {
-    showSnack(err.response?.data?.message || err.response?.data?.error || t('error'), 'error')
+    request.testFailed(err.response?.data?.message)
   } finally {
     testing.value = false
   }
@@ -508,6 +528,8 @@ async function saveERP() {
   }
 
   savingERP.value = true
+  const { submitted } = startERP()
+  const ready = erpReady()
   try {
     const privateEndpointsPayload = privateEndpoints.value.map(ep => {
       return {
@@ -536,7 +558,8 @@ async function saveERP() {
       private_product_groups: '',
       private_endpoints: privateEndpointsPayload
     })
-    showSnack(t('success'), 'success')
+    markERPSaved(ready, submitted)
+    showSnack(t('conn_notice_saved', { name: 'Cloudify' }), 'success')
   } catch (err: any) {
     showSnack(err.response?.data?.error || t('error'), 'error')
   } finally {
@@ -545,26 +568,23 @@ async function saveERP() {
 }
 
 async function testERPConnection() {
-  if (!erp.url) {
-    showSnack('Vui lòng nhập URL của Cloudify API', 'warning')
-    return
-  }
-  if (!erp.username) {
-    showSnack('Vui lòng nhập tài khoản Cloudify', 'warning')
+  const request = startERP()
+  if (!erp.url || !erp.username) {
+    request.testFailed(t('conn_need_cloudify'))
     return
   }
 
   testingERP.value = true
   try {
-    const { data } = await api.post(`/tenants/${tenantId.value}/settings/erp/test`, {
+    await api.post(`/tenants/${tenantId.value}/settings/erp/test`, {
       url: erp.url,
       db: erp.dbName,
       username: erp.username,
       password: erp.password,
     })
-    showSnack(data.message || 'Kết nối thành công', 'success')
+    request.passed()
   } catch (err: any) {
-    showSnack(err.response?.data?.message || err.response?.data?.error || t('error'), 'error')
+    request.testFailed(err.response?.data?.message)
   } finally {
     testingERP.value = false
   }

@@ -122,7 +122,13 @@
                   </template>
                 </v-combobox>
 
-                <div class="d-flex flex-wrap ga-2 mt-1">
+                <ConnectionNotice
+                  :notice="providerNotices[option.value].notice"
+                  :name="providerNames[option.value]"
+                  :save-label="$t(saveProviderLabel(option.value))"
+                  class="mb-3"
+                />
+                <div class="d-flex flex-wrap align-center ga-2 mt-1">
                   <v-btn
                     color="primary"
                     variant="tonal"
@@ -131,15 +137,19 @@
                     v-if="canEditProviderCredentials"
                     :data-testid="`ai-save-${option.value}`"
                     @click="saveProvider(option.value)"
-                  >{{ $t(option.value === '9router' ? 'nine_router_save_connection' : option.value === 'openrouter' ? 'openrouter_save_connection' : 'save_ai_provider_credentials') }}</v-btn>
+                  >{{ $t(saveProviderLabel(option.value)) }}</v-btn>
                   <v-btn
                     variant="outlined"
                     :loading="drafts[option.value].testing"
                     v-if="canEditProviderCredentials"
-                    :disabled="!canEditProviderCredentials || drafts[option.value].saving"
+                    :disabled="!canEditProviderCredentials || drafts[option.value].saving || (option.value === '9router' && !nineRouterDraftMatchesSaved)"
                     :data-testid="`ai-test-${option.value}`"
                     @click="testProvider(option.value)"
                   >{{ $t(option.value === '9router' ? 'ai_test_token' : option.value === 'openrouter' ? 'openrouter_test_model' : 'test_api_key') }}</v-btn>
+                  <span
+                    v-if="option.value === '9router' && canEditProviderCredentials && providerNotices['9router'].dirty"
+                    class="text-caption text-medium-emphasis" role="status"
+                  >{{ $t('conn_save_before_test') }}</span>
                 </div>
               </v-expansion-panel-text>
             </v-expansion-panel>
@@ -331,6 +341,8 @@ import {
   providerOptions,
   useAIModelCatalog,
 } from '../composables/aiModelCatalog'
+import { useConnectionNotice } from '../composables/connectionNotice'
+import ConnectionNotice from '../components/ConnectionNotice.vue'
 
 const SePaySettings = defineAsyncComponent(() => import('../components/settings/SePaySettings.vue'))
 const DeliveryGeographySettings = defineAsyncComponent(() => import('../components/settings/DeliveryGeographySettings.vue'))
@@ -393,6 +405,17 @@ const creds = reactive(parseProviderCredentials({}))
 const drafts = reactive(Object.fromEntries(providerOptions.map(({ value }) => [value, {
   apiKey: '', baseUrl: '', model: value === 'openrouter' ? creds.openRouterModel : '', customUrl: false, showKey: false, saving: false, testing: false,
 }])) as Record<AIProvider, ProviderDraft>)
+// reactive() unwraps each provider's notice and dirty refs for the template.
+const providerNotices = reactive(Object.fromEntries(providerOptions.map(({ value }) => [value,
+  useConnectionNotice(() => [drafts[value].apiKey, draftBaseURL(value), value === 'openrouter' ? drafts[value].model : '']),
+])) as Record<AIProvider, ReturnType<typeof useConnectionNotice>>)
+const providerNames: Record<AIProvider, string> = { claude: 'Claude', gemini: 'Gemini', openai: 'OpenAI', openrouter: 'OpenRouter', '9router': '9router' }
+
+function saveProviderLabel(provider: AIProvider) {
+  if (provider === '9router') return 'nine_router_save_connection'
+  return provider === 'openrouter' ? 'openrouter_save_connection' : 'save_ai_provider_credentials'
+}
+
 const openProviders = ref<AIProvider[]>([])
 const openRouterModelItems = computed(() => {
   const items = openRouterOptions(catalog.openRouter)
@@ -429,6 +452,7 @@ function resetDraft(provider: AIProvider) {
   draft.baseUrl = creds.baseURLs[provider] || ''
   draft.customUrl = !!draft.baseUrl
   if (provider === 'openrouter') draft.model = creds.openRouterModel
+  providerNotices[provider].markSaved(!!draft.apiKey)
 }
 
 const sameURL = (a: string, b: string) => a.trim().replace(/\/+$/, '') === b.trim().replace(/\/+$/, '')
@@ -437,31 +461,34 @@ const nineRouterDraftMatchesSaved = computed(() => hasSavedNineRouter.value &&
   drafts['9router'].apiKey === creds.apiKeys['9router'] &&
   sameURL(drafts['9router'].baseUrl || '', creds.baseURLs['9router'] || ''))
 
-function failureText(err: any) {
+function failureDetail(err: any): string | undefined {
   const failure = err.response?.data
-  return ['invalid_base_url', '9router_endpoint_changed', 'invalid_ai_configuration', 'api_test_failed'].includes(failure?.error) && failure?.details
+  return ['invalid_base_url', '9router_endpoint_changed', 'invalid_ai_configuration', 'api_test_failed'].includes(failure?.error)
     ? failure.details
-    : failure?.error || t('error')
+    : undefined
+}
+
+// What is still missing before a provider can be saved or tested.
+function missingProviderInput(provider: AIProvider) {
+  const draft = drafts[provider]
+  if (!draft.apiKey) return t('conn_need_api_key')
+  if ((provider === '9router' || draft.customUrl) && !draftBaseURL(provider)) return t('conn_need_base_url')
+  if (provider === 'openrouter' && !draft.model.trim()) return t('openrouter_model_required')
+  return ''
 }
 
 async function saveProvider(provider: AIProvider) {
   if (!canEditProviderCredentials.value) return
   const draft = drafts[provider]
   const saveTenant = tenantId.value
-  if (!draft.apiKey) {
-    showSnack('Vui lòng nhập API Key', 'error')
+  const request = providerNotices[provider].start()
+  const missing = missingProviderInput(provider)
+  if (missing) {
+    request.saveFailed(missing)
     return
   }
   const baseURL = draftBaseURL(provider)
-  if ((provider === '9router' || draft.customUrl) && !baseURL) {
-    showSnack('Vui lòng nhập Base URL', 'error')
-    return
-  }
   const openRouterModel = provider === 'openrouter' ? draft.model.trim() : undefined
-  if (openRouterModel === '') {
-    showSnack(t('openrouter_model_required'), 'error')
-    return
-  }
   const submitted = { apiKey: draft.apiKey, baseUrl: draft.baseUrl, customUrl: draft.customUrl, model: draft.model }
   draft.saving = true
   try {
@@ -476,23 +503,23 @@ async function saveProvider(provider: AIProvider) {
       ...(!becomeDefault && { credentials_only: true }),
       ...(model !== undefined && { model }),
     })
+    request.saved()
     if (tenantId.value !== saveTenant || !await loadSettings([]) || tenantId.value !== saveTenant) return
     // A new key may see other models: read the list again.
     if (isKeyedProvider(provider) && creds.apiKeys[provider]) loadProviderModels(tenantId.value, provider, true)
     if (draft.apiKey === submitted.apiKey && draft.baseUrl === submitted.baseUrl && draft.customUrl === submitted.customUrl && draft.model === submitted.model) {
       resetDraft(provider)
-    }
-    if (becomeDefault) {
-      showSnack(t('ai_became_default'), 'success')
-      return
+      providerNotices[provider].start().saved(becomeDefault ? t('ai_became_default') : undefined)
+    } else {
+      // Edited while saving: those edits are still to be saved.
+      providerNotices[provider].markSaved(true, request.submitted)
     }
     if (provider === '9router') {
       clearNineRouterModels()
       loadNineRouterModels(tenantId.value, true)
     }
-    showSnack(t('success'), 'success')
   } catch (err: any) {
-    showSnack(failureText(err), 'error')
+    request.saveFailed(failureDetail(err))
   } finally {
     draft.saving = false
   }
@@ -503,44 +530,38 @@ async function saveProvider(provider: AIProvider) {
 async function testProvider(provider: AIProvider) {
   if (!canEditProviderCredentials.value) return
   const draft = drafts[provider]
-  if (!draft.apiKey) {
-    showSnack('Vui lòng nhập API Key', 'error')
+  const request = providerNotices[provider].start()
+  const missing = missingProviderInput(provider)
+  if (missing) {
+    request.testFailed(missing)
     return
   }
   draft.testing = true
   try {
     if (provider === '9router') {
       if (!nineRouterDraftMatchesSaved.value) {
-        showSnack(t('ai_test_token_save_first'), 'error')
+        request.testFailed(t('conn_save_before_test'))
         return
       }
       await loadNineRouterModels(tenantId.value, true)
       if (catalog.nineRouterStatus === 'loaded') {
-        showSnack(t('ai_test_token_ok', { count: catalog.nineRouter.length }), 'success')
+        request.passed(t('nine_router_models_count', { count: catalog.nineRouter.length }))
       } else {
-        showSnack(t('nine_router_models_failed'), 'error')
+        request.testFailed()
       }
       return
     }
     const baseURL = draftBaseURL(provider)
-    if (draft.customUrl && !baseURL) {
-      showSnack('Vui lòng nhập Base URL', 'error')
-      return
-    }
     const model = provider === 'openrouter' ? draft.model.trim() : provider === creds.defaultProvider ? '' : defaultModelByProvider[provider]
-    if (provider === 'openrouter' && !model) {
-      showSnack(t('openrouter_model_required'), 'error')
-      return
-    }
-    const { data } = await api.post(`/tenants/${tenantId.value}/settings/ai/test`, {
+    await api.post(`/tenants/${tenantId.value}/settings/ai/test`, {
       provider,
       api_key: draft.apiKey,
       base_url: baseURL,
       model,
     })
-    showSnack(provider === 'openrouter' ? t('openrouter_test_model_ok', { model }) : `${data.provider}: ${data.message}`, 'success')
+    request.passed()
   } catch (err: any) {
-    showSnack(failureText(err), 'error')
+    request.testFailed(failureDetail(err))
   } finally {
     draft.testing = false
   }

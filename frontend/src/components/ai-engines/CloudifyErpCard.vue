@@ -81,6 +81,7 @@
       >
         {{ t('erp_connection_test') }}
       </v-btn>
+      <ConnectionNotice :notice="notice" name="Cloudify" :save-label="t('save')" class="mt-4" />
     </section>
 
     <v-divider />
@@ -249,6 +250,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import type { ConnectionNotice as ConnectionNoticeState } from '../../composables/connectionNotice'
+import ConnectionNotice from '../ConnectionNotice.vue'
 
 interface ERPSettings {
   url: string
@@ -280,6 +283,7 @@ const props = defineProps<{
   canEdit: boolean
   saving: boolean
   testing: boolean
+  notice: ConnectionNoticeState | null
   resourceLabels: Record<string, string>
   scopeOptions: SelectOption[]
 }>()
