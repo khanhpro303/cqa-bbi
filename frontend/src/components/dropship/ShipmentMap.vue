@@ -40,7 +40,7 @@ import { computed, onBeforeUnmount, onMounted, ref, useSlots, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { shipmentCode, type RoutePoint, type Shipment, type ShipmentEvent, type ShippingCatalog } from './shipping'
 import { arcPath, arcPoint, routePlan, type MapRoute, type MapVehicle } from './trackingMap'
-import { loadVietnamProvinces, mainlandBounds } from './vietnamMap'
+import { loadVietnamProvinces, mainlandBounds } from '../geo/vietnamMap'
 
 // The tracking map: each route bows from the pickup province to the delivery
 // province, and each parcel rides it as far as its status has reached. It is

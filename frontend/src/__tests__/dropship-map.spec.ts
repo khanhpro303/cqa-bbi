@@ -5,7 +5,7 @@ import ShipmentMap from '../components/dropship/ShipmentMap.vue'
 import type { Shipment } from '../components/dropship/shipping'
 import { catalogFixture } from './dropship-catalog.fixture'
 
-vi.mock('../components/dropship/vietnamMap', () => ({
+vi.mock('../components/geo/vietnamMap', () => ({
   loadVietnamProvinces: () => Promise.reject(new Error('offline')),
   mainlandBounds: [[8.4, 102.1], [23.4, 109.6]],
 }))

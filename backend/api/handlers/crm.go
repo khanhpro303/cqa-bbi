@@ -25,6 +25,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/geo"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/realtime"
 	"gorm.io/gorm"
@@ -1279,12 +1280,14 @@ func ListCloudifyCustomers(cfg *config.Config) gin.HandlerFunc {
 
 		profiles := make([]db.CloudifyCustomerProfile, 0, len(cached))
 		for _, cc := range cached {
+			province := cachedProvince(cc.Province)
 			profiles = append(profiles, db.CloudifyCustomerProfile{
 				CustomerCode: cc.MA,
 				Name:         cc.HO_VA_TEN,
 				Address:      cc.DIA_CHI,
 				Region:       cc.REGION,
-				Province:     cachedProvince(cc.Province),
+				Province:     province,
+				ProvinceCode: cachedProvinceCode(province, cc.ProvinceCode),
 				PhoneNumber:  cc.DIEN_THOAI,
 			})
 		}
@@ -1320,6 +1323,7 @@ func ListCloudifyCustomers(cfg *config.Config) gin.HandlerFunc {
 			Address       string `json:"address"`
 			Region        string `json:"region"`
 			Province      string `json:"province"`
+			ProvinceCode  string `json:"province_code"`
 			CloudifyPhone string `json:"cloudify_phone"`
 			CqaPhone      string `json:"cqa_phone"`
 			ZaloUserID    string `json:"zalo_user_id"`
@@ -1337,6 +1341,7 @@ func ListCloudifyCustomers(cfg *config.Config) gin.HandlerFunc {
 				Address:       p.Address,
 				Region:        p.Region,
 				Province:      p.Province,
+				ProvinceCode:  p.ProvinceCode,
 				CloudifyPhone: p.PhoneNumber,
 			}
 
@@ -2195,4 +2200,16 @@ func cachedProvince(province *string) string {
 		return ""
 	}
 	return *province
+}
+
+// cachedProvinceCode is the national code of a cached province. Rows cached
+// before codes were stored get it from the directory by name.
+func cachedProvinceCode(province, code string) string {
+	if code != "" || province == "" {
+		return code
+	}
+	if known, ok := geo.ProvinceByName(province); ok {
+		return known.CodeString()
+	}
+	return ""
 }
