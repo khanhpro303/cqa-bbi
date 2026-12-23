@@ -111,7 +111,7 @@ func FileState(f models.DriveKnowledgeFile, known []string, maxFileKB int) strin
 		return StateNoTag
 	case !overlaps(f.AccessTags, known):
 		return StateUnknownTag
-	case f.LoadedMD5 == f.MD5 && len(f.LiveTags) == len(f.AccessTags):
+	case f.LoadedMD5 == f.MD5:
 		return StateReady
 	case tooLarge(f, maxFileKB):
 		return StateTooLarge

@@ -45,7 +45,21 @@ func (s *Service) check(ctx context.Context, src *models.DriveKnowledgeSource, c
 		}
 	}
 	if complete {
-		if err := s.applyListing(ctx, src, client); err != nil {
+		err := s.applyListing(ctx, src, client)
+		if errors.Is(err, errTrashed) {
+			// Google confirms the deletion, so unlike an outage it closes the
+			// notes. Without a bookmark the next check lists the folder again,
+			// which brings them back once it is restored.
+			if hideErr := s.guarded(ctx, *src, func(tx *gorm.DB) error {
+				if err := markRemoved(tx, src.TenantID, s.now(), "removed_at IS NULL"); err != nil {
+					return err
+				}
+				return updateSource(tx, src.TenantID, map[string]any{"page_token": ""})
+			}); hideErr != nil {
+				return hideErr
+			}
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -328,18 +342,32 @@ func (s *Service) readTags(ctx context.Context, src models.DriveKnowledgeSource,
 	return group.Wait()
 }
 
+// fetchTags reads the top of a note, and makes sure that it belongs to the
+// version in the ledger: tags of another version could open or close the
+// wrong text.
 func fetchTags(ctx context.Context, client *driveClient, f models.DriveKnowledgeFile) (noteTags, error) {
-	head, err := client.content(ctx, f.FileID, frontMatterHead, maxNoteBytes)
+	data, err := client.content(ctx, f.FileID, frontMatterHead, maxNoteBytes)
 	if err != nil {
 		return noteTags{}, err
 	}
-	front, _, closed := splitFrontMatter(head)
-	if !closed && f.SizeBytes > int64(len(head)) && f.SizeBytes <= maxNoteBytes {
-		whole, err := client.content(ctx, f.FileID, 0, maxNoteBytes)
+	front, _, closed := splitFrontMatter(data)
+	if !closed && f.SizeBytes > int64(len(data)) && f.SizeBytes <= maxNoteBytes {
+		if data, err = client.content(ctx, f.FileID, 0, maxNoteBytes); err != nil {
+			return noteTags{}, err
+		}
+		front, _, closed = splitFrontMatter(data)
+	}
+	version := checksum(data)
+	if f.SizeBytes > int64(len(data)) {
+		// Only a part was read: ask which version it came from.
+		current, err := client.file(ctx, f.FileID)
 		if err != nil {
 			return noteTags{}, err
 		}
-		front, _, closed = splitFrontMatter(whole)
+		version = current.MD5
+	}
+	if version != f.MD5 {
+		return noteTags{}, errVersionChanged
 	}
 	switch {
 	case !closed:
@@ -355,22 +383,21 @@ func fetchTags(ctx context.Context, client *driveClient, f models.DriveKnowledge
 // over the size limit never gets loaded, so its old text is closed.
 func (s *Service) saveTags(ctx context.Context, src models.DriveKnowledgeSource, f models.DriveKnowledgeFile, tags noteTags) error {
 	live := intersect(f.LiveTags, tags.Access)
-	if tooLarge(f, src.MaxFileKB) {
+	switch {
+	case f.LoadedMD5 == f.MD5:
+		// An edit was undone: this very version is still loaded.
+		live = tags.Access
+	case tooLarge(f, src.MaxFileKB):
 		live = nil
-	}
-	values := map[string]any{
-		"tags_md5": f.MD5, "access_tags": models.KnowledgeTagList(tags.Access), "topic_tags": models.KnowledgeTagList(tags.Topics),
-		"tag_error": tags.Err, "live_tags": models.KnowledgeTagList(live),
-		"error": "", "retry_at": nil, "retry_count": 0,
-	}
-	if f.LoadedMD5 == f.MD5 && len(live) != len(tags.Access) {
-		// An edit was undone after its tags had closed the note: load the
-		// same version once more to open it again.
-		values["index_key"] = ""
 	}
 	return s.guarded(ctx, src, func(tx *gorm.DB) error {
 		return tx.Model(&models.DriveKnowledgeFile{}).
-			Where("tenant_id = ? AND file_id = ? AND md5 = ?", f.TenantID, f.FileID, f.MD5).Updates(values).Error
+			Where("tenant_id = ? AND file_id = ? AND md5 = ?", f.TenantID, f.FileID, f.MD5).
+			Updates(map[string]any{
+				"tags_md5": f.MD5, "access_tags": models.KnowledgeTagList(tags.Access), "topic_tags": models.KnowledgeTagList(tags.Topics),
+				"tag_error": tags.Err, "live_tags": models.KnowledgeTagList(live),
+				"error": "", "retry_at": nil, "retry_count": 0,
+			}).Error
 	})
 }
 

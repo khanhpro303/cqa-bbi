@@ -107,13 +107,16 @@ type DriveKnowledgeFile struct {
 	// LoadedMD5 and Version identify the loaded content and its chunk set.
 	// IndexKey names the vector store and embedding model it was loaded for;
 	// another store or model loads the note again.
-	LoadedMD5  string     `gorm:"column:loaded_md5;type:char(32);not null;default:''" json:"-"`
-	Version    string     `gorm:"type:char(36);not null;default:''" json:"-"`
-	IndexKey   string     `gorm:"type:char(16);not null;default:''" json:"-"`
-	Title      string     `gorm:"type:varchar(255);not null;default:''" json:"title"`
-	CharCount  int        `gorm:"not null;default:0" json:"char_count"`
-	ChunkCount int        `gorm:"not null;default:0" json:"chunk_count"`
-	LoadedAt   *time.Time `json:"loaded_at"`
+	LoadedMD5 string `gorm:"column:loaded_md5;type:char(32);not null;default:''" json:"-"`
+	Version   string `gorm:"type:char(36);not null;default:''" json:"-"`
+	IndexKey  string `gorm:"type:char(16);not null;default:''" json:"-"`
+	// AttemptVersion is the chunk set of a load that did not finish. It is
+	// kept until the next one, which reuses its embeddings.
+	AttemptVersion string     `gorm:"type:char(36);not null;default:''" json:"-"`
+	Title          string     `gorm:"type:varchar(255);not null;default:''" json:"title"`
+	CharCount      int        `gorm:"not null;default:0" json:"char_count"`
+	ChunkCount     int        `gorm:"not null;default:0" json:"chunk_count"`
+	LoadedAt       *time.Time `json:"loaded_at"`
 
 	Error      string     `gorm:"type:varchar(60);not null;default:''" json:"error"`
 	RetryAt    *time.Time `json:"-"`

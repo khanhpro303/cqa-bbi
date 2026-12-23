@@ -65,6 +65,10 @@ như** cho xem trước danh sách file của từng nhóm người đọc.
   7 ngày.
 - Google báo lỗi hoặc mất mạng: giữ nguyên dữ liệu, hiện lý do trên tab, tự thử lại.
   Đây không phải là xoá. Muốn ẩn hết ngay thì bấm **Ngắt kết nối**.
+- Bỏ cả thư mục gốc vào thùng rác, hoặc đổi sang thư mục khác: ghi chú của thư mục
+  cũ bị ẩn ngay ở lần soát.
+- **Cỡ file tối đa** là giới hạn cho việc nạp, không phải quyền đọc: giảm số này thì
+  ghi chú đã nạp vẫn dùng được cho tới khi file đổi.
 
 ## Lưu trữ
 

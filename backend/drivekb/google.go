@@ -58,6 +58,8 @@ var (
 	errNotFound = errors.New("drive file not found")
 	// errBadRequest is how Google answers a page token it no longer accepts.
 	errBadRequest = errors.New("drive rejected the request")
+	// errTrashed is a root folder that someone moved to the trash.
+	errTrashed = errors.New("the folder is in the trash")
 )
 
 const (
@@ -293,12 +295,20 @@ func (c *driveClient) getJSON(ctx context.Context, path string, query url.Values
 	return nil
 }
 
+// file reads the current metadata of a file or folder.
+func (c *driveClient) file(ctx context.Context, id string) (f driveFile, err error) {
+	err = c.getJSON(ctx, "/files/"+url.PathEscape(id), url.Values{"fields": {fileFields}, "supportsAllDrives": {"true"}}, &f)
+	return f, err
+}
+
 // folder reads the root folder and checks that it is one.
 func (c *driveClient) folder(ctx context.Context, id string) (driveFile, error) {
-	var f driveFile
-	err := c.getJSON(ctx, "/files/"+url.PathEscape(id), url.Values{"fields": {fileFields}, "supportsAllDrives": {"true"}}, &f)
-	if errors.Is(err, errNotFound) || (err == nil && (!f.isFolder() || f.Trashed)) {
+	f, err := c.file(ctx, id)
+	switch {
+	case errors.Is(err, errNotFound), err == nil && !f.isFolder():
 		return f, coded(ErrFolder, errors.New("not a folder shared with the service account"))
+	case err == nil && f.Trashed:
+		return f, coded(ErrFolder, errTrashed)
 	}
 	return f, err
 }

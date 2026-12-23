@@ -16,6 +16,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/drivekb"
 	"github.com/vietbui/chat-quality-agent/knowledge"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -61,8 +62,11 @@ func (h *DriveKnowledge) Get(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
 		return
 	}
-	files, err := driveNotes(c)
-	if err != nil {
+	// This runs again every few seconds while a sync works: only what the
+	// states and counts need.
+	var files []models.DriveKnowledgeFile
+	if err := driveNotes(c).Select("md5", "tags_md5", "loaded_md5", "tag_error", "access_tags", "size_bytes", "error", "loaded_at").
+		Find(&files).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
 		return
 	}
@@ -99,13 +103,10 @@ func (h *DriveKnowledge) Get(c *gin.Context) {
 	})
 }
 
-// driveNotes returns the ledger rows of notes that are still in the folder.
-func driveNotes(c *gin.Context) ([]models.DriveKnowledgeFile, error) {
-	var files []models.DriveKnowledgeFile
-	err := db.DB.WithContext(c.Request.Context()).
-		Where("tenant_id = ? AND is_folder = ? AND removed_at IS NULL", middleware.GetTenantID(c), false).
-		Order("path, file_id").Find(&files).Error
-	return files, err
+// driveNotes selects the ledger rows of notes that are still in the folder.
+func driveNotes(c *gin.Context) *gorm.DB {
+	return db.DB.WithContext(c.Request.Context()).
+		Where("tenant_id = ? AND is_folder = ? AND removed_at IS NULL", middleware.GetTenantID(c), false)
 }
 
 // driveDepartments lists the departments set on the Users page, by their
@@ -252,8 +253,8 @@ func (h *DriveKnowledge) Files(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_reader"})
 		return
 	}
-	files, err := driveNotes(c)
-	if err != nil {
+	var files []models.DriveKnowledgeFile
+	if err := driveNotes(c).Order("path, file_id").Find(&files).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
 		return
 	}

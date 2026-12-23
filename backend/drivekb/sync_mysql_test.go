@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/chatmemory"
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -178,6 +179,9 @@ func (m *memIndex) Query(context.Context, []float32, map[string]string, int) ([]
 func (m *memIndex) Delete(_ context.Context, ids []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.fail {
+		return errors.New("store down")
+	}
 	for _, id := range ids {
 		delete(m.docs, id)
 	}
@@ -449,14 +453,72 @@ func TestSyncTagChangesMySQL(t *testing.T) {
 	// it opens again with the next load.
 	h.drive.note(id, testRoot, "Giá.md", tagged("quyen/kho-van", "Giá cho cả hai"))
 	h.hourLater()
-	h.wantReadable(id, "kho-van", false)
-	if got := FileState(h.file(id), []string{"kho-van"}, 1024); got != StateWaiting {
-		t.Fatalf("state = %s", got)
-	}
-	h.syncNow()
 	h.wantReadable(id, "kho-van", true)
-	if h.embeds != 2 {
-		t.Fatal("an undone edit was embedded again")
+}
+
+func TestTagsMustComeFromTheListedVersionMySQL(t *testing.T) {
+	h := newHarness(t)
+	h.right("noi-bo", models.AccessInternal)
+	h.syncNow()
+	for id, body := range map[string]string{"noteshort00001": "Nội quy", "notelong000001": strings.Repeat("Nội quy dài. ", 2000)} {
+		h.drive.note(id, testRoot, id+".md", tagged("quyen/noi-bo", body))
+		listed := *h.drive.files[id]
+		// Edited after Google listed it: the top now shows other tags.
+		h.drive.note(id, testRoot, id+".md", tagged("quyen/khach-hang", body))
+		h.drive.changes = append(h.drive.changes, driveChange{FileID: id, File: &listed})
+		h.hourLater()
+		if f := h.file(id); f.TagsMD5 != "" || f.Error != ErrChanged || len(f.AccessTags) != 0 {
+			t.Fatalf("%s: tags of another version were saved: %+v", id, f)
+		}
+		// The edit is undone, so Google names the same version again.
+		h.drive.note(id, testRoot, id+".md", tagged("quyen/noi-bo", body))
+		h.hourLater()
+		h.syncNow()
+		h.wantReadable(id, "noi-bo", true)
+	}
+}
+
+func TestLongNoteContinuesAfterAFailureMySQL(t *testing.T) {
+	h := newHarness(t)
+	h.right("noi-bo", models.AccessInternal)
+	id := "notelong000001"
+	var body strings.Builder
+	for i := range 3 * passageBatch {
+		fmt.Fprintf(&body, "# Mục %d\n%s\n\n", i, strings.Repeat(fmt.Sprintf("Quy định số %d. ", i), 60))
+	}
+	h.drive.note(id, testRoot, "A.md", tagged("quyen/noi-bo", body.String()))
+	want := len(splitPassages(strings.TrimSpace(body.String())))
+	if want <= 2*passageBatch {
+		t.Fatalf("the note is too short for this test: %d passages", want)
+	}
+	embed := h.svc.embed
+	h.svc.embed = func(ctx context.Context, tenantID, text string) ([]float32, error) {
+		if h.embeds == passageBatch+5 {
+			return nil, errors.New("embedding service down")
+		}
+		return embed(ctx, tenantID, text)
+	}
+	h.clock = h.clock.Add(time.Minute)
+	if err := h.svc.RequestSync(context.Background(), h.tenant); err != nil {
+		t.Fatal(err)
+	}
+	h.tick()
+	if f := h.file(id); f.Error != ErrEmbedding || f.Version != "" {
+		t.Fatalf("error=%q version=%q", f.Error, f.Version)
+	}
+	h.wantReadable(id, "noi-bo", false)
+
+	h.svc.embed, h.embeds = embed, 0
+	h.clock = h.clock.Add(10 * time.Minute)
+	h.syncNow()
+	h.wantReadable(id, "noi-bo", true)
+	if h.embeds != want-passageBatch {
+		t.Fatalf("embedded %d passages again, want only the %d missing ones", h.embeds, want-passageBatch)
+	}
+	var chunks int64
+	db.DB.Model(&models.DriveKnowledgeChunk{}).Where("tenant_id = ?", h.tenant).Count(&chunks)
+	if f := h.file(id); int(chunks) != want || len(h.index.docs) != want || f.ChunkCount != want || f.AttemptVersion != "" {
+		t.Fatalf("chunks=%d vectors=%d, want %d of one version", chunks, len(h.index.docs), want)
 	}
 }
 
@@ -502,9 +564,17 @@ func TestSyncDeleteRestoreAndPurgeMySQL(t *testing.T) {
 	if src := h.source(); src.Enabled || len(src.CredentialsEncrypted) != 0 {
 		t.Fatalf("source after disconnect: %+v", src)
 	}
+	// A purge that is interrupted is taken up again.
+	h.index.fail = true
 	h.clock = h.clock.Add(purgeAfter + time.Hour)
 	h.tick()
-	if len(h.index.docs) != 0 {
+	if len(h.index.docs) == 0 {
+		t.Fatal("the store was down")
+	}
+	h.index.fail = false
+	h.tick()
+	db.DB.Model(&models.DriveKnowledgeChunk{}).Where("tenant_id = ?", h.tenant).Count(&left)
+	if len(h.index.docs) != 0 || left != 0 {
 		t.Fatal("a disconnected folder must still be purged")
 	}
 }
@@ -633,6 +703,46 @@ func TestAnotherFolderClosesTheOldNotesAtOnceMySQL(t *testing.T) {
 	h.wantReadable("noteb000000001", "noi-bo", true)
 	if h.embeds != embeds || h.text("noteb000000001") != "Quy trình" {
 		t.Fatalf("the shared note was loaded again: %d embeddings", h.embeds-embeds)
+	}
+}
+
+func TestTrashedRootClosesItsNotesMySQL(t *testing.T) {
+	h := newHarness(t)
+	h.right("noi-bo", models.AccessInternal)
+	id := "notea000000001"
+	h.drive.note(id, testRoot, "A.md", tagged("quyen/noi-bo", "Nội quy"))
+	h.syncNow()
+	trash := func(trashed bool) {
+		h.drive.files[testRoot].Trashed = trashed
+		h.drive.touch(testRoot)
+	}
+	trash(true)
+	h.hourLater()
+	h.wantReadable(id, "noi-bo", false)
+	if src := h.source(); src.Error != ErrFolder {
+		t.Fatalf("error = %q", src.Error)
+	}
+	trash(false)
+	h.hourLater()
+	h.wantReadable(id, "noi-bo", true)
+	if h.embeds != 1 {
+		t.Fatal("a restored folder was loaded again")
+	}
+}
+
+func TestIndexKeyNamesTheDatabase(t *testing.T) {
+	key := func(change func(*config.Config)) string {
+		cfg := &config.Config{AstraDBAPIEndpoint: "https://one.example", AstraDBToken: "t", AstraDBKeyspace: "k"}
+		cfg.ChatMemory.DriveKBAstraCollection = "c"
+		change(cfg)
+		return New(cfg).indexKey
+	}
+	base := key(func(*config.Config) {})
+	if base != key(func(c *config.Config) { c.AstraDBToken = "renewed" }) {
+		t.Fatal("a renewed token is still the same database")
+	}
+	if base == key(func(c *config.Config) { c.AstraDBAPIEndpoint = "https://two.example" }) || base == key(func(c *config.Config) { c.AstraDBKeyspace = "other" }) {
+		t.Fatal("another database must load the notes again")
 	}
 }
 

@@ -34,15 +34,11 @@ func (s Settings) Valid() bool {
 
 // GetSource returns the tenant's source, or nil when none was ever set.
 func GetSource(ctx context.Context, tenantID string) (*models.DriveKnowledgeSource, error) {
-	var src models.DriveKnowledgeSource
-	err := db.DB.WithContext(ctx).Take(&src, "tenant_id = ?", tenantID).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
+	var found []models.DriveKnowledgeSource
+	if err := db.DB.WithContext(ctx).Where("tenant_id = ?", tenantID).Limit(1).Find(&found).Error; err != nil || len(found) == 0 {
 		return nil, err
 	}
-	return &src, nil
+	return &found[0], nil
 }
 
 // Connect checks the folder with Google and saves it. Empty credentials keep

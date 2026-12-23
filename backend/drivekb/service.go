@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -67,9 +68,14 @@ type Service struct {
 func New(cfg *config.Config) *Service {
 	mc := cfg.ChatMemory
 	index := chatmemory.NewNamedVectorIndex(cfg, mc.DriveKBAstraCollection, mc.DriveKBVectorizeIndex)
+	// The store is named by where it is, so that moving to another database
+	// loads the notes again even if the collection keeps its name.
 	store := "none"
-	if index != nil {
-		store = index.Name() + "|" + mc.DriveKBAstraCollection + "|" + mc.DriveKBVectorizeIndex
+	switch x := index.(type) {
+	case *chatmemory.AstraIndex:
+		store = strings.Join([]string{x.Name(), x.Endpoint, x.Keyspace, x.Collection}, "|")
+	case *chatmemory.VectorizeIndex:
+		store = strings.Join([]string{x.Name(), x.AccountID, x.Index}, "|")
 	}
 	model := fmt.Sprintf("%s|%s|%d", mc.EmbeddingBaseURL, mc.EmbeddingModel, mc.EmbeddingDimensions)
 	return newService(index, func(ctx context.Context, tenantID, text string) ([]float32, error) {
@@ -173,9 +179,9 @@ func (s *Service) loadDue(ctx context.Context, src models.DriveKnowledgeSource) 
 	if src.SyncRequestedAt == nil && !s.inLoadWindow(src) {
 		return false
 	}
-	_, found, err := s.nextToLoad(ctx, src)
+	files, err := s.toLoad(ctx, src, 1)
 	// A request with nothing left to load still needs a run to be cleared.
-	return err == nil && (found || src.SyncRequestedAt != nil)
+	return err == nil && (len(files) > 0 || src.SyncRequestedAt != nil)
 }
 
 // runTenant takes the tenant's lease and does everything that is due.
