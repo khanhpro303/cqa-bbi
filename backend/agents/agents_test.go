@@ -289,3 +289,20 @@ func TestTaskToolsAlwaysCanCreateAnArtifact(t *testing.T) {
 		t.Fatalf("create_file = %+v: a task tool every run gets is not ticked", info)
 	}
 }
+
+// The tools a task run may use, on purpose: one more here reaches every
+// agent that has it ticked, so it must work with no chat to ask back in and
+// read nothing wider than what was asked.
+func TestToolsThatServeTasks(t *testing.T) {
+	var got []string
+	for _, tool := range Catalog() {
+		if tool.Tasks && tool.Group != ToolGroupTeamwork {
+			got = append(got, tool.Name)
+		}
+	}
+	want := []string{"search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line", "lookup_incoming_stock",
+		"find_customer", ToolLookupOrder, ToolLookupDelivery, ToolLookupShipment, ToolLookupCustomerDebt, "search_knowledge", ToolReadAgentPlaybook}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("tools serving tasks = %v, want %v", got, want)
+	}
+}

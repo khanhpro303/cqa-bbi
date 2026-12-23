@@ -140,9 +140,9 @@ func handleDeliveryTool(ctx context.Context, tenantID, agentType, permissionToke
 func deliveryCustomerScope(permissions *engine.GroupPermissionContext, requested string) ([]string, string, error) {
 	requested = leadingCustomerCode(strings.TrimSpace(requested))
 	allowed, scope, _ := permissions.IsResourceAllowed("orders")
-	// Personal Zalo staff grants have no assigned-group mapping (as in
-	// ERPQuery): a narrowed private scope reads nothing.
-	if permissions.PersonalZalo && permissions.AgentType == "private" && scope != "all" {
+	// Personal Zalo staff grants and task runs have no assigned-group mapping
+	// (as in ERPQuery): a narrowed private scope reads nothing.
+	if staffScopeUnmapped(permissions) && scope != "all" {
 		allowed = false
 	}
 	if !allowed {

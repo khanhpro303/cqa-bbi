@@ -476,7 +476,8 @@ func ERPMCP(c *gin.Context) {
 			rec := httptest.NewRecorder()
 			query, _ := gin.CreateTestContext(rec)
 			query.Params = c.Params
-			query.Request = c.Request.Clone(c.Request.Context())
+			readCtx, asked := withTaskQuestion(c.Request.Context(), turn.permissions)
+			query.Request = c.Request.Clone(readCtx)
 			if innerERPToken != "" {
 				// The external caller only receives the signed per-turn token.
 				query.Request.Header.Set("X-Agent-Token", innerERPToken)
@@ -486,6 +487,10 @@ func ERPMCP(c *gin.Context) {
 			query.Set(erpMCPToolContextKey, tool.Name)
 			query.Set(recentArrivalLookupIDKey, recentLookupID)
 			ERPQuery(query)
+			if question := asked.text(); question != "" {
+				reply(taskQuestionResult(tool.Name, question))
+				return
+			}
 			if rec.Code >= 500 {
 				reply(erpMCPResult([]byte(`{"error":"erp_data_unavailable","message":"Chưa thể lấy dữ liệu ERP. Vui lòng thử lại sau."}`), true))
 				return

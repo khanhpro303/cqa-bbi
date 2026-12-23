@@ -66,11 +66,31 @@ agent này được chia việc con. Không chọn ai thì agent tự làm hết
 | `create_file` | Tick trong nhóm "Làm việc nhóm" | CSV / Excel / md / txt, tối đa 30 file, 5 MB một file mỗi cây |
 | `find_people` | Tick trong nhóm "Làm việc nhóm" | Tên, email, vai trò của thành viên công ty |
 | `send_email` | Tick trong nhóm "Làm việc nhóm" | Chỉ tới email thành viên công ty, kèm file của cây, gửi sau khi duyệt, qua kênh email ở Cài đặt > Thông báo |
-| Tool ERP / tài liệu có nhãn "Chạy được khi giao việc" | Theo agent | Tra sản phẩm, tồn kho, hàng sắp về, tài liệu, hướng dẫn agent |
+| Tool ERP / tài liệu có nhãn "Chạy được khi giao việc" | Theo agent | Tra sản phẩm, tồn kho, hàng sắp về, đơn hàng, khách hàng, công nợ của một khách, bảng kê giao hàng, vận đơn, tài liệu, hướng dẫn agent |
 
-Tool cần một cuộc chat đã xác minh (đơn hàng, công nợ, đối soát Zalo, việc nội
+Danh sách này là cờ `Tasks` ở `agents/catalog.go` (test `TestToolsThatServeTasks`
+ghim đúng từng tên). Bật cờ cho một tool là mở nó cho mọi agent đang tick tool đó.
+
+Tool cần một cuộc chat đã xác minh (giỏ hàng, tạo đơn, đối soát Zalo, việc nội
 bộ, nhiệm vụ bán hàng...) **không** chạy trong việc giao: server ERP MCP không
 liệt kê và từ chối gọi chúng với token việc giao, kể cả khi token tự ghi thêm.
+Sổ công nợ theo kỳ (`lookup_debt`) cũng không: hỏi một kỳ mà thiếu mã khách sẽ
+trả về sổ của mọi khách.
+
+Tra cứu trong việc giao khác trong chat ở hai điểm:
+
+- **Không có ai để hỏi lại.** Khi chat sẽ hỏi "khách nào?", "mấy ngày?" hay "cả
+  dòng hay một mã?", việc giao không nhắn Zalo và không giữ trạng thái chờ. Agent
+  nhận lỗi `more_detail_needed` kèm câu hỏi và cách gọi lại cho đủ.
+- **Phạm vi hẹp thì không đọc gì.** Quyền "Bot nội bộ" ở đơn hàng, khách hàng,
+  công nợ để khác "tất cả" thì việc giao không biết khách nào được phân cho ai,
+  nên từ chối thay vì trả dữ liệu của mọi khách.
+
+## Chi phí
+
+Mỗi lượt chạy ghi một dòng vào nhật ký chi phí AI với tác vụ `agent_task`, theo
+agent đã chạy và người giao việc, kể cả lượt lỗi. Số này cũng cộng vào ngân sách
+của cây việc.
 
 ## Rào chắn (tab Giao việc → Giới hạn)
 

@@ -249,9 +249,10 @@ func ERPQuery(c *gin.Context) {
 	// Enforce permitted resources & scope. product_variants inherits the
 	// products grant via permissionResource (same cache, finer read).
 	allowed, scopeType, productGroups := permCtx.IsResourceAllowed(permissionResource(req.Resource))
-	// Personal staff grants have no customer or assigned-group mapping. A
-	// restricted private scope must never become an unfiltered customer read.
-	if permCtx.PersonalZalo && permCtx.AgentType == "private" && scopeType != "all" {
+	// Personal staff grants and task runs have no customer or assigned-group
+	// mapping. A restricted private scope must never become an unfiltered
+	// customer read.
+	if staffScopeUnmapped(permCtx) && scopeType != "all" {
 		switch req.Resource {
 		case "orders", "customers", "debt":
 			allowed = false
@@ -4455,6 +4456,10 @@ func recordPromptDelivery(ctx context.Context, permCtx *engine.GroupPermissionCo
 		captureConsoleMessage(ctx, permCtx, text)
 		return
 	}
+	if permCtx != nil && permCtx.AgentTaskID != "" {
+		noteTaskQuestion(ctx, text)
+		return
+	}
 	if permCtx == nil || permCtx.ChannelID == "" || permCtx.ZaloUserID == "" {
 		return
 	}
@@ -4509,7 +4514,7 @@ func resolveZaloGroupID(tenantID string, permCtx *engine.GroupPermissionContext)
 // whoever owns the surface (here, the Agent renders the products list). No-op
 // when the menu is empty or no active OA channel exists.
 func storePendingDisambiguationOptions(ctx context.Context, tenantID string, permCtx *engine.GroupPermissionContext, buttons []channels.ZaloOAButton) {
-	if len(buttons) == 0 || permCtx == nil || permCtx.DryRun {
+	if len(buttons) == 0 || permCtx == nil || permCtx.DryRun || permCtx.AgentTaskID != "" {
 		return
 	}
 	channelID := permCtx.ChannelID
@@ -4548,6 +4553,11 @@ func loadZaloOAAdapterFor(tenantID string, permCtx *engine.GroupPermissionContex
 		// recordPromptDelivery instead.
 		return nil, nil, errConsoleNoSend
 	}
+	if permCtx != nil && permCtx.AgentTaskID != "" {
+		// Its token names no channel: without this it would be taken for an
+		// old token and fall back to the tenant's first OA.
+		return nil, nil, errTaskNoChat
+	}
 	if permCtx != nil && permCtx.PersonalZalo {
 		return nil, nil, errPersonalZaloPromptDeferred
 	}
@@ -4568,6 +4578,12 @@ func loadZaloOAAdapterFor(tenantID string, permCtx *engine.GroupPermissionContex
 		return nil, &ch, fmt.Errorf("invalid credentials json: %w", err)
 	}
 	return zalotoken.NewAdapter(ch.ID, zaloCreds, cfg.EncryptionKey), &ch, nil
+}
+
+// staffScopeUnmapped reports a staff grant that carries no customer or
+// assigned-group mapping: only the scope "all" can be read with it.
+func staffScopeUnmapped(p *engine.GroupPermissionContext) bool {
+	return p.AgentType == agents.TierPrivate && (p.PersonalZalo || p.AgentTaskID != "")
 }
 
 func erpCustomerStateKey(tenantID string, permCtx *engine.GroupPermissionContext) (string, error) {

@@ -93,11 +93,27 @@ func AgentTaskExec(cfg *config.Config) agenttask.Exec {
 			Input: turn.Input, SystemPrompt: turn.SystemPrompt, PermissionToken: permission,
 			AgentToken: agentTaskERPCredential(permission), Deadline: turn.Deadline,
 		})
-		u := res.Usage
-		cost := (ai.AIResponse{Provider: u.Provider, Model: u.Model, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
-			ReportedCostUSD: u.ReportedCostUSD}).UsageCostUSD()
-		return agenttask.Outcome{Text: res.Text, CostUSD: cost, SessionID: "run:" + agentsession.RunID(t.TenantID, permission)}, err
+		// A failed run is billed too: its model calls were made.
+		usage := ai.AIResponse{Provider: res.Usage.Provider, Model: res.Usage.Model, InputTokens: res.Usage.InputTokens,
+			OutputTokens: res.Usage.OutputTokens, ReportedCostUSD: res.Usage.ReportedCostUSD}
+		recordAgentTaskCost(ctx, t, agent.Key, usage)
+		return agenttask.Outcome{Text: res.Text, CostUSD: usage.UsageCostUSD(), SessionID: "run:" + agentsession.RunID(t.TenantID, permission)}, err
 	}
+}
+
+// agentTaskCostTask is the cost logs' task of the runs of given tasks.
+const agentTaskCostTask = "agent_task"
+
+// recordAgentTaskCost adds a run to the cost logs under its agent and the
+// person who gave the task. The calls its tools make are logged on their own.
+func recordAgentTaskCost(ctx context.Context, t models.AgentTask, agentKey string, usage ai.AIResponse) {
+	if usage.InputTokens == 0 && usage.OutputTokens == 0 && usage.ReportedCostUSD == nil {
+		return
+	}
+	names := loadAgentTaskUserNames(context.WithoutCancel(ctx), []string{t.CreatedBy})
+	engine.LogAITaskUsage(t.TenantID, agentTaskCostTask, engine.AIUsageScope{
+		SenderExternalID: t.CreatedBy, SenderName: names[t.CreatedBy], AgentType: agents.TierPrivate, AgentKey: agentKey,
+	}, usage.Provider, usage.Model, usage)
 }
 
 // agentTaskGrant is a person's workspace grant, read fresh for a task run.
@@ -212,23 +228,30 @@ func (n agentTaskNames) forViewer(c *gin.Context) agentTaskNames {
 }
 
 func loadAgentTaskNames(ctx context.Context, tenantID string, userIDs []string) agentTaskNames {
-	n := agentTaskNames{agents: map[string]agents.Agent{}, users: map[string]string{}}
+	n := agentTaskNames{agents: map[string]agents.Agent{}, users: loadAgentTaskUserNames(ctx, userIDs)}
 	if list, err := agents.ListAgents(ctx, tenantID); err == nil {
 		for _, a := range list {
 			n.agents[a.ID] = a
 		}
 	}
-	if len(userIDs) > 0 && db.DB != nil {
-		var users []models.User
-		db.DB.WithContext(ctx).Select("id", "name", "email").Where("id IN ?", userIDs).Find(&users)
-		for _, u := range users {
-			n.users[u.ID] = strings.TrimSpace(u.Name)
-			if n.users[u.ID] == "" {
-				n.users[u.ID] = u.Email
-			}
+	return n
+}
+
+// loadAgentTaskUserNames maps people to their name, or their email.
+func loadAgentTaskUserNames(ctx context.Context, userIDs []string) map[string]string {
+	names := map[string]string{}
+	if len(userIDs) == 0 || db.DB == nil {
+		return names
+	}
+	var users []models.User
+	db.DB.WithContext(ctx).Select("id", "name", "email").Where("id IN ?", userIDs).Find(&users)
+	for _, u := range users {
+		names[u.ID] = strings.TrimSpace(u.Name)
+		if names[u.ID] == "" {
+			names[u.ID] = u.Email
 		}
 	}
-	return n
+	return names
 }
 
 func (n agentTaskNames) ref(kind, id string) agentTaskRef {

@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
 
 	"github.com/gin-gonic/gin"
@@ -91,4 +92,58 @@ func handleAgentTaskMCPTool(ctx context.Context, tenantID string, permission *en
 	}
 	res := box.Call(ctx, agenttask.Caller{TenantID: tenantID, TaskID: permission.AgentTaskID, AgentKey: permission.AgentKey}, name, args)
 	return erpMCPResult([]byte(res.Text), res.IsError)
+}
+
+// errTaskNoChat: a task run has no chat, so nothing is sent for it.
+var errTaskNoChat = errors.New("agent task: there is no chat to ask in")
+
+// taskQuestion holds what an ERP read of a task run would have asked in the
+// chat (which customer, the line or one SKU, which days). The agent reads it
+// as the tool's answer and calls again with what was missing.
+type taskQuestion struct{ asked string }
+
+type taskQuestionKey struct{}
+
+// withTaskQuestion collects the questions of the reads made under ctx for a
+// task run; for any other turn it returns ctx as it is, and nil.
+func withTaskQuestion(ctx context.Context, p *engine.GroupPermissionContext) (context.Context, *taskQuestion) {
+	if p == nil || p.AgentTaskID == "" {
+		return ctx, nil
+	}
+	q := &taskQuestion{}
+	return context.WithValue(ctx, taskQuestionKey{}, q), q
+}
+
+func noteTaskQuestion(ctx context.Context, text string) {
+	if q, ok := ctx.Value(taskQuestionKey{}).(*taskQuestion); ok {
+		q.asked = text
+	}
+}
+
+func (q *taskQuestion) text() string {
+	if q == nil {
+		return ""
+	}
+	return q.asked
+}
+
+// taskQuestionNext says how the agent answers a tool's question itself.
+var taskQuestionNext = map[string]string{
+	"inventory_by_sku": "Dòng này có nhiều biến thể. Cần tồn cả dòng: gọi inventory_by_line với line_name là tên dòng chính xác. " +
+		"Cần một biến thể: gọi lại với sku, hoặc với search là tên dòng, exact_web_name=true kèm color, size hoặc brand.",
+	agents.ToolLookupOrder: "Gọi lại với một trong các cách: search là mã đơn; customer_code là mã khách kèm from_date và to_date; " +
+		"search là 'tất cả' kèm from_date và to_date để xem mọi khách trong phạm vi; status_filter=not_dispatched kèm customer_code. " +
+		"Khi câu hỏi liệt kê nhiều mã khách, chọn đúng mã rồi truyền vào customer_code.",
+}
+
+func taskQuestionResult(tool, question string) gin.H {
+	next := taskQuestionNext[tool]
+	if next == "" {
+		next = "Gọi lại công cụ với đủ thông tin."
+	}
+	body, _ := json.Marshal(gin.H{
+		"error": "more_detail_needed", "question": question,
+		"message": "Việc được giao không có cuộc chat nên câu hỏi này chưa gửi cho ai. " + next + " Thiếu thông tin mà không tự tra được thì hỏi người giao việc.",
+	})
+	return erpMCPResult(body, true)
 }
