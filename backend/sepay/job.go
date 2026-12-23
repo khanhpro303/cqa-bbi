@@ -200,10 +200,18 @@ func Spec(database func() *gorm.DB) jobevents.Spec {
 			text := RenderNotice(template, cfg, tx, customers, canReply, ev.Test)
 			return FormatFor(outputType, text)
 		},
-		Sent: func(ctx context.Context, job models.Job, ev jobevents.Event, output notifications.OutputConfig, receipt jobevents.Receipt) {
-			if tx, ok := ev.Data.(models.SePayTransaction); ok {
-				trackMessage(ctx, database(), tx, output, receipt, models.SePayMessageNotice)
+		Sent: func(ctx context.Context, job models.Job, ev jobevents.Event, output notifications.OutputConfig, msg jobevents.Message, receipt jobevents.Receipt) {
+			tx, ok := ev.Data.(models.SePayTransaction)
+			if !ok || output.Type != "zalo" {
+				return
 			}
+			var about messageAbout
+			if ParseConfig(job.RulesConfig).MatchCustomer {
+				about.Shown = shownCustomers(msg.Body, lookupCustomers(ctx, database(), job.TenantID, tx))
+			}
+			trackMessage(ctx, database(), models.SePayNoticeMessage{
+				TenantID: tx.TenantID, TransactionID: tx.ID, Kind: models.SePayMessageNotice, About: about.json(),
+			}, output, receipt)
 		},
 		Load: LoadEvent,
 	}
@@ -259,7 +267,7 @@ func pickCustomers(rows []models.CachedCustomer, indexes []int) []models.CachedC
 	var out []models.CachedCustomer
 	seen := map[string]bool{}
 	for _, i := range indexes {
-		if key := strings.ToLower(strings.TrimSpace(rows[i].MA)); !seen[key] {
+		if key := strings.TrimSpace(rows[i].MA); !seen[key] {
 			seen[key] = true
 			out = append(out, rows[i])
 		}

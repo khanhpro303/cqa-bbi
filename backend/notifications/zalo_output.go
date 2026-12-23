@@ -10,6 +10,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
 )
 
 var errZaloTarget = errors.New("Kênh Zalo hoặc nhóm nhận tin không khả dụng. Kiểm tra kênh, liên kết nhóm và xác nhận nhóm nội bộ.")
@@ -18,29 +19,57 @@ var errZaloTarget = errors.New("Kênh Zalo hoặc nhóm nhận tin không khả 
 // OA outputs retain their CRM IDs. Personal outputs carry the exact thread ID
 // from the account's approved, staff-confirmed directory.
 func zaloTarget(ctx context.Context, tenantID, channelID, groupID string) (models.Channel, models.CRMGroup, error) {
-	var ch models.Channel
-	var g models.CRMGroup
-	if tenantID == "" || channelID == "" || groupID == "" {
-		return ch, g, errZaloTarget
-	}
-	q := db.DB.WithContext(ctx)
-	if err := q.Where("tenant_id = ? AND id = ? AND is_active = ?", tenantID, channelID, true).Take(&ch).Error; err != nil {
-		return ch, g, errZaloTarget
-	}
-	switch ch.ChannelType {
-	case "personal_zalo_import":
-		_, err := personalzaloalerts.ValidateGroup(ctx, ch, groupID, nil)
-		if err != nil {
-			return ch, g, errZaloTarget
-		}
-	case "zalo_oa":
-		if err := q.Where("tenant_id = ? AND id = ?", tenantID, groupID).Take(&g).Error; err != nil || !matchesOAGroup(ch, g) || db.CheckInternalZaloGroup(db.DB.WithContext(ctx), tenantID, g.ZaloGroupID) != nil {
-			return ch, g, errZaloTarget
-		}
-	default:
+	ch, g, err := zaloTargetTx(db.DB.WithContext(ctx), tenantID, channelID, groupID)
+	if err != nil {
 		return ch, g, errZaloTarget
 	}
 	return ch, g, nil
+}
+
+// zaloTargetTx returns errZaloTarget for an output that may not be used, and
+// any other error when that could not be checked.
+func zaloTargetTx(tx *gorm.DB, tenantID, channelID, groupID string) (ch models.Channel, g models.CRMGroup, err error) {
+	if tenantID == "" || channelID == "" || groupID == "" {
+		return ch, g, errZaloTarget
+	}
+	err = tx.Where("tenant_id = ? AND id = ? AND is_active = ?", tenantID, channelID, true).Take(&ch).Error
+	if err == nil {
+		switch ch.ChannelType {
+		case "personal_zalo_import":
+			_, err = personalzaloalerts.ValidateGroupTx(tx, ch, groupID, nil)
+		case "zalo_oa":
+			err = tx.Where("tenant_id = ? AND id = ?", tenantID, groupID).Take(&g).Error
+			if err == nil && !matchesOAGroup(ch, g) {
+				err = errZaloTarget
+			}
+			if err == nil {
+				err = db.CheckInternalZaloGroup(tx, tenantID, g.ZaloGroupID)
+			}
+		default:
+			err = errZaloTarget
+		}
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, personalzaloalerts.ErrGroupUnavailable) || errors.Is(err, db.ErrZaloGroupNotInternal) {
+		err = errZaloTarget
+	}
+	return ch, g, err
+}
+
+// ZaloOutputThread returns the channel and Zalo group id an internal output
+// reaches now, by the rules used to send to it. allowed is false once the
+// channel, the group's approval or its internal status is gone.
+func ZaloOutputThread(tx *gorm.DB, tenantID, channelID, groupID string) (ch models.Channel, threadID string, allowed bool, err error) {
+	ch, g, err := zaloTargetTx(tx, tenantID, channelID, groupID)
+	if errors.Is(err, errZaloTarget) {
+		return ch, "", false, nil
+	}
+	if err != nil {
+		return ch, "", false, err
+	}
+	if ch.ChannelType == "zalo_oa" {
+		return ch, strings.TrimSpace(g.ZaloGroupID), true, nil
+	}
+	return ch, groupID, true, nil
 }
 
 func ValidateZaloOutputs(ctx context.Context, tenantID, raw string) error {

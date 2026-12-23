@@ -79,7 +79,8 @@ func applySePayTransactionFilters(c *gin.Context, query *gorm.DB) (*gorm.DB, err
 		return nil, strconv.ErrSyntax
 	}
 	if value := strings.TrimSpace(c.Query("customer_code")); value != "" {
-		query = query.Where("customer_code = ?", value)
+		// The column's collation ignores accents; full ERP codes do not.
+		query = query.Where("customer_code = ? AND CAST(customer_code AS BINARY) = CAST(? AS BINARY)", value, value)
 	}
 	location, err := time.LoadLocation("Asia/Ho_Chi_Minh")
 	if err != nil {
@@ -206,7 +207,7 @@ func SetSePayTransactionCustomer(c *gin.Context) {
 		name = user.Name
 	}
 	before, after, err := sepay.SetCustomer(ctx, db.DB, tenantID, c.Param("txId"),
-		sepay.CustomerChoice{Code: *req.Code, Source: sepay.CustomerFromManual, By: name, Ref: userID}, time.Now())
+		sepay.CustomerChoice{Code: *req.Code, Source: sepay.CustomerFromManual, By: name, Ref: userID, At: time.Now()})
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "Không tìm thấy giao dịch."})

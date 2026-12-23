@@ -71,14 +71,19 @@ gửi lại, nhật ký và realtime là dùng chung. SePay là loại đầu ti
 3. Mã trùng nhiều khách (mã chính và mã ký gửi) hoặc không tìm thấy: bot hỏi lại, chưa ghi gì.
 4. Một tin có thể xác nhận nhiều giao dịch, mỗi dòng một số tiền và một mã. AI ghép theo số tiền với các giao dịch
    đã báo trong nhóm đó 3 ngày gần nhất (tối đa 20).
-5. Ghi nhầm thì trả lời lại tin báo, hoặc trả lời tin bot vừa ghi nhận. Lần xác nhận sau cùng được giữ, lịch sử nằm trong nhật ký hoạt động.
+   Tin được ghi trọn vẹn hoặc không ghi gì: AI lỗi giữa chừng thì chưa giao dịch nào được lưu.
+5. Bot hỏi lại thì trả lời ngay câu hỏi đó, chỉ cần viết ngắn như "mã chính".
+6. Ghi nhầm thì trả lời lại tin báo, hoặc trả lời tin bot vừa ghi nhận. Tin **gửi** sau cùng được giữ, kể cả khi tin cũ
+   được đọc trễ hơn. Lịch sử nằm trong nhật ký hoạt động.
 
 Điều kiện:
 
 - Người trả lời phải là nhân viên đã liên kết trên đúng kênh Zalo đó. Tin của người khác bị bỏ qua.
-- Nhóm phải là nhóm nội bộ, không gắn khách. Không cần bật tự động trả lời.
+- Nhóm phải đủ điều kiện nhận thông báo nội bộ như lúc gửi tin báo: không gắn khách, với Zalo cá nhân thì còn được duyệt và xác nhận.
+  Quyền của nhóm và nhân viên được kiểm tra lại ngay trước khi lưu. Không cần bật tự động trả lời.
 - Phải bấm **Trả lời** vào tin của bot. Tin nhắn thường trong nhóm không được đọc. Tin báo gửi trước bản cập nhật này cũng không đọc được.
 - Tài khoản Zalo đang chạy bot không tự xác nhận được, vì tin của chính bot không được đọc.
+- App khởi động lại khi đang đọc tin: tin được đọc lại sau khoảng 2 phút.
 - AI lỗi: bot nói rõ là chưa đọc xong để nhân viên gửi lại hoặc chọn khách trong nhật ký.
 
 Cách khác: **Báo cáo vận hành → Nhật ký thu chi**, bấm **Gắn khách**, **Xác nhận** hoặc **Sửa** ở từng giao dịch
@@ -97,6 +102,7 @@ Khách của giao dịch nằm ngay trên `sepay_transactions`:
 | `customer_confirmed_at`, `customer_confirmed_by`, `customer_confirmed_ref` | Lúc xác nhận, tên và định danh người xác nhận |
 | `customer_source` | `staff_reply` (trả lời trong nhóm) hoặc `manual` (chọn trong nhật ký) |
 | `customer_message_id` | Tin Zalo đã xác nhận |
+| `customer_decided_at` | Lúc người đó quyết định, kể cả khi bỏ khách. Dùng để tin cũ không đè tin mới |
 | `suggested_customer_code`, `suggested_customer_name` | Khách đoán từ mã trong giao dịch. Chỉ là gợi ý |
 
 Quy tắc cho luồng làm sau:
@@ -104,7 +110,8 @@ Quy tắc cho luồng làm sau:
 - Tính tiền của khách **chỉ dùng** `customer_code` với `customer_confirmed_at IS NOT NULL`. Không cộng tiền theo cột `suggested_*`.
 - Index `(tenant_id, customer_code, transaction_date)` phục vụ câu hỏi "khách X đã chuyển bao nhiêu từ ngày A đến ngày B".
   Qua API: `GET /ops-reports/sepay/transactions?customer_code=...&from=...&to=...` trả giao dịch và tổng thu, chi.
-- Ghi khách luôn qua `sepay.SetCustomer`: hàm này kiểm tra mã với ERP và giữ các cột khớp nhau.
+- So sánh mã KH trong SQL phải đúng từng ký tự (`CAST(... AS BINARY)`): MySQL coi `S100 - Hà` và `S100 - Hạ` là một.
+- Ghi khách luôn qua `sepay.SetCustomer`: hàm này kiểm tra mã với ERP, giữ các cột khớp nhau và từ chối quyết định cũ hơn.
 - Khách có thể đổi sau khi xác nhận, nên đọc lại khi tính, đừng sao chép ra bảng khác.
 
 ## Cấu hình trên my.sepay.vn

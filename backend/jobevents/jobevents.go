@@ -67,7 +67,7 @@ type Spec struct {
 	// Render builds the notice for an output type ("zalo", "telegram", "email").
 	Render func(ctx context.Context, job models.Job, ev Event, outputType string) Message
 	// Sent, when set, is told of every real notice that reached an output.
-	Sent func(ctx context.Context, job models.Job, ev Event, output notifications.OutputConfig, receipt Receipt)
+	Sent func(ctx context.Context, job models.Job, ev Event, output notifications.OutputConfig, msg Message, receipt Receipt)
 	// Load rebuilds an event from its key, for a manual resend.
 	Load func(ctx context.Context, database *gorm.DB, tenantID, key string) (Event, error)
 }
@@ -268,7 +268,7 @@ func (d *Dispatcher) sendTo(ctx context.Context, spec Spec, job models.Job, ev E
 		} else {
 			outcome.Sent++
 			if spec.Sent != nil {
-				spec.Sent(context.WithoutCancel(ctx), job, ev, output, receipt)
+				spec.Sent(context.WithoutCancel(ctx), job, ev, output, msg, receipt)
 			}
 		}
 		if d.Log != nil {

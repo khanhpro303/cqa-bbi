@@ -617,7 +617,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if !payload.CollectedTurn { // its messages were already seen one by one
 				answer, handled, err := sepay.CaptureStaffReply(ctx, db.DB, cfg, sepay.StaffReply{
 					Channel: *matchedChannel, ThreadID: groupID, SenderID: senderID,
-					MessageID: payload.Message.MsgID, QuotedID: payload.Message.QuoteMsgID, Text: payload.Message.Text,
+					MessageID: firstNonBlank(payload.Message.MsgID, payload.Message.AlternateID),
+					QuotedID:  payload.Message.QuoteMsgID, Text: payload.Message.Text,
+					SentAt: webhookTime(payload.Timestamp),
 				})
 				if err != nil {
 					return fmt.Errorf("read reply to a transfer notice: %w", err)

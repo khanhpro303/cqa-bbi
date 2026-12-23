@@ -39,6 +39,9 @@ type SePayTransaction struct {
 	// (engine.ZaloStaffID) for a reply, a CQA user id for a manual choice.
 	CustomerConfirmedRef string `gorm:"type:varchar(100);not null;default:''" json:"-"`
 	CustomerMessageID    string `gorm:"type:varchar(255);not null;default:''" json:"-"` // the Zalo reply it came from
+	// CustomerDecidedAt is when the person last decided, taking the customer
+	// off included: the time their message was sent, not when it was read.
+	CustomerDecidedAt *time.Time `json:"-"`
 	// SuggestedCustomerCode is the only customer whose code the transfer
 	// carries, found when it arrived. A guess, not a confirmation.
 	SuggestedCustomerCode string `gorm:"type:varchar(100);not null;default:''" json:"suggested_customer_code"`
@@ -66,10 +69,21 @@ type SePayNoticeMessage struct {
 	OutputGroupID string `gorm:"type:varchar(100);not null" json:"-"`                                               // the job output's group_id
 	// MessageID is nil when Zalo did not return one; the row then only says
 	// that the group was told about the transaction.
-	MessageID *string   `gorm:"type:varchar(255);uniqueIndex:idx_sepay_msg,priority:2" json:"message_id"`
-	Kind      string    `gorm:"type:varchar(20);not null" json:"kind"`
-	SenderID  string    `gorm:"type:varchar(100);not null;default:''" json:"sender_id"`
-	Body      string    `gorm:"type:text" json:"body"` // staff replies only
+	MessageID *string `gorm:"type:varchar(255);uniqueIndex:idx_sepay_msg,priority:2" json:"message_id"`
+	Kind      string  `gorm:"type:varchar(20);not null" json:"kind"`
+	SenderID  string  `gorm:"type:varchar(100);not null;default:''" json:"sender_id"`
+	Body      string  `gorm:"type:text" json:"body"` // replies and answers; a notice's text holds the memo, so it is not kept
+	// ParentID is the row this message responds to: the quoted message for a
+	// reply, the reply for an answer.
+	ParentID string `gorm:"type:char(36);not null;default:''" json:"-"`
+	// About is what the message says, as JSON (sepay.messageAbout).
+	About string `gorm:"type:text" json:"-"`
+	// A reply being read holds LeaseUntil; it is nil once the reply is dealt
+	// with. A lease that ran out was abandoned (the app stopped) and the reply
+	// is read again, at most a few times (Attempts).
+	LeaseUntil *time.Time `gorm:"index" json:"-"`
+	Attempts   int        `gorm:"not null;default:0" json:"-"`
+	// CreatedAt of a reply is when the staff member sent it.
 	CreatedAt time.Time `gorm:"not null;index:idx_sepay_msg_thread,priority:3" json:"created_at"`
 }
 

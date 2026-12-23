@@ -102,7 +102,7 @@ func testSePayStaffReply(t *testing.T, surface string) {
 		t.Fatal(err)
 	}
 	channel := models.Channel{ID: pkg.NewUUID(), TenantID: tenant, Name: "Bot", ChannelType: surface, ExternalID: account,
-		IsActive: true, Metadata: "{}", CredentialsEncrypted: encrypted}
+		IsActive: true, Metadata: `{"personal_zalo_alert_confirmed_groups":["` + thread + `"]}`, CredentialsEncrypted: encrypted}
 	// The group is not a chatbot group: the reply is read all the same.
 	group := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, Name: "Kế toán", ChannelID: channel.ID, ZaloGroupID: thread}
 	whitelist := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, ZaloUserID: staff, Name: "Nhung", Status: "active"}
@@ -114,8 +114,13 @@ func testSePayStaffReply(t *testing.T, surface string) {
 	add(&channel)
 	add(&group)
 	add(&whitelist)
+	if surface == "personal_zalo_import" {
+		add(&models.PersonalZaloThreadApproval{ChannelID: channel.ID, AccountExternalID: account, ThreadType: "group", ThreadID: thread,
+			DisplayName: "Kế toán", Status: "approved", Present: true, FirstSeenAt: time.Now()})
+		t.Cleanup(func() { db.DB.Where("channel_id = ?", channel.ID).Delete(&models.PersonalZaloThreadApproval{}) })
+	}
 	now := time.Now()
-	for _, c := range [][2]string{{"S052", "Đen Helmets"}, {"S052 - Đen Helmets ký gửi", "Đen Helmets"}, {"S101 - Helmets4u", "Helmets4u"}, {"S360 - Duy Anh Motorbikes", "Duy Anh"}} {
+	for _, c := range [][2]string{{"S052", "Đen Helmets"}, {"S052 - Đen Helmets ký gửi", "Đen Helmets"}, {"S101 - Helmets4u", "Helmets4u"}, {"S360 - Duy Anh Motorbikes", "Duy Anh"}, {"S100 - Hà", "Hà"}, {"S100 - Hạ", "Hạ"}} {
 		add(&models.CachedCustomer{ID: pkg.NewUUID(), TenantID: tenant, MA: c[0], HO_VA_TEN: c[1], CreatedAt: now, UpdatedAt: now})
 	}
 
@@ -284,13 +289,48 @@ func testSePayStaffReply(t *testing.T, surface string) {
 		t.Fatalf("correction:\n%s", got)
 	}
 
-	// Two codes of one root: the bot asks and records nothing.
+	// A reply to the bot's receipt or question is read as such.
+	context := func(in string) (kind string, refs []string, said string) {
+		t.Helper()
+		var parsed struct {
+			Kind string   `json:"loai_tin_duoc_tra_loi"`
+			Refs []string `json:"giao_dich_duoc_tra_loi"`
+			Said []struct {
+				Who  string `json:"nguoi"`
+				Text string `json:"tin"`
+			} `json:"trao_doi_truoc"`
+		}
+		if err := json.Unmarshal([]byte(in), &parsed); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range parsed.Said {
+			said += s.Who + ": " + s.Text + "|"
+		}
+		return parsed.Kind, parsed.Refs, said
+	}
+	in := model.inputs[len(model.inputs)-1]
+	if kind, refs, said := context(in); kind != "bot_da_ghi" || len(refs) != 2 || !strings.HasPrefix(said, "nhân viên: 13.073.337 S360") || !strings.Contains(said, "|bot: ✅ Đã ghi nhận") {
+		t.Fatalf("reply to a receipt: %s", in)
+	}
+
+	// Two codes of one root: the bot asks about that transfer, in the same turn
+	// as it records another one.
 	third := notice(base+3, 5_000_000, "S052")
-	reply(staff, third, "S052", func(string) []ai.ToolCall {
-		return []ai.ToolCall{sepayCall("ask_staff", map[string]string{"question": "Mã chính hay mã ký gửi ạ?"})}
+	reply(staff, second, "20.360.200 S101\n5tr S052", func(input string) []ai.ToolCall {
+		return []ai.ToolCall{
+			record("20.360.200đ", "S101 - Helmets4u")(input)[0],
+			sepayCall("ask_staff", map[string]string{"transactions": sepayRef(t, input, "5.000.000đ"), "question": "5.000.000đ: mã chính hay mã ký gửi ạ?"}),
+		}
 	})
-	if got := answer(6); got != "❓ Mã chính hay mã ký gửi ạ?" {
+	if got := answer(6); !strings.HasSuffix(got, "❓ 5.000.000đ: mã chính hay mã ký gửi ạ?") || !strings.Contains(got, "• 20.360.200đ") {
 		t.Fatalf("question:\n%s", got)
+	}
+	// "mã chính" then belongs to the transfer asked about, not the one quoted first.
+	reply(staff, fake.messageID(6), "mã chính")
+	in = model.inputs[len(model.inputs)-1]
+	if kind, refs, said := context(in); kind != "bot_hoi_lai" || len(refs) != 1 || refs[0] != sepayRef(t, in, "5.000.000đ") ||
+		!strings.Contains(said, "5tr S052|bot: ✅") || strings.Contains(in, "IBFT") {
+		t.Fatalf("reply to a question: %s", in)
 	}
 
 	// A code the ERP does not have, or a transfer outside this group, is refused.
@@ -319,13 +359,93 @@ func testSePayStaffReply(t *testing.T, surface string) {
 		t.Fatalf("cleared row: %+v", tx)
 	}
 
-	// An AI outage is said out loud, never swallowed.
-	model.err = errors.New("model down")
-	reply(staff, third, "S052 mã chính")
-	if got := answer(8); !strings.Contains(got, "chưa đọc xong tin xác nhận này") {
+	// An AI outage is said out loud, and a reply read halfway saves nothing.
+	reply(staff, third, "S052 mã chính", func(input string) []ai.ToolCall {
+		model.err = errors.New("model down")
+		return record("5.000.000đ", "S052")(input)
+	})
+	if got := answer(8); !strings.Contains(got, "chưa đọc xong tin xác nhận này") || strings.Contains(got, "✅") {
 		t.Fatalf("outage:\n%s", got)
 	}
+	if tx := transaction(base + 3); tx.CustomerCode != "" {
+		t.Fatalf("a reply read halfway was saved: %+v", tx)
+	}
 	model.err = nil
+
+	// Codes that differ only by accents are different customers.
+	reply(staff, third, "S100 Hạ", record("5.000.000đ", "S100 - Hạ"))
+	answer(9)
+	if tx := transaction(base + 3); tx.CustomerCode != "S100 - Hạ" {
+		t.Fatalf("accents: %+v", tx)
+	}
+
+	// A reply sent before the last decision does not undo it, however late it
+	// is read.
+	capture := func(id string, sentAt time.Time) (bool, error) {
+		answer, handled, err := sepay.CaptureStaffReply(t.Context(), db.DB, cfg, sepay.StaffReply{
+			Channel: channel, ThreadID: thread, SenderID: staff, MessageID: id + unique, QuotedID: third, Text: "S052", SentAt: sentAt,
+		})
+		answer.Send(t.Context(), db.DB)
+		return handled, err
+	}
+	model.rounds = []func(string) []ai.ToolCall{record("5.000.000đ", "S052")}
+	if handled, err := capture("21", time.Now().Add(-time.Minute)); !handled || err != nil {
+		t.Fatalf("late reply: %v %v", handled, err)
+	}
+	if got := answer(10); !strings.Contains(got, "đã có xác nhận mới hơn") || !strings.Contains(got, "S100 - Hạ") || strings.Contains(got, "✅") {
+		t.Fatalf("late reply:\n%s", got)
+	}
+	if tx := transaction(base + 3); tx.CustomerCode != "S100 - Hạ" {
+		t.Fatalf("an older reply won: %+v", tx)
+	}
+
+	// Access taken away while the AI reads: nothing is saved or said.
+	setStaff := func(status string) {
+		if err := db.DB.Model(&whitelist).Update("status", status).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	model.rounds = []func(string) []ai.ToolCall{func(input string) []ai.ToolCall {
+		setStaff("inactive")
+		return record("5.000.000đ", "S052")(input)
+	}}
+	if handled, err := capture("22", time.Now()); !handled || err != nil {
+		t.Fatalf("revoked: %v %v", handled, err)
+	}
+	if tx := transaction(base + 3); tx.CustomerCode != "S100 - Hạ" || fake.count() != 10 {
+		t.Fatalf("a revoked staff member confirmed: %+v (sent %d)", tx, fake.count())
+	}
+	setStaff("active")
+
+	// A reading the app never finished is taken up again, once.
+	model.rounds = []func(string) []ai.ToolCall{func(string) []ai.ToolCall { panic("app stopped") }}
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = capture("23", time.Now())
+	}()
+	model.rounds = []func(string) []ai.ToolCall{record("5.000.000đ", "S052")}
+	resume := func() {
+		t.Helper()
+		if err := sepay.ResumeReplies(t.Context(), db.DB, cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resume()
+	if tx := transaction(base + 3); tx.CustomerCode != "S100 - Hạ" {
+		t.Fatal("a reading still under way was taken over")
+	}
+	if err := db.DB.Model(&models.SePayNoticeMessage{}).Where("channel_id = ? AND message_id = ?", channel.ID, "23"+unique).
+		Update("lease_until", time.Now().UTC().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	resume()
+	if got := answer(11); !strings.Contains(got, "Đen Helmets (S052)") {
+		t.Fatalf("resumed:\n%s", got)
+	}
+	resume()
+	if tx := transaction(base + 3); tx.CustomerCode != "S052" || fake.count() != 11 {
+		t.Fatalf("resumed row: %+v (sent %d)", tx, fake.count())
+	}
 
 	// Once the group is a customer's, its replies are no longer read.
 	if err := db.DB.Model(&group).Update("customer_code", "S101").Error; err != nil {
@@ -339,7 +459,7 @@ func testSePayStaffReply(t *testing.T, surface string) {
 	}
 	var logs int64
 	db.DB.Model(&models.ActivityLog{}).Where("tenant_id = ? AND action = ?", tenant, "sepay.customer_confirmed").Count(&logs)
-	if logs != 4 {
+	if logs != 7 {
 		t.Fatalf("activity log rows: %d", logs)
 	}
 }

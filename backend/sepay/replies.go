@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,12 +33,15 @@ const (
 	replyWindow          = 3 * 24 * time.Hour
 	maxReplyTransactions = 20
 	maxReplyRunes        = 4000
-	maxReplyRounds       = 6
+	maxReplyRounds       = 12
 	maxReplyToolCalls    = 40
 	// The personal Zalo gateway waits 55 seconds for the whole turn.
 	replyTimeout       = 35 * time.Second
+	replyLease         = 2 * time.Minute // longer than any reading
+	maxReplyAttempts   = 3
 	maxSearchResults   = 10
 	maxQuestionLength  = 600
+	maxConversation    = 8 // earlier messages the AI sees
 	answerDeliveryName = "sepay-reply:"
 )
 
@@ -49,13 +53,52 @@ type StaffReply struct {
 	MessageID string
 	QuotedID  string
 	Text      string
+	SentAt    time.Time
+}
+
+// messageAbout is what one of the bot's messages says about transactions
+// (SePayNoticeMessage.About), so a reply to it is read in that light.
+type messageAbout struct {
+	Shown []string `json:"shown,omitempty"` // notice: the customer codes it named
+	Asked []string `json:"asked,omitempty"` // answer: ids of the transactions it asks about
+	Saved []string `json:"saved,omitempty"` // answer: ids of the transactions it reports on
+}
+
+func (a messageAbout) json() string {
+	raw, _ := json.Marshal(a)
+	return string(raw)
+}
+
+func readAbout(raw string) (a messageAbout) {
+	_ = json.Unmarshal([]byte(raw), &a)
+	return a
+}
+
+// main lists the transactions a reply to the message is about by default: the
+// open question comes before what was already saved.
+func (a messageAbout) main() []string {
+	if len(a.Asked) > 0 {
+		return a.Asked
+	}
+	return a.Saved
+}
+
+// shownCustomers returns the codes a notice really named. The template may
+// leave them out, and staff can only agree with what they saw.
+func shownCustomers(body string, found []models.CachedCustomer) []string {
+	var codes []string
+	for _, c := range found {
+		if strings.Contains(body, customerLabel(c.MA, c.HO_VA_TEN)) {
+			codes = append(codes, strings.TrimSpace(c.MA))
+		}
+	}
+	return codes
 }
 
 // ReplyAnswer is what the bot says back in the group.
 type ReplyAnswer struct {
-	tx     models.SePayTransaction
+	row    models.SePayNoticeMessage // how the sent answer is remembered
 	output notifications.OutputConfig
-	text   string
 }
 
 // ReplyModel picks the AI that reads replies. Tests replace it.
@@ -66,7 +109,7 @@ var ReplyModel = func(tenantID string, cfg *config.Config) (engine.TenantAIProvi
 // CaptureStaffReply reads a reply to a transfer notice and records the
 // customers it confirms. handled is false for any other message, which then
 // takes its usual path. A returned answer still has to be sent. An error means
-// the reply was not read and may be tried again.
+// the message was not taken and may be delivered again.
 func CaptureStaffReply(ctx context.Context, database *gorm.DB, cfg *config.Config, reply StaffReply) (answer *ReplyAnswer, handled bool, err error) {
 	text := clipText(reply.Text, maxReplyRunes)
 	if text == "" || reply.QuotedID == "" || reply.MessageID == "" || reply.ThreadID == "" || reply.SenderID == "" ||
@@ -85,35 +128,29 @@ func CaptureStaffReply(ctx context.Context, database *gorm.DB, cfg *config.Confi
 		return nil, false, fmt.Errorf("find the quoted transfer notice: %w", err)
 	}
 	// The group was internal when the notice went out; it must still be.
-	if err := db.CheckInternalZaloGroup(query, tenantID, reply.ThreadID); err != nil {
-		log.Printf("[sepay] reply ignored: channel=%s group=%s is not an internal group: %v", reply.Channel.ID, reply.ThreadID, err)
-		return nil, false, nil
-	}
-	staffID, err := engine.ZaloStaffID(ctx, reply.Channel, reply.SenderID)
+	staffID, err := replyStaff(query, reply.Channel, quoted, reply.SenderID)
 	if err != nil {
-		return nil, false, fmt.Errorf("check the replying staff member: %w", err)
+		return nil, false, err
 	}
 	if staffID == "" {
-		log.Printf("[sepay] reply ignored: channel=%s sender=%s is not linked to a staff member", reply.Channel.ID, reply.SenderID)
-		return nil, false, nil
-	}
-	staffName, err := replyStaffName(query, tenantID, staffID)
-	if err != nil {
-		return nil, false, err
-	}
-	scope, err := loadReplyScope(query, tenantID, quoted)
-	if err != nil {
-		return nil, false, err
-	}
-	if scope == nil { // the transaction was deleted
+		log.Printf("[sepay] reply ignored: channel=%s group=%s sender=%s is not staff in an internal group", reply.Channel.ID, reply.ThreadID, reply.SenderID)
 		return nil, false, nil
 	}
 
-	// Zalo may deliver a message twice: the row lets one delivery through.
+	// Zalo may deliver a message twice: the row lets one delivery through. From
+	// here on the row, not the caller, makes sure the reply is read
+	// (ResumeReplies).
+	now := time.Now().UTC()
+	sentAt := reply.SentAt.UTC()
+	if reply.SentAt.IsZero() || sentAt.After(now) {
+		sentAt = now
+	}
+	lease := newLease(now)
 	claim := models.SePayNoticeMessage{
 		ID: pkg.NewUUID(), TenantID: tenantID, TransactionID: quoted.TransactionID, ChannelID: reply.Channel.ID,
 		ThreadID: reply.ThreadID, OutputGroupID: quoted.OutputGroupID, MessageID: &reply.MessageID,
-		Kind: models.SePayMessageReply, SenderID: reply.SenderID, Body: text, CreatedAt: time.Now().UTC(),
+		Kind: models.SePayMessageReply, SenderID: reply.SenderID, Body: text, ParentID: quoted.ID,
+		LeaseUntil: &lease, Attempts: 1, CreatedAt: sentAt,
 	}
 	res := query.Clauses(clause.OnConflict{DoNothing: true}).Create(&claim)
 	if res.Error != nil {
@@ -122,60 +159,197 @@ func CaptureStaffReply(ctx context.Context, database *gorm.DB, cfg *config.Confi
 	if res.RowsAffected == 0 {
 		return nil, true, nil
 	}
+	answer, handled, err = readReply(ctx, database, cfg, reply.Channel, claim, quoted)
+	if err != nil {
+		log.Printf("[sepay] tenant %s: reply %s will be read again: %v", tenantID, claim.ID, err)
+		return nil, true, nil
+	}
+	return answer, handled, nil
+}
 
-	turn := &replyTurn{
-		database: database, tenantID: tenantID, scope: scope, changed: map[string]replyChange{},
-		choice: CustomerChoice{Source: CustomerFromReply, By: staffName, Ref: staffID, MessageID: reply.MessageID},
+// newLease is how long one reading of a reply may take. MySQL keeps
+// milliseconds, and the lease is compared by value.
+func newLease(now time.Time) time.Time {
+	return now.UTC().Add(replyLease).Truncate(time.Millisecond)
+}
+
+// replyStaff returns the staff key of a sender who may confirm customers in the
+// quoted message's group now, or "".
+func replyStaff(tx *gorm.DB, channel models.Channel, quoted models.SePayNoticeMessage, senderID string) (string, error) {
+	current, thread, allowed, err := notifications.ZaloOutputThread(tx, quoted.TenantID, quoted.ChannelID, quoted.OutputGroupID)
+	if err != nil {
+		return "", fmt.Errorf("check the notice's group: %w", err)
 	}
-	runCtx, cancel := context.WithTimeout(engine.WithAIUsageScope(ctx, engine.AIUsageScope{ChannelID: reply.Channel.ID}), replyTimeout)
+	if !allowed || thread != quoted.ThreadID || current.ExternalID != channel.ExternalID {
+		return "", nil
+	}
+	staffID, err := engine.ZaloStaffIDTx(tx, current, senderID)
+	if err != nil {
+		return "", fmt.Errorf("check the replying staff member: %w", err)
+	}
+	return staffID, nil
+}
+
+// readReply has the AI read a claimed reply, then saves everything it decided
+// together with the end of the claim: a reply is recorded whole or not at all.
+// An error leaves the claim to ResumeReplies.
+func readReply(ctx context.Context, database *gorm.DB, cfg *config.Config, channel models.Channel, claim, quoted models.SePayNoticeMessage) (*ReplyAnswer, bool, error) {
+	query := database.WithContext(ctx)
+	// ours limits an update to the claim while this reading still holds it.
+	ours := func(tx *gorm.DB) *gorm.DB { return tx.Where("id = ? AND lease_until = ?", claim.ID, claim.LeaseUntil) }
+	release := func() (*ReplyAnswer, bool, error) {
+		return nil, false, ours(query).Delete(&models.SePayNoticeMessage{}).Error
+	}
+	staffID, err := replyStaff(query, channel, quoted, claim.SenderID)
+	if err != nil {
+		return nil, true, err
+	}
+	if staffID == "" {
+		return release()
+	}
+	staffName, err := replyStaffName(query, claim.TenantID, staffID)
+	if err != nil {
+		return nil, true, err
+	}
+	scope, err := loadReplyScope(query, claim.TenantID, quoted)
+	if err != nil {
+		return nil, true, err
+	}
+	if scope == nil { // the transactions were deleted
+		return release()
+	}
+
+	turn := &replyTurn{tenantID: claim.TenantID, scope: scope, chosen: map[string]string{}}
+	runCtx, cancel := context.WithTimeout(engine.WithAIUsageScope(ctx, engine.AIUsageScope{ChannelID: claim.ChannelID}), replyTimeout)
 	defer cancel()
-	readErr := turn.run(runCtx, cfg, staffName, text)
+	readErr := turn.run(runCtx, cfg, staffName, claim.Body)
 	if readErr != nil {
-		log.Printf("[sepay] tenant %s: reading a customer confirmation failed: %v", tenantID, readErr)
-	}
-	if readErr == nil && len(turn.order) == 0 && turn.question == "" {
+		log.Printf("[sepay] tenant %s: reading a customer confirmation failed: %v", claim.TenantID, readErr)
+		turn.drop()
+	} else if len(turn.order) == 0 && len(turn.questions) == 0 {
 		// Not about the customer: let the usual path have the message.
-		if err := query.Delete(&claim).Error; err != nil {
-			log.Printf("[sepay] release reply %s: %v", claim.ID, err)
+		return release()
+	}
+
+	choice := CustomerChoice{Source: CustomerFromReply, By: staffName, Ref: staffID, MessageID: *claim.MessageID, At: claim.CreatedAt}
+	revoked := false
+	err = query.Transaction(func(tx *gorm.DB) error {
+		done := ours(tx.Model(&models.SePayNoticeMessage{})).Update("lease_until", nil)
+		if done.Error != nil {
+			return done.Error
 		}
-		return nil, false, nil
+		if done.RowsAffected == 0 {
+			return errors.New("another reading took the reply over")
+		}
+		// Reading takes a while: the right to confirm may be gone by now.
+		current, err := replyStaff(tx, channel, quoted, claim.SenderID)
+		if err != nil {
+			return err
+		}
+		if revoked = current != staffID; revoked {
+			return nil
+		}
+		return turn.save(ctx, tx, choice)
+	})
+	if err != nil {
+		return nil, true, fmt.Errorf("save the confirmed customers: %w", err)
+	}
+	if revoked {
+		log.Printf("[sepay] reply %s dropped: the sender or the group lost access while it was read", claim.ID)
+		return nil, true, nil
+	}
+	for _, change := range turn.changed {
+		db.LogActivity(claim.TenantID, "", "", "sepay.customer_confirmed", "sepay_transaction", change.after.ID,
+			CustomerChange(change.before, change.after)+" (theo tin của "+staffName+" trong nhóm Zalo)", "", "")
+	}
+	about := turn.about(readErr != nil)
+	if len(about.main()) == 0 { // every transaction was deleted meanwhile
+		return nil, true, nil
 	}
 	return &ReplyAnswer{
-		tx:     scope.items[0].tx,
-		output: notifications.OutputConfig{Type: "zalo", ChannelID: reply.Channel.ID, GroupID: quoted.OutputGroupID, DeliveryKey: answerDeliveryName + claim.ID},
-		text:   turn.answer(staffName, readErr != nil),
+		row: models.SePayNoticeMessage{
+			TenantID: claim.TenantID, TransactionID: about.main()[0], Kind: models.SePayMessageAnswer,
+			Body: turn.answer(staffName, readErr != nil), ParentID: claim.ID, About: about.json(),
+		},
+		output: notifications.OutputConfig{Type: "zalo", ChannelID: claim.ChannelID, GroupID: claim.OutputGroupID, DeliveryKey: answerDeliveryName + claim.ID},
 	}, true, nil
+}
+
+// ResumeReplies reads the replies whose reading was cut off: the app stopped
+// or the database failed. Nothing of them was saved.
+func ResumeReplies(ctx context.Context, database *gorm.DB, cfg *config.Config) error {
+	query := database.WithContext(ctx)
+	var claims []models.SePayNoticeMessage
+	if err := query.Where("lease_until < ? AND kind = ?", time.Now().UTC(), models.SePayMessageReply).
+		Order("lease_until").Limit(20).Find(&claims).Error; err != nil {
+		return err
+	}
+	for _, claim := range claims {
+		answer, err := resumeReply(ctx, database, cfg, claim)
+		if err != nil {
+			log.Printf("[sepay] tenant %s: resume reply %s: %v", claim.TenantID, claim.ID, err)
+			continue
+		}
+		answer.Send(ctx, database)
+	}
+	return nil
+}
+
+func resumeReply(ctx context.Context, database *gorm.DB, cfg *config.Config, claim models.SePayNoticeMessage) (*ReplyAnswer, error) {
+	query := database.WithContext(ctx)
+	next := map[string]any{"lease_until": nil}
+	lease := newLease(time.Now())
+	if claim.Attempts < maxReplyAttempts {
+		next = map[string]any{"lease_until": lease, "attempts": claim.Attempts + 1}
+	}
+	taken := query.Model(&models.SePayNoticeMessage{}).Where("id = ? AND lease_until = ?", claim.ID, claim.LeaseUntil).Updates(next)
+	if taken.Error != nil || taken.RowsAffected == 0 {
+		return nil, taken.Error
+	}
+	if claim.Attempts >= maxReplyAttempts {
+		return nil, errors.New("given up after too many attempts")
+	}
+	claim.LeaseUntil = &lease
+	var quoted models.SePayNoticeMessage
+	var channel models.Channel
+	if err := query.Where("id = ? AND tenant_id = ?", claim.ParentID, claim.TenantID).Take(&quoted).Error; err != nil {
+		return nil, fmt.Errorf("find the quoted message: %w", err)
+	}
+	if err := query.Where("id = ? AND tenant_id = ?", claim.ChannelID, claim.TenantID).Take(&channel).Error; err != nil {
+		return nil, fmt.Errorf("find the channel: %w", err)
+	}
+	answer, _, err := readReply(ctx, database, cfg, channel, claim, quoted)
+	return answer, err
 }
 
 // Send posts the answer in the group. Staff can reply to it as well.
 func (a *ReplyAnswer) Send(ctx context.Context, database *gorm.DB) {
-	if a == nil || strings.TrimSpace(a.text) == "" {
+	if a == nil || a.row.Body == "" {
 		return
 	}
-	receipt, err := jobevents.SendFunc(ctx, a.tx.TenantID, a.output, jobevents.Message{Body: a.text})
+	receipt, err := jobevents.SendFunc(ctx, a.row.TenantID, a.output, jobevents.Message{Body: a.row.Body})
 	if err != nil {
-		log.Printf("[sepay] tenant %s: answer to a customer confirmation not sent: %v", a.tx.TenantID, err)
+		log.Printf("[sepay] tenant %s: answer to a customer confirmation not sent: %v", a.row.TenantID, err)
 		return
 	}
-	trackMessage(ctx, database, a.tx, a.output, receipt, models.SePayMessageAnswer)
+	trackMessage(ctx, database, a.row, a.output, receipt)
 }
 
-// trackMessage remembers which transaction a sent Zalo message is about.
-func trackMessage(ctx context.Context, database *gorm.DB, tx models.SePayTransaction, output notifications.OutputConfig, receipt jobevents.Receipt, kind string) {
-	if output.Type != "zalo" || receipt.ThreadID == "" || tx.ID == "" {
+// trackMessage remembers a Zalo message the bot sent: row says what it is
+// about, output and receipt where it went.
+func trackMessage(ctx context.Context, database *gorm.DB, row models.SePayNoticeMessage, output notifications.OutputConfig, receipt jobevents.Receipt) {
+	if output.Type != "zalo" || receipt.ThreadID == "" || row.TransactionID == "" {
 		return
 	}
-	row := models.SePayNoticeMessage{
-		ID: pkg.NewUUID(), TenantID: tx.TenantID, TransactionID: tx.ID, ChannelID: output.ChannelID,
-		ThreadID: receipt.ThreadID, OutputGroupID: output.GroupID, Kind: kind, CreatedAt: time.Now().UTC(),
-	}
+	row.ID, row.CreatedAt = pkg.NewUUID(), time.Now().UTC()
+	row.ChannelID, row.ThreadID, row.OutputGroupID = output.ChannelID, receipt.ThreadID, output.GroupID
 	if receipt.MessageID != "" {
 		row.MessageID = &receipt.MessageID
 	} else {
-		log.Printf("[sepay] transaction %s: Zalo gave no id for the %s, replies to it cannot be read", tx.ID, kind)
+		log.Printf("[sepay] transaction %s: Zalo gave no id for the %s, replies to it cannot be read", row.TransactionID, row.Kind)
 	}
 	if err := database.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
-		log.Printf("[sepay] transaction %s: remember the sent %s: %v", tx.ID, kind, err)
+		log.Printf("[sepay] transaction %s: remember the sent %s: %v", row.TransactionID, row.Kind, err)
 	}
 }
 
@@ -200,26 +374,56 @@ func replyStaffName(query *gorm.DB, tenantID, staffID string) (string, error) {
 type replyItem struct {
 	ref       string // GD1, GD2...
 	tx        models.SePayTransaction
-	suggested []models.CachedCustomer
+	suggested []models.CachedCustomer // the customers its notice named
+}
+
+// said is one earlier message of the conversation a reply continues.
+type said struct {
+	Who  string `json:"nguoi"`
+	Text string `json:"tin"`
 }
 
 type replyScope struct {
-	items     []replyItem // the quoted transaction first
-	customers []models.CachedCustomer
+	items        []replyItem // the transactions the quoted message is about first
+	main         int         // how many those are
+	kind         string      // what the quoted message is, for the AI
+	conversation []said      // oldest first, empty for a notice
+	customers    []models.CachedCustomer
 }
 
-// loadReplyScope returns the quoted transaction and the others reported to
-// the same group lately, or nil when the quoted one is gone.
+// loadReplyScope returns the transactions the quoted message is about and the
+// others reported to the same group lately, or nil when the former are gone.
 func loadReplyScope(query *gorm.DB, tenantID string, quoted models.SePayNoticeMessage) (*replyScope, error) {
-	var ids []string
+	about := readAbout(quoted.About)
+	main := about.main()
+	if len(main) == 0 {
+		main = []string{quoted.TransactionID}
+	}
+	var recent []string
 	if err := query.Model(&models.SePayNoticeMessage{}).Select("transaction_id").
-		Where("tenant_id = ? AND channel_id = ? AND thread_id = ? AND kind = ? AND created_at >= ? AND transaction_id <> ?",
-			tenantID, quoted.ChannelID, quoted.ThreadID, models.SePayMessageNotice, time.Now().UTC().Add(-replyWindow), quoted.TransactionID).
-		Group("transaction_id").Order("MAX(created_at) DESC").Limit(maxReplyTransactions-1).Pluck("transaction_id", &ids).Error; err != nil {
+		Where("tenant_id = ? AND channel_id = ? AND thread_id = ? AND kind = ? AND created_at >= ?",
+			tenantID, quoted.ChannelID, quoted.ThreadID, models.SePayMessageNotice, time.Now().UTC().Add(-replyWindow)).
+		Group("transaction_id").Order("MAX(created_at) DESC").Limit(maxReplyTransactions).Pluck("transaction_id", &recent).Error; err != nil {
 		return nil, fmt.Errorf("list recent transfer notices: %w", err)
 	}
+	var ids []string
+	for _, id := range slices.Concat(main, about.Saved, recent) {
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	var notices []models.SePayNoticeMessage
+	if err := query.Select("transaction_id", "about").
+		Where("tenant_id = ? AND channel_id = ? AND thread_id = ? AND kind = ? AND transaction_id IN ?",
+			tenantID, quoted.ChannelID, quoted.ThreadID, models.SePayMessageNotice, ids).Find(&notices).Error; err != nil {
+		return nil, fmt.Errorf("read what the notices named: %w", err)
+	}
+	shown := map[string][]string{}
+	for _, n := range notices {
+		shown[n.TransactionID] = append(shown[n.TransactionID], readAbout(n.About).Shown...)
+	}
 	var rows []models.SePayTransaction
-	if err := query.Omit("raw_payload").Where("tenant_id = ? AND id IN ?", tenantID, append([]string{quoted.TransactionID}, ids...)).
+	if err := query.Omit("raw_payload").Where("tenant_id = ? AND id IN ?", tenantID, ids).
 		Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("read the reported transactions: %w", err)
 	}
@@ -231,18 +435,66 @@ func loadReplyScope(query *gorm.DB, tenantID string, quoted models.SePayNoticeMe
 	for _, tx := range rows {
 		byID[tx.ID] = tx
 	}
-	if _, ok := byID[quoted.TransactionID]; !ok {
-		return nil, nil
-	}
 	scope := &replyScope{customers: customers}
-	for _, id := range append([]string{quoted.TransactionID}, ids...) {
-		if tx, ok := byID[id]; ok {
-			scope.items = append(scope.items, replyItem{
-				ref: fmt.Sprintf("GD%d", len(scope.items)+1), tx: tx, suggested: matchCustomers(customers, tx),
-			})
+	for i, id := range ids {
+		tx, ok := byID[id]
+		if !ok {
+			continue
+		}
+		item := replyItem{ref: fmt.Sprintf("GD%d", len(scope.items)+1), tx: tx}
+		for _, c := range customers {
+			if slices.Contains(shown[id], strings.TrimSpace(c.MA)) {
+				item.suggested = append(item.suggested, c)
+			}
+		}
+		scope.items = append(scope.items, item)
+		if i < len(main) {
+			scope.main++
 		}
 	}
+	if scope.main == 0 {
+		return nil, nil
+	}
+	switch {
+	case quoted.Kind == models.SePayMessageNotice:
+		scope.kind = "bao_tien"
+		return scope, nil
+	case len(about.Asked) > 0:
+		scope.kind = "bot_hoi_lai"
+	default:
+		scope.kind = "bot_da_ghi"
+	}
+	if scope.conversation, err = loadConversation(query, quoted); err != nil {
+		return nil, fmt.Errorf("read the conversation: %w", err)
+	}
 	return scope, nil
+}
+
+// loadConversation returns the bot's quoted answer and what led to it. It ends
+// at the notice, whose text holds the transfer memo.
+func loadConversation(query *gorm.DB, quoted models.SePayNoticeMessage) ([]said, error) {
+	var out []said
+	for row := quoted; row.Kind != models.SePayMessageNotice; {
+		who := "bot"
+		if row.Kind == models.SePayMessageReply {
+			who = "nhân viên"
+		}
+		out = append(out, said{Who: who, Text: row.Body})
+		if row.ParentID == "" || len(out) == maxConversation {
+			break
+		}
+		var parent models.SePayNoticeMessage
+		err := query.Where("id = ? AND tenant_id = ?", row.ParentID, row.TenantID).Take(&parent).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			break // deleted with its transaction
+		}
+		if err != nil {
+			return nil, err
+		}
+		row = parent
+	}
+	slices.Reverse(out)
+	return out, nil
 }
 
 func (s *replyScope) item(ref string) *replyItem {
@@ -254,8 +506,27 @@ func (s *replyScope) item(ref string) *replyItem {
 	return nil
 }
 
+// fullCode returns the ERP spelling of a full code, or "" when no customer, or
+// more than one that differs by case, has it.
+func (s *replyScope) fullCode(code string) string {
+	found := ""
+	for _, c := range s.customers {
+		ma := strings.TrimSpace(c.MA)
+		if ma == code {
+			return ma
+		}
+		if strings.EqualFold(ma, code) {
+			if found != "" && found != ma {
+				return ""
+			}
+			found = ma
+		}
+	}
+	return found
+}
+
 // input is the JSON the AI reads. The transfer memo is typed by whoever sends
-// money, so it stays out: only the ERP customers found in it are listed.
+// money, so it stays out: only the ERP customers the notice named are listed.
 func (s *replyScope) input(staffName, text string) string {
 	type transaction struct {
 		Ref       string     `json:"ma"`
@@ -282,8 +553,17 @@ func (s *replyScope) input(staffName, text string) string {
 		}
 		list = append(list, row)
 	}
+	refs := make([]string, s.main)
+	for i := range refs {
+		refs[i] = s.items[i].ref
+	}
+	conversation := s.conversation
+	if conversation == nil {
+		conversation = []said{}
+	}
 	raw, _ := json.Marshal(map[string]any{
-		"tin_nhan_vien": text, "nguoi_gui": staffName, "giao_dich_duoc_tra_loi": s.items[0].ref, "giao_dich": list,
+		"tin_nhan_vien": text, "nguoi_gui": staffName, "loai_tin_duoc_tra_loi": s.kind, "trao_doi_truoc": conversation,
+		"giao_dich_duoc_tra_loi": refs, "giao_dich": list,
 	})
 	return string(raw)
 }
@@ -295,15 +575,18 @@ func noticeTime(tx models.SePayTransaction) string {
 // replyChange is what one reply did to one transaction.
 type replyChange struct{ before, after models.SePayTransaction }
 
-// replyTurn runs the AI over one reply.
+// replyTurn runs the AI over one reply. The tools only note what was decided;
+// save writes it once the whole reply is read.
 type replyTurn struct {
-	database *gorm.DB
 	tenantID string
 	scope    *replyScope
-	choice   CustomerChoice
-	changed  map[string]replyChange // by transaction id
-	order    []string
-	question string
+	chosen   map[string]string // full code, or "" for no customer, by transaction id
+	order    []string          // ids in chosen
+	changed  []replyChange
+	// kept are transactions someone decided on after this reply was sent.
+	kept      []models.SePayTransaction
+	asked     []string // ids
+	questions []string
 }
 
 // Tools of the reply reader.
@@ -317,7 +600,7 @@ const (
 func replyTools() []ai.ToolSpec {
 	object := func(fields map[string]string) map[string]any {
 		properties, required := map[string]any{}, []string{}
-		for _, name := range []string{"query", "transaction", "customer_code", "question"} {
+		for _, name := range []string{"query", "transaction", "transactions", "customer_code", "question"} {
 			if description, ok := fields[name]; ok {
 				properties[name] = map[string]any{"type": "string", "description": description}
 				required = append(required, name)
@@ -334,7 +617,7 @@ func replyTools() []ai.ToolSpec {
 		{Name: toolClearCustomer, Description: "Bỏ khách đã ghi của một giao dịch khi nhân viên nói ghi nhầm hoặc không phải tiền của khách.",
 			Parameters: object(map[string]string{"transaction": transaction})},
 		{Name: toolAskStaff, Description: "Hỏi lại nhân viên một câu ngắn trong nhóm khi chưa rõ khách hoặc giao dịch.",
-			Parameters: object(map[string]string{"question": "Câu hỏi tiếng Việt, ngắn, nêu rõ số tiền và các mã KH cần chọn."})},
+			Parameters: object(map[string]string{"transactions": "Các mã giao dịch mà câu hỏi nói tới, cách nhau bằng dấu phẩy, ví dụ GD1 hoặc GD1,GD2.", "question": "Câu hỏi tiếng Việt, ngắn, nêu rõ số tiền và các mã KH cần chọn."})},
 	}
 }
 
@@ -368,7 +651,7 @@ func (t *replyTurn) run(ctx context.Context, cfg *config.Config, staffName, text
 			calls++
 			result, toolErr := "", error(errors.New("đã hết lượt gọi công cụ"))
 			if calls <= maxReplyToolCalls {
-				result, toolErr = t.call(ctx, call)
+				result, toolErr = t.call(call)
 			}
 			if toolErr != nil {
 				result = toolErr.Error()
@@ -379,10 +662,11 @@ func (t *replyTurn) run(ctx context.Context, cfg *config.Config, staffName, text
 	return errors.New("the AI did not finish reading the reply")
 }
 
-func (t *replyTurn) call(ctx context.Context, call ai.ToolCall) (string, error) {
+func (t *replyTurn) call(call ai.ToolCall) (string, error) {
 	var args struct {
 		Query       string `json:"query"`
 		Transaction string `json:"transaction"`
+		Asked       string `json:"transactions"`
 		Code        string `json:"customer_code"`
 		Question    string `json:"question"`
 	}
@@ -391,7 +675,7 @@ func (t *replyTurn) call(ctx context.Context, call ai.ToolCall) (string, error) 
 	}
 	switch call.Name {
 	case toolSearchCustomers:
-		found, total := searchCustomers(t.scope.customers, args.Query, maxSearchResults)
+		found, total := searchCustomers(t.scope.customers, args.Query, maxSearchResults, true)
 		raw, _ := json.Marshal(map[string]any{"customers": found, "total": total})
 		return string(raw), nil
 	case toolRecordCustomer:
@@ -399,58 +683,107 @@ func (t *replyTurn) call(ctx context.Context, call ai.ToolCall) (string, error) 
 		if code == "" {
 			return "", errors.New("thiếu mã KH")
 		}
-		for _, c := range t.scope.customers {
-			if strings.EqualFold(strings.TrimSpace(c.MA), code) {
-				return t.set(ctx, args.Transaction, c.MA)
-			}
+		if code = t.scope.fullCode(code); code == "" {
+			return "", errors.New(ErrUnknownCustomer.Error() + ", hãy tra bằng search_customers và dùng đúng mã đầy đủ")
 		}
-		return "", errors.New(ErrUnknownCustomer.Error() + ", hãy tra bằng search_customers và dùng đúng mã đầy đủ")
+		return t.set(args.Transaction, code)
 	case toolClearCustomer:
-		return t.set(ctx, args.Transaction, "")
+		return t.set(args.Transaction, "")
 	case toolAskStaff:
-		if t.question = clipText(strings.Join(strings.Fields(args.Question), " "), maxQuestionLength); t.question == "" {
-			return "", errors.New("thiếu câu hỏi")
-		}
-		return "Câu hỏi sẽ được gửi vào nhóm.", nil
+		return t.ask(args.Asked, args.Question)
 	}
 	return "", errors.New("không có công cụ này")
 }
 
-func (t *replyTurn) set(ctx context.Context, ref, code string) (string, error) {
+func (t *replyTurn) ask(refs, question string) (string, error) {
+	question = clipText(strings.Join(strings.Fields(question), " "), maxQuestionLength)
+	if question == "" {
+		return "", errors.New("thiếu câu hỏi")
+	}
+	var ids []string
+	for _, ref := range strings.Split(refs, ",") {
+		item := t.scope.item(ref)
+		if item == nil {
+			return "", errors.New("transactions phải là mã giao dịch có trong đầu vào, ví dụ GD1")
+		}
+		ids = append(ids, item.tx.ID)
+	}
+	for _, id := range ids {
+		if !slices.Contains(t.asked, id) {
+			t.asked = append(t.asked, id)
+		}
+	}
+	if !slices.Contains(t.questions, question) {
+		t.questions = append(t.questions, question)
+	}
+	return "Câu hỏi sẽ được gửi vào nhóm.", nil
+}
+
+func (t *replyTurn) set(ref, code string) (string, error) {
 	item := t.scope.item(ref)
 	if item == nil {
 		return "", errors.New("không có giao dịch này trong đầu vào")
 	}
-	choice := t.choice
-	choice.Code = code
-	before, after, err := SetCustomer(ctx, t.database, t.tenantID, item.tx.ID, choice, time.Now())
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return "", errors.New("giao dịch này đã bị xoá")
-	}
-	if err != nil {
-		if !errors.Is(err, ErrUnknownCustomer) {
-			log.Printf("[sepay] tenant %s: record customer of transaction %s: %v", t.tenantID, item.tx.ID, err)
-			err = errors.New("chưa lưu được, thử lại một lần")
-		}
-		return "", err
-	}
-	db.LogActivity(t.tenantID, "", "", "sepay.customer_confirmed", "sepay_transaction", item.tx.ID,
-		CustomerChange(before, after)+" (theo tin của "+t.choice.By+" trong nhóm Zalo)", "", "")
-	change, seen := t.changed[item.tx.ID]
-	if !seen {
-		change.before = before
+	if _, seen := t.chosen[item.tx.ID]; !seen {
 		t.order = append(t.order, item.tx.ID)
 	}
-	change.after = after
-	t.changed[item.tx.ID] = change
-	return "Đã lưu.", nil
+	t.chosen[item.tx.ID] = code
+	return "Đã nhận, hệ thống lưu khi đọc xong tin.", nil
+}
+
+// drop forgets what was decided so far: the reply was not read to its end.
+func (t *replyTurn) drop() {
+	t.chosen, t.order, t.asked, t.questions = map[string]string{}, nil, nil, nil
+}
+
+// save writes the decisions inside the caller's transaction.
+func (t *replyTurn) save(ctx context.Context, tx *gorm.DB, choice CustomerChoice) error {
+	for _, id := range t.order {
+		choice.Code = t.chosen[id]
+		before, after, err := SetCustomer(ctx, tx, t.tenantID, id, choice)
+		switch {
+		case errors.Is(err, ErrNewerDecision):
+			t.kept = append(t.kept, before)
+		case errors.Is(err, gorm.ErrRecordNotFound): // deleted meanwhile
+		case err != nil:
+			return err
+		default:
+			t.changed = append(t.changed, replyChange{before, after})
+		}
+	}
+	return nil
+}
+
+// about says which transactions the answer deals with. After a failure the bot
+// asks for the confirmation again.
+func (t *replyTurn) about(failed bool) messageAbout {
+	about := messageAbout{Asked: t.asked}
+	for _, change := range t.changed {
+		about.Saved = append(about.Saved, change.after.ID)
+	}
+	for _, tx := range t.kept {
+		about.Saved = append(about.Saved, tx.ID)
+	}
+	if failed && len(about.Asked) == 0 {
+		for _, item := range t.scope.items[:t.scope.main] {
+			about.Asked = append(about.Asked, item.tx.ID)
+		}
+	}
+	return about
+}
+
+func customerOrNone(tx models.SePayTransaction) string {
+	if tx.CustomerCode == "" {
+		return "không ghi khách"
+	}
+	return customerLabel(tx.CustomerCode, tx.CustomerName)
 }
 
 // answer tells the group what was written, read from the saved rows.
 func (t *replyTurn) answer(staffName string, failed bool) string {
 	var lines []string
-	for _, id := range t.order {
-		before, after := t.changed[id].before, t.changed[id].after
+	for _, change := range t.changed {
+		before, after := change.before, change.after
 		line := fmt.Sprintf("• %s (%s): ", FormatVND(after.TransferAmount), noticeTime(after))
 		if after.CustomerCode == "" {
 			line += "đã bỏ khách"
@@ -462,7 +795,11 @@ func (t *replyTurn) answer(staffName string, failed bool) string {
 		}
 		lines = append(lines, line)
 	}
+	var kept []string
+	for _, tx := range t.kept {
+		kept = append(kept, fmt.Sprintf("• %s (%s): %s", FormatVND(tx.TransferAmount), noticeTime(tx), customerOrNone(tx)))
+	}
 	return strings.TrimSpace(engine.FillMessageTemplate(engine.TaskPromptInstructions(t.tenantID, engine.PromptSePayReplyAnswer),
-		map[string]string{"nhan_vien": staffName, "danh_sach": strings.Join(lines, "\n"), "cau_hoi": t.question},
-		map[string]bool{"neu_ghi": len(lines) > 0, "neu_hoi": t.question != "", "neu_loi": failed}))
+		map[string]string{"nhan_vien": staffName, "danh_sach": strings.Join(lines, "\n"), "danh_sach_giu": strings.Join(kept, "\n"), "cau_hoi": strings.Join(t.questions, "\n")},
+		map[string]bool{"neu_ghi": len(lines) > 0, "neu_giu": len(kept) > 0, "neu_hoi": len(t.questions) > 0, "neu_loi": failed}))
 }

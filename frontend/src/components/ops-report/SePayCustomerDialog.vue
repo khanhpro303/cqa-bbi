@@ -31,6 +31,8 @@ const known: Customer = props.tx.customer_code
   ? { code: props.tx.customer_code, name: props.tx.customer_name || '' }
   : { code: props.tx.suggested_customer_code || '', name: props.tx.suggested_customer_name || '' }
 const option = (c: Customer) => ({ code: c.code, title: customerLabel(c.code, c.name) })
+const chosen = (code: string): Customer => found.get(code) || { code, name: '' }
+const found = new Map([[known.code, known]])
 const items = ref(known.code ? [option(known)] : [])
 const selected = ref<string | null>(known.code || null)
 const search = ref('')
@@ -45,6 +47,8 @@ watch(search, value => {
   clearTimeout(timer)
   const id = ++requestId
   const q = value?.trim()
+  // Typing over a chosen customer drops it: "Xác nhận" must save what is shown.
+  if (q && selected.value && option(chosen(selected.value)).title !== q) selected.value = null
   // Choosing an item writes its title into the search box.
   if (!q || items.value.some(item => item.title === q)) {
     searching.value = false
@@ -54,7 +58,10 @@ watch(search, value => {
   timer = setTimeout(async () => {
     try {
       const { data } = await api.get<{ customers: Customer[] }>(`/tenants/${props.tenantId}/ops-reports/sepay/customers`, { params: { q } })
-      if (id === requestId) items.value = data.customers.map(option)
+      if (id === requestId) {
+        data.customers.forEach(c => found.set(c.code, c))
+        items.value = data.customers.map(option)
+      }
     } catch {
       if (id === requestId) error.value = 'Không tìm được khách. Vui lòng thử lại.'
     } finally {

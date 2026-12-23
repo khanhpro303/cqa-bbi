@@ -233,3 +233,38 @@ func TestRenderNoticeSeveralCustomers(t *testing.T) {
 		t.Fatalf("long list: %q", got)
 	}
 }
+
+func TestSearchCustomersWholeCodes(t *testing.T) {
+	rows := []models.CachedCustomer{{MA: "S0520 - Tài Đạt", HO_VA_TEN: "Tài Đạt"}, {MA: "S360", HO_VA_TEN: "Duy Anh Motorbikes"}}
+	for _, tc := range []struct {
+		query string
+		whole bool
+		want  string
+	}{
+		{"S052", true, ""}, // a finished code is never the start of another
+		{"S052", false, "S0520 - Tài Đạt"},
+		{"s0520", true, "S0520 - Tài Đạt"},
+		{"duy anh moto", true, "S360"},
+		{"S360 duy anh", true, "S360"},
+	} {
+		found, _ := searchCustomers(rows, tc.query, 5, tc.whole)
+		got := ""
+		for _, c := range found {
+			got += c.Code
+		}
+		if got != tc.want {
+			t.Errorf("%q whole=%v: got %q, want %q", tc.query, tc.whole, got, tc.want)
+		}
+	}
+}
+
+// "Đúng rồi" can only mean a customer the notice named.
+func TestShownCustomers(t *testing.T) {
+	found := []models.CachedCustomer{{MA: "KH0123", HO_VA_TEN: "Cửa hàng An"}}
+	if got := shownCustomers("Khách: Cửa hàng An (KH0123)", found); len(got) != 1 || got[0] != "KH0123" {
+		t.Fatalf("named: %v", got)
+	}
+	if got := shownCustomers("Nội dung CK: KH0123 thanh toan", found); got != nil {
+		t.Fatalf("memo only: %v", got)
+	}
+}

@@ -7,12 +7,16 @@ import (
 	"gorm.io/gorm"
 )
 
+// ErrZaloGroupNotInternal says the group is a customer's, archived or unset,
+// as opposed to a check that could not run.
+var ErrZaloGroupNotInternal = errors.New("configured Zalo group is also linked to a customer or archived group")
+
 // The channel binding belongs to the selected CRM row, but the same Zalo
 // group can also appear under another CRM row that is customer-linked or archived.
 func CheckInternalZaloGroup(database *gorm.DB, tenantID, zaloID string) error {
 	zaloID = strings.TrimSpace(zaloID)
 	if tenantID == "" || zaloID == "" {
-		return errors.New("missing internal group")
+		return ErrZaloGroupNotInternal
 	}
 	var linked int64
 	err := database.Table("crm_groups AS other").
@@ -26,7 +30,7 @@ func CheckInternalZaloGroup(database *gorm.DB, tenantID, zaloID string) error {
 		return err
 	}
 	if linked != 0 {
-		return errors.New("configured Zalo group is also linked to a customer or archived group")
+		return ErrZaloGroupNotInternal
 	}
 	return nil
 }
