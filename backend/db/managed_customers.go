@@ -299,8 +299,10 @@ func SaveCRMGroupZaloMembers(database *gorm.DB, tenantID, groupID, zaloGroupID, 
 				return fmt.Errorf("save CRM group Zalo members: insert roster: %w", err)
 			}
 		}
+		// A bot turn is bound to the group's updated_at, so reading who is in the
+		// group must not look like an edit of the group.
 		if err := tx.Model(&models.CRMGroup{}).Where("id = ? AND tenant_id = ?", groupID, tenantID).
-			Update("management_roster_at", capturedAt).Error; err != nil {
+			UpdateColumn("management_roster_at", capturedAt).Error; err != nil {
 			return fmt.Errorf("save CRM group Zalo members: update captured timestamp: %w", err)
 		}
 		return nil

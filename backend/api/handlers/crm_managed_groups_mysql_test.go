@@ -228,7 +228,15 @@ func TestCRMManagedGroupsIgnoreCompanyAccountsMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	edited := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	if err := database.Model(&models.CRMGroup{}).Where("id = ?", "managed").UpdateColumn("updated_at", edited).Error; err != nil {
+		t.Fatal(err)
+	}
 	save("managed", "911", "main", "300", "301", "302", "303")
+	var group models.CRMGroup
+	if err := database.Take(&group, "id = ?", "managed").Error; err != nil || group.ManagementRosterAt == nil || !group.UpdatedAt.Equal(edited) {
+		t.Fatalf("reading the roster edited the group: %+v %v", group, err)
+	}
 	save("company-only", "912", "main", "300", "301", "302")
 	save("shared", "913", "main", "300", "301", "303")
 	save("no-metadata", "914", "bot", "301", "300", "304")
