@@ -32,9 +32,7 @@
               variant="badge"
               :title="row.displayName"
             />
-            <v-avatar v-else size="28" :color="avatarColorOf(row.displayName || '?')" :title="row.displayName">
-              <span class="evidence-chat__initials">{{ initialsOf(row.displayName) }}</span>
-            </v-avatar>
+            <IdentityAvatar v-else :name="row.displayName" size="28" :title="row.displayName" />
           </template>
         </div>
         <div class="evidence-chat__stack">
@@ -64,12 +62,11 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ChannelAvatar from './channels/ChannelAvatar.vue'
+import IdentityAvatar from './channels/IdentityAvatar.vue'
 import ChatAttachmentLink from './ChatAttachmentLink.vue'
 import ChatTranscriptImage from './chat-memory/ChatTranscriptImage.vue'
 import {
-  avatarColorOf,
   formatEvidenceTime,
-  initialsOf,
   parseEvidenceTranscript,
   type EvidenceMessage,
 } from '../utils/evidence-transcript'
@@ -259,11 +256,6 @@ const rows = computed<Row[]>(() => {
   flex: 0 0 28px;
   width: 28px;
   min-height: 1px;
-}
-.evidence-chat__initials {
-  color: #fff;
-  font-size: 11px;
-  font-weight: 600;
 }
 
 .evidence-chat__stack {

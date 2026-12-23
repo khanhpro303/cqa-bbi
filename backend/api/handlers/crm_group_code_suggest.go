@@ -10,10 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
-	"golang.org/x/text/unicode/norm"
-
+	"github.com/vietbui/chat-quality-agent/customercode"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
@@ -74,57 +72,6 @@ type groupCodeIndex struct {
 	byToken   map[string][]int
 }
 
-// foldGroupText lowercases, strips Vietnamese marks and turns every
-// non-letter, non-digit into a single space.
-func foldGroupText(s string) string {
-	return foldGroupTextWithUnderscores(s, false)
-}
-
-func foldGroupTextWithUnderscores(s string, preserveUnderscores bool) string {
-	var b strings.Builder
-	space := true
-	for _, r := range norm.NFD.String(strings.ToLower(s)) {
-		switch {
-		case unicode.Is(unicode.Mn, r):
-			continue
-		case r == 'đ':
-			r = 'd'
-		}
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || (preserveUnderscores && r == '_') {
-			b.WriteRune(r)
-			space = false
-		} else if !space {
-			b.WriteByte(' ')
-			space = true
-		}
-	}
-	return strings.TrimSpace(b.String())
-}
-
-// compactCode is a code with only its letters and digits, lowercased.
-func compactCode(code string) string {
-	return strings.ReplaceAll(foldGroupText(code), " ", "")
-}
-
-// branchStem recognizes an explicit identifier such as S062_1. The
-// underscore keeps it distinct from the standalone ERP code S0621.
-func branchStem(word string) (string, bool) {
-	stem, branch, ok := strings.Cut(word, "_")
-	return stem, ok && isLetterDigitCode(stem) && isDigits(branch)
-}
-
-func groupCodeWords(s string) []string {
-	var out []string
-	for _, word := range strings.Fields(foldGroupTextWithUnderscores(s, true)) {
-		if _, ok := branchStem(word); ok {
-			out = append(out, word)
-		} else {
-			out = append(out, strings.FieldsFunc(word, func(r rune) bool { return r == '_' })...)
-		}
-	}
-	return out
-}
-
 // groupNameStopwords are words of group names that say nothing about the customer.
 var groupNameStopwords = map[string]bool{
 	"nhom": true, "zalo": true, "cskh": true, "cham": true, "soc": true, "khach": true, "hang": true,
@@ -156,112 +103,35 @@ func groupTokens(folded string) []string {
 	return out
 }
 
-// usableCode: codes this short, or short numbers, would match by chance.
-func usableCode(compact string) bool {
-	if len(compact) < 3 {
-		return false
-	}
-	digits := true
-	for _, r := range compact {
-		if !unicode.IsDigit(r) {
-			digits = false
-			break
-		}
-	}
-	return !digits || len(compact) >= 5
-}
-
-// leadingCodeAliases returns only code-shaped prefixes at the beginning of an
-// ERP code. This lets an explicit stem such as S052 select S052 plus labelled
-// variants such as "S052 - Phượt 4P", while keeping S0520 a different stem.
-// Split codes such as KH-001 are indexed as KH001 as well.
-func leadingCodeAliases(words []string) []string {
-	if len(words) == 0 {
-		return nil
-	}
-	if stem, ok := branchStem(words[0]); ok {
-		return []string{stem, words[0]}
-	}
-	var aliases []string
-	if isLetterDigitCode(words[0]) {
-		aliases = append(aliases, words[0])
-	}
-	if len(words) > 1 && isLetters(words[0]) && isDigits(words[1]) && usableCode(words[0]+words[1]) {
-		aliases = append(aliases, words[0]+words[1])
-	}
-	return aliases
-}
-
-func isLetterDigitCode(s string) bool {
-	if !usableCode(s) {
-		return false
-	}
-	seenDigit := false
-	for _, r := range s {
-		switch {
-		case unicode.IsLetter(r) && !seenDigit:
-		case unicode.IsDigit(r):
-			seenDigit = true
-		default:
-			return false
-		}
-	}
-	return seenDigit
-}
-
-func isLetters(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if !unicode.IsLetter(r) {
-			return false
-		}
-	}
-	return true
-}
-
-func isDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if !unicode.IsDigit(r) {
-			return false
-		}
-	}
-	return true
-}
-
 func newGroupCodeIndex(customers []groupCodeCustomer) *groupCodeIndex {
 	idx := &groupCodeIndex{customers: customers, byCode: map[string][]int{}, byPhrase: map[string][]int{}, byName: map[string][]int{}, byToken: map[string][]int{}}
 	for i, c := range customers {
-		code := compactCode(c.Code)
-		words := groupCodeWords(c.Code)
+		code := customercode.Compact(c.Code)
+		words := customercode.Words(c.Code)
 		if len(words) == 0 {
 			continue
 		}
-		_, branch := branchStem(words[0])
-		if !branch && usableCode(code) {
+		_, branch := customercode.BranchStem(words[0])
+		if !branch && customercode.Usable(code) {
 			idx.byCode[code] = append(idx.byCode[code], i)
 			if len(words) > 1 && len(words) <= 3 {
 				phrase := strings.Join(words, " ")
 				idx.byPhrase[phrase] = append(idx.byPhrase[phrase], i)
 			}
 		}
-		for _, alias := range leadingCodeAliases(words) {
+		for _, alias := range customercode.Aliases(words) {
 			if alias != code && !slices.Contains(idx.byCode[alias], i) {
 				idx.byCode[alias] = append(idx.byCode[alias], i)
 			}
 		}
-		name := foldGroupText(c.Name)
+		name := customercode.Fold(c.Name)
 		for _, key := range []string{name, stripBusinessPrefix(name)} {
 			if len(strings.Fields(key)) >= 2 && len(key) >= 6 && !slices.Contains(idx.byName[key], i) {
 				idx.byName[key] = append(idx.byName[key], i)
 			}
 		}
 		seen := map[string]bool{}
-		for _, t := range append(append(groupTokens(foldGroupText(c.Code)), groupTokens(name)...), groupTokens(foldGroupText(c.Address+" "+c.Region))...) {
+		for _, t := range append(append(groupTokens(customercode.Fold(c.Code)), groupTokens(name)...), groupTokens(customercode.Fold(c.Address+" "+c.Region))...) {
 			if !seen[t] {
 				seen[t] = true
 				idx.byToken[t] = append(idx.byToken[t], i)
@@ -286,7 +156,7 @@ func (idx *groupCodeIndex) customersOf(indexes []int) []suggestedCustomer {
 // "KH 001"), else a customer's full name in it. It returns nil when neither
 // is found.
 func (idx *groupCodeIndex) ruleMatch(groupName string) *groupCodeSuggestion {
-	words := groupCodeWords(groupName)
+	words := customercode.Words(groupName)
 	var found []int
 	seen := map[int]bool{}
 	addIndexes := func(indexes []int) {
@@ -300,7 +170,7 @@ func (idx *groupCodeIndex) ruleMatch(groupName string) *groupCodeSuggestion {
 	add := func(key string) { addIndexes(idx.byCode[key]) }
 	for i, w := range words {
 		add(w)
-		if _, branch := branchStem(w); branch {
+		if _, branch := customercode.BranchStem(w); branch {
 			continue
 		}
 		for end := i + 2; end <= min(i+3, len(words)); end++ {
@@ -309,7 +179,7 @@ func (idx *groupCodeIndex) ruleMatch(groupName string) *groupCodeSuggestion {
 		// Keep support for legacy split codes such as KH-001, which fold to
 		// "kh 001". Do not combine an alphanumeric root and a following
 		// number: "S062 - 1 đội" still means the S062 family.
-		if i+1 < len(words) && isLetters(w) && isDigits(words[i+1]) {
+		if i+1 < len(words) && customercode.IsLetters(w) && customercode.IsDigits(words[i+1]) {
 			add(w + words[i+1])
 		}
 	}
@@ -320,7 +190,7 @@ func (idx *groupCodeIndex) ruleMatch(groupName string) *groupCodeSuggestion {
 		}
 		return &groupCodeSuggestion{Customers: idx.customersOf(found), Source: groupCodeSourceCode, Confidence: confidence}
 	}
-	padded := " " + foldGroupText(groupName) + " "
+	padded := " " + customercode.Fold(groupName) + " "
 	found, seen = nil, map[int]bool{}
 	for name, list := range idx.byName {
 		if strings.Contains(padded, " "+name+" ") {
@@ -345,7 +215,7 @@ func (idx *groupCodeIndex) lookalikes(groupName string, limit int) []int {
 	scores := map[int]float64{}
 	total := float64(len(idx.customers))
 	seen := map[string]bool{}
-	for _, t := range groupTokens(foldGroupText(groupName)) {
+	for _, t := range groupTokens(customercode.Fold(groupName)) {
 		if seen[t] {
 			continue
 		}

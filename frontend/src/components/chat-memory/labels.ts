@@ -247,26 +247,6 @@ export function isZaloImageURL(raw: string): boolean {
   }
 }
 
-export function safeZaloAvatarUrl(raw?: string | null): string {
-  const value = (raw || '').trim()
-  if (!value || value.length > 2048) return ''
-  try {
-    const u = new URL(value)
-    if (u.protocol !== 'https:' || !u.hostname || u.username || u.password) return ''
-    return value
-  } catch {
-    return ''
-  }
-}
-
-export function assigneeInitial(name?: string | null): string {
-  const trimmed = (name || '').trim()
-  if (!trimmed) return ''
-  const parts = trimmed.split(/\s+/).filter(Boolean)
-  const last = parts[parts.length - 1] || trimmed
-  return Array.from(last)[0]?.toUpperCase() || ''
-}
-
 export function parseCaseImages(raw: string | null | undefined): CaseImage[] {
   try {
     const v = JSON.parse(raw || '[]')

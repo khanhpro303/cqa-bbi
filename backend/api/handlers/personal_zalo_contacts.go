@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -149,15 +150,20 @@ func writePersonalZaloContactsError(c *gin.Context, channelID string, err error)
 		c.JSON(http.StatusConflict, gin.H{"error": "personal_zalo_account_not_connected"})
 		return
 	}
-	// Gateway errors quote the request, and the query can hold a person's name.
-	var request *url.Error
-	switch {
-	case status != nil:
-		log.Printf("[personal-zalo] contacts unavailable for channel %s: gateway status %d", channelID, status.code)
-	case errors.As(err, &request):
-		log.Printf("[personal-zalo] contacts unavailable for channel %s: %v", channelID, request.Err)
-	default:
-		log.Printf("[personal-zalo] contacts unavailable for channel %s: %v", channelID, err)
-	}
+	log.Printf("[personal-zalo] contacts unavailable for channel %s: %v", channelID, personalZaloGatewayErrorCause(err))
 	c.JSON(http.StatusServiceUnavailable, gin.H{"error": "personal_zalo_contacts_unavailable"})
+}
+
+// personalZaloGatewayErrorCause makes a gateway error safe to log: the error
+// itself quotes the request, and the query can hold a person's name or Zalo ID.
+func personalZaloGatewayErrorCause(err error) error {
+	var status *personalZaloGatewayStatusError
+	if errors.As(err, &status) {
+		return fmt.Errorf("gateway status %d", status.code)
+	}
+	var request *url.Error
+	if errors.As(err, &request) {
+		return request.Err
+	}
+	return err
 }

@@ -21,6 +21,7 @@
         <v-text-field v-model="q" label="Tìm kiếm" prepend-inner-icon="mdi-magnify" clearable
           density="compact" variant="outlined" hide-details />
         <v-select v-model="type" :items="directions" label="Loại giao dịch" density="compact" variant="outlined" hide-details />
+        <v-select v-model="customer" :items="customerStates" label="Khách hàng" density="compact" variant="outlined" hide-details />
         <v-text-field v-model="from" type="date" label="Từ ngày" :max="to || undefined" density="compact" variant="outlined" hide-details />
         <v-text-field v-model="to" type="date" label="Đến ngày" :min="from || undefined" density="compact" variant="outlined" hide-details />
       </div>
@@ -39,6 +40,17 @@
           <div class="memo">
             {{ tx.content || tx.description || 'Không có nội dung' }}
             <div class="text-caption text-medium-emphasis">#{{ tx.reference_code || tx.sepay_id }}<span v-if="tx.code"> · {{ tx.code }}</span></div>
+            <div class="customer">
+              <span v-if="tx.customer_code" class="confirmed" :title="confirmedBy(tx)">
+                <v-icon size="16" color="success">mdi-account-check</v-icon> {{ customerLabel(tx.customer_code, tx.customer_name) }}
+              </span>
+              <span v-else-if="tx.suggested_customer_code" class="suggested text-medium-emphasis">
+                Gợi ý: {{ customerLabel(tx.suggested_customer_code, tx.suggested_customer_name) }}
+              </span>
+              <v-btn v-if="canSetCustomer" class="set-customer" variant="text" size="x-small" color="primary" @click="choosing = tx">
+                {{ tx.customer_code ? 'Sửa' : tx.suggested_customer_code ? 'Xác nhận' : 'Gắn khách' }}
+              </v-btn>
+            </div>
           </div>
           <strong class="amount" :class="tx.transfer_type === 'in' ? 'text-success' : 'text-error'">{{ signed(tx) }}</strong>
           <v-btn v-if="owner" class="remove" variant="text" size="small" icon="mdi-delete-outline" color="error"
@@ -56,6 +68,9 @@
         </footer>
       </template>
     </v-card>
+
+    <SePayCustomerDialog v-if="choosing" :tenant-id="tenantId" :tx="choosing" @close="choosing = null" @saved="customerSaved"
+      :summary="signed(choosing) + ' · ' + date(choosing.transaction_date) + ' · ' + (choosing.content || choosing.description || 'Không có nội dung')" />
 
     <v-dialog v-if="pending" :model-value="true" :persistent="deleting" max-width="460" @update:model-value="pending = null">
       <v-card class="pa-5">
@@ -83,9 +98,11 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import api from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import BankLogo from './BankLogo.vue'
+import SePayCustomerDialog from './SePayCustomerDialog.vue'
+import { customerLabel, type SePayCustomerFields } from '../../utils/sepay-customer'
 
 interface Account { gateway: string; account_number: string; sub_account?: string }
-interface Transaction extends Account {
+interface Transaction extends Account, SePayCustomerFields {
   id: string
   sepay_id: number
   transaction_date: string
@@ -112,17 +129,25 @@ const directions = [
   { title: 'Thu', value: 'in' },
   { title: 'Chi', value: 'out' },
 ]
+const customerStates = [
+  { title: 'Tất cả', value: '' },
+  { title: 'Đã xác nhận', value: 'confirmed' },
+  { title: 'Chưa xác nhận', value: 'unconfirmed' },
+]
+const canSetCustomer = computed(() => auth.canView('reports') && auth.canEdit('crm'))
 const q = ref('')
 const type = ref('')
+const customer = ref('')
 const from = ref('')
 const to = ref('')
-const filtered = computed(() => q.value || type.value || from.value || to.value)
+const filtered = computed(() => q.value || type.value || customer.value || from.value || to.value)
 const result = ref<Journal>()
 const page = ref(1)
 const pages = computed(() => result.value ? Math.ceil(result.value.totals.transaction_count / result.value.page_size) : 0)
 const loading = ref(false)
 const error = ref('')
 const pending = ref<Transaction | null>(null)
+const choosing = ref<Transaction | null>(null)
 const deleting = ref(false)
 const deleted = ref(false)
 const deleteError = ref('')
@@ -141,8 +166,19 @@ const timeFormat = new Intl.DateTimeFormat('vi-VN', {
 const date = (iso: string) => timeFormat.format(new Date(iso))
 const signed = (tx: Transaction) => (tx.transfer_type === 'in' ? '+' : '−') + money(tx.transfer_amount)
 
+const confirmedBy = (tx: Transaction) => {
+  const how = tx.customer_source === 'staff_reply' ? 'trả lời trong nhóm Zalo' : 'chọn trong nhật ký'
+  return `${tx.customer_confirmed_by || 'Nhân viên'} ${how}${tx.customer_confirmed_at ? ' lúc ' + date(tx.customer_confirmed_at) : ''}`
+}
+
+// The row is updated in place, so it stays visible under the "chưa xác nhận" filter.
+function customerSaved(saved: Partial<SePayCustomerFields>) {
+  if (choosing.value) Object.assign(choosing.value, saved)
+  choosing.value = null
+}
+
 function clearFilters() {
-  q.value = type.value = from.value = to.value = ''
+  q.value = type.value = customer.value = from.value = to.value = ''
 }
 
 let requestId = 0
@@ -163,7 +199,7 @@ async function load(nextPage: number) {
   try {
     const { data } = await api.get<Journal>(`/tenants/${props.tenantId}/${path}/sepay/transactions`, {
       params: {
-        page: nextPage, q: q.value?.trim() || undefined, type: type.value || undefined,
+        page: nextPage, q: q.value?.trim() || undefined, type: type.value || undefined, customer: customer.value || undefined,
         from: from.value || undefined, to: to.value || undefined,
         ...(account && { gateway: account.gateway, account_number: account.account_number, sub_account: account.sub_account || '' }),
       },
@@ -178,7 +214,7 @@ async function load(nextPage: number) {
   }
 }
 
-watch([q, type, from, to], () => {
+watch([q, type, customer, from, to], () => {
   clearTimeout(timer)
   requestId++
   page.value = 1
@@ -226,7 +262,9 @@ load(1)
 .v-theme--light .journal :is(strong, i).text-info { color: #245ca8 !important; }
 .metric strong { display: block; font-size: clamp(18px, 2vw, 26px); margin-top: 6px; overflow-wrap: anywhere; }
 .ledger { border-color: rgba(var(--v-border-color), var(--v-border-opacity)); }
-.filters { grid-template-columns: minmax(180px, 2fr) repeat(3, minmax(146px, 1fr)); }
+.filters { grid-template-columns: minmax(170px, 2fr) repeat(4, minmax(136px, 1fr)); }
+.customer { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 4px; font-size: 13px; }
+.confirmed { font-weight: 600; }
 .row { grid-template-columns: 94px 150px minmax(0, 1fr) minmax(145px, 20%) 36px; padding: 12px 16px; }
 .when, .bank, .memo { overflow-wrap: anywhere; }
 .when { color: rgba(var(--v-theme-on-surface), 0.72); }
@@ -236,6 +274,7 @@ load(1)
 @container (max-width: 780px) {
   .journal-title { font-size: 19px; }
   .filters, .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .filters > :first-child { grid-column: 1 / -1; }
   .metric { padding: 10px; }
   .metric:last-child { grid-column: 1 / -1; display: flex; align-items: center; }
   .metric:last-child strong { margin: 0 0 0 auto; }

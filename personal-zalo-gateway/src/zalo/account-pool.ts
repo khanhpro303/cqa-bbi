@@ -41,6 +41,7 @@ import {
   readDeliveryRoster,
   readGroupMemberships,
   readMemberNames,
+  readMemberProfiles,
   staleGroupMemberships,
   type GroupMembership,
   type RosterBlock,
@@ -70,6 +71,9 @@ const contactCacheMs = 5 * 60_000;
 // Partial results and the Refresh button may ask Zalo again, but not in a burst.
 const contactRetryMs = 30_000;
 const maxContactCacheEntries = 20;
+// Names and photos change rarely, and every read counts against the account.
+const profileCacheMs = 6 * 60 * 60_000;
+const maxProfileCacheEntries = 5_000;
 
 type RosterAccountBinding = Pick<GatewayAccountRecord, 'id' | 'accountExternalId' | 'tenantId' | 'channelId' | 'importSecret'>;
 
@@ -298,6 +302,8 @@ export class ZaloAccountPool {
   }>();
   private readonly groupMembershipReads = new Map<string, Promise<GroupMembershipSnapshot>>();
   private readonly contactReads = new Map<string, ContactRead>();
+  private readonly profileCache = new Map<string, { freshUntil: number; profile?: GroupMembershipMember }>();
+  private readonly profileReads = new Map<string, Promise<void>>();
   private shuttingDown = false;
 
   constructor(private readonly store: GatewayStore) {}
@@ -378,6 +384,46 @@ export class ZaloAccountPool {
       this.groupMembershipCache.delete(this.groupMembershipCache.keys().next().value ?? '');
     }
     this.groupMembershipCache.set(key, { capturedAt, group });
+  }
+
+  // The name and photo of people the caller already knows by Zalo ID. Whoever
+  // Zalo does not describe is left out.
+  async getProfiles(accountId: string, ids: string[]): Promise<{ account_external_id: string; profiles: GroupMembershipMember[] }> {
+    const account = await this.store.getAccount(accountId);
+    const instance = this.instances.get(accountId);
+    const ownId = account?.zaloUid || '';
+    if (this.shuttingDown || !instance || !instance.api || !this.canSendChatbotReply(accountId, instance) ||
+        !this.chatbotAccountMatches(account, ownId)) {
+      throw new Error('account_not_connected');
+    }
+    const binding = JSON.stringify([account.id, account.tenantId, account.channelId, ownId]);
+    const wanted = ids.filter((id) => (this.profileCache.get(`${binding}:${id}`)?.freshUntil ?? 0) <= Date.now());
+    if (wanted.length > 0) {
+      const readKey = `${binding}:${instance.generation}:${[...wanted].sort().join(',')}`;
+      let read = this.profileReads.get(readKey);
+      if (!read) {
+        read = readMemberProfiles(instance.api, wanted).then(({ complete, profiles }) => {
+          for (const id of wanted) this.cacheProfile(`${binding}:${id}`, profiles.get(id), complete);
+        }).finally(() => { this.profileReads.delete(readKey); });
+        this.profileReads.set(readKey, read);
+      }
+      await read;
+    }
+    return {
+      account_external_id: ownId,
+      profiles: ids.flatMap((id) => this.profileCache.get(`${binding}:${id}`)?.profile ?? []),
+    };
+  }
+
+  // Someone Zalo did not describe is asked for again soon, but not on every
+  // page load. An outage keeps the profile read before it.
+  private cacheProfile(key: string, profile: GroupMembershipMember | undefined, complete: boolean): void {
+    const known = profile ?? (complete ? undefined : this.profileCache.get(key)?.profile);
+    this.profileCache.delete(key);
+    if (this.profileCache.size >= maxProfileCacheEntries) {
+      this.profileCache.delete(this.profileCache.keys().next().value ?? '');
+    }
+    this.profileCache.set(key, { freshUntil: Date.now() + (profile ? profileCacheMs : contactRetryMs), profile: known });
   }
 
   // The people an admin can link to a profile: everyone the account knows, or
@@ -1481,6 +1527,8 @@ export class ZaloAccountPool {
    * Sends a Cloudify order receipt page (an image with its caption) or, with
    * no image, an order notice text (a delivery list notice) to a customer
    * group or an Internbot supervisor group, at most once per delivery id.
+   * onSent gets the Zalo id of a text sent by this call, so CQA can recognize
+   * a later reply to it.
    */
   async sendInternbotOrderDraft(accountId: string, input: {
     tenantId: string;
@@ -1499,7 +1547,7 @@ export class ZaloAccountPool {
     digest: string;
     staffMemberIds?: string[];
     botChannels?: Map<string, string>;
-  }, requestClosed: () => boolean = () => false): Promise<InternbotOrderDraftOutcome> {
+  }, requestClosed: () => boolean = () => false, onSent?: (messageId: string) => void): Promise<InternbotOrderDraftOutcome> {
     const instance = this.instances.get(accountId);
     const chatbot = instance?.chatbot;
     if (!instance?.api || !chatbot || this.shuttingDown || !this.canSendChatbotReply(accountId, instance)) {
@@ -1609,7 +1657,9 @@ export class ZaloAccountPool {
             }],
           }, input.groupId, threadType);
         } else {
-          await instance.api.sendMessage(input.caption, input.groupId, threadType);
+          const sent = await instance.api.sendMessage(input.caption, input.groupId, threadType);
+          const messageId = String(sent?.message?.msgId ?? '');
+          if (outboundMessageId.test(messageId) && messageId !== '0') onSent?.(messageId);
         }
         await this.store.completeOrderDraftDelivery(
           accountId,

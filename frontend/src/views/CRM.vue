@@ -184,8 +184,7 @@
                 <template #subtitle>
                   <div class="personal-roster-meta">
                     <span v-if="group.channel_name" class="personal-roster-channel" :title="group.channel_name">
-                      <v-icon size="13" class="personal-roster-meta-icon">mdi-account-outline</v-icon>
-                      <span class="text-truncate">{{ group.channel_name }}</span>
+                      <ChannelLabel :channel-id="group.channel_id" channel-type="personal_zalo_import" :name="group.channel_name" size="16" />
                     </span>
                     <span v-if="group.channel_name" class="personal-roster-meta-sep" aria-hidden="true">·</span>
                     <code class="personal-roster-id" :title="`ID nhóm: ${group.zalo_group_id}`">ID: {{ group.zalo_group_id }}</code>
@@ -285,55 +284,8 @@
 
       <!-- TAB 2: ACTIVE ZALO CUSTOMERS -->
       <v-window-item v-if="canViewCRM" value="customers" class="pt-2">
-        <v-card tag="section" :loading="loadingManagedUnverified" class="mb-3" aria-labelledby="crm-managed-unverified-title">
-          <div class="d-flex align-center ga-2 px-3 py-2">
-            <v-icon size="18" color="primary" class="flex-shrink-0" aria-hidden="true">mdi-account-question-outline</v-icon>
-            <h2 id="crm-managed-unverified-title" class="managed-unverified-title">
-              {{ t('crm_managed_unverified_title') }}
-            </h2>
-            <v-chip
-              v-if="!loadingManagedUnverified && !managedUnverifiedError"
-              size="x-small"
-              :color="managedUnverifiedCustomers.length ? 'primary' : undefined"
-              variant="tonal"
-              class="font-weight-bold flex-shrink-0"
-            >
-              {{ managedUnverifiedCustomers.length }}
-            </v-chip>
-          </div>
-          <v-divider v-if="managedUnverifiedCustomers.length" />
-          <v-list v-if="managedUnverifiedCustomers.length" lines="two" class="py-0">
-            <v-list-item v-for="profile in managedUnverifiedCustomers" :key="profile.id" class="py-2">
-              <template #prepend>
-                <v-avatar size="36" color="warning-lighten-4">
-                  <v-icon color="warning-darken-2" size="20">mdi-account-question-outline</v-icon>
-                </v-avatar>
-              </template>
-              <template #title>
-                <div class="d-flex align-center flex-wrap ga-1">
-                  <span class="font-weight-bold">{{ profile.name || profile.zalo_user_id }}</span>
-                  <v-chip color="primary" size="x-small" variant="tonal" prepend-icon="mdi-briefcase-account-outline">
-                    {{ t('kiotviet_needs_management') }}
-                  </v-chip>
-                  <v-chip color="warning" size="x-small" variant="tonal" prepend-icon="mdi-account-alert-outline">
-                    {{ t('crm_unverified') }}
-                  </v-chip>
-                </div>
-              </template>
-              <template #subtitle>
-                <div class="d-flex flex-wrap align-center ga-1 mt-1">
-                  <code class="text-caption">{{ profile.zalo_user_id }}</code>
-                  <v-chip v-for="group in profile.groups" :key="group.id" size="x-small" color="indigo" variant="outlined">
-                    {{ group.name }}
-                  </v-chip>
-                </div>
-              </template>
-            </v-list-item>
-          </v-list>
-          <v-alert v-else-if="managedUnverifiedError && !loadingManagedUnverified" type="error" variant="tonal" density="compact" class="mx-3 mb-3">
-            {{ t('crm_managed_unverified_error') }}
-          </v-alert>
-        </v-card>
+        <UnverifiedPeople :people="managedUnverifiedCustomers" :loading="loadingManagedUnverified" :failed="managedUnverifiedError"
+          :can-link="isOwnerOrAdmin" :can-invite="canEditCRM" @link="openLinkPerson" @invite="inviteUnverified" @retry="fetchCustomers" />
         <v-card :loading="loadingCustomers">
           <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
           <v-table density="comfortable">
@@ -349,12 +301,9 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="c in approvedCustomers" :key="c.id">
+              <tr v-for="c in pagedCustomers" :key="c.id">
                 <td>
-                  <v-avatar size="32" color="teal-lighten-4">
-                    <v-img v-if="c.avatar" :src="c.avatar" />
-                    <v-icon v-else color="teal" size="20">mdi-account</v-icon>
-                  </v-avatar>
+                  <IdentityAvatar :name="c.name" :src="c.avatar" size="32" />
                 </td>
                 <td>
                   <div class="font-weight-bold">{{ c.name }}</div>
@@ -417,6 +366,14 @@
             </tbody>
           </v-table>
           </div>
+          <template v-if="approvedCustomers.length">
+            <v-divider />
+            <div class="cloudify-footer">
+              <span class="text-caption text-medium-emphasis">{{ t('crm_customers_range', customerRange) }}</span>
+              <v-pagination v-model="customerPage" :length="customerPageCount" :total-visible="5" density="comfortable" size="small"
+                active-color="primary" class="cloudify-pagination" />
+            </div>
+          </template>
         </v-card>
       </v-window-item>
 
@@ -641,10 +598,7 @@
             <tbody>
               <tr v-for="c in pendingApprovalCustomers" :key="c.id">
                 <td>
-                  <v-avatar size="32" color="warning-lighten-4">
-                    <v-img v-if="c.avatar" :src="c.avatar" />
-                    <v-icon v-else color="warning" size="20">mdi-account</v-icon>
-                  </v-avatar>
+                  <IdentityAvatar :name="c.name" :src="c.avatar" size="32" />
                 </td>
                 <td>
                   <div class="font-weight-bold">{{ c.name }}</div>
@@ -1006,10 +960,7 @@
               <v-list v-else density="compact" max-height="300" class="overflow-y-auto border rounded">
                 <v-list-item v-for="cust in liveCustomers" :key="cust.zalo_user_id">
                   <template #prepend>
-                    <v-avatar size="24" class="mr-2">
-                      <v-img v-if="cust.avatar" :src="cust.avatar" />
-                      <v-icon v-else color="teal">mdi-account</v-icon>
-                    </v-avatar>
+                    <IdentityAvatar :name="cust.name" :src="cust.avatar" size="28" class="mr-3" />
                   </template>
                   <v-list-item-title class="font-weight-bold">
                     {{ cust.name }} 
@@ -1067,9 +1018,7 @@
                 <v-list density="compact" max-height="300" class="overflow-y-auto border rounded">
                   <v-list-item v-for="invitee in pendingInvites" :key="invitee.user_id">
                     <template #prepend>
-                      <v-avatar size="24" class="mr-2" color="amber-lighten-4">
-                        <v-icon color="amber-darken-2" size="16">mdi-account-clock</v-icon>
-                      </v-avatar>
+                      <IdentityAvatar :name="invitee.name" :src="invitee.avatar" size="28" class="mr-3" />
                     </template>
                     <v-list-item-title class="font-weight-bold text-warning-darken-2">
                       {{ invitee.name }}
@@ -1193,16 +1142,7 @@
             >
               <v-list-item v-for="member in personalMembersDetail.members" :key="member.id">
                 <template #prepend>
-                  <v-avatar size="32" aria-hidden="true">
-                    <v-img v-if="member.avatar" :src="member.avatar" alt="" cover referrerpolicy="no-referrer">
-                      <template #error>
-                        <div class="d-flex align-center justify-center fill-height">
-                          <v-icon :color="personalMemberRoleColor(member.role)">{{ personalMemberRoleIcon(member.role) }}</v-icon>
-                        </div>
-                      </template>
-                    </v-img>
-                    <v-icon v-else :color="personalMemberRoleColor(member.role)">{{ personalMemberRoleIcon(member.role) }}</v-icon>
-                  </v-avatar>
+                  <IdentityAvatar :name="member.name" :src="member.avatar" size="32" class="mr-3" />
                 </template>
                 <v-list-item-title class="font-weight-medium">{{ member.name || 'Chưa có tên Zalo' }}</v-list-item-title>
                 <template #append>
@@ -1268,10 +1208,7 @@
         <v-card-title class="px-6 pt-6 pb-2 font-weight-bold">Phê duyệt & Phân mã khách hàng</v-card-title>
         <v-card-text class="px-6 py-2">
           <div class="d-flex align-center bg-grey-lighten-4 pa-3 rounded mb-4">
-            <v-avatar size="40" class="mr-3">
-              <v-img v-if="customerToApprove?.avatar" :src="customerToApprove.avatar" />
-              <v-icon v-else color="teal">mdi-account</v-icon>
-            </v-avatar>
+            <IdentityAvatar :name="customerToApprove?.name" :src="customerToApprove?.avatar" size="40" class="mr-3" />
             <div>
               <div class="font-weight-bold">{{ customerToApprove?.name }}</div>
               <div class="text-caption text-grey">Zalo ID: {{ customerToApprove?.zalo_user_id }}</div>
@@ -1639,10 +1576,7 @@
             <v-card variant="outlined" color="teal-lighten-4" class="mb-6 bg-white rounded-lg pa-4 border border-teal-lighten-3">
               <v-row align="center">
                 <v-col cols="auto">
-                  <v-avatar size="48" color="teal-lighten-5">
-                    <v-img v-if="selectedCustomer?.avatar" :src="selectedCustomer.avatar" />
-                    <v-icon v-else color="teal" size="28">mdi-account</v-icon>
-                  </v-avatar>
+                  <IdentityAvatar :name="selectedCustomer?.name" :src="selectedCustomer?.avatar" size="48" />
                 </v-col>
                 <v-col>
                   <div class="font-weight-black text-teal-darken-3 text-subtitle-1">{{ selectedCustomer?.name }}</div>
@@ -1721,6 +1655,8 @@
       :resources="missingGroupResources"
     />
 
+    <LinkZaloPersonDialog v-model="linkPersonDialog" :tenant-id="tenantId" :person="personToLink" :group-codes="personToLinkCodes"
+      @linked="onPersonLinked" />
     <PersonalZaloBulkLinkDialog
       v-if="bulkLinkDialog"
       v-model="bulkLinkDialog"
@@ -1770,10 +1706,15 @@ import CampaignDashboard from '../components/crm-campaigns/CampaignDashboard.vue
 import CRMOrderTracking from '../components/CRMOrderTracking.vue'
 import CRMPromotions from '../components/crm/CRMPromotions.vue'
 import PersonalZaloBulkLinkDialog from '../components/crm/PersonalZaloBulkLinkDialog.vue'
+import LinkZaloPersonDialog from '../components/crm/LinkZaloPersonDialog.vue'
+import UnverifiedPeople from '../components/crm/UnverifiedPeople.vue'
+import type { UnverifiedPerson } from '../components/crm/unverifiedPeople'
 import CustomerKiotVietDialog from '../components/crm/CustomerKiotVietDialog.vue'
 import ManagedGroupsDialog from '../components/crm/ManagedGroupsDialog.vue'
 import CRMGroupDirectory from '../components/crm/CRMGroupDirectory.vue'
 import CRMGroupOwnersDialog from '../components/crm/CRMGroupOwnersDialog.vue'
+import ChannelLabel from '../components/channels/ChannelLabel.vue'
+import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
 import { findEndpointsMissingGroups, findEndpointsMissingBrands } from '../utils/erp-permission-validation'
@@ -1979,12 +1920,6 @@ function personalMemberRoleColor(role: PersonalMemberRole) {
   return 'grey-darken-1'
 }
 
-function personalMemberRoleIcon(role: PersonalMemberRole) {
-  if (role === 'staff') return 'mdi-badge-account-outline'
-  if (role === 'customer') return 'mdi-account-star-outline'
-  return 'mdi-account-question-outline'
-}
-
 function openPersonalMembersDialog(group: any, event?: MouseEvent) {
   personalMembersTrigger = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null
   activePersonalGroup.value = group
@@ -2064,13 +1999,7 @@ const processingInvite = ref<string | null>(null)
 // Zalo Customers State
 const customers = ref<any[]>([])
 const loadingCustomers = ref(false)
-type ManagedUnverifiedCustomer = {
-  id: string
-  name?: string
-  zalo_user_id: string
-  groups: Array<{ id: string; name: string }>
-}
-const managedUnverifiedCustomers = ref<ManagedUnverifiedCustomer[]>([])
+const managedUnverifiedCustomers = ref<UnverifiedPerson[]>([])
 const loadingManagedUnverified = ref(false)
 const managedUnverifiedError = ref(false)
 const managedGroupsDialog = ref(false)
@@ -2096,6 +2025,8 @@ watch(tenantId, () => {
   customerKiotVietDialog.value = false
   customerForKiotViet.value = null
   managedUnverifiedCustomers.value = []
+  linkPersonDialog.value = false
+  customerPage.value = 1
   managedUnverifiedError.value = false
   customers.value = []
   groups.value = []
@@ -2194,6 +2125,18 @@ const showPersonalRoster = computed(() => isOwnerOrAdmin.value && hasPersonalZal
 const approvedCustomers = computed(() => {
   return customers.value.filter(c => c.status === 'approved')
 })
+
+const customerPageSize = 10
+const customerPage = ref(1)
+const customerPageCount = computed(() => Math.max(1, Math.ceil(approvedCustomers.value.length / customerPageSize)))
+const pagedCustomers = computed(() =>
+  approvedCustomers.value.slice((customerPage.value - 1) * customerPageSize, customerPage.value * customerPageSize))
+const customerRange = computed(() => ({
+  from: (customerPage.value - 1) * customerPageSize + 1,
+  to: Math.min(customerPage.value * customerPageSize, approvedCustomers.value.length),
+  total: approvedCustomers.value.length,
+}))
+watch(customerPageCount, count => { if (customerPage.value > count) customerPage.value = count })
 
 const pendingApprovalCustomers = computed(() => {
   return customers.value.filter(c => c.status === 'pending_approval')
@@ -2424,34 +2367,49 @@ async function fetchGroups(background = false) {
   }
 }
 
-// Load verified and pending managed Zalo customer projections together so the
-// customer tab cannot show mixed tenant data after a route switch.
+// Load approved customers and the people still to identify. Each list shows as
+// soon as it is ready; a late answer for another tenant is dropped.
 let customerListRequest = 0
 async function fetchCustomers() {
   const request = ++customerListRequest
   const tenant = tenantId.value
+  const isCurrent = () => request === customerListRequest && tenantId.value === tenant
   loadingCustomers.value = true
   loadingManagedUnverified.value = true
-  const [customersResult, pendingResult] = await Promise.allSettled([
-    api.get(`/tenants/${tenant}/crm/customers`),
-    api.get<{ customers?: ManagedUnverifiedCustomer[] }>(`/tenants/${tenant}/crm/customers/managed-unverified`),
+  await Promise.all([
+    api.get(`/tenants/${tenant}/crm/customers`).then(({ data }) => {
+      if (isCurrent()) customers.value = data || []
+    }, () => {
+      if (isCurrent()) showSnack('Không thể tải danh sách khách hàng Zalo', 'error')
+    }).finally(() => { if (isCurrent()) loadingCustomers.value = false }),
+    api.get<{ customers?: UnverifiedPerson[] }>(`/tenants/${tenant}/crm/customers/managed-unverified`).then(({ data }) => {
+      if (!isCurrent()) return
+      managedUnverifiedCustomers.value = Array.isArray(data?.customers) ? data.customers : []
+      managedUnverifiedError.value = false
+    }, () => {
+      if (isCurrent()) managedUnverifiedError.value = true
+    }).finally(() => { if (isCurrent()) loadingManagedUnverified.value = false }),
   ])
-  if (request !== customerListRequest || tenantId.value !== tenant) return
-  if (customersResult.status === 'fulfilled') {
-    customers.value = customersResult.value.data || []
-  } else {
-    showSnack('Không thể tải danh sách khách hàng Zalo', 'error')
-  }
-  if (pendingResult.status === 'fulfilled') {
-    managedUnverifiedCustomers.value = Array.isArray(pendingResult.value.data?.customers)
-      ? pendingResult.value.data.customers
-      : []
-  } else {
-    managedUnverifiedCustomers.value = []
-  }
-  managedUnverifiedError.value = pendingResult.status === 'rejected'
-  loadingCustomers.value = false
-  loadingManagedUnverified.value = false
+}
+
+const linkPersonDialog = ref(false)
+const personToLink = ref<UnverifiedPerson | null>(null)
+const personToLinkCodes = computed(() => {
+  const ids = new Set(personToLink.value?.groups.map(group => group.id))
+  return groups.value.filter(group => ids.has(group.id)).flatMap(group => groupCodes(group))
+})
+function openLinkPerson(person: UnverifiedPerson) {
+  personToLink.value = person
+  linkPersonDialog.value = true
+}
+async function onPersonLinked(name: string) {
+  showSnack(t('crm_unverified_linked', { name }), 'success')
+  await Promise.all([fetchGroups(true), fetchCustomers()])
+}
+function inviteUnverified(person: UnverifiedPerson) {
+  openInviteDialog()
+  inviteForm.value.name = person.name || ''
+  inviteForm.value.channel = zaloOAChannels.value.find((channel: any) => channel.id === person.channel_id) || inviteForm.value.channel
 }
 
 // Load PostgreSQL customer codes
@@ -3359,13 +3317,6 @@ async function saveGroupEndpoints() {
 </script>
 
 <style scoped>
-.managed-unverified-title {
-  margin: 0;
-  font-size: 0.875rem;
-  font-weight: 600;
-  line-height: 1.4;
-}
-
 .personal-roster-card {
   margin: 0 18px 16px;
   border: 1px solid rgba(var(--v-border-color), .12);
@@ -3530,11 +3481,6 @@ async function saveGroupEndpoints() {
   gap: 4px;
   min-width: 0;
   max-width: 100%;
-}
-
-.personal-roster-meta-icon {
-  flex-shrink: 0;
-  opacity: 0.75;
 }
 
 .personal-roster-meta-sep {

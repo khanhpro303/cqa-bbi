@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/jobevents"
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -248,6 +249,7 @@ func (p *Processor) Process(ctx context.Context, tx models.SePayTransaction) err
 	if tx.Status == StatusProcessed {
 		return nil
 	}
+	p.suggestCustomer(ctx, tx)
 	if _, err := p.Dispatcher.Fire(ctx, Event(tx)); err != nil {
 		return err
 	}
@@ -277,8 +279,9 @@ func (p *Processor) Redrive(ctx context.Context, olderThan time.Duration, limit 
 	return done, nil
 }
 
-// RunRedrive re-drives stuck transactions every minute until ctx ends.
-func (p *Processor) RunRedrive(ctx context.Context) {
+// RunRedrive re-drives stuck transactions, and staff replies whose reading was
+// cut off, every minute until ctx ends.
+func (p *Processor) RunRedrive(ctx context.Context, cfg *config.Config) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
@@ -288,6 +291,9 @@ func (p *Processor) RunRedrive(ctx context.Context) {
 		case <-ticker.C:
 			if _, err := p.Redrive(ctx, time.Minute, 50); err != nil {
 				log.Printf("[sepay] redrive: %v", err)
+			}
+			if err := ResumeReplies(ctx, p.DB, cfg); err != nil {
+				log.Printf("[sepay] resume staff replies: %v", err)
 			}
 		}
 	}

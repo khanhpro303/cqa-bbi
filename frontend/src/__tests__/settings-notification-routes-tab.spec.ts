@@ -9,7 +9,6 @@ vi.mock('../api', () => ({ default: api }))
 vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: () => false, canView: (key: string) => key === 'settings', tenantPerms: { role: 'member' } }) }))
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: { tab: 'notifications' } }),
-  useRouter: () => ({ replace: vi.fn() }),
 }))
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string) => key, locale: ref('vi') }),

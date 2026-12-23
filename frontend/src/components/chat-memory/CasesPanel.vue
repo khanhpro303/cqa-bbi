@@ -40,7 +40,7 @@
         />
       </v-col>
       <v-col cols="12" :md="internalWork ? 4 : 2">
-        <v-select v-model="channel" :items="channelOptions" :label="$t('cc_channel')" density="compact" hide-details data-testid="case-channel-filter" @update:model-value="selectChannel" />
+        <ChannelSelect v-model="channel" :items="channelOptions" :label="$t('cc_channel')" density="compact" hide-details data-testid="case-channel-filter" @update:model-value="selectChannel" />
       </v-col>
       <v-col v-if="!internalWork && channel && streams.length" cols="12" md="2">
         <v-select v-model="stream" :items="streamOptions" :label="$t('cc_stream')" density="compact" hide-details data-testid="case-stream-filter" @update:model-value="load(1)" />
@@ -119,8 +119,11 @@
                 <span v-if="c.customer_code" class="iw-code-badge" :title="c.customer_code">{{ c.customer_code }}</span>
               </div>
               <div class="iw-origin-row text-truncate" :title="workOriginTitle(c)">
-                <v-icon size="12" class="mr-1 flex-shrink-0">{{ isGroupCase(c) ? 'mdi-account-group-outline' : 'mdi-chat-outline' }}</v-icon>
-                <span class="text-truncate">{{ workOriginSummary(c) }}</span>
+                <ChannelLabel v-if="c.channel_name" :channel-id="c.channel_id" :channel-type="c.work_source" :name="c.channel_name" size="16">{{ workOriginSummary(c) }}</ChannelLabel>
+                <template v-else>
+                  <v-icon size="12" class="mr-1 flex-shrink-0">{{ isGroupCase(c) ? 'mdi-account-group-outline' : 'mdi-chat-outline' }}</v-icon>
+                  <span class="text-truncate">{{ workOriginSummary(c) }}</span>
+                </template>
               </div>
             </template>
             <template v-else>
@@ -132,7 +135,7 @@
                 {{ $t('cc_source_group') }}: {{ c.source_group_name || c.zalo_group_id }}
               </div>
               <div v-if="c.channel_name" class="text-caption text-medium-emphasis">
-                {{ $t('cc_channel') }}: {{ c.channel_name }}
+                <ChannelLabel :channel-id="c.channel_id" :name="c.channel_name" size="16" />
               </div>
             </template>
           </td>
@@ -177,25 +180,7 @@
           <td v-if="!compact" class="assignee-cell">
             <template v-if="internalWork">
               <div v-if="c.assignee_name || c.assignee_avatar" class="iw-assignee-row">
-                <v-avatar
-                  size="26"
-                  class="iw-assignee-avatar flex-shrink-0"
-                  :color="assigneeAvatarUrl(c) ? undefined : 'teal-lighten-4'"
-                >
-                  <v-img
-                    v-if="assigneeAvatarUrl(c)"
-                    :src="assigneeAvatarUrl(c)"
-                    :alt="c.assignee_name || ''"
-                    cover
-                    referrerpolicy="no-referrer"
-                    data-testid="internal-work-assignee-avatar"
-                    @error="markAvatarFailed(c.assignee_avatar)"
-                  />
-                  <span v-else-if="assigneeInitial(c.assignee_name)" class="iw-assignee-initial" data-testid="internal-work-assignee-fallback">
-                    {{ assigneeInitial(c.assignee_name) }}
-                  </span>
-                  <v-icon v-else size="15" color="teal-darken-2" data-testid="internal-work-assignee-fallback">mdi-account</v-icon>
-                </v-avatar>
+                <IdentityAvatar :name="c.assignee_name" :src="c.assignee_avatar" size="26" data-testid="internal-work-assignee-avatar" />
                 <div class="iw-assignee-meta">
                   <div class="text-truncate iw-assignee-name" :title="c.assignee_name || undefined">{{ c.assignee_name || '—' }}</div>
                   <div v-if="canManageAssignees && c.assignee_zalo_id" class="text-caption text-medium-emphasis text-truncate iw-zalo-id" data-testid="internal-work-assignee-zalo-id" :title="`Zalo ID: ${c.assignee_zalo_id}`">
@@ -205,7 +190,10 @@
               </div>
               <span v-else class="text-medium-emphasis">—</span>
             </template>
-            <div v-else class="text-truncate" :class="{ 'text-medium-emphasis': !c.assignee_name }" :title="c.assignee_name || undefined">{{ c.assignee_name || '—' }}</div>
+            <div v-else class="iw-assignee-row" :class="{ 'text-medium-emphasis': !c.assignee_name }">
+              <IdentityAvatar v-if="c.assignee_name" :name="c.assignee_name" :src="c.assignee_avatar" size="26" />
+              <span class="text-truncate" :title="c.assignee_name || undefined">{{ c.assignee_name || '—' }}</span>
+            </div>
           </td>
           <td v-if="internalWork" class="iw-action-cell text-right text-no-wrap">
             <span v-if="isActive(c.status)" class="d-inline-flex" @click.stop>
@@ -276,10 +264,13 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
+import ChannelLabel from '../channels/ChannelLabel.vue'
+import ChannelSelect from '../channels/ChannelSelect.vue'
+import IdentityAvatar from '../channels/IdentityAvatar.vue'
 import CaseDialog from './CaseDialog.vue'
 import InternalWorkAssigneesDialog from './InternalWorkAssigneesDialog.vue'
 import {
-  assigneeInitial, type CaseChannel, type CaseStream, type CustomerCase, caseTypes, caseStatusColor, formatCaseDuration, isCaseOverdue, issueTypeLabelKey, parseCaseImages, safeZaloAvatarUrl, severityColor, streamName, workSourceIcon, workSourceText,
+  type CaseChannel, type CaseStream, type CustomerCase, caseTypes, caseStatusColor, formatCaseDuration, isCaseOverdue, issueTypeLabelKey, parseCaseImages, severityColor, streamName, workSourceIcon, workSourceText,
 } from './labels'
 
 const props = withDefaults(defineProps<{
@@ -327,7 +318,6 @@ const snack = ref(false)
 const snackText = ref('')
 const snackColor = ref('success')
 const undoTarget = ref<{ id: string; previousStatus: string } | null>(null)
-const failedAvatars = ref<Record<string, boolean>>({})
 const internalWork = computed(() => props.caseKind === 'internal_work')
 const collectionEndpoint = computed(() => `/tenants/${props.tenantId}/${internalWork.value ? 'internal-work' : 'customer-cases'}`)
 const tableColumns = computed(() => internalWork.value ? (props.compact ? 4 : 6) : (props.compact ? 5 : 7))
@@ -357,7 +347,7 @@ const streamOptions = computed(() => [
 ])
 const channelOptions = computed(() => [
   { title: t('all'), value: '' },
-  ...channels.value.map(c => ({ title: c.name, value: c.id })),
+  ...channels.value.map(c => ({ title: c.name, value: c.id, channel_type: c.channel_type })),
 ])
 const severityOptions = computed(() => [
   { title: t('all'), value: '' },
@@ -490,15 +480,6 @@ function activeDurationTooltip(c: CustomerCase) {
 }
 function workSourceLabel(source?: string) {
   return workSourceText(source, t)
-}
-function assigneeAvatarUrl(c: CustomerCase): string {
-  const url = safeZaloAvatarUrl(c.assignee_avatar)
-  if (!url || failedAvatars.value[url]) return ''
-  return url
-}
-function markAvatarFailed(raw?: string | null) {
-  const url = safeZaloAvatarUrl(raw)
-  if (url) failedAvatars.value = { ...failedAvatars.value, [url]: true }
 }
 function formatDateTime(v?: string | null) {
   if (!v) return '—'
@@ -834,9 +815,6 @@ defineExpose({ load, quickResolve, undoQuickResolve, resolvingIds, cases, status
   gap: 8px;
   min-width: 0;
 }
-.iw-assignee-avatar {
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
-}
 .iw-assignee-meta {
   min-width: 0;
   flex: 1;
@@ -845,11 +823,6 @@ defineExpose({ load, quickResolve, undoQuickResolve, resolvingIds, cases, status
   font-size: 0.84rem;
   font-weight: 500;
   line-height: 1.3;
-}
-.iw-assignee-initial {
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: #00695c;
 }
 
 @media (max-width: 719px) {

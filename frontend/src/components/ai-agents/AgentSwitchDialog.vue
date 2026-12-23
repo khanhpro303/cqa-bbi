@@ -16,7 +16,9 @@
           </div>
           <div v-if="channels.length" class="d-flex flex-wrap ga-1">
             <v-chip v-for="channel in channels" :key="channel.id" size="small" variant="tonal">
-              {{ channel.bot === 'internbot' ? `${channel.name} (Internbot)` : channel.name }}
+              <ChannelLabel :channel-id="channel.id" :channel-type="channel.channel_type" :name="channel.name">
+                {{ channel.bot === 'internbot' ? `${channel.name} (Internbot)` : channel.name }}
+              </ChannelLabel>
             </v-chip>
           </div>
           <span v-else-if="chatbotStore.isLoading(tenantId)" class="text-body-2 text-medium-emphasis">{{ $t('loading') }}</span>
@@ -41,6 +43,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import { useChatbotStore } from '../../stores/chatbot'
+import ChannelLabel from '../channels/ChannelLabel.vue'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean

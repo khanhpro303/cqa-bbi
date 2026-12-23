@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -24,6 +25,9 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+// crmZaloProfileBatch is how many IDs the gateway accepts in one request.
+const crmZaloProfileBatch = 100
 
 func SetCRMGroupManagement(cfg *config.Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -189,7 +193,9 @@ func refreshCRMManagementOARoster(ctx context.Context, cfg *config.Config, datab
 				continue
 			}
 			seen[id] = true
-			members = append(members, models.CRMGroupZaloMember{SenderID: id, Name: crmManagedRosterName(member.Name)})
+			members = append(members, models.CRMGroupZaloMember{
+				SenderID: id, Name: crmManagedRosterName(member.Name), Avatar: personalZaloMemberAvatar(member.Avatar),
+			})
 		}
 		if len(page) < pageSize {
 			err := db.SaveCRMGroupZaloMembers(database.WithContext(ctx), tenantID, group.ID, group.ZaloGroupID,
@@ -200,14 +206,98 @@ func refreshCRMManagementOARoster(ctx context.Context, cfg *config.Config, datab
 	return false, nil
 }
 
-func ListCRMManagedUnverifiedCustomers(c *gin.Context) {
-	customers, err := db.ListManagedUnverifiedCustomers(db.DB.WithContext(c.Request.Context()), middleware.GetTenantID(c))
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_customers"})
+func ListCRMManagedUnverifiedCustomers(cfg *config.Config) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		tenantID := middleware.GetTenantID(c)
+		database := db.DB.WithContext(ctx)
+		customers, err := db.ListManagedUnverifiedCustomers(database, tenantID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_customers"})
+			return
+		}
+		loadCRMUnverifiedProfiles(ctx, cfg.PersonalZaloGatewayBaseURL, database, tenantID, customers)
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, gin.H{"customers": customers})
+	}
+}
+
+// loadCRMUnverifiedProfiles fills in the Zalo name and photo of people seen by a
+// personal Zalo account, whose member lists carry bare IDs. The gateway keeps
+// recent answers. Without it the list shows what was stored before.
+func loadCRMUnverifiedProfiles(ctx context.Context, baseURL string, database *gorm.DB, tenantID string, customers []db.ManagedUnverifiedCustomer) {
+	byChannel := make(map[string][]*db.ManagedUnverifiedCustomer)
+	for i := range customers {
+		if customer := &customers[i]; customer.ChannelType == "personal_zalo_import" && personalZaloUIDPattern.MatchString(customer.ZaloUserID) {
+			byChannel[customer.ChannelID] = append(byChannel[customer.ChannelID], customer)
+		}
+	}
+	if baseURL == "" || len(byChannel) == 0 {
 		return
 	}
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"customers": customers})
+	gatewayCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	accounts, err := listPersonalZaloGatewayAccountsContext(gatewayCtx, baseURL)
+	if err != nil {
+		log.Printf("[crm-management] list Zalo accounts for member profiles: %v", personalZaloGatewayErrorCause(err))
+		return
+	}
+	var reads errgroup.Group
+	reads.SetLimit(4)
+	for channelID, people := range byChannel {
+		account := findPersonalZaloGatewayAccount(accounts, tenantID, channelID)
+		externalID := people[0].AccountExternalID
+		if account == nil || account.ID == "" || account.ZaloUID != externalID {
+			continue
+		}
+		for batch := range slices.Chunk(people, crmZaloProfileBatch) {
+			reads.Go(func() error {
+				ids := make([]string, len(batch))
+				for i, person := range batch {
+					ids[i] = person.ZaloUserID
+				}
+				var response struct {
+					AccountExternalID string `json:"account_external_id"`
+					Profiles          []struct {
+						ID     string `json:"id"`
+						Name   string `json:"name"`
+						Avatar string `json:"avatar"`
+					} `json:"profiles"`
+				}
+				path := "/api/v1/accounts/" + url.PathEscape(account.ID) + "/profiles?" + url.Values{"ids": {strings.Join(ids, ",")}}.Encode()
+				if err := personalZaloGatewayJSONContext(gatewayCtx, baseURL, http.MethodGet, path, nil, &response); err != nil {
+					log.Printf("[crm-management] read member profiles of channel %s: %v", channelID, personalZaloGatewayErrorCause(err))
+					return nil
+				}
+				if response.AccountExternalID != externalID {
+					return nil
+				}
+				for _, profile := range response.Profiles {
+					index := slices.Index(ids, profile.ID)
+					if index < 0 {
+						continue
+					}
+					person := batch[index]
+					name, avatar := crmManagedRosterName(profile.Name), personalZaloMemberAvatar(profile.Avatar)
+					if name == "" {
+						name = person.Name
+					}
+					if avatar == "" {
+						avatar = person.Avatar
+					}
+					if name == person.Name && avatar == person.Avatar {
+						continue
+					}
+					person.Name, person.Avatar = name, avatar
+					if err := db.SaveCRMZaloMemberProfile(database, channelID, externalID, profile.ID, name, avatar); err != nil {
+						log.Printf("[crm-management] save member profile: %v", err)
+					}
+				}
+				return nil
+			})
+		}
+	}
+	_ = reads.Wait()
 }
 
 func refreshCRMManagementRosters(ctx context.Context, cfg *config.Config, database *gorm.DB, tenantID string, groups []personalZaloCRMMemberGroup) (map[string]personalZaloGatewayMemberSnapshot, int) {

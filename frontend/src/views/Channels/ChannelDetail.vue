@@ -124,10 +124,7 @@
               </div>
             </div>
             <div v-if="gatewayAccount" class="gateway-account">
-              <v-avatar size="42" color="teal" variant="tonal">
-                <v-img v-if="gatewayAccount.avatar_url" :src="gatewayAccount.avatar_url" cover />
-                <span v-else>{{ gatewayAvatarInitial }}</span>
-              </v-avatar>
+              <IdentityAvatar :name="gatewayAccount.display_name || channel.name" :src="gatewayAccount.avatar_url" size="42" />
               <div>
                 <strong>{{ gatewayAccount.display_name || channel.name }}</strong>
                 <p>{{ $t('personal_zalo_account_id') }} · {{ gatewayAccount.account_external_id || gatewayAccount.zalo_uid || $t('none') }}</p>
@@ -403,6 +400,7 @@ import type { ChannelSyncLog, PersonalZaloGatewayState } from '../../stores/chan
 import { hasTenantPermission, useAuthStore } from '../../stores/auth'
 import { useUserStore } from '../../stores/users'
 import ChannelAvatar from '../../components/channels/ChannelAvatar.vue'
+import IdentityAvatar from '../../components/channels/IdentityAvatar.vue'
 import { channelTypeLabel } from '../../utils/channel'
 import ChannelEditDialog from '../../components/channels/ChannelEditDialog.vue'
 import PersonalZaloIdentityLinks from '../../components/channels/PersonalZaloIdentityLinks.vue'
@@ -599,7 +597,6 @@ const gatewayWarning = computed(() => {
   if (gatewayAccount.value?.status !== 'disconnected') return ''
   return gatewayAccount.value.last_error || (canManageGateway.value ? t('gateway_alert_fallback') : '')
 })
-const gatewayAvatarInitial = computed(() => (gatewayAccount.value?.display_name || channel.value?.name || 'Z').slice(0, 1).toUpperCase())
 const gatewayQrImageSrc = computed(() => normalizeGatewayQrImage(gatewayAccount.value?.qr_image))
 
 function normalizeGatewayQrImage(raw?: string): string {

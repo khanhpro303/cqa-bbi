@@ -85,12 +85,13 @@
       color="primary"
       density="compact"
       hide-details
-      label="Ghi tên khách nếu mã thanh toán trùng mã KH"
+      label="Ghi tên khách theo mã KH trong nội dung chuyển khoản"
     />
     <div class="text-caption text-medium-emphasis mb-4">
-      SePay tự tách "mã thanh toán" từ nội dung chuyển khoản theo cấu hình trên my.sepay.vn
-      (Công ty › Cấu hình chung › Cấu trúc mã thanh toán). Nếu mã đó đúng là một mã KH trong danh sách khách ERP đã lưu,
-      tin báo ghi thêm tên khách. Không đúng thì tin vẫn gửi, chỉ không có dòng tên khách.
+      CQA tìm mã KH trong mã thanh toán SePay gửi về, không có thì tìm trong nội dung chuyển khoản, rồi đối chiếu với
+      danh sách khách ERP đã lưu. Khách chỉ cần ghi phần mã đầu: "S052" khớp "S052 - Đen Helmets", không nhầm sang S0520.
+      Nếu trùng nhiều mã (ví dụ mã chính và mã ký gửi), tin báo liệt kê các mã đó để kế toán xác nhận, không tự chọn.
+      Không tìm thấy mã thì tin vẫn gửi, chỉ không có dòng khách.
     </div>
 
     <v-alert type="info" variant="tonal" density="compact">

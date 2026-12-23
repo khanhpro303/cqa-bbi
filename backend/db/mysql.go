@@ -179,6 +179,7 @@ func AutoMigrate() error {
 		&models.ReconciliationSend{},
 		&models.SePayTransaction{},
 		&models.SePayTransactionDeletion{},
+		&models.SePayNoticeMessage{},
 		&models.JobEventDelivery{},
 		&models.CustomerCaseEvent{},
 		&models.CustomerCaseAlert{},

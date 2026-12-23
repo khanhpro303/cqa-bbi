@@ -200,9 +200,9 @@
           <v-textarea v-model="draft.detail" label="Kết quả cần bàn giao" maxlength="2000" rows="3" />
           <v-autocomplete v-model="draft.assigneeIds" :items="employeeOptions" item-title="title" item-value="value" label="Người phụ trách" multiple chips closable-chips :rules="[value => value.length > 0 || 'Chọn ít nhất một người']" />
           <v-select v-model="draft.deliveryGroupId" :items="deliveryGroupOptions" item-title="title" item-value="value" label="Gửi qua" :hint="deliveryHint" persistent-hint />
-          <v-select v-if="!draft.deliveryGroupId && assignmentChannelOptions.length > 1" v-model="draft.assignmentChannelId"
+          <ChannelSelect v-if="!draft.deliveryGroupId && assignmentChannelOptions.length > 1" v-model="draft.assignmentChannelId"
             :items="assignmentChannelOptions" label="Kênh giao việc" data-testid="managed-work-create-assignment-channel" />
-          <v-select v-if="reminderChannelOptions.length > 1" v-model="draft.reminderChannelId" :items="reminderChannelOptions"
+          <ChannelSelect v-if="reminderChannelOptions.length > 1" v-model="draft.reminderChannelId" :items="reminderChannelOptions"
             label="Nhắc nhân viên qua" hint="Chọn một tài khoản để nhắc riêng từng người." persistent-hint data-testid="managed-work-create-reminder-channel" />
           <v-row><v-col cols="12" md="6"><v-text-field v-model="draft.dueAt" label="Hạn hoàn thành" type="datetime-local" /></v-col><v-col cols="12" md="6"><v-text-field v-model="draft.reminderAt" label="Nhắc lúc" type="datetime-local" :disabled="!draft.dueAt" /></v-col></v-row>
           <v-select v-model="draft.reminderEveryMinutes" :items="recurrenceOptions" label="Lặp lại tới khi hoàn thành" :disabled="!draft.reminderAt" />
@@ -233,6 +233,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import { readJsonStorage, writeJsonStorage } from '../../utils/storage'
+import ChannelSelect from '../channels/ChannelSelect.vue'
 import CaseDialog from './CaseDialog.vue'
 import InternalWorkBoardCard from './InternalWorkBoardCard.vue'
 import { inheritedReminderChannelLabel, isCaseOverdue, managedReminderChannelLabel, type CustomerCase, type ManagedReminderChannel } from './labels'
@@ -329,7 +330,7 @@ const employeeOptions = computed(() => options.value.employees.map(employee => (
 const deliveryGroupOptions = computed(() => [{ title: 'Nhắn riêng từng người', value: '' }, ...options.value.groups.map(group => ({ title: group.name, value: group.id }))])
 const reminderChannelOptions = computed(() => [
   { title: inheritedReminderChannelLabel, value: '' },
-  ...options.value.reminder_channels.map(channel => ({ title: managedReminderChannelLabel(channel), value: channel.id })),
+  ...options.value.reminder_channels.map(channel => ({ title: managedReminderChannelLabel(channel), value: channel.id, channel_type: channel.channel_type })),
 ])
 const assignmentChannelOptions = computed(() => [
   { title: 'Tự chọn theo liên kết nhân viên', value: '' },

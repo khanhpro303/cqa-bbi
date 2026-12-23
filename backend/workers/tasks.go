@@ -38,6 +38,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/realtime"
 	"github.com/vietbui/chat-quality-agent/salesmissions"
+	"github.com/vietbui/chat-quality-agent/sepay"
 	"gorm.io/gorm"
 )
 
@@ -609,6 +610,24 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				log.Printf("[zalo-drop] reason=invalid_group_turn channel=%s group=%s sender=%s event=%s signed=%v",
 					matchedChannel.ID, groupID, senderID, payload.EventName, payload.SignatureVerified)
 				return nil
+			}
+			// A reply to a bank transfer notice names the customer. The notice's
+			// group may not be a chatbot group, so this comes before that policy
+			// and checks the group and the staff member itself.
+			if !payload.CollectedTurn { // its messages were already seen one by one
+				answer, handled, err := sepay.CaptureStaffReply(ctx, db.DB, cfg, sepay.StaffReply{
+					Channel: *matchedChannel, ThreadID: groupID, SenderID: senderID,
+					MessageID: firstNonBlank(payload.Message.MsgID, payload.Message.AlternateID),
+					QuotedID:  payload.Message.QuoteMsgID, Text: payload.Message.Text,
+					SentAt: sentTime(payload.Timestamp),
+				})
+				if err != nil {
+					return fmt.Errorf("read reply to a transfer notice: %w", err)
+				}
+				if handled {
+					answer.Send(context.WithoutCancel(ctx), db.DB)
+					return nil
+				}
 			}
 			access, err := engine.ResolveZaloGroupAccess(ctx, *matchedChannel, groupID, senderID)
 			if err != nil {

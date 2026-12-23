@@ -236,7 +236,7 @@ func main() {
 	jobevents.Register(sepay.Spec(func() *gorm.DB { return db.DB }))
 	sepayCtx, stopSePay := context.WithCancel(context.Background())
 	defer stopSePay()
-	go sepay.NewProcessor(db.DB).RunRedrive(sepayCtx)
+	go sepay.NewProcessor(db.DB).RunRedrive(sepayCtx, cfg)
 
 	// Product recommendations: nightly refresh of taste vectors (Jobs page
 	// type product_recommendations) and the page's manual refresh.

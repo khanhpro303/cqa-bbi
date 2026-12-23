@@ -214,14 +214,8 @@ it.each([false, true])('keeps the managed customer empty and error states distin
   const card = wrapper.get('[aria-labelledby="crm-managed-unverified-title"]')
   expect(card.text()).toContain('crm_managed_unverified_title')
   expect(card.text().includes('crm_managed_unverified_error')).toBe(failed)
-  expect(card.find('v-list-stub').exists()).toBe(false)
-  const count = card.find('v-chip-stub')
-  expect(count.exists()).toBe(!failed)
-  if (!failed) {
-    expect(count.text()).toBe('0')
-    expect(count.attributes('size')).toBe('x-small')
-    expect(count.attributes('color')).toBeUndefined()
-  }
+  expect(card.text().includes('crm_unverified_done')).toBe(!failed)
+  expect(card.get('[data-testid="unverified-toggle"]').attributes('disabled')).toBeDefined()
 })
 
 it('refreshes the group count and open member dialog after an addition and after coming online', async () => {
@@ -783,22 +777,13 @@ it('shows live personal Zalo totals and opens the read-only CRM identity breakdo
   const listItem = defineComponent({
     setup: (_, { slots }) => () => h('div', [slots.prepend?.(), slots.default?.(), slots.append?.()]),
   })
-  const memberImage = defineComponent({
-    inheritAttrs: false,
-    setup: (_, { attrs, slots }) => {
-      const failed = ref(false)
-      return () => h('div', { class: 'member-image' }, failed.value
-        ? slots.error?.()
-        : h('img', { ...attrs, onError: () => { failed.value = true } }))
-    },
-  })
   const pinia = createPinia()
   useAuthStore(pinia).tenantPerms = { role: 'admin', permissions: {} }
   wrapper = mount(CRM, {
     attachTo: document.body,
     global: {
       plugins: [pinia], mocks: { $t: (key: string) => key },
-      stubs: { ...stubs, VListItem: listItem, VImg: memberImage, VSelect: field }, renderStubDefaultSlot: true,
+      stubs: { ...stubs, IdentityAvatar: false, VListItem: listItem, VSelect: field }, renderStubDefaultSlot: true,
     },
   })
 
@@ -833,10 +818,10 @@ it('shows live personal Zalo totals and opens the read-only CRM identity breakdo
   const unverifiedAvatar = wrapper.get('img[src="https://example.test/other.jpg"]')
   expect(unverifiedAvatar.attributes('referrerpolicy')).toBe('no-referrer')
   await unverifiedAvatar.trigger('error')
-  expect(wrapper.findAll('.member-image').some(image => image.text() === 'mdi-account-question-outline')).toBe(true)
-  expect(wrapper.findAll('v-avatar-stub').some(avatar => avatar.text() === 'mdi-badge-account-outline')).toBe(true)
   await staffAvatar.trigger('error')
-  expect(wrapper.get('.member-image').text()).toContain('mdi-badge-account-outline')
+  // Without a photo the shared avatar shows initials; the role stays on the chip.
+  const initials = wrapper.findAll('.profile-avatar').map(avatar => avatar.text())
+  expect(initials).toEqual(expect.arrayContaining(['KM', 'NA']))
   expect(wrapper.text()).not.toContain('Zalo ID: 1001')
 
   await wrapper.findAll('button').find(button => button.text() === 'Đóng')!.trigger('click')

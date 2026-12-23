@@ -40,7 +40,7 @@
                 density="comfortable"
                 class="mb-1"
               />
-              <v-select
+              <ChannelSelect
                 v-if="!isInternalDelivery"
                 v-model="form.channelId"
                 :items="channelOptions"
@@ -49,8 +49,7 @@
                 :label="$t('campaign_channel') + ' *'"
                 variant="outlined"
                 density="comfortable"
-                prepend-inner-icon="mdi-message-text"
-                :rules="[v => !!v || $t('required')]"
+                :rules="[(v: unknown) => !!v || $t('required')]"
                 :hint="form.debt ? $t('campaign_debt_channel_hint') : form.offer ? $t('campaign_offer_channel_hint') : undefined"
                 :persistent-hint="!!form.debt || !!form.offer"
               />
@@ -260,6 +259,7 @@
 import { isAxiosError } from 'axios'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ChannelSelect from '../channels/ChannelSelect.vue'
 import CampaignDebtFields from './CampaignDebtFields.vue'
 import CampaignFollowUpFields from './CampaignFollowUpFields.vue'
 import { followUpVariables } from './followUpOptions'
@@ -391,7 +391,7 @@ const campaignKind = computed<CampaignKind>({
 })
 // Every campaign kind can go through Zalo OA or a personal Zalo account.
 const isInternalDelivery = computed(() => form.value.followUp?.trigger === 'delivery_created')
-const channelOptions = computed(() => props.channels)
+const channelOptions = computed(() => props.channels.map(channel => ({ ...channel, channel_type: channel.channelType })))
 const selectedChannel = computed(() => channelOptions.value.find((channel) => channel.id === form.value.channelId))
 const personalChannel = computed(() => selectedChannel.value?.channelType === 'personal_zalo_import')
 const selectedInternalChannel = computed(() => internalOptions.value.find((channel) => channel.id === form.value.channelId))

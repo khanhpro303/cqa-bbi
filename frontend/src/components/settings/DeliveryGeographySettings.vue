@@ -642,15 +642,16 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .geography {
+  container: geography / inline-size;
   --geo-height: clamp(540px, 74vh, 780px);
   position: relative;
   overflow: visible;
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 20px;
+  border-radius: var(--cqa-radius);
 }
 .route-stripe {
   height: 5px;
-  border-radius: 20px 20px 0 0;
+  border-radius: var(--cqa-radius) var(--cqa-radius) 0 0;
   background: linear-gradient(90deg, #7667ff 0 25%, #e6a83f 25% 50%, #1baa8b 50% 75%, #f27383 75%);
 }
 .geography-header { display: flex; align-items: flex-start; gap: 16px; padding: 22px 24px 18px; }
@@ -841,7 +842,9 @@ onBeforeUnmount(() => {
   .zone, .row-move, .row-enter-active, .savebar-enter-active, .savebar-leave-active, .province-chevron, .zone-meter span { transition: none; }
   .province-detail { animation: none; }
 }
-@media (max-width: 1100px) {
+/* Map and list side by side need room in the card itself: the app sidebar and
+   the settings menu both take from the window width. */
+@container geography (max-width: 760px) {
   .geography-body {
     height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: none;
     grid-template-areas: "zones" "map" "list";

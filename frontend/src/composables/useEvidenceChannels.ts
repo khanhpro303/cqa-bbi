@@ -31,9 +31,8 @@ export function useEvidenceChannels(tenantId: Ref<string>) {
 
   async function ensureEvidenceChannels() {
     if (!tenantId.value || !authStore.canView('channels')) return
-    if (channelStore.channels.some(channel => channel.tenant_id === tenantId.value)) return
     try {
-      await channelStore.fetchChannels(tenantId.value)
+      await channelStore.ensureChannels(tenantId.value)
     } catch {
       // Avatars are decoration; evidence still renders with channel icons.
     }

@@ -84,7 +84,9 @@
                   >
                     <span class="conversation-heading">
                       <strong class="text-primary">{{ row.customer_name || t('qualityInsight.messengerCustomer') }}</strong>
-                      <span class="text-caption text-medium-emphasis">{{ row.channel_name }} · {{ row.conversation_id }}</span>
+                      <span class="text-caption text-medium-emphasis">
+                        <ChannelLabel :channel-id="row.channel_id" channel-type="facebook" :name="row.channel_name" size="16">{{ row.channel_name }} · {{ row.conversation_id }}</ChannelLabel>
+                      </span>
                       <span class="text-body-2 evidence conversation-summary">{{ row.insight?.summary || t('qualityInsight.noSummary') }}</span>
                     </span>
                     <v-icon size="small" :icon="expandedConversationId === row.conversation_id ? 'mdi-chevron-up' : 'mdi-chevron-down'" />
@@ -189,6 +191,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import ShapeWordcloud from './ShapeWordcloud.vue'
+import ChannelLabel from './channels/ChannelLabel.vue'
 import { messengerIntentEntry, normalizeInsightLabel, type AggregateItem, type InsightRow } from '../utils/service-quality'
 
 const PHONE_RANK_LIMIT = 15

@@ -202,13 +202,13 @@
       <v-card>
         <v-card-title class="px-6 pt-6 pb-2">{{ $t('connect_channel') }}</v-card-title>
         <v-card-text class="px-6 py-2">
-          <v-select
+          <ChannelSelect
             v-model="newChannel.channel_type"
             :label="$t('channel_type')"
             :items="[
-              { title: $t('channel_zalo'), value: 'zalo_oa' },
-              { title: $t('channel_facebook'), value: 'facebook' },
-              { title: $t('channel_personal_zalo'), value: 'personal_zalo_import' },
+              { title: $t('channel_zalo'), value: 'zalo_oa', channel_type: 'zalo_oa' },
+              { title: $t('channel_facebook'), value: 'facebook', channel_type: 'facebook' },
+              { title: $t('channel_personal_zalo'), value: 'personal_zalo_import', channel_type: 'personal_zalo_import' },
             ]"
             class="mb-3"
           />
@@ -373,6 +373,7 @@ import api from '../api'
 import FacebookPageConnect from '../components/channels/FacebookPageConnect.vue'
 import ChannelEditDialog from '../components/channels/ChannelEditDialog.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
+import ChannelSelect from '../components/channels/ChannelSelect.vue'
 import PersonalZaloBotModePicker from '../components/channels/PersonalZaloBotModePicker.vue'
 import { readPersonalZaloBotSettings, type PersonalZaloBotMode } from '../components/channels/personalZaloBotSettings'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'

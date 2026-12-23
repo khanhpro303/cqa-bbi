@@ -10,11 +10,10 @@
       Chọn kênh sẽ gửi file. Zalo cá nhân chỉ dùng được khi kênh chạy <b>Chatbot</b> (kênh chạy Internbot không gửi được).
       Zalo OA cần đang bật chatbot. Email lấy từ <b>Cài đặt › Thông báo</b>.
     </p>
-    <v-select
+    <ChannelSelect
       :model-value="senderValue"
       :items="senderItems"
-      item-title="title"
-      item-value="value"
+      item-channel-id="channel_id"
       label="Kênh gửi đi"
       placeholder="Chọn kênh Zalo hoặc email"
       persistent-placeholder
@@ -24,13 +23,7 @@
       style="max-width: 560px"
       data-testid="rec-sender"
       @update:model-value="pickSender"
-    >
-      <template #item="{ props: itemProps, item }">
-        <v-list-item v-bind="itemProps" :disabled="!item.ok" :subtitle="item.ok ? item.detail : item.reason">
-          <template #prepend><v-icon :color="item.ok ? 'primary' : 'grey'">{{ item.icon }}</v-icon></template>
-        </v-list-item>
-      </template>
-    </v-select>
+    />
     <v-alert v-if="senderProblem" type="warning" variant="tonal" density="compact" class="mt-2" style="max-width: 560px">
       {{ senderProblem }}
     </v-alert>
@@ -163,6 +156,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import api from '../../api'
+import ChannelSelect from '../channels/ChannelSelect.vue'
 import {
   recipientKey,
   type CustomerResult, type RecConfig, type RecipientCheck, type RecRecipient, type RouteOption, type SenderOption,
@@ -197,10 +191,12 @@ function senderId(s: { kind: string; channel_id?: string; route_id?: string }) {
 const senderValue = computed(() => (config.value.sender.kind ? senderId(config.value.sender) : null))
 
 const senderItems = computed(() => (setup.value?.senders || []).map(s => ({
-  ...s,
   value: senderId(s),
   title: s.name,
-  icon: s.kind === 'email' ? 'mdi-email-outline' : s.kind === 'zalo_oa' ? 'mdi-domain' : 'mdi-account-circle-outline',
+  channel_id: s.channel_id,
+  channel_type: s.kind,
+  icon: s.kind === 'email' ? 'mdi-email-outline' : undefined,
+  props: { disabled: !s.ok, subtitle: s.ok ? s.detail : s.reason },
 })))
 
 const senderProblem = computed(() => {

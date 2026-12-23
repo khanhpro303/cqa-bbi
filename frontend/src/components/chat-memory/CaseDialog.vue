@@ -74,7 +74,7 @@
               <div v-if="item.channel_name" class="case-source-row">
                 <v-icon size="15" class="case-source-icon">mdi-broadcast</v-icon>
                 <span class="case-source-label">{{ $t('cc_channel') }}:</span>
-                <span class="case-source-value">{{ item.channel_name }}</span>
+                <ChannelLabel class="case-source-value" :channel-id="item.channel_id" :name="item.channel_name" />
               </div>
               <div v-if="item.source_group_name || item.zalo_group_id" class="case-source-row">
                 <v-icon size="15" class="case-source-icon">mdi-account-group-outline</v-icon>
@@ -261,7 +261,7 @@
               <template v-if="canManageReminder">
                 <v-text-field v-model="managedReminderAt" type="datetime-local" label="Đặt lại lịch nhắc" variant="outlined" density="compact" hide-details />
                 <v-select v-model="managedReminderEvery" :items="reminderIntervals" label="Chu kỳ nhắc" density="compact" variant="outlined" hide-details class="mt-2" />
-                <v-select v-model="managedReminderChannelId" :items="reminderChannelOptions" label="Nhắc nhân viên qua" density="compact"
+                <ChannelSelect v-model="managedReminderChannelId" :items="reminderChannelOptions" label="Nhắc nhân viên qua" density="compact"
                   variant="outlined" :loading="!reminderChannels && !reminderChannelLoadFailed" :disabled="saving || !reminderChannels"
                   :error-messages="reminderChannelLoadFailed ? ['Không tải được kênh nhắc.'] : []" hide-details="auto" class="mt-2" data-testid="managed-work-reminder-channel" />
                 <div class="d-flex flex-wrap ga-1 my-2">
@@ -313,22 +313,14 @@
             >
               <template #selection="{ item: sel }">
                 <div class="d-flex align-center ga-2 text-truncate case-assignee-selection">
-                  <v-avatar size="22" :color="safeAvatar(sel.avatar) ? undefined : 'teal-lighten-4'" class="flex-shrink-0 case-avatar-ring">
-                    <v-img v-if="safeAvatar(sel.avatar)" :src="safeAvatar(sel.avatar)" cover referrerpolicy="no-referrer" @error="markDialogAvatarFailed(sel.avatar)" />
-                    <span v-else-if="assigneeInitial(sel.name)" class="text-caption font-weight-bold text-teal-darken-2">{{ assigneeInitial(sel.name) }}</span>
-                    <v-icon v-else size="13" color="teal-darken-2">mdi-account</v-icon>
-                  </v-avatar>
+                  <IdentityAvatar :name="sel.name" :src="sel.avatar" size="22" />
                   <span class="text-truncate">{{ sel.title }}</span>
                 </div>
               </template>
               <template #item="{ props: itemProps, item: listItem }">
                 <v-list-item v-bind="itemProps" :title="undefined" density="comfortable">
                   <template #prepend>
-                    <v-avatar size="28" :color="safeAvatar(listItem.avatar) ? undefined : 'teal-lighten-4'" class="mr-2 case-avatar-ring">
-                      <v-img v-if="safeAvatar(listItem.avatar)" :src="safeAvatar(listItem.avatar)" cover referrerpolicy="no-referrer" @error="markDialogAvatarFailed(listItem.avatar)" />
-                      <span v-else-if="assigneeInitial(listItem.name)" class="text-caption font-weight-bold text-teal-darken-2">{{ assigneeInitial(listItem.name) }}</span>
-                      <v-icon v-else size="15" color="teal-darken-2">mdi-account</v-icon>
-                    </v-avatar>
+                    <IdentityAvatar :name="listItem.name" :src="listItem.avatar" size="28" class="mr-3" />
                   </template>
                   <v-list-item-title class="d-flex align-center ga-2 text-body-2 font-weight-medium">
                     <span class="text-truncate">{{ listItem.name }}</span>
@@ -360,11 +352,7 @@
             <v-sheet v-else class="case-info-card pa-3 mb-2 rounded-lg" data-testid="case-assignee-readonly">
               <div class="text-caption text-medium-emphasis">{{ $t('cc_assignee') }}</div>
               <div class="d-flex align-center ga-2 mt-1">
-                <v-avatar v-if="item.assignee_avatar || item.assignee_name" size="24" :color="safeAvatar(item.assignee_avatar) ? undefined : 'teal-lighten-4'" class="flex-shrink-0">
-                  <v-img v-if="safeAvatar(item.assignee_avatar)" :src="safeAvatar(item.assignee_avatar)" :alt="item.assignee_name || ''" cover referrerpolicy="no-referrer" @error="markDialogAvatarFailed(item.assignee_avatar)" />
-                  <span v-else-if="assigneeInitial(item.assignee_name)" class="text-caption font-weight-bold text-teal-darken-2">{{ assigneeInitial(item.assignee_name) }}</span>
-                  <v-icon v-else size="14" color="teal-darken-2">mdi-account</v-icon>
-                </v-avatar>
+                <IdentityAvatar v-if="item.assignee_avatar || item.assignee_name" :name="item.assignee_name" :src="item.assignee_avatar" size="24" />
                 <div class="text-body-2 font-weight-medium">{{ item.assignee_name || '—' }}</div>
               </div>
             </v-sheet>
@@ -438,9 +426,12 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { isAxiosError } from 'axios'
 import api from '../../api'
+import ChannelLabel from '../channels/ChannelLabel.vue'
+import ChannelSelect from '../channels/ChannelSelect.vue'
+import IdentityAvatar from '../channels/IdentityAvatar.vue'
 import {
-  assigneeInitial, type CaseAlert, type CaseEvent, type CaseStream, type CustomerCase, type InternalWorkAssigneeOption, caseEventIcon, caseStatusColor, caseStatuses, caseTypes,
-  formatCaseDuration, formatDateOnly, formatTimeOnly, isLineRedundantInRefs, issueTypeLabelKey, matchesFoldedSearch, mergeCaseImages, normalizeComparableText, parseCaseImages, safeZaloAvatarUrl, severityColor, streamName,
+  type CaseAlert, type CaseEvent, type CaseStream, type CustomerCase, type InternalWorkAssigneeOption, caseEventIcon, caseStatusColor, caseStatuses, caseTypes,
+  formatCaseDuration, formatDateOnly, formatTimeOnly, isLineRedundantInRefs, issueTypeLabelKey, matchesFoldedSearch, mergeCaseImages, normalizeComparableText, parseCaseImages, severityColor, streamName,
   inheritedReminderChannelLabel, managedReminderChannelLabel, type ManagedReminderChannel,
   workSourceColor, workSourceIcon, workSourceText,
 } from './labels'
@@ -474,7 +465,6 @@ const alertsUnavailable = ref(false)
 const users = ref<{ user_id: string; name: string; email: string }[]>([])
 const whitelistAssignees = ref<InternalWorkAssigneeOption[]>([])
 const assigneeSearch = ref('')
-const failedDialogAvatars = ref<Record<string, boolean>>({})
 const initialWhitelistKey = ref('')
 const saving = ref(false)
 const confirmDelete = ref(false)
@@ -533,9 +523,9 @@ const savedReminderChannelLabel = computed(() => {
   return reminderChannels.value ? 'Kênh đã chọn hiện không khả dụng' : 'Kênh riêng đã chọn'
 })
 const reminderChannelOptions = computed(() => {
-  const options = (reminderChannels.value || []).map(channel => ({ title: managedReminderChannelLabel(channel), value: channel.id }))
+  const options = (reminderChannels.value || []).map(channel => ({ title: managedReminderChannelLabel(channel), value: channel.id, channel_type: channel.channel_type as string }))
   if (savedReminderChannelId.value && !options.some(option => option.value === savedReminderChannelId.value)) {
-    options.push({ title: savedReminderChannelLabel.value, value: savedReminderChannelId.value })
+    options.push({ title: savedReminderChannelLabel.value, value: savedReminderChannelId.value, channel_type: '' })
   }
   return [{ title: inheritedChannelLabel.value, value: '' }, ...options]
 })
@@ -640,17 +630,6 @@ const userOptions = computed<AssigneeOption[]>(() => {
     return { title: (count.get(name) || 0) > 1 && u.name ? `${u.name} (${u.email})` : name, value: u.user_id }
   })
 })
-
-function safeAvatar(raw?: string | null): string {
-  const url = safeZaloAvatarUrl(raw)
-  if (!url || failedDialogAvatars.value[url]) return ''
-  return url
-}
-
-function markDialogAvatarFailed(raw?: string | null) {
-  const url = safeZaloAvatarUrl(raw)
-  if (url) failedDialogAvatars.value = { ...failedDialogAvatars.value, [url]: true }
-}
 
 function resolveMatchedWhitelistOption(c: CustomerCase): InternalWorkAssigneeOption | null {
   if (!c.assignee_id) return null
@@ -1294,9 +1273,6 @@ defineExpose({ form, save, item, images, streams, alerts, internalWork, workAtta
 .case-dialog-fields :deep(.v-field__input),
 .case-dialog-fields :deep(input::placeholder) {
   font-size: 0.875rem;
-}
-.case-avatar-ring {
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
 }
 .case-assignee-selection {
   min-width: 0;

@@ -11,9 +11,11 @@
         <v-btn
           v-for="channel in channels" :key="channel.channel_id"
           :to="{ name: 'channel-detail', params: { tenantId, channelId: channel.channel_id }, hash: '#personal-zalo-approvals' }"
-          color="warning" variant="flat" class="text-none" prepend-icon="mdi-account-check"
+          color="warning" variant="flat" class="text-none"
         >
-          {{ t('personal_zalo_approval_open_channel', { name: channel.name, count: channel.count }) }}
+          <ChannelLabel :channel-id="channel.channel_id" channel-type="personal_zalo_import" :name="channel.name" size="22">
+            {{ t('personal_zalo_approval_open_channel', { name: channel.name, count: channel.count }) }}
+          </ChannelLabel>
         </v-btn>
       </div>
     </div>
@@ -25,6 +27,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import { useTenantEventRefresh } from '../../composables/useTenantEvents'
+import ChannelLabel from './ChannelLabel.vue'
 
 interface PendingChannel {
   channel_id: string

@@ -332,7 +332,7 @@ func TestSePayNoticeKeepsOAAndPersonalZaloApartMySQL(t *testing.T) {
 	})
 
 	var viaOA, viaGateway []string
-	oaReply, gatewayStatus, gatewayReply := `{"error":0,"data":{"message_id":"m1"}}`, http.StatusNoContent, ""
+	oaReply, gatewayStatus, gatewayReply := `{"error":0,"data":{"message_id":"m1","group_id":"810101"}}`, http.StatusNoContent, ""
 	previous := http.DefaultTransport
 	http.DefaultTransport = warehouseFixtureTransport(func(req *http.Request) (*http.Response, error) {
 		var body string
@@ -356,7 +356,7 @@ func TestSePayNoticeKeepsOAAndPersonalZaloApartMySQL(t *testing.T) {
 		default:
 			t.Errorf("unexpected request %s", req.URL)
 		}
-		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(reply)), Request: req}, nil
+		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}, "X-Zalo-Message-Id": {"900100"}}, Body: io.NopCloser(strings.NewReader(reply)), Request: req}, nil
 	})
 	t.Cleanup(func() { http.DefaultTransport = previous })
 
@@ -387,6 +387,21 @@ func TestSePayNoticeKeepsOAAndPersonalZaloApartMySQL(t *testing.T) {
 	if !strings.HasPrefix(viaGateway[0], "/api/v1/accounts/bound/staff/notice ") || !strings.Contains(viaGateway[0], `"groupId":"710101"`) ||
 		!strings.Contains(viaGateway[0], `"staffMemberIds":["710201"]`) {
 		t.Fatalf("gateway request = %s", viaGateway[0])
+	}
+	// A real notice is remembered by its Zalo message on both channels, a test is not.
+	if _, err := d.Fire(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	var tracked []models.SePayNoticeMessage
+	must(db.DB.Where("tenant_id = ?", tenant).Find(&tracked).Error)
+	messages := map[string]string{}
+	for _, row := range tracked {
+		if row.MessageID != nil {
+			messages[row.ChannelID+" "+row.ThreadID+" "+row.OutputGroupID] = *row.MessageID
+		}
+	}
+	if len(tracked) != 2 || messages[personal.ID+" 710101 710101"] != "900100" || messages[oa.ID+" 810101 "+oaGroup.ID] == "" {
+		t.Fatalf("tracked notices: %v", messages)
 	}
 
 	gatewayStatus, gatewayReply = http.StatusServiceUnavailable, `{"error":"group_roster_unavailable","reason":"hidden"}`

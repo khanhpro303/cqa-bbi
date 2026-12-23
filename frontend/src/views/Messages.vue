@@ -20,10 +20,11 @@
               <v-col
                 :cols="selectedConvId ? 6 : 12"
                 :sm="selectedConvId ? 6 : 6"
-                :md="selectedConvId ? 6 : 3"
+                :md="selectedConvId ? 12 : 3"
+                :xl="selectedConvId ? 6 : 3"
                 style="min-width: 0;"
               >
-                <v-select
+                <ChannelSelect
                   v-model="filterChannelType"
                   :items="channelTypes"
                   :label="$t('channel_type')"
@@ -36,10 +37,11 @@
               <v-col
                 :cols="selectedConvId ? 6 : 12"
                 :sm="selectedConvId ? 6 : 6"
-                :md="selectedConvId ? 6 : 3"
+                :md="selectedConvId ? 12 : 3"
+                :xl="selectedConvId ? 6 : 3"
                 style="min-width: 0;"
               >
-                <v-select
+                <ChannelSelect
                   v-model="filterChannelId"
                   :items="channelOptions"
                   :label="$t('msg_channel')"
@@ -123,9 +125,9 @@
                 hide-details
                 class="mt-3"
               />
-              <v-select
+              <ChannelSelect
                 v-model="exportChannelType"
-                :items="[{ title: 'Tất cả kênh', value: '' }, { title: 'Zalo OA', value: 'zalo_oa' }, { title: 'Facebook', value: 'facebook' }, { title: 'Zalo cá nhân', value: 'personal_zalo_import' }]"
+                :items="[{ title: 'Tất cả kênh', value: '' }, ...channelTypes]"
                 label="Kênh"
                 density="compact"
                 variant="outlined"
@@ -334,18 +336,7 @@
                   }"
                 >
                   <div v-if="!system && (!outgoing || msg.sender_avatar_url)" class="message-avatar" aria-hidden="true">
-                    <template v-if="groupEnd">
-                      <img
-                        v-if="msg.sender_avatar_url && !failedSenderAvatars.has(msg.sender_avatar_url)"
-                        :src="msg.sender_avatar_url"
-                        alt=""
-                        loading="lazy"
-                        decoding="async"
-                        referrerpolicy="no-referrer"
-                        @error="failedSenderAvatars.add(msg.sender_avatar_url)"
-                      />
-                      <span v-else>{{ initialsOf(msg.sender_name) }}</span>
-                    </template>
+                    <IdentityAvatar v-if="groupEnd" :name="msg.sender_name" :src="msg.sender_avatar_url" size="26" />
                   </div>
                   <div class="message-stack">
                     <div v-if="groupStart && msg.sender_name" class="message-sender">{{ msg.sender_name }}</div>
@@ -674,10 +665,11 @@ import {
 import api from '../api'
 import ChatAttachmentLink from '../components/ChatAttachmentLink.vue'
 import { channelTypeColor, channelTypeLabel, isZaloOaChannel } from '../utils/channel'
-import { initialsOf } from '../utils/evidence-transcript'
 import { buildQcTimeline, type QcSnapshot } from '../utils/qc-evaluation'
 import MessengerJourneyPanel from '../components/MessengerJourneyPanel.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
+import ChannelSelect from '../components/channels/ChannelSelect.vue'
+import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
 import EvidenceTranscript from '../components/EvidenceTranscript.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
@@ -707,7 +699,6 @@ const selectedConvChannelType = ref('')
 const selectedConvChannelName = ref('')
 const currentPage = ref(1)
 const detailTab = ref('messages')
-const failedSenderAvatars = ref(new Set<string>())
 const chatPlatform = computed(() => {
   const channelType = selectedConvChannelType.value
   if (channelType === 'facebook') return 'messenger'
@@ -1079,9 +1070,9 @@ watch([messagesContainer, messagesList], ([container, list], _, onCleanup) => {
 const perPage = 9
 
 const channelTypes = [
-  { title: 'Facebook Fanpage', value: 'facebook' },
-  { title: 'Zalo OA', value: 'zalo_oa' },
-  { title: 'Zalo cá nhân', value: 'personal_zalo_import' },
+  { title: 'Facebook Fanpage', value: 'facebook', channel_type: 'facebook' },
+  { title: 'Zalo OA', value: 'zalo_oa', channel_type: 'zalo_oa' },
+  { title: 'Zalo cá nhân', value: 'personal_zalo_import', channel_type: 'personal_zalo_import' },
 ]
 
 const channelOptions = computed(() => {
@@ -1089,7 +1080,7 @@ const channelOptions = computed(() => {
   if (filterChannelType.value) {
     filtered = filtered.filter(c => c.channel_type === filterChannelType.value)
   }
-  return filtered.map(c => ({ title: c.name, value: c.id }))
+  return filtered.map(c => ({ title: c.name, value: c.id, channel_type: c.channel_type, avatar_url: channelAvatarUrlFor(c.id, c.channel_type) }))
 })
 
 const totalPages = computed(() => Math.ceil(conversationStore.total / perPage))
@@ -1136,7 +1127,6 @@ async function selectConversation(convId: string, tab?: string, workId?: string)
   workMessageIndex.value = 0
   workMessageJumpPending = false
   selectedConvId.value = convId
-  failedSenderAvatars.value.clear()
   failedImageSources.value.clear()
   showQcHistory.value = false
   expandedQc.value = {}
@@ -1632,24 +1622,6 @@ onMounted(async () => {
 }
 .message-row--outgoing .message-avatar {
   order: 1;
-}
-.message-avatar img,
-.message-avatar span {
-  inline-size: 26px;
-  block-size: 26px;
-  border-radius: 50%;
-}
-.message-avatar img {
-  display: block;
-  object-fit: cover;
-}
-.message-avatar span {
-  display: grid;
-  place-items: center;
-  background: var(--thread-tint);
-  color: var(--thread-accent);
-  font-size: 0.625rem;
-  font-weight: 700;
 }
 .message-stack {
   display: flex;

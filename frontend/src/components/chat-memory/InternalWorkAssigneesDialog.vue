@@ -49,11 +49,7 @@
             >
               <v-col cols="12" sm="6" class="pr-sm-3 mb-2 mb-sm-0">
                 <div class="d-flex align-center ga-2 min-w-0">
-                  <v-avatar size="30" :color="safeAvatar(item.avatar) ? undefined : 'teal-lighten-4'" class="flex-shrink-0 iw-avatar-ring">
-                    <v-img v-if="safeAvatar(item.avatar)" :src="safeAvatar(item.avatar)" :alt="item.name" cover referrerpolicy="no-referrer" />
-                    <span v-else-if="assigneeInitial(item.name)" class="text-caption font-weight-bold text-teal-darken-2">{{ assigneeInitial(item.name) }}</span>
-                    <v-icon v-else size="16" color="teal-darken-2">mdi-account</v-icon>
-                  </v-avatar>
+                  <IdentityAvatar :name="item.name" :src="item.avatar" size="30" />
                   <div class="min-w-0 flex-grow-1">
                     <div class="d-flex align-center ga-1">
                       <span class="text-body-2 font-weight-medium text-truncate">{{ item.name }}</span>
@@ -62,7 +58,7 @@
                       </v-chip>
                     </div>
                     <div class="text-caption text-medium-emphasis text-truncate">
-                      <span v-if="item.channel?.name">OA: {{ item.channel.name }}</span>
+                      <ChannelLabel v-if="item.channel?.name" :channel-id="item.channel_id" channel-type="zalo_oa" :name="item.channel.name" size="16" />
                       <span v-if="item.zalo_user_id" class="tabular-nums">{{ item.channel?.name ? ' · ' : '' }}ID: {{ item.zalo_user_id }}</span>
                     </div>
                   </div>
@@ -93,9 +89,7 @@
                   <template #item="{ props: itemProps, item: listItem }">
                     <v-list-item v-bind="itemProps" :title="undefined" density="comfortable">
                       <template #prepend>
-                        <v-avatar size="28" color="grey-lighten-3" class="mr-2">
-                          <span class="text-caption font-weight-bold text-medium-emphasis">{{ assigneeInitial(listItem.name) || '?' }}</span>
-                        </v-avatar>
+                        <IdentityAvatar :name="listItem.name" size="28" class="mr-3" />
                       </template>
                       <v-list-item-title class="d-flex align-center ga-2 text-body-2 font-weight-medium">
                         <span class="text-truncate">{{ listItem.name }}</span>
@@ -121,7 +115,7 @@
               {{ $t('iw_channel_tag_mapping_advanced') }}
             </v-expansion-panel-title>
             <v-expansion-panel-text>
-              <v-select
+              <ChannelSelect
                 v-model="channelId"
                 :items="channelOptions"
                 :label="$t('cc_channel')"
@@ -160,9 +154,7 @@
                       <template #item="{ props: itemProps, item: listItem }">
                         <v-list-item v-bind="itemProps" :title="undefined" density="comfortable">
                           <template #prepend>
-                            <v-avatar size="26" color="grey-lighten-3" class="mr-2">
-                              <span class="text-caption font-weight-bold text-medium-emphasis">{{ assigneeInitial(listItem.name) || '?' }}</span>
-                            </v-avatar>
+                            <IdentityAvatar :name="listItem.name" size="28" class="mr-3" />
                           </template>
                           <v-list-item-title class="text-body-2 font-weight-medium">{{ listItem.name }}</v-list-item-title>
                           <v-list-item-subtitle v-if="listItem.email" class="text-caption">{{ listItem.email }}</v-list-item-subtitle>
@@ -212,7 +204,10 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
-import { assigneeInitial, buildSystemUserOptions, matchesFoldedSearch, safeZaloAvatarUrl, type CaseChannel, type SystemUserOption } from './labels'
+import ChannelLabel from '../channels/ChannelLabel.vue'
+import ChannelSelect from '../channels/ChannelSelect.vue'
+import IdentityAvatar from '../channels/IdentityAvatar.vue'
+import { buildSystemUserOptions, matchesFoldedSearch, type CaseChannel, type SystemUserOption } from './labels'
 
 type Mapping = { zalo_user_id: string; user_id: string }
 type User = { user_id: string; name: string; email: string; role?: string }
@@ -223,6 +218,7 @@ type WhitelistEntry = {
   zalo_user_id?: string
   status: string
   user_id?: string
+  channel_id?: string
   channel?: { name?: string }
 }
 
@@ -253,7 +249,7 @@ const error = ref('')
 let request = 0
 let whitelistRequest = 0
 
-const channelOptions = computed(() => props.channels.map(channel => ({ title: channel.name, value: channel.id })))
+const channelOptions = computed(() => props.channels.map(channel => ({ title: channel.name, value: channel.id, channel_type: channel.channel_type })))
 const userOptions = computed(() => buildSystemUserOptions(users.value))
 const filteredWhitelist = computed(() => {
   const q = whitelistQuery.value.trim()
@@ -268,10 +264,6 @@ function filterSystemUser(_value: string, queryText: string, item?: { raw?: Syst
   const raw = item?.raw ?? (item as unknown as SystemUserOption | undefined)
   if (!raw) return false
   return matchesFoldedSearch(queryText, [raw.name, raw.email, raw.role])
-}
-
-function safeAvatar(raw?: string | null): string {
-  return safeZaloAvatarUrl(raw)
 }
 
 function add() {
@@ -402,7 +394,6 @@ defineExpose({ channelId, assignees, users, whitelist, load, loadWhitelistAndUse
 <style scoped>
 .min-w-0 { min-width: 0; }
 .tabular-nums { font-variant-numeric: tabular-nums; }
-.iw-avatar-ring { border: 1px solid rgba(var(--v-theme-on-surface), 0.1); }
 .iw-whitelist-list {
   overflow: hidden;
   background: rgb(var(--v-theme-surface));

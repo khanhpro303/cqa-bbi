@@ -102,11 +102,34 @@ export const useChannelStore = defineStore('channels', () => {
   const channels = ref<Channel[]>([])
   const accountOwners = ref<PersonalZaloAccountOwner[]>([])
   let channelListRequest = 0
+  let pendingList: { tenantId: string; done: Promise<void> } | null = null
 
-  async function fetchChannels(tenantId: string) {
+  async function loadChannels(tenantId: string) {
     const request = ++channelListRequest
     const { data } = await api.get(`/tenants/${tenantId}/channels`)
     if (request === channelListRequest) channels.value = data
+  }
+
+  function fetchChannels(tenantId: string): Promise<void> {
+    const done = loadChannels(tenantId).finally(() => {
+      if (pendingList?.done === done) pendingList = null
+    })
+    pendingList = { tenantId, done }
+    return done
+  }
+
+  /** Loads the list only when this tenant's channels are neither here nor on their way. */
+  async function ensureChannels(tenantId: string): Promise<void> {
+    if (pendingList?.tenantId === tenantId) return pendingList.done
+    if (channels.value.some(channel => channel.tenant_id === tenantId)) {
+      // Back on this tenant before another tenant's list arrived: drop that answer.
+      if (pendingList) {
+        channelListRequest++
+        pendingList = null
+      }
+      return
+    }
+    return fetchChannels(tenantId)
   }
 
   async function createChannel(tenantId: string, payload: Record<string, unknown>) {
@@ -231,6 +254,7 @@ export const useChannelStore = defineStore('channels', () => {
     currentChannel,
     accountOwners,
     fetchChannels,
+    ensureChannels,
     fetchChannel,
     createChannel,
     updateChannel,
