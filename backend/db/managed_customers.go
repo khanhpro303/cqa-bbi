@@ -65,6 +65,14 @@ const managedMembershipCTE = `
 			  AND staff_link.sender_id = m.sender_id AND staff_link.kind = 'staff'
 			  AND staff_link.verified_at IS NOT NULL
 		  )
+		  -- The tenant's own Zalo accounts sit in many customer groups.
+		  AND NOT EXISTS (
+			SELECT 1 FROM channels own_account
+			WHERE ch.channel_type = 'personal_zalo_import' AND own_account.tenant_id = g.tenant_id
+			  AND own_account.channel_type = 'personal_zalo_import' AND own_account.external_id = m.sender_id
+		  )
+		  AND NOT (ch.channel_type = 'personal_zalo_import' AND COALESCE(
+			JSON_CONTAINS(ch.metadata, JSON_OBJECT('account_external_id', m.sender_id), '$.account_owners'), FALSE))
 	),
 	roster_customers AS (
 		SELECT m.group_id, m.sender_id, customer.id AS customer_id

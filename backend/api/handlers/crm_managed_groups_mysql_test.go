@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -185,5 +186,67 @@ func TestCRMManagedGroupsFromPersonalRosterMySQL(t *testing.T) {
 		if grp.ID == groupID && (grp.NeedsManagementExplicit || !grp.NeedsManagement) {
 			t.Fatalf("expected explicit=false and inherited=true for %s, got %+v", grp.ID, grp)
 		}
+	}
+}
+
+// A company account sits in every customer group. Marking one group must not
+// list that account as a customer or spread the badge through it.
+func TestCRMManagedGroupsIgnoreCompanyAccountsMySQL(t *testing.T) {
+	database := facebookOAuthTestDatabase(t)
+	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupZaloMember{}, &models.PersonalZaloIdentityLink{}, &models.ZaloCustomer{},
+		&models.CRMGroupOwner{}, &models.CRMGroupCustomerCode{}); err != nil {
+		t.Fatal(err)
+	}
+	const tenant, foreign = "company-accounts-tenant", "company-accounts-other"
+	createFacebookOAuthTenant(t, database, tenant)
+	createFacebookOAuthTenant(t, database, foreign)
+	channel := func(id, tenant, external, metadata string) models.Channel {
+		return models.Channel{ID: id, TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: external, Name: id, Metadata: metadata, CredentialsEncrypted: []byte("fixture")}
+	}
+	if err := database.Create(&[]models.Channel{
+		channel("main", tenant, "300", `{"account_owners":[{"account_external_id":"302","user_id":"someone"}]}`),
+		channel("bot", tenant, "301", "{}"),
+		channel("stranger", foreign, "303", "{}"),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Create(&[]models.CRMGroup{
+		{ID: "managed", TenantID: tenant, ChannelID: "main", ZaloGroupID: "911", Name: "Managed", NeedsManagementExplicit: true},
+		{ID: "company-only", TenantID: tenant, ChannelID: "main", ZaloGroupID: "912", Name: "Shares company accounts"},
+		{ID: "shared", TenantID: tenant, ChannelID: "main", ZaloGroupID: "913", Name: "Shares a customer"},
+		{ID: "no-metadata", TenantID: tenant, ChannelID: "bot", ZaloGroupID: "914", Name: "Other account", NeedsManagementExplicit: true},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	save := func(group, zaloGroup, channel, account string, ids ...string) {
+		t.Helper()
+		members := make([]models.CRMGroupZaloMember, 0, len(ids))
+		for _, id := range ids {
+			members = append(members, models.CRMGroupZaloMember{SenderID: id})
+		}
+		if err := db.SaveCRMGroupZaloMembers(database, tenant, group, zaloGroup, channel, account, time.Now(), true, members); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("managed", "911", "main", "300", "301", "302", "303")
+	save("company-only", "912", "main", "300", "301", "302")
+	save("shared", "913", "main", "300", "301", "303")
+	save("no-metadata", "914", "bot", "301", "300", "304")
+
+	pending, err := db.ListManagedUnverifiedCustomers(database, tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, customer := range pending {
+		ids = append(ids, customer.ZaloUserID)
+	}
+	slices.Sort(ids)
+	if !slices.Equal(ids, []string{"303", "304"}) {
+		t.Fatalf("pending customers = %v", ids)
+	}
+	groups, err := db.ManagedCustomerGroupIDs(database, tenant)
+	if err != nil || !groups["managed"] || !groups["shared"] || !groups["no-metadata"] || groups["company-only"] {
+		t.Fatalf("managed groups = %v %v", groups, err)
 	}
 }

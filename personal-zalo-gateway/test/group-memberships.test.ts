@@ -73,20 +73,25 @@ test('reads trusted members for a batch without requesting member profiles', asy
   ]);
 });
 
-test('returns only trusted member rows and marks version-only fallback partial', async () => {
-  const zalo = api({
-    totalMember: 3,
-    memberIds: ['11'],
-    currentMems: [{ id: '11', displayName: 'Đã tin cậy' }],
-    memVerList: ['11_0', '22_0', '33_0'],
-    hasMoreMember: 0,
-    setting: {},
-  }, { '22_0': { displayName: 'Không được dùng' } });
+test('lists a batch from the version list only when it covers the whole group', async () => {
+  const production = { totalMember: 3, memberIds: [], currentMems: [], memVerList: ['11_0', '22_9', '33'], hasMoreMember: 0, setting: {} };
+  const read = async (info: Record<string, unknown>) => {
+    const zalo = api({ ...production, ...info }, { '22_0': { displayName: 'Không được dùng' } });
+    const { status, members } = (await readGroupMemberships(zalo, '11', ['100'], false, true)).groups[0]!;
+    assert.equal(zalo.calls.length, 0);
+    return { status, members };
+  };
+  assert.deepEqual(await read({}), { status: 'ready', members: [{ id: '11', name: '' }, { id: '22', name: '' }, { id: '33', name: '' }] });
 
-  const result = await readGroupMemberships(zalo, '11', ['100'], false, true);
-  assert.equal(result.groups[0]?.status, 'partial');
-  assert.deepEqual(result.groups[0]?.members, [{ id: '11', name: 'Đã tin cậy' }]);
-  assert.equal(zalo.calls.length, 0);
+  // Otherwise only the rows Zalo describes itself are listed.
+  const described = { memberIds: ['11'], currentMems: [{ id: '11', displayName: 'Đã tin cậy' }] };
+  const partial = { status: 'partial', members: [{ id: '11', name: 'Đã tin cậy' }] };
+  assert.deepEqual(await read({ ...described, totalMember: 4 }), partial);
+  assert.deepEqual(await read({ ...described, totalMember: 2 }), partial);
+  assert.deepEqual(await read({ ...described, hasMoreMember: 1 }), partial);
+  assert.deepEqual(await read({ setting: { lockViewMember: 1 } }), { status: 'partial', members: undefined });
+  const crowd = Array.from({ length: 1001 }, (_, index) => `${1000 + index}_0`);
+  assert.deepEqual(await read({ totalMember: 1001, memVerList: crowd }), { status: 'partial', members: [] });
 });
 
 test('marks incomplete profiles partial without inventing members', async () => {

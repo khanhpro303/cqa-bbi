@@ -38,6 +38,8 @@ interface GroupMembershipAPI {
 const memberProfileBatchSize = 40;
 const membershipReadBudgetMs = 10_000;
 const memberNamesBudgetMs = 3_000;
+// The backend reads at most this many members of one group.
+const maxListedMembers = 1_000;
 const versionedZaloID = /^(\d{1,64})(?:_\d+)?$/;
 
 async function withinBudget<T>(operation: Promise<T>, deadline: number): Promise<T> {
@@ -109,6 +111,13 @@ function memberCandidates(info: GroupInfo): { ids: string[]; trusted: Set<string
   };
 }
 
+// Zalo names a group's members in memVerList and usually leaves memberIds and
+// currentMems empty, so all three count. Together they vouch for the whole group
+// only when they list exactly as many people as it has.
+function listsEveryone(info: GroupInfo, ids: string[]): boolean {
+  return info.hasMoreMember === 0 && ids.length === info.totalMember;
+}
+
 export async function readGroupMemberships(
   api: GroupMembershipAPI,
   accountExternalID: string,
@@ -147,7 +156,7 @@ export async function readGroupMemberships(
     }
     const restricted = info.setting?.lockViewMember === 1;
     const candidates = restricted ? { ids: [], trusted: new Set<string>(), currentProfiles: new Map<string, unknown>() } : memberCandidates(info);
-    const complete = info.hasMoreMember === 0 && candidates.ids.length === total;
+    const complete = listsEveryone(info, candidates.ids);
     const group: GroupMembership = {
       group_id: groupID,
       total,
@@ -156,7 +165,8 @@ export async function readGroupMemberships(
     };
 
     if (members && !restricted) {
-      group.members = [...candidates.trusted].map((id) => ({
+      const listed = complete && total <= maxListedMembers ? candidates.ids : [...candidates.trusted];
+      group.members = listed.map((id) => ({
         id,
         name: profileName(candidates.currentProfiles.get(id)),
       }));
@@ -206,10 +216,9 @@ export type DeliveryRoster =
   | { status: RosterBlock; total?: number; listed?: number };
 
 // readDeliveryRoster lists everyone in a group right before a message meant for
-// known people only is sent there. Zalo names a group's members in memVerList
-// and usually leaves memberIds and currentMems empty, so all three count. The
-// list is used only when it has as many people as the group: a caller that
-// checks every ID then knows nobody else reads the message.
+// known people only is sent there. The list is used only when it covers the
+// whole group: a caller that checks every ID then knows nobody else reads the
+// message.
 export async function readDeliveryRoster(api: GroupMembershipAPI, groupID: string): Promise<DeliveryRoster> {
   const deadline = Date.now() + membershipReadBudgetMs;
   try {
@@ -225,7 +234,7 @@ export async function readDeliveryRoster(api: GroupMembershipAPI, groupID: strin
     const total = Number(info.totalMember);
     if (info.setting?.lockViewMember === 1) return { status: 'hidden', total };
     const { ids } = memberCandidates(info);
-    if (info.hasMoreMember !== 0 || ids.length !== total) return { status: 'incomplete', total, listed: ids.length };
+    if (!listsEveryone(info, ids)) return { status: 'incomplete', total, listed: ids.length };
     return { status: 'ready', memberIds: ids };
   } catch {
     return { status: 'unreadable' };
