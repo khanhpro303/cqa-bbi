@@ -7,6 +7,7 @@ import { createPinia } from 'pinia'
 import { defineComponent, h } from 'vue'
 import api from '../api'
 import CloudifyCustomers from '../components/crm/CloudifyCustomers.vue'
+import CloudifyMap from '../components/crm/CloudifyMap.vue'
 import { useAuthStore } from '../stores/auth'
 import CRM from '../views/CRM.vue'
 
@@ -39,9 +40,19 @@ const dialog = defineComponent({
   props: { modelValue: Boolean },
   setup: (props, { slots }) => () => props.modelValue ? h('div', { class: 'dialog' }, slots.default?.()) : null,
 })
+const toggle = defineComponent({
+  props: ['modelValue'], emits: ['update:modelValue'],
+  setup: (props, { emit, slots }) => () => h('div', { 'data-view': props.modelValue, onClick: (event: Event) => {
+    emit('update:modelValue', (event.target as HTMLElement).closest('button')!.dataset.testid!.replace('cloudify-view-', ''))
+  } }, slots.default?.()),
+})
+const relief = defineComponent({
+  name: 'ProvinceRelief', props: ['values', 'selected', 'active', 'label'], emits: ['update:active', 'select'],
+  setup: (props, { slots }) => () => h('div', { class: 'relief' }, props.active ? slots.card?.({ code: props.active, label: 'Tên trên bản đồ' }) : []),
+})
 const stubs = {
   VCard: box(), VCardTitle: box(), VCardText: box(), VCardActions: box(), VBtn: box('button'), VTextField: field, VPagination: pagination,
-  VForm: form, VDialog: dialog, VIcon: true, VSpacer: true, VProgressLinear: true, VSkeletonLoader: true,
+  VForm: form, VDialog: dialog, VIcon: true, VSpacer: true, VProgressLinear: true, VSkeletonLoader: true, VBtnToggle: toggle, ProvinceRelief: relief,
 }
 
 const customer = (code: string, extra = {}) => ({
@@ -68,6 +79,7 @@ afterEach(() => {
   wrapper = undefined
   vi.unstubAllGlobals()
   vi.clearAllMocks()
+  localStorage.clear()
 })
 
 async function list(customers: unknown = samples, canEdit = true) {
@@ -170,17 +182,25 @@ describe('Cloudify customers', () => {
     expect(w.find('.provinces').exists()).toBe(false)
   })
 
-  it('keeps five provinces in sight, the busiest first, and never hides the chosen one', async () => {
+  it('turns through the provinces six at a time instead of growing, and opens at the chosen one', async () => {
     const w = await list(['01', '04', '08', '11', '12', '14', '15', '79'].flatMap((code, index) =>
       Array.from({ length: 8 - index }, (_, n) => customer(`${code}-${n}`, { province: `Tỉnh ${code}`, province_code: code }))))
-    const tiles = () => w.findAll('.tile:not(.toggle)').map(tile => tile.get('.tile-name').text())
-    expect(tiles()).toEqual(['Tỉnh 01', 'Tỉnh 04', 'Tỉnh 08', 'Tỉnh 11', 'Tỉnh 12'])
-    const toggle = w.get('[data-testid="cloudify-provinces-toggle"]')
-    await toggle.trigger('click')
-    expect(tiles()).toHaveLength(8)
+    const tiles = () => w.findAll('.tile').map(tile => tile.get('.tile-name').text())
+    const turn = (way: string) => w.get(`[data-testid="cloudify-provinces-${way}"]`)
+    expect(tiles()).toEqual(['Tỉnh 01', 'Tỉnh 04', 'Tỉnh 08', 'Tỉnh 11', 'Tỉnh 12', 'Tỉnh 14'])
+    await turn('next').trigger('click')
+    expect(tiles()).toEqual(['Tỉnh 15', 'Tỉnh 79'])
+    await turn('next').trigger('click')
+    expect(tiles()[0]).toBe('Tỉnh 01')
+    await turn('prev').trigger('click')
+    expect(tiles()).toEqual(['Tỉnh 15', 'Tỉnh 79'])
+
+    // Its tile may be a page away: the button still names what is filtered.
     await province(w, '79').trigger('click')
-    await toggle.trigger('click')
-    expect(tiles()).toEqual(['Tỉnh 01', 'Tỉnh 04', 'Tỉnh 08', 'Tỉnh 11', 'Tỉnh 79'])
+    await turn('prev').trigger('click')
+    expect(tiles()).toHaveLength(6)
+    expect(w.get('[data-testid="cloudify-province-clear"]').text()).toContain('Tỉnh 79')
+    expect(codes(w)).toEqual(['79-0'])
   })
 
   it('assigns a trimmed phone under the customer code when there is no name, then reloads', async () => {
@@ -224,6 +244,95 @@ describe('Cloudify customers', () => {
     const w = await list(samples, false)
     expect(codes(w)).toHaveLength(4)
     expect(w.find('[data-testid="cloudify-assign"]').exists()).toBe(false)
+  })
+})
+
+describe('Cloudify customers on the map', () => {
+  async function map(customers: unknown = samples) {
+    const w = await list(customers)
+    await w.get('[data-testid="cloudify-view-map"]').trigger('click')
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    return w
+  }
+  const land = (w: VueWrapper) => w.getComponent(relief)
+  const rank = (w: VueWrapper, key: string) => w.get(`[data-testid="cloudify-rank-${key}"]`)
+
+  it('replaces the list, counts what the filters leave, and is remembered', async () => {
+    const w = await map()
+    expect(w.find('li.row').exists()).toBe(false)
+    expect(w.find('.tiles').exists()).toBe(false)
+    expect(land(w).props('values')).toEqual({ '79': 2, '01': 1 })
+    // The same numbers as a list, for a screen reader or a keyboard.
+    expect(w.findAll('.rank').map(row => row.get('b').text())).toEqual(['2', '1', '1'])
+
+    await status(w, 'linked').trigger('click')
+    expect(land(w).props('values')).toEqual({ '79': 0, '01': 1 })
+    expect(w.findAll('.rank')).toHaveLength(1)
+    await w.get('[data-testid="cloudify-search"]').setValue('không có')
+    await w.get('.nothing button').trigger('click')
+    expect(land(w).props('values')).toEqual({ '79': 2, '01': 1 })
+
+    w.unmount()
+    const again = await list()
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    expect(again.find('.relief').exists()).toBe(true)
+  })
+
+  it('tells about a province on pointing at it, on the map or in the list, with or without customers', async () => {
+    const w = await map()
+    await rank(w, '79').trigger('pointerenter')
+    expect(land(w).props('active')).toBe('79')
+    const card = w.get('.relief .summary')
+    expect(card.get('.total').text()).toContain('2')
+    expect(card.get('.total').text()).toContain('"share":"50"')
+    expect(card.findAll('.legend b').map(count => count.text())).toEqual(['0', '1', '1'])
+    // One status only: its count beside the numbers of the others would not add up.
+    await status(w, 'pending_qr').trigger('click')
+    expect(w.get('.relief .total').text()).toContain('"share":"100","all":"1"')
+    expect(w.find('.relief .legend').exists()).toBe(false)
+    await status(w, 'all').trigger('click')
+
+    land(w).vm.$emit('update:active', '22')
+    await flushPromises()
+    expect(w.get('.relief .summary').text()).toBe('Tên trên bản đồcrm_cloudify_map_none')
+  })
+
+  it('opens a province beside the map, and its customers in the list', async () => {
+    const w = await map()
+    land(w).vm.$emit('select', '79')
+    await flushPromises()
+    expect(land(w).props('selected')).toBe('79')
+    expect(count(w, 'all')).toBe('2')
+    expect(w.findAll('.people .person-name').map(name => name.text())).toEqual(['Đại lý mẫu', 'DEMO-03'])
+
+    await w.get('[data-testid="cloudify-map-back"]').trigger('click')
+    expect(land(w).props('selected')).toBeUndefined()
+    // Customers without a province are not on the map, but still in reach.
+    await rank(w, 'unknown').trigger('click')
+    expect(w.findAll('.people .person-name').map(name => name.text())).toEqual(['DEMO-01'])
+    await w.get('[data-testid="cloudify-map-open"]').trigger('click')
+    expect(codes(w)).toEqual(['DEMO-01'])
+    expect(province(w, 'unknown').attributes('aria-pressed')).toBe('true')
+  })
+
+  it('keeps its swipes from the CRM tabs, which swipe too', async () => {
+    const swiped = vi.fn()
+    const w = await map()
+    w.element.addEventListener('touchend', swiped)
+    await w.get('.scene').trigger('touchend')
+    await w.get('[data-testid="cloudify-view-list"]').trigger('click')
+    await w.get('.tiles').trigger('touchend', { changedTouches: [{ clientX: 0, clientY: 0 }] })
+    expect(swiped).not.toHaveBeenCalled()
+  })
+
+  it('offers no map while no address names a province', async () => {
+    localStorage.setItem('cqa_cloudify_view', 'map')
+    const w = await list([customer('DEMO-01')])
+    expect(w.find('[data-testid="cloudify-view-map"]').exists()).toBe(false)
+    expect(w.findComponent(CloudifyMap).exists()).toBe(false)
+    expect(codes(w)).toEqual(['DEMO-01'])
   })
 })
 

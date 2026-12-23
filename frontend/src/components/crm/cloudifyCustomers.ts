@@ -17,6 +17,12 @@ export interface CloudifyCustomer {
 
 export type LinkStatus = 'linked' | 'pending_qr' | 'unconfigured'
 
+export const linkStatuses: { value: LinkStatus; icon: string }[] = [
+  { value: 'linked', icon: 'mdi-link-variant' },
+  { value: 'pending_qr', icon: 'mdi-qrcode-scan' },
+  { value: 'unconfigured', icon: 'mdi-cellphone-off' },
+]
+
 export interface PhoneLine { number: string; sources: ('cloudify' | 'cqa')[] }
 
 export interface CustomerRow extends CloudifyCustomer {
@@ -27,7 +33,18 @@ export interface CustomerRow extends CloudifyCustomer {
   haystack: string
 }
 
-export interface ProvinceTally { key: string; code: string; name: string; region: string; total: number; count: number }
+export interface ProvinceTally {
+  /** '' for the customers whose address names no province. */
+  key: string
+  code: string
+  name: string
+  region: string
+  total: number
+  /** Those the search and the status leave. */
+  count: number
+  /** Those the search leaves, by status. */
+  statuses: Record<LinkStatus, number>
+}
 
 /** Marks, case and repeated spaces do not matter in a search. */
 const searchable = (value?: string | null) => foldSearchText(value).replace(/\s+/g, ' ')
@@ -84,14 +101,21 @@ export function searchRows(rows: CustomerRow[], search?: string | null): Custome
  * Provinces by number of customers, those without one last. The order follows
  * all rows, so tiles keep their place while a search or status changes counts.
  */
-export function tallyProvinces(all: CustomerRow[], matching: CustomerRow[]): ProvinceTally[] {
+export function tallyProvinces(all: CustomerRow[], searched: CustomerRow[], status: LinkStatus | 'all'): ProvinceTally[] {
   const tallies = new Map<string, ProvinceTally>()
   for (const row of all) {
     const tally = tallies.get(row.provinceKey)
     if (tally) tally.total++
-    else tallies.set(row.provinceKey, { key: row.provinceKey, code: row.province_code, name: row.province, region: row.region, total: 1, count: 0 })
+    else tallies.set(row.provinceKey, {
+      key: row.provinceKey, code: row.province_code, name: row.province, region: row.region,
+      total: 1, count: 0, statuses: { linked: 0, pending_qr: 0, unconfigured: 0 },
+    })
   }
-  for (const row of matching) tallies.get(row.provinceKey)!.count++
+  for (const row of searched) {
+    const tally = tallies.get(row.provinceKey)!
+    tally.statuses[row.status]++
+    if (status === 'all' || row.status === status) tally.count++
+  }
   return [...tallies.values()].sort((a, b) =>
     Number(!a.key) - Number(!b.key) || b.total - a.total || a.name.localeCompare(b.name, 'vi'))
 }

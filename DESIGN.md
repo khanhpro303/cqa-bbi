@@ -30,7 +30,7 @@ Use the Vuetify light/dark themes and their `primary`, `surface`, `background`, 
 
 ## Components
 
-Vuetify owns cards, dialogs, buttons, fields, selects, alerts, chips, tables, and layout primitives. Repository components own domain presentation. Pages split into sections (Settings, AI Engines) use `SectionPage.vue`: a grouped, sticky menu beside the content, or one select when the page is narrow. The page passes the groups; the component owns the look, the links and the URL query. A province is always drawn with `components/geo/ProvinceShape.vue` (its border from the shared map, in its own color) next to its name; the color identifies the province and never carries a status. In keyword rows, the label consumes flexible width and may wrap; the numeric count is a non-shrinking, single-line value using tabular numerals.
+Vuetify owns cards, dialogs, buttons, fields, selects, alerts, chips, tables, and layout primitives. Repository components own domain presentation. Pages split into sections (Settings, AI Engines) use `SectionPage.vue`: a grouped, sticky menu beside the content, or one select when the page is narrow. The page passes the groups; the component owns the look, the links and the URL query. A province is always drawn with `components/geo/ProvinceShape.vue` (its border from the shared map, in its own color) next to its name; the color identifies the province and never carries a status. A number per province goes on `components/geo/ProvinceRelief.vue` (the country in 3D blocks, no map library), always with the same numbers as a list beside it. In keyword rows, the label consumes flexible width and may wrap; the numeric count is a non-shrinking, single-line value using tabular numerals.
 
 ## Accessibility
 

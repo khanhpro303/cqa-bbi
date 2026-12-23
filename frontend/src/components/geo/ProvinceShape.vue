@@ -34,7 +34,7 @@ const style = computed(() => ({
 
 <style scoped>
 .province-shape {
-  --land: oklch(0.63 0.145 var(--province-hue));
+  --land: oklch(var(--cqa-land) var(--province-hue));
   display: inline-grid;
   place-items: center;
   flex: none;
@@ -46,8 +46,7 @@ const style = computed(() => ({
   font-size: calc(var(--shape-size, 48px) * 0.36);
   line-height: 1;
 }
-.v-theme--dark .province-shape { --land: oklch(0.74 0.125 var(--province-hue)); }
-.province-shape--unknown, .v-theme--dark .province-shape--unknown {
+.province-shape--unknown {
   --land: rgb(var(--v-theme-on-surface));
   color: var(--cqa-muted);
   background: rgba(var(--v-theme-on-surface), 0.06);
