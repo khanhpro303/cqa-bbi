@@ -5,6 +5,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import Dashboard from '../views/Dashboard.vue'
 import BannerCarousel from '../components/dashboard/BannerCarousel.vue'
+import BannerPlaceholder from '../components/dashboard/BannerPlaceholder.vue'
 import AiCostCarousel from '../components/dashboard/AiCostCarousel.vue'
 import OnboardingWizard from '../components/OnboardingWizard.vue'
 import DashboardChartSkeleton from '../components/dashboard/DashboardChartSkeleton.vue'
@@ -157,13 +158,12 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
 
     await nextTick()
 
-    // While pending: skeletons shown, no zero/empty copy flashed, banner holds reveal until offsets arrive
+    // While pending: skeletons shown, no zero/empty copy flashed, the empty banner band makes no claim yet
     expect(wrapper.findAll('.dash-skel').length).toBeGreaterThan(8)
     expect(wrapper.findComponent(DashboardChartSkeleton).exists()).toBe(true)
     expect(wrapper.text()).not.toContain('Chưa có hoạt động nào')
     expect(wrapper.text()).not.toContain('no_data')
-    expect(wrapper.findComponent(BannerCarousel).props('offsetsLoading')).toBe(true)
-    expect(wrapper.findAll('.banner-img.is-pending')).toHaveLength(3)
+    expect(wrapper.findComponent(BannerPlaceholder).exists()).toBe(false)
 
     // Resolve initial payload
     dashboardResp.resolve({
@@ -177,7 +177,7 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
         cost_this_month: 10,
         cost_by_day: [{ date: '2026-11-25', input_tokens: 100, output_tokens: 50, total_cost: 1 }],
         exchange_rate: 26000,
-        banner_offsets: '[15,0,75]',
+        banners: [{ id: 'a', offset: 15, tiny: 'data:a' }, { id: 'b', offset: 0, tiny: 'data:b' }],
         qc_alerts: [{ id: 'qc-1', severity: 'NGHIEM_TRONG', evidence: 'Chậm phản hồi', conversation_id: 'c1', created_at: new Date().toISOString() }],
         classification_recent: [],
         messages_by_day: [{ date: '2026-11-25', count: 120, chat_count: 15, reply_count: 60 }],
@@ -191,12 +191,11 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
 
     expect(wrapper.findComponent(DashboardChartSkeleton).exists()).toBe(false)
     expect(wrapper.find('.line-chart-stub').exists()).toBe(true)
-    expect(wrapper.findComponent(BannerCarousel).props('offsetsLoading')).toBe(false)
-    expect(wrapper.findAll('.banner-img.is-pending')).toHaveLength(0)
+    expect(wrapper.findAll('.banner-img')).toHaveLength(2)
     expect(wrapper.findAll('.banner-img')[0]!.attributes('style')).toContain('50% 15%')
     expect(wrapper.text()).toContain('42')
     expect(wrapper.text()).toContain('Chậm phản hồi')
-    expect(localStorage.getItem('cqa_banner_offsets:tenant-a')).toBe('[15,0,75]')
+    expect(JSON.parse(localStorage.getItem('cqa_banner_images:tenant-a')!)).toHaveLength(2)
 
     const costValue = (label: string) => wrapper.findAll('.text-grey')
       .find(element => element.text() === label)?.element.nextElementSibling?.textContent
@@ -223,7 +222,7 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
         cost_this_month: 10,
         cost_by_day: [],
         exchange_rate: 26000,
-        banner_offsets: '[15,0,75]',
+        banners: [{ id: 'a', offset: 15, tiny: 'data:a' }, { id: 'b', offset: 0, tiny: 'data:b' }],
         qc_alerts: [],
         classification_recent: [],
         messages_by_day: [{ date: '2026-11-25', count: 30, chat_count: 5, reply_count: 10 }],
@@ -237,8 +236,8 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
     expect(costValue('cost_this_month')).toBe('260.000đ')
   })
 
-  it('hydrates cached banner offsets synchronously on repeat visit with zero pending flash', async () => {
-    localStorage.setItem('cqa_banner_offsets:tenant-a', '[18,0,62]')
+  it('shows the photos of the last visit at once, and the placeholder only once it knows there are none', async () => {
+    localStorage.setItem('cqa_banner_images:tenant-a', JSON.stringify([{ id: 'a', offset: 18, tiny: 'data:a' }]))
     const dashboardResp = deferred<{ data: Record<string, unknown> }>()
 
     mocks.get.mockImplementation((url: string) => {
@@ -260,11 +259,13 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
     await nextTick()
 
     const banner = wrapper.findComponent(BannerCarousel)
-    expect(banner.props('offsetsLoading')).toBe(false)
-    expect(banner.findAll('.banner-img.is-pending')).toHaveLength(0)
-    expect(banner.findAll('.banner-img')[0]!.attributes('style')).toContain('50% 18%')
-    expect(banner.findAll('.banner-img')[1]!.attributes('style')).toContain('50% 0%')
-    expect(banner.findAll('.banner-img')[2]!.attributes('style')).toContain('50% 62%')
+    expect(banner.findAll('.banner-img')).toHaveLength(1)
+    expect(banner.find('.banner-img').attributes('style')).toContain('50% 18%')
+
+    dashboardResp.resolve({ data: { banners: [] } })
+    await flushPromises()
+    expect(banner.findAll('.banner-img')).toHaveLength(0)
+    expect(banner.findComponent(BannerPlaceholder).text()).toContain('banner_none')
   })
 
   it('shares the applied Home range with the SePay chart for presets and custom dates', async () => {
@@ -322,38 +323,6 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
     expect(wrapper.text()).toContain('dashboard_date_range_invalid')
     expect(ranges('/dashboard')).toHaveLength(3)
     expect(ranges('/dashboard/sepay')).toHaveLength(3)
-  })
-
-  it('preserves 0% focal offset and caches saved offsets on BannerCarousel edit', async () => {
-    mocks.put.mockResolvedValueOnce({ data: {} })
-
-    const wrapper = track(mount(BannerCarousel, {
-      props: {
-        tenantId: 'tenant-a',
-        offsets: '[0,40,80]',
-        offsetsLoading: false,
-        canEdit: true,
-      },
-      global: {
-        mocks: { $t: (key: string) => key },
-        stubs: vuetifyStubs,
-      },
-    }))
-
-    const images = wrapper.findAll('.banner-img')
-    expect(images[0]!.attributes('style')).toContain('50% 0%')
-    expect(images[0]!.classes()).not.toContain('is-pending')
-
-    await wrapper.find('.banner-frame').trigger('dblclick')
-    await wrapper.find('.banner-frame').trigger('dblclick')
-    await flushPromises()
-
-    expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-a/settings', {
-      key: 'banner_offsets',
-      value: '[0,40,80]',
-    })
-    expect(localStorage.getItem('cqa_banner_offsets:tenant-a')).toBe('[0,40,80]')
-    expect(wrapper.emitted('update:offsets')).toEqual([['[0,40,80]']])
   })
 
   it('renders chart skeleton inside AiCostCarousel while loading', async () => {

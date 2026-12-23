@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
@@ -119,9 +120,9 @@ func TestTenantBannersMySQL(t *testing.T) {
 	reject(order(`{"banners":[{"id":"`+two[0].ID+`","offset":1}]}`), http.StatusConflict, "banners_changed")
 	reject(order(`{"banners":[{"id":"`+two[0].ID+`"},{"id":"`+two[0].ID+`"}]}`), http.StatusConflict, "banners_changed")
 
-	settings, err := loadTenantBannerSettings(db.DB, f.tenant)
-	if err != nil || len(settings[f.tenant].Banners) != 2 || settings[f.tenant].Banners[0].ID != two[1].ID {
-		t.Fatalf("stored %+v, err %v", settings, err)
+	stored, err := loadTenantBanners(db.DB, f.tenant)
+	if err != nil || len(stored[f.tenant]) != 2 || stored[f.tenant][0].ID != two[1].ID {
+		t.Fatalf("stored %+v, err %v", stored, err)
 	}
 
 	for len(list(upload("admin", photo), http.StatusCreated)) < maxTenantBanners {
@@ -140,4 +141,100 @@ func TestTenantBannersMySQL(t *testing.T) {
 		t.Fatalf("deleted photo still on disk: %v", err)
 	}
 	reject(call("admin", http.MethodDelete, "/banners/"+two[0].ID, "", nil), http.StatusNotFound, "banner_not_found")
+}
+
+func TestAdoptBundledBannersMySQL(t *testing.T) {
+	f := newRoleFixture(t)
+	savedRoot := tenantFilesRoot
+	tenantFilesRoot = t.TempDir()
+	const slug = "bbi"
+	key := bundledBannersMigrationKey + slug
+	reset := func() {
+		db.DB.Where("slug = ?", slug).Delete(&models.Tenant{})
+		db.DB.Where("`key` = ?", key).Delete(&models.DataMigration{})
+	}
+	reset()
+	t.Cleanup(func() { reset(); tenantFilesRoot = savedRoot })
+	photos, err := bundledBanners.ReadDir(bundledBannersDirectory + "/" + slug)
+	if err != nil || len(photos) != 3 {
+		t.Fatalf("%d bundled photos, err %v", len(photos), err)
+	}
+
+	adopt := func() {
+		t.Helper()
+		if err := AdoptBundledBanners(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	banners := func(tenant string) []TenantBanner {
+		t.Helper()
+		got, err := loadTenantBanners(db.DB, tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got[tenant]
+	}
+	files := func() int {
+		found, _ := filepath.Glob(filepath.Join(tenantFilesRoot, "*", tenantBannersDirectory, "*"))
+		return len(found)
+	}
+	company := func(settings map[string]string) string {
+		t.Helper()
+		now := time.Now()
+		id := pkg.NewUUID()
+		if err := db.DB.Create(&models.Tenant{ID: id, Name: slug, Slug: slug, Settings: "{}", CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+			t.Fatal(err)
+		}
+		for name, value := range settings {
+			if err := db.DB.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: id, SettingKey: name, ValuePlain: value, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		return id
+	}
+
+	// No such company here: nothing happens, and it still gets them later.
+	adopt()
+	id := company(map[string]string{bundledBannerCropsKey: "[10,140]"})
+
+	// A folder it cannot write to leaves no trace, so the next start retries.
+	writable := tenantFilesRoot
+	tenantFilesRoot = filepath.Join(writable, "blocked")
+	if err := os.WriteFile(tenantFilesRoot, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := AdoptBundledBanners(t.Context()); err == nil || len(banners(id)) != 0 {
+		t.Fatalf("err %v, banners %+v", err, banners(id))
+	}
+	tenantFilesRoot = writable
+
+	adopt()
+	got := banners(id)
+	if len(got) != 3 || got[0].Offset != 10 || got[1].Offset != 100 || got[2].Offset != defaultBannerOffset || got[0].Tiny == "" {
+		t.Fatalf("unexpected banners: %+v", got)
+	}
+	if files() != 3*len(tenantBannerSizes) {
+		t.Fatalf("%d files on disk", files())
+	}
+	if other := banners(f.tenant); len(other) != 0 {
+		t.Fatalf("another company got the photos: %+v", other)
+	}
+
+	// Deleted photos stay deleted.
+	if _, err := editTenantBanners(db.DB, id, func([]TenantBanner) ([]TenantBanner, error) { return []TenantBanner{}, nil }); err != nil {
+		t.Fatal(err)
+	}
+	adopt()
+	if got := banners(id); len(got) != 0 {
+		t.Fatalf("photos came back: %+v", got)
+	}
+
+	// A company that uploaded its own keeps only those.
+	reset()
+	before := files()
+	id = company(map[string]string{tenantBannersKey: `[{"id":"own","offset":5}]`})
+	adopt()
+	if got := banners(id); len(got) != 1 || got[0].ID != "own" || files() != before {
+		t.Fatalf("unexpected banners: %+v, %d files", got, files())
+	}
 }

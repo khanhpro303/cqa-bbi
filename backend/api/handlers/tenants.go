@@ -36,10 +36,8 @@ type TenantResponse struct {
 	Path          string `json:"path"`
 	ChannelsCount int64  `json:"channels_count"`
 	JobsCount     int64  `json:"jobs_count"`
-	// The tenant list carries what its cards need to show the banners: the
-	// company's own photos, or the crop of the photos that ship with the app.
+	// The tenant list carries the banner photos its cards show.
 	Banners        []TenantBanner `json:"banners,omitempty"`
-	BannerOffsets  string         `json:"banner_offsets,omitempty"`
 	CanEditBanners bool           `json:"can_edit_banners,omitempty"`
 }
 
@@ -69,7 +67,7 @@ func ListTenants(c *gin.Context) {
 	var tenants []models.Tenant
 	db.DB.Where("id IN ?", tenantIDs).Find(&tenants)
 
-	banners, err := loadTenantBannerSettings(db.DB, tenantIDs...)
+	banners, err := loadTenantBanners(db.DB, tenantIDs...)
 	if err != nil {
 		log.Printf("list tenants: banners unavailable: %v", err)
 	}
@@ -86,8 +84,7 @@ func ListTenants(c *gin.Context) {
 			Path:           tenantpath.Of(t),
 			ChannelsCount:  channelsCount,
 			JobsCount:      jobsCount,
-			Banners:        banners[t.ID].Banners,
-			BannerOffsets:  banners[t.ID].Offsets,
+			Banners:        banners[t.ID],
 			CanEditBanners: canEditBanners[t.ID],
 		}
 	}

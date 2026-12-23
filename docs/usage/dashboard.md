@@ -77,14 +77,14 @@ Xanh = bình thường, Đỏ = có lỗi.
 
 ## Ảnh banner
 
-Ảnh banner hiện ở đầu Dashboard và trên thẻ công ty ở trang **Quản lý công ty**. Khi chưa tải ảnh riêng, công ty dùng bộ ảnh mặc định.
+Ảnh banner hiện ở đầu Dashboard và trên thẻ công ty ở trang **Quản lý công ty**. Công ty chưa có ảnh thì hiện hình minh họa.
 
 Người có quyền sửa **Cài đặt** đổi ảnh bằng một trong hai cách:
 
 - Ở trang **Quản lý công ty**: bấm nút `...` trên thẻ, chọn **Đổi ảnh banner**.
-- Ở Dashboard (Owner/Admin): rê chuột vào banner rồi bấm nút đổi ảnh ở góc phải.
+- Ở Dashboard (Owner/Admin): rê chuột vào banner rồi bấm nút đổi ảnh ở góc phải. Nếu chưa có ảnh, bấm **Tải ảnh lên**.
 
-Mỗi công ty có tối đa 8 ảnh, ảnh đầu tiên là ảnh bìa. Kéo thanh trượt để chọn phần ảnh được giữ lại khi cắt. Xóa hết ảnh thì công ty dùng lại bộ ảnh mặc định.
+Mỗi công ty có tối đa 8 ảnh, ảnh đầu tiên là ảnh bìa. Kéo thanh trượt để chọn phần ảnh được giữ lại khi cắt. Ảnh nào cũng xóa được; xóa hết thì công ty hiện lại hình minh họa.
 
 ## Dữ liệu demo
 

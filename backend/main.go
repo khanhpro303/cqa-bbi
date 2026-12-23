@@ -79,6 +79,10 @@ func main() {
 	if err := agents.MigrateSingleSwitch(context.Background()); err != nil {
 		log.Fatalf("Failed to move tenants to the AI Agents switch: %v", err)
 	}
+	// Only photos: a failure is retried on the next start.
+	if err := handlers.AdoptBundledBanners(context.Background()); err != nil {
+		log.Printf("Failed to store the bundled banner photos: %v", err)
+	}
 	imageRetentionCtx, stopImageRetention := context.WithCancel(context.Background())
 	defer stopImageRetention()
 	go customercases.RunImageRetention(imageRetentionCtx)

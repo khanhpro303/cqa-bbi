@@ -216,9 +216,8 @@ func GetDashboard(c *gin.Context) {
 		}
 	}
 
-	// Banner carousel, shared across all viewers: the company's own photos, or
-	// the crop of the default ones as a JSON array of percentages.
-	banners, err := loadTenantBannerSettings(db.DB, tenantID)
+	// Banner carousel, shared across all viewers.
+	banners, err := loadTenantBanners(db.DB, tenantID)
 	if err != nil {
 		log.Printf("dashboard: banners unavailable: tenant=%s: %v", tenantID, err)
 	}
@@ -237,8 +236,7 @@ func GetDashboard(c *gin.Context) {
 		"cost_by_day":              costs.ByDay,
 		"messages_by_day":          messagesByDay,
 		"exchange_rate":            exchangeRate,
-		"banners":                  banners[tenantID].Banners,
-		"banner_offsets":           banners[tenantID].Offsets,
+		"banners":                  banners[tenantID],
 	})
 }
 

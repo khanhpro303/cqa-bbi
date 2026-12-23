@@ -1,8 +1,8 @@
 <template>
   <img
     :src="source"
-    :alt="slide.alt"
     :style="{ objectPosition: `50% ${offset ?? slide.offset}%`, backgroundImage: placeholder ? `url(${slide.tiny})` : undefined }"
+    alt=""
     decoding="async"
     draggable="false"
   />
@@ -22,15 +22,10 @@ const props = defineProps<{
   placeholder?: boolean
 }>()
 
-const isOwn = () => !!props.slide.id
-const source = ref<string | undefined>(isOwn() ? undefined : props.slide[props.size])
+const source = ref<string>()
 
-watch(() => props.slide[props.size], async (path, previous) => {
-  if (!isOwn()) {
-    source.value = path
-    return
-  }
-  if (previous) source.value = undefined
+watch(() => props.slide[props.size], async (path) => {
+  source.value = undefined
   try {
     const url = await loadBannerPhoto(path)
     if (props.slide[props.size] === path) source.value = url

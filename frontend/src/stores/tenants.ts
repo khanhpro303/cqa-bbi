@@ -12,9 +12,7 @@ export interface Tenant {
   path?: string
   channels_count?: number
   jobs_count?: number
-  /** Saved banner crop: JSON array of percentages, e.g. "[50,30,70]". */
-  banner_offsets?: string
-  /** The company's own banner photos; absent when it uses the default ones. */
+  /** The company's banner photos; absent when it has none. */
   banners?: TenantBanner[]
   can_edit_banners?: boolean
 }

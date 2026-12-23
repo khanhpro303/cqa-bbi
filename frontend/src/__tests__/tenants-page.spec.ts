@@ -5,11 +5,12 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import Tenants from '../views/Tenants.vue'
 import TenantCard from '../components/tenants/TenantCard.vue'
-import { banners, parseBannerOffsets } from '../components/dashboard/banners'
+import BannerPlaceholder from '../components/dashboard/BannerPlaceholder.vue'
 import { useAuthStore } from '../stores/auth'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }))
 vi.mock('../api', () => ({ default: mocks }))
+vi.mock('../components/dashboard/bannerPhotos', () => ({ loadBannerPhoto: (path: string) => Promise.resolve(`blob:${path}`) }))
 vi.mock('vue-router', () => ({
   RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' },
 }))
@@ -67,18 +68,14 @@ describe('company list', () => {
     mocks.get.mockResolvedValue({ data: ['a', 'b', 'c'].map(id => tenant(id)) })
     page = await mountPage()
     expect(page.findAll('.tenant-card--regular')).toHaveLength(3)
-    // Neighbours open on different photos.
-    const covers = page.findAll('.tenant-card__img').map(img => img.attributes('src'))
-    expect(new Set(covers).size).toBe(3)
   })
 
-  it('searches without diacritics and keeps each card on its own photo', async () => {
+  it('searches without diacritics', async () => {
     mocks.get.mockResolvedValue({ data: [...'abcdef'].map(id => tenant(id)).concat(tenant('g', { name: 'Đồ bảo hộ' })) })
     const page = await mountPage()
-    const before = page.findAll('.tenant-card__img').at(-1)!.attributes('src')
     await page.find('input[aria-label="tenant_search"]').setValue('do bao')
     expect(page.findAllComponents(TenantCard)).toHaveLength(1)
-    expect(page.find('.tenant-card__img').attributes('src')).toBe(before)
+    expect(page.findComponent(TenantCard).text()).toContain('Đồ bảo hộ')
     await page.find('input[aria-label="tenant_search"]').setValue('zzz')
     expect(page.text()).toContain('tenant_search_empty:zzz')
   })
@@ -116,28 +113,33 @@ describe('company list', () => {
 })
 
 describe('company card photos', () => {
+  const banners = ['x', 'y', 'z'].map((id, i) => ({ id, offset: (i + 1) * 5, tiny: `data:${id}` }))
   const mountCard = (props = {}) => (wrapper = mount(TenantCard, {
-    props: { tenant: tenant('a', { banner_offsets: '[10,20,30]' }), ...props },
+    props: { tenant: tenant('a', { banners }), ...props },
     global: { stubs, mocks: { $t: t } },
   }))
 
-  it('crops each photo with the offset saved for that photo', async () => {
-    const card = mountCard({ order: 1 })
-    expect(card.find('img').attributes('src')).toBe(banners[1]!.card)
-    expect(card.find('img').attributes('style')).toContain('50% 20%')
-    expect(parseBannerOffsets('[0,"x",140]')).toEqual([0, 50, 100])
-    expect(parseBannerOffsets('not json')).toEqual([50, 50, 50])
-  })
-
-  it('opens on the company photo, and offers editing to whoever may change it', () => {
-    const own = { banners: [{ id: 'x', offset: 5, tiny: 'data:x' }], can_edit_banners: true }
-    const card = mountCard({ order: 2, tenant: tenant('a', own) })
+  it('opens on the first photo, and offers editing to whoever may change it', async () => {
+    const card = mountCard({ order: 2, tenant: tenant('a', { banners, can_edit_banners: true }) })
+    await flushPromises()
     expect(card.findAll('img')).toHaveLength(1)
+    expect(card.find('img').attributes('src')).toBe('blob:/tenants/a/banners/x/card')
     expect(card.find('img').attributes('style')).toContain('50% 5%')
+    expect(card.findComponent(BannerPlaceholder).exists()).toBe(false)
     expect(card.text()).toContain('banner_manage')
     expect(card.text()).not.toContain('tenant_delete')
     card.unmount()
     expect(mountCard().text()).not.toContain('banner_manage')
+  })
+
+  it('shows a placeholder for a company without photos, also on hover', async () => {
+    vi.useFakeTimers()
+    const card = mountCard({ tenant: tenant('a') })
+    await card.trigger('pointerenter', { pointerType: 'mouse' })
+    vi.advanceTimersByTime(20000)
+    await nextTick()
+    expect(card.findAll('img')).toHaveLength(0)
+    expect(card.findComponent(BannerPlaceholder).exists()).toBe(true)
   })
 
   it('plays the photos on hover, skips ones still loading, and returns to the cover', async () => {

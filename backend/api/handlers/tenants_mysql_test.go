@@ -13,7 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
-func TestListTenantsCarriesEachTenantsBannerCropMySQL(t *testing.T) {
+func TestListTenantsCarriesEachTenantsBannersMySQL(t *testing.T) {
 	f := newRoleFixture(t)
 	now := time.Now()
 	user := f.users["member"]
@@ -26,8 +26,8 @@ func TestListTenantsCarriesEachTenantsBannerCropMySQL(t *testing.T) {
 	if err := db.DB.Create(&models.UserTenant{UserID: user, TenantID: plain, Role: "member"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	for id, crop := range map[string]string{f.tenant: "[10,20,30]", outsider: "[1,2,3]"} {
-		if err := db.DB.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: id, SettingKey: "banner_offsets", ValuePlain: crop, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+	for id, photo := range map[string]string{f.tenant: "mine", outsider: "theirs"} {
+		if err := db.DB.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: id, SettingKey: tenantBannersKey, ValuePlain: `[{"id":"` + photo + `","offset":20}]`, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -43,11 +43,11 @@ func TestListTenantsCarriesEachTenantsBannerCropMySQL(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
 		t.Fatalf("status %d, err %v, body %s", w.Code, err, w.Body)
 	}
-	crops := map[string]string{}
+	banners := map[string][]TenantBanner{}
 	for _, tenant := range got {
-		crops[tenant.ID] = tenant.BannerOffsets
+		banners[tenant.ID] = tenant.Banners
 	}
-	if len(got) != 2 || crops[f.tenant] != "[10,20,30]" || crops[plain] != "" {
+	if len(got) != 2 || len(banners[f.tenant]) != 1 || banners[f.tenant][0].ID != "mine" || len(banners[plain]) != 0 {
 		t.Fatalf("unexpected tenants: %+v", got)
 	}
 	// This member may only read messages, so the list offers no banner editing.
