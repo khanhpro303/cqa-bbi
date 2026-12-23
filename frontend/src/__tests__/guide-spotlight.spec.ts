@@ -25,7 +25,7 @@ function page(top: number, name = 'here') {
   add(name, top)
   return { add, scrolled: () => scroll }
 }
-const show = () => mount(GuideSpotlight, { props: { target: 'here', ready: true, phone: true }, slots: { default: '<p />' } })
+const show = (fallback?: string) => mount(GuideSpotlight, { props: { target: 'here', fallback, ready: true, phone: true }, slots: { default: '<p />' } })
 
 beforeEach(() => { vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] }) })
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); document.body.innerHTML = '' })
@@ -52,6 +52,17 @@ it('lights the whole page while the element is missing, then the element once it
   const late = add('here', 300)
   vi.advanceTimersByTime(300)
   late.click()
+  expect(wrapper.emitted('touch')).toHaveLength(1)
+  wrapper.unmount()
+})
+
+it('soon turns to the fallback when this person does not have the element', () => {
+  const { add } = page(200, 'other')
+  const board = add('board', 300)
+  const wrapper = show('board')
+  vi.advanceTimersByTime(1500)
+  expect(wrapper.emitted('lit')).toHaveLength(1)
+  board.click()
   expect(wrapper.emitted('touch')).toHaveLength(1)
   wrapper.unmount()
 })

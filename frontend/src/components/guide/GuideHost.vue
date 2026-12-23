@@ -18,6 +18,7 @@
       <GuideSpotlight
         v-if="guide.view === 'tour' && step"
         :target="step.target"
+        :fallback="step.fallback"
         :ready="ready"
         :phone="phone"
         @lit="loading = false"
@@ -151,12 +152,17 @@ let latest = 0
 
 async function goTo(nextStop: number, nextStep: number) {
   const run = ++latest
+  const returning = guide.view !== 'tour'
   stopIndex.value = nextStop
   stepIndex.value = nextStep
   ready.value = false
   loading.value = true
   guide.view = 'tour'
-  if (!isThere.value) await router.push({ path: pagePath.value, query: step.value!.query })
+  const { query } = step.value!
+  // Pages do not write a clicked tab into the address: ask for the tab again.
+  const askAgain = returning && isThere.value && !!query
+  if (askAgain) await router.replace({ path: pagePath.value })
+  if (!isThere.value) await router[askAgain ? 'replace' : 'push']({ path: pagePath.value, query })
   // The page draws its tab after the address changes.
   await nextTick()
   if (run === latest) ready.value = true

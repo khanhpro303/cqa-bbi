@@ -697,6 +697,9 @@ const isAdmin = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms
 const canWrite = computed(() => authStore.canEdit('orders'))
 const baseURL = computed(() => `/tenants/${tenantId.value}/dropship`)
 const tab = ref('shipments')
+watch(() => route.query?.tab, (wanted) => {
+  if (wanted === 'shipments' || (wanted === 'create' && canWrite.value) || (wanted === 'connections' && isAdmin.value)) tab.value = wanted
+}, { immediate: true })
 const connections = ref<Connection[]>([])
 const catalog = ref<ShippingCatalog>(emptyCatalog())
 const groups = ref<CRMGroup[]>([])

@@ -24,6 +24,8 @@ export interface GuideStep {
   key: string
   /** A data-guide name on the page. The whole page lights up while it is missing. */
   target: string
+  /** Lights up instead of the whole page, for a target not everyone has. */
+  fallback?: string
   /** Opens the right tab of the page. */
   query?: Record<string, string>
   when?: (access: GuideAccess) => boolean
@@ -89,8 +91,8 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     preview: 'list',
     weight: () => 80,
     steps: [
-      { key: 'users_create', target: 'users-create', when: a => a.manager },
-      { key: 'users_zalo', target: 'users-zalo', when: a => a.manager },
+      { key: 'users_create', target: 'users-create', query: { tab: 'users' }, when: a => a.manager },
+      { key: 'users_zalo', target: 'users-zalo', query: { tab: 'whitelist' }, when: a => a.manager },
     ],
   },
   {
@@ -99,7 +101,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     weight: a => a.manager ? 70 : a.edit('cases') ? 95 : 78,
     steps: [
       { key: 'cases', target: 'cases', query: { tab: 'cases' }, when: a => a.view('cases') },
-      { key: 'work_assign', target: 'work', query: { tab: 'internal-work' }, when: a => a.manager },
+      { key: 'work_assign', target: 'work-create', fallback: 'work', query: { tab: 'internal-work' }, when: a => a.manager },
       { key: 'work_mine', target: 'work', query: { tab: 'internal-work' }, when: a => !a.manager },
     ],
   },
@@ -132,7 +134,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     preview: 'board',
     weight: a => a.manager ? 40 : a.edit('orders') ? 65 : 55,
     steps: [
-      { key: 'dropship_track', target: 'dropship-track' },
+      { key: 'dropship_track', target: 'dropship-track', query: { tab: 'shipments' } },
       { key: 'dropship_create', target: 'dropship-create', when: a => a.edit('orders') },
     ],
   },
@@ -161,7 +163,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     page: 'agent-memory',
     preview: 'list',
     weight: () => 20,
-    steps: [{ key: 'memory', target: 'memory-add' }],
+    steps: [{ key: 'memory', target: 'memory-add', query: { tab: 'memories' } }],
   },
 ]
 

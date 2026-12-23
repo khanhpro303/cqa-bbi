@@ -18,6 +18,8 @@ import { clippingAncestors, findTarget, holeFor, mixBox, placeWindow, scrimPath,
 const props = defineProps<{
   /** data-guide name of the element to light up. */
   target: string
+  /** data-guide name to light up when the target is not on the page. */
+  fallback?: string
   /** False while the page of the step is still opening. */
   ready: boolean
   phone: boolean
@@ -31,6 +33,7 @@ const emit = defineEmits<{
 
 const MOVE_MS = 520
 const WAIT_MS = 4000
+const FALLBACK_WAIT_MS = 1200
 // Content that loads above the element may still push it away for a moment.
 const SETTLE_MS = 1500
 const LOOK_EVERY_MS = 80
@@ -86,9 +89,10 @@ function look(now: number) {
   const found = findTarget(props.target)
   if (found) use(found, false, now)
   else if (element && !element.isConnected) element = null
-  else if (!element && now - lookingSince > WAIT_MS) {
-    const page = findTarget('page')
-    if (page) use(page, true, now)
+  else if (!element) {
+    const waited = now - lookingSince
+    const standIn = (props.fallback && waited > FALLBACK_WAIT_MS && findTarget(props.fallback)) || (waited > WAIT_MS && findTarget('page'))
+    if (standIn) use(standIn, true, now)
   }
 }
 

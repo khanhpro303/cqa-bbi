@@ -70,7 +70,7 @@ describe('guide for new users', () => {
       '/c1/messages messages',
       '/c1/chat-memory?tab=cases cases',
       '/c1/chat-memory?tab=internal-work work',
-      '/c1/agent-memory memory-add',
+      '/c1/agent-memory?tab=memories memory-add',
     ])
     expect(target()).toBe('profile')
     await press('guide-next')
@@ -110,6 +110,15 @@ describe('guide for new users', () => {
     await router.push('/c1/messages')
     await press('guide-resume')
     expect(router.currentRoute.value.fullPath).toBe('/c1/chat-memory?tab=cases')
+
+    // The page moved to another tab without saying so in the address.
+    await key('Escape')
+    const asked: unknown[] = []
+    const stop = router.afterEach(to => { asked.push(to.query.tab) })
+    await press('guide-resume')
+    stop()
+    expect(asked).toEqual([undefined, 'cases'])
+    expect(guide.view).toBe('tour')
 
     // Another tab of the same page is elsewhere too.
     await router.push('/c1/chat-memory?tab=internal-work')

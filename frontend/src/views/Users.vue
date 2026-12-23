@@ -593,6 +593,7 @@ const channelStore = useChannelStore()
 const tenantId = computed(() => route.params.tenantId as string)
 
 const currentTab = ref('users')
+watch(() => route.query?.tab, (tab) => { if (tab === 'users' || tab === 'whitelist') currentTab.value = tab }, { immediate: true })
 
 // Whitelist state
 const whitelist = ref<any[]>([])

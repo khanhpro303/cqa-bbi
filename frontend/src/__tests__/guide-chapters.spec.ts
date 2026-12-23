@@ -19,7 +19,7 @@ describe('every guide chapter is complete', () => {
       for (const part of ['title', 'text']) expect(messages[`guide_${key}_${part}`], `guide_${key}_${part}`).toBeTruthy()
       expect(() => baseCompile(messages[`guide_${key}_text`]!, { onError: (error) => { throw error } })).not.toThrow()
     }
-    expect([...anchors], `data-guide="${step.target}"`).toContain(step.target)
+    for (const name of [step.target, step.fallback ?? 'page']) expect([...anchors], `data-guide="${name}"`).toContain(name)
   })
 
   it.each(everyPage)('%s is a page of the app with a description', (page) => {

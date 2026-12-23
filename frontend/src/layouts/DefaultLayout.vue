@@ -642,6 +642,8 @@ watch(() => route.query.facebook_link, (result) => {
 
 function openGuide() {
   profileDialog.value = false
+  // On a phone the profile box was reached through the open menu.
+  if (!mdAndUp.value) drawer.value = false
   guide.open()
 }
 // The steps belong to one company and one set of permissions.
