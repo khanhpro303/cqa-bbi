@@ -46,7 +46,7 @@ func PromotionPromptForTurn(ctx context.Context, permissions *engine.GroupPermis
 	if allowed, _, _ := permissions.IsResourceAllowed("products"); !allowed {
 		return engine.PromotionTurnGuidance{}
 	}
-	if !hasPromotionSource(permissions.TenantID) || !promotionToolAllowedForBot(ctx, permissions) || !isERPActive(permissions.TenantID, permissions.AgentType) {
+	if !hasPromotionSource(permissions.TenantID) || !isERPActive(permissions.TenantID, permissions.AgentType) {
 		return engine.PromotionTurnGuidance{}
 	}
 	return engine.PromotionTurnGuidance{Lookup: engine.PromotionAdvice(permissions.TenantID, permissions.AgentType)}
@@ -110,10 +110,6 @@ func handlePromotionTool(ctx context.Context, permissions *engine.GroupPermissio
 	if allowed, _, _ := permissions.IsResourceAllowed("products"); !allowed {
 		engine.RecordZaloERPReadOutcome(ctx, permissions, agents.ToolB2BPromotions, raw, true)
 		return result(gin.H{"error": "forbidden_scope", "message": "Tài khoản này chưa được phép tra khuyến mãi."}, true)
-	}
-	if !promotionToolAllowedForBot(ctx, permissions) {
-		engine.RecordZaloERPReadOutcome(ctx, permissions, agents.ToolB2BPromotions, raw, true)
-		return result(gin.H{"error": "promotion_tool_disabled", "message": "Kênh này chưa thể tra khuyến mãi. Em nhờ nhân viên kiểm tra giúp mình."}, true)
 	}
 	var args struct {
 		Search        string            `json:"search"`

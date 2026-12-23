@@ -134,7 +134,6 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 				{SettingKey: "ai_engine_langflow_token", ValuePlain: "catalog-flow-key"},
 				{SettingKey: "ai_provider", ValuePlain: "openrouter"},
 				{SettingKey: "ai_agent_erp_token_public", ValuePlain: "catalog-public-erp"},
-				{SettingKey: "catalog_image_tool_internbot", ValuePlain: "true"},
 				{SettingKey: "erp_integration_active", ValuePlain: "true"},
 			}
 		case *models.AppSetting:

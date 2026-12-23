@@ -36,9 +36,9 @@ Phạm vi áp dụng lấy từ WordPress. Danh sách đối tượng trống �
 
 ## Quyền và dữ liệu AI
 
-**AI Engines → Prompt cho các tác vụ AI → Tra cứu khuyến mãi B2B** là nguồn quy tắc chung cho Zalo OA, Chatbot Zalo cá nhân và Internbot. CQA ghép quy tắc khi nguồn, quyền ERP, công cụ của bot và công cụ của agent cho phép. Phần quy tắc mã đại lý đi theo vai trò của lượt chat.
+**AI Engines → Prompt cho các tác vụ AI → Tra cứu khuyến mãi B2B** là nguồn quy tắc chung cho Zalo OA, Chatbot Zalo cá nhân và Internbot. CQA ghép quy tắc khi nguồn, quyền ERP và công cụ của agent cho phép. Phần quy tắc mã đại lý đi theo vai trò của lượt chat.
 
-Chủ workspace và quản trị viên vào **Kết nối MCP → Công cụ theo bot**, chọn **Zalo OA**, **Chatbot Zalo cá nhân** hoặc **Internbot**, rồi bật hoặc tắt **Tra khuyến mãi B2B**. Cấu hình lưu ngay cho bot đã chọn trong workspace. Chatbot Zalo cá nhân và Internbot giữ quyền riêng khi dùng chung một tài khoản Zalo. CQA kiểm tra quyền của bot, quyền của trợ lý và phạm vi sản phẩm trong mỗi lượt tra cứu. Khi kiểm tra ưu đãi theo đại lý, yêu cầu mã khách đã xác minh. Bot tự dùng mã liên kết nếu khách chỉ có một mã, và hỏi chọn đại lý nếu có nhiều mã. `lookup_b2b_promotions` có thể tra từng nguồn bằng `source=mini_app` hoặc `source=web_dealer`. Khi bỏ trống, kết quả ghi rõ nguồn cho từng chương trình.
+Vào **Agents AI**, mở từng agent rồi chọn hoặc bỏ chọn **Tra khuyến mãi B2B** trong danh sách công cụ. Muốn chỉ bật ở một số kênh, gán cho kênh đó một đội có agent được chọn công cụ này. CQA kiểm tra công cụ của agent và phạm vi sản phẩm trong mỗi lượt tra cứu. Khi kiểm tra ưu đãi theo đại lý, yêu cầu mã khách đã xác minh. Bot tự dùng mã liên kết nếu khách chỉ có một mã, và hỏi chọn đại lý nếu có nhiều mã. `lookup_b2b_promotions` có thể tra từng nguồn bằng `source=mini_app` hoặc `source=web_dealer`. Khi bỏ trống, kết quả ghi rõ nguồn cho từng chương trình.
 
 Nhân viên whitelist có thể xem danh sách CTKM Web Dealer đang chạy trong chat Zalo 1:1 đã xác thực. Danh sách ghi rõ chương trình áp dụng cho tất cả đại lý đã xác minh và chương trình giới hạn đối tượng. Mã đại lý chỉ cần khi kiểm tra quyền hưởng của một đại lý cụ thể.
 

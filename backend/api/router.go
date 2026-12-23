@@ -503,10 +503,6 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.DELETE("/jobs/:jobId/results", middleware.RequirePermission("jobs", "d"), handlers.ClearJobResults)
 			tenant.DELETE("/jobs/:jobId/runs", middleware.RequirePermission("jobs", "d"), handlers.ClearJobRuns)
 
-			// Workspace bot MCP tools
-			tenant.GET("/mcp/bot-tools", middleware.RequirePermission(models.PermAIAgentManagement, "r"), handlers.GetMCPBotTools)
-			tenant.PUT("/mcp/bot-tools/:mode/:tool", middleware.RequireRole("owner", "admin"), middleware.RequirePermission(models.PermAIAgentManagement, "w"), middleware.RateLimit(12), handlers.SaveMCPBotTool)
-
 			// The operational status endpoints expose only what the channel and job
 			// screens need. Provider credentials and runtime setup stay protected.
 			tenant.GET("/chatbot/status", middleware.RequireAnyPermission("channels:r", "settings:r", models.PermAIEngines+":r", models.PermAIAgentManagement+":r"), handlers.GetChatbotStatus)

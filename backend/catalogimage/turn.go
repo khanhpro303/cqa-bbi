@@ -76,14 +76,14 @@ func AvailableForTurn(ctx context.Context, cfg *config.Config, perm *engine.Grou
 		return false
 	}
 	count, err := db.RedisClient.Exists(ctx, turnKey(perm)).Result()
-	return err == nil && count == 1 && BotToolAllowed(ctx, perm)
+	return err == nil && count == 1
 }
 
 // PrepareTurn stores only scoped references. It performs no downloads,
 // embeddings or Astra searches. Messages are ordered newest/current first.
 func PrepareTurn(ctx context.Context, cfg *config.Config, perm *engine.GroupPermissionContext, conversationKey string, messages []Message) (string, func()) {
 	noop := func() {}
-	if len(messages) == 0 || conversationKey == "" || !permitted(cfg, perm) || !BotToolAllowed(ctx, perm) {
+	if len(messages) == 0 || conversationKey == "" || !permitted(cfg, perm) {
 		return "", noop
 	}
 	cache := db.RedisClient

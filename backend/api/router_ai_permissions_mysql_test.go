@@ -132,7 +132,7 @@ func TestSensitiveAIPermissionsMySQL(t *testing.T) {
 
 	readSettings(map[string]string{"onboarding_dismissed": "true"}, "ai_engine_system_prompt", "ai_api_key_claude", "ai_agent_erp_token_private")
 	for _, path := range []string{"/ai-agents", "/ai-teams", "/settings/ai-prompts", "/settings/ai/tasks",
-		"/settings/ai-agents", "/mcp/bot-tools", "/ai-agents/sepay", "/chatbot/health"} {
+		"/settings/ai-agents", "/ai-agents/sepay", "/chatbot/health"} {
 		call(http.MethodGet, path, "", http.StatusForbidden)
 	}
 	call(http.MethodPut, "/settings", `{"key":"chatbot_active","value":"true"}`, http.StatusForbidden)

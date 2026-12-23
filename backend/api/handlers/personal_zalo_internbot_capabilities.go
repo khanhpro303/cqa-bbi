@@ -108,16 +108,7 @@ func GetPersonalZaloInternbotCapabilities(c *gin.Context) {
 	}
 	capabilities := internbotCapabilitiesFor(channel.TenantID, settings, engine.ResolveTenantLangflowConfig(settings, cfg), plan,
 		customercases.EnabledFor(channel.Metadata))
-	if hasPromotionSource(channel.TenantID) {
-		access, err := loadPromotionBotAccess(ctx, channel.TenantID)
-		if err != nil || !access[promotionBotInternbot] {
-			disabledTool := func(name string) bool { return name == agents.ToolB2BPromotions }
-			capabilities.Verified.Tools = slices.DeleteFunc(capabilities.Verified.Tools, disabledTool)
-			capabilities.CRMGroup.Tools = slices.DeleteFunc(capabilities.CRMGroup.Tools, disabledTool)
-		}
-	}
-	catalogAccess, err := catalogimage.LoadBotAccess(ctx, channel.TenantID)
-	if err != nil || !catalogimage.Configured(cfg, channel.TenantID) || !catalogAccess[catalogimage.BotModeInternbot] {
+	if !catalogimage.Configured(cfg, channel.TenantID) {
 		disabledTool := func(name string) bool { return name == agents.ToolSearchProductByImage }
 		capabilities.Verified.Tools = slices.DeleteFunc(capabilities.Verified.Tools, disabledTool)
 		capabilities.CRMGroup.Tools = slices.DeleteFunc(capabilities.CRMGroup.Tools, disabledTool)

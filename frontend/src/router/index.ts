@@ -143,7 +143,7 @@ const router = createRouter({
           path: 'mcp',
           name: 'mcp',
           component: () => import('../views/MCPConnections.vue'),
-          meta: { anyPerm: ['settings', 'ai_agent_management'] },
+          meta: { perm: 'settings' },
         },
         {
           path: 'knowledge',

@@ -4,7 +4,7 @@ The production collection is `catalog_images_v1`. The indexing command reads the
 
 Use the **Manage catalog image index** GitHub workflow on the deployed revision. Run `inspect` to count eligible catalog photos, then `sync` to index them. `verify` checks a reference photo using its base64-encoded JSON encoder output and the expected catalog parent code. `enable` repeats the check, requires at least 95% index coverage and zero stale entries, and configures the encoder and index for the tenant. `disable` removes those settings for the active tenant.
 
-In **MCP → Công cụ theo bot**, enable **Tìm sản phẩm bằng ảnh** for each bot that should use it. Zalo OA, chatbot Zalo cá nhân and Internbot each have their own switch, off by default. With specialist agents enabled, also select the tool in the corresponding agent's tool list.
+In **Agents AI**, tick **Tìm sản phẩm bằng ảnh** in the tool list of each agent that should use it. To enable it on some channels only, assign those channels a team whose agents have the tool.
 
 The existing ERP MCP server exposes `search_product_by_image` through its Langflow **Toolset → Tools** connection. The tool accepts an `image_ref` shown for a verified turn with product access. A call looks up that photo or reuses its cached match. The bot can use the resulting parent code with `search_product_variants` for the requested included attributes and stock. The result here contains catalog candidates and similarity, while stock comes from ERP.
 

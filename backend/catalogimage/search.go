@@ -27,9 +27,9 @@ type SearchResult struct {
 }
 
 // Search accepts only an attachment reference registered for this signed
-// turn. It rechecks current bot access and catalog visibility on cache hits.
+// turn. It rechecks the agent's tools and catalog visibility on cache hits.
 func Search(ctx context.Context, cfg *config.Config, perm *engine.GroupPermissionContext, ref string, download func(context.Context, string) (ai.ImageInput, error)) SearchResult {
-	if !permitted(cfg, perm) || !BotToolAllowed(ctx, perm) {
+	if !permitted(cfg, perm) {
 		return SearchResult{State: "forbidden_scope"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)

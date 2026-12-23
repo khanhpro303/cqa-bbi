@@ -2677,7 +2677,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		catalogImageGuide := ""
 		if payload.SignatureVerified && intent == "IN_SCOPE" && !complaintHandover &&
 			agentPlan.Allows(agents.ToolSearchProductByImage) &&
-			catalogimage.Configured(cfg, matchedChannel.TenantID) && catalogimage.BotToolAllowed(ctx, &permCtx) {
+			catalogimage.Configured(cfg, matchedChannel.TenantID) {
 			_, conversationID := memTurn.Subject()
 			recentImages := recentCatalogImageToolMessages(ctx, matchedChannel.TenantID, matchedChannel.ID,
 				conversationID, payload.Sender.ID, webhookTime(payload.Timestamp))

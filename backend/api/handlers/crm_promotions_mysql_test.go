@@ -96,8 +96,6 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 	crm.PUT("/config", middleware.RequireRole("owner", "admin"), SaveCRMPromotionConfig)
 	crm.POST("/sync", middleware.RequireRole("owner", "admin"), RefreshCRMPromotions)
 	tenant.GET("/settings", middleware.RequirePermission("settings", "r"), GetSettings)
-	tenant.GET("/mcp/bot-tools", middleware.RequireRole("owner", "admin"), GetMCPBotTools)
-	tenant.PUT("/mcp/bot-tools/:mode/:tool", middleware.RequireRole("owner", "admin"), SaveMCPBotTool)
 	router.POST("/mcp/erp/:tenantId", ERPMCP)
 	request := func(method, path, body, role, token string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -199,97 +197,35 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 		t.Fatalf("other code lookup: %s", res.Body)
 	}
 
-	// All modes share the same promotion tool and scope. The signed turn
-	// distinguishes Chatbot and Internbot on the same Personal Zalo channel.
-	sharedChannelID := uuid.NewString()
-	botTokens := map[string]string{}
-	for _, mode := range promotionBotModes {
-		p := engine.GroupPermissionContext{TenantID: tenantID, ChannelID: sharedChannelID,
-			AgentType: "public", PersonalZalo: mode != promotionBotOA, CustomerCodes: []string{"S052"},
-			Groups: []engine.GroupPermission{{Resources: []engine.ResourcePermission{
-				{Resource: "products", IsEnabled: true, ScopeType: "own", AllBrands: true},
-			}}}}
-		if mode == promotionBotInternbot {
-			p.TurnID = internbotERPReadPrefix + uuid.NewString()
-		}
-		botTokens[mode], err = engine.SignPermissionToken(p, stockFixtureSigningKey)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	botToolsPath := "/tenants/" + tenantID + "/mcp/bot-tools"
-	if res := request(http.MethodGet, botToolsPath, "", "member", ""); res.Code != http.StatusForbidden {
-		t.Fatalf("member can read tool access: %d", res.Code)
-	}
-	if res := request(http.MethodPut, botToolsPath+"/internbot/search_products", `{"enabled":false}`, "admin", ""); res.Code != http.StatusBadRequest {
-		t.Fatalf("unmanaged tool accepted: %d", res.Code)
-	}
-	disable := `{"enabled":false}`
-	enable := `{"enabled":true}`
-	if res := request(http.MethodPut, botToolsPath+"/internbot/lookup_b2b_promotions", disable, "member", ""); res.Code != http.StatusForbidden {
-		t.Fatalf("member can change tool access: %d", res.Code)
-	}
-	if res := request(http.MethodPut, botToolsPath+"/unknown/lookup_b2b_promotions", disable, "admin", ""); res.Code != http.StatusBadRequest {
-		t.Fatalf("invalid bot mode accepted: %d", res.Code)
-	}
-	if res := request(http.MethodPut, botToolsPath+"/internbot/lookup_b2b_promotions", `{}`, "admin", ""); res.Code != http.StatusBadRequest {
-		t.Fatalf("missing enabled accepted: %d", res.Code)
-	}
-	for _, disabledMode := range promotionBotModes {
-		if res := request(http.MethodPut, botToolsPath+"/"+disabledMode+"/lookup_b2b_promotions", disable, "admin", ""); res.Code != http.StatusOK {
-			t.Fatalf("disable %s: %d %s", disabledMode, res.Code, res.Body)
-		}
-		for mode, token := range botTokens {
-			wantTool := mode != disabledMode
+	// The agent's tool list decides on every bot: Zalo OA, Personal Zalo
+	// Chatbot and Internbot.
+	for _, mode := range []string{"zalo_oa", "personal_zalo", "internbot"} {
+		for _, ticked := range []bool{true, false} {
+			p := engine.GroupPermissionContext{TenantID: tenantID, ChannelID: "promotion-channel",
+				AgentType: "public", PersonalZalo: mode != "zalo_oa", CustomerCodes: []string{"S052"},
+				AgentKey: "fixture-agent", AgentTools: []string{"search_products"},
+				Groups: []engine.GroupPermission{{Resources: []engine.ResourcePermission{
+					{Resource: "products", IsEnabled: true, ScopeType: "own", AllBrands: true},
+				}}}}
+			if mode == "internbot" {
+				p.TurnID = internbotERPReadPrefix + uuid.NewString()
+			}
+			if ticked {
+				p.AgentTools = append(p.AgentTools, agents.ToolB2BPromotions)
+			}
+			token, err := engine.SignPermissionToken(p, stockFixtureSigningKey)
+			if err != nil {
+				t.Fatal(err)
+			}
 			list := request(http.MethodPost, toolPath, listTools, "", token).Body.String()
-			if strings.Contains(list, "lookup_b2b_promotions") != wantTool || !strings.Contains(list, "search_products") {
-				t.Fatalf("disabled=%s signed mode=%s wrong tool list: %s", disabledMode, mode, list)
+			if strings.Contains(list, agents.ToolB2BPromotions) != ticked || !strings.Contains(list, "search_products") {
+				t.Fatalf("mode=%s ticked=%t wrong tool list: %s", mode, ticked, list)
 			}
 			response := request(http.MethodPost, toolPath, lookup, "", token).Body.String()
-			if wantTool && !strings.Contains(response, "earned_gift_quantity") ||
-				!wantTool && (!strings.Contains(response, "promotion_tool_disabled") || strings.Contains(response, "MUA5")) {
-				t.Fatalf("disabled=%s signed mode=%s wrong call result: %s", disabledMode, mode, response)
+			if strings.Contains(response, "earned_gift_quantity") != ticked || !ticked && strings.Contains(response, "MUA5") {
+				t.Fatalf("mode=%s ticked=%t wrong call result: %s", mode, ticked, response)
 			}
 		}
-		if res := request(http.MethodGet, botToolsPath, "", "owner", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"mode":"`+disabledMode+`","tools":[{"name":"lookup_b2b_promotions","enabled":false}]`) {
-			t.Fatalf("saved switch not reflected in config: %s", res.Body)
-		}
-		// Langflow can still discover the server tool before it receives a
-		// customer turn. Calling it requires a signed grant.
-		if res := request(http.MethodPost, toolPath, listTools, "", ""); !strings.Contains(res.Body.String(), "lookup_b2b_promotions") {
-			t.Fatalf("tool discovery unexpectedly bound to a bot mode: %s", res.Body)
-		}
-		if res := request(http.MethodPut, botToolsPath+"/"+disabledMode+"/lookup_b2b_promotions", enable, "owner", ""); res.Code != http.StatusOK {
-			t.Fatalf("enable %s: %d %s", disabledMode, res.Code, res.Body)
-		}
-	}
-
-	t.Setenv("CATALOG_IMAGE_TENANT_ID", "")
-	if res := request(http.MethodPut, botToolsPath+"/internbot/"+agents.ToolSearchProductByImage, enable, "admin", ""); res.Code != http.StatusBadRequest {
-		t.Fatalf("catalog image tool accepted before its index is configured: %d %s", res.Code, res.Body)
-	}
-	t.Setenv("ASTRA_DB_API_ENDPOINT", "https://fixture.apps.astra.datastax.com")
-	t.Setenv("ASTRA_DB_TOKEN", "fixture")
-	t.Setenv("ASTRA_DB_COLLECTION", "chat_history_fixture")
-	t.Setenv("ASTRA_DB_PRODUCT_COLLECTION", "products_fixture")
-	t.Setenv("ASTRA_DB_CATALOG_IMAGE_COLLECTION", "catalog_images_fixture")
-	t.Setenv("CATALOG_IMAGE_ENCODER_URL", "http://127.0.0.1:8765/embed")
-	t.Setenv("CATALOG_IMAGE_TENANT_ID", tenantID)
-	if res := request(http.MethodGet, botToolsPath, "", "owner", ""); res.Code != http.StatusOK ||
-		!strings.Contains(res.Body.String(), `"name":"search_product_by_image","enabled":false`) {
-		t.Fatalf("catalog image tool did not default off: %d %s", res.Code, res.Body)
-	}
-	if res := request(http.MethodPut, botToolsPath+"/internbot/"+agents.ToolSearchProductByImage, enable, "owner", ""); res.Code != http.StatusOK {
-		t.Fatalf("enable catalog image tool: %d %s", res.Code, res.Body)
-	}
-	if res := request(http.MethodGet, botToolsPath, "", "owner", ""); res.Code != http.StatusOK ||
-		!strings.Contains(res.Body.String(), `"name":"search_product_by_image","enabled":true`) {
-		t.Fatalf("catalog image tool setting not reflected: %d %s", res.Code, res.Body)
-	}
-
-	if res := request(http.MethodGet, "/tenants/"+tenantID+"/settings", "", "member", ""); res.Code != http.StatusOK ||
-		strings.Contains(res.Body.String(), promotionBotKeyPrefix) || strings.Contains(res.Body.String(), "catalog_image_tool_") {
-		t.Fatalf("workspace settings expose bot tool policy or are unavailable: HTTP %d", res.Code)
 	}
 
 	var job models.Job
