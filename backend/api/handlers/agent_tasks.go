@@ -88,10 +88,17 @@ func AgentTaskExec(cfg *config.Config) agenttask.Exec {
 		if err != nil {
 			return agenttask.Outcome{}, err
 		}
+		prompt := turn.SystemPrompt
+		if !agent.GuidesOnDemand() {
+			// This agent reads its rules in the prompt; the others get them
+			// with their first lookup (withJITGuides).
+			_, prompt = engine.AddOrderLookupInstruction("", prompt, &scope, false)
+			_, prompt = engine.AddDebtLookupInstruction("", prompt, &scope, false)
+		}
 		ctx = agentsession.WithSource(ctx, agentsession.SourceTask)
 		res, err := rt.Run(ctx, agents.RunInput{
 			Agent: agent, Tier: agents.TierPrivate, SessionID: "agent-task:" + t.ID, SenderID: t.CreatedBy,
-			Input: turn.Input, SystemPrompt: turn.SystemPrompt, PermissionToken: permission,
+			Input: turn.Input, SystemPrompt: prompt, PermissionToken: permission,
 			AgentToken: agentTaskERPCredential(permission), Deadline: turn.Deadline,
 		})
 		// A failed run is billed too: its model calls were made.
@@ -506,16 +513,6 @@ func (a AgentTasksAPI) get(c *gin.Context) {
 		agentTaskError(c, err)
 		return
 	}
-	root := t
-	if i := slices.IndexFunc(tree, func(x models.AgentTask) bool { return x.ID == t.RootID }); i >= 0 {
-		root = tree[i]
-	}
-	if !(agentTaskNames{}).forViewer(c).sees(root) {
-		names := loadAgentTaskNames(ctx, tenantID, agentTaskUserIDs([]models.AgentTask{root}, nil)).forViewer(c)
-		c.Header("Cache-Control", "private, no-store")
-		c.JSON(http.StatusOK, gin.H{"root_id": t.RootID, "tasks": []agentTaskView{names.restrictedView(root)}, "events": []any{}, "files": []any{}})
-		return
-	}
 	ids := make([]string, len(tree))
 	for i, x := range tree {
 		ids[i] = x.ID
@@ -540,7 +537,19 @@ func (a AgentTasksAPI) get(c *gin.Context) {
 		agentTaskError(c, err)
 		return
 	}
+	// Read last: a run marks the root before it reads customers' data, so what
+	// was loaded above holds none that this row does not name.
+	root, err := store.Get(ctx, tenantID, t.RootID)
+	if err != nil {
+		agentTaskError(c, err)
+		return
+	}
 	names := loadAgentTaskNames(ctx, tenantID, agentTaskUserIDs(tree, events)).forViewer(c)
+	c.Header("Cache-Control", "private, no-store")
+	if !names.sees(root) {
+		c.JSON(http.StatusOK, gin.H{"root_id": t.RootID, "tasks": []agentTaskView{names.restrictedView(root)}, "events": []any{}, "files": []any{}})
+		return
+	}
 	views := make([]agentTaskView, len(tree))
 	for i, x := range tree {
 		x.Result = byID[x.ID]
@@ -562,7 +571,6 @@ func (a AgentTasksAPI) get(c *gin.Context) {
 	for i, f := range files {
 		fileViews[i] = fileView{ID: f.ID, TaskID: f.TaskID, Name: f.Name, ContentType: f.ContentType, Size: f.Size, CreatedAt: f.CreatedAt}
 	}
-	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, gin.H{"root_id": t.RootID, "tasks": views, "events": eventViews, "files": fileViews})
 }
 

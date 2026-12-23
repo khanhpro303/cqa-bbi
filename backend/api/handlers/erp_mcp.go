@@ -348,12 +348,17 @@ func ERPMCP(c *gin.Context) {
 			return
 		}
 		if p := turn.permissions; p != nil && p.AgentTaskID != "" {
-			// No chat waits for a task's reads: they give way to the ones that do.
-			c.Request = c.Request.WithContext(pkg.WithCloudifyBackground(c.Request.Context()))
-			if err := noteTaskDataRead(c.Request.Context(), tenantID, p, params.Name); err != nil {
-				log.Printf("[erp-mcp] task %s: mark %s data: %v", p.AgentTaskID, params.Name, err)
-				reply(erpMCPResult([]byte(`{"error":"tool_unavailable","message":"Chưa dùng được công cụ lúc này. Vui lòng thử lại sau."}`), true))
-				return
+			if perms := agents.CustomerDataPermissions(params.Name); len(perms) > 0 {
+				// The task's tree is marked before the read, so colleagues
+				// without the right to this data do not read it there.
+				if err := (agenttask.Store{DB: db.DB}).NoteDataRead(c.Request.Context(), tenantID, p.AgentTaskID, perms); err != nil {
+					log.Printf("[erp-mcp] task %s: mark %s data: %v", p.AgentTaskID, params.Name, err)
+					reply(erpMCPResult([]byte(`{"error":"tool_unavailable","message":"Chưa dùng được công cụ lúc này. Vui lòng thử lại sau."}`), true))
+					return
+				}
+				// No chat waits for it: its reports take no slot from the ones
+				// a chat does wait for.
+				c.Request = c.Request.WithContext(pkg.WithCloudifyBackground(c.Request.Context()))
 			}
 		}
 		if agenttask.IsTool(params.Name) {

@@ -306,3 +306,18 @@ func TestToolsThatServeTasks(t *testing.T) {
 		t.Fatalf("tools serving tasks = %v, want %v", got, want)
 	}
 }
+
+// What a colleague must hold to read what a task found with each tool:
+// customers' data takes the rights of the app's own pages, the rest none.
+func TestCustomerDataPermissionsOfTaskTools(t *testing.T) {
+	want := map[string]string{"find_customer": "crm", ToolLookupOrder: "orders,crm", ToolLookupDelivery: "orders,crm",
+		ToolLookupShipment: "orders", ToolLookupCustomerDebt: "jobs,crm"}
+	for _, tool := range Catalog() {
+		if !tool.Tasks {
+			continue
+		}
+		if got := strings.Join(CustomerDataPermissions(tool.Name), ","); got != want[tool.Name] {
+			t.Errorf("%s: %q, want %q", tool.Name, got, want[tool.Name])
+		}
+	}
+}

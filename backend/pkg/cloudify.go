@@ -233,7 +233,7 @@ func (c *CloudifyClient) restSearch(endpoint string, params map[string]string) (
 }
 
 func (c *CloudifyClient) restSearchContext(ctx context.Context, endpoint string, params map[string]string) ([]map[string]interface{}, error) {
-	session, err := c.getSession()
+	session, err := c.getSessionContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get session: %w", err)
 	}
@@ -246,7 +246,7 @@ func (c *CloudifyClient) restSearchContext(ctx context.Context, endpoint string,
 	// Session expired → invalidate cache and retry once
 	if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
 		c.InvalidateSession()
-		session, err = c.getSession()
+		session, err = c.getSessionContext(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("re-authenticate after session expiry: %w", err)
 		}

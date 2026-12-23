@@ -18,6 +18,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
@@ -42,6 +43,10 @@ type taskERPFixture struct {
 	calls []string
 	// partnerDelay holds the partner search; callTimeout bounds a tool call.
 	partnerDelay, callTimeout time.Duration
+	// prompt and guides are what the last run's agent was told: its system
+	// prompt, and the guides that came with tool results.
+	prompt string
+	guides []string
 }
 
 func (f *taskERPFixture) called(path string) int {
@@ -173,6 +178,7 @@ func (f *taskERPFixture) run(t *testing.T, script func(call taskToolCall, tools 
 			}
 			return out.Result
 		}
+		f.prompt, f.guides = in.SystemPrompt, nil
 		var listed []string
 		for _, tool := range rpc("tools/list", "", nil)["tools"].([]any) {
 			listed = append(listed, tool.(map[string]any)["name"].(string))
@@ -180,7 +186,11 @@ func (f *taskERPFixture) run(t *testing.T, script func(call taskToolCall, tools 
 		script(func(tool string, args map[string]any) (string, bool) {
 			result := rpc("tools/call", tool, args)
 			failed, _ := result["isError"].(bool)
-			return result["content"].([]any)[0].(map[string]any)["text"].(string), failed
+			content := result["content"].([]any)
+			for _, guide := range content[1:] {
+				f.guides = append(f.guides, guide.(map[string]any)["text"].(string))
+			}
+			return content[0].(map[string]any)["text"].(string), failed
 		}, listed)
 		cost := 0.25
 		return agents.RunResult{Text: "xong", Usage: agents.Usage{Provider: "openai", Model: "gpt-5-mini", InputTokens: 1200, OutputTokens: 80, HasUsage: true, ReportedCostUSD: &cost}}, nil
@@ -232,7 +242,7 @@ func TestAgentTaskLookupsMySQL(t *testing.T) {
 	savedDelivery := deliveryFetch
 	deliveryFetch = func(ctx context.Context, _ string, _, _ time.Time) ([]map[string]any, error) {
 		if !pkg.CloudifyBackground(ctx) {
-			t.Error("a task's ERP read competes with the ones chats wait for")
+			t.Error("a task's ERP read takes a slot from the ones chats wait for")
 		}
 		return nil, nil
 	}
@@ -265,7 +275,7 @@ func TestAgentTaskLookupsMySQL(t *testing.T) {
 		}{
 			{"one order", agents.ToolLookupOrder, map[string]any{"search": "ĐH000016"}, false, []string{"S001_1"}, []string{"ĐH000017"}},
 			{"no customer", agents.ToolLookupOrder, map[string]any{"search": "đơn hàng"}, true, []string{"more_detail_needed", "customer_code"}, []string{"zalo_rich_message_sent_directly"}},
-			{"a code of two customers", agents.ToolLookupOrder, map[string]any{"search": "S001"}, true, []string{"more_detail_needed", "S001_1", "S001_2"}, []string{"ĐH000016"}},
+			{"a code of two customers", agents.ToolLookupOrder, map[string]any{"search": "S001"}, true, []string{"more_detail_needed", "S001_1", "S001_2"}, []string{"ĐH000016", "hoặc nhắn"}},
 			// The question above belongs to its call: the next read does not
 			// continue it, as a chat's next message would.
 			{"dates only", agents.ToolLookupOrder, map[string]any{"from_date": today, "to_date": today}, true, []string{"more_detail_needed", "tất cả"}, []string{"ĐH000016"}},
@@ -297,6 +307,41 @@ func TestAgentTaskLookupsMySQL(t *testing.T) {
 	}
 	if label := aiTaskCostLabel(agentTaskCostTask); label == agentTaskCostTask || label == botTurnCostLabel {
 		t.Errorf("cost label = %q", label)
+	}
+}
+
+// Every agent gets the lookup rules of a task: with its first lookup, or in
+// the prompt when its guides are kept there. Never the ones of a chat.
+func TestAgentTaskLookupRulesReachTheAgentMySQL(t *testing.T) {
+	f := newTaskERPFixture(t, []string{agents.ToolLookupOrder, agents.ToolLookupCustomerDebt})
+	for _, resource := range []string{"orders", "debt"} {
+		f.scope(t, resource, "all")
+	}
+	for _, inline := range []bool{false, true} {
+		agent, err := agents.GetAgent(context.Background(), f.tenant, f.agentID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent.Options.InlineGuides = inline
+		if _, err := agents.SaveAgent(context.Background(), f.tenant, "admin", agent); err != nil {
+			t.Fatal(err)
+		}
+		f.run(t, func(call taskToolCall, _ []string) {
+			call(agents.ToolLookupOrder, map[string]any{"search": "ĐH000016"})
+			call(agents.ToolLookupCustomerDebt, map[string]any{"customer_code": "S001_1"})
+		})
+		told, silent := strings.Join(f.guides, "\n"), f.prompt
+		if inline {
+			told, silent = silent, told
+		}
+		for _, rule := range []string{engine.OrderLookupTaskCalls, "Công cụ công nợ duy nhất là lookup_customer_debt"} {
+			if strings.Count(told, rule) != 1 || strings.Contains(silent, rule) {
+				t.Errorf("inline=%t: rule %q told %d times: %s", inline, rule, strings.Count(told, rule), told)
+			}
+		}
+		if strings.Contains(told, "NHÂN VIÊN TRA ĐƠN") || strings.Contains(told, "CHẾ ĐỘ NHÂN VIÊN") {
+			t.Errorf("inline=%t: a chat's rules on a task: %s", inline, told)
+		}
 	}
 }
 
@@ -394,6 +439,10 @@ func TestAgentTaskCustomerDataNeedsItsRightsMySQL(t *testing.T) {
 	if err := db.DB.Create(&child).Error; err != nil {
 		t.Fatal(err)
 	}
+	// So may the root's own error and question, which the list carries too.
+	if err := db.DB.Model(&models.AgentTask{}).Where("id = ?", readDebt.ID).UpdateColumns(map[string]any{"error": "Còn nợ 1500", "question": question}).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	gin.SetMode(gin.TestMode)
 	as := func(user, role, permissions, method, path string, body any) (int, string) {
@@ -428,7 +477,7 @@ func TestAgentTaskCustomerDataNeedsItsRightsMySQL(t *testing.T) {
 		_, fromChild := get("/" + child.ID)
 		_, inbox := get("/inbox")
 		_, list := get("")
-		for what, body := range map[string]string{"tree": tree, "tree of the sub-task": fromChild, "inbox": inbox} {
+		for what, body := range map[string]string{"tree": tree, "tree of the sub-task": fromChild, "inbox": inbox, "list": list} {
 			if strings.Contains(body, "1500") != viewer.sees {
 				t.Errorf("%s, %s: %s", viewer.name, what, body)
 			}
@@ -453,6 +502,56 @@ func TestAgentTaskCustomerDataNeedsItsRightsMySQL(t *testing.T) {
 	}
 	if code, body := as("user-3", "member", withBoth, http.MethodPost, "/"+child.ID+"/answer", map[string]any{"text": "Gửi kế toán"}); code != http.StatusOK {
 		t.Errorf("answer with the rights = %d %s", code, body)
+	}
+
+	// A sub-task's read marks the whole tree, once per right.
+	ctx := context.Background()
+	for range 2 {
+		if err := AgentTaskStore().NoteDataRead(ctx, f.tenant, child.ID, []string{"orders", "crm"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if root, err := AgentTaskStore().Get(ctx, f.tenant, readDebt.ID); err != nil || root.DataPermissions != "jobs,crm,orders" {
+		t.Errorf("tree after a sub-task's read = %q %v", root.DataPermissions, err)
+	}
+
+	// A run that reads customers' data while a colleague opens the page: what
+	// it wrote meanwhile stays hidden.
+	const hook = "test:read_meanwhile"
+	if err := db.DB.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if tx.Statement.Table == "agent_task_files" {
+			if err := AgentTaskStore().NoteDataRead(ctx, f.tenant, readStock.ID, []string{"crm"}); err != nil {
+				t.Error(err)
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, body := as("user-2", "member", agentsOnly, http.MethodGet, "/"+readStock.ID, nil)
+	if err := db.DB.Callback().Query().Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(body, `"result"`) || !strings.Contains(body, `"restricted":true`) {
+		t.Errorf("page opened during the read = %s", body)
+	}
+
+	// No mark, no read.
+	if err := db.DB.Callback().Update().Before("gorm:update").Register(hook, func(tx *gorm.DB) {
+		if set, ok := tx.Statement.Dest.(map[string]any); ok && set["data_permissions"] != nil {
+			_ = tx.AddError(errors.New("the mark cannot be written"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.DB.Callback().Update().Remove(hook) }()
+	before := f.called("/th_cong_no_phai_thu/search")
+	f.run(t, func(call taskToolCall, _ []string) {
+		if text, failed := call(agents.ToolLookupCustomerDebt, map[string]any{"customer_code": "S001_1"}); !failed || !strings.Contains(text, "tool_unavailable") {
+			t.Errorf("unmarked read = %s", text)
+		}
+	})
+	if after := f.called("/th_cong_no_phai_thu/search"); after != before {
+		t.Error("the ERP was read without the mark")
 	}
 }
 

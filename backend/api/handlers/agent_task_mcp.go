@@ -150,13 +150,3 @@ func taskQuestionResult(p *engine.GroupPermissionContext, tool, question string)
 	})
 	return erpMCPResult(body, true)
 }
-
-// noteTaskDataRead marks the task's tree before a tool reads customers' data
-// for it, so colleagues without the right to that data do not read it there.
-func noteTaskDataRead(ctx context.Context, tenantID string, p *engine.GroupPermissionContext, tool string) error {
-	perms := agents.CustomerDataPermissions(tool)
-	if len(perms) == 0 {
-		return nil
-	}
-	return agenttask.Store{DB: db.DB}.NoteDataRead(ctx, tenantID, p.AgentTaskID, perms)
-}

@@ -86,9 +86,10 @@ trả về sổ của mọi khách.
 
 Tra cứu trong việc giao khác trong chat ở ba điểm:
 
-- **Nhường cho chat.** Báo cáo nặng trên Cloudify (công nợ, phiếu xuất kho...) của
-  việc giao để dành một chỗ cho lượt chat, khi `CLOUDIFY_MAX_HEAVY_CONCURRENT` từ 2
-  (mặc định 2) trở lên (`pkg.WithCloudifyBackground`).
+- **Không giành chỗ với chat.** Báo cáo nặng trên Cloudify (công nợ, phiếu xuất
+  kho) mà việc giao cần để tra đơn, khách, công nợ chạy từng cái một ở làn riêng
+  (`pkg.WithCloudifyBackground`), ngoài `CLOUDIFY_MAX_HEAVY_CONCURRENT`. Nhiều
+  việc cùng tra thì xếp hàng với nhau, không với lượt chat.
 - **Không có ai để hỏi lại.** Khi chat sẽ hỏi "khách nào?", "mấy ngày?" hay "cả
   dòng hay một mã?", việc giao không nhắn Zalo và không giữ trạng thái chờ. Agent
   nhận lỗi `more_detail_needed` kèm câu hỏi và cách gọi lại cho đủ. Hướng dẫn
