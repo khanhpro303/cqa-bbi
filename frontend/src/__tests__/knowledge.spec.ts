@@ -225,6 +225,68 @@ describe('Knowledge page', () => {
     }
   })
 
+  it('tags an existing document from its row and sends nothing but the tags', async () => {
+    const plain = { ...doc, source: 'astra_import', tags: [] as string[] }
+    mocks.get.mockImplementation(async () => ({ data: {
+      documents: [plain], tags: plain.tags.map((tag) => ({ tag, documents: 1 })),
+    } }))
+    mocks.patch.mockImplementation(async (_url: string, body: { tags: string[] }) => ({ data: Object.assign(plain, body) }))
+    const wrapper = shallowMount(Knowledge, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    try {
+      await flushPromises()
+      const vm = wrapper.vm as any
+      const button = () => wrapper.get('[data-testid="kb-row-tags"]')
+      expect(button().text()).toBe('kb_tags_add')
+
+      await button().trigger('click')
+      expect(vm.tagDialog).toBe(true)
+      expect(vm.docDialog).toBe(false)
+      await vm.saveTags()
+      expect(mocks.patch).not.toHaveBeenCalled()
+      expect(vm.tagDialog).toBe(false)
+
+      await button().trigger('click')
+      vm.rowTags = ['bảo hành']
+      expect(plain.tags).toEqual([])
+      await vm.saveTags()
+      await flushPromises()
+      expect(mocks.patch.mock.calls).toEqual([[`${base}/${doc.id}`, { tags: ['bảo hành'] }]])
+      expect(vm.tagDialog).toBe(false)
+      expect(wrapper.findAll('[data-testid="kb-doc-tag"]').map((c) => c.text())).toEqual(['bảo hành'])
+      expect(vm.knownTags).toEqual(['bảo hành'])
+      expect(button().text()).toBe('kb_tags_edit')
+
+      vm.view = 'archived'
+      await flushPromises()
+      expect(wrapper.find('[data-testid="kb-row-tags"]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it.each([
+    [{ error: 'invalid_tag', message: 'nhãn "a/b" không hợp lệ' }, 'kb_tags_invalid'],
+    [{ error: 'too_many_tags', max: 20 }, 'kb_tags_too_many'],
+    [{ error: 'index_busy' }, 'kb_index_busy'],
+    [{ error: 'reindex_failed', message: 'timeout' }, 'kb_update_failed'],
+  ])('keeps the tags being edited and explains %o', async (data, message) => {
+    mocks.patch.mockRejectedValue({ response: { data } })
+    const wrapper = shallowMount(Knowledge, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    try {
+      await flushPromises()
+      const vm = wrapper.vm as any
+      await wrapper.get('[data-testid="kb-row-tags"]').trigger('click')
+      vm.rowTags = ['a/b']
+      await vm.saveTags()
+      expect(vm.snackText).toBe(message)
+      expect(vm.tagDialog).toBe(true)
+      expect(vm.rowTags).toEqual(['a/b'])
+      expect(vm.savingTags).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('toggles a document off through PATCH', async () => {
     const wrapper = shallowMount(Knowledge, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
     await flushPromises()

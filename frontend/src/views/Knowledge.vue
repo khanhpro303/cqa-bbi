@@ -65,15 +65,25 @@
         <tbody>
           <tr v-for="d in visibleDocuments" :key="d.id">
             <td class="py-2">
-              <button type="button" class="document-link" aria-haspopup="dialog" @click="openDoc(d, $event)">{{ d.title }}</button>
-              <div class="text-caption text-medium-emphasis">{{ documentSource(d) }}</div>
-              <div v-if="d.image_count || d.tags?.length" class="d-flex flex-wrap ga-1 mt-1">
-                <v-chip v-if="d.image_count" size="x-small" variant="tonal" prepend-icon="mdi-image-outline">
-                  {{ $t('kb_images_count', { count: d.image_count }) }}
-                </v-chip>
-                <v-chip v-for="tag in d.tags" :key="tag" size="x-small" variant="outlined" prepend-icon="mdi-tag-outline" data-testid="kb-doc-tag">
-                  {{ tag }}
-                </v-chip>
+              <!-- One child: phones lay the cell out as a row, and each child would become a column -->
+              <div class="document-cell">
+                <button type="button" class="document-link" aria-haspopup="dialog" @click="openDoc(d, $event)">{{ d.title }}</button>
+                <div class="text-caption text-medium-emphasis">{{ documentSource(d) }}</div>
+                <div v-if="d.image_count || d.tags?.length || canTag" class="document-tags d-flex flex-wrap align-center ga-1 mt-1">
+                  <v-chip v-if="d.image_count" size="x-small" variant="tonal" prepend-icon="mdi-image-outline">
+                    {{ $t('kb_images_count', { count: d.image_count }) }}
+                  </v-chip>
+                  <v-chip v-for="tag in d.tags" :key="tag" size="x-small" variant="outlined" prepend-icon="mdi-tag-outline" data-testid="kb-doc-tag">
+                    {{ tag }}
+                  </v-chip>
+                  <v-btn
+                    v-if="canTag" size="x-small" variant="text" class="px-1"
+                    :prepend-icon="d.tags?.length ? 'mdi-tag-edit-outline' : 'mdi-tag-plus-outline'"
+                    :aria-label="`${$t(tagAction(d))}: ${d.title}`" aria-haspopup="dialog" data-testid="kb-row-tags" @click="openTags(d, $event)"
+                  >
+                    {{ $t(tagAction(d)) }}
+                  </v-btn>
+                </div>
               </div>
             </td>
             <td>
@@ -255,6 +265,22 @@
           </v-btn>
           <v-spacer />
           <v-btn v-if="editingDoc" color="primary" variant="flat" :disabled="!editTitle.trim() || (canEditText && !editContent.trim())" :loading="savingDoc" @click="saveDoc" data-testid="kb-save-document">{{ $t('save') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- Topic tags of one document, straight from its row -->
+    <v-dialog v-model="tagDialog" :aria-label="tagTarget && $t(tagAction(tagTarget))" :persistent="savingTags" max-width="520px" @after-leave="restoreTagFocus">
+      <v-card v-if="tagTarget">
+        <v-card-title>{{ $t(tagAction(tagTarget)) }}</v-card-title>
+        <v-card-text>
+          <div class="document-heading text-medium-emphasis mb-4">{{ tagTarget.title }}</div>
+          <KnowledgeTagsInput v-model="rowTags" :known="knownTags" variant="outlined" :disabled="savingTags" />
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" :disabled="savingTags" @click="tagDialog = false">{{ $t('cancel') }}</v-btn>
+          <v-btn color="primary" variant="flat" :loading="savingTags" data-testid="kb-save-tags" @click="saveTags">{{ $t('save') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -608,10 +634,47 @@ async function patchDoc(d: KnowledgeDoc, body: DocumentPatch) {
   } catch (e) {
     const message: Record<string, string> = {
       index_busy: 'kb_index_busy', content_required: 'kb_text_required', too_long: 'kb_text_too_long',
+      invalid_tag: 'kb_tags_invalid', too_many_tags: 'kb_tags_too_many',
     }
-    notify(t(message[errMsg(e)] ?? 'kb_update_failed'), 'error')
+    const { error, max } = (e as any)?.response?.data ?? {}
+    notify(t(message[error] ?? 'kb_update_failed', { max }), 'error')
     return null
   }
+}
+
+// Tags from the list. Only the tags are sent, so the document's text and
+// index stay as they are.
+const canTag = computed(() => canEdit.value && view.value === 'active')
+const tagDialog = ref(false)
+const tagTarget = ref<KnowledgeDoc | null>(null)
+const rowTags = ref<string[]>([])
+const savingTags = ref(false)
+let tagOpener: HTMLElement | null = null
+const tagAction = (d: KnowledgeDoc) => d.tags?.length ? 'kb_tags_edit' : 'kb_tags_add'
+function openTags(d: KnowledgeDoc, event?: MouseEvent) {
+  tagOpener = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  tagTarget.value = d
+  rowTags.value = [...(d.tags || [])]
+  tagDialog.value = true
+}
+async function saveTags() {
+  const target = tagTarget.value
+  if (!target || savingTags.value) return
+  if (sameTags(rowTags.value, target.tags)) {
+    tagDialog.value = false
+    return
+  }
+  savingTags.value = true
+  const updated = await patchDoc(target, { tags: rowTags.value })
+  if (tagTarget.value !== target) return
+  savingTags.value = false
+  if (updated) tagDialog.value = false
+}
+function sameTags(a: string[], b: string[] = []) {
+  return [...a].sort().join('\n') === [...b].sort().join('\n')
+}
+function restoreTagFocus() {
+  if (!tagDialog.value && tagOpener?.isConnected) tagOpener.focus()
 }
 async function reindex(d: KnowledgeDoc) {
   try {
@@ -718,6 +781,9 @@ watch(base, () => {
   uploading.value = false
   closeDetail()
   docDialog.value = false
+  tagDialog.value = false
+  tagTarget.value = null
+  savingTags.value = false
   ++textRequest
   textDialog.value = false
   savingText.value = false
@@ -859,7 +925,7 @@ async function saveDoc() {
   if (title && title !== editOriginal.title) body.title = title
   if (canEditText.value && editContent.value !== detailContent.value) body.content = editContent.value
   if (editAudience.value !== editOriginal.audience) body.audience = editAudience.value
-  if ([...editTags.value].sort().join('\n') !== [...(editOriginal.tags || [])].sort().join('\n')) body.tags = editTags.value
+  if (!sameTags(editTags.value, editOriginal.tags)) body.tags = editTags.value
   if (Object.keys(body).length === 0) {
     editingDoc.value = false
     return
@@ -924,12 +990,17 @@ defineExpose({ load, documents, parser, upload, uploadFiles, patchDoc, archive, 
   color: inherit;
   font: inherit;
   font-weight: 600;
-  text-align: start;
+  text-align: inherit;
   overflow-wrap: anywhere;
   cursor: pointer;
 }
 .document-link:hover, .document-link:focus-visible { text-decoration: underline; }
 .document-link:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 3px; }
-.document-heading { min-width: 0; overflow-wrap: anywhere; }
+.document-heading, .document-cell { min-width: 0; overflow-wrap: anywhere; }
+.document-tags .v-btn { min-height: 24px; }
+@media (max-width: 599.98px) {
+  .document-tags { justify-content: flex-end; }
+  .document-tags .v-btn { min-height: 32px; }
+}
 .document-summary { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 1rem; line-height: 1.75; }
 </style>
