@@ -128,22 +128,35 @@ func (q *taskQuestion) text() string {
 }
 
 // taskQuestionNext says how the agent answers a tool's question itself.
-var taskQuestionNext = map[string]string{
-	"inventory_by_sku": "Dòng này có nhiều biến thể. Cần tồn cả dòng: gọi inventory_by_line với line_name là tên dòng chính xác. " +
-		"Cần một biến thể: gọi lại với sku, hoặc với search là tên dòng, exact_web_name=true kèm color, size hoặc brand.",
-	agents.ToolLookupOrder: "Gọi lại với một trong các cách: search là mã đơn; customer_code là mã khách kèm from_date và to_date; " +
-		"search là 'tất cả' kèm from_date và to_date để xem mọi khách trong phạm vi; status_filter=not_dispatched kèm customer_code. " +
-		"Khi câu hỏi liệt kê nhiều mã khách, chọn đúng mã rồi truyền vào customer_code.",
+func taskQuestionNext(p *engine.GroupPermissionContext, tool string) string {
+	switch tool {
+	case "inventory_by_sku":
+		next := "Dòng này có nhiều biến thể. Gọi lại với sku, hoặc với search là tên dòng, exact_web_name=true kèm color, size hoặc brand."
+		if p.ToolAllowed("inventory_by_line") {
+			next += " Cần tồn cả dòng: gọi inventory_by_line với line_name là tên dòng chính xác."
+		}
+		return next
+	case agents.ToolLookupOrder:
+		return engine.OrderLookupTaskCalls
+	}
+	return "Gọi lại công cụ với đủ thông tin."
 }
 
-func taskQuestionResult(tool, question string) gin.H {
-	next := taskQuestionNext[tool]
-	if next == "" {
-		next = "Gọi lại công cụ với đủ thông tin."
-	}
+func taskQuestionResult(p *engine.GroupPermissionContext, tool, question string) gin.H {
 	body, _ := json.Marshal(gin.H{
 		"error": "more_detail_needed", "question": question,
-		"message": "Việc được giao không có cuộc chat nên câu hỏi này chưa gửi cho ai. " + next + " Thiếu thông tin mà không tự tra được thì hỏi người giao việc.",
+		"message": "Việc được giao không có cuộc chat nên câu hỏi này chưa gửi cho ai. " + taskQuestionNext(p, tool) +
+			" Thiếu thông tin mà không tự tra được thì hỏi người giao việc.",
 	})
 	return erpMCPResult(body, true)
+}
+
+// noteTaskDataRead marks the task's tree before a tool reads customers' data
+// for it, so colleagues without the right to that data do not read it there.
+func noteTaskDataRead(ctx context.Context, tenantID string, p *engine.GroupPermissionContext, tool string) error {
+	perms := agents.CustomerDataPermissions(tool)
+	if len(perms) == 0 {
+		return nil
+	}
+	return agenttask.Store{DB: db.DB}.NoteDataRead(ctx, tenantID, p.AgentTaskID, perms)
 }

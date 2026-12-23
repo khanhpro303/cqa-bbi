@@ -33,13 +33,17 @@ type AgentTask struct {
 	Runs     int    `gorm:"not null;default:0"`
 	// BudgetUSD bounds the model cost of the whole tree (root only);
 	// SpentUSD is what this task's runs cost (the root sums its tree).
-	BudgetUSD  float64    `gorm:"not null;default:0"`
-	SpentUSD   float64    `gorm:"not null;default:0"`
-	LeaseUntil *time.Time `gorm:"type:datetime(3);index:idx_agent_task_ready,priority:3"`
-	WaitUntil  *time.Time `gorm:"type:datetime(3)"`
-	CreatedAt  time.Time  `gorm:"type:datetime(3);not null"`
-	UpdatedAt  time.Time  `gorm:"type:datetime(3);not null;index:idx_agent_task_list,priority:2"`
-	EndedAt    *time.Time `gorm:"type:datetime(3)"`
+	BudgetUSD float64 `gorm:"not null;default:0"`
+	SpentUSD  float64 `gorm:"not null;default:0"`
+	// DataPermissions lists (comma separated, on the root) the workspace
+	// permissions of the customer data the tree's runs read: a colleague
+	// without them follows the tree but does not see what it holds.
+	DataPermissions string     `gorm:"size:120;not null;default:''"`
+	LeaseUntil      *time.Time `gorm:"type:datetime(3);index:idx_agent_task_ready,priority:3"`
+	WaitUntil       *time.Time `gorm:"type:datetime(3)"`
+	CreatedAt       time.Time  `gorm:"type:datetime(3);not null"`
+	UpdatedAt       time.Time  `gorm:"type:datetime(3);not null;index:idx_agent_task_list,priority:2"`
+	EndedAt         *time.Time `gorm:"type:datetime(3)"`
 }
 
 // AgentTaskEvent is one step of a task's history: given, run, delegated,

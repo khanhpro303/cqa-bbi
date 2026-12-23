@@ -17,6 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/reconciliation"
 	"github.com/vietbui/chat-quality-agent/sepay"
 )
@@ -346,6 +347,15 @@ func ERPMCP(c *gin.Context) {
 			reply(erpMCPResult([]byte(refusal), true))
 			return
 		}
+		if p := turn.permissions; p != nil && p.AgentTaskID != "" {
+			// No chat waits for a task's reads: they give way to the ones that do.
+			c.Request = c.Request.WithContext(pkg.WithCloudifyBackground(c.Request.Context()))
+			if err := noteTaskDataRead(c.Request.Context(), tenantID, p, params.Name); err != nil {
+				log.Printf("[erp-mcp] task %s: mark %s data: %v", p.AgentTaskID, params.Name, err)
+				reply(erpMCPResult([]byte(`{"error":"tool_unavailable","message":"Chưa dùng được công cụ lúc này. Vui lòng thử lại sau."}`), true))
+				return
+			}
+		}
 		if agenttask.IsTool(params.Name) {
 			reply(handleAgentTaskMCPTool(c.Request.Context(), tenantID, turn.permissions, params.Name, params.Arguments))
 			return
@@ -488,7 +498,7 @@ func ERPMCP(c *gin.Context) {
 			query.Set(recentArrivalLookupIDKey, recentLookupID)
 			ERPQuery(query)
 			if question := asked.text(); question != "" {
-				reply(taskQuestionResult(tool.Name, question))
+				reply(taskQuestionResult(turn.permissions, tool.Name, question))
 				return
 			}
 			if rec.Code >= 500 {

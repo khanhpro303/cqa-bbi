@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -105,14 +106,16 @@ func AgentTaskExec(cfg *config.Config) agenttask.Exec {
 const agentTaskCostTask = "agent_task"
 
 // recordAgentTaskCost adds a run to the cost logs under its agent and the
-// person who gave the task. The calls its tools make are logged on their own.
+// person who gave the task, as background work: no chat asked for it, so the
+// chatbot's figures leave it out. The calls its tools make are logged on
+// their own.
 func recordAgentTaskCost(ctx context.Context, t models.AgentTask, agentKey string, usage ai.AIResponse) {
 	if usage.InputTokens == 0 && usage.OutputTokens == 0 && usage.ReportedCostUSD == nil {
 		return
 	}
 	names := loadAgentTaskUserNames(context.WithoutCancel(ctx), []string{t.CreatedBy})
 	engine.LogAITaskUsage(t.TenantID, agentTaskCostTask, engine.AIUsageScope{
-		SenderExternalID: t.CreatedBy, SenderName: names[t.CreatedBy], AgentType: agents.TierPrivate, AgentKey: agentKey,
+		Source: "job", SenderExternalID: t.CreatedBy, SenderName: names[t.CreatedBy], AgentKey: agentKey,
 	}, usage.Provider, usage.Model, usage)
 }
 
@@ -193,6 +196,9 @@ type agentTaskView struct {
 	// CanDecide: the viewer may approve or reject the action the task waits
 	// on (agentTaskDecides).
 	CanDecide bool `json:"can_decide"`
+	// Restricted: the tree read customers' data the viewer may not see, so
+	// only what the person who gave it wrote is here (agentTaskNames.sees).
+	Restricted bool `json:"restricted,omitempty"`
 }
 
 type agentTaskEventView struct {
@@ -209,8 +215,10 @@ type agentTaskEventView struct {
 type agentTaskNames struct {
 	agents map[string]agents.Agent
 	users  map[string]string
-	// viewer / viewerRole are who reads the views (for CanDecide).
+	// viewer / viewerRole / viewerReads are who reads the views (for
+	// CanDecide and sees).
 	viewer, viewerRole string
+	viewerReads        func(permission string) bool
 }
 
 // agentTaskDecides is who approves or rejects an action an agent wants to
@@ -224,7 +232,27 @@ func agentTaskDecides(t models.AgentTask, userID, role string) bool {
 // forViewer names who reads the views.
 func (n agentTaskNames) forViewer(c *gin.Context) agentTaskNames {
 	n.viewer, n.viewerRole = middleware.GetUserID(c), middleware.GetTenantRole(c)
+	n.viewerReads = func(permission string) bool { return middleware.HasTenantPermission(c, permission, "r") }
 	return n
+}
+
+// sees reports whether the viewer may read what root's tree holds: results,
+// questions, history, files. The person who gave it and the owner always do;
+// a colleague needs the rights to the customer data its runs read, as on the
+// pages that show it. A tree that read none is open to all who see tasks.
+func (n agentTaskNames) sees(root models.AgentTask) bool {
+	if root.DataPermissions == "" || agentTaskDecides(root, n.viewer, n.viewerRole) {
+		return true
+	}
+	return !slices.ContainsFunc(strings.Split(root.DataPermissions, ","), func(perm string) bool { return !n.viewerReads(perm) })
+}
+
+// restrictedView is a tree for a colleague who may not see its data: the
+// task as it was given, and how it goes.
+func (n agentTaskNames) restrictedView(root models.AgentTask) agentTaskView {
+	v := n.view(root)
+	v.Result, v.Error, v.Question, v.Restricted = "", "", nil, true
+	return v
 }
 
 func loadAgentTaskNames(ctx context.Context, tenantID string, userIDs []string) agentTaskNames {
@@ -347,13 +375,18 @@ func (a AgentTasksAPI) list(c *gin.Context) {
 	names := loadAgentTaskNames(c.Request.Context(), tenantID, agentTaskUserIDs(tasks, nil)).forViewer(c)
 	out := make([]agentTaskView, len(tasks))
 	for i, t := range tasks {
-		out[i] = names.view(t)
+		if names.sees(t) {
+			out[i] = names.view(t)
+		} else {
+			out[i] = names.restrictedView(t)
+		}
 	}
 	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, gin.H{"tasks": out})
 }
 
-// inbox lists what agents wait for from a person, oldest first.
+// inbox lists what agents wait for from a person, oldest first: only what
+// the viewer may read, since the question can hold what the agent found.
 func (a AgentTasksAPI) inbox(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	var tasks []models.AgentTask
@@ -362,10 +395,28 @@ func (a AgentTasksAPI) inbox(c *gin.Context) {
 		agentTaskError(c, err)
 		return
 	}
-	names := loadAgentTaskNames(c.Request.Context(), tenantID, agentTaskUserIDs(tasks, nil)).forViewer(c)
-	out := make([]agentTaskView, len(tasks))
+	rootIDs := make([]string, len(tasks))
 	for i, t := range tasks {
-		out[i] = names.view(t)
+		rootIDs[i] = t.RootID
+	}
+	var rootRows []models.AgentTask
+	if len(rootIDs) > 0 {
+		if err := db.DB.WithContext(c.Request.Context()).Select("id", "created_by", "data_permissions").
+			Where("tenant_id = ? AND id IN ?", tenantID, rootIDs).Find(&rootRows).Error; err != nil {
+			agentTaskError(c, err)
+			return
+		}
+	}
+	roots := map[string]models.AgentTask{}
+	for _, r := range rootRows {
+		roots[r.ID] = r
+	}
+	names := loadAgentTaskNames(c.Request.Context(), tenantID, agentTaskUserIDs(tasks, nil)).forViewer(c)
+	out := []agentTaskView{}
+	for _, t := range tasks {
+		if root, ok := roots[t.RootID]; ok && names.sees(root) {
+			out = append(out, names.view(t))
+		}
 	}
 	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, gin.H{"tasks": out})
@@ -455,6 +506,16 @@ func (a AgentTasksAPI) get(c *gin.Context) {
 		agentTaskError(c, err)
 		return
 	}
+	root := t
+	if i := slices.IndexFunc(tree, func(x models.AgentTask) bool { return x.ID == t.RootID }); i >= 0 {
+		root = tree[i]
+	}
+	if !(agentTaskNames{}).forViewer(c).sees(root) {
+		names := loadAgentTaskNames(ctx, tenantID, agentTaskUserIDs([]models.AgentTask{root}, nil)).forViewer(c)
+		c.Header("Cache-Control", "private, no-store")
+		c.JSON(http.StatusOK, gin.H{"root_id": t.RootID, "tasks": []agentTaskView{names.restrictedView(root)}, "events": []any{}, "files": []any{}})
+		return
+	}
 	ids := make([]string, len(tree))
 	for i, x := range tree {
 		ids[i] = x.ID
@@ -505,6 +566,27 @@ func (a AgentTasksAPI) get(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"root_id": t.RootID, "tasks": views, "events": eventViews, "files": fileViews})
 }
 
+// agentTaskOpen reads the task of the request for a viewer who may read what
+// its tree holds; else it has answered the request.
+func agentTaskOpen(c *gin.Context, store agenttask.Store) (models.AgentTask, bool) {
+	ctx, tenantID := c.Request.Context(), middleware.GetTenantID(c)
+	t, err := store.Get(ctx, tenantID, c.Param("taskId"))
+	root := t
+	if err == nil && t.RootID != t.ID {
+		root, err = store.Get(ctx, tenantID, t.RootID)
+	}
+	if err != nil {
+		agentTaskError(c, err)
+		return t, false
+	}
+	if !(agentTaskNames{}).forViewer(c).sees(root) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "agent_task_restricted",
+			"message": "Việc này có dữ liệu đơn hàng, khách hàng hoặc công nợ mà tài khoản của bạn chưa được xem."})
+		return t, false
+	}
+	return t, true
+}
+
 // answer applies a reply, an approval decision or a higher budget.
 func (a AgentTasksAPI) answer(c *gin.Context) {
 	var req struct {
@@ -522,12 +604,11 @@ func (a AgentTasksAPI) answer(c *gin.Context) {
 	id := c.Param("taskId")
 	text := strings.TrimSpace(req.Text)
 	store := AgentTaskStore()
+	t, ok := agentTaskOpen(c, store)
+	if !ok {
+		return
+	}
 	if req.Decision != "" {
-		t, err := store.Get(ctx, tenantID, id)
-		if err != nil {
-			agentTaskError(c, err)
-			return
-		}
 		if !agentTaskDecides(t, userID, middleware.GetTenantRole(c)) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "agent_task_decision_forbidden",
 				"message": "Chỉ người giao việc hoặc chủ tài khoản duyệt được thao tác này."})
@@ -606,9 +687,8 @@ func (a AgentTasksAPI) file(c *gin.Context) {
 	ctx := c.Request.Context()
 	tenantID := middleware.GetTenantID(c)
 	store := AgentTaskStore()
-	t, err := store.Get(ctx, tenantID, c.Param("taskId"))
-	if err != nil {
-		agentTaskError(c, err)
+	t, ok := agentTaskOpen(c, store)
+	if !ok {
 		return
 	}
 	f, err := store.File(ctx, tenantID, t.RootID, c.Param("fileId"))

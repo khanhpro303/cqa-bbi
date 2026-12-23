@@ -3213,7 +3213,13 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 				err = fmt.Errorf("customer code is empty or unverified")
 			}
 		} else {
-			data, err = client.SearchPartners(search, limit)
+			partnerCtx := context.Background()
+			if permCtx.AgentTaskID != "" {
+				// The run's deadline: a read that outlives it would outlive the
+				// lease too, and the task would run twice.
+				partnerCtx = c.Request.Context()
+			}
+			data, err = client.SearchPartnersContext(partnerCtx, search, limit)
 		}
 	case "debt":
 		exactGroupDebtCodes := permCtx.PersonalZalo && permCtx.AgentType == "public" && permCtx.ZaloGroupID != "" && scopeType == "own"

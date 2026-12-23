@@ -310,6 +310,25 @@ func (s Store) Get(ctx context.Context, tenantID, id string) (models.AgentTask, 
 	return t, err
 }
 
+// NoteDataRead records on the task's tree that a run reads data which takes
+// perms to see. It comes before the read, so no answer is ever unmarked.
+func (s Store) NoteDataRead(ctx context.Context, tenantID, id string, perms []string) error {
+	t, err := s.Get(ctx, tenantID, id)
+	if err != nil {
+		return err
+	}
+	for _, perm := range perms {
+		// One statement per permission: runs of one tree may read at once.
+		err := s.DB.WithContext(ctx).Model(&models.AgentTask{}).
+			Where("tenant_id = ? AND id = ? AND FIND_IN_SET(?, data_permissions) = 0", tenantID, t.RootID, perm).
+			UpdateColumn("data_permissions", gorm.Expr("TRIM(LEADING ',' FROM CONCAT(data_permissions, ',', ?))", perm)).Error
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Tree reads every task under root, oldest first.
 func (s Store) Tree(ctx context.Context, tenantID, rootID string) ([]models.AgentTask, error) {
 	var tasks []models.AgentTask

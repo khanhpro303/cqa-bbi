@@ -42,13 +42,15 @@ type AIUsageLog struct {
 	JobID    string `gorm:"type:char(36)" json:"job_id"`
 	JobRunID string `gorm:"type:char(36)" json:"job_run_id"`
 	// Source distinguishes where the AI spend came from: "job" (QC/classification
-	// analysis) or "chatbot" (Zalo OA live chatbot). Defaults to "job" so existing
+	// analysis and other background work, such as tasks given to agents) or
+	// "chatbot" (Zalo OA live chatbot). Defaults to "job" so existing
 	// rows keep their original meaning after migration.
 	Source string `gorm:"type:varchar(20);default:'job';index:idx_aiusage_tenant_source_created" json:"source"`
 	// ChannelID is the OA channel that incurred the cost (empty for job spend).
 	ChannelID string `gorm:"type:char(36);index:idx_aiusage_channel" json:"channel_id"`
 	// SenderExternalID is the Zalo user ID of the employee/customer that triggered
-	// a chatbot turn — used to break cost down per employee.
+	// a chatbot turn — used to break cost down per employee. For a task given
+	// to an agent (job spend) it is the app user who gave it.
 	SenderExternalID string `gorm:"type:varchar(100);index:idx_aiusage_sender" json:"sender_external_id"`
 	// SenderName is the cached display name (e.g. whitelist employee name).
 	SenderName string `gorm:"type:varchar(255)" json:"sender_name"`

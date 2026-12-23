@@ -333,3 +333,64 @@ func TestCloudifyThrottle_SlowGatewayDoesNotPause(t *testing.T) {
 		t.Fatalf("one slow request must not pause other calls, waited %s", waited)
 	}
 }
+
+// Background work never holds every heavy slot: a report a chat waits for
+// goes out while a task's reports are queued, and the slots come back.
+func TestCloudifyThrottle_BackgroundLeavesAHeavySlot(t *testing.T) {
+	gate := newCloudifyThrottle(1000, 1000, 2, 2)
+	var background, peak atomic.Int32
+	entered, finish := make(chan struct{}, 8), make(chan struct{})
+	rt := &cloudifyRoundTripper{gate: gate, base: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("X-Background") != "" {
+			if n := background.Add(1); n > peak.Load() {
+				peak.Store(n)
+			}
+			entered <- struct{}{}
+			<-finish
+			background.Add(-1)
+		}
+		return textResponse(200, `{"data":[]}`), nil
+	})}
+	client := &http.Client{Transport: rt}
+	report := func(ctx context.Context, header string) error {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://erp.example/rest_api/private/th_cong_no_phai_thu/search", strings.NewReader(`{}`))
+		if header != "" {
+			req.Header.Set(header, "1")
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		return resp.Body.Close()
+	}
+	task := WithCloudifyBackground(context.Background())
+	var wg sync.WaitGroup
+	for i := 0; i < 3; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := report(task, "X-Background"); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	<-entered
+	chat, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for i := 0; i < 3; i++ {
+		if err := report(chat, ""); err != nil {
+			t.Fatalf("a chat's report waited for the tasks' reports: %v", err)
+		}
+	}
+	// One that gives up while queued takes no slot with it.
+	short, cancelShort := context.WithTimeout(task, 20*time.Millisecond)
+	defer cancelShort()
+	if err := report(short, "X-Background"); err == nil {
+		t.Fatal("a second background report must wait for the first")
+	}
+	close(finish)
+	wg.Wait()
+	if peak.Load() != 1 || len(gate.background) != 0 || len(gate.heavy) != 0 {
+		t.Fatalf("peak = %d, slots still held: background %d, heavy %d", peak.Load(), len(gate.background), len(gate.heavy))
+	}
+}

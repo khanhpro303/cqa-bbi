@@ -12,6 +12,7 @@ export default {
   at_no_agents: 'No agent can take tasks yet. It must be active, run natively and serve staff (not a sales or customer agent).',
   at_load_failed: 'Could not load tasks.',
   at_not_found: 'This task no longer exists.',
+  at_restricted: 'This task read orders, customers or debt your account may not see, so its result, history and files are hidden. The person who gave it, the owner and people with those rights still see them.',
   at_inbox: 'Agents waiting for you ({n})',
   at_ask_question: 'Question',
   at_ask_approval: 'Needs approval',

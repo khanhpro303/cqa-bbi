@@ -2,23 +2,31 @@ package handlers
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
+
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/agenttask"
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
@@ -32,6 +40,8 @@ type taskERPFixture struct {
 	// calls are the Cloudify endpoints the runs reached.
 	mu    sync.Mutex
 	calls []string
+	// partnerDelay holds the partner search; callTimeout bounds a tool call.
+	partnerDelay, callTimeout time.Duration
 }
 
 func (f *taskERPFixture) called(path string) int {
@@ -73,6 +83,11 @@ func newTaskERPFixture(t *testing.T, tools []string) *taskERPFixture {
 			reply(map[string]any{"SO_DON_HANG": "ĐH000016", "MA_KHACH_HANG": []any{1, "S001_1 - Huy"}, "TEN_KHACH_HANG": "Huy", "TRANG_THAI": "0", "THOI_GIAN_TAO": today},
 				map[string]any{"SO_DON_HANG": "ĐH000017", "MA_KHACH_HANG": []any{2, "S001_2 - Lan"}, "TEN_KHACH_HANG": "Lan", "TRANG_THAI": "2", "THOI_GIAN_TAO": today})
 		case "/rest_api/private/partner/search":
+			select {
+			case <-time.After(f.partnerDelay):
+			case <-req.Context().Done():
+				return
+			}
 			reply(map[string]any{"MA": "S001_1 - Huy", "HO_VA_TEN": "Huy"})
 		case "/rest_api/private/th_cong_no_phai_thu/search":
 			var request pkg.CloudifyCustomerDebtRequest
@@ -97,10 +112,14 @@ func newTaskERPFixture(t *testing.T, tools []string) *taskERPFixture {
 	}
 	create(&models.Job{ID: pkg.NewUUID(), TenantID: f.tenant, JobType: CustomerDebtJobType, Name: "Công nợ", InputChannelIDs: "[]", Outputs: "[]",
 		RulesConfig: `{"start_date":"2019-01-01","branch":"Fixture"}`})
-	// The workspace's only OA: a prompt of a turn without a channel used to
-	// go out through it.
+	// The workspace's only OA, ready to send: a turn without a channel is
+	// taken for one of its chats.
+	credentials, err := pkg.Encrypt([]byte(`{"app_id":"a","app_secret":"s","access_token":"t","refresh_token":"r","oa_id":"o"}`), stockFixtureSigningKey)
+	if err != nil {
+		t.Fatal(err)
+	}
 	create(&models.Channel{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelType: "zalo_oa", Name: "OA", ExternalID: "oa-" + f.tenant[:8],
-		IsActive: true, CredentialsEncrypted: []byte("fixture"), Metadata: "{}"})
+		IsActive: true, CredentialsEncrypted: credentials, Metadata: "{}"})
 	if err := db.DB.FirstOrCreate(&models.User{ID: "user-1", Email: "user-1@example.com", PasswordHash: "x", Name: "Người giao"}, "id = ?", "user-1").Error; err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +159,9 @@ func (f *taskERPFixture) run(t *testing.T, script func(call taskToolCall, tools 
 	agents.RegisterRuntime(agents.RuntimeNative, agentConsoleERPTestRuntime(func(ctx context.Context, in agents.RunInput) (agents.RunResult, error) {
 		rpc := func(method, tool string, args map[string]any) map[string]any {
 			body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": map[string]any{"name": tool, "arguments": args}})
-			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp/erp/"+f.tenant, bytes.NewReader(body))
+			callCtx, cancel := context.WithTimeout(ctx, cmp.Or(f.callTimeout, time.Minute))
+			defer cancel()
+			req := httptest.NewRequestWithContext(callCtx, http.MethodPost, "/mcp/erp/"+f.tenant, bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("X-Permission-Token", in.PermissionToken)
 			req.Header.Set("X-Agent-Token", in.AgentToken)
@@ -192,8 +213,11 @@ func TestAgentTaskStockOfManySKUsMySQL(t *testing.T) {
 	f.run(t, func(call taskToolCall, _ []string) {
 		for _, exact := range []bool{true, false} {
 			text, failed := call("inventory_by_sku", map[string]any{"search": "LS2 FF901", "exact_web_name": exact})
-			if strings.Contains(text, "zalo_rich_message_sent_directly") || !failed || !strings.Contains(text, "LS2 FF901") || !strings.Contains(text, "inventory_by_line") {
+			if strings.Contains(text, "zalo_rich_message_sent_directly") || !failed || !strings.Contains(text, "LS2 FF901") || !strings.Contains(text, "exact_web_name=true") {
 				t.Errorf("exact=%t: the agent cannot tell what to pass next: %s", exact, text)
+			}
+			if strings.Contains(text, "inventory_by_line") {
+				t.Errorf("exact=%t: the agent is sent to a tool it does not have: %s", exact, text)
 			}
 		}
 	})
@@ -206,7 +230,12 @@ func TestAgentTaskLookupsMySQL(t *testing.T) {
 	savedShipments := shipmentToolVisible
 	shipmentToolVisible = func(string) bool { return true }
 	savedDelivery := deliveryFetch
-	deliveryFetch = func(context.Context, string, time.Time, time.Time) ([]map[string]any, error) { return nil, nil }
+	deliveryFetch = func(ctx context.Context, _ string, _, _ time.Time) ([]map[string]any, error) {
+		if !pkg.CloudifyBackground(ctx) {
+			t.Error("a task's ERP read competes with the ones chats wait for")
+		}
+		return nil, nil
+	}
 	t.Cleanup(func() { shipmentToolVisible, deliveryFetch = savedShipments, savedDelivery })
 
 	lookups := []string{"find_customer", agents.ToolLookupOrder, agents.ToolLookupCustomerDebt, agents.ToolLookupDelivery, agents.ToolLookupShipment}
@@ -256,13 +285,14 @@ func TestAgentTaskLookupsMySQL(t *testing.T) {
 		}
 	})
 
-	// The run is on the cost page, under its agent and who gave the task.
+	// The run is in the cost logs, under its agent and who gave the task, and
+	// not among the chatbot's spend.
 	var costs []models.AIUsageLog
 	if err := db.DB.Where("tenant_id = ? AND task = ?", f.tenant, agentTaskCostTask).Find(&costs).Error; err != nil || len(costs) != 1 {
 		t.Fatalf("cost rows = %+v, %v", costs, err)
 	}
 	if c := costs[0]; c.CostUSD != 0.25 || c.CostUSD != task.SpentUSD || c.AgentKey != "tra-cuu" || c.SenderExternalID != "user-1" || c.SenderName != "Người giao" ||
-		c.AgentType != agents.TierPrivate || c.InputTokens != 1200 || c.OutputTokens != 80 || c.Source != "chatbot" {
+		c.InputTokens != 1200 || c.OutputTokens != 80 || c.Source != "job" || c.AgentType != "" {
 		t.Errorf("cost row = %+v, task spent %v", c, task.SpentUSD)
 	}
 	if label := aiTaskCostLabel(agentTaskCostTask); label == agentTaskCostTask || label == botTurnCostLabel {
@@ -297,22 +327,186 @@ func TestAgentTaskNarrowedScopeReadsNothingMySQL(t *testing.T) {
 }
 
 // The agent reads for the person who gave the task only what the app would
-// show them: orders without CRM access give no customers and no debt.
+// show them: customers' names take the CRM, a customer's debt the report.
 func TestAgentTaskLookupsFollowThePersonMySQL(t *testing.T) {
-	f := newTaskERPFixture(t, []string{"find_customer", agents.ToolLookupOrder, agents.ToolLookupCustomerDebt})
+	lookups := []string{"find_customer", agents.ToolLookupOrder, agents.ToolLookupCustomerDebt, agents.ToolLookupDelivery}
+	f := newTaskERPFixture(t, lookups)
 	for _, resource := range []string{"orders", "customers", "debt"} {
 		f.scope(t, resource, "all")
 	}
-	if err := db.DB.Model(&models.UserTenant{}).Where("tenant_id = ?", f.tenant).
-		Updates(map[string]any{"role": "member", "permissions": `{"ai_agent_management":"rw","orders":"r"}`}).Error; err != nil {
-		t.Fatal(err)
-	}
-	f.run(t, func(call taskToolCall, listed []string) {
-		if !slices.Contains(listed, agents.ToolLookupOrder) || slices.Contains(listed, "find_customer") || slices.Contains(listed, agents.ToolLookupCustomerDebt) {
-			t.Errorf("tools for a person with orders only = %v", listed)
+	for permissions, want := range map[string][]string{
+		`{"ai_agent_management":"rw","orders":"r"}`:                       {},
+		`{"ai_agent_management":"rw","crm":"r"}`:                          {"find_customer"},
+		`{"ai_agent_management":"rw","orders":"r","crm":"r"}`:             {"find_customer", agents.ToolLookupOrder, agents.ToolLookupDelivery},
+		`{"ai_agent_management":"rw","jobs":"r","crm":"r"}`:               {"find_customer", agents.ToolLookupCustomerDebt},
+		`{"ai_agent_management":"rw","orders":"r","jobs":"r","crm":"rw"}`: lookups,
+	} {
+		if err := db.DB.Model(&models.UserTenant{}).Where("tenant_id = ? AND user_id = ?", f.tenant, "user-1").
+			Updates(map[string]any{"role": "member", "permissions": permissions}).Error; err != nil {
+			t.Fatal(err)
 		}
-		if text, failed := call("find_customer", map[string]any{"search": "Huy"}); !failed {
-			t.Errorf("find_customer ran for a person without CRM access: %s", text)
+		f.run(t, func(call taskToolCall, listed []string) {
+			for _, tool := range lookups {
+				if slices.Contains(listed, tool) != slices.Contains(want, tool) {
+					t.Errorf("%s: tools = %v, want %v", permissions, listed, want)
+				}
+				if slices.Contains(want, tool) {
+					continue
+				}
+				if text, failed := call(tool, map[string]any{"search": "S001", "customer_code": "S001_1"}); !failed || strings.Contains(text, "Huy") {
+					t.Errorf("%s: %s answered %s", permissions, tool, text)
+				}
+			}
+		})
+	}
+}
+
+// Colleagues follow every task, but what a run read about customers takes
+// the rights the app's own pages ask for: results, questions, history and
+// files. The person who gave the task always sees it.
+func TestAgentTaskCustomerDataNeedsItsRightsMySQL(t *testing.T) {
+	f := newTaskERPFixture(t, []string{"inventory_by_sku", agents.ToolLookupCustomerDebt})
+	f.scope(t, "debt", "all")
+	f.scope(t, "inventory", "all")
+	readDebt := f.run(t, func(call taskToolCall, _ []string) {
+		if text, failed := call(agents.ToolLookupCustomerDebt, map[string]any{"customer_code": "S001_1"}); failed {
+			t.Fatalf("debt: %s", text)
+		}
+		if text, failed := call(agents.ToolCreateFile, map[string]any{"name": "cong-no", "format": "csv", "columns": []string{"KH", "Nợ"}, "rows": [][]any{{"S001_1", 1500}}}); failed {
+			t.Fatalf("file: %s", text)
 		}
 	})
+	readStock := f.run(t, func(call taskToolCall, _ []string) { call("inventory_by_sku", map[string]any{"search": "FF901-M"}) })
+	if readDebt.DataPermissions != "jobs,crm" || readStock.DataPermissions != "" {
+		t.Fatalf("data permissions = %q and %q", readDebt.DataPermissions, readStock.DataPermissions)
+	}
+	files, err := AgentTaskStore().Files(context.Background(), f.tenant, readDebt.ID)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("files = %v %v", files, err)
+	}
+	// A sub-task waits for an answer: its question holds what it read.
+	until := time.Now().Add(time.Hour)
+	question, _ := json.Marshal(agenttask.Question{Kind: agenttask.AskQuestion, Text: "Nợ 1500, gửi ai?", Until: &until})
+	child := readDebt
+	child.ID, child.ParentID, child.Depth, child.GoalHash, child.Goal = pkg.NewUUID(), readDebt.ID, 1, pkg.NewUUID(), "Nhắc nợ 1500"
+	child.Status, child.Question, child.DataPermissions = agenttask.WaitingHuman, question, ""
+	child.WaitUntil, child.EndedAt = &until, nil
+	if err := db.DB.Create(&child).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	as := func(user, role, permissions, method, path string, body any) (int, string) {
+		r := gin.New()
+		r.Use(func(c *gin.Context) {
+			c.Set("tenant_id", f.tenant)
+			c.Set("user_id", user)
+			c.Set("tenant_role", role)
+			c.Set("tenant_permissions", permissions)
+		})
+		AgentTasksAPI{}.Register(&r.RouterGroup)
+		payload, _ := json.Marshal(body)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, "/agent-tasks"+path, bytes.NewReader(payload)))
+		return w.Code, w.Body.String()
+	}
+	const agentsOnly, withCRM, withBoth = `{"ai_agent_management":"rw"}`, `{"ai_agent_management":"rw","crm":"rw"}`, `{"ai_agent_management":"rw","crm":"r","jobs":"r"}`
+	for _, viewer := range []struct {
+		name, user, role, permissions string
+		sees                          bool
+	}{
+		{"a colleague with agent rights only", "user-2", "member", agentsOnly, false},
+		{"a colleague with half of the rights", "user-2", "member", withCRM, false},
+		{"a colleague with the rights", "user-3", "member", withBoth, true},
+		{"the person who gave it", "user-1", "member", agentsOnly, true},
+		{"the owner", "user-4", "owner", "", true},
+	} {
+		get := func(path string) (int, string) {
+			return as(viewer.user, viewer.role, viewer.permissions, http.MethodGet, path, nil)
+		}
+		_, tree := get("/" + readDebt.ID)
+		_, fromChild := get("/" + child.ID)
+		_, inbox := get("/inbox")
+		_, list := get("")
+		for what, body := range map[string]string{"tree": tree, "tree of the sub-task": fromChild, "inbox": inbox} {
+			if strings.Contains(body, "1500") != viewer.sees {
+				t.Errorf("%s, %s: %s", viewer.name, what, body)
+			}
+		}
+		if !strings.Contains(tree, readDebt.Goal) || !strings.Contains(list, readDebt.ID) || strings.Contains(tree, `"restricted":true`) == viewer.sees ||
+			strings.Contains(list, `"restricted":true`) == viewer.sees || strings.Contains(tree, "cong-no") != viewer.sees {
+			t.Errorf("%s: tree = %s\nlist = %s", viewer.name, tree, list)
+		}
+		want := map[bool]int{true: http.StatusOK, false: http.StatusForbidden}[viewer.sees]
+		if code, body := get("/" + readDebt.ID + "/files/" + files[0].ID); code != want {
+			t.Errorf("%s: file = %d %s", viewer.name, code, body)
+		}
+		// Nothing about customers in it: open to all who see tasks, as before.
+		if _, stock := get("/" + readStock.ID); !strings.Contains(stock, `"result":"xong"`) || strings.Contains(stock, "restricted") {
+			t.Errorf("%s: stock task = %s", viewer.name, stock)
+		}
+		if !viewer.sees {
+			if code, body := as(viewer.user, viewer.role, viewer.permissions, http.MethodPost, "/"+child.ID+"/answer", map[string]any{"text": "Gửi tôi"}); code != http.StatusForbidden {
+				t.Errorf("%s: answer = %d %s", viewer.name, code, body)
+			}
+		}
+	}
+	if code, body := as("user-3", "member", withBoth, http.MethodPost, "/"+child.ID+"/answer", map[string]any{"text": "Gửi kế toán"}); code != http.StatusOK {
+		t.Errorf("answer with the rights = %d %s", code, body)
+	}
+}
+
+// A read that hangs ends with the run's deadline: past it, the lease would
+// lapse and the task would run a second time.
+func TestAgentTaskPartnerSearchEndsWithTheRunMySQL(t *testing.T) {
+	f := newTaskERPFixture(t, []string{"find_customer"})
+	f.scope(t, "customers", "all")
+	f.partnerDelay, f.callTimeout = 10*time.Second, 500*time.Millisecond
+	f.run(t, func(call taskToolCall, _ []string) {
+		started := time.Now()
+		if text, failed := call("find_customer", map[string]any{"search": "Huy"}); !failed {
+			t.Errorf("find_customer = %s", text)
+		}
+		if took := time.Since(started); took > 5*time.Second {
+			t.Errorf("find_customer outlived the run: %s", took)
+		}
+	})
+}
+
+// A task run is nobody's chat: no OA adapter, no conversation state, and a
+// narrowed scope reads no delivery even when no customer is named.
+func TestAgentTaskHasNoChatMySQL(t *testing.T) {
+	f := newTaskERPFixture(t, nil)
+	run := &engine.GroupPermissionContext{TenantID: f.tenant, AgentType: agents.TierPrivate, AgentTaskID: "task"}
+	if _, channel, err := loadActiveZaloOAAdapter(f.tenant); err != nil || channel == nil {
+		t.Fatalf("the fixture's OA cannot send: %v", err)
+	}
+	if _, _, err := loadZaloOAAdapterFor(f.tenant, run); !errors.Is(err, errTaskNoChat) {
+		t.Errorf("adapter for a task run: %v", err)
+	}
+	if key, err := erpCustomerStateKey(f.tenant, run); err == nil {
+		t.Errorf("state key of a task run = %q", key)
+	}
+	if addr := os.Getenv("TEST_REDIS_ADDR"); addr != "" {
+		client := redis.NewClient(&redis.Options{Addr: addr})
+		previous := db.RedisClient
+		db.RedisClient = client
+		t.Cleanup(func() { db.RedisClient = previous; _ = client.Close() })
+		_, channel, _ := loadActiveZaloOAAdapter(f.tenant)
+		storePendingDisambiguationOptions(context.Background(), f.tenant, run, []channels.ZaloOAButton{{Payload: "FF901-M"}})
+		if keys := client.Keys(context.Background(), "zalo_session:"+channel.ID+"*").Val(); len(keys) != 0 {
+			t.Errorf("a task run left a menu in a chat: %v", keys)
+		}
+	}
+	for scope, open := range map[string]bool{"all": true, "assigned": false, "own": false} {
+		f.scope(t, "orders", scope)
+		grant, err := engine.ResolvePrivateERPPermissions(context.Background(), f.tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		grant.AgentTaskID = "task"
+		if _, _, err := deliveryCustomerScope(&grant, ""); (err == nil) != open {
+			t.Errorf("delivery lists with scope %s: %v", scope, err)
+		}
+	}
 }

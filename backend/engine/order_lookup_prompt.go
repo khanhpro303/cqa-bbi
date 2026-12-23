@@ -24,6 +24,9 @@ func AddOrderLookupInstruction(input, prompt string, permissions *GroupPermissio
 	switch permissions.AgentType {
 	case "private":
 		roleRules = orderPrivatePolicy
+		if permissions.AgentTaskID != "" {
+			roleRules = orderTaskPolicy
+		}
 	case "public":
 		if strings.TrimSpace(permissions.CustomerCode) == "" && !slices.ContainsFunc(permissions.CustomerCodes, func(code string) bool {
 			return strings.TrimSpace(code) != ""
@@ -73,6 +76,15 @@ const orderPublicPolicy = `- Chỉ tra theo mã khách đã xác thực trong ph
 
 const orderDraftPolicy = `INTERNBOT SOẠN BẢN NHÁP
 - Tra và xác định đơn trước khi soạn nháp hoặc chuyển việc. Nếu khách nhờ kho soạn hàng hoặc ưu tiên gửi, giữ nguyên yêu cầu đó. Khi xác định được đơn, ghi mã vào việc cần làm để nhân viên xử lý. Khi chưa xác định được, ghi rõ điểm cần kiểm tra. Không xác nhận đã nhắn khách, đã tạo đơn hay đã giao hàng.`
+
+// OrderLookupTaskCalls are the calls of lookup_order that need no question
+// back: a task run has no chat to ask in.
+const OrderLookupTaskCalls = `Gọi lookup_order theo một trong các cách: search là mã đơn; customer_code là mã khách kèm from_date và to_date; search="tất cả" kèm from_date và to_date để xem đơn của mọi khách (không phải chỉ các mã vừa được liệt kê); status_filter="not_dispatched" kèm customer_code. Cần nhiều mã khách thì gọi từng mã.`
+
+const orderTaskPolicy = `VIỆC ĐƯỢC GIAO TRÊN APP (thay cho phần hỏi lại trong chat ở trên)
+- ` + OrderLookupTaskCalls + `
+- Không có cuộc chat để ERP hỏi lại và không giữ trạng thái giữa các lần gọi: mỗi lần gọi phải đủ mã khách hoặc "tất cả" và đủ ngày. Không gọi search="đơn hàng", không trả [RICH_MESSAGE_SENT]. Khi nhận more_detail_needed, đọc câu hỏi rồi gọi lại cho đủ. Có tên mà chưa có mã khách thì tìm mã bằng find_customer nếu có công cụ này.
+- Danh sách orders có tối đa 20 đơn. Khi count lớn hơn số đơn trả về, chia nhỏ khoảng ngày hoặc tra từng khách để lấy đủ trước khi lập bảng, và nói rõ nếu bảng vẫn thiếu.`
 
 const orderPrivatePolicy = `NHÂN VIÊN TRA ĐƠN
 - Khi hỏi đơn chưa đi của khách, truyền status_filter="not_dispatched" và customer_code là mã ERP của khách. Nếu chưa có mã xác định, hỏi khách nào và xin mã khách để chọn đúng tài khoản.

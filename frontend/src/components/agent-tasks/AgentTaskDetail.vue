@@ -21,7 +21,7 @@
           <v-chip size="small" variant="tonal" prepend-icon="mdi-cash">
             {{ formatUSD(root.spent_usd) }}<template v-if="root.budget_usd"> / {{ formatUSD(root.budget_usd) }}</template>
           </v-chip>
-          <v-chip size="small" variant="tonal" prepend-icon="mdi-file-tree-outline">{{ $t('at_n_tasks', { n: tree.tasks.length }) }}</v-chip>
+          <v-chip v-if="!root.restricted" size="small" variant="tonal" prepend-icon="mdi-file-tree-outline">{{ $t('at_n_tasks', { n: tree.tasks.length }) }}</v-chip>
           <v-spacer />
           <v-btn v-if="canEdit && isOpen(root.status)" size="small" variant="outlined" color="error" prepend-icon="mdi-stop-circle-outline"
             :loading="acting === 'cancel'" data-testid="task-cancel" @click="confirm = 'cancel'">{{ $t('at_cancel') }}</v-btn>
@@ -30,6 +30,9 @@
         </div>
       </div>
       <v-divider />
+      <v-alert v-if="root.restricted" type="info" variant="tonal" density="compact" class="ma-3 mb-0" data-testid="task-restricted">
+        {{ $t('at_restricted') }}
+      </v-alert>
 
       <!-- The tree: the task and the work its agents gave each other -->
       <div class="pa-3">
@@ -87,8 +90,8 @@
       </template>
 
       <!-- What happened, newest last -->
-      <v-divider />
-      <div class="pa-3">
+      <v-divider v-if="!root.restricted" />
+      <div v-if="!root.restricted" class="pa-3">
         <div class="text-overline text-medium-emphasis px-1">{{ $t('at_history') }}</div>
         <div v-for="event in tree.events" :key="event.id" class="atd-event" :data-testid="`task-event-${event.kind}`">
           <v-icon size="16" class="mt-1" :color="eventColor(event.kind)">{{ eventIcon(event.kind) }}</v-icon>

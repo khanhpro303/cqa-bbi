@@ -27,7 +27,7 @@ việc con cho" độc lập với thành viên Bộ điều phối.
 | --- | --- |
 | Người có quyền AI Agents (ghi) | Giao việc, trả lời câu hỏi, nâng ngân sách, dừng, xóa |
 | Người giao việc gốc của cây, hoặc chủ | Duyệt / từ chối email agent soạn (người khác chỉ xem, API trả 403) |
-| Người có quyền AI Agents (đọc) | Xem cây việc, lịch sử, tải file |
+| Người có quyền AI Agents (đọc) | Xem cây việc, lịch sử, tải file (trừ việc có dữ liệu khách mà họ chưa được xem, xem bên dưới) |
 | Chủ / admin | Thêm: sửa **Giới hạn**; mở phiên chạy ở tab Phiên agent |
 | Agent nhận việc | Agent đang bật, runtime Native, phục vụ nhân viên (không phải bán hàng, không phải khách) |
 
@@ -38,6 +38,13 @@ Agent làm việc **thay cho người giao việc** (người giao việc gốc 
 - Agent chỉ dùng tool có dữ liệu mà người đó được xem trên app: ví dụ không có
   quyền Knowledge (đọc) thì việc giao không có `search_knowledge`. Bảng nhóm
   tool → quyền ở `agents.ToolGroupPermission`; nhóm tool mới phải khai ở đó.
+  Tool cần nhiều quyền khai ở `agents.ToolPermission`: tra đơn và bảng kê cần
+  Đơn hàng + CRM (kết quả có mã và tên khách), tra công nợ một khách cần
+  Công việc + CRM như trang báo cáo công nợ.
+- Lượt chạy đọc đơn hàng, khách hàng hoặc công nợ thì cây việc được đánh dấu
+  quyền cần có (`agent_tasks.data_permissions`). Đồng nghiệp thiếu quyền đó vẫn
+  thấy tên việc và trạng thái, nhưng kết quả, câu hỏi, lịch sử và file bị ẩn, và
+  họ không trả lời thay được. Người giao việc và chủ luôn xem được.
 
 Trong cửa sổ sửa agent, mục **Giao việc tiếp cho agent khác** chọn các agent mà
 agent này được chia việc con. Không chọn ai thì agent tự làm hết.
@@ -77,20 +84,28 @@ liệt kê và từ chối gọi chúng với token việc giao, kể cả khi t
 Sổ công nợ theo kỳ (`lookup_debt`) cũng không: hỏi một kỳ mà thiếu mã khách sẽ
 trả về sổ của mọi khách.
 
-Tra cứu trong việc giao khác trong chat ở hai điểm:
+Tra cứu trong việc giao khác trong chat ở ba điểm:
 
+- **Nhường cho chat.** Báo cáo nặng trên Cloudify (công nợ, phiếu xuất kho...) của
+  việc giao để dành một chỗ cho lượt chat, khi `CLOUDIFY_MAX_HEAVY_CONCURRENT` từ 2
+  (mặc định 2) trở lên (`pkg.WithCloudifyBackground`).
 - **Không có ai để hỏi lại.** Khi chat sẽ hỏi "khách nào?", "mấy ngày?" hay "cả
   dòng hay một mã?", việc giao không nhắn Zalo và không giữ trạng thái chờ. Agent
-  nhận lỗi `more_detail_needed` kèm câu hỏi và cách gọi lại cho đủ.
+  nhận lỗi `more_detail_needed` kèm câu hỏi và cách gọi lại cho đủ. Hướng dẫn
+  tra đơn và tra công nợ cũng có bản riêng cho việc giao (`orderTaskPolicy`,
+  `debtTaskPolicy`), thay cho phần hỏi lại trong chat.
 - **Phạm vi hẹp thì không đọc gì.** Quyền "Bot nội bộ" ở đơn hàng, khách hàng,
   công nợ để khác "tất cả" thì việc giao không biết khách nào được phân cho ai,
   nên từ chối thay vì trả dữ liệu của mọi khách.
 
 ## Chi phí
 
-Mỗi lượt chạy ghi một dòng vào nhật ký chi phí AI với tác vụ `agent_task`, theo
-agent đã chạy và người giao việc, kể cả lượt lỗi. Số này cũng cộng vào ngân sách
-của cây việc.
+Mỗi lượt chạy có gọi model ghi một dòng vào nhật ký chi phí AI với tác vụ
+`agent_task`, kèm agent đã chạy và người giao việc, kể cả lượt lỗi. Số này cũng
+cộng vào ngân sách của cây việc. Nguồn là "Phân tích (Job)", nên các biểu đồ chi
+phí Chatbot (theo agent, theo nhân viên) giữ nguyên ý nghĩa: chỉ tính lượt chat.
+Lời gọi AI bên trong một công cụ (ví dụ đoán mã sản phẩm) ghi dòng riêng và chưa
+cộng vào ngân sách của cây việc.
 
 ## Rào chắn (tab Giao việc → Giới hạn)
 
