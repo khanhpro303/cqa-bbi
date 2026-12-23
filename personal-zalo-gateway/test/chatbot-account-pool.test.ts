@@ -1141,6 +1141,30 @@ test('a live group tag of the connected account reaches CQA without a configured
   ]);
 });
 
+test('a group message is stored with the people it tags, live and from history', async (t) => {
+  const { listener, store, account } = await connectFixture(t, { ownId: '10001' });
+  const tagged = (msgId: string, content: unknown, mentions: unknown, extra = {}) => {
+    const message = groupMessage(msgId);
+    return { ...message, data: { ...message.data, content, mentions, ...extra } };
+  };
+  await listener.message(tagged('42001', 'nhờ @Cao Trinh và @Bbi - Châu xem', [
+    { uid: '30002', pos: 18, len: 11, type: 0 }, { uid: '30001', pos: 4, len: 10, type: 0 },
+    { uid: '-1', pos: 0, len: 4, type: 1 }, { uid: '30003', pos: 0, len: 3, type: 0 }, { uid: '30004', pos: 90, len: 5, type: 0 }, null,
+  ]));
+  await listener.oldMessages([
+    tagged('42002', '@Cao Trinh', [{ uid: '30001', pos: 0, len: 10, type: 0 }]),
+    tagged('42003', { title: '@Cao Trinh đậm', action: 'rtf' }, [{ uid: '30001', pos: 0, len: 10, type: 0 }]),
+    tagged('42004', 'không tag ai', undefined),
+  ]);
+  const stored = Object.values((await store.getAccount(account.id))!.threads)
+    .flatMap((thread) => Object.values(thread.messages));
+  const mentions = Object.fromEntries(stored.map((message) => [message.externalId, message.rawData.zalo_mentions]));
+  const trinh = { user_id: '30001', tag: '@Cao Trinh' };
+  assert.deepEqual(mentions, {
+    42001: [trinh, { user_id: '30002', tag: '@Bbi - Châu' }], 42002: [trinh], 42003: [trinh], 42004: undefined,
+  });
+});
+
 test('a failed Zalo group send never acknowledges delivery', async (t) => {
   configureTestChatbot(t);
   const deliveryReceipt = '123e4567-e89b-42d3-a456-426614174000';

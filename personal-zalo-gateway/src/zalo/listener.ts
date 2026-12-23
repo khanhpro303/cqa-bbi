@@ -107,6 +107,20 @@ function joinedGroupForAccount(event: GroupEvent, ownId: string): { groupId: str
   };
 }
 
+const maxStoredMentions = 100;
+
+// Who a group message tags, in reading order, with the tag exactly as written.
+// Stored with the message so a transcript can show the person, not only a name.
+export function messageMentions(text: string, mentions: unknown): { user_id: string; tag: string }[] {
+  if (!Array.isArray(mentions)) return [];
+  const spans = mentions.filter((mention): mention is { uid: string; pos: number; len: number } =>
+    mention && typeof mention.uid === 'string' && zaloID.test(mention.uid) &&
+    Number.isInteger(mention.pos) && Number.isInteger(mention.len) && mention.pos >= 0 && mention.len > 1);
+  return spans.sort((a, b) => a.pos - b.pos).slice(0, maxStoredMentions)
+    .map(({ uid, pos, len }) => ({ user_id: uid, tag: text.slice(pos, pos + len).trim() }))
+    .filter(({ tag }) => tag.length > 1 && tag.startsWith('@'));
+}
+
 async function resolveZaloName(api: any, uid: string): Promise<{ zaloName: string; avatar: string }> {
   try {
     const result = await api.getUserInfo(uid);
@@ -212,6 +226,10 @@ async function persistMessage(
     ? messageContentToString(rawContent)
     : undefined;
   const zaloReply = nativeZaloReply(message.data?.quote, ownId);
+  // Zalo counts tag positions in the text people read: the caption of a photo,
+  // the title of a formatted message.
+  const taggedText = contentType === 'rich' && typeof rawContent?.title === 'string' ? rawContent.title : content;
+  const zaloMentions = isGroup && !privateReport ? messageMentions(taggedText, message.data?.mentions) : [];
 
   const explicitTimestamp = parseExplicitZaloTimestamp(message.data?.ts);
   let fallbackTimestamp = Number(message.data?.time || message.timestamp || message.time ||
@@ -235,6 +253,7 @@ async function persistMessage(
     rawData: {
       message_type: message.data?.msgType || '',
       ...(zaloReply ? { zalo_reply: { message_id: zaloReply.messageId } } : {}),
+      ...(zaloMentions.length ? { zalo_mentions: zaloMentions } : {}),
     },
     sourceContentIsString: typeof rawContent === 'string',
     sourceTimestampIsValid: explicitTimestamp !== null,

@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import api from '../api'
+import type { MessageMention } from '../utils/mentions'
 
 export interface Conversation {
   id: string
@@ -27,6 +28,7 @@ export interface Message {
   content_type: string
   attachments: string
   sent_at: string
+  mentions?: MessageMention[]
 }
 
 export const useConversationStore = defineStore('conversations', () => {

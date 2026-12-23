@@ -409,7 +409,7 @@
                       </button>
                     </div>
                     <div v-else class="message-bubble-box message-bubble">
-                      <div v-if="displayMessageContentMap[msg.id]" class="message-text">{{ displayMessageContentMap[msg.id] }}</div>
+                      <MessageText v-if="displayMessageContentMap[msg.id]" class="message-text" :text="displayMessageContentMap[msg.id]" :mentions="msg.mentions" />
                       <div v-if="msg.content_type === 'sticker'" class="text-caption font-italic">[Sticker]</div>
                       <div v-if="hasAttachments(msg)" class="mt-1">
                         <template v-for="(att, i) in parseAttachments(msg)" :key="i">
@@ -670,6 +670,7 @@ import MessengerJourneyPanel from '../components/MessengerJourneyPanel.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
 import ChannelSelect from '../components/channels/ChannelSelect.vue'
 import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
+import MessageText from '../components/channels/MessageText.vue'
 import EvidenceTranscript from '../components/EvidenceTranscript.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
