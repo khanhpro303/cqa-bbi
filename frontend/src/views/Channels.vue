@@ -84,8 +84,8 @@
             </div>
           </div>
 
-          <div v-if="ch.supports_auto_reply || personalZaloBots[ch.id]" class="channel-bot">
-            <div class="d-flex align-center justify-space-between bot-mode-row" :class="{ 'bot-mode-row--personal': personalZaloBots[ch.id] }">
+          <div v-if="ch.supports_auto_reply || personalZaloBots[ch.id]" class="channel-bot" :class="{ 'channel-bot--internbot': personalZaloBots[ch.id]?.chatbot_mode === 'internbot' }">
+            <div class="d-flex align-center bot-mode-row" :class="{ 'bot-mode-row--personal': personalZaloBots[ch.id] }">
               <div class="d-flex align-center bot-mode-row__label">
                 <span class="channel-label text-caption text-grey text-no-wrap">{{ $t(ch.channel_type === 'zalo_oa' || personalZaloBots[ch.id] ? 'personal_zalo_bot_mode' : 'chatbot_channel_autoreply_short') }}</span>
                 <div v-if="personalZaloBots[ch.id]" class="flex-shrink-0">
@@ -103,7 +103,7 @@
                   </v-chip>
                 </div>
               </div>
-              <div class="d-flex align-center ms-auto" :class="personalZaloBots[ch.id] ? 'bot-mode-row__status' : 'ga-3'">
+              <div class="channel-bot__controls d-flex align-center" :class="personalZaloBots[ch.id] ? 'bot-mode-row__status' : 'ga-3'">
                 <template v-if="personalZaloBots[ch.id]?.chatbot_mode === 'internbot'">
                   <span v-if="!personalZaloBots[ch.id]?.supervisor_group_id" class="text-caption text-medium-emphasis text-no-wrap">
                     {{ $t('personal_zalo_internbot_no_group_selected') }}
@@ -145,7 +145,7 @@
                 </template>
               </div>
             </div>
-            <div v-if="chatbotStatusLoaded && !chatbotActive" class="text-right mt-n1" data-testid="agents-off-hint">
+            <div v-if="chatbotStatusLoaded && !chatbotActive" class="channel-bot__hint mt-n1" data-testid="agents-off-hint">
               <span class="text-caption text-grey">{{ $t('chatbot_master_off_hint') }}</span>
             </div>
           </div>
@@ -845,8 +845,11 @@ const syncIntervalOptions = computed(() => [
 .channel-actions :deep(.v-btn--icon) { padding-inline: 0; }
 
 .bot-mode-row {
+  justify-content: space-between;
   gap: 8px;
 }
+.channel-bot__controls { margin-inline-start: auto; }
+.channel-bot__hint { text-align: end; }
 
 .bot-mode-row--personal {
   flex-wrap: wrap;
@@ -904,6 +907,9 @@ const syncIntervalOptions = computed(() => [
 .channel-view--list .channel-sync { margin: 0; }
 .channel-view--list .channel-field { gap: 8px; }
 .channel-view--list .bot-mode-row__status { gap: 12px; }
+/* Internbot shows a note instead of a switch: when it wraps, it starts under the mode picker. */
+.channel-view--list .channel-bot--internbot .channel-bot__controls { margin-inline-start: 0; }
+.channel-view--list .channel-bot--internbot .channel-bot__hint { text-align: start; }
 /* The switch already says on or off, and the time sits beside the sync result. */
 .channel-view--list .channel-active :is(.channel-label, .channel-status),
 .channel-view--list .channel-sync .channel-field:last-child .channel-label { display: none; }
@@ -941,6 +947,7 @@ const syncIntervalOptions = computed(() => [
     column-gap: 20px;
     grid-template: "avatar name count status actions" ". bot bot sync sync" / 32px minmax(0, 1fr) 148px 52px 232px;
   }
+  .channel-view--list .channel-bot--internbot .channel-bot__hint { text-align: end; }
 }
 
 @container channel-view (min-width: 1080px) {
@@ -958,6 +965,11 @@ const syncIntervalOptions = computed(() => [
   .channel-columns__sync { grid-area: sync; }
   .channel-columns__actions { grid-area: actions; text-align: end; }
   .channel-view--list .channel-count { justify-content: flex-end; }
+  /* Everything in the bot column starts at the column's own edge, under its heading. */
+  .channel-view--list .bot-mode-row { justify-content: flex-start; column-gap: 16px; }
+  .channel-view--list .bot-mode-row:not(.bot-mode-row--personal) .bot-mode-row__label { display: none; }
+  .channel-view--list .channel-bot__controls { margin-inline-start: 0; }
+  .channel-view--list .channel-bot .channel-bot__hint { text-align: start; }
   .channel-view--list .channel-count__unit,
   .channel-view--list .channel-bot__state,
   .channel-view--list .channel-bot .channel-label,
