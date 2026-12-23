@@ -104,7 +104,9 @@ class TestListener extends EventEmitter {
   async close() {}
 }
 
-async function connected(t: TestContext, sendMessage: (...args: unknown[]) => Promise<unknown>, members?: string[]) {
+async function connected(
+  t: TestContext, sendMessage: (...args: unknown[]) => Promise<unknown>, members?: string[], groupInfo: Record<string, unknown> = {},
+) {
   const originalURL = process.env.PERSONAL_ZALO_CHATBOT_BASE_URL;
   const originalSecret = process.env.PERSONAL_ZALO_CHATBOT_SECRET;
   process.env.PERSONAL_ZALO_CHATBOT_BASE_URL = 'http://app:8080';
@@ -116,8 +118,13 @@ async function connected(t: TestContext, sendMessage: (...args: unknown[]) => Pr
     listener, getOwnId: () => binding.accountExternalId, getUserInfo: async () => ({}),
     getAllFriends: async () => [], getAllGroups: async () => ({ gridVerMap: members ? { '30003': '1' } : {} }), sendMessage,
     getGroupInfo: async () => ({ gridInfoMap: { '30003': {
-      groupId: '30003', hasMoreMember: 0, totalMember: members?.length, memberIds: members,
+      // The shape Zalo returns in production: only memVerList names the members.
+      groupId: '30003', hasMoreMember: 0, totalMember: members?.length, memberIds: [], currentMems: [],
+      memVerList: members?.map((id) => `${id}_0`), ...groupInfo,
     } } }),
+    getGroupMembersInfo: async (ids: string[]) => ({
+      profiles: Object.fromEntries(ids.map((id) => [`${id}_0`, { displayName: `Zalo ${id}` }])),
+    }),
   }));
   const pool = new ZaloAccountPool(store);
   t.after(async () => {
@@ -259,11 +266,11 @@ test('staff notices and PNGs check the complete live roster before sending', asy
     caption: 'Confidential notice', staffMemberIds: ['20002', '40004'],
   };
   const image = { ...input, deliveryId: 'd'.repeat(64), image: png, filename: 'report.png', width: 1, height: 1 };
-  const unverified = { outcome: 'group_unverified', members: [{ id: '99999', name: '' }] };
+  const unverified = { outcome: 'group_unverified', members: [{ id: '99999', name: 'Zalo 99999' }] };
   assert.deepEqual(await pool.sendInternbotOrderDraft(account.id, input), unverified);
   assert.deepEqual(await pool.sendInternbotOrderDraft(account.id, image), unverified);
   members[2] = 'incomplete';
-  assert.equal(await pool.sendInternbotOrderDraft(account.id, image), 'roster_unavailable');
+  assert.deepEqual(await pool.sendInternbotOrderDraft(account.id, image), { outcome: 'roster_blocked', reason: 'incomplete' });
   assert.equal(send.mock.callCount(), 0);
   members.pop();
   assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'sent');
@@ -273,6 +280,40 @@ test('staff notices and PNGs check the complete live roster before sending', asy
   assert.deepEqual(await pool.sendInternbotOrderDraft(account.id, image), unverified);
   members.splice(0, 1);
   assert.equal(await pool.sendInternbotOrderDraft(account.id, image), 'group_absent');
+  assert.equal(send.mock.callCount(), 1);
+});
+
+test('a staff notice says why the group members cannot be checked', async (t) => {
+  const send = t.mock.fn(async () => ({}));
+  const members = ['10001', '20002'];
+  const groupInfo: Record<string, unknown> = { setting: { lockViewMember: 1 } };
+  const { pool, store, account } = await connected(t, send, members, groupInfo);
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+  await registerAccountRoutes(app, { store, syncService: {} as never, pool });
+  const post = async (kind: 'notice' | 'receipt') => {
+    const response = await app.inject({
+      method: 'POST', url: `/api/v1/accounts/${account.id}/staff/${kind}`, headers: { authorization: `Bearer ${secret}` },
+      payload: {
+        ...binding, groupId: '30003', deliveryId: randomBytes(32).toString('hex'), staffMemberIds: ['20002'], botChannels: {},
+        ...(kind === 'notice' ? { text: 'Test' } : { caption: 'Test', filename: 'report.png', imageBase64: png.toString('base64') }),
+      },
+    });
+    return [response.statusCode, response.body ? response.json() : undefined];
+  };
+  for (const kind of ['notice', 'receipt'] as const) {
+    groupInfo.setting = { lockViewMember: 1 };
+    assert.deepEqual(await post(kind), [503, { error: 'group_roster_unavailable', reason: 'hidden' }]);
+    groupInfo.setting = {};
+    groupInfo.hasMoreMember = 1;
+    assert.deepEqual(await post(kind), [503, { error: 'group_roster_unavailable', reason: 'incomplete' }]);
+    groupInfo.hasMoreMember = 0;
+    groupInfo.groupId = 'another';
+    assert.deepEqual(await post(kind), [503, { error: 'group_roster_unavailable', reason: 'unreadable' }]);
+    groupInfo.groupId = '30003';
+  }
+  assert.equal(send.mock.callCount(), 0);
+  assert.deepEqual(await post('notice'), [204, undefined]);
   assert.equal(send.mock.callCount(), 1);
 });
 
@@ -326,7 +367,7 @@ test('staff notices allow only bound sibling bots alongside real staff', async (
   members.push('99999');
   for (const kind of ['notice', 'receipt'] as const) {
     assert.equal(await post(kind), 409);
-    assert.deepEqual(answer, { error: 'group_members_unverified', total: 1, members: [{ id: '99999', name: '' }] });
+    assert.deepEqual(answer, { error: 'group_members_unverified', total: 1, members: [{ id: '99999', name: 'Zalo 99999' }] });
   }
   const foreign = await store.saveAccount({
     tenantId: 'other', channelId: 'foreign', accountExternalId: '99999',

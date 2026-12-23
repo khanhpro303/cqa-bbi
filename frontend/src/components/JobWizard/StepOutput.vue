@@ -123,7 +123,7 @@
       </template>
 
       <!-- Test + Status -->
-      <div class="d-flex align-center mt-3">
+      <div class="d-flex flex-wrap align-center ga-2 mt-3">
         <v-btn
           variant="outlined"
           size="small"
@@ -135,10 +135,7 @@
           <v-icon start size="small">mdi-send-check</v-icon>
           Test gửi
         </v-btn>
-        <v-chip v-if="testResult && testResult.idx === idx" :color="testResult.success ? 'success' : 'error'" size="small" variant="tonal" class="ml-2">
-          {{ testResult.message }}
-        </v-chip>
-        <div v-if="output.type === 'zalo' && !testPassed[idx] && isOutputValid(output)" class="text-caption text-warning ml-2">
+        <div v-if="output.type === 'zalo' && !testPassed[idx] && isOutputValid(output)" class="text-caption text-warning">
           Cần test gửi thành công trước khi tiếp tục
         </div>
       </div>
@@ -148,6 +145,14 @@
       <v-icon start>mdi-plus</v-icon>
       {{ $t('add_output') }}
     </v-btn>
+
+    <!-- A failure can name several accounts to link: it stays long enough to read. -->
+    <v-snackbar v-model="snackbar" :color="snackColor" :timeout="snackColor === 'error' ? 12000 : 3000">
+      {{ snackText }}
+      <template #actions>
+        <v-btn variant="text" @click="snackbar = false">Đóng</v-btn>
+      </template>
+    </v-snackbar>
   </div>
 </template>
 
@@ -345,7 +350,9 @@ function selectDelivery(output: OutputItem, idx: number, selection?: string) {
 
 const outputs = ref<OutputItem[]>([])
 const testingOutput = ref<OutputItem | null>(null)
-const testResult = ref<{ idx: number; success: boolean; message: string } | null>(null)
+const snackbar = ref(false)
+const snackText = ref('')
+const snackColor = ref('success')
 const testPassed = ref<boolean[]>([])
 const savedRouteIDs = new WeakMap<OutputItem, string>()
 const internalUpdate = ref(false)
@@ -366,7 +373,7 @@ function isOutputTestable(output: OutputItem): boolean {
 
 function resetTest(idx: number) {
   testPassed.value[idx] = false
-  if (testResult.value?.idx === idx) testResult.value = null
+  snackbar.value = false
   syncValidation()
 }
 
@@ -444,7 +451,7 @@ async function testSend(idx: number) {
   const targetTenant = tenantId.value
   const payload = outputTestPayload(output)
   testingOutput.value = output
-  testResult.value = null
+  snackbar.value = false
   let success = false
   let message: string
   try {
@@ -460,7 +467,9 @@ async function testSend(idx: number) {
   if (currentIdx < 0 || targetTenant !== tenantId.value || !isOutputTestable(output) ||
     JSON.stringify(payload) !== JSON.stringify(outputTestPayload(output))) return
 
-  testResult.value = { idx: currentIdx, success, message }
+  snackText.value = message
+  snackColor.value = success ? 'success' : 'error'
+  snackbar.value = true
   testPassed.value[currentIdx] = success
   syncValidation()
 }

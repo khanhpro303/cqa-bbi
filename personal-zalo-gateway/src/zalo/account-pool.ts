@@ -38,9 +38,12 @@ import {
   type RosterSnapshot,
 } from './roster.js';
 import {
+  readDeliveryRoster,
   readGroupMemberships,
+  readMemberNames,
   staleGroupMemberships,
   type GroupMembership,
+  type RosterBlock,
   type GroupMembershipMember,
   type GroupMembershipSnapshot,
 } from './group-memberships.js';
@@ -221,13 +224,20 @@ export type InternbotOrderDraftOutcome =
   | 'roster_unavailable'
   | 'delivery_conflict'
   | 'unknown'
-  | GroupUnverified;
+  | GroupUnverified
+  | RosterBlocked;
 
 // A staff notice held back: these live members are neither the staff the
 // backend listed nor one of the tenant's connected bots.
 export interface GroupUnverified {
   outcome: 'group_unverified';
   members: GroupMembershipMember[];
+}
+
+// A staff notice held back: who is in the group cannot be checked.
+export interface RosterBlocked {
+  outcome: 'roster_blocked';
+  reason: RosterBlock;
 }
 
 const manualReplyMemoryMs = 2 * 24 * 60 * 60_000;
@@ -1190,11 +1200,11 @@ export class ZaloAccountPool {
         }
 
         if (input.group) {
-          const snapshot = await readGroupMemberships(instance.api, input.accountExternalId, [input.recipientId], false, true);
-          const roster = snapshot.groups[0];
+          const roster = await readDeliveryRoster(instance.api, input.recipientId);
+          if (roster.status === 'unreadable') return; // Zalo may answer on the next attempt.
           const allowed = new Set([...input.group.memberIds, input.accountExternalId]);
-          if (roster?.status !== 'ready' || !roster.members || roster.members.length !== allowed.size ||
-              !roster.members.every(({ id }) => allowed.has(id)) || !input.group.memberIds.includes(input.group.mentionId)) {
+          if (roster.status !== 'ready' || roster.memberIds.length !== allowed.size ||
+              !roster.memberIds.every((id) => allowed.has(id)) || !input.group.memberIds.includes(input.group.mentionId)) {
             bindingChanged = true;
             return;
           }
@@ -1521,23 +1531,21 @@ export class ZaloAccountPool {
         let accounts: GatewayAccountRecord[] | undefined;
         if (!direct) {
           if (input.staffMemberIds) {
-            let roster: GroupMembership | undefined;
-            try {
-              roster = (await readGroupMemberships(
-                instance.api, input.accountExternalId, [input.groupId], false, true,
-              )).groups[0];
-            } catch {
-              outcome = 'roster_unavailable';
+            const roster = await readDeliveryRoster(instance.api, input.groupId);
+            if (roster.status === 'absent') {
+              outcome = 'group_absent';
               return;
             }
-            if (roster?.status !== 'ready' || !roster.members) {
-              outcome = 'roster_unavailable';
+            if (roster.status !== 'ready') {
+              logger.warn(`[zalo:${accountId}] staff notice held back: member list of group ${input.groupId} is ${roster.status}` +
+                ` (listed ${roster.listed ?? '?'} of ${roster.total ?? '?'})`);
+              outcome = { outcome: 'roster_blocked', reason: roster.status };
               return;
             }
             const staff = new Set(input.staffMemberIds);
             // A bot also present on the whitelist cannot stand in for a staff recipient.
             for (const uid of input.botChannels?.values() ?? []) staff.delete(uid);
-            const memberIds = roster.members.map(({ id }) => id);
+            const { memberIds } = roster;
             if (!memberIds.includes(input.accountExternalId)) {
               outcome = 'group_absent';
               return;
@@ -1557,7 +1565,8 @@ export class ZaloAccountPool {
               }
             }
             if (unknown.size) {
-              outcome = { outcome: 'group_unverified', members: roster.members.filter(({ id }) => unknown.has(id)) };
+              logger.warn(`[zalo:${accountId}] staff notice held back: ${unknown.size} of ${memberIds.length} accounts in group ${input.groupId} are not verified`);
+              outcome = { outcome: 'group_unverified', members: await readMemberNames(instance.api, [...unknown]) };
               return;
             }
             if (!memberIds.some((id) => staff.has(id))) {
