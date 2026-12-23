@@ -18,8 +18,8 @@ export interface ProvinceShape {
   hue: number
 }
 
-type Point = [x: number, y: number]
-interface Box { x0: number; y0: number; x1: number; y1: number }
+export type Point = [x: number, y: number]
+export interface Box { x0: number; y0: number; x1: number; y1: number }
 
 export const SHAPE_SIZE = 100
 /** Stroke width of the islet dots, so a lone island still shows on a small tile. */
@@ -36,7 +36,7 @@ const TOLERANCE = 0.45
 // are close, far apart in color.
 const GOLDEN_ANGLE = 137.508
 
-function boxOf(points: Point[]): Box {
+export function boxOf(points: Point[]): Box {
   const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }
   for (const [x, y] of points) {
     box.x0 = Math.min(box.x0, x)
@@ -55,8 +55,8 @@ function gapBetween(a: Box, b: Box) {
   return Math.hypot(Math.max(a.x0 - b.x1, b.x0 - a.x1, 0), Math.max(a.y0 - b.y1, b.y0 - a.y1, 0))
 }
 
-/** Douglas–Peucker: drops the points a tile this size cannot show. */
-function simplify(points: Point[], tolerance: number): Point[] {
+/** Douglas–Peucker: drops the points a picture this size cannot show. */
+export function simplify(points: Point[], tolerance: number): Point[] {
   const keep = new Uint8Array(points.length)
   keep[0] = keep[points.length - 1] = 1
   const spans: [number, number][] = [[0, points.length - 1]]
@@ -86,7 +86,7 @@ function simplify(points: Point[], tolerance: number): Point[] {
   return points.filter((_, i) => keep[i])
 }
 
-function outlinesOf(geometry: Geometry): Position[][] {
+export function outlinesOf(geometry: Geometry): Position[][] {
   if (geometry.type === 'Polygon') return geometry.coordinates.slice(0, 1)
   if (geometry.type === 'MultiPolygon') return geometry.coordinates.flatMap(polygon => polygon.slice(0, 1))
   return []
@@ -151,15 +151,15 @@ function drawProvince(geometry: Geometry) {
   return { land, islets: dots.map(dot => `M${pair(dot)}h0`).join('') }
 }
 
-export function buildProvinceShapes(map: FeatureCollection<Geometry, ProvinceProperties>): ProvinceShape[] {
+/** The provinces in code order, each with its color: the same one on every picture. */
+export function colorProvinces(map: FeatureCollection<Geometry, ProvinceProperties>) {
   return [...map.features]
     .sort((a, b) => a.properties.code.localeCompare(b.properties.code))
-    .map(({ properties, geometry }, index) => ({
-      code: properties.code,
-      name: properties.name,
-      hue: Math.round((index * GOLDEN_ANGLE) % 360),
-      ...drawProvince(geometry),
-    }))
+    .map(({ properties, geometry }, index) => ({ ...properties, geometry, hue: Math.round((index * GOLDEN_ANGLE) % 360) }))
+}
+
+export function buildProvinceShapes(map: FeatureCollection<Geometry, ProvinceProperties>): ProvinceShape[] {
+  return colorProvinces(map).map(({ code, name, hue, geometry }) => ({ code, name, hue, ...drawProvince(geometry) }))
 }
 
 // By code, and by name without marks: sources spell "Thanh Hóa" and "Thanh Hoá".

@@ -1,10 +1,14 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
 import ProvinceShape from '../geo/ProvinceShape.vue'
-import { searchRows, tallyProvinces, toRow, type CustomerRow, type LinkStatus } from './cloudifyCustomers'
+import { readLocalStorage, writeLocalStorage } from '../../utils/storage'
+import { linkStatuses, searchRows, tallyProvinces, toRow, type CustomerRow, type LinkStatus } from './cloudifyCustomers'
+
+// Only those who open the map download it.
+const CloudifyMap = defineAsyncComponent(() => import('./CloudifyMap.vue'))
 
 const props = defineProps<{ tenantId: string; canEdit: boolean }>()
 const emit = defineEmits<{ qr: [customer: CustomerRow]; assigned: []; notify: [text: string, color: string] }>()
@@ -12,13 +16,17 @@ const { t } = useI18n()
 
 const pageSize = 10
 // One, two or three even rows of tiles, whatever the width: 6 = 6×1 = 3×2 = 2×3.
-const provinceSlots = 6
+const tilesPerPage = 6
 const statusLooks: { value: LinkStatus | 'all'; icon: string }[] = [
   { value: 'all', icon: 'mdi-account-multiple-outline' },
-  { value: 'linked', icon: 'mdi-link-variant' },
-  { value: 'pending_qr', icon: 'mdi-qrcode-scan' },
-  { value: 'unconfigured', icon: 'mdi-cellphone-off' },
+  ...linkStatuses,
 ]
+const views = [
+  { value: 'list', icon: 'mdi-format-list-bulleted' },
+  { value: 'map', icon: 'mdi-map-outline' },
+] as const
+type ViewName = typeof views[number]['value']
+const viewKey = 'cqa_cloudify_view'
 
 const rows = shallowRef<CustomerRow[]>([])
 const loading = ref(false)
@@ -27,7 +35,8 @@ const search = ref<string | null>('')
 const status = ref<LinkStatus | 'all'>('all')
 // null: every province; '': the customers whose address names none.
 const province = ref<string | null>(null)
-const allProvinces = ref(false)
+const provincePage = ref(1)
+const chosenView = ref<ViewName>(readLocalStorage(viewKey) === 'map' ? 'map' : 'list')
 const page = ref(1)
 
 const searched = computed(() => searchRows(rows.value, search.value))
@@ -41,17 +50,26 @@ const statuses = computed(() => {
     ...look, count: look.value === 'all' ? pool.length : pool.filter(row => row.status === look.value).length,
   }))
 })
-const provinces = computed(() => tallyProvinces(rows.value, searched.value.filter(inStatus)))
+const provinces = computed(() => tallyProvinces(rows.value, searched.value, status.value))
 const provinceCount = computed(() => provinces.value.filter(item => item.key).length)
-const foldable = computed(() => provinces.value.length > provinceSlots)
-const shownProvinces = computed(() => {
-  if (!foldable.value || allProvinces.value) return provinces.value
-  // The last slot is the "show all" tile; a chosen province never hides.
-  const first = provinces.value.slice(0, provinceSlots - 1)
-  const chosen = provinces.value.find(item => item.key === province.value)
-  return chosen && !first.includes(chosen) ? [...first.slice(0, -1), chosen] : first
-})
-const hiddenProvinces = computed(() => provinces.value.filter(item => !shownProvinces.value.includes(item)))
+// Without a known province there is nothing to put on a map.
+const view = computed(() => provinceCount.value ? chosenView.value : 'list')
+const provincePages = computed(() => Math.max(1, Math.ceil(provinces.value.length / tilesPerPage)))
+const shownProvinces = computed(() => provinces.value.slice((provincePage.value - 1) * tilesPerPage, provincePage.value * tilesPerPage))
+// Said on the button too: its tile may be on another page.
+const chosenProvince = computed(() => provinces.value.find(item => item.key === province.value)?.name || t('crm_cloudify_province_unknown'))
+const turn = ref<'next' | 'prev'>('next')
+
+function showProvinces(target: number) {
+  const next = Math.min(provincePages.value, Math.max(1, target))
+  if (next === provincePage.value) return
+  turn.value = next > provincePage.value ? 'next' : 'prev'
+  provincePage.value = next
+}
+function show(name: ViewName) {
+  chosenView.value = name
+  writeLocalStorage(viewKey, name)
+}
 
 const filtered = computed(() => !!search.value?.trim() || status.value !== 'all' || province.value !== null)
 const pageCount = computed(() => Math.max(1, Math.ceil(matches.value.length / pageSize)))
@@ -66,6 +84,11 @@ watch([search, status, province], () => { page.value = 1 })
 watch(pageCount, count => { if (page.value > count) page.value = count })
 watch(provinces, list => {
   if (province.value !== null && !list.some(item => item.key === province.value)) province.value = null
+  showProvinces(provincePage.value)
+})
+// Chosen on the map, or anywhere else: the tiles open at it.
+watch(province, key => {
+  if (key !== null) showProvinces(Math.floor(provinces.value.findIndex(item => item.key === key) / tilesPerPage) + 1)
 })
 
 let request = 0
@@ -99,6 +122,7 @@ function clearFilters() {
 }
 
 const placeOf = (row: CustomerRow) => [row.province, row.region].filter(Boolean).join(' · ')
+const iconOf = (row: CustomerRow) => linkStatuses.find(look => look.value === row.status)!.icon
 const labelOf = (row: { name: string; customer_code: string }) => row.name || row.customer_code
 
 const assigning = ref<CustomerRow | null>(null)
@@ -159,48 +183,56 @@ async function saveAssign() {
     <div class="tools">
       <v-text-field v-model="search" data-testid="cloudify-search" prepend-inner-icon="mdi-magnify" clearable single-line
         hide-details density="compact" :placeholder="t('crm_cloudify_search')" :aria-label="t('crm_cloudify_search')" />
+      <v-btn-toggle v-if="provinceCount" :model-value="view" mandatory density="compact" variant="outlined" color="primary" divided class="views"
+        :aria-label="t('crm_cloudify_view')" @update:model-value="show">
+        <v-btn v-for="item in views" :key="item.value" :value="item.value" :prepend-icon="item.icon" class="text-none"
+          :title="t(`crm_cloudify_view_${item.value}`)" :data-testid="`cloudify-view-${item.value}`">
+          <span class="view-name">{{ t(`crm_cloudify_view_${item.value}`) }}</span>
+        </v-btn>
+      </v-btn-toggle>
       <v-btn variant="outlined" prepend-icon="mdi-refresh" class="refresh text-none" data-testid="cloudify-refresh"
         :loading="loading" @click="load">
         {{ t('crm_cloudify_refresh') }}
       </v-btn>
     </div>
 
-    <section v-if="provinceCount" class="provinces" aria-labelledby="cloudify-provinces-title">
+    <CloudifyMap v-if="view === 'map'" v-model:selected="province" :provinces="provinces" :customers="matches"
+      @list="show('list')" @clear="clearFilters" />
+
+    <section v-if="provinceCount && view === 'list'" class="provinces" aria-labelledby="cloudify-provinces-title">
       <header class="provinces-head">
         <h2 id="cloudify-provinces-title">{{ t('crm_cloudify_provinces') }}</h2>
         <p>{{ t('crm_cloudify_provinces_hint') }}</p>
         <v-btn v-if="province !== null" size="small" variant="text" class="text-none" prepend-icon="mdi-close"
           data-testid="cloudify-province-clear" @click="province = null">
-          {{ t('crm_cloudify_province_clear') }}
+          {{ t('crm_cloudify_province_clear', { name: chosenProvince }) }}
         </v-btn>
+        <div v-if="provincePages > 1" class="turner" role="group" :aria-label="t('crm_cloudify_provinces_total', { count: provinceCount })">
+          <v-btn icon="mdi-chevron-left" size="small" density="comfortable" variant="text" data-testid="cloudify-provinces-prev"
+            :disabled="provincePage === 1" :aria-label="t('crm_cloudify_provinces_prev')" @click="showProvinces(provincePage - 1)" />
+          <span role="status">{{ provincePage }}/{{ provincePages }}</span>
+          <v-btn icon="mdi-chevron-right" size="small" density="comfortable" variant="text" data-testid="cloudify-provinces-next"
+            :disabled="provincePage === provincePages" :aria-label="t('crm_cloudify_provinces_next')" @click="showProvinces(provincePage + 1)" />
+        </div>
       </header>
-      <TransitionGroup id="cloudify-provinces" tag="div" name="tile" class="tiles" role="group" aria-labelledby="cloudify-provinces-title">
-        <button v-for="item in shownProvinces" :key="item.key || 'unknown'" type="button" class="tile"
-          :class="{ 'is-empty': !item.count }" :aria-pressed="province === item.key"
-          :data-testid="`cloudify-province-${item.key || 'unknown'}`" @click="province = province === item.key ? null : item.key">
-          <ProvinceShape :code="item.code" :name="item.name" />
-          <span class="tile-text">
-            <span class="tile-name">{{ item.name || t('crm_cloudify_province_unknown') }}</span>
-            <span class="tile-count">{{ t('crm_cloudify_province_count', { count: item.count.toLocaleString('vi') }) }}</span>
-          </span>
-        </button>
-        <button v-if="foldable" key="toggle" type="button" class="tile toggle" data-testid="cloudify-provinces-toggle"
-          :aria-expanded="allProvinces" aria-controls="cloudify-provinces" @click="allProvinces = !allProvinces">
-          <span class="stack" aria-hidden="true">
-            <v-icon v-if="allProvinces" size="22">mdi-chevron-up</v-icon>
-            <template v-else>
-              <ProvinceShape v-for="item in hiddenProvinces.slice(0, 2)" :key="item.key" :code="item.code" :name="item.name" />
-            </template>
-          </span>
-          <span class="tile-text">
-            <span class="tile-name">{{ t(allProvinces ? 'crm_cloudify_provinces_less' : 'crm_cloudify_provinces_all') }}</span>
-            <span class="tile-count">{{ t('crm_cloudify_provinces_total', { count: provinceCount }) }}</span>
-          </span>
-        </button>
-      </TransitionGroup>
+      <!-- Always one page of tiles, so the customers below never move. -->
+      <Transition :name="`turn-${turn}`" mode="out-in">
+        <div :key="provincePage" v-touch="{ left: () => showProvinces(provincePage + 1), right: () => showProvinces(provincePage - 1) }"
+          class="tiles" role="group" aria-labelledby="cloudify-provinces-title">
+          <button v-for="item in shownProvinces" :key="item.key || 'unknown'" type="button" class="tile"
+            :class="{ 'is-empty': !item.count }" :aria-pressed="province === item.key"
+            :data-testid="`cloudify-province-${item.key || 'unknown'}`" @click="province = province === item.key ? null : item.key">
+            <ProvinceShape :code="item.code" :name="item.name" />
+            <span class="tile-text">
+              <span class="tile-name">{{ item.name || t('crm_cloudify_province_unknown') }}</span>
+              <span class="tile-count">{{ t('crm_cloudify_province_count', { count: item.count.toLocaleString('vi') }) }}</span>
+            </span>
+          </button>
+        </div>
+      </Transition>
     </section>
 
-    <div class="list" :class="{ 'is-readonly': !canEdit }" :aria-busy="loading">
+    <div v-if="view === 'list'" class="list" :class="{ 'is-readonly': !canEdit }" :aria-busy="loading">
       <div v-if="shown.length" class="row captions" aria-hidden="true">
         <span class="who">{{ t('crm_cloudify_col_customer') }}</span>
         <span class="address">{{ t('crm_cloudify_col_address') }}</span>
@@ -227,7 +259,7 @@ async function saveAssign() {
           <div class="link">
             <span class="badge" :class="`is-${row.status}`">
               <IdentityAvatar v-if="row.status === 'linked'" customer :name="row.name" :src="row.avatar" size="24" />
-              <v-icon v-else size="16" aria-hidden="true">{{ row.status === 'pending_qr' ? 'mdi-qrcode-scan' : 'mdi-cellphone-off' }}</v-icon>
+              <v-icon v-else size="16" aria-hidden="true">{{ iconOf(row) }}</v-icon>
               {{ t(`crm_cloudify_status_${row.status}`) }}
             </span>
             <span v-if="row.verify_token" class="verify">
@@ -258,7 +290,7 @@ async function saveAssign() {
       </div>
     </div>
 
-    <footer v-if="matches.length" class="foot">
+    <footer v-if="view === 'list' && matches.length" class="foot">
       <span role="status">{{ t('crm_cloudify_range', range) }}</span>
       <v-pagination v-if="pageCount > 1" v-model="page" :length="pageCount" :total-visible="5" density="compact" size="small"
         active-color="primary" />
@@ -330,6 +362,9 @@ async function saveAssign() {
 .tools :deep(.v-field) { border-radius: 10px; font-size: .875rem; }
 .tools :deep(input::placeholder) { opacity: .7; }
 .refresh { height: 40px; letter-spacing: normal; }
+.views { flex: none; height: 40px; }
+.views .v-btn { letter-spacing: normal; }
+.views, .views .v-btn { border-color: rgba(var(--v-theme-on-surface), .16); }
 /* Quiet until needed: one strong button per row would shout over the customers. */
 .refresh, .action { border-color: rgba(var(--v-theme-on-surface), .16); }
 li.row:hover .action, .action:focus-visible { color: rgb(var(--v-theme-primary)); border-color: rgba(var(--v-theme-primary), .45); }
@@ -338,7 +373,9 @@ li.row:hover .action, .action:focus-visible { color: rgb(var(--v-theme-primary))
 .provinces-head { display: flex; align-items: center; gap: 2px 10px; flex-wrap: wrap; min-height: 28px; margin-bottom: 8px; }
 .provinces-head h2 { margin: 0; font-size: .875rem; font-weight: 650; line-height: 1.4; }
 .provinces-head p { flex: 1; min-width: 0; margin: 0; font-size: .8125rem; color: var(--cqa-muted); }
-.tiles { display: grid; gap: 10px; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.turner { display: flex; align-items: center; margin-inline-end: -6px; font-size: .8125rem; color: var(--cqa-muted); font-variant-numeric: tabular-nums; }
+/* A short last page keeps the height of a full one. */
+.tiles { --rows: 1; display: grid; gap: 10px; grid-template: repeat(var(--rows), minmax(56px, auto)) / repeat(calc(6 / var(--rows)), minmax(0, 1fr)); }
 .tile {
   display: flex; align-items: center; gap: 9px; min-width: 0; padding: 7px 8px 7px 7px;
   border: 1px solid var(--cqa-line); border-radius: var(--cqa-radius-inner);
@@ -352,10 +389,6 @@ li.row:hover .action, .action:focus-visible { color: rgb(var(--v-theme-primary))
 .tile-text { flex: 1; min-width: 0; }
 .tile-name { display: block; font-size: .8125rem; font-weight: 600; line-height: 1.35; overflow-wrap: break-word; }
 .tile-count { display: block; font-size: .75rem; line-height: 1.4; color: var(--cqa-muted); font-variant-numeric: tabular-nums; }
-.toggle { border-style: dashed; }
-.stack { display: flex; align-items: center; justify-content: center; flex: none; min-width: 40px; height: 40px; }
-.stack .province-shape { --shape-size: 30px; box-shadow: 0 0 0 2px rgb(var(--v-theme-surface)); }
-.stack .province-shape + .province-shape { margin-inline-start: -18px; }
 
 .status:focus-visible, .tile:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
 
@@ -420,13 +453,13 @@ li .phones, li .link { display: flex; flex-direction: column; align-items: flex-
 .customer-enter-from { opacity: 0; transform: translateY(8px); }
 /* The old page goes at once: two pages at a time would stretch the card. */
 .customer-leave-active { display: none; }
-.tile-enter-active { transition: opacity .24s ease, transform .24s cubic-bezier(.2, .8, .2, 1); }
-.tile-enter-from { opacity: 0; transform: scale(.94); }
-.tile-leave-active { display: none; }
-.tile-move { transition: transform .28s cubic-bezier(.2, .8, .2, 1); }
+.turn-next-enter-active, .turn-prev-enter-active { transition: opacity .2s ease, transform .26s cubic-bezier(.2, .8, .2, 1); }
+.turn-next-leave-active, .turn-prev-leave-active { transition: opacity .1s ease, transform .1s ease; }
+.turn-next-enter-from, .turn-prev-leave-to { opacity: 0; transform: translateX(28px); }
+.turn-prev-enter-from, .turn-next-leave-to { opacity: 0; transform: translateX(-28px); }
 
 @container customers (max-width: 860px) {
-  .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tiles { --rows: 2; }
   .captions { display: none; }
   .row, .is-readonly .row {
     gap: 6px 14px; grid-template-columns: 52px minmax(0, 1.3fr) minmax(0, 1fr) auto;
@@ -445,10 +478,13 @@ li .phones, li .link { display: flex; flex-direction: column; align-items: flex-
   .tools { padding: 14px; gap: 8px; }
   .refresh { min-width: 40px; padding: 0; font-size: 0; }
   .refresh :deep(.v-btn__prepend) { margin: 0; font-size: 1.125rem; }
+  .views .v-btn { min-width: 40px; padding: 0; }
+  .views :deep(.v-btn__prepend) { margin: 0; font-size: 1.125rem; }
+  .view-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .provinces { padding: 0 14px 14px; }
   .provinces-head p { order: 1; flex-basis: 100%; }
   .provinces-head h2 { flex: 1; }
-  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .tiles { --rows: 3; gap: 8px; }
   .row, .is-readonly .row {
     gap: 8px 12px; padding: 14px; grid-template-columns: 48px minmax(0, 1fr) auto;
     grid-template-areas: 'shape who action' 'address address address' 'contact contact contact';

@@ -28,8 +28,13 @@
 .v-theme--light {
   --cqa-tint: #f6f7f9;
   --cqa-muted: #647084;
+  /* Provinces: lightness and chroma of a land color. The hue is the province's own. */
+  --cqa-land: 0.63 0.145;
+  --cqa-land-empty: 0.905 0.008;
 }
 .v-theme--dark {
+  --cqa-land: 0.74 0.125;
+  --cqa-land-empty: 0.37 0.012;
   --cqa-shadow-float: 0 1px 2px rgba(0, 0, 0, 0.3), 0 14px 36px -14px rgba(0, 0, 0, 0.65);
 }
 
