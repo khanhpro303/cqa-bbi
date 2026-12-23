@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -284,5 +285,128 @@ func TestSePayPersonalGroupMySQL(t *testing.T) {
 	must(db.DB.Model(&approval).Update("present", false).Error)
 	if dest.Notifier.Send(ctx, "", "revoked") == nil || notifications.ValidateZaloOutputs(ctx, tenant, string(raw)) == nil || len(posts) != 0 {
 		t.Fatal("revoked approval still usable")
+	}
+}
+
+// One employee has a different Zalo ID on the OA and on the personal account.
+// A job that notifies a group on each must keep the two paths apart: the OA
+// sends through the OA API to its CRM group, the personal account through the
+// gateway with the IDs that account knows, and one failing leaves the other alone.
+func TestSePayNoticeKeepsOAAndPersonalZaloApartMySQL(t *testing.T) {
+	tenant, _, _ := setupSePayMySQL(t)
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := strings.Repeat("x", 32)
+	for _, name := range []string{"JWT_SECRET", "ENCRYPTION_KEY", "PERSONAL_ZALO_GATEWAY_ADMIN_SECRET", "DB_PASSWORD"} {
+		t.Setenv(name, key)
+	}
+	t.Setenv("PERSONAL_ZALO_GATEWAY_BASE_URL", "http://zalo-gateway.test")
+
+	secret, err := pkg.Encrypt([]byte(`{"app_id":"app","access_token":"oa-token","refresh_token":"oa-refresh","oa_id":"810001"}`), key)
+	must(err)
+	oa := models.Channel{ID: pkg.NewUUID(), TenantID: tenant, Name: "OA", ChannelType: "zalo_oa", ExternalID: "810001", IsActive: true, CredentialsEncrypted: secret, Metadata: "{}"}
+	personal := models.Channel{ID: pkg.NewUUID(), TenantID: tenant, Name: "Cá nhân", ChannelType: "personal_zalo_import", ExternalID: "710001", IsActive: true,
+		CredentialsEncrypted: []byte("fixture"), Metadata: `{"personal_zalo_alert_confirmed_groups":["710101"]}`}
+	must(db.DB.Create(&oa).Error)
+	must(db.DB.Create(&personal).Error)
+	oaGroup := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: oa.ID, Name: "Nhóm OA", ZaloGroupID: "810101"}
+	must(db.DB.Create(&oaGroup).Error)
+	must(db.DB.Create(&models.PersonalZaloThreadApproval{ChannelID: personal.ID, AccountExternalID: personal.ExternalID, ThreadType: "group", ThreadID: "710101",
+		DisplayName: "Nhóm cá nhân", Status: "approved", Present: true, FirstSeenAt: time.Now()}).Error)
+	employee := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: oa.ID, ZaloUserID: "810201", Name: "Nhân viên", Status: "active"}
+	must(db.DB.Create(&employee).Error)
+	peer, verified := "710201", time.Now()
+	must(db.DB.Create(&models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: personal.ID, AccountExternalID: personal.ExternalID,
+		Kind: "staff", TargetID: employee.ID, SenderID: &peer, VerifiedAt: &verified, ExpiresAt: time.Now().Add(time.Hour)}).Error)
+	t.Cleanup(func() {
+		db.DB.Where("tenant_id = ?", tenant).Delete(&models.PersonalZaloIdentityLink{})
+		db.DB.Where("tenant_id = ?", tenant).Delete(&models.ZaloWhitelist{})
+		db.DB.Where("channel_id = ?", personal.ID).Delete(&models.PersonalZaloThreadApproval{})
+		db.DB.Unscoped().Where("tenant_id = ?", tenant).Delete(&models.CRMGroup{})
+		db.DB.Where("tenant_id = ?", tenant).Delete(&models.Channel{})
+	})
+
+	var viaOA, viaGateway []string
+	oaReply, gatewayStatus, gatewayReply := `{"error":0,"data":{"message_id":"m1"}}`, http.StatusNoContent, ""
+	previous := http.DefaultTransport
+	http.DefaultTransport = warehouseFixtureTransport(func(req *http.Request) (*http.Response, error) {
+		var body string
+		if req.Body != nil {
+			raw, _ := io.ReadAll(req.Body)
+			body = string(raw)
+		}
+		status, reply := http.StatusOK, ""
+		switch {
+		case req.URL.Host == "openapi.zalo.me":
+			if token := req.Header["access_token"]; !slices.Equal(token, []string{"oa-token"}) {
+				t.Errorf("OA request without the OA token: %s", req.URL)
+			}
+			viaOA = append(viaOA, req.URL.Path+" "+body)
+			reply = oaReply
+		case req.URL.Host == "zalo-gateway.test" && req.Method == http.MethodGet:
+			reply = fmt.Sprintf(`{"accounts":[{"id":"bound","tenantId":"%s","channelId":"%s","accountExternalId":"710001","zaloUid":"710001","status":"connected"}]}`, tenant, personal.ID)
+		case req.URL.Host == "zalo-gateway.test":
+			viaGateway = append(viaGateway, req.URL.Path+" "+body)
+			status, reply = gatewayStatus, gatewayReply
+		default:
+			t.Errorf("unexpected request %s", req.URL)
+		}
+		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(reply)), Request: req}, nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = previous })
+
+	toOA := notifications.OutputConfig{Type: "zalo", ChannelID: oa.ID, GroupID: oaGroup.ID}
+	toPersonal := notifications.OutputConfig{Type: "zalo", ChannelID: personal.ID, GroupID: "710101"}
+	job := createSePayJob(t, tenant, "both", sepay.DefaultConfig())
+	outputs, _ := json.Marshal([]notifications.OutputConfig{toOA, toPersonal})
+	must(notifications.ValidateZaloOutputs(ctx, tenant, string(outputs)))
+	job.Outputs = string(outputs)
+	must(db.DB.Model(&job).Update("outputs", job.Outputs).Error)
+	d := jobevents.NewDispatcher(db.DB)
+	d.Send = jobevents.DefaultSender
+	event := sepay.Event(models.SePayTransaction{ID: pkg.NewUUID(), TenantID: tenant, SePayID: 910001, TransactionDate: time.Now(), TransferAmount: 200000, TransferType: sepay.DirectionIn})
+	send := func(wantSent int) jobevents.Outcome {
+		t.Helper()
+		viaOA, viaGateway = nil, nil
+		result := d.SendTest(ctx, job, event)
+		if result.Sent != wantSent || len(viaOA) != 1 || len(viaGateway) != 1 {
+			t.Fatalf("outcome %+v, OA %q, gateway %q", result, viaOA, viaGateway)
+		}
+		return result
+	}
+
+	send(2)
+	if !strings.Contains(viaOA[0], `"group_id":"810101"`) || strings.Contains(viaOA[0], "710101") || strings.Contains(viaOA[0], "710201") {
+		t.Fatalf("OA request = %s", viaOA[0])
+	}
+	if !strings.HasPrefix(viaGateway[0], "/api/v1/accounts/bound/staff/notice ") || !strings.Contains(viaGateway[0], `"groupId":"710101"`) ||
+		!strings.Contains(viaGateway[0], `"staffMemberIds":["710201"]`) {
+		t.Fatalf("gateway request = %s", viaGateway[0])
+	}
+
+	gatewayStatus, gatewayReply = http.StatusServiceUnavailable, `{"error":"group_roster_unavailable","reason":"hidden"}`
+	if result := send(1); len(result.Errors) != 1 || !strings.Contains(result.Errors[0], personal.Name) {
+		t.Fatalf("personal account failure: %+v", result)
+	}
+	gatewayStatus, gatewayReply = http.StatusNoContent, ""
+	oaReply = `{"error":-230,"message":"fixture"}`
+	if result := send(1); len(result.Errors) != 1 || strings.Contains(result.Errors[0], personal.Name) {
+		t.Fatalf("OA failure: %+v", result)
+	}
+
+	// Neither account accepts the other's group.
+	for _, crossed := range []notifications.OutputConfig{
+		{Type: "zalo", ChannelID: oa.ID, GroupID: "710101"},
+		{Type: "zalo", ChannelID: personal.ID, GroupID: oaGroup.ID},
+		{Type: "zalo", ChannelID: personal.ID, GroupID: oaGroup.ZaloGroupID},
+	} {
+		if _, err := notifications.ResolveDestination(ctx, tenant, crossed); err == nil {
+			t.Fatalf("accepted a group of the other account: %+v", crossed)
+		}
 	}
 }

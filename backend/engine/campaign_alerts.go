@@ -14,6 +14,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/notifications"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 )
 
 // campaignAlertDedupeWindow caps how often the scheduler path sends a failure
@@ -213,7 +214,7 @@ func (b *campaignBroadcast) notifyFailures(ctx context.Context, failedRuns []mod
 		status, detail := "sent", ""
 		if sendErr != nil {
 			status, detail = "failed", sendErr.Error()
-			log.Printf("[campaign-alert] campaign %s alert send failed: %v", b.campaign.ID, sendErr)
+			log.Printf("[campaign-alert] campaign %s alert send failed: %s", b.campaign.ID, personalzaloalerts.LogReason(sendErr))
 		}
 		recordCampaignAlertLog(b.tenantID, b.campaign.ID, b.channel.ChannelType, groupID, b.campaign.Name, msg, status, detail)
 	}
@@ -231,7 +232,7 @@ func (b *campaignBroadcast) notifyFailures(ctx context.Context, failedRuns []mod
 		status, errMsg := "sent", ""
 		if sErr := destination.Notifier.Send(ctx, subject, body); sErr != nil {
 			status, errMsg = "failed", sErr.Error()
-			log.Printf("[campaign-alert] campaign %s %s alert send failed: %v", b.campaign.ID, out.Type, sErr)
+			log.Printf("[campaign-alert] campaign %s %s alert send failed: %s", b.campaign.ID, out.Type, personalzaloalerts.LogReason(sErr))
 		}
 		recordCampaignAlertLog(b.tenantID, b.campaign.ID, out.Type, destination.Recipient, subject, body, status, errMsg)
 	}

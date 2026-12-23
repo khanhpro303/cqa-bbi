@@ -12,6 +12,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/tenantpath"
 )
@@ -121,7 +122,7 @@ func (d *Dispatcher) SendJobResults(ctx context.Context, job models.Job, run mod
 		if sendErr != nil {
 			status = "failed"
 			errMsg = sendErr.Error()
-			log.Printf("[dispatcher] send failed for %s: %v", output.Type, sendErr)
+			log.Printf("[dispatcher] send failed for %s: %s", output.Type, personalzaloalerts.LogReason(sendErr))
 		}
 
 		d.writeNotificationLog(job, run.ID, OutputChannelType(ctx, job.TenantID, output), destination.Recipient, subject, body, status, errMsg)
@@ -172,7 +173,7 @@ func (d *Dispatcher) SendJobError(ctx context.Context, job models.Job, run model
 		status, errMsg := "sent", ""
 		if sendErr != nil {
 			status, errMsg = "failed", sendErr.Error()
-			log.Printf("[dispatcher] error-alert send failed for %s: %v", output.Type, sendErr)
+			log.Printf("[dispatcher] error-alert send failed for %s: %s", output.Type, personalzaloalerts.LogReason(sendErr))
 		}
 		d.writeNotificationLog(job, run.ID, OutputChannelType(ctx, job.TenantID, output), destination.Recipient, subject, body, status, errMsg)
 	}

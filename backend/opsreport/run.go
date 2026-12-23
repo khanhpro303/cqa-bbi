@@ -12,6 +12,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/notifications"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/tenantpath"
 )
@@ -187,7 +188,7 @@ func DeliverToOutputs(ctx context.Context, job models.Job, runID string, r *Repo
 					}
 					if len(chart) > 0 {
 						if err := img.SendImage(ctx, chart, "bao-cao-messenger-"+r.Date+".png"); err != nil {
-							log.Printf("[opsreport] sending the Messenger chart for report %s failed: %v", reportID, err)
+							log.Printf("[opsreport] sending the Messenger chart for report %s failed: %s", reportID, personalzaloalerts.LogReason(err))
 						}
 					}
 				}

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -24,7 +25,7 @@ import (
 
 // ErrUnconfirmed means the gateway may have sent the notice. Do not send a
 // substitute notice with a different key or to another destination.
-var ErrUnconfirmed = errors.New("personal Zalo group notice delivery unconfirmed")
+var ErrUnconfirmed = errors.New("chưa xác nhận được tin đã vào Zalo hay chưa, hãy xem trong Zalo trước khi gửi lại")
 
 const (
 	maxGroupNoticeRunes = 4000
@@ -98,7 +99,12 @@ func sendStaffImage(ctx context.Context, cfg *config.Config, channel models.Chan
 	return sendStaffPart(ctx, cfg, channel, recipient, isGroup, deliveryKey, "receipt", groupNotice{Filename: filename, ImageBase64: base64.StdEncoding.EncodeToString(png), Caption: caption}, verifyRoster)
 }
 
-func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, kind string, part groupNotice, verifyRoster bool) error {
+func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, kind string, part groupNotice, verifyRoster bool) (sendErr error) {
+	defer func() {
+		if sendErr != nil {
+			log.Printf("[personal-zalo] %s not sent: channel=%s recipient=%s: %s", kind, channel.ID, recipient, LogReason(sendErr))
+		}
+	}()
 	if channel.ChannelType != "personal_zalo_import" || !channel.IsActive || channel.TenantID == "" || channel.ID == "" ||
 		!zaloNoticeID.MatchString(channel.ExternalID) || !zaloNoticeID.MatchString(recipient) || recipient == channel.ExternalID || strings.TrimSpace(deliveryKey) == "" {
 		return errors.New("invalid personal Zalo staff destination")
@@ -133,7 +139,7 @@ func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Chann
 	}
 	accountID, err := findNoticeAccount(ctx, baseURL, secret, channel)
 	if err != nil {
-		return err
+		return onChannel(channel, err)
 	}
 
 	// Retain the existing group text key to deduplicate retries across upgrades.
@@ -182,14 +188,79 @@ func (e *UnverifiedMembersError) Error() string {
 	return fmt.Sprintf("nhóm có %d tài khoản chưa xác minh là nhân viên%s nên thông báo nội bộ chưa được gửi. Liên kết các tài khoản này với nhân viên trong phần cài đặt kênh, hoặc đưa họ ra khỏi nhóm", e.Total, list)
 }
 
+// GatewayRefusal is a notice the gateway did not send, for a reason a person
+// can act on. Code and Reason are the gateway's, for logs and support.
+type GatewayRefusal struct {
+	Status       int
+	Code, Reason string
+}
+
+func (e *GatewayRefusal) Error() string {
+	text := gatewayRefusals[e.Code]
+	if reason := gatewayRosterReasons[e.Reason]; reason != "" && text == rosterUnreadable {
+		text = reason
+	}
+	if text == "" {
+		text = "cổng Zalo cá nhân từ chối gửi tin"
+	}
+	return text + " (" + e.ref() + ")"
+}
+
+func (e *GatewayRefusal) ref() string {
+	ref := fmt.Sprintf("mã %d", e.Status)
+	for _, part := range []string{e.Code, e.Reason} {
+		if part != "" {
+			ref += " " + part
+		}
+	}
+	return ref
+}
+
+var gatewayRefusals = map[string]string{
+	"account_not_connected":         errAccountDisconnected.Error(),
+	"account_not_found":             errAccountDisconnected.Error(),
+	"account_binding_mismatch":      errAccountDisconnected.Error(),
+	"group_unavailable":             groupWithoutStaff,
+	"supervisor_group_unavailable":  groupWithoutStaff,
+	"group_roster_unavailable":      rosterUnreadable,
+	"supervisor_roster_unavailable": rosterUnreadable,
+
+	"order_notice_transport_unavailable": gatewayFailed,
+	"order_draft_transport_unavailable":  gatewayFailed,
+}
+
+var gatewayRosterReasons = map[string]string{
+	"hidden":     "nhóm đang ẩn danh sách thành viên nên chưa kiểm tra được ai đang ở trong nhóm. Nhờ trưởng nhóm cho phép xem thành viên rồi gửi lại",
+	"incomplete": "Zalo trả về thiếu thành viên của nhóm nên chưa kiểm tra được ai đang ở trong nhóm. Thử lại sau ít phút",
+}
+
+const (
+	groupWithoutStaff = "tài khoản Zalo này không còn trong nhóm, hoặc trong nhóm chưa có nhân viên nào đã liên kết"
+	gatewayFailed     = "cổng Zalo cá nhân gặp lỗi nên tin chưa được gửi. Thử lại sau ít phút"
+	rosterUnreadable  = "chưa đọc được danh sách thành viên nhóm từ Zalo. Thử lại sau ít phút"
+)
+
+var errAccountDisconnected = errors.New("tài khoản Zalo cá nhân này đang mất kết nối. Vào Kênh chat để kết nối lại rồi gửi lại")
+
 // onChannel names the sending account in the errors a person has to act on:
 // staff are linked per account, so the same group can pass on another one.
 func onChannel(channel models.Channel, err error) error {
 	var unverified *UnverifiedMembersError
-	if errors.Is(err, ErrNoLinkedStaff) || errors.As(err, &unverified) {
+	var refusal *GatewayRefusal
+	if errors.Is(err, ErrNoLinkedStaff) || errors.Is(err, errAccountDisconnected) || errors.As(err, &unverified) || errors.As(err, &refusal) {
 		return fmt.Errorf("Kênh %q: %w", channel.Name, err)
 	}
 	return err
+}
+
+// LogReason is err for a server log: the names of group members stay in the
+// app, where the person who set up the notice needs them.
+func LogReason(err error) string {
+	var unverified *UnverifiedMembersError
+	if errors.As(err, &unverified) {
+		return fmt.Sprintf("group has %d unverified members", unverified.Total)
+	}
+	return err.Error()
 }
 
 func findNoticeAccount(ctx context.Context, baseURL, secret string, channel models.Channel) (string, error) {
@@ -230,7 +301,7 @@ func findNoticeAccount(ctx context.Context, baseURL, secret string, channel mode
 		id = account.ID
 	}
 	if id == "" {
-		return "", errors.New("no connected gateway account matches the personal Zalo channel")
+		return "", errAccountDisconnected
 	}
 	return id, nil
 }
@@ -252,39 +323,36 @@ func noticeResponseError(resp *http.Response) error {
 	if status == http.StatusNoContent {
 		return nil
 	}
-	detail := fmt.Errorf("personal Zalo group notice gateway returned HTTP %d", status)
-	if status == http.StatusConflict || status == http.StatusServiceUnavailable {
-		var response struct {
-			Error   string `json:"error"`
-			Total   int    `json:"total"`
-			Members []struct {
-				ID   string `json:"id"`
-				Name string `json:"name"`
-			} `json:"members"`
-		}
-		_ = json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&response)
-		switch response.Error {
-		case "group_members_unverified":
-			unverified := &UnverifiedMembersError{Total: max(response.Total, len(response.Members))}
-			for _, member := range response.Members {
-				name := strings.TrimSpace(member.Name)
-				if name == "" {
-					name = "ID " + member.ID
-				}
-				unverified.Names = append(unverified.Names, name)
-			}
-			return unverified
-		case "delivery_id_conflict":
-			return fmt.Errorf("%w: %v", ErrUnconfirmed, detail)
-		case "order_notice_transport_unavailable", "account_not_connected", "group_roster_unavailable", "supervisor_roster_unavailable":
-			if status == http.StatusServiceUnavailable {
-				return detail
-			}
-		}
+	var response struct {
+		Error   string `json:"error"`
+		Reason  string `json:"reason"`
+		Total   int    `json:"total"`
+		Members []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"members"`
 	}
-	if status == http.StatusUnprocessableEntity || status == http.StatusRequestTimeout ||
-		(status >= http.StatusOK && status < http.StatusMultipleChoices) || status >= http.StatusInternalServerError {
-		return fmt.Errorf("%w: %v", ErrUnconfirmed, detail)
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&response)
+	refusal := &GatewayRefusal{Status: status, Code: response.Error, Reason: response.Reason}
+	unconfirmed := fmt.Errorf("%w (%s)", ErrUnconfirmed, refusal.ref())
+	switch {
+	case status == http.StatusConflict && response.Error == "group_members_unverified":
+		unverified := &UnverifiedMembersError{Total: max(response.Total, len(response.Members))}
+		for _, member := range response.Members {
+			name := strings.TrimSpace(member.Name)
+			if name == "" {
+				name = "ID " + member.ID
+			}
+			unverified.Names = append(unverified.Names, name)
+		}
+		return unverified
+	case status == http.StatusConflict && response.Error == "delivery_id_conflict":
+		return unconfirmed
+	case status == http.StatusServiceUnavailable && gatewayRefusals[response.Error] != "":
+		return refusal // The gateway answers these before it sends anything.
+	case status == http.StatusUnprocessableEntity, status == http.StatusRequestTimeout,
+		status >= http.StatusOK && status < http.StatusMultipleChoices, status >= http.StatusInternalServerError:
+		return unconfirmed
 	}
-	return detail
+	return refusal
 }

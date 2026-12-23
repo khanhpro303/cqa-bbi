@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, shallowMount } from '@vue/test-utils'
-import { defineComponent, toRef } from 'vue'
+import { defineComponent, reactive, toRef } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import StepOutput from '../components/JobWizard/StepOutput.vue'
 import CampaignAlertOutputs, { type AlertOutput } from '../components/channels/CampaignAlertOutputs.vue'
@@ -120,6 +120,41 @@ it('preserves legacy credentials until the user selects a central route', async 
   await testButton.trigger('click')
   await flushPromises()
   expect(api.post).toHaveBeenCalledWith('/tenants/tenant-a/test-output', { type: 'email', route_id: 'route-resend' })
+  expect(form.outputs_validated).toBe(true)
+})
+
+it('shows the whole test-send error in a toast', async () => {
+  const reason = 'Kênh "Bibiai": nhóm có 2 tài khoản chưa xác minh là nhân viên (Anh Tư, Chị Năm)'
+  api.get.mockResolvedValue({ data: { routes: [] } })
+  api.post.mockRejectedValueOnce({ response: { data: { error: reason } } })
+  const form = reactive({ outputs: JSON.stringify([{ type: 'zalo', channel_id: 'pz', group_id: '123' }]), outputs_validated: false })
+  const wrapper = shallowMount(StepOutput, {
+    props: { form },
+    global: {
+      mocks: { $t: (key: string) => key },
+      renderStubDefaultSlot: true,
+      stubs: {
+        RouterLink: { template: '<a><slot /></a>' },
+        VBtn: { props: ['disabled'], template: '<button :disabled="disabled"><slot /></button>' },
+        VSnackbar: { props: ['modelValue', 'color'], template: '<div v-if="modelValue" data-testid="toast" :data-color="color"><slot /></div>' },
+      },
+    },
+  })
+  await flushPromises()
+  const send = async () => {
+    await wrapper.findAll('button').find(button => button.text().includes('Test gửi'))!.trigger('click')
+    await flushPromises()
+  }
+
+  await send()
+  const toast = wrapper.get('[data-testid="toast"]')
+  expect(toast.text()).toBe(reason)
+  expect(toast.attributes('data-color')).toBe('error')
+  expect(form.outputs_validated).toBe(false)
+
+  api.post.mockResolvedValueOnce({ data: {} })
+  await send()
+  expect(wrapper.get('[data-testid="toast"]').attributes('data-color')).toBe('success')
   expect(form.outputs_validated).toBe(true)
 })
 

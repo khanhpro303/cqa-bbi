@@ -24,6 +24,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/notifications"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/realtime"
 	"gorm.io/gorm"
@@ -249,7 +250,7 @@ func (d *Dispatcher) sendTo(ctx context.Context, spec Spec, job models.Job, ev E
 			status, errMsg = "failed", err.Error()
 			failed = append(failed, i)
 			outcome.Errors = append(outcome.Errors, output.Type+": "+errMsg)
-			log.Printf("[jobevents] job %s event %s/%s output %d (%s) failed: %v", job.ID, ev.Type, ev.Key, i, output.Type, err)
+			log.Printf("[jobevents] job %s event %s/%s output %d (%s) failed: %s", job.ID, ev.Type, ev.Key, i, output.Type, personalzaloalerts.LogReason(err))
 		} else {
 			outcome.Sent++
 		}

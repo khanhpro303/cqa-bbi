@@ -3,6 +3,7 @@ package personalzaloalerts
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -135,5 +136,42 @@ func TestSendGroupNoticeDistinguishesRejectionFromUnconfirmedDelivery(t *testing
 				t.Fatalf("error = %v, want unconfirmed = %v", err, tt.unconfirmed)
 			}
 		})
+	}
+}
+
+func TestNoticeRefusalTellsAPersonWhatToDo(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		status int
+		body   string
+		want   []string
+	}{
+		{"hidden members", http.StatusServiceUnavailable, `{"error":"group_roster_unavailable","reason":"hidden"}`, []string{"ẩn danh sách thành viên", "mã 503 group_roster_unavailable hidden"}},
+		{"incomplete members", http.StatusServiceUnavailable, `{"error":"group_roster_unavailable","reason":"incomplete"}`, []string{"thiếu thành viên"}},
+		{"older gateway", http.StatusServiceUnavailable, `{"error":"supervisor_roster_unavailable"}`, []string{"chưa đọc được danh sách thành viên"}},
+		{"disconnected", http.StatusServiceUnavailable, `{"error":"account_not_connected"}`, []string{"mất kết nối"}},
+		{"no staff in the group", http.StatusConflict, `{"error":"group_unavailable"}`, []string{"không còn trong nhóm"}},
+		{"unknown refusal", http.StatusBadRequest, `not json`, []string{"từ chối gửi tin (mã 400)"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resp := &http.Response{StatusCode: tt.status, Body: io.NopCloser(strings.NewReader(tt.body))}
+			err := onChannel(models.Channel{Name: "Bibiai"}, noticeResponseError(resp))
+			var refusal *GatewayRefusal
+			if !errors.As(err, &refusal) || errors.Is(err, ErrUnconfirmed) {
+				t.Fatalf("want a definite refusal, got %v", err)
+			}
+			for _, want := range append(tt.want, `Kênh "Bibiai"`) {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("%q does not contain %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestNoticeLogOmitsMemberNames(t *testing.T) {
+	got := LogReason(onChannel(models.Channel{Name: "Bibiai"}, &UnverifiedMembersError{Total: 2, Names: []string{"Anh Tư"}}))
+	if strings.Contains(got, "Anh Tư") || !strings.Contains(got, "2 unverified") {
+		t.Fatalf("log reason = %q", got)
 	}
 }

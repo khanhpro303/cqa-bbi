@@ -37,6 +37,9 @@ interface GroupMembershipAPI {
 
 const memberProfileBatchSize = 40;
 const membershipReadBudgetMs = 10_000;
+const memberNamesBudgetMs = 3_000;
+// The backend reads at most this many members of one group.
+const maxListedMembers = 1_000;
 const versionedZaloID = /^(\d{1,64})(?:_\d+)?$/;
 
 async function withinBudget<T>(operation: Promise<T>, deadline: number): Promise<T> {
@@ -108,6 +111,13 @@ function memberCandidates(info: GroupInfo): { ids: string[]; trusted: Set<string
   };
 }
 
+// Zalo names a group's members in memVerList and usually leaves memberIds and
+// currentMems empty, so all three count. Together they vouch for the whole group
+// only when they list exactly as many people as it has.
+function listsEveryone(info: GroupInfo, ids: string[]): boolean {
+  return info.hasMoreMember === 0 && ids.length === info.totalMember;
+}
+
 export async function readGroupMemberships(
   api: GroupMembershipAPI,
   accountExternalID: string,
@@ -146,7 +156,7 @@ export async function readGroupMemberships(
     }
     const restricted = info.setting?.lockViewMember === 1;
     const candidates = restricted ? { ids: [], trusted: new Set<string>(), currentProfiles: new Map<string, unknown>() } : memberCandidates(info);
-    const complete = info.hasMoreMember === 0 && candidates.ids.length === total;
+    const complete = listsEveryone(info, candidates.ids);
     const group: GroupMembership = {
       group_id: groupID,
       total,
@@ -155,7 +165,8 @@ export async function readGroupMemberships(
     };
 
     if (members && !restricted) {
-      group.members = [...candidates.trusted].map((id) => ({
+      const listed = complete && total <= maxListedMembers ? candidates.ids : [...candidates.trusted];
+      group.members = listed.map((id) => ({
         id,
         name: profileName(candidates.currentProfiles.get(id)),
       }));
@@ -191,6 +202,61 @@ export async function readGroupMemberships(
     groups.push(group);
   }
   return { account_external_id: accountExternalID, groups };
+}
+
+// Why a group's live member list cannot vouch for who reads a message there.
+export type RosterBlock =
+  | 'unreadable' // Zalo did not answer, or answered in an unknown shape
+  | 'hidden' // the group hides its members from this account
+  | 'incomplete'; // Zalo listed fewer people than the group has
+
+export type DeliveryRoster =
+  | { status: 'ready'; memberIds: string[] }
+  | { status: 'absent' } // the account is not in the group
+  | { status: RosterBlock; total?: number; listed?: number };
+
+// readDeliveryRoster lists everyone in a group right before a message meant for
+// known people only is sent there. The list is used only when it covers the
+// whole group: a caller that checks every ID then knows nobody else reads the
+// message.
+export async function readDeliveryRoster(api: GroupMembershipAPI, groupID: string): Promise<DeliveryRoster> {
+  const deadline = Date.now() + membershipReadBudgetMs;
+  try {
+    const roster = await withinBudget(api.getAllGroups(), deadline);
+    if (!roster?.gridVerMap || typeof roster.gridVerMap !== 'object' || Array.isArray(roster.gridVerMap)) {
+      return { status: 'unreadable' };
+    }
+    if (!Object.hasOwn(roster.gridVerMap as object, groupID)) return { status: 'absent' };
+    const info = (await withinBudget(api.getGroupInfo([groupID]), deadline))?.gridInfoMap?.[groupID];
+    if (!info || info.groupId !== groupID || !Number.isSafeInteger(info.totalMember) || Number(info.totalMember) < 1) {
+      return { status: 'unreadable' };
+    }
+    const total = Number(info.totalMember);
+    if (info.setting?.lockViewMember === 1) return { status: 'hidden', total };
+    const { ids } = memberCandidates(info);
+    if (!listsEveryone(info, ids)) return { status: 'incomplete', total, listed: ids.length };
+    return { status: 'ready', memberIds: ids };
+  } catch {
+    return { status: 'unreadable' };
+  }
+}
+
+// readMemberNames names accounts for a message to a person. It never decides
+// anything: an account Zalo does not name keeps an empty name.
+export async function readMemberNames(api: GroupMembershipAPI, ids: string[]): Promise<GroupMembershipMember[]> {
+  const names = new Map<string, string>();
+  try {
+    const result = await withinBudget(
+      api.getGroupMembersInfo(ids.slice(0, memberProfileBatchSize)), Date.now() + memberNamesBudgetMs,
+    );
+    for (const [rawID, profile] of Object.entries(result?.profiles ?? {})) {
+      const id = normalizeZaloID(rawID);
+      if (id) names.set(id, profileName(profile));
+    }
+  } catch {
+    // The IDs alone still tell which accounts these are.
+  }
+  return ids.map((id) => ({ id, name: names.get(id) ?? '' }));
 }
 
 export function staleGroupMemberships(snapshot: GroupMembershipSnapshot): GroupMembershipSnapshot {

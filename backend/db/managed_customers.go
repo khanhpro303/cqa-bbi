@@ -65,6 +65,14 @@ const managedMembershipCTE = `
 			  AND staff_link.sender_id = m.sender_id AND staff_link.kind = 'staff'
 			  AND staff_link.verified_at IS NOT NULL
 		  )
+		  -- The tenant's own Zalo accounts sit in many customer groups.
+		  AND NOT EXISTS (
+			SELECT 1 FROM channels own_account
+			WHERE ch.channel_type = 'personal_zalo_import' AND own_account.tenant_id = g.tenant_id
+			  AND own_account.channel_type = 'personal_zalo_import' AND own_account.external_id = m.sender_id
+		  )
+		  AND NOT (ch.channel_type = 'personal_zalo_import' AND COALESCE(
+			JSON_CONTAINS(ch.metadata, JSON_OBJECT('account_external_id', m.sender_id), '$.account_owners'), FALSE))
 	),
 	roster_customers AS (
 		SELECT m.group_id, m.sender_id, customer.id AS customer_id
@@ -291,8 +299,10 @@ func SaveCRMGroupZaloMembers(database *gorm.DB, tenantID, groupID, zaloGroupID, 
 				return fmt.Errorf("save CRM group Zalo members: insert roster: %w", err)
 			}
 		}
+		// A bot turn is bound to the group's updated_at, so reading who is in the
+		// group must not look like an edit of the group.
 		if err := tx.Model(&models.CRMGroup{}).Where("id = ? AND tenant_id = ?", groupID, tenantID).
-			Update("management_roster_at", capturedAt).Error; err != nil {
+			UpdateColumn("management_roster_at", capturedAt).Error; err != nil {
 			return fmt.Errorf("save CRM group Zalo members: update captured timestamp: %w", err)
 		}
 		return nil
