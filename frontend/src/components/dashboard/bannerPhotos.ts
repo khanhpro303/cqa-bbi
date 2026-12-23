@@ -1,4 +1,5 @@
 import api from '../../api'
+import { canvasToJpeg, photoToCanvas } from '../../utils/photo'
 
 // Uploaded photos need the sign-in header, which <img src> cannot send, so they
 // are fetched once and shown from memory. Shared by every place that shows them.
@@ -16,26 +17,7 @@ export function loadBannerPhoto(path: string): Promise<string> {
 
 const UPLOAD_SIDE = 2560
 
-/**
- * Shrinks a picked photo before upload. The browser also applies the rotation
- * phones store beside the pixels, and can read formats the server cannot.
- */
+/** Shrinks a picked photo before upload. */
 export async function prepareBannerUpload(file: Blob): Promise<Blob> {
-  const bitmap = await createImageBitmap(file)
-  try {
-    const scale = Math.min(1, UPLOAD_SIDE / Math.max(bitmap.width, bitmap.height))
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
-    const context = canvas.getContext('2d')
-    if (!context) throw new Error('canvas_unavailable')
-    context.fillStyle = '#fff'
-    context.fillRect(0, 0, canvas.width, canvas.height)
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-    return await new Promise((resolve, reject) => {
-      canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('encode_failed'))), 'image/jpeg', 0.9)
-    })
-  } finally {
-    bitmap.close()
-  }
+  return canvasToJpeg(await photoToCanvas(file, UPLOAD_SIDE))
 }

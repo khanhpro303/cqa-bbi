@@ -7,6 +7,9 @@ type User struct {
 	Email        string    `gorm:"type:varchar(255);uniqueIndex;not null" json:"email"`
 	PasswordHash string    `gorm:"type:varchar(255);not null" json:"-"`
 	Name         string    `gorm:"type:varchar(255)" json:"name"`
+	// The avatar they chose: "photo:<uuid>" or "mascot:<name>". Empty shows their
+	// linked Zalo photo; read it through db.UserAvatars.
+	Avatar       string    `gorm:"type:varchar(64);not null;default:''" json:"-"`
 	IsAdmin      bool      `gorm:"default:false" json:"is_admin"`
 	TokenVersion int       `gorm:"default:0" json:"-"` // incremented on refresh to revoke old tokens
 	Language     string    `gorm:"type:varchar(10);default:'vi'" json:"language"` // vi | en

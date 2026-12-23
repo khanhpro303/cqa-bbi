@@ -3,6 +3,8 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -58,10 +60,15 @@ func GetInternalWorkAssignees(c *gin.Context) {
 		UserID string `json:"user_id"`
 		Name   string `json:"name"`
 		Email  string `json:"email"`
+		Avatar string `json:"avatar,omitempty"`
+	}
+	avatars, err := db.UserAvatars(db.DB.WithContext(c.Request.Context()), channel.TenantID, slices.Collect(maps.Keys(usersByID))...)
+	if err != nil {
+		log.Printf("internal work assignees: tenant=%s: load avatars: %v", channel.TenantID, err)
 	}
 	users := make([]assigneeUser, 0, len(usersByID))
 	for _, user := range usersByID {
-		users = append(users, assigneeUser{UserID: user.UserID, Name: user.Name, Email: user.Email})
+		users = append(users, assigneeUser{UserID: user.UserID, Name: user.Name, Email: user.Email, Avatar: avatars[user.UserID]})
 	}
 	slices.SortFunc(users, func(a, b assigneeUser) int {
 		if order := strings.Compare(a.Name, b.Name); order != 0 {

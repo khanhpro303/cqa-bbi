@@ -118,6 +118,9 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 		c.File(fullPath)
 	})
 
+	// Uploaded avatars, by random ID (see GetUserAvatarPhoto)
+	r.GET("/api/v1/avatars/:photoId", handlers.GetUserAvatarPhoto)
+
 	// CORS
 	r.Use(corsMiddleware(cfg))
 
@@ -240,6 +243,9 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 		authed.GET("/profile", handlers.GetProfile)
 		authed.PUT("/profile", handlers.UpdateProfile)
 		authed.PUT("/profile/password", handlers.ChangeProfilePassword)
+		authed.POST("/profile/avatar", handlers.UploadProfileAvatar)
+		authed.PUT("/profile/avatar", handlers.PickProfileMascot)
+		authed.DELETE("/profile/avatar", handlers.DeleteProfileAvatar)
 		authed.GET("/profile/facebook", facebookAuth.LinkStatus)
 		authed.POST("/profile/facebook/link/start", facebookAccountOAuth.Start)
 		authed.POST("/profile/facebook/link", facebookAuth.Link)

@@ -123,7 +123,7 @@
 
         <!-- User info with clickable avatar for profile -->
         <div v-if="!isRail" class="mt-2 d-flex align-center">
-          <IdentityAvatar :name="userLabel" size="32" class="mr-2 cursor-pointer" @click="profileDialog = true" />
+          <IdentityAvatar :name="userLabel" :src="authStore.user?.avatar" size="32" class="mr-2 cursor-pointer" @click="profileDialog = true" />
           <div class="text-body-2 text-truncate flex-grow-1 cursor-pointer" style="cursor: pointer" @click="profileDialog = true">
             {{ userLabel }}
           </div>
@@ -131,7 +131,7 @@
         </div>
 
         <!-- Avatar when rail mode (clickable for profile) -->
-        <IdentityAvatar v-if="isRail" :name="userLabel" size="28" class="mt-2 cursor-pointer" @click="profileDialog = true" />
+        <IdentityAvatar v-if="isRail" :name="userLabel" :src="authStore.user?.avatar" size="28" class="mt-2 cursor-pointer" @click="profileDialog = true" />
 
         <!-- Expand rail -->
         <v-btn
@@ -240,6 +240,8 @@
       <v-divider />
 
       <v-card-text>
+        <ProfileAvatar class="mb-6" />
+
         <!-- Display name -->
         <v-text-field
           v-model="profileForm.name"
@@ -430,6 +432,7 @@ import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
 import PersonalZaloApprovalNotice from '../components/channels/PersonalZaloApprovalNotice.vue'
 import api from '../api'
 import FacebookAccountManager from '../components/FacebookAccountManager.vue'
+import ProfileAvatar from '../components/profile/ProfileAvatar.vue'
 
 const logoUrl = '/assets/brand/icons/icon-192.png?v=2'
 

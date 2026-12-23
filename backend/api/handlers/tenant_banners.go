@@ -179,14 +179,8 @@ func removeTenantBannerFiles(tenantID, bannerID string) {
 // UploadTenantBanner adds the photo in the "image" field to the end of the list.
 func UploadTenantBanner(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxTenantBannerBytes+(1<<20))
-	photo, err := readTenantBannerUpload(c)
-	if err != nil {
-		status := http.StatusBadRequest
-		if errors.Is(err, errBannerTooLarge) {
-			status = http.StatusRequestEntityTooLarge
-		}
-		c.JSON(status, gin.H{"error": err.Error()})
+	photo, ok := readPhotoUpload(c, maxTenantBannerPixels)
+	if !ok {
 		return
 	}
 
@@ -288,7 +282,23 @@ func GetTenantBannerImage(c *gin.Context) {
 	c.File(path)
 }
 
-func readTenantBannerUpload(c *gin.Context) (image.Image, error) {
+// readPhotoUpload decodes the photo in the "image" field, up to maxPixels. When
+// it cannot, it answers the request and returns false.
+func readPhotoUpload(c *gin.Context, maxPixels int64) (image.Image, bool) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxTenantBannerBytes+(1<<20))
+	photo, err := readTenantBannerUpload(c, maxPixels)
+	if err == nil {
+		return photo, true
+	}
+	status := http.StatusBadRequest
+	if errors.Is(err, errBannerTooLarge) {
+		status = http.StatusRequestEntityTooLarge
+	}
+	c.JSON(status, gin.H{"error": err.Error()})
+	return nil, false
+}
+
+func readTenantBannerUpload(c *gin.Context, maxPixels int64) (image.Image, error) {
 	header, err := c.FormFile("image")
 	if err != nil {
 		var tooLarge *http.MaxBytesError
@@ -315,7 +325,7 @@ func readTenantBannerUpload(c *gin.Context) (image.Image, error) {
 	if err != nil || config.Width <= 0 || config.Height <= 0 {
 		return nil, errInvalidBanner
 	}
-	if int64(config.Width)*int64(config.Height) > maxTenantBannerPixels {
+	if int64(config.Width)*int64(config.Height) > maxPixels {
 		return nil, errBannerTooLarge
 	}
 	photo, _, err := image.Decode(bytes.NewReader(data))

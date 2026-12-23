@@ -437,7 +437,14 @@ func GetProfile(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user_not_found"})
 		return
 	}
-	c.JSON(http.StatusOK, user)
+	avatar, err := loadProfileAvatar(db.DB.WithContext(c.Request.Context()), userID)
+	if err != nil {
+		log.Printf("profile: user=%s: load avatar: %v", userID, err)
+	}
+	c.JSON(http.StatusOK, struct {
+		models.User
+		profileAvatar
+	}{user, avatar})
 }
 
 // GetTenantMe returns current user's role and permissions within a tenant.
@@ -470,7 +477,8 @@ func UpdateProfile(c *gin.Context) {
 
 	user.Name = req.Name
 	user.UpdatedAt = time.Now()
-	if err := db.DB.Save(&user).Error; err != nil {
+	// Only these columns: an avatar saved meanwhile must not be written back.
+	if err := db.DB.Select("name", "updated_at").Save(&user).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "update_failed"})
 		return
 	}
@@ -515,7 +523,7 @@ func ChangeProfilePassword(c *gin.Context) {
 
 	user.PasswordHash = string(hash)
 	user.UpdatedAt = time.Now()
-	if err := db.DB.Save(&user).Error; err != nil {
+	if err := db.DB.Select("password_hash", "updated_at").Save(&user).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "update_failed"})
 		return
 	}

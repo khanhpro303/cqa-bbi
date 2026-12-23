@@ -8,6 +8,7 @@ export interface TenantUser {
   name: string
   role: string
   permissions: string
+  avatar?: string
 }
 
 export const useUserStore = defineStore('users', () => {
