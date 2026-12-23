@@ -519,6 +519,11 @@ export default {
 
   // Settings
   settings: 'Settings',
+  settings_desc: 'Manage AI, notifications, connections and company details.',
+  settings_group_ai: 'AI & analysis',
+  settings_group_connections: 'Notifications & connections',
+  settings_group_company: 'Company',
+  page_section: 'Settings section',
   ai_config: 'AI Configuration',
   analysis_settings: 'Analysis',
   work_calendar_tab: 'Work calendar',
@@ -1041,7 +1046,6 @@ export default {
   engine_agents_mcp: 'Agents and MCP tools',
   engine_copy_error: 'Could not copy. Check your clipboard permissions.',
   engine_custom_count: '{count} customized',
-  engine_section: 'Settings section',
   engine_operations: 'AI operations',
   engine_langflow: 'Chatbot & Langflow',
   engine_prompts: 'Task prompts',

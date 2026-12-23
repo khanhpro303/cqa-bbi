@@ -518,6 +518,11 @@ export default {
 
   // Settings
   settings: 'Cài đặt',
+  settings_desc: 'Quản lý AI, thông báo, kết nối và thông tin công ty.',
+  settings_group_ai: 'AI & phân tích',
+  settings_group_connections: 'Thông báo & kết nối',
+  settings_group_company: 'Công ty',
+  page_section: 'Mục cấu hình',
   ai_config: 'Cấu hình AI',
   analysis_settings: 'Phân tích',
   work_calendar_tab: 'Lịch làm việc',
@@ -1040,7 +1045,6 @@ export default {
   engine_agents_mcp: 'Agent và công cụ MCP',
   engine_copy_error: 'Không sao chép được. Hãy kiểm tra quyền truy cập bộ nhớ tạm.',
   engine_custom_count: '{count} đã chỉnh',
-  engine_section: 'Mục cấu hình',
   engine_operations: 'Vận hành AI',
   engine_langflow: 'Chatbot & Langflow',
   engine_prompts: 'Prompt tác vụ',

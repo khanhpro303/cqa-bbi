@@ -2,14 +2,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import TaskPromptsCard from '../components/TaskPromptsCard.vue'
+import SectionPage from '../components/SectionPage.vue'
 import AIEngines from '../views/AIEngines.vue'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), editable: true, agents: true, query: {} as Record<string, string> }))
 vi.mock('../api', () => ({ default: mocks }))
 vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ tenantPerms: { role: 'owner' }, canEdit: () => mocks.editable, canView: (name: string) => name !== 'ai_agent_management' || mocks.agents }) }))
-vi.mock('vue-router', () => ({ useRouter: () => ({ replace: vi.fn() }), useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: mocks.query }) }))
+vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: mocks.query }) }))
 vi.mock('vuetify', () => ({ useTheme: () => ({ global: { current: { value: { dark: false } } } }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+
+const sectionKeys = (view: Awaited<ReturnType<typeof mountSettings>>) =>
+  view.getComponent(SectionPage).props('groups').flatMap(group => group.items.map(item => item.key))
 
 async function mountSettings() {
   const wrapper = shallowMount(AIEngines, {
@@ -171,7 +175,7 @@ describe('Messenger insights prompt settings', () => {
     mocks.editable = false
     mocks.agents = false
     const view = await mountSettings()
-    expect(view.find('[data-testid="engine-nav-browser"]').exists()).toBe(true)
+    expect(sectionKeys(view)).toContain('browser')
     expect(view.find('[data-testid="engine-agents"]').exists()).toBe(false)
     const vm = view.vm as any
     vm.openPromptModal('crm_analysis')
@@ -185,8 +189,8 @@ describe('Messenger insights prompt settings', () => {
     mocks.query = { code: 'callback', state: 'state' }
     mocks.get.mockRejectedValueOnce(new Error('offline'))
     const view = await mountSettings()
-    expect(view.get('[data-testid="engine-nav-sepay"]').attributes('aria-current')).toBe('page')
-    expect(view.find('[data-testid="engine-nav-browser"]').exists()).toBe(false)
+    expect(view.getComponent(SectionPage).props('active')).toBe('sepay')
+    expect(sectionKeys(view)).not.toContain('browser')
     expect(view.find('[data-testid="langflow-config"]').exists()).toBe(false)
     await (view.vm as any).save()
     expect(mocks.patch).not.toHaveBeenCalled()

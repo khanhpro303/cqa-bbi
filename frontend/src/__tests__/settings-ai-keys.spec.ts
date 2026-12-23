@@ -3,19 +3,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import Settings from '../views/Settings.vue'
+import SectionPage from '../components/SectionPage.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import WorkCalendarSettings from '../components/settings/WorkCalendarSettings.vue'
 import { resetAIModelCatalog, useAIModelCatalog } from '../composables/aiModelCatalog'
 
 const mocks = vi.hoisted(() => ({
-  get: vi.fn(), put: vi.fn(), post: vi.fn(), canEdit: vi.fn(), canView: vi.fn(), replace: vi.fn(),
+  get: vi.fn(), put: vi.fn(), post: vi.fn(), canEdit: vi.fn(), canView: vi.fn(),
   query: {} as Record<string, string>,
 }))
 vi.mock('../api', () => ({ default: mocks }))
 vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: mocks.canEdit, canView: mocks.canView, tenantPerms: { role: 'owner' } }) }))
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: mocks.query, hash: '#section' }),
-  useRouter: () => ({ replace: mocks.replace }),
 }))
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string, params?: Record<string, unknown>) => params ? `${key}:${JSON.stringify(params)}` : key }),
@@ -46,7 +46,6 @@ describe('Settings > AI configuration', () => {
     mocks.canEdit.mockReset().mockImplementation((resource: string) => ['ai_configuration', 'settings'].includes(resource))
     mocks.canView.mockReset().mockReturnValue(true)
     mocks.query = {}
-    mocks.replace.mockReset().mockImplementation(async ({ query }) => { Object.assign(mocks.query, query) })
     settings = {
       ai_provider: 'openai',
       ai_model: 'gpt-5-mini',
@@ -96,22 +95,24 @@ describe('Settings > AI configuration', () => {
     wrapper.unmount()
   })
 
-  it('updates the URL on each tab selection while preserving other URL state', async () => {
+  it('follows the tab in the URL and opens the first one the user may see', async () => {
     mocks.query = { tab: 'ai', source: 'crm' }
     const wrapper = await mountSettings()
-    await wrapper.get('v-list-item-stub[title="work_calendar_tab"]').trigger('click')
+    const page = wrapper.getComponent(SectionPage)
+    expect(page.props()).toMatchObject({ param: 'tab', active: 'ai' })
+    mocks.query.tab = 'work-calendar'
+    await wrapper.vm.$nextTick()
+    expect(page.props('active')).toBe('work-calendar')
     expect(wrapper.findComponent(WorkCalendarSettings).exists()).toBe(true)
-    expect(mocks.replace).toHaveBeenNthCalledWith(1, {
-      query: { source: 'crm', tab: 'work-calendar' },
-      hash: '#section',
-    })
-    await wrapper.get('v-list-item-stub[title="ai_config"]').trigger('click')
-    expect(wrapper.findComponent(TaskModelsPanel).exists()).toBe(true)
-    expect(mocks.replace).toHaveBeenNthCalledWith(2, {
-      query: { source: 'crm', tab: 'ai' },
-      hash: '#section',
-    })
     wrapper.unmount()
+
+    mocks.canView.mockImplementation((resource: string) => resource === 'settings')
+    const limited = await mountSettings()
+    mocks.query.tab = 'ai'
+    await limited.vm.$nextTick()
+    expect(limited.getComponent(SectionPage).props('active')).toBe('notifications')
+    expect(limited.find('[data-testid="ai-provider-settings"]').exists()).toBe(false)
+    limited.unmount()
   })
 
   it('keeps unsaved drafts for other providers when one key is saved', async () => {
