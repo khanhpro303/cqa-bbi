@@ -29,6 +29,8 @@ export interface CustomerRow extends CloudifyCustomer {
 
 export interface ProvinceTally { key: string; code: string; name: string; region: string; total: number; count: number }
 
+/** Marks, case and repeated spaces do not matter in a search. */
+const searchable = (value?: string | null) => foldSearchText(value).replace(/\s+/g, ' ')
 const digits = (phone: string) => phone.replace(/\D/g, '')
 
 /** The same number in both systems is one line with both sources. */
@@ -62,16 +64,20 @@ export function toRow(raw: Partial<CloudifyCustomer> & { customer_code: string }
     status: customer.zalo_user_id ? 'linked' : customer.cqa_phone ? 'pending_qr' : 'unconfigured',
     provinceKey: customer.province_code || foldSearchText(customer.province),
     phones: phoneLines(customer.cloudify_phone, customer.cqa_phone),
-    haystack: foldSearchText([
+    haystack: [
       customer.customer_code, customer.name, customer.address, customer.province, customer.region,
       customer.cloudify_phone, customer.cqa_phone, customer.verify_token,
-    ].join('\n')),
+    ].map(searchable).join('\n'),
   }
 }
 
-/** Every word must appear, marks and case ignored. */
-export function matchesSearch(row: CustomerRow, search?: string | null): boolean {
-  return foldSearchText(search).split(/\s+/).every(term => row.haystack.includes(term))
+/**
+ * Rows with the whole phrase in one field. Matching word by word would let the
+ * 7 of "Quận 7" come from any phone number.
+ */
+export function searchRows(rows: CustomerRow[], search?: string | null): CustomerRow[] {
+  const phrase = searchable(search)
+  return phrase ? rows.filter(row => row.haystack.includes(phrase)) : rows
 }
 
 /**

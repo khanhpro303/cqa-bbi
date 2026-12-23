@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
 import ProvinceShape from '../geo/ProvinceShape.vue'
-import { matchesSearch, tallyProvinces, toRow, type CustomerRow, type LinkStatus } from './cloudifyCustomers'
+import { searchRows, tallyProvinces, toRow, type CustomerRow, type LinkStatus } from './cloudifyCustomers'
 
 const props = defineProps<{ tenantId: string; canEdit: boolean }>()
 const emit = defineEmits<{ qr: [customer: CustomerRow]; assigned: []; notify: [text: string, color: string] }>()
@@ -30,7 +30,7 @@ const province = ref<string | null>(null)
 const allProvinces = ref(false)
 const page = ref(1)
 
-const searched = computed(() => rows.value.filter(row => matchesSearch(row, search.value)))
+const searched = computed(() => searchRows(rows.value, search.value))
 const inProvince = (row: CustomerRow) => province.value === null || row.provinceKey === province.value
 const inStatus = (row: CustomerRow) => status.value === 'all' || row.status === status.value
 const matches = computed(() => searched.value.filter(row => inProvince(row) && inStatus(row)))
@@ -370,6 +370,8 @@ li.row:hover .action, .action:focus-visible { color: rgb(var(--v-theme-primary))
 li.row { transition: background-color .15s ease; }
 li.row + li.row { border-top: 1px solid var(--cqa-line); }
 li.row:hover { background: var(--cqa-tint); }
+/* Tabbing to a button never leaves it under the pager. */
+li.row .v-btn { scroll-margin-block: 60px; }
 .row > .shape { grid-area: shape; --shape-size: 52px; transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
 li.row:hover > .shape { transform: scale(1.06); }
 .row > .who { grid-area: who; }
@@ -449,9 +451,12 @@ li .phones, li .link { display: flex; flex-direction: column; align-items: flex-
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .row, .is-readonly .row {
     gap: 8px 12px; padding: 14px; grid-template-columns: 48px minmax(0, 1fr) auto;
-    grid-template-areas: 'shape who action' 'address address address' 'phones phones link';
+    grid-template-areas: 'shape who action' 'address address address' 'contact contact contact';
   }
-  .is-readonly .row { grid-template-areas: 'shape who who' 'address address address' 'phones phones link'; }
+  .is-readonly .row { grid-template-areas: 'shape who who' 'address address address' 'contact contact contact'; }
+  /* Their own line, side by side, so a long status never squeezes the name. */
+  .row > .phones { grid-area: contact; justify-self: start; max-width: 50%; }
+  .row > .link { grid-area: contact; justify-self: end; max-width: 50%; }
   .row > .shape { --shape-size: 48px; }
   .row > .action { height: 36px; }
   li .link { align-items: flex-end; }

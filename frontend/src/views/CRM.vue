@@ -3333,6 +3333,13 @@ async function saveGroupEndpoints() {
   .crm-tabs :deep(.v-tab .v-icon) { margin-inline: 0; }
   .crm-tabs :deep(.v-tab .v-chip) { position: absolute; top: 2px; left: calc(50% + 6px); margin: 0 !important; }
 }
+/* Narrower still: equal tabs whose labels take two lines. */
+@container crm-tabs (min-width: 600px) and (max-width: 940px) {
+  .crm-tabs :deep(.v-tabs) { --v-tabs-height: 76px; }
+  .crm-tabs :deep(.v-slide-group__content) { flex: 1 1 0; min-width: 0; }
+  .crm-tabs :deep(.v-tab) { flex: 1 1 0; padding-inline: 4px; font-size: .8125rem; line-height: 1.3; }
+  .crm-tabs :deep(.v-tab .v-btn__content) { justify-content: flex-start; width: 100%; height: 56px; text-align: center; white-space: normal; }
+}
 
 .customers-foot {
   display: flex;

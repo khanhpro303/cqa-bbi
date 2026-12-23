@@ -143,6 +143,18 @@ describe('Cloudify customers', () => {
     expect(codes(w)).toHaveLength(4)
   })
 
+  it('finds a phrase inside one field, not its words scattered over the row', async () => {
+    const w = await list([
+      customer('012 - BT', { address: '1 Đường Mẫu, Quận 7, Thành Phố Hồ Chí Minh' }),
+      customer('082 - BT', { address: '2 Đường Mẫu, Phường 7, Quận Gò Vấp', cloudify_phone: '0912012777' }),
+      customer('083', { name: 'Quận', address: '7 Đường Mẫu' }),
+    ])
+    await w.get('[data-testid="cloudify-search"]').setValue('quan 7')
+    expect(codes(w)).toEqual(['012 - BT'])
+    await w.get('[data-testid="cloudify-search"]').setValue('012 - bt')
+    expect(codes(w)).toEqual(['012 - BT'])
+  })
+
   it('pages ten at a time and starts over when a filter changes', async () => {
     const w = await list(Array.from({ length: 12 }, (_, index) => customer(`KH-${index + 1}`, index === 11 ? { cqa_phone: '0900000012', zalo_user_id: 'z' } : {})))
     expect(codes(w)).toHaveLength(10)
