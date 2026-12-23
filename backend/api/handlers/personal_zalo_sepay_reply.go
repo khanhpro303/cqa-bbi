@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -95,12 +94,20 @@ func capturePersonalZaloSePayReply(c *gin.Context, ctx context.Context, cfg *con
 		return true
 	}
 	dropPersonalZaloTurnMessages(req, captured)
-	// A reply can tag the bot it answers. That tag must not make the bot answer
-	// the other messages: they call it by their own tags and words or not at all.
-	req.BotMentioned = slices.ContainsFunc(req.InternbotTurnMessages, func(m personalZaloRecentMessage) bool { return m.BotMentioned })
-	if captured[req.MessageID] {
-		req.GroupWakeText = nil
+	// Only the messages left can call the bot: a confirmation may tag it, and
+	// one of them may tag a colleague who has the bot's name.
+	req.BotMentioned = false
+	wake := make([]string, 0, len(req.InternbotTurnMessages))
+	for _, message := range req.InternbotTurnMessages {
+		req.BotMentioned = req.BotMentioned || message.BotMentioned
+		text := message.Text
+		if message.GroupWakeText != nil {
+			text = *message.GroupWakeText
+		}
+		wake = append(wake, text)
 	}
+	wakeText := strings.Join(wake, "\n")
+	req.GroupWakeText = &wakeText
 	*currentText = strings.TrimSpace(req.InternbotTurnMessages[len(req.InternbotTurnMessages)-1].Text)
 	return false
 }

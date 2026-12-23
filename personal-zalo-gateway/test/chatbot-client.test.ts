@@ -427,7 +427,7 @@ test('native person mentions stay attached to each collected turn member', () =>
   assert.deepEqual(payload.internbot_turn_messages, payload.turn_messages);
 });
 
-test('a collected turn says which of its messages tag the bot', () => {
+test('a collected turn says how each of its messages calls the bot', () => {
   const now = Date.now();
   const group = (msgId: string, timestamp: number, tag: string, uid: string): IncomingGatewayMessage => ({
     ...message(timestamp),
@@ -446,11 +446,22 @@ test('a collected turn says which of its messages tag the bot', () => {
     );
     assert.ok(request);
     const payload = JSON.parse(request.body);
-    return [payload.bot_mentioned, payload.turn_messages.map((member: { bot_mentioned?: boolean }) => member.bot_mentioned)];
+    return [payload.bot_mentioned, payload.turn_messages.map(
+      (member: { bot_mentioned?: boolean; group_wake_text?: string }) => member.bot_mentioned ?? member.group_wake_text,
+    )];
   };
-  assert.deepEqual(flags([chatter, colleague, bot]), [true, [undefined, undefined, true]]);
+  // A tagged colleague may have the bot's name: that text goes without the tag.
+  assert.deepEqual(flags([chatter, colleague, bot]), [true, [undefined, 'kiểm tra giúp', true]]);
   assert.deepEqual(flags([bot, { ...chatter, timestamp: now }]), [true, [true, undefined]]);
-  assert.deepEqual(flags([chatter, colleague]), [undefined, [undefined, undefined]]);
+  assert.deepEqual(flags([chatter, colleague]), [undefined, [undefined, 'kiểm tra giúp']]);
+
+  // An oversized turn gives these texts up before anything the bot reads.
+  const long = Array.from({ length: 6 }, (_, i) => ({ ...colleague, msgId: `3001${i}`, timestamp: now - 100 + i, content: `@Lan ${'"'.repeat(900)}` }));
+  const request = buildChatbotRequest(account, long.at(-1)!, deployment, now, undefined, false, long, true, 'chatbot');
+  assert.ok(request);
+  const payload = JSON.parse(request.body);
+  assert.ok(payload.internbot_turn_messages);
+  assert.deepEqual(payload.turn_messages.map((member: { group_wake_text?: string }) => member.group_wake_text), long.map(() => undefined));
 });
 
 test('a group delivery receipt preserves the original identity and is independently signed', async (t) => {

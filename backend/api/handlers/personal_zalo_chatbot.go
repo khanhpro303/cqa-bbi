@@ -117,9 +117,10 @@ type personalZaloRecentMessage struct {
 	CatalogImageAttachments []personalZaloPhoto `json:"catalog_image_attachments,omitempty" binding:"omitempty,max=4,dive"`
 
 	Mentions []engine.InternalWorkMention `json:"mentions,omitempty"`
-	// BotMentioned is set in a collected turn on each message that tags the
-	// bot; the request's own flag says that one of them does.
-	BotMentioned bool `json:"bot_mentioned,omitempty"`
+	// How each message of a collected turn calls the bot. The request's own
+	// BotMentioned says that one of them tags it, its GroupWakeText is the anchor's.
+	BotMentioned  bool    `json:"bot_mentioned,omitempty"`
+	GroupWakeText *string `json:"group_wake_text,omitempty" binding:"omitempty,max=2000"`
 
 	ImageAttachments  []personalZaloPhoto           `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
 	SourceAttachments []models.WorkAttachmentSource `json:"source_attachments,omitempty" binding:"omitempty,max=8,dive"`

@@ -375,6 +375,11 @@ export function buildChatbotRequest(
     return omitted;
   };
   let body = JSON.stringify(payload);
+  if (grouped && Buffer.byteLength(body) > 32 * 1024) {
+    // Never trade the conversation below for these repeated texts.
+    for (const member of payload.turn_messages as RecentThreadMessage[]) delete member.group_wake_text;
+    body = JSON.stringify(payload);
+  }
   // The signed endpoint caps requests at 32 KiB. Keep the collected messages
   // intact and trim the oldest optional context first if escaped text is large.
   if (grouped && Buffer.byteLength(body) > 32 * 1024) {
@@ -443,6 +448,7 @@ export interface RecentThreadMessage {
   catalog_image_attachments?: Array<{ url: string }>;
   mentions?: ZaloPersonMention[];
   bot_mentioned?: boolean;
+  group_wake_text?: string;
   zalo_reply?: ZaloReplyContext;
   zalo_reply_chain?: ZaloReplyContext[];
   reply_to?: string;
@@ -708,9 +714,10 @@ function internbotTurnMessage(
     text,
     sent_at: new Date(message.timestamp).toISOString(),
   };
-  const { mentions, botMentioned } = groupMentionTurn(message, accountExternalId);
+  const { mentions, botMentioned, wakeText } = groupMentionTurn(message, accountExternalId);
   if (mentions?.length) entry.mentions = mentions;
   if (botMentioned) entry.bot_mentioned = true;
+  if (wakeText !== undefined) entry.group_wake_text = wakeText;
   const images = inboundImageAttachments(message.attachments);
   if (images.length) entry.image_attachments = images;
   const sources = inboundSourceAttachments(message.msgId, message.attachments);

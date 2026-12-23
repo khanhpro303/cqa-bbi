@@ -594,7 +594,7 @@ func testSePayReplyInCollectedTurn(t *testing.T, cfg *config.Config, group *mode
 	type message struct {
 		text         string
 		confirmation bool
-		tag          string // who it tags: "bot", "staff" or nobody
+		tag          string // whom it starts by tagging: "bot", a colleague's name or nobody
 	}
 	const question = "tồn kho mũ E8 còn không"
 	tests := []struct {
@@ -608,10 +608,13 @@ func testSePayReplyInCollectedTurn(t *testing.T, cfg *config.Config, group *mode
 		{"confirmation, then question", "S052", []message{{"S052", true, ""}, {question, false, "bot"}}, question},
 		{"question before and after", "S101 - Helmets4u", []message{{question, false, "bot"}, {"S101", true, ""}, {"size L", false, ""}}, question + "\nsize L"},
 		{"question calls the bot by name", "S052", []message{{"Bot ơi " + question, false, ""}, {"S052", true, ""}}, "Bot ơi " + question},
-		{"confirmation tags a colleague", "S101 - Helmets4u", []message{{"Bot ơi " + question, false, ""}, {"@Lan S101", true, "staff"}}, "Bot ơi " + question},
+		{"confirmation tags a colleague", "S101 - Helmets4u", []message{{"Bot ơi " + question, false, ""}, {"@Lan S101", true, "Lan"}}, "Bot ơi " + question},
+		{"call by name, confirmation, then a tagged colleague", "S052", []message{{"Bot ơi " + question, false, ""}, {"S052", true, ""}, {"@Lan size L nhé", false, "Lan"}}, "Bot ơi " + question + "\n@Lan size L nhé"},
 		// Only the confirmation tags the bot: nobody asked it anything else.
 		{"chatter, then confirmation", "S101 - Helmets4u", []message{{"mai họp 3h nhé", false, ""}, {"S101", true, "bot"}}, ""},
 		{"confirmation, then chatter", "S052", []message{{"S052", true, "bot"}, {"mai họp 3h nhé", false, ""}}, ""},
+		{"a colleague named like the bot", "S101 - Helmets4u", []message{{"@Bot kiểm tra giúp", false, "Bot"}, {"S101", true, ""}}, ""},
+		{"confirmation, then a colleague named like the bot", "S052", []message{{"S052", true, ""}, {"@Bot kiểm tra giúp", false, "Bot"}}, ""},
 	}
 	for i, tt := range tests {
 		start := time.Now()
@@ -627,14 +630,14 @@ func testSePayReplyInCollectedTurn(t *testing.T, cfg *config.Config, group *mode
 			if m.confirmation {
 				member.ZaloReply = &engine.ZaloReply{MessageID: notice}
 			}
+			if m.tag != "" && m.tag != "bot" { // the text without its tags
+				wake := strings.TrimPrefix(m.text, "@"+m.tag+" ")
+				member.GroupWakeText = &wake
+			}
+			req.GroupWakeText = member.GroupWakeText
 			req.TurnMessages = append(req.TurnMessages, member)
 			req.MessageID, req.SentAt, req.Text, req.ZaloReply = member.MessageID, member.SentAt, member.Text, member.ZaloReply
 			req.BotMentioned = req.BotMentioned || member.BotMentioned
-			req.GroupWakeText = nil
-			if m.tag != "" { // the text without its tags
-				wake := strings.TrimPrefix(m.text, "@Lan ")
-				req.GroupWakeText = &wake
-			}
 		}
 		deliver := func() *httptest.ResponseRecorder {
 			req.RequestID = pkg.NewUUID()
