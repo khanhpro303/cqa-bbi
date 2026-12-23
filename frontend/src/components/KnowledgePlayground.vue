@@ -16,7 +16,7 @@
           <p>{{ t('kb_chat_description') }}</p>
         </div>
         <div class="playground-controls">
-          <v-select
+          <ChannelSelect
             v-if="previewChannelItems.length"
             :model-value="chatChannelID"
             :items="previewChannelItems"
@@ -150,6 +150,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import type { KnowledgeImage } from '../api/knowledgeImages'
 import KnowledgeImagePreview from './KnowledgeImagePreview.vue'
+import ChannelSelect from './channels/ChannelSelect.vue'
 
 type Agent = 'public' | 'private'
 type PreviewChannel = { id: string; name: string; channel_type?: string }
@@ -171,8 +172,8 @@ const previewChannels = ref<PreviewChannel[]>([])
 const previewChannelsLoading = ref(false)
 const previewChannelsFailed = ref(false)
 const previewChannelItems = computed(() => {
-  const items = previewChannels.value.map(({ id, name, channel_type }) => ({ title: channel_type ? name + ' · ' + channelTypeLabel(channel_type, t) : name, value: id }))
-  if (items.length > 1) items.unshift({ title: t('kb_chat_channel_default'), value: '' })
+  const items = previewChannels.value.map(({ id, name, channel_type }) => ({ title: channel_type ? name + ' · ' + channelTypeLabel(channel_type, t) : name, value: id, channel_type: channel_type || '' }))
+  if (items.length > 1) items.unshift({ title: t('kb_chat_channel_default'), value: '', channel_type: '' })
   return items
 })
 const question = ref('')

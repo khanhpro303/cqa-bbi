@@ -27,7 +27,9 @@
             @update:model-value="(v: any) => toggleOne(selectionKey(ch), !!v)"
           />
         </template>
-        <v-list-item-title>{{ ch.name }}</v-list-item-title>
+        <v-list-item-title>
+          <ChannelLabel :channel-id="ch.id" :channel-type="ch.channel_type" :avatar-url="ch.avatar_url" :name="ch.name" size="24" />
+        </v-list-item-title>
         <v-list-item-subtitle>
           <v-chip size="x-small" :color="ch.channel_type === 'zalo_oa' ? 'blue' : 'indigo'" variant="tonal">
             {{ channelTypeLabel(ch.channel_type, $t) }}
@@ -45,6 +47,7 @@ import { useRoute } from 'vue-router'
 import { channelTypeLabel } from '../../utils/channel'
 import { useAuthStore } from '../../stores/auth'
 import { useChannelStore } from '../../stores/channels'
+import ChannelLabel from '../channels/ChannelLabel.vue'
 
 const form = defineModel<Record<string, any>>('form', { required: true })
 const route = useRoute()

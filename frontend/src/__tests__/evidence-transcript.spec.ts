@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import EvidenceTranscript from '../components/EvidenceTranscript.vue'
-import { evidencePreview, formatEvidenceTime, initialsOf, parseEvidenceTranscript } from '../utils/evidence-transcript'
+import { evidencePreview, formatEvidenceTime, parseEvidenceTranscript } from '../utils/evidence-transcript'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock('../api', () => ({ default: mocks }))
@@ -59,11 +59,9 @@ describe('formatting helpers', () => {
     expect(formatEvidenceTime({ at: '2025-12-31T10:00:00+07:00', atMs: Date.parse('2025-12-31T10:00:00+07:00') }, now)).toBe('31/12/25 10:00')
   })
 
-  it('builds a one-line preview and initials', () => {
+  it('builds a one-line preview', () => {
     expect(evidencePreview('[2026-10-10T23:25:23+07:00] Vu (customer): giá [2026-10-11T08:09:17+07:00] Shop (agent): 999k')).toBe('Vu: giá · Shop: 999k')
     expect(evidencePreview('plain text')).toBe('plain text')
-    expect(initialsOf('Nguyễn Mạnh Cường')).toBe('NC')
-    expect(initialsOf('')).toBe('?')
   })
 })
 
@@ -72,7 +70,7 @@ describe('EvidenceTranscript', () => {
     evidence_chat_title: 'Trích đoạn hội thoại', cm_transcript_image: 'Ảnh trong tin nhắn',
     cm_open_image: 'Mở ảnh trong tab mới', cm_image_loading: 'Đang tải ảnh…', cm_image_unavailable: 'Không tải được ảnh',
   } } })
-  const stubs = { ChannelAvatar: { template: '<span class="channel-avatar" />' }, VAvatar: { template: '<span class="initials"><slot /></span>' }, VIcon: true }
+  const stubs = { ChannelAvatar: { template: '<span class="channel-avatar" />' }, VIcon: true }
   const mountIt = (props: Record<string, unknown>) => mount(EvidenceTranscript, { props, global: { plugins: [i18n], stubs } })
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-11-29T07:00:00Z')) })
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
@@ -91,7 +89,7 @@ describe('EvidenceTranscript', () => {
     expect(wrapper.findAll('.evidence-chat__name').map(n => n.text())).toEqual(['Theanh Vu', 'Bulldog Helmets'])
     expect(wrapper.findAll('.evidence-chat__time').map(n => n.text())).toEqual(['10/10 23:25', '11/10 08:09'])
     expect(wrapper.findAll('.channel-avatar')).toHaveLength(1)
-    expect(wrapper.findAll('.initials').map(n => n.text())).toEqual(['TV'])
+    expect(wrapper.findAll('.profile-avatar').map(n => n.text())).toEqual(['TV'])
   })
 
   it('keeps one burst under one time divider and starts a new one after 10 minutes', () => {

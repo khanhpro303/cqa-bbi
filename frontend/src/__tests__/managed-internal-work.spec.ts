@@ -44,7 +44,7 @@ describe('managed internal work board', () => {
 
   const mountBoard = () => shallowMount(ManagedInternalWorkBoard, {
     props: { tenantId: 't1' },
-    global: { renderStubDefaultSlot: true, stubs: { InternalWorkBoardCard: false } },
+    global: { renderStubDefaultSlot: true, stubs: { InternalWorkBoardCard: false, IdentityAvatar: false } },
   })
   const boardLists = [
     { id: 'l-new', name: 'Việc mới', status: 'open', color: 'slate', position: 0 },
@@ -85,10 +85,10 @@ describe('managed internal work board', () => {
     const image = mia.get('img')
     expect(image.attributes()).toMatchObject({ src: avatar, referrerpolicy: 'no-referrer', draggable: 'false' })
     expect(chau.find('img').exists()).toBe(false)
-    expect(chau.text()).toBe('CC')
+    expect(chau.text()).toBe('BC')
     await image.trigger('error')
     expect(mia.find('img').exists()).toBe(false)
-    expect(mia.text()).toBe('MA')
+    expect(mia.text()).toBe('BA')
   })
 
   it('removes a deleted card when the list view updates the board', async () => {
@@ -176,7 +176,7 @@ describe('managed internal work board', () => {
     } })
     const complaintBoard = shallowMount(ManagedInternalWorkBoard, {
       props: { tenantId: 't1', caseKind: 'complaint' },
-      global: { renderStubDefaultSlot: true, stubs: { InternalWorkBoardCard: false } },
+      global: { renderStubDefaultSlot: true, stubs: { InternalWorkBoardCard: false, IdentityAvatar: false } },
     })
     await flushPromises()
     expect(mocks.get).toHaveBeenCalledExactlyOnceWith(base)
@@ -487,6 +487,7 @@ describe('managed internal work board', () => {
       global: {
         mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true,
         stubs: {
+          ChannelSelect: false,
           VSelect: {
             props: ['modelValue', 'items'],
             template: `<select :value="modelValue" @change="$emit('update:modelValue', $event.target.value)">

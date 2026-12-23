@@ -63,7 +63,7 @@
         <div class="result-filters mb-3">
           <v-text-field v-model="dateFrom" type="date" :label="t('pg_from')" density="compact" variant="outlined" hide-details />
           <v-text-field v-model="dateTo" type="date" :label="t('pg_to')" density="compact" variant="outlined" hide-details />
-          <v-select v-model="channelId" :items="channelOptions" :label="t('pg_page')" density="compact" variant="outlined" hide-details />
+          <ChannelSelect v-model="channelId" :items="channelOptions" :label="t('pg_page')" density="compact" variant="outlined" hide-details />
           <v-btn variant="outlined" :disabled="!dateRangeValid || loading || running" @click="load">{{ t('pg_apply') }}</v-btn>
         </div>
         <v-alert v-if="!dateRangeValid" type="warning" variant="tonal" class="mb-3">{{ t('pg_invalid_dates') }}</v-alert>
@@ -101,7 +101,7 @@
                         <td :data-label="t('pg_conversation')">
                           <router-link v-if="authStore.canView('messages')" :to="{ path: `/${tenantId}/messages`, query: { conv: source.conversation_id, channel_id: source.channel_id } }" class="font-weight-medium">{{ source.customer_name || source.conversation_id }}</router-link>
                           <span v-else class="font-weight-medium">{{ source.customer_name || source.conversation_id }}</span>
-                          <div class="text-caption text-medium-emphasis">{{ source.channel_name }}</div>
+                          <div class="text-caption text-medium-emphasis"><ChannelLabel :channel-id="source.channel_id" channel-type="facebook" :name="source.channel_name" size="16" /></div>
                           <div class="text-caption text-medium-emphasis">{{ formatDate(source.insight_at) }}</div>
                           <p v-if="source.summary" class="text-body-2 mt-2 detail-copy">{{ source.summary }}</p>
                         </td>
@@ -154,6 +154,8 @@ import { PRODUCT_GROUPING_REQUEST_TIMEOUT_MS, type ProductGroupingReport } from 
 import AIProviderIcon from './AIProviderIcon.vue'
 import AIModelIcon from './AIModelIcon.vue'
 import EvidenceTranscript from './EvidenceTranscript.vue'
+import ChannelLabel from './channels/ChannelLabel.vue'
+import ChannelSelect from './channels/ChannelSelect.vue'
 import { useEvidenceChannels } from '../composables/useEvidenceChannels'
 import api from '../api'
 
@@ -198,7 +200,7 @@ const sourcePageSize = 10
 const expanded = ref<string | null>(null)
 const errorsOnly = ref(false)
 const levels = ['converted', 'high', 'medium', 'low'] as const
-const channelOptions = computed(() => [{ title: t('sq_all_pages'), value: '' }, ...(report.value?.report.pages || []).map(item => ({ title: item.name, value: item.id }))])
+const channelOptions = computed(() => [{ title: t('sq_all_pages'), value: '' }, ...(report.value?.report.pages || []).map(item => ({ title: item.name, value: item.id, channel_type: 'facebook' }))])
 const namedGroups = computed(() => (report.value?.groups || []).filter(group => group.name))
 const conversationCount = computed(() => new Set(namedGroups.value.flatMap(group => group.sources.map(source => source.conversation_id))).size)
 const filteredGroups = computed(() => {

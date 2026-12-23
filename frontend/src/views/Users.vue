@@ -32,7 +32,12 @@
             </thead>
             <tbody>
               <tr v-for="u in userStore.users" :key="u.user_id">
-                <td>{{ u.name }}</td>
+                <td>
+                  <div class="d-flex align-center ga-3">
+                    <IdentityAvatar :name="u.name || u.email" :src="systemUserAvatar(u.user_id)" size="32" />
+                    <span>{{ u.name }}</span>
+                  </div>
+                </td>
                 <td>{{ u.email }}</td>
                 <td>
                   <v-select
@@ -74,10 +79,7 @@
                     <template #chip="{ props: chipProps, item: chipItem }">
                       <v-chip v-bind="chipProps" size="small" variant="tonal" color="teal" class="users-mapping-chip">
                         <template #prepend>
-                          <v-avatar size="18" color="teal-lighten-4" class="mr-1 users-avatar-ring">
-                            <v-img v-if="chipItem.avatar" :src="chipItem.avatar" cover referrerpolicy="no-referrer" />
-                            <v-icon v-else size="12" color="teal-darken-2">mdi-account</v-icon>
-                          </v-avatar>
+                          <IdentityAvatar :name="chipItem.name" :src="chipItem.avatar" size="18" class="mr-1" />
                         </template>
                         {{ chipItem.name }}
                       </v-chip>
@@ -85,10 +87,7 @@
                     <template #item="{ props: itemProps, item: listItem }">
                       <v-list-item v-bind="itemProps" :disabled="listItem.disabled" :title="undefined" density="comfortable">
                         <template #prepend>
-                          <v-avatar size="28" color="teal-lighten-4" class="mr-2 users-avatar-ring">
-                            <v-img v-if="listItem.avatar" :src="listItem.avatar" cover referrerpolicy="no-referrer" />
-                            <v-icon v-else size="16" color="teal-darken-2">mdi-account</v-icon>
-                          </v-avatar>
+                          <IdentityAvatar :name="listItem.name" :src="listItem.avatar" size="28" class="mr-3" />
                         </template>
                         <v-list-item-title class="text-body-2 font-weight-medium">{{ listItem.name }}</v-list-item-title>
                         <v-list-item-subtitle class="text-caption">
@@ -105,10 +104,7 @@
                   <div v-else class="d-flex flex-wrap ga-1">
                     <v-chip v-for="w in mappedWhitelistItemsForUser(u.user_id)" :key="w.id" size="small" variant="tonal" color="teal">
                       <template #prepend>
-                        <v-avatar size="18" color="teal-lighten-4" class="mr-1">
-                          <v-img v-if="safeAvatar(w.avatar)" :src="safeAvatar(w.avatar)" cover referrerpolicy="no-referrer" />
-                          <v-icon v-else size="12" color="teal-darken-2">mdi-account</v-icon>
-                        </v-avatar>
+                        <IdentityAvatar :name="w.name" :src="w.avatar" size="18" class="mr-1" />
                       </template>
                       {{ w.name }}
                     </v-chip>
@@ -164,13 +160,13 @@
         <v-alert v-if="activeZaloOAs.length === 0" type="warning" variant="tonal" class="mb-4">
           {{ $t('users_no_active_zalo_oa_alert') }}
         </v-alert>
-        <v-alert type="info" variant="tonal" density="compact" icon="mdi-account-switch-outline" class="mb-4">
+        <v-alert v-if="personalZaloChannels.length" type="info" variant="tonal" density="compact" icon="mdi-account-switch-outline" class="mb-4">
           {{ $t('users_whitelist_personal_zalo_note', { section: $t('personal_zalo_identity_title') }) }}
-          <div v-if="personalZaloChannels.length" class="d-flex flex-wrap ga-2 mt-2">
+          <div class="d-flex flex-wrap ga-2 mt-2">
             <v-btn v-for="channel in personalZaloChannels" :key="channel.id" size="small" variant="tonal"
-              prepend-icon="mdi-account-check-outline"
               :to="{ name: 'channel-detail', params: { tenantId, channelId: channel.id }, hash: '#personal-zalo-staff' }">
-              {{ channel.name }}
+              <ChannelLabel :channel-id="channel.id" :channel-type="channel.channel_type" :name="channel.name"
+                :avatar-url="channel.avatar_url" size="20" />
             </v-btn>
           </div>
         </v-alert>
@@ -192,15 +188,12 @@
             <tbody>
               <tr v-for="item in whitelist" :key="item.id">
                 <td>
-                  <v-avatar size="32" color="teal-lighten-4">
-                    <v-img v-if="safeAvatar(item.avatar)" :src="safeAvatar(item.avatar)" cover referrerpolicy="no-referrer" />
-                    <v-icon v-else color="teal" size="20">mdi-account</v-icon>
-                  </v-avatar>
+                  <IdentityAvatar :name="item.name" :src="item.avatar" size="32" />
                 </td>
                 <td>
                   <div class="font-weight-bold">{{ item.name }}</div>
                   <div v-if="item.channel?.name" class="text-caption text-grey">
-                    OA: {{ item.channel.name }}
+                    <ChannelLabel :channel-id="item.channel.id || item.channel_id" :channel-type="item.channel.channel_type" :name="item.channel.name" size="16" />
                   </div>
                 </td>
                 <td>
@@ -228,12 +221,13 @@
                     :data-testid="`whitelist-user-select-${item.id}`"
                     @update:model-value="val => mapWhitelistSystemUser(item, val)"
                   >
+                    <template v-if="item.user_id" #prepend-inner>
+                      <IdentityAvatar :name="systemUserLabel(item)" :src="systemUserAvatar(item.user_id)" size="24" class="mr-2" />
+                    </template>
                     <template #item="{ props: itemProps, item: listItem }">
                       <v-list-item v-bind="itemProps" :title="undefined" density="comfortable">
                         <template #prepend>
-                          <v-avatar size="28" color="grey-lighten-3" class="mr-2">
-                            <span class="text-caption font-weight-bold text-medium-emphasis">{{ assigneeInitial(listItem.name) || '?' }}</span>
-                          </v-avatar>
+                          <IdentityAvatar :name="listItem.name" :src="systemUserAvatar(listItem.value)" size="28" class="mr-3" />
                         </template>
                         <v-list-item-title class="d-flex align-center ga-2 text-body-2 font-weight-medium">
                           <span class="text-truncate">{{ listItem.name }}</span>
@@ -248,7 +242,10 @@
                       </v-list-item>
                     </template>
                   </v-autocomplete>
-                  <span v-else-if="item.user_id" class="text-body-2">{{ item.user_name || item.user_email || item.user_id }}</span>
+                  <span v-else-if="item.user_id" class="d-inline-flex align-center ga-2 text-body-2">
+                    <IdentityAvatar :name="systemUserLabel(item)" :src="systemUserAvatar(item.user_id)" size="24" />
+                    {{ systemUserLabel(item) || item.user_id }}
+                  </span>
                   <span v-else class="text-medium-emphasis">—</span>
                 </td>
                 <td>
@@ -374,9 +371,7 @@
               <template #item="{ props: itemProps, item: listItem }">
                 <v-list-item v-bind="itemProps" :title="undefined" density="comfortable">
                   <template #prepend>
-                    <v-avatar size="28" color="grey-lighten-3" class="mr-2">
-                      <span class="text-caption font-weight-bold text-medium-emphasis">{{ assigneeInitial(listItem.name) || '?' }}</span>
-                    </v-avatar>
+                    <IdentityAvatar :name="listItem.name" :src="systemUserAvatar(listItem.value)" size="28" class="mr-3" />
                   </template>
                   <v-list-item-title class="d-flex align-center ga-2 text-body-2 font-weight-medium">
                     <span class="text-truncate">{{ listItem.name }}</span>
@@ -396,10 +391,13 @@
 
             <v-expand-transition>
               <div>
-                <v-select
+                <ChannelSelect
                   v-if="activeZaloOAs.length > 1"
                   v-model="whitelistForm.selectedOA"
-                  :items="activeZaloOAs.map(oa => ({ title: oa.name, value: oa.external_id }))"
+                  :items="activeZaloOAs"
+                  item-title="name"
+                  item-value="external_id"
+                  item-channel-id="id"
                   :label="$t('users_whitelist_select_oa')"
                   class="mb-2"
                 />
@@ -570,7 +568,11 @@ import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import { useI18n } from 'vue-i18n'
 import { useTenantEvents } from '../composables/useTenantEvents'
-import { assigneeInitial, buildSystemUserOptions, matchesFoldedSearch, safeZaloAvatarUrl, type SystemUserOption } from '../components/chat-memory/labels'
+import { buildSystemUserOptions, matchesFoldedSearch, type SystemUserOption } from '../components/chat-memory/labels'
+import { safeAvatarUrl } from '../utils/avatar'
+import ChannelLabel from '../components/channels/ChannelLabel.vue'
+import ChannelSelect from '../components/channels/ChannelSelect.vue'
+import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
 import InternalWorkStaffDialog from '../components/users/InternalWorkStaffDialog.vue'
 
 const { t } = useI18n()
@@ -620,12 +622,18 @@ function filterSystemUserOption(_value: string, queryText: string, item?: { raw?
   return matchesFoldedSearch(queryText, [raw.name, raw.email, raw.role])
 }
 
-function safeAvatar(url?: string | null): string {
-  return safeZaloAvatarUrl(url)
-}
-
 function mappedWhitelistItemsForUser(userId: string) {
   return whitelist.value.filter(w => w.user_id === userId)
+}
+
+// System accounts have no photo of their own: use the one from their linked Zalo staff.
+function systemUserAvatar(userId: string): string {
+  return mappedWhitelistItemsForUser(userId).map(w => safeAvatarUrl(w.avatar)).find(Boolean) || ''
+}
+
+// The name the "system users" tab shows, so the initials and color match there and here.
+function systemUserLabel(item: { user_id?: string, user_name?: string, user_email?: string }): string {
+  return systemUserOptions.value.find(option => option.value === item.user_id)?.name || item.user_name || item.user_email || ''
 }
 
 function mappedWhitelistIdsForUser(userId: string): string[] {
@@ -649,7 +657,7 @@ function whitelistOptionsForUser(userId: string): WhitelistPickerOption[] {
     id: w.id,
     name: w.name,
     title: w.channel?.name ? `${w.name} (${w.channel.name})` : w.name,
-    avatar: safeAvatar(w.avatar),
+    avatar: safeAvatarUrl(w.avatar),
     status: w.status,
     channelName: w.channel?.name || '',
     zaloUserId: w.zalo_user_id || '',
@@ -1070,6 +1078,11 @@ defineExpose({
   transition: opacity 150ms ease-out;
 }
 
+.users-inline-picker :deep(.v-field__prepend-inner) {
+  align-items: center;
+  padding-top: 0;
+}
+
 .users-inline-picker :deep(.v-field:hover .v-field__clearable),
 .users-inline-picker :deep(.v-field--focused .v-field__clearable) {
   opacity: 0.78;
@@ -1110,7 +1123,4 @@ defineExpose({
   margin-block: 1px;
 }
 
-.users-avatar-ring {
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
-}
 </style>

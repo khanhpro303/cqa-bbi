@@ -575,14 +575,14 @@ describe('Complaint cases panel', () => {
     })
     const panel = shallowMount(CasesPanel, {
       props: { tenantId: 't1', caseKind: 'internal_work', canManageAssignees: true },
-      global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true },
+      global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true, stubs: { IdentityAvatar: false } },
     })
     await flushPromises()
     const avatarRow = panel.get('[data-testid="case-iw-avatar"]')
-    expect(avatarRow.get('[data-testid="internal-work-assignee-avatar"]').attributes('src')).toBe('https://s120.zadn.vn/chau.jpg')
-    const unsafeRow = panel.get('[data-testid="case-iw-unsafe"]')
-    expect(unsafeRow.find('[data-testid="internal-work-assignee-avatar"]').exists()).toBe(false)
-    expect(unsafeRow.get('[data-testid="internal-work-assignee-fallback"]').text()).toBe('M')
+    expect(avatarRow.get('[data-testid="internal-work-assignee-avatar"] img').attributes('src')).toBe('https://s120.zadn.vn/chau.jpg')
+    const unsafe = panel.get('[data-testid="case-iw-unsafe"] [data-testid="internal-work-assignee-avatar"]')
+    expect(unsafe.find('img').exists()).toBe(false)
+    expect(unsafe.text()).toBe('TM')
   })
 
   it('maps Zalo whitelist staff to system users inside InternalWorkAssigneesDialog and reloads on save', async () => {

@@ -100,7 +100,7 @@
                   <li v-for="x in c.chat_orders" :key="x">{{ x }} <span class="text-caption text-grey">(theo tin nhắn)</span></li>
                 </ul>
               </div>
-              <div class="text-caption text-grey mt-2">Kênh: {{ c.channel_name }}</div>
+              <div v-if="c.channel_name" class="text-caption text-grey mt-2"><ChannelLabel :channel-id="c.channel_id" :name="c.channel_name" size="16" /></div>
             </v-expansion-panel-text>
           </v-expansion-panel>
         </v-expansion-panels>
@@ -125,7 +125,7 @@
           </thead>
           <tbody>
             <tr v-for="p in r.messenger.pages" :key="p.channel_id">
-              <td>{{ p.name }}</td>
+              <td><ChannelLabel :channel-id="p.channel_id" channel-type="facebook" :name="p.name" size="20" /></td>
               <td class="text-right">{{ p.conversations }}</td>
               <td class="text-right">{{ p.customer_messages }}</td>
               <td class="text-right">{{ p.agent_messages }}</td>
@@ -159,6 +159,7 @@ import { useRoute, useRouter } from 'vue-router'
 import api from '../api'
 
 import SePayJournal from '../components/ops-report/SePayJournal.vue'
+import ChannelLabel from '../components/channels/ChannelLabel.vue'
 
 const tab = ref('reports')
 const route = useRoute()

@@ -10,7 +10,9 @@
         <template #prepend>
           <v-checkbox-btn v-model="form.input_channel_ids" :value="ch.id" />
         </template>
-        <v-list-item-title>{{ ch.name }}</v-list-item-title>
+        <v-list-item-title>
+          <ChannelLabel :channel-id="ch.id" :channel-type="ch.channel_type" :avatar-url="ch.avatar_url" :name="ch.name" size="24" />
+        </v-list-item-title>
         <v-list-item-subtitle>
           <v-chip size="x-small" :color="ch.channel_type === 'zalo_oa' ? 'blue' : (ch.channel_type === 'facebook' ? 'indigo' : 'teal')" variant="tonal" class="mr-1">
             {{ ch.channel_type === 'zalo_oa' ? 'Zalo OA' : (ch.channel_type === 'facebook' ? 'Facebook' : 'Zalo cá nhân') }}
@@ -29,6 +31,7 @@ import { onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRoute } from 'vue-router'
 import { useChannelStore } from '../../stores/channels'
+import ChannelLabel from '../channels/ChannelLabel.vue'
 
 const form = defineModel<Record<string, any>>('form', { required: true })
 const route = useRoute()

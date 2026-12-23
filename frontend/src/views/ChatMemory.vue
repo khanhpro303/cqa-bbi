@@ -95,7 +95,7 @@
           <v-select v-model="profileType" :items="subjectTypeOptions" :label="$t('cm_subject_type')" density="compact" hide-details @update:model-value="loadProfiles(1)" />
         </v-col>
         <v-col cols="12" md="3">
-          <v-select v-model="profileChannel" :items="channelOptions" :label="$t('cm_channel')" density="compact" hide-details data-testid="profile-channel-filter" @update:model-value="loadProfiles(1)" />
+          <ChannelSelect v-model="profileChannel" :items="channelOptions" :label="$t('cm_channel')" density="compact" hide-details data-testid="profile-channel-filter" @update:model-value="loadProfiles(1)" />
         </v-col>
       </v-row>
       <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
@@ -117,7 +117,7 @@
             <div v-if="customerCodes(p).length" class="text-caption text-medium-emphasis code-list">{{ customerCodes(p).join(', ') }}</div>
             </td>
             <td>{{ p.subject_type === 'group' ? $t('cm_group_chat') : $t('cm_direct_chat') }}</td>
-            <td><ChannelBadge :kind="p.channel_kind" :name="p.channel_name" /></td>
+            <td><ChannelBadge :kind="p.channel_kind" :channel-id="p.channel_id" :name="p.channel_name" /></td>
             <td class="text-right">{{ p.sessions_count }}</td>
             <td>{{ formatDateTime(p.last_session_at) }}</td>
             <td class="card-cell">{{ p.card }}</td>
@@ -155,7 +155,7 @@
           <v-select v-model="statusFilter" :items="statusOptions" :label="$t('cm_status')" density="compact" hide-details @update:model-value="loadSessions(1)" />
         </v-col>
         <v-col cols="12" md="2">
-          <v-select v-model="sessionChannel" :items="channelOptions" :label="$t('cm_channel')" density="compact" hide-details data-testid="session-channel-filter" @update:model-value="loadSessions(1)" />
+          <ChannelSelect v-model="sessionChannel" :items="channelOptions" :label="$t('cm_channel')" density="compact" hide-details data-testid="session-channel-filter" @update:model-value="loadSessions(1)" />
         </v-col>
         <v-col cols="12" md="2" class="d-flex align-center">
           <v-switch v-model="alertedOnly" :label="$t('cm_alerted_only')" density="compact" color="primary" hide-details @update:model-value="loadSessions(1)" />
@@ -260,7 +260,7 @@
         <v-card-text class="session-dialog-body">
           <div class="session-meta text-caption text-medium-emphasis">
             <div class="d-flex align-center flex-wrap ga-2">
-              <ChannelBadge :kind="selectedSession.channel_kind" :name="selectedSession.channel_name" :title="selectedSession.channel_name" />
+              <ChannelBadge :kind="selectedSession.channel_kind" :channel-id="selectedSession.channel_id" :name="selectedSession.channel_name" :title="selectedSession.channel_name" />
               <v-chip size="small" variant="tonal">{{ statusLabel(selectedSession.status) }}</v-chip>
             </div>
             <div>{{ formatDateTime(selectedSession.started_at) }} – {{ formatDateTime(selectedSession.last_activity_at) }}</div>
@@ -390,6 +390,7 @@ import api from '../api'
 import { hasTenantPermission, useAuthStore } from '../stores/auth'
 import SessionTable from '../components/chat-memory/SessionTable.vue'
 import ChannelBadge from '../components/chat-memory/ChannelBadge.vue'
+import ChannelSelect from '../components/channels/ChannelSelect.vue'
 import CasesPanel from '../components/chat-memory/CasesPanel.vue'
 import ManagedInternalWorkBoard from '../components/chat-memory/ManagedInternalWorkBoard.vue'
 import EvidenceTranscript from '../components/EvidenceTranscript.vue'
@@ -549,7 +550,7 @@ const subjectTypeOptions = computed(() => [
 ])
 const channelOptions = computed(() => [
   { title: t('all'), value: '' },
-  ...memoryChannels.value.map(ch => ({ title: `${ch.name} · ${t(`cm_kind_${ch.kind}`)}`, value: ch.id })),
+  ...memoryChannels.value.map(ch => ({ title: `${ch.name} · ${t(`cm_kind_${ch.kind}`)}`, value: ch.id, channel_type: ch.kind })),
 ])
 const issueOptions = computed(() => [
   { title: t('all'), value: '' },

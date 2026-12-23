@@ -147,19 +147,3 @@ export function evidencePreview(evidence: string | null | undefined, hints: Evid
   if (!messages) return (evidence || '').trim()
   return messages.map(message => (message.name ? `${message.name}: ${message.text}` : message.text)).join(' · ')
 }
-
-export function initialsOf(name: string): string {
-  const words = name.normalize('NFC').trim().split(/\s+/).filter(word => /\p{L}|\p{N}/u.test(word))
-  if (!words.length) return '?'
-  const first = [...words[0]][0] || ''
-  const last = words.length > 1 ? [...words[words.length - 1]][0] || '' : ''
-  return (first + last).toLocaleUpperCase('vi')
-}
-
-const AVATAR_COLORS = ['#5C6BC0', '#26A69A', '#EF6C00', '#AB47BC', '#29B6F6', '#EC407A', '#7CB342', '#8D6E63']
-
-export function avatarColorOf(name: string): string {
-  let hash = 0
-  for (const char of name) hash = (hash * 31 + (char.codePointAt(0) || 0)) >>> 0
-  return AVATAR_COLORS[hash % AVATAR_COLORS.length]
-}

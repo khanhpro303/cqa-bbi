@@ -13,6 +13,7 @@ import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import ToolHelp from '../components/ai-agents/ToolHelp.vue'
 import SePayConnectionCard from '../components/settings/SePayConnectionCard.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
+import ChannelLabel from '../components/channels/ChannelLabel.vue'
 import AIEngines from '../views/AIEngines.vue'
 import { useAuthStore } from '../stores/auth'
 import { useChatbotStore } from '../stores/chatbot'
@@ -341,7 +342,7 @@ describe('Agent editor', () => {
     await flushPromises()
     const vm = wrapper.vm as any
     expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/sales-missions/options')
-    expect(vm.assignmentChannelItems).toEqual([{ title: 'Zalo Lan', value: 'pz' }])
+    expect(vm.assignmentChannelItems).toEqual([{ title: 'Zalo Lan', value: 'pz', channel_type: 'personal_zalo_import' }])
     expect(wrapper.find('[data-testid="agent-sales-frontier-section"]').exists()).toBe(true)
     vm.draft.options.assignment_channel_id = 'pz'
     expect(vm.draft.options.assignment_channel_id).toBe('pz')
@@ -773,7 +774,7 @@ describe('Team editor', () => {
     await flushPromises()
     const vm = wrapper.vm as any
     expect(vm.deleteBlockedReason).toContain('Zalo Lan')
-    expect(wrapper.getComponent(ChannelAvatar).props()).toMatchObject({ channelType: 'personal_zalo_import', avatarUrl: 'https://cdn.example.com/lan.jpg' })
+    expect(wrapper.getComponent(ChannelLabel).props()).toMatchObject({ channelType: 'personal_zalo_import', avatarUrl: 'https://cdn.example.com/lan.jpg' })
     vm.removeMember(0)
     expect(vm.draft.default_agent_id).toBe('')
     expect(vm.silent).toEqual(['customer', 'staff'])

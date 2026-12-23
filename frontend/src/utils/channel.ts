@@ -5,6 +5,19 @@ type Translate = (key: string) => string
 
 export const ZALO_LOGO_URL = '/assets/brand/zalo-logo.svg'
 
+// Some endpoints name a channel by the bot that runs on it instead of its stored type.
+const TYPE_BY_KIND: Record<string, string> = {
+  zalo: 'zalo_oa',
+  personal_zalo: 'personal_zalo_import',
+  internbot: 'personal_zalo_import',
+}
+
+/** The stored channel type for a type or bot kind ('personal_zalo' → 'personal_zalo_import'). */
+export function normalizeChannelType(type?: string | null): string {
+  const value = (type || '').trim()
+  return TYPE_BY_KIND[value] ?? value
+}
+
 const LABEL_KEY_BY_TYPE: Record<string, string> = {
   facebook: 'channel_facebook',
   zalo_oa: 'channel_zalo',
@@ -17,6 +30,11 @@ const COLOR_BY_TYPE: Record<string, string> = {
   personal_zalo_import: 'teal',
 }
 
+const BARE_COLOR_BY_TYPE: Record<string, string> = {
+  facebook: 'indigo',
+  personal_zalo_import: 'teal',
+}
+
 const ICON_BY_TYPE: Record<string, string> = {
   facebook: 'mdi-facebook-messenger',
   personal_zalo_import: 'mdi-cellphone-link',
@@ -24,7 +42,7 @@ const ICON_BY_TYPE: Record<string, string> = {
 
 /** Whether a channel type represents a Zalo OA channel (renders the Zalo brand logo). */
 export function isZaloOaChannel(type?: string): boolean {
-  return type === 'zalo_oa' || type === 'zalo'
+  return normalizeChannelType(type) === 'zalo_oa'
 }
 
 /** Normalize an optional channel avatar URL. */
@@ -51,6 +69,11 @@ export function channelTypeLabel(type: string, t: Translate): string {
 /** Vuetify color token for a channel type's avatar/chip. */
 export function channelTypeColor(type: string): string {
   return COLOR_BY_TYPE[type] ?? 'green'
+}
+
+/** Vuetify color token for a channel icon drawn without a colored background. */
+export function channelTypeBareColor(type: string): string {
+  return BARE_COLOR_BY_TYPE[type] ?? 'medium-emphasis'
 }
 
 /** MDI fallback icon for a channel type's avatar. */

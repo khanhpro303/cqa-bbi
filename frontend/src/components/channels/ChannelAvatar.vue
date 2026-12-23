@@ -3,7 +3,7 @@
   <v-avatar
     v-if="isZaloOa"
     :size="size"
-    rounded="lg"
+    :rounded="numericSize < 28 ? true : 'lg'"
     v-bind="$attrs"
   >
     <v-img
@@ -29,8 +29,8 @@
       @error="markAvatarFailed"
     >
       <template #placeholder>
-        <v-icon :color="placeholderIconColor" :size="placeholderIconSize">
-          {{ bareIconName }}
+        <v-icon :color="channelTypeBareColor(type)" :size="placeholderIconSize">
+          {{ channelTypeIcon(type) }}
         </v-icon>
       </template>
     </v-img>
@@ -38,21 +38,21 @@
 
   <v-icon
     v-else-if="variant === 'bare'"
-    :color="bareIconColor"
+    :color="channelTypeBareColor(type)"
     :size="size"
     v-bind="$attrs"
   >
-    {{ bareIconName }}
+    {{ channelTypeIcon(type) }}
   </v-icon>
 
   <v-avatar
     v-else
-    :color="channelTypeColor(channelType)"
+    :color="channelTypeColor(type)"
     :size="size"
     v-bind="$attrs"
   >
     <v-icon color="white" :size="badgeIconSize">
-      {{ channelTypeIcon(channelType) }}
+      {{ channelTypeIcon(type) }}
     </v-icon>
   </v-avatar>
 </template>
@@ -62,23 +62,26 @@ import { computed, ref } from 'vue'
 import {
   ZALO_LOGO_URL,
   avatarFailureKey,
+  channelTypeBareColor,
   channelTypeColor,
   channelTypeIcon,
   isSupportedAvatarUrl,
   isZaloOaChannel,
   normalizeAvatarUrl,
+  normalizeChannelType,
 } from '../../utils/channel'
 
 defineOptions({ inheritAttrs: false })
 
 const props = withDefaults(defineProps<{
-  channelType: string
+  channelType?: string
   channelId?: string
   avatarUrl?: string | null
   name?: string
   size?: string | number
   variant?: 'bare' | 'badge'
 }>(), {
+  channelType: '',
   channelId: '',
   avatarUrl: '',
   name: '',
@@ -88,12 +91,12 @@ const props = withDefaults(defineProps<{
 
 const failedAvatarKeys = ref<Record<string, boolean>>({})
 
-const isZaloOa = computed(() => isZaloOaChannel(props.channelType))
+const type = computed(() => normalizeChannelType(props.channelType))
+const isZaloOa = computed(() => isZaloOaChannel(type.value))
 const resolvedAvatarUrl = computed(() => normalizeAvatarUrl(props.avatarUrl))
 const failureKey = computed(() => avatarFailureKey(props.channelId, resolvedAvatarUrl.value))
 
 const canRenderChannelAvatar = computed(() => {
-  if (props.channelType !== 'personal_zalo_import' && props.channelType !== 'facebook') return false
   if (!resolvedAvatarUrl.value || !isSupportedAvatarUrl(resolvedAvatarUrl.value)) return false
   return !failedAvatarKeys.value[failureKey.value]
 })
@@ -106,9 +109,9 @@ function markAvatarFailed() {
 const altText = computed(() => {
   if (props.name) return props.name
   if (isZaloOa.value) return 'Zalo OA'
-  if (props.channelType === 'personal_zalo_import') return 'Zalo cá nhân'
-  if (props.channelType === 'facebook') return 'Messenger'
-  return props.channelType
+  if (type.value === 'personal_zalo_import') return 'Zalo cá nhân'
+  if (type.value === 'facebook') return 'Messenger'
+  return type.value
 })
 
 const numericSize = computed(() => {
@@ -116,17 +119,6 @@ const numericSize = computed(() => {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 32
 })
 
-const badgeIconSize = computed(() => Math.max(14, Math.round(numericSize.value / 2)))
+const badgeIconSize = computed(() => (numericSize.value < 28 ? Math.round(numericSize.value * 0.62) : Math.round(numericSize.value / 2)))
 const placeholderIconSize = computed(() => (props.variant === 'bare' ? props.size : badgeIconSize.value))
-const placeholderIconColor = computed(() => bareIconColor.value)
-
-const bareIconName = computed(() => {
-  if (props.channelType === 'facebook') return 'mdi-facebook-messenger'
-  return 'mdi-cellphone-link'
-})
-
-const bareIconColor = computed(() => {
-  if (props.channelType === 'facebook') return 'indigo'
-  return 'teal'
-})
 </script>

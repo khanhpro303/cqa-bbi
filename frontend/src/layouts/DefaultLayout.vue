@@ -123,19 +123,15 @@
 
         <!-- User info with clickable avatar for profile -->
         <div v-if="!isRail" class="mt-2 d-flex align-center">
-          <v-avatar size="32" color="primary" class="mr-2 cursor-pointer" style="cursor: pointer" @click="profileDialog = true">
-            <span class="text-white text-caption">{{ userInitials }}</span>
-          </v-avatar>
+          <IdentityAvatar :name="userLabel" size="32" class="mr-2 cursor-pointer" @click="profileDialog = true" />
           <div class="text-body-2 text-truncate flex-grow-1 cursor-pointer" style="cursor: pointer" @click="profileDialog = true">
-            {{ authStore.user?.name || authStore.user?.email }}
+            {{ userLabel }}
           </div>
           <v-btn icon="mdi-logout" variant="text" size="small" @click="handleLogout" />
         </div>
 
         <!-- Avatar when rail mode (clickable for profile) -->
-        <v-avatar v-if="isRail" size="28" color="primary" class="mt-2" style="cursor: pointer" @click="profileDialog = true">
-          <span class="text-white text-caption">{{ userInitials }}</span>
-        </v-avatar>
+        <IdentityAvatar v-if="isRail" :name="userLabel" size="28" class="mt-2 cursor-pointer" @click="profileDialog = true" />
 
         <!-- Expand rail -->
         <v-btn
@@ -330,10 +326,7 @@
             <v-expansion-panel-title class="py-3">
               <template #default>
                 <div class="d-flex align-center justify-space-between w-100 ga-2" style="min-width: 0;">
-                  <v-avatar size="36" color="warning-lighten-4" class="mr-2 flex-shrink-0">
-                    <v-img v-if="c.avatar" :src="c.avatar" />
-                    <v-icon v-else color="warning">mdi-account</v-icon>
-                  </v-avatar>
+                  <IdentityAvatar :name="c.name" :src="c.avatar" size="36" class="mr-2" />
                   <div class="text-left flex-grow-1 text-truncate" style="min-width: 0;">
                     <div class="font-weight-bold text-subtitle-2 text-truncate">{{ c.name }}</div>
                     <div class="text-caption text-grey text-truncate">SĐT: {{ c.phone_number || '—' }}</div>
@@ -427,11 +420,13 @@ import { useTheme, useDisplay } from 'vuetify'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { useCampaignWarningsStore } from '../stores/campaignWarnings'
+import { useChannelStore } from '../stores/channels'
 import { useArtifactRail } from '../composables/useArtifactRail'
 import ArtifactPanel from '../components/artifacts/ArtifactPanel.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import OnboardingWizard from '../components/OnboardingWizard.vue'
 import CampaignWarningBell from '../components/CampaignWarningBell.vue'
+import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
 import PersonalZaloApprovalNotice from '../components/channels/PersonalZaloApprovalNotice.vue'
 import api from '../api'
 import FacebookAccountManager from '../components/FacebookAccountManager.vue'
@@ -442,6 +437,7 @@ const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const campaignWarningsStore = useCampaignWarningsStore()
+const channelStore = useChannelStore()
 const theme = useTheme()
 const { mdAndUp } = useDisplay()
 const { t } = useI18n()
@@ -659,10 +655,7 @@ const isItemActive = (item: any) => {
   return currentPath === item.route || currentPath.startsWith(item.route + '/')
 }
 
-const userInitials = computed(() => {
-  const name = authStore.user?.name || authStore.user?.email || '?'
-  return name.charAt(0).toUpperCase()
-})
+const userLabel = computed(() => authStore.user?.name || authStore.user?.email || '')
 
 function toggleTheme() {
   theme.global.name.value = isDark.value ? 'light' : 'dark'
@@ -790,6 +783,11 @@ watch(tenantId, (newId) => {
 watch([tenantId, () => campaignWarningsStore.canView], ([id, canView]) => {
   if (id && canView) void campaignWarningsStore.fetchWarnings(id)
   else campaignWarningsStore.setCampaigns('', [])
+}, { immediate: true })
+
+// Every page draws channel photos from this list (useChannelDirectory).
+watch([tenantId, () => authStore.canView('channels')], ([id, canView]) => {
+  if (id && canView) channelStore.ensureChannels(id).catch(() => { /* Channels then show their type icon. */ })
 }, { immediate: true })
 
 watch(pendingCustomers, (newCustomers) => {

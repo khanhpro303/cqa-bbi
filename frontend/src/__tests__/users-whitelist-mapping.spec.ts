@@ -101,15 +101,11 @@ describe('Users view Zalo whitelist mapping', () => {
       channel: { id: 'oa-1', name: 'Zalo OA BBI' },
     }
     mocks.get.mockResolvedValueOnce({ data: [staff] })
-    const VImgStub = defineComponent({
-      props: { src: String },
-      setup: props => () => h('img', { src: props.src }),
-    })
     const wrapper = shallowMount(Users, {
       global: {
         mocks: { $t: (k: string) => k },
         renderStubDefaultSlot: true,
-        stubs: { VImg: VImgStub },
+        stubs: { IdentityAvatar: false },
       },
     })
     await flushPromises()
@@ -128,6 +124,33 @@ describe('Users view Zalo whitelist mapping', () => {
     expect(avatarSrc()).toBe(newAvatar)
     expect(mocks.put).not.toHaveBeenCalled()
     wrapper.unmount()
+  })
+
+  it('lists active personal Zalo channels in the note, each with its own photo, and hides the note without any', async () => {
+    const render = async () => {
+      const wrapper = shallowMount(Users, {
+        global: {
+          mocks: { $t: (k: string) => k },
+          renderStubDefaultSlot: true,
+          stubs: { ChannelLabel: false, ChannelAvatar: false, VImg: { props: ['src'], template: '<img :src="src">' } },
+        },
+      })
+      await flushPromises()
+      return wrapper
+    }
+    expect((await render()).text()).not.toContain('users_whitelist_personal_zalo_note')
+
+    const personal = { id: 'pz-1', name: 'Bibiai', channel_type: 'personal_zalo_import', external_id: 'pz', is_active: true, avatar_url: 'https://s120.zadn.vn/bibiai.jpg' }
+    mocks.channels.push(personal, { ...personal, id: 'pz-off', name: 'Kênh đã tắt', is_active: false })
+    try {
+      const wrapper = await render()
+      expect(wrapper.text()).toContain('users_whitelist_personal_zalo_note')
+      expect(wrapper.text()).toContain('Bibiai')
+      expect(wrapper.text()).not.toContain('Kênh đã tắt')
+      expect(wrapper.find('img[src="https://s120.zadn.vn/bibiai.jpg"]').exists()).toBe(true)
+    } finally {
+      mocks.channels.splice(1)
+    }
   })
 
   it('maps and unmaps a system user from the Zalo whitelist tab', async () => {

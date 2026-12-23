@@ -158,9 +158,7 @@
               </div>
             </template>
             <template #item.channel_name="{ item }">
-              <v-chip size="small" color="secondary" variant="tonal">
-                {{ item.channel_name }}
-              </v-chip>
+              <ChannelLabel :channel-id="item.channel_id" channel-type="facebook" :name="item.channel_name" />
             </template>
             <template #item.customer_error="{ item }">
               <v-tooltip v-if="item.error" :text="item.error" location="top">
@@ -221,6 +219,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import ClassificationDrawer from './ClassificationDrawer.vue'
+import ChannelLabel from './channels/ChannelLabel.vue'
 import WarningBatch from './WarningBatch.vue'
 import { useAuthStore } from '../stores/auth'
 import type {

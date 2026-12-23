@@ -30,6 +30,7 @@ async function mountNotice() {
     global: {
       plugins: [router, createI18n({ legacy: false, locale: 'en', messages: { en } })],
       stubs: {
+        ChannelAvatar: true,
         VAlert: { template: '<section><slot name="prepend" /><slot /></section>' },
         VBtn: { props: ['to'], template: '<RouterLink :to="to"><slot /></RouterLink>' },
       },

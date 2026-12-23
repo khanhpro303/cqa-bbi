@@ -38,12 +38,7 @@
       <code class="work-card-ref" :title="reference">#{{ reference }}</code>
       <span class="work-card-assignee" :title="item.assignee_name || 'Chưa giao'">
         <span class="work-card-assignee-name">{{ item.assignee_name || 'Chưa giao' }}</span>
-        <span class="work-avatar" :style="{ background: avatarColor }" aria-hidden="true">
-          <img v-if="avatarUrl && failedAvatar !== avatarUrl" :key="avatarUrl" :src="avatarUrl"
-            alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" draggable="false"
-            @error="failedAvatar = ($event.currentTarget as HTMLImageElement).getAttribute('src') || ''" />
-          <template v-else>{{ initials }}</template>
-        </span>
+        <IdentityAvatar class="work-avatar" :name="item.assignee_name" :src="item.assignee_avatar" size="24" />
       </span>
     </footer>
     <v-progress-circular v-if="saving" class="work-card-saving" indeterminate size="16" width="2" aria-label="Đang lưu" />
@@ -69,9 +64,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { boardColorHex, type BoardList } from './internal-work-board'
-import { safeZaloAvatarUrl } from './labels'
+import IdentityAvatar from '../channels/IdentityAvatar.vue'
 
 export interface BoardCardItem {
   id: string; status: string; title: string; detail?: string; receipt_code?: string; work_ref?: string; batch_id?: string
@@ -105,17 +100,6 @@ const done = computed(() => props.item.status === 'resolved' || props.item.statu
 const dueAt = computed(() => props.item.complaint_due_at || props.item.due_at)
 const showReminder = computed(() => Boolean(props.item.next_reminder_at) && !done.value)
 const reference = computed(() => props.item.receipt_code || props.item.work_ref || props.item.id.slice(0, 8))
-const avatarUrl = computed(() => safeZaloAvatarUrl(props.item.assignee_avatar))
-const failedAvatar = ref('')
-const initials = computed(() => (props.item.assignee_name || '?').trim().split(/\s+/).filter(part => /[\p{L}\p{N}]/u.test(part)).slice(-2)
-  .map(part => part.match(/[\p{L}\p{N}]/u)?.[0] ?? '').join('').toUpperCase() || '?')
-const avatarPalette = ['#0F766E', '#1D4ED8', '#7C3AED', '#BE185D', '#B45309', '#15803D', '#0369A1', '#9333EA']
-const avatarColor = computed(() => {
-  const name = props.item.assignee_name || ''
-  let hash = 0
-  for (const char of name) hash = (hash * 31 + char.codePointAt(0)!) >>> 0
-  return avatarPalette[hash % avatarPalette.length]
-})
 
 function sameDay(a: Date, b: Date) {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
@@ -273,25 +257,6 @@ function fullDate(value?: string | null) {
   color: rgba(var(--v-theme-on-surface), 0.78);
 }
 .work-card-assignee-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.work-avatar {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  inline-size: 24px;
-  block-size: 24px;
-  border-radius: 50%;
-  overflow: hidden;
-  color: #fff;
-  font-size: 0.625rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
-.work-avatar img {
-  inline-size: 100%;
-  block-size: 100%;
-  object-fit: cover;
-  pointer-events: none;
-}
 
 .work-card-menu {
   position: absolute;
