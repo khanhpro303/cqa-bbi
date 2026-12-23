@@ -1,0 +1,422 @@
+package drivekb
+
+import (
+	"context"
+	"crypto/rsa"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+)
+
+// Error codes shown on the Drive tab. They are stored in MySQL and
+// translated by the UI, so raw Google responses never reach the page.
+const (
+	ErrCredentials = "credentials_invalid"
+	ErrFolder      = "folder_not_found"
+	ErrAPIDisabled = "drive_api_disabled"
+	ErrForbidden   = "drive_forbidden"
+	ErrUnavailable = "drive_unavailable"
+	ErrTooLarge    = "too_large"
+	ErrChanged     = "changed_while_reading"
+	ErrEmbedding   = "embedding_failed"
+	ErrVectorStore = "vector_store_failed"
+	ErrInternal    = "internal"
+)
+
+// CodeError carries one of the codes above and the cause for the log.
+type CodeError struct {
+	Code  string
+	Cause error
+}
+
+func (e *CodeError) Error() string { return e.Code + ": " + e.Cause.Error() }
+func (e *CodeError) Unwrap() error { return e.Cause }
+
+func coded(code string, cause error) error { return &CodeError{Code: code, Cause: cause} }
+
+// CodeOf returns the code of err, or ErrInternal.
+func CodeOf(err error) string {
+	var c *CodeError
+	if errors.As(err, &c) {
+		return c.Code
+	}
+	return ErrInternal
+}
+
+var (
+	// errNotFound is a file Google no longer shows to the service account.
+	errNotFound = errors.New("drive file not found")
+	// errBadRequest is how Google answers a page token it no longer accepts.
+	errBadRequest = errors.New("drive rejected the request")
+)
+
+const (
+	googleTokenURL = "https://oauth2.googleapis.com/token"
+	googleDriveURL = "https://www.googleapis.com/drive/v3"
+	driveScope     = "https://www.googleapis.com/auth/drive.readonly"
+	folderMime     = "application/vnd.google-apps.folder"
+	fileFields     = "id,name,mimeType,parents,trashed,size,md5Checksum,modifiedTime,driveId"
+	// parentsPerQuery keeps one listing call to a reasonable query length.
+	parentsPerQuery = 25
+)
+
+var driveHTTP = &http.Client{Timeout: 60 * time.Second}
+
+// Credentials is the part of a service-account key file the sync uses. The
+// token address in the file is ignored: requests only ever go to Google.
+type Credentials struct {
+	Type         string `json:"type"`
+	ClientEmail  string `json:"client_email"`
+	PrivateKeyID string `json:"private_key_id"`
+	PrivateKey   string `json:"private_key"`
+}
+
+// ParseCredentials reads a service-account key file.
+func ParseCredentials(raw []byte) (Credentials, *rsa.PrivateKey, error) {
+	var c Credentials
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return c, nil, coded(ErrCredentials, errors.New("not a JSON key file"))
+	}
+	if c.Type != "service_account" || c.ClientEmail == "" || len(c.ClientEmail) > 255 || c.PrivateKey == "" {
+		return c, nil, coded(ErrCredentials, errors.New("not a service-account key file"))
+	}
+	key, err := jwt.ParseRSAPrivateKeyFromPEM([]byte(c.PrivateKey))
+	if err != nil {
+		return c, nil, coded(ErrCredentials, errors.New("unreadable private key"))
+	}
+	return c, key, nil
+}
+
+type driveFile struct {
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	MimeType     string    `json:"mimeType"`
+	Parents      []string  `json:"parents"`
+	Trashed      bool      `json:"trashed"`
+	Size         string    `json:"size"`
+	MD5          string    `json:"md5Checksum"`
+	ModifiedTime time.Time `json:"modifiedTime"`
+	DriveID      string    `json:"driveId"`
+}
+
+func (f driveFile) isFolder() bool { return f.MimeType == folderMime }
+
+// hidden entries belong to tools (.obsidian, .trash), not to the notes.
+func (f driveFile) hidden() bool { return strings.HasPrefix(f.Name, ".") }
+
+// isNote reports a stored Markdown file. A Google Doc named "x.md" has no
+// checksum and is not one.
+func (f driveFile) isNote() bool {
+	return !f.isFolder() && f.MD5 != "" && strings.HasSuffix(strings.ToLower(f.Name), ".md")
+}
+
+func (f driveFile) sizeBytes() int64 {
+	n, _ := strconv.ParseInt(f.Size, 10, 64)
+	return n
+}
+
+type driveChange struct {
+	FileID  string     `json:"fileId"`
+	Removed bool       `json:"removed"`
+	File    *driveFile `json:"file"`
+}
+
+// driveClient talks to the Drive API with a service account.
+type driveClient struct {
+	email, keyID string
+	key          *rsa.PrivateKey
+	tokenURL     string
+	baseURL      string
+	retryDelay   time.Duration
+
+	mu      sync.Mutex
+	token   string
+	expires time.Time
+}
+
+func newDriveClient(credentials []byte) (*driveClient, error) {
+	c, key, err := ParseCredentials(credentials)
+	if err != nil {
+		return nil, err
+	}
+	return &driveClient{
+		email: c.ClientEmail, keyID: c.PrivateKeyID, key: key,
+		tokenURL: googleTokenURL, baseURL: googleDriveURL, retryDelay: time.Second,
+	}, nil
+}
+
+func (c *driveClient) accessToken(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	if c.token != "" && now.Before(c.expires) {
+		return c.token, nil
+	}
+	assertion := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+		"iss": c.email, "scope": driveScope, "aud": googleTokenURL,
+		"iat": now.Add(-30 * time.Second).Unix(), "exp": now.Add(55 * time.Minute).Unix(),
+	})
+	assertion.Header["kid"] = c.keyID
+	signed, err := assertion.SignedString(c.key)
+	if err != nil {
+		return "", coded(ErrCredentials, err)
+	}
+	form := url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:jwt-bearer"}, "assertion": {signed}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.tokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := driveHTTP.Do(req)
+	if err != nil {
+		return "", coded(ErrUnavailable, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
+		return "", coded(ErrUnavailable, fmt.Errorf("token status %d", resp.StatusCode))
+	}
+	var out struct {
+		AccessToken string `json:"access_token"`
+		ExpiresIn   int    `json:"expires_in"`
+	}
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(body, &out) != nil || out.AccessToken == "" {
+		return "", coded(ErrCredentials, fmt.Errorf("token status %d", resp.StatusCode))
+	}
+	c.token = out.AccessToken
+	c.expires = now.Add(time.Duration(out.ExpiresIn)*time.Second - time.Minute)
+	return c.token, nil
+}
+
+// get performs one read, retrying rate limits and server errors. maxBytes
+// bounds the body; a longer one is an ErrTooLarge.
+func (c *driveClient) get(ctx context.Context, path string, query url.Values, rangeHeader string, maxBytes int64) ([]byte, error) {
+	for attempt := 0; ; attempt++ {
+		body, retry, err := c.getOnce(ctx, path, query, rangeHeader, maxBytes)
+		if err == nil || !retry || attempt == 3 {
+			return body, err
+		}
+		timer := time.NewTimer(c.retryDelay << attempt)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func (c *driveClient) getOnce(ctx context.Context, path string, query url.Values, rangeHeader string, maxBytes int64) ([]byte, bool, error) {
+	token, err := c.accessToken(ctx)
+	if err != nil {
+		return nil, CodeOf(err) == ErrUnavailable, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path+"?"+query.Encode(), nil)
+	if err != nil {
+		return nil, false, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	if rangeHeader != "" {
+		req.Header.Set("Range", rangeHeader)
+	}
+	resp, err := driveHTTP.Do(req)
+	if err != nil {
+		return nil, ctx.Err() == nil, coded(ErrUnavailable, err)
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusPartialContent:
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+		if err != nil {
+			return nil, ctx.Err() == nil, coded(ErrUnavailable, err)
+		}
+		if int64(len(body)) > maxBytes {
+			return nil, false, coded(ErrTooLarge, errors.New("response over the limit"))
+		}
+		return body, false, nil
+	case http.StatusRequestedRangeNotSatisfiable:
+		return nil, false, nil // an empty file has no first byte
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	var failure struct {
+		Error struct {
+			Message string `json:"message"`
+			Errors  []struct {
+				Reason string `json:"reason"`
+			} `json:"errors"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(raw, &failure)
+	reason := ""
+	if len(failure.Error.Errors) > 0 {
+		reason = failure.Error.Errors[0].Reason
+	}
+	cause := fmt.Errorf("drive status %d %s", resp.StatusCode, reason)
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, false, errNotFound
+	case resp.StatusCode == http.StatusBadRequest, resp.StatusCode == http.StatusGone:
+		return nil, false, coded(ErrUnavailable, errBadRequest)
+	case resp.StatusCode == http.StatusUnauthorized:
+		c.mu.Lock()
+		c.token = ""
+		c.mu.Unlock()
+		return nil, false, coded(ErrCredentials, cause)
+	case resp.StatusCode == http.StatusTooManyRequests, resp.StatusCode >= 500,
+		reason == "rateLimitExceeded", reason == "userRateLimitExceeded":
+		return nil, true, coded(ErrUnavailable, cause)
+	case reason == "accessNotConfigured":
+		return nil, false, coded(ErrAPIDisabled, cause)
+	default:
+		return nil, false, coded(ErrForbidden, cause)
+	}
+}
+
+func (c *driveClient) getJSON(ctx context.Context, path string, query url.Values, out any) error {
+	body, err := c.get(ctx, path, query, "", 16<<20)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return coded(ErrUnavailable, fmt.Errorf("read Drive response: %w", err))
+	}
+	return nil
+}
+
+// folder reads the root folder and checks that it is one.
+func (c *driveClient) folder(ctx context.Context, id string) (driveFile, error) {
+	var f driveFile
+	err := c.getJSON(ctx, "/files/"+url.PathEscape(id), url.Values{"fields": {fileFields}, "supportsAllDrives": {"true"}}, &f)
+	if errors.Is(err, errNotFound) || (err == nil && (!f.isFolder() || f.Trashed)) {
+		return f, coded(ErrFolder, errors.New("not a folder shared with the service account"))
+	}
+	return f, err
+}
+
+// children lists what lies directly inside the given folders.
+func (c *driveClient) children(ctx context.Context, parents []string) ([]driveFile, error) {
+	var out []driveFile
+	for len(parents) > 0 {
+		n := min(len(parents), parentsPerQuery)
+		terms := make([]string, n)
+		for i, id := range parents[:n] {
+			terms[i] = "'" + id + "' in parents"
+		}
+		parents = parents[n:]
+		query := url.Values{
+			"q":                         {"(" + strings.Join(terms, " or ") + ") and trashed = false"},
+			"fields":                    {"nextPageToken,incompleteSearch,files(" + fileFields + ")"},
+			"pageSize":                  {"1000"},
+			"supportsAllDrives":         {"true"},
+			"includeItemsFromAllDrives": {"true"},
+		}
+		for {
+			var page struct {
+				NextPageToken    string      `json:"nextPageToken"`
+				IncompleteSearch bool        `json:"incompleteSearch"`
+				Files            []driveFile `json:"files"`
+			}
+			if err := c.getJSON(ctx, "/files", query, &page); err != nil {
+				return nil, err
+			}
+			if page.IncompleteSearch {
+				// Missing entries would look like deleted notes.
+				return nil, coded(ErrUnavailable, errors.New("incomplete listing"))
+			}
+			out = append(out, page.Files...)
+			if page.NextPageToken == "" {
+				break
+			}
+			query.Set("pageToken", page.NextPageToken)
+		}
+	}
+	return out, nil
+}
+
+func driveScopeQuery(sharedDriveID string) url.Values {
+	q := url.Values{"supportsAllDrives": {"true"}}
+	if sharedDriveID != "" {
+		q.Set("driveId", sharedDriveID)
+	}
+	return q
+}
+
+func (c *driveClient) startPageToken(ctx context.Context, sharedDriveID string) (string, error) {
+	var out struct {
+		StartPageToken string `json:"startPageToken"`
+	}
+	if err := c.getJSON(ctx, "/changes/startPageToken", driveScopeQuery(sharedDriveID), &out); err != nil {
+		return "", err
+	}
+	if out.StartPageToken == "" {
+		return "", coded(ErrUnavailable, errors.New("no start page token"))
+	}
+	return out.StartPageToken, nil
+}
+
+// changes reads the change feed from token to its end and returns the token
+// to continue from next time.
+func (c *driveClient) changes(ctx context.Context, sharedDriveID, token string) ([]driveChange, string, error) {
+	query := driveScopeQuery(sharedDriveID)
+	query.Set("includeItemsFromAllDrives", "true")
+	query.Set("includeRemoved", "true")
+	query.Set("pageSize", "1000")
+	query.Set("fields", "nextPageToken,newStartPageToken,changes(fileId,removed,file("+fileFields+"))")
+	var out []driveChange
+	for {
+		query.Set("pageToken", token)
+		var page struct {
+			NextPageToken     string        `json:"nextPageToken"`
+			NewStartPageToken string        `json:"newStartPageToken"`
+			Changes           []driveChange `json:"changes"`
+		}
+		if err := c.getJSON(ctx, "/changes", query, &page); err != nil {
+			return nil, "", err
+		}
+		out = append(out, page.Changes...)
+		if page.NewStartPageToken != "" {
+			return out, page.NewStartPageToken, nil
+		}
+		if page.NextPageToken == "" {
+			return nil, "", coded(ErrUnavailable, errors.New("change feed ended without a token"))
+		}
+		token = page.NextPageToken
+	}
+}
+
+// content downloads a file, or its first bytes when head is positive.
+func (c *driveClient) content(ctx context.Context, id string, head, maxBytes int64) ([]byte, error) {
+	rangeHeader := ""
+	if head > 0 {
+		rangeHeader = fmt.Sprintf("bytes=0-%d", head-1)
+	}
+	return c.get(ctx, "/files/"+url.PathEscape(id), url.Values{"alt": {"media"}, "supportsAllDrives": {"true"}}, rangeHeader, maxBytes)
+}
+
+var driveIDExpr = regexp.MustCompile(`^[A-Za-z0-9_-]{10,128}$`)
+
+// ParseFolderID accepts a folder ID or a Drive folder link.
+func ParseFolderID(input string) (string, bool) {
+	input = strings.TrimSpace(input)
+	if u, err := url.Parse(input); err == nil && u.Host != "" {
+		if u.Host != "drive.google.com" {
+			return "", false
+		}
+		id := u.Query().Get("id")
+		if _, after, ok := strings.Cut(u.Path, "/folders/"); ok {
+			id, _, _ = strings.Cut(after, "/")
+		}
+		input = id
+	}
+	return input, driveIDExpr.MatchString(input)
+}

@@ -1,0 +1,82 @@
+# Kho Google Drive
+
+Tab **Google Drive** trên trang Tài liệu chatbot giữ một bản sao tìm kiếm được
+của các ghi chú Markdown trong **một thư mục Drive** của công ty, kèm quyền đọc
+của từng ghi chú. Chỉ chủ đơn vị và quản trị viên thấy tab này.
+
+> Bot **chưa** trả lời từ kho này. `search_knowledge`, prompt, playbook và index
+> của Tài liệu chatbot không đổi.
+
+## Kết nối
+
+1. Trên Google Cloud, tạo một tài khoản dịch vụ (service account), bật
+   **Google Drive API**, tải file khoá JSON.
+2. Chia sẻ thư mục cho email của tài khoản đó với quyền **Người xem**.
+3. Mở tab Google Drive, chọn file khoá và dán link thư mục.
+
+Khoá được mã hoá trong MySQL bằng `ENCRYPTION_KEY` và không bao giờ trả về trình
+duyệt. App chỉ xin quyền đọc (`drive.readonly`).
+
+## File nào được đọc
+
+- Chỉ file `.md` trong thư mục đã chọn và các thư mục con. Tên bắt đầu bằng dấu
+  chấm (`.obsidian`, `.trash`) bị bỏ qua.
+- File phải có **tag quyền** ở đầu file:
+
+  ```yaml
+  ---
+  tags: [quyen/mua-hang, bbi-hr]
+  ---
+  ```
+
+  Tag bắt đầu bằng `quyen/` quyết định ai được đọc. Các tag khác chỉ là chủ đề và
+  không bao giờ mở quyền.
+- Không có tag quyền, tag viết sai, hoặc tag chưa khai trong bảng quyền: không ai
+  đọc được và nội dung không được nạp.
+
+## Ai được đọc
+
+Admin khai mỗi tag một lần ở mục **Ai được đọc**:
+
+| Loại | Ai đọc được |
+| --- | --- |
+| Phòng ban | Nhân viên có **Bộ phận** (trang Người dùng, nút Cấu hình giao việc) nằm trong danh sách đã chọn |
+| Nội bộ | Mọi nhân viên trong whitelist, không gồm khách |
+| Ngoại bộ | Khách, và nhân viên cũng xem được |
+
+File có nhiều tag quyền thì ai thuộc một trong các tag đó đều đọc được. Ô **Xem
+như** cho xem trước danh sách file của từng nhóm người đọc.
+
+## Lịch chạy
+
+| Việc | Khi nào | Làm gì |
+| --- | --- | --- |
+| Soát nhẹ | Mỗi giờ | Hỏi Google từ dấu trang lần trước (`changes.list`), đọc phần đầu của file đã đổi để lấy tag |
+| Đối chiếu | Mỗi đêm một lần | Liệt kê lại tên file, để bắt phần bị sót |
+| Nạp nội dung | Từ 22h đến 6h (chỉnh được), hoặc khi bấm Đồng bộ ngay | Tải file đã đổi và có người đọc, cắt đoạn theo tiêu đề, tính embedding cho đoạn mới |
+
+- Không có gì đổi thì một lần soát chỉ tốn một lần gọi Google.
+- Mỗi lượt nạp dài tối đa 20 phút, từng file một, có hàng đợi riêng, nên không
+  chen vào việc index của Tài liệu chatbot.
+- Đoạn có chữ không đổi thì dùng lại embedding cũ.
+- **Bớt** tag quyền có hiệu lực ngay ở lần soát. **Thêm** tag quyền chờ tới khi bản
+  mới được nạp, để người mới không đọc được chữ của bản cũ.
+- File bị xoá hoặc chuyển ra ngoài bị ẩn ngay ở lần soát, và xoá hẳn khỏi app sau
+  7 ngày.
+- Google báo lỗi hoặc mất mạng: giữ nguyên dữ liệu, hiện lý do trên tab, tự thử lại.
+  Đây không phải là xoá. Muốn ẩn hết ngay thì bấm **Ngắt kết nối**.
+
+## Lưu trữ
+
+- `drive_knowledge_sources`: thư mục, khoá đã mã hoá, dấu trang, lịch.
+- `drive_knowledge_files`: sổ file, tag, trạng thái. Đây là nơi quyết định ai đọc
+  được gì.
+- `drive_knowledge_chunks`: các đoạn và embedding.
+- `knowledge_access_tags`: bảng quyền của tag.
+- Vector nằm trong collection riêng `DRIVE_KNOWLEDGE_ASTRA_COLLECTION` (mặc định
+  `cqa_drive_knowledge`) hoặc index Vectorize `DRIVE_KNOWLEDGE_VECTORIZE_INDEX`
+  (mặc định `cqa-drive-knowledge`, cần metadata index `tenant_id` và `acl`). Đổi
+  kho vector hoặc model embedding thì các file tự nạp lại vào đêm.
+
+Code: `backend/drivekb`, `backend/api/handlers/knowledge_drive.go`,
+`frontend/src/components/KnowledgeDrive.vue`.

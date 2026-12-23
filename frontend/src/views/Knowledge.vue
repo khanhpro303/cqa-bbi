@@ -6,9 +6,11 @@
     <v-tabs v-model="section" color="primary" class="mb-5" data-testid="knowledge-sections">
       <v-tab value="documents" prepend-icon="mdi-file-document-multiple-outline">{{ $t('kb_section_documents') }}</v-tab>
       <v-tab value="products" prepend-icon="mdi-package-variant-closed">{{ $t('kb_section_products') }}</v-tab>
+      <v-tab v-if="isAdmin" value="drive" prepend-icon="mdi-google-drive" data-testid="tab-drive">{{ $t('kd_tab') }}</v-tab>
     </v-tabs>
 
     <ProductAdvisory v-if="section === 'products'" :tenant-id="tenantId" :can-edit="canEdit" />
+    <KnowledgeDrive v-else-if="section === 'drive' && isAdmin" :key="tenantId" :tenant-id="tenantId" :can-edit="canEdit" />
 
     <template v-else>
     <v-alert v-if="parser === 'local'" type="info" variant="tonal" density="compact" class="mb-4" data-testid="kb-local-parser">
@@ -308,6 +310,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { uploadKnowledgeImages, type KnowledgeImage, type KnowledgeImageDraft } from '../api/knowledgeImages'
+import KnowledgeDrive from '../components/KnowledgeDrive.vue'
 import KnowledgeDocumentImages from '../components/KnowledgeDocumentImages.vue'
 import KnowledgePlayground from '../components/KnowledgePlayground.vue'
 import KnowledgeTagsInput from '../components/KnowledgeTagsInput.vue'
@@ -345,7 +348,7 @@ const base = computed(() => `/tenants/${tenantId.value}/knowledge`)
 const canEdit = computed(() => authStore.canEdit('knowledge'))
 const isAdmin = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms?.role || ''))
 
-const section = ref<'documents' | 'products'>('documents')
+const section = ref<'documents' | 'products' | 'drive'>('documents')
 const view = ref<'active' | 'archived'>('active')
 const documents = ref<KnowledgeDoc[]>([])
 // Tags in use (from the list response) and the optional list filter.

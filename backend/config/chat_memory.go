@@ -40,6 +40,11 @@ type ChatMemoryConfig struct {
 	// tenant_id and audience.
 	KnowledgeAstraCollection string
 	KnowledgeVectorizeIndex  string
+	// Notes synced from Google Drive (package drivekb) have their own
+	// collection / index too. For Vectorize create metadata indexes on
+	// tenant_id and acl.
+	DriveKBAstraCollection string
+	DriveKBVectorizeIndex  string
 	// Unstructured partition API used to read uploaded documents when a
 	// tenant has not set its own in AI Engine (UNSTRUCTURED_API_URL /
 	// UNSTRUCTURED_API_KEY).
@@ -72,6 +77,8 @@ func loadChatMemoryConfig() ChatMemoryConfig {
 		AstraCollection:              getEnv("CHAT_MEMORY_ASTRA_COLLECTION", "zalo_session_summaries"),
 		KnowledgeAstraCollection:     getEnv("KNOWLEDGE_ASTRA_COLLECTION", "cqa_knowledge"),
 		KnowledgeVectorizeIndex:      getEnv("KNOWLEDGE_VECTORIZE_INDEX", "cqa-knowledge"),
+		DriveKBAstraCollection:       getEnv("DRIVE_KNOWLEDGE_ASTRA_COLLECTION", "cqa_drive_knowledge"),
+		DriveKBVectorizeIndex:        getEnv("DRIVE_KNOWLEDGE_VECTORIZE_INDEX", "cqa-drive-knowledge"),
 		UnstructuredAPIURL:           getEnv("UNSTRUCTURED_API_URL", ""),
 		UnstructuredAPIKey:           getEnv("UNSTRUCTURED_API_KEY", ""),
 		VectorizeAccountID:           getEnv("CHAT_MEMORY_VECTORIZE_ACCOUNT_ID", ""),

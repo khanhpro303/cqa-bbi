@@ -1,0 +1,125 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, shallowMount } from '@vue/test-utils'
+import Knowledge from '../views/Knowledge.vue'
+import KnowledgeDrive from '../components/KnowledgeDrive.vue'
+import vi_ from '../i18n/knowledge-drive-vi'
+import en from '../i18n/knowledge-drive-en'
+
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn(), role: 'owner' }))
+vi.mock('../api', () => ({ default: mocks }))
+vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: {} }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: () => true, tenantPerms: { role: mocks.role } }) }))
+
+const base = '/tenants/tenant-1/knowledge/drive'
+const source = {
+  enabled: true, client_email: 'bot@x.iam', folder_id: 'folder00001', folder_name: 'Vault', max_file_kb: 1024,
+  load_from_hour: 22, load_to_hour: 6, sync_requested_at: null, checked_at: '2026-12-23T10:00:00Z', error: '',
+}
+const overview = {
+  source, running: false, loaded_at: null, states: { waiting: 2 }, tag_prefix: 'quyen/',
+  rights: [{ tag: 'kho-van', audience: 'department', departments: ['kho vận'], files: 2 }],
+  unknown_tags: [{ tag: 'mua-hang', files: 3 }, { tag: 'noi-bo', files: 1 }],
+  departments: [{ name: 'mua hàng', people: 2 }],
+}
+
+async function mountDrive(data: object = overview) {
+  mocks.get.mockImplementation((path: string) => Promise.resolve({ data: path === base ? data : { items: [], total: 0 } }))
+  const wrapper = shallowMount(KnowledgeDrive, {
+    props: { tenantId: 'tenant-1', canEdit: true },
+    global: { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true },
+  })
+  await flushPromises()
+  return { wrapper, vm: wrapper.vm as any }
+}
+
+describe('Drive knowledge tab', () => {
+  beforeEach(() => {
+    mocks.role = 'owner'
+    for (const call of [mocks.get, mocks.post, mocks.put, mocks.delete]) call.mockReset()
+    mocks.put.mockResolvedValue({ data: overview })
+    mocks.post.mockResolvedValue({ data: {} })
+  })
+
+  it('has the same strings in both languages', () => {
+    expect(Object.keys(en)).toEqual(Object.keys(vi_))
+  })
+
+  it('is offered to owners and admins only', async () => {
+    for (const [role, shown] of [['owner', true], ['admin', true], ['member', false]] as const) {
+      mocks.role = role
+      mocks.get.mockResolvedValue({ data: { documents: [] } })
+      const wrapper = shallowMount(Knowledge, { global: { mocks: { $t: (key: string) => key }, renderStubDefaultSlot: true } })
+      await flushPromises()
+      expect(wrapper.find('[data-testid="tab-drive"]').exists()).toBe(shown)
+      ;(wrapper.vm as any).section = 'drive'
+      await flushPromises()
+      expect(wrapper.findComponent(KnowledgeDrive).exists()).toBe(shown)
+    }
+  })
+
+  it('asks to connect first, and says that the bot does not use it yet', async () => {
+    const { wrapper } = await mountDrive({ ...overview, source: { ...source, enabled: false } })
+    expect(wrapper.find('[data-testid="kd-setup"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="kd-not-live"]').exists()).toBe(true)
+    expect(mocks.get).toHaveBeenCalledTimes(1)
+  })
+
+  it('suggests a department for an unknown tag but never saves by itself', async () => {
+    const { wrapper, vm } = await mountDrive()
+    const tags = wrapper.findAll('[data-testid="kd-unknown-tag"]')
+    await tags[0].trigger('click')
+    expect(vm.right).toMatchObject({ tag: 'mua-hang', audience: 'department', departments: ['mua hàng'] })
+    expect(mocks.put).not.toHaveBeenCalled()
+    await vm.saveRight()
+    expect(mocks.put).toHaveBeenCalledWith(`${base}/rights`, { tag: 'mua-hang', audience: 'department', departments: ['mua hàng'] })
+    await tags[1].trigger('click')
+    expect(vm.right.departments).toEqual([])
+    expect(vm.rightReady).toBe(false)
+  })
+
+  it('needs a confirmation before customers can read', async () => {
+    const { vm } = await mountDrive()
+    vm.openRight()
+    Object.assign(vm.right, { tag: 'khach-hang', audience: 'external' })
+    expect(vm.rightReady).toBe(false)
+    vm.externalConfirmed = true
+    expect(vm.rightReady).toBe(true)
+  })
+
+  it('warns when a department has no staff', async () => {
+    const { wrapper } = await mountDrive()
+    expect(wrapper.find('[data-testid="kd-right"]').text()).toContain('kd_department_nobody')
+  })
+
+  it('sends only the limits when the folder and key stay the same', async () => {
+    const { vm } = await mountDrive()
+    vm.openConnect()
+    vm.form.load_from_hour = 0
+    await vm.saveConnection()
+    expect(mocks.put).toHaveBeenLastCalledWith(base, { max_file_kb: 1024, load_from_hour: 0, load_to_hour: 6 })
+    vm.openConnect()
+    vm.form.key = { text: () => Promise.resolve('{"type":"service_account"}') }
+    await vm.saveConnection()
+    expect(mocks.put).toHaveBeenLastCalledWith(base, expect.objectContaining({ credentials: '{"type":"service_account"}', folder: 'folder00001' }))
+  })
+
+  it('keeps the dialog open and explains a refused connection', async () => {
+    const { vm } = await mountDrive({ ...overview, source: { ...source, enabled: false } })
+    mocks.put.mockRejectedValue({ response: { data: { error: 'folder_not_found' } } })
+    vm.openConnect()
+    Object.assign(vm.form, { folder: 'folder00001', key: { text: () => Promise.resolve('{}') } })
+    await vm.saveConnection()
+    expect(vm.connectDialog).toBe(true)
+    expect(vm.errorText(vm.formError)).toBe('kd_err_folder_not_found')
+    expect(vm.errorText('something new')).toBe('kd_err_internal')
+  })
+
+  it('previews the files as one kind of reader', async () => {
+    const { vm } = await mountDrive()
+    vm.reader = 'department:mua hàng'
+    await flushPromises()
+    expect(mocks.get).toHaveBeenLastCalledWith(`${base}/files`, { params: { page: 1, state: '', q: '', reader: 'department', department: 'mua hàng' } })
+  })
+})
