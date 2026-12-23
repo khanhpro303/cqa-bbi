@@ -1,23 +1,24 @@
 <template>
   <v-dialog v-model="open" max-width="960" scrollable>
-    <v-card :loading="loading">
-      <v-card-title class="d-flex align-center py-3">
-        <v-icon color="primary" class="mr-2">mdi-chart-box-outline</v-icon>
-        <span class="text-truncate">
-          {{ $t('dash_campaign_scope') }}<template v-if="campaign">: {{ campaign.name }}</template>
-        </span>
+    <v-card class="cqa-dialog">
+      <v-card-title class="flex-nowrap">
+        <v-icon color="primary" aria-hidden="true">{{ campaign ? campaignKind(campaign).icon : 'mdi-chart-box-outline' }}</v-icon>
+        <span class="min-w-0 text-truncate" :title="campaign?.name">{{ campaign?.name || $t('dash_campaign_scope') }}</span>
         <v-spacer />
-        <v-btn icon="mdi-close" variant="text" size="small" class="ml-2" @click="open = false" />
+        <v-btn icon="mdi-close" variant="text" size="small" :aria-label="$t('crm_directory_close')" @click="open = false" />
       </v-card-title>
-      <v-divider />
 
-      <v-card-text style="max-height: 74vh">
-        <v-alert v-if="!loading && (lastOfferRunError || stats?.lastDebtCustomerCodeError)" type="warning" variant="tonal" density="compact" class="mb-3">
+      <v-card-text class="content">
+        <v-alert v-if="!loading && (lastOfferRunError || stats?.lastDebtCustomerCodeError)" type="warning" variant="tonal" density="compact">
           {{ lastOfferRunError || stats?.lastDebtCustomerCodeError }}
         </v-alert>
-        <template v-if="stats?.followUpDeliveries">
-          <h3 class="text-subtitle-2 mb-2">{{ $t(isInternalDelivery ? 'campaign_follow_up_internal_history' : 'campaign_follow_up_history') }}</h3>
-          <v-table density="compact" class="mb-4">
+        <div class="cqa-panel">
+          <CampaignDashboardPanel v-model:preset="preset" v-model:date-from="dateFrom" v-model:date-to="dateTo"
+            scoped :stats="stats" :loading="loading" :failed="failed" @retry="load" />
+        </div>
+        <section v-if="stats?.followUpDeliveries">
+          <h3 class="cqa-panel-title">{{ $t(isInternalDelivery ? 'campaign_follow_up_internal_history' : 'campaign_follow_up_history') }}</h3>
+          <div class="cqa-panel"><v-table density="compact">
             <thead>
               <tr>
                 <th scope="col">{{ $t(isInternalDelivery ? 'campaign_follow_up_delivery_list_code' : 'campaign_follow_up_order') }}</th>
@@ -28,29 +29,17 @@
             </thead>
             <tbody>
               <tr v-for="item in stats.followUpDeliveries" :key="item.id">
-                <td>{{ item.orderCode }}</td>
+                <td class="font-weight-medium">{{ item.orderCode }}</td>
                 <td>{{ followUpDate.format(new Date(item.dueAt)) }}</td>
-                <td>{{ $t('campaign_follow_up_run_' + item.status) }}</td>
+                <td><span class="cqa-pill" :class="`is-${runTones[item.status] ?? 'quiet'}`">{{ $t('campaign_follow_up_run_' + item.status) }}</span></td>
                 <td v-if="!isInternalDelivery">{{ item.replyStatus ? $t('campaign_follow_up_reply_' + item.replyStatus) : '—' }}</td>
               </tr>
               <tr v-if="!stats.followUpDeliveries.length">
-                <td :colspan="isInternalDelivery ? 3 : 4">{{ $t('no_data') }}</td>
+                <td :colspan="isInternalDelivery ? 3 : 4" class="text-center text-medium-emphasis py-6">{{ $t('no_data') }}</td>
               </tr>
             </tbody>
-          </v-table>
-        </template>
-        <CampaignDashboardPanel
-          :stats="stats"
-          :loading="loading"
-          :date-from="dateFrom"
-          :date-to="dateTo"
-          :date-preset="datePreset"
-          :presets="presets"
-          :first-card-label="$t('dash_segments')"
-          @preset="onPreset"
-          @update:date-from="onFrom"
-          @update:date-to="onTo"
-        />
+          </v-table></div>
+        </section>
       </v-card-text>
     </v-card>
   </v-dialog>
@@ -60,30 +49,35 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CampaignDashboardPanel from './CampaignDashboardPanel.vue'
-import { useCampaignDateRange } from './useCampaignDateRange'
-import { getStats } from './campaignsApi'
+import { campaignKind } from './campaigns'
 import type { Campaign, CampaignStats } from './types'
+import { useCampaignStats } from './useCampaignStats'
 
 const props = defineProps<{
   modelValue: boolean
-  campaign: Pick<Campaign, 'id' | 'name' | 'offer' | 'followUp'> | null
+  campaign: Pick<Campaign, 'id' | 'name' | 'offer' | 'debt' | 'followUp'> | null
 }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean] }>()
 
-const { dateFrom, dateTo, datePreset, presets, applyPreset, setFrom, setTo } = useCampaignDateRange()
+const { stats, loading, failed, load, dateFrom, dateTo, preset } = useCampaignStats(() => props.campaign?.id)
 const { t, te, locale } = useI18n()
 const isInternalDelivery = computed(() => props.campaign?.followUp?.trigger === 'delivery_created')
 const followUpDate = computed(() => new Intl.DateTimeFormat(locale.value, {
   timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short',
 }))
 
+type RunStatus = NonNullable<CampaignStats['followUpDeliveries']>[number]['status']
+const runTones: Partial<Record<RunStatus, string>> = { pending: 'info', sending: 'info', sent: 'success', drafted: 'warning', unknown: 'error' }
+
 const open = ref(props.modelValue)
-watch(() => props.modelValue, (v) => { open.value = v; if (v) load() })
+watch(() => props.modelValue, (v) => {
+  open.value = v
+  if (!v) return
+  stats.value = null // Never the numbers of the campaign opened before.
+  if (props.campaign) load()
+})
 watch(open, (v) => emit('update:modelValue', v))
 
-const loading = ref(false)
-const stats = ref<CampaignStats | null>(null)
-let requestId = 0
 const lastOfferRunError = computed(() => {
   if (!props.campaign?.offer || !stats.value) return ''
   const { lastRunStatus, lastRunError } = stats.value
@@ -91,32 +85,10 @@ const lastOfferRunError = computed(() => {
   const key = lastRunError?.startsWith('offer_') ? `campaign_offer_run_${lastRunError.slice(6)}` : ''
   return t(key && te(key) ? key : 'campaign_offer_run_failed')
 })
-
-async function load() {
-  const campaignId = props.campaign?.id
-  if (!campaignId) return
-  const id = ++requestId
-  loading.value = true
-  try {
-    const data = await getStats(dateFrom.value, dateTo.value, campaignId)
-    if (id === requestId) stats.value = data
-  } catch {
-    if (id === requestId) stats.value = null
-  } finally {
-    if (id === requestId) loading.value = false
-  }
-}
-
-function onPreset(v: string) {
-  applyPreset(v)
-  load()
-}
-function onFrom(v: string) {
-  setFrom(v)
-  load()
-}
-function onTo(v: string) {
-  setTo(v)
-  load()
-}
 </script>
+
+<style scoped>
+.content { display: grid; gap: 18px; max-height: 76vh; }
+.content > * { min-width: 0; }
+@media (max-width: 599.98px) { .cqa-dialog > .content { padding: 14px !important; } }
+</style>

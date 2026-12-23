@@ -15,6 +15,7 @@ import {
 } from 'chart.js'
 import '../../plugins/chart-font'
 import { formatDashboardDate } from './chartDate'
+import { chartLook } from './chartLook'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Filler, Legend)
 
@@ -28,7 +29,7 @@ const props = defineProps<{
 const { locale } = useI18n()
 const theme = useTheme()
 const isDark = computed(() => theme.global.current.value.dark)
-const axisText = computed(() => isDark.value ? '#c2c6d0' : '#566171')
+const look = computed(() => chartLook(isDark.value))
 const data = computed<ChartData<'line'>>(() => {
   const colors = props.currency
     ? [isDark.value ? '#ffb463' : '#bf5b14']
@@ -73,13 +74,10 @@ const options = computed<ChartOptions<'line'>>(() => {
         display: props.series.length > 1,
         position: 'top',
         align: 'start',
-        labels: { color: axisText.value, boxWidth: 18, boxHeight: 2, padding: 14, font: { size: 12 } },
+        labels: { color: look.value.text, boxWidth: 18, boxHeight: 2, padding: 14, font: { size: 12 } },
       },
       tooltip: {
-        backgroundColor: '#192332',
-        padding: 10,
-        caretPadding: 5,
-        bodySpacing: 5,
+        ...look.value.tooltip,
         displayColors: props.series.length > 1,
         callbacks: {
           title: ([item]) => item ? formatDashboardDate(props.dates[item.dataIndex], true) : '',
@@ -88,24 +86,8 @@ const options = computed<ChartOptions<'line'>>(() => {
       },
     },
     scales: {
-      x: {
-        offset: true,
-        grid: { display: false },
-        border: { display: false },
-        ticks: {
-          autoSkip: true, maxRotation: 0, maxTicksLimit: 7, autoSkipPadding: 10,
-          color: axisText.value, padding: 8, font: { size: 11 },
-        },
-      },
-      y: {
-        beginAtZero: true,
-        border: { display: false },
-        grid: { color: isDark.value ? '#ffffff20' : '#172d4619', drawTicks: false },
-        ticks: {
-          color: axisText.value, maxTicksLimit: 5, precision: 0, padding: 8,
-          font: { size: 11 }, callback: value => compact.format(Number(value)),
-        },
-      },
+      x: { ...look.value.x, offset: true },
+      y: { ...look.value.y, ticks: { ...look.value.y.ticks, callback: value => compact.format(Number(value)) } },
     },
   }
 })

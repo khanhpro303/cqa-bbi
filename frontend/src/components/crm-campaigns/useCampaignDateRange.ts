@@ -1,23 +1,12 @@
 // Shared time filter for the campaign dashboards (inline overview + per-campaign modal).
-// Mirrors the home dashboard (Dashboard.vue): preset chips + a free from/to date range.
+// Mirrors the home dashboard (Dashboard.vue): preset buttons + a free from/to date range.
 import { ref, type Ref } from 'vue'
 
-export interface DatePreset {
-  label: string
-  value: string
-}
+// Same choices as the home dashboard ("Tổng quan" filter); the words are `dash_range_<preset>`.
+export const CAMPAIGN_DATE_PRESETS = ['today', '7days', '28days', 'month', 'quarter', 'year'] as const
+export type CampaignDatePreset = typeof CAMPAIGN_DATE_PRESETS[number]
 
-// Same options as the home dashboard ("Tổng quan" filter).
-export const CAMPAIGN_DATE_PRESETS: DatePreset[] = [
-  { label: 'Hôm nay', value: 'today' },
-  { label: '7 ngày', value: '7days' },
-  { label: '28 ngày', value: '28days' },
-  { label: 'Tháng này', value: 'month' },
-  { label: 'Quý này', value: 'quarter' },
-  { label: 'Năm này', value: 'year' },
-]
-
-const DEFAULT_PRESET = '28days'
+const DEFAULT_PRESET: CampaignDatePreset = '28days'
 
 // Format as a LOCAL calendar date (YYYY-MM-DD). Using toISOString() here would
 // shift to UTC and, for ICT (UTC+7) users near midnight, push the bound back a
@@ -31,9 +20,9 @@ function formatDate(d: Date): string {
 export interface CampaignDateRange {
   dateFrom: Ref<string>
   dateTo: Ref<string>
-  datePreset: Ref<string>
-  presets: DatePreset[]
-  applyPreset: (preset: string) => void
+  /** Empty when the days were typed by hand. */
+  datePreset: Ref<CampaignDatePreset | ''>
+  applyPreset: (preset: CampaignDatePreset) => void
   setFrom: (value: string) => void
   setTo: (value: string) => void
 }
@@ -42,9 +31,9 @@ export function useCampaignDateRange(): CampaignDateRange {
   const now = new Date()
   const dateFrom = ref(formatDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 28)))
   const dateTo = ref(formatDate(now))
-  const datePreset = ref(DEFAULT_PRESET)
+  const datePreset = ref<CampaignDatePreset | ''>(DEFAULT_PRESET)
 
-  function applyPreset(preset: string): void {
+  function applyPreset(preset: CampaignDatePreset): void {
     const d = new Date()
     const y = d.getFullYear()
     const m = d.getMonth()
@@ -75,7 +64,7 @@ export function useCampaignDateRange(): CampaignDateRange {
     }
   }
 
-  // Manual date edits clear the active preset chip (custom range).
+  // Manual date edits clear the active preset (custom range).
   function setFrom(value: string): void {
     dateFrom.value = value
     datePreset.value = ''
@@ -86,5 +75,5 @@ export function useCampaignDateRange(): CampaignDateRange {
     datePreset.value = ''
   }
 
-  return { dateFrom, dateTo, datePreset, presets: CAMPAIGN_DATE_PRESETS, applyPreset, setFrom, setTo }
+  return { dateFrom, dateTo, datePreset, applyPreset, setFrom, setTo }
 }

@@ -32,7 +32,7 @@
           Thêm nhóm mới
         </v-btn>
       </template>
-      <v-btn v-else-if="canEditCRM && currentTab !== 'order_tracking' && currentTab !== 'promotions'" color="teal" prepend-icon="mdi-account-plus" @click="openInviteDialog">
+      <v-btn v-else-if="canEditCRM && !['order_tracking', 'promotions', 'campaigns'].includes(currentTab)" color="teal" prepend-icon="mdi-account-plus" @click="openInviteDialog">
         Tạo mã kích hoạt khách
       </v-btn>
     </div>
@@ -386,89 +386,8 @@
 
       <!-- TAB 3: CUSTOMER APPROVALS -->
       <v-window-item v-if="canViewCRM" value="approvals" class="pt-2">
-        <v-card :loading="loadingCustomers" class="mb-6">
-          <v-card-title class="text-subtitle-1 font-weight-bold pb-0">Chờ phê duyệt mã khách hàng</v-card-title>
-          <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
-          <v-table density="comfortable">
-            <thead>
-              <tr>
-                <th>Ảnh</th>
-                <th>Tên khách hàng</th>
-                <th>SĐT</th>
-                <th>Zalo User ID</th>
-                <th>Thời gian gửi</th>
-                <th>Thao tác</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="c in pendingApprovalCustomers" :key="c.id">
-                <td>
-                  <IdentityAvatar :name="c.name" :src="c.avatar" size="32" />
-                </td>
-                <td>
-                  <div class="font-weight-bold">{{ c.name }}</div>
-                </td>
-                <td>{{ c.phone_number || '—' }}</td>
-                <td>
-                  <code class="text-caption bg-grey-lighten-3 px-1 rounded">{{ c.zalo_user_id }}</code>
-                </td>
-                <td class="text-caption">{{ new Date(c.updated_at).toLocaleString() }}</td>
-                <td>
-                  <v-btn color="success" size="small" prepend-icon="mdi-check" class="text-none" @click="openApproveDialog(c)">
-                    Duyệt & Gán mã
-                  </v-btn>
-                  <v-btn icon="mdi-delete" size="small" color="error" variant="text" class="ml-2" @click="deleteCustomer(c.id)" />
-                </td>
-              </tr>
-              <tr v-if="pendingApprovalCustomers.length === 0 && !loadingCustomers">
-                <td colspan="6" class="text-center py-6 text-grey text-body-2">
-                  Không có yêu cầu phê duyệt nào.
-                </td>
-              </tr>
-            </tbody>
-          </v-table>
-          </div>
-        </v-card>
-
-        <v-card :loading="loadingCustomers">
-          <v-card-title class="text-subtitle-1 font-weight-bold pb-0">Yêu cầu liên kết chờ quét QR</v-card-title>
-          <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
-          <v-table density="comfortable">
-            <thead>
-              <tr>
-                <th>Tên khách hàng</th>
-                <th>SĐT liên kết</th>
-                <th>Mã Verify</th>
-                <th>Thời gian tạo</th>
-                <th>Thao tác</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="c in pendingVerifyCustomers" :key="c.id">
-                <td>
-                  <div class="font-weight-bold">{{ c.name }}</div>
-                </td>
-                <td>{{ c.phone_number || '—' }}</td>
-                <td>
-                  <v-chip size="small" color="teal" variant="flat" class="font-weight-bold">
-                    verify {{ c.verify_token }}
-                  </v-chip>
-                </td>
-                <td class="text-caption">{{ new Date(c.created_at).toLocaleString() }}</td>
-                <td>
-                  <v-btn icon="mdi-qrcode" size="small" color="teal" variant="text" @click="showPendingQR(c)" title="Xem mã QR" />
-                  <v-btn icon="mdi-delete" size="small" color="error" variant="text" class="ml-2" @click="deleteCustomer(c.id)" />
-                </td>
-              </tr>
-              <tr v-if="pendingVerifyCustomers.length === 0 && !loadingCustomers">
-                <td colspan="5" class="text-center py-6 text-grey text-body-2">
-                  Không có yêu cầu liên kết chờ quét QR nào.
-                </td>
-              </tr>
-            </tbody>
-          </v-table>
-          </div>
-        </v-card>
+        <CustomerApprovals :customers="customers" :loading="loadingCustomers" :can-edit="canEditCRM" @approve="openApproveDialog"
+          @qr="showPendingQR" @delete="deleteCustomer" @invite="openInviteDialog" @refresh="fetchCustomers" />
       </v-window-item>
 
       <v-window-item v-if="canViewOrders" value="order_tracking" class="pt-2">
@@ -495,22 +414,13 @@
 
       <!-- TAB 5: CRM CAMPAIGNS (Chiến dịch CRM) -->
       <v-window-item v-if="canViewCRM" value="campaigns" class="pt-2">
-        <v-tabs v-model="campaignSubtab" color="primary" class="mb-4">
-          <v-tab value="dashboard">
-            <v-icon start>mdi-view-dashboard-outline</v-icon>
-            Dashboard
-          </v-tab>
-          <v-tab value="management">
-            <v-icon start>mdi-format-list-bulleted</v-icon>
-            Quản lý chiến dịch
-          </v-tab>
-        </v-tabs>
+        <ViewModeToggle v-model="campaignSubtab" :label="$t('campaign_views')" :options="campaignViews" class="mb-4" />
 
         <v-window v-model="campaignSubtab">
-          <v-window-item value="dashboard" class="pt-2">
+          <v-window-item value="dashboard">
             <CampaignDashboard ref="campaignDashboardRef" />
           </v-window-item>
-          <v-window-item value="management" class="pt-2">
+          <v-window-item value="management">
             <CampaignList
               ref="campaignListRef"
               @notify="showSnack"
@@ -1009,14 +919,14 @@
 
     <!-- Dialog 4: Duyệt & Gán mã khách hàng -->
     <v-dialog v-model="approveDialog" max-width="480">
-      <v-card>
-        <v-card-title class="px-6 pt-6 pb-2 font-weight-bold">Phê duyệt & Phân mã khách hàng</v-card-title>
-        <v-card-text class="px-6 py-2">
-          <div class="d-flex align-center bg-grey-lighten-4 pa-3 rounded mb-4">
-            <IdentityAvatar :name="customerToApprove?.name" :src="customerToApprove?.avatar" size="40" class="mr-3" />
-            <div>
+      <v-card class="cqa-dialog">
+        <v-card-title><v-icon>mdi-account-check-outline</v-icon>Phê duyệt & Phân mã khách hàng</v-card-title>
+        <v-card-text>
+          <div class="cqa-panel d-flex align-center ga-3 pa-3 mb-5">
+            <IdentityAvatar customer :name="customerToApprove?.name" :src="customerToApprove?.avatar" size="40" />
+            <div class="min-w-0">
               <div class="font-weight-bold">{{ customerToApprove?.name }}</div>
-              <div class="text-caption text-grey">Zalo ID: {{ customerToApprove?.zalo_user_id }}</div>
+              <div class="text-caption text-medium-emphasis">Zalo ID: {{ customerToApprove?.zalo_user_id }}</div>
             </div>
           </div>
 
@@ -1052,25 +962,24 @@
             />
           </v-form>
         </v-card-text>
-        <v-card-actions class="px-6 pb-6 pt-2">
+        <v-card-actions>
           <v-spacer />
           <v-btn variant="text" @click="approveDialog = false">Hủy</v-btn>
-          <v-btn color="success" :loading="approvingCustomer" @click="approveCustomer">Xác nhận duyệt</v-btn>
+          <v-btn color="primary" variant="flat" :loading="approvingCustomer" @click="approveCustomer">Xác nhận duyệt</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
     <!-- Dialog 5: QR Code hiển thị mã verify cho khách hàng -->
     <v-dialog v-model="qrDialog" max-width="460">
-      <v-card class="text-center">
-        <v-card-title class="px-6 pt-6 pb-2 font-weight-bold text-h6 justify-center">QR kích hoạt khách hàng</v-card-title>
-        <v-card-text class="px-6 py-2">
-          <div class="text-body-1 font-weight-bold mb-1 text-teal">{{ activeInvite?.name }}</div>
-          <div class="text-caption text-grey-darken-1 mb-4">
+      <v-card class="cqa-dialog">
+        <v-card-title><v-icon>mdi-qrcode</v-icon>QR kích hoạt khách hàng</v-card-title>
+        <v-card-text class="text-center">
+          <div class="text-body-1 font-weight-bold mb-1">{{ activeInvite?.name }}</div>
+          <div class="text-caption text-medium-emphasis mb-4">
             Khách hàng quét mã QR dưới đây bằng app Zalo để nhắn tin cú pháp kích hoạt.
           </div>
 
-          <!-- Zalo OA Selector Dropdown -->
           <v-select
             v-model="selectedQrOA"
             :items="zaloOAChannels"
@@ -1079,33 +988,24 @@
             return-object
             label="Chọn Zalo OA nhận xác thực *"
             density="compact"
-            variant="outlined"
             class="mb-4 text-left"
             hide-details
           />
 
-          <!-- QR code container -->
-          <div class="d-flex justify-center mb-4">
-            <v-card variant="outlined" class="pa-2" style="border-color: #008fe5 !important;">
-              <v-img
-                v-if="selectedQrOA"
-                :src="`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent('https://zalo.me/' + selectedQrOA.external_id)}`"
-                width="200"
-                height="200"
-              />
-              <div v-else class="pa-6 text-caption text-grey">Chưa cấu hình Zalo OA hoạt động</div>
-            </v-card>
+          <div class="cqa-panel d-inline-block pa-3 mb-4">
+            <v-img
+              v-if="selectedQrOA"
+              :src="`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent('https://zalo.me/' + selectedQrOA.external_id)}`"
+              width="200"
+              height="200"
+            />
+            <div v-else class="pa-6 text-caption">Chưa cấu hình Zalo OA hoạt động</div>
           </div>
 
-          <!-- Instruction code card -->
-          <v-card color="teal-lighten-5" class="pa-4 mb-4" variant="flat">
-            <div class="text-caption text-grey-darken-2 mb-1">Cú pháp tin nhắn gửi OA:</div>
-            <div class="text-h5 font-weight-black text-teal" style="letter-spacing: 1px;">
-              verify {{ activeInvite?.verify_token }}
-            </div>
-          </v-card>
-
-          <v-divider class="mb-4" />
+          <div class="cqa-panel pa-4 mb-4">
+            <div class="text-caption text-medium-emphasis mb-2">Cú pháp tin nhắn gửi OA:</div>
+            <CopyText :text="`verify ${activeInvite?.verify_token}`" label="Sao chép cú pháp kích hoạt" />
+          </div>
 
           <div class="text-left text-body-2">
             <div class="font-weight-bold mb-1">Hướng dẫn cho khách hàng:</div>
@@ -1116,8 +1016,9 @@
             </ol>
           </div>
         </v-card-text>
-        <v-card-actions class="px-6 pb-6 pt-2 justify-center">
-          <v-btn color="teal" variant="flat" class="px-6 text-none font-weight-medium" @click="qrDialog = false; fetchCustomers()">Hoàn tất</v-btn>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn color="primary" variant="flat" @click="qrDialog = false; fetchCustomers()">Hoàn tất</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -1470,6 +1371,7 @@ import api from '../api'
 import { useQueuedRefresh, useTenantEvents } from '../composables/useTenantEvents'
 import GroupPermissionFlow from '../components/erp-permissions/GroupPermissionFlow.vue'
 import ProductGroupRequiredModal from '../components/erp-permissions/ProductGroupRequiredModal.vue'
+import ViewModeToggle from '../components/ViewModeToggle.vue'
 import CampaignList from '../components/crm-campaigns/CampaignList.vue'
 import CampaignDashboard from '../components/crm-campaigns/CampaignDashboard.vue'
 import CRMOrderTracking from '../components/CRMOrderTracking.vue'
@@ -1478,7 +1380,9 @@ import PersonalZaloBulkLinkDialog from '../components/crm/PersonalZaloBulkLinkDi
 import LinkZaloPersonDialog from '../components/crm/LinkZaloPersonDialog.vue'
 import UnverifiedPeople from '../components/crm/UnverifiedPeople.vue'
 import type { UnverifiedPerson } from '../components/crm/unverifiedPeople'
+import CopyText from '../components/CopyText.vue'
 import CloudifyCustomers from '../components/crm/CloudifyCustomers.vue'
+import CustomerApprovals from '../components/crm/CustomerApprovals.vue'
 import type { CustomerRow } from '../components/crm/cloudifyCustomers'
 import CustomerKiotVietDialog from '../components/crm/CustomerKiotVietDialog.vue'
 import ManagedGroupsDialog from '../components/crm/ManagedGroupsDialog.vue'
@@ -1526,6 +1430,10 @@ const memberTab = ref('employees')
 
 // Chiến dịch CRM — subtab: 'dashboard' | 'management'
 const campaignSubtab = ref<'dashboard' | 'management'>('dashboard')
+const campaignViews = computed(() => [
+  { value: 'dashboard' as const, icon: 'mdi-view-dashboard-outline', label: t('campaign_dashboard') },
+  { value: 'management' as const, icon: 'mdi-format-list-bulleted', label: t('campaign_management') },
+])
 
 // CRM Campaigns (Chiến dịch CRM) — list ref drives the create dialog from header.
 const campaignListRef = ref<InstanceType<typeof CampaignList> | null>(null)
@@ -1890,17 +1798,7 @@ const customerRange = computed(() => ({
 }))
 watch(customerPageCount, count => { if (customerPage.value > count) customerPage.value = count })
 
-const pendingApprovalCustomers = computed(() => {
-  return customers.value.filter(c => c.status === 'pending_approval')
-})
-
-const pendingVerifyCustomers = computed(() => {
-  return customers.value.filter(c => c.status === 'pending_verify')
-})
-
-const pendingApprovalCount = computed(() => {
-  return pendingApprovalCustomers.value.length
-})
+const pendingApprovalCount = computed(() => customers.value.filter(c => c.status === 'pending_approval').length)
 
 // Available members to add to active group
 const whitelistStaff = ref<any[]>([])

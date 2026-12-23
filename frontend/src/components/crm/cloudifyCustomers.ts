@@ -17,9 +17,9 @@ export interface CloudifyCustomer {
 
 export type LinkStatus = 'linked' | 'pending_qr' | 'unconfigured'
 
-export const linkStatuses: { value: LinkStatus; icon: string }[] = [
-  { value: 'linked', icon: 'mdi-link-variant' },
-  { value: 'pending_qr', icon: 'mdi-qrcode-scan' },
+export const linkStatuses: { value: LinkStatus; icon: string; tone?: 'success' | 'warning' }[] = [
+  { value: 'linked', icon: 'mdi-link-variant', tone: 'success' },
+  { value: 'pending_qr', icon: 'mdi-qrcode-scan', tone: 'warning' },
   { value: 'unconfigured', icon: 'mdi-cellphone-off' },
 ]
 

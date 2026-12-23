@@ -45,7 +45,7 @@ type crmTrackedOrder struct {
 	OrderDate    string                `json:"order_date"`
 	Status       string                `json:"status"`
 	StatusName   string                `json:"status_name" gorm:"-"`
-	Total        float64               `json:"total"`
+	Total        *float64              `json:"total,omitempty"` // Absent until a snapshot or an event has it.
 	DeliveredAt  *time.Time            `json:"delivered_at,omitempty"`
 	Confirmation *crmOrderConfirmation `json:"confirmation,omitempty" gorm:"-"`
 	DebtHold     *bool                 `json:"debt_hold,omitempty" gorm:"-"`
@@ -76,12 +76,6 @@ func ListCRMOrderTracking(c *gin.Context) {
 
 	tenantID := middleware.GetTenantID(c)
 	query := crmOrderTrackingSource(db.DB.WithContext(c.Request.Context()), tenantID)
-	switch confirmation {
-	case "pending":
-		query = query.Where("tracking.confirmed_at IS NULL")
-	case "confirmed":
-		query = query.Where("tracking.confirmed_at IS NOT NULL")
-	}
 	if search != "" {
 		literal := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(search) + "%"
 		query = query.Where(`(tracking.order_code LIKE ? ESCAPE '!'
@@ -89,10 +83,20 @@ func ListCRMOrderTracking(c *gin.Context) {
 			OR tracking.customer_name LIKE ? ESCAPE '!' OR tracking.group_name LIKE ? ESCAPE '!')`, literal, literal, literal, literal)
 	}
 
-	var count int64
-	if err := query.Count(&count).Error; err != nil {
+	// Counted before the confirmation filter, so the client can show what each choice holds.
+	var found struct{ Total, Confirmed int64 }
+	if err := query.Session(&gorm.Session{}).Select("COUNT(*) AS total, COUNT(tracking.confirmed_at) AS confirmed").Scan(&found).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "order_tracking_unavailable"})
 		return
+	}
+	count, counts := found.Total, gin.H{"all": found.Total, "pending": found.Total - found.Confirmed, "confirmed": found.Confirmed}
+	switch confirmation {
+	case "pending":
+		count = found.Total - found.Confirmed
+		query = query.Where("tracking.confirmed_at IS NULL")
+	case "confirmed":
+		count = found.Confirmed
+		query = query.Where("tracking.confirmed_at IS NOT NULL")
 	}
 	rows := make([]crmTrackedOrder, 0)
 	offset := (page - 1) * crmOrderTrackingPageSize
@@ -103,7 +107,7 @@ func ListCRMOrderTracking(c *gin.Context) {
 			tracking.message_id, tracking.quote_message_id, COALESCE(tracking.evidence_content_type, '') <> '' AS has_evidence,
 			COALESCE(snapshot.order_date, outbox.order_date, DATE_FORMAT(tracking.sort_at, '%Y-%m-%d')) AS order_date,
 			COALESCE(snapshot.status, outbox.status, '') AS status, COALESCE(snapshot.approval_status, '') AS approval_status,
-			COALESCE(snapshot.total, outbox.total, 0) AS total`).
+			COALESCE(snapshot.total, outbox.total) AS total`).
 			Joins("LEFT JOIN cloudify_order_events AS outbox ON outbox.id = tracking.event_id AND outbox.tenant_id = tracking.tenant_id").
 			Joins(`LEFT JOIN cloudify_order_snapshots AS snapshot ON snapshot.tenant_id = tracking.tenant_id
 				AND snapshot.order_id = tracking.order_id AND snapshot.order_code = tracking.order_code
@@ -134,7 +138,7 @@ func ListCRMOrderTracking(c *gin.Context) {
 		}
 	}
 	c.Header("Cache-Control", "private, no-store")
-	c.JSON(http.StatusOK, gin.H{"data": rows, "total": count, "page": page, "page_size": crmOrderTrackingPageSize, "refresh_debt": refreshDebt})
+	c.JSON(http.StatusOK, gin.H{"data": rows, "total": count, "page": page, "page_size": crmOrderTrackingPageSize, "counts": counts, "refresh_debt": refreshDebt})
 }
 
 func GetCRMTrackedOrder(cfg *config.Config) gin.HandlerFunc {

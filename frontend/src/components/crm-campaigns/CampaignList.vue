@@ -16,9 +16,20 @@
       </ul>
     </v-alert>
 
-    <v-card :loading="loading">
-      <div class="campaign-table-wrap">
-        <v-table density="comfortable" hover class="campaign-table">
+    <v-card class="cqa-floating" tag="section" :aria-label="$t('campaign_management')">
+      <v-progress-linear v-if="loading" indeterminate color="primary" height="2" class="busy" />
+      <StatusTiles v-model="status" :items="tiles" :label="$t('campaign_filter_status')" testid="campaign-status" />
+
+      <div class="cqa-tools">
+        <v-text-field v-model="search" data-testid="campaign-search" prepend-inner-icon="mdi-magnify" clearable single-line hide-details
+          density="compact" :placeholder="$t('campaign_search')" :aria-label="$t('campaign_search')" />
+        <v-btn variant="outlined" prepend-icon="mdi-refresh" class="cqa-tool-icon text-none" :loading="loading" @click="load">
+          {{ $t('crm_cloudify_refresh') }}
+        </v-btn>
+      </div>
+
+      <div v-if="shown.length" class="campaign-table-wrap">
+        <v-table density="comfortable" class="campaign-table cqa-keep-table">
           <thead>
             <tr>
               <th scope="col" class="campaign-col-name">{{ $t('campaign_name') }}</th>
@@ -30,41 +41,32 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="c in campaigns" :key="c.id" class="campaign-row" @click="openDashboard(c)">
-              <td class="campaign-col-name py-3">
-                <div class="font-weight-bold text-primary campaign-name-title">{{ c.name }}</div>
-                <div class="text-caption text-medium-emphasis campaign-name-desc">{{ c.description || '—' }}</div>
-                <div v-if="c.offer" class="text-caption text-medium-emphasis mt-1">
-                  {{ $t('campaign_kind_offer') }} · {{ c.offer.sku }}
-                </div>
-                <div v-else-if="c.debt" class="text-caption text-medium-emphasis mt-1">
-                  {{ $t('campaign_kind_debt') }}
-                </div>
-                <div v-else-if="c.followUp" class="text-caption text-medium-emphasis mt-1">
-                  {{ $t('campaign_kind_follow_up') }} · {{ $t('campaign_follow_up_trigger_' + c.followUp.trigger) }}
-                  <span v-if="c.pendingFollowUps"> · {{ $t('campaign_follow_up_pending', { count: c.pendingFollowUps }) }}</span>
+            <tr v-for="({ campaign: c, kind, channel, audience, next }, index) in shown" :key="c.id" class="campaign-row"
+              :style="{ '--index': index }" @click="openDashboard(c)">
+              <td class="campaign-col-name">
+                <div class="campaign-name">
+                  <span class="kind" :class="{ 'is-running': c.status === 'active' }" aria-hidden="true"><v-icon size="20">{{ kind.icon }}</v-icon></span>
+                  <div class="min-w-0">
+                    <button type="button" class="campaign-name-title" @click.stop="openDashboard(c)">{{ c.name }}</button>
+                    <div v-if="c.description" class="campaign-name-desc">{{ c.description }}</div>
+                    <div class="campaign-name-meta">
+                      <ChannelLabel v-if="channel" :channel-id="c.channelId" :name="channel" size="16" />
+                      <span>{{ kind.label }}</span>
+                    </div>
+                  </div>
                 </div>
               </td>
-              <td class="campaign-col-status">
-                <v-chip :color="statusColor(c.status)" size="small" variant="flat" class="font-weight-bold">
-                  <v-icon start size="12">{{ statusIcon(c.status) }}</v-icon>
-                  {{ $t('campaign_status_' + c.status) }}
-                </v-chip>
+              <td class="campaign-col-status"><CampaignStatusPill :status="c.status" /></td>
+              <td class="campaign-col-groups" :title="audience.names || undefined">
+                <v-icon size="16" class="mr-1" aria-hidden="true">mdi-account-group-outline</v-icon>{{ audience.label }}
               </td>
-              <td class="campaign-col-groups">
-                <v-chip size="small" color="teal" variant="tonal">
-                  <v-icon start size="14">mdi-account-group</v-icon>
-                  <template v-if="c.followUp?.trigger === 'delivery_created'">
-                    {{ groups.find(group => group.channelId === c.channelId && group.zaloGroupId === c.followUp?.internalGroupId)?.name || $t('campaign_follow_up_one_internal_group') }}
-                  </template>
-                  <template v-else>
-                    {{ c.followUp && c.segments.length === 0 ? $t('campaign_follow_up_all_linked_groups') : `${c.segments.length} ${$t('campaign_groups_unit')}` }}
-                  </template>
-                </v-chip>
+              <td class="campaign-col-next" :data-label="$t('campaign_next_run')">
+                <strong v-if="next.time">{{ next.time }}</strong>
+                <span v-if="next.note" class="note" :title="next.note">{{ next.note }}</span>
+                <template v-if="!next.time && !next.note">—</template>
               </td>
-              <td class="campaign-col-next text-body-2">{{ nextRunLabel(c) }}</td>
-              <td class="campaign-col-sent text-right font-weight-medium">{{ c.sentThisMonth.toLocaleString() }}</td>
-              <td class="campaign-col-actions py-2">
+              <td class="campaign-col-sent text-right" :class="{ 'is-none': !c.sentThisMonth }" :data-label="$t('campaign_sent_month')">{{ c.sentThisMonth.toLocaleString(locale) }}</td>
+              <td class="campaign-col-actions">
                 <div class="campaign-actions d-flex align-center justify-end flex-nowrap ga-1">
                   <v-btn
                     v-if="!c.followUp"
@@ -72,7 +74,7 @@
                     size="small"
                     density="comfortable"
                     variant="text"
-                    color="success"
+                    class="is-success"
                     :loading="busyId === c.id"
                     :title="$t('campaign_send_now')"
                     :aria-label="`${$t('campaign_send_now')} — ${c.name}`"
@@ -84,7 +86,7 @@
                     size="small"
                     density="comfortable"
                     variant="text"
-                    color="warning"
+                    class="is-warning"
                     :title="$t('campaign_pause')"
                     :aria-label="`${$t('campaign_pause')} — ${c.name}`"
                     @click.stop="onToggle(c, 'paused')"
@@ -95,7 +97,7 @@
                     size="small"
                     density="comfortable"
                     variant="text"
-                    color="success"
+                    class="is-success"
                     :title="$t('campaign_activate')"
                     :aria-label="`${$t('campaign_activate')} — ${c.name}`"
                     @click.stop="onToggle(c, 'active')"
@@ -105,7 +107,7 @@
                     size="small"
                     density="comfortable"
                     variant="text"
-                    color="blue"
+                    class="is-info"
                     :title="$t('edit')"
                     :aria-label="`${$t('edit')} — ${c.name}`"
                     @click.stop="openEdit(c)"
@@ -115,7 +117,7 @@
                     size="small"
                     density="comfortable"
                     variant="text"
-                    color="error"
+                    class="is-error"
                     :title="$t('delete')"
                     :aria-label="`${$t('delete')} — ${c.name}`"
                     @click.stop="confirmId = c.id"
@@ -123,14 +125,14 @@
                 </div>
               </td>
             </tr>
-            <tr v-if="campaigns.length === 0 && !loading">
-              <td colspan="6" class="text-center py-8 text-medium-emphasis text-body-2">
-                <v-icon size="40" color="grey-lighten-1" class="mb-2" aria-hidden="true">mdi-bullhorn-outline</v-icon>
-                <div>{{ $t('campaign_empty') }}</div>
-              </td>
-            </tr>
           </tbody>
         </v-table>
+      </div>
+      <v-skeleton-loader v-else-if="loading" type="list-item-avatar-two-line@5" />
+      <div v-else class="cqa-empty" data-testid="campaign-empty">
+        <v-icon size="34" aria-hidden="true">{{ campaigns.length ? 'mdi-text-box-search-outline' : 'mdi-bullhorn-outline' }}</v-icon>
+        <span>{{ $t(campaigns.length ? 'campaign_no_match' : 'campaign_empty') }}</span>
+        <v-btn v-if="campaigns.length" size="small" variant="tonal" class="text-none" @click="clearFilters">{{ $t('crm_cloudify_clear_filters') }}</v-btn>
       </div>
     </v-card>
 
@@ -149,38 +151,39 @@
 
     <!-- Delete confirm -->
     <v-dialog v-model="confirmOpen" max-width="420">
-      <v-card>
-        <v-card-title class="text-body-1 font-weight-bold">{{ $t('campaign_delete_title') }}</v-card-title>
-        <v-card-text class="text-body-2">{{ $t('campaign_delete_confirm') }}</v-card-text>
+      <v-card class="cqa-dialog">
+        <v-card-title><v-icon color="error" aria-hidden="true">mdi-delete-outline</v-icon>{{ $t('campaign_delete_title') }}</v-card-title>
+        <v-card-text>{{ $t('campaign_delete_confirm') }}</v-card-text>
         <v-card-actions>
           <v-spacer />
           <v-btn variant="text" @click="confirmId = null">{{ $t('cancel') }}</v-btn>
-          <v-btn color="error" variant="tonal" @click="onDelete">{{ $t('delete') }}</v-btn>
+          <v-btn color="error" variant="flat" @click="onDelete">{{ $t('delete') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
     <!-- Send-before-scheduled-time warning (chỉ với lượt gửi 1 lần chưa tới hẹn) -->
     <v-dialog v-model="sendConfirmOpen" max-width="460">
-      <v-card>
-        <v-card-title class="text-subtitle-1 font-weight-bold px-6 pt-5">
+      <v-card class="cqa-dialog">
+        <v-card-title>
+          <v-icon color="success" aria-hidden="true">mdi-send-outline</v-icon>
           {{ $t(sendConfirmInfo ? 'campaign_send_early_title' : sendConfirm?.debt ? 'campaign_debt_send_title' : 'campaign_offer_send_title') }}
         </v-card-title>
-        <v-card-text class="px-6 pb-0">
+        <v-card-text>
           <template v-if="sendConfirmInfo">
             <v-alert type="warning" variant="tonal" density="comfortable" class="mb-3">
               {{ $t('campaign_send_early_warning', { time: sendConfirmInfo.time, group: sendConfirmInfo.groupName }) }}
             </v-alert>
-            <div class="text-body-2 text-grey-darken-1">{{ $t('campaign_send_early_note') }}</div>
+            <div class="text-medium-emphasis">{{ $t('campaign_send_early_note') }}</div>
           </template>
-          <div v-if="sendConfirm?.offer" class="text-body-2 text-medium-emphasis mt-2">
+          <div v-if="sendConfirm?.offer" class="text-medium-emphasis mt-2">
             {{ $t('campaign_offer_send_note') }}
           </div>
-          <div v-else-if="sendConfirm?.debt" class="text-body-2 text-medium-emphasis mt-2">
+          <div v-else-if="sendConfirm?.debt" class="text-medium-emphasis mt-2">
             {{ $t('campaign_debt_send_note') }}
           </div>
         </v-card-text>
-        <v-card-actions class="px-6 pb-5 pt-3 ga-2">
+        <v-card-actions>
           <v-spacer />
           <v-btn variant="text" :disabled="busyId === sendConfirm?.id" @click="sendConfirm = null">
             {{ $t('cancel') }}
@@ -200,7 +203,13 @@ import { isAxiosError } from 'axios'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import ChannelLabel from '../channels/ChannelLabel.vue'
+import { foldSearchText } from '../chat-memory/labels'
+import StatusTiles, { type StatusTile } from '../StatusTiles.vue'
+import { useChannelDirectory } from '../../composables/useChannelDirectory'
 import CampaignFormDialog from './CampaignFormDialog.vue'
+import CampaignStatusPill from './CampaignStatusPill.vue'
+import { campaignKind, campaignStatuses, formatRunTime } from './campaigns'
 import CampaignDashboardModal from './CampaignDashboardModal.vue'
 import {
   listCampaigns,
@@ -216,10 +225,11 @@ import type { Campaign, CampaignChannelOption, CampaignGroupOption, CampaignStat
 const emit = defineEmits<{ notify: [text: string, color: string]; changed: [] }>()
 
 const route = useRoute()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const tenantId = computed(() => route.params.tenantId as string)
 const channelStore = useChannelStore()
 const warningsStore = useCampaignWarningsStore()
+const { describeChannel } = useChannelDirectory()
 
 const groups = ref<CampaignGroupOption[]>([])
 const channels = ref<CampaignChannelOption[]>([])
@@ -355,7 +365,7 @@ function earliestPendingOnce(c: Campaign): { time: string; groupName: string } |
     .filter((s): s is { at: string; groupName: string } => !!s.at && new Date(s.at).getTime() > now)
     .sort((a, b) => a.at.localeCompare(b.at))
   if (pending.length === 0) return null
-  return { time: formatDateTime(pending[0].at), groupName: pending[0].groupName }
+  return { time: formatRunTime(pending[0].at), groupName: pending[0].groupName }
 }
 
 const sendConfirmInfo = computed(() =>
@@ -452,37 +462,55 @@ async function onDelete() {
   emit('notify', 'Đã xóa chiến dịch', 'success')
 }
 
-// --- helpers ---
-function statusColor(s: CampaignStatus): string {
-  return { draft: 'grey', active: 'success', paused: 'warning', done: 'blue-grey' }[s]
+// --- What a row says ---
+function kindLabel(c: Campaign): string {
+  if (c.offer) return `${t('campaign_kind_offer')} · ${c.offer.sku}`
+  if (c.followUp) return `${t('campaign_kind_follow_up')} · ${t(`campaign_follow_up_trigger_${c.followUp.trigger}`)}`
+  return t(`campaign_kind_${campaignKind(c).kind}`)
 }
-function statusIcon(s: CampaignStatus): string {
-  return {
-    draft: 'mdi-file-outline',
-    active: 'mdi-play-circle',
-    paused: 'mdi-pause-circle',
-    done: 'mdi-check-circle',
-  }[s]
-}
-function nextRunLabel(c: Campaign): string {
-  if (c.followUp) {
-    if (!c.nextFollowUpAt) return c.pendingFollowUps ? t('campaign_follow_up_waiting_schedule') : t('campaign_follow_up_waiting_trigger')
-    const pending = c.pendingFollowUps ? ` · ${t('campaign_follow_up_pending', { count: c.pendingFollowUps })}` : ''
-    return `${formatDateTime(c.nextFollowUpAt)}${pending}`
+function audienceOf(c: Campaign): { label: string; names: string } {
+  if (c.followUp?.trigger === 'delivery_created') {
+    const group = groups.value.find(group => group.channelId === c.channelId && group.zaloGroupId === c.followUp?.internalGroupId)
+    return { label: group?.name || t('campaign_follow_up_one_internal_group'), names: group?.name ?? '' }
   }
-  const upcoming = c.segments
-    .map((s) => s.nextRunAt)
-    .filter((d): d is string => !!d)
-    .sort()
-  if (upcoming.length === 0) return '—'
-  const next = c.segments.find((s) => s.nextRunAt === upcoming[0])
-  return `${formatDateTime(upcoming[0])} · ${next?.groupName ?? ''}`
+  if (c.followUp && c.segments.length === 0) return { label: t('campaign_follow_up_all_linked_groups'), names: '' }
+  return { label: `${c.segments.length} ${t('campaign_groups_unit')}`, names: [...new Set(c.segments.map(s => s.groupName))].join(', ') }
 }
-function formatDateTime(iso?: string): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+function nextRunOf(c: Campaign): { time: string; note: string } {
+  if (c.followUp) {
+    const pending = c.pendingFollowUps ? t('campaign_follow_up_pending', { count: c.pendingFollowUps }) : ''
+    if (c.nextFollowUpAt) return { time: formatRunTime(c.nextFollowUpAt), note: pending }
+    return { time: '', note: pending ? `${pending} · ${t('campaign_follow_up_waiting_schedule')}` : t('campaign_follow_up_waiting_trigger') }
+  }
+  const next = c.segments.filter(s => s.nextRunAt).sort((a, b) => a.nextRunAt!.localeCompare(b.nextRunAt!))[0]
+  return next ? { time: formatRunTime(next.nextRunAt), note: next.groupName } : { time: '', note: '' }
+}
+
+// --- Filters ---
+const status = ref<CampaignStatus | 'all'>('all')
+const search = ref<string | null>('')
+const rows = computed(() => campaigns.value.map(campaign => ({
+  campaign,
+  kind: { ...campaignKind(campaign), label: kindLabel(campaign) },
+  channel: describeChannel({ id: campaign.channelId }).name,
+  audience: audienceOf(campaign),
+  next: nextRunOf(campaign),
+})))
+const found = computed(() => {
+  const words = foldSearchText(search.value)
+  return rows.value.filter(({ campaign, kind, channel, audience }) => !words ||
+    foldSearchText([campaign.name, campaign.description, kind.label, channel, audience.label, audience.names].join(' ')).includes(words))
+})
+const shown = computed(() => found.value.filter(({ campaign }) => status.value === 'all' || campaign.status === status.value))
+const tiles = computed<StatusTile<CampaignStatus | 'all'>[]>(() => [
+  { value: 'all', label: t('campaign_all'), icon: 'mdi-bullhorn-outline', count: found.value.length },
+  ...campaignStatuses.map(item => ({
+    ...item, label: t(`campaign_status_${item.value}`), count: found.value.filter(({ campaign }) => campaign.status === item.value).length,
+  })),
+])
+function clearFilters() {
+  search.value = ''
+  status.value = 'all'
 }
 
 onMounted(async () => {
@@ -493,33 +521,40 @@ defineExpose({ openCreate, reload: load })
 </script>
 
 <style scoped>
+.busy { position: absolute; inset: 0 0 auto; z-index: 1; }
 .campaign-table-wrap {
+  container: campaigns / inline-size;
   overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+  border-top: 1px solid var(--cqa-line);
 }
 
 .campaign-table :deep(thead th) {
+  height: 42px;
   white-space: nowrap;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: rgba(var(--v-theme-on-surface), 0.72);
-  background: rgba(var(--v-theme-on-surface), 0.025);
+  color: var(--cqa-muted);
+  background: var(--cqa-tint);
   letter-spacing: normal;
+  border-bottom: 1px solid var(--cqa-line) !important;
 }
 
 .campaign-table :deep(th),
 .campaign-table :deep(td) {
-  padding: 10px 12px;
+  padding: 14px 12px;
   vertical-align: middle;
 }
+.campaign-table :deep(th) { padding-block: 0; }
 
 .campaign-table :deep(tbody tr > td) {
   height: auto;
+  border-bottom: 1px solid var(--cqa-line) !important;
 }
+.campaign-table :deep(tbody tr:last-child > td) { border-bottom: 0 !important; }
 
 .campaign-table :deep(th:first-child),
 .campaign-table :deep(td:first-child) {
-  padding-inline-start: 16px;
+  padding-inline-start: 20px;
 }
 
 .campaign-table :deep(th:last-child),
@@ -527,15 +562,26 @@ defineExpose({ openCreate, reload: load })
   padding-inline-end: 16px;
 }
 
-.campaign-col-name {
-  min-width: 240px;
+.campaign-col-name { min-width: 280px; }
+.campaign-name { display: flex; align-items: flex-start; gap: 14px; }
+.kind {
+  display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 12px;
+  background: rgba(var(--v-theme-on-surface), 0.06); color: var(--cqa-muted);
+  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-
-.campaign-name-title,
+.kind.is-running { background: rgba(var(--v-theme-primary), 0.1); color: rgb(var(--v-theme-primary)); }
+.campaign-row:hover .kind { transform: scale(1.06); }
+.campaign-name-title {
+  padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer;
+  font: inherit; font-size: 0.9375rem; font-weight: 650; line-height: 1.4; text-align: start; overflow-wrap: anywhere;
+}
+.campaign-row:hover .campaign-name-title { color: rgb(var(--v-theme-primary)); }
+.campaign-name-title:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 3px; }
 .campaign-name-desc {
-  line-height: 1.4;
-  overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+  margin-top: 2px; color: var(--cqa-muted); font-size: 0.8125rem; line-height: 1.45; overflow-wrap: anywhere;
 }
+.campaign-name-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; color: var(--cqa-muted); font-size: 0.75rem; }
 
 .campaign-col-status,
 .campaign-col-groups,
@@ -544,15 +590,20 @@ defineExpose({ openCreate, reload: load })
   width: 1%;
   white-space: nowrap;
 }
+td.campaign-col-groups { max-width: 210px; overflow: hidden; text-overflow: ellipsis; font-size: 0.8125rem; }
 
 .campaign-col-next {
-  min-width: 180px;
+  min-width: 150px;
   font-variant-numeric: tabular-nums;
 }
+.campaign-col-next strong { display: block; font-size: 0.875rem; font-weight: 600; }
+.note { display: block; max-width: 230px; overflow: hidden; color: var(--cqa-muted); font-size: 0.8125rem; text-overflow: ellipsis; white-space: nowrap; }
 
-.campaign-col-sent {
+td.campaign-col-sent {
+  font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
+.campaign-col-sent.is-none { color: var(--cqa-muted); font-weight: 400; }
 
 .campaign-actions {
   display: flex;
@@ -561,17 +612,48 @@ defineExpose({ openCreate, reload: load })
   flex-wrap: nowrap;
   gap: 4px;
 }
-
-.campaign-actions :deep(.v-btn) {
-  flex-shrink: 0;
-}
+/* Quiet until the pointer or the keyboard is on one; then it says what it does. */
+.campaign-actions :deep(.v-btn) { flex-shrink: 0; color: var(--cqa-muted); transition: color 0.2s ease; }
+.campaign-actions :deep(.v-btn:is(:hover, :focus-visible)) { color: rgb(var(--tone)); }
+.is-success { --tone: var(--v-theme-success); }
+.is-warning { --tone: var(--v-theme-warning); }
+.is-info { --tone: var(--v-theme-info); }
+.is-error { --tone: var(--v-theme-error); }
 
 .campaign-row {
   cursor: pointer;
   transition: background-color 0.15s ease;
+  animation: row-in 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation-delay: calc(min(var(--index), 10) * 30ms);
 }
+.campaign-row:hover { background-color: var(--cqa-tint); }
+@keyframes row-in { from { opacity: 0; transform: translateY(10px); } }
 
-.campaign-row:hover {
-  background-color: rgba(var(--v-theme-on-surface), 0.04);
+@container campaigns (max-width: 1060px) {
+  .campaign-table :deep(th), .campaign-table :deep(td) { padding-inline: 8px; }
+  .campaign-col-name { min-width: 205px; }
+  .campaign-name { gap: 12px; }
+  th.campaign-col-sent { white-space: normal; }
+  td.campaign-col-groups { max-width: 130px; }
+  .campaign-col-next { min-width: 130px; }
+  .note { max-width: 145px; }
+}
+/* No room for six columns: each campaign becomes a block of its own. */
+@container campaigns (max-width: 860px) {
+  .campaign-table :deep(table), .campaign-table :deep(tbody) { display: block; }
+  .campaign-table :deep(thead) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .campaign-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 12px; padding: 16px 20px 10px; }
+  .campaign-row + .campaign-row { border-top: 1px solid var(--cqa-line); }
+  .campaign-table :deep(tbody tr.campaign-row > td) { display: block; width: auto; min-width: 0; padding: 0; border: 0 !important; }
+  .campaign-table :deep(tbody tr.campaign-row > .campaign-col-name) { grid-column: 1 / -1; }
+  .campaign-table :deep(tbody tr.campaign-row > .campaign-col-groups) { max-width: none; text-align: end; }
+  .note { max-width: 100%; }
+  .campaign-table :deep(tbody tr.campaign-row > [data-label])::before { content: attr(data-label); display: block; color: var(--cqa-muted); font-size: 0.75rem; font-weight: 400; }
+  .campaign-table :deep(tbody tr.campaign-row > .campaign-col-actions) { grid-column: 1 / -1; padding-top: 6px; border-top: 1px solid var(--cqa-line) !important; }
+}
+@container campaigns (max-width: 600px) { .campaign-row { padding-inline: 14px; } }
+@media (prefers-reduced-motion: reduce) {
+  .campaign-row { animation: none; }
+  .kind { transition: none; }
 }
 </style>

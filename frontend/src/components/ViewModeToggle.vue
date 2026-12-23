@@ -9,13 +9,14 @@
       :variant="mode === option.value ? 'tonal' : 'text'"
       :color="mode === option.value ? 'primary' : undefined"
       :aria-pressed="mode === option.value"
+      :disabled="disabled"
       @click="mode = option.value"
     >{{ option.label }}</v-btn>
   </div>
 </template>
 
 <script setup lang="ts" generic="T extends string">
-defineProps<{ label: string; options: readonly { value: T; icon: string; label: string }[] }>()
+defineProps<{ label: string; options: readonly { value: T; icon?: string; label: string }[]; disabled?: boolean }>()
 const mode = defineModel<T>({ required: true })
 </script>
 
@@ -24,5 +25,10 @@ const mode = defineModel<T>({ required: true })
   background: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   border-radius: 8px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+/* Too many choices for a phone slide sideways instead of shrinking. */
+.view-mode-toggle > * { flex: none; }
 </style>

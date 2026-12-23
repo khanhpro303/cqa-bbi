@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -94,7 +95,7 @@ func TestCRMOrderTrackingRelabelsAllZaloSourcesAfterPayment(t *testing.T) {
 			}
 			create(&models.CloudifyOrderSnapshot{
 				TenantID: tenant, OrderID: id, OrderCode: fmt.Sprintf("ORDER%d", id), CustomerCode: code, CustomerERPID: 100 + id,
-				ApprovalStatus: approval, Status: "0", OrderDate: "2026-12-08", FirstSeenAt: now,
+				ApprovalStatus: approval, Status: "0", OrderDate: "2026-12-08", Total: float64(id) * 1000, FirstSeenAt: now,
 			})
 		}
 	}
@@ -142,6 +143,10 @@ func TestCRMOrderTrackingRelabelsAllZaloSourcesAfterPayment(t *testing.T) {
 		}
 		result := make(map[string]bool)
 		for _, row := range body.Data {
+			// Order 4 has no snapshot and no event yet: its total is unknown, not zero.
+			if known := row.OrderCode != "ORDER4"; known != (row.Total != nil) || known && *row.Total == 0 {
+				t.Errorf("total of %s = %v", row.OrderCode, row.Total)
+			}
 			result[row.ID] = row.DebtHold != nil && *row.DebtHold
 		}
 		return result
@@ -163,6 +168,37 @@ func TestCRMOrderTrackingRelabelsAllZaloSourcesAfterPayment(t *testing.T) {
 	}
 	if checks.Load() != 2 {
 		t.Errorf("expected one fresh scoped report per list read, got %d", checks.Load())
+	}
+	if err := customerdebt.SaveHoldSettings(t.Context(), database, tenant, customerdebt.HoldSettings{Mode: customerdebt.HoldModeOff}); err != nil {
+		t.Fatal(err)
+	}
+	// The counts follow the search and not the chosen confirmation; the total follows both.
+	for query, want := range map[string]struct {
+		total, rows int
+		counts      map[string]int
+	}{
+		"":                           {5, 5, map[string]int{"all": 5, "pending": 3, "confirmed": 2}},
+		"confirmation=confirmed":     {2, 2, map[string]int{"all": 5, "pending": 3, "confirmed": 2}},
+		"confirmation=pending":       {3, 3, map[string]int{"all": 5, "pending": 3, "confirmed": 2}},
+		"confirmation=pending&q=R3":  {0, 0, map[string]int{"all": 1, "pending": 0, "confirmed": 1}},
+		"confirmation=pending&q=no!": {0, 0, map[string]int{"all": 0, "pending": 0, "confirmed": 0}},
+	} {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Set("tenant_id", tenant)
+		c.Request = httptest.NewRequest(http.MethodGet, "/?"+query, nil)
+		ListCRMOrderTracking(c)
+		var body struct {
+			Data   []crmTrackedOrder `json:"data"`
+			Total  int               `json:"total"`
+			Counts map[string]int    `json:"counts"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil || recorder.Code != http.StatusOK {
+			t.Fatalf("list %q status %d body %s, error %v", query, recorder.Code, recorder.Body, err)
+		}
+		if body.Total != want.total || len(body.Data) != want.rows || !maps.Equal(body.Counts, want.counts) {
+			t.Errorf("list %q: total %d, %d rows, counts %v; wanted %+v", query, body.Total, len(body.Data), body.Counts, want)
+		}
 	}
 	for id, orderID := range map[string]int64{"notice-1": 1, "personal-event~personal-group": 2, "direct-3": 3, "direct-4": 4} {
 		recorder := httptest.NewRecorder()
