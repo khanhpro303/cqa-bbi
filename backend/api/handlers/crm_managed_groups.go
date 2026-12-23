@@ -256,23 +256,12 @@ func loadCRMUnverifiedProfiles(ctx context.Context, baseURL string, database *go
 				for i, person := range batch {
 					ids[i] = person.ZaloUserID
 				}
-				var response struct {
-					AccountExternalID string `json:"account_external_id"`
-					Profiles          []struct {
-						ID     string `json:"id"`
-						Name   string `json:"name"`
-						Avatar string `json:"avatar"`
-					} `json:"profiles"`
-				}
-				path := "/api/v1/accounts/" + url.PathEscape(account.ID) + "/profiles?" + url.Values{"ids": {strings.Join(ids, ",")}}.Encode()
-				if err := personalZaloGatewayJSONContext(gatewayCtx, baseURL, http.MethodGet, path, nil, &response); err != nil {
+				profiles, err := readPersonalZaloProfiles(gatewayCtx, baseURL, account.ID, externalID, ids)
+				if err != nil {
 					log.Printf("[crm-management] read member profiles of channel %s: %v", channelID, personalZaloGatewayErrorCause(err))
 					return nil
 				}
-				if response.AccountExternalID != externalID {
-					return nil
-				}
-				for _, profile := range response.Profiles {
+				for _, profile := range profiles {
 					index := slices.Index(ids, profile.ID)
 					if index < 0 {
 						continue
@@ -298,6 +287,29 @@ func loadCRMUnverifiedProfiles(ctx context.Context, baseURL string, database *go
 		}
 	}
 	_ = reads.Wait()
+}
+
+type personalZaloProfile struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Avatar string `json:"avatar"`
+}
+
+// readPersonalZaloProfiles asks the gateway for the Zalo name and photo of at
+// most crmZaloProfileBatch people. An answer for another account is dropped.
+func readPersonalZaloProfiles(ctx context.Context, baseURL, accountID, externalID string, ids []string) ([]personalZaloProfile, error) {
+	var response struct {
+		AccountExternalID string                `json:"account_external_id"`
+		Profiles          []personalZaloProfile `json:"profiles"`
+	}
+	path := "/api/v1/accounts/" + url.PathEscape(accountID) + "/profiles?" + url.Values{"ids": {strings.Join(ids, ",")}}.Encode()
+	if err := personalZaloGatewayJSONContext(ctx, baseURL, http.MethodGet, path, nil, &response); err != nil {
+		return nil, err
+	}
+	if response.AccountExternalID != externalID {
+		return nil, nil
+	}
+	return response.Profiles, nil
 }
 
 func refreshCRMManagementRosters(ctx context.Context, cfg *config.Config, database *gorm.DB, tenantID string, groups []personalZaloCRMMemberGroup) (map[string]personalZaloGatewayMemberSnapshot, int) {

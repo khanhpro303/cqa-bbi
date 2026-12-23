@@ -212,6 +212,13 @@ func GetConversationMessages(c *gin.Context) {
 	if err != nil {
 		log.Printf("[messages] staff avatar lookup failed: tenant=%s conversation=%s err=%v", tenantID, conversationID, err)
 	}
+	var mentions map[string][]conversationMention
+	if !byID && !paged {
+		mentions, err = conversationMessageMentions(c.Request.Context(), db.DB.WithContext(c.Request.Context()), conv, messages)
+		if err != nil {
+			log.Printf("[messages] tagged people lookup failed: tenant=%s conversation=%s err=%v", tenantID, conversationID, err)
+		}
+	}
 
 	type MsgResponse struct {
 		ID              string `json:"id"`
@@ -222,6 +229,8 @@ func GetConversationMessages(c *gin.Context) {
 		ContentType     string `json:"content_type"`
 		Attachments     string `json:"attachments"`
 		SentAt          string `json:"sent_at"`
+
+		Mentions []conversationMention `json:"mentions,omitempty"`
 	}
 
 	results := make([]MsgResponse, len(messages))
@@ -235,6 +244,7 @@ func GetConversationMessages(c *gin.Context) {
 			ContentType:     msg.ContentType,
 			Attachments:     msg.Attachments,
 			SentAt:          pkg.ToVN(msg.SentAt).Format("2006-01-02T15:04:05+07:00"),
+			Mentions:        mentions[msg.ID],
 		}
 	}
 
