@@ -646,11 +646,11 @@ onBeforeUnmount(() => {
   position: relative;
   overflow: visible;
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 20px;
+  border-radius: var(--cqa-radius);
 }
 .route-stripe {
   height: 5px;
-  border-radius: 20px 20px 0 0;
+  border-radius: var(--cqa-radius) var(--cqa-radius) 0 0;
   background: linear-gradient(90deg, #7667ff 0 25%, #e6a83f 25% 50%, #1baa8b 50% 75%, #f27383 75%);
 }
 .geography-header { display: flex; align-items: flex-start; gap: 16px; padding: 22px 24px 18px; }

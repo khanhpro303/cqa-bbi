@@ -1,127 +1,108 @@
 <template>
-  <div class="engines">
-    <header class="engine-header">
-      <div>
-        <h1 class="text-h5 font-weight-bold">{{ t('ai_engines') }}</h1>
-        <p class="text-body-2 text-medium-emphasis mt-1">{{ t('ai_engines_desc') }}</p>
-      </div>
+  <SectionPage :title="t('ai_engines')" :description="t('ai_engines_desc')" :groups="navigation" :active="section" param="section">
+    <template #actions>
       <v-btn v-if="canOpenAgents" variant="outlined" prepend-icon="mdi-robot-outline" append-icon="mdi-arrow-top-right"
         :to="`/${tenantId}/ai-agents`" data-testid="engine-agents">{{ t(isManager ? 'engine_agents_mcp' : 'nav_ai_agents') }}</v-btn>
-    </header>
+    </template>
 
-    <div class="engine-layout">
-      <nav :aria-label="t('ai_engines')" class="engine-nav">
-        <div v-for="group in navigation" :key="group.label" class="nav-section">
-          <div class="nav-label">{{ t(group.label) }}</div>
-          <button v-for="item in group.items" :key="item.key" type="button" class="nav-item"
-            :aria-current="section === item.key ? 'page' : undefined" :data-testid="`engine-nav-${item.key}`"
-            @click="selectSection(item.key)">
-            <v-icon :icon="item.icon" size="19" />{{ t(item.label) }}
-          </button>
-        </div>
-      </nav>
-      <v-select class="mobile-nav" :model-value="section" :items="sectionOptions" :label="t('engine_section')"
-        density="comfortable" bg-color="surface" hide-details @update:model-value="selectSection" />
-
-      <div class="engine-content">
-        <div v-show="section === 'langflow'">
-          <ChatbotHealthCard ref="healthCard" :tenant-id="tenantId" />
-        </div>
-
-        <template v-if="['langflow', 'prompts', 'memory', 'erp'].includes(section)">
-          <v-progress-linear v-if="loading" indeterminate color="primary" :aria-label="t('loading')" />
-          <v-alert v-else-if="loadFailed" variant="tonal" type="error">
-            {{ t('engine_load_error') }}
-            <v-btn variant="text" @click="loadSettings">{{ t('retry') }}</v-btn>
-          </v-alert>
-        </template>
-
-        <template v-if="!loading && !loadFailed">
-          <v-card v-show="section === 'langflow'" data-testid="langflow-config">
-            <div class="panel-heading">
-              <v-icon class="panel-icon" icon="mdi-transit-connection-variant" />
-              <div>
-                <h2>Langflow</h2>
-                <p>{{ t('engine_langflow_desc') }}</p>
-              </div>
-            </div>
-            <div class="form-body">
-              <div class="field-label">{{ t('engine_connection') }}
-                <span v-if="!isOwner"><v-icon size="14">mdi-lock-outline</v-icon> {{ t('engine_owner_only') }}</span>
-              </div>
-              <v-text-field v-model="langflow.baseUrl" :readonly="!isOwner" :label="t('base_url')"
-                placeholder="https://langflow.example.com" prepend-inner-icon="mdi-link-variant" hide-details />
-              <v-text-field v-model="langflow.token" :readonly="!isOwner" :label="t('application_token')"
-                :type="showKey ? 'text' : 'password'" prepend-inner-icon="mdi-key-outline"
-                :append-inner-icon="showKey ? 'mdi-eye-off' : 'mdi-eye'" @click:append-inner="showKey = !showKey"
-                placeholder="••••••••" hide-details />
-              <div class="field-label">{{ t('engine_flows') }}</div>
-              <div class="pair">
-                <v-text-field v-model="langflow.publicFlowId" :readonly="!canEdit" :label="t('engine_flow_public')"
-                  prepend-inner-icon="mdi-account-group-outline" hide-details />
-                <v-text-field v-model="langflow.flowId" :readonly="!canEdit" :label="t('engine_flow_internal')"
-                  prepend-inner-icon="mdi-badge-account-outline" hide-details />
-              </div>
-            </div>
-            <ConnectionNotice :notice="langflowNotice" name="Langflow" :save-label="t('save')" class="mx-4 mx-sm-6 mb-4" />
-            <div v-if="canEdit" class="panel-actions">
-              <v-btn v-if="isOwner" variant="outlined" :loading="testing" @click="testConnection">{{ t('test_connection') }}</v-btn>
-              <v-btn color="primary" variant="flat" :loading="saving" @click="save('langflow')">{{ t('save') }}</v-btn>
-            </div>
-          </v-card>
-
-          <div v-if="visited.has('prompts')" v-show="section === 'prompts'">
-            <TaskPromptsCard :tenant-id="tenantId" :can-open-agents="canOpenAgents" :engine-prompts="enginePrompts"
-              @open-engine-prompt="openPromptModal" />
-          </div>
-
-          <v-card v-show="section === 'memory'" data-testid="astra-config">
-            <div class="panel-heading">
-              <v-icon class="panel-icon" icon="mdi-database-outline" />
-              <div><h2>Astra DB</h2><p>{{ t('engine_memory_desc') }}</p></div>
-            </div>
-            <div class="form-body">
-              <div class="field-label">{{ t('engine_connection') }}
-                <span v-if="!isOwner"><v-icon size="14">mdi-lock-outline</v-icon> {{ t('engine_owner_only') }}</span>
-              </div>
-              <v-text-field v-model="astradb.apiEndpoint" :readonly="!isOwner" label="API Endpoint"
-                placeholder="https://<database-id>-<region>.apps.astra.datastax.com" hide-details />
-              <v-text-field v-model="astradb.token" :readonly="!isOwner" :label="t('application_token')" type="password"
-                placeholder="••••••••" hide-details />
-              <div class="field-label">{{ t('engine_data') }}</div>
-              <div class="pair">
-                <v-text-field v-model="astradb.keyspace" :readonly="!canEdit" label="Keyspace" placeholder="cqa_bbi" hide-details />
-                <v-text-field v-model="astradb.collection" :readonly="!canEdit" label="Chat History Collection" placeholder="zalo_chat_history" hide-details />
-              </div>
-            </div>
-            <div v-if="canEdit" class="panel-actions">
-              <v-btn color="primary" variant="flat" :loading="saving" @click="save('memory')">{{ t('save') }}</v-btn>
-            </div>
-          </v-card>
-
-          <v-alert v-if="section === 'erp' && optionsFailed" variant="tonal" type="warning" class="mb-3">
-            {{ t('engine_erp_filters_error') }}
-            <v-btn variant="text" data-testid="erp-options-retry" @click="loadERPOptions">{{ t('retry') }}</v-btn>
-          </v-alert>
-          <CloudifyErpCard ref="erpCard" v-if="visited.has('erp')" v-show="section === 'erp'"
-            :erp="erp" :private-endpoints="privateEndpoints" :list-ten-nhom-vthh="listTenNhomVthh"
-            :list-nhan-hieu="listNhanHieu" :gateway-url="gatewayUrl" :is-owner="isOwner" :can-edit="canEdit"
-            :saving="savingERP" :testing="testingERP" :notice="erpNotice" :resource-labels="resourceLabels" :scope-options="scopeOptions"
-            @test="testERPConnection" @save="saveERP" @copy="copyToClipboard" />
-        </template>
-
-        <DocumentParserCard v-if="visited.has('parser')" v-show="section === 'parser'" :tenant-id="tenantId" :readonly="!isOwner" />
-        <FirecrawlCard v-if="visited.has('firecrawl')" v-show="section === 'firecrawl'" :tenant-id="tenantId" :readonly="!isOwner" />
-        <div v-if="visited.has('orders')" v-show="section === 'orders'">
-          <CloudifyOrderWatchCard :tenant-id="tenantId" :readonly="!canEdit" />
-        </div>
-        <template v-if="isManager">
-          <KiotVietSettingsCard v-if="visited.has('kiotviet')" v-show="section === 'kiotviet'" :tenant-id="tenantId" :readonly="!canEdit" />
-          <SePayConnectionCard v-show="section === 'sepay'" :key="tenantId" :tenant-id="tenantId" :readonly="!canEdit" />
-          <BrowserSettingsCard v-if="showBrowserFallback && visited.has('browser')" v-show="section === 'browser'"
-            :tenant-id="tenantId" :readonly="!canEdit" @notify="showSnack" />
-        </template>
+    <div class="engine-content">
+      <div v-show="section === 'langflow'">
+        <ChatbotHealthCard ref="healthCard" :tenant-id="tenantId" />
       </div>
+
+      <template v-if="['langflow', 'prompts', 'memory', 'erp'].includes(section)">
+        <v-progress-linear v-if="loading" indeterminate color="primary" :aria-label="t('loading')" />
+        <v-alert v-else-if="loadFailed" variant="tonal" type="error">
+          {{ t('engine_load_error') }}
+          <v-btn variant="text" @click="loadSettings">{{ t('retry') }}</v-btn>
+        </v-alert>
+      </template>
+
+      <template v-if="!loading && !loadFailed">
+        <v-card v-show="section === 'langflow'" data-testid="langflow-config">
+          <div class="panel-heading">
+            <v-icon class="panel-icon" icon="mdi-transit-connection-variant" />
+            <div>
+              <h2>Langflow</h2>
+              <p>{{ t('engine_langflow_desc') }}</p>
+            </div>
+          </div>
+          <div class="form-body">
+            <div class="field-label">{{ t('engine_connection') }}
+              <span v-if="!isOwner"><v-icon size="14">mdi-lock-outline</v-icon> {{ t('engine_owner_only') }}</span>
+            </div>
+            <v-text-field v-model="langflow.baseUrl" :readonly="!isOwner" :label="t('base_url')"
+              placeholder="https://langflow.example.com" prepend-inner-icon="mdi-link-variant" hide-details />
+            <v-text-field v-model="langflow.token" :readonly="!isOwner" :label="t('application_token')"
+              :type="showKey ? 'text' : 'password'" prepend-inner-icon="mdi-key-outline"
+              :append-inner-icon="showKey ? 'mdi-eye-off' : 'mdi-eye'" @click:append-inner="showKey = !showKey"
+              placeholder="••••••••" hide-details />
+            <div class="field-label">{{ t('engine_flows') }}</div>
+            <div class="pair">
+              <v-text-field v-model="langflow.publicFlowId" :readonly="!canEdit" :label="t('engine_flow_public')"
+                prepend-inner-icon="mdi-account-group-outline" hide-details />
+              <v-text-field v-model="langflow.flowId" :readonly="!canEdit" :label="t('engine_flow_internal')"
+                prepend-inner-icon="mdi-badge-account-outline" hide-details />
+            </div>
+          </div>
+          <ConnectionNotice :notice="langflowNotice" name="Langflow" :save-label="t('save')" class="mx-4 mx-sm-6 mb-4" />
+          <div v-if="canEdit" class="panel-actions">
+            <v-btn v-if="isOwner" variant="outlined" :loading="testing" @click="testConnection">{{ t('test_connection') }}</v-btn>
+            <v-btn color="primary" variant="flat" :loading="saving" @click="save('langflow')">{{ t('save') }}</v-btn>
+          </div>
+        </v-card>
+
+        <div v-if="visited.has('prompts')" v-show="section === 'prompts'">
+          <TaskPromptsCard :tenant-id="tenantId" :can-open-agents="canOpenAgents" :engine-prompts="enginePrompts"
+            @open-engine-prompt="openPromptModal" />
+        </div>
+
+        <v-card v-show="section === 'memory'" data-testid="astra-config">
+          <div class="panel-heading">
+            <v-icon class="panel-icon" icon="mdi-database-outline" />
+            <div><h2>Astra DB</h2><p>{{ t('engine_memory_desc') }}</p></div>
+          </div>
+          <div class="form-body">
+            <div class="field-label">{{ t('engine_connection') }}
+              <span v-if="!isOwner"><v-icon size="14">mdi-lock-outline</v-icon> {{ t('engine_owner_only') }}</span>
+            </div>
+            <v-text-field v-model="astradb.apiEndpoint" :readonly="!isOwner" label="API Endpoint"
+              placeholder="https://<database-id>-<region>.apps.astra.datastax.com" hide-details />
+            <v-text-field v-model="astradb.token" :readonly="!isOwner" :label="t('application_token')" type="password"
+              placeholder="••••••••" hide-details />
+            <div class="field-label">{{ t('engine_data') }}</div>
+            <div class="pair">
+              <v-text-field v-model="astradb.keyspace" :readonly="!canEdit" label="Keyspace" placeholder="cqa_bbi" hide-details />
+              <v-text-field v-model="astradb.collection" :readonly="!canEdit" label="Chat History Collection" placeholder="zalo_chat_history" hide-details />
+            </div>
+          </div>
+          <div v-if="canEdit" class="panel-actions">
+            <v-btn color="primary" variant="flat" :loading="saving" @click="save('memory')">{{ t('save') }}</v-btn>
+          </div>
+        </v-card>
+
+        <v-alert v-if="section === 'erp' && optionsFailed" variant="tonal" type="warning" class="mb-3">
+          {{ t('engine_erp_filters_error') }}
+          <v-btn variant="text" data-testid="erp-options-retry" @click="loadERPOptions">{{ t('retry') }}</v-btn>
+        </v-alert>
+        <CloudifyErpCard ref="erpCard" v-if="visited.has('erp')" v-show="section === 'erp'"
+          :erp="erp" :private-endpoints="privateEndpoints" :list-ten-nhom-vthh="listTenNhomVthh"
+          :list-nhan-hieu="listNhanHieu" :gateway-url="gatewayUrl" :is-owner="isOwner" :can-edit="canEdit"
+          :saving="savingERP" :testing="testingERP" :notice="erpNotice" :resource-labels="resourceLabels" :scope-options="scopeOptions"
+          @test="testERPConnection" @save="saveERP" @copy="copyToClipboard" />
+      </template>
+
+      <DocumentParserCard v-if="visited.has('parser')" v-show="section === 'parser'" :tenant-id="tenantId" :readonly="!isOwner" />
+      <FirecrawlCard v-if="visited.has('firecrawl')" v-show="section === 'firecrawl'" :tenant-id="tenantId" :readonly="!isOwner" />
+      <div v-if="visited.has('orders')" v-show="section === 'orders'">
+        <CloudifyOrderWatchCard :tenant-id="tenantId" :readonly="!canEdit" />
+      </div>
+      <template v-if="isManager">
+        <KiotVietSettingsCard v-if="visited.has('kiotviet')" v-show="section === 'kiotviet'" :tenant-id="tenantId" :readonly="!canEdit" />
+        <SePayConnectionCard v-show="section === 'sepay'" :key="tenantId" :tenant-id="tenantId" :readonly="!canEdit" />
+        <BrowserSettingsCard v-if="showBrowserFallback && visited.has('browser')" v-show="section === 'browser'"
+          :tenant-id="tenantId" :readonly="!canEdit" @notify="showSnack" />
+      </template>
     </div>
 
     <v-snackbar v-model="snackbar" :color="snackColor" timeout="3000">{{ snackText }}</v-snackbar>
@@ -151,16 +132,17 @@
         </v-card-actions>
       </v-card>
     </v-dialog>
-  </div>
+  </SectionPage>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { sepayOAuthCallbackKeys } from '../utils/sepay-oauth'
 import CloudifyErpCard from '../components/ai-engines/CloudifyErpCard.vue'
 import api from '../api'
+import SectionPage, { type SectionGroup } from '../components/SectionPage.vue'
 import ProductGroupRequiredModal from '../components/erp-permissions/ProductGroupRequiredModal.vue'
 import ChatbotHealthCard from '../components/ChatbotHealthCard.vue'
 import CloudifyOrderWatchCard from '../components/CloudifyOrderWatchCard.vue'
@@ -184,38 +166,32 @@ const isOwner = computed(() => authStore.tenantPerms.role === 'owner')
 const isManager = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
 const canOpenAgents = computed(() => authStore.canView('ai_agent_management'))
 const showBrowserFallback = computed(() => isManager.value && authStore.canView('ai_engines') && !authStore.canEdit('ai_agent_management'))
-const navigation = computed(() => [
-  { label: 'engine_operations', items: [
-    { key: 'langflow', label: 'engine_langflow', icon: 'mdi-transit-connection-variant' },
-    { key: 'prompts', label: 'engine_prompts', icon: 'mdi-script-text-outline' },
-    ...(showBrowserFallback.value ? [{ key: 'browser', label: 'engine_browser', icon: 'mdi-web' }] : []),
+const navigation = computed<SectionGroup[]>(() => [
+  { title: t('engine_operations'), items: [
+    { key: 'langflow', title: t('engine_langflow'), icon: 'mdi-transit-connection-variant' },
+    { key: 'prompts', title: t('engine_prompts'), icon: 'mdi-script-text-outline' },
+    ...(showBrowserFallback.value ? [{ key: 'browser', title: t('engine_browser'), icon: 'mdi-application-outline' }] : []),
   ] },
-  { label: 'engine_data', items: [
-    { key: 'memory', label: 'engine_memory', icon: 'mdi-database-outline' },
-    { key: 'parser', label: 'engine_parser', icon: 'mdi-file-document-outline' },
-    { key: 'firecrawl', label: 'engine_firecrawl', icon: 'mdi-web' },
+  { title: t('engine_data'), items: [
+    { key: 'memory', title: t('engine_memory'), icon: 'mdi-database-outline' },
+    { key: 'parser', title: t('engine_parser'), icon: 'mdi-file-document-outline' },
+    { key: 'firecrawl', title: t('engine_firecrawl'), icon: 'mdi-web' },
   ] },
-  { label: 'engine_integrations', items: [
-    { key: 'erp', label: 'engine_erp', icon: 'mdi-database-sync-outline' },
-    { key: 'orders', label: 'engine_orders', icon: 'mdi-package-variant-closed' },
+  { title: t('engine_integrations'), items: [
+    { key: 'erp', title: t('engine_erp'), icon: 'mdi-database-sync-outline' },
+    { key: 'orders', title: t('engine_orders'), icon: 'mdi-package-variant-closed' },
     ...(isManager.value ? [
-      { key: 'kiotviet', label: 'engine_kiotviet', icon: 'mdi-store-outline' },
-      { key: 'sepay', label: 'engine_sepay', icon: 'mdi-bank-outline' },
+      { key: 'kiotviet', title: t('engine_kiotviet'), icon: 'mdi-store-outline' },
+      { key: 'sepay', title: t('engine_sepay'), icon: 'mdi-bank-outline' },
     ] : []),
   ] },
 ])
-const sectionOptions = computed(() => navigation.value.flatMap(group =>
-  group.items.map(item => ({ title: t(item.label), value: item.key }))))
 // The callback card removes the OAuth query immediately. Keep its outcome visible.
 const initialSection = sepayOAuthCallbackKeys.some(key => key in route.query) ? 'sepay' : 'langflow'
 const section = computed(() => {
   const requested = route.query.section || initialSection
-  return sectionOptions.value.find(option => option.value === requested)?.value || 'langflow'
+  return navigation.value.flatMap(group => group.items).find(item => item.key === requested)?.key || 'langflow'
 })
-const router = useRouter()
-function selectSection(key: string) {
-  void router.replace({ query: { ...route.query, section: key }, hash: route.hash })
-}
 
 // Load integrations on first visit, then keep their local drafts across navigation.
 const visited = reactive(new Set<string>())
@@ -600,25 +576,8 @@ onMounted(loadSettings)
 </script>
 
 <style scoped>
-.engines { max-width: 1280px; margin-inline: auto; }
-.engine-header, .panel-heading, .panel-actions, .nav-item { display: flex; align-items: center; gap: 12px; }
-.engine-header p, .panel-heading h2, .panel-heading p { margin: 0; }
-.engine-header { flex-wrap: wrap; justify-content: space-between; margin-bottom: 24px; }
-.engine-layout { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 24px; align-items: start; }
-.engine-nav, .engine-content :deep(.v-card:not(.v-card .v-card)) {
-  border: 1px solid rgba(var(--v-border-color), .1);
-  border-radius: 16px;
-  box-shadow: 0 2px 5px rgba(var(--v-border-color), .035) !important;
-  background: rgb(var(--v-theme-surface));
-}
-.engine-nav { padding: 12px; position: sticky; top: 80px; }
-.nav-section + .nav-section { border-top: 1px solid rgba(var(--v-border-color), .1); margin-top: 12px; padding-top: 12px; }
-.nav-label { padding: 6px 12px 8px; font-size: 11px; text-transform: uppercase; font-weight: 700; letter-spacing: .08em; opacity: .62; }
-.nav-item { background: transparent; border: 0; color: inherit; cursor: pointer; width: 100%; padding: 11px 12px; font-size: 14px; font-weight: 500; text-align: left; border-radius: 10px; }
-.nav-item:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 1px; }
-.nav-item:hover { background: rgba(var(--v-theme-on-surface), .05); }
-.nav-item[aria-current] { color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), .085); font-weight: 700; }
-.mobile-nav { display: none; }
+.panel-heading, .panel-actions { display: flex; align-items: center; gap: 12px; }
+.panel-heading h2, .panel-heading p { margin: 0; }
 .engine-content { min-width: 0; container-type: inline-size; }
 .engine-content :deep(.mb-6.v-card) { margin-bottom: 16px !important; }
 .panel-heading { padding: 20px 24px; border-bottom: 1px solid rgba(var(--v-border-color), .1); }
@@ -635,11 +594,5 @@ onMounted(loadSettings)
 @container (max-width: 660px) {
   .pair { grid-template-columns: minmax(0, 1fr); }
   .panel-heading, .panel-actions, .form-body { padding: 16px; }
-}
-@media (max-width: 959px) {
-  .engine-header { margin-bottom: 16px; }
-  .engine-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
-  .engine-nav { display: none; }
-  .mobile-nav { display: grid; }
 }
 </style>

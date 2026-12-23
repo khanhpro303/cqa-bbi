@@ -1,324 +1,290 @@
 <template>
-  <div>
-    <h1 class="text-h5 font-weight-bold mb-6">{{ $t('settings') }}</h1>
+  <SectionPage :title="t('settings')" :description="t('settings_desc')" :groups="groups" :active="activeTab" param="tab">
+    <v-card v-if="activeTab === 'ai'" class="pa-4 pa-sm-6" data-testid="ai-provider-settings">
+      <div class="text-subtitle-1 font-weight-bold mb-1">
+        <v-icon start size="small">mdi-robot-outline</v-icon>
+        {{ $t('ai_config') }}
+      </div>
+      <div class="text-body-2 text-medium-emphasis mb-4">
+        {{ $t('ai_keys_intro') }}
+        <a href="#ai-task-provider-priorities" @click.prevent="focusProviderPriorities">{{ $t('tm_priority_title') }}</a>
+      </div>
 
-    <v-row>
-      <v-col cols="12" md="3">
-        <!-- Phone: one select instead of a list that pushes the content below the fold -->
-        <v-select
-          :model-value="activeTab"
-          :items="tabOptions"
-          item-title="title"
-          item-value="value"
-          :label="$t('settings')"
-          hide-details
-          class="d-md-none"
-          data-testid="settings-section-select"
-          @update:model-value="selectTab"
-        />
-        <v-card class="pa-2 d-none d-md-block">
-          <v-list density="compact" nav>
-            <v-list-item
-              v-for="tab in tabs"
-              :key="tab.value"
-              :active="activeTab === tab.value"
-              :prepend-icon="tab.icon"
-              :title="tab.value === 'notifications' ? notificationRoutesTabLabel : $t(tab.label)"
-              rounded="lg"
-              color="primary"
-              @click="selectTab(tab.value)"
-            />
-          </v-list>
-        </v-card>
-      </v-col>
-
-      <v-col cols="12" md="9">
-        <v-card v-if="activeTab === 'ai'" class="pa-4 pa-sm-6" data-testid="ai-provider-settings">
-          <div class="text-subtitle-1 font-weight-bold mb-1">
-            <v-icon start size="small">mdi-robot</v-icon>
-            {{ $t('ai_config') }}
-          </div>
-          <div class="text-body-2 text-medium-emphasis mb-4">
-            {{ $t('ai_keys_intro') }}
-            <a href="#ai-task-provider-priorities" @click.prevent="focusProviderPriorities">{{ $t('tm_priority_title') }}</a>
-          </div>
-
-          <v-expansion-panels v-model="openProviders" multiple variant="accordion" class="mb-6">
-            <v-expansion-panel
-              v-for="option in providerOptions"
-              :key="option.value"
-              :value="option.value"
-              :data-testid="`ai-provider-${option.value}`"
-            >
-              <v-expansion-panel-title>
-                <div class="d-flex align-center flex-wrap ga-2">
-                  <AIProviderIcon :provider="option.value" :size="20" variant="mark" />
-                  <span class="font-weight-medium">{{ option.title }}</span>
-                  <v-chip size="x-small" :color="creds.apiKeys[option.value] ? 'success' : 'grey'" variant="tonal">
-                    {{ creds.apiKeys[option.value] ? $t(option.value === '9router' ? 'ai_token_saved' : 'ai_key_saved') : $t('ai_key_missing') }}
-                  </v-chip>
-                  <v-chip v-if="creds.defaultProvider === option.value" size="x-small" color="primary" variant="tonal">{{ $t('ai_default_provider') }}</v-chip>
-                </div>
-              </v-expansion-panel-title>
-              <v-expansion-panel-text>
-                <v-text-field
-                  :readonly="!canEditProviderCredentials"
-                  v-model="drafts[option.value].apiKey"
-                  :label="$t(option.value === '9router' ? 'nine_router_api_key' : 'api_key')"
-                  :type="drafts[option.value].showKey ? 'text' : 'password'"
-                  :append-inner-icon="drafts[option.value].showKey ? 'mdi-eye-off' : 'mdi-eye'"
-                  autocomplete="off"
-                  class="mb-2"
-                  :data-testid="`ai-key-${option.value}`"
-                  @click:append-inner="drafts[option.value].showKey = !drafts[option.value].showKey"
-                />
-
-                <template v-if="option.value !== '9router'">
-                  <v-switch
-                    :disabled="!canEditProviderCredentials"
-                    v-model="drafts[option.value].customUrl"
-                    :label="$t('custom_api_url')"
-                    color="primary"
-                    density="compact"
-                    hide-details
-                    class="mb-2"
-                  />
-                  <div v-if="!drafts[option.value].customUrl" class="text-caption text-grey mb-2">{{ $t('custom_api_url_hint') }}</div>
-                </template>
-                <v-text-field
-                  :readonly="!canEditProviderCredentials"
-                  v-if="option.value === '9router' || drafts[option.value].customUrl"
-                  v-model="drafts[option.value].baseUrl"
-                  label="Base URL"
-                  :placeholder="baseURLPlaceholders[option.value]"
-                  :hint="option.value === '9router' ? $t('nine_router_url_hint') : ''"
-                  persistent-hint
-                  clearable
-                  :rules="baseURLRules(option.value)"
-                  class="mb-3"
-                  :data-testid="`ai-base-url-${option.value}`"
-                />
-
-                <v-combobox
-                  v-if="option.value === 'openrouter'"
-                  :readonly="!canEditProviderCredentials"
-                  :model-value="drafts.openrouter.model"
-                  :items="openRouterModelItems"
-                  item-title="value"
-                  :filter-keys="['title', 'raw.title']"
-                  :label="$t('openrouter_model_label')"
-                  :placeholder="defaultModelByProvider.openrouter"
-                  :hint="$t('openrouter_model_hint')"
-                  :loading="catalog.openRouterStatus === 'loading'"
-                  :return-object="false"
-                  persistent-hint
-                  clearable
-                  class="mb-3"
-                  data-testid="ai-model-openrouter"
-                  @update:model-value="drafts.openrouter.model = $event ?? ''"
-                >
-                  <template #item="{ props: itemProps, item }">
-                    <v-list-item v-bind="itemProps" role="option" :subtitle="item.title === item.value ? undefined : item.title" />
-                  </template>
-                </v-combobox>
-
-                <ConnectionNotice
-                  :notice="providerNotices[option.value].notice"
-                  :name="providerNames[option.value]"
-                  :save-label="$t(saveProviderLabel(option.value))"
-                  class="mb-3"
-                />
-                <div class="d-flex flex-wrap align-center ga-2 mt-1">
-                  <v-btn
-                    color="primary"
-                    variant="tonal"
-                    :loading="drafts[option.value].saving"
-                    :disabled="!canEditProviderCredentials || drafts[option.value].testing"
-                    v-if="canEditProviderCredentials"
-                    :data-testid="`ai-save-${option.value}`"
-                    @click="saveProvider(option.value)"
-                  >{{ $t(saveProviderLabel(option.value)) }}</v-btn>
-                  <v-btn
-                    variant="outlined"
-                    :loading="drafts[option.value].testing"
-                    v-if="canEditProviderCredentials"
-                    :disabled="!canEditProviderCredentials || drafts[option.value].saving || (option.value === '9router' && !nineRouterDraftMatchesSaved)"
-                    :data-testid="`ai-test-${option.value}`"
-                    @click="testProvider(option.value)"
-                  >{{ $t(option.value === '9router' ? 'ai_test_token' : option.value === 'openrouter' ? 'openrouter_test_model' : 'test_api_key') }}</v-btn>
-                  <span
-                    v-if="option.value === '9router' && canEditProviderCredentials && providerNotices['9router'].dirty"
-                    class="text-caption text-medium-emphasis" role="status"
-                  >{{ $t('conn_save_before_test') }}</span>
-                </div>
-              </v-expansion-panel-text>
-            </v-expansion-panel>
-          </v-expansion-panels>
-
-          <div data-testid="ai-model-catalogs">
-            <div class="text-subtitle-1 font-weight-bold mb-1">{{ $t('ai_catalogs_title') }}</div>
-            <div class="text-body-2 text-medium-emphasis mb-3">{{ $t('ai_catalogs_desc') }}</div>
-            <v-table density="compact" class="mb-3 catalog-table">
-              <tbody>
-                <tr data-testid="ai-catalog-9router">
-                  <td class="font-weight-medium">
-                    <span class="d-inline-flex align-center ga-2">
-                      <AIProviderIcon provider="9router" :size="18" variant="mark" />
-                      <span>9router</span>
-                    </span>
-                  </td>
-                  <td class="text-medium-emphasis">{{ nineRouterCatalogMessage }}</td>
-                </tr>
-                <tr data-testid="ai-catalog-openrouter">
-                  <td class="font-weight-medium">
-                    <span class="d-inline-flex align-center ga-2">
-                      <AIProviderIcon provider="openrouter" :size="18" variant="mark" />
-                      <span>OpenRouter (free)</span>
-                    </span>
-                  </td>
-                  <td class="text-medium-emphasis">{{ openRouterCatalogMessage }}</td>
-                </tr>
-                <tr v-for="provider in keyedProviders" :key="provider" :data-testid="`ai-catalog-${provider}`">
-                  <td class="font-weight-medium">
-                    <span class="d-inline-flex align-center ga-2">
-                      <AIProviderIcon :provider="provider" :size="18" variant="mark" />
-                      <span>{{ keyedProviderLabel[provider] }}</span>
-                    </span>
-                  </td>
-                  <td :class="keyedCatalogProblem(provider) ? 'text-warning' : 'text-medium-emphasis'">{{ keyedCatalogMessage(provider) }}</td>
-                </tr>
-              </tbody>
-            </v-table>
-            <v-btn
-              variant="tonal"
-              prepend-icon="mdi-refresh"
-              :loading="refreshingCatalogs"
-              data-testid="refresh-model-catalogs"
-              @click="refreshCatalogs"
-            >{{ $t('ai_catalogs_refresh') }}</v-btn>
-          </div>
-        </v-card>
-
-        <section
-          v-if="activeTab === 'ai'"
-          id="ai-task-provider-priorities"
-          ref="providerPriorities"
-          aria-labelledby="ai-task-provider-priorities-title"
-          tabindex="-1"
-          class="mt-6 ai-task-provider-priorities"
+      <v-expansion-panels v-model="openProviders" multiple variant="accordion" class="mb-6">
+        <v-expansion-panel
+          v-for="option in providerOptions"
+          :key="option.value"
+          :value="option.value"
+          :data-testid="`ai-provider-${option.value}`"
         >
-          <TaskModelsPanel
-            :key="tenantId"
-            :tenant-id="tenantId"
-            :can-edit="canEditAI"
-            :credentials="creds"
-            @notify="(text, color) => showSnack(text, color ?? 'success')"
-          />
-        </section>
+          <v-expansion-panel-title>
+            <div class="d-flex align-center flex-wrap ga-2">
+              <AIProviderIcon :provider="option.value" :size="20" variant="mark" />
+              <span class="font-weight-medium">{{ option.title }}</span>
+              <v-chip size="x-small" :color="creds.apiKeys[option.value] ? 'success' : 'grey'" variant="tonal">
+                {{ creds.apiKeys[option.value] ? $t(option.value === '9router' ? 'ai_token_saved' : 'ai_key_saved') : $t('ai_key_missing') }}
+              </v-chip>
+              <v-chip v-if="creds.defaultProvider === option.value" size="x-small" color="primary" variant="tonal">{{ $t('ai_default_provider') }}</v-chip>
+            </div>
+          </v-expansion-panel-title>
+          <v-expansion-panel-text>
+            <v-text-field
+              :readonly="!canEditProviderCredentials"
+              v-model="drafts[option.value].apiKey"
+              :label="$t(option.value === '9router' ? 'nine_router_api_key' : 'api_key')"
+              :type="drafts[option.value].showKey ? 'text' : 'password'"
+              :append-inner-icon="drafts[option.value].showKey ? 'mdi-eye-off' : 'mdi-eye'"
+              autocomplete="off"
+              class="mb-2"
+              :data-testid="`ai-key-${option.value}`"
+              @click:append-inner="drafts[option.value].showKey = !drafts[option.value].showKey"
+            />
 
-        <!-- General -->
-        <!-- Analysis Settings -->
-        <v-card v-if="activeTab === 'analysis'" class="pa-4 pa-sm-6">
-          <div class="text-subtitle-1 font-weight-bold mb-4">
-            <v-icon start size="small">mdi-chart-bar</v-icon>
-            Cài đặt phân tích
-          </div>
+            <template v-if="option.value !== '9router'">
+              <v-switch
+                :disabled="!canEditProviderCredentials"
+                v-model="drafts[option.value].customUrl"
+                :label="$t('custom_api_url')"
+                color="primary"
+                density="compact"
+                hide-details
+                class="mb-2"
+              />
+              <div v-if="!drafts[option.value].customUrl" class="text-caption text-grey mb-2">{{ $t('custom_api_url_hint') }}</div>
+            </template>
+            <v-text-field
+              :readonly="!canEditProviderCredentials"
+              v-if="option.value === '9router' || drafts[option.value].customUrl"
+              v-model="drafts[option.value].baseUrl"
+              label="Base URL"
+              :placeholder="baseURLPlaceholders[option.value]"
+              :hint="option.value === '9router' ? $t('nine_router_url_hint') : ''"
+              persistent-hint
+              clearable
+              :rules="baseURLRules(option.value)"
+              class="mb-3"
+              :data-testid="`ai-base-url-${option.value}`"
+            />
 
-          <div class="text-subtitle-2 mb-2">Chế độ Batch (tối ưu chi phí)</div>
-          <v-switch
-            v-model="analysisSettings.batchMode"
-            :disabled="!canEditAI"
-            label="Bật chế độ Batch"
-            hint="Gom nhiều cuộc chat vào 1 lần gọi AI. Tiết kiệm token nhưng có thể giảm độ chính xác."
-            persistent-hint
-            density="compact"
-            color="primary"
-            class="mb-3"
-          />
-          <v-select
-            v-if="analysisSettings.batchMode"
-            v-model="analysisSettings.batchSize"
-            :readonly="!canEditAI"
-            label="Số cuộc chat / batch"
-            :items="[3, 5, 10, 15, 20, 30]"
-            density="compact"
-            class="mb-4"
-            style="max-width: 200px"
-          />
+            <v-combobox
+              v-if="option.value === 'openrouter'"
+              :readonly="!canEditProviderCredentials"
+              :model-value="drafts.openrouter.model"
+              :items="openRouterModelItems"
+              item-title="value"
+              :filter-keys="['title', 'raw.title']"
+              :label="$t('openrouter_model_label')"
+              :placeholder="defaultModelByProvider.openrouter"
+              :hint="$t('openrouter_model_hint')"
+              :loading="catalog.openRouterStatus === 'loading'"
+              :return-object="false"
+              persistent-hint
+              clearable
+              class="mb-3"
+              data-testid="ai-model-openrouter"
+              @update:model-value="drafts.openrouter.model = $event ?? ''"
+            >
+              <template #item="{ props: itemProps, item }">
+                <v-list-item v-bind="itemProps" role="option" :subtitle="item.title === item.value ? undefined : item.title" />
+              </template>
+            </v-combobox>
 
-          <v-btn v-if="canEditAI" color="primary" :loading="savingAnalysis" @click="saveAnalysis">Lưu cài đặt</v-btn>
-        </v-card>
+            <ConnectionNotice
+              :notice="providerNotices[option.value].notice"
+              :name="providerNames[option.value]"
+              :save-label="$t(saveProviderLabel(option.value))"
+              class="mb-3"
+            />
+            <div class="d-flex flex-wrap align-center ga-2 mt-1">
+              <v-btn
+                color="primary"
+                variant="tonal"
+                :loading="drafts[option.value].saving"
+                :disabled="!canEditProviderCredentials || drafts[option.value].testing"
+                v-if="canEditProviderCredentials"
+                :data-testid="`ai-save-${option.value}`"
+                @click="saveProvider(option.value)"
+              >{{ $t(saveProviderLabel(option.value)) }}</v-btn>
+              <v-btn
+                variant="outlined"
+                :loading="drafts[option.value].testing"
+                v-if="canEditProviderCredentials"
+                :disabled="!canEditProviderCredentials || drafts[option.value].saving || (option.value === '9router' && !nineRouterDraftMatchesSaved)"
+                :data-testid="`ai-test-${option.value}`"
+                @click="testProvider(option.value)"
+              >{{ $t(option.value === '9router' ? 'ai_test_token' : option.value === 'openrouter' ? 'openrouter_test_model' : 'test_api_key') }}</v-btn>
+              <span
+                v-if="option.value === '9router' && canEditProviderCredentials && providerNotices['9router'].dirty"
+                class="text-caption text-medium-emphasis" role="status"
+              >{{ $t('conn_save_before_test') }}</span>
+            </div>
+          </v-expansion-panel-text>
+        </v-expansion-panel>
+      </v-expansion-panels>
 
-        <!-- General -->
-        <v-card v-if="activeTab === 'general'" class="pa-4 pa-sm-6">
-          <div class="text-subtitle-1 font-weight-bold mb-4">
-            <v-icon start size="small">mdi-cog</v-icon>
-            {{ $t('general') }}
-          </div>
+      <div data-testid="ai-model-catalogs">
+        <div class="text-subtitle-1 font-weight-bold mb-1">{{ $t('ai_catalogs_title') }}</div>
+        <div class="text-body-2 text-medium-emphasis mb-3">{{ $t('ai_catalogs_desc') }}</div>
+        <v-table density="compact" class="mb-3 catalog-table">
+          <tbody>
+            <tr data-testid="ai-catalog-9router">
+              <td class="font-weight-medium">
+                <span class="d-inline-flex align-center ga-2">
+                  <AIProviderIcon provider="9router" :size="18" variant="mark" />
+                  <span>9router</span>
+                </span>
+              </td>
+              <td class="text-medium-emphasis">{{ nineRouterCatalogMessage }}</td>
+            </tr>
+            <tr data-testid="ai-catalog-openrouter">
+              <td class="font-weight-medium">
+                <span class="d-inline-flex align-center ga-2">
+                  <AIProviderIcon provider="openrouter" :size="18" variant="mark" />
+                  <span>OpenRouter (free)</span>
+                </span>
+              </td>
+              <td class="text-medium-emphasis">{{ openRouterCatalogMessage }}</td>
+            </tr>
+            <tr v-for="provider in keyedProviders" :key="provider" :data-testid="`ai-catalog-${provider}`">
+              <td class="font-weight-medium">
+                <span class="d-inline-flex align-center ga-2">
+                  <AIProviderIcon :provider="provider" :size="18" variant="mark" />
+                  <span>{{ keyedProviderLabel[provider] }}</span>
+                </span>
+              </td>
+              <td :class="keyedCatalogProblem(provider) ? 'text-warning' : 'text-medium-emphasis'">{{ keyedCatalogMessage(provider) }}</td>
+            </tr>
+          </tbody>
+        </v-table>
+        <v-btn
+          variant="tonal"
+          prepend-icon="mdi-refresh"
+          :loading="refreshingCatalogs"
+          data-testid="refresh-model-catalogs"
+          @click="refreshCatalogs"
+        >{{ $t('ai_catalogs_refresh') }}</v-btn>
+      </div>
+    </v-card>
 
-          <v-text-field v-model="generalSettings.companyName" :label="$t('company_name')" class="mb-3" />
-          <v-select
-            v-model="generalSettings.timezone"
-            :label="$t('timezone')"
-            :items="['Asia/Ho_Chi_Minh', 'Asia/Bangkok', 'UTC', 'America/New_York']"
-            class="mb-3"
-          />
-          <v-select
-            v-model="generalSettings.language"
-            :label="$t('language')"
-            :items="[{ title: 'Tiếng Việt', value: 'vi' }, { title: 'English', value: 'en' }]"
-            class="mb-3"
-          />
+    <section
+      v-if="activeTab === 'ai'"
+      id="ai-task-provider-priorities"
+      ref="providerPriorities"
+      aria-labelledby="ai-task-provider-priorities-title"
+      tabindex="-1"
+      class="mt-6 ai-task-provider-priorities"
+    >
+      <TaskModelsPanel
+        :key="tenantId"
+        :tenant-id="tenantId"
+        :can-edit="canEditAI"
+        :credentials="creds"
+        @notify="(text, color) => showSnack(text, color ?? 'success')"
+      />
+    </section>
 
-          <v-text-field
-            v-model.number="generalSettings.exchangeRate"
-            :label="$t('exchange_rate_vnd')"
-            type="number"
-            suffix="VND = 1 USD"
-            class="mb-3"
-          />
+    <!-- General -->
+    <!-- Analysis Settings -->
+    <v-card v-if="activeTab === 'analysis'" class="pa-4 pa-sm-6">
+      <div class="text-subtitle-1 font-weight-bold mb-4">
+        <v-icon start size="small">mdi-chart-bar</v-icon>
+        Cài đặt phân tích
+      </div>
 
-          <v-text-field
-            v-model="generalSettings.appUrl"
-            label="URL ứng dụng"
-            placeholder="https://cqa.yourdomain.com"
-            hint="Cấu hình URL để hệ thống gửi link chính xác qua Telegram và Email"
-            persistent-hint
-            :rules="appUrlRules"
-            class="mb-3"
-          />
+      <div class="text-subtitle-2 mb-2">Chế độ Batch (tối ưu chi phí)</div>
+      <v-switch
+        v-model="analysisSettings.batchMode"
+        :disabled="!canEditAI"
+        label="Bật chế độ Batch"
+        hint="Gom nhiều cuộc chat vào 1 lần gọi AI. Tiết kiệm token nhưng có thể giảm độ chính xác."
+        persistent-hint
+        density="compact"
+        color="primary"
+        class="mb-3"
+      />
+      <v-select
+        v-if="analysisSettings.batchMode"
+        v-model="analysisSettings.batchSize"
+        :readonly="!canEditAI"
+        label="Số cuộc chat / batch"
+        :items="[3, 5, 10, 15, 20, 30]"
+        density="compact"
+        class="mb-4"
+        style="max-width: 200px"
+      />
 
-          <v-btn color="primary" :loading="savingGeneral" @click="saveGeneral">{{ $t('save_settings') }}</v-btn>
-        </v-card>
+      <v-btn v-if="canEditAI" color="primary" :loading="savingAnalysis" @click="saveAnalysis">Lưu cài đặt</v-btn>
+    </v-card>
 
-        <v-card v-if="activeTab === 'facebook'" class="pa-4 pa-sm-6">
-          <FacebookAccountManager :active="activeTab === 'facebook'" show-unavailable callback-tab="facebook" />
-        </v-card>
+    <!-- General -->
+    <v-card v-if="activeTab === 'general'" class="pa-4 pa-sm-6">
+      <div class="text-subtitle-1 font-weight-bold mb-4">
+        <v-icon start size="small">mdi-cog-outline</v-icon>
+        {{ $t('general') }}
+      </div>
 
-        <NotificationRoutesSettings v-if="activeTab === 'notifications'" :tenant-id="tenantId" />
-        <SePaySettings v-if="activeTab === 'sepay'" :tenant-id="tenantId" />
-        <DeliveryGeographySettings
-          v-if="activeTab === 'delivery-geography'"
-          :tenant-id="tenantId"
-          :can-edit="authStore.canEdit('settings')"
-        />
-        <WorkCalendarSettings
-          v-if="activeTab === 'work-calendar'"
-          :tenant-id="tenantId"
-          :can-edit="authStore.canEdit('settings')"
-        />
-      </v-col>
-    </v-row>
+      <v-text-field v-model="generalSettings.companyName" :label="$t('company_name')" class="mb-3" />
+      <v-select
+        v-model="generalSettings.timezone"
+        :label="$t('timezone')"
+        :items="['Asia/Ho_Chi_Minh', 'Asia/Bangkok', 'UTC', 'America/New_York']"
+        class="mb-3"
+      />
+      <v-select
+        v-model="generalSettings.language"
+        :label="$t('language')"
+        :items="[{ title: 'Tiếng Việt', value: 'vi' }, { title: 'English', value: 'en' }]"
+        class="mb-3"
+      />
+
+      <v-text-field
+        v-model.number="generalSettings.exchangeRate"
+        :label="$t('exchange_rate_vnd')"
+        type="number"
+        suffix="VND = 1 USD"
+        class="mb-3"
+      />
+
+      <v-text-field
+        v-model="generalSettings.appUrl"
+        label="URL ứng dụng"
+        placeholder="https://cqa.yourdomain.com"
+        hint="Cấu hình URL để hệ thống gửi link chính xác qua Telegram và Email"
+        persistent-hint
+        :rules="appUrlRules"
+        class="mb-3"
+      />
+
+      <v-btn color="primary" :loading="savingGeneral" @click="saveGeneral">{{ $t('save_settings') }}</v-btn>
+    </v-card>
+
+    <v-card v-if="activeTab === 'facebook'" class="pa-4 pa-sm-6">
+      <FacebookAccountManager :active="activeTab === 'facebook'" show-unavailable callback-tab="facebook" />
+    </v-card>
+
+    <NotificationRoutesSettings v-if="activeTab === 'notifications'" :tenant-id="tenantId" />
+    <SePaySettings v-if="activeTab === 'sepay'" :tenant-id="tenantId" />
+    <DeliveryGeographySettings
+      v-if="activeTab === 'delivery-geography'"
+      :tenant-id="tenantId"
+      :can-edit="authStore.canEdit('settings')"
+    />
+    <WorkCalendarSettings
+      v-if="activeTab === 'work-calendar'"
+      :tenant-id="tenantId"
+      :can-edit="authStore.canEdit('settings')"
+    />
 
     <v-snackbar v-model="snackbar" :color="snackColor" timeout="3000">{{ snackText }}</v-snackbar>
-  </div>
+  </SectionPage>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, computed, defineAsyncComponent, onMounted, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
+import SectionPage, { type SectionGroup } from '../components/SectionPage.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
 import FacebookAccountManager from '../components/FacebookAccountManager.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
@@ -348,7 +314,6 @@ const SePaySettings = defineAsyncComponent(() => import('../components/settings/
 const DeliveryGeographySettings = defineAsyncComponent(() => import('../components/settings/DeliveryGeographySettings.vue'))
 
 const route = useRoute()
-const router = useRouter()
 const authStore = useAuthStore()
 const i18n = useI18n()
 const t = i18n.t
@@ -366,31 +331,30 @@ const snackColor = ref('success')
 
 const savingGeneral = ref(false)
 
-const allTabs = [
-  { label: 'ai_config', value: 'ai', icon: 'mdi-robot' },
-  { label: 'analysis_settings', value: 'analysis', icon: 'mdi-chart-bar' },
-  { label: '', value: 'notifications', icon: 'mdi-bell-cog-outline' },
-  { label: 'sepay_tab', value: 'sepay', icon: 'mdi-bank-transfer' },
-  { label: 'work_calendar_tab', value: 'work-calendar', icon: 'mdi-calendar-week' },
-  { label: 'delivery_geography_tab', value: 'delivery-geography', icon: 'mdi-map-marker-radius-outline' },
-  { label: 'general', value: 'general', icon: 'mdi-cog' },
-  { label: 'facebook_account', value: 'facebook', icon: 'mdi-facebook' },
-]
-const tabs = computed(() => allTabs.filter(tab =>
-  tab.value === 'ai' || tab.value === 'analysis' ? canViewAI.value : authStore.canView('settings'),
-))
-const tabOptions = computed(() => tabs.value.map(tab => ({
-  value: tab.value,
-  title: tab.value === 'notifications' ? notificationRoutesTabLabel.value : t(tab.label),
-})))
+const groups = computed<SectionGroup[]>(() => {
+  const canViewSettings = authStore.canView('settings')
+  return [
+    { title: t('settings_group_ai'), items: canViewAI.value ? [
+      { key: 'ai', title: t('ai_config'), icon: 'mdi-robot-outline' },
+      { key: 'analysis', title: t('analysis_settings'), icon: 'mdi-chart-bar' },
+    ] : [] },
+    { title: t('settings_group_connections'), items: canViewSettings ? [
+      { key: 'notifications', title: notificationRoutesTabLabel.value, icon: 'mdi-bell-cog-outline' },
+      { key: 'sepay', title: t('sepay_tab'), icon: 'mdi-bank-transfer' },
+      { key: 'facebook', title: t('facebook_account'), icon: 'mdi-facebook' },
+    ] : [] },
+    { title: t('settings_group_company'), items: canViewSettings ? [
+      { key: 'work-calendar', title: t('work_calendar_tab'), icon: 'mdi-calendar-week' },
+      { key: 'delivery-geography', title: t('delivery_geography_tab'), icon: 'mdi-map-marker-radius-outline' },
+      { key: 'general', title: t('general'), icon: 'mdi-cog-outline' },
+    ] : [] },
+  ]
+})
 const activeTab = computed(() => {
   const requested = typeof route.query.facebook_link === 'string' ? 'facebook' : route.query.tab
-  return tabs.value.find(tab => tab.value === requested)?.value || tabs.value[0]?.value
+  const items = groups.value.flatMap(group => group.items)
+  return (items.find(item => item.key === requested) || items[0])?.key
 })
-
-function selectTab(tab: string) {
-  void router.replace({ query: { ...route.query, tab }, hash: route.hash })
-}
 
 function focusProviderPriorities() {
   providerPriorities.value?.focus({ preventScroll: true })
