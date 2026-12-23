@@ -190,26 +190,27 @@ func Spec(database func() *gorm.DB) jobevents.Spec {
 		Render: func(ctx context.Context, job models.Job, ev jobevents.Event, outputType string) jobevents.Message {
 			tx, _ := ev.Data.(models.SePayTransaction)
 			cfg := ParseConfig(job.RulesConfig)
-			var customers []string
+			var customers []models.CachedCustomer
 			if cfg.MatchCustomer && !ev.Test { // the sample memo is not a customer's
-				customers = customerLabels(lookupCustomers(ctx, database(), job.TenantID, tx))
+				customers = lookupCustomers(ctx, database(), job.TenantID, tx)
 			}
 			template := engine.TaskPromptInstructions(job.TenantID, engine.PromptSePayTransferAlert)
 			// Only a Zalo reply is read back (CaptureStaffReply).
 			canReply := outputType == "zalo" && !ev.Test
-			text := RenderNotice(template, cfg, tx, customers, canReply, ev.Test)
-			return FormatFor(outputType, text)
+			render := func(labels []string) string { return RenderNotice(template, cfg, tx, labels, canReply, ev.Test) }
+			text := render(customerLabels(customers))
+			msg := FormatFor(outputType, text)
+			if canReply {
+				msg.Data = messageAbout{Shown: shownCustomers(text, render(nil), customers)}
+			}
+			return msg
 		},
 		Sent: func(ctx context.Context, job models.Job, ev jobevents.Event, output notifications.OutputConfig, msg jobevents.Message, receipt jobevents.Receipt) {
 			tx, ok := ev.Data.(models.SePayTransaction)
 			if !ok || output.Type != "zalo" {
 				return
 			}
-			var about messageAbout
-			if ParseConfig(job.RulesConfig).MatchCustomer {
-				template := engine.TaskPromptInstructions(job.TenantID, engine.PromptSePayTransferAlert)
-				about.Shown = shownCustomers(template, msg.Body, lookupCustomers(ctx, database(), job.TenantID, tx))
-			}
+			about, _ := msg.Data.(messageAbout)
 			trackMessage(ctx, database(), models.SePayNoticeMessage{
 				TenantID: tx.TenantID, TransactionID: tx.ID, Kind: models.SePayMessageNotice, About: about.json(),
 			}, output, receipt)

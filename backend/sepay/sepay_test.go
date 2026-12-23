@@ -261,10 +261,18 @@ func TestSearchCustomersWholeCodes(t *testing.T) {
 // "Đúng rồi" can only mean a customer the notice named.
 func TestShownCustomers(t *testing.T) {
 	found := []models.CachedCustomer{{MA: "KH0123", HO_VA_TEN: "Cửa hàng An"}}
-	if got := shownCustomers("Khách: {khach}", "Khách: Cửa hàng An (KH0123)", found); len(got) != 1 || got[0] != "KH0123" {
-		t.Fatalf("named: %v", got)
-	}
-	if got := shownCustomers("{noi_dung}", "Cửa hàng An (KH0123) thanh toan", found); got != nil {
-		t.Fatalf("memo only: %v", got)
+	tx := models.SePayTransaction{Content: "Cửa hàng An (KH0123) thanh toan", TransferType: DirectionIn}
+	for _, tc := range []struct {
+		template string
+		want     int
+	}{
+		{"{noi_dung}\n{neu_khach}Khách: {khach}", 1},
+		{"{noi_dung}", 0},                         // only the memo spells it out
+		{"{noi_dung}\n{neu_ma}Khách: {khach}", 0}, // the line is hidden: no payment code
+	} {
+		render := func(labels []string) string { return RenderNotice(tc.template, Config{}, tx, labels, true, false) }
+		if got := shownCustomers(render(customerLabels(found)), render(nil), found); len(got) != tc.want {
+			t.Errorf("%q: %v", tc.template, got)
+		}
 	}
 }

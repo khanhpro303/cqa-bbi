@@ -87,16 +87,17 @@ func (a messageAbout) main() []string {
 	return a.Saved
 }
 
-// shownCustomers returns the codes a notice really named. The template may
-// leave them out, and staff can only agree with what they saw. The body alone
-// does not tell: the memo in it can spell a customer out too.
-func shownCustomers(template, body string, found []models.CachedCustomer) []string {
-	if !strings.Contains(template, "{khach}") && (len(found) < 2 || !strings.Contains(template, "{cac_khach}")) {
+// shownCustomers returns the codes a notice really named: staff can only agree
+// with what they saw, and the template may hide the customer line. The memo can
+// spell a customer out too, so the notice is compared with the same one
+// rendered without customers.
+func shownCustomers(notice, without string, found []models.CachedCustomer) []string {
+	if notice == without {
 		return nil
 	}
 	var codes []string
 	for _, c := range found {
-		if strings.Contains(body, customerLabel(c.MA, c.HO_VA_TEN)) {
+		if strings.Contains(notice, customerLabel(c.MA, c.HO_VA_TEN)) {
 			codes = append(codes, strings.TrimSpace(c.MA))
 		}
 	}
@@ -393,7 +394,7 @@ func replyStaffName(query *gorm.DB, tenantID, staffID string) (string, error) {
 type replyItem struct {
 	ref       string // GD1, GD2...
 	tx        models.SePayTransaction
-	suggested []models.CachedCustomer // the customers its notice named
+	suggested []Customer // the customers its notice named
 }
 
 // said is one earlier message of the conversation a reply continues.
@@ -477,11 +478,14 @@ func loadReplyScope(query *gorm.DB, quoted models.SePayNoticeMessage, ids []stri
 		// Only the notice this person replied to: another one of the same
 		// transfer may have named a customer they never saw.
 		if notice != nil && notice.TransactionID == id {
-			shown := readAbout(notice.About).Shown
-			for _, c := range customers {
-				if slices.Contains(shown, strings.TrimSpace(c.MA)) {
-					item.suggested = append(item.suggested, c)
+			// All of them, also those the ERP list lost since: "ok" to a choice
+			// of two stays unclear.
+			for _, code := range readAbout(notice.About).Shown {
+				c := Customer{Code: code}
+				if i := slices.IndexFunc(customers, func(c models.CachedCustomer) bool { return strings.TrimSpace(c.MA) == code }); i >= 0 {
+					c.Name = strings.TrimSpace(customers[i].HO_VA_TEN)
 				}
+				item.suggested = append(item.suggested, c)
 			}
 		}
 		scope.items = append(scope.items, item)
@@ -585,9 +589,7 @@ func (s *replyScope) input(staffName, text string) string {
 		if item.tx.CustomerCode != "" {
 			row.Recorded = &Customer{Code: item.tx.CustomerCode, Name: item.tx.CustomerName}
 		}
-		for _, c := range item.suggested[:min(len(item.suggested), maxSearchResults)] {
-			row.Suggested = append(row.Suggested, Customer{Code: strings.TrimSpace(c.MA), Name: strings.TrimSpace(c.HO_VA_TEN)})
-		}
+		row.Suggested = append(row.Suggested, item.suggested...)
 		list = append(list, row)
 	}
 	refs := make([]string, s.main)
@@ -624,6 +626,8 @@ type replyTurn struct {
 	kept      []models.SePayTransaction
 	asked     []string // ids
 	questions []string
+	// unsaved are the references of refused decisions not made good since.
+	unsaved []string
 }
 
 // Tools of the reply reader.
@@ -687,7 +691,8 @@ func (t *replyTurn) run(ctx context.Context, cfg *config.Config, staffName, text
 			// A cut-off answer looks the same as a finished one, so the AI has to
 			// say that it is done.
 			if reminded {
-				if len(t.order) == 0 && len(t.questions) == 0 {
+				// Small talk: some models just say so instead of calling the tool.
+				if calls == 0 && strings.TrimSpace(resp.Message.Text) != "" {
 					return nil
 				}
 				return errors.New("the AI stopped without finishing the reply")
@@ -708,7 +713,9 @@ func (t *replyTurn) run(ctx context.Context, cfg *config.Config, staffName, text
 			}
 			result, toolErr := "Đã xong.", error(nil)
 			if call.Name == toolFinish {
-				finished = true
+				if finished = len(t.unsaved) == 0; !finished {
+					result = "Chưa xong: còn quyết định chưa ghi được cho " + strings.Join(t.unsaved, ", ") + ". Ghi lại cho đúng hoặc hỏi lại bằng " + toolAskStaff + "."
+				}
 			} else if result, toolErr = t.call(call); toolErr != nil {
 				result, failed = toolErr.Error(), true
 			}
@@ -744,6 +751,7 @@ func (t *replyTurn) call(call ai.ToolCall) (string, error) {
 			return "", errors.New("thiếu mã KH")
 		}
 		if code = t.scope.fullCode(code); code == "" {
+			t.refuse(args.Transaction)
 			return "", errors.New(ErrUnknownCustomer.Error() + ", hãy tra bằng search_customers và dùng đúng mã đầy đủ")
 		}
 		return t.set(args.Transaction, code)
@@ -758,12 +766,14 @@ func (t *replyTurn) call(call ai.ToolCall) (string, error) {
 func (t *replyTurn) ask(refs, question string) (string, error) {
 	question = clipText(strings.Join(strings.Fields(question), " "), maxQuestionLength)
 	if question == "" {
+		t.refuse(refs)
 		return "", errors.New("thiếu câu hỏi")
 	}
 	var ids []string
 	for _, ref := range strings.Split(refs, ",") {
 		item := t.scope.item(ref)
 		if item == nil {
+			t.refuse(refs)
 			return "", errors.New("transactions phải là mã giao dịch có trong đầu vào, ví dụ GD1")
 		}
 		ids = append(ids, item.tx.ID)
@@ -776,18 +786,33 @@ func (t *replyTurn) ask(refs, question string) (string, error) {
 	if !slices.Contains(t.questions, question) {
 		t.questions = append(t.questions, question)
 	}
+	t.unsaved = nil // whatever was unclear is now with the staff
 	return "Câu hỏi sẽ được gửi vào nhóm.", nil
+}
+
+// refuse remembers a decision that could not be noted: the reading is not done
+// before it is made again or staff are asked.
+func (t *replyTurn) refuse(ref string) {
+	if item := t.scope.item(ref); item != nil {
+		ref = item.ref
+	}
+	if ref = strings.TrimSpace(ref); !slices.Contains(t.unsaved, ref) {
+		t.unsaved = append(t.unsaved, ref)
+	}
 }
 
 func (t *replyTurn) set(ref, code string) (string, error) {
 	item := t.scope.item(ref)
 	if item == nil {
+		t.refuse(ref)
 		return "", errors.New("không có giao dịch này trong đầu vào")
 	}
 	if _, seen := t.chosen[item.tx.ID]; !seen {
 		t.order = append(t.order, item.tx.ID)
 	}
 	t.chosen[item.tx.ID] = code
+	// Made good: this transaction, or a reference that never existed.
+	t.unsaved = slices.DeleteFunc(t.unsaved, func(r string) bool { return r == item.ref || t.scope.item(r) == nil })
 	return "Đã nhận, hệ thống lưu khi đọc xong tin.", nil
 }
 

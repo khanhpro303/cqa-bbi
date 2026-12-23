@@ -342,21 +342,31 @@ func testSePayStaffReply(t *testing.T, surface string) {
 		record("5.000.000đ", "S999"),
 		func(string) []ai.ToolCall {
 			return []ai.ToolCall{sepayCall("record_customer", map[string]string{"transaction": "GD99", "customer_code": "S052"})}
+		},
+		func(string) []ai.ToolCall { return []ai.ToolCall{sepayCall("finish_reading", nil)} },
+		func(input string) []ai.ToolCall {
+			return []ai.ToolCall{sepayCall("ask_staff", map[string]string{"transactions": sepayRef(t, input, "5.000.000đ"), "question": "Không có mã S999, anh/chị xem lại giúp ạ?"})}
 		})
-	results := model.results[len(model.results)-2:]
+	if got := answer(7); !strings.HasPrefix(got, "❓ Không có mã S999") {
+		t.Fatalf("unknown code:\n%s", got)
+	}
+	results := model.results[len(model.results)-4:]
+	if !strings.Contains(results[2], "Chưa xong") || !strings.Contains(results[2], "GD99") {
+		t.Fatalf("a reading ended with a refused decision: %v", results)
+	}
 	if !strings.Contains(results[0], "không có trong danh sách") || !strings.Contains(results[1], "không có giao dịch này") {
 		t.Fatalf("refusals: %v", results)
 	}
 	// So is small talk: no tool call, no answer.
 	reply(staff, third, "cảm ơn em")
-	if tx := transaction(base + 3); tx.CustomerCode != "" || fake.count() != 6 {
+	if tx := transaction(base + 3); tx.CustomerCode != "" || fake.count() != 7 {
 		t.Fatalf("nothing was confirmed, yet %+v (sent %d)", tx, fake.count())
 	}
 
 	reply(staff, second, "giao dịch này không phải của khách", func(input string) []ai.ToolCall {
 		return []ai.ToolCall{sepayCall("clear_customer", map[string]string{"transaction": sepayRef(t, input, "20.360.200đ")})}
 	})
-	if got := answer(7); !strings.Contains(got, "đã bỏ khách (trước đó: S101 - Helmets4u)") {
+	if got := answer(8); !strings.Contains(got, "đã bỏ khách (trước đó: S101 - Helmets4u)") {
 		t.Fatalf("cleared:\n%s", got)
 	}
 	if tx := transaction(base + 2); tx.CustomerCode != "" || tx.CustomerConfirmedAt != nil || tx.CustomerConfirmedBy != "" {
@@ -368,7 +378,7 @@ func testSePayStaffReply(t *testing.T, surface string) {
 		model.err = errors.New("model down")
 		return record("5.000.000đ", "S052")(input)
 	})
-	if got := answer(8); !strings.Contains(got, "chưa đọc xong tin xác nhận này") || strings.Contains(got, "✅") {
+	if got := answer(9); !strings.Contains(got, "chưa đọc xong tin xác nhận này") || strings.Contains(got, "✅") {
 		t.Fatalf("outage:\n%s", got)
 	}
 	if tx := transaction(base + 3); tx.CustomerCode != "" {
@@ -377,14 +387,14 @@ func testSePayStaffReply(t *testing.T, surface string) {
 	model.err = nil
 	model.cutOff = true
 	reply(staff, third, "S052 mã chính", record("5.000.000đ", "S052"))
-	if got := answer(9); !strings.Contains(got, "chưa đọc xong") || transaction(base+3).CustomerCode != "" {
+	if got := answer(10); !strings.Contains(got, "chưa đọc xong") || transaction(base+3).CustomerCode != "" {
 		t.Fatalf("a cut-off reading was saved:\n%s", got)
 	}
 	model.cutOff = false
 
 	// Codes that differ only by accents are different customers.
 	reply(staff, third, "S100 Hạ", record("5.000.000đ", "S100 - Hạ"))
-	answer(10)
+	answer(11)
 	if tx := transaction(base + 3); tx.CustomerCode != "S100 - Hạ" {
 		t.Fatalf("accents: %+v", tx)
 	}
@@ -402,7 +412,7 @@ func testSePayStaffReply(t *testing.T, surface string) {
 	if handled, err := capture("21", time.Now().Add(-time.Minute)); !handled || err != nil {
 		t.Fatalf("late reply: %v %v", handled, err)
 	}
-	if got := answer(11); !strings.Contains(got, "đã có xác nhận mới hơn") || !strings.Contains(got, "S100 - Hạ") || strings.Contains(got, "✅") {
+	if got := answer(12); !strings.Contains(got, "đã có xác nhận mới hơn") || !strings.Contains(got, "S100 - Hạ") || strings.Contains(got, "✅") {
 		t.Fatalf("late reply:\n%s", got)
 	}
 	if tx := transaction(base + 3); tx.CustomerCode != "S100 - Hạ" {
@@ -422,7 +432,7 @@ func testSePayStaffReply(t *testing.T, surface string) {
 	if handled, err := capture("22", time.Now()); !handled || err != nil {
 		t.Fatalf("revoked: %v %v", handled, err)
 	}
-	if tx := transaction(base + 3); tx.CustomerCode != "S100 - Hạ" || fake.count() != 11 {
+	if tx := transaction(base + 3); tx.CustomerCode != "S100 - Hạ" || fake.count() != 12 {
 		t.Fatalf("a revoked staff member confirmed: %+v (sent %d)", tx, fake.count())
 	}
 	setStaff("active")
@@ -454,11 +464,11 @@ func testSePayStaffReply(t *testing.T, surface string) {
 	if in := model.inputs[len(model.inputs)-1]; strings.Contains(in, "7.000.000đ") || !strings.Contains(in, "5.000.000đ") {
 		t.Fatalf("resumed input: %s", in)
 	}
-	if got := answer(13); !strings.Contains(got, "Đen Helmets (S052)") {
+	if got := answer(14); !strings.Contains(got, "Đen Helmets (S052)") {
 		t.Fatalf("resumed:\n%s", got)
 	}
 	resume()
-	if tx := transaction(base + 3); tx.CustomerCode != "S052" || fake.count() != 13 {
+	if tx := transaction(base + 3); tx.CustomerCode != "S052" || fake.count() != 14 {
 		t.Fatalf("resumed row: %+v (sent %d)", tx, fake.count())
 	}
 
@@ -484,7 +494,7 @@ func testSePayStaffReply(t *testing.T, surface string) {
 	}
 	model.rounds = []func(string) []ai.ToolCall{record("5.000.000đ", "S360 - Duy Anh Motorbikes")}
 	resume()
-	if tx := transaction(base + 3); tx.CustomerCode != "S052" || fake.count() != 13 {
+	if tx := transaction(base + 3); tx.CustomerCode != "S052" || fake.count() != 14 {
 		t.Fatalf("a former staff member's reply was given to another: %+v", tx)
 	}
 	model.rounds = nil

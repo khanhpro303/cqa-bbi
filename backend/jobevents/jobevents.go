@@ -56,6 +56,8 @@ type Event struct {
 type Message struct {
 	Subject string
 	Body    string
+	// Data is for the spec's own Sent hook; it is not sent.
+	Data any
 }
 
 // Spec connects one job type to one event type.
