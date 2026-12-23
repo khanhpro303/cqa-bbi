@@ -82,13 +82,37 @@ it('tests credentials separately from saving and clears the secret after a succe
     await flushPromises()
     expect(api.post).toHaveBeenCalledWith('/tenants/tenant/settings/kiotviet/test', payload)
     expect(api.put).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('kiotviet_test_ok')
+    expect(wrapper.text()).toContain('kiotviet_notice_unsaved')
 
     await wrapper.findAll('button').find(item => item.text() === 'kiotviet_save_verify')?.trigger('click')
     await flushPromises()
     expect(api.put).toHaveBeenCalledWith('/tenants/tenant/settings/kiotviet', payload)
     expect(secret.element.value).toBe('')
     expect(wrapper.text()).toContain('kiotviet_connected')
+    expect(wrapper.text()).toContain('kiotviet_notice_saved')
+    expect(wrapper.text()).not.toContain('kiotviet_notice_unsaved')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it.each([
+  { change: 'nothing', field: '', value: '', notice: 'active' },
+  { change: 'only the letter case of the retailer', field: 'kiotviet_retailer', value: 'Fixture', notice: 'active' },
+  { change: 'the client secret', field: 'kiotviet_client_secret', value: 'new-secret', notice: 'replace' },
+])('reports "$notice" when testing a saved connection after changing $change', async ({ field, value, notice }) => {
+  vi.mocked(api.get).mockResolvedValue({ data: { connected: true, retailer: 'fixture', client_id: 'client' } })
+  vi.mocked(api.post).mockResolvedValue({ data: { connected: true } })
+  const wrapper = mount(KiotVietSettingsCard, { props: { tenantId: 'tenant' }, global })
+  try {
+    await flushPromises()
+    if (field) await wrapper.get(`input[aria-label="${field}"]`).setValue(value)
+    await wrapper.findAll('button').find(item => item.text() === 'test_connection')?.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="kiotviet-notice"]').text()).toBe(`kiotviet_notice_${notice}`)
+
+    await wrapper.get('input[aria-label="kiotviet_client_id"]').setValue('another-client')
+    expect(wrapper.find('[data-testid="kiotviet-notice"]').exists()).toBe(false)
   } finally {
     wrapper.unmount()
   }
