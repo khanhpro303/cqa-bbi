@@ -224,7 +224,7 @@ watch(
   --cost-bar-edge: #df955a;
 }
 
-:global(.v-theme--dark) .dashboard-chart--cost.v-card {
+.v-theme--dark .dashboard-chart--cost.v-card {
   --chart-accent: #ffc38c;
   --chart-tint: rgba(255, 180, 99, 0.14);
   --cost-bar-fill: #be7845;

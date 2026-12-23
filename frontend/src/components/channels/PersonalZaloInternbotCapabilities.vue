@@ -235,7 +235,7 @@ onMounted(() => { void load() })
   box-shadow: 0 4px 14px -4px rgba(0, 0, 0, 0.08);
 }
 
-:global(.v-theme--dark) .internbot-caps--open {
+.v-theme--dark .internbot-caps--open {
   box-shadow: 0 6px 18px -4px rgba(0, 0, 0, 0.38);
 }
 

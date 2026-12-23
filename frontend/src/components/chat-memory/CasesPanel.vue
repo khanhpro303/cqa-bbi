@@ -756,16 +756,16 @@ defineExpose({ load, quickResolve, undoQuickResolve, resolvingIds, cases, status
   border-color: rgba(46, 125, 50, 0.18);
   font-weight: 600;
 }
-:global(.v-theme--dark) .iw-duration-badge--normal {
+.v-theme--dark .iw-duration-badge--normal {
   color: rgba(var(--v-theme-on-surface), 0.72);
   background: rgba(var(--v-theme-on-surface), 0.08);
 }
-:global(.v-theme--dark) .iw-duration-badge--overdue {
+.v-theme--dark .iw-duration-badge--overdue {
   color: #fca5a5;
   background: rgba(244, 67, 54, 0.14);
   border-color: rgba(248, 113, 113, 0.24);
 }
-:global(.v-theme--dark) .iw-duration-badge--resolved {
+.v-theme--dark .iw-duration-badge--resolved {
   color: #86efac;
   background: rgba(76, 175, 80, 0.14);
   border-color: rgba(74, 222, 128, 0.24);
