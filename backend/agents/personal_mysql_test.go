@@ -4,10 +4,12 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 func personalDraft(name string) Agent {
@@ -128,18 +130,23 @@ func TestOwnAssistantsMySQL(t *testing.T) {
 		})
 		return id
 	}
-	owner, staff := member("owner", ""), member("member", `{"personal_assistants":"w"}`)
+	owner, staff := member("owner", ""), member("member", `{"personal_assistants":"rw"}`)
 	reader, other := member("member", `{"personal_assistants":"r"}`), member("member", `{"ai_agents":"w"}`)
 	granted := func(user, turn string) bool {
 		t.Helper()
-		grant, err := OwnAssistants(ctx, tenant, user, turn)
+		grant, err := OwnAssistants(ctx, PersonalChat{TenantID: tenant, ChannelID: "oa", SenderID: "z1", UserID: user}, turn)
 		must(t, err)
-		if grant != nil && (grant.UserID != user || grant.TurnID != turn) {
+		if grant != nil && (grant.UserID != user || grant.TurnID != turn || grant.Confirmed) {
 			t.Errorf("grant = %+v", grant)
 		}
 		return grant != nil
 	}
 	must(t, SetEnabled(ctx, tenant, owner, true))
+	if granted(owner, "t1") {
+		t.Error("granted without the ERP credential that serves a chat its tools")
+	}
+	must(t, db.DB.Create(&models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: "ai_agent_erp_token_private", ValuePlain: "fixture"}).Error)
+	t.Cleanup(func() { db.DB.Where("tenant_id = ?", tenant).Delete(&models.AppSetting{}) })
 	for name, c := range map[string]struct {
 		user, turn string
 		want       bool
@@ -155,5 +162,69 @@ func TestOwnAssistantsMySQL(t *testing.T) {
 	must(t, SetEnabled(ctx, tenant, owner, false))
 	if granted(owner, "t1") || granted(staff, "t1") {
 		t.Error("granted while the company's agents are off")
+	}
+}
+
+// A Zalo account runs someone's assistants once they confirmed it is theirs:
+// that account, on that channel, for that person.
+func TestPersonalChatConfirmedMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	tenant, _ := seedTenant(t, "", "")
+	ctx, user := t.Context(), uuid.NewString()
+	must(t, db.DB.Create(&models.User{ID: user, Email: user + "@example.test", PasswordHash: "x", Name: "x"}).Error)
+	must(t, db.DB.Create(&models.UserTenant{UserID: user, TenantID: tenant, Role: "member", Permissions: `{"personal_assistants":"rw"}`}).Error)
+	must(t, db.DB.Create(&models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: "ai_agent_erp_token", ValuePlain: "legacy"}).Error)
+	t.Cleanup(func() {
+		for _, m := range []any{&models.AssistantChat{}, &models.UserTenant{}, &models.AppSetting{}} {
+			db.DB.Where("tenant_id = ?", tenant).Delete(m)
+		}
+		db.DB.Where("id = ?", user).Delete(&models.User{})
+	})
+	must(t, SetEnabled(ctx, tenant, user, true))
+	chat := PersonalChat{TenantID: tenant, ChannelID: "oa", SenderID: "z1", UserID: user}
+	id, err := chat.AskToConfirm(ctx)
+	must(t, err)
+	if again, err := chat.AskToConfirm(ctx); err != nil || again != id || id == "" {
+		t.Errorf("asked again = %q (%v), want the first link %q", again, err, id)
+	}
+	asked, err := OwnAssistants(ctx, chat, "t1")
+	must(t, err)
+	if asked == nil || asked.Confirmed {
+		t.Fatalf("grant before confirming = %+v", asked)
+	}
+	must(t, db.DB.Model(&models.AssistantChat{}).Where("id = ?", id).Update("confirmed_at", time.Now()).Error)
+	grant, err := OwnAssistants(ctx, chat, "t1")
+	must(t, err)
+	if grant == nil || !grant.Confirmed {
+		t.Fatalf("grant after confirming = %+v", grant)
+	}
+	still := func(c PersonalChat, g *engine.AssistantsGrant) bool {
+		t.Helper()
+		ok, err := c.StillGranted(ctx, g)
+		must(t, err)
+		return ok
+	}
+	if !still(chat, grant) || !still(chat, asked) || !still(chat, nil) {
+		t.Error("a reply to the person themselves was held back")
+	}
+	for name, other := range map[string]PersonalChat{
+		"another account": {tenant, "oa", "z2", user}, "another channel": {tenant, "zalo", "z1", user},
+		"another person": {tenant, "oa", "z1", uuid.NewString()}, "nobody": {tenant, "oa", "z1", ""},
+	} {
+		if ok, err := other.Confirmed(ctx); err != nil || ok {
+			t.Errorf("%s: confirmed = %v (%v)", name, ok, err)
+		}
+		if still(other, grant) {
+			t.Errorf("%s: may still get the reply", name)
+		}
+	}
+	must(t, db.DB.Model(&models.UserTenant{}).Where("tenant_id = ?", tenant).Update("permissions", "{}").Error)
+	if still(chat, grant) {
+		t.Error("a reply goes out after the right was taken away")
+	}
+	// Leaving the company takes the confirmations along.
+	must(t, DeletePersonalAgentsOf(db.DB, tenant, user))
+	if ok, _ := chat.Confirmed(ctx); ok {
+		t.Error("still confirmed after leaving")
 	}
 }

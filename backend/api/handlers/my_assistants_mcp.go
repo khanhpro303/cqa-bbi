@@ -114,16 +114,35 @@ func mayRunAssistants(agentType string, p *engine.GroupPermissionContext) bool {
 		!p.DryRun && !p.GroupChat && p.ZaloGroupID == "" && p.AgentTaskID == ""
 }
 
-// chatPerson is the member behind a turn signed to run their assistants,
-// with their rights as they are now.
+// chatPerson is the member behind a turn signed to run their assistants, as
+// things are now: the Zalo account is still theirs, they confirmed it, they
+// have the right, and the company's agents work.
 func chatPerson(ctx context.Context, p *engine.GroupPermissionContext) (workspacePerson, error) {
 	person := workspacePerson{tenantID: p.TenantID, userID: p.Assistants.UserID, from: "zalo"}
+	chat := agents.PersonalChat{TenantID: p.TenantID, ChannelID: p.ChannelID, SenderID: p.ZaloUserID, UserID: person.userID}
+	if userID, err := assistantChatUser(ctx, chat.TenantID, chat.ChannelID, chat.SenderID); err != nil {
+		return person, err
+	} else if userID != person.userID {
+		return person, errPermissionDenied
+	}
+	if err := agentswitch.Require(db.DB.WithContext(ctx), p.TenantID); err != nil {
+		return person, err
+	}
 	var err error
 	if person.agentTaskGrant, err = agentTaskPerson(ctx, p.TenantID, person.userID); err != nil {
 		return person, err
 	}
 	if !person.may(models.PermPersonalAssistants, "w") {
 		return person, errPermissionDenied
+	}
+	if confirmed, err := chat.Confirmed(ctx); err != nil {
+		return person, err
+	} else if !confirmed {
+		id, err := chat.AskToConfirm(ctx)
+		if err != nil {
+			return person, err
+		}
+		return person, confirmZalo(p.TenantID, id)
 	}
 	var user models.User
 	err = db.DB.WithContext(ctx).Select("email").Where("id = ?", person.userID).Limit(1).Find(&user).Error
@@ -163,6 +182,16 @@ type assistantRefusal struct{ code, message string }
 
 func (e assistantRefusal) Error() string { return e.message }
 
+// confirmZalo sends the person to confirm their chat on the app.
+func confirmZalo(tenantID, chatID string) error {
+	link := myAssistantsPage(tenantID, "zalo", chatID)
+	if link == "" {
+		return assistantRefusal{"confirm_zalo", "Cần xác nhận Zalo này trên ứng dụng trước khi dùng trợ lý riêng, nhưng công ty chưa đặt địa chỉ ứng dụng trong Cài đặt. Nhờ quản trị viên đặt rồi nhắn lại."}
+	}
+	return assistantRefusal{"confirm_zalo", "Chưa làm được: người đang chat cần xác nhận một lần rằng Zalo này là của họ. " +
+		"Gửi họ nguyên văn liên kết này để mở, đăng nhập bằng tài khoản của chính họ và bấm xác nhận, xong nhắn lại yêu cầu: " + link}
+}
+
 func assistantToolError(tenantID string, err error) gin.H {
 	var refusal assistantRefusal
 	var invalid *agents.ValidationError
@@ -176,6 +205,8 @@ func assistantToolError(tenantID string, err error) gin.H {
 		return gin.H{"error": "too_many_assistants", "message": err.Error() + ": xóa bớt trên trang Trợ lý của tôi hoặc sửa một trợ lý đang có"}
 	case errors.Is(err, errPermissionDenied):
 		return gin.H{"error": "permission_denied", "message": err.Error()}
+	case errors.Is(err, errAgentTaskRestricted):
+		return gin.H{"error": "data_restricted", "message": err.Error()}
 	case errors.Is(err, agentswitch.ErrOff):
 		return gin.H{"error": "ai_agents_off", "message": "Công ty đang tắt Agents AI nên trợ lý chưa làm việc được."}
 	case errors.Is(err, agenttask.ErrAgentRefused):
@@ -206,13 +237,19 @@ type assistantChat struct {
 
 // page links the person to their assistants on the app, or to one task.
 func (a assistantChat) page(taskID string) string {
-	base := strings.TrimRight(strings.TrimSpace(notifications.ConfiguredAppBaseURL(a.person.tenantID)), "/")
+	return myAssistantsPage(a.person.tenantID, "task", taskID)
+}
+
+// myAssistantsPage links to "Trợ lý của tôi", opened at what query names when
+// value is set; "" when the company has not set the app's address.
+func myAssistantsPage(tenantID, query, value string) string {
+	base := strings.TrimRight(strings.TrimSpace(notifications.ConfiguredAppBaseURL(tenantID)), "/")
 	if base == "" {
 		return ""
 	}
-	link := base + "/" + tenantpath.For(a.person.tenantID) + "/my-assistants"
-	if taskID != "" {
-		link += "?task=" + url.QueryEscape(taskID)
+	link := base + "/" + tenantpath.For(tenantID) + "/my-assistants"
+	if value != "" {
+		link += "?" + query + "=" + url.QueryEscape(value)
 	}
 	return link
 }
@@ -327,10 +364,14 @@ func (a assistantChat) show(ctx context.Context, args map[string]json.RawMessage
 }
 
 // taskLine is a task in a list; its question comes along when it waits for
-// the person.
-func (a assistantChat) taskLine(team assistantTeam, t models.AgentTask) gin.H {
+// the person, unless it is about data they may not see (hidden).
+func (a assistantChat) taskLine(team assistantTeam, t models.AgentTask, hidden bool) gin.H {
 	line := gin.H{"task_id": t.ID, "title": t.Title, "assistant": team.name(t.AgentID), "status": t.Status,
 		"updated_at": dongNghiepToolTime(&t.UpdatedAt, a.person.tenantID)}
+	if hidden {
+		line["note"] = errAgentTaskRestricted.Error()
+		return line
+	}
 	if q, ok := agenttask.ReadQuestion(t.Question); ok && t.Status == agenttask.WaitingHuman {
 		asks := gin.H{"kind": q.Kind, "text": q.Text}
 		if len(q.Options) > 0 {
@@ -355,11 +396,16 @@ func (a assistantChat) tasks(ctx context.Context, team assistantTeam) ([]gin.H, 
 	if err != nil {
 		return nil, err
 	}
+	tasks := append(waiting, roots...)
+	hidden, err := store.DataHidden(ctx, a.person.tenantID, tasks, a.person.may)
+	if err != nil {
+		return nil, err
+	}
 	out, listed := []gin.H{}, map[string]bool{}
-	for _, t := range append(waiting, roots...) {
+	for _, t := range tasks {
 		if !listed[t.ID] {
 			listed[t.ID] = true
-			out = append(out, a.taskLine(team, t))
+			out = append(out, a.taskLine(team, t, hidden[t.RootID]))
 		}
 	}
 	return out, nil
@@ -380,6 +426,11 @@ func (a assistantChat) task(ctx context.Context, team assistantTeam, id string) 
 		return nil, err
 	}
 	store := AgentTaskStore()
+	if hidden, err := store.DataHidden(ctx, t.TenantID, []models.AgentTask{t}, a.person.may); err != nil {
+		return nil, err
+	} else if hidden[t.RootID] {
+		return nil, errAgentTaskRestricted
+	}
 	tree, err := store.Tree(ctx, t.TenantID, t.RootID)
 	if err != nil {
 		return nil, err
@@ -388,7 +439,7 @@ func (a assistantChat) task(ctx context.Context, team assistantTeam, id string) 
 	if err != nil {
 		return nil, err
 	}
-	out := a.taskLine(team, t)
+	out := a.taskLine(team, t, false)
 	out["goal"], out["page"] = t.Goal, a.page(t.RootID)
 	if t.Result != "" {
 		out["result"] = truncateRunes(t.Result, assistantChatResultRunes)
@@ -405,7 +456,7 @@ func (a assistantChat) task(ctx context.Context, team assistantTeam, id string) 
 			out["spent_usd"], out["budget_usd"] = part.SpentUSD, part.BudgetUSD
 		}
 		if part.ParentID == t.ID {
-			parts = append(parts, a.taskLine(team, part))
+			parts = append(parts, a.taskLine(team, part, false))
 		}
 	}
 	if len(parts) > 0 {
@@ -590,11 +641,11 @@ func (a assistantChat) give(ctx context.Context, name string, in agentTaskInput)
 	in.once = uuid.NewSHA1(assistantTaskNamespace, []byte(strings.Join([]string{a.person.tenantID, a.person.userID, a.turnID, mate.ID}, "\x00"))).String()
 	t, err := giveAgentTask(ctx, a.person, in)
 	if errors.Is(err, agenttask.ErrGiven) {
-		return gin.H{"task": a.taskLine(team, t), "already_given": true, "goal": t.Goal,
+		return gin.H{"task": a.taskLine(team, t, true), "already_given": true, "goal": t.Goal,
 			"note": "Tin nhắn này đã giao cho trợ lý việc trên. Còn ý khác thì nhờ người dùng nhắn thêm một tin."}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return gin.H{"task": a.taskLine(team, t), "page": a.page(t.ID)}, nil
+	return gin.H{"task": a.taskLine(team, t, false), "page": a.page(t.ID)}, nil
 }

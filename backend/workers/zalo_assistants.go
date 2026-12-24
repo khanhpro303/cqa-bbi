@@ -23,13 +23,23 @@ func zaloOAAssistants(ctx context.Context, payload ZaloWebhookPayload, channel m
 			return nil
 		}
 	}
-	// The tools are served with the staff tier's ERP credential.
-	if staffUser == "" || erpAgentTokenFor(channel.TenantID, agents.TierPrivate) == "" {
-		return nil
-	}
-	grant, err := agents.OwnAssistants(ctx, channel.TenantID, staffUser, complaintTurnID(channel.ID, payload))
+	grant, err := agents.OwnAssistants(ctx, agents.PersonalChat{TenantID: channel.TenantID, ChannelID: channel.ID,
+		SenderID: payload.Sender.ID, UserID: staffUser}, complaintTurnID(channel.ID, payload))
 	if err != nil {
 		log.Printf("[my-assistants] channel %s: read the sender's rights: %v", channel.ID, err)
 	}
 	return grant
+}
+
+// zaloOAAssistantsStill reports whether a reply made under grant may still go
+// to senderID (agents.PersonalChat.StillGranted).
+func zaloOAAssistantsStill(ctx context.Context, channel models.Channel, senderID string, grant *engine.AssistantsGrant) (bool, error) {
+	if grant == nil {
+		return true, nil
+	}
+	userID, err := exactZaloOAStaffUser(ctx, channel, senderID)
+	if err != nil {
+		return false, err
+	}
+	return agents.PersonalChat{TenantID: channel.TenantID, ChannelID: channel.ID, SenderID: senderID, UserID: userID}.StillGranted(ctx, grant)
 }

@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router'
 import { hasTenantPermission, useAuthStore, type TenantPermissions } from '../stores/auth'
 import api from '../api'
-import { rememberInternalWorkReturnTarget } from '../utils/internal-work-return'
+import { rememberReturnTarget } from '../utils/internal-work-return'
 import { sepayOAuthCallbackKeys } from '../utils/sepay-oauth'
 import { forgetTenantPaths, rememberTenantPaths, tenantIDForPath, withTenantPaths } from './tenant-paths'
 
@@ -247,7 +247,7 @@ router.beforeEach(async (to) => {
 
   const token = localStorage.getItem('cqa_access_token')
   if (to.meta.requiresAuth && !token) {
-    rememberInternalWorkReturnTarget(to.fullPath)
+    rememberReturnTarget(to.fullPath)
     return { name: 'login' }
   }
   if (to.meta.guest && token) {

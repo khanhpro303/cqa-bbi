@@ -50,4 +50,14 @@ export default {
   ma_delete_body: '{name} will be deleted for good. What it is working on stops; finished tasks stay in the list.',
   ma_deleted: '{name} deleted.',
   ma_delete_failed: 'Could not delete the assistant.',
+
+  ma_zalo_title: 'Confirm your Zalo',
+  ma_zalo_ask: 'A Zalo account has messaged the bot on {channel} to use the AI assistants of {account}. Is it yours?',
+  ma_zalo_warn: 'Confirm only if you messaged the bot yourself and the bot sent you this link in that chat. If someone else sent you the link, do not confirm, and tell an administrator.',
+  ma_zalo_effect: 'Once confirmed, this Zalo account gives your assistants work and reads the results with your rights. You do this once for each Zalo account.',
+  ma_zalo_mine: 'Yes, it is my Zalo',
+  ma_zalo_not_mine: 'It is not me',
+  ma_zalo_confirmed: 'Confirmed. Go back to Zalo and send the bot your request again.',
+  ma_zalo_not_found: 'This link does not work for {account}. Sign in with the account linked to this Zalo, or message the bot for a new link.',
+  ma_zalo_failed: 'Could not confirm. Try the link again in a few minutes.',
 }

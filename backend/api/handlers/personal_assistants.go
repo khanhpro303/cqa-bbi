@@ -38,6 +38,8 @@ func RegisterPersonalAssistantRoutes(tenant *gin.RouterGroup, cfg *config.Config
 	group.POST("", write, a.save)
 	group.PUT("/:assistantId", write, a.save)
 	group.DELETE("/:assistantId", write, a.remove)
+	group.GET("/chats/:chatId", a.chat)
+	group.POST("/chats/:chatId/confirm", write, a.confirmChat)
 }
 
 // personalAssistant is what a person sets on their assistant. The rest of an

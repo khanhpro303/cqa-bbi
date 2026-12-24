@@ -9,7 +9,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -325,10 +324,7 @@ func (n agentTaskNames) may(t models.AgentTask, act agentTaskAct) bool {
 // needs the rights to the customer data its runs read, as on the pages that
 // show it. A tree that read none is open to all who see tasks.
 func (n agentTaskNames) sees(root models.AgentTask) bool {
-	if root.DataPermissions == "" || (root.OwnerUserID == "" && agentTaskDecides(root, n.viewer, n.viewerRole)) {
-		return true
-	}
-	return !slices.ContainsFunc(strings.Split(root.DataPermissions, ","), func(perm string) bool { return !n.viewerHas(perm, "r") })
+	return (root.OwnerUserID == "" && agentTaskDecides(root, n.viewer, n.viewerRole)) || agenttask.DataVisible(root, n.viewerHas)
 }
 
 // restrictedView is a tree for a colleague who may not see its data: the

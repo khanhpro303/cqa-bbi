@@ -78,6 +78,7 @@
         @live="loadAssistants().catch(() => {})" />
     </template>
 
+    <ConfirmZaloDialog :tenant-id="tenantId" :chat-id="zaloChat" @close="router.replace({ query: { ...route.query, zalo: undefined } })" />
     <AssistantDialog v-if="options" v-model="dialog" :tenant-id="tenantId" :assistant="editing" :all="assistants" :options="options" @saved="saved" />
     <v-dialog :model-value="!!removing" max-width="440" @update:model-value="!$event && (removing = null)">
       <v-card>
@@ -96,7 +97,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
@@ -104,14 +105,17 @@ import { modelDisplayName } from '../composables/aiModelCatalog'
 import AIModelIcon from '../components/AIModelIcon.vue'
 import AgentTasksPanel from '../components/agent-tasks/AgentTasksPanel.vue'
 import AssistantDialog from '../components/my-assistants/AssistantDialog.vue'
+import ConfirmZaloDialog from '../components/my-assistants/ConfirmZaloDialog.vue'
 import { STATUS_COLOR, STATUS_ICON } from '../components/agent-tasks/types'
 import { currentWork, type Assistant, type AssistantOptions, type AssistantWork } from '../components/my-assistants/types'
 
 const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
 const { t } = useI18n()
 const tenantId = computed(() => String(route.params.tenantId))
 const canEdit = computed(() => auth.canEdit('personal_assistants'))
+const zaloChat = computed(() => String(route.query.zalo || ''))
 
 const assistants = ref<Assistant[]>([])
 const work = ref<AssistantWork[]>([])

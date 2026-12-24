@@ -9,6 +9,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
 )
 
 // A staff member runs their assistants from their own chat with the OA, in a
@@ -16,7 +17,7 @@ import (
 // and nothing unsigned.
 func TestZaloOAAssistantsMySQL(t *testing.T) {
 	testDB := chatMemoryScopeTestDB(t)
-	if err := testDB.AutoMigrate(&models.User{}, &models.UserTenant{}, &models.ZaloWhitelist{}); err != nil {
+	if err := testDB.AutoMigrate(&models.User{}, &models.UserTenant{}, &models.ZaloWhitelist{}, &models.AssistantChat{}); err != nil {
 		t.Fatal(err)
 	}
 	tenant, channel := pkg.NewUUID(), models.Channel{ID: pkg.NewUUID(), ChannelType: "zalo_oa", ExternalID: "16500", Name: "OA", IsActive: true, Metadata: "{}", CredentialsEncrypted: []byte("x")}
@@ -32,7 +33,7 @@ func TestZaloOAAssistantsMySQL(t *testing.T) {
 			&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, UserID: user, ZaloUserID: c.zalo, Status: "active"})
 	}
 	t.Cleanup(func() {
-		for _, m := range []any{&models.ZaloWhitelist{}, &models.UserTenant{}, &models.AppSetting{}, &models.Channel{}} {
+		for _, m := range []any{&models.AssistantChat{}, &models.ZaloWhitelist{}, &models.UserTenant{}, &models.AppSetting{}, &models.Channel{}} {
 			testDB.Where("tenant_id = ?", tenant).Delete(m)
 		}
 		testDB.Where("id IN ?", []string{staff, clerk}).Delete(&models.User{})
@@ -70,6 +71,33 @@ func TestZaloOAAssistantsMySQL(t *testing.T) {
 	turn := collected("10001", message("m1", "10001"), message("m2", "10001"))
 	if grant = zaloOAAssistants(t.Context(), turn, channel, credentials, "active", ""); grant == nil || grant.UserID != staff {
 		t.Fatalf("collected turn: grant = %+v", grant)
+	}
+
+	// Before a reply goes out: it is still for the person who confirmed.
+	id, err := (agents.PersonalChat{TenantID: tenant, ChannelID: channel.ID, SenderID: "10001", UserID: staff}).AskToConfirm(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testDB.Model(&models.AssistantChat{}).Where("id = ?", id).Update("confirmed_at", time.Now()).Error; err != nil {
+		t.Fatal(err)
+	}
+	if grant = zaloOAAssistants(t.Context(), turn, channel, credentials, "active", ""); grant == nil || !grant.Confirmed {
+		t.Fatalf("after confirming: grant = %+v", grant)
+	}
+	link := testDB.Model(&models.ZaloWhitelist{}).Where("tenant_id = ? AND zalo_user_id = ?", tenant, "10001")
+	for _, c := range []struct {
+		user string
+		want bool
+	}{{staff, true}, {clerk, false}, {staff, true}} {
+		if err := link.Session(&gorm.Session{}).Update("user_id", c.user).Error; err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := zaloOAAssistantsStill(t.Context(), channel, "10001", grant); err != nil || ok != c.want {
+			t.Errorf("linked to %s: the reply may go out = %v (%v), want %v", c.user, ok, err, c.want)
+		}
+		if ok, err := zaloOAAssistantsStill(t.Context(), channel, "10001", nil); err != nil || !ok {
+			t.Errorf("a turn without assistants was held back (%v)", err)
+		}
 	}
 
 	unsigned := turn
