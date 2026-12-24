@@ -363,15 +363,24 @@ describe('CampaignList table UI/UX', () => {
     }
   })
 
-  it('keeps the campaign and reports the error when deleting it fails', async () => {
+  it.each([
+    { status: 500, rows: 1, notice: [viMessages.campaign_delete_failed, 'error'] },
+    // Already deleted in another tab.
+    { status: 404, rows: 0, notice: ['Đã xóa chiến dịch', 'success'] },
+  ])('sends one delete request and handles a $status answer', async ({ status, rows, notice }) => {
     const wrapper = await mountCampaignList([sampleCampaigns[0]!])
     try {
-      campaignsApiMock.deleteCampaign.mockRejectedValueOnce({ response: { status: 500, data: { error: 'failed_to_delete_campaign' } } })
+      campaignsApiMock.deleteCampaign.mockClear()
+      campaignsApiMock.deleteCampaign.mockRejectedValueOnce(Object.assign(new Error(), { isAxiosError: true, response: { status } }))
+      if (status === 404) campaignsApiMock.listCampaigns.mockResolvedValueOnce([])
       await wrapper.get('button[data-icon="mdi-delete"]').trigger('click')
-      await wrapper.findAll('button').find(btn => btn.text() === viMessages.delete)!.trigger('click')
+      const confirm = wrapper.findAll('button').find(btn => btn.text() === viMessages.delete)!
+      confirm.trigger('click')
+      confirm.trigger('click')
       await flushPromises()
-      expect(wrapper.findAll('tr.campaign-row')).toHaveLength(1)
-      expect(wrapper.emitted('notify')).toEqual([[viMessages.campaign_delete_failed, 'error']])
+      expect(campaignsApiMock.deleteCampaign).toHaveBeenCalledTimes(1)
+      expect(wrapper.findAll('tr.campaign-row')).toHaveLength(rows)
+      expect(wrapper.emitted('notify')).toEqual([notice])
     } finally {
       wrapper.unmount()
     }

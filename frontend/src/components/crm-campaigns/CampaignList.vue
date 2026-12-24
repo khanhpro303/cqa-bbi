@@ -156,8 +156,8 @@
         <v-card-text>{{ $t('campaign_delete_confirm') }}</v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="confirmId = null">{{ $t('cancel') }}</v-btn>
-          <v-btn color="error" variant="flat" @click="onDelete">{{ $t('delete') }}</v-btn>
+          <v-btn variant="text" :disabled="busyId === confirmId" @click="confirmId = null">{{ $t('cancel') }}</v-btn>
+          <v-btn color="error" variant="flat" :loading="busyId === confirmId" @click="onDelete">{{ $t('delete') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -451,13 +451,19 @@ async function onToggle(c: Campaign, status: CampaignStatus) {
 }
 
 async function onDelete() {
-  if (!confirmId.value) return
   const id = confirmId.value
+  if (!id || busyId.value === id) return
+  busyId.value = id
   try {
     await deleteCampaign(id)
-  } catch {
-    if (!disposed) emit('notify', t('campaign_delete_failed'), 'error')
-    return
+  } catch (e) {
+    // Already deleted, e.g. from another tab: same outcome.
+    if (!isAxiosError(e) || e.response?.status !== 404) {
+      if (!disposed) emit('notify', t('campaign_delete_failed'), 'error')
+      return
+    }
+  } finally {
+    busyId.value = null
   }
   if (disposed) return
   applyCampaigns(campaigns.value.filter(c => c.id !== id))

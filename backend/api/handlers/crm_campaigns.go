@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
@@ -20,6 +21,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Campaign image upload limits (mirrored in the frontend MessageComposer).
@@ -309,7 +311,7 @@ func UpdateCampaign(c *gin.Context) {
 	c.JSON(http.StatusOK, toCampaignDTO(&campaign, groupNames, sentThisMonthByCampaign(tenantID)[campaign.ID], followUpStateByCampaign(tenantID)[campaign.ID]))
 }
 
-// DeleteCampaign removes a campaign together with its segments and run logs.
+// DeleteCampaign removes a campaign and every row that belongs to it.
 func DeleteCampaign(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	id := c.Param("id")
@@ -320,37 +322,10 @@ func DeleteCampaign(c *gin.Context) {
 		return
 	}
 
-	if err := db.DB.Transaction(func(tx *gorm.DB) error {
-		if e := tx.Where("campaign_id = ?", id).Delete(&models.CampaignSegment{}).Error; e != nil {
-			return e
-		}
-		if e := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.CampaignRun{}).Error; e != nil {
-			return e
-		}
-		if campaign.Offer != nil {
-			if e := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.CampaignOfferDelivery{}).Error; e != nil {
-				return e
-			}
-		}
-		if campaign.Debt != nil {
-			if e := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.CampaignDebtDelivery{}).Error; e != nil {
-				return e
-			}
-		}
-		if campaign.FollowUp != nil {
-			if e := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.CampaignFollowUpEvent{}).Error; e != nil {
-				return e
-			}
-			// Retain a reserved internal send even after the campaign changes trigger
-			// or is deleted, so another campaign cannot resend the same notice.
-			deliveries := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).
-				Where("NOT (`trigger` = ? AND transport_key IS NOT NULL)", cloudifyorders.KindDeliveryListCreated)
-			if e := deliveries.Delete(&models.CampaignFollowUpDelivery{}).Error; e != nil {
-				return e
-			}
-		}
-		return tx.Where("id = ? AND tenant_id = ?", id, tenantID).Delete(&models.Campaign{}).Error
-	}); err != nil {
+	if err := deleteCampaignRows(tenantID, id); errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "campaign_not_found"})
+		return
+	} else if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_delete_campaign"})
 		return
 	}
@@ -360,6 +335,39 @@ func DeleteCampaign(c *gin.Context) {
 		fmt.Sprintf("Xóa chiến dịch '%s'", campaign.Name), "", c.ClientIP())
 
 	c.JSON(http.StatusOK, gin.H{"message": "deleted"})
+}
+
+// deleteCampaignRows deletes the campaign and its rows together. A sender claims
+// its delivery or segment before it checks the campaign, so MySQL can pick this
+// transaction to break a deadlock; it is then run again.
+func deleteCampaignRows(tenantID, id string) error {
+	for attempt := 1; ; attempt++ {
+		err := db.DB.Transaction(func(tx *gorm.DB) error {
+			// Wait for a follow-up being queued, then stop any new one.
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+				Where("id = ? AND tenant_id = ?", id, tenantID).Take(&models.Campaign{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("campaign_id = ?", id).Delete(&models.CampaignSegment{}).Error; err != nil {
+				return err
+			}
+			// Deliveries go before runs: a send that is finishing updates its
+			// delivery first and logs a run only if that row still exists.
+			for _, rows := range []any{
+				&models.CampaignOfferDelivery{}, &models.CampaignDebtDelivery{}, &models.CampaignFollowUpDelivery{},
+				&models.CampaignFollowUpEvent{}, &models.CampaignRun{},
+			} {
+				if err := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(rows).Error; err != nil {
+					return err
+				}
+			}
+			return tx.Where("id = ? AND tenant_id = ?", id, tenantID).Delete(&models.Campaign{}).Error
+		})
+		var failure *mysql.MySQLError
+		if attempt == 3 || !errors.As(err, &failure) || failure.Number != 1213 {
+			return err
+		}
+	}
 }
 
 // SetCampaignStatus toggles draft/active/paused/done.
