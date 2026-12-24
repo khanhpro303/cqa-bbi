@@ -113,6 +113,18 @@ describe('AgentTasksPanel', () => {
     expect(mocks.replace).toHaveBeenCalledWith({ query: { task: 'root' } })
   })
 
+  it('reads the default budgets again once the limits change', async () => {
+    routes()
+    const wrapper = shallowMount(AgentTasksPanel, { props: { tenantId: 'tenant-1', canEdit: true }, global })
+    await flushPromises()
+    mocks.get.mockClear()
+    const vm = wrapper.vm as any
+    vm.limitsSaved({ limits: { max_depth: 3, budget_usd: 9 } })
+    await flushPromises()
+    expect(vm.limitsView.limits.budget_usd).toBe(9)
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/agent-tasks/agents', expect.anything())
+  })
+
   it('hides giving tasks without the edit grant', async () => {
     routes()
     const wrapper = shallowMount(AgentTasksPanel, { props: { tenantId: 'tenant-1', canEdit: false }, global })

@@ -8,7 +8,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -304,10 +303,7 @@ func (n agentTaskNames) may(t models.AgentTask, act agentTaskAct) bool {
 // needs the rights to the customer data its runs read, as on the pages that
 // show it. A tree that read none is open to all who see tasks.
 func (n agentTaskNames) sees(root models.AgentTask) bool {
-	if root.DataPermissions == "" || (root.OwnerUserID == "" && agentTaskDecides(root, n.viewer, n.viewerRole)) {
-		return true
-	}
-	return !slices.ContainsFunc(strings.Split(root.DataPermissions, ","), func(perm string) bool { return !n.viewerHas(perm, "r") })
+	return (root.OwnerUserID == "" && agentTaskDecides(root, n.viewer, n.viewerRole)) || agenttask.DataVisible(root, n.viewerHas)
 }
 
 // restrictedView is a tree for a colleague who may not see its data: the
@@ -800,11 +796,6 @@ func (a AgentTasksAPI) answer(c *gin.Context) {
 	if !ok {
 		return
 	}
-	limits, _, err := agenttask.LoadLimits(ctx, db.DB, tenantID)
-	if err != nil {
-		agentTaskError(c, err)
-		return
-	}
 	if req.Decision != "" {
 		if !agentTaskDecides(t, userID, middleware.GetTenantRole(c)) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "agent_task_decision_forbidden",
@@ -812,21 +803,34 @@ func (a AgentTasksAPI) answer(c *gin.Context) {
 			return
 		}
 	}
+	viewer := agentTaskNames{}.forViewer(c)
+	open := func(ctx context.Context, s agenttask.Store) (models.AgentTask, error) {
+		root, err := s.Get(ctx, tenantID, t.RootID)
+		if err == nil && !viewer.sees(root) {
+			err = errAgentTaskRestricted
+		}
+		return root, err
+	}
+	var err error
 	if req.Decision == "approve" {
 		box := agentTaskToolbox
 		box.Store = store
-		err = store.ApproveAction(ctx, tenantID, id, userID, req.ApprovalID, text, box.RunAction)
+		if _, err = open(ctx, store); err == nil {
+			err = store.ApproveAction(ctx, tenantID, id, userID, req.ApprovalID, text, func(ctx context.Context, t models.AgentTask, action agenttask.Action) (string, error) {
+				// The rest of the tree may have read more since.
+				if _, err := open(ctx, store); err != nil {
+					return "", err
+				}
+				return box.RunAction(ctx, t, action)
+			})
+		}
 	} else {
-		viewer := agentTaskNames{}.forViewer(c)
 		_, err = store.Answer(ctx, tenantID, id, userID, func(tx agenttask.Store, t models.AgentTask, q agenttask.Question) (string, any, error) {
 			// Under the task's lock: a run marks the root before it asks, so
 			// this row names the data behind the question.
-			root, err := tx.Get(ctx, tenantID, t.RootID)
+			root, err := open(ctx, tx)
 			if err != nil {
 				return "", nil, err
-			}
-			if !viewer.sees(root) {
-				return "", nil, errAgentTaskRestricted
 			}
 			if req.Decision != "" && q.Kind != agenttask.AskApproval {
 				return "", nil, agenttask.ErrNotWaiting
@@ -841,6 +845,10 @@ func (a AgentTasksAPI) answer(c *gin.Context) {
 				}
 				return text, map[string]string{"decision": "Từ chối"}, nil
 			case agenttask.AskBudget:
+				limits, _, err := agenttask.LoadLimits(ctx, tx.DB, tenantID)
+				if err != nil {
+					return "", nil, err
+				}
 				if req.BudgetUSD <= root.SpentUSD || req.BudgetUSD > limits.MaxBudget(t.OwnerUserID) {
 					return "", nil, agenttask.ErrInvalid
 				}

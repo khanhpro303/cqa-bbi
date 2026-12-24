@@ -99,6 +99,17 @@ func (a personalAssistantsAPI) list(c *gin.Context) {
 		agentServerError(c, "list open work", err)
 		return
 	}
+	hidden, err := AgentTaskStore().DataHidden(ctx, tenantID, open, func(permission, action string) bool { return middleware.HasTenantPermission(c, permission, action) })
+	if err != nil {
+		agentServerError(c, "check the data of open work", err)
+		return
+	}
+	given := map[string]string{}
+	for _, t := range open {
+		if t.ID == t.RootID {
+			given[t.ID] = t.Title
+		}
+	}
 	type workView struct {
 		AssistantID string `json:"assistant_id"`
 		TaskID      string `json:"task_id"`
@@ -109,6 +120,10 @@ func (a personalAssistantsAPI) list(c *gin.Context) {
 	work := make([]workView, len(open))
 	for i, t := range open {
 		work[i] = workView{AssistantID: t.AgentID, TaskID: t.ID, RootID: t.RootID, Title: t.Title, Status: t.Status}
+		if hidden[t.RootID] {
+			// An assistant names a part, maybe after the data it read.
+			work[i].Title = given[t.RootID]
+		}
 	}
 	c.Header("Cache-Control", "private, no-store")
 	c.JSON(http.StatusOK, gin.H{"assistants": out, "work": work})
@@ -223,17 +238,27 @@ func (a personalAssistantsAPI) remove(c *gin.Context) {
 		agentError(c, "delete personal assistant", err)
 		return
 	}
+	stopPersonalWork(ctx, tenantID, userID, userID, func(t models.AgentTask) bool { return t.AgentID == id })
+	logAgentActivity(c, "personal_assistant.deleted", "ai_agent", id, "")
+	c.JSON(http.StatusOK, gin.H{"message": "deleted"})
+}
+
+// stopPersonalWork stops the open work of userID's assistants that which
+// picks, with the approvals it waits for; by is who had it stopped.
+func stopPersonalWork(ctx context.Context, tenantID, userID, by string, which func(models.AgentTask) bool) {
 	store := AgentTaskStore()
 	open, err := store.OpenOf(ctx, tenantID, userID)
 	for _, t := range open {
-		if t.AgentID == id {
-			err = errors.Join(err, store.Cancel(ctx, tenantID, t.ID, agenttask.UserActor(userID)))
+		if !which(t) {
+			continue
+		}
+		// Stopping a task stops what is under it, which may come next here.
+		if stop := store.Cancel(ctx, tenantID, t.ID, agenttask.UserActor(by)); !errors.Is(stop, agenttask.ErrEnded) {
+			err = errors.Join(err, stop)
 		}
 	}
 	if err != nil {
-		// Its next run would fail the work anyway: the assistant is gone.
-		log.Printf("[my-assistants] stop the work of %s: %v", id, err)
+		// Its next run would fail the work anyway: the assistants are gone.
+		log.Printf("[my-assistants] stop the work of %s: %v", userID, err)
 	}
-	logAgentActivity(c, "personal_assistant.deleted", "ai_agent", id, "")
-	c.JSON(http.StatusOK, gin.H{"message": "deleted"})
 }

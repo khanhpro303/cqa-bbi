@@ -487,6 +487,7 @@ func RemoveUserFromTenant(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "user_remove_failed"})
 		return
 	}
+	stopPersonalWork(c.Request.Context(), tenantID, userID, currentUserID, func(models.AgentTask) bool { return true })
 	realtime.Publish(c.Request.Context(), tenantID, realtime.EventZaloWhitelistUpdated)
 
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "user.removed", "user", userID,
