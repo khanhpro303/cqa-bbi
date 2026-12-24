@@ -81,6 +81,18 @@ export interface ChibiLook {
 
 export type Ears = 'cat' | 'bear' | 'bunny' | 'owl' | 'bird'
 
+/** Where a scene takes in something thrown from the page. */
+export interface Goal {
+  /** The middle of the thing once it is caught, and its size there. */
+  spot: Object3D
+  size: number
+  /** It is on its way. */
+  reach: () => void
+  land: () => void
+  /** Movement stops now: finish what was going on. */
+  rest: () => void
+}
+
 export type Spot = [x: number, y: number, z: number]
 
 interface Paint { glow?: [day: number, night: number]; rough?: number; metal?: number; opacity?: number }
@@ -94,6 +106,8 @@ export class Toybox {
   sky: Spot = [2.3, 1.9, -3]
   /** A warm lamp that lights up at night. */
   lamp: Spot = [0, 1.5, 2]
+  /** Set by a scene that can catch something. */
+  goal: Goal | null = null
   /** The light on the edges, shared by every material. */
   readonly rim = { value: new Color('#ffffff') }
   readonly rimPower = { value: 0.3 }

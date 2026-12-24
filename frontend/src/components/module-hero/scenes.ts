@@ -900,10 +900,45 @@ const dropship: Scene = k => {
     truck.add(seat)
     return { seat, i }
   })
+  // A parcel thrown up from the page lands in the driver's lap, then goes on the pile.
+  const lap = at(group(), -0.42, 1.62, 0.36)
+  truck.add(lap)
+  const piles = [-1.05, 0.12].map((x, i) => {
+    const holder = at(group(k.crate('#e8bd8c', 0.34)), x, 1.67, 0)
+    holder.visible = false
+    truck.add(holder)
+    return { holder, x, y: 1.67, i }
+  })
+  const bits = Array.from({ length: 10 }, (_, i) => {
+    const bit = i % 2 ? k.star('#ffcf4d', 0.07) : k.heart('#ff8f8a', 0.06)
+    bit.visible = false
+    truck.add(bit)
+    return { bit, a: (i / 10) * TAU, i }
+  })
+  let now = 0, reaching = -9, caught = -9, turnOf = 0, cheered = true
+  k.goal = {
+    spot: lap,
+    size: 0.28,
+    reach: () => { reaching = now },
+    land: () => {
+      caught = now
+      reaching = -9
+      cheered = false
+      turnOf = (turnOf + 1) % piles.length
+      piles[turnOf]!.holder.visible = true
+    },
+    rest: () => {
+      reaching = -9
+      cheered = true
+      // Just before the end: the next step puts the parcel on the pile.
+      if (now - caught < 1.9) caught = now - 1.89
+    },
+  }
   const puffs = Array.from({ length: 5 }, (_, i) => ({ puff: k.put(k.ball('#eef1f6', 0.12, 0.12, 0.12, { opacity: 0.7 }), -1.2, 0.25, 0.3), i }))
   const cloud = k.put(k.cloud('#ffffff', 0.85), -1.9, 2.05, -1.6)
   const speed = 1.5
   return t => {
+    now = t
     for (const { line, i } of lines) {
       const x = 2.4 - loop(t, 4.8 / speed, i / 6) * 4.8
       line.position.x = x
@@ -921,6 +956,34 @@ const dropship: Scene = k => {
     waving(driver, t)
     driver.armL.rotation.z = -0.4
     nod(driver, t)
+
+    const since = t - caught, given = ease((since - 1.3) / 0.55)
+    if (since < 1.9) {
+      const dip = since > 0 ? Math.sin(since * 12) * Math.exp(-since * 4.5) * 0.15 : 0
+      truck.position.y -= dip
+      const { holder, x, y } = piles[turnOf]!
+      holder.position.set(lap.position.x + (x - lap.position.x) * given, lap.position.y - 0.14 + (y - lap.position.y + 0.14) * given + Math.sin(given * Math.PI) * 0.4, lap.position.z * (1 - given))
+      holder.scale.set(1 + dip, 1 - dip * 1.6, 1 + dip)
+      if (since > 1.3 && !cheered) {
+        cheered = true
+        driver.poke()
+      }
+    }
+    for (const { bit, a, i } of bits) {
+      const p = since / 0.95
+      bit.visible = p > 0 && p < 1
+      if (!bit.visible) continue
+      const far = (0.35 + (i % 3) * 0.14) * (1 - (1 - p) ** 3)
+      bit.position.set(lap.position.x + Math.cos(a) * far * 1.5, lap.position.y + Math.sin(a) * far - p * p * 0.3, 0.55)
+      bit.rotation.z = a + p * 3
+      bit.scale.setScalar(Math.sin(p * Math.PI) + 0.001)
+    }
+    // Arms out while it comes and while it is held.
+    const hold = Math.max(ease((t - reaching) / 0.25) * (t - reaching < 3 ? 1 : 0), since < 1.3 ? 1 : 0)
+    for (const [arm, side] of [[driver.armL, 1], [driver.armR, -1]] as const) {
+      arm.rotation.x = -1.35 * hold
+      arm.rotation.z += (side * 0.32 - arm.rotation.z) * hold
+    }
     for (const { puff, i } of puffs) {
       const p = loop(t, 1.6, i / 5)
       puff.position.set(-p * 1.1, p * 0.28, 0)

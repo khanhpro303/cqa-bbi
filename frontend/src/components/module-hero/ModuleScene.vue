@@ -14,6 +14,7 @@ let stage: Stage | null | undefined
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useTheme } from 'vuetify'
 import type { Look } from './stage'
+import type { HeroGoal } from './goal'
 import type { SceneName } from './palettes'
 
 const props = defineProps<{ name: SceneName }>()
@@ -46,6 +47,10 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   calm.removeEventListener('change', onCalm)
   if (host.value) stage?.close(host.value)
+})
+defineExpose<HeroGoal>({
+  place: () => (host.value && stage?.goal(host.value)) || null,
+  receive: step => { if (host.value) stage?.receive(host.value, step) },
 })
 watch(look, value => { if (shown.value) stage?.setLook(value) })
 </script>

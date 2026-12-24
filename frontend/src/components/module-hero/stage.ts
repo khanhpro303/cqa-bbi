@@ -198,6 +198,29 @@ export class Stage {
     this.clear()
   }
 
+  /** Where the scene in this element catches things now, in the window. Null when it cannot. */
+  goal(host: HTMLElement) {
+    const goal = this.play?.box.goal
+    if (!goal || host !== this.host || !this.ready || this.still) return null
+    const box = host.getBoundingClientRect()
+    if (!box.width || !box.height) return null
+    const stretch = goal.spot.getWorldScale(this.aside).y
+    const { x, y } = goal.spot.getWorldPosition(this.spare).project(this.camera)
+    return {
+      x: box.left + ((x + 1) / 2) * box.width,
+      y: box.top + ((1 - y) / 2) * box.height,
+      size: (goal.size * stretch * box.height * this.camera.zoom) / VIEW,
+    }
+  }
+
+  /** Tells the scene that something is on its way, or has arrived. */
+  receive(host: HTMLElement, step: 'reach' | 'land') {
+    if (host !== this.host || !this.ready || this.still) return
+    this.play?.box.goal?.[step]()
+    this.lastTouch = this.time + 2
+    this.wake()
+  }
+
   setLook(look: Look) {
     this.look = look
     if (this.still) this.night = look.dark ? 1 : 0
@@ -376,6 +399,7 @@ export class Stage {
     // Movement may have stopped halfway: end the hop and the change of light.
     this.night = this.look.dark ? 1 : 0
     this.touched = null
+    this.play.box.goal?.rest()
     for (const thing of this.play.things) {
       thing.value = thing.speed = thing.held = thing.tilt = 0
       thing.pull.set(0, 0)
