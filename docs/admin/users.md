@@ -31,6 +31,6 @@ Admin và Member hiện hữu cần được Owner cấp quyền trước khi v�
 
 ## Mật khẩu và nhật ký
 
-Owner có thể đặt lại mật khẩu cho tài khoản thuộc một workspace. Admin có thể đặt lại mật khẩu cho Member cùng workspace chưa được cấp quyền AI. Người dùng tham gia nhiều workspace đổi mật khẩu từ hồ sơ của chính mình.
+Owner có thể đặt lại mật khẩu cho tài khoản thuộc một workspace. Admin có thể đặt lại mật khẩu cho Member cùng workspace chưa được cấp quyền AI. Người dùng tham gia nhiều workspace đổi mật khẩu từ hồ sơ của chính mình. Đổi hoặc đặt lại mật khẩu cũng ngắt các [kết nối AI bên ngoài](./mcp.md) của người đó.
 
 Thay đổi quyền được ghi vào **Nhật ký hoạt động**. Chỉ Owner có thể xóa nhật ký hoặc xóa toàn bộ dữ liệu demo.

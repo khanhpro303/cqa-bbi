@@ -938,10 +938,15 @@ func ChangePassword(c *gin.Context) {
 		return
 	}
 
-	if err := db.DB.Model(&user).Updates(map[string]interface{}{
-		"password_hash": string(hash),
-		"updated_at":    time.Now(),
-	}).Error; err != nil {
+	if err := db.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&user).Updates(map[string]interface{}{
+			"password_hash": string(hash),
+			"updated_at":    time.Now(),
+		}).Error; err != nil {
+			return err
+		}
+		return db.RevokeMCPAccess(tx, user.ID)
+	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "update_failed"})
 		return
 	}

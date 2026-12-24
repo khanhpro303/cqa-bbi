@@ -1,301 +1,477 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
-	"strconv"
+	"errors"
+	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
-	"github.com/vietbui/chat-quality-agent/api/middleware"
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
-type ToolCallParams struct {
-	Name      string                 `json:"name"`
-	Arguments map[string]interface{} `json:"arguments"`
+var (
+	sinceParam   = param{"since", "string", "Only from this day on: 2026-01-31 (Vietnam time) or an RFC 3339 time"}
+	channelParam = param{"channel_id", "string", "Only this channel"}
+	pageParam    = param{"page", "integer", "Page number, from 1"}
+)
+
+func limitParam(def, highest string) param {
+	return param{"limit", "integer", "How many to return, default " + def + ", at most " + highest}
 }
 
-type ToolResult struct {
-	Content []ToolContent `json:"content"`
-	IsError bool          `json:"isError,omitempty"`
+// tools is everything an outside AI can use. Names of released tools stay.
+var tools = []tool{
+	{
+		name: "cqa_list_tenants", title: "Danh sách công ty", anyWorkspace: true,
+		description: "List the companies this connection can read, with the tenant_id every other tool needs.",
+		run:         listTenants,
+	},
+	{
+		name: "cqa_get_tenant", title: "Thông tin công ty",
+		description: "Get a company's name and how many channels and jobs it has.",
+		run:         getTenant,
+	},
+	{
+		name: "cqa_list_channels", title: "Kênh chat", needs: []string{"channels:r"},
+		description: "List a company's chat channels with their last sync and number of conversations.",
+		run:         listChannels,
+	},
+	{
+		name: "cqa_list_conversations", title: "Cuộc hội thoại", needs: []string{"messages:r"},
+		description: "List conversations, latest first, optionally by channel, customer name or date of the last message.",
+		params: []param{channelParam, {"customer_name", "string", "Part of the customer's name"},
+			sinceParam, pageParam, limitParam("20", "100")},
+		run: listConversations,
+	},
+	{
+		name: "cqa_get_messages", title: "Tin nhắn của một cuộc hội thoại", needs: []string{"messages:r"},
+		description: "Read a conversation: its latest messages, oldest first. To read further back, pass the first message's id as before.",
+		params: []param{{"conversation_id", "string", "Conversation id"},
+			{"before", "string", "Message id: return the messages before it"}, limitParam("50", "100")},
+		required: []string{"conversation_id"},
+		run:      getMessages,
+	},
+	{
+		name: "cqa_search_messages", title: "Tìm trong tin nhắn", needs: []string{"messages:r"},
+		description: "Find messages containing a text, latest first. Searches the last 30 days unless since says otherwise, at most 90 days back.",
+		params:      []param{{"query", "string", "Text to find, at least 3 characters"}, sinceParam, limitParam("20", "50")},
+		required:    []string{"query"},
+		run:         searchMessages,
+	},
+	{
+		name: "cqa_list_jobs", title: "Công việc phân tích", needs: []string{"jobs:r"},
+		description: "List analysis jobs with their schedule and last run. last_run_id is the job_run_id of cqa_get_job_results.",
+		run:         listJobs,
+	},
+	{
+		name: "cqa_get_job_results", title: "Kết quả một lần chạy", needs: []string{"jobs:r", "messages:r"},
+		description: "Get the quality evaluations, violations and tags of one job run.",
+		params:      []param{{"job_run_id", "string", "Job run id, such as last_run_id of cqa_list_jobs"}, pageParam, limitParam("50", "200")},
+		required:    []string{"job_run_id"},
+		run:         getJobResults,
+	},
+	{
+		name: "cqa_search_violations", title: "Vi phạm chất lượng", needs: []string{"jobs:r", "messages:r"},
+		description: "Find quality violations, latest first, by severity, channel or date.",
+		params: []param{{"severity", "string", "NGHIEM_TRONG (serious) or CAN_CAI_THIEN (to improve)"},
+			channelParam, sinceParam, pageParam, limitParam("20", "200")},
+		run: searchViolations,
+	},
+	{
+		name: "cqa_get_stats", title: "Thống kê", needs: []string{"messages:r"},
+		description: "Count conversations, messages, quality violations and tags of a period.",
+		params:      []param{{"period", "string", "today (default), week (last 7 days) or month (last month)"}},
+		run:         getStats,
+	},
+	{
+		name: "cqa_get_notification_logs", title: "Nhật ký thông báo", needs: []string{"jobs:r|logs:r"},
+		description: "List notifications the app sent, latest first, and whether they arrived.",
+		params:      []param{{"status", "string", "sent or failed"}, sinceParam, pageParam, limitParam("20", "200")},
+		run:         getNotificationLogs,
+	},
+	{
+		name: "cqa_list_complaints", title: "Khiếu nại", needs: []string{"cases:r"},
+		description: "List customer complaints with a count per status. Unresolved ones by default, most urgent first.",
+		params: []param{{"status", "string", "active (open and in_progress, the default), open, in_progress, resolved, cancelled or all"},
+			{"severity", "string", "high, medium or low"}, {"query", "string", "Part of the title, the customer's name or code"},
+			{"since", "string", "Only complaints opened from this day on: 2026-01-31 (Vietnam time)"}, pageParam, limitParam("20", "100")},
+		run: listComplaints,
+	},
+	{
+		name: "cqa_list_internal_work", title: "Việc nội bộ",
+		description: "List internal work not yet done that this person can see: all of it for managers, otherwise what they own, created or supervise. " +
+			"If truncated is true there is more: narrow it by assignee or query.",
+		params: []param{{"assignee", "string", "Part of the assignee's name"}, {"query", "string", "Part of the title or detail"},
+			{"overdue_only", "boolean", "Only work past its due time"}},
+		run: listInternalWork,
+	},
+	{
+		name: "cqa_get_ops_report", title: "Báo cáo vận hành ngày", needs: []string{"reports:r"},
+		description: "Get the daily operations report: Zalo and Messenger volume, issues, complaints, confirmed orders and reply times. " +
+			"The latest one by default; available_dates lists the other days.",
+		params: []param{{"date", "string", "Report day, such as 2026-01-31"}},
+		run:    getOpsReport,
+	},
 }
 
-type ToolContent struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+func listTenants(ctx context.Context, by caller, _ arguments) (any, error) {
+	return openWorkspaces(ctx, by.UserID)
 }
 
-func handleToolsCall(c *gin.Context, params json.RawMessage) (interface{}, *RPCError) {
-	var call ToolCallParams
-	if err := json.Unmarshal(params, &call); err != nil {
-		return nil, &RPCError{Code: -32602, Message: "Invalid params"}
+func getTenant(ctx context.Context, by caller, _ arguments) (any, error) {
+	var row struct {
+		ID            string `json:"id"`
+		Name          string `json:"name"`
+		Slug          string `json:"slug"`
+		ChannelsCount int64  `json:"channels_count"`
+		JobsCount     int64  `json:"jobs_count"`
 	}
+	err := db.DB.WithContext(ctx).Model(&models.Tenant{}).
+		Select(`id, name, slug, (SELECT COUNT(*) FROM channels WHERE channels.tenant_id = tenants.id) AS channels_count,
+			(SELECT COUNT(*) FROM jobs WHERE jobs.tenant_id = tenants.id) AS jobs_count`).
+		Where("id = ?", by.TenantID).Scan(&row).Error
+	return row, err
+}
 
-	args := call.Arguments
-	tenantID, _ := args["tenant_id"].(string)
-	userIDVal, ok := c.Get("mcp_user_id")
-	if !ok {
-		return errResult("authentication required")
+func listChannels(ctx context.Context, by caller, _ arguments) (any, error) {
+	rows := []struct {
+		ID                 string     `json:"id"`
+		Name               string     `json:"name"`
+		ChannelType        string     `json:"channel_type"`
+		IsActive           bool       `json:"is_active"`
+		LastSyncAt         *time.Time `json:"last_sync_at"`
+		LastSyncStatus     string     `json:"last_sync_status"`
+		ConversationsCount int64      `json:"conversations_count"`
+	}{}
+	if err := db.DB.WithContext(ctx).Model(&models.Channel{}).
+		Select(`id, name, channel_type, is_active, last_sync_at, last_sync_status,
+			(SELECT COUNT(*) FROM conversations WHERE conversations.channel_id = channels.id) AS conversations_count`).
+		Where("tenant_id = ?", by.TenantID).Order("name, id").Scan(&rows).Error; err != nil {
+		return nil, err
 	}
-	userID, ok := userIDVal.(string)
-	if !ok || userID == "" {
-		return errResult("authentication required")
+	for i := range rows {
+		inVN(rows[i].LastSyncAt)
 	}
+	return rows, nil
+}
 
-	// Verify tenant access for all tools that need tenant_id
-	if call.Name != "cqa_list_tenants" {
-		if tenantID == "" {
-			return errResult("tenant_id is required")
-		}
-		ut, ok := mcpTenantMembership(userID, tenantID)
-		if !ok {
-			return errResult("access denied: you don't have access to this tenant")
-		}
-		// MCP sits outside TenantContext: apply the same member permissions
-		// the web API uses, so a member without "messages" cannot read chats
-		// here either.
-		if resource, action, needs := mcpToolPermission(call.Name); needs &&
-			!middleware.HasPermission(ut.Role, ut.Permissions, resource, action) {
-			return errResult("access denied: missing permission " + resource + ":" + action)
-		}
+func listConversations(ctx context.Context, by caller, args arguments) (any, error) {
+	since, err := args.since()
+	if err != nil {
+		return nil, err
 	}
+	page, limit := args.number("page", 1, 1000), args.number("limit", 20, 100)
+	query := db.DB.WithContext(ctx).Model(&models.Conversation{}).
+		Select(`conversations.id, conversations.channel_id, channels.name AS channel_name, channels.channel_type,
+			conversations.customer_name, conversations.message_count, conversations.last_message_at`).
+		Joins("LEFT JOIN channels ON channels.id = conversations.channel_id").
+		Where("conversations.tenant_id = ?", by.TenantID)
+	if id := args.text("channel_id"); id != "" {
+		query = query.Where("conversations.channel_id = ?", id)
+	}
+	if name := args.text("customer_name"); name != "" {
+		query = query.Where("conversations.customer_name LIKE ? ESCAPE '!'", containing(name))
+	}
+	if !since.IsZero() {
+		query = query.Where("conversations.last_message_at >= ?", since)
+	}
+	rows := []struct {
+		ID            string     `json:"id"`
+		ChannelID     string     `json:"channel_id"`
+		ChannelName   string     `json:"channel_name"`
+		ChannelType   string     `json:"channel_type"`
+		CustomerName  string     `json:"customer_name"`
+		MessageCount  int        `json:"message_count"`
+		LastMessageAt *time.Time `json:"last_message_at"`
+	}{}
+	if err := query.Order("conversations.last_message_at DESC, conversations.id").
+		Offset((page - 1) * limit).Limit(limit + 1).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	rows, more := firstPage(rows, limit)
+	for i := range rows {
+		inVN(rows[i].LastMessageAt)
+	}
+	return gin.H{"conversations": rows, "page": page, "has_more": more}, nil
+}
 
-	switch call.Name {
-	case "cqa_list_tenants":
-		return toolListTenants(userID)
-	case "cqa_get_tenant":
-		return toolGetTenant(tenantID)
-	case "cqa_list_channels":
-		return toolListChannels(tenantID)
-	case "cqa_list_conversations":
-		return toolListConversations(tenantID, args)
-	case "cqa_get_messages":
-		convID, _ := args["conversation_id"].(string)
-		return toolGetMessages(tenantID, convID, args)
-	case "cqa_search_messages":
-		query, _ := args["query"].(string)
-		return toolSearchMessages(tenantID, query, args)
-	case "cqa_list_jobs":
-		return toolListJobs(tenantID)
-	case "cqa_get_job_results":
-		runID, _ := args["job_run_id"].(string)
-		return toolGetJobResults(tenantID, runID)
-	case "cqa_search_violations":
-		return toolSearchViolations(tenantID, args)
-	case "cqa_get_stats":
-		period, _ := args["period"].(string)
-		return toolGetStats(tenantID, period)
-	case "cqa_get_notification_logs":
-		return toolGetNotificationLogs(tenantID, args)
-	case "cqa_trigger_job":
-		jobID, _ := args["job_id"].(string)
-		return toolTriggerJob(tenantID, jobID)
+// message is a chat message without the provider's payload, ids or file links.
+type message struct {
+	ID          string    `json:"id"`
+	SenderType  string    `json:"sender_type"`
+	SenderName  string    `json:"sender_name"`
+	Content     string    `json:"content"`
+	ContentType string    `json:"content_type"`
+	Attachments int       `json:"attachments"`
+	SentAt      time.Time `json:"sent_at"`
+}
+
+const messageColumns = `messages.id, messages.sender_type, messages.sender_name, messages.content, messages.content_type,
+	COALESCE(JSON_LENGTH(messages.attachments), 0) AS attachments, messages.sent_at`
+
+func getMessages(ctx context.Context, by caller, args arguments) (any, error) {
+	conn, conversationID := db.DB.WithContext(ctx), args.text("conversation_id")
+	var conversation models.Conversation
+	found := conn.Select("id", "customer_name", "message_count").
+		Where("id = ? AND tenant_id = ?", conversationID, by.TenantID).Limit(1).Find(&conversation)
+	if found.Error != nil {
+		return nil, found.Error
+	}
+	if found.RowsAffected == 0 {
+		return nil, refusal("conversation not found")
+	}
+	limit := args.number("limit", 50, 100)
+	query := conn.Model(&models.Message{}).Select(messageColumns).
+		Where("tenant_id = ? AND conversation_id = ?", by.TenantID, conversationID)
+	if before := args.text("before"); before != "" {
+		var mark models.Message
+		found := conn.Select("id", "sent_at").Where("id = ? AND conversation_id = ?", before, conversationID).Limit(1).Find(&mark)
+		if found.Error != nil {
+			return nil, found.Error
+		}
+		if found.RowsAffected == 0 {
+			return nil, refusal("before is not a message of this conversation")
+		}
+		query = query.Where("(sent_at < ? OR (sent_at = ? AND id < ?))", mark.SentAt, mark.SentAt, mark.ID)
+	}
+	rows := []message{}
+	if err := query.Order("sent_at DESC, id DESC").Limit(limit + 1).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	rows, more := firstPage(rows, limit)
+	slices.Reverse(rows)
+	for i := range rows {
+		rows[i].Content = clip(rows[i].Content, 4000)
+		inVN(&rows[i].SentAt)
+	}
+	return gin.H{"conversation_id": conversation.ID, "customer_name": conversation.CustomerName,
+		"message_count": conversation.MessageCount, "messages": rows, "has_older": more}, nil
+}
+
+// textSearches bounds the queries that read message text: they are the
+// heaviest here, on the database the chatbots answer from.
+var textSearches = make(chan struct{}, 2)
+
+func searchMessages(ctx context.Context, by caller, args arguments) (any, error) {
+	text := args.text("query")
+	if utf8.RuneCountInString(text) < 3 {
+		return nil, refusal("query needs at least 3 characters")
+	}
+	since, err := args.since()
+	if err != nil {
+		return nil, err
+	}
+	if now := time.Now(); since.IsZero() {
+		since = now.AddDate(0, 0, -30)
+	} else if oldest := now.AddDate(0, 0, -90); since.Before(oldest) {
+		since = oldest
+	}
+	select {
+	case textSearches <- struct{}{}:
+		defer func() { <-textSearches }()
 	default:
-		return nil, &RPCError{Code: -32602, Message: "Unknown tool: " + call.Name}
+		return nil, refusal("other searches are running, try again in a few seconds")
 	}
-}
-
-func jsonResult(data interface{}) (interface{}, *RPCError) {
-	b, _ := json.MarshalIndent(data, "", "  ")
-	return ToolResult{Content: []ToolContent{{Type: "text", Text: string(b)}}}, nil
-}
-
-func errResult(msg string) (interface{}, *RPCError) {
-	return ToolResult{Content: []ToolContent{{Type: "text", Text: msg}}, IsError: true}, nil
-}
-
-func mcpTenantMembership(userID, tenantID string) (models.UserTenant, bool) {
-	var ut models.UserTenant
-	if err := db.DB.Where("user_id = ? AND tenant_id = ?", userID, tenantID).First(&ut).Error; err != nil {
-		return ut, false
+	limit := args.number("limit", 20, 50)
+	rows := []struct {
+		ConversationID string  `json:"conversation_id"`
+		CustomerName   string  `json:"customer_name"`
+		Message        message `gorm:"embedded" json:"message"`
+	}{}
+	// messages has no index by company and time, so go through the
+	// conversations active in the period. MySQL itself stops a slow search:
+	// it would go on after this request is gone.
+	err = db.DB.WithContext(ctx).Raw(`SELECT /*+ MAX_EXECUTION_TIME(5000) */ conversations.id AS conversation_id, conversations.customer_name, `+messageColumns+`
+		FROM conversations STRAIGHT_JOIN messages FORCE INDEX (idx_msg_conv_time)
+			ON messages.conversation_id = conversations.id AND messages.sent_at >= ?
+		WHERE conversations.tenant_id = ? AND conversations.last_message_at >= ? AND messages.tenant_id = conversations.tenant_id
+			AND messages.content LIKE ? ESCAPE '!'
+		ORDER BY messages.sent_at DESC, messages.id DESC LIMIT ?`,
+		since, by.TenantID, since, containing(text), limit+1).Scan(&rows).Error
+	var stopped *mysqldriver.MySQLError
+	if errors.As(err, &stopped) && stopped.Number == 3024 {
+		return nil, refusal("the search took too long, use a later since")
 	}
-	return ut, true
-}
-
-// mcpToolPermission maps each tenant tool to the web permission it mirrors.
-// Unknown tools fall through to the dispatcher's "Unknown tool" error.
-func mcpToolPermission(tool string) (resource, action string, needs bool) {
-	switch tool {
-	case "cqa_get_tenant":
-		return "", "", false
-	case "cqa_list_channels":
-		return "channels", "r", true
-	case "cqa_list_conversations", "cqa_get_messages", "cqa_search_messages", "cqa_get_stats":
-		return "messages", "r", true
-	case "cqa_list_jobs", "cqa_get_job_results", "cqa_search_violations", "cqa_get_notification_logs":
-		return "jobs", "r", true
-	case "cqa_trigger_job":
-		return "jobs", "w", true
-	default:
-		return "", "", false
+	if err != nil {
+		return nil, err
 	}
+	rows, more := firstPage(rows, limit)
+	for i := range rows {
+		rows[i].Message.Content = clip(rows[i].Message.Content, 1000)
+		inVN(&rows[i].Message.SentAt)
+	}
+	return gin.H{"since": pkg.ToVN(since), "results": rows, "has_more": more}, nil
 }
 
-func getLimit(args map[string]interface{}, defaultVal int) int {
-	if l, ok := args["limit"].(string); ok {
-		if n, err := strconv.Atoi(l); err == nil && n > 0 {
-			if n > 200 {
-				return 200
-			}
-			return n
+func listJobs(ctx context.Context, by caller, _ arguments) (any, error) {
+	rows := []struct {
+		ID            string     `json:"id"`
+		Name          string     `json:"name"`
+		Description   string     `json:"description"`
+		JobType       string     `json:"job_type"`
+		IsActive      bool       `json:"is_active"`
+		ScheduleType  string     `json:"schedule_type"`
+		ScheduleCron  string     `json:"schedule_cron"`
+		LastRunAt     *time.Time `json:"last_run_at"`
+		LastRunStatus string     `json:"last_run_status"`
+		LastRunID     *string    `json:"last_run_id"`
+	}{}
+	if err := db.DB.WithContext(ctx).Model(&models.Job{}).
+		Select(`id, name, description, job_type, is_active, schedule_type, schedule_cron, last_run_at, last_run_status,
+			(SELECT job_runs.id FROM job_runs WHERE job_runs.job_id = jobs.id ORDER BY job_runs.started_at DESC LIMIT 1) AS last_run_id`).
+		Where("tenant_id = ?", by.TenantID).Order("created_at DESC").Limit(200).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		rows[i].Description = clip(rows[i].Description, 500)
+		inVN(rows[i].LastRunAt)
+	}
+	return rows, nil
+}
+
+func getJobResults(ctx context.Context, by caller, args arguments) (any, error) {
+	return jobResults(ctx, by, args, 50, "job_results.job_run_id = ? AND job_results.result_type IN ?",
+		args.text("job_run_id"), []string{"conversation_evaluation", "qc_violation", "classification_tag"})
+}
+
+func searchViolations(ctx context.Context, by caller, args arguments) (any, error) {
+	severity, err := args.oneOf("severity", "", "NGHIEM_TRONG", "CAN_CAI_THIEN")
+	if err != nil {
+		return nil, err
+	}
+	if severity == "" {
+		return jobResults(ctx, by, args, 20, "job_results.result_type = ?", "qc_violation")
+	}
+	return jobResults(ctx, by, args, 20, "job_results.result_type = ? AND job_results.severity = ?", "qc_violation", severity)
+}
+
+func jobResults(ctx context.Context, by caller, args arguments, def int, where string, values ...any) (any, error) {
+	since, err := args.since()
+	if err != nil {
+		return nil, err
+	}
+	page, limit := args.number("page", 1, 1000), args.number("limit", def, 200)
+	query := db.DB.WithContext(ctx).Model(&models.JobResult{}).
+		Select(`job_results.id, job_results.job_run_id, job_results.conversation_id, conversations.customer_name, job_results.result_type,
+			job_results.severity, job_results.rule_name, job_results.evidence, job_results.detail, job_results.created_at`).
+		Joins("LEFT JOIN conversations ON conversations.id = job_results.conversation_id").
+		Where("job_results.tenant_id = ?", by.TenantID).Where(where, values...)
+	if id := args.text("channel_id"); id != "" {
+		query = query.Where("conversations.channel_id = ?", id)
+	}
+	if !since.IsZero() {
+		query = query.Where("job_results.created_at >= ?", since)
+	}
+	rows := []struct {
+		ID             string    `json:"id"`
+		JobRunID       string    `json:"job_run_id"`
+		ConversationID string    `json:"conversation_id"`
+		CustomerName   string    `json:"customer_name"`
+		ResultType     string    `json:"result_type"`
+		Severity       string    `json:"severity,omitempty"`
+		RuleName       string    `json:"rule_name,omitempty"`
+		Evidence       string    `json:"evidence"`
+		Detail         string    `json:"-"`
+		Explanation    string    `gorm:"-" json:"explanation,omitempty"`
+		Suggestion     string    `gorm:"-" json:"suggestion,omitempty"`
+		Summary        string    `gorm:"-" json:"summary,omitempty"`
+		Score          *float64  `gorm:"-" json:"score,omitempty"`
+		CreatedAt      time.Time `json:"created_at"`
+	}{}
+	if err := query.Order("job_results.created_at DESC, job_results.id").
+		Offset((page - 1) * limit).Limit(limit + 1).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	rows, more := firstPage(rows, limit)
+	for i := range rows {
+		row := &rows[i]
+		var detail struct {
+			Explanation string   `json:"explanation"`
+			Suggestion  string   `json:"suggestion"`
+			Summary     string   `json:"summary"`
+			Score       *float64 `json:"score"`
 		}
+		_ = json.Unmarshal([]byte(row.Detail), &detail)
+		row.Explanation, row.Suggestion, row.Summary, row.Score = detail.Explanation, detail.Suggestion, detail.Summary, detail.Score
+		row.Evidence = clip(row.Evidence, 2000)
+		inVN(&row.CreatedAt)
 	}
-	return defaultVal
+	return gin.H{"results": rows, "page": page, "has_more": more}, nil
 }
 
-func toolListTenants(userID string) (interface{}, *RPCError) {
-	// Only return tenants the authenticated user has access to
-	var tenants []models.Tenant
-	db.DB.Where("id IN (SELECT tenant_id FROM user_tenants WHERE user_id = ?)", userID).Find(&tenants)
-
-	type result struct {
-		ID             string `json:"id"`
-		Name           string `json:"name"`
-		Slug           string `json:"slug"`
-		ChannelsCount  int64  `json:"channels_count"`
-		JobsCount      int64  `json:"jobs_count"`
-		ConvsCount     int64  `json:"conversations_count"`
+func getStats(ctx context.Context, by caller, args arguments) (any, error) {
+	period, err := args.oneOf("period", "today", "today", "week", "month")
+	if err != nil {
+		return nil, err
 	}
-	var results []result
-	for _, t := range tenants {
-		var cc, jc, vc int64
-		db.DB.Model(&models.Channel{}).Where("tenant_id = ?", t.ID).Count(&cc)
-		db.DB.Model(&models.Job{}).Where("tenant_id = ?", t.ID).Count(&jc)
-		db.DB.Model(&models.Conversation{}).Where("tenant_id = ?", t.ID).Count(&vc)
-		results = append(results, result{t.ID, t.Name, t.Slug, cc, jc, vc})
-	}
-	return jsonResult(results)
-}
-
-func toolGetTenant(tenantID string) (interface{}, *RPCError) {
-	var tenant models.Tenant
-	if err := db.DB.First(&tenant, "id = ?", tenantID).Error; err != nil {
-		return errResult("Tenant not found")
-	}
-	return jsonResult(tenant)
-}
-
-func toolListChannels(tenantID string) (interface{}, *RPCError) {
-	var channels []models.Channel
-	db.DB.Where("tenant_id = ?", tenantID).Find(&channels)
-	return jsonResult(channels)
-}
-
-func toolListConversations(tenantID string, args map[string]interface{}) (interface{}, *RPCError) {
-	limit := getLimit(args, 20)
-	q := db.DB.Where("tenant_id = ?", tenantID)
-
-	if chID, ok := args["channel_id"].(string); ok && chID != "" {
-		q = q.Where("channel_id = ?", chID)
-	}
-	if since, ok := args["since"].(string); ok && since != "" {
-		if t, err := time.Parse(time.RFC3339, since); err == nil {
-			q = q.Where("last_message_at > ?", t)
-		}
-	}
-
-	var convs []models.Conversation
-	q.Order("last_message_at DESC").Limit(limit).Find(&convs)
-	return jsonResult(convs)
-}
-
-func toolGetMessages(tenantID, convID string, args map[string]interface{}) (interface{}, *RPCError) {
-	limit := getLimit(args, 50)
-	var messages []models.Message
-	db.DB.Where("tenant_id = ? AND conversation_id = ?", tenantID, convID).
-		Order("sent_at ASC").Limit(limit).Find(&messages)
-	return jsonResult(messages)
-}
-
-func toolSearchMessages(tenantID, query string, args map[string]interface{}) (interface{}, *RPCError) {
-	limit := getLimit(args, 20)
-	var messages []models.Message
-	db.DB.Where("tenant_id = ? AND content LIKE ?", tenantID, "%"+query+"%").
-		Order("sent_at DESC").Limit(limit).Find(&messages)
-	return jsonResult(messages)
-}
-
-func toolListJobs(tenantID string) (interface{}, *RPCError) {
-	var jobs []models.Job
-	db.DB.Where("tenant_id = ?", tenantID).Order("created_at DESC").Find(&jobs)
-	return jsonResult(jobs)
-}
-
-func toolGetJobResults(tenantID, runID string) (interface{}, *RPCError) {
-	var results []models.JobResult
-	db.DB.Where("tenant_id = ? AND job_run_id = ?", tenantID, runID).
-		Order("created_at DESC").Find(&results)
-	return jsonResult(results)
-}
-
-func toolSearchViolations(tenantID string, args map[string]interface{}) (interface{}, *RPCError) {
-	limit := getLimit(args, 20)
-	q := db.DB.Where("tenant_id = ? AND result_type = 'qc_violation'", tenantID)
-
-	if sev, ok := args["severity"].(string); ok && sev != "" {
-		q = q.Where("severity = ?", sev)
-	}
-	if since, ok := args["since"].(string); ok && since != "" {
-		if t, err := time.Parse(time.RFC3339, since); err == nil {
-			q = q.Where("created_at > ?", t)
-		}
-	}
-
-	var results []models.JobResult
-	q.Order("created_at DESC").Limit(limit).Find(&results)
-	return jsonResult(results)
-}
-
-func toolGetStats(tenantID, period string) (interface{}, *RPCError) {
-	var since time.Time
+	now := pkg.ToVN(time.Now())
+	since := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	switch period {
 	case "week":
-		since = time.Now().AddDate(0, 0, -7)
+		since = now.AddDate(0, 0, -7)
 	case "month":
-		since = time.Now().AddDate(0, -1, 0)
-	default: // today
-		since = time.Now().Truncate(24 * time.Hour)
+		since = now.AddDate(0, -1, 0)
 	}
-
-	var totalConvs, totalMsgs, violations, tags int64
-	db.DB.Model(&models.Conversation{}).Where("tenant_id = ? AND last_message_at > ?", tenantID, since).Count(&totalConvs)
-	db.DB.Model(&models.Message{}).Where("tenant_id = ? AND sent_at > ?", tenantID, since).Count(&totalMsgs)
-	db.DB.Model(&models.JobResult{}).Where("tenant_id = ? AND result_type = 'qc_violation' AND created_at > ?", tenantID, since).Count(&violations)
-	db.DB.Model(&models.JobResult{}).Where("tenant_id = ? AND result_type = 'classification_tag' AND created_at > ?", tenantID, since).Count(&tags)
-
-	return jsonResult(map[string]interface{}{
-		"period":        period,
-		"since":         since,
-		"conversations": totalConvs,
-		"messages":      totalMsgs,
-		"violations":    violations,
-		"tags":          tags,
-	})
+	var counts struct {
+		Conversations int64
+		Messages      int64
+		Violations    int64
+		Tags          int64
+	}
+	err = db.DB.WithContext(ctx).Raw(`SELECT /*+ MAX_EXECUTION_TIME(5000) */
+		(SELECT COUNT(*) FROM conversations WHERE tenant_id = @tenant AND last_message_at >= @since) AS conversations,
+		(SELECT COUNT(*) FROM conversations STRAIGHT_JOIN messages FORCE INDEX (idx_msg_conv_time)
+			ON messages.conversation_id = conversations.id AND messages.sent_at >= @since
+			WHERE conversations.tenant_id = @tenant AND conversations.last_message_at >= @since) AS messages,
+		(SELECT COUNT(*) FROM job_results WHERE tenant_id = @tenant AND result_type = 'qc_violation' AND created_at >= @since) AS violations,
+		(SELECT COUNT(*) FROM job_results WHERE tenant_id = @tenant AND result_type = 'classification_tag' AND created_at >= @since) AS tags`,
+		map[string]any{"tenant": by.TenantID, "since": since}).Scan(&counts).Error
+	if err != nil {
+		return nil, err
+	}
+	return gin.H{"period": period, "since": since, "conversations": counts.Conversations, "messages": counts.Messages,
+		"violations": counts.Violations, "tags": counts.Tags}, nil
 }
 
-func toolGetNotificationLogs(tenantID string, args map[string]interface{}) (interface{}, *RPCError) {
-	limit := getLimit(args, 20)
-	q := db.DB.Where("tenant_id = ?", tenantID)
-
-	if status, ok := args["status"].(string); ok && status != "" {
-		q = q.Where("status = ?", status)
+func getNotificationLogs(ctx context.Context, by caller, args arguments) (any, error) {
+	since, err := args.since()
+	if err != nil {
+		return nil, err
 	}
-
-	var logs []models.NotificationLog
-	q.Order("sent_at DESC").Limit(limit).Find(&logs)
-	return jsonResult(logs)
-}
-
-func toolTriggerJob(tenantID, jobID string) (interface{}, *RPCError) {
-	var job models.Job
-	if err := db.DB.Where("id = ? AND tenant_id = ?", jobID, tenantID).First(&job).Error; err != nil {
-		return errResult("Job not found")
+	status, err := args.oneOf("status", "", "sent", "failed")
+	if err != nil {
+		return nil, err
 	}
-
-	// We can't easily run the analyzer here without config, so just return a message
-	return jsonResult(map[string]string{
-		"status":  "triggered",
-		"message": "Job " + job.Name + " has been queued for execution",
-	})
+	page, limit := args.number("page", 1, 1000), args.number("limit", 20, 200)
+	query := db.DB.WithContext(ctx).Model(&models.NotificationLog{}).
+		Select("id, source, job_id, channel_type, subject, status, sent_at").Where("tenant_id = ?", by.TenantID)
+	if status != "" {
+		query = query.Where("status = ?", status)
+	}
+	if !since.IsZero() {
+		query = query.Where("sent_at >= ?", since)
+	}
+	rows := []struct {
+		ID          string    `json:"id"`
+		Source      string    `json:"source"`
+		JobID       string    `json:"job_id"`
+		ChannelType string    `json:"channel_type"`
+		Subject     string    `json:"subject"`
+		Status      string    `json:"status"`
+		SentAt      time.Time `json:"sent_at"`
+	}{}
+	if err := query.Order("sent_at DESC, id").Offset((page - 1) * limit).Limit(limit + 1).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	rows, more := firstPage(rows, limit)
+	for i := range rows {
+		inVN(&rows[i].SentAt)
+	}
+	return gin.H{"notifications": rows, "page": page, "has_more": more}, nil
 }
