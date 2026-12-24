@@ -54,11 +54,11 @@
             v-model.number="form.budget_usd"
             type="number"
             min="0"
-            max="100"
+            :max="maxBudget"
             step="0.5"
             prefix="$"
             :label="$t('at_field_budget')"
-            :hint="$t('at_field_budget_hint', { usd: defaultBudget })"
+            :hint="$t('at_field_budget_hint', { usd: agentBudget })"
             persistent-hint
             variant="outlined"
             density="comfortable"
@@ -83,7 +83,15 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import type { AgentTask, TaskAgent } from './types'
 
-const props = defineProps<{ modelValue: boolean, tenantId: string, agents: TaskAgent[], defaultBudget: number }>()
+const props = withDefaults(defineProps<{
+  modelValue: boolean
+  tenantId: string
+  agents: TaskAgent[]
+  // The most a person may set on a task.
+  maxBudget?: number
+  // The agent to offer first.
+  agentId?: string
+}>(), { maxBudget: 100, agentId: '' })
 const emit = defineEmits<{
   (event: 'update:modelValue', value: boolean): void
   (event: 'created', task: AgentTask): void
@@ -91,6 +99,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 const form = reactive({ agent_id: '', title: '', goal: '', expected: '', budget_usd: 0 as number | '' })
+const CREATE_ERRORS: Record<string, string> = { ai_agents_off: 'ag_off_error', agent_cannot_run_tasks: 'at_err_agent', agent_task_too_many_open: 'at_err_too_many_open' }
 const saving = ref(false)
 const error = ref('')
 
@@ -101,11 +110,13 @@ const agentItems = computed(() => props.agents.map(agent => ({
     subtitle: agent.delegates.length ? `${agent.description || agent.key} · ${t('at_agent_delegates', { n: agent.delegates.length })}` : (agent.description || agent.key),
   },
 })))
-const ready = computed(() => !!form.agent_id && form.goal.trim().length > 0 && form.goal.length <= 8000 && !saving.value)
+const agentBudget = computed(() => props.agents.find(a => a.id === form.agent_id)?.budget_usd ?? 0)
+const ready = computed(() => !!form.agent_id && form.goal.trim().length > 0 && form.goal.length <= 8000 && (Number(form.budget_usd) || 0) <= props.maxBudget && !saving.value)
 
 watch(() => props.modelValue, open => {
   if (!open) return
-  Object.assign(form, { agent_id: form.agent_id && props.agents.some(a => a.id === form.agent_id) ? form.agent_id : props.agents[0]?.id || '', title: '', goal: '', expected: '', budget_usd: '' })
+  const known = [props.agentId, form.agent_id].find(id => props.agents.some(a => a.id === id))
+  Object.assign(form, { agent_id: known || props.agents[0]?.id || '', title: '', goal: '', expected: '', budget_usd: '' })
   error.value = ''
 })
 
@@ -122,7 +133,7 @@ async function submit() {
     emit('update:modelValue', false)
   } catch (err) {
     const code = (err as { response?: { data?: { error?: string } } })?.response?.data?.error
-    error.value = t(code === 'ai_agents_off' ? 'ag_off_error' : code === 'agent_cannot_run_tasks' ? 'at_err_agent' : 'at_err_create')
+    error.value = t(CREATE_ERRORS[code || ''] || 'at_err_create')
   } finally {
     saving.value = false
   }

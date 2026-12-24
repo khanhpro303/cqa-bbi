@@ -275,7 +275,8 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 		sessions := handlers.NewAgentSessionsAPI(sessionProviders...)
 		sessions.Ask = agentreview.TenantAsk(cfg)
 		sessions.Register(tenant)
-		handlers.AgentTasksAPI{}.Register(tenant)
+		handlers.AgentTasksAPI{Sessions: sessions.Hub}.Register(tenant)
+		handlers.RegisterPersonalAssistantRoutes(tenant, cfg)
 		handlers.RegisterDropshipRoutes(api, tenant, cfg.EncryptionKey)
 		{
 			tenant.GET("", handlers.GetTenant)
@@ -737,10 +738,10 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.GET("/chatbot/health", middleware.RequirePermission(models.PermAIEngines, "r"), handlers.GetChatbotHealth)
 			tenant.PUT("/settings/analysis", middleware.RequirePermission(models.PermAIConfiguration, "w"), handlers.SaveAnalysisSettings)
 			tenant.POST("/settings/ai/test", middleware.RequireRole("owner"), middleware.RequirePermission(models.PermAIConfiguration, "w"), handlers.TestAIKey)
-			tenant.GET("/settings/ai/openrouter-models", middleware.RequireAnyPermission(models.PermAIConfiguration+":r", models.PermAIAgentManagement+":r", models.PermSalesAgentManagement+":r"), handlers.ListOpenRouterFreeModels)
-			tenant.GET("/settings/ai/9router-models", middleware.RequireAnyPermission(models.PermAIConfiguration+":r", models.PermAIAgentManagement+":r", models.PermSalesAgentManagement+":r"), handlers.ListNineRouterModels)
+			tenant.GET("/settings/ai/openrouter-models", middleware.RequireAnyPermission(models.PermAIConfiguration+":r", models.PermAIAgentManagement+":r", models.PermSalesAgentManagement+":r", models.PermPersonalAssistants+":w"), handlers.ListOpenRouterFreeModels)
+			tenant.GET("/settings/ai/9router-models", middleware.RequireAnyPermission(models.PermAIConfiguration+":r", models.PermAIAgentManagement+":r", models.PermSalesAgentManagement+":r", models.PermPersonalAssistants+":w"), handlers.ListNineRouterModels)
 			// Live model list of a provider (claude, gemini, openai) for the saved key; the key stays on the server.
-			tenant.GET("/settings/ai/models", middleware.RequireAnyPermission(models.PermAIConfiguration+":r", models.PermAIAgentManagement+":r", models.PermSalesAgentManagement+":r"), handlers.ListProviderModels)
+			tenant.GET("/settings/ai/models", middleware.RequireAnyPermission(models.PermAIConfiguration+":r", models.PermAIAgentManagement+":r", models.PermSalesAgentManagement+":r", models.PermPersonalAssistants+":w"), handlers.ListProviderModels)
 			tenant.PUT("/settings/general", middleware.RequirePermission("settings", "w"), handlers.SaveGeneralSettings)
 			tenant.PUT("/settings/password", handlers.ChangePassword)
 

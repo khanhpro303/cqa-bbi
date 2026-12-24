@@ -57,6 +57,21 @@ func TestNormalizeMemberPermissionsKeepsServiceQualitySeparate(t *testing.T) {
 	}
 }
 
+// An older client that does not send the grant must not take it away, and
+// nobody gets it without being given it.
+func TestNormalizeMemberPermissionsKeepsPersonalAssistants(t *testing.T) {
+	for _, tc := range []struct{ input, previous, want string }{
+		{`{"messages":"rw"}`, `{"messages":"r","personal_assistants":"rw"}`, "rw"},
+		{`{"messages":"rw","personal_assistants":""}`, `{"messages":"r","personal_assistants":"rw"}`, ""},
+		{`{"messages":"rw","settings":"rw"}`, `{"messages":"r"}`, ""},
+	} {
+		normalized, ok := normalizeMemberPermissions(tc.input, tc.previous)
+		if grant := permissionMap(normalized)[models.PermPersonalAssistants]; !ok || grant != tc.want {
+			t.Errorf("input %s, previous %s: personal_assistants = %q (%v), want %q", tc.input, tc.previous, grant, ok, tc.want)
+		}
+	}
+}
+
 // An admin must not be able to set the owner's (or another admin's)
 // password: that would let them sign in as the owner.
 func TestResetUserPasswordHierarchyMySQL(t *testing.T) {

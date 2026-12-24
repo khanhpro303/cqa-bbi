@@ -137,3 +137,23 @@ func TestCalculateCostUSDDoesNotGuessUnknownModelPrice(t *testing.T) {
 		t.Fatalf("unknown provider cost = %v, want 0", got)
 	}
 }
+
+// A cost cap must end the work of a model without a known price too, while a
+// price the provider reports, zero included, is taken as it is.
+func TestBudgetCostUSDCountsUnpricedModels(t *testing.T) {
+	free, billed := 0.0, 0.3
+	for name, tc := range map[string]struct {
+		response AIResponse
+		want     float64
+	}{
+		"unknown model": {AIResponse{Provider: "claude", Model: "future-model", InputTokens: 100_000, OutputTokens: 20_000}, 1},
+		"priced model":  {AIResponse{Provider: "claude", Model: "claude-haiku-4-5", InputTokens: 100_000, OutputTokens: 20_000}, 0.2},
+		"reported free": {AIResponse{Provider: "openrouter", Model: "x:free", InputTokens: 100_000, ReportedCostUSD: &free}, 0},
+		"reported cost": {AIResponse{Provider: "9router", Model: "x", InputTokens: 100_000, ReportedCostUSD: &billed}, 0.3},
+		"no tokens":     {AIResponse{Provider: "claude", Model: "future-model"}, 0},
+	} {
+		if got := tc.response.BudgetCostUSD(); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}

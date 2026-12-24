@@ -177,26 +177,25 @@ func loadMembers(d *gorm.DB, tenantID, teamID string, activeOnly bool) ([]Agent,
 	return out, nil
 }
 
-// ListAgents returns the tenant's agents without their prompts.
+// ListAgents returns the company's agents without their prompts. The personal
+// assistants of its staff are not among them (ListAgentsOf).
 func ListAgents(ctx context.Context, tenantID string) ([]Agent, error) {
-	d, err := database(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var rows []models.AIAgent
-	if err := d.Omit("system_prompt").Where("tenant_id = ?", tenantID).Order("created_at, `key`").Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make([]Agent, len(rows))
-	for i, r := range rows {
-		out[i] = FromModel(r)
-		out[i].Options.Playbooks = nil
-	}
-	return out, nil
+	return ListAgentsOf(ctx, tenantID, "")
 }
 
-// GetAgent returns one agent with its prompt.
+// GetAgent returns one of the company's agents with its prompt.
 func GetAgent(ctx context.Context, tenantID, id string) (Agent, error) {
+	a, err := GetAnyAgent(ctx, tenantID, id)
+	if err == nil && a.OwnerUserID != "" {
+		return Agent{}, ErrNotFound
+	}
+	return a, err
+}
+
+// GetAnyAgent returns one agent with its prompt, a personal assistant too:
+// for the task engine and the record of its runs, which check who it works
+// for themselves (Agent.WorksFor).
+func GetAnyAgent(ctx context.Context, tenantID, id string) (Agent, error) {
 	d, err := database(ctx)
 	if err != nil {
 		return Agent{}, err
@@ -211,9 +210,16 @@ func GetAgent(ctx context.Context, tenantID, id string) (Agent, error) {
 	return FromModel(row), nil
 }
 
-// SaveAgent creates (empty ID) or updates an agent and records a revision.
-// The key of an existing agent never changes.
+// SaveAgent creates (empty ID) or updates one of the company's agents and
+// records a revision. The key of an existing agent never changes.
 func SaveAgent(ctx context.Context, tenantID, actorID string, in Agent) (Agent, error) {
+	in.OwnerUserID = ""
+	return saveAgent(ctx, tenantID, actorID, in, nil)
+}
+
+// saveAgent saves an agent of in.OwnerUserID ("" = the company). mayCreate,
+// when set, may refuse a new one; it runs under the tenant's lock.
+func saveAgent(ctx context.Context, tenantID, actorID string, in Agent, mayCreate func(tx *gorm.DB) error) (Agent, error) {
 	d, err := database(ctx)
 	if err != nil {
 		return Agent{}, err
@@ -227,7 +233,7 @@ func SaveAgent(ctx context.Context, tenantID, actorID string, in Agent) (Agent, 
 			return err
 		}
 		if in.ID != "" {
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND id = ?", tenantID, in.ID).First(&saved).Error; err != nil {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND id = ? AND owner_user_id = ?", tenantID, in.ID, in.OwnerUserID).First(&saved).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					return ErrNotFound
 				}
@@ -248,6 +254,11 @@ func SaveAgent(ctx context.Context, tenantID, actorID string, in Agent) (Agent, 
 		}
 		now := time.Now()
 		if saved.ID == "" {
+			if mayCreate != nil {
+				if err := mayCreate(tx); err != nil {
+					return err
+				}
+			}
 			var count int64
 			if err := tx.Model(&models.AIAgent{}).Where("tenant_id = ? AND `key` = ?", tenantID, a.Key).Count(&count).Error; err != nil {
 				return err
@@ -368,8 +379,12 @@ func ListRevisions(ctx context.Context, tenantID, agentID string) ([]Revision, e
 	return out, nil
 }
 
-// DeleteAgent removes an agent that no team uses.
+// DeleteAgent removes one of the company's agents that no team uses.
 func DeleteAgent(ctx context.Context, tenantID, id string) error {
+	return deleteAgent(ctx, tenantID, "", id)
+}
+
+func deleteAgent(ctx context.Context, tenantID, ownerUserID, id string) error {
 	d, err := database(ctx)
 	if err != nil {
 		return err
@@ -388,7 +403,7 @@ func DeleteAgent(ctx context.Context, tenantID, id string) error {
 		if count > 0 {
 			return ErrInUse
 		}
-		res := tx.Where("tenant_id = ? AND id = ?", tenantID, id).Delete(&models.AIAgent{})
+		res := tx.Where("tenant_id = ? AND id = ? AND owner_user_id = ?", tenantID, id, ownerUserID).Delete(&models.AIAgent{})
 		if res.Error != nil {
 			return res.Error
 		}
@@ -471,7 +486,9 @@ func SaveTeam(ctx context.Context, tenantID, actorID string, in TeamInput) (Team
 				ids = append(ids, id)
 			}
 			var rows []models.AIAgent
-			if err := tx.Select("id", "kind").Where("tenant_id = ? AND id IN ?", tenantID, ids).Find(&rows).Error; err != nil {
+			// A personal assistant works for its owner only: it is no more a
+			// member than another tenant's agent.
+			if err := tx.Select("id", "kind").Where("tenant_id = ? AND id IN ? AND owner_user_id = ''", tenantID, ids).Find(&rows).Error; err != nil {
 				return err
 			}
 			if len(rows) != len(ids) {

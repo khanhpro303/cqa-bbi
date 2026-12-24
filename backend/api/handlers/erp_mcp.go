@@ -17,6 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/reconciliation"
 	"github.com/vietbui/chat-quality-agent/sepay"
 )
@@ -276,6 +277,7 @@ func ERPMCP(c *gin.Context) {
 		listed = append(listed, visibleDongNghiepMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
 		listed = append(listed, visibleAgentTaskMCPTools(turn)...)
 		listed = append(listed, visibleAgentMemoryMCPTools(agentType, preview, turn)...)
+		listed = append(listed, visibleAssistantMCPTools(agentType, turn)...)
 		if turn.permissions != nil && !engine.IncomingStockToolAllowed(turn.permissions) {
 			listed = slices.DeleteFunc(listed, func(tool erpMCPTool) bool { return tool.Name == engine.ToolLookupIncomingStock })
 		}
@@ -346,6 +348,20 @@ func ERPMCP(c *gin.Context) {
 			reply(erpMCPResult([]byte(refusal), true))
 			return
 		}
+		if p := turn.permissions; p != nil && p.AgentTaskID != "" {
+			if perms := agents.CustomerDataPermissions(params.Name); len(perms) > 0 {
+				// The task's tree is marked before the read, so colleagues
+				// without the right to this data do not read it there.
+				if err := (agenttask.Store{DB: db.DB}).NoteDataRead(c.Request.Context(), tenantID, p.AgentTaskID, perms); err != nil {
+					log.Printf("[erp-mcp] task %s: mark %s data: %v", p.AgentTaskID, params.Name, err)
+					reply(erpMCPResult([]byte(`{"error":"tool_unavailable","message":"Chưa dùng được công cụ lúc này. Vui lòng thử lại sau."}`), true))
+					return
+				}
+				// No chat waits for it: its reports take no slot from the ones
+				// a chat does wait for.
+				c.Request = c.Request.WithContext(pkg.WithCloudifyBackground(c.Request.Context()))
+			}
+		}
 		if agenttask.IsTool(params.Name) {
 			reply(handleAgentTaskMCPTool(c.Request.Context(), tenantID, turn.permissions, params.Name, params.Arguments))
 			return
@@ -366,6 +382,10 @@ func ERPMCP(c *gin.Context) {
 		}
 		if agents.IsMemoryTool(params.Name) {
 			reply(handleAgentMemoryTool(c.Request.Context(), tenantID, turn.permissions, params.Name, params.Arguments))
+			return
+		}
+		if agents.IsAssistantTool(params.Name) {
+			reply(handleAssistantTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Name, params.Arguments))
 			return
 		}
 		if params.Name == complaintMCPToolName && (!preview || personalComplaint) {
@@ -476,7 +496,8 @@ func ERPMCP(c *gin.Context) {
 			rec := httptest.NewRecorder()
 			query, _ := gin.CreateTestContext(rec)
 			query.Params = c.Params
-			query.Request = c.Request.Clone(c.Request.Context())
+			readCtx, asked := withTaskQuestion(c.Request.Context(), turn.permissions)
+			query.Request = c.Request.Clone(readCtx)
 			if innerERPToken != "" {
 				// The external caller only receives the signed per-turn token.
 				query.Request.Header.Set("X-Agent-Token", innerERPToken)
@@ -486,6 +507,10 @@ func ERPMCP(c *gin.Context) {
 			query.Set(erpMCPToolContextKey, tool.Name)
 			query.Set(recentArrivalLookupIDKey, recentLookupID)
 			ERPQuery(query)
+			if question := asked.text(); question != "" {
+				reply(taskQuestionResult(turn.permissions, tool.Name, question))
+				return
+			}
 			if rec.Code >= 500 {
 				reply(erpMCPResult([]byte(`{"error":"erp_data_unavailable","message":"Chưa thể lấy dữ liệu ERP. Vui lòng thử lại sau."}`), true))
 				return

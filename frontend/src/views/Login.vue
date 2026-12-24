@@ -51,7 +51,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
-import { takeInternalWorkReturnTarget } from '../utils/internal-work-return'
+import { takeReturnTarget } from '../utils/internal-work-return'
 
 const router = useRouter()
 const route = useRoute()
@@ -80,7 +80,7 @@ onMounted(async () => {
       providerLoading.value = returned
       try {
         await authStore.completeProviderRedirect()
-        await router.replace(takeInternalWorkReturnTarget() || '/')
+        await router.replace(takeReturnTarget() || '/')
         return
       } catch (error) {
         setProviderError(returned, error)
@@ -144,7 +144,7 @@ async function handleLogin() {
   errorMsg.value = ''
   try {
     await authStore.login(email.value, password.value)
-    await router.push(takeInternalWorkReturnTarget() || '/')
+    await router.push(takeReturnTarget() || '/')
   } catch {
     errorMsg.value = t('invalid_credentials')
   } finally {

@@ -1,6 +1,10 @@
 // Agent tasks: work a person gives an agent on the app, which the agent may
 // split into sub-tasks for its teammates (backend agenttask).
 
+// Whose tasks a list shows: the company's (none), the viewer's own with
+// their personal assistants, or everyone's with theirs.
+export type TaskScope = '' | 'mine' | 'personal'
+
 export type TaskStatus = 'queued' | 'running' | 'waiting_human' | 'sending_action' | 'waiting_children' | 'succeeded' | 'failed' | 'cancelled'
 
 export const OPEN_STATUSES: TaskStatus[] = ['queued', 'running', 'waiting_human', 'sending_action', 'waiting_children']
@@ -19,6 +23,9 @@ export interface TaskQuestion {
   action?: { id: string, tool: string, summary: string }
   at: string
   until?: string
+  // The whole tree's, on a budget question.
+  budget_usd?: number
+  spent_usd?: number
 }
 
 export interface AgentTask {
@@ -44,6 +51,10 @@ export interface AgentTask {
   ended_at?: string
   /** The viewer may approve or reject the held action: the person who gave the tree, or the owner. */
   can_decide?: boolean
+  /** The viewer may answer what the task asks; a personal assistant's question is its owner's. */
+  can_answer?: boolean
+  /** The tree read customers' data the viewer may not see: only the task as it was given is here. */
+  restricted?: boolean
 }
 
 export interface TaskEvent {
@@ -79,6 +90,8 @@ export interface TaskAgent {
   name: string
   description: string
   delegates: string[]
+  // What a task gets when the person sets no budget.
+  budget_usd: number
 }
 
 export interface TaskLimits {
@@ -89,6 +102,11 @@ export interface TaskLimits {
   run_tool_calls: number
   human_wait_hours: number
   budget_usd: number
+  personal_agents: number
+  personal_open: number
+  personal_budget_usd: number
+  /** Bots do not write first to the people who give their assistants work by chat. */
+  personal_notices_off?: boolean
   email_route_id?: string
 }
 

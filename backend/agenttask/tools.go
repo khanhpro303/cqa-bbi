@@ -144,7 +144,7 @@ func (b Toolbox) running(ctx context.Context, c Caller) (models.AgentTask, agent
 	if err != nil {
 		return t, agents.Agent{}, err
 	}
-	agent, err := agents.GetAgent(ctx, c.TenantID, t.AgentID)
+	agent, err := agents.GetAnyAgent(ctx, c.TenantID, t.AgentID)
 	if err != nil || agent.Key != c.AgentKey {
 		return t, agent, ErrNotFound
 	}
@@ -293,12 +293,13 @@ func (b Toolbox) Call(ctx context.Context, c Caller, name string, args map[strin
 	return refuse("unknown_tool", errors.New("công cụ không thuộc việc được giao"))
 }
 
-// teammates are the agent's delegates that can take tasks now.
+// teammates are the agent's delegates that can take tasks now: agents of the
+// company for its own, the owner's other assistants for a personal one.
 func teammates(ctx context.Context, agent agents.Agent) ([]agents.Agent, error) {
 	if len(agent.Options.Delegates) == 0 {
 		return nil, nil
 	}
-	all, err := agents.ListAgents(ctx, agent.TenantID)
+	all, err := agents.ListAgentsOf(ctx, agent.TenantID, agent.OwnerUserID)
 	if err != nil {
 		return nil, err
 	}

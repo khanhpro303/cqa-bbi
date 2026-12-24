@@ -34,6 +34,9 @@ type personalZaloDeliveryClaims struct {
 	ImageDigest string `json:"image_hash,omitempty"`
 	ImageSource string `json:"image_source,omitempty"`
 	GroupAccess string `json:"group_access,omitempty"`
+	// Assistants: the reply may tell what the recipient's personal assistants
+	// did.
+	Assistants *engine.AssistantsGrant `json:"assistants,omitempty"`
 }
 
 func personalZaloDeliveryKey(key string) []byte {
@@ -112,7 +115,7 @@ func writePersonalZaloDirectReply(c *gin.Context, key string, req personalZaloCh
 	claims := personalZaloDeliveryClaims{
 		RegisteredClaims: jwt.RegisteredClaims{Subject: personalZaloDeliveryBinding(req), ExpiresAt: jwt.NewNumericDate(time.Now().Add(15 * time.Minute))},
 		Role:             identity.AgentType, IdentityID: identity.ID, Permissions: grant.grantHash,
-		TextDigest: personalZaloIdentityDigest(response["reply"].(string)),
+		TextDigest: personalZaloIdentityDigest(response["reply"].(string)), Assistants: grant.assistantsGrant,
 	}
 	if grant.turnID != "" {
 		claims.Credential = personalZaloIdentityDigest(grant.agentToken)
@@ -194,6 +197,13 @@ func checkPersonalZaloDelivery(c *gin.Context, ctx context.Context, key string, 
 		// The signed hash proves this is still the access the reply was
 		// made under: it is this delivery's arrival scope.
 		req.groupAccess = &access
+	}
+	if ok, err := personalZaloAssistantsStill(ctx, req, claims.Assistants); err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	} else if !ok {
+		c.Status(http.StatusNoContent)
+		return
 	}
 	if claims.Role != "" {
 		identity, err := personalZaloOrderIdentity(ctx, channel, req)

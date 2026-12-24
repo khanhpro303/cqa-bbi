@@ -28,6 +28,9 @@ const (
 	// Memory: the long-term memory every agent has with a staff member
 	// (package agentmemory); not ticked, it comes with the staff identity.
 	ToolGroupMemory = "memory"
+	// ToolGroupAssistants run the sender's personal assistants from chat.
+	// Like memory, they come with the turn.
+	ToolGroupAssistants = "assistants"
 )
 
 // ToolInfo describes one MCP tool of /mcp/erp/:tenantId for agent settings.
@@ -57,15 +60,16 @@ var toolCatalog = []ToolInfo{
 	{Name: "inventory_by_line", Group: ToolGroupProducts, Tiers: bothTiers, Tasks: true},
 	{Name: "lookup_incoming_stock", Group: ToolGroupProducts, Tiers: bothTiers, Tasks: true},
 	{Name: "lookup_b2b_promotions", Group: ToolGroupProducts, Tiers: bothTiers},
-	{Name: "find_customer", Group: ToolGroupCustomers, Tiers: bothTiers},
-	{Name: "lookup_order", Group: ToolGroupOrders, Tiers: bothTiers},
-	{Name: ToolLookupDelivery, Group: ToolGroupOrders, Tiers: bothTiers},
-	{Name: ToolLookupShipment, Group: ToolGroupOrders, Tiers: bothTiers},
+	{Name: "find_customer", Group: ToolGroupCustomers, Tiers: bothTiers, Tasks: true},
+	{Name: "lookup_order", Group: ToolGroupOrders, Tiers: bothTiers, Tasks: true},
+	{Name: ToolLookupDelivery, Group: ToolGroupOrders, Tiers: bothTiers, Tasks: true},
+	{Name: ToolLookupShipment, Group: ToolGroupOrders, Tiers: bothTiers, Tasks: true},
 	{Name: ToolAssignShipment, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolDraftShipment, Group: ToolGroupOrders, Tiers: []string{TierPrivate}},
 	{Name: ToolLookupPaymentAccount, Group: ToolGroupOrders, Tiers: bothTiers},
+	// Not for tasks: a period with no customer reads every customer's ledger.
 	{Name: "lookup_debt", Group: ToolGroupDebt, Tiers: bothTiers},
-	{Name: ToolLookupCustomerDebt, Group: ToolGroupDebt, Tiers: bothTiers},
+	{Name: ToolLookupCustomerDebt, Group: ToolGroupDebt, Tiers: bothTiers, Tasks: true},
 	{Name: ToolDraftDebtReminder, Group: ToolGroupDebt, Tiers: []string{TierPrivate}},
 	{Name: "order_cart_update", Group: ToolGroupOrders, Tiers: bothTiers, Writes: true},
 	{Name: "order_cart_view", Group: ToolGroupOrders, Tiers: bothTiers},
@@ -115,6 +119,11 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolRemember, Group: ToolGroupMemory, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
 	{Name: ToolRecallMemory, Group: ToolGroupMemory, Tiers: []string{TierPrivate}, Hidden: true},
 	{Name: ToolForgetMemory, Group: ToolGroupMemory, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
+	// The sender's personal assistants (personal.go), run by chat: they come
+	// with a turn signed for it (Selection.ApplyTo), never ticked either.
+	{Name: ToolMyAssistants, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Hidden: true},
+	{Name: ToolSaveMyAssistant, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
+	{Name: ToolMyAssistantWork, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
 }
 
 // Tool names the prompt composer and the worker look for.
@@ -162,6 +171,10 @@ const (
 	ToolRemember     = "remember"
 	ToolRecallMemory = "recall_memory"
 	ToolForgetMemory = "forget_memory"
+	// The sender's personal assistants.
+	ToolMyAssistants    = "my_assistants"
+	ToolSaveMyAssistant = "save_my_assistant"
+	ToolMyAssistantWork = "my_assistant_work"
 )
 
 // MemoryTools are the long-term memory tools a staff turn gets by default.
@@ -169,6 +182,12 @@ var MemoryTools = []string{ToolRecallMemory, ToolRemember, ToolForgetMemory}
 
 // IsMemoryTool reports whether name is a long-term memory tool.
 func IsMemoryTool(name string) bool { return slices.Contains(MemoryTools, name) }
+
+// AssistantTools run the sender's personal assistants from chat.
+var AssistantTools = []string{ToolMyAssistants, ToolSaveMyAssistant, ToolMyAssistantWork}
+
+// IsAssistantTool reports whether name is one of them.
+func IsAssistantTool(name string) bool { return slices.Contains(AssistantTools, name) }
 
 // taskCoreTools come with every task run; delegationTools with an agent
 // that has teammates (Options.Delegates). create_file writes only into the
@@ -221,13 +240,52 @@ var ToolGroupPermission = map[string]string{
 	ToolGroupInternalWork:   "",
 	ToolGroupTeamwork:       "",
 	ToolGroupMemory:         "",
+	ToolGroupAssistants:     "personal_assistants",
 }
 
-// ToolPermission overrides ToolGroupPermission for one tool: the agent's
-// own guides (read_agent_playbook) are its instructions, not knowledge
-// documents.
-var ToolPermission = map[string]string{
-	ToolReadAgentPlaybook: "",
+// ToolPermission overrides ToolGroupPermission for one tool: a person needs
+// every permission listed.
+var ToolPermission = map[string][]string{
+	// The agent's own guides are its instructions, not knowledge documents.
+	ToolReadAgentPlaybook: nil,
+	// They answer with customers' codes and names (a code of several accounts
+	// lists them), which the app shows on its CRM pages.
+	ToolLookupOrder:    {"orders", "crm"},
+	ToolLookupDelivery: {"orders", "crm"},
+	// The app shows a customer's debt on the debt report, a job's page.
+	ToolLookupCustomerDebt: {"jobs", "crm"},
+}
+
+// toolPermissions lists what a person needs to have t used for them; false
+// when nothing says so.
+func toolPermissions(t ToolInfo) ([]string, bool) {
+	if perms, ok := ToolPermission[t.Name]; ok {
+		return perms, true
+	}
+	switch perm, ok := ToolGroupPermission[t.Group]; {
+	case !ok:
+		return nil, false
+	case perm == "":
+		return nil, true
+	default:
+		return []string{perm}, true
+	}
+}
+
+// CustomerDataPermissions lists what a person needs to see what the tool
+// answers, when that is customers' data (orders, customers, debt); none for
+// any other tool.
+func CustomerDataPermissions(tool string) []string {
+	t, ok := LookupTool(tool)
+	if !ok {
+		return nil
+	}
+	switch t.Group {
+	case ToolGroupOrders, ToolGroupDebt, ToolGroupCustomers:
+		perms, _ := toolPermissions(t)
+		return perms
+	}
+	return nil
 }
 
 // ToolsFor keeps the tools a person may have an agent use for them: has
@@ -240,11 +298,8 @@ func ToolsFor(tools []string, has func(permission string) bool) []string {
 		if !ok {
 			continue
 		}
-		perm, known := ToolPermission[name]
-		if !known {
-			perm, known = ToolGroupPermission[t.Group]
-		}
-		if !known || (perm != "" && !has(perm)) {
+		perms, known := toolPermissions(t)
+		if !known || slices.ContainsFunc(perms, func(perm string) bool { return !has(perm) }) {
 			continue
 		}
 		out = append(out, name)

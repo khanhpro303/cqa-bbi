@@ -14,6 +14,7 @@ import (
 	"github.com/hibiken/asynq"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
+	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -651,7 +652,13 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if guest && !directSessionRequired {
 			turn = personalZaloTurn{RunFlow: true, FlowScope: personalZaloLegacyFlowScope(req)}
 		} else if directSessionRequired || !handover {
-			turn, err = planPersonalZaloTurnFor(ctx, sessionConfig, req, groupTurn.Inferred, directSessionRequired && negotiating)
+			if directSessionRequired && personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword) {
+				agenttask.EndChat(ctx, personalZaloAssistants(ctx, req, identity))
+			}
+			turn, err = planPersonalZaloTurnFor(ctx, sessionConfig, req, groupTurn.Inferred, func() bool {
+				// So does a staff member's answer to what their assistant wrote here.
+				return negotiating || agenttask.WroteHere(ctx, personalZaloAssistants(ctx, req, identity), sessionConfig.sessionTTL())
+			})
 			if err != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_session_unavailable"})
 				return
@@ -668,15 +675,18 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			// A session keyword takes precedence if it also matches a handover phrase.
 			handover = false
 		}
+		// Read before the agent works: the question this message answers is
+		// gone once it has.
+		senderRule := personalZaloSenderRule(ctx, req, identity)
 		// 1:1 small talk: the same classifier and budget as the OA.
 		var smallTalk workers.DirectSmallTalkResult
 		if turn.RunFlow && !handover && !guest && !negotiating && !existingWork.Matched && choiceEvidence == "" {
-			smallTalk = personalZaloDirectSmallTalk(ctx, channel, sessionConfig, req, identity)
+			smallTalk = personalZaloDirectSmallTalk(ctx, channel, sessionConfig, req, identity, senderRule)
 		}
 		smallTalkHandled := smallTalk.Quiet || smallTalk.Reply != ""
 		promoteComplaint := !existingWork.Matched && !explicitStaffRequest && !guest && canRouteComplaint && addressed && !turn.RunFlow && turn.Reply == "" &&
 			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword) &&
-			(requestedHandover || workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text))
+			(requestedHandover || workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text, senderRule))
 		if addressed && canRouteGuest && !handover && !smallTalkHandled && (turn.RunFlow || promoteComplaint) {
 			agentPlan = routePersonalZaloAgent(ctx, cfg, req, agentPlan, sessionConfig.SessionTimeoutMinutes)
 		}
@@ -729,7 +739,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				conversation += req.ImageContext
 			}
 			generation, err = ai.generate(ctx, flowCtx, channel, req, settings, personalZaloAIOptions{
-				scope: turn.FlowScope, identity: identity, guest: guest, complaint: generation.complaint,
+				scope: turn.FlowScope, identity: identity, senderRule: senderRule, guest: guest, complaint: generation.complaint,
 				canHandover: canHandover, staffGroupComplaint: staffGroupComplaint, staffRequest: staffRequest, plan: agentPlan,
 				memory: memory, conversation: conversation, currentText: currentText,
 				reconciliationMode: personalZaloReconciliationChatbot, scopeWait: scopeWaitEligible,
@@ -922,7 +932,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			if generation.caseText != "" {
 				caseReq.Text = generation.caseText
 			}
-			reply, discardImages, complaintGrant, complaintOrderDraft = finishPersonalZaloComplaint(ctx, cfg, latestChannel, caseReq, caseState, reply, staffAction,
+			reply, discardImages, complaintGrant, complaintOrderDraft = finishPersonalZaloComplaint(ctx, cfg, latestChannel, caseReq, caseState, senderRule, reply, staffAction,
 				inferredComplaint || requestedHandover || handover, staffGroupComplaint, arrivalAnswered, func(lookupCtx context.Context) (personalZaloDirectGrant, orderactions.ZaloHandoverOutcome) {
 					return personalZaloHandoverOrderAction(lookupCtx, cfg, req, identity, settings, agentPlan, directGrant, false)
 				})

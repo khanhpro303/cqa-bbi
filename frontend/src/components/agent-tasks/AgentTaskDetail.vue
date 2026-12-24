@@ -21,7 +21,7 @@
           <v-chip size="small" variant="tonal" prepend-icon="mdi-cash">
             {{ formatUSD(root.spent_usd) }}<template v-if="root.budget_usd"> / {{ formatUSD(root.budget_usd) }}</template>
           </v-chip>
-          <v-chip size="small" variant="tonal" prepend-icon="mdi-file-tree-outline">{{ $t('at_n_tasks', { n: tree.tasks.length }) }}</v-chip>
+          <v-chip v-if="!root.restricted" size="small" variant="tonal" prepend-icon="mdi-file-tree-outline">{{ $t('at_n_tasks', { n: tree.tasks.length }) }}</v-chip>
           <v-spacer />
           <v-btn v-if="canEdit && isOpen(root.status)" size="small" variant="outlined" color="error" prepend-icon="mdi-stop-circle-outline"
             :loading="acting === 'cancel'" data-testid="task-cancel" @click="confirm = 'cancel'">{{ $t('at_cancel') }}</v-btn>
@@ -30,6 +30,9 @@
         </div>
       </div>
       <v-divider />
+      <v-alert v-if="root.restricted" type="info" variant="tonal" density="compact" class="ma-3 mb-0" data-testid="task-restricted">
+        {{ $t('at_restricted') }}
+      </v-alert>
 
       <!-- The tree: the task and the work its agents gave each other -->
       <div class="pa-3">
@@ -44,6 +47,8 @@
                 · {{ formatUSD(task.spent_usd) }}
               </div>
             </div>
+            <v-btn v-if="canWatchLive && task.status === 'running'" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-eye-outline"
+              :data-testid="`task-live-${task.id}`" @click.stop="emit('open-session', '', task.id)">{{ $t('at_watch_live') }}</v-btn>
             <v-icon size="18">{{ expanded.has(task.id) ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
           </div>
           <div v-if="expanded.has(task.id)" class="atd-body mt-2">
@@ -61,7 +66,7 @@
           </div>
           <v-sheet v-if="task.status === 'waiting_human' && task.question" border rounded="lg" class="atd-ask pa-3 mt-2">
             <div class="text-caption font-weight-bold text-warning mb-1">{{ $t(`at_ask_${task.question.kind}`) }}</div>
-            <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" @answered="load" @notify="(text, color) => emit('notify', text, color)" />
+            <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" :max-budget="maxBudget" @answered="load" @notify="(text, color) => emit('notify', text, color)" />
           </v-sheet>
         </div>
       </div>
@@ -87,10 +92,10 @@
       </template>
 
       <!-- What happened, newest last -->
-      <v-divider />
-      <div class="pa-3">
+      <v-divider v-if="!root.restricted" />
+      <div v-if="!root.restricted" class="pa-3">
         <div class="text-overline text-medium-emphasis px-1">{{ $t('at_history') }}</div>
-        <div v-for="event in tree.events" :key="event.id" class="atd-event" :data-testid="`task-event-${event.kind}`">
+        <div v-for="event in tree.events" :key="event.id || event.task_id + event.at" class="atd-event" :data-testid="`task-event-${event.kind}`">
           <v-icon size="16" class="mt-1" :color="eventColor(event.kind)">{{ eventIcon(event.kind) }}</v-icon>
           <div class="flex-grow-1 min-w-0">
             <div class="text-caption text-medium-emphasis">
@@ -100,7 +105,7 @@
             <div v-if="event.text" class="text-body-2 atd-text">{{ clip(event.text, 600) }}</div>
             <div v-if="eventDecision(event)" class="text-body-2">{{ eventDecision(event) }}</div>
             <a v-if="canOpenSessions && sessionOf(event)" href="#" class="text-caption" :data-testid="`task-session-${event.id}`"
-              @click.prevent="emit('open-session', sessionOf(event))">{{ $t('at_open_session') }}</a>
+              @click.prevent="emit('open-session', sessionOf(event), event.task_id)">{{ $t('at_open_session') }}</a>
           </div>
         </div>
       </div>
@@ -131,12 +136,20 @@ import AgentTaskAnswer from './AgentTaskAnswer.vue'
 import { STATUS_COLOR, STATUS_ICON, formatSize, formatUSD, isOpen, treeOrder } from './types'
 import type { TaskEvent, TaskFile, TaskRef, TaskTree } from './types'
 
-const props = defineProps<{ tenantId: string, taskId: string, canEdit: boolean, canOpenSessions?: boolean }>()
+const props = defineProps<{
+  tenantId: string
+  taskId: string
+  canEdit: boolean
+  canOpenSessions?: boolean
+  // Whoever hears open-session can show a task's run at work, too (no id).
+  canWatchLive?: boolean
+  maxBudget?: number
+}>()
 const emit = defineEmits<{
   (event: 'notify', text: string, color?: string): void
   (event: 'changed'): void
   (event: 'deleted', id: string): void
-  (event: 'open-session', id: string): void
+  (event: 'open-session', id: string, taskId: string): void
 }>()
 const { t, locale } = useI18n()
 
@@ -172,6 +185,7 @@ const EVENT_ICON: Record<string, string> = {
   assigned: 'mdi-clipboard-arrow-right-outline', run: 'mdi-robot-outline', delegated: 'mdi-source-branch', child_done: 'mdi-check-all',
   waiting: 'mdi-timer-sand', asked: 'mdi-account-question-outline', answered: 'mdi-reply-outline', file: 'mdi-file-outline',
   finished: 'mdi-check-circle-outline', failed: 'mdi-alert-circle-outline', cancelled: 'mdi-cancel', action_result: 'mdi-email-check-outline',
+  notified: 'mdi-message-arrow-right-outline',
 }
 function eventIcon(kind: string) { return EVENT_ICON[kind] || 'mdi-circle-small' }
 function eventColor(kind: string) { return kind === 'failed' ? 'error' : kind === 'finished' ? 'success' : kind === 'asked' ? 'warning' : undefined }

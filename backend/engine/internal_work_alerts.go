@@ -419,7 +419,7 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 				if err == nil {
 					return nil
 				}
-				if setupErr == nil && !workOARejected(err) {
+				if setupErr == nil && !StaffMessageRejected(err) {
 					return channels.ErrInternalWorkSendUnconfirmed
 				}
 				bot, uid := workPersonalBackup(ctx, channel.TenantID, dest)
@@ -523,7 +523,10 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 	return delivered, unconfirmed
 }
 
-func workOARejected(err error) bool {
+// StaffMessageRejected reports whether err says a message to staff surely did
+// not arrive: Zalo refused it, or the channel cannot send. Any other error may
+// hide a message that did.
+func StaffMessageRejected(err error) bool {
 	if err == nil || errors.Is(err, channels.ErrPartiallySent) || errors.Is(err, channels.ErrInternalWorkSendUnconfirmed) {
 		return false
 	}

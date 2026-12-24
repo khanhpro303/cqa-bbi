@@ -191,7 +191,7 @@ func setUpReviewRuns(ctx context.Context, tenantID string, runs []agentreview.Ru
 		if ref.ID == "" {
 			continue
 		}
-		agent, err := agents.GetAgent(ctx, tenantID, ref.ID)
+		agent, err := agents.GetAnyAgent(ctx, tenantID, ref.ID)
 		if errors.Is(err, agents.ErrNotFound) {
 			continue
 		}

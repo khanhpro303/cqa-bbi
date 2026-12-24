@@ -291,7 +291,9 @@ func sendPrivateOrdersPrompt(ctx context.Context, tenantID string, permCtx *engi
 // that actually has orders. Falls back to ordersCustomerPickByCodeText when the
 // names cannot be looked up (cache miss), via renderDebtCustomerPickText.
 func sendOrdersCustomerPickPrompt(ctx context.Context, tenantID string, permCtx *engine.GroupPermissionContext, codes []string) error {
-	text := renderDebtCustomerPickText(debtCustomerCandidates(tenantID, codes))
+	// "tất cả" means these customers only to a chat, which keeps the question;
+	// a task's next call would read every customer.
+	text := renderDebtCustomerPickText(debtCustomerCandidates(tenantID, codes), permCtx.AgentTaskID == "")
 	return sendPrivateOrdersPrompt(ctx, tenantID, permCtx, text)
 }
 

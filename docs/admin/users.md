@@ -13,6 +13,7 @@ Vào **Người dùng** → **Thêm người dùng** để nhập tên, email, m
 - **Xem** cho phép mở tính năng và đọc dữ liệu trong phạm vi được cấp.
 - **Sửa** bao gồm quyền Xem. Các thao tác yêu cầu Owner hoặc Admin vẫn kiểm tra vai trò.
 - Mẫu công việc của Member điền các quyền vận hành. Owner chọn quyền AI cho từng người.
+- Quyền **Trợ lý cá nhân** (trang [Trợ lý của tôi](./my-assistants.md)) mặc định tắt và không nằm trong mẫu nào. Cấp cho từng người.
 - Khi đổi vai trò, quyền AI của vai trò trước được thu hồi. Owner có thể cấp lại quyền sau khi đổi.
 
 ## Các quyền AI do Owner cấp

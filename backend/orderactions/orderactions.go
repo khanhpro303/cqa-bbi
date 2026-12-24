@@ -206,6 +206,17 @@ func Pending(ctx context.Context, tenantID, workKey string) (*models.OrderAction
 	return &action, true, nil
 }
 
+// PendingWith reports whether a live draft waits for the "đồng ý" of a Zalo
+// user in their own chat on the channel. The work key of that chat is its
+// bot's to build, and personal Zalo has one per kind of customer.
+func PendingWith(ctx context.Context, tenantID, channelID, zaloUserID string) (bool, error) {
+	var n int64
+	err := db.DB.WithContext(ctx).Model(&models.OrderAction{}).
+		Where("tenant_id = ? AND channel_id = ? AND zalo_user_id = ? AND zalo_group_id = '' AND status = ? AND expires_at > ?",
+			tenantID, channelID, zaloUserID, StatusPending, time.Now()).Count(&n).Error
+	return n > 0, err
+}
+
 // Decline marks the draft as refused by its owner.
 func Decline(ctx context.Context, id, zaloUserID string) bool {
 	res := db.DB.WithContext(ctx).Model(&models.OrderAction{}).

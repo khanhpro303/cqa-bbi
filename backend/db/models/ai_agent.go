@@ -20,9 +20,13 @@ type AIAgent struct {
 	// coordinator only picks agents that fit the sender.
 	Audience string `gorm:"type:varchar(16);not null;default:'customer'" json:"audience"`
 	// Kind: "" (ordinary agent) | "sales" (works on sales missions; only
-	// customers, mission tools required, lives in the sales coordinator).
+	// customers, mission tools required, lives in the sales coordinator) |
+	// "personal" (a staff member's own assistant; only tasks they give).
 	// Fixed when the agent is created.
 	Kind string `gorm:"type:varchar(16);not null;default:''" json:"kind"`
+	// OwnerUserID is the staff member a personal assistant belongs to (kind
+	// "personal"); empty on every agent of the company.
+	OwnerUserID string `gorm:"type:varchar(36);not null;default:''" json:"owner_user_id,omitempty"`
 	// Runtime: langflow | native.
 	Runtime string `gorm:"type:varchar(16);not null;default:'langflow'" json:"runtime"`
 	// LangflowFlowID overrides the tier's AI Engine flow for this agent.

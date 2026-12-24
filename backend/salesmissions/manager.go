@@ -9,6 +9,7 @@ import (
 	"log"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
+	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
@@ -221,7 +223,7 @@ func Ask(ctx context.Context, tenantID, missionID string, in AskInput) (AskResul
 			ID: uuid.NewString(), TenantID: tenantID, MissionID: m.ID, Code: questionCode(), OwnerUserID: ownerOf(m),
 			Status: QuestionPending, Question: in.Question, Price: in.Price, Sandbox: m.Sandbox,
 			ChatChannelID: in.Chat.ChannelID, ChatUserID: in.Chat.UserID, ChatGroupID: in.Chat.GroupID, PersonalZalo: in.Chat.PersonalZalo,
-			AgentKey: in.Turn.AgentKey, AskedAt: at, ExpiresAt: at.Add(time.Duration(settings.QuestionHours) * time.Hour),
+			AgentKey: in.Turn.AgentKey, NeedsCode: true, AskedAt: at, ExpiresAt: at.Add(time.Duration(settings.QuestionHours) * time.Hour),
 		}
 		if err := tx.Create(&q).Error; err != nil {
 			return err
@@ -270,13 +272,22 @@ func deliverQuestion(ctx context.Context, m models.SalesMission, q models.SalesM
 	conn(ctx).Model(&models.SalesMissionQuestion{}).
 		Where("tenant_id = ? AND owner_user_id = ? AND status = ? AND expires_at > ? AND sandbox = ?", m.TenantID, q.OwnerUserID, QuestionPending, now(), false).
 		Count(&waiting)
+	// Read while this question waits, which holds the assistants' next message.
+	needsCode, err := agenttask.MayAnswerByChat(ctx, m.TenantID, q.OwnerUserID, assistantNews)
+	if err == nil && !needsCode {
+		err = conn(ctx).Model(&models.SalesMissionQuestion{}).Where("id = ?", q.ID).Update("needs_code", false).Error
+	}
+	if err != nil {
+		log.Printf("[sales-missions] mission %s: the answer to question %s keeps needing the code: %v", m.ID, q.ID, err)
+		needsCode = true
+	}
 	loc := tenantLocation(m.TenantID)
 	vars := map[string]string{
 		"ma": q.Code, "nhiem_vu": oneLine(m.Title), "khach": customerText(m.CustomerCode, m.CustomerName),
 		"gia_dang_chao": orderactions.FormatVND(currentOffer(m)), "gia_hoi": orderactions.FormatVND(q.Price),
 		"cau_hoi": oneLine(q.Question), "het_han": q.ExpiresAt.In(loc).Format("15:04 02/01"),
 	}
-	show := map[string]bool{"neu_gia": q.Price > 0, "neu_khong_gia": q.Price <= 0, "neu_nhieu": waiting > 1}
+	show := map[string]bool{"neu_gia": q.Price > 0, "neu_khong_gia": q.Price <= 0, "neu_nhieu": waiting > 1 || needsCode}
 	template := engine.PromptSalesMissionQuestion
 	if q.Kind == KindOpening {
 		template = engine.PromptSalesOpeningQuestion
@@ -414,19 +425,41 @@ func (r ManagerReply) FollowUp(ctx context.Context) {
 	}
 }
 
+// waitingFor lists the questions the employee userID has not answered yet.
+func waitingFor(ctx context.Context, tenantID, userID string) ([]models.SalesMissionQuestion, error) {
+	var waiting []models.SalesMissionQuestion
+	err := conn(ctx).Where("tenant_id = ? AND owner_user_id = ? AND status = ? AND expires_at > ? AND sandbox = ?", tenantID, userID, QuestionPending, now(), false).
+		Order("asked_at").Limit(20).Find(&waiting).Error
+	return waiting, err
+}
+
+// ExpectsReply reports whether the next message of the employee userID to a
+// bot answers a sales question (HandleManagerReply).
+func ExpectsReply(ctx context.Context, tenantID, userID string) (bool, error) {
+	waiting, err := waitingFor(ctx, tenantID, userID)
+	return len(waiting) > 0, err
+}
+
+// assistantNews is how long after a message of their own assistants an answer
+// of the person in charge may still be about that.
+const assistantNews = 12 * time.Hour
+
+// notRecorded asks for an answer again that could not be kept.
+const notRecorded = "Chưa ghi được chỉ thị, anh/chị nhắn lại giúp em."
+
 var codeInText = regexp.MustCompile(`(?i)\bNV[A-Z0-9]{4}\b`)
 
 // HandleManagerReply treats a message from the employee userID as the answer
 // to their waiting question, when they have one: with one question waiting
-// any message answers it; with several the message must carry the code.
+// any message answers it; with several, or with one that says so (NeedsCode),
+// the message must carry the code.
 func HandleManagerReply(ctx context.Context, tenantID, userID, text string) ManagerReply {
 	text = strings.TrimSpace(text)
 	if userID == "" || text == "" || conn(ctx) == nil {
 		return ManagerReply{}
 	}
-	var waiting []models.SalesMissionQuestion
-	if err := conn(ctx).Where("tenant_id = ? AND owner_user_id = ? AND status = ? AND expires_at > ? AND sandbox = ?", tenantID, userID, QuestionPending, now(), false).
-		Order("asked_at").Limit(20).Find(&waiting).Error; err != nil || len(waiting) == 0 {
+	waiting, err := waitingFor(ctx, tenantID, userID)
+	if err != nil || len(waiting) == 0 {
 		return ManagerReply{}
 	}
 	var picked *models.SalesMissionQuestion
@@ -439,7 +472,18 @@ func HandleManagerReply(ctx context.Context, tenantID, userID, text string) Mana
 		text = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(codeInText.ReplaceAllString(text, "")), ":,.-"))
 	}
 	if picked == nil {
-		if len(waiting) > 1 {
+		needsCode := slices.ContainsFunc(waiting, func(q models.SalesMissionQuestion) bool { return q.NeedsCode })
+		if needsCode {
+			// Maybe what their own assistant asked them.
+			asked, err := agenttask.AsksByChat(ctx, tenantID, userID)
+			if err != nil {
+				return ManagerReply{Handled: true, Ack: notRecorded}
+			}
+			if asked {
+				return ManagerReply{}
+			}
+		}
+		if len(waiting) > 1 || needsCode {
 			codes := make([]string, 0, len(waiting))
 			for _, q := range waiting {
 				codes = append(codes, q.Code)
@@ -457,7 +501,7 @@ func HandleManagerReply(ctx context.Context, tenantID, userID, text string) Mana
 	}
 	q, m, ok := answer(ctx, *picked, userID, text)
 	if !ok {
-		return ManagerReply{Handled: true, Ack: "Chưa ghi được chỉ thị, anh/chị nhắn lại giúp em."}
+		return ManagerReply{Handled: true, Ack: notRecorded}
 	}
 	reachable := q.ChatChannelID != "" && (q.ChatUserID != "" || q.ChatGroupID != "") && Open(m.Status)
 	vars := map[string]string{"ma": q.Code, "nhiem_vu": oneLine(m.Title), "khach": customerText(m.CustomerCode, m.CustomerName),

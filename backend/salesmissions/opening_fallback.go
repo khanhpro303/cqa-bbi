@@ -121,7 +121,7 @@ func askOpening(ctx context.Context, m models.SalesMission, problem, failedKey s
 		q = models.SalesMissionQuestion{
 			ID: uuid.NewString(), TenantID: m.TenantID, MissionID: m.ID, Code: questionCode(), OwnerUserID: ownerOf(locked),
 			Status: QuestionPending, Kind: KindOpening, Options: options, Question: truncate(problem, 1000),
-			AskedAt: at, ExpiresAt: at.Add(time.Duration(settings.QuestionHours) * time.Hour),
+			NeedsCode: true, AskedAt: at, ExpiresAt: at.Add(time.Duration(settings.QuestionHours) * time.Hour),
 		}
 		if err := tx.Create(&q).Error; err != nil {
 			return err

@@ -1,0 +1,192 @@
+# Trợ lý của tôi
+
+Mỗi nhân viên tự tạo các trợ lý AI riêng: đặt tên, viết lời dặn, chọn công cụ,
+chọn model và mức chi phí, chọn trợ lý nào được giao việc cho trợ lý nào. Trợ lý
+nhận việc, tự làm, chia việc cho nhau, hỏi lại khi thiếu thông tin và trả kết
+quả. Nhân viên làm việc với trợ lý trên trang này hoặc [qua Zalo](#dùng-qua-zalo).
+
+Trợ lý riêng dùng chung một lõi với agent của công ty: cùng bảng `ai_agents`,
+cùng bộ chạy [Giao việc](./agent-tasks.md), cùng công cụ và cùng bộ kiểm quyền.
+Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành riêng.
+
+## Bật cho nhân viên
+
+1. **Agents AI** đang bật, và công ty có khóa của ít nhất một nhà cung cấp AI.
+2. **Owner** vào **Người dùng**, cấp quyền **Trợ lý cá nhân** (Sửa) cho từng người,
+   kể cả admin. Quyền này mặc định tắt và không nằm trong mẫu công việc nào, vì trợ
+   lý tốn chi phí AI và làm việc bằng quyền của người đó. Như các quyền AI khác, admin
+   không cấp được quyền này và không đặt lại được mật khẩu của người đang có nó.
+3. Mở menu **Trợ lý của tôi**.
+
+## Người tạo chọn gì
+
+| Phần | Ghi chú |
+| --- | --- |
+| Tên, mô tả | Mô tả là câu mà các trợ lý khác đọc để biết nên giao việc gì |
+| Lời dặn | Prompt của trợ lý, không có mẫu ghi sẵn trong code |
+| Công cụ | Các công cụ chạy được khi giao việc. Công cụ cần quyền mà người đó chưa có thì bị khóa và ghi rõ quyền còn thiếu |
+| Model | Nhà cung cấp mà công ty đã có khóa, model bất kỳ của nhà cung cấp đó |
+| Chi phí tối đa một việc | Để 0 là dùng mức chung ở Giới hạn; không vượt quá mức quản trị đặt |
+| Được giao việc cho | Chỉ các trợ lý khác của chính người đó. Trợ lý điều phối là trợ lý được giao việc cho các trợ lý còn lại |
+
+## Ai thấy và làm được gì
+
+| Vai | Làm được |
+| --- | --- |
+| Người tạo | Sửa, xóa trợ lý; giao việc, trả lời, duyệt email, dừng việc; xem trực tiếp từng bước |
+| Đồng nghiệp | Không thấy trợ lý và việc của người khác |
+| Người có quyền AI Agents | Xem việc của trợ lý riêng ở **Giao việc → Trợ lý riêng** và dừng được. Không giao, không trả lời thay. Việc có dữ liệu khách chỉ xem được khi họ có quyền với dữ liệu đó |
+| Owner, admin có quyền AI Agents | Như trên, thêm xem từng bước chạy ở **Phiên agent** theo quyền của trang đó |
+| Người có quyền Nhật ký | Chỉ thấy ai tạo, sửa, giao lúc nào và model, không thấy tên trợ lý hay tên việc |
+
+- Trợ lý làm việc thay cho người tạo, nên chỉ đọc được dữ liệu mà người đó được
+  xem trên app. Mỗi lượt chạy kiểm tra lại quyền; mất quyền thì việc dừng. Mất quyền
+  với dữ liệu mà một việc đã đọc thì chính người đó cũng chỉ còn thấy tên và trạng
+  thái của việc.
+- Trợ lý riêng không trả lời chat, không vào Bộ điều phối và không hiện ở danh
+  sách agent của công ty.
+- Xóa một người khỏi công ty thì xóa luôn các trợ lý của người đó và dừng việc đang mở.
+
+## Dùng qua Zalo
+
+Người có quyền **Trợ lý cá nhân** (Sửa) nhắn riêng với trợ lý nội bộ để tạo trợ
+lý, sửa lời dặn, giao việc, trả lời câu trợ lý hỏi, xem kết quả và dừng việc. Áp
+dụng như nhau cho Zalo OA và Zalo cá nhân (chế độ Chatbot và Internbot).
+
+Điều kiện:
+
+- **Agents AI** đang bật và kênh có agent trả lời nhân viên.
+- Người nhắn đã được liên kết với tài khoản trên chính kênh đó: Whitelist có gắn
+  tài khoản với OA, Whitelist hoặc liên kết nhân viên đã xác minh với Zalo cá nhân.
+- Đã đặt mã ERP nội bộ (`ai_agent_erp_token_private`), vì bot dùng mã này để gọi
+  công cụ. Với OA, tin còn phải có chữ ký webhook hợp lệ.
+- Người đó đã xác nhận Zalo là của mình, một lần cho mỗi Zalo trên mỗi kênh.
+
+Xác nhận Zalo một lần:
+
+1. Lần đầu nhắc tới trợ lý riêng, bot gửi một liên kết tới trang **Trợ lý của tôi**.
+2. Người đó mở liên kết, đăng nhập tài khoản của mình và bấm **Đúng, Zalo của tôi**.
+3. Quay lại Zalo và nhắn lại yêu cầu.
+
+Whitelist do quản trị viên gắn nên một mình nó chưa đủ: gắn nhầm hoặc cố ý gắn Zalo
+của mình vào tài khoản người khác thì sẽ dùng được trợ lý bằng quyền của người đó.
+Liên kết chỉ gửi vào đúng cuộc chat đang hỏi và chỉ mở được bằng tài khoản được gắn,
+nên người xác nhận phải có cả hai. Gắn Zalo sang tài khoản khác thì tài khoản đó phải
+tự xác nhận. Trước khi xác nhận, bot không biết tên trợ lý hay việc của người đó, và
+mọi việc khác trong chat vẫn chạy như thường. Cần đặt **Địa chỉ ứng dụng** trong Cài
+đặt để bot có liên kết mà gửi.
+
+Cách hoạt động:
+
+- Backend ký vào token của lượt chat (`assistants`) rằng người này được dùng trợ
+  lý của mình. Chỉ lượt có phần ký này mới thấy ba công cụ `my_assistants`,
+  `save_my_assistant`, `my_assistant_work`. Không cần tick công cụ cho agent, và
+  tick cũng không mở được cho người khác.
+- Lượt đó có thêm một khối trong prompt: lời dặn **Trợ lý riêng: tạo trợ lý và
+  giao việc qua chat** (AI Engine, nhóm Việc nội bộ), danh sách trợ lý và tối đa 5
+  việc đang chờ họ trả lời.
+- Bước phân loại tin nhắn chat riêng vẫn chạy như cũ, chỉ đọc thêm lời dặn **Trợ
+  lý riêng: phân loại tin nhắn của người có trợ lý** cùng danh sách trên, để việc
+  giao cho trợ lý không bị coi là ngoài phạm vi, xã giao hay cần gặp nhân viên.
+- Người không có quyền, khách, nhóm chat, hoặc khi Agents AI tắt: công cụ, prompt
+  và bước phân loại tin giữ nguyên như trước.
+- Mỗi lần gọi công cụ đều đọc lại quyền, người được gắn với Zalo và việc xác nhận;
+  ngay trước khi gửi câu trả lời cũng đọc lại, nên Zalo vừa bị gắn sang người khác
+  thì không nhận được. Kiểm tra và giới hạn giống hệt trang. Việc có dữ liệu khách mà
+  người đó không còn quyền xem thì bot chỉ thấy tên và trạng thái.
+- Một tin nhắn giao cho mỗi trợ lý tối đa một việc và trả lời mỗi việc một lần,
+  nên tin bị xử lý lại không tạo việc trùng hay trả lời nhầm câu hỏi mới.
+- Sửa trợ lý thì bot thấy bản ngay trước lần sửa cuối, để báo đã đổi gì và lưu
+  lại bản đó khi người dùng muốn.
+- Xóa trợ lý và duyệt gửi email chỉ làm trên trang; bot đưa liên kết.
+- Trang **Trợ lý của tôi** chỉ người đó thấy, còn đoạn chat với bot được lưu như
+  mọi cuộc chat khác: đồng nghiệp có quyền **Hội thoại** đọc được, kể cả kết quả
+  bot kể lại trong đó.
+
+### Bot tự nhắn lại
+
+Việc giao qua chat thì bot tự nhắn khi trợ lý cần người giao trả lời, và khi việc
+xong, không làm được hoặc hết hạn chờ.
+
+- Bot chỉ nhắn vào **đoạn chat riêng giữa người giao và chính bot đã nhận việc**. Việc
+  giao trên trang thì báo trên trang.
+- Mỗi lần trợ lý hỏi là một tin, mỗi việc xong là một tin. Việc con do các trợ lý
+  chia cho nhau không nhắn riêng lúc xong; việc con cần hỏi thì có nhắn. Nhiều trợ lý
+  cùng dừng vì chạm trần chi phí thì bot chỉ hỏi nâng ngân sách một lần cho cả việc.
+- Nhắn được qua Zalo OA và Zalo cá nhân ở chế độ Chatbot đang bật tự động trả lời.
+  Kênh Internbot không tự nhắn trước, bot nói rõ điều này ngay lúc nhận việc.
+- Ngay trước khi gửi, hệ thống kiểm tra lại: người đó còn quyền **Trợ lý cá nhân**,
+  còn liên kết với đúng Zalo đã xác nhận, còn quyền xem dữ liệu mà việc đã đọc, kênh và
+  Agents AI còn bật. Thiếu một điều thì không nhắn.
+- Zalo từ chối thì thử lại, tối đa 3 lần, cách nhau 5 phút. Tin không rõ đã tới hay
+  chưa: Zalo cá nhân thử lại được vì gateway nhận ra tin trùng; OA không thử lại, để
+  người nhận không bị nhắn hai lần. Riêng khi máy chủ dừng đúng lúc đang gửi qua OA
+  thì người nhận có thể thấy hai tin giống nhau.
+- Trang của việc hiện đã nhắn hay lý do không nhắn được, xen giữa lịch sử việc. Dòng
+  này lưu riêng, trợ lý không đọc nó khi chạy. Việc và kết quả luôn xem được trên
+  trang, hoặc hỏi bot.
+- Tin đợi khi đoạn chat còn **đơn nháp chờ xác nhận**, hoặc người giao còn **câu hỏi
+  của Sales agent chưa trả lời**, để một chữ "ok" không bị hiểu nhầm là duyệt đơn hay
+  duyệt giá. Tin gửi ngay khi việc đó xong hoặc hết hạn. Câu hỏi của Sales agent đến
+  khi trợ lý còn chờ trả lời, hoặc trong 12 giờ sau một tin của trợ lý, thì kèm mã và
+  câu trả lời phải có mã đó. Người không có tin nào của trợ lý thì trả lời Sales agent
+  như trước.
+- Trả lời tin bot nhắn thì không cần gõ từ khóa mở phiên, dù phiên chat đã đóng: suốt
+  lúc trợ lý còn chờ trả lời, và trong thời gian một phiên sau tin báo xong. Người
+  giao gõ từ khóa kết thúc thì bot thôi nghe, cho tới khi có tin nhắn mới.
+- Hai mẫu tin sửa được ở **AI Engine → Việc nội bộ**: **Trợ lý riêng: tin báo trợ
+  lý cần hỏi** và **Trợ lý riêng: tin báo việc đã xong**.
+- Tắt cho cả công ty: **Agents AI → Giao việc → Giới hạn → Bot nhắn Zalo khi trợ lý
+  riêng cần hỏi hoặc làm xong**. Lúc tắt, người giao hỏi "xong chưa" thì bot đọc tiến độ.
+
+## Giới hạn
+
+Owner / admin đặt ở **Agents AI → Giao việc → Giới hạn**.
+
+| Giới hạn | Mặc định | Tối đa |
+| --- | --- | --- |
+| Trợ lý riêng của một nhân viên | 3 | 20 |
+| Việc mở cùng lúc của một nhân viên | 2 | 20 |
+| Chi phí cao nhất một việc (USD) | 5 | 100 |
+
+Các giới hạn chung của Giao việc (số tầng, số lượt, số lần gọi tool...) áp dụng
+cho cả trợ lý riêng. Việc của trợ lý riêng chạy ở hàng đợi riêng
+(`agent_tasks_personal`), nên không chiếm lượt chạy của việc công ty. Báo cáo nặng
+trên Cloudify thì mọi việc giao dùng chung một làn, tách khỏi chat, nên các việc
+cùng tra có thể chờ nhau.
+
+Chi phí ghi vào nhật ký chi phí AI với tác vụ `agent_task`, kèm trợ lý và người
+giao. Model chưa có trong bảng giá và nhà cung cấp không báo chi phí thì trần chi
+phí tính tạm theo 5 USD một triệu token vào và 25 USD một triệu token ra, để trần
+vẫn có tác dụng; nhật ký chi phí vẫn ghi 0 như các tác vụ khác.
+
+Trần chi phí của trợ lý riêng được kiểm trước mỗi lần gọi AI, tính chung cho cả
+việc và các việc con đang chạy cùng lúc: chạm trần thì lượt đó dừng, việc hỏi có
+nâng ngân sách không. Chi phí của một lần gọi chỉ biết sau khi gọi, nên mỗi lượt
+đang chạy có thể vượt trần bằng một lần gọi. Nâng ngân sách một lần là đủ cho cả
+việc: mọi trợ lý đã dừng vì chạm trần làm lại lượt vừa dừng. Việc của agent công ty
+vẫn kiểm trước mỗi lượt chạy.
+
+Người giao trả lời khi lượt vừa hỏi còn chưa kết thúc hẳn thì lượt mới chờ lượt
+đó xong rồi mới chạy (thường vài giây), để câu trả lời không bị mất. Máy chủ khởi
+động lại đúng lúc đó thì có thể chờ tới 6 phút.
+
+Xóa trợ lý thì việc đang mở của trợ lý đó dừng; việc đã xong vẫn còn.
+
+Trước khi quay lại phiên bản chưa có trang này, dừng hết việc đang mở của trợ lý
+riêng: phiên bản cũ không biết trợ lý có chủ và sẽ chạy tiếp như việc của công ty.
+
+## API
+
+Dưới `/api/v1/tenants/:id/my-assistants`, quyền `personal_assistants`. Mọi route
+chỉ trả và sửa trợ lý của người đang đăng nhập.
+
+- `GET`: `{assistants, work}`; `work` là việc đang mở của từng trợ lý.
+- `GET /options`: công cụ, nhà cung cấp, giới hạn đang áp dụng.
+- `POST`, `PUT /:assistantId`: tạo, sửa. Lỗi `invalid_agent` kèm `field`;
+  `too_many_assistants` khi đủ số trợ lý.
+- `DELETE /:assistantId`.
+- `GET /chats/:chatId`, `POST /chats/:chatId/confirm`: Zalo đang chờ xác nhận và nút
+  xác nhận; `assistant_chat_not_found` khi liên kết không phải của người đang đăng nhập.
+
+Việc của trợ lý đi qua cùng API [Giao việc](./agent-tasks.md#api) với `scope=mine`.

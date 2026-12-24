@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -32,6 +33,15 @@ type Limits struct {
 	HumanWaitHours int `json:"human_wait_hours"`
 	// BudgetUSD: default model cost cap of a tree.
 	BudgetUSD float64 `json:"budget_usd"`
+	// PersonalAgents and PersonalOpen: personal assistants one person may
+	// keep, and tasks they may have open with them at once. PersonalBudgetUSD
+	// caps the budget a person may set on one of those tasks.
+	PersonalAgents    int     `json:"personal_agents"`
+	PersonalOpen      int     `json:"personal_open"`
+	PersonalBudgetUSD float64 `json:"personal_budget_usd"`
+	// PersonalNoticesOff keeps bots from writing first to the people who give
+	// their assistants work by chat (notices.go).
+	PersonalNoticesOff bool `json:"personal_notices_off,omitempty"`
 	// EmailRouteID is the email notification route approved emails go
 	// through; empty: the first email route that can send.
 	EmailRouteID string `json:"email_route_id,omitempty"`
@@ -39,11 +49,13 @@ type Limits struct {
 
 // DefaultLimits are safe for a small team.
 func DefaultLimits() Limits {
-	return Limits{MaxDepth: 3, MaxChildren: 5, MaxTree: 20, MaxRuns: 12, RunToolCalls: 20, HumanWaitHours: 24, BudgetUSD: 2}
+	return Limits{MaxDepth: 3, MaxChildren: 5, MaxTree: 20, MaxRuns: 12, RunToolCalls: 20, HumanWaitHours: 24, BudgetUSD: 2,
+		PersonalAgents: 3, PersonalOpen: 2, PersonalBudgetUSD: 5}
 }
 
 // Upper bounds of what a tenant may set.
-var maxLimits = Limits{MaxDepth: 5, MaxChildren: 20, MaxTree: 100, MaxRuns: 50, RunToolCalls: 60, HumanWaitHours: 24 * 14, BudgetUSD: 100}
+var maxLimits = Limits{MaxDepth: 5, MaxChildren: 20, MaxTree: 100, MaxRuns: 50, RunToolCalls: 60, HumanWaitHours: 24 * 14, BudgetUSD: agents.MaxTaskBudgetUSD,
+	PersonalAgents: 20, PersonalOpen: 20, PersonalBudgetUSD: agents.MaxTaskBudgetUSD}
 
 // ErrInvalidLimits rejects limits out of bounds.
 var ErrInvalidLimits = errors.New("invalid agent task limits")
@@ -51,13 +63,14 @@ var ErrInvalidLimits = errors.New("invalid agent task limits")
 // Validate checks limits a person typed (0 = default).
 func (l Limits) Validate() error {
 	ints := [][2]int{{l.MaxDepth, maxLimits.MaxDepth}, {l.MaxChildren, maxLimits.MaxChildren}, {l.MaxTree, maxLimits.MaxTree},
-		{l.MaxRuns, maxLimits.MaxRuns}, {l.RunToolCalls, maxLimits.RunToolCalls}, {l.HumanWaitHours, maxLimits.HumanWaitHours}}
+		{l.MaxRuns, maxLimits.MaxRuns}, {l.RunToolCalls, maxLimits.RunToolCalls}, {l.HumanWaitHours, maxLimits.HumanWaitHours},
+		{l.PersonalAgents, maxLimits.PersonalAgents}, {l.PersonalOpen, maxLimits.PersonalOpen}}
 	for _, v := range ints {
 		if v[0] < 0 || v[0] > v[1] {
 			return ErrInvalidLimits
 		}
 	}
-	if l.BudgetUSD < 0 || l.BudgetUSD > maxLimits.BudgetUSD {
+	if l.BudgetUSD < 0 || l.BudgetUSD > maxLimits.BudgetUSD || l.PersonalBudgetUSD < 0 || l.PersonalBudgetUSD > maxLimits.PersonalBudgetUSD {
 		return ErrInvalidLimits
 	}
 	return nil
@@ -81,7 +94,34 @@ func (l Limits) Normalize() Limits {
 	if l.BudgetUSD <= 0 {
 		l.BudgetUSD = d.BudgetUSD
 	}
+	l.PersonalAgents = pick(l.PersonalAgents, d.PersonalAgents)
+	l.PersonalOpen = pick(l.PersonalOpen, d.PersonalOpen)
+	if l.PersonalBudgetUSD <= 0 {
+		l.PersonalBudgetUSD = d.PersonalBudgetUSD
+	}
 	return l
+}
+
+// MaxBudget is the most a person may set on a task tree of ownerUserID's
+// agents ("" = the company's).
+func (l Limits) MaxBudget(ownerUserID string) float64 {
+	if ownerUserID != "" {
+		return l.PersonalBudgetUSD
+	}
+	return maxLimits.BudgetUSD
+}
+
+// TreeBudget is the budget of a new tree given to agent: what the person
+// set, else the agent's own, else the tenant's default, within MaxBudget.
+func (l Limits) TreeBudget(agent agents.Agent, asked float64) float64 {
+	budget := asked
+	if budget <= 0 {
+		budget = agent.Options.TaskBudgetUSD
+	}
+	if budget <= 0 {
+		budget = l.BudgetUSD
+	}
+	return min(budget, l.MaxBudget(agent.OwnerUserID))
 }
 
 // HumanWait is how long a task waits for a person.

@@ -97,6 +97,8 @@ var (
 	ErrLoop         = errors.New("việc này đã được giao cho agent đó trong cùng nhánh (vòng lặp)")
 	ErrBudget       = errors.New("đã hết ngân sách chi phí của cây việc")
 	ErrAgentRefused = errors.New("agent này không nhận việc giao")
+	ErrGiven        = errors.New("việc này đã được giao")
+	ErrTooManyOpen  = errors.New("bạn đang có đủ số việc mở với trợ lý riêng: chờ một việc xong hoặc dừng bớt")
 )
 
 // Question is what a task waits for from a person.
@@ -108,6 +110,9 @@ type Question struct {
 	Action *Action    `json:"action,omitempty"`
 	At     time.Time  `json:"at"`
 	Until  *time.Time `json:"until,omitempty"`
+	// BudgetUSD and SpentUSD are the tree's, when it asks for more budget.
+	BudgetUSD float64 `json:"budget_usd,omitempty"`
+	SpentUSD  float64 `json:"spent_usd,omitempty"`
 }
 
 // Action is a tool call held until a person approves it.
@@ -120,13 +125,19 @@ type Action struct {
 
 // NewTask is a task to give.
 type NewTask struct {
-	TenantID  string
-	AgentID   string
-	Title     string
-	Goal      string
-	Expected  string
-	Inputs    json.RawMessage
-	BudgetUSD float64
+	// ID, when set, is the ID of a task for a personal assistant: giving it
+	// again returns the task that was given, with ErrGiven.
+	ID       string
+	TenantID string
+	AgentID  string
+	// OwnerUserID is the agent's owner ("" for the company's agents). A
+	// sub-task takes its parent's instead.
+	OwnerUserID string
+	Title       string
+	Goal        string
+	Expected    string
+	Inputs      json.RawMessage
+	BudgetUSD   float64
 }
 
 // Store keeps tasks in MySQL.
@@ -182,8 +193,11 @@ func (n NewTask) row(now time.Time) models.AgentTask {
 	if len(n.Inputs) > 0 && string(n.Inputs) != "null" {
 		inputs = n.Inputs
 	}
+	if n.ID == "" {
+		n.ID = uuid.NewString()
+	}
 	return models.AgentTask{
-		ID: uuid.NewString(), TenantID: n.TenantID, AgentID: n.AgentID,
+		ID: n.ID, TenantID: n.TenantID, AgentID: n.AgentID, OwnerUserID: n.OwnerUserID,
 		Title: titleOf(n.Title, n.Goal), Goal: strings.TrimSpace(n.Goal), Expected: strings.TrimSpace(n.Expected),
 		Inputs: inputs, GoalHash: goalHash(n.AgentID, n.Goal), Status: Queued, CreatedAt: now, UpdatedAt: now,
 	}
@@ -209,6 +223,9 @@ func (s Store) CreateRoot(ctx context.Context, n NewTask, userID string, limits 
 	if err := n.validate(); err != nil || userID == "" {
 		return models.AgentTask{}, ErrInvalid
 	}
+	if n.OwnerUserID != "" && n.OwnerUserID != userID {
+		return models.AgentTask{}, ErrAgentRefused
+	}
 	now := time.Now()
 	t := n.row(now)
 	t.RootID = t.ID
@@ -218,6 +235,11 @@ func (s Store) CreateRoot(ctx context.Context, n NewTask, userID string, limits 
 		t.BudgetUSD = limits.BudgetUSD
 	}
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if t.OwnerUserID != "" {
+			if err := checkPersonalOpen(tx, &t, limits.PersonalOpen); err != nil {
+				return err
+			}
+		}
 		if err := tx.Create(&t).Error; err != nil {
 			return err
 		}
@@ -227,6 +249,34 @@ func (s Store) CreateRoot(ctx context.Context, n NewTask, userID string, limits 
 		s.changed(t.TenantID)
 	}
 	return t, err
+}
+
+// checkPersonalOpen refuses a tree beyond the open ones its owner may have,
+// or already given (t is then that one). The lock on the owner's assistants
+// serializes both.
+func checkPersonalOpen(tx *gorm.DB, t *models.AgentTask, limit int) error {
+	var own []models.AIAgent
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+		Where("tenant_id = ? AND owner_user_id = ?", t.TenantID, t.OwnerUserID).Order("id").Find(&own).Error; err != nil {
+		return err
+	}
+	var given models.AgentTask
+	switch err := tx.Where("tenant_id = ? AND id = ?", t.TenantID, t.ID).Take(&given).Error; {
+	case err == nil:
+		*t = given
+		return ErrGiven
+	case !errors.Is(err, gorm.ErrRecordNotFound):
+		return err
+	}
+	var open int64
+	if err := tx.Model(&models.AgentTask{}).Where("tenant_id = ? AND owner_user_id = ? AND parent_id = '' AND status IN ?",
+		t.TenantID, t.OwnerUserID, Open).Count(&open).Error; err != nil {
+		return err
+	}
+	if open >= int64(limit) {
+		return ErrTooManyOpen
+	}
+	return nil
 }
 
 // Delegate gives part of parent's work to another agent, within limits.
@@ -286,6 +336,7 @@ func (s Store) Delegate(ctx context.Context, parentID string, n NewTask, limits 
 		child = n.row(now)
 		child.RootID, child.ParentID, child.Depth = parent.RootID, parent.ID, parent.Depth+1
 		child.AssignerKind, child.AssignerID, child.CreatedBy = AssignerAgent, parent.AgentID, parent.CreatedBy
+		child.OwnerUserID = parent.OwnerUserID
 		if err := tx.Create(&child).Error; err != nil {
 			return err
 		}
@@ -308,6 +359,25 @@ func (s Store) Get(ctx context.Context, tenantID, id string) (models.AgentTask, 
 		return t, ErrNotFound
 	}
 	return t, err
+}
+
+// NoteDataRead records on the task's tree that a run reads data which takes
+// perms to see. It comes before the read, so no answer is ever unmarked.
+func (s Store) NoteDataRead(ctx context.Context, tenantID, id string, perms []string) error {
+	t, err := s.Get(ctx, tenantID, id)
+	if err != nil {
+		return err
+	}
+	for _, perm := range perms {
+		// One statement per permission: runs of one tree may read at once.
+		err := s.DB.WithContext(ctx).Model(&models.AgentTask{}).
+			Where("tenant_id = ? AND id = ? AND FIND_IN_SET(?, data_permissions) = 0", tenantID, t.RootID, perm).
+			UpdateColumn("data_permissions", gorm.Expr("TRIM(LEADING ',' FROM CONCAT(data_permissions, ',', ?))", perm)).Error
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Tree reads every task under root, oldest first.
@@ -343,15 +413,54 @@ func (s Store) Events(ctx context.Context, tenantID string, taskIDs []string, li
 
 // Query filters the list of tasks people gave.
 type Query struct {
-	Status  string // "open", "attention", "done" or a status
+	Status string // "open", "attention", "done" or a status
+	// Scope is whose trees: the company's (zero), one person's own or
+	// everyone's own with their personal assistants.
+	Scope   Scope
 	AgentID string
 	Before  *time.Time
 	Limit   int
 }
 
+// Scope is whose task trees a list shows.
+type Scope struct {
+	// OwnerUserID: the trees this person gave their own assistants.
+	OwnerUserID string
+	// Personal: the trees of every personal assistant.
+	Personal bool
+}
+
+func (s Scope) where(db *gorm.DB) *gorm.DB {
+	if s.Personal {
+		return db.Where("owner_user_id <> ''")
+	}
+	return db.Where("owner_user_id = ?", s.OwnerUserID)
+}
+
+// Waiting lists the tasks that wait for a person, oldest first.
+func (s Store) Waiting(ctx context.Context, tenantID string, scope Scope) ([]models.AgentTask, error) {
+	var tasks []models.AgentTask
+	err := scope.where(s.DB.WithContext(ctx).Omit("result").Where("tenant_id = ? AND status = ?", tenantID, WaitingHuman)).
+		Order("updated_at, id").Limit(50).Find(&tasks).Error
+	return tasks, err
+}
+
+// OpenOf lists what a person's assistants are on now, sub-tasks too, newest
+// change first.
+func (s Store) OpenOf(ctx context.Context, tenantID, ownerUserID string) ([]models.AgentTask, error) {
+	var tasks []models.AgentTask
+	if ownerUserID == "" {
+		return tasks, nil
+	}
+	err := s.DB.WithContext(ctx).Select("id", "root_id", "agent_id", "title", "status").
+		Where("tenant_id = ? AND owner_user_id = ? AND status IN ?", tenantID, ownerUserID, Open).
+		Order("updated_at DESC, id").Limit(200).Find(&tasks).Error
+	return tasks, err
+}
+
 // ListRoots lists the tasks people gave, newest change first.
 func (s Store) ListRoots(ctx context.Context, tenantID string, q Query) ([]models.AgentTask, error) {
-	db := s.DB.WithContext(ctx).Omit("result").Where("tenant_id = ? AND parent_id = ''", tenantID)
+	db := q.Scope.where(s.DB.WithContext(ctx).Omit("result").Where("tenant_id = ? AND parent_id = ''", tenantID))
 	switch q.Status {
 	case "":
 	case "open":
@@ -381,11 +490,13 @@ func (s Store) ListRoots(ctx context.Context, tenantID string, q Query) ([]model
 
 // Ready lists tasks to run: queued, or running with a lapsed lease (the
 // worker that held it stopped). The tasks of a tenant whose AI Agents switch
-// is off wait until it is on again.
-func (s Store) Ready(ctx context.Context, now time.Time, limit int) ([]models.AgentTask, error) {
+// is off wait until it is on again. personal picks the work given to personal
+// assistants, or else the company's: neither fills the other's page.
+func (s Store) Ready(ctx context.Context, now time.Time, personal bool, limit int) ([]models.AgentTask, error) {
 	var tasks []models.AgentTask
-	err := s.DB.WithContext(ctx).Select("tenant_id", "id").
+	err := s.DB.WithContext(ctx).Select("tenant_id", "id", "owner_user_id").
 		Where("status = ? OR (status = ? AND lease_until <= ?)", Queued, Running, now).
+		Where("(owner_user_id <> '') = ?", personal).
 		Where("tenant_id IN (?)", agentswitch.Tenants(s.DB)).
 		Order("updated_at, id").Limit(limit).Find(&tasks).Error
 	return tasks, err
@@ -777,6 +888,21 @@ func (s Store) AddSpend(ctx context.Context, t models.AgentTask, usd float64) er
 func (s Store) RaiseBudget(ctx context.Context, tenantID, rootID string, usd float64) error {
 	return s.DB.WithContext(ctx).Model(&models.AgentTask{}).Where("tenant_id = ? AND id = ? AND parent_id = ''", tenantID, rootID).
 		UpdateColumn("budget_usd", usd).Error
+}
+
+// AnsweredBy reports whether message already answered the task. An answer that
+// comes from a chat message carries it as "message" in its event's data.
+func (s Store) AnsweredBy(ctx context.Context, tenantID, id, message string) (bool, error) {
+	var answers []models.AgentTaskEvent
+	if err := s.DB.WithContext(ctx).Select("data").Where("tenant_id = ? AND task_id = ? AND kind = ?", tenantID, id, EventAnswered).Find(&answers).Error; err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(answers, func(e models.AgentTaskEvent) bool {
+		var data struct {
+			Message string `json:"message"`
+		}
+		return json.Unmarshal(e.Data, &data) == nil && data.Message == message
+	}), nil
 }
 
 // Note adds an event to a task's history.

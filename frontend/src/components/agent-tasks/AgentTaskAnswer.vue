@@ -5,7 +5,7 @@
       {{ $t('at_answer_until', { time: formatTime(question.until) }) }}
     </div>
 
-    <template v-if="canEdit">
+    <template v-if="canEdit && task.can_answer !== false">
       <!-- An action the agent wants to take: run only once a person approves -->
       <div v-if="question.kind === 'approval' && task.can_decide === false" class="text-caption text-medium-emphasis mt-2" data-testid="task-approve-owner-only">
         {{ $t('at_approve_owner_only') }}
@@ -29,12 +29,15 @@
       </div>
 
       <!-- The tree spent its budget -->
+      <div v-else-if="question.kind === 'budget' && atCap" class="text-caption text-medium-emphasis mt-2" data-testid="task-budget-cap">
+        {{ $t('at_budget_cap', { usd: maxBudget }) }}
+      </div>
       <div v-else-if="question.kind === 'budget'" class="d-flex flex-wrap align-center ga-2 mt-3">
         <v-text-field
           v-model.number="budget"
           type="number"
           min="0"
-          max="100"
+          :max="maxBudget"
           step="0.5"
           prefix="$"
           :label="$t('at_answer_budget')"
@@ -44,7 +47,7 @@
           style="max-width: 180px"
           data-testid="task-answer-budget"
         />
-        <v-btn color="primary" variant="flat" :loading="busy === 'budget'" :disabled="!!busy || !(budget > 0)"
+        <v-btn color="primary" variant="flat" :loading="busy === 'budget'" :disabled="!!busy || !(budget > 0) || budget > maxBudget"
           data-testid="task-raise-budget" @click="send({ budget_usd: Number(budget) }, 'budget')">{{ $t('at_raise_budget') }}</v-btn>
       </div>
 
@@ -88,7 +91,13 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import type { AgentTask, TaskQuestion } from './types'
 
-const props = defineProps<{ tenantId: string, task: AgentTask, canEdit: boolean }>()
+const props = withDefaults(defineProps<{
+  tenantId: string
+  task: AgentTask
+  canEdit: boolean
+  // The most a person may set on a task tree here.
+  maxBudget?: number
+}>(), { maxBudget: 100 })
 const emit = defineEmits<{
   (event: 'answered', id: string): void
   (event: 'notify', text: string, color?: string): void
@@ -100,10 +109,13 @@ const reply = ref('')
 const note = ref('')
 const budget = ref(0)
 const busy = ref('')
+// What the tree has used up. A sub-task may be the one asking, and its own
+// spending is only a part of it.
+const used = computed(() => Math.max(question.value.budget_usd || props.task.budget_usd || 0, question.value.spent_usd || props.task.spent_usd))
+const atCap = computed(() => used.value >= props.maxBudget)
 
-watch(() => props.task, task => {
-  const current = task.budget_usd || 0
-  budget.value = Math.round((Math.max(current, task.spent_usd) * 2 + 1) * 100) / 100
+watch(() => [props.task, props.maxBudget] as const, () => {
+  budget.value = Math.min(Math.round((used.value * 2 + 1) * 100) / 100, props.maxBudget)
 }, { immediate: true })
 
 function formatTime(iso: string): string {
@@ -132,7 +144,7 @@ async function send(body: { text?: string, decision?: string, budget_usd?: numbe
       emit('notify', t('ag_off_error'), 'error')
       return
     }
-    emit('notify', t(status === 409 ? 'at_answer_conflict' : status === 403 ? 'at_approve_owner_only' : 'at_answer_failed'), 'error')
+    emit('notify', t(status === 409 ? 'at_answer_conflict' : data?.error === 'agent_task_restricted' ? 'at_restricted' : status === 403 ? 'at_approve_owner_only' : 'at_answer_failed'), 'error')
     if (status === 409) emit('answered', props.task.id)
   } finally {
     busy.value = ''

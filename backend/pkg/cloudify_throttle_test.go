@@ -112,7 +112,7 @@ func TestCloudifyThrottle_QueuedRequestsStillRateLimited(t *testing.T) {
 				return
 			}
 			dispatched <- time.Now()
-			gate.release(false)
+			gate.release(ctx, false)
 		}()
 	}
 	for range queued {
@@ -121,7 +121,7 @@ func TestCloudifyThrottle_QueuedRequestsStillRateLimited(t *testing.T) {
 	// Long enough for all waiters to receive a token if they take one
 	// before they wait for the occupied slot.
 	time.Sleep(550 * time.Millisecond)
-	gate.release(false)
+	gate.release(ctx, false)
 
 	var first, last time.Time
 	for i := range queued {
@@ -220,14 +220,14 @@ func TestCloudifyThrottle_BusyAnswerPausesEveryone(t *testing.T) {
 	if err := gate.acquire(ctx, "other.example", false); err != nil {
 		t.Fatal(err)
 	}
-	gate.release(false)
+	gate.release(ctx, false)
 	if waited := time.Since(now); waited > 100*time.Millisecond {
 		t.Fatalf("a pause for one host must not hold another host, waited %s", waited)
 	}
 	if err := gate.acquire(ctx, "erp.example", false); err != nil {
 		t.Fatal(err)
 	}
-	gate.release(false)
+	gate.release(ctx, false)
 	if waited := time.Since(now); waited < 120*time.Millisecond {
 		t.Fatalf("expected callers to wait out the pause, waited %s", waited)
 	}
@@ -235,7 +235,7 @@ func TestCloudifyThrottle_BusyAnswerPausesEveryone(t *testing.T) {
 	defer cancelShort()
 	gate.busy("erp.example", time.Second)
 	if err := gate.acquire(short, "erp.example", false); err == nil {
-		gate.release(false)
+		gate.release(ctx, false)
 		t.Fatal("a caller whose deadline ends inside the pause must give up")
 	}
 }
@@ -328,8 +328,63 @@ func TestCloudifyThrottle_SlowGatewayDoesNotPause(t *testing.T) {
 	if err := gate.acquire(ctx, "erp.example", false); err != nil {
 		t.Fatal(err)
 	}
-	gate.release(false)
+	gate.release(ctx, false)
 	if waited := time.Since(start); waited > 100*time.Millisecond {
 		t.Fatalf("one slow request must not pause other calls, waited %s", waited)
+	}
+}
+
+// Background reports have a lane of their own: they take turns, they leave
+// the heavy lane as it is, even with one slot, and they give theirs back.
+func TestCloudifyThrottle_BackgroundReportsTakeNoHeavySlot(t *testing.T) {
+	gate := newCloudifyThrottle(1000, 1000, 2, 1)
+	entered := make(chan struct{}, 8)
+	finish := make(chan struct{})
+	var status atomic.Int32
+	status.Store(200)
+	client := &http.Client{Transport: &cloudifyRoundTripper{gate: gate, base: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if CloudifyBackground(r.Context()) {
+			entered <- struct{}{}
+			select {
+			case <-finish:
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		}
+		return textResponse(int(status.Load()), `{"data":[]}`), nil
+	})}}
+	report := func(ctx context.Context, wait time.Duration) error {
+		ctx, cancel := context.WithTimeout(ctx, wait)
+		defer cancel()
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://erp.example/rest_api/private/th_cong_no_phai_thu/search", strings.NewReader(`{}`))
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		return resp.Body.Close()
+	}
+	chat, task := context.Background(), WithCloudifyBackground(context.Background())
+	first := make(chan error, 1)
+	go func() { first <- report(task, 10*time.Second) }()
+	<-entered
+	if err := report(chat, 2*time.Second); err != nil {
+		t.Fatalf("a chat's report waited for a task's: %v", err)
+	}
+	if err := report(task, 50*time.Millisecond); err == nil || len(entered) != 0 {
+		t.Fatalf("a second background report ran beside the first: %v", err)
+	}
+	close(finish)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	// Free again after an answer, a request that gave up and a failed one.
+	status.Store(500)
+	for i := 0; i < 3; i++ {
+		if err := report(task, 2*time.Second); err != nil {
+			t.Fatalf("background report %d: %v", i, err)
+		}
+	}
+	if len(gate.background) != 0 || len(gate.heavy) != 0 {
+		t.Fatalf("slots still held: background %d, heavy %d", len(gate.background), len(gate.heavy))
 	}
 }

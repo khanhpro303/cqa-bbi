@@ -24,6 +24,22 @@ func (r AIResponse) UsageCostUSD() float64 {
 	return CalculateCostUSD(r.Provider, r.Model, r.InputTokens, r.OutputTokens)
 }
 
+// unpricedRates stand in for a model without a known price when a cost cap has
+// to hold: about what a large model costs.
+var unpricedRates = tokenRates{5.00, 25.00}
+
+// BudgetCostUSD is UsageCostUSD for holding a cost cap: tokens whose price is
+// unknown count at unpricedRates, not as free, so that the cap still ends the
+// work. Cost logs keep UsageCostUSD.
+func (r AIResponse) BudgetCostUSD() float64 {
+	if r.ReportedCostUSD == nil || *r.ReportedCostUSD < 0 {
+		if _, priced := lookupTokenRates(r.Provider, r.Model); !priced {
+			return (float64(r.InputTokens)*unpricedRates.input + float64(r.OutputTokens)*unpricedRates.output) / 1_000_000
+		}
+	}
+	return r.UsageCostUSD()
+}
+
 // BatchItem represents one conversation in a batch request.
 type BatchItem struct {
 	ConversationID string
