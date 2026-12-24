@@ -26,6 +26,9 @@ type AgentTaskNotice struct {
 	NextAt *time.Time `gorm:"type:datetime(3)"`
 	Tries  int        `gorm:"not null;default:0"`
 	// SentAt is when the person got it, or may have.
-	SentAt    *time.Time `gorm:"type:datetime(3);index:idx_agent_task_notice_chat,priority:2"`
+	SentAt *time.Time `gorm:"type:datetime(3);index:idx_agent_task_notice_chat,priority:2"`
+	// Note is what the task's page says became of it, since ClosedAt.
+	Note      string     `gorm:"type:varchar(255);not null;default:''"`
+	ClosedAt  *time.Time `gorm:"type:datetime(3)"`
 	CreatedAt time.Time  `gorm:"type:datetime(3);not null"`
 }

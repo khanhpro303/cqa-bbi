@@ -501,3 +501,40 @@ func TestAssistantsInChatFollowDataRightsMySQL(t *testing.T) {
 	f.refused(t, "user-2", "m3", agents.ToolMyAssistants, map[string]any{"task_id": id}, "data_restricted")
 	f.refused(t, "user-2", "m3", agents.ToolMyAssistantWork, map[string]any{"action": "answer", "task_id": id, "text": "ừ"}, "data_restricted")
 }
+
+// The page shows what became of the bot's messages between the steps of the
+// work, though the work's own history does not have it.
+func TestPageShowsTheMessagesAboutWorkMySQL(t *testing.T) {
+	f := newChatFixture(t)
+	f.ok(t, "user-1", "m1", agents.ToolSaveMyAssistant, map[string]any{"name": "Kho", "instructions": "Đếm kho."})
+	id := f.ok(t, "user-1", "m2", agents.ToolMyAssistantWork, map[string]any{"action": "give", "assistant": "Kho", "goal": "Đếm kho"})["task"].(map[string]any)["task_id"].(string)
+	f.waits(t, id, agenttask.Question{Kind: agenttask.AskQuestion, Text: "Kho nào?"})
+	task, err := AgentTaskStore().Get(t.Context(), f.tenant, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(time.Second)
+	if err := db.DB.Create(&models.AgentTaskNotice{TaskID: id, Runs: task.Runs, Status: task.Status, TenantID: f.tenant, ChatID: "chat", SentAt: &at, Note: "Đã nhắn Zalo cho người giao.", ClosedAt: &at, CreatedAt: at}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := AgentTaskStore().Note(t.Context(), task, agenttask.EventAnswered, agenttask.UserActor("user-1"), "Kho Quận 7", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DB.Model(&models.AgentTaskEvent{}).Where("task_id = ? AND kind = ?", id, agenttask.EventAnswered).UpdateColumn("at", at.Add(time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	var tree struct {
+		Events []agentTaskEventView `json:"events"`
+	}
+	_, body := f.as("user-1", "member", personalGrant, http.MethodGet, "/agent-tasks/"+id, nil)
+	if err := json.Unmarshal([]byte(body), &tree); err != nil {
+		t.Fatal(err)
+	}
+	kinds := make([]string, len(tree.Events))
+	for i, e := range tree.Events {
+		kinds[i] = e.Kind
+	}
+	if n := len(kinds); n < 3 || kinds[n-2] != "notified" || kinds[n-1] != agenttask.EventAnswered || tree.Events[n-2].Text == "" {
+		t.Errorf("the page lists %v: %s", kinds, body)
+	}
+}

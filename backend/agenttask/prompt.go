@@ -82,8 +82,6 @@ func eventLabel(kind string) string {
 		return "Đã tạo file"
 	case EventActionResult:
 		return "Kết quả thao tác đã duyệt"
-	case EventNotified:
-		return "Bot nhắn người giao việc"
 	default:
 		return kind
 	}

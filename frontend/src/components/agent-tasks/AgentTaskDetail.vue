@@ -95,7 +95,7 @@
       <v-divider v-if="!root.restricted" />
       <div v-if="!root.restricted" class="pa-3">
         <div class="text-overline text-medium-emphasis px-1">{{ $t('at_history') }}</div>
-        <div v-for="event in tree.events" :key="event.id" class="atd-event" :data-testid="`task-event-${event.kind}`">
+        <div v-for="event in tree.events" :key="event.id || event.task_id + event.at" class="atd-event" :data-testid="`task-event-${event.kind}`">
           <v-icon size="16" class="mt-1" :color="eventColor(event.kind)">{{ eventIcon(event.kind) }}</v-icon>
           <div class="flex-grow-1 min-w-0">
             <div class="text-caption text-medium-emphasis">

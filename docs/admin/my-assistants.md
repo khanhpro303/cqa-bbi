@@ -122,12 +122,15 @@ xong, không làm được hoặc hết hạn chờ.
   chưa: Zalo cá nhân thử lại được vì gateway nhận ra tin trùng; OA không thử lại, để
   người nhận không bị nhắn hai lần. Riêng khi máy chủ dừng đúng lúc đang gửi qua OA
   thì người nhận có thể thấy hai tin giống nhau.
-- Lịch sử việc ghi lại đã nhắn hay lý do không nhắn được. Việc và kết quả luôn xem
-  được trên trang, hoặc hỏi bot.
+- Trang của việc hiện đã nhắn hay lý do không nhắn được, xen giữa lịch sử việc. Dòng
+  này lưu riêng, trợ lý không đọc nó khi chạy. Việc và kết quả luôn xem được trên
+  trang, hoặc hỏi bot.
 - Tin đợi khi đoạn chat còn **đơn nháp chờ xác nhận**, hoặc người giao còn **câu hỏi
   của Sales agent chưa trả lời**, để một chữ "ok" không bị hiểu nhầm là duyệt đơn hay
   duyệt giá. Tin gửi ngay khi việc đó xong hoặc hết hạn. Câu hỏi của Sales agent đến
-  sau khi trợ lý đã nhắn hỏi thì kèm mã, và câu trả lời phải có mã đó.
+  khi trợ lý còn chờ trả lời, hoặc trong 12 giờ sau một tin của trợ lý, thì kèm mã và
+  câu trả lời phải có mã đó. Người không có tin nào của trợ lý thì trả lời Sales agent
+  như trước.
 - Trả lời tin bot nhắn thì không cần gõ từ khóa mở phiên, dù phiên chat đã đóng: suốt
   lúc trợ lý còn chờ trả lời, và trong thời gian một phiên sau tin báo xong. Người
   giao gõ từ khóa kết thúc thì bot thôi nghe, cho tới khi có tin nhắn mới.

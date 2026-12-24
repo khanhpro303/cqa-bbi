@@ -1,6 +1,7 @@
 package agenttask
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -254,8 +255,14 @@ func TestChatWorkOwesNoticesMySQL(t *testing.T) {
 	if wrote(grant, time.Hour) {
 		t.Error("the chat opens again after the goodbye")
 	}
+	// The page says what became of the messages; the history the assistants
+	// read when they run does not.
+	notes, err := f.store.NoticeNotes(t.Context(), f.tenant, []string{root.ID})
+	if err != nil || len(notes) == 0 || notes[len(notes)-1].Note != "Đã nhắn" || notes[len(notes)-1].ClosedAt == nil {
+		t.Errorf("notes = %+v, %v", notes, err)
+	}
 	events, err := f.store.Events(t.Context(), f.tenant, []string{root.ID}, 0)
-	if err != nil || events[len(events)-1].Kind != EventNotified {
+	if err != nil || slices.ContainsFunc(events, func(e models.AgentTaskEvent) bool { return strings.Contains(e.Text, "Đã nhắn") }) {
 		t.Errorf("history = %+v, %v", events, err)
 	}
 

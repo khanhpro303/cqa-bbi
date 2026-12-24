@@ -111,14 +111,18 @@ func (f noticeChat) pass(t *testing.T) (models.AgentTaskNotice, []sentNotice) {
 	return notice, *f.sent
 }
 
-// history is the last line the task's history has of its messages.
-func (f noticeChat) history(t *testing.T) string {
+// noted is what the task's page says last of its messages; none of it is in
+// the history the assistants read.
+func (f noticeChat) noted(t *testing.T) string {
 	t.Helper()
-	var line models.AgentTaskEvent
-	if err := f.db.Where("task_id = ? AND kind = ?", f.task.ID, agenttask.EventNotified).Order("id DESC").Limit(1).Find(&line).Error; err != nil {
+	notes, err := f.store.NoticeNotes(t.Context(), f.tenant, []string{f.task.ID})
+	if err != nil {
 		t.Fatal(err)
 	}
-	return line.Text
+	if len(notes) == 0 {
+		return ""
+	}
+	return notes[len(notes)-1].Note
 }
 
 // due makes the message due now, as after a wait.
@@ -310,7 +314,7 @@ func TestSalesQuestionLeavesTheAssistantItsAnswerMySQL(t *testing.T) {
 		t.Fatalf("sent %+v", sent)
 	}
 	question := models.SalesMissionQuestion{ID: pkg.NewUUID(), TenantID: f.tenant, MissionID: pkg.NewUUID(), Code: "NV4K7Q", OwnerUserID: f.staff,
-		Status: salesmissions.QuestionPending, Question: "Giảm được không?", AskedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}
+		NeedsCode: true, Status: salesmissions.QuestionPending, Question: "Giảm được không?", AskedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}
 	if err := f.db.Create(&question).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -338,8 +342,9 @@ func TestSalesQuestionLeavesTheAssistantItsAnswerMySQL(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if r := salesmissions.HandleManagerReply(t.Context(), f.tenant, f.staff, "giảm 5%"); !r.Handled {
-		t.Error("alone again, the sales question must take the answer as before")
+	// What they write now may still be for the assistant.
+	if r := salesmissions.HandleManagerReply(t.Context(), f.tenant, f.staff, "ok"); !r.Handled || !strings.Contains(r.Ack, "Nhắn lại kèm mã") {
+		t.Errorf("an ok after the assistant had its answer = %+v", r)
 	}
 }
 
@@ -406,6 +411,12 @@ func TestAgentTaskNoticeStaysQuietMySQL(t *testing.T) {
 		"data they may not see": func(_ *testing.T, f noticeChat) error {
 			return f.store.NoteDataRead(t.Context(), f.tenant, f.task.ID, []string{models.PermMessages})
 		},
+		"bot off": func(_ *testing.T, f noticeChat) error {
+			return f.db.Model(&models.Channel{}).Where("id = ?", f.channel.ID).Update("auto_reply_enabled", false).Error
+		},
+		"too late to answer": func(_ *testing.T, f noticeChat) error {
+			return f.db.Model(&models.AgentTask{}).Where("id = ?", f.task.ID).Update("wait_until", time.Now().Add(-time.Second)).Error
+		},
 		"channel off": func(_ *testing.T, f noticeChat) error {
 			return f.db.Model(&models.Channel{}).Where("id = ?", f.channel.ID).Update("is_active", false).Error
 		},
@@ -419,12 +430,12 @@ func TestAgentTaskNoticeStaysQuietMySQL(t *testing.T) {
 			if notice, sent := f.pass(t); len(sent) != 0 || notice.NextAt != nil || notice.SentAt != nil {
 				t.Errorf("sent %+v, notice %+v", sent, notice)
 			}
-			if line := f.history(t); (line == "") != (name == "turned off") {
-				t.Errorf("history says %q", line)
+			if note := f.noted(t); (note == "") != (name == "turned off" || name == "too late to answer") {
+				t.Errorf("the page says %q", note)
 			}
 		})
-		if name == "channel off" {
-			continue // an OA that is off gets no new token, so nothing can go out again
+		if name == "channel off" || name == "bot off" {
+			continue // the OA's row is locked while it gets a new token
 		}
 		// The same while the message waits for the OA's new token: it does not
 		// go out again, and the next try closes it.

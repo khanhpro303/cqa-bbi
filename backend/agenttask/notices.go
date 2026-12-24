@@ -28,9 +28,6 @@ import (
 // tasks as they are, and each message has a row of its own
 // (models.AgentTaskNotice). Package workers sends them.
 
-// EventNotified is the line a message leaves in the task's history.
-const EventNotified = "notified"
-
 const (
 	// noticeRetry is how long a try may take before the next one.
 	noticeRetry = 5 * time.Minute
@@ -68,8 +65,8 @@ func (s Store) DueNotices(ctx context.Context, now time.Time, limit int) ([]Noti
 }
 
 // WriteTo is the channel whose bot can write first to chat now, to exactly the
-// account the person confirmed; false when it cannot: an Internbot channel, or
-// an account that is no longer theirs.
+// account the person confirmed; false when it cannot: an Internbot channel, one
+// whose bot is off, or an account that is no longer theirs.
 func WriteTo(ctx context.Context, chat agents.PersonalChat) (models.Channel, bool, error) {
 	target, err := casework.ResolveManagedWorkDeliveryTarget(ctx, chat.TenantID, chat.ChannelID, chat.UserID)
 	var channel models.Channel
@@ -82,10 +79,11 @@ func WriteTo(ctx context.Context, chat agents.PersonalChat) (models.Channel, boo
 	if errors.Is(err, casework.ErrManagedRecipient) || errors.Is(err, casework.ErrManagedForbidden) {
 		return channel, false, nil
 	}
-	return channel, err == nil, err
+	// A bot that answers nobody would ask, and drop what they answer.
+	return channel, err == nil && (channel.AutoReplyEnabled || channel.PersonalZaloAutoReplyEnabled), err
 }
 
-// NoticeOver is why a notice does not go out (any more), as the task's history
+// NoticeOver is why a notice does not go out (any more), as the task's page
 // says it; empty when there is nothing to say.
 type NoticeOver string
 
@@ -109,6 +107,9 @@ func (s Store) Target(ctx context.Context, n Notice) (NoticeTarget, error) {
 		return to, NoticeOver("")
 	} else if err != nil {
 		return to, err
+	}
+	if to.Task.Status == WaitingHuman && to.Task.WaitUntil != nil && !time.Now().Before(*to.Task.WaitUntil) {
+		return to, NoticeOver("") // too late to answer: the work ends, which is the next news
 	}
 	if asked, err := s.askedToRaise(ctx, n, to.Task); err != nil {
 		return to, err
@@ -192,25 +193,31 @@ func (s Store) notice(ctx context.Context, n Notice) *gorm.DB {
 // LastNoticeTry reports whether the try n was taken for is the last.
 func LastNoticeTry(n Notice) bool { return n.Tries >= noticeTries }
 
-// CloseNotice ends the tries at n: it went out (sent), or it will not. note,
-// when set, goes into the task's history. After the end there is no more news.
+// CloseNotice ends the tries at n: it went out (sent), or it will not. note is
+// what the task's page says of it, when set (NoticeNotes). After the end there
+// is no more news.
 func (s Store) CloseNotice(ctx context.Context, n Notice, sent bool, note string) error {
-	set := map[string]any{"next_at": nil}
+	now := time.Now()
+	set := map[string]any{"next_at": nil, "note": note, "closed_at": now}
 	if sent {
-		set["sent_at"] = time.Now()
+		set["sent_at"] = now
 	}
 	if err := s.notice(ctx, n).Updates(set).Error; err != nil {
 		return err
 	}
-	if n.Status != WaitingHuman {
-		if err := s.EndReport(ctx, n.RootID); err != nil {
-			return err
-		}
-	}
-	if note == "" {
+	if n.Status == WaitingHuman {
 		return nil
 	}
-	return s.Note(ctx, models.AgentTask{ID: n.TaskID, TenantID: n.TenantID}, EventNotified, systemActor, note, nil)
+	return s.EndReport(ctx, n.RootID)
+}
+
+// NoticeNotes lists what became of the messages about the tasks ids, oldest
+// first. The page shows it with the tasks' history; it is no part of that
+// history, which the assistants read when they run.
+func (s Store) NoticeNotes(ctx context.Context, tenantID string, ids []string) ([]models.AgentTaskNotice, error) {
+	var notes []models.AgentTaskNotice
+	err := s.DB.WithContext(ctx).Where("tenant_id = ? AND task_id IN ? AND note <> ''", tenantID, ids).Order("closed_at").Find(&notes).Error
+	return notes, err
 }
 
 // EndReport stops the news of a work.
@@ -283,6 +290,20 @@ func WroteHere(ctx context.Context, grant *engine.AssistantsGrant, while time.Du
 		log.Printf("[my-assistants] chat %s: read its notices: %v", grant.ChatID, err)
 	}
 	return n > 0
+}
+
+// MayAnswerByChat reports whether what userID says to a bot may be about their
+// assistants: a message of theirs is on its way, asks something that is still
+// open, or reached the person within the last while.
+func MayAnswerByChat(ctx context.Context, tenantID, userID string, while time.Duration) (bool, error) {
+	var n int64
+	err := db.DB.WithContext(ctx).Table("assistant_chats AS c").
+		Joins("JOIN agent_task_notices n ON n.chat_id = c.id").
+		Joins("LEFT JOIN agent_tasks t ON t.id = n.task_id AND t.runs = n.runs AND t.status = n.status").
+		Where("c.tenant_id = ? AND c.user_id = ?", tenantID, userID).
+		Where("n.next_at IS NOT NULL OR n.sent_at > ? OR (n.sent_at IS NOT NULL AND t.status = ?)", time.Now().Add(-while), WaitingHuman).
+		Count(&n).Error
+	return n > 0, err
 }
 
 // AsksByChat reports whether a bot wrote a question of an assistant to userID

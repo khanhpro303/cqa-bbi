@@ -195,6 +195,9 @@ type SalesMissionQuestion struct {
 	// Sandbox: asked in the sales test console; never delivered, and real
 	// replies of the person in charge never answer it.
 	Sandbox bool `gorm:"not null;default:false" json:"sandbox"`
+	// NeedsCode: only an answer with the code counts. The person had a message
+	// of their own assistants, which an "ok" without it may be about.
+	NeedsCode bool `gorm:"not null;default:false" json:"-"`
 	// SentVia says how the question reached the person: oa_dm,
 	// personal_zalo, group, console or "" (not delivered).
 	SentVia string `gorm:"type:varchar(16);not null;default:''" json:"sent_via"`

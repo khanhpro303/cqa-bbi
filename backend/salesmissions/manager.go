@@ -9,6 +9,7 @@ import (
 	"log"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -271,10 +272,18 @@ func deliverQuestion(ctx context.Context, m models.SalesMission, q models.SalesM
 	conn(ctx).Model(&models.SalesMissionQuestion{}).
 		Where("tenant_id = ? AND owner_user_id = ? AND status = ? AND expires_at > ? AND sandbox = ?", m.TenantID, q.OwnerUserID, QuestionPending, now(), false).
 		Count(&waiting)
-	several := waiting > 1
-	if !several {
-		// An assistant of theirs waits for an answer as well.
-		several, _ = agenttask.AsksByChat(ctx, m.TenantID, q.OwnerUserID)
+	// Read while this question waits, which holds the assistants' next message.
+	needsCode, err := agenttask.MayAnswerByChat(ctx, m.TenantID, q.OwnerUserID, assistantNews)
+	if err != nil {
+		log.Printf("[sales-missions] mission %s: read the assistants' messages, so the answer needs the code: %v", m.ID, err)
+		needsCode = true
+	}
+	if needsCode {
+		if err := conn(ctx).Model(&models.SalesMissionQuestion{}).Where("id = ?", q.ID).Update("needs_code", true).Error; err != nil {
+			// Asked all the same, an "ok" to an assistant could allow a price.
+			log.Printf("[sales-missions] mission %s: question to person in charge not asked: %v", m.ID, err)
+			return ""
+		}
 	}
 	loc := tenantLocation(m.TenantID)
 	vars := map[string]string{
@@ -282,7 +291,7 @@ func deliverQuestion(ctx context.Context, m models.SalesMission, q models.SalesM
 		"gia_dang_chao": orderactions.FormatVND(currentOffer(m)), "gia_hoi": orderactions.FormatVND(q.Price),
 		"cau_hoi": oneLine(q.Question), "het_han": q.ExpiresAt.In(loc).Format("15:04 02/01"),
 	}
-	show := map[string]bool{"neu_gia": q.Price > 0, "neu_khong_gia": q.Price <= 0, "neu_nhieu": several}
+	show := map[string]bool{"neu_gia": q.Price > 0, "neu_khong_gia": q.Price <= 0, "neu_nhieu": waiting > 1 || needsCode}
 	template := engine.PromptSalesMissionQuestion
 	if q.Kind == KindOpening {
 		template = engine.PromptSalesOpeningQuestion
@@ -435,6 +444,10 @@ func ExpectsReply(ctx context.Context, tenantID, userID string) (bool, error) {
 	return len(waiting) > 0, err
 }
 
+// assistantNews is how long after a message of their own assistants an answer
+// of the person in charge may still be about that.
+const assistantNews = 12 * time.Hour
+
 // notRecorded asks for an answer again that could not be kept.
 const notRecorded = "Chưa ghi được chỉ thị, anh/chị nhắn lại giúp em."
 
@@ -442,7 +455,8 @@ var codeInText = regexp.MustCompile(`(?i)\bNV[A-Z0-9]{4}\b`)
 
 // HandleManagerReply treats a message from the employee userID as the answer
 // to their waiting question, when they have one: with one question waiting
-// any message answers it; with several the message must carry the code.
+// any message answers it; with several, or with one that says so (NeedsCode),
+// the message must carry the code.
 func HandleManagerReply(ctx context.Context, tenantID, userID, text string) ManagerReply {
 	text = strings.TrimSpace(text)
 	if userID == "" || text == "" || conn(ctx) == nil {
@@ -462,16 +476,18 @@ func HandleManagerReply(ctx context.Context, tenantID, userID, text string) Mana
 		text = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(codeInText.ReplaceAllString(text, "")), ":,.-"))
 	}
 	if picked == nil {
-		// Their own assistant asked them something too, after which the
-		// questions here told them to put the code (deliverQuestion).
-		asked, err := agenttask.AsksByChat(ctx, tenantID, userID)
-		if err != nil {
-			return ManagerReply{Handled: true, Ack: notRecorded}
+		needsCode := slices.ContainsFunc(waiting, func(q models.SalesMissionQuestion) bool { return q.NeedsCode })
+		if needsCode {
+			// Maybe what their own assistant asked them.
+			asked, err := agenttask.AsksByChat(ctx, tenantID, userID)
+			if err != nil {
+				return ManagerReply{Handled: true, Ack: notRecorded}
+			}
+			if asked {
+				return ManagerReply{}
+			}
 		}
-		if asked {
-			return ManagerReply{}
-		}
-		if len(waiting) > 1 {
+		if len(waiting) > 1 || needsCode {
 			codes := make([]string, 0, len(waiting))
 			for _, q := range waiting {
 				codes = append(codes, q.Code)
