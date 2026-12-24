@@ -61,7 +61,7 @@ func fileError(format string, args ...any) error {
 
 // fileName keeps a safe name with the format's extension.
 func fileName(name, format string) string {
-	name = strings.TrimSpace(unsafeName.ReplaceAllString(name, " "))
+	name = strings.TrimSpace(unsafeName.ReplaceAllString(strings.ToValidUTF8(name, " "), " "))
 	name = strings.TrimSuffix(name, path.Ext(name))
 	if name == "" {
 		name = "ket-qua"

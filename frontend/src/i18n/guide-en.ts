@@ -42,6 +42,7 @@ export default {
   guide_about_jobs: 'Scheduled AI work, such as scoring chats',
   guide_about_ops_reports: 'How each day went',
   guide_about_sales_missions: 'Have the bot sell a lot to a customer',
+  guide_about_my_assistants: 'AI assistants of your own',
   guide_about_agent_memory: 'What you asked the AI to remember',
 
   guide_menu_title: 'This is your menu',
@@ -96,6 +97,8 @@ export default {
   guide_reports_text: 'Pick a date to read how that day went.',
   guide_missions_title: 'Have the bot sell',
   guide_missions_text: 'Each mission is one lot for one customer. The bot offers, negotiates and never reveals the floor price.',
+  guide_assistants_title: 'Give your assistants work',
+  guide_assistants_text: 'Create an assistant, tell it how to work, then give it a task. You can send PDF, Word, Excel or CSV files for it to read. It remembers past tasks and what you answered.',
   guide_memory_title: 'Tell the AI what to remember',
   guide_memory_text: 'Write what the AI should remember when it works with you, such as that you like short reports.',
   guide_replay_title: 'That is all',

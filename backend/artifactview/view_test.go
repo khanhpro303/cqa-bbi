@@ -7,12 +7,20 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"unicode/utf16"
 
+	"github.com/vietbui/chat-quality-agent/sandbox"
 	"github.com/xuri/excelize/v2"
 )
+
+// PreviewFile works in children of this test binary.
+func TestMain(m *testing.M) {
+	sandbox.Serve()
+	os.Exit(m.Run())
+}
 
 func TestKindOf(t *testing.T) {
 	for _, c := range []struct{ name, typ, want string }{
@@ -206,6 +214,37 @@ func TestPreviewRefusesAnArchiveWithFalseSizes(t *testing.T) {
 	}
 }
 
+// A workbook keeps a text once however many cells show it: a small file whose
+// table is far larger than the file.
+func TestPreviewXLSXBoundsTheTextItRepeats(t *testing.T) {
+	f := excelize.NewFile()
+	row := make([]any, MaxColumns)
+	for i := range row {
+		row[i] = strings.Repeat("a", maxCellRunes)
+	}
+	const rows = 300
+	for n := 1; n <= rows; n++ {
+		_ = f.SetSheetRow("Sheet1", fmt.Sprintf("A%d", n), &row)
+	}
+	buf, err := f.WriteToBuffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := Preview("lap.xlsx", "", buf.Bytes())
+	if v.Kind != KindTable || !v.Truncated || v.Tables[0].TotalRows != rows-1 {
+		t.Fatalf("kind %s, truncated %v", v.Kind, v.Truncated)
+	}
+	size := 0
+	for _, r := range v.Tables[0].Rows {
+		for _, c := range r {
+			size += len(c)
+		}
+	}
+	if size < maxTableBytes/2 || size > maxTableBytes+MaxColumns*maxCellRunes {
+		t.Fatalf("a file of %d bytes shows %d bytes of text", buf.Len(), size)
+	}
+}
+
 func TestPreviewXLSXKeepsWideRowsWithinTheColumnCut(t *testing.T) {
 	f := excelize.NewFile()
 	row := make([]any, MaxColumns+40)
@@ -221,6 +260,33 @@ func TestPreviewXLSXKeepsWideRowsWithinTheColumnCut(t *testing.T) {
 	v := Preview("rong.xlsx", "", buf.Bytes())
 	if v.Kind != KindTable || !v.Truncated || len(v.Tables[0].Columns) != MaxColumns || len(v.Tables[0].Rows[0]) != MaxColumns {
 		t.Fatalf("view = %+v", v)
+	}
+}
+
+// A few kilobytes that would take gigabytes are a download, and the next file
+// is shown as ever.
+func TestPreviewFileEndsHostileFiles(t *testing.T) {
+	nested := strings.Repeat("[", 9000) + strings.TrimSuffix(strings.Repeat("1,", 60000), ",") + strings.Repeat("]", 9000)
+	f := excelize.NewFile()
+	row := make([]any, 16384)
+	for i := range row {
+		row[i] = strings.Repeat("a", 32767)
+	}
+	if err := f.SetSheetRow("Sheet1", "A1", &row); err != nil {
+		t.Fatal(err)
+	}
+	wide, err := f.WriteToBuffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"a.json": []byte(nested), "a.xlsx": wide.Bytes()} {
+		if v, err := PreviewFile(t.Context(), name, "", int64(len(data)), bytes.NewReader(data)); err != nil || v.Kind != KindBinary || v.Size != len(data) {
+			t.Errorf("%s of %d bytes = %s, %v", name, len(data), v.Kind, err)
+		}
+	}
+	v, err := PreviewFile(t.Context(), "a.csv", "", 8, strings.NewReader("A,B\n1,2\n"))
+	if err != nil || v.Kind != KindTable || v.Tables[0].Rows[0][1] != "2" {
+		t.Errorf("the next file = %+v, %v", v, err)
 	}
 }
 

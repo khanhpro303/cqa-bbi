@@ -533,4 +533,46 @@ describe('internal work staff settings', () => {
     await (wrapper.vm as any).save()
     expect(mocks.put).toHaveBeenCalledWith('/tenants/t1/managed-internal-work/staff/manager-1', expect.objectContaining({ job_title: 'Trưởng nhóm', assignee_user_ids: ['mia', 'chau'] }))
   })
+
+  describe('department', () => {
+    const user = { user_id: 'mia', name: 'Mia' }
+    const open = async (data: object) => {
+      mocks.get.mockResolvedValueOnce({ data })
+      const wrapper = shallowMount(InternalWorkStaffDialog, { props: { modelValue: true, tenantId: 't1', user, users: [user] }, global: { renderStubDefaultSlot: true } })
+      await flushPromises()
+      return { form: () => (wrapper.vm as any).form, select: wrapper.find('[data-testid="staff-department"]'), text: wrapper.find('[data-testid="staff-department-text"]'), wrapper }
+    }
+    const departments = ['Sales', 'Kho vận & Bảo hành']
+
+    it('is chosen from the list of the Drive folder', async () => {
+      const { form, select, text, wrapper } = await open({ department: 'Kho vận & Bảo hành', departments })
+      expect(select.exists()).toBe(true)
+      expect(text.exists()).toBe(false)
+      expect(form().department).toBe('Kho vận & Bảo hành')
+      expect((wrapper.vm as any).unlisted).toBe(false)
+    })
+
+    it.each(['Maketing', 'Sales\uFEFF', 'sales'])('keeps a stored department that is not in the list, and says so: %j', async (department) => {
+      const { form, wrapper } = await open({ department, departments })
+      expect((wrapper.vm as any).unlisted).toBe(true)
+      mocks.put.mockResolvedValueOnce({ data: {} })
+      await (wrapper.vm as any).save()
+      expect(mocks.put).toHaveBeenLastCalledWith('/tenants/t1/managed-internal-work/staff/mia', expect.objectContaining({ department }))
+      form().department = 'Sales'
+      expect((wrapper.vm as any).unlisted).toBe(false)
+    })
+
+    it('stays empty until someone chooses', async () => {
+      const { form, wrapper } = await open({ department: '', departments })
+      expect(form().department).toBeNull()
+      expect((wrapper.vm as any).unlisted).toBe(false)
+    })
+
+    it('is typed when there is no list', async () => {
+      const { form, select, text } = await open({ department: 'CSKH', departments: [] })
+      expect(select.exists()).toBe(false)
+      expect(text.exists()).toBe(true)
+      expect(form().department).toBe('CSKH')
+    })
+  })
 })

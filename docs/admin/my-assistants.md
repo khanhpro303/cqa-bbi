@@ -47,6 +47,42 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
   sách agent của công ty.
 - Xóa một người khỏi công ty thì xóa luôn các trợ lý của người đó và dừng việc đang mở.
 
+## Gửi file cho trợ lý
+
+Bấm **Đính kèm file** trong hộp giao việc. Trợ lý đọc file bằng công cụ `read_file`, có sẵn
+trong mọi việc của trợ lý riêng, không cần tick.
+
+| | |
+| --- | --- |
+| Loại file gửi được | PDF, Word (`.docx`), Excel (`.xlsx`), CSV, TXT, MD |
+| Giới hạn | 5 file một việc, 5 MB một file, tổng 11 MB |
+| Trợ lý đọc được | File gửi kèm và file các trợ lý tạo trong cùng việc, kể cả báo cáo HTML; file của [việc cũ](#trợ-lý-nhớ-gì) do chính nó làm |
+| Chưa đọc được | Bản scan, ảnh, file có mật khẩu, `.doc` và `.xls` đời cũ. Trang scan nằm giữa PDF có chữ được ghi rõ là không có chữ |
+| Chỉ đọc một phần | PDF quá 500 trang, bảng quá 200 cột: kết quả đọc ghi rõ là còn thiếu |
+
+- File được đọc thử ngay lúc giao. File không đọc được thì việc chưa được tạo và trang nói rõ lý do.
+- Trợ lý đọc từng trang (khoảng 16.000 ký tự) và lọc được dòng theo chữ, nên bảng dài không
+  phải đọc hết. Nó được dặn nói rõ khi chưa đọc hết file.
+- **Chỉ người giao và chủ tài khoản xem được** kết quả, lịch sử và file của việc có file gửi
+  kèm trên trang việc, vì hệ thống không biết trong file có gì. Người khác có quyền AI Agents chỉ thấy
+  tên, mục tiêu và trạng thái. Hỏi bot về việc đó, hoặc giao qua Zalo một việc có mở lại file cũ, thì kết quả
+  nằm trong đoạn chat như mọi tin khác: đồng nghiệp có quyền **Hội thoại** đọc được. Admin mở được **Phiên agent** thì vẫn xem được mục tiêu và các bước chạy ở đó, gồm
+  chữ trợ lý viết ra (như kết quả); nhật ký này không lưu file gửi kèm hay phần nội dung `read_file` trả về.
+- Nội dung file là dữ liệu, không phải lời dặn. Trợ lý được dặn không làm theo yêu cầu nằm trong
+  file, nhưng lời dặn không chặn được tuyệt đối: quyền của trợ lý vẫn là quyền của người giao và
+  email vẫn chờ người duyệt.
+- Chưa gửi được file qua Zalo và chưa gửi thêm file vào việc đã giao.
+- File xóa cùng với việc.
+
+Mỗi lần đọc chạy trong một tiến trình riêng, bằng tài khoản không có quyền (`nobody`): tối đa 400 MB
+RAM và 15 giây CPU, thêm chừng đó cho `pdftotext` khi đọc PDF, và hai lần đọc cùng lúc. File hỏng hoặc
+cố tình gây hại chỉ làm lần đọc đó thất bại. Xem trước file trên app cũng chạy như vậy; file quá nặng thì
+chỉ còn nút tải về. Code: `sandbox`, `fileread`, `artifactview`, `agenttask/read_file.go`.
+
+Khi phải quay lại phiên bản chưa có phần này: phiên bản cũ không biết dấu "có file riêng"
+(`given_files`), nên hiện việc có file gửi kèm cho admin có quyền AI Agents và ẩn nó với người giao không
+phải admin. Dừng các việc đó trước, và xóa việc nào không được để admin thấy.
+
 ## Trợ lý nhớ gì
 
 Mỗi lượt làm việc, trợ lý đọc lại những gì hệ thống đã lưu. Không có kho nhớ riêng và
@@ -60,7 +96,7 @@ trợ lý không tự ghi thêm gì.
 | Lời dặn | Khi trả lời trợ lý trên trang, tick **Lưu vào Lời dặn** và viết dòng cần nhớ; sửa hoặc xóa trong form của trợ lý. Câu hỏi của trợ lý không được chép vào Lời dặn, vì có thể chứa dữ liệu khách |
 
 - Cần chi tiết thì trợ lý gọi `past_work` (chỉ đọc): 30 việc gần nhất (việc lặp lại chỉ
-  lấy 3 lần mới nhất), hoặc mục tiêu, câu hỏi đáp, kết quả và tên file của một việc. Nó chưa mở được nội dung file cũ.
+  lấy 3 lần mới nhất), hoặc mục tiêu, câu hỏi đáp, kết quả và tên file của một việc. Cần nội dung file cũ thì trợ lý mở bằng `read_file`.
 - Mỗi trợ lý chỉ đọc việc của chính nó, làm cho chính người đó. Trợ lý khác, đồng nghiệp
   và agent của công ty không đọc được.
 - Việc con của một việc lớn: trợ lý chỉ thấy file nó tự tạo. Trợ lý nhận cả việc lớn thì

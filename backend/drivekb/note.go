@@ -33,6 +33,8 @@ type noteTags struct {
 	Access []string
 	Topics []string
 	Err    string
+	// Departments matter in departmentsNote only.
+	Departments []string
 }
 
 // splitFrontMatter separates the YAML block at the top of a note. closed is
@@ -74,6 +76,7 @@ func parseTags(front []byte) (out noteTags) {
 	if title, ok := meta["title"].(string); ok {
 		out.Title = strings.TrimSpace(title)
 	}
+	out.Departments = departmentNames(meta[departmentsKey])
 	var access, topics []string
 	for key, value := range meta {
 		if k := strings.ToLower(key); k != "tags" && k != "tag" {

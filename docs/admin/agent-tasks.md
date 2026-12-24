@@ -74,6 +74,7 @@ agent này được chia việc con. Không chọn ai thì agent tự làm hết
 | --- | --- | --- |
 | `finish_task`, `ask_assigner`, `check_task`, `wait_for_tasks` | Mọi lượt việc giao | Ẩn khỏi cấu hình agent |
 | `list_teammates`, `delegate_task` | Agent có danh sách giao tiếp | Chỉ giao cho agent trong danh sách và nhận được việc |
+| `read_file` | Mọi lượt việc của [trợ lý riêng](./my-assistants.md#gửi-file-cho-trợ-lý) | Chỉ đọc file của cây việc, và file của việc cũ mà `past_work` cho thấy. Ẩn khỏi cấu hình. Agent công ty không có, kể cả khi lưu tên tool này vào agent |
 | `past_work` | Mọi lượt việc của [trợ lý riêng](./my-assistants.md#trợ-lý-nhớ-gì) | Chỉ đọc, ẩn khỏi cấu hình. Agent công ty không có, kể cả khi lưu tên tool này vào agent |
 | `create_file` | Tick trong nhóm "Làm việc nhóm" | CSV / Excel / md / txt, tối đa 30 file, 5 MB một file mỗi cây |
 | `find_people` | Tick trong nhóm "Làm việc nhóm" | Tên, email, vai trò của thành viên công ty |
@@ -149,8 +150,11 @@ Tất cả dưới `/api/v1/tenants/:id/agent-tasks`.
 - `GET /inbox?scope=`: việc đang chờ người.
 - `GET /agents?scope=`: agent nhận được việc, kèm ngân sách của từng agent và mức cao nhất.
 - `GET|PUT /limits`: giới hạn (PUT: chủ / admin), kèm `email_ready`, `runner_ready`.
-- `POST` `{agent_id, title, goal, expected, budget_usd}`: giao việc.
-- `GET /:taskId`: cả cây `{root_id, tasks, events, files}`.
+- `POST` `{agent_id, title, goal, expected, budget_usd}`: giao việc. Kèm file cho trợ lý riêng thì
+  gửi `multipart/form-data`: trường `task` là JSON trên, mỗi file một trường `files`. Lỗi
+  `agent_task_file_refused` kèm `file` và `reason`; `agent_task_files_refused` khi agent không nhận
+  file; `agent_task_files_too_large` (413).
+- `GET /:taskId`: cả cây `{root_id, tasks, events, files}`; file người giao gửi có `uploaded: true`.
 - `GET /:taskId/session?id=`: các bước của một lượt chạy (trống = lượt đang chạy), cho người
   giao việc và owner.
 - `POST /:taskId/answer` `{text}` | `{decision: approve|reject, text}` | `{budget_usd}`.
@@ -164,4 +168,5 @@ Sự kiện realtime: `agent_tasks_updated`.
 - Redis (cùng `REDIS_URL` của hàng đợi khác). Không có Redis: việc vẫn lưu,
   tab báo "chưa chạy được".
 - Agent Native có nhà cung cấp AI và model.
+- Trợ lý riêng đọc PDF: `pdftotext` (gói `poppler-utils`, có sẵn trong image).
 - Muốn gửi email: một kênh email (SMTP / Resend) đang bật ở Cài đặt > Thông báo.

@@ -101,7 +101,7 @@
       </v-card>
     </div>
 
-    <AgentTaskCreateDialog v-model="createDialog" :tenant-id="tenantId" :agents="taskAgents" :agent-id="createFor" :max-budget="maxBudget" @created="created" />
+    <AgentTaskCreateDialog v-model="createDialog" :tenant-id="tenantId" :agents="taskAgents" :agent-id="createFor" :max-budget="maxBudget" :allow-files="mine" @created="created" />
     <AgentTaskLimitsDialog v-model="limitsDialog" :tenant-id="tenantId" :view="limitsView" :can-edit="canEdit && canEditLimits" @saved="limitsSaved" />
   </div>
 </template>

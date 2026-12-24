@@ -47,6 +47,8 @@ type taskERPFixture struct {
 	// prompt, and the guides that came with tool results.
 	prompt string
 	guides []string
+	// input is the task as that agent read it.
+	input string
 }
 
 func (f *taskERPFixture) called(path string) int {
@@ -176,6 +178,20 @@ type taskToolCall func(tool string, args map[string]any) (string, bool)
 // run gives the agent a task and makes one run of it through script.
 func (f *taskERPFixture) run(t *testing.T, script func(call taskToolCall, tools []string)) models.AgentTask {
 	t.Helper()
+	limits, _, err := agenttask.LoadLimits(t.Context(), db.DB, f.tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := AgentTaskStore().CreateRoot(t.Context(), agenttask.NewTask{TenantID: f.tenant, AgentID: f.agentID, Goal: "Tra cứu " + pkg.NewUUID()}, "user-1", limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.runTask(t, task.ID, script)
+}
+
+// runTask makes one run of a given task through script.
+func (f *taskERPFixture) runTask(t *testing.T, id string, script func(call taskToolCall, tools []string)) models.AgentTask {
+	t.Helper()
 	ctx := context.Background()
 	old, _ := agents.RuntimeFor(agents.RuntimeNative)
 	defer agents.RegisterRuntime(agents.RuntimeNative, old)
@@ -197,7 +213,7 @@ func (f *taskERPFixture) run(t *testing.T, script func(call taskToolCall, tools 
 			}
 			return out.Result
 		}
-		f.prompt, f.guides = in.SystemPrompt, nil
+		f.prompt, f.input, f.guides = in.SystemPrompt, in.Input, nil
 		var listed []string
 		for _, tool := range rpc("tools/list", "", nil)["tools"].([]any) {
 			listed = append(listed, tool.(map[string]any)["name"].(string))
@@ -215,18 +231,10 @@ func (f *taskERPFixture) run(t *testing.T, script func(call taskToolCall, tools 
 		return agents.RunResult{Text: "xong", Usage: agents.Usage{Provider: "openai", Model: "gpt-5-mini", InputTokens: 1200, OutputTokens: 80, HasUsage: true, ReportedCostUSD: &cost}}, nil
 	}))
 	store := AgentTaskStore()
-	limits, _, err := agenttask.LoadLimits(ctx, db.DB, f.tenant)
-	if err != nil {
+	if err := (agenttask.Runner{Store: store, Exec: AgentTaskExec(f.cfg)}).Run(ctx, f.tenant, id); err != nil {
 		t.Fatal(err)
 	}
-	task, err := store.CreateRoot(ctx, agenttask.NewTask{TenantID: f.tenant, AgentID: f.agentID, Goal: "Tra cứu " + pkg.NewUUID()}, "user-1", limits)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := (agenttask.Runner{Store: store, Exec: AgentTaskExec(f.cfg)}).Run(ctx, f.tenant, task.ID); err != nil {
-		t.Fatal(err)
-	}
-	task, err = store.Get(ctx, f.tenant, task.ID)
+	task, err := store.Get(ctx, f.tenant, id)
 	if err != nil || task.Status != agenttask.Succeeded {
 		t.Fatalf("task = %s %q %v", task.Status, task.Error, err)
 	}

@@ -72,13 +72,13 @@
         </div>
       </div>
 
-      <!-- Files the agents made -->
-      <template v-if="tree.files.length">
+      <!-- Files sent with the task, then those the agents made -->
+      <template v-for="group in fileGroups" :key="group.title">
         <v-divider />
-        <div class="pa-3">
-          <div class="text-overline text-medium-emphasis px-1">{{ $t('at_files') }}</div>
+        <div class="pa-3" :data-testid="group.title">
+          <div class="text-overline text-medium-emphasis px-1">{{ $t(group.title) }}</div>
           <v-list density="compact" class="py-0">
-            <v-list-item v-for="file in tree.files" :key="file.id" :title="file.name" :subtitle="`${formatSize(file.size)} · ${taskTitle(file.task_id)}`"
+            <v-list-item v-for="file in group.files" :key="file.id" :title="file.name" :subtitle="file.uploaded ? formatSize(file.size) : `${formatSize(file.size)} · ${taskTitle(file.task_id)}`"
               :prepend-icon="artifactIcon({ name: file.name, contentType: file.content_type })" :active="openFileId === file.id" color="primary"
               :data-testid="`task-file-${file.id}`" @click="openFile(file)">
               <template #append>
@@ -182,6 +182,13 @@ function openFile(file: TaskFile) {
 }
 
 const root = computed(() => tree.value?.tasks.find(task => task.id === tree.value?.root_id) || null)
+const fileGroups = computed(() => {
+  const files = tree.value?.files || []
+  return [
+    { title: 'at_files_given', files: files.filter(file => file.uploaded) },
+    { title: 'at_files', files: files.filter(file => !file.uploaded) },
+  ].filter(group => group.files.length)
+})
 const ordered = computed(() => treeOrder(tree.value?.tasks || []))
 const openInTree = computed(() => (tree.value?.tasks || []).some(task => isOpen(task.status)))
 

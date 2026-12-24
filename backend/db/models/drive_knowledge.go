@@ -102,6 +102,9 @@ type DriveKnowledgeFile struct {
 	AccessTags KnowledgeTagList `gorm:"type:json" json:"access_tags"`
 	TopicTags  KnowledgeTagList `gorm:"type:json" json:"topic_tags"`
 	TagError   string           `gorm:"type:varchar(60);not null;default:''" json:"-"`
+	// Departments is the "phong-ban" list of version TagsMD5, for the staff
+	// settings (drivekb.Departments). It never decides who may read.
+	Departments KnowledgeTagList `gorm:"type:json" json:"-"`
 
 	// LiveTags are the access tags of the loaded content. Losing a tag takes
 	// effect at once; gaining one waits until that version is loaded, so a

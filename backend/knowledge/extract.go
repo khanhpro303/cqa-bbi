@@ -26,6 +26,12 @@ const MaxTextChars = 2_000_000
 // ErrUnsupportedType is returned for a file type ExtractText cannot read.
 var ErrUnsupportedType = errors.New("unsupported file type")
 
+// What ExtractText returns for a file it can read but not use.
+var (
+	ErrNoText  = errors.New("no text found in the file (a scanned PDF needs OCR first)")
+	ErrTooLong = fmt.Errorf("document is longer than %d characters; split it into smaller files", MaxTextChars)
+)
+
 // SupportedExtensions lists the file types ExtractText reads.
 var SupportedExtensions = []string{".pdf", ".docx", ".xlsx", ".txt", ".md", ".csv", ".html", ".htm"}
 
@@ -55,10 +61,10 @@ func ExtractText(fileName string, data []byte) (string, error) {
 	}
 	text = NormalizeText(text)
 	if strings.TrimSpace(text) == "" {
-		return "", errors.New("no text found in the file (a scanned PDF needs OCR first)")
+		return "", ErrNoText
 	}
 	if utf8.RuneCountInString(text) > MaxTextChars {
-		return "", fmt.Errorf("document is longer than %d characters; split it into smaller files", MaxTextChars)
+		return "", ErrTooLong
 	}
 	return text, nil
 }
