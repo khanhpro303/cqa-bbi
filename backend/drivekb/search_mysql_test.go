@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"gorm.io/gorm"
+
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -24,10 +26,12 @@ func embedTopics(_ context.Context, _ string, text string) ([]float32, error) {
 	return out, nil
 }
 
+func as(r Reader) Asker { return func(*gorm.DB) (Reader, error) { return r, nil } }
+
 func (h *harness) search(r Reader, query string) (ids []string, res SearchResult) {
 	h.Helper()
 	h.index.asked = nil
-	res, err := h.svc.Search(context.Background(), h.tenant, Question{Text: query, Reader: r, Limit: 5})
+	res, err := h.svc.Search(context.Background(), h.tenant, Question{Text: query, Asker: as(r), Limit: 5})
 	if err != nil {
 		h.Fatal(err)
 	}
@@ -125,7 +129,7 @@ func TestSearchFollowsTheRightsMySQL(t *testing.T) {
 		h.index.docs[id] = d
 	}
 	for _, x := range []*harness{h, other} {
-		res, err := x.svc.Search(context.Background(), x.tenant, Question{Text: "giá", Reader: staff, Limit: 10})
+		res, err := x.svc.Search(context.Background(), x.tenant, Question{Text: "giá", Asker: as(staff), Limit: 10})
 		if err != nil || len(res.Passages) == 0 {
 			t.Fatalf("tenant found %v %v", found(res), err)
 		}
@@ -143,6 +147,28 @@ func TestSearchFollowsTheRightsMySQL(t *testing.T) {
 		db.DB.Where("tenant_id = ? AND tag = ?", h.tenant, "khach").Delete(&models.KnowledgeAccessTag{})
 	}
 	h.wantFound(client, "bảo hành")
+	if len(h.index.asked) != 1 {
+		t.Fatalf("asked %v", h.index.asked)
+	}
+
+	// So does someone who leaves the department, or the company, meanwhile.
+	now := buyer
+	h.index.onQuery = func() { now = staff }
+	res, err := h.svc.Search(context.Background(), h.tenant, Question{Text: "giá", Asker: func(*gorm.DB) (Reader, error) { return now, nil }, Limit: 5})
+	if err != nil || !slices.Equal(found(res), []string{"note-phep"}) {
+		t.Fatalf("after leaving the department: %v %v", found(res), err)
+	}
+	gone := false
+	h.index.onQuery = func() { gone = true }
+	res, err = h.svc.Search(context.Background(), h.tenant, Question{Text: "giá", Asker: func(*gorm.DB) (Reader, error) {
+		if gone {
+			return Reader{}, gorm.ErrRecordNotFound
+		}
+		return buyer, nil
+	}, Limit: 5})
+	if !errors.Is(err, gorm.ErrRecordNotFound) || len(res.Passages) != 0 {
+		t.Fatalf("after leaving the company: %v %v", found(res), err)
+	}
 }
 
 func TestSearchUsesOnlyTheCurrentNoteMySQL(t *testing.T) {
@@ -246,35 +272,61 @@ func TestSearchKeepsTheGoogleGuardMySQL(t *testing.T) {
 }
 
 // An admin tries the search as someone else. What they may not read must not
-// show, not even by coming up for some words and not for others.
+// show, nor how well it matches.
 func TestSearchHidesFromTheViewerMySQL(t *testing.T) {
 	h := newSearchHarness(t)
+	h.drive.note("note-gia2", testRoot, "Bảng giá.md", tagged("quyen/mua-hang", "Giá bán giá sỉ"))
 	h.syncNow()
-	try := func(text string) SearchResult {
+	try := func(text string, limit int, viewer Reader) (passages, closed []string) {
 		t.Helper()
-		res, err := h.svc.Search(context.Background(), h.tenant, Question{Text: text, Reader: buyer, Viewer: &staff, Limit: 5})
+		res, err := h.svc.Search(context.Background(), h.tenant, Question{Text: text, Asker: as(buyer), Viewer: as(viewer), Limit: limit})
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, p := range res.Passages {
-			if closed := p.File.FileID == "note-gia"; p.Hidden != closed || (p.Content == "") != closed || (closed && (p.Heading != "" || p.Score != 0)) {
-				t.Fatalf("passage = %+v", p)
+			if !(Rules{Tags: h.rights()}).CanRead(p.File, viewer) {
+				t.Fatalf("%+v was shown %+v", viewer, p)
 			}
 		}
-		return res
+		for _, f := range res.Closed {
+			closed = append(closed, f.FileID)
+		}
+		return found(res), closed
 	}
-	if got := found(try("giá nhập")); len(got) != 3 || got[0] != "note-gia" {
-		t.Fatalf("by meaning: %v", got)
+	// Closed notes are named in the order of their names, take no place in the
+	// list, and only come up while they are among the best.
+	passages, closed := try("giá nhập", 5, staff)
+	if len(passages) != 2 || !slices.Equal(closed, []string{"note-gia2", "note-gia"}) {
+		t.Fatalf("by meaning: %v, closed %v", passages, closed)
 	}
+	if passages, closed = try("giá nhập", 1, staff); len(passages) != 1 || len(closed) != 1 {
+		t.Fatalf("one passage: %v, closed %v", passages, closed)
+	}
+	if passages, closed = try("giá nhập", 5, buyer); len(passages) != 4 || len(closed) != 0 {
+		t.Fatalf("a viewer with the same rights: %v, closed %v", passages, closed)
+	}
+	if passages, closed = try("giá nhập", 5, Reader{}); len(passages) != 0 || len(closed) != 4 {
+		t.Fatalf("a viewer without rights: %v, closed %v", passages, closed)
+	}
+	// The words of a closed note must not even be looked up.
 	h.index.fail = true
 	for _, text := range []string{"nhập", "không có", "nhập phép"} {
-		if got := found(try(text)); slices.Contains(got, "~note-gia") {
-			t.Fatalf("%q tells what a closed note says: %v", text, got)
+		if passages, closed = try(text, 5, staff); slices.Contains(passages, "~note-gia") || len(closed) != 0 {
+			t.Fatalf("%q tells what a closed note says: %v, closed %v", text, passages, closed)
 		}
 	}
-	if got := found(try("phép")); !slices.Equal(got, []string{"~note-phep"}) {
-		t.Fatalf("by words: %v", got)
+	if passages, _ = try("phép", 5, staff); !slices.Equal(passages, []string{"~note-phep"}) {
+		t.Fatalf("by words: %v", passages)
 	}
+}
+
+func (h *harness) rights() []models.KnowledgeAccessTag {
+	h.Helper()
+	rights, err := ListRights(context.Background(), db.DB, h.tenant)
+	if err != nil {
+		h.Fatal(err)
+	}
+	return rights
 }
 
 func TestSearchFallsBackToWordsMySQL(t *testing.T) {

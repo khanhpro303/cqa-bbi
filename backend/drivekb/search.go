@@ -40,22 +40,23 @@ const (
 // ErrNoVectorStore says that no vector store is configured.
 const ErrNoVectorStore = "vector_store_off"
 
+// Asker loads whom passages would be shown to. Search asks again after the
+// vector store has answered, because their rights may have changed by then.
+type Asker func(tx *gorm.DB) (Reader, error)
+
 // Question is one search.
 type Question struct {
-	Text   string
-	Reader Reader
-	Limit  int
-	// Viewer is set when someone else looks at what Reader would get: an
-	// admin who tries the search. They see which notes come up, but only the
-	// text that they may read themselves.
-	Viewer *Reader
+	Text  string
+	Asker Asker
+	Limit int
+	// Viewer is set when someone else looks at what Asker would get: an admin
+	// who tries the search. They get only passages that they may read too.
+	Viewer Asker
 }
 
 // Passage is a piece of a note that answers a question.
 type Passage struct {
-	File models.DriveKnowledgeFile
-	// Hidden is a passage the viewer may not read: only File is set.
-	Hidden  bool
+	File    models.DriveKnowledgeFile
 	Heading string
 	Content string
 	// Score is the similarity the vector store gave. ByWords passages have
@@ -64,14 +65,18 @@ type Passage struct {
 	ByWords bool
 }
 
-// SearchResult is what one reader finds, best first. Problem is the error code
-// that kept the search from using the meaning of the question, or empty.
+// SearchResult is what one reader finds, best first.
 type SearchResult struct {
 	Passages []Passage
-	Problem  string
+	// Closed are the notes with a passage that the asker would get and the
+	// viewer may not read, by name: their rank would hint at what they say.
+	Closed []models.DriveKnowledgeFile
+	// Problem is the error code that kept the search from using the meaning of
+	// the question, or empty.
+	Problem string
 }
 
-// Search returns the passages closest to the question that its reader may read.
+// Search returns the passages closest to the question that its asker may read.
 //
 // The vector store only proposes. What is current, who may read it and the
 // text itself come from MySQL, read together after the store has answered.
@@ -90,7 +95,12 @@ func (s *Service) Search(ctx context.Context, tenantID string, q Question) (Sear
 
 func (s *Service) search(ctx context.Context, tenantID string, q Question) (out SearchResult, err error) {
 	limit := min(max(q.Limit, 1), MaxPassages)
-	rules, notes, err := readableNotes(db.DB.WithContext(ctx), tenantID, q.Reader)
+	database := db.DB.WithContext(ctx)
+	reader, err := q.Asker(database)
+	if err != nil {
+		return out, err
+	}
+	rules, notes, err := readableNotes(database, tenantID, reader)
 	if err != nil || len(notes) == 0 {
 		return out, err
 	}
@@ -99,27 +109,33 @@ func (s *Service) search(ctx context.Context, tenantID string, q Question) (out 
 		held = append(held, f.LiveTags...)
 	}
 	slices.Sort(held)
-	scores, problem := s.nearest(ctx, tenantID, intersect(Readable(rules.Tags, q.Reader), slices.Compact(held)), q.Text)
+	scores, problem := s.nearest(ctx, tenantID, intersect(Readable(rules.Tags, reader), slices.Compact(held)), q.Text)
 	out.Problem = problem
-	err = db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		rules, notes, err := readableNotes(tx, tenantID, q.Reader)
+	err = database.Transaction(func(tx *gorm.DB) error {
+		reader, err := q.Asker(tx)
 		if err != nil {
 			return err
 		}
-		if out.Passages, err = s.proposed(tx, tenantID, notes, scores, limit); err != nil {
+		rules, notes, err := readableNotes(tx, tenantID, reader)
+		if err != nil {
+			return err
+		}
+		proposals, err := s.proposed(tx, tenantID, notes, scores)
+		if err != nil {
 			return err
 		}
 		if q.Viewer != nil {
-			// Finding a word in a note tells that it is there. So the word
-			// search leaves out what the viewer may not read, instead of
-			// hiding the text only.
-			maps.DeleteFunc(notes, func(_ string, f models.DriveKnowledgeFile) bool { return !rules.CanRead(f, *q.Viewer) })
-			for i, p := range out.Passages {
-				if _, ok := notes[p.File.FileID]; !ok {
-					out.Passages[i] = Passage{File: p.File, Hidden: true}
-				}
+			viewer, err := q.Viewer(tx)
+			if err != nil {
+				return err
 			}
+			out.Closed = closedNotes(proposals[:min(len(proposals), limit)], rules, viewer)
+			// The word search must not even look at these: finding a word in a
+			// note tells that it is there.
+			maps.DeleteFunc(notes, func(_ string, f models.DriveKnowledgeFile) bool { return !rules.CanRead(f, viewer) })
+			proposals = slices.DeleteFunc(proposals, func(p Passage) bool { return !rules.CanRead(p.File, viewer) })
 		}
+		out.Passages = proposals[:min(len(proposals), limit)]
 		if len(out.Passages) == limit {
 			return nil
 		}
@@ -132,6 +148,20 @@ func (s *Service) search(ctx context.Context, tenantID string, q Question) (out 
 		return err
 	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	return out, err
+}
+
+// closedNotes returns the notes of passages that viewer may not read, by name.
+func closedNotes(passages []Passage, rules Rules, viewer Reader) []models.DriveKnowledgeFile {
+	var out []models.DriveKnowledgeFile
+	for _, p := range passages {
+		if !rules.CanRead(p.File, viewer) {
+			out = append(out, p.File)
+		}
+	}
+	slices.SortFunc(out, func(a, b models.DriveKnowledgeFile) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.FileID, b.FileID))
+	})
+	return slices.CompactFunc(out, func(a, b models.DriveKnowledgeFile) bool { return a.FileID == b.FileID })
 }
 
 func (p Passage) same(other Passage) bool {
@@ -188,7 +218,9 @@ func (s *Service) nearest(ctx context.Context, tenantID string, tags []string, q
 		}
 	}
 	if err != nil {
-		log.Printf("[drivekb] tenant=%s search by meaning: %v", tenantID, err)
+		// The code only: these services may repeat the question or a note in
+		// their errors. Loading notes uses them too and logs the cause.
+		log.Printf("[drivekb] tenant=%s search by meaning: %s (timeout: %v)", tenantID, CodeOf(err), ctx.Err() != nil)
 		return nil, CodeOf(err)
 	}
 	scores := map[string]float64{}
@@ -204,8 +236,8 @@ func (s *Service) nearest(ctx context.Context, tenantID string, tags []string, q
 }
 
 // proposed keeps the passages of scores that belong to the loaded version of
-// one of notes.
-func (s *Service) proposed(tx *gorm.DB, tenantID string, notes map[string]models.DriveKnowledgeFile, scores map[string]float64, limit int) ([]Passage, error) {
+// one of notes, best first.
+func (s *Service) proposed(tx *gorm.DB, tenantID string, notes map[string]models.DriveKnowledgeFile, scores map[string]float64) ([]Passage, error) {
 	if len(scores) == 0 {
 		return nil, nil
 	}
@@ -228,7 +260,7 @@ func (s *Service) proposed(tx *gorm.DB, tenantID string, notes map[string]models
 		}
 	}
 	slices.SortStableFunc(out, func(a, b Passage) int { return cmp.Compare(b.Score, a.Score) })
-	return out[:min(len(out), limit)], nil
+	return out, nil
 }
 
 // byWords ranks the passages of notes by how many words of query they hold.

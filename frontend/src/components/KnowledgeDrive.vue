@@ -140,7 +140,7 @@
         <p v-if="noteOf(asker)" class="text-caption text-medium-emphasis mb-3">{{ noteOf(asker) }}</p>
         <v-alert v-if="tryFailed" type="error" variant="tonal" density="compact" role="alert">{{ $t('kd_try_failed') }}</v-alert>
         <div v-else-if="answer" data-testid="kd-try-result">
-          <p role="status" class="text-body-2 mb-2">{{ $t(answer.passages.length ? 'kd_try_count' : 'kd_try_none', { count: answer.passages.length, question: answer.question }) }}</p>
+          <p role="status" class="text-body-2 mb-2">{{ $t(answer.passages.length ? 'kd_try_count' : 'kd_try_none', { count: answer.passages.length, question: answer.question, asker: answer.asker }) }}</p>
           <v-alert v-if="answer.problem" type="warning" variant="tonal" density="compact" class="mb-2" data-testid="kd-try-problem">{{ $t(`kd_try_${answer.problem}`) }}</v-alert>
           <v-card v-for="(passage, index) in answer.passages" :key="index" variant="outlined" class="drive-card mb-2" data-testid="kd-try-passage">
             <v-card-text class="py-3">
@@ -149,12 +149,17 @@
                   <a :href="passage.url" target="_blank" rel="noopener noreferrer" class="file-link">{{ passage.name }}</a>
                   <div class="text-caption text-medium-emphasis">{{ passage.heading || folderOf(passage) }}</div>
                 </div>
-                <span v-if="!passage.hidden" class="text-caption text-medium-emphasis text-no-wrap">{{ passage.by_words ? $t('kd_try_by_words') : `${$t('kb_score')} ${passage.score.toFixed(3)}` }}</span>
+                <span class="text-caption text-medium-emphasis text-no-wrap">{{ passage.by_words ? $t('kd_try_by_words') : `${$t('kb_score')} ${passage.score.toFixed(3)}` }}</span>
               </div>
-              <p v-if="passage.hidden" class="text-body-2 text-medium-emphasis mt-2 mb-0">{{ $t('kd_try_hidden') }}</p>
-              <p v-else class="passage-text text-body-2 mt-2 mb-0">{{ passage.content }}</p>
+              <p class="passage-text text-body-2 mt-2 mb-0">{{ passage.content }}</p>
             </v-card-text>
           </v-card>
+          <div v-if="answer.closed.length" class="text-body-2 text-medium-emphasis" data-testid="kd-try-closed">
+            {{ $t('kd_try_closed') }}
+            <ul class="guard-notes mt-1">
+              <li v-for="note in answer.closed" :key="note.file_id"><a :href="note.url" target="_blank" rel="noopener noreferrer" class="file-link">{{ note.name }}</a></li>
+            </ul>
+          </div>
         </div>
       </section>
 
@@ -342,8 +347,8 @@ interface DriveFile {
   modified_at: string
 }
 
-interface Passage { file_id: string; name: string; path: string; url: string; hidden: boolean; heading: string; content: string; score: number; by_words: boolean }
-interface Answer { question: string; passages: Passage[]; problem: string }
+interface Passage { file_id: string; name: string; path: string; url: string; heading: string; content: string; score: number; by_words: boolean }
+interface Answer { question: string; asker: string; passages: Passage[]; closed: { file_id: string; name: string; url: string }[]; problem: string }
 
 const props = defineProps<{ tenantId: string; canEdit: boolean }>()
 const { t } = useI18n()
@@ -395,6 +400,7 @@ async function load() {
     data.value = response.data
     loadFailed.value = false
     if (wasWorking || !files.value.length) loadFiles()
+    if (wasWorking && !working.value) forgetAnswer() // the sync may have closed notes
   } catch {
     if (current === request) loadFailed.value = !data.value
   } finally {
@@ -480,18 +486,19 @@ async function trySearch() {
   forgetAnswer()
   const current = tryRequest
   const query = question.value.trim()
+  const name = askerOptions.value.find((option) => option.value === asker.value)?.title || ''
   trying.value = true
   try {
     const response = await api.post(`${base.value}/search`, { query, ...readerParams(asker.value) })
-    if (current === tryRequest) answer.value = { question: query, ...response.data }
+    if (current === tryRequest) answer.value = { question: query, asker: name, ...response.data }
   } catch {
     if (current === tryRequest) tryFailed.value = true
   } finally {
     if (current === tryRequest) trying.value = false
   }
 }
-// Results must not stand under the name of another person or under rights that
-// have changed since.
+// Results must not stand under the name of another person, or under rights or
+// notes that have changed since.
 function forgetAnswer() {
   ++tryRequest
   trying.value = false

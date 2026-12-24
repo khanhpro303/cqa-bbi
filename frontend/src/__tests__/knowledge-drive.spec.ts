@@ -168,9 +168,9 @@ describe('Drive knowledge tab', () => {
 
   it('tries a search as one person and hides what the admin may not read', async () => {
     const { wrapper, vm } = await mountDrive()
-    const passage = { file_id: 'f1', name: 'Giá.md', path: 'Areas/Giá.md', url: 'https://drive.google.com/file/d/f1/view', hidden: false, heading: 'LS2', content: 'Giá nhập 1 triệu', score: 0.91234, by_words: false }
-    const hidden = { ...passage, file_id: 'f2', hidden: true, heading: '', content: '', score: 0 }
-    mocks.post.mockResolvedValue({ data: { passages: [passage, hidden, { ...passage, file_id: 'f3', score: 0, by_words: true }], problem: 'embedding_failed' } })
+    const passage = { file_id: 'f1', name: 'Giá.md', path: 'Areas/Giá.md', url: 'https://drive.google.com/file/d/f1/view', heading: 'LS2', content: 'Giá nhập 1 triệu', score: 0.91234, by_words: false }
+    const closed = [{ file_id: 'f2', name: 'Lương.md', url: 'https://drive.google.com/file/d/f2/view' }]
+    mocks.post.mockResolvedValue({ data: { passages: [passage, { ...passage, file_id: 'f3', score: 0, by_words: true }], closed, problem: 'embedding_failed' } })
     await vm.trySearch()
     expect(mocks.post).not.toHaveBeenCalled()
     vm.question = ' giá nhập '
@@ -181,18 +181,23 @@ describe('Drive knowledge tab', () => {
     const shown = wrapper.findAll('[data-testid="kd-try-passage"]').map((p) => p.text())
     expect(shown[0]).toContain('Giá nhập 1 triệu')
     expect(shown[0]).toContain('0.912')
-    expect(shown[1]).toContain('kd_try_hidden')
+    expect(shown[1]).toContain('kd_try_by_words')
     expect(shown[1]).not.toContain('kb_score')
-    expect(shown[2]).toContain('kd_try_by_words')
-    expect(shown[2]).not.toContain('kb_score')
+    expect(wrapper.find('[data-testid="kd-try-closed"]').text()).toContain('Lương.md')
     expect(wrapper.find('[data-testid="kd-try-problem"]').text()).toBe('kd_try_embedding_failed')
     // The answer keeps the question it belongs to while a new one is typed.
     vm.question = 'khác'
     await flushPromises()
-    expect(vm.answer.question).toBe('giá nhập')
+    expect(vm.answer).toMatchObject({ question: 'giá nhập', asker: 'Lan (lan@bbi.vn)' })
     for (const problem of ['embedding_failed', 'vector_store_failed', 'vector_store_off']) expect(vi_).toHaveProperty(`kd_try_${problem}`)
 
-    // Changed rights, or another person: the results go away, also late ones.
+    // A finished sync, changed rights, or another person: the results go away,
+    // also late ones.
+    vm.data = { ...overview, running: true }
+    await vm.load()
+    expect(vm.answer).toBeNull()
+    await vm.trySearch()
+    expect(vm.answer).not.toBeNull()
     await vm.saveGuard(true)
     expect(vm.answer).toBeNull()
     let answer: (value: unknown) => void = () => {}
@@ -200,7 +205,7 @@ describe('Drive knowledge tab', () => {
     const late = vm.trySearch()
     vm.asker = 'customer'
     await flushPromises()
-    answer({ data: { passages: [passage], problem: '' } })
+    answer({ data: { passages: [passage], closed: [], problem: '' } })
     await late
     expect(vm.answer).toBeNull()
     expect(vm.trying).toBe(false)

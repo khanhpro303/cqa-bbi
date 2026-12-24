@@ -271,7 +271,7 @@ var errDriveReader = errors.New("unknown reader")
 // userID, or a kind of reader (customer, staff, or department with a
 // department). Kinds of staff stand for people who linked no Google account;
 // only a member shows what the Google guard does.
-func driveReader(c *gin.Context, kind, userID, department string) (drivekb.Reader, error) {
+func driveReader(database *gorm.DB, tenantID, kind, userID, department string) (drivekb.Reader, error) {
 	switch kind {
 	case "customer":
 		return drivekb.Reader{Customer: true}, nil
@@ -280,7 +280,7 @@ func driveReader(c *gin.Context, kind, userID, department string) (drivekb.Reade
 	case "department":
 		return drivekb.Reader{Staff: true, GoogleUnlinked: true, Department: department}, nil
 	case "member":
-		reader, err := drivekb.MemberReader(c.Request.Context(), db.DB, middleware.GetTenantID(c), userID)
+		reader, err := drivekb.MemberReader(database.Statement.Context, database, tenantID, userID)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			err = errDriveReader
 		}
@@ -319,7 +319,7 @@ func (h *DriveKnowledge) Files(c *gin.Context) {
 	rules := drivekb.Rules{Tags: rights, GoogleGuard: src.GoogleGuard}
 	var reader drivekb.Reader
 	if c.Query("reader") != "" {
-		if reader, err = driveReader(c, c.Query("reader"), c.Query("user_id"), c.Query("department")); err != nil {
+		if reader, err = driveReader(db.DB.WithContext(ctx), tenantID, c.Query("reader"), c.Query("user_id"), c.Query("department")); err != nil {
 			writeDriveReaderError(c, err)
 			return
 		}
@@ -352,21 +352,25 @@ func (h *DriveKnowledge) Files(c *gin.Context) {
 const maxDriveQuery = 500
 
 type drivePassageView struct {
-	FileID string `json:"file_id"`
-	Name   string `json:"name"`
-	Path   string `json:"path"`
-	URL    string `json:"url"`
-	// Hidden is true for a passage the admin may not read: no text, no score.
-	Hidden  bool    `json:"hidden"`
+	FileID  string  `json:"file_id"`
+	Name    string  `json:"name"`
+	Path    string  `json:"path"`
+	URL     string  `json:"url"`
 	Heading string  `json:"heading"`
 	Content string  `json:"content"`
 	Score   float64 `json:"score"`
 	ByWords bool    `json:"by_words"`
 }
 
+type driveClosedView struct {
+	FileID string `json:"file_id"`
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+}
+
 // Search tries what one reader (driveReader) would find. Trying it as someone
-// else shows which notes come up, but only the text that the admin may read
-// too: running this page is not a right to read every note.
+// else shows only the text that the admin may read too, and the names of the
+// other notes: running this page is not a right to read every note.
 func (h *DriveKnowledge) Search(c *gin.Context) {
 	var req struct {
 		Query      string `json:"query"`
@@ -384,29 +388,35 @@ func (h *DriveKnowledge) Search(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_query"})
 		return
 	}
-	reader, err := driveReader(c, req.Reader, req.UserID, req.Department)
+	tenantID, adminID := middleware.GetTenantID(c), middleware.GetUserID(c)
+	found, err := h.service.Search(c.Request.Context(), tenantID, drivekb.Question{
+		Text: query, Limit: 5,
+		Asker: func(tx *gorm.DB) (drivekb.Reader, error) {
+			return driveReader(tx, tenantID, req.Reader, req.UserID, req.Department)
+		},
+		Viewer: func(tx *gorm.DB) (drivekb.Reader, error) {
+			admin, err := driveReader(tx, tenantID, "member", adminID, "")
+			if errors.Is(err, errDriveReader) {
+				return drivekb.Reader{}, nil // not a member: reads nothing
+			}
+			return admin, err
+		},
+	})
 	if err != nil {
 		writeDriveReaderError(c, err)
 		return
 	}
-	admin, err := driveReader(c, "member", middleware.GetUserID(c), "")
-	if err != nil && !errors.Is(err, errDriveReader) {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
-		return
-	}
-	found, err := h.service.Search(c.Request.Context(), middleware.GetTenantID(c), drivekb.Question{Text: query, Reader: reader, Limit: 5, Viewer: &admin})
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
-		return
-	}
-	passages := make([]drivePassageView, len(found.Passages))
+	passages, closed := make([]drivePassageView, len(found.Passages)), make([]driveClosedView, len(found.Closed))
 	for i, p := range found.Passages {
 		passages[i] = drivePassageView{
 			FileID: p.File.FileID, Name: p.File.Name, Path: p.File.Path, URL: driveFileURL(p.File.FileID),
-			Hidden: p.Hidden, Heading: p.Heading, Content: p.Content, Score: p.Score, ByWords: p.ByWords,
+			Heading: p.Heading, Content: p.Content, Score: p.Score, ByWords: p.ByWords,
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"passages": passages, "problem": found.Problem})
+	for i, f := range found.Closed {
+		closed[i] = driveClosedView{FileID: f.FileID, Name: f.Name, URL: driveFileURL(f.FileID)}
+	}
+	c.JSON(http.StatusOK, gin.H{"passages": passages, "closed": closed, "problem": found.Problem})
 }
 
 func (h *DriveKnowledge) SaveRight(c *gin.Context) {

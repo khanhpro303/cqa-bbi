@@ -46,6 +46,9 @@ const (
 	loadRunLimit   = 20 * time.Minute
 	purgeAfter     = 7 * 24 * time.Hour
 	leaseFor       = 5 * time.Minute
+	// noteFormat names how parseNote spells a note. A new name loads every note
+	// again; passages that stay the same keep their embeddings.
+	noteFormat = "nfc"
 	// tenantsAtOnce bounds how many tenants sync at the same time.
 	tenantsAtOnce = 2
 )
@@ -87,7 +90,7 @@ func New(cfg *config.Config) *Service {
 
 func newService(index chatmemory.VectorIndex, embed knowledge.EmbedFunc, store, model, encryptionKey string) *Service {
 	return &Service{
-		index: index, embed: embed, embedModel: model, indexKey: digest(store, model)[:16],
+		index: index, embed: embed, embedModel: model, indexKey: digest(store, model, noteFormat)[:16],
 		encryptionKey: encryptionKey, newClient: newDriveClient, now: time.Now, location: tenantLocation,
 	}
 }

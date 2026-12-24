@@ -91,10 +91,12 @@ hỏi. Ô này chỉ để kiểm tra trước khi cho bot dùng kho, bot chưa 
 - Tìm theo nghĩa luôn đưa ra các đoạn gần nhất, kể cả khi không đoạn nào có câu trả lời.
 - Chưa đủ 5 đoạn thì app tìm thêm theo từ khóa và ghi rõ **Theo từ khóa**. Kho vector hoặc
   embedding lỗi, hoặc chưa cấu hình, thì chỉ còn cách tìm này.
-- Quản trị viên chỉ thấy **chữ** của đoạn mà chính tài khoản của họ cũng đọc được. Đoạn
-  khác chỉ hiện tên ghi chú, và không được tìm theo từ khóa, vì chỉ cần biết từ nào khớp là
-  dò ra được nội dung. Muốn đọc thì tài khoản đó phải có đúng Bộ phận, và được chia sẻ
-  file nếu đang bật lớp quyền Google.
+- Quản trị viên chỉ thấy **chữ** của ghi chú mà chính tài khoản của họ cũng đọc được theo
+  mục [Ai được đọc](#ai-được-đọc). Ghi chú khác chỉ hiện tên, xếp theo tên và không kèm độ
+  khớp, vì thứ hạng gợi ra nội dung. Các ghi chú đó cũng không được tìm theo từ khóa, vì
+  chỉ cần biết từ nào khớp là dò ra được chữ bên trong.
+- Đoạn đúng có thể bị sót khi 50 đoạn được đề xuất phần lớn đã bị thay, bị gỡ, hoặc bị lớp
+  quyền Google chặn. Phần tìm theo từ khóa chỉ bù được một phần.
 
 ## Lịch chạy
 

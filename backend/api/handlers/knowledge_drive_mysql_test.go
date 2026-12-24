@@ -198,7 +198,7 @@ func TestDriveKnowledgeRightsMySQL(t *testing.T) {
 		for _, item := range res["passages"].([]any) {
 			p := item.(map[string]any)
 			out[p["file_id"].(string)] = p["content"].(string)
-			if p["hidden"] != false || p["by_words"] != true || p["heading"] == "" || p["name"] == "" || p["url"] == "" {
+			if p["by_words"] != true || p["heading"] == "" || p["name"] == "" || p["url"] == "" {
 				t.Fatalf("passage = %v", p)
 			}
 		}
