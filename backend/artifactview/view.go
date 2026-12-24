@@ -55,6 +55,9 @@ const (
 	maxDocxXML = 3 << 20
 	// maxSheetXML bounds the markup of a workbook.
 	maxSheetXML = 32 << 20
+	// maxTableBytes bounds the text of a workbook's cells: they may share one
+	// long string, which the archive holds once and the answer repeats.
+	maxTableBytes = 8 << 20
 	// maxSheetTime ends the count of a workbook's rows.
 	maxSheetTime = 3 * time.Second
 )
@@ -338,6 +341,7 @@ func sheets(data []byte) ([]Table, bool, error) {
 		names = names[:MaxSheets]
 	}
 	out := make([]Table, 0, len(names))
+	left := maxTableBytes
 	deadline := time.Now().Add(maxSheetTime)
 	for _, name := range names {
 		if time.Now().After(deadline) {
@@ -356,7 +360,7 @@ func sheets(data []byte) ([]Table, bool, error) {
 				break
 			}
 			total++
-			if len(records) > MaxRows { // the header and MaxRows rows
+			if len(records) > MaxRows || left < 0 { // the header and MaxRows rows
 				continue
 			}
 			cols, err := rows.Columns()
@@ -365,7 +369,12 @@ func sheets(data []byte) ([]Table, bool, error) {
 				return nil, false, err
 			}
 			// One column past the cut tells table that there were more.
-			records = append(records, slices.Clone(cols[:min(len(cols), MaxColumns+1)]))
+			record := slices.Clone(cols[:min(len(cols), MaxColumns+1)])
+			for i, c := range record {
+				record[i] = cell(c)
+				left -= len(record[i])
+			}
+			records = append(records, record)
 		}
 		rows.Close()
 		t, more := table(name, records)

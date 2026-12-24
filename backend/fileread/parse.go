@@ -1,6 +1,7 @@
 package fileread
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/csv"
@@ -64,6 +65,9 @@ func parse(name string, data []byte, q Query, deadline time.Time) (Page, error) 
 			// Line ends in the source are no more than spaces on the page: the
 			// cells of a row stay on its line.
 			data = spaces.ReplaceAll(data, []byte(" "))
+		}
+		if Extension(name) == ".docx" {
+			data = unmergeCells(data)
 		}
 		var text string
 		if text, err = knowledge.ExtractText(name, data); err == nil {
@@ -324,7 +328,8 @@ func splitLine(line string, sep rune) []string {
 }
 
 // separator is the one that splits most of the first lines into the same
-// number of columns. A tie is not the comma's: "DH1;1,5" has a decimal one.
+// number of columns. One that splits them all so comes before the comma, which
+// may be the decimal mark: "1,50;2,50".
 func separator(text string) rune {
 	best, score := ',', 0
 	for _, sep := range []rune{';', '\t', '|', ','} {
@@ -350,6 +355,9 @@ func separator(text string) rune {
 			}
 		}
 		for n, lines := range counts {
+			if lines == min(seen, 30) {
+				return sep
+			}
 			if s := lines*1000 + min(n, 999); s > score {
 				best, score = sep, s
 			}
@@ -357,6 +365,58 @@ func separator(text string) rune {
 	}
 	return best
 }
+
+// unmergeCells is a docx whose merged cells are followed by the empty ones they
+// cover, so that what comes after them stays in its column. A file it cannot
+// read stays as it is, for ExtractText to refuse.
+func unmergeCells(data []byte) []byte {
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return data
+	}
+	part, err := z.Open("word/document.xml")
+	if err != nil {
+		return data
+	}
+	defer part.Close()
+	xml, err := io.ReadAll(part)
+	if err != nil || !bytes.Contains(xml, []byte("<w:gridSpan")) {
+		return data
+	}
+	var out bytes.Buffer
+	w := zip.NewWriter(&out)
+	doc, err := w.CreateHeader(&zip.FileHeader{Name: "word/document.xml"})
+	if err != nil {
+		return data
+	}
+	var spans []int // of the cells that are open: a cell may hold a table
+	done := 0
+	for _, m := range tableCell.FindAllSubmatchIndex(xml, -1) {
+		switch tag := xml[m[0]:m[1]]; {
+		case bytes.HasPrefix(tag, []byte("<w:tc")):
+			spans = append(spans, 1)
+		case len(spans) == 0:
+		case m[2] >= 0:
+			if last := &spans[len(spans)-1]; *last == 1 { // a later one is what a tracked change replaced
+				*last, _ = strconv.Atoi(string(xml[m[2]:m[3]]))
+			}
+		default:
+			_, _ = doc.Write(xml[done:m[1]])
+			done = m[1]
+			for range min(spans[len(spans)-1], maxColumns) - 1 {
+				_, _ = io.WriteString(doc, "<w:tc/>")
+			}
+			spans = spans[:len(spans)-1]
+		}
+	}
+	_, _ = doc.Write(xml[done:])
+	if w.Close() != nil {
+		return data
+	}
+	return out.Bytes()
+}
+
+var tableCell = regexp.MustCompile(`<w:tc(?:\s[^>]*)?>|</w:tc>|<w:gridSpan\s[^>]*w:val="(\d+)"`)
 
 // pdfText is a PDF's text laid out as on its pages, so that what stands in a
 // column stays in it; cut says that it is only the beginning. pdftotext

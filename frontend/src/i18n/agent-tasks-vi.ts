@@ -83,6 +83,7 @@ export default {
   at_file_err_locked: '{name}: file có mật khẩu. Hãy bỏ mật khẩu rồi gửi lại.',
   at_file_err_broken: '{name}: file hỏng hoặc không đúng định dạng.',
   at_file_err_heavy: '{name}: file quá nặng để đọc. Hãy tách nhỏ, hoặc lưu lại dạng CSV.',
+  at_file_err_changed: '{name}: file đã bị sửa hoặc chuyển chỗ sau khi chọn. Hãy bỏ file ra rồi chọn lại.',
   at_file_err_other: '{name}: chưa đọc được file này, thử lại sau.',
 
   at_given_by: '{who} giao cho {agent}',

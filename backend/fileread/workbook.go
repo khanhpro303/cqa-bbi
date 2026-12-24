@@ -47,6 +47,12 @@ func readWorkbook(data []byte, p *pager) error {
 		names = append(slices.Clone(names[:maxSheets]), "… còn "+strconv.Itoa(more)+" sheet")
 	}
 	p.page.Sheets, p.page.Sheet = names, sheet
+	f.Pkg.Range(func(part, content any) bool {
+		if xml, ok := content.([]byte); ok && strings.HasPrefix(part.(string), "xl/worksheets/") {
+			p.page.Uncalculated = uncalculated(xml)
+		}
+		return !p.page.Uncalculated
+	})
 	props, err := f.GetWorkbookProps()
 	if err != nil {
 		return ErrBroken
@@ -87,6 +93,25 @@ func readWorkbook(data []byte, p *pager) error {
 	}
 	return nil
 }
+
+// uncalculated reports whether a sheet holds a formula without its result. An
+// empty text is a result: the cell is of type str and has an empty value.
+func uncalculated(xml []byte) bool {
+	for end := []byte("</f>"); ; {
+		i := bytes.Index(xml, end)
+		if i < 0 {
+			return false
+		}
+		cell := xml[max(bytes.LastIndex(xml[:i], []byte("<c ")), 0):i]
+		xml = xml[i+len(end):]
+		m := noResult.FindSubmatch(xml[:min(len(xml), 32)])
+		if m != nil && (len(m[1]) == 0 || !bytes.Contains(cell, []byte(`t="str"`))) {
+			return true
+		}
+	}
+}
+
+var noResult = regexp.MustCompile(`^\s*(<v>\s*</v>|<v\s*/>)?\s*</c>`)
 
 // errSheet names no sheet: a run log keeps what a tool refuses with.
 var errSheet = &Refusal{"sheet", "không có sheet này: gọi lại không có sheet để xem tên các sheet"}

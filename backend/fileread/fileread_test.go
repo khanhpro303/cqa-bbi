@@ -190,6 +190,7 @@ func TestCSVRows(t *testing.T) {
 		"a quote never closed":  {"Mã,Tên\nA,\"Áo\nB,Quần\n", []string{"1|Mã|Tên", "2|A|\"Áo", "3|B|Quần"}},
 		"a cell of two lines":   {"Mã,Tên\nA,\"Áo\nđỏ\"\nB,Quần\n", []string{"1|Mã|Tên", "2|A|Áo\nđỏ", "3|B|Quần"}},
 		"decimal commas":        {"DH1;1,5\nDH2;2,5\n", []string{"1|DH1|1,5", "2|DH2|2,5"}},
+		"no header":             {"1,50;2,50\n3,25;4,75\n", []string{"1|1,50|2,50", "2|3,25|4,75"}},
 		"lines of an old Mac":   {"Mã;Tiền\rDH1;5\rDH2;6", []string{"1|Mã|Tiền", "2|DH1|5", "3|DH2|6"}},
 		"commas, and a comment": {"Mã,Ghi chú\nA,một; hai\nB,ba\n", []string{"1|Mã|Ghi chú", "2|A|một; hai", "3|B|ba"}},
 	} {
@@ -235,6 +236,64 @@ func TestNothingIsLeftOutInSilence(t *testing.T) {
 	}
 }
 
+// A program that writes formulas saves no results: their cells are no zeros.
+func TestFormulasWithoutResults(t *testing.T) {
+	for cell, want := range map[string]bool{
+		`<c r="B4"><f>SUM(B2:B3)</f></c>`:                    true,
+		`<c r="B4"><f>SUM(B2:B3)</f><v></v></c>`:             true,
+		`<c r="B4" s="1"><f>SUM(B2:B3)</f><v /></c>`:         true,
+		`<c r="B4"><f>SUM(B2:B3)</f><v>300</v></c>`:          false,
+		`<c r="B4" t="str"><f>IF(A1="","",1)</f><v></v></c>`: false,
+		`<c r="B4" t="str"><f>SUM(B2:B3)</f></c>`:            true,
+		`<c r="B4"><v></v></c>`:                              false,
+	} {
+		if got := uncalculated([]byte(`<row><c r="A4" t="str"><f>A1</f><v>x</v></c>` + cell + `</row>`)); got != want {
+			t.Errorf("%s = %v", cell, got)
+		}
+	}
+	data := workbook(t, func(f *excelize.File) {
+		_ = f.SetSheetRow("Sheet1", "A1", &[]any{100, 200})
+		_ = f.SetCellFormula("Sheet1", "C1", "SUM(A1:B1)")
+	})
+	if p := read(t, "a.xlsx", data, Query{}); !p.Uncalculated {
+		t.Errorf("a sum that was never worked out = %+v", p)
+	}
+}
+
+func docx(t *testing.T, body string) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	w, err := z.Create("word/document.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.Write([]byte(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` + body + `</w:body></w:document>`))
+	if err = errors.Join(err, z.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// The amount of a total stays under the column it is the total of.
+func TestDocxMergedCellsKeepTheColumns(t *testing.T) {
+	cell := func(props, text string) string {
+		return `<w:tc><w:tcPr>` + props + `</w:tcPr><w:p><w:r><w:t>` + text + `</w:t></w:r></w:p></w:tc>`
+	}
+	row := func(cells ...string) string { return `<w:tr>` + strings.Join(cells, "") + `</w:tr>` }
+	data := docx(t, `<w:tbl>`+
+		row(cell("", "Mục"), cell("", "Nợ"), cell("", "Có"))+
+		row(cell(`<w:tcW w:w="1"/><w:gridSpan w:val="2"/>`, "Tổng"), cell("", "1500"))+
+		row(cell(`<w:gridSpan w:val="3"/>`, "Ghi chú"))+`</w:tbl>`)
+	var got []string
+	for _, r := range read(t, "a.docx", data, Query{}).Rows {
+		got = append(got, r[1])
+	}
+	if want := []string{"Mục | Nợ | Có", "Tổng | | 1500", "Ghi chú | |"}; !slices.Equal(got, want) {
+		t.Errorf("rows = %q, want %q", got, want)
+	}
+}
+
 func TestTextFiles(t *testing.T) {
 	utf16 := []byte{0xFF, 0xFE}
 	for _, r := range "Mã;Tiền\nDH1;1500,5\n" {
@@ -277,16 +336,6 @@ func TestTextFiles(t *testing.T) {
 }
 
 func TestRefusals(t *testing.T) {
-	var photo bytes.Buffer // a document of pictures
-	z := zip.NewWriter(&photo)
-	w, err := z.Create("word/document.xml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = w.Write([]byte(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:drawing/></w:r></w:p></w:body></w:document>`))
-	if err = errors.Join(err, z.Close()); err != nil {
-		t.Fatal(err)
-	}
 	for name, c := range map[string]struct {
 		data []byte
 		want *Refusal
@@ -298,7 +347,7 @@ func TestRefusals(t *testing.T) {
 		"a.xlsx":     {[]byte("not a workbook"), ErrBroken},
 		"old.xlsx":   {[]byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1}, ErrLocked},
 		"a.docx":     {[]byte("PK"), ErrBroken},
-		"photo.docx": {photo.Bytes(), ErrNoText},
+		"photo.docx": {docx(t, `<w:p><w:r><w:drawing/></w:r></w:p>`), ErrNoText},
 	} {
 		if _, err := Read(t.Context(), name, c.data, Query{}); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v, want %v", name, err, c.want)

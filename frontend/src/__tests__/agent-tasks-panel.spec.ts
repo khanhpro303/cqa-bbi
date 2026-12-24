@@ -513,6 +513,13 @@ describe('files with a task', () => {
       mocks.post.mockRejectedValueOnce({ response: { status: 413, data: '<html>' } })
       await state.submit()
       expect(state.error).toBe('at_file_err_count')
+
+      // Saved again in Excel after it was chosen: the browser reads it no more.
+      const calls = mocks.post.mock.calls.length
+      vi.spyOn(state.files[1], 'slice').mockReturnValue({ arrayBuffer: () => Promise.reject(new Error('NotReadableError')) } as unknown as Blob)
+      await state.submit()
+      expect(state.error).toBe('at_file_err_changed')
+      expect(mocks.post.mock.calls).toHaveLength(calls)
     }
   })
 
@@ -533,6 +540,15 @@ describe('files with a task', () => {
     ;(wrapper.vm as any).$.setupState.remove(0)
     await flushPromises()
     expect(wrapper.props('modelValue')).toHaveLength(4)
+  })
+
+  // A chip that was closed hides itself: the file left must have its own.
+  it('shows the file left when its namesake is removed', async () => {
+    const [old, fresh] = [1, 2].map(lastModified => new File(['x'], 'a.csv', { lastModified }))
+    const wrapper = mount(TaskAttachments, { props: { modelValue: [old, fresh] }, global, shallow: true })
+    const left = wrapper.get('[data-testid="task-attached-1"]').element
+    await wrapper.setProps({ modelValue: [fresh] })
+    expect(wrapper.get('[data-testid="task-attached-0"]').element).toBe(left)
   })
 
   it('shows them apart from the files agents made', async () => {

@@ -16,6 +16,16 @@ export interface TaskPayload {
   budget_usd: number
 }
 
+// UnreadableFile is a file the browser can no longer read: it was changed or
+// moved after it was chosen.
+class UnreadableFile extends Error {
+  file: string
+  constructor(file: string) {
+    super(`cannot read ${file}`)
+    this.file = file
+  }
+}
+
 // giveTask gives a task: as JSON or, with files, as a form of the same JSON
 // and the files.
 export async function giveTask(tenantId: string, payload: TaskPayload, files: File[] = []): Promise<AgentTask> {
@@ -23,7 +33,11 @@ export async function giveTask(tenantId: string, payload: TaskPayload, files: Fi
   if (!files.length) return (await api.post<{ task: AgentTask }>(url, payload)).data.task
   const form = new FormData()
   form.append('task', JSON.stringify(payload))
-  for (const file of files) form.append('files', file)
+  for (const file of files) {
+    // A request with such a file fails without saying why.
+    await file.slice(0, 1).arrayBuffer().catch(() => { throw new UnreadableFile(file.name) })
+    form.append('files', file)
+  }
   return (await api.post<{ task: AgentTask }>(url, form, { headers: { 'Content-Type': 'multipart/form-data' } })).data.task
 }
 
@@ -38,6 +52,7 @@ const FILE_REASONS = ['type', 'size', 'count', 'no_text', 'encoding', 'locked', 
 
 // giveTaskError says why a task was not given, as an i18n key and its values.
 export function giveTaskError(err: unknown): [key: string, values: Record<string, string>] {
+  if (err instanceof UnreadableFile) return ['at_file_err_changed', { name: err.file }]
   const response = (err as { response?: { status?: number, data?: { error?: string, reason?: string, file?: string } } })?.response
   const { error = '', reason = '', file = '' } = response?.data || {}
   if (error === 'agent_task_file_refused') return [FILE_REASONS.includes(reason) ? `at_file_err_${reason}` : 'at_file_err_other', { name: file }]

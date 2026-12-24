@@ -82,6 +82,7 @@ export default {
   at_file_err_locked: '{name}: the file has a password. Remove it and send the file again.',
   at_file_err_broken: '{name}: the file is damaged, or is not what its extension says.',
   at_file_err_heavy: '{name}: too heavy to read. Split it, or save it as CSV.',
+  at_file_err_changed: '{name}: the file was changed or moved after you chose it. Remove it and choose it again.',
   at_file_err_other: '{name}: could not read this file. Try again later.',
 
   at_given_by: '{who} gave it to {agent}',

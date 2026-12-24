@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/xuri/excelize/v2"
 )
 
 type givenFile struct{ name, data string }
@@ -51,6 +53,22 @@ func (f *taskERPFixture) send(t *testing.T, user, role, permissions string, task
 	var out map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
 	return w.Code, out
+}
+
+// twoSheets is a workbook whose sheets' names differ by a space.
+func twoSheets(t *testing.T) string {
+	t.Helper()
+	x := excelize.NewFile()
+	defer x.Close()
+	_, err := x.NewSheet("Tháng 1 ")
+	if err = errors.Join(err, x.SetSheetName("Sheet1", "Tháng 1"), x.SetCellValue("Tháng 1", "A1", "đầu"), x.SetCellValue("Tháng 1 ", "A1", "sau")); err != nil {
+		t.Fatal(err)
+	}
+	b, err := x.WriteToBuffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
 }
 
 // A person sends files with work for their assistant, which reads them page by
@@ -150,12 +168,18 @@ func TestPersonalAssistantReadsGivenFilesMySQL(t *testing.T) {
 	if err := db.DB.Model(&models.AgentTask{}).Where("id = ?", id).Updates(map[string]any{"status": agenttask.Succeeded, "ended_at": time.Now()}).Error; err != nil {
 		t.Fatal(err)
 	}
-	code, out = f.send(t, "user-1", "member", personalGrant, map[string]any{"agent_id": mine, "goal": "Đối chiếu lại"})
+	code, out = f.send(t, "user-1", "member", personalGrant, map[string]any{"agent_id": mine, "goal": "Đối chiếu lại"}, givenFile{"hai tháng.xlsx", twoSheets(t)})
 	if code != http.StatusCreated {
 		t.Fatalf("give = %d %v", code, out)
 	}
 	next := out["task"].(map[string]any)["id"].(string)
+	sheets := files(next)
 	f.runTask(t, next, func(call taskToolCall, _ []string) {
+		for sheet, want := range map[string]string{"Tháng 1": "đầu", "Tháng 1 ": "sau", " ": "đầu"} {
+			if text, failed := call(agents.ToolReadFile, map[string]any{"file_id": sheets[0].ID, "sheet": sheet}); failed || !strings.Contains(text, want) {
+				t.Errorf("sheet %q = %s", sheet, text)
+			}
+		}
 		if text, failed := call(agents.ToolReadFile, map[string]any{"file_id": other[0].ID}); !failed || strings.Contains(text, "Lương") {
 			t.Errorf("a file of a task at work = %s", text)
 		}

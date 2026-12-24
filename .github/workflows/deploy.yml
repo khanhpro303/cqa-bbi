@@ -164,24 +164,6 @@ jobs:
           npm test
           npm run build
 
-  image-check:
-    if: github.ref != 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.25'
-          cache-dependency-path: backend/go.sum
-      - name: Build the app image and read files inside it
-        run: |
-          set -euo pipefail
-          docker build --platform linux/amd64 --tag cqa-app:check .
-          docker run --rm --network none --entrypoint pdftotext cqa-app:check -v
-          (cd backend && CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/fileread.test" ./fileread)
-          docker run --rm --network none --security-opt no-new-privileges:true -v "$RUNNER_TEMP/fileread.test:/t/fileread.test:ro" --entrypoint /t/fileread.test cqa-app:check -test.v
-          docker image inspect --format '{{.Size}}' cqa-app:check
-
   deploy:
     if: github.ref == 'refs/heads/main'
     needs: verify

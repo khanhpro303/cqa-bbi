@@ -4,7 +4,7 @@
     <div class="d-flex flex-wrap align-center ga-2">
       <v-btn size="small" variant="tonal" prepend-icon="mdi-paperclip" :disabled="disabled || files.length >= ATTACH_MAX_FILES"
         data-testid="task-attach" @click="picker?.click()">{{ $t('at_attach') }}</v-btn>
-      <v-chip v-for="(file, i) in files" :key="`${file.name}-${file.size}-${i}`" size="small" variant="outlined" closable :disabled="disabled"
+      <v-chip v-for="(file, i) in files" :key="`${file.name}-${file.size}-${file.lastModified}`" size="small" variant="outlined" closable :disabled="disabled"
         :prepend-icon="artifactIcon({ name: file.name })" :close-label="$t('at_attach_remove', { name: file.name })" :data-testid="`task-attached-${i}`"
         @click:close="remove(i)">
         <span class="ta-name text-truncate">{{ file.name }}</span>&nbsp;· {{ formatSize(file.size) }}

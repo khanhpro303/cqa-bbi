@@ -206,6 +206,37 @@ func TestPreviewRefusesAnArchiveWithFalseSizes(t *testing.T) {
 	}
 }
 
+// A workbook keeps a text once however many cells show it: a small file whose
+// table is far larger than the file.
+func TestPreviewXLSXBoundsTheTextItRepeats(t *testing.T) {
+	f := excelize.NewFile()
+	row := make([]any, MaxColumns)
+	for i := range row {
+		row[i] = strings.Repeat("a", maxCellRunes)
+	}
+	const rows = 300
+	for n := 1; n <= rows; n++ {
+		_ = f.SetSheetRow("Sheet1", fmt.Sprintf("A%d", n), &row)
+	}
+	buf, err := f.WriteToBuffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := Preview("lap.xlsx", "", buf.Bytes())
+	if v.Kind != KindTable || !v.Truncated || v.Tables[0].TotalRows != rows-1 {
+		t.Fatalf("kind %s, truncated %v", v.Kind, v.Truncated)
+	}
+	size := 0
+	for _, r := range v.Tables[0].Rows {
+		for _, c := range r {
+			size += len(c)
+		}
+	}
+	if size < maxTableBytes/2 || size > maxTableBytes+MaxColumns*maxCellRunes {
+		t.Fatalf("a file of %d bytes shows %d bytes of text", buf.Len(), size)
+	}
+}
+
 func TestPreviewXLSXKeepsWideRowsWithinTheColumnCut(t *testing.T) {
 	f := excelize.NewFile()
 	row := make([]any, MaxColumns+40)

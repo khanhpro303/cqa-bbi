@@ -94,6 +94,9 @@ type Page struct {
 	// Partial: the file is so long that the read stopped before its end, and
 	// Total and Matched count up to there.
 	Partial bool `json:"partial,omitempty"`
+	// Uncalculated: the workbook holds formulas saved without their results,
+	// as by a program other than a spreadsheet. Their cells read as empty.
+	Uncalculated bool `json:"formulas_without_results,omitempty"`
 	// Head is the top of the sheet, when the page starts below it: the rows
 	// that name its columns.
 	Head [][]string `json:"head,omitempty"`
