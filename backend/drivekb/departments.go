@@ -2,6 +2,7 @@ package drivekb
 
 import (
 	"context"
+	"log"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -9,6 +10,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 	"gorm.io/gorm"
 
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/knowledge"
 )
@@ -44,6 +46,38 @@ func departmentNames(value any) []string {
 		}
 	}
 	return names
+}
+
+// readDepartments reads the list at every check, whether or not the note
+// changed: a version of the app that did not know about the list may have read
+// this version of the note before. It writes nothing but the list, so it never
+// touches who may read the note. A failed read keeps the list as it is, and
+// the next check reads again.
+func (s *Service) readDepartments(ctx context.Context, src models.DriveKnowledgeSource, client *driveClient) error {
+	var notes []models.DriveKnowledgeFile
+	if err := db.DB.WithContext(ctx).
+		Where("tenant_id = ? AND is_folder = ? AND removed_at IS NULL AND "+isDepartmentsNote, src.TenantID, false, departmentsNote).
+		Find(&notes).Error; err != nil {
+		return err
+	}
+	for _, f := range notes {
+		tags, err := fetchTags(ctx, client, f)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			log.Printf("[drivekb] tenant=%s departments: %v", src.TenantID, err)
+			continue
+		}
+		if err := s.guarded(ctx, src, func(tx *gorm.DB) error {
+			return tx.Model(&models.DriveKnowledgeFile{}).
+				Where("tenant_id = ? AND file_id = ? AND md5 = ?", f.TenantID, f.FileID, f.MD5).
+				Update("departments", models.KnowledgeTagList(tags.Departments)).Error
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Departments returns the departments listed in the connected folder, for

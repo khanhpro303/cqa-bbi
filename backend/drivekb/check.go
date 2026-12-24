@@ -70,6 +70,9 @@ func (s *Service) check(ctx context.Context, src *models.DriveKnowledgeSource, c
 	if err := s.readTags(ctx, *src, client); err != nil {
 		return err
 	}
+	if err := s.readDepartments(ctx, *src, client); err != nil {
+		return err
+	}
 	if err := s.saveSource(ctx, *src, map[string]any{
 		"checked_at": started, "next_check_at": nil, "error": "", "error_count": 0,
 	}); err != nil {
@@ -338,14 +341,11 @@ func markMissing(tx *gorm.DB, tenantID string, ids []string, now time.Time) erro
 }
 
 // readTags reads the front matter of every note whose current version was
-// not read yet, and of departmentsNote.
+// not read yet.
 func (s *Service) readTags(ctx context.Context, src models.DriveKnowledgeSource, client *driveClient) error {
 	var files []models.DriveKnowledgeFile
 	if err := db.DB.WithContext(ctx).
-		Where("tenant_id = ? AND is_folder = ? AND removed_at IS NULL", src.TenantID, false).
-		// The list of departments is read at every check: a version of the app
-		// that did not know about it may have read this note before.
-		Where("tags_md5 <> md5 OR "+isDepartmentsNote, departmentsNote).
+		Where("tenant_id = ? AND is_folder = ? AND removed_at IS NULL AND tags_md5 <> md5", src.TenantID, false).
 		Where("retry_at IS NULL OR retry_at <= ?", s.now()).Find(&files).Error; err != nil {
 		return err
 	}
@@ -416,7 +416,7 @@ func (s *Service) saveTags(ctx context.Context, src models.DriveKnowledgeSource,
 			Where("tenant_id = ? AND file_id = ? AND md5 = ?", f.TenantID, f.FileID, f.MD5).
 			Updates(map[string]any{
 				"tags_md5": f.MD5, "access_tags": models.KnowledgeTagList(tags.Access), "topic_tags": models.KnowledgeTagList(tags.Topics),
-				"tag_error": tags.Err, "live_tags": models.KnowledgeTagList(live), "departments": models.KnowledgeTagList(tags.Departments),
+				"tag_error": tags.Err, "live_tags": models.KnowledgeTagList(live),
 				"error": "", "retry_at": nil, "retry_count": 0,
 			}).Error
 	})

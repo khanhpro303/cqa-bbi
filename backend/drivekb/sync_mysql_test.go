@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -580,6 +581,43 @@ func TestDepartmentsHealAfterAnOlderAppMySQL(t *testing.T) {
 		if n := h.drive.take("head"); n != 1 {
 			t.Fatalf("read %d notes, want only MEMORY.md", n)
 		}
+	}
+}
+
+func TestDepartmentsNeverTouchTheRightsOfTheNoteMySQL(t *testing.T) {
+	h := newHarness(t)
+	h.right("tai-chinh", models.AccessInternal)
+	id, long := "notememory0001", strings.Repeat("Nội quy dài. ", 2000)
+	front := func(tag, departments string) string {
+		return "---\ntags: [quyen/" + tag + "]\nphong-ban: " + departments + "\n---\n" + long
+	}
+	h.drive.note(id, testRoot, "MEMORY.md", front("tai-chinh", "[Sales]"))
+	h.syncNow()
+	if err := db.DB.Exec("UPDATE drive_knowledge_files SET error = ?, retry_count = 3 WHERE file_id = ?", ErrEmbedding, id).Error; err != nil {
+		t.Fatal(err)
+	}
+	before := h.file(id)
+	if !slices.Equal(before.LiveTags, []string{"tai-chinh"}) {
+		t.Fatalf("live tags = %v", before.LiveTags)
+	}
+	// An edit that is undone within the check: the top of the note shows other
+	// tags, but Google names the version that is already loaded.
+	h.drive.text[id] = front("noi-bo", "[Sales, Kho vận]")
+	h.hourLater()
+	after := h.file(id)
+	if !slices.Equal(after.Departments, []string{"Sales", "Kho vận"}) {
+		t.Fatalf("departments = %q", after.Departments)
+	}
+	after.Departments, after.UpdatedAt = before.Departments, before.UpdatedAt
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("reading the list changed the note:\n%+v\n%+v", before, after)
+	}
+
+	// A read that fails keeps the list, and the check goes on.
+	delete(h.drive.files, id)
+	h.hourLater()
+	if got, err := Departments(context.Background(), db.DB, h.tenant); err != nil || len(got) != 2 || h.source().Error != "" {
+		t.Fatalf("departments = %q, %v; source error %q", got, err, h.source().Error)
 	}
 }
 
