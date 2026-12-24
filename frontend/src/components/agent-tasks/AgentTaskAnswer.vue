@@ -80,7 +80,7 @@
           <v-btn color="primary" variant="flat" icon="mdi-send" :loading="busy === 'text'" :disabled="!!busy || !reply.trim()"
             :aria-label="$t('at_answer_send')" data-testid="task-answer-send" @click="send({ text: reply })" />
         </div>
-        <SaveToInstructions v-if="mine" ref="instructions" :tenant-id="tenantId" :agent="task.agent" :answer="reply" :disabled="!!busy" />
+        <SaveToInstructions v-if="mine" :key="question.at" ref="instructions" :tenant-id="tenantId" :agent="task.agent" :answer="reply" :disabled="!!busy" />
       </div>
     </template>
   </div>
