@@ -3,12 +3,13 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/customercases"
+	"github.com/vietbui/chat-quality-agent/customercode"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/opsreport"
@@ -93,22 +94,21 @@ func listComplaints(ctx context.Context, by caller, args arguments) (any, error)
 	}
 	rows, more := firstPage(rows, limit)
 	for i := range rows {
-		rows[i].Detail, rows[i].Resolution = clip(rows[i].Detail, 1500), clip(rows[i].Resolution, 1000)
+		rows[i].Detail, rows[i].Resolution = quote(rows[i].Detail, 1500), quote(rows[i].Resolution, 1000)
 		inVN(&rows[i].CreatedAt, rows[i].ComplaintDueAt, rows[i].ResolvedAt)
 	}
 	return gin.H{"counts": byStatus, "complaints": rows, "page": page, "has_more": more}, nil
 }
 
+// listInternalWork reads the board of handlers.ListManagedInternalWork, which
+// limits the cards to the person's.
 func listInternalWork(ctx context.Context, by caller, args arguments) (any, error) {
-	const most = 50 // SearchManagedWork's highest limit
-	items, err := casework.SearchManagedWork(ctx, casework.ManagedWorkScope{TenantID: by.TenantID, UserID: by.UserID},
-		casework.ManagedWorkQuery{Text: args.text("query"), AssigneeName: args.text("assignee"), ActiveOnly: true, Limit: most})
-	if errors.Is(err, casework.ErrManagedInvalid) {
-		return nil, refusal("query or assignee is too long")
-	}
+	items, err := casework.ListManagedWork(ctx, casework.ManagedWorkScope{TenantID: by.TenantID, UserID: by.UserID})
 	if err != nil {
 		return nil, err
 	}
+	page, limit := args.number("page", 1, 1000), args.number("limit", 20, 100)
+	text, assignee := customercode.Fold(args.text("query")), customercode.Fold(args.text("assignee"))
 	type work struct {
 		ID           string     `json:"id"`
 		Ref          string     `json:"ref"`
@@ -122,18 +122,21 @@ func listInternalWork(ctx context.Context, by caller, args arguments) (any, erro
 		CreatedAt    time.Time  `json:"created_at"`
 		UpdatedAt    time.Time  `json:"updated_at"`
 	}
-	out, now := []work{}, time.Now()
+	matching, now := []work{}, time.Now()
 	for _, item := range items {
 		overdue := item.DueAt != nil && item.DueAt.Before(now)
-		if args.flag("overdue_only") && !overdue {
+		if (item.Status != "open" && item.Status != "in_progress") || (args.flag("overdue_only") && !overdue) ||
+			!strings.Contains(customercode.Fold(item.AssigneeName), assignee) || !strings.Contains(customercode.Fold(item.Title+" "+item.Detail), text) {
 			continue
 		}
-		row := work{item.ID, item.DisplayRef(), item.Status, item.Title, clip(item.Detail, 1000), item.AssigneeName,
+		row := work{item.ID, item.DisplayRef(), item.Status, item.Title, quote(item.Detail, 1000), item.AssigneeName,
 			item.DueAt, item.ETA, overdue, item.CreatedAt, item.UpdatedAt}
 		inVN(row.DueAt, row.ETA, &row.CreatedAt, &row.UpdatedAt)
-		out = append(out, row)
+		matching = append(matching, row)
 	}
-	return gin.H{"work": out, "truncated": len(items) == most}, nil
+	total, start := len(matching), min((page-1)*limit, len(matching))
+	rows, more := firstPage(matching[start:], limit)
+	return gin.H{"total": total, "work": rows, "page": page, "has_more": more}, nil
 }
 
 func getOpsReport(ctx context.Context, by caller, args arguments) (any, error) {
@@ -150,47 +153,62 @@ func getOpsReport(ctx context.Context, by caller, args arguments) (any, error) {
 	if date == "" {
 		date = dates[0]
 	}
-	// A day can have several: the scheduled one and previews made since.
-	var row models.OpsReport
-	found := conn.Where("tenant_id = ? AND report_date = ?", by.TenantID, date).Order("created_at DESC").Limit(1).Find(&row)
-	if found.Error != nil {
-		return nil, found.Error
-	}
-	if found.RowsAffected == 0 {
-		return nil, refusal("no report for that day, the latest is " + dates[0])
-	}
-	var report opsreport.Report
-	if err := json.Unmarshal([]byte(row.Data), &report); err != nil {
+	// A day can have several: made again since, or Zalo and Messenger apart.
+	// Each part comes from the newest report that has it.
+	var stored []string
+	if err := conn.Model(&models.OpsReport{}).Where("tenant_id = ? AND report_date = ?", by.TenantID, date).
+		Order("created_at DESC").Limit(10).Pluck("data", &stored).Error; err != nil {
 		return nil, err
 	}
-
+	if len(stored) == 0 {
+		return nil, refusal("no report for that day, the latest is " + dates[0])
+	}
 	readsChats := by.can("messages:r")
-	pages := report.Messenger.Pages
-	for i := range pages {
-		pages[i].Samples = nil // customers' chats in short
-	}
-	zalo := gin.H{"included": report.Zalo.Included, "totals": report.Zalo.Totals}
-	if readsChats {
-		type chat struct {
-			ConversationID string   `json:"conversation_id"`
-			Name           string   `json:"name"`
-			ChannelName    string   `json:"channel_name"`
-			Summary        string   `json:"summary"`
-			OpenIssues     []string `json:"open_issues"`
-			ResolvedIssues []string `json:"resolved_issues"`
-			Complaints     []string `json:"complaints"`
+	out := gin.H{"date": date, "available_dates": dates}
+	for _, data := range stored {
+		var report opsreport.Report
+		if err := json.Unmarshal([]byte(data), &report); err != nil {
+			return nil, err
 		}
-		chats := []chat{}
-		// The report puts the chats that need attention first.
-		for _, one := range report.Zalo.Chats[:min(20, len(report.Zalo.Chats))] {
-			chats = append(chats, chat{one.ConversationID, one.Name, one.ChannelName, clip(one.Summary, 1000),
-				one.OpenIssues, one.ResolvedIssues, one.ChatComplaints})
+		incomplete := len(report.Warnings) > 0 // the warnings quote raw provider errors
+		if out["zalo"] == nil && report.Zalo.Included {
+			out["zalo"] = zaloReport(report, readsChats, incomplete)
 		}
-		zalo["overview"], zalo["chats"], zalo["chats_total"] = report.Zalo.Overview, chats, len(report.Zalo.Chats)
+		if out["messenger"] == nil && report.Messenger.Included {
+			pages := report.Messenger.Pages
+			for i := range pages {
+				pages[i].Samples = nil // customers' chats in short
+			}
+			messenger := gin.H{"generated_at": report.GeneratedAt, "incomplete": incomplete, "pages": pages}
+			if readsChats { // written from those chats
+				messenger["note"] = report.Messenger.Note
+			}
+			out["messenger"] = messenger
+		}
 	}
-	return gin.H{
-		"date": report.Date, "generated_at": report.GeneratedAt, "zalo": zalo, "available_dates": dates,
-		"incomplete": len(report.Warnings) > 0, // the warnings quote raw provider errors
-		"messenger":  gin.H{"included": report.Messenger.Included, "note": report.Messenger.Note, "pages": pages},
-	}, nil
+	return out, nil
+}
+
+func zaloReport(report opsreport.Report, readsChats, incomplete bool) gin.H {
+	zalo := gin.H{"generated_at": report.GeneratedAt, "incomplete": incomplete, "totals": report.Zalo.Totals}
+	if !readsChats {
+		return zalo
+	}
+	type chat struct {
+		ConversationID string   `json:"conversation_id"`
+		Name           string   `json:"name"`
+		ChannelName    string   `json:"channel_name"`
+		Summary        string   `json:"summary"`
+		OpenIssues     []string `json:"open_issues"`
+		ResolvedIssues []string `json:"resolved_issues"`
+		Complaints     []string `json:"complaints"`
+	}
+	chats := []chat{}
+	// The report puts the chats that need attention first.
+	for _, one := range report.Zalo.Chats[:min(20, len(report.Zalo.Chats))] {
+		chats = append(chats, chat{one.ConversationID, one.Name, one.ChannelName, quote(one.Summary, 1000),
+			one.OpenIssues, one.ResolvedIssues, one.ChatComplaints})
+	}
+	zalo["overview"], zalo["chats"], zalo["chats_total"] = report.Zalo.Overview, chats, len(report.Zalo.Chats)
+	return zalo
 }

@@ -55,7 +55,7 @@
     </div>
 
     <!-- Create Dialog -->
-    <v-dialog v-model="dialog" max-width="600" :persistent="!!created" scrollable>
+    <v-dialog v-model="dialog" max-width="600" :persistent="creating || !!created" scrollable>
       <v-card>
         <v-card-title class="px-6 pt-6 pb-2">{{ created?.name || $t('create_connection') }}</v-card-title>
 
@@ -105,7 +105,7 @@
 
         <v-card-actions class="px-6 pb-6 pt-2">
           <v-spacer />
-          <v-btn variant="text" @click="dialog = false">{{ created ? $t('mcp_close') : $t('cancel') }}</v-btn>
+          <v-btn variant="text" :disabled="creating" @click="dialog = false">{{ created ? $t('mcp_close') : $t('cancel') }}</v-btn>
           <v-btn v-if="!created" color="primary" :loading="creating" :disabled="!name.trim() || (kind === 'token' && !password)" data-testid="mcp-create" @click="createClient">{{ $t('create') }}</v-btn>
         </v-card-actions>
       </v-card>

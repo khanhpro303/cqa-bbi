@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -338,38 +339,47 @@ func (h *harness) seed(tenant, customer string) (string, string) {
 	conversation := models.Conversation{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, ExternalConversationID: secret, ExternalUserID: secret,
 		CustomerName: customer, LastMessageAt: &now, MessageCount: 3, Metadata: `{"token":"` + secret + `"}`}
 	h.save(&channel, &conversation)
-	for i, text := range []string{"tin đầu của " + customer, "giao trễ 100% đơn", "tin cuối"} {
+	attachments := []string{`null`, `[{"url":"https://x/` + secret + `"}]`, `[]`} // null as synced from Zalo OA
+	for i, text := range []string{"tin đầu của " + customer, "giao trễ 100% đơn, mật khẩu: " + secret, "tin cuối"} {
 		h.save(&models.Message{ID: fmt.Sprintf("%d%s", i, pkg.NewUUID()[1:]), TenantID: tenant, ConversationID: conversation.ID, ExternalMessageID: pkg.NewUUID(), SenderType: "customer",
-			SenderName: customer, SenderExternalID: secret, Content: text, ContentType: "text", Attachments: `[{"url":"https://x/` + secret + `"}]`,
+			SenderName: customer, SenderExternalID: secret, Content: text, ContentType: "text", Attachments: attachments[i],
 			RawData: `{"token":"` + secret + `"}`, SentAt: now.Add(-time.Duration(max(0, 1-i)) * time.Second)}) // the last two at the same time
 	}
 	job := models.Job{ID: pkg.NewUUID(), TenantID: tenant, Name: "QC " + customer, JobType: "qc_analysis", InputChannelIDs: "[]", RulesConfig: `[]`, RulesContent: secret,
 		Outputs: `[{"type":"telegram","bot_token":"` + secret + `"}]`, IsActive: true, LastRunAt: &now}
-	run := models.JobRun{ID: pkg.NewUUID(), JobID: job.ID, TenantID: tenant, StartedAt: now, Summary: "{}", ErrorMessage: secret}
-	h.save(&job, &run)
+	run := models.JobRun{ID: pkg.NewUUID(), JobID: job.ID, TenantID: tenant, StartedAt: now.Add(-time.Minute), FinishedAt: &now, Status: "success", Summary: "{}", ErrorMessage: secret}
+	h.save(&job, &run,
+		&models.JobRun{ID: pkg.NewUUID(), JobID: job.ID, TenantID: tenant, StartedAt: now, Status: "running", Summary: "{}"},                                    // under way
+		&models.JobRun{ID: pkg.NewUUID(), JobID: job.ID, TenantID: tenant, StartedAt: now.Add(time.Second), FinishedAt: &now, Status: "success", Summary: "{}"}) // a test run
 	for _, kind := range []string{"qc_violation", "conversation_evaluation", "conversation_insight"} {
 		h.save(&models.JobResult{ID: pkg.NewUUID(), JobRunID: run.ID, TenantID: tenant, ConversationID: conversation.ID, ResultType: kind, Severity: "NGHIEM_TRONG",
 			RuleName: "Rule " + kind, Evidence: "bằng chứng " + customer, Detail: `{"explanation":"vì trễ","score":4,"raw":"` + secret + `"}`, AIRawResponse: secret, CreatedAt: now})
 	}
 	receipt := "KN" + tenant[:8]
-	report, _ := json.Marshal(opsreport.Report{Date: "2026-01-02", Warnings: []string{"key=" + secret},
+	zaloReport, _ := json.Marshal(opsreport.Report{Date: "2026-01-02", Warnings: []string{"key=" + secret},
 		Zalo: opsreport.ZaloSection{Included: true, Overview: "tổng quan " + customer, Totals: opsreport.ZaloTotals{Chats: 1},
-			Chats: []opsreport.ZaloChat{{ConversationID: conversation.ID, Name: "chat " + customer, CustomerCode: secret}}},
-		Messenger: opsreport.MessengerSection{Pages: []opsreport.PageReport{{Samples: []string{secret}}}}})
+			Chats: []opsreport.ZaloChat{{ConversationID: conversation.ID, Name: "chat " + customer, CustomerCode: secret}}}})
+	messengerReport, _ := json.Marshal(opsreport.Report{Date: "2026-01-02",
+		Messenger: opsreport.MessengerSection{Included: true, Note: "nhận xét " + customer, Pages: []opsreport.PageReport{{Name: "trang", Samples: []string{secret}}}}})
 	h.save(&models.NotificationLog{ID: pkg.NewUUID(), TenantID: tenant, JobID: job.ID, ChannelType: "telegram", Recipient: secret, Subject: "báo cáo " + customer, Body: secret,
 		Status: "failed", ErrorMessage: "https://api.telegram.org/bot" + secret, SentAt: now},
 		&models.CustomerCase{ID: pkg.NewUUID(), TenantID: tenant, CaseKind: "complaint", ReceiptCode: &receipt, Title: "Khiếu nại " + customer, CustomerName: customer, Severity: "high",
 			Status: "open", SubjectID: secret, ZaloUserID: secret, Evidence: secret, Images: `[{"url":"` + secret + `"}]`},
-		&models.OpsReport{ID: pkg.NewUUID(), TenantID: tenant, ReportDate: "2026-01-02", Data: string(report), CreatedAt: now})
+		&models.OpsReport{ID: pkg.NewUUID(), TenantID: tenant, ReportDate: "2026-01-02", Data: string(zaloReport), CreatedAt: now},
+		&models.OpsReport{ID: pkg.NewUUID(), TenantID: tenant, ReportDate: "2026-01-02", Data: string(messengerReport), CreatedAt: now.Add(time.Second)})
 	return conversation.ID, run.ID
 }
 
-func (h *harness) work(tenant, assignee, title string, due time.Time) {
+// work saves a card of the internal work board. One opened from a chat has no
+// managed row, so no due time.
+func (h *harness) work(tenant, assignee, title string, due *time.Time) {
 	h.Helper()
 	id := pkg.NewUUID()
 	h.save(&models.CustomerCase{ID: id, TenantID: tenant, CaseKind: "internal_work", Title: title, Status: "open", Images: "[]",
-		AssigneeID: assignee, AssigneeName: "Nhân viên", SubjectID: secret, Evidence: secret},
-		&models.ManagedInternalWork{CaseID: id, TenantID: tenant, BatchID: pkg.NewUUID(), DueAt: &due, DeliveryGroupZaloID: secret})
+		AssigneeID: assignee, AssigneeName: "Nhân viên", SubjectID: secret, Evidence: secret})
+	if due != nil {
+		h.save(&models.ManagedInternalWork{CaseID: id, TenantID: tenant, BatchID: pkg.NewUUID(), DueAt: due, DeliveryGroupZaloID: secret})
+	}
 }
 
 func TestToolsReadOneCompanyWithoutSecretsMySQL(t *testing.T) {
@@ -378,21 +388,23 @@ func TestToolsReadOneCompanyWithoutSecretsMySQL(t *testing.T) {
 	other := h.newTenant()
 	otherConversation, otherRun := h.seed(other, "KHACH_B")
 	owner := h.newUser("owner", "", h.tenant)
-	h.work(h.tenant, owner.ID, "việc trễ", time.Now().Add(-time.Hour))
-	h.work(h.tenant, "", "việc sau", time.Now().Add(time.Hour))
-	h.work(other, "", "việc KHACH_B", time.Now().Add(time.Hour))
+	past, future := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	h.work(h.tenant, owner.ID, "việc trễ", &past)
+	h.work(h.tenant, "", "việc sau", &future)
+	h.work(h.tenant, "", "việc bot mở từ chat", nil)
+	h.work(other, "", "việc KHACH_B", &future)
 	token := h.access(owner)
 
 	args := map[string]string{
 		"cqa_get_messages": `"conversation_id":"` + conversation + `"`, "cqa_search_messages": `"query":"100%"`,
-		"cqa_get_job_results": `"job_run_id":"` + run + `"`, "cqa_search_violations": `"severity":"NGHIEM_TRONG","since":"2026-01-01"`,
+		"cqa_get_stats": `"period":"week"`, "cqa_get_job_results": `"job_run_id":"` + run + `"`, "cqa_search_violations": `"severity":"NGHIEM_TRONG","since":"2026-01-01"`,
 	}
 	wants := map[string]string{
 		"cqa_list_tenants": `"id":"` + h.tenant, "cqa_get_tenant": `"channels_count":1,"jobs_count":1`, "cqa_list_channels": `"conversations_count":1`,
-		"cqa_list_conversations": `"customer_name":"KHACH_A"`, "cqa_get_messages": `"attachments":1`, "cqa_search_messages": "giao trễ 100% đơn",
+		"cqa_list_conversations": `"customer_name":"KHACH_A"`, "cqa_get_messages": `"tin đầu của KHACH_A","content_type":"text","attachments":0`, "cqa_search_messages": `"content":"giao trễ 100% đơn, [Đã ẩn thông tin xác thực]","content_type":"text","attachments":1`,
 		"cqa_list_jobs": `"last_run_id":"` + run, "cqa_get_job_results": "Rule conversation_evaluation", "cqa_search_violations": `"explanation":"vì trễ","score":4`,
-		"cqa_get_stats": `"messages":3`, "cqa_get_notification_logs": "báo cáo KHACH_A", "cqa_list_complaints": `"counts":{"open":1}`,
-		"cqa_list_internal_work": "việc trễ", "cqa_get_ops_report": "chat KHACH_A",
+		"cqa_get_stats": `"conversations":1,"messages":3,"period":"week"`, "cqa_get_notification_logs": "báo cáo KHACH_A", "cqa_list_complaints": `"counts":{"open":1}`,
+		"cqa_list_internal_work": "việc bot mở từ chat", "cqa_get_ops_report": "chat KHACH_A",
 	}
 	for _, tool := range tools {
 		text, failed := h.call(token, tool.name, strings.Replace(`{"tenant_id":"`+h.tenant+`",`+args[tool.name]+`}`, ",}", "}", 1))
@@ -415,7 +427,7 @@ func TestToolsReadOneCompanyWithoutSecretsMySQL(t *testing.T) {
 	if text, failed := h.call(token, "cqa_get_messages", `{"tenant_id":"`+h.tenant+`","conversation_id":"`+otherConversation+`"}`); !failed {
 		t.Errorf("messages of another company: %s", text)
 	}
-	if text, _ := h.call(token, "cqa_get_job_results", `{"tenant_id":"`+h.tenant+`","job_run_id":"`+otherRun+`"}`); !strings.Contains(text, `"results":[]`) {
+	if text, failed := h.call(token, "cqa_get_job_results", `{"tenant_id":"`+h.tenant+`","job_run_id":"`+otherRun+`"}`); !failed {
 		t.Errorf("results of another company: %s", text)
 	}
 
@@ -432,11 +444,52 @@ func TestToolsReadOneCompanyWithoutSecretsMySQL(t *testing.T) {
 		}
 		read, before = append(read, page.Messages[0].Content), page.Messages[0].ID
 	}
-	if !slices.Equal(read, []string{"tin cuối", "giao trễ 100% đơn", "tin đầu của KHACH_A"}) || page.HasOlder {
+	if !slices.Equal(read, []string{"tin cuối", "giao trễ 100% đơn, [Đã ẩn thông tin xác thực]", "tin đầu của KHACH_A"}) || page.HasOlder {
 		t.Errorf("paging: %v %v", read, page.HasOlder)
 	}
-	if text, _ := h.call(token, "cqa_list_internal_work", `{"tenant_id":"`+h.tenant+`","overdue_only":true}`); strings.Contains(text, "việc sau") || !strings.Contains(text, `"overdue":true`) {
+	// Each filter leaves out what it should. The first of each pair finds the row.
+	tomorrow := `"since":"` + time.Now().Add(48*time.Hour).Format(time.DateOnly) + `"`
+	for _, one := range []struct{ tool, some, none, empty string }{
+		{"cqa_list_conversations", `"customer_name":"khach"`, `"customer_name":"%"`, `"conversations":[]`},
+		{"cqa_list_conversations", `"since":"2026-01-01"`, tomorrow, `"conversations":[]`},
+		{"cqa_list_conversations", `"channel_id":""`, `"channel_id":"x"`, `"conversations":[]`},
+		{"cqa_search_messages", `"query":"giao trễ"`, `"query":"giao trễ",` + tomorrow, `"results":[]`},
+		{"cqa_get_job_results", `"job_run_id":"` + run + `"`, `"job_run_id":"` + run + `",` + tomorrow, `"results":[]`},
+		{"cqa_search_violations", `"severity":"NGHIEM_TRONG"`, `"severity":"CAN_CAI_THIEN"`, `"results":[]`},
+		{"cqa_search_violations", `"since":"2026-01-01"`, `"channel_id":"x"`, `"results":[]`},
+		{"cqa_get_notification_logs", `"status":"failed"`, `"status":"sent"`, `"notifications":[]`},
+		{"cqa_get_notification_logs", `"since":"2026-01-01"`, tomorrow, `"notifications":[]`},
+		{"cqa_list_complaints", `"status":"active"`, `"status":"resolved"`, `"complaints":[]`},
+		{"cqa_list_complaints", `"severity":"high"`, `"severity":"low"`, `"complaints":[]`},
+		{"cqa_list_complaints", `"query":"khach_a"`, `"query":"khach%a"`, `"complaints":[]`},
+		{"cqa_list_complaints", `"since":"2026-01-01"`, tomorrow, `"complaints":[]`},
+		{"cqa_list_internal_work", `"query":"VIEC TRE"`, `"query":"x"`, `"work":[]`},
+		{"cqa_list_internal_work", `"overdue_only":true`, `"assignee":"x"`, `"work":[]`},
+	} {
+		if text, failed := h.call(token, one.tool, `{"tenant_id":"`+h.tenant+`",`+one.some+`}`); failed || strings.Contains(text, one.empty) {
+			t.Errorf("%s %s: %s", one.tool, one.some, text)
+		}
+		if text, failed := h.call(token, one.tool, `{"tenant_id":"`+h.tenant+`",`+one.none+`}`); failed || !strings.Contains(text, one.empty) {
+			t.Errorf("%s %s: %s", one.tool, one.none, text)
+		}
+	}
+	if text, _ := h.call(token, "cqa_list_internal_work", `{"tenant_id":"`+h.tenant+`","overdue_only":true}`); !strings.Contains(text, `"total":1,`) || !strings.Contains(text, `"overdue":true`) {
 		t.Errorf("overdue: %s", text)
+	}
+	if text, _ := h.call(token, "cqa_get_stats", `{"tenant_id":"`+h.tenant+`","period":"month"}`); !strings.Contains(text, `"tags":0,"violations":1`) {
+		t.Errorf("stats: %s", text)
+	}
+	// Both reports of the day, one made for Zalo and one for Messenger.
+	if text, _ := h.call(token, "cqa_get_ops_report", `{"tenant_id":"`+h.tenant+`","date":"2026-01-02"}`); !strings.Contains(text, "nhận xét KHACH_A") || !strings.Contains(text, "tổng quan KHACH_A") {
+		t.Errorf("report: %s", text)
+	}
+	// Searches read 30 days, or up to 90 when asked.
+	db.DB.Model(&models.Message{}).Where("tenant_id = ? AND content LIKE ?", h.tenant, "giao%").Update("sent_at", time.Now().AddDate(0, 0, -60))
+	db.DB.Model(&models.Message{}).Where("tenant_id = ? AND content = ?", h.tenant, "tin cuối").Update("sent_at", time.Now().AddDate(0, 0, -100))
+	for args, want := range map[string]bool{`"query":"giao"`: false, `"query":"giao","since":"2020-01-01"`: true, `"query":"tin cuối","since":"2020-01-01"`: false} {
+		if text, failed := h.call(token, "cqa_search_messages", `{"tenant_id":"`+h.tenant+`",`+args+`}`); failed || strings.Contains(text, `"results":[]`) == want {
+			t.Errorf("search %s: %s", args, text)
+		}
 	}
 	if text, failed := h.call(token, "cqa_search_messages", `{"tenant_id":"`+h.tenant+`","query":"ab"}`); !failed {
 		t.Errorf("short search: %s", text)
@@ -491,27 +544,92 @@ func TestToolsFollowThePersonsPermissionsMySQL(t *testing.T) {
 		t.Errorf("report without messages:r: %s", text)
 	}
 	// Internal work is only the person's own.
-	h.work(h.tenant, reader.ID, "việc của tôi", time.Now())
-	h.work(h.tenant, pkg.NewUUID(), "việc người khác", time.Now())
+	h.work(h.tenant, reader.ID, "việc của tôi", nil)
+	h.work(h.tenant, pkg.NewUUID(), "việc người khác", nil)
 	if text, _ := h.call(h.access(reader), "cqa_list_internal_work", `{"tenant_id":"`+h.tenant+`"}`); strings.Contains(text, "việc người khác") || !strings.Contains(text, "việc của tôi") {
 		t.Errorf("internal work: %s", text)
 	}
 }
 
-func TestTextSearchesAreBoundedMySQL(t *testing.T) {
+func TestToolsWaitTheirTurnMySQL(t *testing.T) {
 	h := newHarness(t)
-	token := h.access(h.newUser("owner", "", h.tenant))
-	for range cap(textSearches) {
-		textSearches <- struct{}{}
+	owner := h.newUser("owner", "", h.tenant)
+	for range cap(running) {
+		running <- struct{}{}
 	}
-	text, failed := h.call(token, "cqa_search_messages", `{"tenant_id":"`+h.tenant+`","query":"giao trễ"}`)
-	for range cap(textSearches) {
-		<-textSearches
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	tool, _ := findTool("cqa_get_tenant")
+	_, err := runTool(ctx, tool, caller{UserID: owner.ID, TenantID: h.tenant}, nil)
+	for range cap(running) {
+		<-running
 	}
-	if !failed || !strings.Contains(text, "try again") {
-		t.Errorf("busy: %s", text)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a tool ran past the limit: %v", err)
 	}
-	if _, err := openWorkspaces(context.Background(), pkg.NewUUID()); err != nil {
-		t.Error(err)
+	if out, err := runTool(context.Background(), tool, caller{UserID: owner.ID, TenantID: h.tenant}, nil); err != nil {
+		t.Errorf("%v %v", out, err)
 	}
+}
+
+func TestPasswordChangedMeanwhileMySQL(t *testing.T) {
+	h := newHarness(t)
+	owner := h.newUser("owner", "", h.tenant)
+	conn := decode[connection](h, h.create(owner, `{"name":"Claude","redirect_uris":["`+claudeURI+`"]}`), http.StatusCreated)
+	// Someone who knows the old password asks for access while it is being
+	// changed: the request reads the old password, then waits for the change.
+	during := func(request func() *httptest.ResponseRecorder) *httptest.ResponseRecorder {
+		h.Helper()
+		db.DB.Model(&owner).Update("password_hash", owner.PasswordHash)
+		tx := db.DB.Begin()
+		tx.Model(&models.User{}).Where("id = ?", owner.ID).Update("password_hash", "changed")
+		answer := make(chan *httptest.ResponseRecorder)
+		go func() { answer <- request() }()
+		time.Sleep(300 * time.Millisecond)
+		if err := db.RevokeMCPAccess(tx, owner.ID); err != nil {
+			t.Fatal(err)
+		}
+		tx.Commit()
+		return <-answer
+	}
+	h.wantStatus(during(func() *httptest.ResponseRecorder {
+		return h.create(owner, `{"name":"Codex","kind":"token","current_password":"`+testPassword+`"}`)
+	}), http.StatusBadRequest, "wrong_current_password")
+	h.wantStatus(during(func() *httptest.ResponseRecorder {
+		return h.form("/oauth/authorize", h.consent(conn, "email", owner.Email))
+	}), http.StatusOK, "không đúng")
+	var tokens, codes int64
+	db.DB.Model(&models.OAuthToken{}).Where("user_id = ?", owner.ID).Count(&tokens)
+	db.DB.Model(&models.OAuthAuthorizationCode{}).Where("user_id = ?", owner.ID).Count(&codes)
+	if tokens+codes != 0 {
+		t.Errorf("the old password still gave %d tokens and %d codes", tokens, codes)
+	}
+}
+
+// Rows of the version before connections were personal and revoking ended access.
+func TestOldTokensEndMySQL(t *testing.T) {
+	h := newHarness(t)
+	owner, colleague := h.newUser("owner", "", h.tenant), h.newUser("owner", "", h.tenant)
+	conn := decode[connection](h, h.create(owner, `{"name":"Claude","redirect_uris":["`+claudeURI+`"]}`), http.StatusCreated)
+	for clientID, user := range map[string]models.User{conn.ClientID: colleague, "deleted": owner} {
+		token := pkg.NewUUID()
+		h.save(&models.OAuthToken{ID: pkg.NewUUID(), ClientID: clientID, UserID: user.ID, AccessTokenHash: hashToken(token), RefreshTokenHash: hashToken("r" + token),
+			Scopes: `["read","write"]`, ExpiresAt: time.Now().Add(time.Hour)})
+		h.wantStatus(h.rpc(token, ping), http.StatusUnauthorized, "invalid_token")
+		if clientID == conn.ClientID { // told to sign in again
+			h.wantStatus(h.refresh(conn, "r"+token, conn.ClientSecret), http.StatusBadRequest, "invalid_grant")
+		}
+	}
+	if others := h.do(http.MethodGet, "/api/v1/mcp/clients", "", "", "X-Test-User", colleague.ID).Body.String(); others != "[]" {
+		t.Errorf("someone else's connections: %s", others)
+	}
+
+	// A code is good for its own connection, for ten minutes.
+	second := decode[connection](h, h.create(owner, `{"name":"Claude 2","redirect_uris":["`+claudeURI+`"]}`), http.StatusCreated)
+	code := h.signIn(owner, conn)
+	h.wantStatus(h.exchange(second, code), http.StatusBadRequest, "invalid_grant")
+	db.DB.Model(&models.OAuthAuthorizationCode{}).Where("client_id = ?", conn.ClientID).Update("expires_at", time.Now().Add(-time.Second))
+	h.wantStatus(h.exchange(conn, code), http.StatusBadRequest, "invalid_grant")
+	tokens := decode[connection](h, h.exchange(conn, h.signIn(owner, conn)), http.StatusOK)
+	h.wantStatus(h.refresh(second, tokens.RefreshToken, second.ClientSecret), http.StatusBadRequest, "invalid_grant")
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -222,7 +223,7 @@ func readConsent(c *gin.Context, value func(string) string) (consent, bool) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "PKCE with S256 is required"})
 		return page, false
 	}
-	page.ClientName, page.Host = page.client.Name, target.Host
+	page.ClientID, page.ClientName, page.Host = page.client.ClientID, page.client.Name, target.Host
 	page.CancelURL = page.backToApp(c, "error", "access_denied")
 	return page, true
 }
@@ -278,17 +279,21 @@ func handleAuthorizeLogin(c *gin.Context) {
 	}
 	// An unknown person has no hash, which no password matches.
 	passwordErr := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(c.PostForm("password")))
-	if passwordErr != nil || !strings.EqualFold(strings.TrimSpace(page.Email), user.Email) {
+	refuse := func() {
 		log.Printf("[security] OAuth login failed: email=%q ip=%s client=%s", page.Email, c.ClientIP(), page.ClientID)
 		page.Error = "Email hoặc mật khẩu không đúng, hoặc kết nối này do tài khoản khác tạo."
 		page.render(c)
+	}
+	if passwordErr != nil || !strings.EqualFold(strings.TrimSpace(page.Email), user.Email) {
+		refuse()
 		return
 	}
 	clearOAuthFailure(page.client.ID)
 
 	code, now := generateRandomString(32), time.Now()
+	dropExpired(&models.OAuthAuthorizationCode{}, page.ClientID, now)
 	err := db.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("client_id = ? AND expires_at < ?", page.ClientID, now).Delete(&models.OAuthAuthorizationCode{}).Error; err != nil {
+		if err := holdPassword(tx, user); err != nil {
 			return err
 		}
 		return tx.Create(&models.OAuthAuthorizationCode{
@@ -304,6 +309,10 @@ func handleAuthorizeLogin(c *gin.Context) {
 			CreatedAt:           now,
 		}).Error
 	})
+	if errors.Is(err, errPasswordChanged) {
+		refuse()
+		return
+	}
 	if err != nil {
 		log.Printf("[security] failed to create auth code: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal_error"})
@@ -311,6 +320,30 @@ func handleAuthorizeLogin(c *gin.Context) {
 	}
 	logConnection(c, user, page.client, "mcp.connected", "Đăng nhập kết nối MCP: "+page.client.Name)
 	c.Redirect(http.StatusFound, page.backToApp(c, "code", code))
+}
+
+var errPasswordChanged = errors.New("password changed meanwhile")
+
+// holdPassword keeps the person's password as it was checked until the
+// transaction ends. One that changed meanwhile wins: db.RevokeMCPAccess ran
+// before what is about to be saved.
+func holdPassword(tx *gorm.DB, checked models.User) error {
+	var now models.User
+	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("password_hash").Take(&now, "id = ?", checked.ID).Error; err != nil {
+		return err
+	}
+	if now.PasswordHash != checked.PasswordHash {
+		return errPasswordChanged
+	}
+	return nil
+}
+
+// dropExpired tidies up a connection's dead codes or tokens, outside the
+// transaction that adds one: together they deadlock with other sign-ins.
+func dropExpired(row any, clientID string, before time.Time) {
+	if err := db.DB.Where("client_id = ? AND expires_at < ?", clientID, before).Delete(row).Error; err != nil {
+		log.Printf("[mcp] cleanup: %v", err)
+	}
 }
 
 func isRedirectURIAllowed(uri, allowedJSON string) bool {
@@ -370,11 +403,12 @@ func handleAuthCodeExchange(c *gin.Context) {
 		refuseGrant(c, nil)
 		return
 	}
-	if !verifyClientSecret(c, clientID) {
+	if _, ok := verifyClientSecret(c, clientID); !ok {
 		return
 	}
 
 	accessToken, refreshToken, now := generateRandomString(48), generateRandomString(48), time.Now()
+	dropExpired(&models.OAuthToken{}, authCode.ClientID, now.Add(-idleLife))
 	err := db.DB.Transaction(func(tx *gorm.DB) error {
 		// Whoever deletes the code gets the token: it works once.
 		used := tx.Where("id = ?", authCode.ID).Delete(&models.OAuthAuthorizationCode{})
@@ -384,12 +418,9 @@ func handleAuthCodeExchange(c *gin.Context) {
 		if used.RowsAffected == 0 {
 			return gorm.ErrRecordNotFound
 		}
-		if err := tx.Where("client_id = ? AND expires_at < ?", clientID, now.Add(-idleLife)).Delete(&models.OAuthToken{}).Error; err != nil {
-			return err
-		}
 		return tx.Create(&models.OAuthToken{
 			ID:               pkg.NewUUID(),
-			ClientID:         clientID,
+			ClientID:         authCode.ClientID,
 			UserID:           authCode.UserID,
 			AccessTokenHash:  hashToken(accessToken),
 			RefreshTokenHash: hashToken(refreshToken),
@@ -427,19 +458,18 @@ func refuseGrant(c *gin.Context, err error) {
 }
 
 // verifyClientSecret answers itself when the app is not who it says it is.
-func verifyClientSecret(c *gin.Context, clientID string) bool {
-	var client models.OAuthClient
+func verifyClientSecret(c *gin.Context, clientID string) (client models.OAuthClient, ok bool) {
 	err := db.DB.Where("client_id = ?", clientID).First(&client).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		refuseGrant(c, err)
-		return false
+		return client, false
 	}
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(client.ClientSecretHash), []byte(c.PostForm("client_secret"))) != nil {
 		log.Printf("[security] OAuth client refused: ip=%s client=%s", c.ClientIP(), clientID)
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid_client"})
-		return false
+		return client, false
 	}
-	return true
+	return client, true
 }
 
 func verifyPKCE(codeVerifier, codeChallenge string) bool {
@@ -466,7 +496,12 @@ func handleRefreshTokenExchange(c *gin.Context) {
 		refuseGrant(c, nil)
 		return
 	}
-	if !verifyClientSecret(c, clientID) {
+	client, ok := verifyClientSecret(c, clientID)
+	if !ok {
+		return
+	}
+	if client.UserID != entry.UserID { // a colleague's, from before connections were personal
+		refuseGrant(c, nil)
 		return
 	}
 	accessToken := generateRandomString(48)
@@ -658,6 +693,9 @@ func CreateMCPClient(c *gin.Context) {
 			answer["client_secret"] = clientSecret
 			return nil
 		}
+		if err := holdPassword(tx, user); err != nil {
+			return err
+		}
 		accessToken, expiresAt := "cqa_at_"+generateRandomString(48), now.Add(staticLife)
 		answer["access_token"], answer["expires_at"] = accessToken, expiresAt
 		return tx.Create(&models.OAuthToken{
@@ -670,6 +708,10 @@ func CreateMCPClient(c *gin.Context) {
 			CreatedAt:       now,
 		}).Error
 	})
+	if errors.Is(err, errPasswordChanged) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "wrong_current_password"})
+		return
+	}
 	if err != nil {
 		log.Printf("[mcp] failed to create connection: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "client_creation_failed"})

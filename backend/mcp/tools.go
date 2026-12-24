@@ -13,9 +13,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
@@ -107,8 +109,11 @@ func handleToolsCall(c *gin.Context, raw json.RawMessage) (interface{}, *RPCErro
 	by := caller{UserID: middleware.GetUserID(c), TenantID: call.Arguments.text("tenant_id")}
 	out, err := runTool(c.Request.Context(), t, by, call.Arguments)
 	var refused refusal
+	var stopped *mysqldriver.MySQLError
 	if errors.As(err, &refused) {
 		status = "refused"
+	} else if errors.As(err, &stopped) && stopped.Number == 3024 { // MAX_EXECUTION_TIME
+		status, refused = "too_slow", "This took too long. Ask for a shorter period."
 	} else if err != nil {
 		log.Printf("[mcp] tool=%s: %v", t.name, err)
 		status, refused = "failed", "The data could not be read right now. Try again later."
@@ -129,8 +134,20 @@ func toolText(text string, failed bool) gin.H {
 	return gin.H{"content": []gin.H{{"type": "text", "text": text}}, "isError": failed}
 }
 
+// running bounds the tools at work: AI apps ask for many at once, on the
+// database the chatbots answer from.
+var running = make(chan struct{}, 4)
+
 // runTool checks what the caller may read, as stored now, then runs the tool.
 func runTool(ctx context.Context, t tool, by caller, args arguments) (any, error) {
+	select {
+	case running <- struct{}{}:
+		defer func() { <-running }()
+	case <-time.After(5 * time.Second):
+		return nil, refusal("too many requests are running, try again in a few seconds")
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	if t.anyWorkspace {
 		return t.run(ctx, by, args)
 	}
@@ -256,6 +273,12 @@ func clip(text string, runes int) string {
 	return string([]rune(text)[:runes]) + "…"
 }
 
+// quote is text people typed: clipped, and without the passwords and codes
+// they sometimes send, as for the app's own AI.
+func quote(text string, runes int) string {
+	return clip(engine.RedactPersonalZaloSecrets(text), runes)
+}
+
 // inVN shows times as the app's screens do.
 func inVN(times ...*time.Time) {
 	for _, t := range times {
@@ -265,7 +288,9 @@ func inVN(times ...*time.Time) {
 	}
 }
 
-// firstPage cuts the one row read past the limit and says whether there are more.
+// firstPage cuts the one row read past the limit and says whether there are
+// more. Lists of big tables sort by time and id both descending: MySQL then
+// reads the page from the index instead of sorting all of the company's rows.
 func firstPage[T any](rows []T, limit int) ([]T, bool) {
 	if len(rows) > limit {
 		return rows[:limit], true

@@ -3,13 +3,11 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
-	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -86,7 +84,7 @@ var tools = []tool{
 	{
 		name: "cqa_get_stats", title: "Thống kê", needs: []string{"messages:r"},
 		description: "Count conversations, messages, quality violations and tags of a period.",
-		params:      []param{{"period", "string", "today (default), week (last 7 days) or month (last month)"}},
+		params:      []param{{"period", "string", "today (default), week (last 7 days) or month (the past month up to now)"}},
 		run:         getStats,
 	},
 	{
@@ -106,9 +104,9 @@ var tools = []tool{
 	{
 		name: "cqa_list_internal_work", title: "Việc nội bộ",
 		description: "List internal work not yet done that this person can see: all of it for managers, otherwise what they own, created or supervise. " +
-			"If truncated is true there is more: narrow it by assignee or query.",
+			"Latest changed first, among the 500 latest changed items of the board.",
 		params: []param{{"assignee", "string", "Part of the assignee's name"}, {"query", "string", "Part of the title or detail"},
-			{"overdue_only", "boolean", "Only work past its due time"}},
+			{"overdue_only", "boolean", "Only work past its due time"}, pageParam, limitParam("20", "100")},
 		run: listInternalWork,
 	},
 	{
@@ -190,7 +188,7 @@ func listConversations(ctx context.Context, by caller, args arguments) (any, err
 		MessageCount  int        `json:"message_count"`
 		LastMessageAt *time.Time `json:"last_message_at"`
 	}{}
-	if err := query.Order("conversations.last_message_at DESC, conversations.id").
+	if err := query.Order("conversations.last_message_at DESC, conversations.id DESC").
 		Offset((page - 1) * limit).Limit(limit + 1).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -212,8 +210,9 @@ type message struct {
 	SentAt      time.Time `json:"sent_at"`
 }
 
+// A message without files may store JSON null, whose JSON_LENGTH is 1.
 const messageColumns = `messages.id, messages.sender_type, messages.sender_name, messages.content, messages.content_type,
-	COALESCE(JSON_LENGTH(messages.attachments), 0) AS attachments, messages.sent_at`
+	IF(JSON_TYPE(messages.attachments) = 'ARRAY', JSON_LENGTH(messages.attachments), 0) AS attachments, messages.sent_at`
 
 func getMessages(ctx context.Context, by caller, args arguments) (any, error) {
 	conn, conversationID := db.DB.WithContext(ctx), args.text("conversation_id")
@@ -247,16 +246,12 @@ func getMessages(ctx context.Context, by caller, args arguments) (any, error) {
 	rows, more := firstPage(rows, limit)
 	slices.Reverse(rows)
 	for i := range rows {
-		rows[i].Content = clip(rows[i].Content, 4000)
+		rows[i].Content = quote(rows[i].Content, 4000)
 		inVN(&rows[i].SentAt)
 	}
 	return gin.H{"conversation_id": conversation.ID, "customer_name": conversation.CustomerName,
 		"message_count": conversation.MessageCount, "messages": rows, "has_older": more}, nil
 }
-
-// textSearches bounds the queries that read message text: they are the
-// heaviest here, on the database the chatbots answer from.
-var textSearches = make(chan struct{}, 2)
 
 func searchMessages(ctx context.Context, by caller, args arguments) (any, error) {
 	text := args.text("query")
@@ -271,12 +266,6 @@ func searchMessages(ctx context.Context, by caller, args arguments) (any, error)
 		since = now.AddDate(0, 0, -30)
 	} else if oldest := now.AddDate(0, 0, -90); since.Before(oldest) {
 		since = oldest
-	}
-	select {
-	case textSearches <- struct{}{}:
-		defer func() { <-textSearches }()
-	default:
-		return nil, refusal("other searches are running, try again in a few seconds")
 	}
 	limit := args.number("limit", 20, 50)
 	rows := []struct {
@@ -294,21 +283,19 @@ func searchMessages(ctx context.Context, by caller, args arguments) (any, error)
 			AND messages.content LIKE ? ESCAPE '!'
 		ORDER BY messages.sent_at DESC, messages.id DESC LIMIT ?`,
 		since, by.TenantID, since, containing(text), limit+1).Scan(&rows).Error
-	var stopped *mysqldriver.MySQLError
-	if errors.As(err, &stopped) && stopped.Number == 3024 {
-		return nil, refusal("the search took too long, use a later since")
-	}
 	if err != nil {
 		return nil, err
 	}
 	rows, more := firstPage(rows, limit)
 	for i := range rows {
-		rows[i].Message.Content = clip(rows[i].Message.Content, 1000)
+		rows[i].Message.Content = quote(rows[i].Message.Content, 1000)
 		inVN(&rows[i].Message.SentAt)
 	}
 	return gin.H{"since": pkg.ToVN(since), "results": rows, "has_more": more}, nil
 }
 
+// listJobs gives the run that last_run_status is about: runs under way and
+// later test runs do not count as the job's last.
 func listJobs(ctx context.Context, by caller, _ arguments) (any, error) {
 	rows := []struct {
 		ID            string     `json:"id"`
@@ -324,7 +311,8 @@ func listJobs(ctx context.Context, by caller, _ arguments) (any, error) {
 	}{}
 	if err := db.DB.WithContext(ctx).Model(&models.Job{}).
 		Select(`id, name, description, job_type, is_active, schedule_type, schedule_cron, last_run_at, last_run_status,
-			(SELECT job_runs.id FROM job_runs WHERE job_runs.job_id = jobs.id ORDER BY job_runs.started_at DESC LIMIT 1) AS last_run_id`).
+			(SELECT job_runs.id FROM job_runs WHERE job_runs.job_id = jobs.id AND job_runs.started_at <= jobs.last_run_at
+				AND job_runs.finished_at IS NOT NULL ORDER BY job_runs.started_at DESC LIMIT 1) AS last_run_id`).
 		Where("tenant_id = ?", by.TenantID).Order("created_at DESC").Limit(200).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -336,8 +324,16 @@ func listJobs(ctx context.Context, by caller, _ arguments) (any, error) {
 }
 
 func getJobResults(ctx context.Context, by caller, args arguments) (any, error) {
+	var run models.JobRun
+	found := db.DB.WithContext(ctx).Select("id").Where("id = ? AND tenant_id = ?", args.text("job_run_id"), by.TenantID).Limit(1).Find(&run)
+	if found.Error != nil {
+		return nil, found.Error
+	}
+	if found.RowsAffected == 0 {
+		return nil, refusal("job run not found")
+	}
 	return jobResults(ctx, by, args, 50, "job_results.job_run_id = ? AND job_results.result_type IN ?",
-		args.text("job_run_id"), []string{"conversation_evaluation", "qc_violation", "classification_tag"})
+		run.ID, []string{"conversation_evaluation", "qc_violation", "classification_tag"})
 }
 
 func searchViolations(ctx context.Context, by caller, args arguments) (any, error) {
@@ -384,7 +380,7 @@ func jobResults(ctx context.Context, by caller, args arguments, def int, where s
 		Score          *float64  `gorm:"-" json:"score,omitempty"`
 		CreatedAt      time.Time `json:"created_at"`
 	}{}
-	if err := query.Order("job_results.created_at DESC, job_results.id").
+	if err := query.Order("job_results.created_at DESC, job_results.id DESC").
 		Offset((page - 1) * limit).Limit(limit + 1).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -399,7 +395,7 @@ func jobResults(ctx context.Context, by caller, args arguments, def int, where s
 		}
 		_ = json.Unmarshal([]byte(row.Detail), &detail)
 		row.Explanation, row.Suggestion, row.Summary, row.Score = detail.Explanation, detail.Suggestion, detail.Summary, detail.Score
-		row.Evidence = clip(row.Evidence, 2000)
+		row.Evidence = quote(row.Evidence, 2000)
 		inVN(&row.CreatedAt)
 	}
 	return gin.H{"results": rows, "page": page, "has_more": more}, nil
@@ -466,7 +462,7 @@ func getNotificationLogs(ctx context.Context, by caller, args arguments) (any, e
 		Status      string    `json:"status"`
 		SentAt      time.Time `json:"sent_at"`
 	}{}
-	if err := query.Order("sent_at DESC, id").Offset((page - 1) * limit).Limit(limit + 1).Scan(&rows).Error; err != nil {
+	if err := query.Order("sent_at DESC, id DESC").Offset((page - 1) * limit).Limit(limit + 1).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	rows, more := firstPage(rows, limit)

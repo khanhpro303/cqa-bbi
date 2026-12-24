@@ -10,7 +10,7 @@ AI bên ngoài **chỉ đọc**. Nó không sửa, không gửi tin, không ch�
 
 ## Tạo kết nối
 
-Vào menu **Kết nối MCP** → **Tạo kết nối mới** và chọn một trong hai loại. Cần quyền xem **Cài đặt hệ thống**. Mỗi người tự tạo kết nối của mình, không dùng chung.
+Vào menu **Kết nối MCP** → **Tạo kết nối mới** và chọn một trong hai loại. Cần quyền xem **Cài đặt hệ thống**. Mỗi người tự tạo kết nối của mình, không dùng chung. Ai đang dùng nhờ kết nối của đồng nghiệp cần tạo kết nối riêng.
 
 | Loại | Dùng cho | Cách hoạt động |
 |------|----------|----------------|
@@ -29,8 +29,6 @@ Client Secret và mã truy cập chỉ hiện một lần khi tạo. Nếu quên
 2. Trong Claude, vào **Settings → Connectors → Add custom connector**.
 3. Dán địa chỉ máy chủ MCP. Mở **Advanced settings**, dán Client ID và Client Secret.
 4. Bấm **Connect**, đăng nhập bằng tài khoản CQA đã tạo kết nối.
-
-Trong một tổ chức Claude Team hoặc Enterprise, chỉ người tạo kết nối trong CQA mới đăng nhập được vào kết nối đó.
 
 ### ChatGPT
 
@@ -86,13 +84,14 @@ Mỗi lần AI gọi, app kiểm tra lại quyền hiện tại của người t
 | `cqa_get_notification_logs` | Thông báo đã gửi, thành công hay lỗi | Công việc hoặc Nhật ký |
 | `cqa_list_complaints` | Khiếu nại và số lượng theo trạng thái | Khiếu nại |
 | `cqa_list_internal_work` | Việc nội bộ đang mở: quản trị thấy tất cả, người khác chỉ thấy việc của mình, việc mình giao và việc của người mình quản lý | |
-| `cqa_get_ops_report` | Báo cáo vận hành ngày. Phần nội dung từng nhóm chat cần thêm quyền Tin nhắn | Báo cáo vận hành |
+| `cqa_get_ops_report` | Báo cáo vận hành ngày. Phần tóm tắt nội dung chat cần thêm quyền Tin nhắn | Báo cáo vận hành |
 
 Owner và Admin luôn có đủ các quyền này.
 
 ## Những gì luôn ở trong app
 
 - Khóa API, mật khẩu, cấu hình kênh, cấu hình và lời nhắc của bot, nơi nhận thông báo, mã Zalo và Facebook của khách.
+- Mật khẩu, mã OTP và khóa API mà khách hoặc nhân viên lỡ gửi trong chat: app che các dạng thường gặp trước khi đưa cho AI.
 - Mọi thao tác ghi: gửi tin, giao việc, xử lý khiếu nại, tạo đơn, chạy công việc, chiến dịch.
 - Dữ liệu ERP trực tiếp (đơn hàng, tồn kho, giá, công nợ), kho tài liệu và trí nhớ của bot.
 
