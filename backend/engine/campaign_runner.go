@@ -65,6 +65,14 @@ func (b *campaignBroadcast) guard(ctx context.Context, kind string, group models
 		TenantID: b.tenantID, Kind: kind, Label: b.campaign.Name, RefID: b.campaign.ID, ChannelID: b.channel.ID,
 		CRMGroupID: group.ID, ZaloGroupID: group.ZaloGroupID, CustomerCodes: codes, At: time.Now(), Text: text,
 	})
+	// The check can take long: a campaign deleted meanwhile sends nothing more
+	// and leaves no record of it.
+	if campaignDeleted(b.campaign.ID) {
+		if d.DecisionID != "" {
+			db.DB.Where("id = ? AND tenant_id = ?", d.DecisionID, b.tenantID).Delete(&models.AgentGuardDecision{})
+		}
+		return true
+	}
 	if !d.Hold {
 		return false
 	}
@@ -331,7 +339,7 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 		if b.campaign.Personalized() && ctx.Err() != nil {
 			return sent, fail, ctx.Err()
 		}
-		if i > 0 && campaignDeleted(campaignID) {
+		if campaignDeleted(campaignID) {
 			break // the remaining groups get nothing
 		}
 		run, completedWithRejectedCodes := b.fireSegment(ctx, seg, nil)
@@ -366,7 +374,8 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 		status = "done"
 	}
 	previousStatus := b.campaign.Status
-	statusUpdate := db.DB.Model(b.campaign)
+	// Not the segments read before the send: an edit may have replaced them.
+	statusUpdate := db.DB.Model(b.campaign).Omit(clause.Associations)
 	if b.campaign.Personalized() {
 		statusUpdate = statusUpdate.Where("status = ? AND updated_at = ?", previousStatus, b.campaign.UpdatedAt)
 		if status == "done" {

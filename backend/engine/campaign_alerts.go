@@ -181,7 +181,7 @@ func recordCampaignAlertLog(tenantID, campaignID, channelType, recipient, subjec
 // configured. Never returns an error — alerting must never fail a broadcast;
 // outcomes are logged and recorded in NotificationLog.
 func (b *campaignBroadcast) notifyFailures(ctx context.Context, failedRuns []models.CampaignRun) {
-	if len(failedRuns) == 0 {
+	if len(failedRuns) == 0 || campaignDeleted(b.campaign.ID) {
 		return
 	}
 	enabled, groupID := parseCampaignAlertConfig(b.channel.Metadata)
