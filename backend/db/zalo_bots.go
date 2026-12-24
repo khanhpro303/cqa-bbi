@@ -6,8 +6,7 @@ import (
 )
 
 // PersonalZaloBotChannels is the one definition of "the workspace's bot
-// accounts on personal Zalo", as a query on channels. A sender with the
-// external_id of one of them is our own bot, not a customer or a stranger.
+// accounts on personal Zalo", as a query on channels.
 //
 // An account that only imports chats is not a bot: it belongs to a person.
 // A paused bot still is one.
@@ -23,4 +22,14 @@ func PersonalZaloBotChannels(tx *gorm.DB, tenantID string) *gorm.DB {
 				WHERE c.tenant_id = channels.tenant_id AND c.channel_id = channels.id
 					AND s.source = ? AND JSON_UNQUOTE(JSON_EXTRACT(c.metadata, '$.account_external_id')) = channels.external_id
 			)))`, true, []string{"chatbot", "internbot"}, models.ChatSessionSourcePersonalZalo)
+}
+
+// SiblingZaloBots is PersonalZaloBotChannels limited to the bot that ch sees
+// as senderID in a group (models.PersonalZaloSiblingIdentity). Such a sender is
+// our own bot, not a customer or a stranger.
+func SiblingZaloBots(tx *gorm.DB, ch models.Channel, senderID string) *gorm.DB {
+	return PersonalZaloBotChannels(tx, ch.TenantID).Where("id <> ? AND id IN (?)", ch.ID,
+		tx.Model(&models.PersonalZaloIdentityLink{}).Select("target_id").
+			Where("tenant_id = ? AND channel_id = ? AND account_external_id = ? AND kind = ? AND sender_id = ?",
+				ch.TenantID, ch.ID, ch.ExternalID, models.PersonalZaloSiblingIdentity, senderID))
 }

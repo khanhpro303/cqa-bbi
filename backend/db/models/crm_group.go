@@ -7,11 +7,15 @@ import (
 )
 
 type CRMGroup struct {
-	ID            string `gorm:"type:char(36);primaryKey" json:"id"`
-	TenantID      string `gorm:"type:char(36);not null;index" json:"tenant_id"`
-	Name          string `gorm:"type:varchar(255);not null" json:"name"`
-	Description   string `gorm:"type:text" json:"description"`
-	ZaloGroupID   string `gorm:"type:varchar(255)" json:"zalo_group_id,omitempty"`
+	ID          string `gorm:"type:char(36);primaryKey" json:"id"`
+	TenantID    string `gorm:"type:char(36);not null;index" json:"tenant_id"`
+	Name        string `gorm:"type:varchar(255);not null" json:"name"`
+	Description string `gorm:"type:text" json:"description"`
+	ZaloGroupID string `gorm:"type:varchar(255)" json:"zalo_group_id,omitempty"`
+	// ZaloGlobalID is the group's ID that every personal Zalo account shares.
+	// ZaloGroupID is the number the channel's own account knows it by. "" on
+	// Zalo OA, and until the account's roster has told it.
+	ZaloGlobalID  string `gorm:"type:varchar(128);not null;default:'';index" json:"-"`
 	ZaloGroupLink string `gorm:"type:text" json:"zalo_group_link,omitempty"`
 	ZaloAssetID   string `gorm:"type:varchar(255)" json:"zalo_asset_id,omitempty"`
 	ChannelID     string `gorm:"type:char(36);index" json:"channel_id,omitempty"`

@@ -26,44 +26,10 @@ const (
 	personalZaloBulkLinkMax   = 100
 )
 
-// personalZaloLinkCandidate is one unlinked group on the bulk screen. Key
-// says how it is linked: "c:<conversation id>" for a synced group chat,
-// "r:<channel id>:<zalo group id>" for a group of an account's roster.
+// personalZaloLinkCandidate is one unlinked group on the bulk screen.
 type personalZaloLinkCandidate struct {
-	Key         string               `json:"key"`
-	Name        string               `json:"name"`
-	ChannelID   string               `json:"channel_id"`
-	ChannelName string               `json:"channel_name"`
-	ZaloGroupID string               `json:"zalo_group_id"`
-	Suggestion  *groupCodeSuggestion `json:"suggestion,omitempty"`
-}
-
-func personalZaloLinkCandidates(database *gorm.DB, tenantID string) ([]personalZaloLinkCandidate, error) {
-	conversations, err := unlinkedPersonalZaloConversations(database, tenantID, "", personalZaloBulkListLimit)
-	if err != nil {
-		return nil, err
-	}
-	roster, err := unlinkedPersonalZaloRosterGroups(database, tenantID, "", personalZaloBulkListLimit)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]personalZaloLinkCandidate, 0, len(conversations)+len(roster))
-	seen := map[string]bool{}
-	// A synced chat links at any time; a roster group only while the
-	// account's roster is fresh, so the chat wins.
-	for _, c := range conversations {
-		if !seen[c.ZaloGroupID] {
-			seen[c.ZaloGroupID] = true
-			out = append(out, personalZaloLinkCandidate{Key: "c:" + c.ID, Name: c.Name, ChannelID: c.ChannelID, ChannelName: c.ChannelName, ZaloGroupID: c.ZaloGroupID})
-		}
-	}
-	for _, g := range roster {
-		if !seen[g.ZaloGroupID] {
-			seen[g.ZaloGroupID] = true
-			out = append(out, personalZaloLinkCandidate{Key: "r:" + g.ChannelID + ":" + g.ZaloGroupID, Name: g.Name, ChannelID: g.ChannelID, ChannelName: g.ChannelName, ZaloGroupID: g.ZaloGroupID})
-		}
-	}
-	return out, nil
+	personalZaloGroup
+	Suggestion *groupCodeSuggestion `json:"suggestion,omitempty"`
 }
 
 func loadGroupCodeIndex(database *gorm.DB, tenantID string) (*groupCodeIndex, error) {
@@ -80,7 +46,7 @@ func loadGroupCodeIndex(database *gorm.DB, tenantID string) (*groupCodeIndex, er
 func ListPersonalZaloLinkSuggestions(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	database := db.DB.WithContext(c.Request.Context())
-	items, err := personalZaloLinkCandidates(database, tenantID)
+	groups, err := unlinkedPersonalZaloGroups(database, tenantID, "", personalZaloBulkListLimit)
 	if err != nil {
 		log.Printf("[crm] bulk link: list groups: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_personal_zalo_groups"})
@@ -91,8 +57,9 @@ func ListPersonalZaloLinkSuggestions(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_load_customers"})
 		return
 	}
-	for i := range items {
-		items[i].Suggestion = idx.ruleMatch(items[i].Name)
+	items := make([]personalZaloLinkCandidate, len(groups))
+	for i, group := range groups {
+		items[i] = personalZaloLinkCandidate{personalZaloGroup: *group, Suggestion: idx.ruleMatch(group.Name)}
 	}
 	_, aiErr := engine.ResolveTaskClient(tenantID, engine.PromptCRMGroupCustomerMatch)
 	c.JSON(http.StatusOK, gin.H{
@@ -152,14 +119,16 @@ type personalZaloBulkLinkResult struct {
 	Details string `json:"details,omitempty"`
 }
 
-// BulkLinkPersonalZaloGroups links the approved groups, each to its own
-// codes. One group failing does not stop the others.
+// BulkLinkPersonalZaloGroups links the approved groups, each to its own codes
+// and the bot chosen for it. One group failing does not stop the others.
 func BulkLinkPersonalZaloGroups(c *gin.Context) {
 	var req struct {
 		Items []struct {
-			Key   string   `json:"key"`
-			Name  string   `json:"name"`
-			Codes []string `json:"codes"`
+			Key         string   `json:"key"`
+			ChannelID   string   `json:"channel_id"` // the bot in charge
+			ZaloGroupID string   `json:"zalo_group_id"`
+			Name        string   `json:"name"`
+			Codes       []string `json:"codes"`
 		} `json:"items"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || len(req.Items) == 0 || len(req.Items) > personalZaloBulkLinkMax {
@@ -177,17 +146,16 @@ func BulkLinkPersonalZaloGroups(c *gin.Context) {
 	for _, item := range req.Items {
 		res := personalZaloBulkLinkResult{Key: item.Key}
 		codes := mergeRequestCustomerCodes("", item.Codes)
-		conversationID, channelID, zaloGroupID, ok := parsePersonalZaloLinkKey(item.Key)
 		switch {
-		case !ok:
-			res.Error = "invalid_request"
+		case item.ChannelID == "":
+			res.Error, res.Details = "invalid_request", "Chưa chọn bot phụ trách."
 		case len(codes) == 0:
 			res.Error, res.Details = "invalid_request", "Chưa chọn mã KH."
 		case !allKnownCodes(known, codes):
 			res.Error, res.Details = "unknown_customer_code", "Có mã KH không nằm trong danh sách khách hàng ERP."
 		default:
 			codes = canonicalCodes(known, codes)
-			group, err := createPersonalZaloCRMGroup(c, tenantID, conversationID, channelID, zaloGroupID, item.Name, "", codes, false)
+			group, err := createPersonalZaloCRMGroup(c, tenantID, item.ChannelID, item.ZaloGroupID, item.Name, "", codes, false)
 			var linkErr *personalZaloLinkError
 			switch {
 			case err == nil:
@@ -203,22 +171,6 @@ func BulkLinkPersonalZaloGroups(c *gin.Context) {
 		results = append(results, res)
 	}
 	c.JSON(http.StatusOK, gin.H{"results": results, "linked": linked})
-}
-
-// parsePersonalZaloLinkKey reads a personalZaloLinkCandidate key.
-func parsePersonalZaloLinkKey(key string) (conversationID, channelID, zaloGroupID string, ok bool) {
-	switch {
-	case strings.HasPrefix(key, "c:"):
-		conversationID = strings.TrimPrefix(key, "c:")
-		return conversationID, "", "", conversationID != "" && len(conversationID) <= 36
-	case strings.HasPrefix(key, "r:"):
-		parts := strings.SplitN(strings.TrimPrefix(key, "r:"), ":", 2)
-		if len(parts) != 2 || parts[0] == "" || len(parts[0]) > 36 || !personalZaloUIDPattern.MatchString(parts[1]) {
-			return "", "", "", false
-		}
-		return "", parts[0], parts[1], true
-	}
-	return "", "", "", false
 }
 
 // cachedCustomerCodes maps each cached customer code, lowercased, to its

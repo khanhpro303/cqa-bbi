@@ -21,7 +21,7 @@ import (
 func TestInternbotCRMGroupScopeMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.ERPEndpoint{},
-		&models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.PersonalZaloIdentityLink{}, &models.UserTenant{}); err != nil {
+		&models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.PersonalZaloIdentityLink{}, &models.UserTenant{}, &models.Conversation{}, &models.ChatSession{}); err != nil {
 		t.Fatal(err)
 	}
 	const tenant, channelID, otherChannel, account = "internbot-crm-tenant", "internbot-crm-channel", "internbot-crm-other", "111"

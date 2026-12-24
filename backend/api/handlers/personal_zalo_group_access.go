@@ -45,6 +45,10 @@ func enforcePersonalZaloGroupAccess(c *gin.Context, ctx context.Context, req per
 			return true
 		}
 	}
+	if err := rememberPersonalZaloSibling(ctx, channel, req.SenderID, req.SenderChannelID); err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return true
+	}
 	access, err := engine.ResolveZaloGroupAccess(ctx, channel, req.ThreadID, req.SenderID)
 	if err != nil {
 		c.Status(http.StatusServiceUnavailable)

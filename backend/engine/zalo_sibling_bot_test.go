@@ -11,7 +11,7 @@ import (
 
 // Two of the workspace's personal Zalo accounts, A and B, share a group. Only
 // the account in charge serves it, and it never takes the other one for the
-// customer.
+// customer. A sees B under another number than B's own, as on real Zalo.
 func TestZaloGroupAccessWithSiblingBotMySQL(t *testing.T) {
 	tenant := connectAIUsageMySQL(t)
 	real := db.DB
@@ -41,19 +41,28 @@ func TestZaloGroupAccessWithSiblingBotMySQL(t *testing.T) {
 	a := channel(tenant, personal, "Bot A", `{"chatbot_mode":"chatbot"}`, true)
 	b := channel(tenant, personal, "Bot B", `{"chatbot_mode":"chatbot"}`, true)
 	oa := channel(tenant, "zalo_oa", "OA", "{}", true)
+	now := time.Now()
+	seenAs := func(viewer, sibling models.Channel) string {
+		t.Helper()
+		sender := pkg.NewUUID()
+		create(&models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: viewer.TenantID, ChannelID: viewer.ID, AccountExternalID: viewer.ExternalID,
+			SenderID: &sender, Kind: models.PersonalZaloSiblingIdentity, TargetID: sibling.ID, VerifiedAt: &now, ExpiresAt: now})
+		return sender
+	}
+	bSeenByA := seenAs(a, b)
 	senders := map[string]string{
 		"customer":             "customer",
-		"other chatbot":        b.ExternalID,
-		"internbot":            channel(tenant, personal, "Internbot", `{"chatbot_mode":"internbot","internbot_enabled":true}`, false).ExternalID,
-		"paused chatbot":       channel(tenant, personal, "Paused", `{"chatbot_mode":"chatbot"}`, false).ExternalID,
-		"account that imports": channel(tenant, personal, "Import", "{}", false).ExternalID,
-		"another workspace":    channel(other, personal, "Foreign", `{"chatbot_mode":"chatbot"}`, true).ExternalID,
+		"other chatbot":        bSeenByA,
+		"internbot":            seenAs(a, channel(tenant, personal, "Internbot", `{"chatbot_mode":"internbot","internbot_enabled":true}`, false)),
+		"paused chatbot":       seenAs(a, channel(tenant, personal, "Paused", `{"chatbot_mode":"chatbot"}`, false)),
+		"account that imports": seenAs(a, channel(tenant, personal, "Import", "{}", false)),
+		"another workspace":    seenAs(a, channel(other, personal, "Foreign", `{"chatbot_mode":"chatbot"}`, true)),
 	}
 	disconnected := channel(tenant, personal, "Off", `{"chatbot_mode":"chatbot"}`, true)
 	if err := tx.Model(&disconnected).Update("is_active", false).Error; err != nil {
 		t.Fatal(err)
 	}
-	senders["channel turned off"] = disconnected.ExternalID
+	senders["channel turned off"] = seenAs(a, disconnected)
 
 	group := func(ch models.Channel, internal bool, code string) models.CRMGroup {
 		t.Helper()
@@ -85,7 +94,7 @@ func TestZaloGroupAccessWithSiblingBotMySQL(t *testing.T) {
 		}
 	}
 	// Internal group, OA group, and a group nobody linked.
-	check("internal group, A hears B", a, internal.ZaloGroupID, b.ExternalID, false, false)
+	check("internal group, A hears B", a, internal.ZaloGroupID, bSeenByA, false, false)
 	for _, ch := range []models.Channel{a, b} {
 		check("OA group, "+ch.Name, ch, onOA.ZaloGroupID, "customer", false, false)
 		check("unlinked group, "+ch.Name, ch, "nobody-linked", "customer", false, false)
@@ -95,11 +104,10 @@ func TestZaloGroupAccessWithSiblingBotMySQL(t *testing.T) {
 	// Someone linked B as staff on A: B is that person now, with their rights.
 	staff := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: a.ID, ZaloUserID: pkg.NewUUID(), Status: "active"}
 	create(&staff)
-	now := time.Now()
 	create(&models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: a.ID, AccountExternalID: a.ExternalID,
-		SenderID: &b.ExternalID, Kind: "staff", TargetID: staff.ID, VerifiedAt: &now, ExpiresAt: now})
-	check("customer group, B linked as staff but not in the group", a, customers.ZaloGroupID, b.ExternalID, false, false)
+		SenderID: &bSeenByA, Kind: "staff", TargetID: staff.ID, VerifiedAt: &now, ExpiresAt: now})
+	check("customer group, B linked as staff but not in the group", a, customers.ZaloGroupID, bSeenByA, false, false)
 	create(&models.CRMGroupEmployee{GroupID: customers.ID, ZaloWhitelistID: staff.ID})
-	check("customer group, B linked as staff of the group", a, customers.ZaloGroupID, b.ExternalID, true, true)
-	check("internal group, B linked as staff", a, internal.ZaloGroupID, b.ExternalID, true, true)
+	check("customer group, B linked as staff of the group", a, customers.ZaloGroupID, bSeenByA, true, true)
+	check("internal group, B linked as staff", a, internal.ZaloGroupID, bSeenByA, true, true)
 }

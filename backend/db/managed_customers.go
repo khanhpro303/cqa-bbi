@@ -77,6 +77,14 @@ const managedMembershipCTE = `
 			WHERE ch.channel_type = 'personal_zalo_import' AND own_account.tenant_id = g.tenant_id
 			  AND own_account.channel_type = 'personal_zalo_import' AND own_account.external_id = m.sender_id
 		  )
+		  -- This account may know the other one under another number.
+		  AND NOT EXISTS (
+			SELECT 1 FROM personal_zalo_identity_links sibling
+			WHERE ch.channel_type = 'personal_zalo_import'
+			  AND sibling.tenant_id = g.tenant_id AND sibling.channel_id = ch.id
+			  AND sibling.account_external_id = m.account_external_id
+			  AND sibling.sender_id = m.sender_id AND sibling.kind = 'bot'
+		  )
 		  AND NOT (ch.channel_type = 'personal_zalo_import' AND COALESCE(
 			JSON_CONTAINS(ch.metadata, JSON_OBJECT('account_external_id', m.sender_id), '$.account_owners'), FALSE))
 	),

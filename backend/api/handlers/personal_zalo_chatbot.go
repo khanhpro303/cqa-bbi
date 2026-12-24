@@ -36,6 +36,9 @@ const (
 
 var personalZaloUIDPattern = regexp.MustCompile(`^[0-9]{1,64}$`)
 
+// personalZaloGlobalIDPattern is the gateway's rule for an ID all accounts share.
+var personalZaloGlobalIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8,128}$`)
+
 type personalZaloChatbotRequest struct {
 	SchemaVersion     string    `json:"schema_version" binding:"required,oneof=personal-zalo-chatbot-v1 personal-zalo-chatbot-v2 personal-zalo-chatbot-v3 personal-zalo-internbot-v1"`
 	RequestID         string    `json:"request_id" binding:"required,max=64"`
@@ -45,6 +48,7 @@ type personalZaloChatbotRequest struct {
 	ThreadID          string    `json:"thread_id" binding:"required"`
 	ThreadType        string    `json:"thread_type"`
 	SenderID          string    `json:"sender_id"`
+	SenderChannelID   string    `json:"sender_channel_id,omitempty" binding:"max=36"` // Set when the sender is another account of the workspace.
 	MessageID         string    `json:"message_id" binding:"required,max=128"`
 	SentAt            time.Time `json:"sent_at" binding:"required"`
 	Text              string    `json:"text"`

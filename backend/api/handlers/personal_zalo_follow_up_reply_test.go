@@ -13,7 +13,7 @@ func TestPersonalZaloFollowUpReplyChecksGroupCustomerMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupCustomer{}, &models.CRMGroupCustomerCode{},
 		&models.ZaloCustomer{}, &models.ZaloCustomerCode{}, &models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}, &models.CRMGroupEmployee{}, &models.CRMGroupZaloMember{},
-		&models.CampaignFollowUpDelivery{}, &models.Conversation{}, &models.Message{}); err != nil {
+		&models.CampaignFollowUpDelivery{}, &models.Conversation{}, &models.Message{}, &models.ChatSession{}); err != nil {
 		t.Fatal(err)
 	}
 	const tenant = "follow-up-replies"

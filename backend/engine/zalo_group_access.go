@@ -172,7 +172,7 @@ func zaloGroupStaff(tx *gorm.DB, ch models.Channel, senderID string) (string, er
 // staff, and callers ask for staff first.
 func isSiblingZaloBot(tx *gorm.DB, ch models.Channel, senderID string) (bool, error) {
 	var bots int64
-	err := db.PersonalZaloBotChannels(tx, ch.TenantID).Where("id <> ? AND external_id = ?", ch.ID, senderID).Count(&bots).Error
+	err := db.SiblingZaloBots(tx, ch, senderID).Count(&bots).Error
 	return bots > 0, err
 }
 

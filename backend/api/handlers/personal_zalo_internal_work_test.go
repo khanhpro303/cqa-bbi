@@ -27,7 +27,7 @@ func TestPersonalZaloInternalWorkRechecksGroupAccessMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.AppSetting{}, &models.ERPEndpoint{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{},
 		&models.CRMGroupCustomer{}, &models.ZaloCustomer{}, &models.ZaloCustomerCode{},
-		&models.ZaloWhitelist{}, &models.CRMGroupEmployee{}, &models.CRMGroupZaloMember{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}); err != nil {
+		&models.ZaloWhitelist{}, &models.CRMGroupEmployee{}, &models.CRMGroupZaloMember{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}, &models.Conversation{}, &models.ChatSession{}); err != nil {
 		t.Fatal(err)
 	}
 	tenant := pkg.NewUUID()
