@@ -94,11 +94,15 @@ func listComplaints(ctx context.Context, by caller, args arguments) (any, error)
 	}
 	rows, more := firstPage(rows, limit)
 	for i := range rows {
+		rows[i].Title = quote(rows[i].Title, 255)
 		rows[i].Detail, rows[i].Resolution = quote(rows[i].Detail, 1500), quote(rows[i].Resolution, 1000)
 		inVN(&rows[i].CreatedAt, rows[i].ComplaintDueAt, rows[i].ResolvedAt)
 	}
 	return gin.H{"counts": byStatus, "complaints": rows, "page": page, "has_more": more}, nil
 }
+
+// boardSize is how many cards casework.ListManagedWork reads.
+const boardSize = 500
 
 // listInternalWork reads the board of handlers.ListManagedInternalWork, which
 // limits the cards to the person's.
@@ -129,14 +133,14 @@ func listInternalWork(ctx context.Context, by caller, args arguments) (any, erro
 			!strings.Contains(customercode.Fold(item.AssigneeName), assignee) || !strings.Contains(customercode.Fold(item.Title+" "+item.Detail), text) {
 			continue
 		}
-		row := work{item.ID, item.DisplayRef(), item.Status, item.Title, quote(item.Detail, 1000), item.AssigneeName,
+		row := work{item.ID, item.DisplayRef(), item.Status, quote(item.Title, 255), quote(item.Detail, 1000), item.AssigneeName,
 			item.DueAt, item.ETA, overdue, item.CreatedAt, item.UpdatedAt}
 		inVN(row.DueAt, row.ETA, &row.CreatedAt, &row.UpdatedAt)
 		matching = append(matching, row)
 	}
 	total, start := len(matching), min((page-1)*limit, len(matching))
 	rows, more := firstPage(matching[start:], limit)
-	return gin.H{"total": total, "work": rows, "page": page, "has_more": more}, nil
+	return gin.H{"total": total, "work": rows, "page": page, "has_more": more, "incomplete": len(items) == boardSize}, nil
 }
 
 func getOpsReport(ctx context.Context, by caller, args arguments) (any, error) {

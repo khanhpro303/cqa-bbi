@@ -338,10 +338,16 @@ func holdPassword(tx *gorm.DB, checked models.User) error {
 	return nil
 }
 
-// dropExpired tidies up a connection's dead codes or tokens, outside the
-// transaction that adds one: together they deadlock with other sign-ins.
+// dropExpired tidies up a connection's dead codes or tokens. It deletes by id
+// and outside the transaction that adds one: locking the rows between them
+// deadlocks with other sign-ins.
 func dropExpired(row any, clientID string, before time.Time) {
-	if err := db.DB.Where("client_id = ? AND expires_at < ?", clientID, before).Delete(row).Error; err != nil {
+	var ids []string
+	err := db.DB.Model(row).Where("client_id = ? AND expires_at < ?", clientID, before).Pluck("id", &ids).Error
+	if err == nil && len(ids) > 0 {
+		err = db.DB.Where("id IN ?", ids).Delete(row).Error
+	}
+	if err != nil {
 		log.Printf("[mcp] cleanup: %v", err)
 	}
 }

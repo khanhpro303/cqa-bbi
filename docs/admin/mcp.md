@@ -91,7 +91,7 @@ Owner và Admin luôn có đủ các quyền này.
 ## Những gì luôn ở trong app
 
 - Khóa API, mật khẩu, cấu hình kênh, cấu hình và lời nhắc của bot, nơi nhận thông báo, mã Zalo và Facebook của khách.
-- Mật khẩu, mã OTP và khóa API mà khách hoặc nhân viên lỡ gửi trong chat: app che các dạng thường gặp trước khi đưa cho AI.
+- Mật khẩu, mã OTP và khóa API mà khách hoặc nhân viên lỡ gửi trong chat: app che một số dạng thường gặp như `mật khẩu: ...` hoặc `OTP 123456`, nhưng không bắt được mọi cách viết.
 - Mọi thao tác ghi: gửi tin, giao việc, xử lý khiếu nại, tạo đơn, chạy công việc, chiến dịch.
 - Dữ liệu ERP trực tiếp (đơn hàng, tồn kho, giá, công nợ), kho tài liệu và trí nhớ của bot.
 
