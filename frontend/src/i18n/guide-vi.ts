@@ -45,6 +45,7 @@ export default {
   guide_about_jobs: 'Việc AI chạy theo lịch, như chấm chat',
   guide_about_ops_reports: 'Tình hình vận hành từng ngày',
   guide_about_sales_missions: 'Giao bot bán một lô hàng cho khách',
+  guide_about_my_assistants: 'Trợ lý AI của riêng bạn',
   guide_about_agent_memory: 'Những điều bạn dặn AI ghi nhớ',
 
   guide_menu_title: 'Đây là menu của bạn',
@@ -99,6 +100,8 @@ export default {
   guide_reports_text: 'Chọn ngày để đọc tình hình vận hành của hôm đó.',
   guide_missions_title: 'Giao bot bán hàng',
   guide_missions_text: 'Mỗi nhiệm vụ là một lô hàng cho một khách. Bot chào giá, thương lượng và không để lộ giá sàn.',
+  guide_assistants_title: 'Giao việc cho trợ lý của bạn',
+  guide_assistants_text: 'Tạo trợ lý, dặn cách làm rồi giao việc. Bạn gửi kèm được file PDF, Word, Excel hoặc CSV để trợ lý đọc.',
   guide_memory_title: 'Dặn AI điều cần nhớ',
   guide_memory_text: 'Ghi điều AI cần nhớ khi làm việc với bạn, ví dụ bạn thích báo cáo ngắn gọn.',
   guide_replay_title: 'Vậy là xong',

@@ -291,6 +291,30 @@ func TestTaskToolsAlwaysCanCreateAnArtifact(t *testing.T) {
 	}
 }
 
+// Reading a task's files comes with every task run of someone's own
+// assistant. An agent of the company never gets it, even saved with it.
+func TestReadFileIsForPersonalAssistants(t *testing.T) {
+	count := func(a Agent) (n int) {
+		for _, name := range a.TaskTools() {
+			if name == ToolReadFile {
+				n++
+			}
+		}
+		return n
+	}
+	for _, tools := range [][]string{nil, {ToolReadFile, ToolLookupOrder}} {
+		if n := count(Agent{Tools: tools}); n != 0 {
+			t.Errorf("a company agent with %v got read_file", tools)
+		}
+		if n := count(Agent{Tools: tools, OwnerUserID: "user"}); n != 1 {
+			t.Errorf("an assistant with %v got read_file %d times", tools, n)
+		}
+	}
+	if info, _ := LookupTool(ToolReadFile); !info.Hidden || info.Writes || ToolResultShareable(ToolReadFile) {
+		t.Errorf("read_file = %+v: it is not ticked, only reads, and no run log keeps what it read", info)
+	}
+}
+
 // The tools a task run may use, on purpose: one more here reaches every
 // agent that has it ticked, so it must work with no chat to ask back in and
 // read nothing wider than what was asked.

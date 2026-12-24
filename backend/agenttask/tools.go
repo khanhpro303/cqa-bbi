@@ -8,12 +8,14 @@ import (
 	"html"
 	"net/mail"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/fileread"
 )
 
 // ToolSpec is a tool as the MCP server lists it.
@@ -86,6 +88,16 @@ func Specs() []ToolSpec {
 				"subject":  field("string", "Tiêu đề."),
 				"body":     field("string", "Nội dung (văn bản thường, xuống dòng giữ nguyên)."),
 				"file_ids": stringList("file_id do create_file trả (tối đa 5)."),
+			})},
+		{agents.ToolReadFile, "Đọc file của việc: file người giao gửi, file bạn hoặc trợ lý khác đã tạo (pdf, docx, xlsx, csv, txt, md, html). " +
+			"Không có file_id: danh sách file. Có file_id: một trang nội dung; mỗi dòng là [số dòng, các ô] (bảng) hoặc [số dòng, chữ] (văn bản). " +
+			"Còn next_from thì gọi lại với from=next_from; total là số dòng có nội dung của cả file. Bảng dài: dùng find để lọc dòng thay vì đọc hết. " +
+			"Ngày trong xlsx đã ghi dạng năm-tháng-ngày, ô gộp chỉ có giá trị ở ô đầu. Chưa đọc hết thì nói rõ phần đã đọc, không suy ra tổng.",
+			schema(nil, map[string]any{
+				"file_id": field("string", "Mã file. Để trống để xem danh sách."),
+				"sheet":   field("string", "Tên sheet (xlsx). Để trống là sheet đầu."),
+				"find":    field("string", "Chỉ lấy dòng có chữ này (không phân biệt hoa thường)."),
+				"from":    field("integer", "Đọc từ dòng số mấy."),
 			})},
 	}
 }
@@ -289,6 +301,9 @@ func (b Toolbox) Call(ctx context.Context, c Caller, name string, args map[strin
 		return ok(map[string]any{"people": people})
 	case agents.ToolSendEmail:
 		return b.draftEmail(ctx, t, actor, str("subject"), str("body"), list("to"), list("file_ids"))
+	case agents.ToolReadFile:
+		from, _ := strconv.Atoi(strings.Trim(string(args["from"]), `"`))
+		return b.readFile(ctx, t, str("file_id"), fileread.Query{Sheet: str("sheet"), Find: str("find"), From: from})
 	}
 	return refuse("unknown_tool", errors.New("công cụ không thuộc việc được giao"))
 }

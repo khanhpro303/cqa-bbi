@@ -6,6 +6,7 @@ import AgentTasksPanel from '../components/agent-tasks/AgentTasksPanel.vue'
 import AgentTaskDetail from '../components/agent-tasks/AgentTaskDetail.vue'
 import AgentTaskAnswer from '../components/agent-tasks/AgentTaskAnswer.vue'
 import AgentTaskCreateDialog from '../components/agent-tasks/AgentTaskCreateDialog.vue'
+import TaskAttachments from '../components/agent-tasks/TaskAttachments.vue'
 import AgentTaskLimitsDialog from '../components/agent-tasks/AgentTaskLimitsDialog.vue'
 import AgentTaskSession from '../components/agent-tasks/AgentTaskSession.vue'
 import AIAgents from '../views/AIAgents.vue'
@@ -370,6 +371,72 @@ describe('AgentTaskCreateDialog', () => {
     const wrapper = mount(AgentTaskCreateDialog, { props: { modelValue: false, tenantId: 'tenant-1', agents, agentId: 'mail' }, global, shallow: true })
     await wrapper.setProps({ modelValue: true })
     expect((wrapper.vm as any).$.setupState.form.agent_id).toBe('mail')
+  })
+})
+
+describe('files with a task', () => {
+  const agents = [{ id: 'mine', key: 'mine', name: 'Trợ lý', description: '', delegates: [], budget_usd: 2 }]
+  const file = (name: string, size = 10) => {
+    const f = new File(['x'], name)
+    Object.defineProperty(f, 'size', { value: size })
+    return f
+  }
+
+  it('sends them as a form, for personal assistants only', async () => {
+    mocks.post.mockResolvedValue({ data: { task: task({ status: 'queued' }) } })
+    for (const allowFiles of [true, false]) {
+      const wrapper = mount(AgentTaskCreateDialog, { props: { modelValue: false, tenantId: 'tenant-1', agents, allowFiles }, global, shallow: true })
+      await wrapper.setProps({ modelValue: true })
+      const state = (wrapper.vm as any).$.setupState
+      expect(wrapper.findComponent(TaskAttachments).exists()).toBe(allowFiles)
+      state.form.goal = 'Đối chiếu'
+      state.files = [file('a.xlsx'), file('b.pdf')]
+      await state.submit()
+      const [url, body, config] = mocks.post.mock.lastCall!
+      expect(url).toBe('/tenants/tenant-1/agent-tasks')
+      if (!allowFiles) {
+        expect(body).toEqual({ agent_id: 'mine', title: '', goal: 'Đối chiếu', expected: '', budget_usd: 0 })
+        continue
+      }
+      expect(JSON.parse(body.get('task'))).toEqual({ agent_id: 'mine', title: '', goal: 'Đối chiếu', expected: '', budget_usd: 0 })
+      expect(body.getAll('files').map((f: File) => f.name)).toEqual(['a.xlsx', 'b.pdf'])
+      expect(config).toEqual({ headers: { 'Content-Type': 'multipart/form-data' } })
+
+      mocks.post.mockRejectedValueOnce({ response: { status: 400, data: { error: 'agent_task_file_refused', reason: 'no_text', file: 'b.pdf' } } })
+      await state.submit()
+      expect(state.error).toBe('at_file_err_no_text')
+      mocks.post.mockRejectedValueOnce({ response: { status: 413, data: '<html>' } })
+      await state.submit()
+      expect(state.error).toBe('at_file_err_count')
+    }
+  })
+
+  it('takes the files an assistant reads, within the limits', async () => {
+    const wrapper = mount(TaskAttachments, { props: { modelValue: [] as File[], 'onUpdate:modelValue': (files: File[]) => wrapper.setProps({ modelValue: files }) }, global, shallow: true })
+    const input = wrapper.get('[data-testid="task-attach-input"]')
+    const choose = async (...files: File[]) => {
+      Object.defineProperty(input.element, 'files', { value: files, configurable: true })
+      await input.trigger('change')
+      return { names: wrapper.props('modelValue').map(f => f.name), error: wrapper.find('[data-testid="task-attach-error"]').exists() && wrapper.get('[data-testid="task-attach-error"]').text() }
+    }
+    const a = file('a.XLSX')
+    expect(await choose(a, file('b.csv'))).toEqual({ names: ['a.XLSX', 'b.csv'], error: false })
+    expect(await choose(a)).toEqual({ names: ['a.XLSX', 'b.csv'], error: false })
+    expect(await choose(file('c.doc'))).toEqual({ names: ['a.XLSX', 'b.csv'], error: 'at_file_err_type' })
+    expect(await choose(file('c.pdf', 5 * 1024 * 1024 + 1))).toEqual({ names: ['a.XLSX', 'b.csv'], error: 'at_file_err_size' })
+    expect((await choose(file('c.pdf'), file('d.pdf'), file('e.pdf'), file('f.pdf')))).toEqual({ names: ['a.XLSX', 'b.csv', 'c.pdf', 'd.pdf', 'e.pdf'], error: 'at_file_err_count' })
+    ;(wrapper.vm as any).$.setupState.remove(0)
+    await flushPromises()
+    expect(wrapper.props('modelValue')).toHaveLength(4)
+  })
+
+  it('shows them apart from the files agents made', async () => {
+    routes({ '/tenants/tenant-1/agent-tasks/root': { ...tree, files: [...tree.files, { ...tree.files[0], id: 'f0', name: 'bang-ke.csv', uploaded: true }] } })
+    const wrapper = shallowMount(AgentTaskDetail, { props: { tenantId: 'tenant-1', taskId: 'root', canEdit: true }, global })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="at_files_given"]').find('[data-testid="task-file-f0"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="at_files"]').find('[data-testid="task-file-f0"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="at_files"]').find('[data-testid="task-file-f1"]').exists()).toBe(true)
   })
 })
 

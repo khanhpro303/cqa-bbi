@@ -114,6 +114,7 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolWaitForTasks, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
 	{Name: ToolListTeammates, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true},
 	{Name: ToolDelegateTask, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
+	{Name: ToolReadFile, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true},
 	// Long-term memory (package agentmemory): a default capability of every
 	// staff turn (Selection.ApplyTo), never ticked on an agent.
 	{Name: ToolRemember, Group: ToolGroupMemory, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
@@ -167,6 +168,7 @@ const (
 	ToolWaitForTasks  = "wait_for_tasks"
 	ToolListTeammates = "list_teammates"
 	ToolDelegateTask  = "delegate_task"
+	ToolReadFile      = "read_file"
 	// Long-term memory (package agentmemory).
 	ToolRemember     = "remember"
 	ToolRecallMemory = "recall_memory"
@@ -192,10 +194,12 @@ func IsAssistantTool(name string) bool { return slices.Contains(AssistantTools, 
 // taskCoreTools come with every task run; delegationTools with an agent
 // that has teammates (Options.Delegates). create_file writes only into the
 // task's own files (bounded per tree), so every task run may deliver its
-// result as an artifact.
+// result as an artifact. personalTaskTools come with every task run of a
+// personal assistant and with no other agent's.
 var (
-	taskCoreTools   = []string{ToolFinishTask, ToolAskAssigner, ToolCheckTask, ToolWaitForTasks, ToolCreateFile}
-	delegationTools = []string{ToolListTeammates, ToolDelegateTask}
+	taskCoreTools     = []string{ToolFinishTask, ToolAskAssigner, ToolCheckTask, ToolWaitForTasks, ToolCreateFile}
+	delegationTools   = []string{ToolListTeammates, ToolDelegateTask}
+	personalTaskTools = []string{ToolReadFile}
 )
 
 // ToolServesTasks reports whether name works in a task run.
@@ -205,18 +209,22 @@ func ToolServesTasks(name string) bool {
 }
 
 // TaskTools are the tools the agent may call on a task run: its own tools
-// that work without a chat, the task tools, and the delegation tools when
-// it has teammates. The ERP MCP server serves no others on a task token.
+// that work without a chat, the task tools, the delegation tools when it has
+// teammates, and the personal ones when it is someone's assistant. The ERP
+// MCP server serves no others on a task token.
 func (a Agent) TaskTools() []string {
-	out := make([]string, 0, len(a.Tools)+len(taskCoreTools)+len(delegationTools))
+	out := make([]string, 0, len(a.Tools)+len(taskCoreTools)+len(delegationTools)+len(personalTaskTools))
 	for _, name := range a.Tools {
-		if ToolServesTasks(name) && !slices.Contains(taskCoreTools, name) && !slices.Contains(delegationTools, name) {
+		if ToolServesTasks(name) && !slices.Contains(taskCoreTools, name) && !slices.Contains(delegationTools, name) && !slices.Contains(personalTaskTools, name) {
 			out = append(out, name)
 		}
 	}
 	out = append(out, taskCoreTools...)
 	if len(a.Options.Delegates) > 0 {
 		out = append(out, delegationTools...)
+	}
+	if a.OwnerUserID != "" {
+		out = append(out, personalTaskTools...)
 	}
 	return out
 }

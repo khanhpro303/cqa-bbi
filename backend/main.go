@@ -26,6 +26,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/drivekb"
 	"github.com/vietbui/chat-quality-agent/dropship"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/fileread"
 	"github.com/vietbui/chat-quality-agent/jobevents"
 	"github.com/vietbui/chat-quality-agent/knowledge"
 	"github.com/vietbui/chat-quality-agent/opsreport"
@@ -43,6 +44,7 @@ import (
 var version = "v1"
 
 func main() {
+	fileread.ServeChild()
 	log.Printf("Chat Quality Agent %s", version)
 	handlers.AppVersion = version
 

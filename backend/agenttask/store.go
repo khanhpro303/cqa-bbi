@@ -98,6 +98,7 @@ var (
 	ErrBudget       = errors.New("đã hết ngân sách chi phí của cây việc")
 	ErrAgentRefused = errors.New("agent này không nhận việc giao")
 	ErrGiven        = errors.New("việc này đã được giao")
+	ErrFilesRefused = errors.New("chỉ trợ lý riêng nhận file kèm việc")
 	ErrTooManyOpen  = errors.New("bạn đang có đủ số việc mở với trợ lý riêng: chờ một việc xong hoặc dừng bớt")
 )
 
@@ -138,6 +139,8 @@ type NewTask struct {
 	Expected    string
 	Inputs      json.RawMessage
 	BudgetUSD   float64
+	// Files come with a task given to a personal assistant (CheckGivenFiles).
+	Files []models.AgentTaskFile
 }
 
 // Store keeps tasks in MySQL.
@@ -226,6 +229,9 @@ func (s Store) CreateRoot(ctx context.Context, n NewTask, userID string, limits 
 	if n.OwnerUserID != "" && n.OwnerUserID != userID {
 		return models.AgentTask{}, ErrAgentRefused
 	}
+	if len(n.Files) > 0 && n.OwnerUserID == "" {
+		return models.AgentTask{}, ErrFilesRefused
+	}
 	now := time.Now()
 	t := n.row(now)
 	t.RootID = t.ID
@@ -233,6 +239,9 @@ func (s Store) CreateRoot(ctx context.Context, n NewTask, userID string, limits 
 	t.BudgetUSD = n.BudgetUSD
 	if t.BudgetUSD <= 0 {
 		t.BudgetUSD = limits.BudgetUSD
+	}
+	if len(n.Files) > 0 {
+		t.DataPermissions = GivenFiles
 	}
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if t.OwnerUserID != "" {
@@ -242,6 +251,13 @@ func (s Store) CreateRoot(ctx context.Context, n NewTask, userID string, limits 
 		}
 		if err := tx.Create(&t).Error; err != nil {
 			return err
+		}
+		for i, f := range n.Files {
+			f.ID, f.TenantID, f.TaskID, f.UploadedBy = uuid.NewString(), t.TenantID, t.ID, userID
+			f.CreatedAt = now.Add(time.Duration(i) * time.Millisecond) // listed in the order they were sent
+			if err := tx.Create(&f).Error; err != nil {
+				return err
+			}
 		}
 		return event(tx, t, EventAssigned, UserActor(userID), t.Goal, nil, now)
 	})

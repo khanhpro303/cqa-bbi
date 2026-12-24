@@ -1,0 +1,47 @@
+import api from '../../api'
+import type { AgentTask } from './types'
+
+// Files that go with a task for a personal assistant. The server checks the
+// same limits (backend agenttask.CheckGivenFiles), and reads each file once.
+export const ATTACH_EXTENSIONS = ['.pdf', '.docx', '.xlsx', '.csv', '.txt', '.md']
+export const ATTACH_MAX_FILES = 5
+export const ATTACH_MAX_BYTES = 5 * 1024 * 1024
+export const ATTACH_MAX_TOTAL_BYTES = 11 * 1024 * 1024
+
+export interface TaskPayload {
+  agent_id: string
+  title: string
+  goal: string
+  expected: string
+  budget_usd: number
+}
+
+// giveTask gives a task: as JSON or, with files, as a form of the same JSON
+// and the files.
+export async function giveTask(tenantId: string, payload: TaskPayload, files: File[] = []): Promise<AgentTask> {
+  const url = `/tenants/${tenantId}/agent-tasks`
+  if (!files.length) return (await api.post<{ task: AgentTask }>(url, payload)).data.task
+  const form = new FormData()
+  form.append('task', JSON.stringify(payload))
+  for (const file of files) form.append('files', file)
+  return (await api.post<{ task: AgentTask }>(url, form, { headers: { 'Content-Type': 'multipart/form-data' } })).data.task
+}
+
+const ERRORS: Record<string, string> = {
+  ai_agents_off: 'ag_off_error',
+  agent_cannot_run_tasks: 'at_err_agent',
+  agent_task_too_many_open: 'at_err_too_many_open',
+  agent_task_files_refused: 'at_err_files_agent',
+  agent_task_files_too_large: 'at_file_err_count',
+}
+const FILE_REASONS = ['type', 'size', 'count', 'no_text', 'encoding', 'locked', 'broken', 'heavy']
+
+// giveTaskError says why a task was not given, as an i18n key and its values.
+export function giveTaskError(err: unknown): [key: string, values: Record<string, string>] {
+  const response = (err as { response?: { status?: number, data?: { error?: string, reason?: string, file?: string } } })?.response
+  const { error = '', reason = '', file = '' } = response?.data || {}
+  if (error === 'agent_task_file_refused') return [FILE_REASONS.includes(reason) ? `at_file_err_${reason}` : 'at_file_err_other', { name: file }]
+  // The proxy in front of the app refuses a large request in its own words.
+  if (response?.status === 413) return ['at_file_err_count', {}]
+  return [ERRORS[error] || 'at_err_create', {}]
+}

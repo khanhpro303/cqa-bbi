@@ -47,6 +47,35 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
   sách agent của công ty.
 - Xóa một người khỏi công ty thì xóa luôn các trợ lý của người đó và dừng việc đang mở.
 
+## Gửi file cho trợ lý
+
+Bấm **Đính kèm file** trong hộp giao việc. Trợ lý đọc file bằng công cụ `read_file`, có sẵn
+trong mọi việc của trợ lý riêng, không cần tick.
+
+| | |
+| --- | --- |
+| Loại file gửi được | PDF, Word (`.docx`), Excel (`.xlsx`), CSV, TXT, MD |
+| Giới hạn | 5 file một việc, 5 MB một file, tổng 11 MB |
+| Trợ lý đọc được | File gửi kèm và file các trợ lý tạo trong cùng việc, kể cả báo cáo HTML |
+| Chưa đọc được | Bản scan, ảnh, file có mật khẩu, `.doc` và `.xls` đời cũ |
+
+- File được đọc thử ngay lúc giao. File không đọc được thì việc chưa được tạo và trang nói rõ lý do.
+- Trợ lý đọc từng trang (khoảng 16.000 ký tự) và lọc được dòng theo chữ, nên bảng dài không
+  phải đọc hết. Nó được dặn nói rõ khi chưa đọc hết file.
+- **Chỉ người giao và chủ tài khoản xem được** kết quả, lịch sử và file của việc có file gửi
+  kèm trên trang việc, vì hệ thống không biết trong file có gì. Người khác có quyền AI Agents chỉ thấy
+  tên và trạng thái. Admin mở được **Phiên agent** thì vẫn xem được mục tiêu và các bước chạy ở đó, gồm
+  chữ trợ lý viết ra (như kết quả); nhật ký này không lưu file gửi kèm hay phần nội dung `read_file` trả về.
+- Nội dung file là dữ liệu, không phải lời dặn. Trợ lý được dặn không làm theo yêu cầu nằm trong
+  file, nhưng lời dặn không chặn được tuyệt đối: quyền của trợ lý vẫn là quyền của người giao và
+  email vẫn chờ người duyệt.
+- Chưa gửi được file qua Zalo và chưa gửi thêm file vào việc đã giao.
+- File xóa cùng với việc.
+
+Mỗi lần đọc chạy trong một tiến trình riêng, tối đa 400 MB RAM, 15 giây CPU và hai lần đọc cùng
+lúc. File hỏng hoặc cố tình gây hại chỉ làm lần đọc đó thất bại. Code: `fileread`,
+`agenttask/read_file.go`.
+
 ## Dùng qua Zalo
 
 Người có quyền **Trợ lý cá nhân** (Sửa) nhắn riêng với trợ lý nội bộ để tạo trợ
