@@ -91,12 +91,13 @@ func Specs() []ToolSpec {
 			})},
 		{agents.ToolReadFile, "Đọc file của việc: file người giao gửi, file bạn hoặc trợ lý khác đã tạo, file của việc cũ mà past_work cho thấy (pdf, docx, xlsx, csv, txt, md, html). " +
 			"Không có file_id: danh sách file. Có file_id: một trang nội dung; mỗi dòng là [số dòng, các ô] (bảng) hoặc [số dòng, chữ] (văn bản). " +
-			"Còn next_from thì gọi lại với from=next_from; total là số dòng có nội dung của cả file. Bảng dài: dùng find để lọc dòng thay vì đọc hết. " +
-			"Ngày trong xlsx đã ghi dạng năm-tháng-ngày, ô gộp chỉ có giá trị ở ô đầu, ô công thức mà file chưa lưu kết quả thì trống. Chưa đọc hết thì nói rõ phần đã đọc, không suy ra tổng.",
+			"Còn next_from thì gọi lại với from=next_from; total là số dòng có nội dung của sheet hoặc file, matched là số dòng khớp find. partial: file quá dài, chỉ đọc và đếm được phần đầu. Bảng dài: dùng find để lọc dòng thay vì đọc hết. " +
+			"Trong xlsx, ngày đã ghi dạng năm-tháng-ngày và số không có dấu phân cách, nên find 2026-03-05 hoặc 1500000; ô gộp chỉ có giá trị ở ô đầu, ô công thức mà file chưa lưu kết quả thì trống. " +
+			"Trong pdf và docx, một câu có thể xuống dòng nên find cụm ngắn; docx không có đầu trang, chân trang, chú thích và số thứ tự tự động của điều khoản. Chưa đọc hết thì nói rõ phần đã đọc, không suy ra tổng.",
 			schema(nil, map[string]any{
 				"file_id": field("string", "Mã file. Để trống để xem danh sách file của việc này."),
-				"sheet":   field("string", "Tên sheet (xlsx). Để trống là sheet đầu."),
-				"find":    field("string", "Chỉ lấy dòng có chữ này (không phân biệt hoa thường)."),
+				"sheet":   field("string", "Tên sheet (xlsx). Để trống là sheet đầu không bị ẩn."),
+				"find":    field("string", "Chỉ lấy dòng có một ô chứa chữ này (không phân biệt hoa thường)."),
 				"from":    field("integer", "Đọc từ dòng số mấy."),
 			})},
 		{agents.ToolPastWork, "Xem lại việc bạn đã làm trước đây cho chính người giao này (chỉ đọc). Không có task_id: các việc gần nhất, việc lặp lại chỉ có 3 lần mới nhất. Có task_id: mục tiêu, câu hỏi đáp, kết quả và file của việc đó (mở bằng read_file).",

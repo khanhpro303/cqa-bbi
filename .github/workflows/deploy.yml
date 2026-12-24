@@ -179,7 +179,7 @@ jobs:
           docker build --platform linux/amd64 --tag cqa-app:check .
           docker run --rm --network none --entrypoint pdftotext cqa-app:check -v
           (cd backend && CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/fileread.test" ./fileread)
-          docker run --rm --network none -v "$RUNNER_TEMP/fileread.test:/t/fileread.test:ro" --entrypoint /t/fileread.test cqa-app:check -test.v
+          docker run --rm --network none --security-opt no-new-privileges:true -v "$RUNNER_TEMP/fileread.test:/t/fileread.test:ro" --entrypoint /t/fileread.test cqa-app:check -test.v
           docker image inspect --format '{{.Size}}' cqa-app:check
 
   deploy:
@@ -212,6 +212,8 @@ jobs:
 
           docker run --rm -i --network none --user node --entrypoint /opt/catalog-encoder/bin/python \
             "cqa-app:ci-$TARGET_SHA" - < scripts/smoke_catalog_image_encoder.py
+          # Personal assistants read PDF files with it (package fileread).
+          docker run --rm --network none --entrypoint pdftotext "cqa-app:ci-$TARGET_SHA" -v
 
           bundle_dir="$RUNNER_TEMP/cqa-image-bundle"
           mkdir -p "$bundle_dir"

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -148,7 +149,7 @@ func TestPagesCoverTheSheet(t *testing.T) {
 	if p = read(t, "a.xlsx", data, Query{Sheet: "tổng"}); len(p.Rows) != 1 || p.Rows[0][2] != "9" || p.Sheet != "Tổng" {
 		t.Errorf("sheet Tổng = %+v", p)
 	}
-	if _, err := Read(t.Context(), "a.xlsx", data, Query{Sheet: "Không có"}); !errors.Is(err, &Refusal{Code: "sheet"}) || !strings.Contains(err.Error(), "Tổng") {
+	if _, err := Read(t.Context(), "a.xlsx", data, Query{Sheet: "Không có"}); !errors.Is(err, errSheet) || strings.Contains(err.Error(), "Tổng") {
 		t.Errorf("an unknown sheet: %v", err)
 	}
 }
@@ -202,6 +203,38 @@ func TestCSVRows(t *testing.T) {
 	}
 }
 
+// What a read leaves out, it says; and it looks for text in all of the file.
+func TestNothingIsLeftOutInSilence(t *testing.T) {
+	data := workbook(t, func(f *excelize.File) {
+		wide := make([]any, 231)
+		for i := range wide {
+			wide[i] = fmt.Sprintf("C%d", i+1)
+		}
+		wide[230] = "Tổng  công" // a non-breaking space
+		_ = f.SetSheetRow("Sheet1", "A1", &wide)
+		_ = f.SetSheetName("Sheet1", "Tháng 1 ")
+		_, _ = f.NewSheet("Tháng 1")
+		_ = f.SetCellValue("Tháng 1", "A1", "đúng sheet")
+		_, _ = f.NewSheet("Hiện")
+		f.SetActiveSheet(2)
+		_ = f.SetSheetVisible("Tháng 1 ", false)
+	})
+	p := read(t, "a.xlsx", data, Query{Sheet: "tháng 1 ", Find: "tổng công"})
+	if p.Matched == nil || *p.Matched != 1 || len(p.Rows) != 1 || p.Rows[0][len(p.Rows[0])-1] != "… còn 31 cột" {
+		t.Errorf("a wide row = %+v", p)
+	}
+	if p = read(t, "a.xlsx", data, Query{Sheet: "Tháng 1"}); len(p.Rows) != 1 || p.Rows[0][1] != "đúng sheet" {
+		t.Errorf("the sheet named exactly so = %+v", p)
+	}
+	if p = read(t, "a.xlsx", data, Query{}); p.Sheet != "Tháng 1" {
+		t.Errorf("the first sheet people see = %q", p.Sheet)
+	}
+	table := "<table>\n<tr>\n  <td>DH1</td>\n  <td></td>\n  <td>500</td>\n</tr>\n</table>"
+	if p = read(t, "a.html", []byte(table), Query{}); len(p.Rows) != 1 || p.Rows[0][1] != "DH1 | | 500" {
+		t.Errorf("a table row = %q", p.Rows)
+	}
+}
+
 func TestTextFiles(t *testing.T) {
 	utf16 := []byte{0xFF, 0xFE}
 	for _, r := range "Mã;Tiền\nDH1;1500,5\n" {
@@ -244,6 +277,16 @@ func TestTextFiles(t *testing.T) {
 }
 
 func TestRefusals(t *testing.T) {
+	var photo bytes.Buffer // a document of pictures
+	z := zip.NewWriter(&photo)
+	w, err := z.Create("word/document.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.Write([]byte(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:drawing/></w:r></w:p></w:body></w:document>`))
+	if err = errors.Join(err, z.Close()); err != nil {
+		t.Fatal(err)
+	}
 	for name, c := range map[string]struct {
 		data []byte
 		want *Refusal
@@ -255,6 +298,7 @@ func TestRefusals(t *testing.T) {
 		"a.xlsx":     {[]byte("not a workbook"), ErrBroken},
 		"old.xlsx":   {[]byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1}, ErrLocked},
 		"a.docx":     {[]byte("PK"), ErrBroken},
+		"photo.docx": {photo.Bytes(), ErrNoText},
 	} {
 		if _, err := Read(t.Context(), name, c.data, Query{}); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v, want %v", name, err, c.want)
@@ -346,6 +390,49 @@ func TestPDFKeepsItsColumns(t *testing.T) {
 	}
 	if _, err := Read(t.Context(), "scan.pdf", makePDF(""), Query{}); !errors.Is(err, ErrNoText) {
 		t.Errorf("a page without text: %v", err)
+	}
+}
+
+// fakePDF puts a script in the place of pdftotext.
+func fakePDF(t *testing.T, script string) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "fileread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	if err := errors.Join(os.Chmod(dir, 0o755), os.WriteFile(filepath.Join(dir, "pdftotext"), []byte("#!/bin/sh\n"+script), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+}
+
+func TestPDFSaysWhatItLacks(t *testing.T) {
+	fakePDF(t, `cat >/dev/null; printf 'mot\n\f\f'; i=0; while [ $i -lt 499 ]; do printf 'trang\n\f'; i=$((i+1)); done`)
+	p := read(t, "a.pdf", []byte("%PDF"), Query{})
+	if len(p.Rows) < 3 || p.Rows[2][1] != "[trang 2: không có chữ, có thể là ảnh]" || !p.Partial {
+		t.Errorf("a page of a scan in a long file: partial %v, %q", p.Partial, p.Rows[:min(4, len(p.Rows))])
+	}
+	if p = read(t, "a.pdf", []byte("%PDF"), Query{Find: "không có chuỗi này"}); !p.Partial || len(p.Rows) != 0 {
+		t.Errorf("nothing found in the part that was read = %+v", p)
+	}
+	if p = read(t, "a.pdf", []byte("%PDF"), Query{Find: "[trang 501"}); len(p.Rows) != 0 {
+		t.Errorf("a page past the last one read = %q", p.Rows)
+	}
+}
+
+// Whatever takes over a parser is no one: root's files are not its to read.
+func TestReadsRunAsNobody(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("only root can become someone else")
+	}
+	fakePDF(t, "cat >/dev/null; id -u; id -g; id -G; cat /etc/shadow || echo closed")
+	var lines []string
+	for _, row := range read(t, "a.pdf", []byte("%PDF"), Query{}).Rows {
+		lines = append(lines, row[1])
+	}
+	if want := []string{"[trang 1]", "65534", "65534", "65534", "closed"}; !slices.Equal(lines, want) {
+		t.Errorf("a child is %q, want %q", lines, want)
 	}
 }
 

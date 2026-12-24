@@ -26,14 +26,15 @@ import (
 
 // Bounds of a read.
 const (
-	// readTimeout ends a read, its wait for a slot included.
-	readTimeout = 25 * time.Second
+	// waitTimeout ends the wait for a slot, readTimeout the read after it.
+	waitTimeout = 10 * time.Second
+	readTimeout = 20 * time.Second
 	// maxAnswerBytes bounds what a child answers with: a page is far smaller.
 	maxAnswerBytes = 1 << 20
 )
 
-// slots bounds the reads at work at once, so that their memory
-// (childMemoryBytes each) is bounded too.
+// slots bounds the reads at work at once, so that their memory is bounded too:
+// childMemoryBytes each, and as much again for the pdftotext of a PDF.
 var slots = make(chan struct{}, 2)
 
 // Extensions are the file types Read reads.
@@ -90,7 +91,8 @@ type Page struct {
 	// among them that Find keeps.
 	Total   int  `json:"total"`
 	Matched *int `json:"matched,omitempty"`
-	// Partial: the file is so long that the read stopped before its end.
+	// Partial: the file is so long that the read stopped before its end, and
+	// Total and Matched count up to there.
 	Partial bool `json:"partial,omitempty"`
 	// Head is the top of the sheet, when the page starts below it: the rows
 	// that name its columns.
@@ -113,14 +115,21 @@ type answer struct {
 // Read reads a page of the file name, whose extension says its type. A file
 // that cannot be read answers with a *Refusal.
 func Read(ctx context.Context, name string, data []byte, q Query) (Page, error) {
-	ctx, cancel := context.WithTimeout(ctx, readTimeout)
-	defer cancel()
+	if !served {
+		return Page{}, errors.New("fileread: this program does not call ServeChild first")
+	}
+	wait := time.NewTimer(waitTimeout)
+	defer wait.Stop()
 	select {
 	case slots <- struct{}{}:
 		defer func() { <-slots }()
+	case <-wait.C:
+		return Page{}, ErrBusy
 	case <-ctx.Done():
 		return Page{}, ErrBusy
 	}
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
 	head, err := json.Marshal(request{Name: name, Query: q})
 	if err != nil {
 		return Page{}, err

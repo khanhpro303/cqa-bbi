@@ -28,18 +28,25 @@ func readWorkbook(data []byte, p *pager) error {
 		return ErrBroken
 	}
 	sheet := names[0]
-	if want := fold(p.q.Sheet); want != "" {
-		sheet = ""
-		for _, name := range names {
-			if fold(name) == want {
-				sheet = name
-			}
+	if p.q.Sheet == "" {
+		// The first one people see.
+		if i := slices.IndexFunc(names, func(name string) bool { shown, err := f.GetSheetVisible(name); return err == nil && shown }); i > 0 {
+			sheet = names[i]
 		}
-		if sheet == "" {
-			return &Refusal{"sheet", "không có sheet này. Các sheet của file: " + strings.Join(names, ", ")}
+	} else {
+		i := slices.Index(names, p.q.Sheet)
+		if i < 0 {
+			i = slices.IndexFunc(names, func(name string) bool { return fold(name) == fold(p.q.Sheet) })
 		}
+		if i < 0 {
+			return errSheet
+		}
+		sheet = names[i]
 	}
-	p.page.Sheets, p.page.Sheet = names[:min(len(names), maxSheets)], sheet
+	if more := len(names) - maxSheets; more > 0 {
+		names = append(slices.Clone(names[:maxSheets]), "… còn "+strconv.Itoa(more)+" sheet")
+	}
+	p.page.Sheets, p.page.Sheet = names, sheet
 	props, err := f.GetWorkbookProps()
 	if err != nil {
 		return ErrBroken
@@ -80,6 +87,9 @@ func readWorkbook(data []byte, p *pager) error {
 	}
 	return nil
 }
+
+// errSheet names no sheet: a run log keeps what a tool refuses with.
+var errSheet = &Refusal{"sheet", "không có sheet này: gọi lại không có sheet để xem tên các sheet"}
 
 var (
 	shownDate = regexp.MustCompile(`^(\d{1,4})[/.-](\d{1,2})[/.-](\d{1,4})(?:\s+\d{1,2}:\d{2}.*)?$`)

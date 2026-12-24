@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,10 +33,10 @@ const (
 	maxPageBytes = 60000
 	maxLineRunes = 1000
 	maxCellRunes = 1000
-	maxColumns   = 60
+	maxColumns   = 200
 	headRows     = 10
 	headRunes    = 2000
-	maxPDFPages  = "500"
+	maxPDFPages  = 500
 	maxPDFText   = 8 << 20
 )
 
@@ -55,10 +56,15 @@ func parse(name string, data []byte, q Query, deadline time.Time) (Page, error) 
 		}
 	case ".pdf":
 		var text string
-		if text, err = pdfText(data); err == nil {
+		if text, p.page.Partial, err = pdfText(data); err == nil {
 			err = p.lines(text)
 		}
 	case ".docx", ".html":
+		if Extension(name) == ".html" && !preformatted.Match(data) {
+			// Line ends in the source are no more than spaces on the page: the
+			// cells of a row stay on its line.
+			data = spaces.ReplaceAll(data, []byte(" "))
+		}
 		var text string
 		if text, err = knowledge.ExtractText(name, data); err == nil {
 			err = p.lines(text)
@@ -67,9 +73,13 @@ func parse(name string, data []byte, q Query, deadline time.Time) (Page, error) 
 		err = ErrType
 	}
 	switch {
+	case errors.Is(err, knowledge.ErrNoText):
+		return Page{}, ErrNoText
+	case errors.Is(err, knowledge.ErrTooLong):
+		return Page{}, ErrHeavy
 	case err != nil:
 		return Page{}, err
-	case p.page.Partial && len(p.page.Rows) == 0:
+	case p.page.Next > 0 && len(p.page.Rows) == 0:
 		return Page{}, ErrHeavy // the page asked for is past what a read reaches
 	}
 	return p.done(), nil
@@ -88,9 +98,16 @@ func decode(data []byte) (string, error) {
 	return strings.ReplaceAll(string(out), "\r", "\n"), nil // lines as old Macs end them
 }
 
+var (
+	preformatted = regexp.MustCompile(`(?i)<pre\b`)
+	spaces       = regexp.MustCompile(`\s+`)
+)
+
 // fold is text as Find compares it. The same Vietnamese letter may be written
-// as one character or as a letter and its marks.
-func fold(s string) string { return strings.ToLower(norm.NFC.String(strings.TrimSpace(s))) }
+// as one character or as a letter and its marks, and a space as several.
+func fold(s string) string {
+	return strings.ToLower(norm.NFC.String(strings.Join(strings.Fields(s), " ")))
+}
 
 // pager takes a file's rows in order and keeps the page asked for.
 type pager struct {
@@ -116,21 +133,30 @@ func (p *pager) add(n int, cells []string, table bool) bool {
 		}
 		return false
 	}
-	cells = cells[:min(len(cells), maxColumns)]
 	for len(cells) > 0 && strings.TrimSpace(cells[len(cells)-1]) == "" {
 		cells = cells[:len(cells)-1]
 	}
 	if len(cells) == 0 {
 		return true
 	}
+	found := p.find == "" || slices.ContainsFunc(cells, func(c string) bool { return strings.Contains(fold(c), p.find) })
+	if more := len(cells) - maxColumns; more > 0 {
+		cells = append(slices.Clone(cells[:maxColumns]), fmt.Sprintf("… còn %d cột", more))
+	}
 	p.page.Total++
 	if table && len(p.head) < headRows && p.headSize < headRunes {
-		if row := numbered(n, cells, 100); p.headJSON+jsonOf(row) <= maxHeadJSON {
+		row := numbered(n, cells, 100)
+		for limit := 50; limit > 5 && p.headJSON+jsonOf(row) > maxHeadJSON; limit /= 2 {
+			row = numbered(n, cells, limit)
+		}
+		if p.headJSON+jsonOf(row) > maxHeadJSON {
+			p.headSize = headRunes // full: no later row stands in for this one
+		} else {
 			p.head = append(p.head, row)
 			p.headSize, p.headJSON = p.headSize+sizeOf(row), p.headJSON+jsonOf(row)
 		}
 	}
-	if p.find != "" && !slices.ContainsFunc(cells, func(c string) bool { return strings.Contains(fold(c), p.find) }) {
+	if !found {
 		return true
 	}
 	p.matched++
@@ -333,10 +359,10 @@ func separator(text string) rune {
 }
 
 // pdfText is a PDF's text laid out as on its pages, so that what stands in a
-// column stays in it. pdftotext (poppler-utils) runs under the limits of this
-// child.
-func pdfText(data []byte) (string, error) {
-	cmd := exec.CommandContext(context.Background(), "pdftotext", "-layout", "-q", "-l", maxPDFPages, "-enc", "UTF-8", "-", "-")
+// column stays in it; cut says that it is only the beginning. pdftotext
+// (poppler-utils) runs under the limits of this child.
+func pdfText(data []byte) (text string, cut bool, err error) {
+	cmd := exec.CommandContext(context.Background(), "pdftotext", "-layout", "-q", "-l", strconv.Itoa(maxPDFPages+1), "-enc", "UTF-8", "-", "-")
 	cmd.Stdin = bytes.NewReader(data)
 	stdout := bounded{max: maxPDFText}
 	cmd.Stdout = &stdout
@@ -344,23 +370,29 @@ func pdfText(data []byte) (string, error) {
 		var exit *exec.ExitError
 		switch {
 		case errors.Is(err, exec.ErrNotFound):
-			return "", ErrNoPDF
+			return "", false, ErrNoPDF
 		case !errors.As(err, &exit):
-			return "", err
+			return "", false, err
 		case !exit.Exited():
-			return "", ErrHeavy
+			return "", false, ErrHeavy
 		case bytes.Contains(data, []byte("/Encrypt")):
-			return "", ErrLocked
+			return "", false, ErrLocked
 		}
-		return "", ErrBroken
+		return "", false, ErrBroken
 	}
-	text := strings.ToValidUTF8(stdout.String(), "")
+	text = strings.ToValidUTF8(stdout.String(), "")
 	if strings.TrimSpace(text) == "" {
-		return "", ErrNoText
+		return "", false, ErrNoText
 	}
+	pages := strings.Split(strings.TrimSuffix(text, "\f"), "\f")
+	cut = stdout.Len() == maxPDFText || len(pages) > maxPDFPages
 	var b strings.Builder
-	for i, page := range strings.Split(strings.TrimSuffix(text, "\f"), "\f") {
+	for i, page := range pages[:min(len(pages), maxPDFPages)] {
+		if strings.TrimSpace(page) == "" {
+			fmt.Fprintf(&b, "[trang %d: không có chữ, có thể là ảnh]\n", i+1)
+			continue
+		}
 		fmt.Fprintf(&b, "[trang %d]\n%s\n", i+1, page)
 	}
-	return b.String(), nil
+	return b.String(), cut, nil
 }

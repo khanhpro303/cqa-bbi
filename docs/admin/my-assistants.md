@@ -57,14 +57,16 @@ trong mọi việc của trợ lý riêng, không cần tick.
 | Loại file gửi được | PDF, Word (`.docx`), Excel (`.xlsx`), CSV, TXT, MD |
 | Giới hạn | 5 file một việc, 5 MB một file, tổng 11 MB |
 | Trợ lý đọc được | File gửi kèm và file các trợ lý tạo trong cùng việc, kể cả báo cáo HTML; file của [việc cũ](#trợ-lý-nhớ-gì) do chính nó làm |
-| Chưa đọc được | Bản scan, ảnh, file có mật khẩu, `.doc` và `.xls` đời cũ |
+| Chưa đọc được | Bản scan, ảnh, file có mật khẩu, `.doc` và `.xls` đời cũ. Trang scan nằm giữa PDF có chữ được ghi rõ là không có chữ |
+| Chỉ đọc một phần | PDF quá 500 trang, bảng quá 200 cột: kết quả đọc ghi rõ là còn thiếu |
 
 - File được đọc thử ngay lúc giao. File không đọc được thì việc chưa được tạo và trang nói rõ lý do.
 - Trợ lý đọc từng trang (khoảng 16.000 ký tự) và lọc được dòng theo chữ, nên bảng dài không
   phải đọc hết. Nó được dặn nói rõ khi chưa đọc hết file.
 - **Chỉ người giao và chủ tài khoản xem được** kết quả, lịch sử và file của việc có file gửi
   kèm trên trang việc, vì hệ thống không biết trong file có gì. Người khác có quyền AI Agents chỉ thấy
-  tên và trạng thái. Admin mở được **Phiên agent** thì vẫn xem được mục tiêu và các bước chạy ở đó, gồm
+  tên, mục tiêu và trạng thái. Hỏi bot về việc đó, hoặc giao qua Zalo một việc có mở lại file cũ, thì kết quả
+  nằm trong đoạn chat như mọi tin khác: đồng nghiệp có quyền **Hội thoại** đọc được. Admin mở được **Phiên agent** thì vẫn xem được mục tiêu và các bước chạy ở đó, gồm
   chữ trợ lý viết ra (như kết quả); nhật ký này không lưu file gửi kèm hay phần nội dung `read_file` trả về.
 - Nội dung file là dữ liệu, không phải lời dặn. Trợ lý được dặn không làm theo yêu cầu nằm trong
   file, nhưng lời dặn không chặn được tuyệt đối: quyền của trợ lý vẫn là quyền của người giao và
@@ -72,9 +74,13 @@ trong mọi việc của trợ lý riêng, không cần tick.
 - Chưa gửi được file qua Zalo và chưa gửi thêm file vào việc đã giao.
 - File xóa cùng với việc.
 
-Mỗi lần đọc chạy trong một tiến trình riêng, tối đa 400 MB RAM, 15 giây CPU và hai lần đọc cùng
-lúc. File hỏng hoặc cố tình gây hại chỉ làm lần đọc đó thất bại. Code: `fileread`,
-`agenttask/read_file.go`.
+Mỗi lần đọc chạy trong một tiến trình riêng, bằng tài khoản không có quyền (`nobody`): tối đa 400 MB
+RAM và 15 giây CPU, thêm chừng đó cho `pdftotext` khi đọc PDF, và hai lần đọc cùng lúc. File hỏng hoặc
+cố tình gây hại chỉ làm lần đọc đó thất bại. Code: `fileread`, `agenttask/read_file.go`.
+
+Khi phải quay lại phiên bản chưa có phần này: phiên bản cũ không biết dấu "có file riêng"
+(`given_files`), nên hiện việc có file gửi kèm cho admin có quyền AI Agents và ẩn nó với người giao không
+phải admin. Dừng các việc đó trước, và xóa việc nào không được để admin thấy.
 
 ## Trợ lý nhớ gì
 
