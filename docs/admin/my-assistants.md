@@ -120,8 +120,10 @@ trong [kho Google Drive](./drive-knowledge.md) của công ty. Cần quản tr�
   lớp quyền Google nếu đang bật. Ghi chú bạn không được đọc thì trợ lý nhận câu trả lời y như ghi chú
   không tồn tại.
 - Mỗi lần tìm trả về tối đa 8 đoạn gần nghĩa nhất, ưu tiên đoạn có đúng chữ cần tìm khi trợ lý đưa mã
-  hàng hay số văn bản. Thiếu ý thì trợ lý đọc tiếp ghi chú đó theo thứ tự, mỗi phần tối đa 20 đoạn.
-- Ghi chú đã sửa trên Drive mà app chưa nạp lại thì trợ lý được báo đó là bản cũ.
+  hàng hay số văn bản; không ghi chú nào có đúng chữ đó thì trợ lý được báo rõ. Thiếu ý thì trợ lý đọc
+  tiếp ghi chú đó theo thứ tự, mỗi phần tối đa 20 đoạn. Dán link ghi chú vào yêu cầu cũng được.
+- Ghi chú đã sửa trên Drive mà app chưa nạp lại thì trợ lý được báo đó là bản cũ. Đã ngắt kết nối kho
+  thì trợ lý được báo là kho chưa nối.
 - Tìm ý nghĩa của câu hỏi tốn một lần tính embedding rất nhỏ, không tính vào chi phí tối đa của việc.
 - **Ai xem được kết quả:** ghi chú mà mọi nhân viên đều đọc được thì việc hiện như thường. Việc có đọc
   ghi chú chỉ dành cho một bộ phận hoặc bị lớp quyền Google giới hạn được đánh dấu như

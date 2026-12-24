@@ -142,8 +142,13 @@ func TestPersonalAssistantSearchesDriveMySQL(t *testing.T) {
 		if !marked(second) {
 			t.Error("a note of one department does not mark the work")
 		}
-		at := a.Passages[0].Position
-		if a, text, failed = ask(call, map[string]any{"note_id": "gia", "from": fmt.Sprint(at)}); failed || a.Name != "Giá nhập" || a.Passages[0].Position != at {
+		for exact, holds := range map[any]bool{1800: false, 1799: true, "ZX-999": false} {
+			if a, text, _ = ask(call, map[string]any{"query": "LS2", "exact": exact}); strings.Contains(a.Message, "nguyên văn") == holds {
+				t.Errorf("exact %v = %.300s", exact, text)
+			}
+		}
+		at := 3
+		if a, text, failed = ask(call, map[string]any{"note_id": drivekb.FileURL("gia"), "from": fmt.Sprint(at)}); failed || a.Name != "Giá nhập" || a.Passages[0].Position != at {
 			t.Errorf("from %d = %s", at, text)
 		}
 		// The parts of a note make it whole, with nothing twice.
@@ -173,6 +178,18 @@ func TestPersonalAssistantSearchesDriveMySQL(t *testing.T) {
 	// The company's managers see that the work was done, not what it read.
 	if code, body := f.as("user-3", "admin", `{"ai_agent_management":"rw","orders":"rw","crm":"rw","jobs":"rw"}`, http.MethodGet, "/agent-tasks/"+second, nil); code != http.StatusOK || !strings.Contains(body, `"restricted":true`) {
 		t.Errorf("a manager reads = %d %s", code, body)
+	}
+
+	if err := db.DB.Model(&models.DriveKnowledgeSource{}).Where("tenant_id = ?", f.tenant).Update("enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.runTask(t, give("user-1", buyer), func(call taskToolCall, _ []string) {
+		if _, text, failed := ask(call, map[string]any{"query": "nghỉ phép"}); !failed || !strings.Contains(text, "chưa nối") {
+			t.Errorf("a folder that was disconnected = %s", text)
+		}
+	})
+	if err := db.DB.Model(&models.DriveKnowledgeSource{}).Where("tenant_id = ?", f.tenant).Update("enabled", true).Error; err != nil {
+		t.Fatal(err)
 	}
 
 	third := give("user-2", assistant("user-2"))

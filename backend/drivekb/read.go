@@ -24,10 +24,11 @@ func FileURL(fileID string) string { return "https://drive.google.com/file/d/" +
 func Outdated(f models.DriveKnowledgeFile) bool { return f.LoadedMD5 != f.MD5 }
 
 // ReadNote returns up to limit passages of a note from position on, in order,
-// as asker may read them now. What a passage repeats of the one before it is
-// left out.
+// as asker may read them now. fileID may be the note's link. What a passage
+// repeats of the one before it is left out.
 func ReadNote(ctx context.Context, tenantID, fileID string, asker Asker, position, limit int) ([]Passage, error) {
 	var out []Passage
+	fileID = idOf(fileID, "/file/d/")
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		reader, err := asker(tx)
 		if err != nil {

@@ -116,7 +116,7 @@ func Specs() []ToolSpec {
 			schema(nil, map[string]any{
 				"query":   field("string", "Điều cần tìm, viết đủ ý như một câu hỏi. Không ra thì thử thêm một lần với cách gọi khác."),
 				"exact":   field("string", "Chữ phải có nguyên văn, như mã hàng, số văn bản, tên riêng. Dùng kèm query."),
-				"note_id": field("string", "Đọc ghi chú này theo thứ tự, thay vì tìm."),
+				"note_id": field("string", "Mã hoặc link của ghi chú: đọc theo thứ tự, thay vì tìm."),
 				"from":    field("integer", "Đi với note_id: đọc từ đoạn số mấy (từ 0)."),
 			})},
 		{agents.ToolPastWork, "Xem lại việc bạn đã làm trước đây cho chính người giao này (chỉ đọc). Không có task_id: các việc gần nhất, việc lặp lại chỉ có 3 lần mới nhất. Có task_id: mục tiêu, câu hỏi đáp, kết quả và file của việc đó (mở bằng read_file).",
@@ -337,7 +337,13 @@ func (b Toolbox) Call(ctx context.Context, c Caller, name string, args map[strin
 		return b.readFile(ctx, t, c, str("file_id"), fileread.Query{Sheet: sheet, Find: str("find"), From: from}, page, str("question"))
 	case agents.ToolSearchDrive:
 		from, _ := strconv.Atoi(strings.Trim(string(args["from"]), `"`))
-		return b.searchDrive(ctx, t, str("query"), str("exact"), str("note_id"), from)
+		exact := str("exact")
+		if exact == "" { // a code of digits may come as a number
+			var number json.Number
+			_ = json.Unmarshal(args["exact"], &number)
+			exact = number.String()
+		}
+		return b.searchDrive(ctx, t, str("query"), exact, str("note_id"), from)
 	case agents.ToolPastWork:
 		past, err := b.Store.PastWork(ctx, t, str("task_id"))
 		if errors.Is(err, ErrNotFound) {

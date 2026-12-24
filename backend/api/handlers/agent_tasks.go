@@ -330,8 +330,8 @@ func (n agentTaskNames) may(t models.AgentTask, act agentTaskAct) bool {
 // questions, history, files. The person who gave the company's agents work
 // and the owner always do; anyone else, and who runs personal assistants,
 // needs the rights to the customer data its runs read, as on the pages that
-// show it. A tree that read none is open to all who see tasks. One that holds
-// files its giver sent is the giver's and the owner's alone.
+// show it. A tree that read none is open to all who see tasks. One marked
+// agenttask.GivenFiles is the giver's and the owner's alone.
 func (n agentTaskNames) sees(root models.AgentTask) bool {
 	if agenttask.HoldsGivenFiles(root) && !agentTaskDecides(root, n.viewer, n.viewerRole) {
 		return false

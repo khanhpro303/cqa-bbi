@@ -136,3 +136,16 @@ func TestParseFolderID(t *testing.T) {
 		}
 	}
 }
+
+func TestNoteLinks(t *testing.T) {
+	for in, want := range map[string]string{
+		"1AbCdEfGhIjKlMnOp":                                  "1AbCdEfGhIjKlMnOp",
+		FileURL("1AbCdEfGhIjKlMnOp"):                         "1AbCdEfGhIjKlMnOp",
+		"https://drive.google.com/open?id=1AbCdEfGhIjKlMnOp": "1AbCdEfGhIjKlMnOp",
+		"https://evil.example/file/d/1AbCdEfGhIjKlMnOp/view": "",
+	} {
+		if got := idOf(in, "/file/d/"); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}

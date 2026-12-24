@@ -76,6 +76,8 @@ type Passage struct {
 // SearchResult is what one reader finds, best first.
 type SearchResult struct {
 	Passages []Passage
+	// Exact is how many of them, the first, hold Question.Exact.
+	Exact int
 	// Closed are the notes with a passage that the asker would get and the
 	// viewer may not read, by name: their rank would hint at what they say.
 	Closed []models.DriveKnowledgeFile
@@ -143,28 +145,30 @@ func (s *Service) search(ctx context.Context, tenantID string, q Question) (out 
 			maps.DeleteFunc(notes, func(_ string, f models.DriveKnowledgeFile) bool { return !rules.CanRead(f, viewer) })
 			proposals = slices.DeleteFunc(proposals, func(p Passage) bool { return !rules.CanRead(p.File, viewer) })
 		}
-		add := func(passages []Passage) {
-			for _, p := range passages {
-				if len(out.Passages) < limit && !slices.ContainsFunc(out.Passages, p.same) {
-					p.Open = rules.openToStaff(p.File)
-					out.Passages = append(out.Passages, p)
-				}
-			}
-		}
 		if q.Exact != "" {
 			exact, err := holding(tx, tenantID, notes, q.Exact, (limit+1)/2)
 			if err != nil {
 				return err
 			}
-			add(exact)
+			out.Exact = len(exact)
+			proposals = append(exact, slices.DeleteFunc(proposals, func(p Passage) bool { return slices.ContainsFunc(exact, p.same) })...)
 		}
-		add(proposals)
-		if len(out.Passages) == limit {
-			return nil
+		out.Passages = proposals[:min(len(proposals), limit)]
+		if len(out.Passages) < limit {
+			words, err := byWords(tx, tenantID, notes, q.Text, limit)
+			if err != nil {
+				return err
+			}
+			for _, p := range words {
+				if len(out.Passages) < limit && !slices.ContainsFunc(out.Passages, p.same) {
+					out.Passages = append(out.Passages, p)
+				}
+			}
 		}
-		words, err := byWords(tx, tenantID, notes, q.Text, limit)
-		add(words)
-		return err
+		for i, p := range out.Passages {
+			out.Passages[i].Open = rules.openToStaff(p.File)
+		}
+		return nil
 	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	return out, err
 }
@@ -297,18 +301,15 @@ func byWords(tx *gorm.DB, tenantID string, notes map[string]models.DriveKnowledg
 	for i, word := range words {
 		args[i] = "%" + word + "%"
 	}
-	matched := strings.TrimSuffix(strings.Repeat("("+passageText+" LIKE ?) + ", len(words)), " + ")
+	matched := strings.TrimSuffix(strings.Repeat("(CONCAT_WS(' ', f.title, c.heading, c.content) LIKE ?) + ", len(words)), " + ")
 	return ranked(tx, tenantID, notes, matched, args, limit)
 }
 
 // holding returns passages of notes that hold text as it is, but for case and
-// accents, of the note changed last first.
+// accents: those that say it themselves before those whose note is named so.
 func holding(tx *gorm.DB, tenantID string, notes map[string]models.DriveKnowledgeFile, text string, limit int) ([]Passage, error) {
-	return ranked(tx, tenantID, notes, "(INSTR("+passageText+", ?) > 0)", []any{text}, limit)
+	return ranked(tx, tenantID, notes, "(INSTR(CONCAT_WS(' ', c.heading, c.content), ?) > 0) * 2 + (INSTR(f.title, ?) > 0)", []any{text, text}, limit)
 }
-
-// passageText is what a passage says, in SQL.
-const passageText = "CONCAT_WS(' ', f.title, c.heading, c.content)"
 
 // ranked returns the passages of notes that matched, an SQL number with args,
 // counts above 0, the highest first.

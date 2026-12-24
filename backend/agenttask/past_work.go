@@ -264,7 +264,7 @@ func (s Store) pastJobs(ctx context.Context, running models.AgentTask, title str
 		}
 		switch result := engine.UntrustedText(results[t.ID]); {
 		case root.DataPermissions != "":
-			b.WriteString(": kết quả có dữ liệu khách, xem bằng past_work")
+			b.WriteString(": kết quả có dữ liệu khách hoặc tài liệu riêng, xem bằng past_work")
 		case result != "" && t.ID != t.RootID:
 			b.WriteString(". Kết quả phần bạn làm: " + clip(result, pastResultRunes))
 		case result != "":

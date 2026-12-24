@@ -64,7 +64,7 @@ describe('Drive knowledge tab', () => {
     }
   })
 
-  it('asks to connect first, and says that the bot does not use it yet', async () => {
+  it('asks to connect first, and says who uses it', async () => {
     const { wrapper } = await mountDrive({ ...overview, source: { ...source, enabled: false } })
     expect(wrapper.find('[data-testid="kd-setup"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="kd-who-uses"]').exists()).toBe(true)

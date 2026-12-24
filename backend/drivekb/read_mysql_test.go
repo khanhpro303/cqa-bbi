@@ -3,6 +3,7 @@ package drivekb
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -52,6 +53,20 @@ func TestSearchPutsExactTextFirstMySQL(t *testing.T) {
 		}
 	}
 	h.index.fail = false
+
+	// A code in a note's name does not push out the passage that says it.
+	var parts strings.Builder
+	for i := range 12 {
+		fmt.Fprintf(&parts, "# Phần %d\n%s\n%s\n", i, map[bool]string{true: "BH-05 giá sỉ 1 triệu", false: "Chung"}[i == 9], strings.Repeat("Điều khoản chung. ", 60))
+	}
+	h.drive.note("note-bang", testRoot, "Bảng BH-05.md", tagged("quyen/mua-hang", parts.String()))
+	h.syncNow()
+	if res := ask(buyer, "nghỉ phép", "BH-05", 8); res.Exact != 4 || !strings.Contains(res.Passages[0].Content, "1 triệu") {
+		t.Fatalf("%d hold the code, first %+v", res.Exact, res.Passages[0])
+	}
+	if res := ask(buyer, "giá", "ZX-999", 4); res.Exact != 0 || len(res.Passages) == 0 {
+		t.Fatalf("a code in no note: %d hold it, found %v", res.Exact, found(res))
+	}
 	for _, p := range ask(staff, "phép bảo hành", "", 5).Passages {
 		if !p.Open {
 			t.Fatalf("everyone here reads %s", p.File.FileID)
