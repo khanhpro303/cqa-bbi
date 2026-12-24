@@ -48,7 +48,7 @@ func assistantsBlock(ctx context.Context, tenantID string, grant *engine.Assista
 	if grant == nil {
 		return ""
 	}
-	if !grant.Confirmed {
+	if grant.ChatID == "" {
 		return strings.TrimSpace(engine.TaskPromptText(tenantID, promptKey)) + "\n<tro_ly_rieng>\n(Zalo này chưa được xác nhận)\n</tro_ly_rieng>"
 	}
 	own, err := agents.ListAgentsOf(ctx, tenantID, grant.UserID)
@@ -61,7 +61,7 @@ func assistantsBlock(ctx context.Context, tenantID string, grant *engine.Assista
 		log.Printf("[my-assistants] prompt: list waiting work: %v", err)
 		return ""
 	}
-	reported, err := (Store{DB: db.DB}).reported(ctx, tenantID, grant.UserID, reportedFor, promptMaxReported)
+	reported, err := (Store{DB: db.DB}).reported(ctx, grant.ChatID, reportedFor, promptMaxReported)
 	if err != nil {
 		log.Printf("[my-assistants] prompt: list reported work: %v", err)
 		return ""

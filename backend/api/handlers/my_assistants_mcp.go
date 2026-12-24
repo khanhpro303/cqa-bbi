@@ -15,7 +15,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/agenttask"
-	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -114,38 +113,39 @@ func mayRunAssistants(agentType string, p *engine.GroupPermissionContext) bool {
 
 // chatPerson is the member behind a turn signed to run their assistants, as
 // things are now: the Zalo account is still theirs, they confirmed it, they
-// have the right, and the company's agents work.
-func chatPerson(ctx context.Context, p *engine.GroupPermissionContext) (workspacePerson, error) {
+// have the right, and the company's agents work. The string is the ID of the
+// confirmed chat.
+func chatPerson(ctx context.Context, p *engine.GroupPermissionContext) (workspacePerson, string, error) {
 	person := workspacePerson{tenantID: p.TenantID, userID: p.Assistants.UserID, from: "zalo"}
 	chat := agents.PersonalChat{TenantID: p.TenantID, ChannelID: p.ChannelID, SenderID: p.ZaloUserID, UserID: person.userID}
 	if userID, err := assistantChatUser(ctx, chat.TenantID, chat.ChannelID, chat.SenderID); err != nil {
-		return person, err
+		return person, "", err
 	} else if userID != person.userID {
-		return person, errPermissionDenied
+		return person, "", errPermissionDenied
 	}
 	if err := agentswitch.Require(db.DB.WithContext(ctx), p.TenantID); err != nil {
-		return person, err
+		return person, "", err
 	}
 	var err error
 	if person.agentTaskGrant, err = agentTaskPerson(ctx, p.TenantID, person.userID); err != nil {
-		return person, err
+		return person, "", err
 	}
 	if !person.may(models.PermPersonalAssistants, "w") {
-		return person, errPermissionDenied
+		return person, "", errPermissionDenied
 	}
-	if confirmed, err := chat.Confirmed(ctx); err != nil {
-		return person, err
-	} else if !confirmed {
-		id, err := chat.AskToConfirm(ctx)
-		if err != nil {
-			return person, err
+	chatID, err := chat.Confirmed(ctx)
+	if err == nil && chatID == "" {
+		if chatID, err = chat.AskToConfirm(ctx); err == nil {
+			err = confirmZalo(p.TenantID, chatID)
 		}
-		return person, confirmZalo(p.TenantID, id)
+	}
+	if err != nil {
+		return person, "", err
 	}
 	var user models.User
 	err = db.DB.WithContext(ctx).Select("email").Where("id = ?", person.userID).Limit(1).Find(&user).Error
 	person.email = user.Email
-	return person, err
+	return person, chatID, err
 }
 
 func handleAssistantTool(ctx context.Context, tenantID, agentType string, p *engine.GroupPermissionContext, name string, args map[string]json.RawMessage) gin.H {
@@ -156,10 +156,10 @@ func handleAssistantTool(ctx context.Context, tenantID, agentType string, p *eng
 	if !mayRunAssistants(agentType, p) || p.TenantID != tenantID || !p.ToolAllowed(name) || db.DB == nil {
 		return answer(gin.H{"error": "forbidden_token"}, true)
 	}
-	person, err := chatPerson(ctx, p)
+	person, chatID, err := chatPerson(ctx, p)
 	var body any
 	if err == nil {
-		chat := assistantChat{person: person, turnID: p.Assistants.TurnID, channelID: p.ChannelID}
+		chat := assistantChat{person: person, turnID: p.Assistants.TurnID, id: chatID}
 		switch name {
 		case agents.ToolMyAssistants:
 			body, err = chat.show(ctx, args)
@@ -231,23 +231,23 @@ type assistantChat struct {
 	person workspacePerson
 	// turnID names the message being answered.
 	turnID string
-	// channelID is the channel of the chat.
-	channelID string
+	// id names the chat, which the person confirmed (models.AssistantChat).
+	id string
 }
 
-// noticeChannel is the chat's channel when its bot can write to the person
-// there first, to tell them what their assistants ask and did; "" when it
-// cannot (an Internbot channel) or the company turned that off.
-func (a assistantChat) noticeChannel(ctx context.Context) (string, error) {
+// hearsBack reports whether the bot can write to the person here first, to
+// tell them what their assistants ask and did, and the company lets it.
+func (a assistantChat) hearsBack(ctx context.Context) (bool, error) {
 	limits, _, err := agenttask.LoadLimits(ctx, db.DB, a.person.tenantID)
-	if err != nil || limits.PersonalNoticesOff || a.channelID == "" {
-		return "", err
+	if err != nil || limits.PersonalNoticesOff {
+		return false, err
 	}
-	target, err := casework.ResolveManagedWorkDeliveryTarget(ctx, a.person.tenantID, a.channelID, a.person.userID)
-	if errors.Is(err, casework.ErrManagedRecipient) || errors.Is(err, casework.ErrManagedForbidden) {
-		return "", nil
+	chat, ok, err := agents.ConfirmedChat(ctx, a.person.tenantID, a.id)
+	if err != nil || !ok {
+		return false, err
 	}
-	return target.ChannelID, err
+	_, ok, err = agenttask.WriteTo(ctx, chat)
+	return ok, err
 }
 
 // page links the person to their assistants on the app, or to one task.
@@ -640,7 +640,11 @@ func (a assistantChat) give(ctx context.Context, name string, in agentTaskInput)
 	}
 	in.AgentID = mate.ID
 	in.once = uuid.NewSHA1(assistantTaskNamespace, []byte(strings.Join([]string{a.person.tenantID, a.person.userID, a.turnID, mate.ID}, "\x00"))).String()
-	if in.noticeChannelID, err = a.noticeChannel(ctx); err != nil {
+	hears, err := a.hearsBack(ctx)
+	if err == nil && hears {
+		err = AgentTaskStore().ReportTo(ctx, a.person.tenantID, in.once, a.id)
+	}
+	if err != nil {
 		return nil, err
 	}
 	t, err := giveAgentTask(ctx, a.person, in)
@@ -652,7 +656,7 @@ func (a assistantChat) give(ctx context.Context, name string, in agentTaskInput)
 		return nil, err
 	}
 	notice := "Bot sẽ tự nhắn vào đoạn chat này khi trợ lý cần hỏi hoặc làm xong."
-	if t.NoticeChannelID == "" {
+	if !hears {
 		notice = "Ở đoạn chat này bot không tự nhắn trước: người dùng hỏi lại khi muốn biết trợ lý hỏi gì hoặc đã xong chưa."
 	}
 	return gin.H{"task": a.taskLine(team, t, false), "page": a.page(t.ID), "notice": notice}, nil

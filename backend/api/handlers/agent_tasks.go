@@ -613,8 +613,6 @@ type agentTaskInput struct {
 	// once names the task when it may be given again (a chat message that is
 	// processed twice); see agenttask.NewTask.ID.
 	once string
-	// noticeChannelID: see agenttask.NewTask.
-	noticeChannelID string
 }
 
 func (a AgentTasksAPI) create(c *gin.Context) {
@@ -656,8 +654,7 @@ func giveAgentTask(ctx context.Context, person workspacePerson, in agentTaskInpu
 		return models.AgentTask{}, errBudgetRange{0, most}
 	}
 	t, err := AgentTaskStore().CreateRoot(ctx, agenttask.NewTask{
-		ID: in.once, TenantID: person.tenantID, AgentID: agent.ID, OwnerUserID: agent.OwnerUserID, NoticeChannelID: in.noticeChannelID,
-		Title: in.Title, Goal: in.Goal, Expected: in.Expected,
+		ID: in.once, TenantID: person.tenantID, AgentID: agent.ID, OwnerUserID: agent.OwnerUserID, Title: in.Title, Goal: in.Goal, Expected: in.Expected,
 		Inputs: in.Inputs, BudgetUSD: limits.TreeBudget(agent, in.BudgetUSD),
 	}, person.userID, limits)
 	if err != nil {

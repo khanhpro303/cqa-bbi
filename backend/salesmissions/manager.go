@@ -18,6 +18,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
+	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
@@ -270,13 +271,18 @@ func deliverQuestion(ctx context.Context, m models.SalesMission, q models.SalesM
 	conn(ctx).Model(&models.SalesMissionQuestion{}).
 		Where("tenant_id = ? AND owner_user_id = ? AND status = ? AND expires_at > ? AND sandbox = ?", m.TenantID, q.OwnerUserID, QuestionPending, now(), false).
 		Count(&waiting)
+	several := waiting > 1
+	if !several {
+		// An assistant of theirs waits for an answer as well.
+		several, _ = agenttask.AsksByChat(ctx, m.TenantID, q.OwnerUserID)
+	}
 	loc := tenantLocation(m.TenantID)
 	vars := map[string]string{
 		"ma": q.Code, "nhiem_vu": oneLine(m.Title), "khach": customerText(m.CustomerCode, m.CustomerName),
 		"gia_dang_chao": orderactions.FormatVND(currentOffer(m)), "gia_hoi": orderactions.FormatVND(q.Price),
 		"cau_hoi": oneLine(q.Question), "het_han": q.ExpiresAt.In(loc).Format("15:04 02/01"),
 	}
-	show := map[string]bool{"neu_gia": q.Price > 0, "neu_khong_gia": q.Price <= 0, "neu_nhieu": waiting > 1}
+	show := map[string]bool{"neu_gia": q.Price > 0, "neu_khong_gia": q.Price <= 0, "neu_nhieu": several}
 	template := engine.PromptSalesMissionQuestion
 	if q.Kind == KindOpening {
 		template = engine.PromptSalesOpeningQuestion
@@ -451,6 +457,13 @@ func HandleManagerReply(ctx context.Context, tenantID, userID, text string) Mana
 			}
 		}
 		text = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(codeInText.ReplaceAllString(text, "")), ":,.-"))
+	}
+	if picked == nil && len(waiting) == 1 {
+		// Their own assistant asked them something too, after which the
+		// question here told them to put its code (deliverQuestion).
+		if asked, err := agenttask.AsksByChat(ctx, tenantID, userID); err != nil || asked {
+			return ManagerReply{}
+		}
 	}
 	if picked == nil {
 		if len(waiting) > 1 {

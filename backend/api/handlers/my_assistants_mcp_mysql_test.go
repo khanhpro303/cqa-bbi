@@ -68,7 +68,7 @@ func (f chatFixture) confirm(t *testing.T, channel, zalo, user string) {
 // turn is what a message (id) from a Zalo account is signed with.
 func (f chatFixture) turn(zalo, user, id string) *engine.GroupPermissionContext {
 	p := engine.GroupPermissionContext{TenantID: f.tenant, ChannelID: f.channel, ZaloUserID: zalo, AgentType: agents.TierPrivate, PersonalZalo: true,
-		Assistants: &engine.AssistantsGrant{UserID: user, TurnID: id, Confirmed: true}}
+		Assistants: &engine.AssistantsGrant{UserID: user, TurnID: id, ChatID: "chat-of-" + user}}
 	agents.Selection{Agent: agents.Agent{Key: "noi-bo"}}.ApplyTo(&p)
 	return &p
 }
@@ -269,7 +269,7 @@ func TestMyAssistantWorkByChatMySQL(t *testing.T) {
 	// What it asks reaches the person, and their answer lets it go on.
 	f.waits(t, id, agenttask.Question{Kind: agenttask.AskQuestion, Text: "Tính cả đơn huỷ không?", Options: []string{"Có", "Không"}})
 	prompt := agenttask.AssistantsPrompt(t.Context(), &engine.GroupPermissionContext{TenantID: f.tenant,
-		Assistants: &engine.AssistantsGrant{UserID: "user-1", TurnID: "m4", Confirmed: true}})
+		Assistants: &engine.AssistantsGrant{UserID: "user-1", TurnID: "m4", ChatID: "chat"}})
 	for _, want := range []string{"- Số liệu", "- Soạn thảo", id, "Tính cả đơn huỷ không?", "Có / Không"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the prompt lacks %q: %s", want, prompt)
@@ -361,11 +361,12 @@ func TestWorkByChatIsReportedWhereTheBotCanWriteMySQL(t *testing.T) {
 		if failed {
 			t.Fatalf("give on %q: %v", channel, body)
 		}
-		var task models.AgentTask
-		if err := db.DB.Where("id = ?", body["task"].(map[string]any)["task_id"]).Take(&task).Error; err != nil {
+		var chat models.AssistantChat
+		if err := db.DB.Where("id IN (?)", db.DB.Model(&models.AgentTaskChat{}).Select("chat_id").Where("root_id = ?", body["task"].(map[string]any)["task_id"])).
+			Limit(1).Find(&chat).Error; err != nil {
 			t.Fatal(err)
 		}
-		return task.NoticeChannelID, body["notice"].(string)
+		return chat.ChannelID, body["notice"].(string)
 	}
 	for turn, c := range map[string]struct {
 		channel string
@@ -485,7 +486,7 @@ func TestAssistantsInChatFollowDataRightsMySQL(t *testing.T) {
 		t.Helper()
 		list := f.ok(t, "user-2", "m3", agents.ToolMyAssistants, nil)
 		raw, _ := json.Marshal(list)
-		grant := &engine.AssistantsGrant{UserID: "user-2", TurnID: "m3", Confirmed: true}
+		grant := &engine.AssistantsGrant{UserID: "user-2", TurnID: "m3", ChatID: "chat"}
 		p := f.turn("zalo-user-2", "user-2", "m3")
 		return string(raw) + agenttask.AssistantsPrompt(t.Context(), p) + agenttask.AssistantsIntentRule(t.Context(), f.tenant, grant)
 	}

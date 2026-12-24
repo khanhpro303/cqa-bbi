@@ -115,7 +115,8 @@ xong, không làm được hoặc hết hạn chờ.
 - Nhắn được qua Zalo OA và Zalo cá nhân ở chế độ Chatbot đang bật tự động trả lời.
   Kênh Internbot không tự nhắn trước, bot nói rõ điều này ngay lúc nhận việc.
 - Ngay trước khi gửi, hệ thống kiểm tra lại: người đó còn quyền **Trợ lý cá nhân**,
-  còn liên kết trên kênh đó, kênh và Agents AI còn bật. Thiếu một điều thì không nhắn.
+  còn liên kết với đúng Zalo đã xác nhận, còn quyền xem dữ liệu mà việc đã đọc, kênh và
+  Agents AI còn bật. Thiếu một điều thì không nhắn.
 - Zalo từ chối thì thử lại, tối đa 3 lần, cách nhau 5 phút. Tin không rõ đã tới hay
   chưa: Zalo cá nhân thử lại được vì gateway nhận ra tin trùng; OA không thử lại, để
   người nhận không bị nhắn hai lần. Riêng khi máy chủ dừng đúng lúc đang gửi qua OA
@@ -124,7 +125,8 @@ xong, không làm được hoặc hết hạn chờ.
   được trên trang, hoặc hỏi bot.
 - Tin đợi khi đoạn chat còn **đơn nháp chờ xác nhận**, hoặc người giao còn **câu hỏi
   của Sales agent chưa trả lời**, để một chữ "ok" không bị hiểu nhầm là duyệt đơn hay
-  duyệt giá. Tin gửi ngay khi việc đó xong hoặc hết hạn.
+  duyệt giá. Tin gửi ngay khi việc đó xong hoặc hết hạn. Câu hỏi của Sales agent đến
+  sau khi trợ lý đã nhắn hỏi thì kèm mã, và câu trả lời phải có mã đó.
 - Trả lời tin bot nhắn thì không cần gõ từ khóa mở phiên, dù phiên chat đã đóng: suốt
   lúc trợ lý còn chờ trả lời, và trong thời gian một phiên sau tin báo xong. Người
   giao gõ từ khóa kết thúc thì bot thôi nghe, cho tới khi có tin nhắn mới.

@@ -642,11 +642,11 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			turn = personalZaloTurn{RunFlow: true, FlowScope: personalZaloLegacyFlowScope(req)}
 		} else if directSessionRequired || !handover {
 			if directSessionRequired && personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword) {
-				agenttask.EndChat(ctx, req.TenantID, req.ChannelID, personalZaloAssistants(ctx, req, identity))
+				agenttask.EndChat(ctx, personalZaloAssistants(ctx, req, identity))
 			}
 			turn, err = planPersonalZaloTurnFor(ctx, sessionConfig, req, groupTurn.Inferred, func() bool {
 				// So does a staff member's answer to what their assistant wrote here.
-				return negotiating || agenttask.WroteHere(ctx, req.TenantID, req.ChannelID, personalZaloAssistants(ctx, req, identity), sessionConfig.sessionTTL())
+				return negotiating || agenttask.WroteHere(ctx, personalZaloAssistants(ctx, req, identity), sessionConfig.sessionTTL())
 			})
 			if err != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_session_unavailable"})

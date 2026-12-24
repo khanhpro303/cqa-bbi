@@ -136,7 +136,7 @@ func TestOwnAssistantsMySQL(t *testing.T) {
 		t.Helper()
 		grant, err := OwnAssistants(ctx, PersonalChat{TenantID: tenant, ChannelID: "oa", SenderID: "z1", UserID: user}, turn)
 		must(t, err)
-		if grant != nil && (grant.UserID != user || grant.TurnID != turn || grant.Confirmed) {
+		if grant != nil && (grant.UserID != user || grant.TurnID != turn || grant.ChatID != "") {
 			t.Errorf("grant = %+v", grant)
 		}
 		return grant != nil
@@ -189,13 +189,13 @@ func TestPersonalChatConfirmedMySQL(t *testing.T) {
 	}
 	asked, err := OwnAssistants(ctx, chat, "t1")
 	must(t, err)
-	if asked == nil || asked.Confirmed {
+	if asked == nil || asked.ChatID != "" {
 		t.Fatalf("grant before confirming = %+v", asked)
 	}
 	must(t, db.DB.Model(&models.AssistantChat{}).Where("id = ?", id).Update("confirmed_at", time.Now()).Error)
 	grant, err := OwnAssistants(ctx, chat, "t1")
 	must(t, err)
-	if grant == nil || !grant.Confirmed {
+	if grant == nil || grant.ChatID != id {
 		t.Fatalf("grant after confirming = %+v", grant)
 	}
 	still := func(c PersonalChat, g *engine.AssistantsGrant) bool {
@@ -211,12 +211,15 @@ func TestPersonalChatConfirmedMySQL(t *testing.T) {
 		"another account": {tenant, "oa", "z2", user}, "another channel": {tenant, "zalo", "z1", user},
 		"another person": {tenant, "oa", "z1", uuid.NewString()}, "nobody": {tenant, "oa", "z1", ""},
 	} {
-		if ok, err := other.Confirmed(ctx); err != nil || ok {
-			t.Errorf("%s: confirmed = %v (%v)", name, ok, err)
+		if got, err := other.Confirmed(ctx); err != nil || got != "" {
+			t.Errorf("%s: confirmed = %q (%v)", name, got, err)
 		}
 		if still(other, grant) {
 			t.Errorf("%s: may still get the reply", name)
 		}
+	}
+	if got, ok, err := ConfirmedChat(ctx, tenant, id); err != nil || !ok || got != chat {
+		t.Errorf("chat %s = %+v, %v (%v)", id, got, ok, err)
 	}
 	must(t, db.DB.Model(&models.UserTenant{}).Where("tenant_id = ?", tenant).Update("permissions", "{}").Error)
 	if still(chat, grant) {
@@ -224,7 +227,7 @@ func TestPersonalChatConfirmedMySQL(t *testing.T) {
 	}
 	// Leaving the company takes the confirmations along.
 	must(t, DeletePersonalAgentsOf(db.DB, tenant, user))
-	if ok, _ := chat.Confirmed(ctx); ok {
+	if _, ok, _ := ConfirmedChat(ctx, tenant, id); ok {
 		t.Error("still confirmed after leaving")
 	}
 }

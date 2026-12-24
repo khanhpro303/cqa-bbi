@@ -11,34 +11,46 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
-const noticeChannel = "channel-notices"
+const noticeChat = "chat-notices"
 
-// chatWork gives an assistant work from the person's chat, and a part of it to
-// helper.
-func (f fixture) chatWork(t *testing.T, lead, helper agents.Agent, channel string) (root, part models.AgentTask) {
+// chatTask gives an assistant work in the person's chat ("" on the page).
+func (f fixture) chatTask(t *testing.T, a agents.Agent, chat, goal string) models.AgentTask {
 	t.Helper()
-	limits := DefaultLimits()
-	root, err := f.store.CreateRoot(t.Context(), NewTask{TenantID: f.tenant, AgentID: lead.ID, OwnerUserID: f.user, NoticeChannelID: channel,
-		Title: "Báo cáo tồn", Goal: "Báo cáo tồn kho " + channel}, f.user, limits)
+	id := pkg.NewUUID()
+	if chat != "" {
+		if err := f.store.ReportTo(t.Context(), f.tenant, id, chat); err != nil {
+			t.Fatal(err)
+		}
+	}
+	task, err := f.store.CreateRoot(t.Context(), NewTask{ID: id, TenantID: f.tenant, AgentID: a.ID, OwnerUserID: f.user, Title: goal, Goal: goal}, f.user, DefaultLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
+	return task
+}
+
+// chatWork gives an assistant work from the person's chat, and a part of it to
+// helper.
+func (f fixture) chatWork(t *testing.T, lead, helper agents.Agent, chat string) (root, part models.AgentTask) {
+	t.Helper()
+	root = f.chatTask(t, lead, chat, "Báo cáo tồn")
 	f.claim(t, root.ID)
-	if part, err = f.store.Delegate(t.Context(), root.ID, NewTask{TenantID: f.tenant, AgentID: helper.ID, Title: "Đếm kho", Goal: "Đếm kho"}, limits); err != nil {
+	part, err := f.store.Delegate(t.Context(), root.ID, NewTask{TenantID: f.tenant, AgentID: helper.ID, Title: "Đếm kho", Goal: "Đếm kho"}, DefaultLimits())
+	if err != nil {
 		t.Fatal(err)
 	}
 	f.claim(t, part.ID)
 	return root, part
 }
 
-// owed lists the fixture's tasks whose message is due at at.
-func (f fixture) owed(t *testing.T, at time.Time) []models.AgentTask {
+// owed lists the news of the fixture's work due at at.
+func (f fixture) owed(t *testing.T, at time.Time) []Notice {
 	t.Helper()
 	due, err := f.store.DueNotices(t.Context(), at, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var own []models.AgentTask
+	var own []Notice
 	for _, d := range due {
 		if d.TenantID == f.tenant {
 			own = append(own, d)
@@ -47,10 +59,10 @@ func (f fixture) owed(t *testing.T, at time.Time) []models.AgentTask {
 	return own
 }
 
-func (f fixture) take(t *testing.T, id string) models.AgentTask {
+func (f fixture) take(t *testing.T, id string) Notice {
 	t.Helper()
 	due := f.owed(t, time.Now())
-	if len(due) != 1 || due[0].ID != id {
+	if len(due) != 1 || due[0].TaskID != id {
 		t.Fatalf("owed = %+v, want task %s", due, id)
 	}
 	taken, ok, err := f.store.TakeNotice(t.Context(), due[0], time.Now())
@@ -63,16 +75,27 @@ func (f fixture) take(t *testing.T, id string) models.AgentTask {
 	return taken
 }
 
+// text is the message n sends.
+func (f fixture) text(t *testing.T, n Notice) string {
+	t.Helper()
+	task, err := f.store.Get(t.Context(), f.tenant, n.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := f.store.NoticeText(t.Context(), task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text
+}
+
 // Work given in a chat owes that chat a message when any of its assistants
 // asks and when the whole of it ends, until the person answers or stops it.
 func TestChatWorkOwesNoticesMySQL(t *testing.T) {
 	f := mysqlFixture(t)
 	helper := f.assistant(t, "Kho")
 	lead := f.assistant(t, "Điều phối", helper.ID)
-	root, part := f.chatWork(t, lead, helper, noticeChannel)
-	if part.NoticeChannelID != noticeChannel {
-		t.Fatalf("part = %+v", part)
-	}
+	root, part := f.chatWork(t, lead, helper, noticeChat)
 	if due := f.owed(t, time.Now()); len(due) != 0 {
 		t.Fatalf("running work owes %+v", due)
 	}
@@ -99,10 +122,7 @@ func TestChatWorkOwesNoticesMySQL(t *testing.T) {
 	f.claim(t, part.ID)
 	ask(part.ID)
 	taken := f.take(t, part.ID)
-	text, err := f.store.NoticeText(t.Context(), taken)
-	if err != nil {
-		t.Fatal(err)
-	}
+	text := f.text(t, taken)
 	for _, want := range []string{"Kho cần bạn", "Báo cáo tồn", "Lấy kho nào?", "Chọn: Quận 7 / Thủ Đức", "trả lời ngay tại đây", "chờ đến"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("notice lacks %q:\n%s", want, text)
@@ -118,8 +138,8 @@ func TestChatWorkOwesNoticesMySQL(t *testing.T) {
 	if due := f.owed(t, time.Now()); len(due) != 0 {
 		t.Fatalf("held message is due: %+v", due)
 	}
-	if held, err := f.store.Get(t.Context(), f.tenant, part.ID); err != nil || held.NoticeTries != 0 {
-		t.Fatalf("held: tries %d, %v", held.NoticeTries, err)
+	if held := f.owed(t, time.Now().Add(2*time.Minute)); len(held) != 1 || held[0].Tries != 0 {
+		t.Fatalf("held = %+v", held)
 	}
 	at := time.Now()
 	for try := 1; try <= noticeTries; try++ {
@@ -129,6 +149,7 @@ func TestChatWorkOwesNoticesMySQL(t *testing.T) {
 			t.Fatalf("try %d: owed %+v", try, due)
 		}
 		var ok bool
+		var err error
 		if taken, ok, err = f.store.TakeNotice(t.Context(), due[0], at); err != nil || !ok || LastNoticeTry(taken) != (try == noticeTries) {
 			t.Fatalf("try %d: %v %v %+v", try, ok, err, taken)
 		}
@@ -143,8 +164,8 @@ func TestChatWorkOwesNoticesMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	taken = f.take(t, part.ID)
-	if taken.NoticeTries != 1 {
-		t.Errorf("new question starts at try %d", taken.NoticeTries)
+	if taken.Tries != 1 {
+		t.Errorf("new question starts at try %d", taken.Tries)
 	}
 	if err := f.store.CloseNotice(t.Context(), taken, true, "Đã nhắn"); err != nil {
 		t.Fatal(err)
@@ -154,17 +175,29 @@ func TestChatWorkOwesNoticesMySQL(t *testing.T) {
 	}
 
 	// The sender may answer without the opening keyword while it is asked.
-	grant := &engine.AssistantsGrant{UserID: f.user, TurnID: "m1"}
-	wrote := func(channel string, g *engine.AssistantsGrant, while time.Duration) bool {
-		return WroteHere(t.Context(), f.tenant, channel, g, while)
+	grant := &engine.AssistantsGrant{UserID: f.user, TurnID: "m1", ChatID: noticeChat}
+	elsewhere, unconfirmed := &engine.AssistantsGrant{UserID: f.user, ChatID: "another"}, &engine.AssistantsGrant{UserID: f.user}
+	wrote := func(g *engine.AssistantsGrant, while time.Duration) bool { return WroteHere(t.Context(), g, while) }
+	asks := func(user string) bool {
+		t.Helper()
+		asked, err := AsksByChat(t.Context(), f.tenant, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asked
 	}
-	if !wrote(noticeChannel, grant, 0) || wrote("another", grant, time.Hour) || wrote(noticeChannel, nil, time.Hour) ||
-		wrote(noticeChannel, &engine.AssistantsGrant{UserID: "colleague"}, time.Hour) {
+	if !wrote(grant, 0) || wrote(elsewhere, time.Hour) || wrote(nil, time.Hour) || wrote(unconfirmed, time.Hour) {
 		t.Error("the chat opens to the wrong message")
+	}
+	if !asks(f.user) || asks("colleague") {
+		t.Error("the open question is not known, or is another's")
 	}
 
 	// A part's end is its parent's; the end of the whole goes to the person.
 	answer(part.ID)
+	if wrote(grant, 0) || asks(f.user) {
+		t.Error("an answered question still waits")
+	}
 	if _, err := f.store.Finish(t.Context(), f.tenant, part.ID, Succeeded, "40 cái", AgentActor(helper.ID)); err != nil {
 		t.Fatal(err)
 	}
@@ -180,12 +213,15 @@ func TestChatWorkOwesNoticesMySQL(t *testing.T) {
 	}
 	t.Setenv("APP_URL", "https://cqa.example")
 	taken = f.take(t, root.ID)
-	if text, err = f.store.NoticeText(t.Context(), taken); err != nil || !strings.HasPrefix(text, "✅ Điều phối đã làm xong: Báo cáo tồn") ||
+	if text = f.text(t, taken); !strings.HasPrefix(text, "✅ Điều phối đã làm xong: Báo cáo tồn") ||
 		!strings.Contains(text, "Xem đầy đủ: https://cqa.example/") || !strings.HasSuffix(text, "/my-assistants?task="+root.ID) || len([]rune(text)) > noticeMaxUnits {
-		t.Errorf("notice (%v) = %s", err, text)
+		t.Errorf("notice = %s", text)
 	}
 	// However long the rest is, the result gives way and the link stays whole.
-	wide := taken
+	wide, err := f.store.Get(t.Context(), f.tenant, root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	wide.Title, wide.Result = strings.Repeat("việc 🙂 ", 28), strings.Repeat("🙂", 3000)
 	for range noticeMaxFiles {
 		if err := f.store.DB.Create(&models.AgentTaskFile{ID: pkg.NewUUID(), TenantID: f.tenant, TaskID: root.ID,
@@ -199,24 +235,52 @@ func TestChatWorkOwesNoticesMySQL(t *testing.T) {
 	if err := f.store.CloseNotice(t.Context(), taken, true, "Đã nhắn"); err != nil {
 		t.Fatal(err)
 	}
-	if !wrote(noticeChannel, grant, time.Minute) || wrote(noticeChannel, grant, 0) {
+	if !wrote(grant, time.Minute) || wrote(grant, 0) {
 		t.Error("the news of an end opens the chat for a while only")
 	}
 	if block := AssistantsIntentRule(t.Context(), f.tenant, grant); !strings.Contains(block, "\n<viec_vua_bao>\n- task_id "+root.ID+", trợ lý Điều phối, việc \"Báo cáo tồn\": đã xong\n</viec_vua_bao>") {
 		t.Errorf("classifier rule = %s", block)
 	}
-	EndChat(t.Context(), f.tenant, "another", grant)
-	EndChat(t.Context(), f.tenant, noticeChannel, &engine.AssistantsGrant{UserID: "colleague"})
-	if !wrote(noticeChannel, grant, time.Minute) {
+	if block := AssistantsIntentRule(t.Context(), f.tenant, elsewhere); strings.Contains(block, "\n<viec_vua_bao>") {
+		t.Errorf("another chat was told of it: %s", block)
+	}
+	EndChat(t.Context(), elsewhere)
+	EndChat(t.Context(), unconfirmed)
+	if !wrote(grant, time.Minute) {
 		t.Error("a goodbye elsewhere closed this chat")
 	}
-	EndChat(t.Context(), f.tenant, noticeChannel, grant)
-	if wrote(noticeChannel, grant, time.Hour) {
+	EndChat(t.Context(), grant)
+	if wrote(grant, time.Hour) {
 		t.Error("the chat opens again after the goodbye")
 	}
 	events, err := f.store.Events(t.Context(), f.tenant, []string{root.ID}, 0)
 	if err != nil || events[len(events)-1].Kind != EventNotified {
 		t.Errorf("history = %+v, %v", events, err)
+	}
+
+	// The work is gone, and so is what was kept of its messages.
+	if err := f.store.DeleteTree(t.Context(), f.tenant, root.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.ReportTo(t.Context(), f.tenant, root.ID, noticeChat); err != nil {
+		t.Fatal(err)
+	}
+	left := func() (notices, chats int64) {
+		f.store.DB.Model(&models.AgentTaskNotice{}).Where("tenant_id = ?", f.tenant).Count(&notices)
+		f.store.DB.Model(&models.AgentTaskChat{}).Where("tenant_id = ?", f.tenant).Count(&chats)
+		return
+	}
+	if err := f.store.PruneNotices(t.Context(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if notices, chats := left(); notices != 0 || chats != 1 {
+		t.Errorf("%d notices, %d chats kept; a chat waits a while for its work", notices, chats)
+	}
+	if err := f.store.PruneNotices(t.Context(), time.Now().Add(2*noticeOrphan)); err != nil {
+		t.Fatal(err)
+	}
+	if _, chats := left(); chats != 0 {
+		t.Errorf("%d chats without work kept", chats)
 	}
 }
 
@@ -233,22 +297,22 @@ func TestNoticesOnlyWhereOwedMySQL(t *testing.T) {
 	if _, err := f.store.Ask(t.Context(), f.tenant, page.ID, AgentActor(lead.ID), q, time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	stopped, _ := f.chatWork(t, lead, helper, noticeChannel)
+	stopped, _ := f.chatWork(t, lead, helper, noticeChat)
 	if _, err := f.store.Ask(t.Context(), f.tenant, stopped.ID, AgentActor(lead.ID), q, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.store.Cancel(t.Context(), f.tenant, stopped.ID, UserActor(f.user)); err != nil {
 		t.Fatal(err)
 	}
-	if due := f.owed(t, time.Now().Add(time.Hour)); len(due) != 0 {
+	// The stop itself is all there is to hear of; the sender ends the reports.
+	if due := f.owed(t, time.Now().Add(time.Hour)); len(due) != 1 || due[0].RootID != stopped.ID || due[0].Status != Cancelled {
 		t.Fatalf("owed = %+v", due)
 	}
-
-	limits := DefaultLimits()
-	asked, err := f.store.CreateRoot(t.Context(), NewTask{TenantID: f.tenant, AgentID: lead.ID, OwnerUserID: f.user, NoticeChannelID: noticeChannel, Goal: "Gửi báo cáo"}, f.user, limits)
-	if err != nil {
+	if err := f.store.EndReport(t.Context(), stopped.ID); err != nil {
 		t.Fatal(err)
 	}
+
+	asked := f.chatTask(t, lead, noticeChat, "Gửi báo cáo")
 	f.claim(t, asked.ID)
 	if _, err := f.store.Ask(t.Context(), f.tenant, asked.ID, AgentActor(lead.ID), q, time.Hour); err != nil {
 		t.Fatal(err)
@@ -263,8 +327,8 @@ func TestNoticesOnlyWhereOwedMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	taken := f.take(t, asked.ID)
-	if text, err := f.store.NoticeText(t.Context(), taken); err != nil || !strings.Contains(text, "mở trang Trợ lý của tôi để xem và duyệt") || strings.Contains(text, "trả lời ngay tại đây") {
-		t.Errorf("approval notice (%v) = %s", err, text)
+	if text := f.text(t, taken); !strings.Contains(text, "mở trang Trợ lý của tôi để xem và duyệt") || strings.Contains(text, "trả lời ngay tại đây") {
+		t.Errorf("approval notice = %s", text)
 	}
 	if err := f.store.CloseNotice(t.Context(), taken, true, ""); err != nil {
 		t.Fatal(err)
@@ -273,15 +337,11 @@ func TestNoticesOnlyWhereOwedMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	due := f.owed(t, time.Now().Add(3*time.Hour))
-	if len(due) != 1 || due[0].ID != asked.ID {
+	if len(due) != 1 || due[0].TaskID != asked.ID {
 		t.Fatalf("expired question: owed = %+v", due)
 	}
-	ended, err := f.store.Get(t.Context(), f.tenant, asked.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if text, err := f.store.NoticeText(t.Context(), ended); err != nil || !strings.HasPrefix(text, "⚠️ Điều phối chưa làm được: Gửi báo cáo") || !strings.Contains(text, "Hết thời gian chờ") {
-		t.Errorf("failure notice (%v) = %s", err, text)
+	if text := f.text(t, due[0]); !strings.HasPrefix(text, "⚠️ Điều phối chưa làm được: Gửi báo cáo") || !strings.Contains(text, "Hết thời gian chờ") {
+		t.Errorf("failure notice = %s", text)
 	}
 }
 
@@ -305,11 +365,7 @@ func TestReportedWorkIsWhatThePersonWasToldMySQL(t *testing.T) {
 	assistant := f.assistant(t, "Kho")
 	asked := func(goal string) models.AgentTask {
 		t.Helper()
-		task, err := f.store.CreateRoot(t.Context(), NewTask{TenantID: f.tenant, AgentID: assistant.ID, OwnerUserID: f.user, NoticeChannelID: noticeChannel,
-			Title: goal, Goal: goal}, f.user, DefaultLimits())
-		if err != nil {
-			t.Fatal(err)
-		}
+		task := f.chatTask(t, assistant, noticeChat, goal)
 		f.claim(t, task.ID)
 		if _, err := f.store.Ask(t.Context(), f.tenant, task.ID, AgentActor(assistant.ID), Question{Kind: AskQuestion, Text: "Kho nào?"}, time.Hour); err != nil {
 			t.Fatal(err)
@@ -321,7 +377,7 @@ func TestReportedWorkIsWhatThePersonWasToldMySQL(t *testing.T) {
 	}
 	told := func() []models.AgentTask {
 		t.Helper()
-		tasks, err := f.store.reported(t.Context(), f.tenant, f.user, time.Hour, 10)
+		tasks, err := f.store.reported(t.Context(), noticeChat, time.Hour, 10)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -333,6 +389,9 @@ func TestReportedWorkIsWhatThePersonWasToldMySQL(t *testing.T) {
 	}
 	if got := told(); len(got) != 0 {
 		t.Errorf("stopped work told of: %+v", got)
+	}
+	if err := f.store.EndReport(t.Context(), stopped.ID); err != nil {
+		t.Fatal(err)
 	}
 	done := asked("Việc xong")
 	if _, err := f.store.Answer(t.Context(), f.tenant, done.ID, f.user, func(Store, models.AgentTask, Question) (string, any, error) { return "Quận 7", nil, nil }); err != nil {

@@ -72,7 +72,6 @@ const (
 	EventFailed       = "failed"
 	EventCancelled    = "cancelled"
 	EventActionResult = "action_result"
-	EventNotified     = "notified"
 )
 
 // Limits of text a task keeps.
@@ -134,14 +133,11 @@ type NewTask struct {
 	// OwnerUserID is the agent's owner ("" for the company's agents). A
 	// sub-task takes its parent's instead.
 	OwnerUserID string
-	// NoticeChannelID is the channel the person gave the task from, if its bot
-	// is to write to them there. A sub-task takes its parent's too.
-	NoticeChannelID string
-	Title           string
-	Goal            string
-	Expected        string
-	Inputs          json.RawMessage
-	BudgetUSD       float64
+	Title       string
+	Goal        string
+	Expected    string
+	Inputs      json.RawMessage
+	BudgetUSD   float64
 }
 
 // Store keeps tasks in MySQL.
@@ -201,7 +197,7 @@ func (n NewTask) row(now time.Time) models.AgentTask {
 		n.ID = uuid.NewString()
 	}
 	return models.AgentTask{
-		ID: n.ID, TenantID: n.TenantID, AgentID: n.AgentID, OwnerUserID: n.OwnerUserID, NoticeChannelID: n.NoticeChannelID,
+		ID: n.ID, TenantID: n.TenantID, AgentID: n.AgentID, OwnerUserID: n.OwnerUserID,
 		Title: titleOf(n.Title, n.Goal), Goal: strings.TrimSpace(n.Goal), Expected: strings.TrimSpace(n.Expected),
 		Inputs: inputs, GoalHash: goalHash(n.AgentID, n.Goal), Status: Queued, CreatedAt: now, UpdatedAt: now,
 	}
@@ -340,7 +336,7 @@ func (s Store) Delegate(ctx context.Context, parentID string, n NewTask, limits 
 		child = n.row(now)
 		child.RootID, child.ParentID, child.Depth = parent.RootID, parent.ID, parent.Depth+1
 		child.AssignerKind, child.AssignerID, child.CreatedBy = AssignerAgent, parent.AgentID, parent.CreatedBy
-		child.OwnerUserID, child.NoticeChannelID = parent.OwnerUserID, parent.NoticeChannelID
+		child.OwnerUserID = parent.OwnerUserID
 		if err := tx.Create(&child).Error; err != nil {
 			return err
 		}
@@ -596,7 +592,6 @@ func (s Store) Finish(ctx context.Context, tenantID, id, status, result, actor s
 	}
 	now := time.Now()
 	set := map[string]any{"status": status, "ended_at": now, "lease_until": nil, "wait_until": nil, "question": nil}
-	owe(set, noticeEnded, now)
 	kind := EventFinished
 	if status == Succeeded {
 		set["result"] = clip(result, maxResultRunes)
@@ -620,9 +615,7 @@ func (s Store) Ask(ctx context.Context, tenantID, id, actor string, q Question, 
 		q.Action = &action
 	}
 	raw, _ := json.Marshal(q)
-	set := map[string]any{"status": WaitingHuman, "question": raw, "wait_until": until, "lease_until": nil}
-	owe(set, noticeAsked, now)
-	return s.update(ctx, tenantID, id, []string{Running}, set,
+	return s.update(ctx, tenantID, id, []string{Running}, map[string]any{"status": WaitingHuman, "question": raw, "wait_until": until, "lease_until": nil},
 		func(models.AgentTask) (string, string, string, any) { return EventAsked, actor, q.Text, q }, nil)
 }
 
@@ -712,7 +705,7 @@ func (s Store) answer(ctx context.Context, tenantID, id, userID, approvalID, not
 		if t.Status != WaitingHuman || !ok || t.WaitUntil == nil || !t.WaitUntil.After(now) {
 			return ErrNotWaiting
 		}
-		set := map[string]any{"status": Queued, "question": nil, "wait_until": nil, "notice_at": nil, "updated_at": now}
+		set := map[string]any{"status": Queued, "question": nil, "wait_until": nil, "updated_at": now}
 		var text string
 		var data any
 		if approvalID != "" {
@@ -814,7 +807,7 @@ func (s Store) Cancel(ctx context.Context, tenantID, id, actor string) error {
 			}
 		}
 		if err := tx.Model(&models.AgentTask{}).Where("tenant_id = ? AND id IN ?", tenantID, ids).Updates(map[string]any{
-			"status": Cancelled, "ended_at": now, "lease_until": nil, "wait_until": nil, "question": nil, "notice_at": nil, "updated_at": now,
+			"status": Cancelled, "ended_at": now, "lease_until": nil, "wait_until": nil, "question": nil, "updated_at": now,
 		}).Error; err != nil {
 			return err
 		}
@@ -854,11 +847,9 @@ func (s Store) ExpireWaits(ctx context.Context, now time.Time) error {
 			if current.Status == SendingAction {
 				message = "Không xác nhận được kết quả thao tác đã duyệt. Kiểm tra kết quả trước khi thử lại."
 			}
-			set := map[string]any{
+			if err := tx.Model(&current).Updates(map[string]any{
 				"status": Failed, "ended_at": now, "lease_until": nil, "wait_until": nil, "question": nil, "updated_at": now, "error": message,
-			}
-			owe(set, noticeEnded, now)
-			if err := tx.Model(&current).Updates(set).Error; err != nil {
+			}).Error; err != nil {
 				return err
 			}
 			if err := event(tx, current, EventFailed, systemActor, message, nil, now); err != nil {

@@ -15,7 +15,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
-	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/salesmissions"
@@ -27,6 +26,7 @@ type sentNotice struct{ channel, recipient, delivery, text string }
 // send says what Zalo answers.
 type noticeChat struct {
 	assistantChat
+	id    string // the chat, once confirmed
 	store agenttask.Store
 	task  models.AgentTask
 	sent  *[]sentNotice
@@ -36,11 +36,12 @@ type noticeChat struct {
 func newNoticeChat(t *testing.T, channel models.Channel) noticeChat {
 	t.Helper()
 	f := noticeChat{assistantChat: newAssistantChat(t, channel), sent: new([]sentNotice), send: new(error)}
-	if err := f.db.AutoMigrate(&models.AIAgent{}, &models.AIAgentRevision{}, &models.AgentTask{}, &models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.OrderAction{}, &models.SalesMissionQuestion{}); err != nil {
+	if err := f.db.AutoMigrate(&models.AIAgent{}, &models.AIAgentRevision{}, &models.AgentTask{}, &models.AgentTaskEvent{}, &models.AgentTaskFile{},
+		&models.AgentTaskChat{}, &models.AgentTaskNotice{}, &models.OrderAction{}, &models.SalesMissionQuestion{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		for _, m := range []any{&models.AgentTask{}, &models.AgentTaskEvent{}, &models.AIAgent{}, &models.OrderAction{}, &models.SalesMissionQuestion{}} {
+		for _, m := range []any{&models.AgentTask{}, &models.AgentTaskEvent{}, &models.AgentTaskChat{}, &models.AgentTaskNotice{}, &models.AIAgent{}, &models.OrderAction{}, &models.SalesMissionQuestion{}} {
 			f.db.Where("tenant_id = ?", f.tenant).Delete(m)
 		}
 	})
@@ -62,8 +63,18 @@ func newNoticeChat(t *testing.T, channel models.Channel) noticeChat {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.task, err = f.store.CreateRoot(t.Context(), agenttask.NewTask{TenantID: f.tenant, AgentID: assistant.ID, OwnerUserID: f.staff,
-		NoticeChannelID: f.channel.ID, Title: "Đếm kho", Goal: "Đếm kho Quận 7"}, f.staff, agenttask.DefaultLimits()); err != nil {
+	if f.id, err = (agents.PersonalChat{TenantID: f.tenant, ChannelID: f.channel.ID, SenderID: "10001", UserID: f.staff}).AskToConfirm(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Model(&models.AssistantChat{}).Where("id = ?", f.id).Update("confirmed_at", time.Now()).Error; err != nil {
+		t.Fatal(err)
+	}
+	id := pkg.NewUUID()
+	if err := f.store.ReportTo(t.Context(), f.tenant, id, f.id); err != nil {
+		t.Fatal(err)
+	}
+	if f.task, err = f.store.CreateRoot(t.Context(), agenttask.NewTask{ID: id, TenantID: f.tenant, AgentID: assistant.ID, OwnerUserID: f.staff,
+		Title: "Đếm kho", Goal: "Đếm kho Quận 7"}, f.staff, agenttask.DefaultLimits()); err != nil {
 		t.Fatal(err)
 	}
 	f.ask(t)
@@ -80,8 +91,9 @@ func (f noticeChat) ask(t *testing.T) {
 	}
 }
 
-// pass runs the sender once and returns the task and what was sent.
-func (f noticeChat) pass(t *testing.T) (models.AgentTask, []sentNotice) {
+// pass runs the sender once and returns the message about the task as it is
+// now, and what was sent.
+func (f noticeChat) pass(t *testing.T) (models.AgentTaskNotice, []sentNotice) {
 	t.Helper()
 	*f.sent = nil
 	if err := sendAgentTaskNotices(t.Context(), &config.Config{}, f.store, time.Now()); err != nil {
@@ -91,13 +103,27 @@ func (f noticeChat) pass(t *testing.T) (models.AgentTask, []sentNotice) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return task, *f.sent
+	var notice models.AgentTaskNotice
+	if err := f.db.Where("task_id = ? AND runs = ? AND status = ?", task.ID, task.Runs, task.Status).Take(&notice).Error; err != nil {
+		t.Fatal(err)
+	}
+	return notice, *f.sent
+}
+
+// history is the last line the task's history has of its messages.
+func (f noticeChat) history(t *testing.T) string {
+	t.Helper()
+	var line models.AgentTaskEvent
+	if err := f.db.Where("task_id = ? AND kind = ?", f.task.ID, agenttask.EventNotified).Order("id DESC").Limit(1).Find(&line).Error; err != nil {
+		t.Fatal(err)
+	}
+	return line.Text
 }
 
 // due makes the message due now, as after a wait.
 func (f noticeChat) due(t *testing.T) {
 	t.Helper()
-	if err := f.db.Model(&models.AgentTask{}).Where("id = ?", f.task.ID).UpdateColumn("notice_at", time.Now().Add(-time.Second)).Error; err != nil {
+	if err := f.db.Model(&models.AgentTaskNotice{}).Where("task_id = ? AND next_at IS NOT NULL", f.task.ID).UpdateColumn("next_at", time.Now().Add(-time.Second)).Error; err != nil {
 		t.Fatal(err)
 	}
 }
@@ -110,12 +136,12 @@ func TestAgentTaskNoticeReachesTheChatMySQL(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newNoticeChat(t, channel)
-			task, sent := f.pass(t)
+			notice, sent := f.pass(t)
 			if len(sent) != 1 || sent[0].channel != f.channel.ID || sent[0].recipient != "10001" || !strings.Contains(sent[0].text, "Đếm cả hàng lỗi?") {
 				t.Fatalf("sent = %+v", sent)
 			}
-			if task.NoticeAt != nil || task.NoticedAt == nil {
-				t.Errorf("task = %+v", task)
+			if notice.NextAt != nil || notice.SentAt == nil {
+				t.Errorf("notice = %+v", notice)
 			}
 			if _, again := f.pass(t); len(again) != 0 {
 				t.Errorf("sent again: %+v", again)
@@ -150,9 +176,9 @@ func TestAgentTaskNoticeRetriesMySQL(t *testing.T) {
 			*f.send = c.err
 			var delivery string
 			for try := 1; try <= c.tries; try++ {
-				task, sent := f.pass(t)
-				if len(sent) != 1 || (task.NoticeAt != nil) != (try < c.tries) || (task.NoticedAt != nil) != c.told {
-					t.Fatalf("try %d: sent %+v, task %+v", try, sent, task)
+				notice, sent := f.pass(t)
+				if len(sent) != 1 || (notice.NextAt != nil) != (try < c.tries) || (notice.SentAt != nil) != c.told {
+					t.Fatalf("try %d: sent %+v, notice %+v", try, sent, notice)
 				}
 				if delivery != "" && sent[0].delivery != delivery {
 					t.Errorf("a retry is another delivery: %s, %s", delivery, sent[0].delivery)
@@ -172,61 +198,86 @@ func TestAgentTaskNoticeRetriesMySQL(t *testing.T) {
 			}
 			f.ask(t)
 			*f.send = nil
-			if task, sent := f.pass(t); len(sent) != 1 || sent[0].delivery == delivery || task.NoticeAt != nil || task.NoticedAt == nil {
-				t.Errorf("the next question: sent %+v, task %+v", sent, task)
+			if notice, sent := f.pass(t); len(sent) != 1 || sent[0].delivery == delivery || notice.NextAt != nil || notice.SentAt == nil {
+				t.Errorf("the next question: sent %+v, notice %+v", sent, notice)
 			}
 		})
 	}
 }
 
-// What Zalo answers the real sender is a refusal the notice understands.
-func TestAgentTaskNoticeReadsZaloRefusalMySQL(t *testing.T) {
+// realOA has the notices of f go out through the real OA sender, to answer in
+// place of Zalo.
+func (f noticeChat) realOA(t *testing.T, send func(context.Context, *config.Config, models.Channel, string, string, string) error, answer func(*http.Request) string) {
+	t.Helper()
 	const key = "0123456789abcdef0123456789abcdef"
-	send := sendStaffChatText
-	f := newNoticeChat(t, models.Channel{ChannelType: "zalo_oa"})
-	creds, err := pkg.Encrypt([]byte(`{"access_token":"fixture","oa_id":"16500"}`), key)
+	creds, err := pkg.Encrypt([]byte(`{"app_id":"app","app_secret":"fixture","access_token":"old","refresh_token":"fixture","oa_id":"16500"}`), key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := f.db.Model(&models.Channel{}).Where("id = ?", f.channel.ID).Update("credentials_encrypted", creds).Error; err != nil {
 		t.Fatal(err)
 	}
-	var requests int
 	transport := http.DefaultTransport
-	http.DefaultTransport = stockTestTransport(func(*http.Request) (*http.Response, error) {
-		requests++
-		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"error":-230,"message":"User has not interacted with the OA in the past 7 days"}`))}, nil
+	http.DefaultTransport = stockTestTransport(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(answer(r)))}, nil
 	})
 	t.Cleanup(func() { http.DefaultTransport = transport })
 	sendStaffChatText = func(ctx context.Context, cfg *config.Config, ch models.Channel, recipient, delivery, text string) error {
 		cfg.EncryptionKey = key
 		return send(ctx, cfg, ch, recipient, delivery, text)
 	}
-	if task, _ := f.pass(t); requests != 1 || task.NoticeAt == nil || task.NoticedAt != nil {
-		t.Errorf("%d requests, task %+v", requests, task)
+}
+
+// What Zalo answers the real sender is a refusal the notice understands.
+func TestAgentTaskNoticeReadsZaloRefusalMySQL(t *testing.T) {
+	send := sendStaffChatText
+	f := newNoticeChat(t, models.Channel{ChannelType: "zalo_oa"})
+	var requests int
+	f.realOA(t, send, func(*http.Request) string {
+		requests++
+		return `{"error":-230,"message":"User has not interacted with the OA in the past 7 days"}`
+	})
+	if notice, _ := f.pass(t); requests != 1 || notice.NextAt == nil || notice.SentAt != nil {
+		t.Errorf("%d requests, notice %+v", requests, notice)
 	}
 }
 
-// The message waits for an order draft to be settled: the person's "đồng ý"
-// must not confirm the order when they mean the assistant.
+// The message waits for an order draft to be settled, however the bot of the
+// channel files it: the person's "đồng ý" must not confirm the order when they
+// mean the assistant. The draft of a group, or of someone else, is no reason.
 func TestAgentTaskNoticeWaitsForAnOrderDraftMySQL(t *testing.T) {
-	f := newNoticeChat(t, models.Channel{ChannelType: "zalo_oa"})
-	draft := models.OrderAction{ID: pkg.NewUUID(), TenantID: f.tenant, Kind: orderactions.KindCreate, Status: orderactions.StatusPending,
-		WorkKey: engine.BuildSessionKey(f.channel.ID, "10001", ""), ZaloUserID: "10001", Payload: "{}", ExpiresAt: time.Now().Add(time.Hour)}
-	if err := f.db.Create(&draft).Error; err != nil {
-		t.Fatal(err)
-	}
-	for range 5 {
-		if task, sent := f.pass(t); len(sent) != 0 || task.NoticeAt == nil || task.NoticeAt.Before(time.Now().Add(30*time.Second)) || task.NoticeTries != 0 {
-			t.Fatalf("sent %+v, task %+v", sent, task)
-		}
-		f.due(t)
-	}
-	if err := f.db.Model(&draft).UpdateColumn("status", orderactions.StatusDeclined).Error; err != nil {
-		t.Fatal(err)
-	}
-	if _, sent := f.pass(t); len(sent) != 1 {
-		t.Errorf("after the draft: sent %+v", sent)
+	for name, channel := range map[string]models.Channel{
+		"OA":            {ChannelType: "zalo_oa"},
+		"personal Zalo": {ChannelType: "personal_zalo_import", PersonalZaloAutoReplyEnabled: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newNoticeChat(t, channel)
+			draft := func(user, group string) *models.OrderAction {
+				t.Helper()
+				id := pkg.NewUUID()
+				d := &models.OrderAction{ID: id, TenantID: f.tenant, Kind: orderactions.KindCreate, Status: orderactions.StatusPending,
+					WorkKey: "chat-order:" + id, ChannelID: f.channel.ID, ZaloUserID: user, ZaloGroupID: group, Payload: "{}", ExpiresAt: time.Now().Add(time.Hour)}
+				if err := f.db.Create(d).Error; err != nil {
+					t.Fatal(err)
+				}
+				return d
+			}
+			own := draft("10001", "")
+			draft("10001", "group-1")
+			draft("10002", "")
+			for range 5 {
+				if notice, sent := f.pass(t); len(sent) != 0 || notice.NextAt == nil || notice.NextAt.Before(time.Now().Add(30*time.Second)) || notice.Tries != 0 {
+					t.Fatalf("sent %+v, notice %+v", sent, notice)
+				}
+				f.due(t)
+			}
+			if err := f.db.Model(own).UpdateColumn("status", orderactions.StatusDeclined).Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, sent := f.pass(t); len(sent) != 1 {
+				t.Errorf("after the draft: sent %+v", sent)
+			}
+		})
 	}
 }
 
@@ -238,8 +289,8 @@ func TestAgentTaskNoticeWaitsForASalesAnswerMySQL(t *testing.T) {
 	if err := f.db.Create(&question).Error; err != nil {
 		t.Fatal(err)
 	}
-	if task, sent := f.pass(t); len(sent) != 0 || task.NoticeAt == nil || task.NoticeTries != 0 {
-		t.Fatalf("sent %+v, task %+v", sent, task)
+	if notice, sent := f.pass(t); len(sent) != 0 || notice.NextAt == nil || notice.Tries != 0 {
+		t.Fatalf("sent %+v, notice %+v", sent, notice)
 	}
 	if err := f.db.Model(&question).Update("status", salesmissions.QuestionAnswered).Error; err != nil {
 		t.Fatal(err)
@@ -250,10 +301,38 @@ func TestAgentTaskNoticeWaitsForASalesAnswerMySQL(t *testing.T) {
 	}
 }
 
+// A sales question that comes while the assistant waits asks for its code, and
+// leaves an answer without one to the assistant.
+func TestSalesQuestionLeavesTheAssistantItsAnswerMySQL(t *testing.T) {
+	f := newNoticeChat(t, models.Channel{ChannelType: "zalo_oa"})
+	if _, sent := f.pass(t); len(sent) != 1 {
+		t.Fatalf("sent %+v", sent)
+	}
+	question := models.SalesMissionQuestion{ID: pkg.NewUUID(), TenantID: f.tenant, MissionID: pkg.NewUUID(), Code: "NV4K7Q", OwnerUserID: f.staff,
+		Status: salesmissions.QuestionPending, Question: "Giảm được không?", AskedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}
+	if err := f.db.Create(&question).Error; err != nil {
+		t.Fatal(err)
+	}
+	if r := salesmissions.HandleManagerReply(t.Context(), f.tenant, f.staff, "đếm cả hàng lỗi"); r.Handled {
+		t.Errorf("the sales question took the assistant's answer: %+v", r)
+	}
+	if r := salesmissions.HandleManagerReply(t.Context(), f.tenant, f.staff, "NV4K7Q"); !r.Handled || !strings.Contains(r.Ack, "NV4K7Q") {
+		t.Errorf("an answer with the code = %+v", r)
+	}
+	if _, err := f.store.Answer(t.Context(), f.tenant, f.task.ID, f.staff, func(agenttask.Store, models.AgentTask, agenttask.Question) (string, any, error) {
+		return "có", nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if r := salesmissions.HandleManagerReply(t.Context(), f.tenant, f.staff, "giảm 5%"); !r.Handled {
+		t.Error("alone again, the sales question must take the answer as before")
+	}
+}
+
 // The bot stays quiet where the company turned notices off, for a person who
 // lost the right, and on a channel that no longer reaches them.
 func TestAgentTaskNoticeStaysQuietMySQL(t *testing.T) {
-	for name, change := range map[string]func(t *testing.T, f noticeChat) error{
+	changes := map[string]func(t *testing.T, f noticeChat) error{
 		"turned off": func(t *testing.T, f noticeChat) error {
 			return agenttask.SaveLimits(t.Context(), f.db, f.tenant, agenttask.Limits{PersonalNoticesOff: true})
 		},
@@ -266,18 +345,75 @@ func TestAgentTaskNoticeStaysQuietMySQL(t *testing.T) {
 		"link removed": func(_ *testing.T, f noticeChat) error {
 			return f.db.Where("tenant_id = ? AND user_id = ?", f.tenant, f.staff).Delete(&models.ZaloWhitelist{}).Error
 		},
+		"linked to another account": func(_ *testing.T, f noticeChat) error {
+			return f.db.Model(&models.ZaloWhitelist{}).Where("tenant_id = ? AND user_id = ?", f.tenant, f.staff).Update("zalo_user_id", "10009").Error
+		},
+		"not confirmed any more": func(_ *testing.T, f noticeChat) error {
+			return f.db.Where("id = ?", f.id).Delete(&models.AssistantChat{}).Error
+		},
+		"data they may not see": func(_ *testing.T, f noticeChat) error {
+			return f.store.NoteDataRead(t.Context(), f.tenant, f.task.ID, []string{models.PermMessages})
+		},
 		"channel off": func(_ *testing.T, f noticeChat) error {
 			return f.db.Model(&models.Channel{}).Where("id = ?", f.channel.ID).Update("is_active", false).Error
 		},
-	} {
+	}
+	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
 			f := newNoticeChat(t, models.Channel{ChannelType: "zalo_oa"})
 			if err := change(t, f); err != nil {
 				t.Fatal(err)
 			}
-			if task, sent := f.pass(t); len(sent) != 0 || task.NoticeAt != nil || task.NoticedAt != nil {
-				t.Errorf("sent %+v, task %+v", sent, task)
+			if notice, sent := f.pass(t); len(sent) != 0 || notice.NextAt != nil || notice.SentAt != nil {
+				t.Errorf("sent %+v, notice %+v", sent, notice)
+			}
+			if line := f.history(t); (line == "") != (name == "turned off") {
+				t.Errorf("history says %q", line)
 			}
 		})
+		if name == "channel off" {
+			continue // an OA that is off gets no new token, so nothing can go out again
+		}
+		// The same while the message waits for the OA's new token: it does not
+		// go out again, and the next try closes it.
+		t.Run(name+", while it is being sent", func(t *testing.T) {
+			send := sendStaffChatText
+			f := newNoticeChat(t, models.Channel{ChannelType: "zalo_oa"})
+			var messages int
+			f.realOA(t, send, func(r *http.Request) string {
+				if r.URL.Host == "oauth.zaloapp.com" {
+					if err := change(t, f); err != nil {
+						t.Error(err)
+					}
+					return `{"access_token":"new","refresh_token":"next","expires_in":"90000"}`
+				}
+				if messages++; messages == 1 {
+					return `{"error":-216,"message":"Access token is invalid"}`
+				}
+				return `{"error":0,"data":{"message_id":"m1"}}`
+			})
+			if notice, _ := f.pass(t); messages != 1 || notice.NextAt == nil || notice.SentAt != nil {
+				t.Errorf("%d messages, notice %+v", messages, notice)
+			}
+			f.due(t)
+			if notice, _ := f.pass(t); messages != 1 || notice.NextAt != nil || notice.SentAt != nil {
+				t.Errorf("tried again: %d messages, notice %+v", messages, notice)
+			}
+		})
+	}
+}
+
+// Work the person stopped is not reported, and nothing is kept to look at.
+func TestAgentTaskNoticeEndsWithStoppedWorkMySQL(t *testing.T) {
+	f := newNoticeChat(t, models.Channel{ChannelType: "zalo_oa"})
+	if err := f.store.Cancel(t.Context(), f.tenant, f.task.ID, f.staff); err != nil {
+		t.Fatal(err)
+	}
+	if err := sendAgentTaskNotices(t.Context(), &config.Config{}, f.store, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var chats int64
+	if err := f.db.Model(&models.AgentTaskChat{}).Where("tenant_id = ?", f.tenant).Count(&chats).Error; err != nil || chats != 0 || len(*f.sent) != 0 {
+		t.Errorf("sent %+v, %d chats kept (%v)", *f.sent, chats, err)
 	}
 }

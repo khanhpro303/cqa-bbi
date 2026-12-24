@@ -97,7 +97,7 @@ func TestZaloOAAssistantsMySQL(t *testing.T) {
 	if err := testDB.Model(&models.AssistantChat{}).Where("id = ?", id).Update("confirmed_at", time.Now()).Error; err != nil {
 		t.Fatal(err)
 	}
-	if grant = zaloOAAssistants(t.Context(), turn, channel, credentials, "active", ""); grant == nil || !grant.Confirmed {
+	if grant = zaloOAAssistants(t.Context(), turn, channel, credentials, "active", ""); grant == nil || grant.ChatID == "" {
 		t.Fatalf("after confirming: grant = %+v", grant)
 	}
 	link := testDB.Model(&models.ZaloWhitelist{}).Where("tenant_id = ? AND zalo_user_id = ?", tenant, "10001")

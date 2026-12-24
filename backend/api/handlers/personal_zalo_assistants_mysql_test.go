@@ -212,7 +212,7 @@ func TestPersonalZaloAssistantsReplyRecheckMySQL(t *testing.T) {
 		return c.Writer.Status()
 	}
 	grant := personalZaloAssistants(t.Context(), req, personalZaloERPIdentity{ID: "staff-2", AgentType: agents.TierPrivate})
-	if grant == nil || !grant.Confirmed {
+	if grant == nil || grant.ChatID == "" {
 		t.Fatalf("grant = %+v", grant)
 	}
 	if code := send(grant); code != http.StatusOK {
