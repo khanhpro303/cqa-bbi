@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/vietbui/chat-quality-agent/sandbox"
 	"github.com/xuri/excelize/v2"
 	"golang.org/x/text/encoding/unicode"
 )
@@ -55,12 +56,20 @@ const (
 	maxDocxXML = 3 << 20
 	// maxSheetXML bounds the markup of a workbook.
 	maxSheetXML = 32 << 20
+	// maxTableBytes bounds the text of a workbook's cells: they may share one
+	// long string, which the archive holds once and the answer repeats.
+	maxTableBytes = 16 << 20
 	// maxSheetTime ends the count of a workbook's rows.
 	maxSheetTime = 3 * time.Second
+	// previewTimeout and maxAnswerBytes bound a preview in the sandbox.
+	previewTimeout = 10 * time.Second
+	maxAnswerBytes = 32 << 20
+	// work names a preview in the sandbox.
+	work = "preview-file"
 )
 
 // previews bounds the files PreviewFile parses at once: a person hovers over
-// many, and an Office file takes far more memory than its size.
+// many, and each takes a child process.
 var previews = make(chan struct{}, 2)
 
 // Table is a sheet (xlsx) or the table of a csv.
@@ -126,8 +135,26 @@ func KindOf(name, contentType string) string {
 	}
 }
 
+// file is what a preview in the sandbox is told of its data.
+type file struct {
+	Name        string `json:"name"`
+	ContentType string `json:"content_type"`
+}
+
+func init() {
+	sandbox.Register(work, func(head, data []byte) (any, error) {
+		var f file
+		if err := json.Unmarshal(head, &f); err != nil {
+			return nil, err
+		}
+		return Preview(f.Name, f.ContentType, data), nil
+	})
+}
+
 // PreviewFile previews a file of size bytes, reading it only when its preview
-// needs the content. It waits its turn until ctx ends.
+// needs the content. It waits its turn until ctx ends. The file may come from
+// anyone, so it is parsed in the sandbox; one too heavy for it is a download
+// only.
 func PreviewFile(ctx context.Context, name, contentType string, size int64, r io.Reader) (View, error) {
 	v := View{Kind: KindOf(name, contentType), Name: name, ContentType: contentType, Size: int(size)}
 	switch {
@@ -149,7 +176,13 @@ func PreviewFile(ctx context.Context, name, contentType string, size int64, r io
 	if err != nil {
 		return View{}, err
 	}
-	return Preview(name, contentType, data), nil
+	var out View
+	err = sandbox.Run(ctx, work, sandbox.Bounds{Timeout: previewTimeout, Answer: maxAnswerBytes}, file{name, contentType}, data, &out)
+	if errors.Is(err, sandbox.ErrEnded) {
+		v.Kind = KindBinary
+		return v, nil
+	}
+	return out, err
 }
 
 // Preview reads data as the panel shows it. A file that does not parse as
@@ -338,6 +371,7 @@ func sheets(data []byte) ([]Table, bool, error) {
 		names = names[:MaxSheets]
 	}
 	out := make([]Table, 0, len(names))
+	left := maxTableBytes
 	deadline := time.Now().Add(maxSheetTime)
 	for _, name := range names {
 		if time.Now().After(deadline) {
@@ -356,7 +390,7 @@ func sheets(data []byte) ([]Table, bool, error) {
 				break
 			}
 			total++
-			if len(records) > MaxRows { // the header and MaxRows rows
+			if len(records) > MaxRows || left < 0 { // the header and MaxRows rows
 				continue
 			}
 			cols, err := rows.Columns()
@@ -365,7 +399,12 @@ func sheets(data []byte) ([]Table, bool, error) {
 				return nil, false, err
 			}
 			// One column past the cut tells table that there were more.
-			records = append(records, slices.Clone(cols[:min(len(cols), MaxColumns+1)]))
+			record := slices.Clone(cols[:min(len(cols), MaxColumns+1)])
+			for i, c := range record {
+				record[i] = cell(c)
+				left -= len(record[i])
+			}
+			records = append(records, record)
 		}
 		rows.Close()
 		t, more := table(name, records)

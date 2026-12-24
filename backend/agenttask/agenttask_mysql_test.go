@@ -283,8 +283,13 @@ func TestEmailWaitsForApprovalAndSendsOnceMySQL(t *testing.T) {
 	if !refused.IsError || !strings.Contains(refused.Text, "recipient_refused") {
 		t.Fatalf("email outside the company: %s", refused.Text)
 	}
+	// The giver's own file bears the name of the one made from it.
+	given := models.AgentTaskFile{ID: uuid.NewString(), TenantID: f.tenant, TaskID: root.ID, Name: created.Name, ContentType: "text/plain", Data: []byte("x"), Size: 1, UploadedBy: "user-1", CreatedAt: time.Now()}
+	if err := f.store.DB.Create(&given).Error; err != nil {
+		t.Fatal(err)
+	}
 	held := box.Call(ctx, caller, agents.ToolSendEmail, args(map[string]any{
-		"to": []string{strings.ToUpper(boss)}, "subject": "Đối soát T11", "body": "Gửi anh file.", "file_ids": []string{created.FileID},
+		"to": []string{strings.ToUpper(boss)}, "subject": "Đối soát T11", "body": "Gửi anh file.", "file_ids": []string{created.FileID, given.ID},
 	}))
 	if held.IsError || mailer.sent.Load() != 0 || f.status(t, root.ID) != WaitingHuman {
 		t.Fatalf("email sent or not held: %s sent=%d", held.Text, mailer.sent.Load())
@@ -296,6 +301,9 @@ func TestEmailWaitsForApprovalAndSendsOnceMySQL(t *testing.T) {
 	q, ok := ReadQuestion(pending.Question)
 	if !ok || q.Action == nil || q.Action.ID == "" {
 		t.Fatalf("missing approval ID: %+v", q)
+	}
+	if !strings.Contains(q.Text, "kèm doi-soat.xlsx, doi-soat.xlsx (file gốc bạn đã gửi)") {
+		t.Errorf("the approval does not tell the two files apart: %s", q.Text)
 	}
 	// While AI Agents is off the email stays waiting for its approval.
 	if err := agentswitch.Set(f.store.DB, f.tenant, false); err != nil {
@@ -326,7 +334,7 @@ func TestEmailWaitsForApprovalAndSendsOnceMySQL(t *testing.T) {
 	if err := f.store.ApproveAction(requestCtx, f.tenant, root.ID, f.user, q.Action.ID, "", run); err != nil {
 		t.Fatal(err)
 	}
-	if mailer.sent.Load() != 1 || len(mailer.last.Files) != 1 || mailer.last.To[0] != boss {
+	if mailer.sent.Load() != 1 || len(mailer.last.Files) != 2 || mailer.last.To[0] != boss {
 		t.Fatalf("sent %d, last %+v", mailer.sent.Load(), mailer.last.To)
 	}
 	if got := f.status(t, root.ID); got != Queued {

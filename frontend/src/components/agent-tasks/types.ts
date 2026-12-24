@@ -74,6 +74,8 @@ export interface TaskFile {
   content_type: string
   size: number
   created_at: string
+  /** The person who gave the task sent it; else an agent made it. */
+  uploaded?: boolean
 }
 
 export interface TaskTree {

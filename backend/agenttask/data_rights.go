@@ -8,11 +8,24 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
+// GivenFiles stands among a root's DataPermissions when the tree holds files
+// its giver sent. Nobody checked what they hold, so only the giver and the
+// workspace owner see such a tree (HoldsGivenFiles). It is no permission, and
+// the giver's own view (DataVisible) leaves it out.
+const GivenFiles = "given_files"
+
+// HoldsGivenFiles reports whether root's tree holds files its giver sent.
+func HoldsGivenFiles(root models.AgentTask) bool {
+	return slices.Contains(strings.Split(root.DataPermissions, ","), GivenFiles)
+}
+
 // DataVisible reports whether someone with the rights may reads may see the
 // customer data the runs of root's tree read.
 func DataVisible(root models.AgentTask, may func(permission, action string) bool) bool {
 	return root.DataPermissions == "" ||
-		!slices.ContainsFunc(strings.Split(root.DataPermissions, ","), func(permission string) bool { return !may(permission, "r") })
+		!slices.ContainsFunc(strings.Split(root.DataPermissions, ","), func(permission string) bool {
+			return permission != GivenFiles && !may(permission, "r")
+		})
 }
 
 // DataHidden lists, by root, the trees of tasks that hold customer data

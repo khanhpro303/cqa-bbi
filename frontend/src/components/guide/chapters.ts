@@ -139,6 +139,12 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     ],
   },
   {
+    page: 'my-assistants',
+    preview: 'board',
+    weight: () => 52,
+    steps: [{ key: 'assistants', target: 'page', when: a => a.edit('personal_assistants') }],
+  },
+  {
     page: 'jobs',
     preview: 'chart',
     weight: a => a.edit('jobs') ? 48 : 30,

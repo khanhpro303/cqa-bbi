@@ -30,6 +30,7 @@
           class="mb-3"
           data-testid="task-create-goal"
         />
+        <TaskAttachments v-if="allowFiles" v-model="files" :disabled="saving" class="mb-4" />
         <v-textarea
           v-model="form.expected"
           :label="$t('at_field_expected')"
@@ -80,7 +81,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import api from '../../api'
+import TaskAttachments from './TaskAttachments.vue'
+import { giveTask, giveTaskError } from './giveTask'
 import type { AgentTask, TaskAgent } from './types'
 
 const props = withDefaults(defineProps<{
@@ -91,6 +93,8 @@ const props = withDefaults(defineProps<{
   maxBudget?: number
   // The agent to offer first.
   agentId?: string
+  // Files may go along: the agents are the person's own assistants.
+  allowFiles?: boolean
 }>(), { maxBudget: 100, agentId: '' })
 const emit = defineEmits<{
   (event: 'update:modelValue', value: boolean): void
@@ -99,7 +103,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 const form = reactive({ agent_id: '', title: '', goal: '', expected: '', budget_usd: 0 as number | '' })
-const CREATE_ERRORS: Record<string, string> = { ai_agents_off: 'ag_off_error', agent_cannot_run_tasks: 'at_err_agent', agent_task_too_many_open: 'at_err_too_many_open' }
+const files = ref<File[]>([])
 const saving = ref(false)
 const error = ref('')
 
@@ -117,6 +121,7 @@ watch(() => props.modelValue, open => {
   if (!open) return
   const known = [props.agentId, form.agent_id].find(id => props.agents.some(a => a.id === id))
   Object.assign(form, { agent_id: known || props.agents[0]?.id || '', title: '', goal: '', expected: '', budget_usd: '' })
+  files.value = []
   error.value = ''
 })
 
@@ -126,14 +131,14 @@ async function submit() {
   error.value = ''
   try {
     const budget = Number(form.budget_usd) || 0
-    const { data } = await api.post<{ task: AgentTask }>(`/tenants/${props.tenantId}/agent-tasks`, {
+    const task = await giveTask(props.tenantId, {
       agent_id: form.agent_id, title: form.title.trim(), goal: form.goal.trim(), expected: form.expected.trim(), budget_usd: budget,
-    })
-    emit('created', data.task)
+    }, props.allowFiles ? files.value : [])
+    emit('created', task)
     emit('update:modelValue', false)
   } catch (err) {
-    const code = (err as { response?: { data?: { error?: string } } })?.response?.data?.error
-    error.value = t(CREATE_ERRORS[code || ''] || 'at_err_create')
+    const [key, values] = giveTaskError(err)
+    error.value = t(key, values)
   } finally {
     saving.value = false
   }

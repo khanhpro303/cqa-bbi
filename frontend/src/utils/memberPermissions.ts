@@ -26,7 +26,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
   { key: 'ai_agent_management', label: 'AI Agents', hint: 'Agent, bộ điều phối, gán kênh và công cụ của bot', protected: true },
   { key: 'ai_configuration', label: 'Cấu hình AI', hint: 'Kết nối nhà cung cấp, model, định tuyến dự phòng và chế độ phân tích', protected: true },
   { key: 'sales_agent_management', label: 'Sales agent', hint: 'Agent và bộ điều phối bán hàng', protected: true },
-  { key: 'personal_assistants', label: 'Trợ lý cá nhân', hint: 'Trang Trợ lý của tôi: tự tạo trợ lý AI riêng và giao việc (sửa = tạo, giao việc). Có tốn chi phí AI.', protected: true },
+  { key: 'personal_assistants', label: 'Trợ lý cá nhân', hint: 'Trang Trợ lý của tôi: tự tạo trợ lý AI riêng và giao việc (sửa = tạo, giao việc, gửi file cho trợ lý đọc). Có tốn chi phí AI.', protected: true },
 ]
 
 export interface PermissionPreset {

@@ -96,6 +96,12 @@ func (r Runner) Run(ctx context.Context, tenantID, id string) error {
 	if err != nil {
 		return r.Store.Release(context.WithoutCancel(ctx), tenantID, id)
 	}
+	var files []models.AgentTaskFile
+	if t.OwnerUserID != "" { // read_file is a personal assistant's
+		if files, err = r.Store.Files(ctx, tenantID, t.RootID); err != nil {
+			return r.Store.Release(context.WithoutCancel(ctx), tenantID, id)
+		}
+	}
 	run := agent
 	run.Tools = agent.TaskTools()
 	run.Options.MaxToolCalls = limits.RunToolCalls
@@ -103,7 +109,7 @@ func (r Runner) Run(ctx context.Context, tenantID, id string) error {
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	out, runErr := r.Exec(runCtx, Turn{
-		Task: t, Agent: run, SystemPrompt: prompt, Input: Brief(t, root, events, children, limits, now), Deadline: now.Add(timeout),
+		Task: t, Agent: run, SystemPrompt: prompt, Input: Brief(t, root, events, children, files, limits, now), Deadline: now.Add(timeout),
 	})
 	after := context.WithoutCancel(ctx)
 	if err := r.Store.AddSpend(after, t, out.CostUSD); err != nil {
