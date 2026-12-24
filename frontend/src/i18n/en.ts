@@ -2173,6 +2173,7 @@ export default {
   campaign_autopaused_channel_inactive: 'Paused “{campaign}” because {channel} is disabled or missing.',
   campaign_delete_title: 'Delete campaign',
   campaign_delete_confirm: 'Are you sure you want to delete this campaign?',
+  campaign_delete_failed: 'Could not delete the campaign. Please try again.',
   dash_campaigns_month: 'Total campaigns',
   dash_messages_sent: 'Messages sent',
   dash_success_rate: 'Success rate',

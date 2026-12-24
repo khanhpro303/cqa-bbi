@@ -344,7 +344,7 @@ func DeleteCampaign(c *gin.Context) {
 			// Retain a reserved internal send even after the campaign changes trigger
 			// or is deleted, so another campaign cannot resend the same notice.
 			deliveries := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).
-				Where("NOT (trigger = ? AND transport_key IS NOT NULL)", cloudifyorders.KindDeliveryListCreated)
+				Where("NOT (`trigger` = ? AND transport_key IS NOT NULL)", cloudifyorders.KindDeliveryListCreated)
 			if e := deliveries.Delete(&models.CampaignFollowUpDelivery{}).Error; e != nil {
 				return e
 			}

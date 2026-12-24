@@ -453,7 +453,12 @@ async function onToggle(c: Campaign, status: CampaignStatus) {
 async function onDelete() {
   if (!confirmId.value) return
   const id = confirmId.value
-  await deleteCampaign(id)
+  try {
+    await deleteCampaign(id)
+  } catch {
+    if (!disposed) emit('notify', t('campaign_delete_failed'), 'error')
+    return
+  }
   if (disposed) return
   applyCampaigns(campaigns.value.filter(c => c.id !== id))
   confirmId.value = null

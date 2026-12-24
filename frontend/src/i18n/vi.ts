@@ -2173,6 +2173,7 @@ export default {
   campaign_autopaused_channel_inactive: 'Đã tạm dừng chiến dịch “{campaign}” vì {channel} đã tắt hoặc không còn tồn tại.',
   campaign_delete_title: 'Xóa chiến dịch',
   campaign_delete_confirm: 'Bạn chắc chắn muốn xóa chiến dịch này?',
+  campaign_delete_failed: 'Không xóa được chiến dịch. Vui lòng thử lại.',
   dash_campaigns_month: 'Tổng số chiến dịch',
   dash_messages_sent: 'Tin đã gửi',
   dash_success_rate: 'Tỉ lệ thành công',

@@ -363,6 +363,20 @@ describe('CampaignList table UI/UX', () => {
     }
   })
 
+  it('keeps the campaign and reports the error when deleting it fails', async () => {
+    const wrapper = await mountCampaignList([sampleCampaigns[0]!])
+    try {
+      campaignsApiMock.deleteCampaign.mockRejectedValueOnce({ response: { status: 500, data: { error: 'failed_to_delete_campaign' } } })
+      await wrapper.get('button[data-icon="mdi-delete"]').trigger('click')
+      await wrapper.findAll('button').find(btn => btn.text() === viMessages.delete)!.trigger('click')
+      await flushPromises()
+      expect(wrapper.findAll('tr.campaign-row')).toHaveLength(1)
+      expect(wrapper.emitted('notify')).toEqual([[viMessages.campaign_delete_failed, 'error']])
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it.each(['crm', 'channels'])('hides cached campaign and channel names without %s access', async permission => {
     const wrapper = await mountCampaignList([sampleCampaigns[0]!])
     try {
