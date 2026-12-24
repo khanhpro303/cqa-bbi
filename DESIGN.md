@@ -40,6 +40,8 @@ Work given to AI agents reads the same on every page (`components/agent-tasks`):
 
 People who depend on each other are drawn as a tree with `components/users/org`: `chart.ts` turns the settings into a forest and gives each card its place, `OrgCanvas.vue` draws it and glides the cards when it changes. Cards wear the shared avatar and the color of their department. Dropping a card only shows the change; a bar below says in words what it does and saves it. Everything a drag does can also be done in the dialog, which phones and keyboards use. A choice between none, view and edit is one three-step switch (`PermissionEditor.vue`).
 
+A field that picks a person of the workspace is `components/users/UserSelect.vue` (one or `multiple`), and a person in any other menu is `UserListItem.vue`, so the avatar is always there.
+
 ## Accessibility
 
 Retain semantic buttons and links, visible `:focus-visible` outlines, meaningful labels, and keyboard navigation. Text and status colors must use theme tokens with adequate contrast. Wrapped content must not overlap, clip, or reorder its associated value.

@@ -279,7 +279,7 @@ describe('Users view Zalo whitelist mapping', () => {
       global: {
         mocks: { $t: (k: string) => k },
         renderStubDefaultSlot: true,
-        stubs: { VAutocomplete: VAutocompleteStub },
+        stubs: { VAutocomplete: VAutocompleteStub, UserSelect: false },
       },
     })
     await flushPromises()

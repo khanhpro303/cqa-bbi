@@ -13,21 +13,10 @@
             hint="Thêm phòng ban ở file MEMORY.md trên Google Drive." hide-details="auto" persistent-hint
             :error-messages="unlisted ? `“${form.department}” không có trong danh sách phòng ban. Hãy chọn lại.` : ''" />
           <v-text-field v-else v-model="form.department" label="Bộ phận" maxlength="100" hide-details="auto" data-testid="staff-department-text" />
-          <v-autocomplete ref="managerField" v-model="form.manager_user_id" :items="managerOptions" label="Quản lý trực tiếp" clearable item-title="title" item-value="value"
-            :hint="$t('uo_manager_hint')" hide-details="auto" persistent-hint>
-            <template #item="{ props: itemProps, item }">
-              <v-list-item v-bind="itemProps" :title="item.name" :subtitle="item.email"><template #prepend><IdentityAvatar :name="item.name" :src="item.avatar" size="30" class="mr-3" /></template></v-list-item>
-            </template>
-          </v-autocomplete>
-          <v-autocomplete ref="assigneeField" v-model="form.assignee_user_ids" :items="userOptions" label="Được giao việc cho" multiple chips closable-chips clear-on-select item-title="title" item-value="value"
-            :hint="$t('uo_assignee_hint')" hide-details="auto" persistent-hint>
-            <template #chip="{ props: chipProps, item }">
-              <v-chip v-bind="chipProps" size="small"><template #prepend><IdentityAvatar :name="item.name" :src="item.avatar" size="18" class="mr-1" /></template>{{ item.name }}</v-chip>
-            </template>
-            <template #item="{ props: itemProps, item }">
-              <v-list-item v-bind="itemProps" :title="item.name" :subtitle="item.email"><template #prepend><IdentityAvatar :name="item.name" :src="item.avatar" size="30" class="mr-3" /></template></v-list-item>
-            </template>
-          </v-autocomplete>
+          <UserSelect ref="managerField" v-model="form.manager_user_id" :items="managerOptions" label="Quản lý trực tiếp" clearable
+            :hint="$t('uo_manager_hint')" hide-details="auto" persistent-hint data-testid="staff-manager" />
+          <UserSelect ref="assigneeField" v-model="form.assignee_user_ids" :items="userOptions" label="Được giao việc cho" multiple
+            :hint="$t('uo_assignee_hint')" hide-details="auto" persistent-hint data-testid="staff-assignees" />
         </v-form>
         <section class="staff-chart" :aria-label="$t('uo_chart')">
           <OrgCanvas v-if="user && loaded" class="staff-canvas" :forest="forest" :people="people" :picked="user.user_id" :flows="flows" :tone="tone" :readonly="saving"
@@ -49,7 +38,9 @@ import { computed, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
+import { buildSystemUserOptions } from '../chat-memory/labels'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
+import UserSelect from './UserSelect.vue'
 import OrgCanvas from './org/OrgCanvas.vue'
 import { assignable, departmentNames, departmentTone, joinPeople, personForest, teamOf, type OrgNode, type StaffSettings } from './org/chart'
 
@@ -86,8 +77,7 @@ const names = computed(() => departmentNames(people.value, departments.value))
 const tone = (node: OrgNode) => departmentTone(people.value.find(person => person.user_id === node.id)?.department || '', names.value)
 function remove(id: string) { form.value.assignee_user_ids = form.value.assignee_user_ids.filter(other => other !== id) }
 
-const userOptions = computed(() => props.users.filter(item => item.user_id !== props.user?.user_id)
-  .map(item => ({ title: `${item.name}${item.email ? ` · ${item.email}` : ''}`, value: item.user_id, name: item.name || item.email || '', email: item.email || '', avatar: item.avatar || '' })))
+const userOptions = computed(() => buildSystemUserOptions(props.users.filter(item => item.user_id !== props.user?.user_id).map(item => ({ ...item, email: item.email || '' }))))
 // Nobody below this person can be their manager: the server refuses a circle.
 const managerOptions = computed(() => {
   const team = teamOf(props.user?.user_id || '', people.value)

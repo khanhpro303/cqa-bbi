@@ -203,13 +203,10 @@
                   <code class="text-caption bg-grey-lighten-3 px-1 rounded">{{ item.zalo_user_id || '—' }}</code>
                 </td>
                 <td>
-                  <v-autocomplete
+                  <UserSelect
                     v-if="canManageMembers"
                     :model-value="item.user_id || null"
                     :items="systemUserOptions"
-                    item-title="title"
-                    item-value="value"
-                    :custom-filter="filterSystemUserOption"
                     :placeholder="$t('users_whitelist_select_system_user')"
                     :no-data-text="$t('users_whitelist_no_system_users')"
                     :menu-props="{ minWidth: 300, maxWidth: 380, maxHeight: 320 }"
@@ -223,28 +220,7 @@
                     :disabled="Boolean(savingWhitelistUser[item.id])"
                     :data-testid="`whitelist-user-select-${item.id}`"
                     @update:model-value="val => mapWhitelistSystemUser(item, val)"
-                  >
-                    <template v-if="item.user_id" #prepend-inner>
-                      <IdentityAvatar :name="systemUserLabel(item)" :src="systemUserAvatar(item.user_id)" size="24" class="mr-2" />
-                    </template>
-                    <template #item="{ props: itemProps, item: listItem }">
-                      <v-list-item v-bind="itemProps" :title="undefined" density="comfortable">
-                        <template #prepend>
-                          <IdentityAvatar :name="listItem.name" :src="systemUserAvatar(listItem.value)" size="28" class="mr-3" />
-                        </template>
-                        <v-list-item-title class="d-flex align-center ga-2 text-body-2 font-weight-medium">
-                          <span class="text-truncate">{{ listItem.name }}</span>
-                          <v-chip v-if="listItem.role" size="x-small" variant="tonal" class="text-uppercase flex-shrink-0">
-                            {{ listItem.role }}
-                          </v-chip>
-                        </v-list-item-title>
-                        <v-list-item-subtitle v-if="listItem.email" class="text-caption">{{ listItem.email }}</v-list-item-subtitle>
-                        <template v-if="item.user_id === listItem.value" #append>
-                          <v-icon size="18" color="primary">mdi-check</v-icon>
-                        </template>
-                      </v-list-item>
-                    </template>
-                  </v-autocomplete>
+                  />
                   <span v-else-if="item.user_id" class="d-inline-flex align-center ga-2 text-body-2">
                     <IdentityAvatar :name="systemUserLabel(item)" :src="systemUserAvatar(item.user_id)" size="24" />
                     {{ systemUserLabel(item) || item.user_id }}
@@ -336,12 +312,9 @@
               :rules="[v => !!v || $t('validation_required')]"
             />
 
-            <v-autocomplete
+            <UserSelect
               v-model="whitelistForm.user_id"
               :items="systemUserOptions"
-              item-title="title"
-              item-value="value"
-              :custom-filter="filterSystemUserOption"
               :label="$t('users_whitelist_system_user_optional')"
               :placeholder="$t('users_whitelist_select_system_user')"
               :hint="$t('users_whitelist_system_user_hint')"
@@ -351,22 +324,7 @@
               variant="outlined"
               class="mb-4"
               data-testid="whitelist-create-user-select"
-            >
-              <template #item="{ props: itemProps, item: listItem }">
-                <v-list-item v-bind="itemProps" :title="undefined" density="comfortable">
-                  <template #prepend>
-                    <IdentityAvatar :name="listItem.name" :src="systemUserAvatar(listItem.value)" size="28" class="mr-3" />
-                  </template>
-                  <v-list-item-title class="d-flex align-center ga-2 text-body-2 font-weight-medium">
-                    <span class="text-truncate">{{ listItem.name }}</span>
-                    <v-chip v-if="listItem.role" size="x-small" variant="tonal" class="text-uppercase flex-shrink-0">
-                      {{ listItem.role }}
-                    </v-chip>
-                  </v-list-item-title>
-                  <v-list-item-subtitle v-if="listItem.email" class="text-caption">{{ listItem.email }}</v-list-item-subtitle>
-                </v-list-item>
-              </template>
-            </v-autocomplete>
+            />
 
             <v-radio-group v-model="whitelistForm.mode" inline class="mb-2">
               <v-radio :label="$t('users_whitelist_radio_qr')" value="qr" color="teal" />
@@ -537,7 +495,7 @@ import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import { useI18n } from 'vue-i18n'
 import { useTenantEvents } from '../composables/useTenantEvents'
-import { buildSystemUserOptions, matchesFoldedSearch, type SystemUserOption } from '../components/chat-memory/labels'
+import { buildSystemUserOptions, matchesFoldedSearch } from '../components/chat-memory/labels'
 import { safeAvatarUrl } from '../utils/avatar'
 import ChannelLabel from '../components/channels/ChannelLabel.vue'
 import ChannelSelect from '../components/channels/ChannelSelect.vue'
@@ -545,6 +503,7 @@ import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
 import InternalWorkStaffDialog from '../components/users/InternalWorkStaffDialog.vue'
 import PermissionEditor from '../components/users/PermissionEditor.vue'
 import StaffOrg from '../components/users/org/StaffOrg.vue'
+import UserSelect from '../components/users/UserSelect.vue'
 import ViewModeToggle from '../components/ViewModeToggle.vue'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
@@ -600,12 +559,6 @@ function openStaffTaskSettings(user: TenantUser | undefined) {
 }
 
 const systemUserOptions = computed(() => buildSystemUserOptions(userStore.users))
-
-function filterSystemUserOption(_value: string, queryText: string, item?: { raw?: SystemUserOption }): boolean {
-  const raw = item?.raw ?? (item as unknown as SystemUserOption | undefined)
-  if (!raw) return false
-  return matchesFoldedSearch(queryText, [raw.name, raw.email, raw.role])
-}
 
 function mappedWhitelistItemsForUser(userId: string) {
   return whitelist.value.filter(w => w.user_id === userId)

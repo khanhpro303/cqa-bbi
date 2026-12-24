@@ -37,7 +37,7 @@ func TestInternalWorkStaffListMySQL(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() {
-		for _, row := range []any{&models.InternalWorkAssignmentGrant{}, &models.InternalWorkStaffProfile{}, &models.UserTenant{}} {
+		for _, row := range []any{&models.InternalWorkAssignmentGrant{}, &models.InternalWorkStaffProfile{}, &models.ZaloWhitelist{}, &models.Channel{}, &models.UserTenant{}} {
 			db.DB.Where("tenant_id IN ?", []string{tenant, other}).Delete(row)
 		}
 		db.DB.Where("id IN ?", []string{tenant, other}).Delete(&models.Tenant{})
@@ -61,18 +61,19 @@ func TestInternalWorkStaffListMySQL(t *testing.T) {
 
 	middleware.SetJWTSecret("internal-work-staff-testing-secret")
 	router := SetupRouter(&config.Config{RateLimitPerIP: 100})
-	list := func(user string) *httptest.ResponseRecorder {
+	get := func(user, path string) *httptest.ResponseRecorder {
 		t.Helper()
 		token, err := middleware.GenerateAccessToken(user, user+"@example.test", false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/tenants/"+tenant+"/managed-internal-work/staff", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/tenants/"+tenant+path, nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		res := httptest.NewRecorder()
 		router.ServeHTTP(res, req)
 		return res
 	}
+	list := func(user string) *httptest.ResponseRecorder { return get(user, "/managed-internal-work/staff") }
 	if res := list(member); res.Code != http.StatusForbidden {
 		t.Fatalf("a member read everyone's settings: %d %s", res.Code, res.Body)
 	}
@@ -108,5 +109,42 @@ func TestInternalWorkStaffListMySQL(t *testing.T) {
 	}
 	if body.Departments == nil {
 		t.Fatal("departments must be a list")
+	}
+
+	// The pickers of the work board and of the sales missions draw each person.
+	channel := pkg.NewUUID()
+	insert(&models.Channel{ID: channel, TenantID: tenant, ChannelType: "zalo_oa", Name: "OA", ExternalID: channel, CredentialsEncrypted: []byte("fixture"), IsActive: true, Metadata: "{}"})
+	insert(&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel, ZaloUserID: "123456", UserID: member, Name: "Staff", Status: "active"})
+	if err := db.DB.Model(&models.User{}).Where("id = ?", member).Update("avatar", "mascot:panda").Error; err != nil {
+		t.Fatal(err)
+	}
+	type person struct {
+		ID     string `json:"id"`
+		UserID string `json:"user_id"`
+		Name   string `json:"name"`
+		Avatar string `json:"avatar"`
+	}
+	var options struct {
+		Employees []person `json:"employees"`
+		Owners    []person `json:"owners"`
+	}
+	for _, path := range []string{"/managed-internal-work/options", "/sales-missions/options"} {
+		res := get(admin, path)
+		if res.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, res.Code, res.Body)
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &options); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []person{{UserID: member, Name: "Staff", Avatar: "mascot:panda"}}; !reflect.DeepEqual(options.Employees, want) {
+		t.Fatalf("employees = %+v, want %+v", options.Employees, want)
+	}
+	avatars := map[string]string{}
+	for _, owner := range options.Owners {
+		avatars[owner.ID] = owner.Avatar
+	}
+	if want := map[string]string{owner: "", admin: "", member: "mascot:panda"}; !reflect.DeepEqual(avatars, want) {
+		t.Fatalf("owners = %v, want %v", avatars, want)
 	}
 }
