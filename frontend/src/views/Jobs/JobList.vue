@@ -1,15 +1,14 @@
 <template>
   <div>
-    <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-6">
-      <h1 class="jobs-title font-weight-bold ma-0">{{ $t('jobs') }}</h1>
-      <div class="d-flex ga-2 flex-wrap justify-end">
+    <ModuleHero scene="jobs" :title="$t('jobs')">
+      <template #actions>
         <v-btn v-if="isAdmin && !hasProductGrouping && !loadingJobs" color="primary" prepend-icon="mdi-plus" :loading="creatingGrouping" @click="addProductGrouping">{{ $t('sq_add_product_grouping') }}</v-btn>
         <v-btn v-if="isAdmin && !hasProductRecommendations && !loadingJobs" color="primary" variant="tonal" prepend-icon="mdi-plus" :loading="creatingRecommendations" @click="addProductRecommendations">{{ $t('rec_add_job') }}</v-btn>
         <v-btn v-if="authStore.canEdit('jobs')" color="primary" prepend-icon="mdi-plus" data-guide="jobs-create" :to="`/${tenantId}/jobs/create`">
           {{ $t('create_job') }}
         </v-btn>
-      </div>
-    </div>
+      </template>
+    </ModuleHero>
 
     <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
     <v-card v-if="loadingJobs" loading>
@@ -123,6 +122,7 @@ import { useJobStore, type Job } from '../../stores/jobs'
 import { useAuthStore } from '../../stores/auth'
 import { readLocalStorage, writeLocalStorage } from '../../utils/storage'
 import ViewModeToggle from '../../components/ViewModeToggle.vue'
+import ModuleHero from '../../components/module-hero/ModuleHero.vue'
 
 const route = useRoute()
 const jobStore = useJobStore()
@@ -210,11 +210,6 @@ async function remove(job: Job) {
 </script>
 
 <style scoped>
-.jobs-title {
-  font-size: 1.25rem;
-  line-height: 1.4;
-}
-
 .job-card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));

@@ -1,23 +1,21 @@
 <template>
   <div>
-    <header class="tenants-head">
-      <div class="tenants-head__text">
-        <h1 class="text-h5 font-weight-bold">{{ $t('manage_tenants') }}</h1>
-        <p v-if="tenantStore.tenants.length" class="text-body-2 text-medium-emphasis">{{ $t('tenants_hint') }}</p>
-      </div>
-      <v-text-field
-        v-if="tenantStore.tenants.length > SEARCH_FROM"
-        v-model="search"
-        class="tenants-head__search"
-        :label="$t('tenant_search')"
-        prepend-inner-icon="mdi-magnify"
-        density="compact"
-        bg-color="surface"
-        clearable
-        hide-details
-      />
-      <v-btn v-if="isAdmin()" color="primary" prepend-icon="mdi-plus" @click="showDialog = true">{{ $t('create_tenant') }}</v-btn>
-    </header>
+    <ModuleHero scene="tenants" :title="$t('manage_tenants')" :description="tenantStore.tenants.length ? $t('tenants_hint') : undefined">
+      <template #actions>
+        <v-text-field
+          v-if="tenantStore.tenants.length > SEARCH_FROM"
+          v-model="search"
+          class="tenants-head__search"
+          :label="$t('tenant_search')"
+          prepend-inner-icon="mdi-magnify"
+          density="compact"
+          bg-color="surface"
+          clearable
+          hide-details
+        />
+        <v-btn v-if="isAdmin()" color="primary" prepend-icon="mdi-plus" @click="showDialog = true">{{ $t('create_tenant') }}</v-btn>
+      </template>
+    </ModuleHero>
 
     <v-alert v-if="loadFailed" type="error" variant="tonal" class="mb-4">
       {{ $t('tenants_load_failed') }}
@@ -117,6 +115,7 @@ import { useTenantStore } from '../stores/tenants'
 import { useAuthStore } from '../stores/auth'
 import type { TenantBanner } from '../components/dashboard/banners'
 import { writeCachedBannerImages } from '../components/dashboard/dashboardCache'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 const BannerManager = defineAsyncComponent(() => import('../components/dashboard/BannerManager.vue'))
 
@@ -234,17 +233,7 @@ async function createTenant() {
 </script>
 
 <style scoped>
-.tenants-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 16px;
-  margin-bottom: 24px;
-}
-.tenants-head__text { flex: 1 1 220px; min-width: 0; }
-.tenants-head__text :is(h1, p),
 .tenants-empty :is(h2, p) { margin-block: 0; }
-.tenants-head__text p,
 .tenants-empty p { margin-top: 4px; }
 .tenants-empty h2 { margin-top: 16px; }
 .tenants-head__search { flex: 0 1 260px; }
@@ -270,7 +259,6 @@ async function createTenant() {
 }
 
 @media (max-width: 599px) {
-  .tenants-head { margin-bottom: 16px; }
   .tenants-head__search { flex: 1 1 100%; order: 3; }
   .tenants-grid { gap: 16px; }
 }

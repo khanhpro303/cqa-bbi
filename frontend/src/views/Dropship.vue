@@ -1,25 +1,22 @@
 <template>
   <div class="dropship-page">
-    <div class="d-flex align-start flex-wrap ga-3 mb-5">
-      <div>
-        <div class="d-flex align-center flex-wrap ga-2">
-          <h1 class="text-h5 font-weight-bold">{{ t('nav_dropship') }}</h1>
-          <span class="live-badge" :class="{ 'is-live': live }" role="status" :title="t('dropship_live_hint')" data-testid="dropship-live">
-            <span class="live-badge__dot" />{{ t(live ? 'dropship_live_on' : 'dropship_live_off') }}
-          </span>
-        </div>
-        <p class="text-body-2 text-medium-emphasis mt-1 mb-0">{{ t('dropship_intro') }}</p>
-      </div>
-      <v-spacer />
-      <v-btn
-        variant="tonal"
-        prepend-icon="mdi-refresh"
-        :loading="loading"
-        @click="loadAll"
-      >
-        {{ t('dropship_refresh_all') }}
-      </v-btn>
-    </div>
+    <ModuleHero ref="heroRef" scene="dropship" :title="t('nav_dropship')" :description="t('dropship_intro')">
+      <template #beside>
+        <span class="live-badge" :class="{ 'is-live': live }" role="status" :title="t('dropship_live_hint')" data-testid="dropship-live">
+          <span class="live-badge__dot" />{{ t(live ? 'dropship_live_on' : 'dropship_live_off') }}
+        </span>
+      </template>
+      <template #actions>
+        <v-btn
+          variant="tonal"
+          prepend-icon="mdi-refresh"
+          :loading="loading"
+          @click="loadAll"
+        >
+          {{ t('dropship_refresh_all') }}
+        </v-btn>
+      </template>
+    </ModuleHero>
 
     <v-alert v-if="accounting.enabled" type="info" variant="tonal" class="mb-5" icon="mdi-cash-sync">
       <div class="font-weight-bold">{{ t('dropship_policy_title') }}</div>
@@ -286,6 +283,7 @@
 
           <div class="booking-aside">
             <BookingSummary
+              ref="summaryRef"
               :catalog="catalog"
               :provider="draft.provider"
               :provider-name="draft.provider ? providerName(draft.provider) : ''"
@@ -630,6 +628,7 @@
       @notify="notify"
     />
 
+    <ParcelToss ref="tossRef" />
     <v-snackbar v-model="snackbar.show" :color="snackbar.color" timeout="5000" role="status">
       {{ snackbar.text }}
     </v-snackbar>
@@ -648,6 +647,7 @@ import BookingSummary from '../components/dropship/BookingSummary.vue'
 import ConnectionCard from '../components/dropship/ConnectionCard.vue'
 import LocationPicker from '../components/dropship/LocationPicker.vue'
 import ParcelCube from '../components/dropship/ParcelCube.vue'
+import ParcelToss from '../components/dropship/ParcelToss.vue'
 import QuotePicker from '../components/dropship/QuotePicker.vue'
 import ShipmentCard from '../components/dropship/ShipmentCard.vue'
 import ShipmentDetail from '../components/dropship/ShipmentDetail.vue'
@@ -666,6 +666,7 @@ import {
 } from '../components/dropship/shipping'
 import { useQueuedRefresh, useTenantEvents } from '../composables/useTenantEvents'
 import { useAuthStore } from '../stores/auth'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 type Provider = string
 
@@ -760,6 +761,9 @@ const hoverId = ref('')
 // On a narrow screen the map folds above the list; wide screens always show it.
 const mapOpen = ref(false)
 const createFormRef = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
+const heroRef = ref<InstanceType<typeof ModuleHero> | null>(null)
+const summaryRef = ref<InstanceType<typeof BookingSummary> | null>(null)
+const tossRef = ref<InstanceType<typeof ParcelToss> | null>(null)
 const snackbar = reactive({ show: false, text: '', color: 'success' })
 
 function emptyRecipient() {
@@ -1540,6 +1544,7 @@ async function createShipment() {
     draft.recipient = emptyRecipient()
     draft.parcel = defaultParcel()
     notify(t('dropship_created'))
+    void tossRef.value?.toss?.(summaryRef.value?.parcel?.(), heroRef.value)
     tab.value = 'shipments'
   } catch (error) {
     failedRequests.add(requestKey)

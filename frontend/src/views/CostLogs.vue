@@ -1,6 +1,6 @@
 <template>
   <div>
-    <h1 class="text-h5 font-weight-bold mb-6">{{ $t('cost_logs') }}</h1>
+    <ModuleHero scene="cost-logs" :title="$t('cost_logs')" />
 
     <v-card>
       <v-card-text class="d-flex ga-3 pb-0 flex-wrap">
@@ -92,6 +92,7 @@ import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
 import { providerOptions } from '../composables/aiModelCatalog'
 import { aiProviderMeta } from '../utils/aiProvider'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 const route = useRoute()
 const tenantId = computed(() => route.params.tenantId as string)

@@ -1,13 +1,10 @@
 <template>
   <div>
-    <div class="d-flex align-center flex-wrap ga-2 mb-1">
-      <h1 class="text-h5 font-weight-bold">Gợi ý sản phẩm</h1>
-    </div>
-    <div class="text-body-2 text-grey-darken-1 mb-4">
+    <ModuleHero scene="recommendations" title="Gợi ý sản phẩm">
       Khi khách hỏi hàng hoặc lên đơn, bot gọi công cụ <b>recommend_products</b> để gợi ý: hàng khách sắp tới lúc nhập lại, hàng hay được mua kèm,
       mẫu cao cấp hơn, mã mới hợp khẩu vị, kèm số lượng nên lấy và lý do. Trang này chỉnh <b>cách</b> bot chọn hàng để gợi ý.
       Câu chữ bot nói sửa ở AI Engine (mục "Gợi ý sản phẩm"); giao công cụ cho trợ lý ở trang Agents AI.
-    </div>
+    </ModuleHero>
 
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">{{ loadError }}</v-alert>
 
@@ -286,6 +283,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 const route = useRoute()
 const authStore = useAuthStore()

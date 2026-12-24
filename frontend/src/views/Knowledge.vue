@@ -1,7 +1,6 @@
 <template>
   <div>
-    <h1 class="text-h5 font-weight-bold mb-2">{{ $t('nav_knowledge') }}</h1>
-    <div class="text-grey-darken-1 mb-4">{{ $t('kb_page_desc') }}</div>
+    <ModuleHero scene="knowledge" :title="$t('nav_knowledge')" :description="$t('kb_page_desc')" />
 
     <v-tabs v-model="section" color="primary" class="mb-5" data-testid="knowledge-sections">
       <v-tab value="documents" prepend-icon="mdi-file-document-multiple-outline">{{ $t('kb_section_documents') }}</v-tab>
@@ -316,6 +315,7 @@ import KnowledgePlayground from '../components/KnowledgePlayground.vue'
 import KnowledgeTagsInput from '../components/KnowledgeTagsInput.vue'
 import ProductAdvisory from '../components/ProductAdvisory.vue'
 import { useAuthStore } from '../stores/auth'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 export interface KnowledgeDoc {
   id: string
