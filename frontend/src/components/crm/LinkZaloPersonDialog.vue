@@ -45,6 +45,7 @@ const options = computed(() => profiles.value[kind.value]
     }
   })
   .sort((a, b) => Number(a.linked) - Number(b.linked) || Number(b.hint) - Number(a.hint)))
+const target = computed(() => options.value.find(option => option.value === targetId.value))
 
 watch(() => [props.modelValue, props.person] as const, async ([open, person]) => {
   const current = ++request
@@ -132,6 +133,9 @@ async function save() {
         <v-autocomplete v-model="targetId" :items="options" :loading="loading" :disabled="saving" hide-details
           data-testid="link-person-target" :label="t(kind === 'staff' ? 'crm_unverified_pick_staff' : 'crm_unverified_pick_customer')"
           :no-data-text="t(kind === 'staff' ? 'crm_unverified_no_staff' : 'crm_unverified_no_customer')">
+          <template v-if="target" #prepend-inner>
+            <IdentityAvatar class="me-1" size="24" :name="target.profile.name" :src="target.profile.avatar" :customer="kind === 'customer'" />
+          </template>
           <template #item="{ props: itemProps, item }">
             <v-list-item v-bind="itemProps" :title="item.profile.name"
               :subtitle="item.linked ? t('crm_unverified_taken') : item.profile.customer_code || item.profile.channel_name">

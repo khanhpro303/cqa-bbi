@@ -68,7 +68,7 @@ describe('Zalo recipient options', () => {
     expect(options.staffOptions.value.map(({ value }) => value)).toEqual(['legacy', 'lan'])
     expect(options.groupOptions.value).toEqual([{ title: 'Hỗ trợ · Bibiai', value: 'internal-personal' }])
     expect(options.defaultGroupOptions.value).toEqual(options.groupOptions.value)
-    expect(options.staffRequestOptions.value).toEqual([
+    expect(options.staffRequestOptions.value).toMatchObject([
       { title: 'BB · 102', value: 'legacy' },
       { title: 'Lan · 103 · Bibiai', value: 'lan' },
     ])

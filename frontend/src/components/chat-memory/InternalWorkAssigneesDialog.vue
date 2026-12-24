@@ -65,12 +65,9 @@
                 </div>
               </v-col>
               <v-col cols="12" sm="6">
-                <v-autocomplete
+                <UserSelect
                   :model-value="item.user_id || null"
                   :items="userOptions"
-                  item-title="title"
-                  item-value="value"
-                  :custom-filter="filterSystemUser"
                   :aria-label="$t('users_whitelist_col_system_user')"
                   :placeholder="$t('users_whitelist_select_system_user')"
                   :no-data-text="$t('users_whitelist_no_system_users')"
@@ -85,25 +82,7 @@
                   :disabled="Boolean(savingWhitelist[item.id])"
                   :data-testid="`iw-whitelist-user-${item.id}`"
                   @update:model-value="val => mapWhitelistUser(item, val)"
-                >
-                  <template #item="{ props: itemProps, item: listItem }">
-                    <v-list-item v-bind="itemProps" :title="undefined" density="comfortable">
-                      <template #prepend>
-                        <IdentityAvatar :name="listItem.name" :src="listItem.avatar" size="28" class="mr-3" />
-                      </template>
-                      <v-list-item-title class="d-flex align-center ga-2 text-body-2 font-weight-medium">
-                        <span class="text-truncate">{{ listItem.name }}</span>
-                        <v-chip v-if="listItem.role" size="x-small" variant="tonal" class="text-uppercase flex-shrink-0">
-                          {{ listItem.role }}
-                        </v-chip>
-                      </v-list-item-title>
-                      <v-list-item-subtitle v-if="listItem.email" class="text-caption">{{ listItem.email }}</v-list-item-subtitle>
-                      <template v-if="item.user_id === listItem.value" #append>
-                        <v-icon size="18" color="primary">mdi-check</v-icon>
-                      </template>
-                    </v-list-item>
-                  </template>
-                </v-autocomplete>
+                />
               </v-col>
             </v-row>
           </v-sheet>
@@ -137,12 +116,9 @@
                     />
                   </v-col>
                   <v-col cols="10" sm="6">
-                    <v-autocomplete
+                    <UserSelect
                       v-model="mapping.user_id"
                       :items="userOptions"
-                      item-title="title"
-                      item-value="value"
-                      :custom-filter="filterSystemUser"
                       :label="$t('cc_assignee')"
                       :placeholder="$t('users_whitelist_select_system_user')"
                       :menu-props="{ minWidth: 280, maxWidth: 400, maxHeight: 300 }"
@@ -150,17 +126,7 @@
                       variant="outlined"
                       hide-details
                       class="iw-dialog-field"
-                    >
-                      <template #item="{ props: itemProps, item: listItem }">
-                        <v-list-item v-bind="itemProps" :title="undefined" density="comfortable">
-                          <template #prepend>
-                            <IdentityAvatar :name="listItem.name" :src="listItem.avatar" size="28" class="mr-3" />
-                          </template>
-                          <v-list-item-title class="text-body-2 font-weight-medium">{{ listItem.name }}</v-list-item-title>
-                          <v-list-item-subtitle v-if="listItem.email" class="text-caption">{{ listItem.email }}</v-list-item-subtitle>
-                        </v-list-item>
-                      </template>
-                    </v-autocomplete>
+                    />
                   </v-col>
                   <v-col cols="2" sm="1" class="d-flex justify-end">
                     <v-btn
@@ -206,8 +172,9 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import ChannelLabel from '../channels/ChannelLabel.vue'
 import ChannelSelect from '../channels/ChannelSelect.vue'
+import UserSelect from '../users/UserSelect.vue'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
-import { buildSystemUserOptions, matchesFoldedSearch, type CaseChannel, type SystemUserOption } from './labels'
+import { buildSystemUserOptions, matchesFoldedSearch, type CaseChannel } from './labels'
 
 type Mapping = { zalo_user_id: string; user_id: string }
 type User = { user_id: string; name: string; email: string; role?: string }
@@ -259,12 +226,6 @@ const filteredWhitelist = computed(() => {
     return matchesFoldedSearch(q, [item.name, item.zalo_user_id, item.channel?.name, mapped?.name, mapped?.email])
   })
 })
-
-function filterSystemUser(_value: string, queryText: string, item?: { raw?: SystemUserOption }): boolean {
-  const raw = item?.raw ?? (item as unknown as SystemUserOption | undefined)
-  if (!raw) return false
-  return matchesFoldedSearch(queryText, [raw.name, raw.email, raw.role])
-}
 
 function add() {
   assignees.value.push({ zalo_user_id: '', user_id: '' })

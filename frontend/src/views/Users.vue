@@ -18,7 +18,10 @@
 
     <v-window v-model="currentTab">
       <v-window-item value="users" class="pt-2">
-        <v-card>
+        <ViewModeToggle v-if="canManageMembers" v-model="usersView" class="mb-4" :label="$t('uo_view')" :options="usersViews" :disabled="staffOrg?.saving" data-guide="users-org" />
+        <StaffOrg v-if="usersView !== 'list'" ref="staffOrg" :tenant-id="tenantId" :users="userStore.users" :mode="usersView"
+          :can-grant="canGrantTo" @settings="id => openStaffTaskSettings(userById(id))" @permissions="id => openPermissions(userById(id))" @saved="showSnack($t('uo_saved'), 'success')" />
+        <v-card v-else class="cqa-floating">
           <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
             <v-table density="compact" class="users-table" style="min-width: 780px;">
             <thead>
@@ -115,15 +118,15 @@
                   <div class="cqa-row-actions">
                   <v-btn
                     v-if="canManageMembers"
-                    icon="mdi-clipboard-account-outline"
+                    icon="mdi-sitemap-outline"
                     size="small"
                     variant="text"
-                    title="Cấu hình giao việc"
+                    :title="$t('uo_settings')"
                     :data-testid="`staff-task-settings-${u.user_id}`"
                     @click="openStaffTaskSettings(u)"
                   />
                   <v-btn
-                    v-if="canManageMembers && (u.role === 'member' || (isOwner && u.role === 'admin')) && u.user_id !== authStore.user?.id"
+                    v-if="canGrantTo(u.user_id)"
                     icon="mdi-shield-edit"
                     size="small"
                     variant="text"
@@ -200,13 +203,10 @@
                   <code class="text-caption bg-grey-lighten-3 px-1 rounded">{{ item.zalo_user_id || '—' }}</code>
                 </td>
                 <td>
-                  <v-autocomplete
+                  <UserSelect
                     v-if="canManageMembers"
                     :model-value="item.user_id || null"
                     :items="systemUserOptions"
-                    item-title="title"
-                    item-value="value"
-                    :custom-filter="filterSystemUserOption"
                     :placeholder="$t('users_whitelist_select_system_user')"
                     :no-data-text="$t('users_whitelist_no_system_users')"
                     :menu-props="{ minWidth: 300, maxWidth: 380, maxHeight: 320 }"
@@ -220,28 +220,7 @@
                     :disabled="Boolean(savingWhitelistUser[item.id])"
                     :data-testid="`whitelist-user-select-${item.id}`"
                     @update:model-value="val => mapWhitelistSystemUser(item, val)"
-                  >
-                    <template v-if="item.user_id" #prepend-inner>
-                      <IdentityAvatar :name="systemUserLabel(item)" :src="systemUserAvatar(item.user_id)" size="24" class="mr-2" />
-                    </template>
-                    <template #item="{ props: itemProps, item: listItem }">
-                      <v-list-item v-bind="itemProps" :title="undefined" density="comfortable">
-                        <template #prepend>
-                          <IdentityAvatar :name="listItem.name" :src="systemUserAvatar(listItem.value)" size="28" class="mr-3" />
-                        </template>
-                        <v-list-item-title class="d-flex align-center ga-2 text-body-2 font-weight-medium">
-                          <span class="text-truncate">{{ listItem.name }}</span>
-                          <v-chip v-if="listItem.role" size="x-small" variant="tonal" class="text-uppercase flex-shrink-0">
-                            {{ listItem.role }}
-                          </v-chip>
-                        </v-list-item-title>
-                        <v-list-item-subtitle v-if="listItem.email" class="text-caption">{{ listItem.email }}</v-list-item-subtitle>
-                        <template v-if="item.user_id === listItem.value" #append>
-                          <v-icon size="18" color="primary">mdi-check</v-icon>
-                        </template>
-                      </v-list-item>
-                    </template>
-                  </v-autocomplete>
+                  />
                   <span v-else-if="item.user_id" class="d-inline-flex align-center ga-2 text-body-2">
                     <IdentityAvatar :name="systemUserLabel(item)" :src="systemUserAvatar(item.user_id)" size="24" />
                     {{ systemUserLabel(item) || item.user_id }}
@@ -293,46 +272,27 @@
     </v-window>
 
     <!-- Create user dialog -->
-    <v-dialog v-model="inviteDialog" max-width="450">
-      <v-card>
-        <v-card-title>{{ $t('create_user') }}</v-card-title>
+    <v-dialog v-model="inviteDialog" :max-width="editsPermissions(inviteForm.role) ? 960 : 520" scrollable>
+      <v-card class="cqa-dialog">
+        <v-card-title><v-icon>mdi-account-plus-outline</v-icon>{{ $t('create_user') }}</v-card-title>
         <v-card-text>
           <v-form ref="createFormRef">
-            <v-text-field v-model="inviteForm.name" :label="$t('display_name')" class="mb-2" :rules="[v => !!v || $t('validation_required')]" />
-            <v-text-field v-model="inviteForm.email" label="Email" type="email" class="mb-2" :rules="[v => !!v || $t('validation_required'), v => /.+@.+\..+/.test(v) || 'Email invalid']" />
-            <v-text-field v-model="inviteForm.password" :label="$t('password')" type="password" class="mb-2" :rules="[v => !!v || $t('validation_required'), v => v.length >= 6 || $t('password_too_short')]" />
-            <v-select v-model="inviteForm.role" :items="inviteRoleOptions" :label="$t('role')" class="mb-2" />
-
-            <div v-if="inviteForm.role === 'member' || isOwner" class="mt-2">
-              <div class="text-subtitle-2 mb-2">{{ $t('permissions') }}</div>
-              <p v-if="inviteForm.role === 'admin'" class="text-body-2 text-medium-emphasis mb-3">{{ $t('users_admin_ai_grants') }}</p>
-              <v-select
-                v-if="inviteForm.role === 'member'"
-                :model-value="matchingPreset(inviteForm.permissions)"
-                :items="presetOptions"
-                label="Mẫu phân quyền"
-                density="compact"
-                class="mb-2"
-                data-testid="invite-preset"
-                @update:model-value="applyPreset(inviteForm.permissions, $event)"
-              />
-              <v-table density="compact">
-                <thead><tr><th>{{ $t('feature') }}</th><th>{{ $t('view') }}</th><th>{{ $t('edit') }}</th></tr></thead>
-                <tbody>
-                  <tr v-for="feat in permissionFeatures(inviteForm.role)" :key="feat.key">
-                    <td class="text-body-2" :title="feat.hint">{{ feat.label }}</td>
-                    <td><v-checkbox-btn :aria-label="`${feat.label} — ${$t('view')}`" :model-value="inviteForm.permissions[feat.key].includes('r')" @update:model-value="setPermission(inviteForm.permissions, feat.key, 'r', $event === true)" density="compact" /></td>
-                    <td><v-checkbox-btn :aria-label="`${feat.label} — ${$t('edit')}`" :model-value="inviteForm.permissions[feat.key].includes('w')" @update:model-value="setPermission(inviteForm.permissions, feat.key, 'w', $event === true)" density="compact" /></td>
-                  </tr>
-                </tbody>
-              </v-table>
+            <div class="users-form">
+              <v-text-field v-model="inviteForm.name" :label="$t('display_name')" :rules="[v => !!v || $t('validation_required')]" />
+              <v-text-field v-model="inviteForm.email" label="Email" type="email" :rules="[v => !!v || $t('validation_required'), v => /.+@.+\..+/.test(v) || 'Email invalid']" />
+              <v-text-field v-model="inviteForm.password" :label="$t('password')" type="password" :rules="[v => !!v || $t('validation_required'), v => v.length >= 6 || $t('password_too_short')]" />
+              <v-select v-model="inviteForm.role" :items="inviteRoleOptions" :label="$t('role')" />
             </div>
+            <template v-if="editsPermissions(inviteForm.role)">
+              <h3 class="cqa-panel-title mt-4">{{ $t('permissions') }}</h3>
+              <PermissionEditor v-model="inviteForm.permissions" :role="inviteForm.role" :owner="isOwner" preset-testid="invite-preset" />
+            </template>
           </v-form>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
           <v-btn @click="inviteDialog = false">{{ $t('cancel') }}</v-btn>
-          <v-btn color="primary" :loading="inviting" @click="doInvite">{{ $t('create_user') }}</v-btn>
+          <v-btn color="primary" variant="flat" :loading="inviting" @click="doInvite">{{ $t('create_user') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -352,12 +312,9 @@
               :rules="[v => !!v || $t('validation_required')]"
             />
 
-            <v-autocomplete
+            <UserSelect
               v-model="whitelistForm.user_id"
               :items="systemUserOptions"
-              item-title="title"
-              item-value="value"
-              :custom-filter="filterSystemUserOption"
               :label="$t('users_whitelist_system_user_optional')"
               :placeholder="$t('users_whitelist_select_system_user')"
               :hint="$t('users_whitelist_system_user_hint')"
@@ -367,22 +324,7 @@
               variant="outlined"
               class="mb-4"
               data-testid="whitelist-create-user-select"
-            >
-              <template #item="{ props: itemProps, item: listItem }">
-                <v-list-item v-bind="itemProps" :title="undefined" density="comfortable">
-                  <template #prepend>
-                    <IdentityAvatar :name="listItem.name" :src="systemUserAvatar(listItem.value)" size="28" class="mr-3" />
-                  </template>
-                  <v-list-item-title class="d-flex align-center ga-2 text-body-2 font-weight-medium">
-                    <span class="text-truncate">{{ listItem.name }}</span>
-                    <v-chip v-if="listItem.role" size="x-small" variant="tonal" class="text-uppercase flex-shrink-0">
-                      {{ listItem.role }}
-                    </v-chip>
-                  </v-list-item-title>
-                  <v-list-item-subtitle v-if="listItem.email" class="text-caption">{{ listItem.email }}</v-list-item-subtitle>
-                </v-list-item>
-              </template>
-            </v-autocomplete>
+            />
 
             <v-radio-group v-model="whitelistForm.mode" inline class="mb-2">
               <v-radio :label="$t('users_whitelist_radio_qr')" value="qr" color="teal" />
@@ -480,8 +422,8 @@
     </v-dialog>
 
     <!-- Remove confirm -->
-    <v-dialog v-model="removeDialog" max-width="400">
-      <v-card>
+    <v-dialog v-model="removeDialog" max-width="440">
+      <v-card class="cqa-dialog">
         <v-card-title>{{ $t('confirm') }}</v-card-title>
         <v-card-text>{{ $t('confirm_remove_user') }} <strong>{{ removeTarget?.email }}</strong>?</v-card-text>
         <v-card-actions>
@@ -493,43 +435,28 @@
     </v-dialog>
 
     <!-- Permissions edit dialog -->
-    <v-dialog v-model="permDialog" max-width="450">
-      <v-card>
-        <v-card-title>{{ $t('permissions') }} — {{ permTarget?.name }}</v-card-title>
+    <v-dialog v-model="permDialog" :max-width="permTarget?.role === 'admin' ? 620 : 960" scrollable>
+      <v-card class="cqa-dialog">
+        <v-card-title>
+          <IdentityAvatar :name="permTarget?.name || permTarget?.email" :src="permTarget?.avatar" size="40" />
+          <span class="users-who">{{ permTarget?.name || permTarget?.email }}<small>{{ $t('permissions') }} · {{ permTarget?.email }}</small></span>
+          <span class="cqa-pill is-quiet ms-auto">{{ roleOptions.find(role => role.value === permTarget?.role)?.title }}</span>
+        </v-card-title>
         <v-card-text>
-          <p v-if="permTarget?.role === 'admin'" class="text-body-2 text-medium-emphasis mb-3">{{ $t('users_admin_ai_grants') }}</p>
-          <v-select
-            v-if="permTarget?.role === 'member'"
-            :model-value="matchingPreset(editPerms)"
-            :items="presetOptions"
-            label="Mẫu phân quyền"
-            density="compact"
-            class="mb-2"
-            data-testid="edit-preset"
-            @update:model-value="applyPreset(editPerms, $event)"
-          />
-          <v-table density="compact">
-            <thead><tr><th>{{ $t('feature') }}</th><th>{{ $t('view') }}</th><th>{{ $t('edit') }}</th></tr></thead>
-            <tbody>
-              <tr v-for="feat in permissionFeatures(permTarget?.role)" :key="feat.key" :data-testid="`permission-${feat.key}`">
-                <td class="text-body-2" :title="feat.hint">{{ feat.label }}</td>
-                <td><v-checkbox-btn :aria-label="`${feat.label} — ${$t('view')}`" :model-value="editPerms[feat.key].includes('r')" @update:model-value="setPermission(editPerms, feat.key, 'r', $event === true)" density="compact" /></td>
-                <td><v-checkbox-btn :aria-label="`${feat.label} — ${$t('edit')}`" :model-value="editPerms[feat.key].includes('w')" @update:model-value="setPermission(editPerms, feat.key, 'w', $event === true)" density="compact" /></td>
-              </tr>
-            </tbody>
-          </v-table>
+          <PermissionEditor v-model="editPerms" :role="permTarget?.role" :owner="isOwner" preset-testid="edit-preset" />
         </v-card-text>
         <v-card-actions>
+          <span class="users-perm-sum" aria-live="polite">{{ permSummary }}</span>
           <v-spacer />
           <v-btn @click="permDialog = false">{{ $t('cancel') }}</v-btn>
-          <v-btn color="primary" :loading="savingPerms" data-testid="save-user-permissions" @click="savePermissions">{{ $t('save_settings') }}</v-btn>
+          <v-btn color="primary" variant="flat" :loading="savingPerms" data-testid="save-user-permissions" @click="savePermissions">{{ $t('uo_save') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
     <!-- Reset password dialog -->
-    <v-dialog v-model="resetDialog" max-width="400">
-      <v-card>
+    <v-dialog v-model="resetDialog" max-width="440">
+      <v-card class="cqa-dialog">
         <v-card-title>{{ $t('users_reset_password_title', { name: resetTarget?.name }) }}</v-card-title>
         <v-card-text>
           <v-text-field
@@ -553,7 +480,7 @@
       :tenant-id="tenantId"
       :user="staffTaskTarget"
       :users="userStore.users"
-      @saved="showSnack('Đã lưu cấu hình giao việc.', 'success')"
+      @saved="showSnack($t('uo_saved'), 'success'); staffOrg?.load()"
     />
   </div>
 </template>
@@ -562,18 +489,22 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUserStore, type TenantUser } from '../stores/users'
-import { PERMISSION_GROUPS, PERMISSION_PRESETS, DEFAULT_MEMBER_PRESET, matchingPreset, parsePermissions, presetPermissions } from '../utils/memberPermissions'
+import { PERMISSION_GROUPS, DEFAULT_MEMBER_PRESET, parsePermissions, permissionFeatures, presetPermissions } from '../utils/memberPermissions'
 import { useChannelStore } from '../stores/channels'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import { useI18n } from 'vue-i18n'
 import { useTenantEvents } from '../composables/useTenantEvents'
-import { buildSystemUserOptions, matchesFoldedSearch, type SystemUserOption } from '../components/chat-memory/labels'
+import { buildSystemUserOptions, matchesFoldedSearch } from '../components/chat-memory/labels'
 import { safeAvatarUrl } from '../utils/avatar'
 import ChannelLabel from '../components/channels/ChannelLabel.vue'
 import ChannelSelect from '../components/channels/ChannelSelect.vue'
 import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
 import InternalWorkStaffDialog from '../components/users/InternalWorkStaffDialog.vue'
+import PermissionEditor from '../components/users/PermissionEditor.vue'
+import StaffOrg from '../components/users/org/StaffOrg.vue'
+import UserSelect from '../components/users/UserSelect.vue'
+import ViewModeToggle from '../components/ViewModeToggle.vue'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 const { t } = useI18n()
@@ -611,18 +542,23 @@ const savingUserWhitelist = ref<Record<string, boolean>>({})
 const staffTaskDialog = ref(false)
 const staffTaskTarget = ref<TenantUser | null>(null)
 
-function openStaffTaskSettings(user: TenantUser) {
+// The same people three ways: a list, who assigns work to whom, and by department.
+const usersView = ref<'list' | 'reports' | 'departments'>('list')
+const usersViews = computed(() => [
+  { value: 'list' as const, icon: 'mdi-format-list-bulleted', label: t('uo_view_list') },
+  { value: 'reports' as const, icon: 'mdi-sitemap-outline', label: t('uo_view_reports') },
+  { value: 'departments' as const, icon: 'mdi-account-group-outline', label: t('uo_view_departments') },
+])
+const staffOrg = ref<InstanceType<typeof StaffOrg> | null>(null)
+const userById = (id: string) => userStore.users.find(user => user.user_id === id)
+
+function openStaffTaskSettings(user: TenantUser | undefined) {
+  if (!user) return
   staffTaskTarget.value = user
   staffTaskDialog.value = true
 }
 
 const systemUserOptions = computed(() => buildSystemUserOptions(userStore.users))
-
-function filterSystemUserOption(_value: string, queryText: string, item?: { raw?: SystemUserOption }): boolean {
-  const raw = item?.raw ?? (item as unknown as SystemUserOption | undefined)
-  if (!raw) return false
-  return matchesFoldedSearch(queryText, [raw.name, raw.email, raw.role])
-}
 
 function mappedWhitelistItemsForUser(userId: string) {
   return whitelist.value.filter(w => w.user_id === userId)
@@ -697,30 +633,15 @@ const inviting = ref(false)
 const inviteForm = ref({ name: '', email: '', password: '', role: 'member', permissions: presetPermissions(DEFAULT_MEMBER_PRESET) as Record<string, string> })
 // Only owners create admins (the backend enforces it too).
 const inviteRoleOptions = computed(() => isOwner.value ? roleOptions.filter(r => r.value !== 'owner') : roleOptions.filter(r => r.value === 'member'))
-const presetOptions = [
-  ...PERMISSION_PRESETS.map(p => ({ title: p.label, value: p.key })),
-  { title: 'Tùy chỉnh', value: '' },
-]
-function applyPreset(target: Record<string, string>, key: string | null) {
-  const perms = key ? presetPermissions(key) : null
-  if (!perms) return
-  for (const group of PERMISSION_GROUPS) {
-    if (!group.protected) target[group.key] = perms[group.key] || ''
-  }
-}
 const createFormRef = ref<any>(null)
-function permissionFeatures(role: string | undefined) {
-  if (role !== 'member' && role !== 'admin') return []
-  return PERMISSION_GROUPS.filter(group => group.protected ? isOwner.value : role === 'member')
+const editsPermissions = (role: string) => permissionFeatures(role, isOwner.value).length > 0
+function canGrantTo(userId: string): boolean {
+  const role = userById(userId)?.role
+  return canManageMembers.value && (role === 'member' || (isOwner.value && role === 'admin')) && userId !== authStore.user?.id
 }
 
 function editablePermissions(role: string, permissions: Record<string, string>) {
-  return Object.fromEntries(permissionFeatures(role).map(group => [group.key, permissions[group.key] || '']))
-}
-
-function setPermission(permissions: Record<string, string>, key: string, action: 'r' | 'w', enabled: boolean) {
-  if (action === 'w') permissions[key] = enabled ? 'rw' : permissions[key]?.includes('r') ? 'r' : ''
-  else permissions[key] = enabled ? (permissions[key]?.includes('w') ? 'rw' : 'r') : ''
+  return Object.fromEntries(permissionFeatures(role, isOwner.value).map(group => [group.key, permissions[group.key] || '']))
 }
 
 const removeDialog = ref(false)
@@ -730,6 +651,14 @@ const permDialog = ref(false)
 const permTarget = ref<TenantUser | null>(null)
 const editPerms = ref<Record<string, string>>({})
 const savingPerms = ref(false)
+const permSummary = computed(() => {
+  const features = permissionFeatures(permTarget.value?.role, isOwner.value)
+  const saved = parsePermissions(permTarget.value?.permissions)
+  const changed = features.filter(({ key }) => (editPerms.value[key] || '') !== saved[key]).length
+  if (changed) return t('up_changed', { n: changed })
+  const levels = features.map(({ key }) => editPerms.value[key] || '')
+  return t('up_summary', { view: levels.filter(Boolean).length, edit: levels.filter(level => level.includes('w')).length })
+})
 
 const resetDialog = ref(false)
 const resetTarget = ref<TenantUser | null>(null)
@@ -956,7 +885,8 @@ async function doRemove() {
   }
 }
 
-function openPermissions(u: TenantUser) {
+function openPermissions(u: TenantUser | undefined) {
+  if (!u) return
   permTarget.value = u
   editPerms.value = parsePermissions(u.permissions)
   permDialog.value = true
@@ -1127,6 +1057,11 @@ defineExpose({
   opacity: 0;
   pointer-events: none;
 }
+
+.users-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 4px 14px; }
+.users-who { display: grid; min-width: 0; line-height: 1.35; }
+.users-who small { overflow: hidden; text-overflow: ellipsis; color: var(--cqa-muted); font-size: .8125rem; font-weight: 400; }
+.users-perm-sum { padding-inline-start: 4px; color: var(--cqa-muted); font-size: .8125rem; }
 
 .users-mapping-chip {
   margin-block: 1px;

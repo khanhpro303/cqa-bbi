@@ -138,13 +138,13 @@ describe('personal Zalo group settings', () => {
 
   it('offers active whitelist staff tied to an active OA', () => {
     expect(personalZaloHandoverStaffOptions([
-      { id: 's1', name: 'An', zalo_user_id: '123', status: 'active', channel_id: 'oa1', channel: { channel_type: 'zalo_oa', is_active: true } },
+      { id: 's1', name: 'An', avatar: 'https://s.zalo/an.jpg', zalo_user_id: '123', status: 'active', channel_id: 'oa1', channel: { channel_type: 'zalo_oa', is_active: true } },
       { id: 's2', name: 'Bình', zalo_user_id: '456', status: 'pending', channel_id: 'oa1', channel: { channel_type: 'zalo_oa', is_active: true } },
       { id: 's3', name: 'Chi', zalo_user_id: '789', status: 'active', channel_id: 'oa2', channel: { channel_type: 'zalo_oa', is_active: true } },
       { id: 'global', name: 'Dũng', zalo_user_id: '999', status: 'active', channel_id: '' },
     ], ['oa1'])).toEqual([
-      { title: 'An · 123', value: 's1' },
-      { title: 'Dũng · 999', value: 'global' },
+      { title: 'An · 123', value: 's1', name: 'An', avatar: 'https://s.zalo/an.jpg', detail: '123' },
+      { title: 'Dũng · 999', value: 'global', name: 'Dũng', avatar: '', detail: '999' },
     ])
   })
 
@@ -154,8 +154,8 @@ describe('personal Zalo group settings', () => {
       { id: 'personal', name: 'Bình', zalo_user_id: '456', status: 'active', channel_id: 'personal1', channel: { channel_type: 'personal_zalo_import', is_active: true, name: 'Zalo Bình' } },
       { id: 'other', name: 'Chi', zalo_user_id: '789', status: 'active', channel_id: 'personal2', channel: { channel_type: 'personal_zalo_import', is_active: true, name: 'Zalo Chi' } },
     ], ['oa1'], ['personal1'])).toEqual([
-      { title: 'An · 123 · OA', value: 'oa' },
-      { title: 'Bình · 456 · Zalo Bình', value: 'personal' },
+      { title: 'An · 123 · OA', value: 'oa', name: 'An', avatar: '', detail: '123 · OA' },
+      { title: 'Bình · 456 · Zalo Bình', value: 'personal', name: 'Bình', avatar: '', detail: '456 · Zalo Bình' },
     ])
   })
 })
