@@ -100,7 +100,7 @@
     </div>
 
     <AgentTaskCreateDialog v-model="createDialog" :tenant-id="tenantId" :agents="taskAgents" :agent-id="createFor" :max-budget="maxBudget" @created="created" />
-    <AgentTaskLimitsDialog v-model="limitsDialog" :tenant-id="tenantId" :view="limitsView" :can-edit="canEdit && canEditLimits" @saved="limitsView = $event; notify($t('at_limits_saved'))" />
+    <AgentTaskLimitsDialog v-model="limitsDialog" :tenant-id="tenantId" :view="limitsView" :can-edit="canEdit && canEditLimits" @saved="limitsSaved" />
   </div>
 </template>
 
@@ -243,6 +243,12 @@ async function loadLimits() {
   } catch {
     limitsView.value = null
   }
+}
+
+function limitsSaved(view: TaskLimitsView) {
+  limitsView.value = view
+  notify(t('at_limits_saved'))
+  void loadAgents() // each comes with the budget it gets by default
 }
 
 async function refreshAll() {

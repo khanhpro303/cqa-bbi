@@ -45,7 +45,7 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
   thái của việc.
 - Trợ lý riêng không trả lời chat, không vào Bộ điều phối và không hiện ở danh
   sách agent của công ty.
-- Xóa một người khỏi công ty thì xóa luôn các trợ lý của người đó.
+- Xóa một người khỏi công ty thì xóa luôn các trợ lý của người đó và dừng việc đang mở.
 
 ## Dùng qua Zalo
 
@@ -139,6 +139,9 @@ Người giao trả lời khi lượt vừa hỏi còn chưa kết thúc hẳn t
 động lại đúng lúc đó thì có thể chờ tới 6 phút.
 
 Xóa trợ lý thì việc đang mở của trợ lý đó dừng; việc đã xong vẫn còn.
+
+Trước khi quay lại phiên bản chưa có trang này, dừng hết việc đang mở của trợ lý
+riêng: phiên bản cũ không biết trợ lý có chủ và sẽ chạy tiếp như việc của công ty.
 
 ## API
 

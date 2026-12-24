@@ -883,28 +883,36 @@ func answerAgentTask(ctx context.Context, person workspacePerson, id string, in 
 	if err != nil {
 		return err
 	}
-	limits, _, err := agenttask.LoadLimits(ctx, db.DB, tenantID)
-	if err != nil {
-		return err
-	}
 	if in.Decision != "" && !agentTaskDecides(t, userID, person.role) {
 		return errAgentTaskDecision
+	}
+	viewer := agentTaskNames{}.forPerson(person)
+	open := func(ctx context.Context, s agenttask.Store) (models.AgentTask, error) {
+		root, err := s.Get(ctx, tenantID, t.RootID)
+		if err == nil && !viewer.sees(root) {
+			err = errAgentTaskRestricted
+		}
+		return root, err
 	}
 	if in.Decision == "approve" {
 		box := agentTaskToolbox
 		box.Store = store
-		err = store.ApproveAction(ctx, tenantID, id, userID, in.ApprovalID, text, box.RunAction)
+		if _, err = open(ctx, store); err == nil {
+			err = store.ApproveAction(ctx, tenantID, id, userID, in.ApprovalID, text, func(ctx context.Context, t models.AgentTask, action agenttask.Action) (string, error) {
+				// The rest of the tree may have read more since.
+				if _, err := open(ctx, store); err != nil {
+					return "", err
+				}
+				return box.RunAction(ctx, t, action)
+			})
+		}
 	} else {
-		viewer := agentTaskNames{}.forPerson(person)
 		_, err = store.Answer(ctx, tenantID, id, userID, func(tx agenttask.Store, t models.AgentTask, q agenttask.Question) (string, any, error) {
 			// Under the task's lock: a run marks the root before it asks, so
 			// this row names the data behind the question.
-			root, err := tx.Get(ctx, tenantID, t.RootID)
+			root, err := open(ctx, tx)
 			if err != nil {
 				return "", nil, err
-			}
-			if !viewer.sees(root) {
-				return "", nil, errAgentTaskRestricted
 			}
 			if in.Decision != "" && q.Kind != agenttask.AskApproval {
 				return "", nil, agenttask.ErrNotWaiting
@@ -927,6 +935,10 @@ func answerAgentTask(ctx context.Context, person workspacePerson, id string, in 
 				data["decision"] = "Từ chối"
 				return text, data, nil
 			case agenttask.AskBudget:
+				limits, _, err := agenttask.LoadLimits(ctx, tx.DB, tenantID)
+				if err != nil {
+					return "", nil, err
+				}
 				if most := limits.MaxBudget(t.OwnerUserID); in.BudgetUSD <= root.SpentUSD || in.BudgetUSD > most {
 					return "", nil, errBudgetRange{root.SpentUSD, most}
 				}

@@ -365,6 +365,31 @@ func TestPersonalTaskFollowsTheOwnersDataRightsMySQL(t *testing.T) {
 		}
 	}
 
+	// Nor may they send an email about that data, or read what a part is called.
+	approval, _ := json.Marshal(agenttask.Question{Kind: agenttask.AskApproval, Text: "Gửi email?", Until: &until, Action: &agenttask.Action{ID: "send-1", Tool: agents.ToolSendEmail}})
+	if err := db.DB.Model(&models.AgentTask{}).Where("id = ?", id).UpdateColumn("question", approval).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code, body := f.as("user-1", "member", personalGrant, http.MethodPost, "/agent-tasks/"+id+"/answer", map[string]any{"decision": "approve", "approval_id": "send-1"}); code != http.StatusForbidden {
+		t.Errorf("approve after losing the rights = %d %s", code, body)
+	}
+	if now, err := AgentTaskStore().Get(t.Context(), f.tenant, id); err != nil || now.Status != agenttask.WaitingHuman {
+		t.Errorf("the refused approval left the task %s (%v)", now.Status, err)
+	}
+	part := models.AgentTask{ID: pkg.NewUUID(), TenantID: f.tenant, RootID: id, ParentID: id, AgentID: mine, OwnerUserID: "user-1", CreatedBy: "user-1",
+		Title: "Khách nợ 1500", Goal: "x", Status: agenttask.Queued, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := db.DB.Create(&part).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		grant string
+		sees  bool
+	}{{withData, true}, {personalGrant, false}} {
+		if code, body := f.as("user-1", "member", c.grant, http.MethodGet, "/my-assistants", nil); code != http.StatusOK || strings.Contains(body, "Khách nợ 1500") != c.sees || !strings.Contains(body, part.ID) {
+			t.Errorf("assistants with %s = %d %s", c.grant, code, body)
+		}
+	}
+
 	if err := db.DB.Model(&models.UserTenant{}).Where("tenant_id = ? AND user_id = ?", f.tenant, "user-1").Updates(map[string]any{"role": "member", "permissions": personalGrant}).Error; err != nil {
 		t.Fatal(err)
 	}

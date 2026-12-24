@@ -370,6 +370,10 @@ func (a assistantChat) taskLine(team assistantTeam, t models.AgentTask, hidden b
 		"updated_at": dongNghiepToolTime(&t.UpdatedAt, a.person.tenantID)}
 	if hidden {
 		line["note"] = errAgentTaskRestricted.Error()
+		if t.ID != t.RootID {
+			// An assistant names a part, maybe after the data it read.
+			delete(line, "title")
+		}
 		return line
 	}
 	if q, ok := agenttask.ReadQuestion(t.Question); ok && t.Status == agenttask.WaitingHuman {
