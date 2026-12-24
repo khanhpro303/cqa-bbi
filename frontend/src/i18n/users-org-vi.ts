@@ -5,6 +5,7 @@ export default {
   uo_view_reports: 'Cấp giao việc',
   uo_view_departments: 'Phòng ban',
   uo_search: 'Tìm người, chức vụ, bộ phận',
+  uo_nobody: 'Không tìm thấy ai khớp.',
   uo_settings: 'Cấu hình giao việc',
   uo_save: 'Lưu',
   uo_saved: 'Đã lưu cấu hình giao việc.',

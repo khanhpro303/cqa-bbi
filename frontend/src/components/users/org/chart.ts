@@ -110,16 +110,19 @@ export function personForest(id: string, people: OrgPerson[], labels: { manager:
   if (!person) return { roots: [], loose: [] }
   const { reports, extra } = assignable(person, people)
   const leaf = (child: string, more: Partial<OrgNode> = {}): OrgNode => ({ id: child, kind: 'person', children: [], ...more })
-  let top = leaf(id, { children: [
-    ...reports.map(child => leaf(child)),
-    ...extra.map(child => leaf(child, { extra: true })),
-    { id: 'add:assignee', kind: 'add', label: labels.assignee, children: [], extra: true },
-  ] })
-  const seen = new Set([id, ...reports, ...extra])
+  const above: string[] = []
+  const seen = new Set([id, ...reports])
   for (let manager = byId.get(person.manager_user_id); manager && !seen.has(manager.user_id); manager = byId.get(manager.manager_user_id)) {
     seen.add(manager.user_id)
-    top = leaf(manager.user_id, { children: [top] })
+    above.push(manager.user_id)
   }
+  // One card per person: a manager who also takes work stays above.
+  let top = leaf(id, { children: [
+    ...reports.map(child => leaf(child)),
+    ...extra.filter(child => !above.includes(child)).map(child => leaf(child, { extra: true })),
+    { id: 'add:assignee', kind: 'add', label: labels.assignee, children: [], extra: true },
+  ] })
+  for (const manager of above) top = leaf(manager, { children: [top] })
   if (!person.manager_user_id) top = { id: 'add:manager', kind: 'add', label: labels.manager, children: [top], extra: true }
   return { roots: [top], loose: [] }
 }

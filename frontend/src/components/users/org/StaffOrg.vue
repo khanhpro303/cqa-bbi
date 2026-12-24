@@ -33,6 +33,7 @@
         <v-btn v-if="canGrant(chosen.user_id)" variant="text" prepend-icon="mdi-shield-edit" data-testid="staff-org-permissions" @click="emit('permissions', chosen.user_id)">{{ $t('permissions') }}</v-btn>
         <v-btn color="primary" variant="tonal" prepend-icon="mdi-sitemap-outline" data-testid="staff-org-settings" @click="emit('settings', chosen.user_id)">{{ $t('uo_settings') }}</v-btn>
       </template>
+      <p v-else-if="found && !found.length" class="staff-org-say staff-org-hint" data-testid="staff-org-nobody">{{ $t('uo_nobody') }}</p>
       <p v-else class="staff-org-say staff-org-hint"><span class="staff-org-drag">{{ $t(mode === 'reports' ? 'uo_hint_reports' : 'uo_hint_departments') }}</span> {{ $t('uo_hint_pick') }}</p>
     </footer>
   </section>
@@ -76,7 +77,7 @@ async function load() {
   finally { if (mine === request) loading.value = false }
 }
 watch(() => props.tenantId, () => { staff.value = null; change.value = null; picked.value = ''; department.value = ''; void load() }, { immediate: true })
-defineExpose({ load })
+defineExpose({ load, saving })
 
 const saved = computed(() => joinPeople(props.users, staff.value || []))
 const people = computed(() => saved.value.map(person => (person.user_id === change.value?.id ? { ...person, ...change.value } : person)))
@@ -93,11 +94,13 @@ watch(() => props.mode, () => { change.value = null; department.value = ''; void
 // ---------- Looking at someone ----------
 const chosen = computed(() => byId.value.get(picked.value))
 const changed = computed(() => byId.value.get(change.value?.id || ''))
+// Someone else may remove the person from the workspace meanwhile.
+watch(changed, person => { if (!person) change.value = null })
 const found = computed(() => {
   const words = (search.value || '').trim()
   return words ? people.value.filter(person => matchesFoldedSearch(words, [person.name, person.email, person.job_title, person.department])).map(person => person.user_id) : null
 })
-watch(found, ids => { if (ids?.length) canvas.value?.show(ids[0]!) })
+watch(found, ids => { if (ids?.length) void canvas.value?.show(ids) })
 const lit = computed<ReadonlySet<string> | null>(() => {
   if (found.value) return new Set(found.value)
   if (department.value) return new Set(people.value.filter(person => person.department === department.value).map(person => person.user_id))
@@ -164,8 +167,9 @@ async function save() {
     const { user_id: _, ...settings } = now
     await api.put(`/tenants/${tenant}/managed-internal-work/staff/${id}`, { ...settings, ...values })
     if (tenant !== props.tenantId) return
-    await load()
+    staff.value = (staff.value || []).map(row => (row.user_id === id ? { ...now, ...values } : row))
     change.value = null
+    void load()
     emit('saved')
   } catch { if (tenant === props.tenantId) error.value = t('uo_save_failed') }
   finally { saving.value = false }

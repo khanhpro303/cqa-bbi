@@ -18,7 +18,7 @@
 
     <v-window v-model="currentTab">
       <v-window-item value="users" class="pt-2">
-        <ViewModeToggle v-if="canManageMembers" v-model="usersView" class="mb-4" :label="$t('uo_view')" :options="usersViews" data-guide="users-org" />
+        <ViewModeToggle v-if="canManageMembers" v-model="usersView" class="mb-4" :label="$t('uo_view')" :options="usersViews" :disabled="staffOrg?.saving" data-guide="users-org" />
         <StaffOrg v-if="usersView !== 'list'" ref="staffOrg" :tenant-id="tenantId" :users="userStore.users" :mode="usersView"
           :can-grant="canGrantTo" @settings="id => openStaffTaskSettings(userById(id))" @permissions="id => openPermissions(userById(id))" @saved="showSnack($t('uo_saved'), 'success')" />
         <v-card v-else class="cqa-floating">

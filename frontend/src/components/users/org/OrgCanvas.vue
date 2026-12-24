@@ -111,7 +111,7 @@ const nodes = computed(() => {
 function size(node: OrgNode): number { let n = 0; walk(node.children, child => { if (child.kind === 'person') n++ }); return n }
 
 // ---------- Dragging a card ----------
-const drag = ref<{ id: string; start: Point; by: Point; at: Point; moving: boolean } | null>(null)
+const drag = ref<{ id: string; start: Point; grab: Point; by: Point; at: Point; moving: boolean } | null>(null)
 const over = ref('')
 const held = computed<ReadonlySet<string>>(() => {
   if (!drag.value?.moving) return new Set()
@@ -125,21 +125,24 @@ let justDragged = false, last: PointerEvent | null = null, edge = 0
 
 function startDrag(event: PointerEvent, id: string) {
   if (!props.movable || event.button !== 0 || event.pointerType === 'touch') return
-  drag.value = { id, start: { x: event.clientX, y: event.clientY }, by: { x: 0, y: 0 }, at: { x: 0, y: 0 }, moving: false }
-  scrolled = { x: view.value?.scrollLeft || 0, y: view.value?.scrollTop || 0 }
+  drag.value = { id, start: { x: event.clientX, y: event.clientY }, grab: onSheet(event), by: { x: 0, y: 0 }, at: { x: 0, y: 0 }, moving: false }
   listen(true)
 }
-let scrolled: Point = { x: 0, y: 0 }
+/** The pointer on the sheet, whatever has scrolled or zoomed since. */
+function onSheet(event: PointerEvent): Point {
+  const box = view.value!.querySelector('.org-sheet')!.getBoundingClientRect()
+  return { x: (event.clientX - box.left) / scale.value, y: (event.clientY - box.top) / scale.value }
+}
 function moveDrag(event: PointerEvent) {
   const now = drag.value, box = view.value?.getBoundingClientRect()
   if (!now || !box || !view.value) return
   last = event
-  const dx = event.clientX - now.start.x, dy = event.clientY - now.start.y
-  if (!now.moving && Math.hypot(dx, dy) < 5) return
-  const by = { x: (dx + view.value.scrollLeft - scrolled.x) / scale.value, y: (dy + view.value.scrollTop - scrolled.y) / scale.value }
+  if (!now.moving && Math.hypot(event.clientX - now.start.x, event.clientY - now.start.y) < 5) return
+  const point = onSheet(event), by = { x: point.x - now.grab.x, y: point.y - now.grab.y }
   drag.value = { ...now, moving: true, by, at: { x: event.clientX - box.left, y: event.clientY - box.top } }
-  const sheet = view.value.querySelector('.org-sheet')!.getBoundingClientRect()
-  over.value = under({ x: (event.clientX - sheet.left) / scale.value, y: (event.clientY - sheet.top) / scale.value })
+  // Letting go outside the chart gives the drag up.
+  const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom
+  over.value = inside ? under(point) : ''
   if (!edge) edge = requestAnimationFrame(follow)
 }
 function under(point: Point): string {
@@ -157,9 +160,12 @@ function follow() {
   const push = (value: number, low: number, high: number) => (value < low + 44 ? -10 : value > high - 44 ? 10 : 0)
   const x = push(last.clientX, box.left, box.right), y = push(last.clientY, box.top, box.bottom)
   if (!x && !y) return
-  const before = [view.value.scrollLeft, view.value.scrollTop]
-  view.value.scrollBy(x, y)
-  if (before[0] !== view.value.scrollLeft || before[1] !== view.value.scrollTop) moveDrag(last)
+  // The held card widens what can be scrolled, so the sheet and its padding are the limit.
+  const { scrollLeft: left, scrollTop: top, clientWidth, clientHeight } = view.value
+  const to = (value: number, now: number, size: number, seen: number) => Math.max(0, Math.min(now + value, Math.max(now, size - seen)))
+  view.value.scrollLeft = to(x, left, plan.value.width * scale.value + 48, clientWidth)
+  view.value.scrollTop = to(y, top, plan.value.height * scale.value + 88, clientHeight)
+  if (left !== view.value.scrollLeft || top !== view.value.scrollTop) moveDrag(last)
 }
 function endDrag() {
   const now = drag.value, on = over.value, ids = held.value
@@ -170,7 +176,9 @@ function endDrag() {
   justDragged = true
   setTimeout(() => { justDragged = false })
   release(ids, now.by)
-  if (on) emit('drop', now.id, on === LOOSE ? '' : on)
+  if (!on) return
+  unfold([on], true)
+  emit('drop', now.id, on === LOOSE ? '' : on)
 }
 function cancelDrag(event?: Event) {
   if (event instanceof KeyboardEvent && event.key !== 'Escape') return
@@ -243,9 +251,20 @@ function fold(id: string) {
   if (!next.delete(id)) next.add(id)
   folded.value = next
 }
-/** Brings a card into view. */
-function show(id: string) {
-  const spot = plan.value.spots.get(id), box = view.value
+/** Opens every group these cards are hidden in, and with `self` their own. */
+function unfold(ids: string[], self = false) {
+  if (!folded.value.size) return
+  const above = new Map<string, string | undefined>()
+  walk(props.forest.roots, (node, parent) => { above.set(node.id, parent?.id) })
+  const next = new Set(folded.value)
+  for (const id of ids) for (let at = self ? id : above.get(id); at; at = above.get(at)) next.delete(at)
+  if (next.size !== folded.value.size) folded.value = next
+}
+/** Brings these cards out of closed groups, and the first one into view. */
+async function show(ids: string[]) {
+  unfold(ids)
+  await nextTick()
+  const spot = plan.value.spots.get(ids[0]!), box = view.value
   if (!spot || !box) return
   box.scrollTo({ left: (spot.x + spot.w / 2) * scale.value - box.clientWidth / 2, top: (spot.y + spot.h / 2) * scale.value - box.clientHeight / 2, behavior: 'smooth' })
 }
@@ -301,7 +320,7 @@ const removeLabel = (person: OrgPerson) => t('uo_remove_assignee', { name: perso
 .org-view {
   height: 100%;
   overflow: auto;
-  padding: 24px;
+  padding: 24px 24px 64px;
   overscroll-behavior-x: contain;
   background: radial-gradient(circle, rgba(var(--v-theme-on-surface), .1) 1px, transparent 1.4px) 0 0 / 20px 20px local;
   scrollbar-width: thin;

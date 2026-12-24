@@ -44,6 +44,13 @@ describe('the chart of people', () => {
     expect(ids(personForest('a', circle, { manager: 'm', assignee: 'x' }))).toContain('a')
   })
 
+  it('keeps a manager above who was also given work from below', () => {
+    const both = joinPeople([user('a'), user('b')], [row('a', 'b', '', ['b']), row('b')])
+    const { roots } = personForest('a', both, { manager: 'm', assignee: 'x' })
+    expect(roots[0]!.id).toBe('b')
+    expect(ids({ roots, loose: [] })).toEqual(['b', 'a'])
+  })
+
   it('never lays a card over another', () => {
     const crowd = Array.from({ length: 60 }, (_, i) => user(`u${String(i).padStart(2, '0')}`))
     const rows = crowd.map((u, i) => row(u.user_id, i && i < 50 ? crowd[Math.floor((i - 1) / (i < 12 ? 3 : 7))]!.user_id : '', i % 5 ? `D${i % 9}` : ''))
@@ -105,6 +112,24 @@ describe('moving people on the chart', () => {
     await flushPromises()
     expect(mocks.put).toHaveBeenCalledExactlyOnceWith('/tenants/t1/managed-internal-work/staff/mia', { job_title: 'Trưởng ca', department: 'CSKH', manager_user_id: 'kho', assignee_user_ids: ['chau'] })
     expect(wrapper.emitted('saved')).toHaveLength(1)
+  })
+
+  it('keeps the saved move when reading everything again fails', async () => {
+    const { wrapper, canvas } = await open('reports')
+    canvas.vm.$emit('drop', 'mia', 'kho')
+    await nextTick()
+    mocks.get.mockResolvedValueOnce({ data: { staff } }).mockRejectedValueOnce(new Error('500'))
+    await wrapper.get('[data-testid="staff-org-save"]').trigger('click')
+    await flushPromises()
+    expect((canvas.props('people') as typeof people).find(person => person.user_id === 'mia')!.manager_user_id).toBe('kho')
+  })
+
+  it('lets go of a move when the person has left the workspace', async () => {
+    const { wrapper, canvas } = await open('reports')
+    canvas.vm.$emit('drop', 'mia', 'kho')
+    await nextTick()
+    await wrapper.setProps({ users: users.filter(u => u.user_id !== 'mia') })
+    expect(canvas.props('movable')).toBe(true)
   })
 
   it('undoes a move, and keeps it when saving fails', async () => {

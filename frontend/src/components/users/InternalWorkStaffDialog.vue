@@ -1,12 +1,12 @@
 <template>
-  <v-dialog :model-value="modelValue" max-width="1040" persistent @update:model-value="emit('update:modelValue', $event)">
+  <v-dialog :model-value="modelValue" max-width="1040" persistent scrollable @update:model-value="emit('update:modelValue', $event)">
     <v-card class="cqa-dialog">
       <v-card-title>
         <IdentityAvatar :name="user?.name" :src="user?.avatar" size="40" />
         <span class="staff-title">{{ user?.name }}<small>{{ $t('uo_settings') }}</small></span>
       </v-card-title>
       <v-card-text class="staff-body">
-        <v-form class="staff-form" :disabled="loading || saving" @submit.prevent>
+        <v-form class="staff-form" :disabled="!loaded || saving" @submit.prevent>
           <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
           <v-text-field v-model="form.job_title" label="Chức vụ" maxlength="100" hide-details="auto" />
           <v-select v-if="departments.length" v-model="form.department" :items="departments" label="Bộ phận" clearable data-testid="staff-department"
@@ -30,16 +30,16 @@
           </v-autocomplete>
         </v-form>
         <section class="staff-chart" :aria-label="$t('uo_chart')">
-          <OrgCanvas v-if="user && !loading" class="staff-canvas" :forest="forest" :people="people" :picked="user.user_id" :flows="flows" :tone="tone" :readonly="saving"
+          <OrgCanvas v-if="user && loaded" class="staff-canvas" :forest="forest" :people="people" :picked="user.user_id" :flows="flows" :tone="tone" :readonly="saving"
             @add="id => (id === 'add:manager' ? managerField : assigneeField)?.focus()" @remove="remove" />
-          <v-progress-circular v-else indeterminate color="primary" class="ma-auto" />
-          <p v-if="!loading" class="staff-legend">
+          <v-progress-circular v-else-if="loading" indeterminate color="primary" class="ma-auto" />
+          <p v-if="loaded" class="staff-legend">
             <template v-if="scope.everyone">{{ $t('uo_scope_everyone') }}</template>
             <template v-else><span class="is-report">{{ $t('uo_line_report') }}</span><span class="is-extra">{{ $t('uo_line_extra') }}</span></template>
           </p>
         </section>
       </v-card-text>
-      <v-card-actions><v-spacer /><v-btn :disabled="saving" @click="emit('update:modelValue', false)">{{ $t('cancel') }}</v-btn><v-btn color="primary" variant="flat" :loading="saving" :disabled="loading" data-testid="staff-task-settings-save" @click="save">{{ $t('uo_save') }}</v-btn></v-card-actions>
+      <v-card-actions><v-spacer /><v-btn :disabled="saving" @click="emit('update:modelValue', false)">{{ $t('cancel') }}</v-btn><v-btn color="primary" variant="flat" :loading="saving" :disabled="!loaded" data-testid="staff-task-settings-save" @click="save">{{ $t('uo_save') }}</v-btn></v-card-actions>
     </v-card>
   </v-dialog>
 </template>
@@ -58,6 +58,8 @@ interface StaffForm { job_title: string; department: string | null; manager_user
 const props = defineProps<{ modelValue: boolean; tenantId: string; user: StaffUser | null; users: StaffUser[] }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; saved: [] }>()
 const { t } = useI18n()
+// Saving replaces everything, so only what was really loaded can be saved.
+const loaded = ref(false)
 const loading = ref(false), saving = ref(false), error = ref('')
 const managerField = ref<{ focus(): void } | null>(null), assigneeField = ref<{ focus(): void } | null>(null)
 const emptyForm = (): StaffForm => ({ job_title: '', department: null, manager_user_id: null, assignee_user_ids: [] })
@@ -96,7 +98,7 @@ let request = 0
 async function load() {
   const mine = ++request
   if (!props.modelValue || !props.user) return
-  loading.value = true; error.value = ''; form.value = emptyForm(); departments.value = []; everyone.value = []
+  loaded.value = false; loading.value = true; error.value = ''; form.value = emptyForm(); departments.value = []; everyone.value = []
   const url = `/tenants/${props.tenantId}/managed-internal-work/staff`
   try {
     const own = api.get(`${url}/${props.user.user_id}`)
@@ -114,11 +116,12 @@ async function load() {
       manager_user_id: data?.manager_user_id && still(data.manager_user_id) ? data.manager_user_id : null,
       assignee_user_ids: Array.isArray(data?.assignee_user_ids) ? data.assignee_user_ids.filter(still) : [],
     }
+    loaded.value = true
   } catch (caught) { if (mine === request) error.value = message(caught, 'Không tải được cấu hình giao việc.') }
   finally { if (mine === request) loading.value = false }
 }
 async function save() {
-  if (!props.user || saving.value) return
+  if (!props.user || !loaded.value || saving.value) return
   saving.value = true; error.value = ''
   try {
     await api.put(`/tenants/${props.tenantId}/managed-internal-work/staff/${props.user.user_id}`, form.value)
@@ -135,7 +138,7 @@ watch(() => [props.modelValue, props.user?.user_id], () => void load(), { immedi
 .staff-title small { color: var(--cqa-muted); font-size: .8125rem; font-weight: 400; }
 .staff-body { display: grid; grid-template-columns: 340px minmax(0, 1fr); padding: 0 !important; }
 .staff-form { display: grid; align-content: start; gap: 18px; padding: 20px; border-inline-end: 1px solid var(--cqa-line); }
-.staff-chart { display: flex; flex-direction: column; min-width: 0; height: min(560px, calc(100dvh - 220px)); }
+.staff-chart { position: sticky; top: 0; display: flex; flex-direction: column; min-width: 0; height: min(560px, calc(100dvh - 220px)); }
 .staff-canvas { flex: 1; }
 .staff-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 10px 20px; border-top: 1px solid var(--cqa-line); color: var(--cqa-muted); font-size: .8125rem; }
 .staff-legend span::before { content: ''; display: inline-block; width: 22px; margin-inline-end: 8px; border-top: 2px solid rgba(var(--v-theme-on-surface), .4); vertical-align: middle; }
@@ -143,6 +146,6 @@ watch(() => [props.modelValue, props.user?.user_id], () => void load(), { immedi
 @media (max-width: 839.98px) {
   .staff-body { grid-template-columns: minmax(0, 1fr); }
   .staff-form { border-inline-end: 0; }
-  .staff-chart { height: 380px; border-top: 1px solid var(--cqa-line); }
+  .staff-chart { position: static; height: 380px; border-top: 1px solid var(--cqa-line); }
 }
 </style>

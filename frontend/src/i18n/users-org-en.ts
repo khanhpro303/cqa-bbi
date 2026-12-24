@@ -5,6 +5,7 @@ export default {
   uo_view_reports: 'Who assigns work',
   uo_view_departments: 'Departments',
   uo_search: 'Find a person, title or department',
+  uo_nobody: 'Nobody matches.',
   uo_settings: 'Work assignment settings',
   uo_save: 'Save',
   uo_saved: 'Work assignment settings saved.',

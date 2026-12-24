@@ -534,6 +534,16 @@ describe('internal work staff settings', () => {
     expect(mocks.put).toHaveBeenCalledWith('/tenants/t1/managed-internal-work/staff/manager-1', expect.objectContaining({ job_title: 'Trưởng nhóm', assignee_user_ids: ['mia', 'chau'] }))
   })
 
+  it('cannot save over settings it failed to load', async () => {
+    mocks.get.mockReset().mockRejectedValue(new Error('500'))
+    mocks.put.mockReset()
+    const user = { user_id: 'mia', name: 'Mia' }
+    const wrapper = shallowMount(InternalWorkStaffDialog, { props: { modelValue: true, tenantId: 't1', user, users: [user] }, global: { mocks: { $t: (key: string) => key } } })
+    await flushPromises()
+    await (wrapper.vm as any).save()
+    expect(mocks.put).not.toHaveBeenCalled()
+  })
+
   describe('department', () => {
     const user = { user_id: 'mia', name: 'Mia' }
     const open = async (data: object) => {
