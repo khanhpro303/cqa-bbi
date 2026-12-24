@@ -214,11 +214,19 @@ func TestMySQLDeleteChannelPausesItsCampaigns(t *testing.T) {
 	}
 }
 
-// Deleting the channel during "Gửi ngay" stops the remaining groups, and the
-// send does not turn the campaign on again.
+// Deleting the channel during "Gửi ngay" stops what is not sent yet: the
+// remaining groups, and the send still waiting for the AI check.
 func TestMySQLDeleteChannelDuringSendNow(t *testing.T) {
-	for _, status := range []string{"active", "draft"} {
-		t.Run(status, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, want string
+		duringCheck        bool
+		sends              int
+	}{
+		{name: "active", status: "active", want: "paused", sends: 1},
+		{name: "draft", status: "draft", want: "draft", sends: 1},
+		{name: "during AI check", status: "draft", want: "draft", duringCheck: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			database := campaignCleanupDatabase(t)
 			if err := database.AutoMigrate(&models.Conversation{}, &models.Message{}, &models.ZaloWhitelist{},
 				&models.MessengerIntakeAttribution{}, &models.MessengerLabelSnapshot{}, &models.PancakeLabelSnapshot{},
@@ -227,21 +235,31 @@ func TestMySQLDeleteChannelDuringSendNow(t *testing.T) {
 				t.Fatal(err)
 			}
 			campaign := createBroadcastTestCampaign(t, database, "a", "b")
-			if err := database.Model(&campaign).Update("status", status).Error; err != nil {
+			if err := database.Model(&campaign).Update("status", tc.status).Error; err != nil {
 				t.Fatal(err)
+			}
+			deleteChannel := func() {
+				recorder := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(recorder)
+				c.Request = httptest.NewRequest(http.MethodDelete, "/", nil)
+				c.Params = gin.Params{{Key: "channelId", Value: "zalo"}}
+				c.Set("tenant_id", campaignCleanupTenant)
+				DeleteChannel(c)
+				if recorder.Code != http.StatusOK {
+					t.Errorf("delete status=%d body=%s", recorder.Code, recorder.Body)
+				}
+			}
+			if tc.duringCheck {
+				engine.RegisterActionGuard(func(context.Context, engine.ActionCheck) engine.ActionDecision {
+					deleteChannel()
+					return engine.ActionDecision{}
+				})
+				t.Cleanup(func() { engine.RegisterActionGuard(nil) })
 			}
 			sends := 0
 			engine.RegisterCampaignOfferPersonalSender(func(context.Context, engine.CampaignOfferNotice) (engine.CampaignOfferPersonalResult, error) {
-				if sends++; sends == 1 {
-					recorder := httptest.NewRecorder()
-					c, _ := gin.CreateTestContext(recorder)
-					c.Request = httptest.NewRequest(http.MethodDelete, "/", nil)
-					c.Params = gin.Params{{Key: "channelId", Value: "zalo"}}
-					c.Set("tenant_id", campaignCleanupTenant)
-					DeleteChannel(c)
-					if recorder.Code != http.StatusOK {
-						t.Errorf("delete status=%d body=%s", recorder.Code, recorder.Body)
-					}
+				if sends++; sends == 1 && !tc.duringCheck {
+					deleteChannel()
 				}
 				return engine.CampaignOfferPersonalResult{Status: engine.CampaignDebtSent}, nil
 			})
@@ -256,9 +274,8 @@ func TestMySQLDeleteChannelDuringSendNow(t *testing.T) {
 			}
 			var runs int64
 			database.Model(&models.CampaignRun{}).Count(&runs)
-			want := map[string]string{"active": "paused", "draft": "draft"}[status]
-			if sends != 1 || runs != 1 || got.Status != want {
-				t.Errorf("sends=%d runs=%d status=%s, want 1, 1 and %s", sends, runs, got.Status, want)
+			if sends != tc.sends || runs != 1 || got.Status != tc.want {
+				t.Errorf("sends=%d runs=%d status=%s, want %d, 1 and %s", sends, runs, got.Status, tc.sends, tc.want)
 			}
 		})
 	}
