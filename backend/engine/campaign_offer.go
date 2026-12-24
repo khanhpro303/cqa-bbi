@@ -482,7 +482,10 @@ func (b *campaignBroadcast) sendOffer(ctx context.Context, group models.CRMGroup
 func (b *campaignBroadcast) claimOfferDelivery(ctx context.Context, group models.CRMGroup, sku, code string, step int) (*models.CampaignOfferDelivery, error) {
 	claim := &models.CampaignOfferDelivery{ID: uuid.New().String(), TenantID: b.tenantID, CampaignID: b.campaign.ID,
 		SKU: sku, CustomerCode: code, Step: step, GroupID: group.ID, ZaloGroupID: group.ZaloGroupID}
-	if err := db.DB.WithContext(ctx).Create(claim).Error; err != nil {
+	if err := createCampaignRow(db.DB.WithContext(ctx), claim.CampaignID, claim); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, errOfferDestinationChanged
+		}
 		var duplicate *mysql.MySQLError
 		if errors.Is(err, gorm.ErrDuplicatedKey) || (errors.As(err, &duplicate) && duplicate.Number == 1062) {
 			return nil, nil

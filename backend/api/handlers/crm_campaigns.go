@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime/multipart"
 	"net/http"
 	"os"
@@ -235,6 +236,7 @@ func UpdateCampaign(c *gin.Context) {
 		}
 	}
 
+	previousImages := campaign.Images()
 	campaign.Name = body.Name
 	campaign.Description = body.Description
 	campaign.ChannelID = body.ChannelID
@@ -298,6 +300,7 @@ func UpdateCampaign(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_update_campaign"})
 		return
 	}
+	removeUnusedCampaignImages(tenantID, previousImages)
 	reloadCampaignScheduler()
 
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "campaign.update", "campaign", campaign.ID,
@@ -329,6 +332,7 @@ func DeleteCampaign(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_delete_campaign"})
 		return
 	}
+	removeUnusedCampaignImages(tenantID, campaign.Images())
 	reloadCampaignScheduler()
 
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "campaign.delete", "campaign", id,
@@ -576,6 +580,35 @@ func saveCampaignImage(fh *multipart.FileHeader, destDir, tenantID, ext string) 
 		return "", err
 	}
 	return fmt.Sprintf("%s/%s/%s", tenantID, campaignImageSubdir, name), nil
+}
+
+// removeUnusedCampaignImages deletes the uploaded files that a campaign no
+// longer shows. A path comes from the form, so only the tenant's own campaign
+// images qualify, and one that another campaign still uses stays.
+func removeUnusedCampaignImages(tenantID string, paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	var campaigns []models.Campaign
+	if err := db.DB.Select("id", "message_images", "message_image_name").
+		Where("tenant_id = ?", tenantID).Find(&campaigns).Error; err != nil {
+		log.Printf("[campaign] keep old images of tenant %s: %v", tenantID, err)
+		return
+	}
+	used := map[string]bool{}
+	for i := range campaigns {
+		for _, image := range campaigns[i].Images() {
+			used[image] = true
+		}
+	}
+	for _, image := range paths {
+		if used[image] || !validCampaignOfferImage(tenantID, image) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(campaignOfferImageRoot, image)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("[campaign] remove image %q: %v", image, err)
+		}
+	}
 }
 
 // sanitizeCampaignImages trims, drops blanks, and de-duplicates the image path

@@ -13,6 +13,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
@@ -235,7 +237,9 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 	finished := time.Now()
 	run.FinishedAt = &finished
 	if claimed == nil {
-		db.DB.Create(&run)
+		if err := createCampaignRow(db.DB, run.CampaignID, &run); err != nil {
+			log.Printf("[campaign] save run %s: %v", run.ID, err)
+		}
 	} else if err := db.DB.Model(&run).Updates(map[string]any{
 		"status": run.Status, "sent_count": run.SentCount, "fail_count": run.FailCount,
 		"error_message": run.ErrorMessage, "finished_at": finished,
@@ -243,6 +247,24 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 		log.Printf("[campaign] finalize offer run %s: %v", run.ID, err)
 	}
 	return run, completedWithRejectedCodes
+}
+
+// createCampaignRow inserts a row that belongs to a campaign. It returns
+// gorm.ErrRecordNotFound when the campaign was deleted meanwhile, for example
+// during a send; the shared lock makes a delete in progress finish first.
+func createCampaignRow(database *gorm.DB, campaignID string, row any) error {
+	return database.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("id").
+			Where("id = ?", campaignID).Take(&models.Campaign{}).Error; err != nil {
+			return err
+		}
+		return tx.Create(row).Error
+	})
+}
+
+func campaignDeleted(campaignID string) bool {
+	err := db.DB.Select("id").Where("id = ?", campaignID).Take(&models.Campaign{}).Error
+	return errors.Is(err, gorm.ErrRecordNotFound)
 }
 
 // sendToGroup sends the campaign's text (if any) then each uploaded image in
@@ -308,6 +330,9 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 		seg := b.campaign.Segments[i]
 		if b.campaign.Personalized() && ctx.Err() != nil {
 			return sent, fail, ctx.Err()
+		}
+		if i > 0 && campaignDeleted(campaignID) {
+			break // the remaining groups get nothing
 		}
 		run, completedWithRejectedCodes := b.fireSegment(ctx, seg, nil)
 		sent += run.SentCount
