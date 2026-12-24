@@ -76,7 +76,8 @@ trong mọi việc của trợ lý riêng, không cần tick.
 
 Mỗi lần đọc chạy trong một tiến trình riêng, bằng tài khoản không có quyền (`nobody`): tối đa 400 MB
 RAM và 15 giây CPU, thêm chừng đó cho `pdftotext` khi đọc PDF, và hai lần đọc cùng lúc. File hỏng hoặc
-cố tình gây hại chỉ làm lần đọc đó thất bại. Code: `fileread`, `agenttask/read_file.go`.
+cố tình gây hại chỉ làm lần đọc đó thất bại. Xem trước file trên app cũng chạy như vậy; file quá nặng thì
+chỉ còn nút tải về. Code: `sandbox`, `fileread`, `artifactview`, `agenttask/read_file.go`.
 
 Khi phải quay lại phiên bản chưa có phần này: phiên bản cũ không biết dấu "có file riêng"
 (`given_files`), nên hiện việc có file gửi kèm cho admin có quyền AI Agents và ẩn nó với người giao không

@@ -92,7 +92,7 @@ func Specs() []ToolSpec {
 		{agents.ToolReadFile, "Đọc file của việc: file người giao gửi, file bạn hoặc trợ lý khác đã tạo, file của việc cũ mà past_work cho thấy (pdf, docx, xlsx, csv, txt, md, html). " +
 			"Không có file_id: danh sách file. Có file_id: một trang nội dung; mỗi dòng là [số dòng, các ô] (bảng) hoặc [số dòng, chữ] (văn bản). " +
 			"Còn next_from thì gọi lại với from=next_from; total là số dòng có nội dung của sheet hoặc file, matched là số dòng khớp find. partial: file quá dài, chỉ đọc và đếm được phần đầu. Bảng dài: dùng find để lọc dòng thay vì đọc hết. " +
-			"Trong xlsx, ngày đã ghi dạng năm-tháng-ngày và số không có dấu phân cách, nên find 2026-03-05 hoặc 1500000; ô gộp chỉ có giá trị ở ô đầu, ô trống có thể là công thức chưa có kết quả khi formulas_without_results là true: nói rõ, đừng coi là 0. " +
+			"Trong xlsx, ngày đã ghi dạng năm-tháng-ngày và số không có dấu phân cách, nên find 2026-03-05 hoặc 1500000; ô gộp chỉ có giá trị ở ô đầu, formulas_without_results là true thì ô trống hoặc số 0 có thể là công thức chưa được tính: nói rõ, đừng dùng làm số liệu. " +
 			"Trong pdf và docx, một câu có thể xuống dòng nên find cụm ngắn; mỗi trang pdf mở đầu bằng [trang N]; docx không có đầu trang, chân trang, chú thích và số thứ tự tự động của điều khoản. Chưa đọc hết thì nói rõ phần đã đọc, không suy ra tổng.",
 			schema(nil, map[string]any{
 				"file_id": field("string", "Mã file. Để trống để xem danh sách file của việc này."),

@@ -47,9 +47,12 @@ func readWorkbook(data []byte, p *pager) error {
 		names = append(slices.Clone(names[:maxSheets]), "… còn "+strconv.Itoa(more)+" sheet")
 	}
 	p.page.Sheets, p.page.Sheet = names, sheet
+	// Such a program asks for the results to be worked out on opening.
+	calc, err := f.GetCalcProps()
+	pending := err == nil && calc.FullCalcOnLoad != nil && *calc.FullCalcOnLoad
 	f.Pkg.Range(func(part, content any) bool {
 		if xml, ok := content.([]byte); ok && strings.HasPrefix(part.(string), "xl/worksheets/") {
-			p.page.Uncalculated = uncalculated(xml)
+			p.page.Uncalculated = pending && bytes.Contains(xml, []byte("</f>")) || uncalculated(xml)
 		}
 		return !p.page.Uncalculated
 	})

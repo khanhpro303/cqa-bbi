@@ -26,7 +26,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/drivekb"
 	"github.com/vietbui/chat-quality-agent/dropship"
 	"github.com/vietbui/chat-quality-agent/engine"
-	"github.com/vietbui/chat-quality-agent/fileread"
 	"github.com/vietbui/chat-quality-agent/jobevents"
 	"github.com/vietbui/chat-quality-agent/knowledge"
 	"github.com/vietbui/chat-quality-agent/opsreport"
@@ -36,6 +35,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/recommend"
 	"github.com/vietbui/chat-quality-agent/reconciliationjob"
 	"github.com/vietbui/chat-quality-agent/salesmissions"
+	"github.com/vietbui/chat-quality-agent/sandbox"
 	"github.com/vietbui/chat-quality-agent/sepay"
 	"github.com/vietbui/chat-quality-agent/workers"
 	"gorm.io/gorm"
@@ -44,7 +44,7 @@ import (
 var version = "v1"
 
 func main() {
-	fileread.ServeChild()
+	sandbox.Serve()
 	log.Printf("Chat Quality Agent %s", version)
 	handlers.AppVersion = version
 

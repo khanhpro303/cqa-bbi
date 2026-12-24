@@ -5,14 +5,14 @@ import (
 	"testing"
 
 	"github.com/vietbui/chat-quality-agent/engine"
-	"github.com/vietbui/chat-quality-agent/fileread"
+	"github.com/vietbui/chat-quality-agent/sandbox"
 )
 
 // Handler tests count the Cloudify stock requests each flow makes and change
 // fixture stock between steps, so the short live-stock cache is off here; it
 // has its own tests in engine.
 func TestMain(m *testing.M) {
-	fileread.ServeChild()
+	sandbox.Serve()
 	engine.WarehouseAvailableStockTTL = 0
 	os.Exit(m.Run())
 }

@@ -8,12 +8,12 @@ import (
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
-	"github.com/vietbui/chat-quality-agent/fileread"
+	"github.com/vietbui/chat-quality-agent/sandbox"
 )
 
 // The files of these tests are read in children of this test binary.
 func TestMain(m *testing.M) {
-	fileread.ServeChild()
+	sandbox.Serve()
 	os.Exit(m.Run())
 }
 

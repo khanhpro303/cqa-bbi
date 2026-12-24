@@ -16,13 +16,14 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/vietbui/chat-quality-agent/sandbox"
 	"github.com/xuri/excelize/v2"
 	"golang.org/x/text/unicode/norm"
 )
 
 // A read runs in a child of this test binary.
 func TestMain(m *testing.M) {
-	ServeChild()
+	sandbox.Serve()
 	os.Exit(m.Run())
 }
 
@@ -190,6 +191,7 @@ func TestCSVRows(t *testing.T) {
 		"a quote never closed":  {"Mã,Tên\nA,\"Áo\nB,Quần\n", []string{"1|Mã|Tên", "2|A|\"Áo", "3|B|Quần"}},
 		"a cell of two lines":   {"Mã,Tên\nA,\"Áo\nđỏ\"\nB,Quần\n", []string{"1|Mã|Tên", "2|A|Áo\nđỏ", "3|B|Quần"}},
 		"decimal commas":        {"DH1;1,5\nDH2;2,5\n", []string{"1|DH1|1,5", "2|DH2|2,5"}},
+		"semicolons in a cell":  {"Mã,Tên,Màu; Size,Giá\nA1,Áo,Đỏ; M,150000\n", []string{"1|Mã|Tên|Màu; Size|Giá", "2|A1|Áo|Đỏ; M|150000"}},
 		"no header":             {"1,50;2,50\n3,25;4,75\n", []string{"1|1,50|2,50", "2|3,25|4,75"}},
 		"lines of an old Mac":   {"Mã;Tiền\rDH1;5\rDH2;6", []string{"1|Mã|Tiền", "2|DH1|5", "3|DH2|6"}},
 		"commas, and a comment": {"Mã,Ghi chú\nA,một; hai\nB,ba\n", []string{"1|Mã|Ghi chú", "2|A|một; hai", "3|B|ba"}},
