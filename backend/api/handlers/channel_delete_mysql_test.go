@@ -3,9 +3,13 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/messengerjourney"
 	"gorm.io/gorm"
@@ -146,5 +150,65 @@ func TestMySQLDeleteChannelEmitsTombstonesForLegacyOnlySubjects(t *testing.T) {
 	var otherTenantEvents int64
 	if err := database.Model(&models.MessengerJourneyEvent{}).Where("tenant_id = ?", "tenant-b").Count(&otherTenantEvents).Error; err != nil || otherTenantEvents != 0 {
 		t.Fatalf("other tenant received deletion event: count=%d error=%v", otherTenantEvents, err)
+	}
+}
+
+// Deleting a channel pauses the campaigns that were sending through it, and only those.
+func TestMySQLDeleteChannelPausesItsCampaigns(t *testing.T) {
+	database := facebookOAuthTestDatabase(t)
+	if err := database.AutoMigrate(&models.Conversation{}, &models.Message{}, &models.ZaloWhitelist{}, &models.CRMGroup{},
+		&models.MessengerIntakeAttribution{}, &models.MessengerLabelSnapshot{}, &models.PancakeLabelSnapshot{},
+		&models.MessengerJourneySequence{}, &models.MessengerJourneyReceipt{}, &models.MessengerJourneyEvent{}, &models.MessengerJourneyCustomer{},
+		&models.MessengerJourneyOrder{}, &models.MessengerJourneyCoverage{}, &models.MessengerJourneyErasure{},
+		&models.ActivityLog{}, &models.Campaign{}); err != nil {
+		t.Fatal(err)
+	}
+	createFacebookOAuthTenant(t, database, "tenant-a")
+	createFacebookOAuthTenant(t, database, "tenant-b")
+	before := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
+	rows := []any{
+		&models.Channel{ID: "gone", TenantID: "tenant-a", ChannelType: "zalo_oa", Name: "OA", ExternalID: "1", CredentialsEncrypted: []byte("x"), Metadata: "{}"},
+	}
+	for _, c := range []struct{ id, tenant, channel, status string }{
+		{"running", "tenant-a", "gone", "active"}, {"draft", "tenant-a", "gone", "draft"}, {"done", "tenant-a", "gone", "done"},
+		{"other-channel", "tenant-a", "kept", "active"}, {"other-tenant", "tenant-b", "gone", "active"},
+	} {
+		rows = append(rows, &models.Campaign{ID: c.id, TenantID: c.tenant, ChannelID: c.channel, Name: c.id, Status: c.status, CreatedAt: before, UpdatedAt: before})
+	}
+	for _, row := range rows {
+		if err := database.Create(row).Error; err != nil {
+			t.Fatalf("seed %T: %v", row, err)
+		}
+	}
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodDelete, "/", nil)
+	c.Params = gin.Params{{Key: "channelId", Value: "gone"}}
+	c.Set("tenant_id", "tenant-a")
+	DeleteChannel(c)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("delete status=%d body=%s", recorder.Code, recorder.Body)
+	}
+
+	var campaigns []models.Campaign
+	if err := database.Find(&campaigns).Error; err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, campaign := range campaigns {
+		got[campaign.ID] = campaign.Status
+		if changed := campaign.UpdatedAt.After(before); changed != (campaign.ID == "running") {
+			t.Errorf("%s updated_at changed = %t", campaign.ID, changed)
+		}
+	}
+	want := map[string]string{"running": "paused", "draft": "draft", "done": "done", "other-channel": "active", "other-tenant": "active"}
+	if !maps.Equal(got, want) {
+		t.Errorf("statuses = %v, want %v", got, want)
+	}
+	var logged int64
+	database.Model(&models.ActivityLog{}).Where("action = ? AND resource_id = ?", "campaign.auto_paused", "running").Count(&logged)
+	if logged != 1 {
+		t.Errorf("auto pause logs = %d", logged)
 	}
 }

@@ -35,6 +35,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/realtime"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Shared HTTP client with timeout for external API calls
@@ -683,8 +684,12 @@ func DeleteChannel(c *gin.Context) {
 	// used to return "deleted" while the channel row survived, so it came back
 	// on reload.
 	var convIDs []string
+	var paused []models.Campaign
 	err := db.DB.Transaction(func(tx *gorm.DB) error {
 		var err error
+		if paused, err = pauseChannelCampaigns(tx, tenantID, channelID); err != nil {
+			return fmt.Errorf("pause campaigns: %w", err)
+		}
 		convIDs, err = deleteChannelCascade(tx, tenantID, channelID)
 		return err
 	})
@@ -713,9 +718,35 @@ func DeleteChannel(c *gin.Context) {
 		}
 	}
 
+	if len(paused) > 0 {
+		reloadCampaignScheduler()
+	}
+	for _, campaign := range paused {
+		db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "campaign.auto_paused", "campaign", campaign.ID,
+			fmt.Sprintf("Chiến dịch '%s' tự chuyển sang tạm dừng: kênh gửi đã bị xoá", campaign.Name), "", c.ClientIP())
+	}
+
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "channel.delete", "channel", channelID, "Deleted channel: "+channel.Name, "", c.ClientIP())
 
 	c.JSON(http.StatusOK, gin.H{"message": "deleted"})
+}
+
+// pauseChannelCampaigns pauses the active campaigns that send through the
+// channel and returns them. They keep their settings, so another channel can be
+// picked before they are turned on again.
+func pauseChannelCampaigns(tx *gorm.DB, tenantID, channelID string) ([]models.Campaign, error) {
+	var campaigns []models.Campaign
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "name").
+		Where("tenant_id = ? AND channel_id = ? AND status = ?", tenantID, channelID, "active").
+		Find(&campaigns).Error; err != nil || len(campaigns) == 0 {
+		return nil, err
+	}
+	ids := make([]string, len(campaigns))
+	for i := range campaigns {
+		ids[i] = campaigns[i].ID
+	}
+	return campaigns, tx.Model(&models.Campaign{}).Where("tenant_id = ? AND id IN ?", tenantID, ids).
+		Update("status", "paused").Error
 }
 
 // deleteChannelCascade removes a channel and every row that references it, in

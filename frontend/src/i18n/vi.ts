@@ -375,7 +375,7 @@ export default {
   delete_channel_confirm: 'Bạn có chắc chắn muốn xóa kênh này không?',
   delete_failed: 'Xóa thất bại',
   purge_conversations_confirm_msg: 'Xóa tất cả cuộc chat và tin nhắn của kênh {name}. Dữ liệu đánh giá QC liên quan cũng sẽ bị xóa. Bạn có thể đồng bộ lại sau khi xóa.',
-  delete_channel_confirm_msg: 'Xóa kênh {name} sẽ xóa tất cả cuộc chat và tin nhắn liên quan. Không thể hoàn tác.',
+  delete_channel_confirm_msg: 'Xóa kênh {name} sẽ xóa tất cả cuộc chat và tin nhắn liên quan. Chiến dịch đang chạy trên kênh sẽ tạm dừng. Không thể hoàn tác.',
   sync_never: 'Chưa đồng bộ',
   sync_success: 'Thành công',
   sync_error: 'Lỗi',
