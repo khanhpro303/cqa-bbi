@@ -150,6 +150,8 @@ export default {
   ag_tool_help_ask_assigner: 'The agent pauses and asks the person who gave the task; it resumes on the answer.',
   ag_tool_check_task: 'Check sub-tasks',
   ag_tool_help_check_task: 'The agent reads the status and results of the sub-tasks it gave.',
+  ag_tool_past_work: 'Read earlier work',
+  ag_tool_help_past_work: 'A personal assistant reads back the tasks it did for its owner: the goal, what the owner answered, the result and file names. A deleted task can no longer be read. Only personal assistants have this tool.',
   ag_tool_wait_for_tasks: 'Wait for sub-tasks',
   ag_tool_help_wait_for_tasks: 'The agent pauses until every sub-task ends, then resumes on its own.',
   ag_tool_list_teammates: 'List teammates',

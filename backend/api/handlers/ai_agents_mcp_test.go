@@ -76,7 +76,7 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 	}
 	// Task tools are served on a task run. Those every task run gets are
 	// hidden from configuration; the others are ticked on the agent.
-	auto := agents.Agent{Options: agents.Options{Delegates: []string{"fixture"}}}.TaskTools()
+	auto := agents.Agent{OwnerUserID: "fixture", Options: agents.Options{Delegates: []string{"fixture"}}}.TaskTools()
 	for _, spec := range agenttask.Specs() {
 		served[spec.Name] = true
 		listed[spec.Name] = !slices.Contains(auto, spec.Name)

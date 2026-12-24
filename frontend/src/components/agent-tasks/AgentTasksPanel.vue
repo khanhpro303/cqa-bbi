@@ -83,7 +83,7 @@
                 <span class="atp-ask-who"><button type="button" class="atp-link" @click="select(task.root_id)">{{ task.title }}</button><span>{{ nameOf(task.agent) }}</span></span>
                 <span class="cqa-pill is-warning">{{ $t(`at_ask_${task.question?.kind || 'question'}`) }}</span>
               </header>
-              <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" :max-budget="maxBudget" @answered="refreshAll" @notify="notify" />
+              <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" :max-budget="maxBudget" :mine="mine" @answered="refreshAll" @notify="notify" @taught="emit('live')" />
             </article>
           </TransitionGroup>
           <v-btn v-if="!allAsks && inbox.length > ASKS" variant="text" size="small" class="text-none" data-testid="tasks-inbox-more" @click="allAsks = true">{{ $t('at_inbox_more', { n: inbox.length - ASKS }) }}</v-btn>
@@ -104,10 +104,12 @@
             :can-open-sessions="canOpenSessions || mine"
             :can-watch-live="mine"
             :can-give="canGive"
+            :mine="mine"
             :max-budget="maxBudget"
             @notify="notify"
             @changed="loadList"
             @again="again"
+            @taught="emit('live')"
             @deleted="removed"
             @open-session="openSession"
           />
@@ -164,7 +166,7 @@ const emit = defineEmits<{
   (event: 'notify', text: string, color?: string): void
   (event: 'open-session', id: string): void
   (event: 'open-agent', id: string): void
-  // Some task of the company moved.
+  // Some task of the company moved, or an answer joined an assistant's prompt.
   (event: 'live'): void
 }>()
 const { t, locale } = useI18n()

@@ -50,7 +50,8 @@
               <b class="flex-grow-1 min-w-0">{{ task.can_answer === false ? refName(task.agent) : $t('at_asks', { who: refName(task.agent) }) }}</b>
               <span class="cqa-pill is-warning">{{ $t(`at_ask_${task.question!.kind}`) }}</span>
             </header>
-            <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" :max-budget="maxBudget" @answered="load" @notify="(text, color) => emit('notify', text, color)" />
+            <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" :max-budget="maxBudget" :mine="mine" @answered="load"
+              @notify="(text, color) => emit('notify', text, color)" @taught="emit('taught')" />
           </article>
         </section>
 
@@ -177,6 +178,8 @@ const props = defineProps<{
   // Whoever hears again can give the same work once more.
   canGive?: boolean
   maxBudget?: number
+  // The viewer's own task, with their assistants.
+  mine?: boolean
 }>()
 const emit = defineEmits<{
   (event: 'notify', text: string, color?: string): void
@@ -184,6 +187,7 @@ const emit = defineEmits<{
   (event: 'deleted', id: string): void
   (event: 'open-session', id: string, taskId: string): void
   (event: 'again', task: AgentTask): void
+  (event: 'taught'): void
 }>()
 const { t, locale } = useI18n()
 
