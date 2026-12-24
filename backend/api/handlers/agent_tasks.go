@@ -76,6 +76,16 @@ func AgentTaskExec(cfg *config.Config) agenttask.Exec {
 		if !person.may(turn.Agent.TaskPermission(), "w") {
 			return agenttask.Outcome{}, fmt.Errorf("%w: người giao việc không còn quyền giao việc cho AI", agents.ErrPermanent)
 		}
+		if t.OwnerUserID != "" {
+			// The run is told what the tree found so far.
+			root, err := AgentTaskStore().Get(ctx, t.TenantID, t.RootID)
+			if err != nil {
+				return agenttask.Outcome{}, fmt.Errorf("load task root: %w", err)
+			}
+			if owner := (agentTaskNames{viewer: t.CreatedBy, viewerRole: person.role, viewerHas: person.may}); !owner.sees(root) {
+				return agenttask.Outcome{}, fmt.Errorf("%w: người giao không còn quyền xem dữ liệu mà việc này đã đọc", agents.ErrPermanent)
+			}
+		}
 		agent := turn.Agent
 		agent.Tools = agents.ToolsFor(agent.Tools, func(perm string) bool { return person.may(perm, "r") })
 		scope, err := engine.ResolvePrivateERPPermissions(ctx, t.TenantID)
@@ -310,11 +320,12 @@ func (n agentTaskNames) may(t models.AgentTask, act agentTaskAct) bool {
 }
 
 // sees reports whether the viewer may read what root's tree holds: results,
-// questions, history, files. The person who gave it and the owner always do;
-// a colleague needs the rights to the customer data its runs read, as on the
-// pages that show it. A tree that read none is open to all who see tasks.
+// questions, history, files. The person who gave the company's agents work
+// and the owner always do; anyone else, and who runs personal assistants,
+// needs the rights to the customer data its runs read, as on the pages that
+// show it. A tree that read none is open to all who see tasks.
 func (n agentTaskNames) sees(root models.AgentTask) bool {
-	if root.DataPermissions == "" || agentTaskDecides(root, n.viewer, n.viewerRole) {
+	if root.DataPermissions == "" || (root.OwnerUserID == "" && agentTaskDecides(root, n.viewer, n.viewerRole)) {
 		return true
 	}
 	return !slices.ContainsFunc(strings.Split(root.DataPermissions, ","), func(perm string) bool { return !n.viewerHas(perm, "r") })
@@ -538,7 +549,7 @@ func (a AgentTasksAPI) inbox(c *gin.Context) {
 	}
 	var rootRows []models.AgentTask
 	if len(rootIDs) > 0 {
-		if err := db.DB.WithContext(c.Request.Context()).Select("id", "created_by", "data_permissions").
+		if err := db.DB.WithContext(c.Request.Context()).Select("id", "created_by", "owner_user_id", "data_permissions").
 			Where("tenant_id = ? AND id IN ?", tenantID, rootIDs).Find(&rootRows).Error; err != nil {
 			agentTaskError(c, err)
 			return
@@ -796,7 +807,9 @@ func (a AgentTasksAPI) session(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !agentTaskDecides(t, middleware.GetUserID(c), middleware.GetTenantRole(c)) {
+	// The runs of the company's agents are read on the sessions page, by who
+	// may open it.
+	if t.OwnerUserID == "" || !agentTaskDecides(t, middleware.GetUserID(c), middleware.GetTenantRole(c)) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
 		return
 	}

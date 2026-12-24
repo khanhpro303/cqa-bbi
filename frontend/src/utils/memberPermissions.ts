@@ -20,13 +20,13 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
   { key: 'knowledge', label: 'Knowledge', hint: 'Tài liệu bot, tư vấn sản phẩm' },
   { key: 'ai_agents', label: 'Gợi ý sản phẩm', hint: 'Cấu hình, theo dõi và làm mới gợi ý sản phẩm' },
   { key: 'sales_missions', label: 'Nhiệm vụ bán hàng', hint: 'Giao nhiệm vụ bán hàng cho bot (sửa = giao, dừng, thử tư vấn)' },
-  { key: 'personal_assistants', label: 'Trợ lý cá nhân', hint: 'Trang Trợ lý của tôi: tự tạo trợ lý AI riêng và giao việc (sửa = tạo, giao việc). Có tốn chi phí AI.' },
   { key: 'logs', label: 'Nhật ký', hint: 'Nhật ký hoạt động, chi phí AI, thông báo' },
   { key: 'settings', label: 'Cài đặt hệ thống', hint: 'Cài đặt chung, lịch làm việc, địa bàn, thông báo và danh sách người dùng' },
   { key: 'ai_engines', label: 'AI Engines', hint: 'Langflow, prompt hệ thống, tích hợp ERP, KiotViet và SePay MCP', protected: true },
   { key: 'ai_agent_management', label: 'AI Agents', hint: 'Agent, bộ điều phối, gán kênh và công cụ của bot', protected: true },
   { key: 'ai_configuration', label: 'Cấu hình AI', hint: 'Kết nối nhà cung cấp, model, định tuyến dự phòng và chế độ phân tích', protected: true },
   { key: 'sales_agent_management', label: 'Sales agent', hint: 'Agent và bộ điều phối bán hàng', protected: true },
+  { key: 'personal_assistants', label: 'Trợ lý cá nhân', hint: 'Trang Trợ lý của tôi: tự tạo trợ lý AI riêng và giao việc (sửa = tạo, giao việc). Có tốn chi phí AI.', protected: true },
 ]
 
 export interface PermissionPreset {

@@ -35,7 +35,7 @@ export default {
   ma_model: 'Model and cost',
   ma_no_provider: 'Your company has no usable AI provider yet. Ask an administrator to add a key in Settings.',
   ma_field_budget: 'Highest cost per task (USD)',
-  ma_field_budget_hint: '0 uses the shared level of {usd} USD. At most {max} USD. When it is used up, the assistant stops and asks you.',
+  ma_field_budget_hint: '0 uses the shared level of {usd} USD. At most {max} USD. Checked before each run: once it is used up, the assistant stops and asks you.',
   ma_budget_over: 'At most {max} USD.',
   ma_team: 'Working with your other assistants',
   ma_team_hint: 'To have a coordinator, let one assistant give work to the others.',
