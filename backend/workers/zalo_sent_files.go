@@ -9,8 +9,8 @@ import (
 )
 
 // noteZaloOASentFiles remembers the files of a verified 1:1 message from
-// staffUser for their assistants (agents.NoteSentFiles). It never holds up
-// the reply.
+// staffUser for their assistants (agents.NoteSentFiles). A failure is only
+// logged: the message is answered all the same.
 func noteZaloOASentFiles(ctx context.Context, payload ZaloWebhookPayload, channel models.Channel, staffUser, messageID string) {
 	files := zaloOAWorkAttachments(payload)
 	if len(files) == 0 {

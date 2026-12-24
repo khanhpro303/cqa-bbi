@@ -665,10 +665,23 @@ func (a assistantChat) give(ctx context.Context, name string, files []string, in
 		return nil, err
 	}
 	in.AgentID = mate.ID
-	if in.files, err = a.sentFiles(ctx, files); err != nil {
-		return nil, err
-	}
 	in.once = uuid.NewSHA1(assistantTaskNamespace, []byte(strings.Join([]string{a.person.tenantID, a.person.userID, a.turnID, mate.ID}, "\x00"))).String()
+	given := func(t models.AgentTask) gin.H {
+		return gin.H{"task": a.taskLine(team, t, true), "already_given": true, "goal": t.Goal,
+			"note": "Tin nhắn này đã giao cho trợ lý việc trên. Còn ý khác thì nhờ người dùng nhắn thêm một tin."}
+	}
+	if len(files) > 0 {
+		// Zalo may no longer have the files of work that was given before.
+		if t, err := AgentTaskStore().Get(ctx, a.person.tenantID, in.once); err == nil {
+			return given(t), nil
+		} else if !errors.Is(err, agenttask.ErrNotFound) {
+			return nil, err
+		}
+		in.filesBy = sentFilesBy(ctx)
+		if in.files, err = a.sentFiles(ctx, files, in.filesBy); err != nil {
+			return nil, err
+		}
+	}
 	hears, err := a.hearsBack(ctx)
 	if err == nil && hears {
 		err = AgentTaskStore().ReportTo(ctx, a.person.tenantID, in.once, a.id)
@@ -678,8 +691,10 @@ func (a assistantChat) give(ctx context.Context, name string, files []string, in
 	}
 	t, err := giveAgentTask(ctx, a.person, in)
 	if errors.Is(err, agenttask.ErrGiven) {
-		return gin.H{"task": a.taskLine(team, t, true), "already_given": true, "goal": t.Goal,
-			"note": "Tin nhắn này đã giao cho trợ lý việc trên. Còn ý khác thì nhờ người dùng nhắn thêm một tin."}, nil
+		return given(t), nil
+	}
+	if len(files) > 0 && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return nil, errSentFilesSlow
 	}
 	if err != nil {
 		return nil, err

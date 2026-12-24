@@ -40,12 +40,12 @@ func (c PersonalChat) sentFilesKey() string {
 }
 
 // NoteSentFiles remembers the files of a message in chat, which its caller has
-// proven to be from there, when its person may run assistants. Noting a message
-// again changes nothing.
+// proven to be from there, when its person may run assistants. files are in
+// the order they were sent. Noting a message again changes nothing.
 func NoteSentFiles(ctx context.Context, chat PersonalChat, messageID string, files []models.WorkAttachmentSource) error {
 	members := make([]redis.Z, 0, len(files))
 	now := time.Now()
-	for _, f := range files {
+	for i, f := range files {
 		if f.Type != "file" && f.Type != "image" {
 			continue // an assistant cannot watch a video
 		}
@@ -58,7 +58,7 @@ func NoteSentFiles(ctx context.Context, chat PersonalChat, messageID string, fil
 		if err != nil {
 			return err
 		}
-		members = append(members, redis.Z{Score: float64(now.UnixMilli()), Member: raw})
+		members = append(members, redis.Z{Score: float64(now.UnixMilli() + int64(i)), Member: raw})
 	}
 	if len(members) == 0 || db.RedisClient == nil {
 		return nil // without Redis no assistant runs either
