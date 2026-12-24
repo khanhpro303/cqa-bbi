@@ -396,7 +396,9 @@ describe('CampaignList table UI/UX', () => {
       expect(campaignsApiMock.sendNow).toHaveBeenCalled()
       campaignsApiMock.listCampaigns.mockResolvedValueOnce([])
       await wrapper.get('button[data-icon="mdi-delete"]').trigger('click')
-      await wrapper.findAll('button').find(btn => btn.text() === viMessages.delete)!.trigger('click')
+      const confirm = wrapper.findAllComponents(VBtnStub).find(btn => btn.text() === viMessages.delete)!
+      expect(confirm.props('loading')).toBe(false)
+      await confirm.trigger('click')
       await flushPromises()
       expect(campaignsApiMock.deleteCampaign).toHaveBeenCalledTimes(1)
       expect(wrapper.findAll('tr.campaign-row')).toHaveLength(0)

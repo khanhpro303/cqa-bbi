@@ -145,8 +145,8 @@ func shouldSendCampaignAlert(tenantID, campaignID string) bool {
 	// Campaign-wide dedupe across all alert channels (zalo/telegram/email): any
 	// successful alert for this campaign within the window suppresses the next.
 	db.DB.Model(&models.NotificationLog{}).
-		Where("tenant_id = ? AND job_id = ? AND status = ? AND sent_at > ?",
-			tenantID, campaignID, "sent", cutoff).
+		Where("tenant_id = ? AND job_id = ? AND source = ? AND status = ? AND sent_at > ?",
+			tenantID, campaignID, "campaign", "sent", cutoff).
 		Limit(1).Count(&n)
 	return n == 0
 }
@@ -157,7 +157,7 @@ func shouldSendCampaignAlert(tenantID, campaignID string) bool {
 // extra outputs. Best-effort: a logging failure never affects the send.
 func recordCampaignAlertLog(tenantID, campaignID, channelType, recipient, subject, body, status, errMsg string) {
 	now := time.Now()
-	if err := db.DB.Create(&models.NotificationLog{
+	if err := createCampaignRow(db.DB, campaignID, &models.NotificationLog{
 		ID:           uuid.New().String(),
 		TenantID:     tenantID,
 		JobID:        campaignID,
@@ -170,7 +170,7 @@ func recordCampaignAlertLog(tenantID, campaignID, channelType, recipient, subjec
 		ErrorMessage: errMsg,
 		SentAt:       now,
 		CreatedAt:    now,
-	}).Error; err != nil {
+	}); err != nil {
 		log.Printf("[campaign-alert] failed to write notification log (campaign %s): %v", campaignID, err)
 	}
 }
@@ -222,6 +222,9 @@ func (b *campaignBroadcast) notifyFailures(ctx context.Context, failedRuns []mod
 	// 2) Extra Telegram/Email outputs.
 	const subject = "[CQA] Cảnh báo lỗi gửi chiến dịch"
 	for _, out := range extraOutputs {
+		if campaignDeleted(b.campaign.ID) {
+			return // during the send before this one
+		}
 		destination, nErr := notifications.ResolveDestination(ctx, b.tenantID, out)
 		if nErr != nil {
 			log.Printf("[campaign-alert] campaign %s build %s notifier failed: %v", b.campaign.ID, out.Type, nErr)

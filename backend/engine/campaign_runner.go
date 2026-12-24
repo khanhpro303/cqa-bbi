@@ -65,20 +65,20 @@ func (b *campaignBroadcast) guard(ctx context.Context, kind string, group models
 		TenantID: b.tenantID, Kind: kind, Label: b.campaign.Name, RefID: b.campaign.ID, ChannelID: b.channel.ID,
 		CRMGroupID: group.ID, ZaloGroupID: group.ZaloGroupID, CustomerCodes: codes, At: time.Now(), Text: text,
 	})
-	// The check can take long: a campaign deleted meanwhile sends nothing more
-	// and leaves no record of it.
+	// The check can take long. A campaign deleted meanwhile keeps no record of
+	// it, and is not held: the caller finds it gone and stops.
 	if campaignDeleted(b.campaign.ID) {
 		if d.DecisionID != "" {
 			db.DB.Where("id = ? AND tenant_id = ?", d.DecisionID, b.tenantID).Delete(&models.AgentGuardDecision{})
 		}
-		return true
+		return false
 	}
 	if !d.Hold {
 		return false
 	}
 	log.Printf("[campaign] %s: AI held %s for %v: %s", b.campaign.ID, kind, codes, d.Reason)
 	b.held = append(b.held, HeldAction{Check: ActionCheck{
-		TenantID: b.tenantID, Kind: kind, Label: b.campaign.Name, CustomerCodes: codes, At: time.Now(), ZaloGroupID: group.ZaloGroupID,
+		TenantID: b.tenantID, Kind: kind, Label: b.campaign.Name, RefID: b.campaign.ID, CustomerCodes: codes, At: time.Now(), ZaloGroupID: group.ZaloGroupID,
 	}, Decision: d})
 	return true
 }
@@ -90,6 +90,9 @@ func (b *campaignBroadcast) warnHeld(ctx context.Context) {
 	}
 	held := b.held
 	b.held = nil
+	if campaignDeleted(b.campaign.ID) {
+		return
+	}
 	NotifyActionsHeld(context.WithoutCancel(ctx), *b.channel, held)
 }
 
@@ -225,7 +228,7 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 			run.Status, run.FailCount, run.ErrorMessage = "error", 1, "group_customer_code_unavailable"
 			break
 		}
-		if b.guard(ctx, ActionCampaignBroadcast, group, codes, content) {
+		if b.guard(ctx, ActionCampaignBroadcast, group, codes, content) || campaignDeleted(b.campaign.ID) {
 			run.Status = "skipped"
 			break
 		}

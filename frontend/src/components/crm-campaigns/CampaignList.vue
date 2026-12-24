@@ -150,7 +150,7 @@
     <CampaignDashboardModal v-model="dashboardOpen" :campaign="dashboardCampaign" />
 
     <!-- Delete confirm -->
-    <v-dialog v-model="confirmOpen" max-width="420">
+    <v-dialog v-model="confirmOpen" :persistent="deletingId !== null" max-width="420">
       <v-card class="cqa-dialog">
         <v-card-title><v-icon color="error" aria-hidden="true">mdi-delete-outline</v-icon>{{ $t('campaign_delete_title') }}</v-card-title>
         <v-card-text>{{ $t('campaign_delete_confirm') }}</v-card-text>
