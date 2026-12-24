@@ -231,7 +231,7 @@
                 variant="outlined" density="compact" />
             </v-col>
             <v-col cols="12" md="6">
-              <v-select v-model="draft.owner_user_id" :items="ownerItems" :label="$t('sm_field_owner')" :hint="$t('sm_field_owner_hint')"
+              <UserSelect v-model="draft.owner_user_id" :items="ownerItems" :label="$t('sm_field_owner')" :hint="$t('sm_field_owner_hint')"
                 :error-messages="fieldError('owner_user_id')" persistent-hint variant="outlined" density="compact" data-testid="sm-field-owner" />
             </v-col>
             <v-col cols="12">
@@ -310,8 +310,10 @@
           <v-alert v-if="detail.mission.outcome" variant="tonal" density="compact" class="mb-3">
             <strong>{{ $t('sm_detail_outcome') }}:</strong> {{ detail.mission.outcome }}
           </v-alert>
-          <div v-if="detail.mission.owner_user_id" class="text-body-2 mb-2">
-            <span class="text-medium-emphasis">{{ $t('sm_field_owner') }}:</span> {{ ownerName(detail.mission.owner_user_id) }}
+          <div v-if="detail.mission.owner_user_id" class="text-body-2 mb-2 d-flex align-center ga-2">
+            <span class="text-medium-emphasis">{{ $t('sm_field_owner') }}:</span>
+            <IdentityAvatar :name="ownerName(detail.mission.owner_user_id)" :src="ownerAvatar(detail.mission.owner_user_id)" size="22" />
+            {{ ownerName(detail.mission.owner_user_id) }}
           </div>
           <v-alert v-if="detail.mission.last_instruction || detail.mission.manager_price" type="info" variant="tonal" density="compact" class="mb-3" data-testid="sm-instruction">
             <div v-if="detail.mission.manager_price"><strong>{{ $t('sm_detail_manager_price') }}:</strong> {{ vnd(detail.mission.manager_price) }}</div>
@@ -385,6 +387,8 @@ import type { PickItem } from './useMissionPicker'
 import MissionPicker from './MissionPicker.vue'
 import SalesLotFields from './SalesLotFields.vue'
 import SalesOpeningFields from './SalesOpeningFields.vue'
+import UserSelect from '../users/UserSelect.vue'
+import IdentityAvatar from '../channels/IdentityAvatar.vue'
 import SalesOpeningPanel from './SalesOpeningPanel.vue'
 import type { LotCheck, LotItem } from './SalesLotCard.vue'
 
@@ -492,7 +496,7 @@ interface Options {
   agents_enabled: boolean
   agents: { key: string, name: string, is_active: boolean }[]
   alert_groups: { id: string, name: string }[]
-  owners?: { id: string, name: string, email: string }[]
+  owners?: { id: string, name: string, email: string, avatar?: string }[]
   sales_team?: { exists: boolean, active: boolean, id: string }
 }
 
@@ -553,9 +557,10 @@ async function loadTemplates() {
 }
 const noteTemplates = computed(() => templates.value.filter(x => x.field === 'mission_note'))
 const ownerItems = computed(() => [
-  { title: t('sm_field_owner_me'), value: '' },
-  ...(options.value?.owners || []).map(o => ({ title: o.name ? `${o.name} (${o.email})` : o.email, value: o.id })),
+  { title: t('sm_field_owner_me'), name: '', value: '' },
+  ...(options.value?.owners || []).map(o => ({ title: o.name ? `${o.name} (${o.email})` : o.email, value: o.id, name: o.name || o.email, email: o.email, avatar: o.avatar })),
 ])
+const ownerAvatar = (id: string) => options.value?.owners?.find(x => x.id === id)?.avatar
 function ownerName(id: string): string {
   const o = options.value?.owners?.find(x => x.id === id)
   return o ? (o.name || o.email) : id

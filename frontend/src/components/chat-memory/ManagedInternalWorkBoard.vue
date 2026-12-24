@@ -17,7 +17,7 @@
         </template>
         <v-card min-width="300" class="pa-3">
           <v-select v-model="scopeFilter" :items="availableScopes" label="Phạm vi" hide-details density="compact" class="mb-3" />
-          <v-select v-model="assigneeFilter" :items="assigneeOptions" label="Người phụ trách" hide-details density="compact" clearable />
+          <UserSelect v-model="assigneeFilter" :items="assigneeOptions" label="Người phụ trách" hide-details density="compact" clearable />
           <div class="d-flex justify-end mt-3">
             <v-btn variant="text" size="small" :disabled="!activeFilterCount" @click="assigneeFilter = ''; scopeFilter = 'all'">Bỏ lọc</v-btn>
           </div>
@@ -198,7 +198,7 @@
         <v-form ref="createFormRef" @submit.prevent="createWork">
           <v-text-field v-model="draft.title" label="Tên việc" maxlength="200" :rules="requiredRules" autofocus />
           <v-textarea v-model="draft.detail" label="Kết quả cần bàn giao" maxlength="2000" rows="3" />
-          <v-autocomplete v-model="draft.assigneeIds" :items="employeeOptions" item-title="title" item-value="value" label="Người phụ trách" multiple chips closable-chips :rules="[value => value.length > 0 || 'Chọn ít nhất một người']" />
+          <UserSelect v-model="draft.assigneeIds" :items="employeeOptions" label="Người phụ trách" multiple :rules="[(value: string[]) => value.length > 0 || 'Chọn ít nhất một người']" />
           <v-select v-model="draft.deliveryGroupId" :items="deliveryGroupOptions" item-title="title" item-value="value" label="Gửi qua" :hint="deliveryHint" persistent-hint />
           <ChannelSelect v-if="!draft.deliveryGroupId && assignmentChannelOptions.length > 1" v-model="draft.assignmentChannelId"
             :items="assignmentChannelOptions" label="Kênh giao việc" data-testid="managed-work-create-assignment-channel" />
@@ -234,6 +234,7 @@ import api from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import { readJsonStorage, writeJsonStorage } from '../../utils/storage'
 import ChannelSelect from '../channels/ChannelSelect.vue'
+import UserSelect from '../users/UserSelect.vue'
 import CaseDialog from './CaseDialog.vue'
 import InternalWorkBoardCard from './InternalWorkBoardCard.vue'
 import { inheritedReminderChannelLabel, isCaseOverdue, managedReminderChannelLabel, type CustomerCase, type ManagedReminderChannel } from './labels'
@@ -250,7 +251,7 @@ export interface ManagedWorkItem {
   customer_name?: string; customer_code?: string
   complaint_due_at?: string | null
 }
-interface EmployeeOption { user_id: string; whitelist_id: string; name: string; job_title?: string; department?: string }
+interface EmployeeOption { user_id: string; whitelist_id: string; name: string; avatar?: string; job_title?: string; department?: string }
 interface DeliveryGroupOption { id: string; name: string }
 interface WorkOptions { can_create: boolean; employees: EmployeeOption[]; groups: DeliveryGroupOption[]; reminder_channels: ManagedReminderChannel[] }
 // originBefore is where the card was, so a drop outside every list puts it back.
@@ -326,7 +327,7 @@ const attachmentRules = [
   (value: File[]) => value.every(file => file.size <= maxAttachmentBytes) || 'Mỗi tệp tối đa 5 MB',
   (value: File[]) => value.every(file => ['application/pdf', 'image/jpeg', 'image/png'].includes(file.type)) || 'Chỉ hỗ trợ PDF, JPG hoặc PNG',
 ]
-const employeeOptions = computed(() => options.value.employees.map(employee => ({ title: [employee.name, employee.job_title, employee.department].filter(Boolean).join(' · '), value: employee.user_id })))
+const employeeOptions = computed(() => options.value.employees.map(employee => ({ title: [employee.name, employee.job_title, employee.department].filter(Boolean).join(' · '), value: employee.user_id, name: employee.name, avatar: employee.avatar, detail: [employee.job_title, employee.department].filter(Boolean).join(' · ') })))
 const deliveryGroupOptions = computed(() => [{ title: 'Nhắn riêng từng người', value: '' }, ...options.value.groups.map(group => ({ title: group.name, value: group.id }))])
 const reminderChannelOptions = computed(() => [
   { title: inheritedReminderChannelLabel, value: '' },
@@ -338,7 +339,11 @@ const assignmentChannelOptions = computed(() => [
 ])
 const selectedDeliveryGroup = computed(() => options.value.groups.find(group => group.id === draft.value.deliveryGroupId))
 const deliveryHint = computed(() => selectedDeliveryGroup.value ? 'Đồng nghiệp sẽ tag người phụ trách và gửi tệp trực tiếp trong nhóm.' : 'Đồng nghiệp sẽ nhắn riêng và gửi tệp trực tiếp cho từng người.')
-const assigneeOptions = computed(() => [...new Map(items.value.filter(item => item.assignee_id).map(item => [item.assignee_id, { title: item.assignee_name || item.assignee_id, value: item.assignee_id }])).values()])
+const assigneeOptions = computed(() => [...new Map(items.value.flatMap(item => {
+  if (!item.assignee_id) return []
+  const name = item.assignee_name || item.assignee_id
+  return [[item.assignee_id, { title: name, value: item.assignee_id, name, avatar: item.assignee_avatar }] as const]
+})).values()])
 
 // Cards of every status the board has a list for; cancelled work only shows with a "cancelled" list.
 const boardStatuses = computed(() => new Set(lists.value.map(list => list.status)))

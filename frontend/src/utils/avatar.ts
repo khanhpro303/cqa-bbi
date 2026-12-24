@@ -40,7 +40,7 @@ export function avatarInitials(name?: string | null, max: 1 | 2 = 2): string {
   return (max === 1 || letters.length < 2 ? single : letters[0] + last).toLocaleUpperCase('vi')
 }
 
-const AVATAR_TONES = ['#0F766E', '#1D4ED8', '#7C3AED', '#BE185D', '#B45309', '#15803D', '#0369A1', '#9333EA']
+export const AVATAR_TONES = ['#0F766E', '#1D4ED8', '#7C3AED', '#BE185D', '#B45309', '#15803D', '#0369A1', '#9333EA']
 
 /** A stable color per name, so people without a photo are still easy to tell apart. */
 export function avatarTone(name?: string | null): string {

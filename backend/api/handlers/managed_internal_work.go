@@ -74,7 +74,29 @@ func ManagedInternalWorkOptions(c *gin.Context) {
 		writeManagedWorkError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"can_create": len(employees) > 0, "employees": employees, "groups": groups, "reminder_channels": channels})
+	c.JSON(http.StatusOK, gin.H{"can_create": len(employees) > 0, "employees": managedEmployeesWithAvatars(c, scope.TenantID, employees), "groups": groups, "reminder_channels": channels})
+}
+
+type managedEmployeeOption struct {
+	casework.ManagedEmployee
+	Avatar string `json:"avatar,omitempty"`
+}
+
+// managedEmployeesWithAvatars is best effort: the picker still works with initials.
+func managedEmployeesWithAvatars(c *gin.Context, tenantID string, employees []casework.ManagedEmployee) []managedEmployeeOption {
+	ids := make([]string, len(employees))
+	for i, employee := range employees {
+		ids[i] = employee.UserID
+	}
+	avatars, err := db.UserAvatars(db.DB.WithContext(c.Request.Context()), tenantID, ids...)
+	if err != nil {
+		log.Printf("managed work options: tenant=%s: load avatars: %v", tenantID, err)
+	}
+	out := make([]managedEmployeeOption, len(employees))
+	for i, employee := range employees {
+		out[i] = managedEmployeeOption{ManagedEmployee: employee, Avatar: avatars[employee.UserID]}
+	}
+	return out
 }
 
 type managedReminderChannel struct {
