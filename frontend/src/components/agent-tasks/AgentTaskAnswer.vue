@@ -80,7 +80,7 @@
           <v-btn color="primary" variant="flat" icon="mdi-send" :loading="busy === 'text'" :disabled="!!busy || !reply.trim()"
             :aria-label="$t('at_answer_send')" data-testid="task-answer-send" @click="send({ text: reply })" />
         </div>
-        <SaveToInstructions v-if="mine" ref="instructions" :tenant-id="tenantId" :agent="task.agent" :question="question.text" :answer="reply" :disabled="!!busy" />
+        <SaveToInstructions v-if="mine" ref="instructions" :tenant-id="tenantId" :agent="task.agent" :answer="reply" :disabled="!!busy" />
       </div>
     </template>
   </div>
@@ -99,7 +99,7 @@ const props = withDefaults(defineProps<{
   canEdit: boolean
   // The most a person may set on a task tree here.
   maxBudget?: number
-  // The viewer's own assistant asks: the answer can join its prompt.
+  // The viewer's own assistant asks: they may add a line to its prompt.
   mine?: boolean
 }>(), { maxBudget: 100 })
 const emit = defineEmits<{
@@ -141,9 +141,14 @@ async function send(body: { text?: string, decision?: string, budget_usd?: numbe
   busy.value = key || body.decision || 'text'
   // First, so that the run this answer starts reads it too.
   const kept = !!body.text && !!instructions.value?.on
+  if (kept && !instructions.value!.flat) {
+    emit('notify', t('at_teach_empty'), 'error')
+    busy.value = ''
+    return
+  }
   if (kept) {
     try {
-      await instructions.value!.save(body.text!)
+      await instructions.value!.save()
       emit('taught')
     } catch {
       emit('notify', t('at_teach_failed'), 'error')
@@ -163,7 +168,8 @@ async function send(body: { text?: string, decision?: string, budget_usd?: numbe
       emit('notify', t('ag_off_error'), 'error')
       return
     }
-    emit('notify', t(status === 409 ? 'at_answer_conflict' : data?.error === 'agent_task_restricted' ? 'at_restricted' : status === 403 ? 'at_approve_owner_only' : 'at_answer_failed'), 'error')
+    const failed = t(status === 409 ? 'at_answer_conflict' : data?.error === 'agent_task_restricted' ? 'at_restricted' : status === 403 ? 'at_approve_owner_only' : 'at_answer_failed')
+    emit('notify', kept ? `${failed} ${t('at_teach_kept')}` : failed, 'error')
     if (status === 409) emit('answered', props.task.id)
   } finally {
     busy.value = ''

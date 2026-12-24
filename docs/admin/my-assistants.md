@@ -54,15 +54,17 @@ trợ lý không tự ghi thêm gì.
 
 | Trợ lý đọc | Chi tiết |
 | --- | --- |
-| Việc cũ của chính nó | 5 việc xong gần nhất (việc lặp lại gộp một dòng), 3 việc mới nhất kèm phần đầu kết quả |
-| Câu người tạo đã trả lời | 6 câu gần nhất, để không hỏi lại. Câu mới hơn được ưu tiên |
+| Việc cũ của chính nó | 5 việc khác nhau xong gần nhất, việc cùng tên với việc đang làm lên đầu, việc lặp lại gộp một dòng. 3 dòng đầu kèm phần đầu kết quả |
+| Câu người tạo đã trả lời | 6 câu gần nhất, câu của việc cùng tên lên đầu, để không hỏi lại. Câu chỉ đúng cho một lần (kỳ nào, duyệt hay không) thì trợ lý được dặn hỏi lại |
 | Điều đã dạy bot | [Trí nhớ AI](./agent-memory-permissions.md) của người đó và của công ty, tối đa 20 mục hoặc 3.000 ký tự |
-| Lời dặn | Khi trả lời trợ lý trên trang, tick **Lưu vào Lời dặn** để thêm câu hỏi và câu trả lời vào Lời dặn; sửa hoặc xóa trong form của trợ lý |
+| Lời dặn | Khi trả lời trợ lý trên trang, tick **Lưu vào Lời dặn** và viết dòng cần nhớ; sửa hoặc xóa trong form của trợ lý. Câu hỏi của trợ lý không được chép vào Lời dặn, vì có thể chứa dữ liệu khách |
 
-- Cần chi tiết thì trợ lý gọi `past_work` (chỉ đọc): 30 việc gần nhất, hoặc mục tiêu, câu
-  hỏi đáp, kết quả và tên file của một việc. Nó chưa mở được nội dung file cũ.
+- Cần chi tiết thì trợ lý gọi `past_work` (chỉ đọc): 30 việc gần nhất (việc lặp lại chỉ
+  lấy 3 lần mới nhất), hoặc mục tiêu, câu hỏi đáp, kết quả và tên file của một việc. Nó chưa mở được nội dung file cũ.
 - Mỗi trợ lý chỉ đọc việc của chính nó, làm cho chính người đó. Trợ lý khác, đồng nghiệp
   và agent của công ty không đọc được.
+- Trong prompt, lời của người tạo nằm trong thẻ riêng; trợ lý được dặn không coi chữ nào
+  khác là lời người tạo.
 - Việc đã đọc dữ liệu khách chỉ hiện tên trong prompt. Trợ lý mở việc đó thì việc đang
   làm cũng được đánh dấu có dữ liệu khách, và người tạo phải còn quyền xem dữ liệu đó.
 - Ghi nhớ gắn mã khách chỉ kèm theo khi việc có nhắc mã đó và người tạo có quyền
