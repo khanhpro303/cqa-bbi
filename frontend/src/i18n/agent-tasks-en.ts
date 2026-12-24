@@ -109,7 +109,7 @@ export default {
   at_delete_title: 'Delete this task?',
   at_delete_body: 'Deletes the whole tree, its history and files. This cannot be undone.',
   at_again_title: 'Replace what you are writing?',
-  at_again_body: 'The task box holds text you have not sent. Giving this task again takes its place.',
+  at_again_body: 'The task box holds work you have not sent. Giving this task again clears it.',
   at_cancelled: 'Task stopped.',
   at_deleted: 'Task deleted.',
   at_action_failed: 'Could not do that.',

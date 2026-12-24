@@ -321,8 +321,8 @@ function ask(what: typeof action.value) {
 }
 
 async function act() {
+  if (!confirming.value || !root.value) return // pressed twice
   confirming.value = false
-  if (!root.value) return
   if (action.value === 'again') return emit('again', root.value)
   // Another task may be open by the time the server answers.
   const id = root.value.id

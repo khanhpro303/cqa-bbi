@@ -3,7 +3,7 @@
     <v-alert v-if="limitsView && !limitsView.runner_ready" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="tasks-runner-off">
       {{ $t('at_runner_off') }}
     </v-alert>
-    <v-alert v-if="loadError" type="error" variant="tonal" density="compact" class="mb-3" data-testid="tasks-load-error">{{ $t('at_load_failed') }}
+    <v-alert v-if="loadError || agentsError" type="error" variant="tonal" density="compact" class="mb-3" data-testid="tasks-load-error">{{ $t('at_load_failed') }}
       <template #append><v-btn size="small" variant="text" @click="refreshAll">{{ $t('as_refresh') }}</v-btn></template>
     </v-alert>
 
@@ -105,12 +105,12 @@
             :can-edit="canEdit"
             :can-open-sessions="canOpenSessions || mine"
             :can-watch-live="mine"
-            :takers="takers"
+            :takers="paused || composer?.sending ? [] : takers"
             :unsent="composer?.unsent"
             :mine="mine"
             :max-budget="maxBudget"
             @notify="notify"
-            @changed="loadList"
+            @changed="() => { loadList(); loadInbox() }"
             @answered="answered"
             @again="again"
             @taught="emit('live')"
@@ -193,6 +193,7 @@ const loadingMore = ref(false)
 // Where the next page starts; none after the last.
 const next = ref('')
 const loadError = ref(false)
+const agentsError = ref(false)
 const selectedId = ref(typeof route.query?.task === 'string' ? route.query.task : '')
 const maxBudget = ref(100)
 const allAsks = ref(false)
@@ -233,24 +234,29 @@ function relative(iso: string) { return relativeTime(iso, locale.value, now.valu
 function nameOf(who: TaskRef): string { return who.name || who.id }
 function stateOf(task: AgentTask): string { return asking.value.has(task.id) ? 'waiting_human' : task.status }
 
-// One page of trees from before. Everyone's leaves the viewer's own out, so it
-// reads as many as the server gives.
-async function page(before = '', count = PAGE): Promise<{ rows: AgentTask[], next: string }> {
-  const status = filter.value === 'all' ? '' : filter.value
+// Trees from before, count of them if there are. It takes a few requests when
+// the server gives fewer at once, or gives the viewer's own, which everyone's
+// list leaves out.
+async function read(before: string, count: number): Promise<{ rows: AgentTask[], next: string }> {
   const own = shown.value === 'personal' ? props.ownElsewhere : ''
-  const limit = own ? PAGE_MAX : Math.min(count, PAGE_MAX)
-  const { data } = await api.get<{ tasks: AgentTask[] }>(base(), {
-    params: { status, limit, ...(before ? { before } : {}), ...(props.agentId ? { agent: props.agentId } : {}), ...scope.value },
-  })
-  const all = Array.isArray(data?.tasks) ? data.tasks : []
-  return { rows: own ? all.filter(task => task.assigner.id !== own) : all, next: all.length >= limit ? all[all.length - 1].updated_at : '' }
+  const params = { status: filter.value === 'all' ? '' : filter.value, ...(props.agentId ? { agent: props.agentId } : {}), ...scope.value }
+  const rows: AgentTask[] = []
+  for (let left = 5; left; left--) {
+    const limit = own ? PAGE_MAX : Math.min(count - rows.length, PAGE_MAX)
+    const { data } = await api.get<{ tasks: AgentTask[] }>(base(), { params: { ...params, limit, ...(before ? { before } : {}) } })
+    const all = Array.isArray(data?.tasks) ? data.tasks : []
+    rows.push(...all.filter(task => !own || task.assigner.id !== own))
+    before = all.length >= limit ? all[all.length - 1].updated_at : ''
+    if (!before || rows.length >= count) break
+  }
+  return { rows, next: before }
 }
 
 async function fetchList() {
   const id = ++listVersion
   loading.value = true
   try {
-    const got = await page('', size)
+    const got = await read('', size)
     if (id !== listVersion || stopped) return
     tasks.value = got.rows
     next.value = got.next
@@ -275,12 +281,13 @@ function startList() {
 
 async function loadMore() {
   loadingMore.value = true
-  while (loading.value) await listed
-  // A refresh that starts meanwhile brings these as well.
-  size = tasks.value.length + PAGE
-  const id = listVersion
   try {
-    const got = await page(next.value)
+    while (loading.value) await listed
+    if (!next.value) return
+    // A refresh that starts meanwhile brings these as well.
+    size = tasks.value.length + PAGE
+    const id = listVersion
+    const got = await read(next.value, PAGE)
     if (id !== listVersion || stopped) return
     tasks.value = [...tasks.value, ...got.rows.filter(task => !tasks.value.some(x => x.id === task.id))]
     next.value = got.next
@@ -312,9 +319,10 @@ async function loadAgents() {
     taskAgents.value = Array.isArray(data?.agents) ? data.agents : []
     maxBudget.value = data?.max_budget_usd || 100
     agentsLoaded.value = true
+    agentsError.value = false
   } catch {
     // The agents known before stay; with none, the next refresh asks again.
-    if (!agentsLoaded.value) loadError.value = true
+    agentsError.value = !agentsLoaded.value
   }
 }
 

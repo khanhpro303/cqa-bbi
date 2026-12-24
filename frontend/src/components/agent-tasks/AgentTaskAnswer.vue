@@ -127,10 +127,9 @@ const atCap = computed(() => used.value >= props.maxBudget)
 watch(() => question.value.at, () => {
   reply.value = ''
   note.value = ''
-})
-watch([() => question.value.at, () => props.maxBudget], () => {
   budget.value = Math.min(Math.round((used.value * 2 + 1) * 100) / 100, props.maxBudget)
 }, { immediate: true })
+watch(() => props.maxBudget, most => { budget.value = Math.min(budget.value, most) })
 
 function formatTime(iso: string): string {
   return new Date(iso).toLocaleString(locale.value === 'en' ? 'en-US' : 'vi-VN', { dateStyle: 'short', timeStyle: 'short' })

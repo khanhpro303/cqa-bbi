@@ -304,7 +304,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
@@ -621,8 +621,8 @@ const visibleTabs = computed<Tab[]>(() => [
 ])
 
 // The task being written stays while the person looks at other tabs.
-const taskDraft = reactive(emptyDraft())
-watch(tenantId, () => { Object.assign(taskDraft, emptyDraft()) })
+const taskDraft = ref(emptyDraft())
+watch(tenantId, () => { taskDraft.value = emptyDraft() })
 
 // A task's run opens on the sessions tab.
 function openSession(id: string) {

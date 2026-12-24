@@ -77,9 +77,10 @@ describe('MyAssistants', () => {
     mocks.get.mockImplementation(async (url: string) => ({ data: url === base ? { assistants: list, work } : opts }))
   }
 
+  const select = vi.fn()
   // The panel shows the page's own parts in its slots.
   const page = () => shallowMount(MyAssistants, {
-    global: { ...global, stubs: { AgentTasksPanel: { name: 'AgentTasksPanel', props: AgentTasksPanel.props, emits: ['live'], template: '<div><slot name="agents" /><slot name="agent" /></div>' }, AssistantRail: false, AssistantCard: false } },
+    global: { ...global, stubs: { AgentTasksPanel: { name: 'AgentTasksPanel', props: AgentTasksPanel.props, emits: ['live'], methods: { select, loadAgents: vi.fn() }, template: '<div><slot name="agents" /><slot name="agent" /></div>' }, AssistantRail: false, AssistantCard: false } },
   })
 
   it('shows each assistant with its work, and one with only its own', async () => {
@@ -98,6 +99,14 @@ describe('MyAssistants', () => {
     expect(panel.props('agentId')).toBe('a1')
     expect(wrapper.findComponent(AssistantCard).props()).toMatchObject({ mates: 'Lan', work: { root_id: 'root' } })
     expect(wrapper.find('[data-testid="assistant-work-a1"]').text()).toContain('Tra kho')
+    await wrapper.find('[data-testid="assistant-work-a1"]').trigger('click')
+    expect(select).toHaveBeenCalledWith('root')
+
+    const dialog = wrapper.findComponent(AssistantDialog)
+    await wrapper.find('[data-testid="assistant-edit-a1"]').trigger('click')
+    expect(dialog.props()).toMatchObject({ modelValue: true, assistant: { id: 'a1' } })
+    await wrapper.find('[data-testid="assistant-create"]').trigger('click')
+    expect(dialog.props('assistant')).toBeNull()
     // Again: everyone's.
     await wrapper.find('[data-testid="assistant-a1"]').trigger('click')
     expect(panel.props('agentId')).toBeUndefined()
@@ -145,10 +154,13 @@ describe('MyAssistants', () => {
   it('deletes one after asking', async () => {
     serve([assistant()])
     mocks.del.mockResolvedValue({ data: {} })
-    const wrapper = shallowMount(MyAssistants, { global })
+    const wrapper = page()
     await flushPromises()
     const vm = wrapper.vm as any
-    vm.removing = assistant()
+    await wrapper.find('[data-testid="assistant-a1"]').trigger('click')
+    await wrapper.find('[data-testid="assistant-delete-a1"]').trigger('click')
+    expect(vm.removing.id).toBe('a1')
+    expect(mocks.del).not.toHaveBeenCalled()
     serve([])
     await vm.remove()
     await flushPromises()

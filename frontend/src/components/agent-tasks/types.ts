@@ -101,10 +101,12 @@ export interface TaskDraft {
   goal: string
   expected: string
   budget_usd: number | ''
+  // On its way to the server.
+  sending: boolean
 }
 
 export function emptyDraft(): TaskDraft {
-  return { agent_id: '', title: '', goal: '', expected: '', budget_usd: '' }
+  return { agent_id: '', title: '', goal: '', expected: '', budget_usd: '', sending: false }
 }
 
 export interface TaskLimits {

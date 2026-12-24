@@ -110,7 +110,7 @@ export default {
   at_delete_title: 'Xóa việc này?',
   at_delete_body: 'Xóa cả cây việc, lịch sử và file. Không khôi phục được.',
   at_again_title: 'Thay nội dung đang viết?',
-  at_again_body: 'Ô giao việc có nội dung bạn chưa gửi. Giao lại việc này sẽ thay nội dung đó.',
+  at_again_body: 'Ô giao việc có việc bạn chưa gửi. Giao lại việc này sẽ xóa việc đó khỏi ô.',
   at_cancelled: 'Đã dừng việc.',
   at_deleted: 'Đã xóa việc.',
   at_action_failed: 'Không thực hiện được.',
