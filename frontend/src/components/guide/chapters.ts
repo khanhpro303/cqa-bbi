@@ -92,6 +92,7 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
     weight: () => 80,
     steps: [
       { key: 'users_create', target: 'users-create', query: { tab: 'users' }, when: a => a.manager },
+      { key: 'users_org', target: 'users-org', query: { tab: 'users' }, when: a => a.manager },
       { key: 'users_zalo', target: 'users-zalo', query: { tab: 'whitelist' }, when: a => a.manager },
     ],
   },

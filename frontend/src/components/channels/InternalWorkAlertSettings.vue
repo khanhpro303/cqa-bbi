@@ -30,7 +30,7 @@
         {{ $t('personal_zalo_alert_groups_load_error') }}
       </div>
       <div class="d-flex flex-wrap ga-2">
-        <v-select
+        <UserSelect
           v-model="settings.default_staff_id"
           :items="staffOptions"
           :loading="loadingStaff"
@@ -87,7 +87,7 @@
           class="mt-2"
         />
         <div class="d-flex flex-wrap ga-2 mt-2">
-          <v-select
+          <UserSelect
             v-model="s.staff_id"
             :items="staffOptions"
             :loading="loadingStaff"
@@ -151,6 +151,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
+import UserSelect from '../users/UserSelect.vue'
+import type { UserOption } from '../users/UserListItem.vue'
 import type { Channel } from '../../stores/channels'
 import { MAX_INTERNAL_WORK_STREAMS, type InternalWorkAlertSettings } from './internalWorkAlertSettings'
 import {
@@ -172,7 +174,7 @@ const props = defineProps<{
 const { t } = useI18n()
 const settings = defineModel<InternalWorkAlertSettings>({ required: true })
 const groupOptions = ref<Array<{ title: string; value: string }>>([])
-const staffOptions = ref<Array<{ title: string; value: string }>>([])
+const staffOptions = ref<UserOption[]>([])
 const loadingGroups = ref(true)
 const loadingStaff = ref(true)
 const groupLoadError = ref(false)

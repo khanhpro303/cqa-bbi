@@ -45,6 +45,67 @@ func GetManagedInternalWorkStaff(c *gin.Context) {
 	}{profile, departments})
 }
 
+type managedWorkStaffRow struct {
+	UserID string `json:"user_id"`
+	managedWorkStaffProfile
+}
+
+// ListManagedInternalWorkStaff returns the settings of every member at once,
+// for the chart on the Users page. It only reads.
+func ListManagedInternalWorkStaff(c *gin.Context) {
+	conn := db.DB.WithContext(c.Request.Context())
+	tenantID := middleware.GetTenantID(c)
+	staff, err := listManagedStaffProfiles(conn, tenantID)
+	if err != nil {
+		writeManagedWorkStaffError(c, err)
+		return
+	}
+	departments, err := drivekb.Departments(c.Request.Context(), conn, tenantID)
+	if err != nil {
+		log.Printf("[staff] tenant=%s departments: %v", tenantID, err)
+	}
+	c.JSON(http.StatusOK, gin.H{"staff": staff, "departments": departments})
+}
+
+// listManagedStaffProfiles has one row per current member. Whoever has left
+// is not in it, neither as a manager nor as an assignee.
+func listManagedStaffProfiles(tx *gorm.DB, tenantID string) ([]managedWorkStaffRow, error) {
+	var members []string
+	if err := tx.Model(&models.UserTenant{}).Where("tenant_id = ?", tenantID).Order("user_id").Pluck("user_id", &members).Error; err != nil {
+		return nil, err
+	}
+	var profiles []models.InternalWorkStaffProfile
+	if err := tx.Where("tenant_id = ?", tenantID).Find(&profiles).Error; err != nil {
+		return nil, err
+	}
+	var grants []models.InternalWorkAssignmentGrant
+	if err := tx.Where("tenant_id = ?", tenantID).Order("assignee_user_id").Find(&grants).Error; err != nil {
+		return nil, err
+	}
+	staff := make([]managedWorkStaffRow, len(members))
+	rows := make(map[string]*managedWorkStaffRow, len(members))
+	for i, id := range members {
+		staff[i] = managedWorkStaffRow{UserID: id, managedWorkStaffProfile: managedWorkStaffProfile{AssigneeUserIDs: []string{}}}
+		rows[id] = &staff[i]
+	}
+	for _, saved := range profiles {
+		row := rows[saved.UserID]
+		if row == nil {
+			continue
+		}
+		row.JobTitle, row.Department = saved.JobTitle, saved.Department
+		if rows[saved.ManagerUserID] != nil {
+			row.ManagerUserID = saved.ManagerUserID
+		}
+	}
+	for _, grant := range grants {
+		if row := rows[grant.GrantorUserID]; row != nil && rows[grant.AssigneeUserID] != nil {
+			row.AssigneeUserIDs = append(row.AssigneeUserIDs, grant.AssigneeUserID)
+		}
+	}
+	return staff, nil
+}
+
 func SaveManagedInternalWorkStaff(c *gin.Context) {
 	var profile managedWorkStaffProfile
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)

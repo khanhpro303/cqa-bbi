@@ -10,11 +10,24 @@
 
 Vào **Người dùng** → **Thêm người dùng** để nhập tên, email, mật khẩu và vai trò. Để chỉnh tài khoản đang có, bấm biểu tượng **Phân quyền** trên dòng người dùng.
 
+Bảng quyền chia theo nhóm việc. Mỗi mục có ba mức **Không**, **Xem**, **Sửa**; chân bảng cho biết đã đổi bao nhiêu mục trước khi bấm **Lưu**.
+
 - **Xem** cho phép mở tính năng và đọc dữ liệu trong phạm vi được cấp.
 - **Sửa** bao gồm quyền Xem. Các thao tác yêu cầu Owner hoặc Admin vẫn kiểm tra vai trò.
 - Mẫu công việc của Member điền các quyền vận hành. Owner chọn quyền AI cho từng người.
 - Quyền **Trợ lý cá nhân** (trang [Trợ lý của tôi](./my-assistants.md)) mặc định tắt và không nằm trong mẫu nào. Cấp cho từng người.
 - Khi đổi vai trò, quyền AI của vai trò trước được thu hồi. Owner có thể cấp lại quyền sau khi đổi.
+
+## Phòng ban và cấp giao việc
+
+Owner và Admin đổi cách xem ngay trên danh sách **Người dùng hệ thống**:
+
+- **Cấp giao việc**: sơ đồ ai quản lý trực tiếp ai. Người chưa có quản lý và chưa quản lý ai nằm ở cuối sơ đồ.
+- **Phòng ban**: mọi người xếp theo bộ phận.
+
+Bấm vào một người để xem họ giao được việc cho ai: đường liền là cấp dưới trực tiếp, đường chấm là người được thêm riêng. Trên máy tính, kéo một người thả lên quản lý hoặc phòng ban mới, đọc câu mô tả ở chân sơ đồ rồi bấm **Lưu**. Chưa bấm **Lưu** thì chưa có gì thay đổi. Nút **Cấu hình giao việc** trên từng người sửa được chức vụ, bộ phận, quản lý trực tiếp và người được giao thêm.
+
+**Bộ phận** cũng quyết định tài liệu Drive mà nhân viên được đọc, xem [Tài liệu từ Google Drive](./drive-knowledge.md).
 
 ## Các quyền AI do Owner cấp
 

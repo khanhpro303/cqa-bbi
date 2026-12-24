@@ -9,12 +9,22 @@
     density="compact"
     :data-testid="testId"
     @update:model-value="select"
-  />
+  >
+    <template v-if="chosenStaff" #prepend-inner>
+      <IdentityAvatar :name="chosenStaff.name" :src="chosenStaff.avatar" size="24" class="mr-1" />
+    </template>
+    <template #item="{ props: row, item }">
+      <UserListItem v-if="item.staff" v-bind="row" :user="item.staff" />
+      <v-list-item v-else v-bind="row" />
+    </template>
+  </v-select>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import IdentityAvatar from './IdentityAvatar.vue'
+import UserListItem, { type UserOption } from '../users/UserListItem.vue'
 import {
   zaloRecipientFromValue,
   zaloRecipientValue,
@@ -28,7 +38,7 @@ interface RecipientOption {
 
 const props = defineProps<{
   groupOptions: RecipientOption[]
-  staffOptions: RecipientOption[]
+  staffOptions: UserOption[]
   loading?: boolean
   loadFailed?: boolean
   labelKey: string
@@ -44,8 +54,15 @@ const hint = computed(() => {
   return props.hintKey ? t(props.hintKey) : undefined
 })
 
-const items = computed(() => {
-  const options = [
+const chosenStaff = computed(() => props.staffOptions.find((option) => `staff:${option.value}` === selected.value))
+
+interface RecipientItem extends RecipientOption {
+  staff?: UserOption
+  props?: { disabled: boolean }
+}
+
+const items = computed<RecipientItem[]>(() => {
+  const options: RecipientItem[] = [
     { title: t('zalo_event_recipient_inherit'), value: 'inherit' },
     { title: t('zalo_event_recipient_none'), value: 'none' },
     ...props.groupOptions.map((option) => ({
@@ -55,6 +72,7 @@ const items = computed(() => {
     ...props.staffOptions.map((option) => ({
       title: t('zalo_event_recipient_staff', { name: option.title }),
       value: `staff:${option.value}`,
+      staff: option,
     })),
   ]
   if (options.some((option) => option.value === selected.value)) return options

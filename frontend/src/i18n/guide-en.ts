@@ -66,6 +66,8 @@ export default {
   guide_knowledge_try_text: 'Type a question to see how the bot answers. This is a test session, customers never see it.',
   guide_users_create_title: 'Add people to the app',
   guide_users_create_text: 'Create an account and pick a permission preset for the job. People only see what they were given.',
+  guide_users_org_title: 'Who assigns work to whom',
+  guide_users_org_text: 'See everyone by who assigns their work, or by department. Drag a person onto their manager, check the change, then save.',
   guide_users_zalo_title: 'Link staff on Zalo OA',
   guide_users_zalo_text: 'Add your staff to this list so the bot on Zalo OA knows who works here.',
   guide_cases_title: 'Customer complaints',

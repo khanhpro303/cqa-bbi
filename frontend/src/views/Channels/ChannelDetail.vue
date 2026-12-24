@@ -244,7 +244,7 @@
             </p>
             <div v-for="(owner, index) in accountOwnerDrafts" :key="`owner-${index}`" class="owner-row">
               <v-text-field v-model="owner.account_external_id" :readonly="!canEditOwners || savingAccountOwners" :label="$t('channel_zalo_account_id')" density="compact" :hint="$t('channel_zalo_account_id_hint')" persistent-hint />
-              <v-select v-model="owner.user_id" :readonly="!canEditOwners || savingAccountOwners" :items="tenantUserOptions" :label="$t('channel_assigned_user')" density="compact" />
+              <UserSelect v-model="owner.user_id" :readonly="!canEditOwners || savingAccountOwners" :items="tenantUserOptions" :label="$t('channel_assigned_user')" density="compact" />
               <v-btn v-if="canEditOwners" :disabled="savingAccountOwners" icon="mdi-delete-outline" :aria-label="$t('delete')" size="small" variant="text" color="error" @click="removeAccountOwner(index)" />
             </div>
             <div v-if="!accountOwnerDrafts.length" class="text-body-2 text-grey mb-3">
@@ -404,6 +404,8 @@ import IdentityAvatar from '../../components/channels/IdentityAvatar.vue'
 import { channelTypeLabel } from '../../utils/channel'
 import ChannelEditDialog from '../../components/channels/ChannelEditDialog.vue'
 import PersonalZaloIdentityLinks from '../../components/channels/PersonalZaloIdentityLinks.vue'
+import UserSelect from '../../components/users/UserSelect.vue'
+import { buildSystemUserOptions } from '../../components/chat-memory/labels'
 import PersonalZaloApprovals from '../../components/channels/PersonalZaloApprovals.vue'
 import PersonalZaloSalesAssignmentSettings from '../../components/channels/PersonalZaloSalesAssignmentSettings.vue'
 import { readPersonalZaloBotSettings } from '../../components/channels/personalZaloBotSettings'
@@ -422,10 +424,7 @@ const channel = computed(() => {
   const current = channelStore.currentChannel
   return current?.id === channelId.value && current.tenant_id === tenantId.value ? current : null
 })
-const tenantUserOptions = computed(() => userStore.users.map((user) => ({
-  title: user.name ? `${user.name} (${user.email})` : user.email,
-  value: user.user_id,
-})))
+const tenantUserOptions = computed(() => buildSystemUserOptions(userStore.users))
 const isPersonalZalo = computed(() => channel.value?.channel_type === 'personal_zalo_import')
 const metadata = computed(() => {
   try { return JSON.parse(channel.value?.metadata || '{}') } catch { return {} }

@@ -11,6 +11,7 @@ import agentMemory from './agent-memory-vi'
 import artifacts from './artifacts-vi'
 import guide from './guide-vi'
 import knowledgeDrive from './knowledge-drive-vi'
+import usersOrg from './users-org-vi'
 import googleAccount from './google-account-vi'
 import groupBots from './group-bots-vi'
 
@@ -27,6 +28,7 @@ export default {
   ...artifacts,
   ...guide,
   ...knowledgeDrive,
+  ...usersOrg,
   ...googleAccount,
   ...groupBots,
   qualityInsight,

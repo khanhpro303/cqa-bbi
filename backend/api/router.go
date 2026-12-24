@@ -738,6 +738,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			workBoardLists.PUT("/order", middleware.RateLimit(60), handlers.ReorderInternalWorkBoardLists)
 			workBoardLists.PATCH("/:listId", middleware.RateLimit(60), handlers.UpdateInternalWorkBoardList)
 			workBoardLists.DELETE("/:listId", middleware.RateLimit(30), handlers.DeleteInternalWorkBoardList)
+			managedWork.GET("/staff", middleware.RequireRole("owner", "admin"), handlers.ListManagedInternalWorkStaff)
 			managedWork.GET("/staff/:userId", middleware.RequireRole("owner", "admin"), handlers.GetManagedInternalWorkStaff)
 			managedWork.PUT("/staff/:userId", middleware.RequireRole("owner", "admin"), handlers.SaveManagedInternalWorkStaff)
 			tenant.GET("/chatbot/health", middleware.RequirePermission(models.PermAIEngines, "r"), handlers.GetChatbotHealth)

@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -255,10 +256,23 @@ func SalesMissionOptions(c *gin.Context) {
 		ID    string `json:"id"`
 		Name  string `json:"name"`
 		Email string `json:"email"`
+		// Avatar is looked up after the query; the picker falls back to initials.
+		Avatar string `gorm:"-" json:"avatar,omitempty"`
 	}
 	db.DB.WithContext(ctx).Table("users").Select("users.id, users.name, users.email").
 		Joins("JOIN user_tenants ON user_tenants.user_id = users.id").
 		Where("user_tenants.tenant_id = ?", tenantID).Order("users.name, users.email").Limit(500).Scan(&owners)
+	ownerIDs := make([]string, len(owners))
+	for i, owner := range owners {
+		ownerIDs[i] = owner.ID
+	}
+	avatars, err := db.UserAvatars(db.DB.WithContext(ctx), tenantID, ownerIDs...)
+	if err != nil {
+		log.Printf("sales mission options: tenant=%s: load avatars: %v", tenantID, err)
+	}
+	for i := range owners {
+		owners[i].Avatar = avatars[owners[i].ID]
+	}
 	var chans []models.Channel
 	db.DB.WithContext(ctx).Select("id", "name", "channel_type").
 		Where("tenant_id = ? AND is_active = ? AND channel_type IN ?", tenantID, true, []string{"zalo_oa", "personal_zalo_import"}).

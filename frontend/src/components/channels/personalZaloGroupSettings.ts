@@ -57,6 +57,7 @@ export interface PersonalZaloHandoverStaff {
   channel_id?: unknown
   zalo_user_id?: unknown
   name?: unknown
+  avatar?: unknown
   status?: unknown
   channel?: {
     channel_type?: unknown
@@ -166,6 +167,9 @@ export function personalZaloHandoverStaffOptions(
       title: [member.name || member.zalo_user_id, member.zalo_user_id, showChannel && member.channel?.name]
         .filter(Boolean).map(String).join(' · '),
       value: String(member.id),
+      name: String(member.name || member.zalo_user_id),
+      avatar: typeof member.avatar === 'string' ? member.avatar : '',
+      detail: [member.zalo_user_id, showChannel && member.channel?.name].filter(Boolean).map(String).join(' · '),
     }))
 }
 
