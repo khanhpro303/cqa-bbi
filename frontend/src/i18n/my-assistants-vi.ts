@@ -35,7 +35,7 @@ export default {
   ma_model: 'Model và chi phí',
   ma_no_provider: 'Công ty chưa có nhà cung cấp AI nào dùng được. Hãy nhờ quản trị viên thêm khóa trong Cài đặt.',
   ma_field_budget: 'Chi phí tối đa một việc (USD)',
-  ma_field_budget_hint: 'Để 0 là dùng mức chung {usd} USD. Cao nhất {max} USD. Kiểm tra trước mỗi lượt chạy: hết mức này thì trợ lý dừng và hỏi bạn.',
+  ma_field_budget_hint: 'Để 0 là dùng mức chung {usd} USD. Cao nhất {max} USD. Kiểm tra trước mỗi lần gọi AI: hết mức này thì trợ lý dừng và hỏi bạn, có thể lố khoảng một lần gọi.',
   ma_budget_over: 'Cao nhất là {max} USD.',
   ma_team: 'Làm việc cùng trợ lý khác',
   ma_team_hint: 'Muốn có một trợ lý điều phối thì cho trợ lý đó giao việc cho các trợ lý còn lại.',
