@@ -269,7 +269,7 @@ describe('AI provider brand logos', () => {
       global: {
         plugins: [pinia],
         mocks: { $t: (key: string) => key },
-        stubs: { ...commonStubs, FacebookAccountManager: PassThrough },
+        stubs: { ...commonStubs, LinkedAccountManager: PassThrough },
       },
     })
     await flushPromises()

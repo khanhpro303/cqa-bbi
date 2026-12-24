@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount, type VueWrapper } from '@vue/test-utils'
-import FacebookAccountManager from '../components/FacebookAccountManager.vue'
+import LinkedAccountManager from '../components/LinkedAccountManager.vue'
+import vi_ from '../i18n/vi'
+import googleVi from '../i18n/google-account-vi'
+import googleEn from '../i18n/google-account-en'
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(), delete: vi.fn(), replace: vi.fn(),
@@ -12,9 +15,9 @@ vi.mock('vue-router', () => ({ useRoute: () => mocks.route, useRouter: () => ({ 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
 let wrapper: VueWrapper
-function mountManager(active = true, showUnavailable = false) {
-  wrapper = shallowMount(FacebookAccountManager, {
-    props: { active, showUnavailable },
+function mountManager(active = true, showUnavailable = false, provider: 'facebook' | 'google' = 'facebook') {
+  wrapper = shallowMount(LinkedAccountManager, {
+    props: { provider, active, showUnavailable },
     global: {
       stubs: Object.fromEntries([
         'VAlert', 'VBtn', 'VIcon', 'VSpacer', 'VChip', 'VTextField', 'VSnackbar',
@@ -32,7 +35,7 @@ async function clickLink() {
   await flushPromises()
 }
 
-describe('FacebookAccountManager redirect linking', () => {
+describe('LinkedAccountManager redirect linking', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
     mocks.get.mockReset().mockResolvedValue({ data: { enabled: true, linked: false } })
@@ -160,5 +163,30 @@ describe('FacebookAccountManager redirect linking', () => {
     await flushPromises()
     expect(wrapper.text()).toContain(message)
     expect(wrapper.text()).not.toContain('facebook_link_success')
+  })
+
+  it('links Google through its own address and shows the linked email', async () => {
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+    mocks.post.mockResolvedValue({ data: { redirect_url: 'https://accounts.google.com/o/oauth2/v2/auth' } })
+    mountManager(true, false, 'google')
+    await flushPromises()
+    expect(mocks.get).toHaveBeenCalledExactlyOnceWith('/profile/google', { timeout: 15000 })
+    await clickLink()
+    expect(mocks.post).toHaveBeenCalledWith('/profile/google/link/start', expect.anything(), expect.anything())
+    expect(assign).toHaveBeenCalledOnce()
+    wrapper.unmount()
+
+    mocks.route.query = { google_link: 'success' }
+    mocks.get.mockResolvedValue({ data: { enabled: true, linked: true, google_name: 'lan@gmail.com' } })
+    mountManager(true, false, 'google')
+    await flushPromises()
+    expect(wrapper.text()).toContain('google_link_success')
+    expect(wrapper.text()).toContain('lan@gmail.com')
+  })
+
+  it('has every Google string in both languages', () => {
+    expect(Object.keys(googleEn)).toEqual(Object.keys(googleVi))
+    const facebook = Object.keys(vi_).filter(key => /^facebook_(link|unlink|account|linked|not_linked)/.test(key))
+    expect(Object.keys(googleVi)).toEqual(expect.arrayContaining(facebook.map(key => key.replace('facebook_', 'google_'))))
   })
 })

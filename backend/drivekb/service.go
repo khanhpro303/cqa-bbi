@@ -6,13 +6,15 @@
 // Work is split so that a large Drive never floods the app:
 //
 //   - every hour a light check asks Google what changed since the last
-//     bookmark and reads the tags of the changed notes;
+//     bookmark (or, with the Google guard on, lists the whole folder) and
+//     reads the tags of the changed notes;
 //   - at night (or on request) the changed notes that someone may read are
 //     downloaded, split and embedded, one at a time and for a limited time.
 //
 // Access comes from the note itself: a "quyen/..." tag, which an admin maps
 // to departments, to all staff or to customers (models.KnowledgeAccessTag).
-// Anything unclear is readable by nobody.
+// Anything unclear is readable by nobody. An admin can add a second check,
+// whom the note is shared with on Google Drive (Rules, sharing.go).
 package drivekb
 
 import (
@@ -241,13 +243,18 @@ func (s *Service) keepLease(ctx context.Context, cancel context.CancelFunc, tena
 	}
 }
 
-// sync checks Google when a check is due, then loads content when allowed.
-func (s *Service) sync(ctx context.Context, src *models.DriveKnowledgeSource) error {
+// sourceClient opens the stored key file of a source.
+func (s *Service) sourceClient(src models.DriveKnowledgeSource) (*driveClient, error) {
 	credentials, err := pkg.Decrypt(src.CredentialsEncrypted, s.encryptionKey)
 	if err != nil {
-		return coded(ErrCredentials, errors.New("stored key file cannot be decrypted"))
+		return nil, coded(ErrCredentials, errors.New("stored key file cannot be decrypted"))
 	}
-	client, err := s.newClient(credentials)
+	return s.newClient(credentials)
+}
+
+// sync checks Google when a check is due, then loads content when allowed.
+func (s *Service) sync(ctx context.Context, src *models.DriveKnowledgeSource) error {
+	client, err := s.sourceClient(*src)
 	if err != nil {
 		return err
 	}

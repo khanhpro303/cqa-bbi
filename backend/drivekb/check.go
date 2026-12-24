@@ -25,6 +25,8 @@ type entry struct {
 	driveFile
 	parent string
 	path   string
+	// readers is set only by a listing that asked for the sharing.
+	readers *models.KnowledgeTagList
 }
 
 // check brings the ledger up to date: which notes exist, and their tags.
@@ -33,7 +35,9 @@ func (s *Service) check(ctx context.Context, src *models.DriveKnowledgeSource, c
 	// The start counts as the time of the check, so that a request made
 	// while it runs is not taken for answered.
 	started := s.now()
-	complete := src.PageToken == "" || s.reconcileDue(*src)
+	// Google does not say reliably which notes a changed sharing touches, so
+	// the guard lists the folder every time.
+	complete := src.PageToken == "" || s.reconcileDue(*src) || src.GoogleGuard
 	if !complete {
 		var err error
 		complete, err = s.applyChanges(ctx, src, client)
@@ -87,7 +91,7 @@ func (s *Service) applyListing(ctx context.Context, src *models.DriveKnowledgeSo
 	if err != nil {
 		return err
 	}
-	entries, err := walk(ctx, client, src.FolderID)
+	entries, err := walk(ctx, client, src.FolderID, src.GoogleGuard, s.now())
 	if err != nil {
 		return err
 	}
@@ -108,7 +112,7 @@ func (s *Service) applyListing(ctx context.Context, src *models.DriveKnowledgeSo
 	}
 	name := truncateRunes(root.Name, 255)
 	err = s.guarded(ctx, *src, func(tx *gorm.DB) error {
-		if err := saveEntries(tx, src.TenantID, ledger, entries, now); err != nil {
+		if err := saveEntries(tx, *src, ledger, entries, now); err != nil {
 			return err
 		}
 		if err := markMissing(tx, src.TenantID, missing, now); err != nil {
@@ -125,12 +129,13 @@ func (s *Service) applyListing(ctx context.Context, src *models.DriveKnowledgeSo
 	return nil
 }
 
-// walk lists the folder level by level and keeps folders and notes.
-func walk(ctx context.Context, client *driveClient, rootID string) ([]entry, error) {
+// walk lists the folder level by level and keeps folders and notes, on request
+// with whom the notes are shared.
+func walk(ctx context.Context, client *driveClient, rootID string, sharing bool, now time.Time) ([]entry, error) {
 	paths := map[string]string{rootID: ""}
 	var out []entry
 	for level := []string{rootID}; len(level) > 0; {
-		files, err := client.children(ctx, level)
+		files, err := client.children(ctx, level, sharing)
 		if err != nil {
 			return nil, err
 		}
@@ -145,10 +150,13 @@ func walk(ctx context.Context, client *driveClient, rootID string) ([]entry, err
 			}
 			path := joinPath(paths[parent], f.Name)
 			paths[f.ID] = path
-			out = append(out, entry{driveFile: f, parent: parent, path: path})
+			found := entry{driveFile: f, parent: parent, path: path}
 			if f.isFolder() {
 				level = append(level, f.ID)
+			} else if sharing {
+				found.readers = googleReaders(f.Permissions, now)
 			}
+			out = append(out, found)
 		}
 	}
 	return out, nil
@@ -236,7 +244,7 @@ func (s *Service) applyChanges(ctx context.Context, src *models.DriveKnowledgeSo
 	}
 	now := s.now()
 	err = s.guarded(ctx, *src, func(tx *gorm.DB) error {
-		if err := saveEntries(tx, src.TenantID, ledger, entries, now); err != nil {
+		if err := saveEntries(tx, *src, ledger, entries, now); err != nil {
 			return err
 		}
 		if err := markMissing(tx, src.TenantID, gone, now); err != nil {
@@ -264,19 +272,26 @@ func loadLedger(ctx context.Context, tenantID string) (map[string]models.DriveKn
 
 // saveEntries writes only what differs from the ledger. A changed checksum
 // hides the note until its tags are read again (CanRead).
-func saveEntries(tx *gorm.DB, tenantID string, ledger map[string]models.DriveKnowledgeFile, entries []entry, now time.Time) error {
+func saveEntries(tx *gorm.DB, src models.DriveKnowledgeSource, ledger map[string]models.DriveKnowledgeFile, entries []entry, now time.Time) error {
 	var added []models.DriveKnowledgeFile
 	for _, e := range entries {
 		name := truncateRunes(e.Name, 512)
 		old, exists := ledger[e.ID]
 		if !exists {
 			added = append(added, models.DriveKnowledgeFile{
-				TenantID: tenantID, FileID: e.ID, ParentID: e.parent, IsFolder: e.isFolder(), Name: name, Path: e.path,
+				TenantID: src.TenantID, FileID: e.ID, ParentID: e.parent, IsFolder: e.isFolder(), Name: name, Path: e.path,
 				SizeBytes: e.sizeBytes(), MD5: e.MD5, ModifiedAt: orNow(e.ModifiedTime, now),
+				GoogleReaders: e.readers,
 			})
 			continue
 		}
-		if old.RemovedAt == nil && old.ParentID == e.parent && old.Name == name && old.Path == e.path && old.MD5 == e.MD5 &&
+		readers := e.readers
+		if old.LoadedMD5 != "" && old.LoadedMD5 != e.MD5 {
+			// As with tags, whoever is added now must not read the old text.
+			readers = narrowReaders(old.GoogleReaders, readers)
+		}
+		sameReaders := !src.GoogleGuard || equalReaders(old.GoogleReaders, readers)
+		if sameReaders && old.RemovedAt == nil && old.ParentID == e.parent && old.Name == name && old.Path == e.path && old.MD5 == e.MD5 &&
 			old.SizeBytes == e.sizeBytes() && old.ModifiedAt.Equal(e.ModifiedTime) {
 			continue
 		}
@@ -284,13 +299,16 @@ func saveEntries(tx *gorm.DB, tenantID string, ledger map[string]models.DriveKno
 			"parent_id": e.parent, "name": name, "path": e.path, "size_bytes": e.sizeBytes(), "md5": e.MD5,
 			"modified_at": orNow(e.ModifiedTime, now), "removed_at": nil,
 		}
+		if !sameReaders {
+			values["google_readers"] = readers
+		}
 		if old.Name != name {
 			values["index_key"] = "" // the name is part of what is searched
 		}
 		if old.MD5 != e.MD5 {
 			values["error"], values["retry_at"], values["retry_count"] = "", nil, 0
 		}
-		if err := tx.Model(&models.DriveKnowledgeFile{}).Where("tenant_id = ? AND file_id = ?", tenantID, e.ID).
+		if err := tx.Model(&models.DriveKnowledgeFile{}).Where("tenant_id = ? AND file_id = ?", src.TenantID, e.ID).
 			Updates(values).Error; err != nil {
 			return err
 		}
@@ -360,7 +378,7 @@ func fetchTags(ctx context.Context, client *driveClient, f models.DriveKnowledge
 	version := checksum(data)
 	if f.SizeBytes > int64(len(data)) {
 		// Only a part was read: ask which version it came from.
-		current, err := client.file(ctx, f.FileID)
+		current, err := client.file(ctx, f.FileID, fileFields)
 		if err != nil {
 			return noteTags{}, err
 		}

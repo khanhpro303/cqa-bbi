@@ -1,0 +1,30 @@
+// Strings for signing in with Google and linking a Google account. The keys
+// after "google_" match those of Facebook: Login.vue and LinkedAccountManager.vue
+// build them from the name of the provider.
+export default {
+  continue_with_google: 'Tiếp tục với Google',
+  google_login_failed: 'Không thể đăng nhập bằng Google. Vui lòng thử lại.',
+  google_signin_session_expired: 'Phiên đăng nhập Google đã hết hạn hoặc không hợp lệ. Vui lòng bấm Tiếp tục với Google để bắt đầu lại.',
+  google_signin_cancelled: 'Bạn đã hủy đăng nhập Google. Có thể thử lại.',
+  google_login_not_configured: 'Đăng nhập Google chưa được cấu hình. Hãy liên hệ quản trị viên hệ thống.',
+  google_service_unavailable: 'Google tạm thời không phản hồi. Vui lòng thử lại sau.',
+  google_account_not_linked: 'Tài khoản Google này chưa được liên kết. Hãy đăng nhập bằng email rồi liên kết Google trong Hồ sơ.',
+  google_account: 'Tài khoản Google',
+  google_linked: 'Đã liên kết',
+  google_not_linked: 'Chưa liên kết',
+  google_link_description: 'Liên kết Google một lần để đăng nhập bằng Google ở các lần sau.',
+  google_link_action: 'Liên kết Google',
+  google_unlink_action: 'Hủy liên kết Google',
+  google_link_success: 'Đã liên kết tài khoản Google',
+  google_link_failed: 'Không thể liên kết Google. Vui lòng thử lại.',
+  google_link_redirecting: 'Đang chuyển sang Google để xác nhận. Bạn sẽ quay lại CQA sau khi hoàn tất.',
+  google_link_cancelled: 'Bạn đã hủy xác nhận trên Google. Có thể thử liên kết lại.',
+  google_link_session_expired: 'Phiên liên kết đã hết hạn hoặc không hợp lệ. Vui lòng bắt đầu lại từ CQA.',
+  google_link_start_timeout: 'CQA chưa phản hồi yêu cầu liên kết. Vui lòng thử lại.',
+  google_link_status_failed: 'Không tải được trạng thái liên kết Google. Vui lòng thử lại.',
+  google_unlink_success: 'Đã hủy liên kết tài khoản Google',
+  google_unlink_failed: 'Không thể hủy liên kết Google. Vui lòng thử lại.',
+  google_unlink_confirm: 'Hủy liên kết Google khỏi tài khoản này?',
+  google_account_already_linked: 'Một trong hai tài khoản đã có liên kết Google khác. Hãy hủy liên kết trước.',
+  linked_account_locked: 'Bạn đã nhập sai mật khẩu nhiều lần. Vui lòng thử lại sau 15 phút.',
+}

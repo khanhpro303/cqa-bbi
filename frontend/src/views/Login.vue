@@ -21,19 +21,24 @@
         required
         class="mb-4"
       />
-      <v-btn type="submit" color="primary" block size="large" :loading="loading" :disabled="facebookLoading">
+      <v-btn type="submit" color="primary" block size="large" :loading="loading" :disabled="!!providerLoading">
         {{ $t('login') }}
       </v-btn>
     </v-form>
 
-    <template v-if="facebookEnabled">
+    <template v-if="enabled.google || enabled.facebook">
       <div class="d-flex align-center my-5">
         <v-divider />
         <span class="text-caption text-medium-emphasis mx-3">{{ $t('or') }}</span>
         <v-divider />
       </div>
-      <v-btn color="#1877F2" block size="large" prepend-icon="mdi-facebook"
-        :loading="facebookLoading" :disabled="loading" @click="startFacebookLogin">
+      <v-btn v-if="enabled.google" variant="outlined" block size="large" prepend-icon="mdi-google" data-testid="login-google"
+        :loading="providerLoading === 'google'" :disabled="loading || !!providerLoading" @click="startProviderLogin('google')">
+        {{ $t('continue_with_google') }}
+      </v-btn>
+      <v-btn v-if="enabled.facebook" color="#1877F2" block size="large" prepend-icon="mdi-facebook" data-testid="login-facebook"
+        :class="{ 'mt-3': enabled.google }"
+        :loading="providerLoading === 'facebook'" :disabled="loading || !!providerLoading" @click="startProviderLogin('facebook')">
         {{ $t('continue_with_facebook') }}
       </v-btn>
     </template>
@@ -41,12 +46,13 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import { takeReturnTarget } from '../utils/internal-work-return'
+import { providerRedirect, type Provider } from '../utils/provider-redirect'
 
 const router = useRouter()
 const route = useRoute()
@@ -58,77 +64,76 @@ const password = ref('')
 const showPass = ref(false)
 const loading = ref(false)
 const errorMsg = ref('')
-const facebookEnabled = ref(false)
-const facebookLoading = ref(false)
+const providers: Provider[] = ['google', 'facebook']
+const enabled = reactive<Record<Provider, boolean>>({ google: false, facebook: false })
+const providerLoading = ref<Provider | null>(null)
 const startController = new AbortController()
 
 onMounted(async () => {
-  const result = route.query.facebook_login
-  if (typeof result === 'string') {
-    const { facebook_login: _, ...query } = route.query
+  const returned = providers.find((provider) => typeof route.query[`${provider}_login`] === 'string')
+  if (returned) {
+    const { [`${returned}_login`]: result, ...query } = route.query
     await router.replace({ path: '/login', query, hash: route.hash })
     if (result === 'success') {
-      facebookLoading.value = true
+      providerLoading.value = returned
       try {
-        await authStore.completeFacebookRedirect()
+        await authStore.completeProviderRedirect()
         await router.replace(takeReturnTarget() || '/')
         return
       } catch (error) {
-        setFacebookError(error)
+        setProviderError(returned, error)
       } finally {
-        facebookLoading.value = false
+        providerLoading.value = null
       }
     } else {
-      setFacebookError({ response: { data: { error: result } } })
+      setProviderError(returned, { response: { data: { error: result } } })
     }
   }
-  try {
-    const { data } = await api.get('/auth/facebook/config', { timeout: 15000, signal: startController.signal })
-    facebookEnabled.value = !!data.enabled
-  } catch {
-    // Email/password sign-in remains available if the provider configuration cannot load.
-  }
+  await Promise.all(providers.map(async (provider) => {
+    try {
+      const { data } = await api.get(`/auth/${provider}/config`, { timeout: 15000, signal: startController.signal })
+      enabled[provider] = !!data.enabled
+    } catch {
+      // Email/password sign-in remains available if the provider configuration cannot load.
+    }
+  }))
 })
 
 onUnmounted(() => startController.abort())
 
-async function startFacebookLogin() {
-  if (!facebookEnabled.value || loading.value || facebookLoading.value) return
-  facebookLoading.value = true
+async function startProviderLogin(provider: Provider) {
+  if (!enabled[provider] || loading.value || providerLoading.value) return
+  providerLoading.value = provider
   errorMsg.value = ''
   try {
-    const { data } = await api.post('/auth/facebook/start', {}, { timeout: 15000, signal: startController.signal })
-    const url = new URL(data.redirect_url)
-    if (url.protocol !== 'https:' || url.hostname !== 'www.facebook.com' || url.port || url.username || url.password) {
-      throw new Error('invalid_facebook_redirect')
-    }
-    window.location.assign(url.href)
+    const { data } = await api.post(`/auth/${provider}/start`, {}, { timeout: 15000, signal: startController.signal })
+    window.location.assign(providerRedirect(provider, data.redirect_url))
   } catch (error: any) {
     if (startController.signal.aborted) return
-    setFacebookError(error)
-    facebookLoading.value = false
+    setProviderError(provider, error)
+    providerLoading.value = null
   }
 }
 
-function setFacebookError(error: any) {
+function setProviderError(provider: Provider, error: any) {
   const code = error?.response?.data?.error
-  if (code === 'facebook_account_not_linked') {
-    errorMsg.value = t('facebook_account_not_linked')
+  if (code === `${provider}_account_not_linked`) {
+    errorMsg.value = t(`${provider}_account_not_linked`)
   } else if (['invalid_state', 'session_expired', 'browser_mismatch'].includes(code)) {
-    errorMsg.value = t('facebook_signin_session_expired')
+    errorMsg.value = t(`${provider}_signin_session_expired`)
   } else if (code === 'oauth_denied') {
-    errorMsg.value = t('facebook_signin_cancelled')
-  } else if (code === 'facebook_login_not_configured') {
-    errorMsg.value = t('facebook_login_not_configured')
-  } else if (code === 'facebook_service_unavailable') {
-    errorMsg.value = t('facebook_service_unavailable')
+    errorMsg.value = t(`${provider}_signin_cancelled`)
+  } else if (code === `${provider}_login_not_configured`) {
+    errorMsg.value = t(`${provider}_login_not_configured`)
+  } else if (code === `${provider}_service_unavailable`) {
+    errorMsg.value = t(`${provider}_service_unavailable`)
   } else {
-    errorMsg.value = t('facebook_login_failed')
+    errorMsg.value = t(`${provider}_login_failed`)
   }
 }
 
 async function handleLogin() {
-  if (facebookLoading.value) return
+  if (providerLoading.value) return
   loading.value = true
   errorMsg.value = ''
   try {

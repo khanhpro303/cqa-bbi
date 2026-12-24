@@ -31,7 +31,8 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 	}
 
 	r := gin.New()
-	r.Use(gin.Logger())
+	// Google returns a one-time code in this address. The handler logs failures.
+	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{SkipPaths: []string{"/api/v1/auth/google/callback"}}))
 	r.Use(gin.Recovery())
 	r.Use(staticCacheHeaders())
 
@@ -141,6 +142,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 	facebookAccountOAuth := handlers.NewFacebookAccountOAuthHandler(facebookAuth)
 	facebookLoginOAuth := handlers.NewFacebookLoginOAuthHandler(facebookAuth, facebookAccountOAuth)
 	facebookPageOAuth := handlers.NewFacebookPageOAuthHandler(cfg)
+	googleAuth := handlers.NewGoogleAuthHandler(cfg)
 	{
 		// Version check (public, no auth required)
 		api.GET("/version/check", handlers.CheckVersion)
@@ -162,6 +164,9 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			auth.GET("/facebook/config", facebookAuth.PublicConfig)
 			auth.POST("/facebook/start", facebookLoginOAuth.Start)
 			auth.POST("/facebook", facebookAuth.Login)
+			auth.GET("/google/config", googleAuth.PublicConfig)
+			auth.POST("/google/start", googleAuth.StartSignIn)
+			auth.GET("/google/callback", googleAuth.Callback)
 			auth.POST("/refresh", handlers.RefreshTokenHandler)
 			auth.POST("/logout", handlers.Logout)
 		}
@@ -252,6 +257,9 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 		authed.POST("/profile/facebook/link/start", facebookAccountOAuth.Start)
 		authed.POST("/profile/facebook/link", facebookAuth.Link)
 		authed.DELETE("/profile/facebook/link", facebookAuth.Unlink)
+		authed.GET("/profile/google", googleAuth.LinkStatus)
+		authed.POST("/profile/google/link/start", googleAuth.StartLink)
+		authed.DELETE("/profile/google/link", googleAuth.Unlink)
 
 		// Tenants (list + create don't need tenant context)
 		authed.GET("/tenants", handlers.ListTenants)
@@ -628,6 +636,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.GET("/knowledge/drive", driveAdmin, middleware.RequirePermission("knowledge", "r"), driveKnowledge.Get)
 			tenant.PUT("/knowledge/drive", driveAdmin, middleware.RequirePermission("knowledge", "w"), middleware.RateLimit(12), driveKnowledge.Save)
 			tenant.DELETE("/knowledge/drive", driveAdmin, middleware.RequirePermission("knowledge", "w"), driveKnowledge.Disconnect)
+			tenant.PUT("/knowledge/drive/google-guard", driveAdmin, middleware.RequirePermission("knowledge", "w"), middleware.RateLimit(12), driveKnowledge.SaveGoogleGuard)
 			tenant.POST("/knowledge/drive/sync", driveAdmin, middleware.RequirePermission("knowledge", "w"), middleware.RateLimit(12), driveKnowledge.Sync)
 			tenant.GET("/knowledge/drive/files", driveAdmin, middleware.RequirePermission("knowledge", "r"), driveKnowledge.Files)
 			tenant.PUT("/knowledge/drive/rights", driveAdmin, middleware.RequirePermission("knowledge", "w"), driveKnowledge.SaveRight)

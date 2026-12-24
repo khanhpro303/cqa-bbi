@@ -40,6 +40,17 @@ type driveTagCount struct {
 	Files int    `json:"files"`
 }
 
+// driveMember is a person the admin can preview the notes as.
+type driveMember struct {
+	UserID     string `json:"user_id"`
+	Name       string `json:"name"`
+	Email      string `json:"email"`
+	Department string `json:"department"`
+	// GoogleLinked is whether the Google guard checks them. Their address is
+	// theirs alone: an admin can add people to a company without asking them.
+	GoogleLinked bool `json:"google_linked"`
+}
+
 type driveRight struct {
 	models.KnowledgeAccessTag
 	Files int `json:"files"`
@@ -65,15 +76,21 @@ func (h *DriveKnowledge) Get(c *gin.Context) {
 	// This runs again every few seconds while a sync works: only what the
 	// states and counts need.
 	var files []models.DriveKnowledgeFile
-	if err := driveNotes(c).Select("md5", "tags_md5", "loaded_md5", "tag_error", "access_tags", "size_bytes", "error", "loaded_at").
+	if err := driveNotes(c).Select("md5", "tags_md5", "loaded_md5", "tag_error", "access_tags", "live_tags", "size_bytes", "error", "loaded_at", "google_readers").
 		Find(&files).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
 		return
 	}
-	departments, err := driveDepartments(c)
+	members, err := driveMembers(c)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
 		return
+	}
+	rules := drivekb.Rules{Tags: rights, GoogleGuard: src.GoogleGuard}
+	// The sharing is known once the folder was listed with the guard on.
+	var sharing *drivekb.SharingSummary
+	if src.GoogleGuard && src.PageToken != "" {
+		sharing = &drivekb.SharingSummary{}
 	}
 	known := drivekb.RightTags(rights)
 	states, tagFiles := map[string]int{}, map[string]int{}
@@ -82,6 +99,9 @@ func (h *DriveKnowledge) Get(c *gin.Context) {
 		states[drivekb.FileState(f, known, src.MaxFileKB)]++
 		for _, tag := range f.AccessTags {
 			tagFiles[tag]++
+		}
+		if sharing != nil && rules.Guards(f) {
+			sharing.Add(f)
 		}
 		if f.LoadedAt != nil && (loadedAt == nil || f.LoadedAt.After(*loadedAt)) {
 			loadedAt = f.LoadedAt
@@ -99,7 +119,8 @@ func (h *DriveKnowledge) Get(c *gin.Context) {
 	slices.SortFunc(unknown, func(a, b driveTagCount) int { return strings.Compare(a.Tag, b.Tag) })
 	c.JSON(http.StatusOK, gin.H{
 		"source": src, "running": src.LeaseUntil != nil && src.LeaseUntil.After(time.Now()), "loaded_at": loadedAt,
-		"states": states, "rights": saved, "unknown_tags": unknown, "departments": departments, "tag_prefix": drivekb.AccessTagPrefix,
+		"states": states, "rights": saved, "unknown_tags": unknown, "departments": driveDepartments(members), "tag_prefix": drivekb.AccessTagPrefix,
+		"members": members, "sharing": sharing,
 	})
 }
 
@@ -111,17 +132,10 @@ func driveNotes(c *gin.Context) *gorm.DB {
 
 // driveDepartments lists the departments set on the Users page, by their
 // normalized name, with how many members each has.
-func driveDepartments(c *gin.Context) ([]driveDepartment, error) {
-	var names []string
-	if err := db.DB.WithContext(c.Request.Context()).Model(&models.InternalWorkStaffProfile{}).
-		Joins("JOIN user_tenants ON user_tenants.tenant_id = internal_work_staff_profiles.tenant_id AND user_tenants.user_id = internal_work_staff_profiles.user_id").
-		Where("internal_work_staff_profiles.tenant_id = ?", middleware.GetTenantID(c)).
-		Order("internal_work_staff_profiles.user_id").Pluck("internal_work_staff_profiles.department", &names).Error; err != nil {
-		return nil, err
-	}
+func driveDepartments(members []driveMember) []driveDepartment {
 	out := []driveDepartment{}
-	for _, name := range names {
-		name = knowledge.NormalizeTag(name)
+	for _, m := range members {
+		name := knowledge.NormalizeTag(m.Department)
 		if name == "" {
 			continue
 		}
@@ -132,7 +146,18 @@ func driveDepartments(c *gin.Context) ([]driveDepartment, error) {
 		}
 	}
 	slices.SortFunc(out, func(a, b driveDepartment) int { return strings.Compare(a.Name, b.Name) })
-	return out, nil
+	return out
+}
+
+func driveMembers(c *gin.Context) ([]driveMember, error) {
+	out := []driveMember{}
+	err := db.DB.WithContext(c.Request.Context()).Table("user_tenants AS m").
+		Select("u.id AS user_id, u.name, u.email, COALESCE(p.department, '') AS department, g.user_id IS NOT NULL AS google_linked").
+		Joins("JOIN users AS u ON u.id = m.user_id").
+		Joins("LEFT JOIN internal_work_staff_profiles AS p ON p.tenant_id = m.tenant_id AND p.user_id = m.user_id").
+		Joins("LEFT JOIN google_identities AS g ON g.user_id = m.user_id").
+		Where("m.tenant_id = ?", middleware.GetTenantID(c)).Order("u.name, u.email").Scan(&out).Error
+	return out, err
 }
 
 // Save connects a folder, or changes only the limits when neither the folder
@@ -186,6 +211,24 @@ func (h *DriveKnowledge) Disconnect(c *gin.Context) {
 	h.Get(c)
 }
 
+// SaveGoogleGuard switches the check of whom notes are shared with on Google.
+func (h *DriveKnowledge) SaveGoogleGuard(c *gin.Context) {
+	var req struct {
+		Enabled *bool `json:"enabled" binding:"required"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<10)
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_body"})
+		return
+	}
+	if err := h.service.SetGoogleGuard(c.Request.Context(), middleware.GetTenantID(c), *req.Enabled); err != nil {
+		writeDriveError(c, err)
+		return
+	}
+	logDrive(c, "knowledge.drive.google_guard", strconv.FormatBool(*req.Enabled))
+	h.Get(c)
+}
+
 func (h *DriveKnowledge) Sync(c *gin.Context) {
 	if err := h.service.RequestSync(c.Request.Context(), middleware.GetTenantID(c)); err != nil {
 		writeDriveError(c, err)
@@ -220,8 +263,10 @@ type driveFileView struct {
 	URL  string `json:"url"`
 }
 
-// Files lists the notes by state or text, or as one kind of reader would see
-// them (reader=customer, staff, or department with a department).
+// Files lists the notes by state or text, or as one reader would see them:
+// reader=member with a user_id, or a kind of reader (customer, staff, or
+// department with a department). Kinds of staff stand for people who linked no
+// Google account; only a member shows what the Google guard does.
 func (h *DriveKnowledge) Files(c *gin.Context) {
 	ctx, tenantID := c.Request.Context(), middleware.GetTenantID(c)
 	src, err := drivekb.GetSource(ctx, tenantID)
@@ -239,16 +284,26 @@ func (h *DriveKnowledge) Files(c *gin.Context) {
 		return
 	}
 	known := drivekb.RightTags(rights)
-	readable, asReader := known, true
+	rules := drivekb.Rules{Tags: rights, GoogleGuard: src.GoogleGuard}
+	var reader drivekb.Reader
 	switch c.Query("reader") {
 	case "":
-		asReader = false
 	case "customer":
-		readable = drivekb.Readable(rights, drivekb.Reader{Customer: true})
+		reader = drivekb.Reader{Customer: true}
 	case "staff":
-		readable = drivekb.Readable(rights, drivekb.Reader{Staff: true})
+		reader = drivekb.Reader{Staff: true, GoogleUnlinked: true}
 	case "department":
-		readable = drivekb.Readable(rights, drivekb.Reader{Staff: true, Department: c.Query("department")})
+		reader = drivekb.Reader{Staff: true, GoogleUnlinked: true, Department: c.Query("department")}
+	case "member":
+		reader, err = drivekb.MemberReader(ctx, db.DB, tenantID, c.Query("user_id"))
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_reader"})
+			return
+		}
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
+			return
+		}
 	default:
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_reader"})
 		return
@@ -262,10 +317,10 @@ func (h *DriveKnowledge) Files(c *gin.Context) {
 	matched := []driveFileView{}
 	for _, f := range files {
 		view := driveFileView{
-			DriveKnowledgeFile: f, State: drivekb.FileState(f, known, src.MaxFileKB), Live: drivekb.CanRead(f, readable),
+			DriveKnowledgeFile: f, State: drivekb.FileState(f, known, src.MaxFileKB), Live: drivekb.IsLive(f, known),
 			URL: "https://drive.google.com/file/d/" + f.FileID + "/view",
 		}
-		if (asReader && !view.Live) || (state != "" && view.State != state) ||
+		if (c.Query("reader") != "" && !rules.CanRead(f, reader)) || (state != "" && view.State != state) ||
 			(search != "" && !strings.Contains(knowledge.NormalizeTag(f.Path+" "+f.Title), search)) {
 			continue
 		}

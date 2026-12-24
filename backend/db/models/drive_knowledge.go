@@ -43,6 +43,9 @@ type DriveKnowledgeSource struct {
 	// SharedDriveID is set when the folder lives in a shared drive.
 	SharedDriveID string `gorm:"type:varchar(128);not null;default:''" json:"-"`
 	Enabled       bool   `gorm:"not null;default:false" json:"enabled"`
+	// GoogleGuard also checks whom each note is shared with on Google Drive,
+	// for staff who linked a Google account (drivekb.Rules).
+	GoogleGuard bool `gorm:"not null;default:false" json:"google_guard"`
 
 	// The limits have no column default: gorm would store it in place of a
 	// chosen 0 (midnight).
@@ -104,6 +107,9 @@ type DriveKnowledgeFile struct {
 	// effect at once; gaining one waits until that version is loaded, so a
 	// new reader never sees the text from before they were added.
 	LiveTags KnowledgeTagList `gorm:"type:json" json:"-"`
+	// GoogleReaders is whom Google Drive shares the note with, as entries of
+	// drivekb. NULL is unknown: the guard is off, or Google did not say.
+	GoogleReaders *KnowledgeTagList `gorm:"type:json" json:"-"`
 	// LoadedMD5 and Version identify the loaded content and its chunk set.
 	// IndexKey names the vector store and embedding model it was loaded for;
 	// another store or model loads the note again.

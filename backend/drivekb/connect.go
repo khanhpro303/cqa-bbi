@@ -77,8 +77,25 @@ func (s *Service) Connect(ctx context.Context, tenantID string, credentials []by
 	// Dropping the bookmark lists the folder again, and dropping the lease
 	// stops a worker that still syncs the previous folder.
 	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
+		// Read under the lock: the guard may have been switched on meanwhile.
+		var held []models.DriveKnowledgeSource
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ?", tenantID).Find(&held).Error; err != nil {
 			return err
+		}
+		guarded := len(held) > 0 && held[0].GoogleGuard
+		if guarded {
+			if err := sharingVisible(folder, s.now()); err != nil {
+				return err
+			}
+		}
+		// The guard is not this row's to change: only SetGoogleGuard is.
+		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Omit("GoogleGuard").Create(&row).Error; err != nil {
+			return err
+		}
+		if guarded {
+			if err := forgetReaders(tx, tenantID); err != nil {
+				return err
+			}
 		}
 		if current == nil || current.FolderID == folder.ID {
 			return nil

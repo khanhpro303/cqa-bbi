@@ -285,7 +285,8 @@
 
         <v-divider class="mb-4" />
 
-        <FacebookAccountManager :active="profileDialog" show-divider />
+        <LinkedAccountManager provider="google" :active="profileDialog" show-divider />
+        <LinkedAccountManager provider="facebook" :active="profileDialog" show-divider />
 
         <div class="text-subtitle-2 font-weight-bold mb-3">
           <v-icon start size="small">mdi-lock</v-icon>
@@ -451,7 +452,7 @@ import CampaignWarningBell from '../components/CampaignWarningBell.vue'
 import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
 import PersonalZaloApprovalNotice from '../components/channels/PersonalZaloApprovalNotice.vue'
 import api from '../api'
-import FacebookAccountManager from '../components/FacebookAccountManager.vue'
+import LinkedAccountManager from '../components/LinkedAccountManager.vue'
 import ProfileAvatar from '../components/profile/ProfileAvatar.vue'
 
 const GuideHost = defineAsyncComponent(() => import('../components/guide/GuideHost.vue'))
@@ -636,8 +637,9 @@ watch(profileDialog, async (val) => {
     passwordForm.value = { currentPassword: '', newPassword: '', confirmPassword: '' }
   }
 })
-watch(() => route.query.facebook_link, (result) => {
-  if (typeof result === 'string' && route.name !== 'settings') profileDialog.value = true
+// Back from linking an account. Facebook also has a tab on the settings page.
+watch(() => [route.query.google_link, route.name !== 'settings' && route.query.facebook_link], (results) => {
+  if (results.some((result) => typeof result === 'string')) profileDialog.value = true
 }, { immediate: true })
 
 function openGuide() {

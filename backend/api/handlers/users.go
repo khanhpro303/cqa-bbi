@@ -438,24 +438,33 @@ func ResetUserPassword(c *gin.Context) {
 		return
 	}
 
-	update := db.DB.Model(&models.User{}).Where("id = ?", userID)
-	if userID != middleware.GetUserID(c) {
-		currentMembership := db.DB.Model(&models.UserTenant{}).Select("1").
-			Where("user_id = ? AND tenant_id = ? AND role = ? AND COALESCE(permissions, '') = ?", userID, tenantID, ut.Role, ut.Permissions)
-		otherMemberships := db.DB.Model(&models.UserTenant{}).Select("1").
-			Where("user_id = ? AND tenant_id <> ?", userID, tenantID)
-		update = update.Where("EXISTS (?) AND NOT EXISTS (?)", currentMembership, otherMemberships)
-	}
-	result := update.Updates(map[string]interface{}{
-		"password_hash": string(hash),
-		"token_version": db.DB.Raw("token_version + 1"), // invalidate existing sessions
+	changed := false
+	err = db.DB.Transaction(func(tx *gorm.DB) error {
+		update := tx.Model(&models.User{}).Where("id = ?", userID)
+		if userID != middleware.GetUserID(c) {
+			currentMembership := db.DB.Model(&models.UserTenant{}).Select("1").
+				Where("user_id = ? AND tenant_id = ? AND role = ? AND COALESCE(permissions, '') = ?", userID, tenantID, ut.Role, ut.Permissions)
+			otherMemberships := db.DB.Model(&models.UserTenant{}).Select("1").
+				Where("user_id = ? AND tenant_id <> ?", userID, tenantID)
+			update = update.Where("EXISTS (?) AND NOT EXISTS (?)", currentMembership, otherMemberships)
+		}
+		result := update.Updates(map[string]interface{}{
+			"password_hash": string(hash),
+			"token_version": db.DB.Raw("token_version + 1"), // invalidate existing sessions
+		})
+		changed = result.RowsAffected > 0
+		if result.Error != nil || !changed {
+			return result.Error
+		}
+		// Whoever held the old password could have linked a Google account of
+		// their own with it, and would still sign in with that.
+		return tx.Where("user_id = ?", userID).Delete(&models.GoogleIdentity{}).Error
 	})
-	if result.Error != nil {
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "password_reset_failed"})
 		return
 	}
-
-	if result.RowsAffected == 0 {
+	if !changed {
 		c.JSON(http.StatusConflict, gin.H{"error": "user_permissions_changed"})
 		return
 	}

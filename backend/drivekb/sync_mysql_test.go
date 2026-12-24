@@ -66,6 +66,13 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	// Like Google, answer with the sharing only when it was asked for.
+	public := func(f driveFile) driveFile {
+		if !strings.Contains(q.Get("fields"), "permissions(") {
+			f.Permissions = nil
+		}
+		return f
+	}
 	switch {
 	case r.URL.Path == "/changes/startPageToken":
 		reply(map[string]string{"startPageToken": strconv.Itoa(len(d.changes))})
@@ -83,7 +90,7 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, m := range parentTerm.FindAllStringSubmatch(q.Get("q"), -1) {
 			for _, f := range d.files {
 				if slices.Contains(f.Parents, m[1]) && !f.Trashed {
-					out = append(out, *f)
+					out = append(out, public(*f))
 				}
 			}
 		}
@@ -96,7 +103,7 @@ func (d *fakeDrive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if q.Get("alt") != "media" {
-			reply(f)
+			reply(public(*f))
 			return
 		}
 		body := d.text[id]
@@ -319,7 +326,7 @@ func (h *harness) text(id string) string {
 
 func (h *harness) wantReadable(id, tag string, want bool) {
 	h.Helper()
-	if got := CanRead(h.file(id), []string{tag}); got != want {
+	if got := IsLive(h.file(id), []string{tag}); got != want {
 		h.Fatalf("%s readable with %s = %v, want %v", id, tag, got, want)
 	}
 }

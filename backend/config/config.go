@@ -44,6 +44,8 @@ type Config struct {
 	FacebookAppSecret         string
 	FacebookAPIVersion        string
 	FacebookPageLoginConfigID string
+	GoogleOAuthClientID       string
+	GoogleOAuthClientSecret   string
 
 	// Rate limiting
 	RateLimitPerIP   int // requests per minute
@@ -152,6 +154,8 @@ func Load() (*Config, error) {
 		FacebookAppSecret:            getEnv("FACEBOOK_APP_SECRET", ""),
 		FacebookAPIVersion:           getEnv("FACEBOOK_API_VERSION", "v26.0"),
 		FacebookPageLoginConfigID:    getEnv("FACEBOOK_PAGE_LOGIN_CONFIG_ID", ""),
+		GoogleOAuthClientID:          getEnv("GOOGLE_OAUTH_CLIENT_ID", ""),
+		GoogleOAuthClientSecret:      getEnv("GOOGLE_OAUTH_CLIENT_SECRET", ""),
 		RateLimitPerIP:               getEnvInt("RATE_LIMIT_PER_IP", 500),
 		RateLimitPerUser:             getEnvInt("RATE_LIMIT_PER_USER", 1000),
 		AIMaxTokens:                  getEnvInt("AI_MAX_TOKENS", 16384),
