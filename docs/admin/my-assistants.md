@@ -47,6 +47,33 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
   sách agent của công ty.
 - Xóa một người khỏi công ty thì xóa luôn các trợ lý của người đó và dừng việc đang mở.
 
+## Trợ lý nhớ gì
+
+Mỗi lượt làm việc, trợ lý đọc lại những gì hệ thống đã lưu. Không có kho nhớ riêng và
+trợ lý không tự ghi thêm gì.
+
+| Trợ lý đọc | Chi tiết |
+| --- | --- |
+| Việc cũ của chính nó | 5 việc xong gần nhất (việc lặp lại gộp một dòng), 3 việc mới nhất kèm phần đầu kết quả |
+| Câu người tạo đã trả lời | 6 câu gần nhất, để không hỏi lại. Câu mới hơn được ưu tiên |
+| Điều đã dạy bot | [Trí nhớ AI](./agent-memory-permissions.md) của người đó và của công ty, tối đa 20 mục hoặc 3.000 ký tự |
+| Lời dặn | Khi trả lời trợ lý trên trang, tick **Lưu vào Lời dặn** để thêm câu hỏi và câu trả lời vào Lời dặn; sửa hoặc xóa trong form của trợ lý |
+
+- Cần chi tiết thì trợ lý gọi `past_work` (chỉ đọc): 30 việc gần nhất, hoặc mục tiêu, câu
+  hỏi đáp, kết quả và tên file của một việc. Nó chưa mở được nội dung file cũ.
+- Mỗi trợ lý chỉ đọc việc của chính nó, làm cho chính người đó. Trợ lý khác, đồng nghiệp
+  và agent của công ty không đọc được.
+- Việc đã đọc dữ liệu khách chỉ hiện tên trong prompt. Trợ lý mở việc đó thì việc đang
+  làm cũng được đánh dấu có dữ liệu khách, và người tạo phải còn quyền xem dữ liệu đó.
+- Ghi nhớ gắn mã khách chỉ kèm theo khi việc có nhắc mã đó và người tạo có quyền
+  **CRM** (đọc). Khách mà trợ lý tìm ra giữa chừng thì ghi nhớ chưa tự đi kèm.
+- Xóa một việc thì trợ lý không xem lại được việc đó nữa; phần đã dùng trong việc khác
+  vẫn nằm ở việc đó. Việc cũng tự xóa theo thời hạn lưu phiên agent (mặc định 90 ngày).
+- Người có quyền AI Agents xem được kết quả việc. Trợ lý được dặn không chép lại ghi nhớ
+  riêng vào kết quả, nhưng lời dặn này không chặn được tuyệt đối.
+
+Code: `agenttask/past_work.go`, `agentmemory/task.go`, `api/handlers/assistant_memory.go`.
+
 ## Dùng qua Zalo
 
 Người có quyền **Trợ lý cá nhân** (Sửa) nhắn riêng với trợ lý nội bộ để tạo trợ

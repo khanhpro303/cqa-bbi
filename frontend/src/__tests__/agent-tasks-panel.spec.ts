@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import AgentTasksPanel from '../components/agent-tasks/AgentTasksPanel.vue'
 import AgentTaskDetail from '../components/agent-tasks/AgentTaskDetail.vue'
 import AgentTaskAnswer from '../components/agent-tasks/AgentTaskAnswer.vue'
+import SaveToInstructions from '../components/my-assistants/SaveToInstructions.vue'
 import AgentTaskCreateDialog from '../components/agent-tasks/AgentTaskCreateDialog.vue'
 import AgentTaskLimitsDialog from '../components/agent-tasks/AgentTaskLimitsDialog.vue'
 import AgentTaskSession from '../components/agent-tasks/AgentTaskSession.vue'
@@ -293,6 +294,64 @@ describe('AgentTaskAnswer', () => {
     const wrapper = mount(AgentTaskAnswer, { props: { tenantId: 'tenant-1', task: task({ ...waiting, can_answer: false, can_decide: false }), canEdit: true }, global, shallow: true })
     expect(wrapper.find('[data-testid="task-approve"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="task-answer-note"]').exists()).toBe(false)
+  })
+
+  describe('keeping an answer in the prompt', () => {
+    const asks = task({
+      id: 'child', status: 'waiting_human', agent: { kind: 'agent', id: 'kho', name: 'Kho' },
+      question: { kind: 'question', text: 'Đếm\n  kho nào?', options: ['Quận 7'], at: '' },
+    })
+    const kho = { id: 'kho', name: 'Kho', system_prompt: 'Bạn là Kho\n', tools: ['lookup_order'], budget_usd: 1 }
+    const line = 'Bạn là Kho\n- Đếm kho nào? Chỉ Quận 7'
+    function answer(mine = true, ticked = true) {
+      const wrapper = mount(AgentTaskAnswer, { props: { tenantId: 'tenant-1', task: asks, canEdit: true, mine }, global: { ...global, stubs: { SaveToInstructions: false } }, shallow: true })
+      const box = wrapper.findComponent(SaveToInstructions)
+      if (box.exists()) (box.vm as any).$.setupState.on = ticked
+      return { wrapper, box, send: (text: string) => (wrapper.vm as any).$.setupState.send({ text }) }
+    }
+
+    it('adds the line to the prompt, then answers', async () => {
+      const calls: string[] = []
+      mocks.get.mockResolvedValue({ data: { assistants: [{ id: 'x' }, kho] } })
+      mocks.put.mockImplementation(async () => { calls.push('put') })
+      mocks.post.mockImplementation(async () => { calls.push('post') })
+      const { wrapper, send } = answer()
+      await send('Chỉ  Quận 7')
+      expect(calls).toEqual(['put', 'post'])
+      expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-1/my-assistants/kho', { ...kho, system_prompt: line })
+      expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/agent-tasks/child/answer', { text: 'Chỉ  Quận 7' })
+      expect(wrapper.emitted('taught')).toHaveLength(1)
+      expect(wrapper.emitted('notify')?.[0]).toEqual(['at_answered_taught'])
+    })
+
+    it('does not add the same line twice', async () => {
+      mocks.get.mockResolvedValue({ data: { assistants: [{ ...kho, system_prompt: line }] } })
+      mocks.post.mockResolvedValue({ data: { ok: true } })
+      await answer().send('Chỉ Quận 7')
+      expect(mocks.put).not.toHaveBeenCalled()
+      expect(mocks.post).toHaveBeenCalledTimes(1)
+    })
+
+    it('says so and does not answer when it could not be kept', async () => {
+      mocks.get.mockResolvedValue({ data: { assistants: [kho] } })
+      mocks.put.mockRejectedValue({ response: { status: 400 } })
+      const { wrapper, send } = answer()
+      await send('Chỉ Quận 7')
+      expect(mocks.post).not.toHaveBeenCalled()
+      expect(wrapper.emitted('notify')).toEqual([['at_teach_failed', 'error']])
+      expect((wrapper.vm as any).$.setupState.busy).toBe('')
+    })
+
+    it('is only for the viewer\'s own assistants, and off until ticked', async () => {
+      mocks.post.mockResolvedValue({ data: { ok: true } })
+      const company = answer(false)
+      expect(company.box.exists()).toBe(false)
+      await company.send('Quận 7')
+      await answer(true, false).send('Quận 7')
+      expect(mocks.get).not.toHaveBeenCalled()
+      expect(mocks.put).not.toHaveBeenCalled()
+      expect(mocks.post).toHaveBeenCalledTimes(2)
+    })
   })
 
   it('raises the budget above what the tree spent', () => {

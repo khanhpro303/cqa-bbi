@@ -87,6 +87,8 @@ func Specs() []ToolSpec {
 				"body":     field("string", "Nội dung (văn bản thường, xuống dòng giữ nguyên)."),
 				"file_ids": stringList("file_id do create_file trả (tối đa 5)."),
 			})},
+		{agents.ToolPastWork, "Xem lại việc bạn đã làm trước đây cho chính người giao này (chỉ đọc). Không có task_id: các việc gần nhất. Có task_id: mục tiêu, câu hỏi đáp, kết quả và tên file của việc đó.",
+			schema(nil, map[string]any{"task_id": field("string", "Mã một việc cũ. Để trống để xem danh sách.")})},
 	}
 }
 
@@ -289,6 +291,15 @@ func (b Toolbox) Call(ctx context.Context, c Caller, name string, args map[strin
 		return ok(map[string]any{"people": people})
 	case agents.ToolSendEmail:
 		return b.draftEmail(ctx, t, actor, str("subject"), str("body"), list("to"), list("file_ids"))
+	case agents.ToolPastWork:
+		past, err := b.Store.PastWork(ctx, t, str("task_id"))
+		if errors.Is(err, ErrNotFound) {
+			return refuse("not_found", err)
+		}
+		if err != nil {
+			return refuse("task_unavailable", err)
+		}
+		return ok(past)
 	}
 	return refuse("unknown_tool", errors.New("công cụ không thuộc việc được giao"))
 }

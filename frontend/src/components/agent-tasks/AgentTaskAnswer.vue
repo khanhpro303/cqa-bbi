@@ -80,6 +80,7 @@
           <v-btn color="primary" variant="flat" icon="mdi-send" :loading="busy === 'text'" :disabled="!!busy || !reply.trim()"
             :aria-label="$t('at_answer_send')" data-testid="task-answer-send" @click="send({ text: reply })" />
         </div>
+        <SaveToInstructions v-if="mine" ref="instructions" :tenant-id="tenantId" :agent="task.agent" :question="question.text" :answer="reply" :disabled="!!busy" />
       </div>
     </template>
   </div>
@@ -89,6 +90,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
+import SaveToInstructions from '../my-assistants/SaveToInstructions.vue'
 import type { AgentTask, TaskQuestion } from './types'
 
 const props = withDefaults(defineProps<{
@@ -97,10 +99,14 @@ const props = withDefaults(defineProps<{
   canEdit: boolean
   // The most a person may set on a task tree here.
   maxBudget?: number
+  // The viewer's own assistant asks: the answer can join its prompt.
+  mine?: boolean
 }>(), { maxBudget: 100 })
 const emit = defineEmits<{
   (event: 'answered', id: string): void
   (event: 'notify', text: string, color?: string): void
+  // The assistant's prompt changed.
+  (event: 'taught'): void
 }>()
 const { t, locale } = useI18n()
 
@@ -109,6 +115,7 @@ const reply = ref('')
 const note = ref('')
 const budget = ref(0)
 const busy = ref('')
+const instructions = ref<InstanceType<typeof SaveToInstructions> | null>(null)
 // What the tree has used up. A sub-task may be the one asking, and its own
 // spending is only a part of it.
 const used = computed(() => Math.max(question.value.budget_usd || props.task.budget_usd || 0, question.value.spent_usd || props.task.spent_usd))
@@ -132,11 +139,23 @@ async function send(body: { text?: string, decision?: string, budget_usd?: numbe
   }
   const request = approvalId ? { ...body, approval_id: approvalId } : body
   busy.value = key || body.decision || 'text'
+  // First, so that the run this answer starts reads it too.
+  const kept = !!body.text && !!instructions.value?.on
+  if (kept) {
+    try {
+      await instructions.value!.save(body.text!)
+      emit('taught')
+    } catch {
+      emit('notify', t('at_teach_failed'), 'error')
+      busy.value = ''
+      return
+    }
+  }
   try {
     await api.post(`/tenants/${props.tenantId}/agent-tasks/${encodeURIComponent(props.task.id)}/answer`, request)
     reply.value = ''
     note.value = ''
-    emit('notify', t(body.decision === 'approve' ? 'at_approved' : 'at_answered'))
+    emit('notify', t(body.decision === 'approve' ? 'at_approved' : kept ? 'at_answered_taught' : 'at_answered'))
     emit('answered', props.task.id)
   } catch (err) {
     const { status, data } = (err as { response?: { status?: number, data?: { error?: string } } })?.response ?? {}
