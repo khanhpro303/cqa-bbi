@@ -96,6 +96,23 @@ export interface TaskAgent {
   budget_usd: number
 }
 
+// A task being written, before it is given.
+export interface TaskDraft {
+  agent_id: string
+  title: string
+  goal: string
+  expected: string
+  budget_usd: number | ''
+  // They go along where the agents are the person's own assistants.
+  files: File[]
+  // On its way to the server.
+  sending: boolean
+}
+
+export function emptyDraft(): TaskDraft {
+  return { agent_id: '', title: '', goal: '', expected: '', budget_usd: '', files: [], sending: false }
+}
+
 export interface TaskLimits {
   max_depth: number
   max_children: number
@@ -128,24 +145,27 @@ export function isOpen(status: string): boolean {
 
 export const STATUS_COLOR: Record<string, string> = {
   queued: 'grey',
-  running: 'primary',
+  // Not the brand red: beside a red error it read as one.
+  running: 'info',
   waiting_human: 'warning',
-  sending_action: 'primary',
+  sending_action: 'info',
   waiting_children: 'info',
   succeeded: 'success',
   failed: 'error',
   cancelled: 'grey',
 }
 
-export const STATUS_ICON: Record<string, string> = {
-  queued: 'mdi-clock-outline',
-  running: 'mdi-progress-clock',
-  waiting_human: 'mdi-account-question-outline',
-  sending_action: 'mdi-email-fast-outline',
-  waiting_children: 'mdi-source-branch',
-  succeeded: 'mdi-check-circle-outline',
-  failed: 'mdi-alert-circle-outline',
-  cancelled: 'mdi-cancel',
+// How a status moves on screen: work that goes on, work that calls for a
+// person, or neither.
+export function statusMotion(status: string): '' | 'working' | 'waiting' {
+  if (status === 'waiting_human') return 'waiting'
+  return isOpen(status) && status !== 'queued' ? 'working' : ''
+}
+
+// The classes of a status in words (.cqa-pill).
+export function statusPill(status: string): string[] {
+  const color = STATUS_COLOR[status]
+  return [color && color !== 'grey' ? `is-${color}` : 'is-quiet', statusMotion(status) ? 'is-live' : '']
 }
 
 // A task tree in display order: each task followed by its sub-tasks.

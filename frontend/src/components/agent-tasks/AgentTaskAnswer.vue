@@ -69,15 +69,16 @@
           <v-textarea
             v-model="reply"
             :placeholder="$t('at_answer_placeholder')"
+            :aria-label="$t('at_answer_placeholder')"
             rows="1"
             auto-grow
             density="compact"
             variant="outlined"
             hide-details
             data-testid="task-answer-text"
-            @keydown.enter.exact.prevent="reply.trim() && send({ text: reply })"
+            @keydown.enter.exact="$event.isComposing || ($event.preventDefault(), reply.trim() && send({ text: reply }))"
           />
-          <v-btn color="primary" variant="flat" icon="mdi-send" :loading="busy === 'text'" :disabled="!!busy || !reply.trim()"
+          <v-btn color="primary" variant="flat" icon="mdi-arrow-up" size="40" :loading="busy === 'text'" :disabled="!!busy || !reply.trim()"
             :aria-label="$t('at_answer_send')" data-testid="task-answer-send" @click="send({ text: reply })" />
         </div>
         <SaveToInstructions v-if="mine" :key="question.at" ref="instructions" :tenant-id="tenantId" :agent="task.agent" :answer="reply" :disabled="!!busy" />
@@ -121,9 +122,14 @@ const instructions = ref<InstanceType<typeof SaveToInstructions> | null>(null)
 const used = computed(() => Math.max(question.value.budget_usd || props.task.budget_usd || 0, question.value.spent_usd || props.task.spent_usd))
 const atCap = computed(() => used.value >= props.maxBudget)
 
-watch(() => [props.task, props.maxBudget] as const, () => {
+// Another question starts clean. The same one, loaded again while the person
+// writes, keeps what they wrote.
+watch(() => question.value.at, () => {
+  reply.value = ''
+  note.value = ''
   budget.value = Math.min(Math.round((used.value * 2 + 1) * 100) / 100, props.maxBudget)
 }, { immediate: true })
+watch(() => props.maxBudget, most => { budget.value = Math.min(budget.value, most) })
 
 function formatTime(iso: string): string {
   return new Date(iso).toLocaleString(locale.value === 'en' ? 'en-US' : 'vi-VN', { dateStyle: 'short', timeStyle: 'short' })
@@ -178,5 +184,8 @@ async function send(body: { text?: string, decision?: string, budget_usd?: numbe
 </script>
 
 <style scoped>
-.ata-text { white-space: pre-wrap; word-break: break-word; max-height: 280px; overflow-y: auto; }
+.ata-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; max-height: 280px; overflow-y: auto; }
+.ata :deep(.v-btn) { text-transform: none; letter-spacing: normal; }
+.ata :deep(.v-checkbox .v-label) { font-size: .84rem; }
+.ata :deep(.v-field) { border-radius: 11px; font-size: .9rem; background: rgb(var(--v-theme-surface)); }
 </style>

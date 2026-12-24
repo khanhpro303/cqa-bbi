@@ -1,6 +1,6 @@
 <template>
   <v-dialog :model-value="modelValue" max-width="620" @update:model-value="emit('update:modelValue', $event)">
-    <v-card data-testid="task-limits-dialog">
+    <v-card class="cqa-dialog" data-testid="task-limits-dialog">
       <v-card-title class="d-flex align-center">
         <v-icon class="mr-2">mdi-shield-check-outline</v-icon>{{ $t('at_limits_title') }}
       </v-card-title>
