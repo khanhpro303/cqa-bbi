@@ -8,9 +8,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/hibiken/asynq"
 	"github.com/vietbui/chat-quality-agent/agenttask"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 const agentTaskQueueName = "agent_tasks"
@@ -34,13 +37,19 @@ type agentTaskKey struct {
 	ID       string `json:"id"`
 }
 
+// personalRunLock outlasts a run (its job is cancelled a minute after
+// DefaultRunTimeout). A server killed in a run leaves the task waiting that
+// long, as the lease of a claimed task does.
+const personalRunLock = agenttask.DefaultRunTimeout + 2*time.Minute
+
 // AgentTaskQueue runs agent tasks (agenttask.Runner) on Redis, one run per
-// job, so a restart or a second server never runs a task twice at once
-// (the runner's claim holds a lease on the row).
+// job. The runner's claim holds a lease on the row, so a restart or a second
+// server does not run a task twice at once; a run that has asked or waits has
+// let go of the row though, while it says its last words (see runPersonal).
 type AgentTaskQueue struct {
-	runner  agenttask.Runner
-	servers []*asynq.Server
-	client  *asynq.Client
+	runner            agenttask.Runner
+	company, personal *asynq.Server
+	client            *asynq.Client
 }
 
 func NewAgentTaskQueue(redisURL string, runner agenttask.Runner) (*AgentTaskQueue, error) {
@@ -53,7 +62,7 @@ func NewAgentTaskQueue(redisURL string, runner agenttask.Runner) (*AgentTaskQueu
 	}
 	return &AgentTaskQueue{
 		runner: runner, client: asynq.NewClient(opt),
-		servers: []*asynq.Server{server(agentTaskQueueName, agentTaskConcurrency), server(personalTaskQueueName, personalTaskConcurrency)},
+		company: server(agentTaskQueueName, agentTaskConcurrency), personal: server(personalTaskQueueName, personalTaskConcurrency),
 	}, nil
 }
 
@@ -84,16 +93,19 @@ func (q *AgentTaskQueue) Wake(t models.AgentTask) {
 }
 
 func (q *AgentTaskQueue) Start(ctx context.Context) error {
-	mux := asynq.NewServeMux()
-	mux.HandleFunc(agentTaskType, func(ctx context.Context, t *asynq.Task) error {
-		var key agentTaskKey
-		if json.Unmarshal(t.Payload(), &key) != nil || key.TenantID == "" || key.ID == "" {
-			return asynq.SkipRetry
-		}
-		return q.runner.Run(ctx, key.TenantID, key.ID)
-	})
-	for _, server := range q.servers {
-		if err := server.Start(mux); err != nil {
+	for _, queue := range []struct {
+		server *asynq.Server
+		run    func(ctx context.Context, tenantID, id string) error
+	}{{q.company, q.runner.Run}, {q.personal, q.runPersonal}} {
+		mux := asynq.NewServeMux()
+		mux.HandleFunc(agentTaskType, func(ctx context.Context, t *asynq.Task) error {
+			var key agentTaskKey
+			if json.Unmarshal(t.Payload(), &key) != nil || key.TenantID == "" || key.ID == "" {
+				return asynq.SkipRetry
+			}
+			return queue.run(ctx, key.TenantID, key.ID)
+		})
+		if err := queue.server.Start(mux); err != nil {
 			return err
 		}
 	}
@@ -101,11 +113,46 @@ func (q *AgentTaskQueue) Start(ctx context.Context) error {
 	return nil
 }
 
+// runPersonal runs a personal assistant's task once its last run is over. A
+// run that asked its owner goes on for one more model call; an answer that
+// comes before then would start the next run beside it, and the old one would
+// end the task as if it were its own. Until then the task stays queued: the
+// next poll offers it again.
+func (q *AgentTaskQueue) runPersonal(ctx context.Context, tenantID, id string) error {
+	unlock, ok := lockPersonalRun(ctx, id)
+	if !ok {
+		return nil
+	}
+	defer unlock()
+	return q.runner.Run(ctx, tenantID, id)
+}
+
+func lockPersonalRun(ctx context.Context, id string) (unlock func(), ok bool) {
+	key, token := "agent-task-run:"+id, uuid.NewString()
+	// Also when ctx has ended by then, and when Redis took the lock but its
+	// answer was lost.
+	unlock = func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		engine.ReleaseSessionLock(ctx, key, token)
+	}
+	if db.RedisClient == nil {
+		log.Printf("[agent-tasks] task %s waits: no Redis", id)
+		return nil, false
+	}
+	ok, err := db.RedisClient.SetNX(ctx, key, token, personalRunLock).Result()
+	if err != nil {
+		log.Printf("[agent-tasks] task %s waits: %v", id, err)
+		unlock()
+		return nil, false
+	}
+	return unlock, ok
+}
+
 func (q *AgentTaskQueue) Close() {
 	var stopped sync.WaitGroup
-	for _, server := range q.servers {
-		stopped.Go(server.Shutdown)
-	}
+	stopped.Go(q.company.Shutdown)
+	stopped.Go(q.personal.Shutdown)
 	stopped.Wait()
 	_ = q.client.Close()
 }
