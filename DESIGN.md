@@ -34,6 +34,8 @@ Vuetify owns cards, dialogs, buttons, fields, selects, alerts, chips, tables, an
 
 A CRM tab is one floating card, read from top to bottom: `StatusTiles.vue` (counts that are also the filters), `.cqa-tools` (search first, then actions; `.cqa-tool-icon` leaves only the icon on a phone), the content, then `.cqa-empty` or a sticky `.cqa-foot`. The parts and the small pieces (`.cqa-pill` for a state in words, `.cqa-glow` for light under the pointer) live in `styles/surfaces.css`. Two or more views of the same data switch with `ViewModeToggle.vue`, not with tabs inside tabs. A value people paste elsewhere uses `CopyText.vue`; a search that asks the server waits with `useAfterTyping`. When a list has long details, show the list and one detail side by side instead of unfolding every card. Charts take their axis, grid and tooltip from `components/dashboard/chartLook.ts`; one count over time is `CountBars.vue`, with `groupDays` turning long ranges into weeks or months.
 
+Work given to AI agents reads the same on every page (`components/agent-tasks`): the page starts with the box to write a task, then what the agents ask, beside a list that puts what waits for the person first. There, an agent is an `AgentTile.vue`: its letters in its own color, a light around it while it works, an amber ring while it waits for a person. `.cqa-ask` holds a question to the person, `.cqa-state` a state in small words.
+
 ## Accessibility
 
 Retain semantic buttons and links, visible `:focus-visible` outlines, meaningful labels, and keyboard navigation. Text and status colors must use theme tokens with adequate contrast. Wrapped content must not overlap, clip, or reorder its associated value.

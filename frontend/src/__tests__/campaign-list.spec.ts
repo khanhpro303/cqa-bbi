@@ -386,6 +386,25 @@ describe('CampaignList table UI/UX', () => {
     }
   })
 
+  it('deletes a campaign that is still being sent', async () => {
+    const wrapper = await mountCampaignList([{ ...sampleCampaigns[0]!, followUp: undefined }])
+    try {
+      campaignsApiMock.deleteCampaign.mockClear()
+      campaignsApiMock.deleteCampaign.mockResolvedValueOnce(undefined)
+      campaignsApiMock.sendNow.mockReturnValueOnce(new Promise(() => {}))
+      await wrapper.get('button[data-icon="mdi-send"]').trigger('click')
+      expect(campaignsApiMock.sendNow).toHaveBeenCalled()
+      campaignsApiMock.listCampaigns.mockResolvedValueOnce([])
+      await wrapper.get('button[data-icon="mdi-delete"]').trigger('click')
+      await wrapper.findAll('button').find(btn => btn.text() === viMessages.delete)!.trigger('click')
+      await flushPromises()
+      expect(campaignsApiMock.deleteCampaign).toHaveBeenCalledTimes(1)
+      expect(wrapper.findAll('tr.campaign-row')).toHaveLength(0)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it.each(['crm', 'channels'])('hides cached campaign and channel names without %s access', async permission => {
     const wrapper = await mountCampaignList([sampleCampaigns[0]!])
     try {

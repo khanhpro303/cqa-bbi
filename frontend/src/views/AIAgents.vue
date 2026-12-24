@@ -15,7 +15,7 @@
         @notify="showSnack"
       />
     </div>
-    <div v-if="!salesPage" class="text-grey-darken-1 mb-4">{{ $t('ag_page_desc') }}</div>
+    <div v-if="!salesPage && tab !== 'tasks'" class="text-grey-darken-1 mb-4">{{ $t('ag_page_desc') }}</div>
 
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">
       {{ loadError }}
@@ -85,6 +85,8 @@
       :can-edit="canEdit"
       :can-edit-limits="isManager"
       :can-open-sessions="canViewSessions"
+      :own-elsewhere="authStore.canView('personal_assistants') ? authStore.user?.id : undefined"
+      :draft="taskDraft"
       @notify="showSnack"
       @open-session="openSession"
     />
@@ -320,6 +322,7 @@ import SalesMissionsPanel from '../components/ai-agents/SalesMissionsPanel.vue'
 import SalesConsolePanel from '../components/ai-agents/SalesConsolePanel.vue'
 import AgentSessionsPanel from '../components/agent-sessions/AgentSessionsPanel.vue'
 import AgentTasksPanel from '../components/agent-tasks/AgentTasksPanel.vue'
+import { emptyDraft } from '../components/agent-tasks/types'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 
 const route = useRoute()
@@ -616,6 +619,10 @@ const visibleTabs = computed<Tab[]>(() => [
   ...(canTestSales.value ? ['sales-test'] as Tab[] : []),
   ...(!salesPage.value && authStore.canView('ai_configuration') ? ['models'] as Tab[] : []),
 ])
+
+// The task being written stays while the person looks at other tabs.
+const taskDraft = ref(emptyDraft())
+watch(tenantId, () => { taskDraft.value = emptyDraft() })
 
 // A task's run opens on the sessions tab.
 function openSession(id: string) {

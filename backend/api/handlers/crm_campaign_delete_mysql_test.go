@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,7 +27,8 @@ func campaignCleanupDatabase(t *testing.T) *gorm.DB {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.AppSetting{}, &models.ActivityLog{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{},
 		&models.Campaign{}, &models.CampaignSegment{}, &models.CampaignRun{}, &models.CampaignOfferDelivery{},
-		&models.CampaignDebtDelivery{}, &models.CampaignFollowUpEvent{}, &models.CampaignFollowUpDelivery{}); err != nil {
+		&models.CampaignDebtDelivery{}, &models.CampaignFollowUpEvent{}, &models.CampaignFollowUpDelivery{},
+		&models.NotificationLog{}, &models.AgentGuardDecision{}); err != nil {
 		t.Fatal(err)
 	}
 	previousRoot := campaignOfferImageRoot
@@ -72,50 +74,158 @@ func deleteTestCampaign(id string) int {
 	return recorder.Code
 }
 
-// Deleting a broadcast while "Gửi ngay" is running stops it before the next
-// group and leaves no run log.
-func TestDeleteCampaignDuringBroadcastMySQL(t *testing.T) {
-	database := campaignCleanupDatabase(t)
+// createBroadcastTestCampaign adds an active campaign that sends to one group
+// per id, with failure alerts on.
+func createBroadcastTestCampaign(t *testing.T, database *gorm.DB, groups ...string) models.Campaign {
+	t.Helper()
 	t.Setenv("DB_PASSWORD", "test")
 	t.Setenv("JWT_SECRET", strings.Repeat("j", 32))
 	t.Setenv("ENCRYPTION_KEY", strings.Repeat("k", 32))
+	if err := database.Model(&models.Channel{}).Where("id = ?", "zalo").Update("metadata",
+		`{"campaign_alerts_enabled":true,"campaign_alert_outputs":[{"type":"telegram","route_id":"missing"}]}`).Error; err != nil {
+		t.Fatal(err)
+	}
 	campaign := models.Campaign{ID: "broadcast", TenantID: campaignCleanupTenant, Name: "Broadcast", Status: "active", ChannelID: "zalo", MessageText: "Chào shop"}
 	if err := database.Create(&campaign).Error; err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"a", "b", "c"} {
+	for _, id := range groups {
 		for _, row := range []any{
 			&models.CRMGroup{ID: id, TenantID: campaignCleanupTenant, ChannelID: "zalo", Name: id, ZaloGroupID: "group-" + id},
 			&models.CRMGroupCustomerCode{ID: id, TenantID: campaignCleanupTenant, GroupID: id, CustomerCode: "KH-" + id, IsPrimary: true},
-			&models.CampaignSegment{ID: id, CampaignID: campaign.ID, GroupID: id, ScheduleKind: "once"},
+			&models.CampaignSegment{ID: id, CampaignID: campaign.ID, GroupID: id, ScheduleKind: "recurring", Cron: "0 9 * * *"},
 		} {
 			if err := database.Create(row).Error; err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
+	return campaign
+}
 
+// updateTestCampaign saves the campaign form with one group.
+func updateTestCampaign(id, groupID string) int {
+	body, _ := json.Marshal(map[string]any{"name": "Edited", "channelId": "zalo", "message": map[string]any{"text": "Chào"},
+		"segments": []map[string]any{{"groupId": groupID, "scheduleKind": "recurring", "cron": "0 9 * * *"}}})
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPut, "/", bytes.NewReader(body))
+	c.Params = gin.Params{{Key: "id", Value: id}}
+	c.Set("tenant_id", campaignCleanupTenant)
+	UpdateCampaign(c)
+	return recorder.Code
+}
+
+// Deleting a broadcast while "Gửi ngay" is running stops it before the next
+// message and leaves no record of it.
+func TestDeleteCampaignDuringBroadcastMySQL(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		duringAI  bool // deleted during the AI check of the second group, not its send
+		sendErr   error
+		wantSends int
+	}{
+		{name: "while a message is sent", wantSends: 2},
+		{name: "while a message is failing", sendErr: errors.New("gateway disconnected"), wantSends: 2},
+		{name: "while the AI checks a message", duringAI: true, wantSends: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			database := campaignCleanupDatabase(t)
+			campaign := createBroadcastTestCampaign(t, database, "a", "b", "c")
+			remove := func() {
+				if code := deleteTestCampaign(campaign.ID); code != http.StatusOK {
+					t.Errorf("delete status=%d", code)
+				}
+			}
+			sends, checks := 0, 0
+			engine.RegisterActionGuard(func(_ context.Context, check engine.ActionCheck) engine.ActionDecision {
+				checks++
+				if test.duringAI && checks == 2 {
+					remove()
+				}
+				decision := models.AgentGuardDecision{ID: uuid.NewString(), TenantID: check.TenantID, Kind: check.Kind, RefID: check.RefID, Decision: "allow"}
+				if err := database.Create(&decision).Error; err != nil {
+					t.Error(err)
+				}
+				return engine.ActionDecision{DecisionID: decision.ID}
+			})
+			t.Cleanup(func() { engine.RegisterActionGuard(nil) })
+			engine.RegisterCampaignOfferPersonalSender(func(context.Context, engine.CampaignOfferNotice) (engine.CampaignOfferPersonalResult, error) {
+				sends++
+				if !test.duringAI && sends == 2 {
+					remove()
+				}
+				if test.sendErr != nil {
+					return engine.CampaignOfferPersonalResult{}, test.sendErr
+				}
+				return engine.CampaignOfferPersonalResult{Status: engine.CampaignDebtSent}, nil
+			})
+			t.Cleanup(func() { engine.RegisterCampaignOfferPersonalSender(nil) })
+
+			if _, _, err := engine.SendCampaignNow(t.Context(), campaign.ID, campaignCleanupTenant); err != nil {
+				t.Fatal(err)
+			}
+			if sends != test.wantSends || checks != 2 {
+				t.Errorf("sends=%d checks=%d, want %d and 2", sends, checks, test.wantSends)
+			}
+			for _, model := range []any{&models.Campaign{}, &models.CampaignSegment{}, &models.CampaignRun{},
+				&models.NotificationLog{}, &models.AgentGuardDecision{}} {
+				var left int64
+				if err := database.Model(model).Count(&left).Error; err != nil || left != 0 {
+					t.Errorf("%T rows left = %d, err=%v", model, left, err)
+				}
+			}
+		})
+	}
+}
+
+// A campaign deleted while someone saves an edit of it stays deleted.
+func TestUpdateCampaignKeepsItDeletedMySQL(t *testing.T) {
+	database := campaignCleanupDatabase(t)
+	campaign := createBroadcastTestCampaign(t, database, "a")
+	deleted := false
+	if err := database.Callback().Query().After("gorm:query").Register("delete_after_read", func(tx *gorm.DB) {
+		if tx.Statement.Table != "campaigns" || deleted {
+			return
+		}
+		deleted = true
+		if code := deleteTestCampaign(campaign.ID); code != http.StatusOK {
+			t.Errorf("delete status=%d", code)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code := updateTestCampaign(campaign.ID, "a"); code != http.StatusNotFound {
+		t.Errorf("update status=%d, want 404", code)
+	}
+	for _, model := range []any{&models.Campaign{}, &models.CampaignSegment{}} {
+		var left int64
+		if err := database.Model(model).Count(&left).Error; err != nil || left != 0 {
+			t.Errorf("%T rows left = %d, err=%v", model, left, err)
+		}
+	}
+}
+
+// A group removed by an edit during "Gửi ngay" stays removed.
+func TestBroadcastKeepsEditedGroupsMySQL(t *testing.T) {
+	database := campaignCleanupDatabase(t)
+	campaign := createBroadcastTestCampaign(t, database, "a", "b")
 	sends := 0
 	engine.RegisterCampaignOfferPersonalSender(func(context.Context, engine.CampaignOfferNotice) (engine.CampaignOfferPersonalResult, error) {
-		sends++
-		if sends == 2 {
-			if code := deleteTestCampaign(campaign.ID); code != http.StatusOK {
-				t.Errorf("delete status=%d", code)
+		if sends++; sends == 1 {
+			if code := updateTestCampaign(campaign.ID, "a"); code != http.StatusOK {
+				t.Errorf("update status=%d", code)
 			}
 		}
 		return engine.CampaignOfferPersonalResult{Status: engine.CampaignDebtSent}, nil
 	})
 	t.Cleanup(func() { engine.RegisterCampaignOfferPersonalSender(nil) })
-
-	sent, failed, err := engine.SendCampaignNow(t.Context(), campaign.ID, campaignCleanupTenant)
-	if err != nil || sent != 2 || failed != 0 || sends != 2 {
-		t.Fatalf("sent=%d failed=%d err=%v sends=%d, want the third group skipped", sent, failed, err, sends)
+	if _, _, err := engine.SendCampaignNow(t.Context(), campaign.ID, campaignCleanupTenant); err != nil {
+		t.Fatal(err)
 	}
-	for _, model := range []any{&models.Campaign{}, &models.CampaignSegment{}, &models.CampaignRun{}} {
-		var left int64
-		if err := database.Model(model).Count(&left).Error; err != nil || left != 0 {
-			t.Errorf("%T rows left = %d, err=%v", model, left, err)
-		}
+	var groups []string
+	if err := database.Model(&models.CampaignSegment{}).Pluck("group_id", &groups).Error; err != nil || !slices.Equal(groups, []string{"a"}) {
+		t.Fatalf("groups = %v, err=%v, want only a", groups, err)
 	}
 }
 
@@ -186,8 +296,11 @@ func TestCampaignRefusesOtherFilesAsImagesMySQL(t *testing.T) {
 		c.Request = httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
 		c.Set("tenant_id", campaignCleanupTenant)
 		CreateCampaign(c)
-		if created := recorder.Code == http.StatusCreated; created != (image == own) {
-			t.Errorf("create with %s: status=%d body=%s", image, recorder.Code, recorder.Body)
+		if want = http.StatusBadRequest; image == own {
+			want = http.StatusCreated
+		}
+		if recorder.Code != want {
+			t.Errorf("create with %s: status=%d body=%s, want %d", image, recorder.Code, recorder.Body, want)
 		}
 	}
 }
