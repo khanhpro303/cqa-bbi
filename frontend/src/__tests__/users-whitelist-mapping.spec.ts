@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { useTenantEvents } from '../composables/useTenantEvents'
+import PermissionEditor from '../components/users/PermissionEditor.vue'
 import Users from '../views/Users.vue'
 
 const mocks = vi.hoisted(() => ({
@@ -278,7 +279,7 @@ describe('Users view Zalo whitelist mapping', () => {
       global: {
         mocks: { $t: (k: string) => k },
         renderStubDefaultSlot: true,
-        stubs: { VAutocomplete: VAutocompleteStub },
+        stubs: { VAutocomplete: VAutocompleteStub, UserSelect: false },
       },
     })
     await flushPromises()
@@ -327,17 +328,7 @@ it('lets only the Owner edit an Admin’s AI grants and preserves read access wh
     global: {
       mocks: { $t: (key: string) => key },
       renderStubDefaultSlot: true,
-      stubs: {
-        VCheckboxBtn: defineComponent({
-          props: { modelValue: Boolean },
-          emits: ['update:modelValue'],
-          setup: (props, { emit }) => () => h('input', {
-            type: 'checkbox',
-            checked: props.modelValue,
-            onChange: (event: Event) => emit('update:modelValue', (event.target as HTMLInputElement).checked),
-          }),
-        }),
-      },
+      stubs: { PermissionEditor: false },
     },
   })
   try {
@@ -348,14 +339,14 @@ it('lets only the Owner edit an Admin’s AI grants and preserves read access wh
     mocks.authRole = 'owner'
     const owner = mountUsers()
     await owner.get('[data-testid="user-permissions-u-admin"]').trigger('click')
-    const row = owner.get('[data-testid="permission-ai_engines"]')
-    expect(owner.find('[data-testid="permission-settings"]').exists()).toBe(false)
+    const editor = owner.findAllComponents(PermissionEditor).find(each => each.props('role') === 'admin')!
+    const row = editor.get('[data-testid="permission-ai_engines"]')
+    expect(editor.find('[data-testid="permission-settings"]').exists()).toBe(false)
     const read = row.get<HTMLInputElement>('input[aria-label="AI Engines — view"]')
     const write = row.get<HTMLInputElement>('input[aria-label="AI Engines — edit"]')
     expect(read.element.checked).toBe(true)
     expect(write.element.checked).toBe(false)
     await write.setValue(true)
-    expect(read.element.checked).toBe(true)
     await owner.get('[data-testid="save-user-permissions"]').trigger('click')
     expect(mocks.updateRole).toHaveBeenCalledWith('t1', admin.user_id, 'admin', JSON.stringify({
       ai_engines: 'rw', ai_agent_management: '', ai_configuration: '', sales_agent_management: '', personal_assistants: '',

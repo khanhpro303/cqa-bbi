@@ -87,7 +87,7 @@
       {{ $t('personal_zalo_alert_groups_load_error') }}
     </div>
     <div class="text-caption text-medium-emphasis text-center my-2">{{ $t('or') }}</div>
-    <v-select
+    <UserSelect
       v-model="settings.personal_zalo_handover_staff_id"
       :items="recipientStaffRequestOptions"
       :loading="loadingRecipients"
@@ -169,6 +169,7 @@ import { computed, toRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CampaignAlertSettings from './CampaignAlertSettings.vue'
 import AIFailureAlertSettings from './AIFailureAlertSettings.vue'
+import UserSelect from '../users/UserSelect.vue'
 import ZaloRecipientPicker from './ZaloRecipientPicker.vue'
 import {
   personalZaloGroupChoicePrefix,

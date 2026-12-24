@@ -70,6 +70,10 @@
             :label="$t('personal_zalo_identity_direct_chat')" :no-data-text="$t(noPersonText)"
             density="compact" variant="outlined" hide-details clearable no-filter
             :disabled="busy || (scope === 'group' && !group)" :loading="searching" class="identity-field">
+            <template v-if="selectedConversation" #prepend-inner>
+              <IdentityAvatar class="me-1" size="24" :name="selectedConversation.name || selectedConversation.detail" :src="selectedConversation.avatar"
+                :customer="kind === 'customer'" />
+            </template>
             <template #item="{ props: itemProps, item }">
               <v-list-item v-bind="itemProps" :title="item.name || item.detail" :subtitle="item.name ? item.detail : undefined">
                 <template #prepend>
@@ -83,6 +87,9 @@
             :label="$t(kind === 'staff' ? 'personal_zalo_identity_staff' : 'personal_zalo_identity_customer')"
             density="compact" variant="outlined" hide-details :disabled="busy" :loading="loading"
             class="identity-field">
+            <template v-if="selectedStaff" #prepend-inner>
+              <IdentityAvatar class="me-1" size="24" :name="selectedStaff.person.name" :src="selectedStaff.person.avatar" :customer="kind === 'customer'" />
+            </template>
             <template #item="{ props: itemProps, item }">
               <v-list-item v-bind="itemProps">
                 <template #prepend>
@@ -111,6 +118,9 @@
           <v-autocomplete v-model="targetId" :items="targetOptions" :label="$t('personal_zalo_identity_person')"
             density="compact" variant="outlined" hide-details :disabled="busy || !pairingEnabled" :loading="loading"
             class="identity-field">
+            <template v-if="selectedStaff" #prepend-inner>
+              <IdentityAvatar class="me-1" size="24" :name="selectedStaff.person.name" :src="selectedStaff.person.avatar" :customer="kind === 'customer'" />
+            </template>
             <template #item="{ props: itemProps, item }">
               <v-list-item v-bind="itemProps">
                 <template #prepend>

@@ -348,7 +348,12 @@
               class="mb-2"
               hide-details
               data-testid="case-assignee"
-            />
+            >
+              <template v-if="assigneeUser" #prepend-inner>
+                <IdentityAvatar :name="assigneeUser.name" :src="assigneeUser.avatar" size="24" class="mr-1" />
+              </template>
+              <template #item="{ props: row, item: user }"><UserListItem v-bind="row" :user="user" /></template>
+            </v-combobox>
             <v-sheet v-else class="case-info-card pa-3 mb-2 rounded-lg" data-testid="case-assignee-readonly">
               <div class="text-caption text-medium-emphasis">{{ $t('cc_assignee') }}</div>
               <div class="d-flex align-center ga-2 mt-1">
@@ -429,10 +434,11 @@ import api from '../../api'
 import ChannelLabel from '../channels/ChannelLabel.vue'
 import ChannelSelect from '../channels/ChannelSelect.vue'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
+import UserListItem, { type UserOption } from '../users/UserListItem.vue'
 import {
   type CaseAlert, type CaseEvent, type CaseStream, type CustomerCase, type InternalWorkAssigneeOption, caseEventIcon, caseStatusColor, caseStatuses, caseTypes,
   formatCaseDuration, formatDateOnly, formatTimeOnly, isLineRedundantInRefs, issueTypeLabelKey, matchesFoldedSearch, mergeCaseImages, normalizeComparableText, parseCaseImages, severityColor, streamName,
-  inheritedReminderChannelLabel, managedReminderChannelLabel, type ManagedReminderChannel,
+  buildSystemUserOptions, inheritedReminderChannelLabel, managedReminderChannelLabel, type ManagedReminderChannel,
   workSourceColor, workSourceIcon, workSourceText,
 } from './labels'
 
@@ -462,7 +468,7 @@ const events = ref<CaseEvent[]>([])
 const streams = ref<CaseStream[]>([])
 const alerts = ref<CaseAlert[]>([])
 const alertsUnavailable = ref(false)
-const users = ref<{ user_id: string; name: string; email: string }[]>([])
+const users = ref<{ user_id: string; name: string; email: string; avatar?: string }[]>([])
 const whitelistAssignees = ref<InternalWorkAssigneeOption[]>([])
 const assigneeSearch = ref('')
 const initialWhitelistKey = ref('')
@@ -585,7 +591,6 @@ const displayEvidence = computed(() => {
 })
 
 const LEGACY_ASSIGNEE_VALUE = '__legacy__'
-type AssigneeOption = { title: string; value: string }
 type WhitelistAssigneePickerItem = {
   title: string
   value: string
@@ -600,7 +605,7 @@ type WhitelistAssigneePickerItem = {
 const form = reactive({
   status: '', severity: '', type: '', stream: '',
   complaintDueAt: null as string | null,
-  assignee: null as AssigneeOption | string | null,
+  assignee: null as UserOption | string | null,
   whitelistAssignee: null as WhitelistAssigneePickerItem | null,
   customer_update: '', resolution: '', note: '',
 })
@@ -621,14 +626,11 @@ const streamOptions = computed(() => {
   if (cur && !list.some(o => o.value === cur)) list.push({ title: cur, value: cur })
   return [{ title: t('cc_stream_none'), value: '' }, ...list]
 })
-// Staff sharing a display name are told apart by their email.
-const userOptions = computed<AssigneeOption[]>(() => {
-  const count = new Map<string, number>()
-  for (const u of users.value) count.set(u.name || u.email, (count.get(u.name || u.email) || 0) + 1)
-  return users.value.map(u => {
-    const name = u.name || u.email
-    return { title: (count.get(name) || 0) > 1 && u.name ? `${u.name} (${u.email})` : name, value: u.user_id }
-  })
+const userOptions = computed<UserOption[]>(() => buildSystemUserOptions(users.value))
+// Nobody when the name was typed in and is not an account.
+const assigneeUser = computed(() => {
+  const chosen = form.assignee
+  return chosen && typeof chosen === 'object' ? userOptions.value.find(user => user.value === chosen.value) : undefined
 })
 
 function resolveMatchedWhitelistOption(c: CustomerCase): InternalWorkAssigneeOption | null {
@@ -722,7 +724,7 @@ function fill(c: CustomerCase) {
   form.type = c.type
   form.stream = c.stream || ''
   form.complaintDueAt = deadlineInputValue(c.complaint_due_at)
-  form.assignee = c.assignee_name ? { title: c.assignee_name, value: c.assignee_id } : null
+  form.assignee = c.assignee_name ? { title: c.assignee_name, name: c.assignee_name, value: c.assignee_id } : null
   syncWhitelistAssigneeSelection(c)
   form.customer_update = c.customer_update || ''
   form.resolution = c.resolution || ''

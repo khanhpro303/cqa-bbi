@@ -69,6 +69,8 @@ export default {
   guide_knowledge_try_text: 'Gõ câu hỏi để xem bot trả lời thế nào. Đây là phiên thử, khách không thấy.',
   guide_users_create_title: 'Thêm người vào app',
   guide_users_create_text: 'Tạo tài khoản rồi chọn mẫu quyền theo công việc. Mỗi người chỉ thấy phần được cấp.',
+  guide_users_org_title: 'Ai giao việc cho ai',
+  guide_users_org_text: 'Xem mọi người theo cấp giao việc hoặc theo phòng ban. Kéo một người thả lên quản lý của họ, xem lại rồi bấm Lưu.',
   guide_users_zalo_title: 'Gắn Zalo OA của nhân viên',
   guide_users_zalo_text: 'Thêm nhân viên vào danh sách này để bot trên Zalo OA nhận ra người trong công ty.',
   guide_cases_title: 'Khiếu nại của khách',

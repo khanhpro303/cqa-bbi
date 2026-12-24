@@ -1,5 +1,6 @@
 import { onMounted, ref, type Ref } from 'vue'
 import api from '../../api'
+import type { UserOption } from '../users/UserListItem.vue'
 import type { Channel } from '../../stores/channels'
 import {
   isInternalGroup,
@@ -17,8 +18,8 @@ export interface ZaloRecipientOption {
 export function useZaloRecipientOptions(tenantId: Ref<string>, channelId?: Ref<string>) {
   const groupOptions = ref<ZaloRecipientOption[]>([])
   const defaultGroupOptions = ref<ZaloRecipientOption[]>([])
-  const staffOptions = ref<ZaloRecipientOption[]>([])
-  const staffRequestOptions = ref<ZaloRecipientOption[]>([])
+  const staffOptions = ref<UserOption[]>([])
+  const staffRequestOptions = ref<UserOption[]>([])
   const staffRequestGroupOptions = ref<ZaloRecipientOption[]>([])
   const loading = ref(true)
   const loadFailed = ref(false)

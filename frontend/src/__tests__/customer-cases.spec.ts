@@ -654,7 +654,7 @@ describe('Complaint cases panel', () => {
       global: {
         mocks: { $t: (k: string) => k },
         renderStubDefaultSlot: true,
-        stubs: { VAutocomplete: VAutocompleteStub, VTextField: VTextFieldStub },
+        stubs: { VAutocomplete: VAutocompleteStub, VTextField: VTextFieldStub, UserSelect: false },
       },
     })
     await flushPromises()
