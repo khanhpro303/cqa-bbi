@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/goccy/go-yaml"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/vietbui/chat-quality-agent/knowledge"
 )
@@ -148,7 +149,9 @@ func parseNote(data []byte) note {
 	if front != nil {
 		n.noteTags = parseTags(front)
 	}
-	text := strings.ToValidUTF8(string(body), "")
+	// Some editors on macOS save "ế" as several characters. One spelling makes
+	// every note findable.
+	text := norm.NFC.String(strings.ToValidUTF8(string(body), ""))
 	text = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\x00", "").Replace(text)
 	// Comments are hidden from readers in Obsidian, so the bot skips them.
 	text = htmlComment.ReplaceAllString(obsidianComment.ReplaceAllString(text, ""), "")
@@ -266,5 +269,5 @@ func noteTitle(n note, fileName string) string {
 			title = strings.TrimSpace(title[:len(title)-len(".md")])
 		}
 	}
-	return truncateRunes(title, 255)
+	return truncateRunes(norm.NFC.String(title), 255)
 }

@@ -301,3 +301,32 @@ func TestConnectSeesAGuardSwitchedOnMeanwhileMySQL(t *testing.T) {
 		t.Fatalf("connect = %v", err)
 	}
 }
+
+func TestConnectSeesAnotherFolderConnectedMeanwhileMySQL(t *testing.T) {
+	h := newHarness(t)
+	h.right("noi-bo", models.AccessInternal)
+	h.drive.files["rootfolder0002"] = &driveFile{ID: "rootfolder0002", Name: "Vault B", MimeType: folderMime}
+	h.drive.note("note-b", "rootfolder0002", "B.md", tagged("quyen/noi-bo", "Nội quy"))
+	if err := h.svc.Connect(context.Background(), h.tenant, nil, "rootfolder0002", DefaultSettings); err != nil {
+		t.Fatal(err)
+	}
+	h.syncNow()
+	h.wantReadable("note-b", "noi-bo", true)
+	// Connect read the source while the first folder was still connected.
+	name := "test:before-the-other-folder"
+	reads := 0
+	if err := db.DB.Callback().Query().After("gorm:query").Register(name, func(tx *gorm.DB) {
+		if found, ok := tx.Statement.Dest.(*[]models.DriveKnowledgeSource); ok && len(*found) == 1 {
+			if reads++; reads == 1 {
+				(*found)[0].FolderID = testRoot
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.DB.Callback().Query().Remove(name) })
+	if err := h.svc.Connect(context.Background(), h.tenant, nil, testRoot, DefaultSettings); err != nil {
+		t.Fatal(err)
+	}
+	h.wantReadable("note-b", "noi-bo", false)
+}
