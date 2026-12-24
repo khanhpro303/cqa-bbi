@@ -290,6 +290,8 @@ func (s Store) pastReplies(ctx context.Context, running models.AgentTask, title 
 	if answers = append(same, answers...); len(answers) == 0 {
 		return "", nil
 	}
+	// The first shown of a question asked again must be the latest.
+	slices.SortStableFunc(answers, func(a, b pastAnswer) int { return b.at.Compare(a.at) })
 	ids := make([]string, len(answers))
 	for i, a := range answers {
 		ids[i] = a.taskID
@@ -310,7 +312,7 @@ func (s Store) pastReplies(ctx context.Context, running models.AgentTask, title 
 	firstOf(answers, func(a pastAnswer) bool { return sameWork(roots[treeOf[a.taskID]].Title) == sameWork(title) })
 	zone := tenantZone(running.TenantID)
 	var b strings.Builder
-	shown, seen := 0, map[string]bool{}
+	shown, seen, pointed := 0, map[string]bool{}, map[string]int{}
 	for _, a := range answers {
 		root, ok := roots[treeOf[a.taskID]]
 		if !ok || a.kind != AskQuestion || shown == pastShownAnswers {
@@ -321,7 +323,7 @@ func (s Store) pastReplies(ctx context.Context, running models.AgentTask, title 
 		if marked {
 			key = a.taskID // one line opens all it asked
 		}
-		if seen[key] {
+		if seen[key] || marked && pointed[sameWork(root.Title)] == pastListedSame {
 			continue
 		}
 		seen[key] = true
@@ -330,6 +332,7 @@ func (s Store) pastReplies(ctx context.Context, running models.AgentTask, title 
 		}
 		fmt.Fprintf(&b, "\n- %s, việc \"%s\"", pastDay(&a.at, zone), engine.UntrustedText(root.Title))
 		if marked {
+			pointed[sameWork(root.Title)]++
 			fmt.Fprintf(&b, ": đã trả lời câu hỏi của bạn, đọc bằng past_work (task_id %s) trước khi hỏi lại", a.taskID)
 			continue
 		}

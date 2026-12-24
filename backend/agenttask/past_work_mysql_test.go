@@ -161,6 +161,33 @@ func TestPastWorkKeepsAnswersApartMySQL(t *testing.T) {
 		t.Errorf("its answer is not first: %s", replies)
 	}
 	wants(t, "for the bags", f.block(t, f.runs(t, mine, "Đếm kho túi")), []string{"Kho Quận 1"}, nil)
+	// The same work, typed with another space: its later answer stands.
+	f.did(t, mine, "Đếm  kho giày", "Đếm kho nào?", "Kho Thủ Đức", "41 đôi")
+	wants(t, "answered again", f.block(t, f.runs(t, mine, "Đếm kho giày")), []string{"Kho Thủ Đức"}, []string{"Kho Quận 7"})
+}
+
+// Work on customer data shows no answer, only where it is: done again and
+// again, it leaves room for the answers that can be read.
+func TestPastWorkOnCustomerDataLeavesRoomMySQL(t *testing.T) {
+	f := mysqlFixture(t)
+	f.allow(t, "member", `{"crm":"r"}`)
+	mine := f.assistant(t, "Kho")
+	f.did(t, mine, "Gửi báo cáo", "Gửi cho ai?", "Gửi chị Hoa", "đã gửi")
+	for range pastShownAnswers + 1 {
+		past := f.runs(t, mine, "Đối soát công nợ")
+		if err := f.store.NoteDataRead(t.Context(), f.tenant, past.ID, []string{"crm"}); err != nil {
+			t.Fatal(err)
+		}
+		f.asks(t, past, Question{Kind: AskQuestion, Text: "Kỳ nào?"}, "Tháng này")
+		if _, err := f.store.Finish(t.Context(), f.tenant, past.ID, Succeeded, "xong", AgentActor(mine.ID)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	block := f.block(t, f.runs(t, mine, "Đếm kho"))
+	wants(t, "the prompt", block, []string{"Gửi chị Hoa"}, []string{"Tháng này"})
+	if n := strings.Count(block, "trước khi hỏi lại"); n != pastListedSame {
+		t.Errorf("%d pointers: %s", n, block)
+	}
 }
 
 // Work done every day does not hide the rest, nor the answer it got long ago.
