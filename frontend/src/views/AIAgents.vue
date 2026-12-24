@@ -1,21 +1,20 @@
 <template>
   <div>
-    <!-- Title and the agent on/off switch share one line; the switch's
-         notices wrap below it only when they have something to say. -->
-    <div class="agents-head d-flex align-center flex-wrap ga-3 mb-2">
-      <h1 class="text-h5 font-weight-bold">{{ $t(salesPage ? 'ag_tab_missions' : 'nav_ai_agents') }}</h1>
-      <v-spacer />
-      <AgentSwitchCard
-        v-if="loaded && canViewAgentsCore"
-        v-model:settings="settings"
-        :tenant-id="tenantId"
-        :can-switch="canSwitch"
-        :teams="teams"
-        @changed="reloadData"
-        @notify="showSnack"
-      />
-    </div>
-    <div v-if="!salesPage && tab !== 'tasks'" class="text-grey-darken-1 mb-4">{{ $t('ag_page_desc') }}</div>
+    <!-- The agent on/off switch sits under the title; its notices wrap
+         below it only when they have something to say. -->
+    <ModuleHero :scene="salesPage ? 'sales-missions' : 'ai-agents'" :title="$t(salesPage ? 'ag_tab_missions' : 'nav_ai_agents')"
+      :description="!salesPage && tab !== 'tasks' ? $t('ag_page_desc') : undefined">
+      <template v-if="loaded && canViewAgentsCore" #actions>
+        <AgentSwitchCard
+          v-model:settings="settings"
+          :tenant-id="tenantId"
+          :can-switch="canSwitch"
+          :teams="teams"
+          @changed="reloadData"
+          @notify="showSnack"
+        />
+      </template>
+    </ModuleHero>
 
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">
       {{ loadError }}
@@ -324,6 +323,7 @@ import AgentSessionsPanel from '../components/agent-sessions/AgentSessionsPanel.
 import AgentTasksPanel from '../components/agent-tasks/AgentTasksPanel.vue'
 import { emptyDraft } from '../components/agent-tasks/types'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 const route = useRoute()
 const router = useRouter()

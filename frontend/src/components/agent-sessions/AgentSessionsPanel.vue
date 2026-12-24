@@ -706,7 +706,7 @@ defineExpose({
   align-items: start;
 }
 .as-pane {
-  height: calc(100vh - 300px);
+  height: calc(100vh - 380px);
   min-height: 480px;
   overflow-y: auto;
 }

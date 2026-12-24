@@ -317,6 +317,10 @@ func (b *campaignBroadcast) fireDebt(ctx context.Context, group models.CRMGroup,
 			run.ErrorMessage = "debt_send_interrupted"
 			break
 		}
+		if campaignDeleted(b.campaign.ID) {
+			run.ErrorMessage = errOfferDestinationChanged.Error()
+			break
+		}
 		customer, found := report.Customer(code)
 		if !found {
 			continue
@@ -338,10 +342,14 @@ func (b *campaignBroadcast) fireDebt(ctx context.Context, group models.CRMGroup,
 			run.ErrorMessage = err.Error()
 			continue
 		}
-		if b.guard(ctx, ActionCampaignDebt, group, []string{code}, text) {
+		err = b.guard(ctx, ActionCampaignDebt, group, []string{code}, text)
+		if errors.Is(err, errSendHeld) {
 			continue // not claimed: the next run asks again
 		}
-		delivered, err := b.sendDebt(ctx, group, seg, code, plan, text)
+		var delivered bool
+		if err == nil {
+			delivered, err = b.sendDebt(ctx, group, seg, code, plan, text)
+		}
 		if delivered {
 			run.SentCount++
 		}

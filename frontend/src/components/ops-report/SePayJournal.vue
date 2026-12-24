@@ -1,7 +1,6 @@
 <template>
   <section class="journal">
     <header class="d-flex align-center ga-3 mb-4">
-      <h1 class="journal-title">Nhật ký thu chi</h1>
       <img src="/assets/sepay-blue.svg" alt="SePay" class="provider" />
       <v-spacer />
       <v-btn icon="mdi-refresh" aria-label="Tải lại giao dịch" variant="text" size="small"
@@ -249,7 +248,6 @@ load(1)
 
 <style scoped>
 .journal { font-size: 14px; font-variant-numeric: tabular-nums; }
-.journal-title { margin: 0; font-size: 24px; line-height: 1.3; }
 .provider { width: 76px; padding: 4px 6px; background: white; border-radius: 6px; }
 .summary, .filters, .row { display: grid; align-items: center; gap: 14px; }
 .summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -272,7 +270,6 @@ load(1)
 .entry:hover { background: rgba(var(--v-theme-primary), .035); }
 .journal { container-type: inline-size; }
 @container (max-width: 780px) {
-  .journal-title { font-size: 19px; }
   .filters, .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .filters > :first-child { grid-column: 1 / -1; }
   .metric { padding: 10px; }

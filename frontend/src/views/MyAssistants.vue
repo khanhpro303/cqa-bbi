@@ -1,9 +1,6 @@
 <template>
   <div>
-    <div class="ma-head mb-4">
-      <h1 class="text-h5 font-weight-bold">{{ $t('nav_my_assistants') }}</h1>
-      <p class="text-body-2 text-medium-emphasis">{{ $t('ma_intro') }}</p>
-    </div>
+    <ModuleHero scene="my-assistants" :title="$t('nav_my_assistants')" :description="$t('ma_intro')" />
 
     <v-alert v-if="loadError" type="error" variant="tonal" density="compact" class="mb-3">{{ $t('ma_load_failed') }}
       <template #append><v-btn size="small" variant="text" @click="load">{{ $t('as_refresh') }}</v-btn></template>
@@ -62,6 +59,7 @@ import AssistantDialog from '../components/my-assistants/AssistantDialog.vue'
 import AssistantRail from '../components/my-assistants/AssistantRail.vue'
 import ConfirmZaloDialog from '../components/my-assistants/ConfirmZaloDialog.vue'
 import { currentWork, type Assistant, type AssistantOptions, type AssistantWork } from '../components/my-assistants/types'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -162,8 +160,6 @@ defineExpose({ assistants, work, options, edit, removing, remove, dialog })
 </script>
 
 <style scoped>
-.ma-head h1 { margin: 0; }
-.ma-head p { max-width: 860px; margin: 4px 0 0; }
 .ma-first { display: grid; justify-items: center; gap: 10px; padding: 40px 16px 24px; text-align: center; }
 .ma-first h2 { margin: 8px 0 0; font-size: 1.5rem; font-weight: 600; letter-spacing: -.012em; }
 .ma-first p { max-width: 520px; margin: 0 0 10px; font-size: .9rem; line-height: 1.6; color: var(--cqa-muted); }

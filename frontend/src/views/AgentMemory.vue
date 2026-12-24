@@ -1,7 +1,6 @@
 <template>
   <div>
-    <h1 class="text-h5 font-weight-bold mb-2">{{ $t('nav_agent_memory') }}</h1>
-    <div class="text-grey-darken-1 mb-4">{{ $t('amem_page_desc') }}</div>
+    <ModuleHero scene="agent-memory" :title="$t('nav_agent_memory')" :description="$t('amem_page_desc')" />
 
     <v-tabs v-model="tab" class="mb-4" color="primary" show-arrows>
       <v-tab value="memories" data-testid="tab-memories">{{ $t('amem_tab_memories') }}</v-tab>
@@ -21,6 +20,7 @@ import { useRoute } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import AgentMemoryList from '../components/agent-memory/AgentMemoryList.vue'
 import AgentGuardDecisions from '../components/agent-memory/AgentGuardDecisions.vue'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 const route = useRoute()
 const authStore = useAuthStore()

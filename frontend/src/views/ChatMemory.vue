@@ -1,7 +1,6 @@
 <template>
   <div>
-    <h1 class="text-h5 font-weight-bold mb-2">{{ $t('nav_chat_memory') }}</h1>
-    <div class="text-grey-darken-1 mb-4">{{ $t('cm_page_desc') }}</div>
+    <ModuleHero scene="chat-memory" :title="$t('nav_chat_memory')" :description="$t('cm_page_desc')" />
 
     <v-tabs v-model="tab" class="mb-4" color="primary" show-arrows>
       <v-tab v-if="canCases" value="cases" data-testid="tab-cases">{{ $t('cm_tab_cases') }}</v-tab>
@@ -402,6 +401,7 @@ import {
   type ChatProfile, type ChatSession, type CustomerCase, type TranscriptLine, type ChatMemoryChannel,
   customerCodes, parseIssues, parseList, issueTypeLabelKey, severityColor, sentimentColor, profileFieldKeys,
 } from '../components/chat-memory/labels'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 const route = useRoute()
 const router = useRouter()

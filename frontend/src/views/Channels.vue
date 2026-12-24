@@ -1,11 +1,12 @@
 <template>
   <div>
-    <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-6">
-      <h1 class="text-h5 font-weight-bold my-0">{{ $t('channels') }}</h1>
-      <v-btn v-if="authStore.canEdit('channels')" color="primary" prepend-icon="mdi-plus" data-guide="channels-connect" @click="showDialog = true">
-        {{ $t('connect_channel') }}
-      </v-btn>
-    </div>
+    <ModuleHero scene="channels" :title="$t('channels')">
+      <template v-if="authStore.canEdit('channels')" #actions>
+        <v-btn color="primary" prepend-icon="mdi-plus" data-guide="channels-connect" @click="showDialog = true">
+          {{ $t('connect_channel') }}
+        </v-btn>
+      </template>
+    </ModuleHero>
 
     <v-alert v-if="listFailed" type="error" variant="tonal" class="mb-4">
       {{ $t('channel_list_failed') }}
@@ -396,6 +397,7 @@ import PersonalZaloBotModePicker from '../components/channels/PersonalZaloBotMod
 import { readPersonalZaloBotSettings, type PersonalZaloBotMode } from '../components/channels/personalZaloBotSettings'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 import { readLocalStorage, writeLocalStorage } from '../utils/storage'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 const route = useRoute()
 const router = useRouter()

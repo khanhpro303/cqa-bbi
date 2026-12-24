@@ -377,7 +377,11 @@ describe('CampaignList table UI/UX', () => {
       const confirm = wrapper.findAll('button').find(btn => btn.text() === viMessages.delete)!
       confirm.trigger('click')
       confirm.trigger('click')
+      await wrapper.vm.$nextTick()
+      const dialog = confirm.element.closest('[max-width="420"]')!
+      expect(dialog.getAttribute('persistent')).toBe('true')
       await flushPromises()
+      expect(dialog.getAttribute('persistent')).toBe('false')
       expect(campaignsApiMock.deleteCampaign).toHaveBeenCalledTimes(1)
       expect(wrapper.findAll('tr.campaign-row')).toHaveLength(rows)
       expect(wrapper.emitted('notify')).toEqual([notice])

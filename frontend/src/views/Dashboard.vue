@@ -1,5 +1,7 @@
 <template>
   <div>
+    <ModuleHero scene="dashboard" :title="$t('dashboard')" />
+
     <!-- Demo Reset Banner -->
     <v-alert v-if="demoStatus && demoStatus.is_demo" type="warning" variant="tonal" class="mb-4" density="compact">
       <div class="d-flex align-center">
@@ -88,9 +90,7 @@
       @update:images="onBannerImagesUpdated"
     />
 
-    <h1 class="text-h6 font-weight-bold d-md-none mb-3">{{ $t('dashboard') }}</h1>
     <div class="d-flex flex-wrap align-center mb-4 ga-2">
-      <h1 class="text-h5 font-weight-bold d-none d-md-block">{{ $t('dashboard') }}</h1>
       <v-spacer class="d-none d-md-block" />
       <v-chip-group v-model="datePreset">
         <v-chip v-for="p in datePresets" :key="p.value" :value="p.value" size="small" variant="outlined" @click="applyPreset(p.value)">
@@ -434,6 +434,7 @@ import {
 import { formatDashboardDate } from '../components/dashboard/chartDate'
 import { ZALO_LOGO_URL, isZaloOaChannel } from '../utils/channel'
 import { evidencePreview } from '../utils/evidence-transcript'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 import '../components/dashboard/dashboard-charts.css'
 import '../components/dashboard/dashboard-skeleton.css'
 

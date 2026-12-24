@@ -120,7 +120,7 @@ func (b *campaignBroadcast) fireBroadcastPersonal(ctx context.Context, group mod
 		fail("group_customer_code_unavailable")
 		return
 	}
-	if b.guard(ctx, ActionCampaignBroadcast, group, codes, content) || campaignDeleted(b.campaign.ID) {
+	if b.guard(ctx, ActionCampaignBroadcast, group, codes, content) != nil {
 		run.Status = "skipped"
 		return
 	}
