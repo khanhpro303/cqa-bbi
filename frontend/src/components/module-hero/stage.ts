@@ -6,11 +6,11 @@
  * there is no edge between the picture and the page.
  */
 import {
-  CircleGeometry, Color, DataTexture, DirectionalLight, Fog, HemisphereLight, InstancedMesh, LinearFilter, Mesh,
+  Box3, CircleGeometry, Color, DataTexture, DirectionalLight, Fog, HemisphereLight, InstancedMesh, LinearFilter, Mesh,
   MeshBasicMaterial, MeshStandardMaterial, NeutralToneMapping, Object3D, PCFShadowMap, PerspectiveCamera, PointLight,
   Raycaster, RGBAFormat, Scene, SphereGeometry, Sprite, SpriteMaterial, Vector2, Vector3, WebGLRenderer,
 } from 'three'
-import { clamp, damp, dice, ease, group, at, TAU, Toybox, WAVES } from './kit'
+import { clamp, damp, dice, ease, group, at, TAU, Toybox, type Actor } from './kit'
 import { palettes, type SceneName } from './palettes'
 import { scenes } from './scenes'
 
@@ -28,8 +28,8 @@ const FOV = 24
 const MOTES = 20
 /** Nothing flies left of here: small dots behind Vietnamese words read as accents. */
 const WORDS = -3.5
-const WAVE_SPEED = 4.2
-const WAVE_LIFE = 1.7
+
+const UP = new Vector3(0, 1, 0)
 
 /** A soft round spot: the halo of the sun, and the edge where the ground ends. */
 function spot() {
@@ -44,13 +44,33 @@ function spot() {
   return texture
 }
 
+/** One thing standing in the scene, and how it answers the pointer. */
+interface Thing {
+  holder: Object3D
+  home: Vector3
+  size: number
+  turn: number
+  /** Hills, floors, shelves and posts carry the others: they stay put. */
+  fixed: boolean
+  /** The little jump when the pointer arrives. */
+  value: number
+  speed: number
+  /** 0 to 1 while the pointer is on it: a bit bigger, its side turned to the pointer. */
+  held: number
+  tilt: number
+  /** The pointer pulls it a little, like a magnet; let go, it swings back. */
+  pull: Vector2
+  pace: Vector2
+  /** When the pointer was last on it. */
+  seen: number
+}
+
 interface Play {
   name: SceneName
   box: Toybox
   move: (t: number, dt: number) => void
   motes: InstancedMesh
-  /** Everything put in the scene, with the spring that answers a wave. */
-  springs: { holder: Object3D; size: number; turn: number; value: number; speed: number; lean: number }[]
+  things: Thing[]
   ground: MeshStandardMaterial
 }
 
@@ -90,9 +110,15 @@ export class Stage {
   /** How much was given up on a slow computer: 1 pixels, 2 shadows, 3 movement. */
   private saving = 0
   private pointer = { x: 0, y: 0, inside: false }
-  private lastWave = { x: 99, y: 99, at: -9 }
-  private waves: { from: Vector3; age: number; power: number }[] = []
-  private nextWave = 0
+  /** The pointer moved since the last picture. */
+  private moved = false
+  /** What the pointer is on, and where from its middle. */
+  private touched: Thing | null = null
+  private readonly grip = new Vector2()
+  private lastPick = -9
+  /** When the pointer was last on each figure. */
+  private seen = new Map<Actor, number>()
+  private lastTouch = -9
   private stopListening = () => {}
 
   constructor() {
@@ -201,7 +227,13 @@ export class Stage {
     ground.scale.y = 0.54
     ground.receiveShadow = true
     ground.renderOrder = -1
-    const springs = box.root.children.map(holder => ({ holder, size: holder.userData.size as number, turn: holder.rotation.y, value: 0, speed: 0, lean: 0 }))
+    const room = new Vector3()
+    const things = box.root.children.map(holder => {
+      new Box3().setFromObject(holder).getSize(room)
+      let solid = false
+      holder.traverse(part => { solid ||= part.castShadow })
+      return { holder, home: holder.position.clone(), size: holder.userData.size as number, turn: holder.rotation.y, fixed: !solid || holder.userData.fixed === true || room.y < 0.04 || (room.x > 1.55 && room.y < 0.65) || (room.x < 0.15 && room.y > 0.4), value: 0, speed: 0, held: 0, tilt: 0, pull: new Vector2(), pace: new Vector2(), seen: -9 }
+    })
     box.root.add(ground)
 
     const { kind, color } = box.air
@@ -212,12 +244,14 @@ export class Stage {
     if (kind === 'bubble') shape.scale(0.045, 0.045, 0.045)
     const motes = new InstancedMesh(shape, box.paint(color, { glow: kind === 'spark' ? [0.5, 1.8] : [0.15, 0.6], opacity: kind === 'bubble' ? 0.45 : 0.9 }), MOTES)
     const roll = dice(name.length * 131 + 7)
-    motes.userData.bits = Array.from({ length: MOTES }, () => ({ x: roll(), y: roll(), z: roll(-1.2, 1.3), pace: roll(0.7, 1.3), shift: roll(0, TAU), dx: 0, dy: 0 }))
+    motes.userData.bits = Array.from({ length: MOTES }, () => ({ x: roll(), y: roll(), z: roll(-1.2, 1.3), pace: roll(0.7, 1.3), shift: roll(0, TAU) }))
     motes.frustumCulled = false
     this.scene.add(box.root, motes)
-    this.play = { name, box, move, motes, springs, ground: ground.material }
-    this.waves = []
-    this.lastWave = { x: 99, y: 99, at: -9 }
+    this.play = { name, box, move, motes, things, ground: ground.material }
+    this.touched = null
+    this.seen.clear()
+    this.moved = false
+    this.lastTouch = this.lastPick = -9
     // The sun keeps clear of the tall things that a few scenes have on the right.
     this.heaven.position.set(...box.sky)
   }
@@ -228,8 +262,8 @@ export class Stage {
       if (!box?.width || !box.height) return
       this.pointer.x = ((event.clientX - box.left) / box.width) * 2 - 1
       this.pointer.y = 1 - ((event.clientY - box.top) / box.height) * 2
-      this.pointer.inside = true
-      this.touch()
+      this.pointer.inside = this.moved = true
+      if (!this.still) this.wake()
     }
     const leave = () => { this.pointer.inside = false }
     area.addEventListener('pointerenter', follow, { passive: true })
@@ -251,21 +285,31 @@ export class Stage {
     return this.aim.copy(origin).addScaledVector(direction, (0.35 - origin.z) / direction.z)
   }
 
-  /** The butterfly effect: a small touch sends a wave from that point through the whole scene. */
-  private touch() {
-    if (this.still || !this.ready || !this.play) return
-    const p = this.pointed()
-    const moved = Math.hypot(p.x - this.lastWave.x, p.y - this.lastWave.y)
-    if (moved < 0.55 || this.time - this.lastWave.at < 0.32) return
-    const fresh = this.time - this.lastWave.at > 1.6
-    this.lastWave = { x: p.x, y: p.y, at: this.time }
-    this.waves[this.nextWave] = { from: p.clone(), age: 0, power: fresh ? 1 : 0.6 }
-    this.nextWave = (this.nextWave + 1) % WAVES
-    for (const actor of this.play.box.actors) {
-      const head = actor.root.getWorldPosition(new Vector3())
-      if (Math.abs(head.x - p.x) < 0.42 && p.y > -0.1 && p.y < head.y + actor.tall + 0.15) actor.poke()
+  /** Finds the thing under the pointer. Only that one answers: it gives a little jump, a person hops. */
+  private touch({ box, things }: Play) {
+    this.lastPick = this.time
+    this.raycaster.setFromCamera(new Vector2(this.pointer.x, this.pointer.y), this.camera)
+    const hit = this.raycaster.intersectObjects(things.map(thing => thing.holder))[0]
+    let part: Object3D | null = hit?.object ?? null
+    let person: Actor | null = null
+    while (part && part.parent !== box.root) {
+      person ??= box.actors.find(actor => actor.root === part) ?? null
+      part = part.parent
     }
-    this.wake()
+    const found = things.find(thing => thing.holder === part && !thing.fixed) ?? null
+    // Something that comes by under a resting pointer is left alone; what has gone is let go.
+    if (!this.moved && found !== this.touched) { this.touched = null; return }
+    this.touched = found
+    if (person) {
+      // A hop takes the figure off the pointer for a moment: landing is not a second visit.
+      if (this.time - (this.seen.get(person) ?? -9) > 1) person.poke()
+      this.seen.set(person, this.time)
+    }
+    if (!hit || !found) return
+    if (!person && this.time - found.seen > 0.5) found.speed += 1.6
+    found.seen = this.lastTouch = this.time
+    const middle = found.holder.children[0]!.getWorldPosition(this.spare)
+    this.grip.set(clamp((hit.point.x - middle.x) * 2.4, -1, 1), person ? 0 : clamp((hit.point.y - middle.y) * 1.2))
   }
 
   private resize() {
@@ -305,7 +349,7 @@ export class Stage {
     this.frame = requestAnimationFrame(this.run)
     const gap = this.last ? now - this.last : 16
     // Full pace while someone plays with it; half of it on a 60 Hz screen when left alone.
-    const busy = this.pointer.inside || this.age < 6 || this.night !== (this.look.dark ? 1 : 0) || this.waves.some(w => w.age < WAVE_LIFE)
+    const busy = this.pointer.inside || this.age < 6 || this.night !== (this.look.dark ? 1 : 0) || this.time - this.lastTouch < 1.5
     this.skip = !busy && !this.skip && gap < 20
     if (this.skip) return
     this.last = now
@@ -329,10 +373,14 @@ export class Stage {
   private draw() {
     if (!this.ready || !this.play) return
     this.age = 9
-    // Movement may have stopped halfway: end the hop, the wave and the change of light.
+    // Movement may have stopped halfway: end the hop and the change of light.
     this.night = this.look.dark ? 1 : 0
-    this.waves = []
-    for (const spring of this.play.springs) spring.value = spring.speed = 0
+    this.touched = null
+    for (const thing of this.play.things) {
+      thing.value = thing.speed = thing.held = thing.tilt = 0
+      thing.pull.set(0, 0)
+      thing.pace.set(0, 0)
+    }
     for (const actor of this.play.box.actors) actor.tick(this.time, 1)
     this.step(0)
     this.renderer.render(this.scene, this.camera)
@@ -340,6 +388,7 @@ export class Stage {
 
   private readonly dummy = new Object3D()
   private readonly spare = new Vector3()
+  private readonly aside = new Vector3()
 
   private step(dt: number) {
     const { play, camera } = this
@@ -364,7 +413,10 @@ export class Stage {
     camera.updateMatrixWorld()
 
     play.move(t, dt)
-    this.spread(play, dt)
+    if (!this.still && (this.moved || (this.touched && t - this.lastPick > 0.2))) this.touch(play)
+    this.moved = false
+    if (!near) this.touched = null
+    this.answer(play, dt)
     const aim = near ? this.pointed() : null
     for (const actor of box.actors) {
       actor.tick(t, dt)
@@ -375,62 +427,46 @@ export class Stage {
       actor.neck.rotation.y = damp(actor.neck.rotation.y, yaw, 6, dt)
       actor.neck.rotation.x = damp(actor.neck.rotation.x, pitch, 6, dt)
     }
-    this.drift(play, t, dt)
+    this.drift(play, t)
     this.twinkle(t)
   }
 
-  /** Runs the waves: each thing they reach dips, leans away and springs back. */
-  private spread({ box, springs }: Play, dt: number) {
-    const reached = this.spare
-    for (let i = 0; i < WAVES; i++) {
-      const w = this.waves[i]
-      if (!w || w.age >= WAVE_LIFE) { box.waveLight.value[i] = 0; continue }
-      const before = w.age * WAVE_SPEED
-      w.age += dt
-      const now = w.age * WAVE_SPEED
-      const fade = w.power * (1 - ease(w.age / WAVE_LIFE))
-      box.waveLight.value[i] = fade * (0.46 - this.night * 0.06)
-      const v = box.waves.value[i]!
-      reached.copy(w.from).applyMatrix4(this.camera.matrixWorldInverse)
-      v.set(reached.x, reached.y, reached.z, now)
-      for (const spring of springs) {
-        const { x, y, z } = spring.holder.position
-        const far = Math.hypot(x - w.from.x, (y + 0.4 - w.from.y) * 0.6, z - w.from.z)
-        if (far < before || far >= now) continue
-        spring.speed -= 3.6 * fade
-        spring.lean = clamp((x - w.from.x) * 2, -1, 1)
-      }
-    }
-    for (const [i, spring] of springs.entries()) {
-      spring.speed += (-170 * spring.value - 9 * spring.speed) * dt
-      spring.value += spring.speed * dt
+  /** Moves each thing: growing in when the scene opens, and answering the pointer. */
+  private answer({ things }: Play, dt: number) {
+    for (const [i, thing] of things.entries()) {
+      const on = thing === this.touched, { holder, home, pull, pace } = thing
+      thing.held = damp(thing.held, on ? 1 : 0, on ? 10 : 6, dt)
+      thing.tilt = damp(thing.tilt, on ? this.grip.x : 0, 7, dt)
+      thing.speed += (-170 * thing.value - 11 * thing.speed) * dt
+      thing.value += thing.speed * dt
+      // Held it follows softly, let go it swings a few times.
+      const slow = on ? 16 : 7
+      pace.x += (((on ? this.grip.x * 0.15 : 0) - pull.x) * 130 - slow * pace.x) * dt
+      pace.y += (((on ? this.grip.y * 0.09 : 0) - pull.y) * 130 - slow * pace.y) * dt
+      pull.addScaledVector(pace, dt)
       // Opening: everything grows out of the ground, one after another.
       const grow = clamp((this.age - 0.1 - i * 0.07) / 0.6)
       const back = 1 + 2.4 * (grow - 1) ** 3 + 1.4 * (grow - 1) ** 2
-      const s = Math.max(0.001, spring.size * back)
-      spring.holder.scale.set(s * (1 - spring.value * 0.5), s * (1 + spring.value), s * (1 - spring.value * 0.5))
-      spring.holder.rotation.z = spring.lean * spring.value * 0.8
+      const s = Math.max(0.001, thing.size * back), big = s * (1 + thing.held * 0.11)
+      holder.scale.set(big * (1 - thing.value * 0.5), big * (1 + thing.value), big * (1 - thing.value * 0.5))
+      holder.rotation.y = thing.turn + thing.tilt * 0.3
+      // It grows and turns around its own middle, also where the scene has moved it away from its place.
+      const middle = holder.children[0]!.position
+      const rest = this.spare.copy(middle).multiplyScalar(s).applyAxisAngle(UP, thing.turn)
+      const now = this.aside.copy(middle).multiply(holder.scale).applyAxisAngle(UP, holder.rotation.y)
+      holder.position.set(home.x + rest.x - now.x + pull.x, home.y + Math.max(0, pull.y), home.z + rest.z - now.z)
     }
   }
 
-  private drift({ motes, box }: Play, t: number, dt: number) {
+  private drift({ motes, box }: Play, t: number) {
     const { dummy } = this
     const { kind } = box.air
     const fall = kind === 'petal' || kind === 'paper'
-    const bits = motes.userData.bits as { x: number; y: number; z: number; pace: number; shift: number; dx: number; dy: number }[]
+    const bits = motes.userData.bits as { x: number; y: number; z: number; pace: number; shift: number }[]
     for (const [i, bit] of bits.entries()) {
       const run = (t * bit.pace * 0.045 + bit.y) % 1
-      const x = WORDS + (this.right + 0.4 - WORDS) * bit.x + Math.sin(t * 0.5 * bit.pace + bit.shift) * 0.22 + bit.dx
-      const y = (fall ? 2.7 - run * 2.75 : run * 2.7) + bit.dy
-      for (const w of this.waves) {
-        if (!w || w.age >= WAVE_LIFE) continue
-        const gx = x - w.from.x, gy = y - w.from.y, far = Math.hypot(gx, gy) || 1
-        const push = Math.exp(-(((far - w.age * WAVE_SPEED) * 2) ** 2)) * dt * 5 * w.power
-        bit.dx += (gx / far) * push
-        bit.dy += (gy / far) * push
-      }
-      bit.dx = damp(bit.dx, 0, 0.9, dt)
-      bit.dy = damp(bit.dy, 0, 0.9, dt)
+      const x = WORDS + (this.right + 0.4 - WORDS) * bit.x + Math.sin(t * 0.5 * bit.pace + bit.shift) * 0.22
+      const y = fall ? 2.7 - run * 2.75 : run * 2.7
       dummy.position.set(x, y, bit.z)
       dummy.rotation.set(t * bit.pace + bit.shift, t * 0.7 * bit.pace, bit.shift)
       dummy.scale.setScalar(Math.max(0.001, Math.sin(run * Math.PI) ** 0.6) * clamp(this.age / 1.5) * ease((x - WORDS) / 0.8))
@@ -476,7 +512,6 @@ export class Stage {
     this.lamp.intensity = n * 5
     box.rim.value.copy(this.mix('#ffffff', '#9fb0ff', n))
     box.rimPower.value = 0.22 + n * 0.12
-    box.waveColor.value.copy(this.mix('#fff2cf', '#b9c6ff', n)).lerp(this.b.set(first), 0.25)
     this.fog.color.set(this.look.page)
     ground.color.copy(this.mix('#ffffff', '#4b4a66', n)).lerp(this.b.set(first), 0.34)
     this.sun.scale.setScalar(Math.max(0.001, 1 - n))

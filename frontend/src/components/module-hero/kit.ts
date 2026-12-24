@@ -5,14 +5,12 @@
  */
 import {
   CapsuleGeometry, Color, CylinderGeometry, DoubleSide, ExtrudeGeometry, Group, LatheGeometry, Mesh,
-  MeshStandardMaterial, Object3D, Path, Shape, SphereGeometry, TorusGeometry, Vector2, Vector4,
+  MeshStandardMaterial, Object3D, Path, Shape, SphereGeometry, TorusGeometry, Vector2,
   type BufferGeometry, type ColorRepresentation,
 } from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 
 export const TAU = Math.PI * 2
-/** How many waves can run through a scene at once. */
-export const WAVES = 4
 export const clamp = (v: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v))
 export const wave = (t: number, speed = 1, shift = 0) => Math.sin(t * speed + shift)
 /** 0 to 1 and back, resting at both ends. */
@@ -58,7 +56,7 @@ export interface Actor {
   handR: Group
   legL: Group
   legR: Group
-  /** Height of the head, for finding who the pointer is over. */
+  /** Height of the head, for looking up or down at the pointer. */
   tall: number
   poke: () => void
   tick: (t: number, dt: number) => void
@@ -96,13 +94,9 @@ export class Toybox {
   sky: Spot = [2.3, 1.9, -3]
   /** A warm lamp that lights up at night. */
   lamp: Spot = [0, 1.5, 2]
-  /** Shared by every material: the light on the edges, and the waves the pointer sends out. */
+  /** The light on the edges, shared by every material. */
   readonly rim = { value: new Color('#ffffff') }
   readonly rimPower = { value: 0.3 }
-  /** Per wave: where it began (camera space) and how far it has come. */
-  readonly waves = { value: Array.from({ length: WAVES }, () => new Vector4(0, 0, 0, -1)) }
-  readonly waveLight = { value: Array.from({ length: WAVES }, () => 0) }
-  readonly waveColor = { value: new Color('#ffffff') }
   private readonly paints = new Map<string, MeshStandardMaterial>()
   private readonly lit: { material: MeshStandardMaterial; day: number; night: number }[] = []
 
@@ -120,21 +114,11 @@ export class Toybox {
     material.onBeforeCompile = shader => {
       shader.uniforms.rimColor = this.rim
       shader.uniforms.rimPower = this.rimPower
-      shader.uniforms.waves = this.waves
-      shader.uniforms.waveLight = this.waveLight
-      shader.uniforms.waveColor = this.waveColor
       shader.fragmentShader = shader.fragmentShader
         .replace('void main() {', `uniform vec3 rimColor;
 uniform float rimPower;
-uniform vec4 waves[ ${WAVES} ];
-uniform float waveLight[ ${WAVES} ];
-uniform vec3 waveColor;
 void main() {`)
         .replace('#include <opaque_fragment>', `outgoingLight += rimColor * rimPower * pow( 1.0 - saturate( dot( normal, normalize( vViewPosition ) ) ), 3.0 );
-for ( int i = 0; i < ${WAVES}; i ++ ) {
-  float gap = ( distance( - vViewPosition, waves[ i ].xyz ) - waves[ i ].w ) * 3.6;
-  outgoingLight += waveColor * waveLight[ i ] * exp( - gap * gap );
-}
 #include <opaque_fragment>`)
     }
     material.customProgramCacheKey = () => 'cqa-toy'
@@ -153,6 +137,11 @@ for ( int i = 0; i < ${WAVES}; i ++ ) {
     holder.userData.size = size
     this.root.add(holder)
     return object
+  }
+
+  /** Puts something that others stand on: it does not answer the pointer. */
+  stand(object: Object3D, x: number, y = 0, z = 0) {
+    this.put(object, x, y, z).parent!.userData.fixed = true
   }
 
   // ---------- Shapes ----------

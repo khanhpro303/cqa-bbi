@@ -523,7 +523,7 @@ const mcp: Scene = k => {
   k.air = { kind: 'spark', color: '#a5f0df' }
   k.lamp = [0, 1.5, 1.3]
   for (const [x, color, top] of [[-2.05, '#4fb8a8', '#a8e6c8'], [2.05, '#8b83f0', '#d3ccff']] as const) {
-    k.put(group(at(k.box(color, 1.3, 0.62, 1.05, 0.2), 0, 0.31), at(k.box(top, 1.34, 0.14, 1.09, 0.07), 0, 0.62)), x, 0, -0.1)
+    k.stand(group(at(k.box(color, 1.3, 0.62, 1.05, 0.2), 0, 0.31), at(k.box(top, 1.34, 0.14, 1.09, 0.07), 0, 0.62)), x, 0, -0.1)
   }
   const piece = (color: string) => {
     const s = 0.27, shape = new Shape()
@@ -574,7 +574,7 @@ const mcp: Scene = k => {
 const aiEngines: Scene = k => {
   k.air = { kind: 'bubble', color: '#a9b8ff' }
   k.lamp = [0.2, 1.3, 1.2]
-  k.put(group(at(k.rod('#5a5f86', 0.72, 0.2, 0.62), 0, 0.1), at(k.rod('#7a80ad', 0.5, 0.16, 0.42), 0, 0.27)), 0.35, 0, -0.45)
+  k.stand(group(at(k.rod('#5a5f86', 0.72, 0.2, 0.62), 0, 0.1), at(k.rod('#7a80ad', 0.5, 0.16, 0.42), 0, 0.27)), 0.35, 0, -0.45)
   const core = k.put(group(k.ball('#8f7dff', 0.36, 0.36, 0.36, { glow: [0.55, 1.35] })), 0.35, 1.28, -0.45)
   // Two halves of a soft brain around the core.
   const roll = dice(9)
@@ -707,7 +707,7 @@ const salesMissions: Scene = k => {
   k.put(k.hill('#d7e7f5', 1.5, 1.2), 2.3, -0.04, -3)
   // Steps up the mountain, each one a target.
   const heights = [0.2, 0.4, 0.64, 0.9]
-  heights.forEach((h, i) => k.put(group(at(k.box(['#a8d98f', '#93cc85', '#7fbf80', '#6fb27c'][i]!, 0.86, h, 0.95, 0.12), 0, h / 2), at(k.box('#fff6e4', 0.5, 0.03, 0.4, 0.015), 0, h + 0.005)), -1.55 + i * 0.82, 0, -0.15))
+  heights.forEach((h, i) => k.stand(group(at(k.box(['#a8d98f', '#93cc85', '#7fbf80', '#6fb27c'][i]!, 0.86, h, 0.95, 0.12), 0, h / 2), at(k.box('#fff6e4', 0.5, 0.03, 0.4, 0.015), 0, h + 0.005)), -1.55 + i * 0.82, 0, -0.15))
   const flag = group(at(k.rod('#f3f0ea', 0.028, 1.15), 0, 0.57), at(k.ball('#ffcf4d', 0.05), 0, 1.17))
   const cloth = Array.from({ length: 6 }, (_, i) => {
     const strip = at(k.box('#e5484d', 0.1, 0.34, 0.03, 0.012, { glow: [0.05, 0.3] }), 0.07 + i * 0.09, 0.95)
