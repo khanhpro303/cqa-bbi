@@ -544,20 +544,20 @@ describe('internal work staff settings', () => {
     }
     const departments = ['Sales', 'Kho vận & Bảo hành']
 
-    it('is chosen from the list of the Drive folder, whatever case it was typed in', async () => {
-      const { form, select, text, wrapper } = await open({ department: ' kho  vận & bảo hành', departments })
+    it('is chosen from the list of the Drive folder', async () => {
+      const { form, select, text, wrapper } = await open({ department: 'Kho vận & Bảo hành', departments })
       expect(select.exists()).toBe(true)
       expect(text.exists()).toBe(false)
       expect(form().department).toBe('Kho vận & Bảo hành')
       expect((wrapper.vm as any).unlisted).toBe(false)
     })
 
-    it('keeps a stored department that is not in the list, and says so', async () => {
-      const { form, wrapper } = await open({ department: 'Maketing', departments })
+    it.each(['Maketing', 'Sales\uFEFF', 'sales'])('keeps a stored department that is not in the list, and says so: %j', async (department) => {
+      const { form, wrapper } = await open({ department, departments })
       expect((wrapper.vm as any).unlisted).toBe(true)
       mocks.put.mockResolvedValueOnce({ data: {} })
       await (wrapper.vm as any).save()
-      expect(mocks.put).toHaveBeenLastCalledWith('/tenants/t1/managed-internal-work/staff/mia', expect.objectContaining({ department: 'Maketing' }))
+      expect(mocks.put).toHaveBeenLastCalledWith('/tenants/t1/managed-internal-work/staff/mia', expect.objectContaining({ department }))
       form().department = 'Sales'
       expect((wrapper.vm as any).unlisted).toBe(false)
     })

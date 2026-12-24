@@ -64,7 +64,8 @@ phong-ban:
 - App chỉ đọc, không ghi ngược vào file. Muốn thêm phòng thì sửa `MEMORY.md`; app thấy ở lần
   soát kế tiếp (mỗi giờ) hoặc khi bấm **Đồng bộ ngay**.
 - Danh sách này **không mở quyền đọc** cho ai. Ai được đọc vẫn do bảng **Ai được đọc** quyết định,
-  nên phòng mới cần được chọn cho tag của nó ở bảng đó.
+  nên phòng mới còn phải được chọn cho tag của nó ở bảng đó. Bảng chỉ hiện những phòng đã có ít
+  nhất một nhân viên.
 - `MEMORY.md` không cần tag quyền. Tên có dấu `:` hoặc `#` phải để trong ngoặc kép.
 - Không có file, không có mục `phong-ban`, hoặc phần đầu file viết sai: ô Bộ phận trở lại gõ tay.
   Bộ phận đã lưu của nhân viên không đổi.

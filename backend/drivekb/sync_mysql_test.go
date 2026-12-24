@@ -526,6 +526,8 @@ func TestDepartmentsFollowMemoryNoteMySQL(t *testing.T) {
 	h.drive.folder("folderkho00001", testRoot, "Kho")
 	h.drive.note("notememory0002", "folderkho00001", "MEMORY.md", memory("phong-ban: [Khác]"))
 	h.drive.note("notememory0003", testRoot, "MEMORY (1).md", memory("phong-ban: [Khác]"))
+	h.drive.note("notememory0004", testRoot, "MÉMORY.md", memory("phong-ban: [Khác]"))
+	h.drive.note("notememory0005", testRoot, "memory.md", memory("phong-ban: [Khác]"))
 	h.hourLater()
 	want("Sales", "Kho vận")
 
@@ -558,23 +560,26 @@ func TestDepartmentsFollowMemoryNoteMySQL(t *testing.T) {
 	want()
 }
 
-func TestDepartmentsOfANoteReadBeforeTheUpgradeMySQL(t *testing.T) {
+func TestDepartmentsHealAfterAnOlderAppMySQL(t *testing.T) {
 	h := newHarness(t)
 	id, other := "notememory0001", "noteother00001"
 	h.drive.note(id, testRoot, "MEMORY.md", "---\nphong-ban: [Sales]\n---\n")
 	h.drive.note(other, testRoot, "Khác.md", "---\ntags: x\n---\n")
 	h.syncNow()
-	if err := db.DB.Exec("UPDATE drive_knowledge_files SET departments = NULL WHERE tenant_id = ?", h.tenant).Error; err != nil {
-		t.Fatal(err)
-	}
-	h.drive.take("head")
-	h.hourLater()
-	if got, err := Departments(context.Background(), db.DB, h.tenant); err != nil || !slices.Equal(got, []string{"Sales"}) {
-		t.Fatalf("departments = %q, %v", got, err)
-	}
-	h.hourLater()
-	if n := h.drive.take("head"); n != 1 {
-		t.Fatalf("read %d notes again, want MEMORY.md once", n)
+	// Read by a version without the column, before an upgrade or after a
+	// rollback: the checksums match, but the list is missing or old.
+	for _, left := range []any{nil, `["Cũ"]`} {
+		if err := db.DB.Exec("UPDATE drive_knowledge_files SET departments = ? WHERE tenant_id = ?", left, h.tenant).Error; err != nil {
+			t.Fatal(err)
+		}
+		h.drive.take("head")
+		h.hourLater()
+		if got, err := Departments(context.Background(), db.DB, h.tenant); err != nil || !slices.Equal(got, []string{"Sales"}) {
+			t.Fatalf("departments = %q, %v", got, err)
+		}
+		if n := h.drive.take("head"); n != 1 {
+			t.Fatalf("read %d notes, want only MEMORY.md", n)
+		}
 	}
 }
 

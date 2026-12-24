@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -34,8 +35,8 @@ func GetManagedInternalWorkStaff(c *gin.Context) {
 	}
 	departments, err := drivekb.Departments(c.Request.Context(), conn, tenantID)
 	if err != nil {
-		writeManagedWorkStaffError(c, err)
-		return
+		// The settings work without the list: the name is typed.
+		log.Printf("[staff] tenant=%s departments: %v", tenantID, err)
 	}
 	c.JSON(http.StatusOK, struct {
 		managedWorkStaffProfile

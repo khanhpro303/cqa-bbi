@@ -37,9 +37,8 @@ const emptyForm = (): StaffForm => ({ job_title: '', department: null, manager_u
 const form = ref<StaffForm>(emptyForm())
 // Departments listed in the connected Drive folder. Without a list the name is typed.
 const departments = ref<string[]>([])
+// A stored name is only pointed out, never replaced: it decides what the person may read.
 const unlisted = computed(() => !!form.value.department && !departments.value.includes(form.value.department))
-// The server compares departments this way too (knowledge.NormalizeTag).
-const plain = (name: string) => name.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase()
 const userOptions = computed(() => props.users.filter(item => item.user_id !== props.user?.user_id).map(item => ({ title: `${item.name}${item.email ? ` · ${item.email}` : ''}`, value: item.user_id })))
 const managerOptions = computed(() => userOptions.value)
 const assigneeOptions = computed(() => userOptions.value)
@@ -50,8 +49,7 @@ async function load() {
   try {
     const { data } = await api.get(`/tenants/${props.tenantId}/managed-internal-work/staff/${props.user.user_id}`)
     departments.value = Array.isArray(data?.departments) ? data.departments : []
-    const department = data?.department || null
-    form.value = { job_title: data?.job_title || '', department: departments.value.find(name => plain(name) === plain(department || '')) || department, manager_user_id: data?.manager_user_id || null, assignee_user_ids: Array.isArray(data?.assignee_user_ids) ? data.assignee_user_ids : [] }
+    form.value = { job_title: data?.job_title || '', department: data?.department || null, manager_user_id: data?.manager_user_id || null, assignee_user_ids: Array.isArray(data?.assignee_user_ids) ? data.assignee_user_ids : [] }
   } catch (caught) { error.value = message(caught, 'Không tải được cấu hình giao việc.') }
   finally { loading.value = false }
 }

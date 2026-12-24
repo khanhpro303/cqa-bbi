@@ -338,13 +338,14 @@ func markMissing(tx *gorm.DB, tenantID string, ids []string, now time.Time) erro
 }
 
 // readTags reads the front matter of every note whose current version was
-// not read yet.
+// not read yet, and of departmentsNote.
 func (s *Service) readTags(ctx context.Context, src models.DriveKnowledgeSource, client *driveClient) error {
 	var files []models.DriveKnowledgeFile
 	if err := db.DB.WithContext(ctx).
 		Where("tenant_id = ? AND is_folder = ? AND removed_at IS NULL", src.TenantID, false).
-		// NULL is a note read before the app knew about departments.
-		Where("tags_md5 <> md5 OR (departments IS NULL AND path = ?)", departmentsNote).
+		// The list of departments is read at every check: a version of the app
+		// that did not know about it may have read this note before.
+		Where("tags_md5 <> md5 OR "+isDepartmentsNote, departmentsNote).
 		Where("retry_at IS NULL OR retry_at <= ?", s.now()).Find(&files).Error; err != nil {
 		return err
 	}
