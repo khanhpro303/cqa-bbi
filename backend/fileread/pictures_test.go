@@ -199,6 +199,11 @@ func TestSeePagesOfAPDF(t *testing.T) {
 	if size := got[0].Bounds(); len(got) != 1 || s.Total != 2 || size.Dx() != size.Dy() || !isRed(got[0], size.Dx()-5, 5) {
 		t.Errorf("%d of %d pages, the first %v", len(got), s.Total, size)
 	}
+	titled := bytes.Replace(scan(t), []byte("trailer"), []byte("9 0 obj\n<< /Title (Phi\\nPages: 1) >>\nendobj\ntrailer"), 1)
+	titled = bytes.Replace(titled, []byte("/Root"), []byte("/Info 9 0 R /Root"), 1)
+	if s, err := See(t.Context(), "a.pdf", titled, 1, 1); err != nil || s.Total != 4 {
+		t.Errorf("a title that names a number of pages: %d, %v", s.Total, err)
+	}
 	if s, err = See(t.Context(), "a.pdf", data, 2, 1); err != nil || len(s.Pictures) != 1 || s.Pictures[0].Refused == nil || s.Pictures[0].JPEG != nil {
 		t.Errorf("a page that cannot be drawn = %+v, %v", s, err)
 	}

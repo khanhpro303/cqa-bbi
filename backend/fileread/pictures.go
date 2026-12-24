@@ -161,20 +161,23 @@ func drawPages(total, page, most int, deadline time.Time, draw func(n int) ([]by
 	return s, nil
 }
 
-// countPages is how many pages a PDF has.
+// countPages is how many pages a PDF has. pdfinfo says so after what the file's
+// author wrote, such as a title, which may hold a line like it.
 func countPages(data []byte) (int, error) {
 	info, err := poppler(context.Background(), data, maxPDFInfo, "pdfinfo", "-")
 	if err != nil {
 		return 0, err
 	}
+	total := 0
 	for line := range strings.Lines(string(info)) {
 		if count, ok := strings.CutPrefix(line, "Pages:"); ok {
-			if total, _ := strconv.Atoi(strings.TrimSpace(count)); total > 0 {
-				return total, nil
-			}
+			total, _ = strconv.Atoi(strings.TrimSpace(count))
 		}
 	}
-	return 0, ErrBroken
+	if total < 1 {
+		return 0, ErrBroken
+	}
+	return total, nil
 }
 
 // cuts are the pages of a picture: itself or, when it is long, such as the
