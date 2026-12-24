@@ -67,8 +67,8 @@ func (r *FollowUpRunner) reserveFollowUpTransport(ctx context.Context, job model
 	case followUpSent, followUpDrafted, followUpUnknown:
 		return "", errFollowUpAlreadyDelivered
 	case followUpSending:
-		// Deleting a campaign retains reserved internal sends. A stale claim for
-		// a deleted campaign may already have called Zalo before its worker stopped.
+		// A paused campaign's stale claim is not finished by the runner, yet it may
+		// already have called Zalo before its worker stopped.
 		if job.Trigger == KindDeliveryListCreated && owner.ClaimedAt != nil && time.Since(*owner.ClaimedAt) >= followUpClaimTTL {
 			return "", errFollowUpAlreadyDelivered
 		}
