@@ -223,7 +223,7 @@ func Ask(ctx context.Context, tenantID, missionID string, in AskInput) (AskResul
 			ID: uuid.NewString(), TenantID: tenantID, MissionID: m.ID, Code: questionCode(), OwnerUserID: ownerOf(m),
 			Status: QuestionPending, Question: in.Question, Price: in.Price, Sandbox: m.Sandbox,
 			ChatChannelID: in.Chat.ChannelID, ChatUserID: in.Chat.UserID, ChatGroupID: in.Chat.GroupID, PersonalZalo: in.Chat.PersonalZalo,
-			AgentKey: in.Turn.AgentKey, AskedAt: at, ExpiresAt: at.Add(time.Duration(settings.QuestionHours) * time.Hour),
+			AgentKey: in.Turn.AgentKey, NeedsCode: true, AskedAt: at, ExpiresAt: at.Add(time.Duration(settings.QuestionHours) * time.Hour),
 		}
 		if err := tx.Create(&q).Error; err != nil {
 			return err
@@ -274,16 +274,12 @@ func deliverQuestion(ctx context.Context, m models.SalesMission, q models.SalesM
 		Count(&waiting)
 	// Read while this question waits, which holds the assistants' next message.
 	needsCode, err := agenttask.MayAnswerByChat(ctx, m.TenantID, q.OwnerUserID, assistantNews)
-	if err != nil {
-		log.Printf("[sales-missions] mission %s: read the assistants' messages, so the answer needs the code: %v", m.ID, err)
-		needsCode = true
+	if err == nil && !needsCode {
+		err = conn(ctx).Model(&models.SalesMissionQuestion{}).Where("id = ?", q.ID).Update("needs_code", false).Error
 	}
-	if needsCode {
-		if err := conn(ctx).Model(&models.SalesMissionQuestion{}).Where("id = ?", q.ID).Update("needs_code", true).Error; err != nil {
-			// Asked all the same, an "ok" to an assistant could allow a price.
-			log.Printf("[sales-missions] mission %s: question to person in charge not asked: %v", m.ID, err)
-			return ""
-		}
+	if err != nil {
+		log.Printf("[sales-missions] mission %s: the answer to question %s keeps needing the code: %v", m.ID, q.ID, err)
+		needsCode = true
 	}
 	loc := tenantLocation(m.TenantID)
 	vars := map[string]string{

@@ -205,6 +205,9 @@ func (s Store) CloseNotice(ctx context.Context, n Notice, sent bool, note string
 	if err := s.notice(ctx, n).Updates(set).Error; err != nil {
 		return err
 	}
+	if note != "" {
+		s.changed(n.TenantID)
+	}
 	if n.Status == WaitingHuman {
 		return nil
 	}
@@ -292,17 +295,20 @@ func WroteHere(ctx context.Context, grant *engine.AssistantsGrant, while time.Du
 	return n > 0
 }
 
-// MayAnswerByChat reports whether what userID says to a bot may be about their
-// assistants: a message of theirs is on its way, asks something that is still
-// open, or reached the person within the last while.
+// MayAnswerByChat reports whether what userID says to a bot may be for their
+// assistants: one waits for their answer, wherever it asked, or a message
+// about their work is on its way or reached them within the last while.
 func MayAnswerByChat(ctx context.Context, tenantID, userID string, while time.Duration) (bool, error) {
 	var n int64
-	err := db.DB.WithContext(ctx).Table("assistant_chats AS c").
-		Joins("JOIN agent_task_notices n ON n.chat_id = c.id").
-		Joins("LEFT JOIN agent_tasks t ON t.id = n.task_id AND t.runs = n.runs AND t.status = n.status").
+	if err := db.DB.WithContext(ctx).Model(&models.AgentTask{}).
+		Where("tenant_id = ? AND owner_user_id = ? AND status = ?", tenantID, userID, WaitingHuman).Count(&n).Error; err != nil || n > 0 {
+		return n > 0, err
+	}
+	now := time.Now()
+	// A next try in the past is of news that is over: the sender passed it by.
+	err := db.DB.WithContext(ctx).Table("assistant_chats AS c").Joins("JOIN agent_task_notices n ON n.chat_id = c.id").
 		Where("c.tenant_id = ? AND c.user_id = ?", tenantID, userID).
-		Where("n.next_at IS NOT NULL OR n.sent_at > ? OR (n.sent_at IS NOT NULL AND t.status = ?)", time.Now().Add(-while), WaitingHuman).
-		Count(&n).Error
+		Where("n.next_at > ? OR n.sent_at > ?", now, now.Add(-while)).Count(&n).Error
 	return n > 0, err
 }
 

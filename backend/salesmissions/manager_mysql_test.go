@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -48,6 +47,8 @@ func TestQuestionNeedsTheCodeAfterAnAssistantWroteMySQL(t *testing.T) {
 		"no assistant":                        {},
 		"it waits for an answer":              {&models.AgentTaskNotice{Status: agenttask.WaitingHuman, SentAt: ago(30 * time.Hour)}, agenttask.WaitingHuman, true, true},
 		"it was answered on the page":         {&models.AgentTaskNotice{Status: agenttask.WaitingHuman, SentAt: ago(time.Hour)}, agenttask.Queued, true, false},
+		"it asked, but not by message":        {&models.AgentTaskNotice{Status: agenttask.WaitingHuman}, agenttask.WaitingHuman, true, false},
+		"its held question is no more":        {&models.AgentTaskNotice{Status: agenttask.WaitingHuman, NextAt: ago(time.Minute)}, agenttask.Queued, false, false},
 		"its question is on the way":          {&models.AgentTaskNotice{Status: agenttask.WaitingHuman, NextAt: &soon}, agenttask.WaitingHuman, true, false},
 		"its work ended just now":             {&models.AgentTaskNotice{Status: agenttask.Succeeded, SentAt: ago(time.Hour)}, agenttask.Succeeded, true, false},
 		"its work ended yesterday":            {&models.AgentTaskNotice{Status: agenttask.Succeeded, SentAt: ago(30 * time.Hour)}, agenttask.Succeeded, false, false},
@@ -67,11 +68,8 @@ func TestQuestionNeedsTheCodeAfterAnAssistantWroteMySQL(t *testing.T) {
 				Metadata: "{}", IsActive: true, CreatedAt: at, UpdatedAt: at}).Error)
 			must(db.DB.Create(&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel, UserID: person, ZaloUserID: "10001", Status: "active", CreatedAt: at, UpdatedAt: at}).Error)
 			m := models.SalesMission{ID: pkg.NewUUID(), TenantID: tenant, Title: "Xả FF800", CustomerCode: "S084", SKU: "FF800", Unit: "Cái", Quantity: 10, WholeLot: true, LotMode: LotSKU,
-				OpeningPrice: 1_700_000, FloorPrice: 1_500_000, CurrentOffer: 1_700_000, Status: StatusActive, CloseMode: CloseCustomerConfirm, CreatedAt: at, UpdatedAt: at}
+				OpeningPrice: 1_700_000, FloorPrice: 1_500_000, CurrentOffer: 1_700_000, Status: StatusActive, CloseMode: CloseCustomerConfirm, CreatedBy: person, CreatedAt: at, UpdatedAt: at}
 			must(db.DB.Create(&m).Error)
-			q := models.SalesMissionQuestion{ID: pkg.NewUUID(), TenantID: tenant, MissionID: m.ID, Code: "NV4K7Q", OwnerUserID: person, Status: QuestionPending,
-				Question: "Bán không?", Price: 1_450_000, AskedAt: at, ExpiresAt: at.Add(time.Hour)}
-			must(db.DB.Create(&q).Error)
 			if c.wrote != nil {
 				chat := models.AssistantChat{ID: pkg.NewUUID(), TenantID: tenant, UserID: person, ChannelID: channel, SenderID: "10001", ConfirmedAt: &at, CreatedAt: at}
 				must(db.DB.Create(&chat).Error)
@@ -85,11 +83,13 @@ func TestQuestionNeedsTheCodeAfterAnAssistantWroteMySQL(t *testing.T) {
 
 			var text string
 			sendOAText = func(_ context.Context, _ models.Channel, _, _, sent string) error { text = sent; return nil }
-			if via := deliverQuestion(t.Context(), m, q, agents.SalesOptions{}); via == "" {
-				t.Fatal("the question went nowhere")
+			if asked, err := Ask(t.Context(), tenant, m.ID, AskInput{Question: "Bán không?", Price: 1_450_000}); err != nil || asked.Code != "asked" {
+				t.Fatalf("ask = %+v, %v", asked, err)
 			}
-			if strings.Contains(text, "ghi mã NV4K7Q") != c.code {
-				t.Errorf("the question reads %q", text)
+			var q models.SalesMissionQuestion
+			must(db.DB.Take(&q, "mission_id = ?", m.ID).Error)
+			if strings.Contains(text, "ghi mã "+q.Code) != c.code || q.NeedsCode != c.code {
+				t.Errorf("needs the code: %v; the question reads %q", q.NeedsCode, text)
 			}
 			status := func() string {
 				t.Helper()
@@ -103,10 +103,10 @@ func TestQuestionNeedsTheCodeAfterAnAssistantWroteMySQL(t *testing.T) {
 				}
 				return
 			}
-			if r.Handled == c.theirs || r.Handled && !strings.Contains(r.Ack, "NV4K7Q") || status() != QuestionPending {
+			if r.Handled == c.theirs || r.Handled && !strings.Contains(r.Ack, q.Code) || status() != QuestionPending {
 				t.Errorf("an ok without the code = %+v, question %s", r, q.Status)
 			}
-			if r := HandleManagerReply(t.Context(), tenant, person, "NV4K7Q ok"); !r.Handled || status() != QuestionAnswered || q.ApprovedPrice != q.Price {
+			if r := HandleManagerReply(t.Context(), tenant, person, q.Code+" ok"); !r.Handled || status() != QuestionAnswered || q.ApprovedPrice != q.Price {
 				t.Errorf("an ok with the code = %+v, question %s at %v", r, q.Status, q.ApprovedPrice)
 			}
 		})

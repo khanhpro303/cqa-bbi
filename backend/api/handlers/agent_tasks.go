@@ -709,10 +709,11 @@ func (a AgentTasksAPI) get(c *gin.Context) {
 		agentTaskError(c, err)
 		return
 	}
-	notes, err := store.NoticeNotes(ctx, tenantID, ids)
-	if err != nil {
-		agentTaskError(c, err)
-		return
+	var notes []models.AgentTaskNotice
+	if t.OwnerUserID != "" {
+		if notes, err = store.NoticeNotes(ctx, tenantID, ids); err != nil {
+			log.Printf("[agent-tasks] %s: read its notices: %v", t.RootID, err)
+		}
 	}
 	files, err := store.Files(ctx, tenantID, t.RootID)
 	if err != nil {
