@@ -18,6 +18,18 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
    không cấp được quyền này và không đặt lại được mật khẩu của người đang có nó.
 3. Mở menu **Trợ lý của tôi**.
 
+## Trang có gì
+
+- **Trợ lý** ở cột trái: mỗi người một dòng, kèm việc đang làm. Bấm một trợ lý để
+  chỉ xem việc của trợ lý đó, giao thẳng cho trợ lý đó, sửa hoặc xóa. Bấm lần nữa để
+  xem tất cả.
+- **Ô giao việc** ở giữa: viết việc cần làm, chọn trợ lý rồi bấm nút gửi hoặc Ctrl +
+  Enter (máy Mac: ⌘ + Enter). Kết quả mong muốn, tên ngắn và ngân sách nằm trong
+  **Tùy chọn**.
+- **Trợ lý đang chờ bạn**: câu hỏi và email chờ duyệt, trả lời ngay tại chỗ.
+- **Việc đã giao**: việc đang chờ bạn luôn nằm trên cùng. Việc đã kết thúc có nút
+  **Giao lại**, chép yêu cầu cũ vào ô giao việc để sửa trước khi gửi.
+
 ## Người tạo chọn gì
 
 | Phần | Ghi chú |
@@ -35,7 +47,7 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
 | --- | --- |
 | Người tạo | Sửa, xóa trợ lý; giao việc, trả lời, duyệt email, dừng việc; xem trực tiếp từng bước |
 | Đồng nghiệp | Không thấy trợ lý và việc của người khác |
-| Người có quyền AI Agents | Xem việc của trợ lý riêng ở **Giao việc → Trợ lý riêng** và dừng được. Không giao, không trả lời thay. Việc có dữ liệu khách chỉ xem được khi họ có quyền với dữ liệu đó |
+| Người có quyền AI Agents | Xem việc của trợ lý riêng ở **Agents AI → Giao việc → Nhân viên** và dừng được. Không giao, không trả lời thay. Việc có dữ liệu khách chỉ xem được khi họ có quyền với dữ liệu đó |
 | Owner, admin có quyền AI Agents | Như trên, thêm xem từng bước chạy ở **Phiên agent** theo quyền của trang đó |
 | Người có quyền Nhật ký | Chỉ thấy ai tạo, sửa, giao lúc nào và model, không thấy tên trợ lý hay tên việc |
 

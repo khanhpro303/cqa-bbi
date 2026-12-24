@@ -16,7 +16,7 @@
           <span class="ar-name">{{ a.name }}</span>
           <span class="ar-sub">
             <template v-if="!a.is_active">{{ $t('ma_paused') }}</template>
-            <template v-else-if="workOf(a)"><b :class="statusMotion(workOf(a)!.status) === 'working' ? 'cqa-shimmer' : `cqa-state is-${STATUS_COLOR[workOf(a)!.status]}`">{{ $t(`at_status_${workOf(a)!.status}`) }}</b>: {{ workOf(a)!.title }}</template>
+            <template v-else-if="workOf(a)"><b class="cqa-state" :class="`is-${STATUS_COLOR[workOf(a)!.status]}`">{{ $t(`at_status_${workOf(a)!.status}`) }}</b>: {{ workOf(a)!.title }}</template>
             <template v-else>{{ a.description || $t('ma_idle') }}</template>
           </span>
         </span>
@@ -27,7 +27,7 @@
 
 <script setup lang="ts">
 import AgentTile from '../agent-tasks/AgentTile.vue'
-import { STATUS_COLOR, statusMotion } from '../agent-tasks/types'
+import { STATUS_COLOR } from '../agent-tasks/types'
 import { currentWork, type Assistant, type AssistantOptions, type AssistantWork } from './types'
 
 const props = defineProps<{ assistants: Assistant[], work: AssistantWork[], limits: AssistantOptions['limits'], canEdit: boolean }>()
@@ -38,12 +38,12 @@ function workOf(a: Assistant) { return currentWork(props.work, a.id) }
 </script>
 
 <style scoped>
-.ar { container-type: inline-size; margin-bottom: 0; background: rgb(var(--v-theme-surface)); }
+.ar { margin-bottom: 0; background: rgb(var(--v-theme-surface)); }
 .ar header { display: flex; align-items: center; gap: 8px; padding: 12px 10px 8px 14px; }
 .ar h2 { margin: 0; font-size: .9375rem; font-weight: 650; }
 .ar-count { font-size: .78rem; color: var(--cqa-muted); font-variant-numeric: tabular-nums; }
-/* About five in sight; the rest scroll. */
-.ar-list { display: grid; gap: 2px; max-height: 296px; padding: 2px 8px 10px; overflow-y: auto; }
+/* About five in sight, fewer in a low window; the rest scroll. */
+.ar-list { display: grid; gap: 2px; max-height: min(296px, 34vh); padding: 2px 8px 10px; overflow-y: auto; }
 .ar-item {
   display: flex;
   align-items: center;
@@ -66,8 +66,8 @@ function workOf(a: Assistant) { return currentWork(props.work, a.id) }
 .ar-name, .ar-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ar-name { font-size: .875rem; font-weight: 600; line-height: 1.4; }
 .ar-sub { font-size: .77rem; line-height: 1.45; color: var(--cqa-muted); }
-/* A page of one column: they stand side by side and slide. */
-@container (min-width: 361px) {
+/* The page in one column (AgentTasksPanel): they stand side by side and slide. */
+@container atp (max-width: 880px) {
   .ar-list { grid-auto-flow: column; grid-auto-columns: minmax(208px, 1fr); overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; }
   .ar-item { scroll-snap-align: start; }
 }

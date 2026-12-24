@@ -136,17 +136,6 @@ export const STATUS_COLOR: Record<string, string> = {
   cancelled: 'grey',
 }
 
-export const STATUS_ICON: Record<string, string> = {
-  queued: 'mdi-clock-outline',
-  running: 'mdi-progress-clock',
-  waiting_human: 'mdi-account-question-outline',
-  sending_action: 'mdi-email-fast-outline',
-  waiting_children: 'mdi-source-branch',
-  succeeded: 'mdi-check-circle-outline',
-  failed: 'mdi-alert-circle-outline',
-  cancelled: 'mdi-cancel',
-}
-
 // How a status moves on screen: work that goes on, work that calls for a
 // person, or neither.
 export function statusMotion(status: string): '' | 'working' | 'waiting' {

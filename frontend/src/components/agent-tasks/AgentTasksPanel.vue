@@ -11,7 +11,7 @@
         <div v-if="$slots.agents" class="atp-agents"><slot name="agents" /></div>
 
         <!-- Trees: what needs the person first, then newest first -->
-        <section class="atp-list cqa-floating" data-testid="tasks-list">
+        <section ref="list" class="atp-list cqa-floating" data-testid="tasks-list">
           <header class="atp-list-head">
             <ViewModeToggle v-if="!mine" v-model="shown" :label="$t('at_scope')" :options="scopes" data-testid="tasks-scope" />
             <h2 v-else class="atp-title">{{ $t('ma_tasks_title') }}</h2>
@@ -33,21 +33,21 @@
             <v-icon size="30">{{ filter === 'attention' ? 'mdi-hand-okay' : 'mdi-clipboard-text-outline' }}</v-icon>
             <span>{{ $t(emptyText) }}</span>
           </div>
-          <TransitionGroup v-else tag="div" name="atp-row">
+          <TransitionGroup v-else tag="div" name="atp-row" class="atp-rows">
             <button v-for="task in rows" :key="task.id" type="button" class="atp-item" :class="{ 'is-active': task.id === selectedId }"
               :aria-current="task.id === selectedId || undefined" :data-testid="`tasks-row-${task.id}`" @click="select(task.id)">
               <AgentTile :name="nameOf(task.agent)" :status="stateOf(task)" />
               <span class="atp-item-body">
                 <span class="atp-item-title">{{ task.title }}</span>
                 <span class="atp-item-meta">
-                  <span :class="statusMotion(stateOf(task)) === 'working' ? 'cqa-shimmer' : `cqa-state is-${STATUS_COLOR[stateOf(task)]}`">{{ $t(shown === 'personal' && stateOf(task) === 'waiting_human' ? 'at_waiting_owner' : `at_status_${stateOf(task)}`) }}</span>
-                  <span class="text-truncate">· <template v-if="shown === 'personal'">{{ nameOf(task.assigner) }} · </template>{{ nameOf(task.agent) }}</span>
+                  <span class="cqa-state" :class="`is-${STATUS_COLOR[stateOf(task)]}`">{{ $t(shown === 'personal' && stateOf(task) === 'waiting_human' ? 'at_waiting_owner' : `at_status_${stateOf(task)}`) }}</span>
+                  <span :class="{ 'text-truncate': shown !== 'personal' }">· <template v-if="shown === 'personal'">{{ nameOf(task.assigner) }} · </template>{{ nameOf(task.agent) }}</span>
                 </span>
               </span>
               <span class="atp-item-end"><span>{{ relative(task.updated_at) }}</span><span v-if="task.spent_usd">{{ formatUSD(task.spent_usd) }}</span></span>
             </button>
           </TransitionGroup>
-          <div v-if="hasMore" class="pa-2 text-center">
+          <div v-if="hasMore" class="atp-more">
             <v-btn variant="text" size="small" class="text-none" :loading="loadingMore" data-testid="tasks-more" @click="loadMore">{{ $t('at_more') }}</v-btn>
           </div>
           <!-- Everyone's list leaves the viewer's own out -->
@@ -61,31 +61,32 @@
            is open, so what the person was writing is still there. -->
       <section v-show="!selectedId" class="atp-main atp-home" data-testid="tasks-home">
         <slot name="agent" />
-        <template v-if="canGive">
-          <div v-if="!$slots.agent" class="atp-hello">
-            <h2>{{ $t('at_home_title') }}</h2>
-            <p>{{ $t('at_intro') }}</p>
-          </div>
-          <v-alert v-if="agentsLoaded && !taskAgents.length && !$slots.agent" type="info" variant="tonal" density="compact" data-testid="tasks-no-agents">{{ $t(mine ? 'at_no_assistants' : 'at_no_agents') }}</v-alert>
-          <AgentTaskComposer v-else-if="agentsLoaded ? taskAgents.some(a => !agentId || a.id === agentId) : !$slots.agent" ref="composer" :tenant-id="tenantId" :agents="taskAgents" :agent-id="agentId" :max-budget="maxBudget" :disabled="paused" @created="created" />
-        </template>
-        <div v-else-if="!inbox.length" class="cqa-empty atp-idle">
+        <div v-if="canGive && !$slots.agent" class="atp-hello">
+          <h2>{{ $t(mine ? 'at_home_title_mine' : 'at_home_title') }}</h2>
+          <p>{{ $t(mine ? 'at_intro_mine' : 'at_intro') }}</p>
+        </div>
+        <v-alert v-if="canGive && agentsLoaded && !taskAgents.length && !$slots.agent" type="info" variant="tonal" density="compact" data-testid="tasks-no-agents">{{ $t(mine ? 'at_no_assistants' : 'at_no_agents') }}</v-alert>
+        <!-- Hidden rather than gone where it does not apply: what is written stays -->
+        <AgentTaskComposer v-if="canEdit" v-show="canGive && (agentsLoaded ? taskAgents.some(a => !agentId || a.id === agentId) : !$slots.agent)" ref="composer"
+          :tenant-id="tenantId" :agents="taskAgents" :agent-id="agentId" :max-budget="maxBudget" :disabled="paused" @created="created" @failed="text => selectedId && notify(text, 'error')" />
+        <div v-if="!canGive && !inbox.length" class="cqa-empty atp-idle">
           <v-icon size="36">{{ shown === 'personal' ? 'mdi-account-eye-outline' : 'mdi-gesture-tap' }}</v-icon>
           <span>{{ $t(shown === 'personal' ? 'at_intro_personal' : 'at_pick') }}</span>
         </div>
 
         <div v-if="inbox.length" class="atp-inbox" data-testid="tasks-inbox">
-          <h3><span class="atp-inbox-dot" aria-hidden="true" />{{ $t('at_inbox', { n: inbox.length }) }}</h3>
+          <h3><span class="atp-inbox-dot" aria-hidden="true" />{{ $t(mine ? 'at_inbox_mine' : 'at_inbox', { n: inbox.length }) }}</h3>
           <TransitionGroup name="atp-row">
-            <article v-for="task in inbox" :key="task.id" class="cqa-ask" :data-testid="`tasks-inbox-${task.id}`">
+            <article v-for="task in allAsks ? inbox : inbox.slice(0, ASKS)" :key="task.id" class="cqa-ask" :data-testid="`tasks-inbox-${task.id}`">
               <header>
                 <AgentTile :name="nameOf(task.agent)" :size="28" />
-                <button type="button" class="atp-link" @click="select(task.root_id)">{{ task.title }}</button>
+                <span class="atp-ask-who"><button type="button" class="atp-link" @click="select(task.root_id)">{{ task.title }}</button><span>{{ nameOf(task.agent) }}</span></span>
                 <span class="cqa-pill is-warning">{{ $t(`at_ask_${task.question?.kind || 'question'}`) }}</span>
               </header>
               <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" :max-budget="maxBudget" @answered="refreshAll" @notify="notify" />
             </article>
           </TransitionGroup>
+          <v-btn v-if="!allAsks && inbox.length > ASKS" variant="text" size="small" class="text-none" data-testid="tasks-inbox-more" @click="allAsks = true">{{ $t('at_inbox_more', { n: inbox.length - ASKS }) }}</v-btn>
         </div>
       </section>
 
@@ -94,7 +95,7 @@
         <AgentTaskSession v-if="session" :key="`${session.taskId}-${session.id}`" :tenant-id="tenantId" :task-id="session.taskId" :session-id="session.id"
           @back="session = null" @open-agent="emit('open-agent', $event)" />
         <template v-else>
-          <v-btn class="atp-back ma-2 mb-0 text-none" variant="text" size="small" prepend-icon="mdi-arrow-left" data-testid="tasks-back" @click="select('')">{{ $t('as_back') }}</v-btn>
+          <v-btn ref="backButton" class="atp-back ma-2 mb-0 text-none" variant="text" size="small" prepend-icon="mdi-arrow-left" data-testid="tasks-back" @click="back">{{ $t('as_back') }}</v-btn>
           <AgentTaskDetail
             ref="detail"
             :tenant-id="tenantId"
@@ -102,9 +103,11 @@
             :can-edit="canEdit"
             :can-open-sessions="canOpenSessions || mine"
             :can-watch-live="mine"
+            :can-give="canGive"
             :max-budget="maxBudget"
             @notify="notify"
             @changed="loadList"
+            @again="again"
             @deleted="removed"
             @open-session="openSession"
           />
@@ -130,7 +133,7 @@ import AgentTaskDetail from './AgentTaskDetail.vue'
 import AgentTaskLimitsDialog from './AgentTaskLimitsDialog.vue'
 import AgentTaskSession from './AgentTaskSession.vue'
 import AgentTile from './AgentTile.vue'
-import { STATUS_COLOR, formatUSD, statusMotion } from './types'
+import { STATUS_COLOR, formatUSD } from './types'
 import type { AgentTask, TaskAgent, TaskLimitsView, TaskRef, TaskScope } from './types'
 
 // Live event the server sends when any task of the tenant changes.
@@ -138,6 +141,8 @@ const LIVE_EVENT = 'agent_tasks_updated'
 const FILTERS = ['open', 'attention', 'done', 'all'] as const
 type Filter = typeof FILTERS[number]
 const PAGE = 30
+// Questions in sight at first: the list must not end up far below them.
+const ASKS = 3
 
 const props = defineProps<{
   tenantId: string
@@ -180,10 +185,15 @@ const next = ref('')
 const loadError = ref('')
 const selectedId = ref(typeof route.query?.task === 'string' ? route.query.task : '')
 const maxBudget = ref(100)
+const allAsks = ref(false)
+// The trees given to the chosen agent, as far as its lists showed them.
+const agentTrees = ref(new Set<string>())
 const session = ref<{ taskId: string, id: string } | null>(null)
 const limitsDialog = ref(false)
 const composer = ref<InstanceType<typeof AgentTaskComposer> | null>(null)
 const detail = ref<InstanceType<typeof AgentTaskDetail> | null>(null)
+const list = ref<HTMLElement | null>(null)
+const backButton = ref<{ $el: HTMLElement } | null>(null)
 const now = ref(Date.now())
 let listVersion = 0
 let clock: number | undefined
@@ -196,8 +206,11 @@ const scopes = computed(() => [
   { value: 'personal' as TaskScope, label: t('at_scope_personal') },
 ])
 const emptyText = computed(() => (shown.value === 'personal' ? 'at_empty_personal'
+  // The chosen agent asks something in a tree another agent was given.
+  : inbox.value.length && (filter.value === 'open' || filter.value === 'attention') ? 'at_empty_elsewhere'
   : filter.value === 'attention' ? 'at_empty_attention' : filter.value === 'open' ? 'at_empty_open' : 'at_empty'))
-const inbox = computed(() => (props.agentId ? waiting.value.filter(task => task.agent.id === props.agentId) : waiting.value))
+// With an agent chosen: what it asks, and what is asked in the trees it was given.
+const inbox = computed(() => (props.agentId ? waiting.value.filter(task => task.agent.id === props.agentId || agentTrees.value.has(task.root_id)) : waiting.value))
 // A tree whose sub-task asks something waits for the person, whatever its own
 // status: it says so, and comes first.
 const asking = computed(() => new Set(waiting.value.map(task => task.root_id)))
@@ -211,19 +224,25 @@ function nameOf(who: TaskRef): string { return who.name || who.id }
 function stateOf(task: AgentTask): string { return asking.value.has(task.id) ? 'waiting_human' : task.status }
 
 // One page of trees from before. A page of everyone's that holds only the
-// viewer's own gives way to the next one.
+// viewer's own gives way to the next one, a few times; "more" goes on from there.
 async function page(before = ''): Promise<{ rows: AgentTask[], next: string }> {
   const status = filter.value === 'all' ? '' : filter.value
   const version = listVersion
-  for (;;) {
+  const own = shown.value === 'personal' ? props.ownElsewhere : ''
+  const limit = own ? 100 : PAGE
+  for (let left = 3; ; left--) {
     const { data } = await api.get<{ tasks: AgentTask[] }>(base(), {
-      params: { status, limit: PAGE, ...(before ? { before } : {}), ...(props.agentId ? { agent: props.agentId } : {}), ...scope.value },
+      params: { status, limit, ...(before ? { before } : {}), ...(props.agentId ? { agent: props.agentId } : {}), ...scope.value },
     })
     const all = Array.isArray(data?.tasks) ? data.tasks : []
-    const found = shown.value === 'personal' && props.ownElsewhere ? all.filter(task => task.assigner.id !== props.ownElsewhere) : all
-    before = all.length >= PAGE ? all[all.length - 1].updated_at : ''
-    if (found.length || !before || version !== listVersion || stopped) return { rows: found, next: before }
+    const found = own ? all.filter(task => task.assigner.id !== own) : all
+    before = all.length >= limit ? all[all.length - 1].updated_at : ''
+    if (found.length || !before || left <= 1 || version !== listVersion || stopped) return { rows: found, next: before }
   }
+}
+
+function keep(rows: AgentTask[]) {
+  if (props.agentId) rows.forEach(task => agentTrees.value.add(task.id))
 }
 
 async function loadList() {
@@ -233,6 +252,7 @@ async function loadList() {
     const got = await page()
     if (id !== listVersion || stopped) return
     tasks.value = got.rows
+    keep(got.rows)
     next.value = got.next
     loadError.value = ''
   } catch {
@@ -243,11 +263,13 @@ async function loadList() {
 }
 
 async function loadMore() {
+  if (loading.value) return // the list is about to start over
   const id = listVersion
   loadingMore.value = true
   try {
     const got = await page(next.value)
     if (id !== listVersion || stopped) return // another list is shown now
+    keep(got.rows)
     tasks.value = [...tasks.value, ...got.rows.filter(task => !tasks.value.some(x => x.id === task.id))]
     next.value = got.next
   } catch {
@@ -278,7 +300,7 @@ async function loadAgents() {
     taskAgents.value = Array.isArray(data?.agents) ? data.agents : []
     maxBudget.value = data?.max_budget_usd || 100
   } catch {
-    taskAgents.value = []
+    // The agents known before stay.
   } finally {
     agentsLoaded.value = true
   }
@@ -318,6 +340,17 @@ function give() {
   void nextTick(() => composer.value?.focus())
 }
 
+// On a page of one column the list is further down.
+function back() {
+  select('')
+  void nextTick(() => list.value?.scrollIntoView?.({ block: 'start' }))
+}
+
+function again(task: AgentTask) {
+  select('')
+  void nextTick(() => composer.value?.fill(task))
+}
+
 function created(task: AgentTask) {
   notify(t('at_created'))
   filter.value = 'open'
@@ -337,10 +370,13 @@ watch(selectedId, id => {
   if (id) query.task = id
   else delete query.task
   if ((route.query?.task || '') !== id) void router.replace({ query: query as never })
+  // One column hides the list, and the row that had the focus.
+  void nextTick(() => { if (id && list.value && !list.value.offsetParent) backButton.value?.$el?.focus?.() })
 })
 watch(filter, () => { void loadList() })
 watch(() => props.agentId, () => {
   selectedId.value = ''
+  agentTrees.value = new Set()
   void loadList()
 })
 watch(shown, () => {
@@ -369,13 +405,18 @@ defineExpose({ tasks, rows, inbox, taskAgents, selectedId, filter, shown, refres
 
 <style scoped>
 /* The page's own width, not the screen's: an open artifact panel narrows it. */
-.atp { container-type: inline-size; }
+.atp { container: atp / inline-size; }
 .atp-split { display: grid; grid-template-columns: minmax(280px, 352px) minmax(0, 1fr); gap: 20px; align-items: start; }
-.atp-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; position: sticky; top: calc(var(--v-layout-top, 0px) + 16px); }
+/* Both parts fit in the window together; what does not fit scrolls inside. */
+.atp-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; max-height: calc(100dvh - var(--v-layout-top, 0px) - 32px); position: sticky; top: calc(var(--v-layout-top, 0px) + 16px); }
+.atp-agents { flex: none; }
 .atp-split .cqa-floating { margin-bottom: 0; background: rgb(var(--v-theme-surface)); }
 
 /* ---------- List ---------- */
-.atp-list { display: flex; flex-direction: column; max-height: calc(100dvh - var(--v-layout-top, 0px) - 32px); overflow-y: auto; }
+.atp-list { display: flex; flex-direction: column; min-height: 0; }
+.atp-list > * { flex: none; }
+.atp-list > .atp-rows { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.atp-more { padding: 6px; border-top: 1px solid var(--cqa-line); text-align: center; }
 .atp-list-head { display: flex; align-items: center; gap: 2px; padding: 12px 8px 8px 14px; }
 .atp-title { margin: 0; font-size: .9375rem; font-weight: 650; }
 .atp-new {
@@ -478,7 +519,9 @@ defineExpose({ tasks, rows, inbox, taskAgents, selectedId, filter, shown, refres
 .atp-inbox h3 { display: flex; align-items: center; gap: 9px; margin: 6px 4px 0; font-size: .875rem; font-weight: 650; }
 .atp-inbox-dot { width: 8px; height: 8px; border-radius: 50%; background: rgb(var(--v-theme-warning)); box-shadow: 0 0 0 4px rgba(var(--v-theme-warning), .2); }
 .atp-inbox header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-.atp-link { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: .9rem; font-weight: 600; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
+.atp-ask-who { flex: 1; min-width: 0; font-size: .77rem; line-height: 1.4; color: var(--cqa-muted); }
+.atp-ask-who > * { display: block; }
+.atp-link { padding: 0; border: 0; background: none; color: rgb(var(--v-theme-on-surface)); font: inherit; font-size: .9rem; font-weight: 600; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
 .atp-link:hover { color: rgb(var(--v-theme-primary)); }
 .atp-new:focus-visible, .atp-filters button:focus-visible, .atp-item:focus-visible, .atp-link:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
 .atp-detail { overflow: clip !important; min-height: 320px; }
@@ -490,12 +533,13 @@ defineExpose({ tasks, rows, inbox, taskAgents, selectedId, filter, shown, refres
 .atp-row-enter-from { opacity: 0; transform: translateY(-8px); }
 .atp-row-leave-to { opacity: 0; }
 
-@container (max-width: 880px) {
+@container atp (max-width: 880px) {
   .atp-split { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .atp-side { display: contents; }
   .atp-agents { order: 1; min-width: 0; }
   .atp-main { order: 2; }
-  .atp-list { order: 3; max-height: none; }
+  .atp-list { order: 3; scroll-margin-top: calc(var(--v-layout-top, 0px) + 12px); }
+  .atp-list > .atp-rows { overflow-y: visible; }
   .atp-has-detail .atp-list, .atp-has-detail .atp-agents { display: none; }
   .atp-back { display: inline-flex; }
   .atp-hello { padding-top: 0; }

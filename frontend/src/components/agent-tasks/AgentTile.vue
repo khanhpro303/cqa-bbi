@@ -1,15 +1,16 @@
 <template>
-  <!-- An AI agent: a soft tile in the agent's own color. A light runs around it
-       while it works, and it glows while it waits for a person. -->
-  <span class="agent-tile" :class="motion && `is-${motion}`" :style="{ '--tile-tone': tone, '--tile-size': `${size}px` }" aria-hidden="true">
-    <v-icon :size="Math.round(size * 0.56)">mdi-robot-outline</v-icon>
+  <!-- An AI agent: a soft tile in the agent's own color, with its letters. A light
+       runs around it while it works; it calls a few times when it waits for a person. -->
+  <span class="agent-tile" :class="motion && `is-${motion}`" :style="{ '--tile-tone': tone, '--tile-size': `${size}px`, '--tile-letter': letters.length > 1 ? .37 : .52 }" aria-hidden="true">
+    <span v-if="motion === 'working'" class="agent-tile__light" />
+    <span class="agent-tile__face"><template v-if="letters">{{ letters }}</template><v-icon v-else :size="Math.round(size * 0.56)">mdi-robot-outline</v-icon></span>
     <span v-if="badge" class="agent-tile__badge" :style="{ '--badge-tone': `var(--v-theme-${badge.color})` }"><v-icon size="10">{{ badge.icon }}</v-icon></span>
   </span>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { avatarTone } from '../../utils/avatar'
+import { avatarInitials, avatarTone } from '../../utils/avatar'
 import { statusMotion } from './types'
 
 const props = withDefaults(defineProps<{
@@ -19,6 +20,7 @@ const props = withDefaults(defineProps<{
   status?: string
 }>(), { name: '', size: 34, status: '' })
 
+const letters = computed(() => avatarInitials(props.name, props.size < 26 ? 1 : 2))
 const tone = computed(() => (props.status === 'off' ? 'rgb(var(--v-theme-on-surface))' : avatarTone(props.name)))
 const motion = computed(() => (props.status === 'off' ? 'off' : statusMotion(props.status)))
 const badge = computed(() => ({
@@ -28,42 +30,34 @@ const badge = computed(() => ({
 </script>
 
 <style scoped>
-/* The angle of the light around a tile at work; without support it stands still. */
-@property --tile-turn { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
-.agent-tile {
+.agent-tile { position: relative; display: inline-grid; flex: none; width: var(--tile-size); height: var(--tile-size); border-radius: 30%; }
+.agent-tile__face {
   position: relative;
-  isolation: isolate;
-  display: inline-grid;
+  display: grid;
   place-items: center;
-  flex: none;
-  width: var(--tile-size);
-  height: var(--tile-size);
-  border-radius: 30%;
-  color: color-mix(in srgb, var(--tile-tone) 72%, rgb(var(--v-theme-on-surface)));
-}
-.agent-tile::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
   border-radius: inherit;
   background: color-mix(in srgb, var(--tile-tone) 15%, rgb(var(--v-theme-surface)));
+  color: color-mix(in srgb, var(--tile-tone) 72%, rgb(var(--v-theme-on-surface)));
+  font-size: calc(var(--tile-size) * var(--tile-letter));
+  font-weight: 700;
+  line-height: 1;
 }
-.is-working::before, .is-waiting::before {
+.is-working > .agent-tile__face, .is-waiting > .agent-tile__face { box-shadow: 0 0 0 1px rgb(var(--v-theme-surface)); }
+.agent-tile__light { position: absolute; inset: -2.5px; border-radius: 32%; overflow: hidden; background: rgba(var(--v-theme-info), .16); }
+.agent-tile__light::before {
+  content: '';
+  position: absolute;
+  inset: -25%;
+  background: conic-gradient(transparent 45%, rgb(var(--v-theme-info)) 88%, transparent);
+  animation: tile-turn 1.8s linear infinite;
+}
+.is-waiting::before {
   content: '';
   position: absolute;
   inset: -2.5px;
-  z-index: -2;
   border-radius: 32%;
-}
-.is-working::before {
-  background: conic-gradient(from var(--tile-turn), rgba(var(--v-theme-info), .12) 0 45%, rgb(var(--v-theme-info)) 88%, rgba(var(--v-theme-info), .12));
-  animation: tile-turn 1.8s linear infinite;
-}
-.is-working::after, .is-waiting::after { box-shadow: 0 0 0 1px rgb(var(--v-theme-surface)); }
-.is-waiting::before {
   background: rgb(var(--v-theme-warning));
-  animation: tile-call 2s ease-out infinite;
+  animation: tile-call 2s ease-out 3;
 }
 .is-off { opacity: .5; }
 .agent-tile__badge {
@@ -79,10 +73,10 @@ const badge = computed(() => ({
   color: #fff;
   background: rgb(var(--badge-tone));
 }
-@keyframes tile-turn { to { --tile-turn: 360deg; } }
+@keyframes tile-turn { to { transform: rotate(1turn); } }
 @keyframes tile-call {
   from { box-shadow: 0 0 0 0 rgba(var(--v-theme-warning), .5); }
   70%, to { box-shadow: 0 0 0 7px rgba(var(--v-theme-warning), 0); }
 }
-@media (prefers-reduced-motion: reduce) { .is-working::before, .is-waiting::before { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .agent-tile__light::before, .is-waiting::before { animation: none; } }
 </style>

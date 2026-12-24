@@ -24,7 +24,7 @@
       </template>
       <template v-else-if="!assistants.length" #agent>
         <div class="ma-first" data-testid="assistants-empty">
-          <AgentTile name="1" :size="56" />
+          <AgentTile :size="56" />
           <h2>{{ $t('ma_empty_title') }}</h2>
           <p>{{ $t('ma_empty_text', { n: options.limits.agents }) }}</p>
           <v-btn v-if="canEdit" color="primary" variant="flat" size="large" prepend-icon="mdi-plus" class="text-none" data-testid="assistant-create-first" @click="edit(null)">{{ $t('ma_create_first') }}</v-btn>

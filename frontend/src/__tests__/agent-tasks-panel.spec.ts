@@ -154,6 +154,31 @@ describe('AgentTasksPanel', () => {
     expect(reader.find('[data-testid="tasks-create"]').exists()).toBe(false)
   })
 
+  it('keeps what is written while other tasks are looked at, and fills in an old one to give again', async () => {
+    routes()
+    const wrapper = shallowMount(AgentTasksPanel, { props: { tenantId: 'tenant-1', canEdit: true }, global: { ...global, stubs: { AgentTaskComposer: false } } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const form = () => (wrapper.findComponent(AgentTaskComposer).vm as any).form
+    await wrapper.find('[data-testid="task-create-goal"]').setValue('Viết dở')
+    for (const shown of ['personal', '']) {
+      vm.shown = shown
+      await flushPromises()
+    }
+    expect(form().goal).toBe('Viết dở')
+
+    // A failure while a task is open is said out loud.
+    vm.select('root')
+    await flushPromises()
+    wrapper.findComponent(AgentTaskComposer).vm.$emit('failed', 'at_err_create')
+    expect(wrapper.emitted('notify')?.[0]).toEqual(['at_err_create', 'error'])
+
+    wrapper.findComponent(AgentTaskDetail).vm.$emit('again', task({ status: 'failed', expected: 'File Excel' }))
+    await flushPromises()
+    expect(vm.selectedId).toBe('')
+    expect(form()).toMatchObject({ agent_id: 'lead', goal: 'Lập file đối soát rồi gửi sếp', expected: 'File Excel' })
+  })
+
   it('puts a tree whose sub-task waits for the person first, and says so', async () => {
     routes({ '/tenants/tenant-1/agent-tasks': { tasks: [task({ id: 'newer' }), task({ status: 'waiting_children' })] } })
     const wrapper = shallowMount(AgentTasksPanel, { props: { tenantId: 'tenant-1', canEdit: true }, global })
@@ -172,9 +197,16 @@ describe('AgentTasksPanel', () => {
     await flushPromises()
     expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/agent-tasks', { params: { status: 'open', limit: 30, agent: 'lead', scope: 'mine' } })
     expect(vm.selectedId).toBe('')
-    expect(vm.inbox).toEqual([]) // 'mail' asked it
-    await wrapper.setProps({ agentId: 'mail' })
+    // 'mail' asks it, in a tree 'lead' was given: both show it.
     expect(vm.inbox).toHaveLength(1)
+    routes({ '/tenants/tenant-1/agent-tasks': { tasks: [] } })
+    await wrapper.setProps({ agentId: 'mail' })
+    await flushPromises()
+    expect(vm.inbox).toHaveLength(1)
+    expect(wrapper.find('[data-testid="tasks-empty"]').text()).toContain('at_empty_elsewhere')
+    await wrapper.setProps({ agentId: 'other' })
+    await flushPromises()
+    expect(vm.inbox).toEqual([])
   })
 
   it('shows managers the work of personal assistants apart, without giving or answering it', async () => {
@@ -187,19 +219,20 @@ describe('AgentTasksPanel', () => {
     mocks.get.mockClear()
     vm.shown = 'personal'
     await flushPromises()
+    expect(vm.selectedId).toBe('')
     vm.select('root')
     await flushPromises()
     expect(wrapper.find('[data-testid="tasks-create"]').exists()).toBe(false)
     vm.select('')
     await flushPromises()
-    expect(wrapper.findComponent(AgentTaskComposer).exists()).toBe(false)
+    expect(wrapper.findComponent(AgentTaskComposer).attributes('style')).toContain('display: none')
     expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/agent-tasks', { params: { status: 'open', limit: 30, scope: 'personal' } })
     expect(mocks.get.mock.calls.some(([url]) => String(url).endsWith('/inbox'))).toBe(false)
     expect(vm.inbox).toEqual([])
   })
 
   it("leaves the viewer's own tasks out of everyone's, past a page of nothing else", async () => {
-    const own = Array.from({ length: 30 }, (_, i) => task({ id: `own-${i}`, updated_at: `2026-12-17T02:00:${59 - i}Z` }))
+    const own = Array.from({ length: 100 }, (_, i) => task({ id: `own-${i}`, updated_at: new Date(Date.UTC(2026, 11, 17, 2) - i * 1000).toISOString() }))
     routes()
     const wrapper = shallowMount(AgentTasksPanel, { props: { tenantId: 'tenant-1', canEdit: true, ownElsewhere: 'u1' }, global })
     await flushPromises()
@@ -210,9 +243,17 @@ describe('AgentTasksPanel', () => {
     }))
     vm.shown = 'personal'
     await flushPromises()
-    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/agent-tasks', { params: { status: 'open', limit: 30, before: own[29].updated_at, scope: 'personal' } })
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/agent-tasks', { params: { status: 'open', limit: 100, before: own[99].updated_at, scope: 'personal' } })
     expect(vm.tasks.map((x: AgentTask) => x.id)).toEqual(['staff'])
     expect(wrapper.find('[data-testid="tasks-more"]').exists()).toBe(false)
+
+    // Nothing but their own, page after page: it stops and leaves the rest to "more".
+    mocks.get.mockClear()
+    mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/agent-tasks') ? { tasks: own } : {} }))
+    vm.filter = 'all'
+    await flushPromises()
+    expect(mocks.get).toHaveBeenCalledTimes(3)
+    expect(wrapper.find('[data-testid="tasks-more"]').exists()).toBe(true)
   })
 
   it('turns the Zalo notices of personal assistants off and on again', async () => {
@@ -330,6 +371,18 @@ describe('AgentTaskDetail for a manager who looks on', () => {
     expect(wrapper.find('[data-testid="task-event-run"]').exists()).toBe(false)
     await wrapper.find('[data-testid="task-history"]').trigger('click')
     expect(wrapper.find('[data-testid="task-event-run"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="task-again"]').exists()).toBe(false)
+  })
+
+  it('shows why a sub-task failed at once, and offers the work again', async () => {
+    const root = task({ status: 'failed', error: 'Việc con lỗi' })
+    routes({ '/tenants/tenant-1/agent-tasks/root': { ...tree, tasks: [root, task({ ...waiting, status: 'failed', question: undefined, error: 'Hết hạn chờ' })] } })
+    const wrapper = mount(AgentTaskDetail, { props: { tenantId: 'tenant-1', taskId: 'root', canEdit: true, canGive: true }, global, shallow: true })
+    await flushPromises()
+    expect(wrapper.text()).toContain('at_why_failed')
+    expect(wrapper.find('[data-testid="task-node-child"]').text()).toContain('Hết hạn chờ')
+    await wrapper.find('[data-testid="task-again"]').trigger('click')
+    expect(wrapper.emitted('again')?.[0]).toEqual([root])
   })
 })
 
@@ -436,6 +489,14 @@ describe('AgentTaskComposer', () => {
     await goal.setValue('  Lập file đối soát  ')
     // Enter alone makes a new line.
     await goal.trigger('keydown', { key: 'Enter' })
+    vm.options = true
+    await flushPromises()
+    // Nor does it send the form from a field of one line.
+    for (const field of ['title', 'budget']) {
+      const event = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true, bubbles: true })
+      wrapper.find(`[data-testid="task-create-${field}"]`).element.dispatchEvent(event)
+      expect(event.defaultPrevented, field).toBe(true)
+    }
     expect(mocks.post).not.toHaveBeenCalled()
     await goal.trigger('keydown', { key: 'Enter', ctrlKey: true })
     await flushPromises()
@@ -453,6 +514,7 @@ describe('AgentTaskComposer', () => {
     mocks.post.mockRejectedValueOnce({ response: { status: 409, data: { error: 'agent_task_too_many_open' } } })
     await vm.submit()
     expect(vm.error).toBe('at_err_too_many_open')
+    expect(wrapper.emitted('failed')?.[0]).toEqual(['at_err_too_many_open'])
     // What was written stays, to send again.
     expect(vm.form.goal).toBe('Lập file')
   })

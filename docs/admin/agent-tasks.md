@@ -9,8 +9,9 @@ dở được làm nốt, việc còn lại nằm chờ và không giao được
 việc đang chờ chạy tiếp.
 
 Nhân viên có trợ lý AI riêng thì giao việc ở trang [Trợ lý của tôi](./my-assistants.md).
-Hai trang dùng chung một bộ chạy; ở tab này, nút **Trợ lý riêng** cho người quản
-lý xem và dừng việc của các trợ lý đó.
+Hai trang dùng chung một bộ chạy và một giao diện; ở tab này, mục **Nhân viên** cho
+người quản lý xem và dừng việc của các trợ lý đó. Việc của chính người đang xem không
+lặp lại ở đây nếu họ đã có trang Trợ lý của tôi.
 
 ## Khác Bộ điều phối thế nào
 
@@ -55,7 +56,8 @@ agent này được chia việc con. Không chọn ai thì agent tự làm hết
 
 ## Một việc chạy thế nào
 
-1. Người giao việc (agent, mục tiêu, kết quả mong muốn, ngân sách).
+1. Người giao viết việc ở ô đầu trang và chọn agent. Kết quả mong muốn, tên ngắn và
+   ngân sách nằm trong **Tùy chọn**.
 2. Bộ chạy nền (hàng đợi Redis `agent_tasks`) cho agent chạy một **lượt**. Lượt
    dùng runtime Native, token quyền ký riêng cho việc đó (tier private, có
    `agent_task_id`) và một credential gắn với token (`agent-task-erp:`).

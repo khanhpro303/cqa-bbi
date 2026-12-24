@@ -9,22 +9,24 @@
           <AgentTile :name="refName(root.agent)" :size="42" :status="stateNow" />
           <div class="flex-grow-1 min-w-0">
             <h2 class="atd-title" data-testid="task-detail-title">{{ root.title }}</h2>
-            <div class="atd-sub">{{ $t('at_given_by', { who: refName(root.assigner), agent: refName(root.agent) }) }} · {{ formatTime(root.created_at) }}</div>
+            <div class="atd-sub">{{ $t('at_given_by', { who: refName(root.assigner), agent: refName(root.agent) }) }} · {{ formatTime(root.created_at) }}<template v-if="root.runs > 1"> · {{ $t('at_runs', { n: root.runs }) }}</template></div>
             <div class="atd-facts">
-              <span class="cqa-pill" :class="statusPill(stateNow)" data-testid="task-detail-status">{{ $t(asks.length && !asksViewer ? 'at_waiting_owner' : `at_status_${stateNow}`) }}</span>
+              <span class="cqa-pill" :class="statusPill(stateNow)" data-testid="task-detail-status">{{ $t(stateNow === 'waiting_human' && !asksViewer ? 'at_waiting_owner' : `at_status_${stateNow}`) }}</span>
               <span class="atd-cost" :title="$t('at_field_budget')">
                 <span v-if="root.budget_usd" class="atd-meter" aria-hidden="true"><i :class="{ 'is-high': spent > .8 }" :style="{ transform: `scaleX(${spent})` }" /></span>
                 {{ formatUSD(root.spent_usd) }}<template v-if="root.budget_usd"> / {{ formatUSD(root.budget_usd) }}</template>
               </span>
+              <div class="atd-actions">
+                <v-btn v-if="canWatchLive && root.status === 'running'" size="small" variant="tonal" color="info" prepend-icon="mdi-eye-outline" class="text-none"
+                  :data-testid="`task-live-${root.id}`" @click="emit('open-session', '', root.id)">{{ $t('at_watch_live') }}</v-btn>
+                <v-btn v-if="canEdit && isOpen(root.status)" size="small" variant="outlined" color="error" prepend-icon="mdi-stop-circle-outline" class="text-none"
+                  :loading="acting === 'cancel'" data-testid="task-cancel" @click="confirm = 'cancel'">{{ $t('at_cancel') }}</v-btn>
+                <v-btn v-if="canGive && !root.restricted && !isOpen(root.status)" size="small" variant="tonal" prepend-icon="mdi-replay" class="text-none"
+                  data-testid="task-again" @click="emit('again', root)">{{ $t('at_again') }}</v-btn>
+                <v-btn v-if="canEdit && !isOpen(root.status) && !openInTree" size="small" variant="text" color="error" prepend-icon="mdi-delete-outline" class="text-none"
+                  :loading="acting === 'delete'" data-testid="task-delete" @click="confirm = 'delete'">{{ $t('at_delete') }}</v-btn>
+              </div>
             </div>
-          </div>
-          <div class="atd-actions">
-            <v-btn v-if="canWatchLive && root.status === 'running'" size="small" variant="tonal" color="info" prepend-icon="mdi-eye-outline" class="text-none"
-              :data-testid="`task-live-${root.id}`" @click="emit('open-session', '', root.id)">{{ $t('at_watch_live') }}</v-btn>
-            <v-btn v-if="canEdit && isOpen(root.status)" size="small" variant="outlined" color="error" prepend-icon="mdi-stop-circle-outline" class="text-none"
-              :loading="acting === 'cancel'" data-testid="task-cancel" @click="confirm = 'cancel'">{{ $t('at_cancel') }}</v-btn>
-            <v-btn v-if="canEdit && !isOpen(root.status) && !openInTree" size="small" variant="text" color="error" prepend-icon="mdi-delete-outline" class="text-none"
-              :loading="acting === 'delete'" data-testid="task-delete" @click="confirm = 'delete'">{{ $t('at_delete') }}</v-btn>
           </div>
         </header>
         <v-alert v-if="root.restricted" type="info" variant="tonal" density="compact" class="mx-5 mb-4" data-testid="task-restricted">
@@ -34,7 +36,7 @@
         <!-- What was asked for -->
         <section class="atd-section">
           <div class="atd-request">
-            <div class="atd-text" :class="{ 'atd-clamp': !wholeGoal }">{{ root.goal }}</div>
+            <div class="atd-text" :class="{ 'atd-clamp': longGoal && !wholeGoal }">{{ root.goal }}</div>
             <div v-if="root.expected && (wholeGoal || !longGoal)" class="atd-expected"><b>{{ $t('at_field_expected') }}:</b> {{ root.expected }}</div>
             <button v-if="longGoal" type="button" class="atd-more" @click="wholeGoal = !wholeGoal">{{ $t(wholeGoal ? 'as_show_less' : 'as_show_more') }}</button>
           </div>
@@ -54,7 +56,7 @@
 
         <!-- What came out of it -->
         <section v-if="root.result || root.error" class="atd-section">
-          <h3 class="atd-h">{{ $t('at_result') }}</h3>
+          <h3 class="atd-h">{{ $t(root.result ? 'at_result' : 'at_why_failed') }}</h3>
           <div v-if="root.result" class="atd-text atd-result" :data-testid="`task-result-${root.id}`">{{ root.result }}</div>
           <v-alert v-if="root.error" type="error" variant="tonal" density="compact" class="mt-2">{{ root.error }}</v-alert>
         </section>
@@ -66,7 +68,7 @@
             <div v-for="file in tree.files" :key="file.id" class="atd-file cqa-glow" :class="{ 'is-open': openFileId === file.id }" @pointermove="glow">
               <button type="button" class="atd-file-open" :aria-label="$t('art_open_named', { name: file.name })" :data-testid="`task-file-${file.id}`" @click="openFile(file)">
                 <span class="atd-file-icon"><v-icon size="20">{{ artifactIcon({ name: file.name, contentType: file.content_type }) }}</v-icon></span>
-                <span class="min-w-0"><span class="atd-file-name">{{ file.name }}</span><span class="atd-sub">{{ formatSize(file.size) }}</span></span>
+                <span class="min-w-0"><span class="atd-file-name">{{ file.name }}</span><span class="atd-sub">{{ formatSize(file.size) }}<template v-if="file.task_id !== root.id && taskTitle(file.task_id)"> · {{ taskTitle(file.task_id) }}</template></span></span>
               </button>
               <v-btn icon="mdi-download" size="small" variant="text" :loading="downloading === file.id" :aria-label="$t('at_download')" :title="$t('at_download')"
                 @click="download(file.id, file.task_id, file.name)" />
@@ -85,7 +87,7 @@
                 <span class="flex-grow-1 min-w-0">
                   <span class="atd-step-title">{{ task.title }}</span>
                   <span class="atd-sub">
-                    <span :class="statusMotion(task.status) === 'working' ? 'cqa-shimmer' : `cqa-state is-${STATUS_COLOR[task.status]}`"><b>{{ $t(task.status === 'waiting_human' && task.can_answer === false ? 'at_waiting_owner' : `at_status_${task.status}`) }}</b></span>
+                    <span class="cqa-state" :class="`is-${STATUS_COLOR[task.status]}`"><b>{{ $t(task.status === 'waiting_human' && task.can_answer === false ? 'at_waiting_owner' : `at_status_${task.status}`) }}</b></span>
                     · {{ refName(task.agent) }}<template v-if="task.runs > 1"> · {{ $t('at_runs', { n: task.runs }) }}</template><template v-if="task.spent_usd"> · {{ formatUSD(task.spent_usd) }}</template>
                   </span>
                 </span>
@@ -112,14 +114,14 @@
           </div>
         </section>
 
-        <!-- What happened, newest last; folded once the work has ended -->
+        <!-- What happened, newest last; folded for work that had ended -->
         <section v-if="!root.restricted" class="atd-section">
-          <button type="button" class="atd-h atd-fold" :aria-expanded="showHistory" data-testid="task-history" @click="history = !showHistory">
+          <button type="button" class="atd-h atd-fold" :aria-expanded="history" data-testid="task-history" @click="history = !history">
             {{ $t('at_history') }}<span>{{ tree.events.length }}</span>
-            <v-icon size="18" class="atd-chevron" :class="{ 'is-open': showHistory }">mdi-chevron-down</v-icon>
+            <v-icon size="18" class="atd-chevron" :class="{ 'is-open': history }">mdi-chevron-down</v-icon>
           </button>
           <v-expand-transition>
-            <div v-if="showHistory">
+            <div v-if="history">
               <div v-for="event in tree.events" :key="event.id || event.task_id + event.at" class="atd-event" :class="`is-${eventColor(event.kind) || 'plain'}`" :data-testid="`task-event-${event.kind}`">
                 <span class="atd-event-dot"><v-icon size="13">{{ eventIcon(event.kind) }}</v-icon></span>
                 <div class="min-w-0">
@@ -129,7 +131,7 @@
                   <a v-if="canOpenSessions && sessionOf(event)" href="#" class="atd-link" :data-testid="`task-session-${event.id}`"
                     @click.prevent="emit('open-session', sessionOf(event), event.task_id)">{{ $t('at_open_session') }}</a>
                 </div>
-                <time class="atd-time" :datetime="event.at" :title="formatTime(event.at)">{{ clockTime(event.at, locale === 'en' ? 'en-US' : 'vi-VN').slice(0, 5) }}</time>
+                <time class="atd-time" :datetime="event.at" :title="formatTime(event.at)">{{ eventTime(event.at) }}</time>
               </div>
               <div v-for="task in atWork" :key="`work-${task.id}`" class="atd-working" role="status"><span class="cqa-spark" aria-hidden="true">✻</span><span class="cqa-shimmer">{{ $t('at_working', { who: refName(task.agent) }) }}</span></div>
             </div>
@@ -159,12 +161,11 @@ import { getActivePinia } from 'pinia'
 import api from '../../api'
 import { useArtifactPanelStore, type ArtifactRef } from '../../stores/artifactPanel'
 import { glow } from '../../utils/glow'
-import { clockTime } from '../agent-sessions/sessionFormat'
 import { artifactIcon } from '../artifacts/artifactKinds'
 import AgentTaskAnswer from './AgentTaskAnswer.vue'
 import AgentTile from './AgentTile.vue'
-import { STATUS_COLOR, formatSize, formatUSD, isOpen, statusMotion, statusPill, treeOrder } from './types'
-import type { TaskEvent, TaskFile, TaskRef, TaskTree } from './types'
+import { STATUS_COLOR, formatSize, formatUSD, isOpen, statusPill, treeOrder } from './types'
+import type { AgentTask, TaskEvent, TaskFile, TaskRef, TaskTree } from './types'
 
 const props = defineProps<{
   tenantId: string
@@ -173,6 +174,8 @@ const props = defineProps<{
   canOpenSessions?: boolean
   // Whoever hears open-session can show a task's run at work, too (no id).
   canWatchLive?: boolean
+  // Whoever hears again can give the same work once more.
+  canGive?: boolean
   maxBudget?: number
 }>()
 const emit = defineEmits<{
@@ -180,6 +183,7 @@ const emit = defineEmits<{
   (event: 'changed'): void
   (event: 'deleted', id: string): void
   (event: 'open-session', id: string, taskId: string): void
+  (event: 'again', task: AgentTask): void
 }>()
 const { t, locale } = useI18n()
 
@@ -213,16 +217,14 @@ const steps = computed(() => treeOrder(tree.value?.tasks || []).filter(task => t
 const stepsDone = computed(() => steps.value.filter(task => task.status === 'succeeded').length)
 const asks = computed(() => (tree.value?.tasks || []).filter(task => task.status === 'waiting_human' && task.question))
 // A personal assistant asks its owner, not the manager who looks on.
-const asksViewer = computed(() => asks.value.some(task => task.can_answer !== false))
+const asksViewer = computed(() => (tree.value?.tasks || []).some(task => task.status === 'waiting_human' && task.can_answer !== false))
 const atWork = computed(() => (tree.value?.tasks || []).filter(task => task.status === 'running' || task.status === 'sending_action'))
 // A sub-task that asks something holds the whole tree up.
 const stateNow = computed(() => (asks.value.length ? 'waiting_human' : root.value?.status || ''))
 const spent = computed(() => Math.min(1, (root.value?.spent_usd || 0) / (root.value?.budget_usd || 1)))
 const wholeGoal = ref(false)
 const longGoal = computed(() => (root.value?.goal.length || 0) > 320 || (root.value?.goal.split('\n').length || 0) > 4)
-// Open while the work goes on, until the person says otherwise.
-const history = ref<boolean | null>(null)
-const showHistory = computed(() => history.value ?? openInTree.value)
+const history = ref(false)
 const openInTree = computed(() => (tree.value?.tasks || []).some(task => isOpen(task.status)))
 
 const EVENT_ICON: Record<string, string> = {
@@ -261,6 +263,12 @@ function clip(text: string, max: number): string {
 function formatTime(iso: string): string {
   return new Date(iso).toLocaleString(locale.value === 'en' ? 'en-US' : 'vi-VN', { dateStyle: 'short', timeStyle: 'short' })
 }
+// The hour, with the day when it was not today: an answer may take days.
+function eventTime(iso: string): string {
+  const at = new Date(iso)
+  const day = at.toDateString() === new Date().toDateString() ? {} : { day: '2-digit', month: '2-digit' } as const
+  return at.toLocaleString(locale.value === 'en' ? 'en-US' : 'vi-VN', { hour: '2-digit', minute: '2-digit', ...day })
+}
 function toggle(id: string) {
   const next = new Set(expanded.value)
   if (next.has(id)) next.delete(id)
@@ -279,8 +287,9 @@ async function load() {
     tree.value = { root_id: data.root_id, tasks: data.tasks || [], events: data.events || [], files: data.files || [] }
     loadError.value = ''
     if (first) {
-      expanded.value = new Set()
-      history.value = null
+      // Why a sub-task failed is in sight at once.
+      expanded.value = new Set(steps.value.filter(task => task.error).map(task => task.id))
+      history.value = openInTree.value
       wholeGoal.value = false
     }
   } catch (err) {
@@ -345,8 +354,7 @@ defineExpose({ load, tree })
 
 <style scoped>
 .atd { font-size: .9rem; }
-.atd-head { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 12px 14px; padding: 20px 20px 16px; }
-.atd-head > .flex-grow-1 { flex-basis: 260px; }
+.atd-head { display: flex; align-items: flex-start; gap: 14px; padding: 20px 20px 16px; }
 .atd-title { margin: 0; font-size: 1.125rem; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
 .atd-sub { display: block; font-size: .78rem; line-height: 1.5; color: var(--cqa-muted); }
 .atd-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-top: 10px; }
@@ -356,7 +364,7 @@ defineExpose({ load, tree })
 .atd-meter i, .atd-progress i { display: block; height: 100%; border-radius: inherit; background: rgb(var(--v-theme-success)); transform-origin: left; transition: transform .6s cubic-bezier(.2, .8, .2, 1); }
 .atd-meter i { background: rgba(var(--v-theme-on-surface), .45); }
 .atd-meter i.is-high { background: rgb(var(--v-theme-warning)); }
-.atd-actions { display: flex; align-items: center; gap: 8px; }
+.atd-actions { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
 
 .atd-section { padding: 0 20px 20px; }
 .atd-h { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: .84rem; font-weight: 650; }
@@ -417,6 +425,7 @@ defineExpose({ load, tree })
 
 @media (max-width: 599.98px) {
   .atd-head { padding: 14px 14px 12px; }
+  .atd-meter { display: none; }
   .atd-section { padding: 0 14px 16px; }
   .atd-step-body { padding-left: 4px; }
 }

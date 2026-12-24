@@ -1,6 +1,6 @@
 <template>
   <!-- Work for an agent, written where the page starts instead of in a dialog -->
-  <form class="atc" :class="{ 'atc--open': options }" data-testid="task-composer" @submit.prevent="submit">
+  <form class="atc" novalidate data-testid="task-composer" @submit.prevent="submit">
     <textarea
       ref="goalField"
       v-model="form.goal"
@@ -15,11 +15,11 @@
     <v-expand-transition>
       <div v-if="options" class="atc-options">
         <v-textarea v-model="form.expected" :label="$t('at_field_expected')" :placeholder="$t('at_field_expected_hint')" rows="1" auto-grow max-rows="6"
-          density="compact" hide-details data-testid="task-create-expected" />
+          density="compact" hide-details data-testid="task-create-expected" @keydown.enter="sendKey" />
         <div class="atc-row">
-          <v-text-field v-model="form.title" :label="$t('at_field_title')" density="compact" hide-details data-testid="task-create-title" />
+          <v-text-field v-model="form.title" :label="$t('at_field_title')" density="compact" hide-details data-testid="task-create-title" @keydown.enter.prevent="sendKey" />
           <v-text-field v-model.number="form.budget_usd" type="number" min="0" :max="maxBudget" step="0.5" prefix="$" :label="$t('at_field_budget')"
-            :hint="$t('at_field_budget_hint', { usd: agentBudget })" persistent-hint density="compact" data-testid="task-create-budget" />
+            :hint="$t('at_field_budget_hint', { usd: agentBudget })" persistent-hint density="compact" data-testid="task-create-budget" @keydown.enter.prevent="sendKey" />
         </div>
       </div>
     </v-expand-transition>
@@ -27,7 +27,7 @@
       <!-- Who does it: a choice, unless the page has made it -->
       <v-menu v-if="!agentId" location="bottom start" max-height="360">
         <template #activator="{ props: menu }">
-          <button v-bind="menu" type="button" class="atc-chip atc-chip--agent" :disabled="!agents.length" :aria-label="$t('at_field_agent')" data-testid="task-create-agent">
+          <button v-bind="menu" type="button" class="atc-chip atc-chip--agent" :disabled="!agents.length" :aria-label="`${$t('at_field_agent')}: ${chosen?.name || ''}`" data-testid="task-create-agent">
             <AgentTile :name="chosen?.name" :size="22" />
             <span class="text-truncate">{{ chosen?.name || $t('at_field_agent') }}</span>
             <v-icon size="16">mdi-chevron-down</v-icon>
@@ -40,11 +40,11 @@
           </v-list-item>
         </v-list>
       </v-menu>
-      <button type="button" class="atc-chip" :class="{ 'is-set': extras }" :aria-expanded="options" data-testid="task-create-options" @click="options = !options">
-        <v-icon size="17">mdi-tune-variant</v-icon>{{ $t('at_options') }}<b v-if="extras">{{ extras }}</b>
+      <button type="button" class="atc-chip" :class="{ 'is-set': extras }" :aria-label="$t('at_options')" :aria-expanded="options" data-testid="task-create-options" @click="options = !options">
+        <v-icon size="17">mdi-tune-variant</v-icon><span class="atc-label">{{ $t('at_options') }}</span><b v-if="extras">{{ extras }}</b>
       </button>
       <v-spacer />
-      <span class="atc-hint">{{ $t('at_send_hint', { key: sendKeys }) }}</span>
+      <span class="atc-hint"><span v-if="chosen" data-testid="task-create-cap">{{ $t('at_up_to', { usd: formatUSD(Number(form.budget_usd) || agentBudget) }) }}</span><span class="atc-keys"> · {{ $t('at_send_hint', { key: sendKeys }) }}</span></span>
       <button type="submit" class="atc-send" :class="{ 'is-ready': ready }" :disabled="!ready" :aria-label="$t('at_create_submit')" :title="$t('at_create_submit')"
         data-testid="task-create-submit">
         <v-progress-circular v-if="saving" indeterminate size="18" width="2" />
@@ -62,6 +62,7 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import AgentTile from './AgentTile.vue'
+import { formatUSD } from './types'
 import type { AgentTask, TaskAgent } from './types'
 
 const GOAL_MAX = 8000
@@ -76,7 +77,7 @@ const props = withDefaults(defineProps<{
   agentId?: string
   disabled?: boolean
 }>(), { maxBudget: 100, agentId: '' })
-const emit = defineEmits<{ (event: 'created', task: AgentTask): void }>()
+const emit = defineEmits<{ (event: 'created', task: AgentTask): void, (event: 'failed', text: string): void }>()
 const { t } = useI18n()
 
 const form = reactive({ agent_id: '', title: '', goal: '', expected: '', budget_usd: '' as number | '' })
@@ -103,7 +104,7 @@ watch(() => [props.agentId, props.agents] as const, () => {
   form.agent_id = known || props.agents[0]?.id || ''
 }, { immediate: true })
 
-// Enter makes a new line: a task has several, and giving it costs money.
+// Enter alone gives nothing: a task has several lines, and it costs money.
 function sendKey(event: KeyboardEvent) {
   if (!(event.ctrlKey || event.metaKey) || event.isComposing) return
   event.preventDefault()
@@ -111,6 +112,14 @@ function sendKey(event: KeyboardEvent) {
 }
 
 function focus() { void nextTick(() => goalField.value?.focus()) }
+
+// The same work once more, to change before it is given.
+function fill(task: AgentTask) {
+  if (!props.agentId && props.agents.some(a => a.id === task.agent.id)) form.agent_id = task.agent.id
+  Object.assign(form, { title: '', goal: task.goal, expected: task.expected || '', budget_usd: '' })
+  error.value = ''
+  focus()
+}
 
 async function submit() {
   if (!ready.value) return
@@ -126,12 +135,13 @@ async function submit() {
   } catch (err) {
     const code = (err as { response?: { data?: { error?: string } } })?.response?.data?.error
     error.value = t(CREATE_ERRORS[code || ''] || 'at_err_create')
+    emit('failed', error.value)
   } finally {
     saving.value = false
   }
 }
 
-defineExpose({ form, ready, error, submit, focus })
+defineExpose({ form, options, ready, error, submit, focus, fill })
 </script>
 
 <style scoped>
@@ -219,9 +229,9 @@ defineExpose({ form, ready, error, submit, focus })
 .atc-error { padding: 8px 6px 2px; font-size: .8125rem; color: rgb(var(--v-theme-error)); }
 .atc-menu :deep(.v-list-item-subtitle) { max-width: 380px; }
 @media (max-width: 599.98px) {
-  .atc-hint { display: none; }
+  .atc-label, .atc-keys { display: none; }
   .atc-row { grid-template-columns: minmax(0, 1fr); }
 }
-@media (hover: none) { .atc-hint { display: none; } }
+@media (hover: none) { .atc-keys { display: none; } }
 @media (prefers-reduced-motion: reduce) { .atc, .atc-chip, .atc-send { transition: none; } }
 </style>
