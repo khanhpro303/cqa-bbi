@@ -1,6 +1,6 @@
 <template>
   <v-dialog :model-value="modelValue" max-width="760" persistent scrollable :fullscreen="xs" @update:model-value="emit('update:modelValue', $event)">
-    <v-card data-testid="assistant-dialog">
+    <v-card class="cqa-dialog" data-testid="assistant-dialog">
       <v-card-title class="d-flex align-center">
         <v-icon class="mr-2" color="primary">mdi-robot-happy-outline</v-icon>
         <span class="text-truncate">{{ assistant ? $t('ma_edit_title', { name: assistant.name }) : $t('ma_create_title') }}</span>

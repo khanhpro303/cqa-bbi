@@ -15,7 +15,7 @@
         @notify="showSnack"
       />
     </div>
-    <div v-if="!salesPage" class="text-grey-darken-1 mb-4">{{ $t('ag_page_desc') }}</div>
+    <div v-if="!salesPage && tab !== 'tasks'" class="text-grey-darken-1 mb-4">{{ $t('ag_page_desc') }}</div>
 
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">
       {{ loadError }}
@@ -85,6 +85,7 @@
       :can-edit="canEdit"
       :can-edit-limits="isManager"
       :can-open-sessions="canViewSessions"
+      :own-elsewhere="authStore.canView('personal_assistants') ? authStore.user?.id : undefined"
       @notify="showSnack"
       @open-session="openSession"
     />

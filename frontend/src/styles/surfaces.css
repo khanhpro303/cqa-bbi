@@ -12,7 +12,8 @@
  *   StatusTiles.vue counts that filter, .cqa-tools search and actions,
  *   .cqa-empty nothing to show, .cqa-foot range and pages
  * And small pieces: .cqa-pill a state in words, .cqa-glow light that follows
- * the pointer (utils/glow.ts)
+ * the pointer (utils/glow.ts), .cqa-shimmer and .cqa-spark words and a star for
+ * an AI at work, .cqa-ask what an AI waits for from a person
  */
 :root {
   /* The one font of the app (declared in public/assets/fonts). Vuetify reads
@@ -151,6 +152,40 @@
   70%, to { box-shadow: 0 0 0 7px rgba(var(--tone), 0); }
 }
 
+/* A state in small colored words, dark enough to read (light in dark mode). */
+.cqa-state { --tone: var(--v-theme-on-surface); color: color-mix(in srgb, rgb(var(--tone)) 72%, rgb(var(--v-theme-on-surface))); }
+.cqa-state.is-success { --tone: var(--v-theme-success); }
+.cqa-state.is-warning { --tone: var(--v-theme-warning); }
+.cqa-state.is-error { --tone: var(--v-theme-error); }
+.cqa-state.is-info { --tone: var(--v-theme-info); }
+.cqa-state.is-grey { color: var(--cqa-muted); }
+
+/* ---------- An AI at work, or waiting for a person ---------- */
+.cqa-shimmer {
+  --tone: var(--v-theme-info);
+  color: transparent;
+  background: linear-gradient(100deg, rgb(var(--tone)) 38%, rgba(var(--tone), 0.35) 50%, rgb(var(--tone)) 62%) 0 0 / 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: cqa-shimmer 2.4s linear infinite;
+}
+@keyframes cqa-shimmer {
+  from { background-position: 125% 0; }
+  to { background-position: -25% 0; }
+}
+.cqa-spark { display: inline-block; color: rgb(var(--v-theme-info)); line-height: 1; animation: cqa-spark 2.4s ease-in-out infinite; }
+@keyframes cqa-spark {
+  0%, 100% { transform: rotate(0) scale(0.72); opacity: 0.6; }
+  50% { transform: rotate(180deg) scale(1.15); opacity: 1; }
+}
+.cqa-ask {
+  padding: 14px 16px 16px;
+  border: 1px solid rgba(var(--v-theme-warning), 0.42);
+  border-radius: var(--cqa-radius);
+  background: color-mix(in srgb, rgb(var(--v-theme-warning)) 6%, rgb(var(--v-theme-surface)));
+}
+@media (forced-colors: active) { .cqa-shimmer { color: CanvasText; background: none; } }
+
 /* ---------- Light that follows the pointer ---------- */
 .cqa-glow { position: relative; }
 .cqa-glow::before {
@@ -165,6 +200,8 @@
 }
 @media (hover: hover) { .cqa-glow:hover::before { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
+  .cqa-shimmer { color: rgb(var(--tone)); background: none; animation: none; }
+  .cqa-spark { animation: none; }
   .cqa-pill.is-live::before { animation: none; }
   .cqa-glow::before { transition: none; }
 }

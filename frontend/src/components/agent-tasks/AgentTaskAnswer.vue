@@ -77,7 +77,7 @@
             data-testid="task-answer-text"
             @keydown.enter.exact.prevent="reply.trim() && send({ text: reply })"
           />
-          <v-btn color="primary" variant="flat" icon="mdi-send" :loading="busy === 'text'" :disabled="!!busy || !reply.trim()"
+          <v-btn color="primary" variant="flat" icon="mdi-arrow-up" size="40" :loading="busy === 'text'" :disabled="!!busy || !reply.trim()"
             :aria-label="$t('at_answer_send')" data-testid="task-answer-send" @click="send({ text: reply })" />
         </div>
       </div>
@@ -153,5 +153,7 @@ async function send(body: { text?: string, decision?: string, budget_usd?: numbe
 </script>
 
 <style scoped>
-.ata-text { white-space: pre-wrap; word-break: break-word; max-height: 280px; overflow-y: auto; }
+.ata-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; max-height: 280px; overflow-y: auto; }
+.ata :deep(.v-btn) { text-transform: none; letter-spacing: normal; }
+.ata :deep(.v-field) { border-radius: 11px; font-size: .9rem; background: rgb(var(--v-theme-surface)); }
 </style>
