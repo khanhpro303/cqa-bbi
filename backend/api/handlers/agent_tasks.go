@@ -940,6 +940,9 @@ func answerAgentTask(ctx context.Context, person workspacePerson, id string, in 
 				if text == "" || len([]rune(text)) > 4000 {
 					return "", nil, agenttask.ErrInvalid
 				}
+				if in.message == "" {
+					return text, nil, nil
+				}
 				return text, data, nil
 			}
 		})
