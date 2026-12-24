@@ -8,8 +8,8 @@
         <v-skeleton-loader v-if="loading" type="article" />
         <v-form v-else>
           <v-row><v-col cols="12" md="6"><v-text-field v-model="form.job_title" label="Chức vụ" maxlength="100" /></v-col><v-col cols="12" md="6">
-            <v-select v-if="departments.length" v-model="form.department" :items="departments" label="Bộ phận" clearable data-testid="staff-department"
-              hint="Danh sách lấy từ file MEMORY.md trên Google Drive. Muốn thêm phòng ban thì thêm ở đó." persistent-hint
+            <v-select v-if="departments.length" v-model="form.department" :items="departments" label="Bộ phận" clearable class="mb-3" data-testid="staff-department"
+              hint="Thêm phòng ban ở file MEMORY.md trên Google Drive." persistent-hint
               :error-messages="unlisted ? `“${form.department}” không có trong danh sách phòng ban. Hãy chọn lại.` : ''" />
             <v-text-field v-else v-model="form.department" label="Bộ phận" maxlength="100" data-testid="staff-department-text" />
           </v-col></v-row>
