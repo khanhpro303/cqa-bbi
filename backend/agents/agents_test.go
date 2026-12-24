@@ -291,6 +291,30 @@ func TestTaskToolsAlwaysCanCreateAnArtifact(t *testing.T) {
 	}
 }
 
+// Reading back earlier tasks comes with every task run of someone's own
+// assistant. An agent of the company never gets it, even saved with it.
+func TestPastWorkIsForPersonalAssistants(t *testing.T) {
+	count := func(a Agent) (n int) {
+		for _, name := range a.TaskTools() {
+			if name == ToolPastWork {
+				n++
+			}
+		}
+		return n
+	}
+	for _, tools := range [][]string{nil, {ToolPastWork, ToolLookupOrder}} {
+		if n := count(Agent{Tools: tools}); n != 0 {
+			t.Errorf("a company agent with %v got past_work", tools)
+		}
+		if n := count(Agent{Tools: tools, OwnerUserID: "user"}); n != 1 {
+			t.Errorf("an assistant with %v got past_work %d times", tools, n)
+		}
+	}
+	if info, _ := LookupTool(ToolPastWork); !info.Hidden || info.Writes {
+		t.Errorf("past_work = %+v: it is not ticked, and only reads", info)
+	}
+}
+
 // The tools a task run may use, on purpose: one more here reaches every
 // agent that has it ticked, so it must work with no chat to ask back in and
 // read nothing wider than what was asked.
