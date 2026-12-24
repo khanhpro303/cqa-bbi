@@ -25,7 +25,9 @@ export interface Look {
 /** World units from the bottom to the top of the picture. */
 const VIEW = 2.95
 const FOV = 24
-const MOTES = 26
+const MOTES = 20
+/** Nothing flies left of here: small dots behind Vietnamese words read as accents. */
+const WORDS = -3.5
 const WAVE_SPEED = 4.2
 const WAVE_LIFE = 1.7
 
@@ -80,10 +82,13 @@ export class Stage {
   private last = 0
   private frame = 0
   private onScreen = true
-  private width = 0
-  private left = -8
-  private ratio = 1
+  /** The right edge of the picture, in the scene. */
+  private right = 4
+  /** False while a scene is being prepared: drawing it then would freeze the page. */
+  private ready = false
   private slow = 0
+  /** How much was given up on a slow computer: 1 pixels, 2 shadows, 3 movement. */
+  private saving = 0
   private pointer = { x: 0, y: 0, inside: false }
   private lastWave = { x: 99, y: 99, at: -9 }
   private waves: { from: Vector3; age: number; power: number }[] = []
@@ -112,8 +117,8 @@ export class Stage {
     this.heaven.add(this.halo)
 
     const roll = dice(41)
-    this.stars = new InstancedMesh(new SphereGeometry(0.016, 6, 5), new MeshBasicMaterial({ color: '#fff3d0', fog: false }), 60)
-    this.stars.userData.spots = Array.from({ length: 60 }, () => ({ x: roll(), y: roll(1.35, 3.5), size: roll(0.5, 1.5), pace: roll(0.8, 2.4), shift: roll(0, TAU) }))
+    this.stars = new InstancedMesh(new SphereGeometry(0.016, 6, 5), new MeshBasicMaterial({ color: '#fff3d0', fog: false }), 44)
+    this.stars.userData.spots = Array.from({ length: 44 }, () => ({ x: roll(), y: roll(1.35, 3.5), size: roll(0.5, 1.5), pace: roll(0.8, 2.4), shift: roll(0, TAU) }))
     this.stars.frustumCulled = false
     this.scene.fog = this.fog
     this.scene.add(this.sky, this.key, this.back, this.lamp, this.heaven, this.stars)
@@ -124,6 +129,7 @@ export class Stage {
       this.wake()
     })
     document.addEventListener('visibilitychange', () => this.wake())
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => this.wake())
   }
 
   /** Shows a scene in an element. `area` is where the pointer is followed. */
@@ -133,7 +139,11 @@ export class Stage {
     this.look = look
     this.night = look.dark ? 1 : 0
     this.set(name)
-    this.age = 0
+    this.age = look.still ? 9 : 0
+    this.slow = 0
+    // Each new page gets one step back: a busy moment is no reason to stay plain all day.
+    this.saving = Math.max(0, this.saving - 1)
+    this.key.castShadow = this.saving < 2
     this.listen(area)
     host.appendChild(this.renderer.domElement)
     this.observer.observe(host)
@@ -143,7 +153,7 @@ export class Stage {
     this.step(0)
     await this.renderer.compileAsync(this.scene, this.camera)
     if (this.host !== host) return false
-    this.last = 0
+    this.ready = true
     this.wake()
     return true
   }
@@ -153,6 +163,7 @@ export class Stage {
     if (!host || host !== this.host) return
     cancelAnimationFrame(this.frame)
     this.frame = 0
+    this.ready = false
     this.stopListening()
     this.observer.disconnect()
     this.sight.disconnect()
@@ -163,9 +174,11 @@ export class Stage {
 
   setLook(look: Look) {
     this.look = look
-    if (look.still) this.night = look.dark ? 1 : 0
+    if (this.still) this.night = look.dark ? 1 : 0
     this.wake()
   }
+
+  private get still() { return this.look.still || this.saving > 2 }
 
   private clear() {
     if (!this.play) return
@@ -240,7 +253,7 @@ export class Stage {
 
   /** The butterfly effect: a small touch sends a wave from that point through the whole scene. */
   private touch() {
-    if (this.look.still || !this.play) return
+    if (this.still || !this.ready || !this.play) return
     const p = this.pointed()
     const moved = Math.hypot(p.x - this.lastWave.x, p.y - this.lastWave.y)
     if (moved < 0.55 || this.time - this.lastWave.at < 0.32) return
@@ -260,24 +273,25 @@ export class Stage {
     if (!host) return
     const w = host.clientWidth, h = host.clientHeight
     if (!w || !h) return
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * this.ratio)
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * (this.saving ? 0.6 : 1))
     this.renderer.setSize(w, h, false)
     // On a phone the scene steps back, to leave room for the title.
-    this.camera.zoom = clamp(w / 470, 0.8, 1)
+    this.camera.zoom = clamp(w / 470, 0.62, 1)
     const unit = (h / VIEW) * this.camera.zoom
     // The scene stands on the right; the words have the left.
     const middle = w - Math.min(3.35 * unit, w * 0.32)
     this.camera.aspect = w / h
     this.camera.setViewOffset(w, h, w / 2 - middle, 0, w, h)
     this.camera.updateProjectionMatrix()
-    this.width = w / unit
-    this.left = -middle / unit
-    if (this.look.still || !this.frame) this.draw()
+    this.right = (w - middle) / unit
+    // A new size empties the canvas: fill it again before the browser paints.
+    if (this.still) this.draw()
+    else if (this.ready) this.renderer.render(this.scene, this.camera)
   }
 
   private wake() {
-    if (!this.host || this.frame) return
-    if (this.look.still) { this.draw(); return }
+    if (!this.host || !this.ready || this.frame) return
+    if (this.still) { this.draw(); return }
     if (!this.onScreen || document.hidden) return
     this.last = 0
     this.frame = requestAnimationFrame(this.run)
@@ -286,7 +300,8 @@ export class Stage {
   private skip = false
   private readonly run = (now: number) => {
     this.frame = 0
-    if (!this.host || !this.onScreen || document.hidden || this.look.still) return
+    if (!this.host || !this.onScreen || document.hidden) return
+    if (this.still) { this.draw(); return }
     this.frame = requestAnimationFrame(this.run)
     const gap = this.last ? now - this.last : 16
     // Full pace while someone plays with it; half of it on a 60 Hz screen when left alone.
@@ -294,23 +309,25 @@ export class Stage {
     this.skip = !busy && !this.skip && gap < 25
     if (this.skip) return
     this.last = now
-    this.pace(gap, busy)
+    this.pace(gap)
     this.step(Math.min(gap / 1000, 0.05))
     this.renderer.render(this.scene, this.camera)
   }
 
-  /** A computer that cannot keep up gets fewer pixels, then no shadows. */
-  private pace(gap: number, busy: boolean) {
-    if (!busy || gap > 250 || this.age < 1.5) return
-    this.slow = damp(this.slow, gap > 26 ? 1 : 0, 1.2, gap / 1000)
-    if (this.slow < 0.7) return
+  /** A computer that cannot reach 24 pictures a second gets fewer pixels, then no shadows, then a still picture. */
+  private pace(gap: number) {
+    if (this.age < 1.5) return
+    this.slow = damp(this.slow, gap > 42 ? 1 : 0, 0.8, Math.min(gap, 250) / 1000)
+    if (this.slow < 0.8) return
     this.slow = 0
-    if (this.ratio === 1) { this.ratio = 0.6; this.resize() }
-    else if (this.key.castShadow) this.key.castShadow = false
+    this.saving++
+    this.key.castShadow = this.saving < 2
+    this.resize()
   }
 
   /** One finished picture, for a still scene. */
   private draw() {
+    if (!this.ready) return
     this.age = 9
     this.step(0)
     this.renderer.render(this.scene, this.camera)
@@ -332,7 +349,7 @@ export class Stage {
     box.setNight(this.night)
 
     // Camera: a light sway after the pointer, for depth.
-    const near = this.pointer.inside && !this.look.still
+    const near = this.pointer.inside && !this.still
     const px = near ? this.pointer.x : 0, py = near ? this.pointer.y : 0
     const distance = VIEW / 2 / Math.tan((FOV * Math.PI) / 360)
     camera.position.x = damp(camera.position.x, px * 0.42, 3, dt)
@@ -396,11 +413,9 @@ export class Stage {
     const { kind } = box.air
     const fall = kind === 'petal' || kind === 'paper'
     const bits = motes.userData.bits as { x: number; y: number; z: number; pace: number; shift: number; dx: number; dy: number }[]
-    const span = this.width + 1.5
     for (const [i, bit] of bits.entries()) {
       const run = (t * bit.pace * 0.045 + bit.y) % 1
-      // More of them on the right, where the scene is; a few reach the title.
-      const x = this.left - 0.5 + span * (1 - bit.x * bit.x) + Math.sin(t * 0.5 * bit.pace + bit.shift) * 0.22 + bit.dx
+      const x = WORDS + (this.right + 0.4 - WORDS) * bit.x + Math.sin(t * 0.5 * bit.pace + bit.shift) * 0.22 + bit.dx
       const y = (fall ? 2.7 - run * 2.75 : run * 2.7) + bit.dy
       for (const w of this.waves) {
         if (!w || w.age >= WAVE_LIFE) continue
@@ -413,7 +428,7 @@ export class Stage {
       bit.dy = damp(bit.dy, 0, 0.9, dt)
       dummy.position.set(x, y, bit.z)
       dummy.rotation.set(t * bit.pace + bit.shift, t * 0.7 * bit.pace, bit.shift)
-      dummy.scale.setScalar(Math.max(0.001, Math.sin(run * Math.PI) ** 0.6) * clamp(this.age / 1.5))
+      dummy.scale.setScalar(Math.max(0.001, Math.sin(run * Math.PI) ** 0.6) * clamp(this.age / 1.5) * ease((x - WORDS) / 0.8))
       dummy.updateMatrix()
       motes.setMatrixAt(i, dummy.matrix)
     }
@@ -427,7 +442,7 @@ export class Stage {
     const spots = stars.userData.spots as { x: number; y: number; size: number; pace: number; shift: number }[]
     dummy.rotation.set(0, 0, 0)
     for (const [i, s] of spots.entries()) {
-      dummy.position.set((this.left + this.width * (1 - s.x * s.x)) * 1.35, s.y, -3.4)
+      dummy.position.set((WORDS + (this.right - WORDS) * s.x) * 1.35, s.y, -3.4)
       dummy.scale.setScalar(Math.max(0.001, s.size * this.night * (0.65 + 0.35 * Math.sin(t * s.pace + s.shift))))
       dummy.updateMatrix()
       stars.setMatrixAt(i, dummy.matrix)

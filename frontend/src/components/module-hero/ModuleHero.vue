@@ -49,10 +49,12 @@ onBeforeUnmount(() => clearTimeout(waiting))
 .module-hero__stage {
   position: absolute;
   inset: calc(var(--hero-bleed) * -1) calc(var(--hero-bleed) * -1) auto;
+  --hero-glow: 180px;
   height: 152px;
   pointer-events: none;
-  /* The ground ends in the page, not at the edge of the picture. */
-  mask-image: linear-gradient(#000 82%, transparent);
+  /* The scene ends in the page on every side, not at the edge of a picture. */
+  mask-image: linear-gradient(#000 82%, transparent), linear-gradient(90deg, transparent, #000 48px, #000 calc(100% - 40px), transparent);
+  mask-composite: intersect;
 }
 /* The light of the scene, there before the scene is. */
 .module-hero__stage::before {
@@ -60,8 +62,8 @@ onBeforeUnmount(() => clearTimeout(waiting))
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(ellipse 30% 52% at 74% 62%, color-mix(in srgb, var(--hero-a) 20%, transparent), transparent),
-    radial-gradient(ellipse 20% 48% at 90% 44%, color-mix(in srgb, var(--hero-b) 16%, transparent), transparent);
+    radial-gradient(ellipse var(--hero-glow) 56% at calc(100% - var(--hero-glow) * 0.8) 60%, color-mix(in srgb, var(--hero-a) 20%, transparent), transparent),
+    radial-gradient(ellipse calc(var(--hero-glow) * 0.6) 46% at calc(100% - var(--hero-glow) * 0.35) 44%, color-mix(in srgb, var(--hero-b) 16%, transparent), transparent);
 }
 .module-hero__words { position: relative; }
 .module-hero__title {
@@ -84,22 +86,24 @@ onBeforeUnmount(() => clearTimeout(waiting))
 .module-hero__text { margin: 0; color: var(--cqa-muted); font-size: 0.875rem; line-height: 1.5; }
 .module-hero__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 
-/* Room for the words beside the scene. */
+/* A tablet: the title stands on the text below it. */
+@container module-hero (min-width: 600px) {
+  .module-hero__title { align-content: end; padding-bottom: 10px; }
+}
+/* Room for the words beside the scene. The title keeps its place when the text or buttons under it change. */
 @container module-hero (min-width: 860px) {
-  .module-hero__stage { height: 212px; }
+  .module-hero__stage { --hero-glow: 340px; height: 212px; }
   .module-hero__words {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
     width: min(100% - 470px, 720px);
-    min-height: 176px;
+    min-height: 184px;
+    padding-top: 34px;
   }
-  .module-hero__title { width: auto; min-height: 0; }
+  .module-hero__title { width: auto; min-height: 0; padding: 0; }
   .module-hero h1 { font-size: 1.875rem; }
   .module-hero__text { margin-top: 8px; font-size: 0.9375rem; }
   .module-hero__actions { margin-top: 18px; }
 }
-@media (min-width: 960px) {
+@media (min-width: 840px) {
   .module-hero { --hero-bleed: 24px; }
 }
 @media (prefers-reduced-motion: no-preference) {

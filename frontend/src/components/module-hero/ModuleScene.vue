@@ -32,7 +32,7 @@ onMounted(async () => {
   calm.addEventListener('change', onCalm)
   try {
     stage ??= stage === null ? null : new Stage()
-    if (await stage?.open(element, element.parentElement ?? element, props.name, look.value)) {
+    if (await stage?.open(element, element.closest<HTMLElement>('.module-hero') ?? element, props.name, look.value)) {
       shown.value = true
       // The theme may have changed while the scene was being prepared.
       stage?.setLook(look.value)

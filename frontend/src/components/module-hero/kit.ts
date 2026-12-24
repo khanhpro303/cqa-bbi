@@ -93,7 +93,7 @@ export class Toybox {
   /** What drifts through the air of this scene, and in which color. */
   air: { kind: 'petal' | 'spark' | 'bubble' | 'paper'; color: string } = { kind: 'spark', color: '#ffd98a' }
   /** Where the sun stands by day and the moon by night. */
-  sky: Spot = [2.3, 2.3, -3]
+  sky: Spot = [2.3, 1.9, -3]
   /** A warm lamp that lights up at night. */
   lamp: Spot | null = null
   /** Shared by every material: the light on the edges, and the waves the pointer sends out. */

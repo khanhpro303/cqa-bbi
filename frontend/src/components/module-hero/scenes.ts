@@ -39,7 +39,7 @@ function sitting(who: Actor) {
 /** A small town: every company has its house. */
 const tenants: Scene = k => {
   k.air = { kind: 'petal', color: '#ffb7a8' }
-  k.sky = [2.75, 2.35, -3]
+  k.sky = [2.75, 1.95, -3]
   k.lamp = [-1, 1.2, 1]
   k.put(k.hill('#f6c79c', 2.4, 1), 1.6, -0.04, -3.2)
   k.put(k.house('#ffd9a8', '#e8705f', 0.95, 1.25), -1.75, 0, -0.75, 0.16)
@@ -99,7 +99,7 @@ const dashboard: Scene = k => {
 /** Islands of chat, joined by cables that carry light. */
 const channels: Scene = k => {
   k.air = { kind: 'bubble', color: '#9be4ea' }
-  k.sky = [0.4, 2.45, -3]
+  k.sky = [0.4, 2.05, -3]
   const islands = ([['#5aa9f8', -2.05, 0.95], ['#59cf8f', 0.2, 1.5], ['#b48cf2', 2.2, 1.05]] as const).map(([color, x, y], i) => {
     const island = group(k.ball('#9ed98f', 0.52, 0.1, 0.4), at(k.ball('#c99b75', 0.4, 0.26, 0.3), 0, -0.1), at(k.bubble(color, 0.56), 0, 0.42, 0.05), at(k.ball('#7cc47a', 0.11), -0.36, 0.1), at(k.ball('#8fd48b', 0.08), 0.38, 0.09))
     return { island: k.put(island, x, y, -0.75), i }
@@ -172,7 +172,7 @@ const messages: Scene = k => {
 /** The help desk, and the stars it earns. */
 const serviceQuality: Scene = k => {
   k.air = { kind: 'petal', color: '#ffc1cd' }
-  k.sky = [2.7, 2.3, -3]
+  k.sky = [2.7, 1.9, -3]
   k.lamp = [1.6, 1.4, 1]
   const awning = group()
   for (let i = 0; i < 7; i++) awning.add(turn(at(k.box(i % 2 ? '#ffffff' : '#f2788f', 0.36, 0.08, 0.62, 0.035), -1.08 + i * 0.36, 0), 0.32))
@@ -575,7 +575,6 @@ const aiEngines: Scene = k => {
   k.air = { kind: 'bubble', color: '#a9b8ff' }
   k.lamp = [0.2, 1.3, 1.2]
   k.put(group(at(k.rod('#5a5f86', 0.72, 0.2, 0.62), 0, 0.1), at(k.rod('#7a80ad', 0.5, 0.16, 0.42), 0, 0.27)), 0.35, 0, -0.45)
-  k.put(at(k.rod('#5a5f86', 0.42, 0.14, 0.5), 0, 0), 0.35, 2.32, -0.45)
   const core = k.put(group(k.ball('#8f7dff', 0.36, 0.36, 0.36, { glow: [0.55, 1.35] })), 0.35, 1.28, -0.45)
   // Two halves of a soft brain around the core.
   const roll = dice(9)
@@ -702,12 +701,12 @@ const myAssistants: Scene = k => {
 /** To the top, and the flag goes up. */
 const salesMissions: Scene = k => {
   k.air = { kind: 'petal', color: '#ffffff' }
-  k.sky = [-0.9, 2.35, -3]
+  k.sky = [-0.9, 1.95, -3]
   k.lamp = [1.2, 1.9, 1.2]
   k.put(k.hill('#c6def3', 1.7, 1.7), -1.5, -0.04, -3.2)
   k.put(k.hill('#d7e7f5', 1.5, 1.2), 2.3, -0.04, -3)
   // Steps up the mountain, each one a target.
-  const heights = [0.22, 0.46, 0.74, 1.06]
+  const heights = [0.2, 0.4, 0.64, 0.9]
   heights.forEach((h, i) => k.put(group(at(k.box(['#a8d98f', '#93cc85', '#7fbf80', '#6fb27c'][i]!, 0.86, h, 0.95, 0.12), 0, h / 2), at(k.box('#fff6e4', 0.5, 0.03, 0.4, 0.015), 0, h + 0.005)), -1.55 + i * 0.82, 0, -0.15))
   const flag = group(at(k.rod('#f3f0ea', 0.028, 1.15), 0, 0.57), at(k.ball('#ffcf4d', 0.05), 0, 1.17))
   const cloth = Array.from({ length: 6 }, (_, i) => {
@@ -715,7 +714,7 @@ const salesMissions: Scene = k => {
     flag.add(strip)
     return strip
   })
-  k.put(flag, 1.2, 1.06, -0.25)
+  k.put(flag, 1.2, 0.9, -0.25)
   const climber = k.put(k.chibi({ hair: '#3a2b28', style: 'spiky', top: '#e8605a', bottom: '#3f5f86', bag: '#ffb347', scarf: '#ffcf4d' }), 0, 0, 0.05, 0.35, 0.88)
   const coach = k.put(k.critter('#ffffff', 'bear', '#eef5ff'), 2.3, 0, 0.5, -0.4, 1.05)
   const target = k.put(group(turn(k.rod('#ffffff', 0.36, 0.08), HALF), turn(at(k.rod('#e8605a', 0.28, 0.09), 0, 0, 0.005), HALF), turn(at(k.rod('#ffffff', 0.18, 0.1), 0, 0, 0.01), HALF), turn(at(k.rod('#e8605a', 0.09, 0.11), 0, 0, 0.015), HALF)), -2.25, 0.95, 0)
@@ -730,7 +729,7 @@ const salesMissions: Scene = k => {
     const p = loop(t, 9) * 6, step = Math.min(3, Math.floor(p)), f = step < 3 ? ease((p - step - 0.35) * 1.6) : 0
     const from = heights[step]!, to = heights[Math.min(3, step + 1)]!
     const hop = Math.sin(f * Math.PI)
-    climber.root.position.set(-1.55 / 0.88 + ((step + f) * 0.82) / 0.88, (from + (to - from) * f + hop * 0.3) / 0.88, 0)
+    climber.root.position.set(-1.55 / 0.88 + ((step + f) * 0.82) / 0.88, (from + (to - from) * f + hop * 0.2) / 0.88, 0)
     const cheer = p > 3.3 ? 1 : 0
     climber.armL.rotation.set(0, 0, cheer * (-2.3 - wave(t, 9) * 0.25) - hop)
     climber.armR.rotation.set(0, 0, cheer * (2.3 + wave(t, 9) * 0.25) + hop)
@@ -749,7 +748,7 @@ const salesMissions: Scene = k => {
 /** A bright idea over the shop shelf. */
 const recommendations: Scene = k => {
   k.air = { kind: 'spark', color: '#ffe08a' }
-  k.sky = [-1.3, 2.4, -3]
+  k.sky = [-1.3, 2.0, -3]
   k.lamp = [1.25, 1.75, 0.9]
   for (const y of [0.1, 0.78, 1.42]) k.put(k.box('#d9a273', 2, 0.08, 0.5, 0.03), -1.25, y, -0.7)
   for (const x of [-2.26, -0.24]) k.put(at(k.box('#c98f62', 0.09, 1.75, 0.5, 0.03), 0, 0.87), x, 0, -0.7)
@@ -879,8 +878,8 @@ const dropship: Scene = k => {
   k.lamp = [1.9, 0.8, 1.1]
   k.put(k.hill('#c8e2f5', 2.4, 1.1), -1.4, -0.04, -3.3)
   k.put(k.hill('#d5ebcf', 2.1, 0.8), 1.4, -0.04, -2.8)
-  k.put(group(k.box('#77809a', 5.6, 0.05, 1, 0.02), at(k.rod('#77809a', 0.5, 0.05), -2.8, 0), at(k.rod('#77809a', 0.5, 0.05), 2.8, 0)), 0, 0, 0.35)
-  const lines = Array.from({ length: 7 }, (_, i) => ({ line: k.put(k.box('#fff6df', 0.42, 0.02, 0.06, 0.01), 0, 0.03, 0.62), i }))
+  k.put(group(k.box('#77809a', 4.5, 0.05, 1, 0.02), at(k.rod('#77809a', 0.5, 0.05), -2.25, 0), at(k.rod('#77809a', 0.5, 0.05), 2.25, 0)), 0, 0, 0.35)
+  const lines = Array.from({ length: 6 }, (_, i) => ({ line: k.put(k.box('#fff6df', 0.42, 0.02, 0.06, 0.01), 0, 0.03, 0.62), i }))
   const trees = Array.from({ length: 5 }, (_, i) => ({ tree: k.put(i % 2 ? k.pine('#79b98a', 1.35) : k.tree('#94cf8c', 1.25), 0, 0, -0.75 - (i % 3) * 0.2), i }))
   const truck = group(at(k.box('#ffffff', 1.55, 1.02, 0.86, 0.1), -0.42, 0.88), at(k.box('#f29b52', 1.56, 0.16, 0.87, 0.05), -0.42, 0.66), at(k.box('#4fa3e0', 0.82, 0.62, 0.84, 0.14), 0.8, 0.58), at(k.box('#4fa3e0', 0.56, 0.62, 0.8, 0.14), 0.68, 1.02), at(k.box('#35506e', 2.4, 0.12, 0.7, 0.04), 0.02, 0.31))
   truck.add(at(k.box('#d8f1ff', 0.34, 0.36, 0.83, 0.05, { rough: 0.15, glow: [0.1, 0.35] }), 0.72, 1.06), at(k.ball('#fff0b8', 0.08, 0.08, 0.05, { glow: [0.4, 2] }), 1.19, 0.5, 0.28), at(k.ball('#fff0b8', 0.08, 0.08, 0.05, { glow: [0.4, 2] }), 1.19, 0.5, -0.28))
@@ -906,9 +905,9 @@ const dropship: Scene = k => {
   const speed = 1.5
   return t => {
     for (const { line, i } of lines) {
-      const x = 2.9 - loop(t, 5.8 / speed, i / 7) * 5.8
+      const x = 2.4 - loop(t, 4.8 / speed, i / 6) * 4.8
       line.position.x = x
-      line.scale.x = clamp((2.9 - Math.abs(x)) * 3) + 0.001
+      line.scale.x = clamp((2.4 - Math.abs(x)) * 3) + 0.001
     }
     for (const { tree, i } of trees) {
       const x = 3.1 - loop(t, 6.2 / (speed * 0.6), i / 5) * 6.2
@@ -934,7 +933,7 @@ const dropship: Scene = k => {
 /** The team at the gate, and the key that opens it. */
 const users: Scene = k => {
   k.air = { kind: 'petal', color: '#ffd0b0' }
-  k.sky = [2.75, 2.35, -3]
+  k.sky = [2.75, 1.95, -3]
   k.lamp = [-0.35, 1.8, 0.6]
   k.put(k.hill('#cddafb', 2.4, 0.9), 1.2, -0.04, -3)
   const arch = group(at(k.box('#8fa8f5', 0.34, 1.65, 0.4, 0.1), -0.78, 0.82), at(k.box('#8fa8f5', 0.34, 1.65, 0.4, 0.1), 0.78, 0.82), at(k.ring('#7a96f0', 0.78, 0.2, Math.PI), 0, 1.5))
@@ -969,7 +968,7 @@ const users: Scene = k => {
 /** The workshop: big gears and someone with a wrench. */
 const settings: Scene = k => {
   k.air = { kind: 'spark', color: '#ffb99a' }
-  k.sky = [2.75, 2.4, -3]
+  k.sky = [2.75, 2.0, -3]
   k.lamp = [-0.2, 1.5, 1.2]
   const gears = ([['#9fb0c6', -1.55, 1.1, 0.88, 12, 1], ['#e8785a', -0.2, 1.62, 0.58, 8, -1.5], ['#ffcf4d', 0.82, 1.05, 0.62, 9, 1.33]] as const).map(([color, x, y, r, n, pace]) => ({ gear: k.put(k.gear(color, r, n, 0.2), x, y, -0.65), pace }))
   const mechanic = k.put(k.chibi({ hair: '#5b3a2e', style: 'spiky', top: '#e8785a', bottom: '#4b5f80', apron: '#4b5f80', eyewear: 'goggles', scarf: '#ffcf4d' }), -0.1, 0, 0.45, 0.1)

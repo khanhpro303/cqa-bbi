@@ -1,6 +1,7 @@
 <template>
   <div>
-    <ModuleHero scene="messages" :title="$t('nav_messages')">
+    <!-- On a phone an open conversation has the screen to itself. -->
+    <ModuleHero v-show="mdAndUp || !selectedConvId" scene="messages" :title="$t('nav_messages')">
       <template #beside>
         <span v-if="conversationStore.total" class="text-body-2 text-grey">({{ conversationStore.total }})</span>
       </template>
@@ -1431,7 +1432,7 @@ onMounted(async () => {
   --bubble-join: 6px;
   display: flex;
   flex-direction: column;
-  block-size: clamp(300px, calc(100dvh - 162px), 760px);
+  block-size: clamp(300px, calc(100dvh - 98px), 760px);
 }
 .messages-detail-column--beside-list .messages-detail-card {
   /* Only the list sets the shared row height. The transcript scrolls inside it. */

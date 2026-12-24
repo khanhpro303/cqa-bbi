@@ -176,9 +176,6 @@ watch([endpoint, () => props.filters, page], () => {
   .log-filters .v-select { max-width: none; }
 }
 @container logs (max-width: 500px) {
-  .log-heading { margin-bottom: 12px; }
-  .log-heading h1 { margin: 0; font-size: 1.25rem; width: 100%; }
-  .log-tools .v-btn:not(.v-btn--icon) { font-size: .8125rem; }
   .log-history .log-row { grid-template-columns: minmax(0, 1fr) 40px; gap: 6px; padding: 13px 14px; }
   .log-row .log-toggle { grid-area: 1 / 2 / 3 / 3; }
   .log-row .log-time { grid-row: 4; grid-column: 1 / -1; }
