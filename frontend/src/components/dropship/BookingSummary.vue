@@ -11,7 +11,7 @@
           </v-chip>
         </div>
       </div>
-      <ParcelCube icon="mdi-package-variant-closed" :tone="ready ? 'success' : 'grey'" :size="44" :still="!ready" />
+      <ParcelCube ref="cube" icon="mdi-package-variant-closed" :tone="ready ? 'success' : 'grey'" :size="44" :still="!ready" />
     </header>
 
     <div class="booking-summary__progress">
@@ -82,7 +82,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, useId } from 'vue'
+import { computed, useId, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CarrierLogo from '../CarrierLogo.vue'
 import ParcelCube from './ParcelCube.vue'
@@ -112,6 +112,8 @@ const props = defineProps<{
 }>()
 const { t, locale } = useI18n()
 const lang = computed(() => String(locale.value))
+const cube = useTemplateRef<InstanceType<typeof ParcelCube>>('cube')
+defineExpose({ parcel: () => cube.value?.$el as HTMLElement | undefined })
 const headingId = `booking-summary-${useId()}`
 
 const doneCount = computed(() => props.steps.filter(step => step.done).length)

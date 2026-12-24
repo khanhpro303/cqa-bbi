@@ -7,7 +7,7 @@
 <template>
   <header class="module-hero" :style="{ '--hero-a': palettes[scene][0], '--hero-b': palettes[scene][1] }">
     <div class="module-hero__stage" aria-hidden="true">
-      <ModuleScene v-if="ready" :key="scene" :name="scene" />
+      <ModuleScene v-if="ready" ref="scenery" :key="scene" :name="scene" />
     </div>
     <div class="module-hero__words">
       <div class="module-hero__title">
@@ -21,12 +21,19 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
+import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import type { HeroGoal } from './goal'
 import { palettes, type SceneName } from './palettes'
 
 defineProps<{ scene: SceneName; title: string; description?: string }>()
 
 const ModuleScene = defineAsyncComponent(() => import('./ModuleScene.vue'))
+
+const scenery = useTemplateRef<HeroGoal>('scenery')
+defineExpose<HeroGoal>({
+  place: () => scenery.value?.place?.() ?? null,
+  receive: step => scenery.value?.receive?.(step),
+})
 
 // The page's own data goes first; the scene comes when the browser has a moment.
 const ready = ref(false)

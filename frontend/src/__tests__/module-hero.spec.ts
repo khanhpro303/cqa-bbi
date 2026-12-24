@@ -34,6 +34,36 @@ describe('ModuleHero', () => {
   })
 })
 
+it('catches a parcel in the dropship scene and leaves it on the pile', () => {
+  const box = new Toybox()
+  const move = scenes.dropship(box)
+  const shown = () => { let count = 0; box.root.traverseVisible(part => { if (part instanceof Mesh) count++ }); return count }
+  let t = 0
+  const run = (seconds: number) => { for (const end = t + seconds; t < end; t += 0.016) { move(t, 0.016); for (const actor of box.actors) actor.tick(t, 0.016) } }
+  run(1)
+  const before = shown()
+  box.goal!.reach()
+  run(0.8)
+  expect(shown()).toBe(before)
+  box.goal!.land()
+  run(4)
+  const one = shown()
+  expect(one).toBeGreaterThan(before)
+  for (let i = 0; i < 4; i++) { box.goal!.land(); run(0.5) }
+  run(4)
+  // Cut short by a scene that stops: the parcel is on the pile, not in the air.
+  box.goal!.land()
+  run(0.5)
+  box.goal!.rest()
+  move(t, 0)
+  expect(box.actors[0]!.armL.rotation.x).toBeCloseTo(0)
+  run(4)
+  // Two places on the pile, however many orders come.
+  expect(shown() - before).toBe((one - before) * 2)
+  expect(box.actors[0]!.armL.rotation.x).toBeCloseTo(0)
+  box.dispose()
+})
+
 describe.each(names)('scene %s', name => {
   it('has someone in it and keeps every part in a drawable place', () => {
     const box = new Toybox()

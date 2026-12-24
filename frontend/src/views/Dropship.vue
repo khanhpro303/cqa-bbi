@@ -1,6 +1,6 @@
 <template>
   <div class="dropship-page">
-    <ModuleHero scene="dropship" :title="t('nav_dropship')" :description="t('dropship_intro')">
+    <ModuleHero ref="heroRef" scene="dropship" :title="t('nav_dropship')" :description="t('dropship_intro')">
       <template #beside>
         <span class="live-badge" :class="{ 'is-live': live }" role="status" :title="t('dropship_live_hint')" data-testid="dropship-live">
           <span class="live-badge__dot" />{{ t(live ? 'dropship_live_on' : 'dropship_live_off') }}
@@ -283,6 +283,7 @@
 
           <div class="booking-aside">
             <BookingSummary
+              ref="summaryRef"
               :catalog="catalog"
               :provider="draft.provider"
               :provider-name="draft.provider ? providerName(draft.provider) : ''"
@@ -627,6 +628,7 @@
       @notify="notify"
     />
 
+    <ParcelToss ref="tossRef" />
     <v-snackbar v-model="snackbar.show" :color="snackbar.color" timeout="5000" role="status">
       {{ snackbar.text }}
     </v-snackbar>
@@ -645,6 +647,7 @@ import BookingSummary from '../components/dropship/BookingSummary.vue'
 import ConnectionCard from '../components/dropship/ConnectionCard.vue'
 import LocationPicker from '../components/dropship/LocationPicker.vue'
 import ParcelCube from '../components/dropship/ParcelCube.vue'
+import ParcelToss from '../components/dropship/ParcelToss.vue'
 import QuotePicker from '../components/dropship/QuotePicker.vue'
 import ShipmentCard from '../components/dropship/ShipmentCard.vue'
 import ShipmentDetail from '../components/dropship/ShipmentDetail.vue'
@@ -758,6 +761,9 @@ const hoverId = ref('')
 // On a narrow screen the map folds above the list; wide screens always show it.
 const mapOpen = ref(false)
 const createFormRef = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
+const heroRef = ref<InstanceType<typeof ModuleHero> | null>(null)
+const summaryRef = ref<InstanceType<typeof BookingSummary> | null>(null)
+const tossRef = ref<InstanceType<typeof ParcelToss> | null>(null)
 const snackbar = reactive({ show: false, text: '', color: 'success' })
 
 function emptyRecipient() {
@@ -1538,6 +1544,7 @@ async function createShipment() {
     draft.recipient = emptyRecipient()
     draft.parcel = defaultParcel()
     notify(t('dropship_created'))
+    void tossRef.value?.toss?.(summaryRef.value?.parcel?.(), heroRef.value)
     tab.value = 'shipments'
   } catch (error) {
     failedRequests.add(requestKey)
