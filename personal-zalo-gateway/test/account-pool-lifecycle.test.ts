@@ -116,10 +116,11 @@ test('refreshes the connected account avatar without a new login and retries aft
   const listener = new LifecycleListener();
   const connectedApi = api('10001', listener);
   let avatar = 'https://example.test/original.jpg';
+  let globalId: string | undefined;
   let failProfile = false;
   const profileLookup = t.mock.method(connectedApi, 'getUserInfo', async () => {
     if (failProfile) throw new Error('profile temporarily unavailable');
-    return { changed_profiles: { '10001_0': { avatar } } };
+    return { changed_profiles: { '10001_0': { avatar, globalId } } };
   });
   const login = t.mock.method(Zalo.prototype, 'login', async () => connectedApi);
   await pool.reconnect(account.id, session);
@@ -135,11 +136,12 @@ test('refreshes the connected account avatar without a new login and retries aft
 
   failProfile = false;
   avatar = 'https://example.test/updated.jpg';
-  const saveAvatar = store.setAccountAvatar.bind(store);
+  globalId = 'GLOBALACCOUNT10001';
+  const saveProfile = store.setAccountProfile.bind(store);
   let notifySaved!: () => void;
   const saved = new Promise<void>((resolve) => { notifySaved = resolve; });
-  t.mock.method(store, 'setAccountAvatar', async (...args: Parameters<typeof saveAvatar>) => {
-    await saveAvatar(...args);
+  t.mock.method(store, 'setAccountProfile', async (...args: Parameters<typeof saveProfile>) => {
+    await saveProfile(...args);
     notifySaved();
   });
   t.mock.timers.tick(5 * 60_000);
@@ -147,6 +149,7 @@ test('refreshes the connected account avatar without a new login and retries aft
 
   const updated = await store.getAccount(account.id);
   assert.equal(updated?.avatarUrl, avatar);
+  assert.equal(updated?.zaloGlobalId, globalId);
   assert.equal(updated?.updatedAt, initial?.updatedAt);
   assert.equal(updated?.status, 'connected');
   assert.equal(login.mock.callCount(), 1);
@@ -170,7 +173,7 @@ test('a profile request from a replaced connection cannot overwrite the new conn
   t.mock.method(replacement, 'getUserInfo', async () => ({ changed_profiles: { '10001': { avatar: newAvatar } } }));
   t.mock.method(Zalo.prototype, 'login', async () => original);
   t.mock.method(Zalo.prototype, 'loginQR', async () => replacement);
-  const saveAvatar = t.mock.method(store, 'setAccountAvatar');
+  const saveProfile = t.mock.method(store, 'setAccountProfile');
 
   await pool.reconnect(account.id, session);
   original.listener.emit('connected');
@@ -184,7 +187,7 @@ test('a profile request from a replaced connection cannot overwrite the new conn
   await getUserInfo.mock.calls[1].result;
   await new Promise(setImmediate);
   getAccount.mock.restore();
-  assert.equal(saveAvatar.mock.callCount(), 0);
+  assert.equal(saveProfile.mock.callCount(), 0);
   assert.equal((await store.getAccount(account.id))?.avatarUrl, newAvatar);
 });
 

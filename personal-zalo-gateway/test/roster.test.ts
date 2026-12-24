@@ -19,15 +19,43 @@ test('roster distinguishes IDs across threads and includes a Zalo group name', a
     getAllGroups: async () => ({ gridVerMap: { '20001': '1' } }),
     getGroupInfo: async (ids: string[]) => {
       assert.deepEqual(ids, ['20001']);
-      return { gridInfoMap: { '20001': { name: 'Nhóm' } } };
+      return { gridInfoMap: { '20001': { name: 'Nhóm', globalId: 'GLOBALGROUP20001' } } };
     },
   } as unknown as Api;
-  const snapshot = await captureRoster(api, account, new Map());
+  const snapshot = await captureRoster(api, account, new Map(), new Map());
   assert.equal(new Date(snapshot.captured_at).toISOString(), snapshot.captured_at);
   assert.deepEqual(snapshot.entries, [
     { thread_type: 'user', thread_id: '20001', display_name: 'Bạn' },
-    { thread_type: 'group', thread_id: '20001', display_name: 'Nhóm' },
+    { thread_type: 'group', thread_id: '20001', display_name: 'Nhóm', global_id: 'GLOBALGROUP20001' },
   ]);
+});
+
+test('roster learns the global ID of every group, a batch at a time', async () => {
+  const ids = Array.from({ length: 60 }, (_, index) => String(30_001 + index));
+  const silent = new Set(ids.slice(0, 5));
+  const asked: string[][] = [];
+  const api = {
+    getAllFriends: async () => [],
+    getAllGroups: async () => ({ gridVerMap: Object.fromEntries(ids.map((id) => [id, '1'])) }),
+    getGroupInfo: async (batch: string[]) => {
+      asked.push(batch);
+      return { gridInfoMap: Object.fromEntries(batch.map((id) => [id, { name: `Nhóm ${id}`, globalId: silent.has(id) ? '' : `GLOBAL${id}` }])) };
+    },
+  } as unknown as Api;
+  const seen = { ...account, threads: { 'group:30060': { customerName: 'Nhóm 30060', globalId: 'GLOBALFROMCHAT' } } } as unknown as GatewayAccountRecord;
+  const names = new Map<string, string>();
+  const globals = new Map<string, string>();
+  const globalIds = async () => (await captureRoster(api, seen, names, globals)).entries.map((entry) => entry.global_id);
+  assert.equal((await globalIds()).filter(Boolean).length, 46);
+  const second = await globalIds();
+  // The rest comes before the groups Zalo gave no global ID for.
+  assert.deepEqual(asked[1], [...ids.slice(50, 59), ...silent]);
+  assert.deepEqual(second.slice(0, 6), [undefined, undefined, undefined, undefined, undefined, 'GLOBAL30006']);
+  assert.equal(second[59], 'GLOBALFROMCHAT');
+  silent.clear();
+  assert.ok((await globalIds()).every(Boolean));
+  await globalIds();
+  assert.equal(asked.length, 3, 'a known group is not asked about again');
 });
 
 test('only a complete empty response is safe to treat as an empty roster', async () => {
@@ -35,10 +63,10 @@ test('only a complete empty response is safe to treat as an empty roster', async
     getAllFriends: async () => [],
     getAllGroups: async () => ({ gridVerMap: {} }),
   } as unknown as Api;
-  assert.deepEqual((await captureRoster(api, account, new Map())).entries, []);
+  assert.deepEqual((await captureRoster(api, account, new Map(), new Map())).entries, []);
   await assert.rejects(captureRoster({
     ...api, getAllGroups: async () => ({}) as Awaited<ReturnType<Api['getAllGroups']>>,
-  }, account, new Map()), /invalid_zalo_roster_response/);
+  }, account, new Map(), new Map()), /invalid_zalo_roster_response/);
 });
 
 test('probe and push each use a fresh request ID and both valid signatures', async (t) => {

@@ -3,6 +3,7 @@ import { logger } from '../logger.js';
 import { isChatbotEligibleMessage } from '../chatbot/cqa-chatbot-client.js';
 import type { GatewayStore } from '../store/file-store.js';
 import type { IncomingGatewayMessage, ThreadType } from '../types.js';
+import { zaloGlobalId } from './global-id.js';
 import {
   customerDebtDeliveryFilenameFromContent,
   detectContentType,
@@ -121,7 +122,7 @@ export function messageMentions(text: string, mentions: unknown): { user_id: str
     .filter(({ tag }) => tag.length > 1 && tag.startsWith('@'));
 }
 
-async function resolveZaloName(api: any, uid: string): Promise<{ zaloName: string; avatar: string }> {
+async function resolveSender(api: any, uid: string): Promise<{ zaloName: string; globalId: string }> {
   try {
     const result = await api.getUserInfo(uid);
     const profiles = result?.changed_profiles || {};
@@ -133,21 +134,22 @@ async function resolveZaloName(api: any, uid: string): Promise<{ zaloName: strin
         profile?.displayName ||
         profile?.display_name ||
         '',
-      avatar: profile?.avatar || '',
+      globalId: zaloGlobalId(profile),
     };
   } catch (error) {
     logger.warn(`[zalo] getUserInfo failed for ${uid}`, error);
-    return { zaloName: '', avatar: '' };
+    return { zaloName: '', globalId: '' };
   }
 }
 
-async function resolveGroupName(api: any, groupId: string): Promise<string> {
+async function resolveGroup(api: any, groupId: string): Promise<{ name: string; globalId: string }> {
   try {
     const result = await api.getGroupInfo(groupId);
-    return result?.gridInfoMap?.[groupId]?.name || '';
+    const group = result?.gridInfoMap?.[groupId];
+    return { name: group?.name || '', globalId: zaloGlobalId(group) };
   } catch (error) {
     logger.warn(`[zalo] getGroupInfo failed for ${groupId}`, error);
-    return '';
+    return { name: '', globalId: '' };
   }
 }
 
@@ -187,17 +189,19 @@ async function persistMessage(
   const threadType: ThreadType = isGroup ? 'group' : 'user';
   const senderUid = String(message.data?.uidFrom || '');
   let senderName = message.data?.dName || '';
+  let senderGlobalId = '';
 
   if (!message.isSelf && senderUid && api.getUserInfo) {
-    const userInfo = await resolveZaloName(api, senderUid);
-    if (userInfo.zaloName) {
-      senderName = userInfo.zaloName;
+    const sender = await resolveSender(api, senderUid);
+    if (sender.zaloName) {
+      senderName = sender.zaloName;
     }
+    senderGlobalId = sender.globalId;
   }
 
-  let groupName: string | undefined;
+  let group: { name: string; globalId: string } | undefined;
   if (isGroup && message.threadId) {
-    groupName = await resolveGroupName(api, message.threadId);
+    group = await resolveGroup(api, message.threadId);
   }
 
   const rawContent = message.data?.content;
@@ -247,7 +251,9 @@ async function persistMessage(
     isSelf: Boolean(message.isSelf),
     threadId: String(message.threadId || ''),
     threadType,
-    groupName,
+    groupName: group?.name,
+    senderGlobalId: senderGlobalId || undefined,
+    groupGlobalId: group?.globalId || undefined,
     mentions: queueChatbotTurn && isGroup && Array.isArray(message.data?.mentions) ? message.data.mentions : undefined,
     attachments,
     rawData: {

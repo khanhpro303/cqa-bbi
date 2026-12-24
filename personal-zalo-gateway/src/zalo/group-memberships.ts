@@ -1,3 +1,5 @@
+import { zaloGlobalId } from './global-id.js';
+
 export type GroupMembershipStatus = 'ready' | 'partial' | 'stale' | 'unavailable';
 
 export interface GroupMembershipMember {
@@ -264,6 +266,28 @@ export async function readMemberProfiles(
     return { complete: true, profiles };
   } catch {
     return { complete: false, profiles };
+  }
+}
+
+// readGlobalIds adds each person's global ID to `known`, asking Zalo only about
+// the ones it has not answered for yet. An outage leaves them out.
+export async function readGlobalIds(
+  api: Pick<GroupMembershipAPI, 'getGroupMembersInfo'>, ids: string[], known: Map<string, string>,
+): Promise<void> {
+  const deadline = Date.now() + memberProfilesBudgetMs;
+  const missing = ids.filter((id) => !known.has(id));
+  try {
+    for (let offset = 0; offset < missing.length; offset += memberProfileBatchSize) {
+      const batch = missing.slice(offset, offset + memberProfileBatchSize);
+      const result = await withinBudget(api.getGroupMembersInfo(batch), deadline);
+      for (const [rawID, profile] of Object.entries(result?.profiles ?? {})) {
+        const id = normalizeZaloID(rawID);
+        const globalId = zaloGlobalId(profile);
+        if (id && batch.includes(id) && globalId) known.set(id, globalId);
+      }
+    }
+  } catch {
+    // Someone without a global ID is nobody we know.
   }
 }
 

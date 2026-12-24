@@ -106,6 +106,7 @@ class TestListener extends EventEmitter {
 
 async function connected(
   t: TestContext, sendMessage: (...args: unknown[]) => Promise<unknown>, members?: string[], groupInfo: Record<string, unknown> = {},
+  globalIds: Record<string, string> = {},
 ) {
   const originalURL = process.env.PERSONAL_ZALO_CHATBOT_BASE_URL;
   const originalSecret = process.env.PERSONAL_ZALO_CHATBOT_SECRET;
@@ -123,7 +124,7 @@ async function connected(
       memVerList: members?.map((id) => `${id}_0`), ...groupInfo,
     } } }),
     getGroupMembersInfo: async (ids: string[]) => ({
-      profiles: Object.fromEntries(ids.map((id) => [`${id}_0`, { displayName: `Zalo ${id}` }])),
+      profiles: Object.fromEntries(ids.map((id) => [`${id}_0`, { displayName: `Zalo ${id}`, globalId: globalIds[id] }])),
     }),
   }));
   const pool = new ZaloAccountPool(store);
@@ -319,11 +320,14 @@ test('a staff notice says why the group members cannot be checked', async (t) =>
 
 test('staff notices allow only bound sibling bots alongside real staff', async (t) => {
   const send = t.mock.fn(async () => ({}));
-  const members = ['10001', '20002', '40004'];
-  const { pool, store, account, login } = await connected(t, send, members);
+  // Zalo shows the other bot, 40004 to itself, under another ID here.
+  const members = ['10001', '20002', '70004'];
+  const globalIds = { '70004': 'GLOBAL40004', '99999': 'GLOBAL99999' };
+  const { pool, store, account, login } = await connected(t, send, members, {}, globalIds);
   const connectBot = async (id: string, uid: string) => {
     login.mock.mockImplementation(async () => ({
-      listener: new TestListener(), getOwnId: () => uid, getUserInfo: async () => ({}),
+      listener: new TestListener(), getOwnId: () => uid,
+      getUserInfo: async () => ({ changed_profiles: { [`${uid}_0`]: { globalId: `GLOBAL${uid}` } } }),
     }));
     await pool.reconnect(id, { cookie: [], imei: 'test-bot', userAgent: 'test-agent' });
     assert.equal((await store.getAccount(id))?.status, 'connected');
@@ -375,11 +379,11 @@ test('staff notices allow only bound sibling bots alongside real staff', async (
   });
   await connectBot(foreign.id, '99999');
   assert.equal(await post('notice', { internbot: '40004', foreign: '99999' }), 409);
-  members.splice(1, 3, '40004');
+  members.splice(1, 3, '70004');
   assert.equal(await post('receipt'), 409);
-  assert.equal(await post('receipt', { internbot: '40004' }, ['40004']), 409);
+  assert.equal(await post('receipt', { internbot: '40004' }, ['70004']), 409);
   members.push('20002');
-  assert.equal(await post('notice', { internbot: '40004' }, ['20002', '40004']), 204);
+  assert.equal(await post('notice', { internbot: '40004' }, ['20002', '70004']), 204);
   pool.disconnect(bot.id);
   assert.equal(await post('notice'), 409);
   assert.equal(send.mock.callCount(), 3);
@@ -387,8 +391,10 @@ test('staff notices allow only bound sibling bots alongside real staff', async (
 
 test('a work post reaches a staff group that also holds our other bot, never one with a stranger', async (t) => {
   const send = t.mock.fn(async (..._args: unknown[]) => ({ message: { msgId: '90001' }, attachment: [] }));
-  const members = ['10001', '20002', '40004'];
-  const { pool, store, account, login } = await connected(t, send, members);
+  // Zalo shows the other bot, 40004 to itself, under another ID here.
+  const members = ['10001', '20002', '70004'];
+  const globalIds = { '70004': 'GLOBAL40004', '99999': 'GLOBAL99999' };
+  const { pool, store, account, login } = await connected(t, send, members, {}, globalIds);
   const bot = await store.saveAccount({
     tenantId: binding.tenantId, channelId: 'bot-b', accountExternalId: '40004',
     importEndpoint: account.importEndpoint, importSecret: 'fixture', displayName: 'Bot B',
@@ -416,7 +422,8 @@ test('a work post reaches a staff group that also holds our other bot, never one
 
   assert.equal(await post(bots, 'retried'), 'binding_mismatch', 'the other bot is not connected');
   login.mock.mockImplementation(async () => ({
-    listener: new TestListener(), getOwnId: () => '40004', getUserInfo: async () => ({}),
+    listener: new TestListener(), getOwnId: () => '40004',
+    getUserInfo: async () => ({ changed_profiles: { '40004_0': { globalId: 'GLOBAL40004' } } }),
   }));
   await pool.reconnect(bot.id, { cookie: [], imei: 'test-bot', userAgent: 'test-agent' });
   assert.equal(await post(undefined), 'binding_mismatch', 'CQA did not name the bot');
@@ -427,7 +434,7 @@ test('a work post reaches a staff group that also holds our other bot, never one
 
   members.push('99999');
   assert.equal(await post(bots), 'binding_mismatch', 'a stranger still blocks the post');
-  members.splice(0, members.length, '10001', '40004');
+  members.splice(0, members.length, '10001', '70004');
   assert.equal(await post(bots), 'binding_mismatch', 'the assignee left the group');
   assert.equal(send.mock.callCount(), 2);
 });

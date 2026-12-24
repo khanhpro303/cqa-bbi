@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { fitsInternbotTurn, requestsPersonalZaloStaff } from '../chatbot/internbot-turn.js';
 import { logger } from '../logger.js';
+import { isAccountOwner } from '../zalo/global-id.js';
 import type {
   AccountSyncBatch,
   GatewayAccountRecord,
@@ -92,6 +93,7 @@ export class GatewayStore {
         displayName: input.displayName || existing?.displayName || '',
         avatarUrl: existing?.avatarUrl,
         zaloUid: existing?.zaloUid,
+        zaloGlobalId: existing?.zaloGlobalId,
         qrImage: existing?.qrImage,
         qrGeneratedAt: existing?.qrGeneratedAt,
         sessionData: existing?.sessionData,
@@ -152,12 +154,12 @@ export class GatewayStore {
     });
   }
 
-  async setAccountAvatar(accountId: string, ownId: string, avatarUrl: string): Promise<void> {
+  async setAccountProfile(accountId: string, ownId: string, profile: { avatarUrl?: string; zaloGlobalId?: string }): Promise<void> {
     await this.updateState((state) => {
       const account = state.accounts[accountId];
       if (account?.status === 'connected' && account.zaloUid === ownId && account.accountExternalId === ownId) {
         // The CRM uses updatedAt to select the latest account binding for a channel.
-        account.avatarUrl = avatarUrl;
+        Object.assign(account, profile);
       }
     });
   }
@@ -277,6 +279,10 @@ export class GatewayStore {
         throw new Error(`account_not_found:${accountId}`);
       }
 
+      message.senderChannelId = message.isSelf ? undefined : Object.values(state.accounts)
+        .find((other) => other.tenantId === account.tenantId && other.channelId !== account.channelId &&
+          isAccountOwner(other, message.senderUid, message.senderGlobalId))?.channelId;
+
       const threadKey = buildThreadKey(message.threadType, message.threadId);
       const sentAt = new Date(message.timestamp || Date.now()).toISOString();
       const messageID = message.msgId || `${message.threadId}-${message.timestamp}-${Math.random()}`;
@@ -301,6 +307,7 @@ export class GatewayStore {
       conversation.customerName = message.threadType === 'group'
         ? message.groupName || conversation.customerName || 'Nhóm'
         : (!message.isSelf && message.senderName ? message.senderName : conversation.customerName || message.threadId);
+      if (message.threadType === 'group' && message.groupGlobalId) conversation.globalId = message.groupGlobalId;
       conversation.lastMessageAt = sentAt > conversation.lastMessageAt ? sentAt : conversation.lastMessageAt;
       conversation.metadata = {
         ...conversation.metadata,
