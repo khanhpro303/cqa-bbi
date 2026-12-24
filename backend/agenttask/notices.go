@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -109,6 +110,11 @@ func (s Store) Target(ctx context.Context, n Notice) (NoticeTarget, error) {
 	} else if err != nil {
 		return to, err
 	}
+	if asked, err := s.askedToRaise(ctx, n, to.Task); err != nil {
+		return to, err
+	} else if asked {
+		return to, NoticeOver("")
+	}
 	limits, _, err := LoadLimits(ctx, s.DB, n.TenantID)
 	if err != nil {
 		return to, err
@@ -147,6 +153,21 @@ func (s Store) Target(ctx context.Context, n Notice) (NoticeTarget, error) {
 		return to, NoticeOver("Không nhắn Zalo: việc có dữ liệu mà người giao không còn quyền xem.")
 	}
 	return to, nil
+}
+
+// askedToRaise reports whether t asks to raise the budget and the person was
+// told so for another task of the work: one raise lets all of them go on.
+func (s Store) askedToRaise(ctx context.Context, n Notice, t models.AgentTask) (bool, error) {
+	budget := func(question []byte) bool {
+		q, ok := ReadQuestion(question)
+		return ok && q.Kind == AskBudget
+	}
+	if !budget(t.Question) {
+		return false, nil
+	}
+	var others []models.AgentTask
+	err := told(ctx, s.DB, "JOIN").Select("t.question").Where("t.root_id = ? AND t.id <> ?", n.RootID, n.TaskID).Scan(&others).Error
+	return slices.ContainsFunc(others, func(o models.AgentTask) bool { return budget(o.Question) }), err
 }
 
 // TakeNotice takes a due notice for one try; false when another process has

@@ -91,14 +91,16 @@ func sendAgentTaskNotice(ctx context.Context, cfg *config.Config, store agenttas
 	}
 	// An "ok" to the notice would confirm the order draft of this chat, or
 	// answer the sales question the person has: those come first.
-	waits, err := orderactions.PendingWith(ctx, to.Chat.TenantID, to.Chat.ChannelID, to.Chat.SenderID)
-	if err == nil && !waits {
-		waits, err = salesmissions.ExpectsReply(ctx, to.Chat.TenantID, to.Chat.UserID)
+	waits := func(ctx context.Context) (bool, error) {
+		draft, err := orderactions.PendingWith(ctx, to.Chat.TenantID, to.Chat.ChannelID, to.Chat.SenderID)
+		if err != nil || draft {
+			return draft, err
+		}
+		return salesmissions.ExpectsReply(ctx, to.Chat.TenantID, to.Chat.UserID)
 	}
-	if err != nil {
+	if wait, err := waits(ctx); err != nil {
 		return err
-	}
-	if waits {
+	} else if wait {
 		return store.HoldNotice(ctx, n, time.Now().Add(agentTaskNoticeHold))
 	}
 	text, err := store.NoticeText(ctx, to.Task)
@@ -107,13 +109,15 @@ func sendAgentTaskNotice(ctx context.Context, cfg *config.Config, store agenttas
 	}
 	// Asked again right before the message leaves, and before it leaves a
 	// second time (channels.WithSendRecheck). What changed meanwhile, the next
-	// try finds and closes the notice for.
+	// try finds, and closes the notice for or holds it.
 	still := func(ctx context.Context) (bool, error) {
-		_, err := store.Target(ctx, n)
-		if errors.As(err, &over) {
+		if _, err := store.Target(ctx, n); errors.As(err, &over) {
 			return false, nil
+		} else if err != nil {
+			return false, err
 		}
-		return err == nil, err
+		wait, err := waits(ctx)
+		return err == nil && !wait, err
 	}
 	if ok, err := still(ctx); err != nil || !ok {
 		return errors.Join(channels.ErrSendNoLongerAllowed, err)

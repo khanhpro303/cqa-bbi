@@ -111,7 +111,8 @@ xong, không làm được hoặc hết hạn chờ.
 - Bot chỉ nhắn vào **đoạn chat riêng giữa người giao và chính bot đã nhận việc**. Việc
   giao trên trang thì báo trên trang.
 - Mỗi lần trợ lý hỏi là một tin, mỗi việc xong là một tin. Việc con do các trợ lý
-  chia cho nhau không nhắn riêng lúc xong; việc con cần hỏi thì có nhắn.
+  chia cho nhau không nhắn riêng lúc xong; việc con cần hỏi thì có nhắn. Nhiều trợ lý
+  cùng dừng vì chạm trần chi phí thì bot chỉ hỏi nâng ngân sách một lần cho cả việc.
 - Nhắn được qua Zalo OA và Zalo cá nhân ở chế độ Chatbot đang bật tự động trả lời.
   Kênh Internbot không tự nhắn trước, bot nói rõ điều này ngay lúc nhận việc.
 - Ngay trước khi gửi, hệ thống kiểm tra lại: người đó còn quyền **Trợ lý cá nhân**,

@@ -2,6 +2,7 @@ package workers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -313,8 +314,21 @@ func TestSalesQuestionLeavesTheAssistantItsAnswerMySQL(t *testing.T) {
 	if err := f.db.Create(&question).Error; err != nil {
 		t.Fatal(err)
 	}
-	if r := salesmissions.HandleManagerReply(t.Context(), f.tenant, f.staff, "đếm cả hàng lỗi"); r.Handled {
-		t.Errorf("the sales question took the assistant's answer: %+v", r)
+	leaves := func(waiting int) {
+		t.Helper()
+		if r := salesmissions.HandleManagerReply(t.Context(), f.tenant, f.staff, "đếm cả hàng lỗi"); r.Handled {
+			t.Errorf("with %d waiting, sales took the assistant's answer: %+v", waiting, r)
+		}
+	}
+	leaves(1)
+	second := question
+	second.ID, second.Code = pkg.NewUUID(), "NV8M2P"
+	if err := f.db.Create(&second).Error; err != nil {
+		t.Fatal(err)
+	}
+	leaves(2)
+	if err := f.db.Delete(&second).Error; err != nil {
+		t.Fatal(err)
 	}
 	if r := salesmissions.HandleManagerReply(t.Context(), f.tenant, f.staff, "NV4K7Q"); !r.Handled || !strings.Contains(r.Ack, "NV4K7Q") {
 		t.Errorf("an answer with the code = %+v", r)
@@ -326,6 +340,44 @@ func TestSalesQuestionLeavesTheAssistantItsAnswerMySQL(t *testing.T) {
 	}
 	if r := salesmissions.HandleManagerReply(t.Context(), f.tenant, f.staff, "giảm 5%"); !r.Handled {
 		t.Error("alone again, the sales question must take the answer as before")
+	}
+}
+
+// Tasks of one work that stop at its budget together ask once: one raise lets
+// all of them go on.
+func TestAgentTaskNoticeAsksForTheBudgetOnceMySQL(t *testing.T) {
+	f := newNoticeChat(t, models.Channel{ChannelType: "zalo_oa"})
+	raise, err := json.Marshal(agenttask.Question{Kind: agenttask.AskBudget, Text: "Nâng ngân sách?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Model(&models.AgentTask{}).Where("id = ?", f.task.ID).Update("question", raise).Error; err != nil {
+		t.Fatal(err)
+	}
+	part := f.task
+	if err := f.db.Take(&part, "id = ?", f.task.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	part.ID, part.ParentID = pkg.NewUUID(), f.task.ID
+	question := part
+	question.ID, question.Question = pkg.NewUUID(), []byte(`{"kind":"question","text":"Kho nào?"}`)
+	if err := f.db.Create([]models.AgentTask{part, question}).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, sent := f.pass(t)
+	var raises, others int
+	for _, m := range sent {
+		if strings.Contains(m.text, "Nâng ngân sách?") {
+			raises++
+		} else if strings.Contains(m.text, "Kho nào?") {
+			others++
+		}
+	}
+	if raises != 1 || others != 1 {
+		t.Errorf("asked for the budget %d times, the other question %d times: %+v", raises, others, sent)
+	}
+	if _, again := f.pass(t); len(again) != 0 {
+		t.Errorf("sent again: %+v", again)
 	}
 }
 

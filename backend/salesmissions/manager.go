@@ -435,6 +435,9 @@ func ExpectsReply(ctx context.Context, tenantID, userID string) (bool, error) {
 	return len(waiting) > 0, err
 }
 
+// notRecorded asks for an answer again that could not be kept.
+const notRecorded = "Chưa ghi được chỉ thị, anh/chị nhắn lại giúp em."
+
 var codeInText = regexp.MustCompile(`(?i)\bNV[A-Z0-9]{4}\b`)
 
 // HandleManagerReply treats a message from the employee userID as the answer
@@ -458,14 +461,16 @@ func HandleManagerReply(ctx context.Context, tenantID, userID, text string) Mana
 		}
 		text = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(codeInText.ReplaceAllString(text, "")), ":,.-"))
 	}
-	if picked == nil && len(waiting) == 1 {
+	if picked == nil {
 		// Their own assistant asked them something too, after which the
-		// question here told them to put its code (deliverQuestion).
-		if asked, err := agenttask.AsksByChat(ctx, tenantID, userID); err != nil || asked {
+		// questions here told them to put the code (deliverQuestion).
+		asked, err := agenttask.AsksByChat(ctx, tenantID, userID)
+		if err != nil {
+			return ManagerReply{Handled: true, Ack: notRecorded}
+		}
+		if asked {
 			return ManagerReply{}
 		}
-	}
-	if picked == nil {
 		if len(waiting) > 1 {
 			codes := make([]string, 0, len(waiting))
 			for _, q := range waiting {
@@ -484,7 +489,7 @@ func HandleManagerReply(ctx context.Context, tenantID, userID, text string) Mana
 	}
 	q, m, ok := answer(ctx, *picked, userID, text)
 	if !ok {
-		return ManagerReply{Handled: true, Ack: "Chưa ghi được chỉ thị, anh/chị nhắn lại giúp em."}
+		return ManagerReply{Handled: true, Ack: notRecorded}
 	}
 	reachable := q.ChatChannelID != "" && (q.ChatUserID != "" || q.ChatGroupID != "") && Open(m.Status)
 	vars := map[string]string{"ma": q.Code, "nhiem_vu": oneLine(m.Title), "khach": customerText(m.CustomerCode, m.CustomerName),
