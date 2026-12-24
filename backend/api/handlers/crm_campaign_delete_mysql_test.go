@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -151,4 +153,41 @@ func TestDeleteCampaignRemovesImagesMySQL(t *testing.T) {
 		t.Fatalf("delete status=%d", code)
 	}
 	expect("after deleting both", foreign, outside)
+}
+
+// A campaign can only be saved with images its own tenant uploaded for campaigns.
+func TestCampaignRefusesOtherFilesAsImagesMySQL(t *testing.T) {
+	database := campaignCleanupDatabase(t)
+	own := campaignCleanupTenant + "/campaigns/" + uuid.NewString() + ".jpg"
+	if err := database.Create(&models.Campaign{ID: "stored", TenantID: campaignCleanupTenant, Name: "Stored", Status: "draft",
+		ChannelID: "zalo", MessageImages: models.JSONStringSlice{"flash-sale.jpg"}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for image, want := range map[string]int{
+		own: http.StatusOK,
+		"other-tenant/campaigns/" + uuid.NewString() + ".jpg":                http.StatusBadRequest,
+		campaignCleanupTenant + "/conversation/" + uuid.NewString() + ".jpg": http.StatusBadRequest,
+		"flash-sale.jpg": http.StatusOK, // stored before uploads existed
+	} {
+		body, _ := json.Marshal(map[string]any{"name": "Stored", "channelId": "zalo", "message": map[string]any{"text": "Chào", "images": []string{"flash-sale.jpg", image}}})
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPut, "/", bytes.NewReader(body))
+		c.Params = gin.Params{{Key: "id", Value: "stored"}}
+		c.Set("tenant_id", campaignCleanupTenant)
+		UpdateCampaign(c)
+		if recorder.Code != want {
+			t.Errorf("update with %s: status=%d body=%s, want %d", image, recorder.Code, recorder.Body, want)
+		}
+
+		body, _ = json.Marshal(map[string]any{"name": "New", "channelId": "zalo", "message": map[string]any{"text": "Chào", "images": []string{image}}})
+		recorder = httptest.NewRecorder()
+		c, _ = gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
+		c.Set("tenant_id", campaignCleanupTenant)
+		CreateCampaign(c)
+		if created := recorder.Code == http.StatusCreated; created != (image == own) {
+			t.Errorf("create with %s: status=%d body=%s", image, recorder.Code, recorder.Body)
+		}
+	}
 }

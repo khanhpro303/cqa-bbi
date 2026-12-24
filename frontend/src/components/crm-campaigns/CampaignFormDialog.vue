@@ -721,7 +721,8 @@ async function submit(target: 'draft' | 'active') {
         ? `campaign_debt_error_${code.slice(5)}`
         : code?.startsWith('follow_up_')
           ? `campaign_follow_up_error_${code.slice(10)}`
-          : code?.startsWith('broadcast_') ? `campaign_broadcast_error_${code.slice(10)}` : ''
+          : code?.startsWith('broadcast_') ? `campaign_broadcast_error_${code.slice(10)}`
+            : code === 'invalid_images' ? 'campaign_invalid_images' : ''
     emit('error', key && te(key) ? key : 'campaign_save_error')
   } finally {
     saving.value = false

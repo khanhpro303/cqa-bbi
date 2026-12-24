@@ -128,7 +128,7 @@ func prepareCampaignBroadcast(ctx context.Context, campaignID, tenantID string) 
 	adapter := zalotoken.NewAdapter(channel.ID, zaloCreds, cfg.EncryptionKey)
 	var attachmentIDs []string
 	if !campaign.Personalized() {
-		attachmentIDs = uploadCampaignImages(ctx, adapter, campaign.Images())
+		attachmentIDs = uploadCampaignImages(ctx, adapter, tenantID, campaign.Images())
 	}
 
 	return &campaignBroadcast{
@@ -144,23 +144,24 @@ func prepareCampaignBroadcast(ctx context.Context, campaignID, tenantID string) 
 }
 
 // campaignFilesBase is the on-disk root where campaign images are stored
-// (mirrors handlers.campaignFilesBase / the /api/v1/files file server).
-const campaignFilesBase = "/var/lib/cqa/files"
+// (mirrors handlers.campaignFilesBase / the /api/v1/files file server; tests
+// point it at a temporary folder).
+var campaignFilesBase = "/var/lib/cqa/files"
 
 // uploadCampaignImages reads each stored campaign image and uploads it to Zalo,
 // returning the resulting attachment_ids. A single image that can't be read or
 // uploaded is logged and skipped so it never blocks the whole broadcast.
-func uploadCampaignImages(ctx context.Context, adapter *channels.ZaloOAAdapter, paths []string) []string {
+func uploadCampaignImages(ctx context.Context, adapter *channels.ZaloOAAdapter, tenantID string, paths []string) []string {
 	if len(paths) == 0 {
 		return nil
 	}
 	ids := make([]string, 0, len(paths))
 	for _, rel := range paths {
-		rel = strings.TrimSpace(rel)
-		if rel == "" {
+		if !ValidCampaignImage(tenantID, rel) {
+			log.Printf("[campaign] skip image %q: not a campaign image of tenant %s", rel, tenantID)
 			continue
 		}
-		fullPath := filepath.Join(campaignFilesBase, filepath.Clean("/"+rel))
+		fullPath := filepath.Join(campaignFilesBase, rel)
 		data, err := os.ReadFile(fullPath)
 		if err != nil {
 			log.Printf("[campaign] skip image %q: read failed: %v", rel, err)

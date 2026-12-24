@@ -5,13 +5,11 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"path"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -99,20 +97,6 @@ func validCampaignOfferLink(raw string) bool {
 		(parsed.Scheme == "https" || parsed.Scheme == "http") && !strings.ContainsAny(raw, " \t\r\n")
 }
 
-func validCampaignOfferImage(tenantID, value string) bool {
-	parts := strings.Split(value, "/")
-	if len(parts) != 3 || parts[0] != tenantID || parts[1] != campaignImageSubdir {
-		return false
-	}
-	extension := path.Ext(parts[2])
-	if !allowedCampaignImageExt[extension] {
-		return false
-	}
-	name := strings.TrimSuffix(parts[2], extension)
-	_, err := uuid.Parse(name)
-	return len(name) == 36 && err == nil
-}
-
 func canActivateCampaignOffer(segments []models.CampaignSegment, now time.Time) bool {
 	hasUpcoming := false
 	for _, segment := range segments {
@@ -153,12 +137,6 @@ func validateCampaignOfferForm(c *gin.Context, tenantID string, body *campaignFo
 	if !validCampaignOfferLink(body.Message.Link) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "offer_invalid_link"})
 		return false
-	}
-	for _, value := range sanitizeCampaignImages(body.Message.Images) {
-		if !validCampaignOfferImage(tenantID, value) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "offer_invalid_images"})
-			return false
-		}
 	}
 	if len(body.Segments) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "offer_invalid_segments"})
