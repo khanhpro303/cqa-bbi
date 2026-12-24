@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/drivekb"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -85,7 +87,7 @@ func TestDriveKnowledgeRightsMySQL(t *testing.T) {
 	now := time.Now()
 	note := func(tenantID, id, md5, loaded string, live ...string) models.DriveKnowledgeFile {
 		return models.DriveKnowledgeFile{
-			TenantID: tenantID, FileID: id, Name: id + ".md", Path: "Areas/" + id + ".md", MD5: md5, TagsMD5: md5, LoadedMD5: loaded,
+			TenantID: tenantID, FileID: id, Name: id + ".md", Path: "Areas/" + id + ".md", MD5: md5, TagsMD5: md5, LoadedMD5: loaded, Version: id,
 			ModifiedAt: now, AccessTags: live, LiveTags: live, LoadedAt: &now,
 		}
 	}
@@ -103,11 +105,13 @@ func TestDriveKnowledgeRightsMySQL(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	h := NewDriveKnowledge(&config.Config{EncryptionKey: strings.Repeat("k", 32)})
+	admin := ""
 	call := func(handler gin.HandlerFunc, method, query, body string, want int) map[string]any {
 		t.Helper()
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
 		c.Set("tenant_id", tenant)
+		c.Set("user_id", admin)
 		c.Request = httptest.NewRequest(method, "/?"+query, strings.NewReader(body))
 		c.Request.Header.Set("Content-Type", "application/json")
 		handler(c)
@@ -173,6 +177,56 @@ func TestDriveKnowledgeRightsMySQL(t *testing.T) {
 		if got := names(query); !slices.Equal(got, want) {
 			t.Errorf("%q: got %v, want %v", query, got, want)
 		}
+	}
+
+	// Trying the search as someone else never shows an admin more text than
+	// they may read themselves.
+	for _, id := range []string{"gia", "luat", "bao-hanh"} {
+		if err := database.Create(&models.DriveKnowledgeChunk{
+			ID: pkg.NewUUID(), TenantID: tenant, FileID: id, Version: id, Heading: "Mục " + id, Content: "Nội dung về lương " + id,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	search := func(body string) map[string]string {
+		t.Helper()
+		res := call(h.Search, http.MethodPost, "", body, http.StatusOK)
+		if res["problem"] != drivekb.ErrNoVectorStore {
+			t.Fatalf("result = %v", res)
+		}
+		out := map[string]string{}
+		for _, item := range res["passages"].([]any) {
+			p := item.(map[string]any)
+			out[p["file_id"].(string)] = p["content"].(string)
+			if p["hidden"] != false || p["by_words"] != true || p["heading"] == "" || p["name"] == "" || p["url"] == "" {
+				t.Fatalf("passage = %v", p)
+			}
+		}
+		return out
+	}
+	const asBuyer = `{"query":"lương","reader":"department","department":"Mua hàng"}`
+	text := func(id string) string { return "Nội dung về lương " + id }
+	for _, c := range []struct {
+		admin, body string
+		want        map[string]string
+	}{
+		{users[0].ID, asBuyer, map[string]string{"gia": text("gia"), "luat": text("luat"), "bao-hanh": text("bao-hanh")}},
+		{users[3].ID, asBuyer, map[string]string{"luat": text("luat"), "bao-hanh": text("bao-hanh")}},
+		{pkg.NewUUID(), asBuyer, map[string]string{}},
+		{users[0].ID, `{"query":"lương","reader":"customer"}`, map[string]string{"bao-hanh": text("bao-hanh")}},
+		{users[0].ID, `{"query":"lương","reader":"member","user_id":"` + users[3].ID + `"}`, map[string]string{"luat": text("luat"), "bao-hanh": text("bao-hanh")}},
+		{users[0].ID, `{"query":"không-có","reader":"customer"}`, map[string]string{}},
+	} {
+		admin = c.admin
+		if got := search(c.body); !maps.Equal(got, c.want) {
+			t.Errorf("%s as admin %s: got %v, want %v", c.body, c.admin, got, c.want)
+		}
+	}
+	for _, body := range []string{
+		`{"query":" ","reader":"staff"}`, `{"query":"lương"}`, `{"query":"lương","reader":"everyone"}`,
+		`{"query":"lương","reader":"member","user_id":"` + users[2].ID + `"}`, `{"query":"` + strings.Repeat("a", 501) + `","reader":"staff"}`,
+	} {
+		call(h.Search, http.MethodPost, "", body, http.StatusBadRequest)
 	}
 
 	member := func(i int) string { return "reader=member&user_id=" + users[i].ID }

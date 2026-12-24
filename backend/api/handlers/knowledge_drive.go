@@ -263,10 +263,42 @@ type driveFileView struct {
 	URL  string `json:"url"`
 }
 
-// Files lists the notes by state or text, or as one reader would see them:
-// reader=member with a user_id, or a kind of reader (customer, staff, or
-// department with a department). Kinds of staff stand for people who linked no
-// Google account; only a member shows what the Google guard does.
+func driveFileURL(fileID string) string { return "https://drive.google.com/file/d/" + fileID + "/view" }
+
+var errDriveReader = errors.New("unknown reader")
+
+// driveReader is whom an admin previews the notes as: a member with their
+// userID, or a kind of reader (customer, staff, or department with a
+// department). Kinds of staff stand for people who linked no Google account;
+// only a member shows what the Google guard does.
+func driveReader(c *gin.Context, kind, userID, department string) (drivekb.Reader, error) {
+	switch kind {
+	case "customer":
+		return drivekb.Reader{Customer: true}, nil
+	case "staff":
+		return drivekb.Reader{Staff: true, GoogleUnlinked: true}, nil
+	case "department":
+		return drivekb.Reader{Staff: true, GoogleUnlinked: true, Department: department}, nil
+	case "member":
+		reader, err := drivekb.MemberReader(c.Request.Context(), db.DB, middleware.GetTenantID(c), userID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			err = errDriveReader
+		}
+		return reader, err
+	}
+	return drivekb.Reader{}, errDriveReader
+}
+
+func writeDriveReaderError(c *gin.Context, err error) {
+	if errors.Is(err, errDriveReader) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_reader"})
+		return
+	}
+	c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
+}
+
+// Files lists the notes by state or text, or as one reader (driveReader) would
+// see them.
 func (h *DriveKnowledge) Files(c *gin.Context) {
 	ctx, tenantID := c.Request.Context(), middleware.GetTenantID(c)
 	src, err := drivekb.GetSource(ctx, tenantID)
@@ -286,27 +318,11 @@ func (h *DriveKnowledge) Files(c *gin.Context) {
 	known := drivekb.RightTags(rights)
 	rules := drivekb.Rules{Tags: rights, GoogleGuard: src.GoogleGuard}
 	var reader drivekb.Reader
-	switch c.Query("reader") {
-	case "":
-	case "customer":
-		reader = drivekb.Reader{Customer: true}
-	case "staff":
-		reader = drivekb.Reader{Staff: true, GoogleUnlinked: true}
-	case "department":
-		reader = drivekb.Reader{Staff: true, GoogleUnlinked: true, Department: c.Query("department")}
-	case "member":
-		reader, err = drivekb.MemberReader(ctx, db.DB, tenantID, c.Query("user_id"))
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_reader"})
+	if c.Query("reader") != "" {
+		if reader, err = driveReader(c, c.Query("reader"), c.Query("user_id"), c.Query("department")); err != nil {
+			writeDriveReaderError(c, err)
 			return
 		}
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
-			return
-		}
-	default:
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_reader"})
-		return
 	}
 	var files []models.DriveKnowledgeFile
 	if err := driveNotes(c).Order("path, file_id").Find(&files).Error; err != nil {
@@ -318,7 +334,7 @@ func (h *DriveKnowledge) Files(c *gin.Context) {
 	for _, f := range files {
 		view := driveFileView{
 			DriveKnowledgeFile: f, State: drivekb.FileState(f, known, src.MaxFileKB), Live: drivekb.IsLive(f, known),
-			URL: "https://drive.google.com/file/d/" + f.FileID + "/view",
+			URL: driveFileURL(f.FileID),
 		}
 		if (c.Query("reader") != "" && !rules.CanRead(f, reader)) || (state != "" && view.State != state) ||
 			(search != "" && !strings.Contains(knowledge.NormalizeTag(f.Path+" "+f.Title), search)) {
@@ -331,6 +347,66 @@ func (h *DriveKnowledge) Files(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"items": matched[start:min(start+driveFilesPerPage, len(matched))], "total": len(matched), "per_page": driveFilesPerPage,
 	})
+}
+
+const maxDriveQuery = 500
+
+type drivePassageView struct {
+	FileID string `json:"file_id"`
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	URL    string `json:"url"`
+	// Hidden is true for a passage the admin may not read: no text, no score.
+	Hidden  bool    `json:"hidden"`
+	Heading string  `json:"heading"`
+	Content string  `json:"content"`
+	Score   float64 `json:"score"`
+	ByWords bool    `json:"by_words"`
+}
+
+// Search tries what one reader (driveReader) would find. Trying it as someone
+// else shows which notes come up, but only the text that the admin may read
+// too: running this page is not a right to read every note.
+func (h *DriveKnowledge) Search(c *gin.Context) {
+	var req struct {
+		Query      string `json:"query"`
+		Reader     string `json:"reader"`
+		UserID     string `json:"user_id"`
+		Department string `json:"department"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10)
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_body"})
+		return
+	}
+	query := strings.TrimSpace(req.Query)
+	if query == "" || utf8.RuneCountInString(query) > maxDriveQuery {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_query"})
+		return
+	}
+	reader, err := driveReader(c, req.Reader, req.UserID, req.Department)
+	if err != nil {
+		writeDriveReaderError(c, err)
+		return
+	}
+	admin, err := driveReader(c, "member", middleware.GetUserID(c), "")
+	if err != nil && !errors.Is(err, errDriveReader) {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
+		return
+	}
+	found, err := h.service.Search(c.Request.Context(), middleware.GetTenantID(c), drivekb.Question{Text: query, Reader: reader, Limit: 5, Viewer: &admin})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
+		return
+	}
+	passages := make([]drivePassageView, len(found.Passages))
+	for i, p := range found.Passages {
+		passages[i] = drivePassageView{
+			FileID: p.File.FileID, Name: p.File.Name, Path: p.File.Path, URL: driveFileURL(p.File.FileID),
+			Hidden: p.Hidden, Heading: p.Heading, Content: p.Content, Score: p.Score, ByWords: p.ByWords,
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"passages": passages, "problem": found.Problem})
 }
 
 func (h *DriveKnowledge) SaveRight(c *gin.Context) {

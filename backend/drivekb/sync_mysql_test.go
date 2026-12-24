@@ -1,6 +1,7 @@
 package drivekb
 
 import (
+	"cmp"
 	"context"
 	"crypto/md5"
 	"crypto/rand"
@@ -11,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -166,6 +168,11 @@ type memIndex struct {
 	mu   sync.Mutex
 	docs map[string]chatmemory.VectorDoc
 	fail bool
+	// asked are the tags of the queries. sloppy ignores their filter, and
+	// onQuery runs while the store is thinking.
+	asked   []string
+	sloppy  bool
+	onQuery func()
 }
 
 func (m *memIndex) Name() string { return "mem" }
@@ -180,9 +187,36 @@ func (m *memIndex) Upsert(_ context.Context, docs []chatmemory.VectorDoc) error 
 	}
 	return nil
 }
-func (m *memIndex) Query(context.Context, []float32, map[string]string, int) ([]chatmemory.VectorHit, error) {
-	return nil, nil
+func (m *memIndex) Query(_ context.Context, vector []float32, filter map[string]string, topK int) ([]chatmemory.VectorHit, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.asked = append(m.asked, filter["acl"])
+	if m.onQuery != nil {
+		m.onQuery()
+	}
+	if m.fail {
+		return nil, errors.New("store down")
+	}
+	var hits []chatmemory.VectorHit
+	for _, d := range m.docs {
+		if m.sloppy || (d.Metadata["tenant_id"] == filter["tenant_id"] && d.Metadata["acl"] == filter["acl"]) {
+			hits = append(hits, chatmemory.VectorHit{ID: d.ID, Score: cosine(vector, d.Vector), Text: d.Text})
+		}
+	}
+	slices.SortFunc(hits, func(a, b chatmemory.VectorHit) int { return cmp.Compare(b.Score, a.Score) })
+	return hits[:min(len(hits), topK)], nil
 }
+
+func cosine(a, b []float32) float64 {
+	var dot, aa, bb float64
+	for i := range a {
+		dot += float64(a[i]) * float64(b[i])
+		aa += float64(a[i]) * float64(a[i])
+		bb += float64(b[i]) * float64(b[i])
+	}
+	return dot / math.Sqrt(aa*bb)
+}
+
 func (m *memIndex) Delete(_ context.Context, ids []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

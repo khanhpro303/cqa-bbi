@@ -639,6 +639,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			tenant.PUT("/knowledge/drive/google-guard", driveAdmin, middleware.RequirePermission("knowledge", "w"), middleware.RateLimit(12), driveKnowledge.SaveGoogleGuard)
 			tenant.POST("/knowledge/drive/sync", driveAdmin, middleware.RequirePermission("knowledge", "w"), middleware.RateLimit(12), driveKnowledge.Sync)
 			tenant.GET("/knowledge/drive/files", driveAdmin, middleware.RequirePermission("knowledge", "r"), driveKnowledge.Files)
+			tenant.POST("/knowledge/drive/search", driveAdmin, middleware.RequirePermission("knowledge", "r"), middleware.RateLimit(30), driveKnowledge.Search)
 			tenant.PUT("/knowledge/drive/rights", driveAdmin, middleware.RequirePermission("knowledge", "w"), driveKnowledge.SaveRight)
 			tenant.DELETE("/knowledge/drive/rights", driveAdmin, middleware.RequirePermission("knowledge", "w"), driveKnowledge.DeleteRight)
 			tenant.GET("/knowledge/:docId", middleware.RequirePermission("knowledge", "r"), handlers.GetKnowledgeDocument)

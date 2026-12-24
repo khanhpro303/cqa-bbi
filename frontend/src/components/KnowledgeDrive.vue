@@ -129,6 +129,35 @@
         </v-card>
       </section>
 
+      <section v-if="source?.enabled" class="mb-6" data-testid="kd-try">
+        <h2 class="text-subtitle-1 font-weight-bold mb-1">{{ $t('kd_try') }}</h2>
+        <p class="text-body-2 text-medium-emphasis mb-3">{{ $t('kd_try_hint') }}</p>
+        <form class="d-flex flex-wrap align-center ga-2 mb-3" @submit.prevent="trySearch">
+          <v-text-field v-model="question" :label="$t('kd_try_question')" density="compact" hide-details maxlength="500" class="drive-search" data-testid="kd-try-question" />
+          <v-autocomplete v-model="asker" :items="askerOptions" :label="$t('kd_try_as')" density="compact" hide-details class="drive-filter" data-testid="kd-try-as" />
+          <v-btn type="submit" color="primary" variant="flat" prepend-icon="mdi-magnify" :loading="trying" :disabled="!question.trim() || !asker || trying" data-testid="kd-try-run">{{ $t('kd_try_run') }}</v-btn>
+        </form>
+        <p v-if="noteOf(asker)" class="text-caption text-medium-emphasis mb-3">{{ noteOf(asker) }}</p>
+        <v-alert v-if="tryFailed" type="error" variant="tonal" density="compact" role="alert">{{ $t('kd_try_failed') }}</v-alert>
+        <div v-else-if="answer" data-testid="kd-try-result">
+          <p role="status" class="text-body-2 mb-2">{{ $t(answer.passages.length ? 'kd_try_count' : 'kd_try_none', { count: answer.passages.length, question: answer.question }) }}</p>
+          <v-alert v-if="answer.problem" type="warning" variant="tonal" density="compact" class="mb-2" data-testid="kd-try-problem">{{ $t(`kd_try_${answer.problem}`) }}</v-alert>
+          <v-card v-for="(passage, index) in answer.passages" :key="index" variant="outlined" class="drive-card mb-2" data-testid="kd-try-passage">
+            <v-card-text class="py-3">
+              <div class="d-flex align-start ga-3">
+                <div class="drive-heading flex-grow-1">
+                  <a :href="passage.url" target="_blank" rel="noopener noreferrer" class="file-link">{{ passage.name }}</a>
+                  <div class="text-caption text-medium-emphasis">{{ passage.heading || folderOf(passage) }}</div>
+                </div>
+                <span v-if="!passage.hidden" class="text-caption text-medium-emphasis text-no-wrap">{{ passage.by_words ? $t('kd_try_by_words') : `${$t('kb_score')} ${passage.score.toFixed(3)}` }}</span>
+              </div>
+              <p v-if="passage.hidden" class="text-body-2 text-medium-emphasis mt-2 mb-0">{{ $t('kd_try_hidden') }}</p>
+              <p v-else class="passage-text text-body-2 mt-2 mb-0">{{ passage.content }}</p>
+            </v-card-text>
+          </v-card>
+        </div>
+      </section>
+
       <section v-if="source?.enabled">
         <h2 class="text-subtitle-1 font-weight-bold mb-3">{{ $t('kd_list') }}</h2>
         <div class="d-flex flex-wrap ga-2 mb-3">
@@ -136,7 +165,7 @@
           <v-select v-model="state" :items="stateOptions" :label="$t('kd_filter_state')" density="compact" hide-details clearable class="drive-filter" data-testid="kd-state" />
           <v-autocomplete v-model="reader" :items="readerOptions" :label="$t('kd_preview_as')" density="compact" hide-details class="drive-filter" data-testid="kd-reader" />
         </div>
-        <p v-if="readerNote" class="text-caption text-medium-emphasis mb-3" data-testid="kd-reader-note">{{ readerNote }}</p>
+        <p v-if="noteOf(reader)" class="text-caption text-medium-emphasis mb-3" data-testid="kd-reader-note">{{ noteOf(reader) }}</p>
         <v-card variant="outlined" class="drive-card">
           <v-table density="comfortable">
             <thead>
@@ -313,6 +342,9 @@ interface DriveFile {
   modified_at: string
 }
 
+interface Passage { file_id: string; name: string; path: string; url: string; hidden: boolean; heading: string; content: string; score: number; by_words: boolean }
+interface Answer { question: string; passages: Passage[]; problem: string }
+
 const props = defineProps<{ tenantId: string; canEdit: boolean }>()
 const { t } = useI18n()
 const base = computed(() => `/tenants/${props.tenantId}/knowledge/drive`)
@@ -349,7 +381,7 @@ function errorCode(e: any): string { return e?.response?.data?.error || 'save_fa
 function when(value: string | null) { return value ? new Date(value).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : t('kd_never') }
 // Departments are stored in lower case; show them as a name.
 function label(name: string) { return name.charAt(0).toUpperCase() + name.slice(1) }
-function folderOf(file: DriveFile) { return file.path.slice(0, Math.max(0, file.path.length - file.name.length - 1)) }
+function folderOf(file: { path: string; name: string }) { return file.path.slice(0, Math.max(0, file.path.length - file.name.length - 1)) }
 
 let poll: ReturnType<typeof setTimeout> | null = null
 let request = 0
@@ -382,30 +414,33 @@ const search = ref('')
 const state = ref<FileState | null>(null)
 const reader = ref('')
 const stateOptions = computed(() => states.filter((s) => data.value?.states[s]).map((s) => ({ title: `${t(`kd_state_${s}`)} (${data.value!.states[s]})`, value: s })))
-const readerOptions = computed(() => [
-  { title: t('kd_reader_all'), value: '' },
+const readerOptions = computed(() => [{ title: t('kd_reader_all'), value: '' }, ...askerOptions.value])
+const askerOptions = computed(() => [
   { title: t('kd_reader_customer'), value: 'customer' },
   { title: t('kd_reader_staff'), value: 'staff' },
   ...(data.value?.departments || []).map((d) => ({ title: t('kd_reader_department', { name: label(d.name) }), value: `department:${d.name}` })),
   ...(data.value?.members || []).map((m) => ({ title: m.name ? `${m.name} (${m.email})` : m.email, value: `member:${m.user_id}` })),
 ])
 // Only a person shows what the Google guard does: a kind of staff has no Google account.
-const readerNote = computed(() => {
-  const [kind, id] = (reader.value || '').split(':')
+function noteOf(value: string | null) {
+  const [kind, id] = (value || '').split(':')
   if (!source.value?.google_guard || !kind || kind === 'customer') return ''
   if (kind !== 'member') return t('kd_reader_tags_only')
   return data.value?.members.find((m) => m.user_id === id)?.google_linked ? t('kd_reader_google') : t('kd_reader_unlinked')
-})
+}
+// What the server needs to know about a choice of askerOptions.
+function readerParams(value: string | null) {
+  const [kind, ...rest] = (value || '').split(':')
+  return { reader: kind, ...(kind === 'member' ? { user_id: rest.join(':') } : { department: rest.join(':') }) }
+}
 let filesRequest = 0
 async function loadFiles() {
   if (!source.value?.enabled) return
   const current = ++filesRequest
   filesLoading.value = true
-  const [kind, ...rest] = (reader.value || '').split(':')
-  const who = kind === 'member' ? { user_id: rest.join(':') } : { department: rest.join(':') }
   try {
     const response = await api.get(`${base.value}/files`, {
-      params: { page: page.value, state: state.value || '', q: search.value || '', reader: kind, ...who },
+      params: { page: page.value, state: state.value || '', q: search.value || '', ...readerParams(reader.value) },
     })
     if (current !== filesRequest) return
     files.value = response.data.items || []
@@ -433,6 +468,38 @@ function firstPage() {
   else page.value = 1
 }
 
+// Trying the search
+const question = ref('')
+const asker = ref<string | null>('staff')
+const answer = ref<Answer | null>(null)
+const trying = ref(false)
+const tryFailed = ref(false)
+let tryRequest = 0
+async function trySearch() {
+  if (!question.value.trim() || !asker.value || trying.value) return
+  forgetAnswer()
+  const current = tryRequest
+  const query = question.value.trim()
+  trying.value = true
+  try {
+    const response = await api.post(`${base.value}/search`, { query, ...readerParams(asker.value) })
+    if (current === tryRequest) answer.value = { question: query, ...response.data }
+  } catch {
+    if (current === tryRequest) tryFailed.value = true
+  } finally {
+    if (current === tryRequest) trying.value = false
+  }
+}
+// Results must not stand under the name of another person or under rights that
+// have changed since.
+function forgetAnswer() {
+  ++tryRequest
+  trying.value = false
+  tryFailed.value = false
+  answer.value = null
+}
+watch(asker, forgetAnswer)
+
 // Runs a change, then shows the state the server returned.
 async function change(call: () => Promise<any>, done: string, onError?: (code: string) => void) {
   busy.value = true
@@ -440,6 +507,7 @@ async function change(call: () => Promise<any>, done: string, onError?: (code: s
   try {
     const response = await call()
     if (response.data?.source) data.value = response.data
+    forgetAnswer()
     notify(t(done))
     await Promise.all([load(), loadFiles()])
     return true
@@ -542,6 +610,7 @@ onMounted(load)
 onBeforeUnmount(() => {
   ++request
   ++filesRequest
+  ++tryRequest
   if (poll) clearTimeout(poll)
   if (typing) clearTimeout(typing)
 })
@@ -554,6 +623,7 @@ onBeforeUnmount(() => {
 .setup-steps li { margin-bottom: 6px; }
 .guard-notes { padding-left: 20px; }
 .guard-notes li { margin-bottom: 4px; }
+.passage-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .drive-search { min-width: 220px; flex: 2 1 260px; }
 .drive-filter { min-width: 180px; flex: 1 1 180px; }
 .file-link { color: inherit; font-weight: 600; text-decoration: none; }

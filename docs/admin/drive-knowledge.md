@@ -80,6 +80,22 @@ Tag vẫn xét trước, lớp này chỉ bớt người đọc:
 - Tắt đi thì danh sách chia sẻ đã lưu bị xoá. Ngắt kết nối thì không tắt lớp này, để lần
   nối lại không âm thầm mở rộng quyền đọc. Vẫn tắt được trong lúc đã ngắt.
 
+## Tìm thử nội dung
+
+Ô **Tìm thử nội dung** cho xem kho đưa ra những đoạn nào (tối đa 5) khi một người đặt câu
+hỏi. Ô này chỉ để kiểm tra trước khi cho bot dùng kho, bot chưa dùng kết quả.
+
+- Kho vector đề xuất 50 đoạn gần nghĩa nhất cho mỗi tag mà người hỏi đọc được. App đọc lại
+  bản hiện hành, tag và lớp quyền Google trong MySQL rồi mới trả kết quả, nên vector cũ
+  còn sót không làm lộ bản cũ hay file đã bớt quyền.
+- Tìm theo nghĩa luôn đưa ra các đoạn gần nhất, kể cả khi không đoạn nào có câu trả lời.
+- Chưa đủ 5 đoạn thì app tìm thêm theo từ khóa và ghi rõ **Theo từ khóa**. Kho vector hoặc
+  embedding lỗi, hoặc chưa cấu hình, thì chỉ còn cách tìm này.
+- Quản trị viên chỉ thấy **chữ** của đoạn mà chính tài khoản của họ cũng đọc được. Đoạn
+  khác chỉ hiện tên ghi chú, và không được tìm theo từ khóa, vì chỉ cần biết từ nào khớp là
+  dò ra được nội dung. Muốn đọc thì tài khoản đó phải có đúng Bộ phận, và được chia sẻ
+  file nếu đang bật lớp quyền Google.
+
 ## Lịch chạy
 
 | Việc | Khi nào | Làm gì |
@@ -118,6 +134,7 @@ Tag vẫn xét trước, lớp này chỉ bớt người đọc:
   kho vector hoặc model embedding thì các file tự nạp lại vào đêm.
 
 Mọi nơi đọc kho phải hỏi quyền qua `drivekb.Rules.CanRead`, là chỗ gộp cả hai lớp.
+`Service.Search` là hàm tìm duy nhất và đã làm việc đó cho người đọc được truyền vào.
 
 Code: `backend/drivekb`, `backend/api/handlers/knowledge_drive.go`,
 `frontend/src/components/KnowledgeDrive.vue`.
