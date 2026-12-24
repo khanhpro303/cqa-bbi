@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -932,8 +933,9 @@ func answerAgentTask(ctx context.Context, person workspacePerson, id string, in 
 				if err := tx.RaiseBudget(ctx, tenantID, t.RootID, in.BudgetUSD); err != nil {
 					return "", nil, err
 				}
-				data["budget_usd"] = in.BudgetUSD
-				return fmt.Sprintf("Nâng ngân sách lên %.2f USD", in.BudgetUSD), data, nil
+				text, raised := budgetRaised(in.BudgetUSD)
+				maps.Copy(data, raised)
+				return text, data, nil
 			default:
 				if text == "" || len([]rune(text)) > 4000 {
 					return "", nil, agenttask.ErrInvalid
@@ -946,6 +948,11 @@ func answerAgentTask(ctx context.Context, person workspacePerson, id string, in 
 		return err
 	}
 	person.log("agent_tasks.answer", "agent_task", id, in.Decision)
+	if t.OwnerUserID != "" {
+		if err := resumePersonalWork(ctx, store, t, userID); err != nil {
+			log.Printf("[agent-tasks] %s: resume what stopped at the budget: %v", t.RootID, err)
+		}
+	}
 	if agentTaskWake != nil {
 		agentTaskWake(t)
 	}

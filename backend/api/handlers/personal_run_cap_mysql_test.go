@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agenttask"
@@ -172,5 +173,47 @@ func TestCompanyRunKeepsItsBudgetRuleMySQL(t *testing.T) {
 	}
 	if done, err := store.Get(t.Context(), f.tenant, task.ID); err != nil || model.calls != 4 || done.Status != agenttask.Succeeded || done.SpentUSD < 1.199 || done.SpentUSD > 1.201 {
 		t.Errorf("%d calls, task %s, spent %v (%v)", model.calls, done.Status, done.SpentUSD, err)
+	}
+}
+
+// Runs of one work stop at its budget together: the owner raises it once, and
+// all of them go on. A question of another kind still waits for its answer.
+func TestPersonalRaiseWakesAllThatStoppedMySQL(t *testing.T) {
+	f := personalFixture(t)
+	root, _ := f.personalRun(t, 0.5)
+	store := AgentTaskStore()
+	tasks := map[string]models.AgentTask{}
+	for _, title := range []string{"Đếm Quận 7", "Đếm Thủ Đức", "Đếm Bình Tân"} {
+		if _, ok, err := store.Claim(t.Context(), f.tenant, root.ID, time.Now(), time.Minute); err != nil || !ok && len(tasks) == 0 {
+			t.Fatal(ok, err)
+		}
+		child, err := store.Delegate(t.Context(), root.ID, agenttask.NewTask{TenantID: f.tenant, AgentID: root.AgentID, Title: title, Goal: title}, agenttask.DefaultLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		kind := agenttask.AskBudget
+		if title == "Đếm Bình Tân" {
+			kind = agenttask.AskQuestion
+		}
+		if _, _, err := store.Claim(t.Context(), f.tenant, child.ID, time.Now(), time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if tasks[title], err = store.Ask(t.Context(), f.tenant, child.ID, "system", agenttask.Question{Kind: kind, Text: "Nâng?"}, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.AddSpend(t.Context(), root, 0.6); err != nil {
+		t.Fatal(err)
+	}
+	f.staff(t, "user-1", http.MethodPost, "/agent-tasks/"+tasks["Đếm Quận 7"].ID+"/answer", map[string]any{"budget_usd": 2}, http.StatusOK)
+	for title, want := range map[string]string{"Đếm Quận 7": agenttask.Queued, "Đếm Thủ Đức": agenttask.Queued, "Đếm Bình Tân": agenttask.WaitingHuman} {
+		now, err := store.Get(t.Context(), f.tenant, tasks[title].ID)
+		if err != nil || now.Status != want {
+			t.Errorf("%s: %s (%v), want %s", title, now.Status, err, want)
+		}
+	}
+	var line models.AgentTaskEvent
+	if err := db.DB.Where("task_id = ? AND kind = ?", tasks["Đếm Thủ Đức"].ID, agenttask.EventAnswered).Take(&line).Error; err != nil || line.Text != "Nâng ngân sách lên 2.00 USD" {
+		t.Errorf("history says %q (%v)", line.Text, err)
 	}
 }
