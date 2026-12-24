@@ -71,8 +71,9 @@ vẫn có tác dụng; nhật ký chi phí vẫn ghi 0 như các tác vụ khác
 Trần chi phí của trợ lý riêng được kiểm trước mỗi lần gọi AI, tính chung cho cả
 việc và các việc con đang chạy cùng lúc: chạm trần thì lượt đó dừng, việc hỏi có
 nâng ngân sách không. Chi phí của một lần gọi chỉ biết sau khi gọi, nên mỗi lượt
-đang chạy có thể vượt trần bằng một lần gọi. Nâng ngân sách thì trợ lý làm lại
-lượt vừa dừng. Việc của agent công ty vẫn kiểm trước mỗi lượt chạy.
+đang chạy có thể vượt trần bằng một lần gọi. Nâng ngân sách một lần là đủ cho cả
+việc: mọi trợ lý đã dừng vì chạm trần làm lại lượt vừa dừng. Việc của agent công ty
+vẫn kiểm trước mỗi lượt chạy.
 
 Người giao trả lời khi lượt vừa hỏi còn chưa kết thúc hẳn thì lượt mới chờ lượt
 đó xong rồi mới chạy (thường vài giây), để câu trả lời không bị mất. Máy chủ khởi

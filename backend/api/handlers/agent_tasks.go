@@ -847,7 +847,8 @@ func (a AgentTasksAPI) answer(c *gin.Context) {
 				if err := tx.RaiseBudget(ctx, tenantID, t.RootID, req.BudgetUSD); err != nil {
 					return "", nil, err
 				}
-				return fmt.Sprintf("Nâng ngân sách lên %.2f USD", req.BudgetUSD), map[string]float64{"budget_usd": req.BudgetUSD}, nil
+				text, data := budgetRaised(req.BudgetUSD)
+				return text, data, nil
 			default:
 				if text == "" || len([]rune(text)) > 4000 {
 					return "", nil, agenttask.ErrInvalid
@@ -861,6 +862,11 @@ func (a AgentTasksAPI) answer(c *gin.Context) {
 		return
 	}
 	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "agent_tasks.answer", "agent_task", id, req.Decision, "", c.ClientIP())
+	if t.OwnerUserID != "" {
+		if err := resumePersonalWork(ctx, store, t, userID); err != nil {
+			log.Printf("[agent-tasks] %s: resume what stopped at the budget: %v", t.RootID, err)
+		}
+	}
 	if agentTaskWake != nil {
 		agentTaskWake(t)
 	}
