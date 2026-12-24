@@ -285,7 +285,12 @@ func saveEntries(tx *gorm.DB, src models.DriveKnowledgeSource, ledger map[string
 			})
 			continue
 		}
-		sameReaders := !src.GoogleGuard || equalReaders(old.GoogleReaders, e.readers)
+		readers := e.readers
+		if old.LoadedMD5 != "" && old.LoadedMD5 != e.MD5 {
+			// As with tags, whoever is added now must not read the old text.
+			readers = narrowReaders(old.GoogleReaders, readers)
+		}
+		sameReaders := !src.GoogleGuard || equalReaders(old.GoogleReaders, readers)
 		if sameReaders && old.RemovedAt == nil && old.ParentID == e.parent && old.Name == name && old.Path == e.path && old.MD5 == e.MD5 &&
 			old.SizeBytes == e.sizeBytes() && old.ModifiedAt.Equal(e.ModifiedTime) {
 			continue
@@ -295,7 +300,7 @@ func saveEntries(tx *gorm.DB, src models.DriveKnowledgeSource, ledger map[string
 			"modified_at": orNow(e.ModifiedTime, now), "removed_at": nil,
 		}
 		if !sameReaders {
-			values["google_readers"] = e.readers
+			values["google_readers"] = readers
 		}
 		if old.Name != name {
 			values["index_key"] = "" // the name is part of what is searched

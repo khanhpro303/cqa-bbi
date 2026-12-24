@@ -52,6 +52,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import { takeReturnTarget } from '../utils/internal-work-return'
+import { providerRedirect, type Provider } from '../utils/provider-redirect'
 
 const router = useRouter()
 const route = useRoute()
@@ -63,10 +64,7 @@ const password = ref('')
 const showPass = ref(false)
 const loading = ref(false)
 const errorMsg = ref('')
-// Accounts of other providers that sign in here, and where each one confirms.
-type Provider = 'google' | 'facebook'
-const providerHosts: Record<Provider, string> = { google: 'accounts.google.com', facebook: 'www.facebook.com' }
-const providers = Object.keys(providerHosts) as Provider[]
+const providers: Provider[] = ['google', 'facebook']
 const enabled = reactive<Record<Provider, boolean>>({ google: false, facebook: false })
 const providerLoading = ref<Provider | null>(null)
 const startController = new AbortController()
@@ -109,11 +107,7 @@ async function startProviderLogin(provider: Provider) {
   errorMsg.value = ''
   try {
     const { data } = await api.post(`/auth/${provider}/start`, {}, { timeout: 15000, signal: startController.signal })
-    const url = new URL(data.redirect_url)
-    if (url.protocol !== 'https:' || url.hostname !== providerHosts[provider] || url.port || url.username || url.password) {
-      throw new Error('invalid_provider_redirect')
-    }
-    window.location.assign(url.href)
+    window.location.assign(providerRedirect(provider, data.redirect_url))
   } catch (error: any) {
     if (startController.signal.aborted) return
     setProviderError(provider, error)

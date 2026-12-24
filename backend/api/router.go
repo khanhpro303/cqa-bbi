@@ -31,7 +31,8 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 	}
 
 	r := gin.New()
-	r.Use(gin.Logger())
+	// Google returns a one-time code in this address. The handler logs failures.
+	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{SkipPaths: []string{"/api/v1/auth/google/callback"}}))
 	r.Use(gin.Recovery())
 	r.Use(staticCacheHeaders())
 

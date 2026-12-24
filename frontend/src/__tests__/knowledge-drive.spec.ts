@@ -23,8 +23,8 @@ const overview = {
   unknown_tags: [{ tag: 'mua-hang', files: 3 }, { tag: 'noi-bo', files: 1 }],
   departments: [{ name: 'mua hàng', people: 2 }],
   members: [
-    { user_id: 'u1', name: 'Lan', email: 'lan@bbi.vn', department: 'mua hàng', google_email: 'lan@gmail.com' },
-    { user_id: 'u2', name: '', email: 'minh@bbi.vn', department: '', google_email: '' },
+    { user_id: 'u1', name: 'Lan', email: 'lan@bbi.vn', department: 'mua hàng', google_linked: true },
+    { user_id: 'u2', name: '', email: 'minh@bbi.vn', department: '', google_linked: false },
   ],
   sharing: null,
 }
@@ -154,5 +154,15 @@ describe('Drive knowledge tab', () => {
     }
     await flushPromises()
     expect(mocks.get).toHaveBeenLastCalledWith(`${base}/files`, { params: { page: 1, state: '', q: '', reader: 'member', user_id: 'u2' } })
+  })
+
+  it('drops the files of the previous reader when the next ones fail to load', async () => {
+    const { wrapper, vm } = await mountDrive()
+    vm.files = [{ file_id: 'f1', name: 'Giá.md', path: 'Giá.md', access_tags: [], state: 'ready' }]
+    mocks.get.mockRejectedValue(new Error('left the company'))
+    vm.reader = 'member:u2'
+    await flushPromises()
+    expect(vm.files).toEqual([])
+    expect(wrapper.text()).toContain('kd_load_failed')
   })
 })

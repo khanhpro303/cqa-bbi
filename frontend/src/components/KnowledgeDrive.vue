@@ -170,7 +170,7 @@
                 <td>{{ when(file.modified_at) }}</td>
               </tr>
               <tr v-if="!files.length && !filesLoading">
-                <td colspan="4" class="text-center text-medium-emphasis py-5">{{ $t('kd_list_empty') }}</td>
+                <td colspan="4" class="text-center text-medium-emphasis py-5">{{ $t(filesFailed ? 'kd_load_failed' : 'kd_list_empty') }}</td>
               </tr>
             </tbody>
           </v-table>
@@ -286,7 +286,7 @@ interface Source {
   error: string
   google_guard: boolean
 }
-interface Member { user_id: string; name: string; email: string; department: string; google_email: string }
+interface Member { user_id: string; name: string; email: string; department: string; google_linked: boolean }
 interface Right { tag: string; audience: Audience; departments: string[]; files: number }
 interface Overview {
   source: Source
@@ -375,6 +375,7 @@ const working = computed(() => !!source.value?.enabled && (data.value!.running |
 // Files
 const files = ref<DriveFile[]>([])
 const filesLoading = ref(false)
+const filesFailed = ref(false)
 const page = ref(1)
 const pages = ref(1)
 const search = ref('')
@@ -386,15 +387,14 @@ const readerOptions = computed(() => [
   { title: t('kd_reader_customer'), value: 'customer' },
   { title: t('kd_reader_staff'), value: 'staff' },
   ...(data.value?.departments || []).map((d) => ({ title: t('kd_reader_department', { name: label(d.name) }), value: `department:${d.name}` })),
-  ...(data.value?.members || []).map((m) => ({ title: m.name || m.email, value: `member:${m.user_id}` })),
+  ...(data.value?.members || []).map((m) => ({ title: m.name ? `${m.name} (${m.email})` : m.email, value: `member:${m.user_id}` })),
 ])
 // Only a person shows what the Google guard does: a kind of staff has no Google account.
 const readerNote = computed(() => {
   const [kind, id] = (reader.value || '').split(':')
   if (!source.value?.google_guard || !kind || kind === 'customer') return ''
   if (kind !== 'member') return t('kd_reader_tags_only')
-  const email = data.value?.members.find((m) => m.user_id === id)?.google_email
-  return email ? t('kd_reader_google', { email }) : t('kd_reader_unlinked')
+  return data.value?.members.find((m) => m.user_id === id)?.google_linked ? t('kd_reader_google') : t('kd_reader_unlinked')
 })
 let filesRequest = 0
 async function loadFiles() {
@@ -409,9 +409,14 @@ async function loadFiles() {
     })
     if (current !== filesRequest) return
     files.value = response.data.items || []
+    filesFailed.value = false
     pages.value = Math.max(1, Math.ceil((response.data.total || 0) / (response.data.per_page || 50)))
   } catch {
-    if (current === filesRequest) notify(t('kd_load_failed'), 'error')
+    if (current !== filesRequest) return
+    // Files of the previous choice would pass for what this person may read.
+    files.value = []
+    pages.value = 1
+    filesFailed.value = true
   } finally {
     if (current === filesRequest) filesLoading.value = false
   }
@@ -482,7 +487,7 @@ const syncNow = () => change(() => api.post(`${base.value}/sync`), 'kd_sync_star
 const guardError = ref('')
 const guardNotes = computed(() => {
   const { members = [], sharing } = data.value || {}
-  const unlinked = members.filter((m) => !m.google_email)
+  const unlinked = members.filter((m) => !m.google_linked)
   const notes: string[] = []
   if (unlinked.length) notes.push(t('kd_guard_unlinked', { count: unlinked.length, total: members.length, names: unlinked.slice(0, 10).map((m) => m.name || m.email).join(', ') + (unlinked.length > 10 ? '…' : '') }))
   if (sharing?.hidden) notes.push(t('kd_guard_hidden', { count: sharing.hidden, email: source.value!.client_email }))

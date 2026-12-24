@@ -81,7 +81,7 @@ export default {
   kd_reader_staff: 'Staff without a department',
   kd_reader_department: 'Department {name}',
   kd_reader_tags_only: 'Tags only. Choose a person to include the Google guard.',
-  kd_reader_google: 'Tags and what is shared with {email}. Changes on Google usually take effect within about an hour.',
+  kd_reader_google: 'Tags and what is shared with their Google account. Changes on Google usually take effect within about an hour.',
   kd_reader_unlinked: 'This person has not linked Google, so only tags count.',
   kd_col_note: 'Note',
   kd_col_rights: 'Access tags',

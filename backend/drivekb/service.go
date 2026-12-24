@@ -6,7 +6,8 @@
 // Work is split so that a large Drive never floods the app:
 //
 //   - every hour a light check asks Google what changed since the last
-//     bookmark and reads the tags of the changed notes;
+//     bookmark (or, with the Google guard on, lists the whole folder) and
+//     reads the tags of the changed notes;
 //   - at night (or on request) the changed notes that someone may read are
 //     downloaded, split and embedded, one at a time and for a limited time.
 //

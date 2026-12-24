@@ -251,3 +251,53 @@ func TestGoogleReaders(t *testing.T) {
 		}
 	}
 }
+
+// The owner removes a secret from a note, then shares it with someone new.
+func TestNewReadersWaitForTheEditedNoteMySQL(t *testing.T) {
+	h := newHarness(t)
+	h.right("noi-bo", models.AccessInternal)
+	lan := Reader{Staff: true, Google: &GoogleAccount{Email: "lan@gmail.com"}}
+	minh := Reader{Staff: true, Google: &GoogleAccount{Email: "minh@gmail.com"}}
+	h.drive.share(testRoot, user("boss@bbi.vn"))
+	h.drive.note("note", testRoot, "Giá.md", tagged("quyen/noi-bo", "Giá vốn bí mật"))
+	h.drive.share("note", user("lan@gmail.com"), user("boss@bbi.vn"))
+	h.guard(true, "")
+	h.syncNow()
+	h.wantReads("note", lan, true)
+	h.wantReads("note", minh, false)
+
+	h.drive.note("note", testRoot, "Giá.md", tagged("quyen/noi-bo", "Giá bán"))
+	h.drive.share("note", user("minh@gmail.com"), user("boss@bbi.vn"))
+	h.hourLater() // outside the loading hours: the old text is still what is read
+	if f := h.file("note"); f.LoadedMD5 == f.MD5 {
+		t.Fatal("the edited note was loaded already")
+	}
+	h.wantReads("note", lan, false) // removed at once
+	h.wantReads("note", minh, false)
+	h.syncNow()
+	h.hourLater()
+	h.wantReads("note", minh, true)
+}
+
+func TestConnectSeesAGuardSwitchedOnMeanwhileMySQL(t *testing.T) {
+	h := newHarness(t)
+	h.drive.share(testRoot, user("boss@bbi.vn"))
+	h.guard(true, "")
+	h.drive.share(testRoot)
+	// Connect read the source before the switch.
+	name := "test:before-the-switch"
+	reads := 0
+	if err := db.DB.Callback().Query().After("gorm:query").Register(name, func(tx *gorm.DB) {
+		if found, ok := tx.Statement.Dest.(*[]models.DriveKnowledgeSource); ok && len(*found) == 1 {
+			if reads++; reads == 1 {
+				(*found)[0].GoogleGuard = false
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.DB.Callback().Query().Remove(name) })
+	if err := h.svc.Connect(context.Background(), h.tenant, nil, testRoot, DefaultSettings); CodeOf(err) != ErrSharingHidden {
+		t.Fatalf("connect = %v", err)
+	}
+}

@@ -81,7 +81,7 @@ export default {
   kd_reader_staff: 'Nhân viên chưa có phòng ban',
   kd_reader_department: 'Phòng {name}',
   kd_reader_tags_only: 'Chỉ xét tag. Chọn một người để xem cả lớp quyền Google.',
-  kd_reader_google: 'Xét tag và quyền chia sẻ cho {email}. Thay đổi trên Google thường có hiệu lực trong khoảng một giờ.',
+  kd_reader_google: 'Xét tag và quyền chia sẻ cho tài khoản Google đã liên kết. Thay đổi trên Google thường có hiệu lực trong khoảng một giờ.',
   kd_reader_unlinked: 'Người này chưa liên kết Google nên chỉ xét tag.',
   kd_col_note: 'Ghi chú',
   kd_col_rights: 'Tag quyền',

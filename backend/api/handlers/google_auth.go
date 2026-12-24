@@ -301,7 +301,8 @@ func (h *GoogleAuthHandler) signIn(c *gin.Context, account models.GoogleIdentity
 		return "google_account_not_linked"
 	}
 	if err == nil {
-		err = db.DB.WithContext(ctx).Model(&identity).Omit("User").Update("email", account.Email).Error
+		err = db.DB.WithContext(ctx).Model(&models.GoogleIdentity{}).
+			Where("user_id = ? AND subject = ?", identity.UserID, account.Subject).Update("email", account.Email).Error
 	}
 	if err != nil {
 		log.Printf("[google-auth] sign-in lookup failed: ip=%s error=%v", c.ClientIP(), err)
@@ -354,7 +355,7 @@ func (h *GoogleAuthHandler) link(c *gin.Context, flow googleFlow, account models
 		log.Printf("[google-auth] link failed: user=%s error=%v", flow.UserID, err)
 		return "connect_failed"
 	}
-	googleLogActivity(c, user, "user.google_linked", "Đã liên kết tài khoản Google "+account.Email)
+	googleLogActivity(c, user, "user.google_linked", "Đã liên kết tài khoản Google")
 	return "success"
 }
 
@@ -388,7 +389,16 @@ func (h *GoogleAuthHandler) Unlink(c *gin.Context) {
 	if !ok {
 		return
 	}
+	confirmed := user.PasswordHash
 	err := db.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		// A password reset meanwhile must win: the caller may no longer own the
+		// account, and would get a valid session here.
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Take(&user, "id = ?", user.ID).Error; err != nil {
+			return err
+		}
+		if user.PasswordHash != confirmed {
+			return errGoogleSessionExpired
+		}
 		if err := tx.Model(&user).UpdateColumn("token_version", gorm.Expr("token_version + 1")).Error; err != nil {
 			return err
 		}
@@ -397,6 +407,10 @@ func (h *GoogleAuthHandler) Unlink(c *gin.Context) {
 		}
 		return tx.Select("token_version").Take(&user, "id = ?", user.ID).Error
 	})
+	if errors.Is(err, errGoogleSessionExpired) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "wrong_current_password"})
+		return
+	}
 	if err != nil {
 		log.Printf("[google-auth] unlink failed: user=%s error=%v", user.ID, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "database_error"})

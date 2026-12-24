@@ -46,9 +46,9 @@ type driveMember struct {
 	Name       string `json:"name"`
 	Email      string `json:"email"`
 	Department string `json:"department"`
-	// GoogleEmail is empty until they link a Google account. The Google guard
-	// does not check them before that.
-	GoogleEmail string `json:"google_email"`
+	// GoogleLinked is whether the Google guard checks them. Their address is
+	// theirs alone: an admin can add people to a company without asking them.
+	GoogleLinked bool `json:"google_linked"`
 }
 
 type driveRight struct {
@@ -78,11 +78,6 @@ func (h *DriveKnowledge) Get(c *gin.Context) {
 	var files []models.DriveKnowledgeFile
 	if err := driveNotes(c).Select("md5", "tags_md5", "loaded_md5", "tag_error", "access_tags", "live_tags", "size_bytes", "error", "loaded_at", "google_readers").
 		Find(&files).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
-		return
-	}
-	departments, err := driveDepartments(c)
-	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
 		return
 	}
@@ -124,7 +119,7 @@ func (h *DriveKnowledge) Get(c *gin.Context) {
 	slices.SortFunc(unknown, func(a, b driveTagCount) int { return strings.Compare(a.Tag, b.Tag) })
 	c.JSON(http.StatusOK, gin.H{
 		"source": src, "running": src.LeaseUntil != nil && src.LeaseUntil.After(time.Now()), "loaded_at": loadedAt,
-		"states": states, "rights": saved, "unknown_tags": unknown, "departments": departments, "tag_prefix": drivekb.AccessTagPrefix,
+		"states": states, "rights": saved, "unknown_tags": unknown, "departments": driveDepartments(members), "tag_prefix": drivekb.AccessTagPrefix,
 		"members": members, "sharing": sharing,
 	})
 }
@@ -137,17 +132,10 @@ func driveNotes(c *gin.Context) *gorm.DB {
 
 // driveDepartments lists the departments set on the Users page, by their
 // normalized name, with how many members each has.
-func driveDepartments(c *gin.Context) ([]driveDepartment, error) {
-	var names []string
-	if err := db.DB.WithContext(c.Request.Context()).Model(&models.InternalWorkStaffProfile{}).
-		Joins("JOIN user_tenants ON user_tenants.tenant_id = internal_work_staff_profiles.tenant_id AND user_tenants.user_id = internal_work_staff_profiles.user_id").
-		Where("internal_work_staff_profiles.tenant_id = ?", middleware.GetTenantID(c)).
-		Order("internal_work_staff_profiles.user_id").Pluck("internal_work_staff_profiles.department", &names).Error; err != nil {
-		return nil, err
-	}
+func driveDepartments(members []driveMember) []driveDepartment {
 	out := []driveDepartment{}
-	for _, name := range names {
-		name = knowledge.NormalizeTag(name)
+	for _, m := range members {
+		name := knowledge.NormalizeTag(m.Department)
 		if name == "" {
 			continue
 		}
@@ -158,13 +146,13 @@ func driveDepartments(c *gin.Context) ([]driveDepartment, error) {
 		}
 	}
 	slices.SortFunc(out, func(a, b driveDepartment) int { return strings.Compare(a.Name, b.Name) })
-	return out, nil
+	return out
 }
 
 func driveMembers(c *gin.Context) ([]driveMember, error) {
 	out := []driveMember{}
 	err := db.DB.WithContext(c.Request.Context()).Table("user_tenants AS m").
-		Select("u.id AS user_id, u.name, u.email, COALESCE(p.department, '') AS department, COALESCE(g.email, '') AS google_email").
+		Select("u.id AS user_id, u.name, u.email, COALESCE(p.department, '') AS department, g.user_id IS NOT NULL AS google_linked").
 		Joins("JOIN users AS u ON u.id = m.user_id").
 		Joins("LEFT JOIN internal_work_staff_profiles AS p ON p.tenant_id = m.tenant_id AND p.user_id = m.user_id").
 		Joins("LEFT JOIN google_identities AS g ON g.user_id = m.user_id").

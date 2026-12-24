@@ -66,13 +66,15 @@ Tag vẫn xét trước, lớp này chỉ bớt người đọc:
   quyền chia sẻ xem danh sách này. Thư mục cũng phải cho phép người chỉnh sửa chia sẻ
   (mặc định của Google Drive). App vẫn chỉ xin quyền đọc (`drive.readonly`), nhưng
   ai lấy được file khoá JSON thì sửa được thư mục.
-- Quyền thừa hưởng từ thư mục cũng được tính. Chia sẻ cho Google Group không được tính,
-  vì app không biết ai trong nhóm. File mở cho bất kỳ ai có link thì ai đã liên kết cũng qua.
+- Quyền thừa hưởng từ thư mục cũng được tính. Chia sẻ cho Google Group hoặc cả tên
+  miền công ty không được tính, vì app không biết ai trong đó. File mở cho bất kỳ ai có link thì ai đã liên kết cũng qua.
 - Google không cho xem danh sách chia sẻ của một file: người đã liên kết không đọc được
   file đó. Không bật được với Shared Drive, vì Google không trả danh sách này.
 - Khi bật, mỗi lần soát sẽ liệt kê lại cả thư mục, nên thay đổi chia sẻ thường có hiệu
   lực trong khoảng một giờ, hoặc khi bấm **Đồng bộ ngay**. Google báo lỗi thì danh sách
   cũ được giữ tới lần soát thành công kế tiếp.
+- File vừa sửa mà bản mới chưa nạp: **bớt** người được chia sẻ có hiệu lực ngay, còn người
+  được **thêm** chờ tới lần soát sau khi bản mới được nạp, để không đọc được chữ của bản cũ.
 - Vừa bật, đổi khoá hoặc đổi thư mục: người đã liên kết chỉ đọc được file ngoại bộ cho tới
   khi soát xong.
 - Tắt đi thì danh sách chia sẻ đã lưu bị xoá. Ngắt kết nối thì không tắt lớp này, để lần
@@ -86,7 +88,8 @@ Tag vẫn xét trước, lớp này chỉ bớt người đọc:
 | Đối chiếu | Mỗi đêm một lần | Liệt kê lại tên file, để bắt phần bị sót |
 | Nạp nội dung | Từ 22h đến 6h (chỉnh được), hoặc khi bấm Đồng bộ ngay | Tải file đã đổi và có người đọc, cắt đoạn theo tiêu đề, tính embedding cho đoạn mới |
 
-- Không có gì đổi thì một lần soát chỉ tốn một lần gọi Google.
+- Không có gì đổi thì một lần soát chỉ tốn một lần gọi Google. Khi bật
+  [lớp quyền Google](#lớp-quyền-google), mỗi lần soát liệt kê lại cả thư mục.
 - Mỗi lượt nạp dài tối đa 20 phút, từng file một, có hàng đợi riêng, nên không
   chen vào việc index của Tài liệu chatbot.
 - Đoạn có chữ không đổi thì dùng lại embedding cũ.

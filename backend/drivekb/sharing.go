@@ -1,6 +1,7 @@
 package drivekb
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -65,6 +66,19 @@ func equalReaders(a, b *models.KnowledgeTagList) bool {
 		return a == b
 	}
 	return slices.Equal(*a, *b)
+}
+
+// narrowReaders keeps the readers who had access before. Nobody is known to
+// have had it while the sharing was unknown.
+func narrowReaders(before, now *models.KnowledgeTagList) *models.KnowledgeTagList {
+	if now == nil {
+		return nil
+	}
+	kept := models.KnowledgeTagList{}
+	if before != nil {
+		kept = intersect(*before, *now)
+	}
+	return &kept
 }
 
 // normalizeGoogleEmail gives the spellings of one Gmail address one form.
@@ -184,7 +198,7 @@ func (s *Service) SetGoogleGuard(ctx context.Context, tenantID string, on bool) 
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Take(&held, "tenant_id = ?", tenantID).Error; err != nil {
 			return err
 		}
-		if held.Enabled != src.Enabled || held.FolderID != src.FolderID {
+		if held.Enabled != src.Enabled || held.FolderID != src.FolderID || (on && !bytes.Equal(held.CredentialsEncrypted, src.CredentialsEncrypted)) {
 			return ErrNotConnected // reconnected or disconnected meanwhile
 		}
 		if held.GoogleGuard == on {

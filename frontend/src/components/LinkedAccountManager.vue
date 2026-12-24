@@ -87,14 +87,15 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import api from '../api'
+import { providerRedirect, type Provider } from '../utils/provider-redirect'
 
 // Where a user links the account of another provider to sign in with it.
 const brands = {
-  facebook: { icon: 'mdi-facebook', color: '#1877F2', host: 'www.facebook.com' },
-  google: { icon: 'mdi-google', color: '#4285F4', host: 'accounts.google.com' },
+  facebook: { icon: 'mdi-facebook', color: '#1877F2' },
+  google: { icon: 'mdi-google', color: '#4285F4' },
 }
 
-const props = withDefaults(defineProps<{ provider: 'facebook' | 'google'; active: boolean; showUnavailable?: boolean; showDivider?: boolean; callbackTab?: string }>(), {
+const props = withDefaults(defineProps<{ provider: Provider; active: boolean; showUnavailable?: boolean; showDivider?: boolean; callbackTab?: string }>(), {
   showUnavailable: false,
   showDivider: false,
 })
@@ -178,12 +179,9 @@ async function linkAccount() {
       return_path: route.name === 'settings' ? route.path : '/',
     }, { timeout: 15000, signal: abortController.signal })
     if (abortController.signal.aborted) return
-    const redirect = new URL(data.redirect_url)
-    if (redirect.protocol !== 'https:' || redirect.hostname !== brand.value.host || redirect.port || redirect.username || redirect.password) {
-      throw new Error('invalid_provider_redirect')
-    }
+    const target = providerRedirect(props.provider, data.redirect_url)
     currentPassword.value = ''
-    window.location.assign(redirect.href)
+    window.location.assign(target)
   } catch (error: any) {
     if (abortController.signal.aborted) return
     statusError.value = error?.code === 'ECONNABORTED'

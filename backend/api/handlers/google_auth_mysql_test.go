@@ -13,6 +13,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	"gorm.io/gorm"
+
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -357,5 +359,57 @@ func TestGoogleSignInIsOffUntilConfigured(t *testing.T) {
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/start", nil))
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("start = %d", rec.Code)
+	}
+}
+
+// A password reset, or a link of another account, may land between two steps
+// of a request. The later one decides.
+func TestGoogleRequestsLoseToWhatHappensMeanwhileMySQL(t *testing.T) {
+	f := newGoogleFixture(t)
+	user, subject := f.users[0], pkg.NewUUID()
+	// meanwhile runs change right after the first read of table.
+	meanwhile := func(table string, change func(*gorm.DB) error) {
+		t.Helper()
+		done := false
+		name := "test:meanwhile-" + pkg.NewUUID()
+		database := db.DB
+		if err := database.Callback().Query().After("gorm:query").Register(name, func(tx *gorm.DB) {
+			if done || tx.Statement.Table != table {
+				return
+			}
+			done = true
+			if err := change(database.Session(&gorm.Session{NewDB: true})); err != nil {
+				t.Error(err)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = database.Callback().Query().Remove(name)
+			if !done {
+				t.Errorf("nothing read %s", table)
+			}
+		})
+	}
+	if to, _ := f.visit(user.ID, subject, "lan@gmail.com"); !strings.HasSuffix(to, "=success") {
+		t.Fatalf("link: %s", to)
+	}
+
+	other := pkg.NewUUID()
+	meanwhile("google_identities", func(tx *gorm.DB) error {
+		return tx.Model(&models.GoogleIdentity{}).Where("user_id = ?", user.ID).Updates(map[string]any{"subject": other, "email": "other@gmail.com"}).Error
+	})
+	f.visit("", subject, "lan.new@gmail.com")
+	if got := f.identity(user.ID); got == nil || got.Subject != other || got.Email != "other@gmail.com" {
+		t.Fatalf("an old sign-in changed the new link: %+v", got)
+	}
+
+	meanwhile("users", func(tx *gorm.DB) error {
+		return tx.Model(&models.User{}).Where("id = ?", user.ID).UpdateColumn("password_hash", "reset").Error
+	})
+	f.caller = user.ID
+	rec := f.do(http.MethodDelete, "/link", `{"current_password":"`+googleTestPassword+`"}`)
+	if rec.Code != http.StatusBadRequest || cookieNamed(rec, "cqa_refresh_token") != nil {
+		t.Fatalf("unlink after a reset = %d with a session: %v", rec.Code, cookieNamed(rec, "cqa_refresh_token") != nil)
 	}
 }
