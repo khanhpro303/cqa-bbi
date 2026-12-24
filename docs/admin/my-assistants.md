@@ -83,7 +83,8 @@ trong mọi việc của trợ lý riêng, không cần tick.
     của một lần đọc được xem cùng lúc, nên có thể vượt mức tối đa bằng tiền của tối đa 3 trang.
   - Ảnh chụp màn hình dài (cao hơn 3 lần chiều ngang) được cắt thành nhiều trang để chữ còn đọc được; vài dòng cuối của
     một trang lặp lại ở đầu trang sau và trợ lý được dặn không đếm hai lần.
-  - PDF chỉ được nhìn phần trong khung trang (crop box), giống người mở file thấy.
+  - PDF chỉ được nhìn phần trong khung trang (crop box), giống người mở file thấy. Trang PDF dài hơn 3 lần chiều ngang
+    (trang web lưu thành một trang PDF) thì không nhìn được: hãy chụp từng phần rồi gửi ảnh.
   - Bản chép đầy đủ của mỗi trang được giữ cùng file, nên đọc lại trang đó không tốn tiền lần nữa. Hỏi riêng một điều
     về trang thì tính tiền mỗi lần hỏi. Bản chép xóa cùng với việc.
 - File được đọc thử ngay lúc giao. File không đọc được thì việc chưa được tạo và trang nói rõ lý do.

@@ -179,6 +179,9 @@ func TestSeeCutsLongPictures(t *testing.T) {
 	if _, got = seen(t, "a.jpg", asJPEG(t, long), 4); len(got) != 1 || got[0].Bounds().Dy() != high-3*375 {
 		t.Errorf("the last part = %v", got[0].Bounds())
 	}
+	if s, _ = seen(t, "a.jpg", asJPEG(t, halves(100, 390)), 1); s.Total != 2 {
+		t.Errorf("a little more than two parts = %d", s.Total)
+	}
 	if s, _ = seen(t, "a.jpg", asJPEG(t, halves(100, 220)), 1); s.Total != 1 || s.Overlap {
 		t.Errorf("a phone's screen = %+v parts", s.Total)
 	}
@@ -270,6 +273,7 @@ func TestSeeRefuses(t *testing.T) {
 		"a huge picture":       {"a.jpg", bomb, 1, "picture_heavy"},
 		"a broken PDF":         {"a.pdf", []byte("%PDF-1.4"), 1, "broken"},
 		"past the last page":   {"a.pdf", scan(t), 5, "page"},
+		"a long photo turned":  {"a.jpg", held(asJPEG(t, halves(80, 20)), binary.BigEndian, 6), 1, "page_long"},
 		"what is not one yet":  {"a.heic", photo, 1, "type"},
 	} {
 		var refused *Refusal

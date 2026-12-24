@@ -475,6 +475,8 @@ func poppler(ctx context.Context, data []byte, most int, program string, args ..
 		switch {
 		case errors.Is(err, exec.ErrNotFound):
 			return nil, ErrNoPDF
+		case ctx.Err() != nil:
+			return nil, ErrHeavy
 		case !errors.As(err, &exit):
 			return nil, err
 		case !exit.Exited():

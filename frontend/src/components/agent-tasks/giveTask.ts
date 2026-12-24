@@ -48,7 +48,7 @@ const ERRORS: Record<string, string> = {
   agent_task_files_refused: 'at_err_files_agent',
   agent_task_files_too_large: 'at_file_err_count',
 }
-const FILE_REASONS = ['type', 'size', 'count', 'no_text', 'encoding', 'locked', 'broken', 'heavy', 'picture_heavy']
+const FILE_REASONS = ['type', 'size', 'count', 'no_text', 'encoding', 'locked', 'broken', 'heavy', 'picture_heavy', 'page_long']
 
 // giveTaskError says why a task was not given, as an i18n key and its values.
 export function giveTaskError(err: unknown): [key: string, values: Record<string, string>] {

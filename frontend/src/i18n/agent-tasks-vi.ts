@@ -101,6 +101,7 @@ export default {
   at_file_err_broken: '{name}: file hỏng hoặc không đúng định dạng.',
   at_file_err_heavy: '{name}: file quá nặng để đọc. Hãy tách nhỏ, hoặc lưu lại dạng CSV.',
   at_file_err_picture_heavy: '{name}: ảnh quá lớn để mở. Hãy giảm kích thước rồi gửi lại.',
+  at_file_err_page_long: '{name}: trang quá dài để nhìn rõ chữ. Hãy chụp từng phần rồi gửi ảnh.',
   at_file_err_changed: '{name}: file đã bị sửa hoặc chuyển chỗ sau khi chọn. Hãy bỏ file ra rồi chọn lại.',
   at_file_err_other: '{name}: chưa đọc được file này, thử lại sau.',
 

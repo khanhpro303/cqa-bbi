@@ -40,8 +40,18 @@ var Pictures = []string{".jpg", ".jpeg", ".png", ".webp"}
 // IsPicture reports whether name is a picture's.
 func IsPicture(name string) bool { return slices.Contains(Pictures, Extension(name)) }
 
-// ErrPicture: a picture is too large to open.
-var ErrPicture = &Refusal{"picture_heavy", "ảnh quá lớn để mở: hãy giảm kích thước rồi gửi lại"}
+var (
+	// ErrPicture: a picture is too large to open.
+	ErrPicture = &Refusal{"picture_heavy", "ảnh quá lớn để mở: hãy giảm kích thước rồi gửi lại"}
+	// ErrLong: a page is so long that a model could not read it, and would be
+	// paid for trying.
+	ErrLong = &Refusal{"page_long", "trang quá dài để nhìn rõ chữ: hãy chụp từng phần rồi gửi ảnh"}
+	// errPage is of one page: the others of its file may be seen.
+	errPage = &Refusal{"page_unseen", "trang này hỏng hoặc quá nặng nên không nhìn được"}
+)
+
+// maxLong is how many times longer than wide a page may be to be read.
+const maxLong = 3
 
 // Picture is a page of a file as it looks, for a model that sees: an upright
 // JPEG, or why it cannot be drawn.
@@ -143,6 +153,8 @@ func drawPages(total, page, most int, deadline time.Time, draw func(n int) ([]by
 			return s, nil
 		case total == 1 || !errors.As(err, &refused):
 			return Sight{}, err
+		case refused != ErrLong:
+			refused = errPage
 		}
 		s.Pictures = append(s.Pictures, Picture{Page: n, JPEG: drawn, Refused: refused})
 	}
@@ -170,16 +182,15 @@ func countPages(data []byte) (int, error) {
 // with the end of the one before, so that no line is only there in halves.
 func cuts(b image.Rectangle) []image.Rectangle {
 	wide := b.Dx()
-	if b.Dy() <= 3*wide {
+	if b.Dy() <= maxLong*wide {
 		return []image.Rectangle{b}
 	}
 	var out []image.Rectangle
 	for top := b.Min.Y; ; top += 2*wide - wide/8 {
-		part := image.Rect(b.Min.X, top, b.Max.X, top+2*wide).Intersect(b)
-		out = append(out, part)
-		if part.Max.Y == b.Max.Y {
-			return out
+		if b.Max.Y-top <= 2*wide+wide/4 { // no part of a few lines only
+			return append(out, image.Rect(b.Min.X, top, b.Max.X, b.Max.Y))
 		}
+		out = append(out, image.Rect(b.Min.X, top, b.Max.X, top+2*wide))
 	}
 }
 
@@ -206,6 +217,13 @@ func openPicture(data []byte) (picture image.Image, turned int, err error) {
 // fit is part of a picture as an upright JPEG on white, as large as
 // maxPictureBytes lets it be.
 func fit(picture image.Image, part image.Rectangle, turned int) ([]byte, error) {
+	wide, high := part.Dx(), part.Dy()
+	if turned >= 5 {
+		wide, high = high, wide
+	}
+	if high > maxLong*wide {
+		return nil, ErrLong
+	}
 	var out bytes.Buffer
 	for _, side := range sides {
 		drawn := shrink(picture, part, side)

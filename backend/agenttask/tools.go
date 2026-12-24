@@ -102,7 +102,7 @@ func Specs() []ToolSpec {
 					"Trong xlsx, ngày đã ghi dạng năm-tháng-ngày và số không có dấu phân cách: 2026-03-05, 1500000. Trong pdf và docx, một câu có thể xuống dòng nên tìm cụm ngắn."),
 				"from": field("integer", "Đọc từ dòng số mấy."),
 				"page": field("integer", "Trang của ảnh hoặc pdf để AI nhìn rồi chép lại, mỗi lần tối đa 3 trang kể từ trang này; còn next_page thì gọi lại với page=next_page. "+
-					"Trang có error thì chưa đọc được: gọi lại với page là trang đó, vẫn lỗi thì nói rõ. cut là true: trang quá dài, chỉ chép được phần đầu. "+
+					"Trang có error thì chưa đọc được: error bảo thử lại sau thì gọi lại một lần với page là trang đó, còn lại thì nói rõ với người giao. cut là true: trang quá dài, chỉ chép được phần đầu. "+
 					"Pdf có chữ mà cần xem hình, biểu đồ, con dấu, chữ ký, hoặc trang ghi là không có chữ: gọi với page. "+
 					"Mỗi trang xem kiểu này tốn chi phí của việc: chỉ xem trang cần. AI có thể đọc nhầm số và mã trên ảnh: số quan trọng thì nói rõ là đọc từ ảnh."),
 				"question": field("string", "Đi với page hoặc với ảnh: điều cần tìm mà bản chép đầy đủ còn thiếu. Lần đầu để trống để chép đầy đủ."),
