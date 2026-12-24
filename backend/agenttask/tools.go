@@ -89,16 +89,21 @@ func Specs() []ToolSpec {
 				"body":     field("string", "Nội dung (văn bản thường, xuống dòng giữ nguyên)."),
 				"file_ids": stringList("file_id do create_file trả (tối đa 5)."),
 			})},
-		{agents.ToolReadFile, "Đọc file của việc: file người giao gửi, file bạn hoặc trợ lý khác đã tạo, file của việc cũ mà past_work cho thấy (pdf, docx, xlsx, csv, txt, md, html). " +
+		{agents.ToolReadFile, "Đọc file của việc: file người giao gửi, file bạn hoặc trợ lý khác đã tạo, file của việc cũ mà past_work cho thấy (pdf, docx, xlsx, csv, txt, md, html, ảnh jpg, png, webp). " +
 			"Không có file_id: danh sách file. Có file_id: một trang nội dung; mỗi dòng là [số dòng, các ô] (bảng) hoặc [số dòng, chữ] (văn bản). " +
 			"Còn next_from thì gọi lại với from=next_from; total là số dòng có nội dung của sheet hoặc file, matched là số dòng khớp find. partial: file quá dài, chỉ đọc và đếm được phần đầu. Bảng dài: dùng find để lọc dòng thay vì đọc hết. " +
 			"Trong xlsx, ngày đã ghi dạng năm-tháng-ngày và số không có dấu phân cách, nên find 2026-03-05 hoặc 1500000; ô gộp chỉ có giá trị ở ô đầu, formulas_without_results là true thì ô trống hoặc số 0 có thể là công thức chưa được tính: nói rõ, đừng dùng làm số liệu. " +
-			"Trong pdf và docx, một câu có thể xuống dòng nên find cụm ngắn; mỗi trang pdf mở đầu bằng [trang N]; docx không có đầu trang, chân trang, chú thích và số thứ tự tự động của điều khoản. Chưa đọc hết thì nói rõ phần đã đọc, không suy ra tổng.",
+			"Trong pdf và docx, một câu có thể xuống dòng nên find cụm ngắn; mỗi trang pdf mở đầu bằng [trang N]; docx không có đầu trang, chân trang, chú thích và số thứ tự tự động của điều khoản. Chưa đọc hết thì nói rõ phần đã đọc, không suy ra tổng. " +
+			"Ảnh và pdf scan được một model AI nhìn rồi chép lại trong pages, mỗi lần tối đa 3 trang; còn next_page thì gọi lại với page=next_page. " +
+			"Pdf có chữ mà cần xem hình, biểu đồ, con dấu, chữ ký, hoặc trang ghi là không có chữ: gọi với page. " +
+			"Mỗi trang xem kiểu này tốn chi phí của việc: chỉ xem trang cần, để trống question ở lần đầu, chỉ hỏi thêm khi bản chép thiếu điều cần biết. AI có thể đọc nhầm số và mã trên ảnh: số quan trọng thì nói rõ là đọc từ ảnh.",
 			schema(nil, map[string]any{
-				"file_id": field("string", "Mã file. Để trống để xem danh sách file của việc này."),
-				"sheet":   field("string", "Tên sheet (xlsx). Để trống là sheet đầu không bị ẩn."),
-				"find":    field("string", "Chỉ lấy dòng có một ô chứa chữ này (không phân biệt hoa thường)."),
-				"from":    field("integer", "Đọc từ dòng số mấy."),
+				"file_id":  field("string", "Mã file. Để trống để xem danh sách file của việc này."),
+				"sheet":    field("string", "Tên sheet (xlsx). Để trống là sheet đầu không bị ẩn."),
+				"find":     field("string", "Chỉ lấy dòng có một ô chứa chữ này (không phân biệt hoa thường)."),
+				"from":     field("integer", "Đọc từ dòng số mấy."),
+				"page":     field("integer", "Pdf: nhìn trang này và các trang sau như ảnh, thay vì chỉ đọc chữ."),
+				"question": field("string", "Ảnh, pdf xem bằng page: điều cần tìm trong ảnh, khi bản chép đầy đủ chưa đủ. Để trống để chép đầy đủ."),
 			})},
 		{agents.ToolPastWork, "Xem lại việc bạn đã làm trước đây cho chính người giao này (chỉ đọc). Không có task_id: các việc gần nhất, việc lặp lại chỉ có 3 lần mới nhất. Có task_id: mục tiêu, câu hỏi đáp, kết quả và file của việc đó (mở bằng read_file).",
 			schema(nil, map[string]any{"task_id": field("string", "Mã một việc cũ. Để trống để xem danh sách.")})},
@@ -128,6 +133,8 @@ type Mailer interface {
 type Toolbox struct {
 	Store  Store
 	Mailer Mailer
+	// Look reads pictures for read_file; without it they are refused.
+	Look Look
 }
 
 // Caller is the run that calls: from the signed permission token.
@@ -310,7 +317,8 @@ func (b Toolbox) Call(ctx context.Context, c Caller, name string, args map[strin
 		if str("sheet") != "" {
 			_ = json.Unmarshal(args["sheet"], &sheet)
 		}
-		return b.readFile(ctx, t, str("file_id"), fileread.Query{Sheet: sheet, Find: str("find"), From: from})
+		page, _ := strconv.Atoi(strings.Trim(string(args["page"]), `"`))
+		return b.readFile(ctx, t, c, str("file_id"), fileread.Query{Sheet: sheet, Find: str("find"), From: from}, page, str("question"))
 	case agents.ToolPastWork:
 		past, err := b.Store.PastWork(ctx, t, str("task_id"))
 		if errors.Is(err, ErrNotFound) {

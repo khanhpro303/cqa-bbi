@@ -59,6 +59,7 @@ func AITaskModelOptions() []AITaskModelOption {
 		{AITaskModelSetting{Key: PromptAgentMemoryGuard}, "Trí nhớ dài hạn: AI kiểm tra tác vụ tự động", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptCasualReply}, "Trả lời xã giao", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptImageReader}, "Đọc ảnh khách gửi", "Chatbot", "vision"},
+		{AITaskModelSetting{Key: PromptAssistantFileReader}, "Trợ lý riêng: đọc ảnh và bản scan", "Chatbot", "vision"},
 		{AITaskModelSetting{Key: PromptComplaintMatch}, "Phân loại và gom khiếu nại", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptComplaintPhotos}, "Chọn ảnh bằng chứng khiếu nại trong nhóm", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptChatMemorySummary}, "Tóm tắt bộ nhớ khách hàng", "Chatbot", "text"},

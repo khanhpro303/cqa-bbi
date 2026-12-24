@@ -1,6 +1,6 @@
 // Package fileread reads files people hand to an AI assistant, or that
 // assistants make: a page of a document's lines, or of a sheet's rows, at a
-// time.
+// time (Read), or its pages as they look, for a model that sees (See).
 //
 // Such a file may come from anyone: each read runs in the sandbox.
 package fileread
@@ -21,10 +21,11 @@ const (
 	// waitTimeout ends the wait for a slot, readTimeout the read after it.
 	waitTimeout = 10 * time.Second
 	readTimeout = 20 * time.Second
-	// maxAnswerBytes bounds what a child answers with: a page is far smaller.
+	// maxAnswerBytes bounds what a child answers with: a page is far smaller,
+	// and MaxPictures of maxPictureBytes take two thirds of it.
 	maxAnswerBytes = 1 << 20
-	// scanTime ends the count of a long file's rows: the page it was asked for
-	// is there by then.
+	// scanTime ends the count of a long file's rows, and the drawing of more
+	// pages: the page it was asked for is there by then.
 	scanTime = 8 * time.Second
 	// work names a read in the sandbox.
 	work = "read-file"
@@ -57,8 +58,8 @@ func (r *Refusal) Is(target error) bool {
 
 // Reasons a file is not read.
 var (
-	ErrType     = &Refusal{"type", "loại file này chưa đọc được (đọc được: pdf, docx, xlsx, csv, txt, md, html)"}
-	ErrNoText   = &Refusal{"no_text", "file không có chữ để đọc: có thể là bản scan, ảnh chụp hoặc file trống"}
+	ErrType     = &Refusal{"type", "loại file này chưa đọc được (đọc được: pdf, docx, xlsx, csv, txt, md, html, jpg, png, webp)"}
+	ErrNoText   = &Refusal{"no_text", "file không có chữ để đọc: có thể là file trống, hoặc file Word chỉ có ảnh (hãy lưu thành PDF rồi gửi lại)"}
 	ErrEncoding = &Refusal{"encoding", "file chữ không phải UTF-8: hãy lưu lại dạng UTF-8, hoặc gửi file xlsx"}
 	ErrLocked   = &Refusal{"locked", "file có mật khẩu: hãy bỏ mật khẩu rồi gửi lại"}
 	ErrBroken   = &Refusal{"broken", "file hỏng hoặc không đúng định dạng của đuôi file"}
@@ -103,22 +104,36 @@ type Page struct {
 type request struct {
 	Name  string `json:"name"`
 	Query Query  `json:"query"`
+	// See is the first page to see; 0 to read.
+	See int `json:"see,omitempty"`
 }
 
 type answer struct {
 	Page    *Page    `json:"page,omitempty"`
+	Sight   *Sight   `json:"sight,omitempty"`
 	Refused *Refusal `json:"refused,omitempty"`
 }
 
 func init() { sandbox.Register(work, serve) }
 
-// serve reads the page a request asks for. It runs in the child.
+// serve reads, or sees, the page a request asks for. It runs in the child.
 func serve(head, data []byte) (any, error) {
 	var req request
 	if err := json.Unmarshal(head, &req); err != nil {
 		return nil, err
 	}
-	page, err := parse(req.Name, data, req.Query, time.Now().Add(scanTime))
+	var out answer
+	var err error
+	deadline := time.Now().Add(scanTime)
+	if req.See > 0 {
+		var s Sight
+		s, err = see(req.Name, data, req.See, deadline)
+		out.Sight = &s
+	} else {
+		var p Page
+		p, err = parse(req.Name, data, req.Query, deadline)
+		out.Page = &p
+	}
 	var refused *Refusal
 	switch {
 	case errors.As(err, &refused):
@@ -127,33 +142,43 @@ func serve(head, data []byte) (any, error) {
 		// A library's own words about the file.
 		return answer{Refused: ErrBroken}, nil
 	}
-	return answer{Page: &page}, nil
+	return out, nil
 }
 
 // Read reads a page of the file name, whose extension says its type. A file
 // that cannot be read answers with a *Refusal.
 func Read(ctx context.Context, name string, data []byte, q Query) (Page, error) {
+	out, err := inChild(ctx, request{Name: name, Query: q}, data)
+	if err != nil {
+		return Page{}, err
+	}
+	if out.Page == nil {
+		return Page{}, errors.New("fileread: the child gave no answer")
+	}
+	return *out.Page, nil
+}
+
+// inChild has a child answer a request, once there is a slot for it.
+func inChild(ctx context.Context, req request, data []byte) (answer, error) {
 	wait := time.NewTimer(waitTimeout)
 	defer wait.Stop()
 	select {
 	case slots <- struct{}{}:
 		defer func() { <-slots }()
 	case <-wait.C:
-		return Page{}, ErrBusy
+		return answer{}, ErrBusy
 	case <-ctx.Done():
-		return Page{}, ErrBusy
+		return answer{}, ErrBusy
 	}
 	var out answer
-	err := sandbox.Run(ctx, work, sandbox.Bounds{Timeout: readTimeout, Answer: maxAnswerBytes}, request{Name: name, Query: q}, data, &out)
+	err := sandbox.Run(ctx, work, sandbox.Bounds{Timeout: readTimeout, Answer: maxAnswerBytes}, req, data, &out)
 	switch {
 	case errors.Is(err, sandbox.ErrEnded):
-		return Page{}, ErrHeavy
+		return answer{}, ErrHeavy
 	case err != nil:
-		return Page{}, err
+		return answer{}, err
 	case out.Refused != nil:
-		return Page{}, out.Refused
-	case out.Page == nil:
-		return Page{}, errors.New("fileread: the child gave no answer")
+		return answer{}, out.Refused
 	}
-	return *out.Page, nil
+	return out, nil
 }

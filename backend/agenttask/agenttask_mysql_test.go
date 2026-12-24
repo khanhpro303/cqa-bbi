@@ -44,7 +44,7 @@ func mysqlFixture(t *testing.T) fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sql.Close() })
-	if err := gdb.AutoMigrate(&models.AgentTask{}, &models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.AgentTaskChat{}, &models.AgentTaskNotice{}, &models.AIAgent{},
+	if err := gdb.AutoMigrate(&models.AgentTask{}, &models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.AgentTaskFileReading{}, &models.AgentTaskChat{}, &models.AgentTaskNotice{}, &models.AIAgent{},
 		&models.AppSetting{}, &models.Tenant{}, &models.User{}, &models.UserTenant{}); err != nil {
 		t.Fatal(err)
 	}
@@ -481,7 +481,12 @@ func TestRunnerDrivesATreeMySQL(t *testing.T) {
 		t.Fatalf("helper tools = %s", helperTools)
 	}
 
-	// Retention drops the ended tree with its history and files.
+	// Retention drops the ended tree with its history, its files and what was
+	// read in them; a reading that comes later finds no file to stay with.
+	f.store.keepReading(ctx, files[0], 1, Seen{Text: "chép"})
+	if kept := f.store.readings(ctx, files[0]); kept[1].Text != "chép" {
+		t.Fatalf("readings = %v", kept)
+	}
 	old := time.Now().AddDate(0, 0, -400)
 	f.store.DB.Model(&models.AgentTask{}).Where("tenant_id = ?", f.tenant).Update("updated_at", old)
 	if err := f.store.Prune(ctx, agentsession.Policies{Default: agentsession.Policy{StepsDays: 7, RunsDays: 30}}, time.Now()); err != nil {
@@ -489,6 +494,10 @@ func TestRunnerDrivesATreeMySQL(t *testing.T) {
 	}
 	var left int64
 	f.store.DB.Model(&models.AgentTaskFile{}).Where("tenant_id = ?", f.tenant).Count(&left)
+	f.store.keepReading(ctx, files[0], 2, Seen{Text: "chép"})
+	if kept := f.store.readings(ctx, files[0]); len(kept) != 0 {
+		t.Errorf("readings of a pruned file = %v", kept)
+	}
 	if _, err := f.store.Get(ctx, f.tenant, root.ID); !errors.Is(err, ErrNotFound) || left != 0 {
 		t.Fatalf("pruned tree still there: %v files=%d", err, left)
 	}

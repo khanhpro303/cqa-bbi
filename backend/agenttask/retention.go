@@ -48,9 +48,11 @@ func (s Store) Prune(ctx context.Context, policies agentsession.Policies, now ti
 	return nil
 }
 
+// deleteTrees deletes files before what was read in them, so that a reading
+// kept at the same time (keepReading) goes too.
 func deleteTrees(tx *gorm.DB, tenant string, roots []string) error {
 	ids := tx.Model(&models.AgentTask{}).Select("id").Where("tenant_id = ? AND root_id IN ?", tenant, roots)
-	for _, model := range []any{&models.AgentTaskEvent{}, &models.AgentTaskFile{}} {
+	for _, model := range []any{&models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.AgentTaskFileReading{}} {
 		if err := tx.Where("tenant_id = ? AND task_id IN (?)", tenant, ids).Delete(model).Error; err != nil {
 			return err
 		}

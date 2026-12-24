@@ -3,7 +3,7 @@ import type { AgentTask } from './types'
 
 // Files that go with a task for a personal assistant. The server checks the
 // same limits (backend agenttask.CheckGivenFiles), and reads each file once.
-export const ATTACH_EXTENSIONS = ['.pdf', '.docx', '.xlsx', '.csv', '.txt', '.md']
+export const ATTACH_EXTENSIONS = ['.pdf', '.docx', '.xlsx', '.csv', '.txt', '.md', '.jpg', '.jpeg', '.png', '.webp']
 export const ATTACH_MAX_FILES = 5
 export const ATTACH_MAX_BYTES = 5 * 1024 * 1024
 export const ATTACH_MAX_TOTAL_BYTES = 11 * 1024 * 1024
@@ -48,7 +48,7 @@ const ERRORS: Record<string, string> = {
   agent_task_files_refused: 'at_err_files_agent',
   agent_task_files_too_large: 'at_file_err_count',
 }
-const FILE_REASONS = ['type', 'size', 'count', 'no_text', 'encoding', 'locked', 'broken', 'heavy']
+const FILE_REASONS = ['type', 'size', 'count', 'no_text', 'encoding', 'locked', 'broken', 'heavy', 'picture_heavy']
 
 // giveTaskError says why a task was not given, as an i18n key and its values.
 export function giveTaskError(err: unknown): [key: string, values: Record<string, string>] {
