@@ -150,7 +150,7 @@ describe('Drive knowledge tab', () => {
     expect(vm.working).toBe(false)
     for (const [reader, note] of [['', ''], [null, ''], ['customer', ''], ['staff', 'kd_reader_tags_only'], ['member:u1', 'kd_reader_google'], ['member:u2', 'kd_reader_unlinked']]) {
       vm.reader = reader
-      expect(vm.readerNote).toBe(note)
+      expect(vm.noteOf(reader)).toBe(note)
     }
     await flushPromises()
     expect(mocks.get).toHaveBeenLastCalledWith(`${base}/files`, { params: { page: 1, state: '', q: '', reader: 'member', user_id: 'u2' } })
@@ -164,5 +164,55 @@ describe('Drive knowledge tab', () => {
     await flushPromises()
     expect(vm.files).toEqual([])
     expect(wrapper.text()).toContain('kd_load_failed')
+  })
+
+  it('tries a search as one person and hides what the admin may not read', async () => {
+    const { wrapper, vm } = await mountDrive()
+    const passage = { file_id: 'f1', name: 'Giá.md', path: 'Areas/Giá.md', url: 'https://drive.google.com/file/d/f1/view', heading: 'LS2', content: 'Giá nhập 1 triệu', score: 0.91234, by_words: false }
+    const closed = [{ file_id: 'f2', name: 'Lương.md', url: 'https://drive.google.com/file/d/f2/view' }]
+    mocks.post.mockResolvedValue({ data: { passages: [passage, { ...passage, file_id: 'f3', score: 0, by_words: true }], closed, problem: 'embedding_failed' } })
+    await vm.trySearch()
+    expect(mocks.post).not.toHaveBeenCalled()
+    vm.question = ' giá nhập '
+    vm.asker = 'member:u1'
+    await flushPromises()
+    await vm.trySearch()
+    expect(mocks.post).toHaveBeenLastCalledWith(`${base}/search`, { query: 'giá nhập', reader: 'member', user_id: 'u1' })
+    const shown = wrapper.findAll('[data-testid="kd-try-passage"]').map((p) => p.text())
+    expect(shown[0]).toContain('Giá nhập 1 triệu')
+    expect(shown[0]).toContain('0.912')
+    expect(shown[1]).toContain('kd_try_by_words')
+    expect(shown[1]).not.toContain('kb_score')
+    expect(wrapper.find('[data-testid="kd-try-closed"]').text()).toContain('Lương.md')
+    expect(wrapper.find('[data-testid="kd-try-problem"]').text()).toBe('kd_try_embedding_failed')
+    // The answer keeps the question it belongs to while a new one is typed.
+    vm.question = 'khác'
+    await flushPromises()
+    expect(vm.answer).toMatchObject({ question: 'giá nhập', asker: 'Lan (lan@bbi.vn)' })
+    for (const problem of ['embedding_failed', 'vector_store_failed', 'vector_store_off']) expect(vi_).toHaveProperty(`kd_try_${problem}`)
+
+    // A finished sync, changed rights, or another person: the results go away,
+    // also late ones.
+    vm.data = { ...overview, running: true }
+    await vm.load()
+    expect(vm.answer).toBeNull()
+    await vm.trySearch()
+    expect(vm.answer).not.toBeNull()
+    await vm.saveGuard(true)
+    expect(vm.answer).toBeNull()
+    let answer: (value: unknown) => void = () => {}
+    mocks.post.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    const late = vm.trySearch()
+    vm.asker = 'customer'
+    await flushPromises()
+    answer({ data: { passages: [passage], closed: [], problem: '' } })
+    await late
+    expect(vm.answer).toBeNull()
+    expect(vm.trying).toBe(false)
+
+    mocks.post.mockRejectedValue(new Error('down'))
+    await vm.trySearch()
+    await flushPromises()
+    expect(wrapper.text()).toContain('kd_try_failed')
   })
 })
