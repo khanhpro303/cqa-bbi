@@ -1,3 +1,5 @@
+import gzip
+import os
 import re
 from pathlib import Path
 import subprocess
@@ -128,6 +130,33 @@ df() {
         self.assertLess(load, cap)
         self.assertLess(cap, backup)
         self.assertLess(backup, rollout)
+
+    def test_binlogs_are_purged_only_up_to_the_newest_verified_backup(self):
+        start = self.workflow.index("for backup in $(ls -d /home/karien/cqa-backups/")
+        end = self.workflow.index("set -- $(df -B1 /home/karien ", start)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for run_id, healthy, intact in [("9", True, True), ("10", True, True), ("12", True, False), ("13", False, True)]:
+                backup = root / run_id
+                backup.mkdir()
+                dump = gzip.compress(b"dump" * 50)
+                (backup / "database.sql.gz").write_bytes(dump if intact else dump[:-9])
+                (backup / "previous-commit").write_text("commit")
+                os.utime(backup / "previous-commit", (int(run_id) * 100,) * 2)
+                if healthy:
+                    (backup / "health.json").write_text("{}")
+            purge = self.workflow[start:end].replace("/home/karien/cqa-backups", directory)
+            field = directory.count("/") + 2
+            purge = purge.replace("-k5,5nr", f"-k{field},{field}nr")
+            result = subprocess.run(
+                ["bash", "-euc", 'docker() { echo "$@"; }\n' + purge], capture_output=True, text=True,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # stdout carries the staging path back to the workflow.
+        self.assertEqual(result.stdout, "")
+        self.assertIn("exec cqa-db ", result.stderr)
+        self.assertIn("PURGE BINARY LOGS BEFORE", result.stderr)
+        self.assertEqual(result.stderr.split()[-1], "1000")
 
     def test_ram_capacity_rechecks_transient_shortage_at_the_same_threshold(self):
         start = self.rollout.index("check_memory_capacity()")
