@@ -292,6 +292,11 @@ func sendPrivateOrdersPrompt(ctx context.Context, tenantID string, permCtx *engi
 // names cannot be looked up (cache miss), via renderDebtCustomerPickText.
 func sendOrdersCustomerPickPrompt(ctx context.Context, tenantID string, permCtx *engine.GroupPermissionContext, codes []string) error {
 	text := renderDebtCustomerPickText(debtCustomerCandidates(tenantID, codes))
+	if permCtx.AgentTaskID != "" {
+		// "tất cả" means these customers only to a chat, which keeps the
+		// question; a task's next call would read every customer.
+		text = strings.Replace(text, ` (hoặc nhắn "tất cả")`, "", 1)
+	}
 	return sendPrivateOrdersPrompt(ctx, tenantID, permCtx, text)
 }
 

@@ -229,12 +229,16 @@ func (c *CloudifyClient) TestConnection() error {
 // restSearch performs GET /rest_api/private/<endpoint> with the session cookie.
 // It retries once if the session has expired (401/403).
 func (c *CloudifyClient) restSearch(endpoint string, params map[string]string) ([]map[string]interface{}, error) {
-	session, err := c.getSession()
+	return c.restSearchContext(context.Background(), endpoint, params)
+}
+
+func (c *CloudifyClient) restSearchContext(ctx context.Context, endpoint string, params map[string]string) ([]map[string]interface{}, error) {
+	session, err := c.getSessionContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get session: %w", err)
 	}
 
-	data, statusCode, err := c.doRESTGet(endpoint, params, session)
+	data, statusCode, err := c.doRESTGet(ctx, endpoint, params, session)
 	if err != nil {
 		return nil, err
 	}
@@ -242,11 +246,11 @@ func (c *CloudifyClient) restSearch(endpoint string, params map[string]string) (
 	// Session expired → invalidate cache and retry once
 	if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
 		c.InvalidateSession()
-		session, err = c.getSession()
+		session, err = c.getSessionContext(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("re-authenticate after session expiry: %w", err)
 		}
-		data, _, err = c.doRESTGet(endpoint, params, session)
+		data, _, err = c.doRESTGet(ctx, endpoint, params, session)
 		if err != nil {
 			return nil, err
 		}
@@ -255,11 +259,11 @@ func (c *CloudifyClient) restSearch(endpoint string, params map[string]string) (
 	return data, nil
 }
 
-func (c *CloudifyClient) doRESTGet(endpoint string, params map[string]string, session string) ([]map[string]interface{}, int, error) {
+func (c *CloudifyClient) doRESTGet(ctx context.Context, endpoint string, params map[string]string, session string) ([]map[string]interface{}, int, error) {
 	baseURL := c.getDataBaseURL()
 	apiURL := fmt.Sprintf("%s/rest_api/private/%s", baseURL, endpoint)
 
-	req, err := http.NewRequest("GET", apiURL, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
 	if err != nil {
 		return nil, 0, fmt.Errorf("create request: %w", err)
 	}
@@ -368,7 +372,12 @@ func (c *CloudifyClient) SearchSaleDocuments(partnerID, search string, limit int
 
 // SearchPartners queries /rest_api/private/partner/search
 func (c *CloudifyClient) SearchPartners(search string, limit int) ([]map[string]interface{}, error) {
-	return c.restSearch("partner/search", map[string]string{
+	return c.SearchPartnersContext(context.Background(), search, limit)
+}
+
+// SearchPartnersContext is SearchPartners under the caller's deadline.
+func (c *CloudifyClient) SearchPartnersContext(ctx context.Context, search string, limit int) ([]map[string]interface{}, error) {
+	return c.restSearchContext(ctx, "partner/search", map[string]string{
 		"keyword": search,
 		"limit":   fmt.Sprintf("%d", limit),
 	})

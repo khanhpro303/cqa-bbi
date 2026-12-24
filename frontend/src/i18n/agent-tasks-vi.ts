@@ -13,6 +13,7 @@ export default {
   at_no_agents: 'Chưa có agent nào nhận được việc giao. Cần agent đang bật, chạy native, phục vụ nhân viên (không phải bán hàng hay khách hàng).',
   at_load_failed: 'Không tải được danh sách việc.',
   at_not_found: 'Không còn việc này.',
+  at_restricted: 'Việc này đã đọc đơn hàng, khách hàng hoặc công nợ mà tài khoản của bạn chưa được xem, nên kết quả, lịch sử và file được ẩn. Người giao việc, chủ tài khoản và người có đủ quyền vẫn xem được.',
   at_inbox: 'Agent đang chờ bạn ({n})',
   at_ask_question: 'Câu hỏi',
   at_ask_approval: 'Cần duyệt',

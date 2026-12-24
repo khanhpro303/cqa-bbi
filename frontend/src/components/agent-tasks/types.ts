@@ -44,6 +44,8 @@ export interface AgentTask {
   ended_at?: string
   /** The viewer may approve or reject the held action: the person who gave the tree, or the owner. */
   can_decide?: boolean
+  /** The tree read customers' data the viewer may not see: only the task as it was given is here. */
+  restricted?: boolean
 }
 
 export interface TaskEvent {

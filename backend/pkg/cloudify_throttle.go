@@ -27,6 +27,8 @@ import (
 //     CLOUDIFY_MAX_HEAVY_CONCURRENT whole-table pulls and reports are in
 //     flight at once. The two lanes are separate, so a catalogue pull or a
 //     slow report that takes minutes never holds up a chat turn's lookup;
+//   - reports nobody waits for in a chat (WithCloudifyBackground) run one at a
+//     time in a third lane, so they take no slot from the others;
 //   - when Cloudify explicitly answers busy (429/503), every caller of that
 //     host pauses (honouring Retry-After, exponential otherwise) before the
 //     next request. A slow or failed single request (502/504, timeouts) does
@@ -53,6 +55,8 @@ type cloudifyThrottle struct {
 	limiter *rate.Limiter
 	slots   chan struct{} // quick lane
 	heavy   chan struct{} // whole-table pulls and reports
+	// background is the lane of heavy requests under WithCloudifyBackground.
+	background chan struct{}
 
 	mu          sync.Mutex
 	pausedUntil map[string]time.Time // per host
@@ -83,6 +87,8 @@ func newCloudifyThrottle(rps float64, burst, concurrent, heavyConcurrent int) *c
 		slots:   make(chan struct{}, concurrent),
 		heavy:   make(chan struct{}, heavyConcurrent),
 		counts:  map[string]int{},
+
+		background: make(chan struct{}, 1),
 
 		pausedUntil: map[string]time.Time{},
 		strikes:     map[string]int{},
@@ -125,11 +131,29 @@ var cloudifyHeavyEndpoints = map[string]bool{
 	"chi_tiet_ban_hang/search":   true, // sales detail report
 }
 
-func (g *cloudifyThrottle) lane(heavy bool) chan struct{} {
-	if heavy {
+type cloudifyBackgroundKey struct{}
+
+// WithCloudifyBackground marks the Cloudify requests under ctx as work nobody
+// waits for in a chat: an agent's task that reads orders or debt.
+func WithCloudifyBackground(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cloudifyBackgroundKey{}, true)
+}
+
+// CloudifyBackground reports whether ctx carries WithCloudifyBackground.
+func CloudifyBackground(ctx context.Context) bool {
+	background, _ := ctx.Value(cloudifyBackgroundKey{}).(bool)
+	return background
+}
+
+func (g *cloudifyThrottle) lane(ctx context.Context, heavy bool) chan struct{} {
+	switch {
+	case !heavy:
+		return g.slots
+	case CloudifyBackground(ctx):
+		return g.background
+	default:
 		return g.heavy
 	}
-	return g.slots
 }
 
 // cloudifyTransport is the RoundTripper every Cloudify http.Client uses.
@@ -166,12 +190,12 @@ func (g *cloudifyThrottle) acquire(ctx context.Context, host string, heavy bool)
 			}
 		}
 		select {
-		case g.lane(heavy) <- struct{}{}:
+		case g.lane(ctx, heavy) <- struct{}{}:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 		if err := g.limiter.Wait(ctx); err != nil {
-			g.release(heavy)
+			g.release(ctx, heavy)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -183,14 +207,15 @@ func (g *cloudifyThrottle) acquire(ctx context.Context, host string, heavy bool)
 		if !paused && ctx.Err() == nil {
 			return nil
 		}
-		g.release(heavy)
+		g.release(ctx, heavy)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 	}
 }
 
-func (g *cloudifyThrottle) release(heavy bool) { <-g.lane(heavy) }
+// release frees the slot acquire took under the same ctx.
+func (g *cloudifyThrottle) release(ctx context.Context, heavy bool) { <-g.lane(ctx, heavy) }
 
 // busy records an overload answer and pauses every caller.
 func (g *cloudifyThrottle) busy(host string, retryAfter time.Duration) time.Duration {
@@ -332,7 +357,7 @@ func (t *cloudifyRoundTripper) RoundTrip(req *http.Request) (*http.Response, err
 	host := req.URL.Host
 	endpoint := cloudifyEndpointName(req.URL.Path)
 	heavy := cloudifyHeavyEndpoints[endpoint]
-	release := func() { t.gate.release(heavy) }
+	release := func() { t.gate.release(ctx, heavy) }
 	canRetry := cloudifyIsRead(req) && (req.Body == nil || req.Body == http.NoBody || req.GetBody != nil)
 	current := req
 	for attempt := 0; ; attempt++ {

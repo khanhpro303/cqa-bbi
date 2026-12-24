@@ -311,8 +311,11 @@ const botTurnCostLabel = "Bot trả lời khách (và dữ liệu cũ)"
 // aiTaskCostLabel names a task the way the Model tác vụ tab does, else the
 // AI Engine prompt title, else the key itself.
 func aiTaskCostLabel(task string) string {
-	if task == "" {
+	switch task {
+	case "":
 		return botTurnCostLabel
+	case agentTaskCostTask:
+		return "Việc giao cho agent"
 	}
 	for _, option := range engine.AITaskModelOptions() {
 		if option.Key == task {

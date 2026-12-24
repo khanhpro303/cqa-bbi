@@ -195,6 +195,23 @@ describe('AgentTaskAnswer', () => {
   })
 })
 
+describe('AgentTaskDetail', () => {
+  it('says why a tree with data the viewer may not see is empty', async () => {
+    routes({ '/tenants/tenant-1/agent-tasks/root': { root_id: 'root', tasks: [task({ status: 'succeeded', restricted: true })], events: [], files: [] } })
+    const wrapper = mount(AgentTaskDetail, { props: { tenantId: 'tenant-1', taskId: 'root', canEdit: true }, global, shallow: true })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="task-restricted"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('at_history')
+
+    routes()
+    await wrapper.setProps({ taskId: 'root', tenantId: 'tenant-1' })
+    await (wrapper.vm as any).load()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="task-restricted"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('at_history')
+  })
+})
+
 describe('AgentTaskCreateDialog', () => {
   it('gives a task to the chosen agent', async () => {
     mocks.post.mockResolvedValue({ data: { task: task({ status: 'queued' }) } })

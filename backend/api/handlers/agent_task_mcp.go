@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
 
 	"github.com/gin-gonic/gin"
@@ -91,4 +92,61 @@ func handleAgentTaskMCPTool(ctx context.Context, tenantID string, permission *en
 	}
 	res := box.Call(ctx, agenttask.Caller{TenantID: tenantID, TaskID: permission.AgentTaskID, AgentKey: permission.AgentKey}, name, args)
 	return erpMCPResult([]byte(res.Text), res.IsError)
+}
+
+// errTaskNoChat: a task run has no chat, so nothing is sent for it.
+var errTaskNoChat = errors.New("agent task: there is no chat to ask in")
+
+// taskQuestion holds what an ERP read of a task run would have asked in the
+// chat (which customer, the line or one SKU, which days). The agent reads it
+// as the tool's answer and calls again with what was missing.
+type taskQuestion struct{ asked string }
+
+type taskQuestionKey struct{}
+
+// withTaskQuestion collects the questions of the reads made under ctx for a
+// task run; for any other turn it returns ctx as it is, and nil.
+func withTaskQuestion(ctx context.Context, p *engine.GroupPermissionContext) (context.Context, *taskQuestion) {
+	if p == nil || p.AgentTaskID == "" {
+		return ctx, nil
+	}
+	q := &taskQuestion{}
+	return context.WithValue(ctx, taskQuestionKey{}, q), q
+}
+
+func noteTaskQuestion(ctx context.Context, text string) {
+	if q, ok := ctx.Value(taskQuestionKey{}).(*taskQuestion); ok {
+		q.asked = text
+	}
+}
+
+func (q *taskQuestion) text() string {
+	if q == nil {
+		return ""
+	}
+	return q.asked
+}
+
+// taskQuestionNext says how the agent answers a tool's question itself.
+func taskQuestionNext(p *engine.GroupPermissionContext, tool string) string {
+	switch tool {
+	case "inventory_by_sku":
+		next := "Dòng này có nhiều biến thể. Gọi lại với sku, hoặc với search là tên dòng, exact_web_name=true kèm color, size hoặc brand."
+		if p.ToolAllowed("inventory_by_line") {
+			next += " Cần tồn cả dòng: gọi inventory_by_line với line_name là tên dòng chính xác."
+		}
+		return next
+	case agents.ToolLookupOrder:
+		return engine.OrderLookupTaskCalls
+	}
+	return "Gọi lại công cụ với đủ thông tin."
+}
+
+func taskQuestionResult(p *engine.GroupPermissionContext, tool, question string) gin.H {
+	body, _ := json.Marshal(gin.H{
+		"error": "more_detail_needed", "question": question,
+		"message": "Việc được giao không có cuộc chat nên câu hỏi này chưa gửi cho ai. " + taskQuestionNext(p, tool) +
+			" Thiếu thông tin mà không tự tra được thì hỏi người giao việc.",
+	})
+	return erpMCPResult(body, true)
 }
