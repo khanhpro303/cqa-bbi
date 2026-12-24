@@ -22,12 +22,12 @@ class RetainDeployBackupsTest(unittest.TestCase):
         (directory / "health.json").write_text(json.dumps({"status": "ok"}))
         return directory
 
-    def test_retains_four_with_numeric_order_and_is_idempotent(self):
+    def test_retains_two_with_numeric_order_and_is_idempotent(self):
         for run_id in range(8, 13):
             self.generation(run_id)
-        self.assertEqual(retain_backups(self.root, "12"), ["8"])
+        self.assertEqual(retain_backups(self.root, "12"), ["8", "9", "10"])
         self.assertEqual(retain_backups(self.root, "12"), [])
-        self.assertEqual({p.name for p in self.root.iterdir()}, {str(i) for i in range(9, 13)})
+        self.assertEqual({p.name for p in self.root.iterdir()}, {str(i) for i in range(11, 13)})
 
     def test_keeps_messenger_restore_points_and_unknown_layouts(self):
         (self.root / "messenger-shadow-20261106").mkdir()
@@ -41,7 +41,7 @@ class RetainDeployBackupsTest(unittest.TestCase):
         (self.root / "8" / "deployment-verified").write_text("COMPLETED 2026-11-19T00:00:00Z\n")
         (self.root / "8" / "restore-verified").touch()
 
-        self.assertEqual(retain_backups(self.root, "8"), ["4"])
+        self.assertEqual(retain_backups(self.root, "8"), ["4", "5", "6"])
         for name in ("1", "2", "3", "8", "messenger-shadow-20261106"):
             self.assertTrue((self.root / name).is_dir())
 
@@ -58,7 +58,7 @@ class RetainDeployBackupsTest(unittest.TestCase):
         for run_id in range(5, 10):
             self.generation(run_id)
         (self.root / "99").symlink_to(self.root / "9", target_is_directory=True)
-        self.assertEqual(retain_backups(self.root, "9"), ["5"])
+        self.assertEqual(retain_backups(self.root, "9"), ["5", "6", "7"])
         for path in (symlink, linked, incomplete):
             self.assertTrue(path.is_dir())
         self.assertTrue((self.root / "99").is_symlink())
@@ -79,7 +79,7 @@ class RetainDeployBackupsTest(unittest.TestCase):
     def test_keeps_old_backup_when_any_recent_archive_is_damaged(self):
         for run_id in range(1, 6):
             self.generation(run_id)
-        archive = self.root / "2" / "database.sql.gz"
+        archive = self.root / "4" / "database.sql.gz"
         archive.write_bytes(archive.read_bytes()[:-2])
         with self.assertRaises(EOFError):
             retain_backups(self.root, "5")
