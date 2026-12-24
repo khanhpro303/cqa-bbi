@@ -494,8 +494,20 @@ func TestAssistantsInChatFollowDataRightsMySQL(t *testing.T) {
 		t.Errorf("with the right the question is missing: %s", got)
 	}
 	f.ok(t, "user-2", "m3", agents.ToolMyAssistants, map[string]any{"task_id": id})
+	// A part an assistant named after what it read.
+	part, err := AgentTaskStore().Get(t.Context(), f.tenant, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	part.ID, part.ParentID, part.Title, part.DataPermissions, part.CreatedAt = pkg.NewUUID(), id, "Nhắc Khách ABC trả nợ", "", part.CreatedAt.Add(time.Second)
+	if err := db.DB.Create(&part).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); !strings.Contains(got, part.Title) {
+		t.Errorf("with the right the part's name is missing: %s", got)
+	}
 	f.member(t, "user-2", personalGrant)
-	if got := read(); strings.Contains(got, "Khách ABC") || !strings.Contains(got, id) {
+	if got := read(); strings.Contains(got, "Khách ABC") || !strings.Contains(got, id) || !strings.Contains(got, part.ID) {
 		t.Errorf("without the right the chat reads %s", got)
 	}
 	f.refused(t, "user-2", "m3", agents.ToolMyAssistants, map[string]any{"task_id": id}, "data_restricted")
