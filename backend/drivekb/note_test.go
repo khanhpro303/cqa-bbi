@@ -44,6 +44,13 @@ func TestParseNoteDropsHiddenText(t *testing.T) {
 	}
 }
 
+func TestNotesUseOneSpelling(t *testing.T) {
+	n := parseNote([]byte("Pho\u0302\u0301i ha\u0300ng"))
+	if n.Body != "Phối hàng" || noteTitle(n, "Xua\u0302\u0301t kho.md") != "Xuất kho" {
+		t.Fatalf("body = %+q, title = %+q", n.Body, noteTitle(n, "Xua\u0302\u0301t kho.md"))
+	}
+}
+
 func TestSplitPassagesFollowsHeadings(t *testing.T) {
 	long := strings.Repeat("Quy định kho vận chi tiết. ", 120)
 	body := "Mở đầu\n\n# Kho\n\n## Nhập\nNhập hàng\n\n```\n# không phải tiêu đề\n```\n\n## Xuất\n" + long + "\n\n# Khác\nHết"
