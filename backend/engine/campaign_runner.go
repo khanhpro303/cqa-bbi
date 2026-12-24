@@ -253,7 +253,7 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 // gorm.ErrRecordNotFound when the campaign was deleted meanwhile, for example
 // during a send; the shared lock makes a delete in progress finish first.
 func createCampaignRow(database *gorm.DB, campaignID string, row any) error {
-	return database.Transaction(func(tx *gorm.DB) error {
+	return db.TransactionRetryingDeadlock(database, func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("id").
 			Where("id = ?", campaignID).Take(&models.Campaign{}).Error; err != nil {
 			return err

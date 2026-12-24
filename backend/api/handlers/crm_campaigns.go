@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
@@ -236,7 +235,6 @@ func UpdateCampaign(c *gin.Context) {
 		}
 	}
 
-	previousImages := campaign.Images()
 	campaign.Name = body.Name
 	campaign.Description = body.Description
 	campaign.ChannelID = body.ChannelID
@@ -300,7 +298,6 @@ func UpdateCampaign(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_update_campaign"})
 		return
 	}
-	removeUnusedCampaignImages(tenantID, previousImages)
 	reloadCampaignScheduler()
 
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "campaign.update", "campaign", campaign.ID,
@@ -332,7 +329,7 @@ func DeleteCampaign(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_delete_campaign"})
 		return
 	}
-	removeUnusedCampaignImages(tenantID, campaign.Images())
+	removeCampaignImages(tenantID, campaign.Images())
 	reloadCampaignScheduler()
 
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "campaign.delete", "campaign", id,
@@ -345,33 +342,27 @@ func DeleteCampaign(c *gin.Context) {
 // its delivery or segment before it checks the campaign, so MySQL can pick this
 // transaction to break a deadlock; it is then run again.
 func deleteCampaignRows(tenantID, id string) error {
-	for attempt := 1; ; attempt++ {
-		err := db.DB.Transaction(func(tx *gorm.DB) error {
-			// Wait for a follow-up being queued, then stop any new one.
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
-				Where("id = ? AND tenant_id = ?", id, tenantID).Take(&models.Campaign{}).Error; err != nil {
-				return err
-			}
-			if err := tx.Where("campaign_id = ?", id).Delete(&models.CampaignSegment{}).Error; err != nil {
-				return err
-			}
-			// Deliveries go before runs: a send that is finishing updates its
-			// delivery first and logs a run only if that row still exists.
-			for _, rows := range []any{
-				&models.CampaignOfferDelivery{}, &models.CampaignDebtDelivery{}, &models.CampaignFollowUpDelivery{},
-				&models.CampaignFollowUpEvent{}, &models.CampaignRun{},
-			} {
-				if err := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(rows).Error; err != nil {
-					return err
-				}
-			}
-			return tx.Where("id = ? AND tenant_id = ?", id, tenantID).Delete(&models.Campaign{}).Error
-		})
-		var failure *mysql.MySQLError
-		if attempt == 3 || !errors.As(err, &failure) || failure.Number != 1213 {
+	return db.TransactionRetryingDeadlock(db.DB, func(tx *gorm.DB) error {
+		// Wait for a follow-up being queued, then stop any new one.
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+			Where("id = ? AND tenant_id = ?", id, tenantID).Take(&models.Campaign{}).Error; err != nil {
 			return err
 		}
-	}
+		if err := tx.Where("campaign_id = ?", id).Delete(&models.CampaignSegment{}).Error; err != nil {
+			return err
+		}
+		// Deliveries go before runs: a send that is finishing updates its
+		// delivery first and logs a run only if that row still exists.
+		for _, rows := range []any{
+			&models.CampaignOfferDelivery{}, &models.CampaignDebtDelivery{}, &models.CampaignFollowUpDelivery{},
+			&models.CampaignFollowUpEvent{}, &models.CampaignRun{},
+		} {
+			if err := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(rows).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Where("id = ? AND tenant_id = ?", id, tenantID).Delete(&models.Campaign{}).Error
+	})
 }
 
 // SetCampaignStatus toggles draft/active/paused/done.
@@ -582,17 +573,17 @@ func saveCampaignImage(fh *multipart.FileHeader, destDir, tenantID, ext string) 
 	return fmt.Sprintf("%s/%s/%s", tenantID, campaignImageSubdir, name), nil
 }
 
-// removeUnusedCampaignImages deletes the uploaded files that a campaign no
-// longer shows. A path comes from the form, so only the tenant's own campaign
-// images qualify, and one that another campaign still uses stays.
-func removeUnusedCampaignImages(tenantID string, paths []string) {
+// removeCampaignImages deletes the uploaded files of a deleted campaign. A path
+// comes from the form, so only the tenant's own campaign images qualify, and
+// one that another campaign still uses stays.
+func removeCampaignImages(tenantID string, paths []string) {
 	if len(paths) == 0 {
 		return
 	}
 	var campaigns []models.Campaign
 	if err := db.DB.Select("id", "message_images", "message_image_name").
 		Where("tenant_id = ?", tenantID).Find(&campaigns).Error; err != nil {
-		log.Printf("[campaign] keep old images of tenant %s: %v", tenantID, err)
+		log.Printf("[campaign] keep deleted campaign's images of tenant %s: %v", tenantID, err)
 		return
 	}
 	used := map[string]bool{}

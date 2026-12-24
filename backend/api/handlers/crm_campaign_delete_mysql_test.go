@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -61,14 +60,13 @@ func campaignTestImageExists(rel string) bool {
 	return err == nil
 }
 
-func callCampaignHandler(handler gin.HandlerFunc, method, id string, body any) int {
-	payload, _ := json.Marshal(body)
+func deleteTestCampaign(id string) int {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(method, "/", strings.NewReader(string(payload)))
+	c.Request = httptest.NewRequest(http.MethodDelete, "/", nil)
 	c.Params = gin.Params{{Key: "id", Value: id}}
 	c.Set("tenant_id", campaignCleanupTenant)
-	handler(c)
+	DeleteCampaign(c)
 	return recorder.Code
 }
 
@@ -99,7 +97,7 @@ func TestDeleteCampaignDuringBroadcastMySQL(t *testing.T) {
 	engine.RegisterCampaignOfferPersonalSender(func(context.Context, engine.CampaignOfferNotice) (engine.CampaignOfferPersonalResult, error) {
 		sends++
 		if sends == 2 {
-			if code := callCampaignHandler(DeleteCampaign, http.MethodDelete, campaign.ID, nil); code != http.StatusOK {
+			if code := deleteTestCampaign(campaign.ID); code != http.StatusOK {
 				t.Errorf("delete status=%d", code)
 			}
 		}
@@ -119,17 +117,17 @@ func TestDeleteCampaignDuringBroadcastMySQL(t *testing.T) {
 	}
 }
 
-// Uploaded images go with the campaign, or with the edit that drops them.
-func TestCampaignImagesAreRemovedMySQL(t *testing.T) {
+// Uploaded images go with the last campaign that uses them.
+func TestDeleteCampaignRemovesImagesMySQL(t *testing.T) {
 	database := campaignCleanupDatabase(t)
-	kept, dropped, shared := storeCampaignTestImage(t, campaignCleanupTenant), storeCampaignTestImage(t, campaignCleanupTenant), storeCampaignTestImage(t, campaignCleanupTenant)
+	own, shared := storeCampaignTestImage(t, campaignCleanupTenant), storeCampaignTestImage(t, campaignCleanupTenant)
 	foreign := storeCampaignTestImage(t, "other-tenant")
 	outside := campaignCleanupTenant + "/campaigns/../document.jpg"
 	if err := os.WriteFile(filepath.Join(campaignOfferImageRoot, outside), []byte("document"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, campaign := range []models.Campaign{
-		{ID: "one", TenantID: campaignCleanupTenant, Name: "One", Status: "draft", ChannelID: "zalo", MessageImages: models.JSONStringSlice{kept, dropped, shared, foreign, outside}},
+		{ID: "one", TenantID: campaignCleanupTenant, Name: "One", Status: "draft", ChannelID: "zalo", MessageImages: models.JSONStringSlice{own, shared, foreign, outside}},
 		{ID: "two", TenantID: campaignCleanupTenant, Name: "Two", Status: "draft", ChannelID: "zalo", MessageImages: models.JSONStringSlice{shared}},
 	} {
 		if err := database.Create(&campaign).Error; err != nil {
@@ -138,23 +136,18 @@ func TestCampaignImagesAreRemovedMySQL(t *testing.T) {
 	}
 	expect := func(step string, want ...string) {
 		t.Helper()
-		for _, image := range []string{kept, dropped, shared, foreign, outside} {
+		for _, image := range []string{own, shared, foreign, outside} {
 			if got := campaignTestImageExists(image); got != slices.Contains(want, image) {
 				t.Errorf("%s: %s exists = %t", step, image, got)
 			}
 		}
 	}
 
-	form := map[string]any{"name": "One", "channelId": "zalo", "message": map[string]any{"text": "Chào", "images": []string{kept, shared, foreign, outside}}}
-	if code := callCampaignHandler(UpdateCampaign, http.MethodPut, "one", form); code != http.StatusOK {
-		t.Fatalf("update status=%d", code)
-	}
-	expect("after the edit", kept, shared, foreign, outside)
-	if code := callCampaignHandler(DeleteCampaign, http.MethodDelete, "one", nil); code != http.StatusOK {
+	if code := deleteTestCampaign("one"); code != http.StatusOK {
 		t.Fatalf("delete status=%d", code)
 	}
 	expect("after deleting the first campaign", shared, foreign, outside)
-	if code := callCampaignHandler(DeleteCampaign, http.MethodDelete, "two", nil); code != http.StatusOK {
+	if code := deleteTestCampaign("two"); code != http.StatusOK {
 		t.Fatalf("delete status=%d", code)
 	}
 	expect("after deleting both", foreign, outside)
