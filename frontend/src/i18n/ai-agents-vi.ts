@@ -252,7 +252,7 @@ export default {
   ag_tool_help_forget_memory: 'Khi nhân viên bảo quên hoặc điều đã dạy không còn đúng, bot bỏ ghi nhớ đó. Tự có trong chat riêng với nhân viên đã xác minh.',
   ag_tool_help_my_assistants: 'Bot đọc đội trợ lý riêng của chính người nhắn: tên, việc đang làm, câu đang hỏi và kết quả. Tự có trong chat riêng với người có quyền Trợ lý cá nhân.',
   ag_tool_help_save_my_assistant: 'Người nhắn nhờ bot tạo trợ lý riêng hoặc sửa lời hướng dẫn, công cụ, model, chi phí. Kiểm tra và giới hạn như trang Trợ lý của tôi. Tự có theo quyền Trợ lý cá nhân.',
-  ag_tool_help_my_assistant_work: 'Người nhắn giao việc cho trợ lý riêng, trả lời câu trợ lý hỏi hoặc dừng việc. Duyệt gửi email vẫn làm trên trang. Tự có theo quyền Trợ lý cá nhân.',
+  ag_tool_help_my_assistant_work: 'Người nhắn giao việc cho trợ lý riêng, kèm file họ vừa gửi trong chat, trả lời câu trợ lý hỏi hoặc dừng việc. Duyệt gửi email vẫn làm trên trang. Tự có theo quyền Trợ lý cá nhân.',
   ag_tool_help_app_read: 'Bot trả lời số liệu của các trang trong app như Chất lượng CSKH, CRM, Chiến dịch, Chi phí AI. Chỉ đọc, đúng những trang người nhắn được xem. Tự có trong chat riêng với nhân viên có tài khoản app.',
   ag_tool_help_complaint_record: 'Khi khách báo lỗi hoặc phàn nàn, bot ghi lại thành một vụ khiếu nại và báo nhân viên xử lý. Khách nhắc lại chuyện cũ thì bot gộp vào vụ cũ, không tạo vụ mới.',
   ag_tool_help_recommend_products: 'Gợi ý sản phẩm theo lịch sử nhập và giỏ hàng: hàng đến hạn nhập lại, hàng mua kèm, mẫu nâng cấp, mẫu mới hoặc tương tự. Mỗi gợi ý có lý do và có thể kèm số lượng.',

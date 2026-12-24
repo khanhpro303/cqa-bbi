@@ -1,0 +1,23 @@
+package workers
+
+import (
+	"context"
+	"log"
+
+	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/db/models"
+)
+
+// noteZaloOASentFiles remembers the files of a verified 1:1 message from
+// staffUser for their assistants (agents.NoteSentFiles). It never holds up
+// the reply.
+func noteZaloOASentFiles(ctx context.Context, payload ZaloWebhookPayload, channel models.Channel, staffUser, messageID string) {
+	files := zaloOAWorkAttachments(payload)
+	if len(files) == 0 {
+		return
+	}
+	if err := agents.NoteSentFiles(ctx, agents.PersonalChat{TenantID: channel.TenantID, ChannelID: channel.ID,
+		SenderID: payload.Sender.ID, UserID: staffUser}, messageID, files); err != nil {
+		log.Printf("[my-assistants] channel %s: remember sent files: %v", channel.ID, err)
+	}
+}

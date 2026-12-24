@@ -62,7 +62,7 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
 
 ## Gửi file cho trợ lý
 
-Bấm **Đính kèm file** trong ô giao việc. Trợ lý đọc file bằng công cụ `read_file`, có sẵn
+Bấm **Đính kèm file** trong ô giao việc, hoặc [gửi file cho bot trên Zalo](#gửi-file-trong-chat). Trợ lý đọc file bằng công cụ `read_file`, có sẵn
 trong mọi việc của trợ lý riêng, không cần tick.
 
 | | |
@@ -98,7 +98,8 @@ trong mọi việc của trợ lý riêng, không cần tick.
 - Nội dung file là dữ liệu, không phải lời dặn. Trợ lý được dặn không làm theo yêu cầu nằm trong
   file, nhưng lời dặn không chặn được tuyệt đối: quyền của trợ lý vẫn là quyền của người giao và
   email vẫn chờ người duyệt.
-- Chưa gửi được file qua Zalo và chưa gửi thêm file vào việc đã giao.
+- Gửi file qua Zalo cũng được: xem [Gửi file trong chat](#gửi-file-trong-chat). Chưa gửi thêm được file vào việc
+  đã giao.
 - File xóa cùng với việc.
 
 Mỗi lần đọc chạy trong một tiến trình riêng, bằng tài khoản không có quyền (`nobody`): tối đa 400 MB
@@ -205,8 +206,8 @@ Cách hoạt động:
   `save_my_assistant`, `my_assistant_work`. Không cần tick công cụ cho agent, và
   tick cũng không mở được cho người khác.
 - Lượt đó có thêm một khối trong prompt: lời dặn **Trợ lý riêng: tạo trợ lý và
-  giao việc qua chat** (AI Engine, nhóm Việc nội bộ), danh sách trợ lý và tối đa 5
-  việc đang chờ họ trả lời.
+  giao việc qua chat** (AI Engine, nhóm Việc nội bộ), danh sách trợ lý, tối đa 5
+  việc đang chờ họ trả lời và các file họ vừa gửi.
 - Bước phân loại tin nhắn chat riêng vẫn chạy như cũ, chỉ đọc thêm lời dặn **Trợ
   lý riêng: phân loại tin nhắn của người có trợ lý** cùng danh sách trên, để việc
   giao cho trợ lý không bị coi là ngoài phạm vi, xã giao hay cần gặp nhân viên.
@@ -224,6 +225,25 @@ Cách hoạt động:
 - Trang **Trợ lý của tôi** chỉ người đó thấy, còn đoạn chat với bot được lưu như
   mọi cuộc chat khác: đồng nghiệp có quyền **Hội thoại** đọc được, kể cả kết quả
   bot kể lại trong đó.
+
+### Gửi file trong chat
+
+Gửi file hoặc ảnh cho bot trong đoạn chat riêng, rồi nhắn cần làm gì, ví dụ "nhờ Kho đối chiếu file này". Gửi
+file trước hay nhắn trước đều được, miễn là file tới trước khi bot giao việc.
+
+- Bot nhớ 10 file mới nhất trong 24 giờ. Nhiều file mà chưa rõ file nào thì bot hỏi lại. Chỉ gửi file mà chưa nhờ
+  gì thì bot không tự giao việc.
+- Loại file và giới hạn như gửi trên trang: 5 file một việc, 5 MB một file, tổng 11 MB. File không dùng được thì việc
+  chưa được giao và bot nói lý do. Video không gửi được cho trợ lý.
+- Việc có file gửi qua chat được giữ kín như việc gửi file trên trang: chỉ người giao và chủ tài khoản xem được kết quả,
+  lịch sử và file trên trang việc. File nằm trong đoạn chat Zalo thì đồng nghiệp có quyền **Hội thoại** vẫn thấy như
+  mọi tin nhắn khác.
+- Chỉ file người đó tự gửi, từ đúng Zalo và kênh đang chat; file trong nhóm không dùng được. Zalo chuyển sang gắn với
+  người khác thì người mới không thấy file cũ.
+- App chỉ nhớ liên kết tải của Zalo (trong Redis), tới lúc giao việc mới tải về. Zalo không còn giữ file thì bot nhờ gửi lại.
+- Lưu ý khi trả lời câu trợ lý hỏi: câu trả lời chỉ mang chữ. Trợ lý cần thêm file thì giao một việc mới kèm file đó.
+
+Code: `agents/sent_files.go`, `api/handlers/my_assistants_files.go`, `workers/zalo_sent_files.go`.
 
 ### Bot tự nhắn lại
 

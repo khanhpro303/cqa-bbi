@@ -908,6 +908,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			dongNghiepStaffTurn = served
 		}
+		if verifiedInboxStaffUser != "" && resolvedGroup == nil {
+			noteZaloOASentFiles(ctx, payload, *matchedChannel, verifiedInboxStaffUser, inboxMessageID)
+		}
 
 		isCustomer := false
 		customerCode := ""

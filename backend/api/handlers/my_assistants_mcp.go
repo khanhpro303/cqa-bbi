@@ -80,11 +80,13 @@ func assistantMCPTools() []erpMCPTool {
 			InputSchema: gin.H{
 				"type": "object",
 				"properties": gin.H{
-					"action":     gin.H{"type": "string", "enum": []string{"give", "answer", "raise_budget", "reject", "stop"}},
-					"assistant":  text("give: tên trợ lý nhận việc."),
-					"title":      text("give: tên việc ngắn."),
-					"goal":       text("give: việc cần làm, đủ dữ kiện để làm mà không đọc đoạn chat này."),
-					"expected":   text("give: kết quả cần trả về (nội dung, dạng bảng hay file)."),
+					"action":    gin.H{"type": "string", "enum": []string{"give", "answer", "raise_budget", "reject", "stop"}},
+					"assistant": text("give: tên trợ lý nhận việc."),
+					"title":     text("give: tên việc ngắn."),
+					"goal":      text("give: việc cần làm, đủ dữ kiện để làm mà không đọc đoạn chat này."),
+					"expected":  text("give: kết quả cần trả về (nội dung, dạng bảng hay file)."),
+					"files": gin.H{"type": "array", "items": gin.H{"type": "string"}, "maxItems": agenttask.MaxGivenFiles,
+						"description": "give: file_id trong <file_vua_gui> của các file người đang chat gửi mà việc này cần. Trợ lý chỉ thấy file được truyền ở đây."},
 					"task_id":    text("Mã việc cần trả lời hoặc dừng."),
 					"text":       text("Câu trả lời của người dùng cho trợ lý."),
 					"budget_usd": gin.H{"type": "number", "description": "raise_budget: ngân sách mới của cả việc. give: trần chi phí riêng cho việc này, để trống thì theo trợ lý."},
@@ -159,7 +161,8 @@ func handleAssistantTool(ctx context.Context, tenantID, agentType string, p *eng
 	person, chatID, err := chatPerson(ctx, p)
 	var body any
 	if err == nil {
-		chat := assistantChat{person: person, turnID: p.Assistants.TurnID, id: chatID}
+		chat := assistantChat{person: person, turnID: p.Assistants.TurnID, id: chatID,
+			chat: agents.PersonalChat{TenantID: tenantID, ChannelID: p.ChannelID, SenderID: p.ZaloUserID, UserID: person.userID}}
 		switch name {
 		case agents.ToolMyAssistants:
 			body, err = chat.show(ctx, args)
@@ -194,6 +197,9 @@ func assistantToolError(tenantID string, err error) gin.H {
 	var refusal assistantRefusal
 	var invalid *agents.ValidationError
 	var tooMany errTooManyAssistants
+	if file := givenFileRefusal(err); file != nil {
+		err = *file
+	}
 	switch {
 	case errors.As(err, &refusal):
 		return gin.H{"error": refusal.code, "message": refusal.message}
@@ -232,7 +238,8 @@ type assistantChat struct {
 	// turnID names the message being answered.
 	turnID string
 	// id names the chat, which the person confirmed (models.AssistantChat).
-	id string
+	id   string
+	chat agents.PersonalChat
 }
 
 // hearsBack reports whether the bot can write to the person here first, to
@@ -594,12 +601,14 @@ func (a assistantChat) work(ctx context.Context, args map[string]json.RawMessage
 		TaskID    string  `json:"task_id"`
 		Text      string  `json:"text"`
 		BudgetUSD float64 `json:"budget_usd"`
+
+		Files []string `json:"files"`
 	}
 	if !decodeToolArgs(args, &in) {
 		return nil, errAssistantArguments
 	}
 	if in.Action == "give" {
-		return a.give(ctx, in.Assistant, agentTaskInput{Title: in.Title, Goal: in.Goal, Expected: in.Expected, BudgetUSD: in.BudgetUSD})
+		return a.give(ctx, in.Assistant, in.Files, agentTaskInput{Title: in.Title, Goal: in.Goal, Expected: in.Expected, BudgetUSD: in.BudgetUSD})
 	}
 	t, err := a.own(ctx, in.TaskID)
 	if err != nil {
@@ -643,8 +652,9 @@ func (a assistantChat) work(ctx context.Context, args map[string]json.RawMessage
 var assistantTaskNamespace = uuid.MustParse("6b0c5d0e-6a55-4f0e-9d0a-3f3d1c1b7a52")
 
 // give gives an assistant one task per message, however often the message is
-// processed or the tool called for it.
-func (a assistantChat) give(ctx context.Context, name string, in agentTaskInput) (gin.H, error) {
+// processed or the tool called for it. files are the IDs of what the person
+// sent here that goes along.
+func (a assistantChat) give(ctx context.Context, name string, files []string, in agentTaskInput) (gin.H, error) {
 	list, err := assistantsOf(ctx, a.person)
 	if err != nil {
 		return nil, err
@@ -655,6 +665,9 @@ func (a assistantChat) give(ctx context.Context, name string, in agentTaskInput)
 		return nil, err
 	}
 	in.AgentID = mate.ID
+	if in.files, err = a.sentFiles(ctx, files); err != nil {
+		return nil, err
+	}
 	in.once = uuid.NewSHA1(assistantTaskNamespace, []byte(strings.Join([]string{a.person.tenantID, a.person.userID, a.turnID, mate.ID}, "\x00"))).String()
 	hears, err := a.hearsBack(ctx)
 	if err == nil && hears {
@@ -675,5 +688,13 @@ func (a assistantChat) give(ctx context.Context, name string, in agentTaskInput)
 	if !hears {
 		notice = "Ở đoạn chat này bot không tự nhắn trước: người dùng hỏi lại khi muốn biết trợ lý hỏi gì hoặc đã xong chưa."
 	}
-	return gin.H{"task": a.taskLine(team, t, false), "page": a.page(t.ID), "notice": notice}, nil
+	out := gin.H{"task": a.taskLine(team, t, false), "page": a.page(t.ID), "notice": notice}
+	if len(in.files) > 0 {
+		names := make([]string, len(in.files))
+		for i, f := range in.files {
+			names[i] = f.Name
+		}
+		out["files"] = names
+	}
+	return out, nil
 }

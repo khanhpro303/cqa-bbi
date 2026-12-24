@@ -1,0 +1,95 @@
+package workers
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/pkg"
+)
+
+// The files a staff member sends the OA in their own chat are remembered for
+// their assistants, whatever becomes of the message; nobody else's are, nor
+// any that is not signed.
+func TestZaloOANotesSentFilesMySQL(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, previous := redis.NewClient(&redis.Options{Addr: addr}), db.RedisClient
+	db.RedisClient = client
+	t.Cleanup(func() { db.RedisClient = previous; _ = client.Close() })
+	f := newAssistantChat(t, models.Channel{ChannelType: "zalo_oa", AutoReplyEnabled: true})
+	t.Cleanup(func() {
+		for _, m := range []any{&models.Message{}, &models.Conversation{}} {
+			f.db.Where("tenant_id = ?", f.tenant).Delete(m)
+		}
+	})
+	const key = "12345678901234567890123456789012"
+	oa := strconv.FormatInt(time.Now().UnixNano(), 10) // no other test's OA
+	credentials, err := pkg.Encrypt([]byte(`{"app_id":"app","oa_id":"`+oa+`","access_token":"x"}`), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Model(&f.channel).Updates(models.Channel{ExternalID: oa, CredentialsEncrypted: credentials}).Error; err != nil {
+		t.Fatal(err)
+	}
+	transport := http.DefaultTransport
+	http.DefaultTransport = stockTestTransport(func(r *http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("no network in this test: %s", r.URL.Host)
+	})
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	cfg := &config.Config{EncryptionKey: key}
+	handle := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)
+	send := func(sender, event string, signed bool) {
+		t.Helper()
+		p := ZaloWebhookPayload{AppID: "app", OAID: oa, EventName: event, Timestamp: strconv.FormatInt(time.Now().UnixMilli(), 10), SignatureVerified: signed}
+		p.Sender.ID, p.Recipient.ID, p.Message.MsgID = sender, oa, pkg.NewUUID()
+		var file ZaloWebhookAttachment
+		file.Type, file.Payload.URL, file.Payload.Name, file.Payload.Type = "file", "https://file.zdn.vn/"+p.Message.MsgID, "gia "+event+".xlsx", "xlsx"
+		p.Message.Attachments = append(p.Message.Attachments, file)
+		task, err := NewZaloWebhookTask(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handle(t.Context(), task); err != nil {
+			t.Fatalf("%s from %s: %v", event, sender, err)
+		}
+	}
+	kept := func(sender, user string) (names []string) {
+		t.Helper()
+		chat := agents.PersonalChat{TenantID: f.tenant, ChannelID: f.channel.ID, SenderID: sender, UserID: user}
+		files, err := chat.SentFiles(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range files {
+			names = append(names, file.Name)
+		}
+		return names
+	}
+	send("10001", "user_send_file", false)
+	send("10001", "user_send_group_file", true)
+	if got := kept("10001", f.staff); len(got) != 0 {
+		t.Fatalf("an unsigned file or one from a group is kept: %v", got)
+	}
+	send("10001", "user_send_file", true)
+	send("10002", "user_send_file", true)
+	send("10003", "user_send_file", true)
+	if got := kept("10001", f.staff); !slices.Equal(got, []string{"gia user_send_file.xlsx"}) {
+		t.Errorf("kept %v", got)
+	}
+	if got := append(kept("10002", f.clerk), kept("10003", "")...); len(got) != 0 {
+		t.Errorf("kept for people without assistants: %v", got)
+	}
+}

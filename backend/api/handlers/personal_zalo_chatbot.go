@@ -258,6 +258,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 					log.Printf("[dong-nghiep] personal Zalo channel %s: keep sent files and tags: %v", req.ChannelID, err)
 				}
 			}
+			if !preflight {
+				notePersonalZaloSentFiles(ctx, req)
+			}
 		}
 		if req.SupportsInternbot && !preflight && req.DeliveryReceipt == "" {
 			// The gateway waits 55 seconds. Keep the normal AI budget and leave

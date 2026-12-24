@@ -252,7 +252,7 @@ export default {
   ag_tool_help_forget_memory: 'When staff say to forget something, or it is no longer true, the bot drops that memory. Granted automatically in a verified staff member’s private chat.',
   ag_tool_help_my_assistants: 'The bot reads the sender’s own assistants: names, current work, open questions and results. Granted automatically in the private chat of people with the Personal assistants right.',
   ag_tool_help_save_my_assistant: 'The sender has the bot create a personal assistant or change its instructions, tools, model or budget, with the checks and limits of the My assistants page.',
-  ag_tool_help_my_assistant_work: 'The sender gives work to a personal assistant, answers its question or stops it. Emails are still approved on the page.',
+  ag_tool_help_my_assistant_work: 'The sender gives work to a personal assistant, along with files they just sent in the chat, answers its question or stops it. Emails are still approved on the page.',
   ag_tool_help_app_read: 'The bot answers with the numbers of the app’s pages, such as Service quality, CRM, Campaigns and AI cost. It only reads, and only pages the sender may open. Granted automatically in the private chat of staff with an app account.',
   ag_tool_help_complaint_record: 'When a customer reports a problem or complains, the bot records it as a complaint case and tells staff. If the customer brings up the same issue again, the bot adds it to the existing case instead of opening a new one.',
   ag_tool_help_recommend_products: 'Suggests products from purchase history and the cart: items due for reorder, bought together, upgrades, new lines, or similar models. Includes reasons and suggested quantities when available.',
