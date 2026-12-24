@@ -1,9 +1,11 @@
 package agenttask
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -482,10 +484,16 @@ func TestRunnerDrivesATreeMySQL(t *testing.T) {
 	}
 
 	// Retention drops the ended tree with its history, its files and what was
-	// read in them; a reading that comes later finds no file to stay with.
-	f.store.keepReading(ctx, files[0], 1, Seen{Text: "chép"})
-	if kept := f.store.readings(ctx, files[0]); kept[1].Text != "chép" {
-		t.Fatalf("readings = %v", kept)
+	// read in them; a reading that comes later finds no file to stay with. What
+	// it says is not for the server's log.
+	var logged bytes.Buffer
+	logs := Store{DB: f.store.DB.Session(&gorm.Session{Logger: logger.New(log.New(&logged, "", 0), logger.Config{LogLevel: logger.Info})})}
+	logs.keepReading(ctx, files[0], 1, Seen{Text: "chép"})
+	if logged.Len() > 0 {
+		t.Errorf("logged %s", logged.String())
+	}
+	if kept, err := f.store.readings(ctx, files[0]); err != nil || kept[1].Text != "chép" {
+		t.Fatalf("readings = %v, %v", kept, err)
 	}
 	old := time.Now().AddDate(0, 0, -400)
 	f.store.DB.Model(&models.AgentTask{}).Where("tenant_id = ?", f.tenant).Update("updated_at", old)
@@ -495,8 +503,8 @@ func TestRunnerDrivesATreeMySQL(t *testing.T) {
 	var left int64
 	f.store.DB.Model(&models.AgentTaskFile{}).Where("tenant_id = ?", f.tenant).Count(&left)
 	f.store.keepReading(ctx, files[0], 2, Seen{Text: "chép"})
-	if kept := f.store.readings(ctx, files[0]); len(kept) != 0 {
-		t.Errorf("readings of a pruned file = %v", kept)
+	if kept, err := f.store.readings(ctx, files[0]); err != nil || len(kept) != 0 {
+		t.Errorf("readings of a pruned file = %v, %v", kept, err)
 	}
 	if _, err := f.store.Get(ctx, f.tenant, root.ID); !errors.Is(err, ErrNotFound) || left != 0 {
 		t.Fatalf("pruned tree still there: %v files=%d", err, left)

@@ -91,19 +91,21 @@ func Specs() []ToolSpec {
 			})},
 		{agents.ToolReadFile, "Đọc file của việc: file người giao gửi, file bạn hoặc trợ lý khác đã tạo, file của việc cũ mà past_work cho thấy (pdf, docx, xlsx, csv, txt, md, html, ảnh jpg, png, webp). " +
 			"Không có file_id: danh sách file. Có file_id: một trang nội dung; mỗi dòng là [số dòng, các ô] (bảng) hoặc [số dòng, chữ] (văn bản). " +
-			"Còn next_from thì gọi lại với from=next_from; total là số dòng có nội dung của sheet hoặc file, matched là số dòng khớp find. partial: file quá dài, chỉ đọc và đếm được phần đầu. Bảng dài: dùng find để lọc dòng thay vì đọc hết. " +
-			"Trong xlsx, ngày đã ghi dạng năm-tháng-ngày và số không có dấu phân cách, nên find 2026-03-05 hoặc 1500000; ô gộp chỉ có giá trị ở ô đầu, formulas_without_results là true thì ô trống hoặc số 0 có thể là công thức chưa được tính: nói rõ, đừng dùng làm số liệu. " +
-			"Trong pdf và docx, một câu có thể xuống dòng nên find cụm ngắn; mỗi trang pdf mở đầu bằng [trang N]; docx không có đầu trang, chân trang, chú thích và số thứ tự tự động của điều khoản. Chưa đọc hết thì nói rõ phần đã đọc, không suy ra tổng. " +
-			"Ảnh và pdf scan được một model AI nhìn rồi chép lại trong pages, mỗi lần tối đa 3 trang; còn next_page thì gọi lại với page=next_page. " +
-			"Pdf có chữ mà cần xem hình, biểu đồ, con dấu, chữ ký, hoặc trang ghi là không có chữ: gọi với page. " +
-			"Mỗi trang xem kiểu này tốn chi phí của việc: chỉ xem trang cần, để trống question ở lần đầu, chỉ hỏi thêm khi bản chép thiếu điều cần biết. AI có thể đọc nhầm số và mã trên ảnh: số quan trọng thì nói rõ là đọc từ ảnh.",
+			"Còn next_from thì gọi lại với from=next_from; total là số dòng có nội dung của sheet hoặc file, matched là số dòng khớp find. partial: file quá dài, chỉ đọc và đếm được phần đầu. " +
+			"Trong xlsx, ô gộp chỉ có giá trị ở ô đầu, formulas_without_results là true thì ô trống hoặc số 0 có thể là công thức chưa được tính: nói rõ, đừng dùng làm số liệu. " +
+			"Mỗi trang pdf mở đầu bằng [trang N]; docx không có đầu trang, chân trang, chú thích và số thứ tự tự động của điều khoản. " +
+			"Ảnh và pdf scan được một model AI nhìn rồi chép lại trong pages (xem page). Chưa đọc hết thì nói rõ phần đã đọc, không suy ra tổng.",
 			schema(nil, map[string]any{
-				"file_id":  field("string", "Mã file. Để trống để xem danh sách file của việc này."),
-				"sheet":    field("string", "Tên sheet (xlsx). Để trống là sheet đầu không bị ẩn."),
-				"find":     field("string", "Chỉ lấy dòng có một ô chứa chữ này (không phân biệt hoa thường)."),
-				"from":     field("integer", "Đọc từ dòng số mấy."),
-				"page":     field("integer", "Pdf: nhìn trang này và các trang sau như ảnh, thay vì chỉ đọc chữ."),
-				"question": field("string", "Ảnh, pdf xem bằng page: điều cần tìm trong ảnh, khi bản chép đầy đủ chưa đủ. Để trống để chép đầy đủ."),
+				"file_id": field("string", "Mã file. Để trống để xem danh sách file của việc này."),
+				"sheet":   field("string", "Tên sheet (xlsx). Để trống là sheet đầu không bị ẩn."),
+				"find": field("string", "Chỉ lấy dòng có một ô chứa chữ này (không phân biệt hoa thường): bảng dài thì lọc thay vì đọc hết. "+
+					"Trong xlsx, ngày đã ghi dạng năm-tháng-ngày và số không có dấu phân cách: 2026-03-05, 1500000. Trong pdf và docx, một câu có thể xuống dòng nên tìm cụm ngắn."),
+				"from": field("integer", "Đọc từ dòng số mấy."),
+				"page": field("integer", "Trang của ảnh hoặc pdf để AI nhìn rồi chép lại, mỗi lần tối đa 3 trang kể từ trang này; còn next_page thì gọi lại với page=next_page. "+
+					"Trang có error thì chưa đọc được: gọi lại với page là trang đó, vẫn lỗi thì nói rõ. cut là true: trang quá dài, chỉ chép được phần đầu. "+
+					"Pdf có chữ mà cần xem hình, biểu đồ, con dấu, chữ ký, hoặc trang ghi là không có chữ: gọi với page. "+
+					"Mỗi trang xem kiểu này tốn chi phí của việc: chỉ xem trang cần. AI có thể đọc nhầm số và mã trên ảnh: số quan trọng thì nói rõ là đọc từ ảnh."),
+				"question": field("string", "Đi với page hoặc với ảnh: điều cần tìm mà bản chép đầy đủ còn thiếu. Lần đầu để trống để chép đầy đủ."),
 			})},
 		{agents.ToolPastWork, "Xem lại việc bạn đã làm trước đây cho chính người giao này (chỉ đọc). Không có task_id: các việc gần nhất, việc lặp lại chỉ có 3 lần mới nhất. Có task_id: mục tiêu, câu hỏi đáp, kết quả và file của việc đó (mở bằng read_file).",
 			schema(nil, map[string]any{"task_id": field("string", "Mã một việc cũ. Để trống để xem danh sách.")})},

@@ -442,7 +442,7 @@ var notDecimal = regexp.MustCompile(`(?m)(^|\D),|,(\D|$)`)
 // column stays in it; cut says that it is only the beginning. pdftotext
 // (poppler-utils) runs under the limits of this child.
 func pdfText(data []byte) (text string, cut bool, err error) {
-	out, err := poppler(data, maxPDFText, "pdftotext", "-layout", "-q", "-l", strconv.Itoa(maxPDFPages+1), "-enc", "UTF-8", "-", "-")
+	out, err := poppler(context.Background(), data, maxPDFText, "pdftotext", "-layout", "-q", "-l", strconv.Itoa(maxPDFPages+1), "-enc", "UTF-8", "-", "-")
 	if err != nil {
 		return "", false, err
 	}
@@ -465,8 +465,8 @@ func pdfText(data []byte) (text string, cut bool, err error) {
 
 // poppler has a program of poppler-utils read a PDF, for the first most bytes
 // of its answer.
-func poppler(data []byte, most int, program string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(context.Background(), program, args...)
+func poppler(ctx context.Context, data []byte, most int, program string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Stdin = bytes.NewReader(data)
 	stdout := sandbox.Buffer{Max: most}
 	cmd.Stdout = &stdout

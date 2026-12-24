@@ -104,8 +104,9 @@ type Page struct {
 type request struct {
 	Name  string `json:"name"`
 	Query Query  `json:"query"`
-	// See is the first page to see; 0 to read.
-	See int `json:"see,omitempty"`
+	// See is the first page to see, of Most; 0 to read.
+	See  int `json:"see,omitempty"`
+	Most int `json:"most,omitempty"`
 }
 
 type answer struct {
@@ -127,7 +128,7 @@ func serve(head, data []byte) (any, error) {
 	deadline := time.Now().Add(scanTime)
 	if req.See > 0 {
 		var s Sight
-		s, err = see(req.Name, data, req.See, deadline)
+		s, err = see(req.Name, data, req.See, req.Most, deadline)
 		out.Sight = &s
 	} else {
 		var p Page

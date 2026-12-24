@@ -29,6 +29,9 @@ const (
 	maxPicturePixels = 30_000_000
 	maxPDFInfo       = 64 << 10
 	maxPDFPicture    = 16 << 20
+	// drawTime is how long after its deadline a See gives up on the page it is
+	// at, in time for those before it to be answered with (readTimeout).
+	drawTime = 4 * time.Second
 )
 
 // Pictures are the file types See reads that hold no text to Read.
@@ -41,23 +44,26 @@ func IsPicture(name string) bool { return slices.Contains(Pictures, Extension(na
 var ErrPicture = &Refusal{"picture_heavy", "ảnh quá lớn để mở: hãy giảm kích thước rồi gửi lại"}
 
 // Picture is a page of a file as it looks, for a model that sees: an upright
-// JPEG.
+// JPEG, or why it cannot be drawn.
 type Picture struct {
-	Page int    `json:"page"`
-	JPEG []byte `json:"jpeg"`
+	Page    int      `json:"page"`
+	JPEG    []byte   `json:"jpeg,omitempty"`
+	Refused *Refusal `json:"refused,omitempty"`
 }
 
-// Sight is what a See answers with: up to MaxPictures pages, of Total.
+// Sight is what a See answers with: some of the Total pages of a file.
 type Sight struct {
 	Pictures []Picture `json:"pictures"`
 	Total    int       `json:"total"`
+	// Overlap: the end of a page is also the beginning of the next (cuts).
+	Overlap bool `json:"overlap,omitempty"`
 }
 
-// See draws the pages of a PDF from page on (they count from 1), or opens a
-// picture, which is a file of one page. A file that cannot be seen answers
-// with a *Refusal.
-func See(ctx context.Context, name string, data []byte, page int) (Sight, error) {
-	out, err := inChild(ctx, request{Name: name, See: max(page, 1)}, data)
+// See draws up to most (MaxPictures) pages of a PDF from page on, which count
+// from 1, or opens a picture: a file of one page, or of several when it is long.
+// A file that cannot be seen answers with a *Refusal.
+func See(ctx context.Context, name string, data []byte, page, most int) (Sight, error) {
+	out, err := inChild(ctx, request{Name: name, See: max(page, 1), Most: min(max(most, 1), MaxPictures)}, data)
 	if errors.Is(err, ErrHeavy) && IsPicture(name) {
 		return Sight{}, ErrPicture
 	}
@@ -68,7 +74,7 @@ func See(ctx context.Context, name string, data []byte, page int) (Sight, error)
 		return Sight{}, errors.New("fileread: the child gave no picture")
 	}
 	for _, p := range out.Sight.Pictures {
-		if len(p.JPEG) > maxPictureBytes || !bytes.HasPrefix(p.JPEG, jpegStart) {
+		if p.Refused == nil && (len(p.JPEG) > maxPictureBytes || !bytes.HasPrefix(p.JPEG, jpegStart)) {
 			return Sight{}, errors.New("fileread: the child gave something else than a picture")
 		}
 	}
@@ -78,106 +84,156 @@ func See(ctx context.Context, name string, data []byte, page int) (Sight, error)
 var jpegStart = []byte{0xFF, 0xD8}
 
 // see draws what a request asks to See. It runs in the child.
-func see(name string, data []byte, page int, deadline time.Time) (Sight, error) {
+func see(name string, data []byte, page, most int, deadline time.Time) (Sight, error) {
 	switch {
 	case IsPicture(name):
-		if page > 1 {
-			return Sight{}, pastLastPage(1)
+		picture, turned, err := openPicture(data)
+		if err != nil {
+			return Sight{}, err
 		}
-		drawn, err := fit(data)
-		return Sight{Pictures: []Picture{{Page: 1, JPEG: drawn}}, Total: 1}, err
+		cut := []image.Rectangle{picture.Bounds()}
+		if turned == 1 {
+			cut = cuts(picture.Bounds())
+		}
+		s, err := drawPages(len(cut), page, most, deadline, func(n int) ([]byte, error) {
+			return fit(picture, cut[n-1], turned)
+		})
+		s.Overlap = len(cut) > 1
+		return s, err
 	case Extension(name) == ".pdf":
-		return seePDF(data, page, deadline)
+		total, err := countPages(data)
+		if err != nil {
+			return Sight{}, err
+		}
+		return drawPages(total, page, most, deadline, func(n int) ([]byte, error) {
+			ctx, cancel := context.WithDeadline(context.Background(), deadline.Add(drawTime))
+			defer cancel()
+			at := strconv.Itoa(n)
+			drawn, err := poppler(ctx, data, maxPDFPicture, "pdftoppm", "-jpeg", "-jpegopt", "quality=92", "-cropbox", "-scale-to", strconv.Itoa(sides[0]), "-f", at, "-l", at, "-singlefile", "-")
+			if err != nil {
+				return nil, err
+			}
+			picture, turned, err := openPicture(drawn)
+			if err != nil {
+				return nil, err
+			}
+			return fit(picture, picture.Bounds(), turned)
+		})
 	}
 	return Sight{}, ErrType
 }
 
-func pastLastPage(total int) error {
-	return &Refusal{"page", fmt.Sprintf("file chỉ có %d trang", total)}
-}
-
-// seePDF draws fewer pages when one takes long or cannot be drawn: the next See
-// starts there.
-func seePDF(data []byte, page int, deadline time.Time) (Sight, error) {
-	info, err := poppler(data, maxPDFInfo, "pdfinfo", "-")
-	if err != nil {
-		return Sight{}, err
+// drawPages draws up to most pages from page on, fewer when that takes long or
+// one cannot be drawn: the next See starts there. A page it starts with that
+// cannot be drawn is refused by itself, for those after it to be seen.
+func drawPages(total, page, most int, deadline time.Time, draw func(n int) ([]byte, error)) (Sight, error) {
+	if page > total {
+		return Sight{}, &Refusal{"page", fmt.Sprintf("file chỉ có %d trang", total)}
 	}
-	var s Sight
-	for line := range strings.Lines(string(info)) {
-		if count, ok := strings.CutPrefix(line, "Pages:"); ok {
-			s.Total, _ = strconv.Atoi(strings.TrimSpace(count))
-		}
-	}
-	switch {
-	case s.Total < 1:
-		return Sight{}, ErrBroken
-	case page > s.Total:
-		return Sight{}, pastLastPage(s.Total)
-	}
-	for n := page; n <= min(s.Total, page+MaxPictures-1); n++ {
+	s := Sight{Total: total}
+	for n := page; n <= min(total, page+most-1); n++ {
 		if n > page && time.Now().After(deadline) {
 			break
 		}
-		at := strconv.Itoa(n)
-		drawn, err := poppler(data, maxPDFPicture, "pdftoppm", "-jpeg", "-jpegopt", "quality=92", "-scale-to", strconv.Itoa(sides[0]), "-f", at, "-l", at, "-singlefile", "-")
-		if err == nil {
-			drawn, err = fit(drawn)
-		}
-		if err != nil && n > page {
-			break
-		}
-		if err != nil {
+		drawn, err := draw(n)
+		var refused *Refusal
+		switch {
+		case err == nil:
+		case n > page:
+			return s, nil
+		case total == 1 || !errors.As(err, &refused):
 			return Sight{}, err
 		}
-		s.Pictures = append(s.Pictures, Picture{Page: n, JPEG: drawn})
+		s.Pictures = append(s.Pictures, Picture{Page: n, JPEG: drawn, Refused: refused})
 	}
 	return s, nil
+}
+
+// countPages is how many pages a PDF has.
+func countPages(data []byte) (int, error) {
+	info, err := poppler(context.Background(), data, maxPDFInfo, "pdfinfo", "-")
+	if err != nil {
+		return 0, err
+	}
+	for line := range strings.Lines(string(info)) {
+		if count, ok := strings.CutPrefix(line, "Pages:"); ok {
+			if total, _ := strconv.Atoi(strings.TrimSpace(count)); total > 0 {
+				return total, nil
+			}
+		}
+	}
+	return 0, ErrBroken
+}
+
+// cuts are the pages of a picture: itself or, when it is long, such as the
+// screenshot of a whole chat, parts of it a model can still read. Each begins
+// with the end of the one before, so that no line is only there in halves.
+func cuts(b image.Rectangle) []image.Rectangle {
+	wide := b.Dx()
+	if b.Dy() <= 3*wide {
+		return []image.Rectangle{b}
+	}
+	var out []image.Rectangle
+	for top := b.Min.Y; ; top += 2*wide - wide/8 {
+		part := image.Rect(b.Min.X, top, b.Max.X, top+2*wide).Intersect(b)
+		out = append(out, part)
+		if part.Max.Y == b.Max.Y {
+			return out
+		}
+	}
 }
 
 // sides are the longest sides a picture may have, best first: small print stays
 // legible longer as a large picture of less quality than the other way around.
 var sides = []int{2400, 2048, 1800, 1600, 1280, 1000, 800, 600}
 
-// fit is a picture as an upright JPEG on white, as large as maxPictureBytes
-// lets it be.
-func fit(data []byte) ([]byte, error) {
-	size, _, err := image.DecodeConfig(bytes.NewReader(data))
+// openPicture decodes a picture; turned is how to hold it (turn).
+func openPicture(data []byte) (picture image.Image, turned int, err error) {
+	size, format, err := image.DecodeConfig(bytes.NewReader(data))
 	switch {
-	case err != nil || size.Width < 1 || size.Height < 1:
-		return nil, ErrBroken
+	case err != nil || size.Width < 1 || size.Height < 1 || !slices.Contains([]string{"jpeg", "png", "webp"}, format):
+		return nil, 0, ErrBroken
 	case size.Width > maxPicturePixels/size.Height:
-		return nil, ErrPicture
+		return nil, 0, ErrPicture
 	}
-	picture, _, err := image.Decode(bytes.NewReader(data))
+	picture, _, err = image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, ErrBroken
+		return nil, 0, ErrBroken
 	}
-	turned := turn(data)
+	return picture, turn(data), nil
+}
+
+// fit is part of a picture as an upright JPEG on white, as large as
+// maxPictureBytes lets it be.
+func fit(picture image.Image, part image.Rectangle, turned int) ([]byte, error) {
 	var out bytes.Buffer
 	for _, side := range sides {
-		drawn := shrink(picture, side)
+		drawn := shrink(picture, part, side)
 		if turned > 1 {
 			drawn = upright(drawn, turned)
 		}
-		for _, quality := range []int{88, 76, 64, 54} {
+		// The least quality comes first: when that does not fit, none does.
+		for try, quality := range []int{34, 88, 76, 64, 54, 44, 34} {
 			out.Reset()
 			if err := jpeg.Encode(&out, drawn, &jpeg.Options{Quality: quality}); err != nil {
 				return nil, err
 			}
-			if out.Len() <= maxPictureBytes {
+			fits := out.Len() <= maxPictureBytes
+			if fits && try > 0 {
 				return out.Bytes(), nil
+			}
+			if !fits && try == 0 {
+				break
 			}
 		}
 	}
 	return nil, ErrPicture
 }
 
-// shrink draws a picture on white, no longer than side: each of its points is
+// shrink draws part of p on white, no longer than side: each of its points is
 // the average of what it covers, so that thin strokes stay. The scalers of
 // x/image take 32 bytes for each point they pass, more than a child may have.
-func shrink(p image.Image, side int) *image.RGBA {
-	from := p.Bounds()
+func shrink(p image.Image, from image.Rectangle, side int) *image.RGBA {
 	fw, fh := from.Dx(), from.Dy()
 	w, h := fw, fh
 	if longest := max(w, h); longest > side {

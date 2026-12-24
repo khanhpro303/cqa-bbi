@@ -79,7 +79,11 @@ trong mọi việc của trợ lý riêng, không cần tick.
   3 trang một lần đọc. AI có thể đọc nhầm số và mã trên ảnh, nên trợ lý được dặn nói rõ số nào đọc từ ảnh.
   - Model: **Agents AI › Model tác vụ › Trợ lý riêng: đọc ảnh và bản scan**, phải là model nhìn được ảnh. Để trống thì
     dùng model mặc định. Prompt: **AI Engine › Trợ lý riêng: đọc ảnh và bản scan**.
-  - Tiền đọc ảnh tính vào chi phí tối đa của việc và ghi ở nhật ký chi phí theo tác vụ `assistant_file_reader`.
+  - Tiền đọc ảnh tính vào chi phí tối đa của việc và ghi ở nhật ký chi phí theo tác vụ `assistant_file_reader`. Các trang
+    của một lần đọc được xem cùng lúc, nên có thể vượt mức tối đa bằng tiền của tối đa 3 trang.
+  - Ảnh chụp màn hình dài (cao hơn 3 lần chiều ngang) được cắt thành nhiều trang để chữ còn đọc được; vài dòng cuối của
+    một trang lặp lại ở đầu trang sau và trợ lý được dặn không đếm hai lần.
+  - PDF chỉ được nhìn phần trong khung trang (crop box), giống người mở file thấy.
   - Bản chép đầy đủ của mỗi trang được giữ cùng file, nên đọc lại trang đó không tốn tiền lần nữa. Hỏi riêng một điều
     về trang thì tính tiền mỗi lần hỏi. Bản chép xóa cùng với việc.
 - File được đọc thử ngay lúc giao. File không đọc được thì việc chưa được tạo và trang nói rõ lý do.

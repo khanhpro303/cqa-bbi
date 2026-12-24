@@ -2,17 +2,21 @@ package agenttask
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/fileread"
 	"github.com/vietbui/chat-quality-agent/sandbox"
 )
 
@@ -71,6 +75,38 @@ func TestFitJSON(t *testing.T) {
 		raw, _ := json.Marshal(got)
 		if size := utf8.RuneCount(raw); size > maxReadingJSON || cut != (got != text) || cut && size < maxReadingJSON*9/10 || !strings.HasPrefix(text, got) {
 			t.Errorf("%d characters became %d (cut %v)", len(text), size, cut)
+		}
+	}
+}
+
+// A page that cannot be drawn costs nothing and says so; the others are read.
+func TestLookAtAFileWithABrokenPage(t *testing.T) {
+	data, err := os.ReadFile("../fileread/testdata/broken-page.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var looks atomic.Int32
+	b := Toolbox{Look: func(_ context.Context, _ models.AgentTask, _ Caller, p fileread.Picture, question string) (Seen, error) {
+		looks.Add(1)
+		return Seen{Text: fmt.Sprintf("trang %d: %s", p.Page, question)}, nil
+	}}
+	for page, want := range map[int]string{
+		1: `"pages":[{"page":1,"text":"trang 1: Gì?"}],"total_pages":2,"next_page":2}`,
+		2: `"pages":[{"page":2,"error":"`,
+	} {
+		looks.Store(0)
+		got := b.lookAt(t.Context(), models.AgentTask{}, Caller{}, models.AgentTaskFile{Name: "a.pdf", Data: data}, page, "Gì?")
+		if got.IsError || !strings.Contains(got.Text, want) || int(looks.Load()) != 2-page {
+			t.Errorf("page %d = %s after %d looks", page, got.Text, looks.Load())
+		}
+	}
+}
+
+// OpenAI refuses a request whose tool has a longer description.
+func TestToolDescriptionsFit(t *testing.T) {
+	for _, s := range Specs() {
+		if size := utf8.RuneCountInString(s.Description); size > 1024 {
+			t.Errorf("%s: %d characters", s.Name, size)
 		}
 	}
 }
