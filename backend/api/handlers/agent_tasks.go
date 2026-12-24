@@ -65,6 +65,10 @@ func AgentTaskExec(cfg *config.Config) agenttask.Exec {
 			return agenttask.Outcome{}, fmt.Errorf("%w: native runtime unavailable", agents.ErrPermanent)
 		}
 		t := turn.Task
+		var unsaved func() float64
+		if t.OwnerUserID != "" {
+			rt, unsaved = cappedRuntime(rt, t)
+		}
 		// The agent works for the person behind the tree: each run checks
 		// they still may give tasks, and keeps only the tools whose data
 		// the app would show them.
@@ -116,9 +120,8 @@ func AgentTaskExec(cfg *config.Config) agenttask.Exec {
 			OutputTokens: res.Usage.OutputTokens, ReportedCostUSD: res.Usage.ReportedCostUSD}
 		recordAgentTaskCost(ctx, t, agent.Key, usage)
 		spent := usage.UsageCostUSD()
-		if t.OwnerUserID != "" {
-			// Staff pick the model of their own assistants, priced here or not.
-			spent = usage.BudgetCostUSD()
+		if unsaved != nil {
+			spent = unsaved() // each call was counted as it was made
 		}
 		return agenttask.Outcome{Text: res.Text, CostUSD: spent, SessionID: "run:" + agentsession.RunID(t.TenantID, permission)}, err
 	}

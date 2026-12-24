@@ -68,9 +68,15 @@ giao. Model chưa có trong bảng giá và nhà cung cấp không báo chi phí
 phí tính tạm theo 5 USD một triệu token vào và 25 USD một triệu token ra, để trần
 vẫn có tác dụng; nhật ký chi phí vẫn ghi 0 như các tác vụ khác.
 
-Trần chi phí được kiểm trước mỗi lượt chạy, như việc của agent công ty: chạm trần
-thì việc dừng và hỏi có nâng ngân sách không. Chi phí chỉ được cộng khi một lượt
-kết thúc, nên lượt đang chạy có thể đưa số cuối vượt trần.
+Trần chi phí của trợ lý riêng được kiểm trước mỗi lần gọi AI, tính chung cho cả
+việc và các việc con đang chạy cùng lúc: chạm trần thì lượt đó dừng, việc hỏi có
+nâng ngân sách không. Chi phí của một lần gọi chỉ biết sau khi gọi, nên mỗi lượt
+đang chạy có thể vượt trần bằng một lần gọi. Nâng ngân sách thì trợ lý làm lại
+lượt vừa dừng. Việc của agent công ty vẫn kiểm trước mỗi lượt chạy.
+
+Người giao trả lời khi lượt vừa hỏi còn chưa kết thúc hẳn thì lượt mới chờ lượt
+đó xong rồi mới chạy (thường vài giây), để câu trả lời không bị mất. Máy chủ khởi
+động lại đúng lúc đó thì có thể chờ tới 6 phút.
 
 Xóa trợ lý thì việc đang mở của trợ lý đó dừng; việc đã xong vẫn còn.
 
