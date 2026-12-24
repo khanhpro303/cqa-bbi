@@ -37,6 +37,28 @@ func TestParseNoteTags(t *testing.T) {
 	}
 }
 
+func TestParseDepartments(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in   string
+		want []string
+	}{
+		"list":            {"phong-ban:\n  - Sales\n  - Tài chính Kế toán & Nhân sự\n  - \"Thu mua & XNK\"", []string{"Sales", "Tài chính Kế toán & Nhân sự", "Thu mua & XNK"}},
+		"inline":          {"phong-ban: [Sales, Marketing]", []string{"Sales", "Marketing"}},
+		"one spelling":    {"phong-ban:\n  - Kho  va\u0323\u0302n\n  - kho vận\n  - SALES", []string{"Kho vận", "SALES"}},
+		"skips non-names": {"phong-ban:\n  - Kho: vận hành\n  -\n  - 12\n  - " + strings.Repeat("x", 121) + "\n  - Sales", []string{"Sales"}},
+		"not a list":      {"phong-ban: Sales", nil},
+		"none":            {"title: x", nil},
+		"bad tag":         {"tags: [quyen/a/b]\nphong-ban: [Sales]", []string{"Sales"}},
+		"bad yaml":        {"phong-ban: [Sales", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := parseTags([]byte(tc.in + "\n")).Departments; !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestParseNoteDropsHiddenText(t *testing.T) {
 	n := parseNote([]byte("---\ntags: x\n---\nCông khai %%ghi chú riêng%% tiếp\n<!-- nháp -->\n\n\n\nHết"))
 	if strings.Contains(n.Body, "riêng") || strings.Contains(n.Body, "nháp") || !strings.Contains(n.Body, "Hết") {

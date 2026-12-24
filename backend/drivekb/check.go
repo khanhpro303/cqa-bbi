@@ -70,6 +70,9 @@ func (s *Service) check(ctx context.Context, src *models.DriveKnowledgeSource, c
 	if err := s.readTags(ctx, *src, client); err != nil {
 		return err
 	}
+	if err := s.readDepartments(ctx, *src, client); err != nil {
+		return err
+	}
 	if err := s.saveSource(ctx, *src, map[string]any{
 		"checked_at": started, "next_check_at": nil, "error": "", "error_count": 0,
 	}); err != nil {
