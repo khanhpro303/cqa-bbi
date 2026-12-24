@@ -1,25 +1,22 @@
 <template>
   <div class="dropship-page">
-    <div class="d-flex align-start flex-wrap ga-3 mb-5">
-      <div>
-        <div class="d-flex align-center flex-wrap ga-2">
-          <h1 class="text-h5 font-weight-bold">{{ t('nav_dropship') }}</h1>
-          <span class="live-badge" :class="{ 'is-live': live }" role="status" :title="t('dropship_live_hint')" data-testid="dropship-live">
-            <span class="live-badge__dot" />{{ t(live ? 'dropship_live_on' : 'dropship_live_off') }}
-          </span>
-        </div>
-        <p class="text-body-2 text-medium-emphasis mt-1 mb-0">{{ t('dropship_intro') }}</p>
-      </div>
-      <v-spacer />
-      <v-btn
-        variant="tonal"
-        prepend-icon="mdi-refresh"
-        :loading="loading"
-        @click="loadAll"
-      >
-        {{ t('dropship_refresh_all') }}
-      </v-btn>
-    </div>
+    <ModuleHero scene="dropship" :title="t('nav_dropship')" :description="t('dropship_intro')">
+      <template #beside>
+        <span class="live-badge" :class="{ 'is-live': live }" role="status" :title="t('dropship_live_hint')" data-testid="dropship-live">
+          <span class="live-badge__dot" />{{ t(live ? 'dropship_live_on' : 'dropship_live_off') }}
+        </span>
+      </template>
+      <template #actions>
+        <v-btn
+          variant="tonal"
+          prepend-icon="mdi-refresh"
+          :loading="loading"
+          @click="loadAll"
+        >
+          {{ t('dropship_refresh_all') }}
+        </v-btn>
+      </template>
+    </ModuleHero>
 
     <v-alert v-if="accounting.enabled" type="info" variant="tonal" class="mb-5" icon="mdi-cash-sync">
       <div class="font-weight-bold">{{ t('dropship_policy_title') }}</div>
@@ -666,6 +663,7 @@ import {
 } from '../components/dropship/shipping'
 import { useQueuedRefresh, useTenantEvents } from '../composables/useTenantEvents'
 import { useAuthStore } from '../stores/auth'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 type Provider = string
 

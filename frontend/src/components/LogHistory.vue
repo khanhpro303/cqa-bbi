@@ -1,14 +1,15 @@
 <template>
   <section class="log-history">
-    <header class="log-heading">
-      <h1>{{ title }}</h1>
-      <span v-if="!loading && !failed" class="log-count" aria-live="polite">{{ $t('log_count', { count: total.toLocaleString() }) }}</span>
-      <div class="log-tools">
+    <ModuleHero :scene="path === 'activity-logs' ? 'activity-logs' : 'notifications'" :title="title">
+      <template #beside>
+        <span v-if="!loading && !failed" class="log-count" aria-live="polite">{{ $t('log_count', { count: total.toLocaleString() }) }}</span>
+      </template>
+      <template #actions>
         <v-btn icon="mdi-refresh" size="small" variant="text" :aria-label="$t('refresh')" :title="$t('refresh')"
           :loading="loading" @click="loadLogs" />
         <DeleteLogsDialog v-if="canManage" :tenant-id="tenantId" :endpoint="endpoint" @deleted="onDeleted" />
-      </div>
-    </header>
+      </template>
+    </ModuleHero>
 
     <v-card class="cqa-floating" :aria-busy="loading">
       <div class="log-filters"><slot name="filters" /></div>
@@ -63,6 +64,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import DeleteLogsDialog from './DeleteLogsDialog.vue'
+import ModuleHero from './module-hero/ModuleHero.vue'
 
 const props = defineProps<{
   title: string
@@ -137,12 +139,8 @@ watch([endpoint, () => props.filters, page], () => {
 
 <style>
 .log-history { container: logs / inline-size; font-family: var(--cqa-font); }
-.log-heading, .log-tools, .log-filters, .log-heading h1 { display: flex; align-items: center; }
-.log-heading { gap: 8px 12px; flex-wrap: wrap; margin-bottom: 18px; }
-.log-heading h1 { margin: 0; font-size: 1.5rem; line-height: 1.3; letter-spacing: -.025em; }
+.log-filters { display: flex; align-items: center; }
 .log-count { color: var(--cqa-muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
-.log-tools { margin-inline-start: auto; gap: 6px; }
-.log-tools .v-btn { letter-spacing: normal; }
 .log-filters { gap: 12px; padding: 16px 20px; flex-wrap: wrap; }
 .log-filters .v-select { flex: 1 1 210px; max-width: 280px; min-width: 0; }
 .log-filters .v-field { font-size: .875rem; border-radius: 10px; }

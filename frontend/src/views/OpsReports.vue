@@ -1,28 +1,29 @@
 <template>
   <div>
+    <ModuleHero :scene="tab === 'journal' ? 'journal' : 'ops-reports'" :title="tab === 'journal' ? 'Nhật ký thu chi' : 'Báo cáo vận hành'">
+      <template v-if="tab !== 'journal'" #actions>
+        <v-select
+          data-guide="reports"
+          class="w-100"
+          v-model="selectedId"
+          :items="reportItems"
+          item-title="title"
+          item-value="value"
+          label="Ngày báo cáo"
+          density="compact"
+          hide-details
+          style="max-width: 320px"
+          :loading="listLoading"
+          :no-data-text="'Chưa có báo cáo'"
+        />
+      </template>
+    </ModuleHero>
     <v-tabs v-model="tab" color="primary" class="mb-5 border-b" density="comfortable">
       <v-tab value="reports" class="text-none">Báo cáo vận hành</v-tab>
       <v-tab value="journal" class="text-none">Nhật ký thu chi</v-tab>
     </v-tabs>
     <SePayJournal v-if="tab === 'journal'" :key="tenantId" :tenant-id="tenantId" />
     <section v-else>
-    <div class="d-flex align-center flex-wrap ga-2 mb-4" data-guide="reports">
-      <h1 class="text-h5 font-weight-bold">Báo cáo vận hành</h1>
-      <v-spacer />
-      <v-select
-        v-model="selectedId"
-        :items="reportItems"
-        item-title="title"
-        item-value="value"
-        label="Ngày báo cáo"
-        density="compact"
-        hide-details
-        style="max-width: 320px"
-        :loading="listLoading"
-        :no-data-text="'Chưa có báo cáo'"
-      />
-    </div>
-
     <v-alert v-if="!listLoading && !reports.length" type="info" variant="tonal">
       Chưa có báo cáo nào. Tạo công việc loại "Báo cáo vận hành hằng ngày" ở trang
       <router-link :to="`/${tenantId}/jobs/create`">Công việc</router-link>, chọn nơi nhận (nhóm Zalo, Telegram, email) và lịch chạy.
@@ -160,6 +161,7 @@ import api from '../api'
 
 import SePayJournal from '../components/ops-report/SePayJournal.vue'
 import ChannelLabel from '../components/channels/ChannelLabel.vue'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 const tab = ref('reports')
 const route = useRoute()

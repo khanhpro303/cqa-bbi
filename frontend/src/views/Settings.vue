@@ -1,5 +1,5 @@
 <template>
-  <SectionPage :title="t('settings')" :description="t('settings_desc')" :groups="groups" :active="activeTab" param="tab">
+  <SectionPage scene="settings" :title="t('settings')" :description="t('settings_desc')" :groups="groups" :active="activeTab" param="tab">
     <v-card v-if="activeTab === 'ai'" class="pa-4 pa-sm-6" data-testid="ai-provider-settings">
       <div class="text-subtitle-1 font-weight-bold mb-1">
         <v-icon start size="small">mdi-robot-outline</v-icon>

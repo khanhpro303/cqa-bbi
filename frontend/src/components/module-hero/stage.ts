@@ -1,0 +1,470 @@
+/**
+ * Draws the open module's scene. The page has one stage, moved from title to
+ * title, so changing pages does not set up the graphics card again.
+ *
+ * The canvas is see-through and the scene ends in fog of the page's own color:
+ * there is no edge between the picture and the page.
+ */
+import {
+  CircleGeometry, Color, DataTexture, DirectionalLight, Fog, HemisphereLight, InstancedMesh, LinearFilter, Mesh,
+  MeshBasicMaterial, MeshStandardMaterial, NeutralToneMapping, Object3D, PCFShadowMap, PerspectiveCamera, PointLight,
+  Raycaster, RGBAFormat, Scene, SphereGeometry, Sprite, SpriteMaterial, Vector2, Vector3, WebGLRenderer,
+} from 'three'
+import { clamp, damp, dice, ease, group, at, TAU, Toybox, WAVES } from './kit'
+import { palettes, type SceneName } from './palettes'
+import { scenes } from './scenes'
+
+export interface Look {
+  dark: boolean
+  /** Color of the page around the scene. */
+  page: string
+  /** Hold still: the person asked their device for less motion. */
+  still: boolean
+}
+
+/** World units from the bottom to the top of the picture. */
+const VIEW = 2.95
+const FOV = 24
+const MOTES = 26
+const WAVE_SPEED = 4.2
+const WAVE_LIFE = 1.7
+
+/** A soft round spot: the halo of the sun, and the edge where the ground ends. */
+function spot() {
+  const size = 64, data = new Uint8Array(size * size * 4)
+  for (let i = 0; i < size * size; i++) {
+    const r = Math.hypot((i % size) - 31.5, Math.floor(i / size) - 31.5) / 31.5
+    data.fill(Math.round(255 * ease(1 - r)), i * 4, i * 4 + 4)
+  }
+  const texture = new DataTexture(data, size, size, RGBAFormat)
+  texture.magFilter = texture.minFilter = LinearFilter
+  texture.needsUpdate = true
+  return texture
+}
+
+interface Play {
+  name: SceneName
+  box: Toybox
+  move: (t: number, dt: number) => void
+  motes: InstancedMesh
+  /** Everything put in the scene, with the spring that answers a wave. */
+  springs: { holder: Object3D; size: number; turn: number; value: number; speed: number; lean: number }[]
+  ground: MeshStandardMaterial
+}
+
+export class Stage {
+  private readonly renderer: WebGLRenderer
+  private readonly scene = new Scene()
+  private readonly camera = new PerspectiveCamera(FOV, 1, 0.1, 40)
+  private readonly fog = new Fog('#ffffff', 8.5, 16)
+  private readonly sky = new HemisphereLight()
+  private readonly key = new DirectionalLight()
+  private readonly back = new DirectionalLight()
+  private readonly lamp = new PointLight('#ffb866', 0, 7, 1.6)
+  private readonly softSpot = spot()
+  private readonly halo = new Sprite(new SpriteMaterial({ alphaMap: this.softSpot, transparent: true, depthWrite: false, fog: false }))
+  private readonly sun = new Mesh(new SphereGeometry(0.3, 32, 24), new MeshBasicMaterial({ color: '#ffd36b', fog: false }))
+  private readonly moon = group()
+  private readonly heaven = group(this.sun, this.moon)
+  private readonly stars: InstancedMesh
+  private readonly raycaster = new Raycaster()
+  private readonly observer: ResizeObserver
+  private readonly sight: IntersectionObserver
+
+  private host: HTMLElement | null = null
+  private play: Play | null = null
+  private look: Look = { dark: false, page: '#f5f5f5', still: false }
+  private night = 0
+  private time = 0
+  private age = 0
+  private last = 0
+  private frame = 0
+  private onScreen = true
+  private width = 0
+  private left = -8
+  private ratio = 1
+  private slow = 0
+  private pointer = { x: 0, y: 0, inside: false }
+  private lastWave = { x: 99, y: 99, at: -9 }
+  private waves: { from: Vector3; age: number; power: number }[] = []
+  private nextWave = 0
+  private stopListening = () => {}
+
+  constructor() {
+    this.renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power', failIfMajorPerformanceCaveat: true })
+    this.renderer.toneMapping = NeutralToneMapping
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = PCFShadowMap
+    this.renderer.domElement.style.cssText = 'display:block;width:100%;height:100%'
+
+    this.key.castShadow = true
+    this.key.shadow.mapSize.set(1024, 1024)
+    this.key.shadow.radius = 5
+    this.key.shadow.bias = -0.0004
+    this.key.shadow.normalBias = 0.03
+    Object.assign(this.key.shadow.camera, { left: -4, right: 4, top: 3.6, bottom: -2.4, near: 1, far: 16 })
+    this.back.position.set(2.5, 3, -5)
+
+    const pale = new MeshBasicMaterial({ color: '#f3ecd4', fog: false }), crater = new MeshBasicMaterial({ color: '#dcd3b6', fog: false })
+    this.moon.add(new Mesh(new SphereGeometry(0.26, 32, 24), pale))
+    for (const [x, y, r] of [[-0.08, 0.07, 0.055], [0.08, -0.05, 0.075], [0.06, 0.12, 0.035]] as const) this.moon.add(at(new Mesh(new SphereGeometry(r, 14, 10), crater), x, y, 0.2))
+    this.halo.scale.setScalar(2.4)
+    this.heaven.add(this.halo)
+
+    const roll = dice(41)
+    this.stars = new InstancedMesh(new SphereGeometry(0.016, 6, 5), new MeshBasicMaterial({ color: '#fff3d0', fog: false }), 60)
+    this.stars.userData.spots = Array.from({ length: 60 }, () => ({ x: roll(), y: roll(1.35, 3.5), size: roll(0.5, 1.5), pace: roll(0.8, 2.4), shift: roll(0, TAU) }))
+    this.stars.frustumCulled = false
+    this.scene.fog = this.fog
+    this.scene.add(this.sky, this.key, this.back, this.lamp, this.heaven, this.stars)
+
+    this.observer = new ResizeObserver(() => this.resize())
+    this.sight = new IntersectionObserver(entries => {
+      this.onScreen = entries[entries.length - 1]!.isIntersecting
+      this.wake()
+    })
+    document.addEventListener('visibilitychange', () => this.wake())
+  }
+
+  /** Shows a scene in an element. `area` is where the pointer is followed. */
+  async open(host: HTMLElement, area: HTMLElement, name: SceneName, look: Look) {
+    this.close()
+    this.host = host
+    this.look = look
+    this.night = look.dark ? 1 : 0
+    this.set(name)
+    this.age = 0
+    this.listen(area)
+    host.appendChild(this.renderer.domElement)
+    this.observer.observe(host)
+    this.sight.observe(area)
+    this.onScreen = true
+    this.resize()
+    this.step(0)
+    await this.renderer.compileAsync(this.scene, this.camera)
+    if (this.host !== host) return false
+    this.last = 0
+    this.wake()
+    return true
+  }
+
+  /** Leaves an element, unless another title has taken the stage since. */
+  close(host = this.host) {
+    if (!host || host !== this.host) return
+    cancelAnimationFrame(this.frame)
+    this.frame = 0
+    this.stopListening()
+    this.observer.disconnect()
+    this.sight.disconnect()
+    this.renderer.domElement.remove()
+    this.host = null
+    this.clear()
+  }
+
+  setLook(look: Look) {
+    this.look = look
+    if (look.still) this.night = look.dark ? 1 : 0
+    this.wake()
+  }
+
+  private clear() {
+    if (!this.play) return
+    this.scene.remove(this.play.box.root, this.play.motes)
+    this.play.box.dispose()
+    this.play.motes.geometry.dispose()
+    this.play.motes.dispose()
+    this.play = null
+  }
+
+  private set(name: SceneName) {
+    this.clear()
+    const box = new Toybox()
+    const move = scenes[name](box)
+    const ground = new Mesh(new CircleGeometry(4.3, 48), new MeshStandardMaterial())
+    ground.material = box.paint(palettes[name][0], { rough: 0.95, opacity: 0.99 })
+    ground.material.alphaMap = this.softSpot
+    ground.material.depthWrite = false
+    ground.rotation.x = -Math.PI / 2
+    ground.scale.y = 0.54
+    ground.receiveShadow = true
+    ground.renderOrder = -1
+    const springs = box.root.children.map(holder => ({ holder, size: holder.userData.size as number, turn: holder.rotation.y, value: 0, speed: 0, lean: 0 }))
+    box.root.add(ground)
+
+    const { kind, color } = box.air
+    const shape = new SphereGeometry(1, 10, 8)
+    if (kind === 'petal') shape.scale(0.05, 0.012, 0.034)
+    if (kind === 'paper') shape.scale(0.05, 0.006, 0.05)
+    if (kind === 'spark') shape.scale(0.018, 0.018, 0.018)
+    if (kind === 'bubble') shape.scale(0.045, 0.045, 0.045)
+    const motes = new InstancedMesh(shape, box.paint(color, { glow: kind === 'spark' ? [0.5, 1.8] : [0.15, 0.6], opacity: kind === 'bubble' ? 0.45 : 0.9 }), MOTES)
+    const roll = dice(name.length * 131 + 7)
+    motes.userData.bits = Array.from({ length: MOTES }, () => ({ x: roll(), y: roll(), z: roll(-1.2, 1.3), pace: roll(0.7, 1.3), shift: roll(0, TAU), dx: 0, dy: 0 }))
+    motes.frustumCulled = false
+    this.scene.add(box.root, motes)
+    this.play = { name, box, move, motes, springs, ground: ground.material }
+    this.waves = []
+    this.lastWave = { x: 99, y: 99, at: -9 }
+    // The sun keeps clear of the tall things that a few scenes have on the right.
+    this.heaven.position.set(...box.sky)
+  }
+
+  private listen(area: HTMLElement) {
+    const follow = (event: PointerEvent) => {
+      const box = this.host?.getBoundingClientRect()
+      if (!box?.width || !box.height) return
+      this.pointer.x = ((event.clientX - box.left) / box.width) * 2 - 1
+      this.pointer.y = 1 - ((event.clientY - box.top) / box.height) * 2
+      this.pointer.inside = true
+      this.touch()
+    }
+    const leave = () => { this.pointer.inside = false }
+    area.addEventListener('pointerenter', follow, { passive: true })
+    area.addEventListener('pointermove', follow, { passive: true })
+    area.addEventListener('pointerleave', leave, { passive: true })
+    this.stopListening = () => {
+      area.removeEventListener('pointerenter', follow)
+      area.removeEventListener('pointermove', follow)
+      area.removeEventListener('pointerleave', leave)
+      this.pointer.inside = false
+    }
+  }
+
+  private readonly aim = new Vector3()
+  /** Where the pointer is in the scene, on an upright plane through its middle. */
+  private pointed() {
+    this.raycaster.setFromCamera(new Vector2(this.pointer.x, this.pointer.y), this.camera)
+    const { origin, direction } = this.raycaster.ray
+    return this.aim.copy(origin).addScaledVector(direction, (0.35 - origin.z) / direction.z)
+  }
+
+  /** The butterfly effect: a small touch sends a wave from that point through the whole scene. */
+  private touch() {
+    if (this.look.still || !this.play) return
+    const p = this.pointed()
+    const moved = Math.hypot(p.x - this.lastWave.x, p.y - this.lastWave.y)
+    if (moved < 0.55 || this.time - this.lastWave.at < 0.32) return
+    const fresh = this.time - this.lastWave.at > 1.6
+    this.lastWave = { x: p.x, y: p.y, at: this.time }
+    this.waves[this.nextWave] = { from: p.clone(), age: 0, power: fresh ? 1 : 0.6 }
+    this.nextWave = (this.nextWave + 1) % WAVES
+    for (const actor of this.play.box.actors) {
+      const head = actor.root.getWorldPosition(new Vector3())
+      if (Math.abs(head.x - p.x) < 0.42 && p.y > -0.1 && p.y < head.y + actor.tall + 0.15) actor.poke()
+    }
+    this.wake()
+  }
+
+  private resize() {
+    const { host } = this
+    if (!host) return
+    const w = host.clientWidth, h = host.clientHeight
+    if (!w || !h) return
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * this.ratio)
+    this.renderer.setSize(w, h, false)
+    // On a phone the scene steps back, to leave room for the title.
+    this.camera.zoom = clamp(w / 470, 0.8, 1)
+    const unit = (h / VIEW) * this.camera.zoom
+    // The scene stands on the right; the words have the left.
+    const middle = w - Math.min(3.35 * unit, w * 0.32)
+    this.camera.aspect = w / h
+    this.camera.setViewOffset(w, h, w / 2 - middle, 0, w, h)
+    this.camera.updateProjectionMatrix()
+    this.width = w / unit
+    this.left = -middle / unit
+    if (this.look.still || !this.frame) this.draw()
+  }
+
+  private wake() {
+    if (!this.host || this.frame) return
+    if (this.look.still) { this.draw(); return }
+    if (!this.onScreen || document.hidden) return
+    this.last = 0
+    this.frame = requestAnimationFrame(this.run)
+  }
+
+  private skip = false
+  private readonly run = (now: number) => {
+    this.frame = 0
+    if (!this.host || !this.onScreen || document.hidden || this.look.still) return
+    this.frame = requestAnimationFrame(this.run)
+    const gap = this.last ? now - this.last : 16
+    // Full pace while someone plays with it; half of it on a 60 Hz screen when left alone.
+    const busy = this.pointer.inside || this.age < 6 || this.night !== (this.look.dark ? 1 : 0) || this.waves.some(w => w.age < WAVE_LIFE)
+    this.skip = !busy && !this.skip && gap < 25
+    if (this.skip) return
+    this.last = now
+    this.pace(gap, busy)
+    this.step(Math.min(gap / 1000, 0.05))
+    this.renderer.render(this.scene, this.camera)
+  }
+
+  /** A computer that cannot keep up gets fewer pixels, then no shadows. */
+  private pace(gap: number, busy: boolean) {
+    if (!busy || gap > 250 || this.age < 1.5) return
+    this.slow = damp(this.slow, gap > 26 ? 1 : 0, 1.2, gap / 1000)
+    if (this.slow < 0.7) return
+    this.slow = 0
+    if (this.ratio === 1) { this.ratio = 0.6; this.resize() }
+    else if (this.key.castShadow) this.key.castShadow = false
+  }
+
+  /** One finished picture, for a still scene. */
+  private draw() {
+    this.age = 9
+    this.step(0)
+    this.renderer.render(this.scene, this.camera)
+  }
+
+  private readonly dummy = new Object3D()
+  private readonly spare = new Vector3()
+
+  private step(dt: number) {
+    const { play, camera } = this
+    if (!play) return
+    const { box } = play
+    this.time += dt
+    this.age += dt
+    const t = this.time
+    const target = this.look.dark ? 1 : 0
+    this.night = Math.abs(this.night - target) < 0.004 ? target : damp(this.night, target, 3.2, dt)
+    this.light(this.night)
+    box.setNight(this.night)
+
+    // Camera: a light sway after the pointer, for depth.
+    const near = this.pointer.inside && !this.look.still
+    const px = near ? this.pointer.x : 0, py = near ? this.pointer.y : 0
+    const distance = VIEW / 2 / Math.tan((FOV * Math.PI) / 360)
+    camera.position.x = damp(camera.position.x, px * 0.42, 3, dt)
+    camera.position.y = damp(camera.position.y || 2.35, 2.35 + py * 0.16, 3, dt)
+    camera.position.z = distance
+    camera.lookAt(0, 0.98, 0)
+    camera.updateMatrixWorld()
+
+    play.move(t, dt)
+    this.spread(play, dt)
+    const aim = near ? this.pointed() : null
+    for (const actor of box.actors) {
+      actor.tick(t, dt)
+      const head = actor.root.getWorldPosition(this.spare)
+      const facing = actor.root.rotation.y + (actor.root.parent?.rotation.y ?? 0)
+      const yaw = aim ? clamp(Math.atan2(aim.x - head.x, 2.2) - facing, -0.8, 0.8) : 0
+      const pitch = aim ? clamp(-Math.atan2(aim.y - head.y - actor.tall * 0.7, 2.4), -0.35, 0.3) : 0
+      actor.neck.rotation.y = damp(actor.neck.rotation.y, yaw, 6, dt)
+      actor.neck.rotation.x = damp(actor.neck.rotation.x, pitch, 6, dt)
+    }
+    this.drift(play, t, dt)
+    this.twinkle(t)
+  }
+
+  /** Runs the waves: each thing they reach dips, leans away and springs back. */
+  private spread({ box, springs }: Play, dt: number) {
+    const reached = this.spare
+    for (let i = 0; i < WAVES; i++) {
+      const w = this.waves[i]
+      if (!w || w.age >= WAVE_LIFE) { box.waveLight.value[i] = 0; continue }
+      const before = w.age * WAVE_SPEED
+      w.age += dt
+      const now = w.age * WAVE_SPEED
+      const fade = w.power * (1 - ease(w.age / WAVE_LIFE))
+      box.waveLight.value[i] = fade * (0.46 - this.night * 0.06)
+      const v = box.waves.value[i]!
+      reached.copy(w.from).applyMatrix4(this.camera.matrixWorldInverse)
+      v.set(reached.x, reached.y, reached.z, now)
+      for (const spring of springs) {
+        const { x, y, z } = spring.holder.position
+        const far = Math.hypot(x - w.from.x, (y + 0.4 - w.from.y) * 0.6, z - w.from.z)
+        if (far < before || far >= now) continue
+        spring.speed -= 3.6 * fade
+        spring.lean = clamp((x - w.from.x) * 2, -1, 1)
+      }
+    }
+    for (const [i, spring] of springs.entries()) {
+      spring.speed += (-170 * spring.value - 9 * spring.speed) * dt
+      spring.value += spring.speed * dt
+      // Opening: everything grows out of the ground, one after another.
+      const grow = clamp((this.age - 0.1 - i * 0.07) / 0.6)
+      const back = 1 + 2.4 * (grow - 1) ** 3 + 1.4 * (grow - 1) ** 2
+      const s = Math.max(0.001, spring.size * back)
+      spring.holder.scale.set(s * (1 - spring.value * 0.5), s * (1 + spring.value), s * (1 - spring.value * 0.5))
+      spring.holder.rotation.z = spring.lean * spring.value * 0.8
+    }
+  }
+
+  private drift({ motes, box }: Play, t: number, dt: number) {
+    const { dummy } = this
+    const { kind } = box.air
+    const fall = kind === 'petal' || kind === 'paper'
+    const bits = motes.userData.bits as { x: number; y: number; z: number; pace: number; shift: number; dx: number; dy: number }[]
+    const span = this.width + 1.5
+    for (const [i, bit] of bits.entries()) {
+      const run = (t * bit.pace * 0.045 + bit.y) % 1
+      // More of them on the right, where the scene is; a few reach the title.
+      const x = this.left - 0.5 + span * (1 - bit.x * bit.x) + Math.sin(t * 0.5 * bit.pace + bit.shift) * 0.22 + bit.dx
+      const y = (fall ? 2.7 - run * 2.75 : run * 2.7) + bit.dy
+      for (const w of this.waves) {
+        if (!w || w.age >= WAVE_LIFE) continue
+        const gx = x - w.from.x, gy = y - w.from.y, far = Math.hypot(gx, gy) || 1
+        const push = Math.exp(-(((far - w.age * WAVE_SPEED) * 2) ** 2)) * dt * 5 * w.power
+        bit.dx += (gx / far) * push
+        bit.dy += (gy / far) * push
+      }
+      bit.dx = damp(bit.dx, 0, 0.9, dt)
+      bit.dy = damp(bit.dy, 0, 0.9, dt)
+      dummy.position.set(x, y, bit.z)
+      dummy.rotation.set(t * bit.pace + bit.shift, t * 0.7 * bit.pace, bit.shift)
+      dummy.scale.setScalar(Math.max(0.001, Math.sin(run * Math.PI) ** 0.6) * clamp(this.age / 1.5))
+      dummy.updateMatrix()
+      motes.setMatrixAt(i, dummy.matrix)
+    }
+    motes.instanceMatrix.needsUpdate = true
+  }
+
+  private twinkle(t: number) {
+    const { dummy, stars } = this
+    stars.visible = this.night > 0.02
+    if (!stars.visible) return
+    const spots = stars.userData.spots as { x: number; y: number; size: number; pace: number; shift: number }[]
+    dummy.rotation.set(0, 0, 0)
+    for (const [i, s] of spots.entries()) {
+      dummy.position.set((this.left + this.width * (1 - s.x * s.x)) * 1.35, s.y, -3.4)
+      dummy.scale.setScalar(Math.max(0.001, s.size * this.night * (0.65 + 0.35 * Math.sin(t * s.pace + s.shift))))
+      dummy.updateMatrix()
+      stars.setMatrixAt(i, dummy.matrix)
+    }
+    stars.instanceMatrix.needsUpdate = true
+  }
+
+  private readonly a = new Color()
+  private readonly b = new Color()
+  private mix(day: string, night: string, n: number) { return this.a.set(day).lerp(this.b.set(night), n) }
+
+  private light(n: number) {
+    const { play } = this
+    if (!play) return
+    const { box, ground, name } = play
+    const [first, second] = palettes[name]
+    this.sky.color.copy(this.mix('#ffffff', '#8fa2ff', n))
+    this.sky.groundColor.copy(this.mix('#ffe8d6', '#2a2550', n))
+    this.sky.intensity = 2.05 - n * 1.0
+    this.key.color.copy(this.mix('#fff1dc', '#a9bcff', n))
+    this.key.intensity = 2.7 - n * 0.9
+    this.key.position.set(-3 + n * 5, 6 - n * 2, 4.6 + n * 1.6)
+    this.back.color.set(second)
+    this.back.intensity = 0.7 + n * 1.5
+    this.lamp.visible = !!box.lamp
+    if (box.lamp) this.lamp.position.set(...box.lamp)
+    this.lamp.intensity = n * 5
+    box.rim.value.copy(this.mix('#ffffff', '#9fb0ff', n))
+    box.rimPower.value = 0.22 + n * 0.12
+    box.waveColor.value.copy(this.mix('#fff2cf', '#b9c6ff', n)).lerp(this.b.set(first), 0.25)
+    this.fog.color.set(this.look.page)
+    ground.color.copy(this.mix('#ffffff', '#4b4a66', n)).lerp(this.b.set(first), 0.34)
+    this.sun.scale.setScalar(Math.max(0.001, 1 - n))
+    this.sun.position.y = -n * 0.7
+    this.moon.scale.setScalar(Math.max(0.001, n))
+    this.moon.position.y = (1 - n) * -0.7
+    this.halo.material.color.copy(this.mix('#ffdf9a', '#7f8fe0', n))
+    this.halo.material.opacity = 0.55 - n * 0.2
+  }
+}

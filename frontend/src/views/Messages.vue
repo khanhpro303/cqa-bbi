@@ -1,8 +1,10 @@
 <template>
   <div>
-    <h1 class="text-h5 font-weight-bold mb-4">{{ $t('nav_messages') }}
-      <span v-if="conversationStore.total" class="text-body-2 text-grey font-weight-regular ml-2">({{ conversationStore.total }})</span>
-    </h1>
+    <ModuleHero scene="messages" :title="$t('nav_messages')">
+      <template #beside>
+        <span v-if="conversationStore.total" class="text-body-2 text-grey">({{ conversationStore.total }})</span>
+      </template>
+    </ModuleHero>
 
     <v-row>
       <!-- Conversation List -->
@@ -677,6 +679,7 @@ import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 import MobileFilters from '../components/MobileFilters.vue'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 const route = useRoute()
 const router = useRouter()
