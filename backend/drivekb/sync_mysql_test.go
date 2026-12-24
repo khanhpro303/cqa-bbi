@@ -497,6 +497,87 @@ func TestSyncTagChangesMySQL(t *testing.T) {
 	h.wantReadable(id, "kho-van", true)
 }
 
+func TestDepartmentsFollowMemoryNoteMySQL(t *testing.T) {
+	h := newHarness(t)
+	id := "notememory0001"
+	memory := func(front string) string { return "---\ntitle: MEMORY\n" + front + "\n---\n# Quy ước" }
+	want := func(names ...string) {
+		t.Helper()
+		got, err := Departments(context.Background(), db.DB, h.tenant)
+		if err != nil || got == nil || !slices.Equal(got, names) {
+			t.Fatalf("departments = %#v, %v; want %q", got, err, names)
+		}
+	}
+	h.tick()
+	want()
+
+	// The list needs no access tag, and opens nothing.
+	h.drive.note(id, testRoot, "MEMORY.md", memory("phong-ban: [Sales, Kho vận]"))
+	h.hourLater()
+	want("Sales", "Kho vận")
+	if f := h.file(id); f.LoadedMD5 != "" || len(f.AccessTags) != 0 || len(f.LiveTags) != 0 {
+		t.Fatalf("the list opened the note: %+v", f)
+	}
+	if rights, err := ListRights(context.Background(), db.DB, h.tenant); err != nil || len(rights) != 0 {
+		t.Fatalf("rights = %v, %v", rights, err)
+	}
+
+	// Only the note at the top of the folder counts.
+	h.drive.folder("folderkho00001", testRoot, "Kho")
+	h.drive.note("notememory0002", "folderkho00001", "MEMORY.md", memory("phong-ban: [Khác]"))
+	h.drive.note("notememory0003", testRoot, "MEMORY (1).md", memory("phong-ban: [Khác]"))
+	h.hourLater()
+	want("Sales", "Kho vận")
+
+	// An edit made while the note was elsewhere shows once it is back.
+	h.drive.note(id, "folderkho00001", "MEMORY.md", memory("phong-ban: [Sales, Kho vận]"))
+	h.hourLater()
+	want()
+	h.drive.note(id, "folderkho00001", "MEMORY.md", memory("phong-ban: [Sales]"))
+	h.hourLater()
+	h.drive.note(id, testRoot, "MEMORY.md", memory("phong-ban: [Sales]"))
+	h.hourLater()
+	want("Sales")
+
+	// The list goes with the property, with a front matter that cannot be
+	// read, and with the note.
+	for _, front := range []string{"tags: x", "phong-ban: [Sales"} {
+		h.drive.note(id, testRoot, "MEMORY.md", memory("phong-ban: [Sales]"))
+		h.hourLater()
+		want("Sales")
+		h.drive.note(id, testRoot, "MEMORY.md", memory(front))
+		h.hourLater()
+		want()
+	}
+	h.drive.note(id, testRoot, "MEMORY.md", memory("phong-ban: [Marketing]"))
+	h.hourLater()
+	want("Marketing")
+	if err := h.svc.Disconnect(context.Background(), h.tenant); err != nil {
+		t.Fatal(err)
+	}
+	want()
+}
+
+func TestDepartmentsOfANoteReadBeforeTheUpgradeMySQL(t *testing.T) {
+	h := newHarness(t)
+	id, other := "notememory0001", "noteother00001"
+	h.drive.note(id, testRoot, "MEMORY.md", "---\nphong-ban: [Sales]\n---\n")
+	h.drive.note(other, testRoot, "Khác.md", "---\ntags: x\n---\n")
+	h.syncNow()
+	if err := db.DB.Exec("UPDATE drive_knowledge_files SET departments = NULL WHERE tenant_id = ?", h.tenant).Error; err != nil {
+		t.Fatal(err)
+	}
+	h.drive.take("head")
+	h.hourLater()
+	if got, err := Departments(context.Background(), db.DB, h.tenant); err != nil || !slices.Equal(got, []string{"Sales"}) {
+		t.Fatalf("departments = %q, %v", got, err)
+	}
+	h.hourLater()
+	if n := h.drive.take("head"); n != 1 {
+		t.Fatalf("read %d notes again, want MEMORY.md once", n)
+	}
+}
+
 func TestTagsMustComeFromTheListedVersionMySQL(t *testing.T) {
 	h := newHarness(t)
 	h.right("noi-bo", models.AccessInternal)

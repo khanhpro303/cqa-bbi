@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -35,7 +36,7 @@ func TestDriveKnowledgeRightsMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	tables := []any{&models.KnowledgeAccessTag{}, &models.DriveKnowledgeSource{}, &models.DriveKnowledgeFile{}, &models.DriveKnowledgeChunk{},
-		&models.InternalWorkStaffProfile{}, &models.UserTenant{}, &models.ActivityLog{}}
+		&models.InternalWorkStaffProfile{}, &models.InternalWorkAssignmentGrant{}, &models.UserTenant{}, &models.ActivityLog{}}
 	if err := database.AutoMigrate(tables...); err != nil {
 		t.Fatal(err)
 	}
@@ -132,6 +133,28 @@ func TestDriveKnowledgeRightsMySQL(t *testing.T) {
 		}
 		slices.Sort(out)
 		return out
+	}
+
+	// The staff settings offer the departments of this company's folder, and
+	// keep what was typed before.
+	staff := func(c *gin.Context) {
+		c.Params = gin.Params{{Key: "userId", Value: users[1].ID}}
+		GetManagedInternalWorkStaff(c)
+	}
+	if got := call(staff, http.MethodGet, "", "", http.StatusOK); got["department"] != " mua  HÀNG" || !reflect.DeepEqual(got["departments"], []any{}) {
+		t.Fatalf("staff settings = %v", got)
+	}
+	lists := []models.DriveKnowledgeFile{note(tenant, "memory", "a", ""), note(other, "memory", "a", "")}
+	lists[0].Path, lists[0].Departments = "MEMORY.md", models.KnowledgeTagList{"Mua hàng", "Kho vận"}
+	lists[1].Path, lists[1].Departments = "MEMORY.md", models.KnowledgeTagList{"Khác"}
+	if err := database.Create(&lists).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := call(staff, http.MethodGet, "", "", http.StatusOK); got["department"] != " mua  HÀNG" || !reflect.DeepEqual(got["departments"], []any{"Mua hàng", "Kho vận"}) {
+		t.Fatalf("staff settings = %v", got)
+	}
+	if err := database.Where("file_id = ?", "memory").Where("tenant_id IN ?", []string{tenant, other}).Delete(&models.DriveKnowledgeFile{}).Error; err != nil {
+		t.Fatal(err)
 	}
 
 	overview := call(h.Get, http.MethodGet, "", "", http.StatusOK)

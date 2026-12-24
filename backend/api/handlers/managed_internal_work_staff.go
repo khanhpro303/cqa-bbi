@@ -10,6 +10,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/drivekb"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -25,12 +26,22 @@ var errManagedWorkStaffPolicy = errors.New("invalid staff policy")
 
 func GetManagedInternalWorkStaff(c *gin.Context) {
 	conn := db.DB.WithContext(c.Request.Context())
-	profile, err := readManagedStaffProfile(conn, middleware.GetTenantID(c), c.Param("userId"))
+	tenantID := middleware.GetTenantID(c)
+	profile, err := readManagedStaffProfile(conn, tenantID, c.Param("userId"))
 	if err != nil {
 		writeManagedWorkStaffError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, profile)
+	departments, err := drivekb.Departments(c.Request.Context(), conn, tenantID)
+	if err != nil {
+		writeManagedWorkStaffError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, struct {
+		managedWorkStaffProfile
+		// Departments are the names to choose from. None: the name is typed.
+		Departments []string `json:"departments"`
+	}{profile, departments})
 }
 
 func SaveManagedInternalWorkStaff(c *gin.Context) {

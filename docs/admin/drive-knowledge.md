@@ -48,6 +48,31 @@ Admin khai mỗi tag một lần ở mục **Ai được đọc**:
 File có nhiều tag quyền thì ai thuộc một trong các tag đó đều đọc được. Ô **Xem
 như** cho xem trước danh sách file của từng nhóm người đọc, hoặc của từng người.
 
+## Danh sách phòng ban
+
+Ô **Bộ phận** (trang Người dùng, nút Cấu hình giao việc) lấy tên phòng từ file `MEMORY.md`
+nằm ngay trong thư mục đã kết nối, để không ai phải gõ tay. Ghi ở đầu file, mỗi dòng một phòng:
+
+```yaml
+---
+phong-ban:
+  - Sales
+  - Kho vận & Bảo hành
+---
+```
+
+- App chỉ đọc, không ghi ngược vào file. Muốn thêm phòng thì sửa `MEMORY.md`; app thấy ở lần
+  soát kế tiếp (mỗi giờ) hoặc khi bấm **Đồng bộ ngay**.
+- Danh sách này **không mở quyền đọc** cho ai. Ai được đọc vẫn do bảng **Ai được đọc** quyết định,
+  nên phòng mới cần được chọn cho tag của nó ở bảng đó.
+- `MEMORY.md` không cần tag quyền. Tên có dấu `:` hoặc `#` phải để trong ngoặc kép.
+- Không có file, không có mục `phong-ban`, hoặc phần đầu file viết sai: ô Bộ phận trở lại gõ tay.
+  Bộ phận đã lưu của nhân viên không đổi.
+- Nhân viên có Bộ phận không nằm trong danh sách vẫn giữ tên cũ, và ô chọn báo để sửa.
+- **Đổi tên phòng:** quyền đi theo tên đã lưu ở nhân viên. Sửa tên trong `MEMORY.md`, chọn tên mới
+  cho một nhân viên, thêm tên mới vào tag ở **Ai được đọc**, rồi mới đổi những người còn lại và
+  bỏ tên cũ khỏi tag.
+
 ## Lớp quyền Google
 
 Mặc định tắt. Khi bật, app kiểm tra thêm file được chia sẻ cho ai trên Google Drive.

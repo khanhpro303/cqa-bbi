@@ -342,7 +342,9 @@ func markMissing(tx *gorm.DB, tenantID string, ids []string, now time.Time) erro
 func (s *Service) readTags(ctx context.Context, src models.DriveKnowledgeSource, client *driveClient) error {
 	var files []models.DriveKnowledgeFile
 	if err := db.DB.WithContext(ctx).
-		Where("tenant_id = ? AND is_folder = ? AND removed_at IS NULL AND tags_md5 <> md5", src.TenantID, false).
+		Where("tenant_id = ? AND is_folder = ? AND removed_at IS NULL", src.TenantID, false).
+		// NULL is a note read before the app knew about departments.
+		Where("tags_md5 <> md5 OR (departments IS NULL AND path = ?)", departmentsNote).
 		Where("retry_at IS NULL OR retry_at <= ?", s.now()).Find(&files).Error; err != nil {
 		return err
 	}
@@ -413,7 +415,7 @@ func (s *Service) saveTags(ctx context.Context, src models.DriveKnowledgeSource,
 			Where("tenant_id = ? AND file_id = ? AND md5 = ?", f.TenantID, f.FileID, f.MD5).
 			Updates(map[string]any{
 				"tags_md5": f.MD5, "access_tags": models.KnowledgeTagList(tags.Access), "topic_tags": models.KnowledgeTagList(tags.Topics),
-				"tag_error": tags.Err, "live_tags": models.KnowledgeTagList(live),
+				"tag_error": tags.Err, "live_tags": models.KnowledgeTagList(live), "departments": models.KnowledgeTagList(tags.Departments),
 				"error": "", "retry_at": nil, "retry_count": 0,
 			}).Error
 	})
