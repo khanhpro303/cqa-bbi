@@ -16,7 +16,7 @@ vi.mock('vue-i18n', async () => {
   const { default: viMessages } = await import('../i18n/vi')
   const messages: Record<string, unknown> = viMessages
   return { useI18n: () => ({ t: (key: string, params: Record<string, string> = {}) =>
-    (key.startsWith('crm_directory_') || key.startsWith('erp_resource_')) ? String(messages[key]).replace(/\{(\w+)\}/g, (_, k) => params[k] ?? '') : key }) }
+    (key.startsWith('crm_directory_') || key.startsWith('crm_bot_') || key.startsWith('erp_resource_')) ? String(messages[key]).replace(/\{(\w+)\}/g, (_, k) => params[k] ?? '') : key }) }
 })
 
 const stubs = {
@@ -43,6 +43,10 @@ const field = defineComponent({
     value: props.modelValue,
     onInput: (event: Event) => emit('update:modelValue', (event.target as HTMLInputElement).value),
   }),
+})
+
+const bot = (id: string, name: string, number: string, more = {}) => ({
+  channel_id: id, channel_name: name, zalo_group_id: number, mode: 'chatbot', status: 'ready', can_serve: true, ...more,
 })
 
 let wrapper: VueWrapper | undefined
@@ -266,15 +270,16 @@ it('refreshes the group count and open member dialog after an addition and after
 })
 
 it('links a synced personal Zalo group with the existing CRM customer code selector', async () => {
-  const source = { id: 'conversation', name: 'Nhóm khách S084', channel_id: 'personal', channel_name: 'Zalo cá nhân' }
-  const personalChannel = { id: source.channel_id, channel_type: 'personal_zalo_import', name: source.channel_name, is_active: true }
+  // Both of the workspace's accounts are in the group, each with its own number for it.
+  const source = { key: 'global:g1', name: 'Nhóm khách S084', bots: [bot('a', 'Bot A', '9001'), bot('b', 'Bot B', '7002')] }
+  const personalChannel = { id: 'a', channel_type: 'personal_zalo_import', name: 'Bot A', is_active: true }
   vi.mocked(api.get).mockImplementation(async (url) => {
     if (url.endsWith('/channels')) return { data: [personalChannel] }
-    if (url.endsWith('/crm/groups/personal-zalo-conversations')) return { data: [source] }
+    if (url.endsWith('/crm/groups/personal-zalo-unlinked')) return { data: [source] }
     if (url.endsWith('/crm/customer-profiles')) return { data: ['S084'] }
     return { data: [] }
   })
-  vi.mocked(api.post).mockResolvedValue({ data: {} })
+  vi.mocked(api.post).mockReset().mockResolvedValue({ data: {} })
   vi.stubGlobal('localStorage', { getItem: () => null })
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })))
   const form = defineComponent({
@@ -303,11 +308,11 @@ it('links a synced personal Zalo group with the existing CRM customer code selec
   })
   await flushPromises()
   await wrapper.findAll('button').find(button => button.text() === 'Thêm nhóm mới')!.trigger('click')
-  await vi.waitFor(() => expect(api.get).toHaveBeenCalledWith('/tenants/tenant/crm/groups/personal-zalo-conversations', expect.any(Object)))
+  await vi.waitFor(() => expect(api.get).toHaveBeenCalledWith('/tenants/tenant/crm/groups/personal-zalo-unlinked', expect.any(Object)))
   await flushPromises()
   const pickGroup = wrapper.findAllComponents(autocomplete).find(control => control.attributes('data-testid') === 'crm-personal-group-conversation')!
-  expect(pickGroup.props('items')).toEqual([{ value: source.id, title: `${source.name} · ${source.channel_name}` }])
-  pickGroup.vm.$emit('update:modelValue', source.id)
+  expect(pickGroup.props('items')).toEqual([{ value: source.key, title: 'Nhóm khách S084 · Bot A, Bot B' }])
+  pickGroup.vm.$emit('update:modelValue', source.key)
   const pickCustomer = wrapper.findAllComponents(autocomplete).find(control => control.attributes('data-testid') === 'crm-group-customer-codes')!
   const internal = wrapper.findAllComponents(checkbox).find(control => control.attributes('data-testid') === 'crm-group-bot-internal')!
   pickCustomer.vm.$emit('update:modelValue', ['S084'])
@@ -318,10 +323,20 @@ it('links a synced personal Zalo group with the existing CRM customer code selec
   expect(pickCustomer.props('modelValue')).toEqual(['S084'])
   expect(wrapper.find('[data-testid="crm-group-internal-code-warning"]').exists()).toBe(true)
   internal.vm.$emit('update:modelValue', false)
-  await wrapper.findAll('button').find(button => button.text() === 'Lưu lại')!.trigger('click')
+  const save = wrapper.findAll('button').find(button => button.text() === 'Lưu lại')!
+  await save.trigger('click')
+  await flushPromises()
+  // Nobody guesses the bot in charge: staff say it first.
+  expect(api.post).not.toHaveBeenCalled()
+  expect(wrapper.get('[data-testid="crm-bot-picker"] [role="alert"]').text()).toContain('Hãy chọn một bot')
+
+  await wrapper.get('[data-testid="crm-bot-b"]').setValue()
+  expect(wrapper.get('[data-testid="crm-bot-result"]').text())
+    .toContain('Bot B sẽ trả lời nhóm này. Bot A vẫn ở trong nhóm nhưng im lặng.')
+  await save.trigger('click')
   await flushPromises()
   expect(api.post).toHaveBeenCalledWith('/tenants/tenant/crm/groups', {
-    name: source.name, description: '', customer_codes: ['S084'], bot_internal: false, personal_conversation_id: source.id,
+    name: source.name, description: '', customer_codes: ['S084'], bot_internal: false, personal_zalo_group_id: '7002', channel_id: 'b',
   })
 })
 
@@ -490,12 +505,12 @@ it('adds an existing Zalo attendee to CRM without sending another invitation', a
 })
 
 it('shows a newly discovered personal Zalo group in CRM and assigns a customer before any message', async () => {
-  const source = { zalo_group_id: '9001', name: 'Nhóm vừa tạo', channel_id: 'personal', channel_name: 'Zalo cá nhân' }
-  const personalChannel = { id: source.channel_id, channel_type: 'personal_zalo_import', name: source.channel_name, is_active: true }
+  const source = { key: 'id:9001', name: 'Nhóm vừa tạo', bots: [bot('personal', 'Zalo cá nhân', '9001')] }
+  const personalChannel = { id: 'personal', channel_type: 'personal_zalo_import', name: 'Zalo cá nhân', is_active: true }
   let roster: typeof source[] = []
   vi.mocked(api.get).mockImplementation(async (url) => {
     if (url.endsWith('/channels')) return { data: [personalChannel] }
-    if (url.endsWith('/crm/groups/personal-zalo-conversations')) return { data: roster }
+    if (url.endsWith('/crm/groups/personal-zalo-unlinked')) return { data: roster }
     return { data: [] }
   })
   vi.mocked(api.post).mockImplementation(async () => {
@@ -540,7 +555,7 @@ it('shows a newly discovered personal Zalo group in CRM and assigns a customer b
   customer.vm.$emit('update:modelValue', ['S084'])
   await wrapper.findAll('button').find(button => button.text() === 'Lưu lại')!.trigger('click')
   expect(api.post).toHaveBeenLastCalledWith('/tenants/tenant/crm/groups', {
-    name: source.name, description: '', customer_codes: ['S084'], bot_internal: false, personal_zalo_group_id: source.zalo_group_id, channel_id: source.channel_id,
+    name: source.name, description: '', customer_codes: ['S084'], bot_internal: false, personal_zalo_group_id: '9001', channel_id: 'personal',
   })
   await vi.waitFor(() => expect(wrapper!.find(action).exists()).toBe(false))
 })
@@ -561,11 +576,11 @@ it('shows only order tracking for an orders-only member', async () => {
 })
 
 it('shows the Zalo roster count and clears hidden filters when the roster is collapsed', async () => {
-  const source = { zalo_group_id: '9001', name: 'Nhóm test UI', channel_id: 'personal', channel_name: 'Tài khoản Zalo mẫu' }
-  const personalChannel = { id: source.channel_id, channel_type: 'personal_zalo_import', name: source.channel_name, is_active: true }
+  const source = { key: 'id:9001', name: 'Nhóm test UI', bots: [bot('personal', 'Tài khoản Zalo mẫu', '9001')] }
+  const personalChannel = { id: 'personal', channel_type: 'personal_zalo_import', name: 'Tài khoản Zalo mẫu', is_active: true }
   vi.mocked(api.get).mockImplementation(async (url) => {
     if (url.endsWith('/channels')) return { data: [personalChannel] }
-    if (url.endsWith('/crm/groups/personal-zalo-conversations')) return { data: [source] }
+    if (url.endsWith('/crm/groups/personal-zalo-unlinked')) return { data: [source] }
     return { data: [] }
   })
   vi.stubGlobal('localStorage', { getItem: () => null })

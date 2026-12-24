@@ -169,9 +169,9 @@
             >
               <v-list-item
                 v-for="group in personalRosterGroups"
-                :key="group.zalo_group_id"
+                :key="group.key"
                 :title="group.name"
-                :subtitle="group.channel_name"
+                :subtitle="botNames(group.bots)"
                 class="personal-roster-item"
               >
                 <template #prepend>
@@ -184,11 +184,15 @@
                 </template>
                 <template #subtitle>
                   <div class="personal-roster-meta">
-                    <span v-if="group.channel_name" class="personal-roster-channel" :title="group.channel_name">
-                      <ChannelLabel :channel-id="group.channel_id" channel-type="personal_zalo_import" :name="group.channel_name" size="16" />
+                    <span v-for="bot in group.bots" :key="bot.channel_id" class="personal-roster-channel" :title="bot.channel_name">
+                      <ChannelLabel :channel-id="bot.channel_id" channel-type="personal_zalo_import" :name="bot.channel_name" size="16" />
                     </span>
-                    <span v-if="group.channel_name" class="personal-roster-meta-sep" aria-hidden="true">·</span>
-                    <code class="personal-roster-id" :title="`ID nhóm: ${group.zalo_group_id}`">ID: {{ group.zalo_group_id }}</code>
+                    <!-- Each account has its own number for the same group. -->
+                    <span v-if="group.bots.length > 1" class="cqa-pill is-info">{{ t('crm_bot_count', { count: group.bots.length }) }}</span>
+                    <template v-else>
+                      <span class="personal-roster-meta-sep" aria-hidden="true">·</span>
+                      <code class="personal-roster-id" :title="`ID nhóm: ${group.bots[0]?.zalo_group_id}`">ID: {{ group.bots[0]?.zalo_group_id }}</code>
+                    </template>
                   </div>
                 </template>
                 <template #append>
@@ -215,8 +219,10 @@
               </div>
             </template>
           </div>
+          <GroupBotConflicts v-if="groupView === 'active'" :groups="groups" :bots="groupBots" :codes-of="groupCodes"
+            :can-archive="canEditCRM" :busy="groupBusyId" @keep="keepGroupBot" />
           <CRMGroupDirectory :key="tenantId" :groups="tableGroups" :archived="groupView === 'archived'"
-            :loading="loadingGroups" :codes-of="groupCodes" :is-personal="isPersonalZaloGroup" :member-counts="personalMemberCounts">
+            :loading="loadingGroups" :codes-of="groupCodes" :is-personal="isPersonalZaloGroup" :member-counts="personalMemberCounts" :bots="groupBots">
             <template #members="{ group: g }">
               <v-btn v-if="isPersonalZaloGroup(g) && groupView === 'active'"
                 size="small" :color="personalMemberCountColor(g.id)" variant="text"
@@ -256,6 +262,8 @@
               <template v-else>
                 <v-btn v-if="canEditCRM" prepend-icon="mdi-pencil-outline" variant="tonal" color="primary"
                   :title="t('crm_directory_edit')" @click="openEditGroupDialog(g)">{{ t('crm_directory_edit') }}</v-btn>
+                <v-btn v-if="canEditCRM && isPersonalZaloGroup(g) && groupBots[g.id]" prepend-icon="mdi-swap-horizontal" variant="text"
+                  aria-haspopup="dialog" :data-testid="`crm-change-bot-${g.id}`" @click="openBotChange(g)">{{ t('crm_bot_change') }}</v-btn>
                 <v-btn v-if="!isPersonalZaloGroup(g) && g.zalo_group_link" prepend-icon="mdi-qrcode" variant="text"
                   @click="showGroupQR(g)">{{ t('crm_directory_qr') }}</v-btn>
                 <v-btn v-if="g.zalo_group_id && (!g.bot_internal || g.owner_count)" prepend-icon="mdi-account-tie-outline"
@@ -460,13 +468,13 @@
     <v-dialog v-model="groupDialog" max-width="560" scrollable>
       <v-card class="cqa-dialog">
         <v-card-title>
-          <v-icon>{{ isEditGroup ? 'mdi-pencil-outline' : selectedRosterGroup ? 'mdi-tag-plus-outline' : 'mdi-account-multiple-plus-outline' }}</v-icon>
-          {{ isEditGroup ? 'Cập nhật nhóm CRM' : selectedRosterGroup ? 'Phân loại nhóm Zalo cá nhân' : 'Tạo nhóm CRM mới' }}
+          <v-icon>{{ isEditGroup ? 'mdi-pencil-outline' : linkFromList ? 'mdi-tag-plus-outline' : 'mdi-account-multiple-plus-outline' }}</v-icon>
+          {{ isEditGroup ? 'Cập nhật nhóm CRM' : linkFromList ? 'Phân loại nhóm Zalo cá nhân' : 'Tạo nhóm CRM mới' }}
         </v-card-title>
         <v-card-text class="px-6 py-2">
           <v-form ref="groupFormRef">
             <v-select
-              v-if="!isEditGroup && !selectedRosterGroup"
+              v-if="!isEditGroup && !linkFromList"
               v-model="groupSource"
               :items="groupSourceOptions"
               label="Nguồn nhóm Zalo"
@@ -475,20 +483,23 @@
             />
 
             <v-autocomplete
-              v-if="!isEditGroup && groupSource === 'personal' && !selectedRosterGroup"
-              v-model="personalConversationID"
-              v-model:search="personalGroupSearch"
-              :items="personalGroupItems"
+              v-if="!isEditGroup && groupSource === 'personal' && !linkFromList"
+              :model-value="linkGroup?.key ?? null"
+              v-model:search="linkSearch"
+              :items="linkGroupItems"
               :rules="[v => !!v || 'Vui lòng chọn nhóm đã đồng bộ']"
-              :loading="loadingPersonalGroups"
-              :error-messages="personalGroupLoadError"
+              :loading="loadingLinkGroups"
+              :error-messages="linkGroupsFailed ? 'Không thể tải nhóm Zalo cá nhân đã đồng bộ' : ''"
               label="Nhóm Zalo cá nhân đã đồng bộ *"
               no-data-text="Không tìm thấy nhóm chưa liên kết"
               no-filter
               class="mb-3"
               data-testid="crm-personal-group-conversation"
-              @update:model-value="selectPersonalGroup"
+              @update:model-value="selectLinkGroup"
             />
+
+            <GroupBotPicker v-if="!isEditGroup && groupSource === 'personal' && linkGroup" :key="linkGroup.key" v-model="linkBot"
+              :bots="linkGroup.bots" :tenant-id="tenantId" :missing="linkBotMissing" class="mb-5" />
 
             <v-text-field v-model="groupForm.name" label="Tên nhóm *" :rules="[v => !!v || 'Tên nhóm là bắt buộc']" class="mb-3" />
             <v-textarea v-model="groupForm.description" label="Mô tả nhóm" class="mb-3" rows="3" />
@@ -593,6 +604,9 @@
         </v-card-actions>
       </v-card>
     </v-dialog>
+
+    <GroupBotChangeDialog v-if="botChangeGroup" v-model="botChangeDialog" :tenant-id="tenantId" :group="botChangeGroup"
+      :bots="groupBots[botChangeGroup.id]?.bots || []" @changed="onBotChanged" />
 
     <!-- Dialog 2: Quản lý thành viên nhóm (GMF) -->
     <v-dialog v-model="membersDialog" max-width="680">
@@ -1368,6 +1382,7 @@ import { useChannelStore } from '../stores/channels'
 import { useAuthStore } from '../stores/auth'
 import api from '../api'
 import { useQueuedRefresh, useTenantEvents } from '../composables/useTenantEvents'
+import { useUnlinkedGroups } from '../composables/useUnlinkedGroups'
 import GroupPermissionFlow from '../components/erp-permissions/GroupPermissionFlow.vue'
 import ProductGroupRequiredModal from '../components/erp-permissions/ProductGroupRequiredModal.vue'
 import ViewModeToggle from '../components/ViewModeToggle.vue'
@@ -1387,6 +1402,10 @@ import CustomerKiotVietDialog from '../components/crm/CustomerKiotVietDialog.vue
 import ManagedGroupsDialog from '../components/crm/ManagedGroupsDialog.vue'
 import CRMGroupDirectory from '../components/crm/CRMGroupDirectory.vue'
 import CRMGroupOwnersDialog from '../components/crm/CRMGroupOwnersDialog.vue'
+import GroupBotChangeDialog from '../components/crm/GroupBotChangeDialog.vue'
+import GroupBotConflicts from '../components/crm/GroupBotConflicts.vue'
+import GroupBotPicker from '../components/crm/GroupBotPicker.vue'
+import { botNames, onlyBot, type GroupBots, type UnlinkedGroup } from '../components/crm/groupBots'
 import ChannelLabel from '../components/channels/ChannelLabel.vue'
 import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
@@ -1457,13 +1476,7 @@ const groupDialog = ref(false)
 const savingGroup = ref(false)
 const isEditGroup = ref(false)
 const groupForm = ref({ id: '', name: '', description: '', asset_id: '', channel_id: '', customer_codes: [] as string[], bot_internal: false })
-type SyncedPersonalGroup = { id: string; name: string; channel_id: string; channel_name: string }
-type PersonalRosterGroup = Omit<SyncedPersonalGroup, 'id'> & { zalo_group_id: string }
-const selectedRosterGroup = ref<PersonalRosterGroup | null>(null)
-const personalRosterGroups = ref<PersonalRosterGroup[]>([])
 const personalRosterSearch = ref('')
-const personalRosterError = ref(false)
-const loadingPersonalRoster = ref(false)
 const personalRosterRevision = ref(0)
 const personalRosterPreference = ref<boolean>()
 const personalRosterExpanded = computed({
@@ -1474,67 +1487,43 @@ const personalRosterExpanded = computed({
   },
 })
 const groupSource = ref<'oa' | 'personal'>('oa')
-const personalConversationID = ref<string | null>(null)
-const selectedPersonalGroup = ref<SyncedPersonalGroup | null>(null)
-const personalGroupSearch = ref('')
-const personalGroups = ref<SyncedPersonalGroup[]>([])
-const loadingPersonalGroups = ref(false)
-const personalGroupLoadError = ref('')
+// The Zalo group being linked and the bot that will be in charge of it.
+const linkGroup = ref<UnlinkedGroup | null>(null)
+const linkFromList = ref(false)
+const linkBot = ref('')
+const linkBotMissing = ref(false)
+const linkSearch = ref('')
 const groupSourceOptions = computed(() => [
   { title: 'Tạo nhóm mới bằng Zalo OA', value: 'oa' },
   ...(hasPersonalZaloChannel.value ? [{ title: 'Liên kết nhóm Zalo cá nhân đã đồng bộ', value: 'personal' }] : []),
 ])
 
-const personalGroupItems = computed(() => {
-  const selected = selectedPersonalGroup.value
-  const groups = selected && !personalGroups.value.some(group => group.id === selected.id)
-    ? [selected, ...personalGroups.value]
-    : personalGroups.value
-  return groups.map(group => ({ value: group.id, title: `${group.name} · ${group.channel_name}` }))
+const linkTitle = (group: UnlinkedGroup) => `${group.name} · ${botNames(group.bots)}`
+const { groups: linkGroups, loading: loadingLinkGroups, failed: linkGroupsFailed } = useUnlinkedGroups(
+  () => groupDialog.value && !isEditGroup.value && groupSource.value === 'personal' && !linkFromList.value ? tenantId.value : '',
+  // Picking a group writes its title in the search box.
+  () => linkGroup.value && linkSearch.value === linkTitle(linkGroup.value) ? undefined : linkSearch.value,
+  personalRosterRevision,
+)
+const linkGroupItems = computed(() => {
+  const selected = linkGroup.value
+  const listed = selected && !linkGroups.value.some(group => group.key === selected.key)
+    ? [selected, ...linkGroups.value]
+    : linkGroups.value
+  return listed.map(group => ({ value: group.key, title: linkTitle(group) }))
 })
 
-watch([groupDialog, isEditGroup, groupSource, personalGroupSearch, tenantId], ([open, editing, source, search, tenant], _, onCleanup) => {
-  if (!open || editing || source !== 'personal' || selectedRosterGroup.value) {
-    loadingPersonalGroups.value = false
-    return
-  }
-  const controller = new AbortController()
-  const selectedTitle = personalGroupItems.value.find(item => item.value === personalConversationID.value)?.title
-  const query = search?.trim() === selectedTitle ? '' : search?.trim()
-  loadingPersonalGroups.value = true
-  personalGroupLoadError.value = ''
-  const timer = setTimeout(async () => {
-    try {
-      const { data } = await api.get<SyncedPersonalGroup[]>(`/tenants/${tenant}/crm/groups/personal-zalo-conversations`, {
-        params: { search: query || undefined },
-        signal: controller.signal,
-      })
-      if (!controller.signal.aborted) personalGroups.value = data
-    } catch {
-      if (!controller.signal.aborted) {
-        personalGroups.value = []
-        personalGroupLoadError.value = 'Không thể tải nhóm Zalo cá nhân đã đồng bộ'
-      }
-    } finally {
-      if (!controller.signal.aborted) loadingPersonalGroups.value = false
-    }
-  }, query ? 250 : 0)
-  onCleanup(() => {
-    clearTimeout(timer)
-    controller.abort()
-  })
-})
+function selectLinkGroup(key: string | null) {
+  const group = linkGroups.value.find(candidate => candidate.key === key) ?? null
+  if (key && !group) return
+  if (group && (!groupForm.value.name || groupForm.value.name === linkGroup.value?.name)) groupForm.value.name = group.name
+  setLinkGroup(group)
+}
 
-function selectPersonalGroup(id: string | null) {
-  const group = personalGroups.value.find(candidate => candidate.id === id)
-  if (!group) {
-    if (!id) selectedPersonalGroup.value = null
-    return
-  }
-  if (!groupForm.value.name || groupForm.value.name === selectedPersonalGroup.value?.name) {
-    groupForm.value.name = group.name
-  }
-  selectedPersonalGroup.value = group
+function setLinkGroup(group: UnlinkedGroup | null) {
+  linkGroup.value = group
+  linkBot.value = group ? onlyBot(group.bots) : ''
+  linkBotMissing.value = false
 }
 
 function isPersonalZaloGroup(group: { channel?: { channel_type?: string } }) {
@@ -1542,7 +1531,7 @@ function isPersonalZaloGroup(group: { channel?: { channel_type?: string } }) {
 }
 
 type PersonalMemberStatus = 'ready' | 'partial' | 'stale' | 'unavailable'
-type PersonalMemberRole = 'staff' | 'customer' | 'unverified'
+type PersonalMemberRole = 'staff' | 'customer' | 'bot' | 'unverified'
 type PersonalMemberCount = {
   group_id: string
   total: number | null
@@ -1590,12 +1579,14 @@ function personalMemberCountLabel(group: any) {
 function personalMemberRoleLabel(role: PersonalMemberRole) {
   if (role === 'staff') return 'Nhân viên'
   if (role === 'customer') return 'Khách hàng'
+  if (role === 'bot') return 'Bot của công ty'
   return 'Chưa xác minh'
 }
 
 function personalMemberRoleColor(role: PersonalMemberRole) {
   if (role === 'staff') return 'blue'
   if (role === 'customer') return 'teal'
+  if (role === 'bot') return 'deep-purple'
   return 'grey-darken-1'
 }
 
@@ -2090,16 +2081,14 @@ async function inviteCustomerToZaloGroup(customerId: string) {
 }
 
 // Group Actions
-function openCreateGroupDialog(rosterGroup: PersonalRosterGroup | null = null) {
+function openCreateGroupDialog(rosterGroup: UnlinkedGroup | null = null) {
   isEditGroup.value = false
-  selectedRosterGroup.value = rosterGroup
+  linkFromList.value = !!rosterGroup
+  setLinkGroup(rosterGroup)
+  linkSearch.value = ''
   const firstOA = zaloOAChannels.value[0]
   const defaultChannelId = firstOA ? firstOA.id : ''
   groupSource.value = rosterGroup || (!firstOA && hasPersonalZaloChannel.value) ? 'personal' : 'oa'
-  personalConversationID.value = null
-  selectedPersonalGroup.value = null
-  personalGroupSearch.value = ''
-  personalGroups.value = []
   groupForm.value = { id: '', name: rosterGroup?.name || '', description: '', asset_id: '', channel_id: defaultChannelId, customer_codes: [], bot_internal: false }
   if (defaultChannelId && groupSource.value === 'oa') {
     fetchGmfPackages(defaultChannelId)
@@ -2120,14 +2109,17 @@ function onChannelSelected(channelId: string) {
 
 function openEditGroupDialog(g: any) {
   isEditGroup.value = true
-  selectedRosterGroup.value = null
+  linkFromList.value = false
   groupForm.value = { id: g.id, name: g.name, description: g.description, asset_id: g.zalo_asset_id || '', channel_id: g.channel_id || '', customer_codes: groupCodes(g), bot_internal: !!g.bot_internal }
   groupDialog.value = true
 }
 
 async function saveGroup() {
+  const linking = !isEditGroup.value && groupSource.value === 'personal'
+  const bot = linking ? linkGroup.value?.bots.find(candidate => candidate.channel_id === linkBot.value) : undefined
+  linkBotMissing.value = linking && !!linkGroup.value && !bot
   const { valid } = await groupFormRef.value?.validate() || {}
-  if (!valid) return
+  if (!valid || (linking && !bot)) return
 
   savingGroup.value = true
   try {
@@ -2141,19 +2133,17 @@ async function saveGroup() {
         bot_internal: botInternal
       })
       showSnack('Đã cập nhật nhóm thành công', 'success')
-    } else if (groupSource.value === 'personal') {
+    } else if (bot) {
       await api.post(`/tenants/${tenantId.value}/crm/groups`, {
         name: groupForm.value.name,
         description: groupForm.value.description,
         customer_codes: submittedCustomerCodes,
         bot_internal: botInternal,
-        ...(selectedRosterGroup.value ? {
-          personal_zalo_group_id: selectedRosterGroup.value.zalo_group_id,
-          channel_id: selectedRosterGroup.value.channel_id,
-        } : { personal_conversation_id: personalConversationID.value }),
+        personal_zalo_group_id: bot.zalo_group_id,
+        channel_id: bot.channel_id,
       })
       personalRosterRevision.value++
-      showSnack('Đã liên kết nhóm Zalo cá nhân', 'success')
+      showSnack(`Đã liên kết nhóm Zalo, ${bot.channel_name} phụ trách`, 'success')
     } else {
       await api.post(`/tenants/${tenantId.value}/crm/groups`, {
         name: groupForm.value.name,
@@ -2277,32 +2267,38 @@ watch(personalRosterSearch, (search) => {
   if (search?.trim()) personalRosterExpanded.value = true
 })
 
-watch([showPersonalRoster, currentTab, tenantId, personalRosterSearch, personalRosterRevision],
-  ([show, tab, tenant, search], previous, onCleanup) => {
-    if (!show || tenant !== previous?.[2]) personalRosterGroups.value = []
-    if (!show || tab !== 'groups' || !tenant) return
-    const controller = new AbortController()
-    const query = search?.trim()
-    loadingPersonalRoster.value = true
-    personalRosterError.value = false
-    const timer = setTimeout(async () => {
-      try {
-        const { data } = await api.get<PersonalRosterGroup[]>(`/tenants/${tenant}/crm/groups/personal-zalo-conversations`, {
-          params: { roster: 1, search: query || undefined },
-          signal: controller.signal,
-        })
-        if (!controller.signal.aborted) personalRosterGroups.value = data
-      } catch {
-        if (!controller.signal.aborted) personalRosterError.value = true
-      } finally {
-        if (!controller.signal.aborted) loadingPersonalRoster.value = false
-      }
-    }, query ? 250 : 0)
-    onCleanup(() => {
-      clearTimeout(timer)
-      controller.abort()
-    })
-  }, { immediate: true })
+const { groups: personalRosterGroups, loading: loadingPersonalRoster, failed: personalRosterError } = useUnlinkedGroups(
+  () => showPersonalRoster.value && currentTab.value === 'groups' ? tenantId.value : '',
+  () => personalRosterSearch.value,
+  personalRosterRevision,
+)
+
+// Who is in charge of each personal Zalo group, and which other bots are in it.
+const groupBots = ref<Record<string, GroupBots>>({})
+watch([tenantId, currentTab, personalMemberGroupKey, personalRosterRevision], async ([tenant, tab, key], previous, onCleanup) => {
+  if (tenant !== previous?.[0]) groupBots.value = {}
+  if (!tenant || tab !== 'groups' || !key) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    const { data } = await api.get<Record<string, GroupBots>>(`/tenants/${tenant}/crm/groups/personal-zalo-bots`, { signal: controller.signal })
+    if (!controller.signal.aborted) groupBots.value = data
+  } catch {
+    // The list still names the bot in charge. What was known stays.
+  }
+}, { immediate: true })
+
+const botChangeDialog = ref(false)
+const botChangeGroup = ref<any>(null)
+function openBotChange(group: any) {
+  botChangeGroup.value = group
+  botChangeDialog.value = true
+}
+async function onBotChanged(bot: string) {
+  showSnack(t('crm_bot_changed', { bot, group: botChangeGroup.value.name }), 'success')
+  personalRosterRevision.value++
+  await fetchGroups(true)
+}
 
 function groupErrorText(err: any, fallback: string) {
   return err?.response?.data?.details || err?.response?.data?.error || fallback
@@ -2310,16 +2306,29 @@ function groupErrorText(err: any, fallback: string) {
 
 async function archiveGroup(g: any) {
   if (!confirm(`Lưu trữ nhóm "${g.name}"?\n\nBot sẽ ngừng trả lời trong nhóm, lịch gửi chiến dịch của nhóm tạm dừng, giỏ hàng đang mở bị huỷ. Thành viên, cấu hình và lịch sử chat, đơn hàng được giữ nguyên; nhóm Zalo không bị giải tán. Có thể khôi phục bất cứ lúc nào.`)) return
-  groupBusyId.value = g.id
+  await archiveGroups([g], 'Đã lưu trữ nhóm')
+}
+
+// One Zalo group was linked for several bots: the chosen one stays.
+async function keepGroupBot(group: any, others: any[]) {
+  const names = { bot: group.channel?.name || '', name: group.name, others: others.map(other => other.channel?.name || other.name).join(', ') }
+  if (!confirm(t('crm_bot_conflict_confirm', names))) return
+  await archiveGroups(others, t('crm_bot_conflict_solved', names))
+}
+
+async function archiveGroups(targets: any[], done: string) {
   try {
-    await api.post(`/tenants/${tenantId.value}/crm/groups/${g.id}/archive`)
-    showSnack('Đã lưu trữ nhóm', 'success')
-    await fetchGroups()
+    for (const g of targets) {
+      groupBusyId.value = g.id
+      await api.post(`/tenants/${tenantId.value}/crm/groups/${g.id}/archive`)
+    }
+    showSnack(done, 'success')
   } catch (err: any) {
     showSnack(groupErrorText(err, 'Lỗi khi lưu trữ nhóm'), 'error')
   } finally {
     groupBusyId.value = null
   }
+  await fetchGroups()
 }
 
 async function restoreGroup(g: any) {

@@ -12,6 +12,7 @@ import artifacts from './artifacts-vi'
 import guide from './guide-vi'
 import knowledgeDrive from './knowledge-drive-vi'
 import googleAccount from './google-account-vi'
+import groupBots from './group-bots-vi'
 
 export default {
   ...serviceQuality,
@@ -27,6 +28,7 @@ export default {
   ...guide,
   ...knowledgeDrive,
   ...googleAccount,
+  ...groupBots,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',

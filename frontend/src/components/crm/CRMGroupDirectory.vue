@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { foldSearchText } from '../chat-memory/labels'
 import ChannelLabel from '../channels/ChannelLabel.vue'
+import { botNames, silentBots, type GroupBots } from './groupBots'
 
 type Group = {
   id: string
@@ -30,6 +31,7 @@ const props = defineProps<{
   codesOf: (group: Group) => string[]
   isPersonal: (group: Group) => boolean
   memberCounts: Record<string, { total: number | null }>
+  bots: Record<string, GroupBots>
 }>()
 const { t, locale } = useI18n()
 const search = ref<string | null>('')
@@ -69,7 +71,7 @@ const rows = computed(() => props.groups.map(group => {
   const date = Date.parse((props.archived ? group.archived_at : group.created_at) || '')
   const text = foldSearchText([group.name, ...codes, group.channel?.name, sourceLabel,
     group.zalo_group_id, group.id, group.description].join(' '))
-  return { group, codes, source, category, sourceLabel, date, text }
+  return { group, codes, source, category, sourceLabel, date, text, ...botsOf(group) }
 }))
 
 const matches = computed(() => rows.value.filter(row =>
@@ -77,6 +79,22 @@ const matches = computed(() => rows.value.filter(row =>
   (channel.value === 'all' || channel.value === row.source) &&
   terms.value.every(term => row.text.includes(term)),
 ))
+// Who else is in the group, and why the bot in charge does not serve it.
+function botsOf(group: Group) {
+  const known = props.bots[group.id]
+  if (!known) return { silent: '', silentNames: '', warning: '' }
+  const inCharge = known.bots.find(bot => bot.channel_id === group.channel_id)
+  const silent = silentBots(known.bots, group.channel_id || '')
+  const problem = known.duplicates.length ? 'twice' : !inCharge ? 'inactive'
+    : inCharge.status === 'left' || inCharge.status === 'needs_approval' ? inCharge.status : ''
+  return {
+    silent: problem === 'twice' || !silent.length ? '' : silent.length === 1
+      ? t('crm_bot_row_silent', { bot: silent[0]!.channel_name })
+      : t('crm_bot_row_silent_many', { count: silent.length }),
+    silentNames: botNames(silent),
+    warning: problem && t(`crm_bot_warn_${problem}`),
+  }
+}
 function total(group: Group) {
   return props.isPersonal(group) ? props.memberCounts[group.id]?.total ?? -1
     : (group.employees?.length ?? 0) + (group.customers?.length ?? 0)
@@ -157,7 +175,7 @@ watch([search, channel, managed, () => props.archived], () => {
       </h2>
       <div :id="'section-' + section.key">
         <template v-if="!collapsed.has(section.key)">
-          <article v-for="{ group, codes, sourceLabel, date } in section.rows" :key="group.id"
+          <article v-for="{ group, codes, source, sourceLabel, date, silent, silentNames, warning } in section.rows" :key="group.id"
             :data-group-id="group.id" :class="{ expanded: selected === group.id }">
             <div class="summary">
               <h3>
@@ -168,8 +186,15 @@ watch([search, channel, managed, () => props.archived], () => {
                     <span class="name">{{ group.name }}</span>
                     <span class="subtitle">
                       <ChannelLabel v-if="group.channel?.name" :channel-id="group.channel_id" :channel-type="group.channel.channel_type"
-                        :name="group.channel.name" size="16">{{ sourceLabel }} · {{ group.channel.name }}</ChannelLabel>
+                        :name="group.channel.name" size="16">
+                        <template v-if="source === 'personal'">{{ t('crm_bot_row', { bot: group.channel.name }) }}</template>
+                        <template v-else>{{ sourceLabel }} · {{ group.channel.name }}</template>
+                      </ChannelLabel>
                       <template v-else>{{ sourceLabel }}</template>
+                    </span>
+                    <span v-if="silent" class="subtitle silent" :title="silentNames"><v-icon size="16">mdi-volume-off</v-icon>{{ silent }}</span>
+                    <span v-if="warning" class="bot-warning">
+                      <v-icon size="16">mdi-alert-outline</v-icon>{{ warning }}
                     </span>
                   </span>
                 </button>
@@ -260,6 +285,9 @@ article:not(.expanded) .summary:hover { background-color: rgba(var(--v-theme-on-
 .group-toggle::after { content: ""; position: absolute; inset: 0; }
 .members, .badges { position: relative; width: fit-content; }
 .group-toggle:hover .name { color: rgb(var(--v-theme-primary)); }
+.silent { display: flex; gap: 6px; }
+.bot-warning { display: flex; gap: 6px; margin-top: 4px; font-size: .8125rem; font-weight: 500; color: #986009; }
+.v-theme--dark .bot-warning { color: #ffbd56; }
 .date { display: block; grid-column: 4; text-align: end; font-size: .75rem; font-weight: 400; color: var(--muted); }
 .date time { display: block; font-variant-numeric: tabular-nums; color: rgb(var(--v-theme-on-surface)); font-size: .8125rem; }
 .badges, .actions, .info { flex-wrap: wrap; gap: 8px; }

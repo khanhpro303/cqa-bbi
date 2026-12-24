@@ -48,6 +48,20 @@
           <span v-if="aiProgress"> {{ aiProgress }}</span>
         </div>
 
+        <div v-if="shared.length" class="shared-bots cqa-panel mb-3" data-testid="crm-bulk-shared">
+          <span><b>{{ shared.length }} nhóm có nhiều bot.</b> Mỗi nhóm chỉ một bot được trả lời, nên hãy chọn bot phụ trách trước khi gắn.</span>
+          <v-select
+            :model-value="null"
+            :items="sharedBots"
+            :disabled="linking"
+            label="Giao tất cả cho"
+            density="compact"
+            hide-details
+            class="shared-bots__all"
+            data-testid="crm-bulk-assign-all"
+            @update:model-value="assignAll"
+          />
+        </div>
         <v-alert v-if="loadError" type="error" variant="tonal" density="compact" class="mb-3">{{ loadError }}</v-alert>
         <v-alert v-if="aiError" type="warning" variant="tonal" density="compact" class="mb-3">{{ aiError }}</v-alert>
         <v-alert v-if="customerCount === 0 && !loading" type="warning" variant="tonal" density="compact" class="mb-3">
@@ -78,17 +92,39 @@
             <tr v-for="row in visible" :key="row.key" :data-testid="`crm-bulk-row-${row.key}`">
               <td>
                 <v-checkbox-btn
-                  v-model="row.checked"
-                  :disabled="!row.codes.length || row.status === 'linked'"
+                  :model-value="row.checked && ready(row)"
+                  :disabled="!ready(row) || row.status === 'linked'"
                   :aria-label="`Chọn ${row.name}`"
+                  @update:model-value="row.checked = !!$event"
                 />
               </td>
               <td>
-                <div class="font-weight-medium">{{ row.name }}</div>
-                <div class="text-caption text-medium-emphasis">
-                  <ChannelLabel :channel-id="row.channel_id" channel-type="personal_zalo_import" :name="row.channel_name" size="16" />
+                <div class="crm-bulk-group">
+                  <div class="font-weight-medium">{{ row.name }}</div>
+                  <v-select
+                    v-if="servable(row).length > 1"
+                    :model-value="row.bot || null"
+                    :items="servable(row)"
+                    item-title="channel_name"
+                    item-value="channel_id"
+                    :item-props="botItem"
+                    :disabled="row.status === 'linked' || linking"
+                    :color="row.bot ? undefined : 'warning'"
+                    :base-color="row.bot ? undefined : 'warning'"
+                    :label="row.bot ? 'Bot phụ trách' : 'Chọn bot phụ trách'"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    class="mt-2"
+                    :aria-label="`Bot phụ trách ${row.name}`"
+                    :data-testid="`crm-bulk-bot-${row.key}`"
+                    @update:model-value="row.bot = $event || ''"
+                  />
+                  <div v-else-if="servable(row)[0]" class="text-caption text-medium-emphasis">
+                    <ChannelLabel :channel-id="servable(row)[0]!.channel_id" channel-type="personal_zalo_import" :name="servable(row)[0]!.channel_name" size="16" />
+                  </div>
+                  <div v-if="row.status === 'failed'" class="text-caption text-error" role="alert">{{ row.error }}</div>
                 </div>
-                <div v-if="row.status === 'failed'" class="text-caption text-error" role="alert">{{ row.error }}</div>
               </td>
               <td>
                 <v-autocomplete
@@ -162,11 +198,13 @@
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ChannelLabel from '../channels/ChannelLabel.vue'
 import api from '../../api'
+import { onlyBot, type GroupBot, type UnlinkedGroup } from './groupBots'
 
 // PersonalZaloBulkLinkDialog links many existing personal Zalo groups to
 // their mã KH at once. The backend suggests codes written in the group name
 // (free); the AI task suggests the rest when staff ask. Nothing is linked
-// until staff approve.
+// until staff approve. A group with several bots waits for staff to say which
+// one is in charge.
 
 interface SuggestedCustomer { code: string; name: string }
 interface Suggestion {
@@ -175,15 +213,11 @@ interface Suggestion {
   confidence: 'high' | 'medium' | 'low'
   reason?: string
 }
-interface Candidate {
-  key: string
-  name: string
-  channel_id: string
-  channel_name: string
-  zalo_group_id: string
+interface Candidate extends UnlinkedGroup {
   suggestion?: Suggestion
 }
 interface Row extends Candidate {
+  bot: string // the account in charge, '' until chosen
   codes: string[]
   checked: boolean
   status: '' | 'linked' | 'failed'
@@ -335,14 +369,26 @@ const visible = computed(() => {
   return base.filter(r => r.name.toLowerCase().includes(q) || r.codes.some(c => c.toLowerCase().includes(q)) ||
     r.suggestion?.customers.some(c => c.name.toLowerCase().includes(q)))
 })
-const checked = computed(() => pending.value.filter(r => r.checked && r.codes.length))
+const servable = (row: Row) => row.bots.filter(bot => bot.can_serve)
+const ready = (row: Row) => !!row.bot && row.codes.length > 0
+const checked = computed(() => pending.value.filter(r => r.checked && ready(r)))
 const allVisibleChecked = computed(() => {
-  const selectable = visible.value.filter(r => r.codes.length)
+  const selectable = visible.value.filter(ready)
   return selectable.length > 0 && selectable.every(r => r.checked)
 })
-const someVisibleChecked = computed(() => visible.value.some(r => r.checked))
+const someVisibleChecked = computed(() => visible.value.some(r => r.checked && ready(r)))
+// Groups that still need a choice, and the bots that could take them.
+const shared = computed(() => pending.value.filter(r => !r.bot))
+const sharedBots = computed(() => {
+  const groups = new Map<string, { name: string; count: number }>()
+  for (const bot of shared.value.flatMap(servable)) {
+    groups.set(bot.channel_id, { name: bot.channel_name, count: (groups.get(bot.channel_id)?.count || 0) + 1 })
+  }
+  return [...groups].map(([value, { name, count }]) => ({ value, title: `${name} (${count} nhóm)` }))
+})
 const summary = computed(() => {
   const parts = [`${pending.value.length} nhóm chưa gắn`, `${withCodes.value.length} nhóm đã có mã`]
+  if (shared.value.length) parts.push(`${shared.value.length} nhóm chưa chọn bot`)
   if (linkedCount.value) parts.push(`đã gắn ${linkedCount.value} nhóm`)
   return parts.join(' · ')
 })
@@ -377,7 +423,19 @@ function sourceColor(s: Suggestion) {
 }
 
 function checkVisible(on: boolean) {
-  for (const r of visible.value) if (r.codes.length) r.checked = on
+  for (const r of visible.value) if (ready(r)) r.checked = on
+}
+
+const botModes = { chatbot: 'Tự trả lời', internbot: 'Soạn nháp', off: 'Đang tắt trả lời' }
+function botItem(bot: GroupBot) {
+  return { subtitle: botModes[bot.mode] }
+}
+
+// Fills in only the groups that nobody chose a bot for yet.
+function assignAll(channelID: string | null) {
+  for (const row of shared.value) {
+    if (servable(row).some(bot => bot.channel_id === channelID)) row.bot = channelID!
+  }
 }
 
 function removeCode(row: Row, code: string) {
@@ -412,7 +470,7 @@ async function load() {
     customerCount.value = data.customer_count
     limited.value = data.limited
     rows.value = (data.items || []).map(item => {
-      const row: Row = { ...item, codes: [], checked: false, status: '', error: '' }
+      const row: Row = { ...item, bot: onlyBot(item.bots), codes: [], checked: false, status: '', error: '' }
       if (item.suggestion) applySuggestion(row, item.suggestion)
       return row
     })
@@ -457,7 +515,10 @@ async function askAI() {
 async function link() {
   if (linking.value) return
   const items = checked.value.map(row => ({
-    row, input: { key: row.key, name: row.name, codes: [...row.codes] },
+    row, input: {
+      key: row.key, name: row.name, codes: [...row.codes], channel_id: row.bot,
+      zalo_group_id: row.bots.find(bot => bot.channel_id === row.bot)!.zalo_group_id,
+    },
   }))
   const endpoint = `/tenants/${props.tenantId}/crm/groups/personal-zalo-bulk-link`
   linking.value = true
@@ -499,6 +560,11 @@ watch(() => props.modelValue, open => { if (open) void load() }, { immediate: tr
 </script>
 
 <style scoped>
+.shared-bots { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; }
+.shared-bots > span { flex: 1 1 320px; }
+.shared-bots__all { flex: 0 1 280px; min-width: 220px; }
+
+.crm-bulk-group { min-width: 0; flex: 1 1 auto; }
 .crm-bulk-table td {
   vertical-align: top;
   padding-top: 10px !important;

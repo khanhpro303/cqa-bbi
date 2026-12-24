@@ -38,7 +38,9 @@ duyệt nhóm đúng tài khoản khi dùng Chatbot.
 Nhóm có mã KH là phòng chăm sóc của khách đó: mã KH của nhóm quyết định phạm vi,
 người gửi không cần xác thực riêng. Luật này giống nhau trên Zalo OA, Chatbot và
 Internbot của Zalo cá nhân. Nhân viên có whitelist nhưng chưa có quan hệ với nhóm
-khách thì không được dùng bot ở đó.
+khách thì không được dùng bot ở đó. Tài khoản Zalo cá nhân khác của công ty cũng
+không được phục vụ như khách, xem
+[nhiều bot trong cùng một nhóm](group-assistant.md#nhiều-bot-của-công-ty-trong-cùng-một-nhóm).
 
 Mọi người trong nhóm đều đọc được tin bot gửi. Vì vậy trong nhóm, bot chỉ dùng
 tài nguyên sản phẩm, tồn kho và đơn hàng theo quyền CRM và bot đã cấp.
