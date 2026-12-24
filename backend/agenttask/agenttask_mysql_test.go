@@ -440,7 +440,7 @@ func TestRunnerDrivesATreeMySQL(t *testing.T) {
 	runner := Runner{Store: f.store, Exec: exec}
 	root := f.root(t, "Đối soát và báo cáo", DefaultLimits())
 	for range 6 {
-		ready, err := f.store.Ready(ctx, time.Now(), 100)
+		ready, err := f.store.Ready(ctx, time.Now(), false, 100)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -504,7 +504,7 @@ func TestRunnerAsksForBudgetMySQL(t *testing.T) {
 	}
 	r, _ := f.store.Get(ctx, f.tenant, root.ID)
 	q, ok := ReadQuestion(r.Question)
-	if r.Status != WaitingHuman || !ok || q.Kind != AskBudget {
+	if r.Status != WaitingHuman || !ok || q.Kind != AskBudget || q.BudgetUSD != r.BudgetUSD || q.SpentUSD != r.SpentUSD {
 		t.Fatalf("over budget = %s %+v", r.Status, q)
 	}
 }

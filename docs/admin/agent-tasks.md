@@ -8,6 +8,10 @@ Khi [công tắc Agents AI](./agents.md#cong-tac-agents-ai) tắt, lượt đang
 dở được làm nốt, việc còn lại nằm chờ và không giao được việc mới. Bật lại thì
 việc đang chờ chạy tiếp.
 
+Nhân viên có trợ lý AI riêng thì giao việc ở trang [Trợ lý của tôi](./my-assistants.md).
+Hai trang dùng chung một bộ chạy; ở tab này, nút **Trợ lý riêng** cho người quản
+lý xem và dừng việc của các trợ lý đó.
+
 ## Khác Bộ điều phối thế nào
 
 | | Bộ điều phối (tab có sẵn) | Giao việc (tab này) |
@@ -119,6 +123,9 @@ cộng vào ngân sách của cây việc.
 | Lần gọi tool trong một lượt | 20 | 60 |
 | Giờ chờ người trả lời | 24 | 336 |
 | Ngân sách một cây (USD) | 2 | 100 |
+| Trợ lý riêng của một nhân viên | 3 | 20 |
+| Việc trợ lý riêng mở cùng lúc, mỗi nhân viên | 2 | 20 |
+| Chi phí cao nhất một việc của trợ lý riêng (USD) | 5 | 100 |
 
 - Chống vòng lặp: không giao cùng mục tiêu cho cùng agent trong cùng nhánh.
 - Hết ngân sách: việc dừng và hỏi người có nâng ngân sách không.
@@ -135,12 +142,16 @@ cộng vào ngân sách của cây việc.
 
 Tất cả dưới `/api/v1/tenants/:id/agent-tasks`.
 
-- `GET ?status=open|attention|done|<status>&agent=&limit=&before=`: các việc người giao.
-- `GET /inbox`: việc đang chờ người.
-- `GET /agents`: agent nhận được việc.
+- `GET ?status=open|attention|done|<status>&agent=&limit=&before=&scope=`: các việc người giao.
+  `scope` trống là việc của agent công ty, `mine` là việc của trợ lý riêng của người đang
+  xem, `personal` là việc của mọi trợ lý riêng (quyền AI Agents).
+- `GET /inbox?scope=`: việc đang chờ người.
+- `GET /agents?scope=`: agent nhận được việc, kèm ngân sách của từng agent và mức cao nhất.
 - `GET|PUT /limits`: giới hạn (PUT: chủ / admin), kèm `email_ready`, `runner_ready`.
 - `POST` `{agent_id, title, goal, expected, budget_usd}`: giao việc.
 - `GET /:taskId`: cả cây `{root_id, tasks, events, files}`.
+- `GET /:taskId/session?id=`: các bước của một lượt chạy (trống = lượt đang chạy), cho người
+  giao việc và owner.
 - `POST /:taskId/answer` `{text}` | `{decision: approve|reject, text}` | `{budget_usd}`.
 - `POST /:taskId/cancel`, `DELETE /:taskId` (cây đã kết thúc).
 - `GET /:taskId/files/:fileId`: tải file.

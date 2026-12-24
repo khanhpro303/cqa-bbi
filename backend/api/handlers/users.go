@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -129,12 +130,7 @@ func normalizeMemberPermissions(raw, current string) (string, bool) {
 	if current != "" {
 		var stored map[string]string
 		if err := json.Unmarshal([]byte(current), &stored); err == nil {
-			if _, supplied := perms[models.PermServiceQuality]; !supplied {
-				if grant, exists := stored[models.PermServiceQuality]; exists {
-					perms[models.PermServiceQuality] = grant
-				}
-			}
-			for _, key := range models.ProtectedAIPermissionGroups {
+			for _, key := range append([]string{models.PermServiceQuality}, models.ProtectedAIPermissionGroups...) {
 				if _, supplied := perms[key]; supplied {
 					continue
 				}
@@ -483,8 +479,9 @@ func RemoveUserFromTenant(c *gin.Context) {
 		return
 	}
 
-	// Their Zalo staff records end with the membership: a record left active
-	// would keep them staff in chats and internal group notices.
+	// Their personal assistants and Zalo staff records end with the membership:
+	// a staff record left active would keep them staff in chats and internal
+	// group notices.
 	err := db.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		result := tx.Where("user_id = ? AND tenant_id = ?", userID, tenantID).Delete(&models.UserTenant{})
 		if result.Error != nil {
@@ -492,6 +489,9 @@ func RemoveUserFromTenant(c *gin.Context) {
 		}
 		if result.RowsAffected == 0 {
 			return gorm.ErrRecordNotFound
+		}
+		if err := agents.DeletePersonalAgentsOf(tx, tenantID, userID); err != nil {
+			return err
 		}
 		if !hasHandlerTable(tx, &models.ZaloWhitelist{}) {
 			return nil
@@ -508,6 +508,7 @@ func RemoveUserFromTenant(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "user_remove_failed"})
 		return
 	}
+	stopPersonalWork(c.Request.Context(), tenantID, userID, currentUserID, func(models.AgentTask) bool { return true })
 	realtime.Publish(c.Request.Context(), tenantID, realtime.EventZaloWhitelistUpdated)
 
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "user.removed", "user", userID,

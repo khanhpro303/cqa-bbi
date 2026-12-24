@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -217,7 +218,7 @@ func TestWhitelistUserMappingAndInternalWorkPermissionsMySQL(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.AutoMigrate(&models.UserTenant{}); err != nil {
+	if err := database.AutoMigrate(&models.UserTenant{}, &models.AIAgent{}, &models.AIAgentRevision{}, &models.AgentTask{}, &models.AgentTaskEvent{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -371,7 +372,30 @@ func TestWhitelistUserMappingAndInternalWorkPermissionsMySQL(t *testing.T) {
 		}
 		return item
 	}
+	for _, owner := range []string{"minh", "chau"} {
+		if err := database.Create(&models.AIAgent{ID: "assistant-" + owner, TenantID: tenant, Key: "rieng-" + owner, Name: "Trợ lý", OwnerUserID: owner, Tools: "[]", KnowledgeTags: "[]", Options: "{}"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, owner := range []string{"minh", "chau"} {
+		if err := database.Create(&models.AgentTask{ID: "task-" + owner, TenantID: tenant, RootID: "task-" + owner, AgentID: "assistant-" + owner, OwnerUserID: owner, CreatedBy: owner,
+			Title: "Gửi báo giá", Goal: "x", Status: agenttask.WaitingHuman, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	doReq("owner", "admin-1", http.MethodDelete, "/users/minh", "", http.StatusOK)
+	// So does what they were on, an email that waits for approval too.
+	for owner, want := range map[string]string{"minh": agenttask.Cancelled, "chau": agenttask.WaitingHuman} {
+		var task models.AgentTask
+		if err := database.Take(&task, "id = ?", "task-"+owner).Error; err != nil || task.Status != want {
+			t.Errorf("work of %s = %s (%v), want %s", owner, task.Status, err, want)
+		}
+	}
+	// Their own assistants go with them; a colleague's stay.
+	var assistants []string
+	if err := database.Model(&models.AIAgent{}).Where("tenant_id = ?", tenant).Pluck("id", &assistants).Error; err != nil || !slices.Equal(assistants, []string{"assistant-chau"}) {
+		t.Fatalf("assistants after a member left = %v (%v)", assistants, err)
+	}
 	if got := record("wl-minh"); got.UserID != "" || got.Status != models.ZaloWhitelistRevoked {
 		t.Fatalf("removed member is still staff: %+v", got)
 	}

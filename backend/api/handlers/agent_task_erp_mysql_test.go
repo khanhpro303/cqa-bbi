@@ -150,6 +150,25 @@ func (f *taskERPFixture) scope(t *testing.T, resource, scope string) {
 	}
 }
 
+// as sends a request to the task and assistant pages' API as a person of the
+// workspace.
+func (f *taskERPFixture) as(user, role, permissions, method, path string, body any) (int, string) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Set("tenant_id", f.tenant)
+		c.Set("user_id", user)
+		c.Set("tenant_role", role)
+		c.Set("tenant_permissions", permissions)
+	})
+	AgentTasksAPI{Sessions: NewAgentSessionsAPI().Hub}.Register(&r.RouterGroup)
+	RegisterPersonalAssistantRoutes(&r.RouterGroup, f.cfg)
+	payload, _ := json.Marshal(body)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(method, path, bytes.NewReader(payload)))
+	return w.Code, w.Body.String()
+}
+
 // taskToolCall calls an MCP tool (method tools/list without a name) as the
 // running task and returns the text the agent reads.
 type taskToolCall func(tool string, args map[string]any) (string, bool)
@@ -444,20 +463,8 @@ func TestAgentTaskCustomerDataNeedsItsRightsMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	gin.SetMode(gin.TestMode)
 	as := func(user, role, permissions, method, path string, body any) (int, string) {
-		r := gin.New()
-		r.Use(func(c *gin.Context) {
-			c.Set("tenant_id", f.tenant)
-			c.Set("user_id", user)
-			c.Set("tenant_role", role)
-			c.Set("tenant_permissions", permissions)
-		})
-		AgentTasksAPI{}.Register(&r.RouterGroup)
-		payload, _ := json.Marshal(body)
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest(method, "/agent-tasks"+path, bytes.NewReader(payload)))
-		return w.Code, w.Body.String()
+		return f.as(user, role, permissions, method, "/agent-tasks"+path, body)
 	}
 	const agentsOnly, withCRM, withBoth = `{"ai_agent_management":"rw"}`, `{"ai_agent_management":"rw","crm":"rw"}`, `{"ai_agent_management":"rw","crm":"r","jobs":"r"}`
 	for _, viewer := range []struct {

@@ -20,6 +20,9 @@ func TestLookupGuidesOfATaskRun(t *testing.T) {
 	if !strings.Contains(taskOrders, orderTaskPolicy) || !strings.Contains(taskOrders, OrderLookupTaskCalls) || strings.Contains(taskOrders, orderPrivatePolicy) {
 		t.Errorf("order guide of a task = %s", taskOrders)
 	}
+	if !strings.Contains(orders, orderFixedPolicy) || strings.Contains(taskOrders, orderChatQuestions) || !strings.Contains(taskOrders, orderFixedLookup+orderFixedResults) {
+		t.Errorf("a task's order guide keeps what the ERP asks a chat: %s", taskOrders)
+	}
 	debt, taskDebt := DebtLookupGuide(chat, false), DebtLookupGuide(&task, false)
 	if !strings.Contains(debt, debtFixedPolicy) || !strings.Contains(debt, debtLivePrivatePolicy) || strings.Contains(debt, debtTaskPolicy) {
 		t.Errorf("debt guide of a staff chat = %s", debt)

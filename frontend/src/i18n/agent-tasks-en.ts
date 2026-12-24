@@ -2,6 +2,9 @@
 export default {
   at_tab: 'Tasks',
   at_intro: 'Give work to an AI agent right on the app. The agent works on it, splits sub-tasks for the agents it may use, asks you when needed and waits for your approval before sending email.',
+  at_intro_personal: 'Work staff give their own assistants. You can follow and stop it; giving work and answering belong to the person who made the assistant.',
+  at_scope_company: 'Company',
+  at_scope_personal: 'Personal assistants',
   at_filter_open: 'In progress',
   at_filter_attention: 'Needs you',
   at_filter_done: 'Done',
@@ -82,6 +85,15 @@ export default {
   at_action_failed: 'Could not do that.',
   at_download_failed: 'Could not download the file.',
 
+  at_budget_cap: 'This task reached the highest cost allowed ({usd} USD), so no more can be added. Stop it and give a smaller task.',
+  at_err_too_many_open: 'You already have as many tasks open as allowed. Wait for one to end, or stop one.',
+
+  at_watch_live: 'Watch it work',
+  at_session_back: 'Back to the task',
+  at_session_starting: 'The run has just started. Its steps will show here.',
+  at_session_failed: 'Could not load the run.',
+  at_session_gone: 'This run is no longer kept.',
+
   at_event_assigned: 'gave the task',
   at_event_started: 'started',
   at_event_run: 'ran',
@@ -105,6 +117,9 @@ export default {
   at_limit_run_tool_calls: 'Tool calls per run',
   at_limit_human_wait_hours: 'Hours to wait for your answer',
   at_limit_budget_usd: 'Default budget per tree (USD)',
+  at_limit_personal_agents: 'Assistants per person',
+  at_limit_personal_open: 'Open assistant tasks per person',
+  at_limit_personal_budget_usd: 'Cost cap of an assistant task',
   at_limit_default: 'Default: {value}',
   at_limit_email_route: 'Route for approved emails',
   at_limit_email_route_hint: 'From Settings > Notifications. Email only goes to company members, after you approve.',

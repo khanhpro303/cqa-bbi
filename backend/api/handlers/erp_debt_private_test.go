@@ -11,7 +11,7 @@ func TestRenderDebtCustomerPickText(t *testing.T) {
 		{Code: "S001_1", Name: "Arrow SG (Huy)"},
 		{Code: "S001_2", Name: "Arrow HN (Huy)"},
 	}
-	got := renderDebtCustomerPickText(candidates)
+	got := renderDebtCustomerPickText(candidates, true)
 	for _, want := range []string{"S001_1", "Arrow SG (Huy)", "S001_2", "Arrow HN (Huy)", "tất cả"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("renderDebtCustomerPickText() = %q, missing %q", got, want)
@@ -20,14 +20,14 @@ func TestRenderDebtCustomerPickText(t *testing.T) {
 }
 
 func TestRenderDebtCustomerPickTextCodeOnly(t *testing.T) {
-	got := renderDebtCustomerPickText([]debtCustomerCandidate{{Code: "S001_1"}})
+	got := renderDebtCustomerPickText([]debtCustomerCandidate{{Code: "S001_1"}}, true)
 	if !strings.Contains(got, "S001_1") {
 		t.Errorf("renderDebtCustomerPickText() = %q, missing code", got)
 	}
 }
 
 func TestRenderDebtCustomerPickTextFallback(t *testing.T) {
-	if got := renderDebtCustomerPickText(nil); got != debtCustomerPickByCodeText {
+	if got := renderDebtCustomerPickText(nil, true); got != debtCustomerPickByCodeText {
 		t.Errorf("renderDebtCustomerPickText(nil) = %q, want fallback %q", got, debtCustomerPickByCodeText)
 	}
 }

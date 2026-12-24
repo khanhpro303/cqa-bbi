@@ -170,6 +170,12 @@ const router = createRouter({
           meta: { anyPerm: ['ai_agent_management', 'sales_agent_management'] },
         },
         {
+          path: 'my-assistants',
+          name: 'my-assistants',
+          component: () => import('../views/MyAssistants.vue'),
+          meta: { perm: 'personal_assistants' },
+        },
+        {
           path: 'sales-missions',
           name: 'sales-missions',
           component: () => import('../views/AIAgents.vue'),

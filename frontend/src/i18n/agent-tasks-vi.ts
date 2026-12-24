@@ -3,6 +3,9 @@
 export default {
   at_tab: 'Giao việc',
   at_intro: 'Giao việc cho một AI agent ngay trên app. Agent tự làm, tự chia việc con cho các agent được phép, hỏi bạn khi cần và chờ bạn duyệt trước khi gửi email.',
+  at_intro_personal: 'Việc nhân viên giao cho trợ lý riêng của họ. Bạn xem và dừng được, còn giao việc và trả lời là của người tạo trợ lý.',
+  at_scope_company: 'Công ty',
+  at_scope_personal: 'Trợ lý riêng',
   at_filter_open: 'Đang làm',
   at_filter_attention: 'Cần bạn',
   at_filter_done: 'Đã xong',
@@ -83,6 +86,15 @@ export default {
   at_action_failed: 'Không thực hiện được.',
   at_download_failed: 'Không tải được file.',
 
+  at_budget_cap: 'Việc này đã tới mức chi phí cao nhất cho phép ({usd} USD), không cấp thêm được. Hãy dừng việc rồi giao lại việc nhỏ hơn.',
+  at_err_too_many_open: 'Bạn đang có đủ số việc được chạy cùng lúc. Chờ một việc xong hoặc dừng bớt rồi giao tiếp.',
+
+  at_watch_live: 'Xem đang làm',
+  at_session_back: 'Về việc',
+  at_session_starting: 'Lượt chạy vừa bắt đầu, các bước sẽ hiện ở đây.',
+  at_session_failed: 'Không tải được lượt chạy.',
+  at_session_gone: 'Lượt chạy này không còn lưu.',
+
   at_event_assigned: 'giao việc',
   at_event_started: 'bắt đầu',
   at_event_run: 'chạy một lượt',
@@ -106,6 +118,9 @@ export default {
   at_limit_run_tool_calls: 'Số lần gọi tool trong một lượt',
   at_limit_human_wait_hours: 'Giờ chờ bạn trả lời',
   at_limit_budget_usd: 'Ngân sách mặc định một cây (USD)',
+  at_limit_personal_agents: 'Trợ lý riêng mỗi nhân viên',
+  at_limit_personal_open: 'Việc trợ lý riêng mở cùng lúc',
+  at_limit_personal_budget_usd: 'Trần chi phí một việc trợ lý riêng',
   at_limit_default: 'Mặc định: {value}',
   at_limit_email_route: 'Kênh gửi email đã duyệt',
   at_limit_email_route_hint: 'Lấy từ Cài đặt > Thông báo. Email chỉ gửi tới người trong công ty, sau khi bạn duyệt.',

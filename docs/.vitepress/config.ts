@@ -57,6 +57,7 @@ export default defineConfig({
           { text: 'Quản lý đa công ty', link: '/admin/multi-tenant' },
           { text: 'Kết nối MCP', link: '/admin/mcp' },
           { text: 'Phiên agent (nhật ký AI agent)', link: '/admin/agent-sessions' },
+          { text: 'Trợ lý của tôi', link: '/admin/my-assistants' },
           { text: 'Dữ liệu demo', link: '/admin/demo-data' },
         ],
       },

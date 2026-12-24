@@ -47,6 +47,8 @@
                 · {{ formatUSD(task.spent_usd) }}
               </div>
             </div>
+            <v-btn v-if="canWatchLive && task.status === 'running'" size="x-small" variant="tonal" color="primary" prepend-icon="mdi-eye-outline"
+              :data-testid="`task-live-${task.id}`" @click.stop="emit('open-session', '', task.id)">{{ $t('at_watch_live') }}</v-btn>
             <v-icon size="18">{{ expanded.has(task.id) ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
           </div>
           <div v-if="expanded.has(task.id)" class="atd-body mt-2">
@@ -64,7 +66,7 @@
           </div>
           <v-sheet v-if="task.status === 'waiting_human' && task.question" border rounded="lg" class="atd-ask pa-3 mt-2">
             <div class="text-caption font-weight-bold text-warning mb-1">{{ $t(`at_ask_${task.question.kind}`) }}</div>
-            <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" @answered="load" @notify="(text, color) => emit('notify', text, color)" />
+            <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" :max-budget="maxBudget" @answered="load" @notify="(text, color) => emit('notify', text, color)" />
           </v-sheet>
         </div>
       </div>
@@ -103,7 +105,7 @@
             <div v-if="event.text" class="text-body-2 atd-text">{{ clip(event.text, 600) }}</div>
             <div v-if="eventDecision(event)" class="text-body-2">{{ eventDecision(event) }}</div>
             <a v-if="canOpenSessions && sessionOf(event)" href="#" class="text-caption" :data-testid="`task-session-${event.id}`"
-              @click.prevent="emit('open-session', sessionOf(event))">{{ $t('at_open_session') }}</a>
+              @click.prevent="emit('open-session', sessionOf(event), event.task_id)">{{ $t('at_open_session') }}</a>
           </div>
         </div>
       </div>
@@ -134,12 +136,20 @@ import AgentTaskAnswer from './AgentTaskAnswer.vue'
 import { STATUS_COLOR, STATUS_ICON, formatSize, formatUSD, isOpen, treeOrder } from './types'
 import type { TaskEvent, TaskFile, TaskRef, TaskTree } from './types'
 
-const props = defineProps<{ tenantId: string, taskId: string, canEdit: boolean, canOpenSessions?: boolean }>()
+const props = defineProps<{
+  tenantId: string
+  taskId: string
+  canEdit: boolean
+  canOpenSessions?: boolean
+  // Whoever hears open-session can show a task's run at work, too (no id).
+  canWatchLive?: boolean
+  maxBudget?: number
+}>()
 const emit = defineEmits<{
   (event: 'notify', text: string, color?: string): void
   (event: 'changed'): void
   (event: 'deleted', id: string): void
-  (event: 'open-session', id: string): void
+  (event: 'open-session', id: string, taskId: string): void
 }>()
 const { t, locale } = useI18n()
 

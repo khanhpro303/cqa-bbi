@@ -673,6 +673,7 @@ const navItems = computed(() => {
     { icon: 'mdi-api', label: 'nav_mcp', route: `${base}/mcp`, exact: false, perm: 'settings' },
     { icon: 'mdi-brain', label: 'nav_ai_engines', route: `${base}/ai-engines`, exact: false, perm: 'ai_engines' },
     { icon: 'mdi-account-network-outline', label: 'nav_ai_agents', route: `${base}/ai-agents`, exact: false, perm: null, anyPerm: ['ai_agent_management', 'sales_agent_management'] },
+    { icon: 'mdi-robot-happy-outline', label: 'nav_my_assistants', route: `${base}/my-assistants`, exact: false, perm: 'personal_assistants' },
     { icon: 'mdi-flag-checkered', label: 'ag_tab_missions', route: `${base}/sales-missions`, exact: false, perm: 'sales_missions' },
     { icon: 'mdi-lightbulb-on-outline', label: 'nav_recommendations', route: `${base}/recommendations`, exact: false, perm: 'ai_agents' },
     { icon: 'mdi-book-open-variant', label: 'nav_knowledge', route: `${base}/knowledge`, exact: false, perm: 'knowledge' },

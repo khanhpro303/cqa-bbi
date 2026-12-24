@@ -32,6 +32,9 @@ const (
 	// KindSales agents work on sales missions: they serve customers only,
 	// always carry SalesRequiredTools and sit in the sales coordinator.
 	KindSales = "sales"
+	// KindPersonal agents belong to one staff member (OwnerUserID) and only
+	// work on the tasks that person gives them: see personal.go.
+	KindPersonal = "personal"
 )
 
 // Agent runtimes.
@@ -77,10 +80,17 @@ type Options struct {
 	// Delegates are the agents (ids) this agent may give tasks to on the
 	// app (package agenttask): its teammates. Empty: it gives no tasks.
 	Delegates []string `json:"delegates,omitempty"`
+	// TaskBudgetUSD caps the model cost of a task tree given to this agent
+	// when the person who gives it sets no budget (0 = the tenant's limit).
+	TaskBudgetUSD float64 `json:"task_budget_usd,omitempty"`
 }
 
-// MaxDelegates bounds an agent's teammates.
-const MaxDelegates = 20
+// MaxDelegates bounds an agent's teammates, MaxTaskBudgetUSD the model cost
+// of one task tree.
+const (
+	MaxDelegates     = 20
+	MaxTaskBudgetUSD = 100
+)
 
 // CanRunTasks reports whether the agent may take tasks given on the app:
 // a staff agent (it works for the company, with staff data) on the native
@@ -98,6 +108,7 @@ type Agent struct {
 	Description    string   `json:"description"`
 	Audience       string   `json:"audience"`
 	Kind           string   `json:"kind"`
+	OwnerUserID    string   `json:"owner_user_id,omitempty"`
 	Runtime        string   `json:"runtime"`
 	LangflowFlowID string   `json:"langflow_flow_id"`
 	Provider       string   `json:"provider"`
@@ -158,7 +169,7 @@ func (a Agent) HasCartTools() bool {
 func FromModel(m models.AIAgent) Agent {
 	a := Agent{
 		ID: m.ID, TenantID: m.TenantID, Key: m.Key, Name: m.Name,
-		Description: m.Description, Audience: m.Audience, Kind: m.Kind, Runtime: m.Runtime,
+		Description: m.Description, Audience: m.Audience, Kind: m.Kind, OwnerUserID: m.OwnerUserID, Runtime: m.Runtime,
 		LangflowFlowID: m.LangflowFlowID, Provider: m.Provider, Model: m.Model,
 		SystemPrompt: m.SystemPrompt, IsActive: m.IsActive,
 		Tools: []string{}, KnowledgeTags: []string{},
@@ -188,6 +199,7 @@ func (a Agent) ApplyTo(m *models.AIAgent) {
 	m.Description = a.Description
 	m.Audience = a.Audience
 	m.Kind = a.Kind
+	m.OwnerUserID = a.OwnerUserID
 	m.Runtime = a.Runtime
 	m.LangflowFlowID = a.LangflowFlowID
 	m.Provider = a.Provider
@@ -256,7 +268,13 @@ func Normalize(a Agent) (Agent, error) {
 		// A sales agent talks to the customer of its missions, nobody else.
 		a.Audience = AudienceCustomer
 		a.Tools = append(append([]string(nil), a.Tools...), SalesRequiredTools...)
+	case KindPersonal:
+		// Tasks run native, with staff data; nothing else runs it.
+		a.Audience, a.Runtime, a.LangflowFlowID = AudienceStaff, RuntimeNative, ""
 	default:
+		return a, invalid("kind", "loại agent không hợp lệ")
+	}
+	if (a.Kind == KindPersonal) != (a.OwnerUserID != "") {
 		return a, invalid("kind", "loại agent không hợp lệ")
 	}
 	switch a.Audience {
@@ -316,6 +334,13 @@ func Normalize(a Agent) (Agent, error) {
 		tools = kept
 		a.Options.AssignmentChannelID = ""
 	}
+	if a.Kind == KindPersonal {
+		for _, name := range tools {
+			if !ToolServesTasks(name) {
+				return a, invalid("tools", "công cụ %q chỉ dùng được khi đang chat", name)
+			}
+		}
+	}
 	a.Tools = tools
 
 	// Same normal form as document tags, so they match exactly.
@@ -332,6 +357,9 @@ func Normalize(a Agent) (Agent, error) {
 	}
 	if t := a.Options.Temperature; t != nil && (*t < 0 || *t > 2) {
 		return a, invalid("options.temperature", "từ 0 đến 2")
+	}
+	if b := a.Options.TaskBudgetUSD; !(b >= 0 && b <= MaxTaskBudgetUSD) {
+		return a, invalid("options.task_budget_usd", "từ 0 đến %d USD", MaxTaskBudgetUSD)
 	}
 	a.Options.SePayLookup = a.SePayLookupEnabled()
 	delegates := make([]string, 0, len(a.Options.Delegates))
