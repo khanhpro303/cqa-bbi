@@ -30,6 +30,11 @@ func TaskBlock(ctx context.Context, tenantID, userID, assistant, text string) (b
 	if err != nil {
 		return "", false, err
 	}
+	// A staff record given to somebody else still has what was taught by the
+	// person before them: that is theirs, not userID's.
+	list = slices.DeleteFunc(list, func(m models.AgentMemory) bool {
+		return m.Scope == models.AgentMemoryPersonal && m.OwnerUserID != "" && m.OwnerUserID != userID
+	})
 	picked := pickForTask(list, v.Customers.All, text)
 	aboutCustomers = slices.ContainsFunc(picked, func(m models.AgentMemory) bool { return len(m.CustomerCodes) > 0 })
 	return renderBlock(fmt.Sprintf(taskHeader, engine.UntrustedText(assistant)), "tri_nho", picked, 0, ""), aboutCustomers, nil

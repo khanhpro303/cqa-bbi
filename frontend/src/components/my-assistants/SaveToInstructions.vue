@@ -33,11 +33,11 @@ const flat = computed(() => line.value.replace(/\s+/g, ' ').trim())
 
 // Adds the line to the prompt; throws when it could not.
 async function save() {
+  const added = `- ${flat.value}` // as sent: the answer can be typed on
   const base = `/tenants/${props.tenantId}/my-assistants`
   const { data } = await api.get<{ assistants: Assistant[] }>(base)
   const assistant = data.assistants.find(a => a.id === props.agent.id)
-  if (!assistant || !flat.value) throw new Error('nothing to save, or nowhere')
-  const added = `- ${flat.value}`
+  if (!assistant || added === '- ') throw new Error('nothing to save, or nowhere')
   if (assistant.system_prompt.split('\n').includes(added)) return
   await api.put(`${base}/${encodeURIComponent(assistant.id)}`, { ...assistant, system_prompt: `${assistant.system_prompt.trimEnd()}\n${added}` })
 }

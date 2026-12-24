@@ -104,6 +104,10 @@ func TestTaskBlockMySQL(t *testing.T) {
 	if out, customers := block("Đếm kho"); customers || strings.Contains(out, "ngày 15") {
 		t.Errorf("a task about no customer (customers %t) = %s", customers, out)
 	}
+	// Nam's staff record goes to a colleague: what Nam taught does not.
+	if err := db.DB.Model(&models.ZaloWhitelist{}).Where("id = ?", f.memberStaff).Update("user_id", "someone-else").Error; err != nil {
+		t.Fatal(err)
+	}
 	if out, customers, err := TaskBlock(ctx, f.tenantID, "someone-else", "Kho", "Đếm kho"); err != nil || customers || strings.Contains(out, "cột mã kho") {
 		t.Errorf("someone else (%v) = %s", err, out)
 	}

@@ -166,8 +166,14 @@ func TestAssistantKnowsWhatItsOwnerTaughtMySQL(t *testing.T) {
 	if prompt, task := run(withCRM, "Đối soát S001"); !strings.Contains(prompt, "ngày 15") || task.DataPermissions != models.PermCRM {
 		t.Errorf("with CRM, marks %q: %s", task.DataPermissions, prompt)
 	}
-	if prompt, task := run(withCRM, "Đếm kho"); strings.Contains(prompt, "ngày 15") || task.DataPermissions != "" {
+	prompt, task := run(withCRM, "Đếm kho")
+	if strings.Contains(prompt, "ngày 15") || task.DataPermissions != "" {
 		t.Errorf("another task, marks %q: %s", task.DataPermissions, prompt)
+	}
+	// Only its title names the customer.
+	task.Title = "Đối soát S001"
+	if got := assistantMemory(t.Context(), agenttask.Turn{Task: task, Input: "Đếm kho"}); !strings.Contains(got, "ngày 15") {
+		t.Errorf("named by the title: %s", got)
 	}
 }
 

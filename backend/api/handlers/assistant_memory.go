@@ -21,7 +21,7 @@ func assistantMemory(ctx context.Context, turn agenttask.Turn) string {
 	} else if past != "" {
 		out += "\n\n" + past
 	}
-	taught, aboutCustomers, err := agentmemory.TaskBlock(ctx, t.TenantID, t.OwnerUserID, turn.Agent.Name, turn.Input)
+	taught, aboutCustomers, err := agentmemory.TaskBlock(ctx, t.TenantID, t.OwnerUserID, turn.Agent.Name, t.Title+"\n"+turn.Input)
 	if err == nil && aboutCustomers {
 		// Like a read of customers by a tool: recorded before it is used.
 		err = store.NoteDataRead(ctx, t.TenantID, t.ID, []string{models.PermCRM})

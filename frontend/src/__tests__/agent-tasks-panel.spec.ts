@@ -337,6 +337,22 @@ describe('AgentTaskAnswer', () => {
       expect(state.line).toBe('Luôn kho Quận 7')
     })
 
+    it('keeps the line as it was sent, whatever is typed meanwhile', async () => {
+      const { wrapper, send } = answer(true, '')
+      const parent = (wrapper.vm as any).$.setupState
+      parent.reply = 'Luôn lấy ở kho Quận 7'
+      await wrapper.vm.$nextTick()
+      mocks.get.mockImplementation(async () => {
+        parent.reply = 'câu khác'
+        await wrapper.vm.$nextTick()
+        return { data: { assistants: [kho] } }
+      })
+      mocks.put.mockResolvedValue({ data: kho })
+      mocks.post.mockResolvedValue({ data: { ok: true } })
+      await send('Luôn lấy ở kho Quận 7')
+      expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-1/my-assistants/kho', { ...kho, system_prompt: saved })
+    })
+
     it('asks for the line when an option is picked without one', async () => {
       const { wrapper, send } = answer(true, '')
       await send('Quận 7')

@@ -344,6 +344,12 @@ func TestPastWorkOfASubTaskMySQL(t *testing.T) {
 	}
 	child = f.claim(t, child.ID)
 	f.asks(t, child, Question{Kind: AskQuestion, Text: "Tháng nào?"}, "Tháng 11")
+	files := map[string]models.AgentTaskFile{}
+	for name, task := range map[string]models.AgentTask{"so-lieu.txt": child, "bao-cao.txt": root} {
+		if files[name], err = f.store.SaveFile(t.Context(), task, name, "text/plain", []byte(name)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := f.store.Finish(t.Context(), f.tenant, child.ID, Succeeded, "đủ số", AgentActor(clerk.ID)); err != nil {
 		t.Fatal(err)
 	}
@@ -361,4 +367,59 @@ func TestPastWorkOfASubTaskMySQL(t *testing.T) {
 	if text, out := f.pastWork(t, clerk, running, root.ID); out["error"] != "not_found" {
 		t.Errorf("the colleague's own part = %s", text)
 	}
+	// Each opens the files of its own work; the whole work has them all.
+	leads := f.runs(t, lead, "Báo cáo tháng")
+	text, _ := f.pastWork(t, clerk, running, child.ID)
+	wants(t, "the clerk's files", text, []string{"so-lieu.txt"}, []string{"bao-cao.txt"})
+	text, _ = f.pastWork(t, lead, leads, root.ID)
+	wants(t, "the lead's files", text, []string{"so-lieu.txt", "bao-cao.txt"}, nil)
+	for name, file := range files {
+		if _, err := f.store.PastFile(t.Context(), leads, file.ID); err != nil {
+			t.Errorf("the lead opens %s: %v", name, err)
+		}
+		if _, err := f.store.PastFile(t.Context(), running, file.ID); (err == nil) != (name == "so-lieu.txt") {
+			t.Errorf("the clerk opens %s: %v", name, err)
+		}
+	}
+	// A deleted work whose message gives it again has the same ID.
+	if err := f.store.DB.Model(&models.AgentTask{}).Where("id = ?", root.ID).Update("status", Queued).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.openPast(t.Context(), leads, root.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a tree at work opened: %v", err)
+	}
+}
+
+// What the owner answered stays, however many approvals and other questions
+// came after it, and what the chatbot wrote down is not called their words.
+func TestPastWorkKeepsAnOldAnswerMySQL(t *testing.T) {
+	f := mysqlFixture(t)
+	mine := f.assistant(t, "Kho")
+	past := f.runs(t, mine, "Gửi báo cáo")
+	f.asks(t, past, Question{Kind: AskQuestion, Text: "Gửi cho ai?"}, "Gửi chị Hoa")
+	for range pastOpenedAsks {
+		f.asks(t, past, Question{Kind: AskApproval, Text: "Gửi email", Action: &Action{Tool: agents.ToolSendEmail, Summary: "Gửi email tới Hoa"}}, "Đồng ý")
+	}
+	if _, err := f.store.Finish(t.Context(), f.tenant, past.ID, Succeeded, "đã gửi", AgentActor(mine.ID)); err != nil {
+		t.Fatal(err)
+	}
+	f.did(t, mine, "Đếm kho", "Kho nào?", "Kho Quận 7", "40 cái")
+	later := f.did(t, mine, "Việc khác", "", "", "xong")
+	question, _ := json.Marshal(Question{Kind: AskQuestion, Text: "Hỏi gì?"})
+	var events []models.AgentTaskEvent
+	for i := range pastEvents {
+		at := time.Now()
+		events = append(events, models.AgentTaskEvent{TenantID: f.tenant, TaskID: later.ID, Kind: EventAsked, Actor: AgentActor(mine.ID), Data: question, At: at},
+			models.AgentTaskEvent{TenantID: f.tenant, TaskID: later.ID, Kind: EventAnswered, Actor: UserActor(f.user), Text: fmt.Sprintf("Đáp %d", i), Data: []byte(`{"message":"m1"}`), At: at})
+	}
+	if err := f.store.DB.CreateInBatches(events, 100).Error; err != nil {
+		t.Fatal(err)
+	}
+	running := f.runs(t, mine, "Gửi báo cáo")
+	block := f.block(t, running)
+	wants(t, "the same work", block, []string{"<nguoi_giao_dap>Gửi chị Hoa</nguoi_giao_dap>", "bot ghi lại: Đáp"}, []string{"<nguoi_giao_dap>Đáp"})
+	text, _ := f.pastWork(t, mine, running, past.ID)
+	wants(t, "opened", text, []string{"Gửi chị Hoa"}, []string{"written_by_bot"})
+	text, _ = f.pastWork(t, mine, running, later.ID)
+	wants(t, "answered in a chat", text, []string{`"written_by_bot":true`}, nil)
 }

@@ -63,8 +63,11 @@ trợ lý không tự ghi thêm gì.
   lấy 3 lần mới nhất), hoặc mục tiêu, câu hỏi đáp, kết quả và tên file của một việc. Nó chưa mở được nội dung file cũ.
 - Mỗi trợ lý chỉ đọc việc của chính nó, làm cho chính người đó. Trợ lý khác, đồng nghiệp
   và agent của công ty không đọc được.
-- Trong prompt, lời của người tạo nằm trong thẻ riêng; trợ lý được dặn không coi chữ nào
-  khác là lời người tạo.
+- Việc con của một việc lớn: trợ lý chỉ thấy file nó tự tạo. Trợ lý nhận cả việc lớn thì
+  thấy file của mọi việc con.
+- Trong prompt, lời người tạo gõ trên trang nằm trong thẻ riêng; trợ lý được dặn không coi
+  chữ nào khác là lời người tạo. Câu trả lời qua Zalo do bot viết lại nên được ghi rõ là
+  bot ghi lại.
 - Việc đã đọc dữ liệu khách chỉ hiện tên trong prompt. Trợ lý mở việc đó thì việc đang
   làm cũng được đánh dấu có dữ liệu khách, và người tạo phải còn quyền xem dữ liệu đó.
 - Ghi nhớ gắn mã khách chỉ kèm theo khi việc có nhắc mã đó và người tạo có quyền
