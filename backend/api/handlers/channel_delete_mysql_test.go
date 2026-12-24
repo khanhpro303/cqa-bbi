@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/messengerjourney"
 	"gorm.io/gorm"
 )
@@ -210,5 +211,55 @@ func TestMySQLDeleteChannelPausesItsCampaigns(t *testing.T) {
 	database.Model(&models.ActivityLog{}).Where("action = ? AND resource_id = ?", "campaign.auto_paused", "running").Count(&logged)
 	if logged != 1 {
 		t.Errorf("auto pause logs = %d", logged)
+	}
+}
+
+// Deleting the channel during "Gửi ngay" stops the remaining groups, and the
+// send does not turn the campaign on again.
+func TestMySQLDeleteChannelDuringSendNow(t *testing.T) {
+	for _, status := range []string{"active", "draft"} {
+		t.Run(status, func(t *testing.T) {
+			database := campaignCleanupDatabase(t)
+			if err := database.AutoMigrate(&models.Conversation{}, &models.Message{}, &models.ZaloWhitelist{},
+				&models.MessengerIntakeAttribution{}, &models.MessengerLabelSnapshot{}, &models.PancakeLabelSnapshot{},
+				&models.MessengerJourneySequence{}, &models.MessengerJourneyReceipt{}, &models.MessengerJourneyEvent{}, &models.MessengerJourneyCustomer{},
+				&models.MessengerJourneyOrder{}, &models.MessengerJourneyCoverage{}, &models.MessengerJourneyErasure{}); err != nil {
+				t.Fatal(err)
+			}
+			campaign := createBroadcastTestCampaign(t, database, "a", "b")
+			if err := database.Model(&campaign).Update("status", status).Error; err != nil {
+				t.Fatal(err)
+			}
+			sends := 0
+			engine.RegisterCampaignOfferPersonalSender(func(context.Context, engine.CampaignOfferNotice) (engine.CampaignOfferPersonalResult, error) {
+				if sends++; sends == 1 {
+					recorder := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(recorder)
+					c.Request = httptest.NewRequest(http.MethodDelete, "/", nil)
+					c.Params = gin.Params{{Key: "channelId", Value: "zalo"}}
+					c.Set("tenant_id", campaignCleanupTenant)
+					DeleteChannel(c)
+					if recorder.Code != http.StatusOK {
+						t.Errorf("delete status=%d body=%s", recorder.Code, recorder.Body)
+					}
+				}
+				return engine.CampaignOfferPersonalResult{Status: engine.CampaignDebtSent}, nil
+			})
+			t.Cleanup(func() { engine.RegisterCampaignOfferPersonalSender(nil) })
+
+			if _, _, err := engine.SendCampaignNow(t.Context(), campaign.ID, campaignCleanupTenant); err != nil {
+				t.Fatal(err)
+			}
+			var got models.Campaign
+			if err := database.Take(&got, "id = ?", campaign.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			var runs int64
+			database.Model(&models.CampaignRun{}).Count(&runs)
+			want := map[string]string{"active": "paused", "draft": "draft"}[status]
+			if sends != 1 || runs != 1 || got.Status != want {
+				t.Errorf("sends=%d runs=%d status=%s, want 1, 1 and %s", sends, runs, got.Status, want)
+			}
+		})
 	}
 }
