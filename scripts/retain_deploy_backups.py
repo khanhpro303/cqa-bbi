@@ -1,9 +1,9 @@
-"""Keep the latest four complete deploy backups and all protected backups.
+"""Keep the latest two complete deploy backups and all protected backups.
 
 Only numeric GitHub Actions backup directories qualify. A `.keep` file, a
 restore verification report, a post-deploy snapshot, or any other extra file
 protects the entire directory. Protected directories still count among the
-newest four when they have a complete deploy backup.
+newest two when they have a complete deploy backup.
 """
 
 import argparse
@@ -17,7 +17,7 @@ import sys
 import zlib
 
 
-KEEP_COUNT = 4
+KEEP_COUNT = 2
 RUN_ID = re.compile(r"[1-9][0-9]*")
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
 REQUIRED_FILES = {"database.sql.gz", "previous-commit"}
