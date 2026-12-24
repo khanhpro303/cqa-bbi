@@ -2,7 +2,7 @@
 
 ## Thiết lập
 
-1. Trong **Người dùng**, liên kết nhân viên với danh tính Zalo trên kênh dùng để giao và nhắc việc. Mở **Phân quyền giao việc** để đặt chức vụ, bộ phận, quản lý trực tiếp và người được phép giao. Chủ đơn vị và quản trị viên có thể giao việc trong đơn vị. Quản lý có thể giao cho cấp dưới trực tiếp. Các phạm vi bổ sung được cấp theo từng người.
+1. Trong **Người dùng**, liên kết nhân viên với danh tính Zalo trên kênh dùng để giao và nhắc việc. Mở **Cấu hình giao việc** để đặt chức vụ, bộ phận, quản lý trực tiếp và người được phép giao. Chủ đơn vị và quản trị viên có thể giao việc trong đơn vị. Quản lý có thể giao cho cấp dưới trực tiếp. Các phạm vi bổ sung được cấp theo từng người.
 2. Trong **Agents AI**, tạo một agent có đối tượng **Nhân viên** và chọn đủ 5 công cụ **Việc nội bộ**: tra việc, lập bản nháp, xác nhận giao việc, cập nhật tiến độ, quản lý lịch nhắc. Gắn agent vào Bộ điều phối của kênh Zalo cá nhân hoặc OA dùng cho Đồng nghiệp. Mỗi Bộ điều phối chỉ được có đúng một agent Nhân viên giữ công cụ **Xác nhận giao việc** (`internal_work_commit`); agent này nhận mọi tin nhắn riêng của nhân viên trên kênh.
 3. Bật chatbot của đơn vị và trên kênh cần dùng. Với Zalo cá nhân, duyệt cuộc chat riêng và liên kết danh tính Zalo của người nhắn với tài khoản CQA cùng đơn vị. Với OA, cấu hình xác minh chữ ký webhook và liên kết UID của nhân viên với whitelist đang hoạt động trên đúng OA.
 

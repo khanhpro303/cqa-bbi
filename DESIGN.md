@@ -38,6 +38,8 @@ A CRM tab is one floating card, read from top to bottom: `StatusTiles.vue` (coun
 
 Work given to AI agents reads the same on every page (`components/agent-tasks`): the page starts with the box to write a task, then what the agents ask, beside a list that puts what waits for the person first. There, an agent is an `AgentTile.vue`: its letters in its own color, a light around it while it works, an amber ring while it waits for a person. `.cqa-ask` holds a question to the person, `.cqa-state` a state in small words.
 
+People who depend on each other are drawn as a tree with `components/users/org`: `chart.ts` turns the settings into a forest and gives each card its place, `OrgCanvas.vue` draws it and glides the cards when it changes. Cards wear the shared avatar and the color of their department. Dropping a card only shows the change; a bar below says in words what it does and saves it. Everything a drag does can also be done in the dialog, which phones and keyboards use. A choice between none, view and edit is one three-step switch (`PermissionEditor.vue`).
+
 ## Accessibility
 
 Retain semantic buttons and links, visible `:focus-visible` outlines, meaningful labels, and keyboard navigation. Text and status colors must use theme tokens with adequate contrast. Wrapped content must not overlap, clip, or reorder its associated value.

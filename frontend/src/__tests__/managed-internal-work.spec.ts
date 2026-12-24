@@ -527,7 +527,7 @@ describe('internal work staff settings', () => {
     mocks.get.mockResolvedValueOnce({ data: { job_title: 'Trưởng nhóm', department: 'CSKH', manager_user_id: 'owner', assignee_user_ids: ['mia', 'chau'] } })
     mocks.put.mockResolvedValueOnce({ data: {} })
     const user = { user_id: 'manager-1', name: 'Quản lý' }
-    const wrapper = shallowMount(InternalWorkStaffDialog, { props: { modelValue: true, tenantId: 't1', user, users: [user, { user_id: 'owner', name: 'Owner' }, { user_id: 'mia', name: 'Mia' }, { user_id: 'chau', name: 'Châu' }] } })
+    const wrapper = shallowMount(InternalWorkStaffDialog, { props: { modelValue: true, tenantId: 't1', user, users: [user, { user_id: 'owner', name: 'Owner' }, { user_id: 'mia', name: 'Mia' }, { user_id: 'chau', name: 'Châu' }] }, global: { mocks: { $t: (key: string) => key } } })
     await flushPromises()
     expect((wrapper.vm as any).form.assignee_user_ids).toEqual(['mia', 'chau'])
     await (wrapper.vm as any).save()
@@ -538,7 +538,7 @@ describe('internal work staff settings', () => {
     const user = { user_id: 'mia', name: 'Mia' }
     const open = async (data: object) => {
       mocks.get.mockResolvedValueOnce({ data })
-      const wrapper = shallowMount(InternalWorkStaffDialog, { props: { modelValue: true, tenantId: 't1', user, users: [user] }, global: { renderStubDefaultSlot: true } })
+      const wrapper = shallowMount(InternalWorkStaffDialog, { props: { modelValue: true, tenantId: 't1', user, users: [user] }, global: { renderStubDefaultSlot: true, mocks: { $t: (key: string) => key } } })
       await flushPromises()
       return { form: () => (wrapper.vm as any).form, select: wrapper.find('[data-testid="staff-department"]'), text: wrapper.find('[data-testid="staff-department-text"]'), wrapper }
     }
