@@ -218,7 +218,7 @@ func TestWhitelistUserMappingAndInternalWorkPermissionsMySQL(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.AutoMigrate(&models.UserTenant{}, &models.AIAgent{}, &models.AIAgentRevision{}, &models.AgentTask{}, &models.AgentTaskEvent{}); err != nil {
+	if err := database.AutoMigrate(&models.UserTenant{}, &models.AIAgent{}, &models.AIAgentRevision{}, &models.AssistantChat{}, &models.AgentTask{}, &models.AgentTaskEvent{}); err != nil {
 		t.Fatal(err)
 	}
 

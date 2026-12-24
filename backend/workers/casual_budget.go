@@ -421,6 +421,7 @@ type DirectSmallTalk struct {
 	Recent          []chatmemory.RecentTurn
 	Message         string
 	Context         string // quoted message and the like, appended to the classifier input
+	SenderRule      string // what the classifier reads about this sender; "" for most
 	Staff           bool
 	Deadline        time.Time // latest end of a small-talk call; zero skips the call
 }
@@ -441,7 +442,7 @@ type DirectSmallTalkResult struct {
 // budget. Without a classifier answer the turn is business (main bot).
 func AnswerDirectSmallTalk(ctx context.Context, t DirectSmallTalk) DirectSmallTalkResult {
 	recent := func() []chatmemory.RecentTurn { return t.Recent }
-	label, err := classifyMessageIntent(ctx, t.TenantID, t.Message, recent, t.Context, false)
+	label, err := classifyMessageIntent(ctx, t.TenantID, t.Message, recent, t.Context, t.SenderRule, false)
 	if err != nil || label == "" {
 		label = "IN_SCOPE"
 	}

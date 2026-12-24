@@ -1,0 +1,118 @@
+package agenttask
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"slices"
+	"strings"
+
+	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+)
+
+// What the block shows of the work waiting for the person: the rest is a
+// tool call away.
+const (
+	promptMaxWaiting    = 5
+	promptMaxAskRunes   = 500
+	promptMaxAboutRunes = 200
+)
+
+// AssistantsPrompt is the block a turn that may run the sender's personal
+// assistants reads (engine.PromptMyAssistants): who they are, and what waits
+// for the sender's answer, so a bare "ừ gửi đi" finds its task. "" on every
+// other turn.
+func AssistantsPrompt(ctx context.Context, p *engine.GroupPermissionContext) string {
+	if p == nil || !p.ToolAllowed(agents.ToolMyAssistants) {
+		return ""
+	}
+	return assistantsBlock(ctx, p.TenantID, p.Assistants, engine.PromptMyAssistants)
+}
+
+// AssistantsIntentRule tells the 1:1 classifier the same about the sender
+// (engine.PromptMyAssistantsIntent), so that work for an assistant reaches the
+// agent; "" on every other turn.
+func AssistantsIntentRule(ctx context.Context, tenantID string, grant *engine.AssistantsGrant) string {
+	return assistantsBlock(ctx, tenantID, grant, engine.PromptMyAssistantsIntent)
+}
+
+func assistantsBlock(ctx context.Context, tenantID string, grant *engine.AssistantsGrant, promptKey string) string {
+	if grant == nil {
+		return ""
+	}
+	if !grant.Confirmed {
+		return strings.TrimSpace(engine.TaskPromptText(tenantID, promptKey)) + "\n<tro_ly_rieng>\n(Zalo này chưa được xác nhận)\n</tro_ly_rieng>"
+	}
+	own, err := agents.ListAgentsOf(ctx, tenantID, grant.UserID)
+	if err != nil {
+		log.Printf("[my-assistants] prompt: list assistants: %v", err)
+		return ""
+	}
+	waiting, err := waitingFor(ctx, tenantID, grant.UserID)
+	if err != nil {
+		log.Printf("[my-assistants] prompt: list waiting work: %v", err)
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(strings.TrimSpace(engine.TaskPromptText(tenantID, promptKey)))
+	b.WriteString("\n<tro_ly_rieng>")
+	names := map[string]string{}
+	for _, a := range own {
+		names[a.ID] = engine.UntrustedText(a.Name)
+		b.WriteString("\n- " + names[a.ID])
+		if about := engine.UntrustedText(a.Description); about != "" {
+			b.WriteString(": " + clip(about, promptMaxAboutRunes))
+		}
+		if !a.IsActive {
+			b.WriteString(" (đang tắt)")
+		}
+	}
+	if len(own) == 0 {
+		b.WriteString("\n(chưa có trợ lý nào)")
+	}
+	b.WriteString("\n</tro_ly_rieng>")
+	if len(waiting) == 0 {
+		return b.String()
+	}
+	b.WriteString("\n<viec_cho_tra_loi>")
+	for i, t := range waiting {
+		if i == promptMaxWaiting {
+			fmt.Fprintf(&b, "\n(còn %d việc khác)", len(waiting)-i)
+			break
+		}
+		q, _ := ReadQuestion(t.Question)
+		fmt.Fprintf(&b, "\n- task_id %s, trợ lý %s, việc \"%s\", chờ %s: %s", t.ID, names[t.AgentID], engine.UntrustedText(t.Title),
+			waitsFor[q.Kind], clip(engine.UntrustedText(q.Text), promptMaxAskRunes))
+		if len(q.Options) > 0 {
+			b.WriteString(" (chọn: " + engine.UntrustedText(strings.Join(q.Options, " / ")) + ")")
+		}
+	}
+	b.WriteString("\n</viec_cho_tra_loi>")
+	return b.String()
+}
+
+// waitingFor lists what the assistants of userID wait for from them, but for
+// what they may no longer read: they cannot answer that either.
+func waitingFor(ctx context.Context, tenantID, userID string) ([]models.AgentTask, error) {
+	store := Store{DB: db.DB}
+	waiting, err := store.Waiting(ctx, tenantID, Scope{OwnerUserID: userID})
+	if err != nil || len(waiting) == 0 {
+		return nil, err
+	}
+	may, err := agents.MemberRights(ctx, tenantID, userID)
+	if err != nil {
+		return nil, err
+	}
+	hidden, err := store.DataHidden(ctx, tenantID, waiting, may)
+	return slices.DeleteFunc(waiting, func(t models.AgentTask) bool { return hidden[t.RootID] }), err
+}
+
+// waitsFor names what a question needs, for the prompt.
+var waitsFor = map[string]string{
+	AskQuestion: "trả lời",
+	AskApproval: "duyệt gửi",
+	AskBudget:   "thêm ngân sách",
+}

@@ -168,7 +168,7 @@ func personalZaloGuestGrant(ctx context.Context, req personalZaloChatbotRequest,
 	return p
 }
 
-func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, state customercases.ComplaintTurn, reply, staffAction string, forceHandover, staffGroup, arrivalAnswered bool,
+func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, state customercases.ComplaintTurn, senderRule, reply, staffAction string, forceHandover, staffGroup, arrivalAnswered bool,
 	orderAction func(context.Context) (personalZaloDirectGrant, orderactions.ZaloHandoverOutcome),
 ) (string, bool, personalZaloDirectGrant, bool) {
 	cleaned := customercases.StripRefs(personalZaloStripHandoverMarker(reply))
@@ -182,7 +182,7 @@ func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channe
 		// The shared case pipeline owns all notification attempts.
 		return personalZaloCaseRecorded, true, personalZaloDirectGrant{}, false
 	}
-	if !forceHandover && (arrivalAnswered || !workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)) {
+	if !forceHandover && (arrivalAnswered || !workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text, senderRule)) {
 		return cleaned, false, personalZaloDirectGrant{}, false
 	}
 	if staffGroup {

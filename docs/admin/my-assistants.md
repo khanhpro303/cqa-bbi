@@ -3,7 +3,7 @@
 Mỗi nhân viên tự tạo các trợ lý AI riêng: đặt tên, viết lời dặn, chọn công cụ,
 chọn model và mức chi phí, chọn trợ lý nào được giao việc cho trợ lý nào. Trợ lý
 nhận việc, tự làm, chia việc cho nhau, hỏi lại khi thiếu thông tin và trả kết
-quả ngay trên trang.
+quả. Nhân viên làm việc với trợ lý trên trang này hoặc [qua Zalo](#dùng-qua-zalo).
 
 Trợ lý riêng dùng chung một lõi với agent của công ty: cùng bảng `ai_agents`,
 cùng bộ chạy [Giao việc](./agent-tasks.md), cùng công cụ và cùng bộ kiểm quyền.
@@ -46,6 +46,65 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
 - Trợ lý riêng không trả lời chat, không vào Bộ điều phối và không hiện ở danh
   sách agent của công ty.
 - Xóa một người khỏi công ty thì xóa luôn các trợ lý của người đó và dừng việc đang mở.
+
+## Dùng qua Zalo
+
+Người có quyền **Trợ lý cá nhân** (Sửa) nhắn riêng với trợ lý nội bộ để tạo trợ
+lý, sửa lời dặn, giao việc, trả lời câu trợ lý hỏi, xem kết quả và dừng việc. Áp
+dụng như nhau cho Zalo OA và Zalo cá nhân (chế độ Chatbot và Internbot).
+
+Điều kiện:
+
+- **Agents AI** đang bật và kênh có agent trả lời nhân viên.
+- Người nhắn đã được liên kết với tài khoản trên chính kênh đó: Whitelist có gắn
+  tài khoản với OA, Whitelist hoặc liên kết nhân viên đã xác minh với Zalo cá nhân.
+- Đã đặt mã ERP nội bộ (`ai_agent_erp_token_private`), vì bot dùng mã này để gọi
+  công cụ. Với OA, tin còn phải có chữ ký webhook hợp lệ.
+- Người đó đã xác nhận Zalo là của mình, một lần cho mỗi Zalo trên mỗi kênh.
+
+Xác nhận Zalo một lần:
+
+1. Lần đầu nhắc tới trợ lý riêng, bot gửi một liên kết tới trang **Trợ lý của tôi**.
+2. Người đó mở liên kết, đăng nhập tài khoản của mình và bấm **Đúng, Zalo của tôi**.
+3. Quay lại Zalo và nhắn lại yêu cầu.
+
+Whitelist do quản trị viên gắn nên một mình nó chưa đủ: gắn nhầm hoặc cố ý gắn Zalo
+của mình vào tài khoản người khác thì sẽ dùng được trợ lý bằng quyền của người đó.
+Liên kết chỉ gửi vào đúng cuộc chat đang hỏi và chỉ mở được bằng tài khoản được gắn,
+nên người xác nhận phải có cả hai. Gắn Zalo sang tài khoản khác thì tài khoản đó phải
+tự xác nhận. Trước khi xác nhận, bot không biết tên trợ lý hay việc của người đó, và
+mọi việc khác trong chat vẫn chạy như thường. Cần đặt **Địa chỉ ứng dụng** trong Cài
+đặt để bot có liên kết mà gửi.
+
+Cách hoạt động:
+
+- Backend ký vào token của lượt chat (`assistants`) rằng người này được dùng trợ
+  lý của mình. Chỉ lượt có phần ký này mới thấy ba công cụ `my_assistants`,
+  `save_my_assistant`, `my_assistant_work`. Không cần tick công cụ cho agent, và
+  tick cũng không mở được cho người khác.
+- Lượt đó có thêm một khối trong prompt: lời dặn **Trợ lý riêng: tạo trợ lý và
+  giao việc qua chat** (AI Engine, nhóm Việc nội bộ), danh sách trợ lý và tối đa 5
+  việc đang chờ họ trả lời.
+- Bước phân loại tin nhắn chat riêng vẫn chạy như cũ, chỉ đọc thêm lời dặn **Trợ
+  lý riêng: phân loại tin nhắn của người có trợ lý** cùng danh sách trên, để việc
+  giao cho trợ lý không bị coi là ngoài phạm vi, xã giao hay cần gặp nhân viên.
+- Người không có quyền, khách, nhóm chat, hoặc khi Agents AI tắt: công cụ, prompt
+  và bước phân loại tin giữ nguyên như trước.
+- Mỗi lần gọi công cụ đều đọc lại quyền, người được gắn với Zalo và việc xác nhận;
+  ngay trước khi gửi câu trả lời cũng đọc lại, nên Zalo vừa bị gắn sang người khác
+  thì không nhận được. Kiểm tra và giới hạn giống hệt trang. Việc có dữ liệu khách mà
+  người đó không còn quyền xem thì bot chỉ thấy tên và trạng thái.
+- Một tin nhắn giao cho mỗi trợ lý tối đa một việc và trả lời mỗi việc một lần,
+  nên tin bị xử lý lại không tạo việc trùng hay trả lời nhầm câu hỏi mới.
+- Sửa trợ lý thì bot thấy bản ngay trước lần sửa cuối, để báo đã đổi gì và lưu
+  lại bản đó khi người dùng muốn.
+- Xóa trợ lý và duyệt gửi email chỉ làm trên trang; bot đưa liên kết.
+- Trang **Trợ lý của tôi** chỉ người đó thấy, còn đoạn chat với bot được lưu như
+  mọi cuộc chat khác: đồng nghiệp có quyền **Hội thoại** đọc được, kể cả kết quả
+  bot kể lại trong đó.
+
+Bot chưa tự nhắn khi trợ lý hỏi hoặc làm xong. Người giao hỏi "xong chưa" thì bot
+đọc tiến độ.
 
 ## Giới hạn
 
@@ -94,5 +153,7 @@ chỉ trả và sửa trợ lý của người đang đăng nhập.
 - `POST`, `PUT /:assistantId`: tạo, sửa. Lỗi `invalid_agent` kèm `field`;
   `too_many_assistants` khi đủ số trợ lý.
 - `DELETE /:assistantId`.
+- `GET /chats/:chatId`, `POST /chats/:chatId/confirm`: Zalo đang chờ xác nhận và nút
+  xác nhận; `assistant_chat_not_found` khi liên kết không phải của người đang đăng nhập.
 
 Việc của trợ lý đi qua cùng API [Giao việc](./agent-tasks.md#api) với `scope=mine`.

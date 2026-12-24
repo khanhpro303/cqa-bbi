@@ -510,6 +510,10 @@ func TestAgentTaskCustomerDataNeedsItsRightsMySQL(t *testing.T) {
 	if code, body := as("user-3", "member", withBoth, http.MethodPost, "/"+child.ID+"/answer", map[string]any{"text": "Gửi kế toán"}); code != http.StatusOK {
 		t.Errorf("answer with the rights = %d %s", code, body)
 	}
+	var answered models.AgentTaskEvent
+	if err := db.DB.Where("task_id = ? AND kind = ?", child.ID, agenttask.EventAnswered).Take(&answered).Error; err != nil || len(answered.Data) != 0 {
+		t.Errorf("an answer on the page is kept with data %s (%v)", answered.Data, err)
+	}
 
 	// A sub-task's read marks the whole tree, once per right.
 	ctx := context.Background()

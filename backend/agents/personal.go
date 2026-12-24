@@ -3,10 +3,14 @@ package agents
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // A personal assistant is an agent of one staff member. It is an ordinary
@@ -31,6 +35,104 @@ func TaskPermission(ownerUserID string) string {
 		return models.PermPersonalAssistants
 	}
 	return models.PermAIAgentManagement
+}
+
+// PersonalChat is the own chat of the Zalo account SenderID with the bot of a
+// channel; the company's staff list says the account is UserID's.
+type PersonalChat struct{ TenantID, ChannelID, SenderID, UserID string }
+
+// OwnAssistants is the grant of a turn in chat to run its user's personal
+// assistants; nil without the right to have them, while the company has its
+// agents switched off, or without the staff tier's ERP credential, which
+// serves a chat its tools. The caller has proven that the message turnID names
+// comes from chat, and that its user is a current member.
+func OwnAssistants(ctx context.Context, chat PersonalChat, turnID string) (*engine.AssistantsGrant, error) {
+	if chat.UserID == "" || turnID == "" {
+		return nil, nil
+	}
+	d, err := database(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if on, err := agentswitch.Enabled(d, chat.TenantID); err != nil || !on {
+		return nil, err
+	}
+	var credentials int64
+	if err := d.Model(&models.AppSetting{}).Where("tenant_id = ? AND setting_key IN ? AND TRIM(value_plain) <> ''", chat.TenantID,
+		[]string{"ai_agent_erp_token_private", "ai_agent_erp_token"}).Count(&credentials).Error; err != nil || credentials == 0 {
+		return nil, err
+	}
+	may, err := MemberRights(ctx, chat.TenantID, chat.UserID)
+	if err != nil || !may(models.PermPersonalAssistants, "w") {
+		return nil, err
+	}
+	confirmed, err := chat.Confirmed(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &engine.AssistantsGrant{UserID: chat.UserID, TurnID: turnID, Confirmed: confirmed}, nil
+}
+
+// MemberRights is what userID may do in the workspace now; nothing when they
+// are not a member.
+func MemberRights(ctx context.Context, tenantID, userID string) (func(permission, action string) bool, error) {
+	d, err := database(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var member models.UserTenant
+	err = d.Select("role", "permissions").Where("tenant_id = ? AND user_id = ?", tenantID, userID).Limit(1).Find(&member).Error
+	return func(permission, action string) bool {
+		return models.HasMemberPermission(member.Role, member.Permissions, permission, action)
+	}, err
+}
+
+func (c PersonalChat) row(d *gorm.DB) *gorm.DB {
+	return d.Model(&models.AssistantChat{}).Where("tenant_id = ? AND user_id = ? AND channel_id = ? AND sender_id = ?", c.TenantID, c.UserID, c.ChannelID, c.SenderID)
+}
+
+// Confirmed reports whether the user said on the app that the chat is theirs
+// (models.AssistantChat). Another account, or another user of this one, is
+// another chat.
+func (c PersonalChat) Confirmed(ctx context.Context) (bool, error) {
+	d, err := database(ctx)
+	if err != nil {
+		return false, err
+	}
+	var n int64
+	err = c.row(d).Where("confirmed_at IS NOT NULL").Count(&n).Error
+	return n > 0, err
+}
+
+// AskToConfirm returns the ID under which the user confirms the chat on the
+// app. Only this chat is told the ID, so whoever confirms it reads the chat
+// and holds the user's account.
+func (c PersonalChat) AskToConfirm(ctx context.Context) (string, error) {
+	d, err := database(ctx)
+	if err != nil {
+		return "", err
+	}
+	if err := d.Clauses(clause.OnConflict{DoNothing: true}).Create(&models.AssistantChat{ID: uuid.NewString(), TenantID: c.TenantID,
+		UserID: c.UserID, ChannelID: c.ChannelID, SenderID: c.SenderID, CreatedAt: time.Now()}).Error; err != nil {
+		return "", err
+	}
+	var row models.AssistantChat
+	err = c.row(d).Select("id").Take(&row).Error
+	return row.ID, err
+}
+
+// StillGranted reports whether a reply made under grant may still go to chat,
+// whose user is read again by the caller: what the assistants told the turn is
+// for the person who confirmed the chat, while they are that person.
+func (c PersonalChat) StillGranted(ctx context.Context, grant *engine.AssistantsGrant) (bool, error) {
+	if grant == nil || !grant.Confirmed {
+		return true, nil // the turn learned nothing of the assistants
+	}
+	if c.UserID != grant.UserID {
+		return false, nil
+	}
+	now, err := OwnAssistants(ctx, c, grant.TurnID)
+	return now != nil && now.Confirmed, err
 }
 
 // ErrTooManyPersonal: the person already has as many assistants as allowed.
@@ -116,13 +218,16 @@ func DeletePersonalAgent(ctx context.Context, tenantID, userID, id string) error
 }
 
 // DeletePersonalAgentsOf removes every assistant of a person who leaves the
-// tenant, in the caller's transaction.
+// tenant, and the chats they ran them from, in the caller's transaction.
 func DeletePersonalAgentsOf(tx *gorm.DB, tenantID, userID string) error {
 	if userID == "" {
 		return nil
 	}
 	own := tx.Model(&models.AIAgent{}).Select("id").Where("tenant_id = ? AND owner_user_id = ?", tenantID, userID)
 	if err := tx.Where("tenant_id = ? AND agent_id IN (?)", tenantID, own).Delete(&models.AIAgentRevision{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("tenant_id = ? AND user_id = ?", tenantID, userID).Delete(&models.AssistantChat{}).Error; err != nil {
 		return err
 	}
 	return tx.Where("tenant_id = ? AND owner_user_id = ?", tenantID, userID).Delete(&models.AIAgent{}).Error

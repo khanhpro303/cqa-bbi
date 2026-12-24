@@ -37,6 +37,9 @@ type TurnRules struct {
 	// Memory is the staff member's long-term memory block
 	// (agentmemory.PromptBlock); "" on other turns.
 	Memory string
+	// Assistants is the block on the staff member's personal assistants
+	// (agenttask.AssistantsPrompt); "" on other turns.
+	Assistants string
 	// OnReplyGuide, when set, gets the reply guide blocks as read for this
 	// turn, for its setup (agents.Plan.Setup).
 	OnReplyGuide func([]agents.PromptPart)
@@ -104,15 +107,20 @@ func AddTurnRules(input, prompt string, r TurnRules, record func(agents.PromptPa
 			record(part)
 		}
 	}
-	if memory := strings.TrimSpace(r.Memory); memory != "" {
-		step(agents.PromptPart{Key: "agent_memory", Title: "Trí nhớ dài hạn (điều người dùng đã dạy)", Source: "context"}, func() {
+	staffBlock := func(key, title, text string) {
+		if text = strings.TrimSpace(text); text == "" {
+			return
+		}
+		step(agents.PromptPart{Key: key, Title: title, Source: "context"}, func() {
 			if prompt != "" {
-				prompt += "\n\n" + memory
+				prompt += "\n\n" + text
 			} else {
-				input = memory + "\n\n" + input
+				input = text + "\n\n" + input
 			}
 		})
 	}
+	staffBlock("agent_memory", "Trí nhớ dài hạn (điều người dùng đã dạy)", r.Memory)
+	staffBlock("my_assistants", "Trợ lý riêng của người đang chat", r.Assistants)
 	if r.Promotion != nil {
 		step(agents.PromptPart{Key: "b2b_promotion_fallback", Title: "Khi chưa tra được khuyến mãi B2B", Source: "shared"}, func() {
 			input, prompt = r.Promotion.AddFallback(input, prompt)

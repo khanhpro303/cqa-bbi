@@ -44,6 +44,18 @@ func verifiedZaloOAInboxTurn(payload ZaloWebhookPayload, channel models.Channel,
 		zaloOAInboxMessage.MatchString(messageID)
 }
 
+// verifiedCollectedZaloOAInbox is verifiedZaloOAInboxTurn for a turn the
+// collector merged. Only eligible signed messages of the sender's own session
+// enter its queue, so the original checks hold on the merged copy.
+func verifiedCollectedZaloOAInbox(payload ZaloWebhookPayload, channel models.Channel, credentials channels.ZaloOACredentials, activeSessionID string) bool {
+	if !payload.CollectedTurn || activeSessionID == "" || activeSessionID != payload.CollectedSessionID || len(payload.CollectedMsgIDs) == 0 {
+		return false
+	}
+	payload.CollectedTurn = false
+	_, _, ok := verifiedZaloOAInboxTurn(payload, channel, credentials)
+	return ok
+}
+
 func zaloOAInboxMentions(text string) []engine.InternalWorkMention {
 	matches := zaloOAMentionMarker.FindAllStringSubmatch(text, -1)
 	mentions := make([]engine.InternalWorkMention, 0, len(matches))

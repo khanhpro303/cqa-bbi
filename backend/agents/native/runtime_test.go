@@ -529,6 +529,7 @@ func TestRunOffersEveryToolSignedIntoTheTurn(t *testing.T) {
 	}
 	for _, p := range []engine.GroupPermissionContext{
 		{AgentType: agents.TierPrivate, StaffID: "staff-1"}, {AgentType: agents.TierPrivate}, {AgentType: agents.TierPublic},
+		{AgentType: agents.TierPrivate, StaffID: "staff-1", Assistants: &engine.AssistantsGrant{UserID: "user-1", TurnID: "turn-1"}},
 	} {
 		agents.Selection{Agent: debtAgent()}.ApplyTo(&p)
 		if got, want := offered(debtAgent(), p.AgentType, p.AgentTools), strings.Join(p.AgentTools, ","); got != want {

@@ -125,6 +125,9 @@ type GroupPermissionContext struct {
 	// that person's memories with them; no tool argument can set them.
 	StaffID     string `json:"staff_id,omitempty"`
 	StaffUserID string `json:"staff_user_id,omitempty"`
+	// Assistants is set when the sender may run their personal assistants
+	// from this chat (agents.OwnAssistants). Turns without it are unchanged.
+	Assistants *AssistantsGrant `json:"assistants,omitempty"`
 	// KnowledgeTags limits search_knowledge to documents with one of these
 	// tags. Empty searches every document the tier may read.
 	KnowledgeTags []string `json:"knowledge_tags,omitempty"`
@@ -155,6 +158,19 @@ func (p GroupPermissionContext) ToolAllowed(name string) bool {
 		}
 	}
 	return false
+}
+
+// AssistantsGrant names whose personal assistants a turn may run. Unlike
+// StaffUserID, which a looser whitelist lookup fills, it is signed only for a
+// message proven to come from this member, in their own chat with the bot.
+type AssistantsGrant struct {
+	UserID string `json:"user_id"`
+	// TurnID is the message being answered, the same when it is processed
+	// again: work given in it is given once.
+	TurnID string `json:"turn_id"`
+	// Confirmed: the member said on the app that this chat is theirs. Until
+	// then the turn learns nothing of the assistants but how to confirm.
+	Confirmed bool `json:"confirmed,omitempty"`
 }
 
 // HasStaffIdentity reports whether the turn is a verified staff member's

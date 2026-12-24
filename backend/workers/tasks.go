@@ -21,6 +21,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agentmemory"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
+	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/casework"
@@ -2095,6 +2096,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// it stays with the agent that asked.
 		var intent, classified string
 		continuation := false
+		var assistants *engine.AssistantsGrant
+		if turnTier == agents.TierPrivate {
+			assistants = zaloOAAssistants(ctx, payload, *matchedChannel, zaloCreds, activeSessionID, verifiedInboxStaffUser)
+		}
 		outboundBatchContext := zaloOABatchContext(ctx, payload, zaloCreds, matchedChannel.ExternalID, matchedGroup.ZaloGroupID)
 		turnContext := outboundBatchContext + replyContext
 		if liveHandoverEligible && !explicitCustomerStaffRequest {
@@ -2153,7 +2158,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 		} else {
 			var err error
-			intent, err = classifyMessageIntent(ctx, matchedChannel.TenantID, userText, history, turnContext, meta.UnansweredHandoverEnabled)
+			intent, err = classifyMessageIntent(ctx, matchedChannel.TenantID, userText, history, turnContext,
+				agenttask.AssistantsIntentRule(ctx, matchedChannel.TenantID, assistants), meta.UnansweredHandoverEnabled)
 			if err != nil {
 				log.Printf("[worker] error classifying message intent: %v. Proceeding as IN_SCOPE.", err)
 				intent = "IN_SCOPE"
@@ -2665,6 +2671,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if agentType == agents.TierPrivate && isWhitelisted && matchedGroup.ZaloGroupID == "" {
 			permCtx.StaffID, permCtx.StaffUserID = whitelistRec.ID, strings.TrimSpace(whitelistRec.UserID)
 		}
+		permCtx.Assistants = assistants
 		// The token names the answering agent: the ERP MCP server then lists
 		// and serves only its tools.
 		agentPlan.Sign(&permCtx)
@@ -3459,6 +3466,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			CustomerCodes:  permCtx.CustomerCodes,
 			GuidesOnDemand: agentPlan.GuidesOnDemand() && permCtx.AgentGuideID != "",
 		})
+		rules.Assistants = agenttask.AssistantsPrompt(ctx, &permCtx)
 		var setup agents.Setup
 		rules.OnReplyGuide = func(parts []agents.PromptPart) {
 			setup = agentPlan.Setup(turnTier, rules.AllowQuiet, rules.PersonalZalo, parts)
@@ -3824,10 +3832,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		// Handover and work classification may have waited on another model.
 		// Recheck that this chat still gets the answer before storing or sending
-		// it: AI Agents on and, in a group, the sender and the ERP data used.
+		// it: AI Agents on and, in a group, the sender and the ERP data used;
+		// in a 1:1 chat that runs personal assistants, whose they are.
 		sendRecheck := func(ctx context.Context) (bool, error) {
 			if groupEvent {
 				return currentOAGroupReplyAllowed(ctx, *matchedChannel, groupAccess, &permCtx)
+			}
+			if ok, err := zaloOAAssistantsStill(ctx, *matchedChannel, payload.Sender.ID, permCtx.Assistants); err != nil || !ok {
+				return false, err
 			}
 			return agents.Enabled(ctx, matchedChannel.TenantID)
 		}
@@ -4476,7 +4488,7 @@ func loadCloudifyCredentials(tenantID string, cfg *config.Config) (erpURL, erpDB
 // history, when set, loads the last turns of the session so the model can tell
 // a reply to the bot's own question from small talk. It is only called when
 // the model is, so the fast paths below cost no database read.
-func classifyMessageIntent(ctx context.Context, tenantID, message string, history func() []chatmemory.RecentTurn, batchContext string, businessRouting bool) (string, error) {
+func classifyMessageIntent(ctx context.Context, tenantID, message string, history func() []chatmemory.RecentTurn, batchContext, senderRule string, businessRouting bool) (string, error) {
 	// 0. Fast-path: structural disambiguation reply (digit 1–9 or SPxxxxxx[_TL])
 	//    must not be re-classified by the LLM. The classifier prompt teaches
 	//    short tokens like "1"/"dạ"/"ok" as CASUAL and skip the customer's pick.
@@ -4488,7 +4500,7 @@ func classifyMessageIntent(ctx context.Context, tenantID, message string, histor
 	if history != nil {
 		recent = history()
 	}
-	content, err := classifyWithTaskPrompt(ctx, tenantID, engine.PromptIntentClassifier, intentClassifierInput(recent, message)+batchContext, businessRouting)
+	content, err := classifyWithTaskPrompt(ctx, tenantID, engine.PromptIntentClassifier, intentClassifierInput(recent, message)+batchContext, businessRouting, senderRule)
 	if err != nil || content == "" {
 		return "IN_SCOPE", err
 	}
@@ -4498,7 +4510,7 @@ func classifyMessageIntent(ctx context.Context, tenantID, message string, histor
 // classifyWithTaskPrompt asks the tenant's AI provider to label input with
 // the given task prompt and returns the raw answer. It returns "" without an
 // error when no provider is configured, so each caller picks its own fallback.
-func classifyWithTaskPrompt(ctx context.Context, tenantID, promptKey, input string, businessRouting bool) (string, error) {
+func classifyWithTaskPrompt(ctx context.Context, tenantID, promptKey, input string, businessRouting bool, rules ...string) (string, error) {
 	// Resolve the tenant's AI provider (settings → key → model → base URL).
 	cfg, _ := config.Load()
 	resolved, err := engine.ResolveTenantAIProvider(tenantID, cfg, promptKey)
@@ -4514,6 +4526,11 @@ func classifyWithTaskPrompt(ctx context.Context, tenantID, promptKey, input stri
 	}
 	if promptKey == engine.PromptIntentClassifier || promptKey == engine.PromptGroupClassifier {
 		systemPrompt += "\n\n" + engine.ZaloTurnClassificationGuide + "\n\n" + arrivalClassificationGuide
+	}
+	for _, rule := range rules {
+		if rule != "" {
+			systemPrompt += "\n\n" + rule
+		}
 	}
 
 	testCtx, cancel := context.WithTimeout(ctx, 15*time.Second)

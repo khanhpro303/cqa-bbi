@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/agentmemory"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -49,6 +50,11 @@ type personalZaloDirectGrant struct {
 	// staffMemory is a verified staff member's long-term memory block
 	// (agentmemory.PromptBlock), added to the reply guide.
 	staffMemory string
+	// assistants is the block on their personal assistants
+	// (agenttask.AssistantsPrompt), added after it; assistantsGrant is what
+	// the turn runs them with.
+	assistants      string
+	assistantsGrant *engine.AssistantsGrant
 	// simulate signs the complaint grant for an Internbot draft: the
 	// complaint is previewed, not recorded.
 	simulate         bool
@@ -137,6 +143,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 			// Their own chat with the bot: the long-term memory is theirs.
 			permissions.StaffID, permissions.StaffUserID = identity.ID, identity.StaffUserID
 		}
+		permissions.Assistants = personalZaloAssistants(ctx, req, identity)
 		// After grantHash: stillAuthorized compares it with freshly resolved
 		// ERP permissions, which carry no agent.
 		plan.Sign(&permissions)
@@ -164,6 +171,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 				GuidesOnDemand: plan.GuidesOnDemand() && permissions.AgentGuideID != "",
 			})
 		}
+		grant.assistants, grant.assistantsGrant = agenttask.AssistantsPrompt(ctx, &permissions), permissions.Assistants
 		grant.agentToken = erpAgentToken
 		if hasERPGrant {
 			grant.customer = permissions.CustomerCode

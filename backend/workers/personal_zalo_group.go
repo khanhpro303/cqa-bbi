@@ -8,11 +8,12 @@ import (
 )
 
 // PersonalZaloComplaintNeedsHandover uses the OA intent classifier when the
-// turn has no recorded case and might still require a staff alert.
-func PersonalZaloComplaintNeedsHandover(ctx context.Context, tenantID, message string) bool {
+// turn has no recorded case and might still require a staff alert. senderRule
+// is what the classifier reads about this sender (DirectSmallTalk.SenderRule).
+func PersonalZaloComplaintNeedsHandover(ctx context.Context, tenantID, message, senderRule string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	content, err := classifyWithTaskPrompt(ctx, tenantID, engine.PromptIntentClassifier, intentClassifierInput(nil, message), false)
+	content, err := classifyWithTaskPrompt(ctx, tenantID, engine.PromptIntentClassifier, intentClassifierInput(nil, message), false, senderRule)
 	return err == nil && parseMessageIntent(content, message) == "HANDOVER"
 }
 

@@ -63,6 +63,11 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 		served[tool.Name] = true
 		listed[tool.Name] = false
 	}
+	// So do the tools that run a member's personal assistants.
+	for _, tool := range assistantMCPTools() {
+		served[tool.Name] = true
+		listed[tool.Name] = false
+	}
 	for _, tool := range dongNghiepMCPTools() {
 		served[tool.Name] = true
 		// The configuration catalog includes the workflows that use a
@@ -295,5 +300,76 @@ func TestERPMCPMemoryToolsNeedStaffIdentity(t *testing.T) {
 	agents.Selection{Agent: agents.Agent{Key: "khach", Tools: []string{"inventory_by_sku"}}}.ApplyTo(&customer)
 	if slices.ContainsFunc(customer.AgentTools, agents.IsMemoryTool) {
 		t.Errorf("customer grant has memory tools: %v", customer.AgentTools)
+	}
+}
+
+// The tools that run a member's personal assistants come only with a turn
+// signed for it, in the member's own chat: every other turn, discovery
+// included, lists what it listed before they existed.
+func TestERPMCPAssistantToolsNeedTheirGrant(t *testing.T) {
+	setupWarehouseFixture(t)
+	router := gin.New()
+	router.POST("/mcp/erp/:tenantId", ERPMCP)
+	request := func(p *engine.GroupPermissionContext, body string) string {
+		req := httptest.NewRequest(http.MethodPost, "/mcp/erp/"+stockFixtureTenant, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Agent-Token", "fixture-agent-token")
+		if p != nil {
+			token, err := engine.SignPermissionToken(*p, stockFixtureSigningKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("X-Permission-Token", token)
+		}
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		return res.Body.String()
+	}
+	const list = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	const call = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"my_assistants","arguments":{}}}`
+	turn := func(change func(*engine.GroupPermissionContext)) *engine.GroupPermissionContext {
+		p := engine.GroupPermissionContext{TenantID: stockFixtureTenant, AgentType: agents.TierPrivate, StaffID: "staff-1", StaffUserID: "user-1", ZaloUserID: "z1"}
+		if change != nil {
+			change(&p)
+		}
+		agents.Selection{Agent: agents.Agent{Key: "noi-bo", Tools: []string{"inventory_by_sku"}, Options: agents.Options{InlineGuides: true}}}.ApplyTo(&p)
+		return &p
+	}
+	grant := &engine.AssistantsGrant{UserID: "user-1", TurnID: "turn-1"}
+
+	granted := turn(func(p *engine.GroupPermissionContext) { p.Assistants = grant })
+	// Internbot simulates what the turn does for customers, not this.
+	internbot := turn(func(p *engine.GroupPermissionContext) { p.Assistants, p.Simulate = grant, true })
+	for _, p := range []*engine.GroupPermissionContext{granted, internbot} {
+		if got := request(p, list); !strings.Contains(got, `"my_assistants"`) || !strings.Contains(got, `"save_my_assistant"`) || !strings.Contains(got, `"my_assistant_work"`) {
+			t.Errorf("simulate %v: granted turn lists %s", p.Simulate, got)
+		}
+	}
+	plain := turn(nil)
+	if slices.ContainsFunc(plain.AgentTools, agents.IsAssistantTool) {
+		t.Errorf("a turn without the grant is signed %v", plain.AgentTools)
+	}
+	without := granted.AgentTools[:len(granted.AgentTools)-len(agents.AssistantTools)]
+	if !slices.Equal(without, plain.AgentTools) {
+		t.Errorf("the grant changed the other tools: %v, want %v", without, plain.AgentTools)
+	}
+
+	refused := map[string]*engine.GroupPermissionContext{
+		"no permission token":            nil,
+		"no grant":                       plain,
+		"tools signed without the grant": turn(nil),
+		"customer":                       turn(func(p *engine.GroupPermissionContext) { p.Assistants, p.AgentType = grant, agents.TierPublic }),
+		"group":                          turn(func(p *engine.GroupPermissionContext) { p.Assistants, p.GroupChat = grant, true }),
+		"dry run":                        turn(func(p *engine.GroupPermissionContext) { p.Assistants, p.DryRun = grant, true }),
+		"task run":                       turn(func(p *engine.GroupPermissionContext) { p.Assistants, p.AgentTaskID = grant, "task-1" }),
+	}
+	refused["tools signed without the grant"].AgentTools = append(slices.Clone(plain.AgentTools), agents.AssistantTools...)
+	for name, p := range refused {
+		if got := request(p, list); strings.Contains(got, "my_assistant") {
+			t.Errorf("%s: listed in %s", name, got)
+		}
+		if got := request(p, call); !strings.Contains(got, `"isError":true`) {
+			t.Errorf("%s: served %s", name, got)
+		}
 	}
 }

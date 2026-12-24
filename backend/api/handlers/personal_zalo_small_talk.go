@@ -21,7 +21,7 @@ const personalZaloSmallTalkReserve = 30 * time.Second
 // personal Zalo 1:1 text turn, for the Chatbot reply and the Internbot draft
 // alike. Turns with photos, files, a quoted message or a pending bot question
 // go to the main bot, as the OA's fast paths send them.
-func personalZaloDirectSmallTalk(ctx context.Context, channel models.Channel, session personalZaloSessionConfig, req personalZaloChatbotRequest, identity personalZaloERPIdentity) workers.DirectSmallTalkResult {
+func personalZaloDirectSmallTalk(ctx context.Context, channel models.Channel, session personalZaloSessionConfig, req personalZaloChatbotRequest, identity personalZaloERPIdentity, senderRule string) workers.DirectSmallTalkResult {
 	text := strings.TrimSpace(req.Text)
 	if req.ThreadType != personalZaloThreadUser || text == "" || personalZaloTurnHasPhoto(req) ||
 		len(personalZaloWorkAttachments(req)) > 0 || len(req.ResolvedQuoteSources) > 0 ||
@@ -37,7 +37,8 @@ func personalZaloDirectSmallTalk(ctx context.Context, channel models.Channel, se
 		WorkKey: engine.BuildSessionKey(req.ChannelID, req.SenderID, ""), TurnID: req.MessageID, SenderID: req.SenderID,
 		TimeoutMinutes: timeout, Recent: personalZaloRecentTurns(internbotConversationLines(ctx, channel, req)),
 		Message: text, Context: personalZaloQuotedContext(req), Staff: identity.AgentType == agents.TierPrivate,
-		Deadline: workers.DirectSmallTalkDeadline(ctx, time.Now(), personalZaloSmallTalkReserve),
+		SenderRule: senderRule,
+		Deadline:   workers.DirectSmallTalkDeadline(ctx, time.Now(), personalZaloSmallTalkReserve),
 	})
 	if result.Called {
 		engine.RecordTurnUsage(ctx, "", result.Prompt, result.Usage)

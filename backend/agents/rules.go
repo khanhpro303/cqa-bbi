@@ -105,6 +105,8 @@ var sharedRules = []string{
 	engine.PromptChatMemoryContext,
 	// What staff taught the AI (agentmemory): added on staff turns, whatever the agent.
 	engine.PromptAgentMemoryContext,
+	// The staff member's personal assistants: added when the turn may run them.
+	engine.PromptMyAssistants,
 	engine.PromptPZDirectTurn,
 	engine.PromptPZNoERP,
 	engine.PromptPZHandover,
@@ -157,7 +159,8 @@ var standalonePrompts = []string{
 	engine.PromptChatMemoryProfile,
 	engine.PromptChatMemoryIssues,
 	engine.PromptIntentClassifier,
-	engine.PromptBusinessScope, // added to the classifiers' prompts
+	engine.PromptBusinessScope,      // added to the classifiers' prompts
+	engine.PromptMyAssistantsIntent, // added to the 1:1 classifier's prompt
 	engine.PromptAgentRouter,
 	engine.PromptAgentGuideToolMapper,
 	engine.PromptAgentRunReview,

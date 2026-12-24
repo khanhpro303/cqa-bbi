@@ -296,7 +296,7 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 			if force {
 				req.Text = "Túi mới về có ảnh không? Còn đơn hôm qua chị nhận sai màu."
 			}
-			got, discard, _, _ := finishPersonalZaloComplaint(t.Context(), nil, ch, req, customercases.ComplaintTurn{}, answer, "", force, true, true, nil)
+			got, discard, _, _ := finishPersonalZaloComplaint(t.Context(), nil, ch, req, customercases.ComplaintTurn{}, "", answer, "", force, true, true, nil)
 			if discard != force || (got == answer) == force {
 				t.Fatalf("complaint=%t reply=%q discard=%t", force, got, discard)
 			}
