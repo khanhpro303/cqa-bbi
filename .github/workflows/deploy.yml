@@ -255,6 +255,17 @@ jobs:
           run_id="$1"
           transfer_bytes="$2"
           image_bytes="$3"
+          # Free CQA's old binlogs before measuring the disk. Best effort: the checks
+          # below decide. Old backups and rollback images are pruned after each deploy.
+          # Binlogs older than the newest verified backup only serve older restore points.
+          for backup in $(ls -d /home/karien/cqa-backups/[1-9]* | sort -t/ -k5,5nr); do
+            if [ -s "$backup/health.json" ] && gzip -t "$backup/database.sql.gz" 2>/dev/null; then
+              # previous-commit is written just before the dump starts.
+              docker exec cqa-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --user=root -e "PURGE BINARY LOGS BEFORE FROM_UNIXTIME($1)"' sh \
+                "$(stat -c %Y "$backup/previous-commit")" >&2 || echo 'WARNING: binlogs were not purged.' >&2
+              break
+            fi
+          done
           set -- $(df -B1 /home/karien | awk 'NR==2 {print $2, $4}')
           disk_floor=$(( $1 / 5 ))
           if [ "$disk_floor" -lt 5368709120 ]; then disk_floor=5368709120; fi
