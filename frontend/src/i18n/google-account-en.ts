@@ -1,0 +1,30 @@
+// Strings for signing in with Google and linking a Google account. The keys
+// after "google_" match those of Facebook: Login.vue and LinkedAccountManager.vue
+// build them from the name of the provider.
+export default {
+  continue_with_google: 'Continue with Google',
+  google_login_failed: 'Unable to sign in with Google. Please try again.',
+  google_signin_session_expired: 'The Google sign-in session has expired or is invalid. Select Continue with Google to start again.',
+  google_signin_cancelled: 'Google sign-in was cancelled. You can try again.',
+  google_login_not_configured: 'Google sign-in is not configured. Contact your system administrator.',
+  google_service_unavailable: 'Google is temporarily unavailable. Please try again later.',
+  google_account_not_linked: 'This Google account is not linked yet. Sign in with email, then link Google from your profile.',
+  google_account: 'Google account',
+  google_linked: 'Linked',
+  google_not_linked: 'Not linked',
+  google_link_description: 'Link Google once to sign in with it from then on.',
+  google_link_action: 'Link Google',
+  google_unlink_action: 'Unlink Google',
+  google_link_success: 'Google account linked successfully',
+  google_link_failed: 'Unable to link Google. Please try again.',
+  google_link_redirecting: 'Opening Google for confirmation. You will return to CQA when finished.',
+  google_link_cancelled: 'Google confirmation was cancelled. You can try linking again.',
+  google_link_session_expired: 'The linking session has expired or is invalid. Please start again from CQA.',
+  google_link_start_timeout: 'CQA did not respond to the linking request. Please try again.',
+  google_link_status_failed: 'Unable to load Google account status. Please retry.',
+  google_unlink_success: 'Google account unlinked',
+  google_unlink_failed: 'Unable to unlink Google. Please try again.',
+  google_unlink_confirm: 'Unlink Google from this account?',
+  google_account_already_linked: 'A Google account is already linked on one side of this connection. Unlink it first.',
+  linked_account_locked: 'Too many wrong passwords. Please try again in 15 minutes.',
+}

@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   route: { query: {} as Record<string, string>, hash: '' },
 }))
 vi.mock('../api', () => ({ default: { get: mocks.get, post: mocks.post } }))
-vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ completeFacebookRedirect: mocks.complete, login: mocks.login }) }))
+vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ completeProviderRedirect: mocks.complete, login: mocks.login }) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push, replace: mocks.replace }), useRoute: () => mocks.route }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
@@ -38,7 +38,7 @@ describe('Facebook redirect sign-in', () => {
     await flushPromises()
     expect(view.find('iframe').exists()).toBe(false)
     expect(mocks.post).not.toHaveBeenCalled()
-    await view.findAllComponents({ name: 'VBtn' })[1]!.trigger('click')
+    await view.getComponent('[data-testid="login-facebook"]').trigger('click')
     await flushPromises()
     expect(mocks.post).toHaveBeenCalledWith('/auth/facebook/start', {}, expect.objectContaining({ timeout: 15000, signal: expect.any(AbortSignal) }))
     expect(assign).toHaveBeenCalledWith(redirect)
@@ -51,7 +51,7 @@ describe('Facebook redirect sign-in', () => {
     mocks.post.mockResolvedValue({ data: { redirect_url } })
     const view = mountLogin()
     await flushPromises()
-    const button = view.findAllComponents({ name: 'VBtn' })[1]!
+    const button = view.getComponent('[data-testid="login-facebook"]')
     await button.trigger('click')
     await flushPromises()
     expect(assign).not.toHaveBeenCalled()
@@ -102,7 +102,7 @@ describe('Facebook redirect sign-in', () => {
     mocks.post.mockReturnValue(new Promise((_, rejectPromise) => { reject = rejectPromise }))
     const view = mountLogin()
     await flushPromises()
-    const button = view.findAllComponents({ name: 'VBtn' })[1]!
+    const button = view.getComponent('[data-testid="login-facebook"]')
     await button.trigger('click')
     await button.trigger('click')
     expect(mocks.post).toHaveBeenCalledOnce()
@@ -124,5 +124,51 @@ describe('Facebook redirect sign-in', () => {
     expect(mocks.push).toHaveBeenCalledWith('/')
     expect(mocks.complete).not.toHaveBeenCalled()
     view.unmount()
+  })
+})
+
+describe('Google sign-in', () => {
+  it('shows only the providers that are configured', async () => {
+    mocks.get.mockImplementation((path: string) => path === '/auth/google/config' ? Promise.resolve({ data: { enabled: true } }) : Promise.reject(new Error('down')))
+    const view = mountLogin()
+    await flushPromises()
+    expect(view.find('[data-testid="login-google"]').exists()).toBe(true)
+    expect(view.find('[data-testid="login-facebook"]').exists()).toBe(false)
+    view.unmount()
+  })
+
+  it('leaves for Google only, never for another address', async () => {
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+    const view = mountLogin()
+    await flushPromises()
+    mocks.post.mockResolvedValue({ data: { redirect_url: 'https://www.facebook.com/' } })
+    await view.get('[data-testid="login-google"]').trigger('click')
+    await flushPromises()
+    expect(assign).not.toHaveBeenCalled()
+    expect(view.text()).toContain('google_login_failed')
+    const address = 'https://accounts.google.com/o/oauth2/v2/auth?state=signin_random'
+    mocks.post.mockResolvedValue({ data: { redirect_url: address } })
+    await view.get('[data-testid="login-google"]').trigger('click')
+    await flushPromises()
+    expect(mocks.post).toHaveBeenLastCalledWith('/auth/google/start', {}, expect.anything())
+    expect(assign).toHaveBeenCalledExactlyOnceWith(address)
+    view.unmount()
+  })
+
+  it('completes a successful return and explains a failed one', async () => {
+    mocks.route.query = { google_login: 'success' }
+    let view = mountLogin()
+    await flushPromises()
+    expect(mocks.complete).toHaveBeenCalledOnce()
+    expect(mocks.replace).toHaveBeenLastCalledWith('/')
+    view.unmount()
+    for (const [code, message] of [['google_account_not_linked', 'google_account_not_linked'], ['session_expired', 'google_signin_session_expired'], ['google_rejected', 'google_login_failed']]) {
+      mocks.route.query = { google_login: code! }
+      view = mountLogin()
+      await flushPromises()
+      expect(view.text()).toContain(message)
+      view.unmount()
+    }
+    expect(mocks.complete).toHaveBeenCalledOnce()
   })
 })

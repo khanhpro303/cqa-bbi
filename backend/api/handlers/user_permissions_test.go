@@ -104,8 +104,19 @@ func TestResetUserPasswordHierarchyMySQL(t *testing.T) {
 	if code := reset("admin", users["owner"]); code != http.StatusForbidden {
 		t.Fatalf("admin resetting owner = %d, want 403", code)
 	}
+	// A Google account linked with the old password must not outlive it.
+	for _, role := range []string{"owner", "member"} {
+		db.DB.Create(&models.GoogleIdentity{UserID: users[role], Subject: users[role], Email: role + "@gmail.com"})
+	}
 	if code := reset("admin", users["member"]); code != http.StatusOK {
 		t.Fatalf("admin resetting member = %d, want 200", code)
+	}
+	var linked []string
+	if err := db.DB.Model(&models.GoogleIdentity{}).Where("user_id IN ?", []string{users["owner"], users["member"]}).Pluck("user_id", &linked).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(linked) != 1 || linked[0] != users["owner"] {
+		t.Fatalf("Google links after the reset = %v, want only the owner's", linked)
 	}
 	if code := reset("owner", users["admin"]); code != http.StatusOK {
 		t.Fatalf("owner resetting admin = %d, want 200", code)

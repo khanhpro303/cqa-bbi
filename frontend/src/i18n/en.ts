@@ -10,6 +10,7 @@ import agentMemory from './agent-memory-en'
 import artifacts from './artifacts-en'
 import guide from './guide-en'
 import knowledgeDrive from './knowledge-drive-en'
+import googleAccount from './google-account-en'
 
 export default {
   ...serviceQuality,
@@ -23,6 +24,7 @@ export default {
   ...artifacts,
   ...guide,
   ...knowledgeDrive,
+  ...googleAccount,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',

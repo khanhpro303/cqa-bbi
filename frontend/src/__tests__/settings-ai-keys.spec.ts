@@ -31,7 +31,7 @@ async function mountSettings() {
       stubs: Object.fromEntries([
         'VAlert', 'VBtn', 'VCard', 'VChip', 'VCol', 'VCombobox', 'VDivider', 'VIcon', 'VExpansionPanels', 'VExpansionPanel',
         'VExpansionPanelTitle', 'VExpansionPanelText', 'VList', 'VListItem', 'VRow', 'VSelect', 'VSnackbar',
-        'VSwitch', 'VTable', 'VTextField', 'RouterLink', 'FacebookAccountManager',
+        'VSwitch', 'VTable', 'VTextField', 'RouterLink', 'LinkedAccountManager',
       ].map(name => [name, true])),
       mocks: { $t: (key: string) => key },
       renderStubDefaultSlot: true,

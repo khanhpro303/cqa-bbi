@@ -68,7 +68,7 @@ describe('auth store login methods', () => {
   it('accepts server OAuth using only the HttpOnly refresh cookie then loads the profile', async () => {
     apiMock.refresh.mockResolvedValue({ data: { access_token: 'redirect-jwt' } })
     const auth = useAuthStore()
-    await auth.completeFacebookRedirect()
+    await auth.completeProviderRedirect()
     expect(apiMock.refresh).toHaveBeenCalledWith('/api/v1/auth/refresh', {}, { withCredentials: true, timeout: 15000 })
     expect(apiMock.post).not.toHaveBeenCalled()
     expect(localStorage.getItem('cqa_access_token')).toBe('redirect-jwt')
@@ -78,7 +78,7 @@ describe('auth store login methods', () => {
   it.each([{}, { access_token: '' }, { access_token: 123 }])('rejects malformed OAuth completion without installing a session: %j', async (data) => {
     apiMock.refresh.mockResolvedValue({ data })
     const auth = useAuthStore()
-    await expect(auth.completeFacebookRedirect()).rejects.toThrow('invalid_login_response')
+    await expect(auth.completeProviderRedirect()).rejects.toThrow('invalid_login_response')
     expect(auth.isAuthenticated).toBe(false)
     expect(apiMock.get).not.toHaveBeenCalled()
   })
@@ -86,7 +86,7 @@ describe('auth store login methods', () => {
   it('does not retry a rejected OAuth refresh through the API interceptor', async () => {
     apiMock.refresh.mockRejectedValue({ response: { status: 401 } })
     const auth = useAuthStore()
-    await expect(auth.completeFacebookRedirect()).rejects.toEqual({ response: { status: 401 } })
+    await expect(auth.completeProviderRedirect()).rejects.toEqual({ response: { status: 401 } })
     expect(apiMock.refresh).toHaveBeenCalledOnce()
     expect(auth.isAuthenticated).toBe(false)
   })

@@ -61,6 +61,7 @@ func AutoMigrate() error {
 		&models.DropshipNotice{},
 		&models.DropshipVoucherJob{},
 		&models.FacebookIdentity{},
+		&models.GoogleIdentity{},
 		&models.FacebookAccountOAuthSession{},
 		&models.FacebookLoginOAuthSession{},
 		&models.FacebookOAuthSession{},

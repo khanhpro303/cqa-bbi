@@ -52,6 +52,19 @@ Liên kết tài khoản tại **Cài đặt → Tài khoản Facebook** hoặc 
 
 Callback cần đăng ký chính xác với Meta: `https://<tên-miền-CQA>/api/v1/channels/facebook/callback`. Với app Facebook Login for Business hiện có, hệ thống giữ `FACEBOOK_PAGE_LOGIN_CONFIG_ID` khi mở dialog; Meta yêu cầu cấu hình này có ít nhất một quyền business/asset ngoài `public_profile` và `email`. Không thể dùng riêng `public_profile` để bỏ qua yêu cầu này. Người dùng vẫn phải tự kiểm tra và chấp thuận các quyền Meta hiển thị; quyền chưa được App Review phê duyệt có thể hạn chế người dùng không thuộc vai trò của app. Nếu cần đăng nhập danh tính cá nhân không xin quyền Page/business, dùng app Facebook Login cổ điển phù hợp, không chuyển đổi app Business đang phục vụ kết nối Page chỉ để khắc phục lỗi popup. Xem [yêu cầu của Meta](https://developers.facebook.com/docs/facebook-login/facebook-login-for-business/#supported-permissions).
 
+## Đăng nhập Google (tùy chọn)
+
+| Biến | Mô tả | Mặc định |
+|------|-------|----------|
+| `GOOGLE_OAUTH_CLIENT_ID` | Client ID của OAuth client loại Web application | _(trống = ẩn nút đăng nhập)_ |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | Client secret, chỉ dùng ở backend | |
+
+1. Trong [Google Auth Platform](https://console.cloud.google.com/auth/overview), điền tên app và chọn **Audience**: **External** cho cả Gmail lẫn email công ty (nhớ bấm **Publish app**), hoặc **Internal** nếu mọi nhân viên đều dùng Google Workspace của công ty.
+2. Trong [Clients](https://console.cloud.google.com/auth/clients), tạo client **Web application** với redirect URI đúng từng ký tự: `https://<tên-miền-CQA>/api/v1/auth/google/callback`.
+3. Đặt hai biến trên vào `.env` rồi tạo lại container `app`.
+
+App chỉ xin `openid` và `email`, và không lưu token của Google. Đăng nhập Google chỉ dùng được sau khi người dùng tự liên kết trong Hồ sơ cá nhân bằng mật khẩu CQA. Hệ thống không ghép tài khoản theo email, không tự tạo user và không cấp quyền công ty từ Google. Mỗi tài khoản Google gắn với một user. Khi quản trị viên đặt lại mật khẩu cho một người, liên kết Google của người đó bị gỡ và họ cần liên kết lại.
+
 ## SSL (tùy chọn)
 
 | Biến | Mô tả | Mặc định |

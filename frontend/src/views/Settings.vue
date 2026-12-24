@@ -259,7 +259,7 @@
     </v-card>
 
     <v-card v-if="activeTab === 'facebook'" class="pa-4 pa-sm-6">
-      <FacebookAccountManager :active="activeTab === 'facebook'" show-unavailable callback-tab="facebook" />
+      <LinkedAccountManager provider="facebook" :active="activeTab === 'facebook'" show-unavailable callback-tab="facebook" />
     </v-card>
 
     <NotificationRoutesSettings v-if="activeTab === 'notifications'" :tenant-id="tenantId" />
@@ -295,7 +295,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import SectionPage, { type SectionGroup } from '../components/SectionPage.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
-import FacebookAccountManager from '../components/FacebookAccountManager.vue'
+import LinkedAccountManager from '../components/LinkedAccountManager.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import NotificationRoutesSettings from '../components/settings/NotificationRoutesSettings.vue'
 import WorkCalendarSettings from '../components/settings/WorkCalendarSettings.vue'

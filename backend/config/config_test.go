@@ -66,6 +66,22 @@ func TestLoadFacebookAuthConfig(t *testing.T) {
 	}
 }
 
+func TestLoadGoogleSignInConfig(t *testing.T) {
+	t.Setenv("JWT_SECRET", "test-jwt-secret-at-least-32-chars-long")
+	t.Setenv("ENCRYPTION_KEY", "12345678901234567890123456789012")
+	t.Setenv("DB_PASSWORD", "testpassword")
+	t.Setenv("GOOGLE_OAUTH_CLIENT_ID", "id.apps.googleusercontent.com")
+	t.Setenv("GOOGLE_OAUTH_CLIENT_SECRET", "google-secret")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if cfg.GoogleOAuthClientID != "id.apps.googleusercontent.com" || cfg.GoogleOAuthClientSecret != "google-secret" {
+		t.Errorf("Google sign-in = %q, %q", cfg.GoogleOAuthClientID, cfg.GoogleOAuthClientSecret)
+	}
+}
+
 func TestLoadABZExportConfig(t *testing.T) {
 	t.Setenv("JWT_SECRET", "test-jwt-secret-at-least-32-chars-long")
 	t.Setenv("ENCRYPTION_KEY", "12345678901234567890123456789012")

@@ -141,6 +141,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 	facebookAccountOAuth := handlers.NewFacebookAccountOAuthHandler(facebookAuth)
 	facebookLoginOAuth := handlers.NewFacebookLoginOAuthHandler(facebookAuth, facebookAccountOAuth)
 	facebookPageOAuth := handlers.NewFacebookPageOAuthHandler(cfg)
+	googleAuth := handlers.NewGoogleAuthHandler(cfg)
 	{
 		// Version check (public, no auth required)
 		api.GET("/version/check", handlers.CheckVersion)
@@ -162,6 +163,9 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 			auth.GET("/facebook/config", facebookAuth.PublicConfig)
 			auth.POST("/facebook/start", facebookLoginOAuth.Start)
 			auth.POST("/facebook", facebookAuth.Login)
+			auth.GET("/google/config", googleAuth.PublicConfig)
+			auth.POST("/google/start", googleAuth.StartSignIn)
+			auth.GET("/google/callback", googleAuth.Callback)
 			auth.POST("/refresh", handlers.RefreshTokenHandler)
 			auth.POST("/logout", handlers.Logout)
 		}
@@ -252,6 +256,9 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 		authed.POST("/profile/facebook/link/start", facebookAccountOAuth.Start)
 		authed.POST("/profile/facebook/link", facebookAuth.Link)
 		authed.DELETE("/profile/facebook/link", facebookAuth.Unlink)
+		authed.GET("/profile/google", googleAuth.LinkStatus)
+		authed.POST("/profile/google/link/start", googleAuth.StartLink)
+		authed.DELETE("/profile/google/link", googleAuth.Unlink)
 
 		// Tenants (list + create don't need tenant context)
 		authed.GET("/tenants", handlers.ListTenants)

@@ -74,8 +74,8 @@ export const useAuthStore = defineStore('auth', () => {
     await acceptLogin(data.access_token)
   }
 
-  async function completeFacebookRedirect() {
-    // The callback sets an HttpOnly refresh cookie; no Facebook token enters the browser app.
+  async function completeProviderRedirect() {
+    // The callback sets an HttpOnly refresh cookie; no provider token enters the browser app.
     // Use axios directly so a rejected refresh cannot recurse through the API refresh interceptor.
     const { data } = await axios.post('/api/v1/auth/refresh', {}, { withCredentials: true, timeout: 15000 })
     if (typeof data.access_token !== 'string' || !data.access_token) throw new Error('invalid_login_response')
@@ -141,5 +141,5 @@ export const useAuthStore = defineStore('auth', () => {
     sessionStorage.setItem(skipFacebookAutoLoginKey, '1')
   }
 
-  return { user, accessToken, isAuthenticated, tenantPerms, canView, canEdit, fetchTenantPermissions, login, loginWithFacebook, completeFacebookRedirect, register, fetchProfile, updateProfile, updateAvatar, markGuideSeen, logout }
+  return { user, accessToken, isAuthenticated, tenantPerms, canView, canEdit, fetchTenantPermissions, login, loginWithFacebook, completeProviderRedirect, register, fetchProfile, updateProfile, updateAvatar, markGuideSeen, logout }
 })
