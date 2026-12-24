@@ -104,6 +104,10 @@ func ResolveZaloGroupAccess(ctx context.Context, ch models.Channel, groupID, sen
 		if count != 1 {
 			return deny, nil
 		}
+	} else if sibling, err := isSiblingZaloBot(tx, ch, senderID); err != nil || sibling {
+		// Our other bot in the same group: answering it, or taking what it
+		// writes as the customer's order, would have two bots talk to each other.
+		return deny, err
 	}
 	access.Allowed = true
 	return access, nil
@@ -161,6 +165,26 @@ func zaloGroupStaff(tx *gorm.DB, ch models.Channel, senderID string) (string, er
 		return "", nil
 	}
 	return zaloAccountOwner(tx, ch, senderID)
+}
+
+// isSiblingZaloBot tells whether a sender is another bot account of the
+// workspace. Someone linked that account as staff on this channel: then it is
+// staff, and callers ask for staff first.
+func isSiblingZaloBot(tx *gorm.DB, ch models.Channel, senderID string) (bool, error) {
+	var bots int64
+	err := db.PersonalZaloBotChannels(tx, ch.TenantID).Where("id <> ? AND external_id = ?", ch.ID, senderID).Count(&bots).Error
+	return bots > 0, err
+}
+
+// IsCompanyZaloSender tells whether a group sender writes for us rather than
+// as the customer: staff, or another bot account of the workspace (typed by
+// hand or sent by the bot). It labels who said what in a group's history.
+func IsCompanyZaloSender(ctx context.Context, ch models.Channel, senderID string) (bool, error) {
+	staff, err := ZaloStaffID(ctx, ch, senderID)
+	if err != nil || staff != "" {
+		return staff != "", err
+	}
+	return isSiblingZaloBot(db.DB.WithContext(ctx), ch, senderID)
 }
 
 // zaloAccountOwner returns "owner:<user id>" when the sender is one of the

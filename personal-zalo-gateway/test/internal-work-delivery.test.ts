@@ -384,3 +384,50 @@ test('staff notices allow only bound sibling bots alongside real staff', async (
   assert.equal(await post('notice'), 409);
   assert.equal(send.mock.callCount(), 3);
 });
+
+test('a work post reaches a staff group that also holds our other bot, never one with a stranger', async (t) => {
+  const send = t.mock.fn(async (..._args: unknown[]) => ({ message: { msgId: '90001' }, attachment: [] }));
+  const members = ['10001', '20002', '40004'];
+  const { pool, store, account, login } = await connected(t, send, members);
+  const bot = await store.saveAccount({
+    tenantId: binding.tenantId, channelId: 'bot-b', accountExternalId: '40004',
+    importEndpoint: account.importEndpoint, importSecret: 'fixture', displayName: 'Bot B',
+  });
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+  await registerAccountRoutes(app, { store, syncService: {} as never, pool });
+  let id = 0;
+  const post = async (botChannels: Record<string, string> | undefined, deliveryId = `work-${id++}`) => {
+    const payload = {
+      ...binding, recipientId: '30003', deliveryId, sentAt: new Date().toISOString(), text,
+      mentionId: '20002', memberIds: ['20002'], ...(botChannels ? { botChannels } : {}),
+    };
+    // The same bytes an older CQA signs: bot bindings are not part of the signature.
+    const signature = createHmac('sha256', secret).update([
+      'cqa-internal-work-v1', payload.tenantId, payload.channelId, payload.accountExternalId, payload.recipientId, payload.deliveryId,
+      'group', '20002', '20002', payload.sentAt, text, '', '', createHash('sha256').update('').digest('hex'),
+    ].join('\0')).digest('hex');
+    const response = await app.inject({
+      method: 'POST', url, headers: { authorization: `Bearer ${secret}`, 'x-cqa-internal-work-signature': signature }, payload,
+    });
+    return response.json().status;
+  };
+  const bots = { 'bot-b': '40004' };
+
+  assert.equal(await post(bots, 'retried'), 'binding_mismatch', 'the other bot is not connected');
+  login.mock.mockImplementation(async () => ({
+    listener: new TestListener(), getOwnId: () => '40004', getUserInfo: async () => ({}),
+  }));
+  await pool.reconnect(bot.id, { cookie: [], imei: 'test-bot', userAgent: 'test-agent' });
+  assert.equal(await post(undefined), 'binding_mismatch', 'CQA did not name the bot');
+  assert.equal(await post({ 'bot-b': '50005' }), 'binding_mismatch');
+  assert.equal(await post({ [binding.channelId]: '40004' }), 'binding_mismatch');
+  assert.equal(await post(bots, 'retried'), 'sent', 'the same delivery goes out once the bot is back');
+  assert.equal(await post(bots), 'sent');
+
+  members.push('99999');
+  assert.equal(await post(bots), 'binding_mismatch', 'a stranger still blocks the post');
+  members.splice(0, members.length, '10001', '40004');
+  assert.equal(await post(bots), 'binding_mismatch', 'the assignee left the group');
+  assert.equal(send.mock.callCount(), 2);
+});

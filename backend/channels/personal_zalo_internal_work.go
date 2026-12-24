@@ -19,8 +19,11 @@ import (
 )
 
 type PersonalZaloInternalWorkMessage struct {
-	MentionID   string
-	MemberIDs   []string
+	MentionID string
+	MemberIDs []string
+	// BotChannels maps channel ID to account ID of the workspace's other bots
+	// that may also be in the group.
+	BotChannels map[string]string
 	RecipientID string
 	DeliveryID  string
 	Text        string
@@ -30,18 +33,21 @@ type PersonalZaloInternalWorkMessage struct {
 }
 
 type personalZaloInternalWorkRequest struct {
-	MentionID         string   `json:"mentionId,omitempty"`
-	MemberIDs         []string `json:"memberIds,omitempty"`
-	TenantID          string   `json:"tenantId"`
-	ChannelID         string   `json:"channelId"`
-	AccountExternalID string   `json:"accountExternalId"`
-	RecipientID       string   `json:"recipientId"`
-	DeliveryID        string   `json:"deliveryId"`
-	SentAt            string   `json:"sentAt"`
-	Text              string   `json:"text,omitempty"`
-	Filename          string   `json:"filename,omitempty"`
-	ContentType       string   `json:"contentType,omitempty"`
-	Data              []byte   `json:"data,omitempty"`
+	MentionID string   `json:"mentionId,omitempty"`
+	MemberIDs []string `json:"memberIds,omitempty"`
+	// BotChannels is outside the signature: the gateway only accepts a binding
+	// that matches one of its own connected accounts of this workspace.
+	BotChannels       map[string]string `json:"botChannels,omitempty"`
+	TenantID          string            `json:"tenantId"`
+	ChannelID         string            `json:"channelId"`
+	AccountExternalID string            `json:"accountExternalId"`
+	RecipientID       string            `json:"recipientId"`
+	DeliveryID        string            `json:"deliveryId"`
+	SentAt            string            `json:"sentAt"`
+	Text              string            `json:"text,omitempty"`
+	Filename          string            `json:"filename,omitempty"`
+	ContentType       string            `json:"contentType,omitempty"`
+	Data              []byte            `json:"data,omitempty"`
 }
 
 func (p personalZaloInternalWorkRequest) signature(secret string) string {
@@ -75,7 +81,7 @@ func SendPersonalZaloInternalWork(ctx context.Context, cfg *config.Config, chann
 	}
 	payload := personalZaloInternalWorkRequest{
 		TenantID: channel.TenantID, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
-		MentionID: input.MentionID, MemberIDs: input.MemberIDs, RecipientID: input.RecipientID, DeliveryID: input.DeliveryID, SentAt: time.Now().UTC().Format(time.RFC3339),
+		MentionID: input.MentionID, MemberIDs: input.MemberIDs, BotChannels: input.BotChannels, RecipientID: input.RecipientID, DeliveryID: input.DeliveryID, SentAt: time.Now().UTC().Format(time.RFC3339),
 		Text: input.Text, Filename: input.Filename, ContentType: input.ContentType, Data: input.Data,
 	}
 	encoded, err := json.Marshal(payload)

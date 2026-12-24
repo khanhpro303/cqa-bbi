@@ -121,15 +121,15 @@ func personalZaloCurrentSpeaker(req personalZaloChatbotRequest, staff bool) stri
 	return speaker
 }
 
-// isPersonalZaloGroupStaff tells whether a group sender is one of our staff,
-// by the one staff definition every surface uses (engine.ZaloStaffID): a
-// whitelisted or linked staff profile, or the owner of one of the channel's
-// Zalo accounts writing from it. Zalo OA user IDs are scoped to the OA, so an
-// OA whitelist ID never equals the same person's personal Zalo ID; only the
-// link maps them.
+// isPersonalZaloGroupStaff tells whether a group message was written on our
+// side, not by the customer (engine.IsCompanyZaloSender): a whitelisted or
+// linked staff profile, the owner of one of the channel's Zalo accounts, or
+// another bot account of the workspace. It labels the group's history; who the
+// bot may serve is engine.ResolveZaloGroupAccess. Zalo OA user IDs are scoped
+// to the OA, so an OA whitelist ID never equals the same person's personal
+// Zalo ID; only the link maps them.
 func isPersonalZaloGroupStaff(ctx context.Context, channel models.Channel, senderID string) (bool, error) {
-	staff, err := engine.ZaloStaffID(ctx, channel, senderID)
-	return staff != "", err
+	return engine.IsCompanyZaloSender(ctx, channel, senderID)
 }
 
 func personalZaloGroupSpeaker(req personalZaloChatbotRequest, staff bool) string {

@@ -178,7 +178,7 @@ export interface InternalWorkMedia {
 }
 
 export interface InternalWorkDelivery {
-  group?: { mentionId: string; memberIds: string[] };
+  group?: { mentionId: string; memberIds: string[]; botChannels?: Map<string, string> };
   tenantId: string;
   channelId: string;
   accountExternalId: string;
@@ -1202,6 +1202,28 @@ export class ZaloAccountPool {
     return outcome;
   }
 
+  /**
+   * The one rule for "this group member is another bot of the same workspace":
+   * CQA names the binding, and that account is connected here right now. Takes
+   * such members out of `unknown` and returns the account snapshot it read.
+   */
+  private async dropConnectedSiblingBots(
+    unknown: Set<string>,
+    own: { tenantId: string; channelId: string; botChannels?: Map<string, string> },
+  ): Promise<GatewayAccountRecord[] | undefined> {
+    if (!unknown.size || !own.botChannels?.size) return undefined;
+    // Check all bindings in one snapshot. A saved connection can outlive its session.
+    const accounts = await this.store.listAccounts();
+    for (const account of accounts) {
+      const uid = own.botChannels.get(account.channelId);
+      if (!uid || !unknown.has(uid) || account.tenantId !== own.tenantId || account.channelId === own.channelId ||
+          account.syncBlockedReason || !this.chatbotAccountMatches(account, uid)) continue;
+      const bot = this.instances.get(account.id);
+      if (bot?.api && bot.chatbot?.guards.ownId === uid && this.canSendChatbotReply(account.id, bot)) unknown.delete(uid);
+    }
+    return accounts;
+  }
+
   async sendInternalWork(
     accountId: string,
     input: InternalWorkDelivery,
@@ -1248,9 +1270,12 @@ export class ZaloAccountPool {
         if (input.group) {
           const roster = await readDeliveryRoster(instance.api, input.recipientId);
           if (roster.status === 'unreadable') return; // Zalo may answer on the next attempt.
+          // Everyone expected is there, and nobody else but our other bots.
           const allowed = new Set([...input.group.memberIds, input.accountExternalId]);
-          if (roster.status !== 'ready' || roster.memberIds.length !== allowed.size ||
-              !roster.memberIds.every((id) => allowed.has(id)) || !input.group.memberIds.includes(input.group.mentionId)) {
+          const memberIds = roster.status === 'ready' ? roster.memberIds : [];
+          const unknown = new Set(memberIds.filter((id) => !allowed.has(id)));
+          await this.dropConnectedSiblingBots(unknown, { ...input, botChannels: input.group.botChannels });
+          if (unknown.size || ![...allowed].every((id) => memberIds.includes(id)) || !input.group.memberIds.includes(input.group.mentionId)) {
             bindingChanged = true;
             return;
           }
@@ -1599,19 +1624,7 @@ export class ZaloAccountPool {
               return;
             }
             const unknown = new Set(memberIds.filter((id) => id !== input.accountExternalId && !staff.has(id)));
-            if (unknown.size && input.botChannels?.size) {
-              // Check all bindings in one snapshot. A saved connection can outlive its session.
-              accounts = await this.store.listAccounts();
-              for (const account of accounts) {
-                const uid = input.botChannels.get(account.channelId);
-                if (!uid || !unknown.has(uid) || account.tenantId !== input.tenantId || account.channelId === input.channelId ||
-                    account.syncBlockedReason || !this.chatbotAccountMatches(account, uid)) continue;
-                const bot = this.instances.get(account.id);
-                if (bot?.api && bot.chatbot?.guards.ownId === uid && this.canSendChatbotReply(account.id, bot)) {
-                  unknown.delete(uid);
-                }
-              }
-            }
+            accounts = await this.dropConnectedSiblingBots(unknown, input);
             if (unknown.size) {
               logger.warn(`[zalo:${accountId}] staff notice held back: ${unknown.size} of ${memberIds.length} accounts in group ${input.groupId} are not verified`);
               outcome = { outcome: 'group_unverified', members: await readMemberNames(instance.api, [...unknown]) };

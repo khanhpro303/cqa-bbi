@@ -138,7 +138,7 @@ func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Chann
 		if err != nil {
 			return "", onChannel(channel, err)
 		}
-		part.BotChannels, err = groupBotChannels(ctx, channel)
+		part.BotChannels, err = GroupBotChannels(ctx, channel)
 		if err != nil {
 			return "", err
 		}
