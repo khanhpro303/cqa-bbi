@@ -101,6 +101,17 @@ type personalZaloChatbotRequest struct {
 	// first and including the request's anchor message as the final entry. Only
 	// the Internbot protocol accepts it.
 	InternbotTurnMessages []personalZaloRecentMessage `json:"internbot_turn_messages,omitempty" binding:"omitempty,max=15,dive"`
+	// TurnCalls has the collected messages with Zalo tags. BotMentioned above
+	// says that one of them tags the bot, GroupWakeText is the anchor's.
+	TurnCalls []personalZaloTurnCall `json:"turn_calls,omitempty" binding:"omitempty,max=15"`
+}
+
+// personalZaloTurnCall says whether a collected message tags the bot, or else
+// what it reads without its tags, where a typed bot name is looked for.
+type personalZaloTurnCall struct {
+	MessageID    string  `json:"message_id"`
+	BotMentioned bool    `json:"bot_mentioned,omitempty"`
+	WakeText     *string `json:"wake_text,omitempty"`
 }
 
 type personalZaloRecentMessage struct {
@@ -210,7 +221,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 
 		ctx, cancel := context.WithTimeout(c.Request.Context(), personalZaloRequestTimeout)
 		defer cancel()
-		if capturePersonalZaloSePayReply(c, ctx, cfg, req, currentText) {
+		if capturePersonalZaloSePayReply(c, ctx, cfg, &req, &currentText) {
 			return
 		}
 		var groupAccess engine.ZaloGroupAccess

@@ -87,17 +87,19 @@ func (a messageAbout) main() []string {
 	return a.Saved
 }
 
-// shownCustomers returns the codes a notice really named: staff can only agree
-// with what they saw, and the template may hide the customer line. The memo can
-// spell a customer out too, so the notice is compared with the same one
-// rendered without customers.
-func shownCustomers(notice, without string, found []models.CachedCustomer) []string {
-	if notice == without {
-		return nil
+// shownCustomers returns the codes a notice really names: staff can only agree
+// with what they saw, and the template may hide the customers. The memo can spell
+// a customer out too, so render fills the same notice with a unique mark in
+// place of each customer and only the marks that come out count.
+func shownCustomers(render func(labels []string) string, found []models.CachedCustomer) []string {
+	marks := make([]string, len(found))
+	for i := range marks {
+		marks[i] = pkg.NewUUID()
 	}
+	notice := render(marks)
 	var codes []string
-	for _, c := range found {
-		if strings.Contains(notice, customerLabel(c.MA, c.HO_VA_TEN)) {
+	for i, c := range found {
+		if strings.Contains(notice, marks[i]) {
 			codes = append(codes, strings.TrimSpace(c.MA))
 		}
 	}
@@ -626,8 +628,11 @@ type replyTurn struct {
 	kept      []models.SePayTransaction
 	asked     []string // ids
 	questions []string
-	// unsaved are the references of refused decisions not made good since.
-	unsaved []string
+	// unsaved are the references of refused decisions on known transactions, not
+	// made good since. unplaced are the ones that named no known transaction: only
+	// the AI can tell which later decision replaced them, once it is told (warned).
+	unsaved, unplaced []string
+	warned            bool
 }
 
 // Tools of the reply reader.
@@ -678,7 +683,7 @@ func (t *replyTurn) run(ctx context.Context, cfg *config.Config, staffName, text
 		return errors.New("the selected AI model cannot call tools")
 	}
 	messages := []ai.ToolChatMessage{{Role: ai.RoleUser, Text: t.scope.input(staffName, text)}}
-	calls, reminded := 0, false
+	calls, reminded, spoke := 0, false, false
 	for round := 0; round < maxReplyRounds; round++ {
 		resp, err := model.ChatWithTools(ctx, ai.ToolChatRequest{
 			System: engine.TaskPromptText(t.tenantID, engine.PromptSePayReplyReader), Messages: messages, Tools: replyTools(),
@@ -690,15 +695,17 @@ func (t *replyTurn) run(ctx context.Context, cfg *config.Config, staffName, text
 		if len(resp.ToolCalls) == 0 {
 			// A cut-off answer looks the same as a finished one, so the AI has to
 			// say that it is done.
+			text := strings.TrimSpace(resp.Message.Text) != ""
 			if reminded {
-				// Small talk: some models just say so instead of calling the tool.
-				if calls == 0 && strings.TrimSpace(resp.Message.Text) != "" {
+				// Small talk: some models just say so, twice, instead of calling
+				// the tool. An empty answer is a failure, not small talk.
+				if calls == 0 && spoke && text {
 					return nil
 				}
 				return errors.New("the AI stopped without finishing the reply")
 			}
-			reminded = true
-			if strings.TrimSpace(resp.Message.Text) != "" {
+			reminded, spoke = true, text
+			if text {
 				messages = append(messages, resp.Message)
 			}
 			messages = append(messages, ai.ToolChatMessage{Role: ai.RoleUser, Text: "Đọc xong cả tin thì gọi " + toolFinish + ". Chưa xong thì gọi tiếp công cụ cần dùng."})
@@ -713,8 +720,10 @@ func (t *replyTurn) run(ctx context.Context, cfg *config.Config, staffName, text
 			}
 			result, toolErr := "Đã xong.", error(nil)
 			if call.Name == toolFinish {
-				if finished = len(t.unsaved) == 0; !finished {
-					result = "Chưa xong: còn quyết định chưa ghi được cho " + strings.Join(t.unsaved, ", ") + ". Ghi lại cho đúng hoặc hỏi lại bằng " + toolAskStaff + "."
+				if open := t.unfinished(); open != "" {
+					result = open
+				} else {
+					finished = true
 				}
 			} else if result, toolErr = t.call(call); toolErr != nil {
 				result, failed = toolErr.Error(), true
@@ -738,6 +747,9 @@ func (t *replyTurn) call(call ai.ToolCall) (string, error) {
 		Question    string `json:"question"`
 	}
 	if err := json.Unmarshal(call.Arguments, &args); err != nil {
+		if call.Name != toolSearchCustomers {
+			t.refuse(args.Transaction + "," + args.Asked) // what could be read of them
+		}
 		return "", errors.New("tham số không phải JSON hợp lệ")
 	}
 	switch call.Name {
@@ -748,6 +760,7 @@ func (t *replyTurn) call(call ai.ToolCall) (string, error) {
 	case toolRecordCustomer:
 		code := strings.TrimSpace(args.Code)
 		if code == "" {
+			t.refuse(args.Transaction)
 			return "", errors.New("thiếu mã KH")
 		}
 		if code = t.scope.fullCode(code); code == "" {
@@ -760,6 +773,7 @@ func (t *replyTurn) call(call ai.ToolCall) (string, error) {
 	case toolAskStaff:
 		return t.ask(args.Asked, args.Question)
 	}
+	t.refuse(args.Transaction + "," + args.Asked) // it may have been meant as a decision
 	return "", errors.New("không có công cụ này")
 }
 
@@ -786,19 +800,57 @@ func (t *replyTurn) ask(refs, question string) (string, error) {
 	if !slices.Contains(t.questions, question) {
 		t.questions = append(t.questions, question)
 	}
-	t.unsaved = nil // whatever was unclear is now with the staff
+	// These are now with the staff; other refused decisions stay open.
+	t.unsaved = slices.DeleteFunc(t.unsaved, func(ref string) bool { return slices.Contains(ids, t.scope.item(ref).tx.ID) })
 	return "Câu hỏi sẽ được gửi vào nhóm.", nil
 }
 
-// refuse remembers a decision that could not be noted: the reading is not done
-// before it is made again or staff are asked.
-func (t *replyTurn) refuse(ref string) {
-	if item := t.scope.item(ref); item != nil {
-		ref = item.ref
+// refuse remembers a decision that could not be noted, by the references it
+// named: the reading is not done before it is made again or staff are asked.
+func (t *replyTurn) refuse(refs string) {
+	named := false
+	for _, ref := range strings.Split(refs, ",") {
+		if ref = strings.TrimSpace(ref); ref == "" {
+			continue
+		}
+		named = true
+		if item := t.scope.item(ref); item == nil {
+			t.misplaced(ref)
+		} else if !slices.Contains(t.unsaved, item.ref) {
+			t.unsaved = append(t.unsaved, item.ref)
+		}
 	}
-	if ref = strings.TrimSpace(ref); !slices.Contains(t.unsaved, ref) {
-		t.unsaved = append(t.unsaved, ref)
+	if !named {
+		t.misplaced("(thiếu mã giao dịch)")
 	}
+}
+
+func (t *replyTurn) misplaced(ref string) {
+	t.warned = false
+	if !slices.Contains(t.unplaced, ref) {
+		t.unplaced = append(t.unplaced, ref)
+	}
+}
+
+// unfinished tells the AI which refused decisions are still open, or returns ""
+// when the reading may end. A decision without a known transaction cannot be
+// matched to its correction, so finishing again after being told settles it, but
+// only when something was decided or asked at all.
+func (t *replyTurn) unfinished() string {
+	var open []string
+	if len(t.unsaved) > 0 {
+		open = append(open, "còn quyết định chưa ghi được cho "+strings.Join(t.unsaved, ", ")+
+			". Ghi lại cho đúng hoặc hỏi lại bằng "+toolAskStaff+".")
+	}
+	if len(t.unplaced) > 0 && (!t.warned || len(t.order)+len(t.questions) == 0) {
+		t.warned = true
+		open = append(open, "lệnh cho "+strings.Join(t.unplaced, ", ")+" không được nhận vì không rõ giao dịch nào. Ghi lại cho đúng giao dịch hoặc hỏi lại bằng "+
+			toolAskStaff+". Đã ghi lại đủ rồi thì gọi "+toolFinish+" lần nữa.")
+	}
+	if len(open) == 0 {
+		return ""
+	}
+	return "Chưa xong: " + strings.Join(open, " Ngoài ra, ")
 }
 
 func (t *replyTurn) set(ref, code string) (string, error) {
@@ -811,8 +863,7 @@ func (t *replyTurn) set(ref, code string) (string, error) {
 		t.order = append(t.order, item.tx.ID)
 	}
 	t.chosen[item.tx.ID] = code
-	// Made good: this transaction, or a reference that never existed.
-	t.unsaved = slices.DeleteFunc(t.unsaved, func(r string) bool { return r == item.ref || t.scope.item(r) == nil })
+	t.unsaved = slices.DeleteFunc(t.unsaved, func(r string) bool { return r == item.ref })
 	return "Đã nhận, hệ thống lưu khi đọc xong tin.", nil
 }
 

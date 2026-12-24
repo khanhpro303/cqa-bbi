@@ -83,6 +83,7 @@ gửi lại, nhật ký và realtime là dùng chung. SePay là loại đầu ti
   Quyền của nhóm và nhân viên được kiểm tra lại ngay trước khi lưu. Không cần bật tự động trả lời.
 - Phải bấm **Trả lời** vào tin của bot. Tin nhắn thường trong nhóm không được đọc. Tin báo gửi trước bản cập nhật này cũng không đọc được.
 - Tài khoản Zalo đang chạy bot không tự xác nhận được, vì tin của chính bot không được đọc.
+- Trên Zalo cá nhân, nhân viên gửi câu hỏi khác sát với tin xác nhận thì bot ghi khách trước, rồi xử lý câu hỏi đó như bình thường.
 - App khởi động lại khi đang đọc tin: tin được đọc lại sau khoảng 2 phút.
 - AI lỗi: bot nói rõ là chưa đọc xong để nhân viên gửi lại hoặc chọn khách trong nhật ký.
 

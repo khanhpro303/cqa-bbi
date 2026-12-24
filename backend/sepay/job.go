@@ -198,10 +198,9 @@ func Spec(database func() *gorm.DB) jobevents.Spec {
 			// Only a Zalo reply is read back (CaptureStaffReply).
 			canReply := outputType == "zalo" && !ev.Test
 			render := func(labels []string) string { return RenderNotice(template, cfg, tx, labels, canReply, ev.Test) }
-			text := render(customerLabels(customers))
-			msg := FormatFor(outputType, text)
+			msg := FormatFor(outputType, render(customerLabels(customers)))
 			if canReply {
-				msg.Data = messageAbout{Shown: shownCustomers(text, render(nil), customers)}
+				msg.Data = messageAbout{Shown: shownCustomers(render, customers)}
 			}
 			return msg
 		},

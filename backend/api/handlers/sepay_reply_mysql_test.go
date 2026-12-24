@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -499,6 +502,20 @@ func testSePayStaffReply(t *testing.T, surface string) {
 	}
 	model.rounds = nil
 
+	confirmations := int64(7)
+	if surface == "personal_zalo_import" {
+		confirmations += testSePayReplyInCollectedTurn(t, cfg, &group, &channel, staff, third, func(code string) {
+			model.rounds = []func(string) []ai.ToolCall{record("5.000.000đ", code)}
+		}, func(count int, code string) {
+			if tx := transaction(base + 3); tx.CustomerCode != code {
+				t.Fatalf("collected confirmation: %+v", tx)
+			}
+			if got := answer(14 + count); !strings.Contains(got, code) {
+				t.Fatalf("collected answer:\n%s", got)
+			}
+		})
+	}
+
 	// Once the group is a customer's, its replies are no longer read.
 	if err := db.DB.Model(&group).Update("customer_code", "S101").Error; err != nil {
 		t.Fatal(err)
@@ -511,7 +528,148 @@ func testSePayStaffReply(t *testing.T, surface string) {
 	}
 	var logs int64
 	db.DB.Model(&models.ActivityLog{}).Where("tenant_id = ? AND action = ?", tenant, "sepay.customer_confirmed").Count(&logs)
-	if logs != 7 {
+	if logs != confirmations {
 		t.Fatalf("activity log rows: %d", logs)
 	}
+}
+
+// A confirmation collected with other messages of the same sender takes only
+// itself out of the turn: the others go where they would have gone without it.
+// The request that read it asks the gateway for the turn again, so they get the
+// time of a whole request. Returns how many confirmations it made.
+func testSePayReplyInCollectedTurn(t *testing.T, cfg *config.Config, group *models.CRMGroup, channel *models.Channel, staff, notice string,
+	script func(code string), saved func(count int, code string)) int64 {
+	t.Helper()
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		return 0
+	}
+	savedRedis := db.RedisClient
+	db.RedisClient = redis.NewClient(&redis.Options{Addr: addr})
+	t.Cleanup(func() { _ = db.RedisClient.Close(); db.RedisClient = savedRedis })
+
+	// The notice's group is also one where staff can call the chatbot.
+	var asked []string
+	flow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet { // the flow's definition
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var body struct {
+			Input string `json:"input_value"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		asked = append(asked, body.Input)
+		_, _ = fmt.Fprint(w, `{"outputs":[{"outputs":[{"results":{"message":{"text":"Còn 12 cái ạ"}}}]}]}`)
+	}))
+	t.Cleanup(flow.Close)
+	if err := agentstest.TurnOn(t.Context(), channel.TenantID); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]string{"ai_engine_langflow_public_flow_id": "public-flow", "ai_engine_langflow_token": "fixture"} {
+		if err := db.DB.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: channel.TenantID, SettingKey: key, ValuePlain: value}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	metadata, _ := decodeMetadataObject(channel.Metadata)
+	metadata["personal_zalo_group_reply_enabled"] = true
+	raw, _ := json.Marshal(metadata)
+	if err := db.DB.Model(channel).Updates(map[string]any{"metadata": string(raw), "personal_zalo_auto_reply_enabled": true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DB.Model(group).Update("bot_internal", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	chatbotConfig := *cfg
+	chatbotConfig.LangflowAPIURL = flow.URL
+	router := gin.New()
+	handler := newPersonalZaloChatbotHandler(&chatbotConfig, time.Now)
+	router.POST("/turn", func(c *gin.Context) {
+		c.Set("internal_request_id", c.GetHeader("X-Request-ID"))
+		handler(c)
+	})
+
+	type message struct {
+		text         string
+		confirmation bool
+		tag          string // whom it starts by tagging: "bot", a colleague's name or nobody
+	}
+	const question = "tồn kho mũ E8 còn không"
+	tests := []struct {
+		name     string
+		code     string
+		messages []message
+		// asks is what the chatbot is asked, "" when it stays out.
+		asks string
+	}{
+		{"question, then confirmation", "S101 - Helmets4u", []message{{question, false, "bot"}, {"S101", true, "bot"}}, question},
+		{"confirmation, then question", "S052", []message{{"S052", true, ""}, {question, false, "bot"}}, question},
+		{"question before and after", "S101 - Helmets4u", []message{{question, false, "bot"}, {"S101", true, ""}, {"size L", false, ""}}, question + "\nsize L"},
+		{"question calls the bot by name", "S052", []message{{"Bot ơi " + question, false, ""}, {"S052", true, ""}}, "Bot ơi " + question},
+		{"confirmation tags a colleague", "S101 - Helmets4u", []message{{"Bot ơi " + question, false, ""}, {"@Lan S101", true, "Lan"}}, "Bot ơi " + question},
+		{"call by name, confirmation, then a tagged colleague", "S052", []message{{"Bot ơi " + question, false, ""}, {"S052", true, ""}, {"@Lan size L nhé", false, "Lan"}}, "Bot ơi " + question + "\n@Lan size L nhé"},
+		// Only the confirmation tags the bot: nobody asked it anything else.
+		{"chatter, then confirmation", "S101 - Helmets4u", []message{{"mai họp 3h nhé", false, ""}, {"S101", true, "bot"}}, ""},
+		{"confirmation, then chatter", "S052", []message{{"S052", true, "bot"}, {"mai họp 3h nhé", false, ""}}, ""},
+		{"a colleague named like the bot", "S101 - Helmets4u", []message{{"@Bot kiểm tra giúp", false, "Bot"}, {"S101", true, ""}}, ""},
+		{"confirmation, then a colleague named like the bot", "S052", []message{{"S052", true, ""}, {"@Bot kiểm tra giúp", false, "Bot"}}, ""},
+	}
+	for i, tt := range tests {
+		start := time.Now()
+		req := personalZaloChatbotRequest{
+			SchemaVersion: "personal-zalo-chatbot-v2", TenantID: channel.TenantID, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
+			ThreadType: personalZaloThreadGroup, ThreadID: group.ZaloGroupID, SenderID: staff, SenderName: "Nhung",
+			SupportsTurnCollection: true, TurnCollectionMode: "chatbot",
+		}
+		// As the gateway builds it: the last message is also the request's own.
+		for j, m := range tt.messages {
+			member := personalZaloRecentMessage{MessageID: fmt.Sprintf("4%s%d%d", notice, i, j), SenderID: staff, SenderName: "Nhung",
+				Text: m.text, SentAt: start.Add(time.Duration(j) * time.Millisecond)}
+			if m.confirmation {
+				member.ZaloReply = &engine.ZaloReply{MessageID: notice}
+			}
+			req.GroupWakeText = nil
+			if m.tag == "bot" {
+				req.BotMentioned = true
+				req.TurnCalls = append(req.TurnCalls, personalZaloTurnCall{MessageID: member.MessageID, BotMentioned: true})
+			} else if m.tag != "" { // the text without its tags
+				wake := strings.TrimPrefix(m.text, "@"+m.tag+" ")
+				req.GroupWakeText = &wake
+				req.TurnCalls = append(req.TurnCalls, personalZaloTurnCall{MessageID: member.MessageID, WakeText: &wake})
+			}
+			req.TurnMessages = append(req.TurnMessages, member)
+			req.MessageID, req.SentAt, req.Text, req.ZaloReply = member.MessageID, member.SentAt, member.Text, member.ZaloReply
+		}
+		deliver := func() *httptest.ResponseRecorder {
+			req.RequestID = pkg.NewUUID()
+			body, _ := json.Marshal(req)
+			r := httptest.NewRequest(http.MethodPost, "/turn", bytes.NewReader(body))
+			r.Header.Set("X-Request-ID", req.RequestID)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, r)
+			return w
+		}
+
+		asked = nil
+		script(tt.code)
+		if w := deliver(); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), `"retry":true`) || len(asked) != 0 {
+			t.Fatalf("%s: first request: %d %s, asked %q", tt.name, w.Code, w.Body.String(), asked)
+		}
+		saved(i+1, tt.code)
+		w := deliver()
+		if tt.asks == "" {
+			if w.Code != http.StatusNoContent || len(asked) != 0 {
+				t.Fatalf("%s: the bot answered: %d %s, asked %q", tt.name, w.Code, w.Body.String(), asked)
+			}
+			continue
+		}
+		// The prompt holds the messages left, and nothing of the confirmation.
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Còn 12 cái ạ") || len(asked) != 1 ||
+			!strings.Contains(asked[0], tt.asks) || strings.Contains(asked[0], strings.Fields(tt.code)[0]) {
+			t.Fatalf("%s: second request: %d %s, asked %q", tt.name, w.Code, w.Body.String(), asked)
+		}
+	}
+	return int64(len(tests))
 }

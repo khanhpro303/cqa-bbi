@@ -427,6 +427,50 @@ test('native person mentions stay attached to each collected turn member', () =>
   assert.deepEqual(payload.internbot_turn_messages, payload.turn_messages);
 });
 
+test('a collected turn says whom each of its messages calls', () => {
+  const now = Date.now();
+  const group = (msgId: string, timestamp: number, tag: string, uid: string): IncomingGatewayMessage => ({
+    ...message(timestamp),
+    msgId,
+    threadType: 'group',
+    threadId: '50005',
+    content: `${tag} kiểm tra giúp`,
+    mentions: tag ? [{ uid, pos: 0, len: tag.length }] : undefined,
+  });
+  const chatter = group('30001', now - 900, '', '');
+  const colleague = group('30002', now - 600, '@Lan', '20004');
+  const bot = group('30003', now - 300, '@Bot', account.accountExternalId!);
+  const build = (members: IncomingGatewayMessage[]) => {
+    const request = buildChatbotRequest(
+      account, members.at(-1)!, deployment, now, undefined, false, members, true, 'chatbot',
+    );
+    assert.ok(request);
+    const { turn_calls: calls, ...conversation } = JSON.parse(request.body);
+    return { calls, conversation, bytes: Buffer.byteLength(JSON.stringify(conversation)) };
+  };
+  // A tagged colleague may have the bot's name: that text goes without the tag.
+  const lan = { message_id: '30002', wake_text: 'kiểm tra giúp' };
+  const tagged = { message_id: '30003', bot_mentioned: true };
+  assert.deepEqual(build([chatter, colleague, bot]).calls, [lan, tagged]);
+  assert.deepEqual(build([bot, { ...chatter, timestamp: now }]).calls, [tagged]);
+  assert.deepEqual(build([chatter, colleague]).calls, [lan]);
+  assert.equal(build([chatter]).calls, undefined);
+
+  // The calls take no room from the conversation: it is trimmed only once it
+  // outgrows 32 KiB by itself, and the turn still says whom it calls.
+  const cap = 32 * 1024;
+  const long = (length: number) => build([...Array.from({ length: 6 }, (_, i) => ({
+    ...colleague, msgId: `3001${i}`, content: `@Lan ${'"'.repeat(length)}`,
+  })), bot]);
+  let length = 900;
+  while (long(length + 1).conversation.internbot_turn_messages) length++;
+  const full = long(length);
+  const trimmed = long(length + 1);
+  assert.ok(full.bytes <= cap && full.bytes > cap - 50, `${full.bytes}`);
+  assert.ok(trimmed.bytes < cap);
+  assert.deepEqual([full.calls.length, trimmed.calls.length], [7, 7]);
+});
+
 test('a group delivery receipt preserves the original identity and is independently signed', async (t) => {
   t.after(() => {
     delete process.env.PERSONAL_ZALO_CHATBOT_BASE_URL;

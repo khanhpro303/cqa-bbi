@@ -375,7 +375,7 @@ export function buildChatbotRequest(
     return omitted;
   };
   let body = JSON.stringify(payload);
-  // The signed endpoint caps requests at 32 KiB. Keep the collected messages
+  // The signed endpoint caps the conversation at 32 KiB. Keep the collected messages
   // intact and trim the oldest optional context first if escaped text is large.
   if (grouped && Buffer.byteLength(body) > 32 * 1024) {
     delete payload.internbot_turn_messages;
@@ -413,6 +413,16 @@ export function buildChatbotRequest(
       body = JSON.stringify(payload);
     }
     if (Buffer.byteLength(body) > 32 * 1024) return null;
+  }
+  if (grouped) {
+    // Who each collected message calls. Added after the trimming above, in room
+    // the endpoint keeps for it, so it never costs the turn any of its content.
+    const calls = internbotTurnMessages.flatMap((member) => {
+      const { botMentioned, wakeText } = groupMentionTurn(member, accountExternalId);
+      return botMentioned || wakeText !== undefined
+        ? [{ message_id: member.msgId.slice(0, 128), bot_mentioned: botMentioned, wake_text: wakeText }] : [];
+    });
+    if (calls.length) body = JSON.stringify({ ...payload, turn_calls: calls });
   }
   const signed = signInternalRequestBody(account.importSecret, body, requestId, now);
   const chatbotSignature = signInternalRequestBody(deployment.secret, body, requestId, now).signature;
