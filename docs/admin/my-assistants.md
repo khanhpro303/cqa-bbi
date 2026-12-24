@@ -111,6 +111,30 @@ Khi phải quay lại phiên bản chưa có phần này: phiên bản cũ khôn
 (`given_files`), nên hiện việc có file gửi kèm cho admin có quyền AI Agents và ẩn nó với người giao không
 phải admin. Dừng các việc đó trước, và xóa việc nào không được để admin thấy.
 
+## Tìm trong kho Google Drive
+
+Tick công cụ **Tìm trong kho Google Drive** (`search_drive`) thì trợ lý tìm và đọc được ghi chú
+trong [kho Google Drive](./drive-knowledge.md) của công ty. Cần quản trị viên đã nối thư mục.
+
+- **Chỉ thấy phần bạn được đọc.** Mỗi lần gọi, app xét lại quyền của người tạo: tag, bộ phận, và
+  lớp quyền Google nếu đang bật. Ghi chú bạn không được đọc thì trợ lý nhận câu trả lời y như ghi chú
+  không tồn tại.
+- Mỗi lần tìm trả về tối đa 8 đoạn gần nghĩa nhất, ưu tiên đoạn có đúng chữ cần tìm khi trợ lý đưa mã
+  hàng hay số văn bản. Thiếu ý thì trợ lý đọc tiếp ghi chú đó theo thứ tự, mỗi phần tối đa 20 đoạn.
+- Ghi chú đã sửa trên Drive mà app chưa nạp lại thì trợ lý được báo đó là bản cũ.
+- Tìm ý nghĩa của câu hỏi tốn một lần tính embedding rất nhỏ, không tính vào chi phí tối đa của việc.
+- **Ai xem được kết quả:** ghi chú mà mọi nhân viên đều đọc được thì việc hiện như thường. Việc có đọc
+  ghi chú chỉ dành cho một bộ phận hoặc bị lớp quyền Google giới hạn được đánh dấu như
+  [việc có file gửi kèm](#gửi-file-cho-trợ-lý): trên trang việc chỉ người giao và chủ tài khoản xem được
+  kết quả, lịch sử và file. Cũng như file gửi kèm, kết quả gửi qua Zalo nằm trong đoạn chat mà đồng nghiệp
+  có quyền **Hội thoại** đọc được, và admin mở được **Phiên agent** xem được chữ trợ lý viết ra ở đó;
+  nhật ký này không lưu các đoạn ghi chú mà công cụ trả về.
+- Bạn mất quyền với một ghi chú thì trợ lý không đọc được nó nữa, nhưng phần đã viết vào kết quả của việc
+  cũ vẫn còn. Muốn bỏ thì xóa việc đó.
+- Agent của công ty và chatbot không có công cụ này, kể cả khi lưu tên nó vào agent.
+
+Code: `agenttask/search_drive.go`, `drivekb/search.go`, `drivekb/read.go`.
+
 ## Trợ lý nhớ gì
 
 Mỗi lượt làm việc, trợ lý đọc lại những gì hệ thống đã lưu. Không có kho nhớ riêng và

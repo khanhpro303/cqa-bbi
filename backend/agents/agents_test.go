@@ -329,7 +329,7 @@ func TestToolsThatServeTasks(t *testing.T) {
 		}
 	}
 	want := []string{"search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line", "lookup_incoming_stock",
-		"find_customer", ToolLookupOrder, ToolLookupDelivery, ToolLookupShipment, ToolLookupCustomerDebt, "search_knowledge", ToolReadAgentPlaybook}
+		"find_customer", ToolLookupOrder, ToolLookupDelivery, ToolLookupShipment, ToolLookupCustomerDebt, "search_knowledge", ToolSearchDrive, ToolReadAgentPlaybook}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("tools serving tasks = %v, want %v", got, want)
 	}
@@ -356,7 +356,7 @@ func TestPersonalTools(t *testing.T) {
 	needs := map[string][]string{}
 	for _, tool := range PersonalTools(func(perm string) bool { return perm == models.PermOrders }) {
 		info, known := LookupTool(tool.Name)
-		if !known || !info.Tasks || info.Hidden {
+		if !known || !info.Tasks || (info.Hidden && !info.Personal) {
 			t.Errorf("%s does not work on a task", tool.Name)
 		}
 		needs[tool.Name] = tool.Needs
@@ -373,10 +373,38 @@ func TestPersonalTools(t *testing.T) {
 	if _, ok := needs[ToolLookupDebt]; ok {
 		t.Error("lookup_debt needs a chat")
 	}
+	if got, ok := needs[ToolSearchDrive]; !ok || len(got) != 0 {
+		t.Errorf("needs of %s = %v: each note has its own rights", ToolSearchDrive, got)
+	}
 	// A tool that would never work is refused, not saved in silence.
 	draft := personalDraft("Trợ lý")
 	draft.Key, draft.Kind, draft.OwnerUserID, draft.Tools = "rieng-1", KindPersonal, "user", []string{ToolLookupDebt}
 	if _, err := Normalize(draft); err == nil {
 		t.Error("a tool that needs a chat was accepted")
+	}
+}
+
+// The Drive store is searched with a person's own rights, so only their
+// assistants have it: a company agent is neither saved with it nor given it.
+func TestDriveSearchIsForAssistants(t *testing.T) {
+	draft := personalDraft("Trợ lý")
+	draft.Key, draft.Kind, draft.OwnerUserID, draft.Tools = "rieng-1", KindPersonal, "user", []string{ToolSearchDrive}
+	saved, err := Normalize(draft)
+	if err != nil || !slices.Equal(saved.Tools, []string{ToolSearchDrive}) || !slices.Contains(saved.TaskTools(), ToolSearchDrive) {
+		t.Errorf("an assistant with it: tools %v, on a task %v, %v", saved.Tools, saved.TaskTools(), err)
+	}
+	draft.Key, draft.Kind, draft.OwnerUserID = "kho", "", ""
+	if _, err := Normalize(draft); err == nil {
+		t.Error("a company agent was saved with it")
+	}
+	for _, kind := range []string{"", KindSales} {
+		a := Agent{Kind: kind, Tools: []string{ToolSearchDrive, ToolLookupOrder}}
+		if slices.Contains(a.TaskTools(), ToolSearchDrive) {
+			t.Errorf("a company agent of kind %q got it on a task", kind)
+		}
+	}
+	info, _ := LookupTool(ToolSearchDrive)
+	if !info.Hidden || info.Writes || ToolResultShareable(ToolSearchDrive) {
+		t.Errorf("%+v: it only reads, and no run log keeps what it read", info)
 	}
 }

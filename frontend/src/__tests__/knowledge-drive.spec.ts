@@ -67,7 +67,7 @@ describe('Drive knowledge tab', () => {
   it('asks to connect first, and says that the bot does not use it yet', async () => {
     const { wrapper } = await mountDrive({ ...overview, source: { ...source, enabled: false } })
     expect(wrapper.find('[data-testid="kd-setup"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="kd-not-live"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="kd-who-uses"]').exists()).toBe(true)
     expect(mocks.get).toHaveBeenCalledTimes(1)
   })
 

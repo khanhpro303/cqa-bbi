@@ -451,7 +451,7 @@ func (e errBudgetRange) Unwrap() error { return agenttask.ErrInvalid }
 
 // errAgentTaskRestricted: the tree holds data the viewer may not see
 // (agentTaskNames.sees).
-var errAgentTaskRestricted = errors.New("Việc này có dữ liệu đơn hàng, khách hàng, công nợ hoặc file riêng của người giao mà tài khoản của bạn chưa được xem.")
+var errAgentTaskRestricted = errors.New("Việc này có dữ liệu đơn hàng, khách hàng, công nợ, hoặc file, tài liệu riêng của người giao mà tài khoản của bạn chưa được xem.")
 
 func agentTaskError(c *gin.Context, err error) {
 	var file *agenttask.GivenFileError
