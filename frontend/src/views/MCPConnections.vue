@@ -1,11 +1,12 @@
 <template>
   <div>
-    <div class="d-flex align-center justify-space-between mb-6">
-      <h1 class="text-h5 font-weight-bold">{{ $t('mcp_connections') }}</h1>
-      <v-btn color="primary" prepend-icon="mdi-plus" @click="createDialog = true">
-        {{ $t('create_connection') }}
-      </v-btn>
-    </div>
+    <ModuleHero scene="mcp" :title="$t('mcp_connections')">
+      <template #actions>
+        <v-btn color="primary" prepend-icon="mdi-plus" @click="createDialog = true">
+          {{ $t('create_connection') }}
+        </v-btn>
+      </template>
+    </ModuleHero>
 
     <v-card v-if="clients.length">
       <v-table density="compact">
@@ -108,6 +109,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import api from '../api'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()

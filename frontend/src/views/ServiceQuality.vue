@@ -1,16 +1,7 @@
 <template>
   <div class="service-quality-page">
-    <div class="d-flex align-start justify-space-between flex-wrap ga-3 mb-5">
-      <div>
-        <div class="d-flex align-center ga-2">
-          <v-icon color="primary" size="30">mdi-headset</v-icon>
-          <h1 class="text-h5 font-weight-bold">{{ t('sq_title') }}</h1>
-        </div>
-        <p class="text-body-2 text-medium-emphasis mt-1 mb-0">
-          {{ t('sq_subtitle') }}
-        </p>
-      </div>
-      <div class="d-flex flex-wrap ga-2">
+    <ModuleHero scene="service-quality" :title="t('sq_title')" :description="t('sq_subtitle')">
+      <template #actions>
         <v-btn
           v-if="authStore.canEdit('jobs')"
           variant="tonal"
@@ -54,8 +45,8 @@
         <v-btn color="primary" prepend-icon="mdi-refresh" :loading="loading" @click="loadReport(true, reportScope)">
           {{ t('sq_refresh') }}
         </v-btn>
-      </div>
-    </div>
+      </template>
+    </ModuleHero>
 
     <v-card class="dashboard-filter-card mb-4" variant="outlined">
       <v-card-text>
@@ -641,6 +632,7 @@ import {
   type ServiceQualityStatus,
 } from '../utils/service-quality'
 import type { LabelSource } from '../utils/meta-labels'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 interface Policy {
   timezone: string

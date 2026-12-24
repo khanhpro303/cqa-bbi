@@ -1,8 +1,11 @@
 <template>
   <div>
-    <h1 class="text-h5 font-weight-bold mb-4">{{ $t('nav_messages') }}
-      <span v-if="conversationStore.total" class="text-body-2 text-grey font-weight-regular ml-2">({{ conversationStore.total }})</span>
-    </h1>
+    <!-- On a phone an open conversation has the screen to itself. -->
+    <ModuleHero v-show="mdAndUp || !selectedConvId" scene="messages" :title="$t('nav_messages')">
+      <template #beside>
+        <span v-if="conversationStore.total" class="text-body-2 text-grey">({{ conversationStore.total }})</span>
+      </template>
+    </ModuleHero>
 
     <v-row>
       <!-- Conversation List -->
@@ -677,6 +680,7 @@ import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 import MobileFilters from '../components/MobileFilters.vue'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -1428,7 +1432,7 @@ onMounted(async () => {
   --bubble-join: 6px;
   display: flex;
   flex-direction: column;
-  block-size: clamp(300px, calc(100dvh - 162px), 760px);
+  block-size: clamp(300px, calc(100dvh - 98px), 760px);
 }
 .messages-detail-column--beside-list .messages-detail-card {
   /* Only the list sets the shared row height. The transcript scrolls inside it. */

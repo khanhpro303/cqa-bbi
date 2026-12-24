@@ -21,7 +21,7 @@ async function mountPage(url = '/t1/settings?tab=ai&source=crm#top') {
   const wrapper = mount({
     components: { SectionPage },
     data: () => ({ groups }),
-    template: '<SectionPage title="Cài đặt" description="Mô tả" :groups="groups" :active="$route.query.tab" param="tab"><p>Nội dung</p></SectionPage>',
+    template: '<SectionPage scene="settings" title="Cài đặt" description="Mô tả" :groups="groups" :active="$route.query.tab" param="tab"><p>Nội dung</p></SectionPage>',
   }, {
     global: {
       plugins: [router],
