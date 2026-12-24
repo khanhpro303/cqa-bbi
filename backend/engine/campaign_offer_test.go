@@ -152,6 +152,9 @@ func TestCampaignOfferStopsWhenDeletedMySQL(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			connectCampaignOfferTestDatabase(t)
+			if err := db.DB.AutoMigrate(&models.ChatCustomerProfile{}, &models.AIUsageLog{}); err != nil {
+				t.Fatal(err)
+			}
 			tenant := models.Tenant{ID: uuid.NewString(), Slug: uuid.NewString(), Name: "Offer fixture", Settings: `{}`}
 			channel := models.Channel{ID: uuid.NewString(), TenantID: tenant.ID, ChannelType: "zalo_oa", Name: "OA fixture", Metadata: `{}`, CredentialsEncrypted: []byte{}}
 			group := models.CRMGroup{ID: uuid.NewString(), TenantID: tenant.ID, ChannelID: channel.ID, Name: "Đại lý", ZaloGroupID: "fixture-gmf"}
