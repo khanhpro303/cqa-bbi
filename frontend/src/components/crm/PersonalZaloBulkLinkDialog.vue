@@ -171,7 +171,7 @@
           </tbody>
         </v-table>
         <p v-if="limited" class="text-caption text-medium-emphasis mt-2">
-          Hiển thị tối đa 300 nhóm mỗi loại. Gắn xong đợt này rồi mở lại để xem các nhóm còn lại.
+          Hiển thị tối đa 300 nhóm. Gắn xong đợt này rồi mở lại để xem các nhóm còn lại.
         </p>
       </v-card-text>
 

@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"gorm.io/gorm"
@@ -25,7 +27,9 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 		&models.CRMGroupCustomer{}, &models.CRMGroupZaloMember{}, &models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.PersonalZaloIdentityLink{},
 		&models.PersonalZaloInternbotRoster{}, &models.PersonalZaloRosterState{}, &models.PersonalZaloThreadApproval{},
 		&models.Conversation{}, &models.ChatSession{}, &models.OrderCart{}, &models.OrderAction{}, &models.Campaign{}, &models.CampaignSegment{},
-		&models.Job{}, &models.CustomerCase{}, &models.ManagedInternalWork{}, &models.ActivityLog{}); err != nil {
+		&models.Job{}, &models.CustomerCase{}, &models.ManagedInternalWork{}, &models.InternalWorkReminderSchedule{},
+		&models.CampaignFollowUpDelivery{}, &models.DropshipShipment{}, &models.CloudifyOrderConfirmation{}, &models.CRMGroupOwner{},
+		&models.ERPEndpoint{}, &models.ERPGroupRateLimit{}, &models.ActivityLog{}); err != nil {
 		t.Fatal(err)
 	}
 	const tenant = "two-bots"
@@ -59,6 +63,7 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 	router.POST("/groups/:id/restore", RestoreCRMGroup)
 	router.GET("/groups/:id/bot-change", PreviewCRMGroupBotChange)
 	router.PUT("/groups/:id/bot", ChangeCRMGroupBot(&config.Config{}))
+	router.DELETE("/groups/:id", DeleteCRMGroup)
 	request := func(method, path, body string, want int, into any) {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -175,20 +180,71 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 		&models.CampaignSegment{ID: "segment", CampaignID: "campaign", GroupID: group.ID},
 		&models.Job{ID: "job", TenantID: tenant, Name: "Gửi đối soát", JobType: "reconciliation_send", InputChannelIDs: "[]", Outputs: "[]", IsActive: true,
 			RulesConfig: fmt.Sprintf(`{"recipients":[{"group_id":%q}]}`, group.ID)},
-		&models.CustomerCase{ID: "work", TenantID: tenant, Status: "open", Images: "[]"},
-		&models.ManagedInternalWork{CaseID: "work", TenantID: tenant, BatchID: "batch", CreatorUserID: "user-an", DeliveryGroupID: group.ID})
+		&models.Campaign{ID: "follow-up", TenantID: tenant, Name: "Hỏi thăm sau giao", ChannelID: "bot-a", Status: "active"},
+		&models.CampaignFollowUpDelivery{ID: "waiting", TenantID: tenant, CampaignID: "follow-up", EventID: "event", Trigger: "delivered", OrderCode: "DH1",
+			CustomerMA: "S001", GroupID: group.ID, ChannelID: "bot-a", ZaloGroupID: "9001", DueAt: time.Now(), Status: "pending"})
+	// Two works were posted in the group. Only the first is reminded there.
+	private := &models.ManagedWorkDeliveryTarget{ChannelID: "bot-a", RecipientID: "201"}
+	for id, target := range map[string]*models.ManagedWorkDeliveryTarget{"work": nil, "work-private": private} {
+		create(&models.CustomerCase{ID: id, TenantID: tenant, Status: "open", Images: "[]"},
+			&models.ManagedInternalWork{CaseID: id, TenantID: tenant, BatchID: "batch", CreatorUserID: "user-an", DeliveryGroupID: group.ID, ReminderTarget: target},
+			&models.InternalWorkReminderSchedule{ID: id, TenantID: tenant, CaseID: id, Kind: "due", IsActive: true})
+	}
+	// What has to reach the group, or be found in it, after the change.
+	delivered := time.Now().Add(-time.Hour)
+	complaint := func(id, channelID, groupID, status string) *models.CustomerCase {
+		return &models.CustomerCase{ID: id, TenantID: tenant, CaseKind: "complaint", ChannelID: channelID, SubjectType: "group", SubjectID: groupID,
+			ZaloGroupID: groupID, CustomerCode: "S001", Status: status, Images: "[]"}
+	}
+	order := func(id string, confirmedAt *time.Time) *models.CloudifyOrderConfirmation {
+		return &models.CloudifyOrderConfirmation{ID: id, TenantID: tenant, EventID: id, GroupID: group.ID, ChannelID: "bot-a", ZaloGroupID: "9001",
+			DeliveredAt: &delivered, ConfirmedAt: confirmedAt}
+	}
+	create(&models.DropshipShipment{ID: "parcel", TenantID: tenant, CRMGroupID: group.ID, ChannelID: "bot-a", ZaloGroupID: "9001", CustomerCode: "S001"},
+		order("order-waiting", nil), order("order-confirmed", &delivered),
+		complaint("complaint", "bot-a", "9001", "open"), complaint("complaint-closed", "bot-a", "9001", "resolved"), complaint("other-group", "bot-a", "9002", "open"))
+	places := func(model any) map[string]string {
+		t.Helper()
+		var rows []struct{ ID, ChannelID, ZaloGroupID string }
+		if err := database.Model(model).Where("zalo_group_id <> ''").Find(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		found := map[string]string{}
+		for _, row := range rows {
+			found[row.ID] = row.ChannelID + "/" + row.ZaloGroupID
+		}
+		return found
+	}
 	var preview struct {
 		UnknownStaff []string `json:"unknown_staff"`
 		Campaigns    []string `json:"campaigns"`
 		Jobs         []string `json:"jobs"`
 		OpenOrders   int      `json:"open_orders"`
 		OpenWorks    int      `json:"open_works"`
+		Unconfirmed  bool     `json:"unconfirmed"`
 	}
+	// A posts work in the group as an internal one; B's settings do not name it.
+	settings := func(channelID, metadata string) {
+		t.Helper()
+		if err := database.Model(&models.Channel{}).Where("id = ?", channelID).Update("metadata", metadata).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	settings("bot-a", `{"chatbot_mode":"chatbot","personal_zalo_group_reply_enabled":true,"personal_zalo_alert_confirmed_groups":["9001"]}`)
 	request(http.MethodGet, "/groups/"+group.ID+"/bot-change?channel_id=bot-b", "", http.StatusOK, &preview)
-	if !slices.Equal(preview.UnknownStaff, []string{"Bình"}) || !slices.Equal(preview.Campaigns, []string{"Chào hàng tháng 1"}) ||
-		!slices.Equal(preview.Jobs, []string{"Gửi đối soát"}) || preview.OpenOrders != 1 || preview.OpenWorks != 1 {
+	if !slices.Equal(preview.UnknownStaff, []string{"Bình"}) || !slices.Equal(preview.Campaigns, []string{"Chào hàng tháng 1", "Hỏi thăm sau giao"}) ||
+		!slices.Equal(preview.Jobs, []string{"Gửi đối soát"}) || preview.OpenOrders != 1 || preview.OpenWorks != 1 || !preview.Unconfirmed {
 		t.Fatalf("preview: %+v", preview)
 	}
+	settings("bot-a", chatbot)
+	request(http.MethodGet, "/groups/"+group.ID+"/bot-change?channel_id=bot-b", "", http.StatusOK, &preview)
+	if preview.Unconfirmed {
+		t.Fatal("A never named the group as internal, so B does not have to")
+	}
+	// A group that gets staff alerts keeps its bot. The preview already says so.
+	settings("bot-c", fmt.Sprintf(`{"chatbot_mode":"chatbot","handover_alert_group_id":%q}`, group.ID))
+	request(http.MethodGet, "/groups/"+group.ID+"/bot-change?channel_id=bot-b", "", http.StatusConflict, nil)
+	settings("bot-c", chatbot)
 
 	// B takes over, under its own number for the group.
 	change := func(channelID string, want int) {
@@ -219,6 +275,20 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 	if hears(a, "9001", "777", "") || !hears(b, "8001", "666", "") || hears(b, "8001", "444", "bot-a") {
 		t.Fatal("after the change only B serves the customer, and not A")
 	}
+	if got := places(&models.DropshipShipment{}); !maps.Equal(got, map[string]string{"parcel": "bot-b/8001"}) {
+		t.Fatalf("the parcel's notices do not follow the group: %v", got)
+	}
+	if got := places(&models.CloudifyOrderConfirmation{}); !maps.Equal(got, map[string]string{"order-waiting": "bot-b/8001", "order-confirmed": "bot-a/9001"}) {
+		t.Fatalf("the notice that waits for a yes does not follow the group: %v", got)
+	}
+	if got := places(&models.CustomerCase{}); !maps.Equal(got, map[string]string{
+		"complaint": "bot-b/8001", "complaint-closed": "bot-a/9001", "other-group": "bot-a/9002"}) {
+		t.Fatalf("the open complaint does not follow the group: %v", got)
+	}
+	if found, err := customercases.Candidates(t.Context(), tenant, "group", "8001", "S001", time.Hour); err != nil ||
+		!slices.ContainsFunc(found, func(item models.CustomerCase) bool { return item.ID == "complaint" }) {
+		t.Fatalf("a new report to B would open a second case: %+v (%v)", found, err)
+	}
 
 	// A row from before global IDs were known: both bots answer. It shows.
 	create(&models.CRMGroup{ID: "old-duplicate", TenantID: tenant, ChannelID: "bot-a", ZaloGroupID: "9001", Name: "Minh cũ", CustomerCode: "S001"})
@@ -241,5 +311,29 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 	if i := slices.IndexFunc(bots[group.ID].Bots, func(bot personalZaloGroupBot) bool { return bot.ChannelID == "bot-b" }); i < 0 || bots[group.ID].Bots[i].Status != personalZaloGroupLeft {
 		t.Fatalf("B left: %+v", bots[group.ID])
 	}
+	// Nothing silences A because of the archived CRM group that had its number.
 	change("bot-a", http.StatusOK)
+	answers := func(channel models.Channel, groupID, senderID string) bool {
+		t.Helper()
+		blocked, err := personalZaloGroupBlocked(t.Context(), tenant, groupID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return !blocked && hears(channel, groupID, senderID, "")
+	}
+	if !answers(a, "9001", "777") || answers(b, "8001", "666") {
+		t.Fatal("after the group went back only A answers")
+	}
+	var archived models.CRMGroup
+	if err := database.Unscoped().Take(&archived, "id = ?", "old-duplicate").Error; err != nil || !archived.ArchivedAt.Valid ||
+		archived.ChannelID != "bot-b" || archived.ZaloGroupID != "8001" {
+		t.Fatalf("the archived CRM group must take B's place: %+v (%v)", archived, err)
+	}
+	// Deleting it for good does not touch what the live group has open.
+	create(&models.OrderCart{ID: "new-cart", TenantID: tenant, ChannelID: "bot-a", ZaloGroupID: "9001", Status: "open", OpenKey: &openKey, ExpiresAt: time.Now().Add(time.Hour)})
+	request(http.MethodDelete, "/groups/old-duplicate", "", http.StatusOK, nil)
+	var kept models.OrderCart
+	if err := database.Take(&kept, "id = ?", "new-cart").Error; err != nil || kept.Status != "open" {
+		t.Fatalf("cart of the live group: %+v (%v)", kept, err)
+	}
 }

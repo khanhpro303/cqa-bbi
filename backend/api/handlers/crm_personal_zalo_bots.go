@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -11,8 +12,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/realtime"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -65,11 +68,16 @@ func ListPersonalZaloCRMGroupBots(c *gin.Context) {
 	c.JSON(http.StatusOK, out)
 }
 
+var unfinishedCases = []string{customercases.StatusOpen, customercases.StatusInProgress}
+
 // crmGroupBotChange is a hand-over that is possible now.
 type crmGroupBotChange struct {
 	group models.CRMGroup
 	from  string // name of the account in charge now
 	to    personalZaloGroupBot
+	// archived are archived CRM groups for the same real group that already
+	// have the new account's number for it.
+	archived []models.CRMGroup
 }
 
 // findCRMGroupBotChange checks that the group can be handed to channelID. In a
@@ -125,10 +133,15 @@ func findCRMGroupBotChange(tx *gorm.DB, tenantID, groupID, channelID string, loc
 		return change, err
 	}
 	for _, crm := range groups[at].crm {
-		if crm.ID != groupID && crm.ChannelID == channelID && !crm.ArchivedAt.Valid {
-			return change, &personalZaloLinkError{http.StatusConflict, "crm_group_already_linked",
-				fmt.Sprintf("%q đang phụ trách nhóm Zalo này trong nhóm CRM %q. Hãy lưu trữ một trong hai nhóm CRM.", bot.ChannelName, crm.Name)}
+		if crm.ID == groupID || crm.ChannelID != channelID && crm.ZaloGroupID != bot.ZaloGroupID {
+			continue
 		}
+		if !crm.ArchivedAt.Valid {
+			return change, &personalZaloLinkError{http.StatusConflict, "crm_group_already_linked",
+				fmt.Sprintf("Nhóm Zalo này đã gắn cho %q trong nhóm CRM %q. Hãy lưu trữ một trong hai nhóm CRM.", bot.ChannelName, crm.Name)}
+		}
+		crm.TenantID = tenantID
+		change.archived = append(change.archived, crm)
 	}
 	change.to = bot
 	return change, nil
@@ -187,10 +200,69 @@ func crmGroupStaffMoves(tx *gorm.DB, group models.CRMGroup, channelID string) ([
 	return moves, nil
 }
 
+// moveCRMGroupToBot puts a CRM group under another account's number for the
+// same real group, together with its staff and what still has to reach it.
+func moveCRMGroupToBot(tx *gorm.DB, group models.CRMGroup, channelID, zaloGroupID string) error {
+	moves, err := crmGroupStaffMoves(tx, group, channelID)
+	if err != nil {
+		return err
+	}
+	for _, move := range moves {
+		if !move.Assigned || move.NewID == "" || move.NewID == move.WhitelistID {
+			continue
+		}
+		if err := tx.Where("group_id = ? AND zalo_whitelist_id = ?", group.ID, move.WhitelistID).Delete(&models.CRMGroupEmployee{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
+			Create(&models.CRMGroupEmployee{GroupID: group.ID, ZaloWhitelistID: move.NewID}).Error; err != nil {
+			return err
+		}
+	}
+	// The member list has the old account's numbers for people.
+	if err := tx.Where("group_id = ?", group.ID).Delete(&models.CRMGroupZaloMember{}).Error; err != nil {
+		return err
+	}
+	// Parcel notices still to come, and order notices that wait for the
+	// customer's yes, name the account and its number for the group.
+	address := map[string]any{"channel_id": channelID, "zalo_group_id": zaloGroupID}
+	if err := tx.Model(&models.DropshipShipment{}).Where("tenant_id = ? AND crm_group_id = ?", group.TenantID, group.ID).
+		UpdateColumns(address).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&models.CloudifyOrderConfirmation{}).
+		Where("tenant_id = ? AND group_id = ? AND channel_id = ? AND delivered_at IS NOT NULL AND confirmed_at IS NULL", group.TenantID, group.ID, group.ChannelID).
+		UpdateColumns(address).Error; err != nil {
+		return err
+	}
+	return tx.Unscoped().Model(&models.CRMGroup{}).Where("id = ? AND tenant_id = ?", group.ID, group.TenantID).Updates(map[string]any{
+		"channel_id": channelID, "zalo_group_id": zaloGroupID, "management_roster_at": nil,
+	}).Error
+}
+
+// personalZaloGroupConfirmed tells whether the account's settings name the
+// group as an internal one, which notices and work posts in it need.
+func personalZaloGroupConfirmed(tx *gorm.DB, tenantID, channelID, zaloGroupID string) (bool, error) {
+	var channel models.Channel
+	if err := tx.Select("metadata").Where("id = ? AND tenant_id = ?", channelID, tenantID).Take(&channel).Error; err != nil {
+		return false, err
+	}
+	var settings map[string]any
+	if json.Unmarshal([]byte(channel.Metadata), &settings) != nil {
+		return false, nil // No valid settings, so nothing was confirmed.
+	}
+	groups, err := personalzaloalerts.ConfirmedGroups(settings[personalzaloalerts.ConfirmedGroupsKey])
+	return err == nil && slices.Contains(groups, zaloGroupID), nil
+}
+
 // PreviewCRMGroupBotChange tells what stops or needs a look when the group is
 // handed to another bot. Codes, members, chats and orders are kept.
 func PreviewCRMGroupBotChange(c *gin.Context) {
 	tenantID, groupID := middleware.GetTenantID(c), c.Param("id")
+	// Staff alerts reach the group through the bot in charge.
+	if refuseIfAlertTarget(c, tenantID, groupID) {
+		return
+	}
 	tx := db.DB.WithContext(c.Request.Context())
 	change, err := findCRMGroupBotChange(tx, tenantID, groupID, c.Query("channel_id"), false)
 	if err != nil {
@@ -198,11 +270,12 @@ func PreviewCRMGroupBotChange(c *gin.Context) {
 		return
 	}
 	preview := struct {
-		UnknownStaff []string `json:"unknown_staff"` // the new bot takes them for customers
+		UnknownStaff []string `json:"unknown_staff"` // the new bot does not know them as staff
 		Campaigns    []string `json:"campaigns"`     // send through the bot in charge now
 		Jobs         []string `json:"jobs"`          // the same
 		OpenOrders   int64    `json:"open_orders"`   // unfinished carts and confirmations, cancelled
 		OpenWorks    int64    `json:"open_works"`    // their reminders in the group stop
+		Unconfirmed  bool     `json:"unconfirmed"`   // the new bot's settings must name it as an internal group
 	}{UnknownStaff: []string{}, Campaigns: []string{}, Jobs: []string{}}
 
 	fail := func(err error) {
@@ -222,14 +295,17 @@ func PreviewCRMGroupBotChange(c *gin.Context) {
 	var carts, actions int64
 	for _, query := range []*gorm.DB{
 		tx.Model(&models.Campaign{}).Where("tenant_id = ? AND channel_id = ? AND status IN ?", tenantID, change.group.ChannelID, []string{"active", "paused"}).
-			Where("id IN (?)", tx.Model(&models.CampaignSegment{}).Select("campaign_id").Where("group_id = ?", groupID)).
+			Where("id IN (?) OR id IN (?)", tx.Model(&models.CampaignSegment{}).Select("campaign_id").Where("group_id = ?", groupID),
+				tx.Model(&models.CampaignFollowUpDelivery{}).Select("campaign_id").Where("tenant_id = ? AND group_id = ? AND status = ?", tenantID, groupID, "pending")).
 			Order("name").Pluck("name", &preview.Campaigns),
 		tx.Model(&models.Job{}).Where("tenant_id = ? AND is_active = ? AND CAST(rules_config AS CHAR) LIKE ?", tenantID, true, "%"+groupID+"%").
 			Order("name").Pluck("name", &preview.Jobs),
 		tx.Model(&models.OrderCart{}).Where("tenant_id = ? AND zalo_group_id = ? AND status = ?", tenantID, change.group.ZaloGroupID, "open").Count(&carts),
 		tx.Model(&models.OrderAction{}).Where("tenant_id = ? AND zalo_group_id = ? AND status = ?", tenantID, change.group.ZaloGroupID, "pending").Count(&actions),
-		tx.Model(&models.ManagedInternalWork{}).Where("tenant_id = ? AND delivery_group_id = ?", tenantID, groupID).
-			Where("case_id IN (?)", tx.Model(&models.CustomerCase{}).Select("id").Where("tenant_id = ? AND status IN ?", tenantID, []string{"open", "in_progress"})).
+		// A work with a reminder target of its own reminds the person privately.
+		tx.Model(&models.ManagedInternalWork{}).Where("tenant_id = ? AND delivery_group_id = ? AND COALESCE(reminder_target, '') IN ('', 'null')", tenantID, groupID).
+			Where("case_id IN (?)", tx.Model(&models.InternalWorkReminderSchedule{}).Select("case_id").Where("tenant_id = ? AND is_active = ?", tenantID, true)).
+			Where("case_id IN (?)", tx.Model(&models.CustomerCase{}).Select("id").Where("tenant_id = ? AND status IN ?", tenantID, unfinishedCases)).
 			Count(&preview.OpenWorks),
 	} {
 		if query.Error != nil {
@@ -238,6 +314,15 @@ func PreviewCRMGroupBotChange(c *gin.Context) {
 		}
 	}
 	preview.OpenOrders = carts + actions
+	confirmed, err := personalZaloGroupConfirmed(tx, tenantID, change.group.ChannelID, change.group.ZaloGroupID)
+	if err == nil && confirmed {
+		confirmed, err = personalZaloGroupConfirmed(tx, tenantID, change.to.ChannelID, change.to.ZaloGroupID)
+		preview.Unconfirmed = !confirmed
+	}
+	if err != nil {
+		fail(err)
+		return
+	}
 	c.JSON(http.StatusOK, preview)
 }
 
@@ -262,29 +347,23 @@ func ChangeCRMGroupBot(cfg *config.Config) gin.HandlerFunc {
 			if change, err = findCRMGroupBotChange(tx, tenantID, groupID, req.ChannelID, true); err != nil {
 				return err
 			}
-			moves, err := crmGroupStaffMoves(tx, change.group, req.ChannelID)
-			if err != nil {
-				return err
-			}
-			for _, move := range moves {
-				if !move.Assigned || move.NewID == "" || move.NewID == move.WhitelistID {
-					continue
-				}
-				if err := tx.Where("group_id = ? AND zalo_whitelist_id = ?", groupID, move.WhitelistID).Delete(&models.CRMGroupEmployee{}).Error; err != nil {
-					return err
-				}
-				if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
-					Create(&models.CRMGroupEmployee{GroupID: groupID, ZaloWhitelistID: move.NewID}).Error; err != nil {
+			// One account's number for a group belongs to one CRM group. An
+			// archived one that has the number takes the old account's place,
+			// or it would silence the new bot.
+			for _, archived := range change.archived {
+				if err := moveCRMGroupToBot(tx, archived, change.group.ChannelID, change.group.ZaloGroupID); err != nil {
 					return err
 				}
 			}
-			// The member list has the old account's numbers for people.
-			if err := tx.Where("group_id = ?", groupID).Delete(&models.CRMGroupZaloMember{}).Error; err != nil {
+			if err := moveCRMGroupToBot(tx, change.group, req.ChannelID, change.to.ZaloGroupID); err != nil {
 				return err
 			}
-			return tx.Model(&models.CRMGroup{}).Where("id = ? AND tenant_id = ?", groupID, tenantID).Updates(map[string]any{
-				"channel_id": req.ChannelID, "zalo_group_id": change.to.ZaloGroupID, "management_roster_at": nil,
-			}).Error
+			// Unfinished complaints and work from the group's chat stay with
+			// it, so the next report joins them instead of opening another.
+			return tx.Model(&models.CustomerCase{}).
+				Where("tenant_id = ? AND channel_id = ? AND subject_type = ? AND subject_id = ? AND status IN ?",
+					tenantID, change.group.ChannelID, "group", change.group.ZaloGroupID, unfinishedCases).
+				UpdateColumns(map[string]any{"channel_id": req.ChannelID, "subject_id": change.to.ZaloGroupID, "zalo_group_id": change.to.ZaloGroupID}).Error
 		})
 		if err != nil {
 			writePersonalZaloLinkError(c, err, "failed_to_change_group_bot")

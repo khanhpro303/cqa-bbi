@@ -2273,6 +2273,15 @@ const { groups: personalRosterGroups, loading: loadingPersonalRoster, failed: pe
   personalRosterRevision,
 )
 
+// A bot can be approved, or leave the group, while the link dialog is open.
+watch([linkGroups, personalRosterGroups], () => {
+  const listed = linkFromList.value ? personalRosterGroups.value : linkGroups.value
+  const fresh = listed.find(group => group.key === linkGroup.value?.key)
+  if (!fresh) return
+  linkGroup.value = fresh
+  if (!fresh.bots.some(bot => bot.channel_id === linkBot.value && bot.can_serve)) linkBot.value = onlyBot(fresh.bots)
+})
+
 // Who is in charge of each personal Zalo group, and which other bots are in it.
 const groupBots = ref<Record<string, GroupBots>>({})
 watch([tenantId, currentTab, personalMemberGroupKey, personalRosterRevision], async ([tenant, tab, key], previous, onCleanup) => {

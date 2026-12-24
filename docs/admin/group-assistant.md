@@ -63,7 +63,10 @@ im lặng.
 - **Đổi bot phụ trách.** Mở nhóm trong CRM và bấm **Đổi bot phụ trách**. Mã khách,
   thành viên đã gắn, lịch sử chat và đơn hàng được giữ. Trước khi đổi, CQA liệt kê
   những thứ sẽ dừng: chiến dịch gửi qua bot cũ, giỏ hàng và đơn đang chờ xác nhận,
-  lời nhắc việc trong nhóm, và nhân viên mà bot mới chưa nhận ra.
+  lời nhắc việc trong nhóm, và nhân viên mà bot mới chưa nhận ra. Khiếu nại và việc
+  đang mở, tin báo giao hàng và tin báo đơn đang chờ khách trả lời đi theo nhóm sang
+  bot mới. Với nhóm nội bộ, bot mới chỉ gửi được việc và cảnh báo sau khi nhóm được
+  chọn và xác nhận trong Kênh chat của bot đó.
 - **Cảnh báo.** Nếu một nhóm Zalo từng được gắn cho hai bot, phần Nhóm CRM hiện cảnh
   báo để chọn bot muốn giữ. CQA cũng báo khi bot phụ trách đã rời nhóm, chưa được
   duyệt hoặc đang tắt kênh.

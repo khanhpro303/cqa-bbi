@@ -21,6 +21,7 @@ interface Preview {
   jobs: string[]
   open_orders: number
   open_works: number
+  unconfirmed: boolean
 }
 
 const { t } = useI18n()
@@ -38,6 +39,7 @@ const effects = computed(() => {
   const to = nameOf(chosen.value)
   return [
     found.unknown_staff.length && t('crm_bot_change_staff', { bot: to, names: found.unknown_staff.join(', ') }),
+    found.unconfirmed && t('crm_bot_change_unconfirmed', { bot: to }),
     found.campaigns.length && t('crm_bot_change_campaigns', { bot: from, names: found.campaigns.join(', ') }),
     found.jobs.length && t('crm_bot_change_jobs', { names: found.jobs.join(', ') }),
     found.open_orders && t('crm_bot_change_orders', { count: found.open_orders }),

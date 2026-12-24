@@ -333,6 +333,21 @@ it('links a synced personal Zalo group with the existing CRM customer code selec
   await wrapper.get('[data-testid="crm-bot-b"]').setValue()
   expect(wrapper.get('[data-testid="crm-bot-result"]').text())
     .toContain('Bot B sẽ trả lời nhóm này. Bot A vẫn ở trong nhóm nhưng im lặng.')
+
+  // The list is read again while the dialog is open, and B has left the group.
+  const search = async (text: string, bots: typeof source.bots) => {
+    source.bots = bots
+    const reads = vi.mocked(api.get).mock.calls.length
+    pickGroup.vm.$emit('update:search', text)
+    await vi.waitFor(() => expect(vi.mocked(api.get).mock.calls.length).toBeGreaterThan(reads))
+    await flushPromises()
+  }
+  const both = source.bots
+  await search('S084', [both[0]!, { ...both[1]!, status: 'left', can_serve: false }])
+  expect((wrapper.get('[data-testid="crm-bot-b"]').element as HTMLInputElement).disabled).toBe(true)
+  expect(wrapper.get('[data-testid="crm-bot-result"]').text()).toContain('Bot A sẽ trả lời nhóm này.')
+  await search('S08', both)
+  await wrapper.get('[data-testid="crm-bot-b"]').setValue()
   await save.trigger('click')
   await flushPromises()
   expect(api.post).toHaveBeenCalledWith('/tenants/tenant/crm/groups', {

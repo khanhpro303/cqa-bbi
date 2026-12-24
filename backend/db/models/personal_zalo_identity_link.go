@@ -2,8 +2,6 @@ package models
 
 import "time"
 
-// PersonalZaloIdentityLink binds one personal-Zalo peer to a CRM identity.
-// Invites store only a digest. A successful match consumes it and sets SenderID.
 // PersonalZaloSiblingIdentity is the Kind of a link that says a sender this
 // account sees is another account of the same workspace: TargetID is that
 // account's channel. Zalo gives every account its own number for the same
@@ -11,6 +9,8 @@ import "time"
 // channel. Nobody confirms such a link, and it grants nothing.
 const PersonalZaloSiblingIdentity = "bot"
 
+// PersonalZaloIdentityLink binds one personal-Zalo peer to a CRM identity.
+// Invites store only a digest. A successful match consumes it and sets SenderID.
 type PersonalZaloIdentityLink struct {
 	ID                string     `gorm:"type:char(36);primaryKey" json:"id"`
 	TenantID          string     `gorm:"type:char(36);not null;uniqueIndex:ux_pz_identity_target,priority:1;uniqueIndex:ux_pz_identity_sender,priority:1" json:"-"`

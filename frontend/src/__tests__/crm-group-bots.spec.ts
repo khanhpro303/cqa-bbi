@@ -69,7 +69,7 @@ describe('Bot in charge of a personal Zalo group', () => {
   })
 
   it('shows what stops before handing the group over', async () => {
-    api.get.mockResolvedValue({ data: { unknown_staff: ['An'], campaigns: ['Chào hàng'], jobs: [], open_orders: 2, open_works: 0 } })
+    api.get.mockResolvedValue({ data: { unknown_staff: ['An'], campaigns: ['Chào hàng'], jobs: [], open_orders: 2, open_works: 0, unconfirmed: true } })
     const wrapper = mount(GroupBotChangeDialog, {
       props: { modelValue: true, tenantId: 't1', bots: [bot('a'), bot('b')], group: { id: 'g1', name: 'Đại lý Minh', channel_id: 'a', channel: { name: 'Bot A' } } },
       global,
@@ -81,7 +81,8 @@ describe('Bot in charge of a personal Zalo group', () => {
     expect((wrapper.get('[data-testid="crm-bot-a"]').element as HTMLInputElement).disabled).toBe(true)
     expect(wrapper.text()).toContain('Đang phụ trách')
     expect(wrapper.get('[data-testid="crm-bot-change-effects"]').findAll('li').map(item => item.text())).toEqual([
-      'Bot B chưa biết An là nhân viên và sẽ coi họ là khách. Hãy liên kết họ trong Kênh chat của Bot B.',
+      'Bot B chưa nhận ra nhân viên: An. Hãy liên kết họ trong Kênh chat của Bot B.',
+      'Bot B chưa được xác nhận đây là nhóm chỉ có nhân viên, nên chưa gửi được việc và cảnh báo nội bộ vào nhóm. Hãy chọn và xác nhận nhóm này trong Kênh chat của Bot B.',
       'Chiến dịch gửi qua Bot A sẽ ngừng gửi vào nhóm này: Chào hàng.',
       '2 giỏ hàng hoặc đơn đang chờ khách xác nhận sẽ bị huỷ.',
     ])
