@@ -1,4 +1,4 @@
-const internalWorkReturnKey = 'cqa_internal_work_return'
+const returnKey = 'cqa_internal_work_return'
 const uuidPathPart = '[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
 const internalWorkPath = new RegExp(`^/[^/?#]{1,128}/chat-memory\\?(?:[^#]*&)?tab=internal-work(?:&[^#]*)?$`, 'i')
 const uuid = new RegExp(`^${uuidPathPart}$`, 'i')
@@ -22,13 +22,21 @@ export function internalWorkReturnTarget(fullPath: string): string {
   }
 }
 
-export function rememberInternalWorkReturnTarget(fullPath: string) {
-  const target = internalWorkReturnTarget(fullPath)
-  if (target) sessionStorage.setItem(internalWorkReturnKey, target)
+// What the bot links staff to on "Trợ lý của tôi": a Zalo account to confirm, or a task.
+const myAssistantsLink = new RegExp(`^/[a-z0-9](?:[a-z0-9-]*[a-z0-9])/my-assistants\\?(?:zalo|task)=${uuidPathPart}$`, 'i')
+
+// The links staff open from a message, kept over the sign-in.
+function returnTarget(fullPath: string): string {
+  return myAssistantsLink.test(fullPath) ? fullPath : internalWorkReturnTarget(fullPath)
 }
 
-export function takeInternalWorkReturnTarget(): string {
-  const stored = sessionStorage.getItem(internalWorkReturnKey) || ''
-  sessionStorage.removeItem(internalWorkReturnKey)
-  return internalWorkReturnTarget(stored)
+export function rememberReturnTarget(fullPath: string) {
+  const target = returnTarget(fullPath)
+  if (target) sessionStorage.setItem(returnKey, target)
+}
+
+export function takeReturnTarget(): string {
+  const stored = sessionStorage.getItem(returnKey) || ''
+  sessionStorage.removeItem(returnKey)
+  return returnTarget(stored)
 }

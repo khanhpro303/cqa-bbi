@@ -76,19 +76,19 @@ func sendAgentTaskNotice(ctx context.Context, cfg *config.Config, store agenttas
 	if limits.PersonalNoticesOff {
 		return store.CloseNotice(ctx, t, false, "")
 	}
-	grant, err := agents.OwnAssistants(ctx, t.TenantID, t.OwnerUserID, t.ID)
-	if err != nil {
-		return err
-	}
-	if grant == nil {
-		return store.CloseNotice(ctx, t, false, "Không nhắn Zalo: người giao không còn quyền dùng trợ lý riêng.")
-	}
 	channel, recipient, err := agentTaskNoticeChat(ctx, t)
 	if errors.Is(err, casework.ErrManagedRecipient) || errors.Is(err, casework.ErrManagedForbidden) {
 		return store.CloseNotice(ctx, t, false, "Không nhắn Zalo: kênh đã giao việc không còn nhắn riêng được cho người giao.")
 	}
 	if err != nil {
 		return err
+	}
+	grant, err := agents.OwnAssistants(ctx, agents.PersonalChat{TenantID: t.TenantID, ChannelID: channel.ID, SenderID: recipient, UserID: t.OwnerUserID}, t.ID)
+	if err != nil {
+		return err
+	}
+	if grant == nil {
+		return store.CloseNotice(ctx, t, false, "Không nhắn Zalo: người giao không còn quyền dùng trợ lý riêng.")
 	}
 	// An "ok" to the notice would confirm the order draft of this chat, or
 	// answer the sales question the person has: those come first.

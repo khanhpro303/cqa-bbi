@@ -3843,10 +3843,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		// Handover and work classification may have waited on another model.
 		// Recheck that this chat still gets the answer before storing or sending
-		// it: AI Agents on and, in a group, the sender and the ERP data used.
+		// it: AI Agents on and, in a group, the sender and the ERP data used;
+		// in a 1:1 chat that runs personal assistants, whose they are.
 		sendRecheck := func(ctx context.Context) (bool, error) {
 			if groupEvent {
 				return currentOAGroupReplyAllowed(ctx, *matchedChannel, groupAccess, &permCtx)
+			}
+			if ok, err := zaloOAAssistantsStill(ctx, *matchedChannel, payload.Sender.ID, permCtx.Assistants); err != nil || !ok {
+				return false, err
 			}
 			return agents.Enabled(ctx, matchedChannel.TenantID)
 		}

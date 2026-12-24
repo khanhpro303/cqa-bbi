@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
-  internalWorkReturnTarget, rememberInternalWorkReturnTarget, takeInternalWorkReturnTarget,
+  internalWorkReturnTarget, rememberReturnTarget, takeReturnTarget,
 } from '../utils/internal-work-return'
 
 const caseId = '1dd97edf-faba-4de2-bf51-9d2673d68602'
@@ -15,9 +15,21 @@ describe('internal work login return', () => {
 
   it('keeps one validated internal-work deep link until sign-in completes', () => {
     expect(internalWorkReturnTarget(target)).toBe(target)
-    rememberInternalWorkReturnTarget(target)
-    expect(takeInternalWorkReturnTarget()).toBe(target)
-    expect(takeInternalWorkReturnTarget()).toBe('')
+    rememberReturnTarget(target)
+    expect(takeReturnTarget()).toBe(target)
+    expect(takeReturnTarget()).toBe('')
+  })
+
+  it('keeps the links of the bot to a person\'s assistants', () => {
+    for (const link of [`/bbi/my-assistants?zalo=${caseId}`, `/${tenantId}/my-assistants?task=${caseId}`]) {
+      rememberReturnTarget(link)
+      expect(takeReturnTarget()).toBe(link)
+    }
+    for (const link of ['/bbi/my-assistants', '/bbi/my-assistants?zalo=1', `//evil.example/my-assistants?zalo=${caseId}`,
+      `/bbi/my-assistants?zalo=${caseId}&next=//evil.example`, `/bbi/settings?zalo=${caseId}`]) {
+      rememberReturnTarget(link)
+      expect(takeReturnTarget()).toBe('')
+    }
   })
 
   it('rejects unrelated and malformed return routes', () => {

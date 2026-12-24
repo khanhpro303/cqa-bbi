@@ -21,17 +21,35 @@ func personalZaloAssistants(ctx context.Context, req personalZaloChatbotRequest,
 	if identity.AgentType != agents.TierPrivate || req.ThreadType != personalZaloThreadUser || req.SenderID != req.ThreadID {
 		return nil
 	}
-	channel := models.Channel{ID: req.ChannelID, TenantID: req.TenantID, ChannelType: "personal_zalo_import", ExternalID: req.AccountExternalID}
-	userID, err := dongNghiepStaffUser(db.DB.WithContext(ctx), channel, req.SenderID, false)
+	userID, err := personalZaloAssistantsUser(ctx, req)
 	if err != nil {
 		log.Printf("[my-assistants] channel %s: verify the sender: %v", req.ChannelID, err)
 		return nil
 	}
-	grant, err := agents.OwnAssistants(ctx, req.TenantID, userID, dongNghiepTurnID(req))
+	grant, err := agents.OwnAssistants(ctx, agents.PersonalChat{TenantID: req.TenantID, ChannelID: req.ChannelID, SenderID: req.SenderID, UserID: userID}, dongNghiepTurnID(req))
 	if err != nil {
 		log.Printf("[my-assistants] channel %s: read the sender's rights: %v", req.ChannelID, err)
 	}
 	return grant
+}
+
+// personalZaloAssistantsUser is the member the sender of a 1:1 message is now.
+func personalZaloAssistantsUser(ctx context.Context, req personalZaloChatbotRequest) (string, error) {
+	channel := models.Channel{ID: req.ChannelID, TenantID: req.TenantID, ChannelType: "personal_zalo_import", ExternalID: req.AccountExternalID}
+	return dongNghiepStaffUser(db.DB.WithContext(ctx), channel, req.SenderID, false)
+}
+
+// personalZaloAssistantsStill reports whether a reply made under grant may
+// still go to the sender (agents.PersonalChat.StillGranted).
+func personalZaloAssistantsStill(ctx context.Context, req personalZaloChatbotRequest, grant *engine.AssistantsGrant) (bool, error) {
+	if grant == nil {
+		return true, nil
+	}
+	userID, err := personalZaloAssistantsUser(ctx, req)
+	if err != nil {
+		return false, err
+	}
+	return agents.PersonalChat{TenantID: req.TenantID, ChannelID: req.ChannelID, SenderID: req.SenderID, UserID: userID}.StillGranted(ctx, grant)
 }
 
 // personalZaloSenderRule is what the 1:1 classifier reads about a sender who

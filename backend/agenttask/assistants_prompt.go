@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
@@ -46,18 +48,20 @@ func assistantsBlock(ctx context.Context, tenantID string, grant *engine.Assista
 	if grant == nil {
 		return ""
 	}
+	if !grant.Confirmed {
+		return strings.TrimSpace(engine.TaskPromptText(tenantID, promptKey)) + "\n<tro_ly_rieng>\n(Zalo này chưa được xác nhận)\n</tro_ly_rieng>"
+	}
 	own, err := agents.ListAgentsOf(ctx, tenantID, grant.UserID)
 	if err != nil {
 		log.Printf("[my-assistants] prompt: list assistants: %v", err)
 		return ""
 	}
-	store := Store{DB: db.DB}
-	waiting, err := store.Waiting(ctx, tenantID, Scope{OwnerUserID: grant.UserID})
+	waiting, err := waitingFor(ctx, tenantID, grant.UserID)
 	if err != nil {
 		log.Printf("[my-assistants] prompt: list waiting work: %v", err)
 		return ""
 	}
-	reported, err := store.reported(ctx, tenantID, grant.UserID, reportedFor, promptMaxReported)
+	reported, err := (Store{DB: db.DB}).reported(ctx, tenantID, grant.UserID, reportedFor, promptMaxReported)
 	if err != nil {
 		log.Printf("[my-assistants] prompt: list reported work: %v", err)
 		return ""
@@ -112,6 +116,22 @@ func assistantsBlock(ctx context.Context, tenantID string, grant *engine.Assista
 	}
 	b.WriteString("\n</viec_cho_tra_loi>")
 	return b.String()
+}
+
+// waitingFor lists what the assistants of userID wait for from them, but for
+// what they may no longer read: they cannot answer that either.
+func waitingFor(ctx context.Context, tenantID, userID string) ([]models.AgentTask, error) {
+	store := Store{DB: db.DB}
+	waiting, err := store.Waiting(ctx, tenantID, Scope{OwnerUserID: userID})
+	if err != nil || len(waiting) == 0 {
+		return nil, err
+	}
+	may, err := agents.MemberRights(ctx, tenantID, userID)
+	if err != nil {
+		return nil, err
+	}
+	hidden, err := store.DataHidden(ctx, tenantID, waiting, may)
+	return slices.DeleteFunc(waiting, func(t models.AgentTask) bool { return hidden[t.RootID] }), err
 }
 
 // waitsFor names what a question needs, for the prompt.

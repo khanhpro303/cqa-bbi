@@ -152,16 +152,16 @@ func (s Store) reported(ctx context.Context, tenantID, userID string, while time
 	return tasks, err
 }
 
-// MyAssistantsLink opens the person's assistants on the app, or one of their
-// tasks; "" while the app's address is not set.
-func MyAssistantsLink(tenantID, taskID string) string {
+// MyAssistantsLink opens the person's assistants on the app, at what query
+// names when value is set; "" while the app's address is not set.
+func MyAssistantsLink(tenantID, query, value string) string {
 	base := strings.TrimRight(strings.TrimSpace(notifications.ConfiguredAppBaseURL(tenantID)), "/")
 	if base == "" {
 		return ""
 	}
 	link := base + "/" + tenantpath.For(tenantID) + "/my-assistants"
-	if taskID != "" {
-		link += "?task=" + url.QueryEscape(taskID)
+	if value != "" {
+		link += "?" + query + "=" + url.QueryEscape(value)
 	}
 	return link
 }
@@ -191,7 +191,7 @@ func (s Store) NoticeText(ctx context.Context, t models.AgentTask) (string, erro
 	} else {
 		log.Printf("[my-assistants] notice of task %s: read its assistant: %v", t.ID, err)
 	}
-	link := MyAssistantsLink(t.TenantID, t.RootID)
+	link := MyAssistantsLink(t.TenantID, "task", t.RootID)
 	vars := map[string]string{"tro_ly": name, "viec": root.Title, "lien_ket": link}
 	var template string
 	var show map[string]bool

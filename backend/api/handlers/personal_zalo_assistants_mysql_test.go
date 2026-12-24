@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agents/agentstest"
 	"github.com/vietbui/chat-quality-agent/ai"
@@ -35,7 +36,8 @@ func personalZaloStaffChat(t *testing.T, f chatFixture) (models.Channel, func(se
 			t.Fatal(err)
 		}
 	}
-	t.Cleanup(func() { db.DB.Where("tenant_id = ?", f.tenant).Delete(&models.ZaloWhitelist{}) })
+	f.confirm(t, channel.ID, "99111", "user-1")
+	f.confirm(t, channel.ID, "99112", "user-2")
 	return channel, func(sender string) personalZaloChatbotRequest {
 		return personalZaloChatbotRequest{SchemaVersion: personalZaloDirectProtocol, TenantID: f.tenant, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
 			ThreadType: personalZaloThreadUser, ThreadID: sender, SenderID: sender, RequestID: pkg.NewUUID(), MessageID: pkg.NewUUID(), Text: "ok em", SentAt: time.Now()}
@@ -180,5 +182,49 @@ func TestPersonalZaloAssistantsInClassifierMySQL(t *testing.T) {
 	rule, ok := strings.CutPrefix(with, without)
 	if !ok || !strings.Contains(rule, engine.TaskPromptText(f.tenant, engine.PromptMyAssistantsIntent)) || !strings.Contains(rule, "- Thư ký") {
 		t.Errorf("the classifier reads %q beside its prompt", rule)
+	}
+}
+
+// A reply waits its turn at the gateway: one that tells of the assistants goes
+// out only while the account is still the person who confirmed it. Chatbot and
+// Internbot replies to staff pass the same check.
+func TestPersonalZaloAssistantsReplyRecheckMySQL(t *testing.T) {
+	f := newChatFixture(t)
+	channel, message := personalZaloStaffChat(t, f)
+	req := message("99112")
+	const reply = "Trợ lý Số liệu báo: 12 đơn."
+	send := func(grant *engine.AssistantsGrant) int {
+		t.Helper()
+		written := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(written)
+		writePersonalZaloDirectReply(c, f.cfg.EncryptionKey, req, gin.H{"reply": reply}, personalZaloERPIdentity{}, personalZaloDirectGrant{assistantsGrant: grant})
+		var out struct {
+			Token string `json:"delivery_token"`
+		}
+		if err := json.Unmarshal(written.Body.Bytes(), &out); err != nil || out.Token == "" {
+			t.Fatalf("reply = %s, %v", written.Body, err)
+		}
+		check := req
+		check.DeliveryToken, check.DeliveryPart, check.DeliveryDigest = out.Token, "text", personalZaloIdentityDigest(reply)
+		checked := httptest.NewRecorder()
+		c, _ = gin.CreateTestContext(checked)
+		checkPersonalZaloDelivery(c, t.Context(), f.cfg.EncryptionKey, channel, check, nil)
+		return c.Writer.Status()
+	}
+	grant := personalZaloAssistants(t.Context(), req, personalZaloERPIdentity{ID: "staff-2", AgentType: agents.TierPrivate})
+	if grant == nil || !grant.Confirmed {
+		t.Fatalf("grant = %+v", grant)
+	}
+	if code := send(grant); code != http.StatusOK {
+		t.Errorf("reply to the person themselves = %d", code)
+	}
+	if err := db.DB.Model(&models.ZaloWhitelist{}).Where("channel_id = ? AND zalo_user_id = ?", channel.ID, "99112").Update("user_id", "user-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if code := send(grant); code != http.StatusNoContent {
+		t.Errorf("after the account was linked to someone else = %d", code)
+	}
+	if code := send(nil); code != http.StatusOK {
+		t.Errorf("a reply without assistants = %d", code)
 	}
 }

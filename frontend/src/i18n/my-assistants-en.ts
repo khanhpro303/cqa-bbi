@@ -35,7 +35,7 @@ export default {
   ma_model: 'Model and cost',
   ma_no_provider: 'Your company has no usable AI provider yet. Ask an administrator to add a key in Settings.',
   ma_field_budget: 'Highest cost per task (USD)',
-  ma_field_budget_hint: '0 uses the shared level of {usd} USD. At most {max} USD. When it is used up, the assistant stops and asks you.',
+  ma_field_budget_hint: '0 uses the shared level of {usd} USD. At most {max} USD. Checked before each run: once it is used up, the assistant stops and asks you.',
   ma_budget_over: 'At most {max} USD.',
   ma_team: 'Working with your other assistants',
   ma_team_hint: 'To have a coordinator, let one assistant give work to the others.',
@@ -50,4 +50,14 @@ export default {
   ma_delete_body: '{name} will be deleted for good. What it is working on stops; finished tasks stay in the list.',
   ma_deleted: '{name} deleted.',
   ma_delete_failed: 'Could not delete the assistant.',
+
+  ma_zalo_title: 'Confirm your Zalo',
+  ma_zalo_ask: 'A Zalo account has messaged the bot on {channel} to use the AI assistants of {account}. Is it yours?',
+  ma_zalo_warn: 'Confirm only if you messaged the bot yourself and the bot sent you this link in that chat. If someone else sent you the link, do not confirm, and tell an administrator.',
+  ma_zalo_effect: 'Once confirmed, this Zalo account gives your assistants work and reads the results with your rights. You do this once for each Zalo account.',
+  ma_zalo_mine: 'Yes, it is my Zalo',
+  ma_zalo_not_mine: 'It is not me',
+  ma_zalo_confirmed: 'Confirmed. Go back to Zalo and send the bot your request again.',
+  ma_zalo_not_found: 'This link does not work for {account}. Sign in with the account linked to this Zalo, or message the bot for a new link.',
+  ma_zalo_failed: 'Could not confirm. Try the link again in a few minutes.',
 }

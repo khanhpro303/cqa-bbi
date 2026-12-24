@@ -20,14 +20,57 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
-// chatFixture is a workspace where people run their assistants by chat.
-type chatFixture struct{ *taskERPFixture }
+// chatFixture is a workspace where people run their assistants by chat, each
+// from the Zalo account zalo-<user> they confirmed on channel.
+type chatFixture struct {
+	*taskERPFixture
+	channel string
+}
 
 func newChatFixture(t *testing.T) chatFixture {
 	t.Helper()
-	f := chatFixture{personalFixture(t)}
+	f := chatFixture{personalFixture(t), pkg.NewUUID()}
 	f.member(t, "user-2", personalGrant)
+	if err := db.DB.Create(&models.Channel{ID: f.channel, TenantID: f.tenant, Name: "Zalo OA", ChannelType: "zalo_oa", ExternalID: f.channel, IsActive: true,
+		Metadata: "{}", CredentialsEncrypted: []byte("x")}).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, m := range []any{&models.ZaloWhitelist{}, &models.AssistantChat{}, &models.Channel{}} {
+			db.DB.Where("tenant_id = ?", f.tenant).Delete(m)
+		}
+	})
+	for _, user := range []string{"user-1", "user-2"} {
+		f.link(t, "zalo-"+user, user)
+		f.confirm(t, f.channel, "zalo-"+user, user)
+	}
 	return f
+}
+
+// link makes a Zalo account a person's in the company's staff list.
+func (f chatFixture) link(t *testing.T, zalo, user string) {
+	t.Helper()
+	db.DB.Where("tenant_id = ? AND channel_id = ? AND zalo_user_id = ?", f.tenant, f.channel, zalo).Delete(&models.ZaloWhitelist{})
+	if err := db.DB.Create(&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: f.channel, UserID: user, ZaloUserID: zalo, Name: user, Status: "active"}).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// confirm has the person say the account is theirs.
+func (f chatFixture) confirm(t *testing.T, channel, zalo, user string) {
+	t.Helper()
+	now := time.Now()
+	if err := db.DB.Create(&models.AssistantChat{ID: pkg.NewUUID(), TenantID: f.tenant, UserID: user, ChannelID: channel, SenderID: zalo, ConfirmedAt: &now, CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// turn is what a message (id) from a Zalo account is signed with.
+func (f chatFixture) turn(zalo, user, id string) *engine.GroupPermissionContext {
+	p := engine.GroupPermissionContext{TenantID: f.tenant, ChannelID: f.channel, ZaloUserID: zalo, AgentType: agents.TierPrivate, PersonalZalo: true,
+		Assistants: &engine.AssistantsGrant{UserID: user, TurnID: id, Confirmed: true}}
+	agents.Selection{Agent: agents.Agent{Key: "noi-bo"}}.ApplyTo(&p)
+	return &p
 }
 
 // member adds a person to the workspace, or changes what they may do.
@@ -45,19 +88,16 @@ func (f chatFixture) member(t *testing.T, user, permissions string) {
 // user, and returns the answer and whether the tool refused.
 func (f chatFixture) say(t *testing.T, user, turn, tool string, args map[string]any) (map[string]any, bool) {
 	t.Helper()
-	return f.sayOn(t, "", user, turn, tool, args)
+	return f.call(t, f.turn("zalo-"+user, user, turn), tool, args)
 }
 
-func (f chatFixture) sayOn(t *testing.T, channelID, user, turn, tool string, args map[string]any) (map[string]any, bool) {
+func (f chatFixture) call(t *testing.T, p *engine.GroupPermissionContext, tool string, args map[string]any) (map[string]any, bool) {
 	t.Helper()
-	p := engine.GroupPermissionContext{TenantID: f.tenant, ChannelID: channelID, AgentType: agents.TierPrivate, PersonalZalo: true,
-		Assistants: &engine.AssistantsGrant{UserID: user, TurnID: turn}}
-	agents.Selection{Agent: agents.Agent{Key: "noi-bo"}}.ApplyTo(&p)
 	raw := map[string]json.RawMessage{}
 	for key, value := range args {
 		raw[key], _ = json.Marshal(value)
 	}
-	result := handleAssistantTool(t.Context(), f.tenant, agents.TierPrivate, &p, tool, raw)
+	result := handleAssistantTool(t.Context(), f.tenant, agents.TierPrivate, p, tool, raw)
 	var body map[string]any
 	if err := json.Unmarshal([]byte(result["content"].([]gin.H)[0]["text"].(string)), &body); err != nil {
 		t.Fatalf("%s: %v", tool, err)
@@ -229,7 +269,7 @@ func TestMyAssistantWorkByChatMySQL(t *testing.T) {
 	// What it asks reaches the person, and their answer lets it go on.
 	f.waits(t, id, agenttask.Question{Kind: agenttask.AskQuestion, Text: "Tính cả đơn huỷ không?", Options: []string{"Có", "Không"}})
 	prompt := agenttask.AssistantsPrompt(t.Context(), &engine.GroupPermissionContext{TenantID: f.tenant,
-		Assistants: &engine.AssistantsGrant{UserID: "user-1", TurnID: "m4"}})
+		Assistants: &engine.AssistantsGrant{UserID: "user-1", TurnID: "m4", Confirmed: true}})
 	for _, want := range []string{"- Số liệu", "- Soạn thảo", id, "Tính cả đơn huỷ không?", "Có / Không"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the prompt lacks %q: %s", want, prompt)
@@ -310,9 +350,14 @@ func TestWorkByChatIsReportedWhereTheBotCanWriteMySQL(t *testing.T) {
 	oa := f.chatOn(t, "user-1", "10001", "zalo_oa", "{}")
 	chatbot := f.chatOn(t, "user-1", "10001", "personal_zalo_import", `{"chatbot_mode":"chatbot"}`)
 	internbot := f.chatOn(t, "user-1", "10001", "personal_zalo_import", `{"chatbot_mode":"internbot"}`)
+	for _, channel := range []string{oa, chatbot, internbot} {
+		f.confirm(t, channel, "10001", "user-1")
+	}
 	give := func(channel, turn string) (string, string) {
 		t.Helper()
-		body, failed := f.sayOn(t, channel, "user-1", turn, agents.ToolMyAssistantWork, map[string]any{"action": "give", "assistant": "Kho", "goal": "Đếm " + turn})
+		p := f.turn("10001", "user-1", turn)
+		p.ChannelID = channel
+		body, failed := f.call(t, p, agents.ToolMyAssistantWork, map[string]any{"action": "give", "assistant": "Kho", "goal": "Đếm " + turn})
 		if failed {
 			t.Fatalf("give on %q: %v", channel, body)
 		}
@@ -325,7 +370,7 @@ func TestWorkByChatIsReportedWhereTheBotCanWriteMySQL(t *testing.T) {
 	for turn, c := range map[string]struct {
 		channel string
 		writes  bool
-	}{"oa": {oa, true}, "chatbot": {chatbot, true}, "internbot": {internbot, false}, "none": {"", false}} {
+	}{"oa": {oa, true}, "chatbot": {chatbot, true}, "internbot": {internbot, false}} {
 		want := ""
 		if c.writes {
 			want = c.channel
@@ -357,4 +402,101 @@ func TestMyAssistantsByChatFollowRightsMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.refused(t, "user-2", "m2", agents.ToolMyAssistantWork, map[string]any{"action": "give", "assistant": "Riêng", "goal": "x"}, "ai_agents_off")
+}
+
+// Whose Zalo account it is, managers write in the staff list; the account runs
+// a person's assistants only once that person, signed in on the app, opened
+// the link this chat was sent and said it is theirs.
+func TestAssistantsWaitForThePersonToConfirmTheirZaloMySQL(t *testing.T) {
+	f := newChatFixture(t)
+	t.Setenv("APP_URL", "https://app.test")
+	f.ok(t, "user-2", "m1", agents.ToolSaveMyAssistant, map[string]any{"name": "Kho mật", "instructions": "x"})
+	f.link(t, "zalo-new", "user-2")
+	ask := func(user string) string {
+		t.Helper()
+		body, failed := f.call(t, f.turn("zalo-new", user, "m2"), agents.ToolMyAssistants, nil)
+		if raw, _ := json.Marshal(body); !failed || body["error"] != "confirm_zalo" || strings.Contains(string(raw), "Kho mật") {
+			t.Fatalf("before confirming = %v", body)
+		}
+		_, id, ok := strings.Cut(body["message"].(string), "/my-assistants?zalo=")
+		if !ok || len(id) != 36 {
+			t.Fatalf("no link to confirm in %v", body)
+		}
+		return id
+	}
+	id := ask("user-2")
+	if again := ask("user-2"); again != id {
+		t.Errorf("asked again with another link: %s, %s", id, again)
+	}
+	grant := &engine.AssistantsGrant{UserID: "user-2", TurnID: "m2"}
+	p := f.turn("zalo-new", "user-2", "m2")
+	p.Assistants = grant
+	for name, prompt := range map[string]string{"agent": agenttask.AssistantsPrompt(t.Context(), p), "classifier": agenttask.AssistantsIntentRule(t.Context(), f.tenant, grant)} {
+		if strings.Contains(prompt, "Kho mật") || !strings.Contains(prompt, "chưa được xác nhận") {
+			t.Errorf("the %s of an unconfirmed chat reads %s", name, prompt)
+		}
+	}
+
+	// A colleague, an unknown link and a reader confirm nothing.
+	path := "/my-assistants/chats/" + id
+	f.staff(t, "user-1", http.MethodGet, path, nil, http.StatusNotFound)
+	f.staff(t, "user-1", http.MethodPost, path+"/confirm", nil, http.StatusNotFound)
+	f.staff(t, "user-2", http.MethodPost, "/my-assistants/chats/"+pkg.NewUUID()+"/confirm", nil, http.StatusNotFound)
+	if code, _ := f.as("user-2", "member", `{"personal_assistants":"r"}`, http.MethodPost, path+"/confirm", nil); code != http.StatusForbidden {
+		t.Errorf("confirmed with a read-only right: %d", code)
+	}
+	if view := f.staff(t, "user-2", http.MethodGet, path, nil, http.StatusOK); view["channel"] != "Zalo OA" || view["confirmed_at"] != nil || view["sender_id"] != nil {
+		t.Errorf("the page shows %v", view)
+	}
+	ask("user-2")
+	if view := f.staff(t, "user-2", http.MethodPost, path+"/confirm", nil, http.StatusOK); view["confirmed_at"] == nil {
+		t.Errorf("confirmed = %v", view)
+	}
+	f.staff(t, "user-2", http.MethodPost, path+"/confirm", nil, http.StatusOK) // pressed twice
+	if body, failed := f.call(t, f.turn("zalo-new", "user-2", "m3"), agents.ToolMyAssistants, nil); failed || len(body["assistants"].([]any)) != 1 {
+		t.Errorf("after confirming = %v", body)
+	}
+
+	// Linked to someone else, also in the middle of a turn, the account opens
+	// nothing of the first person, and the second confirms for themselves.
+	f.link(t, "zalo-new", "user-1")
+	if body, failed := f.call(t, f.turn("zalo-new", "user-2", "m3"), agents.ToolMyAssistants, nil); !failed || body["error"] != "permission_denied" {
+		t.Errorf("after the account was linked to someone else = %v", body)
+	}
+	f.staff(t, "user-2", http.MethodGet, path, nil, http.StatusNotFound)
+	if other := ask("user-1"); other == id {
+		t.Error("one confirmation serves two people")
+	}
+}
+
+// What a task read of the company's customers stays with those who may read
+// it, in the chat as on the page.
+func TestAssistantsInChatFollowDataRightsMySQL(t *testing.T) {
+	f := newChatFixture(t)
+	const rights = `{"personal_assistants":"rw","orders":"r"}`
+	f.member(t, "user-2", rights)
+	f.ok(t, "user-2", "m1", agents.ToolSaveMyAssistant, map[string]any{"name": "Đơn", "instructions": "x"})
+	id := f.ok(t, "user-2", "m2", agents.ToolMyAssistantWork, map[string]any{"action": "give", "assistant": "Đơn", "goal": "Tra đơn"})["task"].(map[string]any)["task_id"].(string)
+	f.waits(t, id, agenttask.Question{Kind: agenttask.AskQuestion, Text: "Khách ABC nợ 5 triệu, tính luôn không?"})
+	if err := db.DB.Model(&models.AgentTask{}).Where("id = ?", id).UpdateColumns(map[string]any{"data_permissions": "orders", "result": "Khách ABC"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	read := func() string {
+		t.Helper()
+		list := f.ok(t, "user-2", "m3", agents.ToolMyAssistants, nil)
+		raw, _ := json.Marshal(list)
+		grant := &engine.AssistantsGrant{UserID: "user-2", TurnID: "m3", Confirmed: true}
+		p := f.turn("zalo-user-2", "user-2", "m3")
+		return string(raw) + agenttask.AssistantsPrompt(t.Context(), p) + agenttask.AssistantsIntentRule(t.Context(), f.tenant, grant)
+	}
+	if got := read(); strings.Count(got, "Khách ABC") != 3 {
+		t.Errorf("with the right the question is missing: %s", got)
+	}
+	f.ok(t, "user-2", "m3", agents.ToolMyAssistants, map[string]any{"task_id": id})
+	f.member(t, "user-2", personalGrant)
+	if got := read(); strings.Contains(got, "Khách ABC") || !strings.Contains(got, id) {
+		t.Errorf("without the right the chat reads %s", got)
+	}
+	f.refused(t, "user-2", "m3", agents.ToolMyAssistants, map[string]any{"task_id": id}, "data_restricted")
+	f.refused(t, "user-2", "m3", agents.ToolMyAssistantWork, map[string]any{"action": "answer", "task_id": id, "text": "ừ"}, "data_restricted")
 }

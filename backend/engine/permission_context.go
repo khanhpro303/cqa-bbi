@@ -168,6 +168,9 @@ type AssistantsGrant struct {
 	// TurnID is the message being answered, the same when it is processed
 	// again: work given in it is given once.
 	TurnID string `json:"turn_id"`
+	// Confirmed: the member said on the app that this chat is theirs. Until
+	// then the turn learns nothing of the assistants but how to confirm.
+	Confirmed bool `json:"confirmed,omitempty"`
 }
 
 // HasStaffIdentity reports whether the turn is a verified staff member's

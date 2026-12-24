@@ -35,7 +35,7 @@ export default {
   ma_model: 'Model và chi phí',
   ma_no_provider: 'Công ty chưa có nhà cung cấp AI nào dùng được. Hãy nhờ quản trị viên thêm khóa trong Cài đặt.',
   ma_field_budget: 'Chi phí tối đa một việc (USD)',
-  ma_field_budget_hint: 'Để 0 là dùng mức chung {usd} USD. Cao nhất {max} USD. Hết mức này trợ lý dừng và hỏi bạn.',
+  ma_field_budget_hint: 'Để 0 là dùng mức chung {usd} USD. Cao nhất {max} USD. Kiểm tra trước mỗi lượt chạy: hết mức này thì trợ lý dừng và hỏi bạn.',
   ma_budget_over: 'Cao nhất là {max} USD.',
   ma_team: 'Làm việc cùng trợ lý khác',
   ma_team_hint: 'Muốn có một trợ lý điều phối thì cho trợ lý đó giao việc cho các trợ lý còn lại.',
@@ -50,4 +50,14 @@ export default {
   ma_delete_body: '{name} sẽ bị xóa và không khôi phục được. Việc trợ lý đang làm sẽ dừng, việc đã xong vẫn còn trong danh sách.',
   ma_deleted: 'Đã xóa {name}.',
   ma_delete_failed: 'Không xóa được trợ lý.',
+
+  ma_zalo_title: 'Xác nhận Zalo của bạn',
+  ma_zalo_ask: 'Một Zalo vừa nhắn bot trên kênh {channel} để dùng trợ lý AI của tài khoản {account}. Đó có phải Zalo của bạn không?',
+  ma_zalo_warn: 'Chỉ xác nhận khi chính bạn vừa nhắn bot và bot gửi liên kết này cho bạn trong cuộc chat đó. Nếu người khác gửi liên kết cho bạn, đừng xác nhận và hãy báo quản trị viên.',
+  ma_zalo_effect: 'Sau khi xác nhận, Zalo này giao việc cho trợ lý của bạn và xem kết quả bằng quyền của bạn. Chỉ cần làm một lần cho mỗi Zalo.',
+  ma_zalo_mine: 'Đúng, Zalo của tôi',
+  ma_zalo_not_mine: 'Không phải tôi',
+  ma_zalo_confirmed: 'Đã xác nhận. Bạn quay lại Zalo và nhắn lại yêu cầu cho bot nhé.',
+  ma_zalo_not_found: 'Liên kết này không dùng được với tài khoản {account}. Hãy đăng nhập đúng tài khoản đã gắn với Zalo này, hoặc nhắn bot để lấy liên kết mới.',
+  ma_zalo_failed: 'Chưa xác nhận được. Bạn thử mở lại liên kết sau ít phút.',
 }

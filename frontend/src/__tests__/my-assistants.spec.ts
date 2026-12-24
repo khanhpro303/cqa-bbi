@@ -4,6 +4,7 @@ import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import MyAssistants from '../views/MyAssistants.vue'
 import AssistantDialog from '../components/my-assistants/AssistantDialog.vue'
+import ConfirmZaloDialog from '../components/my-assistants/ConfirmZaloDialog.vue'
 import AgentTasksPanel from '../components/agent-tasks/AgentTasksPanel.vue'
 import { useAuthStore } from '../stores/auth'
 import { currentWork, type Assistant, type AssistantOptions, type AssistantWork } from '../components/my-assistants/types'
@@ -15,7 +16,8 @@ const mocks = vi.hoisted(() => ({
   del: vi.fn(),
   live: vi.fn(),
   catalog: vi.fn(),
-  route: { name: 'my-assistants', params: { tenantId: 'tenant-1' }, query: {}, path: '/tenant-1/my-assistants' },
+  replace: vi.fn(),
+  route: { name: 'my-assistants', params: { tenantId: 'tenant-1' }, query: {} as Record<string, string>, path: '/tenant-1/my-assistants' },
 }))
 
 vi.mock('../api', () => ({ default: { get: mocks.get, post: mocks.post, put: mocks.put, delete: mocks.del } }))
@@ -23,7 +25,7 @@ vi.mock('../composables/useTenantEvents', () => ({ useTenantEventRefresh: mocks.
 vi.mock('../composables/aiModelCatalog', async original => ({ ...await original<object>(), ensureModelCatalog: mocks.catalog }))
 vi.mock('vue-router', () => ({
   useRoute: () => mocks.route,
-  useRouter: () => ({ replace: vi.fn() }),
+  useRouter: () => ({ replace: mocks.replace }),
   createRouter: vi.fn(),
   createWebHistory: vi.fn(),
 }))
@@ -194,5 +196,48 @@ describe('AssistantDialog', () => {
     vm.form.budget_usd = 5
     expect(vm.ready).toBe(true)
     expect(vm.providerItems.map((p: { value: string }) => p.value).sort()).toEqual(['claude', 'gemini', 'openai'])
+  })
+})
+
+describe('ConfirmZaloDialog', () => {
+  const link = `${base}/chats/chat-1`
+  const chat = { id: 'chat-1', channel: 'Zalo OA', confirmed_at: null }
+  function open() {
+    return shallowMount(ConfirmZaloDialog, { props: { tenantId: 'tenant-1', chatId: 'chat-1' }, global })
+  }
+
+  it('confirms only when the person says the account is theirs', async () => {
+    mocks.get.mockResolvedValue({ data: chat })
+    mocks.post.mockResolvedValue({ data: { ...chat, confirmed_at: '2026-12-24T00:00:00Z' } })
+    const wrapper = open()
+    await flushPromises()
+    expect(mocks.get).toHaveBeenCalledWith(link)
+    expect(mocks.post).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('ma_zalo_warn')
+    await wrapper.find('[data-testid="zalo-confirm"]').trigger('click')
+    await flushPromises()
+    expect(mocks.post).toHaveBeenCalledWith(`${link}/confirm`)
+    expect(wrapper.find('[data-testid="zalo-confirmed"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="zalo-confirm"]').exists()).toBe(false)
+  })
+
+  it('says to sign in with the right account when the link is not theirs', async () => {
+    mocks.get.mockRejectedValue({ response: { status: 404 } })
+    const wrapper = open()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="zalo-error"]').text()).toBe('ma_zalo_not_found')
+    expect(wrapper.find('[data-testid="zalo-confirm"]').exists()).toBe(false)
+  })
+
+  it('opens from the link and drops it from the address on close', async () => {
+    mocks.route.query = { zalo: 'chat-1' }
+    mocks.get.mockImplementation(async (url: string) => ({ data: url === link ? chat : url === base ? { assistants: [], work: [] } : options() }))
+    const wrapper = shallowMount(MyAssistants, { global })
+    await flushPromises()
+    const dialog = wrapper.findComponent(ConfirmZaloDialog)
+    expect(dialog.props('chatId')).toBe('chat-1')
+    dialog.vm.$emit('close')
+    expect(mocks.replace).toHaveBeenCalledWith({ query: { zalo: undefined } })
+    mocks.route.query = {}
   })
 })

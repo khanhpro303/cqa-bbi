@@ -12,8 +12,10 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
 ## Bật cho nhân viên
 
 1. **Agents AI** đang bật, và công ty có khóa của ít nhất một nhà cung cấp AI.
-2. Vào **Người dùng**, cấp quyền **Trợ lý cá nhân** (Sửa) cho từng người. Quyền
-   này mặc định tắt và không nằm trong mẫu công việc nào, vì trợ lý tốn chi phí AI.
+2. **Owner** vào **Người dùng**, cấp quyền **Trợ lý cá nhân** (Sửa) cho từng người,
+   kể cả admin. Quyền này mặc định tắt và không nằm trong mẫu công việc nào, vì trợ
+   lý tốn chi phí AI và làm việc bằng quyền của người đó. Như các quyền AI khác, admin
+   không cấp được quyền này và không đặt lại được mật khẩu của người đang có nó.
 3. Mở menu **Trợ lý của tôi**.
 
 ## Người tạo chọn gì
@@ -38,7 +40,9 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
 | Người có quyền Nhật ký | Chỉ thấy ai tạo, sửa, giao lúc nào và model, không thấy tên trợ lý hay tên việc |
 
 - Trợ lý làm việc thay cho người tạo, nên chỉ đọc được dữ liệu mà người đó được
-  xem trên app. Mỗi lượt chạy kiểm tra lại quyền; mất quyền thì việc dừng.
+  xem trên app. Mỗi lượt chạy kiểm tra lại quyền; mất quyền thì việc dừng. Mất quyền
+  với dữ liệu mà một việc đã đọc thì chính người đó cũng chỉ còn thấy tên và trạng
+  thái của việc.
 - Trợ lý riêng không trả lời chat, không vào Bộ điều phối và không hiện ở danh
   sách agent của công ty.
 - Xóa một người khỏi công ty thì xóa luôn các trợ lý của người đó.
@@ -54,8 +58,23 @@ dụng như nhau cho Zalo OA và Zalo cá nhân (chế độ Chatbot và Internb
 - **Agents AI** đang bật và kênh có agent trả lời nhân viên.
 - Người nhắn đã được liên kết với tài khoản trên chính kênh đó: Whitelist có gắn
   tài khoản với OA, Whitelist hoặc liên kết nhân viên đã xác minh với Zalo cá nhân.
-- Với OA: tin có chữ ký webhook hợp lệ, và đã đặt mã ERP nội bộ
-  (`ai_agent_erp_token_private`).
+- Đã đặt mã ERP nội bộ (`ai_agent_erp_token_private`), vì bot dùng mã này để gọi
+  công cụ. Với OA, tin còn phải có chữ ký webhook hợp lệ.
+- Người đó đã xác nhận Zalo là của mình, một lần cho mỗi Zalo trên mỗi kênh.
+
+Xác nhận Zalo một lần:
+
+1. Lần đầu nhắc tới trợ lý riêng, bot gửi một liên kết tới trang **Trợ lý của tôi**.
+2. Người đó mở liên kết, đăng nhập tài khoản của mình và bấm **Đúng, Zalo của tôi**.
+3. Quay lại Zalo và nhắn lại yêu cầu.
+
+Whitelist do quản trị viên gắn nên một mình nó chưa đủ: gắn nhầm hoặc cố ý gắn Zalo
+của mình vào tài khoản người khác thì sẽ dùng được trợ lý bằng quyền của người đó.
+Liên kết chỉ gửi vào đúng cuộc chat đang hỏi và chỉ mở được bằng tài khoản được gắn,
+nên người xác nhận phải có cả hai. Gắn Zalo sang tài khoản khác thì tài khoản đó phải
+tự xác nhận. Trước khi xác nhận, bot không biết tên trợ lý hay việc của người đó, và
+mọi việc khác trong chat vẫn chạy như thường. Cần đặt **Địa chỉ ứng dụng** trong Cài
+đặt để bot có liên kết mà gửi.
 
 Cách hoạt động:
 
@@ -71,7 +90,10 @@ Cách hoạt động:
   giao cho trợ lý không bị coi là ngoài phạm vi, xã giao hay cần gặp nhân viên.
 - Người không có quyền, khách, nhóm chat, hoặc khi Agents AI tắt: công cụ, prompt
   và bước phân loại tin giữ nguyên như trước.
-- Mỗi lần gọi công cụ đều đọc lại quyền. Kiểm tra và giới hạn giống hệt trang.
+- Mỗi lần gọi công cụ đều đọc lại quyền, người được gắn với Zalo và việc xác nhận;
+  ngay trước khi gửi câu trả lời cũng đọc lại, nên Zalo vừa bị gắn sang người khác
+  thì không nhận được. Kiểm tra và giới hạn giống hệt trang. Việc có dữ liệu khách mà
+  người đó không còn quyền xem thì bot chỉ thấy tên và trạng thái.
 - Một tin nhắn giao cho mỗi trợ lý tối đa một việc và trả lời mỗi việc một lần,
   nên tin bị xử lý lại không tạo việc trùng hay trả lời nhầm câu hỏi mới.
 - Sửa trợ lý thì bot thấy bản ngay trước lần sửa cuối, để báo đã đổi gì và lưu
@@ -132,6 +154,10 @@ giao. Model chưa có trong bảng giá và nhà cung cấp không báo chi phí
 phí tính tạm theo 5 USD một triệu token vào và 25 USD một triệu token ra, để trần
 vẫn có tác dụng; nhật ký chi phí vẫn ghi 0 như các tác vụ khác.
 
+Trần chi phí được kiểm trước mỗi lượt chạy, như việc của agent công ty: chạm trần
+thì việc dừng và hỏi có nâng ngân sách không. Chi phí chỉ được cộng khi một lượt
+kết thúc, nên lượt đang chạy có thể đưa số cuối vượt trần.
+
 Xóa trợ lý thì việc đang mở của trợ lý đó dừng; việc đã xong vẫn còn.
 
 ## API
@@ -144,5 +170,7 @@ chỉ trả và sửa trợ lý của người đang đăng nhập.
 - `POST`, `PUT /:assistantId`: tạo, sửa. Lỗi `invalid_agent` kèm `field`;
   `too_many_assistants` khi đủ số trợ lý.
 - `DELETE /:assistantId`.
+- `GET /chats/:chatId`, `POST /chats/:chatId/confirm`: Zalo đang chờ xác nhận và nút
+  xác nhận; `assistant_chat_not_found` khi liên kết không phải của người đang đăng nhập.
 
 Việc của trợ lý đi qua cùng API [Giao việc](./agent-tasks.md#api) với `scope=mine`.

@@ -51,8 +51,10 @@ type personalZaloDirectGrant struct {
 	// (agentmemory.PromptBlock), added to the reply guide.
 	staffMemory string
 	// assistants is the block on their personal assistants
-	// (agenttask.AssistantsPrompt), added after it.
-	assistants string
+	// (agenttask.AssistantsPrompt), added after it; assistantsGrant is what
+	// the turn runs them with.
+	assistants      string
+	assistantsGrant *engine.AssistantsGrant
 	// simulate signs the complaint grant for an Internbot draft: the
 	// complaint is previewed, not recorded.
 	simulate         bool
@@ -169,7 +171,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 				GuidesOnDemand: plan.GuidesOnDemand() && permissions.AgentGuideID != "",
 			})
 		}
-		grant.assistants = agenttask.AssistantsPrompt(ctx, &permissions)
+		grant.assistants, grant.assistantsGrant = agenttask.AssistantsPrompt(ctx, &permissions), permissions.Assistants
 		grant.agentToken = erpAgentToken
 		if hasERPGrant {
 			grant.customer = permissions.CustomerCode
