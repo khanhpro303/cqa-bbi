@@ -59,11 +59,11 @@ Callback cần đăng ký chính xác với Meta: `https://<tên-miền-CQA>/api
 | `GOOGLE_OAUTH_CLIENT_ID` | Client ID của OAuth client loại Web application | _(trống = ẩn nút đăng nhập)_ |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | Client secret, chỉ dùng ở backend | |
 
-1. Trong [Google Auth Platform](https://console.cloud.google.com/auth/overview), điền tên app và chọn **Audience**: **External** cho cả Gmail lẫn email công ty (nhớ bấm **Publish app**), hoặc **Internal** nếu mọi nhân viên đều dùng Google Workspace của công ty.
+1. Trong [Google Auth Platform](https://console.cloud.google.com/auth/overview), điền tên app và chọn **Audience** là **External**, rồi bấm **Publish app**.
 2. Trong [Clients](https://console.cloud.google.com/auth/clients), tạo client **Web application** với redirect URI đúng từng ký tự: `https://<tên-miền-CQA>/api/v1/auth/google/callback`.
 3. Đặt hai biến trên vào `.env` rồi tạo lại container `app`.
 
-App chỉ xin `openid` và `email`, và không lưu token của Google. Đăng nhập Google chỉ dùng được sau khi người dùng tự liên kết trong Hồ sơ cá nhân bằng mật khẩu CQA. Hệ thống không ghép tài khoản theo email, không tự tạo user và không cấp quyền công ty từ Google. Mỗi tài khoản Google gắn với một user. Khi quản trị viên đặt lại mật khẩu cho một người, liên kết Google của người đó bị gỡ và họ cần liên kết lại.
+App chỉ xin `openid` và `email`, và không lưu token của Google. Đăng nhập Google chỉ dùng được sau khi người dùng tự liên kết trong Hồ sơ cá nhân bằng mật khẩu CQA. Hệ thống không ghép tài khoản theo email, không tự tạo user và không cấp quyền công ty từ Google. Mỗi tài khoản Google gắn với một user. Khi quản trị viên đặt lại mật khẩu cho một người, liên kết Google của người đó bị gỡ và họ cần liên kết lại. Tự đổi mật khẩu thì không gỡ liên kết.
 
 ## SSL (tùy chọn)
 

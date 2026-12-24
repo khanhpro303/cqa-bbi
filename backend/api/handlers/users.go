@@ -456,8 +456,8 @@ func ResetUserPassword(c *gin.Context) {
 		if result.Error != nil || !changed {
 			return result.Error
 		}
-		// A reset takes the account back from whoever held the old password.
-		// They could have linked a Google account of their own with it.
+		// Whoever held the old password could have linked a Google account of
+		// their own with it, and would still sign in with that.
 		return tx.Where("user_id = ?", userID).Delete(&models.GoogleIdentity{}).Error
 	})
 	if err != nil {

@@ -111,7 +111,7 @@ export default {
   kd_err_invalid_settings: 'Giới hạn không hợp lệ. Cỡ file từ 1 đến 5120 KB.',
   kd_err_invalid_tag: 'Tag không hợp lệ. Dùng chữ, số và dấu gạch ngang, tối đa 48 ký tự.',
   kd_err_departments_required: 'Chọn ít nhất một phòng ban.',
-  kd_err_sharing_hidden: 'Google không cho xem danh sách chia sẻ của thư mục. Đổi quyền của tài khoản dịch vụ thành Người chỉnh sửa rồi thử lại.',
+  kd_err_sharing_hidden: 'Google không cho xem danh sách chia sẻ của thư mục. Đổi quyền của tài khoản dịch vụ thành Người chỉnh sửa, cho phép người chỉnh sửa chia sẻ thư mục, rồi thử lại. Muốn chỉ xét tag thì tắt lớp quyền Google.',
   kd_err_not_connected: 'Chưa kết nối thư mục.',
   kd_err_save_failed: 'Không lưu được. Vui lòng thử lại.',
 } as Record<string, string>

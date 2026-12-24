@@ -63,7 +63,8 @@ Tag vẫn xét trước, lớp này chỉ bớt người đọc:
   [đăng nhập](../reference/env-vars.md#đăng-nhập-google-tùy-chọn). Trang này liệt kê
   ai chưa liên kết. Người tự hủy liên kết sẽ trở lại chỉ xét tag.
 - Tài khoản dịch vụ phải là **Người chỉnh sửa** của thư mục, vì Google chỉ cho người có
-  quyền chia sẻ xem danh sách này. App vẫn chỉ xin quyền đọc (`drive.readonly`), nhưng
+  quyền chia sẻ xem danh sách này. Thư mục cũng phải cho phép người chỉnh sửa chia sẻ
+  (mặc định của Google Drive). App vẫn chỉ xin quyền đọc (`drive.readonly`), nhưng
   ai lấy được file khoá JSON thì sửa được thư mục.
 - Quyền thừa hưởng từ thư mục cũng được tính. Chia sẻ cho Google Group không được tính,
   vì app không biết ai trong nhóm. File mở cho bất kỳ ai có link thì ai đã liên kết cũng qua.
@@ -74,7 +75,8 @@ Tag vẫn xét trước, lớp này chỉ bớt người đọc:
   cũ được giữ tới lần soát thành công kế tiếp.
 - Vừa bật, đổi khoá hoặc đổi thư mục: người đã liên kết chỉ đọc được file ngoại bộ cho tới
   khi soát xong.
-- Tắt đi thì danh sách chia sẻ đã lưu bị xoá.
+- Tắt đi thì danh sách chia sẻ đã lưu bị xoá. Ngắt kết nối thì không tắt lớp này, để lần
+  nối lại không âm thầm mở rộng quyền đọc. Vẫn tắt được trong lúc đã ngắt.
 
 ## Lịch chạy
 

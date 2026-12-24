@@ -108,7 +108,7 @@
         </v-card>
       </section>
 
-      <section v-if="source?.enabled" class="mb-6" data-testid="kd-guard">
+      <section v-if="source && (source.enabled || source.google_guard)" class="mb-6" data-testid="kd-guard">
         <h2 class="text-subtitle-1 font-weight-bold mb-1">{{ $t('kd_guard') }}</h2>
         <p class="text-body-2 text-medium-emphasis mb-3">{{ $t('kd_guard_hint') }}</p>
         <v-card variant="outlined" class="drive-card">
@@ -119,7 +119,7 @@
             />
             <p v-if="!source.google_guard" class="text-body-2 text-medium-emphasis mt-2 mb-0">{{ $t('kd_guard_needs', { email: source.client_email }) }}</p>
             <template v-else>
-              <p v-if="!data.sharing" class="text-body-2 text-info mt-2 mb-0" data-testid="kd-guard-reading">{{ $t('kd_guard_reading') }}</p>
+              <p v-if="source.enabled && !data.sharing" class="text-body-2 text-info mt-2 mb-0" data-testid="kd-guard-reading">{{ $t('kd_guard_reading') }}</p>
               <ul v-if="guardNotes.length" class="guard-notes text-body-2 mt-2" data-testid="kd-guard-notes">
                 <li v-for="note in guardNotes" :key="note">{{ note }}</li>
               </ul>
@@ -390,7 +390,7 @@ const readerOptions = computed(() => [
 ])
 // Only a person shows what the Google guard does: a kind of staff has no Google account.
 const readerNote = computed(() => {
-  const [kind, id] = reader.value.split(':')
+  const [kind, id] = (reader.value || '').split(':')
   if (!source.value?.google_guard || !kind || kind === 'customer') return ''
   if (kind !== 'member') return t('kd_reader_tags_only')
   const email = data.value?.members.find((m) => m.user_id === id)?.google_email

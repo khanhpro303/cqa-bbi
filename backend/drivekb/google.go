@@ -70,8 +70,9 @@ const (
 	driveScope     = "https://www.googleapis.com/auth/drive.readonly"
 	folderMime     = "application/vnd.google-apps.folder"
 	fileFields     = "id,name,mimeType,parents,trashed,size,md5Checksum,modifiedTime,driveId"
-	// sharingFields are asked for only while the Google guard is on. Google
-	// fills them in for an account that may share the file (an editor).
+	// sharingFields are asked for on the root folder, and on every file while
+	// the Google guard is on. Google fills them in only for an account that may
+	// share the file.
 	sharingFields = fileFields + ",permissions(type,emailAddress,expirationTime,deleted,view)"
 	// parentsPerQuery keeps one listing call to a reasonable query length.
 	parentsPerQuery = 25

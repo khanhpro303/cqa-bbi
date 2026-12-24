@@ -156,12 +156,14 @@ func forgetReaders(tx *gorm.DB, tenantID string) error {
 // SetGoogleGuard switches the check of the Google sharing. Turning it on needs
 // a folder whose sharing Google shows, and closes the notes to linked staff
 // until the next listing, due at once, has read whom each one is shared with.
+// Turning it off also works while disconnected: the guard outlives that, and
+// would refuse a folder whose sharing is hidden.
 func (s *Service) SetGoogleGuard(ctx context.Context, tenantID string, on bool) error {
 	src, err := GetSource(ctx, tenantID)
 	if err != nil {
 		return err
 	}
-	if src == nil || !src.Enabled {
+	if src == nil || (on && !src.Enabled) {
 		return ErrNotConnected
 	}
 	if on {
@@ -182,7 +184,7 @@ func (s *Service) SetGoogleGuard(ctx context.Context, tenantID string, on bool) 
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Take(&held, "tenant_id = ?", tenantID).Error; err != nil {
 			return err
 		}
-		if !held.Enabled || held.FolderID != src.FolderID {
+		if held.Enabled != src.Enabled || held.FolderID != src.FolderID {
 			return ErrNotConnected // reconnected or disconnected meanwhile
 		}
 		if held.GoogleGuard == on {
@@ -191,6 +193,7 @@ func (s *Service) SetGoogleGuard(ctx context.Context, tenantID string, on bool) 
 		// Dropping the lease stops a worker that still lists by the old rule.
 		if err := updateSource(tx, tenantID, map[string]any{
 			"google_guard": on, "page_token": "", "next_check_at": nil, "lease_token": "", "lease_until": nil,
+			"error": "", "error_count": 0,
 		}); err != nil {
 			return err
 		}

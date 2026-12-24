@@ -111,7 +111,7 @@ export default {
   kd_err_invalid_settings: 'Invalid limits. File size must be 1 to 5120 KB.',
   kd_err_invalid_tag: 'Invalid tag. Use letters, digits and dashes, up to 48 characters.',
   kd_err_departments_required: 'Choose at least one department.',
-  kd_err_sharing_hidden: 'Google does not show whom the folder is shared with. Make the service account an Editor of it, then try again.',
+  kd_err_sharing_hidden: 'Google does not show whom the folder is shared with. Make the service account an Editor of it, let editors share the folder, then try again. To go by tags only, turn the Google guard off.',
   kd_err_not_connected: 'No folder is connected.',
   kd_err_save_failed: 'Could not save. Please try again.',
 } as Record<string, string>

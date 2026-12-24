@@ -128,6 +128,25 @@ func TestGoogleGuardFollowsTheSharingMySQL(t *testing.T) {
 	if n := h.drive.take("list"); n != 0 {
 		t.Fatalf("the hourly check lists the folder %d times with the guard off", n)
 	}
+
+	// The guard outlives a disconnect, so that connecting again does not widen
+	// who reads. It can be turned off meanwhile, but not on.
+	h.guard(true, "")
+	if err := h.svc.Disconnect(context.Background(), h.tenant); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.Connect(context.Background(), h.tenant, keyFile(t), "other-folder-1", DefaultSettings); CodeOf(err) != ErrSharingHidden {
+		t.Fatalf("connect again to a hidden sharing: %v", err)
+	}
+	if err := h.svc.SetGoogleGuard(context.Background(), h.tenant, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.SetGoogleGuard(context.Background(), h.tenant, true); !errors.Is(err, ErrNotConnected) {
+		t.Fatalf("turned on while disconnected: %v", err)
+	}
+	if err := h.svc.Connect(context.Background(), h.tenant, keyFile(t), "other-folder-1", DefaultSettings); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestSwitchingTheGuardStopsARunningSyncMySQL(t *testing.T) {

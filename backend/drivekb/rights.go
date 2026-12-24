@@ -64,10 +64,15 @@ func (rules Rules) CanRead(f models.DriveKnowledgeFile, r Reader) bool {
 	if !IsLive(f, Readable(rules.Tags, r)) {
 		return false
 	}
-	if !rules.GoogleGuard || overlaps(f.LiveTags, Readable(rules.Tags, Reader{Customer: true})) {
+	if !rules.Guards(f) {
 		return true
 	}
 	return r.GoogleUnlinked || (r.Google != nil && r.Google.sharedWith(f.GoogleReaders))
+}
+
+// Guards reports whether the Google guard decides on f after the tags.
+func (rules Rules) Guards(f models.DriveKnowledgeFile) bool {
+	return rules.GoogleGuard && IsLive(f, RightTags(rules.Tags)) && !overlaps(f.LiveTags, Readable(rules.Tags, Reader{Customer: true}))
 }
 
 // IsLive reports whether f is loaded and open under one of tags. It is a state

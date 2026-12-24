@@ -76,7 +76,7 @@ func (h *DriveKnowledge) Get(c *gin.Context) {
 	// This runs again every few seconds while a sync works: only what the
 	// states and counts need.
 	var files []models.DriveKnowledgeFile
-	if err := driveNotes(c).Select("md5", "tags_md5", "loaded_md5", "tag_error", "access_tags", "size_bytes", "error", "loaded_at", "google_readers").
+	if err := driveNotes(c).Select("md5", "tags_md5", "loaded_md5", "tag_error", "access_tags", "live_tags", "size_bytes", "error", "loaded_at", "google_readers").
 		Find(&files).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
 		return
@@ -91,6 +91,7 @@ func (h *DriveKnowledge) Get(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
 		return
 	}
+	rules := drivekb.Rules{Tags: rights, GoogleGuard: src.GoogleGuard}
 	// The sharing is known once the folder was listed with the guard on.
 	var sharing *drivekb.SharingSummary
 	if src.GoogleGuard && src.PageToken != "" {
@@ -104,7 +105,7 @@ func (h *DriveKnowledge) Get(c *gin.Context) {
 		for _, tag := range f.AccessTags {
 			tagFiles[tag]++
 		}
-		if sharing != nil {
+		if sharing != nil && rules.Guards(f) {
 			sharing.Add(f)
 		}
 		if f.LoadedAt != nil && (loadedAt == nil || f.LoadedAt.After(*loadedAt)) {

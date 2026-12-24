@@ -196,7 +196,7 @@ func TestDriveKnowledgeRightsMySQL(t *testing.T) {
 		t.Fatalf("the member without Google reads %v", got)
 	}
 	overview = call(h.Get, http.MethodGet, "", "", http.StatusOK)
-	if got := overview["sharing"].(map[string]any); got["hidden"] != float64(4) || got["grouped"] != float64(1) || got["public"] != float64(0) {
+	if got := overview["sharing"].(map[string]any); got["hidden"] != float64(1) || got["grouped"] != float64(1) || got["public"] != float64(0) {
 		t.Fatalf("sharing = %v", got)
 	}
 	if got := overview["members"].([]any); len(got) != 3 {

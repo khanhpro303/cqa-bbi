@@ -148,7 +148,7 @@ describe('Drive knowledge tab', () => {
     expect(vm.guardNotes).toEqual(['kd_guard_unlinked', 'kd_guard_hidden', 'kd_guard_public'])
     expect(wrapper.find('[data-testid="kd-guard-reading"]').exists()).toBe(false)
     expect(vm.working).toBe(false)
-    for (const [reader, note] of [['', ''], ['customer', ''], ['staff', 'kd_reader_tags_only'], ['member:u1', 'kd_reader_google'], ['member:u2', 'kd_reader_unlinked']]) {
+    for (const [reader, note] of [['', ''], [null, ''], ['customer', ''], ['staff', 'kd_reader_tags_only'], ['member:u1', 'kd_reader_google'], ['member:u2', 'kd_reader_unlinked']]) {
       vm.reader = reader
       expect(vm.readerNote).toBe(note)
     }

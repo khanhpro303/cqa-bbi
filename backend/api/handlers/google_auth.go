@@ -293,13 +293,15 @@ func (h *GoogleAuthHandler) exchange(ctx context.Context, code string, flow goog
 func (h *GoogleAuthHandler) signIn(c *gin.Context, account models.GoogleIdentity) string {
 	ctx := c.Request.Context()
 	var identity models.GoogleIdentity
-	err := db.DB.WithContext(ctx).Preload("User").Where("subject = ?", account.Subject).Take(&identity).Error
+	// One query reads the link with the token version: a password reset in
+	// between would otherwise hand a removed link a valid session.
+	err := db.DB.WithContext(ctx).Joins("User").Where("google_identities.subject = ?", account.Subject).Take(&identity).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		log.Printf("[security] Google sign-in rejected: ip=%s reason=account_not_linked", c.ClientIP())
 		return "google_account_not_linked"
 	}
 	if err == nil {
-		err = db.DB.WithContext(ctx).Model(&identity).Update("email", account.Email).Error
+		err = db.DB.WithContext(ctx).Model(&identity).Omit("User").Update("email", account.Email).Error
 	}
 	if err != nil {
 		log.Printf("[google-auth] sign-in lookup failed: ip=%s error=%v", c.ClientIP(), err)
@@ -367,7 +369,7 @@ func (h *GoogleAuthHandler) LinkStatus(c *gin.Context) {
 	case err != nil:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "database_error"})
 	default:
-		c.JSON(http.StatusOK, gin.H{"enabled": h.enabled(), "linked": true, "google_name": identity.Email, "linked_at": identity.CreatedAt})
+		c.JSON(http.StatusOK, gin.H{"enabled": h.enabled(), "linked": true, "google_name": identity.Email})
 	}
 }
 

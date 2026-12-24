@@ -291,6 +291,7 @@ func clearRefreshCookie(c *gin.Context) {
 
 func Logout(c *gin.Context) {
 	clearRefreshCookie(c)
+	setGoogleFlowCookie(c, "", -1) // the next user of this browser must not finish a link started here
 	if uid := middleware.GetUserID(c); uid != "" {
 		db.LogActivity(resolveFirstTenantByEmail(middleware.GetUserEmail(c)), uid, middleware.GetUserEmail(c),
 			"user.logout", "user", uid, "Đăng xuất từ IP "+c.ClientIP(), "", c.ClientIP())
