@@ -6,6 +6,8 @@ import MyAssistants from '../views/MyAssistants.vue'
 import AssistantDialog from '../components/my-assistants/AssistantDialog.vue'
 import ConfirmZaloDialog from '../components/my-assistants/ConfirmZaloDialog.vue'
 import AgentTasksPanel from '../components/agent-tasks/AgentTasksPanel.vue'
+import AssistantCard from '../components/my-assistants/AssistantCard.vue'
+import AssistantRail from '../components/my-assistants/AssistantRail.vue'
 import { useAuthStore } from '../stores/auth'
 import { currentWork, type Assistant, type AssistantOptions, type AssistantWork } from '../components/my-assistants/types'
 
@@ -75,63 +77,90 @@ describe('MyAssistants', () => {
     mocks.get.mockImplementation(async (url: string) => ({ data: url === base ? { assistants: list, work } : opts }))
   }
 
-  it('shows each assistant with its work and opens the task', async () => {
+  const select = vi.fn()
+  // The panel shows the page's own parts in its slots.
+  const page = () => shallowMount(MyAssistants, {
+    global: { ...global, stubs: { AgentTasksPanel: { name: 'AgentTasksPanel', props: AgentTasksPanel.props, emits: ['live'], methods: { select, loadAgents: vi.fn() }, template: '<div><slot name="agents" /><slot name="agent" /></div>' }, AssistantRail: false, AssistantCard: false } },
+  })
+
+  it('shows each assistant with its work, and one with only its own', async () => {
     serve([assistant({ delegates: ['a2'] }), assistant({ id: 'a2', name: 'Lan', is_active: false })],
       [{ assistant_id: 'a1', task_id: 'child', root_id: 'root', title: 'Tra kho', status: 'running' }])
-    const wrapper = shallowMount(MyAssistants, { global })
+    const wrapper = page()
     await flushPromises()
+    const panel = wrapper.findComponent({ name: 'AgentTasksPanel' })
+    expect(panel.props()).toMatchObject({ mine: true, canEdit: true, paused: false, agentId: undefined })
     expect(wrapper.find('[data-testid="assistant-a1"]').text()).toContain('Mai tồn kho')
-    expect(wrapper.find('[data-testid="assistant-work-a1"]').text()).toContain('Tra kho')
+    expect(wrapper.find('[data-testid="assistant-a1"]').text()).toContain('Tra kho')
     expect(wrapper.find('[data-testid="assistant-a2"]').text()).toContain('ma_paused')
-    // One that is off takes no work.
-    expect(wrapper.find('[data-testid="assistant-give-a2"]').attributes('disabled')).toBe('true')
-    expect(wrapper.find('[data-testid="assistant-give-a1"]').attributes('disabled')).toBe('false')
-    expect(wrapper.findComponent(AgentTasksPanel).props()).toMatchObject({ mine: true, canEdit: true })
+    expect(wrapper.findComponent(AssistantCard).exists()).toBe(false)
+
+    await wrapper.find('[data-testid="assistant-a1"]').trigger('click')
+    expect(panel.props('agentId')).toBe('a1')
+    expect(wrapper.findComponent(AssistantCard).props()).toMatchObject({ mates: 'Lan', work: { root_id: 'root' } })
+    expect(wrapper.find('[data-testid="assistant-work-a1"]').text()).toContain('Tra kho')
+    await wrapper.find('[data-testid="assistant-work-a1"]').trigger('click')
+    expect(select).toHaveBeenCalledWith('root')
+
+    const dialog = wrapper.findComponent(AssistantDialog)
+    await wrapper.find('[data-testid="assistant-edit-a1"]').trigger('click')
+    expect(dialog.props()).toMatchObject({ modelValue: true, assistant: { id: 'a1' } })
+    await wrapper.find('[data-testid="assistant-create"]').trigger('click')
+    expect(dialog.props('assistant')).toBeNull()
+    // Again: everyone's.
+    await wrapper.find('[data-testid="assistant-a1"]').trigger('click')
+    expect(panel.props('agentId')).toBeUndefined()
   })
 
   it('follows the work through the task list, on one stream', async () => {
     serve([assistant()])
-    const wrapper = shallowMount(MyAssistants, { global })
+    const wrapper = page()
     await flushPromises()
     expect(mocks.live).not.toHaveBeenCalled()
     serve([assistant()], [{ assistant_id: 'a1', task_id: 'root', root_id: 'root', title: 'Tra kho', status: 'running' }])
-    wrapper.findComponent(AgentTasksPanel).vm.$emit('live')
+    wrapper.findComponent({ name: 'AgentTasksPanel' }).vm.$emit('live')
     await flushPromises()
-    expect(wrapper.find('[data-testid="assistant-work-a1"]').text()).toContain('Tra kho')
+    expect(wrapper.find('[data-testid="assistant-a1"]').text()).toContain('Tra kho')
   })
 
   it('invites to make the first one, and stops at the limit', async () => {
     serve([])
-    const empty = shallowMount(MyAssistants, { global })
+    const empty = page()
     await flushPromises()
     expect(empty.find('[data-testid="assistants-empty"]').exists()).toBe(true)
+    expect(empty.findComponent(AssistantRail).exists()).toBe(false)
     // Work given before stays in reach.
-    expect(empty.findComponent(AgentTasksPanel).exists()).toBe(true)
+    expect(empty.findComponent({ name: 'AgentTasksPanel' }).exists()).toBe(true)
 
     serve(['a1', 'a2', 'a3'].map(id => assistant({ id })), [], options({ enabled: false }))
-    const full = shallowMount(MyAssistants, { global })
+    const full = page()
     await flushPromises()
     expect(full.find('[data-testid="assistant-create"]').attributes('disabled')).toBe('true')
     expect(full.find('[data-testid="assistants-off"]').exists()).toBe(true)
-    expect(full.find('[data-testid="assistant-give-a1"]').attributes('disabled')).toBe('true')
+    expect(full.findComponent({ name: 'AgentTasksPanel' }).props('paused')).toBe(true)
   })
 
   it('only shows them to a person without the edit grant', async () => {
     useAuthStore().tenantPerms = { role: 'member', permissions: { personal_assistants: 'r' } } as never
     serve([assistant()])
-    const wrapper = shallowMount(MyAssistants, { global })
+    const wrapper = page()
     await flushPromises()
-    for (const id of ['assistant-create', 'assistant-give-a1', 'assistant-menu-a1']) expect(wrapper.find(`[data-testid="${id}"]`).exists()).toBe(false)
-    expect(wrapper.findComponent(AgentTasksPanel).props('canEdit')).toBe(false)
+    await wrapper.find('[data-testid="assistant-a1"]').trigger('click')
+    expect(wrapper.findComponent(AssistantCard).exists()).toBe(true)
+    for (const id of ['assistant-create', 'assistant-edit-a1', 'assistant-delete-a1']) expect(wrapper.find(`[data-testid="${id}"]`).exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'AgentTasksPanel' }).props('canEdit')).toBe(false)
   })
 
   it('deletes one after asking', async () => {
     serve([assistant()])
     mocks.del.mockResolvedValue({ data: {} })
-    const wrapper = shallowMount(MyAssistants, { global })
+    const wrapper = page()
     await flushPromises()
     const vm = wrapper.vm as any
-    vm.removing = assistant()
+    await wrapper.find('[data-testid="assistant-a1"]').trigger('click')
+    await wrapper.find('[data-testid="assistant-delete-a1"]').trigger('click')
+    expect(vm.removing.id).toBe('a1')
+    expect(mocks.del).not.toHaveBeenCalled()
     serve([])
     await vm.remove()
     await flushPromises()
