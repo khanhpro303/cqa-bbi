@@ -58,6 +58,8 @@ export interface Actor {
   legR: Group
   /** Height of the head, for looking up or down at the pointer. */
   tall: number
+  /** 0 to 1: how far the eyes are kept shut. */
+  shut: number
   poke: () => void
   tick: (t: number, dt: number) => void
 }
@@ -106,6 +108,8 @@ export class Toybox {
   sky: Spot = [2.3, 1.9, -3]
   /** A warm lamp that lights up at night. */
   lamp: Spot = [0, 1.5, 2]
+  /** The scene has the picture to itself: it stands in the middle, all of it in view. */
+  alone = false
   /** Set by a scene that can catch something. */
   goal: Goal | null = null
   /** The light on the edges, shared by every material. */
@@ -304,7 +308,7 @@ void main() {`)
   }
 
   // ---------- Living things ----------
-  private actor(tall: number, limbs: { shoulder: [number, number]; hip: [number, number]; spread: number }, dress: (parts: Omit<Actor, 'poke' | 'tick' | 'tall' | 'root'> & { body: Group }) => Group[]): Actor {
+  private actor(tall: number, limbs: { shoulder: [number, number]; hip: [number, number]; spread: number }, dress: (parts: Omit<Actor, 'poke' | 'tick' | 'tall' | 'shut' | 'root'> & { body: Group }) => Group[]): Actor {
     const root = group(), body = group(), neck = group(), head = group()
     const lifts: Group[] = []
     const limb = (x: number, y: number, rest: number) => {
@@ -332,7 +336,7 @@ void main() {`)
     const phase = beat(0, TAU)
     let nextBlink = beat(1, 4), hop = 1
     const actor: Actor = {
-      root, neck, head, armL: aL.outer, armR: aR.outer, handL, handR, legL: lL.outer, legR: lR.outer, tall,
+      root, neck, head, armL: aL.outer, armR: aR.outer, handL, handR, legL: lL.outer, legR: lR.outer, tall, shut: 0,
       poke: () => { if (hop >= 1) hop = 0 },
       tick(t, dt) {
         hop = Math.min(1, hop + dt / 0.75)
@@ -344,7 +348,7 @@ void main() {`)
         lifts[0]!.rotation.z = -air * 1.9
         lifts[1]!.rotation.z = air * 1.9
         if (t > nextBlink + 0.16) nextBlink = t + beat(1.8, 5.2)
-        const shut = Math.max(t > nextBlink ? Math.sin(((t - nextBlink) / 0.16) * Math.PI) : 0, air * 0.8)
+        const shut = Math.max(t > nextBlink ? Math.sin(((t - nextBlink) / 0.16) * Math.PI) : 0, air * 0.8, actor.shut)
         for (const eye of eyes) eye.scale.y = Math.max(0.12, 1 - shut * 0.9)
       },
     }

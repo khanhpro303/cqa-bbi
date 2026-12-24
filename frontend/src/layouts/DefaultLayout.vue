@@ -102,7 +102,7 @@
           :icon="isDark ? 'mdi-weather-sunny' : 'mdi-weather-night'"
           variant="text"
           size="small"
-          @click="toggleTheme"
+          @click="toggleColorMode"
         />
 
         <!-- Campaign warning bell -->
@@ -438,13 +438,14 @@ import { ref, computed, defineAsyncComponent, watch, nextTick, onMounted, onUnmo
 import { useRoute, useRouter } from 'vue-router'
 import { clearTenantCache, permissionDeniedMsg, clearPermissionDeniedMsg } from '../router'
 import { rememberTenantPaths } from '../router/tenant-paths'
-import { useTheme, useDisplay } from 'vuetify'
+import { useDisplay } from 'vuetify'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { useCampaignWarningsStore } from '../stores/campaignWarnings'
 import { useChannelStore } from '../stores/channels'
 import { useGuideStore } from '../stores/guide'
 import { useArtifactRail } from '../composables/useArtifactRail'
+import { useColorMode } from '../composables/useColorMode'
 import ArtifactPanel from '../components/artifacts/ArtifactPanel.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import OnboardingWizard from '../components/OnboardingWizard.vue'
@@ -465,7 +466,7 @@ const authStore = useAuthStore()
 const campaignWarningsStore = useCampaignWarningsStore()
 const channelStore = useChannelStore()
 const guide = useGuideStore()
-const theme = useTheme()
+const { isDark, toggleColorMode } = useColorMode()
 const { mdAndUp } = useDisplay()
 const { t } = useI18n()
 
@@ -479,7 +480,6 @@ watch(drawer, async (open) => {
   }, 250)
 })
 const rail = ref(false)
-const isDark = computed(() => theme.global.current.value.dark)
 const isRail = computed(() => mdAndUp.value && rail.value)
 
 const tenantId = computed(() => route.params.tenantId as string)
@@ -699,10 +699,6 @@ const isItemActive = (item: any) => {
 }
 
 const userLabel = computed(() => authStore.user?.name || authStore.user?.email || '')
-
-function toggleTheme() {
-  theme.global.name.value = isDark.value ? 'light' : 'dark'
-}
 
 function onNavClick() {
   // Close drawer on mobile after navigation

@@ -17,14 +17,14 @@ import type { Look } from './stage'
 import type { HeroGoal } from './goal'
 import type { SceneName } from './palettes'
 
-const props = defineProps<{ name: SceneName }>()
+const props = defineProps<{ name: SceneName; shy?: boolean }>()
 
 const host = useTemplateRef('host')
 const shown = ref(false)
 const theme = useTheme()
 const calm = window.matchMedia('(prefers-reduced-motion: reduce)')
 const still = ref(calm.matches)
-const look = computed<Look>(() => ({ dark: theme.current.value.dark, page: String(theme.current.value.colors.background), still: still.value }))
+const look = computed<Look>(() => ({ dark: theme.current.value.dark, page: String(theme.current.value.colors.background), still: still.value, shy: props.shy }))
 const onCalm = () => { still.value = calm.matches }
 
 onMounted(async () => {
@@ -33,7 +33,7 @@ onMounted(async () => {
   calm.addEventListener('change', onCalm)
   try {
     stage ??= stage === null ? null : new Stage()
-    if (await stage?.open(element, element.closest<HTMLElement>('.module-hero') ?? element, props.name, look.value)) {
+    if (await stage?.open(element, element.closest<HTMLElement>('.module-hero, .auth-page') ?? element, props.name, look.value)) {
       shown.value = true
       // The theme may have changed while the scene was being prepared.
       stage?.setLook(look.value)

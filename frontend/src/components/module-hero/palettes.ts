@@ -3,6 +3,7 @@
  * its scene. Kept apart from the 3D code so the title can show them at once.
  */
 export const palettes = {
+  login: ['#ec6a5e', '#f7b267'],
   tenants: ['#f2a65a', '#e8705f'],
   dashboard: ['#5b8def', '#7ad0e0'],
   channels: ['#35b6c4', '#6c8cf5'],

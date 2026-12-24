@@ -36,6 +36,46 @@ function sitting(who: Actor) {
   who.legL.rotation.x = who.legR.rotation.x = -1.35
 }
 
+/** The front door: a message is being written, and the team is there to answer. */
+const login: Scene = k => {
+  k.alone = true
+  k.air = { kind: 'petal', color: '#ffbfae' }
+  k.sky = [2.1, 2.3, -3]
+  k.lamp = [0, 1.5, 1.8]
+  k.put(k.hill('#f9cdbf', 2.1, 0.95), -1.5, -0.04, -3)
+  k.put(k.hill('#fbe0b4', 1.9, 0.7), 1.9, -0.04, -3.2)
+  const tail = turn(at(k.rod('#ffffff', 0.001, 0.5, 0.24, { glow: [0.14, 0.16] }), -0.72, -0.78), 0, 0, -0.4)
+  tail.castShadow = false
+  const talk = group(k.box('#ffffff', 2.5, 1.3, 0.34, 0.3, { glow: [0.14, 0.16] }), tail)
+  const dots = ['#e5484d', '#f7b23b', '#3fb6a8'].map((color, i) => {
+    const dot = at(k.ball(color, 0.17, 0.17, 0.12, { glow: [0.1, 0.6] }), (i - 1) * 0.58, 0, 0.18)
+    talk.add(dot)
+    return dot
+  })
+  k.put(talk, 0, 1.72, -0.7)
+  const robot = k.put(k.robot('#ec5f57'), -1.5, 0, 0.25, 0.22, 1.05)
+  const host = k.put(k.chibi({ hair: '#4a2f2a', style: 'bob', top: '#e5484d', bottom: '#46506e', headset: '#39415c' }), 1.45, 0, 0.2, -0.18)
+  const cat = k.put(k.critter('#f2a65a', 'cat'), 0.02, 0, 0.75, 0, 0.92)
+  k.put(k.lantern(), -2.5, 0, -0.35, 0, 0.95)
+  k.put(k.crate('#e7b98a', 0.46), 2.5, 0, -0.1, -0.3)
+  k.put(k.crate('#f7b267', 0.34, '#e5484d'), 2.46, 0.37, -0.1, 0.2)
+  const letter = k.put(k.envelope(), -2.05, 2.2, -0.4, 0.3)
+  const heart = k.put(k.heart('#ff7a8a', 0.15), 2.3, 1.72, -0.1)
+  return t => {
+    dots.forEach((dot, i) => { dot.position.y = Math.max(0, wave(t, 4.2, -i * 0.75)) * 0.17 })
+    talk.position.y = wave(t, 1.1) * 0.04
+    letter.position.y = wave(t, 1.3) * 0.08
+    letter.rotation.z = wave(t, 0.9) * 0.14
+    heart.scale.setScalar(1 + Math.max(0, wave(t, 5)) * 0.12)
+    heart.position.y = wave(t, 1.6, 1) * 0.06
+    waving(host, t)
+    nod(host, t)
+    robot.armL.rotation.z = -0.5 - Math.max(0, wave(t, 1.3)) * 1.3
+    nod(robot, t, 1.4)
+    nod(cat, t, 2.8)
+  }
+}
+
 /** A small town: every company has its house. */
 const tenants: Scene = k => {
   k.air = { kind: 'petal', color: '#ffb7a8' }
@@ -1059,7 +1099,7 @@ const settings: Scene = k => {
 }
 
 export const scenes: Record<SceneName, Scene> = {
-  tenants, dashboard, channels, messages, 'service-quality': serviceQuality, 'chat-memory': chatMemory,
+  login, tenants, dashboard, channels, messages, 'service-quality': serviceQuality, 'chat-memory': chatMemory,
   'agent-memory': agentMemory, 'ops-reports': opsReports, journal, jobs, 'activity-logs': activityLogs,
   'cost-logs': costLogs, notifications, mcp, 'ai-engines': aiEngines, 'ai-agents': aiAgents,
   'my-assistants': myAssistants, 'sales-missions': salesMissions, recommendations, knowledge, crm, dropship,
