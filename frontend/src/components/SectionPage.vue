@@ -5,13 +5,9 @@
 -->
 <template>
   <div ref="root" class="section-page">
-    <header class="section-header">
-      <div class="min-w-0">
-        <h1 class="text-h5 font-weight-bold">{{ title }}</h1>
-        <p class="text-body-2 text-medium-emphasis">{{ description }}</p>
-      </div>
-      <slot name="actions" />
-    </header>
+    <ModuleHero :scene="scene" :title="title" :description="description">
+      <template v-if="$slots.actions" #actions><slot name="actions" /></template>
+    </ModuleHero>
 
     <div class="section-layout">
       <v-card tag="nav" class="section-nav" :aria-label="title" data-guide="section-menu">
@@ -58,6 +54,8 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import type { SceneName } from './module-hero/palettes'
+import ModuleHero from './module-hero/ModuleHero.vue'
 
 export interface SectionGroup {
   title: string
@@ -65,6 +63,7 @@ export interface SectionGroup {
 }
 
 const props = defineProps<{
+  scene: SceneName
   title: string
   description: string
   groups: SectionGroup[]
@@ -107,16 +106,6 @@ watch(() => props.active, () => {
   margin-inline: auto;
   scroll-margin-top: calc(var(--v-layout-top, 0px) + 16px);
 }
-.section-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-.section-header h1 { margin: 0; }
-.section-header p { margin: 4px 0 0; }
 .section-layout { display: grid; gap: 16px; }
 .section-content { min-width: 0; }
 
@@ -142,7 +131,6 @@ watch(() => props.active, () => {
 
 /* Measured on the page, not the window: the app sidebar can be open or folded. */
 @container section-page (min-width: 700px) {
-  .section-header { margin-bottom: 24px; }
   .section-layout { grid-template-columns: 240px minmax(0, 1fr); gap: 24px; align-items: start; }
   .section-select { display: none; }
   .section-nav {

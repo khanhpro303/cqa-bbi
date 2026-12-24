@@ -1,15 +1,15 @@
 <template>
   <div>
-    <div class="d-flex align-center flex-wrap ga-2 mb-6">
-      <h1 class="text-h5 font-weight-bold">{{ $t('nav_users') }}</h1>
-      <v-spacer class="d-none d-sm-block" />
-      <v-btn v-if="currentTab === 'users'" color="primary" prepend-icon="mdi-account-plus" data-guide="users-create" @click="inviteDialog = true">
-        {{ $t('create_user') }}
-      </v-btn>
-      <v-btn v-else color="teal" prepend-icon="mdi-plus" @click="whitelistDialog = true; whitelistForm = { name: '', zalo_user_id: '', mode: 'qr', selectedOA: activeZaloOAs.length > 0 ? activeZaloOAs[0].external_id : '', user_id: '' }">
-        {{ $t('users_add_whitelist_btn') }}
-      </v-btn>
-    </div>
+    <ModuleHero scene="users" :title="$t('nav_users')">
+      <template #actions>
+        <v-btn v-if="currentTab === 'users'" color="primary" prepend-icon="mdi-account-plus" data-guide="users-create" @click="inviteDialog = true">
+          {{ $t('create_user') }}
+        </v-btn>
+        <v-btn v-else color="teal" prepend-icon="mdi-plus" @click="whitelistDialog = true; whitelistForm = { name: '', zalo_user_id: '', mode: 'qr', selectedOA: activeZaloOAs.length > 0 ? activeZaloOAs[0].external_id : '', user_id: '' }">
+          {{ $t('users_add_whitelist_btn') }}
+        </v-btn>
+      </template>
+    </ModuleHero>
 
     <v-tabs v-model="currentTab" color="primary" class="mb-4" show-arrows>
       <v-tab value="users">{{ $t('users_system_tab') }}</v-tab>
@@ -574,6 +574,7 @@ import ChannelLabel from '../components/channels/ChannelLabel.vue'
 import ChannelSelect from '../components/channels/ChannelSelect.vue'
 import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
 import InternalWorkStaffDialog from '../components/users/InternalWorkStaffDialog.vue'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 const { t } = useI18n()
 

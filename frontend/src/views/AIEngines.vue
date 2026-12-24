@@ -1,5 +1,5 @@
 <template>
-  <SectionPage :title="t('ai_engines')" :description="t('ai_engines_desc')" :groups="navigation" :active="section" param="section">
+  <SectionPage scene="ai-engines" :title="t('ai_engines')" :description="t('ai_engines_desc')" :groups="navigation" :active="section" param="section">
     <template #actions>
       <v-btn v-if="canOpenAgents" variant="outlined" prepend-icon="mdi-robot-outline" append-icon="mdi-arrow-top-right"
         :to="`/${tenantId}/ai-agents`" data-testid="engine-agents">{{ t(isManager ? 'engine_agents_mcp' : 'nav_ai_agents') }}</v-btn>

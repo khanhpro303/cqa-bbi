@@ -1,41 +1,40 @@
 <template>
   <div>
-    <div class="d-flex align-center flex-wrap ga-2 mb-6" :class="{ 'groups-head': currentTab === 'groups' }">
-      <h1 class="text-h5 font-weight-bold">{{ $t('nav_crm') }}</h1>
-      <v-spacer class="d-none d-sm-block" />
-      
+    <ModuleHero scene="crm" :title="$t('nav_crm')" :class="{ 'groups-head': currentTab === 'groups' }">
       <!-- Action buttons depending on active tab -->
-      <template v-if="canEditCRM && currentTab === 'campaigns'">
-        <v-btn
-          color="primary"
-          prepend-icon="mdi-bullhorn-outline"
-          @click="startCreateCampaign"
-        >
-          {{ $t('campaign_create') }}
+      <template v-if="canEditCRM && !['order_tracking', 'promotions'].includes(currentTab)" #actions>
+        <template v-if="canEditCRM && currentTab === 'campaigns'">
+          <v-btn
+            color="primary"
+            prepend-icon="mdi-bullhorn-outline"
+            @click="startCreateCampaign"
+          >
+            {{ $t('campaign_create') }}
+          </v-btn>
+        </template>
+        <template v-else-if="canEditCRM && currentTab === 'groups'">
+          <v-btn
+            v-if="isOwnerOrAdmin"
+            ref="managedGroupsBulkButton"
+            variant="outlined"
+            :aria-label="t('crm_managed_groups_action')"
+            prepend-icon="mdi-playlist-check"
+            class="text-none"
+            data-testid="open-managed-groups"
+            aria-haspopup="dialog"
+            @click="openManagedGroupsDialog($event)"
+          >
+            {{ t('crm_directory_bulk') }}
+          </v-btn>
+          <v-btn color="primary" prepend-icon="mdi-plus" variant="flat" @click="openCreateGroupDialog()">
+            Thêm nhóm mới
+          </v-btn>
+        </template>
+        <v-btn v-else-if="canEditCRM && !['order_tracking', 'promotions', 'campaigns'].includes(currentTab)" color="teal" prepend-icon="mdi-account-plus" @click="openInviteDialog">
+          Tạo mã kích hoạt khách
         </v-btn>
       </template>
-      <template v-else-if="canEditCRM && currentTab === 'groups'">
-        <v-btn
-          v-if="isOwnerOrAdmin"
-          ref="managedGroupsBulkButton"
-          variant="outlined"
-          :aria-label="t('crm_managed_groups_action')"
-          prepend-icon="mdi-playlist-check"
-          class="text-none"
-          data-testid="open-managed-groups"
-          aria-haspopup="dialog"
-          @click="openManagedGroupsDialog($event)"
-        >
-          {{ t('crm_directory_bulk') }}
-        </v-btn>
-        <v-btn color="primary" prepend-icon="mdi-plus" variant="flat" @click="openCreateGroupDialog()">
-          Thêm nhóm mới
-        </v-btn>
-      </template>
-      <v-btn v-else-if="canEditCRM && !['order_tracking', 'promotions', 'campaigns'].includes(currentTab)" color="teal" prepend-icon="mdi-account-plus" @click="openInviteDialog">
-        Tạo mã kích hoạt khách
-      </v-btn>
-    </div>
+    </ModuleHero>
 
     <!-- Navigation Tabs -->
     <div class="crm-tabs mb-4">
@@ -1393,6 +1392,7 @@ import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
 import { findEndpointsMissingGroups, findEndpointsMissingBrands } from '../utils/erp-permission-validation'
+import ModuleHero from '../components/module-hero/ModuleHero.vue'
 
 const route = useRoute()
 const { t } = useI18n()
@@ -3098,7 +3098,6 @@ async function saveGroupEndpoints() {
 .groups-head {
   font-family: var(--cqa-font);
 }
-.groups-head h1 { margin: 0; }
 .groups-head .v-btn, .roster-toggle { letter-spacing: normal; text-transform: none; }
 .groups-head .v-btn--variant-outlined { border-color: rgba(var(--v-border-color), .18); }
 .directory-header {
@@ -3127,8 +3126,6 @@ async function saveGroupEndpoints() {
   box-shadow: 0 1px 4px rgba(0, 0, 0, .13);
 }
 @media (max-width: 640px) {
-  .groups-head { margin-bottom: 8px !important; }
-  .groups-head h1 { width: 100%; margin-bottom: 4px; }
   .groups-head .v-btn { padding-inline: 10px; font-size: .8125rem; }
   .directory-header { padding: 10px 12px 8px; justify-content: center; }
   .personal-roster-card { margin-inline: 12px; }

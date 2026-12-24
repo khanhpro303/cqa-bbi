@@ -42,6 +42,7 @@ function mountPage() {
       config: { warnHandler: (message) => { if (!message.startsWith('Failed to resolve component: v-')) throw new Error(message) } },
       renderStubDefaultSlot: true,
       stubs: {
+        ModuleHero: false,
         ShipmentCard: false,
         ShipmentDetail: false,
         ShipmentTrack: false,
