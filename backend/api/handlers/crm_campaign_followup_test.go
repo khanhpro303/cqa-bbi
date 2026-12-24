@@ -176,6 +176,7 @@ func TestDeleteFollowUpCampaignMySQL(t *testing.T) {
 	owned := []any{
 		&models.Campaign{}, &models.CampaignSegment{}, &models.CampaignRun{}, &models.CampaignOfferDelivery{},
 		&models.CampaignDebtDelivery{}, &models.CampaignFollowUpEvent{}, &models.CampaignFollowUpDelivery{},
+		&models.NotificationLog{}, &models.AgentGuardDecision{},
 	}
 	deleteCampaign := func() int {
 		recorder := httptest.NewRecorder()
@@ -212,6 +213,11 @@ func TestDeleteFollowUpCampaignMySQL(t *testing.T) {
 				&models.CampaignSegment{ID: "segment", CampaignID: campaignID, GroupID: uuid.NewSHA1(uuid.NameSpaceOID, []byte("900")).String()},
 				&models.CloudifyOrderEvent{ID: "event", TenantID: tenantID, DedupKey: "event", Kind: cloudifyorders.KindDeliveryListCreated, OrderID: 2,
 					OrderDate: now.Add(-time.Second).Format(time.RFC3339), DeliveryListCode: "BKGH-MOI", CreatedAt: now.Add(-time.Second), DeliveryStatus: "skipped"},
+				// Rows that other campaign kinds and the alerts leave.
+				&models.CampaignOfferDelivery{ID: "offer", TenantID: tenantID, CampaignID: campaignID},
+				&models.CampaignDebtDelivery{ID: "debt", TenantID: tenantID, CampaignID: campaignID},
+				&models.NotificationLog{ID: "alert", TenantID: tenantID, JobID: campaignID, Source: "campaign", SentAt: now},
+				&models.AgentGuardDecision{ID: "check", TenantID: tenantID, RefID: campaignID},
 			} {
 				if err := database.Create(row).Error; err != nil {
 					t.Fatal(err)
@@ -264,7 +270,8 @@ func TestDeleteFollowUpCampaignMySQL(t *testing.T) {
 func TestDeleteCampaignRetriesDeadlockMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.Campaign{}, &models.CampaignSegment{}, &models.CampaignRun{}, &models.CampaignOfferDelivery{},
-		&models.CampaignDebtDelivery{}, &models.CampaignFollowUpEvent{}, &models.CampaignFollowUpDelivery{}); err != nil {
+		&models.CampaignDebtDelivery{}, &models.CampaignFollowUpEvent{}, &models.CampaignFollowUpDelivery{},
+		&models.NotificationLog{}, &models.AgentGuardDecision{}); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
@@ -295,7 +302,10 @@ func TestDeleteCampaignRetriesDeadlockMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	deleted := make(chan error, 1)
-	go func() { deleted <- deleteCampaignRows("tenant", "campaign") }()
+	go func() {
+		_, err := deleteCampaignRows("tenant", "campaign")
+		deleted <- err
+	}()
 	time.Sleep(300 * time.Millisecond) // the delete holds the campaign and waits for the delivery
 	if err := sender.Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ?", "campaign").Find(&models.Campaign{}).Error; err != nil {
 		t.Fatal(err)

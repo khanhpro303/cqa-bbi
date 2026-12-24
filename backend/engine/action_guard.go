@@ -106,8 +106,8 @@ const (
 
 // NotifyActionsHeld warns staff on Zalo, through the channel's handover alert
 // destination (as the "AI đang lỗi" alert does), that the AI held actions.
-// One message carries every action held in one run. It reports whether the
-// warning was sent.
+// One message carries every action held in one run of a campaign (RefID). It
+// reports whether the warning was sent.
 func NotifyActionsHeld(ctx context.Context, channel models.Channel, held []HeldAction) bool {
 	if len(held) == 0 || db.DB == nil {
 		return false
@@ -141,7 +141,7 @@ func NotifyActionsHeld(ctx context.Context, channel models.Channel, held []HeldA
 		log.Printf("[action-guard] channel %s: no Zalo warning destination: %v", channel.ID, sendErr)
 		return false
 	}
-	recordActionGuardLog(ctx, channel.TenantID, recipient, body, sendErr)
+	recordActionGuardLog(ctx, channel.TenantID, held[0].Check.RefID, recipient, body, sendErr)
 	if sendErr != nil {
 		log.Printf("[action-guard] channel %s: Zalo warning failed: %v", channel.ID, sendErr)
 		return false
@@ -174,16 +174,16 @@ func actionGuardLabel(a ActionCheck) string {
 	return kind
 }
 
-func recordActionGuardLog(ctx context.Context, tenantID, recipient, body string, sendErr error) {
+func recordActionGuardLog(ctx context.Context, tenantID, campaignID, recipient, body string, sendErr error) {
 	now := time.Now()
 	entry := models.NotificationLog{
-		ID: uuid.NewString(), TenantID: tenantID, ChannelType: "zalo", Source: actionGuardSource,
+		ID: uuid.NewString(), TenantID: tenantID, JobID: campaignID, ChannelType: "zalo", Source: actionGuardSource,
 		Recipient: recipient, Subject: actionGuardSubject, Body: body, Status: "sent", SentAt: now, CreatedAt: now,
 	}
 	if sendErr != nil {
 		entry.Status, entry.ErrorMessage = "failed", sendErr.Error()
 	}
-	if err := db.DB.WithContext(ctx).Create(&entry).Error; err != nil {
+	if err := createCampaignRow(db.DB.WithContext(ctx), campaignID, &entry); err != nil {
 		log.Printf("[action-guard] log warning: %v", err)
 	}
 }
