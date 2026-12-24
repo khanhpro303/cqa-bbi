@@ -95,7 +95,7 @@
       <v-divider v-if="!root.restricted" />
       <div v-if="!root.restricted" class="pa-3">
         <div class="text-overline text-medium-emphasis px-1">{{ $t('at_history') }}</div>
-        <div v-for="event in tree.events" :key="event.id" class="atd-event" :data-testid="`task-event-${event.kind}`">
+        <div v-for="event in tree.events" :key="event.id || event.task_id + event.at" class="atd-event" :data-testid="`task-event-${event.kind}`">
           <v-icon size="16" class="mt-1" :color="eventColor(event.kind)">{{ eventIcon(event.kind) }}</v-icon>
           <div class="flex-grow-1 min-w-0">
             <div class="text-caption text-medium-emphasis">
@@ -185,6 +185,7 @@ const EVENT_ICON: Record<string, string> = {
   assigned: 'mdi-clipboard-arrow-right-outline', run: 'mdi-robot-outline', delegated: 'mdi-source-branch', child_done: 'mdi-check-all',
   waiting: 'mdi-timer-sand', asked: 'mdi-account-question-outline', answered: 'mdi-reply-outline', file: 'mdi-file-outline',
   finished: 'mdi-check-circle-outline', failed: 'mdi-alert-circle-outline', cancelled: 'mdi-cancel', action_result: 'mdi-email-check-outline',
+  notified: 'mdi-message-arrow-right-outline',
 }
 function eventIcon(kind: string) { return EVENT_ICON[kind] || 'mdi-circle-small' }
 function eventColor(kind: string) { return kind === 'failed' ? 'error' : kind === 'finished' ? 'success' : kind === 'asked' ? 'warning' : undefined }

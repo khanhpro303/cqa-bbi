@@ -12,41 +12,57 @@ import (
 	"gorm.io/gorm"
 )
 
-// A staff member runs their assistants from their own chat with the OA, in a
-// message that came alone or was collected from several; nobody else does,
-// and nothing unsigned.
-func TestZaloOAAssistantsMySQL(t *testing.T) {
+// assistantChat is a company whose staff member (Zalo ID 10001) may have
+// personal assistants and writes to the bot of channel; the clerk (10002)
+// may not.
+type assistantChat struct {
+	db                   *gorm.DB
+	tenant, staff, clerk string
+	channel              models.Channel
+}
+
+func newAssistantChat(t *testing.T, channel models.Channel) assistantChat {
+	t.Helper()
 	testDB := chatMemoryScopeTestDB(t)
-	if err := testDB.AutoMigrate(&models.User{}, &models.UserTenant{}, &models.ZaloWhitelist{}, &models.AssistantChat{}); err != nil {
+	if err := testDB.AutoMigrate(&models.User{}, &models.UserTenant{}, &models.ZaloWhitelist{}, &models.AssistantChat{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}); err != nil {
 		t.Fatal(err)
 	}
-	tenant, channel := pkg.NewUUID(), models.Channel{ID: pkg.NewUUID(), ChannelType: "zalo_oa", ExternalID: "16500", Name: "OA", IsActive: true, Metadata: "{}", CredentialsEncrypted: []byte("x")}
-	channel.TenantID = tenant
-	staff, clerk := pkg.NewUUID(), pkg.NewUUID()
+	f := assistantChat{db: testDB, tenant: pkg.NewUUID(), staff: pkg.NewUUID(), clerk: pkg.NewUUID(), channel: channel}
+	f.channel.ID, f.channel.TenantID, f.channel.ExternalID, f.channel.Name, f.channel.IsActive = pkg.NewUUID(), f.tenant, "16500", "Bot", true
+	f.channel.Metadata, f.channel.CredentialsEncrypted = "{}", []byte("x")
 	rows := []any{
-		&models.Tenant{ID: tenant, Name: "assistants", Slug: "assistants-" + tenant[:8], Settings: "{}"}, &channel,
-		&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "ai_agent_erp_token_private", ValuePlain: "fixture"},
+		&models.Tenant{ID: f.tenant, Name: "assistants", Slug: "assistants-" + f.tenant[:8], Settings: "{}"}, &f.channel,
+		&models.AppSetting{ID: pkg.NewUUID(), TenantID: f.tenant, SettingKey: "ai_agent_erp_token_private", ValuePlain: "fixture"},
 	}
-	for user, c := range map[string]struct{ zalo, permissions string }{staff: {"10001", `{"personal_assistants":"rw"}`}, clerk: {"10002", `{"ai_agents":"rw"}`}} {
+	for user, c := range map[string]struct{ zalo, permissions string }{f.staff: {"10001", `{"personal_assistants":"rw"}`}, f.clerk: {"10002", `{"ai_agents":"rw"}`}} {
 		rows = append(rows, &models.User{ID: user, Email: user + "@example.test", PasswordHash: "x", Name: "x"},
-			&models.UserTenant{UserID: user, TenantID: tenant, Role: "member", Permissions: c.permissions},
-			&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, UserID: user, ZaloUserID: c.zalo, Status: "active"})
+			&models.UserTenant{UserID: user, TenantID: f.tenant, Role: "member", Permissions: c.permissions},
+			&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: f.channel.ID, UserID: user, ZaloUserID: c.zalo, Status: "active"})
 	}
 	t.Cleanup(func() {
 		for _, m := range []any{&models.AssistantChat{}, &models.ZaloWhitelist{}, &models.UserTenant{}, &models.AppSetting{}, &models.Channel{}} {
-			testDB.Where("tenant_id = ?", tenant).Delete(m)
+			testDB.Where("tenant_id = ?", f.tenant).Delete(m)
 		}
-		testDB.Where("id IN ?", []string{staff, clerk}).Delete(&models.User{})
-		testDB.Where("id = ?", tenant).Delete(&models.Tenant{})
+		testDB.Where("id IN ?", []string{f.staff, f.clerk}).Delete(&models.User{})
+		testDB.Where("id = ?", f.tenant).Delete(&models.Tenant{})
 	})
 	for _, row := range rows {
 		if err := testDB.Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := agents.SetEnabled(t.Context(), tenant, staff, true); err != nil {
+	if err := agents.SetEnabled(t.Context(), f.tenant, f.staff, true); err != nil {
 		t.Fatal(err)
 	}
+	return f
+}
+
+// A staff member runs their assistants from their own chat with the OA, in a
+// message that came alone or was collected from several; nobody else does,
+// and nothing unsigned.
+func TestZaloOAAssistantsMySQL(t *testing.T) {
+	f := newAssistantChat(t, models.Channel{ChannelType: "zalo_oa"})
+	testDB, tenant, channel, staff, clerk := f.db, f.tenant, f.channel, f.staff, f.clerk
 	credentials := channels.ZaloOACredentials{AppID: "app", OAId: "16500"}
 	message := func(id, sender string) ZaloWebhookPayload {
 		p := ZaloWebhookPayload{AppID: "app", EventName: "user_send_text", Timestamp: strconv.FormatInt(time.Now().UnixMilli(), 10), SignatureVerified: true}
@@ -81,7 +97,7 @@ func TestZaloOAAssistantsMySQL(t *testing.T) {
 	if err := testDB.Model(&models.AssistantChat{}).Where("id = ?", id).Update("confirmed_at", time.Now()).Error; err != nil {
 		t.Fatal(err)
 	}
-	if grant = zaloOAAssistants(t.Context(), turn, channel, credentials, "active", ""); grant == nil || !grant.Confirmed {
+	if grant = zaloOAAssistants(t.Context(), turn, channel, credentials, "active", ""); grant == nil || grant.ChatID == "" {
 		t.Fatalf("after confirming: grant = %+v", grant)
 	}
 	link := testDB.Model(&models.ZaloWhitelist{}).Where("tenant_id = ? AND zalo_user_id = ?", tenant, "10001")

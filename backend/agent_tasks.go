@@ -29,6 +29,7 @@ func startAgentTasks(ctx context.Context, cfg *config.Config) (*workers.AgentTas
 		queue.Close()
 		return nil, err
 	}
+	go workers.RunAgentTaskNotices(ctx, cfg, store)
 	handlers.SetAgentTasks(box, queue.Wake)
 	return queue, nil
 }

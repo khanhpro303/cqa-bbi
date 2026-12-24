@@ -66,11 +66,11 @@ func OwnAssistants(ctx context.Context, chat PersonalChat, turnID string) (*engi
 	if err != nil || !may(models.PermPersonalAssistants, "w") {
 		return nil, err
 	}
-	confirmed, err := chat.Confirmed(ctx)
+	chatID, err := chat.Confirmed(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return &engine.AssistantsGrant{UserID: chat.UserID, TurnID: turnID, Confirmed: confirmed}, nil
+	return &engine.AssistantsGrant{UserID: chat.UserID, TurnID: turnID, ChatID: chatID}, nil
 }
 
 // MemberRights is what userID may do in the workspace now; nothing when they
@@ -91,17 +91,28 @@ func (c PersonalChat) row(d *gorm.DB) *gorm.DB {
 	return d.Model(&models.AssistantChat{}).Where("tenant_id = ? AND user_id = ? AND channel_id = ? AND sender_id = ?", c.TenantID, c.UserID, c.ChannelID, c.SenderID)
 }
 
-// Confirmed reports whether the user said on the app that the chat is theirs
-// (models.AssistantChat). Another account, or another user of this one, is
-// another chat.
-func (c PersonalChat) Confirmed(ctx context.Context) (bool, error) {
+// Confirmed is the ID of the chat (models.AssistantChat) once the user said on
+// the app that it is theirs, else "". Another account, or another user of this
+// one, is another chat.
+func (c PersonalChat) Confirmed(ctx context.Context) (string, error) {
 	d, err := database(ctx)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	var n int64
-	err = c.row(d).Where("confirmed_at IS NOT NULL").Count(&n).Error
-	return n > 0, err
+	var row models.AssistantChat
+	err = c.row(d).Select("id").Where("confirmed_at IS NOT NULL").Limit(1).Find(&row).Error
+	return row.ID, err
+}
+
+// ConfirmedChat is the chat Confirmed named id; false once it is gone.
+func ConfirmedChat(ctx context.Context, tenantID, id string) (PersonalChat, bool, error) {
+	d, err := database(ctx)
+	if err != nil {
+		return PersonalChat{}, false, err
+	}
+	var row models.AssistantChat
+	res := d.Where("tenant_id = ? AND id = ? AND confirmed_at IS NOT NULL", tenantID, id).Limit(1).Find(&row)
+	return PersonalChat{TenantID: row.TenantID, ChannelID: row.ChannelID, SenderID: row.SenderID, UserID: row.UserID}, res.RowsAffected == 1, res.Error
 }
 
 // AskToConfirm returns the ID under which the user confirms the chat on the
@@ -125,14 +136,14 @@ func (c PersonalChat) AskToConfirm(ctx context.Context) (string, error) {
 // whose user is read again by the caller: what the assistants told the turn is
 // for the person who confirmed the chat, while they are that person.
 func (c PersonalChat) StillGranted(ctx context.Context, grant *engine.AssistantsGrant) (bool, error) {
-	if grant == nil || !grant.Confirmed {
+	if grant == nil || grant.ChatID == "" {
 		return true, nil // the turn learned nothing of the assistants
 	}
 	if c.UserID != grant.UserID {
 		return false, nil
 	}
 	now, err := OwnAssistants(ctx, c, grant.TurnID)
-	return now != nil && now.Confirmed, err
+	return now != nil && now.ChatID != "", err
 }
 
 // ErrTooManyPersonal: the person already has as many assistants as allowed.

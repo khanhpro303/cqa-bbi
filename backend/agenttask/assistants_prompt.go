@@ -6,6 +6,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -19,12 +20,16 @@ const (
 	promptMaxWaiting    = 5
 	promptMaxAskRunes   = 500
 	promptMaxAboutRunes = 200
+	// Work the bot reported within reportedFor may be what the person
+	// talks about.
+	promptMaxReported = 3
+	reportedFor       = 24 * time.Hour
 )
 
 // AssistantsPrompt is the block a turn that may run the sender's personal
-// assistants reads (engine.PromptMyAssistants): who they are, and what waits
-// for the sender's answer, so a bare "ừ gửi đi" finds its task. "" on every
-// other turn.
+// assistants reads (engine.PromptMyAssistants): who they are, what waits for
+// the sender's answer, so a bare "ừ gửi đi" finds its task, and the work the
+// bot just told them of. "" on every other turn.
 func AssistantsPrompt(ctx context.Context, p *engine.GroupPermissionContext) string {
 	if p == nil || !p.ToolAllowed(agents.ToolMyAssistants) {
 		return ""
@@ -43,7 +48,7 @@ func assistantsBlock(ctx context.Context, tenantID string, grant *engine.Assista
 	if grant == nil {
 		return ""
 	}
-	if !grant.Confirmed {
+	if grant.ChatID == "" {
 		return strings.TrimSpace(engine.TaskPromptText(tenantID, promptKey)) + "\n<tro_ly_rieng>\n(Zalo này chưa được xác nhận)\n</tro_ly_rieng>"
 	}
 	own, err := agents.ListAgentsOf(ctx, tenantID, grant.UserID)
@@ -54,6 +59,11 @@ func assistantsBlock(ctx context.Context, tenantID string, grant *engine.Assista
 	waiting, err := waitingFor(ctx, tenantID, grant.UserID)
 	if err != nil {
 		log.Printf("[my-assistants] prompt: list waiting work: %v", err)
+		return ""
+	}
+	reported, err := (Store{DB: db.DB}).reported(ctx, grant.ChatID, reportedFor, promptMaxReported)
+	if err != nil {
+		log.Printf("[my-assistants] prompt: list reported work: %v", err)
 		return ""
 	}
 	var b strings.Builder
@@ -74,6 +84,20 @@ func assistantsBlock(ctx context.Context, tenantID string, grant *engine.Assista
 		b.WriteString("\n(chưa có trợ lý nào)")
 	}
 	b.WriteString("\n</tro_ly_rieng>")
+	if len(reported) > 0 {
+		b.WriteString("\n<viec_vua_bao>")
+		for _, t := range reported {
+			who, outcome := names[t.AgentID], "đã xong"
+			if who == "" {
+				who = "đã xóa"
+			}
+			if t.Status != Succeeded {
+				outcome = "không làm được"
+			}
+			fmt.Fprintf(&b, "\n- task_id %s, trợ lý %s, việc \"%s\": %s", t.ID, who, engine.UntrustedText(t.Title), outcome)
+		}
+		b.WriteString("\n</viec_vua_bao>")
+	}
 	if len(waiting) == 0 {
 		return b.String()
 	}

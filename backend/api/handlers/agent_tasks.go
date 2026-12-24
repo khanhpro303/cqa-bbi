@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -708,6 +709,12 @@ func (a AgentTasksAPI) get(c *gin.Context) {
 		agentTaskError(c, err)
 		return
 	}
+	var notes []models.AgentTaskNotice
+	if t.OwnerUserID != "" {
+		if notes, err = store.NoticeNotes(ctx, tenantID, ids); err != nil {
+			log.Printf("[agent-tasks] %s: read its notices: %v", t.RootID, err)
+		}
+	}
 	files, err := store.Files(ctx, tenantID, t.RootID)
 	if err != nil {
 		agentTaskError(c, err)
@@ -734,6 +741,12 @@ func (a AgentTasksAPI) get(c *gin.Context) {
 	eventViews := make([]agentTaskEventView, len(events))
 	for i, e := range events {
 		eventViews[i] = agentTaskEventView{ID: e.ID, TaskID: e.TaskID, Kind: e.Kind, Actor: names.actor(e.Actor), Text: e.Text, Data: e.Data, At: e.At}
+	}
+	if len(notes) > 0 {
+		for _, n := range notes {
+			eventViews = append(eventViews, agentTaskEventView{TaskID: n.TaskID, Kind: "notified", Actor: names.actor("system"), Text: n.Note, At: *n.ClosedAt})
+		}
+		slices.SortStableFunc(eventViews, func(a, b agentTaskEventView) int { return a.At.Compare(b.At) })
 	}
 	type fileView struct {
 		ID          string    `json:"id"`

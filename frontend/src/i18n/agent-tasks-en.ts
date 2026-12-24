@@ -107,6 +107,7 @@ export default {
   at_event_failed: 'failed',
   at_event_cancelled: 'stopped',
   at_event_action_result: 'action result',
+  at_event_notified: 'Zalo notice',
 
   at_limits_title: 'Limits for agent work',
   at_limits_intro: 'Guard rails so agents do not hand work around in circles, run forever or overspend. 0 uses the default.',
@@ -124,6 +125,8 @@ export default {
   at_limit_email_route: 'Route for approved emails',
   at_limit_email_route_hint: 'From Settings > Notifications. Email only goes to company members, after you approve.',
   at_limit_email_route_auto: 'First enabled email route',
+  at_limit_personal_notices: 'Bot writes on Zalo when an assistant asks or finishes',
+  at_limit_personal_notices_hint: 'Only in the private chat the person gave the work in. Work given on the page is followed on the page.',
   at_limits_reset: 'Reset to default',
   at_limits_failed: 'Could not save limits.',
   at_limits_saved: 'Limits saved.',

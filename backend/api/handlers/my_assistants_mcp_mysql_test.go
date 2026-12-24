@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func (f chatFixture) confirm(t *testing.T, channel, zalo, user string) {
 // turn is what a message (id) from a Zalo account is signed with.
 func (f chatFixture) turn(zalo, user, id string) *engine.GroupPermissionContext {
 	p := engine.GroupPermissionContext{TenantID: f.tenant, ChannelID: f.channel, ZaloUserID: zalo, AgentType: agents.TierPrivate, PersonalZalo: true,
-		Assistants: &engine.AssistantsGrant{UserID: user, TurnID: id, Confirmed: true}}
+		Assistants: &engine.AssistantsGrant{UserID: user, TurnID: id, ChatID: "chat-of-" + user}}
 	agents.Selection{Agent: agents.Agent{Key: "noi-bo"}}.ApplyTo(&p)
 	return &p
 }
@@ -102,6 +103,33 @@ func (f chatFixture) call(t *testing.T, p *engine.GroupPermissionContext, tool s
 		t.Fatalf("%s: %v", tool, err)
 	}
 	return body, result["isError"].(bool)
+}
+
+// chatOn is a channel whose bot user writes to in their own chat, as Zalo user
+// zaloID.
+func (f chatFixture) chatOn(t *testing.T, user, zaloID, channelType, metadata string) string {
+	t.Helper()
+	if err := db.DB.AutoMigrate(&models.Channel{}, &models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}); err != nil {
+		t.Fatal(err)
+	}
+	id, account := pkg.NewUUID(), strconv.FormatInt(time.Now().UnixNano(), 10)
+	channel := models.Channel{ID: id, TenantID: f.tenant, ChannelType: channelType, ExternalID: account, Name: channelType, IsActive: true,
+		PersonalZaloAutoReplyEnabled: true, Metadata: metadata, CredentialsEncrypted: []byte("x")}
+	now := time.Now()
+	for _, row := range []any{&channel,
+		&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: channel.ID, UserID: user, ZaloUserID: zaloID, Status: "active"},
+		&models.PersonalZaloThreadApproval{ChannelID: channel.ID, AccountExternalID: account, ThreadType: "user", ThreadID: zaloID, Status: "approved", Present: true, FirstSeenAt: now},
+	} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		db.DB.Where("id = ?", channel.ID).Delete(&models.Channel{})
+		db.DB.Where("channel_id = ?", channel.ID).Delete(&models.ZaloWhitelist{})
+		db.DB.Where("channel_id = ?", channel.ID).Delete(&models.PersonalZaloThreadApproval{})
+	})
+	return channel.ID
 }
 
 // ok is say for a call that must work; refused for one that must not, with
@@ -241,7 +269,7 @@ func TestMyAssistantWorkByChatMySQL(t *testing.T) {
 	// What it asks reaches the person, and their answer lets it go on.
 	f.waits(t, id, agenttask.Question{Kind: agenttask.AskQuestion, Text: "Tính cả đơn huỷ không?", Options: []string{"Có", "Không"}})
 	prompt := agenttask.AssistantsPrompt(t.Context(), &engine.GroupPermissionContext{TenantID: f.tenant,
-		Assistants: &engine.AssistantsGrant{UserID: "user-1", TurnID: "m4", Confirmed: true}})
+		Assistants: &engine.AssistantsGrant{UserID: "user-1", TurnID: "m4", ChatID: "chat"}})
 	for _, want := range []string{"- Số liệu", "- Soạn thảo", id, "Tính cả đơn huỷ không?", "Có / Không"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the prompt lacks %q: %s", want, prompt)
@@ -307,6 +335,57 @@ func TestMyAssistantWorkByChatMySQL(t *testing.T) {
 		if strings.Contains(row.Detail, "Báo cáo") {
 			t.Errorf("the activity log, open to colleagues, tells %q", row.Detail)
 		}
+	}
+}
+
+// The bot writes back in the chat work was given in only where it can write
+// first and the company lets it, and the person is told which it is.
+func TestWorkByChatIsReportedWhereTheBotCanWriteMySQL(t *testing.T) {
+	f := newChatFixture(t)
+	limits := agenttask.Limits{PersonalOpen: 10}
+	if err := agenttask.SaveLimits(t.Context(), db.DB, f.tenant, limits); err != nil {
+		t.Fatal(err)
+	}
+	f.ok(t, "user-1", "m0", agents.ToolSaveMyAssistant, map[string]any{"name": "Kho", "instructions": "Đếm kho."})
+	oa := f.chatOn(t, "user-1", "10001", "zalo_oa", "{}")
+	chatbot := f.chatOn(t, "user-1", "10001", "personal_zalo_import", `{"chatbot_mode":"chatbot"}`)
+	internbot := f.chatOn(t, "user-1", "10001", "personal_zalo_import", `{"chatbot_mode":"internbot"}`)
+	for _, channel := range []string{oa, chatbot, internbot} {
+		f.confirm(t, channel, "10001", "user-1")
+	}
+	give := func(channel, turn string) (string, string) {
+		t.Helper()
+		p := f.turn("10001", "user-1", turn)
+		p.ChannelID = channel
+		body, failed := f.call(t, p, agents.ToolMyAssistantWork, map[string]any{"action": "give", "assistant": "Kho", "goal": "Đếm " + turn})
+		if failed {
+			t.Fatalf("give on %q: %v", channel, body)
+		}
+		var chat models.AssistantChat
+		if err := db.DB.Where("id IN (?)", db.DB.Model(&models.AgentTaskChat{}).Select("chat_id").Where("root_id = ?", body["task"].(map[string]any)["task_id"])).
+			Limit(1).Find(&chat).Error; err != nil {
+			t.Fatal(err)
+		}
+		return chat.ChannelID, body["notice"].(string)
+	}
+	for turn, c := range map[string]struct {
+		channel string
+		writes  bool
+	}{"oa": {oa, true}, "chatbot": {chatbot, true}, "internbot": {internbot, false}} {
+		want := ""
+		if c.writes {
+			want = c.channel
+		}
+		if channel, notice := give(c.channel, turn); channel != want || strings.Contains(notice, "tự nhắn vào đoạn chat này") != c.writes {
+			t.Errorf("%s: notices on %q, told %q", turn, channel, notice)
+		}
+	}
+	limits.PersonalNoticesOff = true
+	if err := agenttask.SaveLimits(t.Context(), db.DB, f.tenant, limits); err != nil {
+		t.Fatal(err)
+	}
+	if channel, notice := give(oa, "off"); channel != "" || strings.Contains(notice, "tự nhắn vào đoạn chat này") {
+		t.Errorf("turned off: notices on %q, told %q", channel, notice)
 	}
 }
 
@@ -407,7 +486,7 @@ func TestAssistantsInChatFollowDataRightsMySQL(t *testing.T) {
 		t.Helper()
 		list := f.ok(t, "user-2", "m3", agents.ToolMyAssistants, nil)
 		raw, _ := json.Marshal(list)
-		grant := &engine.AssistantsGrant{UserID: "user-2", TurnID: "m3", Confirmed: true}
+		grant := &engine.AssistantsGrant{UserID: "user-2", TurnID: "m3", ChatID: "chat"}
 		p := f.turn("zalo-user-2", "user-2", "m3")
 		return string(raw) + agenttask.AssistantsPrompt(t.Context(), p) + agenttask.AssistantsIntentRule(t.Context(), f.tenant, grant)
 	}
@@ -433,4 +512,41 @@ func TestAssistantsInChatFollowDataRightsMySQL(t *testing.T) {
 	}
 	f.refused(t, "user-2", "m3", agents.ToolMyAssistants, map[string]any{"task_id": id}, "data_restricted")
 	f.refused(t, "user-2", "m3", agents.ToolMyAssistantWork, map[string]any{"action": "answer", "task_id": id, "text": "ừ"}, "data_restricted")
+}
+
+// The page shows what became of the bot's messages between the steps of the
+// work, though the work's own history does not have it.
+func TestPageShowsTheMessagesAboutWorkMySQL(t *testing.T) {
+	f := newChatFixture(t)
+	f.ok(t, "user-1", "m1", agents.ToolSaveMyAssistant, map[string]any{"name": "Kho", "instructions": "Đếm kho."})
+	id := f.ok(t, "user-1", "m2", agents.ToolMyAssistantWork, map[string]any{"action": "give", "assistant": "Kho", "goal": "Đếm kho"})["task"].(map[string]any)["task_id"].(string)
+	f.waits(t, id, agenttask.Question{Kind: agenttask.AskQuestion, Text: "Kho nào?"})
+	task, err := AgentTaskStore().Get(t.Context(), f.tenant, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(time.Second)
+	if err := db.DB.Create(&models.AgentTaskNotice{TaskID: id, Runs: task.Runs, Status: task.Status, TenantID: f.tenant, ChatID: "chat", SentAt: &at, Note: "Đã nhắn Zalo cho người giao.", ClosedAt: &at, CreatedAt: at}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := AgentTaskStore().Note(t.Context(), task, agenttask.EventAnswered, agenttask.UserActor("user-1"), "Kho Quận 7", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DB.Model(&models.AgentTaskEvent{}).Where("task_id = ? AND kind = ?", id, agenttask.EventAnswered).UpdateColumn("at", at.Add(time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	var tree struct {
+		Events []agentTaskEventView `json:"events"`
+	}
+	_, body := f.as("user-1", "member", personalGrant, http.MethodGet, "/agent-tasks/"+id, nil)
+	if err := json.Unmarshal([]byte(body), &tree); err != nil {
+		t.Fatal(err)
+	}
+	kinds := make([]string, len(tree.Events))
+	for i, e := range tree.Events {
+		kinds[i] = e.Kind
+	}
+	if n := len(kinds); n < 3 || kinds[n-2] != "notified" || kinds[n-1] != agenttask.EventAnswered || tree.Events[n-2].Text == "" {
+		t.Errorf("the page lists %v: %s", kinds, body)
+	}
 }

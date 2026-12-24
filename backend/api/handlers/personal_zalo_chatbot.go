@@ -14,6 +14,7 @@ import (
 	"github.com/hibiken/asynq"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
+	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -651,7 +652,13 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if guest && !directSessionRequired {
 			turn = personalZaloTurn{RunFlow: true, FlowScope: personalZaloLegacyFlowScope(req)}
 		} else if directSessionRequired || !handover {
-			turn, err = planPersonalZaloTurnFor(ctx, sessionConfig, req, groupTurn.Inferred, directSessionRequired && negotiating)
+			if directSessionRequired && personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword) {
+				agenttask.EndChat(ctx, personalZaloAssistants(ctx, req, identity))
+			}
+			turn, err = planPersonalZaloTurnFor(ctx, sessionConfig, req, groupTurn.Inferred, func() bool {
+				// So does a staff member's answer to what their assistant wrote here.
+				return negotiating || agenttask.WroteHere(ctx, personalZaloAssistants(ctx, req, identity), sessionConfig.sessionTTL())
+			})
 			if err != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_session_unavailable"})
 				return
