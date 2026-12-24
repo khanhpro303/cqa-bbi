@@ -98,7 +98,7 @@ export default {
   guide_missions_title: 'Have the bot sell',
   guide_missions_text: 'Each mission is one lot for one customer. The bot offers, negotiates and never reveals the floor price.',
   guide_assistants_title: 'Give your assistants work',
-  guide_assistants_text: 'Create an assistant, tell it how to work, then give it a task. You can send PDF, Word, Excel or CSV files for it to read.',
+  guide_assistants_text: 'Create an assistant, tell it how to work, then give it a task. You can send PDF, Word, Excel or CSV files for it to read. It remembers past tasks and what you answered.',
   guide_memory_title: 'Tell the AI what to remember',
   guide_memory_text: 'Write what the AI should remember when it works with you, such as that you like short reports.',
   guide_replay_title: 'That is all',

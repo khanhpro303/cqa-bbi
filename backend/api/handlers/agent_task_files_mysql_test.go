@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
@@ -143,6 +144,28 @@ func TestPersonalAssistantReadsGivenFilesMySQL(t *testing.T) {
 	if code, body := f.as("user-1", "member", personalGrant, http.MethodGet, "/agent-tasks/"+id+"/files/"+other[0].ID, nil); code != http.StatusNotFound {
 		t.Errorf("a file through another task = %d %s", code, body)
 	}
+
+	// Once the work is done, its assistant reads the file again on the next one,
+	// which is then as private.
+	if err := db.DB.Model(&models.AgentTask{}).Where("id = ?", id).Updates(map[string]any{"status": agenttask.Succeeded, "ended_at": time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	code, out = f.send(t, "user-1", "member", personalGrant, map[string]any{"agent_id": mine, "goal": "Đối chiếu lại"})
+	if code != http.StatusCreated {
+		t.Fatalf("give = %d %v", code, out)
+	}
+	next := out["task"].(map[string]any)["id"].(string)
+	f.runTask(t, next, func(call taskToolCall, _ []string) {
+		if text, failed := call(agents.ToolReadFile, map[string]any{"file_id": other[0].ID}); !failed || strings.Contains(text, "Lương") {
+			t.Errorf("a file of a task at work = %s", text)
+		}
+		if text, failed := call(agents.ToolReadFile, map[string]any{"file_id": given[0].ID}); failed || !strings.Contains(text, "DH2") {
+			t.Errorf("a file of a past task = %s", text)
+		}
+	})
+	if root, err := AgentTaskStore().Get(t.Context(), f.tenant, next); err != nil || !agenttask.HoldsGivenFiles(root) {
+		t.Errorf("the next task's marks = %q, %v", root.DataPermissions, err)
+	}
 }
 
 // A file that cannot be read, or is not for an assistant, gives no task.
@@ -175,6 +198,10 @@ func TestGivenFilesRefusedMySQL(t *testing.T) {
 	db.DB.Model(&models.AgentTaskFile{}).Where("tenant_id = ?", f.tenant).Count(&files)
 	if tasks != 0 || files != 0 {
 		t.Errorf("%d tasks and %d files were kept", tasks, files)
+	}
+	// A name that is no text does not keep the file out.
+	if code, out := f.send(t, "user-1", "member", personalGrant, map[string]any{"agent_id": mine, "goal": "Đọc"}, givenFile{"b\xe3(.txt", "chữ"}); code != http.StatusCreated {
+		t.Errorf("a broken name = %d %v", code, out)
 	}
 	// The form without files is the same request as before.
 	if code, out := f.send(t, "user-1", "member", personalGrant, map[string]any{"agent_id": mine, "goal": "Không kèm file"}); code != http.StatusCreated {

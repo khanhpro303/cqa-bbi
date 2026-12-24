@@ -39,7 +39,7 @@
           <a href="#" class="text-body-2 font-weight-medium text-truncate" @click.prevent="select(task.root_id)">{{ task.title }}</a>
           <span class="text-caption text-medium-emphasis text-no-wrap">· {{ task.agent.name || task.agent.id }}</span>
         </div>
-        <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" :max-budget="maxBudget" @answered="refreshAll" @notify="notify" />
+        <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" :max-budget="maxBudget" :mine="mine" @answered="refreshAll" @notify="notify" @taught="emit('live')" />
       </div>
     </v-card>
 
@@ -89,10 +89,12 @@
           :can-open-sessions="canOpenSessions || mine"
           :can-watch-live="mine"
           :max-budget="maxBudget"
+          :mine="mine"
           @notify="notify"
           @changed="loadList"
           @deleted="removed"
           @open-session="openSession"
+          @taught="emit('live')"
         />
         <div v-else class="pa-6 text-center text-medium-emphasis">{{ $t('at_pick') }}</div>
         </template>
@@ -138,7 +140,7 @@ const emit = defineEmits<{
   (event: 'notify', text: string, color?: string): void
   (event: 'open-session', id: string): void
   (event: 'open-agent', id: string): void
-  // Some task of the company moved.
+  // Some task of the company moved, or an answer joined an assistant's prompt.
   (event: 'live'): void
 }>()
 const { t, locale } = useI18n()

@@ -14,5 +14,6 @@ quyền workspace sẵn có, không thêm nhóm quyền mới.
 Ghi nhớ nhắc đến nhiều khách yêu cầu quyền xem tất cả khách được gắn vào ghi nhớ.
 Quyền qua nhóm CRM áp dụng cho nhóm chưa lưu trữ và liên kết nhân viên đang hoạt động.
 Quy tắc khách áp dụng ở mọi nơi AI đọc trí nhớ: prompt, `recall_memory`, ghi
-nhớ đi kèm kết quả tool, trang Trí nhớ AI và hồ sơ khách. Người rời công ty
+nhớ đi kèm kết quả tool, trang Trí nhớ AI và hồ sơ khách. [Trợ lý riêng](./my-assistants.md#trợ-lý-nhớ-gì)
+đọc ghi nhớ của chủ nó khi làm việc, không ghi thêm; ghi nhớ gắn khách thì chủ phải có CRM (đọc). Người rời công ty
 (không còn trong workspace) không còn quyền nào, kể cả khi Zalo vẫn liên kết.

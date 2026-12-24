@@ -92,6 +92,7 @@ func AgentTaskExec(cfg *config.Config) agenttask.Exec {
 			if owner := (agentTaskNames{viewer: t.CreatedBy, viewerRole: person.role, viewerHas: person.may}); !owner.sees(root) {
 				return agenttask.Outcome{}, fmt.Errorf("%w: người giao không còn quyền xem dữ liệu mà việc này đã đọc", agents.ErrPermanent)
 			}
+			turn.SystemPrompt += assistantMemory(ctx, turn)
 		}
 		agent := turn.Agent
 		agent.Tools = agents.ToolsFor(agent.Tools, func(perm string) bool { return person.may(perm, "r") })

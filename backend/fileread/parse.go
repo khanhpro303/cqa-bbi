@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,9 +21,14 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// Bounds of a page. The runtime cuts a tool's answer at 40,000 characters.
+// Bounds of a page. The runtime cuts a tool's answer at 40,000 characters,
+// and rows lost there are lost in silence: what the rows, the head and the
+// sheets take as JSON stays below that together.
 const (
 	pageRunes    = 16000
+	maxPageJSON  = 28000
+	maxHeadJSON  = 6000
+	maxSheets    = 80
 	maxPageBytes = 60000
 	maxLineRunes = 1000
 	maxCellRunes = 1000
@@ -76,7 +82,10 @@ func decode(data []byte) (string, error) {
 	if err != nil || !utf8.Valid(out) || bytes.IndexByte(out, 0) >= 0 {
 		return "", ErrEncoding
 	}
-	return string(out), nil
+	if text := string(out); strings.Contains(text, "\n") {
+		return text, nil
+	}
+	return strings.ReplaceAll(string(out), "\r", "\n"), nil // lines as old Macs end them
 }
 
 // fold is text as Find compares it. The same Vietnamese letter may be written
@@ -92,7 +101,9 @@ type pager struct {
 	matched  int
 	head     [][]string
 	headSize int
+	headJSON int
 	size     int
+	json     int
 	bytes    int
 }
 
@@ -114,9 +125,10 @@ func (p *pager) add(n int, cells []string, table bool) bool {
 	}
 	p.page.Total++
 	if table && len(p.head) < headRows && p.headSize < headRunes {
-		row := numbered(n, cells, 100)
-		p.head = append(p.head, row)
-		p.headSize += sizeOf(row)
+		if row := numbered(n, cells, 100); p.headJSON+jsonOf(row) <= maxHeadJSON {
+			p.head = append(p.head, row)
+			p.headSize, p.headJSON = p.headSize+sizeOf(row), p.headJSON+jsonOf(row)
+		}
 	}
 	if p.find != "" && !slices.ContainsFunc(cells, func(c string) bool { return strings.Contains(fold(c), p.find) }) {
 		return true
@@ -125,16 +137,18 @@ func (p *pager) add(n int, cells []string, table bool) bool {
 	if n < p.q.From || p.page.Next > 0 {
 		return true
 	}
-	row := numbered(n, cells, maxCellRunes)
-	if sizeOf(row) > pageRunes { // a page holds at least one row
-		row = numbered(n, cells, pageRunes/len(cells))
+	limit := maxCellRunes
+	row := numbered(n, cells, limit)
+	for limit > 1 && (sizeOf(row) > pageRunes || jsonOf(row) > maxPageJSON) { // a page holds at least one row
+		limit /= 2
+		row = numbered(n, cells, limit)
 	}
-	size, raw := sizeOf(row), bytesOf(row)
-	if len(p.page.Rows) > 0 && (p.size+size > pageRunes || p.bytes+raw > maxPageBytes) {
+	size, encoded, raw := sizeOf(row), jsonOf(row), bytesOf(row)
+	if len(p.page.Rows) > 0 && (p.size+size > pageRunes || p.json+encoded > maxPageJSON || p.bytes+raw > maxPageBytes) {
 		p.page.Next = n
 		return true
 	}
-	p.size, p.bytes = p.size+size, p.bytes+raw
+	p.size, p.json, p.bytes = p.size+size, p.json+encoded, p.bytes+raw
 	p.page.Rows = append(p.page.Rows, row)
 	return true
 }
@@ -204,6 +218,12 @@ func sizeOf(row []string) (n int) {
 	return n
 }
 
+// jsonOf is the characters a row takes in the answer.
+func jsonOf(row []string) int {
+	b, _ := json.Marshal(row) // strings always encode
+	return utf8.RuneCount(b) + 1
+}
+
 func bytesOf(row []string) (n int) {
 	for _, c := range row {
 		n += len(c) + 3
@@ -221,18 +241,23 @@ func readCSV(data []byte, p *pager) error {
 	if strings.TrimSpace(text) == "" {
 		return ErrNoText
 	}
-	r := csv.NewReader(strings.NewReader(text))
-	r.Comma = separator(text)
-	r.FieldsPerRecord = -1
-	r.LazyQuotes = true
-	r.ReuseRecord = true
+	sep := separator(text)
+	if !wellQuoted(text, sep) {
+		// One stray quote (32" màn hình) would take the rows after it into a
+		// single cell: each line is a row then.
+		n := 0
+		for line := range strings.Lines(text) {
+			if n++; !p.add(n, splitLine(line, sep), true) {
+				break
+			}
+		}
+		return nil
+	}
+	r := csvReader(text, sep)
 	for n := 1; ; n++ {
 		cells, err := r.Read()
-		if err == io.EOF {
-			return nil
-		}
 		if err != nil {
-			return ErrBroken
+			return nil // the end: wellQuoted read it all
 		}
 		if !p.add(n, cells, true) {
 			return nil
@@ -240,11 +265,43 @@ func readCSV(data []byte, p *pager) error {
 	}
 }
 
+func csvReader(text string, sep rune) *csv.Reader {
+	r := csv.NewReader(strings.NewReader(text))
+	r.Comma, r.FieldsPerRecord, r.ReuseRecord = sep, -1, true
+	return r
+}
+
+// wellQuoted reports whether every quote of a csv is where its rules put it.
+func wellQuoted(text string, sep rune) bool {
+	r := csvReader(text, sep)
+	for {
+		if _, err := r.Read(); err != nil {
+			return err == io.EOF
+		}
+	}
+}
+
+// splitLine is a line of a csv whose quotes cannot be trusted. A line that
+// follows the rules is still read by them.
+func splitLine(line string, sep rune) []string {
+	line = strings.TrimRight(line, "\r\n")
+	if cells, err := csvReader(line, sep).Read(); err == nil {
+		return cells
+	}
+	cells := strings.Split(line, string(sep))
+	for i, c := range cells {
+		if len(c) > 1 && c[0] == '"' && c[len(c)-1] == '"' {
+			cells[i] = c[1 : len(c)-1]
+		}
+	}
+	return cells
+}
+
 // separator is the one that splits most of the first lines into the same
-// number of columns.
+// number of columns. A tie is not the comma's: "DH1;1,5" has a decimal one.
 func separator(text string) rune {
 	best, score := ',', 0
-	for _, sep := range []rune{',', ';', '\t', '|'} {
+	for _, sep := range []rune{';', '\t', '|', ','} {
 		counts, seen := map[int]int{}, 0
 		for line := range strings.Lines(text) {
 			if strings.TrimSpace(line) == "" {

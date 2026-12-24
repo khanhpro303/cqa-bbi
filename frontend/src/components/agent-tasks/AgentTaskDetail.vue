@@ -66,7 +66,8 @@
           </div>
           <v-sheet v-if="task.status === 'waiting_human' && task.question" border rounded="lg" class="atd-ask pa-3 mt-2">
             <div class="text-caption font-weight-bold text-warning mb-1">{{ $t(`at_ask_${task.question.kind}`) }}</div>
-            <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" :max-budget="maxBudget" @answered="load" @notify="(text, color) => emit('notify', text, color)" />
+            <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" :max-budget="maxBudget" :mine="mine" @answered="load"
+              @notify="(text, color) => emit('notify', text, color)" @taught="emit('taught')" />
           </v-sheet>
         </div>
       </div>
@@ -144,12 +145,15 @@ const props = defineProps<{
   // Whoever hears open-session can show a task's run at work, too (no id).
   canWatchLive?: boolean
   maxBudget?: number
+  // The viewer's own task, with their assistants.
+  mine?: boolean
 }>()
 const emit = defineEmits<{
   (event: 'notify', text: string, color?: string): void
   (event: 'changed'): void
   (event: 'deleted', id: string): void
   (event: 'open-session', id: string, taskId: string): void
+  (event: 'taught'): void
 }>()
 const { t, locale } = useI18n()
 

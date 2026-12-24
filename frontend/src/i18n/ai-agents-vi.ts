@@ -150,6 +150,8 @@ export default {
   ag_tool_help_ask_assigner: 'Agent tạm dừng và hỏi người giao việc; làm tiếp khi có trả lời.',
   ag_tool_check_task: 'Xem việc con',
   ag_tool_help_check_task: 'Agent xem trạng thái và kết quả các việc con nó đã giao.',
+  ag_tool_past_work: 'Xem lại việc cũ',
+  ag_tool_help_past_work: 'Trợ lý riêng đọc lại việc chính nó đã làm cho chủ: mục tiêu, câu chủ đã trả lời, kết quả và tên file. Việc đã xóa thì không đọc được nữa. Chỉ trợ lý riêng có công cụ này.',
   ag_tool_wait_for_tasks: 'Chờ việc con',
   ag_tool_help_wait_for_tasks: 'Agent tạm dừng tới khi mọi việc con xong, rồi tự chạy tiếp.',
   ag_tool_list_teammates: 'Xem agent được giao việc',

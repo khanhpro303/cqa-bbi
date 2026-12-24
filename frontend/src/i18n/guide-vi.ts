@@ -101,7 +101,7 @@ export default {
   guide_missions_title: 'Giao bot bán hàng',
   guide_missions_text: 'Mỗi nhiệm vụ là một lô hàng cho một khách. Bot chào giá, thương lượng và không để lộ giá sàn.',
   guide_assistants_title: 'Giao việc cho trợ lý của bạn',
-  guide_assistants_text: 'Tạo trợ lý, dặn cách làm rồi giao việc. Bạn gửi kèm được file PDF, Word, Excel hoặc CSV để trợ lý đọc.',
+  guide_assistants_text: 'Tạo trợ lý, dặn cách làm rồi giao việc. Bạn gửi kèm được file PDF, Word, Excel hoặc CSV để trợ lý đọc. Trợ lý nhớ việc đã làm và câu bạn đã trả lời.',
   guide_memory_title: 'Dặn AI điều cần nhớ',
   guide_memory_text: 'Ghi điều AI cần nhớ khi làm việc với bạn, ví dụ bạn thích báo cáo ngắn gọn.',
   guide_replay_title: 'Vậy là xong',

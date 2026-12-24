@@ -77,7 +77,8 @@ func (s *Service) Connect(ctx context.Context, tenantID string, credentials []by
 	// Dropping the bookmark lists the folder again, and dropping the lease
 	// stops a worker that still syncs the previous folder.
 	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Read under the lock: the guard may have been switched on meanwhile.
+		// Read under the lock: the guard may have been switched on, or another
+		// folder connected, meanwhile.
 		var held []models.DriveKnowledgeSource
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ?", tenantID).Find(&held).Error; err != nil {
 			return err
@@ -97,7 +98,7 @@ func (s *Service) Connect(ctx context.Context, tenantID string, credentials []by
 				return err
 			}
 		}
-		if current == nil || current.FolderID == folder.ID {
+		if len(held) == 0 || held[0].FolderID == folder.ID {
 			return nil
 		}
 		// Notes of the previous folder close now, not when the new one has

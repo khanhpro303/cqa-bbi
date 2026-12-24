@@ -39,7 +39,7 @@ func readWorkbook(data []byte, p *pager) error {
 			return &Refusal{"sheet", "không có sheet này. Các sheet của file: " + strings.Join(names, ", ")}
 		}
 	}
-	p.page.Sheets, p.page.Sheet = names, sheet
+	p.page.Sheets, p.page.Sheet = names[:min(len(names), maxSheets)], sheet
 	props, err := f.GetWorkbookProps()
 	if err != nil {
 		return ErrBroken

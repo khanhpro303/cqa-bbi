@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import AgentTasksPanel from '../components/agent-tasks/AgentTasksPanel.vue'
 import AgentTaskDetail from '../components/agent-tasks/AgentTaskDetail.vue'
 import AgentTaskAnswer from '../components/agent-tasks/AgentTaskAnswer.vue'
+import SaveToInstructions from '../components/my-assistants/SaveToInstructions.vue'
 import AgentTaskCreateDialog from '../components/agent-tasks/AgentTaskCreateDialog.vue'
 import TaskAttachments from '../components/agent-tasks/TaskAttachments.vue'
 import AgentTaskLimitsDialog from '../components/agent-tasks/AgentTaskLimitsDialog.vue'
@@ -294,6 +295,110 @@ describe('AgentTaskAnswer', () => {
     const wrapper = mount(AgentTaskAnswer, { props: { tenantId: 'tenant-1', task: task({ ...waiting, can_answer: false, can_decide: false }), canEdit: true }, global, shallow: true })
     expect(wrapper.find('[data-testid="task-approve"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="task-answer-note"]').exists()).toBe(false)
+  })
+
+  describe('keeping an answer in the prompt', () => {
+    const asks = task({
+      id: 'child', status: 'waiting_human', agent: { kind: 'agent', id: 'kho', name: 'Kho' },
+      question: { kind: 'question', text: 'Khách Lan S084 lấy ở kho nào?', options: ['Quận 7'], at: '' },
+    })
+    const kho = { id: 'kho', name: 'Kho', system_prompt: 'Bạn là Kho\n', tools: ['lookup_order'], budget_usd: 1 }
+    const saved = 'Bạn là Kho\n- Luôn lấy ở kho Quận 7'
+    function answer(mine = true, line: string | null = null) {
+      const wrapper = mount(AgentTaskAnswer, { props: { tenantId: 'tenant-1', task: asks, canEdit: true, mine }, global: { ...global, stubs: { SaveToInstructions: false } }, shallow: true })
+      const box = wrapper.findComponent(SaveToInstructions)
+      if (box.exists() && line !== null) Object.assign((box.vm as any).$.setupState, { on: true }, line ? { line } : {})
+      return { wrapper, box, send: (text: string) => (wrapper.vm as any).$.setupState.send({ text }) }
+    }
+
+    it('adds the line the owner wrote, not the question, then answers', async () => {
+      const calls: string[] = []
+      mocks.get.mockResolvedValue({ data: { assistants: [{ id: 'x' }, kho] } })
+      mocks.put.mockImplementation(async () => { calls.push('put') })
+      mocks.post.mockImplementation(async () => { calls.push('post') })
+      const { wrapper, send } = answer(true, ' Luôn lấy ở\nkho  Quận 7 ')
+      await send('Quận 7')
+      expect(calls).toEqual(['put', 'post'])
+      expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-1/my-assistants/kho', { ...kho, system_prompt: saved })
+      expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/agent-tasks/child/answer', { text: 'Quận 7' })
+      expect(wrapper.emitted('taught')).toHaveLength(1)
+      expect(wrapper.emitted('notify')?.[0]).toEqual(['at_answered_taught'])
+    })
+
+    it('starts the line from what is typed, until it is edited', async () => {
+      const { wrapper, box } = answer(true, '')
+      const parent = (wrapper.vm as any).$.setupState
+      const state = (box.vm as any).$.setupState
+      parent.reply = 'Kho Quận 7'
+      await wrapper.vm.$nextTick()
+      expect(state.line).toBe('Kho Quận 7')
+      state.line = 'Luôn kho Quận 7'
+      parent.reply = 'Kho Quận 1'
+      await wrapper.vm.$nextTick()
+      expect(state.line).toBe('Luôn kho Quận 7')
+    })
+
+    it('keeps the line as it was sent, whatever is typed meanwhile', async () => {
+      const { wrapper, send } = answer(true, '')
+      const parent = (wrapper.vm as any).$.setupState
+      parent.reply = 'Luôn lấy ở kho Quận 7'
+      await wrapper.vm.$nextTick()
+      mocks.get.mockImplementation(async () => {
+        parent.reply = 'câu khác'
+        await wrapper.vm.$nextTick()
+        return { data: { assistants: [kho] } }
+      })
+      mocks.put.mockResolvedValue({ data: kho })
+      mocks.post.mockResolvedValue({ data: { ok: true } })
+      await send('Luôn lấy ở kho Quận 7')
+      expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-1/my-assistants/kho', { ...kho, system_prompt: saved })
+    })
+
+    it('asks for the line when an option is picked without one', async () => {
+      const { wrapper, send } = answer(true, '')
+      await send('Quận 7')
+      expect(mocks.put).not.toHaveBeenCalled()
+      expect(mocks.post).not.toHaveBeenCalled()
+      expect(wrapper.emitted('notify')).toEqual([['at_teach_empty', 'error']])
+    })
+
+    it('does not add the same line twice', async () => {
+      mocks.get.mockResolvedValue({ data: { assistants: [{ ...kho, system_prompt: saved }] } })
+      mocks.post.mockResolvedValue({ data: { ok: true } })
+      await answer(true, 'Luôn lấy ở kho Quận 7').send('Quận 7')
+      expect(mocks.put).not.toHaveBeenCalled()
+      expect(mocks.post).toHaveBeenCalledTimes(1)
+    })
+
+    it('says so and does not answer when it could not be kept', async () => {
+      mocks.get.mockResolvedValue({ data: { assistants: [kho] } })
+      mocks.put.mockRejectedValue({ response: { status: 400 } })
+      const { wrapper, send } = answer(true, 'Luôn kho Quận 7')
+      await send('Quận 7')
+      expect(mocks.post).not.toHaveBeenCalled()
+      expect(wrapper.emitted('notify')).toEqual([['at_teach_failed', 'error']])
+      expect((wrapper.vm as any).$.setupState.busy).toBe('')
+    })
+
+    it('says the line stayed when the answer came too late', async () => {
+      mocks.get.mockResolvedValue({ data: { assistants: [kho] } })
+      mocks.put.mockResolvedValue({ data: kho })
+      mocks.post.mockRejectedValue({ response: { status: 409 } })
+      const { wrapper, send } = answer(true, 'Luôn kho Quận 7')
+      await send('Quận 7')
+      expect(wrapper.emitted('notify')).toEqual([['at_answer_conflict at_teach_kept', 'error']])
+    })
+
+    it('is only for the viewer\'s own assistants, and off until ticked', async () => {
+      mocks.post.mockResolvedValue({ data: { ok: true } })
+      const company = answer(false)
+      expect(company.box.exists()).toBe(false)
+      await company.send('Quận 7')
+      await answer().send('Quận 7')
+      expect(mocks.get).not.toHaveBeenCalled()
+      expect(mocks.put).not.toHaveBeenCalled()
+      expect(mocks.post).toHaveBeenCalledTimes(2)
+    })
   })
 
   it('raises the budget above what the tree spent', () => {

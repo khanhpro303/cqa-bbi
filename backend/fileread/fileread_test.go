@@ -3,14 +3,17 @@ package fileread
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
 	"golang.org/x/text/unicode/norm"
@@ -147,6 +150,55 @@ func TestPagesCoverTheSheet(t *testing.T) {
 	}
 	if _, err := Read(t.Context(), "a.xlsx", data, Query{Sheet: "Không có"}); !errors.Is(err, &Refusal{Code: "sheet"}) || !strings.Contains(err.Error(), "Tổng") {
 		t.Errorf("an unknown sheet: %v", err)
+	}
+}
+
+// The runtime cuts a tool's answer at 40,000 characters: a page, as JSON, is
+// shorter whatever it is made of, so no row goes missing between two pages.
+func TestPagesFitTheAnswer(t *testing.T) {
+	for name, line := range map[string]string{
+		"short.txt": "1", "tags.txt": strings.Repeat("<", 90), "spaces.txt": "a" + strings.Repeat(" ", 120) + "b",
+		"cells.csv": strings.Repeat("1,", 40) + "2", "tags.csv": strings.Repeat("<&>,", 59) + "x",
+		"long.csv": strings.Repeat(strings.Repeat("<", 1200)+",", 59) + "x",
+	} {
+		data, next, want := []byte(strings.Repeat(line+"\n", min(3000, 2<<20/len(line)))), 1, 1
+		for page := 0; next > 0 && page < 3; page++ {
+			p := read(t, name, data, Query{From: next})
+			b, err := json.Marshal(p)
+			if n := utf8.RuneCount(b); err != nil || n > 38000 {
+				t.Errorf("%s from %d: an answer of %d characters, %v", name, next, n, err)
+			}
+			for _, row := range p.Rows {
+				if row[0] != strconv.Itoa(want) {
+					t.Fatalf("%s: row %s where %d was due", name, row[0], want)
+				}
+				want++
+			}
+			next = p.Next
+		}
+	}
+}
+
+// A csv is split the way it was meant, also when it breaks the rules.
+func TestCSVRows(t *testing.T) {
+	for name, c := range map[string]struct {
+		data string
+		want []string
+	}{
+		"a stray quote":         {"Mã,Tên,Tiền\nA,\"32\" màn hình,1500\nB,\"Quần, áo\",2500\n", []string{"1|Mã|Tên|Tiền", "2|A|\"32\" màn hình|1500", "3|B|Quần, áo|2500"}},
+		"a quote never closed":  {"Mã,Tên\nA,\"Áo\nB,Quần\n", []string{"1|Mã|Tên", "2|A|\"Áo", "3|B|Quần"}},
+		"a cell of two lines":   {"Mã,Tên\nA,\"Áo\nđỏ\"\nB,Quần\n", []string{"1|Mã|Tên", "2|A|Áo\nđỏ", "3|B|Quần"}},
+		"decimal commas":        {"DH1;1,5\nDH2;2,5\n", []string{"1|DH1|1,5", "2|DH2|2,5"}},
+		"lines of an old Mac":   {"Mã;Tiền\rDH1;5\rDH2;6", []string{"1|Mã|Tiền", "2|DH1|5", "3|DH2|6"}},
+		"commas, and a comment": {"Mã,Ghi chú\nA,một; hai\nB,ba\n", []string{"1|Mã|Ghi chú", "2|A|một; hai", "3|B|ba"}},
+	} {
+		var got []string
+		for _, row := range read(t, "a.csv", []byte(c.data), Query{}).Rows {
+			got = append(got, strings.Join(row, "|"))
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s = %q, want %q", name, got, c.want)
+		}
 	}
 }
 
