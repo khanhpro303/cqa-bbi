@@ -74,7 +74,7 @@ type AgentGuardDecision struct {
 	Kind  string `gorm:"type:varchar(40);not null" json:"kind"`
 	Label string `gorm:"type:varchar(255);not null;default:''" json:"label"`
 	// RefID points at what ran (a campaign).
-	RefID         string   `gorm:"type:char(36);not null;default:''" json:"ref_id"`
+	RefID         string   `gorm:"type:char(36);not null;default:'';index:idx_agent_guard_ref" json:"ref_id"`
 	ChannelID     string   `gorm:"type:char(36);not null;default:''" json:"channel_id"`
 	CustomerCodes []string `gorm:"type:json;serializer:json" json:"customer_codes"`
 	// Decision: allow | hold.

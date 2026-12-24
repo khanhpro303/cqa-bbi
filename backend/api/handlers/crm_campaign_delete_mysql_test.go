@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -179,53 +180,108 @@ func TestDeleteCampaignDuringBroadcastMySQL(t *testing.T) {
 	}
 }
 
-// A campaign deleted while someone saves an edit of it stays deleted.
-func TestUpdateCampaignKeepsItDeletedMySQL(t *testing.T) {
-	database := campaignCleanupDatabase(t)
-	campaign := createBroadcastTestCampaign(t, database, "a")
-	deleted := false
-	if err := database.Callback().Query().After("gorm:query").Register("delete_after_read", func(tx *gorm.DB) {
-		if tx.Statement.Table != "campaigns" || deleted {
-			return
-		}
-		deleted = true
-		if code := deleteTestCampaign(campaign.ID); code != http.StatusOK {
-			t.Errorf("delete status=%d", code)
-		}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if code := updateTestCampaign(campaign.ID, "a"); code != http.StatusNotFound {
-		t.Errorf("update status=%d, want 404", code)
-	}
-	for _, model := range []any{&models.Campaign{}, &models.CampaignSegment{}} {
-		var left int64
-		if err := database.Model(model).Count(&left).Error; err != nil || left != 0 {
-			t.Errorf("%T rows left = %d, err=%v", model, left, err)
+// onFirst is a GORM callback that runs fn at the first statement on table.
+func onFirst(table string, fn func()) func(*gorm.DB) {
+	done := false
+	return func(tx *gorm.DB) {
+		if tx.Statement.Table == table && !done {
+			done = true
+			fn()
 		}
 	}
 }
 
-// A group removed by an edit during "Gửi ngay" stays removed.
-func TestBroadcastKeepsEditedGroupsMySQL(t *testing.T) {
-	database := campaignCleanupDatabase(t)
-	campaign := createBroadcastTestCampaign(t, database, "a", "b")
-	sends := 0
-	engine.RegisterCampaignOfferPersonalSender(func(context.Context, engine.CampaignOfferNotice) (engine.CampaignOfferPersonalResult, error) {
-		if sends++; sends == 1 {
-			if code := updateTestCampaign(campaign.ID, "a"); code != http.StatusOK {
-				t.Errorf("update status=%d", code)
+// A campaign deleted while someone saves an edit of it stays deleted.
+func TestUpdateCampaignKeepsItDeletedMySQL(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		duringSave bool
+		want       int
+	}{
+		{name: "deleted before the save", want: http.StatusNotFound},
+		{name: "deleted during the save", duringSave: true, want: http.StatusOK},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			database := campaignCleanupDatabase(t)
+			campaign := createBroadcastTestCampaign(t, database, "a")
+			deleted := make(chan int, 1)
+			hook := onFirst("campaigns", func() {
+				if !test.duringSave {
+					deleted <- deleteTestCampaign(campaign.ID)
+					return
+				}
+				go func() { deleted <- deleteTestCampaign(campaign.ID) }()
+				time.Sleep(300 * time.Millisecond) // enough for a delete that is not made to wait
+			})
+			var err error
+			if test.duringSave {
+				err = database.Callback().Update().Before("gorm:update").Register("delete_meanwhile", hook)
+			} else {
+				err = database.Callback().Query().After("gorm:query").Register("delete_meanwhile", hook)
 			}
-		}
-		return engine.CampaignOfferPersonalResult{Status: engine.CampaignDebtSent}, nil
-	})
-	t.Cleanup(func() { engine.RegisterCampaignOfferPersonalSender(nil) })
-	if _, _, err := engine.SendCampaignNow(t.Context(), campaign.ID, campaignCleanupTenant); err != nil {
-		t.Fatal(err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if code := updateTestCampaign(campaign.ID, "a"); code != test.want {
+				t.Errorf("update status=%d, want %d", code, test.want)
+			}
+			if code := <-deleted; code != http.StatusOK {
+				t.Errorf("delete status=%d", code)
+			}
+			for _, model := range []any{&models.Campaign{}, &models.CampaignSegment{}} {
+				var left int64
+				if err := database.Model(model).Count(&left).Error; err != nil || left != 0 {
+					t.Errorf("%T rows left = %d, err=%v", model, left, err)
+				}
+			}
+		})
 	}
-	var groups []string
-	if err := database.Model(&models.CampaignSegment{}).Pluck("group_id", &groups).Error; err != nil || !slices.Equal(groups, []string{"a"}) {
-		t.Fatalf("groups = %v, err=%v, want only a", groups, err)
+}
+
+// A group removed by an edit during "Gửi ngay" or a status change stays removed.
+func TestCampaignKeepsEditedGroupsMySQL(t *testing.T) {
+	for name, act := range map[string]func(t *testing.T, database *gorm.DB, id string, edit func()){
+		"send now": func(t *testing.T, _ *gorm.DB, id string, edit func()) {
+			sends := 0
+			engine.RegisterCampaignOfferPersonalSender(func(context.Context, engine.CampaignOfferNotice) (engine.CampaignOfferPersonalResult, error) {
+				if sends++; sends == 1 {
+					edit()
+				}
+				return engine.CampaignOfferPersonalResult{Status: engine.CampaignDebtSent}, nil
+			})
+			t.Cleanup(func() { engine.RegisterCampaignOfferPersonalSender(nil) })
+			if _, _, err := engine.SendCampaignNow(t.Context(), id, campaignCleanupTenant); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"pause": func(t *testing.T, database *gorm.DB, id string, edit func()) {
+			if err := database.Callback().Query().After("gorm:query").Register("edit_meanwhile", onFirst("campaign_segments", edit)); err != nil {
+				t.Fatal(err)
+			}
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{"status":"paused"}`))
+			c.Params = gin.Params{{Key: "id", Value: id}}
+			c.Set("tenant_id", campaignCleanupTenant)
+			SetCampaignStatus(c)
+			if recorder.Code != http.StatusOK {
+				t.Errorf("pause status=%d body=%s", recorder.Code, recorder.Body)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			database := campaignCleanupDatabase(t)
+			campaign := createBroadcastTestCampaign(t, database, "a", "b")
+			act(t, database, campaign.ID, func() {
+				if code := updateTestCampaign(campaign.ID, "a"); code != http.StatusOK {
+					t.Errorf("update status=%d", code)
+				}
+			})
+			var groups []string
+			if err := database.Model(&models.CampaignSegment{}).Pluck("group_id", &groups).Error; err != nil || !slices.Equal(groups, []string{"a"}) {
+				t.Fatalf("groups = %v, err=%v, want only a", groups, err)
+			}
+		})
 	}
 }
 

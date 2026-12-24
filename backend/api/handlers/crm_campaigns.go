@@ -364,16 +364,14 @@ func deleteCampaignRows(tenantID, id string) (models.Campaign, error) {
 				return err
 			}
 		}
-		if err := tx.Where("id = ? AND tenant_id = ?", id, tenantID).Delete(&models.Campaign{}).Error; err != nil {
+		// Its alerts to staff, and what the AI decided about its messages.
+		if err := tx.Where("job_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.NotificationLog{}).Error; err != nil {
 			return err
 		}
-		// Failure alerts and AI checks have no index on the campaign, so they go
-		// last to hold their locks briefly.
-		if err := tx.Where("tenant_id = ? AND source = ? AND job_id = ?", tenantID, "campaign", id).
-			Delete(&models.NotificationLog{}).Error; err != nil {
+		if err := tx.Where("ref_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.AgentGuardDecision{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("tenant_id = ? AND ref_id = ?", tenantID, id).Delete(&models.AgentGuardDecision{}).Error
+		return tx.Where("id = ? AND tenant_id = ?", id, tenantID).Delete(&models.Campaign{}).Error
 	})
 	return campaign, err
 }
