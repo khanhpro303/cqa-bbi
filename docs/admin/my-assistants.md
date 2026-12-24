@@ -12,8 +12,10 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
 ## Bật cho nhân viên
 
 1. **Agents AI** đang bật, và công ty có khóa của ít nhất một nhà cung cấp AI.
-2. Vào **Người dùng**, cấp quyền **Trợ lý cá nhân** (Sửa) cho từng người. Quyền
-   này mặc định tắt và không nằm trong mẫu công việc nào, vì trợ lý tốn chi phí AI.
+2. **Owner** vào **Người dùng**, cấp quyền **Trợ lý cá nhân** (Sửa) cho từng người,
+   kể cả admin. Quyền này mặc định tắt và không nằm trong mẫu công việc nào, vì trợ
+   lý tốn chi phí AI và làm việc bằng quyền của người đó. Như các quyền AI khác, admin
+   không cấp được quyền này và không đặt lại được mật khẩu của người đang có nó.
 3. Mở menu **Trợ lý của tôi**.
 
 ## Người tạo chọn gì
@@ -38,7 +40,9 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
 | Người có quyền Nhật ký | Chỉ thấy ai tạo, sửa, giao lúc nào và model, không thấy tên trợ lý hay tên việc |
 
 - Trợ lý làm việc thay cho người tạo, nên chỉ đọc được dữ liệu mà người đó được
-  xem trên app. Mỗi lượt chạy kiểm tra lại quyền; mất quyền thì việc dừng.
+  xem trên app. Mỗi lượt chạy kiểm tra lại quyền; mất quyền thì việc dừng. Mất quyền
+  với dữ liệu mà một việc đã đọc thì chính người đó cũng chỉ còn thấy tên và trạng
+  thái của việc.
 - Trợ lý riêng không trả lời chat, không vào Bộ điều phối và không hiện ở danh
   sách agent của công ty.
 - Xóa một người khỏi công ty thì xóa luôn các trợ lý của người đó.
@@ -63,6 +67,10 @@ Chi phí ghi vào nhật ký chi phí AI với tác vụ `agent_task`, kèm tr�
 giao. Model chưa có trong bảng giá và nhà cung cấp không báo chi phí thì trần chi
 phí tính tạm theo 5 USD một triệu token vào và 25 USD một triệu token ra, để trần
 vẫn có tác dụng; nhật ký chi phí vẫn ghi 0 như các tác vụ khác.
+
+Trần chi phí được kiểm trước mỗi lượt chạy, như việc của agent công ty: chạm trần
+thì việc dừng và hỏi có nâng ngân sách không. Chi phí chỉ được cộng khi một lượt
+kết thúc, nên lượt đang chạy có thể đưa số cuối vượt trần.
 
 Xóa trợ lý thì việc đang mở của trợ lý đó dừng; việc đã xong vẫn còn.
 

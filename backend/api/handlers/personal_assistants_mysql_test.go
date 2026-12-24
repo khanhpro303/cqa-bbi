@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -318,5 +320,69 @@ func TestPersonalTaskSessionMySQL(t *testing.T) {
 	}
 	if code, body := f.as("user-9", "owner", "", http.MethodGet, path, nil); code != http.StatusOK {
 		t.Errorf("the workspace owner = %d %s", code, body)
+	}
+
+	// Giving the company's agents work does not open the managers' page.
+	company, err := AgentTaskStore().CreateRoot(t.Context(), agenttask.NewTask{TenantID: f.tenant, AgentID: f.agentID, Goal: "Việc công ty"}, "user-1", agenttask.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	save(agentTaskTurnID(company.ID, 0), "running")
+	if code, body := f.as("user-1", "member", managerGrant, http.MethodGet, "/agent-tasks/"+company.ID+"/session", nil); code != http.StatusForbidden {
+		t.Errorf("a run of the company's agent = %d %s", code, body)
+	}
+}
+
+// Someone who lost the right to the customer data their assistant read sees
+// only how the work goes, as a colleague would, and the work reads no more.
+func TestPersonalTaskFollowsTheOwnersDataRightsMySQL(t *testing.T) {
+	f := personalFixture(t)
+	mine := f.staff(t, "user-1", http.MethodPost, "/my-assistants", assistantDraft("Trợ lý", nil), http.StatusOK)["id"].(string)
+	id := f.staff(t, "user-1", http.MethodPost, "/agent-tasks", map[string]any{"agent_id": mine, "goal": "Xem công nợ"}, http.StatusCreated)["task"].(map[string]any)["id"].(string)
+	until := time.Now().Add(time.Hour)
+	question, _ := json.Marshal(agenttask.Question{Kind: agenttask.AskQuestion, Text: "Nợ 1500, gửi ai?", Until: &until})
+	if err := db.DB.Model(&models.AgentTask{}).Where("id = ?", id).UpdateColumns(map[string]any{
+		"status": agenttask.WaitingHuman, "question": question, "wait_until": until, "data_permissions": "jobs,crm"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	const withData = `{"personal_assistants":"rw","crm":"r","jobs":"r"}`
+	for _, c := range []struct {
+		name, grant string
+		sees        bool
+	}{{"with the rights", withData, true}, {"after losing them", personalGrant, false}} {
+		for _, path := range []string{"/agent-tasks/" + id, "/agent-tasks?scope=mine"} {
+			if code, body := f.as("user-1", "member", c.grant, http.MethodGet, path, nil); code != http.StatusOK || strings.Contains(body, "1500") != c.sees {
+				t.Errorf("%s, %s = %d %s", c.name, path, code, body)
+			}
+		}
+		if _, body := f.as("user-1", "member", c.grant, http.MethodGet, "/agent-tasks/inbox?scope=mine", nil); strings.Contains(body, "1500") != c.sees {
+			t.Errorf("%s: inbox = %s", c.name, body)
+		}
+	}
+	for method, path := range map[string]string{http.MethodGet: "/session", http.MethodPost: "/answer"} {
+		if code, body := f.as("user-1", "member", personalGrant, method, "/agent-tasks/"+id+path, map[string]any{"text": "Gửi kế toán"}); code != http.StatusForbidden {
+			t.Errorf("%s after losing the rights = %d %s", path, code, body)
+		}
+	}
+
+	if err := db.DB.Model(&models.UserTenant{}).Where("tenant_id = ? AND user_id = ?", f.tenant, "user-1").Updates(map[string]any{"role": "member", "permissions": personalGrant}).Error; err != nil {
+		t.Fatal(err)
+	}
+	task, err := AgentTaskStore().Get(t.Context(), f.tenant, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := agents.GetAnyAgent(t.Context(), f.tenant, mine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, _ := agents.RuntimeFor(agents.RuntimeNative)
+	defer agents.RegisterRuntime(agents.RuntimeNative, old)
+	agents.RegisterRuntime(agents.RuntimeNative, agentConsoleERPTestRuntime(func(context.Context, agents.RunInput) (agents.RunResult, error) {
+		t.Error("the model was called")
+		return agents.RunResult{}, nil
+	}))
+	if _, err := AgentTaskExec(f.cfg)(t.Context(), agenttask.Turn{Task: task, Agent: agent}); !errors.Is(err, agents.ErrPermanent) || !strings.Contains(err.Error(), "dữ liệu") {
+		t.Errorf("a run after losing the rights: %v", err)
 	}
 }

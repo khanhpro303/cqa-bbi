@@ -328,7 +328,7 @@ it('lets only the Owner edit an Admin’s AI grants and preserves read access wh
     expect(read.element.checked).toBe(true)
     await owner.get('[data-testid="save-user-permissions"]').trigger('click')
     expect(mocks.updateRole).toHaveBeenCalledWith('t1', admin.user_id, 'admin', JSON.stringify({
-      ai_engines: 'rw', ai_agent_management: '', ai_configuration: '', sales_agent_management: '',
+      ai_engines: 'rw', ai_agent_management: '', ai_configuration: '', sales_agent_management: '', personal_assistants: '',
     }))
     owner.unmount()
   } finally {

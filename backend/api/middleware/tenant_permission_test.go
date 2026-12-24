@@ -67,7 +67,7 @@ func TestRequireAnyPermissionRejectsBadPair(t *testing.T) {
 }
 
 func TestProtectedAIPermissions(t *testing.T) {
-	for _, resource := range []string{"ai_engines", "ai_configuration", "ai_agent_management", "sales_agent_management"} {
+	for _, resource := range []string{"ai_engines", "ai_configuration", "ai_agent_management", "sales_agent_management", "personal_assistants"} {
 		for _, tc := range []struct {
 			role, grant string
 			read, write bool
