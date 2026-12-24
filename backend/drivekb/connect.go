@@ -69,6 +69,12 @@ func (s *Service) Connect(ctx context.Context, tenantID string, credentials []by
 	if err != nil {
 		return err
 	}
+	guarded := current != nil && current.GoogleGuard
+	if guarded {
+		if err := sharingVisible(folder, s.now()); err != nil {
+			return err
+		}
+	}
 	row := models.DriveKnowledgeSource{
 		TenantID: tenantID, CredentialsEncrypted: encrypted, ClientEmail: client.email,
 		FolderID: folder.ID, FolderName: truncateRunes(folder.Name, 255), SharedDriveID: folder.DriveID, Enabled: true,
@@ -77,8 +83,14 @@ func (s *Service) Connect(ctx context.Context, tenantID string, credentials []by
 	// Dropping the bookmark lists the folder again, and dropping the lease
 	// stops a worker that still syncs the previous folder.
 	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
+		// The guard is not this row's to change: only SetGoogleGuard is.
+		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Omit("GoogleGuard").Create(&row).Error; err != nil {
 			return err
+		}
+		if guarded {
+			if err := forgetReaders(tx, tenantID); err != nil {
+				return err
+			}
 		}
 		if current == nil || current.FolderID == folder.ID {
 			return nil

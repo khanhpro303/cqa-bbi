@@ -14,10 +14,16 @@ import (
 type Reader struct {
 	// Customer is anyone who is not staff, or a chat where one is present.
 	Customer bool
-	// Staff is an active, whitelisted staff member.
+	// Staff is an active, whitelisted staff member, or a member of the
+	// company in the app.
 	Staff bool
 	// Department is the staff member's InternalWorkStaffProfile.Department.
 	Department string
+	// Google is the Google account the staff member linked. GoogleUnlinked
+	// says that they have none, which skips the Google guard: leave both empty
+	// when it is not known.
+	Google         *GoogleAccount
+	GoogleUnlinked bool
 }
 
 // Readable returns the access tags whose documents r may read.
@@ -41,8 +47,32 @@ func Readable(rights []models.KnowledgeAccessTag, r Reader) []string {
 	return tags
 }
 
-// CanRead reports whether a holder of tags may read f now.
-func CanRead(f models.DriveKnowledgeFile, tags []string) bool {
+// Rules decide who may read the notes of one tenant. Every reader must go
+// through CanRead; there is no other way to ask.
+//
+// Tags come first and are the wider layer. The Google guard can only take
+// readers away: a staff member who linked a Google account also needs the note
+// to be shared with that account on Google Drive. Notes written for customers
+// are open anyway, so they are not checked.
+type Rules struct {
+	Tags        []models.KnowledgeAccessTag
+	GoogleGuard bool
+}
+
+// CanRead reports whether r may read f now.
+func (rules Rules) CanRead(f models.DriveKnowledgeFile, r Reader) bool {
+	if !IsLive(f, Readable(rules.Tags, r)) {
+		return false
+	}
+	if !rules.GoogleGuard || overlaps(f.LiveTags, Readable(rules.Tags, Reader{Customer: true})) {
+		return true
+	}
+	return r.GoogleUnlinked || (r.Google != nil && r.Google.sharedWith(f.GoogleReaders))
+}
+
+// IsLive reports whether f is loaded and open under one of tags. It is a state
+// of the note, not a permission: see Rules.CanRead.
+func IsLive(f models.DriveKnowledgeFile, tags []string) bool {
 	if f.IsFolder || f.RemovedAt != nil || f.LoadedMD5 == "" || f.TagsMD5 != f.MD5 {
 		return false
 	}

@@ -11,7 +11,8 @@ của từng ghi chú. Chỉ chủ đơn vị và quản trị viên thấy tab 
 
 1. Trên Google Cloud, tạo một tài khoản dịch vụ (service account), bật
    **Google Drive API**, tải file khoá JSON.
-2. Chia sẻ thư mục cho email của tài khoản đó với quyền **Người xem**.
+2. Chia sẻ thư mục cho email của tài khoản đó với quyền **Người xem** (cần
+   **Người chỉnh sửa** nếu bật [lớp quyền Google](#lớp-quyền-google)).
 3. Mở tab Google Drive, chọn file khoá và dán link thư mục.
 
 Khoá được mã hoá trong MySQL bằng `ENCRYPTION_KEY` và không bao giờ trả về trình
@@ -45,7 +46,35 @@ Admin khai mỗi tag một lần ở mục **Ai được đọc**:
 | Ngoại bộ | Khách, và nhân viên cũng xem được |
 
 File có nhiều tag quyền thì ai thuộc một trong các tag đó đều đọc được. Ô **Xem
-như** cho xem trước danh sách file của từng nhóm người đọc.
+như** cho xem trước danh sách file của từng nhóm người đọc, hoặc của từng người.
+
+## Lớp quyền Google
+
+Mặc định tắt. Khi bật, app kiểm tra thêm file được chia sẻ cho ai trên Google Drive.
+Tag vẫn xét trước, lớp này chỉ bớt người đọc:
+
+| Người đọc | Điều kiện |
+| --- | --- |
+| Nhân viên đã liên kết Google | Đúng tag **và** file được chia sẻ cho tài khoản Google đó |
+| Nhân viên chưa liên kết Google | Đúng tag |
+| File có tag **Ngoại bộ** | Đúng tag, vì khách cũng đọc được |
+
+- Nhân viên liên kết Google trong Hồ sơ cá nhân. Tài khoản đó cũng dùng để
+  [đăng nhập](../reference/env-vars.md#đăng-nhập-google-tùy-chọn). Trang này liệt kê
+  ai chưa liên kết. Người tự hủy liên kết sẽ trở lại chỉ xét tag.
+- Tài khoản dịch vụ phải là **Người chỉnh sửa** của thư mục, vì Google chỉ cho người có
+  quyền chia sẻ xem danh sách này. App vẫn chỉ xin quyền đọc (`drive.readonly`), nhưng
+  ai lấy được file khoá JSON thì sửa được thư mục.
+- Quyền thừa hưởng từ thư mục cũng được tính. Chia sẻ cho Google Group không được tính,
+  vì app không biết ai trong nhóm. File mở cho bất kỳ ai có link thì ai đã liên kết cũng qua.
+- Google không cho xem danh sách chia sẻ của một file: người đã liên kết không đọc được
+  file đó. Không bật được với Shared Drive, vì Google không trả danh sách này.
+- Khi bật, mỗi lần soát sẽ liệt kê lại cả thư mục, nên thay đổi chia sẻ thường có hiệu
+  lực trong khoảng một giờ, hoặc khi bấm **Đồng bộ ngay**. Google báo lỗi thì danh sách
+  cũ được giữ tới lần soát thành công kế tiếp.
+- Vừa bật, đổi khoá hoặc đổi thư mục: người đã liên kết chỉ đọc được file ngoại bộ cho tới
+  khi soát xong.
+- Tắt đi thì danh sách chia sẻ đã lưu bị xoá.
 
 ## Lịch chạy
 
@@ -77,10 +106,13 @@ như** cho xem trước danh sách file của từng nhóm người đọc.
   được gì.
 - `drive_knowledge_chunks`: các đoạn và embedding.
 - `knowledge_access_tags`: bảng quyền của tag.
+- `google_identities`: tài khoản Google mà mỗi người đã liên kết.
 - Vector nằm trong collection riêng `DRIVE_KNOWLEDGE_ASTRA_COLLECTION` (mặc định
   `cqa_drive_knowledge`) hoặc index Vectorize `DRIVE_KNOWLEDGE_VECTORIZE_INDEX`
   (mặc định `cqa-drive-knowledge`, cần metadata index `tenant_id` và `acl`). Đổi
   kho vector hoặc model embedding thì các file tự nạp lại vào đêm.
+
+Mọi nơi đọc kho phải hỏi quyền qua `drivekb.Rules.CanRead`, là chỗ gộp cả hai lớp.
 
 Code: `backend/drivekb`, `backend/api/handlers/knowledge_drive.go`,
 `frontend/src/components/KnowledgeDrive.vue`.

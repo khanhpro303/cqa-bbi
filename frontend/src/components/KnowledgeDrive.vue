@@ -108,13 +108,35 @@
         </v-card>
       </section>
 
+      <section v-if="source?.enabled" class="mb-6" data-testid="kd-guard">
+        <h2 class="text-subtitle-1 font-weight-bold mb-1">{{ $t('kd_guard') }}</h2>
+        <p class="text-body-2 text-medium-emphasis mb-3">{{ $t('kd_guard_hint') }}</p>
+        <v-card variant="outlined" class="drive-card">
+          <v-card-text>
+            <v-switch
+              :model-value="source.google_guard" :label="$t('kd_guard_switch')" color="primary" density="compact" hide-details
+              :loading="busy" :disabled="!canEdit || busy" data-testid="kd-guard-switch" @update:model-value="saveGuard(!!$event)"
+            />
+            <p v-if="!source.google_guard" class="text-body-2 text-medium-emphasis mt-2 mb-0">{{ $t('kd_guard_needs', { email: source.client_email }) }}</p>
+            <template v-else>
+              <p v-if="!data.sharing" class="text-body-2 text-info mt-2 mb-0" data-testid="kd-guard-reading">{{ $t('kd_guard_reading') }}</p>
+              <ul v-if="guardNotes.length" class="guard-notes text-body-2 mt-2" data-testid="kd-guard-notes">
+                <li v-for="note in guardNotes" :key="note">{{ note }}</li>
+              </ul>
+            </template>
+            <v-alert v-if="guardError" type="error" variant="tonal" density="compact" class="mt-3" data-testid="kd-guard-error">{{ errorText(guardError) }}</v-alert>
+          </v-card-text>
+        </v-card>
+      </section>
+
       <section v-if="source?.enabled">
         <h2 class="text-subtitle-1 font-weight-bold mb-3">{{ $t('kd_list') }}</h2>
         <div class="d-flex flex-wrap ga-2 mb-3">
           <v-text-field v-model="search" :label="$t('kd_search')" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable class="drive-search" data-testid="kd-search" />
           <v-select v-model="state" :items="stateOptions" :label="$t('kd_filter_state')" density="compact" hide-details clearable class="drive-filter" data-testid="kd-state" />
-          <v-select v-model="reader" :items="readerOptions" :label="$t('kd_preview_as')" density="compact" hide-details class="drive-filter" data-testid="kd-reader" />
+          <v-autocomplete v-model="reader" :items="readerOptions" :label="$t('kd_preview_as')" density="compact" hide-details class="drive-filter" data-testid="kd-reader" />
         </div>
+        <p v-if="readerNote" class="text-caption text-medium-emphasis mb-3" data-testid="kd-reader-note">{{ readerNote }}</p>
         <v-card variant="outlined" class="drive-card">
           <v-table density="comfortable">
             <thead>
@@ -262,7 +284,9 @@ interface Source {
   sync_requested_at: string | null
   checked_at: string | null
   error: string
+  google_guard: boolean
 }
+interface Member { user_id: string; name: string; email: string; department: string; google_email: string }
 interface Right { tag: string; audience: Audience; departments: string[]; files: number }
 interface Overview {
   source: Source
@@ -273,6 +297,9 @@ interface Overview {
   unknown_tags: { tag: string; files: number }[]
   departments: { name: string; people: number }[]
   tag_prefix: string
+  members: Member[]
+  /** Missing until the sharing was read with the guard on. */
+  sharing: { hidden: number; grouped: number; public: number } | null
 }
 interface DriveFile {
   file_id: string
@@ -315,6 +342,7 @@ function notify(text: string, color = 'success') {
 const knownErrors = [
   'credentials_invalid', 'folder_not_found', 'drive_api_disabled', 'drive_forbidden', 'drive_unavailable', 'too_large', 'changed_while_reading',
   'embedding_failed', 'vector_store_failed', 'invalid_folder', 'invalid_settings', 'invalid_tag', 'departments_required', 'not_connected', 'save_failed',
+  'sharing_hidden',
 ]
 function errorText(code: string) { return t(`kd_err_${knownErrors.includes(code) ? code : 'internal'}`) }
 function errorCode(e: any): string { return e?.response?.data?.error || 'save_failed' }
@@ -342,7 +370,7 @@ async function load() {
   }
 }
 // The first check starts by itself within a minute of connecting.
-const working = computed(() => !!source.value?.enabled && (data.value!.running || !!source.value.sync_requested_at || (!source.value.checked_at && !source.value.error)))
+const working = computed(() => !!source.value?.enabled && (data.value!.running || (source.value.google_guard && !data.value!.sharing && !source.value.error) || !!source.value.sync_requested_at || (!source.value.checked_at && !source.value.error)))
 
 // Files
 const files = ref<DriveFile[]>([])
@@ -358,16 +386,26 @@ const readerOptions = computed(() => [
   { title: t('kd_reader_customer'), value: 'customer' },
   { title: t('kd_reader_staff'), value: 'staff' },
   ...(data.value?.departments || []).map((d) => ({ title: t('kd_reader_department', { name: label(d.name) }), value: `department:${d.name}` })),
+  ...(data.value?.members || []).map((m) => ({ title: m.name || m.email, value: `member:${m.user_id}` })),
 ])
+// Only a person shows what the Google guard does: a kind of staff has no Google account.
+const readerNote = computed(() => {
+  const [kind, id] = reader.value.split(':')
+  if (!source.value?.google_guard || !kind || kind === 'customer') return ''
+  if (kind !== 'member') return t('kd_reader_tags_only')
+  const email = data.value?.members.find((m) => m.user_id === id)?.google_email
+  return email ? t('kd_reader_google', { email }) : t('kd_reader_unlinked')
+})
 let filesRequest = 0
 async function loadFiles() {
   if (!source.value?.enabled) return
   const current = ++filesRequest
   filesLoading.value = true
-  const [kind, ...department] = reader.value.split(':')
+  const [kind, ...rest] = (reader.value || '').split(':')
+  const who = kind === 'member' ? { user_id: rest.join(':') } : { department: rest.join(':') }
   try {
     const response = await api.get(`${base.value}/files`, {
-      params: { page: page.value, state: state.value || '', q: search.value || '', reader: kind, department: department.join(':') },
+      params: { page: page.value, state: state.value || '', q: search.value || '', reader: kind, ...who },
     })
     if (current !== filesRequest) return
     files.value = response.data.items || []
@@ -440,6 +478,23 @@ async function disconnect() {
 }
 const syncNow = () => change(() => api.post(`${base.value}/sync`), 'kd_sync_started')
 
+// Google guard
+const guardError = ref('')
+const guardNotes = computed(() => {
+  const { members = [], sharing } = data.value || {}
+  const unlinked = members.filter((m) => !m.google_email)
+  const notes: string[] = []
+  if (unlinked.length) notes.push(t('kd_guard_unlinked', { count: unlinked.length, total: members.length, names: unlinked.slice(0, 10).map((m) => m.name || m.email).join(', ') + (unlinked.length > 10 ? '…' : '') }))
+  if (sharing?.hidden) notes.push(t('kd_guard_hidden', { count: sharing.hidden, email: source.value!.client_email }))
+  if (sharing?.grouped) notes.push(t('kd_guard_grouped', { count: sharing.grouped }))
+  if (sharing?.public) notes.push(t('kd_guard_public', { count: sharing.public }))
+  return notes
+})
+async function saveGuard(enabled: boolean) {
+  guardError.value = ''
+  await change(() => api.put(`${base.value}/google-guard`, { enabled }), enabled ? 'kd_guard_on' : 'kd_guard_off', (code) => { guardError.value = code })
+}
+
 // Rights
 const rightDialog = ref(false)
 const editing = ref(false)
@@ -492,6 +547,8 @@ onBeforeUnmount(() => {
 .drive-heading, .audience-cell { min-width: 0; overflow-wrap: anywhere; }
 .setup-steps { padding-left: 20px; }
 .setup-steps li { margin-bottom: 6px; }
+.guard-notes { padding-left: 20px; }
+.guard-notes li { margin-bottom: 4px; }
 .drive-search { min-width: 220px; flex: 2 1 260px; }
 .drive-filter { min-width: 180px; flex: 1 1 180px; }
 .file-link { color: inherit; font-weight: 600; text-decoration: none; }

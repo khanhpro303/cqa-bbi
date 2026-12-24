@@ -15,13 +15,18 @@ vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: () => true, t
 const base = '/tenants/tenant-1/knowledge/drive'
 const source = {
   enabled: true, client_email: 'bot@x.iam', folder_id: 'folder00001', folder_name: 'Vault', max_file_kb: 1024,
-  load_from_hour: 22, load_to_hour: 6, sync_requested_at: null, checked_at: '2026-12-23T10:00:00Z', error: '',
+  load_from_hour: 22, load_to_hour: 6, sync_requested_at: null, checked_at: '2026-12-23T10:00:00Z', error: '', google_guard: false,
 }
 const overview = {
   source, running: false, loaded_at: null, states: { waiting: 2 }, tag_prefix: 'quyen/',
   rights: [{ tag: 'kho-van', audience: 'department', departments: ['kho vận'], files: 2 }],
   unknown_tags: [{ tag: 'mua-hang', files: 3 }, { tag: 'noi-bo', files: 1 }],
   departments: [{ name: 'mua hàng', people: 2 }],
+  members: [
+    { user_id: 'u1', name: 'Lan', email: 'lan@bbi.vn', department: 'mua hàng', google_email: 'lan@gmail.com' },
+    { user_id: 'u2', name: '', email: 'minh@bbi.vn', department: '', google_email: '' },
+  ],
+  sharing: null,
 }
 
 async function mountDrive(data: object = overview) {
@@ -121,5 +126,33 @@ describe('Drive knowledge tab', () => {
     vm.reader = 'department:mua hàng'
     await flushPromises()
     expect(mocks.get).toHaveBeenLastCalledWith(`${base}/files`, { params: { page: 1, state: '', q: '', reader: 'department', department: 'mua hàng' } })
+  })
+
+  it('turns the Google guard on and says why it cannot', async () => {
+    const { wrapper, vm } = await mountDrive()
+    expect(wrapper.find('[data-testid="kd-guard"]').text()).toContain('kd_guard_needs')
+    await vm.saveGuard(true)
+    expect(mocks.put).toHaveBeenLastCalledWith(`${base}/google-guard`, { enabled: true })
+    mocks.put.mockRejectedValue({ response: { data: { error: 'sharing_hidden' } } })
+    await vm.saveGuard(true)
+    expect(wrapper.find('[data-testid="kd-guard-error"]').text()).toBe('kd_err_sharing_hidden')
+  })
+
+  it('shows whom the Google guard does not cover', async () => {
+    const guarded = { ...overview, source: { ...source, google_guard: true } }
+    const reading = await mountDrive(guarded)
+    expect(reading.wrapper.find('[data-testid="kd-guard-reading"]').exists()).toBe(true)
+    expect(reading.vm.working).toBe(true)
+    reading.wrapper.unmount()
+    const { wrapper, vm } = await mountDrive({ ...guarded, sharing: { hidden: 1, grouped: 0, public: 2 } })
+    expect(vm.guardNotes).toEqual(['kd_guard_unlinked', 'kd_guard_hidden', 'kd_guard_public'])
+    expect(wrapper.find('[data-testid="kd-guard-reading"]').exists()).toBe(false)
+    expect(vm.working).toBe(false)
+    for (const [reader, note] of [['', ''], ['customer', ''], ['staff', 'kd_reader_tags_only'], ['member:u1', 'kd_reader_google'], ['member:u2', 'kd_reader_unlinked']]) {
+      vm.reader = reader
+      expect(vm.readerNote).toBe(note)
+    }
+    await flushPromises()
+    expect(mocks.get).toHaveBeenLastCalledWith(`${base}/files`, { params: { page: 1, state: '', q: '', reader: 'member', user_id: 'u2' } })
   })
 })

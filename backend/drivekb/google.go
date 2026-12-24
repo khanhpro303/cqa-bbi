@@ -31,6 +31,8 @@ const (
 	ErrEmbedding   = "embedding_failed"
 	ErrVectorStore = "vector_store_failed"
 	ErrInternal    = "internal"
+	// ErrSharingHidden is a folder the Google guard cannot work with.
+	ErrSharingHidden = "sharing_hidden"
 )
 
 // CodeError carries one of the codes above and the cause for the log.
@@ -68,6 +70,9 @@ const (
 	driveScope     = "https://www.googleapis.com/auth/drive.readonly"
 	folderMime     = "application/vnd.google-apps.folder"
 	fileFields     = "id,name,mimeType,parents,trashed,size,md5Checksum,modifiedTime,driveId"
+	// sharingFields are asked for only while the Google guard is on. Google
+	// fills them in for an account that may share the file (an editor).
+	sharingFields = fileFields + ",permissions(type,emailAddress,expirationTime,deleted,view)"
 	// parentsPerQuery keeps one listing call to a reasonable query length.
 	parentsPerQuery = 25
 )
@@ -109,6 +114,8 @@ type driveFile struct {
 	MD5          string    `json:"md5Checksum"`
 	ModifiedTime time.Time `json:"modifiedTime"`
 	DriveID      string    `json:"driveId"`
+
+	Permissions []drivePermission `json:"permissions,omitempty"`
 }
 
 func (f driveFile) isFolder() bool { return f.MimeType == folderMime }
@@ -296,14 +303,14 @@ func (c *driveClient) getJSON(ctx context.Context, path string, query url.Values
 }
 
 // file reads the current metadata of a file or folder.
-func (c *driveClient) file(ctx context.Context, id string) (f driveFile, err error) {
-	err = c.getJSON(ctx, "/files/"+url.PathEscape(id), url.Values{"fields": {fileFields}, "supportsAllDrives": {"true"}}, &f)
+func (c *driveClient) file(ctx context.Context, id, fields string) (f driveFile, err error) {
+	err = c.getJSON(ctx, "/files/"+url.PathEscape(id), url.Values{"fields": {fields}, "supportsAllDrives": {"true"}}, &f)
 	return f, err
 }
 
 // folder reads the root folder and checks that it is one.
 func (c *driveClient) folder(ctx context.Context, id string) (driveFile, error) {
-	f, err := c.file(ctx, id)
+	f, err := c.file(ctx, id, sharingFields)
 	switch {
 	case errors.Is(err, errNotFound), err == nil && !f.isFolder():
 		return f, coded(ErrFolder, errors.New("not a folder shared with the service account"))
@@ -313,8 +320,14 @@ func (c *driveClient) folder(ctx context.Context, id string) (driveFile, error) 
 	return f, err
 }
 
-// children lists what lies directly inside the given folders.
-func (c *driveClient) children(ctx context.Context, parents []string) ([]driveFile, error) {
+// children lists what lies directly inside the given folders, on request with
+// whom it is shared.
+func (c *driveClient) children(ctx context.Context, parents []string, sharing bool) ([]driveFile, error) {
+	fields, pageSize := fileFields, "1000"
+	if sharing {
+		// Sharing lists can be long, and a response has a size limit.
+		fields, pageSize = sharingFields, "100"
+	}
 	var out []driveFile
 	for len(parents) > 0 {
 		n := min(len(parents), parentsPerQuery)
@@ -325,8 +338,8 @@ func (c *driveClient) children(ctx context.Context, parents []string) ([]driveFi
 		parents = parents[n:]
 		query := url.Values{
 			"q":                         {"(" + strings.Join(terms, " or ") + ") and trashed = false"},
-			"fields":                    {"nextPageToken,incompleteSearch,files(" + fileFields + ")"},
-			"pageSize":                  {"1000"},
+			"fields":                    {"nextPageToken,incompleteSearch,files(" + fields + ")"},
+			"pageSize":                  {pageSize},
 			"supportsAllDrives":         {"true"},
 			"includeItemsFromAllDrives": {"true"},
 		}

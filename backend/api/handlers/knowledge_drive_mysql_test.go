@@ -29,7 +29,7 @@ func TestDriveKnowledgeRightsMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal("connect to test MySQL")
 	}
-	if err := database.AutoMigrate(&models.Tenant{}, &models.User{}); err != nil {
+	if err := database.AutoMigrate(&models.Tenant{}, &models.User{}, &models.GoogleIdentity{}); err != nil {
 		t.Fatal(err)
 	}
 	tables := []any{&models.KnowledgeAccessTag{}, &models.DriveKnowledgeSource{}, &models.DriveKnowledgeFile{}, &models.DriveKnowledgeChunk{},
@@ -144,6 +144,11 @@ func TestDriveKnowledgeRightsMySQL(t *testing.T) {
 		}
 	}
 
+	// One member linked Google: they lose what is not shared with them.
+	if err := database.Create(&models.GoogleIdentity{UserID: users[0].ID, Subject: users[0].ID, Email: "l.an@gmail.com"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	for _, body := range []string{
 		`{"tag":"a/b","audience":"internal"}`, `{"tag":"","audience":"internal"}`, `{"tag":"x","audience":"everyone"}`, `{"tag":"x","audience":"department"}`,
 	} {
@@ -169,6 +174,38 @@ func TestDriveKnowledgeRightsMySQL(t *testing.T) {
 			t.Errorf("%q: got %v, want %v", query, got, want)
 		}
 	}
+
+	member := func(i int) string { return "reader=member&user_id=" + users[i].ID }
+	everything := []string{"bao-hanh", "gia", "luat"}
+	if a, b := names(member(0)), names(member(1)); !slices.Equal(a, everything) || !slices.Equal(b, everything) {
+		t.Fatalf("members without the guard read %v and %v", a, b)
+	}
+	call(h.Files, http.MethodGet, member(2), "", http.StatusBadRequest) // left the company
+	if err := database.Model(&models.DriveKnowledgeSource{}).Where("tenant_id = ?", tenant).
+		Updates(map[string]any{"google_guard": true, "page_token": "1"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Model(&models.DriveKnowledgeFile{}).Where("tenant_id = ? AND file_id = ?", tenant, "gia").
+		Update("google_readers", &models.KnowledgeTagList{"group:mua@bbi.test", "lan@gmail.com"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := names(member(0)); !slices.Equal(got, []string{"bao-hanh", "gia"}) {
+		t.Fatalf("the linked member reads %v", got)
+	}
+	if got := names(member(1)); !slices.Equal(got, everything) {
+		t.Fatalf("the member without Google reads %v", got)
+	}
+	overview = call(h.Get, http.MethodGet, "", "", http.StatusOK)
+	if got := overview["sharing"].(map[string]any); got["hidden"] != float64(4) || got["grouped"] != float64(1) || got["public"] != float64(0) {
+		t.Fatalf("sharing = %v", got)
+	}
+	if got := overview["members"].([]any); len(got) != 3 {
+		t.Fatalf("members = %v", got)
+	}
+	if err := database.Model(&models.DriveKnowledgeSource{}).Where("tenant_id = ?", tenant).Update("google_guard", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	call(h.SaveGoogleGuard, http.MethodPut, "", `{}`, http.StatusBadRequest)
 
 	// Taking the right away closes the notes at once.
 	call(h.DeleteRight, http.MethodDelete, "tag=noi-bo", "", http.StatusOK)
