@@ -95,7 +95,7 @@ export class Toybox {
   /** Where the sun stands by day and the moon by night. */
   sky: Spot = [2.3, 1.9, -3]
   /** A warm lamp that lights up at night. */
-  lamp: Spot | null = null
+  lamp: Spot = [0, 1.5, 2]
   /** Shared by every material: the light on the edges, and the waves the pointer sends out. */
   readonly rim = { value: new Color('#ffffff') }
   readonly rimPower = { value: 0.3 }

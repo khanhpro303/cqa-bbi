@@ -306,7 +306,7 @@ export class Stage {
     const gap = this.last ? now - this.last : 16
     // Full pace while someone plays with it; half of it on a 60 Hz screen when left alone.
     const busy = this.pointer.inside || this.age < 6 || this.night !== (this.look.dark ? 1 : 0) || this.waves.some(w => w.age < WAVE_LIFE)
-    this.skip = !busy && !this.skip && gap < 25
+    this.skip = !busy && !this.skip && gap < 20
     if (this.skip) return
     this.last = now
     this.pace(gap)
@@ -327,8 +327,13 @@ export class Stage {
 
   /** One finished picture, for a still scene. */
   private draw() {
-    if (!this.ready) return
+    if (!this.ready || !this.play) return
     this.age = 9
+    // Movement may have stopped halfway: end the hop, the wave and the change of light.
+    this.night = this.look.dark ? 1 : 0
+    this.waves = []
+    for (const spring of this.play.springs) spring.value = spring.speed = 0
+    for (const actor of this.play.box.actors) actor.tick(this.time, 1)
     this.step(0)
     this.renderer.render(this.scene, this.camera)
   }
@@ -467,8 +472,7 @@ export class Stage {
     this.key.position.set(-3 + n * 5, 6 - n * 2, 4.6 + n * 1.6)
     this.back.color.set(second)
     this.back.intensity = 0.7 + n * 1.5
-    this.lamp.visible = !!box.lamp
-    if (box.lamp) this.lamp.position.set(...box.lamp)
+    this.lamp.position.set(...box.lamp)
     this.lamp.intensity = n * 5
     box.rim.value.copy(this.mix('#ffffff', '#9fb0ff', n))
     box.rimPower.value = 0.22 + n * 0.12
