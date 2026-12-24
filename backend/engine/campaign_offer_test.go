@@ -6,15 +6,19 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/recommend/offerdata"
 )
 
 func TestCampaignOfferPlainText(t *testing.T) {
@@ -123,6 +127,100 @@ func TestCampaignOfferScheduleClaimMySQL(t *testing.T) {
 type offerTestTransport func(*http.Request) (*http.Response, error)
 
 func (f offerTestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+type offerTestWriter func() (ai.AIResponse, error)
+
+func (w offerTestWriter) AnalyzeChat(context.Context, string, string) (ai.AIResponse, error) {
+	return w()
+}
+
+func (w offerTestWriter) AnalyzeChatBatch(context.Context, string, []ai.BatchItem) (ai.AIResponse, error) {
+	return w()
+}
+
+// An offer campaign deleted while it is sent to a group asks the AI nothing
+// more and sends nothing more, the images included.
+func TestCampaignOfferStopsWhenDeletedMySQL(t *testing.T) {
+	for _, test := range []struct {
+		name                  string
+		deleteAt              string
+		wantDrafts, wantSends int
+	}{
+		{"not deleted", "", 3, 4},
+		{"while the AI writes", "draft", 2, 1},
+		{"while the AI checks", "check", 2, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			connectCampaignOfferTestDatabase(t)
+			tenant := models.Tenant{ID: uuid.NewString(), Slug: uuid.NewString(), Name: "Offer fixture", Settings: `{}`}
+			channel := models.Channel{ID: uuid.NewString(), TenantID: tenant.ID, ChannelType: "zalo_oa", Name: "OA fixture", Metadata: `{}`, CredentialsEncrypted: []byte{}}
+			group := models.CRMGroup{ID: uuid.NewString(), TenantID: tenant.ID, ChannelID: channel.ID, Name: "Đại lý", ZaloGroupID: "fixture-gmf"}
+			campaign := models.Campaign{ID: uuid.NewString(), TenantID: tenant.ID, Name: "Chào hàng", Status: "active", ChannelID: channel.ID,
+				Offer: &models.CampaignOfferConfig{SKU: "NEW-SKU"}, MessageImages: models.JSONStringSlice{"image"}, UpdatedAt: time.Now().Truncate(time.Millisecond)}
+			seg := models.CampaignSegment{ID: uuid.NewString(), CampaignID: campaign.ID, GroupID: group.ID, ScheduleKind: "once"}
+			rows := []any{&tenant, &channel, &group, &campaign, &seg}
+			var customers []campaignOfferCustomer
+			for _, code := range []string{"S081", "S082", "S083"} {
+				rows = append(rows, &models.CRMGroupCustomerCode{ID: uuid.NewString(), TenantID: tenant.ID, GroupID: group.ID, CustomerCode: code})
+				customers = append(customers, campaignOfferCustomer{Code: code, Name: code, Eligible: true})
+			}
+			for _, row := range rows {
+				if err := db.DB.Create(row).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(func() {
+				db.DB.Where("campaign_id = ?", campaign.ID).Delete(&models.CampaignOfferDelivery{})
+				for _, row := range slices.Backward(rows) {
+					db.DB.Unscoped().Delete(row)
+				}
+			})
+			remove := func() {
+				db.DB.Delete(&seg)
+				db.DB.Delete(&campaign)
+			}
+
+			previousAudience, previousWriter, previousTransport := loadCampaignOfferAudience, openCampaignOfferWriter, http.DefaultTransport
+			t.Cleanup(func() {
+				loadCampaignOfferAudience, openCampaignOfferWriter, http.DefaultTransport = previousAudience, previousWriter, previousTransport
+				RegisterActionGuard(nil)
+			})
+			loadCampaignOfferAudience = func(context.Context, *config.Config, models.CRMGroup, models.CampaignOfferConfig) (offerdata.SalesOfferProduct, []campaignOfferCustomer, error) {
+				return offerdata.SalesOfferProduct{SKU: "NEW-SKU"}, customers, nil
+			}
+			drafts, checks, sends := 0, 0, 0
+			openCampaignOfferWriter = func(_ context.Context, _ *config.Config, group models.CRMGroup, channelID string, _ models.CampaignOfferConfig, _ offerdata.SalesOfferProduct) (*campaignOfferWriter, error) {
+				return &campaignOfferWriter{group: group, channelID: channelID, ai: TenantAIProvider{Client: offerTestWriter(func() (ai.AIResponse, error) {
+					if drafts++; drafts == 2 && test.deleteAt == "draft" {
+						remove()
+						return ai.AIResponse{}, errors.New("AI unavailable")
+					}
+					return ai.AIResponse{Content: "Hàng mới về"}, nil
+				})}}, nil
+			}
+			RegisterActionGuard(func(context.Context, ActionCheck) ActionDecision {
+				if checks++; checks == 2 && test.deleteAt == "check" {
+					remove()
+				}
+				return ActionDecision{}
+			})
+			http.DefaultTransport = offerTestTransport(func(*http.Request) (*http.Response, error) {
+				sends++
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header),
+					Body: io.NopCloser(strings.NewReader(`{"error":0,"data":{"message_id":"m","group_id":"fixture-gmf"}}`))}, nil
+			})
+
+			// The images were uploaded for an earlier group.
+			b := campaignBroadcast{campaign: &campaign, channel: &channel, tenantID: tenant.ID, manual: true,
+				adapter: channels.NewZaloOAAdapter(channels.ZaloOACredentials{}), attachmentIDs: []string{"image"}, offerImagesLoaded: true}
+			run := models.CampaignRun{StartedAt: time.Now()}
+			b.fireOffer(t.Context(), group, seg, &run)
+			if drafts != test.wantDrafts || sends != test.wantSends {
+				t.Fatalf("drafts=%d sends=%d, want %d and %d (run %+v)", drafts, sends, test.wantDrafts, test.wantSends, run)
+			}
+		})
+	}
+}
 
 func TestCampaignOfferDeliveryMySQL(t *testing.T) {
 	connectCampaignOfferTestDatabase(t)
