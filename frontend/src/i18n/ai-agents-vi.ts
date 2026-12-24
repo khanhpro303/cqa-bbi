@@ -186,6 +186,8 @@ export default {
   ag_tool_draft_order_approve: 'Duyệt đơn đặt hàng',
   ag_tool_draft_order_unapprove: 'Huỷ duyệt đơn đặt hàng',
   ag_tool_search_knowledge: 'Tìm tài liệu',
+  ag_tool_read_file: 'Đọc file của việc',
+  ag_tool_help_read_file: 'Trợ lý riêng đọc file người giao gửi kèm và file đã tạo trong cùng việc. Tự có, không cần chọn.',
   ag_tool_read_agent_playbook: 'Đọc hướng dẫn nghiệp vụ',
   ag_tool_remember: 'Ghi nhớ điều được dạy',
   ag_tool_recall_memory: 'Xem lại điều đã nhớ',

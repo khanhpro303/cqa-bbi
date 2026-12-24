@@ -8,12 +8,14 @@ import (
 	"html"
 	"net/mail"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/fileread"
 )
 
 // ToolSpec is a tool as the MCP server lists it.
@@ -87,7 +89,18 @@ func Specs() []ToolSpec {
 				"body":     field("string", "Nội dung (văn bản thường, xuống dòng giữ nguyên)."),
 				"file_ids": stringList("file_id do create_file trả (tối đa 5)."),
 			})},
-		{agents.ToolPastWork, "Xem lại việc bạn đã làm trước đây cho chính người giao này (chỉ đọc). Không có task_id: các việc gần nhất, việc lặp lại chỉ có 3 lần mới nhất. Có task_id: mục tiêu, câu hỏi đáp, kết quả và tên file của việc đó.",
+		{agents.ToolReadFile, "Đọc file của việc: file người giao gửi, file bạn hoặc trợ lý khác đã tạo, file của việc cũ mà past_work cho thấy (pdf, docx, xlsx, csv, txt, md, html). " +
+			"Không có file_id: danh sách file. Có file_id: một trang nội dung; mỗi dòng là [số dòng, các ô] (bảng) hoặc [số dòng, chữ] (văn bản). " +
+			"Còn next_from thì gọi lại với from=next_from; total là số dòng có nội dung của sheet hoặc file, matched là số dòng khớp find. partial: file quá dài, chỉ đọc và đếm được phần đầu. Bảng dài: dùng find để lọc dòng thay vì đọc hết. " +
+			"Trong xlsx, ngày đã ghi dạng năm-tháng-ngày và số không có dấu phân cách, nên find 2026-03-05 hoặc 1500000; ô gộp chỉ có giá trị ở ô đầu, formulas_without_results là true thì ô trống hoặc số 0 có thể là công thức chưa được tính: nói rõ, đừng dùng làm số liệu. " +
+			"Trong pdf và docx, một câu có thể xuống dòng nên find cụm ngắn; mỗi trang pdf mở đầu bằng [trang N]; docx không có đầu trang, chân trang, chú thích và số thứ tự tự động của điều khoản. Chưa đọc hết thì nói rõ phần đã đọc, không suy ra tổng.",
+			schema(nil, map[string]any{
+				"file_id": field("string", "Mã file. Để trống để xem danh sách file của việc này."),
+				"sheet":   field("string", "Tên sheet (xlsx). Để trống là sheet đầu không bị ẩn."),
+				"find":    field("string", "Chỉ lấy dòng có một ô chứa chữ này (không phân biệt hoa thường)."),
+				"from":    field("integer", "Đọc từ dòng số mấy."),
+			})},
+		{agents.ToolPastWork, "Xem lại việc bạn đã làm trước đây cho chính người giao này (chỉ đọc). Không có task_id: các việc gần nhất, việc lặp lại chỉ có 3 lần mới nhất. Có task_id: mục tiêu, câu hỏi đáp, kết quả và file của việc đó (mở bằng read_file).",
 			schema(nil, map[string]any{"task_id": field("string", "Mã một việc cũ. Để trống để xem danh sách.")})},
 	}
 }
@@ -291,6 +304,13 @@ func (b Toolbox) Call(ctx context.Context, c Caller, name string, args map[strin
 		return ok(map[string]any{"people": people})
 	case agents.ToolSendEmail:
 		return b.draftEmail(ctx, t, actor, str("subject"), str("body"), list("to"), list("file_ids"))
+	case agents.ToolReadFile:
+		from, _ := strconv.Atoi(strings.Trim(string(args["from"]), `"`))
+		var sheet string // as it is: "Tháng 1" and "Tháng 1 " may both be there
+		if str("sheet") != "" {
+			_ = json.Unmarshal(args["sheet"], &sheet)
+		}
+		return b.readFile(ctx, t, str("file_id"), fileread.Query{Sheet: sheet, Find: str("find"), From: from})
 	case agents.ToolPastWork:
 		past, err := b.Store.PastWork(ctx, t, str("task_id"))
 		if errors.Is(err, ErrNotFound) {
@@ -405,7 +425,12 @@ func (b Toolbox) draftEmail(ctx context.Context, t models.AgentTask, actor, subj
 		if err != nil {
 			return refuse("file_not_found", fmt.Errorf("không có file %s trong việc này", id))
 		}
-		names = append(names, f.Name)
+		name := f.Name
+		if f.UploadedBy != "" {
+			// The original, and what an assistant made of it, may share a name.
+			name += " (file gốc bạn đã gửi)"
+		}
+		names = append(names, name)
 	}
 	draft, _ := json.Marshal(emailDraft{To: to, Subject: subject, Body: body, FileIDs: fileIDs})
 	summary := fmt.Sprintf("Gửi email \"%s\" tới %s", subject, strings.Join(to, ", "))

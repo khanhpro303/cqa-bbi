@@ -4,6 +4,7 @@
     <!-- Read-only while it is sent, so that the focus stays -->
     <v-textarea ref="goalField" v-model="form.goal" class="atc-goal" variant="plain" rows="3" auto-grow max-rows="14" hide-details
       :placeholder="$t('at_field_goal_hint')" :aria-label="$t('at_field_goal')" :readonly="form.sending" :disabled="disabled" data-testid="task-create-goal" @keydown.enter="sendKey" />
+    <TaskAttachments v-if="allowFiles" :key="written" v-model="form.files" class="atc-files" :disabled="disabled || form.sending" />
     <v-expand-transition>
       <div v-if="options" class="atc-options">
         <v-textarea v-model="form.expected" :label="$t('at_field_expected')" :placeholder="$t('at_field_expected_hint')" rows="1" auto-grow max-rows="6"
@@ -49,13 +50,13 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import api from '../../api'
 import AgentTile from './AgentTile.vue'
+import TaskAttachments from './TaskAttachments.vue'
+import { giveTask, giveTaskError } from './giveTask'
 import { emptyDraft, formatUSD } from './types'
 import type { AgentTask, TaskAgent, TaskDraft } from './types'
 
 const GOAL_MAX = 8000
-const CREATE_ERRORS: Record<string, string> = { ai_agents_off: 'ag_off_error', agent_cannot_run_tasks: 'at_err_agent', agent_task_too_many_open: 'at_err_too_many_open' }
 
 const props = withDefaults(defineProps<{
   tenantId: string
@@ -67,6 +68,8 @@ const props = withDefaults(defineProps<{
   disabled?: boolean
   // Held by a page that takes this box away and brings it back.
   draft?: TaskDraft
+  // Files may go along: the agents are the person's own assistants.
+  allowFiles?: boolean
 }>(), { maxBudget: 100, agentId: '' })
 const emit = defineEmits<{ (event: 'created', task: AgentTask): void, (event: 'failed', text: string): void }>()
 const { t } = useI18n()
@@ -74,13 +77,15 @@ const { t } = useI18n()
 const form = props.draft ?? reactive(emptyDraft())
 const options = ref(false)
 const error = ref('')
+// Counts the tasks begun: the files' part starts anew with each.
+const written = ref(0)
 const goalField = ref<{ focus: () => void } | null>(null)
 const sendKeys = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘ Enter' : 'Ctrl Enter'
 
 const chosen = computed(() => props.agents.find(a => a.id === form.agent_id))
 const agentBudget = computed(() => chosen.value?.budget_usd ?? 0)
 const extras = computed(() => [form.expected.trim(), form.title.trim(), Number(form.budget_usd)].filter(Boolean).length)
-const unsent = computed(() => !!form.goal.trim() || extras.value > 0)
+const unsent = computed(() => !!form.goal.trim() || extras.value > 0 || form.files.length > 0)
 // Why it cannot be sent as it is written.
 const refused = computed(() => {
   const budget = Number(form.budget_usd) || 0
@@ -119,6 +124,7 @@ function pick(id: string) {
 // only while the agent takes work.
 function fill(task: AgentTask) {
   Object.assign(form, emptyDraft(), { agent_id: task.agent.id, goal: task.goal, expected: task.expected || '' })
+  written.value++
   error.value = ''
   focus()
 }
@@ -128,15 +134,16 @@ async function submit() {
   form.sending = true
   error.value = ''
   try {
-    const { data } = await api.post<{ task: AgentTask }>(`/tenants/${props.tenantId}/agent-tasks`, {
+    const task = await giveTask(props.tenantId, {
       agent_id: form.agent_id, title: form.title.trim(), goal: form.goal.trim(), expected: form.expected.trim(), budget_usd: Number(form.budget_usd) || 0,
-    })
+    }, props.allowFiles ? form.files : [])
     Object.assign(form, emptyDraft(), { agent_id: form.agent_id })
+    written.value++
     options.value = false
-    emit('created', data.task)
+    emit('created', task)
   } catch (err) {
-    const code = (err as { response?: { data?: { error?: string } } })?.response?.data?.error
-    error.value = t(CREATE_ERRORS[code || ''] || 'at_err_create')
+    const [key, values] = giveTaskError(err)
+    error.value = t(key, values)
     emit('failed', error.value)
   } finally {
     form.sending = false
@@ -164,6 +171,7 @@ defineExpose({ unsent, sending: computed(() => form.sending), focus, fill })
 .atc-goal :deep(.v-field) { font-size: .975rem; }
 .atc-goal :deep(textarea) { padding-top: 2px; line-height: 1.55; mask: none; }
 .atc-goal :deep(textarea::placeholder) { color: rgb(var(--v-theme-on-surface)); opacity: .62; }
+.atc-files { padding: 0 6px 10px; }
 .atc-options { display: grid; gap: 10px; padding: 8px 4px 12px; }
 .atc-options :deep(.v-field) { border-radius: 10px; font-size: .875rem; }
 .atc-row { display: grid; grid-template-columns: minmax(0, 1fr) 180px; align-items: start; gap: 10px; }

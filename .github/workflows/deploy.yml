@@ -65,6 +65,8 @@ jobs:
           cache-dependency-path: |
             frontend/package-lock.json
             backend/cloudifyorders/vietqr-node/package-lock.json
+      - name: Install pdftotext for the file reading tests
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends poppler-utils
       - name: Install the VietQR helper for backend tests
         working-directory: backend/cloudifyorders/vietqr-node
         run: npm ci --omit=dev --ignore-scripts
@@ -128,7 +130,7 @@ jobs:
           CQA_TEST_MYSQL_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/cqa_dropship_test?parseTime=true&loc=UTC&charset=utf8mb4
         run: >-
           go test -p 1 ./agenttask ./api/handlers
-          -run 'Test(DelegateGuardsMySQL|WaitWakesParentAndCancelStopsSubtreeMySQL|EmailWaitsForApprovalAndSendsOnceMySQL|BudgetAnswerInsideLockMySQL|RunnerDrivesATreeMySQL|RunnerAsksForBudgetMySQL|AgentTaskRunThroughERPMCPMySQL|PastWork.*MySQL|AssistantDoesNotAskTwiceMySQL|AssistantKnowsWhatItsOwnerTaughtMySQL|CompanyAgentsHaveNoAssistantMemoryMySQL)$' -count=1
+          -run 'Test(DelegateGuardsMySQL|WaitWakesParentAndCancelStopsSubtreeMySQL|EmailWaitsForApprovalAndSendsOnceMySQL|BudgetAnswerInsideLockMySQL|RunnerDrivesATreeMySQL|RunnerAsksForBudgetMySQL|AgentTaskRunThroughERPMCPMySQL|PastWork.*MySQL|AssistantDoesNotAskTwiceMySQL|AssistantKnowsWhatItsOwnerTaughtMySQL|CompanyAgentsHaveNoAssistantMemoryMySQL|PersonalAssistantReadsGivenFilesMySQL|GivenFilesRefusedMySQL)$' -count=1
       - name: Verify AI memory access and campaign guard against MySQL
         working-directory: backend
         env:
@@ -192,6 +194,8 @@ jobs:
 
           docker run --rm -i --network none --user node --entrypoint /opt/catalog-encoder/bin/python \
             "cqa-app:ci-$TARGET_SHA" - < scripts/smoke_catalog_image_encoder.py
+          # Personal assistants read PDF files with it (package fileread).
+          docker run --rm --network none --entrypoint pdftotext "cqa-app:ci-$TARGET_SHA" -v
 
           bundle_dir="$RUNNER_TEMP/cqa-image-bundle"
           mkdir -p "$bundle_dir"

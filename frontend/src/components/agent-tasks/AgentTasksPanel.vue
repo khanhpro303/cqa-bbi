@@ -70,7 +70,7 @@
         <v-alert v-if="canGive && agentsLoaded && !taskAgents.length && !$slots.agent" type="info" variant="tonal" density="compact" data-testid="tasks-no-agents">{{ $t(mine ? 'at_no_assistants' : 'at_no_agents') }}</v-alert>
         <!-- Hidden rather than gone where it does not apply: what is written stays -->
         <AgentTaskComposer v-if="canEdit" v-show="canGive && (agentsLoaded ? takers.length : !$slots.agent)" ref="composer"
-          :tenant-id="tenantId" :agents="taskAgents" :agent-id="agentId" :max-budget="maxBudget" :disabled="paused" :draft="draft" @created="created" @failed="text => selectedId && notify(text, 'error')" />
+          :tenant-id="tenantId" :agents="taskAgents" :agent-id="agentId" :max-budget="maxBudget" :disabled="paused" :draft="draft" :allow-files="mine" @created="created" @failed="text => selectedId && notify(text, 'error')" />
         <div v-if="!canGive && !inbox.length" class="cqa-empty atp-idle">
           <v-icon size="36">{{ shown === 'personal' ? 'mdi-account-eye-outline' : 'mdi-gesture-tap' }}</v-icon>
           <span>{{ $t(shown === 'personal' ? 'at_intro_personal' : 'at_pick') }}</span>

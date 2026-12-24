@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"maps"
 	"net/http"
@@ -328,8 +330,12 @@ func (n agentTaskNames) may(t models.AgentTask, act agentTaskAct) bool {
 // questions, history, files. The person who gave the company's agents work
 // and the owner always do; anyone else, and who runs personal assistants,
 // needs the rights to the customer data its runs read, as on the pages that
-// show it. A tree that read none is open to all who see tasks.
+// show it. A tree that read none is open to all who see tasks. One that holds
+// files its giver sent is the giver's and the owner's alone.
 func (n agentTaskNames) sees(root models.AgentTask) bool {
+	if agenttask.HoldsGivenFiles(root) && !agentTaskDecides(root, n.viewer, n.viewerRole) {
+		return false
+	}
 	return (root.OwnerUserID == "" && agentTaskDecides(root, n.viewer, n.viewerRole)) || agenttask.DataVisible(root, n.viewerHas)
 }
 
@@ -445,10 +451,15 @@ func (e errBudgetRange) Unwrap() error { return agenttask.ErrInvalid }
 
 // errAgentTaskRestricted: the tree holds data the viewer may not see
 // (agentTaskNames.sees).
-var errAgentTaskRestricted = errors.New("Việc này có dữ liệu đơn hàng, khách hàng hoặc công nợ mà tài khoản của bạn chưa được xem.")
+var errAgentTaskRestricted = errors.New("Việc này có dữ liệu đơn hàng, khách hàng, công nợ hoặc file riêng của người giao mà tài khoản của bạn chưa được xem.")
 
 func agentTaskError(c *gin.Context, err error) {
+	var file *agenttask.GivenFileError
 	switch {
+	case errors.As(err, &file):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "agent_task_file_refused", "file": file.Name, "reason": file.Reason.Code, "message": err.Error()})
+	case errors.Is(err, agenttask.ErrFilesRefused):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "agent_task_files_refused", "message": err.Error()})
 	case errors.Is(err, errAgentTaskRestricted):
 		c.JSON(http.StatusForbidden, gin.H{"error": "agent_task_restricted", "message": err.Error()})
 	case errors.Is(err, errAgentTaskDecision):
@@ -619,11 +630,52 @@ type agentTaskInput struct {
 	// once names the task when it may be given again (a chat message that is
 	// processed twice); see agenttask.NewTask.ID.
 	once string
+	// files come with work for a personal assistant.
+	files []agenttask.GivenFile
+}
+
+// maxAgentTaskUpload is the most a request to give a task may hold: the files
+// (agenttask.MaxGivenBytes), and room for the task itself.
+const maxAgentTaskUpload = agenttask.MaxGivenBytes + 512<<10
+
+// readAgentTaskInput reads the task of the request: as JSON or, when files
+// come with it, as a form of its JSON ("task") and the files ("files").
+func readAgentTaskInput(c *gin.Context) (agentTaskInput, error) {
+	var req agentTaskInput
+	if c.ContentType() != gin.MIMEMultipartPOSTForm {
+		return req, c.ShouldBindJSON(&req)
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAgentTaskUpload)
+	form, err := c.MultipartForm()
+	if err != nil {
+		return req, err
+	}
+	defer func() { _ = form.RemoveAll() }()
+	if err := json.Unmarshal([]byte(c.PostForm("task")), &req); err != nil {
+		return req, err
+	}
+	for _, header := range form.File["files"] {
+		f, err := header.Open()
+		if err != nil {
+			return req, err
+		}
+		data, err := io.ReadAll(f)
+		_ = f.Close()
+		if err != nil {
+			return req, err
+		}
+		req.files = append(req.files, agenttask.GivenFile{Name: header.Filename, Data: data})
+	}
+	return req, nil
 }
 
 func (a AgentTasksAPI) create(c *gin.Context) {
-	var req agentTaskInput
-	if err := c.ShouldBindJSON(&req); err != nil {
+	req, err := readAgentTaskInput(c)
+	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "agent_task_files_too_large"})
+		return
+	}
+	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
@@ -659,9 +711,16 @@ func giveAgentTask(ctx context.Context, person workspacePerson, in agentTaskInpu
 	if most := limits.MaxBudget(agent.OwnerUserID); in.BudgetUSD < 0 || in.BudgetUSD > most {
 		return models.AgentTask{}, errBudgetRange{0, most}
 	}
+	if len(in.files) > 0 && agent.OwnerUserID == "" {
+		return models.AgentTask{}, agenttask.ErrFilesRefused
+	}
+	files, err := agenttask.CheckGivenFiles(ctx, in.files)
+	if err != nil {
+		return models.AgentTask{}, err
+	}
 	t, err := AgentTaskStore().CreateRoot(ctx, agenttask.NewTask{
 		ID: in.once, TenantID: person.tenantID, AgentID: agent.ID, OwnerUserID: agent.OwnerUserID, Title: in.Title, Goal: in.Goal, Expected: in.Expected,
-		Inputs: in.Inputs, BudgetUSD: limits.TreeBudget(agent, in.BudgetUSD),
+		Inputs: in.Inputs, BudgetUSD: limits.TreeBudget(agent, in.BudgetUSD), Files: files,
 	}, person.userID, limits)
 	if err != nil {
 		return t, err
@@ -756,10 +815,12 @@ func (a AgentTasksAPI) get(c *gin.Context) {
 		ContentType string    `json:"content_type"`
 		Size        int       `json:"size"`
 		CreatedAt   time.Time `json:"created_at"`
+		// Uploaded: the person who gave the task sent it.
+		Uploaded bool `json:"uploaded,omitempty"`
 	}
 	fileViews := make([]fileView, len(files))
 	for i, f := range files {
-		fileViews[i] = fileView{ID: f.ID, TaskID: f.TaskID, Name: f.Name, ContentType: f.ContentType, Size: f.Size, CreatedAt: f.CreatedAt}
+		fileViews[i] = fileView{ID: f.ID, TaskID: f.TaskID, Name: f.Name, ContentType: f.ContentType, Size: f.Size, CreatedAt: f.CreatedAt, Uploaded: f.UploadedBy != ""}
 	}
 	c.JSON(http.StatusOK, gin.H{"root_id": t.RootID, "tasks": views, "events": eventViews, "files": fileViews})
 }
@@ -1040,7 +1101,14 @@ func (a AgentTasksAPI) file(c *gin.Context) {
 	c.Header("X-Content-Type-Options", "nosniff")
 	// ?view=1: the artifact panel's preview (a table, text, html to frame).
 	if c.Query("view") == "1" {
-		c.JSON(http.StatusOK, artifactview.Preview(f.Name, f.ContentType, f.Data))
+		// A file someone sent may take far more memory than its size:
+		// PreviewFile bounds how many are read at once.
+		view, err := artifactview.PreviewFile(ctx, f.Name, f.ContentType, int64(f.Size), bytes.NewReader(f.Data))
+		if err != nil {
+			agentTaskError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, view)
 		return
 	}
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename*=UTF-8''%s", strings.ReplaceAll(url.PathEscape(f.Name), "'", "%27")))

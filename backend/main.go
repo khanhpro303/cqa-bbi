@@ -35,6 +35,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/recommend"
 	"github.com/vietbui/chat-quality-agent/reconciliationjob"
 	"github.com/vietbui/chat-quality-agent/salesmissions"
+	"github.com/vietbui/chat-quality-agent/sandbox"
 	"github.com/vietbui/chat-quality-agent/sepay"
 	"github.com/vietbui/chat-quality-agent/workers"
 	"gorm.io/gorm"
@@ -43,6 +44,7 @@ import (
 var version = "v1"
 
 func main() {
+	sandbox.Serve()
 	log.Printf("Chat Quality Agent %s", version)
 	handlers.AppVersion = version
 

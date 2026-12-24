@@ -25,7 +25,7 @@
                 <v-btn v-if="canEdit && isOpen(root.status)" size="small" variant="outlined" color="error" prepend-icon="mdi-stop-circle-outline" class="text-none"
                   :loading="acting === 'cancel'" data-testid="task-cancel" @click="ask('cancel')">{{ $t('at_cancel') }}</v-btn>
                 <v-btn v-if="takers?.includes(root.agent.id) && !root.restricted && !isOpen(root.status)" size="small" variant="tonal" prepend-icon="mdi-replay" class="text-none"
-                  data-testid="task-again" @click="unsent ? ask('again') : emit('again', root)">{{ $t('at_again') }}</v-btn>
+                  data-testid="task-again" @click="unsent ? ask('again') : again()">{{ $t('at_again') }}</v-btn>
                 <v-btn v-if="canEdit && !isOpen(root.status) && !openInTree" size="small" variant="text" color="error" prepend-icon="mdi-delete-outline" class="text-none"
                   :loading="acting === 'delete'" data-testid="task-delete" @click="ask('delete')">{{ $t('at_delete') }}</v-btn>
               </div>
@@ -65,11 +65,11 @@
           <v-alert v-if="root.error" type="error" variant="tonal" density="compact" class="mt-2">{{ root.error }}</v-alert>
         </section>
 
-        <!-- Files the agents made -->
-        <section v-if="tree.files.length" class="atd-section">
-          <h3 class="atd-h">{{ $t('at_files') }}</h3>
+        <!-- Files sent with the task, then those the agents made -->
+        <section v-for="group in fileGroups" :key="group.title" class="atd-section" :data-testid="group.title">
+          <h3 class="atd-h">{{ $t(group.title) }}</h3>
           <div class="atd-files">
-            <div v-for="file in tree.files" :key="file.id" class="atd-file cqa-glow" :class="{ 'is-open': openFileId === file.id }" @pointermove="glow">
+            <div v-for="file in group.files" :key="file.id" class="atd-file cqa-glow" :class="{ 'is-open': openFileId === file.id }" @pointermove="glow">
               <button type="button" class="atd-file-open" :aria-label="$t('art_open_named', { name: file.name })" :data-testid="`task-file-${file.id}`" @click="openFile(file)">
                 <span class="atd-file-icon"><v-icon size="20">{{ artifactIcon({ name: file.name, contentType: file.content_type }) }}</v-icon></span>
                 <span class="min-w-0"><span class="atd-file-name">{{ file.name }}</span><span class="atd-sub">{{ formatSize(file.size) }}<template v-if="file.task_id !== root.id && taskTitle(file.task_id)"> · {{ taskTitle(file.task_id) }}</template></span></span>
@@ -238,6 +238,13 @@ const spent = computed(() => Math.min(1, (root.value?.spent_usd || 0) / (root.va
 const wholeGoal = ref(false)
 const longGoal = computed(() => (root.value?.goal.length || 0) > 320 || (root.value?.goal.split('\n').length || 0) > 4)
 const history = ref(false)
+const fileGroups = computed(() => {
+  const files = tree.value?.files || []
+  return [
+    { title: 'at_files_given', files: files.filter(file => file.uploaded) },
+    { title: 'at_files', files: files.filter(file => !file.uploaded) },
+  ].filter(group => group.files.length)
+})
 const openInTree = computed(() => (tree.value?.tasks || []).some(task => isOpen(task.status)))
 
 const EVENT_ICON: Record<string, string> = {
@@ -320,10 +327,17 @@ function ask(what: typeof action.value) {
   confirming.value = true
 }
 
+// The box takes the words of the task, not its files.
+function again() {
+  if (!root.value) return
+  if (tree.value?.files.some(file => file.uploaded)) emit('notify', t('at_again_files'))
+  emit('again', root.value)
+}
+
 async function act() {
   if (!confirming.value || !root.value) return // pressed twice
   confirming.value = false
-  if (action.value === 'again') return emit('again', root.value)
+  if (action.value === 'again') return again()
   // Another task may be open by the time the server answers.
   const id = root.value.id
   const base = `/tenants/${props.tenantId}/agent-tasks/${encodeURIComponent(id)}`

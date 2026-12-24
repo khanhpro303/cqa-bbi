@@ -40,7 +40,9 @@ type AgentTask struct {
 	SpentUSD  float64 `gorm:"not null;default:0"`
 	// DataPermissions lists (comma separated, on the root) the workspace
 	// permissions of the customer data the tree's runs read: a colleague
-	// without them follows the tree but does not see what it holds.
+	// without them follows the tree but does not see what it holds. A mark
+	// among them (agenttask.GivenFiles) says the tree holds files its giver
+	// sent, which colleagues do not see either.
 	DataPermissions string     `gorm:"size:120;not null;default:''"`
 	LeaseUntil      *time.Time `gorm:"type:datetime(3);index:idx_agent_task_ready,priority:3"`
 	WaitUntil       *time.Time `gorm:"type:datetime(3)"`
@@ -62,7 +64,8 @@ type AgentTaskEvent struct {
 	At       time.Time `gorm:"type:datetime(3);not null"`
 }
 
-// AgentTaskFile is a file an agent made for a task (a report, a sheet).
+// AgentTaskFile is a file of a task: one an agent made (a report, a sheet),
+// or one the person who gave the task sent with it (UploadedBy).
 type AgentTaskFile struct {
 	ID          string    `gorm:"type:varchar(36);primaryKey"`
 	TenantID    string    `gorm:"type:varchar(36);not null;index:idx_agent_task_file,priority:1"`
@@ -71,5 +74,6 @@ type AgentTaskFile struct {
 	ContentType string    `gorm:"size:120;not null"`
 	Size        int       `gorm:"not null"`
 	Data        []byte    `gorm:"type:longblob"`
+	UploadedBy  string    `gorm:"type:varchar(36);not null;default:''"`
 	CreatedAt   time.Time `gorm:"type:datetime(3);not null"`
 }

@@ -74,6 +74,8 @@ export interface TaskFile {
   content_type: string
   size: number
   created_at: string
+  /** The person who gave the task sent it; else an agent made it. */
+  uploaded?: boolean
 }
 
 export interface TaskTree {
@@ -101,12 +103,14 @@ export interface TaskDraft {
   goal: string
   expected: string
   budget_usd: number | ''
+  // They go along where the agents are the person's own assistants.
+  files: File[]
   // On its way to the server.
   sending: boolean
 }
 
 export function emptyDraft(): TaskDraft {
-  return { agent_id: '', title: '', goal: '', expected: '', budget_usd: '', sending: false }
+  return { agent_id: '', title: '', goal: '', expected: '', budget_usd: '', files: [], sending: false }
 }
 
 export interface TaskLimits {

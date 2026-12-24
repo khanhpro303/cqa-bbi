@@ -469,7 +469,9 @@ func (a assistantChat) task(ctx context.Context, team assistantTeam, id string) 
 	}
 	names := []string{}
 	for _, f := range files {
-		names = append(names, f.Name)
+		if f.UploadedBy == "" { // what the assistants made
+			names = append(names, f.Name)
+		}
 	}
 	if len(names) > 0 {
 		out["files"] = names
