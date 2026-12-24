@@ -94,6 +94,19 @@ export interface TaskAgent {
   budget_usd: number
 }
 
+// A task being written, before it is given.
+export interface TaskDraft {
+  agent_id: string
+  title: string
+  goal: string
+  expected: string
+  budget_usd: number | ''
+}
+
+export function emptyDraft(): TaskDraft {
+  return { agent_id: '', title: '', goal: '', expected: '', budget_usd: '' }
+}
+
 export interface TaskLimits {
   max_depth: number
   max_children: number

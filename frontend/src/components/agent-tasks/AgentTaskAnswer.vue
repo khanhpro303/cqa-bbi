@@ -69,6 +69,7 @@
           <v-textarea
             v-model="reply"
             :placeholder="$t('at_answer_placeholder')"
+            :aria-label="$t('at_answer_placeholder')"
             rows="1"
             auto-grow
             density="compact"
@@ -121,7 +122,13 @@ const instructions = ref<InstanceType<typeof SaveToInstructions> | null>(null)
 const used = computed(() => Math.max(question.value.budget_usd || props.task.budget_usd || 0, question.value.spent_usd || props.task.spent_usd))
 const atCap = computed(() => used.value >= props.maxBudget)
 
-watch(() => [props.task, props.maxBudget] as const, () => {
+// Another question starts clean. The same one, loaded again while the person
+// writes, keeps what they wrote.
+watch(() => question.value.at, () => {
+  reply.value = ''
+  note.value = ''
+})
+watch([() => question.value.at, () => props.maxBudget], () => {
   budget.value = Math.min(Math.round((used.value * 2 + 1) * 100) / 100, props.maxBudget)
 }, { immediate: true })
 
@@ -180,8 +187,6 @@ async function send(body: { text?: string, decision?: string, budget_usd?: numbe
 <style scoped>
 .ata-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; max-height: 280px; overflow-y: auto; }
 .ata :deep(.v-btn) { text-transform: none; letter-spacing: normal; }
-.ata :deep(.v-btn--icon.v-btn--disabled) { background: rgba(var(--v-theme-on-surface), .09) !important; color: rgba(var(--v-theme-on-surface), .4) !important; opacity: 1; }
-.ata :deep(.v-btn--icon.v-btn--disabled .v-btn__overlay) { opacity: 0; }
 .ata :deep(.v-checkbox .v-label) { font-size: .84rem; }
 .ata :deep(.v-field) { border-radius: 11px; font-size: .9rem; background: rgb(var(--v-theme-surface)); }
 </style>

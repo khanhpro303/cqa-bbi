@@ -86,6 +86,7 @@
       :can-edit-limits="isManager"
       :can-open-sessions="canViewSessions"
       :own-elsewhere="authStore.canView('personal_assistants') ? authStore.user?.id : undefined"
+      :draft="taskDraft"
       @notify="showSnack"
       @open-session="openSession"
     />
@@ -303,7 +304,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
@@ -321,6 +322,7 @@ import SalesMissionsPanel from '../components/ai-agents/SalesMissionsPanel.vue'
 import SalesConsolePanel from '../components/ai-agents/SalesConsolePanel.vue'
 import AgentSessionsPanel from '../components/agent-sessions/AgentSessionsPanel.vue'
 import AgentTasksPanel from '../components/agent-tasks/AgentTasksPanel.vue'
+import { emptyDraft } from '../components/agent-tasks/types'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 
 const route = useRoute()
@@ -617,6 +619,10 @@ const visibleTabs = computed<Tab[]>(() => [
   ...(canTestSales.value ? ['sales-test'] as Tab[] : []),
   ...(!salesPage.value && authStore.canView('ai_configuration') ? ['models'] as Tab[] : []),
 ])
+
+// The task being written stays while the person looks at other tabs.
+const taskDraft = reactive(emptyDraft())
+watch(tenantId, () => { Object.assign(taskDraft, emptyDraft()) })
 
 // A task's run opens on the sessions tab.
 function openSession(id: string) {

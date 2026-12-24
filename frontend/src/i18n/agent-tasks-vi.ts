@@ -87,6 +87,7 @@ export default {
   at_create_submit: 'Giao việc',
   at_err_agent: 'Agent này không nhận được việc giao.',
   at_err_create: 'Không giao được việc.',
+  at_err_budget: 'Ngân sách một việc cao nhất là {usd} USD.',
 
   at_given_by: '{who} giao cho {agent}',
   at_asks: '{who} đang chờ bạn',
@@ -108,6 +109,8 @@ export default {
   at_cancel_body: 'Việc và mọi việc con đang mở sẽ dừng. Không làm tiếp được nữa.',
   at_delete_title: 'Xóa việc này?',
   at_delete_body: 'Xóa cả cây việc, lịch sử và file. Không khôi phục được.',
+  at_again_title: 'Thay nội dung đang viết?',
+  at_again_body: 'Ô giao việc có nội dung bạn chưa gửi. Giao lại việc này sẽ thay nội dung đó.',
   at_cancelled: 'Đã dừng việc.',
   at_deleted: 'Đã xóa việc.',
   at_action_failed: 'Không thực hiện được.',

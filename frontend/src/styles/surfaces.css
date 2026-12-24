@@ -12,8 +12,8 @@
  *   StatusTiles.vue counts that filter, .cqa-tools search and actions,
  *   .cqa-empty nothing to show, .cqa-foot range and pages
  * And small pieces: .cqa-pill a state in words, .cqa-glow light that follows
- * the pointer (utils/glow.ts), .cqa-shimmer and .cqa-spark words and a star for
- * an AI at work, .cqa-ask what an AI waits for from a person
+ * the pointer (utils/glow.ts), .cqa-state a state in small colored words,
+ * .cqa-ask what an AI waits for from a person
  */
 :root {
   /* The one font of the app (declared in public/assets/fonts). Vuetify reads
@@ -133,10 +133,10 @@
   font-weight: 600;
   line-height: 1.3;
 }
-.cqa-pill.is-success { --tone: var(--v-theme-success); }
-.cqa-pill.is-warning { --tone: var(--v-theme-warning); }
-.cqa-pill.is-error { --tone: var(--v-theme-error); }
-.cqa-pill.is-info { --tone: var(--v-theme-info); }
+.cqa-pill.is-success, .cqa-state.is-success { --tone: var(--v-theme-success); }
+.cqa-pill.is-warning, .cqa-state.is-warning { --tone: var(--v-theme-warning); }
+.cqa-pill.is-error, .cqa-state.is-error { --tone: var(--v-theme-error); }
+.cqa-pill.is-info, .cqa-state.is-info { --tone: var(--v-theme-info); }
 .cqa-pill.is-quiet { background: rgba(var(--v-theme-on-surface), 0.06); color: var(--cqa-muted); }
 /* Running right now: the dot beats. */
 .cqa-pill.is-live::before {
@@ -153,31 +153,10 @@
 }
 
 /* A state in small colored words, dark enough to read (light in dark mode). */
-.cqa-state { --tone: var(--v-theme-on-surface); color: color-mix(in srgb, rgb(var(--tone)) 72%, rgb(var(--v-theme-on-surface))); }
-.cqa-state.is-success { --tone: var(--v-theme-success); }
-.cqa-state.is-warning { --tone: var(--v-theme-warning); }
-.cqa-state.is-error { --tone: var(--v-theme-error); }
-.cqa-state.is-info { --tone: var(--v-theme-info); }
+.cqa-state { color: color-mix(in srgb, rgb(var(--tone)) 62%, rgb(var(--v-theme-on-surface))); }
 .cqa-state.is-grey { color: var(--cqa-muted); }
 
-/* ---------- An AI at work, or waiting for a person ---------- */
-.cqa-shimmer {
-  --shade: color-mix(in srgb, rgb(var(--v-theme-info)) 72%, rgb(var(--v-theme-on-surface)));
-  color: transparent;
-  background: linear-gradient(100deg, var(--shade) 38%, color-mix(in srgb, var(--shade) 55%, rgb(var(--v-theme-surface))) 50%, var(--shade) 62%) 0 0 / 250% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  animation: cqa-shimmer 2.4s linear infinite;
-}
-@keyframes cqa-shimmer {
-  from { background-position: 125% 0; }
-  to { background-position: -25% 0; }
-}
-.cqa-spark { display: inline-block; color: rgb(var(--v-theme-info)); line-height: 1; animation: cqa-spark 2.4s ease-in-out infinite; }
-@keyframes cqa-spark {
-  0%, 100% { transform: rotate(0) scale(0.72); opacity: 0.6; }
-  50% { transform: rotate(180deg) scale(1.15); opacity: 1; }
-}
+/* ---------- An AI that waits for a person ---------- */
 .cqa-ask {
   padding: 14px 16px 16px;
   border: 1px solid rgba(var(--v-theme-warning), 0.42);
@@ -185,7 +164,6 @@
   background: color-mix(in srgb, rgb(var(--v-theme-warning)) 6%, rgb(var(--v-theme-surface)));
 }
 .cqa-ask > header .cqa-pill { flex: none; }
-@media (forced-colors: active) { .cqa-shimmer { color: CanvasText; background: none; } }
 
 /* ---------- Light that follows the pointer ---------- */
 .cqa-glow { position: relative; }
@@ -201,8 +179,6 @@
 }
 @media (hover: hover) { .cqa-glow:hover::before { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
-  .cqa-shimmer { color: var(--shade); background: none; animation: none; }
-  .cqa-spark { animation: none; }
   .cqa-pill.is-live::before { animation: none; }
   .cqa-glow::before { transition: none; }
 }

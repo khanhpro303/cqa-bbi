@@ -27,8 +27,9 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
   Enter (máy Mac: ⌘ + Enter). Kết quả mong muốn, tên ngắn và ngân sách nằm trong
   **Tùy chọn**.
 - **Trợ lý đang chờ bạn**: câu hỏi và email chờ duyệt, trả lời ngay tại chỗ.
-- **Việc đã giao**: việc đang chờ bạn luôn nằm trên cùng. Việc đã kết thúc có nút
-  **Giao lại**, chép yêu cầu cũ vào ô giao việc để sửa trước khi gửi.
+- **Việc đã giao**: việc đang chờ bạn nằm trên cùng. Việc đã kết thúc có nút
+  **Giao lại**, chép yêu cầu cũ vào ô giao việc để sửa trước khi gửi. Nút chỉ hiện khi
+  trợ lý đó còn nhận việc.
 
 ## Người tạo chọn gì
 

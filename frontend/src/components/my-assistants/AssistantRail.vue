@@ -3,9 +3,10 @@
        only its work; choosing it again shows everyone's. -->
   <section class="ar cqa-floating" data-testid="assistant-rail">
     <header>
-      <h2>{{ $t('ma_rail_title') }}</h2>
-      <span class="ar-count" :title="$t('ma_limits', { have: assistants.length, max: limits.agents, open: limits.open_tasks })" data-testid="assistants-limits">{{ assistants.length }}/{{ limits.agents }}</span>
-      <v-spacer />
+      <div class="flex-grow-1 min-w-0">
+        <h2>{{ $t('ma_rail_title') }}</h2>
+        <div class="ar-sub" data-testid="assistants-limits">{{ $t('ma_limits', { have: assistants.length, max: limits.agents, open: limits.open_tasks }) }}</div>
+      </div>
       <v-btn v-if="canEdit" icon="mdi-plus" variant="tonal" color="primary" size="small" :disabled="assistants.length >= limits.agents"
         :aria-label="$t('ma_create')" :title="$t('ma_create')" data-testid="assistant-create" @click="emit('create')" />
     </header>
@@ -41,7 +42,6 @@ function workOf(a: Assistant) { return currentWork(props.work, a.id) }
 .ar { margin-bottom: 0; background: rgb(var(--v-theme-surface)); }
 .ar header { display: flex; align-items: center; gap: 8px; padding: 12px 10px 8px 14px; }
 .ar h2 { margin: 0; font-size: .9375rem; font-weight: 650; }
-.ar-count { font-size: .78rem; color: var(--cqa-muted); font-variant-numeric: tabular-nums; }
 /* About five in sight, fewer in a low window; the rest scroll. */
 .ar-list { display: grid; gap: 2px; max-height: min(296px, 34vh); padding: 2px 8px 10px; overflow-y: auto; }
 .ar-item {

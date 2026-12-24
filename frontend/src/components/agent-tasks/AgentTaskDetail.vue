@@ -1,7 +1,10 @@
 <template>
   <div class="atd" data-testid="task-detail">
-    <div v-if="loading && !tree" class="atd-ghost" aria-hidden="true"><i /><i /><i /></div>
-    <v-alert v-else-if="loadError" type="error" variant="tonal" density="compact" class="ma-3">{{ loadError }}</v-alert>
+    <!-- Above what was read before, if anything: an answer may be half written there -->
+    <v-alert v-if="loadError" type="error" variant="tonal" density="compact" class="ma-3" data-testid="task-load-error">{{ loadError }}
+      <template #append><v-btn size="small" variant="text" @click="load">{{ $t('as_refresh') }}</v-btn></template>
+    </v-alert>
+    <v-skeleton-loader v-if="loading && !tree" type="heading, list-item-two-line, paragraph" color="transparent" aria-hidden="true" />
     <Transition v-else name="atd-in" appear>
       <div v-if="tree && root" :key="root.id">
         <!-- Header: the task a person gave, how it goes and what it costs -->
@@ -17,14 +20,14 @@
                 {{ formatUSD(root.spent_usd) }}<template v-if="root.budget_usd"> / {{ formatUSD(root.budget_usd) }}</template>
               </span>
               <div class="atd-actions">
-                <v-btn v-if="canWatchLive && root.status === 'running'" size="small" variant="tonal" color="info" prepend-icon="mdi-eye-outline" class="text-none"
+                <v-btn v-if="canWatchLive && root.status === 'running'" size="small" variant="tonal" prepend-icon="mdi-eye-outline" class="text-none"
                   :data-testid="`task-live-${root.id}`" @click="emit('open-session', '', root.id)">{{ $t('at_watch_live') }}</v-btn>
                 <v-btn v-if="canEdit && isOpen(root.status)" size="small" variant="outlined" color="error" prepend-icon="mdi-stop-circle-outline" class="text-none"
-                  :loading="acting === 'cancel'" data-testid="task-cancel" @click="confirm = 'cancel'">{{ $t('at_cancel') }}</v-btn>
-                <v-btn v-if="canGive && !root.restricted && !isOpen(root.status)" size="small" variant="tonal" prepend-icon="mdi-replay" class="text-none"
-                  data-testid="task-again" @click="emit('again', root)">{{ $t('at_again') }}</v-btn>
+                  :loading="acting === 'cancel'" data-testid="task-cancel" @click="ask('cancel')">{{ $t('at_cancel') }}</v-btn>
+                <v-btn v-if="takers?.includes(root.agent.id) && !root.restricted && !isOpen(root.status)" size="small" variant="tonal" prepend-icon="mdi-replay" class="text-none"
+                  data-testid="task-again" @click="unsent ? ask('again') : emit('again', root)">{{ $t('at_again') }}</v-btn>
                 <v-btn v-if="canEdit && !isOpen(root.status) && !openInTree" size="small" variant="text" color="error" prepend-icon="mdi-delete-outline" class="text-none"
-                  :loading="acting === 'delete'" data-testid="task-delete" @click="confirm = 'delete'">{{ $t('at_delete') }}</v-btn>
+                  :loading="acting === 'delete'" data-testid="task-delete" @click="ask('delete')">{{ $t('at_delete') }}</v-btn>
               </div>
             </div>
           </div>
@@ -50,7 +53,7 @@
               <b class="flex-grow-1 min-w-0">{{ task.can_answer === false ? refName(task.agent) : $t('at_asks', { who: refName(task.agent) }) }}</b>
               <span class="cqa-pill is-warning">{{ $t(`at_ask_${task.question!.kind}`) }}</span>
             </header>
-            <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" :max-budget="maxBudget" :mine="mine" @answered="load"
+            <AgentTaskAnswer :tenant-id="tenantId" :task="task" :can-edit="canEdit" :max-budget="maxBudget" :mine="mine" @answered="emit('answered', $event)"
               @notify="(text, color) => emit('notify', text, color)" @taught="emit('taught')" />
           </article>
         </section>
@@ -71,7 +74,7 @@
                 <span class="atd-file-icon"><v-icon size="20">{{ artifactIcon({ name: file.name, contentType: file.content_type }) }}</v-icon></span>
                 <span class="min-w-0"><span class="atd-file-name">{{ file.name }}</span><span class="atd-sub">{{ formatSize(file.size) }}<template v-if="file.task_id !== root.id && taskTitle(file.task_id)"> · {{ taskTitle(file.task_id) }}</template></span></span>
               </button>
-              <v-btn icon="mdi-download" size="small" variant="text" :loading="downloading === file.id" :aria-label="$t('at_download')" :title="$t('at_download')"
+              <v-btn icon="mdi-download" size="small" variant="text" :loading="downloading === file.id" :aria-label="`${$t('at_download')}: ${file.name}`" :title="$t('at_download')"
                 @click="download(file.id, file.task_id, file.name)" />
             </div>
           </div>
@@ -94,7 +97,7 @@
                 </span>
                 <v-icon size="18" class="atd-chevron" :class="{ 'is-open': expanded.has(task.id) }">mdi-chevron-down</v-icon>
               </button>
-              <v-btn v-if="canWatchLive && task.status === 'running'" size="x-small" variant="tonal" color="info" class="text-none"
+              <v-btn v-if="canWatchLive && task.status === 'running'" size="x-small" variant="tonal" class="text-none"
                 :data-testid="`task-live-${task.id}`" @click="emit('open-session', '', task.id)">{{ $t('at_watch_live') }}</v-btn>
             </div>
             <v-expand-transition>
@@ -134,21 +137,21 @@
                 </div>
                 <time class="atd-time" :datetime="event.at" :title="formatTime(event.at)">{{ eventTime(event.at) }}</time>
               </div>
-              <div v-for="task in atWork" :key="`work-${task.id}`" class="atd-working" role="status"><span class="cqa-spark" aria-hidden="true">✻</span><span class="cqa-shimmer">{{ $t('at_working', { who: refName(task.agent) }) }}</span></div>
+              <div v-for="task in atWork" :key="`work-${task.id}`" class="atd-working" role="status"><span class="atd-spark" aria-hidden="true">✻</span><span class="atd-shimmer">{{ $t('at_working', { who: refName(task.agent) }) }}</span></div>
             </div>
           </v-expand-transition>
         </section>
       </div>
     </Transition>
 
-    <v-dialog :model-value="!!confirm" max-width="440" @update:model-value="!$event && (confirm = '')">
+    <v-dialog v-model="confirming" max-width="440">
       <v-card class="cqa-dialog">
-        <v-card-title>{{ $t(confirm === 'cancel' ? 'at_cancel_title' : 'at_delete_title') }}</v-card-title>
-        <v-card-text>{{ $t(confirm === 'cancel' ? 'at_cancel_body' : 'at_delete_body') }}</v-card-text>
+        <v-card-title>{{ $t(`at_${action}_title`) }}</v-card-title>
+        <v-card-text>{{ $t(`at_${action}_body`) }}</v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" @click="confirm = ''">{{ $t('cancel') }}</v-btn>
-          <v-btn color="error" variant="flat" data-testid="task-confirm" @click="act">{{ $t(confirm === 'cancel' ? 'at_cancel' : 'at_delete') }}</v-btn>
+          <v-btn variant="text" @click="confirming = false">{{ $t('cancel') }}</v-btn>
+          <v-btn :color="action === 'again' ? 'primary' : 'error'" variant="flat" data-testid="task-confirm" @click="act">{{ $t(`at_${action}`) }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -175,8 +178,10 @@ const props = defineProps<{
   canOpenSessions?: boolean
   // Whoever hears open-session can show a task's run at work, too (no id).
   canWatchLive?: boolean
-  // Whoever hears again can give the same work once more.
-  canGive?: boolean
+  // The agents the viewer can give work to now: theirs can be given once more.
+  takers?: string[]
+  // The viewer is writing a task: giving this one again takes its place.
+  unsent?: boolean
   maxBudget?: number
   // The viewer's own task, with their assistants.
   mine?: boolean
@@ -184,6 +189,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: 'notify', text: string, color?: string): void
   (event: 'changed'): void
+  // Whoever hears it calls load.
+  (event: 'answered', id: string): void
   (event: 'deleted', id: string): void
   (event: 'open-session', id: string, taskId: string): void
   (event: 'again', task: AgentTask): void
@@ -195,7 +202,9 @@ const tree = ref<TaskTree | null>(null)
 const loading = ref(false)
 const loadError = ref('')
 const expanded = ref(new Set<string>())
-const confirm = ref<'' | 'cancel' | 'delete'>('')
+// What the person is asked to confirm.
+const action = ref<'cancel' | 'delete' | 'again'>('cancel')
+const confirming = ref(false)
 const acting = ref('')
 const downloading = ref('')
 let version = 0
@@ -306,14 +315,21 @@ async function load() {
   }
 }
 
+function ask(what: typeof action.value) {
+  action.value = what
+  confirming.value = true
+}
+
 async function act() {
-  const action = confirm.value
-  confirm.value = ''
-  if (!action || !root.value) return
-  acting.value = action
-  const base = `/tenants/${props.tenantId}/agent-tasks/${encodeURIComponent(root.value.id)}`
+  confirming.value = false
+  if (!root.value) return
+  if (action.value === 'again') return emit('again', root.value)
+  // Another task may be open by the time the server answers.
+  const id = root.value.id
+  const base = `/tenants/${props.tenantId}/agent-tasks/${encodeURIComponent(id)}`
+  acting.value = action.value
   try {
-    if (action === 'cancel') {
+    if (action.value === 'cancel') {
       await api.post(`${base}/cancel`)
       emit('notify', t('at_cancelled'))
       emit('changed')
@@ -321,7 +337,7 @@ async function act() {
     } else {
       await api.delete(base)
       emit('notify', t('at_deleted'))
-      emit('deleted', root.value.id)
+      emit('deleted', id)
     }
   } catch {
     emit('notify', t('at_action_failed'), 'error')
@@ -350,10 +366,12 @@ async function download(id: string, taskId: string, name: string) {
 
 watch(() => [props.tenantId, props.taskId], () => {
   tree.value = null
+  loadError.value = ''
+  confirming.value = false
   void load()
 }, { immediate: true })
 
-defineExpose({ load, tree })
+defineExpose({ load })
 </script>
 
 <style scoped>
@@ -419,11 +437,24 @@ defineExpose({ load, tree })
 .atd-working { display: flex; align-items: center; gap: 13px; padding: 2px 5px 6px; font-size: .86rem; font-weight: 600; }
 .atd button:focus-visible, .atd-link:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; border-radius: 6px; }
 
-.atd-ghost { display: grid; gap: 14px; padding: 24px 20px; }
-.atd-ghost i { height: 18px; border-radius: 8px; background: rgba(var(--v-theme-on-surface), .07); animation: atd-breathe 1.4s ease-in-out infinite alternate; }
-.atd-ghost i:first-child { width: 58%; height: 26px; }
-.atd-ghost i:last-child { height: 84px; }
-@keyframes atd-breathe { to { opacity: .45; } }
+/* Who is at work now: light runs over the words, beside a star that turns. */
+.atd-shimmer {
+  --shade: color-mix(in srgb, rgb(var(--v-theme-info)) 62%, rgb(var(--v-theme-on-surface)));
+  color: transparent;
+  background: linear-gradient(100deg, var(--shade) 38%, color-mix(in srgb, var(--shade) 55%, rgb(var(--v-theme-surface))) 50%, var(--shade) 62%) 0 0 / 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: atd-shimmer 2.4s linear infinite;
+}
+@keyframes atd-shimmer {
+  from { background-position: 125% 0; }
+  to { background-position: -25% 0; }
+}
+.atd-spark { display: inline-block; color: rgb(var(--v-theme-info)); line-height: 1; animation: atd-spark 2.4s ease-in-out infinite; }
+@keyframes atd-spark {
+  0%, 100% { transform: rotate(0) scale(.72); opacity: .6; }
+  50% { transform: rotate(180deg) scale(1.15); opacity: 1; }
+}
 .atd-in-enter-active { transition: opacity .22s, transform .3s cubic-bezier(.2, .8, .2, 1); }
 .atd-in-enter-from { opacity: 0; transform: translateY(8px); }
 
@@ -435,6 +466,8 @@ defineExpose({ load, tree })
 }
 @media (prefers-reduced-motion: reduce) {
   .atd-in-enter-active, .atd-file, .atd-chevron, .atd-meter i, .atd-progress i { transition: none; }
-  .atd-ghost i { animation: none; }
+  .atd-shimmer { color: var(--shade); background: none; animation: none; }
+  .atd-spark { animation: none; }
 }
+@media (forced-colors: active) { .atd-shimmer { color: CanvasText; background: none; } }
 </style>

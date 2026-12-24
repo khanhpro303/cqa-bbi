@@ -14,7 +14,7 @@
         <span class="cqa-pill" :class="statusPill(work.status)">{{ $t(`at_status_${work.status}`) }}</span>
         <span class="text-truncate">{{ work.title }}</span><v-icon size="16">mdi-arrow-right</v-icon>
       </button>
-      <p v-if="!assistant.is_active" class="ac-off">{{ $t('ma_paused_hint') }}</p>
+      <p v-if="canEdit && !assistant.is_active" class="ac-off">{{ $t('ma_paused_hint') }}</p>
     </div>
     <div v-if="canEdit" class="cqa-row-actions">
       <v-btn variant="tonal" size="small" prepend-icon="mdi-pencil-outline" class="text-none" :data-testid="`assistant-edit-${assistant.id}`" @click="emit('edit')">{{ $t('ma_edit') }}</v-btn>

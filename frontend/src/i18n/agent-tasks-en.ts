@@ -86,6 +86,7 @@ export default {
   at_create_submit: 'Give task',
   at_err_agent: 'This agent cannot take tasks.',
   at_err_create: 'Could not give the task.',
+  at_err_budget: 'The most for one task is {usd} USD.',
 
   at_given_by: '{who} gave it to {agent}',
   at_asks: '{who} is waiting for you',
@@ -107,6 +108,8 @@ export default {
   at_cancel_body: 'The task and every open sub-task stop. They cannot resume.',
   at_delete_title: 'Delete this task?',
   at_delete_body: 'Deletes the whole tree, its history and files. This cannot be undone.',
+  at_again_title: 'Replace what you are writing?',
+  at_again_body: 'The task box holds text you have not sent. Giving this task again takes its place.',
   at_cancelled: 'Task stopped.',
   at_deleted: 'Task deleted.',
   at_action_failed: 'Could not do that.',

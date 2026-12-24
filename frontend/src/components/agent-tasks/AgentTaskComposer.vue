@@ -1,25 +1,17 @@
 <template>
   <!-- Work for an agent, written where the page starts instead of in a dialog -->
   <form class="atc" novalidate data-testid="task-composer" @submit.prevent="submit">
-    <textarea
-      ref="goalField"
-      v-model="form.goal"
-      class="atc-goal"
-      rows="3"
-      :placeholder="$t('at_field_goal_hint')"
-      :aria-label="$t('at_field_goal')"
-      :disabled="saving || disabled"
-      data-testid="task-create-goal"
-      @keydown.enter="sendKey"
-    />
+    <!-- Read-only while it is sent, so that the focus stays -->
+    <v-textarea ref="goalField" v-model="form.goal" class="atc-goal" variant="plain" rows="3" auto-grow max-rows="14" hide-details
+      :placeholder="$t('at_field_goal_hint')" :aria-label="$t('at_field_goal')" :readonly="saving" :disabled="disabled" data-testid="task-create-goal" @keydown.enter="sendKey" />
     <v-expand-transition>
       <div v-if="options" class="atc-options">
         <v-textarea v-model="form.expected" :label="$t('at_field_expected')" :placeholder="$t('at_field_expected_hint')" rows="1" auto-grow max-rows="6"
-          density="compact" hide-details data-testid="task-create-expected" @keydown.enter="sendKey" />
+          density="compact" hide-details :readonly="saving" data-testid="task-create-expected" @keydown.enter="sendKey" />
         <div class="atc-row">
-          <v-text-field v-model="form.title" :label="$t('at_field_title')" density="compact" hide-details data-testid="task-create-title" @keydown.enter.prevent="sendKey" />
+          <v-text-field v-model="form.title" :label="$t('at_field_title')" density="compact" hide-details :readonly="saving" data-testid="task-create-title" @keydown.enter.prevent="sendKey" />
           <v-text-field v-model.number="form.budget_usd" type="number" min="0" :max="maxBudget" step="0.5" prefix="$" :label="$t('at_field_budget')"
-            :hint="$t('at_field_budget_hint', { usd: agentBudget })" persistent-hint density="compact" data-testid="task-create-budget" @keydown.enter.prevent="sendKey" />
+            :hint="$t('at_field_budget_hint', { usd: agentBudget })" persistent-hint density="compact" :readonly="saving" data-testid="task-create-budget" @keydown.enter.prevent="sendKey" />
         </div>
       </div>
     </v-expand-transition>
@@ -35,7 +27,7 @@
         </template>
         <v-list density="compact" class="atc-menu" rounded="lg" :selected="[form.agent_id]" color="primary">
           <v-list-item v-for="agent in agents" :key="agent.id" :value="agent.id" :title="agent.name" :subtitle="about(agent)" lines="two"
-            :data-testid="`task-create-agent-${agent.id}`" @click="form.agent_id = agent.id">
+            :data-testid="`task-create-agent-${agent.id}`" @click="pick(agent.id)">
             <template #prepend><AgentTile :name="agent.name" :size="30" class="mr-3" /></template>
           </v-list-item>
         </v-list>
@@ -45,14 +37,11 @@
       </button>
       <v-spacer />
       <span class="atc-hint"><span v-if="chosen" data-testid="task-create-cap">{{ $t('at_up_to', { usd: formatUSD(Number(form.budget_usd) || agentBudget) }) }}</span><span class="atc-keys"> · {{ $t('at_send_hint', { key: sendKeys }) }}</span></span>
-      <button type="submit" class="atc-send" :class="{ 'is-ready': ready }" :disabled="!ready" :aria-label="$t('at_create_submit')" :title="$t('at_create_submit')"
-        data-testid="task-create-submit">
-        <v-progress-circular v-if="saving" indeterminate size="18" width="2" />
-        <v-icon v-else size="20">mdi-arrow-up</v-icon>
-      </button>
+      <v-btn type="submit" color="primary" variant="flat" icon="mdi-arrow-up" size="38" :loading="saving" :disabled="!ready" :aria-label="$t('at_create_submit')"
+        :title="$t('at_create_submit')" data-testid="task-create-submit" />
     </div>
     <v-expand-transition>
-      <div v-if="error || tooLong" class="atc-error" role="alert" data-testid="task-create-error">{{ error || $t('at_goal_too_long', { n: form.goal.length, max: GOAL_MAX }) }}</div>
+      <div v-if="error || refused" class="atc-error" role="alert" data-testid="task-create-error">{{ error || refused }}</div>
     </v-expand-transition>
   </form>
 </template>
@@ -62,8 +51,8 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import AgentTile from './AgentTile.vue'
-import { formatUSD } from './types'
-import type { AgentTask, TaskAgent } from './types'
+import { emptyDraft, formatUSD } from './types'
+import type { AgentTask, TaskAgent, TaskDraft } from './types'
 
 const GOAL_MAX = 8000
 const CREATE_ERRORS: Record<string, string> = { ai_agents_off: 'ag_off_error', agent_cannot_run_tasks: 'at_err_agent', agent_task_too_many_open: 'at_err_too_many_open' }
@@ -76,22 +65,30 @@ const props = withDefaults(defineProps<{
   // The agent the page has chosen; none lets the person choose.
   agentId?: string
   disabled?: boolean
+  // Held by a page that takes this box away and brings it back.
+  draft?: TaskDraft
 }>(), { maxBudget: 100, agentId: '' })
 const emit = defineEmits<{ (event: 'created', task: AgentTask): void, (event: 'failed', text: string): void }>()
 const { t } = useI18n()
 
-const form = reactive({ agent_id: '', title: '', goal: '', expected: '', budget_usd: '' as number | '' })
+const form = props.draft ?? reactive(emptyDraft())
 const options = ref(false)
 const saving = ref(false)
 const error = ref('')
-const goalField = ref<HTMLTextAreaElement | null>(null)
+const goalField = ref<{ focus: () => void } | null>(null)
 const sendKeys = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘ Enter' : 'Ctrl Enter'
 
 const chosen = computed(() => props.agents.find(a => a.id === form.agent_id))
 const agentBudget = computed(() => chosen.value?.budget_usd ?? 0)
 const extras = computed(() => [form.expected.trim(), form.title.trim(), Number(form.budget_usd)].filter(Boolean).length)
-const tooLong = computed(() => form.goal.length > GOAL_MAX)
-const ready = computed(() => !props.disabled && !!chosen.value && !!form.goal.trim() && !tooLong.value && (Number(form.budget_usd) || 0) <= props.maxBudget && !saving.value)
+const unsent = computed(() => !!form.goal.trim() || extras.value > 0)
+// Why it cannot be sent as it is written.
+const refused = computed(() => {
+  const budget = Number(form.budget_usd) || 0
+  if (form.goal.length > GOAL_MAX) return t('at_goal_too_long', { n: form.goal.length, max: GOAL_MAX })
+  return budget < 0 || budget > props.maxBudget ? t('at_err_budget', { usd: props.maxBudget }) : ''
+})
+const ready = computed(() => !props.disabled && !!chosen.value && !!form.goal.trim() && !refused.value && !saving.value)
 
 function about(agent: TaskAgent): string {
   const text = agent.description || agent.key
@@ -113,10 +110,15 @@ function sendKey(event: KeyboardEvent) {
 
 function focus() { void nextTick(() => goalField.value?.focus()) }
 
-// The same work once more, to change before it is given.
+function pick(id: string) {
+  form.agent_id = id
+  focus()
+}
+
+// The same work once more, to change before it is given. The page offers it
+// only while the agent takes work.
 function fill(task: AgentTask) {
-  if (!props.agentId && props.agents.some(a => a.id === task.agent.id)) form.agent_id = task.agent.id
-  Object.assign(form, { title: '', goal: task.goal, expected: task.expected || '', budget_usd: '' })
+  Object.assign(form, emptyDraft(), { agent_id: task.agent.id, goal: task.goal, expected: task.expected || '' })
   error.value = ''
   focus()
 }
@@ -129,7 +131,7 @@ async function submit() {
     const { data } = await api.post<{ task: AgentTask }>(`/tenants/${props.tenantId}/agent-tasks`, {
       agent_id: form.agent_id, title: form.title.trim(), goal: form.goal.trim(), expected: form.expected.trim(), budget_usd: Number(form.budget_usd) || 0,
     })
-    Object.assign(form, { title: '', goal: '', expected: '', budget_usd: '' })
+    Object.assign(form, emptyDraft(), { agent_id: form.agent_id })
     options.value = false
     emit('created', data.task)
   } catch (err) {
@@ -141,12 +143,12 @@ async function submit() {
   }
 }
 
-defineExpose({ form, options, ready, error, submit, focus, fill })
+defineExpose({ unsent, focus, fill })
 </script>
 
 <style scoped>
 .atc {
-  position: relative;
+  container: atc / inline-size;
   padding: 14px 14px 10px;
   border: 1px solid rgba(var(--v-theme-on-surface), .14);
   border-radius: 20px;
@@ -158,24 +160,10 @@ defineExpose({ form, options, ready, error, submit, focus, fill })
   border-color: rgba(var(--v-theme-primary), .55);
   box-shadow: 0 0 0 4px rgba(var(--v-theme-primary), .09), 0 18px 44px -22px rgba(var(--v-theme-primary), .35);
 }
-/* Grows with the text where the browser can; elsewhere it scrolls. */
-.atc-goal {
-  display: block;
-  width: 100%;
-  min-height: 76px;
-  max-height: 42vh;
-  padding: 2px 6px 8px;
-  border: 0;
-  outline: 0;
-  resize: none;
-  field-sizing: content;
-  background: none;
-  color: inherit;
-  font: inherit;
-  font-size: .975rem;
-  line-height: 1.55;
-}
-.atc-goal::placeholder { color: rgba(var(--v-theme-on-surface), .45); }
+.atc-goal { padding: 0 6px 8px; }
+.atc-goal :deep(.v-field) { font-size: .975rem; }
+.atc-goal :deep(textarea) { padding-top: 2px; line-height: 1.55; mask: none; }
+.atc-goal :deep(textarea::placeholder) { color: rgb(var(--v-theme-on-surface)); opacity: .62; }
 .atc-options { display: grid; gap: 10px; padding: 8px 4px 12px; }
 .atc-options :deep(.v-field) { border-radius: 10px; font-size: .875rem; }
 .atc-row { display: grid; grid-template-columns: minmax(0, 1fr) 180px; align-items: start; gap: 10px; }
@@ -203,35 +191,17 @@ defineExpose({ form, options, ready, error, submit, focus, fill })
 .atc-chip:active:not(:disabled) { transform: scale(.97); }
 .atc-chip.is-set { color: rgb(var(--v-theme-primary)); }
 .atc-chip b { padding: 0 6px; border-radius: 9px; background: rgba(var(--v-theme-primary), .13); font-size: .72rem; line-height: 18px; }
-.atc-chip:focus-visible, .atc-send:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
+.atc-chip:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
 .atc-hint { flex: none; padding-right: 6px; font-size: .75rem; color: var(--cqa-muted); }
-.atc-send {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 36px;
-  height: 36px;
-  border: 0;
-  border-radius: 12px;
-  background: rgba(var(--v-theme-on-surface), .09);
-  color: rgba(var(--v-theme-on-surface), .4);
-  transition: background-color .2s, color .2s, transform .25s cubic-bezier(.3, 1.6, .5, 1), box-shadow .2s;
-}
-.atc-send.is-ready {
-  background: rgb(var(--v-theme-primary));
-  color: rgb(var(--v-theme-on-primary));
-  box-shadow: 0 8px 18px -8px rgba(var(--v-theme-primary), .8);
-  cursor: pointer;
-  transform: scale(1.04);
-}
-.atc-send.is-ready:hover { transform: scale(1.1); }
-.atc-send.is-ready:active { transform: scale(.96); }
 .atc-error { padding: 8px 6px 2px; font-size: .8125rem; color: rgb(var(--v-theme-error)); }
 .atc-menu :deep(.v-list-item-subtitle) { max-width: 380px; }
 @media (max-width: 599.98px) {
-  .atc-label, .atc-keys { display: none; }
+  .atc-label { display: none; }
   .atc-row { grid-template-columns: minmax(0, 1fr); }
 }
+/* The agent's name needs the room more. */
+@container atc (max-width: 600px) { .atc-keys { display: none; } }
+@container atc (max-width: 300px) { .atc-hint { display: none; } }
 @media (hover: none) { .atc-keys { display: none; } }
-@media (prefers-reduced-motion: reduce) { .atc, .atc-chip, .atc-send { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .atc, .atc-chip { transition: none; } }
 </style>
