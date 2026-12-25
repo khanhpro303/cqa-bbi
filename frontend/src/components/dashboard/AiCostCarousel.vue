@@ -218,15 +218,11 @@ watch(
 
 <style scoped>
 .dashboard-chart--cost.v-card {
-  --chart-accent: #91420b;
-  --chart-tint: rgba(191, 91, 20, 0.10);
   --cost-bar-fill: #c46c31;
   --cost-bar-edge: #df955a;
 }
 
 .v-theme--dark .dashboard-chart--cost.v-card {
-  --chart-accent: #ffc38c;
-  --chart-tint: rgba(255, 180, 99, 0.14);
   --cost-bar-fill: #be7845;
   --cost-bar-edge: #ffc38c;
 }

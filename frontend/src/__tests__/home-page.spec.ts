@@ -6,6 +6,7 @@ import { defineComponent, h } from 'vue'
 import Dashboard from '../views/Dashboard.vue'
 import AgentSwitchCard from '../components/dashboard/AgentSwitchCard.vue'
 import AiCostCarousel from '../components/dashboard/AiCostCarousel.vue'
+import BannerCarousel from '../components/dashboard/BannerCarousel.vue'
 import HomeFigures from '../components/dashboard/HomeFigures.vue'
 import SePayCashflowCard from '../components/dashboard/SePayCashflowCard.vue'
 import { useAuthStore } from '../stores/auth'
@@ -52,18 +53,22 @@ beforeEach(() => {
 
 describe('home page', () => {
   it.each([
-    ['owner', {}, { bots: true, costs: true, cash: true, reset: true }],
-    ['admin', {}, { bots: false, costs: true, cash: true, reset: false }],
-    ['admin', { ai_engines: 'r' }, { bots: true, costs: true, cash: true, reset: false }],
-    ['member', {}, { bots: false, costs: false, cash: false, reset: false }],
-    ['member', { ai_engines: 'r', logs: 'r', jobs: 'r' }, { bots: true, costs: true, cash: true, reset: false }],
+    ['owner', {}, { bots: true, costs: true, cash: true, cashSetup: true, reset: true, banner: true }],
+    ['admin', {}, { bots: false, costs: true, cash: true, cashSetup: true, reset: false, banner: true }],
+    ['admin', { ai_engines: 'r' }, { bots: true, costs: true, cash: true, cashSetup: true, reset: false, banner: true }],
+    ['member', {}, { bots: false, costs: false, cash: false, cashSetup: false, reset: false, banner: false }],
+    ['member', { ai_engines: 'r', logs: 'r', jobs: 'r' }, { bots: true, costs: true, cash: true, cashSetup: false, reset: false, banner: false }],
+    ['member', { jobs: 'r', settings: 'r' }, { bots: false, costs: false, cash: true, cashSetup: true, reset: false, banner: false }],
   ])('shows a %s with %o only their parts', async (role, permissions, shown) => {
     const wrapper = await openHome(role as string, permissions as Record<string, string>)
     expect(wrapper.findComponent(AgentSwitchCard).exists()).toBe(shown.bots)
     expect(wrapper.get('.home-top').classes('home-top--split')).toBe(shown.bots)
     expect(wrapper.findComponent(AiCostCarousel).exists()).toBe(shown.costs)
     expect(wrapper.get('.home-charts').classes('home-charts--pair')).toBe(shown.costs)
-    expect(wrapper.findComponent(SePayCashflowCard).exists()).toBe(shown.cash)
+    const cash = wrapper.findComponent(SePayCashflowCard)
+    expect(cash.exists()).toBe(shown.cash)
+    if (shown.cash) expect(cash.props('canConfigure')).toBe(shown.cashSetup)
+    expect(wrapper.getComponent(BannerCarousel).props('canEdit')).toBe(shown.banner)
     expect(wrapper.text().includes('Xóa dữ liệu demo')).toBe(shown.reset)
     // For everyone: the numbers, the activity, the cost summary and the services.
     expect(wrapper.findComponent(HomeFigures).exists()).toBe(true)
@@ -73,7 +78,7 @@ describe('home page', () => {
     wrapper.unmount()
   })
 
-  it('opens the conversation behind a row, by mouse or keyboard, on the tab the row is about', async () => {
+  it('opens the conversation behind a row on the tab the row is about; such a row is a real button', async () => {
     const wrapper = await openHome('member')
     const rows = wrapper.findAll('.activity-row')
     expect(rows.map(row => row.element.tagName)).toEqual(['BUTTON', 'BUTTON', 'DIV'])

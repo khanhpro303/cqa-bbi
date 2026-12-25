@@ -114,7 +114,7 @@ function channelName(type: string) {
   line-height: 1.25;
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 .figure__value > span:not(.dash-skel) { display: inline-block; animation: roll-in 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .figure__label { grid-area: 2 / 2; color: var(--cqa-muted); font-size: 0.8125rem; line-height: 1.4; }
@@ -143,6 +143,11 @@ function channelName(type: string) {
 /* Phone: the cost, the longest number, gets a row of its own between two pairs. */
 .figure:nth-child(4) { grid-column: 1 / -1; }
 
+@container home-figures (max-width: 330px) {
+  .figure:not(.figure--lead) { column-gap: 8px; padding: 12px; }
+  .figure:not(.figure--lead) .figure__icon { width: 32px; height: 32px; }
+  .figure:not(.figure--lead) .figure__value { font-size: 1rem; }
+}
 @container home-figures (min-width: 640px) {
   .figures { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .figure { padding: 16px 20px; }

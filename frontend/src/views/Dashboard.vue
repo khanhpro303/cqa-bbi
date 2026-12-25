@@ -63,7 +63,7 @@
       @confirm="toggleChatbot"
     />
 
-    <!-- The range, and the numbers it counts -->
+    <!-- The range and the numbers. Messages (30 days), jobs and channels do not follow the range. -->
     <v-card class="cqa-floating home-overview">
       <v-progress-linear v-if="isRefreshing" class="home-refresh" indeterminate color="primary" height="2" aria-hidden="true" />
       <div class="home-range">
@@ -144,7 +144,7 @@
       <div class="home-cell">
         <div ref="rightContentRef" class="home-side">
           <!-- AI Cost Summary -->
-          <v-card class="dashboard-chart home-cost" data-testid="dashboard-cost">
+          <v-card class="dashboard-chart dashboard-chart--cost home-cost" data-testid="dashboard-cost">
             <div class="dashboard-chart__heading">
               <span class="dashboard-chart__icon" aria-hidden="true"><v-icon size="20">mdi-currency-usd</v-icon></span>
               <h2>{{ $t('ai_cost') }}</h2>
@@ -178,7 +178,7 @@
               <tbody>
                 <tr v-for="day in costByDay.slice(0, 7)" :key="day.date">
                   <td>{{ formatDashboardDate(day.date, true) }}</td>
-                  <td class="text-right">{{ (day.input_tokens + day.output_tokens).toLocaleString() }}</td>
+                  <td class="text-right">{{ (day.input_tokens + day.output_tokens).toLocaleString('vi-VN') }}</td>
                   <td class="text-right">{{ vnd(day.total_cost) }}</td>
                 </tr>
               </tbody>
@@ -750,12 +750,11 @@ button.activity-row:focus-visible { outline: 2px solid rgb(var(--v-theme-primary
 }
 
 /* ---------- AI cost ---------- */
-.home-cost.v-card { --chart-accent: #91420b; --chart-tint: rgba(191, 91, 20, 0.1); height: auto; }
-.v-theme--dark .home-cost.v-card { --chart-accent: #ffc38c; --chart-tint: rgba(255, 180, 99, 0.14); }
+.home-cost.v-card { height: auto; }
 .home-cost__totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0 0 8px; }
 .home-cost__totals > div { min-width: 0; padding: 12px 14px; border-radius: var(--cqa-radius-inner); background: var(--cqa-tint); }
 .home-cost__totals dt { color: var(--cqa-muted); font-size: 0.8125rem; line-height: 1.4; }
-.home-cost__totals dd { margin: 2px 0 0; font-size: 1.25rem; font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.home-cost__totals dd { margin: 2px 0 0; font-size: clamp(1rem, 5cqi, 1.25rem); font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .home-cost__days { background: transparent; font-variant-numeric: tabular-nums; }
 .home-cost__days :is(th, td) { padding-inline: 14px !important; border-color: var(--cqa-line) !important; }
 .home-cost__days th { color: var(--cqa-muted); font-size: 0.75rem !important; font-weight: 600 !important; }
@@ -776,6 +775,11 @@ button.activity-row:focus-visible { outline: 2px solid rgb(var(--v-theme-primary
   .home-work { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
   .home-charts--pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+/* The ranges no longer fit: the fade says that there are more to the side. */
+@container home (max-width: 490px) {
+  .home-range > .view-mode-toggle { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+}
+@container home (max-width: 340px) { .home-cost__days :is(th, td) { padding-inline: 8px !important; } }
 @container home (max-width: 600px) {
   .home-range { padding: 14px; }
   .home-days { width: 100%; }
