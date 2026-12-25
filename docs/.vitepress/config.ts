@@ -59,6 +59,7 @@ export default defineConfig({
           { text: 'Phiên agent (nhật ký AI agent)', link: '/admin/agent-sessions' },
           { text: 'Trợ lý của tôi', link: '/admin/my-assistants' },
           { text: 'Chat trong app', link: '/admin/app-chat' },
+          { text: 'Hỏi bot về số liệu trong app', link: '/admin/app-read' },
           { text: 'Dữ liệu demo', link: '/admin/demo-data' },
         ],
       },

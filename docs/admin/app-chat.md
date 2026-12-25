@@ -33,6 +33,7 @@ Quyền được kiểm tra lại ở **mỗi** lần gọi công cụ, và mộ
 | Tài liệu | Xem Kiến thức, trong phạm vi tài liệu người đó được đọc |
 | Việc nội bộ, trí nhớ của trợ lý | Mọi thành viên; giao được cho ai theo **Cấu hình giao việc** |
 | Trợ lý của tôi | Trợ lý cá nhân |
+| Số liệu các trang: Chất lượng CSKH, CRM, Chiến dịch, Chi phí AI... | Quyền xem của trang đó, xem [Hỏi bot về số liệu trong app](./app-read.md) |
 | Hội thoại, khiếu nại, chất lượng, tác vụ, báo cáo vận hành | Như ở [Kết nối MCP](./mcp.md), nhưng không cần quyền Cài đặt hệ thống |
 
 Số liệu ERP còn nằm trong phạm vi công ty cho phép bot nội bộ đọc ở **AI Engine**.

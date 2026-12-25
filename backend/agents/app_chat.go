@@ -49,7 +49,7 @@ type AppChatRule struct {
 
 // Allows reports whether a member with role and grants is offered the tool.
 func (r AppChatRule) Allows(role string, may func(resource, action string) bool) bool {
-	return r.Mode != AppChatNo && role != "" && (!r.Admins || role == "owner" || role == "admin") && hasGrants(r.Needs, may)
+	return r.Mode != AppChatNo && role != "" && (!r.Admins || role == "owner" || role == "admin") && HasGrants(r.Needs, may)
 }
 
 func appRead(needs ...string) AppChatRule { return AppChatRule{Mode: AppChatRead, Needs: needs} }
@@ -153,6 +153,9 @@ var appChatRules = map[string]AppChatRule{
 	ToolRemember:     appConfirm(),
 	ToolForgetMemory: appConfirm(),
 
+	// Each module asks for the permissions of its own page.
+	ToolAppRead: appRead(),
+
 	ToolMyAssistants:    appRead("personal_assistants:w"),
 	ToolSaveMyAssistant: appConfirm("personal_assistants:w"),
 	ToolMyAssistantWork: appConfirm("personal_assistants:w"),
@@ -167,8 +170,8 @@ func AppChatRuleFor(name string) AppChatRule {
 	return appNo("Chưa quyết định cho chat trong app.")
 }
 
-// hasGrants reports whether every grant holds; "a:r|b:r" needs one of them.
-func hasGrants(needs []string, may func(resource, action string) bool) bool {
+// HasGrants reports whether every grant holds; "a:r|b:r" needs one of them.
+func HasGrants(needs []string, may func(resource, action string) bool) bool {
 	return !slices.ContainsFunc(needs, func(need string) bool {
 		for one := range strings.SplitSeq(need, "|") {
 			resource, action, _ := strings.Cut(one, ":")
