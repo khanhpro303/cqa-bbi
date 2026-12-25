@@ -109,6 +109,14 @@ export class SyncService {
         if (this.shuttingDown) return;
         if (settings?.active === false) {
           this.failingAccounts.delete(account.id);
+          if (settings.inactive_since) {
+            try {
+              const skipped = await this.store.skipImportsSince(account, settings.inactive_since);
+              if (skipped > 0) logger.info(`[sync] account=${account.id} skipped=${skipped} messages sent while the channel is off`);
+            } catch (error) {
+              logger.error(`[sync] could not skip messages for account ${account.id}`, error);
+            }
+          }
           continue;
         }
 

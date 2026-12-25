@@ -670,7 +670,8 @@ async function toggleActive(ch: any) {
       is_active: !ch.is_active
     }
     await channelStore.updateChannel(tenantId.value, ch.id, payload)
-    showSnack(payload.is_active ? t('channel_activated') : t('channel_paused'), 'success')
+    const paused = ch.channel_type === 'personal_zalo_import' ? 'channel_paused_personal_zalo' : 'channel_paused'
+    showSnack(t(payload.is_active ? 'channel_activated' : paused), 'success')
     await channelStore.fetchChannels(tenantId.value)
   } catch {
     showSnack(t('error'), 'error')

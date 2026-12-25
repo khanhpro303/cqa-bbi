@@ -78,6 +78,8 @@ export function buildSignedImportRequest(accountBatch: AccountSyncBatch): {
 export interface CQAImportSettings {
   active: boolean;
   sync_interval_minutes?: number;
+  // Only while the channel is off. Older CQA releases do not send it.
+  inactive_since?: string;
 }
 
 export async function fetchImportSettings(account: GatewayAccountRecord, timeoutMs: number): Promise<CQAImportSettings | undefined> {
@@ -116,11 +118,18 @@ export async function fetchImportSettings(account: GatewayAccountRecord, timeout
 
   const payload = await response.json() as Partial<CQAImportSettings> | null;
   const minutes = payload?.sync_interval_minutes;
+  const inactiveSince = payload?.inactive_since;
   if (typeof payload?.active !== 'boolean' || (minutes !== undefined &&
-      (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440))) {
+      (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)) ||
+      (inactiveSince !== undefined && !(Date.parse(inactiveSince) > 0))) {
     throw new Error('invalid_import_settings');
   }
-  return { active: payload.active, sync_interval_minutes: minutes };
+  return {
+    active: payload.active,
+    sync_interval_minutes: minutes,
+    // Stored messages carry UTC times: the same form makes them comparable.
+    ...(inactiveSince && { inactive_since: new Date(inactiveSince).toISOString() }),
+  };
 }
 
 export async function sendImportBatch(

@@ -1141,6 +1141,8 @@ export default {
   reauth_error: 'Reconnection error',
   reauth: 'Reconnect',
   channel_paused: 'Chat channel deactivated successfully',
+  channel_paused_personal_zalo: 'Channel paused. Its new messages will not be imported, even after you turn it back on.',
+  channel_off_personal_zalo_notice: 'New messages sent while the channel is off are not imported, even after you turn it back on.',
   channel_activated: 'Chat channel activated successfully',
   channel_inactive_error: 'Chat channel is inactive. Please activate it to proceed.',
 

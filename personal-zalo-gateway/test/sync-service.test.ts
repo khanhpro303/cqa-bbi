@@ -6,6 +6,7 @@ import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { GatewayStore } from '../src/store/file-store.js';
 import { SyncService } from '../src/sync/sync-service.js';
+import type { IncomingGatewayMessage } from '../src/types.js';
 
 async function storeWithPendingMessage() {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pzgw-sync-'));
@@ -276,6 +277,129 @@ test('a paused channel and an unavailable settings route do not flush pending me
   await service.syncAll();
   assert.equal(uploads, 1);
   assert.equal(await store.nextSyncBatch(account.id, 10, 10), null);
+});
+
+test('messages sent while the channel is off never reach CQA, and those from before and after do', async (t) => {
+  const { store, account } = await storeWithPendingMessage();
+  let now = Date.parse('2026-11-18T13:00:00.000Z');
+  t.mock.method(Date, 'now', () => now);
+  const send = (msgId: string, overrides: Partial<IncomingGatewayMessage> = {}, historyOnly = false) =>
+    store.recordIncomingMessage(account.id, {
+      senderUid: 'u-1', senderName: 'Alice', content: msgId, contentType: 'text', msgId,
+      timestamp: now, isSelf: false, threadId: 'u-1', threadType: 'user', ...overrides,
+    }, false, historyOnly);
+  // CQA writes its local time, the gateway stores UTC.
+  let settings: Record<string, unknown> = { active: false, inactive_since: '2026-11-18T19:30:00+07:00' };
+  let whileAsking = async () => {};
+  const batches: { conversation: { last_message_at: string }; messages: { external_id: string }[] }[] = [];
+  const imported = () => batches.flatMap(({ messages }) => messages.map((message) => message.external_id));
+  t.mock.method(globalThis, 'fetch', async (request: RequestInfo | URL, init?: RequestInit) => {
+    if (isSettingsRequest(request)) {
+      const answer = settings;
+      await whileAsking();
+      return Response.json(answer);
+    }
+    batches.push(...JSON.parse(String(init?.body)).conversations);
+    return successfulAcknowledgement(init);
+  });
+  const service = new SyncService(store, 60_000, 10, 10, 5_000);
+
+  // The backlog of a channel that was off long before this gateway started.
+  await send('off-direct', { timestamp: Date.parse('2026-11-18T12:30:00.000Z') });
+  await send('off-group', { threadId: 'g-1', threadType: 'group' });
+  await send('off-self', { isSelf: true });
+  // Arrives after the gateway read its messages: the channel may be on by then.
+  whileAsking = () => send('while-asking').then(() => undefined);
+  await service.syncAll();
+  whileAsking = async () => {};
+
+  const stored = (await store.getAccount(account.id))!;
+  assert.deepEqual(Object.values(stored.threads).flatMap((conv) =>
+    conv.messageOrder.filter((id) => !conv.messages[id]!.syncedAt)), ['m-1', 'while-asking']);
+  assert.equal(stored.threads['group:g-1']!.pending, false);
+  assert.equal(stored.threads['user:u-1']!.messages['off-direct']!.content, 'off-direct', 'the gateway still knows the message');
+  assert.equal(service.healthSnapshot().failingAccounts, 0);
+  assert.equal(batches.length, 0);
+  await service.syncAll();
+
+  // A reconnect replays history, this time with the message it replies to.
+  await send('off-direct', { rawData: { zalo_reply: { message_id: '123' } } }, true);
+  settings = { active: true };
+  await service.syncAll();
+  assert.deepEqual(imported(), ['m-1']);
+  assert.equal(batches[0]!.conversation.last_message_at, '2026-11-18T12:00:00.000Z', 'CQA has no later message');
+
+  now += 60_000;
+  await send('on-again', { threadId: 'g-1', threadType: 'group' });
+  await service.syncAll();
+  assert.deepEqual(imported(), ['m-1', 'on-again']);
+
+  // Off again before the next check: what was sent in between still arrives.
+  now += 1_000;
+  await send('on-briefly');
+  now += 1_000;
+  settings = { active: false, inactive_since: new Date(now).toISOString() };
+  await service.syncAll();
+  settings = { active: true };
+  now += 60_000;
+  await service.syncAll();
+  assert.deepEqual(imported(), ['m-1', 'on-again', 'on-briefly']);
+});
+
+test('a recall reaches CQA only for a message sent before the channel was switched off', async (t) => {
+  const { store, account } = await storeWithPendingMessage();
+  const inactiveSince = '2026-11-18T12:30:00.000Z';
+  let active = false;
+  const imported: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (request: RequestInfo | URL, init?: RequestInit) => {
+    if (isSettingsRequest(request)) return Response.json(active ? { active } : { active, inactive_since: inactiveSince });
+    for (const { messages } of JSON.parse(String(init?.body)).conversations) {
+      imported.push(...messages.map((message: { external_id: string }) => message.external_id));
+    }
+    return successfulAcknowledgement(init);
+  });
+  const service = new SyncService(store, 60_000, 10, 10, 5_000);
+  const send = (msgId: string, contentType = 'text') => store.recordIncomingMessage(account.id, {
+    senderUid: 'u-1', senderName: 'Alice', content: '', contentType, msgId,
+    timestamp: Date.parse('2026-11-18T13:00:00.000Z'), isSelf: false, threadId: 'u-1', threadType: 'user',
+  });
+
+  await send('off-1');
+  await send('off-2');
+  await send('recall:u-1:off-1', 'recall');
+  await service.syncAll();
+  await send('recall:u-1:off-2', 'recall');
+  await send('recall:u-1:m-1', 'recall');
+  await service.syncAll();
+  active = true;
+  await service.syncAll();
+
+  assert.deepEqual(imported, ['m-1', 'recall:u-1:m-1']);
+});
+
+test('messages of a paused account wait when CQA does not say since when, and a failed skip leaves other accounts alone', async (t) => {
+  const { store, account } = await storeWithPendingMessage();
+  await store.saveAccount({
+    tenantId: 'tenant-2', channelId: 'on', importEndpoint: 'http://cqa.test', importSecret: 'secret-2', accountExternalId: 'zalo-2',
+  });
+  let paused: Record<string, unknown> = { active: false };
+  t.mock.method(globalThis, 'fetch', async (_request: RequestInfo | URL, init?: RequestInit) =>
+    Response.json(JSON.parse(String(init?.body)).channel_id === 'on' ? { active: true } : paused));
+  const service = new SyncService(store, 1, 10, 10, 5_000);
+
+  await service.syncAll();
+  assert.ok(await store.nextSyncBatch(account.id, 10, 10), 'an older CQA release');
+  paused = { active: false, inactive_since: 'yesterday' };
+  await service.syncAll();
+  assert.ok(await store.nextSyncBatch(account.id, 10, 10), 'an unreadable time');
+  assert.equal(service.healthSnapshot().failingAccounts, 1);
+
+  t.mock.method(store, 'skipImportsSince', async () => { throw new Error('disk_full'); });
+  paused = { active: false, inactive_since: '2026-11-18T00:00:00Z' };
+  const attempts = service.healthSnapshot().attempts;
+  await delay(2);
+  await service.syncAll();
+  assert.equal(service.healthSnapshot().attempts, attempts + 1);
 });
 
 test('an absent interval uses the legacy default measured from the latest manual sync', async (t) => {
