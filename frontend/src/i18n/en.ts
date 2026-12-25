@@ -378,7 +378,7 @@ export default {
   delete_channel_confirm: 'Are you sure you want to delete this channel?',
   delete_failed: 'Delete failed',
   purge_conversations_confirm_msg: 'Delete all conversations and messages of channel {name}. Related QC evaluation data will also be deleted. You can re-sync afterwards.',
-  delete_channel_confirm_msg: 'Deleting channel {name} will delete all related conversations and messages. This action cannot be undone.',
+  delete_channel_confirm_msg: 'Deleting channel {name} will delete all related conversations and messages. Campaigns running on it will be paused. This action cannot be undone.',
   sync_never: 'Never synced',
   sync_success: 'Success',
   sync_error: 'Error',

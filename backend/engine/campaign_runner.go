@@ -62,7 +62,8 @@ var errSendHeld = errors.New("send_held")
 // guard asks the action guard about one send of the campaign and returns nil
 // when it may go. errSendHeld: it is not sent and not counted as failed, stays
 // for the next run, and staff hear about it (fireSegment).
-// errOfferDestinationChanged: the campaign was deleted, so nothing more is sent.
+// errOfferDestinationChanged: the campaign or its channel was deleted, so
+// nothing more is sent.
 func (b *campaignBroadcast) guard(ctx context.Context, kind string, group models.CRMGroup, codes []string, text string) error {
 	d := CheckAction(ctx, ActionCheck{
 		TenantID: b.tenantID, Kind: kind, Label: b.campaign.Name, RefID: b.campaign.ID, ChannelID: b.channel.ID,
@@ -75,6 +76,9 @@ func (b *campaignBroadcast) guard(ctx context.Context, kind string, group models
 				log.Printf("[campaign] %s: remove AI decision %s: %v", b.campaign.ID, d.DecisionID, err)
 			}
 		}
+		return errOfferDestinationChanged
+	}
+	if channelDeleted(b.channel.ID) {
 		return errOfferDestinationChanged
 	}
 	if !d.Hold {
@@ -284,6 +288,11 @@ func campaignDeleted(campaignID string) bool {
 	return errors.Is(err, gorm.ErrRecordNotFound)
 }
 
+func channelDeleted(channelID string) bool {
+	err := db.DB.Select("id").Where("id = ?", channelID).Take(&models.Channel{}).Error
+	return errors.Is(err, gorm.ErrRecordNotFound)
+}
+
 // sendToGroup sends the campaign's text (if any) then each uploaded image in
 // order to one GMF group. A failed text send aborts immediately. Image sends
 // continue past a single failure so one bad image never drops the rest; any
@@ -348,7 +357,7 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 		if b.campaign.Personalized() && ctx.Err() != nil {
 			return sent, fail, ctx.Err()
 		}
-		if campaignDeleted(campaignID) {
+		if campaignDeleted(campaignID) || channelDeleted(b.channel.ID) {
 			break // the remaining groups get nothing
 		}
 		run, completedWithRejectedCodes := b.fireSegment(ctx, seg, nil)
@@ -392,6 +401,10 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 				Where("tenant_id = ? AND campaign_id = ? AND status = ?", tenantID, campaignID, "running"))
 		}
 	}
+	// A pause made during the send stays, and no campaign turns active on a
+	// channel that was deleted meanwhile.
+	statusUpdate = statusUpdate.Where("status = ?", previousStatus).
+		Where("EXISTS (?)", db.DB.Model(&models.Channel{}).Select("1").Where("id = ? AND tenant_id = ?", b.channel.ID, tenantID))
 	statusChanged := false
 	if !b.campaign.Personalized() || previousStatus != status {
 		updated := statusUpdate.Updates(map[string]interface{}{"status": status, "updated_at": time.Now()})
