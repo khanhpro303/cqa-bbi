@@ -6,117 +6,118 @@
 -->
 <template>
   <div class="chat-thread" :class="`is-${platform}`">
-    <div
-      ref="scroller"
-      class="messages-thread"
-      role="region"
-      :aria-label="t('nav_messages')"
-      :aria-busy="loading"
-      tabindex="0"
-    >
-      <div v-if="loading" class="chat-ghosts" role="status">
-        <span v-for="n in 6" :key="n" class="chat-ghost" aria-hidden="true" />
-        <span class="d-sr-only">{{ t('loading') }}</span>
-      </div>
-      <div v-else-if="!rows.length" class="cqa-empty chat-empty" role="status">
-        <v-icon size="36" aria-hidden="true">mdi-message-text-outline</v-icon>
-        <span>{{ t('msg_empty_conversation') }}</span>
-      </div>
-      <div v-else ref="list" class="chat-rows">
-        <template v-for="{ msg, body, divider, groupStart, groupEnd, outgoing, system, clock, late } in rows" :key="msg.id">
-          <div v-if="divider" class="messages-thread-date"><span>{{ divider }}</span></div>
-          <div
-            class="message-row"
-            :data-message-id="msg.id"
-            :aria-current="msg.id === activeWorkId ? 'true' : undefined"
-            :tabindex="msg.id === activeWorkId ? 0 : undefined"
-            :class="{
-              'message-row--outgoing': outgoing,
-              'message-row--system': system,
-              'message-row--start': groupStart,
-              'message-row--end': groupEnd,
-              'message-row--bare': body.bare,
-              'message-row--late': late > 0,
-              'message-row--linked': workIds.has(msg.id),
-              'message-row--work-focused': msg.id === activeWorkId,
-            }"
-            :style="late > 0 ? { '--late': late } : undefined"
-          >
-            <div v-if="!system && (!outgoing || msg.sender_avatar_url)" class="message-avatar" aria-hidden="true">
-              <IdentityAvatar v-if="platform === 'zalo' ? groupStart : groupEnd" :name="msg.sender_name" :src="msg.sender_avatar_url" :size="platform === 'zalo' ? 34 : 28" />
-            </div>
-            <div class="message-stack">
-              <div v-if="groupStart && msg.sender_name" class="message-sender">{{ msg.sender_name }}</div>
-
-              <div v-if="body.reminder" class="message-bubble message-card is-reminder">
-                <div class="message-card__kind"><v-icon size="14" aria-hidden="true">mdi-calendar-clock</v-icon>{{ t('msg_reminder') }}</div>
-                <img v-if="body.reminder.imageUrl && !failedImages.has(body.reminder.imageUrl)" :src="body.reminder.imageUrl" alt="" class="message-card__image" @error="failedImages.add(body.reminder.imageUrl)">
-                <div class="message-card__title">{{ body.reminder.description || body.reminder.title }}</div>
+    <div class="chat-scroll">
+      <div
+        ref="scroller"
+        class="messages-thread"
+        role="region"
+        :aria-label="t('nav_messages')"
+        :aria-busy="loading"
+        tabindex="0"
+      >
+        <div v-if="loading" class="chat-ghosts" role="status">
+          <span v-for="n in 6" :key="n" class="chat-ghost" aria-hidden="true" />
+          <span class="d-sr-only">{{ t('loading') }}</span>
+        </div>
+        <div v-else-if="!rows.length" class="cqa-empty chat-empty" role="status">
+          <v-icon size="36" aria-hidden="true">mdi-message-text-outline</v-icon>
+          <span>{{ t('msg_empty_conversation') }}</span>
+        </div>
+        <div v-else ref="list" class="chat-rows">
+          <template v-for="{ msg, body, divider, groupStart, groupEnd, outgoing, system, clock, late } in rows" :key="msg.id">
+            <div v-if="divider" class="messages-thread-date"><span>{{ divider }}</span></div>
+            <div
+              class="message-row"
+              :data-message-id="msg.id"
+              :aria-current="msg.id === activeWorkId ? 'true' : undefined"
+              :tabindex="msg.id === activeWorkId ? 0 : undefined"
+              :class="{
+                'message-row--outgoing': outgoing,
+                'message-row--system': system,
+                'message-row--start': groupStart,
+                'message-row--end': groupEnd,
+                'message-row--bare': body.bare,
+                'message-row--late': late > 0,
+                'message-row--linked': workIds.has(msg.id),
+                'message-row--work-focused': msg.id === activeWorkId,
+              }"
+              :style="late > 0 ? { '--late': late } : undefined"
+            >
+              <div v-if="!system && (!outgoing || msg.sender_avatar_url)" class="message-avatar" aria-hidden="true">
+                <IdentityAvatar v-if="platform === 'zalo' ? groupStart : groupEnd" :name="msg.sender_name" :src="msg.sender_avatar_url" :size="platform === 'zalo' ? 34 : 28" />
               </div>
+              <div class="message-stack">
+                <div v-if="groupStart && msg.sender_name" class="message-sender">{{ msg.sender_name }}</div>
 
-              <div v-else-if="body.link" class="message-bubble message-card is-link">
-                <div class="message-card__kind"><v-icon size="14" aria-hidden="true">mdi-link-variant</v-icon>{{ t('msg_external_link') }}</div>
-                <img v-if="body.link.imageUrl && !failedImages.has(body.link.imageUrl)" :src="body.link.imageUrl" alt="" class="message-card__image" @error="failedImages.add(body.link.imageUrl)">
-                <div v-if="body.link.title" class="message-card__title">{{ body.link.title }}</div>
-                <div v-if="body.link.description" class="message-card__text">{{ body.link.description }}</div>
-                <div v-if="body.link.source" class="message-card__text">{{ t('msg_link_source', { source: body.link.source }) }}</div>
-                <a :href="body.link.href" target="_blank" rel="noopener noreferrer" class="message-card__link">{{ body.link.href }}</a>
-              </div>
+                <div v-if="body.reminder" class="message-bubble message-card is-reminder">
+                  <div class="message-card__kind"><v-icon size="14" aria-hidden="true">mdi-calendar-clock</v-icon>{{ t('msg_reminder') }}</div>
+                  <img v-if="body.reminder.imageUrl && !failedImages.has(body.reminder.imageUrl)" :src="body.reminder.imageUrl" alt="" class="message-card__image" @error="failedImages.add(body.reminder.imageUrl)">
+                  <div class="message-card__title">{{ body.reminder.description || body.reminder.title }}</div>
+                </div>
 
-              <div v-else-if="body.image" class="message-bubble message-card is-image">
-                <button
-                  v-if="!failedImages.has(body.image.imageUrl)"
-                  type="button"
-                  class="message-image-button"
-                  :aria-label="t('cc_view_image')"
-                  @click="openImage(body.image.imageUrl, $event)"
-                >
-                  <img :src="body.image.imageUrl" alt="" class="message-attachment-image" @error="failedImages.add(body.image.imageUrl)">
-                </button>
-                <div v-if="body.image.title" class="message-card__title">{{ body.image.title }}</div>
-                <a :href="body.image.imageUrl" target="_blank" rel="noopener noreferrer" class="message-card__link" :title="body.image.imageUrl">{{ t('msg_open_original') }}</a>
-              </div>
+                <div v-else-if="body.link" class="message-bubble message-card is-link">
+                  <div class="message-card__kind"><v-icon size="14" aria-hidden="true">mdi-link-variant</v-icon>{{ t('msg_external_link') }}</div>
+                  <img v-if="body.link.imageUrl && !failedImages.has(body.link.imageUrl)" :src="body.link.imageUrl" alt="" class="message-card__image" @error="failedImages.add(body.link.imageUrl)">
+                  <div v-if="body.link.title" class="message-card__title">{{ body.link.title }}</div>
+                  <div v-if="body.link.description" class="message-card__text">{{ body.link.description }}</div>
+                  <div v-if="body.link.source" class="message-card__text">{{ t('msg_link_source', { source: body.link.source }) }}</div>
+                  <a :href="body.link.href" target="_blank" rel="noopener noreferrer" class="message-card__link">{{ body.link.href }}</a>
+                </div>
 
-              <div v-else class="message-bubble">
-                <MessageText v-if="body.text" class="message-text" :text="body.text" :mentions="msg.mentions" />
-                <div v-if="body.note" class="message-note">{{ t(body.note) }}</div>
-                <div v-if="body.files.length" class="message-files" :class="{ 'is-album': body.bare && body.files.length > 1 }">
-                  <template v-for="({ file, image, url }, i) in body.files" :key="i">
-                    <template v-if="image">
-                      <button
-                        v-if="images[url] && images[url] !== 'loading' && !failedImages.has(images[url])"
-                        type="button"
-                        class="message-image-button"
-                        :aria-label="file.name || t('cc_view_image')"
-                        @click="openImage(images[url]!, $event)"
-                      >
-                        <img :src="images[url]" alt="" class="message-attachment-image" @error="failedImages.add(images[url]!)">
-                      </button>
-                      <v-progress-circular v-else-if="images[url] === 'loading'" indeterminate size="24" width="2" class="ma-2" />
-                      <v-chip v-else size="x-small" variant="tonal">
-                        <v-icon start size="16" aria-hidden="true">mdi-image-off-outline</v-icon>
-                        {{ file.name || t('msg_image_note') }}
-                      </v-chip>
+                <div v-else-if="body.image" class="message-bubble message-card is-image">
+                  <button
+                    v-if="!failedImages.has(body.image.imageUrl)"
+                    type="button"
+                    class="message-image-button"
+                    :aria-label="t('cc_view_image')"
+                    @click="openImage(body.image.imageUrl, $event)"
+                  >
+                    <img :src="body.image.imageUrl" alt="" class="message-attachment-image" @error="failedImages.add(body.image.imageUrl)">
+                  </button>
+                  <div v-if="body.image.title" class="message-card__title">{{ body.image.title }}</div>
+                  <a :href="body.image.imageUrl" target="_blank" rel="noopener noreferrer" class="message-card__link" :title="body.image.imageUrl">{{ t('msg_open_original') }}</a>
+                </div>
+
+                <div v-else class="message-bubble">
+                  <MessageText v-if="body.text" class="message-text" :text="body.text" :mentions="msg.mentions" />
+                  <div v-if="body.note" class="message-note">{{ t(body.note) }}</div>
+                  <div v-if="body.files.length" class="message-files" :class="{ 'is-album': body.bare && body.files.length > 1 }">
+                    <template v-for="({ file, image, url }, i) in body.files" :key="i">
+                      <template v-if="image">
+                        <button
+                          v-if="images[url] && images[url] !== 'loading' && !failedImages.has(images[url])"
+                          type="button"
+                          class="message-image-button"
+                          :aria-label="file.name || t('cc_view_image')"
+                          @click="openImage(images[url]!, $event)"
+                        >
+                          <img :src="images[url]" alt="" class="message-attachment-image" @error="failedImages.add(images[url]!)">
+                        </button>
+                        <v-progress-circular v-else-if="images[url] === 'loading'" indeterminate size="24" width="2" class="ma-2" />
+                        <v-chip v-else size="x-small" variant="tonal">
+                          <v-icon start size="16" aria-hidden="true">mdi-image-off-outline</v-icon>
+                          {{ file.name || t('msg_image_note') }}
+                        </v-chip>
+                      </template>
+                      <ChatAttachmentLink v-else :file-name="file.name || file.type || 'File'" :local-path="file.local_path" :external-url="file.url" />
                     </template>
-                    <ChatAttachmentLink v-else :file-name="file.name || file.type || 'File'" :local-path="file.local_path" :external-url="file.url" />
-                  </template>
+                  </div>
+                </div>
+
+                <div v-if="clock || workIds.has(msg.id)" class="message-meta">
+                  <v-icon
+                    v-if="workIds.has(msg.id)" icon="mdi-link-variant" size="14"
+                    :aria-label="t('msg_work_source')" :title="t('msg_work_source')" role="img"
+                  />
+                  <time v-if="clock" :datetime="msg.sent_at" :title="exactTime(msg.sent_at, locale)">{{ clock }}</time>
                 </div>
               </div>
-
-              <div v-if="clock || workIds.has(msg.id)" class="message-meta">
-                <v-icon
-                  v-if="workIds.has(msg.id)" icon="mdi-link-variant" size="14"
-                  :aria-label="t('msg_work_source')" :title="t('msg_work_source')" role="img"
-                />
-                <time v-if="clock" :datetime="msg.sent_at" :title="exactTime(msg.sent_at, locale)">{{ clock }}</time>
-              </div>
             </div>
-          </div>
-        </template>
+          </template>
+        </div>
       </div>
+      <JumpToLatest v-if="!loading && rows.length" :scroller="scroller" />
     </div>
-
-    <JumpToLatest v-if="!loading && rows.length" :scroller="scroller" />
     <p class="chat-readonly">
       <v-icon size="16" aria-hidden="true">mdi-eye-outline</v-icon>
       <span>{{ app ? t('msg_readonly_in', { app }) : t('msg_readonly') }}</span>
@@ -316,7 +317,6 @@ defineExpose({ showWorkMessage })
 <style scoped>
 .chat-thread {
   --face: 28px;
-  position: relative;
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
@@ -326,6 +326,7 @@ defineExpose({ showWorkMessage })
   background: var(--thread-bg);
   color: var(--thread-text);
 }
+.chat-scroll { position: relative; display: flex; flex: 1 1 0; flex-direction: column; min-block-size: 0; }
 .messages-thread {
   flex: 1 1 0;
   min-block-size: 0;

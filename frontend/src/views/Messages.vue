@@ -951,8 +951,8 @@ onMounted(async () => {
 .inbox-tool.is-on { border-color: rgba(var(--v-theme-primary), 0.4); background: rgba(var(--v-theme-primary), 0.08); color: rgb(var(--v-theme-primary)); }
 .inbox-tool__count {
   position: absolute;
-  inset-block-start: -12px;
-  inset-inline-end: -14px;
+  inset-block-start: -7px;
+  inset-inline-end: -7px;
   min-inline-size: 18px;
   padding-inline: 5px;
   border-radius: 9px;
