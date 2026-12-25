@@ -38,6 +38,7 @@ export default {
   app_name: 'BBI CRM Agent',
   save: 'Lưu',
   cancel: 'Hủy',
+  close: 'Đóng',
   delete: 'Xóa',
   edit: 'Sửa',
   create: 'Tạo',

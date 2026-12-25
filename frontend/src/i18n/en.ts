@@ -38,6 +38,7 @@ export default {
   app_name: 'BBI CRM Agent',
   save: 'Save',
   cancel: 'Cancel',
+  close: 'Close',
   delete: 'Delete',
   edit: 'Edit',
   create: 'Create',
