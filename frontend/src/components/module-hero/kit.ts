@@ -356,7 +356,7 @@ void main() {`)
     return actor
   }
 
-  private eye(color: string, w: number, h: number) {
+  eye(color: string, w: number, h: number) {
     return group(this.ball(color, w, h, w * 0.6, { rough: 0.2 }), at(this.ball('#ffffff', w * 0.34, h * 0.28, w * 0.2, { glow: [0.6, 0.8] }), -w * 0.28, h * 0.36, w * 0.5), at(this.ball('#ffffff', w * 0.17, h * 0.13, w * 0.12, { glow: [0.6, 0.8] }), w * 0.3, -h * 0.35, w * 0.52))
   }
 
