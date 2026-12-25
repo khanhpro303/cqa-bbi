@@ -148,6 +148,11 @@ var appChatRules = map[string]AppChatRule{
 	ToolReadFile:      appNo(appNoTask),
 	ToolSearchDrive:   appNo(appNoTask),
 	ToolPastWork:      appNo(appNoTask),
+	// The bots and this chat draft orders themselves; these are the drafts of
+	// work given to an assistant.
+	ToolProposeOrder:           appNo(appNoTask),
+	ToolProposeComplaint:       appNo(appNoTask),
+	ToolProposeCustomerMessage: appNo(appNoTask),
 
 	ToolRecallMemory: appRead(),
 	ToolRemember:     appConfirm(),

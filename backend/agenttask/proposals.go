@@ -136,7 +136,7 @@ func proposalSpecs() []ToolSpec {
 			" Mỗi lần gọi một khách, một nhóm. Kênh chạy Internbot thì tin vào nhóm giám thị dưới dạng bản nháp để nhân viên chuyển tiếp, không tới thẳng khách.",
 			schema([]string{"customer_code", "text"}, map[string]any{
 				"customer_code": customer,
-				"text":          field("string", "Nguyên văn tin gửi khách, tối đa 2000 ký tự, văn bản thường, xưng hô như nhân viên công ty nói với khách."),
+				"text":          field("string", "Nguyên văn tin gửi khách, tối đa 1800 ký tự, văn bản thường, xưng hô như nhân viên công ty nói với khách."),
 				"group":         group,
 			})},
 	}

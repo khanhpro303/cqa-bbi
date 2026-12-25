@@ -26,11 +26,13 @@ type complaintProposal struct {
 	ID         string `json:"id"`
 	CustomerMA string `json:"customer_ma"`
 	Group      string `json:"group"`
-	Type       string `json:"type"`
-	Severity   string `json:"severity"`
-	Title      string `json:"title"`
-	Detail     string `json:"detail"`
-	Evidence   string `json:"evidence,omitempty"`
+	// Code is the customer the group's cases were filed under.
+	Code     string `json:"code"`
+	Type     string `json:"type"`
+	Severity string `json:"severity"`
+	Title    string `json:"title"`
+	Detail   string `json:"detail"`
+	Evidence string `json:"evidence,omitempty"`
 }
 
 // complaintGroup is a customer's group whose channel records complaints.
@@ -93,9 +95,9 @@ func (assistantProposals) proposeComplaint(ctx context.Context, t models.AgentTa
 	}
 	d := complaintProposal{ID: uuid.NewString(), Type: customercases.ValidType(args.Type), Severity: customercases.ValidSeverity(args.Severity),
 		Title: strings.TrimSpace(args.Title), Detail: strings.TrimSpace(args.Detail), Evidence: strings.TrimSpace(args.Evidence)}
-	// As much as a case keeps: the approver reads all that is saved.
-	if d.Title == "" || d.Detail == "" || utf8.RuneCountInString(d.Title) > 200 || utf8.RuneCountInString(d.Detail) > 4000 || utf8.RuneCountInString(d.Evidence) > 1000 {
-		return agenttask.Proposal{}, notDone("cần title (tối đa 200 ký tự) và detail (tối đa 4000 ký tự); evidence tối đa 1000 ký tự.")
+	// As much as a case keeps, and a title short enough to be kept as it is.
+	if d.Title == "" || d.Detail == "" || utf8.RuneCountInString(d.Title) > 120 || utf8.RuneCountInString(d.Detail) > 4000 || utf8.RuneCountInString(d.Evidence) > 1000 {
+		return agenttask.Proposal{}, notDone("cần title (tối đa 120 ký tự) và detail (tối đa 4000 ký tự); evidence tối đa 1000 ký tự.")
 	}
 	customer, err := proposalCustomer(ctx, t.TenantID, args.CustomerCode)
 	if err != nil {
@@ -110,7 +112,7 @@ func (assistantProposals) proposeComplaint(ctx context.Context, t models.AgentTa
 	if err != nil {
 		return agenttask.Proposal{}, err
 	}
-	d.CustomerMA, d.Group = customer.MA, group.ID
+	d.CustomerMA, d.Group, d.Code = customer.MA, group.ID, group.code
 	var b strings.Builder
 	fmt.Fprintf(&b, "Nhóm: %s\n", group)
 	if !strings.EqualFold(group.code, customer.MA) {
@@ -142,7 +144,10 @@ func (assistantProposals) carryComplaint(ctx context.Context, t models.AgentTask
 	if err != nil {
 		return "", notStarted(t, err)
 	}
-	group, err := chooseCustomerChat(groups, func(g complaintGroup) string { return g.ID }, d.Group, "nhóm đã chọn không còn ghi nhận khiếu nại của khách này.")
+	group, err := sameCustomerChat(groups, func(g complaintGroup) string { return g.ID }, d.Group, "nhóm đã chọn không còn ghi nhận khiếu nại của khách này.")
+	if err == nil && group.code != d.Code {
+		err = notDone("mã khách chính của nhóm đã đổi từ lúc soạn. Soạn lại khiếu nại.")
+	}
 	if err != nil {
 		return "", notStarted(t, err)
 	}
@@ -162,7 +167,10 @@ func (assistantProposals) carryComplaint(ctx context.Context, t models.AgentTask
 		customercases.ActionReopened: "Đã mở lại khiếu nại cũ",
 	}[out.Action]
 	outcome := fmt.Sprintf("%s %s ở nhóm %s.", cmp.Or(done, "Đã ghi nhận khiếu nại mới"), out.Case.DisplayRef(), group)
-	if out.StaffNotified {
+	switch {
+	case out.StaffNotified && out.DeliveryStatus == "suppressed":
+		return outcome + " Nhân viên phụ trách vừa được báo về khiếu nại này nên lần này không báo lại.", nil
+	case out.StaffNotified:
 		return outcome + " Nhân viên phụ trách đã được báo.", nil
 	}
 	return outcome + " Chưa báo được nhân viên phụ trách: người giao việc cần báo trực tiếp.", nil

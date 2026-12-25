@@ -15,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/customercases"
+	"github.com/vietbui/chat-quality-agent/customerdebt"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/orderactions"
@@ -28,7 +29,8 @@ type proposalERP struct {
 	// note and status are the open order's; stock is what each SKU has left.
 	note, status string
 	stock        map[string]int
-	// answer replies to a write ("" accepts it; "drop" cuts the line).
+	// answer replies to a write ("" accepts it; "drop" cuts the line; "gateway"
+	// is a gateway that gave up on it).
 	answer string
 	// family is what the ERP lists under the code of a new order.
 	family string
@@ -85,6 +87,9 @@ func (e *proposalERP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(w, `{"code":200,"success":true,"data":{"id":16,"MA_HOA_DON":%q}}`, order.Code)
 		case "drop":
 			panic(http.ErrAbortHandler)
+		case "gateway":
+			w.WriteHeader(http.StatusGatewayTimeout)
+			fmt.Fprint(w, "<html>504</html>")
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 			fmt.Fprint(w, e.answer)
@@ -231,7 +236,7 @@ func TestAssistantOrdersMySQL(t *testing.T) {
 	if n := len(f.erp.written()); n != 0 {
 		t.Fatalf("%d writes before the approval", n)
 	}
-	if got := f.approve(t, id); got != "Đã tạo đơn DH0001 cho S001 - Huy trên ERP." {
+	if got := f.approve(t, id); got != "Đã tạo đơn DH0001 cho S001 - Huy trên ERP. App không tự nhắn khách về đơn mới này." {
 		t.Errorf("outcome = %q", got)
 	}
 	if writes := f.erp.written(); len(writes) != 1 || !strings.HasPrefix(writes[0], "saorders/create ") || !strings.Contains(writes[0], `"MU-DO"`) || !strings.Contains(writes[0], "giao chiều") {
@@ -280,6 +285,7 @@ func TestAssistantOrdersMySQL(t *testing.T) {
 	for reason, args := range map[string]map[string]any{
 		"kho tổng không đủ":  {"action": "create", "customer_code": "S001", "items": []map[string]any{{"sku": "MU-DO", "quantity": 4}}},
 		"khớp nhiều khách":   {"action": "create", "customer_code": "S002", "items": []map[string]any{{"sku": "MU-DO", "quantity": 1}}},
+		"dùng chung":         {"action": "create", "customer_code": "S002 - An", "items": []map[string]any{{"sku": "MU-DO", "quantity": 1}}},
 		"không tìm thấy":     {"action": "create", "customer_code": "S404", "items": []map[string]any{{"sku": "MU-DO", "quantity": 1}}},
 		"action phải là":     {"action": "approve", "order_code": "ĐH000016"},
 		"ĐH000099":           {"action": "cancel", "order_code": "ĐH000099"},
@@ -328,12 +334,13 @@ func TestAssistantOrdersThatNoLongerHoldMySQL(t *testing.T) {
 			})
 		},
 			func() { f.erp.set(func() { f.erp.family = "" }) }, "chờ duyệt trên ERP"},
+		{"the ERP refused it with a page", create, func() { f.erp.set(func() { f.erp.answer = `<html>Bad request</html>` }) }, func() { f.erp.set(func() { f.erp.answer, f.erp.writes = "", nil }) }, "ERP từ chối, đơn chưa được ghi."},
 		{"the ERP refused it", create, func() { f.erp.set(func() { f.erp.answer = `{"message":"Mã hàng ngừng bán"}` }) }, func() { f.erp.set(func() { f.erp.answer, f.erp.writes = "", nil }) }, "Mã hàng ngừng bán"},
 	} {
 		id := f.give(t)
 		f.propose(t, id, agents.ToolProposeOrder, c.args)
 		c.change()
-		if got := f.approve(t, id); !strings.HasPrefix(got, "Chưa thực hiện: ") || !strings.Contains(got, c.reason) || strings.Contains(got, "http") {
+		if got := f.approve(t, id); !strings.HasPrefix(got, "Chưa thực hiện: ") || !strings.Contains(got, c.reason) || strings.Contains(got, "http") || strings.Contains(got, "html") {
 			t.Errorf("%s: %q", c.name, got)
 		}
 		c.restore()
@@ -341,6 +348,15 @@ func TestAssistantOrdersThatNoLongerHoldMySQL(t *testing.T) {
 			t.Errorf("%s: %d writes", c.name, n)
 		}
 	}
+
+	// A gateway that gave up says nothing of the order behind it.
+	gave := f.give(t)
+	f.propose(t, gave, agents.ToolProposeOrder, create)
+	f.erp.set(func() { f.erp.answer = "gateway" })
+	if got := f.approve(t, gave); !strings.HasPrefix(got, "Không xác nhận được thao tác: ") {
+		t.Errorf("a gateway error = %q", got)
+	}
+	f.erp.set(func() { f.erp.writes = nil })
 
 	// The line drops after the order left: nobody says it was not written, and
 	// the same work does not write another one for that customer.
@@ -368,6 +384,57 @@ func TestAssistantOrdersThatNoLongerHoldMySQL(t *testing.T) {
 			t.Errorf("the tool answered %s", text)
 		}
 	})
+}
+
+// The approver reads that a debt is overdue or could not be checked, first and
+// without the amount: what a customer owes takes a right of its own.
+func TestAssistantOrderDebtMySQL(t *testing.T) {
+	hold := func(kind string, h customerdebt.Hold) models.OrderAction {
+		action := models.OrderAction{Kind: kind}
+		if err := storeOrderDebtHold(&action, h); err != nil {
+			t.Fatal(err)
+		}
+		return action
+	}
+	overdue := customerdebt.Hold{Mode: customerdebt.HoldModeOn, Reason: customerdebt.HoldReasonOverdueDebt, Blocked: true, OverdueAmount: 125000000}
+	for want, action := range map[string]models.OrderAction{
+		"quá hạn":       hold(orderactions.KindCreate, overdue),
+		"Chưa kiểm tra": hold(orderactions.KindCreate, customerdebt.Hold{Mode: customerdebt.HoldModeStaffOnly, Reason: customerdebt.HoldReasonERPError}),
+	} {
+		if got := orderDebtLine(action); !strings.Contains(got, want) {
+			t.Errorf("line = %q, want %q", got, want)
+		}
+	}
+	for _, action := range []models.OrderAction{{Kind: orderactions.KindCreate}, hold(orderactions.KindCancel, overdue),
+		hold(orderactions.KindCreate, customerdebt.Hold{Mode: customerdebt.HoldModeOff, Reason: customerdebt.HoldReasonOff})} {
+		if got := orderDebtLine(action); got != "" {
+			t.Errorf("line = %q for %+v", got, action)
+		}
+	}
+
+	f := newProposalFixture(t)
+	f.scope(t, "debt", "all")
+	scope, err := assistantOrderScope(t.Context(), models.AgentTask{ID: "t", TenantID: f.tenant}, resourceOrderCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := hold(orderactions.KindCreate, overdue)
+	if orderDebtAmountVisible(scope, &due) {
+		t.Error("the draft shows what the customer owes")
+	}
+	// The debt the write found, when the draft had none.
+	due.ID, due.TenantID, due.AgentType, due.Payload, due.ExpiresAt = pkg.NewUUID(), f.tenant, agents.TierPrivate, "{}", time.Now()
+	if err := db.DB.Create(&due).Error; err != nil {
+		t.Fatal(err)
+	}
+	draft := due
+	draft.DebtHold = nil
+	if got := newOrderDebt(t.Context(), draft); !strings.Contains(got, "vừa có công nợ quá hạn") {
+		t.Errorf("note = %q", got)
+	}
+	if got := newOrderDebt(t.Context(), due); got != "" {
+		t.Errorf("the approver knew: %q", got)
+	}
 }
 
 // group files a customer's Zalo group under a channel of the workspace.
@@ -460,7 +527,8 @@ func TestAssistantMessagesThroughTheOAMySQL(t *testing.T) {
 	f.refused(t, agents.ToolProposeCustomerMessage, args, "chưa có nhóm Zalo")
 	ch := f.oa(t, `{}`)
 	f.group(t, ch.ID, "555", "Shop Huy", "S001 - Huy")
-	f.refused(t, agents.ToolProposeCustomerMessage, map[string]any{"customer_code": "S001", "text": strings.Repeat("a", 2001)}, "2000")
+	f.refused(t, agents.ToolProposeCustomerMessage, map[string]any{"customer_code": "S001", "text": strings.Repeat("a", 1801)}, "1800")
+	f.refused(t, agents.ToolProposeCustomerMessage, map[string]any{"customer_code": "S001", "text": `{"message":{"text":"x"}}`}, "JSON")
 
 	reply := `{"error":0,"data":{"message_id":"m1","group_id":"555"}}`
 	var sent []string

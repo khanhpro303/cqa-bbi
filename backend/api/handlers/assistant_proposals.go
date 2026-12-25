@@ -91,16 +91,22 @@ func mayPropose(ctx context.Context, t models.AgentTask, tool string) error {
 // ("S001"), or the ERP's full one ("S001 - Name") when customers share the
 // short one.
 func proposalCustomer(ctx context.Context, tenantID, raw string) (models.CachedCustomer, error) {
+	customer, _, err := findProposalCustomer(ctx, tenantID, raw)
+	return customer, err
+}
+
+// findProposalCustomer also says whether other customers share the short code.
+func findProposalCustomer(ctx context.Context, tenantID, raw string) (customer models.CachedCustomer, shared bool, err error) {
 	raw = strings.TrimSpace(raw)
 	code := leadingCustomerCode(raw)
 	if code == "" {
-		return models.CachedCustomer{}, notDone("cần customer_code: mã khách hàng trên ERP.")
+		return customer, false, notDone("cần customer_code: mã khách hàng trên ERP.")
 	}
 	like := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(code) + " - %"
 	var rows, found []models.CachedCustomer
 	if err := db.DB.WithContext(ctx).Select("ma", "ho_va_ten").Where("tenant_id = ? AND (ma = ? OR ma LIKE ? ESCAPE '!')", tenantID, code, like).
 		Order("ma").Find(&rows).Error; err != nil {
-		return models.CachedCustomer{}, err
+		return customer, false, err
 	}
 	var names []string
 	for _, row := range rows {
@@ -108,17 +114,19 @@ func proposalCustomer(ctx context.Context, tenantID, raw string) (models.CachedC
 			continue
 		}
 		if code != raw && strings.EqualFold(row.MA, raw) {
-			return row, nil
+			customer = row
 		}
 		found, names = append(found, row), append(names, row.MA)
 	}
-	switch len(found) {
-	case 0:
-		return models.CachedCustomer{}, notDone("không tìm thấy khách hàng có mã %s trên ERP.", code)
-	case 1:
-		return found[0], nil
+	switch {
+	case len(found) == 0:
+		return customer, false, notDone("không tìm thấy khách hàng có mã %s trên ERP.", code)
+	case len(found) == 1:
+		return found[0], false, nil
+	case customer.MA != "":
+		return customer, true, nil
 	}
-	return models.CachedCustomer{}, notDone("mã %s khớp nhiều khách trên ERP: %s. Truyền nguyên mã đầy đủ của đúng một khách; chưa rõ thì hỏi người giao việc.", code, strings.Join(names, "; "))
+	return customer, true, notDone("mã %s khớp nhiều khách trên ERP: %s. Truyền nguyên mã đầy đủ của đúng một khách; chưa rõ thì hỏi người giao việc.", code, strings.Join(names, "; "))
 }
 
 // proposalCustomerName is the customer as people read it.
@@ -148,6 +156,18 @@ func chooseCustomerChat[C fmt.Stringer](chats []C, idOf func(C) string, id, none
 		names[i] = fmt.Sprintf("%s: group=%s", c, idOf(c))
 	}
 	return zero, notDone("khách này có các nhóm sau, gọi lại với group là mã của đúng một nhóm; chưa rõ thì hỏi người giao việc. %s", strings.Join(names, "; "))
+}
+
+// sameCustomerChat is the chat a draft was approved for, while it still serves
+// the customer.
+func sameCustomerChat[C any](chats []C, idOf func(C) string, id, gone string) (C, error) {
+	for _, c := range chats {
+		if idOf(c) == id {
+			return c, nil
+		}
+	}
+	var zero C
+	return zero, notDone("%s", gone)
 }
 
 // proposalChannels maps the tenant's active channels among ids.

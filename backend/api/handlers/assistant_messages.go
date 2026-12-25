@@ -21,8 +21,9 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
-// maxCustomerMessage is what one text message to a Zalo group holds.
-const maxCustomerMessage = 2000
+// maxCustomerMessage is what one text message to a Zalo group holds: the OA
+// sends a longer one in parts, some of which may not arrive.
+const maxCustomerMessage = 1800
 
 // messageProposal is a message to a customer held for approval on the page.
 type messageProposal struct {
@@ -95,14 +96,6 @@ func (a assistantProposals) messageChats(ctx context.Context, tenantID, customer
 	return out, nil
 }
 
-func (a assistantProposals) chooseMessageChat(ctx context.Context, tenantID, customerMA, id, none string) (messageChat, error) {
-	chats, err := a.messageChats(ctx, tenantID, customerMA)
-	if err != nil {
-		return messageChat{}, err
-	}
-	return chooseCustomerChat(chats, func(c messageChat) string { return c.ID }, id, none)
-}
-
 func (a assistantProposals) proposeCustomerMessage(ctx context.Context, t models.AgentTask, data []byte) (agenttask.Proposal, error) {
 	var args struct {
 		CustomerCode string `json:"customer_code"`
@@ -116,11 +109,19 @@ func (a assistantProposals) proposeCustomerMessage(ctx context.Context, t models
 	if d.Text == "" || utf8.RuneCountInString(d.Text) > maxCustomerMessage {
 		return agenttask.Proposal{}, notDone("cần text, tối đa %d ký tự.", maxCustomerMessage)
 	}
+	if json.Unmarshal([]byte(d.Text), &map[string]any{}) == nil {
+		// The OA takes it for a message of another kind.
+		return agenttask.Proposal{}, notDone("text phải là văn bản thường, không phải JSON.")
+	}
 	customer, err := proposalCustomer(ctx, t.TenantID, args.CustomerCode)
 	if err != nil {
 		return agenttask.Proposal{}, err
 	}
-	chat, err := a.chooseMessageChat(ctx, t.TenantID, customer.MA, strings.TrimSpace(args.Group),
+	chats, err := a.messageChats(ctx, t.TenantID, customer.MA)
+	if err != nil {
+		return agenttask.Proposal{}, err
+	}
+	chat, err := chooseCustomerChat(chats, func(c messageChat) string { return c.ID }, strings.TrimSpace(args.Group),
 		"khách này chưa có nhóm Zalo nào gắn đúng mã khách trong CRM mà bot được gửi tin.")
 	if err != nil {
 		return agenttask.Proposal{}, err
@@ -146,15 +147,22 @@ func (a assistantProposals) carryCustomerMessage(ctx context.Context, t models.A
 		return "", notStarted(t, err)
 	}
 	const gone = "bot không còn được gửi tin cho khách này vào nhóm đã chọn."
-	chat, err := a.chooseMessageChat(ctx, t.TenantID, d.CustomerMA, d.Chat, gone)
+	chats, err := a.messageChats(ctx, t.TenantID, d.CustomerMA)
+	if err != nil {
+		return "", notStarted(t, err)
+	}
+	chat, err := sameCustomerChat(chats, func(c messageChat) string { return c.ID }, d.Chat, gone)
 	if err != nil {
 		return "", notStarted(t, err)
 	}
 	if chat.oa != nil {
 		err := cloudifyorders.ZaloGroupSender{DB: db.DB}.Send(ctx, t.TenantID, *chat.oa, d.Text)
-		var rejected *channels.ZaloAPIError
-		if errors.As(err, &rejected) {
-			return "", notDone("Zalo từ chối gửi tin (mã %d).", rejected.Code)
+		if engine.StaffMessageRejected(err) {
+			var rejected *channels.ZaloAPIError
+			if errors.As(err, &rejected) {
+				return "", notDone("Zalo từ chối gửi tin (mã %d).", rejected.Code)
+			}
+			return "", notDone("kênh Zalo OA cần được kết nối lại. Kết nối xong rồi soạn lại tin.")
 		}
 		if err != nil {
 			log.Printf("[agent-tasks] %s: send an approved message: %v", t.ID, err)

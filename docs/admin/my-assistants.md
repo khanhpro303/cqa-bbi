@@ -161,25 +161,26 @@ trợ lý riêng soạn.
 - Đi đúng đường của đơn nhân viên đặt qua bot: cùng cách lấy giá bán, kiểm tra công nợ, đánh mã đơn. Cần bật
   quyền tạo, sửa, hủy đơn cho "Bot nội bộ" trong phân quyền ERP với phạm vi **tất cả**; phạm vi hẹp hơn thì từ chối,
   vì việc giao không biết khách nào được phân cho ai.
-- Lúc soạn, app kiểm tra mã khách, mã hàng, giá, tồn kho tổng còn đặt được và công nợ. Khách đang bị giữ đơn vì nợ
-  quá hạn thì cảnh báo nằm ngay trong bản nháp; không có tin báo riêng cho nhân viên.
+- Lúc soạn, app kiểm tra mã khách, mã hàng, giá, tồn kho tổng còn đặt được và công nợ. Khách có nợ quá hạn, hay
+  chưa kiểm tra được công nợ, thì cảnh báo nằm ngay đầu bản nháp, không ghi số tiền; không có tin báo riêng cho nhân viên.
 - Lúc duyệt, app đọc lại ERP. Đơn đã bị sửa, giá đã đổi, kho không còn đủ, người giao hoặc bot đã mất quyền thì
   không ghi gì và trợ lý được báo lý do để soạn lại.
 - Khách còn đơn trong ngày chờ duyệt trên ERP thì chưa tạo thêm được, như khi đặt qua bot.
 - ERP không trả lời rõ sau khi đã gửi lệnh thì trang ghi "Không xác nhận được thao tác": đơn có thể đã được ghi.
   Kiểm tra trên ERP trước. Việc đó không tạo thêm đơn cho khách này nữa; còn cần thì giao việc mới.
-- Dòng ghi nhận đơn (`order_actions`) vẫn còn sau khi xóa việc, để đối chiếu với ERP. Khách nhận các tin về trạng thái
-  đơn như với đơn nhân viên đặt qua bot.
+- Dòng ghi nhận đơn (`order_actions`) vẫn còn sau khi xóa việc, để đối chiếu với ERP. App không tự nhắn khách về
+  đơn mới tạo (như với đơn nhân viên đặt qua bot); các tin về trạng thái đơn sau đó vẫn gửi như thường.
 
 **Khiếu nại**: khách phải có nhóm Zalo gắn đúng mã khách trong CRM, trên kênh đang bật ghi nhận khiếu nại. App tự ghép
-vào khiếu nại cũ hoặc mở khiếu nại mới, dưới mã khách chính của nhóm.
+vào khiếu nại cũ hoặc mở khiếu nại mới, dưới mã khách chính của nhóm. Tên khiếu nại nghe như lời chat thì AI đặt lại cho gọn,
+như khi bot ghi. Kênh chạy Internbot cũng lưu khiếu nại thật, vì người giao đã duyệt.
 
 **Tin cho khách**
 
-- Chỉ chữ, tối đa 2.000 ký tự, một khách một nhóm mỗi lần. Nhóm phải gắn đúng mã khách trong CRM và là nhóm mà
+- Chỉ chữ, tối đa 1.800 ký tự, một khách một nhóm mỗi lần. Nhóm phải gắn đúng mã khách trong CRM và là nhóm mà
   bot đang gửi thông báo đơn hàng.
 - Zalo OA và Zalo cá nhân chạy Chatbot: tin vào thẳng nhóm của khách. Zalo cá nhân chạy **Internbot**: tin vào nhóm
-  giám thị dưới dạng bản nháp, nhân viên ở đó chuyển cho khách. Khung bản nháp sửa ở **AI Engine**, mẫu "Trợ lý riêng:
+  giám thị dưới dạng bản nháp, nhân viên ở đó chuyển cho khách. Khung bản nháp sửa ở **AI Engines → Prompt cho các tác vụ AI**, mẫu "Trợ lý riêng:
   tin cho khách qua Internbot".
 - Nhóm có chủ nhóm giữ giá riêng thì bản nháp có dòng nhắc kiểm tra giá.
 - Mạng lỗi giữa chừng mà không rõ tin đã tới chưa thì trang ghi rõ, không tự gửi lại.
