@@ -1,13 +1,13 @@
 <template>
-  <div>
+  <div class="home">
     <ModuleHero scene="dashboard" :title="$t('dashboard')" />
 
     <!-- Demo Reset Banner -->
-    <v-alert v-if="demoStatus && demoStatus.is_demo" type="warning" variant="tonal" class="mb-4" density="compact">
-      <div class="d-flex align-center">
-        <v-icon start size="small">mdi-information</v-icon>
-        <span class="text-body-2 flex-grow-1">Bạn đang sử dụng dữ liệu demo. Khi sẵn sàng, hãy xóa để bắt đầu với dữ liệu thật.</span>
-        <v-btn v-if="authStore.tenantPerms.role === 'owner'" color="error" variant="text" size="small" @click="resetDialog = true">
+    <v-alert v-if="demoStatus && demoStatus.is_demo" type="warning" variant="tonal" density="compact">
+      <div class="home-demo">
+        <v-icon size="small" aria-hidden="true">mdi-information</v-icon>
+        <span>Bạn đang sử dụng dữ liệu demo. Khi sẵn sàng, hãy xóa để bắt đầu với dữ liệu thật.</span>
+        <v-btn v-if="authStore.tenantPerms.role === 'owner'" color="error" variant="text" size="small" class="text-none" @click="resetDialog = true">
           <v-icon start size="small">mdi-delete</v-icon>
           Xóa dữ liệu demo
         </v-btn>
@@ -16,7 +16,7 @@
 
     <!-- Reset confirm dialog -->
     <v-dialog v-model="resetDialog" max-width="480">
-      <v-card>
+      <v-card class="cqa-dialog">
         <v-card-title class="text-error">Xóa toàn bộ dữ liệu demo</v-card-title>
         <v-card-text>
           <v-alert type="error" variant="tonal" class="mb-3">
@@ -32,45 +32,27 @@
       </v-card>
     </v-dialog>
 
-    <!-- AI Agents switch: every bot of the tenant stops and starts with it -->
-    <v-card v-if="canViewChatbot" class="pa-4 mb-4" variant="tonal" :color="chatbotActive ? 'primary' : 'grey-lighten-2'">
-      <!-- Same switch as on the AI Agents page -->
-      <div class="d-flex align-center flex-wrap ga-3">
-        <v-icon :color="chatbotActive ? 'primary' : 'grey'" size="large">mdi-robot</v-icon>
-        <div>
-          <div class="text-subtitle-2 font-weight-bold" :class="chatbotActive ? 'text-primary' : 'text-grey-darken-1'">{{ $t('chatbot_master_label') }}</div>
-          <div class="text-caption text-grey-darken-1">{{ $t('chatbot_master_desc') }}</div>
-        </div>
-        <v-spacer />
-        <div class="d-flex align-center" style="min-height: 36px;">
-          <template v-if="chatbotStatusLoaded">
-            <span class="text-body-2 font-weight-medium mr-2" :class="chatbotActive ? 'text-success' : 'text-grey'">
-              {{ chatbotActive ? $t('chatbot_status_on') : $t('chatbot_status_off') }}
-            </span>
-            <v-switch
-              :model-value="chatbotActive"
-              color="success"
-              hide-details
-              density="compact"
-              :loading="togglingChatbot"
-              :disabled="togglingChatbot || !canToggleChatbot"
-              :aria-label="$t('chatbot_master_label')"
-              data-testid="dashboard-agent-switch"
-              @update:model-value="v => askToggleChatbot(!!v)"
-            />
-            <v-btn v-if="chatbotStatusError" icon="mdi-refresh" size="small" variant="text" color="warning" :title="$t('error')" :loading="chatbotStatusLoading" @click="fetchChatbotStatus" />
-          </template>
-          <v-btn v-else-if="chatbotStatusError" icon="mdi-refresh" size="small" variant="text" color="warning" :title="$t('error')" :loading="chatbotStatusLoading" @click="fetchChatbotStatus" />
-          <span
-            v-else
-            class="dash-skel dash-skel--pill"
-            style="width: 96px; height: 22px;"
-            role="status"
-            :aria-label="$t('loading')"
-          />
-        </div>
-      </div>
-    </v-card>
+    <!-- The company: its photos, and beside them the switch of every bot -->
+    <div class="home-top" :class="{ 'home-top--split': canViewChatbot }">
+      <BannerCarousel
+        :images="bannerImages"
+        :loading="!dashboardLoaded"
+        :can-edit="isAdmin"
+        :tenant-id="tenantId"
+        @update:images="onBannerImagesUpdated"
+      />
+      <AgentSwitchCard
+        v-if="canViewChatbot"
+        :active="chatbotActive"
+        :loaded="chatbotStatusLoaded"
+        :loading="chatbotStatusLoading"
+        :failed="chatbotStatusError"
+        :busy="togglingChatbot"
+        :can-toggle="canToggleChatbot"
+        @toggle="askToggleChatbot"
+        @retry="fetchChatbotStatus"
+      />
+    </div>
 
     <AgentSwitchDialog
       v-if="canViewChatbot"
@@ -81,245 +63,111 @@
       @confirm="toggleChatbot"
     />
 
-    <!-- Banner image carousel -->
-    <BannerCarousel
-      :images="bannerImages"
-      :loading="!dashboardLoaded"
-      :can-edit="isAdmin"
-      :tenant-id="tenantId"
-      @update:images="onBannerImagesUpdated"
-    />
+    <!-- The range and the numbers. Messages (30 days), jobs and channels do not follow the range. -->
+    <v-card class="cqa-floating home-overview">
+      <v-progress-linear v-if="isRefreshing" class="home-refresh" indeterminate color="primary" height="2" aria-hidden="true" />
+      <div class="home-range">
+        <ViewModeToggle :model-value="datePreset ?? ''" :label="$t('dash_range')" :options="datePresets" @update:model-value="choosePreset" />
+        <div class="home-days">
+          <v-text-field v-model="dateFrom" type="date" :aria-label="$t('date_from')" density="compact" hide-details @change="applyCustomDates" />
+          <span aria-hidden="true">–</span>
+          <v-text-field v-model="dateTo" type="date" :aria-label="$t('date_to')" density="compact" hide-details @change="applyCustomDates" />
+        </div>
+        <p v-if="dateRangeInvalid" class="cqa-state is-error" role="status">
+          {{ $t('dashboard_date_range_invalid') }}
+        </p>
+      </div>
+      <HomeFigures :stats="stats" :channels="channelCounts" :total-messages="totalMessages" :cost="vnd(costPeriod)" :loading="showInitialSkeleton" />
+    </v-card>
 
-    <div class="d-flex flex-wrap align-center mb-4 ga-2">
-      <v-spacer class="d-none d-md-block" />
-      <v-chip-group v-model="datePreset">
-        <v-chip v-for="p in datePresets" :key="p.value" :value="p.value" size="small" variant="outlined" @click="applyPreset(p.value)">
-          {{ p.label }}
-        </v-chip>
-      </v-chip-group>
-      <!-- Desktop: inline with chips -->
-      <v-text-field v-model="dateFrom" type="date" :aria-label="$t('date_from')" density="compact" hide-details style="max-width: 160px" class="d-none d-md-block" @change="applyCustomDates" />
-      <v-text-field v-model="dateTo" type="date" :aria-label="$t('date_to')" density="compact" hide-details style="max-width: 160px" class="d-none d-md-block" @change="applyCustomDates" />
-    </div>
-    <!-- Mobile: separate row -->
-    <v-row dense class="mb-4 d-md-none">
-      <v-col cols="6">
-        <v-text-field v-model="dateFrom" type="date" :aria-label="$t('date_from')" density="compact" hide-details @change="applyCustomDates" />
-      </v-col>
-      <v-col cols="6">
-        <v-text-field v-model="dateTo" type="date" :aria-label="$t('date_to')" density="compact" hide-details @change="applyCustomDates" />
-      </v-col>
-    </v-row>
-
-    <p v-if="dateRangeInvalid" class="text-body-2 text-error mb-3" role="status">
-      {{ $t('dashboard_date_range_invalid') }}
-    </p>
-
-    <div class="dashboard-refresh-slot" aria-hidden="true">
-      <v-progress-linear v-if="isRefreshing" indeterminate color="primary" height="2" rounded />
-    </div>
-
-    <!-- Stat cards -->
-    <v-row class="mb-6">
-      <v-col v-for="stat in stats" :key="stat.label" cols="6" sm="4" md="3">
-        <v-card class="pa-4">
-          <div class="d-flex justify-space-between align-center">
-            <div>
-              <div class="text-body-2 text-grey">{{ $t(stat.label) }}</div>
-              <div v-if="showInitialSkeleton" class="text-h5 font-weight-bold mt-1 dash-skel-line" aria-hidden="true">
-                <span class="dash-skel" style="width: 56px; height: 0.85em;" />
-              </div>
-              <div v-else class="text-h5 font-weight-bold mt-1">{{ stat.value }}</div>
-            </div>
-            <v-icon :color="stat.color" size="32" class="opacity-50">{{ stat.icon }}</v-icon>
-          </div>
-        </v-card>
-      </v-col>
-    </v-row>
-
-    <!-- Channel counts + extra stats -->
-    <v-row class="mb-4">
-      <template v-if="showInitialSkeleton">
-        <v-col v-for="n in 2" :key="`ch-skel-${n}`" cols="6" sm="3">
-          <v-card class="pa-4">
-            <div class="d-flex justify-space-between align-center">
-              <div>
-                <div class="text-body-2 text-grey dash-skel-line" aria-hidden="true">
-                  <span class="dash-skel dash-skel--pill" style="width: 72px; height: 0.9em;" />
-                </div>
-                <div class="text-h5 font-weight-bold mt-1 dash-skel-line" aria-hidden="true">
-                  <span class="dash-skel" style="width: 48px; height: 0.85em;" />
-                </div>
-              </div>
-              <span class="dash-skel dash-skel--circle" style="width: 32px; height: 32px;" aria-hidden="true" />
-            </div>
-          </v-card>
-        </v-col>
-      </template>
-      <template v-else>
-        <v-col v-for="ch in channelCounts" :key="ch.channel_type" cols="6" sm="3">
-          <v-card class="pa-4">
-            <div class="d-flex justify-space-between align-center">
-              <div>
-                <div class="text-body-2 text-grey">
-                  {{ ch.channel_type === 'facebook' ? 'Facebook' : (ch.channel_type === 'personal_zalo_import' ? $t('channel_personal_zalo') : 'Zalo OA') }}
-                </div>
-                <div class="text-h5 font-weight-bold mt-1">{{ ch.count }}</div>
-              </div>
-              <img
-                v-if="isZaloOaChannel(ch.channel_type)"
-                :src="ZALO_LOGO_URL"
-                alt="Zalo OA"
-                width="32"
-                height="32"
-                style="width: 32px; height: 32px; border-radius: 8px; object-fit: cover;"
-              />
-              <v-icon v-else :color="ch.channel_type === 'facebook' ? 'blue' : 'teal'" size="32" class="opacity-50">
-                {{ ch.channel_type === 'facebook' ? 'mdi-facebook-messenger' : 'mdi-cellphone-link' }}
-              </v-icon>
-            </div>
-          </v-card>
-        </v-col>
-      </template>
-      <v-col cols="6" sm="3">
-        <v-card class="pa-4">
-          <div class="d-flex justify-space-between align-center">
-            <div>
-              <div class="text-body-2 text-grey">{{ $t('total_messages') }}</div>
-              <div v-if="showInitialSkeleton" class="text-h5 font-weight-bold mt-1 dash-skel-line" aria-hidden="true">
-                <span class="dash-skel" style="width: 68px; height: 0.85em;" />
-              </div>
-              <div v-else class="text-h5 font-weight-bold mt-1">{{ totalMessages.toLocaleString() }}</div>
-            </div>
-            <v-icon color="primary" size="32" class="opacity-50">mdi-email-multiple</v-icon>
-          </div>
-        </v-card>
-      </v-col>
-      <v-col cols="6" sm="3">
-        <v-card class="pa-4">
-          <div class="d-flex justify-space-between align-center">
-            <div>
-              <div class="text-body-2 text-grey">{{ $t('ai_cost') }}</div>
-              <div v-if="showInitialSkeleton" class="text-h5 font-weight-bold mt-1 dash-skel-line" aria-hidden="true">
-                <span class="dash-skel" style="width: 88px; height: 0.85em;" />
-              </div>
-              <div v-else class="text-h5 font-weight-bold mt-1">{{ Math.round(costPeriod * exchangeRate).toLocaleString('vi-VN') }}đ</div>
-            </div>
-            <v-icon color="warning" size="32" class="opacity-50">mdi-currency-usd</v-icon>
-          </div>
-        </v-card>
-      </v-col>
-    </v-row>
-
-    <v-row>
+    <div class="home-work">
       <!-- Recent Activity (QC + Classification mixed) -->
-      <v-col cols="12" md="7">
-        <v-card class="pa-4 h-100 d-flex flex-column">
-          <div ref="activityHeaderRef" class="text-subtitle-1 font-weight-bold mb-3 flex-shrink-0">
-            <v-icon start size="small" color="primary">mdi-bell-ring</v-icon>
-            {{ $t('recent_activity') }}
+      <div class="home-cell">
+        <v-card class="dashboard-chart home-activity" data-testid="dashboard-activity">
+          <div ref="activityHeaderRef" class="dashboard-chart__heading">
+            <span class="dashboard-chart__icon" aria-hidden="true"><v-icon size="20">mdi-bell-ring</v-icon></span>
+            <h2>{{ $t('recent_activity') }}</h2>
           </div>
-          <div v-if="showInitialSkeleton" class="flex-grow-1" role="status" :aria-label="$t('loading')">
-            <div
-              v-for="(widthPct, idx) in activitySkeletonWidths"
-              :key="idx"
-              class="d-flex align-center pa-2 mb-1 rounded dashboard-activity-skel"
-            >
-              <span class="dash-skel dash-skel--pill mr-2 flex-shrink-0" style="width: 78px; height: 20px;" />
+          <div v-if="showInitialSkeleton" class="activity-list" role="status" :aria-label="$t('loading')">
+            <div v-for="(widthPct, idx) in activitySkeletonWidths" :key="idx" class="activity-skel">
+              <span class="dash-skel" style="width: 28px; height: 28px; border-radius: 9px;" />
               <span class="dash-skel dash-skel--pill" :style="{ width: `${widthPct}%`, height: '14px' }" />
-              <v-spacer />
-              <span class="dash-skel dash-skel--pill ml-2 flex-shrink-0" style="width: 50px; height: 12px;" />
+              <span class="dash-skel dash-skel--pill ms-auto" style="width: 50px; height: 12px;" />
             </div>
           </div>
           <div
             v-else-if="recentActivity.length"
             ref="activityListRef"
-            class="activity-list flex-grow-1"
+            class="activity-list"
             :style="{ gap: `${activityRowGap}px` }"
           >
-            <div
+            <component
+              :is="item.conversation_id ? 'button' : 'div'"
               v-for="item in recentActivity"
               :key="item.id"
-              class="activity-row pa-2 rounded"
-              :class="item._type === 'qc' ? 'activity-row--qc' : 'activity-row--class'"
+              :type="item.conversation_id ? 'button' : undefined"
+              class="activity-row"
+              :class="item._type === 'qc' ? (item.severity === 'NGHIEM_TRONG' ? 'is-error' : 'is-warning') : 'is-class'"
               @click="goToConversation(item.conversation_id, item._type === 'qc' ? 'evaluation' : 'classification')"
             >
+              <span class="activity-mark" aria-hidden="true">
+                <v-icon size="18">{{ item._type === 'qc' ? 'mdi-alert-circle-outline' : 'mdi-tag-outline' }}</v-icon>
+              </span>
               <!-- QC Alert row -->
               <template v-if="item._type === 'qc'">
-                <v-chip
-                  size="x-small"
-                  :color="item.severity === 'NGHIEM_TRONG' ? 'error' : 'warning'"
-                  variant="tonal"
-                  class="activity-badge flex-shrink-0"
-                >
+                <span class="cqa-pill activity-badge flex-shrink-0" :class="item.severity === 'NGHIEM_TRONG' ? 'is-error' : 'is-warning'">
                   {{ item.severity === 'NGHIEM_TRONG' ? 'Nghiêm trọng' : 'Cần cải thiện' }}
-                </v-chip>
-                <span class="text-body-2 activity-evidence" :title="evidencePreview(item.evidence) || item.rule_name">{{ evidencePreview(item.evidence) || item.rule_name }}</span>
+                </span>
+                <span class="activity-evidence" :title="evidencePreview(item.evidence) || item.rule_name">{{ evidencePreview(item.evidence) || item.rule_name }}</span>
               </template>
               <!-- Classification row -->
               <template v-else>
-                <span class="text-body-2 font-weight-medium activity-customer" :title="item.customer_name || '—'">{{ item.customer_name || '—' }}</span>
-                <span class="text-caption activity-label text-grey-darken-1 flex-shrink-0">Phân loại:</span>
-                <v-chip
-                  size="x-small"
-                  color="deep-purple"
-                  variant="tonal"
-                  class="activity-class-chip"
-                  :title="item.rule_name"
-                >
-                  <span class="activity-class-chip__text">{{ item.rule_name }}</span>
-                </v-chip>
+                <span class="activity-customer" :title="item.customer_name || '—'">{{ item.customer_name || '—' }}</span>
+                <span class="activity-tag">
+                  <span class="activity-label flex-shrink-0">Phân loại:</span>
+                  <span class="cqa-pill activity-class-chip" :title="item.rule_name">
+                    <span class="activity-class-chip__text">{{ item.rule_name }}</span>
+                  </span>
+                </span>
               </template>
-              <span class="text-caption text-grey activity-time flex-shrink-0">{{ timeAgo(item.created_at) }}</span>
-            </div>
+              <span class="activity-time flex-shrink-0">{{ timeAgo(item.created_at) }}</span>
+            </component>
           </div>
-          <div v-else class="text-center pa-6 flex-grow-1 d-flex flex-column justify-center align-center">
-            <v-icon size="40" color="success" class="mb-2">mdi-check-circle</v-icon>
-            <div class="text-grey">Chưa có hoạt động nào trong khoảng thời gian này.</div>
+          <div v-else class="cqa-empty home-activity__empty">
+            <v-icon size="40" color="success" aria-hidden="true">mdi-check-circle</v-icon>
+            <span>Chưa có hoạt động nào trong khoảng thời gian này.</span>
           </div>
         </v-card>
-      </v-col>
+      </div>
 
       <!-- AI Cost + Service Status -->
-      <v-col cols="12" md="5">
-        <div ref="rightContentRef">
+      <div class="home-cell">
+        <div ref="rightContentRef" class="home-side">
           <!-- AI Cost Summary -->
-          <v-card class="pa-4 mb-4">
-            <div class="text-subtitle-1 font-weight-bold mb-3">
-              <v-icon start size="small" color="warning">mdi-currency-usd</v-icon>
-              {{ $t('ai_cost') }}
+          <v-card class="dashboard-chart dashboard-chart--cost home-cost" data-testid="dashboard-cost">
+            <div class="dashboard-chart__heading">
+              <span class="dashboard-chart__icon" aria-hidden="true"><v-icon size="20">mdi-currency-usd</v-icon></span>
+              <h2>{{ $t('ai_cost') }}</h2>
             </div>
-            <div class="d-flex ga-4 mb-3">
-              <div>
-                <div class="text-caption text-grey">{{ $t('cost_today') }}</div>
-                <div v-if="showInitialSkeleton" class="text-h6 font-weight-bold dash-skel-line" aria-hidden="true">
-                  <span class="dash-skel" style="width: 78px; height: 0.85em;" />
-                </div>
-                <div v-else class="text-h6 font-weight-bold">{{ Math.round(costToday * exchangeRate).toLocaleString('vi-VN') }}đ</div>
-              </div>
-              <div>
-                <div class="text-caption text-grey">{{ $t('cost_this_month') }}</div>
-                <div v-if="showInitialSkeleton" class="text-h6 font-weight-bold dash-skel-line" aria-hidden="true">
+            <dl class="home-cost__totals">
+              <div v-for="total in costTotals" :key="total.label">
+                <dt>{{ $t(total.label) }}</dt>
+                <dd v-if="showInitialSkeleton" class="dash-skel-line" aria-hidden="true">
                   <span class="dash-skel" style="width: 88px; height: 0.85em;" />
-                </div>
-                <div v-else class="text-h6 font-weight-bold">{{ Math.round(costMonth * exchangeRate).toLocaleString('vi-VN') }}đ</div>
+                </dd>
+                <dd v-else>{{ vnd(total.usd) }}</dd>
               </div>
-            </div>
+            </dl>
 
             <!-- Cost by day table -->
-            <div v-if="showInitialSkeleton" class="dashboard-cost-table-skel" role="status" :aria-label="$t('loading')">
-              <div class="dashboard-cost-table-skel__row dashboard-cost-table-skel__head">
-                <span class="dash-skel dash-skel--pill" style="width: 40px; height: 11px;" />
-                <span class="dash-skel dash-skel--pill" style="width: 48px; height: 11px;" />
-                <span class="dash-skel dash-skel--pill" style="width: 64px; height: 11px;" />
-              </div>
-              <div v-for="n in 5" :key="n" class="dashboard-cost-table-skel__row">
+            <div v-if="showInitialSkeleton" role="status" :aria-label="$t('loading')">
+              <div v-for="n in 6" :key="n" class="home-cost__skel">
                 <span class="dash-skel dash-skel--pill" style="width: 58px; height: 13px;" />
                 <span class="dash-skel dash-skel--pill" style="width: 46px; height: 13px;" />
                 <span class="dash-skel dash-skel--pill" style="width: 70px; height: 13px;" />
               </div>
             </div>
-            <v-table v-else-if="costByDay.length" density="compact" class="text-body-2">
+            <v-table v-else-if="costByDay.length" density="compact" class="cqa-keep-table home-cost__days">
               <thead>
                 <tr>
                   <th>{{ $t('date') }}</th>
@@ -330,78 +178,67 @@
               <tbody>
                 <tr v-for="day in costByDay.slice(0, 7)" :key="day.date">
                   <td>{{ formatDashboardDate(day.date, true) }}</td>
-                  <td class="text-right text-caption">{{ (day.input_tokens + day.output_tokens).toLocaleString() }}</td>
-                  <td class="text-right">{{ Math.round(day.total_cost * exchangeRate).toLocaleString('vi-VN') }}đ</td>
+                  <td class="text-right">{{ (day.input_tokens + day.output_tokens).toLocaleString('vi-VN') }}</td>
+                  <td class="text-right">{{ vnd(day.total_cost) }}</td>
                 </tr>
               </tbody>
             </v-table>
-            <div v-else class="text-center text-grey text-caption pa-2">{{ $t('no_data') }}</div>
+            <div v-else class="home-cost__empty">{{ $t('no_data') }}</div>
           </v-card>
 
           <!-- Service Status -->
-          <v-card class="pa-4">
-            <div class="text-subtitle-1 font-weight-bold mb-3">
-              <v-icon start size="small" color="success">mdi-check-circle</v-icon>
-              {{ $t('service_status') }}
+          <v-card class="dashboard-chart home-services" data-testid="dashboard-services">
+            <div class="dashboard-chart__heading">
+              <span class="dashboard-chart__icon" aria-hidden="true"><v-icon size="20">mdi-check-circle</v-icon></span>
+              <h2>{{ $t('service_status') }}</h2>
             </div>
-            <v-list density="compact">
-              <v-list-item v-for="svc in services" :key="svc.name" class="px-0">
-                <v-list-item-title class="text-body-2">{{ svc.name }}</v-list-item-title>
-                <template #append>
-                  <v-chip size="x-small" :color="svc.ok ? 'success' : 'error'" variant="tonal" class="flex-shrink-0 text-no-wrap">
-                    {{ svc.ok ? $t('normal') : $t('error') }}
-                  </v-chip>
-                </template>
-              </v-list-item>
-            </v-list>
+            <ul role="list">
+              <li v-for="svc in services" :key="svc.name">
+                <span>{{ svc.name }}</span>
+                <span class="cqa-pill" :class="svc.ok ? 'is-success' : 'is-error'">{{ svc.ok ? $t('normal') : $t('error') }}</span>
+              </li>
+            </ul>
           </v-card>
         </div>
-      </v-col>
-    </v-row>
+      </div>
+    </div>
 
     <!-- Charts Row -->
-    <v-row class="mt-4">
-      <v-col cols="12" lg="6">
-        <v-card class="dashboard-chart">
-          <div class="dashboard-chart__heading">
-            <span class="dashboard-chart__icon" aria-hidden="true">
-              <v-icon size="20">mdi-message-text-clock-outline</v-icon>
-            </span>
-            <h2>{{ $t('messages_by_day') }}</h2>
-          </div>
-          <DashboardChartSkeleton
-            v-if="showInitialSkeleton"
-            variant="line"
-            :legend-count="3"
-            :label="$t('loading')"
-          />
-          <DailyTrendChart
-            v-else-if="messagesByDay.length"
-            :label="$t('messages_by_day')"
-            :dates="messageDates"
-            :series="messageSeries"
-          />
-          <div v-else class="dashboard-chart__state">
-            <v-icon size="28" aria-hidden="true">mdi-chart-box-outline</v-icon>
-            <span>{{ $t('no_data') }}</span>
-          </div>
-        </v-card>
-      </v-col>
-      <v-col v-if="authStore.canView('logs')" cols="12" lg="6">
-        <AiCostCarousel :tenant-id="tenantId" :exchange-rate="exchangeRate" />
-      </v-col>
-    </v-row>
-
-    <v-row v-if="showSePay && dashboardRange" class="mt-4">
-      <v-col cols="12">
-        <SePayCashflowCard
-          :key="tenantId"
-          :tenant-id="tenantId"
-          :range="dashboardRange"
-          :can-configure="authStore.canView('settings')"
+    <div class="home-charts" :class="{ 'home-charts--pair': authStore.canView('logs') }">
+      <v-card class="dashboard-chart">
+        <div class="dashboard-chart__heading">
+          <span class="dashboard-chart__icon" aria-hidden="true">
+            <v-icon size="20">mdi-message-text-clock-outline</v-icon>
+          </span>
+          <h2>{{ $t('messages_by_day') }}</h2>
+        </div>
+        <DashboardChartSkeleton
+          v-if="showInitialSkeleton"
+          variant="line"
+          :legend-count="3"
+          :label="$t('loading')"
         />
-      </v-col>
-    </v-row>
+        <DailyTrendChart
+          v-else-if="messagesByDay.length"
+          :label="$t('messages_by_day')"
+          :dates="messageDates"
+          :series="messageSeries"
+        />
+        <div v-else class="dashboard-chart__state">
+          <v-icon size="28" aria-hidden="true">mdi-chart-box-outline</v-icon>
+          <span>{{ $t('no_data') }}</span>
+        </div>
+      </v-card>
+      <AiCostCarousel v-if="authStore.canView('logs')" :tenant-id="tenantId" :exchange-rate="exchangeRate" />
+    </div>
+
+    <SePayCashflowCard
+      v-if="showSePay && dashboardRange"
+      :key="tenantId"
+      :tenant-id="tenantId"
+      :range="dashboardRange"
+      :can-configure="authStore.canView('settings')"
+    />
   </div>
 </template>
 
@@ -412,12 +249,14 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import { useChatbotStore } from '../stores/chatbot'
+import AgentSwitchCard from '../components/dashboard/AgentSwitchCard.vue'
 import AiCostCarousel from '../components/dashboard/AiCostCarousel.vue'
 import AgentSwitchDialog from '../components/ai-agents/AgentSwitchDialog.vue'
 import BannerCarousel from '../components/dashboard/BannerCarousel.vue'
 import type { TenantBanner } from '../components/dashboard/banners'
 import DailyTrendChart from '../components/dashboard/DailyTrendChart.vue'
 import DashboardChartSkeleton from '../components/dashboard/DashboardChartSkeleton.vue'
+import HomeFigures from '../components/dashboard/HomeFigures.vue'
 import SePayCashflowCard from '../components/dashboard/SePayCashflowCard.vue'
 import {
   BASE_ACTIVITY_ROW_GAP,
@@ -432,9 +271,9 @@ import {
   writeCachedDemoStatus,
 } from '../components/dashboard/dashboardCache'
 import { formatDashboardDate } from '../components/dashboard/chartDate'
-import { ZALO_LOGO_URL, isZaloOaChannel } from '../utils/channel'
 import { evidencePreview } from '../utils/evidence-transcript'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
+import ViewModeToggle from '../components/ViewModeToggle.vue'
 import '../components/dashboard/dashboard-charts.css'
 import '../components/dashboard/dashboard-skeleton.css'
 
@@ -520,7 +359,12 @@ const costPeriod = ref(0)
 const costToday = ref(0)
 const costMonth = ref(0)
 const costByDay = ref<any[]>([])
+const costTotals = computed(() => [
+  { label: 'cost_today', usd: costToday.value },
+  { label: 'cost_this_month', usd: costMonth.value },
+])
 const exchangeRate = ref(26000)
+const vnd = (usd: number) => `${Math.round(usd * exchangeRate.value).toLocaleString('vi-VN')}đ`
 const bannerImages = ref<TenantBanner[]>(readCachedBannerImages(tenantId.value))
 const dashboardLoaded = ref(false)
 const dashboardLoading = ref(true)
@@ -596,6 +440,11 @@ function applyPreset(preset: string) {
       break
   }
   loadDashboard()
+}
+
+function choosePreset(preset: string) {
+  datePreset.value = preset
+  applyPreset(preset)
 }
 
 function applyCustomDates() {
@@ -813,113 +662,130 @@ function goToConversation(convId: string, tab?: string) {
 </script>
 
 <style scoped>
-.dashboard-refresh-slot {
-  height: 2px;
-  margin-top: -10px;
-  margin-bottom: 8px;
-}
+/* Parts are sized by the width of the page, not of the window: the assistant's
+   panel can take a third of it (DESIGN.md). */
+.home { --home-gap: 20px; container: home / inline-size; display: flex; flex-direction: column; gap: var(--home-gap); letter-spacing: normal; }
+.home > :first-child, .home .cqa-floating { margin-bottom: 0; }
+.home-top, .home-work, .home-charts, .home-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--home-gap); }
+.home-cell { min-width: 0; }
+/* Their rows already stretch them. */
+.home-charts > .dashboard-chart { height: auto; }
 
-.dashboard-activity-skel {
-  min-height: 36px;
-  background: rgba(var(--v-theme-on-surface), 0.03);
-}
+.home-demo { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: 0.875rem; line-height: 1.5; }
+.home-demo > span { flex: 1 1 240px; color: rgb(var(--v-theme-on-surface)); }
 
-.activity-list {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.activity-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  cursor: pointer;
-  transition: background-color 0.15s ease;
-}
-
-.activity-row--qc {
-  background: rgba(var(--v-theme-error), 0.08);
-}
-
-.activity-row--qc:hover {
-  background: rgba(var(--v-theme-error), 0.13);
-}
-
-.activity-row--class {
-  background: rgba(var(--v-theme-on-surface), 0.04);
-}
-
-.activity-row--class:hover {
-  background: rgba(var(--v-theme-on-surface), 0.08);
-}
-
-.activity-badge {
-  white-space: nowrap;
-}
-
-.activity-evidence {
-  flex: 1 1 0%;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.activity-customer {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: clamp(72px, 30%, 200px);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.activity-label {
-  white-space: nowrap;
-}
-
-.activity-class-chip {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.activity-class-chip :deep(.v-chip__content) {
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-}
-
-.activity-class-chip__text {
-  display: block;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.activity-time {
-  margin-left: auto;
-  padding-left: 4px;
-  white-space: nowrap;
-}
-
-.dashboard-cost-table-skel__row {
+/* ---------- Range ---------- */
+.home-refresh { position: absolute; inset: 0 0 auto; z-index: 1; }
+.home-range {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  height: 32px;
-  padding: 0 8px;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--cqa-line);
+}
+.home-range > p { flex-basis: 100%; margin: 0; font-size: 0.8125rem; }
+.home-days { display: flex; align-items: center; gap: 8px; color: var(--cqa-muted); }
+.home-days > .v-text-field { width: 150px; }
+.home-days :deep(.v-field) { border-radius: 10px; font-size: 0.875rem; --v-field-padding-start: 12px; --v-field-padding-end: 8px; }
+.home-days :deep(input::-webkit-calendar-picker-indicator) { opacity: 0.65; cursor: pointer; }
+
+/* ---------- Recent activity ---------- */
+.home-activity.v-card { --chart-accent: rgb(var(--v-theme-primary)); --chart-tint: rgba(var(--v-theme-primary), 0.1); }
+.home-activity__empty { flex: 1; justify-content: center; }
+.activity-list { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; container: activity / inline-size; }
+.activity-skel { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 8px; }
+.activity-row {
+  --tone: var(--v-theme-on-surface);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  text-align: start;
+}
+.activity-row.is-error { --tone: var(--v-theme-error); }
+.activity-row.is-warning { --tone: var(--v-theme-warning); }
+.activity-row.is-class { --tone: 126, 87, 194; }
+button.activity-row { cursor: pointer; transition: background-color 0.15s ease; }
+button.activity-row:hover { background: rgba(var(--tone), 0.08); }
+button.activity-row:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
+.activity-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: rgba(var(--tone), 0.12);
+  color: color-mix(in srgb, rgb(var(--tone)) 70%, rgb(var(--v-theme-on-surface)));
+}
+.activity-badge { white-space: nowrap; }
+.activity-evidence, .activity-customer, .activity-class-chip__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-evidence { flex: 1 1 0%; }
+.activity-customer { flex: 0 1 auto; max-width: clamp(72px, 34%, 220px); font-weight: 600; }
+.activity-tag { display: flex; flex: 1 1 0%; align-items: center; gap: 6px; min-width: 0; }
+.activity-label, .activity-time { color: var(--cqa-muted); font-size: 0.75rem; white-space: nowrap; }
+.activity-class-chip { --tone: 126, 87, 194; min-width: 0; }
+.activity-time { padding-inline-start: 4px; font-variant-numeric: tabular-nums; }
+/* A phone: who or how bad, and when, over the words themselves. */
+@container activity (max-width: 440px) {
+  .activity-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 6px; }
+  .activity-mark { grid-row: 1 / span 2; align-self: start; }
+  .activity-badge { grid-area: 1 / 2; justify-self: start; }
+  .activity-customer { grid-area: 1 / 2; max-width: none; }
+  .activity-time { grid-area: 1 / 3; }
+  .activity-evidence, .activity-tag { grid-area: 2 / 2 / auto / -1; }
+  .activity-evidence { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 }
 
-.dashboard-cost-table-skel__head {
-  height: 28px;
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.08);
+/* ---------- AI cost ---------- */
+.home-cost.v-card { height: auto; }
+.home-cost__totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0 0 8px; }
+.home-cost__totals > div { min-width: 0; padding: 12px 14px; border-radius: var(--cqa-radius-inner); background: var(--cqa-tint); }
+.home-cost__totals dt { color: var(--cqa-muted); font-size: 0.8125rem; line-height: 1.4; }
+.home-cost__totals dd { margin: 2px 0 0; font-size: clamp(1rem, 5cqi, 1.25rem); font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.home-cost__days { background: transparent; font-variant-numeric: tabular-nums; }
+.home-cost__days :is(th, td) { padding-inline: 14px !important; border-color: var(--cqa-line) !important; }
+.home-cost__days th { color: var(--cqa-muted); font-size: 0.75rem !important; font-weight: 600 !important; }
+.home-cost__days td { font-size: 0.8125rem; }
+.home-cost__days td:last-child { font-weight: 600; }
+.home-cost__days td:nth-child(2) { color: var(--cqa-muted); }
+.home-cost__skel { display: flex; align-items: center; justify-content: space-between; height: 36px; padding: 0 14px; }
+.home-cost__empty { padding: 16px; color: var(--cqa-muted); font-size: 0.8125rem; text-align: center; }
+
+/* ---------- Services ---------- */
+.home-services.v-card { --chart-accent: rgb(var(--v-theme-success)); --chart-tint: rgba(var(--v-theme-success), 0.12); height: auto; }
+.home-services ul { display: grid; margin: 0; padding: 0; list-style: none; }
+.home-services li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; font-size: 0.875rem; }
+.home-services li + li { border-top: 1px solid var(--cqa-line); }
+
+@container home (min-width: 860px) {
+  .home-top--split { grid-template-columns: minmax(0, 1fr) 320px; }
+  .home-work { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+  .home-charts--pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+/* The ranges no longer fit: the fade says that there are more to the side. */
+@container home (max-width: 490px) {
+  .home-range > .view-mode-toggle { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+  /* Room at the end, so the last choice slides clear of the fade. */
+  .home-range > .view-mode-toggle::after { content: ''; flex: 0 0 20px; }
+}
+@container home (max-width: 340px) { .home-cost__days :is(th, td) { padding-inline: 8px !important; } }
+@container home (max-width: 600px) {
+  .home-range { padding: 14px; }
+  .home-days { width: 100%; }
+  .home-days > .v-text-field { width: 0; flex: 1; }
+}
+@media (max-width: 599.98px) { .home { --home-gap: 16px; } }
 </style>
