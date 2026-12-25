@@ -690,6 +690,11 @@ function goToConversation(convId: string, tab?: string) {
 .home-days > .v-text-field { width: 150px; }
 .home-days :deep(.v-field) { border-radius: 10px; font-size: 0.875rem; --v-field-padding-start: 12px; --v-field-padding-end: 8px; }
 .home-days :deep(input::-webkit-calendar-picker-indicator) { opacity: 0.65; cursor: pointer; }
+/* iOS zooms into a field with smaller text, and writes its dates longer ("28 thg 11, 2026"). */
+@media (pointer: coarse) {
+  .home-days > .v-text-field { width: 160px; }
+  .home-days :deep(.v-field) { font-size: 1rem; --v-field-padding-end: 4px; }
+}
 
 /* ---------- Recent activity ---------- */
 .home-activity.v-card { --chart-accent: rgb(var(--v-theme-primary)); --chart-tint: rgba(var(--v-theme-primary), 0.1); }
@@ -746,13 +751,14 @@ button.activity-row:focus-visible { outline: 2px solid rgb(var(--v-theme-primary
   .activity-customer { grid-area: 1 / 2; max-width: none; }
   .activity-time { grid-area: 1 / 3; }
   .activity-evidence, .activity-tag { grid-area: 2 / 2 / auto / -1; }
-  .activity-evidence { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+  .activity-evidence { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 }
 
 /* ---------- AI cost ---------- */
 .home-cost.v-card { height: auto; }
-.home-cost__totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0 0 8px; }
-.home-cost__totals > div { min-width: 0; padding: 12px 14px; border-radius: var(--cqa-radius-inner); background: var(--cqa-tint); }
+/* Side by side, or one under the other when an amount is too long. */
+.home-cost__totals { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 8px; }
+.home-cost__totals > div { flex: 1 1 calc(50% - 5px); padding: 12px 14px; border-radius: var(--cqa-radius-inner); background: var(--cqa-tint); }
 .home-cost__totals dt { color: var(--cqa-muted); font-size: 0.8125rem; line-height: 1.4; }
 .home-cost__totals dd { margin: 2px 0 0; font-size: clamp(1rem, 5cqi, 1.25rem); font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .home-cost__days { background: transparent; font-variant-numeric: tabular-nums; }
@@ -786,6 +792,11 @@ button.activity-row:focus-visible { outline: 2px solid rgb(var(--v-theme-primary
   .home-range { padding: 14px; }
   .home-days { width: 100%; }
   .home-days > .v-text-field { width: 0; flex: 1; }
+}
+@container home (max-width: 320px) {
+  .home-days { flex-wrap: wrap; }
+  .home-days > span { display: none; }
+  .home-days > .v-text-field { flex-basis: 100%; }
 }
 @media (max-width: 599.98px) { .home { --home-gap: 16px; } }
 </style>

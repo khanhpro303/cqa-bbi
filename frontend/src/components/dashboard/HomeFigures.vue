@@ -114,7 +114,7 @@ function channelName(type: string) {
   line-height: 1.25;
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .figure__value > span:not(.dash-skel) { display: inline-block; animation: roll-in 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .figure__label { grid-area: 2 / 2; color: var(--cqa-muted); font-size: 0.8125rem; line-height: 1.4; }
