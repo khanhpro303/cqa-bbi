@@ -20,7 +20,7 @@ function mountManager(active = true, showUnavailable = false, provider: 'faceboo
     props: { provider, active, showUnavailable },
     global: {
       stubs: Object.fromEntries([
-        'VAlert', 'VBtn', 'VIcon', 'VSpacer', 'VChip', 'VTextField', 'VSnackbar',
+        'VAlert', 'VBtn', 'VIcon', 'VTextField', 'VSnackbar',
       ].map(name => [name, true])),
       renderStubDefaultSlot: true,
     },
@@ -57,6 +57,16 @@ describe('LinkedAccountManager redirect linking', () => {
     await flushPromises()
     expect(mocks.get).toHaveBeenCalledExactlyOnceWith('/profile/facebook', { timeout: 15000 })
     expect(wrapper.text()).toContain('facebook_link_action')
+  })
+
+  it('starts open where it is the only setting, and folded in a list', async () => {
+    mountManager()
+    await flushPromises()
+    expect(wrapper.get('details').attributes('open')).toBeDefined()
+    wrapper.unmount()
+    wrapper = shallowMount(LinkedAccountManager, { props: { provider: 'facebook', active: true, folded: true } })
+    await flushPromises()
+    expect(wrapper.get('details').attributes('open')).toBeUndefined()
   })
 
   it('does not show the unavailable notice under an enabled form', async () => {
