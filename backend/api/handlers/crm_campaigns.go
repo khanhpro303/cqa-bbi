@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,20 +27,10 @@ import (
 
 // Campaign image upload limits (mirrored in the frontend MessageComposer).
 const (
-	maxCampaignImages   = 5
-	maxCampaignImageMB  = 2
-	campaignFilesBase   = "/var/lib/cqa/files"
-	campaignImageSubdir = "campaigns"
+	maxCampaignImages  = 5
+	maxCampaignImageMB = 2
+	campaignFilesBase  = "/var/lib/cqa/files"
 )
-
-// allowedCampaignImageExt maps accepted file extensions used for both naming and
-// validation. jpg/jpeg/png/webp only.
-var allowedCampaignImageExt = map[string]bool{
-	".jpg":  true,
-	".jpeg": true,
-	".png":  true,
-	".webp": true,
-}
 
 // ---- Response/request DTOs (camelCase to match frontend crm-campaigns/types.ts) ----
 
@@ -143,9 +134,8 @@ func CreateCampaign(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
 		return
 	}
-	images := sanitizeCampaignImages(body.Message.Images)
-	if len(images) > maxCampaignImages {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "too_many_images"})
+	images, ok := campaignFormImages(c, tenantID, body.Message.Images, nil)
+	if !ok {
 		return
 	}
 	if !validateCampaignOfferForm(c, tenantID, &body) || !validateCampaignDebtForm(c, tenantID, &body) {
@@ -200,15 +190,14 @@ func UpdateCampaign(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
 		return
 	}
-	images := sanitizeCampaignImages(body.Message.Images)
-	if len(images) > maxCampaignImages {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "too_many_images"})
-		return
-	}
 
 	var campaign models.Campaign
 	if err := db.DB.Where("id = ? AND tenant_id = ?", id, tenantID).First(&campaign).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "campaign_not_found"})
+		return
+	}
+	images, ok := campaignFormImages(c, tenantID, body.Message.Images, campaign.Images())
+	if !ok {
 		return
 	}
 	if campaignKind(campaign.Offer, campaign.Debt, campaign.FollowUp) != campaignKind(body.Offer, body.Debt, body.FollowUp) {
@@ -545,7 +534,7 @@ func UploadCampaignImages(c *gin.Context) {
 		return
 	}
 
-	destDir := filepath.Join(campaignFilesBase, tenantID, campaignImageSubdir)
+	destDir := filepath.Join(campaignFilesBase, tenantID, engine.CampaignImageDir)
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_prepare_storage"})
 		return
@@ -554,7 +543,7 @@ func UploadCampaignImages(c *gin.Context) {
 	saved := make([]string, 0, len(files))
 	for _, fh := range files {
 		ext := strings.ToLower(filepath.Ext(fh.Filename))
-		if !allowedCampaignImageExt[ext] {
+		if !engine.CampaignImageExtensions[ext] {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported_image_type", "filename": fh.Filename})
 			return
 		}
@@ -593,7 +582,26 @@ func saveCampaignImage(fh *multipart.FileHeader, destDir, tenantID, ext string) 
 	if _, err := io.Copy(dst, src); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s/%s/%s", tenantID, campaignImageSubdir, name), nil
+	return fmt.Sprintf("%s/%s/%s", tenantID, engine.CampaignImageDir, name), nil
+}
+
+// campaignFormImages checks the images of a campaign form and answers the
+// request when they are refused. Only the tenant's own uploads can be added; a
+// value already stored (an image name from before uploads existed) may stay, and
+// is never read.
+func campaignFormImages(c *gin.Context, tenantID string, in, stored []string) (models.JSONStringSlice, bool) {
+	images := sanitizeCampaignImages(in)
+	if len(images) > maxCampaignImages {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "too_many_images"})
+		return nil, false
+	}
+	for _, image := range images {
+		if !engine.ValidCampaignImage(tenantID, image) && !slices.Contains(stored, image) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_images"})
+			return nil, false
+		}
+	}
+	return images, true
 }
 
 // removeCampaignImages deletes the uploaded files of a deleted campaign. A path
@@ -616,7 +624,7 @@ func removeCampaignImages(tenantID string, paths []string) {
 		}
 	}
 	for _, image := range paths {
-		if used[image] || !validCampaignOfferImage(tenantID, image) {
+		if used[image] || !engine.ValidCampaignImage(tenantID, image) {
 			continue
 		}
 		if err := os.Remove(filepath.Join(campaignOfferImageRoot, image)); err != nil && !errors.Is(err, os.ErrNotExist) {

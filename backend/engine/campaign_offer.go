@@ -455,7 +455,7 @@ func (b *campaignBroadcast) fireOffer(ctx context.Context, group models.CRMGroup
 
 func (b *campaignBroadcast) offerAttachments(ctx context.Context) []string {
 	if !b.offerImagesLoaded {
-		b.attachmentIDs = uploadCampaignImages(ctx, b.adapter, b.campaign.Images())
+		b.attachmentIDs = uploadCampaignImages(ctx, b.adapter, b.tenantID, b.campaign.Images())
 		b.offerImagesLoaded = true
 	}
 	return b.attachmentIDs
