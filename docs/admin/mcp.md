@@ -1,98 +1,104 @@
 # Kết nối MCP
 
-MCP (Model Context Protocol) cho phép Claude Web hoặc Claude Desktop truy vấn dữ liệu CQA trực tiếp. Bạn có thể hỏi Claude về cuộc chat, kết quả đánh giá, thống kê... mà không cần mở CQA.
+MCP (Model Context Protocol) cho phép một AI bên ngoài như Claude, ChatGPT hoặc Codex **đọc** dữ liệu trong app để trả lời bạn, ví dụ:
 
-## MCP là gì?
+- "Hôm nay có bao nhiêu cuộc chat, bao nhiêu vi phạm nghiêm trọng?"
+- "Tóm tắt các khiếu nại đang mở, cái nào quá hạn?"
+- "Khách nào nhắn về giao trễ trong tuần này?"
 
-MCP là giao thức kết nối AI với các hệ thống bên ngoài. Khi kết nối CQA với Claude qua MCP, bạn có thể:
+AI bên ngoài **chỉ đọc**. Nó không sửa, không gửi tin, không chạy công việc nào trong app.
 
-- "Hôm nay có bao nhiêu cuộc chat khiếu nại?"
-- "Tóm tắt vấn đề CSKH tuần này"
-- "Cuộc chat nào bị điểm thấp nhất hôm nay?"
-- "Nhân viên nào bị nhiều vi phạm nhất?"
+## Tạo kết nối
 
-Claude sẽ tự truy vấn CQA và trả lời.
+Vào menu **Kết nối MCP** → **Tạo kết nối mới** và chọn một trong hai loại. Cần quyền xem **Cài đặt hệ thống**. Mỗi người tự tạo kết nối của mình, không dùng chung. Ai đang dùng nhờ kết nối của đồng nghiệp cần tạo kết nối riêng.
 
-## Tạo kết nối MCP
+| Loại | Dùng cho | Cách hoạt động |
+|------|----------|----------------|
+| **Đăng nhập** | Claude (web, desktop, điện thoại), ChatGPT | Dán Client ID và Client Secret vào ứng dụng, rồi đăng nhập bằng tài khoản CQA |
+| **Mã truy cập** | Codex, Claude Code, Cursor | Dán mã vào cấu hình trên máy, dùng được 90 ngày. Khi tạo phải nhập lại mật khẩu CQA |
 
-Vào menu **MCP** ở sidebar, bấm **Tạo kết nối**.
-
-1. Nhập **Tên kết nối** (ví dụ "Claude Desktop", "Claude Web")
-2. Nhập **Redirect URIs** — URL callback mà ứng dụng MCP sẽ redirect về sau khi xác thực:
-   - Claude Web: `https://claude.ai/api/mcp/auth_callback`
-   - Claude Desktop: để trống (không cần)
-   - Có thể nhập nhiều URI, nhấn **Enter** để thêm từng URI
-3. Chọn **Phân quyền (Scopes)**:
-   - `read` — chỉ đọc dữ liệu
-   - `write` — đọc + kích hoạt job (mặc định chọn cả hai)
-4. Bấm **Tạo**
-5. Hệ thống trả về:
-   - **Client ID**: Mã định danh kết nối
-   - **Client Secret**: Khóa bí mật (**chỉ hiển thị 1 lần**, copy ngay!)
-
-::: danger Quan trọng
-**Client Secret chỉ hiển thị 1 lần** khi tạo. Nếu quên copy, bạn phải xóa kết nối và tạo lại.
+::: danger Chỉ hiện một lần
+Client Secret và mã truy cập chỉ hiện một lần khi tạo. Nếu quên sao chép, hãy thu hồi kết nối và tạo lại.
 :::
 
-::: warning Redirect URI bắt buộc với Claude Web
-Nếu không điền Redirect URI khi tạo, Claude Web sẽ báo lỗi `invalid_redirect_uri` khi kết nối. Phải xóa và tạo lại client với URI đúng.
-:::
+Địa chỉ máy chủ MCP hiện ở đầu trang, có dạng `https://cqa.yourdomain.com/mcp`.
 
-## Kết nối với Claude Desktop
+### Claude
 
-Mở file cấu hình Claude Desktop (`claude_desktop_config.json`):
+1. Tạo kết nối loại **Đăng nhập**, giữ nguyên các địa chỉ quay về đã điền sẵn.
+2. Trong Claude, vào **Settings → Connectors → Add custom connector**.
+3. Dán địa chỉ máy chủ MCP. Mở **Advanced settings**, dán Client ID và Client Secret.
+4. Bấm **Connect**, đăng nhập bằng tài khoản CQA đã tạo kết nối.
 
-- **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
-- **Windows**: `%APPDATA%\Claude\claude_desktop_config.json`
+### ChatGPT
 
-Thêm cấu hình MCP server:
+Bật **Developer mode**, thêm một kết nối MCP mới với địa chỉ máy chủ, chọn xác thực OAuth và dán Client ID, Client Secret. Nếu ChatGPT hiện một địa chỉ quay về khác với địa chỉ điền sẵn, tạo lại kết nối trong CQA với địa chỉ đó.
+
+### Claude Code
+
+```bash
+claude mcp add --transport http cqa https://cqa.yourdomain.com/mcp --header "Authorization: Bearer MÃ_TRUY_CẬP"
+```
+
+### Codex
+
+Thêm vào `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.cqa]
+url = "https://cqa.yourdomain.com/mcp"
+http_headers = { Authorization = "Bearer MÃ_TRUY_CẬP" }
+```
+
+### Cursor
+
+Thêm vào `~/.cursor/mcp.json`:
 
 ```json
 {
   "mcpServers": {
     "cqa": {
       "url": "https://cqa.yourdomain.com/mcp",
-      "headers": {
-        "Authorization": "Bearer YOUR_CLIENT_SECRET"
-      }
+      "headers": { "Authorization": "Bearer MÃ_TRUY_CẬP" }
     }
   }
 }
 ```
 
-Thay `cqa.yourdomain.com` bằng URL CQA và `YOUR_CLIENT_SECRET` bằng secret vừa copy.
+## AI bên ngoài đọc được gì
 
-Khởi động lại Claude Desktop. Bạn sẽ thấy icon CQA trong danh sách MCP tools.
+Mỗi lần AI gọi, app kiểm tra lại quyền hiện tại của người tạo kết nối trong công ty đó. Trước hết phải có quyền xem **Cài đặt hệ thống**, rồi đến quyền của từng phần:
 
-## Kết nối với Claude Web
+| Công cụ | Nội dung | Quyền cần thêm |
+|---------|----------|----------------|
+| `cqa_list_tenants` | Các công ty đọc được | |
+| `cqa_get_tenant` | Tên công ty, số kênh, số công việc | |
+| `cqa_list_channels` | Kênh chat, lần đồng bộ gần nhất | Kênh chat |
+| `cqa_list_conversations` | Danh sách cuộc hội thoại | Tin nhắn |
+| `cqa_get_messages` | Tin nhắn của một cuộc hội thoại | Tin nhắn |
+| `cqa_search_messages` | Tìm trong tin nhắn, tối đa 90 ngày gần nhất | Tin nhắn |
+| `cqa_get_stats` | Số hội thoại, tin nhắn, vi phạm, nhãn | Tin nhắn |
+| `cqa_list_jobs` | Công việc phân tích và lần chạy gần nhất | Công việc |
+| `cqa_get_job_results` | Đánh giá, vi phạm, nhãn của một lần chạy | Công việc và Tin nhắn |
+| `cqa_search_violations` | Vi phạm chất lượng | Công việc và Tin nhắn |
+| `cqa_get_notification_logs` | Thông báo đã gửi, thành công hay lỗi | Công việc hoặc Nhật ký |
+| `cqa_list_complaints` | Khiếu nại và số lượng theo trạng thái | Khiếu nại |
+| `cqa_list_internal_work` | Việc nội bộ đang mở: quản trị thấy tất cả, người khác chỉ thấy việc của mình, việc mình giao và việc của người mình quản lý | |
+| `cqa_get_ops_report` | Báo cáo vận hành ngày. Phần tóm tắt nội dung chat cần thêm quyền Tin nhắn | Báo cáo vận hành |
 
-Claude Web kết nối qua OAuth — cần cấu hình đúng **Redirect URI** khi tạo client.
+Owner và Admin luôn có đủ các quyền này.
 
-**Bước 1:** Tạo MCP client trên CQA với Redirect URI:
-```
-https://claude.ai/api/mcp/auth_callback
-```
+## Những gì luôn ở trong app
 
-**Bước 2:** Vào [claude.ai](https://claude.ai), bấm icon kết nối > **Add custom integration**
+- Khóa API, mật khẩu, cấu hình kênh, cấu hình và lời nhắc của bot, nơi nhận thông báo, mã Zalo và Facebook của khách.
+- Mật khẩu, mã OTP và khóa API mà khách hoặc nhân viên lỡ gửi trong chat: app che một số dạng thường gặp như `mật khẩu: ...` hoặc `OTP 123456`, nhưng không bắt được mọi cách viết.
+- Mọi thao tác ghi: gửi tin, giao việc, xử lý khiếu nại, tạo đơn, chạy công việc, chiến dịch.
+- Dữ liệu ERP trực tiếp (đơn hàng, tồn kho, giá, công nợ), kho tài liệu và trí nhớ của bot.
 
-**Bước 3:** Nhập URL MCP server:
-```
-https://cqa.yourdomain.com/mcp
-```
+## An toàn
 
-**Bước 4:** Claude Web sẽ redirect sang CQA để xác thực. Đăng nhập bằng tài khoản CQA của bạn.
-
-**Bước 5:** Sau khi xác thực thành công, Claude Web hiển thị trạng thái **Connected**.
-
-## Các công cụ MCP có sẵn
-
-| Tool | Mô tả |
-|------|-------|
-| **conversations** | Lấy danh sách cuộc hội thoại gần đây |
-| **transcripts** | Đọc nội dung tin nhắn của 1 cuộc chat |
-| **evaluations** | Xem kết quả đánh giá QC |
-| **statistics** | Thống kê tổng quan (số chat, tỉ lệ đạt, chi phí...) |
-
-## Thu hồi kết nối
-
-Bấm **Thu hồi** bên cạnh kết nối trong danh sách. Sau khi thu hồi, Claude không thể truy cập CQA qua kết nối đó nữa.
+- Nội dung AI đọc được gửi tới nhà cung cấp AI đó, gồm cả tên khách và tin nhắn. Chỉ kết nối ứng dụng công ty cho phép dùng.
+- Tin nhắn do khách viết có thể chứa câu lệnh nhằm lừa AI. App đã nhắc AI coi đó là dữ liệu, nhưng hãy cẩn thận khi cùng một cuộc trò chuyện còn nối với công cụ gửi mail hoặc sửa file.
+- Bấm **Thu hồi** để cắt kết nối ngay. Đổi hoặc đặt lại mật khẩu cũng cắt mọi kết nối AI bên ngoài của người đó: kết nối đăng nhập phải đăng nhập lại, mã truy cập phải tạo lại.
+- Kết nối đăng nhập không dùng trong 30 ngày phải đăng nhập lại.
+- Tạo, đăng nhập và thu hồi kết nối được ghi vào **Nhật ký hoạt động**.

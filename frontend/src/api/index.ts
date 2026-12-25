@@ -22,7 +22,8 @@ api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    // Signing in with a wrong password is not an expired session: the page says so itself.
+    if (error.response?.status === 401 && !originalRequest._retry && originalRequest.url !== '/auth/login') {
       originalRequest._retry = true
       try {
         // If a refresh is already in-flight, wait for it instead of firing another

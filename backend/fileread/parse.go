@@ -442,30 +442,16 @@ var notDecimal = regexp.MustCompile(`(?m)(^|\D),|,(\D|$)`)
 // column stays in it; cut says that it is only the beginning. pdftotext
 // (poppler-utils) runs under the limits of this child.
 func pdfText(data []byte) (text string, cut bool, err error) {
-	cmd := exec.CommandContext(context.Background(), "pdftotext", "-layout", "-q", "-l", strconv.Itoa(maxPDFPages+1), "-enc", "UTF-8", "-", "-")
-	cmd.Stdin = bytes.NewReader(data)
-	stdout := sandbox.Buffer{Max: maxPDFText}
-	cmd.Stdout = &stdout
-	if err := cmd.Run(); err != nil {
-		var exit *exec.ExitError
-		switch {
-		case errors.Is(err, exec.ErrNotFound):
-			return "", false, ErrNoPDF
-		case !errors.As(err, &exit):
-			return "", false, err
-		case !exit.Exited():
-			return "", false, ErrHeavy
-		case bytes.Contains(data, []byte("/Encrypt")):
-			return "", false, ErrLocked
-		}
-		return "", false, ErrBroken
+	out, err := poppler(context.Background(), data, maxPDFText, "pdftotext", "-layout", "-q", "-l", strconv.Itoa(maxPDFPages+1), "-enc", "UTF-8", "-", "-")
+	if err != nil {
+		return "", false, err
 	}
-	text = strings.ToValidUTF8(stdout.String(), "")
+	text = strings.ToValidUTF8(string(out), "")
 	if strings.TrimSpace(text) == "" {
 		return "", false, ErrNoText
 	}
 	pages := strings.Split(strings.TrimSuffix(text, "\f"), "\f")
-	cut = stdout.Len() == maxPDFText || len(pages) > maxPDFPages
+	cut = len(out) == maxPDFText || len(pages) > maxPDFPages
 	var b strings.Builder
 	for i, page := range pages[:min(len(pages), maxPDFPages)] {
 		if strings.TrimSpace(page) == "" {
@@ -475,4 +461,30 @@ func pdfText(data []byte) (text string, cut bool, err error) {
 		fmt.Fprintf(&b, "[trang %d]\n%s\n", i+1, page)
 	}
 	return b.String(), cut, nil
+}
+
+// poppler has a program of poppler-utils read a PDF, for the first most bytes
+// of its answer.
+func poppler(ctx context.Context, data []byte, most int, program string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, program, args...)
+	cmd.Stdin = bytes.NewReader(data)
+	stdout := sandbox.Buffer{Max: most}
+	cmd.Stdout = &stdout
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		switch {
+		case errors.Is(err, exec.ErrNotFound):
+			return nil, ErrNoPDF
+		case ctx.Err() != nil:
+			return nil, ErrHeavy
+		case !errors.As(err, &exit):
+			return nil, err
+		case !exit.Exited():
+			return nil, ErrHeavy
+		case bytes.Contains(data, []byte("/Encrypt")):
+			return nil, ErrLocked
+		}
+		return nil, ErrBroken
+	}
+	return stdout.Bytes(), nil
 }

@@ -20,13 +20,17 @@ export interface Look {
   page: string
   /** Hold still: the person asked their device for less motion. */
   still: boolean
+  /** Look away and close the eyes: a password is being typed. */
+  shy?: boolean
 }
 
 /** World units from the bottom to the top of the picture. */
 const VIEW = 2.95
 const FOV = 24
+/** World units kept in view across a scene that stands alone. */
+const ROOM = 6.4
 const MOTES = 20
-/** Nothing flies left of here: small dots behind Vietnamese words read as accents. */
+/** Beside a title nothing flies left of here: small dots behind Vietnamese words read as accents. */
 const WORDS = -3.5
 
 const UP = new Vector3(0, 1, 0)
@@ -97,6 +101,7 @@ export class Stage {
   private play: Play | null = null
   private look: Look = { dark: false, page: '#f5f5f5', still: false }
   private night = 0
+  private shy = 0
   private time = 0
   private age = 0
   private last = 0
@@ -104,6 +109,8 @@ export class Stage {
   private onScreen = true
   /** The right edge of the picture, in the scene. */
   private right = 4
+  /** Where things that fly begin, on the left. */
+  private left = WORDS
   /** False while a scene is being prepared: drawing it then would freeze the page. */
   private ready = false
   private slow = 0
@@ -231,6 +238,8 @@ export class Stage {
 
   private clear() {
     if (!this.play) return
+    // What was too much for a large picture says little about the small ones after it.
+    if (this.play.box.alone) this.saving = 0
     this.scene.remove(this.play.box.root, this.play.motes)
     this.play.box.dispose()
     this.play.motes.geometry.dispose()
@@ -342,15 +351,17 @@ export class Stage {
     if (!w || !h) return
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2) * (this.saving ? 0.6 : 1))
     this.renderer.setSize(w, h, false)
+    const alone = this.play?.box.alone
     // On a phone the scene steps back, to leave room for the title.
-    this.camera.zoom = clamp(w / 470, 0.62, 1)
+    this.camera.zoom = alone ? Math.min(0.86, (w * VIEW) / (h * ROOM)) : clamp(w / 470, 0.62, 1)
     const unit = (h / VIEW) * this.camera.zoom
     // The scene stands on the right; the words have the left.
-    const middle = w - Math.min(3.35 * unit, w * 0.32)
+    const middle = alone ? w / 2 : w - Math.min(3.35 * unit, w * 0.32)
     this.camera.aspect = w / h
     this.camera.setViewOffset(w, h, w / 2 - middle, 0, w, h)
     this.camera.updateProjectionMatrix()
     this.right = (w - middle) / unit
+    this.left = alone ? -this.right : WORDS
     // A new size empties the canvas: fill it again before the browser paints.
     if (this.still) this.draw()
     else if (this.ready) this.renderer.render(this.scene, this.camera)
@@ -398,6 +409,7 @@ export class Stage {
     this.age = 9
     // Movement may have stopped halfway: end the hop and the change of light.
     this.night = this.look.dark ? 1 : 0
+    this.shy = this.look.shy ? 1 : 0
     this.touched = null
     this.play.box.goal?.rest()
     for (const thing of this.play.things) {
@@ -405,7 +417,10 @@ export class Stage {
       thing.pull.set(0, 0)
       thing.pace.set(0, 0)
     }
-    for (const actor of this.play.box.actors) actor.tick(this.time, 1)
+    for (const actor of this.play.box.actors) {
+      actor.neck.rotation.set(0, 0, 0)
+      actor.tick(this.time, 1)
+    }
     this.step(0)
     this.renderer.render(this.scene, this.camera)
   }
@@ -423,6 +438,7 @@ export class Stage {
     const t = this.time
     const target = this.look.dark ? 1 : 0
     this.night = Math.abs(this.night - target) < 0.004 ? target : damp(this.night, target, 3.2, dt)
+    this.shy = damp(this.shy, this.look.shy ? 1 : 0, 9, dt)
     this.light(this.night)
     box.setNight(this.night)
 
@@ -443,11 +459,12 @@ export class Stage {
     this.answer(play, dt)
     const aim = near ? this.pointed() : null
     for (const actor of box.actors) {
+      actor.shut = this.shy
       actor.tick(t, dt)
       const head = actor.root.getWorldPosition(this.spare)
       const facing = actor.root.rotation.y + (actor.root.parent?.rotation.y ?? 0)
-      const yaw = aim ? clamp(Math.atan2(aim.x - head.x, 2.2) - facing, -0.8, 0.8) : 0
-      const pitch = aim ? clamp(-Math.atan2(aim.y - head.y - actor.tall * 0.7, 2.4), -0.35, 0.3) : 0
+      const yaw = this.look.shy ? -0.5 : aim ? clamp(Math.atan2(aim.x - head.x, 2.2) - facing, -0.8, 0.8) : 0
+      const pitch = this.look.shy ? 0.16 : aim ? clamp(-Math.atan2(aim.y - head.y - actor.tall * 0.7, 2.4), -0.35, 0.3) : 0
       actor.neck.rotation.y = damp(actor.neck.rotation.y, yaw, 6, dt)
       actor.neck.rotation.x = damp(actor.neck.rotation.x, pitch, 6, dt)
     }
@@ -489,11 +506,11 @@ export class Stage {
     const bits = motes.userData.bits as { x: number; y: number; z: number; pace: number; shift: number }[]
     for (const [i, bit] of bits.entries()) {
       const run = (t * bit.pace * 0.045 + bit.y) % 1
-      const x = WORDS + (this.right + 0.4 - WORDS) * bit.x + Math.sin(t * 0.5 * bit.pace + bit.shift) * 0.22
+      const x = this.left + (this.right + 0.4 - this.left) * bit.x + Math.sin(t * 0.5 * bit.pace + bit.shift) * 0.22
       const y = fall ? 2.7 - run * 2.75 : run * 2.7
       dummy.position.set(x, y, bit.z)
       dummy.rotation.set(t * bit.pace + bit.shift, t * 0.7 * bit.pace, bit.shift)
-      dummy.scale.setScalar(Math.max(0.001, Math.sin(run * Math.PI) ** 0.6) * clamp(this.age / 1.5) * ease((x - WORDS) / 0.8))
+      dummy.scale.setScalar(Math.max(0.001, Math.sin(run * Math.PI) ** 0.6) * clamp(this.age / 1.5) * ease((x - this.left) / 0.8))
       dummy.updateMatrix()
       motes.setMatrixAt(i, dummy.matrix)
     }
@@ -507,7 +524,7 @@ export class Stage {
     const spots = stars.userData.spots as { x: number; y: number; size: number; pace: number; shift: number }[]
     dummy.rotation.set(0, 0, 0)
     for (const [i, s] of spots.entries()) {
-      dummy.position.set((WORDS + (this.right - WORDS) * s.x) * 1.35, s.y, -3.4)
+      dummy.position.set((this.left + (this.right - this.left) * s.x) * 1.35, s.y, -3.4)
       dummy.scale.setScalar(Math.max(0.001, s.size * this.night * (0.65 + 0.35 * Math.sin(t * s.pace + s.shift))))
       dummy.updateMatrix()
       stars.setMatrixAt(i, dummy.matrix)

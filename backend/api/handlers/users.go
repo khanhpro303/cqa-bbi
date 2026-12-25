@@ -457,8 +457,12 @@ func ResetUserPassword(c *gin.Context) {
 			return result.Error
 		}
 		// Whoever held the old password could have linked a Google account of
-		// their own with it, and would still sign in with that.
-		return tx.Where("user_id = ?", userID).Delete(&models.GoogleIdentity{}).Error
+		// their own with it, and would still sign in with that. The same goes
+		// for an outside AI app.
+		if err := tx.Where("user_id = ?", userID).Delete(&models.GoogleIdentity{}).Error; err != nil {
+			return err
+		}
+		return db.RevokeMCPAccess(tx, userID)
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "password_reset_failed"})

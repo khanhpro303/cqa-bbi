@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"golang.org/x/crypto/bcrypt"
 )
 
 func TestAgentPermissions(t *testing.T) {
@@ -119,9 +121,11 @@ func TestResetUserPasswordHierarchyMySQL(t *testing.T) {
 	if code := reset("admin", users["owner"]); code != http.StatusForbidden {
 		t.Fatalf("admin resetting owner = %d, want 403", code)
 	}
-	// A Google account linked with the old password must not outlive it.
+	// A Google account or outside AI app linked with the old password must not
+	// outlive it.
 	for _, role := range []string{"owner", "member"} {
 		db.DB.Create(&models.GoogleIdentity{UserID: users[role], Subject: users[role], Email: role + "@gmail.com"})
+		connectOutsideApp(t, users[role])
 	}
 	if code := reset("admin", users["member"]); code != http.StatusOK {
 		t.Fatalf("admin resetting member = %d, want 200", code)
@@ -133,8 +137,64 @@ func TestResetUserPasswordHierarchyMySQL(t *testing.T) {
 	if len(linked) != 1 || linked[0] != users["owner"] {
 		t.Fatalf("Google links after the reset = %v, want only the owner's", linked)
 	}
+	if outsideApps(t, users["owner"]) != 2 || outsideApps(t, users["member"]) != 0 {
+		t.Fatal("the reset must sign the member, and nobody else, out of outside AI apps")
+	}
 	if code := reset("owner", users["admin"]); code != http.StatusOK {
 		t.Fatalf("owner resetting admin = %d, want 200", code)
+	}
+}
+
+// connectOutsideApp gives the person an MCP token and a sign-in under way.
+func connectOutsideApp(t *testing.T, userID string) {
+	t.Helper()
+	later := time.Now().Add(time.Hour)
+	for _, row := range []any{
+		&models.OAuthToken{ID: pkg.NewUUID(), ClientID: userID, UserID: userID, AccessTokenHash: userID, Scopes: "[]", ExpiresAt: later},
+		&models.OAuthAuthorizationCode{ID: pkg.NewUUID(), Code: userID, ClientID: userID, UserID: userID, Scopes: "[]", ExpiresAt: later},
+	} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func outsideApps(t *testing.T, userID string) int64 {
+	t.Helper()
+	var tokens, codes int64
+	err := errors.Join(db.DB.Model(&models.OAuthToken{}).Where("user_id = ?", userID).Count(&tokens).Error,
+		db.DB.Model(&models.OAuthAuthorizationCode{}).Where("user_id = ?", userID).Count(&codes).Error)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tokens + codes
+}
+
+func TestPasswordChangeEndsOutsideAppsMySQL(t *testing.T) {
+	connectAgentsConsoleMySQL(t)
+	for name, change := range map[string]gin.HandlerFunc{"settings": ChangePassword, "profile": ChangeProfilePassword} {
+		hash, _ := bcrypt.GenerateFromPassword([]byte("Fixture-Pass-1"), bcrypt.MinCost)
+		user := models.User{ID: pkg.NewUUID(), PasswordHash: string(hash)}
+		user.Email = user.ID + "@example.test"
+		if err := db.DB.Create(&user).Error; err != nil {
+			t.Fatal(err)
+		}
+		connectOutsideApp(t, user.ID)
+		send := func(current string) int {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodPut, "/", bytes.NewBufferString(`{"current_password":"`+current+`","new_password":"Fixture-Pass-2"}`))
+			c.Request.Header.Set("Content-Type", "application/json")
+			c.Set("user_id", user.ID)
+			change(c)
+			return w.Code
+		}
+		if code := send("wrong"); code != http.StatusBadRequest || outsideApps(t, user.ID) != 2 {
+			t.Errorf("%s: a refused change = %d must leave the apps alone", name, code)
+		}
+		if code := send("Fixture-Pass-1"); code != http.StatusOK || outsideApps(t, user.ID) != 0 {
+			t.Errorf("%s: change = %d, outside apps left = %d", name, code, outsideApps(t, user.ID))
+		}
 	}
 }
 

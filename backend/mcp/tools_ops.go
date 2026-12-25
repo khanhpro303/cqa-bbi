@@ -1,0 +1,218 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/customercases"
+	"github.com/vietbui/chat-quality-agent/customercode"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/opsreport"
+	"gorm.io/gorm"
+)
+
+// listComplaints reads the queue of handlers.ListCustomerCases, without the
+// chat evidence, pictures and Zalo ids that page also loads.
+func listComplaints(ctx context.Context, by caller, args arguments) (any, error) {
+	since, err := args.since()
+	if err != nil {
+		return nil, err
+	}
+	status, err := args.oneOf("status", "active", customercases.StatusOpen, customercases.StatusInProgress,
+		customercases.StatusResolved, customercases.StatusCancelled, "all")
+	if err != nil {
+		return nil, err
+	}
+	severity, err := args.oneOf("severity", "", "high", "medium", "low")
+	if err != nil {
+		return nil, err
+	}
+	page, limit := args.number("page", 1, 1000), args.number("limit", 20, 100)
+	matching := func() *gorm.DB {
+		query := db.DB.WithContext(ctx).Model(&models.CustomerCase{}).
+			Where("tenant_id = ? AND case_kind = ?", by.TenantID, customercases.CaseKindComplaint)
+		if severity != "" {
+			query = query.Where("severity = ?", severity)
+		}
+		if text := args.text("query"); text != "" {
+			like := containing(text)
+			query = query.Where("(title LIKE ? ESCAPE '!' OR customer_name LIKE ? ESCAPE '!' OR customer_code LIKE ? ESCAPE '!')", like, like, like)
+		}
+		if !since.IsZero() {
+			query = query.Where("created_at >= ?", since)
+		}
+		return query
+	}
+
+	var counts []struct {
+		Status string
+		N      int64
+	}
+	if err := matching().Select("status, COUNT(*) AS n").Group("status").Scan(&counts).Error; err != nil {
+		return nil, err
+	}
+	byStatus := gin.H{}
+	for _, row := range counts {
+		byStatus[row.Status] = row.N
+	}
+
+	query, order := matching(), "updated_at DESC, id"
+	switch status {
+	case "active":
+		query = query.Where("status IN ?", []string{customercases.StatusOpen, customercases.StatusInProgress})
+		order = "FIELD(severity, 'high', 'medium', 'low'), created_at, id"
+	case "all":
+	default:
+		query = query.Where("status = ?", status)
+	}
+	rows := []struct {
+		ID             string     `json:"id"`
+		ReceiptCode    *string    `json:"receipt_code,omitempty"`
+		Status         string     `json:"status"`
+		Type           string     `json:"type"`
+		Severity       string     `json:"severity"`
+		Title          string     `json:"title"`
+		Detail         string     `json:"detail"`
+		CustomerName   string     `json:"customer_name"`
+		CustomerCode   string     `json:"customer_code"`
+		AssigneeName   string     `json:"assignee_name"`
+		Resolution     string     `json:"resolution,omitempty"`
+		FollowupCount  int        `json:"followup_count"`
+		CreatedAt      time.Time  `json:"created_at"`
+		ComplaintDueAt *time.Time `json:"due_at,omitempty"`
+		ResolvedAt     *time.Time `json:"resolved_at,omitempty"`
+	}{}
+	if err := query.Select(`id, receipt_code, status, type, severity, title, detail, customer_name, customer_code, assignee_name,
+		resolution, followup_count, created_at, complaint_due_at, resolved_at`).
+		Order(order).Offset((page - 1) * limit).Limit(limit + 1).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	rows, more := firstPage(rows, limit)
+	for i := range rows {
+		rows[i].Title = quote(rows[i].Title, 255)
+		rows[i].Detail, rows[i].Resolution = quote(rows[i].Detail, 1500), quote(rows[i].Resolution, 1000)
+		inVN(&rows[i].CreatedAt, rows[i].ComplaintDueAt, rows[i].ResolvedAt)
+	}
+	return gin.H{"counts": byStatus, "complaints": rows, "page": page, "has_more": more}, nil
+}
+
+// boardSize is how many cards casework.ListManagedWork reads.
+const boardSize = 500
+
+// listInternalWork reads the board of handlers.ListManagedInternalWork, which
+// limits the cards to the person's.
+func listInternalWork(ctx context.Context, by caller, args arguments) (any, error) {
+	items, err := casework.ListManagedWork(ctx, casework.ManagedWorkScope{TenantID: by.TenantID, UserID: by.UserID})
+	if err != nil {
+		return nil, err
+	}
+	page, limit := args.number("page", 1, 1000), args.number("limit", 20, 100)
+	text, assignee := customercode.Fold(args.text("query")), customercode.Fold(args.text("assignee"))
+	type work struct {
+		ID           string     `json:"id"`
+		Ref          string     `json:"ref"`
+		Status       string     `json:"status"`
+		Title        string     `json:"title"`
+		Detail       string     `json:"detail"`
+		AssigneeName string     `json:"assignee_name"`
+		DueAt        *time.Time `json:"due_at"`
+		ETA          *time.Time `json:"eta,omitempty"`
+		Overdue      bool       `json:"overdue"`
+		CreatedAt    time.Time  `json:"created_at"`
+		UpdatedAt    time.Time  `json:"updated_at"`
+	}
+	matching, now := []work{}, time.Now()
+	for _, item := range items {
+		overdue := item.DueAt != nil && item.DueAt.Before(now)
+		if (item.Status != "open" && item.Status != "in_progress") || (args.flag("overdue_only") && !overdue) ||
+			!strings.Contains(customercode.Fold(item.AssigneeName), assignee) || !strings.Contains(customercode.Fold(item.Title+" "+item.Detail), text) {
+			continue
+		}
+		row := work{item.ID, item.DisplayRef(), item.Status, quote(item.Title, 255), quote(item.Detail, 1000), item.AssigneeName,
+			item.DueAt, item.ETA, overdue, item.CreatedAt, item.UpdatedAt}
+		inVN(row.DueAt, row.ETA, &row.CreatedAt, &row.UpdatedAt)
+		matching = append(matching, row)
+	}
+	total, start := len(matching), min((page-1)*limit, len(matching))
+	rows, more := firstPage(matching[start:], limit)
+	return gin.H{"total": total, "work": rows, "page": page, "has_more": more, "incomplete": len(items) == boardSize}, nil
+}
+
+func getOpsReport(ctx context.Context, by caller, args arguments) (any, error) {
+	conn := db.DB.WithContext(ctx)
+	dates := []string{}
+	if err := conn.Model(&models.OpsReport{}).Where("tenant_id = ?", by.TenantID).
+		Distinct("report_date").Order("report_date DESC").Limit(31).Pluck("report_date", &dates).Error; err != nil {
+		return nil, err
+	}
+	if len(dates) == 0 {
+		return nil, refusal("this company has no operations report yet")
+	}
+	date := args.text("date")
+	if date == "" {
+		date = dates[0]
+	}
+	// A day can have several: made again since, or Zalo and Messenger apart.
+	// Each part comes from the newest report that has it.
+	var stored []string
+	if err := conn.Model(&models.OpsReport{}).Where("tenant_id = ? AND report_date = ?", by.TenantID, date).
+		Order("created_at DESC").Limit(10).Pluck("data", &stored).Error; err != nil {
+		return nil, err
+	}
+	if len(stored) == 0 {
+		return nil, refusal("no report for that day, the latest is " + dates[0])
+	}
+	readsChats := by.can("messages:r")
+	out := gin.H{"date": date, "available_dates": dates}
+	for _, data := range stored {
+		var report opsreport.Report
+		if err := json.Unmarshal([]byte(data), &report); err != nil {
+			return nil, err
+		}
+		incomplete := len(report.Warnings) > 0 // the warnings quote raw provider errors
+		if out["zalo"] == nil && report.Zalo.Included {
+			out["zalo"] = zaloReport(report, readsChats, incomplete)
+		}
+		if out["messenger"] == nil && report.Messenger.Included {
+			pages := report.Messenger.Pages
+			for i := range pages {
+				pages[i].Samples = nil // customers' chats in short
+			}
+			messenger := gin.H{"generated_at": report.GeneratedAt, "incomplete": incomplete, "pages": pages}
+			if readsChats { // written from those chats
+				messenger["note"] = report.Messenger.Note
+			}
+			out["messenger"] = messenger
+		}
+	}
+	return out, nil
+}
+
+func zaloReport(report opsreport.Report, readsChats, incomplete bool) gin.H {
+	zalo := gin.H{"generated_at": report.GeneratedAt, "incomplete": incomplete, "totals": report.Zalo.Totals}
+	if !readsChats {
+		return zalo
+	}
+	type chat struct {
+		ConversationID string   `json:"conversation_id"`
+		Name           string   `json:"name"`
+		ChannelName    string   `json:"channel_name"`
+		Summary        string   `json:"summary"`
+		OpenIssues     []string `json:"open_issues"`
+		ResolvedIssues []string `json:"resolved_issues"`
+		Complaints     []string `json:"complaints"`
+	}
+	chats := []chat{}
+	// The report puts the chats that need attention first.
+	for _, one := range report.Zalo.Chats[:min(20, len(report.Zalo.Chats))] {
+		chats = append(chats, chat{one.ConversationID, one.Name, one.ChannelName, quote(one.Summary, 1000),
+			one.OpenIssues, one.ResolvedIssues, one.ChatComplaints})
+	}
+	zalo["overview"], zalo["chats"], zalo["chats_total"] = report.Zalo.Overview, chats, len(report.Zalo.Chats)
+	return zalo
+}

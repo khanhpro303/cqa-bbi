@@ -77,3 +77,15 @@ type AgentTaskFile struct {
 	UploadedBy  string    `gorm:"type:varchar(36);not null;default:''"`
 	CreatedAt   time.Time `gorm:"type:datetime(3);not null"`
 }
+
+// AgentTaskFileReading is what a model that sees read on a page of a file, kept
+// so that the page is paid for once. It goes with the file's task.
+type AgentTaskFileReading struct {
+	FileID    string    `gorm:"type:varchar(36);primaryKey"`
+	Page      int       `gorm:"primaryKey;autoIncrement:false"`
+	TenantID  string    `gorm:"type:varchar(36);not null;index:idx_agent_task_file_reading,priority:1"`
+	TaskID    string    `gorm:"type:varchar(36);not null;index:idx_agent_task_file_reading,priority:2"`
+	Text      string    `gorm:"type:mediumtext;not null"`
+	Cut       bool      `gorm:"not null"`
+	CreatedAt time.Time `gorm:"type:datetime(3);not null"`
+}

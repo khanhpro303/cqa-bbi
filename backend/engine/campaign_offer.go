@@ -315,13 +315,20 @@ func nextOfferDelivery(rows []models.CampaignOfferDelivery, group models.CRMGrou
 	return step, step <= maxReminders
 }
 
+// Variables for tests: the audience and the writer read the ERP cache and the
+// tenant's AI provider.
+var (
+	loadCampaignOfferAudience = campaignOfferAudience
+	openCampaignOfferWriter   = newCampaignOfferWriter
+)
+
 func (b *campaignBroadcast) fireOffer(ctx context.Context, group models.CRMGroup, seg models.CampaignSegment, run *models.CampaignRun) {
 	if (group.ChannelID != "" && group.ChannelID != b.channel.ID) || (b.personalChannel() && group.ChannelID != b.channel.ID) {
 		run.Status, run.FailCount, run.ErrorMessage = "error", 1, "offer_group_unavailable"
 		return
 	}
 	offer := *b.campaign.Offer
-	product, customers, err := campaignOfferAudience(ctx, b.cfg, group, offer)
+	product, customers, err := loadCampaignOfferAudience(ctx, b.cfg, group, offer)
 	if err != nil {
 		run.Status, run.FailCount, run.ErrorMessage = "error", 1, "offer_audience_failed"
 		return
@@ -350,6 +357,10 @@ func (b *campaignBroadcast) fireOffer(ctx context.Context, group models.CRMGroup
 			run.ErrorMessage = "offer_send_interrupted"
 			break
 		}
+		if campaignDeleted(b.campaign.ID) {
+			run.ErrorMessage = errOfferDestinationChanged.Error()
+			break
+		}
 		if !customer.Eligible {
 			continue
 		}
@@ -365,7 +376,7 @@ func (b *campaignBroadcast) fireOffer(ctx context.Context, group models.CRMGroup
 			continue
 		}
 		if writer == nil {
-			writer, err = newCampaignOfferWriter(ctx, b.cfg, group, b.channel.ID, offer, product)
+			writer, err = openCampaignOfferWriter(ctx, b.cfg, group, b.channel.ID, offer, product)
 			if err != nil {
 				run.Status, run.FailCount, run.ErrorMessage = "error", 1, err.Error()
 				return
@@ -377,11 +388,14 @@ func (b *campaignBroadcast) fireOffer(ctx context.Context, group models.CRMGroup
 			run.ErrorMessage = err.Error()
 			continue
 		}
-		if b.guard(ctx, ActionCampaignOffer, group, []string{customer.Code}, content) {
+		err = b.guard(ctx, ActionCampaignOffer, group, []string{customer.Code}, content)
+		if errors.Is(err, errSendHeld) {
 			continue // no delivery recorded: the next run asks again
 		}
 		var delivered bool
-		if b.personalChannel() {
+		if err != nil {
+			// Deleted: stop below.
+		} else if b.personalChannel() {
 			notice := CampaignOfferNotice{
 				TenantID: b.tenantID, ChannelID: b.channel.ID, GroupID: group.ID, ZaloGroupID: group.ZaloGroupID,
 				CustomerCode: customer.Code, Text: content, At: time.Now(),
@@ -420,7 +434,7 @@ func (b *campaignBroadcast) fireOffer(ctx context.Context, group models.CRMGroup
 			run.ErrorMessage = err.Error()
 		}
 	}
-	if initialSent && !b.personalChannel() {
+	if initialSent && !b.personalChannel() && !campaignDeleted(b.campaign.ID) {
 		attachments := b.offerAttachments(ctx)
 		if err := b.sendToGroup(ctx, group.ZaloGroupID, "", attachments); err != nil || len(attachments) != len(b.campaign.Images()) {
 			run.FailCount++
@@ -441,7 +455,7 @@ func (b *campaignBroadcast) fireOffer(ctx context.Context, group models.CRMGroup
 
 func (b *campaignBroadcast) offerAttachments(ctx context.Context) []string {
 	if !b.offerImagesLoaded {
-		b.attachmentIDs = uploadCampaignImages(ctx, b.adapter, b.campaign.Images())
+		b.attachmentIDs = uploadCampaignImages(ctx, b.adapter, b.tenantID, b.campaign.Images())
 		b.offerImagesLoaded = true
 	}
 	return b.attachmentIDs
@@ -482,7 +496,10 @@ func (b *campaignBroadcast) sendOffer(ctx context.Context, group models.CRMGroup
 func (b *campaignBroadcast) claimOfferDelivery(ctx context.Context, group models.CRMGroup, sku, code string, step int) (*models.CampaignOfferDelivery, error) {
 	claim := &models.CampaignOfferDelivery{ID: uuid.New().String(), TenantID: b.tenantID, CampaignID: b.campaign.ID,
 		SKU: sku, CustomerCode: code, Step: step, GroupID: group.ID, ZaloGroupID: group.ZaloGroupID}
-	if err := db.DB.WithContext(ctx).Create(claim).Error; err != nil {
+	if err := createCampaignRow(db.DB.WithContext(ctx), claim.CampaignID, claim); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, errOfferDestinationChanged
+		}
 		var duplicate *mysql.MySQLError
 		if errors.Is(err, gorm.ErrDuplicatedKey) || (errors.As(err, &duplicate) && duplicate.Number == 1062) {
 			return nil, nil

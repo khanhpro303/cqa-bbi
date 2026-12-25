@@ -37,7 +37,7 @@ type noticeChat struct {
 func newNoticeChat(t *testing.T, channel models.Channel) noticeChat {
 	t.Helper()
 	f := noticeChat{assistantChat: newAssistantChat(t, channel), sent: new([]sentNotice), send: new(error)}
-	if err := f.db.AutoMigrate(&models.AIAgent{}, &models.AIAgentRevision{}, &models.AgentTask{}, &models.AgentTaskEvent{}, &models.AgentTaskFile{},
+	if err := f.db.AutoMigrate(&models.AIAgent{}, &models.AIAgentRevision{}, &models.AgentTask{}, &models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.AgentTaskFileReading{},
 		&models.AgentTaskChat{}, &models.AgentTaskNotice{}, &models.OrderAction{}, &models.SalesMissionQuestion{}); err != nil {
 		t.Fatal(err)
 	}

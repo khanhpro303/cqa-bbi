@@ -67,6 +67,7 @@ const actionOptions = computed(() => [
   { title: t('log_job_delete'), value: 'job.delete' },
   { title: t('nav_notification_logs'), value: 'notification' },
   { title: t('nav_settings'), value: 'settings' },
+  { title: t('nav_mcp'), value: 'mcp.' },
 ])
 
 function actionTitle(action: string) {

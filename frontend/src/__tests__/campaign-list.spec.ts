@@ -377,10 +377,35 @@ describe('CampaignList table UI/UX', () => {
       const confirm = wrapper.findAll('button').find(btn => btn.text() === viMessages.delete)!
       confirm.trigger('click')
       confirm.trigger('click')
+      await wrapper.vm.$nextTick()
+      const dialog = confirm.element.closest('[max-width="420"]')!
+      expect(dialog.getAttribute('persistent')).toBe('true')
       await flushPromises()
+      expect(dialog.getAttribute('persistent')).toBe('false')
       expect(campaignsApiMock.deleteCampaign).toHaveBeenCalledTimes(1)
       expect(wrapper.findAll('tr.campaign-row')).toHaveLength(rows)
       expect(wrapper.emitted('notify')).toEqual([notice])
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('deletes a campaign that is still being sent', async () => {
+    const wrapper = await mountCampaignList([{ ...sampleCampaigns[0]!, followUp: undefined }])
+    try {
+      campaignsApiMock.deleteCampaign.mockClear()
+      campaignsApiMock.deleteCampaign.mockResolvedValueOnce(undefined)
+      campaignsApiMock.sendNow.mockReturnValueOnce(new Promise(() => {}))
+      await wrapper.get('button[data-icon="mdi-send"]').trigger('click')
+      expect(campaignsApiMock.sendNow).toHaveBeenCalled()
+      campaignsApiMock.listCampaigns.mockResolvedValueOnce([])
+      await wrapper.get('button[data-icon="mdi-delete"]').trigger('click')
+      const confirm = wrapper.findAllComponents(VBtnStub).find(btn => btn.text() === viMessages.delete)!
+      expect(confirm.props('loading')).toBe(false)
+      await confirm.trigger('click')
+      await flushPromises()
+      expect(campaignsApiMock.deleteCampaign).toHaveBeenCalledTimes(1)
+      expect(wrapper.findAll('tr.campaign-row')).toHaveLength(0)
     } finally {
       wrapper.unmount()
     }

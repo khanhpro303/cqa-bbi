@@ -119,6 +119,7 @@ func AutoMigrate() error {
 		&models.AgentTask{},
 		&models.AgentTaskEvent{},
 		&models.AgentTaskFile{},
+		&models.AgentTaskFileReading{},
 		&models.AppSetting{},
 		&models.PromotionSync{},
 		&models.WebDealerPromotionSync{},
