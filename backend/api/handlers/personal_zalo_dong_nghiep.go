@@ -116,6 +116,18 @@ func dongNghiepTurnID(req personalZaloChatbotRequest) string {
 	}, "\x00"))
 }
 
+// personalZaloTurnStart is when the first message of a turn was sent, in Unix
+// milliseconds; 0 when a time is missing.
+func personalZaloTurnStart(req personalZaloChatbotRequest) int64 {
+	first := req.SentAt
+	for _, message := range req.TurnMessages {
+		if message.SentAt.Before(first) {
+			first = message.SentAt
+		}
+	}
+	return max(first.UnixMilli(), 0)
+}
+
 // dongNghiepStaffName is the whitelist name of a verified staff identity.
 func dongNghiepStaffName(ctx context.Context, tenantID, whitelistID string) string {
 	var row models.ZaloWhitelist

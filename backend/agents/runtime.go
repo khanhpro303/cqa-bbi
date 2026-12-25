@@ -40,6 +40,12 @@ func (s Selection) ApplyTo(p *engine.GroupPermissionContext) {
 	if p.HasStaffIdentity() {
 		add(MemoryTools)
 	}
+	if p.InStaffInbox() {
+		add([]string{ToolInternalGroups})
+		if s.Agent.HasTool(ToolInternalWorkCommit) {
+			add(InternalNoticeTools)
+		}
+	}
 	if p.Assistants != nil && p.AgentType == TierPrivate {
 		add(AssistantTools)
 	}
@@ -49,9 +55,10 @@ func (s Selection) ApplyTo(p *engine.GroupPermissionContext) {
 // the agent on tier without it being ticked: the ones ApplyTo signs into the
 // permission token. The ERP MCP server still decides, from that token,
 // whether this turn has it (memory needs a verified staff member, their
-// assistants the right to have them).
+// assistants the right to have them, the internal groups their own inbox).
 func (a Agent) ComesWithTurn(name, tier string) bool {
-	return (name == ToolReadAgentPlaybook && a.GuidesOnDemand()) || (tier == TierPrivate && (IsMemoryTool(name) || IsAssistantTool(name)))
+	return (name == ToolReadAgentPlaybook && a.GuidesOnDemand()) || (tier == TierPrivate && (IsMemoryTool(name) || IsAssistantTool(name) ||
+		name == ToolInternalGroups || (slices.Contains(InternalNoticeTools, name) && a.HasTool(ToolInternalWorkCommit))))
 }
 
 // Runtime runs one agent turn. The Langflow runtime sends the composed

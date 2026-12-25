@@ -146,6 +146,24 @@ func foldDongNghiepName(value string) string {
 	}), " ")
 }
 
+// matchDongNghiepNames are the items called name, or else those whose name
+// contains its words.
+func matchDongNghiepNames[T any](items []T, name string, nameOf func(T) string) []T {
+	want := foldDongNghiepName(name)
+	var exact, partial []T
+	for _, item := range items {
+		if folded := foldDongNghiepName(nameOf(item)); folded == want {
+			exact = append(exact, item)
+		} else if dongNghiepNameContains(folded, want) {
+			partial = append(partial, item)
+		}
+	}
+	if len(exact) > 0 {
+		return exact
+	}
+	return partial
+}
+
 func dongNghiepNameContains(name, query string) bool {
 	words, want := strings.Fields(name), strings.Fields(query)
 	if len(want) == 0 {
@@ -595,21 +613,10 @@ func chooseDongNghiepGroup(ctx context.Context, tenantID, actorID, name string, 
 		return nil, nil, err
 	}
 	list := make([]gin.H, 0, len(groups))
-	want := foldDongNghiepName(name)
-	var exact, partial []casework.ManagedWorkDeliveryGroup
 	for _, group := range groups {
 		list = append(list, gin.H{"name": group.Name})
-		folded := foldDongNghiepName(group.Name)
-		if folded == want {
-			exact = append(exact, group)
-		} else if dongNghiepNameContains(folded, want) {
-			partial = append(partial, group)
-		}
 	}
-	matches := exact
-	if len(matches) == 0 {
-		matches = partial
-	}
+	matches := matchDongNghiepNames(groups, name, func(group casework.ManagedWorkDeliveryGroup) string { return group.Name })
 	switch {
 	case len(matches) == 0:
 		return dongNghiepProblem("group_not_found", "group", name), list, nil

@@ -278,6 +278,7 @@ func ERPMCP(c *gin.Context) {
 		}
 		listed = append(listed, visibleSePayLangflowTools(c.Request.Context(), turn.permissions)...)
 		listed = append(listed, visibleDongNghiepMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
+		listed = append(listed, visibleInternalGroupMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
 		listed = append(listed, visibleAgentTaskMCPTools(turn)...)
 		listed = append(listed, visibleAgentMemoryMCPTools(agentType, preview, turn)...)
 		listed = append(listed, visibleAssistantMCPTools(agentType, turn)...)
@@ -395,6 +396,10 @@ func ERPMCP(c *gin.Context) {
 		// staff turn, not the tenant's ERP. Its scope check refuses the rest.
 		if isDongNghiepMCPTool(params.Name) {
 			reply(handleDongNghiepMCPTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Name, params.Arguments))
+			return
+		}
+		if isInternalGroupMCPTool(params.Name) {
+			reply(handleInternalGroupMCPTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Name, params.Arguments))
 			return
 		}
 		if params.Name == complaintMCPToolName && (!preview || personalComplaint) {

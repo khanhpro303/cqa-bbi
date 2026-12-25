@@ -17,6 +17,7 @@ import (
 )
 
 const (
+	MaxZaloInternalWorkTextRunes  = zaloMaxTextRunes
 	MaxZaloInternalWorkPDFBytes   = 5_000_000
 	MaxZaloInternalWorkImageBytes = 1_000_000
 	maxZaloInternalWorkResponse   = 16 << 10
@@ -145,6 +146,32 @@ func (z *ZaloOAAdapter) SendTrackedStaffText(ctx context.Context, recipientID, t
 	return err
 }
 
+// SendInternalWorkGroupText posts text to a whole GMF group, tagging nobody.
+// authorize runs right before each request; an ambiguous POST is not replayed.
+func (z *ZaloOAAdapter) SendInternalWorkGroupText(ctx context.Context, groupID, text string, authorize func(context.Context) error) (string, error) {
+	text = strings.ReplaceAll(strings.TrimSpace(text), "[@", "(@")
+	if z == nil || z.client == nil || authorize == nil || !zaloReconciliationID.MatchString(groupID) ||
+		text == "" || !utf8.ValidString(text) || strings.ContainsRune(text, '\x00') || utf8.RuneCountInString(text) > MaxZaloInternalWorkTextRunes {
+		return "", ErrInternalWorkUnavailable
+	}
+	return z.postInternalWorkGroupText(ctx, groupID, text, authorize)
+}
+
+func (z *ZaloOAAdapter) postInternalWorkGroupText(ctx context.Context, groupID, text string, authorize func(context.Context) error) (string, error) {
+	payload, err := json.Marshal(map[string]any{
+		"recipient": map[string]string{"group_id": groupID},
+		"message":   map[string]string{"text": text},
+	})
+	if err != nil {
+		return "", ErrInternalWorkUnavailable
+	}
+	sent, err := z.postInternalWorkOA(ctx, zaloAPIBaseV3+"/group/message", "application/json", payload, authorize, true)
+	if err != nil {
+		return "", err
+	}
+	return confirmedInternalWorkMessage(sent, groupID, true)
+}
+
 // SendInternalWorkMention sends one real GMF mention. The mentioned UID must
 // be supplied by trusted backend configuration; mention-like text in the body
 // is neutralized so it cannot tag additional group members.
@@ -165,18 +192,7 @@ func (z *ZaloOAAdapter) SendInternalWorkMention(ctx context.Context, groupID, us
 	if utf8.RuneCountInString(message) > zaloMaxTextRunes {
 		return "", ErrInternalWorkUnavailable
 	}
-	payload, err := json.Marshal(map[string]any{
-		"recipient": map[string]string{"group_id": groupID},
-		"message":   map[string]string{"text": message},
-	})
-	if err != nil {
-		return "", ErrInternalWorkUnavailable
-	}
-	sent, err := z.postInternalWorkOA(ctx, zaloAPIBaseV3+"/group/message", "application/json", payload, authorize, true)
-	if err != nil {
-		return "", err
-	}
-	return confirmedInternalWorkMessage(sent, groupID, true)
+	return z.postInternalWorkGroupText(ctx, groupID, message, authorize)
 }
 
 func validateInternalWorkMedia(filename string, data []byte) (mediaType, safeFilename, endpoint string, err error) {

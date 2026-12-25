@@ -69,6 +69,8 @@ const (
 	appNoCart     = "Giỏ hàng gắn với một chat Zalo; soạn đơn bằng draft_order_create."
 	appNoCustomer = "Chỉ dùng trong chat của khách đã xác thực."
 	appNoTask     = "Chỉ dùng trong việc giao cho trợ lý; giao việc bằng my_assistant_work."
+	// These come with a verified Zalo chat and are confirmed there.
+	appNoStaffZalo = "Hỏi về nhóm nội bộ và báo tin cho cả nhóm làm trong chat Zalo riêng với bot."
 )
 
 // appChatRules decides every tool of the catalog. A test fails when a tool is
@@ -130,6 +132,9 @@ var appChatRules = map[string]AppChatRule{
 	ToolInternalWorkCommit:   appNo("Người dùng bấm xác nhận trên thẻ của internal_work_plan."),
 	ToolInternalWorkProgress: appConfirm(),
 	ToolInternalWorkReminder: appConfirm(),
+	ToolInternalGroups:       appNo(appNoStaffZalo),
+	ToolInternalNoticeDraft:  appNo(appNoStaffZalo),
+	ToolInternalNoticeSend:   appNo(appNoStaffZalo),
 
 	ToolCreateFile:    appNo(appNoTask),
 	ToolFindPeople:    appNo(appNoTask),

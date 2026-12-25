@@ -106,6 +106,11 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolInternalWorkCommit, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolInternalWorkProgress, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolInternalWorkReminder, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
+	// What the bot knows of the staff's own Zalo groups, and one notice to a
+	// whole group: they come with the turn (Selection.ApplyTo), never ticked.
+	{Name: ToolInternalGroups, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Hidden: true},
+	{Name: ToolInternalNoticeDraft, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
+	{Name: ToolInternalNoticeSend, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
 	// Teamwork (package agenttask): served only on a task run. find_people
 	// and send_email are ticked per agent; the task tools, create_file
 	// included (a task's result is often a sheet or a report: its artifact),
@@ -165,6 +170,9 @@ const (
 	ToolInternalWorkCommit   = "internal_work_commit"
 	ToolInternalWorkProgress = "internal_work_progress"
 	ToolInternalWorkReminder = "internal_work_reminder"
+	ToolInternalGroups       = "internal_work_groups"
+	ToolInternalNoticeDraft  = "internal_work_notice_draft"
+	ToolInternalNoticeSend   = "internal_work_notice_send"
 	// Teamwork (package agenttask).
 	ToolCreateFile    = "create_file"
 	ToolFindPeople    = "find_people"
@@ -190,6 +198,10 @@ const (
 
 // MemoryTools are the long-term memory tools a staff turn gets by default.
 var MemoryTools = []string{ToolRecallMemory, ToolRemember, ToolForgetMemory}
+
+// InternalNoticeTools post one notice to a whole internal group. They come
+// with the agent that may already assign work by chat.
+var InternalNoticeTools = []string{ToolInternalNoticeDraft, ToolInternalNoticeSend}
 
 // IsMemoryTool reports whether name is a long-term memory tool.
 func IsMemoryTool(name string) bool { return slices.Contains(MemoryTools, name) }
