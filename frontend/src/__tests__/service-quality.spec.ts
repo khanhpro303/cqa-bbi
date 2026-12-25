@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { aggregateInsights, formatDuration } from '../utils/service-quality'
+import { aggregateInsights, formatDuration, type AggregateItem } from '../utils/service-quality'
 
 describe('service quality utilities', () => {
   it('formats response durations for KPI and queue display', () => {
@@ -90,5 +92,18 @@ describe('service quality utilities', () => {
     expect(result.excludedOutsideWindow).toBe(3)
     expect(result.intents.map(item => item.label)).toEqual(['Hỏi giá'])
     expect(result.intents[0].conversationIds).toEqual(['fresh'])
+  })
+
+  // The bot adds the same report up in Go: both read this file, so neither
+  // changes what it counts without the other.
+  it('counts the shared fixture as the chatbot does', () => {
+    const fixture = JSON.parse(readFileSync(resolve(process.cwd(), '../backend/servicequality/testdata/insight_aggregate_parity.json'), 'utf8'))
+    const result = aggregateInsights(fixture.rows, fixture.from, fixture.to)
+    const counts = (items: AggregateItem[]) => Object.fromEntries(items.map(item => [item.key, item.count]))
+
+    expect({
+      eligible: result.eligibleConversations, excluded_stale: result.excludedStale, excluded_outside: result.excludedOutsideWindow,
+      intents: counts(result.intents), products: counts(result.products), feedback: counts(result.feedback), leads: counts(result.leadQuality),
+    }).toEqual(fixture.expected)
   })
 })

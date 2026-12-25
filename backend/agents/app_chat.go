@@ -148,6 +148,9 @@ var appChatRules = map[string]AppChatRule{
 	ToolRemember:     appConfirm(),
 	ToolForgetMemory: appConfirm(),
 
+	// Each module asks for the permissions of its own page.
+	ToolAppRead: appRead(),
+
 	ToolMyAssistants:    appRead("personal_assistants:w"),
 	ToolSaveMyAssistant: appConfirm("personal_assistants:w"),
 	ToolMyAssistantWork: appConfirm("personal_assistants:w"),

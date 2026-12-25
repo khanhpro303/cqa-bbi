@@ -68,6 +68,9 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 		served[tool.Name] = true
 		listed[tool.Name] = false
 	}
+	// And the one that reads the app's modules.
+	appRead := appReadMCPTool(appReadModules()).Name
+	served[appRead], listed[appRead] = true, false
 	for _, tool := range dongNghiepMCPTools() {
 		served[tool.Name] = true
 		// The configuration catalog includes the workflows that use a

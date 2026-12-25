@@ -31,6 +31,9 @@ const (
 	// ToolGroupAssistants run the sender's personal assistants from chat.
 	// Like memory, they come with the turn.
 	ToolGroupAssistants = "assistants"
+	// ToolGroupApp reads the app's own modules (numbers and lists) for the
+	// staff member in the chat. Like memory, it comes with the turn.
+	ToolGroupApp = "app"
 )
 
 // ToolInfo describes one MCP tool of /mcp/erp/:tenantId for agent settings.
@@ -132,6 +135,9 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolMyAssistants, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Hidden: true},
 	{Name: ToolSaveMyAssistant, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
 	{Name: ToolMyAssistantWork, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
+	// The app's modules, read for a staff member with an app account: comes
+	// with their turn (Selection.ApplyTo), never ticked.
+	{Name: ToolAppRead, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Hidden: true},
 }
 
 // Tool names the prompt composer and the worker look for.
@@ -186,6 +192,8 @@ const (
 	ToolMyAssistants    = "my_assistants"
 	ToolSaveMyAssistant = "save_my_assistant"
 	ToolMyAssistantWork = "my_assistant_work"
+	// The app's modules: one tool, the module is an argument.
+	ToolAppRead = "app_read"
 )
 
 // MemoryTools are the long-term memory tools a staff turn gets by default.
@@ -261,6 +269,8 @@ var ToolGroupPermission = map[string]string{
 	ToolGroupTeamwork:       "",
 	ToolGroupMemory:         "",
 	ToolGroupAssistants:     "personal_assistants",
+	// Each module checks the permission of its own page when it is read.
+	ToolGroupApp: "",
 }
 
 // ToolPermission overrides ToolGroupPermission for one tool: a person needs
