@@ -11,69 +11,61 @@
     </template>
   </v-alert>
 
-  <template v-if="status.enabled || status.linked">
-    <div class="d-flex align-center mb-2">
-      <div class="text-subtitle-2 font-weight-bold">
-        <v-icon start size="small" :color="brand.color">{{ brand.icon }}</v-icon>
-        {{ text('account') }}
-      </div>
-      <v-spacer />
-      <v-chip size="small" variant="tonal" :color="status.linked ? 'success' : 'default'">
-        {{ status.linked ? text('linked') : text('not_linked') }}
-      </v-chip>
-    </div>
+  <details v-if="status.enabled || status.linked" class="cqa-panel cqa-fold mb-3" :open="!folded" :data-testid="`linked-account-${provider}`">
+    <summary>
+      <span class="cqa-fold-icon" :style="{ color: brand.color }"><v-icon size="20" aria-hidden="true">{{ brand.icon }}</v-icon></span>
+      <span class="cqa-fold-name">
+        <strong>{{ text('account') }}</strong>
+        <small v-if="status.linked && status.name">{{ status.name }}</small>
+      </span>
+      <span class="cqa-pill" :class="status.linked ? 'is-success' : 'is-quiet'">{{ status.linked ? text('linked') : text('not_linked') }}</span>
+      <v-icon size="20" aria-hidden="true">mdi-chevron-down</v-icon>
+    </summary>
 
-    <div v-if="status.linked && status.name" class="text-body-2 mb-3">
-      {{ status.name }}
-    </div>
-    <div v-else class="text-body-2 text-medium-emphasis mb-3">
-      {{ text('link_description') }}
-    </div>
-
-    <v-text-field
-      v-model="currentPassword"
-      :label="t('current_password')"
-      type="password"
-      autocomplete="current-password"
-      prepend-inner-icon="mdi-lock"
-      density="comfortable"
-      class="mb-2"
-    />
-
-    <template v-if="status.enabled && !status.linked">
-      <div class="d-flex align-center ga-2 flex-wrap">
+    <div class="cqa-fold-body">
+      <p v-if="!status.linked || !status.name" class="linked-note">{{ text('link_description') }}</p>
+      <div class="linked-confirm">
+        <v-text-field
+          v-model="currentPassword"
+          :label="t('current_password')"
+          type="password"
+          autocomplete="current-password"
+          prepend-inner-icon="mdi-lock"
+          density="comfortable"
+          hide-details
+        />
+        <template v-if="status.enabled && !status.linked">
+          <v-btn
+            :color="brand.color"
+            variant="outlined"
+            :prepend-icon="brand.icon"
+            :loading="linking"
+            :disabled="statusLoading || !currentPassword"
+            @click="linkAccount"
+          >
+            {{ text('link_action') }}
+          </v-btn>
+          <v-btn v-if="linking" variant="text" @click="cancelLinkAccount">
+            {{ t('cancel') }}
+          </v-btn>
+        </template>
         <v-btn
-          :color="brand.color"
-          variant="outlined"
-          :prepend-icon="brand.icon"
-          :loading="linking"
-          :disabled="statusLoading || !currentPassword"
-          @click="linkAccount"
+          v-else
+          color="error"
+          variant="text"
+          prepend-icon="mdi-link-off"
+          :loading="unlinking"
+          :disabled="!currentPassword"
+          @click="unlinkAccount"
         >
-          {{ text('link_action') }}
-        </v-btn>
-        <v-btn v-if="linking" variant="text" @click="cancelLinkAccount">
-          {{ t('cancel') }}
+          {{ text('unlink_action') }}
         </v-btn>
       </div>
       <div v-if="linking" class="text-caption text-medium-emphasis mt-2" aria-live="polite">
         {{ text('link_redirecting') }}
       </div>
-    </template>
-    <v-btn
-      v-else
-      color="error"
-      variant="text"
-      prepend-icon="mdi-link-off"
-      :loading="unlinking"
-      :disabled="!currentPassword"
-      @click="unlinkAccount"
-    >
-      {{ text('unlink_action') }}
-    </v-btn>
-  </template>
-
-  <v-divider v-if="showDivider && (status.enabled || status.linked)" class="my-4" />
+    </div>
+  </details>
 
   <v-alert v-if="showUnavailable && !statusLoading && !statusError && !status.enabled && !status.linked" type="info" variant="tonal" class="mt-4">
     {{ text('login_not_configured') }}
@@ -95,9 +87,13 @@ const brands = {
   google: { icon: 'mdi-google', color: '#4285F4' },
 }
 
-const props = withDefaults(defineProps<{ provider: Provider; active: boolean; showUnavailable?: boolean; showDivider?: boolean; callbackTab?: string }>(), {
+const props = withDefaults(defineProps<{
+  provider: Provider; active: boolean; showUnavailable?: boolean; callbackTab?: string
+  /** Starts as one line, for a list of settings. */
+  folded?: boolean
+}>(), {
   showUnavailable: false,
-  showDivider: false,
+  folded: false,
 })
 
 const { t } = useI18n()
@@ -217,3 +213,10 @@ async function unlinkAccount() {
   }
 }
 </script>
+
+<style scoped>
+.linked-note { margin: 0 0 14px; color: var(--cqa-muted); font-size: 0.875rem; line-height: 1.5; }
+/* The password that proves it is you, and the act it confirms. */
+.linked-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.linked-confirm > .v-text-field { flex: 1 1 220px; }
+</style>

@@ -1,12 +1,15 @@
+<!-- Who is signed in: the picture (and the way to change it), the name and the email. -->
 <template>
-  <div class="d-flex align-center ga-4">
-    <button type="button" class="profile-photo" :aria-label="$t('avatar_change')" @click="dialog = true">
-      <IdentityAvatar :name="label" :src="user?.avatar" size="84" />
-      <span class="profile-photo__badge" aria-hidden="true"><v-icon size="16">mdi-camera</v-icon></span>
+  <div class="who">
+    <button type="button" class="who-photo" :aria-label="$t('avatar_change')" @click="dialog = true">
+      <IdentityAvatar :name="label" :src="user?.avatar" />
+      <span class="who-badge" aria-hidden="true"><v-icon size="16">mdi-camera</v-icon></span>
     </button>
-    <div class="min-w-0">
-      <div class="text-body-2 text-medium-emphasis mb-2">{{ $t(note) }}</div>
+    <div class="who-words">
+      <strong v-if="user?.name">{{ user.name }}</strong>
+      <span class="who-email">{{ user?.email }}</span>
       <v-btn size="small" variant="tonal" color="primary" data-testid="avatar-change" @click="dialog = true">{{ $t('avatar_change') }}</v-btn>
+      <small>{{ $t(note) }}</small>
     </div>
     <AvatarDialog v-if="opened" v-model="dialog" />
   </div>
@@ -34,19 +37,40 @@ watch(dialog, open => { if (open) opened.value = true })
 </script>
 
 <style scoped>
-.profile-photo { position: relative; flex: none; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
-.profile-photo:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 3px; }
-.profile-photo__badge {
+.who { --avatar-size: 104px; display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
+.who-photo {
+  position: relative;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  box-shadow: 0 0 0 4px rgb(var(--v-theme-surface)), 0 14px 28px -10px rgba(15, 23, 42, 0.4);
+  line-height: 0;
+  cursor: pointer;
+}
+.who-photo:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 6px; }
+.who-badge {
   position: absolute;
-  right: -2px;
-  bottom: -2px;
+  right: 0;
+  bottom: 0;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  border: 2px solid rgb(var(--v-theme-surface));
+  width: 32px;
+  height: 32px;
+  border: 3px solid rgb(var(--v-theme-surface));
   border-radius: 50%;
   background: rgb(var(--v-theme-primary));
   color: rgb(var(--v-theme-on-primary));
+}
+.who-words { display: flex; flex-direction: column; align-items: center; min-width: 0; max-width: 100%; }
+.who-words strong { max-width: 100%; font-size: 1.125rem; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+.who-email { max-width: 100%; margin-top: 2px; color: var(--cqa-muted); line-height: 1.45; overflow-wrap: anywhere; }
+.who-words .v-btn { margin-top: 14px; }
+.who-words small { margin-top: 8px; color: var(--cqa-muted); font-size: 0.8125rem; line-height: 1.4; }
+/* Same width as ProfileDialog.vue: one column, so the picture stands beside the words. */
+@media (max-width: 719.98px) {
+  .who { --avatar-size: 76px; flex-direction: row; text-align: start; }
+  .who-words { align-items: flex-start; }
 }
 </style>
