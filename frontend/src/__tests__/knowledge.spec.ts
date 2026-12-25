@@ -11,7 +11,8 @@ const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), d
 vi.mock('../api', () => ({ default: mocks }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: {} }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
-vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: () => true, tenantPerms: { role: 'owner' } }) }))
+const auth = vi.hoisted(() => ({ canEdit: () => true, tenantPerms: { role: 'owner' } }))
+vi.mock('../stores/auth', () => ({ useAuthStore: () => auth }))
 
 const doc = { id: 'd1', title: 'Bảo hành', file_name: 'bh.pdf', source: 'upload', audience: 'public', enabled: true, status: 'ready', char_count: 100, chunk_count: 2, created_by: 'a@b', created_at: '2026-11-22T10:00:00Z' }
 const linkDoc = { ...doc, file_name: '', source: 'url', source_url: 'https://example.com/warranty', parser: 'firecrawl' }
@@ -50,7 +51,7 @@ function mountLinkImport() {
   return shallowMount(Knowledge, {
     global: {
       mocks: { $t: (key: string) => key },
-      stubs: { VTextField: LinkField, VSelect: AudienceField },
+      stubs: { VTextField: LinkField, KnowledgeAudience: AudienceField },
       renderStubDefaultSlot: true,
     },
   })
@@ -222,6 +223,168 @@ describe('Knowledge page', () => {
       expect(mocks.patch).toHaveBeenCalledWith(`${base}/d1`, { tags: ['công nợ', 'bảo hành'] })
     } finally {
       wrapper.unmount()
+    }
+  })
+
+  // Mounted with sheets that only note what they were asked to throw.
+  function mountPage() {
+    const toss = vi.fn()
+    const wrapper = shallowMount(Knowledge, {
+      global: {
+        mocks: { $t: (k: string) => k },
+        stubs: { KnowledgeSheets: defineComponent({ setup: (_, { expose }) => { expose({ toss }); return () => null } }) },
+        renderStubDefaultSlot: true,
+      },
+    })
+    return { wrapper, vm: wrapper.vm as any, toss }
+  }
+  const uploads = () => mocks.post.mock.calls.filter(([url]) => url === `${base}/upload`).map(([, form]) => form as FormData)
+
+  it('gives every file of an import the audience and tags chosen when it started', async () => {
+    const { wrapper, vm, toss } = mountPage()
+    try {
+      await flushPromises()
+      vm.uploadDialog = true
+      vm.uploadFiles = [new File(['a'], 'a.pdf'), new File(['b'], 'b.txt')]
+      vm.uploadTags = ['bảo hành']
+      vm.uploadAudience = 'internal'
+      mocks.post.mockImplementationOnce(async () => {
+        vm.uploadTags = ['khác']
+        vm.uploadAudience = 'public'
+        return { data: {} }
+      })
+      await vm.upload()
+      await flushPromises()
+      expect(uploads().map((form) => [form.get('audience'), ...form.getAll('tags')])).toEqual([['internal', 'bảo hành'], ['internal', 'bảo hành']])
+      expect(vm.uploadDialog).toBe(false)
+      expect(toss).toHaveBeenCalledTimes(1)
+      expect(toss.mock.calls[0]![2]).toHaveLength(2)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('keeps only the files that failed, with their tags and the reason', async () => {
+    const { wrapper, vm, toss } = mountPage()
+    try {
+      await flushPromises()
+      const [ok, big, lost] = [new File(['a'], 'a.pdf'), new File(['b'], 'b.pdf'), new File(['c'], 'c.pdf')]
+      vm.uploadDialog = true
+      vm.uploadFiles = [ok, big, lost]
+      vm.uploadTags = ['bảo hành']
+      mocks.post.mockResolvedValueOnce({ data: {} })
+        .mockRejectedValueOnce({ response: { status: 413, data: '<html>' } })
+        .mockRejectedValueOnce(new Error('timeout'))
+      await vm.upload()
+      expect(vm.uploadDialog).toBe(true)
+      expect(vm.uploadTags).toEqual(['bảo hành'])
+      expect(vm.uploadFiles.map((file: File) => file.name)).toEqual(['b.pdf', 'c.pdf'])
+      expect([big, lost].map((file) => vm.uploadStates.get(file).error)).toEqual(['kb_upload_too_large', 'kb_upload_no_answer'])
+      expect(toss).not.toHaveBeenCalled()
+
+      await vm.upload()
+      expect(uploads().map((form) => (form.get('file') as File).name)).toEqual(['a.pdf', 'b.pdf', 'c.pdf', 'b.pdf', 'c.pdf'])
+      expect(vm.uploadDialog).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('goes on sending when the dialog is closed, without touching the page that is in use', async () => {
+    const { wrapper, vm, toss } = mountPage()
+    try {
+      await flushPromises()
+      vm.uploadDialog = true
+      vm.uploadFiles = [new File(['a'], 'a.pdf'), new File(['b'], 'b.pdf')]
+      mocks.post.mockImplementationOnce(async () => {
+        vm.uploadDialog = false
+        vm.search = 'bảo hành'
+        return { data: {} }
+      }).mockRejectedValueOnce({ response: { status: 504 } })
+      await vm.upload()
+      expect(uploads()).toHaveLength(2)
+      expect([vm.snackText, vm.snackColor]).toEqual(['kb_upload_left', 'error'])
+      expect([...vm.uploadStates.values()].at(-1).error).toBe('kb_upload_no_answer')
+      expect(vm.search).toBe('bảo hành')
+      expect(toss).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('throws a sheet for a written document and a link', async () => {
+    mocks.get.mockResolvedValue({ data: { documents: [], firecrawl_enabled: true } })
+    const { wrapper, vm, toss } = mountPage()
+    try {
+      await flushPromises()
+      Object.assign(vm, { textTitle: 'Bảo hành', textContent: '12 tháng' })
+      await vm.saveText()
+      await flushPromises()
+      expect(toss).toHaveBeenCalledTimes(1)
+      vm.linkForm = { url: 'https://example.com', title: '', audience: 'public' }
+      await vm.saveLink()
+      await flushPromises()
+      expect(toss).toHaveBeenCalledTimes(2)
+      mocks.post.mockRejectedValueOnce(new Error('failed'))
+      vm.linkForm = { url: 'https://example.com', title: '', audience: 'public' }
+      await vm.saveLink()
+      await flushPromises()
+      expect(toss).toHaveBeenCalledTimes(2)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('counts every document once, and filters by state, words and page', async () => {
+    const list = [
+      { ...doc, id: 'off', enabled: false, status: 'failed' },
+      { ...doc, id: 'bad', status: 'failed' },
+      { ...doc, id: 'new', status: 'processing' },
+      ...Array.from({ length: 42 }, (_, i) => ({ ...doc, id: `r${i}`, title: `Đổi trả ${i}` })),
+    ]
+    mocks.get.mockResolvedValue({ data: { documents: list } })
+    const { wrapper, vm } = mountPage()
+    try {
+      await flushPromises()
+      expect(vm.stateTiles.map((tile: any) => tile.count)).toEqual(['45', '42', '1', '1', '1'])
+      expect(wrapper.findAll('.document-link')).toHaveLength(20)
+      vm.stateFilter = 'failed'
+      await flushPromises()
+      expect(vm.visibleDocuments.map((d: any) => d.id)).toEqual(['bad'])
+      vm.stateFilter = 'all'
+      vm.search = 'doi tra 1'
+      await flushPromises()
+      expect(vm.visibleDocuments).toHaveLength(11)
+      vm.search = ''
+      await flushPromises()
+      vm.page = 3
+      await flushPromises()
+      expect(wrapper.findAll('.document-link')).toHaveLength(5)
+      // The list refreshes with fewer documents: the last page that is left is shown.
+      mocks.get.mockResolvedValue({ data: { documents: list.slice(0, 22) } })
+      await vm.load()
+      await flushPromises()
+      expect(vm.page).toBe(2)
+      expect(wrapper.findAll('.document-link')).toHaveLength(2)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('leaves a person who may only look without anything that changes a document', async () => {
+    Object.assign(auth, { canEdit: () => false, tenantPerms: { role: 'member' } })
+    const { wrapper } = mountPage()
+    try {
+      await flushPromises()
+      expect(wrapper.find('.document-link').exists()).toBe(true)
+      for (const icon of ['mdi-upload', 'mdi-text-box-plus-outline', 'mdi-link-variant']) expect(wrapper.find(`[prepend-icon="${icon}"]`).exists()).toBe(false)
+      for (const icon of ['mdi-refresh', 'mdi-archive-arrow-down-outline']) expect(wrapper.find(`[icon="${icon}"]`).exists()).toBe(false)
+      expect(wrapper.find('[data-testid="kb-row-tags"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="tab-drive"]').exists()).toBe(false)
+      expect(wrapper.get('.document-actions v-switch').attributes('disabled')).toBe('true')
+    } finally {
+      wrapper.unmount()
+      Object.assign(auth, { canEdit: () => true, tenantPerms: { role: 'owner' } })
     }
   })
 

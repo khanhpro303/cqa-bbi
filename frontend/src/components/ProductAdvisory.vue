@@ -1,27 +1,5 @@
 <template>
   <section aria-labelledby="product-advisory-heading">
-    <div class="d-flex flex-wrap align-start justify-space-between ga-3 mb-4">
-      <div>
-        <h2 id="product-advisory-heading" class="text-h6 font-weight-bold">{{ $t('product_advisory_title') }}</h2>
-        <p class="text-body-2 text-medium-emphasis mb-0">{{ $t('product_advisory_desc') }}</p>
-      </div>
-      <div class="d-flex flex-wrap align-center ga-2">
-        <v-btn
-          v-if="canEdit"
-          color="primary"
-          variant="outlined"
-          prepend-icon="mdi-file-import-outline"
-          data-testid="product-import-open"
-          @click="openImportDialog"
-        >
-          {{ $t('product_advisory_import_open') }}
-        </v-btn>
-        <v-chip color="primary" variant="tonal" prepend-icon="mdi-package-variant-closed">
-          {{ $t('product_advisory_groups', { count: total }) }}
-        </v-chip>
-      </div>
-    </div>
-
     <v-alert
       v-if="latestImportJob?.status === 'running'"
       type="info"
@@ -56,90 +34,87 @@
       </div>
     </v-alert>
 
-    <div class="d-flex flex-column flex-sm-row ga-3 mb-4">
-      <v-text-field
-        v-model="query"
-        :label="$t('product_advisory_search')"
-        prepend-inner-icon="mdi-magnify"
-        density="compact"
-        clearable
-        hide-details
-        class="flex-grow-1"
-        data-testid="product-search"
-        @update:model-value="debouncedLoad"
-      />
-      <v-select
-        v-model="configured"
-        :items="configuredOptions"
-        :label="$t('product_advisory_filter')"
-        density="compact"
-        hide-details
-        class="configured-filter"
-        @update:model-value="loadProducts(1)"
-      />
-    </div>
-
-    <v-alert v-if="loadError" type="error" variant="tonal" density="compact" class="mb-4">
-      {{ $t('product_advisory_load_failed') }}
-      <v-btn variant="text" size="small" @click="loadProducts(page)">{{ $t('retry') }}</v-btn>
-    </v-alert>
-
-    <v-card variant="outlined">
-      <div class="product-table">
-        <v-table density="comfortable" hover>
-          <thead>
-            <tr>
-              <th>{{ $t('product_advisory_product') }}</th>
-              <th>{{ $t('product_advisory_parent_code') }}</th>
-              <th class="text-center">{{ $t('product_advisory_variants') }}</th>
-              <th>{{ $t('product_advisory_context') }}</th>
-              <th class="text-right" />
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="product in products" :key="productIdentity(product)">
-              <td class="py-2">
-                <div class="d-flex align-center ga-3">
-                  <v-avatar rounded="lg" size="48" color="surface-variant">
-                    <v-img v-if="displayURL(product.thumbnail_url || product.default_image_url)" :src="displayURL(product.thumbnail_url || product.default_image_url)" cover :alt="product.web_name" />
-                    <v-icon v-else icon="mdi-image-outline" />
-                  </v-avatar>
-                  <div>
-                    <div class="font-weight-medium">{{ product.web_name || product.parent_code }}</div>
-                    <div v-if="product.brand || product.product_category" class="text-caption text-medium-emphasis">{{ [product.brand, product.product_category].filter(Boolean).join(' · ') }}</div>
-                  </div>
-                </div>
-              </td>
-              <td><code>{{ product.parent_code }}</code></td>
-              <td class="text-center">{{ product.variant_count }}</td>
-              <td>
-                <v-chip v-if="product.catalog_missing" color="warning" size="small" variant="tonal">{{ $t('product_advisory_catalog_missing') }}</v-chip>
-                <v-chip v-else-if="product.has_content" color="success" size="small" variant="tonal">{{ $t('product_advisory_ready') }}</v-chip>
-                <v-chip v-else color="warning" size="small" variant="tonal">{{ $t('product_advisory_missing') }}</v-chip>
-              </td>
-              <td class="text-right">
-                <v-btn size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="openProduct(product)">
-                  {{ $t('edit') }}
-                </v-btn>
-              </td>
-            </tr>
-            <tr v-if="!loading && !loadError && products.length === 0">
-              <td colspan="5" class="text-center text-medium-emphasis py-8">{{ $t('product_advisory_empty') }}</td>
-            </tr>
-          </tbody>
-        </v-table>
+    <v-card class="cqa-floating products">
+      <div class="cqa-floating-head">
+        <div class="products-title">
+          <h2 id="product-advisory-heading">{{ $t('product_advisory_title') }}</h2>
+          <p>{{ $t('product_advisory_desc') }}</p>
+        </div>
+        <v-btn
+          v-if="canEdit"
+          class="text-none"
+          color="primary"
+          variant="flat"
+          prepend-icon="mdi-file-import-outline"
+          data-testid="product-import-open"
+          @click="openImportDialog"
+        >
+          {{ $t('product_advisory_import_open') }}
+        </v-btn>
       </div>
-      <v-progress-linear v-if="loading" indeterminate color="primary" />
-      <v-divider v-if="totalPages > 1" />
-      <v-card-actions v-if="totalPages > 1" class="justify-center">
-        <v-pagination v-model="page" :length="totalPages" :total-visible="5" density="compact" @update:model-value="loadProducts" />
-      </v-card-actions>
+
+      <div class="cqa-tools products-tools">
+        <v-text-field
+          v-model="query"
+          :placeholder="$t('product_advisory_search')"
+          :aria-label="$t('product_advisory_search')"
+          prepend-inner-icon="mdi-magnify"
+          density="compact"
+          clearable
+          single-line
+          hide-details
+          data-testid="product-search"
+          @update:model-value="debouncedLoad"
+        />
+        <ViewModeToggle v-model="configured" :label="$t('product_advisory_filter')" :options="configuredOptions" @update:model-value="loadProducts(1)" />
+      </div>
+
+      <v-alert v-if="loadError" type="error" variant="tonal" density="compact" class="mx-5 mb-4">
+        {{ $t('product_advisory_load_failed') }}
+        <v-btn variant="text" size="small" @click="loadProducts(page)">{{ $t('retry') }}</v-btn>
+      </v-alert>
+
+      <div class="products-body" :aria-busy="loading">
+        <v-progress-linear v-if="loading && products.length" class="products-loading" indeterminate height="2" color="primary" />
+        <ul v-if="products.length" class="product-grid" :class="{ 'is-loading': loading }">
+          <li v-for="(product, index) in products" :key="productIdentity(product)" class="product" :style="{ '--index': index }">
+            <div class="product-photo">
+              <v-img v-if="displayURL(product.thumbnail_url || product.default_image_url)" :src="displayURL(product.thumbnail_url || product.default_image_url)" alt="" />
+              <v-icon v-else icon="mdi-image-outline" size="34" aria-hidden="true" />
+              <span class="cqa-pill product-state" :class="product.has_content && !product.catalog_missing ? 'is-success' : 'is-warning'">
+                {{ $t(product.catalog_missing ? 'product_advisory_catalog_missing' : product.has_content ? 'product_advisory_ready' : 'product_advisory_missing') }}
+              </span>
+            </div>
+            <div class="product-text">
+              <span v-if="product.brand || product.product_category" class="product-kind">{{ [product.brand, product.product_category].filter(Boolean).join(' · ') }}</span>
+              <button type="button" class="product-open" aria-haspopup="dialog" @click="openProduct(product)">{{ product.web_name || product.parent_code }}</button>
+              <span class="product-code">{{ product.parent_code }} · {{ product.variant_count }} {{ $t('product_advisory_variants') }}</span>
+              <span class="product-action" aria-hidden="true">
+                <v-icon :icon="canEdit && !product.catalog_missing ? 'mdi-pencil-outline' : 'mdi-eye-outline'" size="16" />
+                {{ $t(canEdit && !product.catalog_missing ? 'edit' : 'view') }}
+              </span>
+            </div>
+          </li>
+        </ul>
+        <div v-else-if="loading" class="product-grid" aria-hidden="true">
+          <v-skeleton-loader v-for="n in 10" :key="n" class="product" type="image, article" />
+        </div>
+        <div v-else-if="!loadError" class="cqa-empty">
+          <v-icon icon="mdi-package-variant" size="36" aria-hidden="true" />
+          <span>{{ $t('product_advisory_empty') }}</span>
+        </div>
+      </div>
+
+      <div v-if="total" class="cqa-foot">
+        <span>{{ $t('product_advisory_groups', { count: total.toLocaleString('vi') }) }}</span>
+        <v-pagination v-if="totalPages > 1" v-model="page" :length="totalPages" :total-visible="5" density="compact" @update:model-value="loadProducts" />
+      </div>
     </v-card>
 
-    <v-dialog v-model="dialog" max-width="960px" scrollable aria-labelledby="product-advisory-dialog-title" @after-leave="resetEditor">
-      <v-card v-if="selected">
-        <v-card-title class="editor-header d-flex align-center ga-3">
-          <v-avatar class="editor-thumbnail" rounded="lg" color="surface-variant" aria-hidden="true">
+    <v-dialog v-model="dialog" max-width="960px" scrollable aria-labelledby="product-advisory-dialog-title" @after-leave="resetEditor(); focusBack()">
+      <v-card v-if="selected" class="cqa-dialog">
+        <v-card-title class="editor-header">
+          <v-avatar class="editor-thumbnail" rounded="lg" aria-hidden="true">
             <v-img v-if="editorThumbnail" :src="editorThumbnail" :cover="false">
               <template #placeholder>
                 <div class="d-flex h-100 align-center justify-center">
@@ -153,14 +128,13 @@
             <h3 id="product-advisory-dialog-title" class="editor-name">
               {{ selected.web_name || selected.parent_code }}
             </h3>
-            <div class="editor-meta text-medium-emphasis">
+            <div class="editor-meta">
               <template v-if="selected.web_name && selected.web_name !== selected.parent_code">{{ selected.parent_code }} · </template>
               <template v-if="selected.product_category">{{ selected.product_category }} · </template>{{ $t('product_advisory_variant_count', { count: selected.variant_count }) }}
             </div>
           </div>
           <v-btn icon="mdi-close" variant="text" size="small" :aria-label="$t('cancel')" @click="dialog = false" />
         </v-card-title>
-        <v-divider />
         <v-card-text>
           <v-alert v-if="detailError" type="error" variant="tonal" density="compact" class="mb-4">{{ $t('product_advisory_detail_failed') }}</v-alert>
           <template v-if="detail">
@@ -178,7 +152,7 @@
               :readonly="!canEditSelected"
             />
 
-            <div class="text-subtitle-2 font-weight-bold mt-6 mb-2">{{ $t('product_advisory_web_source') }}</div>
+            <h4 class="editor-section">{{ $t('product_advisory_web_source') }}</h4>
             <div class="d-flex flex-column flex-sm-row ga-2 align-sm-start">
               <v-text-field
                 v-model="form.source_url"
@@ -207,26 +181,26 @@
               </v-btn>
             </div>
             <v-alert v-if="sourceError" type="error" variant="tonal" density="compact" class="mt-2">{{ $t(sourceError) }}</v-alert>
-            <v-sheet v-if="scraping || detail.source_summary || detail.scraped_content || detail.source_title || detail.summary_error" border rounded="lg" class="pa-4 mt-3">
-              <h4 class="text-subtitle-2 font-weight-bold">{{ $t('kb_summary_title') }}</h4>
+            <div v-if="scraping || detail.source_summary || detail.scraped_content || detail.source_title || detail.summary_error" class="source-card">
+              <h4><v-icon icon="mdi-creation-outline" size="18" aria-hidden="true" />{{ $t('kb_summary_title') }}</h4>
               <div v-if="detail.source_title && !scraping" class="text-caption text-medium-emphasis mt-1">{{ detail.source_title }}</div>
               <div aria-live="polite">
                 <p v-if="scraping" class="text-body-2 text-medium-emphasis mt-2">{{ $t('product_advisory_summary_reading') }}</p>
                 <p v-else-if="detail.source_summary" class="text-body-2 source-summary mt-2">{{ detail.source_summary }}</p>
                 <p v-else class="text-body-2 text-medium-emphasis mt-2">{{ $t(summaryMessage) }}</p>
               </div>
-            </v-sheet>
+            </div>
 
-            <div class="d-flex flex-wrap align-center justify-space-between ga-2 mt-6 mb-3">
+            <div class="editor-section d-flex flex-wrap align-center justify-space-between ga-2">
               <div>
-                <div class="text-subtitle-2 font-weight-bold">{{ $t('product_advisory_images') }}</div>
+                <h4>{{ $t('product_advisory_images') }}</h4>
                 <div class="text-caption text-medium-emphasis">{{ $t('product_advisory_images_hint') }}</div>
               </div>
               <template v-if="canEditSelected">
                 <input ref="imageInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden @change="uploadImages" />
                 <v-btn
                   color="primary"
-                  variant="outlined"
+                  variant="tonal"
                   prepend-icon="mdi-image-plus-outline"
                   :loading="uploadingImages"
                   :disabled="uploadingImages"
@@ -238,7 +212,7 @@
             </div>
 
             <div v-if="detail.images.length" class="product-images">
-              <v-card v-for="image in detail.images" :key="image.id" variant="outlined" class="image-card">
+              <v-card v-for="image in detail.images" :key="image.id" class="cqa-panel image-card" :class="{ 'is-off': !image.enabled }">
                 <v-img :src="displayURL(image.url)" :alt="image.caption || selected.web_name" height="140" cover />
                 <div class="d-flex flex-wrap align-center ga-1 px-2 pt-2">
                   <v-chip size="x-small" variant="tonal">
@@ -271,14 +245,13 @@
                 />
               </v-card>
             </div>
-            <v-sheet v-else color="surface-variant" rounded class="text-center text-medium-emphasis pa-6">
-              <v-icon icon="mdi-image-off-outline" class="mb-2" />
-              <div>{{ $t('product_advisory_no_images') }}</div>
-            </v-sheet>
+            <div v-else class="cqa-empty cqa-panel">
+              <v-icon icon="mdi-image-off-outline" size="32" aria-hidden="true" />
+              <span>{{ $t('product_advisory_no_images') }}</span>
+            </div>
           </template>
           <div v-else-if="loadingDetail" class="d-flex justify-center pa-8"><v-progress-circular indeterminate color="primary" /></div>
         </v-card-text>
-        <v-divider />
         <v-card-actions>
           <v-spacer />
           <v-btn variant="text" @click="dialog = false">{{ $t('cancel') }}</v-btn>
@@ -295,6 +268,7 @@
       :firecrawl-enabled="firecrawlEnabled"
       :job="latestImportJob"
       :items="importItems"
+      @after-leave="focusBack"
       @started="handleImportStarted"
       @conflict="reloadLatestImport"
       @review="openImportReview"
@@ -304,6 +278,7 @@
       :tenant-id="tenantId"
       :job-id="latestImportJob?.id || ''"
       :groups="reviewGroups"
+      @after-leave="focusBack"
       @updated="handleImportReviewUpdated"
     />
 
@@ -317,6 +292,8 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import ProductAdvisoryImportImageReviewModal from './ProductAdvisoryImportImageReviewModal.vue'
 import ProductAdvisoryLinkImportModal from './ProductAdvisoryLinkImportModal.vue'
+import ViewModeToggle from './ViewModeToggle.vue'
+import { useFocusBack } from '../utils/focusBack'
 import {
   importReviewGroups,
   type ProductAdvisoryImportItem,
@@ -368,9 +345,9 @@ const totalPages = computed(() => Math.ceil(total.value / perPage))
 const query = ref('')
 const configured = ref<'all' | 'yes' | 'no'>('all')
 const configuredOptions = computed(() => [
-  { title: t('product_advisory_filter_all'), value: 'all' },
-  { title: t('product_advisory_filter_ready'), value: 'yes' },
-  { title: t('product_advisory_filter_missing'), value: 'no' },
+  { label: t('product_advisory_filter_all'), value: 'all' as const },
+  { label: t('product_advisory_filter_ready'), value: 'yes' as const },
+  { label: t('product_advisory_filter_missing'), value: 'no' as const },
 ])
 const loading = ref(false)
 const loadError = ref(false)
@@ -620,6 +597,7 @@ async function openProduct(product: ProductGroup) {
   }
 }
 
+const focusBack = useFocusBack(() => dialog.value || importDialog.value || reviewDialog.value)
 function resetEditor() {
   ++detailRequest
   selected.value = null
@@ -815,40 +793,65 @@ defineExpose({ loadProducts, products, openProduct, detail, form, save, scrape }
 </script>
 
 <style scoped>
-.product-table { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-.product-table table { min-width: 720px; }
-.configured-filter { max-width: 260px; }
-.editor-header {
-  padding: 1rem 1.5rem;
-  white-space: normal;
+/* The list is long: its foot stays in view, so the card may clip but not scroll. */
+.products { overflow: clip; margin-bottom: 0; container: products / inline-size; }
+.products-title { flex: 1 1 300px; min-width: 0; }
+.products-title h2 { margin: 0; font-size: 1.125rem; font-weight: 700; line-height: 1.35; letter-spacing: -.01em; }
+.products-title p { max-width: 74ch; }
+.products-tools { flex-wrap: wrap; padding-top: 0; }
+.products-tools > .v-text-field { flex: 1 1 240px; }
+.products-body { position: relative; border-top: 1px solid var(--cqa-line); background: var(--cqa-tint); }
+.products-loading { position: absolute; top: 0; z-index: 1; }
+.product-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; margin: 0; padding: 20px; list-style: none; transition: opacity .2s ease; }
+.product-grid.is-loading { opacity: .55; }
+.product {
+  position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden;
+  border: 1px solid var(--cqa-line); border-radius: 14px; background: rgb(var(--v-theme-surface));
+  transition: transform .22s cubic-bezier(.2, .8, .2, 1), box-shadow .22s ease, border-color .22s ease;
+  animation: product-in .42s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--index, 0) * 22ms);
 }
-.editor-thumbnail {
-  flex: none;
-  width: 6rem;
-  height: 6rem;
+@keyframes product-in { from { opacity: 0; transform: translateY(12px); } }
+.product:hover, .product:focus-within { border-color: rgba(var(--v-theme-primary), .35); box-shadow: var(--cqa-shadow-float); transform: translateY(-3px); }
+/* Shop photos come on white, in dark mode too. */
+.product-photo { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; background: #fff; color: #98a2b3; }
+.product-photo .v-img { width: 100%; height: 100%; transition: transform .4s cubic-bezier(.2, .8, .2, 1); }
+.product:hover .product-photo .v-img { transform: scale(1.05); }
+.product-state { position: absolute; top: 10px; inset-inline-start: 10px; max-width: calc(100% - 20px); background: color-mix(in srgb, rgb(var(--tone)) 14%, rgb(var(--v-theme-surface))); }
+.product-text { display: flex; flex: 1; flex-direction: column; gap: 3px; padding: 12px 14px 13px; border-top: 1px solid var(--cqa-line); overflow-wrap: anywhere; }
+.product-kind, .product-code { color: var(--cqa-muted); font-size: .75rem; line-height: 1.45; }
+.product-open { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: .9375rem; font-weight: 650; line-height: 1.35; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
+/* The whole card opens the product, but its code can still be selected. */
+.product-code { position: relative; z-index: 1; align-self: flex-start; }
+.product-open::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+.product-open:focus-visible { outline: none; }
+.product:has(.product-open:focus-visible) { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
+.product-action { display: inline-flex; align-items: center; gap: 5px; margin-top: auto; padding-top: 8px; color: color-mix(in srgb, rgb(var(--v-theme-primary)) 75%, rgb(var(--v-theme-on-surface))); font-size: .8125rem; font-weight: 600; }
+@container products (max-width: 560px) {
+  .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px; }
+  .product-text { padding: 10px 11px 11px; }
+  .product-state { top: 7px; inset-inline-start: 7px; padding-inline: 8px; font-size: .6875rem; }
+  .products-title p { display: none; }
 }
-.editor-identity {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.editor-name {
-  font-size: 1.125rem;
-  font-weight: 700;
-  line-height: 1.35;
-}
-.editor-meta {
-  margin-top: 0.25rem;
-  font-size: 0.875rem;
-  line-height: 1.4;
-}
-.product-images { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
-.image-card { min-width: 0; overflow: hidden; }
-.image-review-label { color: rgb(var(--v-theme-on-surface)); }
+
+.editor-header { flex-wrap: nowrap !important; }
+.editor-thumbnail { flex: none; width: 5rem; height: 5rem; background: #fff; border: 1px solid var(--cqa-line); color: #98a2b3; }
+.editor-identity { min-width: 0; overflow-wrap: anywhere; }
+.editor-name { margin: 0; font-size: 1.125rem; font-weight: 700; line-height: 1.35; }
+.editor-meta { margin-top: 4px; color: var(--cqa-muted); font-size: .8125rem; font-weight: 400; line-height: 1.4; }
+.editor-section { margin-block: 24px 14px; padding-top: 20px; border-top: 1px solid var(--cqa-line); }
+h4 { margin: 0; font-size: .9375rem; font-weight: 650; line-height: 1.4; }
+.source-card { margin-top: 12px; padding: 14px 16px; border-radius: var(--cqa-radius-inner); background: var(--cqa-tint); border: 1px solid var(--cqa-line); }
+.source-card h4 { display: flex; align-items: center; gap: 7px; }
+.source-card h4 .v-icon { color: rgb(var(--v-theme-primary)); }
+.source-card p { margin-bottom: 0; }
 .source-summary { white-space: pre-line; overflow-wrap: anywhere; }
-code { overflow-wrap: anywhere; }
-@media (max-width: 600px) {
-  .configured-filter { max-width: none; width: 100%; }
-  .editor-header { padding-inline: 1rem; }
-  .editor-thumbnail { width: 4.5rem; height: 4.5rem; }
+.product-images { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.image-card { min-width: 0; }
+.image-card.is-off .v-img { opacity: .55; }
+.image-review-label { color: rgb(var(--v-theme-on-surface)); }
+@media (max-width: 600px) { .editor-thumbnail { width: 4rem; height: 4rem; } }
+@media (prefers-reduced-motion: reduce) {
+  .product { animation: none; }
+  .product, .product-photo .v-img { transition: none; }
 }
 </style>

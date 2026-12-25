@@ -6,14 +6,15 @@
     :persistent="approvingAll || Boolean(approvingImageId)"
     aria-labelledby="product-import-image-review-title"
     @update:model-value="setOpen"
+    @after-leave="emit('afterLeave')"
   >
-    <v-card>
-      <v-card-title class="review-header d-flex align-center ga-3 flex-wrap py-4">
+    <v-card class="cqa-dialog">
+      <v-card-title class="review-header">
         <div class="flex-grow-1 min-width-0">
           <h2 id="product-import-image-review-title" class="review-title">
             {{ t('product_advisory_import_review_title') }}
           </h2>
-          <p class="text-body-2 text-medium-emphasis mb-0">
+          <p class="review-desc">
             {{ t('product_advisory_import_review_desc') }}
           </p>
         </div>
@@ -38,9 +39,7 @@
         />
       </v-card-title>
 
-      <v-divider />
-
-      <v-card-text class="pa-0">
+      <v-card-text class="review-body">
         <v-alert v-if="groupsWithImages.length === 0" type="info" variant="tonal" class="ma-4">
           {{ t('product_advisory_import_review_no_groups') }}
         </v-alert>
@@ -109,7 +108,7 @@
               </v-alert>
 
               <div v-else class="image-grid">
-                <v-card v-for="(image, index) in images" :key="image.id" variant="outlined" class="image-card">
+                <v-card v-for="(image, index) in images" :key="image.id" class="cqa-panel image-card">
                   <v-img
                     :src="image.url"
                     :alt="image.caption || t('product_advisory_import_review_image_alt', { number: index + 1 })"
@@ -154,8 +153,7 @@
         </template>
       </v-card-text>
 
-      <v-divider />
-      <v-card-actions class="justify-space-between px-4 py-3">
+      <v-card-actions class="justify-space-between">
         <v-btn
           variant="text"
           prepend-icon="mdi-chevron-left"
@@ -178,8 +176,8 @@
   </v-dialog>
 
   <v-dialog v-model="confirmApproveAll" max-width="480" :persistent="approvingAll" aria-labelledby="product-import-confirm-approval">
-    <v-card>
-      <v-card-title id="product-import-confirm-approval" class="text-wrap">{{ t('product_advisory_import_review_confirm_title') }}</v-card-title>
+    <v-card class="cqa-dialog">
+      <v-card-title id="product-import-confirm-approval">{{ t('product_advisory_import_review_confirm_title') }}</v-card-title>
       <v-card-text>
         {{ t('product_advisory_import_review_confirm_desc', { count: totalPending }) }}
       </v-card-text>
@@ -218,6 +216,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: 'update:modelValue', value: boolean): void
   (event: 'updated'): void
+  (event: 'afterLeave'): void
 }>()
 
 const { t } = useI18n()
@@ -376,18 +375,17 @@ defineExpose({ loadImages, selectGroup, approveImage, approveAll, images, curren
   min-width: 0;
 }
 
-.review-header {
-  padding-inline-end: 4.25rem;
-  position: relative;
-  white-space: normal;
-}
+.review-header { position: relative; padding-inline-end: 4.25rem !important; }
+.review-body { padding: 0 !important; }
 
 .review-title {
-  font-size: 1.375rem;
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
   line-height: 1.35;
-  margin-bottom: 0.375rem;
   overflow-wrap: anywhere;
 }
+.review-desc { margin: 2px 0 0; color: var(--cqa-muted); font-size: .8125rem; font-weight: 400; }
 
 .review-close {
   position: absolute;
@@ -406,7 +404,8 @@ defineExpose({ loadImages, selectGroup, approveImage, approveAll, images, curren
 }
 
 .group-nav {
-  border-right: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-right: 1px solid var(--cqa-line);
+  background: var(--cqa-tint);
   min-width: 0;
 }
 
