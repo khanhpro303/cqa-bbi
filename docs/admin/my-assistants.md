@@ -67,12 +67,26 @@ trong mọi việc của trợ lý riêng, không cần tick.
 
 | | |
 | --- | --- |
-| Loại file gửi được | PDF, Word (`.docx`), Excel (`.xlsx`), CSV, TXT, MD |
+| Loại file gửi được | PDF (cả bản scan), ảnh (JPG, PNG, WebP), Word (`.docx`), Excel (`.xlsx`), CSV, TXT, MD |
 | Giới hạn | 5 file một việc, 5 MB một file, tổng 11 MB |
 | Trợ lý đọc được | File gửi kèm và file các trợ lý tạo trong cùng việc, kể cả báo cáo HTML; file của [việc cũ](#trợ-lý-nhớ-gì) do chính nó làm |
-| Chưa đọc được | Bản scan, ảnh, file có mật khẩu, `.doc` và `.xls` đời cũ. Trang scan nằm giữa PDF có chữ được ghi rõ là không có chữ |
+| Chưa đọc được | File có mật khẩu, `.doc` và `.xls` đời cũ, ảnh HEIC, ảnh nằm trong Word và Excel (lưu thành PDF rồi gửi thì đọc được) |
 | Chỉ đọc một phần | PDF quá 500 trang, bảng quá 200 cột: kết quả đọc ghi rõ là còn thiếu |
 
+- **Excel, Word, CSV và PDF có chữ:** app lấy chữ và số ra khỏi file, model AI của trợ lý phân tích và trả lời. Số
+  liệu lấy thẳng từ ô nên chính xác, và không tốn thêm tiền AI cho việc đọc.
+- **Ảnh, bản scan, và hình, biểu đồ, con dấu trong PDF:** một model AI nhìn từng trang rồi chép lại cho trợ lý, tối đa
+  3 trang một lần đọc. AI có thể đọc nhầm số và mã trên ảnh, nên trợ lý được dặn nói rõ số nào đọc từ ảnh.
+  - Model: **Agents AI › Model tác vụ › Trợ lý riêng: đọc ảnh và bản scan**, phải là model nhìn được ảnh. Để trống thì
+    dùng model mặc định. Prompt: **AI Engine › Trợ lý riêng: đọc ảnh và bản scan**.
+  - Tiền đọc ảnh tính vào chi phí tối đa của việc và ghi ở nhật ký chi phí theo tác vụ `assistant_file_reader`. Các trang
+    của một lần đọc được xem cùng lúc, nên có thể vượt mức tối đa bằng tiền của tối đa 3 trang.
+  - Ảnh chụp màn hình dài (cao hơn 3 lần chiều ngang) được cắt thành nhiều trang để chữ còn đọc được; vài dòng cuối của
+    một trang lặp lại ở đầu trang sau và trợ lý được dặn không đếm hai lần.
+  - PDF chỉ được nhìn phần trong khung trang (crop box), giống người mở file thấy. Trang PDF dài hơn 3 lần chiều ngang
+    (trang web lưu thành một trang PDF) thì không nhìn được: hãy chụp từng phần rồi gửi ảnh.
+  - Bản chép đầy đủ của mỗi trang được giữ cùng file, nên đọc lại trang đó không tốn tiền lần nữa. Hỏi riêng một điều
+    về trang thì tính tiền mỗi lần hỏi. Bản chép xóa cùng với việc.
 - File được đọc thử ngay lúc giao. File không đọc được thì việc chưa được tạo và trang nói rõ lý do.
 - Trợ lý đọc từng trang (khoảng 16.000 ký tự) và lọc được dòng theo chữ, nên bảng dài không
   phải đọc hết. Nó được dặn nói rõ khi chưa đọc hết file.
@@ -88,9 +102,10 @@ trong mọi việc của trợ lý riêng, không cần tick.
 - File xóa cùng với việc.
 
 Mỗi lần đọc chạy trong một tiến trình riêng, bằng tài khoản không có quyền (`nobody`): tối đa 400 MB
-RAM và 15 giây CPU, thêm chừng đó cho `pdftotext` khi đọc PDF, và hai lần đọc cùng lúc. File hỏng hoặc
+RAM và 15 giây CPU, thêm chừng đó cho mỗi công cụ PDF (`pdftotext`, `pdfinfo`, `pdftoppm`), và hai lần đọc cùng lúc. Ảnh và trang scan
+cũng được vẽ lại ở đó, thành ảnh JPEG tối đa 160 KB, rồi mới gửi cho model AI. File hỏng hoặc
 cố tình gây hại chỉ làm lần đọc đó thất bại. Xem trước file trên app cũng chạy như vậy; file quá nặng thì
-chỉ còn nút tải về. Code: `sandbox`, `fileread`, `artifactview`, `agenttask/read_file.go`.
+chỉ còn nút tải về. Code: `sandbox`, `fileread`, `artifactview`, `agenttask/read_file.go`, `agenttask/look.go`, `api/handlers/personal_look.go`.
 
 Khi phải quay lại phiên bản chưa có phần này: phiên bản cũ không biết dấu "có file riêng"
 (`given_files`), nên hiện việc có file gửi kèm cho admin có quyền AI Agents và ẩn nó với người giao không

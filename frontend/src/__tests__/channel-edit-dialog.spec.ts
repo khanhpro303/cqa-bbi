@@ -170,6 +170,26 @@ it.each([
   expect(wrapper.find('[data-testid="personal-zalo-approvals"]').exists()).toBe(visible)
 })
 
+it.each([
+  ['personal_zalo_import', en.channel_paused_personal_zalo, true],
+  ['zalo_oa', en.channel_paused, false],
+])('says what happens to new messages when a %s channel is switched off', async (channel_type, snackbar, warned) => {
+  storedChannel = { ...personal, channel_type }
+  const list = (await mountPage(false)).wrapper
+  await list.get(`[aria-label="${en.status} · ${personal.name}"]`).setValue(false)
+  await flushPromises()
+  expect(storedChannel.is_active).toBe(false)
+  expect(list.get('[data-timeout]').text()).toBe(snackbar)
+  unmount?.()
+
+  const { wrapper } = await mountPage(true)
+  expect(wrapper.text()).toContain(en.channel_inactive_error)
+  expect(wrapper.text().includes(en.channel_off_personal_zalo_notice)).toBe(warned)
+  await wrapper.get('button[aria-label="' + en.edit_channel + '"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[role="dialog"]').text().includes(en.channel_off_personal_zalo_notice)).toBe(warned)
+})
+
 it('retains owner drafts across channel sections without refetching or saving', async () => {
   const { wrapper } = await mountPage(true)
   const requests = api.get.mock.calls.length

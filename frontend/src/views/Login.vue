@@ -1,48 +1,65 @@
 <template>
-  <v-card class="pa-6" elevation="2">
-    <v-card-title class="text-h6 text-center pb-4">{{ $t('login_title') }}</v-card-title>
-    <v-alert v-if="errorMsg" type="error" variant="tonal" density="compact" class="mb-4">{{ errorMsg }}</v-alert>
-    <v-form @submit.prevent="handleLogin">
+  <div>
+    <h1>{{ $t('login_title') }}</h1>
+    <v-alert v-if="errorMsg" type="error" variant="tonal" density="compact" rounded="lg" class="login-error mb-5">{{ errorMsg }}</v-alert>
+    <v-form class="login-form" @submit.prevent="handleLogin">
       <v-text-field
         v-model="email"
         :label="$t('email')"
         type="email"
-        prepend-inner-icon="mdi-email"
+        autocomplete="username"
+        autocapitalize="none"
+        prepend-inner-icon="mdi-email-outline"
+        hide-details
         required
-        class="mb-2"
       />
       <v-text-field
         v-model="password"
         :label="$t('password')"
         :type="showPass ? 'text' : 'password'"
-        prepend-inner-icon="mdi-lock"
-        :append-inner-icon="showPass ? 'mdi-eye-off' : 'mdi-eye'"
+        autocomplete="current-password"
+        autocapitalize="none"
+        prepend-inner-icon="mdi-lock-outline"
+        :append-inner-icon="showPass ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
         @click:append-inner="showPass = !showPass"
+        hide-details
         required
-        class="mb-4"
       />
-      <v-btn type="submit" color="primary" block size="large" :loading="loading" :disabled="!!providerLoading">
+      <v-btn type="submit" color="primary" variant="flat" block size="large" class="mt-1" :loading="loading" :disabled="!!providerLoading">
         {{ $t('login') }}
       </v-btn>
     </v-form>
 
-    <template v-if="enabled.google || enabled.facebook">
-      <div class="d-flex align-center my-5">
-        <v-divider />
-        <span class="text-caption text-medium-emphasis mx-3">{{ $t('or') }}</span>
-        <v-divider />
+    <!-- Known only after the server answers: the card makes room for it smoothly. -->
+    <Transition name="login-more">
+      <div v-if="enabled.google || enabled.facebook" class="login-more">
+        <div class="login-more__in">
+          <div class="d-flex align-center">
+            <v-divider />
+            <span class="text-caption text-medium-emphasis mx-3">{{ $t('or') }}</span>
+            <v-divider />
+          </div>
+          <v-btn v-if="enabled.google" variant="outlined" block size="large" class="login-provider" data-testid="login-google"
+            :loading="providerLoading === 'google'" :disabled="loading || !!providerLoading" @click="startProviderLogin('google')">
+            <template #prepend>
+              <svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true">
+                <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+                <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+                <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+                <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+              </svg>
+            </template>
+            {{ $t('continue_with_google') }}
+          </v-btn>
+          <v-btn v-if="enabled.facebook" variant="outlined" block size="large" class="login-provider" data-testid="login-facebook"
+            :loading="providerLoading === 'facebook'" :disabled="loading || !!providerLoading" @click="startProviderLogin('facebook')">
+            <template #prepend><v-icon color="#1877F2" size="24">mdi-facebook</v-icon></template>
+            {{ $t('continue_with_facebook') }}
+          </v-btn>
+        </div>
       </div>
-      <v-btn v-if="enabled.google" variant="outlined" block size="large" prepend-icon="mdi-google" data-testid="login-google"
-        :loading="providerLoading === 'google'" :disabled="loading || !!providerLoading" @click="startProviderLogin('google')">
-        {{ $t('continue_with_google') }}
-      </v-btn>
-      <v-btn v-if="enabled.facebook" color="#1877F2" block size="large" prepend-icon="mdi-facebook" data-testid="login-facebook"
-        :class="{ 'mt-3': enabled.google }"
-        :loading="providerLoading === 'facebook'" :disabled="loading || !!providerLoading" @click="startProviderLogin('facebook')">
-        {{ $t('continue_with_facebook') }}
-      </v-btn>
-    </template>
-  </v-card>
+    </Transition>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -146,3 +163,16 @@ async function handleLogin() {
   }
 }
 </script>
+
+<style scoped>
+.login-error :deep(.v-alert__content) { color: rgb(var(--v-theme-on-surface)); }
+.login-form { display: grid; gap: 16px; }
+.login-more { display: grid; grid-template-rows: 1fr; }
+.login-more__in { display: grid; gap: 12px; min-height: 0; padding-top: 16px; }
+.login-provider { border-color: rgba(var(--v-theme-on-surface), 0.2); }
+@media (prefers-reduced-motion: no-preference) {
+  .login-more-enter-active { transition: grid-template-rows 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.35s ease; }
+  .login-more-enter-active .login-more__in { overflow: hidden; }
+}
+.login-more-enter-from { grid-template-rows: 0fr; opacity: 0; }
+</style>

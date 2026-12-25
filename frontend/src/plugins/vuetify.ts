@@ -2,11 +2,12 @@ import 'vuetify/styles'
 import '@mdi/font/css/materialdesignicons.css'
 import { createVuetify } from 'vuetify'
 import { en, vi } from 'vuetify/locale'
+import { savedColorMode } from '../composables/useColorMode'
 
 export default createVuetify({
   locale: { locale: 'vi', fallback: 'en', messages: { vi, en } },
   theme: {
-    defaultTheme: 'light',
+    defaultTheme: savedColorMode(),
     themes: {
       light: {
         colors: {

@@ -6,6 +6,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -45,7 +46,7 @@ func GetPersonalZaloSyncSettings(c *gin.Context) {
 	}
 
 	var channel models.Channel
-	err := db.DB.WithContext(c.Request.Context()).Select("is_active", "external_id", "metadata").
+	err := db.DB.WithContext(c.Request.Context()).Select("is_active", "external_id", "metadata", "updated_at").
 		Where("id = ? AND tenant_id = ? AND channel_type = ?", req.ChannelID, req.TenantID, "personal_zalo_import").First(&channel).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "channel_not_found"})
@@ -60,11 +61,20 @@ func GetPersonalZaloSyncSettings(c *gin.Context) {
 		return
 	}
 
+	// Switching a channel off sets updated_at, and later edits only move it
+	// forward, so an inactive channel has been off at least since then. The
+	// gateway drops what was sent after this time: an edit can make it keep a
+	// message too many, but not drop one sent while the channel was on.
+	var inactiveSince *time.Time
+	if !channel.IsActive {
+		inactiveSince = &channel.UpdatedAt
+	}
 	metadata, _ := decodeMetadataObject(channel.Metadata)
 	c.JSON(http.StatusOK, struct {
-		Active              bool `json:"active"`
-		SyncIntervalMinutes int  `json:"sync_interval_minutes,omitempty"`
-	}{channel.IsActive, personalZaloSyncInterval(metadata)})
+		Active              bool       `json:"active"`
+		SyncIntervalMinutes int        `json:"sync_interval_minutes,omitempty"`
+		InactiveSince       *time.Time `json:"inactive_since,omitempty"`
+	}{channel.IsActive, personalZaloSyncInterval(metadata), inactiveSince})
 }
 
 func testPersonalZaloGatewayConnection(c *gin.Context, channel models.Channel) {

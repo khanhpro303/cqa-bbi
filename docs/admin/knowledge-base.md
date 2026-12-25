@@ -108,7 +108,12 @@ sàng, cả hai flow Langflow tra qua công cụ `search_knowledge` theo quyền
 ## Thao tác trên trang
 
 - **Tải tài liệu**: PDF (có lớp chữ, PDF scan cần OCR trước), DOCX, XLSX, TXT,
-  MD, CSV, HTML; tối đa 20 MB mỗi tệp. Chọn "Ai được dùng".
+  MD, CSV, HTML; tối đa 20 MB mỗi tệp. Kéo thả hoặc chọn nhiều tệp, rồi chọn
+  "Ai được dùng". Ô **Nhãn cho lượt tải này** gắn cùng một bộ nhãn cho mọi tệp
+  trong lượt đó, có thể bỏ trống. Tệp lỗi ở lại trong hộp thoại kèm lý do để tải
+  lại; tệp đã gửi xong thì không gửi lần hai.
+- **Tìm và lọc**: bấm vào ô số liệu để lọc theo trạng thái, tìm theo tên hoặc
+  người thêm (không cần dấu), lọc theo nhãn. Tài liệu đã tắt chỉ đếm ở **Đã tắt**.
 - **Nhập văn bản**: dán nội dung trực tiếp.
 - **Nhập từ link**: đọc nội dung một trang công khai bằng Firecrawl.
 - **Chat thử**: xem câu trả lời từ flow Langflow đã cấu hình trong một phiên thử

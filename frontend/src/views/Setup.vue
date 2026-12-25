@@ -1,13 +1,13 @@
 <template>
-  <v-card class="pa-6" elevation="2">
-    <v-card-title class="text-h6 text-center pb-2">BBI CRM Agent</v-card-title>
-    <p class="text-body-2 text-center text-grey mb-4">Tạo tài khoản quản trị viên đầu tiên</p>
+  <div>
+    <h1>Tạo tài khoản quản trị viên đầu tiên</h1>
     <v-form @submit.prevent="handleSetup">
       <v-text-field
         v-model="email"
         label="Email"
         type="email"
-        prepend-inner-icon="mdi-email"
+        autocomplete="username"
+        prepend-inner-icon="mdi-email-outline"
         :error-messages="errorMsg"
         required
         class="mb-2"
@@ -15,15 +15,16 @@
       <v-text-field
         v-model="name"
         label="Tên hiển thị"
-        prepend-inner-icon="mdi-account"
+        prepend-inner-icon="mdi-account-outline"
         class="mb-2"
       />
       <v-text-field
         v-model="password"
         label="Mật khẩu"
         :type="showPass ? 'text' : 'password'"
-        prepend-inner-icon="mdi-lock"
-        :append-inner-icon="showPass ? 'mdi-eye-off' : 'mdi-eye'"
+        autocomplete="new-password"
+        prepend-inner-icon="mdi-lock-outline"
+        :append-inner-icon="showPass ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
         @click:append-inner="showPass = !showPass"
         required
         class="mb-2"
@@ -33,16 +34,17 @@
         v-model="confirmPassword"
         label="Nhập lại mật khẩu"
         :type="showPass ? 'text' : 'password'"
-        prepend-inner-icon="mdi-lock-check"
+        autocomplete="new-password"
+        prepend-inner-icon="mdi-lock-check-outline"
         :error-messages="confirmError"
         required
         class="mb-4"
       />
-      <v-btn type="submit" color="primary" block size="large" :loading="loading">
+      <v-btn type="submit" color="primary" variant="flat" block size="large" :loading="loading">
         Tạo tài khoản
       </v-btn>
     </v-form>
-  </v-card>
+  </div>
 </template>
 
 <script setup lang="ts">

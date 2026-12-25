@@ -33,6 +33,9 @@ export interface GatewayMessageRecord {
   sentAt: string;
   rawData: Record<string, unknown>;
   syncedAt?: string;
+  // Sent while the CQA channel was off. syncedAt is set too, so nothing waits
+  // to send it, but CQA never received it.
+  importSkipped?: true;
   deletedAt?: string;
   historyOnly?: boolean;
 }

@@ -205,6 +205,13 @@ Bấm vào card kênh để xem:
 - Lịch sử đồng bộ
 - Trạng thái kết nối
 
+### Tắt kênh tạm thời
+
+Gạt công tắc trên card kênh để tạm dừng. Tin nhắn gửi và nhận trong lúc kênh tắt được xử lý khác nhau:
+
+- **Zalo cá nhân**: không vào hệ thống, kể cả khi bật lại. Tài khoản vẫn đăng nhập. Tin gửi trước khi tắt mà chưa kịp đồng bộ sẽ vào hệ thống khi bật lại. Nếu tài khoản bị mất kết nối trong lúc kênh tắt, Zalo có thể gửi lại một số tin gần đây khi kết nối lại.
+- **Facebook và chat 1:1 của Zalo OA**: được đồng bộ bù sau khi bật lại (Zalo OA có giới hạn số cuộc chat mỗi lần đồng bộ).
+
 ### Xóa kênh
 
 Bấm icon thùng rác trên card kênh.

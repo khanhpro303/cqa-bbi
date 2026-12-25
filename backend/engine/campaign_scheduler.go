@@ -121,7 +121,7 @@ func (s *Scheduler) fireCampaignSegment(segmentID string) {
 		if errors.Is(err, ErrCampaignChannelInactive) {
 			// Mirror the warning-bell semantics: record why the send was skipped.
 			now := time.Now()
-			db.DB.Create(&models.CampaignRun{
+			if err := createCampaignRow(db.DB, campaign.ID, &models.CampaignRun{
 				ID:           uuid.New().String(),
 				TenantID:     campaign.TenantID,
 				CampaignID:   campaign.ID,
@@ -131,7 +131,9 @@ func (s *Scheduler) fireCampaignSegment(segmentID string) {
 				FailCount:    1,
 				Status:       "error",
 				ErrorMessage: "channel_inactive",
-			})
+			}); err != nil {
+				log.Printf("[scheduler] save run of campaign %s: %v", campaign.ID, err)
+			}
 			log.Printf("[scheduler] campaign %s segment %s skipped: channel_inactive", campaign.ID, segmentID)
 			return
 		}

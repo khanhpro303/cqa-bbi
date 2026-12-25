@@ -12,6 +12,7 @@ import type {
   GatewayChatbotTurnStatus,
   GatewayConversationRecord,
   GatewayInternbotReply,
+  GatewayMessageRecord,
   GatewayStoreShape,
   IncomingGatewayMessage,
   PersonalReconciliationDelivery,
@@ -351,8 +352,10 @@ export class GatewayStore {
             ...replayReply.zalo_reply,
           },
         };
-        delete record.syncedAt;
-        conversation.pending = true;
+        if (!record.importSkipped) {
+          delete record.syncedAt;
+          conversation.pending = true;
+        }
       }
       // History can arrive first on reconnect. Only the first live copy may
       // start a turn. An absent marker on older records keeps them deduplicated.
@@ -755,7 +758,7 @@ export class GatewayStore {
           thread_type: conv.threadType,
           external_user_id: conv.externalUserId,
           customer_name: conv.customerName,
-          last_message_at: conv.lastMessageAt,
+          last_message_at: lastImportableMessageAt(conv),
           metadata: conv.metadata,
         },
         messages: unsynced.map((msg) => ({
@@ -817,6 +820,46 @@ export class GatewayStore {
     });
   }
 
+  // CQA answered that the channel is off since `offSince`: messages sent from
+  // then on never go to CQA, older ones wait until it is on again. The messages
+  // stay stored, so a history replay does not bring them back as new. `seen` was
+  // read before CQA was asked, because a message that arrives after the answer
+  // may belong to a channel that has just been switched on.
+  async skipImportsSince(seen: GatewayAccountRecord, offSince: string): Promise<number> {
+    const sentWhileOff = (message: GatewayMessageRecord) => !message.syncedAt && message.sentAt >= offSince;
+    const skips = Object.entries(seen.threads).flatMap(([threadKey, conv]) => {
+      if (!conv.pending) return [];
+      const recallPrefix = `recall:${conv.externalId}:`;
+      const ids = conv.messageOrder.filter((id) => {
+        if (!sentWhileOff(conv.messages[id])) return false;
+        // CQA must still learn that a message sent before the switch-off was recalled.
+        const recalled = id.startsWith(recallPrefix) ? conv.messages[id.slice(recallPrefix.length)] : undefined;
+        return !recalled || recalled.importSkipped || sentWhileOff(recalled);
+      });
+      return ids.length > 0 ? [{ threadKey, ids }] : [];
+    });
+    if (skips.length === 0) return 0;
+
+    return this.updateState((state) => {
+      const account = state.accounts[seen.id];
+      if (!account) return 0;
+      const skippedAt = nowISO();
+      let skipped = 0;
+      for (const { threadKey, ids } of skips) {
+        const conv = account.threads[threadKey];
+        for (const id of ids) {
+          const message = conv.messages[id];
+          if (message.syncedAt) continue;
+          message.syncedAt = skippedAt;
+          message.importSkipped = true;
+          skipped++;
+        }
+        conv.pending = conv.messageOrder.some((id) => !conv.messages[id].syncedAt);
+      }
+      return skipped;
+    });
+  }
+
   private async readState(): Promise<GatewayStoreShape> {
     const raw = await fs.readFile(this.filePath, 'utf8');
     const parsed = JSON.parse(raw) as GatewayStoreShape;
@@ -845,6 +888,13 @@ export class GatewayStore {
     await nextWrite;
     return result;
   }
+}
+
+// CQA shows this time on the conversation, so it must be of a message CQA can have.
+function lastImportableMessageAt(conv: GatewayConversationRecord): string {
+  const messages = conv.messageOrder.map((id) => conv.messages[id]);
+  if (!messages.some((message) => message.importSkipped)) return conv.lastMessageAt;
+  return messages.reduce((latest, { importSkipped, sentAt }) => !importSkipped && sentAt > latest ? sentAt : latest, '');
 }
 
 function chatbotTurnKey(message: IncomingGatewayMessage): string {

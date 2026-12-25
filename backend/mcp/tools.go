@@ -1,171 +1,299 @@
 package mcp
 
-// ToolDefinition describes an MCP tool.
-type ToolDefinition struct {
-	Name        string      `json:"name"`
-	Description string      `json:"description"`
-	InputSchema InputSchema `json:"inputSchema"`
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/gin-gonic/gin"
+	mysqldriver "github.com/go-sql-driver/mysql"
+	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/pkg"
+)
+
+// externalAccess is the workspace permission that lets a person's outside AI
+// read that workspace: the one that opens the "Kết nối MCP" page.
+const externalAccess = models.PermSettings + ":r"
+
+// caller is the person a tool runs for, in one workspace. Tools get nothing
+// else about the request.
+type caller struct{ UserID, TenantID, Role, Permissions string }
+
+// can reports whether the caller holds a grant such as "messages:r".
+// "jobs:r|logs:r" asks for any one of them.
+func (by caller) can(grant string) bool {
+	for one := range strings.SplitSeq(grant, "|") {
+		resource, action, _ := strings.Cut(one, ":")
+		if middleware.HasPermission(by.Role, by.Permissions, resource, action) {
+			return true
+		}
+	}
+	return false
 }
 
-type InputSchema struct {
-	Type       string                 `json:"type"`
-	Properties map[string]Property    `json:"properties,omitempty"`
-	Required   []string               `json:"required,omitempty"`
+// tool is one thing an outside AI can do. Every tool only reads: the AI also
+// reads text written by customers, and nobody confirms what it does here.
+type tool struct {
+	name, title, description string
+	params                   []param
+	required                 []string
+	// needs are the grants the web asks for the same data; all must hold.
+	needs []string
+	// anyWorkspace: the tool takes no tenant_id.
+	anyWorkspace bool
+	// run returns fields picked one by one, never a database model: those
+	// hold keys, provider payloads and recipients.
+	run func(ctx context.Context, by caller, args arguments) (any, error)
 }
 
-type Property struct {
-	Type        string `json:"type"`
-	Description string `json:"description"`
-}
+type param struct{ name, kind, description string }
+
+// refusal is an error the AI can act on. Any other error is only logged.
+type refusal string
+
+func (r refusal) Error() string { return string(r) }
 
 func handleToolsList() interface{} {
-	return map[string]interface{}{
-		"tools": getAllTools(),
+	list := make([]gin.H, 0, len(tools))
+	for _, t := range tools {
+		properties, required := gin.H{}, []string{}
+		if !t.anyWorkspace {
+			properties["tenant_id"] = gin.H{"type": "string", "description": "Company id from cqa_list_tenants"}
+			required = append(required, "tenant_id")
+		}
+		for _, p := range t.params {
+			properties[p.name] = gin.H{"type": p.kind, "description": p.description}
+		}
+		list = append(list, gin.H{
+			"name": t.name, "title": t.title, "description": t.description,
+			"inputSchema": gin.H{"type": "object", "properties": properties, "required": append(required, t.required...)},
+			"annotations": gin.H{"title": t.title, "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false},
+		})
+	}
+	return gin.H{"tools": list}
+}
+
+func findTool(name string) (tool, bool) {
+	for _, t := range tools {
+		if t.name == name {
+			return t, true
+		}
+	}
+	return tool{}, false
+}
+
+func handleToolsCall(c *gin.Context, raw json.RawMessage) (interface{}, *RPCError) {
+	var call struct {
+		Name      string    `json:"name"`
+		Arguments arguments `json:"arguments"`
+	}
+	if err := json.Unmarshal(raw, &call); err != nil {
+		return nil, &RPCError{Code: -32602, Message: "Invalid params"}
+	}
+	t, ok := findTool(call.Name)
+	if !ok {
+		return nil, &RPCError{Code: -32602, Message: "Unknown tool: " + call.Name}
+	}
+
+	started, status := time.Now(), "ok"
+	by := caller{UserID: middleware.GetUserID(c), TenantID: call.Arguments.text("tenant_id")}
+	out, err := runTool(c.Request.Context(), t, by, call.Arguments)
+	var refused refusal
+	var stopped *mysqldriver.MySQLError
+	if errors.As(err, &refused) {
+		status = "refused"
+	} else if errors.As(err, &stopped) && stopped.Number == 3024 { // MAX_EXECUTION_TIME
+		status, refused = "too_slow", "This took too long. Ask for a shorter period."
+	} else if err != nil {
+		log.Printf("[mcp] tool=%s: %v", t.name, err)
+		status, refused = "failed", "The data could not be read right now. Try again later."
+	}
+	log.Printf("[mcp] tool=%s user=%s connection=%s tenant=%q status=%s ms=%d",
+		t.name, by.UserID, c.GetString("mcp_connection"), by.TenantID, status, time.Since(started).Milliseconds())
+	if err != nil {
+		return toolText(string(refused), true), nil
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return nil, &RPCError{Code: -32603, Message: "Internal error"}
+	}
+	return toolText(string(encoded), false), nil
+}
+
+func toolText(text string, failed bool) gin.H {
+	return gin.H{"content": []gin.H{{"type": "text", "text": text}}, "isError": failed}
+}
+
+// running bounds the tools at work: AI apps ask for many at once, on the
+// database the chatbots answer from.
+var running = make(chan struct{}, 4)
+
+// runTool checks what the caller may read, as stored now, then runs the tool.
+func runTool(ctx context.Context, t tool, by caller, args arguments) (any, error) {
+	select {
+	case running <- struct{}{}:
+		defer func() { <-running }()
+	case <-time.After(5 * time.Second):
+		return nil, refusal("too many requests are running, try again in a few seconds")
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if t.anyWorkspace {
+		return t.run(ctx, by, args)
+	}
+	if by.TenantID == "" {
+		return nil, refusal("tenant_id is required")
+	}
+	var membership models.UserTenant
+	found := db.DB.WithContext(ctx).Where("user_id = ? AND tenant_id = ?", by.UserID, by.TenantID).Limit(1).Find(&membership)
+	if found.Error != nil {
+		return nil, found.Error
+	}
+	if found.RowsAffected == 0 {
+		return nil, refusal("access denied: you don't have access to this tenant")
+	}
+	by.Role, by.Permissions = membership.Role, membership.Permissions
+	for _, grant := range append([]string{externalAccess}, t.needs...) {
+		if !by.can(grant) {
+			return nil, refusal("access denied: missing permission " + grant)
+		}
+	}
+	return t.run(ctx, by, args)
+}
+
+type workspace struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Slug string `json:"slug"`
+}
+
+// openWorkspaces are the companies a person's outside AI may read.
+func openWorkspaces(ctx context.Context, userID string) ([]workspace, error) {
+	var rows []struct {
+		Workspace         workspace `gorm:"embedded"`
+		Role, Permissions string
+	}
+	if err := db.DB.WithContext(ctx).Model(&models.UserTenant{}).
+		Select("tenants.id, tenants.name, tenants.slug, user_tenants.role, user_tenants.permissions").
+		Joins("JOIN tenants ON tenants.id = user_tenants.tenant_id").
+		Where("user_tenants.user_id = ?", userID).Order("tenants.name").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := []workspace{}
+	for _, row := range rows {
+		if (caller{Role: row.Role, Permissions: row.Permissions}).can(externalAccess) {
+			out = append(out, row.Workspace)
+		}
+	}
+	return out, nil
+}
+
+// arguments are the tool's arguments as sent. Some clients send every value as text.
+type arguments map[string]any
+
+func (a arguments) text(name string) string {
+	s, _ := a[name].(string)
+	return strings.TrimSpace(s)
+}
+
+func (a arguments) flag(name string) bool {
+	switch v := a[name].(type) {
+	case bool:
+		return v
+	case string:
+		return strings.EqualFold(strings.TrimSpace(v), "true")
+	}
+	return false
+}
+
+// number is between 1 and highest; missing or unreadable gives def.
+func (a arguments) number(name string, def, highest int) int {
+	n := 0
+	switch v := a[name].(type) {
+	case float64:
+		n = int(math.Min(v, float64(highest)))
+	case string:
+		n, _ = strconv.Atoi(strings.TrimSpace(v))
+	}
+	if n < 1 {
+		return def
+	}
+	return min(n, highest)
+}
+
+// since reads a day (Vietnam time) or a full RFC 3339 time; missing is the zero time.
+func (a arguments) since() (time.Time, error) {
+	v := a.text("since")
+	if v == "" {
+		return time.Time{}, nil
+	}
+	if t, err := time.ParseInLocation(time.DateOnly, v, pkg.VNLocation); err == nil {
+		return t, nil
+	}
+	if t, err := time.Parse(time.RFC3339, v); err == nil {
+		return t, nil
+	}
+	return time.Time{}, refusal("since must be a date such as 2026-01-31, or an RFC 3339 time")
+}
+
+// oneOf returns the argument, or def when missing, if it is one of allowed.
+func (a arguments) oneOf(name, def string, allowed ...string) (string, error) {
+	v := a.text(name)
+	if v == "" {
+		return def, nil
+	}
+	for _, one := range append(allowed, def) {
+		if v == one {
+			return v, nil
+		}
+	}
+	return "", refusal(fmt.Sprintf("%s must be one of: %s", name, strings.Join(allowed, ", ")))
+}
+
+// containing makes text literal for LIKE ? ESCAPE '!'.
+func containing(text string) string {
+	return "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(text) + "%"
+}
+
+// clip keeps an answer within what AI apps accept.
+func clip(text string, runes int) string {
+	if utf8.RuneCountInString(text) <= runes {
+		return text
+	}
+	return string([]rune(text)[:runes]) + "…"
+}
+
+// quote is text people typed: clipped, and without the passwords and codes
+// they sometimes send, as for the app's own AI.
+func quote(text string, runes int) string {
+	return clip(engine.RedactPersonalZaloSecrets(text), runes)
+}
+
+// inVN shows times as the app's screens do.
+func inVN(times ...*time.Time) {
+	for _, t := range times {
+		if t != nil {
+			*t = pkg.ToVN(*t)
+		}
 	}
 }
 
-func getAllTools() []ToolDefinition {
-	return []ToolDefinition{
-		{
-			Name:        "cqa_list_tenants",
-			Description: "List all companies the user has access to, with summary stats (channels, jobs, conversations).",
-			InputSchema: InputSchema{Type: "object"},
-		},
-		{
-			Name:        "cqa_get_tenant",
-			Description: "Get details of a specific company including settings and stats overview.",
-			InputSchema: InputSchema{
-				Type: "object",
-				Properties: map[string]Property{
-					"tenant_id": {Type: "string", Description: "Tenant UUID"},
-				},
-				Required: []string{"tenant_id"},
-			},
-		},
-		{
-			Name:        "cqa_list_channels",
-			Description: "List chat channels for a company with status, last sync time, and message count.",
-			InputSchema: InputSchema{
-				Type: "object",
-				Properties: map[string]Property{
-					"tenant_id": {Type: "string", Description: "Tenant UUID"},
-				},
-				Required: []string{"tenant_id"},
-			},
-		},
-		{
-			Name:        "cqa_list_conversations",
-			Description: "List conversations, optionally filtered by channel, date range, or customer name.",
-			InputSchema: InputSchema{
-				Type: "object",
-				Properties: map[string]Property{
-					"tenant_id":  {Type: "string", Description: "Tenant UUID"},
-					"channel_id": {Type: "string", Description: "Optional channel filter"},
-					"since":      {Type: "string", Description: "ISO8601 date, filter conversations updated after this"},
-					"limit":      {Type: "string", Description: "Max results (default 20)"},
-				},
-				Required: []string{"tenant_id"},
-			},
-		},
-		{
-			Name:        "cqa_get_messages",
-			Description: "Get messages for a specific conversation with pagination.",
-			InputSchema: InputSchema{
-				Type: "object",
-				Properties: map[string]Property{
-					"tenant_id":       {Type: "string", Description: "Tenant UUID"},
-					"conversation_id": {Type: "string", Description: "Conversation UUID"},
-					"limit":           {Type: "string", Description: "Max results (default 50)"},
-				},
-				Required: []string{"tenant_id", "conversation_id"},
-			},
-		},
-		{
-			Name:        "cqa_search_messages",
-			Description: "Search messages by keyword across all conversations.",
-			InputSchema: InputSchema{
-				Type: "object",
-				Properties: map[string]Property{
-					"tenant_id": {Type: "string", Description: "Tenant UUID"},
-					"query":     {Type: "string", Description: "Search keyword"},
-					"limit":     {Type: "string", Description: "Max results (default 20)"},
-				},
-				Required: []string{"tenant_id", "query"},
-			},
-		},
-		{
-			Name:        "cqa_list_jobs",
-			Description: "List analysis jobs for a company with status and last run info.",
-			InputSchema: InputSchema{
-				Type: "object",
-				Properties: map[string]Property{
-					"tenant_id": {Type: "string", Description: "Tenant UUID"},
-				},
-				Required: []string{"tenant_id"},
-			},
-		},
-		{
-			Name:        "cqa_get_job_results",
-			Description: "Get analysis results for a specific job run.",
-			InputSchema: InputSchema{
-				Type: "object",
-				Properties: map[string]Property{
-					"tenant_id":  {Type: "string", Description: "Tenant UUID"},
-					"job_run_id": {Type: "string", Description: "Job run UUID"},
-				},
-				Required: []string{"tenant_id", "job_run_id"},
-			},
-		},
-		{
-			Name:        "cqa_search_violations",
-			Description: "Search QC violations by severity, date, channel, or keyword.",
-			InputSchema: InputSchema{
-				Type: "object",
-				Properties: map[string]Property{
-					"tenant_id": {Type: "string", Description: "Tenant UUID"},
-					"severity":  {Type: "string", Description: "NGHIEM_TRONG or CAN_CAI_THIEN"},
-					"since":     {Type: "string", Description: "ISO8601 date filter"},
-					"limit":     {Type: "string", Description: "Max results (default 20)"},
-				},
-				Required: []string{"tenant_id"},
-			},
-		},
-		{
-			Name:        "cqa_get_stats",
-			Description: "Get overall statistics: conversations, issues, tags by time period.",
-			InputSchema: InputSchema{
-				Type: "object",
-				Properties: map[string]Property{
-					"tenant_id": {Type: "string", Description: "Tenant UUID"},
-					"period":    {Type: "string", Description: "today, week, month (default: today)"},
-				},
-				Required: []string{"tenant_id"},
-			},
-		},
-		{
-			Name:        "cqa_get_notification_logs",
-			Description: "Get notification history filtered by date, channel type, or status.",
-			InputSchema: InputSchema{
-				Type: "object",
-				Properties: map[string]Property{
-					"tenant_id": {Type: "string", Description: "Tenant UUID"},
-					"status":    {Type: "string", Description: "sent or failed"},
-					"limit":     {Type: "string", Description: "Max results (default 20)"},
-				},
-				Required: []string{"tenant_id"},
-			},
-		},
-		{
-			Name:        "cqa_trigger_job",
-			Description: "Manually trigger an analysis job to run immediately.",
-			InputSchema: InputSchema{
-				Type: "object",
-				Properties: map[string]Property{
-					"tenant_id": {Type: "string", Description: "Tenant UUID"},
-					"job_id":    {Type: "string", Description: "Job UUID to trigger"},
-				},
-				Required: []string{"tenant_id", "job_id"},
-			},
-		},
+// firstPage cuts the one row read past the limit and says whether there are
+// more. Lists of big tables sort by time and id both descending: MySQL then
+// reads the page from the index instead of sorting all of the company's rows.
+func firstPage[T any](rows []T, limit int) ([]T, bool) {
+	if len(rows) > limit {
+		return rows[:limit], true
 	}
+	return rows, false
 }

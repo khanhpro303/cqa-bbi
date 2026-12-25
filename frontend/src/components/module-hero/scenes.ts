@@ -36,6 +36,46 @@ function sitting(who: Actor) {
   who.legL.rotation.x = who.legR.rotation.x = -1.35
 }
 
+/** The front door: a message is being written, and the team is there to answer. */
+const login: Scene = k => {
+  k.alone = true
+  k.air = { kind: 'petal', color: '#ffbfae' }
+  k.sky = [2.1, 2.3, -3]
+  k.lamp = [0, 1.5, 1.8]
+  k.put(k.hill('#f9cdbf', 2.1, 0.95), -1.5, -0.04, -3)
+  k.put(k.hill('#fbe0b4', 1.9, 0.7), 1.9, -0.04, -3.2)
+  const tail = turn(at(k.rod('#ffffff', 0.001, 0.5, 0.24, { glow: [0.14, 0.16] }), -0.72, -0.78), 0, 0, -0.4)
+  tail.castShadow = false
+  const talk = group(k.box('#ffffff', 2.5, 1.3, 0.34, 0.3, { glow: [0.14, 0.16] }), tail)
+  const dots = ['#e5484d', '#f7b23b', '#3fb6a8'].map((color, i) => {
+    const dot = at(k.ball(color, 0.17, 0.17, 0.12, { glow: [0.1, 0.6] }), (i - 1) * 0.58, 0, 0.18)
+    talk.add(dot)
+    return dot
+  })
+  k.put(talk, 0, 1.72, -0.7)
+  const robot = k.put(k.robot('#ec5f57'), -1.5, 0, 0.25, 0.22, 1.05)
+  const host = k.put(k.chibi({ hair: '#4a2f2a', style: 'bob', top: '#e5484d', bottom: '#46506e', headset: '#39415c' }), 1.45, 0, 0.2, -0.18)
+  const cat = k.put(k.critter('#f2a65a', 'cat'), 0.02, 0, 0.75, 0, 0.92)
+  k.put(k.lantern(), -2.5, 0, -0.35, 0, 0.95)
+  k.put(k.crate('#e7b98a', 0.46), 2.5, 0, -0.1, -0.3)
+  k.put(k.crate('#f7b267', 0.34, '#e5484d'), 2.46, 0.37, -0.1, 0.2)
+  const letter = k.put(k.envelope(), -2.05, 2.2, -0.4, 0.3)
+  const heart = k.put(k.heart('#ff7a8a', 0.15), 2.3, 1.72, -0.1)
+  return t => {
+    dots.forEach((dot, i) => { dot.position.y = Math.max(0, wave(t, 4.2, -i * 0.75)) * 0.17 })
+    talk.position.y = wave(t, 1.1) * 0.04
+    letter.position.y = wave(t, 1.3) * 0.08
+    letter.rotation.z = wave(t, 0.9) * 0.14
+    heart.scale.setScalar(1 + Math.max(0, wave(t, 5)) * 0.12)
+    heart.position.y = wave(t, 1.6, 1) * 0.06
+    waving(host, t)
+    nod(host, t)
+    robot.armL.rotation.z = -0.5 - Math.max(0, wave(t, 1.3)) * 1.3
+    nod(robot, t, 1.4)
+    nod(cat, t, 2.8)
+  }
+}
+
 /** A small town: every company has its house. */
 const tenants: Scene = k => {
   k.air = { kind: 'petal', color: '#ffb7a8' }
@@ -817,8 +857,42 @@ const knowledge: Scene = k => {
     y += 0.17
   }
   const owl = k.put(k.critter('#9a7a5e', 'owl', '#fdeed6'), 1.95, y, 0.12, -0.35, 1)
+  // A sheet thrown up from the page stops over the book, lies down in it and is one of its pages.
+  const over = at(group(), 0, 0.98, 0.1)
+  book.add(over)
+  const sheets = Array.from({ length: 5 }, (_, i) => {
+    const sheet = group(k.box('#ffffff', 0.44, 0.56, 0.02, 0.008, { glow: [0.12, 0.35] }), at(k.box('#4f9d74', 0.2, 0.05, 0.012, 0.004), -0.06, 0.18, 0.01))
+    for (let line = 0; line < 3; line++) sheet.add(at(k.box('#c9b894', 0.32 - (line % 2) * 0.08, 0.026, 0.012, 0.004), 0, 0.06 - line * 0.1, 0.01))
+    sheet.visible = false
+    book.add(sheet)
+    return { sheet, side: i % 2 ? -1 : 1, caught: -9 }
+  })
+  const bits = Array.from({ length: 12 }, (_, i) => {
+    const bit = i % 2 ? k.star('#ffcf4d', 0.08) : k.heart('#ff8f8a', 0.06)
+    bit.visible = false
+    book.add(bit)
+    return { bit, a: (i / 12) * TAU, i }
+  })
+  let now = 0, reaching = -9, caught = -9, burst = -9, next = 0
+  k.goal = {
+    spot: over,
+    size: 0.56,
+    reach: () => { reaching = now },
+    land: () => {
+      caught = now
+      reaching = -9
+      sheets[next++ % sheets.length]!.caught = now
+      if (now - burst > 0.6) burst = now
+      owl.poke()
+    },
+    rest: () => {
+      reaching = caught = burst = -9
+      for (const one of sheets) one.caught = -9
+    },
+  }
   const letters = Array.from({ length: 6 }, (_, i) => ({ glyph: k.put(i % 2 ? k.star('#ffcf4d', 0.09) : k.box(['#7ad0e0', '#f58f7c', '#a6d98a'][i / 2]!, 0.13, 0.13, 0.13, 0.03, { glow: [0.15, 0.7] }), 0.35 + (i - 2.5) * 0.24, 0.75, -0.4), i }))
   return t => {
+    now = t
     for (const { page, i } of pages) page.rotation.z = 0.12 + ease(loop(t, 5, i / 2) * 2.2) * (Math.PI - 0.24)
     for (const { glyph, i } of letters) {
       const p = loop(t, 5, i / 6)
@@ -833,6 +907,30 @@ const knowledge: Scene = k => {
     owl.head.rotation.y = wave(t, 0.6) * 0.7
     owl.armL.rotation.z = -Math.max(0, wave(t, 0.6, 1) - 0.7) * 3
     owl.armR.rotation.z = Math.max(0, wave(t, 0.6, 1) - 0.7) * 3
+
+    for (const { sheet, side, caught: from } of sheets) {
+      const since = t - from, down = ease((since - 0.3) / 0.7)
+      sheet.visible = since >= 0 && since < 1.5
+      if (!sheet.visible) continue
+      // Over the page first, then into it.
+      sheet.position.set(side * 0.5 * down, over.position.y + (0.26 - over.position.y) * down - ease((since - 1.05) / 0.4) * 0.12, over.position.z * (1 - down))
+      sheet.rotation.set(-HALF * down, 0, side * 0.09 * down)
+    }
+    for (const { bit, a, i } of bits) {
+      const p = (t - burst) / 1.1
+      bit.visible = p > 0 && p < 1
+      if (!bit.visible) continue
+      const far = (0.45 + (i % 3) * 0.2) * (1 - (1 - p) ** 3)
+      bit.position.set(Math.cos(a) * far * 1.5, over.position.y + Math.sin(a) * far - p * p * 0.3, 0.3)
+      bit.rotation.z = a + p * 3
+      bit.scale.setScalar(Math.sin(p * Math.PI) + 0.001)
+    }
+    // The reader looks up while it comes, and the owl claps once it is there.
+    const since = t - caught, up = Math.max(t - reaching < 3 ? ease((t - reaching) / 0.25) : 0, 1 - ease((since - 0.5) / 0.5))
+    reader.head.rotation.x -= 0.4 * up
+    const clap = since < 1.4 ? Math.sin(clamp(since / 1.4) * Math.PI) * (1.1 + wave(t, 16) * 0.7) : 0
+    owl.armL.rotation.z -= clap
+    owl.armR.rotation.z += clap
   }
 }
 
@@ -1059,7 +1157,7 @@ const settings: Scene = k => {
 }
 
 export const scenes: Record<SceneName, Scene> = {
-  tenants, dashboard, channels, messages, 'service-quality': serviceQuality, 'chat-memory': chatMemory,
+  login, tenants, dashboard, channels, messages, 'service-quality': serviceQuality, 'chat-memory': chatMemory,
   'agent-memory': agentMemory, 'ops-reports': opsReports, journal, jobs, 'activity-logs': activityLogs,
   'cost-logs': costLogs, notifications, mcp, 'ai-engines': aiEngines, 'ai-agents': aiAgents,
   'my-assistants': myAssistants, 'sales-missions': salesMissions, recommendations, knowledge, crm, dropship,

@@ -67,6 +67,7 @@
 
     <v-alert v-if="!channel.is_active" type="warning" variant="tonal" density="compact" class="mb-4">
       {{ $t('channel_inactive_error') }}
+      <div v-if="isPersonalZalo">{{ $t('channel_off_personal_zalo_notice') }}</div>
     </v-alert>
     <v-alert v-if="syncResult" :type="syncResult.type" variant="tonal" role="status" closable class="result-banner mb-4" @click:close="syncResult = null">
       {{ syncResult.message }}

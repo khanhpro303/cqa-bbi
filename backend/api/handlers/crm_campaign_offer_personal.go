@@ -60,7 +60,7 @@ func sendCampaignOfferPersonalNotice(cfg *config.Config) func(context.Context, e
 			if ctx.Err() != nil {
 				break
 			}
-			if !validCampaignOfferImage(notice.TenantID, rel) || i >= len(notice.Captions) {
+			if !engine.ValidCampaignImage(notice.TenantID, rel) || i >= len(notice.Captions) {
 				log.Printf("[campaign] offer image %q skipped: not a campaign image", rel)
 				continue
 			}

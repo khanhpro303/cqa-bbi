@@ -64,6 +64,31 @@ it('catches a parcel in the dropship scene and leaves it on the pile', () => {
   box.dispose()
 })
 
+it('takes new sheets into the book of the knowledge scene', () => {
+  const box = new Toybox()
+  const move = scenes.knowledge(box)
+  const shown = () => { let count = 0; box.root.traverseVisible(part => { if (part instanceof Mesh) count++ }); return count }
+  let t = 0
+  const run = (seconds: number) => { for (const end = t + seconds; t < end; t += 0.016) { move(t, 0.016); for (const actor of box.actors) actor.tick(t, 0.016) } }
+  run(1)
+  const before = shown()
+  box.goal!.reach()
+  run(0.5)
+  expect(shown()).toBe(before)
+  // More at once than the scene has sheets for.
+  for (let i = 0; i < 7; i++) { box.goal!.land(); run(0.1) }
+  expect(shown()).toBeGreaterThan(before)
+  run(4)
+  expect(shown()).toBe(before)
+  // Cut short by a scene that stops: nothing hangs in the air.
+  box.goal!.land()
+  run(0.3)
+  box.goal!.rest()
+  move(t, 0)
+  expect(shown()).toBe(before)
+  box.dispose()
+})
+
 describe.each(names)('scene %s', name => {
   it('has someone in it and keeps every part in a drawable place', () => {
     const box = new Toybox()

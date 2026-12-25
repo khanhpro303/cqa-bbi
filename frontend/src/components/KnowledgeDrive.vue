@@ -9,7 +9,7 @@
     <template v-if="data">
       <v-alert type="info" variant="tonal" density="compact" class="mb-4" data-testid="kd-not-live">{{ $t('kd_not_live') }}</v-alert>
 
-      <v-card v-if="!source?.enabled" variant="outlined" class="drive-card mb-5" data-testid="kd-setup">
+      <v-card v-if="!source?.enabled" class="cqa-floating" data-testid="kd-setup">
         <v-card-title class="text-subtitle-1 font-weight-bold">{{ $t('kd_connect_title') }}</v-card-title>
         <v-card-text>
           <p class="mb-3">{{ $t('kd_connect_intro') }}</p>
@@ -22,7 +22,7 @@
         </v-card-text>
       </v-card>
 
-      <v-card v-else variant="outlined" class="drive-card mb-5" data-testid="kd-status">
+      <v-card v-else class="cqa-floating" data-testid="kd-status">
         <v-card-text>
           <div class="d-flex flex-wrap align-start ga-3">
             <div class="drive-heading">
@@ -72,7 +72,7 @@
             </v-btn>
           </div>
         </v-alert>
-        <v-card variant="outlined" class="drive-card">
+        <v-card class="cqa-floating">
           <v-table density="comfortable">
             <thead>
               <tr>
@@ -111,7 +111,7 @@
       <section v-if="source && (source.enabled || source.google_guard)" class="mb-6" data-testid="kd-guard">
         <h2 class="text-subtitle-1 font-weight-bold mb-1">{{ $t('kd_guard') }}</h2>
         <p class="text-body-2 text-medium-emphasis mb-3">{{ $t('kd_guard_hint') }}</p>
-        <v-card variant="outlined" class="drive-card">
+        <v-card class="cqa-floating">
           <v-card-text>
             <v-switch
               :model-value="source.google_guard" :label="$t('kd_guard_switch')" color="primary" density="compact" hide-details
@@ -142,7 +142,7 @@
         <div v-else-if="answer" data-testid="kd-try-result">
           <p role="status" class="text-body-2 mb-2">{{ $t(answer.passages.length ? 'kd_try_count' : 'kd_try_none', { count: answer.passages.length, question: answer.question, asker: answer.asker }) }}</p>
           <v-alert v-if="answer.problem" type="warning" variant="tonal" density="compact" class="mb-2" data-testid="kd-try-problem">{{ $t(`kd_try_${answer.problem}`) }}</v-alert>
-          <v-card v-for="(passage, index) in answer.passages" :key="index" variant="outlined" class="drive-card mb-2" data-testid="kd-try-passage">
+          <v-card v-for="(passage, index) in answer.passages" :key="index" class="cqa-panel mb-2" data-testid="kd-try-passage">
             <v-card-text class="py-3">
               <div class="d-flex align-start ga-3">
                 <div class="drive-heading flex-grow-1">
@@ -171,7 +171,7 @@
           <v-autocomplete v-model="reader" :items="readerOptions" :label="$t('kd_preview_as')" density="compact" hide-details class="drive-filter" data-testid="kd-reader" />
         </div>
         <p v-if="noteOf(reader)" class="text-caption text-medium-emphasis mb-3" data-testid="kd-reader-note">{{ noteOf(reader) }}</p>
-        <v-card variant="outlined" class="drive-card">
+        <v-card class="cqa-floating">
           <v-table density="comfortable">
             <thead>
               <tr>
@@ -214,7 +214,7 @@
     </template>
 
     <v-dialog v-model="connectDialog" :persistent="busy" max-width="560px">
-      <v-card>
+      <v-card class="cqa-dialog">
         <v-card-title>{{ $t(source?.enabled ? 'kd_settings' : 'kd_connect_title') }}</v-card-title>
         <v-card-text>
           <v-file-input
@@ -240,7 +240,7 @@
     </v-dialog>
 
     <v-dialog v-model="disconnectDialog" :persistent="busy" max-width="460px">
-      <v-card>
+      <v-card class="cqa-dialog">
         <v-card-title>{{ $t('kd_disconnect') }}</v-card-title>
         <v-card-text>{{ $t('kd_disconnect_confirm') }}</v-card-text>
         <v-card-actions>
@@ -252,7 +252,7 @@
     </v-dialog>
 
     <v-dialog v-model="rightDialog" :persistent="busy" max-width="560px" scrollable>
-      <v-card>
+      <v-card class="cqa-dialog">
         <v-card-title>{{ $t(editing ? 'kd_right_edit' : 'kd_right_add') }}</v-card-title>
         <v-card-text>
           <v-text-field v-model="right.tag" :label="$t('kd_tag')" :prefix="data?.tag_prefix" density="compact" maxlength="48" :disabled="busy || editing" data-testid="kd-right-tag" />
@@ -285,7 +285,7 @@
     </v-dialog>
 
     <v-dialog :model-value="!!deleteTarget" :persistent="busy" max-width="440px" @update:model-value="(open) => { if (!open) deleteTarget = '' }">
-      <v-card>
+      <v-card class="cqa-dialog">
         <v-card-title>{{ $t('kd_right_delete') }}</v-card-title>
         <v-card-text>{{ $t('kd_right_delete_confirm', { tag: `${data?.tag_prefix}${deleteTarget}` }) }}</v-card-text>
         <v-card-actions>
@@ -624,7 +624,6 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.drive-card { border-color: rgba(var(--v-border-color), var(--v-border-opacity)); }
 .drive-heading, .audience-cell { min-width: 0; overflow-wrap: anywhere; }
 .setup-steps { padding-left: 20px; }
 .setup-steps li { margin-bottom: 6px; }
