@@ -13,6 +13,7 @@ import guide from './guide-vi'
 import knowledgeDrive from './knowledge-drive-vi'
 import usersOrg from './users-org-vi'
 import googleAccount from './google-account-vi'
+import activityLogs from './activity-logs-vi'
 
 export default {
   ...serviceQuality,
@@ -29,6 +30,7 @@ export default {
   ...knowledgeDrive,
   ...usersOrg,
   ...googleAccount,
+  ...activityLogs,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',
@@ -795,7 +797,7 @@ export default {
   segment_all: 'Tất cả',
   segment_public: 'Public (GMF)',
   segment_private: 'Private (NV)',
-  log_count: '{count} bản ghi',
+  log_range: '{from}–{to} trong {total} bản ghi',
   log_load_failed: 'Không tải được nhật ký.',
   log_empty: 'Không có bản ghi phù hợp.',
   log_source: 'Nguồn',

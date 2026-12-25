@@ -13,6 +13,7 @@ import guide from './guide-en'
 import knowledgeDrive from './knowledge-drive-en'
 import usersOrg from './users-org-en'
 import googleAccount from './google-account-en'
+import activityLogs from './activity-logs-en'
 
 export default {
   ...serviceQuality,
@@ -29,6 +30,7 @@ export default {
   ...knowledgeDrive,
   ...usersOrg,
   ...googleAccount,
+  ...activityLogs,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',
@@ -796,7 +798,7 @@ export default {
   segment_all: 'All',
   segment_public: 'Public (GMF)',
   segment_private: 'Private (Staff)',
-  log_count: '{count} entries',
+  log_range: '{from}–{to} of {total} entries',
   log_load_failed: 'Could not load logs.',
   log_empty: 'No matching entries.',
   log_source: 'Source',

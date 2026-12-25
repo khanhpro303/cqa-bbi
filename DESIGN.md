@@ -44,6 +44,8 @@ People who depend on each other are drawn as a tree with `components/users/org`:
 
 A field that picks a person of the workspace is `components/users/UserSelect.vue` (one or `multiple`), and a person in any other menu is `UserListItem.vue`, so the avatar is always there.
 
+The system log (`views/ActivityLogs.vue`) never shows an event code or a raw detail in its list. `components/activity-logs/events.ts` gives each code its area, icon and color, `story.ts` turns the detail the backend wrote into a sentence, and the names are `al_ev_<code>` in `i18n/activity-logs-*.ts`. A new event needs a name there; until it has one, the page falls back to a general name and shows the detail as it is. A sentence only says what the entry says. The original text stays in the details of the row, for support.
+
 ## Accessibility
 
 Retain semantic buttons and links, visible `:focus-visible` outlines, meaningful labels, and keyboard navigation. Text and status colors must use theme tokens with adequate contrast. Wrapped content must not overlap, clip, or reorder its associated value.
