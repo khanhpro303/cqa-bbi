@@ -34,6 +34,12 @@ export default {
   msg_export_download: 'Tải về',
   msg_export_failed: 'Lỗi xuất tin nhắn',
 
+  // The conversation as a text file
+  msg_download_name: 'Cuộc chat: {name}',
+  msg_download_unknown: 'Không rõ',
+  msg_download_count: 'Số tin nhắn: {count}',
+  msg_download_review: 'Nhận xét: {text}',
+
   // Quality checks
   msg_qc_empty: 'Cuộc chat này chưa được đánh giá chất lượng.',
   msg_qc_latest: 'Mới nhất',

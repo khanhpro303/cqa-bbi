@@ -34,6 +34,12 @@ export default {
   msg_export_download: 'Download',
   msg_export_failed: 'The export failed',
 
+  // The conversation as a text file
+  msg_download_name: 'Conversation: {name}',
+  msg_download_unknown: 'Unknown',
+  msg_download_count: 'Messages: {count}',
+  msg_download_review: 'Review: {text}',
+
   // Quality checks
   msg_qc_empty: 'This conversation has no quality evaluation yet.',
   msg_qc_latest: 'Latest',

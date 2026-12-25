@@ -24,7 +24,7 @@
           <span>{{ t('msg_empty_conversation') }}</span>
         </div>
         <div v-else ref="list" class="chat-rows">
-          <template v-for="{ msg, body, divider, groupStart, groupEnd, outgoing, system, clock, late } in rows" :key="msg.id">
+          <template v-for="{ msg, body, divider, groupStart, groupEnd, outgoing, system, clock, fullTime, late } in rows" :key="msg.id">
             <div v-if="divider" class="messages-thread-date"><span>{{ divider }}</span></div>
             <div
               class="message-row"
@@ -109,7 +109,7 @@
                     v-if="workIds.has(msg.id)" icon="mdi-link-variant" size="14"
                     :aria-label="t('msg_work_source')" :title="t('msg_work_source')" role="img"
                   />
-                  <time v-if="clock" :datetime="msg.sent_at" :title="exactTime(msg.sent_at, locale)">{{ clock }}</time>
+                  <time v-if="clock" :datetime="msg.sent_at" :title="fullTime">{{ clock }}</time>
                 </div>
               </div>
             </div>
@@ -156,7 +156,7 @@ import IdentityAvatar from '../channels/IdentityAvatar.vue'
 import MessageText from '../channels/MessageText.vue'
 import ChatAttachmentLink from '../ChatAttachmentLink.vue'
 import JumpToLatest from './JumpToLatest.vue'
-import { exactTime } from './messageTime'
+import { exactTimeFormat } from './messageTime'
 import { isImageFile, messageFiles, messageFileUrl, type MessageFile } from './messageFiles'
 
 const props = defineProps<{
@@ -213,6 +213,7 @@ const LATE = 10
 
 const rows = computed(() => {
   const dayFormat = new Intl.DateTimeFormat(locale.value, { dateStyle: 'long' })
+  const fullFormat = exactTimeFormat(locale.value)
   const clockFormat = new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
   const { messages } = props
   let previousDate: Date | undefined
@@ -236,6 +237,7 @@ const rows = computed(() => {
       groupStart: !grouped,
       divider: newDay ? `${clock}, ${dayFormat.format(date)}` : gap >= PAUSE ? clock : '',
       clock,
+      fullTime: validTime ? fullFormat.format(date) : '',
       late: Math.max(0, LATE - messages.length + index + 1),
     }
   })
@@ -340,9 +342,9 @@ defineExpose({ showWorkMessage })
   outline: 2px solid var(--thread-accent);
   outline-offset: -2px;
 }
-/* On a large screen the round button of the in-app chat floats over this corner:
-   what we sent stands clear of it. */
-@media (min-width: 840px) { .messages-thread { padding-inline-end: 52px; } }
+/* With room to spare: the round button of the in-app chat floats over this corner,
+   so what we sent stands clear of it. */
+@container chat-thread (min-width: 480px) { .messages-thread { padding-inline-end: 52px; } }
 /* A short conversation stands at the bottom, where the newest message always is. */
 .chat-rows { min-block-size: 100%; align-content: end; }
 .chat-empty { min-block-size: 100%; justify-content: center; color: var(--thread-muted); }
@@ -452,14 +454,15 @@ defineExpose({ showWorkMessage })
 .message-files.is-album .message-attachment-image { inline-size: 100%; aspect-ratio: 1; object-fit: cover; }
 .message-image-button {
   display: block;
-  max-inline-size: 100%;
+  /* A length, not a share of the bubble: a bubble as wide as its content cannot take shares. */
+  max-inline-size: 280px;
   overflow: hidden;
   border-radius: calc(var(--bubble-radius) - 4px);
   cursor: zoom-in;
 }
 .message-attachment-image {
   display: block;
-  max-inline-size: min(100%, 280px);
+  max-inline-size: 100%;
   max-block-size: 300px;
   object-fit: contain;
   transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -476,7 +479,8 @@ defineExpose({ showWorkMessage })
   font-weight: 600;
   white-space: normal;
 }
-.message-files :deep(.v-chip .v-icon) { margin-inline: 0 8px; font-size: 20px; }
+/* The chip sets the size of its icon inline. */
+.message-files :deep(.v-chip .v-icon) { inline-size: 20px !important; block-size: 20px !important; margin-inline: 0 8px; font-size: 20px !important; }
 .message-files :deep(.v-chip__content) { min-inline-size: 0; overflow-wrap: anywhere; text-align: start; }
 
 /* ---------- Cards inside a bubble: a reminder, a link, a picture with a title ---------- */
@@ -490,7 +494,7 @@ defineExpose({ showWorkMessage })
   font-size: 0.75rem;
   font-weight: 650;
 }
-.is-reminder .message-card__kind { color: color-mix(in srgb, rgb(var(--v-theme-warning)) 55%, var(--thread-text)); }
+.is-reminder .message-card__kind { color: color-mix(in srgb, rgb(var(--v-theme-warning)) 48%, var(--thread-text)); }
 .message-card__image { display: block; inline-size: 100%; max-block-size: 220px; margin-block-end: 8px; border-radius: 8px; object-fit: cover; }
 .message-card__title { white-space: pre-wrap; font-size: 0.875rem; font-weight: 600; line-height: 1.4; }
 .message-card__text { margin-block-start: 3px; white-space: pre-wrap; font-size: 0.8125rem; line-height: 1.4; opacity: 0.8; }
@@ -498,6 +502,7 @@ defineExpose({ showWorkMessage })
 .message-card.is-image .message-image-button + * { margin-block-start: 8px; }
 /* The accent is made for a pale bubble: on a deep one the bubble's own color reads better. */
 .is-messenger .message-row--outgoing :is(.message-card__kind, .message-card__link) { color: inherit; }
+.is-messenger .message-row--outgoing :is(.message-note, .message-card__text) { opacity: 1; }
 
 /* ---------- Messenger ---------- */
 .is-messenger .message-sender { font-weight: 500; }
@@ -525,7 +530,7 @@ defineExpose({ showWorkMessage })
 .is-zalo .message-row--system .message-bubble { padding: 3px 12px; border-radius: 999px; background: var(--thread-divider); color: var(--thread-divider-text); }
 
 /* ---------- The message a piece of work came from ---------- */
-.message-row--work-focused:focus-visible { outline: none; }
+.message-row--work-focused:focus-visible { outline: 2px solid var(--thread-accent); outline-offset: 2px; }
 .message-row--work-focused .message-bubble,
 .is-zalo .message-row--work-focused:not(.message-row--bare) .message-stack { outline: 2px solid var(--thread-accent); outline-offset: 2px; }
 .is-zalo .message-row--work-focused:not(.message-row--bare) .message-bubble { outline: none; }

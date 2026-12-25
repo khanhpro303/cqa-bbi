@@ -59,6 +59,7 @@
             :key="kind.value ?? ''"
             type="button"
             class="inbox-kind"
+            :title="kind.title"
             :aria-pressed="(filterChannelType || null) === kind.value"
             @click="filterChannelType = kind.value"
           >
@@ -153,8 +154,8 @@
           </div>
         </div>
 
-        <footer v-if="filteredConversations.length" class="cqa-foot">
-          <span>{{ $t('msg_range', { from: (currentPage - 1) * perPage + 1, to: (currentPage - 1) * perPage + filteredConversations.length, total: conversationStore.total.toLocaleString(locale) }) }}</span>
+        <footer v-if="conversationStore.total && (filteredConversations.length || totalPages > 1)" class="cqa-foot">
+          <span v-if="filteredConversations.length">{{ $t('msg_range', { from: (currentPage - 1) * perPage + 1, to: (currentPage - 1) * perPage + filteredConversations.length, total: conversationStore.total.toLocaleString(locale) }) }}</span>
           <v-pagination v-if="totalPages > 1" v-model="currentPage" :length="totalPages" :total-visible="mdAndUp ? 3 : 5" density="compact" size="small" active-color="primary" />
         </footer>
       </section>
@@ -249,16 +250,18 @@
             />
           </template>
         </div>
-        <ChatThread
-          v-show="detailTab === 'messages'"
-          ref="thread"
-          :messages="conversationStore.messages"
-          :platform="chatPlatform"
-          :loading="loadingMessages"
-          :images="authImageCache"
-          :work-ids="workMessageSet"
-          :active-work-id="activeWorkMessageId"
-        />
+        <!-- Not on the component itself: a directive there would redraw every message with the page. -->
+        <div v-show="detailTab === 'messages'" class="messages-chat">
+          <ChatThread
+            ref="thread"
+            :messages="conversationStore.messages"
+            :platform="chatPlatform"
+            :loading="loadingMessages"
+            :images="authImageCache"
+            :work-ids="workMessageSet"
+            :active-work-id="activeWorkMessageId"
+          />
+        </div>
 
         <!-- QC Evaluation tab -->
         <div v-show="detailTab === 'qc'" class="messages-tab-content" role="region" :aria-label="t('evaluate')" tabindex="0">
@@ -472,7 +475,7 @@ const selectedChannel = computed(() => ({
 const shownConversation = computed(() => {
   const loaded = conversationStore.currentConversation
   if (loaded?.id === selectedConvId.value) return loaded
-  return conversationStore.conversations.find(conv => conv.id === selectedConvId.value) ?? loaded
+  return conversationStore.conversations.find(conv => conv.id === selectedConvId.value) ?? null
 })
 
 const isGroup = computed(() => shownConversation.value?.thread_type === 'group')
@@ -529,11 +532,11 @@ function downloadConversation() {
   const msgs = conversationStore.messages
   if (!conv || !msgs.length) return
 
-  let text = `Cuộc chat: ${conv.customer_name || 'Không rõ'}\n`
-  text += `Số tin nhắn: ${msgs.length}\n`
+  let text = `${t('msg_download_name', { name: conv.customer_name || t('msg_download_unknown') })}\n`
+  text += `${t('msg_download_count', { count: msgs.length })}\n`
   text += '─'.repeat(50) + '\n\n'
   for (const m of msgs) {
-    const time = new Date(m.sent_at).toLocaleString('vi-VN')
+    const time = new Date(m.sent_at).toLocaleString(locale.value)
     text += `[${time}] ${m.sender_name || m.sender_type}: ${m.content || ''}\n\n`
   }
 
@@ -545,7 +548,7 @@ function downloadConversation() {
       if (snapshot.score != null) text += ` · ${snapshot.score}/100`
       if (snapshot.scoreDelta != null) text += ` · ${qcDeltaLabel(snapshot.scoreDelta, t)}`
       text += '\n'
-      if (snapshot.review) text += `Nhận xét: ${snapshot.review}\n`
+      if (snapshot.review) text += `${t('msg_download_review', { text: snapshot.review })}\n`
     }
   }
 
@@ -940,6 +943,7 @@ onMounted(async () => {
 
 /* ---------- The list ---------- */
 .inbox {
+  container: inbox / inline-size;
   display: flex;
   flex-direction: column;
   min-block-size: 0;
@@ -1016,8 +1020,13 @@ onMounted(async () => {
 .inbox-filters > * { min-inline-size: 0; }
 
 .inbox-list { position: relative; flex: 1 1 0; min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; }
+.inbox-list > .v-list { overflow: visible; }
 .inbox-progress.v-progress-linear { position: sticky; inset-block-start: 0; z-index: 1; margin-block-end: -2px; }
 .inbox > .cqa-foot { flex: none; padding: 6px 6px 6px 16px; }
+/* No room for page numbers beside the range: previous, this page, next. */
+@container inbox (max-width: 430px) {
+  .cqa-foot :deep(.v-pagination__item:not(.v-pagination__item--is-active)) { display: none; }
+}
 
 .conversation.v-list-item { min-block-size: 64px; padding: 9px 12px 9px 10px; }
 .conversation + .conversation { margin-block-start: 2px; }
@@ -1063,6 +1072,7 @@ onMounted(async () => {
   --head-muted: var(--cqa-muted);
   --head-accent: var(--thread-accent);
   --head-pill: var(--thread-tint);
+  container: conversation / inline-size;
   display: flex;
   flex-direction: column;
   min-block-size: 0;
@@ -1131,6 +1141,7 @@ onMounted(async () => {
 .messages-detail-meta { display: flex; align-items: center; gap: 6px; margin-block-start: 2px; color: var(--head-muted); font-size: 0.75rem; font-weight: 400; line-height: 1.4; }
 .messages-detail-platform { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--head-pill); color: var(--head-accent); font-weight: 650; }
 .messages-detail-count { flex: none; }
+@container conversation (max-width: 440px) { .messages-detail-count { display: none; } }
 .messages-detail-count::before { margin-inline-end: 6px; content: '·'; }
 .messages-detail-actions { display: flex; flex: none; align-items: center; color: var(--head-accent); }
 
@@ -1139,6 +1150,7 @@ onMounted(async () => {
 .messages-detail-tabs :deep(.v-tab--selected) { color: var(--thread-accent); }
 .messages-tab-count { min-inline-size: 18px; margin-inline-start: 6px; padding-inline: 6px; border-radius: 9px; background: var(--thread-tint); color: var(--thread-accent); font-size: 0.6875rem; font-weight: 700; line-height: 18px; text-align: center; }
 
+.messages-chat { display: contents; }
 .messages-detail-journey { flex: none; max-block-size: 36%; overflow: auto; overscroll-behavior: contain; }
 .messages-tab-content {
   display: grid;
@@ -1248,7 +1260,6 @@ onMounted(async () => {
   }
 }
 @media (max-width: 599.98px) {
-  .messages-detail-count { display: none; }
   .messages-detail-tabs :deep(.v-tab .v-icon) { display: none; }
   .messages-tab-content { padding: 12px; }
 }
@@ -1257,13 +1268,12 @@ onMounted(async () => {
   .conversation { animation: conversation-in 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; animation-delay: calc(var(--index) * 30ms); }
   .conversation-face > :first-child { transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1); }
   .conversation:hover .conversation-face > :first-child { transform: scale(1.05); }
-  .messages-blank__bubble { animation: blank-in 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards, blank-float 5.5s ease-in-out 0.5s infinite alternate; }
-  .messages-blank__bubble.is-zalo_oa { animation-delay: 0.12s, 1.3s; }
-  .messages-blank__bubble.is-personal_zalo_import { animation-delay: 0.24s, 0.9s; }
+  .messages-blank__bubble { animation: blank-in 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards; }
+  .messages-blank__bubble.is-zalo_oa { animation-delay: 0.12s; }
+  .messages-blank__bubble.is-personal_zalo_import { animation-delay: 0.24s; }
 }
 @keyframes conversation-in { from { opacity: 0; transform: translateY(10px); } }
 @keyframes blank-in { from { opacity: 0; transform: scale(0.8); } }
-@keyframes blank-float { to { translate: 0 -7px; } }
 @media (prefers-reduced-motion: reduce) {
   .inbox-kind, .inbox-kind::after, .inbox-kind__mark { transition: none; }
 }
