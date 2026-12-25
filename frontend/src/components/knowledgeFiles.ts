@@ -18,10 +18,3 @@ const sources: Record<string, FileKind> = {
 export function fileKind(name: string, source = 'upload'): FileKind {
   return sources[source] ?? kinds.find(([ending]) => ending.test(name))?.[1] ?? text
 }
-
-export function fileSize(bytes: number, locale?: string): string {
-  const mb = bytes / 1024 ** 2
-  return mb >= 1
-    ? `${mb.toLocaleString(locale, { maximumFractionDigits: 1 })} MB`
-    : `${Math.max(1, Math.round(bytes / 1024)).toLocaleString(locale)} KB`
-}

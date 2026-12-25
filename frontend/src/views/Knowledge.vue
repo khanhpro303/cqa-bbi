@@ -110,16 +110,16 @@
     </v-card>
 
     <div ref="playground" class="knowledge-side">
-      <KnowledgePlayground :base="base" :is-admin="isAdmin" :known-tags="knownTags" />
+      <KnowledgePlayground ref="chat" :base="base" :is-admin="isAdmin" :known-tags="knownTags" />
     </div>
     </div>
 
     <!-- Upload -->
-    <v-dialog v-model="uploadDialog" :aria-label="$t('kb_upload')" :persistent="uploading" max-width="680px" scrollable>
+    <v-dialog v-model="uploadDialog" :aria-label="$t('kb_upload')" max-width="680px" scrollable @after-leave="focusBack">
       <v-card class="cqa-dialog">
         <v-card-title><v-icon icon="mdi-tray-arrow-up" aria-hidden="true" />{{ $t('kb_upload') }}</v-card-title>
         <v-card-text>
-          <KnowledgeFileDrop :model-value="uploadList" :accept="supported" :max-mb="maxUploadMb" :states="uploadStates" :disabled="uploading" @update:model-value="uploadFiles = $event" />
+          <KnowledgeFileDrop v-model="uploadFiles" :accept="supported" :max-mb="maxUploadMb" :states="uploadStates" :disabled="uploading" />
           <p class="upload-note">{{ $t('kb_scan_note') }}</p>
           <section class="upload-tags">
             <h3><v-icon icon="mdi-tag-multiple-outline" size="18" aria-hidden="true" />{{ $t('kb_upload_tags') }}</h3>
@@ -131,14 +131,14 @@
         <v-card-actions>
           <span class="upload-sum" role="status">{{ uploadSum }}</span>
           <v-spacer />
-          <v-btn variant="text" :disabled="uploading" @click="uploadDialog = false">{{ $t('cancel') }}</v-btn>
-          <v-btn color="primary" variant="flat" :loading="uploading" :disabled="uploadList.length === 0 || !!tagsProblem(uploadTags)" data-testid="kb-upload-submit" @click="upload">{{ $t('kb_upload') }}</v-btn>
+          <v-btn variant="text" @click="uploadDialog = false">{{ $t(uploading ? 'cm_close' : 'cancel') }}</v-btn>
+          <v-btn color="primary" variant="flat" :loading="uploading" :disabled="uploadFiles.length === 0 || !!tagsProblem(uploadTags)" data-testid="kb-upload-submit" @click="upload">{{ $t('kb_upload') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
     <!-- Text -->
-    <v-dialog v-model="textDialog" :aria-label="$t('kb_add_text')" :persistent="savingText" max-width="760px" scrollable>
+    <v-dialog v-model="textDialog" :aria-label="$t('kb_add_text')" :persistent="savingText" max-width="760px" scrollable @after-leave="focusBack">
       <v-card class="cqa-dialog">
         <v-card-title><v-icon icon="mdi-note-text-outline" aria-hidden="true" />{{ $t('kb_add_text') }}</v-card-title>
         <v-card-text>
@@ -156,7 +156,7 @@
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="linkDialog" :aria-label="$t('kb_add_link')" :persistent="savingLink" max-width="600px" scrollable>
+    <v-dialog v-model="linkDialog" :aria-label="$t('kb_add_link')" :persistent="savingLink" max-width="600px" scrollable @after-leave="focusBack">
       <v-card class="cqa-dialog" tag="form" data-testid="kb-link-form" novalidate @submit.prevent="saveLink">
         <v-card-title><v-icon icon="mdi-web" aria-hidden="true" />{{ $t('kb_add_link') }}</v-card-title>
         <v-card-text>
@@ -171,7 +171,7 @@
           <v-text-field v-model="linkForm.title" :label="$t('kb_link_title')" density="compact" maxlength="250" :disabled="savingLink" data-testid="kb-link-title" />
           <KnowledgeTagsInput v-model="linkTags" :known="knownTags" :limit="MAX_DOCUMENT_TAGS" :disabled="savingLink" variant="outlined" class="mb-5" />
           <KnowledgeAudience v-model="linkForm.audience" :disabled="savingLink" data-testid="kb-link-audience" />
-          <v-alert v-if="linkError" type="error" variant="tonal" density="compact" class="mt-4" data-testid="kb-link-error">
+          <v-alert v-if="linkError" ref="linkAlert" type="error" variant="tonal" density="compact" class="mt-4" data-testid="kb-link-error">
             {{ $t(linkError) }}
           </v-alert>
         </v-card-text>
@@ -196,11 +196,11 @@
               <span>{{ $t(selected.audience === 'internal' ? 'kb_audience_internal' : 'kb_audience_public') }}</span>
               <span v-if="selectedSourceURL"><a :href="selectedSourceURL" target="_blank" rel="noopener noreferrer" data-testid="kb-source-url">{{ $t('kb_link_open_source') }}</a></span>
             </div>
-            <div v-if="selected.tags?.length" class="document-tags"><span v-for="tag in selected.tags" :key="tag" class="tag">{{ tag }}</span></div>
           </div>
           <v-btn icon="mdi-close" variant="text" size="small" :disabled="imageChangePending || savingDoc" :aria-label="$t('cm_close')" @click="docDialog = false" />
         </v-card-title>
         <v-card-text>
+          <div v-if="selected.tags?.length" class="document-tags mt-0 mb-5"><span v-for="tag in selected.tags" :key="tag" class="tag">{{ tag }}</span></div>
           <section aria-live="polite">
             <h3 class="text-subtitle-1 font-weight-bold mb-3">{{ $t('kb_summary_title') }}</h3>
             <p v-if="summary?.text" class="document-summary">{{ summary.text }}</p>
@@ -305,6 +305,7 @@ import ProductAdvisory from '../components/ProductAdvisory.vue'
 import { useAuthStore } from '../stores/auth'
 import StatusTiles, { type StatusTile } from '../components/StatusTiles.vue'
 import ViewModeToggle from '../components/ViewModeToggle.vue'
+import { useFocusBack } from '../utils/focusBack'
 import { matchesFoldedSearch } from '../components/chat-memory/labels'
 import { fileKind, type FileKind } from '../components/knowledgeFiles'
 import type { HeroGoal } from '../components/module-hero/goal'
@@ -393,7 +394,11 @@ function showAll() {
 }
 
 const playground = useTemplateRef<HTMLElement>('playground')
+const chat = useTemplateRef<InstanceType<typeof KnowledgePlayground>>('chat')
 function toPlayground() {
+  chat.value?.openChat?.()
+  // The tab, not the box to write in: on a phone that would open the keyboard.
+  document.getElementById('kb-chat-tab')?.focus({ preventScroll: true })
   playground.value?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })
 }
 
@@ -411,7 +416,7 @@ const listError = ref(false)
 const vectorStore = ref('')
 const parser = ref('')
 const firecrawlEnabled = ref<boolean | null>(null)
-const supported = ref<string[]>(['.pdf', '.docx', '.xlsx', '.txt', '.md', '.csv', '.html'])
+const supported = ref<string[]>(['.pdf', '.docx', '.xlsx', '.txt', '.md', '.csv', '.html', '.htm'])
 const maxUploadMb = ref(20)
 
 const snack = ref(false)
@@ -517,18 +522,13 @@ onBeforeUnmount(() => {
 
 // Upload
 const uploadDialog = ref(false)
-const uploadFiles = ref<File[] | File | null>([])
-const uploadList = computed<File[]>(() => {
-  const v = uploadFiles.value
-  if (!v) return []
-  return Array.isArray(v) ? v : [v]
-})
+const uploadFiles = ref<File[]>([])
 const uploadAudience = ref<'public' | 'internal'>('public')
 const uploadTags = ref<string[]>([])
 const uploading = ref(false)
 const uploadStates = ref(new Map<File, FileState>())
 const uploadSum = computed(() => {
-  const files = uploadList.value.length
+  const files = uploadFiles.value.length
   if (!files) return ''
   if (uploading.value) return t('kb_upload_progress', { done: [...uploadStates.value.values()].filter(({ state }) => state !== 'sending').length, total: files })
   return [t('kb_upload_files', { count: files }), uploadTags.value.join(', ') || t('kb_upload_no_tags')].join(' · ')
@@ -537,8 +537,8 @@ let uploadRequest = 0
 
 function uploadProblem(error: any): string {
   const { status, data } = error?.response ?? {}
-  // No answer: the file may have arrived, so sending it again could add it twice.
-  if (!status) return t('kb_upload_no_answer')
+  // No answer, or none from the app itself: the file may have arrived, so sending it again could add it twice.
+  if (!status || status >= 502) return t('kb_upload_no_answer')
   if (status === 413) return t('kb_upload_too_large')
   if (data?.error === 'invalid_tag') return t('kb_tags_invalid')
   if (data?.error === 'too_many_tags') return t('kb_tags_too_many', { max: data.max })
@@ -552,7 +552,7 @@ async function upload(event?: Event) {
   const endpoint = base.value
   const from = cardOf(event)
   // What was chosen when the button was pressed holds for every file of the import.
-  const files = [...uploadList.value]
+  const files = [...uploadFiles.value]
   const audience = uploadAudience.value
   const tags = [...uploadTags.value]
   uploading.value = true
@@ -577,14 +577,19 @@ async function upload(event?: Event) {
     }
   }
   uploading.value = false
-  if (summarizing > 0) notify(t('kb_summary_auto_started', { count: summarizing }))
+  // The dialog can be closed while files are sent. Then the page is in use: no flight, no change of filters.
+  const watched = uploadDialog.value
+  const failed = files.length - sent.length
+  if (failed && !watched) notify(t('kb_upload_left', { count: failed }), 'error')
+  else if (summarizing > 0) notify(t('kb_summary_auto_started', { count: summarizing }))
   else if (sent.length) notify(t('kb_uploaded', { n: sent.length }))
   // Only what failed stays, so pressing the button again sends nothing twice.
   uploadFiles.value = files.filter((file) => !sent.includes(file))
-  if (sent.length === files.length) {
+  if (watched) showAll()
+  if (!failed) {
     uploadDialog.value = false
     uploadTags.value = []
-    teach(from, sent.map((file) => fileKind(file.name)))
+    if (watched) teach(from, sent.map((file) => fileKind(file.name)))
   }
   view.value = 'active'
   await load()
@@ -631,6 +636,7 @@ async function saveText(event?: Event) {
     textImageDrafts.value = []
     view.value = 'active'
     if (imageUploadFailed) {
+      showAll()
       notify(t('kb_images_partial_upload'), 'warning')
       void openDoc(document)
     } else {
@@ -646,10 +652,12 @@ async function saveText(event?: Event) {
 }
 
 const linkDialog = ref(false)
+const linkAlert = useTemplateRef<{ $el?: HTMLElement }>('linkAlert')
 const linkForm = ref<{ url: string; title: string; audience: 'public' | 'internal' }>({ url: '', title: '', audience: 'public' })
 const linkTags = ref<string[]>([])
 const savingLink = ref(false)
 const linkError = ref('')
+watch(linkError, () => { linkAlert.value?.$el?.scrollIntoView?.({ block: 'nearest' }) }, { flush: 'post' })
 let linkRequest = 0
 
 function httpURL(raw: string) {
@@ -801,6 +809,7 @@ async function purge() {
 
 // Document dialog
 const docDialog = ref(false)
+const focusBack = useFocusBack(() => uploadDialog.value || textDialog.value || linkDialog.value || docDialog.value)
 const selected = ref<KnowledgeDoc | null>(null)
 const detailImages = ref<KnowledgeImage[]>([])
 const imageChangePending = ref(false)
@@ -1074,6 +1083,7 @@ defineExpose({ load, documents, parser, upload, uploadFiles, patchDoc, archive, 
 .library-tools { flex-wrap: wrap; }
 .library-tools > .library-search { flex: 1 1 200px; }
 .tag-filter { flex: 0 1 200px; min-width: 150px; }
+.tag-filter :deep(.v-field-label) { font-size: .875rem; }
 
 .documents { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--cqa-line); }
 .document {
@@ -1112,16 +1122,17 @@ defineExpose({ load, documents, parser, upload, uploadFiles, patchDoc, archive, 
 .document-states { display: grid; justify-items: end; gap: 5px; }
 .document-audience { display: inline-flex; align-items: center; gap: 5px; color: var(--cqa-muted); font-size: .75rem; white-space: nowrap; }
 .document-actions { gap: 4px; }
-.document-actions .v-btn { color: var(--cqa-muted); }
+.document-actions .v-btn:not(.text-error, .text-primary) { color: var(--cqa-muted); }
 .document-actions .v-switch { flex: none; margin-inline-end: 4px; }
-.document.is-off .document-icon, .document.is-off .document-main { opacity: .62; }
+.document.is-off .document-icon { filter: grayscale(1); opacity: .6; }
+.document.is-off .document-link { color: var(--cqa-muted); }
 
 /* Wide enough for both: the chat stays beside the list while it scrolls. */
 @container knowledge (min-width: 1060px) {
   .knowledge-columns { grid-template-columns: minmax(0, 1fr) 372px; align-items: start; }
   .knowledge-side { position: sticky; top: 16px; }
   .knowledge-side > :deep(.knowledge-playground) { height: min(640px, calc(100dvh - 32px)); }
-  .knowledge-side :deep(.transcript) { max-height: none; }
+  .knowledge-side :deep(.transcript) { min-height: 120px; max-height: none; }
   .to-playground { display: none; }
 }
 @container knowledge (max-width: 640px) {
@@ -1130,7 +1141,7 @@ defineExpose({ load, documents, parser, upload, uploadFiles, patchDoc, archive, 
   .to-playground { order: -1; margin-inline-start: auto; }
   .library-title { flex-basis: 0; order: -2; }
   .library-title p { display: none; }
-  .tag-filter { flex: 1 1 150px; }
+  .tag-filter { flex: 1 1 190px; }
   .document { grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px 12px; padding: 14px; }
   .document-main { grid-column: 2 / -1; }
   .document-states { grid-column: 1 / 3; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }

@@ -278,13 +278,35 @@ describe('Knowledge page', () => {
       await vm.upload()
       expect(vm.uploadDialog).toBe(true)
       expect(vm.uploadTags).toEqual(['bảo hành'])
-      expect(vm.uploadList.map((file: File) => file.name)).toEqual(['b.pdf', 'c.pdf'])
+      expect(vm.uploadFiles.map((file: File) => file.name)).toEqual(['b.pdf', 'c.pdf'])
       expect([big, lost].map((file) => vm.uploadStates.get(file).error)).toEqual(['kb_upload_too_large', 'kb_upload_no_answer'])
       expect(toss).not.toHaveBeenCalled()
 
       await vm.upload()
       expect(uploads().map((form) => (form.get('file') as File).name)).toEqual(['a.pdf', 'b.pdf', 'c.pdf', 'b.pdf', 'c.pdf'])
       expect(vm.uploadDialog).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('goes on sending when the dialog is closed, without touching the page that is in use', async () => {
+    const { wrapper, vm, toss } = mountPage()
+    try {
+      await flushPromises()
+      vm.uploadDialog = true
+      vm.uploadFiles = [new File(['a'], 'a.pdf'), new File(['b'], 'b.pdf')]
+      mocks.post.mockImplementationOnce(async () => {
+        vm.uploadDialog = false
+        vm.search = 'bảo hành'
+        return { data: {} }
+      }).mockRejectedValueOnce({ response: { status: 504 } })
+      await vm.upload()
+      expect(uploads()).toHaveLength(2)
+      expect([vm.snackText, vm.snackColor]).toEqual(['kb_upload_left', 'error'])
+      expect([...vm.uploadStates.values()].at(-1).error).toBe('kb_upload_no_answer')
+      expect(vm.search).toBe('bảo hành')
+      expect(toss).not.toHaveBeenCalled()
     } finally {
       wrapper.unmount()
     }

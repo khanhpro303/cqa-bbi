@@ -308,6 +308,8 @@ onBeforeUnmount(() => {
   searchRequest.value?.abort()
 })
 
+defineExpose({ openChat: () => { mode.value = 'chat' } })
+
 async function runSearch() {
   const query = searchQuery.value.trim()
   if (!query || searchRequest.value) return
@@ -344,7 +346,7 @@ async function runSearch() {
 .playground-header p { margin: 0; color: var(--cqa-muted); font-size: .8125rem; line-height: 1.5; }
 .playground-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .playground-title .v-btn { flex: none; margin-inline-end: -8px; }
-.playground-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 12px; }
+.playground-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 12px; }
 .playground-controls + * { margin-top: 10px; }
 .playground-header :deep(.v-field) { border-radius: 10px; font-size: .875rem; }
 .agent-select { min-width: 0; }

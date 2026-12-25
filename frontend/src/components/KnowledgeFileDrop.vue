@@ -4,17 +4,17 @@
 -->
 <template>
   <div>
-    <button type="button" class="drop" :class="{ 'is-over': over, 'is-small': modelValue.length }" :disabled="disabled" data-testid="kb-file-drop"
+    <button ref="box" type="button" class="drop" :class="{ 'is-over': over, 'is-small': modelValue.length }" :disabled="disabled" data-testid="kb-file-drop"
       @click="input?.click()" @dragenter.prevent="over = !disabled" @dragover.prevent="over = !disabled" @dragleave="over = false" @drop.prevent="drop">
       <span class="drop-icon" aria-hidden="true"><v-icon icon="mdi-tray-arrow-up" size="24" /></span>
       <span class="min-w-0">
-        <strong>{{ $t(modelValue.length ? 'kb_drop_more' : multiple ? 'kb_drop_title' : 'kb_drop_title_one') }}</strong>
+        <strong>{{ $t(modelValue.length ? (multiple ? 'kb_drop_more' : 'kb_drop_change') : multiple ? 'kb_drop_title' : 'kb_drop_title_one') }}</strong>
         <small>{{ hint }}</small>
       </span>
     </button>
     <input ref="input" type="file" hidden :accept="accept.join(',')" :multiple="multiple" data-testid="kb-file-input" @change="pick">
 
-    <p v-if="refused.length" class="refused" role="alert">
+    <p v-if="refused.length" class="refused cqa-state is-error" role="alert">
       <span v-for="line in refused" :key="line">{{ line }}</span>
     </p>
 
@@ -24,7 +24,7 @@
         <span class="file-text">
           <span class="file-name">{{ file.name }}</span>
           <span v-if="states?.get(file)?.error" class="cqa-state is-error" role="alert">{{ states.get(file)!.error }}</span>
-          <span v-else class="file-size">{{ fileSize(file.size, locale) }}</span>
+          <span v-else class="file-size">{{ formatSize(file.size) }}</span>
         </span>
         <v-progress-circular v-if="states?.get(file)?.state === 'sending'" indeterminate size="20" width="2" color="primary" :aria-label="$t('kb_file_sending')" />
         <v-icon v-else-if="states?.get(file)?.state === 'done'" icon="mdi-check-circle" color="success" size="20" :aria-label="$t('kb_file_done')" />
@@ -39,9 +39,10 @@ export interface FileState { state: 'sending' | 'done' | 'failed'; error?: strin
 </script>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { fileKind, fileSize } from './knowledgeFiles'
+import { formatSize } from './agent-tasks/types'
+import { fileKind } from './knowledgeFiles'
 
 const props = withDefaults(defineProps<{
   modelValue: File[]
@@ -54,7 +55,8 @@ const props = withDefaults(defineProps<{
 }>(), { multiple: true })
 const emit = defineEmits<{ 'update:modelValue': [files: File[]] }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
+const box = useTemplateRef<HTMLElement>('box')
 const input = useTemplateRef<HTMLInputElement>('input')
 const over = ref(false)
 const refused = ref<string[]>([])
@@ -83,6 +85,8 @@ function drop(event: DragEvent) {
 }
 function remove(index: number) {
   emit('update:modelValue', props.modelValue.filter((_, i) => i !== index))
+  // The button that was pressed is gone with its file.
+  void nextTick(() => box.value?.focus())
 }
 
 // A file let go beside the box would open in place of the app.
@@ -112,7 +116,7 @@ onBeforeUnmount(() => { for (const type of ['dragover', 'drop'] as const) window
 .drop.is-small { flex-direction: row; justify-content: flex-start; min-height: 0; padding: 12px 14px; text-align: start; }
 .drop.is-small .drop-icon { width: 38px; height: 38px; border-radius: 11px; }
 .drop.is-small small { margin-top: 0; }
-.refused { display: grid; gap: 2px; margin: 10px 0 0; color: rgb(var(--v-theme-error)); font-size: .8125rem; overflow-wrap: anywhere; }
+.refused { display: grid; gap: 2px; margin: 10px 0 0; font-size: .8125rem; overflow-wrap: anywhere; }
 .files { display: grid; max-height: 232px; margin: 12px 0 0; padding: 0; overflow-y: auto; border: 1px solid var(--cqa-line); border-radius: var(--cqa-radius-inner); list-style: none; }
 .files li { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 52px; padding: 7px 10px 7px 12px; }
 .files li + li { border-top: 1px solid var(--cqa-line); }

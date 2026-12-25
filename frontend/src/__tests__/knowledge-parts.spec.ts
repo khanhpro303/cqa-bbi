@@ -5,7 +5,7 @@ import KnowledgeAudience from '../components/KnowledgeAudience.vue'
 import KnowledgeFileDrop from '../components/KnowledgeFileDrop.vue'
 import KnowledgeSheets from '../components/KnowledgeSheets.vue'
 import KnowledgeTagsInput, { MAX_DOCUMENT_TAGS, tagsProblem } from '../components/KnowledgeTagsInput.vue'
-import { fileKind, fileSize } from '../components/knowledgeFiles'
+import { fileKind } from '../components/knowledgeFiles'
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string, values?: { name?: string }) => values?.name ? `${key}:${values.name}` : key, locale: { value: 'vi' } }) }))
 enableAutoUnmount(afterEach)
@@ -60,12 +60,24 @@ describe('file drop', () => {
 describe('topic tags', () => {
   const mountTags = (props: object) => shallowMount(KnowledgeTagsInput, { props: { modelValue: [] as string[], ...props }, global })
 
-  it('offers the often used tags that are not chosen yet', async () => {
+  it('turns the often used tags on and off, and drops what was half typed', async () => {
     const wrapper = mountTags({ modelValue: ['công nợ'], picks: ['công nợ', 'bảo hành'] })
     const picks = wrapper.findAll('[data-testid="kb-tags-pick"]')
-    expect(picks.map((one) => one.text())).toEqual(['bảo hành'])
+    expect(picks.map((one) => [one.text(), one.attributes('aria-pressed')])).toEqual([['công nợ', 'true'], ['bảo hành', 'false']])
+    ;(wrapper.vm as any).typed = 'bao'
+    await picks[1]!.trigger('click')
     await picks[0]!.trigger('click')
-    expect(wrapper.emitted('update:modelValue')).toEqual([[['công nợ', 'bảo hành']]])
+    expect(wrapper.emitted('update:modelValue')).toEqual([[['công nợ', 'bảo hành']], [[]]])
+    expect((wrapper.vm as any).typed).toBe('')
+  })
+
+  it('points out a lookalike while it is still being typed', async () => {
+    const wrapper = mountTags({ known: ['bảo hành'], limit: 20 })
+    ;(wrapper.vm as any).typed = 'Bao  Hanh'
+    await flushPromises()
+    await wrapper.get('[data-testid="kb-tags-lookalike"]').trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[['bảo hành']]])
+    expect(wrapper.find('[data-testid="kb-tags-lookalike"]').exists()).toBe(false)
   })
 
   it('points out a tag that only differs in its accents', async () => {
@@ -101,7 +113,6 @@ it('knows a file by its ending, and a page or a note by its source', () => {
   expect(fileKind('Bảng giá.XLSX')).toEqual(fileKind('a.csv'))
   expect(fileKind('a.pdf', 'url').icon).toBe('mdi-web')
   expect(fileKind('unknown').icon).toBe('mdi-text-box-outline')
-  expect([fileSize(10), fileSize(2.5 * 1024 ** 2, 'vi')]).toEqual(['1 KB', '2,5 MB'])
 })
 
 describe('flying sheets', () => {

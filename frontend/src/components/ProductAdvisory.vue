@@ -111,7 +111,7 @@
       </div>
     </v-card>
 
-    <v-dialog v-model="dialog" max-width="960px" scrollable aria-labelledby="product-advisory-dialog-title" @after-leave="resetEditor">
+    <v-dialog v-model="dialog" max-width="960px" scrollable aria-labelledby="product-advisory-dialog-title" @after-leave="resetEditor(); focusBack()">
       <v-card v-if="selected" class="cqa-dialog">
         <v-card-title class="editor-header">
           <v-avatar class="editor-thumbnail" rounded="lg" aria-hidden="true">
@@ -268,6 +268,7 @@
       :firecrawl-enabled="firecrawlEnabled"
       :job="latestImportJob"
       :items="importItems"
+      @after-leave="focusBack"
       @started="handleImportStarted"
       @conflict="reloadLatestImport"
       @review="openImportReview"
@@ -277,6 +278,7 @@
       :tenant-id="tenantId"
       :job-id="latestImportJob?.id || ''"
       :groups="reviewGroups"
+      @after-leave="focusBack"
       @updated="handleImportReviewUpdated"
     />
 
@@ -291,6 +293,7 @@ import api from '../api'
 import ProductAdvisoryImportImageReviewModal from './ProductAdvisoryImportImageReviewModal.vue'
 import ProductAdvisoryLinkImportModal from './ProductAdvisoryLinkImportModal.vue'
 import ViewModeToggle from './ViewModeToggle.vue'
+import { useFocusBack } from '../utils/focusBack'
 import {
   importReviewGroups,
   type ProductAdvisoryImportItem,
@@ -594,6 +597,7 @@ async function openProduct(product: ProductGroup) {
   }
 }
 
+const focusBack = useFocusBack(() => dialog.value || importDialog.value || reviewDialog.value)
 function resetEditor() {
   ++detailRequest
   selected.value = null
@@ -816,11 +820,12 @@ defineExpose({ loadProducts, products, openProduct, detail, form, save, scrape }
 .product-text { display: flex; flex: 1; flex-direction: column; gap: 3px; padding: 12px 14px 13px; border-top: 1px solid var(--cqa-line); overflow-wrap: anywhere; }
 .product-kind, .product-code { color: var(--cqa-muted); font-size: .75rem; line-height: 1.45; }
 .product-open { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: .9375rem; font-weight: 650; line-height: 1.35; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
-/* The whole card opens the product. */
+/* The whole card opens the product, but its code can still be selected. */
+.product-code { position: relative; z-index: 1; align-self: flex-start; }
 .product-open::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
 .product-open:focus-visible { outline: none; }
 .product:has(.product-open:focus-visible) { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
-.product-action { display: inline-flex; align-items: center; gap: 5px; margin-top: auto; padding-top: 8px; color: rgb(var(--v-theme-primary)); font-size: .8125rem; font-weight: 600; }
+.product-action { display: inline-flex; align-items: center; gap: 5px; margin-top: auto; padding-top: 8px; color: color-mix(in srgb, rgb(var(--v-theme-primary)) 75%, rgb(var(--v-theme-on-surface))); font-size: .8125rem; font-weight: 600; }
 @container products (max-width: 560px) {
   .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px; }
   .product-text { padding: 10px 11px 11px; }

@@ -41,9 +41,8 @@
               :multiple="false"
               :disabled="uploading || job?.status === 'running' || firecrawlEnabled === false"
               data-testid="product-import-file"
-              @update:model-value="chooseFile"
+              @update:model-value="selectedFile = $event[0] ?? null"
             />
-            <p v-if="fileError" class="cqa-state is-error" role="alert">{{ fileError }}</p>
             <v-btn
               class="step-go"
               color="primary"
@@ -172,7 +171,6 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 const selectedFile = ref<File | null>(null)
-const fileError = ref('')
 const errorMessage = ref('')
 const uploading = ref(false)
 const downloading = ref(false)
@@ -204,17 +202,11 @@ watch(() => props.tenantId, reset)
 
 function reset() {
   selectedFile.value = null
-  fileError.value = ''
   errorMessage.value = ''
   uploading.value = false
   downloading.value = false
   filter.value = 'all'
   resultPage.value = 1
-}
-
-function chooseFile(files: File[]) {
-  selectedFile.value = files[0] ?? null
-  fileError.value = ''
 }
 
 function close() {
@@ -269,16 +261,10 @@ async function downloadTemplate() {
 async function upload() {
   const file = selectedFile.value
   if (!file || uploading.value || props.firecrawlEnabled === false) return
-  const extension = file.name.toLowerCase().split('.').pop()
-  if (!['xlsx', 'csv'].includes(extension || '') || file.size > 10 * 1024 ** 2) {
-    fileError.value = t('product_advisory_import_file_invalid')
-    return
-  }
   const tenant = props.tenantId
   const body = new FormData()
   body.append('file', file)
   uploading.value = true
-  fileError.value = ''
   errorMessage.value = ''
   try {
     const { data } = await api.post<ProductAdvisoryImportResponse>(`/tenants/${tenant}/product-advisory-imports`, body, {
@@ -303,9 +289,8 @@ h3 { margin: 0; font-size: .9375rem; font-weight: 650; }
 .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 16px; }
 .step { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 18px; border: 1px solid var(--cqa-line); border-radius: var(--cqa-radius-inner); }
 .step h3 { display: flex; align-items: center; gap: 10px; }
-.step h3 > span { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 9px; background: rgba(var(--v-theme-primary), .1); color: rgb(var(--v-theme-primary)); font-size: .8125rem; }
+.step h3 > span { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 9px; background: rgba(var(--v-theme-primary), .1); color: color-mix(in srgb, rgb(var(--v-theme-primary)) 70%, rgb(var(--v-theme-on-surface))); font-size: .8125rem; }
 .step p { margin: 0; color: var(--cqa-muted); }
-.step p.is-error { color: rgb(var(--v-theme-error)); }
 .step-note { display: flex; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--cqa-tint); font-size: .8125rem; }
 .step-note .v-icon { margin-top: 1px; }
 .step > .v-btn { align-self: flex-start; margin-top: auto; }

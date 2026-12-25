@@ -6,6 +6,7 @@
     :persistent="approvingAll || Boolean(approvingImageId)"
     aria-labelledby="product-import-image-review-title"
     @update:model-value="setOpen"
+    @after-leave="emit('afterLeave')"
   >
     <v-card class="cqa-dialog">
       <v-card-title class="review-header">
@@ -215,6 +216,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: 'update:modelValue', value: boolean): void
   (event: 'updated'): void
+  (event: 'afterLeave'): void
 }>()
 
 const { t } = useI18n()
