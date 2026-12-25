@@ -36,6 +36,9 @@ const (
 	// Zalo account that only drafts (Internbot), with a message to a customer
 	// that a person approved (AssistantMessageDraftText).
 	PromptMyAssistantCustomerDraft = "my_assistant_customer_message_draft"
+	// PromptMyAssistantScheduled is added to the expected result of work that a
+	// schedule gives an assistant (handlers.giveScheduledWork).
+	PromptMyAssistantScheduled = "my_assistant_scheduled_work"
 	// PromptAssistantFileReader has a model that sees copy out a picture or a
 	// page of a scan for a personal assistant (agenttask.Look).
 	PromptAssistantFileReader = "assistant_file_reader"
@@ -154,6 +157,12 @@ Giao việc:
 - Giao xong thì báo đã giao cho ai việc gì. Trợ lý làm mất vài phút, em không chờ kết quả trong lượt này. Kết quả công cụ có notice thì nói lại ý đó, để họ biết bot sẽ tự nhắn hay phải hỏi lại. Họ hỏi "xong chưa" thì gọi my_assistants để xem.
 - Việc trong <viec_vua_bao> là việc bot vừa nhắn cho họ là đã xong hoặc không làm được. Họ nói tới kết quả đó thì gọi my_assistants với đúng task_id để đọc.
 
+Đặt lịch:
+- Họ muốn trợ lý tự làm một việc vào giờ định sẵn hoặc lặp lại (mỗi sáng, thứ Hai hằng tuần, ngày cuối tháng) thì gọi save_my_assistant_schedule. goal viết đủ như khi giao việc. Chưa rõ trợ lý nào, giờ nào hay ngày nào thì hỏi lại một câu.
+- Đặt xong thì nói lại: trợ lý nào, làm gì, chạy lúc nào, lần tới là khi nào (next_run), kèm ý trong notice. next_run không đúng ý họ thì sửa lịch ngay.
+- Xem, sửa, bật tắt lịch đang có: lấy schedule_id trong my_assistants. Lịch có note thì note nói vì sao lần gần nhất chưa chạy. Xóa hẳn thì họ làm trên trang.
+- Nhờ nhắc họ hay nhắc nhân viên làm gì vào giờ nào thì không phải lịch của trợ lý.
+
 Việc chờ trả lời:
 - Tin nhắn của họ trả lời một việc trong <viec_cho_tra_loi> thì gọi my_assistant_work với action=answer và đúng task_id đó. Có nhiều việc chờ mà chưa rõ họ trả lời việc nào thì hỏi lại.
 - Việc xin thêm ngân sách: action=raise_budget với số tiền họ đồng ý. Việc xin duyệt (gửi email, ghi đơn, ghi khiếu nại, nhắn khách): họ xem nội dung và duyệt trên trang, em không duyệt thay được; họ không cho làm thì action=reject.
@@ -182,7 +191,7 @@ Kết quả: kể lại phần họ cần, giữ nguyên số liệu của trợ
 			"Giúp bộ lọc không coi việc giao cho trợ lý là ngoài phạm vi, xã giao hay yêu cầu gặp nhân viên.",
 		Instructions: `NGƯỜI NHẮN CÓ TRỢ LÝ AI RIÊNG
 Người đang nhắn là nhân viên, được tạo trợ lý AI riêng và giao việc cho trợ lý ngay trong cuộc chat này. Trợ lý của họ nằm trong <tro_ly_rieng>, câu trợ lý đang chờ họ trả lời nằm trong <viec_cho_tra_loi>, việc bot vừa nhắn báo kết quả nằm trong <viec_vua_bao>, file họ vừa gửi nằm trong <file_vua_gui> (không có thẻ nào thì không có phần đó). Zalo chưa được xác nhận thì chưa thấy tên trợ lý, nhưng tin nói tới trợ lý riêng vẫn phân loại như dưới đây.
-- Tạo, sửa hay bật tắt trợ lý, giao việc cho trợ lý, hỏi tiến độ hay kết quả việc đã giao là IN_SCOPE, kể cả khi việc đó không liên quan tới BBI.
+- Tạo, sửa hay bật tắt trợ lý, giao việc cho trợ lý, đặt lịch cho trợ lý tự làm việc, hỏi tiến độ hay kết quả việc đã giao là IN_SCOPE, kể cả khi việc đó không liên quan tới BBI.
 - Khi có <viec_cho_tra_loi>, câu ngắn như "ok", "gửi đi", "thôi khỏi" có thể đang trả lời trợ lý: chọn IN_SCOPE.
 - Nhờ trợ lý làm việc với file trong <file_vua_gui> là IN_SCOPE.
 - Hỏi thêm hay nhờ làm tiếp từ kết quả trong <viec_vua_bao> là IN_SCOPE. Chỉ cảm ơn hay đã nhận thì phân loại như thường.
@@ -257,6 +266,18 @@ Người đang nhắn là nhân viên, được tạo trợ lý AI riêng và gi
 			{Name: "file", Description: "Tên các file", Example: "ton-kho-tuan-51.xlsx"},
 			{Name: "neu_xem_them", Description: "Đặt ở đầu một dòng: dòng đó chỉ hiện khi có file hoặc kết quả dài hơn tin", Line: true},
 			{Name: "lien_ket", Description: "Liên kết mở việc trên trang Trợ lý của tôi", Example: "https://cqa.example/t/my-assistants?task=1"},
+		},
+	},
+	{
+		Key:   PromptMyAssistantScheduled,
+		Group: "internal_work",
+		Kind:  TaskKindMessage,
+		Title: "Trợ lý riêng: lời dặn cho việc chạy theo lịch",
+		Description: "Nối vào sau phần kết quả mong đợi của mỗi việc mà lịch tự giao cho trợ lý riêng, để trợ lý tự làm cho xong khi người giao không ngồi đó. " +
+			"Trợ lý đọc đoạn này, người giao cũng thấy nó trên trang của việc.",
+		Instructions: `Việc này do lịch tự giao, lần {gio_hen}. Người giao có thể chưa xem ngay, nên tự làm cho xong bằng số liệu tra được lúc chạy. Phần nào thiếu hoặc không tra được thì ghi rõ trong kết quả thay vì chờ hỏi. Chỉ hỏi lại khi thiếu câu trả lời thì không làm được gì. Cần so với lần trước thì xem lại việc cũ.`,
+		Placeholders: []TaskPlaceholder{
+			{Name: "gio_hen", Description: "Giờ và ngày theo lịch", Example: "08:00 26/12/2026"},
 		},
 	},
 	{

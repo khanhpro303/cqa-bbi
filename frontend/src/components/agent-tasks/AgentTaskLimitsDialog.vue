@@ -50,6 +50,18 @@
               data-testid="task-limit-personal-notices"
             />
           </v-col>
+          <v-col cols="12">
+            <v-switch
+              v-model="schedulesOn"
+              :label="$t('at_limit_personal_schedules_on')"
+              :hint="$t('at_limit_personal_schedules_hint')"
+              persistent-hint
+              color="primary"
+              density="comfortable"
+              :readonly="!canEdit"
+              data-testid="task-limit-personal-schedules-on"
+            />
+          </v-col>
         </v-row>
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-3">{{ error }}</v-alert>
       </v-card-text>
@@ -70,7 +82,7 @@ import api from '../../api'
 import { routeOptions, useNotificationRoutes } from '../../composables/useNotificationRoutes'
 import type { TaskLimits, TaskLimitsView } from './types'
 
-type NumberKey = Exclude<keyof TaskLimits, 'email_route_id' | 'personal_notices_off'>
+type NumberKey = Exclude<keyof TaskLimits, 'email_route_id' | 'personal_notices_off' | 'personal_schedules_off'>
 const FIELDS: { key: NumberKey, max: number, step?: number }[] = [
   { key: 'max_depth', max: 5 },
   { key: 'max_children', max: 20 },
@@ -82,11 +94,12 @@ const FIELDS: { key: NumberKey, max: number, step?: number }[] = [
   { key: 'personal_agents', max: 20 },
   { key: 'personal_open', max: 20 },
   { key: 'personal_budget_usd', max: 100, step: 0.5 },
+  { key: 'personal_schedules', max: 20 },
 ]
 // All zero: the server's defaults.
 const EMPTY: TaskLimits = {
   max_depth: 0, max_children: 0, max_tree: 0, max_runs: 0, run_tool_calls: 0, human_wait_hours: 0, budget_usd: 0,
-  personal_agents: 0, personal_open: 0, personal_budget_usd: 0, personal_notices_off: false, email_route_id: '',
+  personal_agents: 0, personal_open: 0, personal_budget_usd: 0, personal_notices_off: false, personal_schedules: 0, personal_schedules_off: false, email_route_id: '',
 }
 
 const props = defineProps<{ modelValue: boolean, tenantId: string, view: TaskLimitsView | null, canEdit: boolean }>()
@@ -105,6 +118,10 @@ const noticesOn = computed({
   get: () => !form.personal_notices_off,
   set: (on: boolean) => { form.personal_notices_off = !on },
 })
+const schedulesOn = computed({
+  get: () => !form.personal_schedules_off,
+  set: (on: boolean) => { form.personal_schedules_off = !on },
+})
 
 const emailItems = computed(() => [
   { title: t('at_limit_email_route_auto'), value: '', props: { disabled: false } },
@@ -113,7 +130,8 @@ const emailItems = computed(() => [
 
 watch(() => [props.modelValue, props.view] as const, ([open, view]) => {
   if (!open || !view) return
-  Object.assign(form, { ...view.limits, email_route_id: view.limits.email_route_id || '', personal_notices_off: !!view.limits.personal_notices_off })
+  Object.assign(form, { ...view.limits, email_route_id: view.limits.email_route_id || '', personal_notices_off: !!view.limits.personal_notices_off,
+    personal_schedules_off: !!view.limits.personal_schedules_off })
   error.value = ''
 }, { immediate: true })
 

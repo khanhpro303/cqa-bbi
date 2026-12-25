@@ -23,6 +23,7 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
 - **Trợ lý** ở cột trái: mỗi người một dòng, kèm việc đang làm. Bấm một trợ lý để
   chỉ xem việc của trợ lý đó, giao thẳng cho trợ lý đó, sửa hoặc xóa. Bấm lần nữa để
   xem tất cả.
+- **Lịch tự làm việc** dưới danh sách trợ lý: việc trợ lý tự làm theo giờ hẹn. Xem [Chạy theo lịch](#chạy-theo-lịch).
 - **Ô giao việc** ở giữa: viết việc cần làm, chọn trợ lý rồi bấm nút gửi hoặc Ctrl +
   Enter (máy Mac: ⌘ + Enter). Kết quả mong muốn, tên ngắn và ngân sách nằm trong
   **Tùy chọn**.
@@ -191,6 +192,35 @@ ba công cụ này, kể cả khi lưu tên chúng vào agent.
 Code: `agenttask/proposals.go`, `api/handlers/assistant_proposals.go`, `assistant_orders.go`, `assistant_complaints.go`,
 `assistant_messages.go`.
 
+## Chạy theo lịch
+
+Hẹn giờ để trợ lý tự làm, ví dụ báo cáo tồn kho mỗi sáng. Đặt trên trang (**Lịch tự làm việc**) hoặc [nhắn bot trên
+Zalo](#dùng-qua-zalo). Đến giờ, app giao một việc bình thường cho trợ lý, đúng như người đó tự bấm giao: cùng quyền, cùng
+giới hạn, cùng chi phí tối đa, xem và dừng ở **Việc đã giao**. Việc cần duyệt (email, đơn hàng, tin cho khách) vẫn chờ người duyệt.
+
+| Chọn | Ghi chú |
+| --- | --- |
+| Lặp lại | Một lần, hằng ngày, hằng tuần (chọn thứ), hằng tháng (ngày 1 đến 28, hoặc ngày cuối tháng). Nhiều nhất một lần một ngày. Theo múi giờ công ty |
+| Việc cần làm | Trợ lý làm một mình lúc tới giờ, nên ghi đủ như khi giao việc |
+| Báo kết quả ở đâu | Trên trang, hoặc thêm tin nhắn ở một Zalo người đó [đã xác nhận](#dùng-qua-zalo) |
+| Chi phí tối đa mỗi lần | Để 0 là theo trợ lý. Form ghi sẵn mức tối đa của cả tháng |
+
+- **Bận thì chờ, không chồng việc.** Đến giờ mà việc lần trước chưa xong, người đó đã đủ số việc mở, hoặc đang có việc
+  theo lịch khác chạy thì lịch chờ, tối đa 3 tiếng, rồi bỏ qua lần đó và hẹn lần sau. Lý do ghi ngay ở lịch, bot không nhắn riêng.
+  Máy chủ tắt đúng giờ hẹn thì khi bật lại cũng tính như vậy.
+- Toàn hệ thống mỗi lúc chỉ chạy một việc theo lịch (gồm các việc con của nó), để việc nhân viên tự giao không phải đợi. Nhiều lịch
+  cùng 8 giờ thì lần lượt chạy.
+- Trợ lý hỏi mà người đó chưa trả lời thì lần sau không chạy, cho tới khi câu hỏi được trả lời hoặc hết hạn chờ.
+- Mất quyền **Trợ lý cá nhân**, trợ lý đang tắt, hay chi phí đặt cao hơn mức quản trị viên mới đặt thì lần đó bị bỏ qua và ghi lý do.
+  Tắt Agents AI thì lịch đứng yên; bật lại thì lần đã trễ quá 3 tiếng bị bỏ qua.
+- Zalo OA chỉ nhắn trước được trong 7 ngày kể từ tin cuối của người đó; kênh Internbot không tự nhắn trước. Khi đó xem kết quả trên trang.
+- Lịch không có ngày hết hạn: tắt bằng công tắc, hoặc mở lịch rồi bấm **Xóa**. Việc lịch đã giao vẫn còn. Xóa trợ lý thì xóa luôn lịch của nó.
+- Lịch không kèm file được. Lời dặn thêm cho mọi việc theo lịch sửa ở **AI Engine → Việc nội bộ → Trợ lý riêng: lời dặn cho
+  việc chạy theo lịch**.
+- Quản trị viên tắt tất cả lịch của công ty ở **Agents AI → Giao việc → Giới hạn**.
+
+Code: `agenttask/schedules.go`, `api/handlers/my_assistants_schedules.go`.
+
 ## Trợ lý nhớ gì
 
 Mỗi lượt làm việc, trợ lý đọc lại những gì hệ thống đã lưu. Không có kho nhớ riêng và
@@ -256,8 +286,8 @@ mọi việc khác trong chat vẫn chạy như thường. Cần đặt **Địa
 Cách hoạt động:
 
 - Backend ký vào token của lượt chat (`assistants`) rằng người này được dùng trợ
-  lý của mình. Chỉ lượt có phần ký này mới thấy ba công cụ `my_assistants`,
-  `save_my_assistant`, `my_assistant_work`. Không cần tick công cụ cho agent, và
+  lý của mình. Chỉ lượt có phần ký này mới thấy bốn công cụ `my_assistants`,
+  `save_my_assistant`, `save_my_assistant_schedule`, `my_assistant_work`. Không cần tick công cụ cho agent, và
   tick cũng không mở được cho người khác.
 - Lượt đó có thêm một khối trong prompt: lời dặn **Trợ lý riêng: tạo trợ lý và
   giao việc qua chat** và **Trợ lý riêng: file gửi trong chat** (AI Engines → Prompt cho các tác vụ AI →
@@ -276,7 +306,9 @@ Cách hoạt động:
   nên tin bị xử lý lại không tạo việc trùng hay trả lời nhầm câu hỏi mới.
 - Sửa trợ lý thì bot thấy bản ngay trước lần sửa cuối, để báo đã đổi gì và lưu
   lại bản đó khi người dùng muốn.
-- Xóa trợ lý và duyệt bản nháp (email, đơn hàng, khiếu nại, tin cho khách) chỉ làm trên trang; bot đưa liên kết.
+- Đặt lịch qua chat ("mỗi sáng thứ 2 tới thứ 6 lúc 8 giờ nhờ Mai báo tồn kho") thì lịch chạy ngay, không cần duyệt; bot nhắc
+  lại giờ và lần chạy tới để người nhắn kiểm tra. Sửa, tắt, bật lại lịch qua chat cũng được.
+- Xóa trợ lý, xóa lịch và duyệt bản nháp (email, đơn hàng, khiếu nại, tin cho khách) chỉ làm trên trang; bot đưa liên kết.
 - Trang **Trợ lý của tôi** chỉ người đó thấy, còn đoạn chat với bot được lưu như
   mọi cuộc chat khác: đồng nghiệp có quyền **Hội thoại** đọc được, kể cả kết quả
   bot kể lại trong đó.
@@ -354,6 +386,7 @@ Owner / admin đặt ở **Agents AI → Giao việc → Giới hạn**.
 | Trợ lý riêng của một nhân viên | 3 | 20 |
 | Việc mở cùng lúc của một nhân viên | 2 | 20 |
 | Chi phí cao nhất một việc (USD) | 5 | 100 |
+| Lịch tự làm việc của một nhân viên | 3 | 20 |
 
 Các giới hạn chung của Giao việc (số tầng, số lượt, số lần gọi tool...) áp dụng
 cho cả trợ lý riêng. Việc của trợ lý riêng chạy ở hàng đợi riêng
@@ -380,7 +413,7 @@ Người giao trả lời khi lượt vừa hỏi còn chưa kết thúc hẳn t
 Xóa trợ lý thì việc đang mở của trợ lý đó dừng; việc đã xong vẫn còn.
 
 Trước khi quay lại phiên bản chưa có trang này, dừng hết việc đang mở của trợ lý
-riêng: phiên bản cũ không biết trợ lý có chủ và sẽ chạy tiếp như việc của công ty.
+riêng: phiên bản cũ không biết trợ lý có chủ và sẽ chạy tiếp như việc của công ty. Lịch nằm yên ở phiên bản cũ.
 
 ## API
 
@@ -392,6 +425,10 @@ chỉ trả và sửa trợ lý của người đang đăng nhập.
 - `POST`, `PUT /:assistantId`: tạo, sửa. Lỗi `invalid_agent` kèm `field`;
   `too_many_assistants` khi đủ số trợ lý.
 - `DELETE /:assistantId`.
+- `GET /schedules`: `{schedules, time_zone}`. `POST /schedules`, `PUT` và `DELETE /schedules/:scheduleId`: tạo, sửa, xóa lịch.
+  `when` là `{repeat, date, weekdays, month_day, time}`: `repeat` là `once`, `daily`, `weekly` hoặc `monthly`; `weekdays` từ 1 (thứ 2) đến 6, chủ
+  nhật là 0; `month_day` từ 1 đến 28, 0 là ngày cuối tháng. Lỗi `too_many_schedules` khi đủ số lịch, `schedules_off` khi quản trị viên đang tắt.
+- `GET /chats`: các Zalo người đó đã xác nhận, để chọn nơi báo kết quả của lịch.
 - `GET /chats/:chatId`, `POST /chats/:chatId/confirm`: Zalo đang chờ xác nhận và nút
   xác nhận; `assistant_chat_not_found` khi liên kết không phải của người đang đăng nhập.
 

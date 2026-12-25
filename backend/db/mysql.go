@@ -199,6 +199,7 @@ func AutoMigrate() error {
 		&models.AIAgent{},
 		&models.AIAgentRevision{},
 		&models.AssistantChat{},
+		&models.AssistantSchedule{},
 		&models.AgentTaskChat{},
 		&models.AgentTaskNotice{},
 		&models.AppChat{},
