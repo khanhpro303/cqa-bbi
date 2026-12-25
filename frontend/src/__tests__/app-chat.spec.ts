@@ -248,6 +248,70 @@ describe('asking', () => {
     expect(chat.messages.map(m => m.id)).toEqual(['q1', 'r1'])
   })
 
+  it('gives a message back when what is followed meanwhile is the answer to another one', async () => {
+    const chat = enter()
+    const other = { data: { chat: chatOf('k2'), messages: [message('qb', 'user', { chat_id: 'k2' }), message('rb', 'assistant', { chat_id: 'k2', status: 'running' })], actions: [] } }
+    for (const error of [refused('turn_running'), new AxiosError('Network Error')]) {
+      chat.newChat()
+      mocks.api.get.mockResolvedValue({ data: { chat: chatOf('k1'), messages: [message('q1', 'user'), message('r1', 'assistant')], actions: [] } })
+      await chat.openChat('k1')
+      let fail!: (error: unknown) => void
+      mocks.api.post.mockReturnValue(new Promise((_, reject) => { fail = reject }))
+      const sending = chat.send('chữ dài của tôi')
+      mocks.api.get.mockResolvedValue(other)
+      await chat.openChat('k2')
+      fail(error)
+      expect(await sending).toBe(false)
+      expect(chat.messages.map(m => m.id)).toEqual(['qb', 'rb'])
+      expect(chat.running).toBe(true)
+      expect(chat.draft).toBe('')
+      mocks.api.get.mockResolvedValue({ data: { chat: chatOf('k1'), messages: [message('q1', 'user'), message('r1', 'assistant')], actions: [] } })
+      await chat.openChat('k1')
+      expect(chat.draft).toBe('chữ dài của tôi')
+      chat.draft = ''
+      const live = streams.at(-1)!
+      live.emit('end', message('rb', 'assistant', { chat_id: 'k2' }))
+      live.end()
+      await flushPromises()
+      expect(chat.busy).toBe(false)
+    }
+  })
+
+  it('keeps a changed question as the draft of its chat when the person is elsewhere by then', async () => {
+    const chat = enter()
+    mocks.api.get.mockResolvedValue({ data: { chat: chatOf('k1'), messages: [message('q1', 'user'), message('r1', 'assistant')], actions: [] } })
+    await chat.openChat('k1')
+    let fail!: (error: unknown) => void
+    mocks.api.post.mockReturnValue(new Promise((_, reject) => { fail = reject }))
+    const sending = chat.send('q1 sửa', '', 'q1')
+    chat.newChat()
+    fail(refused('too_many_turns', 429))
+    expect(await sending).toBe(false)
+    expect([chat.draft, chat.editing]).toEqual(['', null])
+    await chat.openChat('k1')
+    expect(chat.draft).toBe('q1 sửa')
+    // The question itself is gone: another window asked it anew.
+    chat.draft = ''
+    mocks.api.post.mockRejectedValue(refused('not_found', 404))
+    expect(await chat.send('q0 sửa', '', 'q0')).toBe(false)
+    expect(chat.draft).toBe('q0 sửa')
+  })
+
+  it('does not send what waits for a chat that has no id yet', async () => {
+    const chat = enter()
+    mocks.api.post.mockReturnValue(new Promise(() => {}))
+    void chat.send('một')
+    await chat.send('hai')
+    chat.newChat()
+    mocks.api.get.mockResolvedValue({ data: { chat: chatOf('k1'), messages: [message('q1', 'user', { text: 'một' }), message('r1', 'assistant', { status: 'running' })], actions: [] } })
+    await chat.openChat('k1')
+    streams[0]!.emit('end', message('r1', 'assistant'))
+    await flushPromises()
+    expect(mocks.api.post.mock.calls.filter(([path]) => path.endsWith('/messages'))).toHaveLength(1)
+    chat.newChat()
+    expect(chat.draft).toBe('hai')
+  })
+
   it('gives a changed question back into its place, and leaves one asked again as it was', async () => {
     const chat = enter()
     const saved = { data: { chat: chatOf('k1'), messages: [message('q1', 'user'), message('r1', 'assistant')], actions: [] } }
@@ -484,6 +548,21 @@ describe('a card', () => {
       chat.newChat()
       await vi.advanceTimersByTimeAsync(20_000)
       expect(mocks.api.get).toHaveBeenCalledTimes(4)
+      // Another window confirmed it first.
+      mocks.api.get.mockResolvedValue(as('pending'))
+      await chat.openChat('k1')
+      mocks.api.post.mockRejectedValue(refused('action_closed', 409, { action: { ...action, status: 'executing' } }))
+      mocks.api.get.mockResolvedValue(as('done'))
+      await chat.confirm('a1')
+      expect(chat.actions[0]!.status).toBe('executing')
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(chat.actions[0]!.status).toBe('done')
+      // No use asking on when the server refuses.
+      mocks.api.get.mockResolvedValue(as('executing'))
+      await chat.openChat('k1')
+      mocks.api.get.mockReset().mockRejectedValue(refused('forbidden', 403))
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(mocks.api.get).toHaveBeenCalledTimes(1)
     } finally { vi.useRealTimers() }
   })
 })

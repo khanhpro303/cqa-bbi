@@ -296,7 +296,9 @@ function toNewest() {
     box.scrollTo?.({ top: box.scrollTop + question.getBoundingClientRect().top - box.getBoundingClientRect().top - 12 })
   } else toEnd()
 }
-watch(() => [chat.messages, chat.actions, chat.view], async () => {
+// Only what is new moves the view: a card that is confirmed stays where it was pressed.
+const newest = () => chat.messages.at(-1)
+watch([() => newest()?.id, () => newest()?.status, () => newest()?.steps?.length, () => chat.actions.length, () => chat.view], async () => {
   if (!atEnd.value || chat.view !== 'chat') return
   await nextTick()
   toNewest()

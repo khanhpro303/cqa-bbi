@@ -839,6 +839,20 @@ func TestAppChatInternalWorkMySQL(t *testing.T) {
 	if out := boss.must(http.MethodPost, "/actions/"+cards[0]["id"].(string)+"/confirm", nil, http.StatusOK)["action"].(map[string]any); out["status"] != "done" {
 		t.Errorf("reminder = %v", out)
 	}
+	// A closed work is reminded of no more: its card says so.
+	if _, _, cards = boss.ask(gin.H{"text": "Nhắc"}, reminder); len(cards) != 1 {
+		t.Fatalf("cards = %v, the tool said %s", cards, got)
+	}
+	_, _, closing := boss.ask(gin.H{"text": "Xong"}, toolOnce(&got, agents.ToolInternalWorkProgress, gin.H{"ref": ref, "status": "resolved", "note": "Khách đã nhận"}))
+	if len(closing) != 1 {
+		t.Fatalf("cards = %v, the tool said %s", closing, got)
+	}
+	if out := boss.must(http.MethodPost, "/actions/"+closing[0]["id"].(string)+"/confirm", nil, http.StatusOK)["action"].(map[string]any); out["status"] != "done" {
+		t.Errorf("closing = %v", out)
+	}
+	if out := boss.must(http.MethodPost, "/actions/"+cards[0]["id"].(string)+"/confirm", nil, http.StatusOK)["action"].(map[string]any); out["status"] != "failed" || !strings.Contains(fmt.Sprint(out["result"]), "đã đóng") {
+		t.Errorf("a reminder of a closed work = %v", out)
+	}
 }
 
 // A parcel is assigned as the card showed it, or not at all.

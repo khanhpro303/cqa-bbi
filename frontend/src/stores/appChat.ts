@@ -188,6 +188,7 @@ export const useAppChatStore = defineStore('appChat', () => {
     loading.value = messages.value.length === 0
     clearTimeout(readAgain)
     const now = ++reading
+    let again = true
     try {
       const { data } = await api.get<{ chat: Chat; messages: ChatMessage[]; actions: ChatAction[] }>(`${base.value}/chats/${encodeURIComponent(id)}`)
       if (now !== reading) return
@@ -214,16 +215,23 @@ export const useAppChatStore = defineStore('appChat', () => {
       }
     } catch (error) {
       if (now !== reading) return
-      if (chatErrorCode(error) === 'not_found') newChat()
+      const code = chatErrorCode(error)
+      again = code === 'offline'
+      if (code === 'not_found') newChat()
       // What is on screen already is worth more than a line about the network, unless it waits for an answer nobody follows.
       else loadFailed.value = !messages.value.length || (!turn.value && messages.value.at(-1)?.status === 'running')
     } finally {
       if (now === reading) {
         loading.value = false
-        // Somebody confirmed a card, and nobody here hears of its outcome (a reload, a lost answer): look again.
-        if (chat.value && actions.value.some(a => a.status === 'executing')) readAgain = window.setTimeout(() => { void read(id) }, 4000)
+        if (again) lookAgain()
       }
     }
+  }
+  /** A card is being carried out and nobody here hears of its outcome (a reload, a lost answer, another window): the chat is read again soon. */
+  function lookAgain() {
+    clearTimeout(readAgain)
+    const id = chat.value?.id
+    if (id && actions.value.some(a => a.status === 'executing')) readAgain = window.setTimeout(() => { void read(id) }, 4000)
   }
 
   async function rename(id: string, title: string) {
@@ -265,10 +273,13 @@ export const useAppChatStore = defineStore('appChat', () => {
     const now = visit, mine = page
     const before = messages.value
     const here = () => now === visit && onScreen && mine === page
+    const asked = before.find(m => m.id === replaces)
     // What was written is not lost when it cannot be sent. A question asked again as it was is still there.
     const giveBack = () => {
       if (!replaces) addDraft(chatId, text)
-      else if (here() && before.some(m => m.id === replaces && m.text !== text)) editing.value ??= { id: replaces, page: from, text }
+      else if (asked?.text === text) return
+      else if (asked && here()) editing.value ??= { id: replaces, page: from, text }
+      else addDraft(chatId, text)
     }
     if (!ready && !waited) { giveBack(); return false }
     if (busy.value) {
@@ -286,8 +297,7 @@ export const useAppChatStore = defineStore('appChat', () => {
       messages.value = [...kept, pending('user', 'done', text), pending('assistant', 'running', '')]
     }
     turn.value = { chatId, messageId: '' }
-    /** The person came back to this chat while the message was on its way, and its answer was found there. */
-    const taken = () => turn.value?.messageId !== ''
+    const own = turn.value
     try {
       const { data } = await api.post<{ chat: Chat; question: ChatMessage; answer: ChatMessage }>(`${base.value}/messages`,
         { chat_id: chatId, replace: replaces, text, page: from })
@@ -311,22 +321,27 @@ export const useAppChatStore = defineStore('appChat', () => {
     } catch (error) {
       if (now !== visit) return false
       const code = chatErrorCode(error)
-      // It may have arrived all the same, or another window of this person is being answered: the server knows.
-      let saved: ChatMessage[] = []
-      if (chatId && !taken() && ['offline', 'turn_running'].includes(code)) {
-        saved = await api.get<{ messages: ChatMessage[] | null }>(`${base.value}/chats/${encodeURIComponent(chatId)}`).then(({ data }) => data.messages ?? [], () => [])
+      // It may have arrived all the same: the server knows, or the chat as it was read meanwhile.
+      let answer: ChatMessage | undefined
+      if (chatId && ['offline', 'turn_running'].includes(code)) {
+        const saved = await api.get<{ messages: ChatMessage[] | null }>(`${base.value}/chats/${encodeURIComponent(chatId)}`)
+          .then(({ data }) => data.messages ?? [], () => (!here() && chat.value?.id === chatId ? messages.value : []))
         if (now !== visit) return false
+        answer = saved.find((m, i) => m.role === 'assistant' && saved[i - 1]?.text === text &&
+          (onScreen ? !before.some(old => old.id === m.id) : i === saved.length - 1))
       }
-      if (taken()) return true
-      const last = saved.length - 1
-      if (saved[last]?.role === 'assistant' && saved[last - 1]?.text === text && !before.some(m => m.id === saved[last]!.id)) {
-        void follow(chatId, saved[last]!.id)
-        if (chat.value?.id === chatId) void read(chatId)
+      // Coming back to a chat meanwhile, the person may be following an answer there already: this one or another.
+      const free = turn.value === own
+      if (answer) {
+        if (free) {
+          void follow(chatId, answer.id)
+          if (chat.value?.id === chatId) void read(chatId)
+        }
         return true
       }
-      endTurn()
+      if (free) endTurn()
       if (here()) {
-        messages.value = before
+        if (free) messages.value = before
         problem.value = code
       }
       giveBack()
@@ -397,7 +412,7 @@ export const useAppChatStore = defineStore('appChat', () => {
     if (message.status === 'failed') feel('sad')
     else if (message.status === 'done') feel('happy')
     // After a failure or a stop the person decides again.
-    const next = message.status === 'done' ? queued.value : null
+    const next = message.status === 'done' && queued.value?.chatId !== NAMELESS ? queued.value : null
     if (next) queued.value = null
     endTurn()
     if (next) void send(next.text, next.page, '', next.chatId)
@@ -455,6 +470,7 @@ export const useAppChatStore = defineStore('appChat', () => {
   /** Updates a card if its chat is still the open one. */
   function show(action: ChatAction) {
     if (actions.value.some(a => a.id === action.id)) setAction(action)
+    lookAgain()
   }
 
   async function findChats(query: string, before = ''): Promise<{ chats: Chat[]; more: boolean }> {

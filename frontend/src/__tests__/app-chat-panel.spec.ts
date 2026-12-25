@@ -253,6 +253,20 @@ describe('inside the panel', () => {
     expect(wrapper.find(find('chat-action-confirm')).exists()).toBe(false)
   })
 
+  it('leaves the view where a card is pressed, and moves it for what is new', async () => {
+    const { chat, wrapper } = await panel()
+    const scrollTo = vi.fn()
+    ;(wrapper.get('.chat-list').element as HTMLElement).scrollTo = scrollTo as never
+    await wrapper.get(find('chat-action-confirm')).trigger('click')
+    await flushPromises()
+    await chat.openChat('k1')
+    await flushPromises()
+    expect(scrollTo).not.toHaveBeenCalled()
+    chat.messages = [...chat.messages, { ...chat.messages[0]!, id: 'q9' }]
+    await flushPromises()
+    expect(scrollTo).toHaveBeenCalled()
+  })
+
   it('edits an earlier question in place, and gives the draft back when that is called off', async () => {
     const { chat, wrapper } = await panel()
     const field = () => wrapper.get(find('chat-input')).element as HTMLTextAreaElement
