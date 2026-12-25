@@ -2,8 +2,11 @@ package handlers
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -12,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -33,6 +37,7 @@ type dongNghiepCaller struct {
 	userID string
 	sender string // the sender's Zalo user ID on this channel
 	turnID string // stable ID of the message being answered
+	retry  bool   // the same message is processed again after a failure
 }
 
 // req is the chat the caller writes from, for the checks shared with the
@@ -80,6 +85,9 @@ type dongNghiepPlan struct {
 	ExpectedAssignmentTargets map[string]models.ManagedWorkDeliveryTarget `json:"expected_assignment_targets,omitempty"`
 	ExpectedReminderTargets   map[string]models.ManagedWorkDeliveryTarget `json:"expected_reminder_targets,omitempty"`
 	ExpectedReportTarget      *models.ManagedWorkDeliveryTarget           `json:"expected_report_target,omitempty"`
+	// Superseded: the assigner asked for a change that is not complete yet.
+	// The plan can still be committed by its ID, but is no longer offered.
+	Superseded bool `json:"superseded,omitempty"`
 }
 
 type dongNghiepPlanInput struct {
@@ -419,7 +427,25 @@ func planDongNghiepWork(ctx context.Context, caller dongNghiepCaller, input dong
 			return nil, err
 		}
 	}
+	if caller.retry {
+		// An earlier run of this message may have created the work already.
+		created, err := caller.created(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if len(problems) == 0 && plan.sameWork(created) {
+			return dongNghiepCommitResult(created, plan, nil, tenantID), nil
+		}
+		if created.Repeated {
+			result["already_created_by_this_message"] = dongNghiepCommitResult(created, plan, nil, tenantID)
+		}
+	}
 	if len(problems) > 0 {
+		if row.Draft != "" {
+			if err := supersedeDongNghiepPlan(ctx, caller, row.Draft, now); err != nil {
+				return nil, err
+			}
+		}
 		result["ready"], result["problems"] = false, problems
 		return result, nil
 	}
@@ -609,8 +635,27 @@ func chooseDongNghiepGroup(ctx context.Context, tenantID, actorID, name string, 
 	return nil, nil, nil
 }
 
-// dongNghiepToolError is a refusal the agent explains to the person.
-type dongNghiepToolError struct{ code string }
+// supersedeDongNghiepPlan notes that the assigner moved on from draft, unless
+// a newer one took its place meanwhile.
+func supersedeDongNghiepPlan(ctx context.Context, caller dongNghiepCaller, draft string, now time.Time) error {
+	return updateDongNghiepSession(ctx, caller.scope, caller.sender, caller.userID, now, func(row *models.DongNghiepSession) error {
+		var plan dongNghiepPlan
+		if row.Draft != draft || json.Unmarshal([]byte(row.Draft), &plan) != nil {
+			return nil
+		}
+		plan.Superseded = true
+		encoded, err := json.Marshal(plan)
+		row.Draft = string(encoded)
+		return err
+	})
+}
+
+// dongNghiepToolError is a refusal the agent explains to the person. The
+// details, if any, are answered next to the code.
+type dongNghiepToolError struct {
+	code    string
+	details gin.H
+}
 
 func (e dongNghiepToolError) Error() string { return e.code }
 
@@ -629,33 +674,40 @@ func commitDongNghiepWork(ctx context.Context, caller dongNghiepCaller, planID s
 	planID = strings.TrimSpace(planID)
 	key := dongNghiepSessionKey(tenantID, caller.scope.channel.ID, caller.scope.channel.ExternalID, caller.sender) + ":" + planID
 	var plan dongNghiepPlan
-	if row.Draft == "" || json.Unmarshal([]byte(row.Draft), &plan) != nil || plan.ID != planID {
+	if row.Draft == "" || json.Unmarshal([]byte(row.Draft), &plan) != nil || planID == "" || plan.ID != planID {
 		// The same commit again (a retried tool call) answers what it created.
-		repeated, err := casework.CreateManagedBatch(ctx, casework.ManagedCreateInput{
-			TenantID: tenantID, CreatorUserID: caller.userID, IdempotencyKey: key, At: now,
-		})
-		if err == nil && repeated.Repeated {
-			return dongNghiepCommitResult(repeated, plan, nil, tenantID), nil
+		if planID != "" {
+			repeated, err := casework.CreateManagedBatch(ctx, casework.ManagedCreateInput{
+				TenantID: tenantID, CreatorUserID: caller.userID, IdempotencyKey: key, At: now,
+			})
+			if err == nil && repeated.Repeated {
+				return dongNghiepCommitResult(repeated, plan, nil, tenantID), nil
+			}
 		}
-		if plan.ID != "" {
-			return nil, dongNghiepToolError{"plan_replaced_use_latest_plan_id"}
+		// So does a commit of the same message that lost the ID.
+		created, err := caller.created(ctx)
+		if err != nil {
+			return nil, err
 		}
-		return nil, dongNghiepToolError{"plan_not_found"}
+		if created.Repeated {
+			return dongNghiepCommitResult(created, plan, nil, tenantID), nil
+		}
+		return nil, openDongNghiepPlan(plan, row.ExpiresAt, caller, now)
 	}
 	switch {
 	case !now.Before(row.ExpiresAt):
-		return nil, dongNghiepToolError{"plan_expired"}
+		return nil, dongNghiepToolError{code: "plan_expired"}
 	case caller.turnID == "":
-		return nil, dongNghiepToolError{"confirmation_unavailable"}
+		return nil, dongNghiepToolError{code: "confirmation_unavailable"}
 	case caller.turnID == plan.TurnID:
-		return nil, dongNghiepToolError{"confirm_in_a_later_message"}
+		return nil, dongNghiepToolError{code: "confirm_in_a_later_message"}
 	case plan.DueAt != nil && !plan.DueAt.After(now):
-		return nil, dongNghiepToolError{"due_at_passed"}
+		return nil, dongNghiepToolError{code: "due_at_passed"}
 	}
 	remindAt, every := plan.RemindAt, plan.EveryMinutes
 	if remindAt != nil && !remindAt.After(now) {
 		if every == 0 {
-			return nil, dongNghiepToolError{"remind_at_passed"}
+			return nil, dongNghiepToolError{code: "remind_at_passed"}
 		}
 		// A repeating reminder continues from its next occurrence.
 		next := *remindAt
@@ -693,21 +745,64 @@ func commitDongNghiepWork(ctx context.Context, caller dongNghiepCaller, planID s
 	})
 	switch {
 	case errors.Is(err, errDongNghiepStale):
-		return nil, dongNghiepToolError{"plan_changed_retry"}
+		return nil, dongNghiepToolError{code: "plan_changed_retry"}
 	case errors.Is(err, casework.ErrManagedRecipient):
-		return nil, dongNghiepToolError{"assignee_zalo_changed_plan_again"}
+		return nil, dongNghiepToolError{code: "assignee_zalo_changed_plan_again"}
 	case errors.Is(err, casework.ErrManagedGroupDestination):
-		return nil, dongNghiepToolError{"group_changed_plan_again"}
+		return nil, dongNghiepToolError{code: "group_changed_plan_again"}
 	case err != nil:
 		return nil, err
 	}
 	return dongNghiepCommitResult(created, plan, remindAt, tenantID), nil
 }
 
+// openDongNghiepPlan answers a commit that does not name the waiting plan. The
+// chat history keeps no tool results, so by the assigner's yes the agent may
+// have lost the ID: it gets the plan back with its summary, to compare with
+// what the assigner agreed to.
+func openDongNghiepPlan(plan dongNghiepPlan, expires time.Time, caller dongNghiepCaller, now time.Time) error {
+	switch {
+	case plan.ID == "" || plan.Superseded:
+		return dongNghiepToolError{code: "plan_not_found"}
+	case !now.Before(expires):
+		return dongNghiepToolError{code: "plan_expired"}
+	case caller.turnID == "" || caller.turnID == plan.TurnID:
+		return dongNghiepToolError{code: "confirm_in_a_later_message"}
+	}
+	return dongNghiepToolError{code: "plan_replaced_use_latest_plan_id", details: gin.H{
+		"plan_id": plan.ID, "summary": dongNghiepPlanSummary(plan, caller.scope.channel.TenantID),
+		"next": "Nếu summary đúng là điều người giao vừa đồng ý thì gọi lại internal_work_commit với plan_id này. Không đúng thì hỏi lại.",
+	}}
+}
+
+// created is the work the message being answered already created, if any.
+func (c dongNghiepCaller) created(ctx context.Context) (casework.ManagedBatchResult, error) {
+	return casework.ManagedBatchOfMessage(ctx, c.scope.channel.TenantID, c.userID, c.scope.channel.ID, c.turnID)
+}
+
+// sameWork reports whether created is this plan's work: the same title and
+// deadline for the same people.
+func (p dongNghiepPlan) sameWork(created casework.ManagedBatchResult) bool {
+	if len(created.Work) == 0 || len(created.Work) != len(p.ExpectedWhitelistUsers) {
+		return false
+	}
+	assigned := map[string]bool{}
+	for _, userID := range p.ExpectedWhitelistUsers {
+		assigned[userID] = true
+	}
+	for _, item := range created.Work {
+		if !assigned[item.AssigneeID] || !strings.EqualFold(item.Title, p.Title) || (item.DueAt == nil) != (p.DueAt == nil) ||
+			(p.DueAt != nil && !item.DueAt.Equal(*p.DueAt)) {
+			return false
+		}
+	}
+	return true
+}
+
 func dongNghiepCommitResult(created casework.ManagedBatchResult, plan dongNghiepPlan, remindAt *time.Time, tenantID string) gin.H {
 	items := make([]gin.H, 0, len(created.Work))
 	for _, item := range created.Work {
-		items = append(items, gin.H{"ref": item.DisplayRef(), "assignee": item.AssigneeName})
+		items = append(items, gin.H{"ref": item.DisplayRef(), "title": item.Title, "assignee": item.AssigneeName})
 	}
 	result := gin.H{"created": items, "count": len(items), "batch_id": created.BatchID,
 		"assignees_notified_now": true, "assigner_reports": "progress_updates_and_due_time"}
@@ -752,26 +847,36 @@ func progressDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, s
 	switch status {
 	case "", "open", "in_progress", "resolved", "cancelled":
 	default:
-		return nil, dongNghiepToolError{"invalid_status"}
+		return nil, dongNghiepToolError{code: "invalid_status"}
 	}
 	at, err := parseDongNghiepToolTime(eta, tenantID)
 	if err != nil {
-		return nil, dongNghiepToolError{"invalid_eta"}
+		return nil, dongNghiepToolError{code: "invalid_eta"}
 	}
 	if status == "resolved" || status == "cancelled" {
 		at = nil
 	} else if at != nil && !at.After(now) {
-		return nil, dongNghiepToolError{"eta_passed"}
+		return nil, dongNghiepToolError{code: "eta_passed"}
 	}
 	if status == "" && at == nil && strings.TrimSpace(note) == "" {
-		return nil, dongNghiepToolError{"nothing_to_update"}
+		return nil, dongNghiepToolError{code: "nothing_to_update"}
 	}
 	req := caller.req(now)
 	var updated casework.ManagedWorkView
+	var receipt string
+	var already bool
 	for attempt := 0; attempt < 2; attempt++ {
 		item, err := findDongNghiepRef(ctx, caller, ref)
 		if err != nil {
 			return nil, err
+		}
+		receipt = caller.writeReceipt(agents.ToolInternalWorkProgress, item.ID, status, at, strings.TrimSpace(note))
+		if already, err = caller.wrote(ctx, receipt); err != nil {
+			return nil, err
+		}
+		if already {
+			updated = item
+			break
 		}
 		updated, err = casework.UpdateManagedProgress(ctx, casework.ManagedProgressInput{
 			TenantID: tenantID, UserID: caller.userID, CaseID: item.ID, Status: status, Note: note,
@@ -788,11 +893,16 @@ func progressDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, s
 		}
 		break
 	}
+	caller.noteWrite(ctx, receipt)
 	brief, err := dongNghiepWorkBriefs(ctx, tenantID, []casework.ManagedWorkView{updated}, now)
 	if err != nil {
 		return nil, err
 	}
-	return gin.H{"updated": brief["items"], "assigner_notified": updated.CreatorUserID != caller.userID}, nil
+	result := gin.H{"updated": brief["items"], "assigner_notified": updated.CreatorUserID != caller.userID}
+	if already {
+		result["already_updated"] = true
+	}
+	return result, nil
 }
 
 // remindDongNghiepWork changes a card's reminders (the assigner or a
@@ -805,19 +915,19 @@ func remindDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, rem
 	}
 	at, err := parseDongNghiepToolTime(remindAt, tenantID)
 	if err != nil {
-		return nil, dongNghiepToolError{"invalid_remind_at"}
+		return nil, dongNghiepToolError{code: "invalid_remind_at"}
 	}
 	switch {
 	case stop && (at != nil || remindNow):
-		return nil, dongNghiepToolError{"choose_one_of_stop_now_or_remind_at"}
+		return nil, dongNghiepToolError{code: "choose_one_of_stop_now_or_remind_at"}
 	case stop && requestedChannel != "":
-		return nil, dongNghiepToolError{"choose_stop_or_change_reminder_channel"}
+		return nil, dongNghiepToolError{code: "choose_stop_or_change_reminder_channel"}
 	case !stop && !remindNow && at == nil && requestedChannel == "":
-		return nil, dongNghiepToolError{"nothing_to_update"}
+		return nil, dongNghiepToolError{code: "nothing_to_update"}
 	case at != nil && !at.After(now):
-		return nil, dongNghiepToolError{"remind_at_passed"}
+		return nil, dongNghiepToolError{code: "remind_at_passed"}
 	case every != 0 && (at == nil || every < 60 || every > 7*24*60):
-		return nil, dongNghiepToolError{"invalid_remind_every_minutes"}
+		return nil, dongNghiepToolError{code: "invalid_remind_every_minutes"}
 	}
 	var channelID *string
 	var channel managedReminderChannel
@@ -834,10 +944,20 @@ func remindDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, rem
 		channelID = &channel.ID
 	}
 	var updated casework.ManagedWorkView
+	var receipt string
+	var already bool
 	for attempt := 0; attempt < 2; attempt++ {
 		item, err := findDongNghiepRef(ctx, caller, ref)
 		if err != nil {
 			return nil, err
+		}
+		receipt = caller.writeReceipt(agents.ToolInternalWorkReminder, item.ID, at, every, remindNow, stop, channelID)
+		if already, err = caller.wrote(ctx, receipt); err != nil {
+			return nil, err
+		}
+		if already {
+			updated = item
+			break
 		}
 		updated, err = casework.UpdateManagedReminder(ctx, casework.ManagedReminderInput{
 			TenantID: tenantID, UserID: caller.userID, CaseID: item.ID, Version: item.Version,
@@ -851,11 +971,15 @@ func remindDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, rem
 		}
 		break
 	}
+	caller.noteWrite(ctx, receipt)
 	brief, err := dongNghiepWorkBriefs(ctx, tenantID, []casework.ManagedWorkView{updated}, now)
 	if err != nil {
 		return nil, err
 	}
 	result := gin.H{"updated": brief["items"]}
+	if already {
+		result["already_updated"] = true
+	}
 	if channelID != nil {
 		if channel.ID != "" {
 			result["reminder_channel"] = channel.Name
@@ -864,6 +988,36 @@ func remindDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, rem
 		}
 	}
 	return result, nil
+}
+
+// writeReceipt names one change to a card made for the message being
+// answered. When the reply cannot be sent the queue runs the whole message
+// again, and the same change must not be recorded or sent a second time. A
+// different one, even a note the agent words anew, is written.
+func (c dongNghiepCaller) writeReceipt(tool, caseID string, change ...any) string {
+	encoded, _ := json.Marshal(append([]any{c.scope.channel.TenantID, c.userID, c.turnID, tool, caseID}, change...))
+	sum := sha256.Sum256(encoded)
+	return "dong-nghiep:wrote:" + hex.EncodeToString(sum[:])
+}
+
+// wrote reports whether an earlier run of the same message made the change.
+func (c dongNghiepCaller) wrote(ctx context.Context, receipt string) (bool, error) {
+	if !c.retry || c.turnID == "" || db.RedisClient == nil {
+		return false, nil
+	}
+	n, err := db.RedisClient.Exists(ctx, receipt).Result()
+	return n > 0, err
+}
+
+// noteWrite keeps the receipt for as long as the queue may run the message
+// again.
+func (c dongNghiepCaller) noteWrite(ctx context.Context, receipt string) {
+	if c.turnID == "" || db.RedisClient == nil {
+		return
+	}
+	if err := db.RedisClient.Set(context.WithoutCancel(ctx), receipt, 1, 24*time.Hour).Err(); err != nil {
+		log.Printf("[dong-nghiep] keep write receipt: %v", err)
+	}
 }
 
 // ensureDongNghiepCaller checks again, at the time of the call, that the

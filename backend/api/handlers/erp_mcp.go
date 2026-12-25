@@ -388,6 +388,12 @@ func ERPMCP(c *gin.Context) {
 			reply(handleAssistantTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Name, params.Arguments))
 			return
 		}
+		// Internal work is CQA's own data: like memory it needs the verified
+		// staff turn, not the tenant's ERP. Its scope check refuses the rest.
+		if isDongNghiepMCPTool(params.Name) {
+			reply(handleDongNghiepMCPTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Name, params.Arguments))
+			return
+		}
 		if params.Name == complaintMCPToolName && (!preview || personalComplaint) {
 			reply(handleComplaintTool(c.Request.Context(), tenantID, agentType, permissionToken, params.Arguments))
 			return
@@ -398,10 +404,6 @@ func ERPMCP(c *gin.Context) {
 		}
 		if preview {
 			fail(-32602, "Tool unavailable in knowledge preview")
-			return
-		}
-		if isDongNghiepMCPTool(params.Name) {
-			reply(handleDongNghiepMCPTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Name, params.Arguments))
 			return
 		}
 		if isCustomerDebtTool(params.Name) {
