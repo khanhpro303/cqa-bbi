@@ -141,6 +141,7 @@ var appChatRules = map[string]AppChatRule{
 	ToolListTeammates: appNo(appNoTask),
 	ToolDelegateTask:  appNo(appNoTask),
 	ToolReadFile:      appNo(appNoTask),
+	ToolSearchDrive:   appNo(appNoTask),
 	ToolPastWork:      appNo(appNoTask),
 
 	ToolRecallMemory: appRead(),
