@@ -17,10 +17,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
+	"gorm.io/gorm"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agents/native"
 	"github.com/vietbui/chat-quality-agent/agentswitch"
+	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/appchat"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -380,7 +382,7 @@ func TestAppChatConfirmsWritesMySQL(t *testing.T) {
 		return n
 	}
 	var got string
-	note := gin.H{"content": "Khách Huy thích giao buổi sáng", "source_text": "nhớ giúp"}
+	note := gin.H{"content": "Khách Huy thích giao buổi sáng", "source_text": "nguyên văn của Lan", "guards_actions": true}
 	chat, answer, cards := lan.ask(gin.H{"text": "Nhớ giúp: khách Huy thích giao buổi sáng"}, toolOnce(&got, agents.ToolRemember, note))
 	if len(cards) != 1 || !strings.Contains(got, "waiting_confirmation") || memories() != 0 {
 		t.Fatalf("cards = %v, the tool said %s, saved %d", cards, got, memories())
@@ -388,7 +390,8 @@ func TestAppChatConfirmsWritesMySQL(t *testing.T) {
 	if steps := answer["steps"].([]any); steps[0].(map[string]any)["status"] != "waiting" {
 		t.Errorf("steps = %v", steps)
 	}
-	if card := fmt.Sprint(cards[0]); !strings.Contains(card, "giao buổi sáng") || cards[0]["status"] != "pending" {
+	if card := fmt.Sprint(cards[0]); !strings.Contains(card, "giao buổi sáng") || !strings.Contains(card, "nguyên văn của Lan") ||
+		!strings.Contains(card, "guards") || cards[0]["status"] != "pending" {
 		t.Errorf("card = %s", card)
 	}
 	path := "/actions/" + cards[0]["id"].(string)
@@ -412,12 +415,27 @@ func TestAppChatConfirmsWritesMySQL(t *testing.T) {
 		t.Errorf("history = %s", history)
 	}
 	var logged models.ActivityLog
-	if err := db.DB.Where("tenant_id = ? AND action = ?", f.tenant, "app_chat.done").Take(&logged).Error; err != nil || logged.UserID != lan.id {
+	if err := db.DB.Where("tenant_id = ? AND action = ?", f.tenant, "app_chat.done").Take(&logged).Error; err != nil || logged.UserID != lan.id ||
+		strings.Contains(logged.Detail, "buổi sáng") {
 		t.Errorf("activity log = %+v, %v", logged, err)
 	}
 	var sessions int64
 	if db.DB.Model(&models.AgentSession{}).Where("tenant_id = ?", f.tenant).Count(&sessions); sessions != 0 {
 		t.Errorf("the action made %d agent sessions", sessions)
+	}
+
+	// A memory to replace is one the member sees.
+	if _, _, cards = lan.ask(gin.H{"text": "Sửa"}, toolOnce(&got, agents.ToolRemember, gin.H{"content": "Huy đổi ý", "replaces": []string{pkg.NewUUID()}})); len(cards) != 0 || !strings.Contains(got, "error") {
+		t.Errorf("replacing an unknown memory: %v, %s", cards, got)
+	}
+	// The customers a name may be are those the member may see in the app.
+	hinted := toolOnce(&got, agents.ToolRemember, gin.H{"content": "Thích giao sớm", "customer_hints": []string{"Huy"}})
+	if _, _, cards = lan.ask(gin.H{"text": "Nhớ về Huy"}, hinted); len(cards) != 0 || !strings.Contains(got, "S001_1") {
+		t.Errorf("customers for a member with crm = %v, %s", cards, got)
+	}
+	bare := f.member(t, "Tú", "member", `{}`)
+	if _, _, cards = bare.ask(gin.H{"text": "Nhớ về Huy"}, hinted); len(cards) != 1 || strings.Contains(got, "S001_1") {
+		t.Errorf("customers for a member without crm = %v, %s", cards, got)
 	}
 
 	// An assistant: made on confirmation, and not once the grant is gone.
@@ -575,6 +593,18 @@ func TestAppChatOrdersMySQL(t *testing.T) {
 	if out := lan.must(http.MethodPost, closed+"/confirm", nil, http.StatusOK); status(out) != "failed" || len(erp.written) != 1 {
 		t.Errorf("confirmed without the scope = %v, written %d times", out, len(erp.written))
 	}
+	// So with ERP turned off for the staff bot, and the tool is not offered.
+	f.scope(t, resourceOrderCancel, "all")
+	off := prepare()
+	if err := db.DB.Model(&models.AppSetting{}).Where("tenant_id = ? AND setting_key = ?", f.tenant, "erp_private_active").Update("value_plain", "false").Error; err != nil {
+		t.Fatal(err)
+	}
+	if out := lan.must(http.MethodPost, off+"/confirm", nil, http.StatusOK); status(out) != "failed" || len(erp.written) != 1 {
+		t.Errorf("confirmed with ERP off = %v, written %d times", out, len(erp.written))
+	}
+	if offered() {
+		t.Error("offered with ERP off")
+	}
 }
 
 // The credential of a turn opens the ERP MCP server for that signed grant and
@@ -648,7 +678,7 @@ func TestAppChatERPCredentialMySQL(t *testing.T) {
 
 // Every tool that waits for a card has someone to prepare and to run it.
 func TestAppChatConfirmToolsAreHandled(t *testing.T) {
-	for _, name := range agents.AppChatTools(func(string, string) bool { return true }) {
+	for _, name := range agents.AppChatTools("owner", func(string, string) bool { return true }) {
 		if agents.AppChatRuleFor(name).Mode != agents.AppChatConfirm {
 			continue
 		}
@@ -730,5 +760,131 @@ func TestAppChatInternalWorkMySQL(t *testing.T) {
 	}
 	if out := boss.must(http.MethodPost, "/actions/"+cards[0]["id"].(string)+"/confirm", nil, http.StatusOK)["action"].(map[string]any); out["status"] != "done" {
 		t.Errorf("reminder = %v", out)
+	}
+}
+
+// A parcel is assigned as the card showed it, or not at all.
+func TestAppChatShipmentMySQL(t *testing.T) {
+	saved := shipmentToolVisible
+	shipmentToolVisible = func(string) bool { return true }
+	t.Cleanup(func() { shipmentToolVisible = saved })
+	f := newAppChatFixture(t)
+	for _, m := range []any{&models.DropshipShipment{}, &models.DropshipShipmentEvent{}, &models.DropshipNotice{}, &models.CRMGroup{}} {
+		if err := db.DB.AutoMigrate(m); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.DB.Unscoped().Where("tenant_id = ?", f.tenant).Delete(m) })
+	}
+	var oa models.Channel
+	if err := db.DB.Where("tenant_id = ?", f.tenant).Take(&oa).Error; err != nil {
+		t.Fatal(err)
+	}
+	lan := f.member(t, "Lan", "member", `{"orders":"rw","crm":"r"}`)
+	id := pkg.NewUUID()
+	parcel := models.DropshipShipment{ID: id, TenantID: f.tenant, ConnectionID: pkg.NewUUID(), RequestID: id, ClientRef: "RX" + id[:8], Origin: "carrier",
+		Provider: "goship", OrderReference: "EXT-" + id, CarrierCode: "GS" + strings.ToUpper(id[:8]), CarrierStatus: "900", Carrier: "ghn",
+		TrackingCode: "GHN" + strings.ToUpper(id[:6]), State: "created", DebtState: "awaiting_identity"}
+	for _, row := range []any{&parcel,
+		&models.CRMGroup{ID: pkg.NewUUID(), TenantID: f.tenant, Name: "Nhóm Huy", CustomerCode: "S001_1", ChannelID: oa.ID, ZaloGroupID: "zg-huy"},
+		&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: oa.ID, UserID: lan.id, ZaloUserID: "zalo-lan", Status: "active", Name: "Lan"}} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	row := func() (now models.DropshipShipment) {
+		if err := db.DB.Where("id = ?", id).Take(&now).Error; err != nil {
+			t.Fatal(err)
+		}
+		return now
+	}
+	var got string
+	assign := toolOnce(&got, agents.ToolAssignShipment, gin.H{"code": parcel.CarrierCode, "customer_code": "s001_1"})
+	if _, _, cards := lan.ask(gin.H{"text": "Gắn vận đơn"}, assign); len(cards) != 0 {
+		t.Errorf("offered with no write scope: %v", cards)
+	}
+	f.scope(t, resourceOrderUpdate, "all")
+	prepare := func() string {
+		t.Helper()
+		_, _, cards := lan.ask(gin.H{"text": "Gắn vận đơn cho Huy"}, assign)
+		if len(cards) != 1 || row().CustomerCode != "" {
+			t.Fatalf("cards = %v, the tool said %s, the parcel is %q's", cards, got, row().CustomerCode)
+		}
+		for _, want := range []string{parcel.TrackingCode, "S001_1", "Nhóm Huy", "notifies"} {
+			if !strings.Contains(fmt.Sprint(cards[0]), want) {
+				t.Errorf("the card lacks %s: %v", want, cards[0])
+			}
+		}
+		return "/actions/" + cards[0]["id"].(string) + "/confirm"
+	}
+	stale := prepare()
+	if err := db.DB.Model(&models.DropshipShipment{}).Where("id = ?", id).Update("version", gorm.Expr("version + 1")).Error; err != nil {
+		t.Fatal(err)
+	}
+	if out := lan.must(http.MethodPost, stale, nil, http.StatusOK)["action"].(map[string]any); out["status"] != "failed" || row().CustomerCode != "" {
+		t.Errorf("a parcel that changed = %v, now %q's", out, row().CustomerCode)
+	}
+	if out := lan.must(http.MethodPost, prepare(), nil, http.StatusOK)["action"].(map[string]any); out["status"] != "done" || row().CustomerCode != "S001_1" {
+		t.Errorf("assigned = %v, now %q's", out, row().CustomerCode)
+	}
+	if _, _, cards := lan.ask(gin.H{"text": "Gắn lại"}, assign); len(cards) != 0 || !strings.Contains(got, "nothing_to_update") {
+		t.Errorf("assigned as it is: %v, %s", cards, got)
+	}
+}
+
+// The price lists' promotions, open to the company's staff bot, are open to a
+// member of the app: the tool's own rule has let them through already.
+func TestAppChatReadsStaffPromotions(t *testing.T) {
+	grant := engine.GroupPermissionContext{TenantID: "t", AgentType: agents.TierPrivate, AgentKey: agents.AppChatAgentKey, AppChatTurnID: "turn", StaffUserID: "u"}
+	if !webDealerPromotionCatalogStaff(t.Context(), &grant) {
+		t.Error("closed to the in-app chat")
+	}
+	grant.DryRun = true
+	if webDealerPromotionCatalogStaff(t.Context(), &grant) {
+		t.Error("open to a test turn")
+	}
+}
+
+// An answer goes to the question on the card, not to a later one.
+func TestAppChatAnswersTheQuestionShownMySQL(t *testing.T) {
+	f := newAppChatFixture(t)
+	lan := f.member(t, "Lan", "member", personalGrant)
+	question := func(text string, at time.Time) []byte {
+		raw, err := json.Marshal(agenttask.Question{Kind: agenttask.AskQuestion, Text: text, At: at})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	until, id := now.Add(time.Hour), pkg.NewUUID()
+	task := models.AgentTask{ID: id, TenantID: f.tenant, RootID: id, AssignerKind: "user", AssignerID: lan.id, CreatedBy: lan.id, OwnerUserID: lan.id,
+		AgentID: f.agentID, Title: "Soạn báo cáo", Goal: "Soạn", GoalHash: id, Status: agenttask.WaitingHuman, Question: question("Báo cáo tháng mấy?", now),
+		BudgetUSD: 1, WaitUntil: &until, CreatedAt: now, UpdatedAt: now}
+	if err := db.DB.Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	answer := toolOnce(&got, agents.ToolMyAssistantWork, gin.H{"action": "answer", "task_id": id, "text": "Tháng 12"})
+	prepare := func(asked string) string {
+		t.Helper()
+		_, _, cards := lan.ask(gin.H{"text": "Trả lời: tháng 12"}, answer)
+		if len(cards) != 1 || !strings.Contains(fmt.Sprint(cards[0]), asked) {
+			t.Fatalf("cards = %v, the tool said %s", cards, got)
+		}
+		return "/actions/" + cards[0]["id"].(string) + "/confirm"
+	}
+	answered := func() (n int64) {
+		db.DB.Model(&models.AgentTaskEvent{}).Where("tenant_id = ? AND task_id = ? AND kind = ?", f.tenant, id, agenttask.EventAnswered).Count(&n)
+		return n
+	}
+	stale := prepare("Báo cáo tháng mấy?")
+	if err := db.DB.Model(&task).Update("question", question("Gửi cho ai?", now.Add(time.Second))).Error; err != nil {
+		t.Fatal(err)
+	}
+	if out := lan.must(http.MethodPost, stale, nil, http.StatusOK)["action"].(map[string]any); out["status"] != "failed" || answered() != 0 {
+		t.Errorf("answered another question = %v, %d answers", out, answered())
+	}
+	if out := lan.must(http.MethodPost, prepare("Gửi cho ai?"), nil, http.StatusOK)["action"].(map[string]any); out["status"] != "done" || answered() != 1 {
+		t.Errorf("answered = %v, %d answers", out, answered())
 	}
 }

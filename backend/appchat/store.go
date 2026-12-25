@@ -195,7 +195,7 @@ func (s Store) Ask(ctx context.Context, owner Owner, q Question) (models.AppChat
 			if err := tx.Create(&chat).Error; err != nil {
 				return err
 			}
-		} else if err := found(owner.scope(tx).Where("id = ?", q.ChatID).Take(&chat).Error); err != nil {
+		} else if err := found(owner.scope(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Where("id = ?", q.ChatID).Take(&chat).Error); err != nil {
 			return err
 		}
 		if q.Replaces != "" {
@@ -240,7 +240,7 @@ func cutFrom(tx *gorm.DB, owner Owner, chatID, messageID string) error {
 	if err := owner.scope(tx).Where("message_id IN ? AND status IN ?", ids, []string{Pending, Dismissed}).Delete(&models.AppChatAction{}).Error; err != nil {
 		return err
 	}
-	return owner.scope(tx).Where("id IN ?", ids).Delete(&models.AppChatMessage{}).Error
+	return deleteMessages(tx, "id IN ?", ids)
 }
 
 // Message reads one message of the member.
@@ -289,9 +289,29 @@ func (s Store) Rename(ctx context.Context, owner Owner, chatID, title string) er
 	return s.DB.WithContext(ctx).Model(&chat).UpdateColumn("title", title).Error
 }
 
-// Delete removes a chat and everything in it.
+// Delete removes a chat and everything in it. A chat being answered, or with
+// an action being carried out, is ErrBusy: what they end with must have a
+// place to be written.
 func (s Store) Delete(ctx context.Context, owner Owner, chatID string) error {
+	now := time.Now().UTC()
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// In line with Ask and Propose of the same chat.
+		var chat models.AppChat
+		if err := found(owner.scope(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Where("id = ?", chatID).Take(&chat).Error); err != nil {
+			return err
+		}
+		var answering, acting int64
+		if err := owner.scope(tx.Model(&models.AppChatMessage{})).
+			Where("chat_id = ? AND status = ? AND created_at > ?", chatID, Running, now.Add(-TurnTimeout-turnGrace)).Count(&answering).Error; err != nil {
+			return err
+		}
+		if err := owner.scope(tx.Model(&models.AppChatAction{})).
+			Where("chat_id = ? AND status = ? AND updated_at > ?", chatID, Executing, now.Add(-actionStale)).Count(&acting).Error; err != nil {
+			return err
+		}
+		if answering+acting > 0 {
+			return ErrBusy
+		}
 		gone := owner.scope(tx).Where("id = ?", chatID).Delete(&models.AppChat{})
 		if gone.Error != nil {
 			return gone.Error
@@ -303,8 +323,19 @@ func (s Store) Delete(ctx context.Context, owner Owner, chatID string) error {
 	})
 }
 
+// deleteMessages deletes the messages a condition names. An answer of the last
+// 24 hours leaves an empty row in no chat, so that deleting does not give the
+// member more questions a day (DailyMessages); Prune removes it.
+func deleteMessages(tx *gorm.DB, where string, args ...any) error {
+	if err := tx.Model(&models.AppChatMessage{}).Where(where, args...).Where("role = ? AND created_at > ?", RoleAssistant, time.Now().UTC().Add(-24*time.Hour)).
+		UpdateColumns(map[string]any{"chat_id": "", "text": "", "steps": nil, "error": ""}).Error; err != nil {
+		return err
+	}
+	return tx.Where(where, args...).Where("chat_id <> ''").Delete(&models.AppChatMessage{}).Error
+}
+
 func deleteContents(tx *gorm.DB, chatIDs []string) error {
-	if err := tx.Where("chat_id IN ?", chatIDs).Delete(&models.AppChatMessage{}).Error; err != nil {
+	if err := deleteMessages(tx, "chat_id IN ?", chatIDs); err != nil {
 		return err
 	}
 	return tx.Where("chat_id IN ?", chatIDs).Delete(&models.AppChatAction{}).Error
@@ -329,6 +360,10 @@ func Tables() []any {
 // Prune deletes a few chats nobody touched for keepFor. It runs with the
 // requests of the tenant: there is no worker for it.
 func (s Store) Prune(ctx context.Context, tenantID string) error {
+	if err := s.DB.WithContext(ctx).Where("chat_id = '' AND tenant_id = ? AND created_at < ?", tenantID, time.Now().UTC().Add(-24*time.Hour)).
+		Limit(500).Delete(&models.AppChatMessage{}).Error; err != nil {
+		return err
+	}
 	var ids []string
 	if err := s.DB.WithContext(ctx).Model(&models.AppChat{}).Where("tenant_id = ? AND updated_at < ?", tenantID, time.Now().UTC().Add(-keepFor)).
 		Limit(50).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
@@ -342,7 +377,8 @@ func (s Store) Prune(ctx context.Context, tenantID string) error {
 	})
 }
 
-// Propose saves an action for the member to confirm.
+// Propose saves an action for the member to confirm, while the answer it
+// belongs to is being written.
 func (s Store) Propose(ctx context.Context, action *models.AppChatAction) error {
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	if action.ID == "" {
@@ -352,7 +388,14 @@ func (s Store) Propose(ctx context.Context, action *models.AppChatAction) error 
 		action.ExpiresAt = now.Add(ActionTTL)
 	}
 	action.Status, action.CreatedAt, action.UpdatedAt = Pending, now, now
-	return s.DB.WithContext(ctx).Create(action).Error
+	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var answer models.AppChatMessage
+		if err := found(Owner{TenantID: action.TenantID, UserID: action.UserID}.scope(tx.Clauses(clause.Locking{Strength: "SHARE"})).
+			Select("id").Where("id = ? AND chat_id = ? AND status = ?", action.MessageID, action.ChatID, Running).Take(&answer).Error); err != nil {
+			return err
+		}
+		return tx.Create(action).Error
+	})
 }
 
 // Action reads one action of the member.

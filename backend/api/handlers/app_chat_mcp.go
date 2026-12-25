@@ -43,7 +43,7 @@ func authorizeAppChatERP(ctx context.Context, tenantID, wrapped, permissionToken
 	if err != nil || person.role == "" {
 		return "", ""
 	}
-	offered := agents.AppChatTools(person.may)
+	offered := agents.AppChatTools(person.role, person.may)
 	if slices.ContainsFunc(scope.AgentTools, func(name string) bool { return !slices.Contains(offered, name) }) {
 		return "", ""
 	}

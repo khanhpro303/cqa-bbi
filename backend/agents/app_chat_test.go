@@ -45,7 +45,7 @@ func TestAppChatToolsFollowGrants(t *testing.T) {
 	grants := func(list ...string) func(string, string) bool {
 		return func(resource, action string) bool { return slices.Contains(list, resource+":"+action) }
 	}
-	none := AppChatTools(grants())
+	none := AppChatTools("member", grants())
 	for _, tool := range none {
 		if len(AppChatRuleFor(tool).Needs) > 0 {
 			t.Errorf("a member with no grants is offered %s", tool)
@@ -57,7 +57,8 @@ func TestAppChatToolsFollowGrants(t *testing.T) {
 	}{
 		"inventory_by_sku":     {[]string{"knowledge:r"}, true},
 		ToolLookupOrder:        {[]string{"orders:r"}, false},
-		ToolPurchaseHistory:    {[]string{"orders:r", "crm:r"}, true},
+		ToolLookupDelivery:     {[]string{"orders:r", "crm:r"}, true},
+		ToolPurchaseHistory:    {[]string{"orders:r", "ai_agents:r"}, false}, // its page is the admins'
 		"draft_order_create":   {[]string{"orders:r", "crm:r"}, false},
 		"draft_order_update":   {[]string{"orders:w", "crm:r"}, true},
 		ToolLookupCustomerDebt: {[]string{"crm:r", "orders:r"}, false},
@@ -65,9 +66,15 @@ func TestAppChatToolsFollowGrants(t *testing.T) {
 		ToolMyAssistantWork:    {[]string{"personal_assistants:r"}, false},
 		"order_cart_update":    {[]string{"orders:w", "crm:r"}, false},
 	} {
-		if got := slices.Contains(AppChatTools(grants(c.grants...)), tool); got != c.want {
+		if got := slices.Contains(AppChatTools("member", grants(c.grants...)), tool); got != c.want {
 			t.Errorf("%s with %v = %t, want %t", tool, c.grants, got, c.want)
 		}
+	}
+	if !slices.Contains(AppChatTools("admin", grants("orders:r", "ai_agents:r")), ToolPurchaseHistory) {
+		t.Error("an admin is not offered purchase history")
+	}
+	if left := AppChatTools("", func(string, string) bool { return true }); len(left) != 0 {
+		t.Errorf("someone who is no member is offered %v", left)
 	}
 }
 

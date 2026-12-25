@@ -29,15 +29,23 @@ func testStore(t *testing.T) (Store, Owner, Owner) {
 	}
 	tenant := uuid.NewString()
 	owners := []Owner{{tenant, uuid.NewString()}, {tenant, uuid.NewString()}}
+	if err := db.DB.Create(&models.Tenant{ID: tenant, Name: "App chat", Slug: "ac-" + tenant, Settings: "{}"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	for _, owner := range owners {
-		if err := db.DB.Create(&models.UserTenant{UserID: owner.UserID, TenantID: tenant, Role: "member"}).Error; err != nil {
-			t.Fatal(err)
+		for _, row := range []any{&models.User{ID: owner.UserID, Email: owner.UserID + "@example.test", PasswordHash: "x", Name: "Lan"},
+			&models.UserTenant{UserID: owner.UserID, TenantID: tenant, Role: "member"}} {
+			if err := db.DB.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	t.Cleanup(func() {
 		for _, model := range append(Tables(), &models.UserTenant{}) {
 			db.DB.Where("tenant_id = ?", tenant).Delete(model)
 		}
+		db.DB.Where("id IN ?", []string{owners[0].UserID, owners[1].UserID}).Delete(&models.User{})
+		db.DB.Where("id = ?", tenant).Delete(&models.Tenant{})
 	})
 	return Store{DB: db.DB}, owners[0], owners[1]
 }
@@ -221,8 +229,21 @@ func TestChatsMySQL(t *testing.T) {
 		}
 		return rows
 	}
-	if left := count(lan); left != 0 {
-		t.Errorf("%d rows of deleted chats are left", left)
+	// Each deleted answer still counts for the day, as a row with nothing in it.
+	var left []models.AppChatMessage
+	if err := lan.scope(db.DB).Find(&left).Error; err != nil || count(lan) != 2 || len(left) != 2 {
+		t.Fatalf("%d rows of deleted chats are left, %v", count(lan), err)
+	}
+	for _, m := range left {
+		if m.ChatID != "" || m.Text != "" || len(m.Steps) != 0 || m.Role != RoleAssistant {
+			t.Errorf("a deleted answer keeps %+v", m)
+		}
+	}
+	if err := lan.scope(db.DB.Model(&models.AppChatMessage{})).UpdateColumn("created_at", time.Now().UTC().Add(-25*time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Prune(ctx, lan.TenantID); err != nil || count(lan) != 0 {
+		t.Errorf("a day later %d rows are left, %v", count(lan), err)
 	}
 	if _, _, _, err := s.Chat(ctx, minh, kept.ID); err != nil {
 		t.Errorf("a colleague's chat: %v", err)
@@ -236,9 +257,10 @@ func TestChatsMySQL(t *testing.T) {
 func TestActionsMySQL(t *testing.T) {
 	s, lan, minh := testStore(t)
 	ctx := t.Context()
+	chat, _, answer := s.mustAsk(t, lan, Question{Text: "Nhớ giúp"})
 	propose := func(expires time.Time) models.AppChatAction {
 		t.Helper()
-		action := models.AppChatAction{TenantID: lan.TenantID, UserID: lan.UserID, ChatID: "chat", MessageID: "message", Tool: "remember", Arguments: []byte(`{}`), Card: []byte(`{}`), ExpiresAt: expires}
+		action := models.AppChatAction{TenantID: lan.TenantID, UserID: lan.UserID, ChatID: chat.ID, MessageID: answer.ID, Tool: "remember", Arguments: []byte(`{}`), Card: []byte(`{}`), ExpiresAt: expires}
 		if err := s.Propose(ctx, &action); err != nil {
 			t.Fatal(err)
 		}
@@ -290,8 +312,29 @@ func TestActionsMySQL(t *testing.T) {
 	if ActionStatus(lost, time.Now()) != Unknown {
 		t.Error("an action whose server stopped does not read as unknown")
 	}
-	put := propose(time.Time{})
+	// The chat cannot go while it is answered or acts, and nothing can be
+	// prepared once the answer has ended.
+	if err := s.Delete(ctx, lan, chat.ID); !errors.Is(err, ErrBusy) {
+		t.Errorf("deleted while it is answered: %v", err)
+	}
+	put, running := propose(time.Time{}), propose(time.Time{})
+	s.mustFinish(t, lan, answer.ID, "Thẻ đang chờ.")
+	if err := s.Propose(ctx, &models.AppChatAction{TenantID: lan.TenantID, UserID: lan.UserID, ChatID: chat.ID, MessageID: answer.ID, Tool: "remember", Arguments: []byte(`{}`), Card: []byte(`{}`)}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("prepared after the answer ended: %v", err)
+	}
+	if _, err := s.Claim(ctx, lan, running.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(ctx, lan, chat.ID); !errors.Is(err, ErrBusy) {
+		t.Errorf("deleted while an action runs: %v", err)
+	}
+	if _, err := s.Close(ctx, lan, running.ID, Succeeded, ""); err != nil {
+		t.Fatal(err)
+	}
 	if gone, err := s.Dismiss(ctx, lan, put.ID); err != nil || gone.Status != Dismissed {
 		t.Errorf("dismissed = %+v, %v", gone, err)
+	}
+	if err := s.Delete(ctx, lan, chat.ID); err != nil {
+		t.Errorf("deleted at rest: %v", err)
 	}
 }

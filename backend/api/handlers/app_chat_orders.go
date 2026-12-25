@@ -23,9 +23,8 @@ import (
 // written by the same commit (orderactions.Commit). Only the confirmation is
 // this chat's own: a button instead of a reply.
 
-// appChatOrderChannel stands where a draft names its Zalo channel. No channel
-// has this ID, so nothing of a chat attaches to these drafts.
-const appChatOrderChannel = "app"
+// appChatOrderChannel stands where a draft names its Zalo channel.
+const appChatOrderChannel = orderactions.AppChannelID
 
 func appChatOrderUser(userID string) string { return "app:" + userID }
 
@@ -141,7 +140,9 @@ func runAppChatOrder(ctx context.Context, cfg *config.Config, person workspacePe
 		return appChatRefused(appChatNoOrderRight)
 	}
 	client, err := appChatCloudify(person.tenantID, cfg)
-	if err != nil {
+	if refusal := (appChatRefusal{}); errors.As(err, &refusal) {
+		return appChatRefused(refusal.message)
+	} else if err != nil {
 		return again(err)
 	}
 	decline := func(text string) appChatOutcome {
@@ -211,12 +212,11 @@ func runAppChatOrder(ctx context.Context, cfg *config.Config, person workspacePe
 		log.Printf("[app-chat] order draft %s: %v", draft.ID, err)
 		return appChatOrderOutcome(orderactions.StatusUnknown, "")
 	}
-	text := outcome.Message
-	if text == "" {
-		draft.Status, draft.OrderCode = outcome.Status, outcome.OrderCode
-		text = orderactions.ConfirmedDraftReply(draft)
+	draft.Status, draft.OrderCode = outcome.Status, outcome.OrderCode
+	if draft.Kind == orderactions.KindCreate && outcome.Status == orderactions.StatusDone {
+		return appChatDone(outcome.Message)
 	}
-	return appChatOrderOutcome(outcome.Status, text)
+	return appChatOrderOutcome(outcome.Status, orderactions.ConfirmedDraftReply(draft))
 }
 
 const appChatNoOrderRight = "Tài khoản này hiện không có quyền ghi đơn này. Đơn chưa thay đổi."
@@ -253,7 +253,7 @@ func appChatOrderAllowed(ctx context.Context, member workspacePerson, tool erpMC
 	if err != nil {
 		return false, err
 	}
-	return staff && person.role != "" && agents.HasGrants(agents.AppChatRuleFor(tool.Name).Needs, person.may) &&
+	return staff && isERPActive(member.tenantID, agents.TierPrivate) && agents.AppChatRuleFor(tool.Name).Allows(person.role, person.may) &&
 		personalZaloOrderAllowed(&scope, tool.resource, customerCode), nil
 }
 

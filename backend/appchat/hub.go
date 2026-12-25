@@ -74,10 +74,10 @@ func (h *Hub) Start(owner Owner, save func() (messageID string, err error), work
 				log.Printf("[app-chat] turn %s panicked: %v\n%s", id, fault, debug.Stack())
 			}
 			cancel()
-			turn.end()
 			h.mu.Lock()
-			defer h.mu.Unlock()
 			delete(h.turns, id)
+			h.mu.Unlock()
+			turn.end()
 		}()
 		work(ctx, turn)
 	}()

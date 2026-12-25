@@ -53,11 +53,12 @@ var _ native.ToolServer = (*appChatTools)(nil)
 
 // appChatToolNames are the catalog tools of a member in a turn with scope.
 func appChatToolNames(ctx context.Context, person workspacePerson, scope *engine.GroupPermissionContext) ([]string, error) {
-	names := agents.AppChatTools(person.may)
+	names := agents.AppChatTools(person.role, person.may)
 	staff, err := appChatOrderStaff(ctx, person)
 	if err != nil {
 		return nil, err
 	}
+	staff = staff && isERPActive(person.tenantID, agents.TierPrivate)
 	return slices.DeleteFunc(names, func(name string) bool {
 		if tool, ok := findOrderTool(name); ok {
 			allowed, _ := orderactions.WriteScope(scope, tool.resource)
@@ -316,6 +317,8 @@ func appChatWorkError(err error) string {
 		return "permission_denied"
 	case errors.Is(err, casework.ErrManagedRecipient):
 		return "recipient_unverified_on_channel"
+	case errors.Is(err, casework.ErrManagedGroupDestination):
+		return "group_changed_plan_again"
 	case errors.Is(err, casework.ErrManagedConflict):
 		return "changed_by_someone_else_retry"
 	case errors.Is(err, casework.ErrManagedInvalid):

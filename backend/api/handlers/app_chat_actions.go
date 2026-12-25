@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -111,8 +112,7 @@ func prepareAppChatAction(ctx context.Context, person workspacePerson, scope *en
 		draft, err = prepareAppChatAssistantWork(ctx, person, args)
 		return draft, nil, err
 	case agents.ToolAssignShipment:
-		draft, err = prepareAppChatShipment(person, args)
-		return draft, nil, err
+		return prepareAppChatShipment(ctx, person, scope, args)
 	}
 	return draft, nil, appChatRefusal{"tool_not_allowed", "Công cụ này chưa dùng được trong chat của ứng dụng."}
 }
@@ -129,17 +129,19 @@ func runAppChatAction(ctx context.Context, cfg *config.Config, erp native.ToolSe
 		return runAppChatProgress(ctx, person, action)
 	case agents.ToolInternalWorkReminder:
 		return runAppChatReminder(ctx, person, action)
-	case agents.ToolRemember, agents.ToolForgetMemory, agents.ToolAssignShipment:
-		return runAppChatMCPTool(ctx, cfg, erp, person, action)
+	case agents.ToolRemember, agents.ToolForgetMemory:
+		return runAppChatMemory(ctx, cfg, erp, person, action)
+	case agents.ToolAssignShipment:
+		return runAppChatShipment(ctx, cfg, person, action)
 	case agents.ToolSaveMyAssistant, agents.ToolMyAssistantWork:
 		return runAppChatAssistant(ctx, person, action)
 	}
 	return appChatRefused("Thao tác này không còn được hỗ trợ.")
 }
 
-// runAppChatMCPTool runs the tool on the ERP MCP server, with a grant for this
-// tool and this action alone.
-func runAppChatMCPTool(ctx context.Context, cfg *config.Config, erp native.ToolServer, person workspacePerson, action models.AppChatAction) appChatOutcome {
+// runAppChatMemory runs the memory tool on the ERP MCP server, with a grant
+// for this tool and this action alone.
+func runAppChatMemory(ctx context.Context, cfg *config.Config, erp native.ToolServer, person workspacePerson, action models.AppChatAction) appChatOutcome {
 	scope, err := appChatScope(ctx, person.tenantID, person.userID, action.MessageID, []string{action.Tool})
 	if err != nil {
 		log.Printf("[app-chat] action %s: %v", action.ID, err)
@@ -159,62 +161,31 @@ func runAppChatMCPTool(ctx context.Context, cfg *config.Config, erp native.ToolS
 		return appChatAgain() // these tools do the same thing twice only once
 	}
 	var body struct {
-		Message      string `json:"message"`
-		AlreadyKnown bool   `json:"already_known"`
-		Shipment     string `json:"ma_van_don"`
-		Customer     string `json:"ma_khach_hang"`
-		Group        string `json:"nhom_nhan_tin"`
-		Order        string `json:"ma_don"`
+		Error        string   `json:"error"`
+		Message      string   `json:"message"`
+		AlreadyKnown bool     `json:"already_known"`
+		Related      []string `json:"related"`
 	}
 	// The answer comes first; guides for the agent may follow it.
-	decoded := json.NewDecoder(strings.NewReader(result.Text)).Decode(&body)
-	if result.IsError {
-		if body.Message == "" {
-			body.Message = "Hệ thống từ chối thao tác này. Dữ liệu chưa thay đổi."
-		}
-		return appChatRefused(body.Message)
-	}
-	if decoded != nil {
-		log.Printf("[app-chat] action %s (%s): unreadable result: %v", action.ID, action.Tool, decoded)
+	if err := json.NewDecoder(strings.NewReader(result.Text)).Decode(&body); err != nil {
+		log.Printf("[app-chat] action %s (%s): unreadable result: %v", action.ID, action.Tool, err)
 	}
 	switch {
+	case result.IsError && slices.Contains([]string{"memory_unavailable", "tool_unavailable", "too_many_requests"}, body.Error):
+		return appChatAgain()
+	case result.IsError:
+		return appChatRefused(cmp.Or(body.Message, "Hệ thống từ chối thao tác này. Dữ liệu chưa thay đổi."))
 	case action.Tool == agents.ToolForgetMemory:
 		return appChatDone("Đã bỏ ghi nhớ.")
-	case action.Tool == agents.ToolRemember && body.AlreadyKnown:
-		return appChatDone("Ghi nhớ này đã có sẵn.")
-	case action.Tool == agents.ToolRemember:
-		return appChatDone("Đã lưu ghi nhớ.")
 	}
-	text := "Đã gắn vận đơn " + body.Shipment + " cho khách " + body.Customer
-	if body.Order != "" {
-		text += ", đơn " + body.Order
+	text := "Đã lưu ghi nhớ."
+	if body.AlreadyKnown {
+		text = "Ghi nhớ này đã có sẵn."
 	}
-	if body.Group != "" {
-		text += ", nhóm nhận tin " + body.Group
+	if len(body.Related) > 0 {
+		text += " Các ghi nhớ liên quan đang có, nên xem lại nếu mâu thuẫn:\n- " + strings.Join(body.Related, "\n- ")
 	}
-	return appChatDone(text + ".")
-}
-
-func prepareAppChatShipment(person workspacePerson, args map[string]json.RawMessage) (appChatDraft, error) {
-	var in struct {
-		Code         string `json:"code"`
-		CustomerCode string `json:"customer_code"`
-		Group        string `json:"group"`
-		OrderCode    string `json:"order_code"`
-	}
-	if !decodeToolArgs(args, &in) || strings.TrimSpace(in.Code) == "" ||
-		strings.TrimSpace(in.CustomerCode+in.Group+in.OrderCode) == "" {
-		return appChatDraft{}, appChatRefusal{"invalid_arguments", "Cần mã vận đơn và mã khách, nhóm nhận tin hoặc mã đơn."}
-	}
-	card := appChatCard{Subject: in.Code}
-	card.add("shipment", in.Code)
-	if code := leadingCustomerCode(in.CustomerCode); code != "" {
-		card.add("customer", customerText(code, cachedCustomerName(person.tenantID, code)))
-	}
-	card.add("group", in.Group)
-	card.add("order", in.OrderCode)
-	stored, err := json.Marshal(in)
-	return appChatDraft{Arguments: stored, Card: card}, err
+	return appChatDone(text)
 }
 
 // maxMemoryRunes is the longest memory package agentmemory keeps.
@@ -262,15 +233,22 @@ func prepareAppChatMemory(ctx context.Context, person workspacePerson, scope *en
 	card.add("memory_scope", agentmemory.ScopeLabel(in.Scope))
 	card.add("customer", strings.Join(codes, ", "))
 	card.add("topics", strings.Join(in.Topics, ", "))
+	card.add("source", in.SourceText)
+	if in.GuardsActions {
+		card.add("guards", "on")
+	}
 	if len(in.Replaces) > 0 {
 		visible, err := agentmemory.Visible(ctx, viewer)
 		if err != nil {
 			return appChatDraft{}, nil, err
 		}
-		for _, ref := range in.Replaces {
-			if m, ok := appChatMemory(visible, ref); ok {
-				card.add("replaces", m.Content)
+		for i, ref := range in.Replaces {
+			m, ok := appChatMemory(visible, ref)
+			if !ok {
+				return appChatDraft{}, memoryError(agentmemory.ErrNotFound), nil
 			}
+			in.Replaces[i] = m.ID // the one on the card
+			card.add("replaces", m.Content)
 		}
 	}
 	stored, err := json.Marshal(in)
@@ -363,7 +341,7 @@ func prepareAppChatAssistant(ctx context.Context, person workspacePerson, args m
 	card.add("description", in.Description)
 	card.add("instructions", in.Instructions)
 	if in.Tools != nil {
-		card.add("tools", strings.Join(*in.Tools, ", "))
+		card.add("tools", cmp.Or(strings.Join(*in.Tools, ", "), "none"))
 	}
 	card.add("model", strings.Trim(in.Provider+" / "+in.Model, " /"))
 	if in.BudgetUSD != nil {
@@ -379,7 +357,7 @@ func prepareAppChatAssistant(ctx context.Context, person workspacePerson, args m
 			(*in.Teammates)[i] = mate.ID
 			names = append(names, mate.Name)
 		}
-		card.add("teammates", strings.Join(names, ", "))
+		card.add("teammates", cmp.Or(strings.Join(names, ", "), "none"))
 	}
 	if in.IsActive != nil {
 		card.add("active", map[bool]string{true: "on", false: "off"}[*in.IsActive])
@@ -405,6 +383,8 @@ func prepareAppChatAssistantWork(ctx context.Context, person workspacePerson, ar
 		TaskID    string  `json:"task_id,omitempty"`
 		Text      string  `json:"text,omitempty"`
 		BudgetUSD float64 `json:"budget_usd,omitempty"`
+		// Question is when the question on the card was asked.
+		Question *time.Time `json:"question,omitempty"`
 	}
 	if !decodeToolArgs(args, &in) || !slices.Contains([]string{"give", "answer", "raise_budget", "reject", "stop"}, in.Action) {
 		return appChatDraft{}, errAssistantArguments
@@ -413,6 +393,7 @@ func prepareAppChatAssistantWork(ctx context.Context, person workspacePerson, ar
 	if err != nil {
 		return appChatDraft{}, err
 	}
+	in.Question = nil
 	card := appChatCard{}
 	card.add("assistant_action", in.Action)
 	if in.Action == "give" {
@@ -434,10 +415,22 @@ func prepareAppChatAssistantWork(ctx context.Context, person workspacePerson, ar
 		if err != nil {
 			return appChatDraft{}, err
 		}
+		if hidden, err := AgentTaskStore().DataHidden(ctx, task.TenantID, []models.AgentTask{task}, person.may); err != nil {
+			return appChatDraft{}, err
+		} else if hidden[task.RootID] {
+			return appChatDraft{}, errAgentTaskRestricted
+		}
 		in.TaskID, card.Subject = task.ID, task.Title
 		card.add("assistant", team.name(task.AgentID))
 		card.add("title", task.Title)
-		if question, ok := agenttask.ReadQuestion(task.Question); ok && in.Action != "stop" {
+		if in.Action != "stop" {
+			question, waiting := agenttask.ReadQuestion(task.Question)
+			fits := map[string]bool{"answer": question.Kind != agenttask.AskApproval && question.Kind != agenttask.AskBudget,
+				"raise_budget": question.Kind == agenttask.AskBudget, "reject": question.Kind == agenttask.AskApproval}
+			if !waiting || !fits[in.Action] {
+				return appChatDraft{}, agenttask.ErrNotWaiting
+			}
+			in.Question = &question.At
 			card.add("question", question.Text)
 		}
 	}
@@ -451,6 +444,29 @@ func prepareAppChatAssistantWork(ctx context.Context, person workspacePerson, ar
 	return appChatDraft{Arguments: stored, Card: card}, err
 }
 
+// appChatSameQuestion refuses an answer to a question that is no longer the
+// one the card showed.
+func appChatSameQuestion(ctx context.Context, chat assistantChat, args map[string]json.RawMessage) error {
+	var in struct {
+		TaskID   string     `json:"task_id"`
+		Question *time.Time `json:"question"`
+	}
+	if !decodeToolArgs(args, &in) {
+		return errAssistantArguments
+	}
+	if in.Question == nil {
+		return nil
+	}
+	task, err := chat.own(ctx, in.TaskID)
+	if err != nil {
+		return err
+	}
+	if question, ok := agenttask.ReadQuestion(task.Question); !ok || !question.At.Equal(*in.Question) {
+		return agenttask.ErrNotWaiting
+	}
+	return nil
+}
+
 func runAppChatAssistant(ctx context.Context, person workspacePerson, action models.AppChatAction) appChatOutcome {
 	var args map[string]json.RawMessage
 	if err := json.Unmarshal(action.Arguments, &args); err != nil {
@@ -461,14 +477,19 @@ func runAppChatAssistant(ctx context.Context, person workspacePerson, action mod
 	if err == nil {
 		if action.Tool == agents.ToolSaveMyAssistant {
 			_, err = chat.save(ctx, args)
-		} else {
+		} else if err = appChatSameQuestion(ctx, chat, args); err == nil {
 			_, err = chat.work(ctx, args)
 		}
 	}
 	if err != nil {
 		body := assistantToolError(person.tenantID, err)
-		if body["error"] == "assistants_unavailable" {
+		switch body["error"] { // the others speak to the member already
+		case "assistants_unavailable":
 			return appChatAgain()
+		case "task_changed":
+			return appChatRefused("Việc này đã đổi sau khi soạn thẻ. Nhờ trợ lý xem lại.")
+		case "assistant_off":
+			return appChatRefused("Trợ lý này đang tắt.")
 		}
 		return appChatRefused(fmt.Sprint(body["message"]))
 	}

@@ -33,16 +33,19 @@ type appChatWork struct {
 
 func prepareAppChatWork(ctx context.Context, person workspacePerson, args map[string]json.RawMessage) (appChatDraft, gin.H, error) {
 	var in struct {
-		Assignees []string `json:"assignees"`
-		Title     string   `json:"title"`
-		Detail    string   `json:"detail"`
-		DueAt     string   `json:"due_at"`
-		RemindAt  string   `json:"remind_at"`
-		Every     int      `json:"remind_every_minutes"`
-		Group     string   `json:"group"`
-		Channel   string   `json:"reminder_channel"`
+		Title    string `json:"title"`
+		Detail   string `json:"detail"`
+		DueAt    string `json:"due_at"`
+		RemindAt string `json:"remind_at"`
+		Group    string `json:"group"`
+		Channel  string `json:"reminder_channel"`
 	}
-	if !decodeToolArgs(args, &in) {
+	assignees, err := mcpOptionalStrings(args, "assignees")
+	if err != nil {
+		return appChatDraft{}, nil, err
+	}
+	every, err := mcpInt(args, "remind_every_minutes")
+	if err != nil || !decodeToolArgs(args, &in) {
 		return appChatDraft{}, nil, casework.ErrManagedInvalid
 	}
 	now, tenantID := dongNghiepClock(), person.tenantID
@@ -50,7 +53,7 @@ func prepareAppChatWork(ctx context.Context, person workspacePerson, args map[st
 	var problems []gin.H
 	problem := func(code string, fields ...any) { problems = append(problems, dongNghiepProblem(code, fields...)) }
 
-	work := appChatWork{Title: strings.Join(strings.Fields(in.Title), " "), Detail: strings.TrimSpace(in.Detail), EveryMinutes: in.Every}
+	work := appChatWork{Title: strings.Join(strings.Fields(in.Title), " "), Detail: strings.TrimSpace(in.Detail), EveryMinutes: every}
 	if work.Title == "" {
 		problem("missing_title")
 	} else if utf8.RuneCountInString(work.Title) > 200 {
@@ -75,12 +78,12 @@ func prepareAppChatWork(ctx context.Context, person workspacePerson, args map[st
 	switch {
 	case len(eligible) == 0:
 		problem("no_assignment_permission")
-	case len(in.Assignees) == 0:
+	case len(assignees) == 0:
 		problem("missing_assignees")
-	case len(in.Assignees) > 20:
+	case len(assignees) > 20:
 		problem("too_many_assignees", "max", 20)
 	default:
-		for _, name := range in.Assignees {
+		for _, name := range assignees {
 			employee, wrong := resolveDongNghiepAssignee(name, eligible, nil, allNames)
 			if wrong != nil {
 				problems = append(problems, wrong)
@@ -187,6 +190,13 @@ func runAppChatWork(ctx context.Context, person workspacePerson, action models.A
 			return appChatWorkFailed(err)
 		}
 	}
+	if now := dongNghiepClock(); work.RemindAt != nil && work.EveryMinutes > 0 {
+		// A repeating reminder continues from its next occurrence, as in the
+		// Zalo plan (commitDongNghiepWork).
+		for !work.RemindAt.After(now) {
+			*work.RemindAt = work.RemindAt.Add(time.Duration(work.EveryMinutes) * time.Minute)
+		}
+	}
 	// The page's own way in (parseManagedWorkForm); the key makes a second
 	// run return the first one's work.
 	created, err := casework.CreateManagedBatch(ctx, casework.ManagedCreateInput{
@@ -225,19 +235,19 @@ func prepareAppChatProgress(ctx context.Context, person workspacePerson, args ma
 	switch in.Status {
 	case "", "open", "in_progress", "resolved", "cancelled":
 	default:
-		return appChatDraft{}, dongNghiepToolError{"invalid_status"}
+		return appChatDraft{}, dongNghiepToolError{code: "invalid_status"}
 	}
 	var err error
 	if progress.ETA, err = parseDongNghiepToolTime(in.ETA, person.tenantID); err != nil {
-		return appChatDraft{}, dongNghiepToolError{"invalid_eta"}
+		return appChatDraft{}, dongNghiepToolError{code: "invalid_eta"}
 	}
 	if in.Status == "resolved" || in.Status == "cancelled" {
 		progress.ETA = nil
 	} else if progress.ETA != nil && !progress.ETA.After(dongNghiepClock()) {
-		return appChatDraft{}, dongNghiepToolError{"eta_passed"}
+		return appChatDraft{}, dongNghiepToolError{code: "eta_passed"}
 	}
 	if progress.Status == "" && progress.ETA == nil && progress.Note == "" {
-		return appChatDraft{}, dongNghiepToolError{"nothing_to_update"}
+		return appChatDraft{}, dongNghiepToolError{code: "nothing_to_update"}
 	}
 	item, err := findDongNghiepRef(ctx, appChatStaff(person), in.Ref)
 	if err != nil {
@@ -282,48 +292,50 @@ func prepareAppChatReminder(ctx context.Context, person workspacePerson, args ma
 	var in struct {
 		Ref      string `json:"ref"`
 		RemindAt string `json:"remind_at"`
-		Every    int    `json:"every_minutes"`
-		Now      bool   `json:"now"`
-		Stop     bool   `json:"stop"`
 		Channel  string `json:"reminder_channel"`
 	}
-	if !decodeToolArgs(args, &in) {
+	every, wrongEvery := mcpInt(args, "every_minutes")
+	now, wrongNow := mcpBool(args, "now")
+	stop, wrongStop := mcpBool(args, "stop")
+	if errors.Join(wrongEvery, wrongNow, wrongStop) != nil || !decodeToolArgs(args, &in) {
 		return appChatDraft{}, nil, casework.ErrManagedInvalid
 	}
 	at, err := parseDongNghiepToolTime(in.RemindAt, person.tenantID)
 	in.Channel = strings.TrimSpace(in.Channel)
-	refuse := func(code string) (appChatDraft, gin.H, error) { return appChatDraft{}, nil, dongNghiepToolError{code} }
+	refuse := func(code string) (appChatDraft, gin.H, error) {
+		return appChatDraft{}, nil, dongNghiepToolError{code: code}
+	}
 	switch {
 	case err != nil:
 		return refuse("invalid_remind_at")
-	case in.Stop && (at != nil || in.Now):
+	case stop && (at != nil || now):
 		return refuse("choose_one_of_stop_now_or_remind_at")
-	case in.Stop && in.Channel != "":
+	case stop && in.Channel != "":
 		return refuse("choose_stop_or_change_reminder_channel")
-	case !in.Stop && !in.Now && at == nil && in.Channel == "":
+	case !stop && !now && at == nil && in.Channel == "":
 		return refuse("nothing_to_update")
 	case at != nil && !at.After(dongNghiepClock()):
 		return refuse("remind_at_passed")
-	case in.Every != 0 && (at == nil || in.Every < 60 || in.Every > 7*24*60):
+	case every != 0 && (at == nil || every < 60 || every > 7*24*60):
 		return refuse("invalid_remind_every_minutes")
 	}
 	item, err := findDongNghiepRef(ctx, appChatStaff(person), in.Ref)
 	if err != nil {
 		return appChatDraft{}, nil, err
 	}
-	reminder := appChatReminder{Ref: item.DisplayRef(), RemindAt: at, EveryMinutes: in.Every, Now: in.Now}
+	reminder := appChatReminder{Ref: item.DisplayRef(), RemindAt: at, EveryMinutes: every, Now: now}
 	card := appChatCard{Subject: reminder.Ref}
 	card.add("work", item.Title+" · "+reminder.Ref)
 	card.add("assignees", item.AssigneeName)
 	switch {
-	case in.Stop:
+	case stop:
 		card.add("reminder_change", "stop")
-	case in.Now:
+	case now:
 		card.add("reminder_change", "now")
 	}
 	card.add("remind", dongNghiepToolTime(at, person.tenantID))
-	if in.Every > 0 {
-		card.add("repeat", dongNghiepEveryLabel(in.Every))
+	if every > 0 {
+		card.add("repeat", dongNghiepEveryLabel(every))
 	}
 	if in.Channel != "" {
 		channel, options, wrong, err := resolveDongNghiepReminderChannel(ctx, person.tenantID, in.Channel)
@@ -370,6 +382,8 @@ func appChatWorkFailed(err error) appChatOutcome {
 		return appChatRefused("Bạn không có quyền làm thao tác này.")
 	case "recipient_unverified_on_channel":
 		return appChatRefused("Người nhận chưa xác thực trên kênh Zalo đã chọn. Nhờ trợ lý soạn lại.")
+	case "group_changed_plan_again":
+		return appChatRefused("Nhóm nhận tin hoặc người trong nhóm đã thay đổi sau khi soạn thẻ. Nhờ trợ lý soạn lại.")
 	case "changed_by_someone_else_retry":
 		return appChatRefused("Việc này vừa được người khác cập nhật. Nhờ trợ lý soạn lại.")
 	case "invalid_request":

@@ -42,12 +42,22 @@ const (
 type AppChatRule struct {
 	Mode  AppChatMode
 	Needs []string
-	Why   string
+	// Admins: only the owner and admins, as on the page with the same data.
+	Admins bool
+	Why    string
+}
+
+// Allows reports whether a member with role and grants is offered the tool.
+func (r AppChatRule) Allows(role string, may func(resource, action string) bool) bool {
+	return r.Mode != AppChatNo && role != "" && (!r.Admins || role == "owner" || role == "admin") && hasGrants(r.Needs, may)
 }
 
 func appRead(needs ...string) AppChatRule { return AppChatRule{Mode: AppChatRead, Needs: needs} }
 func appConfirm(needs ...string) AppChatRule {
 	return AppChatRule{Mode: AppChatConfirm, Needs: needs}
+}
+func appReadAdmins(needs ...string) AppChatRule {
+	return AppChatRule{Mode: AppChatRead, Needs: needs, Admins: true}
 }
 func appNo(why string) AppChatRule { return AppChatRule{Mode: AppChatNo, Why: why} }
 
@@ -72,7 +82,7 @@ var appChatRules = map[string]AppChatRule{
 	"lookup_incoming_stock":   appRead(appChatStockNeeds),
 	ToolB2BPromotions:         appRead("crm:r"),
 	ToolSearchProductByImage:  appNo("Cần ảnh khách gửi trong chat Zalo."),
-	ToolRecommendProducts:     appRead("orders:r", "crm:r"),
+	ToolRecommendProducts:     appReadAdmins("ai_agents:r", "orders:r"),
 
 	"find_customer":          appRead("crm:r"),
 	ToolLookupOrder:          appRead("orders:r", "crm:r"),
@@ -81,7 +91,7 @@ var appChatRules = map[string]AppChatRule{
 	ToolDraftShipment:        appRead("orders:w"),
 	ToolAssignShipment:       appConfirm("orders:w", "crm:r"),
 	ToolLookupPaymentAccount: appRead("orders:r"),
-	ToolPurchaseHistory:      appRead("orders:r", "crm:r"),
+	ToolPurchaseHistory:      appReadAdmins("ai_agents:r", "orders:r"),
 
 	"order_cart_update":   appNo(appNoCart),
 	"order_cart_view":     appNo(appNoCart),
@@ -151,8 +161,8 @@ func AppChatRuleFor(name string) AppChatRule {
 	return appNo("Chưa quyết định cho chat trong app.")
 }
 
-// HasGrants reports whether every grant holds; "a:r|b:r" needs one of them.
-func HasGrants(needs []string, may func(resource, action string) bool) bool {
+// hasGrants reports whether every grant holds; "a:r|b:r" needs one of them.
+func hasGrants(needs []string, may func(resource, action string) bool) bool {
 	return !slices.ContainsFunc(needs, func(need string) bool {
 		for one := range strings.SplitSeq(need, "|") {
 			resource, action, _ := strings.Cut(one, ":")
@@ -166,10 +176,10 @@ func HasGrants(needs []string, may func(resource, action string) bool) bool {
 
 // AppChatTools are the catalog tools the in-app chat offers a member, by what
 // they may do in the app.
-func AppChatTools(may func(resource, action string) bool) []string {
+func AppChatTools(role string, may func(resource, action string) bool) []string {
 	var out []string
 	for _, tool := range toolCatalog {
-		if rule := AppChatRuleFor(tool.Name); rule.Mode != AppChatNo && HasGrants(rule.Needs, may) {
+		if AppChatRuleFor(tool.Name).Allows(role, may) {
 			out = append(out, tool.Name)
 		}
 	}

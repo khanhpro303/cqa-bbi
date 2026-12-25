@@ -506,8 +506,12 @@ func (a *AppChatAPI) confirm(c *gin.Context) {
 		appChatFail(c, err)
 		return
 	}
+	if on, err := appChatOn(c.Request.Context(), person.tenantID); err != nil || !on {
+		appChatFail(c, cmp.Or(err, agentswitch.ErrOff))
+		return
+	}
 	rule := agents.AppChatRuleFor(action.Tool)
-	if rule.Mode != agents.AppChatConfirm || !agents.HasGrants(rule.Needs, person.may) {
+	if rule.Mode != agents.AppChatConfirm || !rule.Allows(person.role, person.may) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied", "action": appChatActionView(action, time.Now())})
 		return
 	}
@@ -532,7 +536,8 @@ func (a *AppChatAPI) confirm(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "try_again", "message": outcome.Text, "action": appChatActionView(action, time.Now())})
 		return
 	}
-	person.log("app_chat."+outcome.Status, "app_chat_action", id, action.Tool+": "+appChatActionTitle(action))
+	// Colleagues read the log, and the card may quote a private memory or task.
+	person.log("app_chat."+outcome.Status, "app_chat_action", id, action.Tool)
 	if action, err = a.store().Close(save, owner, id, outcome.Status, outcome.Text); err != nil {
 		appChatFail(c, err)
 		return
