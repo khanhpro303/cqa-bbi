@@ -153,7 +153,8 @@ func ERPMCP(c *gin.Context) {
 	token := c.GetHeader("X-Agent-Token")
 	preview := strings.HasPrefix(token, knowledgePreviewTokenPrefix)
 	// innerERPToken is the tenant's ERP token the server reads ERP with for
-	// a caller that holds a per-turn credential (console, task run).
+	// a caller that holds a per-turn credential (console, task run, in-app
+	// chat).
 	var innerERPToken string
 	var agentType string
 	var personalComplaint bool
@@ -165,6 +166,8 @@ func ERPMCP(c *gin.Context) {
 		}
 	} else if strings.HasPrefix(token, agentTaskERPTokenPrefix) {
 		agentType, innerERPToken = authorizeAgentTaskERP(c.Request.Context(), tenantID, token, permissionToken)
+	} else if strings.HasPrefix(token, appChatERPTokenPrefix) {
+		agentType, innerERPToken = authorizeAppChatERP(c.Request.Context(), tenantID, token, permissionToken)
 	} else if preview {
 		if cfg, err := config.Load(); err == nil {
 			agentType = resolveKnowledgePreviewAgent(cfg.EncryptionKey, tenantID, token)
@@ -745,6 +748,9 @@ func (t mcpTurn) refuse(name string) string {
 	}
 	if !t.permissions.ToolAllowed(name) || (t.permissions.AgentTaskID != "" && !agents.ToolServesTasks(name)) {
 		return `{"error":"tool_not_allowed","message":"Công cụ này không thuộc phạm vi của trợ lý đang trả lời."}`
+	}
+	if refusal := refuseAppChatTool(t.permissions, name); refusal != "" {
+		return refusal
 	}
 	// A dry run calls the memory tools in preview: they show what they would
 	// keep and keep nothing (handleAgentMemoryTool).

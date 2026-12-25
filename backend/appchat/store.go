@@ -1,0 +1,432 @@
+// Package appchat keeps the conversations of the in-app assistant and runs
+// their turns apart from the browser that asked: an answer goes on when the
+// page is closed and is there when it opens again. What a turn may do is not
+// decided here (api/handlers/app_chat*.go).
+package appchat
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// Message roles and states.
+const (
+	RoleUser      = "user"
+	RoleAssistant = "assistant"
+
+	Running = "running"
+	Done    = "done"
+	Failed  = "failed"
+	Stopped = "stopped"
+)
+
+// Action states. Unknown is an action whose outcome nobody recorded (the
+// server stopped while it ran): it is never run again.
+const (
+	Pending   = "pending"
+	Executing = "executing"
+	Succeeded = "done"
+	Refused   = "failed"
+	Unknown   = "unknown"
+	Dismissed = "dismissed"
+)
+
+const (
+	// TurnTimeout bounds one answer.
+	TurnTimeout = 3 * time.Minute
+	// turnGrace is how long after it a running row without a live turn still
+	// counts as running (saving the answer, a slow clock).
+	turnGrace = 20 * time.Second
+	// ActionTTL is how long a prepared action can be confirmed.
+	ActionTTL = 30 * time.Minute
+	// actionStale is when an action still executing has lost its server.
+	actionStale = 5 * time.Minute
+
+	MaxText  = 8000
+	maxTitle = 80
+	// keepFor: a chat nobody touched this long is deleted.
+	keepFor = 180 * 24 * time.Hour
+	// DailyMessages bounds what one member asks in 24 hours.
+	DailyMessages = 300
+
+	listLimit    = 40
+	messageLimit = 200
+)
+
+var (
+	ErrNotFound = errors.New("app chat: not found")
+	// ErrBusy: this member's previous question is still being answered.
+	ErrBusy = errors.New("app chat: a turn is running")
+	// ErrDailyLimit: too many questions in 24 hours.
+	ErrDailyLimit = errors.New("app chat: daily limit reached")
+	// ErrInvalid: an empty or overlong text.
+	ErrInvalid = errors.New("app chat: invalid message")
+	// ErrActionClosed: the action was confirmed, dismissed or has expired.
+	ErrActionClosed = errors.New("app chat: action closed")
+)
+
+// Step is one tool the answer used, as the member sees it.
+type Step struct {
+	Tool   string `json:"tool"`
+	Status string `json:"status"` // running | done | error | waiting
+	MS     int64  `json:"ms,omitempty"`
+}
+
+// Owner is the member a row belongs to. Every read and write names one.
+type Owner struct{ TenantID, UserID string }
+
+func (o Owner) scope(tx *gorm.DB) *gorm.DB {
+	return tx.Where("tenant_id = ? AND user_id = ?", o.TenantID, o.UserID)
+}
+
+// Store reads and writes the three tables.
+type Store struct{ DB *gorm.DB }
+
+// Chats lists the member's chats, newest first, whose title or messages hold
+// query.
+func (s Store) Chats(ctx context.Context, owner Owner, query string, before time.Time) ([]models.AppChat, bool, error) {
+	tx := owner.scope(s.DB.WithContext(ctx))
+	if !before.IsZero() {
+		tx = tx.Where("updated_at < ?", before.UTC())
+	}
+	if query = strings.TrimSpace(query); query != "" {
+		like := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(query) + "%"
+		tx = tx.Where("title LIKE ? ESCAPE '!' OR id IN (?)", like,
+			owner.scope(s.DB.WithContext(ctx).Model(&models.AppChatMessage{})).Select("chat_id").Where("text LIKE ? ESCAPE '!'", like))
+	}
+	var chats []models.AppChat
+	if err := tx.Order("updated_at DESC, id DESC").Limit(listLimit + 1).Find(&chats).Error; err != nil {
+		return nil, false, err
+	}
+	if len(chats) > listLimit {
+		return chats[:listLimit], true, nil
+	}
+	return chats, false, nil
+}
+
+// Chat reads one chat with its newest messages (oldest first) and its actions.
+func (s Store) Chat(ctx context.Context, owner Owner, chatID string) (models.AppChat, []models.AppChatMessage, []models.AppChatAction, error) {
+	var chat models.AppChat
+	if err := found(owner.scope(s.DB.WithContext(ctx)).Where("id = ?", chatID).Take(&chat).Error); err != nil {
+		return chat, nil, nil, err
+	}
+	var messages []models.AppChatMessage
+	if err := owner.scope(s.DB.WithContext(ctx)).Where("chat_id = ?", chatID).
+		Order("created_at DESC, role DESC").Limit(messageLimit).Find(&messages).Error; err != nil {
+		return chat, nil, nil, err
+	}
+	slices.Reverse(messages)
+	now := time.Now()
+	for i := range messages {
+		messages[i] = Settled(messages[i], now)
+	}
+	actions, err := s.actions(ctx, owner, chatID)
+	return chat, messages, actions, err
+}
+
+func (s Store) actions(ctx context.Context, owner Owner, chatID string) ([]models.AppChatAction, error) {
+	var actions []models.AppChatAction
+	err := owner.scope(s.DB.WithContext(ctx)).Where("chat_id = ?", chatID).Order("created_at, id").Find(&actions).Error
+	return actions, err
+}
+
+// Settled is message as it stands at now: a running answer past its deadline
+// lost its server and will not come.
+func Settled(message models.AppChatMessage, now time.Time) models.AppChatMessage {
+	if message.Status == Running && now.Sub(message.CreatedAt) > TurnTimeout+turnGrace {
+		message.Status, message.Error = Failed, "interrupted"
+	}
+	return message
+}
+
+// Question is what a member sends.
+type Question struct {
+	ChatID string // "" starts a chat
+	// Replaces is a message of theirs to ask again (edited or as it was): it
+	// and everything after it are removed first.
+	Replaces string
+	Text     string
+	Page     string
+}
+
+// Ask saves the question and the answer to come. One member has one running
+// answer at a time, over every chat and every server.
+func (s Store) Ask(ctx context.Context, owner Owner, q Question) (models.AppChat, models.AppChatMessage, models.AppChatMessage, error) {
+	var chat models.AppChat
+	var question, answer models.AppChatMessage
+	text := strings.TrimSpace(q.Text)
+	if text == "" || utf8.RuneCountInString(text) > MaxText {
+		return chat, question, answer, ErrInvalid
+	}
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// The membership row orders the member's questions against each other.
+		var member models.UserTenant
+		if err := found(owner.scope(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Take(&member).Error); err != nil {
+			return err
+		}
+		var running, today int64
+		if err := owner.scope(tx.Model(&models.AppChatMessage{})).
+			Where("role = ? AND status = ? AND created_at > ?", RoleAssistant, Running, now.Add(-TurnTimeout-turnGrace)).Count(&running).Error; err != nil {
+			return err
+		}
+		if running > 0 {
+			return ErrBusy
+		}
+		if err := owner.scope(tx.Model(&models.AppChatMessage{})).
+			Where("role = ? AND created_at > ?", RoleAssistant, now.Add(-24*time.Hour)).Count(&today).Error; err != nil {
+			return err
+		}
+		if today >= DailyMessages {
+			return ErrDailyLimit
+		}
+		if q.ChatID == "" {
+			chat = models.AppChat{ID: uuid.NewString(), TenantID: owner.TenantID, UserID: owner.UserID, Title: TitleOf(text), CreatedAt: now, UpdatedAt: now}
+			if err := tx.Create(&chat).Error; err != nil {
+				return err
+			}
+		} else if err := found(owner.scope(tx).Where("id = ?", q.ChatID).Take(&chat).Error); err != nil {
+			return err
+		}
+		if q.Replaces != "" {
+			if err := cutFrom(tx, owner, chat.ID, q.Replaces); err != nil {
+				return err
+			}
+		}
+		// After every message of the chat, even within one millisecond.
+		at := now
+		var last models.AppChatMessage
+		if err := owner.scope(tx).Select("created_at").Where("chat_id = ?", chat.ID).Order("created_at DESC").Limit(1).Find(&last).Error; err != nil {
+			return err
+		}
+		if !last.CreatedAt.Before(at) {
+			at = last.CreatedAt.Add(time.Millisecond)
+		}
+		question = models.AppChatMessage{ID: uuid.NewString(), TenantID: owner.TenantID, UserID: owner.UserID, ChatID: chat.ID,
+			Role: RoleUser, Status: Done, Text: text, Page: clip(q.Page, 200), CreatedAt: at, UpdatedAt: at}
+		answer = models.AppChatMessage{ID: uuid.NewString(), TenantID: owner.TenantID, UserID: owner.UserID, ChatID: chat.ID,
+			Role: RoleAssistant, Status: Running, CreatedAt: at.Add(time.Millisecond), UpdatedAt: at}
+		if err := tx.Create([]*models.AppChatMessage{&question, &answer}).Error; err != nil {
+			return err
+		}
+		chat.UpdatedAt = now
+		return tx.Model(&chat).UpdateColumn("updated_at", now).Error
+	})
+	return chat, question, answer, err
+}
+
+// cutFrom removes a question of the member and what followed it. An action
+// already confirmed stays on the record of what the member did; the others go
+// with their messages.
+func cutFrom(tx *gorm.DB, owner Owner, chatID, messageID string) error {
+	var from models.AppChatMessage
+	if err := found(owner.scope(tx).Where("id = ? AND chat_id = ? AND role = ?", messageID, chatID, RoleUser).Take(&from).Error); err != nil {
+		return err
+	}
+	var ids []string
+	if err := owner.scope(tx.Model(&models.AppChatMessage{})).Where("chat_id = ? AND created_at >= ?", chatID, from.CreatedAt).Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	if err := owner.scope(tx).Where("message_id IN ? AND status IN ?", ids, []string{Pending, Dismissed}).Delete(&models.AppChatAction{}).Error; err != nil {
+		return err
+	}
+	return owner.scope(tx).Where("id IN ?", ids).Delete(&models.AppChatMessage{}).Error
+}
+
+// Message reads one message of the member.
+func (s Store) Message(ctx context.Context, owner Owner, id string) (models.AppChatMessage, error) {
+	var message models.AppChatMessage
+	err := found(owner.scope(s.DB.WithContext(ctx)).Where("id = ?", id).Take(&message).Error)
+	return Settled(message, time.Now()), err
+}
+
+// Finish records the end of a running answer; false when it already ended
+// (the member stopped it).
+func (s Store) Finish(ctx context.Context, owner Owner, id, status, text, code string, steps []Step) (bool, error) {
+	encoded, err := json.Marshal(steps)
+	if err != nil {
+		return false, err
+	}
+	done := owner.scope(s.DB.WithContext(ctx).Model(&models.AppChatMessage{})).Where("id = ? AND status = ?", id, Running).
+		Updates(map[string]any{"status": status, "text": text, "error": code, "steps": encoded, "updated_at": time.Now().UTC()})
+	return done.RowsAffected == 1, done.Error
+}
+
+// History is what the model reads before the question: the chat's last
+// messages with the outcome of the actions prepared in them.
+func (s Store) History(ctx context.Context, owner Owner, chatID string, before time.Time) ([]models.AppChatMessage, []models.AppChatAction, error) {
+	var messages []models.AppChatMessage
+	if err := owner.scope(s.DB.WithContext(ctx)).Where("chat_id = ? AND created_at < ?", chatID, before).
+		Order("created_at DESC").Limit(historyMessages).Find(&messages).Error; err != nil {
+		return nil, nil, err
+	}
+	slices.Reverse(messages)
+	actions, err := s.actions(ctx, owner, chatID)
+	return messages, actions, err
+}
+
+// Rename sets the chat's title.
+func (s Store) Rename(ctx context.Context, owner Owner, chatID, title string) error {
+	title = clip(strings.Join(strings.Fields(title), " "), maxTitle)
+	if title == "" {
+		return ErrInvalid
+	}
+	var chat models.AppChat
+	if err := found(owner.scope(s.DB.WithContext(ctx)).Where("id = ?", chatID).Take(&chat).Error); err != nil {
+		return err
+	}
+	// Renaming does not move the chat up the list.
+	return s.DB.WithContext(ctx).Model(&chat).UpdateColumn("title", title).Error
+}
+
+// Delete removes a chat and everything in it.
+func (s Store) Delete(ctx context.Context, owner Owner, chatID string) error {
+	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		gone := owner.scope(tx).Where("id = ?", chatID).Delete(&models.AppChat{})
+		if gone.Error != nil {
+			return gone.Error
+		}
+		if gone.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return deleteContents(tx, []string{chatID})
+	})
+}
+
+func deleteContents(tx *gorm.DB, chatIDs []string) error {
+	if err := tx.Where("chat_id IN ?", chatIDs).Delete(&models.AppChatMessage{}).Error; err != nil {
+		return err
+	}
+	return tx.Where("chat_id IN ?", chatIDs).Delete(&models.AppChatAction{}).Error
+}
+
+// DeleteOf removes every chat of a member who leaves the company, in tx.
+func DeleteOf(tx *gorm.DB, tenantID, userID string) error {
+	owner := Owner{TenantID: tenantID, UserID: userID}
+	for _, model := range Tables() {
+		if err := owner.scope(tx).Delete(model).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Tables are the chat's tables; every row carries its tenant.
+func Tables() []any {
+	return []any{&models.AppChatAction{}, &models.AppChatMessage{}, &models.AppChat{}}
+}
+
+// Prune deletes a few chats nobody touched for keepFor. It runs with the
+// requests of the tenant: there is no worker for it.
+func (s Store) Prune(ctx context.Context, tenantID string) error {
+	var ids []string
+	if err := s.DB.WithContext(ctx).Model(&models.AppChat{}).Where("tenant_id = ? AND updated_at < ?", tenantID, time.Now().UTC().Add(-keepFor)).
+		Limit(50).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+		return err
+	}
+	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("id IN ?", ids).Delete(&models.AppChat{}).Error; err != nil {
+			return err
+		}
+		return deleteContents(tx, ids)
+	})
+}
+
+// Propose saves an action for the member to confirm.
+func (s Store) Propose(ctx context.Context, action *models.AppChatAction) error {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	if action.ID == "" {
+		action.ID = uuid.NewString()
+	}
+	if action.ExpiresAt.IsZero() {
+		action.ExpiresAt = now.Add(ActionTTL)
+	}
+	action.Status, action.CreatedAt, action.UpdatedAt = Pending, now, now
+	return s.DB.WithContext(ctx).Create(action).Error
+}
+
+// Action reads one action of the member.
+func (s Store) Action(ctx context.Context, owner Owner, id string) (models.AppChatAction, error) {
+	var action models.AppChatAction
+	err := found(owner.scope(s.DB.WithContext(ctx)).Where("id = ?", id).Take(&action).Error)
+	return action, err
+}
+
+// Claim starts a pending action: exactly one caller gets it, once.
+func (s Store) Claim(ctx context.Context, owner Owner, id string) (models.AppChatAction, error) {
+	return s.move(ctx, owner, id, Pending, Executing, "", true)
+}
+
+// Close records what came of an executing action.
+func (s Store) Close(ctx context.Context, owner Owner, id, status, result string) (models.AppChatAction, error) {
+	return s.move(ctx, owner, id, Executing, status, result, false)
+}
+
+// HandBack returns a claimed action nothing was done for.
+func (s Store) HandBack(ctx context.Context, owner Owner, id string) (models.AppChatAction, error) {
+	return s.move(ctx, owner, id, Executing, Pending, "", false)
+}
+
+// Dismiss closes a pending action without running it.
+func (s Store) Dismiss(ctx context.Context, owner Owner, id string) (models.AppChatAction, error) {
+	return s.move(ctx, owner, id, Pending, Dismissed, "", false)
+}
+
+func (s Store) move(ctx context.Context, owner Owner, id, from, to, result string, unexpired bool) (models.AppChatAction, error) {
+	now := time.Now().UTC()
+	tx := owner.scope(s.DB.WithContext(ctx).Model(&models.AppChatAction{})).Where("id = ? AND status = ?", id, from)
+	if unexpired {
+		tx = tx.Where("expires_at > ?", now)
+	}
+	moved := tx.Updates(map[string]any{"status": to, "result": clip(result, 4000), "updated_at": now})
+	if moved.Error != nil {
+		return models.AppChatAction{}, moved.Error
+	}
+	action, err := s.Action(ctx, owner, id)
+	if err == nil && moved.RowsAffected != 1 {
+		err = ErrActionClosed
+	}
+	return action, err
+}
+
+// ActionStatus is the action's state at now as the member sees it: a pending
+// one past its time is "expired", one whose server stopped is Unknown.
+func ActionStatus(action models.AppChatAction, now time.Time) string {
+	switch {
+	case action.Status == Pending && !action.ExpiresAt.After(now):
+		return "expired"
+	case action.Status == Executing && now.Sub(action.UpdatedAt) > actionStale:
+		return Unknown
+	}
+	return action.Status
+}
+
+// TitleOf names a chat after its first question.
+func TitleOf(text string) string {
+	return clip(strings.Join(strings.Fields(text), " "), maxTitle)
+}
+
+func clip(text string, runes int) string {
+	text = strings.TrimSpace(text)
+	if utf8.RuneCountInString(text) <= runes {
+		return text
+	}
+	return strings.TrimSpace(string([]rune(text)[:runes-1])) + "…"
+}
+
+func found(err error) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrNotFound
+	}
+	return err
+}

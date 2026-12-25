@@ -105,19 +105,10 @@ func handleToolsCall(c *gin.Context, raw json.RawMessage) (interface{}, *RPCErro
 		return nil, &RPCError{Code: -32602, Message: "Unknown tool: " + call.Name}
 	}
 
-	started, status := time.Now(), "ok"
+	started := time.Now()
 	by := caller{UserID: middleware.GetUserID(c), TenantID: call.Arguments.text("tenant_id")}
 	out, err := runTool(c.Request.Context(), t, by, call.Arguments)
-	var refused refusal
-	var stopped *mysqldriver.MySQLError
-	if errors.As(err, &refused) {
-		status = "refused"
-	} else if errors.As(err, &stopped) && stopped.Number == 3024 { // MAX_EXECUTION_TIME
-		status, refused = "too_slow", "This took too long. Ask for a shorter period."
-	} else if err != nil {
-		log.Printf("[mcp] tool=%s: %v", t.name, err)
-		status, refused = "failed", "The data could not be read right now. Try again later."
-	}
+	status, refused := explain(t.name, err)
 	log.Printf("[mcp] tool=%s user=%s connection=%s tenant=%q status=%s ms=%d",
 		t.name, by.UserID, c.GetString("mcp_connection"), by.TenantID, status, time.Since(started).Milliseconds())
 	if err != nil {
@@ -130,6 +121,22 @@ func handleToolsCall(c *gin.Context, raw json.RawMessage) (interface{}, *RPCErro
 	return toolText(string(encoded), false), nil
 }
 
+// explain turns an error of a tool into a status for the log and a text the
+// AI can act on; any error but a refusal is only logged.
+func explain(name string, err error) (status string, refused refusal) {
+	var stopped *mysqldriver.MySQLError
+	switch {
+	case err == nil:
+		return "ok", ""
+	case errors.As(err, &refused):
+		return "refused", refused
+	case errors.As(err, &stopped) && stopped.Number == 3024: // MAX_EXECUTION_TIME
+		return "too_slow", "This took too long. Ask for a shorter period."
+	}
+	log.Printf("[mcp] tool=%s: %v", name, err)
+	return "failed", "The data could not be read right now. Try again later."
+}
+
 func toolText(text string, failed bool) gin.H {
 	return gin.H{"content": []gin.H{{"type": "text", "text": text}}, "isError": failed}
 }
@@ -140,9 +147,15 @@ var running = make(chan struct{}, 4)
 
 // runTool checks what the caller may read, as stored now, then runs the tool.
 func runTool(ctx context.Context, t tool, by caller, args arguments) (any, error) {
+	return runToolIn(ctx, running, externalAccess, t, by, args)
+}
+
+// runToolIn runs t in one of slots. entry is the grant that opens this way in,
+// asked for besides what the tool needs; "" asks for nothing more.
+func runToolIn(ctx context.Context, slots chan struct{}, entry string, t tool, by caller, args arguments) (any, error) {
 	select {
-	case running <- struct{}{}:
-		defer func() { <-running }()
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
 	case <-time.After(5 * time.Second):
 		return nil, refusal("too many requests are running, try again in a few seconds")
 	case <-ctx.Done():
@@ -163,7 +176,11 @@ func runTool(ctx context.Context, t tool, by caller, args arguments) (any, error
 		return nil, refusal("access denied: you don't have access to this tenant")
 	}
 	by.Role, by.Permissions = membership.Role, membership.Permissions
-	for _, grant := range append([]string{externalAccess}, t.needs...) {
+	grants := t.needs
+	if entry != "" {
+		grants = append([]string{entry}, t.needs...)
+	}
+	for _, grant := range grants {
 		if !by.can(grant) {
 			return nil, refusal("access denied: missing permission " + grant)
 		}

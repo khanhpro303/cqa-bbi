@@ -151,6 +151,12 @@ func ViewerForTurn(ctx context.Context, p *engine.GroupPermissionContext) (Viewe
 	if p == nil || !p.HasStaffIdentity() || p.TenantID == "" {
 		return Viewer{}, false, nil
 	}
+	if p.AppChatTurnID != "" {
+		// Signed in on the app: what the app shows them, never the wider
+		// customer scope of the staff bot.
+		v, err := ViewerForUser(ctx, p.TenantID, p.StaffUserID)
+		return v, err == nil, err
+	}
 	v := Viewer{TenantID: p.TenantID, UserID: p.StaffUserID}
 	if p.StaffID != "" {
 		v.StaffIDs = []string{p.StaffID}

@@ -119,6 +119,13 @@ type GroupPermissionContext struct {
 	// (package agenttask): the ERP MCP server serves the task tools for it
 	// and, of the agent's other tools, only those that work without a chat.
 	AgentTaskID string `json:"agent_task_id,omitempty"`
+	// AppChatTurnID marks a turn of the in-app chat (handlers/app_chat.go):
+	// the signed-in member in StaffUserID asks on the app, so there is no
+	// Zalo chat. The ERP MCP server serves the tools of agents.AppChatTools
+	// and refuses the ones that write, unless AppChatActionID names the
+	// action this person has just confirmed on screen.
+	AppChatTurnID   string `json:"app_chat_turn_id,omitempty"`
+	AppChatActionID string `json:"app_chat_action_id,omitempty"`
 	// StaffID / StaffUserID name the verified staff member of a private
 	// (staff) turn: their Zalo staff record and, when linked, their app
 	// user. The long-term memory tools (package agentmemory) read and write
@@ -158,6 +165,22 @@ func (p GroupPermissionContext) ToolAllowed(name string) bool {
 		}
 	}
 	return false
+}
+
+// NoChat reports a turn with no Zalo chat behind it (a task given on the app,
+// the in-app chat): a tool that would ask something in the chat gives the
+// question to the agent instead, and nothing is ever sent.
+func (p GroupPermissionContext) NoChat() bool {
+	return p.AgentTaskID != "" || p.AppChatTurnID != ""
+}
+
+// Asker names who asked, for the audit log: their Zalo ID, or "app:" and the
+// member's ID in the in-app chat.
+func (p GroupPermissionContext) Asker() string {
+	if p.AppChatTurnID != "" {
+		return "app:" + p.StaffUserID
+	}
+	return p.ZaloUserID
 }
 
 // AssistantsGrant names whose personal assistants a turn may run. Unlike
