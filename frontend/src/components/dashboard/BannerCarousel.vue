@@ -1,7 +1,6 @@
 <template>
   <v-card
-    class="banner-carousel mb-4 rounded-lg overflow-hidden"
-    elevation="2"
+    class="banner-carousel cqa-floating"
     :style="{ height: `${bannerHeight}px` }"
   >
     <div class="h-100" @mouseenter="paused = true" @mouseleave="paused = false">

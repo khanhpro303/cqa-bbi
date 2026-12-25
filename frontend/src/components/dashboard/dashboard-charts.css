@@ -6,7 +6,9 @@
   min-width: 0;
   height: 100%;
   padding: clamp(14px, 2vw, 22px);
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.09);
+  border: 1px solid var(--cqa-line);
+  border-radius: var(--cqa-radius);
+  box-shadow: var(--cqa-shadow-float);
 }
 
 .dashboard-chart__heading {
