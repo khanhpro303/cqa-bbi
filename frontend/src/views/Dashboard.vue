@@ -778,6 +778,8 @@ button.activity-row:focus-visible { outline: 2px solid rgb(var(--v-theme-primary
 /* The ranges no longer fit: the fade says that there are more to the side. */
 @container home (max-width: 490px) {
   .home-range > .view-mode-toggle { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+  /* Room at the end, so the last choice slides clear of the fade. */
+  .home-range > .view-mode-toggle::after { content: ''; flex: 0 0 20px; }
 }
 @container home (max-width: 340px) { .home-cost__days :is(th, td) { padding-inline: 8px !important; } }
 @container home (max-width: 600px) {
