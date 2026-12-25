@@ -21,13 +21,12 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import { useTemplateRef } from 'vue'
 import type { HeroGoal } from './goal'
+import { ModuleScene, useSceneReady } from './lazyScene'
 import { palettes, type SceneName } from './palettes'
 
 defineProps<{ scene: SceneName; title: string; description?: string }>()
-
-const ModuleScene = defineAsyncComponent(() => import('./ModuleScene.vue'))
 
 const scenery = useTemplateRef<HeroGoal>('scenery')
 defineExpose<HeroGoal>({
@@ -36,13 +35,7 @@ defineExpose<HeroGoal>({
 })
 
 // The page's own data goes first; the scene comes when the browser has a moment.
-const ready = ref(false)
-let waiting = 0
-onMounted(() => {
-  if (!('WebGL2RenderingContext' in window)) return
-  waiting = window.setTimeout(() => { ready.value = true }, 120)
-})
-onBeforeUnmount(() => clearTimeout(waiting))
+const ready = useSceneReady()
 </script>
 
 <style scoped>
