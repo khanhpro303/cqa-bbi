@@ -1,9 +1,6 @@
 <template>
   <section class="log-history">
     <ModuleHero :scene="path === 'activity-logs' ? 'activity-logs' : 'notifications'" :title="title">
-      <template #beside>
-        <span v-if="!loading && !failed" class="log-count" aria-live="polite">{{ $t('log_count', { count: total.toLocaleString() }) }}</span>
-      </template>
       <template #actions>
         <v-btn icon="mdi-refresh" size="small" variant="text" :aria-label="$t('refresh')" :title="$t('refresh')"
           :loading="loading" @click="loadLogs" />
@@ -51,7 +48,10 @@
         <v-icon size="32">{{ loading ? 'mdi-history' : 'mdi-text-box-search-outline' }}</v-icon>
         {{ $t(loading ? 'loading' : 'log_empty') }}
       </div>
-      <v-pagination v-if="totalPages > 1" v-model="page" :length="totalPages" :total-visible="5" density="compact" class="my-3" />
+      <footer v-if="logs.length" class="cqa-foot">
+        <span role="status">{{ $t('log_range', range) }}</span>
+        <v-pagination v-if="totalPages > 1" v-model="page" :length="totalPages" :total-visible="5" density="compact" size="small" active-color="primary" />
+      </footer>
     </v-card>
     <v-snackbar v-model="snackbar" color="success" timeout="3000">{{ snackbarText }}</v-snackbar>
   </section>
@@ -76,7 +76,7 @@ const props = defineProps<{
 }>()
 
 const route = useRoute()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const auth = useAuthStore()
 const tenantId = computed(() => route.params.tenantId as string)
 const endpoint = computed(() => `/tenants/${tenantId.value}/${props.path}`)
@@ -88,6 +88,11 @@ const page = ref(1)
 const total = ref(0)
 const perPage = 20
 const totalPages = computed(() => Math.ceil(total.value / perPage))
+const range = computed(() => {
+  const from = (page.value - 1) * perPage + 1
+  const written = (value: number) => value.toLocaleString(locale.value)
+  return { from: written(from), to: written(from + logs.value.length - 1), total: written(total.value) }
+})
 const loading = ref(false)
 const failed = ref(false)
 const snackbar = ref(false)
@@ -139,8 +144,9 @@ watch([endpoint, () => props.filters, page], () => {
 
 <style>
 .log-history { container: logs / inline-size; font-family: var(--cqa-font); }
+/* Clip, not hide: the count and pages stick to the window. */
+.log-history > .cqa-floating { overflow: clip; }
 .log-filters { display: flex; align-items: center; }
-.log-count { color: var(--cqa-muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
 .log-filters { gap: 12px; padding: 16px 20px; flex-wrap: wrap; }
 .log-filters .v-select { flex: 1 1 210px; max-width: 280px; min-width: 0; }
 .log-filters .v-field { font-size: .875rem; border-radius: 10px; }
@@ -173,6 +179,9 @@ watch([endpoint, () => props.filters, page], () => {
   .log-row .log-time { grid-column: 1 / 3; grid-row: 3; color: var(--cqa-muted); font-size: .75rem; }
   .log-time small { display: inline; margin-inline-start: 4px; }
   .log-filters { padding: 14px 16px; }
+  /* The next page stays in reach on the narrowest phones: the count wraps instead. */
+  .log-history .cqa-foot > span { white-space: normal; min-width: 0; }
+  .log-history .cqa-foot .v-pagination { flex: none; }
   .log-filters .v-select { max-width: none; }
 }
 @container logs (max-width: 500px) {

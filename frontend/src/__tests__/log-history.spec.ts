@@ -9,6 +9,7 @@ import viMessages from '../i18n/vi'
 const api = vi.hoisted(() => ({ get: vi.fn(), role: 'member' }))
 vi.mock('../api', () => ({ default: api }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 't1' } }) }))
+vi.mock('../stores/users', () => ({ useUserStore: () => ({ users: [], fetchUsers: async () => {} }) }))
 vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ tenantPerms: { role: api.role } }) }))
 
 const entry = { id: '1', sent_at: '2026-12-19T01:02:03Z', source: 'internal_work', channel_type: 'zalo_oa',

@@ -7,7 +7,8 @@ import ActivityLogs from '../views/ActivityLogs.vue'
 const api = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock('../api', () => ({ default: api }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 'tenant-1' } }) }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key === 'nav_knowledge' ? 'Tài liệu chatbot' : key }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key === 'nav_knowledge' ? 'Tài liệu chatbot' : key, te: () => false, locale: { value: 'vi' } }) }))
+vi.mock('../stores/users', () => ({ useUserStore: () => ({ users: [], fetchUsers: async () => {} }) }))
 vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ tenantPerms: { role: 'owner' } }) }))
 
 const FilterSelect = defineComponent({
