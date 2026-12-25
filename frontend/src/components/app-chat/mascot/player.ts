@@ -136,7 +136,13 @@ export function actOf(rig: Rig, name: ActName): { act: Act; seconds: number } {
   }
 }
 
-interface Host { element: HTMLElement; name: string; onShown: (shown: boolean) => void }
+interface Host {
+  element: HTMLElement
+  name: string
+  onShown: (shown: boolean) => void
+  /** It has walked in. */
+  onStanding: () => void
+}
 
 export class Player {
   private studio: Studio | null = null
@@ -157,6 +163,7 @@ export class Player {
   private slow = 0
   private saving = 0
   private leaving = 0
+  private arriving = false
   private readonly sizes = new ResizeObserver(() => this.resize())
   private readonly sight = new IntersectionObserver(entries => { this.onScreen = entries[entries.length - 1]!.isIntersecting; this.wake() })
 
@@ -182,6 +189,7 @@ export class Player {
       this.working = false
       this.acts = first.map(name => ({ ...actOf(this.rig!, name), at: 0 }))
       this.touched = 0
+      this.arriving = true
       this.nextIdle = 5
       this.step(0)
       host.element.appendChild(studio.renderer.domElement)
@@ -309,6 +317,10 @@ export class Player {
       this.acts = [now]
     }
     if (now) now.at += dt
+    if (this.ready && this.arriving && !(now?.act === rig.mascot.enter && now.at < now.seconds * 0.75)) {
+      this.arriving = false
+      this.host?.onStanding()
+    }
     rig.pose(this.time, dt, r => {
       if (this.busy > 0) work(r, this.time, ease(this.busy))
       if (now) now.act(r, clamp(now.at / now.seconds))

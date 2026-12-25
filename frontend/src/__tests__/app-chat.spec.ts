@@ -88,6 +88,16 @@ describe('asking', () => {
     expect(chat.busy).toBe(false)
   })
 
+  it('keeps the text of a new chat while another one is being answered', async () => {
+    const chat = enter()
+    answers()
+    await chat.send('một')
+    chat.newChat()
+    expect(await chat.send('hai')).toBe(false)
+    expect(chat.problem).toBe('turn_running')
+    expect(chat.draft).toBe('hai')
+  })
+
   it('sends what was written meanwhile after a good answer, and gives it back after a stopped one', async () => {
     const chat = enter()
     answers()

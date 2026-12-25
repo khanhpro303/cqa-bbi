@@ -201,8 +201,10 @@ export const useAppChatStore = defineStore('appChat', () => {
     text = text.trim()
     if (!text || !tenantId.value) return false
     const chatId = chat.value?.id ?? ''
+    // What was written is not lost when it cannot be sent.
+    const giveBack = () => { if (!replaces && !drafts.value[chatId]) drafts.value = { ...drafts.value, [chatId]: text } }
     if (busy.value) {
-      if (replaces || (turn.value!.chatId !== chatId)) { problem.value = 'turn_running'; return false }
+      if (replaces || (turn.value!.chatId !== chatId)) { problem.value = 'turn_running'; giveBack(); return false }
       queued.value = { chatId, text: queued.value ? `${queued.value.text}\n${text}` : text, page }
       return true
     }
@@ -237,8 +239,7 @@ export const useAppChatStore = defineStore('appChat', () => {
         actions.value = beforeActions
         problem.value = chatErrorCode(error)
       }
-      // What was written is not lost with it.
-      if (!replaces && !drafts.value[chatId]) drafts.value = { ...drafts.value, [chatId]: text }
+      giveBack()
       return false
     }
   }
