@@ -24,16 +24,21 @@ var actionOutcome = map[string]string{
 	Unknown: "chưa rõ đã thực hiện hay chưa", Dismissed: "người dùng đã bỏ qua, không thực hiện",
 }
 
+// Note tells the model what became of an action; title names it from its card.
+func Note(action models.AppChatAction, title string, now time.Time) string {
+	note := "[Thao tác đã soạn: " + title + " — " + actionOutcome[ActionStatus(action, now)] + "."
+	if action.Result != "" {
+		note += " Kết quả: " + clip(action.Result, 600)
+	}
+	return note + "]"
+}
+
 // Turns are the messages as the model reads them, newest kept within the
 // budget. title names an action from its card.
 func Turns(messages []models.AppChatMessage, actions []models.AppChatAction, title func(models.AppChatAction) string, now time.Time) []chatmemory.RecentTurn {
 	notes := map[string][]string{}
 	for _, action := range actions {
-		note := "[Thao tác đã soạn: " + title(action) + " — " + actionOutcome[ActionStatus(action, now)] + "."
-		if action.Result != "" {
-			note += " Kết quả: " + clip(action.Result, 600)
-		}
-		notes[action.MessageID] = append(notes[action.MessageID], note+"]")
+		notes[action.MessageID] = append(notes[action.MessageID], Note(action, title(action), now))
 	}
 	var out []chatmemory.RecentTurn
 	left := historyRunes

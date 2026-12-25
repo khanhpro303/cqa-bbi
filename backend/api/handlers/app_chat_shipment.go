@@ -27,8 +27,20 @@ type appChatShipment struct {
 	CustomerCode string `json:"customer_code,omitempty"`
 	Group        string `json:"group,omitempty"`
 	OrderCode    string `json:"order_code,omitempty"`
-	// Version is the parcel's when the card was made.
-	Version *uint64 `json:"version,omitempty"`
+	// Version is the parcel's when the card was made, Shown whom the card
+	// gives it to.
+	Version *uint64             `json:"version,omitempty"`
+	Shown   *appChatParcelOwner `json:"shown,omitempty"`
+}
+
+type appChatParcelOwner struct {
+	CustomerCode string `json:"customer_code"`
+	GroupID      string `json:"group_id"`
+	OrderCode    string `json:"order_code"`
+}
+
+func appChatOwnerOf(view dropship.ShipmentView) appChatParcelOwner {
+	return appChatParcelOwner{CustomerCode: view.CustomerCode, GroupID: view.CRMGroupID, OrderCode: view.OrderCode}
 }
 
 // assignment is in for the member's turn; false when they may not write.
@@ -87,7 +99,8 @@ func prepareAppChatShipment(ctx context.Context, person workspacePerson, scope *
 	if was.AssignedAt != nil && was.CustomerCode == next.CustomerCode && was.CRMGroupID == next.CRMGroupID && was.OrderCode == next.OrderCode {
 		return appChatDraft{}, gin.H{"error": "nothing_to_update", "message": "Vận đơn này đã gắn đúng như vậy rồi."}, nil
 	}
-	in.Version = &was.Version
+	shown := appChatOwnerOf(next)
+	in.Version, in.Shown = &was.Version, &shown
 	customer := func(code string) string {
 		return customerText(code, cachedCustomerName(person.tenantID, leadingCustomerCode(code)))
 	}
@@ -111,7 +124,7 @@ func prepareAppChatShipment(ctx context.Context, person workspacePerson, scope *
 
 func runAppChatShipment(ctx context.Context, cfg *config.Config, person workspacePerson, action models.AppChatAction) appChatOutcome {
 	var in appChatShipment
-	if json.Unmarshal(action.Arguments, &in) != nil || in.Version == nil {
+	if json.Unmarshal(action.Arguments, &in) != nil || in.Version == nil || in.Shown == nil {
 		return appChatRefused(errAppChatStored.Error())
 	}
 	scope, err := appChatScope(ctx, person.tenantID, person.userID, action.MessageID, []string{action.Tool})
@@ -124,7 +137,18 @@ func runAppChatShipment(ctx context.Context, cfg *config.Config, person workspac
 		return appChatRefused(errAppChatNoShipment.message)
 	}
 	assignment.ExpectVersion = in.Version
-	done, err := dropship.New(db.DB, cfg.EncryptionKey).AssignForAgent(ctx, person.tenantID, person.userID, assignment)
+	service := dropship.New(db.DB, cfg.EncryptionKey)
+	// The group and the customer a parcel gets are chosen from the CRM and the
+	// order, which can change while the card waits.
+	assignment.Preview = true
+	done, err := service.AssignForAgent(ctx, person.tenantID, person.userID, assignment)
+	if err == nil {
+		if appChatOwnerOf(done.View) != *in.Shown {
+			return appChatRefused("Khách hoặc nhóm của vận đơn này đã thay đổi sau khi soạn thẻ. Nhờ trợ lý soạn lại để xem nội dung mới.")
+		}
+		assignment.Preview = false
+		done, err = service.AssignForAgent(ctx, person.tenantID, person.userID, assignment)
+	}
 	status, count := http.StatusOK, 1
 	if err != nil {
 		status, count = http.StatusConflict, 0

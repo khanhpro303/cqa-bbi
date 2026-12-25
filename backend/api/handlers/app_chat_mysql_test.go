@@ -309,6 +309,30 @@ func TestAppChatLosesRightsMidTurnMySQL(t *testing.T) {
 	}
 }
 
+// So with the tools the chat runs or prepares itself.
+func TestAppChatLosesRightsBeforeACardMySQL(t *testing.T) {
+	f := newAppChatFixture(t)
+	f.scope(t, resourceOrderCancel, "all")
+	for tool, args := range map[string]gin.H{
+		"draft_order_cancel":       {"order_code": "ĐH000016", "reason": "đặt nhầm"},
+		agents.ToolMyAssistants:    {},
+		agents.ToolSaveMyAssistant: {"name": "Thư ký", "instructions": "Ghi chép", "model": "gpt-5-mini", "provider": "openai"},
+	} {
+		member := f.member(t, "Lan", "admin", `{"orders":"rw","crm":"r","personal_assistants":"rw"}`)
+		var got string
+		call := toolOnce(&got, tool, args)
+		_, _, cards := member.ask(gin.H{"text": "Làm đi"}, func(ctx context.Context, req ai.ToolChatRequest) (ai.ToolChatResponse, error) {
+			if err := db.DB.Model(&models.UserTenant{}).Where("user_id = ?", member.id).Updates(map[string]any{"role": "member", "permissions": `{}`}).Error; err != nil {
+				t.Error(err)
+			}
+			return call(ctx, req)
+		})
+		if len(cards) != 0 || !strings.Contains(got, "tool_not_allowed") {
+			t.Errorf("%s after the rights went: cards %v, %s", tool, cards, got)
+		}
+	}
+}
+
 // A model that fails, says nothing or is stopped leaves an answer that says so.
 func TestAppChatTurnEndsMySQL(t *testing.T) {
 	f := newAppChatFixture(t)
@@ -414,6 +438,15 @@ func TestAppChatConfirmsWritesMySQL(t *testing.T) {
 	if history := fmt.Sprint(f.seen[0].Messages); !strings.Contains(history, "đã thực hiện") {
 		t.Errorf("history = %s", history)
 	}
+	// So does an answer that takes the place of the one it was done in.
+	first := lan.must(http.MethodGet, "/chats/"+chat, nil, http.StatusOK)["messages"].([]any)[0].(map[string]any)["id"]
+	_, again, _ := lan.ask(gin.H{"chat_id": chat, "text": "Nhớ giúp lần nữa", "replace": first}, func(context.Context, ai.ToolChatRequest) (ai.ToolChatResponse, error) { return appChatSays("Ok"), nil })
+	if history := fmt.Sprint(f.seen[0].Messages); !strings.Contains(history, "đã thực hiện") {
+		t.Errorf("asked again = %s", history)
+	}
+	if kept := lan.must(http.MethodGet, "/chats/"+chat, nil, http.StatusOK)["actions"].([]any); len(kept) != 1 || kept[0].(map[string]any)["message_id"] != again["id"] {
+		t.Errorf("the action done = %v, the new answer is %v", kept, again["id"])
+	}
 	var logged models.ActivityLog
 	if err := db.DB.Where("tenant_id = ? AND action = ?", f.tenant, "app_chat.done").Take(&logged).Error; err != nil || logged.UserID != lan.id ||
 		strings.Contains(logged.Detail, "buổi sáng") {
@@ -442,10 +475,18 @@ func TestAppChatConfirmsWritesMySQL(t *testing.T) {
 	if err := db.DB.Model(&models.UserTenant{}).Where("user_id = ?", lan.id).Update("permissions", personalGrant).Error; err != nil {
 		t.Fatal(err)
 	}
+	for key, value := range map[string]string{"ai_provider": "openai", "ai_model": "gpt-company", ai.ProviderAPIKeySettingKey("openai"): "key"} {
+		if err := db.DB.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: f.tenant, SettingKey: key, ValuePlain: value}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	draft := gin.H{"name": "Thư ký", "instructions": "Ghi chép cuộc họp"}
 	_, _, cards = lan.ask(gin.H{"text": "Tạo trợ lý"}, toolOnce(&got, agents.ToolSaveMyAssistant, draft))
 	if len(cards) != 1 {
 		t.Fatalf("cards = %v, the tool said %s", cards, got)
+	}
+	if card := fmt.Sprint(cards[0]); !strings.Contains(card, "openai / gpt-company") {
+		t.Errorf("the card does not name the model: %s", card)
 	}
 	path = "/actions/" + cards[0]["id"].(string)
 	if err := db.DB.Model(&models.UserTenant{}).Where("user_id = ?", lan.id).Update("permissions", `{}`).Error; err != nil {
@@ -515,7 +556,8 @@ func TestAppChatOrdersMySQL(t *testing.T) {
 	const grants = `{"orders":"rw","crm":"r"}`
 	lan := f.member(t, "Lan", "member", grants)
 	var got string
-	cancel := toolOnce(&got, "draft_order_cancel", gin.H{"order_code": "CQA-TEST", "reason": "đặt nhầm"})
+	// A reason on several lines cannot add lines to the card.
+	cancel := toolOnce(&got, "draft_order_cancel", gin.H{"order_code": "CQA-TEST", "reason": "đặt\n nhầm"})
 
 	// Order rights in the app are not enough: the staff bot must be allowed
 	// to write, and the member must be one of its staff.
@@ -822,6 +864,18 @@ func TestAppChatShipmentMySQL(t *testing.T) {
 	}
 	if out := lan.must(http.MethodPost, stale, nil, http.StatusOK)["action"].(map[string]any); out["status"] != "failed" || row().CustomerCode != "" {
 		t.Errorf("a parcel that changed = %v, now %q's", out, row().CustomerCode)
+	}
+	// The customer moved to another group after the card was shown.
+	moved := prepare()
+	group := db.DB.Model(&models.CRMGroup{}).Where("tenant_id = ? AND zalo_group_id = ?", f.tenant, "zg-huy")
+	if err := group.Update("customer_code", "KHAC").Error; err != nil {
+		t.Fatal(err)
+	}
+	if out := lan.must(http.MethodPost, moved, nil, http.StatusOK)["action"].(map[string]any); out["status"] != "failed" || row().CustomerCode != "" {
+		t.Errorf("a customer that moved = %v, now %q's in %q", out, row().CustomerCode, row().CRMGroupID)
+	}
+	if err := db.DB.Model(&models.CRMGroup{}).Where("tenant_id = ? AND zalo_group_id = ?", f.tenant, "zg-huy").Update("customer_code", "S001_1").Error; err != nil {
+		t.Fatal(err)
 	}
 	if out := lan.must(http.MethodPost, prepare(), nil, http.StatusOK)["action"].(map[string]any); out["status"] != "done" || row().CustomerCode != "S001_1" {
 		t.Errorf("assigned = %v, now %q's", out, row().CustomerCode)

@@ -327,8 +327,9 @@ func prepareAppChatAssistant(ctx context.Context, person workspacePerson, args m
 		return appChatDraft{}, err
 	}
 	card := appChatCard{Subject: in.Name}
+	var mate personalAssistant
 	if strings.TrimSpace(in.Assistant) != "" {
-		mate, err := team.find(in.Assistant)
+		mate, err = team.find(in.Assistant)
 		if err != nil {
 			return appChatDraft{}, err
 		}
@@ -342,6 +343,22 @@ func prepareAppChatAssistant(ctx context.Context, person workspacePerson, args m
 	card.add("instructions", in.Instructions)
 	if in.Tools != nil {
 		card.add("tools", cmp.Or(strings.Join(*in.Tools, ", "), "none"))
+	}
+	// The model sets the cost: the card names the one it will be, also when it
+	// is the company's default.
+	in.Provider, in.Model = strings.ToLower(strings.TrimSpace(in.Provider)), strings.TrimSpace(in.Model)
+	if mate.ID == "" || in.Provider != "" && in.Provider != mate.Provider || in.Model != "" {
+		runs := personalAssistant{Provider: cmp.Or(in.Provider, mate.Provider), Model: in.Model}
+		cfg, err := config.Load()
+		if err != nil {
+			return appChatDraft{}, err
+		}
+		if err := (personalAssistantsAPI{cfg: cfg}).chooseModel(ctx, person, &runs); err != nil {
+			return appChatDraft{}, err
+		}
+		in.Provider, in.Model = runs.Provider, runs.Model
+	} else {
+		in.Provider = "" // the one it has
 	}
 	card.add("model", strings.Trim(in.Provider+" / "+in.Model, " /"))
 	if in.BudgetUSD != nil {

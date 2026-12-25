@@ -198,8 +198,9 @@ func (s Store) Ask(ctx context.Context, owner Owner, q Question) (models.AppChat
 		} else if err := found(owner.scope(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Where("id = ?", q.ChatID).Take(&chat).Error); err != nil {
 			return err
 		}
+		answerID := uuid.NewString()
 		if q.Replaces != "" {
-			if err := cutFrom(tx, owner, chat.ID, q.Replaces); err != nil {
+			if err := cutFrom(tx, owner, chat.ID, q.Replaces, answerID); err != nil {
 				return err
 			}
 		}
@@ -214,7 +215,7 @@ func (s Store) Ask(ctx context.Context, owner Owner, q Question) (models.AppChat
 		}
 		question = models.AppChatMessage{ID: uuid.NewString(), TenantID: owner.TenantID, UserID: owner.UserID, ChatID: chat.ID,
 			Role: RoleUser, Status: Done, Text: text, Page: clip(q.Page, 200), CreatedAt: at, UpdatedAt: at}
-		answer = models.AppChatMessage{ID: uuid.NewString(), TenantID: owner.TenantID, UserID: owner.UserID, ChatID: chat.ID,
+		answer = models.AppChatMessage{ID: answerID, TenantID: owner.TenantID, UserID: owner.UserID, ChatID: chat.ID,
 			Role: RoleAssistant, Status: Running, CreatedAt: at.Add(time.Millisecond), UpdatedAt: at}
 		if err := tx.Create([]*models.AppChatMessage{&question, &answer}).Error; err != nil {
 			return err
@@ -226,9 +227,10 @@ func (s Store) Ask(ctx context.Context, owner Owner, q Question) (models.AppChat
 }
 
 // cutFrom removes a question of the member and what followed it. An action
-// already confirmed stays on the record of what the member did; the others go
-// with their messages.
-func cutFrom(tx *gorm.DB, owner Owner, chatID, messageID string) error {
+// already confirmed happened all the same: it moves to the answer that takes
+// their place, so the member and the model still see it. The others go with
+// their messages.
+func cutFrom(tx *gorm.DB, owner Owner, chatID, messageID, answerID string) error {
 	var from models.AppChatMessage
 	if err := found(owner.scope(tx).Where("id = ? AND chat_id = ? AND role = ?", messageID, chatID, RoleUser).Take(&from).Error); err != nil {
 		return err
@@ -238,6 +240,9 @@ func cutFrom(tx *gorm.DB, owner Owner, chatID, messageID string) error {
 		return err
 	}
 	if err := owner.scope(tx).Where("message_id IN ? AND status IN ?", ids, []string{Pending, Dismissed}).Delete(&models.AppChatAction{}).Error; err != nil {
+		return err
+	}
+	if err := owner.scope(tx.Model(&models.AppChatAction{})).Where("message_id IN ?", ids).UpdateColumn("message_id", answerID).Error; err != nil {
 		return err
 	}
 	return deleteMessages(tx, "id IN ?", ids)

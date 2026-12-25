@@ -130,7 +130,8 @@ func TestAskMySQL(t *testing.T) {
 	if err != nil || len(messages) != 4 || messages[2].ID != edited.ID || messages[3].ID != third.ID {
 		t.Fatalf("messages = %+v, %v", messages, err)
 	}
-	if len(actions) != 1 || actions[0].ID != confirmed.ID {
+	// It stands under the answer that took their place.
+	if len(actions) != 1 || actions[0].ID != confirmed.ID || actions[0].MessageID != third.ID {
 		t.Errorf("actions = %+v", actions)
 	}
 	earlier, _, err := s.History(ctx, lan, chat.ID, edited.CreatedAt)

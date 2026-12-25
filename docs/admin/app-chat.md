@@ -27,19 +27,19 @@ Quyền được kiểm tra lại ở **mỗi** lần gọi công cụ, và mộ
 | Đơn hàng, giao hàng | Xem Đơn hàng và CRM |
 | Vận đơn, tài khoản nhận chuyển khoản | Xem Đơn hàng |
 | Lập, sửa, hủy đơn nháp | Sửa Đơn hàng, Xem CRM, và công ty cho phép bot nội bộ ghi đơn. Ngoài Owner và Admin, người đó phải là nhân viên đã liên kết Zalo |
-| Gán vận đơn cho khách | Sửa Đơn hàng, Xem CRM |
+| Gán vận đơn cho khách | Như dòng trên |
 | Công nợ của một khách | Xem Công việc và CRM; soạn lời nhắc nợ cần Sửa Công việc |
 | Lịch sử mua, gợi ý sản phẩm | Owner hoặc Admin có quyền Xem AI Agents và Đơn hàng |
 | Tài liệu | Xem Kiến thức, trong phạm vi tài liệu người đó được đọc |
 | Việc nội bộ, trí nhớ của trợ lý | Mọi thành viên; giao được cho ai theo **Cấu hình giao việc** |
 | Trợ lý của tôi | Trợ lý cá nhân |
-| Hội thoại, khiếu nại, chất lượng, tác vụ, báo cáo vận hành | Như 14 công cụ của [Kết nối MCP](./mcp.md), nhưng không cần quyền Cài đặt hệ thống |
+| Hội thoại, khiếu nại, chất lượng, tác vụ, báo cáo vận hành | Như ở [Kết nối MCP](./mcp.md), nhưng không cần quyền Cài đặt hệ thống |
 
 Số liệu ERP còn nằm trong phạm vi công ty cho phép bot nội bộ đọc ở **AI Engine**.
 
 ## Việc làm thay đổi dữ liệu
 
-Trợ lý không tự làm. Nó soạn một **thẻ** ghi rõ sẽ làm gì, cho ai; chỉ khi bạn bấm nút trên thẻ thì hệ thống mới làm, đúng nội dung đã hiện. Thẻ hết hạn sau 30 phút và chỉ chạy một lần. Mỗi lần xác nhận được ghi vào **Nhật ký hoạt động**, mục **Chat trong app**.
+Trợ lý không tự làm. Nó soạn một **thẻ** ghi rõ sẽ làm gì, cho ai; chỉ khi bạn bấm nút trên thẻ thì hệ thống mới làm, đúng nội dung đã hiện. Thẻ hết hạn sau 30 phút (thẻ đơn hàng: 10 phút) và chỉ chạy một lần. Mỗi lần xác nhận được ghi vào **Nhật ký hoạt động**, mục **Chat trong app**.
 
 Đơn lập từ đây không gửi tin báo cho khách. Duyệt và hủy duyệt đơn Cloudify vẫn làm qua chat Zalo của nhân viên được cấp quyền.
 

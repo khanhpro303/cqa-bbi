@@ -171,7 +171,11 @@ func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Au
 		text, failed := mcp.CallAppTool(ctx, tenantID, s.person.userID, name, raw)
 		return native.ToolResult{Text: text, IsError: failed}, false, nil
 	}
-	if !s.signed(name) {
+	person, allowed, err := s.live(ctx, name)
+	if err != nil {
+		return native.ToolResult{}, false, err
+	}
+	if !allowed {
 		return appChatResult(gin.H{"error": "tool_not_allowed", "message": "Tài khoản này chưa có quyền dùng công cụ này."}, true), false, nil
 	}
 	args := map[string]json.RawMessage{}
@@ -179,17 +183,17 @@ func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Au
 		return appChatResult(gin.H{"error": "invalid_arguments"}, true), false, nil
 	}
 	if agents.AppChatRuleFor(name).Mode == agents.AppChatConfirm {
-		return s.prepare(ctx, name, args)
+		return s.prepare(ctx, person, name, args)
 	}
 	switch {
 	case name == agents.ToolMyAssistants:
-		body, err := s.assistants(ctx, args)
+		body, err := s.assistants(ctx, person, args)
 		if err != nil {
 			return appChatResult(assistantToolError(tenantID, err), true), false, nil
 		}
 		return appChatResult(body, false), false, nil
 	case isDongNghiepMCPTool(name):
-		body, err := runDongNghiepMCPTool(ctx, s.staff(), name, args)
+		body, err := runDongNghiepMCPTool(ctx, appChatStaff(person), name, args)
 		if err != nil {
 			return appChatResult(gin.H{"error": appChatWorkError(err)}, true), false, nil
 		}
@@ -199,24 +203,37 @@ func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Au
 	return result, false, err
 }
 
-// staff is the member as the internal work functions name them. There is no
-// Zalo channel behind them, so only functions that need none take it.
-func (s *appChatTools) staff() dongNghiepCaller { return appChatStaff(s.person) }
+// live is the member as they are now; false when they may not use the tool
+// any more. A turn takes minutes, and rights can go meanwhile.
+func (s *appChatTools) live(ctx context.Context, name string) (workspacePerson, bool, error) {
+	person := s.person
+	if !s.signed(name) {
+		return person, false, nil
+	}
+	var err error
+	if person.agentTaskGrant, err = agentTaskPerson(ctx, person.tenantID, person.userID); err != nil {
+		return person, false, err
+	}
+	names, err := appChatToolNames(ctx, person, &s.scope)
+	return person, slices.Contains(names, name), err
+}
 
+// appChatStaff is the member as the internal work functions name them. There
+// is no Zalo channel behind them, so only functions that need none take it.
 func appChatStaff(person workspacePerson) dongNghiepCaller {
 	return dongNghiepCaller{scope: dongNghiepScope{channel: models.Channel{TenantID: person.tenantID}}, userID: person.userID}
 }
 
-func (s *appChatTools) assistants(ctx context.Context, args map[string]json.RawMessage) (gin.H, error) {
+func (s *appChatTools) assistants(ctx context.Context, person workspacePerson, args map[string]json.RawMessage) (gin.H, error) {
 	// The assistants are agents of the company: they stop with its switch.
-	if err := agentswitch.Require(db.DB.WithContext(ctx), s.person.tenantID); err != nil {
+	if err := agentswitch.Require(db.DB.WithContext(ctx), person.tenantID); err != nil {
 		return nil, err
 	}
-	return assistantChat{person: s.person, turnID: s.answerID}.show(ctx, args)
+	return assistantChat{person: person, turnID: s.answerID}.show(ctx, args)
 }
 
 // prepare checks what a tool that writes would do and puts it on a card.
-func (s *appChatTools) prepare(ctx context.Context, name string, args map[string]json.RawMessage) (native.ToolResult, bool, error) {
+func (s *appChatTools) prepare(ctx context.Context, person workspacePerson, name string, args map[string]json.RawMessage) (native.ToolResult, bool, error) {
 	key, _ := json.Marshal(args) // sorted by name
 	s.mu.Lock()
 	if s.prepared == nil {
@@ -232,7 +249,7 @@ func (s *appChatTools) prepare(ctx context.Context, name string, args map[string
 		return appChatResult(gin.H{"error": "too_many_actions", "message": "Mỗi câu trả lời chỉ soạn được " +
 			"vài thao tác. Nhờ người dùng xác nhận các thẻ đang có rồi nhắn tiếp."}, true), false, nil
 	}
-	draft, answer, err := prepareAppChatAction(ctx, s.person, &s.scope, name, args)
+	draft, answer, err := prepareAppChatAction(ctx, person, &s.scope, name, args)
 	if err != nil {
 		return appChatResult(appChatRefusalBody(name, err), true), false, nil
 	}
@@ -243,7 +260,7 @@ func (s *appChatTools) prepare(ctx context.Context, name string, args map[string
 	if err != nil {
 		return native.ToolResult{}, false, err
 	}
-	action := models.AppChatAction{TenantID: s.person.tenantID, UserID: s.person.userID, ChatID: s.chatID, MessageID: s.answerID,
+	action := models.AppChatAction{TenantID: person.tenantID, UserID: person.userID, ChatID: s.chatID, MessageID: s.answerID,
 		Tool: name, Arguments: draft.Arguments, Card: card, RefID: draft.RefID, ExpiresAt: draft.ExpiresAt}
 	if err := (appchat.Store{DB: db.DB}).Propose(ctx, &action); err != nil {
 		return native.ToolResult{}, false, err

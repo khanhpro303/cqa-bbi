@@ -64,6 +64,8 @@ func prepareAppChatOrder(ctx context.Context, person workspacePerson, granted *e
 	if !decodeToolArgs(raw, &args) {
 		return appChatDraft{}, appChatRefusal{"invalid_arguments", "Tham số không hợp lệ."}
 	}
+	// A note on several lines could pass for lines of the card.
+	args.Note, args.Reason = strings.Join(strings.Fields(args.Note), " "), strings.Join(strings.Fields(args.Reason), " ")
 	cfg, err := config.Load()
 	if err != nil {
 		return appChatDraft{}, err
