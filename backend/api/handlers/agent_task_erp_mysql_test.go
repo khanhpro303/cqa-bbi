@@ -64,7 +64,7 @@ func newTaskERPFixture(t *testing.T, tools []string) *taskERPFixture {
 	t.Setenv("ENCRYPTION_KEY", stockFixtureSigningKey)
 	t.Setenv("DB_PASSWORD", "fixture")
 	t.Cleanup(func() {
-		for _, m := range []any{&models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.AgentTask{}, &models.ActivityLog{}, &models.UserTenant{},
+		for _, m := range []any{&models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.AgentTaskFileReading{}, &models.AgentTask{}, &models.ActivityLog{}, &models.UserTenant{},
 			&models.CachedProduct{}, &models.CachedCustomer{}, &models.ERPEndpoint{}, &models.ERPAuditLog{}, &models.Channel{}, &models.Job{}} {
 			db.DB.Where("tenant_id = ?", f.tenant).Delete(m)
 		}

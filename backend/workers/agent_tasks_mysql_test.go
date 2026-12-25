@@ -25,7 +25,7 @@ func TestPersonalRunWaitsForTheLastOneMySQL(t *testing.T) {
 	db.RedisClient = client
 	t.Cleanup(func() { db.RedisClient = previous; _ = client.Close() })
 	testDB := chatMemoryScopeTestDB(t)
-	if err := testDB.AutoMigrate(&models.AIAgent{}, &models.AIAgentRevision{}, &models.AgentTask{}, &models.AgentTaskEvent{}, &models.AgentTaskFile{}); err != nil {
+	if err := testDB.AutoMigrate(&models.AIAgent{}, &models.AIAgentRevision{}, &models.AgentTask{}, &models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.AgentTaskFileReading{}); err != nil {
 		t.Fatal(err)
 	}
 	tenant, owner := pkg.NewUUID(), pkg.NewUUID()

@@ -76,7 +76,7 @@ agent này được chia việc con. Không chọn ai thì agent tự làm hết
 | --- | --- | --- |
 | `finish_task`, `ask_assigner`, `check_task`, `wait_for_tasks` | Mọi lượt việc giao | Ẩn khỏi cấu hình agent |
 | `list_teammates`, `delegate_task` | Agent có danh sách giao tiếp | Chỉ giao cho agent trong danh sách và nhận được việc |
-| `read_file` | Mọi lượt việc của [trợ lý riêng](./my-assistants.md#gửi-file-cho-trợ-lý) | Chỉ đọc file của cây việc, và file của việc cũ mà `past_work` cho thấy. Ẩn khỏi cấu hình. Agent công ty không có, kể cả khi lưu tên tool này vào agent |
+| `read_file` | Mọi lượt việc của [trợ lý riêng](./my-assistants.md#gửi-file-cho-trợ-lý) | Chỉ đọc file của cây việc, và file của việc cũ mà `past_work` cho thấy. Ảnh và bản scan do model AI nhìn rồi chép lại, tính vào chi phí của việc. Ẩn khỏi cấu hình. Agent công ty không có, kể cả khi lưu tên tool này vào agent |
 | `past_work` | Mọi lượt việc của [trợ lý riêng](./my-assistants.md#trợ-lý-nhớ-gì) | Chỉ đọc, ẩn khỏi cấu hình. Agent công ty không có, kể cả khi lưu tên tool này vào agent |
 | `create_file` | Tick trong nhóm "Làm việc nhóm" | CSV / Excel / md / txt, tối đa 30 file, 5 MB một file mỗi cây |
 | `find_people` | Tick trong nhóm "Làm việc nhóm" | Tên, email, vai trò của thành viên công ty |

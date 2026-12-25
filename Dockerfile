@@ -59,7 +59,8 @@ ENV CATALOG_IMAGE_MODEL_DIR=/opt/catalog-image-model \
 FROM catalog-encoder-runtime
 WORKDIR /app
 
-# pdftotext reads the PDF files given to personal assistants (package fileread).
+# pdftotext, pdfinfo and pdftoppm read the PDF files given to personal
+# assistants (package fileread).
 RUN apt-get update && \
     apt-get install -y --no-install-recommends poppler-utils && \
     rm -rf /var/lib/apt/lists/*

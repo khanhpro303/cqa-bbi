@@ -187,7 +187,7 @@ export default {
   ag_tool_draft_order_unapprove: 'Unapprove sales order',
   ag_tool_search_knowledge: 'Search documents',
   ag_tool_read_file: 'Read task files',
-  ag_tool_help_read_file: 'A personal assistant reads the files sent with its task and those made in it. Always on, never ticked.',
+  ag_tool_help_read_file: 'A personal assistant reads the files sent with its task and those made in it. An AI model looks at pictures and scans and copies them out. Always on, never ticked.',
   ag_tool_read_agent_playbook: 'Read business guides',
   ag_tool_remember: 'Remember what it is taught',
   ag_tool_recall_memory: 'Recall memories',

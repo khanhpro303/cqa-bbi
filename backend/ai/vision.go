@@ -25,6 +25,18 @@ type VisionProvider interface {
 
 var errNoImages = errors.New("no images to analyze")
 
+// imageAnswerTokens is the output limit of an answer about images: a short
+// description, unless WithLongImageAnswer.
+const imageAnswerTokens = 1024
+
+type longImageAnswerKey struct{}
+
+// WithLongImageAnswer lets answers about images be as long as the provider's
+// own output limit, for a page to be copied out.
+func WithLongImageAnswer(ctx context.Context) context.Context {
+	return context.WithValue(ctx, longImageAnswerKey{}, true)
+}
+
 // AnalyzeImages reads images with the Claude model.
 func (c *ClaudeProvider) AnalyzeImages(ctx context.Context, systemPrompt, text string, images []ImageInput) (AIResponse, error) {
 	if len(images) == 0 {
@@ -42,8 +54,8 @@ func (c *ClaudeProvider) AnalyzeImages(ctx context.Context, systemPrompt, text s
 		}
 		blocks = append(blocks, anthropic.NewTextBlock(text))
 		maxTokens := c.maxTokens
-		if maxTokens > 1024 {
-			maxTokens = 1024
+		if maxTokens > imageAnswerTokens && ctx.Value(longImageAnswerKey{}) != true {
+			maxTokens = imageAnswerTokens
 		}
 		message, err := client.Messages.New(ctx, anthropic.MessageNewParams{
 			Model:     anthropic.Model(c.model),
@@ -64,7 +76,8 @@ func (c *ClaudeProvider) AnalyzeImages(ctx context.Context, systemPrompt, text s
 		if out == "" {
 			return AIResponse{}, fmt.Errorf("claude api returned empty content")
 		}
-		return AIResponse{Content: out, InputTokens: int(message.Usage.InputTokens), OutputTokens: int(message.Usage.OutputTokens), Model: string(message.Model), Provider: "claude"}, nil
+		return AIResponse{Content: out, InputTokens: int(message.Usage.InputTokens), OutputTokens: int(message.Usage.OutputTokens), Model: string(message.Model), Provider: "claude",
+			Truncated: message.StopReason == anthropic.StopReasonMaxTokens}, nil
 	})
 }
 
@@ -129,6 +142,8 @@ func (g *GeminiProvider) AnalyzeImages(ctx context.Context, systemPrompt, text s
 		if out == "" {
 			return AIResponse{}, fmt.Errorf("gemini api returned empty content")
 		}
-		return geminiResponse(out, g.model, result), nil
+		resp := geminiResponse(out, g.model, result)
+		resp.Truncated = result.Candidates[0].FinishReason == genai.FinishReasonMaxTokens
+		return resp, nil
 	})
 }

@@ -16,7 +16,7 @@ import (
 // Without Redis the page still opens and tasks wait in the queue.
 func startAgentTasks(ctx context.Context, cfg *config.Config) (*workers.AgentTaskQueue, error) {
 	store := handlers.AgentTaskStore()
-	box := agenttask.Toolbox{Store: store, Mailer: agenttask.RouteMailer{DB: db.DB}}
+	box := agenttask.Toolbox{Store: store, Mailer: agenttask.RouteMailer{DB: db.DB}, Look: handlers.LookAtPicture(cfg)}
 	handlers.SetAgentTasks(box, nil)
 	if db.DB == nil || cfg.RedisURL == "" {
 		return nil, errors.New("agent tasks need MySQL and Redis")

@@ -14,6 +14,9 @@ type AIResponse struct {
 	Model           string
 	Provider        string // "claude" | "gemini" | "openai" | "openrouter"
 	ReportedCostUSD *float64
+	// Truncated: the model reached its output limit, so Content is only the
+	// beginning. Set for answers about images.
+	Truncated bool
 }
 
 // UsageCostUSD prefers a billed amount supplied by the provider, including zero.

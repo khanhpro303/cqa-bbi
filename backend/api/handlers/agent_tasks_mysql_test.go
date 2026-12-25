@@ -33,7 +33,7 @@ func TestAgentTaskRunThroughERPMCPMySQL(t *testing.T) {
 	cfg := &config.Config{EncryptionKey: stockFixtureSigningKey}
 	ctx := context.Background()
 	t.Cleanup(func() {
-		for _, m := range []any{&models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.AgentTask{}, &models.ActivityLog{}, &models.UserTenant{}} {
+		for _, m := range []any{&models.AgentTaskEvent{}, &models.AgentTaskFile{}, &models.AgentTaskFileReading{}, &models.AgentTask{}, &models.ActivityLog{}, &models.UserTenant{}} {
 			db.DB.Where("tenant_id = ?", tenant).Delete(m)
 		}
 	})
