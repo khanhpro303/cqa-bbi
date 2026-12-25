@@ -1507,6 +1507,27 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			log.Printf("[zalo-turn] dropping collected turn for stale session %s (current %s)", payload.CollectedSessionID, activeSessionID)
 			return nil
 		}
+		// A merged turn of the sender's own session is their verified inbox too,
+		// where Đồng nghiệp serves them. Each bubble already left its files and
+		// tags, so the action gets none here and only reports whether it does.
+		if handleDongNghiep != nil && isWhitelisted && resolvedGroup == nil &&
+			verifiedCollectedZaloOAInbox(payload, *matchedChannel, zaloCreds, activeSessionID) {
+			staffUser, err := exactZaloOAStaffUser(ctx, *matchedChannel, payload.Sender.ID)
+			if err != nil {
+				return fmt.Errorf("verify collected Zalo OA inbox staff: %w", err)
+			}
+			if staffUser != "" {
+				if dongNghiepStaffTurn, err = handleDongNghiep(ctx, ZaloOAInboxTurn{
+					TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID, AccountExternalID: matchedChannel.ExternalID,
+					SenderID: payload.Sender.ID,
+				}); err != nil {
+					return fmt.Errorf("check Zalo OA Đồng nghiệp turn: %w", err)
+				}
+			}
+			if dongNghiepStaffTurn {
+				verifiedInboxStaffUser = staffUser
+			}
+		}
 		videoContextAdded := false
 		appendVideoContext := func() error {
 			if videoContextAdded || !payload.SignatureVerified {
@@ -2143,9 +2164,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			log.Printf("[worker] reply continues a lookup; treating it as IN_SCOPE (bypassing intent classifier)")
 			intent, classified = "IN_SCOPE", "IN_SCOPE"
 			continuation = true
-		} else if dongNghiepStaffTurn {
+		} else if dongNghiepStaffTurn && (!payload.CollectedTurn || agentPlan.Allows(agents.ToolInternalWorkCommit)) {
 			// Staff talking to Đồng nghiệp: the agent reads the message and
-			// decides (assign, report progress, ask) with its tools.
+			// decides (assign, report progress, ask) with its tools. While
+			// another agent of the team holds the chat, a merged turn is
+			// classified and routed like any other.
 			intent, classified = "IN_SCOPE", "IN_SCOPE"
 		} else if botAccountMentioned || staffTurnKind == staffTurnCalled {
 			// The sender explicitly called the bot: answer without asking
