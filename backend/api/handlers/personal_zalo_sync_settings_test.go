@@ -102,7 +102,18 @@ func TestPersonalZaloSyncSettingsScopedAndReadOnlyMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(submit("tenant", "200", "wrong-account", "wrong-account", importSecret), http.StatusConflict, `{"error":"channel_account_mismatch"}`)
-	check(submit("tenant", "100", "paused", "paused", importSecret), http.StatusOK, `{"active":false}`)
+	if err := database.First(&after, "id = ?", channel.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	var paused struct {
+		Active        *bool     `json:"active"`
+		InactiveSince time.Time `json:"inactive_since"`
+	}
+	response := submit("tenant", "100", "paused", "paused", importSecret)
+	if err := json.Unmarshal(response.Body.Bytes(), &paused); err != nil || response.Code != http.StatusOK ||
+		paused.Active == nil || *paused.Active || !paused.InactiveSince.Equal(after.UpdatedAt) || time.Since(paused.InactiveSince).Abs() > time.Minute {
+		t.Fatalf("paused settings: got %d %s, want inactive since %v, err=%v", response.Code, response.Body, after.UpdatedAt, err)
+	}
 	check(submit("tenant", "100", "different-signing-id", "headers", importSecret), http.StatusUnauthorized, `{"error":"request_id_mismatch"}`)
 	check(submit("other-tenant", "100", "wrong-tenant", "wrong-tenant", importSecret), http.StatusUnauthorized, `{"error":"invalid_internal_target"}`)
 	check(submit("tenant", "100", "invalid-signature", "invalid-signature", "wrong-key"), http.StatusUnauthorized, `{"error":"invalid_internal_signature"}`)

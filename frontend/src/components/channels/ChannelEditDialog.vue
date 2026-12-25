@@ -69,6 +69,9 @@
                     </div>
                   </v-col>
                 </v-row>
+                <v-alert v-if="editChannelType === 'personal_zalo_import' && !editForm.is_active" type="warning" variant="tonal" density="compact" class="mt-3">
+                  {{ $t('channel_off_personal_zalo_notice') }}
+                </v-alert>
               </section>
               <template v-if="editChannelType === 'personal_zalo_import'">
                 <section class="settings-section">

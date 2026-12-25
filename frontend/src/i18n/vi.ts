@@ -1138,6 +1138,8 @@ export default {
   reauth_error: 'Lỗi kết nối lại',
   reauth: 'Kết nối lại',
   channel_paused: 'Đã tạm dừng hoạt động kênh chat',
+  channel_paused_personal_zalo: 'Đã tạm dừng kênh. Tin nhắn mới của kênh sẽ không vào hệ thống, kể cả khi bật lại.',
+  channel_off_personal_zalo_notice: 'Tin nhắn mới trong lúc kênh tắt không vào hệ thống, kể cả khi bật lại.',
   channel_activated: 'Đã kích hoạt lại kênh chat',
   channel_inactive_error: 'Kênh chat đang tạm dừng hoạt động. Vui lòng kích hoạt lại để thực hiện.',
 

@@ -9,6 +9,7 @@ Sidecar mỏng cho `chat-quality-agent` để ingest `Zalo cá nhân`.
 - auto reconnect khi listener rớt
 - normalize message thành contract import của CQA
 - flush theo batch có HMAC signing sang `/api/internal/imports/personal-zalo`
+- khi kênh trong CQA đang tắt: tài khoản vẫn đăng nhập. Mỗi phút gateway hỏi CQA kênh tắt từ lúc nào (`inactive_since`) và đánh dấu bỏ qua (`importSkipped`) các tin gửi từ lúc đó, nên chúng không vào CQA kể cả khi bật lại kênh. Tin gửi trước đó vẫn chờ và được import khi kênh bật lại
 - với tin nhắn văn bản hoặc ảnh mới, gọi AI Engine của CQA bằng HMAC rồi gửi phản hồi qua đúng phiên Zalo đang kết nối
 - chatbot chỉ hoạt động khi có `PERSONAL_ZALO_CHATBOT_BASE_URL` và `PERSONAL_ZALO_CHATBOT_SECRET` dài tối thiểu 32 ký tự
 
