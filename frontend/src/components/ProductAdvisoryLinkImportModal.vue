@@ -1,13 +1,12 @@
 <template>
   <v-dialog :model-value="modelValue" max-width="1080" scrollable :persistent="uploading" aria-labelledby="product-link-import-title" @update:model-value="emit('update:modelValue', $event)">
-    <v-card>
-      <v-card-title class="d-flex align-center ga-2">
-        <v-icon icon="mdi-file-import-outline" color="primary" />
-        <h2 id="product-link-import-title" class="text-h6">{{ t('product_advisory_import_title') }}</h2>
+    <v-card class="cqa-dialog">
+      <v-card-title>
+        <v-icon icon="mdi-file-import-outline" aria-hidden="true" />
+        <h2 id="product-link-import-title">{{ t('product_advisory_import_title') }}</h2>
         <v-spacer />
         <v-btn icon="mdi-close" size="small" variant="text" :disabled="uploading" :aria-label="t('cancel')" @click="close" />
       </v-card-title>
-      <v-divider />
 
       <v-card-text>
         <v-alert v-if="firecrawlEnabled === false" type="warning" variant="tonal" density="compact" class="mb-4">
@@ -15,75 +14,58 @@
           <router-link :to="`/${tenantId}/ai-engines?section=firecrawl`">{{ t('nav_ai_engines') }}</router-link>
         </v-alert>
 
-        <v-row>
-          <v-col cols="12" md="5">
-            <v-sheet border rounded="lg" class="pa-4 h-100">
-              <div class="d-flex align-center ga-2 mb-2">
-                <h3 class="text-subtitle-1 font-weight-bold">{{ t('product_advisory_import_template_step') }}</h3>
-              </div>
-              <p class="text-body-2 text-medium-emphasis mb-3">
-                {{ t('product_advisory_import_template_hint') }}
-              </p>
-              <v-alert type="info" variant="tonal" density="compact" class="mb-3">
-                {{ t('product_advisory_import_existing_links_hint') }}
-              </v-alert>
-              <v-btn
-                variant="outlined"
-                color="primary"
-                prepend-icon="mdi-download-outline"
-                :loading="downloading"
-                :disabled="uploading"
-                data-testid="product-import-template"
-                @click="downloadTemplate"
-              >
-                {{ t('product_advisory_import_download_template') }}
-              </v-btn>
-            </v-sheet>
-          </v-col>
-          <v-col cols="12" md="7">
-            <v-sheet border rounded="lg" class="pa-4 h-100">
-              <div class="d-flex align-center ga-2 mb-2">
-                <h3 class="text-subtitle-1 font-weight-bold">{{ t('product_advisory_import_upload_step') }}</h3>
-              </div>
-              <p class="text-body-2 text-medium-emphasis mb-3">{{ t('product_advisory_import_upload_hint') }}</p>
-              <v-file-input
-                v-model="selectedFile"
-                accept=".xlsx,.csv"
-                :label="t('product_advisory_import_choose_file')"
-                show-size
-                clearable
-                variant="outlined"
-                density="comfortable"
-                prepend-icon=""
-                prepend-inner-icon="mdi-paperclip"
-                :disabled="uploading || job?.status === 'running' || firecrawlEnabled === false"
-                :error-messages="fileError"
-                data-testid="product-import-file"
-              />
-              <div class="d-flex justify-end">
-                <v-btn
-                  color="primary"
-                  variant="flat"
-                  prepend-icon="mdi-web-sync"
-                  :loading="uploading"
-                  :disabled="!selectedFile || job?.status === 'running' || firecrawlEnabled === false"
-                  data-testid="product-import-submit"
-                  @click="upload"
-                >
-                  {{ t('product_advisory_import_submit') }}
-                </v-btn>
-              </div>
-            </v-sheet>
-          </v-col>
-        </v-row>
+        <div class="steps">
+          <section class="step">
+            <h3><span aria-hidden="true">1</span>{{ t('product_advisory_import_template_step') }}</h3>
+            <p>{{ t('product_advisory_import_template_hint') }}</p>
+            <p class="step-note"><v-icon icon="mdi-information-outline" size="18" aria-hidden="true" /><span>{{ t('product_advisory_import_existing_links_hint') }}</span></p>
+            <v-btn
+              variant="tonal"
+              color="primary"
+              prepend-icon="mdi-download-outline"
+              :loading="downloading"
+              :disabled="uploading"
+              data-testid="product-import-template"
+              @click="downloadTemplate"
+            >
+              {{ t('product_advisory_import_download_template') }}
+            </v-btn>
+          </section>
+          <section class="step">
+            <h3><span aria-hidden="true">2</span>{{ t('product_advisory_import_upload_step') }}</h3>
+            <p>{{ t('product_advisory_import_upload_hint') }}</p>
+            <KnowledgeFileDrop
+              :model-value="selectedFile ? [selectedFile] : []"
+              :accept="['.xlsx', '.csv']"
+              :max-mb="10"
+              :multiple="false"
+              :disabled="uploading || job?.status === 'running' || firecrawlEnabled === false"
+              data-testid="product-import-file"
+              @update:model-value="chooseFile"
+            />
+            <p v-if="fileError" class="cqa-state is-error" role="alert">{{ fileError }}</p>
+            <v-btn
+              class="step-go"
+              color="primary"
+              variant="flat"
+              prepend-icon="mdi-web-sync"
+              :loading="uploading"
+              :disabled="!selectedFile || job?.status === 'running' || firecrawlEnabled === false"
+              data-testid="product-import-submit"
+              @click="upload"
+            >
+              {{ t('product_advisory_import_submit') }}
+            </v-btn>
+          </section>
+        </div>
 
         <v-alert v-if="errorMessage" type="error" variant="tonal" density="compact" class="mt-4">
           {{ errorMessage }}
         </v-alert>
 
-        <section v-if="job" class="mt-5" aria-live="polite">
+        <section v-if="job" class="progress" aria-live="polite">
           <div class="d-flex flex-wrap align-center ga-2 mb-3">
-            <h3 class="text-subtitle-1 font-weight-bold mr-auto">{{ t('product_advisory_import_progress_step') }}</h3>
+            <h3 class="mr-auto">{{ t('product_advisory_import_progress_step') }}</h3>
             <v-chip :color="job.status === 'running' ? 'primary' : job.status === 'failed' ? 'error' : 'success'" variant="tonal" size="small">
               {{ t(`product_advisory_import_job_${job.status}`) }}
             </v-chip>
@@ -112,15 +94,11 @@
 
           <template v-if="items.length">
             <div class="d-flex flex-column flex-sm-row align-sm-center ga-2 mb-3">
-              <v-btn-toggle v-model="filter" mandatory density="compact" color="primary" variant="outlined">
-                <v-btn value="all" size="small">{{ t('product_advisory_import_filter_all') }}</v-btn>
-                <v-btn value="success" size="small">{{ t('product_advisory_import_filter_success') }}</v-btn>
-                <v-btn value="issues" size="small">{{ t('product_advisory_import_filter_issues') }}</v-btn>
-              </v-btn-toggle>
+              <ViewModeToggle v-model="filter" :label="t('product_advisory_import_status')" :options="filterOptions" />
               <v-spacer />
               <span class="text-caption text-medium-emphasis">{{ job.file_name }}</span>
             </div>
-            <div class="import-results-table">
+            <div class="cqa-panel import-results-table">
               <v-table density="compact" hover>
                 <thead>
                   <tr>
@@ -162,8 +140,6 @@
           </template>
         </section>
       </v-card-text>
-
-      <v-divider />
       <v-card-actions>
         <v-spacer />
         <v-btn variant="text" :disabled="uploading" @click="close">{{ t('product_advisory_import_close') }}</v-btn>
@@ -176,6 +152,8 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
+import KnowledgeFileDrop from './KnowledgeFileDrop.vue'
+import ViewModeToggle from './ViewModeToggle.vue'
 import type { ProductAdvisoryImportItem, ProductAdvisoryImportJob, ProductAdvisoryImportResponse } from './productAdvisoryImport'
 
 const props = defineProps<{
@@ -199,6 +177,11 @@ const errorMessage = ref('')
 const uploading = ref(false)
 const downloading = ref(false)
 const filter = ref<'all' | 'success' | 'issues'>('all')
+const filterOptions = computed(() => [
+  { value: 'all' as const, label: t('product_advisory_import_filter_all') },
+  { value: 'success' as const, label: t('product_advisory_import_filter_success') },
+  { value: 'issues' as const, label: t('product_advisory_import_filter_issues') },
+])
 const resultPage = ref(1)
 const perPage = 25
 
@@ -227,6 +210,11 @@ function reset() {
   downloading.value = false
   filter.value = 'all'
   resultPage.value = 1
+}
+
+function chooseFile(files: File[]) {
+  selectedFile.value = files[0] ?? null
+  fileError.value = ''
 }
 
 function close() {
@@ -310,6 +298,19 @@ async function upload() {
 </script>
 
 <style scoped>
+h2 { margin: 0; font-size: 1.0625rem; font-weight: 650; }
+h3 { margin: 0; font-size: .9375rem; font-weight: 650; }
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 16px; }
+.step { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 18px; border: 1px solid var(--cqa-line); border-radius: var(--cqa-radius-inner); }
+.step h3 { display: flex; align-items: center; gap: 10px; }
+.step h3 > span { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 9px; background: rgba(var(--v-theme-primary), .1); color: rgb(var(--v-theme-primary)); font-size: .8125rem; }
+.step p { margin: 0; color: var(--cqa-muted); }
+.step p.is-error { color: rgb(var(--v-theme-error)); }
+.step-note { display: flex; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--cqa-tint); font-size: .8125rem; }
+.step-note .v-icon { margin-top: 1px; }
+.step > .v-btn { align-self: flex-start; margin-top: auto; }
+.step > .step-go { align-self: flex-end; }
+.progress { margin-top: 24px; }
 .import-results-table { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .import-results-table table { min-width: 780px; }
 .import-link { max-width: 320px; overflow-wrap: anywhere; }

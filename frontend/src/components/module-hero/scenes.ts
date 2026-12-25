@@ -817,8 +817,42 @@ const knowledge: Scene = k => {
     y += 0.17
   }
   const owl = k.put(k.critter('#9a7a5e', 'owl', '#fdeed6'), 1.95, y, 0.12, -0.35, 1)
+  // A sheet thrown up from the page stops over the book, lies down in it and is one of its pages.
+  const over = at(group(), 0, 0.98, 0.1)
+  book.add(over)
+  const sheets = Array.from({ length: 5 }, (_, i) => {
+    const sheet = group(k.box('#ffffff', 0.44, 0.56, 0.02, 0.008, { glow: [0.12, 0.35] }), at(k.box('#4f9d74', 0.2, 0.05, 0.012, 0.004), -0.06, 0.18, 0.01))
+    for (let line = 0; line < 3; line++) sheet.add(at(k.box('#c9b894', 0.32 - (line % 2) * 0.08, 0.026, 0.012, 0.004), 0, 0.06 - line * 0.1, 0.01))
+    sheet.visible = false
+    book.add(sheet)
+    return { sheet, side: i % 2 ? -1 : 1, caught: -9 }
+  })
+  const bits = Array.from({ length: 12 }, (_, i) => {
+    const bit = i % 2 ? k.star('#ffcf4d', 0.08) : k.heart('#ff8f8a', 0.06)
+    bit.visible = false
+    book.add(bit)
+    return { bit, a: (i / 12) * TAU, i }
+  })
+  let now = 0, reaching = -9, caught = -9, burst = -9, next = 0
+  k.goal = {
+    spot: over,
+    size: 0.56,
+    reach: () => { reaching = now },
+    land: () => {
+      caught = now
+      reaching = -9
+      sheets[next++ % sheets.length]!.caught = now
+      if (now - burst > 0.6) burst = now
+      owl.poke()
+    },
+    rest: () => {
+      reaching = caught = burst = -9
+      for (const one of sheets) one.caught = -9
+    },
+  }
   const letters = Array.from({ length: 6 }, (_, i) => ({ glyph: k.put(i % 2 ? k.star('#ffcf4d', 0.09) : k.box(['#7ad0e0', '#f58f7c', '#a6d98a'][i / 2]!, 0.13, 0.13, 0.13, 0.03, { glow: [0.15, 0.7] }), 0.35 + (i - 2.5) * 0.24, 0.75, -0.4), i }))
   return t => {
+    now = t
     for (const { page, i } of pages) page.rotation.z = 0.12 + ease(loop(t, 5, i / 2) * 2.2) * (Math.PI - 0.24)
     for (const { glyph, i } of letters) {
       const p = loop(t, 5, i / 6)
@@ -833,6 +867,30 @@ const knowledge: Scene = k => {
     owl.head.rotation.y = wave(t, 0.6) * 0.7
     owl.armL.rotation.z = -Math.max(0, wave(t, 0.6, 1) - 0.7) * 3
     owl.armR.rotation.z = Math.max(0, wave(t, 0.6, 1) - 0.7) * 3
+
+    for (const { sheet, side, caught: from } of sheets) {
+      const since = t - from, down = ease((since - 0.3) / 0.7)
+      sheet.visible = since >= 0 && since < 1.5
+      if (!sheet.visible) continue
+      // Over the page first, then into it.
+      sheet.position.set(side * 0.5 * down, over.position.y + (0.26 - over.position.y) * down - ease((since - 1.05) / 0.4) * 0.12, over.position.z * (1 - down))
+      sheet.rotation.set(-HALF * down, 0, side * 0.09 * down)
+    }
+    for (const { bit, a, i } of bits) {
+      const p = (t - burst) / 1.1
+      bit.visible = p > 0 && p < 1
+      if (!bit.visible) continue
+      const far = (0.45 + (i % 3) * 0.2) * (1 - (1 - p) ** 3)
+      bit.position.set(Math.cos(a) * far * 1.5, over.position.y + Math.sin(a) * far - p * p * 0.3, 0.3)
+      bit.rotation.z = a + p * 3
+      bit.scale.setScalar(Math.sin(p * Math.PI) + 0.001)
+    }
+    // The reader looks up while it comes, and the owl claps once it is there.
+    const since = t - caught, up = Math.max(t - reaching < 3 ? ease((t - reaching) / 0.25) : 0, 1 - ease((since - 0.5) / 0.5))
+    reader.head.rotation.x -= 0.4 * up
+    const clap = since < 1.4 ? Math.sin(clamp(since / 1.4) * Math.PI) * (1.1 + wave(t, 16) * 0.7) : 0
+    owl.armL.rotation.z -= clap
+    owl.armR.rotation.z += clap
   }
 }
 

@@ -1,20 +1,24 @@
 <template>
-  <v-card variant="outlined" class="knowledge-playground mb-5" data-guide="knowledge-try">
-    <v-tabs v-model="mode" color="primary" density="compact" class="playground-tabs" :aria-label="t('kb_playground_label')">
-      <v-tab id="kb-chat-tab" value="chat" aria-controls="kb-chat-panel" prepend-icon="mdi-chat-outline">
+  <v-card class="cqa-floating knowledge-playground" data-guide="knowledge-try">
+    <v-tabs v-model="mode" color="primary" density="comfortable" grow class="playground-tabs" :aria-label="t('kb_playground_label')">
+      <v-tab id="kb-chat-tab" value="chat" class="text-none" aria-controls="kb-chat-panel" prepend-icon="mdi-chat-outline">
         {{ t('kb_chat_tab') }}
       </v-tab>
-      <v-tab id="kb-search-tab" value="search" aria-controls="kb-search-panel" prepend-icon="mdi-magnify">
+      <v-tab id="kb-search-tab" value="search" class="text-none" aria-controls="kb-search-panel" prepend-icon="mdi-magnify">
         {{ t('kb_search_tab') }}
       </v-tab>
     </v-tabs>
 
-    <section v-show="mode === 'chat'" id="kb-chat-panel" role="tabpanel" aria-labelledby="kb-chat-tab">
+    <section v-show="mode === 'chat'" id="kb-chat-panel" class="playground-panel" role="tabpanel" aria-labelledby="kb-chat-tab">
       <div class="playground-header">
-        <div>
+        <div class="playground-title">
           <h2>{{ t('kb_chat_title') }}</h2>
-          <p>{{ t('kb_chat_description') }}</p>
+          <v-btn
+            class="text-none" size="small" variant="text" prepend-icon="mdi-plus" :disabled="!messages.length && !question && !chatError"
+            @click="startNewChat"
+          >{{ t('kb_chat_reset') }}</v-btn>
         </div>
+        <p>{{ t('kb_chat_description') }}</p>
         <div class="playground-controls">
           <ChannelSelect
             v-if="previewChannelItems.length"
@@ -26,31 +30,19 @@
             @update:model-value="selectPreviewChannel"
           />
           <v-select v-model="chatAgent" :items="chatAgents" :label="t('kb_as_label')" density="compact" hide-details class="agent-select" />
-          <v-btn
-            variant="text" prepend-icon="mdi-plus" :disabled="!messages.length && !question && !chatError"
-            @click="startNewChat"
-          >{{ t('kb_chat_reset') }}</v-btn>
         </div>
+        <p v-if="previewChannelsLoading" role="status">{{ t('kb_chat_channels_loading') }}</p>
+        <v-alert v-else-if="previewChannelsFailed" type="warning" variant="tonal" density="compact" role="status">
+          {{ t('kb_chat_channels_fallback') }}
+        </v-alert>
       </div>
 
-      <p v-if="previewChannelsLoading" class="text-caption text-medium-emphasis mx-4 mb-3" role="status">
-        {{ t('kb_chat_channels_loading') }}
-      </p>
-      <v-alert v-else-if="previewChannelsFailed" type="warning" variant="tonal" density="compact" class="mx-4 mb-3" role="status">
-        {{ t('kb_chat_channels_fallback') }}
-      </v-alert>
       <div ref="transcript" class="transcript" :tabindex="messages.length ? 0 : undefined" :aria-label="t('kb_chat_transcript')" @scroll="trackChatScroll">
         <div v-if="!messages.length" class="chat-empty">
-          <v-icon icon="mdi-message-processing-outline" size="22" aria-hidden="true" />
+          <span class="chat-face" aria-hidden="true"><v-icon icon="mdi-robot-happy-outline" size="28" /></span>
           <p>{{ t('kb_chat_starter') }}</p>
-          <div class="d-flex justify-center flex-wrap ga-2">
-            <v-btn variant="outlined" size="small" rounded="pill" @click="useExample('kb_chat_example_warranty')">
-              {{ t('kb_chat_example_warranty') }}
-            </v-btn>
-            <v-btn variant="outlined" size="small" rounded="pill" @click="useExample('kb_chat_example_returns')">
-              {{ t('kb_chat_example_returns') }}
-            </v-btn>
-          </div>
+          <button type="button" @click="useExample('kb_chat_example_warranty')">{{ t('kb_chat_example_warranty') }}<v-icon icon="mdi-arrow-top-left" size="16" aria-hidden="true" /></button>
+          <button type="button" @click="useExample('kb_chat_example_returns')">{{ t('kb_chat_example_returns') }}<v-icon icon="mdi-arrow-top-left" size="16" aria-hidden="true" /></button>
         </div>
         <div class="chat-log" role="log" :aria-label="t('kb_chat_transcript')">
           <div v-for="(message, index) in messages" :key="index" class="message" :class="{ 'message-user': message.role === 'user' }">
@@ -58,42 +50,40 @@
             <div class="message-text">{{ message.text }}</div>
             <figure v-for="image in message.images" :key="image.id" class="message-image">
               <KnowledgeImagePreview :base="base" :image="image" :alt="image.caption ? '' : t('kb_images_chat_alt')" @load="followChatImage" />
-              <figcaption v-if="image.caption" class="text-caption text-medium-emphasis">{{ image.caption }}</figcaption>
+              <figcaption v-if="image.caption">{{ image.caption }}</figcaption>
             </figure>
           </div>
           <div v-if="chatRequest" class="message">
             <span class="message-label">{{ t('kb_chat_bot') }}</span>
-            <div class="message-text d-flex align-center ga-2">
-              <v-progress-circular indeterminate size="15" width="2" color="primary" aria-hidden="true" />
+            <div class="message-text message-waiting">
+              <span class="typing" aria-hidden="true"><i /><i /><i /></span>
               {{ t('kb_chat_waiting') }}
             </div>
           </div>
         </div>
       </div>
-      <v-alert v-if="chatError" type="error" variant="tonal" density="compact" class="mx-4 mt-3" role="alert">
+      <v-alert v-if="chatError" type="error" variant="tonal" density="compact" class="ma-3 mb-0" role="alert">
         {{ t(chatError) }}
       </v-alert>
       <form class="playground-form" @submit.prevent="sendQuestion">
         <v-text-field
-          ref="chatInput" v-model="question" :label="t('kb_chat_input')" density="compact" hide-details
+          ref="chatInput" v-model="question" :placeholder="t('kb_chat_input')" :aria-label="t('kb_chat_input')" density="compact" hide-details single-line
           maxlength="2000" :readonly="!!chatRequest"
         />
-        <v-btn type="submit" color="primary" variant="flat" prepend-icon="mdi-send-outline" :disabled="!question.trim() || !!chatRequest || previewChannelsLoading">
-          {{ t('kb_chat_send') }}
-        </v-btn>
+        <v-btn type="submit" color="primary" variant="flat" icon="mdi-send" size="40" rounded="lg" :title="t('kb_chat_send')" :aria-label="t('kb_chat_send')"
+          :disabled="!question.trim() || !!chatRequest || previewChannelsLoading" />
       </form>
     </section>
 
-    <section v-show="mode === 'search'" id="kb-search-panel" role="tabpanel" aria-labelledby="kb-search-tab">
+    <section v-show="mode === 'search'" id="kb-search-panel" class="playground-panel" role="tabpanel" aria-labelledby="kb-search-tab">
       <div class="playground-header">
-        <div>
-          <h2>{{ t('kb_search_title') }}</h2>
-          <p>{{ t('kb_search_description') }}</p>
+        <h2>{{ t('kb_search_title') }}</h2>
+        <p>{{ t('kb_search_description') }}</p>
+        <div class="playground-controls">
+          <v-select v-model="searchAgent" :items="agents" :label="t('kb_as_label')" density="compact" hide-details class="agent-select" />
         </div>
-        <v-select v-model="searchAgent" :items="agents" :label="t('kb_as_label')" density="compact" hide-details class="agent-select" />
-      </div>
-      <div v-if="knownTags.length" class="playground-form pb-0">
         <v-select
+          v-if="knownTags.length"
           v-model="searchTags"
           :items="knownTags"
           :label="t('kb_search_tags')"
@@ -108,11 +98,10 @@
           data-testid="kb-search-tags"
         />
       </div>
-      <form class="playground-form search-form" @submit.prevent="runSearch">
-        <v-text-field v-model="searchQuery" :label="t('kb_search_input')" density="compact" hide-details maxlength="2000" />
-        <v-btn type="submit" color="primary" variant="flat" prepend-icon="mdi-magnify" :disabled="!searchQuery.trim() || !!searchRequest">
-          {{ t('kb_search_button') }}
-        </v-btn>
+      <form class="playground-form" @submit.prevent="runSearch">
+        <v-text-field v-model="searchQuery" :placeholder="t('kb_search_input')" :aria-label="t('kb_search_input')" density="compact" hide-details single-line maxlength="2000" />
+        <v-btn type="submit" color="primary" variant="flat" icon="mdi-magnify" size="40" rounded="lg" :title="t('kb_search_button')" :aria-label="t('kb_search_button')"
+          :disabled="!searchQuery.trim() || !!searchRequest" />
       </form>
       <div v-if="searchRequest || hits || searchError" class="search-results">
         <p v-if="searchRequest" role="status" class="search-state">{{ t('kb_search_waiting') }}</p>
@@ -129,7 +118,7 @@
                   <v-icon icon="mdi-image-outline" size="14" aria-hidden="true" />
                   {{ t('kb_images_count', { count: imageCounts[hit.document_id] }) }}
                 </span>
-                <span>{{ t('kb_score') }} {{ hit.score.toFixed(3) }}</span>
+                <span class="hit-score">{{ t('kb_score') }} {{ hit.score.toFixed(3) }}</span>
                 <v-icon icon="mdi-chevron-down" size="18" class="hit-chevron" aria-hidden="true" />
               </div>
               <div class="hit-excerpt hit-preview" aria-hidden="true">{{ hit.content }}</div>
@@ -346,126 +335,78 @@ async function runSearch() {
 </script>
 
 <style scoped>
-.knowledge-playground {
-  border-color: rgba(var(--v-border-color), var(--v-border-opacity));
-}
-.playground-tabs {
-  padding-inline: 0.5rem;
-  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-}
-.playground-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.85rem 1.5rem;
-  padding: 1rem;
-}
-.playground-header h2 {
-  font-size: 1rem;
-  font-weight: 650;
-}
-.playground-header p, .chat-empty p {
-  opacity: 0.8;
-  font-size: 0.875rem;
-}
-.playground-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-.agent-select {
-  flex: 0 0 12.5rem;
-  min-width: 12.5rem;
-}
+/* The parent may give the card a height: the panel fills it and its middle scrolls. */
+.knowledge-playground { display: flex; flex-direction: column; margin-bottom: 0; container: playground / inline-size; }
+.playground-tabs { flex: none; border-bottom: 1px solid var(--cqa-line); }
+.playground-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.playground-header { display: grid; flex: none; gap: 4px; padding: 14px 16px; }
+.playground-header h2 { margin: 0; font-size: 1rem; font-weight: 650; line-height: 1.4; }
+.playground-header p { margin: 0; color: var(--cqa-muted); font-size: .8125rem; line-height: 1.5; }
+.playground-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.playground-title .v-btn { flex: none; margin-inline-end: -8px; }
+.playground-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 12px; }
+.playground-controls + * { margin-top: 10px; }
+.playground-header :deep(.v-field) { border-radius: 10px; font-size: .875rem; }
+.agent-select { min-width: 0; }
+.agent-select :deep(.v-field__input) { flex-wrap: nowrap; }
+.agent-select :deep(.v-select__selection-text) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .transcript {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  min-height: 10rem;
-  max-height: min(24rem, 50vh);
-  overflow-y: auto;
-  margin-inline: 1rem;
-  padding: 1rem;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 0.65rem;
-  background: rgba(var(--v-theme-on-surface), 0.035);
+  display: flex; flex: 1 1 auto; flex-direction: column; min-height: 220px; max-height: min(28rem, 55vh); overflow-y: auto; padding: 16px;
+  border-block: 1px solid var(--cqa-line); background: var(--cqa-tint);
 }
-.chat-empty {
-  margin: auto;
-  text-align: center;
+.transcript:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
+.chat-empty { display: grid; justify-items: center; gap: 8px; width: min(100%, 320px); margin: auto; text-align: center; }
+.chat-empty p { margin: 2px 0 6px; color: var(--cqa-muted); font-size: .875rem; }
+.chat-face { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 18px; background: rgba(var(--v-theme-primary), .1); color: rgb(var(--v-theme-primary)); }
+.chat-empty button {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 42px; padding: 8px 14px; cursor: pointer;
+  border: 1px solid var(--cqa-line); border-radius: var(--cqa-radius-inner); background: rgb(var(--v-theme-surface)); color: inherit; font: inherit; font-size: .875rem; text-align: start;
+  transition: border-color .15s ease, transform .15s ease;
 }
-.transcript:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
-.chat-log { display: flex; flex-direction: column; gap: 1rem; }
+.chat-empty button .v-icon { color: var(--cqa-muted); }
+.chat-empty button:hover { border-color: rgba(var(--v-theme-primary), .5); transform: translateY(-1px); }
+.chat-empty button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
+.chat-log { display: flex; flex-direction: column; gap: 14px; }
 .chat-log:empty { display: none; }
-.chat-empty p { margin: 0.35rem 0 0.75rem; }
-.chat-empty .v-btn { text-transform: none; letter-spacing: normal; }
-.message {
-  align-self: flex-start;
-  max-width: min(48rem, 88%);
-}
+.message { align-self: flex-start; max-width: min(44rem, 88%); animation: message-in .28s cubic-bezier(.2, .8, .2, 1); }
 .message-user { align-self: flex-end; }
-.message-label {
-  display: block;
-  margin: 0 0.35rem 0.25rem;
-  font-size: 0.75rem;
-  font-weight: 600;
-}
+@keyframes message-in { from { opacity: 0; transform: translateY(8px); } }
+.message-label { display: block; margin: 0 6px 3px; color: var(--cqa-muted); font-size: .75rem; font-weight: 600; }
 .message-user .message-label { text-align: end; }
 .message-text {
-  padding: 0.65rem 0.85rem;
-  border-radius: 0.75rem;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  background: rgb(var(--v-theme-surface));
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.6;
+  padding: 9px 13px; border: 1px solid var(--cqa-line); border-radius: 4px 16px 16px 16px; background: rgb(var(--v-theme-surface));
+  font-size: .9375rem; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
 }
-.message-user .message-text { background: rgba(var(--v-theme-primary), 0.09); }
-.message-image { margin: 0.5rem 0 0; overflow-wrap: anywhere; }
-.message-image figcaption { margin-top: 0.25rem; }
-.playground-form {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 1rem;
-}
-.search-form { padding-top: 0; }
-.search-results {
-  display: grid;
-  gap: 0.5rem;
-  padding: 0 1rem 1rem;
-}
-.search-state { font-size: 0.875rem; }
-.search-hit {
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 0.5rem;
-}
-.search-hit summary {
-  padding: 0.65rem 0.85rem;
-  cursor: pointer;
-  list-style: none;
-}
+.message-user .message-text { border-color: transparent; border-radius: 16px 4px 16px 16px; background: rgba(var(--v-theme-primary), .12); }
+.message-waiting { display: flex; align-items: center; gap: 10px; color: var(--cqa-muted); }
+.typing { display: inline-flex; gap: 4px; }
+.typing i { width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--v-theme-primary)); animation: typing 1.2s ease-in-out infinite; }
+.typing i:nth-child(2) { animation-delay: .15s; }
+.typing i:nth-child(3) { animation-delay: .3s; }
+@keyframes typing { 0%, 60%, 100% { opacity: .35; transform: none; } 30% { opacity: 1; transform: translateY(-3px); } }
+.message-image { margin: 8px 0 0; overflow-wrap: anywhere; }
+.message-image figcaption { margin-top: 4px; color: var(--cqa-muted); font-size: .75rem; }
+
+.playground-form { display: flex; flex: none; align-items: center; gap: 8px; padding: 12px; }
+.playground-form :deep(.v-field) { border-radius: 12px; }
+.playground-header + .playground-form { padding: 0 16px 14px; }
+
+.search-results { display: grid; align-content: start; gap: 8px; min-height: 0; padding: 14px 16px 16px; overflow-y: auto; border-top: 1px solid var(--cqa-line); background: var(--cqa-tint); }
+.search-state { margin: 0; color: var(--cqa-muted); font-size: .8125rem; }
+.search-hit { border: 1px solid var(--cqa-line); border-radius: var(--cqa-radius-inner); background: rgb(var(--v-theme-surface)); }
+.search-hit summary { padding: 11px 14px; border-radius: inherit; cursor: pointer; list-style: none; }
 .search-hit summary::-webkit-details-marker { display: none; }
 .search-hit summary:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
-.hit-heading {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  font-size: 0.875rem;
-}
-.hit-heading strong { flex: 1; overflow-wrap: anywhere; }
-.hit-heading span { color: rgba(var(--v-theme-on-surface), 0.75); white-space: nowrap; font-size: 0.75rem; }
-.hit-image-count { display: inline-flex; align-items: center; gap: 0.2rem; }
+.hit-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; font-size: .875rem; }
+.hit-heading strong { flex: 1 1 140px; font-weight: 650; overflow-wrap: anywhere; }
+.hit-heading span { color: var(--cqa-muted); font-size: .75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hit-image-count { display: inline-flex; align-items: center; gap: 3px; }
+.hit-chevron { transition: transform .2s ease; }
 .search-hit[open] .hit-chevron { transform: rotate(180deg); }
-.hit-excerpt { margin-top: 0.25rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.875rem; line-height: 1.55; }
-.hit-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.hit-excerpt { margin-top: 4px; font-size: .875rem; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.hit-preview { display: -webkit-box; overflow: hidden; color: var(--cqa-muted); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .search-hit[open] .hit-preview { display: none; }
-.hit-full { margin: 0; padding: 0 0.85rem 0.75rem; }
-@media (max-width: 600px) {
-  .playground-controls { width: 100%; }
-  .playground-controls .agent-select { flex: 1; min-width: 0; }
-  .playground-controls .v-btn { padding-inline: 0.55rem; }
-}
+.hit-full { margin: 0; padding: 0 14px 12px; }
+@media (prefers-reduced-motion: reduce) { .message, .typing i { animation: none; } .hit-chevron, .chat-empty button { transition: none; } }
 </style>
