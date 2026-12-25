@@ -1,0 +1,579 @@
+<!--
+  The messages of one conversation, drawn the way the app they came from draws
+  them: `platform` picks the skin. The colors of a skin (`--thread-*`, `--bubble-*`)
+  come from the card around it, so its header can wear them too; what differs in
+  shape is in the `.is-messenger` and `.is-zalo` rules below.
+-->
+<template>
+  <div class="chat-thread" :class="`is-${platform}`">
+    <div
+      ref="scroller"
+      class="messages-thread"
+      role="region"
+      :aria-label="t('nav_messages')"
+      :aria-busy="loading"
+      tabindex="0"
+    >
+      <div v-if="loading" class="chat-ghosts" role="status">
+        <span v-for="n in 6" :key="n" class="chat-ghost" aria-hidden="true" />
+        <span class="d-sr-only">{{ t('loading') }}</span>
+      </div>
+      <div v-else-if="!rows.length" class="cqa-empty chat-empty" role="status">
+        <v-icon size="36" aria-hidden="true">mdi-message-text-outline</v-icon>
+        <span>{{ t('msg_empty_conversation') }}</span>
+      </div>
+      <div v-else ref="list" class="chat-rows">
+        <template v-for="{ msg, body, divider, groupStart, groupEnd, outgoing, system, clock, late } in rows" :key="msg.id">
+          <div v-if="divider" class="messages-thread-date"><span>{{ divider }}</span></div>
+          <div
+            class="message-row"
+            :data-message-id="msg.id"
+            :aria-current="msg.id === activeWorkId ? 'true' : undefined"
+            :tabindex="msg.id === activeWorkId ? 0 : undefined"
+            :class="{
+              'message-row--outgoing': outgoing,
+              'message-row--system': system,
+              'message-row--start': groupStart,
+              'message-row--end': groupEnd,
+              'message-row--bare': body.bare,
+              'message-row--late': late > 0,
+              'message-row--linked': workIds.has(msg.id),
+              'message-row--work-focused': msg.id === activeWorkId,
+            }"
+            :style="late > 0 ? { '--late': late } : undefined"
+          >
+            <div v-if="!system && (!outgoing || msg.sender_avatar_url)" class="message-avatar" aria-hidden="true">
+              <IdentityAvatar v-if="platform === 'zalo' ? groupStart : groupEnd" :name="msg.sender_name" :src="msg.sender_avatar_url" :size="platform === 'zalo' ? 34 : 28" />
+            </div>
+            <div class="message-stack">
+              <div v-if="groupStart && msg.sender_name" class="message-sender">{{ msg.sender_name }}</div>
+
+              <div v-if="body.reminder" class="message-bubble message-card is-reminder">
+                <div class="message-card__kind"><v-icon size="14" aria-hidden="true">mdi-calendar-clock</v-icon>{{ t('msg_reminder') }}</div>
+                <img v-if="body.reminder.imageUrl && !failedImages.has(body.reminder.imageUrl)" :src="body.reminder.imageUrl" alt="" class="message-card__image" @error="failedImages.add(body.reminder.imageUrl)">
+                <div class="message-card__title">{{ body.reminder.description || body.reminder.title }}</div>
+              </div>
+
+              <div v-else-if="body.link" class="message-bubble message-card is-link">
+                <div class="message-card__kind"><v-icon size="14" aria-hidden="true">mdi-link-variant</v-icon>{{ t('msg_external_link') }}</div>
+                <img v-if="body.link.imageUrl && !failedImages.has(body.link.imageUrl)" :src="body.link.imageUrl" alt="" class="message-card__image" @error="failedImages.add(body.link.imageUrl)">
+                <div v-if="body.link.title" class="message-card__title">{{ body.link.title }}</div>
+                <div v-if="body.link.description" class="message-card__text">{{ body.link.description }}</div>
+                <div v-if="body.link.source" class="message-card__text">{{ t('msg_link_source', { source: body.link.source }) }}</div>
+                <a :href="body.link.href" target="_blank" rel="noopener noreferrer" class="message-card__link">{{ body.link.href }}</a>
+              </div>
+
+              <div v-else-if="body.image" class="message-bubble message-card is-image">
+                <button
+                  v-if="!failedImages.has(body.image.imageUrl)"
+                  type="button"
+                  class="message-image-button"
+                  :aria-label="t('cc_view_image')"
+                  @click="openImage(body.image.imageUrl, $event)"
+                >
+                  <img :src="body.image.imageUrl" alt="" class="message-attachment-image" @error="failedImages.add(body.image.imageUrl)">
+                </button>
+                <div v-if="body.image.title" class="message-card__title">{{ body.image.title }}</div>
+                <a :href="body.image.imageUrl" target="_blank" rel="noopener noreferrer" class="message-card__link" :title="body.image.imageUrl">{{ t('msg_open_original') }}</a>
+              </div>
+
+              <div v-else class="message-bubble">
+                <MessageText v-if="body.text" class="message-text" :text="body.text" :mentions="msg.mentions" />
+                <div v-if="body.note" class="message-note">{{ t(body.note) }}</div>
+                <div v-if="body.files.length" class="message-files" :class="{ 'is-album': body.bare && body.files.length > 1 }">
+                  <template v-for="({ file, image, url }, i) in body.files" :key="i">
+                    <template v-if="image">
+                      <button
+                        v-if="images[url] && images[url] !== 'loading' && !failedImages.has(images[url])"
+                        type="button"
+                        class="message-image-button"
+                        :aria-label="file.name || t('cc_view_image')"
+                        @click="openImage(images[url]!, $event)"
+                      >
+                        <img :src="images[url]" alt="" class="message-attachment-image" @error="failedImages.add(images[url]!)">
+                      </button>
+                      <v-progress-circular v-else-if="images[url] === 'loading'" indeterminate size="24" width="2" class="ma-2" />
+                      <v-chip v-else size="x-small" variant="tonal">
+                        <v-icon start size="16" aria-hidden="true">mdi-image-off-outline</v-icon>
+                        {{ file.name || t('msg_image_note') }}
+                      </v-chip>
+                    </template>
+                    <ChatAttachmentLink v-else :file-name="file.name || file.type || 'File'" :local-path="file.local_path" :external-url="file.url" />
+                  </template>
+                </div>
+              </div>
+
+              <div v-if="clock || workIds.has(msg.id)" class="message-meta">
+                <v-icon
+                  v-if="workIds.has(msg.id)" icon="mdi-link-variant" size="14"
+                  :aria-label="t('msg_work_source')" :title="t('msg_work_source')" role="img"
+                />
+                <time v-if="clock" :datetime="msg.sent_at" :title="exactTime(msg.sent_at, locale)">{{ clock }}</time>
+              </div>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <JumpToLatest v-if="!loading && rows.length" :scroller="scroller" />
+    <p class="chat-readonly">
+      <v-icon size="16" aria-hidden="true">mdi-eye-outline</v-icon>
+      <span>{{ app ? t('msg_readonly_in', { app }) : t('msg_readonly') }}</span>
+    </p>
+
+    <v-dialog
+      :model-value="Boolean(lightboxSrc)"
+      :aria-label="t('cc_view_image')"
+      max-width="min(92vw, 1100px)"
+      @update:model-value="!$event && (lightboxSrc = '')"
+      @after-leave="restoreLightboxFocus"
+    >
+      <div class="messages-lightbox">
+        <v-btn icon="mdi-close" variant="flat" size="small" :aria-label="t('msg_close_image')" :title="t('msg_close_image')" @click="lightboxSrc = ''" />
+        <img v-if="lightboxSrc" :src="lightboxSrc" :alt="t('cm_attachment')">
+      </div>
+    </v-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import type { Message } from '../../stores/conversations'
+import {
+  archivedMediaCaption,
+  parseImageMessagePayload,
+  parseReminderPayload,
+  parseStructuredMessageText,
+  parseThirdPartyLinkMessagePayload,
+  type ImageMessageView,
+  type ReminderMessageView,
+  type ThirdPartyLinkMessageView,
+} from '../../utils/message-render'
+import IdentityAvatar from '../channels/IdentityAvatar.vue'
+import MessageText from '../channels/MessageText.vue'
+import ChatAttachmentLink from '../ChatAttachmentLink.vue'
+import JumpToLatest from './JumpToLatest.vue'
+import { exactTime } from './messageTime'
+import { isImageFile, messageFiles, messageFileUrl, type MessageFile } from './messageFiles'
+
+const props = defineProps<{
+  messages: readonly Message[]
+  platform: 'messenger' | 'zalo' | 'default'
+  loading: boolean
+  /** Picture address → what to show for it: an address the browser may read, or 'loading'. */
+  images: Readonly<Record<string, string>>
+  /** The messages a piece of work came from, and the one being read. */
+  workIds: ReadonlySet<string>
+  activeWorkId?: string
+}>()
+
+const { t, locale } = useI18n()
+const app = computed(() => ({ messenger: 'Messenger', zalo: 'Zalo', default: '' })[props.platform])
+
+interface MessageBody {
+  reminder?: ReminderMessageView
+  link?: ThirdPartyLinkMessageView
+  image?: ImageMessageView
+  text: string
+  /** Text key that stands for a message without words. */
+  note: string
+  files: { file: MessageFile; image: boolean; url: string }[]
+  /** Only pictures: shown without a bubble, as the apps do. */
+  bare: boolean
+}
+
+function bodyOf(msg: Message): MessageBody {
+  const content = msg.content || ''
+  const caption = archivedMediaCaption(msg.content, msg.content_type, msg.attachments)
+  const text = caption ?? (parseStructuredMessageText(content) || content)
+  const files = messageFiles(msg.attachments).map(file => ({ file, image: isImageFile(file), url: messageFileUrl(file) }))
+  const body: MessageBody = { text, note: '', files, bare: false }
+  if (caption === undefined) {
+    const reminder = parseReminderPayload(content)
+    if (reminder) return { ...body, reminder }
+    const link = parseThirdPartyLinkMessagePayload(content)
+    if (link) return { ...body, link }
+    const image = parseImageMessagePayload(content)
+    if (image) return { ...body, image }
+  }
+  const pictures = files.some(file => file.image)
+  if (msg.content_type === 'sticker' && !pictures) body.note = 'msg_sticker_note'
+  else if (!msg.content && msg.content_type === 'attachment' && !files.length) body.note = 'msg_file_note'
+  body.bare = !text && !body.note && pictures && files.every(file => file.image)
+  return body
+}
+
+const BURST = 10 * 60 * 1000
+const PAUSE = 60 * 60 * 1000
+/** How many of the newest messages come in one after the other. */
+const LATE = 10
+
+const rows = computed(() => {
+  const dayFormat = new Intl.DateTimeFormat(locale.value, { dateStyle: 'long' })
+  const clockFormat = new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  const { messages } = props
+  let previousDate: Date | undefined
+  const built = messages.map((msg, index) => {
+    const date = new Date(msg.sent_at)
+    const validTime = Number.isFinite(date.getTime())
+    const newDay = validTime && date.toDateString() !== previousDate?.toDateString()
+    const gap = Math.abs(date.getTime() - (previousDate?.getTime() ?? NaN))
+    const previous = messages[index - 1]
+    const system = msg.sender_type === 'system'
+    const grouped = previous && !system && !newDay &&
+      msg.sender_type === previous.sender_type && msg.sender_name === previous.sender_name &&
+      msg.sender_avatar_url === previous.sender_avatar_url && gap < BURST
+    previousDate = date
+    const clock = validTime ? clockFormat.format(date) : ''
+    return {
+      msg,
+      body: bodyOf(msg),
+      outgoing: msg.sender_type === 'agent',
+      system,
+      groupStart: !grouped,
+      divider: newDay ? `${clock}, ${dayFormat.format(date)}` : gap >= PAUSE ? clock : '',
+      clock,
+      late: Math.max(0, LATE - messages.length + index + 1),
+    }
+  })
+  return built.map((row, index) => ({ ...row, groupEnd: built[index + 1]?.groupStart ?? true }))
+})
+
+// ---------- Pictures ----------
+const failedImages = ref(new Set<string>())
+watch(() => props.messages, () => failedImages.value.clear())
+
+const lightboxSrc = ref('')
+let lightboxTrigger: HTMLElement | null = null
+
+function openImage(source: string, event: MouseEvent) {
+  lightboxTrigger = event.currentTarget as HTMLElement
+  lightboxSrc.value = source
+}
+
+function restoreLightboxFocus() {
+  lightboxTrigger?.focus({ preventScroll: true })
+  lightboxTrigger = null
+}
+
+// ---------- Scrolling ----------
+const scroller = ref<HTMLElement | null>(null)
+const list = ref<HTMLElement | null>(null)
+
+watch([scroller, list], ([container, content], _, onCleanup) => {
+  if (!container || !content) return
+
+  let pinnedToLatest = true
+  let lastPinnedTop: number | undefined
+  let lastViewportHeight = 0
+  let lastContentHeight = 0
+  function trackScroll() {
+    if (!container?.clientHeight) return
+    const resized = container.clientHeight !== lastViewportHeight || container.scrollHeight !== lastContentHeight
+    // The browser can adjust scrollTop for its anchor before the resize observer runs.
+    if (pinnedToLatest && (resized || container.scrollTop === lastPinnedTop)) return
+    pinnedToLatest = container.scrollHeight - container.clientHeight - container.scrollTop <= 8
+  }
+  function keepLatestVisible() {
+    if (!container?.clientHeight) return
+    lastViewportHeight = container.clientHeight
+    lastContentHeight = container.scrollHeight
+    if (!pinnedToLatest || props.activeWorkId) return
+    container.scrollTop = container.scrollHeight
+    lastPinnedTop = container.scrollTop
+  }
+
+  keepLatestVisible()
+  const observer = new ResizeObserver(keepLatestVisible)
+  observer.observe(container)
+  observer.observe(content)
+  container.addEventListener('scroll', trackScroll, { passive: true })
+  onCleanup(() => {
+    observer.disconnect()
+    container.removeEventListener('scroll', trackScroll)
+  })
+}, { flush: 'post' })
+
+/** Brings the message being read to the middle; false when it is not on screen yet. */
+function showWorkMessage(smooth: boolean): boolean {
+  const container = scroller.value
+  const row = list.value?.querySelector<HTMLElement>('.message-row--work-focused')
+  if (!container || !row) return false
+  const rowBounds = row.getBoundingClientRect()
+  const centerOffset = Math.max(0, (container.clientHeight - rowBounds.height) / 2)
+  container.scrollTo({
+    top: container.scrollTop + rowBounds.top - container.getBoundingClientRect().top - centerOffset,
+    behavior: smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant',
+  })
+  return true
+}
+
+defineExpose({ showWorkMessage })
+</script>
+
+<style scoped>
+.chat-thread {
+  --face: 28px;
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-block-size: 0;
+  min-inline-size: 0;
+  container: chat-thread / inline-size;
+  background: var(--thread-bg);
+  color: var(--thread-text);
+}
+.messages-thread {
+  flex: 1 1 0;
+  min-block-size: 0;
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+  padding: 16px clamp(10px, 3cqi, 28px) 18px;
+  scrollbar-gutter: stable;
+}
+.messages-thread:focus-visible,
+.message-image-button:focus-visible {
+  outline: 2px solid var(--thread-accent);
+  outline-offset: -2px;
+}
+/* On a large screen the round button of the in-app chat floats over this corner:
+   what we sent stands clear of it. */
+@media (min-width: 840px) { .messages-thread { padding-inline-end: 52px; } }
+/* A short conversation stands at the bottom, where the newest message always is. */
+.chat-rows { min-block-size: 100%; align-content: end; }
+.chat-empty { min-block-size: 100%; justify-content: center; color: var(--thread-muted); }
+
+.messages-thread-date {
+  display: flex;
+  justify-content: center;
+  margin-block: 18px 10px;
+  color: var(--thread-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.messages-thread-date:first-child { margin-block-start: 0; }
+.messages-thread-date span { padding: 3px 12px; border-radius: 999px; background: var(--thread-divider, transparent); }
+
+/* ---------- One message ---------- */
+.message-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-block-start: 2px;
+}
+.message-row--start { margin-block-start: 12px; }
+.message-row--outgoing { justify-content: flex-end; }
+.message-row--system { justify-content: center; text-align: center; }
+.message-avatar { flex: 0 0 var(--face); }
+.message-row--outgoing .message-avatar { order: 1; }
+.message-stack {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-inline-size: 0;
+  /* Leaves room for the avatar and, beside the bubble, for the time. */
+  max-inline-size: min(36rem, 100% - var(--face) - 56px);
+  overflow-wrap: anywhere;
+}
+.message-row--outgoing .message-stack { align-items: flex-end; }
+.message-row--system .message-stack { align-items: center; max-inline-size: 86%; }
+
+.message-sender,
+.message-meta {
+  color: var(--thread-muted);
+  font-size: 0.6875rem;
+  line-height: 1.4;
+}
+.message-sender { margin-inline: 12px; font-weight: 600; }
+.message-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.message-meta .v-icon { color: var(--thread-accent); }
+/* Inside a burst the time waits beside its bubble for the pointer, as in the apps.
+   Without a pointer, or for whoever reads with the keyboard, it is simply there. */
+.message-row:not(.message-row--end, .message-row--linked, .message-row--system) .message-meta {
+  position: absolute;
+  inset-block-end: 6px;
+  inset-inline-start: 100%;
+  margin: 0 0 0 8px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.message-row--outgoing:not(.message-row--end, .message-row--linked) .message-meta {
+  inset-inline: auto 100%;
+  margin: 0 8px 0 0;
+}
+.message-row:hover .message-meta,
+.messages-thread:focus-visible .message-meta { opacity: 1 !important; }
+@media (hover: none) { .message-meta { opacity: 1 !important; } }
+
+.message-bubble {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--bubble-border);
+  border-radius: var(--bubble-radius);
+  background: var(--bubble-in);
+}
+.message-row--outgoing .message-bubble { background: var(--bubble-out); color: var(--bubble-out-text); }
+.message-row--system .message-bubble {
+  padding-block: 4px;
+  border-color: transparent;
+  background: none;
+  color: var(--thread-muted);
+}
+.message-row--system .message-text { font-size: 0.8125rem; }
+.message-row--bare .message-bubble { padding: 0; border: 0; background: none; color: inherit; }
+/* Bubbles of one burst are joined on the side they stand on. */
+.message-row:not(.message-row--outgoing, .message-row--system, .message-row--start) .message-bubble { border-start-start-radius: var(--bubble-join); }
+.message-row:not(.message-row--outgoing, .message-row--system, .message-row--end) .message-bubble { border-end-start-radius: var(--bubble-join); }
+.message-row--outgoing:not(.message-row--start) .message-bubble { border-start-end-radius: var(--bubble-join); }
+.message-row--outgoing:not(.message-row--end) .message-bubble { border-end-end-radius: var(--bubble-join); }
+
+.message-text { white-space: pre-wrap; font-size: 0.9063rem; line-height: 1.42; }
+.message-note { font-size: 0.8125rem; font-style: italic; opacity: 0.8; }
+
+/* ---------- Pictures and files ---------- */
+.message-files { display: grid; justify-items: start; gap: 6px; }
+.message-text + .message-files { margin-block-start: 8px; }
+.message-files.is-album { grid-template-columns: repeat(2, minmax(0, 150px)); gap: 4px; }
+.message-files.is-album .message-image-button { inline-size: 100%; }
+.message-files.is-album .message-attachment-image { inline-size: 100%; aspect-ratio: 1; object-fit: cover; }
+.message-image-button {
+  display: block;
+  max-inline-size: 100%;
+  overflow: hidden;
+  border-radius: calc(var(--bubble-radius) - 4px);
+  cursor: zoom-in;
+}
+.message-attachment-image {
+  display: block;
+  max-inline-size: min(100%, 280px);
+  max-block-size: 300px;
+  object-fit: contain;
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.message-image-button:hover .message-attachment-image { transform: scale(1.03); }
+/* A file is a small card, not a chip. */
+.message-files :deep(.v-chip) {
+  max-inline-size: 100%;
+  height: auto;
+  min-height: 40px;
+  padding: 7px 14px 7px 10px;
+  border-radius: 10px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: normal;
+}
+.message-files :deep(.v-chip .v-icon) { margin-inline: 0 8px; font-size: 20px; }
+.message-files :deep(.v-chip__content) { min-inline-size: 0; overflow-wrap: anywhere; text-align: start; }
+
+/* ---------- Cards inside a bubble: a reminder, a link, a picture with a title ---------- */
+.message-card { inline-size: 280px; }
+.message-card__kind {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-block-end: 6px;
+  color: var(--thread-accent);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+.is-reminder .message-card__kind { color: color-mix(in srgb, rgb(var(--v-theme-warning)) 55%, var(--thread-text)); }
+.message-card__image { display: block; inline-size: 100%; max-block-size: 220px; margin-block-end: 8px; border-radius: 8px; object-fit: cover; }
+.message-card__title { white-space: pre-wrap; font-size: 0.875rem; font-weight: 600; line-height: 1.4; }
+.message-card__text { margin-block-start: 3px; white-space: pre-wrap; font-size: 0.8125rem; line-height: 1.4; opacity: 0.8; }
+.message-card__link { display: block; margin-block-start: 6px; color: var(--thread-accent); font-size: 0.75rem; overflow-wrap: anywhere; }
+.message-card.is-image .message-image-button + * { margin-block-start: 8px; }
+/* The accent is made for a pale bubble: on a deep one the bubble's own color reads better. */
+.is-messenger .message-row--outgoing :is(.message-card__kind, .message-card__link) { color: inherit; }
+
+/* ---------- Messenger ---------- */
+.is-messenger .message-sender { font-weight: 500; }
+
+/* ---------- Zalo: the avatar stands at the first message of a burst, and one box holds the name, the words and the time ---------- */
+.is-zalo { --face: 34px; }
+.is-zalo .message-row { align-items: flex-start; }
+.is-zalo .message-row--start { margin-block-start: 14px; }
+.is-zalo .message-row:not(.message-row--start) { margin-block-start: 4px; }
+.is-zalo .message-row:not(.message-row--system, .message-row--bare) .message-stack {
+  gap: 3px;
+  align-items: flex-start;
+  padding: 8px 12px;
+  border: 1px solid var(--bubble-border);
+  border-radius: var(--bubble-radius);
+  background: var(--bubble-in);
+  box-shadow: 0 1px 1px rgba(8, 28, 54, 0.05);
+}
+.is-zalo .message-row--outgoing:not(.message-row--bare) .message-stack { background: var(--bubble-out); color: var(--bubble-out-text); }
+.is-zalo .message-row:not(.message-row--system) .message-bubble { padding: 0; border: 0; border-radius: 0; background: none; }
+.is-zalo .message-row:not(.message-row--system) .message-sender { margin: 0; font-size: 0.75rem; font-weight: 500; }
+.is-zalo .message-row--end:not(.message-row--system) .message-meta,
+.is-zalo .message-row--linked:not(.message-row--system) .message-meta { margin: 2px 0 0; }
+.is-zalo .messages-thread-date span,
+.is-zalo .message-row--system .message-bubble { padding: 3px 12px; border-radius: 999px; background: var(--thread-divider); color: var(--thread-divider-text); }
+
+/* ---------- The message a piece of work came from ---------- */
+.message-row--work-focused:focus-visible { outline: none; }
+.message-row--work-focused .message-bubble,
+.is-zalo .message-row--work-focused:not(.message-row--bare) .message-stack { outline: 2px solid var(--thread-accent); outline-offset: 2px; }
+.is-zalo .message-row--work-focused:not(.message-row--bare) .message-bubble { outline: none; }
+
+/* ---------- Where the box to write would be ---------- */
+.chat-readonly {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 16px;
+  border-block-start: 1px solid var(--cqa-line);
+  background: rgb(var(--v-theme-surface));
+  color: var(--cqa-muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+/* ---------- Waiting for the messages ---------- */
+.chat-ghosts { display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; min-block-size: 100%; }
+.chat-ghost {
+  inline-size: 46%;
+  block-size: 38px;
+  border: 1px solid var(--bubble-border);
+  border-radius: var(--bubble-radius);
+  background: var(--bubble-in);
+}
+.chat-ghost:nth-child(2) { inline-size: 58%; block-size: 56px; }
+.chat-ghost:nth-child(3n) { align-self: flex-end; inline-size: 38%; background: var(--bubble-out); opacity: 0.55; }
+.chat-ghost:nth-child(5) { inline-size: 32%; }
+
+/* ---------- Picture on the whole screen ---------- */
+.messages-lightbox { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; padding: 8px; }
+.messages-lightbox img { align-self: center; max-inline-size: 100%; max-block-size: 80dvh; border-radius: 12px; object-fit: contain; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .message-row--late > * {
+    animation: bubble-in 0.36s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+    animation-delay: calc(var(--late) * 26ms);
+  }
+  .message-row--late > .message-stack { transform-origin: 0 100%; }
+  .message-row--late.message-row--outgoing > .message-stack { transform-origin: 100% 100%; }
+  .chat-ghost { animation: ghost 1.1s ease-in-out infinite alternate; }
+  .chat-ghost:nth-child(even) { animation-delay: 0.25s; }
+}
+@keyframes bubble-in { from { opacity: 0; transform: scale(0.92); } }
+@keyframes ghost { to { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) {
+  .message-meta, .message-attachment-image { transition: none !important; }
+}
+</style>
