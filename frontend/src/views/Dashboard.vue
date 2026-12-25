@@ -690,6 +690,11 @@ function goToConversation(convId: string, tab?: string) {
 .home-days > .v-text-field { width: 150px; }
 .home-days :deep(.v-field) { border-radius: 10px; font-size: 0.875rem; --v-field-padding-start: 12px; --v-field-padding-end: 8px; }
 .home-days :deep(input::-webkit-calendar-picker-indicator) { opacity: 0.65; cursor: pointer; }
+/* iOS zooms into a field with smaller text, and writes its dates longer ("28 thg 11, 2026"). */
+@media (pointer: coarse) {
+  .home-days > .v-text-field { width: 160px; }
+  .home-days :deep(.v-field) { font-size: 1rem; --v-field-padding-end: 4px; }
+}
 
 /* ---------- Recent activity ---------- */
 .home-activity.v-card { --chart-accent: rgb(var(--v-theme-primary)); --chart-tint: rgba(var(--v-theme-primary), 0.1); }
@@ -787,11 +792,6 @@ button.activity-row:focus-visible { outline: 2px solid rgb(var(--v-theme-primary
   .home-range { padding: 14px; }
   .home-days { width: 100%; }
   .home-days > .v-text-field { width: 0; flex: 1; }
-}
-/* iOS zooms into a field with smaller text, and writes its dates longer ("28 thg 11, 2026"). */
-@media (pointer: coarse) {
-  .home-days > .v-text-field { width: 160px; }
-  .home-days :deep(.v-field) { font-size: 1rem; --v-field-padding-end: 4px; }
 }
 @container home (max-width: 320px) {
   .home-days { flex-wrap: wrap; }
