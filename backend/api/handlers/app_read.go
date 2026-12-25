@@ -54,29 +54,19 @@ type appReadModule struct {
 	// title is the name of the page in the app; answers says what the module
 	// holds. The agent chooses by them.
 	title, answers string
-	// needs are the permissions of that page, "permission:action". The person
-	// needs all of them; "a:r|b:r" takes either.
+	// needs are the permissions of that page (agents.HasGrants).
 	needs []string
 	// params are the arguments it takes besides module.
 	params []string
 	// statuses are the values of its status argument.
 	statuses []string
-	// servedBy names the tool that reads the same page in more detail. A turn
-	// that has it is not offered the module: one question, one tool.
+	// servedBy names the tool that answers all of it already. A turn that has
+	// it is not offered the module.
 	servedBy string
-	run      func(ctx context.Context, in appReadInput) (gin.H, error)
-}
-
-func (m appReadModule) allowed(may func(permission, action string) bool) bool {
-	for _, need := range m.needs {
-		if !slices.ContainsFunc(strings.Split(need, "|"), func(one string) bool {
-			permission, action, _ := strings.Cut(one, ":")
-			return may(permission, action)
-		}) {
-			return false
-		}
-	}
-	return true
+	// background: the module works its answer out in the background, one at a
+	// time, so it takes none of appReadSlots while it waits.
+	background bool
+	run        func(ctx context.Context, in appReadInput) (gin.H, error)
 }
 
 // appReadPerson is the member a turn reads the app for.
@@ -118,12 +108,13 @@ func appReadTurn(tenantID, agentType string, p *engine.GroupPermissionContext) b
 		return false
 	}
 	// The test console and the in-app chat have no Zalo chat: their user is
-	// the one signed in. On Zalo the message must be proven to come from the
-	// staff member's account, as internal work asks (dongNghiepMCPScope).
+	// the one signed in. On Zalo the message is proven to come from the staff
+	// member's account: the personal gateway signs its requests, and the OA
+	// worker names the staff record only of an authenticated message.
 	if p.ChannelID == "" {
 		return p.DryRun || appChatGrant(p)
 	}
-	return !p.DryRun && p.PersonalZalo != p.VerifiedZaloOAInbox
+	return !p.DryRun && (p.PersonalZalo || (p.StaffID != "" && p.WebDealerPromotionOAStaffID == p.StaffID))
 }
 
 // appReadPersonOf is who the turn reads for, as things are now: the Zalo
@@ -149,10 +140,23 @@ func appReadPersonOf(ctx context.Context, tenantID, agentType string, p *engine.
 }
 
 // appReadModulesFor are the modules a person may read in this turn.
-func appReadModulesFor(person appReadPerson, p *engine.GroupPermissionContext) []appReadModule {
+func appReadModulesFor(ctx context.Context, person appReadPerson, p *engine.GroupPermissionContext) []appReadModule {
+	served := func(tool string) bool {
+		switch {
+		case tool == "" || p.DryRun:
+			return false
+		case p.AppChatTurnID != "":
+			return p.ToolAllowed(tool) || mcp.IsAppTool(tool)
+		}
+		// On Zalo internal work also asks which agent answers.
+		if !p.ToolAllowed(tool) {
+			return false
+		}
+		_, ok := dongNghiepMCPScope(ctx, person.tenantID, p.AgentType, p)
+		return ok
+	}
 	return slices.DeleteFunc(appReadModules(), func(m appReadModule) bool {
-		served := m.servedBy != "" && !p.DryRun && (p.ToolAllowed(m.servedBy) || (p.AppChatTurnID != "" && mcp.IsAppTool(m.servedBy)))
-		return !m.allowed(person.may) || served
+		return !agents.HasGrants(m.needs, person.may) || served(m.servedBy)
 	})
 }
 
@@ -162,12 +166,16 @@ func appReadMCPTool(modules []appReadModule) erpMCPTool {
 	for _, m := range modules {
 		keys = append(keys, m.key)
 		fmt.Fprintf(&index, "\n- %s: %s. %s.", m.key, m.title, m.answers)
+		if len(m.statuses) > 0 {
+			index.WriteString(" status: " + strings.Join(m.statuses, ", ") + ".")
+		}
 	}
 	text := func(description string) gin.H { return gin.H{"type": "string", "description": description} }
 	return erpMCPTool{
 		Name: agents.ToolAppRead,
 		Description: "Đọc số liệu và danh sách của các trang trong app cho nhân viên đang chat, đúng phần họ được xem. Chỉ đọc, không sửa hay gửi gì. " +
-			"Dùng khi họ hỏi số lượng, tình hình, thống kê, so với mục tiêu của app; tra một đơn, công nợ, tồn kho hay một khách cụ thể thì dùng công cụ riêng của việc đó. " +
+			"Dùng khi họ hỏi số lượng, tình hình, thống kê theo kỳ, kể cả khi có công cụ khác cũng đếm được. " +
+			"Tra một đơn, công nợ, tồn kho hay một khách cụ thể thì dùng công cụ riêng của việc đó. " +
 			"Nêu số kèm đơn vị và khoảng thời gian trong kết quả, không tự cộng các mục khác loại. Các module:" + index.String(),
 		InputSchema: gin.H{
 			"type": "object",
@@ -199,7 +207,7 @@ func visibleAppReadMCPTools(ctx context.Context, tenantID, agentType string, tur
 		}
 		return nil
 	}
-	modules := appReadModulesFor(person, turn.permissions)
+	modules := appReadModulesFor(ctx, person, turn.permissions)
 	if len(modules) == 0 {
 		return nil
 	}
@@ -236,17 +244,19 @@ func runAppRead(ctx context.Context, tenantID, agentType string, p *engine.Group
 	if err != nil {
 		return nil, err
 	}
-	module, in, err := parseAppRead(person, p, args)
+	module, in, err := parseAppRead(person, appReadModulesFor(ctx, person, p), args)
 	if err != nil {
 		return nil, err
 	}
-	select {
-	case appReadSlots <- struct{}{}:
-		defer func() { <-appReadSlots }()
-	case <-time.After(3 * time.Second):
-		return nil, refuseAppRead("busy", "App đang bận trả lời các câu hỏi khác. Vui lòng thử lại sau ít phút.")
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	if !module.background {
+		select {
+		case appReadSlots <- struct{}{}:
+			defer func() { <-appReadSlots }()
+		case <-time.After(3 * time.Second):
+			return nil, refuseAppRead("busy", "App đang bận trả lời các câu hỏi khác. Vui lòng thử lại sau ít phút.")
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	out, err := module.run(ctx, in)
 	if err != nil {
@@ -264,7 +274,7 @@ func runAppRead(ctx context.Context, tenantID, agentType string, p *engine.Group
 // parseAppRead reads the call's arguments. One the module does not take is an
 // error that names the ones it does, so an answer never ignores a filter the
 // person asked for.
-func parseAppRead(person appReadPerson, p *engine.GroupPermissionContext, raw map[string]json.RawMessage) (appReadModule, appReadInput, error) {
+func parseAppRead(person appReadPerson, modules []appReadModule, raw map[string]json.RawMessage) (appReadModule, appReadInput, error) {
 	in := appReadInput{appReadPerson: person, args: map[string]string{}, limit: appReadLimit, now: time.Now()}
 	for name, value := range raw {
 		var text string
@@ -275,12 +285,14 @@ func parseAppRead(person appReadPerson, p *engine.GroupPermissionContext, raw ma
 			}
 			text = number.String()
 		}
+		if name == "search" { // a reference is shown as #KN12, and stored as KN12
+			text = strings.TrimPrefix(strings.TrimSpace(text), "#")
+		}
 		// A model may send an optional argument it does not use as "".
 		if text = strings.TrimSpace(text); text != "" {
 			in.args[name] = text
 		}
 	}
-	modules, all := appReadModulesFor(person, p), appReadModules()
 	key := in.args["module"]
 	delete(in.args, "module")
 	i := slices.IndexFunc(modules, func(m appReadModule) bool { return m.key == key })
@@ -289,7 +301,7 @@ func parseAppRead(person appReadPerson, p *engine.GroupPermissionContext, raw ma
 		for _, m := range modules {
 			keys = append(keys, m.key)
 		}
-		if len(keys) == 0 || slices.ContainsFunc(all, func(m appReadModule) bool { return m.key == key && !m.allowed(person.may) }) {
+		if len(keys) == 0 || slices.ContainsFunc(appReadModules(), func(m appReadModule) bool { return m.key == key && !agents.HasGrants(m.needs, person.may) }) {
 			return appReadModule{}, in, errAppReadDenied
 		}
 		return appReadModule{}, in, refuseAppRead("unknown_module", "module phải là một trong: %s.", strings.Join(keys, ", "))
@@ -474,7 +486,7 @@ func (in appReadInput) matching(query *gorm.DB, columns ...string) *gorm.DB {
 	if search == "" {
 		return query
 	}
-	like := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(search) + "%"
+	like := "%" + escapeLike(search) + "%"
 	conditions, args := make([]string, 0, len(columns)), make([]any, 0, len(columns))
 	for _, column := range columns {
 		conditions, args = append(conditions, column+" LIKE ? ESCAPE '!'"), append(args, like)
@@ -516,7 +528,13 @@ func (in appReadInput) channel(ctx context.Context, channelType string) (*appRea
 	if len(found) == 1 {
 		return &found[0], nil
 	}
+	// Fanpages are named on the page itself; the other channels only where the
+	// person may open Kênh chat.
+	mayName := channelType != "" || in.may("channels", "r")
 	if len(found) > 1 {
+		if !mayName {
+			return nil, refuseAppRead("ambiguous_channel", "Có nhiều kênh khớp. Hãy hỏi người dùng tên đầy đủ của kênh.")
+		}
 		names = names[:0]
 		for _, channel := range found {
 			names = append(names, channel.Name+" ("+channel.ID+")")
@@ -525,6 +543,9 @@ func (in appReadInput) channel(ctx context.Context, channelType string) (*appRea
 	}
 	if len(names) == 0 {
 		return nil, refuseAppRead("no_channel", "Công ty chưa kết nối kênh nào thuộc loại này.")
+	}
+	if !mayName {
+		return nil, refuseAppRead("unknown_channel", "Không có kênh tên này.")
 	}
 	return nil, refuseAppRead("unknown_channel", "Không có kênh tên này. Các kênh: %s.", engine.UntrustedText(strings.Join(names[:min(20, len(names))], "; ")))
 }

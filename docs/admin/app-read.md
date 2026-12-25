@@ -7,7 +7,7 @@ Dùng được ở hai nơi, không cần bật hay cài đặt thêm:
 - **Chat riêng với bot trên Zalo**, khi Zalo của nhân viên đã liên kết với tài khoản app.
 - **[Chat trong app](./app-chat.md)**.
 
-Khách hàng, nhóm Zalo và nhân viên chưa liên kết tài khoản không dùng được.
+Khách hàng, nhóm Zalo và nhân viên chưa liên kết tài khoản không dùng được. Nhân viên khai báo từ trước mà chưa gắn với kênh nào cũng chưa dùng được, xoá dòng cũ rồi khai báo lại đúng kênh Zalo là có.
 
 ## Bot đọc được gì
 
@@ -15,21 +15,21 @@ Mỗi phần cần đúng quyền của trang tương ứng, kiểm tra lại �
 
 | Phần | Trả lời được | Cần quyền xem |
 | --- | --- | --- |
-| Tổng quan | Hội thoại trong kỳ theo loại kênh, kênh và tác vụ đang bật, số lỗi chất lượng | Tin nhắn |
+| Trang chủ | Hội thoại trong kỳ theo loại kênh, kênh và tác vụ đang bật, số vi phạm QC | Hội thoại |
 | Chất lượng CSKH | Hội thoại tiềm năng cao, vừa, thấp, đã chuyển đổi, nhu cầu, sản phẩm được hỏi, phản hồi, tốc độ trả lời, đang chờ và quá hạn | Chất lượng CSKH |
 | Khiếu nại | Theo trạng thái, mức độ, loại, quá hạn, mở và xử lý trong kỳ | Khiếu nại |
 | Việc nội bộ | Việc người hỏi được xem: đang mở, quá hạn, theo người nhận | Mọi thành viên |
-| Đánh giá chất lượng (QC) | Số lỗi theo mức độ, quy tắc, kênh | Tác vụ AI và Tin nhắn |
+| Vi phạm QC (Tác vụ AI) | Số vi phạm theo mức độ, quy tắc, kênh | Công việc và Hội thoại |
 | Báo cáo vận hành | Tổng số của báo cáo ngày đã lập | Báo cáo vận hành |
 | Kênh chat | Kênh bật, tắt, lần đồng bộ cuối | Kênh chat |
-| Tác vụ AI | Tác vụ bật, tắt, lần chạy cuối, số lần lỗi | Tác vụ AI |
+| Tác vụ AI | Tác vụ bật, tắt, lần chạy cuối, số lần lỗi. Lần chạy của tác vụ công nợ cần thêm quyền CRM | Công việc |
 | CRM | Số khách theo trạng thái, khách mới, nhóm khách hàng, nhóm nội bộ | CRM |
 | Chiến dịch | Theo trạng thái, tin đã gửi, lỗi, sắp gửi | CRM |
 | Nhiệm vụ bán hàng | Theo trạng thái, đang đàm phán, đã chốt, cần quản lý | Nhiệm vụ bán hàng |
 | Theo dõi đơn hàng | Đơn đã gửi khách, khách đã xác nhận, chờ xác nhận | Đơn hàng |
-| Chi phí AI | Chi phí trong kỳ, hôm nay, tháng này, theo tác vụ và kênh | Nhật ký |
-| Nhật ký thông báo | Đã gửi, lỗi, chưa xác nhận, theo nguồn | Tác vụ AI hoặc Nhật ký |
-| Tài liệu chatbot | Tài liệu sẵn sàng, đang xử lý, lỗi, đã tắt | Kiến thức |
+| Nhật ký chi phí | Chi phí trong kỳ, hôm nay, tháng này, theo tác vụ và kênh | Nhật ký |
+| Lịch sử thông báo | Đã gửi, lỗi, chưa xác nhận, theo nguồn | Công việc hoặc Nhật ký |
+| Tài liệu chatbot | Tài liệu sẵn sàng, đang xử lý, lỗi, đã tắt | Knowledge |
 
 Kỳ mặc định là từ đầu tháng tới nay. Hỏi được hôm nay, hôm qua, tuần này, tuần trước, tháng này, tháng trước, 7 ngày, 30 ngày hoặc khoảng ngày cụ thể: tối đa 366 ngày, riêng Chất lượng CSKH tối đa 92 ngày.
 
@@ -47,6 +47,7 @@ Tất cả nằm sau một công cụ `app_read` của `/mcp/erp/:tenantId`; m�
 
 - Công cụ tự có theo lượt của nhân viên có tài khoản app (`agents.Selection.ApplyTo`), không tick ở agent. Mỗi lần liệt kê và mỗi lần gọi đều đọc lại người hỏi là ai và quyền hiện tại (`appReadPersonOf`).
 - **Thêm một phần**: thêm một mục vào `appReadModules` (`backend/api/handlers/app_read_modules.go`) với quyền của trang, tham số và hàm đọc. Hàm đọc phải đếm như trang đếm, dùng lại hàm của trang khi có.
-- `servedBy` ghi tên công cụ khác đã đọc cùng trang chi tiết hơn. Lượt nào có công cụ đó thì không thấy phần này, để một câu hỏi chỉ có một công cụ trả lời.
+- `servedBy` ghi tên công cụ khác đã trả lời trọn phần đó. Lượt nào có công cụ đó thì không thấy phần này. Trong Chat trong app, vài công cụ `cqa_*` cũng đếm được nhưng tính một tháng lùi từ hôm nay; mô tả của `app_read` dặn bot dùng nó cho mọi câu hỏi theo kỳ.
+- `background` dành cho phần tổng hợp ngầm (Chất lượng CSKH): không chiếm chỗ chạy của các phần khác trong lúc chờ.
 - Cách đếm phân tích AI viết ở cả trang (`frontend/src/utils/service-quality.ts`) và máy chủ (`insightTally`). Hai bên cùng chạy một bộ mẫu `backend/servicequality/testdata/insight_aggregate_parity.json`; sửa một bên thì test bên kia không đạt.
 - [Kết nối MCP](./mcp.md) cho AI bên ngoài không đổi và không có công cụ này.

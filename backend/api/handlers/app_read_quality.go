@@ -145,7 +145,7 @@ func (t *insightTally) add(row servicequality.Row, from, to time.Time) {
 	}
 }
 
-// top lists the lines most first.
+// topInsights lists the lines most first.
 func topInsights(lines map[string]*insightLine, limit int) []insightLine {
 	out := make([]insightLine, 0, len(lines))
 	for _, line := range lines {
@@ -191,7 +191,18 @@ func (r *appQualityReport) add(batch *servicequality.Report) {
 func buildAppQuality(ctx context.Context, database *gorm.DB, key appQualityKey) (*appQualityReport, error) {
 	out := &appQualityReport{at: time.Now(), insights: newInsightTally()}
 	for after := ""; ; {
-		batch, err := servicequality.BuildPage(ctx, database, key.tenantID, key.channelID, out.at, key.from, key.to, key.policy, after)
+		next := func() (*servicequality.Report, error) {
+			return servicequality.BuildPage(ctx, database, key.tenantID, key.channelID, out.at, key.from, key.to, key.policy, after)
+		}
+		batch, err := next()
+		// The page's reports hold the slots; each try waits a few seconds for one.
+		busy := errors.Is(err, servicequality.ErrReportBusy)
+		for errors.Is(err, servicequality.ErrReportBusy) && ctx.Err() == nil {
+			batch, err = next()
+		}
+		if busy && ctx.Err() != nil {
+			return nil, servicequality.ErrReportBusy
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -247,7 +258,7 @@ func (r *appQualityRuns) start(ctx context.Context, key appQualityKey) (*appQual
 	for k, run := range r.byKey {
 		if run.ended.IsZero() {
 			running = true
-		} else if run.err != nil || time.Since(run.ended) > appQualityFresh {
+		} else if time.Since(run.ended) > appQualityFresh {
 			delete(r.byKey, k)
 		}
 	}
@@ -292,7 +303,15 @@ func (r *appQualityRuns) report(ctx context.Context, key appQualityKey, wait tim
 	case <-time.After(wait):
 		return nil, nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, nil
+	}
+	if run.err != nil {
+		// Told once; the next question tries again.
+		r.mu.Lock()
+		if r.byKey[key] == run {
+			delete(r.byKey, key)
+		}
+		r.mu.Unlock()
 	}
 	if errors.Is(run.err, servicequality.ErrReportBusy) {
 		return nil, errAppQualityBusy
@@ -363,7 +382,7 @@ func (r *appQualityReport) describe(out gin.H, policy servicequality.Policy, loc
 		replies["on_time_percent"] = math.Round(float64(r.onTime)*1000/float64(r.answered)) / 10
 	}
 	out["replies"] = replies
-	out["waiting_now"] = gin.H{"unit": "hội thoại, tính tới lúc này", "waiting": r.waiting, "overdue": r.overdue, "overdue_after_minutes": policy.OverdueMinutes}
+	out["waiting_now"] = gin.H{"unit": "hội thoại, tính tới calculated_at", "total": r.waiting + r.overdue, "not_overdue_yet": r.waiting, "overdue": r.overdue, "overdue_after_minutes": policy.OverdueMinutes}
 
 	t := r.insights
 	coverage := gin.H{"analysed": t.eligible, "not_analysed": r.unanalysed, "analysis_older_than_last_message": t.stale, "analysed_outside_period": t.outside}

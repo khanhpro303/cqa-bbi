@@ -157,7 +157,7 @@ func TestAppReadArguments(t *testing.T) {
 		if err := json.Unmarshal([]byte(args), &raw); err != nil {
 			t.Fatal(err)
 		}
-		m, in, err := parseAppRead(person, turn, raw)
+		m, in, err := parseAppRead(person, appReadModulesFor(t.Context(), person, turn), raw)
 		var refusal *appReadRefusal
 		if errors.As(err, &refusal) {
 			return m, in, refusal.code + ": " + refusal.message
@@ -208,6 +208,7 @@ func TestAppReadCleansEveryText(t *testing.T) {
 // says so, and no second one starts.
 func TestAppQualityRunsOneAtATime(t *testing.T) {
 	release, started := make(chan struct{}), 0
+	fail := make(chan struct{})
 	runs := &appQualityRuns{byKey: map[appQualityKey]*appQualityRun{}, build: func(ctx context.Context, key appQualityKey) (*appQualityReport, error) {
 		started++
 		switch key.channelID {
@@ -218,6 +219,9 @@ func TestAppQualityRunsOneAtATime(t *testing.T) {
 			return nil, servicequality.ErrReportBusy
 		case "broken":
 			panic("broken")
+		case "slow to fail":
+			<-fail
+			return nil, errors.New("database gone")
 		}
 		return &appQualityReport{}, nil
 	}}
@@ -248,8 +252,23 @@ func TestAppQualityRunsOneAtATime(t *testing.T) {
 			t.Errorf("broken = %v, %v", report, err)
 		}
 	}
+	// One that failed after the turn that asked is told to the next question,
+	// even when another report was asked for in between.
+	late := appQualityKey{channelID: "slow to fail"}
+	if report, err := runs.report(t.Context(), late, time.Millisecond); report != nil || err != nil {
+		t.Fatalf("while failing = %v, %v", report, err)
+	}
+	failing := runs.byKey[late]
+	close(fail)
+	<-failing.done
+	if _, err := runs.report(t.Context(), appQualityKey{channelID: "another"}, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runs.report(t.Context(), late, 5*time.Second); err == nil || started != 6 {
+		t.Errorf("a failed report is not told: %v, %d runs", err, started)
+	}
 	runs.byKey[slow].ended = time.Now().Add(-appQualityFresh - time.Second)
-	if _, err := runs.report(t.Context(), slow, 5*time.Second); err != nil || started != 5 {
+	if _, err := runs.report(t.Context(), slow, 5*time.Second); err != nil || started != 7 {
 		t.Errorf("an old report is worked out again: %v, %d runs", err, started)
 	}
 }

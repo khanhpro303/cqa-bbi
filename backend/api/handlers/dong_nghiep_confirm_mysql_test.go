@@ -623,13 +623,25 @@ func TestDongNghiepMergedOATurnMySQL(t *testing.T) {
 		t.Fatalf("turn without Đồng nghiệp: agent=%q verified=%v turn=%q, classifier asked %d times",
 			plain.AgentKey, plain.VerifiedZaloOAInbox, plain.InternalWorkTurnID, classified)
 	}
+	// Only internal work waits for Đồng nghiệp: the same turn reads the app,
+	// internal work included, as the sender may in the app.
+	reads := func(grant *engine.GroupPermissionContext) string {
+		tools := visibleAppReadMCPTools(ctx, f.tenant, agents.TierPrivate, mcpTurn{permissions: grant})
+		if len(tools) != 1 {
+			return ""
+		}
+		return tools[0].Description
+	}
+	if index := reads(grants[len(grants)-1]); !strings.Contains(index, "- internal_work: ") || !strings.Contains(index, "- service_quality: ") {
+		t.Fatalf("merged turn without Đồng nghiệp reads %q", index)
+	}
 	must(db.DB.Model(&f.channel).Update("ai_team_id", team.ID).Error)
 
 	// A staff member unlinked while their text waits is not verified.
 	send("Giao thêm việc này nữa")
 	must(db.DB.Model(&models.ZaloWhitelist{}).Where("tenant_id = ? AND zalo_user_id = ?", f.tenant, dongNghiepFixtureManager).
 		Update("user_id", "").Error)
-	if last := answer(); last.VerifiedZaloOAInbox || tools(last) != 0 {
+	if last := answer(); last.VerifiedZaloOAInbox || tools(last) != 0 || reads(last) != "" {
 		t.Fatalf("unlinked staff turn: verified=%v tools=%d", last.VerifiedZaloOAInbox, tools(last))
 	}
 }

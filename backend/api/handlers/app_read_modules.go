@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"log"
 	"math"
 	"slices"
 	"strconv"
@@ -32,22 +33,22 @@ var appReadDays = []string{"period", "from", "to"}
 func appReadModules() []appReadModule {
 	with := func(params ...string) []string { return append(slices.Clone(appReadDays), params...) }
 	return []appReadModule{
-		{key: "overview", title: "Tổng quan", answers: "Hội thoại có tin trong kỳ theo loại kênh, kênh và tác vụ đang bật, số lỗi chất lượng",
+		{key: "overview", title: "Trang chủ", answers: "Hội thoại có tin trong kỳ theo loại kênh, kênh và tác vụ đang bật, số vi phạm QC",
 			needs: []string{"messages:r"}, params: appReadDays, run: readAppOverview},
 		{key: "service_quality", title: "Chất lượng CSKH", answers: "Fanpage: khách tiềm năng cao, vừa, thấp, đã chuyển đổi, nhu cầu, sản phẩm được hỏi, phản hồi, tốc độ trả lời, hội thoại đang chờ và quá hạn",
-			needs: []string{models.PermServiceQuality + ":r"}, params: with("channel"), run: readServiceQuality},
+			needs: []string{models.PermServiceQuality + ":r"}, params: with("channel"), background: true, run: readServiceQuality},
 		{key: "complaints", title: "Khiếu nại", answers: "Số khiếu nại theo trạng thái, mức độ, loại, quá hạn, mở và xử lý trong kỳ, danh sách ngắn",
 			needs: []string{"cases:r"}, params: with("status", "search", "limit"), statuses: []string{"active", "overdue", "open", "in_progress", "resolved", "cancelled"}, run: readAppComplaints},
 		{key: "internal_work", title: "Việc nội bộ", answers: "Việc người đang chat được xem: đang mở, quá hạn, theo người nhận",
 			params: []string{"status", "search", "limit"}, statuses: []string{"active", "overdue", "resolved"}, servedBy: agents.ToolInternalWorkFind, run: readAppInternalWork},
-		{key: "quality_checks", title: "Đánh giá chất lượng (QC)", answers: "Số lỗi AI chấm trong kỳ theo mức độ, quy tắc, kênh",
+		{key: "quality_checks", title: "Vi phạm QC (Tác vụ AI)", answers: "Số vi phạm AI chấm trong kỳ theo mức độ, quy tắc, kênh",
 			needs: []string{"jobs:r", "messages:r"}, params: with("channel"), run: readAppQualityChecks},
-		{key: "ops_report", title: "Báo cáo vận hành", answers: "Tổng số của báo cáo ngày đã lập: Zalo và Fanpage",
+		{key: "ops_report", title: "Báo cáo vận hành", answers: "Tổng số của báo cáo một ngày đã lập: Zalo và Fanpage. Ngày truyền ở from, bỏ trống là báo cáo mới nhất",
 			needs: []string{"reports:r"}, params: []string{"from"}, servedBy: "cqa_get_ops_report", run: readAppOpsReport},
 		{key: "channels", title: "Kênh chat", answers: "Các kênh, đang bật hay tắt, bot tự trả lời, lần đồng bộ cuối, số hội thoại",
-			needs: []string{"channels:r"}, params: []string{"search"}, servedBy: "cqa_list_channels", run: readAppChannels},
+			needs: []string{"channels:r"}, params: []string{"search"}, run: readAppChannels},
 		{key: "jobs", title: "Tác vụ AI", answers: "Các tác vụ, đang bật hay tắt, lần chạy cuối, số lần chạy lỗi trong kỳ",
-			needs: []string{"jobs:r"}, params: with("search", "limit"), servedBy: "cqa_list_jobs", run: readAppJobs},
+			needs: []string{"jobs:r"}, params: with("search", "limit"), run: readAppJobs},
 		{key: "crm_customers", title: "CRM, khách hàng Zalo", answers: "Số khách đã duyệt, chờ duyệt mã, chờ quét QR, khách mới trong kỳ",
 			needs: []string{"crm:r"}, params: appReadDays, run: readAppCustomers},
 		{key: "crm_groups", title: "CRM, nhóm Zalo", answers: "Số nhóm khách hàng, nội bộ, chưa phân loại, danh sách tên nhóm",
@@ -59,9 +60,9 @@ func appReadModules() []appReadModule {
 			statuses: []string{"active", "scheduled", "paused", "awaiting_confirm", "needs_manager", "won", "lost", "cancelled", "expired"}, run: readAppMissions},
 		{key: "order_tracking", title: "Theo dõi đơn hàng", answers: "Tổng đơn đã gửi khách, khách đã xác nhận và chờ xác nhận (từ trước tới nay)",
 			needs: []string{"orders:r"}, run: readAppOrderTracking},
-		{key: "ai_cost", title: "Chi phí AI", answers: "Chi phí AI trong kỳ, hôm nay, tháng này, theo tác vụ và kênh (USD và VNĐ)",
+		{key: "ai_cost", title: "Nhật ký chi phí", answers: "Chi phí AI trong kỳ, hôm nay, tháng này, theo tác vụ và kênh (USD và VNĐ)",
 			needs: []string{"logs:r"}, params: appReadDays, run: readAppAICost},
-		{key: "notifications", title: "Nhật ký thông báo", answers: "Thông báo đã gửi, lỗi, chưa xác nhận trong kỳ theo nguồn",
+		{key: "notifications", title: "Lịch sử thông báo", answers: "Thông báo đã gửi, lỗi, chưa xác nhận trong kỳ theo nguồn",
 			needs: []string{"jobs:r|logs:r"}, params: appReadDays, run: readAppNotifications},
 		{key: "knowledge_documents", title: "Tài liệu chatbot", answers: "Tài liệu sẵn sàng, đang xử lý, lỗi, đã tắt, danh sách tên",
 			needs: []string{"knowledge:r"}, params: []string{"status", "search", "limit"}, statuses: []string{"ready", "processing", "failed", "off"}, run: readAppDocuments},
@@ -107,7 +108,7 @@ func readAppComplaints(ctx context.Context, in appReadInput) (gin.H, error) {
 	}
 	complaints := func() *gorm.DB {
 		return in.matching(in.db(ctx).Model(&models.CustomerCase{}).Where("tenant_id = ? AND case_kind = ?", in.tenantID, customercases.CaseKindComplaint),
-			"title", "customer_name", "customer_code")
+			"title", "customer_name", "customer_code", "reporter_name", "receipt_code", "work_ref")
 	}
 	unresolved := []string{customercases.StatusOpen, customercases.StatusInProgress}
 	// Late as on the page: past the set time, or a day after it was opened.
@@ -167,38 +168,46 @@ func readAppInternalWork(ctx context.Context, in appReadInput) (gin.H, error) {
 	}
 	loc, search := tenantLocation(in.tenantID), customercode.Fold(in.args["search"])
 	status := cmp.Or(in.args["status"], "active")
-	counts, byAssignee, list := map[string]int{}, map[string]int64{}, []gin.H{}
+	counts, overdueNow, byAssignee, list := map[string]int{}, 0, map[string]*appReadCount{}, []gin.H{}
 	for _, item := range items {
-		if !strings.Contains(customercode.Fold(item.Title+" "+item.AssigneeName), search) {
+		if !strings.Contains(customercode.Fold(item.DisplayRef()+" "+item.Title+" "+item.AssigneeName), search) {
 			continue
 		}
-		active := item.Status == customercases.StatusOpen || item.Status == customercases.StatusInProgress
+		active := customercases.IsOpen(item.Status)
 		overdue := active && item.DueAt != nil && item.DueAt.Before(in.now)
-		counts[caseStatusName(item.Status)]++
+		counts[workStatusName(item.Status)]++
 		if overdue {
-			counts["Quá hạn"]++
+			overdueNow++
 		}
 		if active {
-			byAssignee[cmp.Or(item.AssigneeName, "Chưa có người nhận")]++
+			// Two people can have one name.
+			who := cmp.Or(item.AssigneeID, item.AssigneeWhitelistID, item.AssigneeZaloID, item.AssigneeName)
+			if byAssignee[who] == nil {
+				byAssignee[who] = &appReadCount{Name: cmp.Or(item.AssigneeName, "Chưa có người nhận")}
+			}
+			byAssignee[who].Count++
 		}
 		if (status == "active" && active) || (status == "overdue" && overdue) || status == item.Status {
 			if len(list) < in.limit {
-				list = append(list, gin.H{"ref": item.DisplayRef(), "title": item.Title, "assignee": item.AssigneeName, "status": caseStatusName(item.Status),
+				list = append(list, gin.H{"ref": item.DisplayRef(), "title": item.Title, "assignee": item.AssigneeName, "status": workStatusName(item.Status),
 					"due": localTime(item.DueAt, loc), "overdue": overdue})
 			}
 		}
 	}
 	people := []appReadCount{}
-	for name, count := range byAssignee {
-		people = append(people, appReadCount{name, count})
+	for _, person := range byAssignee {
+		people = append(people, *person)
 	}
 	slices.SortFunc(people, func(a, b appReadCount) int { return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Name, b.Name)) })
-	out := gin.H{"by_status": counts, "active_by_assignee": people[:min(appReadMaxLimit, len(people))], "list": list}
+	out := gin.H{"by_status": counts, "overdue_now": overdueNow, "active_by_assignee": people[:min(appReadMaxLimit, len(people))], "list": list}
 	if len(items) == 500 {
 		out["note"] = "Chỉ tính 500 việc cập nhật gần nhất."
 	}
 	return out, nil
 }
+
+var workStatusName = labels(map[string]string{customercases.StatusOpen: "Cần làm", customercases.StatusInProgress: "Đang làm",
+	customercases.StatusResolved: "Đã xong", customercases.StatusCancelled: "Đã hủy"})
 
 func readAppQualityChecks(ctx context.Context, in appReadInput) (gin.H, error) {
 	window, err := in.window(dashboardLocation(in.db(ctx), in.tenantID), appReadMaxDays)
@@ -261,12 +270,15 @@ func readAppOpsReport(ctx context.Context, in appReadInput) (gin.H, error) {
 	for _, data := range stored {
 		var report opsreport.Report
 		if err := json.Unmarshal([]byte(data), &report); err != nil {
-			return nil, err
+			log.Printf("[app-read] tenant %s: report of %s: %v", in.tenantID, date, err)
+			continue
 		}
+		used := false
 		if out["zalo"] == nil && report.Zalo.Included {
-			out["zalo"] = report.Zalo.Totals
+			used, out["zalo"] = true, report.Zalo.Totals
 		}
 		if out["fanpages"] == nil && report.Messenger.Included {
+			used = true
 			pages := []gin.H{}
 			for _, page := range report.Messenger.Pages[:min(20, len(report.Messenger.Pages))] {
 				leads := []appReadCount{}
@@ -280,16 +292,29 @@ func readAppOpsReport(ctx context.Context, in appReadInput) (gin.H, error) {
 			}
 			out["fanpages"] = pages
 		}
-		if len(report.Warnings) > 0 {
+		if used && len(report.Warnings) > 0 {
 			out["note"] = "Báo cáo ngày này có phần lập chưa đủ."
 		}
+	}
+	if out["zalo"] == nil && out["fanpages"] == nil {
+		return nil, refuseAppRead("no_report", "Báo cáo ngày này không có số liệu Zalo hay Fanpage.")
 	}
 	return out, nil
 }
 
 func readAppChannels(ctx context.Context, in appReadInput) (gin.H, error) {
+	matching := func() *gorm.DB {
+		return in.matching(in.db(ctx).Model(&models.Channel{}).Where("tenant_id = ?", in.tenantID), "name")
+	}
+	var total, active int64
+	if err := matching().Count(&total).Error; err != nil {
+		return nil, err
+	}
+	if err := matching().Where("is_active = true").Count(&active).Error; err != nil {
+		return nil, err
+	}
 	var channels []models.Channel
-	if err := in.matching(in.db(ctx).Where("tenant_id = ?", in.tenantID), "name").
+	if err := matching().
 		Select("id, name, channel_type, is_active, auto_reply_enabled, last_sync_at, last_sync_status").
 		Order("is_active DESC, created_at DESC").Limit(50).Find(&channels).Error; err != nil {
 		return nil, err
@@ -302,11 +327,8 @@ func readAppChannels(ctx context.Context, in appReadInput) (gin.H, error) {
 	for _, row := range counts {
 		conversations[row.Name] = row.Count
 	}
-	loc, list, active := tenantLocation(in.tenantID), []gin.H{}, 0
+	loc, list := tenantLocation(in.tenantID), []gin.H{}
 	for _, channel := range channels {
-		if channel.IsActive {
-			active++
-		}
 		row := gin.H{"name": channel.Name, "type": channelTypeNames(channel.ChannelType), "active": channel.IsActive, "conversations": conversations[channel.ID],
 			"last_sync": localTime(channel.LastSyncAt, loc), "sync_status": runStatusNames(channel.LastSyncStatus)}
 		if channel.ChannelType == "zalo_oa" {
@@ -314,7 +336,7 @@ func readAppChannels(ctx context.Context, in appReadInput) (gin.H, error) {
 		}
 		list = append(list, row)
 	}
-	return gin.H{"channels": len(channels), "active": active, "list": list}, nil
+	return gin.H{"channels": total, "active": active, "list": list}, nil
 }
 
 var runStatusNames = labels(map[string]string{"success": "Thành công", "running": "Đang chạy", "syncing": "Đang đồng bộ", "cancelled": "Đã hủy",
@@ -336,8 +358,14 @@ func readAppJobs(ctx context.Context, in appReadInput) (gin.H, error) {
 	if err := jobs().Where("is_active = true").Count(&active).Error; err != nil {
 		return nil, err
 	}
+	// The runs of the customers' debt job are for people who may read the CRM
+	// (ListJobRuns).
+	shown := jobs().Select("id")
+	if !in.may("crm", "r") {
+		shown = shown.Where("job_type <> ?", CustomerDebtJobType)
+	}
 	runs, err := countAppRead(in.db(ctx).Model(&models.JobRun{}).
-		Where("tenant_id = ? AND started_at >= ? AND started_at < ? AND job_id IN (?)", in.tenantID, window.from, window.to, jobs().Select("id")), "status", runStatusNames)
+		Where("tenant_id = ? AND started_at >= ? AND started_at < ? AND job_id IN (?)", in.tenantID, window.from, window.to, shown), "status", runStatusNames)
 	if err != nil {
 		return nil, err
 	}
@@ -446,6 +474,10 @@ func readAppCampaigns(ctx context.Context, in appReadInput) (gin.H, error) {
 	return out, nil
 }
 
+var missionStatusName = labels(map[string]string{salesmissions.StatusActive: "Đang đàm phán", salesmissions.StatusScheduled: "Chờ tới giờ bắt đầu",
+	salesmissions.StatusPaused: "Tạm dừng", salesmissions.StatusAwaitingConfirm: "Chờ khách XÁC NHẬN đơn", salesmissions.StatusNeedsManager: "Cần quản lý",
+	salesmissions.StatusWon: "Đã chốt", salesmissions.StatusLost: "Khách từ chối", salesmissions.StatusCancelled: "Đã huỷ", salesmissions.StatusExpired: "Hết hạn"})
+
 // readAppMissions reads the missions without salesmissions.List: that one
 // brings them up to date on the way, which writes and may message staff. The
 // status they would get is worked out here (see salesmissions.Refresh).
@@ -486,10 +518,10 @@ func readAppMissions(ctx context.Context, in appReadInput) (gin.H, error) {
 				}
 			}
 		}
-		byStatus[salesmissions.StatusLabel(status)]++
+		byStatus[missionStatusName(status)]++
 		if want := in.args["status"]; (want == "" || want == status) && len(list) < in.limit {
 			list = append(list, gin.H{"title": row.Title, "customer": row.CustomerName, "product": row.ProductName, "quantity": row.Quantity,
-				"status": salesmissions.StatusLabel(status), "deadline": localTime(row.Deadline, loc)})
+				"status": missionStatusName(status), "deadline": localTime(row.Deadline, loc)})
 		}
 	}
 	out := gin.H{"missions": len(rows), "by_status": byStatus, "list": list}
@@ -525,7 +557,7 @@ func readAppAICost(ctx context.Context, in appReadInput) (gin.H, error) {
 		return nil, err
 	}
 	money := func(usd float64) gin.H {
-		return gin.H{"usd": math.Round(usd*100) / 100, "vnd": math.Round(usd * rate)}
+		return gin.H{"usd": math.Round(usd*10000) / 10000, "vnd": math.Round(usd * rate)}
 	}
 	top := func(column, join string, name func(string) string) ([]gin.H, error) {
 		query := in.db(ctx).Model(&models.AIUsageLog{})
