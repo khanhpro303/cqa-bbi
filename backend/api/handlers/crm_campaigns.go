@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime/multipart"
 	"net/http"
 	"os"
@@ -12,7 +13,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
@@ -270,6 +270,11 @@ func UpdateCampaign(c *gin.Context) {
 	}
 
 	err := db.DB.Transaction(func(tx *gorm.DB) error {
+		// Save inserts a row it cannot find, so a campaign deleted since it was
+		// read would come back.
+		if e := lockCampaign(tx, tenantID, id, &models.Campaign{}); e != nil {
+			return e
+		}
 		if e := tx.Save(&campaign).Error; e != nil {
 			return e
 		}
@@ -294,6 +299,10 @@ func UpdateCampaign(c *gin.Context) {
 		campaign.Segments = segs
 		return nil
 	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "campaign_not_found"})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_update_campaign"})
 		return
@@ -316,19 +325,16 @@ func DeleteCampaign(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	id := c.Param("id")
 
-	var campaign models.Campaign
-	if err := db.DB.Where("id = ? AND tenant_id = ?", id, tenantID).First(&campaign).Error; err != nil {
+	campaign, err := deleteCampaignRows(tenantID, id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "campaign_not_found"})
 		return
 	}
-
-	if err := deleteCampaignRows(tenantID, id); errors.Is(err, gorm.ErrRecordNotFound) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "campaign_not_found"})
-		return
-	} else if err != nil {
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_delete_campaign"})
 		return
 	}
+	removeCampaignImages(tenantID, campaign.Images())
 	reloadCampaignScheduler()
 
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "campaign.delete", "campaign", id,
@@ -337,37 +343,48 @@ func DeleteCampaign(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "deleted"})
 }
 
-// deleteCampaignRows deletes the campaign and its rows together. A sender claims
-// its delivery or segment before it checks the campaign, so MySQL can pick this
-// transaction to break a deadlock; it is then run again.
-func deleteCampaignRows(tenantID, id string) error {
-	for attempt := 1; ; attempt++ {
-		err := db.DB.Transaction(func(tx *gorm.DB) error {
-			// Wait for a follow-up being queued, then stop any new one.
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
-				Where("id = ? AND tenant_id = ?", id, tenantID).Take(&models.Campaign{}).Error; err != nil {
-				return err
-			}
-			if err := tx.Where("campaign_id = ?", id).Delete(&models.CampaignSegment{}).Error; err != nil {
-				return err
-			}
-			// Deliveries go before runs: a send that is finishing updates its
-			// delivery first and logs a run only if that row still exists.
-			for _, rows := range []any{
-				&models.CampaignOfferDelivery{}, &models.CampaignDebtDelivery{}, &models.CampaignFollowUpDelivery{},
-				&models.CampaignFollowUpEvent{}, &models.CampaignRun{},
-			} {
-				if err := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(rows).Error; err != nil {
-					return err
-				}
-			}
-			return tx.Where("id = ? AND tenant_id = ?", id, tenantID).Delete(&models.Campaign{}).Error
-		})
-		var failure *mysql.MySQLError
-		if attempt == 3 || !errors.As(err, &failure) || failure.Number != 1213 {
+// lockCampaign reads the campaign as it is now and holds it until tx ends. It
+// returns gorm.ErrRecordNotFound when the campaign was deleted.
+func lockCampaign(tx *gorm.DB, tenantID, id string, campaign *models.Campaign) error {
+	return tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ? AND tenant_id = ?", id, tenantID).Take(campaign).Error
+}
+
+// deleteCampaignRows deletes the campaign and its rows together, and returns the
+// campaign as it was when deleted. A sender claims its delivery or segment
+// before it checks the campaign, so MySQL can pick this transaction to break a
+// deadlock; it is then run again.
+func deleteCampaignRows(tenantID, id string) (models.Campaign, error) {
+	var campaign models.Campaign
+	err := db.TransactionRetryingDeadlock(db.DB, func(tx *gorm.DB) error {
+		campaign = models.Campaign{}
+		// Wait for a follow-up being queued, then stop any new one.
+		if err := lockCampaign(tx, tenantID, id, &campaign); err != nil {
 			return err
 		}
-	}
+		if err := tx.Where("campaign_id = ?", id).Delete(&models.CampaignSegment{}).Error; err != nil {
+			return err
+		}
+		// Deliveries go before runs: a send that is finishing updates its
+		// delivery first and logs a run only if that row still exists.
+		for _, rows := range []any{
+			&models.CampaignOfferDelivery{}, &models.CampaignDebtDelivery{}, &models.CampaignFollowUpDelivery{},
+			&models.CampaignFollowUpEvent{}, &models.CampaignRun{},
+		} {
+			if err := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(rows).Error; err != nil {
+				return err
+			}
+		}
+		// Its alerts to staff, and what the AI decided about its messages.
+		if err := tx.Where("job_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.NotificationLog{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("ref_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.AgentGuardDecision{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("id = ? AND tenant_id = ?", id, tenantID).Delete(&models.Campaign{}).Error
+	})
+	return campaign, err
 }
 
 // SetCampaignStatus toggles draft/active/paused/done.
@@ -450,7 +467,8 @@ func SetCampaignStatus(c *gin.Context) {
 		campaign.FollowUp.ActiveSince = &activated
 		updateErr = db.DB.Model(&campaign).Select("Status", "UpdatedAt", "FollowUp").Updates(&campaign).Error
 	} else {
-		updateErr = db.DB.Model(&campaign).Updates(map[string]interface{}{"status": req.Status, "updated_at": campaign.UpdatedAt}).Error
+		// Not the segments read above: an edit may have replaced them.
+		updateErr = db.DB.Model(&campaign).Omit(clause.Associations).Updates(map[string]interface{}{"status": req.Status, "updated_at": campaign.UpdatedAt}).Error
 	}
 	if updateErr != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_update_status"})
@@ -576,6 +594,35 @@ func saveCampaignImage(fh *multipart.FileHeader, destDir, tenantID, ext string) 
 		return "", err
 	}
 	return fmt.Sprintf("%s/%s/%s", tenantID, campaignImageSubdir, name), nil
+}
+
+// removeCampaignImages deletes the uploaded files of a deleted campaign. A path
+// comes from the form, so only the tenant's own campaign images qualify, and
+// one that another campaign still uses stays.
+func removeCampaignImages(tenantID string, paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	var campaigns []models.Campaign
+	if err := db.DB.Select("id", "message_images", "message_image_name").
+		Where("tenant_id = ?", tenantID).Find(&campaigns).Error; err != nil {
+		log.Printf("[campaign] keep deleted campaign's images of tenant %s: %v", tenantID, err)
+		return
+	}
+	used := map[string]bool{}
+	for i := range campaigns {
+		for _, image := range campaigns[i].Images() {
+			used[image] = true
+		}
+	}
+	for _, image := range paths {
+		if used[image] || !validCampaignOfferImage(tenantID, image) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(campaignOfferImageRoot, image)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("[campaign] remove image %q: %v", image, err)
+		}
+	}
 }
 
 // sanitizeCampaignImages trims, drops blanks, and de-duplicates the image path

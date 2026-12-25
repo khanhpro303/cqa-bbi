@@ -19,7 +19,7 @@ func (AppSetting) TableName() string {
 type NotificationLog struct {
 	ID          string `gorm:"type:char(36);primaryKey" json:"id"`
 	TenantID    string `gorm:"type:char(36);not null;index:idx_notiflog_tenant_sent" json:"tenant_id"`
-	JobID       string `gorm:"type:char(36)" json:"job_id"`
+	JobID       string `gorm:"type:char(36);index:idx_notiflog_job" json:"job_id"` // a job, or a campaign for its alerts
 	JobRunID    string `gorm:"type:char(36)" json:"job_run_id"`
 	ChannelType string `gorm:"type:varchar(20);not null" json:"channel_type"` // telegram | email | zalo | zalo_oa
 	// Source distinguishes the origin of the notification: "job" (AI task output

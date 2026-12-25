@@ -13,6 +13,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
@@ -55,22 +57,34 @@ type campaignBroadcast struct {
 	held []HeldAction
 }
 
-// guard asks the action guard about one send of the campaign and reports
-// whether it is held. A held send is not sent and not counted as failed: it
-// stays for the next run, and staff hear about it (fireSegment).
-func (b *campaignBroadcast) guard(ctx context.Context, kind string, group models.CRMGroup, codes []string, text string) bool {
+var errSendHeld = errors.New("send_held")
+
+// guard asks the action guard about one send of the campaign and returns nil
+// when it may go. errSendHeld: it is not sent and not counted as failed, stays
+// for the next run, and staff hear about it (fireSegment).
+// errOfferDestinationChanged: the campaign was deleted, so nothing more is sent.
+func (b *campaignBroadcast) guard(ctx context.Context, kind string, group models.CRMGroup, codes []string, text string) error {
 	d := CheckAction(ctx, ActionCheck{
 		TenantID: b.tenantID, Kind: kind, Label: b.campaign.Name, RefID: b.campaign.ID, ChannelID: b.channel.ID,
 		CRMGroupID: group.ID, ZaloGroupID: group.ZaloGroupID, CustomerCodes: codes, At: time.Now(), Text: text,
 	})
+	// The check can take long. A campaign deleted meanwhile keeps no record of it.
+	if campaignDeleted(b.campaign.ID) {
+		if d.DecisionID != "" {
+			if err := db.DB.Where("id = ? AND tenant_id = ?", d.DecisionID, b.tenantID).Delete(&models.AgentGuardDecision{}).Error; err != nil {
+				log.Printf("[campaign] %s: remove AI decision %s: %v", b.campaign.ID, d.DecisionID, err)
+			}
+		}
+		return errOfferDestinationChanged
+	}
 	if !d.Hold {
-		return false
+		return nil
 	}
 	log.Printf("[campaign] %s: AI held %s for %v: %s", b.campaign.ID, kind, codes, d.Reason)
 	b.held = append(b.held, HeldAction{Check: ActionCheck{
-		TenantID: b.tenantID, Kind: kind, Label: b.campaign.Name, CustomerCodes: codes, At: time.Now(), ZaloGroupID: group.ZaloGroupID,
+		TenantID: b.tenantID, Kind: kind, Label: b.campaign.Name, RefID: b.campaign.ID, CustomerCodes: codes, At: time.Now(), ZaloGroupID: group.ZaloGroupID,
 	}, Decision: d})
-	return true
+	return errSendHeld
 }
 
 // warnHeld tells staff about the sends the guard held in this segment.
@@ -80,6 +94,9 @@ func (b *campaignBroadcast) warnHeld(ctx context.Context) {
 	}
 	held := b.held
 	b.held = nil
+	if campaignDeleted(b.campaign.ID) {
+		return
+	}
 	NotifyActionsHeld(context.WithoutCancel(ctx), *b.channel, held)
 }
 
@@ -215,15 +232,16 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 			run.Status, run.FailCount, run.ErrorMessage = "error", 1, "group_customer_code_unavailable"
 			break
 		}
-		if b.guard(ctx, ActionCampaignBroadcast, group, codes, content) {
-			run.Status = "skipped"
-			break
-		}
 		// Tag (mention) members in this segment's group. WHO is per-segment
 		// (seg.MentionMode/MentionUserIDs); WHERE is per-message (campaign
 		// MentionPlacement/MentionGreeting). Applied to whichever text we send
 		// (main or reminder) — see applyMentions.
 		tags := b.buildMentionTags(ctx, group, seg)
+		// Last, so that nothing slow stands between it and the send.
+		if b.guard(ctx, ActionCampaignBroadcast, group, codes, content) != nil {
+			run.Status = "skipped"
+			break
+		}
 		content = applyMentions(content, tags, b.campaign.MentionPlacement, b.campaign.MentionGreeting)
 		if sErr := b.sendToGroup(ctx, group.ZaloGroupID, content, attachmentIDs); sErr != nil {
 			run.Status, run.FailCount, run.ErrorMessage = "error", 1, sErr.Error()
@@ -235,7 +253,9 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 	finished := time.Now()
 	run.FinishedAt = &finished
 	if claimed == nil {
-		db.DB.Create(&run)
+		if err := createCampaignRow(db.DB, run.CampaignID, &run); err != nil {
+			log.Printf("[campaign] save run %s: %v", run.ID, err)
+		}
 	} else if err := db.DB.Model(&run).Updates(map[string]any{
 		"status": run.Status, "sent_count": run.SentCount, "fail_count": run.FailCount,
 		"error_message": run.ErrorMessage, "finished_at": finished,
@@ -243,6 +263,24 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 		log.Printf("[campaign] finalize offer run %s: %v", run.ID, err)
 	}
 	return run, completedWithRejectedCodes
+}
+
+// createCampaignRow inserts a row that belongs to a campaign. It returns
+// gorm.ErrRecordNotFound when the campaign was deleted meanwhile, for example
+// during a send; the shared lock makes a delete in progress finish first.
+func createCampaignRow(database *gorm.DB, campaignID string, row any) error {
+	return db.TransactionRetryingDeadlock(database, func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("id").
+			Where("id = ?", campaignID).Take(&models.Campaign{}).Error; err != nil {
+			return err
+		}
+		return tx.Create(row).Error
+	})
+}
+
+func campaignDeleted(campaignID string) bool {
+	err := db.DB.Select("id").Where("id = ?", campaignID).Take(&models.Campaign{}).Error
+	return errors.Is(err, gorm.ErrRecordNotFound)
 }
 
 // sendToGroup sends the campaign's text (if any) then each uploaded image in
@@ -309,6 +347,9 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 		if b.campaign.Personalized() && ctx.Err() != nil {
 			return sent, fail, ctx.Err()
 		}
+		if campaignDeleted(campaignID) {
+			break // the remaining groups get nothing
+		}
 		run, completedWithRejectedCodes := b.fireSegment(ctx, seg, nil)
 		sent += run.SentCount
 		fail += run.FailCount
@@ -341,7 +382,8 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 		status = "done"
 	}
 	previousStatus := b.campaign.Status
-	statusUpdate := db.DB.Model(b.campaign)
+	// Not the segments read before the send: an edit may have replaced them.
+	statusUpdate := db.DB.Model(b.campaign).Omit(clause.Associations)
 	if b.campaign.Personalized() {
 		statusUpdate = statusUpdate.Where("status = ? AND updated_at = ?", previousStatus, b.campaign.UpdatedAt)
 		if status == "done" {

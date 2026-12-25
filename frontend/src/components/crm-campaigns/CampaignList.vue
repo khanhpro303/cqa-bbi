@@ -150,14 +150,14 @@
     <CampaignDashboardModal v-model="dashboardOpen" :campaign="dashboardCampaign" />
 
     <!-- Delete confirm -->
-    <v-dialog v-model="confirmOpen" max-width="420">
+    <v-dialog v-model="confirmOpen" :persistent="deletingId !== null" max-width="420">
       <v-card class="cqa-dialog">
         <v-card-title><v-icon color="error" aria-hidden="true">mdi-delete-outline</v-icon>{{ $t('campaign_delete_title') }}</v-card-title>
         <v-card-text>{{ $t('campaign_delete_confirm') }}</v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn variant="text" :disabled="busyId === confirmId" @click="confirmId = null">{{ $t('cancel') }}</v-btn>
-          <v-btn color="error" variant="flat" :loading="busyId === confirmId" @click="onDelete">{{ $t('delete') }}</v-btn>
+          <v-btn variant="text" :disabled="deletingId === confirmId" @click="confirmId = null">{{ $t('cancel') }}</v-btn>
+          <v-btn color="error" variant="flat" :loading="deletingId === confirmId" @click="onDelete">{{ $t('delete') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -266,6 +266,8 @@ async function loadReferenceData() {
 const campaigns = ref<Campaign[]>([])
 const loading = ref(false)
 const busyId = ref<string | null>(null)
+// Apart from busyId: a campaign can be deleted while it is being sent.
+const deletingId = ref<string | null>(null)
 
 const formOpen = ref(false)
 const editing = ref<Campaign | null>(null)
@@ -452,8 +454,8 @@ async function onToggle(c: Campaign, status: CampaignStatus) {
 
 async function onDelete() {
   const id = confirmId.value
-  if (!id || busyId.value === id) return
-  busyId.value = id
+  if (!id || deletingId.value) return
+  deletingId.value = id
   try {
     await deleteCampaign(id)
   } catch (e) {
@@ -463,7 +465,7 @@ async function onDelete() {
       return
     }
   } finally {
-    busyId.value = null
+    deletingId.value = null
   }
   if (disposed) return
   applyCampaigns(campaigns.value.filter(c => c.id !== id))

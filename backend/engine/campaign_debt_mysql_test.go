@@ -300,7 +300,7 @@ func TestCampaignDebtHeldByActionGuardMySQL(t *testing.T) {
 		t.Fatalf("alerts = %q", alerts)
 	}
 	var logged int64
-	db.DB.Model(&models.NotificationLog{}).Where("tenant_id = ? AND source = ?", tenant.ID, actionGuardSource).Count(&logged)
+	db.DB.Model(&models.NotificationLog{}).Where("tenant_id = ? AND source = ? AND job_id = ?", tenant.ID, actionGuardSource, campaign.ID).Count(&logged)
 	if logged != 1 {
 		t.Fatalf("warning logs = %d", logged)
 	}
@@ -312,5 +312,39 @@ func TestCampaignDebtHeldByActionGuardMySQL(t *testing.T) {
 	b.warnHeld(ctx)
 	if run.Status != "success" || sends != 1 || len(alerts) != 1 {
 		t.Fatalf("allowed run = %+v, %d sends, %d alerts", run, sends, len(alerts))
+	}
+
+	// Deleted while the second customer is checked: nobody is asked about the
+	// third, nothing is sent, and staff hear nothing about the first.
+	report.Customers = nil
+	for _, code := range []string{"S091", "S092", "S093"} {
+		extra := models.CRMGroupCustomerCode{ID: uuid.NewString(), TenantID: tenant.ID, GroupID: group.ID, CustomerCode: code}
+		if err := db.DB.Create(&extra).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.DB.Delete(&extra) })
+		report.Customers = append(report.Customers, customerdebt.Customer{Code: code, Name: code, ClosingBalance: 500000,
+			Totals: customerdebt.Totals{OverdueAmount: 500000, TotalOutstanding: 500000}})
+	}
+	checks := 0
+	RegisterActionGuard(func(context.Context, ActionCheck) ActionDecision {
+		if checks++; checks == 2 {
+			db.DB.Delete(&seg)
+			db.DB.Delete(&campaign)
+		}
+		return ActionDecision{Hold: checks == 1}
+	})
+	run = models.CampaignRun{StartedAt: time.Now()}
+	b.fireDebt(ctx, group, seg, &run)
+	b.warnHeld(ctx)
+	if checks != 2 || sends != 1 || len(alerts) != 1 {
+		t.Fatalf("deleted campaign: %d checks, %d sends, %d alerts", checks, sends, len(alerts))
+	}
+	// Alerts that were on their way during the delete are not logged either.
+	recordActionGuardLog(ctx, tenant.ID, campaign.ID, "staff-group", "late", nil)
+	recordCampaignAlertLog(tenant.ID, campaign.ID, "telegram", "staff", "late", "late", "sent", "")
+	db.DB.Model(&models.NotificationLog{}).Where("tenant_id = ? AND body = ?", tenant.ID, "late").Count(&logged)
+	if logged != 0 {
+		t.Fatalf("late alert logs = %d", logged)
 	}
 }
