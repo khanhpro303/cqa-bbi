@@ -252,6 +252,11 @@ describe('an answer on screen', () => {
     expect(box.querySelector('a')).toBeNull()
   })
 
+  it('does not let an answer dress up as a part of the app', () => {
+    const box = show('x <a href="https://evil.example/" class="v-overlay v-overlay--active" data-in-app id="app">CRM</a>')
+    expect(box.querySelector('a')!.outerHTML).toBe('<a href="https://evil.example/" target="_blank" rel="noopener noreferrer">CRM<small> (evil.example)</small></a>')
+  })
+
   it('copies a table the way a spreadsheet takes it', () => {
     const box = show('Tồn kho:\n\n| Mã | Tồn |\n|---|---:|\n| POLO | 42 |')
     expect(box.querySelector('[data-copy-table]')!.textContent).toBe('Copy')

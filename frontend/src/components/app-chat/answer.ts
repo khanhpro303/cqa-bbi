@@ -4,9 +4,15 @@
  */
 import { renderMarkdown } from '../artifacts/artifactKinds'
 
+const KEPT = new Set(['href', 'src', 'alt', 'title', 'align', 'colspan', 'rowspan', 'start'])
+
 export function renderAnswer(text: string, words: { copyTable: string }): string {
   const page = document.createElement('template')
   page.innerHTML = renderMarkdown(text)
+  // HTML in an answer cannot dress up as a part of the app.
+  for (const element of page.content.querySelectorAll('*')) {
+    for (const { name } of [...element.attributes]) if (!KEPT.has(name)) element.removeAttribute(name)
+  }
   for (const link of page.content.querySelectorAll('a')) {
     const url = target(link.getAttribute('href'))
     if (!url) { link.replaceWith(...link.childNodes); continue }
