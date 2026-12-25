@@ -23,7 +23,7 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
 - **Trợ lý** ở cột trái: mỗi người một dòng, kèm việc đang làm. Bấm một trợ lý để
   chỉ xem việc của trợ lý đó, giao thẳng cho trợ lý đó, sửa hoặc xóa. Bấm lần nữa để
   xem tất cả.
-- **Lịch tự làm việc** dưới danh sách trợ lý: việc trợ lý tự làm theo giờ hẹn. Xem [Chạy theo lịch](#chạy-theo-lịch).
+- **Lịch tự làm việc** dưới danh sách trợ lý: việc trợ lý tự làm theo giờ hẹn. Xem [Chạy theo lịch](#chay-theo-lich).
 - **Ô giao việc** ở giữa: viết việc cần làm, chọn trợ lý rồi bấm nút gửi hoặc Ctrl +
   Enter (máy Mac: ⌘ + Enter). Kết quả mong muốn, tên ngắn và ngân sách nằm trong
   **Tùy chọn**.
@@ -195,14 +195,14 @@ Code: `agenttask/proposals.go`, `api/handlers/assistant_proposals.go`, `assistan
 ## Chạy theo lịch
 
 Hẹn giờ để trợ lý tự làm, ví dụ báo cáo tồn kho mỗi sáng. Đặt trên trang (**Lịch tự làm việc**) hoặc [nhắn bot trên
-Zalo](#dùng-qua-zalo). Đến giờ, app giao một việc bình thường cho trợ lý, đúng như người đó tự bấm giao: cùng quyền, cùng
+Zalo](#dung-qua-zalo). Đến giờ, app giao một việc bình thường cho trợ lý, đúng như người đó tự bấm giao: cùng quyền, cùng
 giới hạn, cùng chi phí tối đa, xem và dừng ở **Việc đã giao**. Việc cần duyệt (email, đơn hàng, tin cho khách) vẫn chờ người duyệt.
 
 | Chọn | Ghi chú |
 | --- | --- |
 | Lặp lại | Một lần, hằng ngày, hằng tuần (chọn thứ), hằng tháng (ngày 1 đến 28, hoặc ngày cuối tháng). Nhiều nhất một lần một ngày. Theo múi giờ công ty |
 | Việc cần làm | Trợ lý làm một mình lúc tới giờ, nên ghi đủ như khi giao việc |
-| Báo kết quả ở đâu | Trên trang, hoặc thêm tin nhắn ở một Zalo người đó [đã xác nhận](#dùng-qua-zalo) |
+| Báo kết quả ở đâu | Trên trang, hoặc thêm tin nhắn ở một Zalo người đó [đã xác nhận](#dung-qua-zalo) |
 | Chi phí tối đa mỗi lần | Để 0 là theo trợ lý. Form ghi sẵn mức tối đa của cả tháng |
 
 - **Bận thì chờ, không chồng việc.** Đến giờ mà việc lần trước chưa xong, người đó đã đủ số việc mở, hoặc đang có việc
@@ -214,8 +214,10 @@ giới hạn, cùng chi phí tối đa, xem và dừng ở **Việc đã giao**.
 - Mất quyền **Trợ lý cá nhân**, trợ lý đang tắt, hay chi phí đặt cao hơn mức quản trị viên mới đặt thì lần đó bị bỏ qua và ghi lý do.
   Tắt Agents AI thì lịch đứng yên; bật lại thì lần đã trễ quá 3 tiếng bị bỏ qua.
 - Zalo OA chỉ nhắn trước được trong 7 ngày kể từ tin cuối của người đó; kênh Internbot không tự nhắn trước. Khi đó xem kết quả trên trang.
+- Lịch chạy một lần đã qua giờ thì không tính vào số lịch được đặt và tự nhường chỗ khi đặt lịch mới. Đổi giờ thì nó chạy lại.
+- Lịch vừa sửa qua Zalo mà trang còn bản cũ thì trang không ghi đè, mà báo mở lại để xem bản mới.
 - Lịch không có ngày hết hạn: tắt bằng công tắc, hoặc mở lịch rồi bấm **Xóa**. Việc lịch đã giao vẫn còn. Xóa trợ lý thì xóa luôn lịch của nó.
-- Lịch không kèm file được. Lời dặn thêm cho mọi việc theo lịch sửa ở **AI Engine → Việc nội bộ → Trợ lý riêng: lời dặn cho
+- Lịch không kèm file được. Lời dặn thêm cho mọi việc theo lịch sửa ở **AI Engines → Prompt cho các tác vụ AI → Việc nội bộ → Trợ lý riêng: lời dặn cho
   việc chạy theo lịch**.
 - Quản trị viên tắt tất cả lịch của công ty ở **Agents AI → Giao việc → Giới hạn**.
 
@@ -290,9 +292,9 @@ Cách hoạt động:
   `save_my_assistant`, `save_my_assistant_schedule`, `my_assistant_work`. Không cần tick công cụ cho agent, và
   tick cũng không mở được cho người khác.
 - Lượt đó có thêm một khối trong prompt: lời dặn **Trợ lý riêng: tạo trợ lý và
-  giao việc qua chat** và **Trợ lý riêng: file gửi trong chat** (AI Engines → Prompt cho các tác vụ AI →
-  Việc nội bộ), danh sách trợ lý, tối đa 5 việc đang chờ họ trả lời và các file họ vừa gửi.
-  [Chat trong app](./app-chat.md) chưa nhận file nên không có lời dặn thứ hai.
+  giao việc qua chat**, **Trợ lý riêng: file gửi trong chat** và **Trợ lý riêng: đặt lịch qua chat** (AI Engines →
+  Prompt cho các tác vụ AI → Việc nội bộ), danh sách trợ lý, tối đa 5 việc đang chờ họ trả lời và các file họ vừa gửi.
+  [Chat trong app](./app-chat.md) chưa nhận file và chưa đặt được lịch nên không có hai lời dặn sau.
 - Bước phân loại tin nhắn chat riêng vẫn chạy như cũ, chỉ đọc thêm lời dặn **Trợ
   lý riêng: phân loại tin nhắn của người có trợ lý** cùng danh sách trên, để việc
   giao cho trợ lý không bị coi là ngoài phạm vi, xã giao hay cần gặp nhân viên.

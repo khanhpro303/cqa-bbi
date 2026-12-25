@@ -69,6 +69,10 @@ export interface AssistantSchedule {
   // The person's chat the bot reports in; none: they look here.
   chat_id: string
   on: boolean
+  // It was for a single time, which is behind it.
+  over?: boolean
+  // Goes back with a change: one made on an older copy is refused.
+  updated_at?: string
   next_run_at?: string | null
   last_run_at?: string | null
   last_task_id?: string

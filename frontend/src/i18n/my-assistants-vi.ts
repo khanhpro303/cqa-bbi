@@ -61,6 +61,7 @@ export default {
   ma_schedule_edit: 'Sửa lịch',
   ma_schedule_on: 'Bật lịch {name}',
   ma_schedule_next: 'Lần tới: {at}',
+  ma_schedule_over: 'Đã qua',
   ma_schedule_last: 'Lần chạy gần nhất: {at}',
   ma_schedule_open_last: 'Xem việc',
   ma_schedule_assistant: 'Trợ lý làm việc này',

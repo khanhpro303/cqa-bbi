@@ -35,7 +35,15 @@ func AssistantsPrompt(ctx context.Context, p *engine.GroupPermissionContext) str
 	if p == nil || !p.ToolAllowed(agents.ToolMyAssistants) {
 		return ""
 	}
-	return assistantsBlock(ctx, p.TenantID, p.Assistants, engine.PromptMyAssistants)
+	block := assistantsBlock(ctx, p.TenantID, p.Assistants, engine.PromptMyAssistants)
+	if block != "" && p.ToolAllowed(agents.ToolSaveMyAssistantSchedule) {
+		// The day, for schedules. The time is in my_assistants: here it would
+		// make every turn's prompt a new one to the model's cache.
+		now, _ := engine.DongNghiepNow(p.TenantID, time.Now())
+		block += "\n\n" + strings.TrimSpace(engine.TaskPromptText(p.TenantID, engine.PromptMyAssistantSchedules)) +
+			"\n<hom_nay>" + now[:strings.LastIndexByte(now, ' ')] + "</hom_nay>"
+	}
+	return block
 }
 
 // AssistantsIntentRule tells the 1:1 classifier the same about the sender

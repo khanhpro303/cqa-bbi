@@ -34,7 +34,7 @@
     <ConfirmZaloDialog :tenant-id="tenantId" :chat-id="zaloChat" @close="router.replace({ query: { ...route.query, zalo: undefined } })" />
     <AssistantDialog v-if="options" v-model="dialog" :tenant-id="tenantId" :assistant="editing" :all="assistants" :options="options" @saved="saved" />
     <ScheduleDialog v-if="options" v-model="scheduleDialog" :tenant-id="tenantId" :schedule="editingSchedule" :assistant-id="chosen?.id" :assistants="assistants" :limits="options.limits"
-      :time-zone="timeZone" :can-edit="canEdit" @saved="scheduleChanged('ma_schedule_saved')" @deleted="scheduleChanged('ma_schedule_deleted')" @open="id => panel?.select(id)" />
+      :time-zone="timeZone" :can-edit="canEdit" @saved="scheduleChanged('ma_schedule_saved')" @deleted="scheduleChanged('ma_schedule_deleted')" @stale="refreshSchedules" @open="id => panel?.select(id)" />
     <v-dialog :model-value="!!removing" max-width="440" @update:model-value="!$event && (removing = null)">
       <v-card class="cqa-dialog">
         <v-card-title>{{ $t('ma_delete_title') }}</v-card-title>
@@ -174,16 +174,17 @@ function editSchedule(s: AssistantSchedule | null) {
 }
 function scheduleChanged(text: string) {
   notify(t(text))
-  loadSchedules().catch(() => { loadError.value = true })
+  refreshSchedules()
 }
+function refreshSchedules() { loadSchedules().catch(() => { loadError.value = true }) }
 async function switchSchedule(s: AssistantSchedule, on: boolean) {
   switching.value = s.id
   try {
     await api.put(`${base()}/schedules/${encodeURIComponent(s.id)}`, { ...s, on })
-    await loadSchedules()
   } catch (err) {
     notify((err as { response?: { data?: { message?: string } } })?.response?.data?.message || t('ma_schedule_failed'), 'error')
   } finally {
+    await loadSchedules().catch(() => { loadError.value = true })
     switching.value = ''
   }
 }

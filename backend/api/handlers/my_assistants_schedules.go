@@ -158,8 +158,11 @@ func giveScheduled(ctx context.Context, store agenttask.Store, person workspaceP
 		engine.FillMessageTemplate(engine.TaskPromptText(sch.TenantID, engine.PromptMyAssistantScheduled), map[string]string{"gio_hen": at}, nil))
 	_, err := giveAgentTask(ctx, person, agentTaskInput{AgentID: sch.AgentID, Title: sch.Title, Goal: sch.Goal, Expected: expected, BudgetUSD: sch.BudgetUSD, once: id})
 	if err != nil && !errors.Is(err, agenttask.ErrGiven) {
-		// Nothing to report. Left over, it would be pruned: under a later try.
-		err = errors.Join(err, store.EndReport(ctx, id))
+		// Nothing to report, unless the work was made after all. Left over, the
+		// report would be pruned: under a later try.
+		if _, gone := store.Get(context.WithoutCancel(ctx), sch.TenantID, id); errors.Is(gone, agenttask.ErrNotFound) {
+			err = errors.Join(err, store.EndReport(ctx, id))
+		}
 	}
 	return err
 }
@@ -181,6 +184,11 @@ type assistantSchedule struct {
 	When        agenttask.ScheduleRule `json:"when"`
 	ChatID      string                 `json:"chat_id"`
 	On          bool                   `json:"on"`
+	// Over: it was for a single time, which is behind it.
+	Over bool `json:"over,omitempty"`
+	// UpdatedAt goes back with a change, which is refused when made on an older
+	// copy: a person changes schedules on the page and by chat.
+	UpdatedAt time.Time `json:"updated_at"`
 
 	NextRunAt  *time.Time `json:"next_run_at"`
 	LastRunAt  *time.Time `json:"last_run_at"`
@@ -192,7 +200,7 @@ type assistantSchedule struct {
 
 func assistantScheduleOf(sch models.AssistantSchedule) assistantSchedule {
 	return assistantSchedule{ID: sch.ID, AssistantID: sch.AgentID, Title: sch.Title, Goal: sch.Goal, Expected: sch.Expected, BudgetUSD: sch.BudgetUSD,
-		When: agenttask.ReadScheduleRule(sch), ChatID: sch.ChatID, On: sch.NextRunAt != nil,
+		When: agenttask.ReadScheduleRule(sch), ChatID: sch.ChatID, On: sch.NextRunAt != nil, Over: agenttask.ScheduleOver(sch, time.Now()), UpdatedAt: sch.UpdatedAt,
 		NextRunAt: sch.NextRunAt, LastRunAt: sch.LastRunAt, LastTaskID: sch.LastTaskID, Note: sch.Note}
 }
 
@@ -264,7 +272,7 @@ func setSchedule(ctx context.Context, person workspacePerson, in assistantSchedu
 	if limits.PersonalSchedulesOff && (create || in.On) {
 		return in, errSchedulesOff
 	}
-	if in.BudgetUSD < 0 || in.BudgetUSD > limits.PersonalBudgetUSD {
+	if in.BudgetUSD < 0 || (in.On && in.BudgetUSD > limits.PersonalBudgetUSD) {
 		return in, &agents.ValidationError{Field: "budget_usd", Message: "vượt hạn mức quản trị cho phép"}
 	}
 	if in.ChatID != "" {
@@ -277,7 +285,7 @@ func setSchedule(ctx context.Context, person workspacePerson, in assistantSchedu
 		}
 	}
 	saved, err := AgentTaskStore().SetSchedule(ctx, models.AssistantSchedule{ID: in.ID, TenantID: person.tenantID, UserID: person.userID, AgentID: in.AssistantID,
-		Title: in.Title, Goal: in.Goal, Expected: in.Expected, BudgetUSD: in.BudgetUSD, ChatID: in.ChatID}, in.When, in.On, create, limits.PersonalSchedules, time.Now())
+		Title: in.Title, Goal: in.Goal, Expected: in.Expected, BudgetUSD: in.BudgetUSD, ChatID: in.ChatID, UpdatedAt: in.UpdatedAt}, in.When, in.On, create, limits.PersonalSchedules, time.Now())
 	if err != nil {
 		return in, err
 	}
@@ -295,6 +303,8 @@ func scheduleError(c *gin.Context, op string, err error) {
 		c.JSON(http.StatusConflict, gin.H{"error": "schedules_off", "message": err.Error()})
 	case errors.Is(err, agenttask.ErrTooManySchedules):
 		c.JSON(http.StatusConflict, gin.H{"error": "too_many_schedules", "message": err.Error()})
+	case errors.Is(err, agenttask.ErrScheduleChanged):
+		c.JSON(http.StatusConflict, gin.H{"error": "schedule_changed", "message": err.Error()})
 	case errors.Is(err, agenttask.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 	default:
@@ -354,14 +364,16 @@ func (a personalAssistantsAPI) removeSchedule(c *gin.Context) {
 
 // scheduleLine is a schedule as the agent reads it.
 func (a assistantChat) scheduleLine(team assistantTeam, sch assistantSchedule) gin.H {
-	zone := agenttask.ScheduleZone(a.person.tenantID)
 	line := gin.H{"schedule_id": sch.ID, "assistant": team.name(sch.AssistantID), "title": sch.Title, "goal": truncateRunes(sch.Goal, assistantChatScheduleRunes),
 		"when": sch.When, "on": sch.On, "reports_in_this_chat": sch.ChatID == a.id}
+	if sch.Over {
+		line["over"] = true
+	}
 	if sch.NextRunAt != nil {
-		line["next_run"] = sch.NextRunAt.In(zone).Format("15:04 02/01/2006")
+		line["next_run"] = a.clock(*sch.NextRunAt)
 	}
 	if sch.LastRunAt != nil {
-		line["last_run"] = sch.LastRunAt.In(zone).Format("15:04 02/01/2006")
+		line["last_run"] = a.clock(*sch.LastRunAt)
 	}
 	if sch.LastTaskID != "" {
 		line["last_task_id"], line["last_status"] = sch.LastTaskID, sch.LastStatus
@@ -373,6 +385,12 @@ func (a assistantChat) scheduleLine(team assistantTeam, sch assistantSchedule) g
 }
 
 const assistantChatScheduleRunes = 500
+
+// clock is t by the company's clock, for the agent to read.
+func (a assistantChat) clock(t time.Time) string {
+	at, _ := engine.DongNghiepNow(a.person.tenantID, t)
+	return at
+}
 
 // schedule makes or changes a schedule by chat. One message makes one schedule
 // per assistant and time, however often it is processed. Removing one stays on
@@ -432,6 +450,11 @@ func (a assistantChat) schedule(ctx context.Context, args map[string]json.RawMes
 	set(&draft.Title, in.Title)
 	set(&draft.Goal, in.Goal)
 	set(&draft.Expected, in.Expected)
+	if in.Repeat != nil && *in.Repeat == agenttask.RepeatMonthly && draft.When.Repeat != agenttask.RepeatMonthly && in.MonthDay == nil {
+		return nil, &agents.ValidationError{Field: "month_day", Message: "chưa rõ ngày nào trong tháng: 1 đến 28, hoặc 0 là ngày cuối tháng"}
+	}
+	// One that is over runs again when it gets a new time.
+	draft.On = draft.On || (draft.Over && (in.Repeat != nil || in.Date != nil || in.Time != nil))
 	set(&draft.When.Repeat, in.Repeat)
 	set(&draft.When.Date, in.Date)
 	set(&draft.When.Time, in.Time)
@@ -474,8 +497,10 @@ func (a assistantChat) schedule(ctx context.Context, args map[string]json.RawMes
 	if err != nil {
 		return nil, err
 	}
-	out := gin.H{"saved": a.scheduleLine(team, saved), "created": create, "page": a.page(""),
-		"now": time.Now().In(agenttask.ScheduleZone(a.person.tenantID)).Format("15:04 02/01/2006")}
+	out := gin.H{"saved": a.scheduleLine(team, saved), "created": create, "page": a.page(""), "now": a.clock(time.Now())}
+	if create && saved.Goal != draft.Goal {
+		out["created"], out["note"] = false, "Tin nhắn này đã đặt lịch cho trợ lý này vào đúng giờ đó rồi (saved). Còn việc khác cùng giờ thì gộp vào goal của lịch này bằng schedule_id."
+	}
 	if notice != "" {
 		out["notice"] = notice
 	}

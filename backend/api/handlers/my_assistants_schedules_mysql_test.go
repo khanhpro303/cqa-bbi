@@ -11,6 +11,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 // scheduleFixture is a workspace without schedules of others in the way: the
@@ -116,11 +117,33 @@ func TestAssistantSchedulesOnThePageMySQL(t *testing.T) {
 		t.Errorf("chats = %v", chats)
 	}
 
+	// A change made on an older copy, as after one by chat, is refused.
+	old := daily(mine, "10:30", map[string]any{"updated_at": first["updated_at"]})
+	if out := f.staff(t, "user-1", http.MethodPut, page+"/"+id, old, http.StatusConflict); out["error"] != "schedule_changed" {
+		t.Errorf("an older copy: %v", out)
+	}
+	now := f.staff(t, "user-1", http.MethodGet, page, nil, http.StatusOK)["schedules"].([]any)[0].(map[string]any)
+	now["title"], now["budget_usd"], now["on"] = "Tồn kho", 50, false // may be stopped whatever its budget
+	if out := f.staff(t, "user-1", http.MethodPut, page+"/"+id, now, http.StatusOK); out["title"] != "Tồn kho" || out["on"] != false {
+		t.Errorf("the newest copy: %v", out)
+	}
+
 	for range 2 {
 		f.staff(t, "user-1", http.MethodPost, page, daily(mine, "10:00", nil), http.StatusOK)
 	}
 	if out := f.staff(t, "user-1", http.MethodPost, page, daily(mine, "11:00", nil), http.StatusConflict); out["error"] != "too_many_schedules" {
 		t.Errorf("a fourth: %v", out)
+	}
+	// A single time that is behind it gives its place to a new one.
+	if err := db.DB.Model(&models.AssistantSchedule{}).Where("id = ?", id).UpdateColumn("rule", `{"repeat":"once","date":"2020-01-01","time":"08:00"}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if out := f.staff(t, "user-1", http.MethodGet, page, nil, http.StatusOK)["schedules"].([]any)[0].(map[string]any); out["id"] != id || out["over"] != true {
+		t.Errorf("a single time behind it = %v", out)
+	}
+	id = f.staff(t, "user-1", http.MethodPost, page, daily(mine, "11:00", nil), http.StatusOK)["id"].(string)
+	if out := f.staff(t, "user-1", http.MethodGet, page, nil, http.StatusOK)["schedules"].([]any); len(out) != 3 || out[2].(map[string]any)["id"] != id {
+		t.Errorf("after a single time made room: %v", out)
 	}
 	f.staff(t, "user-1", http.MethodDelete, page+"/"+id, nil, http.StatusOK)
 
@@ -209,6 +232,16 @@ func TestDueSchedulesGiveWorkMySQL(t *testing.T) {
 	f.tick(t, now)
 	if sch := f.scheduled(t, other); sch.LastTaskID != "" || !strings.Contains(sch.Note, "đang bận") {
 		t.Errorf("beside other scheduled work = %+v", sch)
+	}
+	// Nor does work of a company that has its agents off by now.
+	if err := agentswitch.Set(db.DB, f.tenant, false); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := AgentTaskStore().ScheduledAtWork(t.Context()); err != nil || n != 0 {
+		t.Errorf("at work with agents off: %d, %v", n, err)
+	}
+	if err := agentswitch.Set(db.DB, f.tenant, true); err != nil {
+		t.Fatal(err)
 	}
 	f.waits(t, task.ID, agenttask.Question{Kind: agenttask.AskQuestion, Text: "Kho nào?"})
 	f.tick(t, now)
@@ -301,6 +334,16 @@ func TestDueSchedulesGiveWorkMySQL(t *testing.T) {
 	if sch := f.scheduled(t, once); sch.LastTaskID == "" || sch.NextRunAt != nil {
 		t.Errorf("a single time = %+v", sch)
 	}
+
+	// One that is due and waits can still be corrected.
+	f.due(t, second, now.Add(-time.Minute))
+	if err := db.DB.Model(&models.AssistantSchedule{}).Where("id = ?", second).UpdateColumn("rule", `{"repeat":"once","date":"2020-01-01","time":"08:00"}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if out := f.staff(t, "user-1", http.MethodPut, "/my-assistants/schedules/"+second, daily(assistant, "", map[string]any{"goal": "Sửa",
+		"when": map[string]any{"repeat": "once", "date": "2020-01-01", "time": "08:00"}}), http.StatusOK); out["on"] != true || out["goal"] != "Sửa" {
+		t.Errorf("due and corrected = %v", out)
+	}
 }
 
 // By chat a person sets, changes and stops schedules, and hears back there.
@@ -318,6 +361,10 @@ func TestAssistantSchedulesByChatMySQL(t *testing.T) {
 	if again := f.ok(t, "user-1", "m2", tool, morning)["saved"].(map[string]any); again["schedule_id"] != id {
 		t.Errorf("the same message made %v", again)
 	}
+	other := f.ok(t, "user-1", "m2", tool, map[string]any{"assistant": "kho", "goal": "Báo công nợ", "repeat": "weekly", "weekdays": []int{1, 2, 3, 4, 5}, "time": "08:00"})
+	if other["created"] != false || other["note"] == nil || other["saved"].(map[string]any)["schedule_id"] != id {
+		t.Errorf("other work at the same time = %v", other)
+	}
 	evening := map[string]any{"assistant": "Kho", "goal": "Liệt kê mã sắp hết", "repeat": "daily", "time": "17:00", "report_here": false}
 	if second := f.ok(t, "user-1", "m2", tool, evening)["saved"].(map[string]any); second["schedule_id"] == id || second["reports_in_this_chat"] != false {
 		t.Errorf("another time of the same message = %v", second)
@@ -326,7 +373,7 @@ func TestAssistantSchedulesByChatMySQL(t *testing.T) {
 		t.Errorf("schedules = %v", list["schedules"])
 	}
 	changed := f.ok(t, "user-1", "m3", tool, map[string]any{"schedule_id": id, "time": "09:15"})
-	if line := changed["saved"].(map[string]any); changed["created"] != false || line["goal"] != "Liệt kê mã sắp hết" || !strings.HasPrefix(line["next_run"].(string), "09:15") || line["reports_in_this_chat"] != true {
+	if line := changed["saved"].(map[string]any); changed["created"] != false || line["goal"] != "Liệt kê mã sắp hết" || !strings.HasSuffix(line["next_run"].(string), " 09:15") || line["reports_in_this_chat"] != true {
 		t.Errorf("changed = %v", changed)
 	}
 	if off := f.ok(t, "user-1", "m4", tool, map[string]any{"schedule_id": id, "on": false})["saved"].(map[string]any); off["on"] != false || off["next_run"] != nil {
@@ -335,6 +382,22 @@ func TestAssistantSchedulesByChatMySQL(t *testing.T) {
 	f.refused(t, "user-2", "m4", tool, map[string]any{"schedule_id": id, "on": true}, "schedule_not_found")
 	f.refused(t, "user-1", "m5", tool, map[string]any{"goal": "x", "repeat": "daily", "time": "08:00"}, "assistant_not_found")
 	f.refused(t, "user-1", "m5", tool, map[string]any{"assistant": "Kho", "goal": "x", "repeat": "once", "date": "2020-01-01", "time": "08:00"}, "invalid_assistant")
+	f.refused(t, "user-1", "m5", tool, map[string]any{"assistant": "Kho", "goal": "x", "repeat": "monthly", "time": "08:00"}, "invalid_assistant")
 	f.ok(t, "user-1", "m5", tool, map[string]any{"assistant": "Kho", "goal": "x", "repeat": "monthly", "month_day": 0, "time": "08:00"})
 	f.refused(t, "user-1", "m6", tool, map[string]any{"assistant": "Kho", "goal": "y", "repeat": "daily", "time": "10:00"}, "too_many_schedules")
+
+	// A single time that is behind it runs again once it gets a new one.
+	if err := db.DB.Model(&models.AssistantSchedule{}).Where("id = ?", id).UpdateColumn("rule", `{"repeat":"once","date":"2020-01-01","time":"08:00"}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if line := f.ok(t, "user-1", "m7", tool, map[string]any{"schedule_id": id, "goal": "Liệt kê hết"})["saved"].(map[string]any); line["over"] != true || line["on"] != false {
+		t.Errorf("over = %v", line)
+	}
+	if line := f.ok(t, "user-1", "m8", tool, map[string]any{"schedule_id": id, "date": "2099-01-05"})["saved"].(map[string]any); line["on"] != true || line["next_run"] != "Thứ Hai 2099-01-05 08:00" {
+		t.Errorf("with a new day = %v", line)
+	}
+	turn := &engine.GroupPermissionContext{TenantID: f.tenant, Assistants: &engine.AssistantsGrant{UserID: "user-1", TurnID: "m9", ChatID: "chat"}}
+	if prompt := agenttask.AssistantsPrompt(t.Context(), turn); !strings.HasSuffix(prompt, time.Now().In(agenttask.ScheduleZone(f.tenant)).Format(" 2006-01-02")+"</hom_nay>") {
+		t.Errorf("the prompt lacks the day: %s", prompt)
+	}
 }

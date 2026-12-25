@@ -61,6 +61,7 @@ export default {
   ma_schedule_edit: 'Edit schedule',
   ma_schedule_on: 'Turn on {name}',
   ma_schedule_next: 'Next: {at}',
+  ma_schedule_over: 'Over',
   ma_schedule_last: 'Last run: {at}',
   ma_schedule_open_last: 'Open the task',
   ma_schedule_assistant: 'Assistant',

@@ -7,6 +7,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -97,7 +98,7 @@ func assistantMCPTools() []erpMCPTool {
 		{
 			Name: agents.ToolSaveMyAssistantSchedule,
 			Description: "Đặt lịch để trợ lý riêng của người đang chat tự làm một việc vào giờ định sẵn (một lần, hằng ngày, hằng tuần, hằng tháng), hoặc sửa, bật, tắt một lịch họ đã có (truyền schedule_id trong my_assistants). " +
-				"Khi sửa chỉ truyền phần cần đổi. Tới giờ thì lịch giao việc cho trợ lý và bot báo kết quả vào đoạn chat này. Không dùng để nhắc người dùng hay nhắc nhân viên làm gì; việc cần làm ngay thì dùng my_assistant_work.",
+				"Khi sửa chỉ truyền phần cần đổi. Tới giờ thì lịch giao việc cho trợ lý và bot báo kết quả vào đoạn chat này. Nhiều việc cho một trợ lý vào cùng giờ thì gộp vào một lịch. Không dùng để nhắc người dùng hay nhắc nhân viên làm gì; việc cần làm ngay thì dùng my_assistant_work.",
 			InputSchema: gin.H{
 				"type": "object",
 				"properties": gin.H{
@@ -108,7 +109,7 @@ func assistantMCPTools() []erpMCPTool {
 					"expected":    text("Kết quả cần trả về (nội dung, dạng bảng hay file)."),
 					"repeat": gin.H{"type": "string", "enum": []string{agenttask.RepeatOnce, agenttask.RepeatDaily, agenttask.RepeatWeekly, agenttask.RepeatMonthly},
 						"description": "Một lần, hằng ngày, hằng tuần hay hằng tháng. Bắt buộc khi đặt mới."},
-					"date":        text("once: ngày chạy, YYYY-MM-DD."),
+					"date":        text("once: ngày chạy, YYYY-MM-DD. Chưa chắc hôm nay là ngày nào hay mấy giờ thì xem now trong my_assistants."),
 					"weekdays":    gin.H{"type": "array", "items": gin.H{"type": "integer", "minimum": 0, "maximum": 6}, "description": "weekly: các thứ, 1 = thứ Hai, 2 = thứ Ba, ... 6 = thứ Bảy, 0 = Chủ nhật."},
 					"month_day":   gin.H{"type": "integer", "minimum": 0, "maximum": 28, "description": "monthly: ngày 1 đến 28, hoặc 0 là ngày cuối tháng."},
 					"time":        text("Giờ chạy HH:MM, theo giờ của công ty. Bắt buộc khi đặt mới."),
@@ -248,6 +249,8 @@ func assistantToolError(tenantID string, err error) gin.H {
 		return gin.H{"error": "too_many_open_tasks", "message": err.Error()}
 	case errors.Is(err, agenttask.ErrTooManySchedules):
 		return gin.H{"error": "too_many_schedules", "message": err.Error()}
+	case errors.Is(err, agenttask.ErrScheduleChanged):
+		return gin.H{"error": "schedule_changed", "message": err.Error()}
 	case errors.Is(err, errSchedulesOff):
 		return gin.H{"error": "schedules_off", "message": err.Error()}
 	case errors.Is(err, errAlreadyAnswered):
@@ -393,6 +396,7 @@ func (a assistantChat) show(ctx context.Context, args map[string]json.RawMessage
 		if err != nil {
 			return nil, err
 		}
+		out["now"] = a.clock(time.Now())
 		if len(schedules) > 0 {
 			lines := make([]gin.H, len(schedules))
 			for i, sch := range schedules {

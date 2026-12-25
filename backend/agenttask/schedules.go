@@ -99,6 +99,12 @@ func (r ScheduleRule) Next(after time.Time) *time.Time {
 	return &runs[0]
 }
 
+// ScheduleOver reports whether sch was for a single time that is behind it.
+func ScheduleOver(sch models.AssistantSchedule, now time.Time) bool {
+	rule := ReadScheduleRule(sch)
+	return sch.NextRunAt == nil && rule.Repeat == RepeatOnce && rule.Next(now.In(tenantZone(sch.TenantID))) == nil
+}
+
 // ReadScheduleRule reads the rule a schedule keeps.
 func ReadScheduleRule(sch models.AssistantSchedule) ScheduleRule {
 	var rule ScheduleRule
@@ -112,11 +118,16 @@ func ScheduleZone(tenantID string) *time.Location { return tenantZone(tenantID) 
 // ErrTooManySchedules: the person already has as many as allowed.
 var ErrTooManySchedules = errors.New("bạn đã có đủ số lịch cho trợ lý riêng: xóa bớt một lịch hoặc sửa một lịch đang có")
 
+// ErrScheduleChanged: the person's change was made on an older copy.
+var ErrScheduleChanged = errors.New("lịch này vừa được sửa ở nơi khác: mở lại để xem bản mới rồi sửa tiếp")
+
 // maxScheduleRunes leaves a task room for what the page adds to its text.
 const maxScheduleRunes = 4000
 
 // SetSchedule makes sch of its owner (a new ID), or changes the one with that
-// ID to what sch says, and turns it on or off. A person keeps at most limit.
+// ID to what sch says, and turns it on or off. A person keeps at most limit: a
+// new one takes the place of one that is over. sch.UpdatedAt, when set, is the
+// copy the change was made on.
 func (s Store) SetSchedule(ctx context.Context, sch models.AssistantSchedule, rule ScheduleRule, on, create bool, limit int, now time.Time) (models.AssistantSchedule, error) {
 	sch.Title, sch.Goal, sch.Expected = strings.TrimSpace(sch.Title), strings.TrimSpace(sch.Goal), strings.TrimSpace(sch.Expected)
 	switch {
@@ -132,17 +143,17 @@ func (s Store) SetSchedule(ctx context.Context, sch models.AssistantSchedule, ru
 		return sch, err
 	}
 	sch.Title = titleOf(sch.Title, sch.Goal)
+	here := now.In(tenantZone(sch.TenantID))
 	sch.NextRunAt = nil
 	if on {
-		here := now.In(tenantZone(sch.TenantID))
-		if sch.NextRunAt = rule.Next(here); sch.NextRunAt == nil {
-			return sch, &agents.ValidationError{Field: "date", Message: "ngày giờ này đã qua (bây giờ là " + here.Format("15:04 02/01/2006") + ")"}
-		}
+		sch.NextRunAt = rule.Next(here)
 	}
+	past := &agents.ValidationError{Field: "date", Message: "ngày giờ này đã qua (bây giờ là " + here.Format("15:04 02/01/2006") + ")"}
 	if sch.Rule, err = json.Marshal(rule); err != nil {
 		return sch, err
 	}
-	sch.Note, sch.UpdatedAt = "", now
+	read := sch.UpdatedAt
+	sch.Note, sch.UpdatedAt = "", now.Truncate(time.Millisecond) // as the column keeps it
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// The lock makes the count hold, and an assistant deleted meanwhile
 		// takes its schedules along (agents.deleteAgent).
@@ -155,7 +166,7 @@ func (s Store) SetSchedule(ctx context.Context, sch models.AssistantSchedule, ru
 			return agents.ErrNotFound
 		}
 		var had []models.AssistantSchedule
-		if err := tx.Where("tenant_id = ? AND user_id = ?", sch.TenantID, sch.UserID).Find(&had).Error; err != nil {
+		if err := tx.Where("tenant_id = ? AND user_id = ?", sch.TenantID, sch.UserID).Order("created_at, id").Find(&had).Error; err != nil {
 			return err
 		}
 		i := slices.IndexFunc(had, func(h models.AssistantSchedule) bool { return h.ID == sch.ID })
@@ -163,17 +174,31 @@ func (s Store) SetSchedule(ctx context.Context, sch models.AssistantSchedule, ru
 		case create && i >= 0:
 			sch = had[i] // the same message made it before
 			return nil
-		case create && len(had) >= limit:
-			return ErrTooManySchedules
+		case create && on && sch.NextRunAt == nil:
+			return past
 		case create:
+			if len(had) >= limit {
+				over := slices.IndexFunc(had, func(h models.AssistantSchedule) bool { return ScheduleOver(h, now) })
+				if over < 0 || len(had) > limit {
+					return ErrTooManySchedules
+				}
+				if err := tx.Delete(&had[over]).Error; err != nil {
+					return err
+				}
+			}
 			sch.CreatedAt = now
 			return tx.Create(&sch).Error
 		case i < 0:
 			return ErrNotFound
+		case !read.IsZero() && !read.Equal(had[i].UpdatedAt):
+			return ErrScheduleChanged
 		}
 		sch.CreatedAt, sch.LastRunAt, sch.LastTaskID = had[i].CreatedAt, had[i].LastRunAt, had[i].LastTaskID
 		if on && had[i].NextRunAt != nil && reflect.DeepEqual(ReadScheduleRule(had[i]), rule) {
 			sch.NextRunAt = had[i].NextRunAt // a time that is due and waits is not lost
+		}
+		if on && sch.NextRunAt == nil {
+			return past
 		}
 		return tx.Select("agent_id", "title", "goal", "expected", "budget_usd", "rule", "chat_id", "next_run_at", "note", "updated_at").Updates(&sch).Error
 	})
@@ -216,11 +241,12 @@ func (s Store) DueSchedules(ctx context.Context, now time.Time, last *models.Ass
 var atWork = []string{Queued, Running, SendingAction}
 
 // ScheduledAtWork counts the works schedules gave that are being done now;
-// one that only waits for a person is not.
+// one that only waits for a person is not, nor one of a company that switched
+// its agents off, which nobody works on.
 func (s Store) ScheduledAtWork(ctx context.Context) (int, error) {
 	var n int64
 	err := s.DB.WithContext(ctx).Table("assistant_schedules AS s").Joins("JOIN agent_tasks t ON t.tenant_id = s.tenant_id AND t.root_id = s.last_task_id").
-		Where("t.status IN ?", atWork).Distinct("s.last_task_id").Count(&n).Error
+		Where("t.status IN ? AND t.tenant_id IN (?)", atWork, agentswitch.Tenants(s.DB)).Distinct("s.last_task_id").Count(&n).Error
 	return int(n), err
 }
 

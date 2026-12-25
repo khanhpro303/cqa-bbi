@@ -121,9 +121,12 @@ describe('MyAssistants', () => {
   })
 
   it('lists the schedules of all assistants or of one, and switches them', async () => {
-    serve([assistant(), assistant({ id: 'a2', name: 'Lan' })], [], options(), [schedule(), schedule({ id: 's2', assistant_id: 'a2', on: false, note: 'Bỏ qua lần 08:00', next_run_at: null })])
+    serve([assistant(), assistant({ id: 'a2', name: 'Lan' })], [], options(), [schedule(), schedule({ id: 's2', assistant_id: 'a2', on: false, note: 'Bỏ qua lần 08:00', next_run_at: null }),
+      schedule({ id: 's3', on: false, over: true, next_run_at: null })])
     const wrapper = page()
     await flushPromises()
+    expect(wrapper.find('[data-testid="schedule-s3"]').text()).toContain('ma_schedule_over')
+    expect(wrapper.find('[data-testid="schedule-add"]').attributes('disabled')).not.toBe('true') // the third is over
     expect(wrapper.find('[data-testid="schedule-s1"]').text()).toContain('Mai tồn kho · ma_when_workdays')
     expect(wrapper.find('[data-testid="schedule-s2"]').text()).toContain('Bỏ qua lần 08:00')
     wrapper.findComponent(AssistantSchedules).vm.$emit('switch', schedule(), false)
@@ -322,16 +325,23 @@ describe('ScheduleDialog', () => {
 
   it('keeps one off while its text changes, and turns a past single time on with a new day', async () => {
     mocks.put.mockResolvedValue({ data: {} })
-    const over = schedule({ on: false, next_run_at: null, when: { repeat: 'once', date: '2026-12-01', month_day: 0, time: '08:00' } })
-    const { vm } = await open({ schedule: over })
+    const over = schedule({ on: false, over: true, updated_at: 'v1', next_run_at: null, when: { repeat: 'once', date: '2026-12-01', month_day: 0, time: '08:00' } })
+    const { wrapper, vm } = await open({ schedule: over })
     await vm.save()
-    expect(mocks.put).toHaveBeenLastCalledWith(`${base}/schedules/s1`, expect.objectContaining({ on: false, chat_id: '' }))
+    expect(mocks.put).toHaveBeenLastCalledWith(`${base}/schedules/s1`, expect.objectContaining({ on: false, chat_id: '', updated_at: 'v1' }))
     vm.form.when.date = '2027-01-05'
     await vm.save()
     expect(mocks.put).toHaveBeenLastCalledWith(`${base}/schedules/s1`, expect.objectContaining({ on: true }))
     mocks.put.mockRejectedValueOnce({ response: { data: { error: 'invalid_agent', field: 'date', message: 'ngày giờ này đã qua' } } })
     await vm.save()
     expect(vm.errors).toEqual({ date: 'ngày giờ này đã qua' })
+    vm.form.when.repeat = 'daily'
+    await vm.save()
+    expect(mocks.put).toHaveBeenLastCalledWith(`${base}/schedules/s1`, expect.objectContaining({ on: true }))
+    mocks.put.mockRejectedValueOnce({ response: { data: { error: 'schedule_changed', message: 'vừa được sửa' } } })
+    await vm.save()
+    expect(vm.error).toBe('vừa được sửa')
+    expect(wrapper.emitted('stale')).toHaveLength(1)
   })
 
   it('deletes after a second click', async () => {

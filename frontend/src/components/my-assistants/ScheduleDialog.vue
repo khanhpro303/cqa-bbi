@@ -86,7 +86,8 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   (event: 'update:modelValue', value: boolean): void
-  (event: 'saved' | 'deleted'): void
+  // stale: it was changed elsewhere meanwhile, the list is to be read again.
+  (event: 'saved' | 'deleted' | 'stale'): void
   (event: 'open', taskId: string): void
 }>()
 const { t, locale } = useI18n()
@@ -155,8 +156,8 @@ async function save() {
   error.value = ''
   // A single time that is over comes on again when it is moved.
   const old = props.schedule?.when
-  const moved = form.when.repeat === 'once' && (old?.date !== form.when.date || old?.time !== form.when.time)
-  const body = { ...form, budget_usd: Number(form.budget_usd) || 0, on: form.on || moved }
+  const moved = props.schedule?.over && (form.when.repeat !== 'once' || old?.date !== form.when.date || old?.time !== form.when.time)
+  const body = { ...form, budget_usd: Number(form.budget_usd) || 0, on: form.on || !!moved }
   try {
     if (form.id) await api.put(`${base()}/schedules/${encodeURIComponent(form.id)}`, body)
     else await api.post(`${base()}/schedules`, body)
@@ -166,6 +167,7 @@ async function save() {
     const data = (err as { response?: { data?: { error?: string, field?: string, message?: string } } })?.response?.data
     if (data?.error === 'invalid_agent' && data.field) errors.value = { [data.field]: data.message || t('ma_schedule_failed') }
     error.value = data?.message || t('ma_schedule_failed')
+    if (data?.error === 'schedule_changed') emit('stale')
   } finally {
     saving.value = false
   }

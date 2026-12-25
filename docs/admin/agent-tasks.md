@@ -132,7 +132,7 @@ cộng vào ngân sách của cây việc.
 | Trợ lý riêng của một nhân viên | 3 | 20 |
 | Việc trợ lý riêng mở cùng lúc, mỗi nhân viên | 2 | 20 |
 | Chi phí cao nhất một việc của trợ lý riêng (USD) | 5 | 100 |
-| [Lịch tự làm việc](./my-assistants.md#chạy-theo-lịch) của một nhân viên | 3 | 20 |
+| [Lịch tự làm việc](./my-assistants.md#chay-theo-lich) của một nhân viên | 3 | 20 |
 
 - Chống vòng lặp: không giao cùng mục tiêu cho cùng agent trong cùng nhánh.
 - Hết ngân sách: việc dừng và hỏi người có nâng ngân sách không.
