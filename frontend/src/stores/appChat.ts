@@ -237,6 +237,8 @@ export const useAppChatStore = defineStore('appChat', () => {
         actions.value = beforeActions
         problem.value = chatErrorCode(error)
       }
+      // What was written is not lost with it.
+      if (!replaces && !drafts.value[chatId]) drafts.value = { ...drafts.value, [chatId]: text }
       return false
     }
   }

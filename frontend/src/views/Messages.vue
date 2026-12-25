@@ -7,7 +7,7 @@
       </template>
     </ModuleHero>
 
-    <v-row>
+    <v-row class="messages-row">
       <!-- Conversation List -->
       <v-col
         v-if="mdAndUp || !selectedConvId"
@@ -1403,6 +1403,12 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.messages-row { container: messages / inline-size; }
+/* A wide screen whose page is narrow, as beside the in-app chat: split it as a tablet does. */
+@container messages (max-width: 940px) {
+  .messages-detail-column--beside-list { --v-col-size: 7; }
+  .conversation-list-column:has(+ .messages-detail-column--beside-list) { --v-col-size: 5; }
+}
 .conversation-list-column--work-source {
   display: flex;
   flex-direction: column;

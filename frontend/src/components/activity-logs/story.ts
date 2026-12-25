@@ -3,6 +3,7 @@
 // entries stay in the database, so they are read here instead of rewritten there.
 // A detail no rule knows is shown as it is.
 import { channelTypeLabel } from '../../utils/channel'
+import { chatToolLabel } from '../app-chat/words'
 import type { ActivityLog, Speech, Tone, Translate } from './events'
 
 export interface Story {
@@ -202,6 +203,9 @@ function about(duration: string, t: Translate): string {
 const day = (iso: string) => iso.split('-').reverse().join('/')
 
 /** Details that only make sense with the event they came with. */
+/** What was done through the in-app chat is written down as the name of its tool. */
+const chatTool = (tool: string, teller: Teller): Story => ({ text: chatToolLabel(tool, teller) })
+
 const byAction: Record<string, (detail: string, teller: Teller) => Story | undefined> = {
   'knowledge.document_created': (detail, teller) => {
     const match = detail.match(/^(.+) \((\d+) đoạn, (\w+)\)$/s)
@@ -213,6 +217,9 @@ const byAction: Record<string, (detail: string, teller: Teller) => Story | undef
   },
   'knowledge.drive.google_guard': (detail, { t }) => ({ text: t(detail === 'true' ? 'al_on' : 'al_off') }),
   'agent_tasks.answer': (detail, { t }) => ({ text: detail === 'approve' ? t('al_approved') : detail === 'reject' ? t('al_rejected') : detail }),
+  'app_chat.done': chatTool,
+  'app_chat.failed': chatTool,
+  'app_chat.unknown': chatTool,
   'sales_mission.status': (detail, teller) => {
     const cut = detail.lastIndexOf(' → ')
     return cut < 0 ? undefined : { subject: detail.slice(0, cut), text: `${named(teller, 'sm_status_', detail.slice(cut + 3))}.` }

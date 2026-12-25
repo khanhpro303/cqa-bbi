@@ -1,6 +1,6 @@
 <template>
-  <v-row>
-    <v-col v-for="group in groups" :key="group.kind" cols="12" md="6" lg="3">
+  <v-row class="segments">
+    <v-col v-for="group in groups" :key="group.kind" class="segments__one" cols="12" md="6" lg="3">
       <section class="segment h-100">
         <button class="segment-heading" type="button" @click="openSegment(group.kind)">
           <v-icon start size="small" :icon="group.icon" />{{ group.title }}
@@ -509,6 +509,9 @@ onBeforeUnmount(cancelConversationLoad)
 </script>
 
 <style scoped>
+.segments { container: segments / inline-size; }
+/* A wide screen whose page is narrow, as beside the in-app chat: the words need two columns. */
+@media (min-width: 840px) { @container segments (max-width: 900px) { .segments__one { --v-col-size: 6; } } }
 .segment { border: 1px solid rgba(var(--v-theme-on-surface), .12); border-radius: 12px; padding: 16px; --cloud-1: #3949ab; --cloud-2: #00796b; --cloud-3: #7b1fa2; --cloud-4: #1565c0; --cloud-5: #ad4510; }
 .v-theme--dark .segment { --cloud-1: #9fa8da; --cloud-2: #80cbc4; --cloud-3: #ce93d8; --cloud-4: #90caf9; --cloud-5: #ffcc80; }
 button { background: transparent; border: 0; font-family: inherit; }

@@ -1,0 +1,306 @@
+// @vitest-environment happy-dom
+import { AxiosError } from 'axios'
+import DOMPurify from 'dompurify'
+import { createPinia, setActivePinia } from 'pinia'
+import { flushPromises } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, nextTick, ref } from 'vue'
+import { renderAnswer, tableText } from '../components/app-chat/answer'
+import { suggestionsFor } from '../components/app-chat/suggestions'
+import type { ChatMessage } from '../components/app-chat/types'
+import { useArtifactRail } from '../composables/useArtifactRail'
+import en from '../i18n/en'
+import vi_ from '../i18n/vi'
+import { useAppChatStore } from '../stores/appChat'
+import { useArtifactPanelStore } from '../stores/artifactPanel'
+import { DEFAULT_MASCOT, mascotOf } from '../utils/avatar'
+
+type Emit = (name: string, data: unknown) => void
+const mocks = vi.hoisted(() => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }, stream: vi.fn() }))
+vi.mock('../api', () => ({ default: mocks.api }))
+vi.mock('../utils/eventStream', () => ({ readEventStream: mocks.stream }))
+
+const at = '2026-12-25T01:00:00Z'
+const chatOf = (id: string) => ({ id, title: `Chat ${id}`, created_at: at, updated_at: at })
+const message = (id: string, role: ChatMessage['role'], over: Partial<ChatMessage> = {}): ChatMessage => ({ id, chat_id: 'k1', role, status: 'done', text: id, created_at: at, ...over })
+const refused = (code: string, status = 409, body = {}) =>
+  new AxiosError('no', undefined, undefined, undefined, { status, data: { error: code, ...body } } as never)
+
+/** The answer that is being written: the test says what arrives and when it breaks off. */
+let streams: { path: string; emit: Emit; end: (error?: unknown) => void; signal: AbortSignal }[] = []
+beforeEach(() => {
+  setActivePinia(createPinia())
+  localStorage.clear()
+  streams = []
+  Object.values(mocks.api).forEach(call => call.mockReset().mockResolvedValue({ data: {} }))
+  mocks.stream.mockReset().mockImplementation((path: string, signal: AbortSignal, emit: Emit) => new Promise<void>((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('aborted')))
+    streams.push({ path, emit, signal, end: error => (error ? reject(error) : resolve()) })
+  }))
+})
+
+function enter(tenant = 't1', user = 'u1') {
+  const chat = useAppChatStore()
+  chat.enter(tenant, user, true)
+  return chat
+}
+let asked = 0
+function answers(chatId = 'k1') {
+  mocks.api.post.mockImplementation((path: string, body: { text: string }) => {
+    if (!path.endsWith('/messages')) return Promise.resolve({ data: {} })
+    const n = ++asked
+    return Promise.resolve({ data: { chat: chatOf(chatId), question: message(`q${n}`, 'user', { text: body.text }), answer: message(`r${n}`, 'assistant', { status: 'running', text: '' }) } })
+  })
+}
+const lastSent = () => mocks.api.post.mock.calls.filter(([path]) => path.endsWith('/messages')).at(-1)![1]
+
+describe('asking', () => {
+  it('shows the question at once, follows the steps and keeps the saved answer', async () => {
+    const chat = enter()
+    answers()
+    const sending = chat.send('  Còn hàng không?  ', 'CRM (/crm)')
+    expect(chat.messages.map(m => [m.role, m.status, m.text])).toEqual([['user', 'done', 'Còn hàng không?'], ['assistant', 'running', '']])
+    await sending
+    expect(lastSent()).toEqual({ chat_id: '', replace: '', text: 'Còn hàng không?', page: 'CRM (/crm)' })
+    const { emit, end, path } = streams[0]!
+    const id = chat.messages[1]!.id
+    expect(path).toBe(`/tenants/t1/app-chat/messages/${id}/events`)
+    emit('step', { index: 0, step: { tool: 'search_products', status: 'running' } })
+    emit('step', { index: 0, step: { tool: 'search_products', status: 'done' } })
+    expect(chat.messages[1]!.steps).toEqual([{ tool: 'search_products', status: 'done' }])
+    emit('end', message(id, 'assistant', { text: 'Còn 42 cái.' }))
+    end()
+    await flushPromises()
+    expect(chat.busy).toBe(false)
+    expect(chat.messages[1]!.text).toBe('Còn 42 cái.')
+    expect(chat.unread).toBe(true)
+    expect(chat.pulse?.mood).toBe('happy')
+  })
+
+  it('gives the text back when it was not sent', async () => {
+    const chat = enter()
+    mocks.api.post.mockRejectedValue(refused('too_many_turns', 429))
+    chat.draft = ''
+    expect(await chat.send('Doanh thu hôm nay?')).toBe(false)
+    expect(chat.messages).toEqual([])
+    expect(chat.problem).toBe('too_many_turns')
+    expect(chat.draft).toBe('Doanh thu hôm nay?')
+    expect(chat.busy).toBe(false)
+  })
+
+  it('sends what was written meanwhile after a good answer, and gives it back after a stopped one', async () => {
+    const chat = enter()
+    answers()
+    await chat.send('một')
+    await chat.send('hai')
+    await chat.send('ba')
+    expect(chat.queued?.text).toBe('hai\nba')
+    streams[0]!.emit('end', message(chat.messages[1]!.id, 'assistant'))
+    streams[0]!.end()
+    await flushPromises()
+    expect(lastSent()).toMatchObject({ chat_id: 'k1', text: 'hai\nba' })
+    await chat.send('bốn')
+    streams[1]!.emit('end', message(chat.messages.at(-1)!.id, 'assistant', { status: 'stopped' }))
+    await flushPromises()
+    expect(chat.queued).toBeNull()
+    expect(chat.draft).toBe('bốn')
+  })
+
+  it('asks an earlier question again in place of what followed it', async () => {
+    const chat = enter()
+    mocks.api.get.mockResolvedValue({ data: { chat: chatOf('k1'), messages: ['q1', 'r1', 'q2', 'r2'].map((id, i) => message(id, i % 2 ? 'assistant' : 'user')), actions: [{ id: 'a1', message_id: 'r1' }, { id: 'a2', message_id: 'r2' }] } })
+    await chat.openChat('k1')
+    answers()
+    asked = 8
+    await chat.send('q2 sửa', '', 'q2')
+    expect(lastSent()).toMatchObject({ chat_id: 'k1', replace: 'q2', text: 'q2 sửa' })
+    expect(chat.messages.map(m => m.id)).toEqual(['q1', 'r1', 'q9', 'r9'])
+    expect(chat.actions.map(a => a.id)).toEqual(['a1'])
+  })
+
+  it('reads the chat again when the running answer is gone', async () => {
+    const chat = enter()
+    answers()
+    await chat.send('một')
+    mocks.api.get.mockResolvedValue({ data: { chat: chatOf('k1'), messages: [message('q', 'user'), message('r', 'assistant', { status: 'failed', error: 'interrupted' })], actions: [] } })
+    streams[0]!.emit('gone', null)
+    streams[0]!.end()
+    await flushPromises()
+    expect(chat.busy).toBe(false)
+    expect(chat.messages.at(-1)!.error).toBe('interrupted')
+  })
+
+  it('joins a stream again after it breaks', async () => {
+    vi.useFakeTimers()
+    try {
+      const chat = enter()
+      answers()
+      await chat.send('một')
+      streams[0]!.end(new Error('network'))
+      await vi.advanceTimersByTimeAsync(2100)
+      expect(streams).toHaveLength(2)
+      expect(streams[1]!.path).toBe(streams[0]!.path)
+      expect(chat.busy).toBe(true)
+    } finally { vi.useRealTimers() }
+  })
+})
+
+describe('whose chat it is', () => {
+  it('drops everything when the company or the person changes', async () => {
+    const chat = enter()
+    answers()
+    await chat.send('bí mật của t1')
+    const { emit, signal } = streams[0]!
+    const id = chat.messages[1]!.id
+    chat.enter('t2', 'u1', true)
+    expect(signal.aborted).toBe(true)
+    emit('step', { index: 0, step: { tool: 'x', status: 'done' } })
+    expect(chat.messages).toEqual([])
+    expect(chat.busy).toBe(false)
+    expect(id).toBeTruthy()
+    chat.enter('t1', 'u2', true)
+    expect(mocks.api.get.mock.calls.filter(([path]) => path.includes('/chats/'))).toEqual([])
+  })
+
+  it('does not show an old company\'s answer that comes late', async () => {
+    const chat = enter()
+    let reply!: (value: unknown) => void
+    mocks.api.get.mockImplementation((path: string) => path.includes('/chats/') ? new Promise(resolve => { reply = resolve }) : Promise.resolve({ data: {} }))
+    const opening = chat.openChat('k1')
+    chat.enter('t2', 'u1', true)
+    reply({ data: { chat: chatOf('k1'), messages: [message('q', 'user')], actions: [] } })
+    await opening
+    expect(chat.messages).toEqual([])
+    expect(chat.chat).toBeNull()
+  })
+
+  it('comes back to the last chat, and forgets one that is gone', async () => {
+    localStorage.setItem('cqa_app_chat:u1:t1', JSON.stringify({ open: true, chat: 'k1' }))
+    mocks.api.get.mockImplementation((path: string) => path.includes('/chats/') ? Promise.reject(refused('not_found', 404)) : Promise.resolve({ data: { ready: true, problem: '', tools: [], max_text: 9 } }))
+    const chat = enter()
+    expect(chat.isOpen).toBe(true)
+    await flushPromises()
+    expect(chat.chat).toBeNull()
+    expect(JSON.parse(localStorage.getItem('cqa_app_chat:u1:t1')!).chat).toBe('')
+  })
+
+  it('stays closed on a phone, though it was left open', () => {
+    localStorage.setItem('cqa_app_chat:u1:t1', JSON.stringify({ open: true }))
+    const chat = useAppChatStore()
+    chat.enter('t1', 'u1', false)
+    expect(chat.isOpen).toBe(false)
+  })
+})
+
+describe('a card', () => {
+  const action = { id: 'a1', message_id: 'r1', tool: 'remember', status: 'pending', card: {}, expires_at: at }
+  async function withCard() {
+    const chat = enter()
+    mocks.api.get.mockResolvedValue({ data: { chat: chatOf('k1'), messages: [message('r1', 'assistant')], actions: [action] } })
+    await chat.openChat('k1')
+    return chat
+  }
+
+  it('is carried out once confirmed', async () => {
+    const chat = await withCard()
+    mocks.api.post.mockResolvedValue({ data: { action: { ...action, status: 'done', result: 'Đã nhớ.' } } })
+    const confirming = chat.confirm('a1')
+    expect(chat.actions[0]!.status).toBe('executing')
+    expect(await confirming).toBe('')
+    expect(chat.actions[0]).toMatchObject({ status: 'done', result: 'Đã nhớ.' })
+  })
+
+  it('shows what the server says when it was closed elsewhere', async () => {
+    const chat = await withCard()
+    mocks.api.post.mockRejectedValue(refused('action_closed', 409, { action: { ...action, status: 'dismissed' } }))
+    expect(await chat.confirm('a1')).toBe('action_closed')
+    expect(chat.actions[0]!.status).toBe('dismissed')
+  })
+
+  it('asks the server again when no answer came: it may have been done', async () => {
+    const chat = await withCard()
+    mocks.api.post.mockRejectedValue(new AxiosError('Network Error'))
+    mocks.api.get.mockResolvedValue({ data: { chat: chatOf('k1'), messages: [message('r1', 'assistant')], actions: [{ ...action, status: 'done' }] } })
+    expect(await chat.confirm('a1')).toBe('offline')
+    await flushPromises()
+    expect(chat.actions[0]!.status).toBe('done')
+  })
+})
+
+describe('an answer on screen', () => {
+  const show = (text: string) => {
+    const box = document.createElement('div')
+    box.innerHTML = renderAnswer(text, { copyTable: 'Copy' })
+    return box
+  }
+
+  it('opens pages of the app in the app, and says where other links lead', () => {
+    const [inside, api, outside] = show(`[CRM](/t1/crm?tab=orders) [tệp](${location.origin}/api/v1/x) [Bấm đây](https://evil.example/a?b=1)`).querySelectorAll('a')
+    expect(inside!.dataset.inApp).toBe('')
+    expect(inside!.getAttribute('href')).toBe('/t1/crm?tab=orders')
+    expect(api!.dataset.inApp).toBeUndefined()
+    expect(outside!.target).toBe('_blank')
+    expect(outside!.rel).toBe('noopener noreferrer')
+    expect(outside!.textContent).toBe('Bấm đây (evil.example)')
+  })
+
+  // DOMPurify does not clean in happy-dom (see artifact-panel.spec.ts); in a browser it does.
+  const cleans = DOMPurify(window).sanitize('<b>x</b><script>y</script>') === '<b>x</b>'
+  it.skipIf(!cleans)('runs nothing and fetches nothing', () => {
+    const box = show('<img src=x onerror=alert(1)> ![x](https://evil.example/?q=1) [a](javascript:alert(1)) <script>1</script><button data-copy-table>x</button>')
+    expect(box.innerHTML).not.toMatch(/onerror|script|evil\.example|<button/)
+    expect(box.querySelector('a')).toBeNull()
+  })
+
+  it('copies a table the way a spreadsheet takes it', () => {
+    const box = show('Tồn kho:\n\n| Mã | Tồn |\n|---|---:|\n| POLO | 42 |')
+    expect(box.querySelector('[data-copy-table]')!.textContent).toBe('Copy')
+    expect(tableText(box.querySelector('table')!)).toBe('Mã\tTồn\nPOLO\t42')
+  })
+})
+
+describe('small things', () => {
+  it('suggests only what this person may ask, the open page first', () => {
+    const may = (...names: string[]) => ({ ready: true, problem: '', max_text: 1, tools: names.map(name => ({ name, writes: false })) })
+    expect(suggestionsFor(null, 'crm')).toEqual([])
+    expect(suggestionsFor(may('internal_work_find', 'lookup_order'), 'crm')).toEqual(['apc_ask_order', 'apc_ask_my_work'])
+    expect(suggestionsFor(may('internal_work_find', 'cqa_list_complaints', 'inventory_by_sku', 'lookup_order', 'cqa_get_stats'), '')).toHaveLength(4)
+  })
+
+  it('has the mascot the person picked, or the one of the app', () => {
+    expect(mascotOf('mascot:fox')).toBe('fox')
+    for (const other of ['photo:123e4567-e89b-12d3-a456-426614174000', 'https://a.b/c.png', 'mascot:nobody', '', undefined]) expect(mascotOf(other)).toBe(DEFAULT_MASCOT)
+  })
+
+  it('says the same things in both languages', () => {
+    const keys = (all: object) => Object.keys(all).filter(key => key.startsWith('apc_')).sort()
+    expect(keys(vi_)).toEqual(keys(en))
+    expect(keys(vi_).length).toBeGreaterThan(100)
+  })
+
+  it('folds the side menu while the chat is on screen, and gives it back', async () => {
+    const rail = ref(false)
+    const scope = effectScope()
+    scope.run(() => useArtifactRail(rail))
+    const chat = useAppChatStore(), panel = useArtifactPanelStore()
+    chat.visible = true
+    await nextTick()
+    expect(rail.value).toBe(true)
+    // An artifact takes the place of the chat: the menu does not flash open.
+    chat.visible = false
+    panel.open({ id: 'a', name: 'a.md', href: '/a', tenantId: 't1' })
+    await nextTick()
+    expect(rail.value).toBe(true)
+    panel.close()
+    await nextTick()
+    expect(rail.value).toBe(false)
+    // Unfolded by hand while the chat is open: it stays unfolded.
+    chat.visible = true
+    await nextTick()
+    rail.value = false
+    chat.visible = false
+    await nextTick()
+    expect(rail.value).toBe(false)
+    scope.stop()
+  })
+})

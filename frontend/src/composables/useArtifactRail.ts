@@ -1,18 +1,27 @@
 import { watch, type Ref } from 'vue'
+import { useAppChatStore } from '../stores/appChat'
 import { useArtifactPanelStore } from '../stores/artifactPanel'
 
-// An open artifact takes the room: the side menu folds to its rail while
-// the panel is open and comes back as it was when the panel closes (a menu
-// the person folded stays folded).
+// An open artifact or the chat takes the room: the side menu folds to its
+// rail while one of them is open and comes back as it was when the last one
+// closes. A menu the person folded or unfolded by hand meanwhile stays so.
 export function useArtifactRail(rail: Ref<boolean>) {
   const panel = useArtifactPanelStore()
+  const chat = useAppChatStore()
   let before: boolean | null = null
-  watch(() => panel.isOpen, open => {
+  let ours = false
+  const set = (value: boolean) => {
+    ours = true
+    rail.value = value
+    ours = false
+  }
+  watch(rail, value => { if (!ours && before !== null) before = value }, { flush: 'sync' })
+  watch(() => panel.isOpen || chat.visible, open => {
     if (open && before === null) {
       before = rail.value
-      rail.value = true
+      set(true)
     } else if (!open && before !== null) {
-      rail.value = before
+      set(before)
       before = null
     }
   }, { immediate: true })

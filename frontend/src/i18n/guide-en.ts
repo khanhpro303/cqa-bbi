@@ -27,6 +27,7 @@ export default {
   guide_resume: 'Continue the guide',
 
   guide_stop_start: 'Menu',
+  guide_stop_assistant: 'Assistant',
   guide_stop_end: 'Replay',
 
   guide_about_channels: 'Connect Pages and Zalo, and see which ones run',
@@ -103,6 +104,8 @@ export default {
   guide_assistants_text: 'Create an assistant, tell it how to work, then give it a task. You can send PDF, Word, Excel or CSV files for it to read. It remembers past tasks and what you answered.',
   guide_memory_title: 'Tell the AI what to remember',
   guide_memory_text: 'Write what the AI should remember when it works with you, such as that you like short reports.',
+  guide_assistant_title: 'Ask the assistant',
+  guide_assistant_text: 'Click this mascot to open the chat. The assistant looks things up and works with exactly your permissions. Anything that changes data waits for you to confirm it.',
   guide_replay_title: 'That is all',
   guide_replay_text: 'To see this again, click your name here and choose Open the guide.',
   guide_replay_text_phone: 'To see this again, open the menu, tap your name at the end and choose Open the guide.',

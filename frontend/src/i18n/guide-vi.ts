@@ -30,6 +30,7 @@ export default {
   guide_resume: 'Tiếp tục hướng dẫn',
 
   guide_stop_start: 'Menu',
+  guide_stop_assistant: 'Trợ lý',
   guide_stop_end: 'Xem lại',
 
   guide_about_channels: 'Nối Fanpage, Zalo và xem kênh nào đang chạy',
@@ -106,6 +107,8 @@ export default {
   guide_assistants_text: 'Tạo trợ lý, dặn cách làm rồi giao việc. Bạn gửi kèm được file PDF, Word, Excel hoặc CSV để trợ lý đọc. Trợ lý nhớ việc đã làm và câu bạn đã trả lời.',
   guide_memory_title: 'Dặn AI điều cần nhớ',
   guide_memory_text: 'Ghi điều AI cần nhớ khi làm việc với bạn, ví dụ bạn thích báo cáo ngắn gọn.',
+  guide_assistant_title: 'Có gì cứ hỏi trợ lý',
+  guide_assistant_text: 'Bấm mascot này để mở khung chat. Trợ lý tra số liệu và làm việc bằng đúng quyền của bạn. Việc nào làm thay đổi dữ liệu đều chờ bạn bấm xác nhận.',
   guide_replay_title: 'Vậy là xong',
   guide_replay_text: 'Cần xem lại, bấm tên bạn ở đây rồi chọn Xem hướng dẫn.',
   guide_replay_text_phone: 'Cần xem lại, mở menu, bấm tên bạn ở cuối rồi chọn Xem hướng dẫn.',

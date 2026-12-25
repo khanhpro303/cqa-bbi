@@ -1,0 +1,199 @@
+<!--
+  The in-app chat: a panel on the right that pushes the page aside, and the
+  mascot that opens it. The layout mounts it on every page of a company.
+  An open artifact stands in the same place, so it covers the chat until it closes.
+-->
+<template>
+  <template v-if="present">
+    <v-navigation-drawer
+      :model-value="shown"
+      location="end"
+      :permanent="docked"
+      :temporary="!docked"
+      :scrim="false"
+      :width="panelWidth"
+      :touchless="true"
+      disable-route-watcher
+      disable-resize-watcher
+      class="app-chat border-s"
+      :class="{ 'app-chat--resizing': resizing, 'app-chat--over': shown && !docked }"
+      :aria-label="t('apc_name')"
+      data-testid="app-chat"
+    >
+      <div
+        v-if="!phone"
+        class="app-chat__edge"
+        role="separator"
+        aria-orientation="vertical"
+        tabindex="0"
+        :aria-label="t('apc_resize')"
+        :aria-valuemin="CHAT_MIN_WIDTH"
+        :aria-valuemax="widest"
+        :aria-valuenow="panelWidth"
+        @pointerdown="startResize"
+        @keydown.left.prevent="setWidth(panelWidth + 24)"
+        @keydown.right.prevent="setWidth(panelWidth - 24)"
+      />
+      <div class="app-chat__body" :style="phone ? keyboardRoom : undefined">
+        <ChatPanel
+          v-if="shown"
+          :mascot="mascot"
+          :person="person"
+          :page="page"
+          :fresh="fresh"
+          :focus-first="writing"
+          :full="phone"
+          @close="close"
+          @go="go"
+        />
+      </div>
+    </v-navigation-drawer>
+    <ChatLauncher
+      v-if="!phone && !shown && guide.view !== 'home'"
+      ref="launcher"
+      :mascot="mascot"
+      :person="person"
+      :plain="chat.plain || guide.view === 'tour'"
+      :unread="chat.unread"
+      :working="chat.busy"
+      :covered="chat.isOpen && artifact.isOpen"
+      :first-greeting="chat.firstGreeting"
+      @open="open"
+    />
+  </template>
+</template>
+
+<script setup lang="ts">
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useDisplay, useLayout } from 'vuetify'
+import { useI18n } from 'vue-i18n'
+import ChatLauncher from './ChatLauncher.vue'
+import { usePanelResize } from '../../composables/usePanelResize'
+import { CHAT_MIN_WIDTH, useAppChatStore } from '../../stores/appChat'
+import { useArtifactPanelStore } from '../../stores/artifactPanel'
+import { useAuthStore } from '../../stores/auth'
+import { useGuideStore } from '../../stores/guide'
+import { mascotOf } from '../../utils/avatar'
+
+const ChatPanel = defineAsyncComponent(() => import('./ChatPanel.vue'))
+
+const props = defineProps<{
+  tenantId: string
+  /** The side menu as this person sees it: it names the open page. */
+  menu: { route: string; label: string }[]
+}>()
+
+const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
+const guide = useGuideStore()
+const artifact = useArtifactPanelStore()
+const chat = useAppChatStore()
+const { width: viewport, mdAndUp } = useDisplay()
+const { mainRect } = useLayout()
+
+const RAIL = 56
+/** The least a page keeps beside the chat; with less, the chat lies over it. */
+const PAGE_MIN = 840
+const phone = computed(() => !mdAndUp.value)
+const docked = computed(() => viewport.value >= RAIL + PAGE_MIN + CHAT_MIN_WIDTH)
+const widest = computed(() => Math.max(CHAT_MIN_WIDTH, viewport.value - RAIL - (docked.value ? PAGE_MIN : 200)))
+const panelWidth = computed(() => (phone.value ? viewport.value : Math.min(chat.width, widest.value)))
+const setWidth = (px: number) => chat.setWidth(Math.min(px, widest.value))
+const { resizing, startResize } = usePanelResize(setWidth)
+
+const present = computed(() => !!props.tenantId && !!auth.user?.id && !!auth.tenantPerms.role)
+// The guide shows the pages themselves: the chat makes room for it.
+const shown = computed(() => present.value && chat.isOpen && !artifact.isOpen && !['home', 'tour'].includes(guide.view))
+watch(shown, value => { chat.visible = value; if (value) chat.unread = false }, { immediate: true })
+
+/** Opened just now by the person; a panel that was left open does not greet again. */
+const fresh = ref(false)
+/** The next panel takes the focus: the person asked for it here. */
+const writing = ref(false)
+watch(() => [present.value ? props.tenantId : '', present.value ? auth.user!.id : ''] as const, ([tenant, user]) => {
+  fresh.value = writing.value = false
+  chat.enter(tenant, user, !phone.value)
+}, { immediate: true })
+
+const mascot = computed(() => mascotOf(auth.user?.avatar))
+/** Vietnamese names end with the given name. */
+const person = computed(() => (auth.user?.name || '').trim().split(/\s+/).at(-1) ?? '')
+
+const page = computed(() => {
+  const base = `/${props.tenantId}`
+  const item = props.menu.filter(({ route: to }) => route.path === to || (to !== base && route.path.startsWith(`${to}/`))).at(-1)
+  const section = route.path.slice(base.length + 1).split('/')[0] ?? ''
+  if (!item) return { title: '', section, text: '' }
+  const title = t(item.label), within = (path: string) => path.slice(base.length) || '/'
+  const long = `${title} (${within(route.fullPath)})`
+  return { title, section, text: long.length <= 200 ? long : `${title} (${within(route.path)})`.slice(0, 200) }
+})
+
+// ---------- Opening and closing ----------
+const launcher = useTemplateRef('launcher')
+
+function open() {
+  if (artifact.isOpen) artifact.close()
+  fresh.value = !chat.isOpen
+  writing.value = !phone.value
+  chat.open()
+}
+async function close() {
+  chat.close()
+  await nextTick()
+  launcher.value?.focus()
+}
+function go(path: string) {
+  void router.push(path)
+  if (phone.value) chat.close()
+}
+function onKey(event: KeyboardEvent) {
+  if (event.key.toLowerCase() !== 'j' || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
+  if (!present.value || guide.view === 'home' || guide.view === 'tour' || document.querySelector('.v-dialog.v-overlay--active')) return
+  event.preventDefault()
+  if (shown.value) void close()
+  else open()
+}
+
+// ---------- Room for others ----------
+// What floats in the corner (the launcher, the guide's button) keeps clear of the panel.
+const side = computed(() => (shown.value && phone.value ? '100vw' : `${docked.value || !shown.value ? mainRect.value.right : panelWidth.value}px`))
+watch(side, value => document.documentElement.style.setProperty('--cqa-side', value), { immediate: true })
+
+/** The keyboard of a phone covers the page without telling it: stay in what is left. */
+const keyboardRoom = ref<Record<string, string>>()
+function fitKeyboard() {
+  const view = window.visualViewport
+  keyboardRoom.value = view ? { maxHeight: `${view.offsetTop + view.height - mainRect.value.top}px` } : undefined
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKey)
+  window.visualViewport?.addEventListener('resize', fitKeyboard)
+  window.visualViewport?.addEventListener('scroll', fitKeyboard)
+  fitKeyboard()
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey)
+  window.visualViewport?.removeEventListener('resize', fitKeyboard)
+  window.visualViewport?.removeEventListener('scroll', fitKeyboard)
+  document.documentElement.style.removeProperty('--cqa-side')
+  chat.visible = false
+  chat.enter('', '', false)
+})
+defineExpose({ open })
+</script>
+
+<style scoped>
+.app-chat { overflow: visible; }
+.app-chat--resizing { transition: none !important; user-select: none; }
+.app-chat--over { box-shadow: -18px 0 48px -24px rgba(15, 23, 42, 0.45); }
+.app-chat :deep(.v-navigation-drawer__content) { display: flex; flex-direction: column; overflow: hidden; }
+.app-chat__body { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.app-chat__edge { position: absolute; top: 0; bottom: 0; left: -4px; z-index: 2; width: 8px; cursor: col-resize; touch-action: none; }
+.app-chat__edge:hover, .app-chat__edge:focus-visible, .app-chat--resizing .app-chat__edge { outline: none; background: rgba(var(--v-theme-primary), 0.25); }
+@media print { .app-chat { display: none !important; } }
+</style>

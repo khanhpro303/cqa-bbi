@@ -29,6 +29,15 @@ export function safeAvatarUrl(raw?: string | null): string {
   }
 }
 
+/** Who speaks for the app when a person has not picked a mascot. */
+export const DEFAULT_MASCOT = 'robot'
+
+/** The mascot a person picked as their avatar, or the app's own. */
+export function mascotOf(raw?: string | null): string {
+  const value = (raw || '').trim()
+  return mascotUrls.has(value) ? value.slice('mascot:'.length) : DEFAULT_MASCOT
+}
+
 /** First and last word initials ("Nguyễn Mạnh Cường" → "NC"); one letter for tiny avatars; '' when the name has none. */
 export function avatarInitials(name?: string | null, max: 1 | 2 = 2): string {
   const letters = (name || '').normalize('NFC').trim().split(/\s+/)
