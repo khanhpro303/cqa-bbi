@@ -79,6 +79,17 @@ func SendVerifiedGroupNotice(ctx context.Context, cfg *config.Config, channel mo
 	return sendStaffText(ctx, cfg, channel, groupID, true, deliveryKey, text, true)
 }
 
+// SendGroupNoticeToMembers is SendVerifiedGroupNotice for one CRM group: only
+// memberIDs, the account's owners and the tenant's bots may be in the live
+// group, instead of anyone linked as staff on the channel.
+func SendGroupNoticeToMembers(ctx context.Context, cfg *config.Config, channel models.Channel, groupID string, memberIDs []string, deliveryKey, text string) (string, error) {
+	text = strings.TrimSpace(text)
+	if len(memberIDs) == 0 || text == "" || strings.ContainsRune(text, '\x00') || utf8.RuneCountInString(text) > maxGroupNoticeRunes {
+		return "", errors.New("invalid personal Zalo notice")
+	}
+	return sendStaffPart(ctx, cfg, channel, groupID, true, deliveryKey, "notice", groupNotice{Text: text, StaffMemberIDs: memberIDs}, true)
+}
+
 func sendStaffText(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string, isGroup bool, deliveryKey, text string, verifyRoster bool) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" || strings.ContainsRune(text, '\x00') || utf8.RuneCountInString(text) > maxGroupNoticeRunes {
@@ -134,7 +145,7 @@ func sendStaffPart(ctx context.Context, cfg *config.Config, channel models.Chann
 		if _, err := ValidateGroup(ctx, channel, recipient, nil); err != nil {
 			return "", err
 		}
-		part.StaffMemberIDs, err = verifiedStaffMemberIDs(ctx, channel)
+		part.StaffMemberIDs, err = verifiedStaffMemberIDs(ctx, channel, part.StaffMemberIDs)
 		if err != nil {
 			return "", onChannel(channel, err)
 		}
@@ -191,6 +202,10 @@ type UnverifiedMembersError struct {
 }
 
 func (e *UnverifiedMembersError) Error() string {
+	return fmt.Sprintf("nhóm có %d tài khoản chưa xác minh là nhân viên%s nên thông báo nội bộ chưa được gửi. Liên kết các tài khoản này với nhân viên trong phần cài đặt kênh, hoặc đưa họ ra khỏi nhóm", e.Total, e.list())
+}
+
+func (e *UnverifiedMembersError) list() string {
 	list := strings.Join(e.Names, ", ")
 	if more := e.Total - len(e.Names); list != "" && more > 0 {
 		list += fmt.Sprintf(" và %d tài khoản khác", more)
@@ -198,7 +213,7 @@ func (e *UnverifiedMembersError) Error() string {
 	if list != "" {
 		list = " (" + list + ")"
 	}
-	return fmt.Sprintf("nhóm có %d tài khoản chưa xác minh là nhân viên%s nên thông báo nội bộ chưa được gửi. Liên kết các tài khoản này với nhân viên trong phần cài đặt kênh, hoặc đưa họ ra khỏi nhóm", e.Total, list)
+	return list
 }
 
 // GatewayRefusal is a notice the gateway did not send, for a reason a person
@@ -274,6 +289,25 @@ func LogReason(err error) string {
 		return fmt.Sprintf("group has %d unverified members", unverified.Total)
 	}
 	return err.Error()
+}
+
+// NoticeReason says to the person who asked for a group notice why it did not
+// go out: the errors written for people as they are, the rest in general terms.
+// Such a notice allows only the group's employees in CRM (SendGroupNoticeToMembers).
+func NoticeReason(err error) string {
+	var unverified *UnverifiedMembersError
+	var refusal *GatewayRefusal
+	switch {
+	case errors.Is(err, ErrUnconfirmed):
+		return ErrUnconfirmed.Error()
+	case errors.Is(err, ErrGroupUnavailable):
+		return "nhóm chưa được duyệt, hoặc chưa được xác nhận là chỉ có nhân viên trong phần cài đặt kênh"
+	case errors.As(err, &unverified):
+		return fmt.Sprintf("nhóm Zalo có %d tài khoản không nằm trong danh sách nhân viên của nhóm trong CRM%s. Thêm họ vào nhóm trong CRM nếu là nhân viên, hoặc đưa họ ra khỏi nhóm Zalo", unverified.Total, unverified.list())
+	case errors.Is(err, ErrNoLinkedStaff), errors.Is(err, errAccountDisconnected), errors.As(err, &refusal):
+		return err.Error()
+	}
+	return "hệ thống chưa gửi được tin lúc này"
 }
 
 func findNoticeAccount(ctx context.Context, baseURL, secret string, channel models.Channel) (string, error) {

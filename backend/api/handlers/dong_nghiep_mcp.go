@@ -103,33 +103,40 @@ func isDongNghiepMCPTool(name string) bool {
 	return false
 }
 
-// dongNghiepMCPScope derives the staff member from the signed turn and checks
-// it again against the current channel and whitelist. Discovery without a
-// signed token and test-console turns receive no task tools.
-func dongNghiepMCPScope(ctx context.Context, tenantID, agentType string, permission *engine.GroupPermissionContext) (dongNghiepCaller, bool) {
+// staffInboxMCPScope derives the staff member from a turn signed for their own
+// chat with the bot, and checks them again against the current channel and
+// whitelist. Discovery without a signed token and test-console turns have none.
+func staffInboxMCPScope(ctx context.Context, tenantID, agentType string, permission *engine.GroupPermissionContext) (models.Channel, string, bool) {
+	var channel models.Channel
 	if permission == nil || permission.DryRun || permission.Simulate ||
 		agentType != agents.TierPrivate || permission.AgentType != agents.TierPrivate ||
 		permission.TenantID != tenantID || permission.GroupChat || permission.ZaloGroupID != "" ||
 		permission.PersonalZalo == permission.VerifiedZaloOAInbox ||
 		permission.ChannelID == "" || permission.ZaloUserID == "" || permission.AgentKey == "" {
-		return dongNghiepCaller{}, false
+		return channel, "", false
 	}
 	channelType := "personal_zalo_import"
 	if permission.VerifiedZaloOAInbox {
 		channelType = "zalo_oa"
 	}
-	var channel models.Channel
 	err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ?",
 		permission.ChannelID, tenantID, channelType, true).Take(&channel).Error
 	if err != nil || !dongNghiepChannelEnabled(channel) {
+		return channel, "", false
+	}
+	userID, err := dongNghiepStaffUser(db.DB.WithContext(ctx), channel, permission.ZaloUserID, false)
+	return channel, userID, err == nil && userID != ""
+}
+
+// dongNghiepMCPScope is staffInboxMCPScope for the agent that serves the
+// channel as Đồng nghiệp. Other turns receive no task tools.
+func dongNghiepMCPScope(ctx context.Context, tenantID, agentType string, permission *engine.GroupPermissionContext) (dongNghiepCaller, bool) {
+	channel, userID, ok := staffInboxMCPScope(ctx, tenantID, agentType, permission)
+	if !ok {
 		return dongNghiepCaller{}, false
 	}
 	scope, enabled, err := dongNghiepScopeForChannel(ctx, channel)
 	if err != nil || !enabled || scope.agent.Key != permission.AgentKey {
-		return dongNghiepCaller{}, false
-	}
-	userID, err := dongNghiepStaffUser(db.DB.WithContext(ctx), channel, permission.ZaloUserID, false)
-	if err != nil || userID == "" {
 		return dongNghiepCaller{}, false
 	}
 	return dongNghiepCaller{scope: scope, userID: userID, sender: permission.ZaloUserID, turnID: permission.InternalWorkTurnID,
@@ -149,7 +156,11 @@ func handleDongNghiepMCPTool(ctx context.Context, tenantID, agentType string,
 	if !ok || !permission.ToolAllowed(name) || (permission.DryRun && agents.ToolWrites(name)) {
 		return erpMCPResult([]byte(`{"error":"forbidden_token"}`), true)
 	}
-	result, err := runDongNghiepMCPTool(ctx, caller, name, raw)
+	return dongNghiepMCPResult(runDongNghiepMCPTool(ctx, caller, name, raw))
+}
+
+// dongNghiepMCPResult is a tool's answer, or its refusal as a stable code.
+func dongNghiepMCPResult(result any, err error) gin.H {
 	if err != nil {
 		code := "internal_work_unavailable"
 		answer := gin.H{}

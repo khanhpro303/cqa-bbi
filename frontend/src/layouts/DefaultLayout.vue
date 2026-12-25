@@ -130,15 +130,17 @@
 
         <!-- User info with clickable avatar for profile -->
         <div v-if="!isRail" class="mt-2 d-flex align-center" data-guide="profile">
-          <IdentityAvatar :name="userLabel" :src="authStore.user?.avatar" size="32" class="mr-2 cursor-pointer" @click="profileDialog = true" />
-          <div class="text-body-2 text-truncate flex-grow-1 cursor-pointer" style="cursor: pointer" @click="profileDialog = true">
-            {{ userLabel }}
-          </div>
+          <button type="button" class="sidebar-user" aria-haspopup="dialog" :title="$t('user_profile')" data-testid="open-profile" @click="profileDialog = true">
+            <IdentityAvatar :name="userLabel" :src="authStore.user?.avatar" size="32" />
+            <span class="text-body-2 text-truncate">{{ userLabel }}</span>
+          </button>
           <v-btn icon="mdi-logout" variant="text" size="small" @click="handleLogout" />
         </div>
 
         <!-- Avatar when rail mode (clickable for profile) -->
-        <IdentityAvatar v-if="isRail" data-guide="profile" :name="userLabel" :src="authStore.user?.avatar" size="28" class="mt-2 cursor-pointer" @click="profileDialog = true" />
+        <button v-if="isRail" type="button" class="sidebar-user is-rail mt-2" data-guide="profile" aria-haspopup="dialog" :aria-label="$t('user_profile')" :title="$t('user_profile')" @click="profileDialog = true">
+          <IdentityAvatar :name="userLabel" :src="authStore.user?.avatar" size="28" />
+        </button>
 
         <v-btn v-if="isRail" icon="mdi-logout" variant="text" size="small" class="mt-2" :aria-label="$t('logout')" :title="$t('logout')" @click="handleLogout" />
 
@@ -248,91 +250,7 @@
     @later="showSnack($t('guide_later_hint'), 'info')"
   />
 
-  <!-- Profile Dialog -->
-  <v-dialog v-model="profileDialog" max-width="500" persistent>
-    <v-card>
-      <v-card-title class="d-flex align-center">
-        <v-icon start>mdi-account-circle</v-icon>
-        {{ $t('user_profile') }}
-        <v-spacer />
-        <v-btn icon="mdi-close" variant="text" size="small" @click="profileDialog = false" />
-      </v-card-title>
-
-      <v-divider />
-
-      <v-card-text>
-        <ProfileAvatar class="mb-6" />
-
-        <!-- Guide for new users, whenever they want it again -->
-        <button type="button" class="profile-guide mb-6" :disabled="!tenantId" data-testid="profile-guide" @click="openGuide">
-          <v-icon color="primary" aria-hidden="true">mdi-compass-outline</v-icon>
-          <span>
-            <strong>{{ $t('guide_open') }}</strong>
-            <small>{{ $t(tenantId ? 'guide_open_text' : 'guide_open_no_company') }}</small>
-          </span>
-          <v-icon v-if="tenantId" size="20" aria-hidden="true">mdi-chevron-right</v-icon>
-        </button>
-
-        <!-- Display name -->
-        <v-text-field
-          v-model="profileForm.name"
-          :label="$t('display_name')"
-          prepend-inner-icon="mdi-account"
-          class="mb-3"
-        />
-
-        <!-- Email (readonly) -->
-        <v-text-field
-          :model-value="authStore.user?.email"
-          :label="$t('email')"
-          prepend-inner-icon="mdi-email"
-          readonly
-          disabled
-          class="mb-3"
-        />
-
-        <v-btn color="primary" :loading="savingProfile" @click="saveProfile" class="mb-6">
-          {{ $t('save_settings') }}
-        </v-btn>
-
-        <v-divider class="mb-4" />
-
-        <LinkedAccountManager provider="google" :active="profileDialog" show-divider />
-        <LinkedAccountManager provider="facebook" :active="profileDialog" show-divider />
-
-        <div class="text-subtitle-2 font-weight-bold mb-3">
-          <v-icon start size="small">mdi-lock</v-icon>
-          {{ $t('change_password') }}
-        </div>
-
-        <v-text-field
-          v-model="passwordForm.currentPassword"
-          :label="$t('current_password')"
-          type="password"
-          prepend-inner-icon="mdi-lock"
-          class="mb-2"
-        />
-        <v-text-field
-          v-model="passwordForm.newPassword"
-          :label="$t('new_password')"
-          type="password"
-          prepend-inner-icon="mdi-lock-plus"
-          class="mb-2"
-        />
-        <v-text-field
-          v-model="passwordForm.confirmPassword"
-          :label="$t('confirm_password')"
-          type="password"
-          prepend-inner-icon="mdi-lock-check"
-          class="mb-3"
-        />
-
-        <v-btn color="primary" variant="outlined" :loading="changingPassword" @click="changePassword">
-          {{ $t('change_password') }}
-        </v-btn>
-      </v-card-text>
-    </v-card>
-  </v-dialog>
+  <ProfileDialog v-model="profileDialog" :has-company="!!tenantId" @guide="openGuide" @notify="showSnack" />
 
   <!-- Global Approval Modal -->
   <v-dialog v-model="globalApproveDialog" max-width="550">
@@ -468,8 +386,7 @@ import CampaignWarningBell from '../components/CampaignWarningBell.vue'
 import IdentityAvatar from '../components/channels/IdentityAvatar.vue'
 import PersonalZaloApprovalNotice from '../components/channels/PersonalZaloApprovalNotice.vue'
 import api from '../api'
-import LinkedAccountManager from '../components/LinkedAccountManager.vue'
-import ProfileAvatar from '../components/profile/ProfileAvatar.vue'
+import ProfileDialog from '../components/profile/ProfileDialog.vue'
 
 const GuideHost = defineAsyncComponent(() => import('../components/guide/GuideHost.vue'))
 
@@ -603,14 +520,9 @@ async function createFromSidebar() {
 
 // Profile dialog
 const profileDialog = ref(false)
-const savingProfile = ref(false)
-const changingPassword = ref(false)
 const snackbar = ref(false)
 const snackText = ref('')
 const snackColor = ref('success')
-
-const profileForm = ref({ name: '' })
-const passwordForm = ref({ currentPassword: '', newPassword: '', confirmPassword: '' })
 
 // Version update check
 const updateInfo = ref<any>(null)
@@ -647,13 +559,6 @@ onMounted(async () => {
   } catch { /* ignore */ }
 })
 
-// Load profile data when dialog opens
-watch(profileDialog, async (val) => {
-  if (val && authStore.user) {
-    profileForm.value.name = authStore.user.name || ''
-    passwordForm.value = { currentPassword: '', newPassword: '', confirmPassword: '' }
-  }
-})
 // Back from linking an account. Facebook also has a tab on the settings page.
 watch(() => [route.query.google_link, route.name !== 'settings' && route.query.facebook_link], (results) => {
   if (results.some((result) => typeof result === 'string')) profileDialog.value = true
@@ -734,51 +639,6 @@ function showSnack(text: string, color: string) {
   snackText.value = text
   snackColor.value = color
   snackbar.value = true
-}
-
-async function saveProfile() {
-  if (!profileForm.value.name.trim()) {
-    showSnack(t('validation_required'), 'error')
-    return
-  }
-  savingProfile.value = true
-  try {
-    await authStore.updateProfile(profileForm.value.name.trim())
-    showSnack(t('profile_updated'), 'success')
-  } catch (err: any) {
-    showSnack(err.response?.data?.error || t('error'), 'error')
-  } finally {
-    savingProfile.value = false
-  }
-}
-
-async function changePassword() {
-  if (passwordForm.value.newPassword !== passwordForm.value.confirmPassword) {
-    showSnack(t('password_mismatch') || 'Passwords do not match', 'error')
-    return
-  }
-  if (passwordForm.value.newPassword.length < 6) {
-    showSnack(t('password_too_short') || 'Password must be at least 6 characters', 'error')
-    return
-  }
-  changingPassword.value = true
-  try {
-    await api.put('/profile/password', {
-      current_password: passwordForm.value.currentPassword,
-      new_password: passwordForm.value.newPassword,
-    })
-    showSnack(t('success'), 'success')
-    passwordForm.value = { currentPassword: '', newPassword: '', confirmPassword: '' }
-  } catch (err: any) {
-    const error = err.response?.data?.error
-    if (error === 'wrong_current_password') {
-      showSnack(t('wrong_password') || 'Wrong current password', 'error')
-    } else {
-      showSnack(error || t('error'), 'error')
-    }
-  } finally {
-    changingPassword.value = false
-  }
 }
 
 // Global Customer Approval Banner & Modal State
@@ -1024,27 +884,25 @@ async function deleteGlobalCustomer(customerId: string) {
   }
 }
 
-.profile-guide {
+.sidebar-user {
   display: flex;
+  flex: 1;
   align-items: center;
-  gap: 14px;
-  width: 100%;
-  padding: 12px 14px;
-  border: 1px solid rgba(var(--v-theme-primary), 0.28);
-  border-radius: 12px;
-  background: rgba(var(--v-theme-primary), 0.05);
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
   color: inherit;
-  font: inherit;
   text-align: start;
   cursor: pointer;
   transition: background-color 150ms ease;
 }
-.profile-guide span { flex: 1; min-width: 0; }
-.profile-guide strong { display: block; font-size: 0.9375rem; font-weight: 600; }
-.profile-guide small { display: block; font-size: 0.8125rem; line-height: 1.4; opacity: 0.72; }
-.profile-guide:hover:enabled { background: rgba(var(--v-theme-primary), 0.1); }
-.profile-guide:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
-.profile-guide:disabled { border-color: rgba(var(--v-border-color), var(--v-border-opacity)); background: none; cursor: default; }
+.sidebar-user:hover { background: rgba(var(--v-theme-primary), 0.08); }
+.sidebar-user:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); }
+.sidebar-user.is-rail { min-height: 0; padding: 1px; border-radius: 50%; }
 
 .update-cmd-code {
   background: rgba(var(--v-theme-on-surface), 0.08);

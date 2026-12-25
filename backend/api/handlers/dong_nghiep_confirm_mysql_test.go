@@ -413,6 +413,7 @@ func TestDongNghiepMergedOATurnMySQL(t *testing.T) {
 	// Langflow, the AI model and Zalo are stubs; what matters is the token of
 	// the agent's turn and whether the classifier was asked before it.
 	var grants []*engine.GroupPermissionContext
+	prompt := "" // of the last agent turn
 	classified, label, route := 0, "OUT_OF_SCOPE", f.agent.Key
 	originalTransport := http.DefaultTransport
 	http.DefaultTransport = chatbotFixtureTransport(func(r *http.Request) (*http.Response, error) {
@@ -431,6 +432,8 @@ func TestDongNghiepMergedOATurnMySQL(t *testing.T) {
 				return nil, err
 			}
 			grants = append(grants, grant)
+			raw, _ := json.Marshal(input.Tweaks)
+			prompt = string(raw)
 			body = `{"outputs":[{"outputs":[{"text":"Dạ em ghi nhận."}]}]}`
 		case r.URL.Host == "langflow.test":
 			body = `{}`
@@ -565,6 +568,9 @@ func TestDongNghiepMergedOATurnMySQL(t *testing.T) {
 	if !first.VerifiedZaloOAInbox || first.InternalWorkTurnID == "" || first.StaffUserID != f.manager || tools(first) != 5 {
 		t.Fatalf("merged staff turn: verified=%v turn=%q staff=%q tools=%d", first.VerifiedZaloOAInbox, first.InternalWorkTurnID, first.StaffUserID, tools(first))
 	}
+	if !strings.Contains(prompt, "ĐỒNG NGHIỆP: GIAO VIỆC") {
+		t.Fatal("the merged turn has no guide to the work tools")
+	}
 	if bubbles != 3 {
 		t.Fatalf("messages recorded for Đồng nghiệp = %d, want each of the 3 once", bubbles)
 	}
@@ -613,15 +619,22 @@ func TestDongNghiepMergedOATurnMySQL(t *testing.T) {
 		t.Fatalf("next message answered by %q with %d tools, classifier asked %d times", held.AgentKey, tools(held), classified)
 	}
 
-	// Without Đồng nghiệp on the team a merged turn stays as it was.
+	// Without Đồng nghiệp on the team a merged turn is still the sender's own
+	// inbox, so the agent knows the internal groups, but gets no work tools and
+	// no guide to them.
 	alone, err := agents.SaveTeam(ctx, f.tenant, f.manager, agents.TeamInput{Name: "Chỉ có Kho", DefaultAgentID: stock.ID,
 		Members: []agents.MemberInput{{AgentID: stock.ID, Enabled: true}}})
 	must(err)
 	must(db.DB.Model(&f.channel).Update("ai_team_id", alone.ID).Error)
+	started := time.Now()
 	send("còn FF901 không")
-	if plain := answer(); classified != 3 || plain.AgentKey != stock.Key || plain.VerifiedZaloOAInbox || plain.InternalWorkTurnID != "" {
-		t.Fatalf("turn without Đồng nghiệp: agent=%q verified=%v turn=%q, classifier asked %d times",
-			plain.AgentKey, plain.VerifiedZaloOAInbox, plain.InternalWorkTurnID, classified)
+	between := time.Now()
+	send("size L nhé")
+	if plain := answer(); classified != 3 || plain.AgentKey != stock.Key || !plain.VerifiedZaloOAInbox || plain.InternalWorkTurnID == "" ||
+		plain.InternalWorkTurnAt < started.UnixMilli() || plain.InternalWorkTurnAt > between.UnixMilli() ||
+		tools(plain) != 0 || strings.Contains(prompt, "ĐỒNG NGHIỆP: GIAO VIỆC") ||
+		len(visibleInternalGroupMCPTools(ctx, f.tenant, agents.TierPrivate, mcpTurn{permissions: plain})) != 1 {
+		t.Fatalf("turn without Đồng nghiệp: %+v with %d work tools, classifier asked %d times", plain, tools(plain), classified)
 	}
 	// Only internal work waits for Đồng nghiệp: the same turn reads the app,
 	// internal work included, as the sender may in the app.

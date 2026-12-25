@@ -139,7 +139,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		if !draft && identity.AgentType == agents.TierPrivate && req.ThreadType == personalZaloThreadUser {
 			// Đồng nghiệp tools tell this staff message from the one a plan
 			// was drafted on.
-			permissions.InternalWorkTurnID = dongNghiepTurnID(req)
+			permissions.InternalWorkTurnID, permissions.InternalWorkTurnAt = dongNghiepTurnID(req), personalZaloTurnStart(req)
 			// Their own chat with the bot: the long-term memory is theirs.
 			permissions.StaffID, permissions.StaffUserID = identity.ID, identity.StaffUserID
 		}
