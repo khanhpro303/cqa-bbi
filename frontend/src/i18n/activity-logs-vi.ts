@@ -218,6 +218,7 @@ export default {
   al_ev_crm_group_delete: 'Xoá nhóm Zalo khỏi CRM',
   al_ev_customer_case_updated: 'Cập nhật khiếu nại hoặc việc nội bộ',
   al_ev_internal_work_staff_policy_updated: 'Đổi cấu hình giao việc của nhân viên',
+  al_ev_internal_work_group_notice: 'Nhờ chatbot gửi tin vào nhóm nội bộ',
   al_ev_erp_settings_updated: 'Đổi kết nối ERP',
   al_ev_erp_toggle_active: 'Bật hoặc tắt ERP cho chatbot',
   al_ev_erp_exclusion_imported: 'Nhập danh sách sản phẩm loại trừ',

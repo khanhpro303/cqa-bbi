@@ -74,6 +74,11 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 		// verified human turn. Runtime discovery is tested separately.
 		listed[tool.Name] = true
 	}
+	// What the bot knows of internal groups comes with a staff chat too.
+	for _, tool := range internalGroupMCPTools() {
+		served[tool.Name] = true
+		listed[tool.Name] = false
+	}
 	// Task tools are served on a task run. Those every task run gets are
 	// hidden from configuration; the others are ticked on the agent.
 	auto := agents.Agent{OwnerUserID: "fixture", Options: agents.Options{Delegates: []string{"fixture"}}}.TaskTools()

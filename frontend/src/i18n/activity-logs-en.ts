@@ -218,6 +218,7 @@ export default {
   al_ev_crm_group_delete: 'Deleted a Zalo group from the CRM',
   al_ev_customer_case_updated: 'Updated a complaint or internal task',
   al_ev_internal_work_staff_policy_updated: 'Changed the work settings of a colleague',
+  al_ev_internal_work_group_notice: 'Asked the chatbot to post to an internal group',
   al_ev_erp_settings_updated: 'Changed the ERP connection',
   al_ev_erp_toggle_active: 'Turned ERP for the chatbot on or off',
   al_ev_erp_exclusion_imported: 'Imported excluded products',

@@ -88,6 +88,10 @@ type GroupPermissionContext struct {
 	// the one internal_work_plan drafted on, so the assigner always sees the
 	// summary before work is sent. Old tokens omit it and cannot commit.
 	InternalWorkTurnID string `json:"internal_work_turn_id,omitempty"`
+	// InternalWorkTurnAt is when the first message of that turn was sent, in
+	// Unix milliseconds. An answer typed before a group notice was drafted
+	// does not confirm it. Old tokens omit it and cannot send a notice.
+	InternalWorkTurnAt int64 `json:"internal_work_turn_at,omitempty"`
 	// UnansweredLookupID is unique to the current signed chatbot attempt.
 	UnansweredLookupID string `json:"unanswered_lookup_id,omitempty"`
 	// ArrivalAttemptID isolates OA image candidates even when handover tracking is disabled.
@@ -201,6 +205,12 @@ type AssistantsGrant struct {
 // private turn that may use their long-term memory.
 func (p GroupPermissionContext) HasStaffIdentity() bool {
 	return p.AgentType == "private" && (p.StaffID != "" || p.StaffUserID != "")
+}
+
+// InStaffInbox reports whether the turn is a staff member's own verified chat
+// with a bot: personal Zalo, or an OA message with a checked signature.
+func (p GroupPermissionContext) InStaffInbox() bool {
+	return p.HasStaffIdentity() && !p.GroupChat && p.ZaloGroupID == "" && p.PersonalZalo != p.VerifiedZaloOAInbox
 }
 
 // GroupPermission holds the permissions for a single CRM group.
