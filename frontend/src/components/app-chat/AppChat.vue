@@ -146,7 +146,8 @@ function open() {
 async function close() {
   chat.close()
   await nextTick()
-  launcher.value?.focus()
+  if (launcher.value) launcher.value.focus()
+  else document.querySelector<HTMLElement>('[data-testid=chat-open-bar]')?.focus() // the phone's button, in the top bar
 }
 function go(path: string) {
   void router.push(path)
@@ -189,17 +190,20 @@ watch([shown, phone], () => { void nextTick(fitFoot) })
 
 // ---------- On a phone the chat is a screen of its own ----------
 watch(() => shown.value && phone.value, over => { main()?.toggleAttribute('inert', over) }, { flush: 'post' })
-/** The phone's Back button closes the chat, and the page behind it stays. */
+watch(() => route.path, () => { if (phone.value && shown.value) chat.close() })
+/** The phone's Back button closes the chat, and the page behind it stays. The history tells of it before any guard runs. */
 let back = false
-const onBack = () => { back = true; setTimeout(() => { back = false }) }
-const stopBack = router.beforeEach(() => {
-  if (!back || !phone.value || !shown.value) return
-  chat.close()
-  return false
-})
+const leaveBack = [
+  router.options.history.listen((_to, _from, { direction }) => { back = direction !== 'forward' }),
+  router.beforeEach(() => {
+    if (!back || !phone.value || !shown.value) return
+    chat.close()
+    return false
+  }),
+  router.afterEach(() => { back = false }),
+]
 
 onMounted(() => {
-  window.addEventListener('popstate', onBack, { capture: true })
   main()?.toggleAttribute('inert', shown.value && phone.value)
   if (main()) pageSize.observe(main()!)
   window.addEventListener('keydown', onKey)
@@ -208,8 +212,7 @@ onMounted(() => {
   fitKeyboard()
 })
 onBeforeUnmount(() => {
-  stopBack()
-  window.removeEventListener('popstate', onBack, { capture: true })
+  leaveBack.forEach(leave => leave())
   pageSize.disconnect()
   main()?.removeAttribute('inert')
   main()?.style.removeProperty('--cqa-foot')

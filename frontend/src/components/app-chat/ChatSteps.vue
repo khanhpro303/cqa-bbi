@@ -40,5 +40,6 @@ li small { flex: none; opacity: 0.8; }
 .is-running .v-icon { color: rgb(var(--v-theme-info)); animation: step-turn 1.1s linear infinite; }
 @keyframes step-turn { to { transform: rotate(360deg); } }
 @keyframes step-in { from { opacity: 0; transform: translateY(4px); } }
+@media (pointer: coarse) { summary { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) { li, .is-running .v-icon { animation: none; } }
 </style>

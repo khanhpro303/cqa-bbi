@@ -76,6 +76,7 @@ export default {
   apc_err_not_found: 'This conversation no longer exists.',
   apc_err_invalid_message: 'This message is not valid. Make it shorter and send it again.',
   apc_err_turn_running: 'The assistant is answering another question. Send this one after it.',
+  apc_err_delete_busy: 'This chat is being answered or is carrying something out. Delete it once that is done.',
   apc_err_too_many_turns: 'Many people are asking right now. Wait a moment and send it again.',
   apc_err_daily_limit: 'You have reached the number of questions for today. Come back tomorrow.',
   apc_err_rate_limit_exceeded: 'That was a bit fast. Wait a minute and try again.',

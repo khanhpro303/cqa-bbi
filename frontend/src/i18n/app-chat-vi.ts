@@ -76,6 +76,7 @@ export default {
   apc_err_not_found: 'Không tìm thấy cuộc trò chuyện này nữa.',
   apc_err_invalid_message: 'Tin nhắn chưa hợp lệ. Hãy viết ngắn hơn rồi gửi lại.',
   apc_err_turn_running: 'Trợ lý đang trả lời một câu khác. Chờ xong rồi gửi tiếp nhé.',
+  apc_err_delete_busy: 'Cuộc trò chuyện này đang được trả lời hoặc đang làm một việc. Chờ xong rồi xóa nhé.',
   apc_err_too_many_turns: 'Có nhiều người đang hỏi cùng lúc. Chờ một chút rồi gửi lại.',
   apc_err_daily_limit: 'Bạn đã hỏi đủ số câu của hôm nay. Mai mình trả lời tiếp nhé.',
   apc_err_rate_limit_exceeded: 'Bạn gửi hơi nhanh. Chờ một phút rồi thử lại.',

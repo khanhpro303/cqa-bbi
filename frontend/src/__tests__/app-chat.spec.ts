@@ -175,6 +175,74 @@ describe('asking', () => {
     expect(chat.draft).toBe('một\nhai\nba')
   })
 
+  it('sends what waits also while its chat is being read, or could not be', async () => {
+    const chat = enter()
+    answers()
+    await chat.send('một')
+    const first = chat.messages[1]!.id
+    await chat.send('hai')
+    chat.newChat()
+    const replies: ((value: unknown) => void)[] = []
+    mocks.api.get.mockImplementation(() => new Promise(resolve => { replies.push(resolve) }))
+    void chat.openChat('k1')
+    expect(chat.loading).toBe(true)
+    streams[0]!.emit('end', message(first, 'assistant'))
+    await flushPromises()
+    expect(lastSent()).toMatchObject({ chat_id: 'k1', text: 'hai' })
+    // The chat is read again with the message in it; the first reading no longer counts.
+    expect(replies).toHaveLength(2)
+    replies[0]!({ data: { chat: chatOf('k1'), messages: [], actions: [] } })
+    replies[1]!({ data: { chat: chatOf('k1'), messages: [message('q', 'user'), message(first, 'assistant'), message('q2', 'user', { text: 'hai' }), message(`r${asked}`, 'assistant', { status: 'running' })], actions: [] } })
+    await flushPromises()
+    expect(chat.messages).toHaveLength(4)
+    expect(chat.running).toBe(true)
+    expect(chat.draft).toBe('')
+  })
+
+  it('keeps the conversation on screen when it cannot be read again', async () => {
+    const chat = enter()
+    mocks.api.get.mockResolvedValueOnce({ data: { chat: chatOf('k1'), messages: [message('r1', 'assistant')], actions: [{ id: 'a1', message_id: 'r1', status: 'pending' }] } })
+    await chat.openChat('k1')
+    chat.view = 'history'
+    mocks.api.get.mockRejectedValue(new AxiosError('Network Error'))
+    mocks.api.post.mockRejectedValue(new AxiosError('Network Error'))
+    expect(await chat.confirm('a1')).toBe('offline')
+    await flushPromises()
+    expect(chat.loadFailed).toBe(false)
+    expect(chat.messages).toHaveLength(1)
+    expect(chat.actions[0]!.status).toBe('pending')
+    expect(chat.view).toBe('history')
+  })
+
+  it('finds a message that arrived though its answer was lost', async () => {
+    const chat = enter()
+    const old = [message('q1', 'user'), message('r1', 'assistant')]
+    mocks.api.get.mockResolvedValueOnce({ data: { chat: chatOf('k1'), messages: old, actions: [] } })
+    await chat.openChat('k1')
+    mocks.api.post.mockRejectedValue(new AxiosError('Network Error'))
+    mocks.api.get.mockResolvedValue({ data: { chat: chatOf('k1'), messages: [...old, message('q2', 'user', { text: 'hai' }), message('r2', 'assistant', { status: 'running' })], actions: [] } })
+    expect(await chat.send('hai')).toBe(true)
+    expect(chat.draft).toBe('')
+    expect(chat.problem).toBe('')
+    expect(chat.running).toBe(true)
+    expect(streams).toHaveLength(1)
+  })
+
+  it('closes the stream of an answer that is found done, and goes on with what waits', async () => {
+    const chat = enter()
+    answers()
+    await chat.send('một')
+    const id = chat.messages[1]!.id
+    await chat.send('hai')
+    mocks.api.get.mockResolvedValue({ data: { chat: chatOf('k1'), messages: [message('q', 'user'), message(id, 'assistant', { text: 'xong' })], actions: [] } })
+    await chat.openChat('k1')
+    expect(streams[0]!.signal.aborted).toBe(true)
+    await flushPromises()
+    expect(lastSent()).toMatchObject({ chat_id: 'k1', text: 'hai' })
+    expect(chat.running).toBe(true)
+    expect(chat.queued).toBeNull()
+  })
+
   it('sends nothing into a chat that is not there yet', async () => {
     const chat = enter()
     mocks.api.get.mockRejectedValue(new AxiosError('Network Error'))

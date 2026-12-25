@@ -120,6 +120,9 @@ li > .v-btn { flex: none; color: var(--cqa-muted); }
 .chat-history__open:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); border-radius: 12px; }
 .chat-history__private, .chat-history__problem { display: flex; align-items: center; gap: 6px; margin: 0; padding: 0 6px; color: var(--cqa-muted); font-size: 0.75rem; }
 .chat-history__problem { color: var(--chat-error); }
-@media (pointer: coarse) { li > .v-btn { width: 40px; height: 40px; } }
+@media (pointer: coarse) {
+  li > .v-btn { width: 40px; height: 40px; }
+  li form .v-btn { height: 40px; }
+}
 .cqa-empty { display: grid; justify-items: center; gap: 10px; }
 </style>

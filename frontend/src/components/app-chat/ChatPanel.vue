@@ -87,7 +87,7 @@
           </div>
           <textarea
             ref="field"
-            v-model="chat.draft"
+            v-model="text"
             rows="1"
             :placeholder="t(chat.running ? 'apc_placeholder_queue' : 'apc_placeholder')"
             :aria-label="t('apc_placeholder')"
@@ -101,7 +101,7 @@
             <small v-if="tooLong" class="chat-box__long" role="alert">{{ t('apc_too_long', { max: limit.toLocaleString(locale) }) }}</small>
             <v-spacer />
             <button v-if="chat.running" type="button" class="chat-box__go is-stop" :aria-label="t('apc_stop')" :title="t('apc_stop')" data-testid="chat-stop" @click="chat.stop()"><v-icon size="18">mdi-stop</v-icon></button>
-            <button v-if="!chat.running || chat.draft.trim()" type="submit" class="chat-box__go" :disabled="!canSend" :aria-label="t('apc_send')" :title="t('apc_send')" data-testid="chat-send"><v-icon size="20">mdi-arrow-up</v-icon></button>
+            <button v-if="!chat.running || text.trim()" type="submit" class="chat-box__go" :disabled="!canSend" :aria-label="t('apc_send')" :title="t('apc_send')" data-testid="chat-send"><v-icon size="20">mdi-arrow-up</v-icon></button>
           </div>
         </form>
         <p class="chat-foot__note">{{ t('apc_note') }}</p>
@@ -171,47 +171,50 @@ const heading = computed(() => {
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ J' : 'Ctrl J'
 
 // ---------- Asking ----------
+/** An earlier question being written anew; the draft of the chat waits meanwhile. */
+const editing = ref<{ id: string; page: string; text: string } | null>(null)
+watch(() => chat.chat?.id, () => { editing.value = null })
+const text = computed({
+  get: () => editing.value?.text ?? chat.draft,
+  set: value => {
+    if (editing.value) editing.value.text = value
+    else chat.draft = value
+  },
+})
 const limit = computed(() => chat.abilities?.max_text || 4000)
-const tooLong = computed(() => [...chat.draft].length > limit.value)
+const tooLong = computed(() => [...text.value].length > limit.value)
 /** Why nothing can be asked at all. */
 const blocked = computed(() => (chat.abilities && !chat.abilities.ready ? chat.abilities.problem : ''))
 const canAsk = computed(() => !blocked.value)
-const canSend = computed(() => canAsk.value && !tooLong.value && !chat.loading && !chat.loadFailed && !!chat.draft.trim())
+const canSend = computed(() => canAsk.value && !tooLong.value && !chat.loading && !chat.loadFailed && !!text.value.trim())
 const ideas = computed(() => suggestionsFor(chat.abilities, props.page.section))
 
 const withPage = ref(true)
 watch(() => props.page.text, () => { withPage.value = true })
-const editing = ref<{ id: string; draft: string; page: string } | null>(null)
-watch(() => chat.chat?.id, () => { editing.value = null })
 
 async function submit() {
   if (!canSend.value) return
-  const text = chat.draft, asked = editing.value, asking = chat.chat?.id
-  chat.draft = asked?.draft ?? ''
-  editing.value = null
+  const asked = editing.value, words = text.value, asking = chat.chat?.id
+  if (asked) editing.value = null
+  else chat.draft = ''
   void fit()
   atEnd.value = true
-  if (!await chat.send(text, asked ? asked.page : withPage.value ? props.page.text : '', asked?.id) && asked && chat.chat?.id === asking) {
-    editing.value = asked
-    chat.draft = text
-  }
+  if (!await chat.send(words, asked ? asked.page : withPage.value ? props.page.text : '', asked?.id) && asked && chat.chat?.id === asking) editing.value ??= asked
   void fit()
 }
 /** Asks a suggested question; one that lacks its order, product or person is begun, for the person to finish. */
 function suggest(key: string) {
   const begun = key.replace('apc_ask_', 'apc_begin_')
-  if (te(begun)) { chat.draft = t(begun); focus(); return }
+  if (te(begun)) { chat.draft = [chat.draft.trim(), t(begun)].filter(Boolean).join('\n'); focus(); return }
   atEnd.value = true
   void chat.send(t(key), withPage.value ? props.page.text : '')
   if (!touch) focus()
 }
 function edit(message: Message) {
-  editing.value = { id: message.id, draft: editing.value?.draft ?? chat.draft, page: message.page ?? '' }
-  chat.draft = message.text
+  editing.value = { id: message.id, page: message.page ?? '', text: message.text }
   focus()
 }
 function cancelEdit() {
-  chat.draft = editing.value?.draft ?? ''
   editing.value = null
   focus()
 }
@@ -219,6 +222,7 @@ function cancelEdit() {
 function again(index: number) {
   const question = chat.messages.slice(0, index).reverse().find(m => m.role === 'user')
   if (!question) return
+  editing.value = null
   atEnd.value = true
   void chat.send(question.text, question.page, question.id)
 }
@@ -264,7 +268,13 @@ function refocus() {
   if (chat.view === 'chat' && !touch) focus()
   else void nextTick(() => ((back.value?.$el as HTMLElement | undefined) ?? title.value)?.focus({ preventScroll: true }))
 }
-watch(() => chat.view, refocus)
+/** Where the reader was, for coming back from the history. */
+let place = 0
+watch(() => chat.view, (view, before) => {
+  if (before === 'chat') place = list.value?.scrollTop ?? 0
+  refocus()
+  if (view === 'chat') void nextTick(() => { if (!atEnd.value) list.value?.scrollTo?.({ top: place }) })
+})
 function startNew() {
   chat.newChat()
   focus()
@@ -333,10 +343,12 @@ async function remove() {
   removeFailed.value = ''
   try {
     await chat.remove(removing.value.id)
+    asker = null // its button goes with the chat
     removing.value = null
     history.value?.reload()
   } catch (error) {
-    removeFailed.value = chatError(chatErrorCode(error), { t, te })
+    const code = chatErrorCode(error)
+    removeFailed.value = chatError(code === 'turn_running' ? 'delete_busy' : code, { t, te })
   } finally {
     deleting.value = false
   }
@@ -401,6 +413,7 @@ onMounted(() => {
 .chat-box__chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin: 0 0 4px; padding: 3px 8px; border-radius: 10px; background: var(--cqa-tint); color: var(--cqa-muted); font-size: 0.78125rem; }
 .chat-box__chip.is-editing { display: flex; background: rgba(var(--v-theme-warning), 0.12); color: inherit; }
 .chat-box__chip span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-box__chip.is-editing span { white-space: normal; }
 .chat-box__chip button { display: grid; place-items: center; min-width: 22px; height: 22px; border-radius: 6px; cursor: pointer; }
 .chat-box textarea { display: block; width: 100%; max-height: 180px; padding: 6px 8px; border: 0; outline: 0; background: none; color: inherit; font: inherit; line-height: 1.5; resize: none; }
 .chat-box textarea::placeholder { color: var(--cqa-muted); opacity: 1; }

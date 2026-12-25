@@ -120,8 +120,8 @@ button { padding: 0; border: 0; background: none; color: inherit; font: inherit;
 .chat-answer :deep(th), .chat-answer :deep(td) { min-width: 72px; padding: 7px 10px; border-bottom: 1px solid var(--cqa-line); text-align: start; vertical-align: top; overflow-wrap: normal; }
 .chat-answer :deep(:is(th, td)[align=right]) { text-align: end; }
 .chat-answer :deep(:is(th, td)[align=center]) { text-align: center; }
-/* A code is the first thing in a row: it stays in one piece. */
-.chat-answer :deep(td:first-child) { max-width: 180px; overflow-wrap: anywhere; }
+/* A code is the first thing in a row: it stays in one piece, unless it is very long. */
+.chat-answer :deep(td:first-child) { max-width: 180px; overflow-wrap: break-word; }
 .chat-answer :deep(th) { position: sticky; top: 0; background: color-mix(in srgb, rgb(var(--v-theme-on-surface)) 5%, rgb(var(--v-theme-surface))); font-weight: 600; }
 .chat-answer :deep([data-copy-table]) { display: block; width: 100%; padding: 6px 10px; border: 0; background: none; color: var(--cqa-muted); font-family: inherit; font-size: 0.75rem; text-align: start; cursor: pointer; }
 .chat-answer :deep([data-copy-table]:hover) { background: var(--cqa-tint); color: rgb(var(--v-theme-on-surface)); }

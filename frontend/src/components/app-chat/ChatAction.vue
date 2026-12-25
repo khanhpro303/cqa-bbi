@@ -14,7 +14,7 @@
       </div>
     </dl>
     <p v-if="action.card.body" class="chat-action__body" tabindex="0">{{ action.card.body }}</p>
-    <p v-if="note" class="chat-action__note" :class="{ 'is-problem': status === 'failed' || problem }" role="status">{{ note }}</p>
+    <p v-if="note" class="chat-action__note" :class="{ 'is-problem': status === 'failed' || (problem && status === 'pending') }" role="status">{{ note }}</p>
     <footer v-if="status === 'pending'">
       <small>{{ t('apc_act_until', { time: clock(action.expires_at, locale) }) }}</small>
       <v-btn variant="text" size="small" :disabled="working" data-testid="chat-action-dismiss" @click="run(chat.dismiss)">{{ t('apc_act_dismiss') }}</v-btn>
@@ -49,7 +49,8 @@ const tones: Record<ActionStatus, string> = {
 const title = computed(() => chatToolLabel(props.action.tool, { t, te }))
 const doing = computed(() => t(te(`apc_do_${props.action.tool}`) ? `apc_do_${props.action.tool}` : 'apc_do_other'))
 const note = computed(() => {
-  if (problem.value) return chatError(problem.value, { t, te })
+  // Only while it can still be pressed: a card that turned out to be done says so.
+  if (problem.value && status.value === 'pending') return chatError(problem.value, { t, te })
   if (props.action.result && ['done', 'failed', 'unknown'].includes(status.value)) return props.action.result
   if (status.value === 'unknown' || status.value === 'expired') return t(`apc_act_${status.value}_text`)
   return ''

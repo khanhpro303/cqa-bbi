@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { AxiosError } from 'axios'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,12 +14,13 @@ import { useArtifactPanelStore } from '../stores/artifactPanel'
 import { useAuthStore } from '../stores/auth'
 import { useGuideStore } from '../stores/guide'
 
-const mocks = vi.hoisted(() => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }, push: vi.fn(), stream: vi.fn(), guard: (): unknown => undefined }))
+const mocks = vi.hoisted(() => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }, push: vi.fn(), stream: vi.fn(), guard: (): unknown => undefined, pop: (_to: string, _from: string, _how: { direction: string }): void => {} }))
 const route = reactive({ path: '/t1/crm', fullPath: '/t1/crm?tab=orders' })
 const display = { width: ref(1440), mdAndUp: ref(true) }
 vi.mock('../api', () => ({ default: mocks.api }))
 vi.mock('../utils/eventStream', () => ({ readEventStream: mocks.stream }))
-vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: mocks.push, beforeEach: (guard: () => unknown) => { mocks.guard = guard; return () => {} } }) }))
+vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: mocks.push, beforeEach: (guard: () => unknown) => { mocks.guard = guard; return () => {} }, afterEach: () => () => {},
+  options: { history: { listen: (tell: typeof mocks.pop) => { mocks.pop = tell; return () => {} } } } }) }))
 vi.mock('vuetify', () => ({
   useDisplay: () => display,
   useLayout: () => ({ mainRect: ref({ left: 56, right: 420, top: 0, bottom: 0 }) }),
@@ -154,11 +156,16 @@ describe('the chat beside the page', () => {
       expect(page.hasAttribute('inert')).toBe(true)
       expect(mocks.guard()).toBeUndefined()
       expect(chat.isOpen).toBe(true)
-      window.dispatchEvent(new PopStateEvent('popstate'))
+      mocks.pop('/a', '/b', { direction: 'back' })
       expect(mocks.guard()).toBe(false)
       await nextTick()
       expect(chat.isOpen).toBe(false)
       expect(page.hasAttribute('inert')).toBe(false)
+      chat.open()
+      await nextTick()
+      route.path = '/t1/users'
+      await nextTick()
+      expect(chat.isOpen).toBe(false)
     } finally { page.remove() }
   })
 
@@ -261,6 +268,24 @@ describe('inside the panel', () => {
     await flushPromises()
     expect(mocks.api.post.mock.calls[0]![1]).toMatchObject({ chat_id: 'k1', replace: 'q1', text: 'Lên 2 đơn', page: 'CRM (/crm)' })
     expect(field().value).toBe('đang viết dở')
+  })
+
+  it('keeps the draft when the person leaves while editing', async () => {
+    const { chat, wrapper } = await panel()
+    await wrapper.get(find('chat-input')).setValue('đang viết dở')
+    await wrapper.get(find('chat-edit')).trigger('click')
+    wrapper.unmount()
+    expect(chat.draft).toBe('đang viết dở')
+  })
+
+  it('shows what was done, not the lost connection, on a card that turns out to be done', async () => {
+    const { wrapper } = await panel()
+    mocks.api.post.mockRejectedValue(new AxiosError('Network Error'))
+    mocks.api.get.mockResolvedValue({ data: { ...saved, actions: [{ ...card, status: 'done', result: 'Đã tạo đơn nháp SO-1.' }] } })
+    await wrapper.get(find('chat-action-confirm')).trigger('click')
+    await flushPromises()
+    expect(wrapper.get(find('chat-action')).text()).toContain('Đã tạo đơn nháp SO-1.')
+    expect(wrapper.get(find('chat-action')).text()).not.toContain('Mất kết nối')
   })
 
   it('begins a suggestion that lacks its order for the person to finish', async () => {

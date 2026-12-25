@@ -167,9 +167,14 @@ export const useAppChatStore = defineStore('appChat', () => {
     remember({ chat: '' })
   }
 
-  async function openChat(id: string) {
+  function openChat(id: string) {
     view.value = 'chat'
     problem.value = ''
+    return read(id)
+  }
+
+  /** Brings a chat on screen as the server has it; what the person is looking at otherwise stays. */
+  async function read(id: string) {
     loadFailed.value = false
     if (chat.value?.id !== id) {
       clear()
@@ -183,23 +188,29 @@ export const useAppChatStore = defineStore('appChat', () => {
       chat.value = data.chat
       actions.value = data.actions ?? []
       remember({ chat: id })
-      const read = data.messages ?? []
+      const saved = data.messages ?? []
       const asking = turn.value?.chatId === id ? turn.value : null
-      const has = read.some(m => m.id === asking?.messageId)
+      const answer = asking && saved.find(m => m.id === asking.messageId)
       // Read before the message that is on its way: what is on screen is newer.
-      if (asking && !has && messages.value.length) return
-      messages.value = read
+      if (asking && !answer && messages.value.length) return
+      messages.value = saved
+      loading.value = false
       const last = messages.value.at(-1)
       if (last?.status === 'running') {
         // From its first step: what was read has none of them yet.
         following?.abort()
         following = null
         void follow(id, last.id)
-      } else if (has) endTurn()
+      } else if (answer) {
+        following?.abort()
+        following = null
+        settle(id, answer)
+      }
     } catch (error) {
       if (now !== reading) return
       if (chatErrorCode(error) === 'not_found') newChat()
-      else loadFailed.value = true
+      // What is on screen already is worth more than a line about the network.
+      else loadFailed.value = !messages.value.length
     } finally {
       if (now === reading) loading.value = false
     }
@@ -211,9 +222,9 @@ export const useAppChatStore = defineStore('appChat', () => {
   }
 
   async function remove(id: string) {
-    if (turn.value?.chatId === id) await stop()
-    // A stopped answer takes a moment to end.
+    // A stopped answer takes a moment to end, and one just asked for has no id to stop yet.
     for (let tries = 1; ; tries++) {
+      if (turn.value?.chatId === id) await stop()
       try {
         await api.delete(`${base.value}/chats/${encodeURIComponent(id)}`)
         break
@@ -224,20 +235,26 @@ export const useAppChatStore = defineStore('appChat', () => {
     }
     const { [id]: _, ...others } = drafts.value
     drafts.value = others
-    if (chat.value?.id === id) newChat()
+    if (chat.value?.id !== id) return
+    clear()
+    remember({ chat: '' })
   }
 
   /**
-   * Sends a message to the chat on screen, or to `chatId` when it waited there.
-   * While an answer is being written it waits for its turn. `replaces` is an
-   * earlier message, asked again: it and what followed it go.
+   * Sends a message to the chat on screen, or to the one it `waited` in, which
+   * may be another by now. While an answer is being written it waits for its
+   * turn. `replaces` is an earlier message, asked again: it and what followed
+   * it go.
    */
-  async function send(text: string, from = '', replaces = '', chatId = shownId.value): Promise<boolean> {
+  async function send(text: string, from = '', replaces = '', waited = ''): Promise<boolean> {
     text = text.trim()
-    const onScreen = chatId === shownId.value
-    if (!text || !tenantId.value || (onScreen && (loading.value || loadFailed.value))) return false
+    if (!text || !tenantId.value) return false
+    const chatId = waited || shownId.value
+    const ready = !loading.value && !loadFailed.value
+    const onScreen = ready && chatId === shownId.value
     // What was written is not lost when it cannot be sent.
     const giveBack = () => { if (!replaces) addDraft(chatId, text) }
+    if (!ready && !waited) { giveBack(); return false }
     if (busy.value) {
       if (replaces || turn.value!.chatId !== chatId) { problem.value = 'turn_running'; giveBack(); return false }
       queued.value = { chatId, text: queued.value ? `${queued.value.text}\n${text}` : text, page: from }
@@ -274,15 +291,21 @@ export const useAppChatStore = defineStore('appChat', () => {
       }
       void follow(id, data.answer.id)
       // The person came back to it while the message was on its way.
-      if (!here() && chat.value?.id === id) void openChat(id)
+      if (!here() && chat.value?.id === id) void read(id)
       return true
     } catch (error) {
       if (now !== visit) return false
+      const code = chatErrorCode(error)
       endTurn()
-      if (here()) {
-        messages.value = before
-        problem.value = chatErrorCode(error)
+      if (here()) messages.value = before
+      // It may have arrived all the same, or another window of this person is being answered: the server knows.
+      if (chatId && here() && ['offline', 'turn_running'].includes(code)) {
+        await read(chatId)
+        const last = [...messages.value].reverse().find(m => m.role === 'user')
+        if (here() && last?.text === text && !before.some(m => m.id === last.id)) return true
+        if (now !== visit) return false
       }
+      if (here()) problem.value = code
       giveBack()
       return false
     }
@@ -324,7 +347,7 @@ export const useAppChatStore = defineStore('appChat', () => {
     // "end" has settled it already; what is gone is read again.
     if (turn.value?.messageId === messageId) {
       endTurn()
-      if (chat.value?.id === chatId) void openChat(chatId)
+      if (chat.value?.id === chatId) void read(chatId)
     }
   }
 
@@ -343,6 +366,7 @@ export const useAppChatStore = defineStore('appChat', () => {
 
   /** The answer as it was saved. */
   function settle(chatId: string, message: ChatMessage) {
+    if (turn.value?.messageId !== message.id) return
     if (chat.value?.id === chatId) messages.value = messages.value.map(m => (m.id === message.id ? message : m))
     if (!visible.value) unread.value = true
     if (message.status === 'failed') feel('sad')
@@ -383,7 +407,10 @@ export const useAppChatStore = defineStore('appChat', () => {
       const code = chatErrorCode(error)
       // No answer: it may have been done. The server knows.
       if (saved) show(saved)
-      else if (chat.value) void openChat(chat.value.id)
+      else if (shown && chat.value) {
+        show(shown)
+        void read(chat.value.id)
+      }
       return code
     }
   }
