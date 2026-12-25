@@ -2,8 +2,8 @@ import { toolLabel, type Translator } from '../agent-sessions/sessionFormat'
 
 /** A tool by the name it has in this chat. */
 export function chatToolLabel(tool: string, tr: Translator): string {
-  // "Create draft order (old)" is about the Zalo bots, which have a cart.
-  return tool === 'draft_order_create' ? tr.t('apc_do_draft_order_create') : toolLabel(tool, tr)
+  // "Create draft order (old)" is about the Zalo bots, which have a cart; a card here gives out the work.
+  return ['draft_order_create', 'internal_work_plan'].includes(tool) ? tr.t(`apc_do_${tool}`) : toolLabel(tool, tr)
 }
 export const chatError = (code: string, tr: Translator) => tr.t(tr.te(`apc_err_${code}`) ? `apc_err_${code}` : 'apc_failed')
 

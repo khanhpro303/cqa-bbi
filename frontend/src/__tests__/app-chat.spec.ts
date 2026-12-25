@@ -116,16 +116,118 @@ describe('asking', () => {
     expect(chat.draft).toBe('bốn')
   })
 
+  it('sends what waits to its own chat, whichever one is on screen, and keeps it out of the others', async () => {
+    const chat = enter()
+    answers()
+    await chat.send('một')
+    await chat.send('hai')
+    expect(chat.waiting?.text).toBe('hai')
+    const running = chat.messages[1]!.id
+    chat.newChat()
+    expect(chat.waiting).toBeNull()
+    streams[0]!.emit('end', message(running, 'assistant'))
+    await flushPromises()
+    expect(lastSent()).toMatchObject({ chat_id: 'k1', text: 'hai' })
+    expect(chat.messages).toEqual([])
+    expect(chat.running).toBe(false)
+    expect(chat.busy).toBe(true)
+  })
+
+  it('keeps a new chat apart from the first message of another one that is still on its way', async () => {
+    const chat = enter()
+    let reply!: (value: unknown) => void
+    mocks.api.post.mockImplementation(() => new Promise(resolve => { reply = resolve }))
+    const sending = chat.send('một')
+    await chat.send('hai')
+    chat.newChat()
+    chat.draft = 'chuyện khác'
+    expect(chat.running).toBe(false)
+    expect(chat.waiting).toBeNull()
+    reply({ data: { chat: chatOf('k1'), question: message('q1', 'user'), answer: message('r1', 'assistant', { status: 'running' }) } })
+    await sending
+    expect(chat.chat).toBeNull()
+    expect(chat.messages).toEqual([])
+    expect(chat.draft).toBe('chuyện khác')
+    expect(chat.queued).toMatchObject({ chatId: 'k1', text: 'hai' })
+  })
+
+  it('moves what is written meanwhile into the chat that gets its id', async () => {
+    const chat = enter()
+    answers()
+    const sending = chat.send('một')
+    chat.draft = 'viết tiếp'
+    await sending
+    expect(chat.chat!.id).toBe('k1')
+    expect(chat.draft).toBe('viết tiếp')
+    chat.newChat()
+    expect(chat.draft).toBe('')
+  })
+
+  it('gives back everything that was written, in its order', async () => {
+    const chat = enter()
+    let refuse!: (error: unknown) => void
+    mocks.api.post.mockImplementation(() => new Promise((_, reject) => { refuse = reject }))
+    const sending = chat.send('một')
+    await chat.send('hai')
+    chat.draft = 'ba'
+    refuse(refused('too_many_turns', 429))
+    expect(await sending).toBe(false)
+    expect(chat.draft).toBe('một\nhai\nba')
+  })
+
+  it('sends nothing into a chat that is not there yet', async () => {
+    const chat = enter()
+    mocks.api.get.mockRejectedValue(new AxiosError('Network Error'))
+    const opening = chat.openChat('k1')
+    expect(await chat.send('một')).toBe(false)
+    await opening
+    expect(chat.loadFailed).toBe(true)
+    expect(await chat.send('một')).toBe(false)
+    expect(mocks.api.post).not.toHaveBeenCalled()
+  })
+
+  it('takes the steps up from the first one on coming back to an answer', async () => {
+    const chat = enter()
+    answers()
+    await chat.send('một')
+    const id = chat.messages[1]!.id
+    streams[0]!.emit('step', { index: 0, step: { tool: 'a', status: 'done' } })
+    chat.newChat()
+    mocks.api.get.mockResolvedValue({ data: { chat: chatOf('k1'), messages: [message('q', 'user'), message(id, 'assistant', { status: 'running', text: '' })], actions: [] } })
+    await chat.openChat('k1')
+    expect(streams[0]!.signal.aborted).toBe(true)
+    expect(streams).toHaveLength(2)
+    streams[1]!.emit('step', { index: 0, step: { tool: 'a', status: 'done' } })
+    streams[1]!.emit('step', { index: 1, step: { tool: 'b', status: 'running' } })
+    expect(chat.messages[1]!.steps!.map(s => s.tool)).toEqual(['a', 'b'])
+    expect(chat.running).toBe(true)
+  })
+
+  it('does not let an older reading take away a message that was just sent', async () => {
+    const chat = enter()
+    mocks.api.get.mockResolvedValue({ data: { chat: chatOf('k1'), messages: [message('q1', 'user'), message('r1', 'assistant')], actions: [] } })
+    await chat.openChat('k1')
+    answers()
+    asked = 20
+    const sending = chat.send('hai')
+    await chat.openChat('k1')
+    expect(chat.messages).toHaveLength(4)
+    expect(chat.running).toBe(true)
+    await sending
+    expect(chat.messages.map(m => m.id)).toEqual(['q1', 'r1', 'q21', 'r21'])
+  })
+
   it('asks an earlier question again in place of what followed it', async () => {
     const chat = enter()
-    mocks.api.get.mockResolvedValue({ data: { chat: chatOf('k1'), messages: ['q1', 'r1', 'q2', 'r2'].map((id, i) => message(id, i % 2 ? 'assistant' : 'user')), actions: [{ id: 'a1', message_id: 'r1' }, { id: 'a2', message_id: 'r2' }] } })
+    mocks.api.get.mockResolvedValue({ data: { chat: chatOf('k1'), messages: ['q1', 'r1', 'q2', 'r2'].map((id, i) => message(id, i % 2 ? 'assistant' : 'user')), actions: [{ id: 'a1', message_id: 'r1' }, { id: 'a2', message_id: 'r2', status: 'done' }, { id: 'a3', message_id: 'r2', status: 'pending' }] } })
     await chat.openChat('k1')
     answers()
     asked = 8
     await chat.send('q2 sửa', '', 'q2')
     expect(lastSent()).toMatchObject({ chat_id: 'k1', replace: 'q2', text: 'q2 sửa' })
     expect(chat.messages.map(m => m.id)).toEqual(['q1', 'r1', 'q9', 'r9'])
-    expect(chat.actions.map(a => a.id)).toEqual(['a1'])
+    // What was done stays, under the new answer.
+    expect(chat.actions.map(a => [a.id, a.message_id])).toEqual([['a1', 'r1'], ['a2', 'r9']])
   })
 
   it('reads the chat again when the running answer is gone', async () => {
@@ -220,6 +322,17 @@ describe('a card', () => {
     expect(chat.actions[0]).toMatchObject({ status: 'done', result: 'Đã nhớ.' })
   })
 
+  it('stays as it is when the stream tells of it again', async () => {
+    const chat = enter()
+    answers()
+    await chat.send('nhớ giúp')
+    streams[0]!.emit('action', action)
+    mocks.api.post.mockResolvedValue({ data: { action: { ...action, status: 'done' } } })
+    await chat.confirm('a1')
+    streams[0]!.emit('action', action)
+    expect(chat.actions.map(a => a.status)).toEqual(['done'])
+  })
+
   it('shows what the server says when it was closed elsewhere', async () => {
     const chat = await withCard()
     mocks.api.post.mockRejectedValue(refused('action_closed', 409, { action: { ...action, status: 'dismissed' } }))
@@ -275,6 +388,21 @@ describe('an answer on screen', () => {
 })
 
 describe('small things', () => {
+  it('waits for a stopped answer to end before its chat is deleted', async () => {
+    vi.useFakeTimers()
+    try {
+      const chat = enter()
+      answers()
+      await chat.send('một')
+      mocks.api.delete.mockRejectedValueOnce(refused('turn_running'))
+      const removing = chat.remove('k1')
+      await vi.advanceTimersByTimeAsync(1000)
+      await removing
+      expect(mocks.api.delete).toHaveBeenCalledTimes(2)
+      expect(chat.chat).toBeNull()
+    } finally { vi.useRealTimers() }
+  })
+
   it('suggests only what this person may ask, the open page first', () => {
     const may = (...names: string[]) => ({ ready: true, problem: '', max_text: 1, tools: names.map(name => ({ name, writes: false })) })
     expect(suggestionsFor(null, 'crm')).toEqual([])

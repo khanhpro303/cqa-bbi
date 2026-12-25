@@ -1,10 +1,10 @@
 <template>
   <div class="chat-panel" data-testid="chat-panel" @keydown.esc="onEscape">
     <header class="chat-head">
-      <v-btn v-if="chat.view !== 'chat'" icon variant="text" size="small" :aria-label="t('apc_back')" :title="t('apc_back')" data-testid="chat-back" @click="chat.view = 'chat'"><v-icon size="20">mdi-arrow-left</v-icon></v-btn>
+      <v-btn v-if="chat.view !== 'chat'" ref="back" icon variant="text" size="small" :aria-label="t('apc_back')" :title="t('apc_back')" data-testid="chat-back" @click="chat.view = 'chat'"><v-icon size="20">mdi-arrow-left</v-icon></v-btn>
       <IdentityAvatar v-else :src="`mascot:${mascot}`" :size="34" />
       <div class="chat-head__title">
-        <h2>{{ heading }}</h2>
+        <h2 ref="title" tabindex="-1">{{ heading }}</h2>
         <small>{{ chat.view === 'chat' && chat.chat?.title ? t('apc_name') : t('apc_with_your_access') }}</small>
       </div>
       <v-btn icon variant="text" size="small" :aria-label="t('apc_new')" :title="t('apc_new')" data-testid="chat-new" @click="startNew"><v-icon size="20">mdi-square-edit-outline</v-icon></v-btn>
@@ -40,7 +40,7 @@
           <h3>{{ person ? t('apc_welcome', { name: person }) : t('apc_welcome_plain') }}</h3>
           <p>{{ t('apc_welcome_text') }}</p>
           <div v-if="canAsk && ideas.length" class="chat-welcome__ideas" role="group" :aria-label="t('apc_try')">
-            <button v-for="key in ideas" :key="key" type="button" class="cqa-glow" data-testid="chat-idea" @pointermove="glow" @click="ask(t(key))">{{ t(key) }}</button>
+            <button v-for="key in ideas" :key="key" type="button" class="cqa-glow" data-testid="chat-idea" @pointermove="glow" @click="suggest(key)">{{ t(key) }}</button>
           </div>
         </div>
 
@@ -71,9 +71,9 @@
         <p v-if="chat.problem || blocked" class="chat-foot__problem" role="alert">
           <v-icon size="16" aria-hidden="true">mdi-alert-circle-outline</v-icon>{{ chatError(chat.problem || blocked, { t, te }) }}
         </p>
-        <div v-if="chat.queued" class="chat-foot__queued">
+        <div v-if="chat.waiting" class="chat-foot__queued">
           <v-icon size="16" aria-hidden="true">mdi-clock-outline</v-icon>
-          <span><strong>{{ t('apc_queued') }}</strong> {{ chat.queued.text }}</span>
+          <span><strong>{{ t('apc_queued') }}</strong> {{ chat.waiting.text }}</span>
           <button type="button" @click="unqueue">{{ t('apc_queued_edit') }}</button>
         </div>
         <form class="chat-box" :class="{ 'is-editing': editing }" @submit.prevent="submit">
@@ -127,7 +127,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch, type ComponentPublicInstance } from 'vue'
 import { useI18n } from 'vue-i18n'
 import IdentityAvatar from '../channels/IdentityAvatar.vue'
 import ChatAbilities from './ChatAbilities.vue'
@@ -160,6 +160,8 @@ const list = useTemplateRef('list')
 const field = useTemplateRef('field')
 const stage = useTemplateRef('stage')
 const history = useTemplateRef('history')
+const title = useTemplateRef('title')
+const back = useTemplateRef<ComponentPublicInstance>('back')
 
 const heading = computed(() => {
   if (chat.view === 'history') return t('apc_history')
@@ -174,7 +176,7 @@ const tooLong = computed(() => [...chat.draft].length > limit.value)
 /** Why nothing can be asked at all. */
 const blocked = computed(() => (chat.abilities && !chat.abilities.ready ? chat.abilities.problem : ''))
 const canAsk = computed(() => !blocked.value)
-const canSend = computed(() => canAsk.value && !tooLong.value && !!chat.draft.trim())
+const canSend = computed(() => canAsk.value && !tooLong.value && !chat.loading && !chat.loadFailed && !!chat.draft.trim())
 const ideas = computed(() => suggestionsFor(chat.abilities, props.page.section))
 
 const withPage = ref(true)
@@ -184,20 +186,24 @@ watch(() => chat.chat?.id, () => { editing.value = null })
 
 async function submit() {
   if (!canSend.value) return
-  const text = chat.draft, asked = editing.value
+  const text = chat.draft, asked = editing.value, asking = chat.chat?.id
   chat.draft = asked?.draft ?? ''
   editing.value = null
   void fit()
   atEnd.value = true
-  if (!await chat.send(text, asked ? asked.page : withPage.value ? props.page.text : '', asked?.id) && asked) {
+  if (!await chat.send(text, asked ? asked.page : withPage.value ? props.page.text : '', asked?.id) && asked && chat.chat?.id === asking) {
     editing.value = asked
     chat.draft = text
   }
   void fit()
 }
-function ask(text: string) {
+/** Asks a suggested question; one that lacks its order, product or person is begun, for the person to finish. */
+function suggest(key: string) {
+  const begun = key.replace('apc_ask_', 'apc_begin_')
+  if (te(begun)) { chat.draft = t(begun); focus(); return }
   atEnd.value = true
-  void chat.send(text, withPage.value ? props.page.text : '')
+  void chat.send(t(key), withPage.value ? props.page.text : '')
+  if (!touch) focus()
 }
 function edit(message: Message) {
   editing.value = { id: message.id, draft: editing.value?.draft ?? chat.draft, page: message.page ?? '' }
@@ -217,7 +223,7 @@ function again(index: number) {
   void chat.send(question.text, question.page, question.id)
 }
 function unqueue() {
-  const waiting = chat.queued
+  const { waiting } = chat
   if (!waiting) return
   chat.queued = null
   chat.draft = [waiting.text, chat.draft].filter(Boolean).join('\n')
@@ -247,8 +253,18 @@ async function fit() {
 }
 function focus() {
   void fit()
-  void nextTick(() => field.value?.focus({ preventScroll: true }))
+  void nextTick(() => {
+    const box = field.value
+    box?.focus({ preventScroll: true })
+    box?.setSelectionRange(box.value.length, box.value.length)
+  })
 }
+/** What had the focus is gone: it goes to the field, or where no keyboard may jump up to the heading. */
+function refocus() {
+  if (chat.view === 'chat' && !touch) focus()
+  else void nextTick(() => ((back.value?.$el as HTMLElement | undefined) ?? title.value)?.focus({ preventScroll: true }))
+}
+watch(() => chat.view, refocus)
 function startNew() {
   chat.newChat()
   focus()
@@ -264,10 +280,18 @@ function toEnd(smooth = false) {
   const box = list.value
   box?.scrollTo?.({ top: box.scrollHeight, behavior: smooth && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' })
 }
+/** To the newest message. An answer longer than the view is read from its question on. */
+function toNewest() {
+  const box = list.value, shown = box?.querySelectorAll<HTMLElement>('.chat-message')
+  const answer = shown?.[shown.length - 1], question = shown?.[shown.length - 2]
+  if (box && question && answer && chat.messages.at(-1)?.status !== 'running' && answer.offsetHeight > box.clientHeight - 60) {
+    box.scrollTo?.({ top: box.scrollTop + question.getBoundingClientRect().top - box.getBoundingClientRect().top - 12 })
+  } else toEnd()
+}
 watch(() => [chat.messages, chat.actions, chat.view], async () => {
   if (!atEnd.value || chat.view !== 'chat') return
   await nextTick()
-  toEnd()
+  toNewest()
 })
 watch(() => chat.chat?.id, () => { atEnd.value = true })
 
@@ -293,7 +317,16 @@ const pet = () => stage.value?.play('petted')
 const removing = ref<Chat | null>(null)
 const deleting = ref(false)
 const removeFailed = ref('')
-watch(removing, () => { removeFailed.value = '' })
+let asker: Element | null = null
+watch(removing, now => {
+  removeFailed.value = ''
+  if (now) { asker = document.activeElement; return }
+  // Back to the button that asked, if it is still there.
+  setTimeout(() => {
+    if (asker instanceof HTMLElement && asker.isConnected && asker !== document.body && asker.checkVisibility?.() !== false) asker.focus()
+    else refocus()
+  })
+})
 async function remove() {
   if (!removing.value) return
   deleting.value = true
@@ -312,16 +345,18 @@ async function remove() {
 onMounted(() => {
   if (props.focusFirst) focus()
   else void fit()
-  toEnd()
+  if (props.full && props.fresh) title.value?.focus({ preventScroll: true })
+  toNewest()
 })
 </script>
 
 <style scoped>
-button { padding: 0; border: 0; background: none; color: inherit; font: inherit; }
-.chat-panel { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; font-family: var(--cqa-font); font-size: 0.9375rem; container: chat / inline-size; }
+:where(button:not(.v-btn)) { padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+/* Small text in red or in the accent needs more contrast than an icon. */
+.chat-panel { --chat-error: color-mix(in srgb, rgb(var(--v-theme-error)) 80%, rgb(var(--v-theme-on-surface))); --chat-link: color-mix(in srgb, rgb(var(--v-theme-primary)) 82%, rgb(var(--v-theme-on-surface))); position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; font-family: var(--cqa-font); font-size: 0.9375rem; container: chat / inline-size; }
 .chat-head { display: flex; flex: none; align-items: center; gap: 2px; min-height: 60px; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--cqa-line); }
 .chat-head__title { flex: 1; min-width: 0; margin-inline: 10px 4px; }
-.chat-head h2 { margin: 0; overflow: hidden; font-size: 0.9688rem; font-weight: 650; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.chat-head h2 { margin: 0; outline: none; overflow: hidden; font-size: 0.9688rem; font-weight: 650; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
 .chat-head small { display: block; overflow: hidden; color: var(--cqa-muted); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
 
 .chat-list { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; padding: 18px 16px 8px; overflow-y: auto; overscroll-behavior: contain; outline: none; }
@@ -354,11 +389,11 @@ button { padding: 0; border: 0; background: none; color: inherit; font: inherit;
 .to-end-enter-from, .to-end-leave-to { opacity: 0; transform: translateY(8px); }
 
 .chat-foot { position: relative; flex: none; padding: 6px 12px 8px; }
-.chat-foot__problem { display: flex; align-items: flex-start; gap: 6px; margin: 0 4px 8px; color: rgb(var(--v-theme-error)); font-size: 0.8438rem; }
+.chat-foot__problem { display: flex; align-items: flex-start; gap: 6px; margin: 0 4px 8px; color: var(--chat-error); font-size: 0.8438rem; }
 .chat-foot__problem .v-icon { margin-top: 2px; }
 .chat-foot__queued { display: flex; align-items: center; gap: 8px; margin: 0 4px 8px; color: var(--cqa-muted); font-size: 0.8125rem; }
 .chat-foot__queued span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-foot__queued button, .chat-box__chip button:not(:has(.v-icon)) { flex: none; color: rgb(var(--v-theme-primary)); font-weight: 600; cursor: pointer; }
+.chat-foot__queued button, .chat-box__chip button:not(:has(.v-icon)) { flex: none; color: var(--chat-link); font-weight: 600; cursor: pointer; }
 .chat-foot__note { margin: 6px 4px 0; color: var(--cqa-muted); font-size: 0.7188rem; text-align: center; }
 
 .chat-box { padding: 8px; border: 1px solid rgba(var(--v-theme-on-surface), 0.18); border-radius: 20px; background: rgb(var(--v-theme-surface)); transition: border-color 0.2s, box-shadow 0.2s; }
@@ -369,17 +404,24 @@ button { padding: 0; border: 0; background: none; color: inherit; font: inherit;
 .chat-box__chip button { display: grid; place-items: center; min-width: 22px; height: 22px; border-radius: 6px; cursor: pointer; }
 .chat-box textarea { display: block; width: 100%; max-height: 180px; padding: 6px 8px; border: 0; outline: 0; background: none; color: inherit; font: inherit; line-height: 1.5; resize: none; }
 .chat-box textarea::placeholder { color: var(--cqa-muted); opacity: 1; }
-/* Smaller than 16px and a phone zooms into the field. */
-@media (pointer: coarse) { .chat-box textarea { font-size: 16px; } }
 .chat-box__bar { display: flex; align-items: center; gap: 6px; min-height: 34px; }
 .chat-box__add { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 28px; padding: 0 8px; overflow: hidden; border-radius: 8px; color: var(--cqa-muted); font-size: 0.78125rem; white-space: nowrap; cursor: pointer; }
 .chat-box__add:hover { background: var(--cqa-tint); }
-.chat-box__long { color: rgb(var(--v-theme-error)); font-size: 0.78125rem; }
+.chat-box__long { color: var(--chat-error); font-size: 0.78125rem; }
 .chat-box__go { display: grid; flex: none; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: rgb(var(--v-theme-primary)); color: rgb(var(--v-theme-on-primary)); cursor: pointer; transition: transform 0.15s, opacity 0.15s; }
 .chat-box__go:hover { transform: scale(1.06); }
 .chat-box__go:disabled { opacity: 0.35; transform: none; cursor: default; }
 .chat-box__go.is-stop { background: rgba(var(--v-theme-on-surface), 0.86); color: rgb(var(--v-theme-surface)); }
 .chat-panel button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
+
+@media (pointer: coarse) {
+  /* Smaller than 16px and a phone zooms into the field. */
+  .chat-box textarea { font-size: 16px; }
+  .chat-head .v-btn, .chat-box__go { width: 40px; height: 40px; }
+  .chat-to-end { width: 44px; height: 44px; margin-left: -22px; }
+  .chat-box__add, .chat-foot__queued button, .chat-box__chip button { min-width: 40px; height: 40px; }
+  .chat-box__chip { padding-block: 0; }
+}
 
 .chat-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {

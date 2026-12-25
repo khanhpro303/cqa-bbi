@@ -175,6 +175,8 @@ export class Player {
   async open(host: Host, look: Look, first: ActName[] = []): Promise<boolean> {
     this.leave()
     clearTimeout(this.leaving)
+    // This device could not keep up before: the picture stands there from now on.
+    if (this.saving > 1) { this.end(); host.onShown(false); return false }
     this.host = host
     try {
       const studio = this.studio ??= this.start()

@@ -6,6 +6,7 @@
 <template>
   <template v-if="present">
     <v-navigation-drawer
+      tag="aside"
       :model-value="shown"
       location="end"
       :permanent="docked"
@@ -19,6 +20,7 @@
       :class="{ 'app-chat--resizing': resizing, 'app-chat--over': shown && !docked }"
       :aria-label="t('apc_name')"
       data-testid="app-chat"
+      @update:model-value="() => { /* Opens and closes with the store alone, whatever the window does. */ }"
     >
       <div
         v-if="!phone"
@@ -96,7 +98,7 @@ const { mainRect } = useLayout()
 
 const RAIL = 56
 /** The least a page keeps beside the chat; with less, the chat lies over it. */
-const PAGE_MIN = 840
+const PAGE_MIN = 720
 const phone = computed(() => !mdAndUp.value)
 const docked = computed(() => viewport.value >= RAIL + PAGE_MIN + CHAT_MIN_WIDTH)
 const widest = computed(() => Math.max(CHAT_MIN_WIDTH, viewport.value - RAIL - (docked.value ? PAGE_MIN : 200)))
@@ -170,13 +172,47 @@ function fitKeyboard() {
   keyboardRoom.value = view ? { maxHeight: `${view.offsetTop + view.height - mainRect.value.top}px` } : undefined
 }
 
+/** Room at the end of a page that scrolls, so that the round button covers no last row for good. */
+const FOOT = 128
+const main = () => document.querySelector<HTMLElement>('.v-main')
+let foot = 0
+function fitFoot() {
+  const page = main()
+  if (!page) return
+  const wanted = !phone.value && !shown.value && page.offsetHeight - foot > window.innerHeight + 4 ? FOOT : 0
+  if (wanted === foot) return
+  foot = wanted
+  page.style.setProperty('--cqa-foot', `${foot}px`)
+}
+const pageSize = new ResizeObserver(fitFoot)
+watch([shown, phone], () => { void nextTick(fitFoot) })
+
+// ---------- On a phone the chat is a screen of its own ----------
+watch(() => shown.value && phone.value, over => { main()?.toggleAttribute('inert', over) }, { flush: 'post' })
+/** The phone's Back button closes the chat, and the page behind it stays. */
+let back = false
+const onBack = () => { back = true; setTimeout(() => { back = false }) }
+const stopBack = router.beforeEach(() => {
+  if (!back || !phone.value || !shown.value) return
+  chat.close()
+  return false
+})
+
 onMounted(() => {
+  window.addEventListener('popstate', onBack, { capture: true })
+  main()?.toggleAttribute('inert', shown.value && phone.value)
+  if (main()) pageSize.observe(main()!)
   window.addEventListener('keydown', onKey)
   window.visualViewport?.addEventListener('resize', fitKeyboard)
   window.visualViewport?.addEventListener('scroll', fitKeyboard)
   fitKeyboard()
 })
 onBeforeUnmount(() => {
+  stopBack()
+  window.removeEventListener('popstate', onBack, { capture: true })
+  pageSize.disconnect()
+  main()?.removeAttribute('inert')
+  main()?.style.removeProperty('--cqa-foot')
   window.removeEventListener('keydown', onKey)
   window.visualViewport?.removeEventListener('resize', fitKeyboard)
   window.visualViewport?.removeEventListener('scroll', fitKeyboard)

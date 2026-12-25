@@ -1,5 +1,5 @@
 export default {
-  // Khung chat và mascot (components/app-chat)
+  // Khung chat và linh vật (components/app-chat)
   apc_name: 'Hỏi CQA',
   apc_open: 'Mở trợ lý Hỏi CQA',
   apc_open_new: 'Mở trợ lý Hỏi CQA, có câu trả lời mới',
@@ -14,12 +14,12 @@ export default {
   apc_abilities: 'Trợ lý làm được gì',
   apc_rename: 'Đổi tên',
   apc_delete: 'Xóa cuộc trò chuyện',
-  apc_mascot_hide: 'Tắt mascot 3D',
-  apc_mascot_show: 'Bật mascot 3D',
+  apc_mascot_hide: 'Tắt linh vật 3D',
+  apc_mascot_show: 'Bật linh vật 3D',
   apc_shortcut: 'Phím tắt: {keys}',
   apc_with_your_access: 'Làm việc theo quyền của bạn',
 
-  // Mascot nói
+  // Linh vật nói
   apc_say_hello: 'Chào {name}! Hôm nay mình giúp gì được cho bạn?',
   apc_say_1: 'Bấm vào mình để hỏi nhé!',
   apc_say_2: 'Cần tra gì cứ hỏi mình.',
@@ -43,7 +43,7 @@ export default {
   apc_page: 'Đang xem: {page}',
   apc_page_remove: 'Không gửi kèm trang đang xem',
   apc_page_add: 'Gửi kèm trang đang xem',
-  apc_editing: 'Sửa câu hỏi: các câu sau nó sẽ được hỏi lại',
+  apc_editing: 'Sửa câu hỏi: các tin nhắn sau câu này sẽ bị xóa',
   apc_cancel: 'Hủy',
   apc_queued: 'Sẽ gửi khi trả lời xong',
   apc_queued_edit: 'Lấy lại để sửa',
@@ -210,6 +210,13 @@ export default {
   apc_ask_give_work: 'Giao một việc cho đồng nghiệp',
   apc_ask_knowledge: 'Tìm trong tài liệu công ty',
   apc_ask_assistants: 'Trợ lý riêng của mình đang làm gì?',
+  // Gợi ý còn thiếu mã, tên: đặt sẵn đoạn đầu để người dùng gõ nốt
+  apc_begin_stock: 'Kiểm tra tồn kho mã ',
+  apc_begin_order: 'Tra tình trạng đơn hàng ',
+  apc_begin_new_order: 'Soạn đơn nháp cho khách ',
+  apc_begin_shipment: 'Tra hành trình vận đơn ',
+  apc_begin_give_work: 'Giao việc cho ',
+  apc_begin_knowledge: 'Tìm trong tài liệu công ty về ',
 
   // Tên công cụ đọc dữ liệu CQA
   as_tool_cqa_list_tenants: 'Xem danh sách công ty',

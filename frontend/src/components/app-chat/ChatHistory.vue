@@ -1,15 +1,15 @@
 <template>
   <div class="chat-history" data-testid="chat-history">
     <v-text-field v-model="query" :placeholder="t('apc_find')" :aria-label="t('apc_find')" prepend-inner-icon="mdi-magnify" density="compact" variant="outlined" hide-details clearable />
-    <div class="chat-history__list" :aria-busy="loading">
+    <div ref="box" class="chat-history__list" :aria-busy="loading">
       <p v-if="failed" class="cqa-empty" role="alert">{{ t('apc_history_failed') }}<v-btn variant="tonal" size="small" @click="load()">{{ t('apc_retry') }}</v-btn></p>
       <p v-else-if="!loading && !chats.length" class="cqa-empty">{{ t(asked ? 'apc_history_none' : 'apc_history_empty') }}</p>
       <section v-for="group in groups" :key="group.key">
         <h3>{{ t(group.key) }}</h3>
         <ul>
-          <li v-for="item in group.chats" :key="item.id" :class="{ 'is-current': item.id === chat.chat?.id }">
+          <li v-for="item in group.chats" :key="item.id" :data-chat="item.id" :class="{ 'is-current': item.id === chat.chat?.id }">
             <form v-if="renaming === item.id" @submit.prevent="rename(item)">
-              <v-text-field v-model="title" :aria-label="t('apc_rename')" density="compact" variant="outlined" hide-details autofocus maxlength="120" @keydown.esc.stop="renaming = ''" />
+              <v-text-field v-model="title" :aria-label="t('apc_rename')" density="compact" variant="outlined" hide-details autofocus maxlength="120" @keydown.esc.stop="renamed(item)" />
               <v-btn type="submit" color="primary" variant="flat" size="small" :disabled="!title.trim()">{{ t('apc_save') }}</v-btn>
             </form>
             <template v-else>
@@ -32,7 +32,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAfterTyping } from '../../composables/useAfterTyping'
 import { useAppChatStore } from '../../stores/appChat'
@@ -43,6 +43,7 @@ const emit = defineEmits<{ remove: [chat: Chat] }>()
 const { t, locale } = useI18n()
 const chat = useAppChatStore()
 
+const box = useTemplateRef('box')
 const query = ref('')
 const asked = ref('')
 const chats = ref<Chat[]>([])
@@ -90,14 +91,19 @@ async function rename(item: Chat) {
   try {
     await chat.rename(item.id, name)
     chats.value = chats.value.map(c => (c.id === item.id ? { ...c, title: name } : c))
-    renaming.value = ''
+    renamed(item)
   } catch { problem.value = true }
+}
+/** The field is gone: the focus goes to the chat it was about. */
+function renamed(item: Chat) {
+  renaming.value = ''
+  void nextTick(() => box.value?.querySelector<HTMLElement>(`[data-chat="${item.id}"] button`)?.focus())
 }
 defineExpose({ reload: () => load() })
 </script>
 
 <style scoped>
-button { padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+:where(button:not(.v-btn)) { padding: 0; border: 0; background: none; color: inherit; font: inherit; }
 .chat-history { display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; padding: 12px 12px 10px; }
 .chat-history > .v-text-field { flex: none; }
 .chat-history__list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
@@ -113,6 +119,7 @@ li > .v-btn { flex: none; color: var(--cqa-muted); }
 .chat-history__open small { color: var(--cqa-muted); font-size: 0.75rem; }
 .chat-history__open:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); border-radius: 12px; }
 .chat-history__private, .chat-history__problem { display: flex; align-items: center; gap: 6px; margin: 0; padding: 0 6px; color: var(--cqa-muted); font-size: 0.75rem; }
-.chat-history__problem { color: rgb(var(--v-theme-error)); }
+.chat-history__problem { color: var(--chat-error); }
+@media (pointer: coarse) { li > .v-btn { width: 40px; height: 40px; } }
 .cqa-empty { display: grid; justify-items: center; gap: 10px; }
 </style>

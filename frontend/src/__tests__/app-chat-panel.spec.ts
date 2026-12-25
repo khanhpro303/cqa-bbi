@@ -13,12 +13,12 @@ import { useArtifactPanelStore } from '../stores/artifactPanel'
 import { useAuthStore } from '../stores/auth'
 import { useGuideStore } from '../stores/guide'
 
-const mocks = vi.hoisted(() => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }, push: vi.fn(), stream: vi.fn() }))
+const mocks = vi.hoisted(() => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }, push: vi.fn(), stream: vi.fn(), guard: (): unknown => undefined }))
 const route = reactive({ path: '/t1/crm', fullPath: '/t1/crm?tab=orders' })
 const display = { width: ref(1440), mdAndUp: ref(true) }
 vi.mock('../api', () => ({ default: mocks.api }))
 vi.mock('../utils/eventStream', () => ({ readEventStream: mocks.stream }))
-vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: mocks.push }) }))
+vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: mocks.push, beforeEach: (guard: () => unknown) => { mocks.guard = guard; return () => {} } }) }))
 vi.mock('vuetify', () => ({
   useDisplay: () => display,
   useLayout: () => ({ mainRect: ref({ left: 56, right: 420, top: 0, bottom: 0 }) }),
@@ -141,6 +141,27 @@ describe('the chat beside the page', () => {
     expect(wrapper.findComponent(ChatLauncher).exists()).toBe(false)
   })
 
+  it('closes with the Back button of a phone, and stays on the page', async () => {
+    display.width.value = 390
+    display.mdAndUp.value = false
+    const page = document.body.appendChild(document.createElement('main'))
+    page.className = 'v-main'
+    try {
+      await app()
+      const chat = useAppChatStore()
+      chat.open()
+      await nextTick()
+      expect(page.hasAttribute('inert')).toBe(true)
+      expect(mocks.guard()).toBeUndefined()
+      expect(chat.isOpen).toBe(true)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+      expect(mocks.guard()).toBe(false)
+      await nextTick()
+      expect(chat.isOpen).toBe(false)
+      expect(page.hasAttribute('inert')).toBe(false)
+    } finally { page.remove() }
+  })
+
   it('opens and closes with Ctrl J, but not under the guide', async () => {
     await app()
     const chat = useAppChatStore()
@@ -240,6 +261,23 @@ describe('inside the panel', () => {
     await flushPromises()
     expect(mocks.api.post.mock.calls[0]![1]).toMatchObject({ chat_id: 'k1', replace: 'q1', text: 'Lên 2 đơn', page: 'CRM (/crm)' })
     expect(field().value).toBe('đang viết dở')
+  })
+
+  it('begins a suggestion that lacks its order for the person to finish', async () => {
+    const { wrapper } = await panel('')
+    await wrapper.get(find('chat-idea')).trigger('click')
+    expect(mocks.api.post).not.toHaveBeenCalled()
+    expect((wrapper.get(find('chat-input')).element as HTMLTextAreaElement).value).toBe('Tra tình trạng đơn hàng ')
+    expect(document.activeElement).toBe(wrapper.get(find('chat-input')).element)
+  })
+
+  it('brings the focus back to the field from the history', async () => {
+    const { chat, wrapper } = await panel()
+    chat.view = 'history'
+    await nextTick()
+    chat.view = 'chat'
+    await nextTick(); await nextTick()
+    expect(document.activeElement).toBe(wrapper.get(find('chat-input')).element)
   })
 
   it('leaves Enter to the keyboard while a Vietnamese word is being typed', async () => {

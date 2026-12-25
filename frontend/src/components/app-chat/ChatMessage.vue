@@ -83,13 +83,17 @@ button { padding: 0; border: 0; background: none; color: inherit; font: inherit;
 .chat-message__page { display: inline-flex; align-items: center; gap: 4px; min-width: 0; margin-inline-start: 4px; font-size: 0.75rem; }
 .chat-message__page span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-message__problem, .chat-message__stopped { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 0.875rem; }
-.chat-message__problem { color: rgb(var(--v-theme-error)); }
+.chat-message__problem { color: var(--chat-error); }
 .chat-message__stopped { color: var(--cqa-muted); }
 .chat-message__tools { display: flex; align-items: center; gap: 2px; min-height: 26px; color: var(--cqa-muted); }
 .chat-message__tools time { margin-inline-end: 4px; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 .chat-message__tools button { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; color: inherit; cursor: pointer; }
 .chat-message__tools button:hover { background: var(--cqa-tint); color: rgb(var(--v-theme-on-surface)); }
 .chat-message__tools button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); }
+@media (pointer: coarse) {
+  .chat-message__tools button { width: 40px; height: 40px; }
+  .chat-answer :deep([data-copy-table]) { min-height: 40px; }
+}
 @media (hover: hover) {
   .chat-message__tools:not(.is-last) > :not(small) { opacity: 0; transition: opacity 0.15s; }
   .chat-message:hover .chat-message__tools > *, .chat-message__tools:focus-within > * { opacity: 1; }
@@ -102,7 +106,7 @@ button { padding: 0; border: 0; background: none; color: inherit; font: inherit;
 .chat-answer :deep(ul), .chat-answer :deep(ol) { padding-inline-start: 20px; }
 .chat-answer :deep(li) { margin: 3px 0; }
 .chat-answer :deep(h1), .chat-answer :deep(h2), .chat-answer :deep(h3), .chat-answer :deep(h4) { margin: 16px 0 6px; font-size: 1rem; font-weight: 650; line-height: 1.4; }
-.chat-answer :deep(a) { color: rgb(var(--v-theme-primary)); text-decoration: underline; text-underline-offset: 2px; }
+.chat-answer :deep(a) { color: var(--chat-link); text-decoration: underline; text-underline-offset: 2px; }
 .chat-answer :deep(a small) { opacity: 0.75; }
 .chat-answer :deep(img) { max-width: 100%; border-radius: 10px; }
 .chat-answer :deep(blockquote) { padding-inline-start: 12px; border-inline-start: 3px solid var(--cqa-line); color: var(--cqa-muted); }
@@ -114,6 +118,10 @@ button { padding: 0; border: 0; background: none; color: inherit; font: inherit;
 .chat-answer :deep(.answer-table__scroll) { max-height: 420px; overflow: auto; }
 .chat-answer :deep(table) { width: 100%; border-collapse: collapse; font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 .chat-answer :deep(th), .chat-answer :deep(td) { min-width: 72px; padding: 7px 10px; border-bottom: 1px solid var(--cqa-line); text-align: start; vertical-align: top; overflow-wrap: normal; }
+.chat-answer :deep(:is(th, td)[align=right]) { text-align: end; }
+.chat-answer :deep(:is(th, td)[align=center]) { text-align: center; }
+/* A code is the first thing in a row: it stays in one piece. */
+.chat-answer :deep(td:first-child) { max-width: 180px; overflow-wrap: anywhere; }
 .chat-answer :deep(th) { position: sticky; top: 0; background: color-mix(in srgb, rgb(var(--v-theme-on-surface)) 5%, rgb(var(--v-theme-surface))); font-weight: 600; }
 .chat-answer :deep([data-copy-table]) { display: block; width: 100%; padding: 6px 10px; border: 0; background: none; color: var(--cqa-muted); font-family: inherit; font-size: 0.75rem; text-align: start; cursor: pointer; }
 .chat-answer :deep([data-copy-table]:hover) { background: var(--cqa-tint); color: rgb(var(--v-theme-on-surface)); }

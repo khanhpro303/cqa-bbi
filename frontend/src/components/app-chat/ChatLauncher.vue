@@ -11,11 +11,12 @@
     @pointerleave="depart"
   >
     <Transition name="mascot">
-      <div v-if="out" class="chat-launcher__scene" @click="emit('open')">
+      <div v-if="out" class="chat-launcher__scene">
         <Transition name="say">
           <div v-if="words" class="chat-launcher__say">{{ words }}</div>
         </Transition>
         <MascotStage class="chat-launcher__stage" :name="mascot" :first="['enter', 'greet']" @ready="speak" />
+        <span class="chat-launcher__touch" @click="emit('open')" />
       </div>
     </Transition>
     <button ref="button" type="button" class="chat-launcher__button" :aria-label="label" data-guide="assistant" data-testid="chat-open" @click="emit('open')">
@@ -120,7 +121,9 @@ defineExpose({ focus: () => button.value?.focus() })
 .chat-launcher__dot.is-working { background: rgb(var(--v-theme-info)); animation: chat-beat 1.6s ease-in-out infinite; }
 @keyframes chat-beat { 50% { transform: scale(0.7); opacity: 0.6; } }
 
-.chat-launcher__scene { position: absolute; right: -20px; bottom: 46px; width: 244px; padding-bottom: 8px; cursor: pointer; }
+.chat-launcher__scene { position: absolute; right: -20px; bottom: 46px; width: 244px; padding-bottom: 8px; pointer-events: none; }
+/* Only the mascot itself takes the mouse; the page around it stays in reach. */
+.chat-launcher__touch { position: absolute; right: 66px; bottom: 0; width: 112px; height: 168px; pointer-events: auto; cursor: pointer; }
 .chat-launcher__stage { width: 244px; height: 244px; filter: drop-shadow(0 10px 14px rgba(15, 23, 42, 0.16)); }
 .chat-launcher__say {
   position: absolute;

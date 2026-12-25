@@ -84,8 +84,9 @@ dt { color: var(--cqa-muted); }
 dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
 .chat-action__body { max-height: 260px; margin: 10px 0 0; padding: 10px 12px; overflow: auto; border-radius: 10px; background: var(--cqa-tint); overflow-wrap: anywhere; white-space: pre-wrap; }
 .chat-action__note { margin: 10px 0 0; overflow-wrap: anywhere; white-space: pre-line; }
-.chat-action__note.is-problem { color: rgb(var(--v-theme-error)); }
+.chat-action__note.is-problem { color: var(--chat-error); }
 footer { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 footer small { flex: 1; min-width: 110px; color: var(--cqa-muted); }
 footer .v-btn { letter-spacing: normal; }
+@media (pointer: coarse) { footer .v-btn { height: 40px; } }
 </style>

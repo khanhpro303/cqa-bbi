@@ -14,9 +14,12 @@ const CHAT_WIDTH = 420
 interface Remembered { open?: boolean; chat?: string; plain?: boolean; greeted?: string }
 type View = 'chat' | 'history' | 'abilities'
 
-const wait = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
+/** The new chat whose first message is on its way while the person has moved on: it has no id yet. */
+const NAMELESS = 'nameless'
+
+const wait = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
   const timer = setTimeout(resolve, ms)
-  signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+  signal?.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
 })
 
 /** The code the API answered an error with. */
@@ -63,15 +66,23 @@ export const useAppChatStore = defineStore('appChat', () => {
 
   const base = computed(() => `/tenants/${encodeURIComponent(tenantId.value)}/app-chat`)
   const busy = computed(() => turn.value !== null)
-  const running = computed(() => !!turn.value && turn.value.chatId === (chat.value?.id ?? ''))
+  /** The id of the chat on screen, '' for a new one. */
+  const shownId = computed(() => chat.value?.id ?? '')
+  const running = computed(() => turn.value?.chatId === shownId.value)
+  /** What waits for its turn in the chat on screen. */
+  const waiting = computed(() => (queued.value?.chatId === shownId.value ? queued.value : null))
   const draft = computed({
-    get: () => drafts.value[chat.value?.id ?? ''] ?? '',
-    set: text => { drafts.value = { ...drafts.value, [chat.value?.id ?? '']: text } },
+    get: () => drafts.value[shownId.value] ?? '',
+    set: text => { drafts.value = { ...drafts.value, [shownId.value]: text } },
   })
 
   let following: AbortController | null = null
   /** Rises when the company or the person changes: what was asked before then is dropped. */
   let visit = 0
+  /** Rises when another chat comes on screen, or a new one. */
+  let page = 0
+  /** Rises with each reading of a chat and each message sent: an older reading that comes late is dropped. */
+  let reading = 0
 
   const memoryKey = () => `cqa_app_chat:${userId.value}:${tenantId.value}`
   const remembered = () => readJsonStorage<Remembered>(memoryKey()) ?? {}
@@ -104,6 +115,10 @@ export const useAppChatStore = defineStore('appChat', () => {
   }
 
   function clear() {
+    page++
+    reading++
+    if (turn.value?.chatId === '') turn.value = { ...turn.value, chatId: NAMELESS }
+    if (queued.value?.chatId === '') queued.value = { ...queued.value, chatId: NAMELESS }
     chat.value = null
     messages.value = []
     actions.value = []
@@ -153,7 +168,6 @@ export const useAppChatStore = defineStore('appChat', () => {
   }
 
   async function openChat(id: string) {
-    const now = visit
     view.value = 'chat'
     problem.value = ''
     loadFailed.value = false
@@ -162,22 +176,32 @@ export const useAppChatStore = defineStore('appChat', () => {
       chat.value = { id, title: '', created_at: '', updated_at: '' }
     }
     loading.value = messages.value.length === 0
+    const now = ++reading
     try {
       const { data } = await api.get<{ chat: Chat; messages: ChatMessage[]; actions: ChatAction[] }>(`${base.value}/chats/${encodeURIComponent(id)}`)
-      if (now !== visit || chat.value?.id !== id) return
+      if (now !== reading) return
       chat.value = data.chat
-      messages.value = data.messages ?? []
       actions.value = data.actions ?? []
       remember({ chat: id })
+      const read = data.messages ?? []
+      const asking = turn.value?.chatId === id ? turn.value : null
+      const has = read.some(m => m.id === asking?.messageId)
+      // Read before the message that is on its way: what is on screen is newer.
+      if (asking && !has && messages.value.length) return
+      messages.value = read
       const last = messages.value.at(-1)
-      if (last?.status === 'running') void follow(id, last.id)
-      else if (turn.value?.chatId === id) endTurn()
+      if (last?.status === 'running') {
+        // From its first step: what was read has none of them yet.
+        following?.abort()
+        following = null
+        void follow(id, last.id)
+      } else if (has) endTurn()
     } catch (error) {
-      if (now !== visit || chat.value?.id !== id) return
+      if (now !== reading) return
       if (chatErrorCode(error) === 'not_found') newChat()
       else loadFailed.value = true
     } finally {
-      if (now === visit && chat.value?.id === id) loading.value = false
+      if (now === reading) loading.value = false
     }
   }
 
@@ -188,60 +212,84 @@ export const useAppChatStore = defineStore('appChat', () => {
 
   async function remove(id: string) {
     if (turn.value?.chatId === id) await stop()
-    await api.delete(`${base.value}/chats/${encodeURIComponent(id)}`)
+    // A stopped answer takes a moment to end.
+    for (let tries = 1; ; tries++) {
+      try {
+        await api.delete(`${base.value}/chats/${encodeURIComponent(id)}`)
+        break
+      } catch (error) {
+        if (tries === 5 || chatErrorCode(error) !== 'turn_running') throw error
+        await wait(300 * tries)
+      }
+    }
+    const { [id]: _, ...others } = drafts.value
+    drafts.value = others
     if (chat.value?.id === id) newChat()
   }
 
   /**
-   * Sends a message. While an answer is being written it waits for its turn.
-   * `replaces` is an earlier message of this chat, asked again: it and what
-   * followed it go.
+   * Sends a message to the chat on screen, or to `chatId` when it waited there.
+   * While an answer is being written it waits for its turn. `replaces` is an
+   * earlier message, asked again: it and what followed it go.
    */
-  async function send(text: string, page = '', replaces = ''): Promise<boolean> {
+  async function send(text: string, from = '', replaces = '', chatId = shownId.value): Promise<boolean> {
     text = text.trim()
-    if (!text || !tenantId.value) return false
-    const chatId = chat.value?.id ?? ''
+    const onScreen = chatId === shownId.value
+    if (!text || !tenantId.value || (onScreen && (loading.value || loadFailed.value))) return false
     // What was written is not lost when it cannot be sent.
-    const giveBack = () => { if (!replaces && !drafts.value[chatId]) drafts.value = { ...drafts.value, [chatId]: text } }
+    const giveBack = () => { if (!replaces) addDraft(chatId, text) }
     if (busy.value) {
-      if (replaces || (turn.value!.chatId !== chatId)) { problem.value = 'turn_running'; giveBack(); return false }
-      queued.value = { chatId, text: queued.value ? `${queued.value.text}\n${text}` : text, page }
+      if (replaces || turn.value!.chatId !== chatId) { problem.value = 'turn_running'; giveBack(); return false }
+      queued.value = { chatId, text: queued.value ? `${queued.value.text}\n${text}` : text, page: from }
       return true
     }
-    const now = visit
-    problem.value = ''
-    const before = messages.value, beforeActions = actions.value
+    const now = visit, mine = page
+    const here = () => now === visit && onScreen && mine === page
+    const before = messages.value
     const kept = replaces ? before.slice(0, Math.max(0, before.findIndex(m => m.id === replaces))) : before
-    const at = new Date().toISOString()
-    const pending = (role: ChatMessage['role'], status: ChatMessage['status'], body: string): ChatMessage =>
-      ({ id: `sending-${role}`, chat_id: chatId, role, status, text: body, page: role === 'user' ? page : undefined, created_at: at })
-    messages.value = [...kept, pending('user', 'done', text), pending('assistant', 'running', '')]
+    if (onScreen) {
+      reading++
+      problem.value = ''
+      const at = new Date().toISOString()
+      const pending = (role: ChatMessage['role'], status: ChatMessage['status'], body: string): ChatMessage =>
+        ({ id: `sending-${role}`, chat_id: chatId, role, status, text: body, page: role === 'user' ? from : undefined, created_at: at })
+      messages.value = [...kept, pending('user', 'done', text), pending('assistant', 'running', '')]
+    }
     turn.value = { chatId, messageId: '' }
-    const here = () => now === visit && (chat.value?.id ?? '') === chatId
     try {
       const { data } = await api.post<{ chat: Chat; question: ChatMessage; answer: ChatMessage }>(`${base.value}/messages`,
-        { chat_id: chatId, replace: replaces, text, page })
+        { chat_id: chatId, replace: replaces, text, page: from })
       if (now !== visit) return true
-      if (queued.value?.chatId === chatId) queued.value = { ...queued.value, chatId: data.chat.id }
+      const { id } = data.chat
+      if (queued.value) queued.value = { ...queued.value, chatId: id }
       if (here()) {
+        // What was written meanwhile belongs to the chat that now has an id.
+        if (!chatId && drafts.value['']) drafts.value = { ...drafts.value, '': '', [id]: drafts.value['']! }
         chat.value = data.chat
         messages.value = [...kept, data.question, data.answer]
-        actions.value = actions.value.filter(a => kept.some(m => m.id === a.message_id))
-        remember({ chat: data.chat.id })
+        // What was done already stands under the new answer, as on the server.
+        const undone = ['pending', 'dismissed', 'expired']
+        actions.value = actions.value.flatMap(a => (kept.some(m => m.id === a.message_id) ? [a] : undone.includes(a.status) ? [] : [{ ...a, message_id: data.answer.id }]))
+        remember({ chat: id })
       }
-      void follow(data.chat.id, data.answer.id)
+      void follow(id, data.answer.id)
+      // The person came back to it while the message was on its way.
+      if (!here() && chat.value?.id === id) void openChat(id)
       return true
     } catch (error) {
       if (now !== visit) return false
-      turn.value = null
+      endTurn()
       if (here()) {
         messages.value = before
-        actions.value = beforeActions
         problem.value = chatErrorCode(error)
       }
       giveBack()
       return false
     }
+  }
+  /** Puts a text before what is being written in a chat. */
+  function addDraft(chatId: string, text: string) {
+    drafts.value = { ...drafts.value, [chatId]: [text, drafts.value[chatId]].filter(Boolean).join('\n') }
   }
 
   /** Follows an answer to its end, over broken connections. */
@@ -258,7 +306,8 @@ export const useAppChatStore = defineStore('appChat', () => {
           if (run.signal.aborted) return
           misses = 0
           if (name === 'step') setStep(messageId, data as { index: number; step: ChatStep })
-          if (name === 'action' && chat.value?.id === chatId) setAction(data as ChatAction)
+          // The stream tells everything again when it is joined again; the card on screen may be further.
+          if (name === 'action' && chat.value?.id === chatId && !actions.value.some(a => a.id === (data as ChatAction).id)) setAction(data as ChatAction)
           if (name === 'end') { ended = true; settle(chatId, data as ChatMessage) }
           if (name === 'gone') ended = true
         })
@@ -299,16 +348,16 @@ export const useAppChatStore = defineStore('appChat', () => {
     if (message.status === 'failed') feel('sad')
     else if (message.status === 'done') feel('happy')
     // After a failure or a stop the person decides again.
-    const next = message.status === 'done' && queued.value?.chatId === chat.value?.id ? queued.value : null
+    const next = message.status === 'done' ? queued.value : null
     if (next) queued.value = null
     endTurn()
-    if (next) void send(next.text, next.page)
+    if (next) void send(next.text, next.page, '', next.chatId)
   }
   function endTurn() {
     turn.value = null
     const left = queued.value
     queued.value = null
-    if (left) drafts.value = { ...drafts.value, [left.chatId]: [left.text, drafts.value[left.chatId]].filter(Boolean).join('\n') }
+    if (left) addDraft(left.chatId === NAMELESS ? '' : left.chatId, left.text)
   }
 
   async function stop() {
@@ -362,7 +411,7 @@ export const useAppChatStore = defineStore('appChat', () => {
   }
 
   return {
-    tenantId, userId, isOpen, visible, view, width, plain, abilities, chat, messages, actions, loading, loadFailed, draft, problem, turn, queued,
+    tenantId, userId, isOpen, visible, view, width, plain, abilities, chat, messages, actions, loading, loadFailed, draft, problem, turn, queued, waiting,
     unread, pulse, busy, running,
     enter, open, close, setWidth, setPlain, firstGreeting, loadAbilities, newChat, openChat, rename, remove, send, stop, confirm, dismiss, findChats, feel,
   }

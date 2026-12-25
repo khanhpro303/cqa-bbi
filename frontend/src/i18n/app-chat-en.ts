@@ -43,7 +43,7 @@ export default {
   apc_page: 'Viewing: {page}',
   apc_page_remove: 'Do not send the page you are on',
   apc_page_add: 'Send the page you are on',
-  apc_editing: 'Editing a question: what followed it is asked again',
+  apc_editing: 'Editing: the messages after this one will be deleted',
   apc_cancel: 'Cancel',
   apc_queued: 'Will be sent after this answer',
   apc_queued_edit: 'Take it back to edit',
@@ -210,6 +210,13 @@ export default {
   apc_ask_give_work: 'Hand a task to a colleague',
   apc_ask_knowledge: 'Search the company documents',
   apc_ask_assistants: 'What are my own assistants doing?',
+  // Suggestions that lack a code or a name: the beginning, for the person to finish
+  apc_begin_stock: 'Check the stock of item ',
+  apc_begin_order: 'Look up the state of order ',
+  apc_begin_new_order: 'Prepare a draft order for customer ',
+  apc_begin_shipment: 'Track shipment ',
+  apc_begin_give_work: 'Hand a task to ',
+  apc_begin_knowledge: 'Search the company documents about ',
 
   // Names of the tools that read CQA data
   as_tool_cqa_list_tenants: 'List companies',

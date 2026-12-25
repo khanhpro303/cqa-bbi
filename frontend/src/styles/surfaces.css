@@ -372,3 +372,6 @@
   white-space: nowrap;
 }
 td.cqa-actions-cell { width: 1%; white-space: nowrap; text-align: end; }
+
+/* Room below a page that scrolls, for the round button in the corner (AppChat.vue). */
+.v-main::after { content: ''; display: block; height: var(--cqa-foot, 0); }
