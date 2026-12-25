@@ -226,7 +226,7 @@ func decodeToolArgs(args map[string]json.RawMessage, out any) bool {
 
 func memoryChannel(p *engine.GroupPermissionContext) string {
 	switch {
-	case p.DryRun:
+	case p.DryRun, p.AppChatTurnID != "":
 		return "app"
 	case p.PersonalZalo:
 		return "personal_zalo"

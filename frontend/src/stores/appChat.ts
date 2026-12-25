@@ -1,0 +1,486 @@
+import { defineStore } from 'pinia'
+import { computed, ref } from 'vue'
+import axios from 'axios'
+import api from '../api'
+import { readEventStream } from '../utils/eventStream'
+import { readJsonStorage, writeJsonStorage } from '../utils/storage'
+import type { Chat, ChatAbilities, ChatAction, ChatMessage, ChatStep, Mood } from '../components/app-chat/types'
+
+const WIDTH_KEY = 'cqa_app_chat_width'
+export const CHAT_MIN_WIDTH = 360
+const CHAT_WIDTH = 420
+
+/** What this browser remembers for one person in one company. */
+interface Remembered { open?: boolean; chat?: string; plain?: boolean; greeted?: string }
+type View = 'chat' | 'history' | 'abilities'
+
+/** The new chat whose first message is on its way while the person has moved on: it has no id yet. */
+const NAMELESS = 'nameless'
+
+const wait = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
+  const timer = setTimeout(resolve, ms)
+  signal?.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+})
+
+/** The code the API answered an error with. */
+export function chatErrorCode(error: unknown): string {
+  if (!axios.isAxiosError(error)) return 'app_chat_failed'
+  if (!error.response) return 'offline'
+  const code = (error.response.data as { error?: unknown } | undefined)?.error
+  return typeof code === 'string' && code ? code : 'app_chat_failed'
+}
+
+/**
+ * The in-app chat of the signed-in person in the open company. The panel, the
+ * mascot and the side menu read it; the answer goes on when the panel is closed.
+ */
+export const useAppChatStore = defineStore('appChat', () => {
+  const tenantId = ref('')
+  const userId = ref('')
+  const isOpen = ref(false)
+  /** The panel is on screen (an open artifact takes its place). */
+  const visible = ref(false)
+  const view = ref<View>('chat')
+  const width = ref(Math.max(CHAT_MIN_WIDTH, readJsonStorage<number>(WIDTH_KEY) || CHAT_WIDTH))
+  /** The person asked for a plain button: no mascot steps out. */
+  const plain = ref(false)
+
+  const abilities = ref<ChatAbilities | null>(null)
+  const chat = ref<Chat | null>(null)
+  const messages = ref<ChatMessage[]>([])
+  const actions = ref<ChatAction[]>([])
+  const loading = ref(false)
+  const loadFailed = ref(false)
+  /** Texts not sent yet, by chat ('' is a new one). */
+  const drafts = ref<Record<string, string>>({})
+  /** An earlier question being written anew; the draft of the chat waits meanwhile. */
+  const editing = ref<{ id: string; page: string; text: string } | null>(null)
+  /** Why the last message was not sent. */
+  const problem = ref('')
+  /** The answer being written, in any chat. */
+  const turn = ref<{ chatId: string; messageId: string } | null>(null)
+  /** Sent once the running answer is done. */
+  const queued = ref<{ chatId: string; text: string; page: string } | null>(null)
+  /** An answer came while the panel was closed. */
+  const unread = ref(false)
+  /** A moment the mascot reacts to. */
+  const pulse = ref<{ mood: Mood; at: number } | null>(null)
+
+  const base = computed(() => `/tenants/${encodeURIComponent(tenantId.value)}/app-chat`)
+  const busy = computed(() => turn.value !== null)
+  /** The id of the chat on screen, '' for a new one. */
+  const shownId = computed(() => chat.value?.id ?? '')
+  const running = computed(() => turn.value?.chatId === shownId.value)
+  /** What waits for its turn in the chat on screen. */
+  const waiting = computed(() => (queued.value?.chatId === shownId.value ? queued.value : null))
+  const draft = computed({
+    get: () => drafts.value[shownId.value] ?? '',
+    set: text => { drafts.value = { ...drafts.value, [shownId.value]: text } },
+  })
+
+  let following: AbortController | null = null
+  /** Rises when the company or the person changes: what was asked before then is dropped. */
+  let visit = 0
+  /** Rises when another chat comes on screen, or a new one. */
+  let page = 0
+  /** Rises with each reading of a chat and each message sent: an older reading that comes late is dropped. */
+  let reading = 0
+  let readAgain = 0
+
+  const memoryKey = () => `cqa_app_chat:${userId.value}:${tenantId.value}`
+  const remembered = () => readJsonStorage<Remembered>(memoryKey()) ?? {}
+  function remember(change: Remembered) {
+    if (tenantId.value && userId.value) writeJsonStorage(memoryKey(), { ...remembered(), ...change })
+  }
+  const feel = (mood: Mood) => { pulse.value = { mood, at: Date.now() } }
+
+  /** The layout says whose chat it is; '' when nobody's. */
+  function enter(tenant: string, user: string, mayOpen: boolean) {
+    if (tenant === tenantId.value && user === userId.value) return
+    visit++
+    following?.abort()
+    following = null
+    tenantId.value = tenant
+    userId.value = user
+    view.value = 'chat'
+    abilities.value = null
+    drafts.value = {}
+    queued.value = null
+    turn.value = null
+    unread.value = false
+    pulse.value = null
+    clear()
+    const saved = tenant && user ? remembered() : {}
+    plain.value = saved.plain === true
+    isOpen.value = saved.open === true && mayOpen
+    if (saved.chat) void openChat(saved.chat)
+    if (isOpen.value) void loadAbilities()
+  }
+
+  function clear() {
+    page++
+    reading++
+    clearTimeout(readAgain)
+    editing.value = null
+    if (turn.value?.chatId === '') turn.value = { ...turn.value, chatId: NAMELESS }
+    if (queued.value?.chatId === '') queued.value = { ...queued.value, chatId: NAMELESS }
+    chat.value = null
+    messages.value = []
+    actions.value = []
+    loading.value = loadFailed.value = false
+    problem.value = ''
+  }
+
+  function open() {
+    isOpen.value = true
+    unread.value = false
+    remember({ open: true })
+    void loadAbilities()
+  }
+  function close() {
+    isOpen.value = false
+    view.value = 'chat'
+    remember({ open: false })
+  }
+  function setWidth(px: number) {
+    width.value = Math.max(CHAT_MIN_WIDTH, Math.round(px))
+    writeJsonStorage(WIDTH_KEY, width.value)
+  }
+  function setPlain(value: boolean) {
+    plain.value = value
+    remember({ plain: value })
+  }
+  /** True once a day: the mascot says hello with words. */
+  function firstGreeting(): boolean {
+    const today = new Date().toDateString()
+    if (remembered().greeted === today) return false
+    remember({ greeted: today })
+    return true
+  }
+
+  async function loadAbilities() {
+    const now = visit
+    try {
+      const { data } = await api.get<ChatAbilities>(base.value)
+      if (now === visit) abilities.value = data
+    } catch { /* The chat still works; sending says what is wrong. */ }
+  }
+
+  function newChat() {
+    clear()
+    view.value = 'chat'
+    remember({ chat: '' })
+  }
+
+  function openChat(id: string) {
+    view.value = 'chat'
+    problem.value = ''
+    return read(id)
+  }
+
+  /** Brings a chat on screen as the server has it; what the person is looking at otherwise stays. */
+  async function read(id: string) {
+    loadFailed.value = false
+    if (chat.value?.id !== id) {
+      clear()
+      chat.value = { id, title: '', created_at: '', updated_at: '' }
+    }
+    loading.value = messages.value.length === 0
+    clearTimeout(readAgain)
+    const now = ++reading
+    let again = true
+    try {
+      const { data } = await api.get<{ chat: Chat; messages: ChatMessage[]; actions: ChatAction[] }>(`${base.value}/chats/${encodeURIComponent(id)}`)
+      if (now !== reading) return
+      chat.value = data.chat
+      actions.value = data.actions ?? []
+      remember({ chat: id })
+      const saved = data.messages ?? []
+      const asking = turn.value?.chatId === id ? turn.value : null
+      const answer = asking && saved.find(m => m.id === asking.messageId)
+      // Read before the message that is on its way: what is on screen is newer.
+      if (asking && !answer && messages.value.length) return
+      messages.value = saved
+      loading.value = false
+      const last = messages.value.at(-1)
+      if (last?.status === 'running') {
+        // From its first step: what was read has none of them yet.
+        following?.abort()
+        following = null
+        void follow(id, last.id)
+      } else if (answer) {
+        following?.abort()
+        following = null
+        settle(id, answer)
+      }
+    } catch (error) {
+      if (now !== reading) return
+      const code = chatErrorCode(error)
+      again = code === 'offline'
+      if (code === 'not_found') newChat()
+      // What is on screen already is worth more than a line about the network, unless it waits for an answer nobody follows.
+      else loadFailed.value = !messages.value.length || (!turn.value && messages.value.at(-1)?.status === 'running')
+    } finally {
+      if (now === reading) {
+        loading.value = false
+        if (again) lookAgain()
+      }
+    }
+  }
+  /** A card is being carried out and nobody here hears of its outcome (a reload, a lost answer, another window): the chat is read again soon. */
+  function lookAgain() {
+    clearTimeout(readAgain)
+    const id = chat.value?.id
+    if (id && actions.value.some(a => a.status === 'executing')) readAgain = window.setTimeout(() => { void read(id) }, 4000)
+  }
+
+  async function rename(id: string, title: string) {
+    await api.patch(`${base.value}/chats/${encodeURIComponent(id)}`, { title })
+    if (chat.value?.id === id) chat.value = { ...chat.value, title }
+  }
+
+  async function remove(id: string) {
+    // A stopped answer takes a moment to end, and one just asked for has no id to stop yet.
+    for (let tries = 1; ; tries++) {
+      if (turn.value?.chatId === id) await stop()
+      try {
+        await api.delete(`${base.value}/chats/${encodeURIComponent(id)}`)
+        break
+      } catch (error) {
+        if (tries === 5 || chatErrorCode(error) !== 'turn_running') throw error
+        await wait(300 * tries)
+      }
+    }
+    const { [id]: _, ...others } = drafts.value
+    drafts.value = others
+    if (chat.value?.id !== id) return
+    clear()
+    remember({ chat: '' })
+  }
+
+  /**
+   * Sends a message to the chat on screen, or to the one it `waited` in, which
+   * may be another by now. While an answer is being written it waits for its
+   * turn. `replaces` is an earlier message, asked again: it and what followed
+   * it go.
+   */
+  async function send(text: string, from = '', replaces = '', waited = ''): Promise<boolean> {
+    text = text.trim()
+    if (!text || !tenantId.value) return false
+    const chatId = waited || shownId.value
+    const ready = !loading.value && !loadFailed.value
+    const onScreen = ready && chatId === shownId.value
+    const now = visit, mine = page
+    const before = messages.value
+    const here = () => now === visit && onScreen && mine === page
+    const asked = before.find(m => m.id === replaces)
+    // What was written is not lost when it cannot be sent. A question asked again as it was is still there.
+    const giveBack = () => {
+      if (!replaces) addDraft(chatId, text)
+      else if (asked?.text === text) return
+      else if (asked && here()) editing.value ??= { id: replaces, page: from, text }
+      else addDraft(chatId, text)
+    }
+    if (!ready && !waited) { giveBack(); return false }
+    if (busy.value) {
+      if (replaces || turn.value!.chatId !== chatId) { problem.value = 'turn_running'; giveBack(); return false }
+      queued.value = { chatId, text: queued.value ? `${queued.value.text}\n${text}` : text, page: from }
+      return true
+    }
+    const kept = replaces ? before.slice(0, Math.max(0, before.findIndex(m => m.id === replaces))) : before
+    if (onScreen) {
+      reading++
+      problem.value = ''
+      const at = new Date().toISOString()
+      const pending = (role: ChatMessage['role'], status: ChatMessage['status'], body: string): ChatMessage =>
+        ({ id: `sending-${role}`, chat_id: chatId, role, status, text: body, page: role === 'user' ? from : undefined, created_at: at })
+      messages.value = [...kept, pending('user', 'done', text), pending('assistant', 'running', '')]
+    }
+    turn.value = { chatId, messageId: '' }
+    const own = turn.value
+    try {
+      const { data } = await api.post<{ chat: Chat; question: ChatMessage; answer: ChatMessage }>(`${base.value}/messages`,
+        { chat_id: chatId, replace: replaces, text, page: from })
+      if (now !== visit) return true
+      const { id } = data.chat
+      if (queued.value) queued.value = { ...queued.value, chatId: id }
+      if (here()) {
+        // What was written meanwhile belongs to the chat that now has an id.
+        if (!chatId && drafts.value['']) drafts.value = { ...drafts.value, '': '', [id]: drafts.value['']! }
+        chat.value = data.chat
+        messages.value = [...kept, data.question, data.answer]
+        // What was done already stands under the new answer, as on the server.
+        const undone = ['pending', 'dismissed', 'expired']
+        actions.value = actions.value.flatMap(a => (kept.some(m => m.id === a.message_id) ? [a] : undone.includes(a.status) ? [] : [{ ...a, message_id: data.answer.id }]))
+        remember({ chat: id })
+      }
+      void follow(id, data.answer.id)
+      // The person came back to it while the message was on its way.
+      if (!here() && chat.value?.id === id) void read(id)
+      return true
+    } catch (error) {
+      if (now !== visit) return false
+      const code = chatErrorCode(error)
+      // It may have arrived all the same: the server knows, or the chat as it was read meanwhile.
+      let answer: ChatMessage | undefined
+      if (chatId && ['offline', 'turn_running'].includes(code)) {
+        const saved = await api.get<{ messages: ChatMessage[] | null }>(`${base.value}/chats/${encodeURIComponent(chatId)}`)
+          .then(({ data }) => data.messages ?? [], () => (!here() && chat.value?.id === chatId ? messages.value : []))
+        if (now !== visit) return false
+        answer = saved.find((m, i) => m.role === 'assistant' && saved[i - 1]?.text === text &&
+          (onScreen ? !before.some(old => old.id === m.id) : i === saved.length - 1))
+      }
+      // Coming back to a chat meanwhile, the person may be following an answer there already: this one or another.
+      const free = turn.value === own
+      if (answer) {
+        if (free) {
+          void follow(chatId, answer.id)
+          if (chat.value?.id === chatId) void read(chatId)
+        }
+        return true
+      }
+      if (free) endTurn()
+      if (here()) {
+        if (free) messages.value = before
+        problem.value = code
+      }
+      giveBack()
+      // The answer the other window waits for.
+      if (code === 'turn_running' && chat.value?.id === chatId) void read(chatId)
+      return false
+    }
+  }
+  /** Puts a text before what is being written in a chat. */
+  function addDraft(chatId: string, text: string) {
+    drafts.value = { ...drafts.value, [chatId]: [text, drafts.value[chatId]].filter(Boolean).join('\n') }
+  }
+
+  /** Follows an answer to its end, over broken connections. */
+  async function follow(chatId: string, messageId: string) {
+    if (turn.value?.messageId === messageId && following) return
+    following?.abort()
+    const run = following = new AbortController()
+    turn.value = { chatId, messageId }
+    const now = visit
+    for (let misses = 0; ; misses++) {
+      let ended = false
+      try {
+        await readEventStream(`${base.value}/messages/${messageId}/events`, run.signal, (name, data) => {
+          if (run.signal.aborted) return
+          misses = 0
+          if (name === 'step') setStep(messageId, data as { index: number; step: ChatStep })
+          // The stream tells everything again when it is joined again; the card on screen may be further.
+          if (name === 'action' && chat.value?.id === chatId && !actions.value.some(a => a.id === (data as ChatAction).id)) setAction(data as ChatAction)
+          if (name === 'end') { ended = true; settle(chatId, data as ChatMessage) }
+          if (name === 'gone') ended = true
+        })
+      } catch (error) {
+        const status = (error as { status?: number }).status
+        if (status === 404 || status === 403) ended = true
+      }
+      if (run.signal.aborted || now !== visit) return
+      if (ended) break
+      await wait(Math.min(1000 * 2 ** misses, 15_000), run.signal)
+      if (run.signal.aborted) return
+    }
+    if (following === run) following = null
+    // "end" has settled it already; what is gone is read again.
+    if (turn.value?.messageId === messageId) {
+      endTurn()
+      if (chat.value?.id === chatId) void read(chatId)
+    }
+  }
+
+  function setStep(messageId: string, { index, step }: { index: number; step: ChatStep }) {
+    messages.value = messages.value.map(m => {
+      if (m.id !== messageId) return m
+      const steps = [...(m.steps ?? [])]
+      steps[index] = step
+      return { ...m, steps }
+    })
+  }
+  function setAction(action: ChatAction) {
+    const known = actions.value.some(a => a.id === action.id)
+    actions.value = known ? actions.value.map(a => (a.id === action.id ? action : a)) : [...actions.value, action]
+  }
+
+  /** The answer as it was saved. */
+  function settle(chatId: string, message: ChatMessage) {
+    if (turn.value?.messageId !== message.id) return
+    if (chat.value?.id === chatId) messages.value = messages.value.map(m => (m.id === message.id ? message : m))
+    if (!visible.value) unread.value = true
+    if (message.status === 'failed') feel('sad')
+    else if (message.status === 'done') feel('happy')
+    // After a failure or a stop the person decides again.
+    const next = message.status === 'done' && queued.value?.chatId !== NAMELESS ? queued.value : null
+    if (next) queued.value = null
+    endTurn()
+    if (next) void send(next.text, next.page, '', next.chatId)
+  }
+  function endTurn() {
+    turn.value = null
+    const left = queued.value
+    queued.value = null
+    if (left) addDraft(left.chatId === NAMELESS ? '' : left.chatId, left.text)
+  }
+
+  async function stop() {
+    const id = turn.value?.messageId
+    if (!id) return
+    try { await api.post(`${base.value}/messages/${id}/stop`) } catch { /* It ended by itself, or the stream says so. */ }
+  }
+
+  /** Carries out what is on a card. Returns an error code, or ''. */
+  async function confirm(id: string): Promise<string> {
+    const now = visit
+    const shown = actions.value.find(a => a.id === id)
+    if (shown) setAction({ ...shown, status: 'executing' })
+    try {
+      const { data } = await api.post<{ action: ChatAction }>(`${base.value}/actions/${id}/confirm`)
+      if (now !== visit) return ''
+      show(data.action)
+      feel(data.action.status === 'done' ? 'happy' : 'sad')
+      return ''
+    } catch (error) {
+      if (now !== visit) return ''
+      const saved = axios.isAxiosError(error) ? (error.response?.data as { action?: ChatAction } | undefined)?.action : undefined
+      const code = chatErrorCode(error)
+      // No answer: it may have been done. The server knows.
+      if (saved) show(saved)
+      else if (shown && chat.value) {
+        show(shown)
+        void read(chat.value.id)
+      }
+      return code
+    }
+  }
+
+  async function dismiss(id: string): Promise<string> {
+    const now = visit
+    try {
+      const { data } = await api.post<{ action: ChatAction }>(`${base.value}/actions/${id}/dismiss`)
+      if (now === visit) show(data.action)
+      return ''
+    } catch (error) {
+      const saved = axios.isAxiosError(error) ? (error.response?.data as { action?: ChatAction } | undefined)?.action : undefined
+      if (saved && now === visit) show(saved)
+      return chatErrorCode(error)
+    }
+  }
+  /** Updates a card if its chat is still the open one. */
+  function show(action: ChatAction) {
+    if (actions.value.some(a => a.id === action.id)) setAction(action)
+    lookAgain()
+  }
+
+  async function findChats(query: string, before = ''): Promise<{ chats: Chat[]; more: boolean }> {
+    const { data } = await api.get<{ chats: Chat[] | null; more: boolean }>(`${base.value}/chats`, { params: { q: query || undefined, before: before || undefined } })
+    return { chats: data.chats ?? [], more: data.more }
+  }
+
+  return {
+    tenantId, userId, isOpen, visible, view, width, plain, abilities, chat, messages, actions, loading, loadFailed, draft, editing, problem, turn, queued, waiting,
+    unread, pulse, busy, running,
+    enter, open, close, setWidth, setPlain, firstGreeting, loadAbilities, newChat, openChat, rename, remove, send, stop, confirm, dismiss, findChats, feel,
+  }
+})

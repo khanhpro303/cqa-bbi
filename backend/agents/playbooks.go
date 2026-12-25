@@ -242,6 +242,9 @@ func TurnPlan(ctx context.Context, tenantID string, p *engine.GroupPermissionCon
 	if p == nil || p.AgentKey == "" || p.AgentGuideID == "" {
 		return Plan{}, false
 	}
+	if p.AppChatTurnID != "" {
+		return appChatPlan(tenantID, p)
+	}
 	agent, err := GetAnyAgent(ctx, tenantID, p.AgentGuideID)
 	if err != nil {
 		log.Printf("[agents] load guide agent tenant=%s agent=%s: %v", tenantID, p.AgentGuideID, err)

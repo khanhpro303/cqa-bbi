@@ -14,6 +14,7 @@ import knowledgeDrive from './knowledge-drive-en'
 import usersOrg from './users-org-en'
 import googleAccount from './google-account-en'
 import activityLogs from './activity-logs-en'
+import appChat from './app-chat-en'
 
 export default {
   ...serviceQuality,
@@ -31,6 +32,7 @@ export default {
   ...usersOrg,
   ...googleAccount,
   ...activityLogs,
+  ...appChat,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',
@@ -749,6 +751,7 @@ export default {
   nav_users: 'Users',
   invite_user: 'Invite User',
   create_user: 'Create User',
+  up_chat_follows: 'The in-app assistant can do exactly what this person is allowed to do here.',
   users_admin_ai_grants: 'The workspace owner grants AI access per account. Select the permissions this admin needs in this workspace.',
   permissions: 'Permissions',
   feature: 'Feature',

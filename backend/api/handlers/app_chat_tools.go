@@ -1,0 +1,370 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+
+	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/agents/native"
+	"github.com/vietbui/chat-quality-agent/agentswitch"
+	"github.com/vietbui/chat-quality-agent/ai"
+	"github.com/vietbui/chat-quality-agent/appchat"
+	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/mcp"
+	"github.com/vietbui/chat-quality-agent/orderactions"
+)
+
+// appChatMaxActions bounds the cards one answer can put in front of the member.
+const appChatMaxActions = 6
+
+// appChatTools serves the tools of one turn. Each goes to what already serves
+// it: the catalog's to the ERP MCP server, the app's own data to the tools of
+// the MCP module, the member's assistants and internal work to the functions
+// behind the Zalo tools. A tool that writes prepares an action instead.
+type appChatTools struct {
+	erp    native.ToolServer
+	person workspacePerson
+	// scope is the turn's grant as signed.
+	scope  engine.GroupPermissionContext
+	chatID string
+	// answerID is the message being written: actions hang on it.
+	answerID string
+	// emit tells the member's page (appchat.Turn.Emit).
+	emit func(name string, data any)
+
+	mu       sync.Mutex
+	steps    []appchat.Step
+	prepared map[string]string // tool and arguments to action ID
+}
+
+var _ native.ToolServer = (*appChatTools)(nil)
+
+// appChatToolNames are the catalog tools of a member in a turn with scope.
+func appChatToolNames(ctx context.Context, person workspacePerson, scope *engine.GroupPermissionContext) ([]string, error) {
+	names := agents.AppChatTools(person.role, person.may)
+	staff, err := appChatOrderStaff(ctx, person)
+	if err != nil {
+		return nil, err
+	}
+	staff = staff && isERPActive(person.tenantID, agents.TierPrivate)
+	return slices.DeleteFunc(names, func(name string) bool {
+		if tool, ok := findOrderTool(name); ok {
+			allowed, _ := orderactions.WriteScope(scope, tool.resource)
+			return !staff || !allowed
+		}
+		if name == agents.ToolAssignShipment {
+			allowed, _ := orderactions.WriteScope(scope, resourceOrderUpdate)
+			return !allowed
+		}
+		return false
+	}), nil
+}
+
+// appChatOrderStaff reports whether the member may write orders through the
+// assistant. The company's staff bot writes them only for staff on its Zalo
+// list, so the same people may here, besides the owner and admins.
+func appChatOrderStaff(ctx context.Context, person workspacePerson) (bool, error) {
+	if person.role == "owner" || person.role == "admin" {
+		return true, nil
+	}
+	var listed int64
+	err := db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).
+		Where("tenant_id = ? AND user_id = ? AND status = ?", person.tenantID, person.userID, "active").Limit(1).Count(&listed).Error
+	return listed > 0, err
+}
+
+const appChatCardSuffix = " Công cụ chỉ soạn sẵn: ứng dụng hiện thẻ để người dùng xem và bấm xác nhận."
+
+// appChatDescriptions replace the words of tools that describe a Zalo chat.
+var appChatDescriptions = map[string]string{
+	"draft_order_create": "Soạn đơn đặt hàng mới cho một khách hàng. Trước đó xác định đúng mã SKU (màu, size) bằng search_product_variants và mã khách bằng find_customer. " +
+		"Khi người dùng chỉ rõ đơn muốn đặt thêm, truyền parent_order_code. Giá do hệ thống lấy từ ERP." + appChatCardSuffix,
+	"draft_order_update": "Soạn việc sửa một đơn đặt hàng đã có: đổi số lượng, thêm hoặc bỏ dòng, ghi chú, trạng thái. items chỉ liệt kê các dòng cần đổi, quantity là số lượng mới (0 để bỏ dòng). " +
+		"Ghi chú mặc định được thêm vào sau ghi chú đang có." + appChatCardSuffix,
+	"draft_order_cancel": "Soạn việc hủy một đơn đặt hàng (chuyển trạng thái sang Hủy, không xóa đơn)." + appChatCardSuffix,
+	agents.ToolInternalWorkPlan: "Soạn một lần giao việc nội bộ, mỗi người nhận một thẻ việc. " +
+		"Kết quả có problems (kèm assignable_staff, groups hoặc reminder_channels) khi cần chọn lại." + appChatCardSuffix,
+}
+
+// ListTools lists what the member may use in this turn.
+func (s *appChatTools) ListTools(ctx context.Context, tenantID string, auth native.Auth) ([]ai.ToolSpec, error) {
+	listed, err := s.erp.ListTools(ctx, tenantID, auth)
+	if err != nil {
+		return nil, err
+	}
+	out := slices.DeleteFunc(listed, func(spec ai.ToolSpec) bool { return !s.signed(spec.Name) || appChatLocalTool(spec.Name) })
+	for _, tool := range slices.Concat(assistantMCPTools(), dongNghiepMCPTools()) {
+		if s.signed(tool.Name) {
+			out = append(out, ai.ToolSpec{Name: tool.Name, Description: tool.Description, Parameters: tool.InputSchema})
+		}
+	}
+	for i, spec := range out {
+		if text, ok := appChatDescriptions[spec.Name]; ok {
+			out[i].Description = text
+		}
+		if spec.Name == agents.ToolInternalWorkPlan {
+			out[i].Parameters = withoutProperty(spec.Parameters, "files") // sent in a Zalo chat
+		}
+	}
+	return append(out, mcp.AppTools(models.UserTenant{Role: s.person.role, Permissions: s.person.permissions})...), nil
+}
+
+func (s *appChatTools) signed(name string) bool {
+	return slices.Contains(s.scope.AgentTools, name) && agents.AppChatRuleFor(name).Mode != agents.AppChatNo
+}
+
+// appChatLocalTool: the ERP MCP server serves these only to a Zalo chat.
+func appChatLocalTool(name string) bool {
+	return agents.IsAssistantTool(name) || isDongNghiepMCPTool(name)
+}
+
+func withoutProperty(schema map[string]any, name string) map[string]any {
+	properties, ok := schema["properties"].(map[string]any)
+	if !ok {
+		return schema
+	}
+	kept := make(map[string]any, len(properties))
+	for key, value := range properties {
+		if key != name {
+			kept[key] = value
+		}
+	}
+	out := make(map[string]any, len(schema))
+	for key, value := range schema {
+		out[key] = value
+	}
+	out["properties"] = kept
+	return out
+}
+
+// CallTool runs a tool that reads, or prepares the action of one that writes,
+// and shows the member the step.
+func (s *appChatTools) CallTool(ctx context.Context, tenantID string, auth native.Auth, name string, args json.RawMessage) (native.ToolResult, error) {
+	started := time.Now()
+	n := s.stepStarted(name)
+	result, waiting, err := s.call(ctx, tenantID, auth, name, args)
+	status := "done"
+	switch {
+	case err != nil || result.IsError:
+		status = "error"
+	case waiting:
+		status = "waiting"
+	}
+	s.stepEnded(n, status, time.Since(started))
+	return result, err
+}
+
+func (s *appChatTools) call(ctx context.Context, tenantID string, auth native.Auth, name string, raw json.RawMessage) (result native.ToolResult, waiting bool, err error) {
+	if mcp.IsAppTool(name) {
+		text, failed := mcp.CallAppTool(ctx, tenantID, s.person.userID, name, raw)
+		return native.ToolResult{Text: text, IsError: failed}, false, nil
+	}
+	person, allowed, err := s.live(ctx, name)
+	if err != nil {
+		return native.ToolResult{}, false, err
+	}
+	if !allowed {
+		return appChatResult(gin.H{"error": "tool_not_allowed", "message": "Tài khoản này chưa có quyền dùng công cụ này."}, true), false, nil
+	}
+	args := map[string]json.RawMessage{}
+	if len(raw) > 0 && json.Unmarshal(raw, &args) != nil {
+		return appChatResult(gin.H{"error": "invalid_arguments"}, true), false, nil
+	}
+	if agents.AppChatRuleFor(name).Mode == agents.AppChatConfirm {
+		return s.prepare(ctx, person, name, args)
+	}
+	switch {
+	case name == agents.ToolMyAssistants:
+		body, err := s.assistants(ctx, person, args)
+		if err != nil {
+			return appChatResult(assistantToolError(tenantID, err), true), false, nil
+		}
+		return appChatResult(body, false), false, nil
+	case isDongNghiepMCPTool(name):
+		body, err := runDongNghiepMCPTool(ctx, appChatStaff(person), name, args)
+		if err != nil {
+			return appChatResult(gin.H{"error": appChatWorkError(err)}, true), false, nil
+		}
+		return appChatResult(body, false), false, nil
+	}
+	result, err = s.erp.CallTool(ctx, tenantID, auth, name, raw)
+	return result, false, err
+}
+
+// live is the member as they are now; false when they may not use the tool
+// any more. A turn takes minutes, and rights can go meanwhile.
+func (s *appChatTools) live(ctx context.Context, name string) (workspacePerson, bool, error) {
+	person := s.person
+	if !s.signed(name) {
+		return person, false, nil
+	}
+	var err error
+	if person.agentTaskGrant, err = agentTaskPerson(ctx, person.tenantID, person.userID); err != nil {
+		return person, false, err
+	}
+	names, err := appChatToolNames(ctx, person, &s.scope)
+	return person, slices.Contains(names, name), err
+}
+
+// appChatStaff is the member as the internal work functions name them. There
+// is no Zalo channel behind them, so only functions that need none take it.
+func appChatStaff(person workspacePerson) dongNghiepCaller {
+	return dongNghiepCaller{scope: dongNghiepScope{channel: models.Channel{TenantID: person.tenantID}}, userID: person.userID}
+}
+
+func (s *appChatTools) assistants(ctx context.Context, person workspacePerson, args map[string]json.RawMessage) (gin.H, error) {
+	// The assistants are agents of the company: they stop with its switch.
+	if err := agentswitch.Require(db.DB.WithContext(ctx), person.tenantID); err != nil {
+		return nil, err
+	}
+	return assistantChat{person: person, turnID: s.answerID}.show(ctx, args)
+}
+
+// prepare checks what a tool that writes would do and puts it on a card.
+func (s *appChatTools) prepare(ctx context.Context, person workspacePerson, name string, args map[string]json.RawMessage) (native.ToolResult, bool, error) {
+	key, _ := json.Marshal(args) // sorted by name
+	s.mu.Lock()
+	if s.prepared == nil {
+		s.prepared = map[string]string{}
+	}
+	_, again := s.prepared[name+string(key)]
+	count := len(s.prepared)
+	s.mu.Unlock()
+	if again {
+		return appChatWaiting(), true, nil
+	}
+	if count >= appChatMaxActions {
+		return appChatResult(gin.H{"error": "too_many_actions", "message": "Mỗi câu trả lời chỉ soạn được " +
+			"vài thao tác. Nhờ người dùng xác nhận các thẻ đang có rồi nhắn tiếp."}, true), false, nil
+	}
+	draft, answer, err := prepareAppChatAction(ctx, person, &s.scope, name, args)
+	if err != nil {
+		return appChatResult(appChatRefusalBody(name, err), true), false, nil
+	}
+	if answer != nil {
+		return appChatResult(answer, true), false, nil
+	}
+	card, err := json.Marshal(draft.Card)
+	if err != nil {
+		return native.ToolResult{}, false, err
+	}
+	action := models.AppChatAction{TenantID: person.tenantID, UserID: person.userID, ChatID: s.chatID, MessageID: s.answerID,
+		Tool: name, Arguments: draft.Arguments, Card: card, RefID: draft.RefID, ExpiresAt: draft.ExpiresAt}
+	if err := (appchat.Store{DB: db.DB}).Propose(ctx, &action); err != nil {
+		return native.ToolResult{}, false, err
+	}
+	s.mu.Lock()
+	s.prepared[name+string(key)] = action.ID
+	s.mu.Unlock()
+	s.emit("action", appChatActionView(action, time.Now()))
+	return appChatWaiting(), true, nil
+}
+
+func (s *appChatTools) preparedAny() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.prepared) > 0
+}
+
+func appChatWaiting() native.ToolResult {
+	return appChatResult(gin.H{"status": "waiting_confirmation",
+		"message": "Thẻ xác nhận đã hiện cho người dùng. Chưa có gì được thực hiện; họ xem nội dung và bấm xác nhận trên thẻ."}, false)
+}
+
+func (s *appChatTools) stepStarted(tool string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.steps = append(s.steps, appchat.Step{Tool: tool, Status: "running"})
+	n := len(s.steps) - 1
+	s.emit("step", gin.H{"index": n, "step": s.steps[n]})
+	return n
+}
+
+func (s *appChatTools) stepEnded(n int, status string, took time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.steps[n].Status, s.steps[n].MS = status, took.Milliseconds()
+	s.emit("step", gin.H{"index": n, "step": s.steps[n]})
+}
+
+// Steps are the tools used so far; one cut off by the end of the turn shows
+// as failed.
+func (s *appChatTools) Steps() []appchat.Step {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := slices.Clone(s.steps)
+	for i := range out {
+		if out[i].Status == "running" {
+			out[i].Status = "error"
+		}
+	}
+	return out
+}
+
+func appChatResult(body any, failed bool) native.ToolResult {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return native.ToolResult{Text: `{"error":"tool_unavailable"}`, IsError: true}
+	}
+	return native.ToolResult{Text: string(data), IsError: failed}
+}
+
+// appChatWorkError names a refusal of the internal work functions as the Zalo
+// tools do (handleDongNghiepMCPTool).
+func appChatWorkError(err error) string {
+	var refusal dongNghiepToolError
+	switch {
+	case errors.As(err, &refusal):
+		return refusal.code
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return "not_found"
+	case errors.Is(err, casework.ErrManagedForbidden):
+		return "permission_denied"
+	case errors.Is(err, casework.ErrManagedRecipient):
+		return "recipient_unverified_on_channel"
+	case errors.Is(err, casework.ErrManagedGroupDestination):
+		return "group_changed_plan_again"
+	case errors.Is(err, casework.ErrManagedConflict):
+		return "changed_by_someone_else_retry"
+	case errors.Is(err, casework.ErrManagedInvalid):
+		return "invalid_request"
+	}
+	log.Printf("[app-chat] internal work: %v", err)
+	return "internal_work_unavailable"
+}
+
+// appChatRefusalBody is a refusal to prepare an action, for the agent.
+func appChatRefusalBody(tool string, err error) gin.H {
+	var order *orderDraftError
+	var refused appChatRefusal
+	switch {
+	case errors.As(err, &refused):
+		return gin.H{"error": refused.code, "message": refused.message}
+	case errors.As(err, &order):
+		return gin.H{"status": "error", "message": order.message}
+	case agents.IsAssistantTool(tool):
+		return assistantToolError("", err)
+	case isDongNghiepMCPTool(tool):
+		return gin.H{"error": appChatWorkError(err)}
+	}
+	log.Printf("[app-chat] prepare %s: %v", tool, err)
+	return gin.H{"error": "tool_unavailable", "message": "Chưa soạn được thao tác này lúc này. Vui lòng thử lại sau."}
+}
+
+// appChatRefusal is why an action cannot be prepared or run, in words for the
+// member.
+type appChatRefusal struct{ code, message string }
+
+func (e appChatRefusal) Error() string { return strings.TrimSpace(e.message) }

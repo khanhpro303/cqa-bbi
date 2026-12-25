@@ -24,8 +24,8 @@ func AddOrderLookupInstruction(input, prompt string, permissions *GroupPermissio
 	switch permissions.AgentType {
 	case "private":
 		roleRules = orderPrivatePolicy
-		if permissions.AgentTaskID != "" {
-			fixedRules, roleRules = orderFixedLookup+orderFixedResults, orderTaskPolicy
+		if permissions.NoChat() {
+			fixedRules, roleRules = orderFixedLookup+orderFixedResults, NoChatWording(permissions, orderTaskPolicy)
 		}
 	case "public":
 		if strings.TrimSpace(permissions.CustomerCode) == "" && !slices.ContainsFunc(permissions.CustomerCodes, func(code string) bool {

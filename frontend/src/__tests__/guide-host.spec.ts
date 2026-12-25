@@ -72,6 +72,8 @@ describe('guide for new users', () => {
       '/c1/chat-memory?tab=internal-work work',
       '/c1/agent-memory?tab=memories memory-add',
     ])
+    expect(target()).toBe('assistant')
+    await press('guide-next')
     expect(target()).toBe('profile')
     await press('guide-next')
     expect(guide.view).toBe('closed')

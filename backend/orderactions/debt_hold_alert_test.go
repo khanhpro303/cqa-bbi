@@ -125,6 +125,12 @@ func TestResolveDebtHoldAlertDestinationRequiresInternalGroup(t *testing.T) {
 	if destination, err := resolveDebtHoldAlertDestination(t.Context(), action); err != nil || destination.recipientID != group.ID {
 		t.Fatalf("internal group rejected: destination=%+v err=%v", destination, err)
 	}
+	// An order made in the app's own chat has no channel: the company's first
+	// channel with a staff group tells its staff.
+	fromApp := models.OrderAction{TenantID: tenant, ChannelID: AppChannelID}
+	if destination, err := resolveDebtHoldAlertDestination(t.Context(), fromApp); err != nil || destination.recipientID != group.ID {
+		t.Fatalf("order from the app: destination=%+v err=%v", destination, err)
+	}
 
 	direct := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, Name: "Customer direct", ZaloGroupID: "customer-direct", ChannelID: oa.ID, CustomerCode: "S001", CreatedAt: now, UpdatedAt: now}
 	linkedCode := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, Name: "Customer code link", ZaloGroupID: "customer-code", ChannelID: oa.ID, CreatedAt: now, UpdatedAt: now}
@@ -144,6 +150,9 @@ func TestResolveDebtHoldAlertDestinationRequiresInternalGroup(t *testing.T) {
 		selectGroup(candidate.ID)
 		if destination, err := resolveDebtHoldAlertDestination(t.Context(), action); err == nil {
 			t.Fatalf("customer group %q accepted: %+v", candidate.Name, destination)
+		}
+		if destination, err := resolveDebtHoldAlertDestination(t.Context(), fromApp); err == nil {
+			t.Fatalf("customer group %q accepted for the app: %+v", candidate.Name, destination)
 		}
 	}
 }

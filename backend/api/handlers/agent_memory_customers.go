@@ -243,6 +243,10 @@ func findMemoryCustomers(ctx context.Context, p *engine.GroupPermissionContext, 
 		}
 	}
 	wide := memoryReadsAllCustomers(p)
+	if p != nil && p.AppChatTurnID != "" {
+		// Signed in on the app: what they may read there, not the staff bot.
+		wide = viewer.Customers.All
+	}
 	var groups []memoryGroupRow
 	if wide || len(yours) > 0 {
 		q := database.Model(&models.CRMGroup{}).Select("id", "name", "customer_code").Where("tenant_id = ?", viewer.TenantID)

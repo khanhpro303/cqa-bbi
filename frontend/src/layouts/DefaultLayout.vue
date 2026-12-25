@@ -17,6 +17,11 @@
       </v-chip>
     </v-app-bar-title>
     <v-spacer />
+    <v-btn v-if="tenantId && authStore.tenantPerms.role" icon size="small" class="mr-1" :aria-label="$t('apc_open')" data-guide="assistant" data-testid="chat-open-bar" @click="appChat?.open()">
+      <v-badge :model-value="chat.unread" dot color="warning">
+        <IdentityAvatar :src="`mascot:${mascotOf(authStore.user?.avatar)}`" size="30" />
+      </v-badge>
+    </v-btn>
     <CampaignWarningBell />
   </v-app-bar>
 
@@ -91,7 +96,9 @@
         color="primary"
         class="mb-1"
         @click="onNavClick"
-      />
+      >
+        <v-tooltip v-if="isRail" activator="parent" location="end" :text="$t(item.label)" />
+      </v-list-item>
     </v-list>
 
     <template #append>
@@ -132,6 +139,8 @@
 
         <!-- Avatar when rail mode (clickable for profile) -->
         <IdentityAvatar v-if="isRail" data-guide="profile" :name="userLabel" :src="authStore.user?.avatar" size="28" class="mt-2 cursor-pointer" @click="profileDialog = true" />
+
+        <v-btn v-if="isRail" icon="mdi-logout" variant="text" size="small" class="mt-2" :aria-label="$t('logout')" :title="$t('logout')" @click="handleLogout" />
 
         <!-- Expand rail -->
         <v-btn
@@ -227,6 +236,9 @@
 
   <!-- An agent's artifact (report, sheet) opened from any page -->
   <ArtifactPanel />
+
+  <!-- The assistant: a mascot in the corner, a panel on the right -->
+  <AppChat v-if="tenantId" ref="appChat" :tenant-id="tenantId" :menu="navItems" />
 
   <GuideHost
     v-if="tenantId && guide.view !== 'closed'"
@@ -434,7 +446,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, defineAsyncComponent, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, defineAsyncComponent, watch, nextTick, onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { clearTenantCache, permissionDeniedMsg, clearPermissionDeniedMsg } from '../router'
 import { rememberTenantPaths } from '../router/tenant-paths'
@@ -443,9 +455,12 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { useCampaignWarningsStore } from '../stores/campaignWarnings'
 import { useChannelStore } from '../stores/channels'
+import { useAppChatStore } from '../stores/appChat'
 import { useGuideStore } from '../stores/guide'
 import { useArtifactRail } from '../composables/useArtifactRail'
 import { useColorMode } from '../composables/useColorMode'
+import { mascotOf } from '../utils/avatar'
+import AppChat from '../components/app-chat/AppChat.vue'
 import ArtifactPanel from '../components/artifacts/ArtifactPanel.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import OnboardingWizard from '../components/OnboardingWizard.vue'
@@ -466,6 +481,8 @@ const authStore = useAuthStore()
 const campaignWarningsStore = useCampaignWarningsStore()
 const channelStore = useChannelStore()
 const guide = useGuideStore()
+const chat = useAppChatStore()
+const appChat = useTemplateRef('appChat')
 const { isDark, toggleColorMode } = useColorMode()
 const { mdAndUp } = useDisplay()
 const { t } = useI18n()
@@ -503,7 +520,7 @@ const currentTenantName = computed(() => {
   return t ? t.name : ''
 })
 
-// An open artifact folds the side menu to its rail (useArtifactRail).
+// An open artifact or chat folds the side menu to its rail (useArtifactRail).
 const artifactPanel = useArtifactRail(rail)
 // An artifact belongs to what the page showed when it opened (a page, a
 // tab, a selected run or task): moving elsewhere closes it.

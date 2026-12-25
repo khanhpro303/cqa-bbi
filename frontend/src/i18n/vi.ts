@@ -14,6 +14,7 @@ import knowledgeDrive from './knowledge-drive-vi'
 import usersOrg from './users-org-vi'
 import googleAccount from './google-account-vi'
 import activityLogs from './activity-logs-vi'
+import appChat from './app-chat-vi'
 
 export default {
   ...serviceQuality,
@@ -31,6 +32,7 @@ export default {
   ...usersOrg,
   ...googleAccount,
   ...activityLogs,
+  ...appChat,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',
@@ -748,6 +750,7 @@ export default {
   nav_users: 'Người dùng',
   invite_user: 'Mời người dùng',
   create_user: 'Tạo người dùng',
+  up_chat_follows: 'Trợ lý chat trong app làm được đúng những gì người này được phép ở đây.',
   users_admin_ai_grants: 'Owner cấp riêng quyền AI cho từng người dùng. Chọn các quyền Admin cần dùng trong workspace này.',
   permissions: 'Phân quyền',
   feature: 'Tính năng',

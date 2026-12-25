@@ -479,6 +479,30 @@ func (a assistantChat) task(ctx context.Context, team assistantTeam, id string) 
 	return gin.H{"task": out}, nil
 }
 
+// chooseModel fills in the provider and the model a draft leaves open with
+// the company's default.
+func (api personalAssistantsAPI) chooseModel(ctx context.Context, person workspacePerson, draft *personalAssistant) error {
+	if draft.Provider != "" && strings.TrimSpace(draft.Model) != "" {
+		return nil
+	}
+	choices, err := api.choices(ctx, person)
+	if err != nil {
+		return err
+	}
+	for _, choice := range choices.Providers {
+		if draft.Provider == "" {
+			draft.Provider = choice.Provider
+		}
+		if draft.Provider != choice.Provider || strings.TrimSpace(draft.Model) != "" {
+			continue
+		}
+		if draft.Model = choice.DefaultModel; draft.Model == "" {
+			return assistantRefusal{"needs_model", "Công ty chưa đặt model mặc định cho " + choice.Provider + ": hỏi người dùng muốn dùng model nào rồi truyền model."}
+		}
+	}
+	return nil
+}
+
 func (a assistantChat) save(ctx context.Context, args map[string]json.RawMessage) (gin.H, error) {
 	var in struct {
 		Assistant    string    `json:"assistant"`
@@ -546,22 +570,8 @@ func (a assistantChat) save(ctx context.Context, args map[string]json.RawMessage
 			draft.Delegates = append(draft.Delegates, mate.ID)
 		}
 	}
-	if draft.Provider == "" || strings.TrimSpace(draft.Model) == "" {
-		choices, err := api.choices(ctx, a.person)
-		if err != nil {
-			return nil, err
-		}
-		for _, choice := range choices.Providers {
-			if draft.Provider == "" {
-				draft.Provider = choice.Provider
-			}
-			if draft.Provider != choice.Provider || strings.TrimSpace(draft.Model) != "" {
-				continue
-			}
-			if draft.Model = choice.DefaultModel; draft.Model == "" {
-				return nil, assistantRefusal{"needs_model", "Công ty chưa đặt model mặc định cho " + choice.Provider + ": hỏi người dùng muốn dùng model nào rồi truyền model."}
-			}
-		}
+	if err := api.chooseModel(ctx, a.person, &draft); err != nil {
+		return nil, err
 	}
 	saved, err := api.store(ctx, a.person, draft)
 	if err != nil {

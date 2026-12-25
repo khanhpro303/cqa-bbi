@@ -91,6 +91,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useDisplay } from 'vuetify'
 import ArtifactView from './ArtifactView.vue'
+import { usePanelResize } from '../../composables/usePanelResize'
 import { MIN_PANEL_WIDTH, useArtifactPanelStore } from '../../stores/artifactPanel'
 import { artifactIcon, downloadArtifact, formatSize, kindKey, type ArtifactPreview } from './artifactKinds'
 
@@ -107,7 +108,6 @@ const mode = ref<'preview' | 'source'>('preview')
 const downloading = ref(false)
 const failed = ref(false)
 const copied = ref(false)
-const resizing = ref(false)
 
 const maxWidth = computed(() => Math.max(MIN_PANEL_WIDTH, viewport.value - RAIL - PAGE_MIN))
 const drawerWidth = computed(() => {
@@ -157,44 +157,13 @@ async function copy() {
   }
 }
 
-// The handle captures the pointer while it drags, so a frame under the
-// pointer (an html report) cannot swallow the move or the release.
-let handle: HTMLElement | null = null
-
-function onMove(e: PointerEvent) {
-  panel.setWidth(Math.min(maxWidth.value, window.innerWidth - e.clientX))
-}
-
-function stopResize(e?: PointerEvent) {
-  resizing.value = false
-  if (handle) {
-    handle.removeEventListener('pointermove', onMove)
-    handle.removeEventListener('pointerup', stopResize)
-    handle.removeEventListener('pointercancel', stopResize)
-    if (e && handle.hasPointerCapture?.(e.pointerId)) handle.releasePointerCapture(e.pointerId)
-  }
-  handle = null
-}
-
-function startResize(e: PointerEvent) {
-  e.preventDefault()
-  stopResize()
-  handle = e.currentTarget as HTMLElement
-  handle.setPointerCapture?.(e.pointerId)
-  resizing.value = true
-  handle.addEventListener('pointermove', onMove)
-  handle.addEventListener('pointerup', stopResize)
-  handle.addEventListener('pointercancel', stopResize)
-}
+const { resizing, startResize } = usePanelResize(px => panel.setWidth(Math.min(maxWidth.value, px)))
 
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape' && panel.isOpen && !document.querySelector('.v-overlay--active')) panel.close()
 }
 window.addEventListener('keydown', onKey)
-onBeforeUnmount(() => {
-  stopResize()
-  window.removeEventListener('keydown', onKey)
-})
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <style scoped>

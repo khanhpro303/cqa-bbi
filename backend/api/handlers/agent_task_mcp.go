@@ -94,7 +94,8 @@ func handleAgentTaskMCPTool(ctx context.Context, tenantID string, permission *en
 	return erpMCPResult([]byte(res.Text), res.IsError)
 }
 
-// errTaskNoChat: a task run has no chat, so nothing is sent for it.
+// errTaskNoChat: a task run and the in-app chat have no Zalo chat, so nothing
+// is sent for them.
 var errTaskNoChat = errors.New("agent task: there is no chat to ask in")
 
 // taskQuestion holds what an ERP read of a task run would have asked in the
@@ -105,9 +106,10 @@ type taskQuestion struct{ asked string }
 type taskQuestionKey struct{}
 
 // withTaskQuestion collects the questions of the reads made under ctx for a
-// task run; for any other turn it returns ctx as it is, and nil.
+// task run or the in-app chat; for any other turn it returns ctx as it is,
+// and nil.
 func withTaskQuestion(ctx context.Context, p *engine.GroupPermissionContext) (context.Context, *taskQuestion) {
-	if p == nil || p.AgentTaskID == "" {
+	if p == nil || !p.NoChat() {
 		return ctx, nil
 	}
 	q := &taskQuestion{}
@@ -145,8 +147,8 @@ func taskQuestionNext(p *engine.GroupPermissionContext, tool string) string {
 func taskQuestionResult(p *engine.GroupPermissionContext, tool, question string) gin.H {
 	body, _ := json.Marshal(gin.H{
 		"error": "more_detail_needed", "question": question,
-		"message": "Việc được giao không có cuộc chat nên câu hỏi này chưa gửi cho ai. " + taskQuestionNext(p, tool) +
-			" Thiếu thông tin mà không tự tra được thì hỏi người giao việc.",
+		"message": engine.NoChatWording(p, "Việc được giao không có cuộc chat nên câu hỏi này chưa gửi cho ai. "+taskQuestionNext(p, tool)+
+			" Thiếu thông tin mà không tự tra được thì hỏi người giao việc."),
 	})
 	return erpMCPResult(body, true)
 }
