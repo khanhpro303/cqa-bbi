@@ -2,7 +2,7 @@
 // one Drive folder, and which access tag opens them to whom.
 export default {
   kd_tab: 'Google Drive',
-  kd_not_live: 'The bot does not answer from this library yet. You can review files and set access first.',
+  kd_who_uses: 'A staff member’s personal assistant can search this library once its “Search the Google Drive library” tool is ticked, and only sees notes its owner may read. The chatbot does not answer from it yet.',
   kd_load_failed: 'The Drive library could not be loaded.',
   kd_connect_title: 'Connect a Google Drive folder',
   kd_connect_intro: 'The app only reads the .md files in one folder you choose, and changes nothing on Drive.',

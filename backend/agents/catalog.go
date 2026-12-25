@@ -46,6 +46,9 @@ type ToolInfo struct {
 	// Tasks marks tools that work in a task given on the app (no chat to
 	// ask back in): an agent running a task is offered only these.
 	Tasks bool `json:"tasks,omitempty"`
+	// Personal tools are for personal assistants alone, who are offered them
+	// although they are Hidden from everyone else.
+	Personal bool `json:"personal,omitempty"`
 }
 
 var bothTiers = []string{TierPublic, TierPrivate}
@@ -81,6 +84,9 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolDraftOrderApprove, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolDraftOrderUnapprove, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: "search_knowledge", Group: ToolGroupKnowledge, Tiers: bothTiers, Tasks: true},
+	// The company's Google Drive notes (package drivekb), as the person the
+	// assistant works for may read them.
+	{Name: ToolSearchDrive, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true, Personal: true},
 	{Name: ToolReadAgentPlaybook, Group: ToolGroupKnowledge, Tiers: bothTiers, Hidden: true, Tasks: true},
 	{Name: "complaint_record", Group: ToolGroupComplaints, Tiers: bothTiers, Writes: true},
 	{Name: "recommend_products", Group: ToolGroupProducts, Tiers: bothTiers},
@@ -170,6 +176,7 @@ const (
 	ToolListTeammates = "list_teammates"
 	ToolDelegateTask  = "delegate_task"
 	ToolReadFile      = "read_file"
+	ToolSearchDrive   = "search_drive"
 	ToolPastWork      = "past_work"
 	// Long-term memory (package agentmemory).
 	ToolRemember     = "remember"
@@ -217,6 +224,9 @@ func ToolServesTasks(name string) bool {
 func (a Agent) TaskTools() []string {
 	out := make([]string, 0, len(a.Tools)+len(taskCoreTools)+len(delegationTools)+len(personalTaskTools))
 	for _, name := range a.Tools {
+		if t, _ := LookupTool(name); t.Personal && a.OwnerUserID == "" {
+			continue
+		}
 		if ToolServesTasks(name) && !slices.Contains(taskCoreTools, name) && !slices.Contains(delegationTools, name) && !slices.Contains(personalTaskTools, name) {
 			out = append(out, name)
 		}
@@ -258,6 +268,9 @@ var ToolGroupPermission = map[string]string{
 var ToolPermission = map[string][]string{
 	// The agent's own guides are its instructions, not knowledge documents.
 	ToolReadAgentPlaybook: nil,
+	// Every note has its own readers (drivekb.Rules), whatever pages of the
+	// app they may open.
+	ToolSearchDrive: nil,
 	// They answer with customers' codes and names (a code of several accounts
 	// lists them), which the app shows on its CRM pages.
 	ToolLookupOrder:    {"orders", "crm"},

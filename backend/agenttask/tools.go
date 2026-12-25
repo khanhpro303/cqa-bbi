@@ -15,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/drivekb"
 	"github.com/vietbui/chat-quality-agent/fileread"
 )
 
@@ -107,6 +108,17 @@ func Specs() []ToolSpec {
 					"Mỗi trang xem kiểu này tốn chi phí của việc: chỉ xem trang cần. AI có thể đọc nhầm số và mã trên ảnh: số quan trọng thì nói rõ là đọc từ ảnh."),
 				"question": field("string", "Đi với page hoặc với ảnh: điều cần tìm mà bản chép đầy đủ còn thiếu. Lần đầu để trống để chép đầy đủ."),
 			})},
+		{agents.ToolSearchDrive, "Tìm và đọc kho ghi chú nội bộ của công ty trên Google Drive (quy trình, quy định, giá nội bộ, hướng dẫn...), chỉ trong phần người giao việc được xem. " +
+			"Khác search_knowledge (tài liệu của chatbot) và read_file (file của việc này). " +
+			"Có query: các đoạn gần nghĩa nhất, chưa chắc có câu trả lời; không đoạn nào trả lời đúng thì nói kho chưa có, đừng suy đoán. " +
+			"Đoạn chưa đủ ý hoặc là một phần của bảng: gọi lại với note_id và from là số nhỏ hơn position của đoạn đó để đọc cả phần quanh nó; còn next_from thì gọi tiếp với from=next_from. " +
+			"outdated là true: ghi chú đã sửa trên Drive mà app chưa nạp lại, đoạn này là bản cũ: nói rõ. Dùng nội dung nào thì ghi tên ghi chú và link.",
+			schema(nil, map[string]any{
+				"query":   field("string", "Điều cần tìm, viết đủ ý như một câu hỏi. Không ra thì thử thêm một lần với cách gọi khác."),
+				"exact":   field("string", "Chữ phải có nguyên văn, như mã hàng, số văn bản, tên riêng. Dùng kèm query."),
+				"note_id": field("string", "Mã hoặc link của ghi chú: đọc theo thứ tự, thay vì tìm."),
+				"from":    field("integer", "Đi với note_id: đọc từ đoạn số mấy (từ 0)."),
+			})},
 		{agents.ToolPastWork, "Xem lại việc bạn đã làm trước đây cho chính người giao này (chỉ đọc). Không có task_id: các việc gần nhất, việc lặp lại chỉ có 3 lần mới nhất. Có task_id: mục tiêu, câu hỏi đáp, kết quả và file của việc đó (mở bằng read_file).",
 			schema(nil, map[string]any{"task_id": field("string", "Mã một việc cũ. Để trống để xem danh sách.")})},
 	}
@@ -137,6 +149,8 @@ type Toolbox struct {
 	Mailer Mailer
 	// Look reads pictures for read_file; without it they are refused.
 	Look Look
+	// Drive holds the company's notes for search_drive; nil: refused.
+	Drive *drivekb.Service
 }
 
 // Caller is the run that calls: from the signed permission token.
@@ -321,6 +335,15 @@ func (b Toolbox) Call(ctx context.Context, c Caller, name string, args map[strin
 		}
 		page, _ := strconv.Atoi(strings.Trim(string(args["page"]), `"`))
 		return b.readFile(ctx, t, c, str("file_id"), fileread.Query{Sheet: sheet, Find: str("find"), From: from}, page, str("question"))
+	case agents.ToolSearchDrive:
+		from, _ := strconv.Atoi(strings.Trim(string(args["from"]), `"`))
+		exact := str("exact")
+		if exact == "" { // a code of digits may come as a number
+			var number json.Number
+			_ = json.Unmarshal(args["exact"], &number)
+			exact = number.String()
+		}
+		return b.searchDrive(ctx, t, str("query"), exact, str("note_id"), from)
 	case agents.ToolPastWork:
 		past, err := b.Store.PastWork(ctx, t, str("task_id"))
 		if errors.Is(err, ErrNotFound) {

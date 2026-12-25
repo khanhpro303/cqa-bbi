@@ -42,7 +42,7 @@ type AgentTask struct {
 	// permissions of the customer data the tree's runs read: a colleague
 	// without them follows the tree but does not see what it holds. A mark
 	// among them (agenttask.GivenFiles) says the tree holds files its giver
-	// sent, which colleagues do not see either.
+	// sent, or notes not everyone may read: colleagues do not see it either.
 	DataPermissions string     `gorm:"size:120;not null;default:''"`
 	LeaseUntil      *time.Time `gorm:"type:datetime(3);index:idx_agent_task_ready,priority:3"`
 	WaitUntil       *time.Time `gorm:"type:datetime(3)"`

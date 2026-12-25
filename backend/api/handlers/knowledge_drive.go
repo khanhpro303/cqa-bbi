@@ -263,8 +263,6 @@ type driveFileView struct {
 	URL  string `json:"url"`
 }
 
-func driveFileURL(fileID string) string { return "https://drive.google.com/file/d/" + fileID + "/view" }
-
 var errDriveReader = errors.New("unknown reader")
 
 // driveReader is whom an admin previews the notes as: a member with their
@@ -334,7 +332,7 @@ func (h *DriveKnowledge) Files(c *gin.Context) {
 	for _, f := range files {
 		view := driveFileView{
 			DriveKnowledgeFile: f, State: drivekb.FileState(f, known, src.MaxFileKB), Live: drivekb.IsLive(f, known),
-			URL: driveFileURL(f.FileID),
+			URL: drivekb.FileURL(f.FileID),
 		}
 		if (c.Query("reader") != "" && !rules.CanRead(f, reader)) || (state != "" && view.State != state) ||
 			(search != "" && !strings.Contains(knowledge.NormalizeTag(f.Path+" "+f.Title), search)) {
@@ -409,12 +407,12 @@ func (h *DriveKnowledge) Search(c *gin.Context) {
 	passages, closed := make([]drivePassageView, len(found.Passages)), make([]driveClosedView, len(found.Closed))
 	for i, p := range found.Passages {
 		passages[i] = drivePassageView{
-			FileID: p.File.FileID, Name: p.File.Name, Path: p.File.Path, URL: driveFileURL(p.File.FileID),
+			FileID: p.File.FileID, Name: p.File.Name, Path: p.File.Path, URL: drivekb.FileURL(p.File.FileID),
 			Heading: p.Heading, Content: p.Content, Score: p.Score, ByWords: p.ByWords,
 		}
 	}
 	for i, f := range found.Closed {
-		closed[i] = driveClosedView{FileID: f.FileID, Name: f.Name, URL: driveFileURL(f.FileID)}
+		closed[i] = driveClosedView{FileID: f.FileID, Name: f.Name, URL: drivekb.FileURL(f.FileID)}
 	}
 	c.JSON(http.StatusOK, gin.H{"passages": passages, "closed": closed, "problem": found.Problem})
 }

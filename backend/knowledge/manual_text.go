@@ -38,11 +38,17 @@ func joinManualPassages(passages []string) string {
 	var text strings.Builder
 	text.WriteString(passages[0])
 	for i := 1; i < len(passages); i++ {
-		overlap := strings.TrimSpace(tailRunes(passages[i-1], ChunkOverlapChars))
 		text.WriteString("\n\n")
-		text.WriteString(strings.TrimPrefix(passages[i], overlap+"\n\n"))
+		text.WriteString(WithoutOverlap(passages[i-1], passages[i]))
 	}
 	return text.String()
+}
+
+// WithoutOverlap is a passage of SplitChunks without the end of the one before
+// it, which it may begin with.
+func WithoutOverlap(before, passage string) string {
+	overlap := strings.TrimSpace(tailRunes(before, ChunkOverlapChars))
+	return strings.TrimPrefix(passage, overlap+"\n\n")
 }
 
 // ReplaceManualDocumentText saves the new text and search passages together.

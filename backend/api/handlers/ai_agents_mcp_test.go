@@ -91,7 +91,8 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 		}
 		// The playbook reader is hidden from manual agent configuration but its
 		// static schema remains discoverable to Langflow before a signed turn.
-		if info.Hidden == listed[name] && name != agents.ToolReadAgentPlaybook {
+		// So does what only a personal assistant may have: it is ticked there.
+		if info.Hidden == listed[name] && name != agents.ToolReadAgentPlaybook && !info.Personal {
 			t.Errorf("catalog hidden=%t for %s, but the server lists it=%t", info.Hidden, name, listed[name])
 		}
 	}

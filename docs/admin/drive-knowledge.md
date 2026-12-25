@@ -4,8 +4,10 @@ Tab **Google Drive** trên trang Tài liệu chatbot giữ một bản sao tìm 
 của các ghi chú Markdown trong **một thư mục Drive** của công ty, kèm quyền đọc
 của từng ghi chú. Chỉ chủ đơn vị và quản trị viên thấy tab này.
 
-> Bot **chưa** trả lời từ kho này. `search_knowledge`, prompt, playbook và index
-> của Tài liệu chatbot không đổi.
+> Chỉ [trợ lý riêng](./my-assistants.md#tìm-trong-kho-google-drive) của nhân viên tìm được
+> trong kho này, khi chủ của nó tick công cụ **Tìm trong kho Google Drive**. Chatbot, Internbot và
+> agent của công ty **chưa** trả lời từ kho này: `search_knowledge`, prompt, playbook và index của
+> Tài liệu chatbot không đổi.
 
 ## Kết nối
 
@@ -109,7 +111,7 @@ Tag vẫn xét trước, lớp này chỉ bớt người đọc:
 ## Tìm thử nội dung
 
 Ô **Tìm thử nội dung** cho xem kho đưa ra những đoạn nào (tối đa 5) khi một người đặt câu
-hỏi. Ô này chỉ để kiểm tra trước khi cho bot dùng kho, bot chưa dùng kết quả.
+hỏi. Ô này chỉ để kiểm tra: người đó đọc được gì thì trợ lý riêng của họ tìm được đúng phần đó.
 
 - Kho vector đề xuất 50 đoạn gần nghĩa nhất cho mỗi tag mà người hỏi đọc được. App đọc lại
   bản hiện hành, tag và lớp quyền Google trong MySQL rồi mới trả kết quả, nên vector cũ
@@ -162,7 +164,9 @@ hỏi. Ô này chỉ để kiểm tra trước khi cho bot dùng kho, bot chưa 
   kho vector hoặc model embedding thì các file tự nạp lại vào đêm.
 
 Mọi nơi đọc kho phải hỏi quyền qua `drivekb.Rules.CanRead`, là chỗ gộp cả hai lớp.
-`Service.Search` là hàm tìm duy nhất và đã làm việc đó cho người đọc được truyền vào.
+`Service.Search` là hàm tìm duy nhất, `ReadNote` là hàm đọc duy nhất, và cả hai đã làm việc đó
+cho người đọc được truyền vào. Đoạn trả về có `Open`: mọi nhân viên có đọc được không. Nơi nào
+giữ lại hoặc cho người khác xem đoạn không `Open` thì phải tự giấu nó.
 
 Code: `backend/drivekb`, `backend/api/handlers/knowledge_drive.go`,
 `frontend/src/components/KnowledgeDrive.vue`.
