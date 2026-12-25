@@ -189,8 +189,19 @@ func (f *taskERPFixture) run(t *testing.T, script func(call taskToolCall, tools 
 	return f.runTask(t, task.ID, script)
 }
 
-// runTask makes one run of a given task through script.
+// runTask makes one run of a given task through script, which ends it.
 func (f *taskERPFixture) runTask(t *testing.T, id string, script func(call taskToolCall, tools []string)) models.AgentTask {
+	t.Helper()
+	task := f.runOnce(t, id, script)
+	if task.Status != agenttask.Succeeded {
+		t.Fatalf("task = %s %q", task.Status, task.Error)
+	}
+	return task
+}
+
+// runOnce makes one run of a given task through script, which may leave it
+// waiting.
+func (f *taskERPFixture) runOnce(t *testing.T, id string, script func(call taskToolCall, tools []string)) models.AgentTask {
 	t.Helper()
 	ctx := context.Background()
 	old, _ := agents.RuntimeFor(agents.RuntimeNative)
@@ -235,8 +246,8 @@ func (f *taskERPFixture) runTask(t *testing.T, id string, script func(call taskT
 		t.Fatal(err)
 	}
 	task, err := store.Get(ctx, f.tenant, id)
-	if err != nil || task.Status != agenttask.Succeeded {
-		t.Fatalf("task = %s %q %v", task.Status, task.Error, err)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return task
 }

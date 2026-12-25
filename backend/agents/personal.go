@@ -291,28 +291,24 @@ type PersonalTool struct {
 	// Needs lists the workspace permissions the person lacks to have the
 	// tool used for them; empty when it works.
 	Needs []string `json:"needs"`
+	// Edit is the permission they must hold to change things, not only to read.
+	Edit string `json:"edit,omitempty"`
 }
 
 // PersonalTools lists what a personal assistant can be given: the tools that
 // work on a task, each with what the person still lacks (has reports whether
-// they hold a workspace permission, read).
-func PersonalTools(has func(permission string) bool) []PersonalTool {
+// they hold a workspace permission).
+func PersonalTools(has func(permission, action string) bool) []PersonalTool {
 	out := []PersonalTool{}
 	for _, t := range Catalog() {
 		if !t.Tasks || (t.Hidden && !t.Personal) {
 			continue
 		}
-		perms, known := toolPermissions(t)
+		needs, known := toolMissing(t, has)
 		if !known {
 			continue
 		}
-		needs := []string{}
-		for _, perm := range perms {
-			if !has(perm) {
-				needs = append(needs, perm)
-			}
-		}
-		out = append(out, PersonalTool{Name: t.Name, Group: t.Group, Writes: t.Writes, Needs: needs})
+		out = append(out, PersonalTool{Name: t.Name, Group: t.Group, Writes: t.Writes, Needs: needs, Edit: ToolEditPermission[t.Name]})
 	}
 	return out
 }

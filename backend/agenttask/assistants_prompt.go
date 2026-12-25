@@ -171,6 +171,6 @@ func waitingFor(ctx context.Context, tenantID, userID string) ([]models.AgentTas
 // waitsFor names what a question needs, for the prompt.
 var waitsFor = map[string]string{
 	AskQuestion: "trả lời",
-	AskApproval: "duyệt gửi",
+	AskApproval: "duyệt trên trang",
 	AskBudget:   "thêm ngân sách",
 }

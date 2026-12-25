@@ -141,7 +141,10 @@ function toolLabel(name: string): string {
   return te(key) ? t(key) : name
 }
 function needs(tool: AssistantTool): string {
-  return tool.needs.map(perm => PERMISSION_GROUPS.find(g => g.key === perm)?.label || perm).join(', ')
+  return tool.needs.map(perm => {
+    const label = PERMISSION_GROUPS.find(g => g.key === perm)?.label || perm
+    return perm === tool.edit ? t('ma_tool_needs_edit', { perm: label }) : label
+  }).join(', ')
 }
 function setTool(name: string, on: boolean) {
   form.tools = on ? [...form.tools.filter(x => x !== name), name] : form.tools.filter(x => x !== name)

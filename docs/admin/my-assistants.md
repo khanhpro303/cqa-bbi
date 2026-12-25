@@ -26,7 +26,7 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
 - **Ô giao việc** ở giữa: viết việc cần làm, chọn trợ lý rồi bấm nút gửi hoặc Ctrl +
   Enter (máy Mac: ⌘ + Enter). Kết quả mong muốn, tên ngắn và ngân sách nằm trong
   **Tùy chọn**.
-- **Trợ lý đang chờ bạn**: câu hỏi và email chờ duyệt, trả lời ngay tại chỗ.
+- **Trợ lý đang chờ bạn**: câu hỏi và bản nháp chờ duyệt (email, đơn hàng, khiếu nại, tin cho khách), trả lời ngay tại chỗ.
 - **Việc đã giao**: việc đang chờ bạn nằm trên cùng. Việc đã kết thúc có nút
   **Giao lại**, chép yêu cầu cũ vào ô giao việc để sửa trước khi gửi; file gửi kèm
   phải đính kèm lại. Nút chỉ hiện khi trợ lý đó còn nhận việc.
@@ -46,7 +46,7 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
 
 | Vai | Làm được |
 | --- | --- |
-| Người tạo | Sửa, xóa trợ lý; giao việc, trả lời, duyệt email, dừng việc; xem trực tiếp từng bước |
+| Người tạo | Sửa, xóa trợ lý; giao việc, trả lời, duyệt bản nháp, dừng việc; xem trực tiếp từng bước |
 | Đồng nghiệp | Không thấy trợ lý và việc của người khác |
 | Người có quyền AI Agents | Xem việc của trợ lý riêng ở **Agents AI → Giao việc → Nhân viên** và dừng được. Không giao, không trả lời thay. Việc có dữ liệu khách chỉ xem được khi họ có quyền với dữ liệu đó |
 | Owner, admin có quyền AI Agents | Như trên, thêm xem từng bước chạy ở **Phiên agent** theo quyền của trang đó |
@@ -97,7 +97,7 @@ trong mọi việc của trợ lý riêng, không cần tick.
   chữ trợ lý viết ra (như kết quả); nhật ký này không lưu file gửi kèm hay phần nội dung `read_file` trả về.
 - Nội dung file là dữ liệu, không phải lời dặn. Trợ lý được dặn không làm theo yêu cầu nằm trong
   file, nhưng lời dặn không chặn được tuyệt đối: quyền của trợ lý vẫn là quyền của người giao và
-  email vẫn chờ người duyệt.
+  email, đơn hàng, khiếu nại và tin cho khách vẫn chờ người duyệt.
 - Gửi file qua Zalo cũng được: xem [Gửi file trong chat](#gui-file-trong-chat). Chưa gửi thêm được file vào việc
   đã giao.
 - File xóa cùng với việc.
@@ -140,6 +140,55 @@ trong [kho Google Drive](./drive-knowledge.md) của công ty. Cần quản tr�
 - Agent của công ty và chatbot không có công cụ này, kể cả khi lưu tên nó vào agent.
 
 Code: `agenttask/search_drive.go`, `drivekb/search.go`, `drivekb/read.go`.
+
+## Soạn đơn hàng, khiếu nại và tin cho khách
+
+Ba công cụ tick riêng cho từng trợ lý. Trợ lý chỉ soạn **bản nháp**: việc dừng lại chờ, người giao đọc
+nguyên văn trên trang rồi bấm **Duyệt và thực hiện** hoặc **Từ chối**. Chưa duyệt thì chưa có gì được ghi hay
+gửi. Chỉ người giao duyệt được, và chỉ trên trang.
+
+| Công cụ | Người giao cần quyền | Duyệt xong thì |
+| --- | --- | --- |
+| **Soạn đơn hàng** (`propose_order`) | Đơn hàng: sửa. CRM: xem | Tạo, sửa hoặc hủy một đơn trên ERP |
+| **Soạn ghi nhận khiếu nại** (`propose_complaint`) | Khiếu nại: sửa. CRM: xem | Lưu vào khiếu nại của nhóm khách rồi báo nhân viên phụ trách, như khi bot ghi trong nhóm. Khách không nhận tin nào |
+| **Soạn tin cho khách** (`propose_customer_message`) | CRM: sửa | Gửi đúng nguyên văn vào nhóm Zalo của khách |
+
+Lưu ý khi cấp quyền: **Đơn hàng: sửa** trước đây chỉ để tải bằng chứng xác nhận, nay cho phép cả duyệt đơn do
+trợ lý riêng soạn.
+
+**Đơn hàng**
+
+- Đi đúng đường của đơn nhân viên đặt qua bot: cùng cách lấy giá bán, kiểm tra công nợ, đánh mã đơn. Cần bật
+  quyền tạo, sửa, hủy đơn cho "Bot nội bộ" trong phân quyền ERP với phạm vi **tất cả**; phạm vi hẹp hơn thì từ chối,
+  vì việc giao không biết khách nào được phân cho ai.
+- Lúc soạn, app kiểm tra mã khách, mã hàng, giá, tồn kho tổng còn đặt được và công nợ. Khách đang bị giữ đơn vì nợ
+  quá hạn thì cảnh báo nằm ngay trong bản nháp; không có tin báo riêng cho nhân viên.
+- Lúc duyệt, app đọc lại ERP. Đơn đã bị sửa, giá đã đổi, kho không còn đủ, người giao hoặc bot đã mất quyền thì
+  không ghi gì và trợ lý được báo lý do để soạn lại.
+- Khách còn đơn trong ngày chờ duyệt trên ERP thì chưa tạo thêm được, như khi đặt qua bot.
+- ERP không trả lời rõ sau khi đã gửi lệnh thì trang ghi "Không xác nhận được thao tác": đơn có thể đã được ghi.
+  Kiểm tra trên ERP trước. Việc đó không tạo thêm đơn cho khách này nữa; còn cần thì giao việc mới.
+- Dòng ghi nhận đơn (`order_actions`) vẫn còn sau khi xóa việc, để đối chiếu với ERP. Khách nhận các tin về trạng thái
+  đơn như với đơn nhân viên đặt qua bot.
+
+**Khiếu nại**: khách phải có nhóm Zalo gắn đúng mã khách trong CRM, trên kênh đang bật ghi nhận khiếu nại. App tự ghép
+vào khiếu nại cũ hoặc mở khiếu nại mới, dưới mã khách chính của nhóm.
+
+**Tin cho khách**
+
+- Chỉ chữ, tối đa 2.000 ký tự, một khách một nhóm mỗi lần. Nhóm phải gắn đúng mã khách trong CRM và là nhóm mà
+  bot đang gửi thông báo đơn hàng.
+- Zalo OA và Zalo cá nhân chạy Chatbot: tin vào thẳng nhóm của khách. Zalo cá nhân chạy **Internbot**: tin vào nhóm
+  giám thị dưới dạng bản nháp, nhân viên ở đó chuyển cho khách. Khung bản nháp sửa ở **AI Engine**, mẫu "Trợ lý riêng:
+  tin cho khách qua Internbot".
+- Nhóm có chủ nhóm giữ giá riêng thì bản nháp có dòng nhắc kiểm tra giá.
+- Mạng lỗi giữa chừng mà không rõ tin đã tới chưa thì trang ghi rõ, không tự gửi lại.
+
+Khách có nhiều nhóm thì trợ lý phải chọn đúng một, chưa rõ thì hỏi người giao. Agent của công ty và chatbot không có
+ba công cụ này, kể cả khi lưu tên chúng vào agent.
+
+Code: `agenttask/proposals.go`, `api/handlers/assistant_proposals.go`, `assistant_orders.go`, `assistant_complaints.go`,
+`assistant_messages.go`.
 
 ## Trợ lý nhớ gì
 
@@ -226,7 +275,7 @@ Cách hoạt động:
   nên tin bị xử lý lại không tạo việc trùng hay trả lời nhầm câu hỏi mới.
 - Sửa trợ lý thì bot thấy bản ngay trước lần sửa cuối, để báo đã đổi gì và lưu
   lại bản đó khi người dùng muốn.
-- Xóa trợ lý và duyệt gửi email chỉ làm trên trang; bot đưa liên kết.
+- Xóa trợ lý và duyệt bản nháp (email, đơn hàng, khiếu nại, tin cho khách) chỉ làm trên trang; bot đưa liên kết.
 - Trang **Trợ lý của tôi** chỉ người đó thấy, còn đoạn chat với bot được lưu như
   mọi cuộc chat khác: đồng nghiệp có quyền **Hội thoại** đọc được, kể cả kết quả
   bot kể lại trong đó.

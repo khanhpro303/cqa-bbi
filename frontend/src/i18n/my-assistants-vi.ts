@@ -33,6 +33,7 @@ export default {
   ma_tools: 'Công cụ',
   ma_tools_hint: 'Chọn những gì trợ lý được dùng. Trợ lý chỉ xem được dữ liệu mà chính bạn được xem.',
   ma_tool_needs: 'Bạn cần quyền: {perms}',
+  ma_tool_needs_edit: '{perm} (được sửa)',
   ma_model: 'Model và chi phí',
   ma_no_provider: 'Công ty chưa có nhà cung cấp AI nào dùng được. Hãy nhờ quản trị viên thêm khóa trong Cài đặt.',
   ma_field_budget: 'Chi phí tối đa một việc (USD)',

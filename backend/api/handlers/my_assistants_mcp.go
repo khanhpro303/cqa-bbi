@@ -25,8 +25,8 @@ import (
 // them work, answers what they ask and reads what they did from their own
 // chat with the bot. The tools come with a turn signed for it
 // (agents.OwnAssistants) and do what the page does, with its checks and its
-// limits. Deleting an assistant and approving an email it wants to send are
-// final, so they stay on the page.
+// limits. Deleting an assistant and approving what it wants done (an email, an
+// order, a message to a customer) are final, so they stay on the page.
 
 func assistantMCPTools() []erpMCPTool {
 	stringList := func(description string) map[string]any {
@@ -76,7 +76,7 @@ func assistantMCPTools() []erpMCPTool {
 			Name: agents.ToolMyAssistantWork,
 			Description: "Giao việc cho trợ lý riêng của người đang chat, hoặc trả lời và dừng việc đã giao. Việc chạy nền, kết quả xem bằng my_assistants. " +
 				"give: giao việc mới (assistant, goal); mỗi tin nhắn giao cho một trợ lý tối đa một việc. answer: trả lời câu trợ lý hỏi (task_id, text). " +
-				"raise_budget: nâng ngân sách việc đang chờ (task_id, budget_usd). reject: không cho gửi email đang chờ duyệt (task_id, text là lý do). stop: dừng việc (task_id).",
+				"raise_budget: nâng ngân sách việc đang chờ (task_id, budget_usd). reject: không cho làm việc đang chờ duyệt, như gửi email, ghi đơn, nhắn khách (task_id, text là lý do). stop: dừng việc (task_id).",
 			InputSchema: gin.H{
 				"type": "object",
 				"properties": gin.H{
@@ -628,7 +628,7 @@ func (a assistantChat) work(ctx context.Context, args map[string]json.RawMessage
 	case "answer":
 		switch q.Kind {
 		case agenttask.AskApproval:
-			return nil, assistantRefusal{"approve_on_page", strings.TrimSpace("Email này cần người dùng xem nội dung và bấm duyệt trên trang Trợ lý của tôi. " + a.page(t.RootID))}
+			return nil, assistantRefusal{"approve_on_page", strings.TrimSpace("Bản nháp này cần người dùng xem nội dung và bấm duyệt trên trang Trợ lý của tôi. " + a.page(t.RootID))}
 		case agenttask.AskBudget:
 			return nil, assistantRefusal{"needs_budget", "Việc này xin thêm ngân sách: dùng action=raise_budget với budget_usd người dùng đồng ý."}
 		}

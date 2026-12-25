@@ -30,6 +30,9 @@ func TestCampaignBroadcastPersonalTexts(t *testing.T) {
 	if debt := CampaignDebtDraftText("", "S062", "Công nợ"); debt != "[Internbot] BẢN NHÁP NHẮC CÔNG NỢ · KH S062\nCông nợ" {
 		t.Fatalf("debt draft = %q", debt)
 	}
+	if draft := AssistantMessageDraftText("", "S062 - Minh Phát", "Lan Anh", "Dạ mai em giao ạ."); draft != "[Internbot] BẢN NHÁP TIN GỬI KHÁCH · S062 - Minh Phát\nLan Anh đã duyệt nội dung dưới đây. Nhân viên chuyển vào nhóm Zalo của khách giúp nhé.\n\nDạ mai em giao ạ." {
+		t.Fatalf("assistant draft = %q", draft)
+	}
 	for _, key := range []string{PromptCRMCampaignBroadcastDraft, PromptCRMCampaignBroadcastImageCaption, PromptCRMCampaignDebtDraft} {
 		if p, ok := LookupTaskPrompt(key); !ok || p.Group != "crm" || p.Kind != TaskKindMessage {
 			t.Fatalf("%s is not an editable CRM message template: %+v", key, p)

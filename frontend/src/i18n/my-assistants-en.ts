@@ -33,6 +33,7 @@ export default {
   ma_tools: 'Tools',
   ma_tools_hint: 'Pick what it may use. It only sees data that you may see yourself.',
   ma_tool_needs: 'You need: {perms}',
+  ma_tool_needs_edit: '{perm} (edit)',
   ma_model: 'Model and cost',
   ma_no_provider: 'Your company has no usable AI provider yet. Ask an administrator to add a key in Settings.',
   ma_field_budget: 'Highest cost per task (USD)',

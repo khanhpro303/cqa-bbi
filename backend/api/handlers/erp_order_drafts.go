@@ -303,7 +303,9 @@ func buildOrderDraft(ctx context.Context, permissions *engine.GroupPermissionCon
 	if !allowed {
 		return nil, refuse("Tài khoản này chưa được cấp quyền %s qua chatbot. Vui lòng liên hệ nhân viên.", orderToolLabel(tool.resource))
 	}
-	if permissions.ChannelID == "" || permissions.ZaloUserID == "" {
+	// A task on the app has no chat: its giver approves the draft on the page
+	// (assistantProposals).
+	if permissions.AgentTaskID == "" && (permissions.ChannelID == "" || permissions.ZaloUserID == "") {
 		return nil, refuse("Không xác định được cuộc trò chuyện để gửi xác nhận đơn.")
 	}
 	action := &models.OrderAction{

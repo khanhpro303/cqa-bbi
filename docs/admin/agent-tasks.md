@@ -79,6 +79,7 @@ agent này được chia việc con. Không chọn ai thì agent tự làm hết
 | `read_file` | Mọi lượt việc của [trợ lý riêng](./my-assistants.md#gui-file-cho-tro-ly) | Chỉ đọc file của cây việc, và file của việc cũ mà `past_work` cho thấy. Ảnh và bản scan do model AI nhìn rồi chép lại, tính vào chi phí của việc. Ẩn khỏi cấu hình. Agent công ty không có, kể cả khi lưu tên tool này vào agent |
 | `past_work` | Mọi lượt việc của [trợ lý riêng](./my-assistants.md#tro-ly-nho-gi) | Chỉ đọc, ẩn khỏi cấu hình. Agent công ty không có, kể cả khi lưu tên tool này vào agent |
 | `search_drive` | Tick ở [trợ lý riêng](./my-assistants.md#tim-trong-kho-google-drive) | Chỉ đọc kho ghi chú Google Drive, theo quyền của người giao tại lúc gọi. Không hiện ở form agent công ty; lưu tên tool này vào agent công ty bị từ chối |
+| `propose_order`, `propose_complaint`, `propose_customer_message` | Tick ở [trợ lý riêng](./my-assistants.md#soan-đon-hang-khieu-nai-va-tin-cho-khach) | Chỉ soạn bản nháp; người giao duyệt trên trang thì app mới ghi đơn, ghi khiếu nại hay gửi tin. Agent công ty không có |
 | `create_file` | Tick trong nhóm "Làm việc nhóm" | CSV / Excel / md / txt, tối đa 30 file, 5 MB một file mỗi cây |
 | `find_people` | Tick trong nhóm "Làm việc nhóm" | Tên, email, vai trò của thành viên công ty |
 | `send_email` | Tick trong nhóm "Làm việc nhóm" | Chỉ tới email thành viên công ty, kèm file của cây, gửi sau khi duyệt, qua kênh email ở Cài đặt > Thông báo |
