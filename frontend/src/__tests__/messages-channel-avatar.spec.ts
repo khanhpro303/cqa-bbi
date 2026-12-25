@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   replace: vi.fn(),
   canView: vi.fn(),
+  canEdit: vi.fn(),
 }))
 const routeQuery = ref<Record<string, string>>({})
 
@@ -31,7 +32,7 @@ vi.mock('vuetify', () => ({
   useDisplay: () => ({ mdAndUp: ref(true) }),
 }))
 vi.mock('../stores/auth', () => ({
-  useAuthStore: () => ({ canView: mocks.canView, canEdit: () => true }),
+  useAuthStore: () => ({ canView: mocks.canView, canEdit: mocks.canEdit }),
 }))
 vi.mock('../components/MessengerJourneyPanel.vue', () => ({
   default: defineComponent({ setup: () => () => null }),
@@ -163,6 +164,7 @@ describe('Messages channel placeholders and avatars', () => {
   beforeEach(() => {
     Object.values(mocks).forEach((mock) => mock.mockReset())
     mocks.canView.mockReturnValue(true)
+    mocks.canEdit.mockReturnValue(true)
     routeQuery.value = {}
   })
 
@@ -173,6 +175,46 @@ describe('Messages channel placeholders and avatars', () => {
     const asked = mocks.get.mock.calls.map(([url]) => url)
     expect(asked).toContain('/tenants/tenant-1/conversations')
     expect(asked).not.toContain('/tenants/tenant-1/channels')
+    wrapper.unmount()
+  })
+
+  it('filters by the kind of channel and says when nothing matches', async () => {
+    const wrapper = mountMessages([], [])
+    await flushPromises()
+    expect(wrapper.text()).toContain('msg_empty_desc')
+    expect(wrapper.text()).toContain('go_to_channels')
+    const kinds = wrapper.findAll('.inbox-kind')
+    expect(kinds.map(kind => kind.get('.inbox-kind__name').text())).toEqual(['all', 'Messenger', 'channel_zalo', 'channel_personal_zalo'])
+    expect(kinds[0]!.attributes('aria-pressed')).toBe('true')
+
+    await kinds[2]!.trigger('click')
+    await flushPromises()
+    expect(kinds[2]!.attributes('aria-pressed')).toBe('true')
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/conversations', { params: { page: 1, per_page: 9, channel_type: 'zalo_oa' } })
+    expect(wrapper.text()).toContain('msg_empty_filtered')
+    expect(wrapper.text()).not.toContain('go_to_channels')
+    wrapper.unmount()
+  })
+
+  it('offers what the person may do: export with edit rights, the channel page with channel rights', async () => {
+    mocks.canEdit.mockReturnValue(false)
+    mocks.canView.mockImplementation((resource: string) => resource !== 'channels')
+    const wrapper = mountMessages([], [])
+    await flushPromises()
+    expect(mocks.canEdit).toHaveBeenCalledWith('messages')
+    expect(wrapper.find('[data-testid="messages-export"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('go_to_channels')
+    wrapper.unmount()
+  })
+
+  it('opens the folded filters and counts them when a link comes with a channel', async () => {
+    routeQuery.value = { channel_id: 'ch-oa' }
+    const wrapper = mountMessages([], [])
+    await flushPromises()
+    const toggle = wrapper.get('[data-testid="messages-filter-toggle"]')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(toggle.attributes('aria-label')).toBe('filter (1)')
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/conversations', { params: { page: 1, per_page: 9, channel_id: 'ch-oa' } })
     wrapper.unmount()
   })
 
@@ -415,15 +457,16 @@ describe('Messages channel placeholders and avatars', () => {
     await wrapper.get('.v-list-item-stub').trigger('click')
     await flushPromises()
 
+    // As in Zalo, the photo stands at the first message of a group.
     const rows = wrapper.findAll('.message-row')
-    expect(rows[0]!.find('.message-avatar img').exists()).toBe(false)
-    const photo = rows[1]!.get('.message-avatar img')
+    expect(rows[1]!.find('.message-avatar img').exists()).toBe(false)
+    const photo = rows[0]!.get('.message-avatar img')
     expect(photo.attributes('src')).toBe(staffAvatar)
     expect(photo.attributes('referrerpolicy')).toBe('no-referrer')
     expect(rows[2]!.get('.message-avatar').text()).toBe('KH')
     expect(rows[3]!.get('.message-avatar img').attributes('src')).toBe(outgoingAvatar)
     await photo.trigger('error')
-    expect(rows[1]!.get('.message-avatar').text()).toBe('KH')
+    expect(rows[0]!.get('.message-avatar').text()).toBe('KH')
     wrapper.unmount()
   })
 

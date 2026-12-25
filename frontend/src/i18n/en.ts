@@ -10,6 +10,7 @@ import myAssistants from './my-assistants-en'
 import agentMemory from './agent-memory-en'
 import artifacts from './artifacts-en'
 import guide from './guide-en'
+import messages from './messages-en'
 import knowledgeDrive from './knowledge-drive-en'
 import usersOrg from './users-org-en'
 import googleAccount from './google-account-en'
@@ -28,6 +29,7 @@ export default {
   ...agentMemory,
   ...artifacts,
   ...guide,
+  ...messages,
   ...knowledgeDrive,
   ...usersOrg,
   ...googleAccount,
