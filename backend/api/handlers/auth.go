@@ -14,6 +14,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 // Account lockout: 5 failed attempts → 15 min lockout
@@ -541,7 +542,12 @@ func ChangeProfilePassword(c *gin.Context) {
 
 	user.PasswordHash = string(hash)
 	user.UpdatedAt = time.Now()
-	if err := db.DB.Select("password_hash", "updated_at").Save(&user).Error; err != nil {
+	if err := db.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Select("password_hash", "updated_at").Save(&user).Error; err != nil {
+			return err
+		}
+		return db.RevokeMCPAccess(tx, user.ID)
+	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "update_failed"})
 		return
 	}
