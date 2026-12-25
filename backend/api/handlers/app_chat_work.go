@@ -215,10 +215,13 @@ func runAppChatWork(ctx context.Context, person workspacePerson, action models.A
 }
 
 type appChatProgress struct {
-	Ref    string     `json:"ref"`
-	Status string     `json:"status,omitempty"`
-	ETA    *time.Time `json:"eta,omitempty"`
-	Note   string     `json:"note,omitempty"`
+	Ref string `json:"ref"`
+	// Version is the work's when the card was made: like the page's form, the
+	// card does not go over a later change.
+	Version uint64     `json:"version"`
+	Status  string     `json:"status,omitempty"`
+	ETA     *time.Time `json:"eta,omitempty"`
+	Note    string     `json:"note,omitempty"`
 }
 
 func prepareAppChatProgress(ctx context.Context, person workspacePerson, args map[string]json.RawMessage) (appChatDraft, error) {
@@ -253,7 +256,7 @@ func prepareAppChatProgress(ctx context.Context, person workspacePerson, args ma
 	if err != nil {
 		return appChatDraft{}, err
 	}
-	progress.Ref = item.DisplayRef()
+	progress.Ref, progress.Version = item.DisplayRef(), item.Version
 	card := appChatCard{Subject: progress.Ref}
 	card.add("work", item.Title+" · "+progress.Ref)
 	card.add("assignees", item.AssigneeName)
@@ -272,7 +275,7 @@ func runAppChatProgress(ctx context.Context, person workspacePerson, action mode
 	item, err := findDongNghiepRef(ctx, appChatStaff(person), progress.Ref)
 	if err == nil {
 		_, err = casework.UpdateManagedProgress(ctx, casework.ManagedProgressInput{TenantID: person.tenantID, UserID: person.userID,
-			CaseID: item.ID, Status: progress.Status, Note: progress.Note, Version: item.Version, ETA: progress.ETA, At: dongNghiepClock()})
+			CaseID: item.ID, Status: progress.Status, Note: progress.Note, Version: progress.Version, ETA: progress.ETA, At: dongNghiepClock()})
 	}
 	if err != nil {
 		return appChatWorkFailed(err)
@@ -282,6 +285,7 @@ func runAppChatProgress(ctx context.Context, person workspacePerson, action mode
 
 type appChatReminder struct {
 	Ref          string     `json:"ref"`
+	Version      uint64     `json:"version"` // as in appChatProgress
 	RemindAt     *time.Time `json:"remind_at,omitempty"`
 	EveryMinutes int        `json:"every_minutes,omitempty"`
 	Now          bool       `json:"now,omitempty"`
@@ -323,7 +327,7 @@ func prepareAppChatReminder(ctx context.Context, person workspacePerson, args ma
 	if err != nil {
 		return appChatDraft{}, nil, err
 	}
-	reminder := appChatReminder{Ref: item.DisplayRef(), RemindAt: at, EveryMinutes: every, Now: now}
+	reminder := appChatReminder{Ref: item.DisplayRef(), Version: item.Version, RemindAt: at, EveryMinutes: every, Now: now}
 	card := appChatCard{Subject: reminder.Ref}
 	card.add("work", item.Title+" · "+reminder.Ref)
 	card.add("assignees", item.AssigneeName)
@@ -363,7 +367,7 @@ func runAppChatReminder(ctx context.Context, person workspacePerson, action mode
 	item, err := findDongNghiepRef(ctx, appChatStaff(person), reminder.Ref)
 	if err == nil {
 		_, err = casework.UpdateManagedReminder(ctx, casework.ManagedReminderInput{TenantID: person.tenantID, UserID: person.userID,
-			CaseID: item.ID, Version: item.Version, At: dongNghiepClock(), RemindAt: reminder.RemindAt,
+			CaseID: item.ID, Version: reminder.Version, At: dongNghiepClock(), RemindAt: reminder.RemindAt,
 			EveryMinutes: reminder.EveryMinutes, Now: reminder.Now, ReminderChannelID: reminder.ChannelID})
 	}
 	if err != nil {
@@ -372,8 +376,9 @@ func runAppChatReminder(ctx context.Context, person workspacePerson, action mode
 	return appChatDone("Đã đổi lịch nhắc của việc " + reminder.Ref + ".")
 }
 
-// appChatWorkFailed says a refusal of casework to the member. Its writes are
-// one transaction: an error means nothing was written.
+// appChatWorkFailed says a refusal of casework to the member. After any other
+// error the card can be pressed again: the key of new work and the version of
+// a change keep what was written after all from being written twice.
 func appChatWorkFailed(err error) appChatOutcome {
 	switch appChatWorkError(err) {
 	case "not_found":
@@ -385,7 +390,7 @@ func appChatWorkFailed(err error) appChatOutcome {
 	case "group_changed_plan_again":
 		return appChatRefused("Nhóm nhận tin hoặc người trong nhóm đã thay đổi sau khi soạn thẻ. Nhờ trợ lý soạn lại.")
 	case "changed_by_someone_else_retry":
-		return appChatRefused("Việc này vừa được người khác cập nhật. Nhờ trợ lý soạn lại.")
+		return appChatRefused("Việc này đã được cập nhật sau khi soạn thẻ. Xem lại việc rồi nhờ trợ lý soạn thẻ mới nếu còn cần.")
 	case "invalid_request":
 		return appChatRefused("Nội dung thẻ không còn hợp lệ, ví dụ hạn hoặc giờ nhắc đã qua. Nhờ trợ lý soạn lại.")
 	}

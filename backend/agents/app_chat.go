@@ -98,7 +98,7 @@ var appChatRules = map[string]AppChatRule{
 	"order_cart_checkout": appNo(appNoCart),
 	"order_cart_clear":    appNo(appNoCart),
 	// Orders also need the company's write grant for the staff bot and a
-	// staff record: see handlers.appChatOrderWriter.
+	// staff record: see handlers.appChatOrderStaff.
 	"draft_order_create": appConfirm("orders:w", "crm:r"),
 	"draft_order_update": appConfirm("orders:w", "crm:r"),
 	"draft_order_cancel": appConfirm("orders:w", "crm:r"),

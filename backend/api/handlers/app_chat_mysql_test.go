@@ -790,11 +790,16 @@ func TestAppChatInternalWorkMySQL(t *testing.T) {
 	if _, _, cards := chau.ask(gin.H{"text": "Cập nhật"}, progress); len(cards) != 0 || !strings.Contains(got, "error") {
 		t.Errorf("a colleague moves it: %v, %s", cards, got)
 	}
-	if _, _, cards = mia.ask(gin.H{"text": "Cập nhật"}, progress); len(cards) != 1 {
-		t.Fatalf("cards = %v, the tool said %s", cards, got)
+	_, _, stale := mia.ask(gin.H{"text": "Cập nhật"}, progress)
+	if _, _, cards = mia.ask(gin.H{"text": "Cập nhật"}, progress); len(cards) != 1 || len(stale) != 1 {
+		t.Fatalf("cards = %v and %v, the tool said %s", stale, cards, got)
 	}
 	if out := mia.must(http.MethodPost, "/actions/"+cards[0]["id"].(string)+"/confirm", nil, http.StatusOK)["action"].(map[string]any); out["status"] != "done" {
 		t.Errorf("progress = %v", out)
+	}
+	// The work changed since this card was made.
+	if out := mia.must(http.MethodPost, "/actions/"+stale[0]["id"].(string)+"/confirm", nil, http.StatusOK)["action"].(map[string]any); out["status"] != "failed" {
+		t.Errorf("an old card = %v", out)
 	}
 	remind := pkg.ToVN(time.Now().Add(24 * time.Hour)).Format("2006-01-02 15:04")
 	if _, _, cards = boss.ask(gin.H{"text": "Nhắc"}, toolOnce(&got, agents.ToolInternalWorkReminder, gin.H{"ref": ref, "remind_at": remind})); len(cards) != 1 {
@@ -856,6 +861,9 @@ func TestAppChatShipmentMySQL(t *testing.T) {
 				t.Errorf("the card lacks %s: %v", want, cards[0])
 			}
 		}
+		if onItsWay := row().CarrierStatus == "919"; strings.Contains(fmt.Sprint(cards[0]), "pickup_notice") != onItsWay {
+			t.Errorf("a parcel on its way: %t, the card = %v", onItsWay, cards[0])
+		}
 		return "/actions/" + cards[0]["id"].(string) + "/confirm"
 	}
 	stale := prepare()
@@ -875,6 +883,10 @@ func TestAppChatShipmentMySQL(t *testing.T) {
 		t.Errorf("a customer that moved = %v, now %q's in %q", out, row().CustomerCode, row().CRMGroupID)
 	}
 	if err := db.DB.Model(&models.CRMGroup{}).Where("tenant_id = ? AND zalo_group_id = ?", f.tenant, "zg-huy").Update("customer_code", "S001_1").Error; err != nil {
+		t.Fatal(err)
+	}
+	// Handed to the carrier already: the card says the customer hears of it.
+	if err := db.DB.Model(&models.DropshipShipment{}).Where("id = ?", id).Update("carrier_status", "919").Error; err != nil {
 		t.Fatal(err)
 	}
 	if out := lan.must(http.MethodPost, prepare(), nil, http.StatusOK)["action"].(map[string]any); out["status"] != "done" || row().CustomerCode != "S001_1" {

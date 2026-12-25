@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -169,7 +170,7 @@ func (s Store) Ask(ctx context.Context, owner Owner, q Question) (models.AppChat
 		return chat, question, answer, ErrInvalid
 	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := db.TransactionRetryingDeadlock(s.DB.WithContext(ctx), func(tx *gorm.DB) error {
 		// The membership row orders the member's questions against each other.
 		var member models.UserTenant
 		if err := found(owner.scope(tx.Clauses(clause.Locking{Strength: "UPDATE"})).Take(&member).Error); err != nil {
@@ -432,16 +433,22 @@ func (s Store) Dismiss(ctx context.Context, owner Owner, id string) (models.AppC
 
 func (s Store) move(ctx context.Context, owner Owner, id, from, to, result string, unexpired bool) (models.AppChatAction, error) {
 	now := time.Now().UTC()
-	tx := owner.scope(s.DB.WithContext(ctx).Model(&models.AppChatAction{})).Where("id = ? AND status = ?", id, from)
-	if unexpired {
-		tx = tx.Where("expires_at > ?", now)
-	}
-	moved := tx.Updates(map[string]any{"status": to, "result": clip(result, 4000), "updated_at": now})
-	if moved.Error != nil {
-		return models.AppChatAction{}, moved.Error
+	var moved int64
+	// A question asked again moves the actions of the old answer (cutFrom);
+	// an outcome must not be lost to a deadlock with it.
+	if err := db.TransactionRetryingDeadlock(s.DB.WithContext(ctx), func(tx *gorm.DB) error {
+		row := owner.scope(tx.Model(&models.AppChatAction{})).Where("id = ? AND status = ?", id, from)
+		if unexpired {
+			row = row.Where("expires_at > ?", now)
+		}
+		row = row.Updates(map[string]any{"status": to, "result": clip(result, 4000), "updated_at": now})
+		moved = row.RowsAffected
+		return row.Error
+	}); err != nil {
+		return models.AppChatAction{}, err
 	}
 	action, err := s.Action(ctx, owner, id)
-	if err == nil && moved.RowsAffected != 1 {
+	if err == nil && moved != 1 {
 		err = ErrActionClosed
 	}
 	return action, err

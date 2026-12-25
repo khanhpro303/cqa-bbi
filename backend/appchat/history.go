@@ -15,6 +15,8 @@ const (
 	// a long table is asked for again rather than paid for on every question.
 	historyRunes = 24_000
 	messageRunes = 4_000
+	// messageNotes are the actions told of in one message, the last ones.
+	messageNotes = 10
 )
 
 // actionOutcome is how the model reads what became of an action.
@@ -24,22 +26,26 @@ var actionOutcome = map[string]string{
 	Unknown: "chưa rõ đã thực hiện hay chưa", Dismissed: "người dùng đã bỏ qua, không thực hiện",
 }
 
-// Note tells the model what became of an action; title names it from its card.
-func Note(action models.AppChatAction, title string, now time.Time) string {
-	note := "[Thao tác đã soạn: " + title + " — " + actionOutcome[ActionStatus(action, now)] + "."
-	if action.Result != "" {
-		note += " Kết quả: " + clip(action.Result, 600)
+// Notes tell the model what became of the actions of a message; title names an
+// action from its card.
+func Notes(actions []models.AppChatAction, messageID string, title func(models.AppChatAction) string, now time.Time) string {
+	var notes []string
+	for _, action := range actions {
+		if action.MessageID != messageID {
+			continue
+		}
+		note := "[Thao tác đã soạn: " + title(action) + " — " + actionOutcome[ActionStatus(action, now)] + "."
+		if action.Result != "" {
+			note += " Kết quả: " + clip(action.Result, 600)
+		}
+		notes = append(notes, note+"]")
 	}
-	return note + "]"
+	return strings.Join(notes[max(0, len(notes)-messageNotes):], "\n")
 }
 
 // Turns are the messages as the model reads them, newest kept within the
-// budget. title names an action from its card.
+// budget.
 func Turns(messages []models.AppChatMessage, actions []models.AppChatAction, title func(models.AppChatAction) string, now time.Time) []chatmemory.RecentTurn {
-	notes := map[string][]string{}
-	for _, action := range actions {
-		notes[action.MessageID] = append(notes[action.MessageID], Note(action, title(action), now))
-	}
 	var out []chatmemory.RecentTurn
 	left := historyRunes
 	for i := len(messages) - 1; i >= 0 && left > 0; i-- {
@@ -50,8 +56,8 @@ func Turns(messages []models.AppChatMessage, actions []models.AppChatAction, tit
 			if text == "" {
 				text = "(Câu này chưa trả lời xong.)"
 			}
-			if extra := notes[message.ID]; len(extra) > 0 {
-				text += "\n" + strings.Join(extra, "\n")
+			if notes := Notes(actions, message.ID, title, now); notes != "" {
+				text += "\n" + notes
 			}
 		}
 		if text == "" {

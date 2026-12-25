@@ -363,10 +363,8 @@ func (a *AppChatAPI) run(ctx context.Context, t appChatTurn, tools *appChatTools
 		input += "\n\n<trang_dang_mo>" + t.question.Page + "</trang_dang_mo>"
 	}
 	// Done in the answer this one replaces: not to be done twice.
-	for _, action := range actions {
-		if action.MessageID == t.answer.ID {
-			input += "\n\n" + appchat.Note(action, appChatActionTitle(action), time.Now())
-		}
+	if done := appchat.Notes(actions, t.answer.ID, appChatActionTitle, time.Now()); done != "" {
+		input += "\n\n" + done
 	}
 	runtime := &native.Runtime{Tools: tools, Models: func(context.Context, string, string, string) (native.Model, error) { return t.model, nil }}
 	usage := engine.AIUsageScope{Source: "job", SenderExternalID: person.userID, SenderName: a.name(ctx, person), AgentType: agents.TierPrivate, AgentKey: agents.AppChatAgentKey}

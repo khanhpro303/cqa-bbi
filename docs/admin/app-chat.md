@@ -27,7 +27,7 @@ Quyền được kiểm tra lại ở **mỗi** lần gọi công cụ, và mộ
 | Đơn hàng, giao hàng | Xem Đơn hàng và CRM |
 | Vận đơn, tài khoản nhận chuyển khoản | Xem Đơn hàng |
 | Lập, sửa, hủy đơn nháp | Sửa Đơn hàng, Xem CRM, và công ty cho phép bot nội bộ ghi đơn. Ngoài Owner và Admin, người đó phải là nhân viên đã liên kết Zalo |
-| Gán vận đơn cho khách | Như dòng trên |
+| Gán vận đơn cho khách | Sửa Đơn hàng, Xem CRM, và công ty cho phép bot nội bộ ghi đơn |
 | Công nợ của một khách | Xem Công việc và CRM; soạn lời nhắc nợ cần Sửa Công việc |
 | Lịch sử mua, gợi ý sản phẩm | Owner hoặc Admin có quyền Xem AI Agents và Đơn hàng |
 | Tài liệu | Xem Kiến thức, trong phạm vi tài liệu người đó được đọc |

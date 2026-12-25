@@ -32,6 +32,21 @@ func TestTurnsTellWhatBecameOfActions(t *testing.T) {
 	}
 }
 
+func TestNotesAreTheLastOnesOfTheMessage(t *testing.T) {
+	now := time.Now()
+	actions := []models.AppChatAction{{MessageID: "khác", Status: Succeeded, Result: "không phải ở đây"}}
+	for i := range messageNotes + 2 {
+		actions = append(actions, models.AppChatAction{MessageID: "2", Status: Succeeded, Result: "việc số " + string(rune('a'+i))})
+	}
+	notes := Notes(actions, "2", func(models.AppChatAction) string { return "Đơn" }, now)
+	if strings.Count(notes, "[") != messageNotes || strings.Contains(notes, "việc số b") || !strings.Contains(notes, "việc số c") || strings.Contains(notes, "không phải") {
+		t.Errorf("notes = %s", notes)
+	}
+	if none := Notes(actions, "3", nil, now); none != "" {
+		t.Errorf("notes of another message = %s", none)
+	}
+}
+
 func TestTurnsKeepWithinBudget(t *testing.T) {
 	var messages []models.AppChatMessage
 	for range 10 {

@@ -27,20 +27,21 @@ type appChatShipment struct {
 	CustomerCode string `json:"customer_code,omitempty"`
 	Group        string `json:"group,omitempty"`
 	OrderCode    string `json:"order_code,omitempty"`
-	// Version is the parcel's when the card was made, Shown whom the card
-	// gives it to.
+	// Version is the parcel's when the card was made, Shown the parcel and
+	// whom the card gives it to.
 	Version *uint64             `json:"version,omitempty"`
 	Shown   *appChatParcelOwner `json:"shown,omitempty"`
 }
 
 type appChatParcelOwner struct {
+	ShipmentID   string `json:"shipment_id"` // the code can come to name another one
 	CustomerCode string `json:"customer_code"`
 	GroupID      string `json:"group_id"`
 	OrderCode    string `json:"order_code"`
 }
 
 func appChatOwnerOf(view dropship.ShipmentView) appChatParcelOwner {
-	return appChatParcelOwner{CustomerCode: view.CustomerCode, GroupID: view.CRMGroupID, OrderCode: view.OrderCode}
+	return appChatParcelOwner{ShipmentID: view.ID, CustomerCode: view.CustomerCode, GroupID: view.CRMGroupID, OrderCode: view.OrderCode}
 }
 
 // assignment is in for the member's turn; false when they may not write.
@@ -118,6 +119,11 @@ func prepareAppChatShipment(ctx context.Context, person workspacePerson, scope *
 	} else if card.add("group", next.GroupName); next.CRMGroupID != was.CRMGroupID && !next.Sandbox {
 		card.add("notifies", next.GroupName) // the tracking notice goes to it
 	}
+	// On its way already: the customer hears of the pickup now (queuePickup).
+	if !next.Sandbox && (next.Phase == dropship.PhaseInTransit || next.Phase == dropship.PhaseDelivering) &&
+		(was.AssignedAt == nil || was.CustomerCode != next.CustomerCode || was.OrderCode != next.OrderCode) {
+		card.add("pickup_notice", "if_on")
+	}
 	stored, err := json.Marshal(in)
 	return appChatDraft{Arguments: stored, Card: card}, nil, err
 }
@@ -144,7 +150,7 @@ func runAppChatShipment(ctx context.Context, cfg *config.Config, person workspac
 	done, err := service.AssignForAgent(ctx, person.tenantID, person.userID, assignment)
 	if err == nil {
 		if appChatOwnerOf(done.View) != *in.Shown {
-			return appChatRefused("Khách hoặc nhóm của vận đơn này đã thay đổi sau khi soạn thẻ. Nhờ trợ lý soạn lại để xem nội dung mới.")
+			return appChatRefused("Vận đơn, khách hoặc nhóm trên thẻ đã thay đổi sau khi soạn thẻ. Nhờ trợ lý soạn lại để xem nội dung mới.")
 		}
 		assignment.Preview = false
 		done, err = service.AssignForAgent(ctx, person.tenantID, person.userID, assignment)

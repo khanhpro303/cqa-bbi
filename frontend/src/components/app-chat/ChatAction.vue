@@ -60,7 +60,7 @@ function value({ key, value: raw }: { key: string; value: string }): string {
   if (key === 'tools' && raw !== 'none') return raw.split(',').map(tool => chatToolLabel(tool.trim(), { t, te })).join(', ')
   if (key === 'assistant_action') return te(`apc_v_work_${raw}`) ? t(`apc_v_work_${raw}`) : raw
   // Only these fields hold a code; elsewhere "none" or "now" is what someone wrote.
-  if (['group', 'current_group', 'tools', 'teammates', 'active', 'guards', 'reminder_channel', 'reminder_change'].includes(key) && te(`apc_v_${raw}`)) return t(`apc_v_${raw}`)
+  if (['group', 'current_group', 'tools', 'teammates', 'active', 'guards', 'reminder_channel', 'reminder_change', 'pickup_notice'].includes(key) && te(`apc_v_${raw}`)) return t(`apc_v_${raw}`)
   return raw
 }
 
