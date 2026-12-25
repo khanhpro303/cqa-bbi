@@ -411,6 +411,14 @@ func (s Store) Action(ctx context.Context, owner Owner, id string) (models.AppCh
 	return action, err
 }
 
+// CarryVersion lets the member's other pending cards about the same work (its
+// ref) follow a change the member has just confirmed from version from to to.
+func (s Store) CarryVersion(ctx context.Context, owner Owner, ref string, from, to uint64) error {
+	return owner.scope(s.DB.WithContext(ctx).Model(&models.AppChatAction{})).
+		Where("status = ? AND JSON_UNQUOTE(JSON_EXTRACT(arguments, '$.ref')) = ? AND JSON_EXTRACT(arguments, '$.version') = ?", Pending, ref, from).
+		UpdateColumn("arguments", gorm.Expr("JSON_SET(arguments, '$.version', ?)", to)).Error
+}
+
 // Claim starts a pending action: exactly one caller gets it, once.
 func (s Store) Claim(ctx context.Context, owner Owner, id string) (models.AppChatAction, error) {
 	return s.move(ctx, owner, id, Pending, Executing, "", true)

@@ -270,12 +270,14 @@ describe('inside the panel', () => {
     expect(field().value).toBe('đang viết dở')
   })
 
-  it('keeps the draft when the person leaves while editing', async () => {
+  it('keeps the draft and the edit when the person leaves while editing', async () => {
     const { chat, wrapper } = await panel()
     await wrapper.get(find('chat-input')).setValue('đang viết dở')
     await wrapper.get(find('chat-edit')).trigger('click')
+    await wrapper.get(find('chat-input')).setValue('Lên 2 đơn')
     wrapper.unmount()
     expect(chat.draft).toBe('đang viết dở')
+    expect(chat.editing).toMatchObject({ id: 'q1', text: 'Lên 2 đơn' })
   })
 
   it('shows what was done, not the lost connection, on a card that turns out to be done', async () => {

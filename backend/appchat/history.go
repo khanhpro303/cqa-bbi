@@ -1,6 +1,7 @@
 package appchat
 
 import (
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -40,7 +41,10 @@ func Notes(actions []models.AppChatAction, messageID string, title func(models.A
 		}
 		notes = append(notes, note+"]")
 	}
-	return strings.Join(notes[max(0, len(notes)-messageNotes):], "\n")
+	if more := len(notes) - messageNotes; more > 0 {
+		notes = append([]string{fmt.Sprintf("[Còn %d thao tác cũ hơn không ghi ở đây: hỏi lại người dùng trước khi soạn lại việc có thể đã làm.]", more)}, notes[more:]...)
+	}
+	return strings.Join(notes, "\n")
 }
 
 // Turns are the messages as the model reads them, newest kept within the

@@ -119,9 +119,10 @@ func prepareAppChatShipment(ctx context.Context, person workspacePerson, scope *
 	} else if card.add("group", next.GroupName); next.CRMGroupID != was.CRMGroupID && !next.Sandbox {
 		card.add("notifies", next.GroupName) // the tracking notice goes to it
 	}
-	// On its way already: the customer hears of the pickup now (queuePickup).
+	// On its way already: the customer hears of the pickup now (queuePickup),
+	// unless only a missing group is filled in.
 	if !next.Sandbox && (next.Phase == dropship.PhaseInTransit || next.Phase == dropship.PhaseDelivering) &&
-		(was.AssignedAt == nil || was.CustomerCode != next.CustomerCode || was.OrderCode != next.OrderCode) {
+		(was.AssignedAt == nil || was.CustomerCode != next.CustomerCode || was.OrderCode != next.OrderCode || was.CRMGroupID != "") {
 		card.add("pickup_notice", "if_on")
 	}
 	stored, err := json.Marshal(in)

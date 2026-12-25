@@ -815,19 +815,25 @@ func TestAppChatInternalWorkMySQL(t *testing.T) {
 	if _, _, cards := chau.ask(gin.H{"text": "Cập nhật"}, progress); len(cards) != 0 || !strings.Contains(got, "error") {
 		t.Errorf("a colleague moves it: %v, %s", cards, got)
 	}
-	_, _, stale := mia.ask(gin.H{"text": "Cập nhật"}, progress)
-	if _, _, cards = mia.ask(gin.H{"text": "Cập nhật"}, progress); len(cards) != 1 || len(stale) != 1 {
-		t.Fatalf("cards = %v and %v, the tool said %s", stale, cards, got)
+	remind := pkg.ToVN(time.Now().Add(24 * time.Hour)).Format("2006-01-02 15:04")
+	reminder := toolOnce(&got, agents.ToolInternalWorkReminder, gin.H{"ref": ref, "remind_at": remind})
+	_, _, stale := boss.ask(gin.H{"text": "Nhắc"}, reminder)
+	_, _, second := mia.ask(gin.H{"text": "Cập nhật"}, toolOnce(&got, agents.ToolInternalWorkProgress, gin.H{"ref": ref, "note": "Khách hẹn chiều"}))
+	if _, _, cards = mia.ask(gin.H{"text": "Cập nhật"}, progress); len(cards) != 1 || len(stale) != 1 || len(second) != 1 {
+		t.Fatalf("cards = %v, %v and %v, the tool said %s", stale, second, cards, got)
 	}
 	if out := mia.must(http.MethodPost, "/actions/"+cards[0]["id"].(string)+"/confirm", nil, http.StatusOK)["action"].(map[string]any); out["status"] != "done" {
 		t.Errorf("progress = %v", out)
 	}
-	// The work changed since this card was made.
-	if out := mia.must(http.MethodPost, "/actions/"+stale[0]["id"].(string)+"/confirm", nil, http.StatusOK)["action"].(map[string]any); out["status"] != "failed" {
+	// Her other card about the same work still goes, once; the one of someone
+	// else was made before the work changed.
+	if out := mia.must(http.MethodPost, "/actions/"+second[0]["id"].(string)+"/confirm", nil, http.StatusOK)["action"].(map[string]any); out["status"] != "done" {
+		t.Errorf("the second card = %v", out)
+	}
+	if out := boss.must(http.MethodPost, "/actions/"+stale[0]["id"].(string)+"/confirm", nil, http.StatusOK)["action"].(map[string]any); out["status"] != "failed" {
 		t.Errorf("an old card = %v", out)
 	}
-	remind := pkg.ToVN(time.Now().Add(24 * time.Hour)).Format("2006-01-02 15:04")
-	if _, _, cards = boss.ask(gin.H{"text": "Nhắc"}, toolOnce(&got, agents.ToolInternalWorkReminder, gin.H{"ref": ref, "remind_at": remind})); len(cards) != 1 {
+	if _, _, cards = boss.ask(gin.H{"text": "Nhắc"}, reminder); len(cards) != 1 {
 		t.Fatalf("cards = %v, the tool said %s", cards, got)
 	}
 	if out := boss.must(http.MethodPost, "/actions/"+cards[0]["id"].(string)+"/confirm", nil, http.StatusOK)["action"].(map[string]any); out["status"] != "done" {

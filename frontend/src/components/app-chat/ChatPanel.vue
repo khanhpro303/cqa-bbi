@@ -76,8 +76,8 @@
           <span><strong>{{ t('apc_queued') }}</strong> {{ chat.waiting.text }}</span>
           <button type="button" @click="unqueue">{{ t('apc_queued_edit') }}</button>
         </div>
-        <form class="chat-box" :class="{ 'is-editing': editing }" @submit.prevent="submit">
-          <div v-if="editing" class="chat-box__chip is-editing">
+        <form class="chat-box" :class="{ 'is-editing': chat.editing }" @submit.prevent="submit">
+          <div v-if="chat.editing" class="chat-box__chip is-editing">
             <v-icon size="15" aria-hidden="true">mdi-pencil-outline</v-icon><span>{{ t('apc_editing') }}</span>
             <button type="button" @click="cancelEdit">{{ t('apc_cancel') }}</button>
           </div>
@@ -97,7 +97,7 @@
             @keydown.enter="onEnter"
           />
           <div class="chat-box__bar">
-            <button v-if="page.text && !withPage && !editing" type="button" class="chat-box__add" :title="t('apc_page_add')" @click="withPage = true"><v-icon size="16" aria-hidden="true">mdi-file-plus-outline</v-icon>{{ page.title }}</button>
+            <button v-if="page.text && !withPage && !chat.editing" type="button" class="chat-box__add" :title="t('apc_page_add')" @click="withPage = true"><v-icon size="16" aria-hidden="true">mdi-file-plus-outline</v-icon>{{ page.title }}</button>
             <small v-if="tooLong" class="chat-box__long" role="alert">{{ t('apc_too_long', { max: limit.toLocaleString(locale) }) }}</small>
             <v-spacer />
             <button v-if="chat.running" type="button" class="chat-box__go is-stop" :aria-label="t('apc_stop')" :title="t('apc_stop')" data-testid="chat-stop" @click="chat.stop()"><v-icon size="18">mdi-stop</v-icon></button>
@@ -171,13 +171,11 @@ const heading = computed(() => {
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ J' : 'Ctrl J'
 
 // ---------- Asking ----------
-/** An earlier question being written anew; the draft of the chat waits meanwhile. */
-const editing = ref<{ id: string; page: string; text: string } | null>(null)
-watch(() => chat.chat?.id, () => { editing.value = null })
+/** What the field holds: the question being written anew, else the draft. */
 const text = computed({
-  get: () => editing.value?.text ?? chat.draft,
+  get: () => chat.editing?.text ?? chat.draft,
   set: value => {
-    if (editing.value) editing.value.text = value
+    if (chat.editing) chat.editing.text = value
     else chat.draft = value
   },
 })
@@ -194,12 +192,12 @@ watch(() => props.page.text, () => { withPage.value = true })
 
 async function submit() {
   if (!canSend.value) return
-  const asked = editing.value, words = text.value, asking = chat.chat?.id
-  if (asked) editing.value = null
+  const asked = chat.editing, words = text.value
+  if (asked) chat.editing = null
   else chat.draft = ''
   void fit()
   atEnd.value = true
-  if (!await chat.send(words, asked ? asked.page : withPage.value ? props.page.text : '', asked?.id) && asked && chat.chat?.id === asking) editing.value ??= asked
+  await chat.send(words, asked ? asked.page : withPage.value ? props.page.text : '', asked?.id)
   void fit()
 }
 /** Asks a suggested question; one that lacks its order, product or person is begun, for the person to finish. */
@@ -211,18 +209,18 @@ function suggest(key: string) {
   if (!touch) focus()
 }
 function edit(message: Message) {
-  editing.value = { id: message.id, page: message.page ?? '', text: message.text }
+  chat.editing = { id: message.id, page: message.page ?? '', text: message.text }
   focus()
 }
 function cancelEdit() {
-  editing.value = null
+  chat.editing = null
   focus()
 }
 /** Asks the question of this answer once more. */
 function again(index: number) {
   const question = chat.messages.slice(0, index).reverse().find(m => m.role === 'user')
   if (!question) return
-  editing.value = null
+  chat.editing = null
   atEnd.value = true
   void chat.send(question.text, question.page, question.id)
 }
@@ -244,7 +242,7 @@ function onEnter(event: KeyboardEvent) {
 function onEscape(event: KeyboardEvent) {
   if (event.isComposing || document.querySelector('.v-overlay--active')) return
   event.stopPropagation()
-  if (editing.value) cancelEdit()
+  if (chat.editing) cancelEdit()
   else if (chat.view !== 'chat') chat.view = 'chat'
   else emit('close')
 }

@@ -53,6 +53,8 @@ export const useAppChatStore = defineStore('appChat', () => {
   const loadFailed = ref(false)
   /** Texts not sent yet, by chat ('' is a new one). */
   const drafts = ref<Record<string, string>>({})
+  /** An earlier question being written anew; the draft of the chat waits meanwhile. */
+  const editing = ref<{ id: string; page: string; text: string } | null>(null)
   /** Why the last message was not sent. */
   const problem = ref('')
   /** The answer being written, in any chat. */
@@ -83,6 +85,7 @@ export const useAppChatStore = defineStore('appChat', () => {
   let page = 0
   /** Rises with each reading of a chat and each message sent: an older reading that comes late is dropped. */
   let reading = 0
+  let readAgain = 0
 
   const memoryKey = () => `cqa_app_chat:${userId.value}:${tenantId.value}`
   const remembered = () => readJsonStorage<Remembered>(memoryKey()) ?? {}
@@ -117,6 +120,8 @@ export const useAppChatStore = defineStore('appChat', () => {
   function clear() {
     page++
     reading++
+    clearTimeout(readAgain)
+    editing.value = null
     if (turn.value?.chatId === '') turn.value = { ...turn.value, chatId: NAMELESS }
     if (queued.value?.chatId === '') queued.value = { ...queued.value, chatId: NAMELESS }
     chat.value = null
@@ -181,6 +186,7 @@ export const useAppChatStore = defineStore('appChat', () => {
       chat.value = { id, title: '', created_at: '', updated_at: '' }
     }
     loading.value = messages.value.length === 0
+    clearTimeout(readAgain)
     const now = ++reading
     try {
       const { data } = await api.get<{ chat: Chat; messages: ChatMessage[]; actions: ChatAction[] }>(`${base.value}/chats/${encodeURIComponent(id)}`)
@@ -209,10 +215,14 @@ export const useAppChatStore = defineStore('appChat', () => {
     } catch (error) {
       if (now !== reading) return
       if (chatErrorCode(error) === 'not_found') newChat()
-      // What is on screen already is worth more than a line about the network.
-      else loadFailed.value = !messages.value.length
+      // What is on screen already is worth more than a line about the network, unless it waits for an answer nobody follows.
+      else loadFailed.value = !messages.value.length || (!turn.value && messages.value.at(-1)?.status === 'running')
     } finally {
-      if (now === reading) loading.value = false
+      if (now === reading) {
+        loading.value = false
+        // Somebody confirmed a card, and nobody here hears of its outcome (a reload, a lost answer): look again.
+        if (chat.value && actions.value.some(a => a.status === 'executing')) readAgain = window.setTimeout(() => { void read(id) }, 4000)
+      }
     }
   }
 
@@ -252,17 +262,20 @@ export const useAppChatStore = defineStore('appChat', () => {
     const chatId = waited || shownId.value
     const ready = !loading.value && !loadFailed.value
     const onScreen = ready && chatId === shownId.value
-    // What was written is not lost when it cannot be sent.
-    const giveBack = () => { if (!replaces) addDraft(chatId, text) }
+    const now = visit, mine = page
+    const before = messages.value
+    const here = () => now === visit && onScreen && mine === page
+    // What was written is not lost when it cannot be sent. A question asked again as it was is still there.
+    const giveBack = () => {
+      if (!replaces) addDraft(chatId, text)
+      else if (here() && before.some(m => m.id === replaces && m.text !== text)) editing.value ??= { id: replaces, page: from, text }
+    }
     if (!ready && !waited) { giveBack(); return false }
     if (busy.value) {
       if (replaces || turn.value!.chatId !== chatId) { problem.value = 'turn_running'; giveBack(); return false }
       queued.value = { chatId, text: queued.value ? `${queued.value.text}\n${text}` : text, page: from }
       return true
     }
-    const now = visit, mine = page
-    const here = () => now === visit && onScreen && mine === page
-    const before = messages.value
     const kept = replaces ? before.slice(0, Math.max(0, before.findIndex(m => m.id === replaces))) : before
     if (onScreen) {
       reading++
@@ -273,6 +286,8 @@ export const useAppChatStore = defineStore('appChat', () => {
       messages.value = [...kept, pending('user', 'done', text), pending('assistant', 'running', '')]
     }
     turn.value = { chatId, messageId: '' }
+    /** The person came back to this chat while the message was on its way, and its answer was found there. */
+    const taken = () => turn.value?.messageId !== ''
     try {
       const { data } = await api.post<{ chat: Chat; question: ChatMessage; answer: ChatMessage }>(`${base.value}/messages`,
         { chat_id: chatId, replace: replaces, text, page: from })
@@ -296,17 +311,27 @@ export const useAppChatStore = defineStore('appChat', () => {
     } catch (error) {
       if (now !== visit) return false
       const code = chatErrorCode(error)
-      endTurn()
-      if (here()) messages.value = before
       // It may have arrived all the same, or another window of this person is being answered: the server knows.
-      if (chatId && here() && ['offline', 'turn_running'].includes(code)) {
-        await read(chatId)
-        const last = [...messages.value].reverse().find(m => m.role === 'user')
-        if (here() && last?.text === text && !before.some(m => m.id === last.id)) return true
+      let saved: ChatMessage[] = []
+      if (chatId && !taken() && ['offline', 'turn_running'].includes(code)) {
+        saved = await api.get<{ messages: ChatMessage[] | null }>(`${base.value}/chats/${encodeURIComponent(chatId)}`).then(({ data }) => data.messages ?? [], () => [])
         if (now !== visit) return false
       }
-      if (here()) problem.value = code
+      if (taken()) return true
+      const last = saved.length - 1
+      if (saved[last]?.role === 'assistant' && saved[last - 1]?.text === text && !before.some(m => m.id === saved[last]!.id)) {
+        void follow(chatId, saved[last]!.id)
+        if (chat.value?.id === chatId) void read(chatId)
+        return true
+      }
+      endTurn()
+      if (here()) {
+        messages.value = before
+        problem.value = code
+      }
       giveBack()
+      // The answer the other window waits for.
+      if (code === 'turn_running' && chat.value?.id === chatId) void read(chatId)
       return false
     }
   }
@@ -438,7 +463,7 @@ export const useAppChatStore = defineStore('appChat', () => {
   }
 
   return {
-    tenantId, userId, isOpen, visible, view, width, plain, abilities, chat, messages, actions, loading, loadFailed, draft, problem, turn, queued, waiting,
+    tenantId, userId, isOpen, visible, view, width, plain, abilities, chat, messages, actions, loading, loadFailed, draft, editing, problem, turn, queued, waiting,
     unread, pulse, busy, running,
     enter, open, close, setWidth, setPlain, firstGreeting, loadAbilities, newChat, openChat, rename, remove, send, stop, confirm, dismiss, findChats, feel,
   }

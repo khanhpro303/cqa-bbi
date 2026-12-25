@@ -39,7 +39,7 @@ func TestNotesAreTheLastOnesOfTheMessage(t *testing.T) {
 		actions = append(actions, models.AppChatAction{MessageID: "2", Status: Succeeded, Result: "việc số " + string(rune('a'+i))})
 	}
 	notes := Notes(actions, "2", func(models.AppChatAction) string { return "Đơn" }, now)
-	if strings.Count(notes, "[") != messageNotes || strings.Contains(notes, "việc số b") || !strings.Contains(notes, "việc số c") || strings.Contains(notes, "không phải") {
+	if strings.Count(notes, "[Thao tác") != messageNotes || !strings.Contains(notes, "Còn 2 thao tác") || strings.Contains(notes, "việc số b") || !strings.Contains(notes, "việc số c") || strings.Contains(notes, "không phải") {
 		t.Errorf("notes = %s", notes)
 	}
 	if none := Notes(actions, "3", nil, now); none != "" {

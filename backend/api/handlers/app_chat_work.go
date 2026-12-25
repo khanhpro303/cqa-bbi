@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,7 +13,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/vietbui/chat-quality-agent/appchat"
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
@@ -273,13 +276,15 @@ func runAppChatProgress(ctx context.Context, person workspacePerson, action mode
 		return appChatRefused(errAppChatStored.Error())
 	}
 	item, err := findDongNghiepRef(ctx, appChatStaff(person), progress.Ref)
+	var now casework.ManagedWorkView
 	if err == nil {
-		_, err = casework.UpdateManagedProgress(ctx, casework.ManagedProgressInput{TenantID: person.tenantID, UserID: person.userID,
+		now, err = casework.UpdateManagedProgress(ctx, casework.ManagedProgressInput{TenantID: person.tenantID, UserID: person.userID,
 			CaseID: item.ID, Status: progress.Status, Note: progress.Note, Version: progress.Version, ETA: progress.ETA, At: dongNghiepClock()})
 	}
 	if err != nil {
 		return appChatWorkFailed(err)
 	}
+	appChatCarryVersion(ctx, person, progress.Ref, progress.Version, now.Version)
 	return appChatDone("Đã cập nhật việc " + progress.Ref + ".")
 }
 
@@ -365,15 +370,25 @@ func runAppChatReminder(ctx context.Context, person workspacePerson, action mode
 		return appChatRefused(errAppChatStored.Error())
 	}
 	item, err := findDongNghiepRef(ctx, appChatStaff(person), reminder.Ref)
+	var now casework.ManagedWorkView
 	if err == nil {
-		_, err = casework.UpdateManagedReminder(ctx, casework.ManagedReminderInput{TenantID: person.tenantID, UserID: person.userID,
+		now, err = casework.UpdateManagedReminder(ctx, casework.ManagedReminderInput{TenantID: person.tenantID, UserID: person.userID,
 			CaseID: item.ID, Version: reminder.Version, At: dongNghiepClock(), RemindAt: reminder.RemindAt,
 			EveryMinutes: reminder.EveryMinutes, Now: reminder.Now, ReminderChannelID: reminder.ChannelID})
 	}
 	if err != nil {
 		return appChatWorkFailed(err)
 	}
+	appChatCarryVersion(ctx, person, reminder.Ref, reminder.Version, now.Version)
 	return appChatDone("Đã đổi lịch nhắc của việc " + reminder.Ref + ".")
+}
+
+// appChatCarryVersion: one request can make two cards about the same work, its
+// progress and its reminder. Confirming one does not make the other out of date.
+func appChatCarryVersion(ctx context.Context, person workspacePerson, ref string, from, to uint64) {
+	if err := (appchat.Store{DB: db.DB}).CarryVersion(ctx, appChatOwner(person), ref, from, to); err != nil {
+		log.Printf("[app-chat] cards of %s: %v", ref, err) // refused then, and made again
+	}
 }
 
 // appChatWorkFailed says a refusal of casework to the member. After any other
