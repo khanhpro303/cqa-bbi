@@ -136,24 +136,22 @@ func (a *AppChatAPI) about(c *gin.Context) {
 	} else if _, err := a.model(person.tenantID); err != nil {
 		problem = "ai_not_configured"
 	}
-	scope, err := engine.ResolvePrivateERPPermissions(ctx, person.tenantID)
+	// The list a turn would get, with what the company has not set up left out.
+	scope, auth, err := a.grant(ctx, person, "about")
 	if err != nil {
 		appChatFail(c, err)
 		return
 	}
-	names, err := appChatToolNames(ctx, person, &scope)
+	listed, err := (&appChatTools{erp: a.erp, person: person, scope: scope}).ListTools(ctx, person.tenantID, auth)
 	if err != nil {
 		appChatFail(c, err)
 		return
 	}
-	tools := make([]gin.H, 0, len(names))
-	for _, name := range names {
-		if name != agents.ToolReadAgentPlaybook { // how it works, not what it does
-			tools = append(tools, gin.H{"name": name, "writes": agents.AppChatRuleFor(name).Mode == agents.AppChatConfirm})
+	tools := make([]gin.H, 0, len(listed))
+	for _, spec := range listed {
+		if spec.Name != agents.ToolReadAgentPlaybook { // how it works, not what it does
+			tools = append(tools, gin.H{"name": spec.Name, "writes": agents.AppChatRuleFor(spec.Name).Mode == agents.AppChatConfirm})
 		}
-	}
-	for _, spec := range mcp.AppTools(models.UserTenant{Role: person.role, Permissions: person.permissions}) {
-		tools = append(tools, gin.H{"name": spec.Name, "writes": false})
 	}
 	c.JSON(http.StatusOK, gin.H{"ready": problem == "", "problem": problem, "tools": tools, "max_text": appchat.MaxText})
 }
@@ -329,30 +327,35 @@ func (a *AppChatAPI) answer(ctx context.Context, live *appchat.Turn, t appChatTu
 	}
 }
 
-func (a *AppChatAPI) run(ctx context.Context, t appChatTurn, tools *appChatTools) (agents.RunResult, error) {
-	var none agents.RunResult
-	tenantID, person := t.person.tenantID, t.person
-	scope, err := engine.ResolvePrivateERPPermissions(ctx, tenantID)
-	if err != nil {
-		return none, err
+// grant is what the member may use in a turn, and that grant signed.
+func (a *AppChatAPI) grant(ctx context.Context, person workspacePerson, turnID string) (scope engine.GroupPermissionContext, auth native.Auth, err error) {
+	if scope, err = engine.ResolvePrivateERPPermissions(ctx, person.tenantID); err != nil {
+		return scope, auth, err
 	}
 	names, err := appChatToolNames(ctx, person, &scope)
 	if err != nil {
-		return none, err
+		return scope, auth, err
 	}
-	if scope, err = appChatScope(ctx, tenantID, person.userID, t.answer.ID, names); err != nil {
-		return none, err
+	if scope, err = appChatScope(ctx, person.tenantID, person.userID, turnID, names); err != nil {
+		return scope, auth, err
 	}
-	tools.scope = scope
 	token, err := engine.SignPermissionToken(scope, a.cfg.EncryptionKey)
+	return scope, native.Auth{AgentToken: appChatERPCredential(token), PermissionToken: token}, err
+}
+
+func (a *AppChatAPI) run(ctx context.Context, t appChatTurn, tools *appChatTools) (agents.RunResult, error) {
+	var none agents.RunResult
+	tenantID, person := t.person.tenantID, t.person
+	scope, auth, err := a.grant(ctx, person, t.answer.ID)
 	if err != nil {
 		return none, err
 	}
+	tools.scope = scope
 	earlier, actions, err := a.store().History(ctx, appChatOwner(person), t.chat.ID, t.question.CreatedAt)
 	if err != nil {
 		return none, err
 	}
-	agent := agents.AppChatAgent(tenantID, names)
+	agent := agents.AppChatAgent(tenantID, slices.Clone(scope.AgentTools))
 	agent.Provider, agent.Model = t.model.Provider, t.model.Model
 	prompt := agents.AppChatPrompt(agent, a.context(ctx, t, &scope)...)
 	for _, spec := range mcp.AppTools(models.UserTenant{Role: person.role, Permissions: person.permissions}) {
@@ -374,7 +377,7 @@ func (a *AppChatAPI) run(ctx context.Context, t appChatTurn, tools *appChatTools
 	result, err := runtime.Run(agentsession.WithoutRecording(engine.WithAIUsageScope(ctx, usage)), agents.RunInput{
 		Agent: agent, Tier: agents.TierPrivate, SessionID: "app-chat:" + t.chat.ID, SenderID: person.userID,
 		Input: input, SystemPrompt: prompt, History: appchat.Turns(earlier, actions, appChatActionTitle, time.Now()),
-		PermissionToken: token, AgentToken: appChatERPCredential(token), Deadline: deadline,
+		PermissionToken: auth.PermissionToken, AgentToken: auth.AgentToken, Deadline: deadline,
 	})
 	// A failed turn is billed too: its model calls were made.
 	if used := result.Usage; used.InputTokens > 0 || used.OutputTokens > 0 || used.ReportedCostUSD != nil {

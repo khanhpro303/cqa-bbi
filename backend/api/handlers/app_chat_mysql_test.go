@@ -210,6 +210,31 @@ func appChatToolList(about map[string]any) (names []string) {
 	return names
 }
 
+// What the page says the assistant can do is what a turn gets, no more.
+func TestAppChatTellsWhatATurnGetsMySQL(t *testing.T) {
+	f := newAppChatFixture(t)
+	owner := f.member(t, "Mai", "owner", `{}`)
+	told := appChatToolList(owner.must(http.MethodGet, "", nil, http.StatusOK))
+	owner.ask(gin.H{"text": "Chào"}, func(context.Context, ai.ToolChatRequest) (ai.ToolChatResponse, error) {
+		return appChatSays("Chào"), nil
+	})
+	var got []string
+	for _, spec := range f.seen[0].Tools {
+		if spec.Name != agents.ToolReadAgentPlaybook {
+			got = append(got, spec.Name)
+		}
+	}
+	slices.Sort(told)
+	slices.Sort(got)
+	if len(told) < 10 || !slices.Equal(told, got) {
+		t.Errorf("the page tells of %v, a turn gets %v", told, got)
+	}
+	// No carrier is connected here.
+	if slices.Contains(told, agents.ToolLookupShipment) {
+		t.Error("a tool the company has not set up is told of")
+	}
+}
+
 // The assistant reads for each member what the app shows that member: the
 // tools they are offered, and what a call returns.
 func TestAppChatReadsWithTheMembersRightsMySQL(t *testing.T) {
