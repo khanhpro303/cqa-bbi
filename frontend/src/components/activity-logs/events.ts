@@ -67,6 +67,7 @@ export const AREA_GROUPS: { label: string; areas: Area[] }[] = [
       { value: 'agent_sessions', label: 'al_area_agent_sessions', icon: 'mdi-history' },
       { value: 'personal_assistant', label: 'al_area_assistant', icon: 'mdi-account-star-outline' },
       { value: 'my_assistants', label: 'al_area_assistant_chat', icon: 'mdi-message-star-outline' },
+      { value: 'app_chat', label: 'al_area_app_chat', icon: 'mdi-message-badge-outline' },
       { value: 'chat_memory', label: 'al_area_memory', icon: 'mdi-head-heart-outline' },
     ],
   },

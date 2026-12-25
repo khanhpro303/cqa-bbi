@@ -431,16 +431,24 @@ var driveIDExpr = regexp.MustCompile(`^[A-Za-z0-9_-]{10,128}$`)
 
 // ParseFolderID accepts a folder ID or a Drive folder link.
 func ParseFolderID(input string) (string, bool) {
+	id := idOf(input, "/folders/")
+	return id, driveIDExpr.MatchString(id)
+}
+
+// idOf returns the ID in a Google Drive link, where it follows before, and
+// anything but a link as it is.
+func idOf(input, before string) string {
 	input = strings.TrimSpace(input)
-	if u, err := url.Parse(input); err == nil && u.Host != "" {
-		if u.Host != "drive.google.com" {
-			return "", false
-		}
-		id := u.Query().Get("id")
-		if _, after, ok := strings.Cut(u.Path, "/folders/"); ok {
-			id, _, _ = strings.Cut(after, "/")
-		}
-		input = id
+	u, err := url.Parse(input)
+	if err != nil || u.Host == "" {
+		return input
 	}
-	return input, driveIDExpr.MatchString(input)
+	if u.Host != "drive.google.com" {
+		return ""
+	}
+	if _, after, ok := strings.Cut(u.Path, before); ok {
+		id, _, _ := strings.Cut(after, "/")
+		return id
+	}
+	return u.Query().Get("id")
 }

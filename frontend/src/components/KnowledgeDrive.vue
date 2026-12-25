@@ -7,7 +7,7 @@
     <v-progress-linear v-if="!data && !loadFailed" indeterminate color="primary" class="mb-4" />
 
     <template v-if="data">
-      <v-alert type="info" variant="tonal" density="compact" class="mb-4" data-testid="kd-not-live">{{ $t('kd_not_live') }}</v-alert>
+      <v-alert type="info" variant="tonal" density="compact" class="mb-4" data-testid="kd-who-uses">{{ $t('kd_who_uses') }}</v-alert>
 
       <v-card v-if="!source?.enabled" class="cqa-floating" data-testid="kd-setup">
         <v-card-title class="text-subtitle-1 font-weight-bold">{{ $t('kd_connect_title') }}</v-card-title>

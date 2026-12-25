@@ -434,6 +434,53 @@ func TestAssignForAgentMySQL(t *testing.T) {
 	}
 }
 
+// A preview says what the same call then does, and saves nothing.
+func TestPreviewAssignForAgentMySQL(t *testing.T) {
+	f := newIdentityFixture(t)
+	ctx := t.Context()
+	f.order("DH-PV-1", "KH1", time.Hour, "1")
+	row := f.parcel(carrierOrigin, "DH-PV-1", nil)
+	check := func(name string, in AgentAssignment) {
+		t.Helper()
+		before := f.reload(row.ID)
+		in.Preview = true
+		seen, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, in)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if after := f.reload(row.ID); after.Version != before.Version || after.CustomerCode != before.CustomerCode || after.TrackingNotice != before.TrackingNotice {
+			t.Fatalf("%s: the preview saved %+v", name, after)
+		}
+		if seen.Was.Version != before.Version || seen.Was.CustomerCode != before.CustomerCode || seen.Was.CRMGroupID != before.CRMGroupID {
+			t.Errorf("%s: was = %+v", name, seen.Was)
+		}
+		in.Preview, in.ExpectVersion = false, &before.Version
+		done, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, in)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if done.View.CustomerCode != seen.View.CustomerCode || done.View.CRMGroupID != seen.View.CRMGroupID || done.View.OrderCode != seen.View.OrderCode {
+			t.Errorf("%s: previewed %s %s %s, did %s %s %s", name, seen.View.CustomerCode, seen.View.CRMGroupID, seen.View.OrderCode,
+				done.View.CustomerCode, done.View.CRMGroupID, done.View.OrderCode)
+		}
+	}
+	first := row.Version
+	check("assigned by its order", AgentAssignment{Code: row.CarrierCode, OrderCode: "DH-PV-1"})
+	check("corrected to another customer", AgentAssignment{Code: row.CarrierCode, CustomerCode: "kh2", Group: "nhóm chung"})
+	check("another group of the same customer", AgentAssignment{Code: row.CarrierCode, CustomerCode: "KH2", Group: "Nhóm KH2 phụ"})
+	if _, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: row.CarrierCode, CustomerCode: "KH1", ExpectVersion: &first}); !errors.Is(err, errState) {
+		t.Errorf("a parcel that changed since: err = %v", err)
+	}
+	// What the assignment refuses, the preview refuses.
+	if _, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: f.parcel(carrierOrigin, "", nil).CarrierCode, CustomerCode: "KH2", Preview: true}); !errors.Is(err, errIdentityChoice) {
+		t.Errorf("two groups to choose from: err = %v", err)
+	}
+	f.db.Model(&models.DropshipShipment{}).Where("id = ?", row.ID).Updates(map[string]any{"bill_shipping": true, "debt_state": "awaiting_fee"})
+	if _, err := f.service.AssignForAgent(ctx, f.tenant, f.alice, AgentAssignment{Code: row.CarrierCode, CustomerCode: "KH1", Preview: true}); !errors.Is(err, errState) {
+		t.Errorf("a billed parcel: err = %v", err)
+	}
+}
+
 func TestFindForAgentUnassignedMySQL(t *testing.T) {
 	f := newIdentityFixture(t)
 	ctx := t.Context()

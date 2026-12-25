@@ -278,6 +278,7 @@ func SetupRouter(cfg *config.Config, browser ...*handlers.BrowserTaskAPI) *gin.E
 		sessions.Register(tenant)
 		handlers.AgentTasksAPI{Sessions: sessions.Hub}.Register(tenant)
 		handlers.RegisterPersonalAssistantRoutes(tenant, cfg)
+		handlers.NewAppChatAPI(cfg).Register(tenant)
 		handlers.RegisterDropshipRoutes(api, tenant, cfg.EncryptionKey)
 		{
 			tenant.GET("", handlers.GetTenant)

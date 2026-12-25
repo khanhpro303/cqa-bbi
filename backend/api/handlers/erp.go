@@ -863,7 +863,7 @@ func ERPQuery(c *gin.Context) {
 
 	// ── 8. If no credentials → fallback mock (dev only) ──────────────────
 	if erpURL == "" || erpLogin == "" || erpPassword == "" {
-		if permCtx.PersonalZalo || orderFilter.NotDispatched || isAgentConsoleERPTurn(permCtx) {
+		if permCtx.PersonalZalo || orderFilter.NotDispatched || isAgentConsoleERPTurn(permCtx) || permCtx.AppChatTurnID != "" {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "erp_credentials_missing"})
 			return
 		}
@@ -2190,7 +2190,7 @@ func writeAuditLog(tenantID string, permCtx *engine.GroupPermissionContext, reso
 		ID:             uuid.New().String(),
 		TenantID:       tenantID,
 		AgentType:      permCtx.AgentType,
-		ZaloUserID:     permCtx.ZaloUserID,
+		ZaloUserID:     permCtx.Asker(),
 		CustomerCode:   permCtx.CustomerCode,
 		GroupIDs:       strings.Join(groupIDs, ","),
 		Resource:       resource,
@@ -3214,7 +3214,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 			}
 		} else {
 			partnerCtx := context.Background()
-			if permCtx.AgentTaskID != "" {
+			if permCtx.NoChat() {
 				// The run's deadline: a read that outlives it would outlive the
 				// lease too, and the task would run twice.
 				partnerCtx = c.Request.Context()
@@ -4462,7 +4462,7 @@ func recordPromptDelivery(ctx context.Context, permCtx *engine.GroupPermissionCo
 		captureConsoleMessage(ctx, permCtx, text)
 		return
 	}
-	if permCtx != nil && permCtx.AgentTaskID != "" {
+	if permCtx != nil && permCtx.NoChat() {
 		noteTaskQuestion(ctx, text)
 		return
 	}
@@ -4520,7 +4520,7 @@ func resolveZaloGroupID(tenantID string, permCtx *engine.GroupPermissionContext)
 // whoever owns the surface (here, the Agent renders the products list). No-op
 // when the menu is empty or no active OA channel exists.
 func storePendingDisambiguationOptions(ctx context.Context, tenantID string, permCtx *engine.GroupPermissionContext, buttons []channels.ZaloOAButton) {
-	if len(buttons) == 0 || permCtx == nil || permCtx.DryRun || permCtx.AgentTaskID != "" {
+	if len(buttons) == 0 || permCtx == nil || permCtx.DryRun || permCtx.NoChat() {
 		return
 	}
 	channelID := permCtx.ChannelID
@@ -4544,6 +4544,10 @@ func storePendingDisambiguationOptions(ctx context.Context, tenantID string, per
 // erpUsageScope bills the AI task calls of an ERP tool call (product code
 // and attribute matching) to the chat turn its signed permission token names.
 func erpUsageScope(p *engine.GroupPermissionContext) engine.AIUsageScope {
+	if p.AppChatTurnID != "" {
+		// Like the turn itself (AppChatAPI.run): not one of the chatbot's.
+		return engine.AIUsageScope{Source: "job", SenderExternalID: p.StaffUserID, AgentType: p.AgentType, AgentKey: p.AgentKey}
+	}
 	return engine.AIUsageScope{ChannelID: p.ChannelID, SenderExternalID: p.ZaloUserID, AgentType: p.AgentType, AgentKey: p.AgentKey}
 }
 
@@ -4559,7 +4563,7 @@ func loadZaloOAAdapterFor(tenantID string, permCtx *engine.GroupPermissionContex
 		// recordPromptDelivery instead.
 		return nil, nil, errConsoleNoSend
 	}
-	if permCtx != nil && permCtx.AgentTaskID != "" {
+	if permCtx != nil && permCtx.NoChat() {
 		// Its token names no channel: without this it would be taken for an
 		// old token and fall back to the tenant's first OA.
 		return nil, nil, errTaskNoChat
@@ -4589,7 +4593,7 @@ func loadZaloOAAdapterFor(tenantID string, permCtx *engine.GroupPermissionContex
 // staffScopeUnmapped reports a staff grant that carries no customer or
 // assigned-group mapping: only the scope "all" can be read with it.
 func staffScopeUnmapped(p *engine.GroupPermissionContext) bool {
-	return p.AgentType == agents.TierPrivate && (p.PersonalZalo || p.AgentTaskID != "")
+	return p.AgentType == agents.TierPrivate && (p.PersonalZalo || p.NoChat())
 }
 
 func erpCustomerStateKey(tenantID string, permCtx *engine.GroupPermissionContext) (string, error) {

@@ -455,6 +455,27 @@ func loadRepeatedManagedBatch(tx *gorm.DB, batch models.InternalWorkBatch, resul
 		Where("m.batch_id = ?", batch.ID).Order("customer_cases.id").Find(&result.Work).Error
 }
 
+// ManagedBatchOfMessage returns the batch creatorID created with one chat
+// message, marked Repeated, or an empty result when there is none.
+func ManagedBatchOfMessage(ctx context.Context, tenantID, creatorID, channelID, messageID string) (ManagedBatchResult, error) {
+	var result ManagedBatchResult
+	if tenantID == "" || creatorID == "" || channelID == "" || messageID == "" {
+		return result, nil
+	}
+	tx := db.DB.WithContext(ctx)
+	var batch models.InternalWorkBatch
+	err := tx.Where("tenant_id = ? AND creator_user_id = ? AND source_channel_id = ? AND source_message_id = ?",
+		tenantID, creatorID, channelID, messageID).Order("created_at DESC").Take(&batch).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return result, nil
+	}
+	if err != nil {
+		return result, err
+	}
+	err = loadRepeatedManagedBatch(tx, batch, &result)
+	return result, err
+}
+
 func managedBoardRows(tx *gorm.DB, tenantID string) *gorm.DB {
 	return tx.Model(&models.CustomerCase{}).
 		Select(`customer_cases.*, m.batch_id, m.creator_user_id, m.delivery_group_id, m.due_at, m.eta,

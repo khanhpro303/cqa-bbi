@@ -79,6 +79,10 @@ const (
 	OrderStatusDelivering      = "5"
 )
 
+// AppChannelID stands where a draft of the app's own chat names its Zalo
+// channel. No channel has this ID.
+const AppChannelID = "app"
+
 // DraftTTL is how long a draft waits for the customer's confirmation.
 const DraftTTL = 10 * time.Minute
 

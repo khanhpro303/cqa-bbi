@@ -104,7 +104,8 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 	agent := in.Agent
 	// A SePay-enabled staff turn can put financial details into its answer
 	// and subsequent tool calls. Keep the whole turn in the requesting chat.
-	if in.Tier == agents.TierPrivate && agent.SePayLookupEnabled() {
+	// A caller that keeps the turn private to one person asks for the same.
+	if (in.Tier == agents.TierPrivate && agent.SePayLookupEnabled()) || agentsession.RecordingSuppressed(ctx) {
 		return r.run(agentsession.WithoutRecording(ctx), in, nil)
 	}
 	meta := engine.AgentRunMeta(ctx, in.PermissionToken, agentsession.Meta{

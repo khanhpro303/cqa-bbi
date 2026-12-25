@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -69,8 +70,8 @@ func dongNghiepMCPTools() []erpMCPTool {
 		dongNghiepMCPTool(agents.ToolInternalWorkCommit,
 			"Tạo thẻ và gửi việc theo plan_id của internal_work_plan sau khi người giao đồng ý. "+
 				"Chỉ chạy ở tin nhắn sau tin đã soạn plan. Kết quả là mã việc từng người; hệ thống tự nhắn người nhận, nhắc theo lịch và báo lại người giao.",
-			[]string{"plan_id"}, map[string]any{
-				"plan_id": dongNghiepField("string", "plan_id của lần internal_work_plan gần nhất."),
+			nil, map[string]any{
+				"plan_id": dongNghiepField("string", "plan_id của lần internal_work_plan gần nhất. Không còn thấy trong hội thoại thì để trống: kết quả trả lại bản nháp đang chờ để đối chiếu."),
 			}),
 		dongNghiepMCPTool(agents.ToolInternalWorkProgress,
 			"Ghi tiến độ một việc: trạng thái, giờ dự kiến xong hoặc ghi chú. Người phụ trách cập nhật việc của mình; người giao cập nhật việc mình giao. Người giao được báo lại.",
@@ -131,7 +132,8 @@ func dongNghiepMCPScope(ctx context.Context, tenantID, agentType string, permiss
 	if err != nil || userID == "" {
 		return dongNghiepCaller{}, false
 	}
-	return dongNghiepCaller{scope: scope, userID: userID, sender: permission.ZaloUserID, turnID: permission.InternalWorkTurnID}, true
+	return dongNghiepCaller{scope: scope, userID: userID, sender: permission.ZaloUserID, turnID: permission.InternalWorkTurnID,
+		retry: permission.Retry}, true
 }
 
 func visibleDongNghiepMCPTools(ctx context.Context, tenantID, agentType string, turn mcpTurn) []erpMCPTool {
@@ -150,10 +152,12 @@ func handleDongNghiepMCPTool(ctx context.Context, tenantID, agentType string,
 	result, err := runDongNghiepMCPTool(ctx, caller, name, raw)
 	if err != nil {
 		code := "internal_work_unavailable"
+		answer := gin.H{}
 		var refusal dongNghiepToolError
 		switch {
 		case errors.As(err, &refusal):
 			code = refusal.code
+			maps.Copy(answer, refusal.details)
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			code = "not_found"
 		case errors.Is(err, casework.ErrManagedForbidden):
@@ -165,7 +169,8 @@ func handleDongNghiepMCPTool(ctx context.Context, tenantID, agentType string,
 		case errors.Is(err, casework.ErrManagedInvalid):
 			code = "invalid_request"
 		}
-		body, _ := json.Marshal(gin.H{"error": code})
+		answer["error"] = code
+		body, _ := json.Marshal(answer)
 		return erpMCPResult(body, true)
 	}
 	body, _ := json.Marshal(result)
@@ -229,7 +234,7 @@ func runDongNghiepMCPTool(ctx context.Context, caller dongNghiepCaller, name str
 		}
 		return planDongNghiepWork(ctx, caller, input)
 	case agents.ToolInternalWorkCommit:
-		planID, err := mcpString(raw, "plan_id", true)
+		planID, err := text("plan_id")
 		if err != nil {
 			return nil, err
 		}

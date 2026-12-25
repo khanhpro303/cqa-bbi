@@ -293,7 +293,7 @@ func sendPrivateOrdersPrompt(ctx context.Context, tenantID string, permCtx *engi
 func sendOrdersCustomerPickPrompt(ctx context.Context, tenantID string, permCtx *engine.GroupPermissionContext, codes []string) error {
 	// "tất cả" means these customers only to a chat, which keeps the question;
 	// a task's next call would read every customer.
-	text := renderDebtCustomerPickText(debtCustomerCandidates(tenantID, codes), permCtx.AgentTaskID == "")
+	text := renderDebtCustomerPickText(debtCustomerCandidates(tenantID, codes), !permCtx.NoChat())
 	return sendPrivateOrdersPrompt(ctx, tenantID, permCtx, text)
 }
 

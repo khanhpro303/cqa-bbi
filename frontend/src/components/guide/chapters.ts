@@ -176,6 +176,8 @@ export const GUIDE_CHAPTERS: GuideChapter[] = [
 
 /** First and last stop of every tour: the menu, and where to replay the guide. */
 export const GUIDE_START: GuideStep = { key: 'menu', target: 'menu' }
+/** The in-app chat (components/app-chat). Every member of a company has it. */
+export const GUIDE_ASSISTANT: GuideStep = { key: 'assistant', target: 'assistant' }
 export const GUIDE_END: GuideStep = { key: 'replay', target: 'profile' }
 
 export interface GuidePlan {

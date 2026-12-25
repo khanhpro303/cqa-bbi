@@ -49,6 +49,9 @@ type Question struct {
 	Text  string
 	Asker Asker
 	Limit int
+	// Exact is text that passages must hold as it is, such as a code: up to
+	// half of the answer is for them, first. Empty asks for none.
+	Exact string
 	// Viewer is set when someone else looks at what Asker would get: an admin
 	// who tries the search. They get only passages that they may read too.
 	Viewer Asker
@@ -56,9 +59,14 @@ type Question struct {
 
 // Passage is a piece of a note that answers a question.
 type Passage struct {
-	File    models.DriveKnowledgeFile
-	Heading string
-	Content string
+	File models.DriveKnowledgeFile
+	// Position is where in its note it stands, from 0.
+	Position int
+	Heading  string
+	Content  string
+	// Open says that everyone who works here may read it. Whoever keeps or
+	// shows it elsewhere must hide the others.
+	Open bool
 	// Score is the similarity the vector store gave. ByWords passages have
 	// none: they hold words of the question.
 	Score   float64
@@ -68,6 +76,8 @@ type Passage struct {
 // SearchResult is what one reader finds, best first.
 type SearchResult struct {
 	Passages []Passage
+	// Exact is how many of them, the first, hold Question.Exact.
+	Exact int
 	// Closed are the notes with a passage that the asker would get and the
 	// viewer may not read, by name: their rank would hint at what they say.
 	Closed []models.DriveKnowledgeFile
@@ -135,17 +145,30 @@ func (s *Service) search(ctx context.Context, tenantID string, q Question) (out 
 			maps.DeleteFunc(notes, func(_ string, f models.DriveKnowledgeFile) bool { return !rules.CanRead(f, viewer) })
 			proposals = slices.DeleteFunc(proposals, func(p Passage) bool { return !rules.CanRead(p.File, viewer) })
 		}
-		out.Passages = proposals[:min(len(proposals), limit)]
-		if len(out.Passages) == limit {
-			return nil
+		if q.Exact != "" {
+			exact, err := holding(tx, tenantID, notes, q.Exact, (limit+1)/2)
+			if err != nil {
+				return err
+			}
+			out.Exact = len(exact)
+			proposals = append(exact, slices.DeleteFunc(proposals, func(p Passage) bool { return slices.ContainsFunc(exact, p.same) })...)
 		}
-		words, err := byWords(tx, tenantID, notes, q.Text, limit)
-		for _, p := range words {
-			if len(out.Passages) < limit && !slices.ContainsFunc(out.Passages, p.same) {
-				out.Passages = append(out.Passages, p)
+		out.Passages = proposals[:min(len(proposals), limit)]
+		if len(out.Passages) < limit {
+			words, err := byWords(tx, tenantID, notes, q.Text, limit)
+			if err != nil {
+				return err
+			}
+			for _, p := range words {
+				if len(out.Passages) < limit && !slices.ContainsFunc(out.Passages, p.same) {
+					out.Passages = append(out.Passages, p)
+				}
 			}
 		}
-		return err
+		for i, p := range out.Passages {
+			out.Passages[i].Open = rules.openToStaff(p.File)
+		}
+		return nil
 	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	return out, err
 }
@@ -168,17 +191,22 @@ func (p Passage) same(other Passage) bool {
 	return p.File.FileID == other.File.FileID && p.Heading == other.Heading && p.Content == other.Content
 }
 
-// readableNotes returns the notes r may read now, by file ID.
-func readableNotes(tx *gorm.DB, tenantID string, r Reader) (Rules, map[string]models.DriveKnowledgeFile, error) {
+// rulesOf returns the rules of a tenant; false when no folder is connected.
+func rulesOf(tx *gorm.DB, tenantID string) (Rules, bool, error) {
 	var sources []models.DriveKnowledgeSource
 	if err := tx.Select("google_guard").Where("tenant_id = ?", tenantID).Limit(1).Find(&sources).Error; err != nil || len(sources) == 0 {
-		return Rules{}, nil, err
+		return Rules{}, false, err
 	}
 	rights, err := ListRights(tx.Statement.Context, tx, tenantID)
-	if err != nil {
+	return Rules{Tags: rights, GoogleGuard: sources[0].GoogleGuard}, err == nil, err
+}
+
+// readableNotes returns the notes r may read now, by file ID.
+func readableNotes(tx *gorm.DB, tenantID string, r Reader) (Rules, map[string]models.DriveKnowledgeFile, error) {
+	rules, connected, err := rulesOf(tx, tenantID)
+	if err != nil || !connected {
 		return Rules{}, nil, err
 	}
-	rules := Rules{Tags: rights, GoogleGuard: sources[0].GoogleGuard}
 	var files []models.DriveKnowledgeFile
 	if err := tx.Where("tenant_id = ? AND is_folder = ? AND removed_at IS NULL AND loaded_md5 <> ''", tenantID, false).Find(&files).Error; err != nil {
 		return Rules{}, nil, err
@@ -246,7 +274,7 @@ func (s *Service) proposed(tx *gorm.DB, tenantID string, notes map[string]models
 		ids = append(ids, id)
 	}
 	var chunks []models.DriveKnowledgeChunk
-	if err := tx.Select("id", "file_id", "version", "heading", "content", "embed_hash").Where("tenant_id = ? AND id IN ?", tenantID, ids).
+	if err := tx.Select("id", "file_id", "version", "position", "heading", "content", "embed_hash").Where("tenant_id = ? AND id IN ?", tenantID, ids).
 		Order("file_id, position").Find(&chunks).Error; err != nil {
 		return nil, err
 	}
@@ -256,7 +284,7 @@ func (s *Service) proposed(tx *gorm.DB, tenantID string, notes map[string]models
 		// Scores of another embedding model mean nothing for this question.
 		// The index key can't tell: renaming a note clears it too.
 		if ok && f.Version == c.Version && c.EmbedHash == digest(s.embedModel, embedInput(f.Title, passage{Heading: c.Heading, Content: c.Content})) {
-			out = append(out, Passage{File: f, Heading: c.Heading, Content: c.Content, Score: scores[c.ID]})
+			out = append(out, Passage{File: f, Position: c.Position, Heading: c.Heading, Content: c.Content, Score: scores[c.ID]})
 		}
 	}
 	slices.SortStableFunc(out, func(a, b Passage) int { return cmp.Compare(b.Score, a.Score) })
@@ -269,23 +297,36 @@ func byWords(tx *gorm.DB, tenantID string, notes map[string]models.DriveKnowledg
 	if len(words) == 0 {
 		return nil, nil
 	}
-	versions := make([]string, 0, len(notes))
-	for _, f := range notes {
-		versions = append(versions, f.Version)
-	}
 	args := make([]any, len(words))
 	for i, word := range words {
 		args[i] = "%" + word + "%"
 	}
 	matched := strings.TrimSuffix(strings.Repeat("(CONCAT_WS(' ', f.title, c.heading, c.content) LIKE ?) + ", len(words)), " + ")
+	return ranked(tx, tenantID, notes, matched, args, limit)
+}
+
+// holding returns passages of notes that hold text as it is, but for case and
+// accents: those that say it themselves before those whose note is named so.
+func holding(tx *gorm.DB, tenantID string, notes map[string]models.DriveKnowledgeFile, text string, limit int) ([]Passage, error) {
+	return ranked(tx, tenantID, notes, "(INSTR(CONCAT_WS(' ', c.heading, c.content), ?) > 0) * 2 + (INSTR(f.title, ?) > 0)", []any{text, text}, limit)
+}
+
+// ranked returns the passages of notes that matched, an SQL number with args,
+// counts above 0, the highest first.
+func ranked(tx *gorm.DB, tenantID string, notes map[string]models.DriveKnowledgeFile, matched string, args []any, limit int) ([]Passage, error) {
+	versions := make([]string, 0, len(notes))
+	for _, f := range notes {
+		versions = append(versions, f.Version)
+	}
 	var rows []struct {
-		FileID  string
-		Heading string
-		Content string
+		FileID   string
+		Position int
+		Heading  string
+		Content  string
 	}
 	// GORM logs slow and failed statements with their values, here the question.
 	quiet := tx.Session(&gorm.Session{Logger: tx.Logger.LogMode(logger.Silent)})
-	if err := quiet.Table("drive_knowledge_chunks AS c").Select("c.file_id, c.heading, c.content, "+matched+" AS matched", args...).
+	if err := quiet.Table("drive_knowledge_chunks AS c").Select("c.file_id, c.position, c.heading, c.content, "+matched+" AS matched", args...).
 		Joins("JOIN drive_knowledge_files AS f ON f.tenant_id = c.tenant_id AND f.file_id = c.file_id").
 		Where("c.tenant_id = ? AND c.version IN ?", tenantID, versions).Having("matched > 0").
 		Order("matched DESC, f.modified_at DESC, c.file_id, c.position").Limit(limit).Scan(&rows).Error; err != nil {
@@ -293,7 +334,7 @@ func byWords(tx *gorm.DB, tenantID string, notes map[string]models.DriveKnowledg
 	}
 	out := make([]Passage, len(rows))
 	for i, row := range rows {
-		out[i] = Passage{File: notes[row.FileID], Heading: row.Heading, Content: row.Content, ByWords: true}
+		out[i] = Passage{File: notes[row.FileID], Position: row.Position, Heading: row.Heading, Content: row.Content, ByWords: true}
 	}
 	return out, nil
 }

@@ -9,12 +9,14 @@ import (
 )
 
 // GivenFiles stands among a root's DataPermissions when the tree holds files
-// its giver sent. Nobody checked what they hold, so only the giver and the
-// workspace owner see such a tree (HoldsGivenFiles). It is no permission, and
-// the giver's own view (DataVisible) leaves it out.
+// its giver sent, or Google Drive notes that not all staff may read
+// (markDrive). Nobody checked what the files hold, and each note has readers of
+// its own, so only the giver and the workspace owner see such a tree
+// (HoldsGivenFiles). It is no permission, and the giver's own view
+// (DataVisible) leaves it out.
 const GivenFiles = "given_files"
 
-// HoldsGivenFiles reports whether root's tree holds files its giver sent.
+// HoldsGivenFiles reports whether root's tree holds what GivenFiles marks.
 func HoldsGivenFiles(root models.AgentTask) bool {
 	return slices.Contains(strings.Split(root.DataPermissions, ","), GivenFiles)
 }

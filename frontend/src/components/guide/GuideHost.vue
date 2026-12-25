@@ -60,7 +60,7 @@ import { useDisplay, useTheme } from 'vuetify'
 import GuideHome, { type GuideHomeChapter } from './GuideHome.vue'
 import GuideSpotlight from './GuideSpotlight.vue'
 import GuideWindow, { type GuideStop } from './GuideWindow.vue'
-import { GUIDE_END, GUIDE_START, guideAccess, planGuide, type GuideChapter, type GuideStep } from './chapters'
+import { GUIDE_ASSISTANT, GUIDE_END, GUIDE_START, guideAccess, planGuide, type GuideChapter, type GuideStep } from './chapters'
 import { useAuthStore } from '../../stores/auth'
 import { useGuideStore } from '../../stores/guide'
 import { readJsonStorage, writeJsonStorage } from '../../utils/storage'
@@ -119,6 +119,7 @@ const mainStops = computed<Stop[]>(() => [
   { key: 'start', page: '', title: t('guide_stop_start'), icon: 'mdi-menu', done: false, steps: [GUIDE_START] },
   ...plan.value.main.map(toStop),
   // Said from whatever page the tour ended on.
+  { key: 'assistant', page: '*', title: t('guide_stop_assistant'), icon: 'mdi-message-star-outline', done: false, steps: [GUIDE_ASSISTANT] },
   { key: 'end', page: '*', title: t('guide_stop_end'), icon: 'mdi-replay', done: false, steps: [GUIDE_END] },
 ])
 /** A chapter outside the main tour is shown by itself. */
@@ -211,7 +212,8 @@ onMounted(() => { if (guide.view !== 'home') guide.open() })
 <style scoped>
 .guide-pill {
   position: fixed;
-  right: 20px;
+  /* Clear of the chat, when it is open (AppChat.vue). */
+  right: calc(var(--cqa-side, 0px) + 20px);
   bottom: calc(20px + env(safe-area-inset-bottom));
   /* Above the page, below the dialogs the person opens while trying things. */
   z-index: 1900;

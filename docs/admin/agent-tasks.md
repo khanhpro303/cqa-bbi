@@ -78,6 +78,7 @@ agent này được chia việc con. Không chọn ai thì agent tự làm hết
 | `list_teammates`, `delegate_task` | Agent có danh sách giao tiếp | Chỉ giao cho agent trong danh sách và nhận được việc |
 | `read_file` | Mọi lượt việc của [trợ lý riêng](./my-assistants.md#gửi-file-cho-trợ-lý) | Chỉ đọc file của cây việc, và file của việc cũ mà `past_work` cho thấy. Ảnh và bản scan do model AI nhìn rồi chép lại, tính vào chi phí của việc. Ẩn khỏi cấu hình. Agent công ty không có, kể cả khi lưu tên tool này vào agent |
 | `past_work` | Mọi lượt việc của [trợ lý riêng](./my-assistants.md#trợ-lý-nhớ-gì) | Chỉ đọc, ẩn khỏi cấu hình. Agent công ty không có, kể cả khi lưu tên tool này vào agent |
+| `search_drive` | Tick ở [trợ lý riêng](./my-assistants.md#tìm-trong-kho-google-drive) | Chỉ đọc kho ghi chú Google Drive, theo quyền của người giao tại lúc gọi. Không hiện ở form agent công ty; lưu tên tool này vào agent công ty bị từ chối |
 | `create_file` | Tick trong nhóm "Làm việc nhóm" | CSV / Excel / md / txt, tối đa 30 file, 5 MB một file mỗi cây |
 | `find_people` | Tick trong nhóm "Làm việc nhóm" | Tên, email, vai trò của thành viên công ty |
 | `send_email` | Tick trong nhóm "Làm việc nhóm" | Chỉ tới email thành viên công ty, kèm file của cây, gửi sau khi duyệt, qua kênh email ở Cài đặt > Thông báo |

@@ -2,7 +2,7 @@
 // one Drive folder, and which access tag opens them to whom.
 export default {
   kd_tab: 'Google Drive',
-  kd_not_live: 'Bot chưa trả lời từ kho này. Bạn có thể kiểm tra file và chia quyền trước.',
+  kd_who_uses: 'Trợ lý riêng của nhân viên tìm được trong kho này khi được tick công cụ “Tìm trong kho Google Drive”, và chỉ thấy ghi chú mà chủ của nó được đọc. Chatbot chưa trả lời từ kho này.',
   kd_load_failed: 'Không tải được kho Drive.',
   kd_connect_title: 'Kết nối thư mục Google Drive',
   kd_connect_intro: 'App chỉ đọc file .md trong một thư mục bạn chọn, và không sửa gì trên Drive.',
