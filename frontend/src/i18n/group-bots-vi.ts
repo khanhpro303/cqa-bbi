@@ -5,6 +5,7 @@ export default {
   crm_bot_mode_off: 'Đang tắt trả lời trong nhóm',
   crm_bot_in_charge: 'Đang phụ trách',
   crm_bot_needs_approval: 'Chưa được duyệt cho nhóm này nên chưa chọn được.',
+  crm_bot_ask_approval: 'Hãy nhờ chủ sở hữu hoặc quản trị viên duyệt trong Kênh chat.',
   crm_bot_open_approval: 'Mở màn hình duyệt',
   crm_bot_left: 'Không còn ở trong nhóm.',
   crm_bot_unverified: 'Chưa đọc được danh sách nhóm gần đây. Kiểm tra tài khoản còn kết nối.',

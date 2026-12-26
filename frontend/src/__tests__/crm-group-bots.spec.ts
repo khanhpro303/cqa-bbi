@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import CRMGroupDirectory from '../components/crm/CRMGroupDirectory.vue'
 import GroupBotChangeDialog from '../components/crm/GroupBotChangeDialog.vue'
@@ -8,6 +9,7 @@ import GroupBotPicker from '../components/crm/GroupBotPicker.vue'
 import { onlyBot, type GroupBot } from '../components/crm/groupBots'
 import en from '../i18n/en'
 import viMessages from '../i18n/vi'
+import { useAuthStore } from '../stores/auth'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
 vi.mock('../api', () => ({ default: api }))
@@ -35,6 +37,8 @@ const bot = (id: string, more: Partial<GroupBot> = {}): GroupBot => ({
 beforeEach(() => {
   api.get.mockReset()
   api.put.mockReset()
+  setActivePinia(createPinia())
+  useAuthStore().tenantPerms = { role: 'admin', permissions: {} }
 })
 
 describe('Bot in charge of a personal Zalo group', () => {
@@ -59,6 +63,12 @@ describe('Bot in charge of a personal Zalo group', () => {
     expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({
       name: 'channel-detail', params: { tenantId: 't1', channelId: 'c' }, hash: '#personal-zalo-approvals',
     })
+
+    // The approval screen is for owners and admins only.
+    useAuthStore().tenantPerms = { role: 'member', permissions: { crm: 'rw', channels: 'rw' } }
+    await flushPromises()
+    expect(wrapper.findComponent(RouterLinkStub).exists()).toBe(false)
+    expect(wrapper.text()).toContain('nhờ chủ sở hữu hoặc quản trị viên')
 
     await wrapper.get('[data-testid="crm-bot-b"]').setValue()
     expect(wrapper.emitted('update:modelValue')).toEqual([['b']])

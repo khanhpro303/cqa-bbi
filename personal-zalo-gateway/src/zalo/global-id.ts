@@ -2,11 +2,10 @@
 // Only the global ID, which Zalo returns beside them, is the same everywhere.
 const globalID = /^[A-Za-z0-9_-]{8,128}$/;
 
-// Whether someone seen as `uid` is the owner of one of our accounts. The global
-// IDs decide when both are known. Until then only the same number counts.
-export function isAccountOwner(account: { accountExternalId: string; zaloGlobalId?: string }, uid: string, globalId = ''): boolean {
-  if (globalId && account.zaloGlobalId) return account.zaloGlobalId === globalId;
-  return account.accountExternalId !== '' && account.accountExternalId === uid;
+// Whether the person with this global ID is the owner of one of our accounts.
+// Nothing else proves it: a number means someone else in another account.
+export function isAccountOwner(account: { zaloGlobalId?: string }, globalId = ''): boolean {
+  return globalId !== '' && account.zaloGlobalId === globalId;
 }
 
 export function zaloGlobalId(record: unknown): string {

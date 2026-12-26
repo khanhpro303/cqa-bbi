@@ -280,9 +280,11 @@ export class GatewayStore {
         throw new Error(`account_not_found:${accountId}`);
       }
 
-      message.senderChannelId = message.isSelf ? undefined : Object.values(state.accounts)
-        .find((other) => other.tenantId === account.tenantId && other.channelId !== account.channelId &&
-          isAccountOwner(other, message.senderUid, message.senderGlobalId))?.channelId;
+      const owned = message.isSelf ? [] : Object.values(state.accounts)
+        .filter((other) => other.tenantId === account.tenantId && other.channelId !== account.channelId &&
+          isAccountOwner(other, message.senderGlobalId));
+      // An old record of the account can be left from a channel that is gone.
+      message.senderChannelId = (owned.find((other) => other.status === 'connected') ?? owned[0])?.channelId;
 
       const threadKey = buildThreadKey(message.threadType, message.threadId);
       const sentAt = new Date(message.timestamp || Date.now()).toISOString();

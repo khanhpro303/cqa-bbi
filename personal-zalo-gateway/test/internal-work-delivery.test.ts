@@ -382,12 +382,13 @@ test('staff notices allow only bound sibling bots alongside real staff', async (
   assert.equal(await post('notice', { internbot: '40004', foreign: '99999' }), 409);
   members.splice(1, 3, '70004');
   assert.equal(await post('receipt'), 409);
-  assert.equal(await post('receipt', { internbot: '40004' }, ['70004']), 409);
+  assert.equal(await post('receipt', { internbot: '40004' }, ['70004']), 204, 'someone linked the bot account as staff');
   members.push('20002');
   assert.equal(await post('notice', { internbot: '40004' }, ['20002', '70004']), 204);
   pool.disconnect(bot.id);
   assert.equal(await post('notice'), 409);
-  assert.equal(send.mock.callCount(), 3);
+  assert.equal(await post('notice', { internbot: '40004' }, ['20002', '70004']), 204, 'staff do not have to be connected');
+  assert.equal(send.mock.callCount(), 5);
 });
 
 test('a work post reaches a staff group that also holds our other bot, never one with a stranger', async (t) => {
@@ -447,6 +448,9 @@ test('a work post reaches a staff group that also holds our other bot, never one
   members[3] = '40004';
   globalIds['40004'] = 'GLOBALOTHER';
   assert.equal(await post(bots), 'binding_mismatch', 'a stranger with the number that our bot has for itself');
+  globalIds['40004'] = '';
+  members[3] = '40004';
+  assert.equal(await post(bots), 'binding_mismatch', 'the number alone does not prove that it is our bot');
   members.splice(0, members.length, '10001', '70004');
   assert.equal(await post(bots), 'binding_mismatch', 'the assignee left the group');
   assert.equal(send.mock.callCount(), 0);

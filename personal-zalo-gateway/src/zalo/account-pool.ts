@@ -1222,36 +1222,39 @@ export class ZaloAccountPool {
    *
    * Reads a group's member list for a message that only known people may see.
    * With it come the members that are our bots, whether each is connected here
-   * right now, and the account snapshot that was read. `known` are members
-   * that need no look, because they are expected in the group anyway.
+   * right now, and the account snapshot that was read. `expected` members need
+   * no look. `byNumber` also takes a member with a bot's own number for that
+   * bot while a global ID is missing, as staff notices always did.
    */
   private async readRosterWithBots(
     instance: ZaloInstance,
     groupId: string,
     own: { tenantId: string; channelId: string; accountExternalId: string; botChannels?: Map<string, string> },
-    known: Iterable<string> = [],
+    expected: Set<string>,
+    byNumber = false,
   ): Promise<{ roster: DeliveryRoster; bots: Map<string, boolean>; accounts?: GatewayAccountRecord[] }> {
     const bots = new Map<string, boolean>();
+    const others = (memberIds: string[]) => memberIds.filter((id) => id !== own.accountExternalId && !expected.has(id));
     let roster = await readDeliveryRoster(instance.api, groupId);
-    if (roster.status !== 'ready' || !own.botChannels?.size) return { roster, bots };
+    if (roster.status !== 'ready' || !own.botChannels?.size || !others(roster.memberIds).length) return { roster, bots };
     // Check all bindings in one snapshot. A saved connection can outlive its session.
     let accounts = await this.store.listAccounts();
     const bound = (account: GatewayAccountRecord) => account.tenantId === own.tenantId && account.channelId !== own.channelId &&
       account.accountExternalId !== '' && own.botChannels!.get(account.channelId) === account.accountExternalId;
     if (!accounts.some(bound)) return { roster, bots, accounts };
-    const expected = new Set([...known, own.accountExternalId]);
     const globalIds = instance.globalIds ??= new Map();
     if (accounts.some((account) => bound(account) && account.zaloGlobalId) &&
-        await readGlobalIds(instance.api, roster.memberIds.filter((id) => !expected.has(id)), globalIds)) {
+        await readGlobalIds(instance.api, others(roster.memberIds), globalIds)) {
       // Someone can join, or a bot disconnect, while Zalo answers.
       roster = await readDeliveryRoster(instance.api, groupId);
       if (roster.status !== 'ready') return { roster, bots };
       accounts = await this.store.listAccounts();
     }
     const siblings = accounts.filter(bound);
-    for (const id of roster.memberIds) {
-      if (expected.has(id)) continue;
-      const owned = siblings.filter((sibling) => isAccountOwner(sibling, id, globalIds.get(id)));
+    for (const id of others(roster.memberIds)) {
+      const globalId = globalIds.get(id);
+      const owned = siblings.filter((sibling) => isAccountOwner(sibling, globalId) ||
+        (byNumber && sibling.accountExternalId === id && !(globalId && sibling.zaloGlobalId)));
       if (owned.length) bots.set(id, owned.some((account) => this.isConnectedBot(account)));
     }
     return { roster, bots, accounts };
@@ -1643,7 +1646,10 @@ export class ZaloAccountPool {
         let accounts: GatewayAccountRecord[] | undefined;
         if (!direct) {
           if (input.staffMemberIds) {
-            const { roster, bots, accounts: snapshot } = await this.readRosterWithBots(instance, input.groupId, input);
+            const staff = new Set(input.staffMemberIds);
+            // A bot also present on the whitelist cannot stand in for a staff recipient.
+            for (const uid of input.botChannels?.values() ?? []) staff.delete(uid);
+            const { roster, bots, accounts: snapshot } = await this.readRosterWithBots(instance, input.groupId, input, staff, true);
             if (roster.status === 'absent') {
               outcome = 'group_absent';
               return;
@@ -1660,8 +1666,6 @@ export class ZaloAccountPool {
               return;
             }
             accounts = snapshot;
-            // A bot also present on the whitelist cannot stand in for a staff recipient.
-            const staff = new Set(input.staffMemberIds.filter((id) => !bots.has(id)));
             const unknown = memberIds.filter((id) => id !== input.accountExternalId && !staff.has(id) && !bots.get(id));
             if (unknown.length) {
               logger.warn(`[zalo:${accountId}] staff notice held back: ${unknown.length} of ${memberIds.length} accounts in group ${input.groupId} are not verified`);

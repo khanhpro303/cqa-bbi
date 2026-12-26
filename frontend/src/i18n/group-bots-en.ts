@@ -5,6 +5,7 @@ export default {
   crm_bot_mode_off: 'Group replies are off',
   crm_bot_in_charge: 'In charge',
   crm_bot_needs_approval: 'Not approved for this group yet, so it cannot be chosen.',
+  crm_bot_ask_approval: 'Ask an owner or admin to approve it in the chat channel.',
   crm_bot_open_approval: 'Open approvals',
   crm_bot_left: 'No longer in the group.',
   crm_bot_unverified: 'No recent group list from this account. Check that it is connected.',

@@ -32,7 +32,8 @@ const error = ref('')
 const saving = ref(false)
 
 // A group goes only to an account that is surely in it now.
-const choices = computed(() => props.bots.map(bot => ({ ...bot, can_serve: bot.can_serve && bot.status === 'ready' })))
+const choices = computed(() => props.bots.map(bot => bot.channel_id === props.group.channel_id ? bot :
+  { ...bot, can_serve: bot.can_serve && bot.status === 'ready' }))
 const others = computed(() => choices.value.filter(bot => bot.channel_id !== props.group.channel_id))
 const able = computed(() => others.value.some(bot => bot.channel_id === chosen.value && bot.can_serve))
 const request = computed(() => ({ channel_id: chosen.value, from_channel_id: props.group.channel_id }))

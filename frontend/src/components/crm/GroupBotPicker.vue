@@ -4,6 +4,7 @@
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ChannelLabel from '../channels/ChannelLabel.vue'
+import { useAuthStore } from '../../stores/auth'
 import { botNames, silentBots, type GroupBot } from './groupBots'
 
 const props = withDefaults(defineProps<{
@@ -18,12 +19,15 @@ const chosen = defineModel<string>({ required: true })
 
 const { t } = useI18n()
 const name = useId()
+const authStore = useAuthStore()
+const canApprove = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms?.role ?? ''))
 const bot = computed(() => props.bots.find(candidate => candidate.channel_id === chosen.value))
 const silent = computed(() => bot.value ? silentBots(props.bots, chosen.value) : [])
 
 function obstacle(candidate: GroupBot) {
   if (candidate.status === 'ready' || (candidate.channel_id === props.current && candidate.can_serve)) return ''
-  return t(`crm_bot_${candidate.status}`)
+  const reason = t(`crm_bot_${candidate.status}`)
+  return candidate.status === 'needs_approval' && !canApprove.value ? `${reason} ${t('crm_bot_ask_approval')}` : reason
 }
 </script>
 
@@ -45,7 +49,7 @@ function obstacle(candidate: GroupBot) {
           <span v-if="obstacle(candidate)" class="obstacle">{{ obstacle(candidate) }}</span>
         </span>
       </label>
-      <router-link v-if="candidate.status === 'needs_approval'" class="approve"
+      <router-link v-if="candidate.status === 'needs_approval' && canApprove" class="approve"
         :to="{ name: 'channel-detail', params: { tenantId, channelId: candidate.channel_id }, hash: '#personal-zalo-approvals' }">
         {{ t('crm_bot_open_approval') }}
       </router-link>

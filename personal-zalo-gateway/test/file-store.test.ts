@@ -250,7 +250,7 @@ test('a group message written from another account of the workspace names that a
     return (await store.setAccountRuntime(id, { status: 'connected', zaloUid: uid, zaloGlobalId: `GLOBAL${uid}` }))!;
   };
   const a = await account('tenant-1', 'channel-a', '10001');
-  await account('tenant-1', 'channel-b', '20002');
+  const b = await account('tenant-1', 'channel-b', '20002');
   await account('tenant-2', 'channel-c', '30003');
 
   // Account A sees everyone under IDs of its own.
@@ -285,5 +285,14 @@ test('a group message written from another account of the workspace names that a
   assert.equal(saved.threads['group:50005']?.globalId, 'GLOBALGROUP');
   assert.equal(Object.values(saved.chatbotTurns ?? {})[0]?.message.senderChannelId, 'channel-b');
   people['20002'] = '';
-  assert.equal(await say('20002'), 'channel-b', 'the same number, and nothing says that it is someone else');
+  assert.equal(await say('20002'), undefined, 'the same number proves nothing');
+
+  // B's account was connected under an older channel before.
+  const old = await account('tenant-1', 'channel-0', '20002');
+  await store.setAccountRuntime(old.id, { status: 'disconnected' });
+  await store.setAccountRuntime(b.id, { status: 'connected' });
+  assert.equal(await say('77002'), 'channel-b');
+  await store.setAccountRuntime(b.id, { status: 'disconnected' });
+  await store.setAccountRuntime(old.id, { status: 'connected' });
+  assert.equal(await say('77002'), 'channel-0');
 });

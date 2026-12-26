@@ -155,7 +155,7 @@ func ArchiveCRMGroup(c *gin.Context) {
 	})
 	if errors.Is(err, errKeptCRMGroupArchived) {
 		c.JSON(http.StatusConflict, gin.H{"error": "kept_group_archived",
-			"details": "Nhóm CRM bạn muốn giữ vừa được lưu trữ, nên chưa thay đổi gì. Hãy tải lại trang."})
+			"details": "Nhóm CRM bạn muốn giữ vừa được lưu trữ, nên nhóm CRM này không bị lưu trữ theo. Hãy tải lại trang."})
 		return
 	}
 	if err != nil {
