@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -56,12 +57,21 @@ type AppChatAPI struct {
 	erp native.ToolServer
 	// model is appChatModel; tests answer in its place.
 	model func(tenantID string) (native.Model, error)
+	// title is engine.NameAppChat; tests answer in its place.
+	title func(ctx context.Context, tenantID, question string) string
+	// naming holds a place for each chat being named by this server.
+	naming chan struct{}
 }
+
+// maxAppChatNamings bounds the chats named at once by this server, as the hub
+// bounds its answers: a naming can outlive the answer beside it.
+const maxAppChatNamings = 8
 
 // NewAppChatAPI returns the API; one per process, as it holds the turns.
 func NewAppChatAPI(cfg *config.Config) *AppChatAPI {
 	return &AppChatAPI{cfg: cfg, hub: &appchat.Hub{}, erp: native.MCPClient{Handler: ERPMCPHandler()},
-		model: func(tenantID string) (native.Model, error) { return appChatModel(tenantID, cfg) }}
+		model: func(tenantID string) (native.Model, error) { return appChatModel(tenantID, cfg) }, title: engine.NameAppChat,
+		naming: make(chan struct{}, maxAppChatNamings)}
 }
 
 // Register mounts the routes for every member: what the assistant may do is
@@ -251,6 +261,13 @@ func (a *AppChatAPI) ask(c *gin.Context) {
 		turn = appChatTurn{person: person, model: model, chat: chat, question: question, answer: answer}
 		return answer.ID, err
 	}, func(ctx context.Context, live *appchat.Turn) {
+		if in.ChatID == "" {
+			select {
+			case a.naming <- struct{}{}:
+				go a.name(ctx, turn)
+			default: // too many at once: this one keeps the title it has
+			}
+		}
 		a.answer(ctx, live, turn)
 		if in.ChatID == "" {
 			if err := a.store().Prune(context.WithoutCancel(ctx), person.tenantID); err != nil {
@@ -327,6 +344,33 @@ func (a *AppChatAPI) answer(ctx context.Context, live *appchat.Turn, t appChatTu
 	}
 }
 
+// name gives a new chat a short title in place of the start of its first
+// question, beside the answer: neither waits for the other, and stopping the
+// answer does not stop it. Without a name the chat keeps the title it has.
+// The page reads the title again soon after it starts a chat.
+func (a *AppChatAPI) name(ctx context.Context, t appChatTurn) {
+	defer func() {
+		defer func() { <-a.naming }()
+		if fault := recover(); fault != nil {
+			log.Printf("[app-chat] naming chat %s panicked: %v\n%s", t.chat.ID, fault, debug.Stack())
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer cancel()
+	title := a.title(engine.WithAIUsageScope(ctx, a.usage(ctx, t.person)), t.person.tenantID, t.question.Text)
+	if title == "" {
+		return
+	}
+	if _, err := a.store().Name(ctx, appChatOwner(t.person), t.chat.ID, t.chat.Title, title); err != nil {
+		log.Printf("[app-chat] name chat %s: %v", t.chat.ID, err)
+	}
+}
+
+// usage bills the model calls of the member's chat to them.
+func (a *AppChatAPI) usage(ctx context.Context, person workspacePerson) engine.AIUsageScope {
+	return engine.AIUsageScope{Source: "job", SenderExternalID: person.userID, SenderName: a.personName(ctx, person), AgentType: agents.TierPrivate, AgentKey: agents.AppChatAgentKey}
+}
+
 // grant is what the member may use in a turn, and that grant signed.
 func (a *AppChatAPI) grant(ctx context.Context, person workspacePerson, turnID string) (scope engine.GroupPermissionContext, auth native.Auth, err error) {
 	if scope, err = engine.ResolvePrivateERPPermissions(ctx, person.tenantID); err != nil {
@@ -370,7 +414,7 @@ func (a *AppChatAPI) run(ctx context.Context, t appChatTurn, tools *appChatTools
 		input += "\n\n" + done
 	}
 	runtime := &native.Runtime{Tools: tools, Models: func(context.Context, string, string, string) (native.Model, error) { return t.model, nil }}
-	usage := engine.AIUsageScope{Source: "job", SenderExternalID: person.userID, SenderName: a.name(ctx, person), AgentType: agents.TierPrivate, AgentKey: agents.AppChatAgentKey}
+	usage := a.usage(ctx, person)
 	deadline, _ := ctx.Deadline()
 	// The chat is the member's own: no session of it on the "Phiên agent"
 	// page, which managers read.
@@ -387,14 +431,14 @@ func (a *AppChatAPI) run(ctx context.Context, t appChatTurn, tools *appChatTools
 	return result, err
 }
 
-func (a *AppChatAPI) name(ctx context.Context, person workspacePerson) string {
+func (a *AppChatAPI) personName(ctx context.Context, person workspacePerson) string {
 	return loadAgentTaskUserNames(ctx, []string{person.userID})[person.userID]
 }
 
 // context is what the turn reads besides its rules: who asks, the shared
 // guides of the tools it has, and what the assistant remembers.
 func (a *AppChatAPI) context(ctx context.Context, t appChatTurn, scope *engine.GroupPermissionContext) []string {
-	name := a.name(ctx, t.person)
+	name := a.personName(ctx, t.person)
 	role := map[string]string{"owner": "chủ tài khoản", "admin": "quản trị viên"}[t.person.role]
 	parts := []string{fmt.Sprintf("NGƯỜI ĐANG CHAT\n- %s, %s của công ty trong ứng dụng.", engine.UntrustedText(name), cmp.Or(role, "thành viên")),
 		engine.AppendInternalWorkGuide("", t.person.tenantID, name, time.Now())}

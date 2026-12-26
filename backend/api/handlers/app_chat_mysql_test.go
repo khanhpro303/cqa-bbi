@@ -73,6 +73,7 @@ func newAppChatFixture(t *testing.T) *appChatFixture {
 			return f.model(ctx, req)
 		})}, nil
 	}
+	f.api.title = func(context.Context, string, string) string { return "" }
 	t.Cleanup(func() {
 		for _, m := range append(appchat.Tables(), &models.OrderAction{}, &models.ZaloWhitelist{}, &models.AgentMemory{}, &models.AgentSession{}) {
 			db.DB.Where("tenant_id = ?", f.tenant).Delete(m)
@@ -1011,5 +1012,92 @@ func TestAppChatAnswersTheQuestionShownMySQL(t *testing.T) {
 	}
 	if out := lan.must(http.MethodPost, prepare("Gửi cho ai?"), nil, http.StatusOK)["action"].(map[string]any); out["status"] != "done" || answered() != 1 {
 		t.Errorf("answered = %v, %d answers", out, answered())
+	}
+}
+
+// A new chat gets a short name while its first question is answered; a later
+// question, a failed naming and a title the member chose leave it alone.
+func TestAppChatNamesANewChatMySQL(t *testing.T) {
+	f := newAppChatFixture(t)
+	lan := f.member(t, "Lan", "member", `{}`)
+	title := func(chat string) string {
+		return lan.must(http.MethodGet, "/chats/"+chat, nil, http.StatusOK)["chat"].(map[string]any)["title"].(string)
+	}
+	var asked []string
+	named := make(chan struct{})
+	f.api.title = func(ctx context.Context, tenantID, question string) string {
+		scope, _ := engine.AIUsageScopeFrom(ctx)
+		asked = append(asked, strings.Join([]string{question, scope.SenderName, scope.Source}, "|"))
+		if tenantID != f.tenant || scope.SenderExternalID != lan.id {
+			t.Errorf("billed to %q of %q", scope.SenderExternalID, tenantID)
+		}
+		return "Việc chờ xử lý"
+	}
+	f.model = func(ctx context.Context, _ ai.ToolChatRequest) (ai.ToolChatResponse, error) {
+		select { // the answer takes longer than the name
+		case <-named:
+		case <-ctx.Done():
+		}
+		return appChatSays("Có 2 việc."), nil
+	}
+	const question = "Chào em, cho chị hỏi còn việc nào chờ xử lý không?"
+	out := lan.must(http.MethodPost, "/messages", gin.H{"text": question, "page": "Việc nội bộ"}, http.StatusAccepted)
+	chat := out["chat"].(map[string]any)
+	id := chat["id"].(string)
+	if chat["title"] != question {
+		t.Errorf("before it is named: %v", chat["title"])
+	}
+	for deadline := time.Now().Add(10 * time.Second); title(id) != "Việc chờ xử lý"; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("title = %q", title(id))
+		}
+	}
+	close(named)
+	lan.follow(out["answer"].(map[string]any)["id"].(string))
+	lan.ask(gin.H{"chat_id": id, "text": "Còn gì nữa?"}, f.model)
+	if len(asked) != 1 || asked[0] != question+"|Lan|job" {
+		t.Errorf("asked for a name: %q", asked)
+	}
+
+	// The member renames it while the model thinks.
+	settled := func() {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); len(f.api.naming) > 0; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the naming did not end")
+			}
+		}
+	}
+	settled()
+	thinking, renamed := make(chan struct{}), make(chan struct{})
+	f.api.title = func(context.Context, string, string) string {
+		close(thinking)
+		<-renamed
+		return "Tên của AI"
+	}
+	other, _, _ := lan.ask(gin.H{"text": "Doanh thu?"}, f.model)
+	<-thinking
+	lan.must(http.MethodPatch, "/chats/"+other, gin.H{"title": "Của Lan"}, http.StatusNoContent)
+	close(renamed)
+	settled()
+	if got := title(other); got != "Của Lan" {
+		t.Errorf("the member's title became %q", got)
+	}
+
+	f.api.title = func(context.Context, string, string) string { panic("model") }
+	last, answer, _ := lan.ask(gin.H{"text": "Tồn kho?"}, f.model)
+	settled()
+	if answer["status"] != "done" || title(last) != "Tồn kho?" {
+		t.Errorf("without a name: %v, %q", answer, title(last))
+	}
+
+	// No place left: the chat is answered all the same, and not named.
+	f.api.title = func(context.Context, string, string) string { return "Không được gọi" }
+	for range cap(f.api.naming) {
+		f.api.naming <- struct{}{}
+	}
+	full, answer, _ := lan.ask(gin.H{"text": "Công nợ?"}, f.model)
+	if answer["status"] != "done" || title(full) != "Công nợ?" {
+		t.Errorf("with every place taken: %v, %q", answer, title(full))
 	}
 }

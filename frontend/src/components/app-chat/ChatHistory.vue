@@ -32,7 +32,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAfterTyping } from '../../composables/useAfterTyping'
 import { useAppChatStore } from '../../stores/appChat'
@@ -73,6 +73,11 @@ async function load(next = false) {
 }
 void load()
 useAfterTyping([query], () => { void load() })
+
+/** The chat on screen may get its name while the list is open. */
+watch(() => chat.chat, now => {
+  if (now?.title) chats.value = chats.value.map(c => (c.id === now.id ? { ...c, title: now.title } : c))
+})
 
 const groups = computed(() => {
   const today = new Date().setHours(0, 0, 0, 0), week = today - 6 * 86_400_000

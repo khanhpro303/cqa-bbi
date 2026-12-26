@@ -200,8 +200,20 @@ func TestChatsMySQL(t *testing.T) {
 	if chats, _, _ := s.Chats(ctx, minh, "", time.Time{}); len(chats) != 0 {
 		t.Error("a colleague's list shows them")
 	}
+	// The model names it, once, and for its owner only.
+	if ok, err := s.Name(ctx, minh, chat.ID, chat.Title, "Của Minh"); ok || err != nil {
+		t.Errorf("a colleague names it: %t, %v", ok, err)
+	}
+	if ok, err := s.Name(ctx, lan, chat.ID, chat.Title, " Tồn kho  nón "); !ok || err != nil {
+		t.Errorf("name = %t, %v", ok, err)
+	}
 	if err := s.Rename(ctx, lan, chat.ID, "  Kho  nón "); err != nil {
 		t.Fatal(err)
+	}
+	for _, was := range []string{"Tồn kho nón", "kho non"} { // the second is the same title to the collation
+		if ok, err := s.Name(ctx, lan, chat.ID, was, "Tên của AI"); ok || err != nil {
+			t.Errorf("the member's title was replaced for %q: %t, %v", was, ok, err)
+		}
 	}
 	if err := s.Rename(ctx, lan, chat.ID, " "); !errors.Is(err, ErrInvalid) {
 		t.Errorf("an empty title: %v", err)

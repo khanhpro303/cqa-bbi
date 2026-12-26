@@ -313,6 +313,7 @@ export const useAppChatStore = defineStore('appChat', () => {
         const undone = ['pending', 'dismissed', 'expired']
         actions.value = actions.value.flatMap(a => (kept.some(m => m.id === a.message_id) ? [a] : undone.includes(a.status) ? [] : [{ ...a, message_id: data.answer.id }]))
         remember({ chat: id })
+        if (!chatId) void awaitName(data.chat)
       }
       void follow(id, data.answer.id)
       // The person came back to it while the message was on its way.
@@ -398,6 +399,20 @@ export const useAppChatStore = defineStore('appChat', () => {
       steps[index] = step
       return { ...m, steps }
     })
+  }
+  /** A new chat gets its name a moment after its first message, before or after the answer. Until then the server is asked, for as long as naming can take. */
+  async function awaitName({ id, title: was }: Chat) {
+    const unnamed = () => chat.value?.id === id && chat.value.title === was
+    const now = visit
+    for (const pause of [2000, 3000, 5000, 11_000]) {
+      await wait(pause)
+      if (now !== visit) return
+      // Another chat is on screen, or this one is loading again: the person may come back to it.
+      if (chat.value?.id !== id || !chat.value.title) continue
+      if (!unnamed()) return
+      const named = await api.get<{ chat?: Chat }>(`${base.value}/chats/${encodeURIComponent(id)}`).then(({ data }) => data.chat?.title, () => '')
+      if (named && unnamed()) chat.value = { ...chat.value!, title: named }
+    }
   }
   function setAction(action: ChatAction) {
     const known = actions.value.some(a => a.id === action.id)

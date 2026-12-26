@@ -77,6 +77,48 @@ describe('asking', () => {
     expect(chat.pulse?.mood).toBe('happy')
   })
 
+  it('shows the name a new chat gets, also after the answer, and keeps one the person chose', async () => {
+    vi.useFakeTimers()
+    try {
+      const chat = enter()
+      answers()
+      const saved = (title: string) => mocks.api.get.mockResolvedValue({ data: { chat: { ...chatOf('k1'), title } } })
+      const reads = () => mocks.api.get.mock.calls.filter(([path]) => path.endsWith('/chats/k1')).length
+      await chat.send('Chào em, còn hàng không?')
+      const was = chat.chat!.title
+      streams[0]!.emit('end', message(chat.messages[1]!.id, 'assistant'))
+      saved(was)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(chat.chat!.title).toBe(was)
+      saved('Tồn kho')
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(chat.chat!.title).toBe('Tồn kho')
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(reads()).toBe(2)
+
+      // Away when it was named, and back before that: the name still comes.
+      chat.newChat()
+      saved(was)
+      await chat.send('Doanh thu?')
+      streams.at(-1)!.emit('end', message(chat.messages[1]!.id, 'assistant'))
+      chat.newChat()
+      await vi.advanceTimersByTimeAsync(2500)
+      await chat.openChat('k1')
+      expect(chat.chat!.title).toBe(was)
+      saved('Doanh thu')
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(chat.chat!.title).toBe('Doanh thu')
+      const before = reads()
+
+      chat.newChat()
+      await chat.send('Doanh thu?')
+      await chat.rename('k1', 'Của tôi')
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(chat.chat!.title).toBe('Của tôi')
+      expect(reads()).toBe(before)
+    } finally { vi.useRealTimers() }
+  })
+
   it('gives the text back when it was not sent', async () => {
     const chat = enter()
     mocks.api.post.mockRejectedValue(refused('too_many_turns', 429))

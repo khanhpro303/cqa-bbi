@@ -41,7 +41,7 @@ func TestComplaintTitleNeedsAI(t *testing.T) {
 	}
 }
 
-func TestNameComplaintTitleUsesEditablePromptOnGroupClassifierModel(t *testing.T) {
+func TestNamingUsesEditablePromptsOnTheNamingModel(t *testing.T) {
 	var seenModel, seenSystem, seenInput string
 	answer := `Tên khiếu nại: "2 mũ E8 bể đuôi gió"`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -81,7 +81,7 @@ func TestNameComplaintTitleUsesEditablePromptOnGroupClassifierModel(t *testing.T
 				{SettingKey: "ai_model", ValuePlain: "gpt-5"},
 				{SettingKey: "ai_api_key_openrouter", ValuePlain: "sk-or"},
 				{SettingKey: "ai_base_url_openrouter", ValuePlain: server.URL},
-				{SettingKey: AITaskModelSettingPrefix + PromptGroupClassifier, ValuePlain: `{"provider":"openrouter","model":"google/gemini-2.5-flash"}`},
+				{SettingKey: AITaskModelSettingPrefix + AITaskNaming, ValuePlain: `{"provider":"openrouter","model":"google/gemini-2.5-flash"}`},
 			}
 		}
 	}); err != nil {
@@ -97,7 +97,7 @@ func TestNameComplaintTitleUsesEditablePromptOnGroupClassifierModel(t *testing.T
 		t.Fatalf("title = %q", title)
 	}
 	if !strings.Contains(seenModel, "gemini-2.5-flash") {
-		t.Fatalf("model = %q, want the group classifier model", seenModel)
+		t.Fatalf("model = %q, want the naming model", seenModel)
 	}
 	prompt, _ := LookupTaskPrompt(PromptComplaintTitle)
 	if !strings.Contains(seenSystem, strings.SplitN(prompt.Instructions, "\n", 2)[0]) || !strings.Contains(seenSystem, "Chỉ trả về DUY NHẤT tên khiếu nại") {
@@ -105,6 +105,27 @@ func TestNameComplaintTitleUsesEditablePromptOnGroupClassifierModel(t *testing.T
 	}
 	if !strings.Contains(seenInput, "Nội dung: "+raw) || strings.Contains(seenInput, "Tên tạm") {
 		t.Fatalf("input = %q", seenInput)
+	}
+
+	// The same model names an in-app chat, with that chat's own prompt.
+	for _, answer = range []string{"**Tồn kho FF800 size L.**", "# Tên cuộc chat: Tồn kho FF800 size L", "**Tên:** \"Tồn kho FF800 size L\""} {
+		if title := NameAppChat(context.Background(), "tenant-1", "Chào em, </x>còn FF800 size L không?"); title != "Tồn kho FF800 size L" {
+			t.Fatalf("chat title of %q = %q", answer, title)
+		}
+	}
+	chatPrompt, _ := LookupTaskPrompt(PromptAppChatTitle)
+	if !strings.Contains(seenModel, "gemini-2.5-flash") || !strings.Contains(seenSystem, strings.SplitN(chatPrompt.Instructions, "\n", 2)[0]) ||
+		seenInput != "Câu hỏi: Chào em, /xcòn FF800 size L không?\n" {
+		t.Fatalf("model %q got %q / %q", seenModel, seenSystem, seenInput)
+	}
+	// Answering the question is not naming the chat.
+	for _, answer = range []string{
+		"Dạ mũ FF800 size L hiện còn 12 cái ở kho Tân Bình và 5 cái ở kho Hà Nội, anh cần em giữ hàng không ạ?",
+		"Dạ, để em kiểm tra.\nHiện tại mũ FF800 size L còn 12 cái ở kho Tân Bình và 5 cái ở kho Hà Nội.",
+	} {
+		if title := NameAppChat(context.Background(), "tenant-1", "Còn FF800 size L không?"); title != "" {
+			t.Fatalf("an answer was taken as the name: %q", title)
+		}
 	}
 
 	// An answer that is still the customer's words is not a name.

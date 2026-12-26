@@ -697,7 +697,7 @@ func runInternalWorkTitleSummarizer(ctx context.Context, turn InternalWorkTurn) 
 }
 
 func runInternalWorkCopySummarizer(ctx context.Context, turn InternalWorkTurn, includeDetail bool) internalWorkCopySummary {
-	provider, err := ResolveTaskClient(turn.TenantID, PromptGroupClassifier)
+	provider, err := ResolveTaskClient(turn.TenantID, AITaskNaming)
 	if err != nil || provider.Client == nil {
 		return internalWorkCopySummary{}
 	}
