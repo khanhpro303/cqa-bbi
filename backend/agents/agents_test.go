@@ -330,7 +330,7 @@ func TestToolsThatServeTasks(t *testing.T) {
 		}
 	}
 	want := []string{"search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line", "lookup_incoming_stock",
-		"find_customer", ToolLookupOrder, ToolLookupDelivery, ToolLookupShipment, ToolLookupCustomerDebt, "search_knowledge", ToolSearchDrive, ToolReadAgentPlaybook,
+		"find_customer", ToolLookupOrder, ToolLookupDelivery, ToolLookupShipment, ToolLookupCustomerDebt, "search_knowledge", ToolSearchDrive, ToolSearchWeb, ToolReadAgentPlaybook,
 		ToolProposeOrder, ToolProposeComplaint, ToolProposeCustomerMessage}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("tools serving tasks = %v, want %v", got, want)

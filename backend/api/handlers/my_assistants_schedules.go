@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/knowledge"
 )
 
 // A person has their assistants do work at set times. A due time gives a task
@@ -156,6 +157,10 @@ func giveScheduled(ctx context.Context, store agenttask.Store, person workspaceP
 	}
 	expected := strings.TrimSpace(sch.Expected + "\n\n" +
 		engine.FillMessageTemplate(engine.TaskPromptText(sch.TenantID, engine.PromptMyAssistantScheduled), map[string]string{"gio_hen": at}, nil))
+	// The person's own links stay theirs for as long as the schedule runs. The
+	// chatbot may have written the others.
+	work := sch.Goal + "\n" + sch.Expected
+	agents.NoteOwnLinks(ctx, sch.TenantID, sch.UserID, work, work)
 	_, err := giveAgentTask(ctx, person, agentTaskInput{AgentID: sch.AgentID, Title: sch.Title, Goal: sch.Goal, Expected: expected, BudgetUSD: sch.BudgetUSD, once: id})
 	if err != nil && !errors.Is(err, agenttask.ErrGiven) {
 		// Nothing to report, unless the work was made after all. Left over, the
@@ -344,11 +349,21 @@ func (a personalAssistantsAPI) saveSchedule(c *gin.Context) {
 	if create {
 		in.ID = uuid.NewString()
 	}
-	saved, err := setSchedule(c.Request.Context(), requestPerson(c), in, create)
+	person, shown := requestPerson(c), ""
+	if !create {
+		var old models.AssistantSchedule // the form opened with its words
+		if err := db.DB.WithContext(c.Request.Context()).Where("tenant_id = ? AND user_id = ? AND id = ?", person.tenantID, person.userID, in.ID).Limit(1).Find(&old).Error; err != nil {
+			scheduleError(c, "read a schedule", err)
+			return
+		}
+		shown = old.Goal + "\n" + old.Expected
+	}
+	saved, err := setSchedule(c.Request.Context(), person, in, create)
 	if err != nil {
 		scheduleError(c, "save a schedule", err)
 		return
 	}
+	agents.NoteOwnLinks(c.Request.Context(), person.tenantID, person.userID, in.Goal+"\n"+in.Expected, shown)
 	c.JSON(http.StatusOK, saved)
 }
 
@@ -503,6 +518,14 @@ func (a assistantChat) schedule(ctx context.Context, args map[string]json.RawMes
 	}
 	if notice != "" {
 		out["notice"] = notice
+	}
+	if at := slices.IndexFunc(list, func(p personalAssistant) bool { return p.ID == saved.AssistantID }); at >= 0 && slices.Contains(list[at].Tools, agents.ToolSearchWeb) {
+		for _, link := range knowledge.LinksIn(saved.Goal + "\n" + saved.Expected) {
+			if own, err := agents.IsOwnLink(ctx, a.person.tenantID, a.person.userID, link); err == nil && !own {
+				out["link_notice"] = "Trợ lý không mở được " + link + ", vì chưa thấy người dùng gửi link này: nhờ họ nhắn lại đúng link, hoặc bỏ nó khỏi lịch."
+				break
+			}
+		}
 	}
 	return out, nil
 }

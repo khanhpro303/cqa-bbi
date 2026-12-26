@@ -103,6 +103,8 @@ export interface TaskDraft {
   goal: string
   expected: string
   budget_usd: number | ''
+  // The task whose words fill() put in the form.
+  again_of: string
   // They go along where the agents are the person's own assistants.
   files: File[]
   // On its way to the server.
@@ -110,7 +112,7 @@ export interface TaskDraft {
 }
 
 export function emptyDraft(): TaskDraft {
-  return { agent_id: '', title: '', goal: '', expected: '', budget_usd: '', files: [], sending: false }
+  return { agent_id: '', title: '', goal: '', expected: '', budget_usd: '', again_of: '', files: [], sending: false }
 }
 
 export interface TaskLimits {

@@ -57,7 +57,7 @@ func TestKnowledgeFirecrawlSettingsMySQL(t *testing.T) {
 		t.Helper()
 		var got map[string]bool
 		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil ||
-			len(got) != 2 || got["has_key"] != configured || got["enabled"] != configured {
+			len(got) != 3 || got["assistants"] || got["has_key"] != configured || got["enabled"] != configured {
 			t.Fatalf("settings: %d %s", rec.Code, rec.Body)
 		}
 	}

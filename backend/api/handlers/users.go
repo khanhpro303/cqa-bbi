@@ -528,6 +528,7 @@ func RemoveUserFromTenant(c *gin.Context) {
 		return
 	}
 	stopPersonalWork(c.Request.Context(), tenantID, userID, currentUserID, func(models.AgentTask) bool { return true })
+	agents.ForgetOwnLinks(c.Request.Context(), tenantID, userID)
 	realtime.Publish(c.Request.Context(), tenantID, realtime.EventZaloWhitelistUpdated)
 
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "user.removed", "user", userID,

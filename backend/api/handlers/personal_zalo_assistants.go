@@ -31,6 +31,9 @@ func personalZaloAssistants(ctx context.Context, req personalZaloChatbotRequest,
 	if err != nil {
 		log.Printf("[my-assistants] channel %s: read the sender's rights: %v", req.ChannelID, err)
 	}
+	if grant != nil && grant.ChatID != "" {
+		agents.NoteOwnLinks(ctx, req.TenantID, userID, req.Text)
+	}
 	return grant
 }
 

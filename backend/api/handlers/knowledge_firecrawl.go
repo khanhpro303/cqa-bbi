@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -48,7 +49,12 @@ func GetKnowledgeFirecrawl(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"has_key": hasKey, "enabled": key != ""})
+	assistants, err := assistantsUseWeb(c.Request.Context(), middleware.GetTenantID(c))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"has_key": hasKey, "enabled": key != "", "assistants": assistants && key != ""})
 }
 
 func SaveKnowledgeFirecrawl(c *gin.Context) {
@@ -57,6 +63,9 @@ func SaveKnowledgeFirecrawl(c *gin.Context) {
 	var req struct {
 		APIKey   string `json:"api_key"`
 		ClearKey bool   `json:"clear_key"`
+		// Assistants lets personal assistants search the web with the key;
+		// sent alone.
+		Assistants *bool `json:"assistants"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<10)
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -68,8 +77,22 @@ func SaveKnowledgeFirecrawl(c *gin.Context) {
 	var saveErr error
 	switch {
 	case req.ClearKey:
-		saveErr = db.DB.WithContext(ctx).Where("tenant_id = ? AND setting_key = ?", tenantID, firecrawlKeySetting).
+		saveErr = db.DB.WithContext(ctx).Where("tenant_id = ? AND setting_key IN ?", tenantID, []string{firecrawlKeySetting, firecrawlAssistantsSetting}).
 			Delete(&models.AppSetting{}).Error
+	case req.Assistants != nil:
+		if *req.Assistants {
+			if saved, _, err := loadFirecrawlKey(ctx, tenantID); err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
+				return
+			} else if saved == "" {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "firecrawl_not_configured"})
+				return
+			}
+		}
+		saveErr = db.DB.WithContext(ctx).Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
+			DoUpdates: clause.AssignmentColumns([]string{"value_plain", "updated_at"}),
+		}).Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenantID, SettingKey: firecrawlAssistantsSetting, ValuePlain: strconv.FormatBool(*req.Assistants)}).Error
 	case key == "" || isMaskedSecret(key):
 		GetKnowledgeFirecrawl(c)
 		return
