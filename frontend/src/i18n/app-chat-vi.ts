@@ -86,7 +86,7 @@ export default {
   apc_err_action_closed: 'Thẻ này đã đóng.',
   apc_err_try_again: 'Chưa làm được. Hãy bấm lại.',
   apc_err_timeout: 'Câu này mất quá nhiều thời gian. Hãy hỏi gọn hơn hoặc thử lại.',
-  apc_err_ai_refused: 'AI từ chối trả lời câu này.',
+  apc_err_ai_refused: 'Dịch vụ AI không xử lý được yêu cầu. Nhờ quản trị viên kiểm tra model và cấu hình kết nối.',
   apc_err_ai_failed: 'AI đang gặp lỗi. Hãy thử lại sau ít phút.',
   apc_err_empty_answer: 'AI không trả lời gì. Hãy thử lại.',
   apc_err_interrupted: 'Câu trả lời bị ngắt vì hệ thống vừa khởi động lại. Hãy hỏi lại.',
