@@ -713,18 +713,16 @@ func ERPQuery(c *gin.Context) {
 						if sku == "" {
 							continue
 						}
-						var group, brand string
-						if skuName == "" {
-							group, brand = getProductGroupAndBrandFromAstra(c.Request.Context(), tenantID, sku)
-						} else {
-							// Use the same SKU identity for both the name match and warehouse permissions.
-							products, err := getProductByMaFromCache(c.Request.Context(), tenantID, sku)
-							if err != nil || len(products) == 0 {
-								continue
-							}
-							group = getMapString(products[0], "LIST_TEN_NHOM_VTHH", "list_ten_nhom_vthh")
-							brand = getMapString(products[0], "NHAN_HIEU_NAME", "nhan_hieu_name")
+						// The catalog row the variant came from decides its warehouse
+						// permission. A lookup by name or model per SKU can miss and
+						// silently drop the stock of some sizes.
+						products, err := getProductByMaFromCache(c.Request.Context(), tenantID, sku)
+						if err != nil || len(products) == 0 {
+							log.Printf("[erp_query] variant stock skipped tenant=%s sku=%s: catalog row not read (error=%v)", tenantID, sku, err)
+							continue
 						}
+						group := getMapString(products[0], "LIST_TEN_NHOM_VTHH", "list_ten_nhom_vthh")
+						brand := getMapString(products[0], "NHAN_HIEU_NAME", "nhan_hieu_name")
 						if engine.WarehouseProductAllowed(group, brand, inventoryGroups, inventoryBrands, allInventoryBrands) {
 							eligible = append(eligible, row)
 						}
@@ -1063,7 +1061,14 @@ func buildVariantResponse(ctx context.Context, tenantID, parentCode, color, size
 	//     The hybrid index ("FF901 — Gloss White — L") handles both.
 	if skuName == "" && len(slim) == 0 && hasVariantAttribute(color, size, brand) {
 		if hybridRows := hybridMatchVariant(ctx, tenantID, parentCode, effectiveParent, color, size, brand); len(hybridRows) > 0 {
-			hybridSlim := slimVariantsForLLM(rowsOfWebLine(withoutDKCopies(filterProductsByBrands(filterProductsByGroups(hybridRows, productGroups), allowedBrands, allBrands)), lineWebName))
+			visible := func(rows []map[string]interface{}) []map[string]interface{} {
+				return rowsOfWebLine(withoutDKCopies(filterProductsByBrands(filterProductsByGroups(rows, productGroups), allowedBrands, allBrands)), lineWebName)
+			}
+			hybridRows = visible(hybridRows)
+			if len(hybridRows) > 0 && strings.TrimSpace(color) != "" && strings.TrimSpace(size) == "" {
+				hybridRows = visible(everySizeOf(ctx, tenantID, hybridRows, limit))
+			}
+			hybridSlim := slimVariantsForLLM(hybridRows)
 			if len(hybridSlim) > 0 {
 				slim = hybridSlim
 				response["data"] = hybridSlim
@@ -1099,6 +1104,11 @@ func buildVariantResponse(ctx context.Context, tenantID, parentCode, color, size
 			)
 			if matchErr != nil {
 				log.Printf("[erp_query] bilingual attribute match failed: %v", matchErr)
+			}
+			// A size the asker left open is not a filter, even when the model
+			// fills one in: it would hide the other sizes of the colour.
+			if strings.TrimSpace(size) == "" {
+				matchedSize = ""
 			}
 
 			// Only retry if the LLM moved at least one filter to a value
