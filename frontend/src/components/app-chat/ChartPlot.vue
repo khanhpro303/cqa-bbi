@@ -1,6 +1,7 @@
 <!-- A chart of an answer, drawn by chart.js. It comes in its own chunk. -->
 <template>
-  <Chart :key="chart.type" class="chart-plot" :type="plot.type" :data="plot.data" :options="plot.options" :plugins="plot.plugins" role="img" :aria-label="label" />
+  <!-- vue-chartjs takes plugins once: the numbers on the bars need a new chart for another theme or language. -->
+  <Chart :key="`${chart.type} ${dark} ${locale}`" class="chart-plot" :type="plot.type" :data="plot.data" :options="plot.options" :plugins="plot.plugins" role="img" :aria-label="label" />
 </template>
 
 <script setup lang="ts">

@@ -3,6 +3,7 @@ package appchat
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -179,6 +180,27 @@ func TestChartsGoWithTheAnswerMySQL(t *testing.T) {
 	rows := func() *gorm.DB { return lan.scope(db.DB.Model(&models.AppChatMessage{})) }
 	if err := errors.Join(rows().Count(&left).Error, rows().Where("charts IS NOT NULL").Count(&drawn).Error); err != nil || left != 2 || drawn != 0 {
 		t.Errorf("after the delete %d rows are left, %d with charts, %v", left, drawn, err)
+	}
+}
+
+// MySQL sorts the messages of a chat with their charts in a small buffer.
+func TestLongChatOfLargeChartsIsReadMySQL(t *testing.T) {
+	s, lan, _ := testStore(t)
+	charts := slices.Repeat([]Chart{largestChart()}, MaxCharts)
+	id := ""
+	for range 25 {
+		chat, _, answer := s.mustAsk(t, lan, Question{ChatID: id, Text: "Vẽ biểu đồ"})
+		if ok, err := s.Finish(t.Context(), lan, answer.ID, Done, "Đây.", "", nil, charts); err != nil || !ok {
+			t.Fatalf("finish = %t, %v", ok, err)
+		}
+		id = chat.ID
+	}
+	_, messages, _, err := s.Chat(t.Context(), lan, id)
+	if err != nil || len(messages) != 50 || len(messages[49].Charts) < 100<<10 {
+		t.Errorf("read %d messages, %v", len(messages), err)
+	}
+	if history, _, err := s.History(t.Context(), lan, id, time.Now().Add(time.Hour)); err != nil || len(history) == 0 {
+		t.Errorf("history of %d messages, %v", len(history), err)
 	}
 }
 

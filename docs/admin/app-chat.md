@@ -22,7 +22,7 @@
 Bảo trợ lý “vẽ biểu đồ…” thì biểu đồ hiện ngay dưới câu trả lời. Năng lực này có sẵn cho mọi người dùng được chat, không phải bật.
 
 - **Các loại**: cột, thanh ngang (cả xếp chồng và theo 100%), đường, miền, cột kèm đường, tròn, vành khuyên, cực, mạng nhện, phân tán, bong bóng, phễu, thác nước, bản đồ nhiệt. Bạn nói loại mình muốn, hoặc để trợ lý chọn. Muốn đổi loại thì nhắn tiếp, ví dụ “đổi sang biểu đồ đường”.
-- Đưa chuột (hoặc chạm) vào hình để xem số. Hai nút ở góc biểu đồ: **Xem bảng số** và **Tải ảnh biểu đồ**.
+- Đưa chuột (hoặc chạm) vào hình để xem số; bản đồ nhiệt có nhiều cột trên điện thoại thì xem số trong bảng. Hai nút ở góc biểu đồ: **Xem bảng số** và **Tải ảnh biểu đồ**.
 - Biểu đồ tròn có hơn 8 phần thì các phần nhỏ được gộp thành **Khác**; bảng số vẫn ghi đủ từng phần.
 - Mỗi câu trả lời tối đa 4 biểu đồ. Biểu đồ được lưu cùng câu trả lời và bị xóa cùng cuộc trò chuyện.
 - Số trên biểu đồ là số trợ lý đã tra được hoặc bạn đưa. Trợ lý chép số từ kết quả tra cứu, nên với số quan trọng hãy đối chiếu lại với trang gốc.

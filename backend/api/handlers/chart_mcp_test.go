@@ -10,10 +10,13 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/appchat"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
@@ -127,5 +130,27 @@ func TestAppChatDrawsChartsMySQL(t *testing.T) {
 	})
 	if history := fmt.Sprint(f.seen[0].Messages); !strings.Contains(history, `"values":[21,17]`) || strings.Contains(history, "chưa trả lời xong") {
 		t.Errorf("history = %s", history)
+	}
+}
+
+// A number or a name on a chart is not a lookup of that customer: it brings
+// none of the memories that a lookup would.
+func TestChartBringsNoCustomerMemoryMySQL(t *testing.T) {
+	f := newAppChatFixture(t)
+	owner := f.member(t, "Lan", "owner", `{}`)
+	if err := db.DB.Create(&models.AgentMemory{ID: uuid.NewString(), TenantID: f.tenant, Scope: models.AgentMemoryCompany, Status: models.AgentMemoryActive,
+		Content: "S084 không nhận nhắc nợ", CustomerCodes: []string{"S084"}, Topics: []string{}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	p := &engine.GroupPermissionContext{TenantID: f.tenant, AgentType: agents.TierPrivate, AgentKey: agents.AppChatAgentKey, AppChatTurnID: uuid.NewString(), StaffUserID: owner.id}
+	args := map[string]json.RawMessage{"labels": []byte(`["S084"]`)}
+	after := func(tool string) string {
+		return fmt.Sprint(withJITMemories(t.Context(), uuid.NewString(), p, tool, args, erpMCPResult([]byte(`{}`), false)))
+	}
+	if !strings.Contains(after("lookup_order"), "nhắc nợ") {
+		t.Fatal("a lookup that names the customer brings no memory")
+	}
+	if strings.Contains(after(agents.ToolDrawChart), "nhắc nợ") {
+		t.Error("a chart brought the memory of a customer")
 	}
 }

@@ -127,6 +127,32 @@ describe('what a chart says', () => {
     expect(legendOf(chartOf('column'), false, words, 'vi')).toEqual([])
   })
 
+  it('keeps a missing number out of the drawing instead of calling it zero', () => {
+    const pie = chartOf('pie', { series: [{ values: [10, null, 5] }] })
+    expect(partsOf(pie, false, words).map(p => p.label)).toEqual(['Bắc', 'Nam'])
+    expect(tableOf(pie, words, 'vi')[2]).toEqual(['Trung', '–', '–'])
+    const steps = show(answer({ charts: [chartOf('funnel', { series: [{ values: [100, null, 20] }] })] })).findAll('.funnel li')
+    expect(steps.map(step => step.get('.funnel__value').text())).toEqual(['100', '–', '20 · 20%'])
+    expect(steps.map(step => step.find('.funnel__bar').exists())).toEqual([true, false, true])
+  })
+
+  it('tells small and close numbers apart', () => {
+    const { exact, short, tick } = chartFormat({ unit: 'USD' }, 'vi')
+    expect([0.0031, 0.0042, 0].map(exact)).toEqual(['0,0031 USD', '0,0042 USD', '0 USD'])
+    expect(short(0.0018)).toBe('0,0018')
+    const axis = (...values: number[]) => values.map((v, i) => tick(v, i, values.map(value => ({ value }))).replace(/\s/g, ' '))
+    expect(axis(0, 0.002, 0.004)).toEqual(['0', '0,002', '0,004'])
+    expect(axis(1.005e9, 1.01e9, 1.015e9)).toEqual(['1,005 T', '1,01 T', '1,015 T'])
+    expect(axis(0, 5e8, 1e9, 1.5e9)).toEqual(['0', '500 Tr', '1 T', '1,5 T'])
+    expect(axis(0, 50, 100)).toEqual(['0', '50', '100'])
+  })
+
+  it('keeps names on an axis apart when it shortens them', () => {
+    const labels = ['Nhân viên Nguyễn An', 'Nhân viên Nguyễn Bình', 'Nhân viên Nguyễn Chi']
+    const { scales } = plotOf(chartOf('column', { labels }), at).options as { scales: { x: { ticks: { callback: (_: unknown, i: number) => string } } } }
+    expect(new Set(labels.map((_, i) => scales.x.ticks.callback(null, i))).size).toBe(3)
+  })
+
   it('writes numbers the way the reader does', () => {
     expect(chartFormat({ unit: 'đ' }, 'vi').exact(1250000.5)).toBe('1.250.000,5 đ')
     expect(chartFormat({ unit: '%' }, 'en').short(12.5)).toBe('12.5%')

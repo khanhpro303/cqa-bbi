@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -27,6 +28,10 @@ const (
 	ChartMaxRows         = 31 // rows of a heatmap, which are its series
 	ChartMaxValues       = 600
 	ChartMaxPoints       = 200
+	ChartMaxBars         = 120 // bars beside each other
+
+	// chartMaxNumber is past any amount, and below what an axis can count to.
+	chartMaxNumber = 1e15
 
 	chartTitleRunes = 120
 	chartNoteRunes  = 240
@@ -170,6 +175,8 @@ func (c *Chart) checkPoints(fault func(string, ...any)) {
 			switch {
 			case p.X == nil || p.Y == nil:
 				fault("series[%d].points[%d] cần cả x và y", i, j)
+			case tooLarge(p.X) || tooLarge(p.Y) || tooLarge(p.Size):
+				fault("series[%d].points[%d] có số quá lớn", i, j)
 			case c.Type == "bubble" && (p.Size == nil || *p.Size < 0):
 				fault("series[%d].points[%d] cần size từ 0 trở lên", i, j)
 			case utf8.RuneCountInString(p.Label) > chartNameRunes:
@@ -197,7 +204,7 @@ func (c *Chart) checkValues(fault func(string, ...any)) {
 		fault("radar cần ít nhất 3 labels")
 	}
 	parts := slices.Contains([]string{"pie", "doughnut", "polar_area", "funnel"}, c.Type)
-	total := 0
+	total, bars := 0, 0
 	for i := range c.Series {
 		series := &c.Series[i]
 		series.Points = nil
@@ -205,13 +212,19 @@ func (c *Chart) checkValues(fault func(string, ...any)) {
 		if len(series.Values) != n {
 			fault("series[%d] có %d values nhưng labels có %d mục", i, len(series.Values), n)
 		}
-		var known, positive, below bool
+		var known, positive, below, large bool
 		for _, v := range series.Values {
 			known = known || v != nil
 			positive = positive || (v != nil && *v > 0)
 			below = below || (v != nil && *v < 0)
+			large = large || tooLarge(v)
+		}
+		if c.Type == "column" || c.Type == "bar" || series.As == "column" {
+			bars += len(series.Values)
 		}
 		switch {
+		case large:
+			fault("series[%d] có số quá lớn", i)
 		case len(series.Values) > 0 && !known:
 			fault("series[%d] không có số nào", i)
 		case below && (parts || c.Stack == "percent"):
@@ -223,7 +236,12 @@ func (c *Chart) checkValues(fault func(string, ...any)) {
 	if total > ChartMaxValues {
 		fault("tối đa %d giá trị, đang có %d", ChartMaxValues, total)
 	}
+	if c.Stack == "" && bars > ChartMaxBars {
+		fault("%d cột cạnh nhau thì không đọc được, tối đa %d: dùng line, stack, hoặc chia thành nhiều biểu đồ", bars, ChartMaxBars)
+	}
 }
+
+func tooLarge(v *float64) bool { return v != nil && math.Abs(*v) > chartMaxNumber }
 
 // chartShapeError says in words what is wrong with the JSON itself.
 func chartShapeError(err error) error {

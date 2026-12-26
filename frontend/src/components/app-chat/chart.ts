@@ -34,18 +34,33 @@ export const KINDS: Partial<Record<ChartType, 'bar' | 'line' | 'pie' | 'doughnut
   radar: 'radar', scatter: 'scatter', bubble: 'bubble',
 }
 
+/** The value of a gap, in words. */
+export const NONE = '–'
+
 /** Numbers in the reader's language, with the unit of the chart. */
 export function chartFormat(chart: Pick<Chart, 'unit'>, locale: string) {
   const exact = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 })
-  const short = new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 })
+  /** A cost of 0.0031 is not 0. */
+  const small = new Intl.NumberFormat(locale, { maximumSignificantDigits: 4 })
+  const compact = new Intl.NumberFormat(locale, { notation: 'compact', maximumSignificantDigits: 3 })
   const share = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 })
   const unit = chart.unit === '%' ? '%' : chart.unit ? ` ${chart.unit}` : ''
+  const plain = (value: number) => (Math.abs(value) < 1 ? small : exact).format(value)
+  const end = unit === '%' ? unit : ''
   return {
-    exact: (value: number) => exact.format(value) + unit,
-    plain: (value: number) => exact.format(value),
-    /** For an axis or the end of a bar: short from ten thousand on. */
-    short: (value: number) => (Math.abs(value) >= 10_000 ? short : exact).format(value) + (unit === '%' ? unit : ''),
-    share: (part: number, whole: number) => share.format(whole ? part / whole : 0),
+    plain,
+    exact: (value: number) => plain(value) + unit,
+    /** Where there is little room: short from ten thousand on. */
+    short: (value: number) => (Math.abs(value) >= 10_000 ? compact.format(value) : plain(value)) + end,
+    share: (part: number | null | undefined, whole: number | null | undefined) => (whole && typeof part === 'number' ? share.format(part / whole) : NONE),
+    /** For an axis: as many digits as it takes to tell one line of the grid from the next. */
+    tick: (value: number, _index: number, all: { value: number }[]) => {
+      const largest = Math.max(...all.map(tick => Math.abs(tick.value)))
+      const step = Math.abs((all[1]?.value ?? 0) - (all[0]?.value ?? 0)) || largest || 1
+      const thousands = largest >= 10_000 && Math.abs(value) >= 1000 ? 1000 ** Math.floor(Math.log10(Math.abs(value)) / 3 + 1e-9) : 1
+      const digits = Math.min(12, Math.max(0, Math.ceil(-Math.log10(step / thousands) - 1e-9)))
+      return new Intl.NumberFormat(locale, { ...(thousands > 1 ? { notation: 'compact' as const } : {}), maximumFractionDigits: digits }).format(value) + end
+    },
   }
 }
 export type Format = ReturnType<typeof chartFormat>
@@ -53,7 +68,7 @@ export type Format = ReturnType<typeof chartFormat>
 export interface Part { label: string; value: number; color: string }
 /** The parts of a whole. More than there are colors: the small ones become one, "others"; the table names them all. */
 export function partsOf(chart: Chart, dark: boolean, words: ChartWords): Part[] {
-  const all = (chart.labels ?? []).map((label, i) => ({ label, value: chart.series[0]?.values?.[i] ?? 0 }))
+  const all = (chart.labels ?? []).flatMap((label, i) => { const value = chart.series[0]?.values?.[i] ?? null; return value === null ? [] : [{ label, value }] })
   const most = SERIES.light.length
   const kept = all.length <= most ? new Set(all) : new Set([...all].sort((a, b) => b.value - a.value).slice(0, most - 1))
   const rest = all.filter(part => !kept.has(part))
@@ -82,7 +97,7 @@ export function legendOf(chart: Chart, dark: boolean, words: ChartWords, locale:
 export function tableOf(chart: Chart, words: ChartWords, locale: string): string[][] {
   const format = chartFormat(chart, locale)
   const labels = chart.labels ?? []
-  const value = (v: number | null | undefined) => (v === null || v === undefined ? '–' : format.plain(v))
+  const value = (v: number | null | undefined) => (v === null || v === undefined ? NONE : format.plain(v))
   const unit = chart.unit ? ` (${chart.unit})` : ''
   if (isPoints(chart)) {
     const named = chart.series.length > 1
@@ -90,14 +105,14 @@ export function tableOf(chart: Chart, words: ChartWords, locale: string): string
     return [
       [words.item, ...(named ? [''] : []), chart.x_title || 'X', chart.y_title || 'Y', ...(sized ? [words.size] : [])],
       ...chart.series.flatMap(series => (series.points ?? []).map(point =>
-        [point.label || '–', ...(named ? [series.name ?? ''] : []), format.plain(point.x), format.plain(point.y), ...(sized ? [value(point.size)] : [])])),
+        [point.label || NONE, ...(named ? [series.name ?? ''] : []), format.plain(point.x), format.plain(point.y), ...(sized ? [value(point.size)] : [])])),
     ]
   }
   const only = chart.series.length === 1 ? chart.series[0]!.values ?? [] : null
   const sum = (only ?? []).reduce<number>((total, v) => total + (v ?? 0), 0)
   if (only && (isParts(chart) || chart.type === 'funnel')) {
     const whole = isParts(chart) ? sum : only[0] ?? 0
-    return [[words.item, words.value + unit, isParts(chart) ? words.share : words.ofFirst], ...labels.map((label, i) => [label, value(only[i]), format.share(only[i] ?? 0, whole)])]
+    return [[words.item, words.value + unit, isParts(chart) ? words.share : words.ofFirst], ...labels.map((label, i) => [label, value(only[i]), format.share(only[i], whole)])]
   }
   const rows = [[chart.x_title || words.item, ...chart.series.map(series => (series.name || chart.y_title || words.value) + unit)],
     ...labels.map((label, i) => [label, ...chart.series.map(series => value(series.values?.[i]))])]

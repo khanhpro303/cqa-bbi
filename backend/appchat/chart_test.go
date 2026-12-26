@@ -60,6 +60,9 @@ func TestParseChartNamesWhatIsWrong(t *testing.T) {
 		"too many points":     {`{"type":"scatter","title":"T","series":[{"points":[` + many(ChartMaxPoints+1, `{"x":1,"y":1}`) + `]}]}`, []string{"tối đa 200 điểm"}},
 		"too many labels":     {`{"type":"bar","title":"T","labels":[` + many(ChartMaxLabels+1, `"a"`) + `],"series":[{"values":[` + many(ChartMaxLabels+1, `1`) + `]}]}`, []string{"labels cần từ 1 tới 60"}},
 		"long title":          {`{"type":"pie","title":"` + strings.Repeat("đ", chartTitleRunes+1) + `","labels":["a"],"series":[{"values":[1]}]}`, []string{"title dài quá"}},
+		"huge number":         {`{"type":"line","title":"T","labels":["a"],"series":[{"values":[1.7e308]}]}`, []string{"số quá lớn"}},
+		"huge point":          {`{"type":"scatter","title":"T","series":[{"points":[{"x":1,"y":-2e15}]}]}`, []string{"số quá lớn"}},
+		"too many bars":       {`{"type":"column","title":"T","labels":[` + many(60, `"a"`) + `],"series":[` + many(3, `{"name":"A","values":[`+many(60, `1`)+`]}`) + `]}`, []string{"180 cột cạnh nhau"}},
 		"two charts":          {validChart("pie") + validChart("pie"), []string{"một biểu đồ"}},
 		"nothing":             {``, []string{"không đọc được"}},
 	} {
@@ -81,8 +84,8 @@ func TestParseChartNamesWhatIsWrong(t *testing.T) {
 	}
 }
 
-// The largest chart still fits the row and the MCP request (64 KB).
-func TestLargestChartStaysSmall(t *testing.T) {
+// largestChart takes the most room; it still fits the row and the MCP request (64 KB).
+func largestChart() Chart {
 	name := strings.Repeat("đ", chartNameRunes)
 	value := 1234567.89
 	chart := Chart{Type: "bubble", Title: name}
@@ -93,7 +96,11 @@ func TestLargestChartStaysSmall(t *testing.T) {
 		}
 		chart.Series = append(chart.Series, series)
 	}
-	raw, _ := json.Marshal(chart)
+	return chart
+}
+
+func TestLargestChartStaysSmall(t *testing.T) {
+	raw, _ := json.Marshal(largestChart())
 	if _, err := ParseChart(raw); err != nil || len(raw) > 48<<10 {
 		t.Errorf("%d bytes, %v", len(raw), err)
 	}
@@ -108,8 +115,10 @@ func TestTurnsTellOfCharts(t *testing.T) {
 		{ID: "2", Role: RoleAssistant, Status: Done, Charts: []byte(small)}, // no words
 		{ID: "3", Role: RoleUser, Text: "Vẽ nữa"},
 		{ID: "4", Role: RoleAssistant, Status: Done, Text: "Đây.", Charts: []byte(large)},
+		{ID: "5", Role: RoleUser, Text: "Vẽ ba biểu đồ"},
+		{ID: "6", Role: RoleAssistant, Status: Stopped, Charts: []byte(small)},
 	}, nil, nil, time.Now())
-	if len(turns) != 4 || strings.Contains(turns[1].Text, "chưa trả lời xong") || !strings.Contains(turns[1].Text, `"values":[3,2,1]`) {
+	if len(turns) != 6 || !strings.HasPrefix(turns[5].Text, "(Câu này chưa trả lời xong.)\n[") || strings.Contains(turns[1].Text, "chưa trả lời xong") || !strings.Contains(turns[1].Text, `"values":[3,2,1]`) {
 		t.Fatalf("turns = %+v", turns)
 	}
 	// Whole or not at all: never a part of its numbers.

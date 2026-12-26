@@ -1,6 +1,6 @@
 <!-- A grid of numbers, darker where there is more. It is a table, so every value is read out. -->
 <template>
-  <div class="heat" tabindex="0">
+  <div class="heat" tabindex="0" data-scrolls>
     <table :class="{ 'is-dense': dense }">
       <thead><tr><td /><th v-for="(label, i) in chart.labels" :key="i" scope="col">{{ label }}</th></tr></thead>
       <tbody>
@@ -16,7 +16,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { chartFormat } from './chart'
+import { chartFormat, NONE } from './chart'
 import type { Chart } from './types'
 
 const props = defineProps<{ chart: Chart; dark: boolean; locale: string }>()
@@ -50,14 +50,14 @@ const rows = computed(() => {
     name: series.name ?? '',
     cells: (props.chart.labels ?? []).map((label, i) => {
       const value = series.values?.[i] ?? null
-      return value === null ? { text: '–', title: '', style: undefined }
+      return value === null ? { text: NONE, title: '', style: undefined }
         : { text: format.short(value), title: `${[series.name, label].filter(Boolean).join(', ')}: ${format.exact(value)}`, style: paint(value) }
     }),
   }))
 })
 const scale = computed(() => {
   const { low, high } = range.value, format = chartFormat(props.chart, props.locale)
-  const stops = low < 0 ? [paint(low).background, middle.value, paint(high).background] : ramp.value
+  const stops = low < 0 ? [paint(low).background, ...(high > 0 ? [`${middle.value} ${-low / (high - low) * 100}%`] : []), paint(high).background] : ramp.value
   return { low: format.exact(low), high: format.exact(high), ramp: `linear-gradient(90deg, ${stops.join(', ')})` }
 })
 </script>

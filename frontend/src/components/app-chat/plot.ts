@@ -2,10 +2,17 @@
 import type { ChartConfiguration, ChartDataset, ChartOptions, Plugin } from 'chart.js'
 import '../../plugins/chart-font'
 import { chartLook } from '../dashboard/chartLook'
-import { chartFormat, isParts, isPoints, KINDS, legendOf, neutral, partsOf, seriesColor, SHAPES, type ChartWords, type Format } from './chart'
+import { chartFormat, isParts, isPoints, KINDS, legendOf, neutral, NONE, partsOf, seriesColor, SHAPES, type ChartWords, type Format } from './chart'
 import type { Chart } from './types'
 
 const cut = (text: string, length: number) => (text.length > length ? `${text.slice(0, length - 1).trimEnd()}…` : text)
+/** Names on an axis, short but still telling each from the others. */
+function shorten(names: string[], length: number): string[] {
+  const kinds = new Set(names).size
+  return [length, length + 8, length + 18].map(n => names.map(name => cut(name, n))).find(short => new Set(short).size === kinds) ?? names.map(name => cut(name, length + 18))
+}
+/** A tooltip does not break its lines. */
+const lines = (text: string) => (text.match(/\S.{0,33}(?=\s|$)|\S{1,34}/g) ?? [text]).map(line => line.trim())
 
 /** What chart.js draws. `surface` is the color behind it. */
 export function plotOf(chart: Chart, at: { dark: boolean; surface: string; locale: string; words: ChartWords }): { type: ChartConfiguration['type']; data: ChartConfiguration['data']; options: ChartOptions; plugins: Plugin[] } {
@@ -28,7 +35,7 @@ export function plotOf(chart: Chart, at: { dark: boolean; surface: string; local
       data: { labels: parts.map(part => part.label), datasets: [{ data: parts.map(part => part.value), backgroundColor: parts.map(part => part.color), borderColor: surface, borderWidth: 2, hoverOffset: 4 } as ChartDataset] },
       options: {
         ...base, layout: { padding: 4 }, ...(kind === 'doughnut' ? { cutout: '62%' } : {}),
-        plugins: { tooltip: { ...tooltip, displayColors: true, callbacks: { title: () => '', label: item => { const part = parts[item.dataIndex]!; return `${part.label}: ${format.exact(part.value)} (${format.share(part.value, whole)})` } } } },
+        plugins: { tooltip: { ...tooltip, displayColors: true, callbacks: { title: () => '', label: item => { const part = parts[item.dataIndex]!; return lines(`${part.label}: ${format.exact(part.value)} (${format.share(part.value, whole)})`) } } } },
         ...(kind === 'polarArea' ? { scales: { r: { beginAtZero: true, grid: { color: look.y.grid.color }, ticks: { display: false, maxTicksLimit: 4 } } } } : {}),
       } as ChartOptions,
       plugins: [],
@@ -39,7 +46,7 @@ export function plotOf(chart: Chart, at: { dark: boolean; surface: string; local
     const largest = Math.max(1e-9, ...chart.series.flatMap(s => (s.points ?? []).map(p => p.size ?? 0)))
     const axis = (title?: string) => ({
       ...look.y, beginAtZero: false, grace: '8%', title: { display: !!title, text: title, color: look.text, font },
-      ticks: { ...look.y.ticks, precision: undefined, maxTicksLimit: 6, callback: (v: number | string) => format.short(Number(v)).replace(/%$/, '') },
+      ticks: { ...look.y.ticks, precision: undefined, maxTicksLimit: 6, callback: (v: number | string, i: number, all: { value: number }[]) => format.tick(Number(v), i, all).replace(/%$/, '') },
     })
     return {
       type: kind,
@@ -53,7 +60,7 @@ export function plotOf(chart: Chart, at: { dark: boolean; surface: string; local
       options: {
         ...base, interaction: { mode: 'nearest', intersect: false },
         plugins: { tooltip: { ...tooltip, usePointStyle: true, callbacks: {
-          title: items => items.map(item => chart.series[item.datasetIndex]?.points?.[item.dataIndex]?.label ?? '').filter(Boolean),
+          title: items => items.flatMap(item => lines(chart.series[item.datasetIndex]?.points?.[item.dataIndex]?.label ?? '')).filter(Boolean),
           label: item => {
             const series = chart.series[item.datasetIndex]!, point = series.points![item.dataIndex]!
             return [...(chart.series.length > 1 ? [series.name ?? ''] : []), `${chart.x_title || 'X'}: ${format.plain(point.x)}`, `${chart.y_title || 'Y'}: ${format.plain(point.y)}`,
@@ -72,9 +79,9 @@ export function plotOf(chart: Chart, at: { dark: boolean; surface: string; local
       data: { labels, datasets: chart.series.map((series, i) => ({ label: series.name ?? '', data: series.values, borderColor: seriesColor(i, dark), backgroundColor: `${seriesColor(i, dark)}1f`, pointBackgroundColor: seriesColor(i, dark), pointBorderWidth: 0, borderWidth: 2, pointRadius: 3, fill: true })) as ChartDataset[] },
       options: {
         ...base, interaction: { mode: 'index', intersect: false },
-        plugins: { tooltip: { ...tooltip, callbacks: { label: item => said(chart.series[item.datasetIndex]?.name, format.exact(Number(item.raw))) } } },
+        plugins: { tooltip: { ...tooltip, callbacks: { label: item => (item.raw === null ? '' : lines(said(chart.series[item.datasetIndex]?.name, format.exact(Number(item.raw))))) } } },
         scales: { r: { beginAtZero: true, grid: { color: look.y.grid.color }, angleLines: { color: look.y.grid.color }, pointLabels: { color: look.text, font, callback: (label: string) => cut(label, 18) },
-          ticks: { color: look.text, font, backdropColor: 'transparent', maxTicksLimit: 4, callback: v => format.short(Number(v)) } } },
+          ticks: { color: look.text, font, backdropColor: 'transparent', maxTicksLimit: 4, callback: (v, i, all) => format.tick(Number(v), i, all) } } },
       } as ChartOptions,
       plugins: [],
     }
@@ -93,13 +100,13 @@ export function plotOf(chart: Chart, at: { dark: boolean; surface: string; local
   })
   let datasets: ChartDataset[]
   let ticks = labels
-  const steps: { from: number; to: number; change: number }[] = []
+  const steps: { from: number; to: number; change: number | null }[] = []
   if (chart.type === 'waterfall') {
     let sum = 0
-    for (const v of chart.series[0]?.values ?? []) { steps.push({ from: sum, to: sum + (v ?? 0), change: v ?? 0 }); sum += v ?? 0 }
+    for (const v of chart.series[0]?.values ?? []) { steps.push({ from: sum, to: sum + (v ?? 0), change: v }); sum += v ?? 0 }
     steps.push({ from: 0, to: sum, change: sum })
     ticks = [...labels, words.total]
-    datasets = [{ ...bar(steps.map(step => [step.from, step.to]), steps.map((step, i) => (i === labels.length ? neutral(dark) : seriesColor(step.change < 0 ? 1 : 0, dark)))), borderSkipped: false }] as ChartDataset[]
+    datasets = [{ ...bar(steps.map(step => [step.from, step.to]), steps.map((step, i) => (i === labels.length ? neutral(dark) : seriesColor((step.change ?? 0) < 0 ? 1 : 0, dark)))), borderSkipped: false }] as ChartDataset[]
   } else {
     datasets = chart.series.map((series, i) => {
       const color = seriesColor(i, dark)
@@ -112,17 +119,18 @@ export function plotOf(chart: Chart, at: { dark: boolean; surface: string; local
   }
 
   const low = Math.min(...values), high = Math.max(...values)
-  const names = {
+  const names = shorten(ticks, flat ? 22 : 14)
+  const places = {
     ...look.x, stacked: !!chart.stack, title: { display: !!chart.x_title, text: chart.x_title, color: look.text, font },
     ticks: { ...look.x.ticks, autoSkip: flat ? false : kind === 'line' || ticks.length > 12, maxTicksLimit: flat ? undefined : 12, maxRotation: 45,
-      callback: (_: unknown, i: number) => cut(ticks[i] ?? '', flat ? 22 : 14) },
+      callback: (_: unknown, i: number) => names[i] ?? '' },
   }
   const amounts = {
     ...look.y, stacked: !!chart.stack, max: percent ? 100 : undefined,
     // Bars start at zero; a line that hardly moves would only be flat then.
-    beginAtZero: chart.type !== 'line' || low < high / 2,
-    title: { display: !!chart.y_title, text: chart.y_title, color: look.text, font },
-    ticks: { ...look.y.ticks, precision: undefined, callback: (v: number | string) => (percent ? `${v}%` : format.short(Number(v))) },
+    beginAtZero: chart.type !== 'line' || high - low > Math.max(Math.abs(low), Math.abs(high)) / 2,
+    title: { display: !!chart.y_title && !percent, text: chart.y_title, color: look.text, font },
+    ticks: { ...look.y.ticks, precision: undefined, callback: (v: number | string, i: number, all: { value: number }[]) => (percent ? `${v}%` : format.tick(Number(v), i, all)) },
   }
   const tips = (chart.type === 'column' || flat) && chart.series.length === 1 && labels.length <= 12
   return {
@@ -130,17 +138,18 @@ export function plotOf(chart: Chart, at: { dark: boolean; surface: string; local
     data: { labels: ticks, datasets },
     options: {
       ...base, indexAxis: flat ? 'y' : 'x', interaction: { mode: 'index', axis: flat ? 'y' : 'x', intersect: false },
-      layout: { padding: { top: tips && !flat ? 18 : 6, right: tips && flat ? 52 : 6 } },
+      layout: { padding: { top: tips && !flat ? 18 : 6, right: tips && flat ? 12 + 7 * Math.max(...values.map(v => format.short(v).length)) : 6 } },
       plugins: { tooltip: { ...tooltip, callbacks: {
-        title: ([item]) => (item ? ticks[item.dataIndex] ?? '' : ''),
+        title: ([item]) => lines(item ? ticks[item.dataIndex] ?? '' : ''),
         label: item => {
-          if (chart.type === 'waterfall') return format.exact(steps[item.dataIndex]?.change ?? 0)
+          const change = steps[item.dataIndex]?.change ?? null
+          if (chart.type === 'waterfall') return change === null ? NONE : format.exact(change)
           const series = chart.series[item.datasetIndex], v = series?.values?.[item.dataIndex]
           if (v === null || v === undefined) return ''
-          return said(series!.name, format.exact(v)) + (percent ? ` (${format.share(v, wholes[item.dataIndex]!)})` : '')
+          return lines(said(series!.name, format.exact(v)) + (percent ? ` (${format.share(v, wholes[item.dataIndex]!)})` : ''))
         },
       } } },
-      scales: flat ? { x: amounts, y: names } : { x: names, y: amounts },
+      scales: flat ? { x: amounts, y: places } : { x: places, y: amounts },
     } as ChartOptions,
     plugins: tips ? [endLabels(chart, format, look.text, flat)] : [],
   }

@@ -3,23 +3,23 @@
   <ol class="funnel">
     <li v-for="step in steps" :key="step.i">
       <span class="funnel__name">{{ step.label }}</span>
-      <span class="funnel__track"><span class="funnel__bar" :style="{ width: `${step.width}%`, background: color }" /></span>
-      <span class="funnel__value"><strong>{{ step.value }}</strong><small v-if="step.i"> · {{ step.share }}</small></span>
+      <span class="funnel__track"><span v-if="step.width" class="funnel__bar" :style="{ width: `${step.width}%`, background: color }" /></span>
+      <span class="funnel__value"><strong>{{ step.value }}</strong><small v-if="step.i && step.share !== NONE"> · {{ step.share }}</small></span>
     </li>
   </ol>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { chartFormat, seriesColor } from './chart'
+import { chartFormat, NONE, seriesColor } from './chart'
 import type { Chart } from './types'
 
 const props = defineProps<{ chart: Chart; dark: boolean; locale: string }>()
 const color = computed(() => seriesColor(0, props.dark))
 const steps = computed(() => {
-  const values = (props.chart.labels ?? []).map((_, i) => props.chart.series[0]?.values?.[i] ?? 0)
-  const format = chartFormat(props.chart, props.locale), widest = Math.max(...values)
-  return values.map((value, i) => ({ i, label: props.chart.labels![i], value: format.exact(value), share: format.share(value, values[0]!), width: value / widest * 100 }))
+  const values = (props.chart.labels ?? []).map((_, i) => props.chart.series[0]?.values?.[i] ?? null)
+  const format = chartFormat(props.chart, props.locale), widest = Math.max(...values.map(value => value ?? 0))
+  return values.map((value, i) => ({ i, label: props.chart.labels![i], value: value === null ? NONE : format.exact(value), share: format.share(value, values[0]), width: (value ?? 0) / widest * 100 }))
 })
 </script>
 

@@ -58,7 +58,7 @@ func Turns(messages []models.AppChatMessage, actions []models.AppChatAction, tit
 		if message.Role == RoleAssistant {
 			speaker = "Bot"
 			charts := chartNotes(message.Charts)
-			if text == "" && charts == "" {
+			if text == "" && (charts == "" || message.Status != Done) {
 				text = "(Câu này chưa trả lời xong.)"
 			}
 			if charts != "" {

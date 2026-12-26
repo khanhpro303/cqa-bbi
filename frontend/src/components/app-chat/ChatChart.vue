@@ -75,9 +75,19 @@ async function save() {
   if (!frame.value) return
   saving.value = true
   failed.value = false
+  // A heatmap wider than the panel scrolls: its picture is taken of a copy that is wide enough.
+  const wide = frame.value.querySelector('[data-scrolls]')
+  const hidden = wide ? wide.scrollWidth - wide.clientWidth : 0
+  let copy: HTMLElement | undefined
   try {
     const { toBlob } = await import('html-to-image')
-    const blob = await toBlob(frame.value, { pixelRatio: 2, backgroundColor: surface.value, style: { margin: '0' }, filter: node => !(node instanceof HTMLElement && node.dataset.noPicture !== undefined) })
+    if (hidden > 0) {
+      copy = frame.value.cloneNode(true) as HTMLElement
+      copy.inert = true
+      Object.assign(copy.style, { position: 'fixed', top: '0', left: '-20000px', width: `${frame.value.offsetWidth + hidden}px` })
+      frame.value.after(copy)
+    }
+    const blob = await toBlob(copy ?? frame.value, { pixelRatio: 2, backgroundColor: surface.value, style: { margin: '0', position: 'static' }, filter: node => !(node instanceof HTMLElement && node.dataset.noPicture !== undefined) })
     if (!blob) throw new Error('no picture')
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
@@ -88,6 +98,7 @@ async function save() {
   } catch {
     failed.value = true
   } finally {
+    copy?.remove()
     saving.value = false
   }
 }
@@ -110,14 +121,15 @@ figcaption small { display: block; color: var(--cqa-muted); font-size: 0.75rem; 
 .chat-chart__canvas { position: relative; min-width: 0; }
 .chat-chart__legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0 0; padding: 0; font-size: 0.8125rem; list-style: none; }
 .chat-chart__legend li { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.chat-chart__legend span { min-width: 0; overflow-wrap: anywhere; }
-.chat-chart__legend b { margin-inline-start: auto; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chat-chart__legend span { flex: 0 1 auto; min-width: 40%; overflow-wrap: anywhere; }
+.chat-chart__legend b { max-width: 60%; margin-inline-start: auto; font-weight: 500; font-variant-numeric: tabular-nums; text-align: end; }
 .chat-chart__legend i { flex: none; width: 10px; height: 10px; border-radius: 3px; }
 .chat-chart__legend .is-line { height: 3px; width: 14px; border-radius: 2px; }
 .chat-chart__legend .is-circle { border-radius: 50%; }
 .chat-chart__legend .is-rect { border-radius: 0; }
 .chat-chart__legend .is-rectRot { border-radius: 0; transform: rotate(45deg) scale(0.8); }
 .chat-chart__legend .is-triangle { border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.chat-chart__plot:not(.is-parts) .chat-chart__legend span { min-width: 0; }
 .is-parts .chat-chart__legend { display: grid; gap: 6px; }
 @container chart (min-width: 460px) {
   .chat-chart__plot.is-parts { display: grid; grid-template-columns: minmax(180px, 0.8fr) 1fr; align-items: center; gap: 20px; }
