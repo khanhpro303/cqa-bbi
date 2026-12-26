@@ -236,7 +236,7 @@ func readReply(ctx context.Context, database *gorm.DB, cfg *config.Config, chann
 		return release()
 	}
 
-	turn := &replyTurn{tenantID: claim.TenantID, scope: scope, chosen: map[string]string{}}
+	turn := &replyTurn{tenantID: claim.TenantID, scope: scope, chosen: map[string]CustomerChoice{}}
 	runCtx, cancel := context.WithTimeout(engine.WithAIUsageScope(ctx, engine.AIUsageScope{ChannelID: claim.ChannelID}), replyTimeout)
 	defer cancel()
 	readErr := turn.run(runCtx, cfg, staffName, claim.Body)
@@ -577,13 +577,14 @@ func (s *replyScope) input(staffName, text string) string {
 		Amount    string     `json:"so_tien"`
 		Time      string     `json:"gio"`
 		Recorded  *Customer  `json:"khach_da_ghi"`
+		Not       string     `json:"khong_phai_tien_khach,omitempty"`
 		Suggested []Customer `json:"khach_goi_y"`
 	}
 	list := make([]transaction, 0, len(s.items))
 	for _, item := range s.items {
 		row := transaction{
 			Ref: item.ref, Direction: "tiền vào", Amount: FormatVND(item.tx.TransferAmount),
-			Time: noticeTime(item.tx), Suggested: []Customer{},
+			Time: noticeTime(item.tx), Suggested: []Customer{}, Not: item.tx.NotCustomerReason,
 		}
 		if item.tx.TransferType == DirectionOut {
 			row.Direction = "tiền ra"
@@ -621,8 +622,8 @@ type replyChange struct{ before, after models.SePayTransaction }
 type replyTurn struct {
 	tenantID string
 	scope    *replyScope
-	chosen   map[string]string // full code, or "" for no customer, by transaction id
-	order    []string          // ids in chosen
+	chosen   map[string]CustomerChoice // Code (a full one) or NotCustomer, or neither for no customer, by transaction id
+	order    []string                  // ids in chosen
 	changed  []replyChange
 	// kept are transactions someone decided on after this reply was sent.
 	kept      []models.SePayTransaction
@@ -637,17 +638,18 @@ type replyTurn struct {
 
 // Tools of the reply reader.
 const (
-	toolSearchCustomers = "search_customers"
-	toolRecordCustomer  = "record_customer"
-	toolClearCustomer   = "clear_customer"
-	toolAskStaff        = "ask_staff"
-	toolFinish          = "finish_reading"
+	toolSearchCustomers   = "search_customers"
+	toolRecordCustomer    = "record_customer"
+	toolRecordNotCustomer = "record_not_customer"
+	toolClearCustomer     = "clear_customer"
+	toolAskStaff          = "ask_staff"
+	toolFinish            = "finish_reading"
 )
 
 func replyTools() []ai.ToolSpec {
 	object := func(fields map[string]string) map[string]any {
 		properties, required := map[string]any{}, []string{}
-		for _, name := range []string{"query", "transaction", "transactions", "customer_code", "question"} {
+		for _, name := range []string{"query", "transaction", "transactions", "customer_code", "reason", "question"} {
 			if description, ok := fields[name]; ok {
 				properties[name] = map[string]any{"type": "string", "description": description}
 				required = append(required, name)
@@ -661,7 +663,9 @@ func replyTools() []ai.ToolSpec {
 			Parameters: object(map[string]string{"query": "Mã KH hoặc tên khách như nhân viên viết."})},
 		{Name: toolRecordCustomer, Description: "Ghi khách hàng của một giao dịch theo xác nhận của nhân viên. Ghi đè khách đã ghi trước đó.",
 			Parameters: object(map[string]string{"transaction": transaction, "customer_code": "Mã KH đầy đủ, đúng nguyên văn trong kết quả search_customers hoặc khach_goi_y."})},
-		{Name: toolClearCustomer, Description: "Bỏ khách đã ghi của một giao dịch khi nhân viên nói ghi nhầm hoặc không phải tiền của khách.",
+		{Name: toolRecordNotCustomer, Description: "Ghi rằng giao dịch không phải tiền của khách nào, khi nhân viên nói rõ đây là tiền khác: hoàn tiền cho công ty, chuyển nội bộ, vay, lãi ngân hàng... Ghi đè khách đã ghi trước đó.",
+			Parameters: object(map[string]string{"transaction": transaction, "reason": "Đây là tiền gì, ngắn gọn theo lời nhân viên, ví dụ: chị Trang hoàn lại tiền công ty. Nhân viên chưa nói là tiền gì thì hỏi lại bằng ask_staff."})},
+		{Name: toolClearCustomer, Description: "Bỏ khách đã ghi của một giao dịch khi nhân viên nói ghi nhầm mà chưa biết là tiền của ai.",
 			Parameters: object(map[string]string{"transaction": transaction})},
 		{Name: toolAskStaff, Description: "Hỏi lại nhân viên một câu ngắn trong nhóm khi chưa rõ khách hoặc giao dịch.",
 			Parameters: object(map[string]string{"transactions": "Các mã giao dịch mà câu hỏi nói tới, cách nhau bằng dấu phẩy, ví dụ GD1 hoặc GD1,GD2.", "question": "Câu hỏi tiếng Việt, ngắn, nêu rõ số tiền và các mã KH cần chọn."})},
@@ -744,9 +748,14 @@ func (t *replyTurn) call(call ai.ToolCall) (string, error) {
 		Transaction string `json:"transaction"`
 		Asked       string `json:"transactions"`
 		Code        string `json:"customer_code"`
+		Reason      string `json:"reason"`
 		Question    string `json:"question"`
 	}
-	if err := json.Unmarshal(call.Arguments, &args); err != nil {
+	err := json.Unmarshal(call.Arguments, &args)
+	if call.Name != toolSearchCustomers && call.Name != toolAskStaff {
+		t.withdraw(args.Transaction)
+	}
+	if err != nil {
 		if call.Name != toolSearchCustomers {
 			t.refuse(args.Transaction + "," + args.Asked) // what could be read of them
 		}
@@ -767,9 +776,20 @@ func (t *replyTurn) call(call ai.ToolCall) (string, error) {
 			t.refuse(args.Transaction)
 			return "", errors.New(ErrUnknownCustomer.Error() + ", hãy tra bằng search_customers và dùng đúng mã đầy đủ")
 		}
-		return t.set(args.Transaction, code)
+		return t.set(args.Transaction, CustomerChoice{Code: code})
+	case toolRecordNotCustomer:
+		reason := strings.Join(strings.Fields(args.Reason), " ")
+		if reason == "" {
+			t.refuse(args.Transaction)
+			return "", errors.New("thiếu lý do, chưa rõ là tiền gì thì hỏi lại bằng " + toolAskStaff)
+		}
+		if strings.TrimSpace(args.Code) != "" {
+			t.refuse(args.Transaction)
+			return "", errors.New("là tiền của khách thì dùng " + toolRecordCustomer + ", không phải tiền khách thì bỏ customer_code")
+		}
+		return t.set(args.Transaction, CustomerChoice{NotCustomer: reason})
 	case toolClearCustomer:
-		return t.set(args.Transaction, "")
+		return t.set(args.Transaction, CustomerChoice{})
 	case toolAskStaff:
 		return t.ask(args.Asked, args.Question)
 	}
@@ -825,6 +845,17 @@ func (t *replyTurn) refuse(refs string) {
 	}
 }
 
+// withdraw takes back what was decided on a transaction: a new decision
+// replaces it, even one that cannot be noted.
+func (t *replyTurn) withdraw(refs string) {
+	for _, ref := range strings.Split(refs, ",") {
+		if item := t.scope.item(ref); item != nil {
+			delete(t.chosen, item.tx.ID)
+			t.order = slices.DeleteFunc(t.order, func(id string) bool { return id == item.tx.ID })
+		}
+	}
+}
+
 func (t *replyTurn) misplaced(ref string) {
 	t.warned = false
 	if !slices.Contains(t.unplaced, ref) {
@@ -853,29 +884,27 @@ func (t *replyTurn) unfinished() string {
 	return "Chưa xong: " + strings.Join(open, " Ngoài ra, ")
 }
 
-func (t *replyTurn) set(ref, code string) (string, error) {
+func (t *replyTurn) set(ref string, decided CustomerChoice) (string, error) {
 	item := t.scope.item(ref)
 	if item == nil {
 		t.refuse(ref)
 		return "", errors.New("không có giao dịch này trong đầu vào")
 	}
-	if _, seen := t.chosen[item.tx.ID]; !seen {
-		t.order = append(t.order, item.tx.ID)
-	}
-	t.chosen[item.tx.ID] = code
+	t.order = append(t.order, item.tx.ID)
+	t.chosen[item.tx.ID] = decided
 	t.unsaved = slices.DeleteFunc(t.unsaved, func(r string) bool { return r == item.ref })
 	return "Đã nhận, hệ thống lưu khi đọc xong tin.", nil
 }
 
 // drop forgets what was decided so far: the reply was not read to its end.
 func (t *replyTurn) drop() {
-	t.chosen, t.order, t.asked, t.questions = map[string]string{}, nil, nil, nil
+	t.chosen, t.order, t.asked, t.questions = map[string]CustomerChoice{}, nil, nil, nil
 }
 
 // save writes the decisions inside the caller's transaction.
 func (t *replyTurn) save(ctx context.Context, tx *gorm.DB, choice CustomerChoice) error {
 	for _, id := range t.order {
-		choice.Code = t.chosen[id]
+		choice.Code, choice.NotCustomer = t.chosen[id].Code, t.chosen[id].NotCustomer
 		before, after, err := SetCustomer(ctx, tx, t.tenantID, id, choice)
 		switch {
 		case errors.Is(err, ErrNewerDecision):
@@ -908,32 +937,20 @@ func (t *replyTurn) about(failed bool) messageAbout {
 	return about
 }
 
-func customerOrNone(tx models.SePayTransaction) string {
-	if tx.CustomerCode == "" {
-		return "không ghi khách"
-	}
-	return customerLabel(tx.CustomerCode, tx.CustomerName)
-}
-
 // answer tells the group what was written, read from the saved rows.
 func (t *replyTurn) answer(staffName string, failed bool) string {
 	var lines []string
 	for _, change := range t.changed {
 		before, after := change.before, change.after
-		line := fmt.Sprintf("• %s (%s): ", FormatVND(after.TransferAmount), noticeTime(after))
-		if after.CustomerCode == "" {
-			line += "đã bỏ khách"
-		} else {
-			line += customerLabel(after.CustomerCode, after.CustomerName)
-		}
-		if before.CustomerCode != "" && before.CustomerCode != after.CustomerCode {
-			line += " (trước đó: " + customerLabel(before.CustomerCode, before.CustomerName) + ")"
+		line := fmt.Sprintf("• %s (%s): ", FormatVND(after.TransferAmount), noticeTime(after)) + customerText(after, "đã bỏ khách")
+		if was := customerText(before, ""); was != "" && (before.CustomerCode != after.CustomerCode || before.NotCustomerReason != after.NotCustomerReason) {
+			line += " (trước đó: " + was + ")"
 		}
 		lines = append(lines, line)
 	}
 	var kept []string
 	for _, tx := range t.kept {
-		kept = append(kept, fmt.Sprintf("• %s (%s): %s", FormatVND(tx.TransferAmount), noticeTime(tx), customerOrNone(tx)))
+		kept = append(kept, fmt.Sprintf("• %s (%s): %s", FormatVND(tx.TransferAmount), noticeTime(tx), customerText(tx, "không ghi khách")))
 	}
 	return strings.TrimSpace(engine.FillMessageTemplate(engine.TaskPromptInstructions(t.tenantID, engine.PromptSePayReplyAnswer),
 		map[string]string{"nhan_vien": staffName, "danh_sach": strings.Join(lines, "\n"), "danh_sach_giu": strings.Join(kept, "\n"), "cau_hoi": strings.Join(t.questions, "\n")},

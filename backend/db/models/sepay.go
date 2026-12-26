@@ -39,6 +39,11 @@ type SePayTransaction struct {
 	// (engine.ZaloStaffID) for a reply, a CQA user id for a manual choice.
 	CustomerConfirmedRef string `gorm:"type:varchar(100);not null;default:''" json:"-"`
 	CustomerMessageID    string `gorm:"type:varchar(255);not null;default:''" json:"-"` // the Zalo reply it came from
+	// NotCustomerReason says what the money is when a person confirmed that it is
+	// no customer's (a refund to the company, an internal transfer...). It is ""
+	// otherwise; when set, CustomerCode is "" and the confirmed columns say who
+	// said so.
+	NotCustomerReason string `gorm:"type:varchar(255);not null;default:''" json:"not_customer_reason"`
 	// CustomerDecidedAt is when the person last decided, taking the customer
 	// off included: the time their message was sent, not when it was read.
 	CustomerDecidedAt *time.Time `json:"-"`

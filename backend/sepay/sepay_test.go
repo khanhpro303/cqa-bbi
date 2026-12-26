@@ -325,6 +325,7 @@ func TestReplyReadingNeverEndsWithAnOpenDecision(t *testing.T) {
 		bad2    = `record_customer {"transaction":"GD2","customer_code":"S999"}`
 		nowhere = `record_customer {"transaction":"GD9","customer_code":"S101"}`
 		ask1    = `ask_staff {"transactions":"GD1","question":"Mã nào ạ?"}`
+		none1   = `record_not_customer {"transaction":"GD1"}`
 	)
 	for _, tc := range []struct {
 		name   string
@@ -337,6 +338,13 @@ func TestReplyReadingNeverEndsWithAnOpenDecision(t *testing.T) {
 		{"asking about one of two refused", []ai.ToolChatResponse{use(bad1, bad2), use(ask1), use(finish)}, false, 0},
 		{"one asked, the other made good", []ai.ToolChatResponse{use(bad1, bad2), use(ask1, ok2), use(finish)}, true, 1},
 		{"no code", []ai.ToolChatResponse{use(`record_customer {"transaction":"GD1","customer_code":""}`), use(finish)}, false, 0},
+		{"not a customer's", []ai.ToolChatResponse{use(`record_not_customer {"transaction":"GD1","reason":"hoàn tiền công ty"}`, finish)}, true, 1},
+		{"not a customer's, no reason", []ai.ToolChatResponse{use(none1), use(finish)}, false, 0},
+		{"not a customer's, yet a code", []ai.ToolChatResponse{use(`record_not_customer {"transaction":"GD1","reason":"lãi","customer_code":"S101"}`), use(finish)}, false, 0},
+		{"a refused correction, then asked", []ai.ToolChatResponse{use(ok1, ok2), use(none1), use(ask1), use(finish)}, true, 1},
+		{"a question asked badly, then well", []ai.ToolChatResponse{use(ok1), use(`ask_staff {"transactions":"GD1,GD2","question":""}`),
+			use(`ask_staff {"transactions":"GD1,GD2","question":"GD2 mã nào ạ?"}`), use(finish)}, true, 1},
+		{"a refused correction, then made good", []ai.ToolChatResponse{use(ok1), use(bad1), use(ok1), use(finish)}, true, 1},
 		{"no code, then made good", []ai.ToolChatResponse{use(`record_customer {"transaction":"GD1"}`), use(ok1), use(finish)}, true, 1},
 		{"broken arguments", []ai.ToolChatResponse{use(`record_customer {"transaction":"GD1"`), use(finish), use(finish)}, false, 0},
 		{"a code of the wrong type", []ai.ToolChatResponse{use(`record_customer {"transaction":"GD1","customer_code":101}`, ok2), use(finish)}, false, 1},
@@ -352,12 +360,12 @@ func TestReplyReadingNeverEndsWithAnOpenDecision(t *testing.T) {
 				return engine.TenantAIProvider{Client: model, Provider: "test", Model: "test"}, nil
 			}
 			t.Cleanup(func() { ReplyModel = saved })
-			turn := &replyTurn{chosen: map[string]string{}, scope: &replyScope{
+			turn := &replyTurn{chosen: map[string]CustomerChoice{}, scope: &replyScope{
 				customers: []models.CachedCustomer{{MA: "S101", HO_VA_TEN: "Helmets4u"}}, main: 1,
 				items: []replyItem{{ref: "GD1", tx: models.SePayTransaction{ID: "one"}}, {ref: "GD2", tx: models.SePayTransaction{ID: "two"}}},
 			}}
 			err := turn.run(t.Context(), nil, "Nhung", "S101")
-			if (err == nil) != tc.done || len(turn.order) != tc.order || len(model.rounds) != 0 {
+			if (err == nil) != tc.done || len(turn.order) != tc.order || len(turn.chosen) != tc.order || len(model.rounds) != 0 {
 				t.Fatalf("err %v, decided %v, rounds left %d, last told %q", err, turn.order, len(model.rounds), model.last)
 			}
 		})
