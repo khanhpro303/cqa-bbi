@@ -220,6 +220,9 @@ func TestAppChatTellsWhatATurnGetsMySQL(t *testing.T) {
 	})
 	var got []string
 	for _, spec := range f.seen[0].Tools {
+		if properties, _ := spec.Parameters["properties"].(map[string]any); properties["files"] != nil {
+			t.Errorf("%s asks for files, which only a Zalo chat can send", spec.Name)
+		}
 		if spec.Name != agents.ToolReadAgentPlaybook {
 			got = append(got, spec.Name)
 		}

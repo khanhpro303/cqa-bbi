@@ -114,7 +114,7 @@ func (s *appChatTools) ListTools(ctx context.Context, tenantID string, auth nati
 		if text, ok := appChatDescriptions[spec.Name]; ok {
 			out[i].Description = text
 		}
-		if spec.Name == agents.ToolInternalWorkPlan {
+		if spec.Name == agents.ToolInternalWorkPlan || spec.Name == agents.ToolMyAssistantWork {
 			out[i].Parameters = withoutProperty(spec.Parameters, "files") // sent in a Zalo chat
 		}
 	}

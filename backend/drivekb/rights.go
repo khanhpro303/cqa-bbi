@@ -73,7 +73,7 @@ func (rules Rules) CanRead(f models.DriveKnowledgeFile, r Reader) bool {
 // openToStaff reports whether everyone who works here may read f now, whatever
 // their department and Google account.
 func (rules Rules) openToStaff(f models.DriveKnowledgeFile) bool {
-	return rules.CanRead(f, Reader{Staff: true})
+	return rules.CanRead(f, Reader{Staff: true, Google: &GoogleAccount{}})
 }
 
 // Guards reports whether the Google guard decides on f after the tags.

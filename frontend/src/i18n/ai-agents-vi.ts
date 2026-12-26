@@ -187,7 +187,7 @@ export default {
   ag_tool_draft_order_unapprove: 'Huỷ duyệt đơn đặt hàng',
   ag_tool_search_knowledge: 'Tìm tài liệu',
   ag_tool_search_drive: 'Tìm trong kho Google Drive',
-  ag_tool_help_search_drive: 'Trợ lý riêng tìm và đọc ghi chú nội bộ trong kho Google Drive của công ty, chỉ những ghi chú bạn được đọc. Việc có đọc ghi chú không dành cho mọi nhân viên thì chỉ bạn và chủ tài khoản xem được kết quả.',
+  ag_tool_help_search_drive: 'Trợ lý riêng tìm và đọc ghi chú nội bộ trong kho Google Drive của công ty, chỉ những ghi chú bạn được đọc. Việc có đọc ghi chú không dành cho mọi nhân viên thì trên trang việc chỉ bạn và chủ tài khoản xem được kết quả.',
   ag_tool_read_file: 'Đọc file của việc',
   ag_tool_help_read_file: 'Trợ lý riêng đọc file người giao gửi kèm và file đã tạo trong cùng việc. Ảnh và bản scan do model AI nhìn rồi chép lại. Tự có, không cần chọn.',
   ag_tool_read_agent_playbook: 'Đọc hướng dẫn nghiệp vụ',

@@ -187,7 +187,7 @@ export default {
   ag_tool_draft_order_unapprove: 'Unapprove sales order',
   ag_tool_search_knowledge: 'Search documents',
   ag_tool_search_drive: 'Search the Google Drive library',
-  ag_tool_help_search_drive: 'A personal assistant finds and reads internal notes in the company’s Google Drive library, only those you may read. When it read a note not open to all staff, only you and the workspace owner see the result.',
+  ag_tool_help_search_drive: 'A personal assistant finds and reads internal notes in the company’s Google Drive library, only those you may read. When it read a note not open to all staff, only you and the workspace owner see the result on the tasks page.',
   ag_tool_read_file: 'Read task files',
   ag_tool_help_read_file: 'A personal assistant reads the files sent with its task and those made in it. An AI model looks at pictures and scans and copies them out. Always on, never ticked.',
   ag_tool_read_agent_playbook: 'Read business guides',

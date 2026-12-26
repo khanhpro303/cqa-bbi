@@ -121,7 +121,7 @@ trong [kho Google Drive](./drive-knowledge.md) của công ty. Cần quản tr�
   lớp quyền Google nếu đang bật. Ghi chú bạn không được đọc thì trợ lý nhận câu trả lời y như ghi chú
   không tồn tại.
 - Mỗi lần tìm trả về tối đa 8 đoạn gần nghĩa nhất, ưu tiên đoạn có đúng chữ cần tìm khi trợ lý đưa mã
-  hàng hay số văn bản; không ghi chú nào có đúng chữ đó thì trợ lý được báo rõ. Thiếu ý thì trợ lý đọc
+  hàng hay số văn bản (tìm BH-05 không tính BH-050); không ghi chú nào có đúng chữ đó thì trợ lý được báo rõ. Thiếu ý thì trợ lý đọc
   tiếp ghi chú đó theo thứ tự, mỗi phần tối đa 20 đoạn. Dán link ghi chú vào yêu cầu cũng được.
 - Ghi chú đã sửa trên Drive mà app chưa nạp lại thì trợ lý được báo đó là bản cũ. Đã ngắt kết nối kho
   thì trợ lý được báo là kho chưa nối.
@@ -133,7 +133,10 @@ trong [kho Google Drive](./drive-knowledge.md) của công ty. Cần quản tr�
   có quyền **Hội thoại** đọc được, và admin mở được **Phiên agent** xem được chữ trợ lý viết ra ở đó;
   nhật ký này không lưu các đoạn ghi chú mà công cụ trả về.
 - Bạn mất quyền với một ghi chú thì trợ lý không đọc được nó nữa, nhưng phần đã viết vào kết quả của việc
-  cũ vẫn còn. Muốn bỏ thì xóa việc đó.
+  cũ vẫn còn. Xóa việc đó thì mất kết quả, lịch sử và file; tin đã gửi qua Zalo, phiên agent đã ghi và việc khác
+  đã dùng lại kết quả thì không mất theo.
+- Việc được đánh dấu theo quyền của ghi chú lúc trợ lý đọc. Sau đó mới siết quyền ghi chú thì việc cũ giữ
+  nguyên như trước.
 - Agent của công ty và chatbot không có công cụ này, kể cả khi lưu tên nó vào agent.
 
 Code: `agenttask/search_drive.go`, `drivekb/search.go`, `drivekb/read.go`.
@@ -165,7 +168,8 @@ trợ lý không tự ghi thêm gì.
   **CRM** (đọc). Khách mà trợ lý tìm ra giữa chừng thì ghi nhớ chưa tự đi kèm.
 - Xóa một việc thì trợ lý không xem lại được việc đó nữa; phần đã dùng trong việc khác
   vẫn nằm ở việc đó. Việc cũng tự xóa theo thời hạn lưu phiên agent (mặc định 90 ngày).
-- Người có quyền AI Agents xem được kết quả việc. Trợ lý được dặn không chép lại ghi nhớ
+- Người có quyền AI Agents xem được kết quả việc, trừ việc có file gửi kèm hoặc có đọc ghi chú không dành cho
+  mọi nhân viên. Trợ lý được dặn không chép lại ghi nhớ
   riêng vào kết quả, nhưng lời dặn này không chặn được tuyệt đối.
 
 Code: `agenttask/past_work.go`, `agentmemory/task.go`, `api/handlers/assistant_memory.go`.

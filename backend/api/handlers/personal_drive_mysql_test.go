@@ -143,7 +143,8 @@ func TestPersonalAssistantSearchesDriveMySQL(t *testing.T) {
 			t.Error("a note of one department does not mark the work")
 		}
 		for exact, holds := range map[any]bool{1800: false, 1799: true, "ZX-999": false} {
-			if a, text, _ = ask(call, map[string]any{"query": "LS2", "exact": exact}); strings.Contains(a.Message, "nguyên văn") == holds {
+			a, text, failed = ask(call, map[string]any{"query": "LS2", "exact": exact})
+			if failed || len(a.Passages) == 0 || strings.Contains(a.Message, "nguyên văn") == holds || strings.Contains(a.Passages[0].Text, fmt.Sprint(exact)) != holds {
 				t.Errorf("exact %v = %.300s", exact, text)
 			}
 		}
