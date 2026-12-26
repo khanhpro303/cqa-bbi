@@ -58,6 +58,32 @@ export interface CustomerDebtCustomer {
   next_due_date?: string
   next_due_amount?: number
   days_until_next_due?: number
+  max_overdue_days?: number
+}
+
+/**
+ * The total receivable split by payment date, from the oldest debt to what is
+ * not due yet. Every open balance is in exactly one part (backend Totals.add).
+ */
+export const customerDebtParts = [
+  { key: 'overdue_over_90', label: 'debt_aging_90_plus' },
+  { key: 'overdue_61_90', label: 'debt_aging_61_90' },
+  { key: 'overdue_31_60', label: 'debt_aging_31_60' },
+  { key: 'overdue_1_30', label: 'debt_aging_1_30' },
+  { key: 'due_today_amount', label: 'debt_today' },
+  { key: 'due_soon_amount', label: 'debt_soon' },
+  { key: 'later_amount', label: 'debt_later' },
+  { key: 'unknown_due_amount', label: 'debt_unknown' },
+] as const
+
+export type CustomerDebtPart = typeof customerDebtParts[number]['key']
+export type CustomerDebtFilter = 'all' | 'overdue_amount' | 'credit_amount' | CustomerDebtPart
+
+/** What a customer (or the report) owes in one part or figure. */
+export function customerDebtOf(totals: CustomerDebtTotals, key: Exclude<CustomerDebtFilter, 'all'>): number {
+  // Due later is future without the soon window; rounded because amounts have two decimals.
+  if (key === 'later_amount') return Math.max(0, Math.round((totals.future_amount - totals.due_soon_amount) * 100) / 100)
+  return totals[key]
 }
 
 export interface CustomerDebtReport {
@@ -126,10 +152,20 @@ export function customerDebtConfigProblem(config: CustomerDebtConfig): string {
 }
 
 export function customerDebtDate(value: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeZone: customerDebtTimeZone })
+  return new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: customerDebtTimeZone })
     .format(new Date(value))
+}
+
+/** Whole days from one report date (YYYY-MM-DD) to another. */
+export function customerDebtDaysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000)
 }
 
 export function customerDebtAmount(value: number, currency: string, locale: string): string {
   return new Intl.NumberFormat(locale, { style: 'currency', currency, minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(value)
+}
+
+/** The number alone, for a table whose head names the currency. */
+export function customerDebtNumber(value: number, locale: string): string {
+  return new Intl.NumberFormat(locale, { minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(value)
 }
