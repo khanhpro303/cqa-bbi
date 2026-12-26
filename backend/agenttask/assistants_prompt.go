@@ -76,8 +76,8 @@ func assistantsBlock(ctx context.Context, tenantID string, grant *engine.Assista
 			log.Printf("[my-assistants] prompt: list sent files: %v", err)
 		}
 		if !grant.SentAt.IsZero() {
-			// Files of one message are listed milliseconds apart.
-			end := grant.SentAt.Add(time.Second)
+			// Files of one turn are listed milliseconds apart.
+			end := grant.SentAt.Add(50 * time.Millisecond)
 			sent = slices.DeleteFunc(sent, func(f agents.SentFile) bool { return f.SentAt.After(end) })
 		}
 		if promptKey == engine.PromptMyAssistants {
@@ -119,6 +119,10 @@ func assistantsBlock(ctx context.Context, tenantID string, grant *engine.Assista
 	if len(sent) > 0 {
 		zone := tenantZone(tenantID)
 		b.WriteString("\n<file_vua_gui>")
+		if !grant.SentAt.IsZero() {
+			// One that did not get here in time is not to be taken for an older one.
+			fmt.Fprintf(&b, "\nTin đang trả lời gửi lúc %s.", grant.SentAt.In(zone).Format("15:04 02/01"))
+		}
 		for _, f := range sent {
 			what := "ảnh"
 			if !f.Photo {

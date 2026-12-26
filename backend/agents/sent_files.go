@@ -22,7 +22,7 @@ import (
 const (
 	sentFilesFor  = 24 * time.Hour
 	sentFilesKept = 10
-	// sentFilesWait is how long a reply waits for the list at most.
+	// sentFilesWait is about how long a reply waits for the list at most.
 	sentFilesWait = 1500 * time.Millisecond
 	// sentFilesNoteWait lets Redis miss a beat: a turn that comes again later
 	// may find the next message answered without its file.
@@ -40,44 +40,8 @@ type SentFile struct {
 }
 
 func (c PersonalChat) sentFilesKey() string {
-	return "my_assistants:sent_files:" + c.sum(c.UserID)
-}
-
-// senderKey names whose a message in the chat is.
-func (c PersonalChat) senderKey(messageID string) string {
-	return "my_assistants:sent_by:" + c.sum(messageID)
-}
-
-func (c PersonalChat) sum(of string) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{c.TenantID, c.ChannelID, c.SenderID, of}, "\x00")))
-	return hex.EncodeToString(sum[:])
-}
-
-// ClaimMessages records that these messages in chat are its user's, and
-// reports whether they all are: a message stays with whom it was first
-// recorded for. The Zalo account may be linked to somebody else before a
-// message is answered, or answered again.
-func ClaimMessages(ctx context.Context, chat PersonalChat, ids ...string) (bool, error) {
-	if chat.UserID == "" || len(ids) == 0 || db.RedisClient == nil {
-		return false, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, sentFilesWait)
-	defer cancel()
-	return chat.claim(ctx, ids)
-}
-
-func (c PersonalChat) claim(ctx context.Context, ids []string) (bool, error) {
-	keys := make([]string, len(ids))
-	pipe := db.RedisClient.Pipeline()
-	for i, id := range ids {
-		keys[i] = c.senderKey(id)
-		pipe.SetNX(ctx, keys[i], c.UserID, sentFilesFor)
-	}
-	owners := pipe.MGet(ctx, keys...)
-	if _, err := pipe.Exec(ctx); err != nil {
-		return false, err
-	}
-	return !slices.ContainsFunc(owners.Val(), func(owner any) bool { return owner != any(c.UserID) }), nil
+	sum := sha256.Sum256([]byte(strings.Join([]string{c.TenantID, c.ChannelID, c.SenderID, c.UserID}, "\x00")))
+	return "my_assistants:sent_files:" + hex.EncodeToString(sum[:])
 }
 
 // SentMessage is a message in a PersonalChat, sent when Zalo says it was.
@@ -89,17 +53,29 @@ type SentMessage struct {
 
 // NoteSentFiles remembers the files of the messages of the turn turnID, in the
 // order they were sent, when its person may run assistants. The caller has
-// proven that they are from chat; files of a turn that began as another
-// user's (ClaimMessages) are not kept. Noting a turn again changes nothing. A
-// turn whose files could not be remembered must not be answered: "this file"
-// would then be an older one.
+// proven that they are from chat; a file sent before the company said that the
+// account is this person's (linkedSince) is not kept. Noting a turn again
+// changes nothing. A turn whose files could not be remembered must not be
+// answered: "this file" would then be an older one.
 func NoteSentFiles(ctx context.Context, chat PersonalChat, turnID string, messages []SentMessage) error {
+	if db.RedisClient == nil {
+		return nil // no assistant runs either
+	}
+	grant, err := OwnAssistants(ctx, chat, turnID)
+	if err != nil || grant == nil {
+		return err
+	}
+	since, err := chat.linkedSince(ctx)
+	if err != nil {
+		return err
+	}
 	now := time.Now()
-	var ids []string
 	var members []redis.Z
 	for _, m := range messages {
-		ids = append(ids, m.ID)
-		if m.SentAt.IsZero() || m.SentAt.After(now) {
+		if m.SentAt.Before(since) {
+			continue
+		}
+		if m.SentAt.After(now) {
 			m.SentAt = now
 		}
 		for _, f := range m.Files {
@@ -118,22 +94,11 @@ func NoteSentFiles(ctx context.Context, chat PersonalChat, turnID string, messag
 			members = append(members, redis.Z{Score: float64(m.SentAt.UnixMilli() + int64(len(members))), Member: raw})
 		}
 	}
-	if len(members) == 0 || db.RedisClient == nil {
-		return nil // without Redis no assistant runs either
-	}
-	grant, err := OwnAssistants(ctx, chat, turnID)
-	if err != nil {
-		return err
-	}
-	if grant == nil {
-		_, _ = ClaimMessages(ctx, chat, ids...) // for whoever has the account next
+	if len(members) == 0 {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, sentFilesNoteWait)
 	defer cancel()
-	if own, err := chat.claim(ctx, ids); err != nil || !own {
-		return err
-	}
 	key := chat.sentFilesKey()
 	pipe := db.RedisClient.TxPipeline()
 	pipe.ZAddNX(ctx, key, members...)

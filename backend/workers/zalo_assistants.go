@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"log"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/channels"
@@ -23,13 +24,15 @@ func zaloOAAssistants(ctx context.Context, payload ZaloWebhookPayload, channel m
 			return nil
 		}
 	}
-	grant, err := agents.OwnAssistants(ctx, agents.PersonalChat{TenantID: channel.TenantID, ChannelID: channel.ID,
-		SenderID: payload.Sender.ID, UserID: staffUser}, complaintTurnID(channel.ID, payload))
+	last, _ := strictZaloWebhookTime(payload.Timestamp)
+	first := last
+	if payload.CollectedSinceMS > 0 {
+		first = time.UnixMilli(payload.CollectedSinceMS)
+	}
+	grant, err := agents.TurnAssistants(ctx, agents.PersonalChat{TenantID: channel.TenantID, ChannelID: channel.ID,
+		SenderID: payload.Sender.ID, UserID: staffUser}, complaintTurnID(channel.ID, payload), first, last)
 	if err != nil {
 		log.Printf("[my-assistants] channel %s: read the sender's rights: %v", channel.ID, err)
-	}
-	if grant != nil {
-		grant.SentAt, _ = strictZaloWebhookTime(payload.Timestamp)
 	}
 	return grant
 }

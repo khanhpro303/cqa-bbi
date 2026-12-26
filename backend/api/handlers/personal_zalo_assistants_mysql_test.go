@@ -29,7 +29,7 @@ func personalZaloStaffChat(t *testing.T, f chatFixture) (models.Channel, func(se
 		IsActive: true, Metadata: `{"casual_full_agent_turns":5}`, CredentialsEncrypted: []byte("fixture")}
 	rows := []any{&channel}
 	for zalo, user := range map[string]string{"99111": "user-1", "99112": "user-2"} {
-		rows = append(rows, &models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: channel.ID, UserID: user, ZaloUserID: zalo, Name: user, Status: "active"})
+		rows = append(rows, &models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: channel.ID, UserID: user, ZaloUserID: zalo, Name: user, Status: "active", UpdatedAt: time.Now().Add(-24 * time.Hour)})
 	}
 	for _, row := range rows {
 		if err := db.DB.Create(row).Error; err != nil {

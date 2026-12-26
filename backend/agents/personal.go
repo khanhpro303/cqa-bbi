@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -71,6 +72,44 @@ func OwnAssistants(ctx context.Context, chat PersonalChat, turnID string) (*engi
 		return nil, err
 	}
 	return &engine.AssistantsGrant{UserID: chat.UserID, TurnID: turnID, ChatID: chatID}, nil
+}
+
+// TurnAssistants is OwnAssistants for a turn that was written from first to
+// last; nil too when the company has said since whose the account is
+// (linkedSince): the words may be of whoever had it then.
+func TurnAssistants(ctx context.Context, chat PersonalChat, turnID string, first, last time.Time) (*engine.AssistantsGrant, error) {
+	grant, err := OwnAssistants(ctx, chat, turnID)
+	if err != nil || grant == nil {
+		return nil, err
+	}
+	since, err := chat.linkedSince(ctx)
+	if err != nil || first.Before(since) {
+		return nil, err
+	}
+	grant.SentAt = last
+	return grant, nil
+}
+
+// linkedSince is when the company last said whose the account is. Its staff
+// record holds the Zalo account itself, or a verified link names the record. A
+// record that is deleted leaves no time behind: an older link that then counts
+// is as old as it says.
+func (c PersonalChat) linkedSince(ctx context.Context) (time.Time, error) {
+	d, err := database(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	var said []time.Time
+	err = d.Raw(`SELECT updated_at FROM zalo_whitelist WHERE tenant_id = ? AND channel_id = ? AND zalo_user_id = ?
+		UNION ALL
+		SELECT GREATEST(link.verified_at, staff.updated_at) FROM personal_zalo_identity_links AS link
+		JOIN zalo_whitelist AS staff ON staff.id = link.target_id AND staff.tenant_id = link.tenant_id
+		WHERE link.tenant_id = ? AND link.channel_id = ? AND link.sender_id = ? AND link.kind = 'staff' AND link.verified_at IS NOT NULL`,
+		c.TenantID, c.ChannelID, c.SenderID, c.TenantID, c.ChannelID, c.SenderID).Scan(&said).Error
+	if err != nil || len(said) == 0 {
+		return time.Now(), err // unlinked just now
+	}
+	return slices.MaxFunc(said, time.Time.Compare), nil
 }
 
 // MemberRights is what userID may do in the workspace now; nothing when they

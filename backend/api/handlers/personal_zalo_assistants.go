@@ -26,12 +26,10 @@ func personalZaloAssistants(ctx context.Context, req personalZaloChatbotRequest,
 		log.Printf("[my-assistants] channel %s: verify the sender: %v", req.ChannelID, err)
 		return nil
 	}
-	grant, err := agents.OwnAssistants(ctx, agents.PersonalChat{TenantID: req.TenantID, ChannelID: req.ChannelID, SenderID: req.SenderID, UserID: userID}, dongNghiepTurnID(req))
+	grant, err := agents.TurnAssistants(ctx, agents.PersonalChat{TenantID: req.TenantID, ChannelID: req.ChannelID, SenderID: req.SenderID, UserID: userID},
+		dongNghiepTurnID(req), personalZaloTurnMessages(req)[0].SentAt, req.SentAt)
 	if err != nil {
 		log.Printf("[my-assistants] channel %s: read the sender's rights: %v", req.ChannelID, err)
-	}
-	if grant != nil {
-		grant.SentAt = req.SentAt
 	}
 	return grant
 }

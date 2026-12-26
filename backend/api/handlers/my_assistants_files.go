@@ -46,19 +46,6 @@ var errSentFilesSlow = assistantRefusal{"files_too_slow", "Chưa giao việc: t�
 // readSentFile downloads a file from Zalo's own hosts.
 var readSentFile = channels.NewPersonalZaloAttachmentArchive("").ReadSource
 
-// claimPersonalZaloTurn records whose a 1:1 turn is that the gateway goes on
-// collecting (agents.ClaimMessages), so that its files are not kept for another
-// member the Zalo account is linked to meanwhile. A failure is only logged.
-func claimPersonalZaloTurn(ctx context.Context, req personalZaloChatbotRequest) {
-	chat, err := personalZaloOwnChat(ctx, req)
-	if err == nil {
-		_, err = agents.ClaimMessages(ctx, chat, req.MessageID)
-	}
-	if err != nil {
-		log.Printf("[my-assistants] channel %s: record whose turn it is: %v", req.ChannelID, err)
-	}
-}
-
 // notePersonalZaloSentFiles remembers the files of a staff member's 1:1 turn,
 // which the bot is about to answer as Chatbot or as Internbot, for their
 // assistants (agents.NoteSentFiles).
@@ -71,10 +58,7 @@ func notePersonalZaloSentFiles(ctx context.Context, req personalZaloChatbotReque
 	if err != nil || chat.UserID == "" {
 		return err
 	}
-	turn := req.InternbotTurnMessages
-	if len(turn) == 0 {
-		turn = []personalZaloRecentMessage{{MessageID: req.MessageID, SentAt: req.SentAt}}
-	}
+	turn := personalZaloTurnMessages(req)
 	messages := make([]agents.SentMessage, len(turn))
 	for i, m := range turn {
 		messages[i] = agents.SentMessage{ID: m.MessageID, SentAt: m.SentAt}

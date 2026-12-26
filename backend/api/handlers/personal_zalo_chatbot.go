@@ -569,9 +569,6 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			} else {
 				wait = conversationturn.Wait(req.Text, personalZaloTurnContinues(req))
 			}
-			if usageAgentType == agents.TierPrivate {
-				claimPersonalZaloTurn(ctx, req)
-			}
 			c.JSON(http.StatusAccepted, gin.H{"conversation_defer": gin.H{
 				"mode": "chatbot", "idle_ms": wait.Milliseconds(),
 				"max_wait_ms":        conversationturn.MaxWait.Milliseconds(),

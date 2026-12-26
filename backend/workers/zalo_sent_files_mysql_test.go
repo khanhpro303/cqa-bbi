@@ -130,7 +130,8 @@ func TestZaloOANotesSentFilesMySQL(t *testing.T) {
 	db.RedisClient = client
 	_ = down.Close()
 
-	// The account is linked to a colleague, and the message comes once more.
+	// The account is linked to a colleague. The message comes once more, and one
+	// sent before that comes for the first time.
 	if err := f.db.Model(&models.UserTenant{}).Where("tenant_id = ? AND user_id = ?", f.tenant, f.clerk).Update("permissions", `{"personal_assistants":"rw"}`).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -138,8 +139,19 @@ func TestZaloOANotesSentFilesMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	process(sent)
+	process(lost)
 	if got := kept("10001", f.clerk); len(got) != 0 {
 		t.Errorf("a colleague got %v", got)
+	}
+	later := sent
+	later.Message.MsgID, later.Message.Text, later.Timestamp = pkg.NewUUID(), "đọc file này", strconv.FormatInt(time.Now().UnixMilli(), 10)
+	before := sent
+	before.Message.Text = "chào em"
+	for i, words := range [][]ZaloWebhookPayload{{later}, {before, later}, {sent, later}, {sent}} {
+		turn, _ := mergeZaloTurn(zaloTurnState{SessionID: "s", Messages: words})
+		if grant := zaloOAAssistants(t.Context(), turn, channel, channels.ZaloOACredentials{AppID: "app", OAId: oa}, "s", ""); (grant != nil) != (i == 0) {
+			t.Errorf("the colleague's turn of %d messages = %+v", len(words), grant)
+		}
 	}
 	send("10001", "user_send_file", true)
 	if got := kept("10001", f.clerk); len(got) != 1 {

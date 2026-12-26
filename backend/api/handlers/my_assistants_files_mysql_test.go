@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,9 +55,9 @@ func TestFilesSentInChatMySQL(t *testing.T) {
 	}
 	old := readSentFile
 	t.Cleanup(func() { readSentFile = old })
-	downloads := 0
+	var downloads atomic.Int32
 	readSentFile = func(_ context.Context, url string, most int64) ([]byte, error) {
-		downloads++
+		downloads.Add(1)
 		if data, ok := contents[url]; ok && int64(len(data)) <= most {
 			return data, nil
 		}
@@ -189,9 +190,9 @@ func TestFilesSentInChatMySQL(t *testing.T) {
 	// An assistant that is off is told at once.
 	f.ok(t, "user-2", "m4", agents.ToolSaveMyAssistant, map[string]any{"name": "Nghỉ", "instructions": "x"})
 	f.ok(t, "user-2", "m4", agents.ToolSaveMyAssistant, map[string]any{"assistant": "Nghỉ", "is_active": false})
-	downloads = 0
-	if out, failed := give(turn("99112", "user-2", "m4"), "Nghỉ", csv); !failed || out["error"] != "assistant_off" || downloads != 0 {
-		t.Errorf("an assistant that is off, after %d downloads: %v", downloads, out)
+	downloads.Store(0)
+	if out, failed := give(turn("99112", "user-2", "m4"), "Nghỉ", csv); !failed || out["error"] != "assistant_off" || downloads.Load() != 0 {
+		t.Errorf("an assistant that is off, after %d downloads: %v", downloads.Load(), out)
 	}
 	if left := time.Until(sentFilesBy(t.Context())); left > sentFilesBlind || left < sentFilesBlind-time.Second {
 		t.Errorf("a turn that does not say when it ends downloads for %v", left)
@@ -414,23 +415,60 @@ func TestPersonalZaloNotesSentFilesMySQL(t *testing.T) {
 	answer(third)
 	check("Internbot answers", "ba", "hai", "một")
 
-	// The account is linked to somebody else before the turn is answered.
+	// The account is linked to somebody else before the turn is answered: they
+	// have neither its files nor their assistants work on its words, also when
+	// the message the turn began with was recalled.
 	hello := personalZaloRecentMessage{MessageID: "901", SenderID: "99112", SentAt: start.Add(41 * time.Second), Text: "em ơi"}
 	send(hello, nil)
+	f.confirm(t, channel.ID, "99112", "user-1")
 	if err := db.DB.Model(&models.ZaloWhitelist{}).Where("channel_id = ? AND zalo_user_id = ?", channel.ID, "99112").Update("user_id", "user-1").Error; err != nil {
 		t.Fatal(err)
 	}
 	added := file("gửi tiếp") // the gateway adds it to the turn by itself
 	added.SentAt = hello.SentAt.Add(time.Second)
 	answer(hello, added)
+	answer(added)
 	answer(third)
 	check("the account changes hands", "ba", "hai", "một")
 	if got := kept("99112", "user-1"); len(got) != 0 {
 		t.Errorf("the new holder of the account has %v", got)
 	}
-	answer(file("của người mới"))
+	grant := func(turn ...personalZaloRecentMessage) *engine.AssistantsGrant {
+		req := message("99112")
+		req.InternbotTurnMessages, req.MessageID, req.SentAt = turn, turn[len(turn)-1].MessageID, turn[len(turn)-1].SentAt
+		return personalZaloAssistants(t.Context(), req, personalZaloERPIdentity{AgentType: agents.TierPrivate})
+	}
+	own := file("của người mới")
+	own.SentAt = time.Now()
+	if got := grant(hello, own); got != nil {
+		t.Errorf("a turn that began before runs assistants: %+v", got)
+	}
+	if got := grant(own); got == nil || got.UserID != "user-1" || !got.SentAt.Equal(own.SentAt) {
+		t.Errorf("the new holder's turn = %+v", got)
+	}
+	answer(own)
 	if got := kept("99112", "user-1"); !slices.Equal(got, []string{"của người mới"}) {
 		t.Errorf("the new holder's own files: %v", got)
+	}
+
+	// An account that a verified link names is its holder's since the link.
+	var staff models.ZaloWhitelist
+	if err := db.DB.Where("channel_id = ? AND zalo_user_id = ?", channel.ID, "99111").Take(&staff).Error; err != nil {
+		t.Fatal(err)
+	}
+	linked, sender := time.Now().Add(-time.Minute), "99114"
+	link := models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
+		Kind: personalZaloStaffIdentity, TargetID: staff.ID, SenderID: &sender, VerifiedAt: &linked, ExpiresAt: linked, CreatedAt: linked}
+	if err := db.DB.Create(&link).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Delete(&link) })
+	for _, late := range []time.Duration{-time.Second, time.Second} {
+		req := message(sender)
+		req.SentAt = linked.Add(late)
+		if got := personalZaloAssistants(t.Context(), req, personalZaloERPIdentity{AgentType: agents.TierPrivate}); (got != nil) != (late > 0) {
+			t.Errorf("sent %v after the link = %+v", late, got)
+		}
 	}
 }
 

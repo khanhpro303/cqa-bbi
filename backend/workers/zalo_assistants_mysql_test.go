@@ -37,7 +37,7 @@ func newAssistantChat(t *testing.T, channel models.Channel) assistantChat {
 	for user, c := range map[string]struct{ zalo, permissions string }{f.staff: {"10001", `{"personal_assistants":"rw"}`}, f.clerk: {"10002", `{"ai_agents":"rw"}`}} {
 		rows = append(rows, &models.User{ID: user, Email: user + "@example.test", PasswordHash: "x", Name: "x"},
 			&models.UserTenant{UserID: user, TenantID: f.tenant, Role: "member", Permissions: c.permissions},
-			&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: f.channel.ID, UserID: user, ZaloUserID: c.zalo, Status: "active"})
+			&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: f.tenant, ChannelID: f.channel.ID, UserID: user, ZaloUserID: c.zalo, Status: "active", UpdatedAt: time.Now().Add(-24 * time.Hour)})
 	}
 	t.Cleanup(func() {
 		for _, m := range []any{&models.AssistantChat{}, &models.ZaloWhitelist{}, &models.UserTenant{}, &models.AppSetting{}, &models.Channel{}} {
@@ -116,6 +116,14 @@ func TestZaloOAAssistantsMySQL(t *testing.T) {
 		}
 	}
 
+	// What was sent before the last of that is nobody's turn.
+	if grant := zaloOAAssistants(t.Context(), turn, channel, credentials, "active", ""); grant != nil {
+		t.Errorf("sent before the account was linked: grant = %+v", grant)
+	}
+	turn = collected("10001", message("m1", "10001"), message("m2", "10001"))
+	if grant := zaloOAAssistants(t.Context(), turn, channel, credentials, "active", ""); grant == nil {
+		t.Error("sent after the account was linked: no grant")
+	}
 	unsigned := turn
 	unsigned.SignatureVerified = false
 	for name, c := range map[string]struct {
