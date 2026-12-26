@@ -399,6 +399,7 @@ defineExpose({ showWorkMessage })
   align-items: center;
   gap: 4px;
   margin-inline: 8px;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 .message-meta .v-icon { color: var(--thread-accent); }

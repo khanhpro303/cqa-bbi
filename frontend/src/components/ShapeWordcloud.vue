@@ -9,16 +9,18 @@
       hide-details
       class="shape-select mt-3"
     />
-    <div
-      ref="host"
-      class="wordcloud"
-      role="group"
-      :aria-label="t('qualityInsight.cloudTitle', { title })"
-      @wordclouddrawn="decorateWord"
-      @wordcloudstop="finishRender"
-      @click="selectWord"
-      @keydown="activateWord"
-    />
+    <div class="cloud-frame">
+      <div
+        ref="host"
+        class="wordcloud"
+        role="group"
+        :aria-label="t('qualityInsight.cloudTitle', { title })"
+        @wordclouddrawn="decorateWord"
+        @wordcloudstop="finishRender"
+        @click="selectWord"
+        @keydown="activateWord"
+      />
+    </div>
     <p v-if="renderError" class="text-caption text-medium-emphasis">{{ t('qualityInsight.renderError') }}</p>
   </div>
 </template>
@@ -162,6 +164,7 @@ function renderCloud(useMask: boolean | number = true) {
   ])
   let colorIndex = 0
   element.dispatchEvent(new CustomEvent('wordcloudstart'))
+  element.style.transform = ''
   element.replaceChildren()
   WordCloud(maskedRender ? [mask, element] : element, {
     list,
@@ -189,9 +192,26 @@ function renderCloud(useMask: boolean | number = true) {
   })
 }
 
+// Fit the packed words as a group so wider panels keep the same labels and hit targets.
+function fitCloud(element: HTMLElement) {
+  const box = element.getBoundingClientRect()
+  if (box.width <= 240) return
+  const range = document.createRange()
+  range.selectNodeContents(element)
+  const words = range.getBoundingClientRect()
+  if (!words.width || !words.height) return
+  // Reserve room for focus outlines and avoid magnifying a lone short word too far.
+  const scale = Math.min(1.4, (box.width - 16) / words.width, (box.height - 16) / words.height)
+  if (scale <= 1) return
+  const x = box.width / 2 - (words.left - box.left + words.width / 2) * scale
+  const y = box.height / 2 - (words.top - box.top + words.height / 2) * scale
+  element.style.transform = `translate(${x}px, ${y}px) scale(${scale})`
+}
+
 function finishRender() {
   const element = host.value
-  if (!element || disposed || !props.items.length || element.children.length) return
+  if (!element || disposed || !props.items.length) return
+  if (element.children.length) return fitCloud(element)
   if (maskedRender) {
     // Some browsers alter canvas pixels. The mask can then reserve every grid
     // cell; retry using the library's shape placement without pixel comparison.
@@ -285,7 +305,15 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .shape-select { max-width: 200px; }
-.wordcloud { position: relative; width: 100%; height: 280px; overflow: hidden; margin-top: 8px; }
+.cloud-frame {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  min-height: 280px;
+  max-height: 380px;
+  overflow: clip;
+  margin-top: 8px;
+}
+.wordcloud { position: relative; height: 100%; transform-origin: top left; }
 .wordcloud :deep(.cloud-word) { cursor: pointer; }
 .wordcloud :deep(.cloud-word:hover) { text-decoration: underline; }
 .wordcloud :deep(.cloud-word:focus-visible) { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
