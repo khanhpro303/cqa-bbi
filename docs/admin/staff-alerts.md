@@ -21,6 +21,8 @@ Tin báo đơn Cloudify, đối soát và chiến dịch gửi vào nhóm của 
 
 Việc nội bộ là các mục trên trang **Việc nội bộ**: nhân viên hoặc khách nhờ làm một việc cần theo dõi (soạn hàng, kiểm tồn, gọi xác nhận...). Bot tạo việc khi đọc tin trong nhóm hoặc chat riêng (Zalo OA, Zalo cá nhân, Internbot).
 
+Việc được tạo trực tiếp từ **Insights khách → Việc nội bộ** có luồng giao việc riêng: người tạo chọn người phụ trách, kênh nhắn riêng hoặc nhóm nội bộ, hạn và lịch nhắc ngay trong biểu mẫu. Cài đặt **Báo việc nội bộ mới** bên dưới áp dụng cho việc bot ghi nhận từ hội thoại và các cập nhật được định tuyến theo luồng.
+
 Cài đặt ở tab **Việc nội bộ** của Sửa kênh, riêng với khiếu nại và bàn giao, nhưng một luồng có thể dùng chung nhóm với luồng khiếu nại.
 
 Trên kênh Zalo cá nhân, ô **Nhóm nội bộ** hiển thị các nhóm đã duyệt của chính tài khoản này và nhóm nội bộ qua OA. Nhóm cá nhân cần được chủ workspace hoặc quản trị viên xác nhận chỉ có nhân viên. Nếu nhóm đã được xác nhận trong **Khiếu nại**, bạn có thể chọn lại ngay. Nhóm đã liên kết khách hàng hoặc tài khoản đã rời sẽ không nhận được tin.
@@ -33,7 +35,9 @@ Quy tắc chọn người nhận giống nhau trên cả hai loại kênh.
 
 Khi nhắn riêng, bot ưu tiên kênh nhận việc nếu xác minh được đúng nhân viên trên kênh đó. Nếu thiếu liên kết, bot vẫn dùng kênh đã đăng ký cho nhân viên. Khi OA từ chối tin nhắn, chẳng hạn do quá 7 ngày chưa tương tác, hệ thống thử nhắn cho cùng người qua Zalo cá nhân nếu có đúng một chatbot đang bật và được phép nhắn cho họ. Tin đã gửi một phần hoặc chưa rõ kết quả sẽ không được gửi lại qua kênh khác. Nhóm vẫn nhận qua kênh đã cấu hình.
 
-Có từ 2 luồng thì AI đọc tên và chi tiết việc rồi chọn luồng theo tên và mô tả (prompt **Xếp việc nội bộ vào luồng**, AI Engine › Việc nội bộ). Chỉ 1 luồng thì không gọi AI. Nội dung tin sửa ở **Tin báo việc nội bộ mới** (cùng nhóm).
+Có từ 2 luồng thì AI đọc tên và chi tiết việc rồi chọn luồng theo tên và mô tả (prompt **Xếp việc nội bộ vào luồng**, **AI Engines → Prompt cho các tác vụ AI → Việc nội bộ**). Chỉ 1 luồng thì không gọi AI. Nội dung tin sửa ở **Tin báo việc nội bộ mới** (cùng nhóm).
+
+Mỗi kênh cấu hình tối đa 12 luồng. Mỗi luồng chọn một nhân viên cụ thể hoặc một nhóm nhận tin. Nhóm OA và nhóm Zalo cá nhân là hai lựa chọn loại trừ nhau trong cùng một luồng.
 
 - *Luôn báo thêm vào nhóm của luồng*: nhóm cũng nhận tin khi đã nhắn riêng một người.
 - *Báo cả việc bot chuyển cho nhân viên*: việc sinh ra khi bot chuyển khách cho nhân viên đã được báo vào nhóm bàn giao, nên mặc định không báo lại ở đây.

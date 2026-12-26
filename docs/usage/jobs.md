@@ -1,141 +1,88 @@
-# Tạo công việc
+# Tác vụ AI
 
-Công việc (Job) là đơn vị chính để CQA phân tích chat. Có **2 loại công việc**, mỗi loại phục vụ mục đích khác nhau.
+Tác vụ giúp CQA phân tích hội thoại, chạy công việc định kỳ hoặc gửi báo cáo. Menu và các nút bạn thấy phụ thuộc vào quyền của mình.
 
-## 2 loại công việc
+## Quyền cần có
 
-### 1. Đánh giá chất lượng CSKH (QC Analysis)
+| Việc cần làm | Quyền |
+| --- | --- |
+| Xem danh sách, chi tiết, lịch sử chạy và kết quả | Đọc **Tác vụ AI** |
+| Tạo, sửa, chạy, dừng và chạy thử | Sửa **Tác vụ AI** |
+| Xóa tác vụ, kết quả hoặc lịch sử chạy | Xóa **Tác vụ AI** |
 
-**Mục đích**: Kiểm tra nhân viên có tuân thủ quy định CSKH không.
+Một số loại còn đòi hỏi quyền ở phần liên quan. Ví dụ báo cáo vận hành cần quyền đọc Tin nhắn, tác vụ đối soát cần quyền CRM.
 
-**Cách hoạt động**: AI đọc cuộc chat, đối chiếu với bộ quy tắc bạn đặt ra, rồi cho kết quả:
-- **Đạt / Không đạt** cho từng cuộc chat
-- **Điểm số 0-100**
-- **Danh sách vấn đề** (vi phạm cụ thể, bằng chứng, mức độ nghiêm trọng)
+## Danh sách tác vụ
 
-**Ví dụ quy tắc QC**:
-- Nhân viên phải chào hỏi lịch sự
-- Trả lời trong vòng 5 phút
-- Không được dùng từ ngữ thiếu chuyên nghiệp
-- Phải hỏi khách còn cần hỗ trợ gì không
+Mở **Tác vụ AI** để xem tên, mô tả, trạng thái hoạt động, lần chạy gần nhất và trạng thái lần chạy đó. Có thể đổi giữa chế độ bảng và thẻ. Lựa chọn này được nhớ trên thiết bị.
 
-### 2. Phân loại chat (Classification)
+Owner và Admin có thể thấy thêm nút tạo tác vụ gom nhóm sản phẩm Messenger hoặc gợi ý sản phẩm nếu công ty chưa có tác vụ tương ứng.
 
-**Mục đích**: Tự động gán nhãn cho cuộc chat theo chủ đề.
+## Chọn đúng loại
 
-**Cách hoạt động**: AI đọc cuộc chat, xác định nội dung thuộc nhãn nào, rồi gán nhãn kèm mô tả ngắn.
+| Loại | Dùng khi |
+| --- | --- |
+| Phân tích chất lượng CSKH | Chấm Đạt, Không đạt hoặc Bỏ qua theo bộ quy tắc và đưa ra bằng chứng |
+| Phân loại chat | Gán một hoặc nhiều nhãn theo nội dung hội thoại |
+| Bật/Tắt Chatbot tự động | Đổi trạng thái tự động trả lời của các kênh Zalo theo lịch |
+| Đồng bộ & Cache sản phẩm ERP | Nạp danh mục sản phẩm để chatbot tra cứu |
+| Đồng bộ & Cache khách hàng ERP | Nạp danh sách khách hàng để tra cứu nhanh |
+| Báo cáo vận hành hằng ngày | Tổng hợp Zalo, Messenger, khiếu nại, đơn và chất lượng phục vụ |
+| Gửi đối soát định kỳ cho khách | Lấy file đúng khách, đúng kỳ và gửi theo lịch |
+| Báo tiền chuyển khoản (SePay) | Báo giao dịch phù hợp tới nơi nhận đã chọn |
+| Báo cáo công nợ khách hàng | Làm mới, xem và nhắc công nợ theo cấu hình |
 
-**Ví dụ nhãn phân loại**:
-- Khiếu nại (khách phàn nàn chất lượng, thái độ...)
-- Góp ý (khách đề xuất cải thiện)
-- Hỏi giá / Hỏi menu
-- Đặt bàn / Đặt hàng
-- Hỏi khuyến mãi
+Các màn chuyên biệt có trường và lịch chạy riêng. Không phải loại nào cũng dùng đủ sáu bước của tác vụ phân tích.
 
----
+Xem hướng dẫn riêng cho [báo cáo vận hành](/usage/ops-reports), [gửi đối soát](/usage/reconciliation), [thông báo SePay](/admin/sepay-transfer-notify) và [gợi ý sản phẩm](/admin/recommendations).
 
-## Tạo công việc mới
+## Tạo tác vụ phân tích
 
-Vào menu **Công việc** ở sidebar, bấm **Tạo công việc**. Wizard gồm 6 bước:
+Với **Phân tích chất lượng CSKH** và **Phân loại chat**, quy trình gồm sáu bước.
 
-![Tạo công việc](/screenshots/tao-cong-viec.png)
+1. Nhập tên, mô tả và chọn loại tác vụ.
+2. Chọn một hoặc nhiều kênh đầu vào.
+3. Nhập quy tắc QC và điều kiện bỏ qua, hoặc tạo các nhãn phân loại kèm mô tả rõ ràng.
+4. Chọn nơi nhận kết quả. Có thể chọn nhiều đường gửi đã cấu hình.
+5. Chọn lịch phân tích và lịch gửi kết quả.
+6. Kiểm tra lại rồi tạo tác vụ.
 
-### Bước 1: Thông tin cơ bản
+::: details Minh họa quy trình ở giao diện cũ
+![Tạo tác vụ phân tích](/screenshots/tao-cong-viec.png)
+:::
 
-- **Tên công việc** (bắt buộc, tối thiểu 2 ký tự): Ví dụ "QC CSKH hàng ngày", "Phân loại chat"
-- **Mô tả** (không bắt buộc): Ghi chú về mục đích
-- **Chọn loại công việc**: Đánh giá chất lượng hoặc Phân loại
+### Lịch phân tích
 
-### Bước 2: Chọn kênh đầu vào
+- **Theo lịch** chạy bằng biểu thức cron.
+- **Sau mỗi lần đồng bộ** chạy khi dữ liệu chat vừa được đồng bộ.
+- **Chạy thủ công** chỉ chạy khi người có quyền bấm nút.
 
-Chọn 1 hoặc nhiều kênh chat đã kết nối. Chỉ cuộc chat từ các kênh được chọn mới được phân tích.
+Ví dụ `0 7 * * *` là 7 giờ mỗi ngày. Lịch dùng múi giờ của hệ thống đã cấu hình.
 
-### Bước 3: Cấu hình quy tắc
+### Lịch gửi kết quả
 
-**Với QC Analysis:**
+Tác vụ phân tích hỗ trợ không gửi, gửi ngay, gửi định kỳ hoặc gửi một lần vào thời điểm chọn. Phần cấu hình nơi nhận được giải thích tại [Thông báo](/usage/notifications).
 
-Viết bộ quy tắc CSKH bằng markdown. Mỗi quy tắc gồm:
-- Tên quy tắc
-- Mô tả chi tiết
-- Mức độ vi phạm
+## Chạy và theo dõi
 
-Bấm **Dùng mẫu quy định CSKH** để tải mẫu có sẵn, sau đó chỉnh sửa theo quy định riêng của bạn.
+Trong chi tiết tác vụ phân tích, bấm **Chạy ngay** rồi chọn một chế độ.
 
-**Điều kiện bỏ qua (Skip)**: Định nghĩa khi nào cuộc chat nên SKIP (không đánh giá):
-- Không có tin nhắn trả lời từ nhân viên
-- Cuộc chat dưới 2 tin nhắn
-- Chỉ có sticker/file, không có nội dung text
-- Tin nhắn spam
+| Chế độ | Phạm vi |
+| --- | --- |
+| Chưa được đánh giá | Mọi hội thoại mà tác vụ này chưa từng phân tích |
+| Từ lần gần nhất | Lấy hội thoại gần nhất đã đánh giá làm mốc. Hội thoại cũ hơn mốc không được lấy |
+| Theo điều kiện | Chọn khoảng ngày, giới hạn số hội thoại hoặc cả hai. Phải có ít nhất một điều kiện |
 
-Bấm **Dùng mẫu điều kiện** để tải mẫu.
+Với Messenger Insights, **Từ lần gần nhất** còn lấy hội thoại có tin nhắn mới hơn kết quả AI hiện tại.
 
-**Với Classification:**
+**Chạy thử** dùng tối đa 3 hội thoại để kiểm tra quy tắc và cấu hình AI. Các tác vụ điều khiển, cache và báo cáo chuyên biệt có nút chạy phù hợp với loại đó.
 
-Thêm các nhãn phân loại. Mỗi nhãn gồm:
-- **Tên nhãn** (bắt buộc): Ví dụ "Khiếu nại"
-- **Mô tả** (bắt buộc): Mô tả khi nào chat thuộc nhãn này. Ví dụ "Khách phàn nàn về chất lượng sản phẩm, thái độ phục vụ, hoặc thời gian chờ"
-- **Mức độ**: Nghiêm trọng hoặc Cần cải thiện
+Khi tác vụ đang chạy, trang hiển thị tiến độ và nút **Dừng**. Lịch sử vẫn ghi lại lần chạy đã dừng.
 
-Bấm **Thêm nhãn** để thêm nhiều nhãn.
+## Sửa và xóa
 
-### Bước 4: Thông báo đầu ra
+Bấm **Sửa** để cập nhật cấu hình hiện tại. Một số loại chuyên biệt khóa việc đổi loại sau khi tạo để tránh thay đổi ý nghĩa dữ liệu.
 
-Chọn một hoặc nhiều đường gửi SMTP, Resend hoặc Telegram đã bật tại **Cài đặt → Thông báo**. Thông tin kết nối và nơi nhận được quản lý tại đó. Với Zalo, chọn kênh OA và nhóm GMF trong tác vụ. [Cấu hình đường gửi](/usage/notifications)
+Xóa tác vụ là thao tác không thể hoàn tác. Với tác vụ hệ thống hoặc tác vụ gắn với tính năng khác, giao diện có thể giới hạn nút sửa hay xóa.
 
-**Tùy chỉnh nội dung thông báo:**
-- Mặc định: Tự động tạo báo cáo tổng hợp + danh sách vấn đề
-- Tùy chỉnh: Viết template riêng với các biến: `job_name`, `total`, `passed`, `failed`, `issues`, `content`, `link` (bọc trong dấu ngoặc nhọn kép)
-
-Với đường gửi dùng chung, có thể lưu ngay sau khi chọn hoặc bấm **Test gửi** để kiểm tra. Với nhóm Zalo mới, bấm **Test gửi** trước khi tiếp tục.
-
-### Bước 5: Lịch chạy
-
-**Lịch phân tích** (khi nào chạy):
-- Dùng cron expression (5 trường): phút giờ ngày-tháng tháng ngày-tuần
-- Mặc định: `0 7 * * *` (7 giờ sáng mỗi ngày)
-- Ví dụ khác:
-  - `0 9 * * 1-5` — 9h sáng thứ 2 đến thứ 6
-  - `0 */6 * * *` — Mỗi 6 giờ
-  - `0 18 * * *` — 6 giờ chiều mỗi ngày
-
-**Lịch gửi kết quả**:
-- **Ngay lập tức**: Gửi ngay khi phân tích xong
-- **Theo lịch**: Gửi vào giờ nhất định (cron expression)
-- **Một lần**: Gửi 1 lần vào thời điểm cụ thể
-
-### Bước 6: Xác nhận
-
-Xem lại toàn bộ cấu hình trước khi tạo. Bấm **Tạo công việc**.
-
----
-
-## Chạy công việc
-
-### Chạy thủ công
-
-Vào chi tiết công việc, bấm **Chạy ngay**. Có 3 chế độ:
-
-| Chế độ | Mô tả |
-|--------|-------|
-| **Chưa phân tích** | Chạy tất cả cuộc chat chưa được phân tích bởi công việc này |
-| **Từ lần cuối** | Chạy từ cuộc chat cuối cùng đã phân tích trở đi |
-| **Tùy chọn** | Chọn khoảng thời gian và/hoặc giới hạn số lượng |
-
-### Chạy thử (Test Run)
-
-Bấm **Chạy thử** — hệ thống chạy trên 3 cuộc chat mẫu để kiểm tra quy tắc và cấu hình AI trước khi chạy thật.
-
-### Chạy tự động
-
-Nếu đã cấu hình lịch chạy (cron), công việc sẽ tự động chạy theo lịch.
-
----
-
-## Chỉnh sửa công việc
-
-Bấm icon bút chì trên trang chi tiết công việc để chỉnh sửa:
-- Tên, mô tả
-- Kênh đầu vào
-- Quy tắc đánh giá / nhãn phân loại
-- Kênh thông báo
-- Lịch chạy
+Xem [Kết quả phân tích](/usage/results) để hiểu tab Kết quả và Lịch sử chạy.

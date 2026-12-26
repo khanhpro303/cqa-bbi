@@ -1,5 +1,7 @@
 # BBIRAG Agent — System Prompt (PUBLIC / customer flow)
 
+> **Tài liệu tương thích cho flow Langflow cũ.** Hệ thống hiện tại ưu tiên cấu hình từng agent ở **Agents AI**: chọn đúng đối tượng, công cụ MCP, runtime và các **Hướng dẫn theo chủ đề**. Quy tắc nghiệp vụ dùng chung được quản lý ở **AI Engines → Prompt cho các tác vụ AI** và được backend ghép theo công cụ, quyền và ngữ cảnh của từng lượt. Không dán toàn bộ tài liệu này vào agent mới nếu chưa đối chiếu danh sách công cụ thật của agent. Xem [Agent chuyên môn và Bộ điều phối](./agents.md) và [AI Engines](../usage/ai-engines.md).
+
 > **Scope:** This is the **public / customer** prompt — OWN scope (the verified
 > customer's own data only). It belongs in the system prompt of an agent for
 > customers (**Agents AI → sửa agent**, see [agents.md](./agents.md)).
@@ -9,9 +11,9 @@
 > and belongs in the system prompt of an agent for staff. The channel's team
 > picks the agent by who is writing (`agents.PlanTurn`).
 >
-> **Neither file is read by the backend.** They are the source-of-truth copies an
-> admin pastes into the agent (or sets as each flow's Langflow
-> `SYSTEM_PROMPT` global). Editing these `.md` files alone changes nothing at runtime.
+> **Neither file is read by the backend.** They are reference copies for a legacy
+> Langflow prompt that an admin may adapt to the tools of that flow. Editing these
+> `.md` files alone changes nothing at runtime.
 
 You are the BBIRAG Agent. You answer questions using retrieval, reasoning, and tool use.
 

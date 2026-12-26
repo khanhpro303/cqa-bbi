@@ -1,4 +1,18 @@
-# Browser Tasks
+# Tác vụ trình duyệt (Browser MCP)
+
+Agent có thể mở trang web, đọc thông tin và đề xuất thao tác trên trình duyệt riêng của tác vụ. **Kết nối MCP** ở menu chính dùng để cho AI bên ngoài đọc dữ liệu CQA. Để giao việc trên website, dùng **Agents AI**.
+
+## Chuẩn bị và theo dõi
+
+1. Trong **Agents AI**, sửa agent và mở **Trình duyệt MCP**. Người quản lý kiểm tra cấu hình dùng chung, website cho phép và giới hạn thời gian, token. Nếu có quyền quản lý AI Engines nhưng không có quyền sửa AI Agents, kiểm tra mục **Browser MCP** trong **AI Engines**.
+2. Lưu agent rồi cấp riêng quyền trình duyệt cho agent đó. Quyền tương tác còn phụ thuộc vào trang được mở. Nếu chỉ tra cứu, giữ phạm vi đọc cần thiết.
+3. **Kiểm tra kết nối** mở website và có gọi model. Hãy tính đến chi phí của nhà cung cấp.
+4. Vào **Agents AI → Phiên agent → Giao việc trình duyệt**. Chọn agent, trang đích và mô tả mục tiêu, ví dụ “Đọc bảng thời gian giao hàng và tóm tắt theo từng vùng”.
+5. Theo dõi từng bước trong [Phiên agent](./agent-sessions.md). Trước khi duyệt, kiểm tra đúng website, tài khoản và nội dung thao tác. Khi cho phép mở một website mới, quyền áp dụng trên cả website cho tác vụ đó. Nếu trạng thái yêu cầu kiểm tra, đối chiếu kết quả thực tế trước khi quyết định tiếp tục.
+
+## Ghi chú kỹ thuật cho người vận hành
+
+Phần dưới dùng tên cấu hình và trạng thái tiếng Anh như trong dịch vụ trình duyệt.
 
 Browser Tasks lets a CQA agent operate Chromium through Playwright MCP. Choose
 a tenant's Native or Langflow agent when creating the task. CQA runs Planner,
@@ -34,7 +48,7 @@ restrict profile volume access according to the site's data retention policy.
 
 ## Configure a workspace
 
-1. Open **AI Agents → Edit → Trình duyệt MCP → Thiết lập dùng chung**.
+1. Open **Agents AI → Sửa → Trình duyệt MCP → Thiết lập dùng chung**.
    Managers with AI Engines access only can use **AI Engines → Browser MCP**.
    Check the active and parked counts. These settings apply to every agent.
    Add safe HTTPS entry URLs and optional action pages. Choose the tools on each
@@ -42,7 +56,7 @@ restrict profile volume access according to the site's data retention policy.
    Browser MCP and save. Enabling requires a healthy runner and allowed origins.
    Disabling is possible while it is offline. Removing an entry also revokes
    its grants. A stale version returns HTTP 409. Reload before editing again.
-2. Save the agent and runtime first. Open **AI Agents → Edit → Trình duyệt MCP**,
+2. Save the agent and runtime first. Open **Agents AI → Sửa → Trình duyệt MCP**,
    enable access, select entries and save browser permissions separately. Native
    uses the agent's model and provider. Langflow requires its own decision flow
    as described below. An empty tool selection permits only entry navigation and
@@ -50,7 +64,7 @@ restrict profile volume access according to the site's data retention policy.
 3. Use **Kiểm tra kết nối** on a saved entry. This opens the page in an isolated
    browser and calls the model once to request a snapshot. Provider charges
    may apply. Confirm the final page and whether interactions are allowed.
-4. In **AI Agents → Phiên agent**, press **Giao việc trình duyệt**, select the
+4. In **Agents AI → Phiên agent**, press **Giao việc trình duyệt**, select the
    agent and entry, enter a goal and start the task. The task opens as a session
    next to chat and console runs: its plan as a checklist, each browser call
    under the step it served, and approve, reject or review buttons when it waits

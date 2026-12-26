@@ -1,6 +1,12 @@
 # Hướng dẫn cho người dùng mới
 
-Lần đầu đăng nhập, trang chủ của công ty tự mở cửa sổ **Hướng dẫn sử dụng**. Cửa sổ liệt kê những phần người đó dùng nhiều nhất, theo đúng quyền được cấp, rồi dẫn đi từng bước trên màn hình thật.
+## Đăng nhập và chọn công ty
+
+1. Đăng nhập bằng email và mật khẩu của tài khoản được cấp. Nếu màn hình có **Tiếp tục với Google** hoặc **Tiếp tục với Facebook**, hãy dùng tài khoản đã liên kết với CQA.
+2. Nếu app báo chưa liên kết, đăng nhập bằng email trước. Bấm tên của bạn ở cuối menu, mở mục Google hoặc Facebook trong hồ sơ rồi làm theo hướng dẫn liên kết. Liên kết để đăng nhập và [kết nối Fanpage](/usage/facebook) là hai thao tác riêng.
+3. Mở [công ty](/admin/multi-tenant) cần làm việc. Bạn có thể cập nhật tên hiển thị, ảnh đại diện và mật khẩu trong hồ sơ.
+
+Trên **Trang chủ** của công ty, tài khoản mới được mời xem **Hướng dẫn sử dụng**. App chọn tối đa năm phần chính từ những mục bạn được phép mở. Các phần khác nằm dưới **Xem thêm khi cần**.
 
 ## Khi nào tự mở
 
@@ -23,6 +29,10 @@ Khi xem lại, có thể chọn một phần để xem riêng. Phần đã xem c
 | Phím ← → | Lùi hoặc tới một bước. |
 | **Mục lục** | Quay về danh sách các phần. |
 
-## Thêm phần mới vào hướng dẫn
+## Thử Hỏi CQA
 
-Dành cho người phát triển. Thêm một mục trong `frontend/src/components/guide/chapters.ts`, chữ trong `frontend/src/i18n/guide-vi.ts` và `guide-en.ts`, rồi gắn `data-guide="<tên>"` lên phần cần chiếu sáng. Hướng dẫn chỉ đưa ra những trang có trong menu của người xem. Test `guide-chapters.spec.ts` báo lỗi khi thiếu một trong ba thứ trên.
+Bấm linh vật hoặc dùng **Ctrl + J** (Mac dùng **⌘ + J**). Trên điện thoại, chạm biểu tượng trên thanh trên cùng. Khi dòng **Đang xem** hiện đúng trang, thử hỏi “Trang này dùng để làm gì?”. Bấm **×** để bỏ thông tin trang khỏi câu hỏi.
+
+Bạn có thể xem các bước hướng dẫn mà không gửi câu hỏi thật. Nếu trợ lý đề xuất thay đổi dữ liệu, hãy đọc kỹ đối tượng và nội dung trên thẻ trước khi xác nhận. Xem [Hỏi CQA trong app](/admin/app-chat).
+
+Khi cần tra cứu nhanh, mở [Tìm hướng dẫn theo công việc](/guide/introduction) hoặc [Câu hỏi thường gặp](/faq).

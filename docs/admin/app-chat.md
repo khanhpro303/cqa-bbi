@@ -1,6 +1,6 @@
 # Chat trong app (Hỏi CQA)
 
-Mỗi người đăng nhập có một trợ lý AI ngay trong app: hỏi số liệu, tra đơn, soạn đơn, giao việc bằng chính quyền của mình. Không có màn hình cài đặt riêng: ai được làm gì trong app thì trợ lý của người đó làm được bấy nhiêu.
+**Hỏi CQA** giúp bạn tra số liệu, tìm đơn, soạn đơn và giao việc ngay trong ứng dụng. Trợ lý chỉ dùng được các công cụ đã hỗ trợ và được phép theo quyền của bạn tại công ty đang mở. Vào **⋮ → Trợ lý làm được gì** để xem danh sách hiện có.
 
 ## Mở khung chat
 
@@ -10,7 +10,7 @@ Mỗi người đăng nhập có một trợ lý AI ngay trong app: hỏi số l
 
 ## Trong khung chat
 
-- Trang đang mở được gửi kèm câu hỏi, nên hỏi được "trang này nói gì". Bấm **×** trên dòng **Đang xem** để không gửi kèm.
+- Dòng **Đang xem** cho biết tên trang sẽ được gửi kèm câu hỏi. Bạn có thể hỏi “Trang này dùng để làm gì?”. Bấm **×** để bỏ tên trang hoặc bấm tên trang để thêm lại.
 - Từng bước tra cứu hiện ngay khi trợ lý làm. Bấm **■** để dừng. Nhắn tiếp trong lúc chờ thì câu đó được gửi ngay sau khi trả lời xong.
 - Sao chép câu trả lời hoặc cả bảng (dán thẳng vào Excel), sửa lại câu hỏi cũ, yêu cầu trả lời lại.
 - **Lịch sử trò chuyện**: tìm, đổi tên, xóa. Đóng khung chat thì câu trả lời vẫn chạy tiếp; có câu trả lời mới, nút linh vật hiện chấm đỏ.
@@ -36,7 +36,7 @@ Quyền được kiểm tra lại ở **mỗi** lần gọi công cụ, và mộ
 | Số liệu các trang: Chất lượng CSKH, CRM, Chiến dịch, Chi phí AI... | Quyền xem của trang đó, xem [Hỏi bot về số liệu trong app](./app-read.md) |
 | Hội thoại, khiếu nại, chất lượng, tác vụ, báo cáo vận hành | Như ở [Kết nối MCP](./mcp.md), nhưng không cần quyền Cài đặt hệ thống |
 
-Số liệu ERP còn nằm trong phạm vi công ty cho phép bot nội bộ đọc ở **AI Engine**.
+Số liệu ERP còn nằm trong phạm vi công ty cho phép bot nội bộ đọc ở **AI Engines → Cloudify ERP**.
 
 ## Việc làm thay đổi dữ liệu
 
@@ -47,7 +47,7 @@ Trợ lý không tự làm. Nó soạn một **thẻ** ghi rõ sẽ làm gì, ch
 ## Riêng tư, chi phí và giới hạn
 
 - Chỉ người chat xem được các cuộc trò chuyện của mình. Chúng không hiện trong **Phiên agent**. Cuộc nào 180 ngày không dùng tới thì tự xóa.
-- Model: **Agents AI › Model tác vụ › Chat trong app**; để trống thì dùng model mặc định. Chi phí ghi vào nhật ký chi phí theo tác vụ `app_chat`.
+- Model và thứ tự dự phòng: **Cài đặt → Cấu hình AI → Ưu tiên provider theo tác vụ → Chat trong app**. Để trống thì dùng model mặc định. Chi phí ghi vào nhật ký chi phí theo tác vụ `app_chat`.
 - Mỗi người hỏi một câu một lúc, tối đa 12 câu mỗi phút và 300 câu trong 24 giờ. Mỗi câu trả lời tối đa 3 phút. Nếu hệ thống khởi động lại giữa chừng thì câu đang trả lời bị ngắt: bấm **■** hoặc chờ khoảng 3 phút rồi hỏi lại.
 - Công tắc **Agents AI** không tắt chat này, vì đây là người trong công ty tự hỏi và tự đọc câu trả lời. Trợ lý riêng được giao việc qua chat vẫn theo công tắc. Đổi hằng số `appChatFollowsAgentSwitch` trong `backend/api/handlers/app_chat.go` thành `true` nếu muốn tắt theo.
 

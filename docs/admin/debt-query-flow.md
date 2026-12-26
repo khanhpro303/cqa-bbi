@@ -1,11 +1,16 @@
 # Luồng truy vấn công nợ khi khách hỏi bot
 
+## Dùng tài liệu này khi nào
+
+Đây là tài liệu kỹ thuật để kiểm tra kỳ công nợ, phạm vi mã khách và dữ liệu Cloudify mà trợ lý được phép đọc. Chọn công cụ tra công nợ ở **Agents AI** và kiểm tra quyền tại đúng nhóm hoặc trợ lý.
+
+Không suy ra công nợ từ gợi ý khách trong giao dịch SePay. Chỉ dùng mã khách đã xác nhận và số liệu từ báo cáo công nợ đúng kỳ.
+
 Chỉnh cách trình bày tại **AI Engines → Prompt cho các tác vụ AI → Tra cứu công nợ**. Lượt đủ quyền ERP và có `lookup_debt` dùng quy tắc theo vai trò. Với câu hỏi công nợ rõ nhưng thiếu kỳ, OA và Chatbot Zalo cá nhân để ERP hỏi kỳ. Internbot dùng tháng này khi soạn bản nháp. Khi chưa rõ khách hỏi công nợ hay tiền còn lại của đơn, bot hỏi một câu làm rõ trước khi tra.
 
-Tài liệu này mô tả end-to-end luồng xử lý khi khách hàng nhắn cho bot một câu hỏi
-**công nợ** trên Zalo OA — ví dụ điển hình: **"công nợ của tôi bao nhiêu?"**. Tài
-liệu bám sát **code hiện tại** (handler `ERPQuery` → hàm `respondWithLiveDataV2`
-nhánh `case "debt"` ở `erp.go:2361` + các hàm helper trong `erp_debt.go`).
+## Đọc sơ đồ kỹ thuật
+
+Các sơ đồ và vị trí trong mã nguồn dưới đây mô tả nhánh Zalo OA qua Langflow ở thời điểm biên soạn. Với agent Native, CQA gọi model và công cụ trực tiếp. Hãy dùng tên hàm để tìm trong phiên bản đang chạy vì số dòng có thể đã đổi. Khi kiểm tra một lượt thực tế, đối chiếu [Phiên agent](./agent-sessions.md), quyền ERP và prompt của công ty. Các [mẫu prompt cũ](./system-prompt.md) chỉ để tham khảo.
 
 > 🗣️ **Hiểu nhanh (không kỹ thuật):** khách nhắn "công nợ" → bot **chưa** trả số
 > ngay mà hỏi lại "xem kỳ nào?" (tháng này / tháng trước / quý này). Khi khách
@@ -110,7 +115,7 @@ Hai câu hỏi mẫu được trace đầy đủ:
 
 ---
 
-## B. Bộ quy tắc agent cho `resource="debt"` (nguồn: `docs/admin/system prompt.txt`)
+## B. Bộ quy tắc agent cho `resource="debt"` trong luồng cũ
 
 Tool `ERPGatewayCaller` nhận `resource ∈ {inventory, products, product_variants,
 orders, customers, debt}`. Với công nợ:
@@ -540,4 +545,4 @@ soi gương flow orders trong `erp_orders_private.go`):
 
 Luồng giữ đơn dùng tác vụ **Báo cáo công nợ khách hàng** và chỉ tra đúng MA của đơn. Hệ thống tính quá hạn trên số dư còn phải thu theo ngày Việt Nam. Khoản đến hạn hôm nay và khoản chưa rõ hạn không thuộc số dư quá hạn. Khi Cloudify chỉ trả số dư, thời hạn có thể được ước tính từ chứng từ bán hàng đã ghi sổ. Dùng **Thử với mã KH** để đối chiếu trước khi bật.
 
-Tra cứu lúc tạo bản nháp dùng cache tối đa 10 phút cho kết quả công nợ và 1 phút cho lỗi ERP. Khi khách xác nhận tạo đơn, bot bỏ qua cache và lấy dữ liệu mới từ Cloudify để quyết định có nhắc nợ hay không. Khi khách báo đã thanh toán cho đơn đang chờ duyệt, bot dùng dữ liệu mới trước khi đưa mã đơn cần xác nhận, rồi tra lại ngay trước lệnh duyệt. Ở chế độ bật, khoản quá hạn còn dư, báo cáo rỗng cho mã khách hoặc dữ liệu không đủ để xác minh đều ngăn bot ghi duyệt. Nếu thiếu tác vụ báo cáo, luồng tạo đơn vẫn hoạt động và màn cấu hình báo thiếu nguồn. Xem quy trình tại [Bản nháp đơn hàng](order-drafts.md#giữ-đơn-khi-có-công-nợ-quá-hạn).
+Tra cứu lúc tạo bản nháp dùng cache tối đa 10 phút cho kết quả công nợ và 1 phút cho lỗi ERP. Khi khách xác nhận tạo đơn, bot bỏ qua cache và lấy dữ liệu mới từ Cloudify để quyết định có nhắc nợ hay không. Khi khách báo đã thanh toán cho đơn đang chờ duyệt, bot dùng dữ liệu mới trước khi đưa mã đơn cần xác nhận, rồi tra lại ngay trước lệnh duyệt. Ở chế độ bật, khoản quá hạn còn dư, báo cáo rỗng cho mã khách hoặc dữ liệu không đủ để xác minh đều ngăn bot ghi duyệt. Nếu thiếu tác vụ báo cáo, luồng tạo đơn vẫn hoạt động và màn cấu hình báo thiếu nguồn. Xem quy trình tại [Bản nháp đơn hàng](order-drafts.md#giu-đon-khi-co-cong-no-qua-han).

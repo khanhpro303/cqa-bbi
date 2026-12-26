@@ -105,7 +105,7 @@ System User là "tài khoản ảo" dùng để kết nối API, không gắn v�
 
 ![Chọn App](/screenshots/facebook-meta/fb-fanpage-meta-business-10.png)
 
-3. Chọn thời hạn token → chọn **Không bao giờ** để token không hết hạn.
+3. Chọn thời hạn token phù hợp với chính sách của công ty và các lựa chọn Meta cung cấp.
 
 ![Thời hạn token](/screenshots/facebook-meta/fb-fanpage-meta-business-11.png)
 
@@ -122,14 +122,15 @@ System User là "tài khoản ảo" dùng để kết nối API, không gắn v�
 ![Token đã tạo](/screenshots/facebook-meta/fb-fanpage-meta-business-13.png)
 
 ::: info Lưu ý
-Token của System User **không hết hạn** (trừ khi bạn xóa thủ công). Đây là cách ổn định nhất cho kết nối lâu dài.
+Ghi lại thời hạn đã chọn và người quản lý kết nối. Khi quyền truy cập Page thay đổi, cần kiểm tra lại kết nối.
 :::
 
 ### Bước 1.6: Nhập vào CQA
 
-Trong CQA, vào **Kênh chat** → **Kết nối kênh mới** → chọn **Facebook**:
+Trong **Kênh chat → Kết nối kênh mới → Facebook**, chọn **Nâng cao: kết nối bằng Page ID và token**.
+
 - **Page ID**: số đã lấy ở Bước 1.2
-- **Page Access Token**: token đã tạo ở Bước 1.5
+- **Access Token (Long-lived)** dùng token đã tạo ở Bước 1.5
 
 ![Nhập vào CQA](/screenshots/facebook/Fb-fanpage-13.png)
 
@@ -199,9 +200,9 @@ Dành cho fanpage do cá nhân tạo và quản lý, không nằm trong Business
 
 Sao chép lại `id` và `access_token`.
 
-### Bước 2.4: Đổi sang Token vĩnh viễn (bắt buộc)
+### Bước 2.4: Chuẩn bị token dài hạn
 
-Token vừa lấy ở trên chỉ có hạn khoảng 1-2 giờ. Cần đổi sang token vĩnh viễn.
+Kiểm tra thời hạn token đã nhận trước khi dùng cho kết nối đồng bộ.
 
 #### Bước 2.4a: Lấy App ID và App Secret
 
@@ -225,13 +226,12 @@ Click **Submit**. Kết quả trả về `access_token` mới — đây là Long
 
 ### Bước 2.5: Nhập vào CQA
 
-Trong CQA, vào **Kênh chat** → **Kết nối kênh mới** → chọn **Facebook**:
-- **Page ID**: số `id` đã lấy ở Bước 2.3
-- **Page Access Token**: Long-lived Token đã lấy ở Bước 2.4b
+Trong **Kênh chat → Kết nối kênh mới → Facebook**, chọn **Nâng cao: kết nối bằng Page ID và token**.
 
-::: info CQA tự đổi sang Page Token
-Bạn chỉ cần nhập Long-lived User Token. CQA sẽ tự động gọi Facebook API để đổi sang Page Token vĩnh viễn và lưu lại. Không cần đổi thủ công.
-:::
+- **Page ID**: số `id` đã lấy ở Bước 2.3
+- **Access Token (Long-lived)** dùng Long-lived User Token đã lấy ở Bước 2.4b
+
+CQA thử đổi token của người dùng sang Page Access Token cho đúng Page ID. Sau khi lưu, kiểm tra kết nối để xác nhận quyền truy cập Page.
 
 ![Nhập vào CQA](/screenshots/facebook/Fb-fanpage-13.png)
 
@@ -239,10 +239,10 @@ Bạn chỉ cần nhập Long-lived User Token. CQA sẽ tự động gọi Face
 
 ## Kiểm tra kết nối
 
-Sau khi nhập Page ID và Token, CQA tự động kiểm tra kết nối. Nếu thành công, bạn sẽ thấy trạng thái **"Hoạt động"** cùng với tên fanpage.
+Vào **Kênh chat**, mở đúng Fanpage vừa lưu rồi bấm **Kiểm tra kết nối**. Nếu lỗi, kiểm tra Page ID, quyền truy cập và thời hạn token trước khi đồng bộ.
 
 ![Kết nối thành công](/screenshots/facebook/Fb-fanpage-14.png)
 
-Bấm **Đồng bộ ngay** để lấy tin nhắn từ Messenger.
+Bấm **Đồng bộ ngay**, mở [Tin nhắn](/usage/messages), lọc đúng Fanpage và đối chiếu một hội thoại đã biết với Messenger.
 
 ![Tin nhắn đã đồng bộ](/screenshots/facebook/Fb-fanpage-15.png)

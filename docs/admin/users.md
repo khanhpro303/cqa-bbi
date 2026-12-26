@@ -19,6 +19,23 @@ Bảng quyền chia theo nhóm việc. Mỗi mục có ba mức **Không**, **Xe
 - [Chat trong app](./app-chat.md) đi theo đúng các quyền ở đây, không có cài đặt riêng.
 - Khi đổi vai trò, quyền AI của vai trò trước được thu hồi. Owner có thể cấp lại quyền sau khi đổi.
 
+## Tìm đúng quyền theo tên trên menu
+
+Tên trong bảng phân quyền có thể khác tên ngoài menu. Mẫu **Trưởng phòng Sales/CS**, **Nhân viên CS** và **Nhân viên Sales** là điểm bắt đầu để cấp quyền Member. Kiểm tra từng mục sau khi chọn mẫu.
+
+| Màn hình | Quyền cần xem lại |
+| --- | --- |
+| [Tin nhắn](/usage/messages), Hồ sơ khách và Phiên chat trong [Insights khách](/usage/customer-insights) | **Hội thoại** |
+| [Chất lượng CSKH](/usage/service-quality) | **Chất lượng CSKH**. Xem tin gốc cần thêm Hội thoại. |
+| [Tác vụ AI](/usage/jobs) và kết quả | **Công việc**. Một số tác vụ cần thêm quyền đối với nguồn dữ liệu. |
+| [CRM Khách hàng](/usage/crm) | **CRM** cho danh bạ và chiến dịch, **Đơn hàng** cho tab theo dõi đơn và [Dropship](/usage/dropship) |
+| [Tài liệu chatbot](/admin/knowledge-base) | **Knowledge** |
+| [Báo cáo vận hành](/usage/ops-reports) | **Báo cáo vận hành** |
+| Nhật ký hệ thống, Nhật ký chi phí | **Nhật ký**. Lịch sử thông báo chấp nhận cả quyền xem Công việc. |
+| [Cài đặt](/usage/general-settings) | **Cài đặt hệ thống** hoặc **Cấu hình AI**, mỗi quyền mở các mục riêng |
+
+Mọi thành viên có thể vào **Insights khách → Việc nội bộ**. Phạm vi việc được xem và ai được giao việc cho ai còn phụ thuộc quan hệ quản lý. Xem [Việc nội bộ](/usage/internal-work).
+
 ## Phòng ban và cấp giao việc
 
 Owner và Admin đổi cách xem ngay trên danh sách **Người dùng hệ thống**:
@@ -37,6 +54,7 @@ Bấm vào một người để xem họ giao được việc cho ai: đường 
 | **AI Engines** | Langflow, prompt hệ thống, tích hợp ERP, cảnh báo đơn Cloudify, KiotViet, SePay MCP, cấu hình parser và Firecrawl. |
 | **AI Agents** | Agent, bộ điều phối, gán kênh và công cụ của bot. Bật/tắt Agents AI và tạo hai agent đầu tiên cần vai trò Owner hoặc Admin, quyền Sửa AI Agents và quyền Xem AI Engines. Riêng tắt ở trang Tổng quan chỉ cần quyền Sửa AI Engines. |
 | **Cấu hình AI** | Kết nối nhà cung cấp, model mặc định và model theo tác vụ, thứ tự dự phòng, model của flow và tuỳ chọn phân tích. |
+| **Trợ lý cá nhân** | Xem [Trợ lý của tôi](./my-assistants.md). Quyền Sửa cho phép tự tạo trợ lý, giao việc và gửi tệp, có thể phát sinh chi phí AI. |
 | **Sales agent** | Agent và bộ điều phối bán hàng. Quyền **Nhiệm vụ bán hàng** tiếp tục dùng để vận hành nhiệm vụ. |
 
 Owner quản lý khóa nhà cung cấp AI, thông tin kết nối Langflow, Astra DB, Cloudify ERP, parser và Firecrawl. Cấu hình KiotViet, kết nối SePay MCP và sửa phạm vi ERP của bot theo nhóm CRM yêu cầu Owner hoặc Admin có quyền Sửa AI Engines.
@@ -47,4 +65,4 @@ Admin và Member hiện hữu cần được Owner cấp quyền trước khi v�
 
 Owner có thể đặt lại mật khẩu cho tài khoản thuộc một workspace. Admin có thể đặt lại mật khẩu cho Member cùng workspace chưa được cấp quyền AI. Người dùng tham gia nhiều workspace đổi mật khẩu từ hồ sơ của chính mình. Đổi hoặc đặt lại mật khẩu cũng ngắt các [kết nối AI bên ngoài](./mcp.md) của người đó.
 
-Thay đổi quyền được ghi vào **Nhật ký hoạt động**. Chỉ Owner có thể xóa nhật ký hoặc xóa toàn bộ dữ liệu demo.
+Thay đổi quyền được ghi vào [Nhật ký hệ thống](/usage/activity-logs). Chỉ Owner có thể xóa nhật ký hệ thống hoặc [đặt lại dữ liệu công ty demo](/admin/demo-data).

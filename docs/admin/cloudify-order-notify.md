@@ -2,6 +2,15 @@
 
 Khi có đơn mới hoặc đơn đổi trạng thái trên Cloudify, CQA tự nhắn vào nhóm Zalo (GMF) của khách đã gắn mã KH của đơn đó.
 
+## Màn hình liên quan
+
+- Cấu hình nguồn và mẫu tin tại **AI Engines → Báo đơn qua Zalo**.
+- Gắn mã khách và chủ nhóm tại **CRM Khách hàng → Danh bạ nhóm**.
+- Theo dõi phản hồi của khách tại **CRM Khách hàng → Theo dõi Đơn hàng**. Xem [hướng dẫn vận hành](../usage/orders.md).
+- Cấu hình phí vận chuyển chi hộ tại **Giao hàng Dropship → Kết nối hãng vận chuyển**. Xem [hướng dẫn Dropship](../usage/dropship.md).
+
+Thứ tự kiểm tra an toàn là kết nối Cloudify, mã khách của nhóm, công tắc theo dõi, mốc cần báo và kênh đang phục vụ nhóm. Bật theo dõi lần đầu chỉ ghi nhận hiện trạng, không phát lại các đơn cũ.
+
 ## Vì sao không dùng websocket như Pancake
 
 Pancake chạy được vì máy chủ Pancake **tự đẩy** sự kiện "nhãn vừa đổi" qua websocket của web Pancake, và CQA nghe chung đường đó.
@@ -29,7 +38,7 @@ Lần quét đầu tiên chỉ ghi nhận hiện trạng, **không nhắn khách
 
 ## Bật tính năng
 
-Vào **AI Engine**, mục **Báo đơn hàng Cloudify cho khách qua Zalo**:
+Mở **AI Engines → Báo đơn qua Zalo**.
 
 | Mục | Mặc định | Ghi chú |
 |---|---|---|
@@ -97,7 +106,7 @@ Có chủ cửa hàng không muốn nhân viên của mình (cũng ở trong nh�
 ### Cấu hình
 
 1. **CRM › Nhóm**, bấm nút chủ nhóm (biểu tượng người đeo cà vạt) ở dòng nhóm, chọn một hoặc nhiều khách **đã xác thực** (tối đa 10). Khách xác thực qua OA hay qua Zalo cá nhân đều chọn được. Hộp thoại cho biết mỗi chủ nhóm nhận tin riêng qua đường nào. Bỏ hết chủ nhóm thì nhóm thấy giá như trước.
-2. **AI Engine › Báo đơn hàng Cloudify**: công tắc "Gửi đơn có giá riêng cho chủ nhóm" (mặc định bật, chỉ tác dụng với nhóm có chủ) và 4 mẫu tin trong mục *Nhóm có chủ nhóm*:
+2. **AI Engines → Báo đơn qua Zalo**: công tắc "Gửi đơn có giá riêng cho chủ nhóm" (mặc định bật, chỉ tác dụng với nhóm có chủ) và 4 mẫu tin trong mục *Nhóm có chủ nhóm*:
    - Trong nhóm (không giá): đơn mới, đơn được sửa. Biến `{chi_tiet}` là danh sách hàng không giá. `{tong_tien}` và `{chi_tiet_co_gia}` luôn để trống ở đây, nên sửa mẫu cũng không lộ giá.
    - Tin riêng cho chủ nhóm (có giá): đơn mới, đơn được sửa. Thêm `{chi_tiet_co_gia}` (đơn giá, thành tiền) và `{nhom}` (tên nhóm). Thiếu tiền tố `[THÔNG BÁO TỰ ĐỘNG]` thì CQA tự thêm.
 3. Cần bật "Theo dõi đơn hàng Cloudify". Đơn mới luôn báo chủ nhóm (kể cả đơn tạo từ chat); đơn được sửa chỉ báo khi đã bật sự kiện "Đơn được sửa".

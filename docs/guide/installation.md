@@ -1,127 +1,119 @@
 # Cài đặt
 
-## Yêu cầu hệ thống
+CQA hiện gồm nhiều thành phần hơn bản phát hành ban đầu. Ngoài ứng dụng Go/Vue và MySQL, các luồng nhận tin, hàng đợi và tác vụ nền cần Redis. Một số tính năng còn cần kho dữ liệu bán hàng, Personal Zalo Gateway hoặc dịch vụ AI riêng.
 
-| | Tối thiểu | Khuyến nghị (10-50 kênh) |
-|---|---|---|
-| CPU | 1 vCPU | 2 vCPU |
-| RAM | 1 GB | 2 GB |
-| Ổ cứng | 10 GB | 20 GB |
-| OS | Ubuntu 20.04+ / Debian 11+ / AlmaLinux 8+ | Ubuntu 22.04 LTS |
+Trang này mô tả cách chuẩn bị một bản cài mới từ mã nguồn. Nếu bạn đang vận hành CQA, hãy đọc [Cập nhật phiên bản](/guide/updates) trước khi thay đổi container.
 
-Yêu cầu: **Docker** và **Docker Compose** (script cài tự động sẽ cài nếu chưa có).
+## Thành phần tối thiểu
 
-Hỗ trợ macOS và Windows (qua Docker Desktop) nếu muốn chạy trên máy cá nhân.
+| Thành phần | Vai trò |
+|---|---|
+| Docker Engine và Docker Compose | Chạy ứng dụng và các dịch vụ phụ thuộc |
+| MySQL 8 | Dữ liệu nghiệp vụ của CQA |
+| Redis | Hàng đợi webhook, chatbot và tác vụ nền |
+| Nginx | Reverse proxy HTTP/HTTPS |
 
-## Cài đặt trên VPS
+Dung lượng cần thiết phụ thuộc số kênh, lịch sử tin nhắn, file đính kèm và các model được dùng. Hãy theo dõi CPU, RAM, ổ đĩa, dung lượng volume MySQL và Redis trên chính môi trường triển khai.
 
-Có 2 cách cài đặt CQA. Khuyến nghị dùng cách 1 (tự động) cho đơn giản nhất.
-
-## Cách 1: Cài tự động (khuyến nghị)
-
-Chỉ cần 1 lệnh. Script sẽ tự cài Docker (nếu chưa có), tạo secrets ngẫu nhiên, pull images và khởi chạy.
-
-```bash
-curl -s https://raw.githubusercontent.com/khanhpro303/cqa-bbi/main/install.sh | sudo bash
-```
-
-Sau khi chạy xong, bạn sẽ thấy:
-
-```
-========================================
-  Cài đặt thành công!
-========================================
-  URL: http://<IP-VPS>
-  Mở trình duyệt và tạo tài khoản admin.
-  Cấu hình: /opt/cqa/.env
-  Xem log:  cd /opt/cqa && docker compose logs -f
-```
-
-Mở trình duyệt, truy cập `http://<IP-VPS>` — bạn sẽ thấy trang **Thiết lập ban đầu** để tạo tài khoản admin.
-
-## Cách 2: Build từ source
-
-Dùng cách này nếu bạn muốn tùy chỉnh code.
+## Chuẩn bị mã nguồn
 
 ```bash
 git clone https://github.com/khanhpro303/cqa-bbi.git
-cd chat-quality-agent
+cd cqa-bbi
 cp .env.example .env
 ```
 
-Mở file `.env`, điền các giá trị bắt buộc:
+Không commit file `.env`. File này chứa mật khẩu database, khóa mã hóa và thông tin kết nối dịch vụ.
+
+## Cấu hình bắt buộc
+
+Tạo các giá trị riêng cho từng môi trường:
 
 ```bash
-# Tạo secrets ngẫu nhiên
-DB_PASSWORD=$(openssl rand -hex 16)
-MYSQL_ROOT_PASSWORD=$(openssl rand -hex 16)
-JWT_SECRET=$(openssl rand -hex 32)
-ENCRYPTION_KEY=$(openssl rand -hex 16)
+openssl rand -hex 16  # DB_PASSWORD
+openssl rand -hex 16  # MYSQL_ROOT_PASSWORD
+openssl rand -hex 32  # JWT_SECRET
+openssl rand -hex 16  # ENCRYPTION_KEY, 32 ký tự ASCII = 32 byte
 ```
 
-Chạy:
+Điền ít nhất các biến sau trong `.env`:
 
-```bash
-docker compose up -d --build
+```text
+DB_PASSWORD=<mật-khẩu-user-cqa>
+MYSQL_ROOT_PASSWORD=<mật-khẩu-root-mysql>
+JWT_SECRET=<chuỗi-tối-thiểu-32-ký-tự>
+ENCRYPTION_KEY=<đúng-32-byte>
+REDIS_URL=redis://:<mật-khẩu>@<redis-host>:6379/0
 ```
 
-Truy cập:
-- Nếu trên VPS: `http://<IP-VPS>`
-- Nếu trên máy local: `http://localhost`
+`POSTGRES_URL` không ngăn ứng dụng khởi động, nhưng các chức năng đọc kho bán hàng như gợi ý sản phẩm, ưu đãi chiến dịch và tra cứu khách ngoài cache sẽ không hoạt động khi thiếu biến này.
 
-Lần đầu sẽ hiện trang Setup để tạo tài khoản admin.
+Xem [Biến môi trường](/reference/env-vars) để biết các nhóm cấu hình tùy chọn.
 
-## Chạy trên localhost (Mac / Windows)
+## Chuẩn bị Redis
 
-Bạn có thể chạy CQA trên chính máy cá nhân bằng Docker Desktop để test trước khi deploy VPS.
+File `docker-compose.yml` chính không tạo Redis. `REDIS_URL` phải trỏ tới một Redis mà container `app` truy cập được. Với môi trường CQA đang vận hành trên VPS, repository có file Compose và công cụ chuyển dữ liệu riêng. Xem [Redis của CQA](/admin/redis).
 
-**Yêu cầu:**
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Mac hoặc Windows)
-- Clone repo và chạy `docker compose up -d --build`
-- Truy cập `http://localhost`
+Không dùng `localhost` trong `REDIS_URL` để chỉ một container Redis khác. Bên trong container `app`, `localhost` chính là container ứng dụng.
 
-**Lưu ý kết nối kênh chat:**
-- **Zalo OA**: Hỗ trợ callback URL là `http://localhost` — có thể test đầy đủ trên máy local
-- **Facebook Fanpage**: Yêu cầu HTTPS — không dùng localhost được, cần deploy lên VPS với domain + SSL
+## Chạy từ source
 
-## Kiểm tra trạng thái
+Trước khi chạy, kiểm tra cổng của `personal-zalo-gateway` trong bản Compose dùng để cài đặt. Cấu hình mẫu `3100:3100` mở cổng trên mọi giao diện mạng của máy chủ. Nếu chỉ app gọi gateway qua mạng nội bộ Compose, bỏ mục `ports` của riêng gateway trong bản triển khai. Nếu cần truy cập từ chính máy chủ, giới hạn ánh xạ thành `127.0.0.1:3100:3100`.
+
+Sau khi chuẩn bị Redis, chạy các lệnh sau trong thư mục dự án. Compose khởi tạo MySQL và chờ kiểm tra sức khỏe trước khi chạy app.
 
 ```bash
-cd /opt/cqa  # hoặc thư mục cài đặt
+docker compose config --quiet
+docker compose build --build-arg VERSION="$(git rev-parse HEAD)"
+docker compose up -d
 docker compose ps
 ```
 
-Kết quả bình thường:
+Dùng `config --quiet` để kiểm tra cấu hình mà không in các giá trị bí mật ra màn hình. Gắn mã commit lúc build giúp nhận biết bản app trong phản hồi kiểm tra sức khỏe.
 
-```
-NAME        STATUS         PORTS
-cqa-app     Up             0.0.0.0:8080->8080/tcp
-cqa-db      Up (healthy)   127.0.0.1:3306->3306/tcp
-cqa-nginx   Up             0.0.0.0:80->80/tcp
-```
-
-## Xem log
+Kiểm tra ứng dụng:
 
 ```bash
-docker compose logs -f        # Xem tất cả
-docker compose logs app -f    # Chỉ xem app
-docker compose logs nginx -f  # Chỉ xem nginx
+docker compose exec -T app wget -q -O- http://127.0.0.1:8080/health
+docker compose logs --tail=100 app
 ```
 
-## Gỡ cài đặt
+Khi `/health` trả về JSON có `status: "ok"`, truy cập tên miền HTTPS đã cấu hình hoặc địa chỉ HTTP trong mạng thử nghiệm và hoàn tất trang **Thiết lập ban đầu**. API setup chỉ tạo tài khoản đầu tiên khi hệ thống chưa có user.
+
+## Tự động cập nhật (tùy chọn) {#tu-đong-cap-nhat-tuy-chon}
+
+Bản `docker-compose.hub.yml` không kèm Redis hay Personal Zalo Gateway. Không dùng tệp này thay trực tiếp cho bản cài từ mã nguồn. Bản này có Watchtower để theo dõi các image đã gắn label. Đây là lựa chọn vận hành, không phải điều kiện cài đặt. Chỉ bật khi đã có backup, cảnh báo sức khỏe và mốc image để rollback. Xem [Có nên tự động cập nhật?](/guide/updates#tu-dong-cap-nhat-tuy-chon) trước khi dùng tag tự cập nhật.
+
+## Chạy trên máy cá nhân
+
+Docker Desktop có thể dùng để đọc giao diện và thử luồng phát triển. Máy vẫn phải có Redis mà container truy cập được. Các webhook từ nền tảng bên ngoài cần một URL mà nền tảng đó gọi được, vì vậy `localhost` chỉ phù hợp cho những thao tác không cần callback từ Internet.
+
+## Xem trạng thái và log
 
 ```bash
-cd /opt/cqa
-docker compose down -v   # -v xóa cả database
-rm -rf /opt/cqa
+docker compose ps
+docker compose logs --tail=200 app
+docker compose logs --tail=200 nginx
 ```
 
-::: warning Lưu ý
-`docker compose down -v` sẽ xóa toàn bộ dữ liệu (database, tin nhắn, kết quả). Nếu chỉ muốn dừng mà giữ dữ liệu, dùng `docker compose down` (không có `-v`).
-:::
+Nếu app không lên, kiểm tra theo thứ tự:
+
+1. `DB_PASSWORD`, `JWT_SECRET` và `ENCRYPTION_KEY` có hợp lệ không.
+2. MySQL có ở trạng thái healthy không.
+3. `REDIS_URL` có thể truy cập từ container `app` không.
+4. Volume lưu file và database còn đủ dung lượng không.
+
+## Dừng hoặc gỡ bản cài
+
+```bash
+docker compose down
+```
+
+Lệnh trên dừng container và giữ volume. Tham số `-v` xóa các volume do Compose quản lý, bao gồm dữ liệu MySQL và file lưu trữ. Chỉ dùng sau khi đã xác định đúng project Compose và có bản sao lưu đã kiểm tra phục hồi.
 
 ## Bước tiếp theo
 
-- [Cập nhật phiên bản](/guide/updates) — Cập nhật thủ công hoặc tự động
-- [Tên miền & SSL](/guide/domain-ssl) — Trỏ domain và bật HTTPS
-- [Thiết lập ban đầu](/guide/initial-setup) — Tạo admin, cấu hình AI
+- [Cập nhật phiên bản](/guide/updates)
+- [Tên miền và SSL](/guide/domain-ssl)
+- [Thiết lập ban đầu](/guide/initial-setup)
+- [Redis của CQA](/admin/redis)

@@ -1,0 +1,57 @@
+# Việc nội bộ
+
+Trang **Insights khách → Việc nội bộ** giúp giao việc, theo dõi tiến độ và nhắc nhân viên qua Zalo. Mỗi người phụ trách nhận một thẻ riêng, nên một lần giao cho ba người tạo ba thẻ có cùng nội dung.
+
+## Ai thấy và làm được gì
+
+- Mọi thành viên workspace đã đăng nhập đều mở được tab **Việc nội bộ**.
+- Nhân viên thường thấy việc được giao cho mình.
+- Người giao việc, quản lý trực tiếp và người được cấp quyền giao có thể theo dõi hoặc cập nhật những việc thuộc phạm vi của họ.
+- Chủ workspace và quản trị viên xem toàn bộ, xóa việc và quản lý các cột Kanban.
+- Nút **Tạo việc** chỉ xuất hiện khi tài khoản có ít nhất một người nhận hợp lệ.
+
+Người nhận phải là thành viên workspace và có danh tính Zalo đủ điều kiện nhận tin. Nếu một người có nhiều tài khoản Zalo cá nhân phù hợp, cần chọn kênh cụ thể để tránh gửi nhầm.
+
+## Hai cách xem
+
+- **Kanban** có các trạng thái Cần làm, Đang làm, Đã xong và Đã hủy. Có thể tìm, lọc theo phạm vi, người phụ trách và việc quá hạn.
+- **Danh sách** phù hợp khi cần xem chi tiết, lịch sử, tệp đính kèm và nguồn hội thoại.
+
+Chủ workspace và quản trị viên có thể thêm, đổi tên, đổi màu, sắp xếp hoặc xóa cột. Mỗi cột vẫn thuộc một trong bốn trạng thái chuẩn. Kéo thẻ sang cột khác trạng thái sẽ cập nhật trạng thái việc.
+
+## Tạo việc trên web
+
+Nhấn **Tạo việc** và nhập:
+
+- tiêu đề và chi tiết;
+- một hoặc nhiều người phụ trách, tối đa 20 người;
+- nơi gửi thông báo, gồm nhắn riêng hoặc nhóm nội bộ đủ điều kiện;
+- hạn hoàn thành;
+- thời điểm và chu kỳ nhắc;
+- tối đa 3 tệp PDF, JPG hoặc PNG, mỗi tệp tối đa 5 MB.
+
+Lịch nhắc phải ở tương lai. Chu kỳ lặp hỗ trợ từ 60 phút đến 7 ngày. Nếu đặt lịch nhắc, giao diện yêu cầu có hạn hoàn thành.
+
+Khi tạo từ một cột **Cần làm**, thẻ mới được đặt cuối cột đó. Thông báo nhóm sẽ tag người phụ trách. Khi nhắn riêng, hệ thống dùng đúng danh tính nhân viên đã liên kết trên kênh đã chọn.
+
+## Cập nhật tiến độ
+
+Mở thẻ để:
+
+- chuyển giữa Cần làm, Đang làm, Đã xong và Đã hủy;
+- nhập dự kiến hoàn thành;
+- thêm ghi chú;
+- đặt lại lịch nhắc, đổi kênh nhắc, nhắc ngay hoặc dừng nhắc;
+- xem lịch sử gửi và tệp đính kèm.
+
+Khi việc chuyển sang **Đã xong** hoặc **Đã hủy**, các lịch nhắc đang hoạt động dừng lại. Người nhận có thể cập nhật việc đang mở của mình nhưng không tự hủy việc, và không sửa lại việc đã hoàn tất. Người giao hoặc quản lý có phạm vi rộng hơn.
+
+## Việc do bot ghi nhận
+
+Bot có thể tạo việc từ chat Zalo OA, Zalo cá nhân hoặc Internbot khi kênh đã bật và có người nhận hợp lệ. Việc từ chat vẫn xuất hiện trong cùng tab, kèm nguồn hội thoại, bằng chứng và tệp nếu có.
+
+Quy tắc gửi cảnh báo, luồng và fallback được mô tả tại [Tin báo nhân viên](../admin/staff-alerts.md). Cấu hình Đồng nghiệp và cách bot hỏi lại trước khi giao nằm tại [Đồng nghiệp](../admin/dong-nghiep.md).
+
+## Ví dụ
+
+Tạo việc “Kiểm tra tồn kho mẫu demo”, giao cho nhân viên phụ trách, hạn 16:00 và nhắc lúc 15:00. Người nhận cập nhật sang **Đang làm**, nhập dự kiến 15:30, rồi chuyển **Đã xong**. Người giao nhìn thấy toàn bộ lịch sử thay đổi trên thẻ.

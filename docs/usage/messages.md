@@ -1,57 +1,57 @@
 # Quản lý tin nhắn
 
-Vào menu **Tin nhắn** ở sidebar để xem toàn bộ cuộc hội thoại đã đồng bộ.
+Vào **Tin nhắn** để đọc lại hội thoại đã đồng bộ từ Messenger, Zalo OA và Zalo cá nhân. Đây là bản lưu chỉ đọc. CQA không gửi câu trả lời từ màn hình này.
 
-## Giao diện tin nhắn
+## Giao diện hộp thư
 
-![Quản lý tin nhắn](/screenshots/chi-tiet-tin-nhan.png)
+Trên máy tính, danh sách hội thoại nằm bên trái và cuộc chat đang mở nằm bên phải. Trên điện thoại, chọn một hội thoại để mở toàn màn hình, rồi dùng nút quay lại để trở về danh sách.
 
-Trang tin nhắn chia làm 2 phần:
-- **Bên trái**: Danh sách cuộc hội thoại
-- **Bên phải**: Nội dung chi tiết cuộc chat được chọn
+Mỗi dòng cho biết tên khách hoặc nhóm, kênh nguồn, thời gian tin mới nhất, số tin và trạng thái QC nếu đã có. Danh sách hiển thị theo trang để không tải toàn bộ lịch sử cùng lúc.
 
-## Bộ lọc
+## Tìm và lọc
 
-Bạn có thể lọc tin nhắn theo:
+| Thao tác | Kết quả |
+| --- | --- |
+| Ô tìm kiếm | Tìm theo tên khách. Hệ thống chờ một nhịp ngắn sau khi gõ rồi mới tải lại. |
+| Các nút loại kênh | Lọc nhanh Tất cả, Messenger, Zalo OA hoặc Zalo cá nhân. |
+| **Bộ lọc → Kênh** | Chọn đúng một Page, OA hoặc tài khoản Zalo. Danh sách này đi theo loại kênh đang chọn. |
+| **Bộ lọc → Đánh giá** | Chọn đã/chưa đánh giá, Đạt hoặc Không đạt. |
 
-| Bộ lọc | Mô tả |
-|--------|-------|
-| **Loại kênh** | Zalo OA hoặc Facebook |
-| **Kênh cụ thể** | Chọn kênh đã kết nối |
-| **Tìm kiếm** | Tìm theo tên khách hàng |
-| **Trạng thái đánh giá** | Đạt / Không đạt / Chưa đánh giá |
+Số nhỏ trên nút bộ lọc chỉ đếm các bộ lọc gấp gọn. Loại kênh và từ khóa vẫn áp dụng dù không nằm trong số này.
 
-## Xem chi tiết cuộc chat
+## Đọc một hội thoại
 
-Bấm vào cuộc hội thoại bên trái, bên phải sẽ hiện:
+Ba tab ở khung chi tiết gồm:
 
-- **Tin nhắn**: Toàn bộ nội dung chat giữa khách và nhân viên, theo thứ tự thời gian
-![Chi tiết tin nhắn + đánh giá](/screenshots/chi-tiet-tin-nhan-va-danh-gia.png)
+- **Tin nhắn** hiển thị nội dung, người gửi, thời gian, ảnh, sticker, file và link mà hệ thống đã lưu được. Giao diện đổi màu theo Messenger hoặc Zalo để dễ nhận nguồn.
+- **Đánh giá** hiển thị lần QC mới nhất, điểm, thay đổi so với lần trước và lịch sử đánh giá. Khi chưa có tác vụ QC, tab hiện trạng thái trống.
+- **Phân loại** hiển thị nhãn và tóm tắt từ các tác vụ phân loại đã chạy.
 
-- **Đánh giá**: Kết quả đánh giá QC (nếu có) — Đạt/Không đạt, điểm số, vấn đề phát hiện
-- **Phân loại**: Kết quả phân loại (nếu có) — nhãn và mô tả
+Thanh **Hành trình Messenger** chỉ xuất hiện với dữ liệu hành trình tương ứng. Link từ công việc nội bộ có thể mở đúng hội thoại và lần lượt nhảy tới các tin nguồn được dẫn chứng.
 
-Mỗi tin nhắn hiển thị:
-- Tên người gửi (khách hàng hoặc nhân viên)
-- Nội dung tin nhắn
-- Thời gian gửi
+## Chia sẻ và tải một cuộc chat
 
-## Xuất tin nhắn
+- Nút **Chia sẻ** sao chép đường dẫn mở đúng hội thoại trong workspace. Người nhận vẫn phải đăng nhập và có quyền xem tin nhắn.
+- Nút **Tải xuống** tạo file TXT của hội thoại đang mở. Nếu có QC, file kèm kết quả đánh giá đang hiển thị.
 
-Bấm nút **Xuất** (icon download) phía trên danh sách.
+Hai thao tác này không gửi nội dung sang kênh chat nguồn.
 
-### Tùy chọn xuất
+## Xuất nhiều hội thoại
+
+Người có quyền sửa **Tin nhắn** thấy nút **Xuất** phía trên danh sách.
 
 | Tùy chọn | Mô tả |
-|----------|-------|
-| **Khoảng thời gian** | Chọn ngày bắt đầu và kết thúc (bắt buộc) |
-| **Loại kênh** | Tất cả / Chỉ Zalo OA / Chỉ Facebook |
-| **Định dạng** | Text (TXT) hoặc CSV |
+| --- | --- |
+| **Từ ngày / Đến ngày** | Khoảng thời gian bắt buộc của dữ liệu xuất. |
+| **Loại kênh** | Tất cả, Messenger, Zalo OA hoặc Zalo cá nhân. |
+| **TXT** | Văn bản theo từng cuộc chat, thuận tiện để người hoặc AI đọc. |
+| **CSV** | Dữ liệu dạng bảng để mở bằng Excel hoặc Google Sheets. |
 
-### Định dạng Text (TXT)
+Xuất dữ liệu dùng phạm vi ngày và loại kênh trong hộp xuất. Các bộ lọc đang dùng ở danh sách như từ khóa, kênh cụ thể hoặc trạng thái QC không tự được chuyển vào hộp xuất.
 
-File text được tối ưu cho việc đọc bằng AI hoặc người. Mỗi cuộc chat được phân tách rõ ràng với tiêu đề, người gửi, nội dung và thời gian.
+## Khi không thấy tin mới
 
-### Định dạng CSV
-
-File CSV có các cột: Khách hàng, Ngày chat, Người gửi, Loại, Thời gian, Nội dung. Phù hợp để mở bằng Excel/Google Sheets.
+1. Kiểm tra đúng loại kênh, kênh cụ thể và bộ lọc đánh giá.
+2. Mở **Kênh chat** để xem kênh có đang hoạt động và lần đồng bộ gần nhất có thành công không.
+3. Với Zalo cá nhân, kiểm tra thêm trạng thái gateway và bấm đồng bộ trong trang chi tiết kênh.
+4. Nếu kênh vừa bị tạm dừng, xem quy tắc từng loại kênh tại [Kết nối kênh chat](./channels.md).

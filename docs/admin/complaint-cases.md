@@ -24,8 +24,8 @@ Internbot giả lập đúng như vậy trong bản nháp gửi nhóm giám sát
 5. **Lưới an toàn**: sau mỗi lượt, nếu tin `HANDOVER` mà bot không ghi case nào, hoặc bot ghi case nhưng cảnh báo không gửi được, nhóm cảnh báo nhận cảnh báo handover như trước (chỉ tính case của chính người nhắn trong lượt đó). Khi đó công cụ cũng dặn bot không hứa nhân viên sẽ liên hệ ngay. Khi tóm tắt phiên chat 1:1, vấn đề có `needs_case: true` (quy tắc ở prompt **Quy tắc phát hiện vấn đề và cảnh báo**) cũng đi qua decision model: phiên bot đã ghi thì chỉ gắn vào case cũ. Chỉ tạo case từ tóm tắt khi mọi tin của khách trong phiên đều có chữ ký Zalo hợp lệ. Phiên nhóm thì không tạo case từ tóm tắt (tóm tắt không biết vấn đề là của ai trong nhóm); vấn đề nặng vẫn vào cảnh báo phiên như cũ. Vấn đề chỉ bị bỏ khỏi cảnh báo phiên khi nhân viên đã được báo qua case.
 6. **Không lộ mã**: bot không nhận mã case. Mã ticket, số phiếu viết trong tiêu đề hay **Cập nhật cho khách** bị lọc trước khi bot đọc, và câu trả lời của bot cũng được lọc lần cuối trước khi gửi khách.
 7. **Case trong nhóm là của nhóm**: ai không phải nhân viên báo vấn đề trong nhóm khách thì case thuộc nhóm, theo mã KH của nhóm, kể cả khi người đó là khách đã duyệt của shop khác. Bot nhận lại case như trong chat 1:1 (tiêu đề, trạng thái, **Cập nhật cho khách**), giống danh sách case của nhóm đã có trong prompt. Case cũ đã đánh dấu riêng tư vẫn giữ nguyên.
-9. **Tin gửi lại**: nếu một tin bị xử lý lại (Zalo gửi lại, lỗi mạng), bot không tính là khách hỏi lại lần nữa.
-8. **Chỉ webhook đã xác thực**: bot chỉ ghi case khi tin nhắn có chữ ký Zalo hợp lệ (cần `ZALO_OA_SECRET_KEY`). Có secret thì webhook mặc định ở chế độ `enforce`.
+8. **Tin gửi lại**: nếu một tin bị xử lý lại (Zalo gửi lại, lỗi mạng), bot không tính là khách hỏi lại lần nữa.
+9. **Chỉ webhook đã xác thực**: bot chỉ ghi case khi tin nhắn có chữ ký Zalo hợp lệ (cần `ZALO_OA_SECRET_KEY`). Có secret thì webhook mặc định ở chế độ `enforce`.
 
 Cảnh báo case gửi vào **nhóm cảnh báo handover** của kênh (Kênh → Nhóm Zalo), hoặc nhóm của luồng xử lý nếu có.
 
@@ -43,6 +43,13 @@ Trang **Insights khách** (trước là "Trí nhớ khách"), tab **Khiếu nạ
 - ghi **Cập nhật cho khách**: bot được đọc nội dung này để báo khách khi khách hỏi lại;
 - đổi sang **Đã xử lý** khi xong. Bot **không tự nhắn báo khách**: nhân viên tự báo, hoặc ghi sẵn **Cập nhật cho khách**. Trong 14 ngày sau đó bot vẫn thấy case với trạng thái "Đã xử lý xong" và cập nhật cho khách, nên khi khách hỏi "vụ hôm trước sao rồi" bot báo đã xử lý xong mà không mở lại case. Bot chỉ ghi lại (và mở lại case) khi khách nói vấn đề vẫn còn. Case **Đã đóng** thì bot không thấy.
 - ghi cách đã xử lý và ghi chú nội bộ.
+
+Trang có hai chế độ xem:
+
+- **Kanban**: tìm theo mã phiếu, tiêu đề, nội dung, khách hoặc mã khách; lọc theo người phụ trách và việc quá hạn; kéo thẻ để đổi cột hoặc trạng thái.
+- **Danh sách**: phù hợp để lọc chi tiết và mở toàn bộ lịch sử case.
+
+Chủ workspace và quản trị viên có thể thêm, đổi tên, đổi màu, sắp xếp hoặc xóa cột Kanban. Cột chỉ là cách sắp xếp; trạng thái case vẫn là nguồn dữ liệu chính. Người có `cases:w` được kéo thẻ và cập nhật case. Xóa case cần `cases:d`. Thời hạn xử lý riêng của khiếu nại có thể được đặt trong chi tiết case và được dùng để xác định quá hạn.
 
 Hồ sơ khách (tab Hồ sơ khách) cũng liệt kê các case của khách đó.
 

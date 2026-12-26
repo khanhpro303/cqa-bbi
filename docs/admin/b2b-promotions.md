@@ -2,6 +2,15 @@
 
 **CRM → Khuyến mãi B2B** có hai nguồn **Mini App** và **Web Dealer**. Mỗi nguồn có lịch đồng bộ, lịch sử tác vụ và trạng thái dữ liệu riêng. Có thể lọc chương trình theo mã đại lý, tên dòng hoặc SKU.
 
+## Ai được xem và quản lý
+
+- Người có quyền **CRM · Xem** thấy tab, hai nguồn dữ liệu và trạng thái đồng bộ.
+- Owner hoặc Admin được duyệt phạm vi đại lý, bật hoặc tắt lịch nguồn và chạy đồng bộ ngay.
+- Người có quyền **Tác vụ · Xem** mở được lịch sử tác vụ từ màn hình khuyến mãi.
+- Agent chỉ tra được chương trình khi agent có công cụ **Tra khuyến mãi B2B**, lượt chat có quyền sản phẩm và mã đại lý đã được xác thực.
+
+Sau khi duyệt chương trình, hãy kiểm tra ba lớp theo thứ tự. Chương trình còn hiệu lực, phạm vi có đúng mã đại lý và agent của kênh có công cụ tra cứu. Thiếu một lớp thì bot không tư vấn chương trình đó.
+
 ## Mini App (CDP)
 
 Đặt hai biến trong môi trường chạy **CQA**.

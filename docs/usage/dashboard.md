@@ -1,91 +1,59 @@
-# Dashboard
+# Trang chủ
 
-Dashboard là trang tổng quan khi bạn vào 1 công ty. Hiển thị các chỉ số quan trọng và hoạt động gần đây.
+Trang chủ là màn hình tổng quan của công ty đang chọn. Số liệu trên trang chỉ thuộc công ty đó.
 
-![Dashboard](/screenshots/dashboard.png)
+## Chọn khoảng thời gian
 
-## Thẻ thống kê
+Bạn có thể chọn **Hôm nay**, **7 ngày**, **28 ngày**, **Tháng này**, **Quý này**, **Năm nay** hoặc nhập ngày bắt đầu và kết thúc.
 
-| Thẻ | Ý nghĩa |
-|-----|---------|
-| **Tổng cuộc hội thoại** | Tổng số cuộc chat đã đồng bộ |
-| **Vi phạm QC trong kỳ** | Số bản ghi vi phạm QC được tạo trong khoảng ngày đang chọn; không tính đánh giá PASS/SKIP, nhãn phân loại hay insight |
-| **Công việc đang chạy** | Số công việc đang thực thi |
-| **Kênh hoạt động** | Số kênh chat đang kết nối |
+Khoảng ngày dùng múi giờ của công ty và tính trọn ngày kết thúc. Nếu ngày bắt đầu sau ngày kết thúc, trang giữ số liệu của khoảng hợp lệ gần nhất và báo lỗi ngay dưới bộ lọc.
 
-## Thống kê kênh
+::: info Chỉ số nào theo bộ lọc?
+**Tổng hội thoại**, **Vi phạm QC trong kỳ**, **Chi phí AI trong kỳ**, hoạt động gần đây và các biểu đồ thay đổi theo khoảng ngày. **Tổng tin nhắn** dùng 30 ngày gần nhất. **Công việc đang chạy** và **Kênh hoạt động** là trạng thái hiện tại.
+:::
 
-Card vi phạm đếm từng vi phạm, không phải số cuộc hội thoại. Một cuộc hội thoại có thể có nhiều vi phạm. Kết quả QC được tạo thêm khi chạy lại vẫn được tính theo thời điểm phân tích; đây không phải số vấn đề chưa xử lý. Khoảng ngày được hiểu theo múi giờ công ty (mặc định Việt Nam), bao gồm toàn bộ ngày kết thúc. Preset 7/28 ngày bao gồm hôm nay.
+## Đọc các chỉ số
 
-Hiển thị số cuộc hội thoại theo từng loại kênh:
-- Zalo OA: số cuộc chat
-- Facebook: số cuộc chat
-- Tổng tin nhắn
-- Chi phí AI hôm nay (VND)
+| Chỉ số | Cách hiểu |
+| --- | --- |
+| Tổng hội thoại | Số hội thoại có phát sinh trong khoảng ngày |
+| Vi phạm QC trong kỳ | Số bản ghi vi phạm QC, không phải số hội thoại. Một hội thoại có thể có nhiều vi phạm |
+| Công việc đang chạy | Số tác vụ đang bật, kể cả khi đang chờ đến lịch. Muốn biết tác vụ nào đang thực thi, kiểm tra lịch sử chạy |
+| Kênh hoạt động | Số kênh chat đang hoạt động |
+| Tổng tin nhắn | Tổng tin nhắn của 30 ngày gần nhất |
+| Chi phí AI trong kỳ | Chi phí AI phát sinh trong khoảng ngày đã chọn, quy đổi sang VND theo tỷ giá cấu hình |
+
+Kết quả QC được tạo khi chạy lại vẫn được tính theo thời điểm phân tích. Chỉ số vi phạm không mang nghĩa “vấn đề chưa xử lý”.
 
 ## Hoạt động gần đây
 
-Danh sách các cảnh báo QC và kết quả phân loại mới nhất:
+Trang trộn hai loại kết quả mới nhất trong khoảng ngày.
 
-**Cảnh báo QC:**
-- Badge mức độ (Nghiêm trọng / Cần cải thiện)
-- Tên quy tắc vi phạm
-- Bằng chứng
-- Bấm vào để xem chi tiết cuộc chat
+- Cảnh báo QC cho biết mức độ, quy tắc vi phạm và bằng chứng.
+- Kết quả phân loại cho biết khách hàng và nhãn được gán.
 
-**Kết quả phân loại:**
-- Tên khách hàng
-- Nhãn phân loại
-- Bấm vào để xem chi tiết
+Khi mục có hội thoại tương ứng, bấm vào mục đó để mở chi tiết cuộc chat và phần đánh giá.
 
-## Chi phí AI
+## Biểu đồ và chi phí
 
-- **Chi phí hôm nay**: Tổng chi phí AI trong ngày (VND)
-- **Chi phí tháng này**: Tổng chi phí trong tháng
-- **Bảng chi phí 7 ngày gần nhất**: Ngày, số token (input + output), chi phí VND
+Biểu đồ tin nhắn hiển thị tổng tin nhắn, số hội thoại và số tin trả lời của nhân viên theo ngày. Biểu đồ chi phí thể hiện xu hướng chi phí AI theo ngày.
 
-## Biểu đồ
+Khối chi phí còn cho biết chi phí hôm nay, chi phí tháng này và bảng token theo ngày. Muốn xem từng lượt gọi AI, mở [Chi phí AI](/usage/cost-logs).
 
-### Tin nhắn theo ngày
-Biểu đồ đường hiển thị 3 chỉ số theo thời gian:
-- Tổng tin nhắn
-- Số cuộc hội thoại
-- Số tin nhắn trả lời từ nhân viên
+## Ảnh công ty
 
-### Chi phí theo ngày
-Biểu đồ vùng hiển thị xu hướng chi phí AI theo thời gian.
+Ảnh ở đầu Trang chủ cũng xuất hiện trên thẻ công ty. Owner hoặc Admin có thể đổi ảnh tại đây. Người có quyền sửa **Cài đặt** cũng có thể đổi ảnh từ trang chọn công ty.
 
-## Bộ lọc thời gian
+Mỗi công ty có tối đa 8 ảnh. Ảnh đầu tiên là ảnh bìa. Khi tải ảnh lên, kéo vị trí cắt để chọn phần muốn giữ. Xóa hết ảnh sẽ đưa giao diện về hình minh họa mặc định.
 
-Bạn có thể lọc Dashboard theo khoảng thời gian:
-- Hôm nay
-- 7 ngày
-- 28 ngày
-- Tháng này
-- Quý này
-- Năm nay
-- Tùy chỉnh (chọn ngày bắt đầu/kết thúc)
+## Công tắc Agents AI
 
-## Trạng thái hệ thống
-
-Hiển thị trạng thái các dịch vụ:
-- API Server
-- Database
-- Scheduler
-
-Xanh = bình thường, Đỏ = có lỗi.
-
-## Ảnh banner
-
-Ảnh banner hiện ở đầu Dashboard và trên thẻ công ty ở trang **Quản lý công ty**. Công ty chưa có ảnh thì hiện hình minh họa.
-
-Người có quyền sửa **Cài đặt** đổi ảnh bằng một trong hai cách:
-
-- Ở trang **Quản lý công ty**: bấm nút `...` trên thẻ, chọn **Đổi ảnh banner**.
-- Ở Dashboard (Owner/Admin): rê chuột vào banner rồi bấm nút đổi ảnh ở góc phải. Nếu chưa có ảnh, bấm **Tải ảnh lên**.
-
-Mỗi công ty có tối đa 8 ảnh, ảnh đầu tiên là ảnh bìa. Kéo thanh trượt để chọn phần ảnh được giữ lại khi cắt. Ảnh nào cũng xóa được; xóa hết thì công ty hiện lại hình minh họa.
+Cần **AI Engines · Xem** để thấy công tắc chung bên cạnh ảnh công ty. **AI Engines · Sửa** cho phép tắt ở Trang chủ. Để bật lại tại đây còn cần vai trò Owner hoặc Admin và **AI Agents · Sửa**. Xem [phạm vi công tắc Agents AI](/admin/agents#cong-tac-agents-ai) trước khi thay đổi.
 
 ## Dữ liệu demo
 
-Nếu công ty chưa có dữ liệu, Dashboard sẽ hiển thị banner mời import dữ liệu demo. Xem [Dữ liệu demo](/admin/demo-data) để biết thêm.
+::: danger Xóa theo công ty
+Nếu có cảnh báo demo, chỉ Owner thấy nút xóa. Kênh, tin nhắn, tác vụ, kết quả, các nhật ký liên quan và cài đặt bị xóa theo công ty, kể cả dữ liệu thật đã thêm vào đó. Danh sách thành viên được giữ lại. Thao tác không thể hoàn tác.
+:::
+
+Xem thêm [Dữ liệu demo](/admin/demo-data).

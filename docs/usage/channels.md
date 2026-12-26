@@ -1,12 +1,16 @@
 # Kết nối kênh chat
 
-CQA hỗ trợ 2 kênh chat: **Zalo OA** và **Facebook Messenger**. Bạn có thể kết nối nhiều kênh cùng lúc.
+CQA hỗ trợ **Zalo OA**, **Facebook Messenger** và **Zalo cá nhân**. Một workspace có thể kết nối nhiều kênh cùng lúc.
+
+| Loại kênh | Cách nhận dữ liệu | Hướng dẫn |
+| --- | --- | --- |
+| Zalo OA | Đồng bộ qua API của ứng dụng Zalo OA | Các bước bên dưới |
+| Facebook Messenger | Đồng bộ Page và nhận một số sự kiện qua webhook | [Kết nối Facebook Messenger](./facebook.md) |
+| Zalo cá nhân | Gateway nhập hội thoại 1:1 và nhóm | [Kết nối Zalo cá nhân](./personal-zalo.md) |
 
 ## Thêm kênh
 
 Vào menu **Kênh chat** ở sidebar, bấm **Thêm kênh**.
-
-![Kết nối kênh chat](/screenshots/ket-noi-kenh-chat.png)
 
 ---
 
@@ -18,16 +22,16 @@ Vào menu **Kênh chat** ở sidebar, bấm **Thêm kênh**.
 - Một Zalo OA đang hoạt động, bạn phải là **quản trị viên (admin)** của OA
 - Một tài khoản Zalo cá nhân (dùng để đăng nhập)
 - **Deploy trên VPS**: cần tên miền + SSL (Zalo yêu cầu callback HTTPS). Xem [Tên miền & SSL](/guide/domain-ssl)
-- **Test trên localhost**: Zalo cho phép callback `http://localhost`, không cần SSL
+- Nếu thử cục bộ, kiểm tra địa chỉ chuyển hướng được chấp nhận trong ứng dụng Zalo đang dùng.
 
-### Bước 1: Bật SSL cho CQA (bỏ qua nếu dùng localhost)
+### Bước 1: Chuẩn bị địa chỉ nhận callback
 
 Khi deploy trên VPS, Zalo yêu cầu callback URL phải là HTTPS:
 - Trỏ domain về IP VPS (ví dụ `cqa.yourdomain.com`)
 - Bật SSL trong `.env` (xem [Tên miền & SSL](/guide/domain-ssl))
 
-::: tip Dùng localhost?
-Nếu chạy CQA trên máy cá nhân (`http://localhost`), bỏ qua bước này. Zalo hỗ trợ callback localhost.
+::: tip Khi thử trên máy cá nhân
+Địa chỉ callback sau khi cấp quyền và địa chỉ webhook nhận sự kiện có mục đích khác nhau. Máy chủ bên ngoài không truy cập được `localhost` của bạn để gửi sự kiện. Dùng đúng địa chỉ của môi trường thử nghiệm khi cần kiểm tra webhook.
 :::
 
 ### Bước 2: Tạo ứng dụng trên Zalo Developers
@@ -127,7 +131,7 @@ Quyền **"Quản lý tin nhắn người dùng"** là **bắt buộc** để CQ
 1. Trong CQA, vào **Kênh chat** → click **"+ Kết nối kênh mới"**
 2. Điền các thông tin:
    - **Loại kênh**: chọn Zalo OA
-   - **Tên kênh**: đặt tên để phân biệt (ví dụ: SePay Coffee)
+   - **Tên kênh**: đặt tên để phân biệt (ví dụ: Minh An)
    - **App ID**: dán App ID đã lấy ở Bước 3
    - **App Secret**: dán Secret Key đã lấy ở Bước 3
    - **Chu kỳ đồng bộ**: chọn tần suất (mặc định: Mỗi 15 phút)
@@ -153,10 +157,8 @@ Quyền **"Quản lý tin nhắn người dùng"** là **bắt buộc** để CQ
 
 ### Lưu ý về Zalo OA
 
-::: warning Giới hạn Zalo API
-- **Cửa sổ 48 giờ**: Zalo chỉ cho phép đọc tin nhắn trong vòng 48 giờ gần nhất. Tin nhắn cũ hơn sẽ không lấy được.
-- **Token hết hạn**: Access token Zalo hết hạn sau 90 ngày. CQA tự động refresh, nhưng nếu token bị revoke, bạn cần **xác thực lại**.
-- **Rate limit**: Zalo giới hạn số lượng API call. Không nên đặt lịch đồng bộ quá thường xuyên (khuyến nghị 15-30 phút/lần).
+::: tip Khi thiếu tin nhắn
+Đối chiếu lần đồng bộ thành công gần nhất với tin gốc trên OA. Mỗi lần đồng bộ chỉ lấy được dữ liệu nguồn còn cung cấp. Nếu có lỗi xác thực, kiểm tra đúng OA rồi dùng **Xác thực lại**. Nếu kênh báo giới hạn lượt gọi, chờ trước khi thử lại.
 :::
 
 ---
@@ -169,6 +171,14 @@ Hướng dẫn kết nối Facebook Messenger chi tiết (có ảnh minh họa) 
 
 ---
 
+## Zalo cá nhân
+
+Chọn **Zalo cá nhân** trong hộp kết nối, tạo kênh rồi quét QR ngay tại trang chi tiết. Kênh có phạm vi đồng bộ riêng cho chat 1:1, nhóm hoặc cả hai, cùng các tab liên kết danh tính và duyệt truy cập.
+
+Xem quy trình đầy đủ tại **[Kết nối và vận hành Zalo cá nhân](/usage/personal-zalo)**.
+
+---
+
 ## Đồng bộ tin nhắn
 
 Sau khi kết nối kênh, bấm nút **Đồng bộ ngay** (icon refresh) để lấy tin nhắn.
@@ -176,8 +186,8 @@ Sau khi kết nối kênh, bấm nút **Đồng bộ ngay** (icon refresh) để
 ### Đồng bộ lần đầu
 
 - Hệ thống sẽ tải toàn bộ tin nhắn có thể truy cập
-- Zalo OA: Tin nhắn trong 48 giờ gần nhất
-- Facebook: Tin nhắn trong khoảng thời gian cho phép
+- Zalo OA và Facebook lấy dữ liệu mà token và API nguồn cho phép tại thời điểm chạy.
+- Zalo cá nhân nhận tin qua gateway; nút đồng bộ yêu cầu gateway nhập các tin đang chờ.
 - Quá trình có thể mất vài phút tùy số lượng tin nhắn
 
 ### Trạng thái đồng bộ
@@ -189,7 +199,7 @@ Mỗi kênh hiển thị trạng thái:
 
 ### Xác thực lại
 
-Nếu kênh báo lỗi xác thực, bấm **Xác thực lại** để kết nối lại (thường do token hết hạn).
+Nếu Zalo OA hoặc Facebook báo lỗi xác thực, bấm **Xác thực lại** để bắt đầu luồng cấp quyền mới. Với Zalo cá nhân, mở chi tiết kênh để **Kết nối lại** hoặc lấy mã QR mới.
 
 ---
 
@@ -197,13 +207,14 @@ Nếu kênh báo lỗi xác thực, bấm **Xác thực lại** để kết nố
 
 ### Xem chi tiết kênh
 
-Bấm vào card kênh để xem:
+Chọn thẻ hoặc dòng của một kênh để xem các thông tin sau.
 
-![Chi tiết kênh chat](/screenshots/chi-tiet-kenh-chat.png)
 - Thông tin kết nối
 - Số cuộc hội thoại đã đồng bộ
 - Lịch sử đồng bộ
 - Trạng thái kết nối
+
+Danh sách kênh có chế độ **Thẻ** và **Danh sách**. Từ mỗi kênh, người có quyền phù hợp có thể bật/tạm dừng, đồng bộ, kiểm tra kết nối, mở cài đặt hoặc xóa. Nút bật chatbot còn phụ thuộc công tắc **Agents AI** của công ty.
 
 ### Tắt kênh tạm thời
 
@@ -217,9 +228,9 @@ Gạt công tắc trên card kênh để tạm dừng. Tin nhắn gửi và nh�
 Bấm icon thùng rác trên card kênh.
 
 ::: danger Cảnh báo
-Xóa kênh sẽ xóa luôn **tất cả cuộc hội thoại và tin nhắn** đã đồng bộ từ kênh đó, kèm theo kết quả đánh giá liên quan. Thao tác này không thể hoàn tác.
+Xóa kênh sẽ xóa luôn **tất cả cuộc hội thoại và tin nhắn** đã đồng bộ từ kênh đó. Chiến dịch đang chạy trên kênh sẽ tạm dừng. Thao tác này không thể hoàn tác.
 :::
 
 ### Xóa dữ liệu hội thoại (giữ kênh)
 
-Nếu muốn xóa tin nhắn cũ nhưng giữ lại kết nối kênh, có thể xóa dữ liệu hội thoại trong trang chi tiết kênh. Sau đó đồng bộ lại sẽ lấy tin nhắn mới.
+Trong chi tiết kênh, **Xóa cuộc chat** xóa **toàn bộ hội thoại và tin nhắn hiện có của kênh** trong CQA, cùng các kết quả phân tích liên quan. Kết nối được giữ lại. Lần đồng bộ sau có thể nhập lại phần dữ liệu nguồn vẫn cung cấp. Hãy kiểm tra đúng kênh trước khi xác nhận.

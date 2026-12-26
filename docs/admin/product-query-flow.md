@@ -1,10 +1,14 @@
 # Luồng truy vấn sản phẩm khi khách hỏi bot
 
-Tài liệu này mô tả end-to-end luồng xử lý khi khách hàng nhắn cho bot một câu hỏi
-**giá / thông tin sản phẩm** trên Zalo OA — ví dụ điển hình: **"FF800 trắng, size
-L giá bao nhiêu?"**. Tài liệu bám sát **code hiện tại** (block
-`if req.Resource == "products"` ngay trong `ERPQuery` của `erp.go` + hybrid search
-trong `engine/product_embeddings.go` + LLM fuzzy trong `erp_fuzzy.go`).
+## Dùng tài liệu này khi nào
+
+Đây là tài liệu kỹ thuật để kiểm tra cách trợ lý tìm dòng sản phẩm, biến thể và giá. Người vận hành chọn công cụ tra sản phẩm ở **Agents AI**, chỉnh cách trả lời tại **AI Engines → Prompt cho các tác vụ AI → Tra giá, mã SKU và tồn kho** và giới hạn nhóm hàng trong quyền ERP của nhóm hoặc trợ lý.
+
+Câu hỏi chỉ nêu dòng sản phẩm có thể trả khoảng giá. Câu hỏi có màu và size phải được giải về đúng biến thể trước khi trả giá cụ thể. Prompt không được dùng để bỏ qua bước xác định biến thể hoặc mở rộng phạm vi sản phẩm.
+
+## Đọc sơ đồ kỹ thuật
+
+Các sơ đồ và vị trí trong mã nguồn dưới đây mô tả nhánh Zalo OA qua Langflow ở thời điểm biên soạn. Với agent Native, CQA gọi model và công cụ trực tiếp. Hãy dùng tên hàm để tìm trong phiên bản đang chạy vì số dòng có thể đã đổi. Khi kiểm tra một lượt thực tế, đối chiếu [Phiên agent](./agent-sessions.md), quyền ERP và prompt của công ty. Các [mẫu prompt cũ](./system-prompt.md) chỉ để tham khảo.
 
 > 🗣️ **Hiểu nhanh (không kỹ thuật):** Khách gõ tên/mã sản phẩm (có thể sai chính
 > tả, thiếu dấu, viết tắt thương hiệu). Bot phải đoán đúng sản phẩm rồi trả giá.
@@ -105,7 +109,7 @@ Ba câu hỏi mẫu được trace đầy đủ:
 
 ---
 
-## B. Bộ quy tắc agent cho `resource="products"` (nguồn: `docs/admin/system prompt.txt`)
+## B. Bộ quy tắc agent cho `resource="products"` trong luồng cũ
 
 Tool `ERPGatewayCaller` nhận `resource ∈ {inventory, products, product_variants,
 orders, customers, debt}`. Với sản phẩm có **hai** resource liên quan:

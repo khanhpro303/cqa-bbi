@@ -1,17 +1,34 @@
-# Tài liệu chatbot (knowledge base)
+# Tài liệu chatbot và sản phẩm
 
-Trang **Tài liệu chatbot** (`/<tenant>/knowledge`, quyền `settings`) là nơi quản lý
-tài liệu nghiệp vụ mà bot Zalo dùng để trả lời: chính sách bán hàng, bảo hành,
-đổi trả, giao hàng, hướng dẫn sử dụng, quy trình nội bộ...
+Mở **Tài liệu chatbot** bằng quyền **Knowledge · Xem**. Muốn thêm hoặc sửa nội dung cần **Knowledge · Sửa**. Trang này có ba khu vực.
 
-Để thêm tài liệu mới, tải tệp hoặc dán nội dung trực tiếp trên trang này. Tài
-liệu đã chuyển từ Astra vẫn có thể tra cứu và quản lý tại đây.
+| Khu vực | Nên đưa gì vào đây? |
+| --- | --- |
+| **Tài liệu chung** | Chính sách đổi trả, bảo hành, hướng dẫn giao hàng và quy trình dành riêng cho nhân viên |
+| **Sản phẩm** | Ghi chú tư vấn, trang sản phẩm và ảnh gắn với đúng dòng hàng trong ERP |
+| **Google Drive** | [Kho ghi chú Markdown](/admin/drive-knowledge) cho trợ lý riêng. Chỉ Owner và Admin thấy tab quản trị này. |
+
+## Đưa một chính sách vào sử dụng
+
+1. Trong **Tài liệu chung**, chọn **Tải tài liệu**, **Nhập văn bản** hoặc **Nhập từ link**. Đặt tiêu đề dễ nhận biết, ví dụ “Đổi trả hàng lỗi”.
+2. Kiểm tra **Ai được dùng**. Chọn **Chỉ nhân viên** cho hướng dẫn nội bộ. Dùng **Khách và nhân viên** khi nội dung được phép trả lời khách.
+3. Gắn nhãn nếu agent chỉ tra một số chủ đề. Chờ tài liệu xử lý xong và kiểm tra trạng thái đang bật.
+4. Mở **Tìm tài liệu**, chọn vai trò, thử câu “Hàng lỗi được đổi trong bao lâu?” và đọc đoạn khớp. Lặp lại với bộ lọc nhãn của agent.
+5. Chuyển sang **Chat thử**, chọn kênh Zalo hoặc bộ điều phối mặc định rồi hỏi cùng câu. So lại câu trả lời với chính sách, mở **Phiên mới** để thử độc lập. Đây là phiên kiểm tra riêng, không gửi câu trả lời cho khách. Lượt chat có thể phát sinh chi phí AI.
+
+Nếu tìm đúng đoạn nhưng chat thử chưa ra kết quả, kiểm tra lại đối tượng, bộ điều phối, quyền tra tài liệu và nhãn của agent. Nếu chỉ tìm được bằng từ khóa, xem cảnh báo kho vector trên trang.
+
+## Bổ sung nội dung tư vấn sản phẩm
+
+Mở **Sản phẩm**, chọn dòng hàng theo mã cha, tên đồng bộ web và nhóm VTHH. Ghi rõ điểm khác biệt, cách chọn kích cỡ hoặc lưu ý sử dụng. Kiểm tra từng ảnh trước khi bật cho chatbot dùng. Ảnh mới đọc từ website mặc định tắt.
+
+Khi cập nhật nhiều dòng, chọn **Import từ link (Excel/CSV)**. Tải tệp mẫu, giữ đúng các cột nhận diện và điền liên kết. Nếu mã cha dùng chung, giữ tên đồng bộ web cùng nhóm VTHH hoặc dùng SKU xác định duy nhất một dòng. Tệp XLSX hoặc CSV UTF-8 có giới hạn 10 MB và 2.000 dòng sản phẩm.
+
+Đọc lại liên kết có thể thay nội dung web, tóm tắt và ảnh lấy từ trang cũ khi xử lý thành công. Ghi chú và ảnh tự tải lên được giữ. Theo dõi tiến trình, lọc **Dòng cần kiểm tra** rồi kiểm tra ảnh của từng nhóm. [Gợi ý sản phẩm](./recommendations.md) dùng thêm dữ liệu mua hàng và được cấu hình riêng.
 
 ## Bot đọc tài liệu thế nào
 
-Theo hướng MCP-first: CQA thêm công cụ `search_knowledge` vào MCP server ERP
-(`/mcp/erp/<tenant-id>`), cùng chỗ với `search_products`, `lookup_order`... Agent
-trong Langflow tự quyết định khi nào gọi.
+Agent Native hoặc Langflow có thể tra cứu qua công cụ `search_knowledge` khi được cấp quyền. Với tích hợp MCP ERP, công cụ này nằm cùng nhóm với các công cụ tra sản phẩm và đơn.
 
 - Đầu vào: `query` (bắt buộc), `limit` (1-10, mặc định 5).
 - Đầu ra: `passages[]` gồm `source` (tên tài liệu), `content`, `score`; nếu không
@@ -19,7 +36,7 @@ trong Langflow tự quyết định khi nào gọi.
 - Bot khách (agent token public) chỉ thấy tài liệu **Khách và nhân viên**. Bot
   nội bộ (token private) thấy cả tài liệu **Chỉ nhân viên**.
 - Mô tả công cụ (đoạn văn bản agent đọc để biết khi nào tra) là prompt
-  **"Tra tài liệu nghiệp vụ (search_knowledge)"** trong AI Engine → Prompt cho
+  **"Tra tài liệu nghiệp vụ (search_knowledge)"** trong AI Engines → Prompt cho
   các tác vụ AI, sửa được, không hard-code.
 
 - **Nhãn chủ đề** (ví dụ `công nợ`, `bảo hành`): mỗi tài liệu có thể gắn tối đa
@@ -30,12 +47,10 @@ trong Langflow tự quyết định khi nào gọi.
   `agent_key` và `knowledge_tags`), `search_knowledge` chỉ tra tài liệu mang ít
   nhất một nhãn đó. Agent không có nhãn tra mọi tài
   liệu tầng đó được đọc như trước. Nhãn đọc từ MySQL lúc tra, đổi nhãn có hiệu
-  lực ngay, không cần nhúng lại. Ô "Chỉ tài liệu có nhãn" trong "Thử tra" cho
+  lực ngay, không cần nhúng lại. Ô "Chỉ tài liệu có nhãn" trong "Tìm tài liệu" cho
   xem trước kết quả của một agent có các nhãn đó.
 
-Sau khi deploy, mở node **MCP Tools** trong cả hai flow v2 trên Langflow và làm
-mới danh sách tool để agent thấy `search_knowledge`. Mỗi lần sửa mô tả công cụ
-trong AI Engine cũng cần làm mới như vậy.
+Với flow Langflow có danh sách công cụ lưu sẵn, kiểm tra node **MCP Tools** nếu thiếu `search_knowledge` hoặc vẫn thấy mô tả cũ.
 
 ## Lưu trữ
 
@@ -55,7 +70,7 @@ trong AI Engine cũng cần làm mới như vậy.
 ## Đọc tài liệu: Unstructured
 
 Giống flow cũ, tệp tải lên được đọc bằng **Unstructured** (partition API) khi
-đã cấu hình ở AI Engine → thẻ "Đọc tài liệu (Unstructured)": API URL (để trống
+đã cấu hình ở AI Engines → thẻ "Đọc tài liệu (Unstructured)": API URL (để trống
 = API hosted `https://api.unstructuredapp.io/general/v0/general`, hoặc URL bản
 tự host), API key (lưu mã hoá), chiến lược (`auto`, `hi_res`, `fast`,
 `ocr_only`) và ngôn ngữ OCR (mặc định `vie,eng`). Có nút kiểm tra kết nối.
@@ -69,8 +84,8 @@ cũng được, CQA tự chuẩn hoá). CQA gọi `POST /api/v2/parse` (`output=
 bảng lấy `table_html`), job dài trả 202 thì tự hỏi lại `/api/v2/jobs/{id}`.
 Chiến lược `hi_res`/`ocr_only` dùng profile `best`, còn lại `balanced`; ô ngôn
 ngữ bị bỏ qua. Transform chỉ nhận PDF, DOCX, PPTX, PNG, JPG, TIFF, BMP, HEIC;
-TXT/MD/CSV/HTML/XLSX vẫn đọc bằng thư viện nội bộ. Nút kiểm tra kết nối chỉ
-liệt kê 1 job nên không tốn phí.
+TXT/MD/CSV/HTML/XLSX vẫn đọc bằng thư viện nội bộ. Nút kiểm tra kết nối chỉ yêu cầu
+liệt kê một job.
 
 - Có Unstructured: đọc được PDF scan, ảnh (PNG/JPG/TIFF...), DOC/PPT/PPTX/XLS,
   EPUB, email; bảng được giữ thành dòng `a | b`; bỏ header/footer/số trang.
@@ -84,7 +99,7 @@ liệt kê 1 job nên không tốn phí.
 
 ## Nhập từ link: Firecrawl
 
-Trong **AI Engine → Đọc trang web (Firecrawl)**, nhập API key rồi bấm **Lưu**.
+Trong **AI Engines → Đọc trang web (Firecrawl)**, nhập API key rồi bấm **Lưu**.
 CQA mã hoá key theo tenant. Nút **Kiểm tra** xác thực key qua API xem số dư
 credit, không chạy scrape. Khi nhập một link, Firecrawl có thể tính credit.
 
@@ -107,7 +122,7 @@ sàng, cả hai flow Langflow tra qua công cụ `search_knowledge` theo quyền
 
 ## Thao tác trên trang
 
-- **Tải tài liệu**: PDF (có lớp chữ, PDF scan cần OCR trước), DOCX, XLSX, TXT,
+- **Tải tài liệu**: PDF (bản scan cần dịch vụ OCR), DOCX, XLSX, TXT,
   MD, CSV, HTML; tối đa 20 MB mỗi tệp. Kéo thả hoặc chọn nhiều tệp, rồi chọn
   "Ai được dùng". Ô **Nhãn cho lượt tải này** gắn cùng một bộ nhãn cho mọi tệp
   trong lượt đó, có thể bỏ trống. Tệp lỗi ở lại trong hộp thoại kèm lý do để tải
@@ -116,10 +131,7 @@ sàng, cả hai flow Langflow tra qua công cụ `search_knowledge` theo quyền
   người thêm (không cần dấu), lọc theo nhãn. Tài liệu đã tắt chỉ đếm ở **Đã tắt**.
 - **Nhập văn bản**: dán nội dung trực tiếp.
 - **Nhập từ link**: đọc nội dung một trang công khai bằng Firecrawl.
-- **Chat thử**: xem câu trả lời từ flow Langflow đã cấu hình trong một phiên thử
-  riêng, với flow ID và API key được lưu trong AI Engine của tenant. Phiên này
-  có quyền tra tài liệu qua CQA. Chủ tài khoản và quản trị viên có thể thử thêm
-  flow nội bộ.
+- **Chat thử** dùng bộ điều phối được chọn với quyền công cụ giới hạn ở tài liệu. Owner và Admin có thể thử thêm vai trò nhân viên.
 - **Tìm tài liệu**: tra trực tiếp các đoạn liên quan và xem điểm khớp. Chọn vai
   trò khách hàng hoặc nhân viên để kiểm tra phạm vi tài liệu.
 - **Bật/tắt**: tắt thì bot không dùng nữa (xoá vector), bật lại thì lập chỉ mục lại.

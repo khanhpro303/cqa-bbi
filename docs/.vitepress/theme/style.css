@@ -1,14 +1,51 @@
-/* Hero image */
-.VPHero .VPImage {
-  max-width: 520px;
-  max-height: 380px;
-  border-radius: 12px;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.12);
+:root {
+  --vp-nav-logo-height: 32px;
+}
+
+.VPHero.has-image {
+  --vp-home-hero-name-color: #c52e2b;
+  --vp-button-brand-bg: #c52e2b;
+  --vp-button-brand-hover-bg: #ae2423;
+  --vp-button-brand-active-bg: #94211f;
+}
+
+.dark .VPHero.has-image {
+  --vp-home-hero-name-color: #ff8276;
+}
+
+.VPHero.has-image .image-container {
+  transform: none;
+}
+
+.VPHero.has-image .image-src {
+  width: clamp(184px, 20vw, 248px);
+  height: auto;
+  filter: drop-shadow(0 12px 20px rgb(171 37 31 / 16%));
+}
+
+@media (min-width: 768px) and (max-width: 879px) {
+  .VPNavBarSearch .DocSearch-Button .DocSearch-Button-Keys {
+    display: none;
+  }
+
+  .VPNavBarSearch .DocSearch-Button .DocSearch-Button-Placeholder {
+    padding: 0;
+  }
 }
 
 @media (max-width: 959px) {
   .VPHero.has-image .image {
-    display: none !important;
+    margin: -16px 0 24px;
+  }
+
+  .VPHero.has-image .image-container {
+    width: clamp(88px, 16vw, 120px);
+    height: auto;
+    aspect-ratio: 1;
+  }
+
+  .VPHero.has-image .image-src {
+    width: 100%;
   }
 }
 

@@ -1,0 +1,83 @@
+# Kết nối và vận hành Zalo cá nhân
+
+Kênh **Zalo cá nhân** đưa bản sao hội thoại 1:1 và nhóm vào CQA để đọc, phân tích và dùng cho các luồng được cấp quyền. Kênh nhận dữ liệu qua dịch vụ gateway riêng, vì vậy cách kết nối khác Zalo OA.
+
+::: warning Bản sao để vận hành
+Trang **Tin nhắn** chỉ đọc dữ liệu đã nhập vào CQA. Muốn trả lời khách, hãy dùng ứng dụng Zalo. Việc bật chatbot hoặc Internbot là một cấu hình riêng của kênh.
+:::
+
+## Ai có thể thao tác
+
+- Người có quyền xem **Kênh chat** mở được chi tiết và lịch sử kênh.
+- Người có quyền sửa **Kênh chat** tạo kênh, đổi cài đặt, kết nối gateway và yêu cầu lấy tin mới.
+- Owner hoặc admin duyệt truy cập, liên kết danh tính và đổi chế độ Chatbot/Internbot.
+- Xóa toàn bộ hội thoại của kênh hoặc xóa cả kênh cần quyền xóa **Kênh chat**.
+
+Một số khối như giao nhiệm vụ Sales còn phụ thuộc quyền của module tương ứng. Nếu không thấy một tab hoặc nút, hãy kiểm tra vai trò và quyền trong workspace trước.
+
+## Tạo và kết nối kênh
+
+1. Vào **Kênh chat → Kết nối kênh mới**.
+2. Chọn **Zalo cá nhân** và đặt tên dễ nhận biết.
+3. Chọn phạm vi đồng bộ **Tất cả**, **Chat 1:1** hoặc **Nhóm**.
+4. Chọn chu kỳ lấy dữ liệu và có lưu file hay không.
+5. Owner/admin có thể chọn **Chatbot** hoặc **Internbot** ngay khi tạo. Có thể đổi lại trong cài đặt kênh.
+6. Bấm **Tạo kênh Zalo cá nhân**. CQA mở trang chi tiết kênh.
+7. Trong tab **Chung**, bấm **Bắt đầu kết nối**. Khi mã QR xuất hiện, mở Zalo trên điện thoại, quét mã và xác nhận đăng nhập.
+8. Chờ trạng thái chuyển sang **Đã kết nối**, rồi bấm **Đồng bộ ngay**.
+9. Mở **Danh sách chat** để kiểm tra hội thoại vừa nhập.
+
+Nếu QR hết hạn, bấm **Lấy mã QR mới**. Nếu đã có phiên nhưng bị gián đoạn, dùng **Kết nối lại**. Nút làm mới cạnh trạng thái chỉ đọc lại trạng thái gateway.
+
+## Đọc trang chi tiết kênh
+
+| Tab | Nội dung chính |
+| --- | --- |
+| **Chung** | Trạng thái gateway, QR, tài khoản đã kết nối, phạm vi và chu kỳ đồng bộ. |
+| **Nhân viên và khách** | Liên kết tài khoản Zalo với nhân viên hoặc khách trong CQA, cấu hình giao nhiệm vụ và người phụ trách. |
+| **Duyệt truy cập** | Owner/admin duyệt hoặc từ chối chat 1:1 và nhóm được phép dùng các luồng bot. Tab chỉ hiện khi chế độ hiện tại cần duyệt. |
+| **Kỹ thuật** | Endpoint và trạng thái tích hợp dành cho người vận hành hệ thống. Không chia sẻ mã bảo mật kết nối. |
+| **Lịch sử** | Các lần nhập dữ liệu thành công hoặc lỗi, có bộ lọc chỉ xem lỗi. |
+
+Số **Tổng cuộc chat** mở thẳng trang **Tin nhắn** và lọc theo kênh hiện tại.
+
+## Liên kết nhân viên và khách
+
+Liên kết danh tính giúp hệ thống biết một tài khoản Zalo là nhân viên hay khách trong CQA. Đây là bước quan trọng trước khi dùng các quyền đọc ERP, giao việc hoặc các hành vi dành riêng cho khách đã xác thực.
+
+1. Mở tab **Nhân viên và khách**.
+2. Chọn chat hoặc người gửi đã được đồng bộ.
+3. Chọn loại **Nhân viên** hoặc **Khách hàng** và bản ghi tương ứng trong CQA.
+4. Kiểm tra đúng người rồi lưu liên kết.
+
+Không liên kết chỉ dựa vào tên hiển thị. Hai tài khoản có thể trùng tên, và danh tính Zalo khác với tài khoản đăng nhập CQA.
+
+## Duyệt chat và nhóm
+
+Owner/admin xử lý các mục chờ trong tab **Duyệt truy cập**. Hãy kiểm tra loại hội thoại, tên và danh tính đã liên kết trước khi duyệt.
+
+- Duyệt chat 1:1 chỉ cho phép luồng đã cấu hình xử lý đúng người đó.
+- Duyệt nhóm cần xác nhận đúng mục đích và thành viên của nhóm.
+- Từ chối một mục đang chờ sẽ giữ bot không xử lý mục đó.
+- Chatbot thường và Internbot có chính sách, công cụ và nơi chuyển tiếp riêng. Việc duyệt không tự bật bot toàn hệ thống.
+
+## Đồng bộ, tạm dừng và xử lý lỗi
+
+Zalo cá nhân được nhập qua gateway nên nút **Đồng bộ ngay** gửi yêu cầu lấy các tin đang chờ. Trạng thái và lịch sử có thể cập nhật sau khi yêu cầu được nhận.
+
+Khi tắt kênh, tin gửi hoặc nhận trong thời gian kênh tắt không được đưa vào CQA sau khi bật lại. Phiên đăng nhập gateway vẫn có thể còn tồn tại. Tin đã đến trước lúc tắt nhưng chưa kịp nhập có thể xuất hiện khi bật lại. Nếu gateway mất kết nối trong lúc kênh tắt, nguồn có thể phát lại một số tin gần đây khi nối lại.
+
+Khi gặp lỗi:
+
+1. Bật kênh nếu đang ở trạng thái tạm dừng.
+2. Bấm **Kiểm tra kết nối** để phân biệt lỗi kênh với lỗi lấy dữ liệu.
+3. Mở tab **Chung** và làm mới trạng thái gateway.
+4. Dùng **Kết nối lại**. Nếu phiên cũ không còn dùng được, lấy QR mới.
+5. Xem tab **Lịch sử**, bật bộ lọc lỗi và ghi lại thông báo gần nhất cho người vận hành.
+
+## Xóa dữ liệu
+
+- **Xóa cuộc chat** xóa **toàn bộ** hội thoại, tin nhắn và kết quả QC liên quan của kênh nhưng giữ kết nối. Dữ liệu nguồn còn khả dụng có thể được nhập lại.
+- **Xóa kênh chat** xóa cả kênh và dữ liệu liên quan, đồng thời làm các luồng đang dùng kênh không còn nơi gửi. Thao tác không thể hoàn tác.
+
+Xem thêm [Quản lý tin nhắn](./messages.md) và [Kết nối kênh chat](./channels.md).

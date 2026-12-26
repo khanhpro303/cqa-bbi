@@ -1,4 +1,31 @@
-# Changelog
+# Lịch sử cập nhật
+
+## 26/12/2026 · Tổng hợp thay đổi từ bản hướng dẫn tháng 3
+
+Bản tổng hợp đối chiếu với mã nguồn đến [PR #471](https://github.com/khanhpro303/cqa-bbi/pull/471). Các mục dưới đây giúp tìm hướng dẫn mới theo công việc. Tính năng hiển thị còn phụ thuộc vào phiên bản, kết nối và quyền tại từng công ty.
+
+### Những thay đổi dễ thấy
+
+- **Trang chủ và hồ sơ** có ảnh công ty, chọn khoảng ngày, ảnh đại diện và [hướng dẫn theo quyền](/usage/new-user-guide). Bạn có thể mở [Hỏi CQA](/admin/app-chat) ngay trên màn hình đang xem.
+- **Chất lượng CSKH** có thanh chuyển nhanh giữa các phần, hàng chờ Messenger và cảnh báo nhãn. Chọn [Meta](/usage/meta-inbox-labels) hoặc [Pancake](/usage/pancake) theo Fanpage. [Xem cách đọc báo cáo](/usage/service-quality).
+- **Nhật ký thu chi** cho phép ghi nhận khoản không phải tiền khách, lọc và sửa lại khi cần. Xem [Báo cáo vận hành](/usage/ops-reports) và [xác nhận qua nhóm Zalo](/admin/sepay-transfer-notify).
+- **Cấu hình AI** tập trung kết nối và ưu tiên nhà cung cấp theo tác vụ. Model riêng của agent Native vẫn chỉnh trong agent. [Xem cách chọn model](/usage/ai-settings).
+
+### Hướng dẫn theo nhóm nghiệp vụ
+
+| Nhóm | Nội dung đã bổ sung |
+| --- | --- |
+| Kênh và khách hàng | [Zalo cá nhân](/usage/personal-zalo), [Tin nhắn](/usage/messages), [Insights khách](/usage/customer-insights), [khiếu nại](/admin/complaint-cases) và [việc nội bộ](/usage/internal-work) |
+| Bán hàng | [CRM](/usage/crm), [chiến dịch](/usage/campaigns), [khuyến mãi](/admin/b2b-promotions), [gợi ý sản phẩm](/admin/recommendations) và [nhiệm vụ bán hàng](/usage/sales-missions) |
+| Đơn và giao nhận | [Theo dõi đơn đã báo](/usage/orders), [Dropship](/usage/dropship), [Goship](/admin/goship-shipping) và [đối soát định kỳ](/usage/reconciliation) |
+| Trợ lý | [Trợ lý của tôi](/admin/my-assistants), [Trí nhớ AI](/admin/agent-memory-permissions), [Google Drive](/admin/drive-knowledge), [Đồng nghiệp](/admin/dong-nghiep) và [tra số liệu trong app](/admin/app-read) |
+| Quản lý bot | [Agents AI](/admin/agents), [AI Engines](/usage/ai-engines), [tài liệu chatbot](/admin/knowledge-base), [giao việc](/admin/agent-tasks) và [phiên agent](/admin/agent-sessions) |
+| Quản trị | [Quyền theo từng tính năng](/admin/users), [thông báo](/usage/notifications), [nhật ký hệ thống](/usage/activity-logs) và [chi phí](/usage/cost-logs) |
+| Tích hợp | [Kết nối MCP chỉ đọc](/admin/mcp), [REST API](/reference/api), [API chiến dịch](/api/crm-campaigns), [Redis](/admin/redis) và [cấu hình máy chủ](/reference/env-vars) |
+
+::: info Ghi chú các phiên bản cũ
+Các mục tháng 3 dưới đây mô tả hành vi tại thời điểm phát hành. Khi thiết lập hôm nay, hãy dùng [Tìm theo công việc](/guide/introduction) và [Cập nhật phiên bản](/guide/updates).
+:::
 
 ## v2026.03.30
 

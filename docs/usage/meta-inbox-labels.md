@@ -1,12 +1,14 @@
 # Đếm phân loại thủ công bằng nhãn Meta Inbox
 
+Nếu app Meta chưa có quyền đọc nhãn phù hợp, xem nguồn thay thế [phân loại bằng tag Pancake](./pancake.md). Mỗi Fanpage chỉ bật một nguồn tại một thời điểm.
+
 Tính năng này **chỉ đọc dữ liệu nhãn, đếm và cảnh báo**. Nó không gọi AI, không dùng kết quả AI để xác định trạng thái, và không tự gán hoặc xóa nhãn trên Meta.
 
 ## Quy trình hằng ngày
 
 1. Nhân viên trò chuyện với khách trong Meta Inbox như hiện tại.
 2. Nhân viên chọn nhãn phân loại, ví dụ **Phù hợp**, **Chưa phù hợp**, **Tiềm năng**. Khi chuyển nhóm, bỏ nhãn cũ và gán nhãn mới.
-3. CQA đọc nhãn từ Meta. Quản lý vào **Chất lượng CSKH → Phân loại thủ công trên Meta Inbox** để xem số đếm và danh sách cần xử lý.
+3. CQA đọc nhãn từ Meta. Quản lý mở **Chất lượng CSKH → Phân loại**, chọn nguồn **Meta** và Fanpage để xem số đếm và danh sách cần xử lý.
 4. Nếu có hội thoại chưa có nhãn phân loại, trang hiện cảnh báo và nút **Xem chưa phân loại**.
 
 **Lưu ý về thao tác:** mục **Nhãn/Labels** và mục **giai đoạn khách hàng có sẵn** trong Meta là hai dữ liệu khác nhau. Chọn giai đoạn không tự tạo nhãn. Nếu công ty vẫn dùng cả hai mục, nhân viên cần cập nhật cả hai. Tính năng CQA này theo dõi nhãn đã thống nhất.
@@ -14,7 +16,7 @@ Tính năng này **chỉ đọc dữ liệu nhãn, đếm và cảnh báo**. Nó
 ## Cấu hình một lần cho mỗi Fanpage
 
 1. Tạo các nhãn cần dùng trong Meta Inbox, hoặc dùng các nhãn đã có.
-2. Trên CQA, chọn Fanpage trong mục **Phân loại thủ công trên Meta Inbox**, bấm **Cấu hình nhãn**.
+2. Trên CQA, vào **Chất lượng CSKH → Phân loại**. Trong ngăn **Phân loại hội thoại**, chọn nguồn **Meta** và một Fanpage cụ thể.
 3. Bấm **Lấy danh mục nhãn từ Meta** để tải nhãn thật của Page. Thao tác này chỉ đọc Meta.
 4. Chọn nhãn tương ứng cho ba nhóm **Phù hợp**, **Chưa phù hợp**, **Tiềm năng**. Có thể dùng nhiều nhãn cho cùng một nhóm; một nhãn chỉ thuộc một nhóm.
 5. Bật theo dõi, lưu cấu hình rồi bấm **Đồng bộ nhãn**.
@@ -61,7 +63,7 @@ Nhân viên hoặc công cụ khác đều có thể gán nhãn. API cho biết 
 
 ## Phân quyền và kiểm chứng
 
-Người có quyền đọc tin nhắn xem được báo cáo. Quyền sửa tin nhắn cho phép yêu cầu đồng bộ. Quyền sửa cài đặt cho phép lấy danh mục nhãn và thay đổi cấu hình. Mặc định chưa bật cho Fanpage nào.
+Cần **Chất lượng CSKH · Xem** để đọc báo cáo và **Chất lượng CSKH · Sửa** để đồng bộ. Lấy danh mục hoặc đổi cấu hình cần thêm **Cài đặt hệ thống · Sửa**. Mở hội thoại gốc cần **Hội thoại · Xem**.
 
 Trước khi dùng để đánh giá vận hành, kiểm tra trên Fanpage thật ba tình huống: thêm nhãn, đổi nhãn, xóa nhãn trong Meta rồi đồng bộ CQA. Cần xác nhận quyền của ứng dụng/Page token, điều khoản liên hệ của Page và khả năng đọc nhãn của khách đó. Meta nêu hạn chế với một số tài khoản Messenger tạo bằng số điện thoại.
 

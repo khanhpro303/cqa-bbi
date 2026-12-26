@@ -3,7 +3,7 @@
 Mỗi nhân viên tự tạo các trợ lý AI riêng: đặt tên, viết lời dặn, chọn công cụ,
 chọn model và mức chi phí, chọn trợ lý nào được giao việc cho trợ lý nào. Trợ lý
 nhận việc, tự làm, chia việc cho nhau, hỏi lại khi thiếu thông tin và trả kết
-quả. Nhân viên làm việc với trợ lý trên trang này hoặc [qua Zalo](#dùng-qua-zalo).
+quả. Nhân viên làm việc với trợ lý trên trang này hoặc [qua Zalo](#dung-qua-zalo).
 
 Trợ lý riêng dùng chung một lõi với agent của công ty: cùng bảng `ai_agents`,
 cùng bộ chạy [Giao việc](./agent-tasks.md), cùng công cụ và cùng bộ kiểm quyền.
@@ -62,14 +62,14 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
 
 ## Gửi file cho trợ lý
 
-Bấm **Đính kèm file** trong ô giao việc, hoặc [gửi file cho bot trên Zalo](#gửi-file-trong-chat). Trợ lý đọc file bằng công cụ `read_file`, có sẵn
+Bấm **Đính kèm file** trong ô giao việc, hoặc [gửi file cho bot trên Zalo](#gui-file-trong-chat). Trợ lý đọc file bằng công cụ `read_file`, có sẵn
 trong mọi việc của trợ lý riêng, không cần tick.
 
 | | |
 | --- | --- |
 | Loại file gửi được | PDF (cả bản scan), ảnh (JPG, PNG, WebP), Word (`.docx`), Excel (`.xlsx`), CSV, TXT, MD |
 | Giới hạn | 5 file một việc, 5 MB một file, tổng 11 MB |
-| Trợ lý đọc được | File gửi kèm và file các trợ lý tạo trong cùng việc, kể cả báo cáo HTML; file của [việc cũ](#trợ-lý-nhớ-gì) do chính nó làm |
+| Trợ lý đọc được | File gửi kèm và file các trợ lý tạo trong cùng việc, kể cả báo cáo HTML; file của [việc cũ](#tro-ly-nho-gi) do chính nó làm |
 | Chưa đọc được | File có mật khẩu, `.doc` và `.xls` đời cũ, ảnh HEIC, ảnh nằm trong Word và Excel (lưu thành PDF rồi gửi thì đọc được) |
 | Chỉ đọc một phần | PDF quá 500 trang, bảng quá 200 cột: kết quả đọc ghi rõ là còn thiếu |
 
@@ -77,8 +77,8 @@ trong mọi việc của trợ lý riêng, không cần tick.
   liệu lấy thẳng từ ô nên chính xác, và không tốn thêm tiền AI cho việc đọc.
 - **Ảnh, bản scan, và hình, biểu đồ, con dấu trong PDF:** một model AI nhìn từng trang rồi chép lại cho trợ lý, tối đa
   3 trang một lần đọc. AI có thể đọc nhầm số và mã trên ảnh, nên trợ lý được dặn nói rõ số nào đọc từ ảnh.
-  - Model: **Agents AI › Model tác vụ › Trợ lý riêng: đọc ảnh và bản scan**, phải là model nhìn được ảnh. Để trống thì
-    dùng model mặc định. Prompt: **AI Engine › Trợ lý riêng: đọc ảnh và bản scan**.
+  - Model: **Cài đặt → Cấu hình AI → Ưu tiên provider theo tác vụ → Trợ lý riêng: đọc ảnh và bản scan**, phải là model nhìn được ảnh. Để trống thì
+    dùng model mặc định. Prompt: **AI Engines → Prompt cho các tác vụ AI → Trợ lý riêng: đọc ảnh và bản scan**.
   - Tiền đọc ảnh tính vào chi phí tối đa của việc và ghi ở nhật ký chi phí theo tác vụ `assistant_file_reader`. Các trang
     của một lần đọc được xem cùng lúc, nên có thể vượt mức tối đa bằng tiền của tối đa 3 trang.
   - Ảnh chụp màn hình dài (cao hơn 3 lần chiều ngang) được cắt thành nhiều trang để chữ còn đọc được; vài dòng cuối của
@@ -98,7 +98,7 @@ trong mọi việc của trợ lý riêng, không cần tick.
 - Nội dung file là dữ liệu, không phải lời dặn. Trợ lý được dặn không làm theo yêu cầu nằm trong
   file, nhưng lời dặn không chặn được tuyệt đối: quyền của trợ lý vẫn là quyền của người giao và
   email vẫn chờ người duyệt.
-- Gửi file qua Zalo cũng được: xem [Gửi file trong chat](#gửi-file-trong-chat). Chưa gửi thêm được file vào việc
+- Gửi file qua Zalo cũng được: xem [Gửi file trong chat](#gui-file-trong-chat). Chưa gửi thêm được file vào việc
   đã giao.
 - File xóa cùng với việc.
 
@@ -128,7 +128,7 @@ trong [kho Google Drive](./drive-knowledge.md) của công ty. Cần quản tr�
 - Tìm ý nghĩa của câu hỏi tốn một lần tính embedding rất nhỏ, không tính vào chi phí tối đa của việc.
 - **Ai xem được kết quả:** ghi chú mà mọi nhân viên đều đọc được thì việc hiện như thường. Việc có đọc
   ghi chú chỉ dành cho một bộ phận hoặc bị lớp quyền Google giới hạn được đánh dấu như
-  [việc có file gửi kèm](#gửi-file-cho-trợ-lý): trên trang việc chỉ người giao và chủ tài khoản xem được
+  [việc có file gửi kèm](#gui-file-cho-tro-ly): trên trang việc chỉ người giao và chủ tài khoản xem được
   kết quả, lịch sử và file. Cũng như file gửi kèm, kết quả gửi qua Zalo nằm trong đoạn chat mà đồng nghiệp
   có quyền **Hội thoại** đọc được, và admin mở được **Phiên agent** xem được chữ trợ lý viết ra ở đó;
   nhật ký này không lưu các đoạn ghi chú mà công cụ trả về.
@@ -210,8 +210,8 @@ Cách hoạt động:
   `save_my_assistant`, `my_assistant_work`. Không cần tick công cụ cho agent, và
   tick cũng không mở được cho người khác.
 - Lượt đó có thêm một khối trong prompt: lời dặn **Trợ lý riêng: tạo trợ lý và
-  giao việc qua chat** và **Trợ lý riêng: file gửi trong chat** (AI Engine, nhóm Việc
-  nội bộ), danh sách trợ lý, tối đa 5 việc đang chờ họ trả lời và các file họ vừa gửi.
+  giao việc qua chat** và **Trợ lý riêng: file gửi trong chat** (AI Engines → Prompt cho các tác vụ AI →
+  Việc nội bộ), danh sách trợ lý, tối đa 5 việc đang chờ họ trả lời và các file họ vừa gửi.
   [Chat trong app](./app-chat.md) chưa nhận file nên không có lời dặn thứ hai.
 - Bước phân loại tin nhắn chat riêng vẫn chạy như cũ, chỉ đọc thêm lời dặn **Trợ
   lý riêng: phân loại tin nhắn của người có trợ lý** cùng danh sách trên, để việc
@@ -283,7 +283,7 @@ xong, không làm được hoặc hết hạn chờ.
 - Trả lời tin bot nhắn thì không cần gõ từ khóa mở phiên, dù phiên chat đã đóng: suốt
   lúc trợ lý còn chờ trả lời, và trong thời gian một phiên sau tin báo xong. Người
   giao gõ từ khóa kết thúc thì bot thôi nghe, cho tới khi có tin nhắn mới.
-- Hai mẫu tin sửa được ở **AI Engine → Việc nội bộ**: **Trợ lý riêng: tin báo trợ
+- Hai mẫu tin sửa được ở **AI Engines → Prompt cho các tác vụ AI → Việc nội bộ**: **Trợ lý riêng: tin báo trợ
   lý cần hỏi** và **Trợ lý riêng: tin báo việc đã xong**.
 - Tắt cho cả công ty: **Agents AI → Giao việc → Giới hạn → Bot nhắn Zalo khi trợ lý
   riêng cần hỏi hoặc làm xong**. Lúc tắt, người giao hỏi "xong chưa" thì bot đọc tiến độ.
