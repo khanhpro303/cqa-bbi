@@ -68,9 +68,11 @@
       <v-progress-linear v-if="isRefreshing" class="home-refresh" indeterminate color="primary" height="2" aria-hidden="true" />
       <div class="home-range">
         <ViewModeToggle :model-value="datePreset ?? ''" :label="$t('dash_range')" :options="datePresets" @update:model-value="choosePreset" />
-        <div class="home-days">
+        <div class="cqa-date-range">
+          <span class="date-label" aria-hidden="true">{{ $t('date_from') }}</span>
           <v-text-field v-model="dateFrom" type="date" :aria-label="$t('date_from')" density="compact" hide-details @change="applyCustomDates" />
-          <span aria-hidden="true">–</span>
+          <span class="date-separator" aria-hidden="true">–</span>
+          <span class="date-label" aria-hidden="true">{{ $t('date_to') }}</span>
           <v-text-field v-model="dateTo" type="date" :aria-label="$t('date_to')" density="compact" hide-details @change="applyCustomDates" />
         </div>
         <p v-if="dateRangeInvalid" class="cqa-state is-error" role="status">
@@ -686,15 +688,6 @@ function goToConversation(convId: string, tab?: string) {
   border-bottom: 1px solid var(--cqa-line);
 }
 .home-range > p { flex-basis: 100%; margin: 0; font-size: 0.8125rem; }
-.home-days { display: flex; align-items: center; gap: 8px; color: var(--cqa-muted); }
-.home-days > .v-text-field { width: 150px; }
-.home-days :deep(.v-field) { border-radius: 10px; font-size: 0.875rem; --v-field-padding-start: 12px; --v-field-padding-end: 8px; }
-.home-days :deep(input::-webkit-calendar-picker-indicator) { opacity: 0.65; cursor: pointer; }
-/* iOS zooms into a field with smaller text, and writes its dates longer ("28 thg 11, 2026"). */
-@media (pointer: coarse) {
-  .home-days > .v-text-field { width: 160px; }
-  .home-days :deep(.v-field) { font-size: 1rem; --v-field-padding-end: 4px; }
-}
 
 /* ---------- Recent activity ---------- */
 .home-activity.v-card { --chart-accent: rgb(var(--v-theme-primary)); --chart-tint: rgba(var(--v-theme-primary), 0.1); }
@@ -790,13 +783,6 @@ button.activity-row:focus-visible { outline: 2px solid rgb(var(--v-theme-primary
 @container home (max-width: 340px) { .home-cost__days :is(th, td) { padding-inline: 8px !important; } }
 @container home (max-width: 600px) {
   .home-range { padding: 14px; }
-  .home-days { width: 100%; }
-  .home-days > .v-text-field { width: 0; flex: 1; }
-}
-@container home (max-width: 320px) {
-  .home-days { flex-wrap: wrap; }
-  .home-days > span { display: none; }
-  .home-days > .v-text-field { flex-basis: 100%; }
 }
 @media (max-width: 599.98px) { .home { --home-gap: 16px; } }
 </style>

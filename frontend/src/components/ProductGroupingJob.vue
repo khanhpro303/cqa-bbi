@@ -383,5 +383,10 @@ onUnmounted(() => { disposed = true; requestSequence++; controller?.abort(); cle
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
 .system-prompt :deep(textarea) { font-family: ui-monospace, monospace; font-size: 13px; line-height: 1.6; }
 @media (max-width: 960px) { .info-grid, .scorecards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; } .result-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 480px) { .job-header h1 { font-size: 20px !important; } .info-grid, .scorecards { gap: 12px; } .info-label { font-size: 12px; } }
+@media (max-width: 480px) {
+  .job-header h1 { font-size: 20px !important; }
+  .info-grid, .scorecards { gap: 12px; }
+  .info-label { font-size: 12px; }
+  .result-filters { grid-template-columns: minmax(0, 1fr); }
+}
 </style>

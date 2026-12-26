@@ -3,9 +3,11 @@
     <v-progress-linear v-if="loading" indeterminate color="primary" height="2" class="busy" />
     <div class="range">
       <ViewModeToggle v-model="preset" :label="$t('dash_range')" :options="presets" />
-      <div class="days">
+      <div class="cqa-date-range">
+        <span class="date-label" aria-hidden="true">{{ $t('date_from') }}</span>
         <v-text-field v-model="dateFrom" type="date" density="compact" variant="outlined" hide-details :aria-label="$t('date_from')" :max="dateTo || undefined" />
-        <span aria-hidden="true">–</span>
+        <span class="date-separator" aria-hidden="true">–</span>
+        <span class="date-label" aria-hidden="true">{{ $t('date_to') }}</span>
         <v-text-field v-model="dateTo" type="date" density="compact" variant="outlined" hide-details :aria-label="$t('date_to')" :min="dateFrom || undefined" />
       </div>
     </div>
@@ -109,10 +111,6 @@ const barTitle = (bar: DaySum) => bar.from === bar.to ? formatDashboardDate(bar.
 .campaign-stats { position: relative; container: campaign-stats / inline-size; letter-spacing: normal; }
 .busy { position: absolute; inset: 0 0 auto; z-index: 1; }
 .range { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; padding: 14px 20px; border-bottom: 1px solid var(--cqa-line); }
-.days { display: flex; align-items: center; gap: 8px; color: var(--cqa-muted); }
-.days > .v-text-field { width: 150px; }
-.days :deep(.v-field) { border-radius: 10px; font-size: .875rem; --v-field-padding-start: 12px; --v-field-padding-end: 8px; }
-.days :deep(input::-webkit-calendar-picker-indicator) { opacity: .65; cursor: pointer; }
 
 .body { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr); }
 .block { display: flex; flex-direction: column; min-width: 0; padding: 18px 20px 20px; }
@@ -148,8 +146,6 @@ h3 { margin: 0; font-size: .9375rem; font-weight: 650; line-height: 1.4; }
 }
 @container campaign-stats (max-width: 600px) {
   .range { padding: 14px; }
-  .days { width: 100%; }
-  .days > .v-text-field { width: 0; flex: 1; }
   .block { padding-inline: 14px; }
 }
 @media (prefers-reduced-motion: reduce) { .share::after { transition: none; } }

@@ -283,6 +283,9 @@ load(1)
   .memo { grid-column: 1 / -2; }
   .remove { grid-column: -2 / -1; }
 }
+@container (max-width: 392px) {
+  .filters > .v-text-field:has(input[type="date"]) { grid-column: 1 / -1; }
+}
 @container (max-width: 320px) {
   .filters, .summary { grid-template-columns: minmax(0, 1fr); }
   .metric { display: flex; align-items: center; }
