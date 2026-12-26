@@ -2284,9 +2284,12 @@ watch([linkGroups, personalRosterGroups], () => {
   const listed = linkFromList.value ? personalRosterGroups.value : linkGroups.value
   const shown = linkGroup.value
   if (!shown) return
-  // Its key changes once Zalo tells that two bots' groups are the same one.
-  const fresh = listed.find(group => group.key === shown.key) ?? listed.find(group => group.bots.some(bot =>
-    shown.bots.some(known => known.channel_id === bot.channel_id && known.zalo_group_id === bot.zalo_group_id)))
+  // Its key changes once Zalo tells which bots are in the same group. The
+  // chosen bot, else all of them, then say which group it was.
+  const known = shown.bots.filter(bot => !linkBot.value || bot.channel_id === linkBot.value)
+  const same = listed.filter(group => group.bots.some(bot =>
+    known.some(({ channel_id, zalo_group_id }) => channel_id === bot.channel_id && zalo_group_id === bot.zalo_group_id)))
+  const fresh = same.length === 1 ? same[0] : listed.find(group => group.key === shown.key)
   if (!fresh) return
   const unasked = linkBot.value === onlyBot(shown.bots)
   linkGroup.value = fresh

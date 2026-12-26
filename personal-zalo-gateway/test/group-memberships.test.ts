@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readDeliveryRoster, readGroupMemberships, readMemberNames, staleGroupMemberships } from '../src/zalo/group-memberships.js';
+import { readDeliveryRoster, readGlobalIds, readGroupMemberships, readMemberNames, staleGroupMemberships } from '../src/zalo/group-memberships.js';
 
 function api(info: Record<string, unknown>, profiles: Record<string, unknown> = {}) {
   const calls: string[][] = [];
@@ -157,6 +157,10 @@ test('a delivery roster accepts the version list only when it covers the whole g
   assert.deepEqual(await read({ totalMember: 1, memVerList: ['11_0'] }, '999'), { status: 'absent' });
   const offline = { ...api({}), getAllGroups: async () => { throw new Error('offline'); } };
   assert.deepEqual(await readDeliveryRoster(offline, '100'), { status: 'unreadable' });
+  // No time is left, and the call that has started fails later. That must not end the process.
+  assert.deepEqual(await readDeliveryRoster(offline, '100', Date.now() - 1), { status: 'unreadable' });
+  assert.equal(await readGlobalIds(offline, ['7'], new Map(), Date.now() - 1), true);
+  await new Promise((resolve) => setImmediate(resolve));
 });
 
 test('member names are best effort and keep every ID', async () => {

@@ -272,10 +272,11 @@ it('refreshes the group count and open member dialog after an addition and after
 it('links a synced personal Zalo group with the existing CRM customer code selector', async () => {
   // Both of the workspace's accounts are in the group, each with its own number for it.
   const source = { key: 'global:g1', name: 'Nhóm khách S084', bots: [bot('a', 'Bot A', '9001'), bot('b', 'Bot B', '7002')] }
+  const others: typeof source[] = []
   const personalChannel = { id: 'a', channel_type: 'personal_zalo_import', name: 'Bot A', is_active: true }
   vi.mocked(api.get).mockImplementation(async (url) => {
     if (url.endsWith('/channels')) return { data: [personalChannel] }
-    if (url.endsWith('/crm/groups/personal-zalo-unlinked')) return { data: [structuredClone(source)] }
+    if (url.endsWith('/crm/groups/personal-zalo-unlinked')) return { data: structuredClone([...others, source]) }
     if (url.endsWith('/crm/customer-profiles')) return { data: ['S084'] }
     return { data: [] }
   })
@@ -357,6 +358,11 @@ it('links a synced personal Zalo group with the existing CRM customer code selec
   await search('S', both)
   expect(wrapper.find('[data-testid="crm-bot-result"]').exists()).toBe(false)
   await wrapper.get('[data-testid="crm-bot-b"]').setValue()
+  // They turn out to be two groups. The one of the chosen bot stays.
+  others.push({ key: 'global:g1', name: 'Nhóm khác', bots: [both[0]!] })
+  source.key = 'global:g2'
+  await search('S084 S', [both[1]!])
+  expect(wrapper.get('[data-testid="crm-bot-result"]').text()).toContain('Bot B sẽ trả lời nhóm này.')
   await save.trigger('click')
   await flushPromises()
   expect(api.post).toHaveBeenCalledWith('/tenants/tenant/crm/groups', {

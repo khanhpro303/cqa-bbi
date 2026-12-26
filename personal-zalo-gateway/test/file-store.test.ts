@@ -297,6 +297,11 @@ test('a group message written from another account of the workspace names that a
   assert.equal(await say('77002'), 'channel-0');
   await store.setAccountRuntime(b.id, { status: 'connected', syncBlockedReason: 'channel_inactive' });
   assert.equal(await say('77002'), 'channel-0', 'CQA no longer has the channel of the other record');
+  await store.setAccountRuntime(old.id, { status: 'disconnected' });
+  assert.equal(await say('77002'), 'channel-0', 'nor when the live one is offline');
+  await store.setAccountRuntime(old.id, { syncBlockedReason: 'channel_inactive' });
+  assert.equal(await say('77002'), 'channel-b', 'a bot whose channel is off is still no customer');
+  await store.setAccountRuntime(old.id, { syncBlockedReason: undefined });
 
   people['77002'] = '';
   assert.equal(await say('77002'), 'channel-0', 'Zalo told who this is before');

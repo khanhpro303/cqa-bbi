@@ -280,11 +280,12 @@ export class GatewayStore {
         throw new Error(`account_not_found:${accountId}`);
       }
 
-      const owned = message.isSelf ? [] : Object.values(state.accounts)
+      // An old record of the account can be left from a channel that is gone, so it comes last.
+      const rank = (other: GatewayAccountRecord) => (other.syncBlockedReason ? 2 : 0) + (other.status === 'connected' ? 0 : 1);
+      message.senderChannelId = message.isSelf ? undefined : Object.values(state.accounts)
         .filter((other) => other.tenantId === account.tenantId && other.channelId !== account.channelId &&
-          isAccountOwner(other, message.senderGlobalId));
-      // An old record of the account can be left from a channel that is gone.
-      message.senderChannelId = (owned.find((other) => other.status === 'connected' && !other.syncBlockedReason) ?? owned[0])?.channelId;
+          isAccountOwner(other, message.senderGlobalId))
+        .sort((a, b) => rank(a) - rank(b))[0]?.channelId;
 
       const threadKey = buildThreadKey(message.threadType, message.threadId);
       const sentAt = new Date(message.timestamp || Date.now()).toISOString();

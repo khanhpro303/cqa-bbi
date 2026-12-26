@@ -47,7 +47,11 @@ const versionedZaloID = /^(\d{1,64})(?:_\d+)?$/;
 
 async function withinBudget<T>(operation: Promise<T>, deadline: number): Promise<T> {
   const remaining = deadline - Date.now();
-  if (remaining <= 0) throw new Error('group_membership_timeout');
+  if (remaining <= 0) {
+    // It has already started. Nobody waits for it, but it can still fail.
+    operation.catch(() => undefined);
+    throw new Error('group_membership_timeout');
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
