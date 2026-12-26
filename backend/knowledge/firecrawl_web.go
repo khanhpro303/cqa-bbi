@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -52,8 +53,8 @@ func (f *FirecrawlClient) SearchWeb(ctx context.Context, query string, limit int
 	}
 	results := make([]WebResult, 0, len(found.Web))
 	for _, r := range found.Web {
-		if page, err := ParseSourceURL(r.URL); err == nil && len(results) < limit {
-			results = append(results, WebResult{page.String(), strings.TrimSpace(r.Title), NormalizeText(r.Description)})
+		if link, err := PageLink(r.URL); err == nil && len(results) < limit {
+			results = append(results, WebResult{link, strings.TrimSpace(r.Title), NormalizeText(r.Description)})
 		}
 	}
 	return results, nil
@@ -74,23 +75,75 @@ func (f *FirecrawlClient) ReadPage(ctx context.Context, sourceURL string) (Scrap
 	}
 	page.Text = NormalizeText(markdownImagePattern.ReplaceAllString(page.Text, ""))
 	if page.Text == "" {
-		return ScrapedPage{}, ErrFirecrawlPage
+		return ScrapedPage{}, errors.New("Firecrawl returned no readable text")
 	}
 	return page, nil
 }
 
-// LinksIn lists the links to public web pages in text, as ParseSourceURL
-// writes them.
+// PageLink is raw as the one link of its page: a link written another way, or
+// to a part of the page, is the same.
+func PageLink(raw string) (string, error) {
+	u, err := ParseSourceURL(raw)
+	if err != nil {
+		return "", err
+	}
+	u.Fragment, u.RawFragment = "", ""
+	if u.Path == "" {
+		u.Path = "/"
+	}
+	return u.String(), nil
+}
+
+// LinksIn lists the PageLinks in text.
 func LinksIn(text string) []string {
 	var links []string
-	for _, word := range strings.Fields(text) {
-		at := strings.Index(word, "http")
+	for {
+		at := linkStart(text)
 		if at < 0 {
-			continue
+			return links
 		}
-		if link, err := ParseSourceURL(strings.TrimRight(word[at:], ".,;:!?'\"”’)]}>*…")); err == nil {
-			links = append(links, link.String())
+		text = text[at:]
+		end := strings.IndexFunc(text, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("<>\"`“”‘’«»[]", r) })
+		if end < 0 {
+			end = len(text)
+		}
+		raw := text[:end]
+		if comma := strings.IndexByte(raw, ','); comma >= 0 && linkStart(raw[comma+1:]) == 0 {
+			raw = raw[:comma]
+		}
+		text = text[len(raw):]
+		if link, err := PageLink(trimLink(raw)); err == nil {
+			links = append(links, link)
 		}
 	}
-	return links
+}
+
+// linkStart is where the first link in text begins, or -1.
+func linkStart(text string) int {
+	lower := strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, text)
+	secure, plain := strings.Index(lower, "https://"), strings.Index(lower, "http://")
+	if secure < 0 || (plain >= 0 && plain < secure) {
+		return plain
+	}
+	return secure
+}
+
+// trimLink drops what ends the sentence around raw, not the link: a closing
+// bracket is the link's when it was opened there.
+func trimLink(raw string) string {
+	for {
+		short := strings.TrimRight(raw, ".,;:!?'*_~…}|")
+		if strings.HasSuffix(short, ")") && strings.Count(short, ")") > strings.Count(short, "(") {
+			short = strings.TrimSuffix(short, ")")
+		}
+		if short == raw {
+			return raw
+		}
+		raw = short
+	}
 }

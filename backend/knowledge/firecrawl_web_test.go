@@ -46,7 +46,8 @@ func TestFirecrawlSearchWeb(t *testing.T) {
 	if found, err := webClient(t, "/search", http.StatusOK, `{"success":true,"data":{}}`, &body).SearchWeb(context.Background(), "x", 2); err != nil || len(found) != 0 {
 		t.Errorf("nothing found = %v, %v", found, err)
 	}
-	for status, want := range map[int]error{http.StatusUnauthorized: ErrFirecrawlRefused, http.StatusPaymentRequired: ErrFirecrawlCredits} {
+	for status, want := range map[int]error{http.StatusUnauthorized: ErrFirecrawlKey, http.StatusForbidden: ErrFirecrawlRefused, http.StatusPaymentRequired: ErrFirecrawlCredits,
+		http.StatusTooManyRequests: ErrFirecrawlBusy} {
 		if _, err := webClient(t, "/search", status, "", &body).SearchWeb(context.Background(), "x", 2); !errors.Is(err, want) {
 			t.Errorf("HTTP %d = %v", status, err)
 		}
@@ -72,17 +73,33 @@ func TestFirecrawlReadPage(t *testing.T) {
 		!slices.Equal(body.Parsers, []scrapeParser{{"pdf", webPDFPages}}) {
 		t.Errorf("asked %+v", body)
 	}
-	for name, markdown := range map[string]string{"empty": "", "only a picture": "![ảnh](https://example.com/a.jpg)"} {
-		if _, err := webClient(t, "/scrape", http.StatusOK, `{"success":true,"data":{"markdown":"`+markdown+`"}}`, &body).ReadPage(ctx, "https://example.com/x"); !errors.Is(err, ErrFirecrawlPage) {
-			t.Errorf("%s = %v", name, err)
+	for name, data := range map[string]string{"empty": `"markdown":""`, "only a picture": `"markdown":"![ảnh](https://example.com/a.jpg)"`, "gone": `"markdown":"404","metadata":{"statusCode":404}`} {
+		if page, err := webClient(t, "/scrape", http.StatusOK, `{"success":true,"data":{`+data+`}}`, &body).ReadPage(ctx, "https://example.com/x"); err == nil {
+			t.Errorf("%s = %+v", name, page)
+		}
+	}
+	for metadata, partial := range map[string]bool{`"numPages":10,"totalPages":40`: true, `"numPages":3,"totalPages":3`: false, `"numPages":3`: false, `"title":"x"`: false} {
+		page, err := webClient(t, "/scrape", http.StatusOK, `{"success":true,"data":{"markdown":"chữ","metadata":{`+metadata+`}}}`, &body).ReadPage(ctx, "https://example.com/x.pdf")
+		if err != nil || page.Partial != partial {
+			t.Errorf("%s = %+v, %v", metadata, page, err)
 		}
 	}
 }
 
 func TestLinksIn(t *testing.T) {
-	got := LinksIn("Đọc https://Shop.vn/mu?id=5, (xem http://a.vn/x). [LS2](https://ls2.com/vn/) và \"https://b.vn\" nhé; http://127.0.0.1/ ftp://c.vn http không link")
-	want := []string{"https://shop.vn/mu?id=5", "http://a.vn/x", "https://ls2.com/vn/", "https://b.vn"}
-	if !slices.Equal(got, want) {
-		t.Errorf("links = %v", got)
+	for text, want := range map[string][]string{
+		"Đọc https://Shop.vn/mu?id=5, (xem http://a.vn/x).":         {"https://shop.vn/mu?id=5", "http://a.vn/x"},
+		"[LS2](https://ls2.com/vn/) và \"https://b.vn\" nhé;":       {"https://ls2.com/vn/", "https://b.vn/"},
+		"[https://a.vn/x](https://a.vn/x) `https://b.vn/y`":         {"https://a.vn/x", "https://a.vn/x", "https://b.vn/y"},
+		"HTTPS://a.vn/Mu Https://b.vn#gia":                          {"https://a.vn/Mu", "https://b.vn/"},
+		"https://a.vn/x,https://b.vn/y,":                            {"https://a.vn/x", "https://b.vn/y"},
+		"(https://vi.wikipedia.org/wiki/LS2_(hang)).":               {"https://vi.wikipedia.org/wiki/LS2_(hang)"},
+		"https://a.vn/?to=https://b.vn/y":                           {"https://a.vn/?to=https://b.vn/y"},
+		"xem:https://a.vn/x…\nhttps://ví-dụ.vn/đường":               {"https://a.vn/x", "https://xn--v-d-rma6749a.vn/%C4%91%C6%B0%E1%BB%9Dng"},
+		"http://127.0.0.1/ ftp://c.vn http shop.vn https:// http//": nil,
+	} {
+		if got := LinksIn(text); !slices.Equal(got, want) {
+			t.Errorf("%s = %v", text, got)
+		}
 	}
 }

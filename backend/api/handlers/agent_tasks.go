@@ -634,6 +634,8 @@ type agentTaskInput struct {
 	Expected  string          `json:"expected"`
 	Inputs    json.RawMessage `json:"inputs"`
 	BudgetUSD float64         `json:"budget_usd"`
+	// AgainOf is the task whose words the page put in the form.
+	AgainOf string `json:"again_of"`
 	// once names the task when it may be given again (a chat message that is
 	// processed twice); see agenttask.NewTask.ID.
 	once string
@@ -690,7 +692,15 @@ func (a AgentTasksAPI) create(c *gin.Context) {
 		return
 	}
 	person := requestPerson(c)
-	agents.NoteOwnLinks(c.Request.Context(), person.tenantID, person.userID, req.Goal, req.Expected)
+	written := req.Goal + "\n" + req.Expected
+	shown := ""
+	if req.AgainOf != "" {
+		shown = written // when the task is gone, nobody knows what they changed
+		if again, err := AgentTaskStore().Get(c.Request.Context(), person.tenantID, req.AgainOf); err == nil {
+			shown = again.Goal + "\n" + again.Expected
+		}
+	}
+	agents.NoteOwnLinks(c.Request.Context(), person.tenantID, person.userID, written, shown)
 	t, err := giveAgentTask(c.Request.Context(), person, req)
 	if err != nil {
 		agentTaskError(c, err)
@@ -963,7 +973,10 @@ func (a AgentTasksAPI) answer(c *gin.Context) {
 		return
 	}
 	person := requestPerson(c)
-	agents.NoteOwnLinks(c.Request.Context(), person.tenantID, person.userID, req.Text)
+	if t, err := AgentTaskStore().Get(c.Request.Context(), person.tenantID, c.Param("taskId")); err == nil {
+		q, _ := agenttask.ReadQuestion(t.Question) // the page sends an option as the answer
+		agents.NoteOwnLinks(c.Request.Context(), person.tenantID, person.userID, req.Text, append(q.Options, q.Text)...)
+	}
 	if err := answerAgentTask(c.Request.Context(), person, c.Param("taskId"), req); err != nil {
 		agentTaskError(c, err)
 		return
@@ -1102,6 +1115,7 @@ func (a AgentTasksAPI) remove(c *gin.Context) {
 		agentTaskError(c, err)
 		return
 	}
+	agenttask.ForgetWeb(c.Request.Context(), tenantID, c.Param("taskId"))
 	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "agent_tasks.delete", "agent_task", c.Param("taskId"), "", "", c.ClientIP())
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }

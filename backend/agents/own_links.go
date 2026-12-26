@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -14,12 +15,12 @@ import (
 	"github.com/vietbui/chat-quality-agent/knowledge"
 )
 
-// The links a person wrote themselves are remembered for ownLinksFor: besides
-// what a web search finds, they are the only pages their assistants open. A
-// link that a model wrote may carry what the model read to whoever runs the
-// website.
+// The links a person wrote themselves are remembered for ownLinksFor (longer
+// than a monthly schedule waits): besides what a web search finds, they are the
+// only pages their assistants open. A link that a model wrote may carry what
+// the model read to whoever runs the website.
 const (
-	ownLinksFor  = 30 * 24 * time.Hour
+	ownLinksFor  = 60 * 24 * time.Hour
 	ownLinksKept = 200
 	ownLinksWait = 1500 * time.Millisecond
 )
@@ -33,24 +34,26 @@ func ownLink(link string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-// NoteOwnLinks remembers the links in texts the user wrote. One that is not
-// remembered can still be found by a search.
-func NoteOwnLinks(ctx context.Context, tenantID, userID string, texts ...string) {
-	var links []redis.Z
-	now := float64(time.Now().UnixMilli())
-	for _, text := range texts {
-		for _, link := range knowledge.LinksIn(text) {
-			links = append(links, redis.Z{Score: now, Member: ownLink(link)})
-		}
-	}
+// NoteOwnLinks remembers the links in text, which the user wrote. shown is what
+// the app put before them, which a model may have written: a link that is also
+// there stays theirs, but does not become theirs. One that is not remembered
+// can still be found by a search.
+func NoteOwnLinks(ctx context.Context, tenantID, userID, text string, shown ...string) {
+	links := knowledge.LinksIn(text)
 	if len(links) == 0 || userID == "" || db.RedisClient == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, ownLinksWait)
 	defer cancel()
-	key := ownLinksKey(tenantID, userID)
+	key, now := ownLinksKey(tenantID, userID), float64(time.Now().UnixMilli())
+	copied := map[string]bool{}
+	for _, link := range knowledge.LinksIn(strings.Join(shown, "\n")) {
+		copied[link] = true
+	}
 	_, err := db.RedisClient.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-		pipe.ZAdd(ctx, key, links...)
+		for _, link := range links {
+			pipe.ZAddArgs(ctx, key, redis.ZAddArgs{XX: copied[link], Members: []redis.Z{{Score: now, Member: ownLink(link)}}})
+		}
 		pipe.ZRemRangeByRank(ctx, key, 0, -ownLinksKept-1)
 		pipe.Expire(ctx, key, ownLinksFor)
 		return nil
@@ -60,8 +63,19 @@ func NoteOwnLinks(ctx context.Context, tenantID, userID string, texts ...string)
 	}
 }
 
-// IsOwnLink reports whether the user wrote link (as knowledge.LinksIn lists
-// it) themselves lately.
+func forgetOwnLinks(ctx context.Context, tenantID, userID string) {
+	if db.RedisClient == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, ownLinksWait)
+	defer cancel()
+	if err := db.RedisClient.Del(ctx, ownLinksKey(tenantID, userID)).Err(); err != nil {
+		log.Printf("[my-assistants] tenant %s: forget a person's links: %v", tenantID, err)
+	}
+}
+
+// IsOwnLink reports whether the user wrote link (a knowledge.PageLink)
+// themselves lately.
 func IsOwnLink(ctx context.Context, tenantID, userID, link string) (bool, error) {
 	if db.RedisClient == nil {
 		return false, nil

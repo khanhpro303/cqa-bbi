@@ -191,7 +191,7 @@ describe('AgentTasksPanel', () => {
     wrapper.findComponent(AgentTaskDetail).vm.$emit('again', task({ status: 'failed', expected: 'File Excel' }))
     await flushPromises()
     expect(vm.selectedId).toBe('')
-    expect(form()).toMatchObject({ agent_id: 'lead', goal: 'Lập file đối soát rồi gửi sếp', expected: 'File Excel' })
+    expect(form()).toMatchObject({ agent_id: 'lead', goal: 'Lập file đối soát rồi gửi sếp', expected: 'File Excel', again_of: 'root' })
   })
 
   it('leaves the task the person went on to open when an earlier one is given', async () => {
@@ -768,6 +768,14 @@ describe('AgentTaskComposer', () => {
     })
     expect(wrapper.emitted('created')).toHaveLength(1)
     expect(vm.form.goal).toBe('')
+
+    // The words of an old task may be an AI's: the server hears which task.
+    vm.fill(task({ goal: 'Đọc trang này', expected: '' }))
+    await vm.submit()
+    expect(mocks.post).toHaveBeenLastCalledWith('/tenants/tenant-1/agent-tasks', {
+      agent_id: 'lead', title: '', goal: 'Đọc trang này', expected: '', budget_usd: 0, again_of: 'root',
+    })
+    expect(vm.form.again_of).toBe('')
 
     // Above what the person may set: not sent.
     vm.form.goal = 'Lập file'

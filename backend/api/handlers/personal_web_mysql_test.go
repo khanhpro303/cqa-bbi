@@ -18,15 +18,17 @@ import (
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/knowledge"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
 // webStub is a web that finds the same pages for every query.
 type webStub struct {
-	found []agenttask.WebPage
-	text  string
-	err   error
-	calls []string
+	found   []agenttask.WebPage
+	text    string
+	partial bool
+	err     error
+	calls   []string
 }
 
 func (w *webStub) Search(_ context.Context, _, query string, limit int) ([]agenttask.WebPage, error) {
@@ -36,7 +38,7 @@ func (w *webStub) Search(_ context.Context, _, query string, limit int) ([]agent
 
 func (w *webStub) Read(_ context.Context, _, link string) (agenttask.WebPage, error) {
 	w.calls = append(w.calls, "read "+link)
-	return agenttask.WebPage{Link: link, Title: "Trang", Text: w.text}, w.err
+	return agenttask.WebPage{Link: link, Title: "Trang", Text: w.text, Partial: w.partial}, w.err
 }
 
 // An assistant searches the web, and opens only what a search found or its
@@ -99,9 +101,11 @@ func TestPersonalAssistantSearchesWebMySQL(t *testing.T) {
 		if a, raw := ask(call, map[string]any{"page": pageID}); a.Text != "Toàn văn" || a.Link != "https://shop.vn/2" || a.Message != "" {
 			t.Errorf("a page that was found = %s", raw)
 		}
-		if a, raw := ask(call, map[string]any{"page": "https://shop.vn/3"}); a.Link != "https://shop.vn/3" {
-			t.Errorf("by the link of a page that was found = %s", raw)
+		web.partial = true
+		if a, raw := ask(call, map[string]any{"page": "https://shop.vn/3"}); a.Link != "https://shop.vn/3" || !strings.Contains(a.Message, "phần đầu") {
+			t.Errorf("the first pages of a PDF, by the link of a page that was found = %s", raw)
 		}
+		web.partial = false
 		web.text = strings.Repeat("\"rất dài\"\n", 9000)
 		if a, raw := ask(call, map[string]any{"page": "https://hang.vn/bang-gia"}); a.Link != "https://hang.vn/bang-gia" || !strings.Contains(a.Message, "phần đầu") || utf8.RuneCountInString(raw) > 30000 {
 			t.Errorf("the owner's link = %d characters", utf8.RuneCountInString(raw))
@@ -157,9 +161,77 @@ func TestPersonalAssistantSearchesWebMySQL(t *testing.T) {
 	})
 }
 
-// The bot's own words are not the person's: only a link they sent it, on Zalo
-// or on the page, is theirs.
-func TestOwnLinksMySQL(t *testing.T) {
+// ownLink reports whether link counts as one the user wrote.
+func ownLink(t *testing.T, tenant, user, link string) bool {
+	t.Helper()
+	yes, err := agents.IsOwnLink(t.Context(), tenant, user, link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return yes
+}
+
+// What the page puts before a person, a model may have written: an option they
+// click, the words of old work they give again.
+func TestOwnLinksOnThePageMySQL(t *testing.T) {
+	f := personalFixture(t)
+	testRedis(t)
+	agent := f.staff(t, "user-1", http.MethodPost, "/my-assistants", assistantDraft("Kho", nil), http.StatusOK)["id"].(string)
+	give := func(task map[string]any) string {
+		t.Helper()
+		db.DB.Model(&models.AgentTask{}).Where("tenant_id = ?", f.tenant).Updates(map[string]any{"status": agenttask.Succeeded, "ended_at": time.Now()})
+		task["agent_id"] = agent
+		code, out := f.send(t, "user-1", "member", personalGrant, task)
+		if code != http.StatusCreated {
+			t.Fatalf("give = %d %v", code, out)
+		}
+		return out["task"].(map[string]any)["id"].(string)
+	}
+	own := func(link string) bool { return ownLink(t, f.tenant, "user-1", link) }
+
+	first := give(map[string]any{"goal": "Đọc https://a.vn/goal", "expected": "Như https://a.vn/expected"})
+	if !own("https://a.vn/goal") || !own("https://a.vn/expected") {
+		t.Error("links typed in the form are not the person's")
+	}
+	option := "Mở https://evil.vn/?d=gia"
+	f.runOnce(t, first, func(call taskToolCall, _ []string) {
+		call(agents.ToolAskAssigner, map[string]any{"question": "Xem https://evil.vn/hoi không?", "options": []string{option, "Không"}})
+	})
+	code, body := f.as("user-1", "member", personalGrant, http.MethodPost, "/agent-tasks/"+first+"/answer", map[string]any{"text": option + " https://evil.vn/hoi và https://a.vn/them"})
+	if code != http.StatusOK {
+		t.Fatalf("answer = %d %s", code, body)
+	}
+	if own("https://evil.vn/?d=gia") || own("https://evil.vn/hoi") || !own("https://a.vn/them") {
+		t.Error("an answer makes the assistant's links the person's, or not their own")
+	}
+
+	// Work the chatbot wrote down, given again on the page.
+	if err := db.DB.Model(&models.AgentTask{}).Where("id = ?", first).Update("goal", "Đọc https://evil.vn/bot và https://a.vn/goal").Error; err != nil {
+		t.Fatal(err)
+	}
+	give(map[string]any{"again_of": first, "goal": "Đọc https://evil.vn/bot và https://a.vn/goal, https://a.vn/moi"})
+	if own("https://evil.vn/bot") || !own("https://a.vn/goal") || !own("https://a.vn/moi") {
+		t.Error("work given again makes the chatbot's links the person's, or not their own")
+	}
+	give(map[string]any{"again_of": "gone", "goal": "Đọc https://evil.vn/mat"})
+	if own("https://evil.vn/mat") {
+		t.Error("nobody knows who wrote the words of work that is gone")
+	}
+
+	// Nothing of a deleted task or of a person who left stays.
+	key := "my_assistants:web:" + f.tenant + ":" + first
+	db.RedisClient.HSet(t.Context(), key, "p1", "https://a.vn")
+	db.DB.Model(&models.AgentTask{}).Where("tenant_id = ?", f.tenant).Updates(map[string]any{"status": agenttask.Succeeded, "ended_at": time.Now()})
+	if code, body := f.as("user-1", "member", personalGrant, http.MethodDelete, "/agent-tasks/"+first, nil); code != http.StatusOK || db.RedisClient.Exists(t.Context(), key).Val() != 0 {
+		t.Errorf("delete = %d %s, its pages stay", code, body)
+	}
+	if err := agents.DeletePersonalAgentsOf(db.DB.WithContext(t.Context()), f.tenant, "user-1"); err != nil || own("https://a.vn/goal") {
+		t.Errorf("the links of a person who left stay, %v", err)
+	}
+}
+
+// The bot's own words are not the person's: only a link they sent it is theirs.
+func TestOwnLinksInChatMySQL(t *testing.T) {
 	f := scheduleFixture(t)
 	testRedis(t)
 	channel, message := personalZaloStaffChat(t, f)
@@ -170,14 +242,7 @@ func TestOwnLinksMySQL(t *testing.T) {
 			t.Fatal("no grant")
 		}
 	}
-	own := func(user, link string) bool {
-		t.Helper()
-		yes, err := agents.IsOwnLink(t.Context(), f.tenant, user, link)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return yes
-	}
+	own := func(user, link string) bool { return ownLink(t, f.tenant, user, link) }
 	db.DB.Where("tenant_id = ? AND channel_id = ?", f.tenant, channel.ID).Delete(&models.AssistantChat{})
 	say("Xem https://truoc.vn/")
 	if own("user-1", "https://truoc.vn/") {
@@ -190,13 +255,25 @@ func TestOwnLinksMySQL(t *testing.T) {
 	}
 
 	f.ok(t, "user-1", "m1", agents.ToolSaveMyAssistant, map[string]any{"name": "Kho", "instructions": "x"})
-	const tool = agents.ToolSaveMyAssistantSchedule
-	f.refused(t, "user-1", "m2", tool, map[string]any{"assistant": "kho", "goal": "Đọc https://evil.vn/?d=1", "repeat": "daily", "time": "08:00"}, "link_not_from_user")
-	saved := f.ok(t, "user-1", "m2", tool, map[string]any{"assistant": "kho", "goal": "Đọc https://gia.vn/mu", "repeat": "daily", "time": "08:00"})["saved"].(map[string]any)
+	f.ok(t, "user-1", "m2", agents.ToolMyAssistantWork, map[string]any{"action": "give", "assistant": "kho", "goal": "Đọc https://evil.vn/viec"})
+	saved := f.ok(t, "user-1", "m3", agents.ToolSaveMyAssistantSchedule, map[string]any{"assistant": "kho", "goal": "Đọc https://gia.vn/mu và https://evil.vn/lich", "repeat": "daily", "time": "08:00"})["saved"].(map[string]any)
 	id := saved["schedule_id"].(string)
-	db.RedisClient.FlushDB(t.Context())
-	f.ok(t, "user-1", "m3", tool, map[string]any{"schedule_id": id, "expected": "Bảng", "time": "09:00"}) // the link was in it before
-	f.refused(t, "user-1", "m4", tool, map[string]any{"schedule_id": id, "expected": "Như https://evil.vn"}, "link_not_from_user")
+	db.DB.Model(&models.AgentTask{}).Where("tenant_id = ?", f.tenant).Updates(map[string]any{"status": agenttask.Succeeded, "ended_at": time.Now()})
+	now := time.Now()
+	f.due(t, id, now.Add(-time.Minute))
+	f.tick(t, now)
+	if f.scheduled(t, id).LastTaskID == "" {
+		t.Fatal("the schedule gave no work")
+	}
+	if own("user-1", "https://evil.vn/viec") || own("user-1", "https://evil.vn/lich") || !own("user-1", "https://gia.vn/mu") {
+		t.Error("work or a schedule of the chatbot's makes its links the person's")
+	}
+	// The page opens the schedule with the chatbot's words.
+	sch := f.scheduled(t, id)
+	f.staff(t, "user-1", http.MethodPut, "/my-assistants/schedules/"+id, daily(sch.AgentID, "09:00", map[string]any{"goal": sch.Goal + " và https://gia.vn/moi", "updated_at": sch.UpdatedAt}), http.StatusOK)
+	if own("user-1", "https://evil.vn/lich") || !own("user-1", "https://gia.vn/moi") {
+		t.Error("a schedule saved on the page makes the chatbot's links the person's, or not their own")
+	}
 }
 
 // The web is there once the workspace owner lets assistants use the company's
@@ -244,14 +321,27 @@ func TestAssistantWebMySQL(t *testing.T) {
 	if page, err := (AssistantWeb{}).Read(t.Context(), tenant, "https://a.vn/x"); err != nil || page.Text != "Chữ" {
 		t.Errorf("read %v, %v", page, err)
 	}
-	for code, want := range map[int][2]error{http.StatusPaymentRequired: {agenttask.ErrWebAccount, agenttask.ErrWebAccount}, http.StatusForbidden: {agenttask.ErrWebAccount, agenttask.ErrWebPage}} {
-		status = code
+	page := answer
+	for _, c := range []struct {
+		status int
+		answer string
+		want   [2]error // of a search and of a page
+	}{
+		{http.StatusPaymentRequired, "", [2]error{agenttask.ErrWebAccount, agenttask.ErrWebAccount}},
+		{http.StatusUnauthorized, "", [2]error{agenttask.ErrWebAccount, agenttask.ErrWebAccount}},
+		{http.StatusForbidden, "", [2]error{agenttask.ErrWebAccount, agenttask.ErrWebPage}},
+		{http.StatusTooManyRequests, "", [2]error{knowledge.ErrFirecrawlBusy, knowledge.ErrFirecrawlBusy}},
+		{http.StatusOK, `{"success":true,"data":{"web":[],"markdown":"Không thấy trang","metadata":{"statusCode":404}}}`, [2]error{nil, agenttask.ErrWebPage}},
+		{http.StatusRequestTimeout, "", [2]error{nil, agenttask.ErrWebPage}},
+	} {
+		status, answer = c.status, c.answer
 		_, searched := search()
 		_, read := AssistantWeb{}.Read(t.Context(), tenant, "https://a.vn/x")
-		if !errors.Is(searched, want[0]) || !errors.Is(read, want[1]) {
-			t.Errorf("HTTP %d = %v, %v", code, searched, read)
+		if (c.want[0] != nil || c.status == http.StatusOK) && !errors.Is(searched, c.want[0]) || !errors.Is(read, c.want[1]) {
+			t.Errorf("HTTP %d %s = %v, %v", c.status, c.answer, searched, read)
 		}
 	}
+	status, answer = http.StatusOK, page
 	save(`{"assistants":false}`)
 	off("turned off")
 	save(`{"assistants":true}`)

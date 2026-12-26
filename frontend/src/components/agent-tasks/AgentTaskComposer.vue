@@ -123,7 +123,7 @@ function pick(id: string) {
 // The same work once more, to change before it is given. The page offers it
 // only while the agent takes work.
 function fill(task: AgentTask) {
-  Object.assign(form, emptyDraft(), { agent_id: task.agent.id, goal: task.goal, expected: task.expected || '' })
+  Object.assign(form, emptyDraft(), { agent_id: task.agent.id, goal: task.goal, expected: task.expected || '', again_of: task.id })
   written.value++
   error.value = ''
   focus()
@@ -136,6 +136,7 @@ async function submit() {
   try {
     const task = await giveTask(props.tenantId, {
       agent_id: form.agent_id, title: form.title.trim(), goal: form.goal.trim(), expected: form.expected.trim(), budget_usd: Number(form.budget_usd) || 0,
+      ...(form.again_of && { again_of: form.again_of }),
     }, props.allowFiles ? form.files : [])
     Object.assign(form, emptyDraft(), { agent_id: form.agent_id })
     written.value++

@@ -283,6 +283,7 @@ func DeletePersonalAgentsOf(tx *gorm.DB, tenantID, userID string) error {
 			return err
 		}
 	}
+	forgetOwnLinks(tx.Statement.Context, tenantID, userID)
 	return tx.Where("tenant_id = ? AND owner_user_id = ?", tenantID, userID).Delete(&models.AIAgent{}).Error
 }
 

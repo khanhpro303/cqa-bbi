@@ -14,6 +14,7 @@ export interface TaskPayload {
   goal: string
   expected: string
   budget_usd: number
+  again_of?: string
 }
 
 // UnreadableFile is a file the browser can no longer read: it was changed or

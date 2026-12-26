@@ -29,14 +29,15 @@ const (
 
 var errInvalidSourceURL = errors.New("enter a public HTTP or HTTPS URL")
 
-// What the company has to put right with its Firecrawl account.
+// Why Firecrawl did nothing, for a caller that tells them apart.
 var (
-	// ErrFirecrawlRefused is also Firecrawl's answer for a website it does not
+	ErrFirecrawlKey = errors.New("Firecrawl rejected the API key or its permissions")
+	// ErrFirecrawlRefused is also the answer for a website Firecrawl does not
 	// read.
-	ErrFirecrawlRefused = errors.New("Firecrawl rejected the API key or its permissions")
-	ErrFirecrawlCredits = errors.New("Firecrawl credits are exhausted")
-	// ErrFirecrawlPage is a page without text to read.
-	ErrFirecrawlPage = errors.New("Firecrawl returned no readable text")
+	ErrFirecrawlRefused     = errors.New("Firecrawl rejected the API key or its permissions")
+	ErrFirecrawlCredits     = errors.New("Firecrawl credits are exhausted")
+	ErrFirecrawlBusy        = errors.New("Firecrawl rate limit reached")
+	ErrFirecrawlUnreachable = errors.New("could not connect to Firecrawl")
 )
 
 var markdownImagePattern = regexp.MustCompile(`!\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+["'][^"']*["'])?\)`)
@@ -45,6 +46,8 @@ type ScrapedPage struct {
 	Text   string
 	Title  string
 	Images []string
+	// Partial: a PDF of which only the first pages were read (ReadPage).
+	Partial bool
 }
 
 // ParseSourceURL accepts links to public websites. CQA passes the URL as data
@@ -165,6 +168,8 @@ func (f *FirecrawlClient) scrapeAs(ctx context.Context, sourceURL string, option
 			Title      string `json:"title"`
 			OGImage    string `json:"ogImage"`
 			Image      string `json:"image"`
+			NumPages   int    `json:"numPages"`
+			TotalPages int    `json:"totalPages"`
 		} `json:"metadata"`
 	}
 	if err := json.Unmarshal(data, &page); err != nil {
@@ -175,10 +180,11 @@ func (f *FirecrawlClient) scrapeAs(ctx context.Context, sourceURL string, option
 	}
 	text := NormalizeText(page.Markdown)
 	if text == "" {
-		return ScrapedPage{}, ErrFirecrawlPage
+		return ScrapedPage{}, errors.New("Firecrawl returned no readable text")
 	}
 	images := extractPublicImageURLs(source, page.Markdown, page.Metadata.OGImage, page.Metadata.Image)
-	return ScrapedPage{Text: text, Title: strings.TrimSpace(page.Metadata.Title), Images: images}, nil
+	return ScrapedPage{Text: text, Title: strings.TrimSpace(page.Metadata.Title), Images: images,
+		Partial: page.Metadata.TotalPages > page.Metadata.NumPages}, nil
 }
 
 func (f *FirecrawlClient) scrape(ctx context.Context, sourceURL string) (text, title string, err error) {
@@ -245,17 +251,19 @@ func (f *FirecrawlClient) request(ctx context.Context, method, path string, payl
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, errors.New("Firecrawl request timed out")
 		}
-		return nil, errors.New("could not connect to Firecrawl")
+		return nil, ErrFirecrawlUnreachable
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusOK:
-	case http.StatusUnauthorized, http.StatusForbidden:
+	case http.StatusUnauthorized:
+		return nil, ErrFirecrawlKey
+	case http.StatusForbidden:
 		return nil, ErrFirecrawlRefused
 	case http.StatusPaymentRequired:
 		return nil, ErrFirecrawlCredits
 	case http.StatusTooManyRequests:
-		return nil, errors.New("Firecrawl rate limit reached")
+		return nil, ErrFirecrawlBusy
 	default:
 		return nil, fmt.Errorf("Firecrawl returned HTTP %d", resp.StatusCode)
 	}

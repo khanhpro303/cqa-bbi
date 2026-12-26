@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"log"
 
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -45,7 +46,7 @@ func (w AssistantWeb) Search(ctx context.Context, tenantID, query string, limit 
 		return nil, err
 	}
 	found, err := client.SearchWeb(ctx, query, limit)
-	if errors.Is(err, knowledge.ErrFirecrawlRefused) || errors.Is(err, knowledge.ErrFirecrawlCredits) {
+	if firecrawlAccount(err) || errors.Is(err, knowledge.ErrFirecrawlRefused) {
 		return nil, agenttask.ErrWebAccount
 	}
 	pages := make([]agenttask.WebPage, len(found))
@@ -62,10 +63,17 @@ func (w AssistantWeb) Read(ctx context.Context, tenantID, link string) (agenttas
 	}
 	page, err := client.ReadPage(ctx, link)
 	switch {
-	case errors.Is(err, knowledge.ErrFirecrawlCredits):
+	case err == nil, errors.Is(err, knowledge.ErrFirecrawlBusy), errors.Is(err, knowledge.ErrFirecrawlUnreachable):
+	case firecrawlAccount(err):
 		err = agenttask.ErrWebAccount
-	case errors.Is(err, knowledge.ErrFirecrawlRefused), errors.Is(err, knowledge.ErrFirecrawlPage):
+	default: // the website's doing, a slow one's too
+		log.Printf("[my-assistants] tenant %s: read a web page: %v", tenantID, err)
 		err = agenttask.ErrWebPage
 	}
-	return agenttask.WebPage{Link: link, Title: page.Title, Text: page.Text}, err
+	return agenttask.WebPage{Link: link, Title: page.Title, Text: page.Text, Partial: page.Partial}, err
+}
+
+// firecrawlAccount: the company has to put its account right.
+func firecrawlAccount(err error) bool {
+	return errors.Is(err, knowledge.ErrFirecrawlKey) || errors.Is(err, knowledge.ErrFirecrawlCredits)
 }

@@ -68,9 +68,23 @@ type WebPage struct {
 	Link  string
 	Title string
 	Text  string
+	// Partial: Text is only the beginning.
+	Partial bool
 }
 
-func webKey(t models.AgentTask) string { return "my_assistants:web:" + t.TenantID + ":" + t.RootID }
+func webKey(tenantID, rootID string) string { return "my_assistants:web:" + tenantID + ":" + rootID }
+
+// ForgetWeb drops the links that the deleted tree under rootID found.
+func ForgetWeb(ctx context.Context, tenantID, rootID string) {
+	if db.RedisClient == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if err := db.RedisClient.Del(ctx, webKey(tenantID, rootID)).Err(); err != nil {
+		log.Printf("[agent-tasks] %s: forget its web pages: %v", rootID, err)
+	}
+}
 
 func webPageID(link string) string {
 	sum := sha256.Sum256([]byte(link))
@@ -99,9 +113,9 @@ func (b Toolbox) searchWeb(ctx context.Context, t models.AgentTask, query, page 
 	if slices.ContainsFunc(strings.Split(root.DataPermissions, ","), func(p string) bool { return p != "" && p != GivenFiles }) {
 		return refuse("customer_data", errWebData)
 	}
-	link, refused := "", error(nil)
+	key, link, refused := webKey(t.TenantID, t.RootID), "", error(nil)
 	if page != "" {
-		if link, refused, err = webLink(ctx, t, page); err != nil {
+		if link, refused, err = webLink(ctx, t, key, page); err != nil {
 			return b.webFailed(t, err)
 		}
 		if refused != nil {
@@ -109,8 +123,8 @@ func (b Toolbox) searchWeb(ctx context.Context, t models.AgentTask, query, page 
 		}
 	}
 	calls := db.RedisClient.TxPipeline()
-	made := calls.HIncrBy(ctx, webKey(t), webCallsField, 1)
-	calls.Expire(ctx, webKey(t), webKept)
+	made := calls.HIncrBy(ctx, key, webCallsField, 1)
+	calls.Expire(ctx, key, webKept)
 	if _, err := calls.Exec(ctx); err != nil {
 		return b.webFailed(t, err)
 	}
@@ -146,7 +160,7 @@ func (b Toolbox) searchWeb(ctx context.Context, t models.AgentTask, query, page 
 		out.Message = webNothing
 		return ok(out)
 	}
-	if err := db.RedisClient.HSet(ctx, webKey(t), known).Err(); err != nil {
+	if err := db.RedisClient.HSet(ctx, key, known).Err(); err != nil {
 		return b.webFailed(t, err)
 	}
 	return ok(out)
@@ -154,11 +168,11 @@ func (b Toolbox) searchWeb(ctx context.Context, t models.AgentTask, query, page 
 
 // webLink is the link of page, which the tree's searches found or the person
 // it works for wrote; refused says why it is not to be opened.
-func webLink(ctx context.Context, t models.AgentTask, page string) (link string, refused, err error) {
-	if u, bad := knowledge.ParseSourceURL(page); bad == nil {
-		link, page = u.String(), webPageID(u.String())
+func webLink(ctx context.Context, t models.AgentTask, key, page string) (link string, refused, err error) {
+	if asked, bad := knowledge.PageLink(page); bad == nil {
+		link, page = asked, webPageID(asked)
 	}
-	switch found, err := db.RedisClient.HGet(ctx, webKey(t), page).Result(); {
+	switch found, err := db.RedisClient.HGet(ctx, key, page).Result(); {
 	case err == nil && page != webCallsField:
 		return found, nil, nil
 	case err != nil && !errors.Is(err, redis.Nil):
@@ -186,7 +200,7 @@ func (b Toolbox) readWeb(ctx context.Context, t models.AgentTask, link string) R
 		Text    string `json:"text"`
 	}{Note: webNote, Title: clip(page.Title, maxTitleRunes), Link: link}
 	cut := false
-	if out.Text, cut = fitJSON(page.Text, maxWebJSON); cut {
+	if out.Text, cut = fitJSON(page.Text, maxWebJSON); cut || page.Partial {
 		out.Message = webCut
 	}
 	return ok(out)
