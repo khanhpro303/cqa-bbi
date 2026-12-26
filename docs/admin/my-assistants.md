@@ -121,7 +121,7 @@ trong [kho Google Drive](./drive-knowledge.md) của công ty. Cần quản tr�
   lớp quyền Google nếu đang bật. Ghi chú bạn không được đọc thì trợ lý nhận câu trả lời y như ghi chú
   không tồn tại.
 - Mỗi lần tìm trả về tối đa 8 đoạn gần nghĩa nhất, ưu tiên đoạn có đúng chữ cần tìm khi trợ lý đưa mã
-  hàng hay số văn bản (tìm BH-05 không tính BH-050); không ghi chú nào có đúng chữ đó thì trợ lý được báo rõ. Thiếu ý thì trợ lý đọc
+  hàng hay số văn bản (tìm BH-05 không tính BH-050; chỉ gõ số như 807 thì tính cả FF807); không ghi chú nào có đúng chữ đó thì trợ lý được báo rõ. Thiếu ý thì trợ lý đọc
   tiếp ghi chú đó theo thứ tự, mỗi phần tối đa 20 đoạn. Dán link ghi chú vào yêu cầu cũng được.
 - Ghi chú đã sửa trên Drive mà app chưa nạp lại thì trợ lý được báo đó là bản cũ. Đã ngắt kết nối kho
   thì trợ lý được báo là kho chưa nối.
@@ -210,8 +210,9 @@ Cách hoạt động:
   `save_my_assistant`, `my_assistant_work`. Không cần tick công cụ cho agent, và
   tick cũng không mở được cho người khác.
 - Lượt đó có thêm một khối trong prompt: lời dặn **Trợ lý riêng: tạo trợ lý và
-  giao việc qua chat** (AI Engine, nhóm Việc nội bộ), danh sách trợ lý, tối đa 5
-  việc đang chờ họ trả lời và các file họ vừa gửi.
+  giao việc qua chat** và **Trợ lý riêng: file gửi trong chat** (AI Engine, nhóm Việc
+  nội bộ), danh sách trợ lý, tối đa 5 việc đang chờ họ trả lời và các file họ vừa gửi.
+  [Chat trong app](./app-chat.md) chưa nhận file nên không có lời dặn thứ hai.
 - Bước phân loại tin nhắn chat riêng vẫn chạy như cũ, chỉ đọc thêm lời dặn **Trợ
   lý riêng: phân loại tin nhắn của người có trợ lý** cùng danh sách trên, để việc
   giao cho trợ lý không bị coi là ngoài phạm vi, xã giao hay cần gặp nhân viên.

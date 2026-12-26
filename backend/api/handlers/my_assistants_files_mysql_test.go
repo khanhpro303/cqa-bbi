@@ -52,7 +52,9 @@ func TestFilesSentInChatMySQL(t *testing.T) {
 	}
 	old := readSentFile
 	t.Cleanup(func() { readSentFile = old })
+	downloads := 0
 	readSentFile = func(_ context.Context, url string, most int64) ([]byte, error) {
+		downloads++
 		if data, ok := contents[url]; ok && int64(len(data)) <= most {
 			return data, nil
 		}
@@ -87,7 +89,7 @@ func TestFilesSentInChatMySQL(t *testing.T) {
 	f.ok(t, "user-2", "m0", agents.ToolSaveMyAssistant, map[string]any{"name": "Số liệu", "instructions": "x"})
 	f.ok(t, "user-1", "m0", agents.ToolSaveMyAssistant, map[string]any{"name": "Kho", "instructions": "x"})
 
-	if prompt, _ := listed(turn("99112", "user-2", "m1")); strings.Contains(prompt, "\n<file_vua_gui>") {
+	if prompt, _ := listed(turn("99112", "user-2", "m1")); strings.Contains(prompt, "\n<file_vua_gui>") || !strings.Contains(prompt, engine.TaskPromptText(f.tenant, engine.PromptMyAssistantFiles)) {
 		t.Errorf("no file yet: %s", prompt)
 	}
 	first := message("99112")
@@ -174,6 +176,17 @@ func TestFilesSentInChatMySQL(t *testing.T) {
 
 	contents[host+"gia"] = []byte("Mã,Giá\n")
 
+	// An assistant that is off is told at once.
+	f.ok(t, "user-2", "m4", agents.ToolSaveMyAssistant, map[string]any{"name": "Nghỉ", "instructions": "x"})
+	f.ok(t, "user-2", "m4", agents.ToolSaveMyAssistant, map[string]any{"assistant": "Nghỉ", "is_active": false})
+	downloads = 0
+	if out, failed := give(turn("99112", "user-2", "m4"), "Nghỉ", csv); !failed || out["error"] != "assistant_off" || downloads != 0 {
+		t.Errorf("an assistant that is off, after %d downloads: %v", downloads, out)
+	}
+	if left := time.Until(sentFilesBy(t.Context())); left > sentFilesBlind || left < sentFilesBlind-time.Second {
+		t.Errorf("a turn that does not say when it ends downloads for %v", left)
+	}
+
 	// A turn that is about to end gives nothing it could not tell of.
 	late, cancel := context.WithTimeout(t.Context(), sentFilesReserve)
 	defer cancel()
@@ -191,6 +204,9 @@ func TestFilesSentInChatMySQL(t *testing.T) {
 		send(message("99112"), pair...)
 		time.Sleep(3 * time.Millisecond)
 	}
+	before := message("99112") // handled late, after a failure
+	before.SentAt = time.Now().Add(-time.Hour)
+	send(before, models.WorkAttachmentSource{Type: "file", Name: "so-99.csv", URL: host + "gia"})
 	prompt, _ = listed(turn("99112", "user-2", "m6"))
 	var order []string
 	for _, m := range regexp.MustCompile(`so-(\d\d)\.csv`).FindAllStringSubmatch(prompt, -1) {

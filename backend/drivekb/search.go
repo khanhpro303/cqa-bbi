@@ -307,10 +307,15 @@ func byWords(tx *gorm.DB, tenantID string, notes map[string]models.DriveKnowledg
 }
 
 // holding returns passages of notes that hold text as whole words, whatever
-// the case: BH-05 is not in BH-050. Those that say it themselves come before
-// those whose note is named so.
+// the case: BH-05 is not in BH-050. A bare number is whole between letters too:
+// 807 is in FF807, 1.200.000 in 1.200.000đ. Those that say it themselves come
+// before those whose note is named so.
 func holding(tx *gorm.DB, tenantID string, notes map[string]models.DriveKnowledgeFile, text string, limit int) ([]Passage, error) {
-	whole := `(?<![\p{L}\p{N}])` + regexp.QuoteMeta(text) + `(?![\p{L}\p{N}])`
+	word := `[\p{L}\p{N}]`
+	if !strings.ContainsFunc(text, unicode.IsLetter) {
+		word = `\p{N}`
+	}
+	whole := "(?<!" + word + ")" + regexp.QuoteMeta(text) + "(?!" + word + ")"
 	return ranked(tx, tenantID, notes, "(INSTR(CONCAT_WS(' ', c.heading, c.content), ?) > 0 AND REGEXP_LIKE(CONCAT_WS(' ', c.heading, c.content), ?, 'i')) * 2 + "+
 		"(INSTR(f.title, ?) > 0 AND REGEXP_LIKE(f.title, ?, 'i'))", []any{text, whole, text, whole}, limit)
 }

@@ -67,6 +67,7 @@ func assistantsBlock(ctx context.Context, tenantID string, grant *engine.Assista
 		log.Printf("[my-assistants] prompt: list reported work: %v", err)
 		return ""
 	}
+	guide := strings.TrimSpace(engine.TaskPromptText(tenantID, promptKey))
 	var sent []agents.SentFile
 	if chat, ok, err := agents.ConfirmedChat(ctx, tenantID, grant.ChatID); err != nil {
 		log.Printf("[my-assistants] prompt: read the chat: %v", err)
@@ -74,9 +75,12 @@ func assistantsBlock(ctx context.Context, tenantID string, grant *engine.Assista
 		if sent, err = chat.SentFiles(ctx); err != nil {
 			log.Printf("[my-assistants] prompt: list sent files: %v", err)
 		}
+		if promptKey == engine.PromptMyAssistants {
+			guide += "\n\n" + strings.TrimSpace(engine.TaskPromptText(tenantID, engine.PromptMyAssistantFiles))
+		}
 	}
 	var b strings.Builder
-	b.WriteString(strings.TrimSpace(engine.TaskPromptText(tenantID, promptKey)))
+	b.WriteString(guide)
 	b.WriteString("\n<tro_ly_rieng>")
 	names := map[string]string{}
 	for _, a := range own {

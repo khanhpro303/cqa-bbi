@@ -22,6 +22,8 @@ import (
 const (
 	sentFilesFor  = 24 * time.Hour
 	sentFilesKept = 10
+	// sentFilesWait is how long a reply waits for the list at most.
+	sentFilesWait = 1500 * time.Millisecond
 )
 
 // SentFile is a file or a photo a person sent the bot in their PersonalChat.
@@ -30,7 +32,7 @@ type SentFile struct {
 	Name  string `json:"name,omitempty"`
 	Photo bool   `json:"photo,omitempty"` // has no name of its own
 	URL   string `json:"url"`
-	// SentAt is when the bot got it.
+	// SentAt is when Zalo says it was sent.
 	SentAt time.Time `json:"-"`
 }
 
@@ -40,11 +42,13 @@ func (c PersonalChat) sentFilesKey() string {
 }
 
 // NoteSentFiles remembers the files of a message in chat, which its caller has
-// proven to be from there, when its person may run assistants. files are in
-// the order they were sent. Noting a message again changes nothing.
-func NoteSentFiles(ctx context.Context, chat PersonalChat, messageID string, files []models.WorkAttachmentSource) error {
+// proven to be from there at sentAt, when its person may run assistants. files
+// are in the order they were sent. Noting a message again changes nothing.
+func NoteSentFiles(ctx context.Context, chat PersonalChat, messageID string, sentAt time.Time, files []models.WorkAttachmentSource) error {
 	members := make([]redis.Z, 0, len(files))
-	now := time.Now()
+	if now := time.Now(); sentAt.IsZero() || sentAt.After(now) {
+		sentAt = now
+	}
 	for i, f := range files {
 		if f.Type != "file" && f.Type != "image" {
 			continue // an assistant cannot watch a video
@@ -58,7 +62,7 @@ func NoteSentFiles(ctx context.Context, chat PersonalChat, messageID string, fil
 		if err != nil {
 			return err
 		}
-		members = append(members, redis.Z{Score: float64(now.UnixMilli() + int64(i)), Member: raw})
+		members = append(members, redis.Z{Score: float64(sentAt.UnixMilli() + int64(i)), Member: raw})
 	}
 	if len(members) == 0 || db.RedisClient == nil {
 		return nil // without Redis no assistant runs either
@@ -66,6 +70,8 @@ func NoteSentFiles(ctx context.Context, chat PersonalChat, messageID string, fil
 	if grant, err := OwnAssistants(ctx, chat, messageID); err != nil || grant == nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(ctx, sentFilesWait)
+	defer cancel()
 	key := chat.sentFilesKey()
 	pipe := db.RedisClient.TxPipeline()
 	pipe.ZAddNX(ctx, key, members...)
@@ -80,6 +86,8 @@ func (c PersonalChat) SentFiles(ctx context.Context) ([]SentFile, error) {
 	if db.RedisClient == nil {
 		return nil, nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, sentFilesWait)
+	defer cancel()
 	rows, err := db.RedisClient.ZRangeByScoreWithScores(ctx, c.sentFilesKey(), &redis.ZRangeBy{
 		Min: strconv.FormatInt(time.Now().Add(-sentFilesFor).UnixMilli(), 10), Max: "+inf"}).Result()
 	if err != nil {

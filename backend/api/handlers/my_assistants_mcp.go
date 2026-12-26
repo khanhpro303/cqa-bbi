@@ -667,8 +667,11 @@ func (a assistantChat) give(ctx context.Context, name string, files []string, in
 	in.AgentID = mate.ID
 	in.once = uuid.NewSHA1(assistantTaskNamespace, []byte(strings.Join([]string{a.person.tenantID, a.person.userID, a.turnID, mate.ID}, "\x00"))).String()
 	given := func(t models.AgentTask) gin.H {
-		return gin.H{"task": a.taskLine(team, t, true), "already_given": true, "goal": t.Goal,
-			"note": "Tin nhắn này đã giao cho trợ lý việc trên. Còn ý khác thì nhờ người dùng nhắn thêm một tin."}
+		note := "Tin nhắn này đã giao cho trợ lý việc trên. Còn ý khác thì nhờ người dùng nhắn thêm một tin."
+		if len(files) > 0 {
+			note += " Việc giữ đúng những file đã kèm lúc giao, lần gọi này không thêm file."
+		}
+		return gin.H{"task": a.taskLine(team, t, true), "already_given": true, "goal": t.Goal, "note": note}
 	}
 	if len(files) > 0 {
 		// Zalo may no longer have the files of work that was given before.
@@ -676,6 +679,9 @@ func (a assistantChat) give(ctx context.Context, name string, files []string, in
 			return given(t), nil
 		} else if !errors.Is(err, agenttask.ErrNotFound) {
 			return nil, err
+		}
+		if !mate.IsActive {
+			return nil, agenttask.ErrAgentRefused
 		}
 		in.filesBy = sentFilesBy(ctx)
 		if in.files, err = a.sentFiles(ctx, files, in.filesBy); err != nil {

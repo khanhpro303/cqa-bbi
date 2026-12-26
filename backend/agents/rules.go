@@ -107,6 +107,7 @@ var sharedRules = []string{
 	engine.PromptAgentMemoryContext,
 	// The staff member's personal assistants: added when the turn may run them.
 	engine.PromptMyAssistants,
+	engine.PromptMyAssistantFiles,
 	engine.PromptPZDirectTurn,
 	engine.PromptPZNoERP,
 	engine.PromptPZHandover,

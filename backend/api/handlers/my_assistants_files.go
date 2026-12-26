@@ -21,18 +21,24 @@ import (
 
 // The files of one task are downloaded and read while the person waits for the
 // reply: in sentFilesTime at most, and early enough to leave the turn
-// sentFilesReserve to give the work and say so.
+// sentFilesReserve to give the work and say so. An agent that calls over HTTP
+// does not tell when its turn ends: it gets sentFilesBlind.
 const (
 	sentFilesTime    = 20 * time.Second
 	sentFilesReserve = 12 * time.Second
+	sentFilesBlind   = 10 * time.Second
 )
 
 func sentFilesBy(ctx context.Context) time.Time {
-	by := time.Now().Add(sentFilesTime)
-	if end, ok := ctx.Deadline(); ok && end.Add(-sentFilesReserve).Before(by) {
-		return end.Add(-sentFilesReserve)
+	now := time.Now()
+	end, ok := ctx.Deadline()
+	if !ok {
+		return now.Add(sentFilesBlind)
 	}
-	return by
+	if by := now.Add(sentFilesTime); by.Before(end.Add(-sentFilesReserve)) {
+		return by
+	}
+	return end.Add(-sentFilesReserve)
 }
 
 var errSentFilesSlow = assistantRefusal{"files_too_slow", "Chưa giao việc: tải và đọc file chưa xong trong thời gian trả lời một tin. Nhờ người dùng nhắn lại để thử lần nữa, bớt file, hoặc giao việc kèm file trên trang Trợ lý của tôi."}
@@ -58,7 +64,7 @@ func notePersonalZaloSentFiles(ctx context.Context, req personalZaloChatbotReque
 		answers, err = personalZaloBotAnswers(ctx, req)
 	}
 	if err == nil && answers {
-		err = agents.NoteSentFiles(ctx, agents.PersonalChat{TenantID: req.TenantID, ChannelID: req.ChannelID, SenderID: req.SenderID, UserID: userID}, req.MessageID, files)
+		err = agents.NoteSentFiles(ctx, agents.PersonalChat{TenantID: req.TenantID, ChannelID: req.ChannelID, SenderID: req.SenderID, UserID: userID}, req.MessageID, req.SentAt, files)
 	}
 	if err != nil {
 		log.Printf("[my-assistants] channel %s: remember sent files: %v", req.ChannelID, err)
@@ -117,7 +123,7 @@ func (a assistantChat) sentFiles(ctx context.Context, ids []string, by time.Time
 			}
 			if err != nil {
 				log.Printf("[my-assistants] channel %s: download sent file %s: %v", a.chat.ChannelID, f.ID, err)
-				return assistantRefusal{"file_unavailable", fmt.Sprintf("Chưa tải được %s từ Zalo: file lớn hơn %d MB, hoặc Zalo không còn giữ. Nhờ người dùng gửi lại, hoặc giao việc kèm file trên trang Trợ lý của tôi.",
+				return assistantRefusal{"file_unavailable", fmt.Sprintf("Chưa tải được %s từ Zalo: file lớn hơn %d MB, Zalo không còn giữ, hoặc Zalo đang lỗi. Nhờ người dùng gửi lại, hoặc giao việc kèm file trên trang Trợ lý của tôi.",
 					sentFileName(f), agenttask.MaxFileBytes>>20)}
 			}
 			out[i] = agenttask.GivenFile{Name: f.Name, Data: data}

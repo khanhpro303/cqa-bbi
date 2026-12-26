@@ -219,6 +219,9 @@ func TestAppChatTellsWhatATurnGetsMySQL(t *testing.T) {
 		return appChatSays("Chào"), nil
 	})
 	var got []string
+	if system := f.seen[0].System; !strings.Contains(system, "TRỢ LÝ RIÊNG CỦA NGƯỜI ĐANG CHAT") || strings.Contains(system, "file_vua_gui") {
+		t.Error("the member is told to send files here, or nothing of their assistants")
+	}
 	for _, spec := range f.seen[0].Tools {
 		if properties, _ := spec.Parameters["properties"].(map[string]any); properties["files"] != nil {
 			t.Errorf("%s asks for files, which only a Zalo chat can send", spec.Name)
