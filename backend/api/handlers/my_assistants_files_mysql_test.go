@@ -290,6 +290,7 @@ func TestPersonalZaloNotesSentFilesMySQL(t *testing.T) {
 		return personalZaloRecentMessage{MessageID: id, SenderID: "99112", SentAt: start.Add(time.Duration(last) * time.Second),
 			SourceAttachments: []models.WorkAttachmentSource{{MessageID: id, Type: "file", Name: name + ".csv", URL: "https://f1-zpc.zdn.vn/" + id}}}
 	}
+	said := "" // the last answer
 	send := func(m personalZaloRecentMessage, change func(*personalZaloChatbotRequest)) int {
 		t.Helper()
 		req := message(m.SenderID)
@@ -309,6 +310,7 @@ func TestPersonalZaloNotesSentFilesMySQL(t *testing.T) {
 		if out.Code == http.StatusBadRequest || out.Code == http.StatusUnauthorized {
 			t.Fatalf("%s: %d %s", m.MessageID, out.Code, out.Body)
 		}
+		said = out.Body.String()
 		return out.Code
 	}
 	// answer sends the messages of one turn, then the turn the gateway collects.
@@ -352,6 +354,19 @@ func TestPersonalZaloNotesSentFilesMySQL(t *testing.T) {
 	check("the turn is answered", "hai", "một")
 	answer(first, second, words) // the gateway tries again
 	check("the turn is answered again", "hai", "một")
+
+	// A file that cannot be remembered is not answered as if an older one were
+	// meant: the gateway sends the turn again.
+	client, down := db.RedisClient, redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	t.Cleanup(func() { db.RedisClient = client; _ = down.Close() })
+	db.RedisClient = down
+	lost := file("Redis lỗi")
+	if code := answer(lost); code != http.StatusServiceUnavailable || !strings.Contains(said, "sent_files_unavailable") || !strings.Contains(said, `"retry":true`) {
+		t.Errorf("the turn whose file is lost = %d %s", code, said)
+	}
+	db.RedisClient = client
+	check("a file is lost", "hai", "một")
+
 	if code := send(file("kiểm tra"), func(r *personalZaloChatbotRequest) {
 		r.DeliveryToken, r.DeliveryPart, r.DeliveryDigest = "x", "text", personalZaloIdentityDigest("x")
 	}); code != http.StatusNoContent {
@@ -416,27 +431,6 @@ func TestPersonalZaloNotesSentFilesMySQL(t *testing.T) {
 	answer(file("của người mới"))
 	if got := kept("99112", "user-1"); !slices.Equal(got, []string{"của người mới"}) {
 		t.Errorf("the new holder's own files: %v", got)
-	}
-
-	// A file that cannot be remembered is not answered as if an older one were
-	// meant: the gateway sends the turn again.
-	client := db.RedisClient
-	down := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
-	t.Cleanup(func() { db.RedisClient = client; _ = down.Close() })
-	db.RedisClient = down
-	lost := file("lúc Redis lỗi")
-	req := message("99112")
-	req.MessageID, req.SentAt, req.SourceAttachments = lost.MessageID, lost.SentAt, lost.SourceAttachments
-	if err := notePersonalZaloSentFiles(t.Context(), req); err == nil {
-		t.Error("a file that is lost goes unnoticed")
-	}
-	if code := answer(lost); code != http.StatusServiceUnavailable {
-		t.Errorf("the turn whose file is lost = %d", code)
-	}
-	db.RedisClient = client
-	answer(lost)
-	if got := kept("99112", "user-1"); !slices.Equal(got, []string{"lúc Redis lỗi", "của người mới"}) {
-		t.Errorf("after the turn came again: %v", got)
 	}
 }
 

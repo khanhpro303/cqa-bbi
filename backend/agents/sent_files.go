@@ -24,6 +24,9 @@ const (
 	sentFilesKept = 10
 	// sentFilesWait is how long a reply waits for the list at most.
 	sentFilesWait = 1500 * time.Millisecond
+	// sentFilesNoteWait lets Redis miss a beat: a turn that comes again later
+	// may find the next message answered without its file.
+	sentFilesNoteWait = 5 * time.Second
 )
 
 // SentFile is a file or a photo a person sent the bot in their PersonalChat.
@@ -60,17 +63,21 @@ func ClaimMessages(ctx context.Context, chat PersonalChat, ids ...string) (bool,
 	}
 	ctx, cancel := context.WithTimeout(ctx, sentFilesWait)
 	defer cancel()
+	return chat.claim(ctx, ids)
+}
+
+func (c PersonalChat) claim(ctx context.Context, ids []string) (bool, error) {
 	keys := make([]string, len(ids))
 	pipe := db.RedisClient.Pipeline()
 	for i, id := range ids {
-		keys[i] = chat.senderKey(id)
-		pipe.SetNX(ctx, keys[i], chat.UserID, sentFilesFor)
+		keys[i] = c.senderKey(id)
+		pipe.SetNX(ctx, keys[i], c.UserID, sentFilesFor)
 	}
 	owners := pipe.MGet(ctx, keys...)
 	if _, err := pipe.Exec(ctx); err != nil {
 		return false, err
 	}
-	return !slices.ContainsFunc(owners.Val(), func(owner any) bool { return owner != any(chat.UserID) }), nil
+	return !slices.ContainsFunc(owners.Val(), func(owner any) bool { return owner != any(c.UserID) }), nil
 }
 
 // SentMessage is a message in a PersonalChat, sent when Zalo says it was.
@@ -118,15 +125,15 @@ func NoteSentFiles(ctx context.Context, chat PersonalChat, turnID string, messag
 	if err != nil {
 		return err
 	}
-	own, err := ClaimMessages(ctx, chat, ids...)
 	if grant == nil {
+		_, _ = ClaimMessages(ctx, chat, ids...) // for whoever has the account next
 		return nil
 	}
-	if err != nil || !own {
+	ctx, cancel := context.WithTimeout(ctx, sentFilesNoteWait)
+	defer cancel()
+	if own, err := chat.claim(ctx, ids); err != nil || !own {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, sentFilesWait)
-	defer cancel()
 	key := chat.sentFilesKey()
 	pipe := db.RedisClient.TxPipeline()
 	pipe.ZAddNX(ctx, key, members...)

@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,8 +115,14 @@ func TestZaloOANotesSentFilesMySQL(t *testing.T) {
 	// A file that cannot be remembered has the message handled again.
 	down := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
 	db.RedisClient = down
-	if err := noteZaloOASentFiles(t.Context(), sent, f.channel, f.staff, "m-lost", time.Now()); err == nil {
-		t.Error("a file that is lost goes unnoticed")
+	lost := sent
+	lost.Message.MsgID = pkg.NewUUID()
+	task, err := NewZaloWebhookTask(lost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handle(t.Context(), task); err == nil || !strings.Contains(err.Error(), "remember the files") {
+		t.Errorf("a file that is lost goes unnoticed: %v", err)
 	}
 	if err := noteZaloOASentFiles(t.Context(), sent, f.channel, f.clerk, "m-lost", time.Now()); err != nil {
 		t.Errorf("a member without assistants waits for Redis: %v", err)

@@ -249,7 +249,7 @@ tới trước, hoặc cùng lượt với lời nhờ (các tin gửi liền nh
 - Trên Zalo cá nhân, bot chỉ nhớ file của những tin nó trả lời: file đã thu hồi, hoặc gửi lúc có người thật trả lời tay
   thay bot, thì không có trong danh sách. Trên OA, bot nhớ file ngay khi tin tới, kể cả khi sau đó bị thu hồi.
 - App chỉ nhớ liên kết tải của Zalo (trong Redis), tới lúc giao việc mới tải về. Zalo không còn giữ file thì bot
-  nhờ gửi lại. App chưa ghi nhớ được file vì lỗi tạm thời thì xử lý lại tin đó, không trả lời theo file cũ hơn.
+  nhờ gửi lại. App chưa ghi nhớ được file vì lỗi tạm thời thì xử lý lại tin đó trước khi trả lời.
 - Lưu ý khi trả lời câu trợ lý hỏi: câu trả lời chỉ mang chữ. Trợ lý cần thêm file thì giao một việc mới kèm file đó.
 
 Code: `agents/sent_files.go`, `api/handlers/my_assistants_files.go`, `workers/zalo_sent_files.go`.
