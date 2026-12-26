@@ -245,9 +245,11 @@ tới trước, hoặc cùng lượt với lời nhờ (các tin gửi liền nh
   lịch sử và file trên trang việc. File nằm trong đoạn chat Zalo thì đồng nghiệp có quyền **Hội thoại** vẫn thấy như
   mọi tin nhắn khác.
 - Chỉ file người đó tự gửi, từ đúng Zalo và kênh đang chat; file trong nhóm không dùng được. Zalo chuyển sang gắn với
-  người khác thì người mới không thấy file cũ. File thu hồi trước khi bot trả lời thì bot không dùng.
-- App chỉ nhớ liên kết tải của Zalo (trong Redis), tới lúc giao việc mới tải về. Zalo không còn giữ file, hoặc app chưa ghi
-  nhớ được file vừa gửi, thì bot nhờ gửi lại.
+  người khác thì người mới không thấy file cũ.
+- Trên Zalo cá nhân, bot chỉ nhớ file của những tin nó trả lời: file đã thu hồi, hoặc gửi lúc có người thật trả lời tay
+  thay bot, thì không có trong danh sách. Trên OA, bot nhớ file ngay khi tin tới, kể cả khi sau đó bị thu hồi.
+- App chỉ nhớ liên kết tải của Zalo (trong Redis), tới lúc giao việc mới tải về. Zalo không còn giữ file thì bot
+  nhờ gửi lại. App chưa ghi nhớ được file vì lỗi tạm thời thì xử lý lại tin đó, không trả lời theo file cũ hơn.
 - Lưu ý khi trả lời câu trợ lý hỏi: câu trả lời chỉ mang chữ. Trợ lý cần thêm file thì giao một việc mới kèm file đó.
 
 Code: `agents/sent_files.go`, `api/handlers/my_assistants_files.go`, `workers/zalo_sent_files.go`.

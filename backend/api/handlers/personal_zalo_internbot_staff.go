@@ -47,6 +47,7 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 		// Staff write in several bubbles like customers: wait for the turn
 		// as Internbot does for a customer. The gateway collects it in
 		// "chatbot" mode, whose collected turn may get a direct reply.
+		claimPersonalZaloTurn(ctx, req)
 		c.JSON(http.StatusAccepted, gin.H{"conversation_defer": gin.H{
 			"mode": "chatbot", "idle_ms": personalZaloCollectionWait(ctx, channel, req).Milliseconds(),
 			"max_wait_ms": conversationturn.MaxWait.Milliseconds(),
@@ -54,7 +55,10 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 		return http.StatusAccepted
 	}
 
-	notePersonalZaloSentFiles(ctx, &req)
+	if err := notePersonalZaloSentFiles(ctx, req); err != nil {
+		log.Printf("[my-assistants] channel %s: remember sent files: %v", req.ChannelID, err)
+		return http.StatusServiceUnavailable
+	}
 	resolvePersonalZaloQuoteSources(ctx, &req)
 	readPersonalZaloTurnImages(ctx, ai.cfg, &req)
 	// Staff small talk costs and reads as it does with the OA bot.

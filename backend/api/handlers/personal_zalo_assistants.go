@@ -31,7 +31,7 @@ func personalZaloAssistants(ctx context.Context, req personalZaloChatbotRequest,
 		log.Printf("[my-assistants] channel %s: read the sender's rights: %v", req.ChannelID, err)
 	}
 	if grant != nil {
-		grant.FilesLost = req.sentFilesLost
+		grant.SentAt = req.SentAt
 	}
 	return grant
 }

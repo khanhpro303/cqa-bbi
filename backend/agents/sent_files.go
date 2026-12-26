@@ -40,7 +40,7 @@ func (c PersonalChat) sentFilesKey() string {
 	return "my_assistants:sent_files:" + c.sum(c.UserID)
 }
 
-// senderKey names who the sender of a message was when it arrived.
+// senderKey names whose a message in the chat is.
 func (c PersonalChat) senderKey(messageID string) string {
 	return "my_assistants:sent_by:" + c.sum(messageID)
 }
@@ -50,117 +50,89 @@ func (c PersonalChat) sum(of string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// assistantReads: an assistant cannot watch a video.
-func assistantReads(f models.WorkAttachmentSource) bool { return f.Type == "file" || f.Type == "image" }
-
-// senderKeys has one key per message that carries a file for assistants.
-func (c PersonalChat) senderKeys(files []models.WorkAttachmentSource) []string {
-	var keys []string
-	for _, f := range files {
-		if key := c.senderKey(f.MessageID); assistantReads(f) && !slices.Contains(keys, key) {
-			keys = append(keys, key)
-		}
-	}
-	return keys
-}
-
-// ClaimSentFiles records that the files of messages arriving in chat are its
-// user's. The Zalo account may be linked to somebody else before a message is
-// answered, or answered again: NoteSentFiles then keeps its files from them.
-func ClaimSentFiles(ctx context.Context, chat PersonalChat, files []models.WorkAttachmentSource) error {
-	keys := chat.senderKeys(files)
-	if len(keys) == 0 || chat.UserID == "" || db.RedisClient == nil {
-		return nil
+// ClaimMessages records that these messages in chat are its user's, and
+// reports whether they all are: a message stays with whom it was first
+// recorded for. The Zalo account may be linked to somebody else before a
+// message is answered, or answered again.
+func ClaimMessages(ctx context.Context, chat PersonalChat, ids ...string) (bool, error) {
+	if chat.UserID == "" || len(ids) == 0 || db.RedisClient == nil {
+		return false, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, sentFilesWait)
 	defer cancel()
-	_, err := db.RedisClient.Pipelined(ctx, func(pipe redis.Pipeliner) error {
-		for _, key := range keys {
-			pipe.SetNX(ctx, key, chat.UserID, sentFilesFor)
+	keys := make([]string, len(ids))
+	pipe := db.RedisClient.Pipeline()
+	for i, id := range ids {
+		keys[i] = chat.senderKey(id)
+		pipe.SetNX(ctx, keys[i], chat.UserID, sentFilesFor)
+	}
+	owners := pipe.MGet(ctx, keys...)
+	if _, err := pipe.Exec(ctx); err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(owners.Val(), func(owner any) bool { return owner != any(chat.UserID) }), nil
+}
+
+// SentMessage is a message in a PersonalChat, sent when Zalo says it was.
+type SentMessage struct {
+	ID     string
+	SentAt time.Time
+	Files  []models.WorkAttachmentSource
+}
+
+// NoteSentFiles remembers the files of the messages of the turn turnID, in the
+// order they were sent, when its person may run assistants. The caller has
+// proven that they are from chat; files of a turn that began as another
+// user's (ClaimMessages) are not kept. Noting a turn again changes nothing. A
+// turn whose files could not be remembered must not be answered: "this file"
+// would then be an older one.
+func NoteSentFiles(ctx context.Context, chat PersonalChat, turnID string, messages []SentMessage) error {
+	now := time.Now()
+	var ids []string
+	var members []redis.Z
+	for _, m := range messages {
+		ids = append(ids, m.ID)
+		if m.SentAt.IsZero() || m.SentAt.After(now) {
+			m.SentAt = now
 		}
-		return nil
-	})
-	return err
-}
-
-// SentFilesClaimed reports whether these files, of a chat whose messages
-// NoteSentFiles gets as they arrive, went through it.
-func SentFilesClaimed(ctx context.Context, chat PersonalChat, files []models.WorkAttachmentSource) (bool, error) {
-	owners, err := chat.senders(ctx, files)
-	return !slices.Contains(owners, ""), err
-}
-
-// senders has who each of senderKeys belongs to; "" for nobody yet.
-func (c PersonalChat) senders(ctx context.Context, files []models.WorkAttachmentSource) ([]string, error) {
-	keys := c.senderKeys(files)
-	if len(keys) == 0 || db.RedisClient == nil {
-		return nil, nil
+		for _, f := range m.Files {
+			if f.Type != "file" && f.Type != "image" {
+				continue // an assistant cannot watch a video
+			}
+			sum := sha256.Sum256([]byte(m.ID + "\x00" + f.URL))
+			sent := SentFile{ID: "z" + hex.EncodeToString(sum[:5]), Name: f.Name, Photo: f.Type == "image", URL: f.URL}
+			if sent.Photo {
+				sent.Name = ""
+			}
+			raw, err := json.Marshal(sent)
+			if err != nil {
+				return err
+			}
+			members = append(members, redis.Z{Score: float64(m.SentAt.UnixMilli() + int64(len(members))), Member: raw})
+		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, sentFilesWait)
-	defer cancel()
-	rows, err := db.RedisClient.MGet(ctx, keys...).Result()
-	owners := make([]string, len(rows))
-	for i, row := range rows {
-		owners[i], _ = row.(string)
-	}
-	return owners, err
-}
-
-// NoteSentFiles remembers the files of the messages of the turn turnID, which
-// its caller has proven to be from chat, when its person may run assistants.
-// files are in the order they were sent, each at sentAt of its message. Noting
-// a message again changes nothing.
-func NoteSentFiles(ctx context.Context, chat PersonalChat, turnID string, files []models.WorkAttachmentSource, sentAt func(messageID string) time.Time) error {
-	files = slices.DeleteFunc(slices.Clone(files), func(f models.WorkAttachmentSource) bool { return !assistantReads(f) })
-	if len(files) == 0 || db.RedisClient == nil {
+	if len(members) == 0 || db.RedisClient == nil {
 		return nil // without Redis no assistant runs either
 	}
-	if grant, err := OwnAssistants(ctx, chat, turnID); err != nil {
-		return err
-	} else if grant == nil {
-		return ClaimSentFiles(ctx, chat, files)
-	}
-	ctx, cancel := context.WithTimeout(ctx, sentFilesWait)
-	defer cancel()
-	keys := chat.senderKeys(files)
-	owners, err := chat.senders(ctx, files)
+	grant, err := OwnAssistants(ctx, chat, turnID)
 	if err != nil {
 		return err
 	}
-	now := time.Now()
-	var members []redis.Z
-	for i, f := range files {
-		if owner := owners[slices.Index(keys, chat.senderKey(f.MessageID))]; owner != "" && owner != chat.UserID {
-			continue
-		}
-		sum := sha256.Sum256([]byte(f.MessageID + "\x00" + f.URL))
-		sent := SentFile{ID: "z" + hex.EncodeToString(sum[:5]), Name: f.Name, Photo: f.Type == "image", URL: f.URL}
-		if sent.Photo {
-			sent.Name = ""
-		}
-		raw, err := json.Marshal(sent)
-		if err != nil {
-			return err
-		}
-		at := sentAt(f.MessageID)
-		if at.IsZero() || at.After(now) {
-			at = now
-		}
-		members = append(members, redis.Z{Score: float64(at.UnixMilli() + int64(i)), Member: raw})
-	}
-	if len(members) == 0 {
+	own, err := ClaimMessages(ctx, chat, ids...)
+	if grant == nil {
 		return nil
 	}
-	list := chat.sentFilesKey()
-	_, err = db.RedisClient.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-		for _, key := range keys {
-			pipe.SetNX(ctx, key, chat.UserID, sentFilesFor)
-		}
-		pipe.ZAddNX(ctx, list, members...)
-		pipe.ZRemRangeByRank(ctx, list, 0, -sentFilesKept-1)
-		pipe.Expire(ctx, list, sentFilesFor)
-		return nil
-	})
+	if err != nil || !own {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, sentFilesWait)
+	defer cancel()
+	key := chat.sentFilesKey()
+	pipe := db.RedisClient.TxPipeline()
+	pipe.ZAddNX(ctx, key, members...)
+	pipe.ZRemRangeByRank(ctx, key, 0, -sentFilesKept-1)
+	pipe.Expire(ctx, key, sentFilesFor)
+	_, err = pipe.Exec(ctx)
 	return err
 }
 

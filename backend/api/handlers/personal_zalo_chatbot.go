@@ -84,7 +84,6 @@ type personalZaloChatbotRequest struct {
 	WorkRawText          *string          `json:"-"`
 
 	taggedHandoverEligible bool
-	sentFilesLost          bool                    // notePersonalZaloSentFiles failed.
 	groupAccess            *engine.ZaloGroupAccess // Server-resolved scope, never supplied by the gateway.
 
 	// RecentImageReads is what was read from photos in RecentMessages, by
@@ -258,9 +257,6 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				if err := notePersonalZaloDongNghiep(ctx, req, now()); err != nil {
 					log.Printf("[dong-nghiep] personal Zalo channel %s: keep sent files and tags: %v", req.ChannelID, err)
 				}
-			}
-			if !preflight {
-				claimPersonalZaloSentFiles(ctx, req)
 			}
 		}
 		if req.SupportsInternbot && !preflight && req.DeliveryReceipt == "" {
@@ -573,6 +569,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			} else {
 				wait = conversationturn.Wait(req.Text, personalZaloTurnContinues(req))
 			}
+			if usageAgentType == agents.TierPrivate {
+				claimPersonalZaloTurn(ctx, req)
+			}
 			c.JSON(http.StatusAccepted, gin.H{"conversation_defer": gin.H{
 				"mode": "chatbot", "idle_ms": wait.Milliseconds(),
 				"max_wait_ms":        conversationturn.MaxWait.Milliseconds(),
@@ -580,7 +579,13 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}})
 			return
 		}
-		notePersonalZaloSentFiles(ctx, &req)
+		if usageAgentType == agents.TierPrivate {
+			if err := notePersonalZaloSentFiles(ctx, req); err != nil {
+				log.Printf("[my-assistants] channel %s: remember sent files: %v", req.ChannelID, err)
+				personalZaloRetryTurn(c, "sent_files_unavailable")
+				return
+			}
+		}
 		if req.ThreadType == personalZaloThreadGroup && personalZaloPhotoTurnClaimed(ctx, req) {
 			// Uncaptioned photos that a complaint recorded from another
 			// member's message already carries: that turn answered for them.

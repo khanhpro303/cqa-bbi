@@ -99,27 +99,29 @@ func TestZaloOANotesSentFilesMySQL(t *testing.T) {
 		t.Errorf("kept for people without assistants: %v", got)
 	}
 
-	// The turn collected from those messages knows whether each was kept.
-	collected := func(m ZaloWebhookPayload) ZaloWebhookPayload {
-		turn, ok := mergeZaloTurn(zaloTurnState{SessionID: "s", Messages: []ZaloWebhookPayload{m}})
-		if !ok {
-			t.Fatal("no turn")
-		}
-		return turn
+	// The turn collected from those messages is told of files up to its last.
+	turn, ok := mergeZaloTurn(zaloTurnState{SessionID: "s", Messages: []ZaloWebhookPayload{sent}})
+	if !ok {
+		t.Fatal("no turn")
 	}
-	unseen := sent
-	unseen.Message.MsgID = pkg.NewUUID()
-	channel, access := f.channel, channels.ZaloOACredentials{AppID: "app", OAId: oa}
+	channel := f.channel
 	channel.ExternalID = oa
-	for name, c := range map[string]struct {
-		message ZaloWebhookPayload
-		lost    bool
-	}{"kept": {sent, false}, "not kept": {unseen, true}} {
-		grant := zaloOAAssistants(t.Context(), collected(c.message), channel, access, "s", "")
-		if grant == nil || grant.UserID != f.staff || grant.FilesLost != c.lost {
-			t.Errorf("a turn whose file is %s: %+v", name, grant)
-		}
+	grant := zaloOAAssistants(t.Context(), turn, channel, channels.ZaloOACredentials{AppID: "app", OAId: oa}, "s", "")
+	if grant == nil || strconv.FormatInt(grant.SentAt.UnixMilli(), 10) != sent.Timestamp {
+		t.Errorf("the turn's grant = %+v, want its message's time %s", grant, sent.Timestamp)
 	}
+
+	// A file that cannot be remembered has the message handled again.
+	down := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	db.RedisClient = down
+	if err := noteZaloOASentFiles(t.Context(), sent, f.channel, f.staff, "m-lost", time.Now()); err == nil {
+		t.Error("a file that is lost goes unnoticed")
+	}
+	if err := noteZaloOASentFiles(t.Context(), sent, f.channel, f.clerk, "m-lost", time.Now()); err != nil {
+		t.Errorf("a member without assistants waits for Redis: %v", err)
+	}
+	db.RedisClient = client
+	_ = down.Close()
 
 	// The account is linked to a colleague, and the message comes once more.
 	if err := f.db.Model(&models.UserTenant{}).Where("tenant_id = ? AND user_id = ?", f.tenant, f.clerk).Update("permissions", `{"personal_assistants":"rw"}`).Error; err != nil {
