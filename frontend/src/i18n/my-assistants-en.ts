@@ -2,7 +2,7 @@
 // themselves.
 export default {
   nav_my_assistants: 'My assistants',
-  ma_intro: 'Make AI assistants of your own: name them, tell them how to work, pick their tools and model, then give them work. AI Agents administrators can still see and stop their work.',
+  ma_intro: 'Make AI assistants of your own: name them, tell them how to work, pick their tools and model, then give them work. Only you and the workspace owner can read the work; AI Agents administrators see its name and cost, and can stop it.',
   ma_load_failed: 'Could not load your assistants.',
   ma_off: 'AI Agents is off for your company, so assistants cannot work yet. Ask an administrator to turn it on.',
 

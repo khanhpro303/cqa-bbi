@@ -161,7 +161,7 @@ func TestDeleteMyAssistantMySQL(t *testing.T) {
 }
 
 // A personal task stays with its owner. Whoever manages the company's agents
-// follows it and may stop it, but does not answer for the owner.
+// sees that it is there and may stop it, but does not read it or answer it.
 func TestPersonalTasksAccessMySQL(t *testing.T) {
 	f := personalFixture(t)
 	mine := f.staff(t, "user-1", http.MethodPost, "/my-assistants", assistantDraft("Trợ lý", map[string]any{"budget_usd": 1.5}), http.StatusOK)["id"].(string)
@@ -227,6 +227,41 @@ func TestPersonalTasksAccessMySQL(t *testing.T) {
 		t.Errorf("the company's agents to give to = %s", body)
 	}
 
+	// Only its owner and the workspace owner read what it says: a manager, an
+	// admin too, sees the name the owner gave it, if any.
+	named, err := AgentTaskStore().CreateRoot(t.Context(), agenttask.NewTask{TenantID: f.tenant, AgentID: mine, OwnerUserID: "user-1",
+		Title: "Việc tháng này", Goal: "Xem lại lương của Lan", Expected: "Bảng lương", Inputs: json.RawMessage(`{"thang":"mười hai"}`)}, "user-1", agenttask.Limits{PersonalOpen: 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DB.Model(&models.AgentTask{}).Where("id = ?", named.ID).Update("result", "Lan được tăng lương").Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		user, role, grant string
+		reads             bool
+	}{{"user-1", "member", personalGrant, true}, {"user-2", "member", managerGrant, false}, {"user-2", "admin", managerGrant, false}, {"user-9", "owner", "", true}} {
+		scope := "?scope=personal"
+		if c.user == "user-1" {
+			scope = "?scope=mine"
+		}
+		_, list := f.as(c.user, c.role, c.grant, http.MethodGet, "/agent-tasks"+scope, nil)
+		_, tree := f.as(c.user, c.role, c.grant, http.MethodGet, "/agent-tasks/"+named.ID, nil)
+		_, untitled := f.as(c.user, c.role, c.grant, http.MethodGet, "/agent-tasks/"+id, nil)
+		for where, body := range map[string]string{"the list": list, "the task": tree} {
+			if !strings.Contains(body, "Việc tháng này") || strings.Contains(body, `"restricted":true`) == c.reads ||
+				strings.Contains(body, "lương của Lan") != c.reads || strings.Contains(body, "Bảng lương") != c.reads || strings.Contains(body, "mười hai") != c.reads {
+				t.Errorf("%s (%s), %s = %s", c.user, c.role, where, body)
+			}
+		}
+		if strings.Contains(tree, "tăng lương") != c.reads || strings.Contains(list+untitled, "Soạn báo cáo riêng") != c.reads || !strings.Contains(untitled, `"status":"queued"`) {
+			t.Errorf("%s (%s) = %s %s", c.user, c.role, tree, untitled)
+		}
+	}
+	if err := AgentTaskStore().Cancel(t.Context(), f.tenant, named.ID, agenttask.UserActor("user-1")); err != nil {
+		t.Fatal(err)
+	}
+
 	// Who may do what to it.
 	until := time.Now().Add(time.Hour)
 	question, _ := json.Marshal(agenttask.Question{Kind: agenttask.AskQuestion, Text: "Tuần nào?", Until: &until})
@@ -270,6 +305,13 @@ func TestPersonalTasksAccessMySQL(t *testing.T) {
 	f.staff(t, "user-1", http.MethodPost, "/agent-tasks/"+id+"/answer", reply, http.StatusOK)
 	if code, body := f.as("user-2", "member", managerGrant, http.MethodPost, "/agent-tasks/"+id+"/cancel", nil); code != http.StatusOK {
 		t.Errorf("a manager stops it = %d %s", code, body)
+	}
+	if code, body := f.as("user-2", "admin", managerGrant, http.MethodDelete, "/agent-tasks/"+id, nil); code != http.StatusForbidden {
+		t.Errorf("a manager deletes it = %d %s", code, body)
+	}
+	f.staff(t, "user-1", http.MethodDelete, "/agent-tasks/"+id, nil, http.StatusOK)
+	if code, body := f.as("user-9", "owner", "", http.MethodDelete, "/agent-tasks/"+named.ID, nil); code != http.StatusOK {
+		t.Errorf("the workspace owner deletes one = %d %s", code, body)
 	}
 }
 

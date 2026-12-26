@@ -2,7 +2,7 @@
 // themselves.
 export default {
   nav_my_assistants: 'Trợ lý của tôi',
-  ma_intro: 'Tự tạo trợ lý AI của riêng bạn, đặt tên, dặn cách làm, chọn công cụ và model, rồi giao việc. Quản trị viên AI Agents vẫn xem và dừng được việc của trợ lý.',
+  ma_intro: 'Tự tạo trợ lý AI của riêng bạn, đặt tên, dặn cách làm, chọn công cụ và model, rồi giao việc. Nội dung việc chỉ bạn và chủ tài khoản đọc được; quản trị viên AI Agents thấy tên việc, chi phí và dừng được.',
   ma_load_failed: 'Không tải được danh sách trợ lý.',
   ma_off: 'Công ty đang tắt AI Agents nên trợ lý chưa chạy được. Hãy nhờ quản trị viên bật lại.',
 

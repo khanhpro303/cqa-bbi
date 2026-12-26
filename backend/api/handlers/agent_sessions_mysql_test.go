@@ -3,9 +3,11 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -378,5 +380,115 @@ func TestERPMCPRecordsArtifactsMySQL(t *testing.T) {
 	raw, _ := json.Marshal(a.Input)
 	if a.Tool != agents.ToolCreateFile || a.Name != "Doi-soat.xlsx" || !strings.Contains(string(raw), `"href":"/agent-tasks/t1/files/f1"`) {
 		t.Fatalf("artifact = %+v input %s", a, raw)
+	}
+}
+
+// What a personal assistant did is on the sessions page for its owner and the
+// workspace owner only: other admins do not list, open or delete it. They keep
+// every run of the company's agents, on tasks too.
+func TestPersonalAssistantRunsOnSessionsPageMySQL(t *testing.T) {
+	f := personalFixture(t)
+	mine := f.staff(t, "user-1", http.MethodPost, "/my-assistants", assistantDraft("Trợ lý", nil), http.StatusOK)["id"].(string)
+	gone, companyTask := uuid.NewString(), models.AgentTask{ID: uuid.NewString(), TenantID: f.tenant, Title: "Việc công ty", Goal: "Việc công ty", Status: "succeeded", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	companyTask.RootID = companyTask.ID
+	if err := db.DB.Create(&companyTask).Error; err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().Add(-time.Hour)
+	var rows []models.AgentSession
+	save := func(source, agent, task, requester string) string {
+		run := models.AgentSession{ID: strings.ReplaceAll(uuid.NewString(), "-", ""), TenantID: f.tenant, Source: source, AgentID: agent, Status: "succeeded",
+			Title: "Phiên", TurnID: "agent-task:" + task + ":1", RequesterID: requester, StartedAt: start, UpdatedAt: start.Add(time.Duration(len(rows)) * time.Second)}
+		rows = append(rows, run)
+		return "run:" + run.ID
+	}
+	chat := save(agentsession.SourceChat, gone, "", "staff-9")
+	company := save(agentsession.SourceTask, f.agentID, gone, "user-1")
+	agentGone := save(agentsession.SourceTask, gone, companyTask.ID, "user-1")
+	bothGone := save(agentsession.SourceTask, gone, gone, "user-1")
+	var personal []string
+	for range 40 { // more than a page of them, newest
+		personal = append(personal, save(agentsession.SourceTask, mine, uuid.NewString(), "user-1"))
+	}
+	if err := db.DB.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Where("tenant_id = ?", f.tenant).Delete(&models.AgentSession{}) })
+
+	hub := NewAgentSessionsAPI().Hub
+	viewer := func(user, role string) agentsession.Viewer {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Set("tenant_id", f.tenant)
+		c.Set("user_id", user)
+		c.Set("tenant_role", role)
+		c.Set("tenant_permissions", `{"ai_agent_management":"rw","sales_agent_management":"rw","personal_assistants":"rw"}`)
+		return agentSessionViewer(c)
+	}
+	listed := func(v agentsession.Viewer, q agentsession.Query) (ids []string) {
+		for {
+			page, err := hub.List(t.Context(), v, q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range page.Sessions {
+				ids = append(ids, s.ID)
+			}
+			if page.Next == nil {
+				return ids
+			}
+			q.Before = page.Next
+		}
+	}
+	admin, owner, self := viewer("user-2", "admin"), viewer("user-9", "owner"), viewer("user-1", "admin")
+	for _, limit := range []int{1, 2, 30} {
+		if got := listed(admin, agentsession.Query{Limit: limit}); !slices.Equal(got, []string{agentGone, company, chat}) {
+			t.Errorf("an admin lists %d at a time: %v", limit, got)
+		}
+	}
+	if got := listed(admin, agentsession.Query{Source: agentsession.SourceTask, AgentID: mine}); len(got) != 0 {
+		t.Errorf("an admin lists the assistant's runs: %v", got)
+	}
+	for name, v := range map[string]agentsession.Viewer{"the workspace owner": owner, "the assistant's owner": self} {
+		if got := listed(v, agentsession.Query{}); len(got) != len(rows) {
+			t.Errorf("%s lists %d of %d", name, len(got), len(rows))
+		}
+		if _, _, err := hub.Get(t.Context(), v, personal[0]); err != nil {
+			t.Errorf("%s opens it: %v", name, err)
+		}
+	}
+	upper := "run:" + strings.ToUpper(strings.TrimPrefix(personal[0], "run:"))
+	for _, id := range []string{personal[0], bothGone, upper, personal[0] + " "} {
+		if _, _, err := hub.Get(t.Context(), admin, id); !errors.Is(err, agentsession.ErrNotFound) {
+			t.Errorf("an admin opens %s: %v", id, err)
+		}
+	}
+	if _, _, err := hub.Get(t.Context(), admin, agentGone); err != nil {
+		t.Errorf("an admin opens a run of the company's: %v", err)
+	}
+
+	// The chat that gave an assistant work stays, without the words it used.
+	steps := []models.AgentSessionEvent{}
+	for _, tool := range []string{agents.ToolMyAssistantWork, "lookup_order"} {
+		steps = append(steps, models.AgentSessionEvent{TenantID: f.tenant, SessionID: strings.TrimPrefix(chat, "run:"), At: start, Kind: agentsession.KindTool, Tool: tool, Input: `{"goal":"Lương của Lan"}`})
+	}
+	if err := db.DB.Create(&steps).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Where("tenant_id = ?", f.tenant).Delete(&models.AgentSessionEvent{}) })
+	for role, v := range map[string]agentsession.Viewer{"admin": admin, "owner": owner} {
+		if _, events, err := hub.Get(t.Context(), v, chat); err != nil || len(events) != 2 || (events[0].Input == nil) != (role == "admin") || events[1].Input == nil {
+			t.Errorf("the %s reads the chat's steps: %+v, %v", role, events, err)
+		}
+	}
+
+	now := agentsession.Cursor{At: time.Now()}
+	if bulk, err := hub.DeleteMatching(t.Context(), admin, agentsession.Query{Before: &now}, 100, true); err != nil || bulk.Count != 3 {
+		t.Errorf("an admin would delete %+v, %v", bulk, err)
+	}
+	if deleted, err := hub.Delete(t.Context(), admin, []string{personal[0], upper, chat}); err != nil || !slices.Equal(deleted, []string{chat}) {
+		t.Errorf("an admin deletes %v, %v", deleted, err)
+	}
+	if deleted, err := hub.Delete(t.Context(), owner, []string{personal[0]}); err != nil || len(deleted) != 1 {
+		t.Errorf("the workspace owner deletes %v, %v", deleted, err)
 	}
 }

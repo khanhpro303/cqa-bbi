@@ -727,7 +727,7 @@ describe('AgentTaskDetail', () => {
     routes({ '/tenants/tenant-1/agent-tasks/root': { root_id: 'root', tasks: [task({ status: 'succeeded', restricted: true })], events: [], files: [] } })
     const wrapper = mount(AgentTaskDetail, { props: { tenantId: 'tenant-1', taskId: 'root', canEdit: true }, global, shallow: true })
     await flushPromises()
-    expect(wrapper.find('[data-testid="task-restricted"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="task-restricted"]').text()).toBe('at_restricted')
     expect(wrapper.text()).not.toContain('at_history')
 
     routes()
@@ -736,6 +736,32 @@ describe('AgentTaskDetail', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="task-restricted"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('at_history')
+  })
+})
+
+describe("work of someone's personal assistant", () => {
+  const hidden = task({ title: '', goal: '', status: 'running', restricted: true, assigner: { kind: 'user', id: 'u2', name: 'Tuấn' } })
+
+  it('says whose it is and lets a manager stop it, without its words', async () => {
+    routes({ '/tenants/tenant-1/agent-tasks/root': { root_id: 'root', tasks: [hidden], events: [], files: [] } })
+    const wrapper = mount(AgentTaskDetail, { props: { tenantId: 'tenant-1', taskId: 'root', canEdit: true }, global, shallow: true })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="task-detail-title"]').text()).toBe('at_private_title')
+    expect(wrapper.find('[data-testid="task-restricted"]').text()).toBe('at_restricted_personal')
+    expect(wrapper.find('.atd-request').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="task-cancel"]').exists()).toBe(true)
+    // Once it ended there is nothing left to do: deleting is its owner's.
+    routes({ '/tenants/tenant-1/agent-tasks/root': { root_id: 'root', tasks: [{ ...hidden, status: 'succeeded' }], events: [], files: [] } })
+    await (wrapper.vm as any).load()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="task-delete"]').exists()).toBe(false)
+  })
+
+  it('has a name in the list when only its owner may read it', async () => {
+    routes({ '/tenants/tenant-1/agent-tasks': { tasks: [hidden] } })
+    const wrapper = mount(AgentTasksPanel, { props: { tenantId: 'tenant-1', canEdit: true }, global, shallow: true })
+    await flushPromises()
+    expect(wrapper.find('.atp-item-title').text()).toBe('at_private_title')
   })
 })
 

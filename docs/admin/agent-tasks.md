@@ -10,7 +10,8 @@ việc đang chờ chạy tiếp.
 
 Nhân viên có trợ lý AI riêng thì giao việc ở trang [Trợ lý của tôi](./my-assistants.md).
 Hai trang dùng chung một bộ chạy và một giao diện; ở tab này, mục **Nhân viên** cho
-người quản lý xem và dừng việc của các trợ lý đó. Việc của chính người đang xem không
+người quản lý thấy các trợ lý đó có việc gì, tốn bao nhiêu và dừng được; nội dung chỉ người
+giao và chủ tài khoản đọc được. Việc của chính người đang xem không
 lặp lại ở đây nếu họ đã có trang Trợ lý của tôi.
 
 ## Khác Bộ điều phối thế nào
