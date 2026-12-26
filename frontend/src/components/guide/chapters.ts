@@ -26,6 +26,8 @@ export interface GuideStep {
   target: string
   /** Lights up instead of the whole page, for a target not everyone has. */
   fallback?: string
+  /** Show the real side panel without navigating away from the current page. */
+  chatPanel?: 'chat' | 'abilities'
   /** Opens the right tab of the page. */
   query?: Record<string, string>
   when?: (access: GuideAccess) => boolean
@@ -179,6 +181,15 @@ export const GUIDE_START: GuideStep = { key: 'menu', target: 'menu' }
 /** The in-app chat (components/app-chat). Every member of a company has it. */
 export const GUIDE_ASSISTANT: GuideStep = { key: 'assistant', target: 'assistant' }
 export const GUIDE_END: GuideStep = { key: 'replay', target: 'profile' }
+
+/** A standalone walkthrough. The short introduction in the main tour stays one step. */
+export const CHAT_STEPS: GuideStep[] = [
+  { key: 'chat_open', target: 'assistant' },
+  { key: 'chat_ask', target: 'chat-input', chatPanel: 'chat' },
+  { key: 'chat_page', target: 'chat-page', fallback: 'chat-input', chatPanel: 'chat' },
+  { key: 'chat_actions', target: 'chat-abilities', chatPanel: 'abilities' },
+  { key: 'chat_history', target: 'chat-history', chatPanel: 'chat' },
+]
 
 export interface GuidePlan {
   main: GuideChapter[]

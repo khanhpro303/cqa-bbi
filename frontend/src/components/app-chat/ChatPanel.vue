@@ -1,14 +1,14 @@
 <template>
   <div class="chat-panel" data-testid="chat-panel" @keydown.esc="onEscape">
     <header class="chat-head">
-      <v-btn v-if="chat.view !== 'chat'" ref="back" icon variant="text" size="small" :aria-label="t('apc_back')" :title="t('apc_back')" data-testid="chat-back" @click="chat.view = 'chat'"><v-icon size="20">mdi-arrow-left</v-icon></v-btn>
+      <v-btn v-if="view !== 'chat'" ref="back" icon variant="text" size="small" :aria-label="t('apc_back')" :title="t('apc_back')" data-testid="chat-back" @click="chat.view = 'chat'"><v-icon size="20">mdi-arrow-left</v-icon></v-btn>
       <IdentityAvatar v-else :src="`mascot:${mascot}`" :size="34" />
       <div class="chat-head__title">
         <h2 ref="title" tabindex="-1">{{ heading }}</h2>
-        <small>{{ chat.view === 'chat' && chat.chat?.title ? t('apc_name') : t('apc_with_your_access') }}</small>
+        <small>{{ view === 'chat' && chat.chat?.title ? t('apc_name') : t('apc_with_your_access') }}</small>
       </div>
       <v-btn icon variant="text" size="small" :aria-label="t('apc_new')" :title="t('apc_new')" data-testid="chat-new" @click="startNew"><v-icon size="20">mdi-square-edit-outline</v-icon></v-btn>
-      <v-btn icon variant="text" size="small" :active="chat.view === 'history'" :aria-label="t('apc_history')" :title="t('apc_history')" data-testid="chat-history-open" @click="chat.view = chat.view === 'history' ? 'chat' : 'history'"><v-icon size="20">mdi-history</v-icon></v-btn>
+      <v-btn icon variant="text" size="small" :active="view === 'history'" :aria-label="t('apc_history')" :title="t('apc_history')" data-guide="chat-history" data-testid="chat-history-open" @click="chat.view = chat.view === 'history' ? 'chat' : 'history'"><v-icon size="20">mdi-history</v-icon></v-btn>
       <v-menu location="bottom end">
         <template #activator="{ props: menu }">
           <v-btn v-bind="menu" icon variant="text" size="small" :aria-label="t('apc_menu')" :title="t('apc_menu')" data-testid="chat-menu"><v-icon size="20">mdi-dots-vertical</v-icon></v-btn>
@@ -24,8 +24,8 @@
       <v-btn icon variant="text" size="small" :aria-label="t('apc_close')" :title="t('apc_close')" data-testid="chat-close" @click="emit('close')"><v-icon size="20">{{ full ? 'mdi-close' : 'mdi-chevron-double-right' }}</v-icon></v-btn>
     </header>
 
-    <ChatHistory v-if="chat.view === 'history'" ref="history" @remove="removing = $event" />
-    <ChatAbilities v-else-if="chat.view === 'abilities'" />
+    <ChatHistory v-if="view === 'history'" ref="history" @remove="removing = $event" />
+    <ChatAbilities v-else-if="view === 'abilities'" />
 
     <template v-else>
       <div ref="list" class="chat-list" tabindex="-1" @scroll.passive="onScroll">
@@ -38,7 +38,7 @@
         <div v-else-if="!chat.messages.length" class="chat-welcome">
           <MascotStage :key="`welcome-${chat.plain}`" ref="stage" class="chat-welcome__stage" :name="mascot" :plain="chat.plain" :first="fresh ? ['enter', 'greet'] : []" @click="pet" />
           <h3>{{ person ? t('apc_welcome', { name: person }) : t('apc_welcome_plain') }}</h3>
-          <p>{{ t('apc_welcome_text') }}</p>
+          <p v-if="!tourView">{{ t('apc_welcome_text') }}</p>
           <div v-if="canAsk && ideas.length" class="chat-welcome__ideas" role="group" :aria-label="t('apc_try')">
             <button v-for="key in ideas" :key="key" type="button" class="cqa-glow" data-testid="chat-idea" @pointermove="glow" @click="suggest(key)">{{ t(key) }}</button>
           </div>
@@ -81,7 +81,7 @@
             <v-icon size="15" aria-hidden="true">mdi-pencil-outline</v-icon><span>{{ t('apc_editing') }}</span>
             <button type="button" @click="cancelEdit">{{ t('apc_cancel') }}</button>
           </div>
-          <div v-else-if="page.text && withPage" class="chat-box__chip">
+          <div v-else-if="page.text && withPage" class="chat-box__chip" data-guide="chat-page">
             <v-icon size="15" aria-hidden="true">mdi-file-eye-outline</v-icon><span>{{ t('apc_page', { page: page.title }) }}</span>
             <button type="button" :aria-label="t('apc_page_remove')" :title="t('apc_page_remove')" data-testid="chat-page-remove" @click="withPage = false"><v-icon size="15">mdi-close</v-icon></button>
           </div>
@@ -92,12 +92,13 @@
             :placeholder="t(chat.running ? 'apc_placeholder_queue' : 'apc_placeholder')"
             :aria-label="t('apc_placeholder')"
             enterkeyhint="send"
+            data-guide="chat-input"
             data-testid="chat-input"
             @input="fit"
             @keydown.enter="onEnter"
           />
           <div class="chat-box__bar">
-            <button v-if="page.text && !withPage && !chat.editing" type="button" class="chat-box__add" :title="t('apc_page_add')" @click="withPage = true"><v-icon size="16" aria-hidden="true">mdi-file-plus-outline</v-icon>{{ page.title }}</button>
+            <button v-if="page.text && !withPage && !chat.editing" type="button" class="chat-box__add" data-guide="chat-page" :title="t('apc_page_add')" @click="withPage = true"><v-icon size="16" aria-hidden="true">mdi-file-plus-outline</v-icon>{{ page.title }}</button>
             <small v-if="tooLong" class="chat-box__long" role="alert">{{ t('apc_too_long', { max: limit.toLocaleString(locale) }) }}</small>
             <v-spacer />
             <button v-if="chat.running" type="button" class="chat-box__go is-stop" :aria-label="t('apc_stop')" :title="t('apc_stop')" data-testid="chat-stop" @click="chat.stop()"><v-icon size="18">mdi-stop</v-icon></button>
@@ -151,6 +152,7 @@ const props = defineProps<{
   focusFirst: boolean
   /** It fills a phone. */
   full: boolean
+  tourView?: 'chat' | 'abilities' | null
 }>()
 const emit = defineEmits<{ close: []; go: [path: string] }>()
 
@@ -163,9 +165,10 @@ const history = useTemplateRef('history')
 const title = useTemplateRef('title')
 const back = useTemplateRef<ComponentPublicInstance>('back')
 
+const view = computed(() => props.tourView ?? chat.view)
 const heading = computed(() => {
-  if (chat.view === 'history') return t('apc_history')
-  if (chat.view === 'abilities') return t('apc_abilities')
+  if (view.value === 'history') return t('apc_history')
+  if (view.value === 'abilities') return t('apc_abilities')
   return chat.chat?.title || t('apc_name')
 })
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ J' : 'Ctrl J'

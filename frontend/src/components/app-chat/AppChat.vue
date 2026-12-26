@@ -37,13 +37,16 @@
         @keydown.right.prevent="setWidth(panelWidth - 24)"
       />
       <div class="app-chat__body" :style="phone ? keyboardRoom : undefined">
+        <!-- On phones the resume button needs its own row above the chat controls. -->
+        <div id="app-chat-guide" />
         <ChatPanel
           v-if="shown"
           :mascot="mascot"
           :person="person"
           :page="page"
-          :fresh="fresh"
-          :focus-first="writing"
+          :tour-view="guide.chatPanel"
+          :fresh="fresh && !guide.chatPanel"
+          :focus-first="writing && !guide.chatPanel"
           :full="phone"
           @close="close"
           @go="go"
@@ -107,9 +110,17 @@ const setWidth = (px: number) => chat.setWidth(Math.min(px, widest.value))
 const { resizing, startResize } = usePanelResize(setWidth)
 
 const present = computed(() => !!props.tenantId && !!auth.user?.id && !!auth.tenantPerms.role)
-// The guide shows the pages themselves: the chat makes room for it.
-const shown = computed(() => present.value && chat.isOpen && !artifact.isOpen && !['home', 'tour'].includes(guide.view))
-watch(shown, value => { chat.visible = value; if (value) chat.unread = false }, { immediate: true })
+// The guide normally makes room for the page. Only the chat walkthrough needs the panel.
+const shown = computed(() => present.value && (guide.view === 'tour'
+  ? !!guide.chatPanel
+  : guide.view !== 'home' && chat.isOpen && !artifact.isOpen))
+watch(() => shown.value && !guide.chatPanel, value => {
+  chat.visible = value
+  if (value) chat.unread = false
+}, { immediate: true })
+watch(() => guide.chatPanel, (panel, previous) => {
+  if (panel && !previous && present.value) void chat.loadAbilities()
+})
 
 /** Opened just now by the person; a panel that was left open does not greet again. */
 const fresh = ref(false)
@@ -138,6 +149,8 @@ const page = computed(() => {
 const launcher = useTemplateRef('launcher')
 
 function open() {
+  // The guide already handled the launcher click and opened a temporary panel.
+  if (guide.chatPanel) return
   if (artifact.isOpen) artifact.close()
   fresh.value = !chat.isOpen
   writing.value = !phone.value
@@ -190,14 +203,15 @@ watch([shown, phone], () => { void nextTick(fitFoot) })
 
 // ---------- On a phone the chat is a screen of its own ----------
 watch(() => shown.value && phone.value, over => { main()?.toggleAttribute('inert', over) }, { flush: 'post' })
-watch(() => route.path, () => { if (phone.value && shown.value) chat.close() })
+watch(() => route.path, () => { if (phone.value && chat.visible) chat.close() })
 /** The phone's Back button closes the chat, and the page behind it stays. The history tells of it before any guard runs. */
 let back = false
 const leaveBack = [
   router.options.history.listen((_to, _from, { direction }) => { back = direction !== 'forward' }),
   router.beforeEach(() => {
     if (!back || !phone.value || !shown.value) return
-    chat.close()
+    if (guide.chatPanel) guide.close()
+    else chat.close()
     return false
   }),
   router.afterEach(() => { back = false }),

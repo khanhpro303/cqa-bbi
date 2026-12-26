@@ -127,6 +127,58 @@ describe('the chat beside the page', () => {
     expect(wrapper.findComponent(ChatLauncher).exists()).toBe(false)
   })
 
+  it('shows the real controls without sending, acknowledging replies or changing saved chat preferences', async () => {
+    const wrapper = await app()
+    const guide = useGuideStore(), chat = useAppChatStore()
+    chat.unread = true
+    chat.view = 'history'
+    chat.draft = 'Bản nháp'
+    guide.view = 'tour'
+    guide.chatPanel = 'chat'
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    expect(wrapper.get('[data-guide="chat-input"]').element).toBe(wrapper.get(find('chat-input')).element)
+    expect(wrapper.get('[data-guide="chat-page"]').text()).toContain('CRM')
+    expect(wrapper.get('[data-guide="chat-history"]').element).toBe(wrapper.get(find('chat-history-open')).element)
+    guide.chatPanel = 'abilities'
+    await flushPromises()
+    expect(wrapper.get(find('chat-abilities')).text()).toContain(i18n.global.t('apc_can_read'))
+    expect(wrapper.get(find('chat-abilities')).text()).not.toContain(i18n.global.t('apc_can_write'))
+    const highlight = '[data-guide="chat-abilities"]'
+    expect(wrapper.get(highlight).text()).toContain(i18n.global.t('ag_tool_lookup_order'))
+    chat.abilities!.tools.push({ name: 'draft_order_create', writes: true })
+    await nextTick()
+    expect(wrapper.findAll(highlight)).toHaveLength(1)
+    expect(wrapper.get(highlight).text()).toContain(i18n.global.t('apc_do_draft_order_create'))
+    expect(chat.visible).toBe(false)
+    guide.close()
+    await nextTick()
+    expect(chat.unread).toBe(true)
+    expect(chat.isOpen).toBe(false)
+    expect(chat.view).toBe('history')
+    expect(chat.draft).toBe('Bản nháp')
+    expect(localStorage.getItem('cqa_app_chat:u1:t1')).toBeNull()
+    expect(mocks.api.get).toHaveBeenCalledTimes(1)
+    expect(mocks.api.post).not.toHaveBeenCalled()
+  })
+
+  it('dismisses the temporary panel on phone Back without trapping navigation', async () => {
+    display.width.value = 390
+    display.mdAndUp.value = false
+    await app()
+    const guide = useGuideStore()
+    guide.view = 'tour'
+    guide.chatPanel = 'abilities'
+    await nextTick()
+    mocks.pop('/a', '/b', { direction: 'back' })
+    expect(mocks.guard()).toBe(false)
+    await nextTick()
+    expect(guide.view).toBe('closed')
+    expect(guide.chatPanel).toBeNull()
+    expect(mocks.guard()).toBeUndefined()
+    expect(localStorage.getItem('cqa_app_chat:u1:t1')).toBeNull()
+  })
+
   it('pushes the page on a wide screen, lies over it on a narrow one, and fills a phone', async () => {
     const wrapper = await app()
     useAppChatStore().open()
