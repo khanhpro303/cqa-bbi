@@ -38,8 +38,13 @@ func RegisterPersonalAssistantRoutes(tenant *gin.RouterGroup, cfg *config.Config
 	group.POST("", write, a.save)
 	group.PUT("/:assistantId", write, a.save)
 	group.DELETE("/:assistantId", write, a.remove)
+	group.GET("/chats", a.chats)
 	group.GET("/chats/:chatId", a.chat)
 	group.POST("/chats/:chatId/confirm", write, a.confirmChat)
+	group.GET("/schedules", a.schedules)
+	group.POST("/schedules", write, a.saveSchedule)
+	group.PUT("/schedules/:scheduleId", write, a.saveSchedule)
+	group.DELETE("/schedules/:scheduleId", write, a.removeSchedule)
 }
 
 // personalAssistant is what a person sets on their assistant. The rest of an
@@ -165,6 +170,8 @@ type assistantLimits struct {
 	OpenTasks    int     `json:"open_tasks"`
 	BudgetUSD    float64 `json:"budget_usd"`
 	MaxBudgetUSD float64 `json:"max_budget_usd"`
+	// Schedules a person may keep; 0 = the company has them off.
+	Schedules int `json:"schedules"`
 }
 
 func (a personalAssistantsAPI) options(c *gin.Context) {
@@ -186,12 +193,17 @@ func (a personalAssistantsAPI) choices(ctx context.Context, person workspacePers
 	if err != nil {
 		return assistantChoices{}, err
 	}
+	schedules := limits.PersonalSchedules
+	if limits.PersonalSchedulesOff {
+		schedules = 0
+	}
 	out := assistantChoices{
 		Tools:     agents.PersonalTools(person.may),
 		Providers: []assistantProvider{},
 		Enabled:   enabled,
 		Limits: assistantLimits{Agents: limits.PersonalAgents, OpenTasks: limits.PersonalOpen,
-			BudgetUSD: limits.TreeBudget(agents.Agent{OwnerUserID: person.userID}, 0), MaxBudgetUSD: limits.PersonalBudgetUSD},
+			BudgetUSD: limits.TreeBudget(agents.Agent{OwnerUserID: person.userID}, 0), MaxBudgetUSD: limits.PersonalBudgetUSD,
+			Schedules: schedules},
 	}
 	// The company's own choice of AI comes first, with its model.
 	company, err := engine.TenantDefaultAIModel(person.tenantID)

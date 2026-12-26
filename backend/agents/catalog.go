@@ -145,6 +145,7 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolMyAssistants, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Hidden: true},
 	{Name: ToolSaveMyAssistant, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
 	{Name: ToolMyAssistantWork, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
+	{Name: ToolSaveMyAssistantSchedule, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
 	// The app's modules, read for a staff member with an app account: comes
 	// with their turn (Selection.ApplyTo), never ticked.
 	{Name: ToolAppRead, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Hidden: true},
@@ -206,9 +207,10 @@ const (
 	ToolRecallMemory = "recall_memory"
 	ToolForgetMemory = "forget_memory"
 	// The sender's personal assistants.
-	ToolMyAssistants    = "my_assistants"
-	ToolSaveMyAssistant = "save_my_assistant"
-	ToolMyAssistantWork = "my_assistant_work"
+	ToolMyAssistants            = "my_assistants"
+	ToolSaveMyAssistant         = "save_my_assistant"
+	ToolMyAssistantWork         = "my_assistant_work"
+	ToolSaveMyAssistantSchedule = "save_my_assistant_schedule"
 	// The app's modules: one tool, the module is an argument.
 	ToolAppRead = "app_read"
 )
@@ -224,7 +226,7 @@ var InternalNoticeTools = []string{ToolInternalNoticeDraft, ToolInternalNoticeSe
 func IsMemoryTool(name string) bool { return slices.Contains(MemoryTools, name) }
 
 // AssistantTools run the sender's personal assistants from chat.
-var AssistantTools = []string{ToolMyAssistants, ToolSaveMyAssistant, ToolMyAssistantWork}
+var AssistantTools = []string{ToolMyAssistants, ToolSaveMyAssistant, ToolMyAssistantWork, ToolSaveMyAssistantSchedule}
 
 // IsAssistantTool reports whether name is one of them.
 func IsAssistantTool(name string) bool { return slices.Contains(AssistantTools, name) }

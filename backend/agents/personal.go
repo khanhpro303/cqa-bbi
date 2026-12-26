@@ -268,7 +268,8 @@ func DeletePersonalAgent(ctx context.Context, tenantID, userID, id string) error
 }
 
 // DeletePersonalAgentsOf removes every assistant of a person who leaves the
-// tenant, and the chats they ran them from, in the caller's transaction.
+// tenant, their schedules, and the chats they ran them from, in the caller's
+// transaction.
 func DeletePersonalAgentsOf(tx *gorm.DB, tenantID, userID string) error {
 	if userID == "" {
 		return nil
@@ -277,8 +278,10 @@ func DeletePersonalAgentsOf(tx *gorm.DB, tenantID, userID string) error {
 	if err := tx.Where("tenant_id = ? AND agent_id IN (?)", tenantID, own).Delete(&models.AIAgentRevision{}).Error; err != nil {
 		return err
 	}
-	if err := tx.Where("tenant_id = ? AND user_id = ?", tenantID, userID).Delete(&models.AssistantChat{}).Error; err != nil {
-		return err
+	for _, model := range []any{&models.AssistantSchedule{}, &models.AssistantChat{}} {
+		if err := tx.Where("tenant_id = ? AND user_id = ?", tenantID, userID).Delete(model).Error; err != nil {
+			return err
+		}
 	}
 	return tx.Where("tenant_id = ? AND owner_user_id = ?", tenantID, userID).Delete(&models.AIAgent{}).Error
 }

@@ -32,5 +32,6 @@ func startAgentTasks(ctx context.Context, cfg *config.Config) (*workers.AgentTas
 	}
 	go workers.RunAgentTaskNotices(ctx, cfg, store)
 	handlers.SetAgentTasks(box, queue.Wake)
+	go handlers.RunAssistantSchedules(ctx)
 	return queue, nil
 }

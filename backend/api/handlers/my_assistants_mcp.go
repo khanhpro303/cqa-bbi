@@ -7,6 +7,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
@@ -38,7 +39,7 @@ func assistantMCPTools() []erpMCPTool {
 	return []erpMCPTool{
 		{
 			Name: agents.ToolMyAssistants,
-			Description: "Xem đội trợ lý AI riêng của người đang chat và việc của đội. Không truyền gì: danh sách trợ lý, việc đang làm và vừa xong. " +
+			Description: "Xem đội trợ lý AI riêng của người đang chat và việc của đội. Không truyền gì: danh sách trợ lý, việc đang làm và vừa xong, các lịch đã đặt. " +
 				"assistant: chi tiết một trợ lý, gồm lời hướng dẫn đang dùng; previous là bản trước lần sửa cuối. task_id: tiến độ, câu đang hỏi và kết quả của một việc. " +
 				"options=true: thêm các công cụ, nhà cung cấp AI và hạn mức để tạo hoặc sửa trợ lý.",
 			InputSchema: gin.H{
@@ -94,6 +95,31 @@ func assistantMCPTools() []erpMCPTool {
 				"required": []string{"action"}, "additionalProperties": false,
 			},
 		},
+		{
+			Name: agents.ToolSaveMyAssistantSchedule,
+			Description: "Đặt lịch để trợ lý riêng của người đang chat tự làm một việc vào giờ định sẵn (một lần, hằng ngày, hằng tuần, hằng tháng), hoặc sửa, bật, tắt một lịch họ đã có (truyền schedule_id trong my_assistants). " +
+				"Khi sửa chỉ truyền phần cần đổi. Tới giờ thì lịch giao việc cho trợ lý và bot báo kết quả vào đoạn chat này. Nhiều việc cho một trợ lý vào cùng giờ thì gộp vào một lịch. Không dùng để nhắc người dùng hay nhắc nhân viên làm gì; việc cần làm ngay thì dùng my_assistant_work.",
+			InputSchema: gin.H{
+				"type": "object",
+				"properties": gin.H{
+					"schedule_id": text("Mã lịch cần sửa. Không truyền khi đặt lịch mới."),
+					"assistant":   text("Tên trợ lý làm việc này. Bắt buộc khi đặt mới."),
+					"title":       text("Tên việc ngắn."),
+					"goal":        text("Việc cần làm mỗi lần, đủ dữ kiện để làm mà không đọc đoạn chat này. Bắt buộc khi đặt mới."),
+					"expected":    text("Kết quả cần trả về (nội dung, dạng bảng hay file)."),
+					"repeat": gin.H{"type": "string", "enum": []string{agenttask.RepeatOnce, agenttask.RepeatDaily, agenttask.RepeatWeekly, agenttask.RepeatMonthly},
+						"description": "Một lần, hằng ngày, hằng tuần hay hằng tháng. Bắt buộc khi đặt mới."},
+					"date":        text("once: ngày chạy, YYYY-MM-DD. Chưa chắc hôm nay là ngày nào hay mấy giờ thì xem now trong my_assistants."),
+					"weekdays":    gin.H{"type": "array", "items": gin.H{"type": "integer", "minimum": 0, "maximum": 6}, "description": "weekly: các thứ, 1 = thứ Hai, 2 = thứ Ba, ... 6 = thứ Bảy, 0 = Chủ nhật."},
+					"month_day":   gin.H{"type": "integer", "minimum": 0, "maximum": 28, "description": "monthly: ngày 1 đến 28, hoặc 0 là ngày cuối tháng."},
+					"time":        text("Giờ chạy HH:MM, theo giờ của công ty. Bắt buộc khi đặt mới."),
+					"budget_usd":  gin.H{"type": "number", "description": "Trần chi phí AI cho mỗi lần chạy, USD. 0 là theo trợ lý."},
+					"on":          gin.H{"type": "boolean", "description": "false: tắt lịch, true: bật lại."},
+					"report_here": gin.H{"type": "boolean", "description": "true: bot báo kết quả vào đoạn chat này (mặc định khi đặt mới). false: không báo ở đây, họ xem trên trang."},
+				},
+				"additionalProperties": false,
+			},
+		},
 	}
 }
 
@@ -144,9 +170,7 @@ func chatPerson(ctx context.Context, p *engine.GroupPermissionContext) (workspac
 	if err != nil {
 		return person, "", err
 	}
-	var user models.User
-	err = db.DB.WithContext(ctx).Select("email").Where("id = ?", person.userID).Limit(1).Find(&user).Error
-	person.email = user.Email
+	person.email, err = userEmail(ctx, person.userID)
 	return person, chatID, err
 }
 
@@ -168,8 +192,12 @@ func handleAssistantTool(ctx context.Context, tenantID, agentType string, p *eng
 			body, err = chat.show(ctx, args)
 		case agents.ToolSaveMyAssistant:
 			body, err = chat.save(ctx, args)
-		default:
+		case agents.ToolMyAssistantWork:
 			body, err = chat.work(ctx, args)
+		case agents.ToolSaveMyAssistantSchedule:
+			body, err = chat.schedule(ctx, args)
+		default:
+			err = errAssistantArguments
 		}
 	}
 	if err != nil {
@@ -219,6 +247,12 @@ func assistantToolError(tenantID string, err error) gin.H {
 		return gin.H{"error": "not_found", "message": "Không tìm thấy trợ lý hoặc việc này của người đang chat."}
 	case errors.Is(err, agenttask.ErrTooManyOpen):
 		return gin.H{"error": "too_many_open_tasks", "message": err.Error()}
+	case errors.Is(err, agenttask.ErrTooManySchedules):
+		return gin.H{"error": "too_many_schedules", "message": err.Error()}
+	case errors.Is(err, agenttask.ErrScheduleChanged):
+		return gin.H{"error": "schedule_changed", "message": err.Error()}
+	case errors.Is(err, errSchedulesOff):
+		return gin.H{"error": "schedules_off", "message": err.Error()}
 	case errors.Is(err, errAlreadyAnswered):
 		return gin.H{"error": "already_answered", "message": "Tin nhắn này đã trả lời việc đó rồi. Việc đang hỏi câu mới thì đưa câu đó cho người dùng và chờ họ nhắn."}
 	case errors.Is(err, agenttask.ErrEnded), errors.Is(err, agenttask.ErrNotWaiting), errors.Is(err, agenttask.ErrNotRunning):
@@ -358,6 +392,18 @@ func (a assistantChat) show(ctx context.Context, args map[string]json.RawMessage
 			return nil, err
 		}
 		out["assistants"], out["tasks"], out["page"] = mates, tasks, a.page("")
+		schedules, err := schedulesOf(ctx, a.person)
+		if err != nil {
+			return nil, err
+		}
+		out["now"] = a.clock(time.Now())
+		if len(schedules) > 0 {
+			lines := make([]gin.H, len(schedules))
+			for i, sch := range schedules {
+				lines[i] = a.scheduleLine(team, sch)
+			}
+			out["schedules"] = lines
+		}
 	}
 	if in.Options {
 		cfg, err := config.Load()

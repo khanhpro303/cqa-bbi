@@ -410,6 +410,9 @@ func deleteAgent(ctx context.Context, tenantID, ownerUserID, id string) error {
 		if res.RowsAffected == 0 {
 			return ErrNotFound
 		}
+		if err := tx.Where("agent_id = ?", id).Delete(&models.AssistantSchedule{}).Error; err != nil {
+			return err
+		}
 		return tx.Where("agent_id = ?", id).Delete(&models.AIAgentRevision{}).Error
 	})
 }

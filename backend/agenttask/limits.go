@@ -42,6 +42,10 @@ type Limits struct {
 	// PersonalNoticesOff keeps bots from writing first to the people who give
 	// their assistants work by chat (notices.go).
 	PersonalNoticesOff bool `json:"personal_notices_off,omitempty"`
+	// PersonalSchedules: schedules one person may keep for their assistants
+	// (schedules.go); PersonalSchedulesOff stops them all.
+	PersonalSchedules    int  `json:"personal_schedules"`
+	PersonalSchedulesOff bool `json:"personal_schedules_off,omitempty"`
 	// EmailRouteID is the email notification route approved emails go
 	// through; empty: the first email route that can send.
 	EmailRouteID string `json:"email_route_id,omitempty"`
@@ -50,12 +54,12 @@ type Limits struct {
 // DefaultLimits are safe for a small team.
 func DefaultLimits() Limits {
 	return Limits{MaxDepth: 3, MaxChildren: 5, MaxTree: 20, MaxRuns: 12, RunToolCalls: 20, HumanWaitHours: 24, BudgetUSD: 2,
-		PersonalAgents: 3, PersonalOpen: 2, PersonalBudgetUSD: 5}
+		PersonalAgents: 3, PersonalOpen: 2, PersonalBudgetUSD: 5, PersonalSchedules: 3}
 }
 
 // Upper bounds of what a tenant may set.
 var maxLimits = Limits{MaxDepth: 5, MaxChildren: 20, MaxTree: 100, MaxRuns: 50, RunToolCalls: 60, HumanWaitHours: 24 * 14, BudgetUSD: agents.MaxTaskBudgetUSD,
-	PersonalAgents: 20, PersonalOpen: 20, PersonalBudgetUSD: agents.MaxTaskBudgetUSD}
+	PersonalAgents: 20, PersonalOpen: 20, PersonalBudgetUSD: agents.MaxTaskBudgetUSD, PersonalSchedules: 20}
 
 // ErrInvalidLimits rejects limits out of bounds.
 var ErrInvalidLimits = errors.New("invalid agent task limits")
@@ -64,7 +68,7 @@ var ErrInvalidLimits = errors.New("invalid agent task limits")
 func (l Limits) Validate() error {
 	ints := [][2]int{{l.MaxDepth, maxLimits.MaxDepth}, {l.MaxChildren, maxLimits.MaxChildren}, {l.MaxTree, maxLimits.MaxTree},
 		{l.MaxRuns, maxLimits.MaxRuns}, {l.RunToolCalls, maxLimits.RunToolCalls}, {l.HumanWaitHours, maxLimits.HumanWaitHours},
-		{l.PersonalAgents, maxLimits.PersonalAgents}, {l.PersonalOpen, maxLimits.PersonalOpen}}
+		{l.PersonalAgents, maxLimits.PersonalAgents}, {l.PersonalOpen, maxLimits.PersonalOpen}, {l.PersonalSchedules, maxLimits.PersonalSchedules}}
 	for _, v := range ints {
 		if v[0] < 0 || v[0] > v[1] {
 			return ErrInvalidLimits
@@ -96,6 +100,7 @@ func (l Limits) Normalize() Limits {
 	}
 	l.PersonalAgents = pick(l.PersonalAgents, d.PersonalAgents)
 	l.PersonalOpen = pick(l.PersonalOpen, d.PersonalOpen)
+	l.PersonalSchedules = pick(l.PersonalSchedules, d.PersonalSchedules)
 	if l.PersonalBudgetUSD <= 0 {
 		l.PersonalBudgetUSD = d.PersonalBudgetUSD
 	}

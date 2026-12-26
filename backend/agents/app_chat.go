@@ -161,9 +161,10 @@ var appChatRules = map[string]AppChatRule{
 	// Each module asks for the permissions of its own page.
 	ToolAppRead: appRead(),
 
-	ToolMyAssistants:    appRead("personal_assistants:w"),
-	ToolSaveMyAssistant: appConfirm("personal_assistants:w"),
-	ToolMyAssistantWork: appConfirm("personal_assistants:w"),
+	ToolMyAssistants:            appRead("personal_assistants:w"),
+	ToolSaveMyAssistant:         appConfirm("personal_assistants:w"),
+	ToolMyAssistantWork:         appConfirm("personal_assistants:w"),
+	ToolSaveMyAssistantSchedule: appNo("Đặt lịch ở trang Trợ lý của tôi, hoặc nhắn bot trên Zalo."),
 }
 
 // AppChatRuleFor returns the decision on name; a tool nothing decides is not

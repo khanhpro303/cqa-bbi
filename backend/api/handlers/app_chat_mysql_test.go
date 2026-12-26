@@ -219,8 +219,8 @@ func TestAppChatTellsWhatATurnGetsMySQL(t *testing.T) {
 		return appChatSays("Chào"), nil
 	})
 	var got []string
-	if system := f.seen[0].System; !strings.Contains(system, "TRỢ LÝ RIÊNG CỦA NGƯỜI ĐANG CHAT") || strings.Contains(system, "file_vua_gui") {
-		t.Error("the member is told to send files here, or nothing of their assistants")
+	if system := f.seen[0].System; !strings.Contains(system, "TRỢ LÝ RIÊNG CỦA NGƯỜI ĐANG CHAT") || strings.Contains(system, "file_vua_gui") || strings.Contains(system, "save_my_assistant_schedule") {
+		t.Error("the member is told to send files or set schedules here, or nothing of their assistants")
 	}
 	for _, spec := range f.seen[0].Tools {
 		var schema struct{ Properties map[string]any } // as the model reads it
