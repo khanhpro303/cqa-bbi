@@ -3,6 +3,7 @@ import { hasTenantPermission, useAuthStore, type TenantPermissions } from '../st
 import api from '../api'
 import { rememberReturnTarget } from '../utils/internal-work-return'
 import { sepayOAuthCallbackKeys } from '../utils/sepay-oauth'
+import { forgetJobPaths, hasJobPath, isJobID, jobIDForPath, rememberJobPaths, withJobPaths } from './job-paths'
 import { forgetTenantPaths, rememberTenantPaths, tenantIDForPath, withTenantPaths } from './tenant-paths'
 
 // Permission denied message (set by guard, consumed by layout)
@@ -27,8 +28,20 @@ async function findTenantID(segment: string): Promise<string | undefined> {
   return tenantIDForPath(segment)
 }
 
+// The job ID behind a readable address such as cskh-fanpage-979e984c, or
+// undefined when it names no job of the company.
+async function findJobID(tenantId: string, segment: string): Promise<string | undefined> {
+  const known = isJobID(segment) ? hasJobPath(segment) && segment : jobIDForPath(tenantId, segment)
+  if (known) return known
+  try {
+    const { data } = await api.get(isJobID(segment) ? `/tenants/${tenantId}/jobs/${segment}` : `/tenants/${tenantId}/jobs`)
+    rememberJobPaths([data].flat())
+  } catch { /* an ID opens without its name */ }
+  return isJobID(segment) ? segment : jobIDForPath(tenantId, segment)
+}
+
 const router = createRouter({
-  history: withTenantPaths(createWebHistory()),
+  history: withJobPaths(withTenantPaths(createWebHistory())),
   routes: [
     {
       path: '/setup',
@@ -310,6 +323,15 @@ router.beforeEach(async (to) => {
         return { path: `/${tid}` }
       }
     }
+    if (to.params.jobId) {
+      const segment = String(to.params.jobId)
+      const jobId = await findJobID(tid, segment)
+      // The address stays, so a reload can open it once the server answers again.
+      if (!jobId) return { name: 'not-found', params: { pathMatch: to.path.slice(1).split('/') }, query: to.query, hash: to.hash }
+      if (jobId !== segment) {
+        return { name: to.name!, params: { ...to.params, jobId }, query: to.query, hash: to.hash, replace: true }
+      }
+    }
     if (needsPerms) pendingTenantPerms.set(to, permissions)
   }
 })
@@ -334,6 +356,7 @@ router.onError((error) => {
 export function clearTenantCache() {
   validTenantIds.clear()
   forgetTenantPaths()
+  forgetJobPaths()
   loadedPermsTenantId = ''
 }
 

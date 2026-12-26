@@ -105,20 +105,6 @@ export function silentAudiences(members: MemberState[]): Array<'customer' | 'sta
   return out
 }
 
-// slugify turns a Vietnamese name into an agent key: lower-case ASCII
-// letters, digits and dashes, at most 63 characters.
-export function slugify(name: string): string {
-  return name
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[đĐ]/g, 'd')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 63)
-    .replace(/-+$/g, '')
-}
-
 // normalizeTag mirrors knowledge.NormalizeTag: NFC, lower case, single
 // spaces, so a typed tag matches the stored document tags.
 export function normalizeTag(tag: string): string {
