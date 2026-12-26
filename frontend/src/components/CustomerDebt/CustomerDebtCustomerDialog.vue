@@ -1,35 +1,39 @@
 <template>
-  <v-dialog :model-value="true" :persistent="busy === 'send'" max-width="920" :aria-label="$t('debt_open_customer')" @update:model-value="close">
-    <v-card>
-      <v-card-title class="text-wrap">{{ customer.name || customer.code }}</v-card-title>
-      <v-card-subtitle>{{ customer.code }}</v-card-subtitle>
+  <v-dialog :model-value="true" :persistent="busy === 'send'" max-width="860" scrollable :aria-label="$t('debt_open_customer')" @update:model-value="close">
+    <v-card class="cqa-dialog">
+      <v-card-title>
+        <v-icon>mdi-account-cash-outline</v-icon>
+        <div class="debt-dialog-name">
+          <div>{{ customer.name || customer.code }}</div>
+          <div v-if="customer.name" class="text-body-2 text-medium-emphasis">{{ customer.code }}</div>
+        </div>
+        <v-btn variant="outlined" size="small" prepend-icon="mdi-file-excel-outline" :loading="busy === 'export'" :disabled="!!busy" @click="download">
+          {{ $t('debt_download_excel') }}
+        </v-btn>
+      </v-card-title>
       <v-card-text class="debt-dialog-content">
-        <dl class="debt-dialog-summary mb-4">
-          <div>
-            <dt class="text-body-2 text-medium-emphasis">{{ $t('debt_total') }}</dt>
-            <dd class="font-weight-bold">{{ amount(totals.total_outstanding) }}</dd>
-          </div>
-          <div>
-            <dt class="text-body-2 text-medium-emphasis">{{ $t('debt_due') }}</dt>
-            <dd class="font-weight-bold">{{ amount(totals.due_amount) }}</dd>
-          </div>
-          <div>
-            <dt class="text-body-2 text-medium-emphasis">{{ $t('debt_overdue') }}</dt>
-            <dd class="font-weight-bold" :class="{ 'text-error': totals.overdue_amount > 0 }">{{ amount(totals.overdue_amount) }}</dd>
-          </div>
-          <div>
-            <dt class="text-body-2 text-medium-emphasis">{{ $t('debt_soon', { days: soonDays || 7 }) }}</dt>
-            <dd class="font-weight-bold">{{ amount(totals.due_soon_amount) }}</dd>
+        <dl class="debt-dialog-summary">
+          <div v-for="figure in figures" :key="figure.label">
+            <dt>{{ figure.label }}</dt>
+            <dd :class="{ 'debt-late': figure.late }">{{ amount(figure.value) }}</dd>
           </div>
         </dl>
+        <CustomerDebtBar v-if="totals.total_outstanding > 0" :totals="totals" :currency="details?.currency || currency" :soon-days="soonDays || 7" class="mt-3" />
 
-        <div class="d-flex flex-wrap ga-2 mb-4">
-          <v-btn variant="outlined" prepend-icon="mdi-file-excel-outline" :loading="busy === 'export'" :disabled="!!busy" @click="download">
-            {{ $t('debt_download_excel') }}
-          </v-btn>
+        <v-alert v-if="error" type="error" variant="tonal" class="mt-4">{{ error }}</v-alert>
+        <v-alert v-if="sentTo" type="success" variant="tonal" class="mt-4">{{ $t('debt_sent_to', { recipient: sentTo }) }}</v-alert>
+
+        <div class="debt-dialog-head mt-5 mb-2">
+          <div>
+            <h2 class="text-subtitle-1 font-weight-bold">{{ $t('debt_live_details') }}</h2>
+            <p v-if="details" class="text-caption text-medium-emphasis mb-0">
+              {{ $t('debt_live_scope', { start: date(details.from_date), end: date(details.as_of) }) }}
+            </p>
+          </div>
           <v-btn
             v-if="detailsError || reminderError || (canSend && details?.recipients?.length && !details.preview_token && !sentTo)"
             variant="text"
+            size="small"
             prepend-icon="mdi-refresh"
             :disabled="!!busy"
             @click="loadDetails"
@@ -37,43 +41,41 @@
             {{ $t('debt_reload_details') }}
           </v-btn>
         </div>
-
-        <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
-        <v-alert v-if="sentTo" type="success" variant="tonal" class="mb-4">{{ $t('debt_sent_to', { recipient: sentTo }) }}</v-alert>
-
-        <h2 class="text-subtitle-1 font-weight-bold mb-1">{{ $t('debt_live_details') }}</h2>
         <template v-if="busy === 'load'">
-          <v-progress-linear indeterminate class="mt-2 mb-2" :aria-label="$t('debt_loading_details')" />
+          <v-progress-linear indeterminate color="primary" class="mt-2 mb-2" :aria-label="$t('debt_loading_details')" />
           <p role="status" class="text-body-2 text-medium-emphasis">{{ $t('debt_loading_details') }}</p>
         </template>
         <v-alert v-else-if="detailsError" type="error" variant="tonal">{{ detailsError }}</v-alert>
         <template v-else-if="details">
-          <p class="text-caption text-medium-emphasis mb-3">
-            {{ $t('debt_live_scope', { start: date(details.from_date), end: date(details.as_of) }) }}
-          </p>
           <v-data-table
             :headers="documentHeaders"
             :items="details.customer.documents ?? []"
-            :items-per-page="5"
+            :items-per-page="documentsPerPage"
+            :hide-default-footer="(details.customer.documents?.length ?? 0) <= documentsPerPage"
             :no-data-text="$t('debt_no_documents')"
-            density="compact"
-            class="mb-4"
+            density="comfortable"
+            class="cqa-panel cqa-keep-table debt-documents"
           >
-            <template #[`item.document_number`]="{ item }">{{ item.document_number || item.invoice_number || '—' }}</template>
-            <template #[`item.order_number`]="{ item }">{{ item.order_number || '—' }}</template>
-            <template #[`item.due_date`]="{ item }">{{ item.due_date ? date(item.due_date) : '—' }}</template>
+            <template #[`item.document_number`]="{ item }">
+              <div class="font-weight-medium">{{ item.document_number || item.invoice_number || '—' }}</div>
+              <div v-if="item.order_number" class="text-caption text-medium-emphasis">{{ $t('debt_document_order', { number: item.order_number }) }}</div>
+            </template>
+            <template #[`item.due_date`]="{ item }">
+              <div class="debt-document-due">
+                <span v-if="item.due_date">{{ date(item.due_date) }}</span>
+                <span class="cqa-pill" :class="statusTone[item.status] ?? 'is-quiet'">{{ statusText(item) }}</span>
+              </div>
+            </template>
             <template #[`item.balance`]="{ item }"><span class="debt-document-amount">{{ amount(item.balance) }}</span></template>
-            <template #[`item.status`]="{ item }">{{ $t(`debt_document_${item.status}`, item.status) }}</template>
           </v-data-table>
 
           <template v-if="canSend">
-            <v-divider class="mb-4" />
-            <h2 class="text-subtitle-1 font-weight-bold mb-2">{{ $t('debt_preview') }}</h2>
+            <h2 class="text-subtitle-1 font-weight-bold debt-preview-title">{{ $t('debt_preview') }}</h2>
             <v-alert v-if="reminderError" type="warning" variant="tonal">{{ reminderError }}</v-alert>
             <template v-else-if="details.message">
-              <p class="debt-reminder-message pa-3 mb-2">{{ details.message }}</p>
+              <p class="debt-reminder-message mb-2">{{ details.message }}</p>
               <p v-if="details.filename" class="text-body-2 mb-4"><v-icon start size="small">mdi-paperclip</v-icon>{{ details.filename }}</p>
-              <v-alert v-if="!details.recipients?.length" type="warning" variant="tonal" class="mb-4">{{ $t('debt_no_recipient') }}</v-alert>
+              <v-alert v-if="!details.recipients?.length" type="warning" variant="tonal">{{ $t('debt_no_recipient') }}</v-alert>
               <v-select
                 v-else-if="details.preview_token"
                 v-model="recipientId"
@@ -90,7 +92,7 @@
           </template>
         </template>
       </v-card-text>
-      <v-card-actions class="flex-wrap ga-2">
+      <v-card-actions>
         <v-spacer />
         <v-btn variant="text" :disabled="busy === 'send'" @click="close(false)">{{ $t('debt_close') }}</v-btn>
         <v-btn
@@ -114,7 +116,9 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
-import { customerDebtAmount, customerDebtDate, type CustomerDebtCustomer } from '../../utils/customer-debt'
+import { customerDebtAmount, customerDebtDate, customerDebtDaysBetween, type CustomerDebtCustomer } from '../../utils/customer-debt'
+import CustomerDebtBar from './CustomerDebtBar.vue'
+import './debt.css'
 
 interface DebtDocument {
   document_number: string
@@ -151,13 +155,27 @@ const totals = computed(() => details.value?.customer.totals || props.customer.t
 const recipient = computed(() => details.value?.recipients?.find(item => item.id === recipientId.value))
 const amount = (value: number) => customerDebtAmount(value, details.value?.currency || props.currency, locale.value)
 const date = (value: string) => value ? customerDebtDate(value, locale.value) : '—'
+const figures = computed(() => [
+  { label: t('debt_total'), value: totals.value.total_outstanding },
+  { label: t('debt_due'), value: totals.value.due_amount },
+  { label: t('debt_overdue'), value: totals.value.overdue_amount, late: totals.value.overdue_amount > 0 },
+  { label: t('debt_soon', { days: props.soonDays || 7 }), value: totals.value.due_soon_amount },
+])
+const documentsPerPage = 10
 const documentHeaders = computed(() => [
-  { title: t('debt_document_number'), key: 'document_number' },
-  { title: t('debt_order_number'), key: 'order_number' },
+  { title: t('debt_document'), key: 'document_number' },
   { title: t('debt_due_date'), key: 'due_date' },
-  { title: t('debt_total'), key: 'balance', align: 'end' },
-  { title: t('status'), key: 'status' },
+  { title: t('debt_document_balance'), key: 'balance', align: 'end' },
 ] as const)
+const statusTone: Record<string, string> = { overdue: 'is-error', due_today: 'is-warning' }
+
+function statusText(document: DebtDocument) {
+  const asOf = details.value?.as_of
+  if (document.status === 'overdue' && document.due_date && asOf) {
+    return t('debt_document_overdue_days', { days: customerDebtDaysBetween(document.due_date, asOf) })
+  }
+  return t(`debt_document_${document.status}`, document.status)
+}
 
 function close(open: boolean) {
   if (!open && busy.value !== 'send') emit('close')
@@ -251,69 +269,25 @@ onUnmounted(() => request.abort())
 </script>
 
 <style scoped>
-.debt-dialog-content {
-  container-type: inline-size;
-}
-
-.debt-dialog-summary {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.75rem;
-}
-
-@container (min-width: 17rem) {
-  .debt-dialog-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@container (min-width: 41rem) {
-  .debt-dialog-summary {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-.debt-dialog-summary > div {
-  display: grid;
-  grid-row: span 2;
-  grid-template-rows: subgrid;
-  row-gap: 0.25rem;
-  padding: 0.75rem;
-  border-radius: 0.625rem;
-  background: rgba(var(--v-theme-on-surface), 0.05);
-}
-
-.debt-dialog-summary dd {
-  margin: 0;
-}
-
-.debt-dialog-summary dd,
-.debt-document-amount {
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.debt-dialog-summary dd {
-  min-block-size: 1.5em;
-  overflow-x: auto;
-}
-
-.debt-send-button {
-  max-inline-size: 100%;
-  block-size: auto;
-  min-block-size: 2.25rem;
-  padding-block: 0.375rem;
-}
-
-.debt-send-button :deep(.v-btn__content) {
-  min-inline-size: 0;
-  white-space: normal;
-}
-
-.debt-reminder-message {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: rgba(var(--v-theme-on-surface), 0.05);
-  border-radius: 4px;
+.debt-dialog-name { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.debt-dialog-content { container-type: inline-size; }
+.debt-dialog-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.debt-dialog-summary dt { color: var(--cqa-muted); font-size: 0.8125rem; line-height: 1.35; }
+.debt-dialog-summary dd { margin: 2px 0 0; font-size: 1.0625rem; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.debt-dialog-head :is(h2, p), .debt-reminder-message { margin-block-start: 0; }
+.debt-preview-title { margin-block: 20px 8px; }
+.debt-dialog-head h2 { margin-block-end: 0; }
+.debt-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.debt-documents { font-variant-numeric: tabular-nums; }
+.debt-documents :deep(td) { padding-block: 8px !important; }
+.debt-document-due { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.debt-document-due .cqa-pill { white-space: nowrap; }
+.debt-document-amount { font-weight: 600; white-space: nowrap; }
+.debt-reminder-message { padding: 12px 14px; border-radius: 12px; background: var(--cqa-tint); white-space: pre-wrap; overflow-wrap: anywhere; }
+.debt-send-button { max-width: 100%; height: auto; min-height: 36px; padding-block: 6px; }
+.debt-send-button :deep(.v-btn__content) { min-width: 0; white-space: normal; }
+@container (max-width: 640px) {
+  .debt-dialog-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .debt-documents :deep(:is(th, td)) { padding-inline: 10px !important; }
 }
 </style>

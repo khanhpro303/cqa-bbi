@@ -1,0 +1,32 @@
+/*
+ * Colors of the debt parts, shared by the bar (CustomerDebtBar.vue) and the
+ * groups under it. Reds go from the oldest debt to the newest, amber is today,
+ * blues are not due yet, grey stripes have no payment date. In the dark theme
+ * the ramps turn over so the oldest debt still stands out. Checked for steps
+ * and color blindness; amounts and names always stand beside the color.
+ */
+.debt-part { --part: #7f1616; --part-ink: #fff; }
+.debt-part.is-overdue_61_90 { --part: #b8241f; }
+.debt-part.is-overdue_31_60 { --part: #d3413b; }
+.debt-part.is-overdue_1_30 { --part: #ef8f95; --part-ink: #2a0d0d; }
+.debt-part.is-due_today_amount { --part: #e6a700; --part-ink: #2b2000; }
+.debt-part.is-due_soon_amount { --part: #2f66ad; }
+.debt-part.is-later_amount { --part: #8fb2dc; --part-ink: #0d2038; }
+.debt-part.is-unknown_due_amount { --part: #a5abb5; --part-ink: #1d2026; }
+
+.v-theme--dark .debt-part { --part: #f7b3ae; --part-ink: #2a0d0d; }
+.v-theme--dark .debt-part.is-overdue_61_90 { --part: #ea7a74; }
+.v-theme--dark .debt-part.is-overdue_31_60 { --part: #cd453f; --part-ink: #fff; }
+.v-theme--dark .debt-part.is-overdue_1_30 { --part: #a8322d; --part-ink: #fff; }
+.v-theme--dark .debt-part.is-due_today_amount { --part: #cf9512; --part-ink: #241a00; }
+.v-theme--dark .debt-part.is-due_soon_amount { --part: #6f9fdb; --part-ink: #0d2038; }
+.v-theme--dark .debt-part.is-later_amount { --part: #3f6ba8; --part-ink: #fff; }
+.v-theme--dark .debt-part.is-unknown_due_amount { --part: #8b919c; --part-ink: #14161a; }
+
+.debt-part-fill { background: var(--part); }
+.is-unknown_due_amount .debt-part-fill, .debt-part-fill.is-unknown_due_amount {
+  background: repeating-linear-gradient(135deg, var(--part) 0 4px, color-mix(in srgb, var(--part) 62%, rgb(var(--v-theme-surface))) 4px 8px);
+}
+
+/* Amounts that are late: red words, dark enough to read (light in the dark theme). */
+.debt-late { color: color-mix(in srgb, rgb(var(--v-theme-error)) 70%, rgb(var(--v-theme-on-surface))); }
