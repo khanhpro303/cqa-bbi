@@ -29,8 +29,9 @@ func ownLinksKey(tenantID, userID string) string {
 	return "my_assistants:own_links:" + tenantID + ":" + userID
 }
 
+// ownLink is the same for http and https: people seldom write either.
 func ownLink(link string) string {
-	sum := sha256.Sum256([]byte(link))
+	sum := sha256.Sum256([]byte(strings.TrimPrefix(strings.TrimPrefix(link, "http://"), "https://")))
 	return hex.EncodeToString(sum[:16])
 }
 
@@ -48,11 +49,12 @@ func NoteOwnLinks(ctx context.Context, tenantID, userID, text string, shown ...s
 	key, now := ownLinksKey(tenantID, userID), float64(time.Now().UnixMilli())
 	copied := map[string]bool{}
 	for _, link := range knowledge.LinksIn(strings.Join(shown, "\n")) {
-		copied[link] = true
+		copied[ownLink(link)] = true
 	}
 	_, err := db.RedisClient.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
 		for _, link := range links {
-			pipe.ZAddArgs(ctx, key, redis.ZAddArgs{XX: copied[link], Members: []redis.Z{{Score: now, Member: ownLink(link)}}})
+			member := ownLink(link)
+			pipe.ZAddArgs(ctx, key, redis.ZAddArgs{XX: copied[member], Members: []redis.Z{{Score: now, Member: member}}})
 		}
 		pipe.ZRemRangeByRank(ctx, key, 0, -ownLinksKept-1)
 		pipe.Expire(ctx, key, ownLinksFor)
@@ -63,7 +65,8 @@ func NoteOwnLinks(ctx context.Context, tenantID, userID, text string, shown ...s
 	}
 }
 
-func forgetOwnLinks(ctx context.Context, tenantID, userID string) {
+// ForgetOwnLinks drops the links of a person who left the workspace.
+func ForgetOwnLinks(ctx context.Context, tenantID, userID string) {
 	if db.RedisClient == nil {
 		return
 	}

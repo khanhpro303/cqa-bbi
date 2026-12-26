@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/knowledge"
 )
 
 // A person has their assistants do work at set times. A due time gives a task
@@ -357,12 +358,12 @@ func (a personalAssistantsAPI) saveSchedule(c *gin.Context) {
 		}
 		shown = old.Goal + "\n" + old.Expected
 	}
-	agents.NoteOwnLinks(c.Request.Context(), person.tenantID, person.userID, in.Goal+"\n"+in.Expected, shown)
 	saved, err := setSchedule(c.Request.Context(), person, in, create)
 	if err != nil {
 		scheduleError(c, "save a schedule", err)
 		return
 	}
+	agents.NoteOwnLinks(c.Request.Context(), person.tenantID, person.userID, in.Goal+"\n"+in.Expected, shown)
 	c.JSON(http.StatusOK, saved)
 }
 
@@ -517,6 +518,14 @@ func (a assistantChat) schedule(ctx context.Context, args map[string]json.RawMes
 	}
 	if notice != "" {
 		out["notice"] = notice
+	}
+	if at := slices.IndexFunc(list, func(p personalAssistant) bool { return p.ID == saved.AssistantID }); at >= 0 && slices.Contains(list[at].Tools, agents.ToolSearchWeb) {
+		for _, link := range knowledge.LinksIn(saved.Goal + "\n" + saved.Expected) {
+			if own, err := agents.IsOwnLink(ctx, a.person.tenantID, a.person.userID, link); err == nil && !own {
+				out["link_notice"] = "Trợ lý không mở được " + link + ", vì chưa thấy người dùng gửi link này: nhờ họ nhắn lại đúng link, hoặc bỏ nó khỏi lịch."
+				break
+			}
+		}
 	}
 	return out, nil
 }

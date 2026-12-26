@@ -152,8 +152,9 @@ riêng tìm và đọc web** ở **AI Engines → Đọc web · Firecrawl**. Ch�
   hoặc PDF quá 10 trang chỉ đọc phần đầu và trợ lý được dặn nói rõ. Trang cần đăng nhập thì không đọc được.
 - **Trợ lý chỉ mở trang tìm được trong chính việc đó, hoặc link do chính bạn gửi** trong 60 ngày gần đây (nhớ 200 link mới
   nhất): gõ trên trang việc, trên lịch, trong chat của app hoặc nhắn bot trên Zalo. Link do AI tự viết ra thì không mở, vì
-  link có thể mang theo dữ liệu ra ngoài. Lựa chọn trợ lý soạn sẵn cho bạn bấm và lời việc cũ khi **Giao lại** cũng tính là
-  chữ của AI: link nào bạn chưa từng gửi thì gõ lại vào chat hay việc mới.
+  link có thể mang theo dữ liệu ra ngoài. Lựa chọn trợ lý soạn sẵn cho bạn bấm, lời việc cũ khi **Giao lại** và lịch do bot
+  soạn mà bạn chỉ mở ra lưu lại cũng tính là chữ của AI: link nào bạn chưa từng gửi thì gõ lại vào chat hay việc mới. Gõ tắt
+  như `shop.vn/bang-gia` cũng được.
 - **Việc đã đọc dữ liệu khách hàng (đơn, công nợ, CRM, khiếu nại) thì không ra web được nữa**, kể cả trợ lý khác trong
   cùng việc. Cần cả hai thì trợ lý được dặn tìm web trước; không thì tách thành hai việc.
 - Câu tìm được gửi tới Firecrawl. Trợ lý được dặn không đưa vào đó tên, số điện thoại, công nợ của khách, giá nội bộ
@@ -163,8 +164,8 @@ riêng tìm và đọc web** ở **AI Engines → Đọc web · Firecrawl**. Ch�
   link nguồn; email, đơn hàng, khiếu nại và tin cho khách vẫn chờ bạn duyệt.
 - **Chi phí** tính bằng credit Firecrawl của công ty, không nằm trong chi phí tối đa của việc: khoảng 2 credit một lần tìm,
   1 credit một trang web, PDF 1 credit mỗi trang. Mỗi việc, gồm cả việc con, tối đa 10 lần tìm và đọc.
-- Lịch cũng theo quy tắc này: link bạn gõ khi đặt lịch, trên trang hay qua Zalo, thì mở được. Lịch còn chạy thì link đó không
-  hết hạn.
+- Lịch cũng theo quy tắc này: link bạn gõ khi đặt lịch, trên trang hay qua Zalo, thì mở được, và mỗi lần lịch chạy thì được
+  nhớ thêm 60 ngày. Lịch đặt qua Zalo có link không mở được thì bot báo ngay.
 - Agent của công ty và chatbot không có công cụ này, kể cả khi lưu tên nó vào agent.
 
 Code: `agenttask/search_web.go`, `agents/own_links.go`, `api/handlers/assistant_web.go`, `knowledge/firecrawl_web.go`.

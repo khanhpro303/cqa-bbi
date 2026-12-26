@@ -78,7 +78,7 @@ func TestFirecrawlReadPage(t *testing.T) {
 			t.Errorf("%s = %+v", name, page)
 		}
 	}
-	for metadata, partial := range map[string]bool{`"numPages":10,"totalPages":40`: true, `"numPages":3,"totalPages":3`: false, `"numPages":3`: false, `"title":"x"`: false} {
+	for metadata, partial := range map[string]bool{`"numPages":10,"totalPages":40`: true, `"numPages":3,"totalPages":3`: false, `"numPages":3`: false, `"title":"x"`: false, `"totalPages":"12"`: false, `"totalPages":["1","2"],"numPages":"x"`: false} {
 		page, err := webClient(t, "/scrape", http.StatusOK, `{"success":true,"data":{"markdown":"chữ","metadata":{`+metadata+`}}}`, &body).ReadPage(ctx, "https://example.com/x.pdf")
 		if err != nil || page.Partial != partial {
 			t.Errorf("%s = %+v, %v", metadata, page, err)
@@ -88,18 +88,35 @@ func TestFirecrawlReadPage(t *testing.T) {
 
 func TestLinksIn(t *testing.T) {
 	for text, want := range map[string][]string{
-		"Đọc https://Shop.vn/mu?id=5, (xem http://a.vn/x).":         {"https://shop.vn/mu?id=5", "http://a.vn/x"},
-		"[LS2](https://ls2.com/vn/) và \"https://b.vn\" nhé;":       {"https://ls2.com/vn/", "https://b.vn/"},
-		"[https://a.vn/x](https://a.vn/x) `https://b.vn/y`":         {"https://a.vn/x", "https://a.vn/x", "https://b.vn/y"},
-		"HTTPS://a.vn/Mu Https://b.vn#gia":                          {"https://a.vn/Mu", "https://b.vn/"},
-		"https://a.vn/x,https://b.vn/y,":                            {"https://a.vn/x", "https://b.vn/y"},
-		"(https://vi.wikipedia.org/wiki/LS2_(hang)).":               {"https://vi.wikipedia.org/wiki/LS2_(hang)"},
-		"https://a.vn/?to=https://b.vn/y":                           {"https://a.vn/?to=https://b.vn/y"},
-		"xem:https://a.vn/x…\nhttps://ví-dụ.vn/đường":               {"https://a.vn/x", "https://xn--v-d-rma6749a.vn/%C4%91%C6%B0%E1%BB%9Dng"},
-		"http://127.0.0.1/ ftp://c.vn http shop.vn https:// http//": nil,
+		"Đọc https://Shop.vn/mu?id=5, (xem http://a.vn/x).":           {"https://shop.vn/mu?id=5", "http://a.vn/x"},
+		"[LS2](https://ls2.com/vn/) và \"https://b.vn\" nhé;":         {"https://ls2.com/vn/", "https://b.vn/"},
+		"[https://a.vn/x](https://a.vn/x) `https://b.vn/y`":           {"https://a.vn/x", "https://a.vn/x", "https://b.vn/y"},
+		"HTTPS://a.vn/Mu Https://b.vn#gia":                            {"https://a.vn/Mu", "https://b.vn/"},
+		"https://a.vn/x,https://b.vn/y,":                              {"https://a.vn/x", "https://b.vn/y"},
+		"(https://vi.wikipedia.org/wiki/LS2_(hang)).":                 {"https://vi.wikipedia.org/wiki/LS2_(hang)"},
+		"https://a.vn/?to=https://b.vn/y":                             {"https://a.vn/?to=https://b.vn/y"},
+		"xem:https://a.vn/x…\nhttps://ví-dụ.vn/đường":                 {"https://a.vn/x", "https://xn--v-d-rma6749a.vn/%C4%91%C6%B0%E1%BB%9Dng"},
+		"http://127.0.0.1/ ftp://c.vn http https:// http// a@shop.vn": nil,
+		"https://a.vn/mu?filter[size]=L [https://b.vn/x] https://c.vn/@shop_ _https://c.vn/y_ '*https://c.vn/z*'": {
+			"https://a.vn/mu?filter[size]=L", "https://b.vn/x", "https://c.vn/@shop_", "https://c.vn/y", "https://c.vn/z"},
+		"|https://a.vn/x|https://b.vn/y|":                       {"https://a.vn/x", "https://b.vn/y"},
+		"https://a.vn/#/mu/12 https://a.vn/#gia":                {"https://a.vn/#/mu/12", "https://a.vn/"},
+		"xem Shop.com.vn/gia?x=1, (www.b.vn) và abc.github.io.": {"https://shop.com.vn/gia?x=1", "https://www.b.vn/", "https://abc.github.io/"},
+		"v.v... gia.csv 1.200.000 ok.em 3.5kg com.vn":           nil,
 	} {
 		if got := LinksIn(text); !slices.Equal(got, want) {
 			t.Errorf("%s = %v", text, got)
 		}
+	}
+}
+
+// A long text with many links is read once.
+func TestLinksInLongText(t *testing.T) {
+	start := time.Now()
+	if got := len(LinksIn(strings.Repeat("http://a ", 200_000) + strings.Repeat(")", 1_000_000) + " " + strings.Repeat("https://a.vn/x,", 50_000))); got != 50_000 {
+		t.Errorf("%d links", got)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("took %v", took)
 	}
 }

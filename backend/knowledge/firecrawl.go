@@ -168,8 +168,9 @@ func (f *FirecrawlClient) scrapeAs(ctx context.Context, sourceURL string, option
 			Title      string `json:"title"`
 			OGImage    string `json:"ogImage"`
 			Image      string `json:"image"`
-			NumPages   int    `json:"numPages"`
-			TotalPages int    `json:"totalPages"`
+			// Numbers for a PDF, whatever a web page says of itself else.
+			NumPages   any `json:"numPages"`
+			TotalPages any `json:"totalPages"`
 		} `json:"metadata"`
 	}
 	if err := json.Unmarshal(data, &page); err != nil {
@@ -183,8 +184,10 @@ func (f *FirecrawlClient) scrapeAs(ctx context.Context, sourceURL string, option
 		return ScrapedPage{}, errors.New("Firecrawl returned no readable text")
 	}
 	images := extractPublicImageURLs(source, page.Markdown, page.Metadata.OGImage, page.Metadata.Image)
+	read, _ := page.Metadata.NumPages.(float64)
+	total, _ := page.Metadata.TotalPages.(float64)
 	return ScrapedPage{Text: text, Title: strings.TrimSpace(page.Metadata.Title), Images: images,
-		Partial: page.Metadata.TotalPages > page.Metadata.NumPages}, nil
+		Partial: total > read}, nil
 }
 
 func (f *FirecrawlClient) scrape(ctx context.Context, sourceURL string) (text, title string, err error) {

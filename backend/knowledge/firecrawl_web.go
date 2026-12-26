@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,9 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 const (
@@ -81,69 +85,108 @@ func (f *FirecrawlClient) ReadPage(ctx context.Context, sourceURL string) (Scrap
 }
 
 // PageLink is raw as the one link of its page: a link written another way, or
-// to a part of the page, is the same.
+// to a part of the page, is the same. A fragment that is a path ("#/gia") names
+// another page of a web app.
 func PageLink(raw string) (string, error) {
 	u, err := ParseSourceURL(raw)
 	if err != nil {
 		return "", err
 	}
-	u.Fragment, u.RawFragment = "", ""
+	if !strings.HasPrefix(u.Fragment, "/") && !strings.HasPrefix(u.Fragment, "!") {
+		u.Fragment, u.RawFragment = "", ""
+	}
 	if u.Path == "" {
 		u.Path = "/"
 	}
 	return u.String(), nil
 }
 
-// LinksIn lists the PageLinks in text.
+// LinksIn lists the PageLinks in text, those written without "https://" too.
 func LinksIn(text string) []string {
 	var links []string
-	for {
-		at := linkStart(text)
-		if at < 0 {
-			return links
-		}
-		text = text[at:]
-		end := strings.IndexFunc(text, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("<>\"`“”‘’«»[]", r) })
-		if end < 0 {
-			end = len(text)
-		}
-		raw := text[:end]
-		if comma := strings.IndexByte(raw, ','); comma >= 0 && linkStart(raw[comma+1:]) == 0 {
-			raw = raw[:comma]
-		}
-		text = text[len(raw):]
-		if link, err := PageLink(trimLink(raw)); err == nil {
+	add := func(raw string) {
+		if link, err := PageLink(raw); err == nil {
 			links = append(links, link)
 		}
 	}
+	for _, word := range strings.FieldsFunc(text, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("<>\"`“”‘’«»", r) }) {
+		lower := []byte(word)
+		for i, b := range lower {
+			if b >= 'A' && b <= 'Z' {
+				lower[i] = b + 'a' - 'A'
+			}
+		}
+		found := false
+		for at := 0; ; {
+			next := bytes.Index(lower[at:], []byte("http"))
+			if next < 0 {
+				break
+			}
+			if at += next; !startsLink(lower[at:]) {
+				at += len("http")
+				continue
+			}
+			end := at + linkEnd(word[at:], lower[at:])
+			add(trimLink(word[at:end], word[:at]))
+			at, found = end, true
+		}
+		if !found {
+			bare := strings.TrimLeft(word, "([{'*_~|")
+			bare = trimLink(bare, word[:len(word)-len(bare)])
+			host, _, _ := strings.Cut(strings.ToLower(bare), "/")
+			suffix, listed := publicsuffix.PublicSuffix(host)
+			if suffix != host && (listed || strings.Contains(suffix, ".")) {
+				add("https://" + bare)
+			}
+		}
+	}
+	return links
 }
 
-// linkStart is where the first link in text begins, or -1.
-func linkStart(text string) int {
-	lower := strings.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' {
-			return r + 'a' - 'A'
+func startsLink(lower []byte) bool {
+	return bytes.HasPrefix(lower, []byte("https://")) || bytes.HasPrefix(lower, []byte("http://"))
+}
+
+// linkEnd is where the link that word starts with ends: before a bracket that
+// was not opened in it, or before the next link.
+func linkEnd(word string, lower []byte) int {
+	open := 0
+	for i, r := range word {
+		switch r {
+		case '[':
+			open++
+		case ']':
+			if open--; open < 0 {
+				return i
+			}
+		case ',', ';', '|':
+			if startsLink(lower[i+1:]) {
+				return i
+			}
 		}
-		return r
-	}, text)
-	secure, plain := strings.Index(lower, "https://"), strings.Index(lower, "http://")
-	if secure < 0 || (plain >= 0 && plain < secure) {
-		return plain
 	}
-	return secure
+	return len(word)
 }
 
 // trimLink drops what ends the sentence around raw, not the link: a closing
-// bracket is the link's when it was opened there.
-func trimLink(raw string) string {
+// bracket is the link's when it was opened there, and a mark like "_" unless
+// one stands before the link too.
+func trimLink(raw, before string) string {
+	marks := before[len(strings.TrimRight(before, "'*_~|")):]
+	round := strings.Count(raw, ")") - strings.Count(raw, "(")
+	curly := strings.Count(raw, "}") - strings.Count(raw, "{")
 	for {
-		short := strings.TrimRight(raw, ".,;:!?'*_~…}|")
-		if strings.HasSuffix(short, ")") && strings.Count(short, ")") > strings.Count(short, "(") {
-			short = strings.TrimSuffix(short, ")")
-		}
-		if short == raw {
+		r, size := utf8.DecodeLastRuneInString(raw)
+		switch {
+		case r == ')' && round > 0:
+			round--
+		case r == '}' && curly > 0:
+			curly--
+		case strings.ContainsRune(".,;:!?…", r):
+		case strings.ContainsRune(marks, r):
+		default:
 			return raw
 		}
-		raw = short
+		raw = raw[:len(raw)-size]
 	}
 }

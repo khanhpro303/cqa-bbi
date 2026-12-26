@@ -973,13 +973,17 @@ func (a AgentTasksAPI) answer(c *gin.Context) {
 		return
 	}
 	person := requestPerson(c)
+	var asked agenttask.Question
+	known := false
 	if t, err := AgentTaskStore().Get(c.Request.Context(), person.tenantID, c.Param("taskId")); err == nil {
-		q, _ := agenttask.ReadQuestion(t.Question) // the page sends an option as the answer
-		agents.NoteOwnLinks(c.Request.Context(), person.tenantID, person.userID, req.Text, append(q.Options, q.Text)...)
+		asked, known = agenttask.ReadQuestion(t.Question)
 	}
 	if err := answerAgentTask(c.Request.Context(), person, c.Param("taskId"), req); err != nil {
 		agentTaskError(c, err)
 		return
+	}
+	if known { // the page sends an option as the answer
+		agents.NoteOwnLinks(c.Request.Context(), person.tenantID, person.userID, req.Text, append(asked.Options, asked.Text)...)
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }

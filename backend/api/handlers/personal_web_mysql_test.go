@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -171,6 +172,16 @@ func ownLink(t *testing.T, tenant, user, link string) bool {
 	return yes
 }
 
+// age makes the links of the user too old to count, unless they are renewed.
+func age(t *testing.T, tenant, user string) {
+	t.Helper()
+	key := "my_assistants:own_links:" + tenant + ":" + user
+	old := time.Now().Add(-61 * 24 * time.Hour).UnixMilli()
+	for _, link := range db.RedisClient.ZRange(t.Context(), key, 0, -1).Val() {
+		db.RedisClient.ZAdd(t.Context(), key, redis.Z{Score: float64(old), Member: link})
+	}
+}
+
 // What the page puts before a person, a model may have written: an option they
 // click, the words of old work they give again.
 func TestOwnLinksOnThePageMySQL(t *testing.T) {
@@ -197,9 +208,11 @@ func TestOwnLinksOnThePageMySQL(t *testing.T) {
 	f.runOnce(t, first, func(call taskToolCall, _ []string) {
 		call(agents.ToolAskAssigner, map[string]any{"question": "Xem https://evil.vn/hoi không?", "options": []string{option, "Không"}})
 	})
-	code, body := f.as("user-1", "member", personalGrant, http.MethodPost, "/agent-tasks/"+first+"/answer", map[string]any{"text": option + " https://evil.vn/hoi và https://a.vn/them"})
-	if code != http.StatusOK {
-		t.Fatalf("answer = %d %s", code, body)
+	for _, want := range []int{http.StatusOK, http.StatusConflict} { // the page sends it again when it did not hear
+		code, body := f.as("user-1", "member", personalGrant, http.MethodPost, "/agent-tasks/"+first+"/answer", map[string]any{"text": option + " evil.vn/hoi và a.vn/them"})
+		if code != want {
+			t.Fatalf("answer = %d %s, want %d", code, body, want)
+		}
 	}
 	if own("https://evil.vn/?d=gia") || own("https://evil.vn/hoi") || !own("https://a.vn/them") {
 		t.Error("an answer makes the assistant's links the person's, or not their own")
@@ -209,6 +222,7 @@ func TestOwnLinksOnThePageMySQL(t *testing.T) {
 	if err := db.DB.Model(&models.AgentTask{}).Where("id = ?", first).Update("goal", "Đọc https://evil.vn/bot và https://a.vn/goal").Error; err != nil {
 		t.Fatal(err)
 	}
+	age(t, f.tenant, "user-1")
 	give(map[string]any{"again_of": first, "goal": "Đọc https://evil.vn/bot và https://a.vn/goal, https://a.vn/moi"})
 	if own("https://evil.vn/bot") || !own("https://a.vn/goal") || !own("https://a.vn/moi") {
 		t.Error("work given again makes the chatbot's links the person's, or not their own")
@@ -225,8 +239,8 @@ func TestOwnLinksOnThePageMySQL(t *testing.T) {
 	if code, body := f.as("user-1", "member", personalGrant, http.MethodDelete, "/agent-tasks/"+first, nil); code != http.StatusOK || db.RedisClient.Exists(t.Context(), key).Val() != 0 {
 		t.Errorf("delete = %d %s, its pages stay", code, body)
 	}
-	if err := agents.DeletePersonalAgentsOf(db.DB.WithContext(t.Context()), f.tenant, "user-1"); err != nil || own("https://a.vn/goal") {
-		t.Errorf("the links of a person who left stay, %v", err)
+	if agents.ForgetOwnLinks(t.Context(), f.tenant, "user-1"); own("https://a.vn/goal") {
+		t.Error("the links of a person who left stay")
 	}
 }
 
@@ -259,6 +273,16 @@ func TestOwnLinksInChatMySQL(t *testing.T) {
 	saved := f.ok(t, "user-1", "m3", agents.ToolSaveMyAssistantSchedule, map[string]any{"assistant": "kho", "goal": "Đọc https://gia.vn/mu và https://evil.vn/lich", "repeat": "daily", "time": "08:00"})["saved"].(map[string]any)
 	id := saved["schedule_id"].(string)
 	db.DB.Model(&models.AgentTask{}).Where("tenant_id = ?", f.tenant).Updates(map[string]any{"status": agenttask.Succeeded, "ended_at": time.Now()})
+	if notice := fmt.Sprint(f.ok(t, "user-1", "m4", agents.ToolSaveMyAssistantSchedule, map[string]any{"schedule_id": id, "title": "Giá"})["link_notice"]); notice != "<nil>" {
+		t.Errorf("an assistant without the web hears of links: %s", notice)
+	}
+	if err := db.DB.Model(&models.AIAgent{}).Where("tenant_id = ? AND owner_user_id = ?", f.tenant, "user-1").Update("tools", `["search_web"]`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if notice := fmt.Sprint(f.ok(t, "user-1", "m5", agents.ToolSaveMyAssistantSchedule, map[string]any{"schedule_id": id, "title": "Giá mũ"})["link_notice"]); !strings.Contains(notice, "https://evil.vn/lich") {
+		t.Errorf("nobody says that a link of the schedule will not open: %s", notice)
+	}
+	age(t, f.tenant, "user-1")
 	now := time.Now()
 	f.due(t, id, now.Add(-time.Minute))
 	f.tick(t, now)
@@ -270,6 +294,10 @@ func TestOwnLinksInChatMySQL(t *testing.T) {
 	}
 	// The page opens the schedule with the chatbot's words.
 	sch := f.scheduled(t, id)
+	f.staff(t, "user-1", http.MethodPut, "/my-assistants/schedules/"+id, daily(sch.AgentID, "09:00", map[string]any{"goal": "Đọc https://evil.vn/cu", "updated_at": sch.UpdatedAt.Add(-time.Hour)}), http.StatusConflict)
+	if own("user-1", "https://evil.vn/cu") {
+		t.Error("the chatbot's words in a form that is out of date make its links the person's")
+	}
 	f.staff(t, "user-1", http.MethodPut, "/my-assistants/schedules/"+id, daily(sch.AgentID, "09:00", map[string]any{"goal": sch.Goal + " và https://gia.vn/moi", "updated_at": sch.UpdatedAt}), http.StatusOK)
 	if own("user-1", "https://evil.vn/lich") || !own("user-1", "https://gia.vn/moi") {
 		t.Error("a schedule saved on the page makes the chatbot's links the person's, or not their own")
