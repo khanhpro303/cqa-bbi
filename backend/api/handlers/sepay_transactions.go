@@ -192,20 +192,23 @@ func SearchSePayCustomers(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"customers": found, "total": total})
 }
 
-// SetSePayTransactionCustomer records, changes or (empty code) removes the
-// customer of a transaction by hand. With an empty code, not_customer_reason
-// records that the money is no customer's.
+// SetSePayTransactionCustomer records, changes or (empty customer_code) removes
+// the customer of a transaction by hand. not_customer_reason, sent instead of
+// customer_code, records that the money is no customer's.
 // PUT /tenants/:tenantId/ops-reports/sepay/transactions/:txId/customer
 func SetSePayTransactionCustomer(c *gin.Context) {
 	var req struct {
-		Code        *string `json:"customer_code" binding:"required"`
-		NotCustomer string  `json:"not_customer_reason"`
+		Code        *string `json:"customer_code"`
+		NotCustomer *string `json:"not_customer_reason"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindJSON(&req); err != nil || (req.Code == nil) == (req.NotCustomer == nil) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
-	if req.NotCustomer != "" && strings.TrimSpace(req.NotCustomer) == "" { // must not read as "take the customer off"
+	choice := sepay.CustomerChoice{Source: sepay.CustomerFromManual, At: time.Now()}
+	if req.Code != nil {
+		choice.Code = *req.Code
+	} else if choice.NotCustomer = strings.TrimSpace(*req.NotCustomer); choice.NotCustomer == "" { // must not read as "take the customer off"
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Hãy ghi đây là tiền gì."})
 		return
 	}
@@ -215,17 +218,14 @@ func SetSePayTransactionCustomer(c *gin.Context) {
 	if err := db.DB.WithContext(ctx).Select("name").Where("id = ?", userID).Take(&user).Error; err == nil && strings.TrimSpace(user.Name) != "" {
 		name = user.Name
 	}
-	before, after, err := sepay.SetCustomer(ctx, db.DB, tenantID, c.Param("txId"),
-		sepay.CustomerChoice{Code: *req.Code, NotCustomer: req.NotCustomer, Source: sepay.CustomerFromManual, By: name, Ref: userID, At: time.Now()})
+	choice.By, choice.Ref = name, userID
+	before, after, err := sepay.SetCustomer(ctx, db.DB, tenantID, c.Param("txId"), choice)
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "Không tìm thấy giao dịch."})
 		return
 	case errors.Is(err, sepay.ErrUnknownCustomer):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Mã KH không có trong danh sách khách ERP."})
-		return
-	case errors.Is(err, sepay.ErrNotCustomerWithCode):
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Đã chọn khách thì không ghi là không phải tiền khách."})
 		return
 	case err != nil:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Không lưu được khách của giao dịch."})

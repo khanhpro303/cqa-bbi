@@ -186,10 +186,12 @@ func TestSePayTransactionJournalFiltersPaginationDeleteAndReplay(t *testing.T) {
 		body, permissions string
 		want              int
 	}{
-		{`{"customer_code":"","not_customer_reason":"hoàn tiền công ty"}`, `{"reports":"r","crm":"r"}`, http.StatusForbidden},
+		{`{"not_customer_reason":"hoàn tiền công ty"}`, `{"reports":"r","crm":"r"}`, http.StatusForbidden},
 		{`{"customer_code":"S101 - Helmets4u","not_customer_reason":"hoàn tiền công ty"}`, editor, http.StatusBadRequest},
-		{`{"customer_code":"","not_customer_reason":"  "}`, editor, http.StatusBadRequest},
-		{`{"customer_code":"","not_customer_reason":" hoàn tiền công ty "}`, editor, http.StatusOK},
+		{`{"customer_code":"","not_customer_reason":"hoàn tiền công ty"}`, editor, http.StatusBadRequest},
+		{`{"not_customer_reason":"  "}`, editor, http.StatusBadRequest},
+		{`{}`, editor, http.StatusBadRequest},
+		{`{"not_customer_reason":" hoàn tiền công ty "}`, editor, http.StatusOK},
 	} {
 		if got := setCustomer(tenantID, tc.body, tc.permissions); got != tc.want {
 			t.Fatalf("not a customer's %+v: %d", tc, got)

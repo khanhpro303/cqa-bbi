@@ -751,7 +751,11 @@ func (t *replyTurn) call(call ai.ToolCall) (string, error) {
 		Reason      string `json:"reason"`
 		Question    string `json:"question"`
 	}
-	if err := json.Unmarshal(call.Arguments, &args); err != nil {
+	err := json.Unmarshal(call.Arguments, &args)
+	if call.Name != toolSearchCustomers && call.Name != toolAskStaff {
+		t.withdraw(args.Transaction)
+	}
+	if err != nil {
 		if call.Name != toolSearchCustomers {
 			t.refuse(args.Transaction + "," + args.Asked) // what could be read of them
 		}
@@ -778,6 +782,10 @@ func (t *replyTurn) call(call ai.ToolCall) (string, error) {
 		if reason == "" {
 			t.refuse(args.Transaction)
 			return "", errors.New("thiếu lý do, chưa rõ là tiền gì thì hỏi lại bằng " + toolAskStaff)
+		}
+		if strings.TrimSpace(args.Code) != "" {
+			t.refuse(args.Transaction)
+			return "", errors.New("là tiền của khách thì dùng " + toolRecordCustomer + ", không phải tiền khách thì bỏ customer_code")
 		}
 		return t.set(args.Transaction, CustomerChoice{NotCustomer: reason})
 	case toolClearCustomer:
@@ -837,6 +845,17 @@ func (t *replyTurn) refuse(refs string) {
 	}
 }
 
+// withdraw takes back what was decided on a transaction: a new decision
+// replaces it, even one that cannot be noted.
+func (t *replyTurn) withdraw(refs string) {
+	for _, ref := range strings.Split(refs, ",") {
+		if item := t.scope.item(ref); item != nil {
+			delete(t.chosen, item.tx.ID)
+			t.order = slices.DeleteFunc(t.order, func(id string) bool { return id == item.tx.ID })
+		}
+	}
+}
+
 func (t *replyTurn) misplaced(ref string) {
 	t.warned = false
 	if !slices.Contains(t.unplaced, ref) {
@@ -871,9 +890,7 @@ func (t *replyTurn) set(ref string, decided CustomerChoice) (string, error) {
 		t.refuse(ref)
 		return "", errors.New("không có giao dịch này trong đầu vào")
 	}
-	if _, seen := t.chosen[item.tx.ID]; !seen {
-		t.order = append(t.order, item.tx.ID)
-	}
+	t.order = append(t.order, item.tx.ID)
 	t.chosen[item.tx.ID] = decided
 	t.unsaved = slices.DeleteFunc(t.unsaved, func(r string) bool { return r == item.ref })
 	return "Đã nhận, hệ thống lưu khi đọc xong tin.", nil

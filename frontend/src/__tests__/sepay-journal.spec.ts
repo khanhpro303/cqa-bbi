@@ -17,7 +17,7 @@ async function render(owner: boolean, settings = false, journal: object = data) 
   vi.stubGlobal("localStorage", { getItem: () => null })
   const pinia = createPinia()
   useAuthStore(pinia).tenantPerms.role = owner ? 'owner' : 'member'
-  api.get.mockResolvedValue({ data: journal })
+  api.get.mockResolvedValue({ data: structuredClone(journal) }) // saving changes the row in place
   const wrapper = mount(SePayJournal, {
     props: { tenantId: 'demo', account: settings ? account : undefined },
     global: {
@@ -94,7 +94,7 @@ describe('SePay journal', () => {
     await wrapper.get('.save').trigger('click')
     await flushPromises()
     expect(api.put).toHaveBeenCalledWith('/tenants/demo/ops-reports/sepay/transactions/tx-1/customer',
-      { customer_code: '', not_customer_reason: 'hoàn lại tiền công ty' })
+      { not_customer_reason: 'hoàn lại tiền công ty' })
     expect(wrapper.get('.confirmed').text()).toContain('Không phải tiền khách: hoàn lại tiền công ty')
     expect(wrapper.get('.confirmed').attributes('title')).toMatch(/^Trang trả lời trong nhóm Zalo lúc/)
     expect(wrapper.get('.set-customer').text()).toBe('Sửa')

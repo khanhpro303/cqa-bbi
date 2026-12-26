@@ -77,7 +77,7 @@ gửi lại, nhật ký và realtime là dùng chung. SePay là loại đầu ti
    được đọc trễ hơn. Lịch sử nằm trong nhật ký hoạt động.
 7. Tiền không phải của khách (hoàn lại tiền công ty, chuyển nội bộ, vay, lãi ngân hàng...): trả lời tin báo và nói rõ,
    ví dụ "tiền này chị hoàn lại cho công ty". Bot ghi **Không phải tiền khách** kèm lý do, giao dịch không còn nằm trong
-   danh sách chưa xác nhận. Khách chuyển nhầm hay chuyển thừa vẫn là tiền của khách đó. Ghi nhầm thì trả lời lại kèm mã KH.
+   danh sách chưa xác nhận. Tiền khách chuyển tới hoặc tiền trả lại cho khách vẫn là tiền của khách đó. Ghi nhầm thì trả lời lại kèm mã KH.
 
 Điều kiện:
 

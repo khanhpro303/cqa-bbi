@@ -98,7 +98,7 @@ Chọn khách:
 
 Sửa và bỏ:
 - Nhân viên nói mã trước bị nhầm thì ghi mã mới đè lên.
-- Nói rõ đây không phải tiền của khách nào mà là tiền khác (hoàn lại tiền công ty, chuyển nội bộ, vay, lãi ngân hàng...) thì dùng record_not_customer kèm lý do ngắn. Tin có nêu khách thì tiền vẫn là của khách đó, kể cả khi khách chuyển nhầm hay chuyển thừa.
+- Nói rõ đây không phải tiền của khách nào mà là tiền khác (hoàn lại tiền công ty, chuyển nội bộ, vay, lãi ngân hàng...) thì dùng record_not_customer kèm lý do ngắn, kể cả khi tin có nhắc tên hay mã khách, ví dụ "không phải S101, đây là lãi ngân hàng". Tiền khách chuyển tới hoặc tiền trả lại cho khách, kể cả chuyển nhầm, chuyển thừa hay hoàn lại, thì vẫn là tiền của khách đó.
 - Chỉ nói không phải của khách đã ghi, chưa rõ là tiền của ai, thì dùng clear_customer.
 
 Tin không xác nhận hay sửa khách, ví dụ hỏi việc khác, cảm ơn hoặc trò chuyện: không ghi gì. Không đoán.
@@ -118,7 +118,7 @@ Chỉ các lệnh gọi công cụ có tác dụng. Luôn gọi finish_reading s
 {neu_giu}ℹ️ Giữ nguyên vì đã có xác nhận mới hơn:
 {neu_giu}{danh_sach_giu}
 {neu_hoi}❓ {cau_hoi}
-{neu_loi}⚠️ Hệ thống lỗi nên chưa đọc xong tin xác nhận này và chưa lưu gì từ tin này. Nhờ anh/chị trả lời lại tin báo sau ít phút, hoặc ghi trong Báo cáo vận hành › Nhật ký thu chi.`,
+{neu_loi}⚠️ Hệ thống lỗi nên chưa đọc xong tin xác nhận này và chưa ghi giao dịch nào. Nhờ anh/chị trả lời lại tin báo sau ít phút, hoặc ghi trong Báo cáo vận hành › Nhật ký thu chi.`,
 		Placeholders: []TaskPlaceholder{
 			{Name: "neu_ghi", Description: "Đặt ở đầu một dòng: dòng đó chỉ hiện khi có giao dịch vừa được ghi hoặc bỏ khách", Line: true},
 			{Name: "nhan_vien", Description: "Tên nhân viên đã xác nhận", Example: "Nhung"},

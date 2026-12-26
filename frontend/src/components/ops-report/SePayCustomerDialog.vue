@@ -45,10 +45,10 @@ const items = ref(known.code ? [option(known)] : [])
 const selected = ref<string | null>(props.tx.not_customer_reason ? null : known.code || null)
 const notCustomer = ref(!!props.tx.not_customer_reason)
 const reason = ref(props.tx.not_customer_reason || '')
-type Choice = { customer_code: string; not_customer_reason?: string }
+type Choice = { customer_code: string } | { not_customer_reason: string }
 const choice = computed<Choice | null>(() => {
   const why = reason.value?.trim()
-  if (notCustomer.value) return why ? { customer_code: '', not_customer_reason: why } : null
+  if (notCustomer.value) return why ? { not_customer_reason: why } : null
   return selected.value ? { customer_code: selected.value } : null
 })
 const search = ref('')

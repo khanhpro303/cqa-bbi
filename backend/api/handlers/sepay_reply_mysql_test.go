@@ -529,7 +529,7 @@ func testSePayStaffReply(t *testing.T, surface string) {
 	}
 	model.rounds = nil
 
-	confirmations := int64(9)
+	confirmations, sent := int64(9), fake.count()
 	if surface == "personal_zalo_import" {
 		confirmations += testSePayReplyInCollectedTurn(t, cfg, &group, &channel, staff, third, func(code string) {
 			model.rounds = []func(string) []ai.ToolCall{record("5.000.000đ", code)}
@@ -537,7 +537,7 @@ func testSePayStaffReply(t *testing.T, surface string) {
 			if tx := transaction(base + 3); tx.CustomerCode != code {
 				t.Fatalf("collected confirmation: %+v", tx)
 			}
-			if got := answer(14 + count); !strings.Contains(got, code) {
+			if got := answer(sent + count); !strings.Contains(got, code) {
 				t.Fatalf("collected answer:\n%s", got)
 			}
 		})
