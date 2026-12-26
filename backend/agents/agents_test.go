@@ -265,7 +265,7 @@ func TestToolGroupsNamePersonPermission(t *testing.T) {
 		}
 	}
 	tools := []string{"search_products", "search_knowledge", ToolReadAgentPlaybook, ToolCreateFile, ToolFinishTask, "no_such_tool"}
-	got := ToolsFor(tools, func(p string) bool { return p != "knowledge" })
+	got := ToolsFor(tools, func(p, _ string) bool { return p != "knowledge" })
 	want := []string{"search_products", ToolReadAgentPlaybook, ToolCreateFile, ToolFinishTask}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("ToolsFor = %v, want %v", got, want)
@@ -330,7 +330,8 @@ func TestToolsThatServeTasks(t *testing.T) {
 		}
 	}
 	want := []string{"search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line", "lookup_incoming_stock",
-		"find_customer", ToolLookupOrder, ToolLookupDelivery, ToolLookupShipment, ToolLookupCustomerDebt, "search_knowledge", ToolSearchDrive, ToolReadAgentPlaybook}
+		"find_customer", ToolLookupOrder, ToolLookupDelivery, ToolLookupShipment, ToolLookupCustomerDebt, "search_knowledge", ToolSearchDrive, ToolReadAgentPlaybook,
+		ToolProposeOrder, ToolProposeComplaint, ToolProposeCustomerMessage}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("tools serving tasks = %v, want %v", got, want)
 	}
@@ -340,7 +341,8 @@ func TestToolsThatServeTasks(t *testing.T) {
 // customers' data takes the rights of the app's own pages, the rest none.
 func TestCustomerDataPermissionsOfTaskTools(t *testing.T) {
 	want := map[string]string{"find_customer": "crm", ToolLookupOrder: "orders,crm", ToolLookupDelivery: "orders,crm",
-		ToolLookupShipment: "orders", ToolLookupCustomerDebt: "jobs,crm"}
+		ToolLookupShipment: "orders", ToolLookupCustomerDebt: "jobs,crm",
+		ToolProposeOrder: "orders,crm", ToolProposeComplaint: "cases,crm", ToolProposeCustomerMessage: "crm"}
 	for _, tool := range Catalog() {
 		if !tool.Tasks {
 			continue
@@ -355,7 +357,7 @@ func TestCustomerDataPermissionsOfTaskTools(t *testing.T) {
 // they lack to have it used for them.
 func TestPersonalTools(t *testing.T) {
 	needs := map[string][]string{}
-	for _, tool := range PersonalTools(func(perm string) bool { return perm == models.PermOrders }) {
+	for _, tool := range PersonalTools(func(perm, action string) bool { return perm == models.PermOrders && action == "r" }) {
 		info, known := LookupTool(tool.Name)
 		if !known || !info.Tasks || (info.Hidden && !info.Personal) {
 			t.Errorf("%s does not work on a task", tool.Name)
@@ -367,6 +369,10 @@ func TestPersonalTools(t *testing.T) {
 	}
 	if got, ok := needs[ToolLookupShipment]; !ok || len(got) != 0 {
 		t.Errorf("needs of %s = %v", ToolLookupShipment, got)
+	}
+	// Seeing orders is not writing them.
+	if got, ok := needs[ToolProposeOrder]; !ok || !slices.Equal(got, []string{models.PermOrders, models.PermCRM}) {
+		t.Errorf("needs of %s = %v", ToolProposeOrder, got)
 	}
 	if _, ok := needs[ToolCreateFile]; ok {
 		t.Error("create_file comes with every task: there is nothing to tick")
@@ -382,6 +388,27 @@ func TestPersonalTools(t *testing.T) {
 	draft.Key, draft.Kind, draft.OwnerUserID, draft.Tools = "rieng-1", KindPersonal, "user", []string{ToolLookupDebt}
 	if _, err := Normalize(draft); err == nil {
 		t.Error("a tool that needs a chat was accepted")
+	}
+}
+
+// A change takes the edit right on what it changes: someone who only sees
+// orders gets no draft of one, and a company agent never has the tools.
+func TestProposingTakesTheEditRight(t *testing.T) {
+	for tool, edits := range map[string]string{ToolProposeOrder: models.PermOrders, ToolProposeComplaint: models.PermCases, ToolProposeCustomerMessage: models.PermCRM} {
+		sees := func(_, action string) bool { return action == "r" }
+		if got := ToolsFor([]string{tool}, sees); len(got) != 0 {
+			t.Errorf("%s with read rights only", tool)
+		}
+		if got := ToolsFor([]string{tool}, func(p, action string) bool { return action == "r" || p == edits }); len(got) != 1 {
+			t.Errorf("%s refused with %s:w", tool, edits)
+		}
+		if slices.Contains((Agent{Tools: []string{tool}}).TaskTools(), tool) {
+			t.Errorf("a company agent got %s on a task", tool)
+		}
+		info, _ := LookupTool(tool)
+		if !info.Writes || !info.Hidden || !info.Personal || !slices.Equal(info.Tiers, []string{TierPrivate}) || ToolResultShareable(tool) {
+			t.Errorf("%s = %+v", tool, info)
+		}
 	}
 }
 

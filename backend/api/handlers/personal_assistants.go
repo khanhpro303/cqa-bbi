@@ -187,7 +187,7 @@ func (a personalAssistantsAPI) choices(ctx context.Context, person workspacePers
 		return assistantChoices{}, err
 	}
 	out := assistantChoices{
-		Tools:     agents.PersonalTools(func(perm string) bool { return person.may(perm, "r") }),
+		Tools:     agents.PersonalTools(person.may),
 		Providers: []assistantProvider{},
 		Enabled:   enabled,
 		Limits: assistantLimits{Agents: limits.PersonalAgents, OpenTasks: limits.PersonalOpen,

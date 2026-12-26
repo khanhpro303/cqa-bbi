@@ -33,6 +33,8 @@ export interface AssistantTool {
   writes: boolean
   // Workspace permissions the person lacks to have the tool used for them.
   needs: string[]
+  // The one permission it takes to change data, not only to see it.
+  edit?: string
 }
 
 export interface AssistantOptions {

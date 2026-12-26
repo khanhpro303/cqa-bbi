@@ -91,6 +91,11 @@ var toolCatalog = []ToolInfo{
 	// assistant works for may read them.
 	{Name: ToolSearchDrive, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true, Personal: true},
 	{Name: ToolReadAgentPlaybook, Group: ToolGroupKnowledge, Tiers: bothTiers, Hidden: true, Tasks: true},
+	// What a personal assistant only prepares: nothing is written or sent until
+	// the person it works for approves it on the app (agenttask.Proposer).
+	{Name: ToolProposeOrder, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true, Personal: true},
+	{Name: ToolProposeComplaint, Group: ToolGroupComplaints, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true, Personal: true},
+	{Name: ToolProposeCustomerMessage, Group: ToolGroupCustomers, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true, Personal: true},
 	{Name: "complaint_record", Group: ToolGroupComplaints, Tiers: bothTiers, Writes: true},
 	{Name: "recommend_products", Group: ToolGroupProducts, Tiers: bothTiers},
 	{Name: "customer_purchase_history", Group: ToolGroupOrders, Tiers: bothTiers},
@@ -192,6 +197,10 @@ const (
 	ToolReadFile      = "read_file"
 	ToolSearchDrive   = "search_drive"
 	ToolPastWork      = "past_work"
+	// Changes a personal assistant proposes (agenttask.Proposer).
+	ToolProposeOrder           = "propose_order"
+	ToolProposeComplaint       = "propose_complaint"
+	ToolProposeCustomerMessage = "propose_customer_message"
 	// Long-term memory (package agentmemory).
 	ToolRemember     = "remember"
 	ToolRecallMemory = "recall_memory"
@@ -299,6 +308,18 @@ var ToolPermission = map[string][]string{
 	ToolLookupDelivery: {"orders", "crm"},
 	// The app shows a customer's debt on the debt report, a job's page.
 	ToolLookupCustomerDebt: {"jobs", "crm"},
+	// They name the customer, and the groups to write to.
+	ToolProposeOrder:     {"orders", "crm"},
+	ToolProposeComplaint: {"cases", "crm"},
+}
+
+// ToolEditPermission is the one of a tool's permissions that the person must
+// hold to change things ("w"), not only to read: they approve what the tool
+// proposes.
+var ToolEditPermission = map[string]string{
+	ToolProposeOrder:           "orders",
+	ToolProposeComplaint:       "cases",
+	ToolProposeCustomerMessage: "crm",
 }
 
 // toolPermissions lists what a person needs to have t used for them; false
@@ -317,16 +338,33 @@ func toolPermissions(t ToolInfo) ([]string, bool) {
 	}
 }
 
+// toolMissing lists which of t's permissions a person lacks (has reports what
+// they hold); false when nothing says what t needs.
+func toolMissing(t ToolInfo, has func(permission, action string) bool) ([]string, bool) {
+	perms, known := toolPermissions(t)
+	missing := []string{}
+	for _, perm := range perms {
+		action := "r"
+		if perm == ToolEditPermission[t.Name] {
+			action = "w"
+		}
+		if !has(perm, action) {
+			missing = append(missing, perm)
+		}
+	}
+	return missing, known
+}
+
 // CustomerDataPermissions lists what a person needs to see what the tool
-// answers, when that is customers' data (orders, customers, debt); none for
-// any other tool.
+// answers, when that is customers' data (orders, customers, debt, complaints);
+// none for any other tool.
 func CustomerDataPermissions(tool string) []string {
 	t, ok := LookupTool(tool)
 	if !ok {
 		return nil
 	}
 	switch t.Group {
-	case ToolGroupOrders, ToolGroupDebt, ToolGroupCustomers:
+	case ToolGroupOrders, ToolGroupDebt, ToolGroupCustomers, ToolGroupComplaints:
 		perms, _ := toolPermissions(t)
 		return perms
 	}
@@ -334,17 +372,16 @@ func CustomerDataPermissions(tool string) []string {
 }
 
 // ToolsFor keeps the tools a person may have an agent use for them: has
-// reports whether they hold a workspace permission (read). A tool outside
-// the catalog, or in a group without an entry, is dropped (fail closed).
-func ToolsFor(tools []string, has func(permission string) bool) []string {
+// reports whether they hold a workspace permission. A tool outside the
+// catalog, or in a group without an entry, is dropped (fail closed).
+func ToolsFor(tools []string, has func(permission, action string) bool) []string {
 	out := make([]string, 0, len(tools))
 	for _, name := range tools {
 		t, ok := LookupTool(name)
 		if !ok {
 			continue
 		}
-		perms, known := toolPermissions(t)
-		if !known || slices.ContainsFunc(perms, func(perm string) bool { return !has(perm) }) {
+		if missing, known := toolMissing(t, has); !known || len(missing) > 0 {
 			continue
 		}
 		out = append(out, name)

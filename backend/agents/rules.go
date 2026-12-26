@@ -130,6 +130,7 @@ var messageTemplates = []string{
 	engine.PromptInternalWorkManagerDue,
 	engine.PromptMyAssistantAsks,
 	engine.PromptMyAssistantDone,
+	engine.PromptMyAssistantCustomerDraft,
 	engine.PromptReconSendZaloText,
 	engine.PromptReconSendEmailSubject,
 	engine.PromptReconSendEmailText,

@@ -95,7 +95,7 @@ func AgentTaskExec(cfg *config.Config) agenttask.Exec {
 			turn.SystemPrompt += assistantMemory(ctx, turn)
 		}
 		agent := turn.Agent
-		agent.Tools = agents.ToolsFor(agent.Tools, func(perm string) bool { return person.may(perm, "r") })
+		agent.Tools = agents.ToolsFor(agent.Tools, person.may)
 		scope, err := engine.ResolvePrivateERPPermissions(ctx, t.TenantID)
 		if err != nil {
 			return agenttask.Outcome{}, fmt.Errorf("resolve task ERP permissions: %w", err)
@@ -396,13 +396,20 @@ func (n agentTaskNames) view(t models.AgentTask) agentTaskView {
 		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, EndedAt: t.EndedAt,
 		CanDecide: agentTaskDecides(t, n.viewer, n.viewerRole), CanAnswer: n.may(t, agentTaskAnswer),
 	}
-	if q, ok := agenttask.ReadQuestion(t.Question); ok {
-		if q.Action != nil {
-			q.Action = &agenttask.Action{ID: q.Action.ID, Tool: q.Action.Tool, Summary: q.Action.Summary}
-		}
+	if q, ok := questionView(t.Question); ok {
 		v.Question = &q
 	}
 	return v
+}
+
+// questionView is a question as the page shows it: the held action by what it
+// is, never with its arguments.
+func questionView(raw []byte) (agenttask.Question, bool) {
+	q, ok := agenttask.ReadQuestion(raw)
+	if ok && q.Action != nil {
+		q.Action = &agenttask.Action{ID: q.Action.ID, Tool: q.Action.Tool, Summary: q.Action.Summary}
+	}
+	return q, ok
 }
 
 func agentTaskUserIDs(tasks []models.AgentTask, events []models.AgentTaskEvent) []string {
@@ -809,6 +816,9 @@ func (a AgentTasksAPI) get(c *gin.Context) {
 	}
 	eventViews := make([]agentTaskEventView, len(events))
 	for i, e := range events {
+		if q, ok := questionView(e.Data); ok && e.Kind == agenttask.EventAsked {
+			e.Data, _ = json.Marshal(q)
+		}
 		eventViews[i] = agentTaskEventView{ID: e.ID, TaskID: e.TaskID, Kind: e.Kind, Actor: names.actor(e.Actor), Text: e.Text, Data: e.Data, At: e.At}
 	}
 	if len(notes) > 0 {

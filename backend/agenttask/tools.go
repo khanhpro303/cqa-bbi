@@ -45,7 +45,7 @@ var stringList = func(description string) map[string]any {
 // Specs lists every tool of a task run. The guide (Guide) says when to use
 // them; the descriptions document arguments and results.
 func Specs() []ToolSpec {
-	return []ToolSpec{
+	return append([]ToolSpec{
 		{agents.ToolFinishTask, "Kết thúc việc đang làm và trả kết quả cho người (hoặc agent) đã giao. Sau khi gọi, dừng lượt.",
 			schema([]string{"result"}, map[string]any{
 				"result": field("string", "Kết quả đầy đủ: tóm tắt, số liệu chính, tên file đã tạo. Khi status=failed: lý do không làm được."),
@@ -121,7 +121,7 @@ func Specs() []ToolSpec {
 			})},
 		{agents.ToolPastWork, "Xem lại việc bạn đã làm trước đây cho chính người giao này (chỉ đọc). Không có task_id: các việc gần nhất, việc lặp lại chỉ có 3 lần mới nhất. Có task_id: mục tiêu, câu hỏi đáp, kết quả và file của việc đó (mở bằng read_file).",
 			schema(nil, map[string]any{"task_id": field("string", "Mã một việc cũ. Để trống để xem danh sách.")})},
-	}
+	}, proposalSpecs()...)
 }
 
 // IsTool reports whether name is a task tool.
@@ -151,6 +151,8 @@ type Toolbox struct {
 	Look Look
 	// Drive holds the company's notes for search_drive; nil: refused.
 	Drive *drivekb.Service
+	// Proposer serves the tools that propose a change; nil: refused.
+	Proposer Proposer
 }
 
 // Caller is the run that calls: from the signed permission token.
@@ -354,6 +356,9 @@ func (b Toolbox) Call(ctx context.Context, c Caller, name string, args map[strin
 		}
 		return ok(past)
 	}
+	if proposes(name) {
+		return b.propose(ctx, t, actor, name, args)
+	}
 	return refuse("unknown_tool", errors.New("công cụ không thuộc việc được giao"))
 }
 
@@ -507,6 +512,9 @@ func (b Toolbox) RunAction(ctx context.Context, t models.AgentTask, a Action) (s
 			return "", err
 		}
 		return "Đã gửi email tới " + strings.Join(d.To, ", "), nil
+	}
+	if proposes(a.Tool) {
+		return b.carry(ctx, t, a)
 	}
 	return "", errors.New("thao tác không hỗ trợ")
 }

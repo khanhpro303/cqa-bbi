@@ -568,6 +568,13 @@ describe('AgentTaskAnswer', () => {
     expect(assigner.find('[data-testid="task-approve"]').exists()).toBe(true)
   })
 
+  it('says what approving does: sending an email, or making the change', () => {
+    const label = (tool: string) => mount(AgentTaskAnswer, { props: { tenantId: 'tenant-1', canEdit: true,
+      task: task({ ...waiting, question: { ...waiting.question!, action: { id: 'approval-1', tool, summary: 'x' } } }) }, global, shallow: true }).find('[data-testid="task-approve"]').text()
+    expect(label('send_email')).toBe('at_approve')
+    expect(label('propose_order')).toBe('at_approve_do')
+  })
+
   it('refuses approval when the server did not provide an approval id', async () => {
     const withoutID = task({ ...waiting, question: { ...waiting.question!, action: { tool: 'send_email', summary: 'Gửi email' } as any } })
     const wrapper = mount(AgentTaskAnswer, { props: { tenantId: 'tenant-1', task: withoutID, canEdit: true }, global, shallow: true })

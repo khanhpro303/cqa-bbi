@@ -206,6 +206,12 @@ describe('AssistantDialog', () => {
     expect(ticked.wrapper.find('[data-testid="assistant-tool-lookup_order"]').attributes('disabled')).toBe('false')
   })
 
+  it('tells the right to change data from the right to see it', () => {
+    const { vm } = open()
+    expect(vm.needs({ name: 'propose_order', group: 'orders', writes: true, needs: ['orders', 'crm'], edit: 'orders' })).toBe('ma_tool_needs_edit, CRM')
+    expect(vm.needs({ name: 'lookup_order', group: 'orders', writes: false, needs: ['orders'] })).toBe('Đơn hàng')
+  })
+
   it('edits a copy, never itself as a teammate, and shows which field was refused', async () => {
     const own = assistant()
     const { wrapper, vm } = open({ assistant: own, all: [own, assistant({ id: 'a2', name: 'Lan' })] })

@@ -22,7 +22,7 @@
         />
         <div class="d-flex flex-wrap ga-2">
           <v-btn color="primary" variant="flat" prepend-icon="mdi-check" :loading="busy === 'approve'" :disabled="!!busy || !question.action?.id"
-            data-testid="task-approve" @click="send({ decision: 'approve', text: note })">{{ $t('at_approve') }}</v-btn>
+            data-testid="task-approve" @click="send({ decision: 'approve', text: note })">{{ $t(question.action?.tool === 'send_email' ? 'at_approve' : 'at_approve_do') }}</v-btn>
           <v-btn variant="outlined" color="error" prepend-icon="mdi-close" :loading="busy === 'reject'" :disabled="!!busy || !question.action?.id"
             data-testid="task-reject" @click="send({ decision: 'reject', text: note })">{{ $t('at_reject') }}</v-btn>
         </div>
