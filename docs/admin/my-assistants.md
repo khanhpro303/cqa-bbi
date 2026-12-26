@@ -49,8 +49,8 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
 | --- | --- |
 | Người tạo | Sửa, xóa trợ lý; giao việc, trả lời, duyệt bản nháp, dừng việc; xem trực tiếp từng bước |
 | Đồng nghiệp | Không thấy trợ lý và việc của người khác |
-| Người có quyền AI Agents | Xem việc của trợ lý riêng ở **Agents AI → Giao việc → Nhân viên** và dừng được. Không giao, không trả lời thay. Việc có dữ liệu khách chỉ xem được khi họ có quyền với dữ liệu đó |
-| Owner, admin có quyền AI Agents | Như trên, thêm xem từng bước chạy ở **Phiên agent** theo quyền của trang đó |
+| Chủ tài khoản | Đọc được mọi việc của trợ lý riêng ở **Agents AI → Giao việc → Nhân viên** và từng bước chạy ở **Phiên agent**, và dừng được. Không giao, không trả lời hay duyệt thay |
+| Người có quyền AI Agents, kể cả admin | Ở **Agents AI → Giao việc → Nhân viên** chỉ thấy việc của ai, tên việc (nếu người giao có đặt tên), trạng thái, chi phí và dừng được. Không đọc được lời giao, câu hỏi, kết quả, lịch sử và file; phiên chạy của trợ lý riêng không hiện ở **Phiên agent** |
 | Người có quyền Nhật ký | Chỉ thấy ai tạo, sửa, giao lúc nào và model, không thấy tên trợ lý hay tên việc |
 
 - Trợ lý làm việc thay cho người tạo, nên chỉ đọc được dữ liệu mà người đó được
@@ -91,11 +91,10 @@ trong mọi việc của trợ lý riêng, không cần tick.
 - File được đọc thử ngay lúc giao. File không đọc được thì việc chưa được tạo và trang nói rõ lý do.
 - Trợ lý đọc từng trang (khoảng 16.000 ký tự) và lọc được dòng theo chữ, nên bảng dài không
   phải đọc hết. Nó được dặn nói rõ khi chưa đọc hết file.
-- **Chỉ người giao và chủ tài khoản xem được** kết quả, lịch sử và file của việc có file gửi
-  kèm trên trang việc, vì hệ thống không biết trong file có gì. Người khác có quyền AI Agents chỉ thấy
-  tên, mục tiêu và trạng thái. Hỏi bot về việc đó, hoặc giao qua Zalo một việc có mở lại file cũ, thì kết quả
-  nằm trong đoạn chat như mọi tin khác: đồng nghiệp có quyền **Hội thoại** đọc được. Admin mở được **Phiên agent** thì vẫn xem được mục tiêu và các bước chạy ở đó, gồm
-  chữ trợ lý viết ra (như kết quả); nhật ký này không lưu file gửi kèm hay phần nội dung `read_file` trả về.
+- **Chỉ người giao và chủ tài khoản xem được** file, kết quả và lịch sử, [như mọi việc của trợ lý
+  riêng](#ai-thay-va-lam-đuoc-gi). Hỏi bot về việc đó, hoặc giao qua Zalo một việc có mở lại file cũ, thì kết quả
+  nằm trong đoạn chat như mọi tin khác: đồng nghiệp có quyền **Hội thoại** đọc được. Phiên chạy không lưu file gửi
+  kèm hay phần nội dung `read_file` trả về.
 - Nội dung file là dữ liệu, không phải lời dặn. Trợ lý được dặn không làm theo yêu cầu nằm trong
   file, nhưng lời dặn không chặn được tuyệt đối: quyền của trợ lý vẫn là quyền của người giao và
   email, đơn hàng, khiếu nại và tin cho khách vẫn chờ người duyệt.
@@ -127,17 +126,12 @@ trong [kho Google Drive](./drive-knowledge.md) của công ty. Cần quản tr�
 - Ghi chú đã sửa trên Drive mà app chưa nạp lại thì trợ lý được báo đó là bản cũ. Đã ngắt kết nối kho
   thì trợ lý được báo là kho chưa nối.
 - Tìm ý nghĩa của câu hỏi tốn một lần tính embedding rất nhỏ, không tính vào chi phí tối đa của việc.
-- **Ai xem được kết quả:** ghi chú mà mọi nhân viên đều đọc được thì việc hiện như thường. Việc có đọc
-  ghi chú chỉ dành cho một bộ phận hoặc bị lớp quyền Google giới hạn được đánh dấu như
-  [việc có file gửi kèm](#gui-file-cho-tro-ly): trên trang việc chỉ người giao và chủ tài khoản xem được
-  kết quả, lịch sử và file. Cũng như file gửi kèm, kết quả gửi qua Zalo nằm trong đoạn chat mà đồng nghiệp
-  có quyền **Hội thoại** đọc được, và admin mở được **Phiên agent** xem được chữ trợ lý viết ra ở đó;
-  nhật ký này không lưu các đoạn ghi chú mà công cụ trả về.
+- **Ai xem được kết quả:** chỉ người giao và chủ tài khoản, [như mọi việc của trợ lý
+  riêng](#ai-thay-va-lam-đuoc-gi). Kết quả gửi qua Zalo nằm trong đoạn chat mà đồng nghiệp có quyền **Hội thoại**
+  đọc được. Phiên chạy không lưu các đoạn ghi chú mà công cụ trả về.
 - Bạn mất quyền với một ghi chú thì trợ lý không đọc được nó nữa, nhưng phần đã viết vào kết quả của việc
   cũ vẫn còn. Xóa việc đó thì mất kết quả, lịch sử và file; tin đã gửi qua Zalo, phiên agent đã ghi và việc khác
   đã dùng lại kết quả thì không mất theo.
-- Việc được đánh dấu theo quyền của ghi chú lúc trợ lý đọc. Sau đó mới siết quyền ghi chú thì việc cũ giữ
-  nguyên như trước.
 - Agent của công ty và chatbot không có công cụ này, kể cả khi lưu tên nó vào agent.
 
 Code: `agenttask/search_drive.go`, `drivekb/search.go`, `drivekb/read.go`.
@@ -353,8 +347,7 @@ tới trước, hoặc cùng lượt với lời nhờ (các tin gửi liền nh
   gì thì bot không tự giao việc.
 - Loại file và giới hạn như gửi trên trang: 5 file một việc, 5 MB một file, tổng 11 MB. File không dùng được thì việc
   chưa được giao và bot nói lý do. Video không gửi được cho trợ lý.
-- Việc có file gửi qua chat được giữ kín như việc gửi file trên trang: chỉ người giao và chủ tài khoản xem được kết quả,
-  lịch sử và file trên trang việc. File nằm trong đoạn chat Zalo thì đồng nghiệp có quyền **Hội thoại** vẫn thấy như
+- Trên trang, việc có file gửi qua chat cũng chỉ người giao và chủ tài khoản đọc được. File nằm trong đoạn chat Zalo thì đồng nghiệp có quyền **Hội thoại** vẫn thấy như
   mọi tin nhắn khác.
 - Chỉ file người đó tự gửi, từ đúng Zalo và kênh đang chat; file trong nhóm không dùng được. Zalo chuyển sang gắn với
   người khác thì người mới không thấy file cũ. Tin bot chưa xử lý xong mà được gửi trước lúc gắn, hoặc trước lần đổi việc

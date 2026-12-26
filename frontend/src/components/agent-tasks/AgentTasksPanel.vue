@@ -40,7 +40,7 @@
               :aria-current="task.id === selectedId || undefined" :data-testid="`tasks-row-${task.id}`" @click="select(task.id)">
               <AgentTile :name="nameOf(task.agent)" :status="stateOf(task)" />
               <span class="atp-item-body">
-                <span class="atp-item-title">{{ task.title }}</span>
+                <span class="atp-item-title">{{ task.title || $t('at_private_title') }}</span>
                 <span class="atp-item-meta">
                   <span class="cqa-state" :class="`is-${STATUS_COLOR[stateOf(task)]}`">{{ $t(shown === 'personal' && stateOf(task) === 'waiting_human' ? 'at_waiting_owner' : `at_status_${stateOf(task)}`) }}</span>
                   <span :class="{ 'text-truncate': shown !== 'personal' }">· <template v-if="shown === 'personal'">{{ nameOf(task.assigner) }} · </template>{{ nameOf(task.agent) }}</span>

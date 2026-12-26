@@ -35,10 +35,10 @@ type AgentSessionsAPI struct {
 
 // NewAgentSessionsAPI reads recorded runs and the given providers' runs.
 func NewAgentSessionsAPI(providers ...agentsession.Provider) AgentSessionsAPI {
-	all := []agentsession.Provider{agentsession.Recorded{
+	all := []agentsession.Provider{recordedRuns{agentsession.Recorded{
 		DB: db.DB, Permission: models.PermAIAgentManagement,
 		KindPermissions: map[string]string{agents.KindSales: models.PermSalesAgentManagement},
-	}}
+	}}}
 	for _, p := range providers {
 		if p != nil {
 			all = append(all, p)
@@ -48,7 +48,8 @@ func NewAgentSessionsAPI(providers ...agentsession.Provider) AgentSessionsAPI {
 }
 
 // Register mounts the routes: managers who may read agent settings see
-// every agent's work (chats included), as for browser tasks. Deleting runs
+// every agent's work (chats included), as for browser tasks, except what
+// personal assistants do for others (recordedRuns). Deleting runs
 // and having the AI review them take the edit grant. Workspace retention also affects Sales runs.
 func (a AgentSessionsAPI) Register(tenant *gin.RouterGroup) {
 	group := tenant.Group("/agent-sessions", middleware.RequireRole("owner", "admin"), middleware.RequirePermission(models.PermAIAgentManagement, "r"))
@@ -67,7 +68,12 @@ func (a AgentSessionsAPI) Register(tenant *gin.RouterGroup) {
 func agentSessionViewer(c *gin.Context) agentsession.Viewer {
 	return agentsession.Viewer{
 		TenantID: middleware.GetTenantID(c), UserID: middleware.GetUserID(c),
-		Can: func(permission, action string) bool { return middleware.HasTenantPermission(c, permission, action) },
+		Can: func(permission, action string) bool {
+			if permission == readsEveryAssistant {
+				return middleware.GetTenantRole(c) == "owner"
+			}
+			return middleware.HasTenantPermission(c, permission, action)
+		},
 	}
 }
 

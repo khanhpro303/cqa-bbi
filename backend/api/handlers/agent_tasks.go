@@ -258,8 +258,8 @@ type agentTaskView struct {
 	CanDecide bool `json:"can_decide"`
 	// CanAnswer: the viewer may answer what the task asks (agentTaskNames.may).
 	CanAnswer bool `json:"can_answer"`
-	// Restricted: the tree read customers' data the viewer may not see, so
-	// only what the person who gave it wrote is here (agentTaskNames.sees).
+	// Restricted: the viewer may not read what the tree holds
+	// (agentTaskNames.sees), so only restrictedView is here.
 	Restricted bool `json:"restricted,omitempty"`
 }
 
@@ -313,8 +313,8 @@ const (
 // may reports whether the viewer may do act to the tree t is in, by whose it
 // is; what a tree they follow holds is for sees. The company's trees go by the
 // AI Agents grant. Work with a personal assistant is its owner's; staff who
-// manage agents follow it, and may stop it, but do not answer in the owner's
-// place.
+// manage agents see that it is there (restrictedView), and may stop it, but do
+// not answer in the owner's place.
 func (n agentTaskNames) may(t models.AgentTask, act agentTaskAct) bool {
 	action := "w"
 	if act == agentTaskRead {
@@ -327,23 +327,32 @@ func (n agentTaskNames) may(t models.AgentTask, act agentTaskAct) bool {
 }
 
 // sees reports whether the viewer may read what root's tree holds: results,
-// questions, history, files. The person who gave the company's agents work
-// and the owner always do; anyone else, and who runs personal assistants,
-// needs the rights to the customer data its runs read, as on the pages that
-// show it. A tree that read none is open to all who see tasks. One marked
-// agenttask.GivenFiles is the giver's and the owner's alone.
+// questions, history, files. Work with a personal assistant, and a tree marked
+// agenttask.GivenFiles, is the giver's and the workspace owner's alone. The
+// person who gave the company's agents work and the owner always do; anyone
+// else, and who runs personal assistants, needs the rights to the customer
+// data its runs read, as on the pages that show it. A company tree that read
+// none is open to all who see tasks.
 func (n agentTaskNames) sees(root models.AgentTask) bool {
-	if agenttask.HoldsGivenFiles(root) && !agentTaskDecides(root, n.viewer, n.viewerRole) {
+	if (root.OwnerUserID != "" || agenttask.HoldsGivenFiles(root)) && !agentTaskDecides(root, n.viewer, n.viewerRole) {
 		return false
 	}
 	return (root.OwnerUserID == "" && agentTaskDecides(root, n.viewer, n.viewerRole)) || agenttask.DataVisible(root, n.viewerHas)
 }
 
 // restrictedView is a tree for a colleague who may not see its data: the
-// task as it was given, and how it goes.
+// task as it was given, and how it goes. What someone asks their own
+// assistant is theirs too: of that, only the name they gave the task is left,
+// none when the name is the request's own first line.
 func (n agentTaskNames) restrictedView(root models.AgentTask) agentTaskView {
 	v := n.view(root)
 	v.Result, v.Error, v.Question, v.Restricted = "", "", nil, true
+	if root.OwnerUserID != "" && root.OwnerUserID != n.viewer {
+		if strings.HasPrefix(root.Goal, strings.TrimSuffix(root.Title, "…")) {
+			v.Title = ""
+		}
+		v.Goal, v.Expected, v.Inputs = "", "", nil
+	}
 	return v
 }
 
@@ -458,7 +467,7 @@ func (e errBudgetRange) Unwrap() error { return agenttask.ErrInvalid }
 
 // errAgentTaskRestricted: the tree holds data the viewer may not see
 // (agentTaskNames.sees).
-var errAgentTaskRestricted = errors.New("Việc này có dữ liệu đơn hàng, khách hàng, công nợ, hoặc file, tài liệu riêng của người giao mà tài khoản của bạn chưa được xem.")
+var errAgentTaskRestricted = errors.New("Việc này là của trợ lý riêng, chỉ người giao và chủ tài khoản xem được, hoặc có dữ liệu đơn hàng, khách hàng, công nợ mà tài khoản của bạn chưa được xem.")
 
 func agentTaskError(c *gin.Context, err error) {
 	var file *agenttask.GivenFileError
