@@ -36,7 +36,7 @@ import { ModuleScene, useSceneReady } from '../components/module-hero/lazyScene'
 import { palettes } from '../components/module-hero/palettes'
 import { useColorMode } from '../composables/useColorMode'
 
-const logoUrl = '/assets/brand/icons/icon-192.png?v=2'
+const logoUrl = '/assets/brand/icons/icon-192.png?v=3'
 
 const { isDark, toggleColorMode } = useColorMode()
 const ready = useSceneReady()

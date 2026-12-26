@@ -390,7 +390,7 @@ import ProfileDialog from '../components/profile/ProfileDialog.vue'
 
 const GuideHost = defineAsyncComponent(() => import('../components/guide/GuideHost.vue'))
 
-const logoUrl = '/assets/brand/icons/icon-192.png?v=2'
+const logoUrl = '/assets/brand/icons/icon-192.png?v=3'
 
 const route = useRoute()
 const router = useRouter()
