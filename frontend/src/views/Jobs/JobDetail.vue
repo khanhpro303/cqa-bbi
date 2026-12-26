@@ -224,13 +224,13 @@
     </v-alert>
 
     <!-- KPI Stat Cards: QC -->
-    <v-row class="mb-4" v-if="!isPromotionSyncJob && groupedResults.length && !isClassification">
+    <v-row class="mb-4" v-if="!isPromotionSyncJob && resultSummary?.conversations && !isClassification">
       <v-col cols="6" sm="3">
         <v-card class="pa-4">
           <div class="d-flex justify-space-between align-center">
             <div>
               <div class="text-body-2 text-grey">{{ $t('conversations_analyzed') }}</div>
-              <div class="text-h5 font-weight-bold mt-1">{{ aggregateStats.analyzed }}</div>
+              <div class="text-h5 font-weight-bold mt-1">{{ resultSummary.evaluated }}</div>
             </div>
             <v-icon color="primary" size="32" class="opacity-50">mdi-message-text</v-icon>
           </div>
@@ -241,7 +241,7 @@
           <div class="d-flex justify-space-between align-center">
             <div>
               <div class="text-body-2 text-grey">{{ $t('job_pass_rate') }}</div>
-              <div class="text-h5 font-weight-bold mt-1">{{ aggregateStats.passRate }}%</div>
+              <div class="text-h5 font-weight-bold mt-1">{{ passRate }}%</div>
             </div>
             <v-icon color="success" size="32" class="opacity-50">mdi-check-circle</v-icon>
           </div>
@@ -252,7 +252,7 @@
           <div class="d-flex justify-space-between align-center">
             <div>
               <div class="text-body-2 text-grey">{{ $t('issues_found') }}</div>
-              <div class="text-h5 font-weight-bold mt-1">{{ aggregateStats.issues }}</div>
+              <div class="text-h5 font-weight-bold mt-1">{{ resultSummary.issues }}</div>
             </div>
             <v-icon color="error" size="32" class="opacity-50">mdi-alert-circle</v-icon>
           </div>
@@ -263,7 +263,7 @@
           <div class="d-flex justify-space-between align-center">
             <div>
               <div class="text-body-2 text-grey">{{ $t('job_avg_score') }}</div>
-              <div class="text-h5 font-weight-bold mt-1">{{ aggregateStats.avgScore }}/100</div>
+              <div class="text-h5 font-weight-bold mt-1">{{ resultSummary.average_score }}/100</div>
             </div>
             <v-icon color="warning" size="32" class="opacity-50">mdi-star</v-icon>
           </div>
@@ -272,13 +272,13 @@
     </v-row>
 
     <!-- KPI Stat Cards: Classification -->
-    <v-row class="mb-4" v-if="groupedResults.length && isClassification">
+    <v-row class="mb-4" v-if="resultSummary?.conversations && isClassification">
       <v-col cols="6" sm="4">
         <v-card class="pa-4">
           <div class="d-flex justify-space-between align-center">
             <div>
               <div class="text-body-2 text-grey">Tổng cuộc chat</div>
-              <div class="text-h5 font-weight-bold mt-1">{{ groupedResults.length }}</div>
+              <div class="text-h5 font-weight-bold mt-1">{{ resultSummary.conversations }}</div>
             </div>
             <v-icon color="primary" size="32" class="opacity-50">mdi-message-text</v-icon>
           </div>
@@ -289,7 +289,7 @@
           <div class="d-flex justify-space-between align-center">
             <div>
               <div class="text-body-2 text-grey">Đã phân loại</div>
-              <div class="text-h5 font-weight-bold mt-1">{{ groupedResults.filter(g => g.verdict !== 'SKIP').length }}</div>
+              <div class="text-h5 font-weight-bold mt-1">{{ resultSummary.evaluated }}</div>
             </div>
             <v-icon color="secondary" size="32" class="opacity-50">mdi-tag-check</v-icon>
           </div>
@@ -300,7 +300,7 @@
           <div class="d-flex justify-space-between align-center">
             <div>
               <div class="text-body-2 text-grey">Bỏ qua</div>
-              <div class="text-h5 font-weight-bold mt-1">{{ groupedResults.filter(g => g.verdict === 'SKIP').length }}</div>
+              <div class="text-h5 font-weight-bold mt-1">{{ resultSummary.skipped }}</div>
             </div>
             <v-icon color="grey" size="32" class="opacity-50">mdi-tag-off</v-icon>
           </div>
@@ -309,7 +309,7 @@
     </v-row>
 
     <!-- Trend Chart (QC only) -->
-    <v-card class="pa-4 mb-4" v-if="!isPromotionSyncJob && jobStore.jobResults.length > 0 && !isClassification && job?.job_type !== 'chatbot_toggle'">
+    <v-card class="pa-4 mb-4" v-if="!isPromotionSyncJob && resultSummary?.conversations && !isClassification && job?.job_type !== 'chatbot_toggle'">
       <div class="text-subtitle-1 font-weight-bold mb-3">
         <v-icon start size="small">mdi-chart-line</v-icon>
         {{ $t('job_trend') }}
@@ -708,13 +708,13 @@
           <!-- Filter chips: Classification -->
           <template v-if="isClassification">
             <v-chip size="small" :variant="resultFilter === 'classified' ? 'flat' : 'outlined'" :color="resultFilter === 'classified' ? 'secondary' : ''" @click="resultFilter = 'classified'; resultPage = 1">
-              Đã phân loại: {{ groupedResults.filter(g => g.verdict !== 'SKIP').length }}
+              Đã phân loại: {{ resultSummary?.evaluated ?? 0 }}
             </v-chip>
             <v-chip size="small" :variant="resultFilter === 'all' ? 'flat' : 'outlined'" :color="resultFilter === 'all' ? 'primary' : ''" @click="resultFilter = 'all'; resultPage = 1">
-              {{ $t('filter_all') }}: {{ groupedResults.length }}
+              {{ $t('filter_all') }}: {{ resultSummary?.conversations ?? 0 }}
             </v-chip>
             <v-chip size="small" :variant="resultFilter === 'skip' ? 'flat' : 'outlined'" :color="resultFilter === 'skip' ? 'grey' : ''" @click="resultFilter = 'skip'; resultPage = 1">
-              Bỏ qua: {{ groupedResults.filter(g => g.verdict === 'SKIP').length }}
+              Bỏ qua: {{ resultSummary?.skipped ?? 0 }}
             </v-chip>
             <v-select
               v-model="tagFilter"
@@ -725,21 +725,22 @@
               variant="outlined"
               hide-details
               style="max-width: 200px;"
+              @update:model-value="resultPage = 1"
             />
           </template>
           <!-- Filter chips: QC -->
           <template v-else>
             <v-chip size="small" :variant="resultFilter === 'all' ? 'flat' : 'outlined'" :color="resultFilter === 'all' ? 'primary' : ''" @click="resultFilter = 'all'; resultPage = 1">
-              {{ $t('filter_all') }}: {{ groupedResults.length }}
+              {{ $t('filter_all') }}: {{ resultSummary?.conversations ?? 0 }}
             </v-chip>
             <v-chip size="small" :variant="resultFilter === 'fail' ? 'flat' : 'outlined'" :color="resultFilter === 'fail' ? 'error' : ''" @click="resultFilter = 'fail'; resultPage = 1">
-              {{ $t('filter_failed') }}: {{ groupedResults.filter(g => g.verdict === 'FAIL').length }}
+              {{ $t('filter_failed') }}: {{ resultSummary?.failed ?? 0 }}
             </v-chip>
             <v-chip size="small" :variant="resultFilter === 'pass' ? 'flat' : 'outlined'" :color="resultFilter === 'pass' ? 'success' : ''" @click="resultFilter = 'pass'; resultPage = 1">
-              {{ $t('filter_passed') }}: {{ groupedResults.filter(g => g.verdict === 'PASS').length }}
+              {{ $t('filter_passed') }}: {{ resultSummary?.passed ?? 0 }}
             </v-chip>
             <v-chip size="small" :variant="resultFilter === 'skip' ? 'flat' : 'outlined'" :color="resultFilter === 'skip' ? 'grey' : ''" @click="resultFilter = 'skip'; resultPage = 1">
-              Bỏ qua: {{ groupedResults.filter(g => g.verdict === 'SKIP').length }}
+              Bỏ qua: {{ resultSummary?.skipped ?? 0 }}
             </v-chip>
           </template>
           <v-btn v-if="selectedRunId" variant="text" size="small" prepend-icon="mdi-refresh" color="primary" @click="loadAllResults">
@@ -757,9 +758,14 @@
           </v-btn>
         </div>
 
-        <div v-if="resultsLoading" class="text-center pa-4">Đang tải kết quả...</div>
-        <v-alert v-else-if="resultsError" type="error" variant="tonal">{{ resultsError }}</v-alert>
-        <div v-else-if="!filteredGroupedResults.length" class="text-center text-grey pa-4">
+        <!-- The page being read stays while the next one loads. -->
+        <v-progress-linear :active="resultsLoading && !!resultSummary" indeterminate color="primary" height="2" class="mb-2" />
+        <div v-if="resultsLoading && !resultSummary" class="text-center pa-4">Đang tải kết quả...</div>
+        <v-alert v-else-if="resultsFailed" type="error" variant="tonal">
+          Không tải được kết quả. Vui lòng thử lại.
+          <template #append><v-btn size="small" variant="text" @click="reloadResults">Thử lại</v-btn></template>
+        </v-alert>
+        <div v-else-if="!paginatedResults.length" class="text-center text-grey pa-4">
           {{ emptyResultsMessage }}
         </div>
         <!-- Table view: Classification -->
@@ -1296,10 +1302,11 @@ import { CUSTOMER_DEBT_REPORT } from '../../utils/customer-debt'
 import OpsReportJobCard from '../../components/ops-report/OpsReportJobCard.vue'
 import { emptyAnalysisRunReason } from '../../utils/analysis-run'
 import { formatJobSchedule } from '../../utils/job-schedule'
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, shallowRef, shallowReactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import { useJobStore, type Job, type JobResult } from '../../stores/jobs'
+import { useJobResults } from '../../composables/useJobResults'
 import { useAuthStore } from '../../stores/auth'
 import api from '../../api'
 import ChatAttachmentLink from '../../components/ChatAttachmentLink.vue'
@@ -1374,11 +1381,13 @@ function tagColor(tag: string): string {
   const idx = tags.indexOf(tag)
   return idx >= 0 ? TAG_COLORS[idx % TAG_COLORS.length] : TAG_COLORS[0]
 }
-const selectedRunId = ref<string | null>(null)
-const resultsLoading = ref(false)
-const resultsError = ref('')
+const {
+  filter: resultFilter, tag: tagFilter, page: resultPage, runId: selectedRunId,
+  loading: resultsLoading, failed: resultsFailed, load: reloadResults, showRun, clear: forgetResults,
+  summary: resultSummary, tags: availableTags, trend: resultTrend, pages: totalResultPages, conversations,
+} = useJobResults(tenantId, jobId)
 const emptyResultsMessage = computed(() => {
-  if (groupedResults.value.length) return 'Không có kết quả phù hợp với bộ lọc hiện tại.'
+  if (resultSummary.value?.conversations) return 'Không có kết quả phù hợp với bộ lọc hiện tại.'
   const run = jobStore.jobRuns.find(r => r.id === selectedRunId.value)
   if (run) {
     if (run.error_message) return run.error_message
@@ -1425,7 +1434,7 @@ const runConditionalError = computed(() => {
 const activeTab = ref('results')
 
 // ERP Cache Products
-const erpCacheProducts = ref<Record<string, any>[]>([])
+const erpCacheProducts = shallowRef<Record<string, any>[]>([])
 const erpCacheLoading = ref(false)
 const erpCacheBackgroundLoading = ref(false)
 const erpCacheError = ref('')
@@ -1437,13 +1446,13 @@ const erpCacheClearing = ref(false)
 const erpProductEndpoint = ref('danhmucvattuhanghoa/search')
 
 // Parent-SKU exclusion (Loại trừ dòng SP) tab
-const parentSkuList = ref<ParentSKURow[]>([])
+const parentSkuList = shallowRef<ParentSKURow[]>([])
 const parentSkuLoading = ref(false)
 const parentSkuError = ref('')
 const importModal = ref(false)
 const manageModal = ref(false)
 
-const customerCodeList = ref<CustomerCodeRow[]>([])
+const customerCodeList = shallowRef<CustomerCodeRow[]>([])
 const customerCodeLoading = ref(false)
 const customerCodeError = ref('')
 const customerImportModal = ref(false)
@@ -1512,7 +1521,7 @@ const erpCachePaginatedProducts = computed(() => {
 })
 
 // ERP Cache Customers
-const erpCustomerCacheRows = ref<Record<string, any>[]>([])
+const erpCustomerCacheRows = shallowRef<Record<string, any>[]>([])
 const erpCustomerCacheLoading = ref(false)
 const erpCustomerCacheBackgroundLoading = ref(false)
 const erpCustomerCacheError = ref('')
@@ -1554,8 +1563,6 @@ const erpCustomerCachePaginated = computed(() => {
   const start = (erpCustomerCachePage.value - 1) * erpCustomerCachePerPage
   return erpCustomerCacheFiltered.value.slice(start, start + erpCustomerCachePerPage)
 })
-const resultFilter = ref<'all' | 'fail' | 'pass' | 'skip' | 'classified'>('all')
-const tagFilter = ref<string | null>(null)
 const viewMode = ref<'card' | 'table'>('card')
 const detailDialog = ref(false)
 const dialogGroup = ref<ConversationGroup | null>(null)
@@ -1569,17 +1576,21 @@ const paginatedRuns = computed(() => {
   return jobStore.jobRuns.slice(start, start + runsPerPage)
 })
 
-// Results pagination
-const resultPage = ref(1)
-const resultsPerPage = 10
-const totalResultPages = computed(() => Math.ceil(filteredGroupedResults.value.length / resultsPerPage))
-const paginatedResults = computed(() => {
-  const start = (resultPage.value - 1) * resultsPerPage
-  return filteredGroupedResults.value.slice(start, start + resultsPerPage)
-})
+// Results: the page of conversations the server sent
+const paginatedResults = computed<ConversationGroup[]>(() => conversations.value.map(c => ({
+  conversationId: c.conversation_id,
+  customerName: c.customer_name,
+  channelId: c.channel_id,
+  conversationDate: c.conversation_date,
+  verdict: c.verdict,
+  score: c.score,
+  review: c.review,
+  violations: c.violations,
+  tags: c.tags,
+})))
 
 // Chat messages cache
-const chatMessages = ref<Record<string, any[]>>({})
+const chatMessages = shallowReactive<Record<string, any[]>>({})
 const lightboxSrc = ref('')
 const authImageCache = ref<Record<string, string>>({})
 const imagePayloadCache = new Map<string, ImageMessageView | null>()
@@ -1656,7 +1667,16 @@ function loadImagesForMessages(msgs: any[]) {
     }
   }
 }
-watch(chatMessages, (val) => { for (const msgs of Object.values(val)) { if (msgs?.length) loadImagesForMessages(msgs) } }, { deep: true })
+async function loadChatMessages(id: string) {
+  if (chatMessages[id]) return
+  try {
+    const { data } = await api.get(`/tenants/${tenantId.value}/conversations/${id}/messages`)
+    chatMessages[id] = data.messages || []
+    loadImagesForMessages(chatMessages[id])
+  } catch {
+    chatMessages[id] = []
+  }
+}
 onUnmounted(() => {
   stopPolling()
   for (const url of Object.values(authImageCache.value)) { if (url?.startsWith('blob:')) URL.revokeObjectURL(url) }
@@ -1670,64 +1690,19 @@ const parsedChannelCount = computed(() => {
   try { return JSON.parse(job.value?.input_channel_ids || '[]').length } catch { return 0 }
 })
 
-// Aggregate stats from results
-const aggregateStats = computed(() => {
-  const groups = groupedResults.value
-  if (!groups.length) return { analyzed: 0, passRate: 0, issues: 0, avgScore: 0 }
-  // Exclude SKIP from all stats
-  const evaluated = groups.filter(g => g.verdict !== 'SKIP')
-  const passed = evaluated.filter(g => g.verdict === 'PASS').length
-  const totalViolations = evaluated.reduce((sum, g) => sum + g.violations.length, 0)
-  const scores = evaluated.filter(g => g.score != null).map(g => g.score!)
-  const avgScore = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0
-  return {
-    analyzed: evaluated.length,
-    passRate: evaluated.length ? Math.round(passed / evaluated.length * 100) : 0,
-    issues: totalViolations,
-    avgScore,
-  }
+const passRate = computed(() => {
+  const summary = resultSummary.value
+  return summary?.evaluated ? Math.round(summary.passed / summary.evaluated * 100) : 0
 })
 
-// Trend chart — group theo ngày cuộc chat (conversation date), đếm theo conversation
-const trendChartData = computed(() => {
-  const results = jobStore.jobResults
-  // Bước 1: Group results theo conversation_id → xác định pass/fail/skip per conversation
-  const convMap = new Map<string, { date: string; hasViolation: boolean; isSkip: boolean }>()
-  for (const r of results) {
-    const existing = convMap.get(r.conversation_id) || {
-      date: r.conversation_date || r.created_at,
-      hasViolation: false,
-      isSkip: false,
-    }
-    if (r.result_type === 'qc_violation') existing.hasViolation = true
-    if (r.result_type === 'conversation_evaluation' && r.severity === 'SKIP') existing.isSkip = true
-    convMap.set(r.conversation_id, existing)
-  }
-  // Bước 2: Group conversations theo ngày → đếm passed/failed
-  const byDate = new Map<string, { passed: number; failed: number; label: string }>()
-  for (const [, conv] of convMap) {
-    const d = new Date(conv.date)
-    const label = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`
-    const sortKey = d.toISOString().slice(0, 10)
-    const existing = byDate.get(sortKey) || { passed: 0, failed: 0, label }
-    if (conv.isSkip) {
-      // exclude SKIP from trend chart
-    } else if (conv.hasViolation) {
-      existing.failed += 1
-    } else {
-      existing.passed += 1
-    }
-    byDate.set(sortKey, existing)
-  }
-  const sorted = [...byDate.entries()].sort((a, b) => a[0].localeCompare(b[0]))
-  return {
-    labels: sorted.map(([, v]) => v.label),
-    datasets: [
-      { label: 'Đạt', data: sorted.map(([, v]) => v.passed), borderColor: '#66BB6A', backgroundColor: '#66BB6A', fill: false, tension: 0.3, pointRadius: 4 },
-      { label: 'Không đạt', data: sorted.map(([, v]) => v.failed), borderColor: '#EF5350', backgroundColor: '#EF5350', fill: false, tension: 0.3, pointRadius: 4 },
-    ],
-  }
-})
+// Trend chart: conversations by the day they started
+const trendChartData = computed(() => ({
+  labels: resultTrend.value.map(day => day.date.slice(5).split('-').reverse().join('/')),
+  datasets: [
+    { label: 'Đạt', data: resultTrend.value.map(day => day.passed), borderColor: '#66BB6A', backgroundColor: '#66BB6A', fill: false, tension: 0.3, pointRadius: 4 },
+    { label: 'Không đạt', data: resultTrend.value.map(day => day.failed), borderColor: '#EF5350', backgroundColor: '#EF5350', fill: false, tension: 0.3, pointRadius: 4 },
+  ],
+}))
 
 const chartOptions = {
   responsive: true,
@@ -1738,29 +1713,6 @@ const chartOptions = {
     y: { beginAtZero: true, ticks: { stepSize: 1 } },
   },
 }
-
-// Filtered results
-// Available tags for classification filter dropdown
-const availableTags = computed(() => {
-  const tagSet = new Set<string>()
-  for (const g of groupedResults.value) {
-    for (const t of g.tags) tagSet.add(t)
-  }
-  return Array.from(tagSet).sort()
-})
-
-const filteredGroupedResults = computed(() => {
-  let results = groupedResults.value
-  if (resultFilter.value === 'pass') results = results.filter(g => g.verdict === 'PASS')
-  else if (resultFilter.value === 'fail') results = results.filter(g => g.verdict === 'FAIL')
-  else if (resultFilter.value === 'skip') results = results.filter(g => g.verdict === 'SKIP')
-  else if (resultFilter.value === 'classified') results = results.filter(g => g.verdict !== 'SKIP')
-  // Apply tag filter for classification
-  if (tagFilter.value) {
-    results = results.filter(g => g.tags.includes(tagFilter.value!))
-  }
-  return results
-})
 
 interface ConversationGroup {
   conversationId: string
@@ -1776,34 +1728,13 @@ interface ConversationGroup {
 
 async function toggleExpand(id: string) {
   expandedMap.value[id] = !expandedMap.value[id]
-  if (expandedMap.value[id] && !chatMessages.value[id]) {
-    try {
-      const { data } = await api.get(`/tenants/${tenantId.value}/conversations/${id}/messages`)
-      const messages = data.messages || []
-      chatMessages.value[id] = messages
-      // Extract customer name
-      if (messages.length) {
-        const customer = messages.find((m: any) => m.sender_type !== 'agent')
-        if (customer) {
-          const g = groupedResults.value.find(x => x.conversationId === id)
-          if (g) g.customerName = customer.sender_name
-        }
-      }
-    } catch {
-      chatMessages.value[id] = []
-    }
-  }
+  if (expandedMap.value[id]) await loadChatMessages(id)
 }
 
 async function openDetail(group: ConversationGroup) {
   dialogGroup.value = group
   detailDialog.value = true
-  if (!chatMessages.value[group.conversationId]) {
-    try {
-      const { data } = await api.get(`/tenants/${tenantId.value}/conversations/${group.conversationId}/messages`)
-      chatMessages.value[group.conversationId] = data.messages || []
-    } catch { chatMessages.value[group.conversationId] = [] }
-  }
+  await loadChatMessages(group.conversationId)
 }
 
 function isHighlighted(group: ConversationGroup, msg: any): boolean {
@@ -1834,62 +1765,6 @@ function formatPrice(val: any): string {
   if (isNaN(num)) return val
   return num.toLocaleString('vi-VN')
 }
-
-const groupedResults = computed<ConversationGroup[]>(() => {
-  const results = jobStore.jobResults
-  if (!results.length) return []
-
-  const latestRunPerConv = new Map<string, string>()
-  for (const r of results) {
-    const cid = r.conversation_id
-    const existing = latestRunPerConv.get(cid)
-    if (!existing || r.created_at > (results.find(x => x.job_run_id === existing && x.conversation_id === cid)?.created_at || '')) {
-      latestRunPerConv.set(cid, r.job_run_id)
-    }
-  }
-
-  const groups = new Map<string, ConversationGroup>()
-  for (const r of results) {
-    const cid = r.conversation_id
-    if (r.job_run_id !== latestRunPerConv.get(cid)) continue
-
-    if (!groups.has(cid)) {
-      groups.set(cid, {
-        conversationId: cid,
-        customerName: r.customer_name || '',
-        channelId: r.channel_id || '',
-        conversationDate: r.conversation_date || r.created_at,
-        verdict: 'PASS',
-        score: null,
-        review: '',
-        violations: [],
-        tags: [],
-      })
-    }
-    const g = groups.get(cid)!
-
-    if (r.result_type === 'conversation_evaluation') {
-      g.verdict = r.severity
-      g.review = r.evidence
-      const detail = parseDetail(r.detail)
-      g.score = detail?.score ?? null
-    } else if (r.result_type === 'classification_tag') {
-      g.tags.push(r.rule_name)
-      g.violations.push(r)
-      // Fallback: if no review yet, try to get summary from classification_tag detail
-      if (!g.review) {
-        const tagDetail = parseDetail(r.detail)
-        if (tagDetail?.summary) g.review = tagDetail.summary
-      }
-    } else if (r.result_type === 'qc_violation') {
-      g.violations.push(r)
-    }
-  }
-
-  return Array.from(groups.values()).sort((a, b) => {
-    return b.conversationDate.localeCompare(a.conversationDate)
-  })
-})
 
 let erpCacheLoadId = 0
 
@@ -2064,8 +1939,9 @@ async function clearERPCustomerCache() {
 }
 
 onMounted(async () => {
+  jobStore.jobRuns = [] // the runs of the job opened before this one
   job.value = await jobStore.fetchJob(tenantId.value, jobId.value)
-  if (job.value?.job_type === 'messenger_product_groups' || job.value?.job_type === 'product_recommendations' || job.value?.job_type === 'reconciliation_send' || job.value?.job_type === CUSTOMER_DEBT_REPORT) return
+  if (job.value?.job_type === 'messenger_product_groups' || job.value?.job_type === 'product_recommendations' || job.value?.job_type === 'reconciliation_send' || job.value?.job_type === 'sepay_transfer_notify' || job.value?.job_type === CUSTOMER_DEBT_REPORT) return
   if (isPromotionSyncJob.value) {
     activeTab.value = 'history'
     await jobStore.fetchJobRuns(tenantId.value, jobId.value)
@@ -2085,14 +1961,15 @@ onMounted(async () => {
     fetchERPCustomerCache() // non-blocking, loads in background
     fetchCustomerCodes() // non-blocking
   }
-  await jobStore.fetchJobRuns(tenantId.value, jobId.value)
-  await jobStore.fetchAllJobResults(tenantId.value, jobId.value)
-  // Load tenant AI settings (jobs use global settings)
-  try {
-    const { data } = await api.get(`/tenants/${tenantId.value}/jobs/${jobId.value}/ai-status`)
-    tenantAIProvider.value = data?.provider || 'claude'
-    tenantAIModel.value = data?.model || ''
-  } catch { /* fallback empty */ }
+  await Promise.all([
+    jobStore.fetchJobRuns(tenantId.value, jobId.value),
+    reloadResults(),
+    // Load tenant AI settings (jobs use global settings)
+    api.get(`/tenants/${tenantId.value}/jobs/${jobId.value}/ai-status`).then(({ data }) => {
+      tenantAIProvider.value = data?.provider || 'claude'
+      tenantAIModel.value = data?.model || ''
+    }).catch(() => { /* fallback empty */ }),
+  ])
   // Auto-start polling if job is currently running (e.g. after F5)
   if (isJobRunning.value) {
     startPolling()
@@ -2106,7 +1983,7 @@ function startPolling() {
       await jobStore.fetchJobRuns(tenantId.value, jobId.value)
       if (!isJobRunning.value) {
         // Job finished — fetch final results
-        if (!isPromotionSyncJob.value) await jobStore.fetchAllJobResults(tenantId.value, jobId.value)
+        if (!isPromotionSyncJob.value) await reloadResults()
         job.value = await jobStore.fetchJob(tenantId.value, jobId.value)
         stopPolling()
         return
@@ -2210,42 +2087,18 @@ async function cancelJob() {
     await api.post(`/tenants/${tenantId.value}/jobs/${jobId.value}/cancel`)
     stopPolling()
     await jobStore.fetchJobRuns(tenantId.value, jobId.value)
-    await jobStore.fetchAllJobResults(tenantId.value, jobId.value)
+    await reloadResults()
   } catch { /* ignore */ }
   finally { cancelling.value = false }
 }
 
 async function loadResults(runId: string) {
-  selectedRunId.value = runId
-  resultFilter.value = 'all'
-  resultPage.value = 1
   activeTab.value = 'results'
-  resultsLoading.value = true
-  resultsError.value = ''
-  jobStore.jobResults = []
-  try {
-    await jobStore.fetchJobResults(tenantId.value, jobId.value, runId)
-  } catch {
-    resultsError.value = 'Không tải được kết quả. Vui lòng thử lại.'
-  } finally {
-    resultsLoading.value = false
-  }
+  await showRun(runId)
 }
 
 async function loadAllResults() {
-  selectedRunId.value = null
-  resultFilter.value = 'all'
-  resultPage.value = 1
-  resultsLoading.value = true
-  resultsError.value = ''
-  jobStore.jobResults = []
-  try {
-    await jobStore.fetchAllJobResults(tenantId.value, jobId.value)
-  } catch {
-    resultsError.value = 'Không tải được kết quả. Vui lòng thử lại.'
-  } finally {
-    resultsLoading.value = false
-  }
+  await showRun(null)
 }
 
 async function clearResults() {
@@ -2253,7 +2106,7 @@ async function clearResults() {
   try {
     await api.delete(`/tenants/${tenantId.value}/jobs/${jobId.value}/results`)
     clearResultsDialog.value = false
-    jobStore.jobResults = []
+    forgetResults()
     await jobStore.fetchJobRuns(tenantId.value, jobId.value)
   } catch (err) {
     console.error('Clear results failed:', err)
@@ -2267,7 +2120,7 @@ async function clearRuns() {
   try {
     await api.delete(`/tenants/${tenantId.value}/jobs/${jobId.value}/runs`)
     clearRunsDialog.value = false
-    jobStore.jobResults = []
+    forgetResults()
     await jobStore.fetchJobRuns(tenantId.value, jobId.value)
     job.value = await jobStore.fetchJob(tenantId.value, jobId.value)
   } catch (err) {

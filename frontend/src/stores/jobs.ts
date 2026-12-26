@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import api from '../api'
+import { rememberJobPaths } from '../router/job-paths'
 
 export interface Job {
   id: string
@@ -36,49 +37,47 @@ export interface JobRun {
   error_message: string
 }
 
+/** One finding of a job about a conversation. */
 export interface JobResult {
   id: string
-  job_run_id: string
-  conversation_id: string
   result_type: string
   severity: string
   rule_name: string
   evidence: string
   detail: string
-  confidence: number
   created_at: string
-  conversation_date?: string
-  customer_name?: string
-  channel_id?: string
 }
 
 export const useJobStore = defineStore('jobs', () => {
   const jobs = ref<Job[]>([])
   const currentJob = ref<Job | null>(null)
   const jobRuns = ref<JobRun[]>([])
-  const jobResults = ref<JobResult[]>([])
   let jobsRequest = 0
 
   async function fetchJobs(tenantId: string) {
     const request = ++jobsRequest
     const { data } = await api.get(`/tenants/${tenantId}/jobs`)
+    rememberJobPaths(data)
     if (request === jobsRequest) jobs.value = data
   }
 
   async function fetchJob(tenantId: string, jobId: string) {
     const { data } = await api.get(`/tenants/${tenantId}/jobs/${jobId}`)
+    rememberJobPaths([data])
     currentJob.value = data
     return data
   }
 
   async function createJob(tenantId: string, payload: Record<string, unknown>) {
     const { data } = await api.post(`/tenants/${tenantId}/jobs`, payload)
+    rememberJobPaths([data])
     jobs.value.unshift(data)
     return data
   }
 
   async function updateJob(tenantId: string, jobId: string, payload: Record<string, unknown>) {
     const { data } = await api.put(`/tenants/${tenantId}/jobs/${jobId}`, payload)
+    if (typeof payload.name === 'string') rememberJobPaths([{ id: jobId, tenant_id: tenantId, name: payload.name }])
     return data
   }
 
@@ -104,15 +103,5 @@ export const useJobStore = defineStore('jobs', () => {
     jobRuns.value = data
   }
 
-  async function fetchJobResults(tenantId: string, jobId: string, runId: string) {
-    const { data } = await api.get(`/tenants/${tenantId}/jobs/${jobId}/runs/${runId}/results`)
-    jobResults.value = data
-  }
-
-  async function fetchAllJobResults(tenantId: string, jobId: string) {
-    const { data } = await api.get(`/tenants/${tenantId}/jobs/${jobId}/results`)
-    jobResults.value = data
-  }
-
-  return { jobs, currentJob, jobRuns, jobResults, fetchJobs, fetchJob, createJob, updateJob, deleteJob, triggerJob, testRunJob, fetchJobRuns, fetchJobResults, fetchAllJobResults }
+  return { jobs, currentJob, jobRuns, fetchJobs, fetchJob, createJob, updateJob, deleteJob, triggerJob, testRunJob, fetchJobRuns }
 })

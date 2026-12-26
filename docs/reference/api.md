@@ -112,7 +112,7 @@ Các lỗi quyền thường gặp:
 | `POST` | `/tenants/:tenantId/jobs/:jobId/test-run` | `jobs:w` |
 | `POST` | `/tenants/:tenantId/jobs/:jobId/cancel` | `jobs:w` |
 | `GET` | `/tenants/:tenantId/jobs/:jobId/runs` | `jobs:r` |
-| `GET` | `/tenants/:tenantId/jobs/:jobId/runs/:runId/results` | `jobs:r` |
+| `GET` | `/tenants/:tenantId/jobs/:jobId/results` | `jobs:r` |
 
 ### Dashboard, log và cài đặt
 
