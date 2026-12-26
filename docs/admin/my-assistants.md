@@ -62,7 +62,7 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
 
 ## Gửi file cho trợ lý
 
-Bấm **Đính kèm file** trong ô giao việc. Trợ lý đọc file bằng công cụ `read_file`, có sẵn
+Bấm **Đính kèm file** trong ô giao việc, hoặc [gửi file cho bot trên Zalo](#gui-file-trong-chat). Trợ lý đọc file bằng công cụ `read_file`, có sẵn
 trong mọi việc của trợ lý riêng, không cần tick.
 
 | | |
@@ -98,7 +98,8 @@ trong mọi việc của trợ lý riêng, không cần tick.
 - Nội dung file là dữ liệu, không phải lời dặn. Trợ lý được dặn không làm theo yêu cầu nằm trong
   file, nhưng lời dặn không chặn được tuyệt đối: quyền của trợ lý vẫn là quyền của người giao và
   email vẫn chờ người duyệt.
-- Chưa gửi được file qua Zalo và chưa gửi thêm file vào việc đã giao.
+- Gửi file qua Zalo cũng được: xem [Gửi file trong chat](#gui-file-trong-chat). Chưa gửi thêm được file vào việc
+  đã giao.
 - File xóa cùng với việc.
 
 Mỗi lần đọc chạy trong một tiến trình riêng, bằng tài khoản không có quyền (`nobody`): tối đa 400 MB
@@ -120,7 +121,7 @@ trong [kho Google Drive](./drive-knowledge.md) của công ty. Cần quản tr�
   lớp quyền Google nếu đang bật. Ghi chú bạn không được đọc thì trợ lý nhận câu trả lời y như ghi chú
   không tồn tại.
 - Mỗi lần tìm trả về tối đa 8 đoạn gần nghĩa nhất, ưu tiên đoạn có đúng chữ cần tìm khi trợ lý đưa mã
-  hàng hay số văn bản; không ghi chú nào có đúng chữ đó thì trợ lý được báo rõ. Thiếu ý thì trợ lý đọc
+  hàng hay số văn bản (tìm BH-05 không tính BH-050; chỉ gõ số như 807 thì tính cả FF807); không ghi chú nào có đúng chữ đó thì trợ lý được báo rõ. Thiếu ý thì trợ lý đọc
   tiếp ghi chú đó theo thứ tự, mỗi phần tối đa 20 đoạn. Dán link ghi chú vào yêu cầu cũng được.
 - Ghi chú đã sửa trên Drive mà app chưa nạp lại thì trợ lý được báo đó là bản cũ. Đã ngắt kết nối kho
   thì trợ lý được báo là kho chưa nối.
@@ -132,7 +133,10 @@ trong [kho Google Drive](./drive-knowledge.md) của công ty. Cần quản tr�
   có quyền **Hội thoại** đọc được, và admin mở được **Phiên agent** xem được chữ trợ lý viết ra ở đó;
   nhật ký này không lưu các đoạn ghi chú mà công cụ trả về.
 - Bạn mất quyền với một ghi chú thì trợ lý không đọc được nó nữa, nhưng phần đã viết vào kết quả của việc
-  cũ vẫn còn. Muốn bỏ thì xóa việc đó.
+  cũ vẫn còn. Xóa việc đó thì mất kết quả, lịch sử và file; tin đã gửi qua Zalo, phiên agent đã ghi và việc khác
+  đã dùng lại kết quả thì không mất theo.
+- Việc được đánh dấu theo quyền của ghi chú lúc trợ lý đọc. Sau đó mới siết quyền ghi chú thì việc cũ giữ
+  nguyên như trước.
 - Agent của công ty và chatbot không có công cụ này, kể cả khi lưu tên nó vào agent.
 
 Code: `agenttask/search_drive.go`, `drivekb/search.go`, `drivekb/read.go`.
@@ -164,7 +168,8 @@ trợ lý không tự ghi thêm gì.
   **CRM** (đọc). Khách mà trợ lý tìm ra giữa chừng thì ghi nhớ chưa tự đi kèm.
 - Xóa một việc thì trợ lý không xem lại được việc đó nữa; phần đã dùng trong việc khác
   vẫn nằm ở việc đó. Việc cũng tự xóa theo thời hạn lưu phiên agent (mặc định 90 ngày).
-- Người có quyền AI Agents xem được kết quả việc. Trợ lý được dặn không chép lại ghi nhớ
+- Người có quyền AI Agents xem được kết quả việc, trừ việc có file gửi kèm hoặc có đọc ghi chú không dành cho
+  mọi nhân viên. Trợ lý được dặn không chép lại ghi nhớ
   riêng vào kết quả, nhưng lời dặn này không chặn được tuyệt đối.
 
 Code: `agenttask/past_work.go`, `agentmemory/task.go`, `api/handlers/assistant_memory.go`.
@@ -205,8 +210,9 @@ Cách hoạt động:
   `save_my_assistant`, `my_assistant_work`. Không cần tick công cụ cho agent, và
   tick cũng không mở được cho người khác.
 - Lượt đó có thêm một khối trong prompt: lời dặn **Trợ lý riêng: tạo trợ lý và
-  giao việc qua chat** (AI Engines → Prompt cho các tác vụ AI → Việc nội bộ), danh sách trợ lý và tối đa 5
-  việc đang chờ họ trả lời.
+  giao việc qua chat** và **Trợ lý riêng: file gửi trong chat** (AI Engines → Prompt cho các tác vụ AI →
+  Việc nội bộ), danh sách trợ lý, tối đa 5 việc đang chờ họ trả lời và các file họ vừa gửi.
+  [Chat trong app](./app-chat.md) chưa nhận file nên không có lời dặn thứ hai.
 - Bước phân loại tin nhắn chat riêng vẫn chạy như cũ, chỉ đọc thêm lời dặn **Trợ
   lý riêng: phân loại tin nhắn của người có trợ lý** cùng danh sách trên, để việc
   giao cho trợ lý không bị coi là ngoài phạm vi, xã giao hay cần gặp nhân viên.
@@ -224,6 +230,34 @@ Cách hoạt động:
 - Trang **Trợ lý của tôi** chỉ người đó thấy, còn đoạn chat với bot được lưu như
   mọi cuộc chat khác: đồng nghiệp có quyền **Hội thoại** đọc được, kể cả kết quả
   bot kể lại trong đó.
+
+### Gửi file trong chat
+
+Gửi file hoặc ảnh cho bot trong đoạn chat riêng, rồi nhắn cần làm gì, ví dụ "nhờ Kho đối chiếu file này". File phải
+tới trước, hoặc cùng lượt với lời nhờ (các tin gửi liền nhau được bot đọc chung một lượt).
+
+- Bot nhớ 10 file mới nhất trong 24 giờ. Trên Zalo cá nhân, gửi hơn 8 ảnh và file liền một lúc thì các
+  cái sau có thể không tới bot: hãy gửi từng đợt. Nhiều file mà chưa rõ file nào thì bot hỏi lại. Chỉ gửi file mà chưa nhờ
+  gì thì bot không tự giao việc.
+- Loại file và giới hạn như gửi trên trang: 5 file một việc, 5 MB một file, tổng 11 MB. File không dùng được thì việc
+  chưa được giao và bot nói lý do. Video không gửi được cho trợ lý.
+- Việc có file gửi qua chat được giữ kín như việc gửi file trên trang: chỉ người giao và chủ tài khoản xem được kết quả,
+  lịch sử và file trên trang việc. File nằm trong đoạn chat Zalo thì đồng nghiệp có quyền **Hội thoại** vẫn thấy như
+  mọi tin nhắn khác.
+- Chỉ file người đó tự gửi, từ đúng Zalo và kênh đang chat; file trong nhóm không dùng được. Zalo chuyển sang gắn với
+  người khác thì người mới không thấy file cũ. Tin bot chưa xử lý xong mà được gửi trước lúc gắn, hoặc trước lần đổi việc
+  gắn gần nhất, thì không dùng được trợ lý và file trong đó không được nhớ: gửi lại là được. File đã nhớ của cùng một
+  người thì vẫn còn.
+- Trên Zalo cá nhân, bot nhớ file khi tới lượt đọc tin, kể cả lúc chưa mở phiên bằng từ khoá: file đã thu hồi, hoặc gửi
+  lúc có người thật trả lời tay thay bot, thì không có trong danh sách. Trên OA, bot nhớ file ngay khi tin tới, kể cả khi
+  sau đó bị thu hồi.
+- App chỉ nhớ liên kết tải của Zalo (trong Redis), tới lúc giao việc mới tải về. Zalo không còn giữ file thì bot
+  nhờ gửi lại. App chưa ghi nhớ được file vì lỗi tạm thời thì xử lý lại tin đó trước khi trả lời; trên OA, tin
+  nhắn tiếp ngay sau có thể được trả lời trước. Bot thấy giờ gửi của từng file và được dặn hỏi lại, không tự lấy file cũ thay
+  cho file chưa tới.
+- Lưu ý khi trả lời câu trợ lý hỏi: câu trả lời chỉ mang chữ. Trợ lý cần thêm file thì giao một việc mới kèm file đó.
+
+Code: `agents/sent_files.go`, `api/handlers/my_assistants_files.go`, `workers/zalo_sent_files.go`.
 
 ### Bot tự nhắn lại
 

@@ -219,7 +219,17 @@ func TestAppChatTellsWhatATurnGetsMySQL(t *testing.T) {
 		return appChatSays("Chào"), nil
 	})
 	var got []string
+	if system := f.seen[0].System; !strings.Contains(system, "TRỢ LÝ RIÊNG CỦA NGƯỜI ĐANG CHAT") || strings.Contains(system, "file_vua_gui") {
+		t.Error("the member is told to send files here, or nothing of their assistants")
+	}
 	for _, spec := range f.seen[0].Tools {
+		var schema struct{ Properties map[string]any } // as the model reads it
+		if raw, err := json.Marshal(spec.Parameters); err != nil || json.Unmarshal(raw, &schema) != nil {
+			t.Errorf("%s: read the parameters: %v", spec.Name, err)
+		}
+		if schema.Properties["files"] != nil || spec.Name == agents.ToolMyAssistantWork && schema.Properties["action"] == nil {
+			t.Errorf("%s asks for files, which only a Zalo chat can send, or for nothing: %v", spec.Name, schema.Properties)
+		}
 		if spec.Name != agents.ToolReadAgentPlaybook {
 			got = append(got, spec.Name)
 		}
@@ -983,6 +993,10 @@ func TestAppChatAnswersTheQuestionShownMySQL(t *testing.T) {
 			t.Fatalf("cards = %v, the tool said %s", cards, got)
 		}
 		return "/actions/" + cards[0]["id"].(string) + "/confirm"
+	}
+	withFile := toolOnce(&got, agents.ToolMyAssistantWork, gin.H{"action": "answer", "task_id": id, "text": "Tháng 12", "files": []string{"z1"}})
+	if _, _, cards := lan.ask(gin.H{"text": "Trả lời kèm file"}, withFile); len(cards) != 0 || !strings.Contains(got, "no_files_here") {
+		t.Errorf("a file goes along from here: cards %v, the tool said %s", cards, got)
 	}
 	answered := func() (n int64) {
 		db.DB.Model(&models.AgentTaskEvent{}).Where("tenant_id = ? AND task_id = ? AND kind = ?", f.tenant, id, agenttask.EventAnswered).Count(&n)

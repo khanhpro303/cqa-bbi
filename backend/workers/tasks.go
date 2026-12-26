@@ -109,6 +109,7 @@ type ZaloWebhookPayload struct {
 	CollectedTurn         bool                          `json:"cqa_collected_turn,omitempty"`
 	CollectedMsgIDs       []string                      `json:"cqa_collected_msg_ids,omitempty"`
 	CollectedSessionID    string                        `json:"cqa_collected_session_id,omitempty"`
+	CollectedSinceMS      int64                         `json:"cqa_collected_since_ms,omitempty"` // when its first message was sent
 	CollectedTimeline     []zaloOATimedText             `json:"cqa_collected_timeline,omitempty"`
 	CollectedWorkMedia    []models.WorkAttachmentSource `json:"cqa_collected_work_media,omitempty"`
 	CollectedReplyRefs    []zaloOAReplyReference        `json:"cqa_collected_reply_refs,omitempty"`
@@ -145,6 +146,7 @@ func NewZaloWebhookTask(payload ZaloWebhookPayload) (*asynq.Task, error) {
 	payload.CollectedTurn = false
 	payload.CollectedMsgIDs = nil
 	payload.CollectedSessionID = ""
+	payload.CollectedSinceMS = 0
 	payload.CollectedTimeline = nil
 	payload.CollectedWorkMedia = nil
 	payload.CollectedReplyRefs = nil
@@ -907,6 +909,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return fmt.Errorf("handle Zalo OA Đồng nghiệp turn: %w", err)
 			}
 			dongNghiepStaffTurn = served
+		}
+		if verifiedInboxStaffUser != "" && resolvedGroup == nil {
+			if err := noteZaloOASentFiles(ctx, payload, *matchedChannel, verifiedInboxStaffUser, inboxMessageID, inboxSentAt); err != nil {
+				return fmt.Errorf("remember the files a member sent the OA: %w", err)
+			}
 		}
 
 		isCustomer := false

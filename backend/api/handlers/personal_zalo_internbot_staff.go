@@ -54,6 +54,10 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 		return http.StatusAccepted
 	}
 
+	if err := notePersonalZaloSentFiles(ctx, req); err != nil {
+		log.Printf("[my-assistants] channel %s: remember sent files: %v", req.ChannelID, err)
+		return http.StatusServiceUnavailable
+	}
 	resolvePersonalZaloQuoteSources(ctx, &req)
 	readPersonalZaloTurnImages(ctx, ai.cfg, &req)
 	// Staff small talk costs and reads as it does with the OA bot.

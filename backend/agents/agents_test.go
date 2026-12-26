@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -393,9 +394,14 @@ func TestDriveSearchIsForAssistants(t *testing.T) {
 	if err != nil || !slices.Equal(saved.Tools, []string{ToolSearchDrive}) || !slices.Contains(saved.TaskTools(), ToolSearchDrive) {
 		t.Errorf("an assistant with it: tools %v, on a task %v, %v", saved.Tools, saved.TaskTools(), err)
 	}
-	draft.Key, draft.Kind, draft.OwnerUserID = "kho", "", ""
-	if _, err := Normalize(draft); err == nil {
-		t.Error("a company agent was saved with it")
+	draft.Key, draft.Kind, draft.OwnerUserID, draft.Audience = "kho", "", "", AudienceStaff
+	var refused *ValidationError
+	if _, err := Normalize(draft); !errors.As(err, &refused) || refused.Field != "tools" {
+		t.Errorf("a company agent was saved with it: %v", err)
+	}
+	draft.Tools = nil
+	if _, err := Normalize(draft); err != nil {
+		t.Errorf("the same agent without it: %v", err)
 	}
 	for _, kind := range []string{"", KindSales} {
 		a := Agent{Kind: kind, Tools: []string{ToolSearchDrive, ToolLookupOrder}}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/text/unicode/norm"
 	"gorm.io/gorm"
 
 	"github.com/vietbui/chat-quality-agent/db"
@@ -66,6 +67,15 @@ func TestSearchPutsExactTextFirstMySQL(t *testing.T) {
 	}
 	if res := ask(buyer, "giá", "ZX-999", 4); res.Exact != 0 || len(res.Passages) == 0 {
 		t.Fatalf("a code in no note: %d hold it, found %v", res.Exact, found(res))
+	}
+	// Part of a longer code is another code; case does not matter.
+	h.drive.note("note-dai-hon", testRoot, "FF-8070.md", tagged("quyen/mua-hang", "Mũ XFF-807 và FF-8071\nCốp Đà Nẵng 1.200.000đ, dài 5m2"))
+	h.syncNow()
+	for text, want := range map[string]int{"FF-8071": 1, "ff-8070": 1, "FF-80": 0, "F-807": 0, "807": 5, "đà nẵng": 1, norm.NFD.String("Đà Nẵng"): 1, "XFF-807": 1, "F.-807": 0, "(FF-807)": 0,
+		"1.200.000": 1, "1.200.00": 0, "200.000": 1, "5m": 0} {
+		if res := ask(buyer, "mũ", text, 10); res.Exact != want {
+			t.Errorf("%d passages hold %q, want %d: %v", res.Exact, text, want, found(res))
+		}
 	}
 	for _, p := range ask(staff, "phép bảo hành", "", 5).Passages {
 		if !p.Open {
@@ -165,5 +175,10 @@ func TestReadNoteKeepsTheGoogleGuardMySQL(t *testing.T) {
 	}
 	if part, err := ReadNote(context.Background(), h.tenant, "note-bh", as(minh), 0, 5); err != nil || len(part) != 1 || !part[0].Open {
 		t.Fatalf("a note for customers: %+v, %v", part, err)
+	}
+	h.drive.share("note-phep", drivePermission{Type: "anyone"})
+	h.syncNow()
+	if part, err := ReadNote(context.Background(), h.tenant, "note-phep", as(minh), 0, 5); err != nil || len(part) != 1 || !part[0].Open {
+		t.Fatalf("a note Google shows to anyone: %+v, %v", part, err)
 	}
 }

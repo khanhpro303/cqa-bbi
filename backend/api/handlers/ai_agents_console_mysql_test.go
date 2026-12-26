@@ -33,7 +33,14 @@ func connectAgentsConsoleMySQL(t *testing.T) string {
 	if err := db.AutoMigrate(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.DB = saved })
+	pool, err := db.DB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { // the package has more tests than MySQL takes connections
+		db.DB = saved
+		_ = pool.Close()
+	})
 	tenant := pkg.NewUUID()
 	now := time.Now()
 	if err := db.DB.Create(&models.Tenant{ID: tenant, Name: "Console fixture", Slug: "console-" + tenant[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now}).Error; err != nil {

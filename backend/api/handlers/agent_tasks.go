@@ -632,6 +632,9 @@ type agentTaskInput struct {
 	once string
 	// files come with work for a personal assistant.
 	files []agenttask.GivenFile
+	// filesBy is when files must have been read, for a chat that has to answer
+	// in time; zero for no limit.
+	filesBy time.Time
 }
 
 // maxAgentTaskUpload is the most a request to give a task may hold: the files
@@ -714,7 +717,13 @@ func giveAgentTask(ctx context.Context, person workspacePerson, in agentTaskInpu
 	if len(in.files) > 0 && agent.OwnerUserID == "" {
 		return models.AgentTask{}, agenttask.ErrFilesRefused
 	}
-	files, err := agenttask.CheckGivenFiles(ctx, in.files)
+	reading := ctx
+	if !in.filesBy.IsZero() {
+		var cancel context.CancelFunc
+		reading, cancel = context.WithDeadline(ctx, in.filesBy)
+		defer cancel()
+	}
+	files, err := agenttask.CheckGivenFiles(reading, in.files)
 	if err != nil {
 		return models.AgentTask{}, err
 	}

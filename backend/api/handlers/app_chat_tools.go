@@ -114,7 +114,7 @@ func (s *appChatTools) ListTools(ctx context.Context, tenantID string, auth nati
 		if text, ok := appChatDescriptions[spec.Name]; ok {
 			out[i].Description = text
 		}
-		if spec.Name == agents.ToolInternalWorkPlan {
+		if spec.Name == agents.ToolInternalWorkPlan || spec.Name == agents.ToolMyAssistantWork {
 			out[i].Parameters = withoutProperty(spec.Parameters, "files") // sent in a Zalo chat
 		}
 	}
@@ -131,8 +131,13 @@ func appChatLocalTool(name string) bool {
 }
 
 func withoutProperty(schema map[string]any, name string) map[string]any {
-	properties, ok := schema["properties"].(map[string]any)
-	if !ok {
+	var properties map[string]any
+	switch written := schema["properties"].(type) {
+	case map[string]any:
+		properties = written
+	case gin.H:
+		properties = written
+	default:
 		return schema
 	}
 	kept := make(map[string]any, len(properties))

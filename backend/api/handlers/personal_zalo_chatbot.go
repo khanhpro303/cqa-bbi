@@ -580,6 +580,13 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}})
 			return
 		}
+		if usageAgentType == agents.TierPrivate {
+			if err := notePersonalZaloSentFiles(ctx, req); err != nil {
+				log.Printf("[my-assistants] channel %s: remember sent files: %v", req.ChannelID, err)
+				personalZaloRetryTurn(c, "sent_files_unavailable")
+				return
+			}
+		}
 		if req.ThreadType == personalZaloThreadGroup && personalZaloPhotoTurnClaimed(ctx, req) {
 			// Uncaptioned photos that a complaint recorded from another
 			// member's message already carries: that turn answered for them.

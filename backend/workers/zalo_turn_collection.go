@@ -300,6 +300,7 @@ func mergeZaloTurn(state zaloTurnState) (ZaloWebhookPayload, bool) {
 	payload.CollectedTurn = true
 	payload.CollectedMsgIDs = ids
 	payload.CollectedSessionID = state.SessionID
+	payload.CollectedSinceMS = webhookTime(messages[0].Timestamp).UnixMilli()
 	payload.CollectedTimeline = timeline
 	payload.CollectedWorkMedia = casework.NormalizeAttachments(sources)
 	payload.CollectedReplyRefs = replyRefs

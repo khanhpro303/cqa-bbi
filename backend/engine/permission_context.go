@@ -199,6 +199,9 @@ type AssistantsGrant struct {
 	// theirs. While it is empty the turn learns nothing of the assistants but
 	// how to confirm.
 	ChatID string `json:"chat_id,omitempty"`
+	// SentAt is when the last message of the turn was sent: the turn is not
+	// told of files sent after it.
+	SentAt time.Time `json:"-"`
 }
 
 // HasStaffIdentity reports whether the turn is a verified staff member's

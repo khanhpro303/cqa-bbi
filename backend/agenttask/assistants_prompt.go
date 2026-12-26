@@ -24,12 +24,13 @@ const (
 	// talks about.
 	promptMaxReported = 3
 	reportedFor       = 24 * time.Hour
+	promptMaxFileName = 120
 )
 
 // AssistantsPrompt is the block a turn that may run the sender's personal
 // assistants reads (engine.PromptMyAssistants): who they are, what waits for
-// the sender's answer, so a bare "ừ gửi đi" finds its task, and the work the
-// bot just told them of. "" on every other turn.
+// the sender's answer, so a bare "ừ gửi đi" finds its task, the work the bot
+// just told them of, and the files they sent lately. "" on every other turn.
 func AssistantsPrompt(ctx context.Context, p *engine.GroupPermissionContext) string {
 	if p == nil || !p.ToolAllowed(agents.ToolMyAssistants) {
 		return ""
@@ -66,8 +67,25 @@ func assistantsBlock(ctx context.Context, tenantID string, grant *engine.Assista
 		log.Printf("[my-assistants] prompt: list reported work: %v", err)
 		return ""
 	}
+	guide := strings.TrimSpace(engine.TaskPromptText(tenantID, promptKey))
+	var sent []agents.SentFile
+	if chat, ok, err := agents.ConfirmedChat(ctx, tenantID, grant.ChatID); err != nil {
+		log.Printf("[my-assistants] prompt: read the chat: %v", err)
+	} else if ok {
+		if sent, err = chat.SentFiles(ctx); err != nil {
+			log.Printf("[my-assistants] prompt: list sent files: %v", err)
+		}
+		if !grant.SentAt.IsZero() {
+			// Files of one turn are listed milliseconds apart.
+			end := grant.SentAt.Add(50 * time.Millisecond)
+			sent = slices.DeleteFunc(sent, func(f agents.SentFile) bool { return f.SentAt.After(end) })
+		}
+		if promptKey == engine.PromptMyAssistants {
+			guide += "\n\n" + strings.TrimSpace(engine.TaskPromptText(tenantID, engine.PromptMyAssistantFiles))
+		}
+	}
 	var b strings.Builder
-	b.WriteString(strings.TrimSpace(engine.TaskPromptText(tenantID, promptKey)))
+	b.WriteString(guide)
 	b.WriteString("\n<tro_ly_rieng>")
 	names := map[string]string{}
 	for _, a := range own {
@@ -97,6 +115,22 @@ func assistantsBlock(ctx context.Context, tenantID string, grant *engine.Assista
 			fmt.Fprintf(&b, "\n- task_id %s, trợ lý %s, việc \"%s\": %s", t.ID, who, engine.UntrustedText(t.Title), outcome)
 		}
 		b.WriteString("\n</viec_vua_bao>")
+	}
+	if len(sent) > 0 {
+		zone := tenantZone(tenantID)
+		b.WriteString("\n<file_vua_gui>")
+		if !grant.SentAt.IsZero() {
+			// One that did not get here in time is not to be taken for an older one.
+			fmt.Fprintf(&b, "\nTin đang trả lời gửi lúc %s.", grant.SentAt.In(zone).Format("15:04 02/01"))
+		}
+		for _, f := range sent {
+			what := "ảnh"
+			if !f.Photo {
+				what = "file \"" + clip(engine.UntrustedText(f.Name), promptMaxFileName) + "\""
+			}
+			fmt.Fprintf(&b, "\n- file_id %s, %s, gửi lúc %s", f.ID, what, f.SentAt.In(zone).Format("15:04 02/01"))
+		}
+		b.WriteString("\n</file_vua_gui>")
 	}
 	if len(waiting) == 0 {
 		return b.String()

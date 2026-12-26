@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"log"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/text/unicode/norm"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -305,10 +307,19 @@ func byWords(tx *gorm.DB, tenantID string, notes map[string]models.DriveKnowledg
 	return ranked(tx, tenantID, notes, matched, args, limit)
 }
 
-// holding returns passages of notes that hold text as it is, but for case and
-// accents: those that say it themselves before those whose note is named so.
+// holding returns passages of notes that hold text as whole words, whatever
+// the case: BH-05 is not in BH-050. A bare number is whole between letters too:
+// 807 is in FF807, 1.200.000 in 1.200.000đ. Those that say it themselves come
+// before those whose note is named so.
 func holding(tx *gorm.DB, tenantID string, notes map[string]models.DriveKnowledgeFile, text string, limit int) ([]Passage, error) {
-	return ranked(tx, tenantID, notes, "(INSTR(CONCAT_WS(' ', c.heading, c.content), ?) > 0) * 2 + (INSTR(f.title, ?) > 0)", []any{text, text}, limit)
+	text = norm.NFC.String(text) // as notes are stored
+	word := `[\p{L}\p{N}]`
+	if !strings.ContainsFunc(text, unicode.IsLetter) {
+		word = `\p{N}`
+	}
+	whole := "(?<!" + word + ")" + regexp.QuoteMeta(text) + "(?!" + word + ")"
+	return ranked(tx, tenantID, notes, "(INSTR(CONCAT_WS(' ', c.heading, c.content), ?) > 0 AND REGEXP_LIKE(CONCAT_WS(' ', c.heading, c.content), ?, 'i')) * 2 + "+
+		"(INSTR(f.title, ?) > 0 AND REGEXP_LIKE(f.title, ?, 'i'))", []any{text, whole, text, whole}, limit)
 }
 
 // ranked returns the passages of notes that matched, an SQL number with args,
