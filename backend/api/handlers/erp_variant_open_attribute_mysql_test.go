@@ -35,22 +35,31 @@ func TestMySQLVariantLookupByColourReturnsEverySize(t *testing.T) {
 
 	stock := map[string]float64{"GB-S": 0, "GB-M": 20, "GB-L": 24, "GB-XL": 47, "GB-XXL": 41, "GB-XXXL": 20}
 	var products []models.CachedProduct
-	add := func(sku, parent, name, colour, size, brand string) {
+	add := func(sku, parent, name, colour, size, group, brand string) {
 		products = append(products, models.CachedProduct{
 			ID: sku, TenantID: tenant, MA: sku, MA_CHA: parent, TEN_DONG_BO_WEB: name,
 			TEN: name + " - " + colour + " - " + size, THUOC_TINH_1: colour, THUOC_TINH_2: size,
-			DON_GIA_BAN: 4490000, LIST_TEN_NHOM_VTHH: "Mũ bảo hiểm", NHAN_HIEU_NAME: brand,
+			DON_GIA_BAN: 4490000, LIST_TEN_NHOM_VTHH: group, NHAN_HIEU_NAME: brand,
 		})
 	}
 	for sku := range stock {
-		add(sku, parent, "LS2 FF818", "Solid Gloss Black", strings.TrimPrefix(sku, "GB-"), "LS2")
+		add(sku, parent, "LS2 FF818", "Solid Gloss Black", strings.TrimPrefix(sku, "GB-"), "Mũ bảo hiểm", "LS2")
 	}
-	add("GBR-M", parent, "LS2 FF818", "Solid Gloss Black Red", "M", "LS2")
-	add("PW-M", parent, "LS2 FF818", "Pearl White", "M", "LS2")
-	add("VISOR", visorParent, "Kính LS2 FF818", "Clear", "", "LS2")
-	// Same line and colour, but a brand outside the asker's stock grant.
-	add("GB-OTHER", parent, "LS2 FF818", "Solid Gloss Black", "Kid", "HJC")
-	stock["GBR-M"], stock["PW-M"], stock["VISOR"], stock["GB-OTHER"] = 5, 6, 7, 8
+	// Same product and colour, but a group outside the asker's stock grant.
+	add("GB-OTHER", parent, "LS2 FF818", "Solid Gloss Black", "Kid", "Mũ trẻ em", "LS2")
+	// Not the product asked about: another colour, web line or brand.
+	add("GBR-M", parent, "LS2 FF818", "Solid Gloss Black Red", "M", "Mũ bảo hiểm", "LS2")
+	add("PW-M", parent, "LS2 FF818", "Pearl White", "M", "Mũ bảo hiểm", "LS2")
+	add("CARBON-M", parent, "LS2 FF818 Carbon", "Solid Gloss Black", "M", "Mũ bảo hiểm", "LS2")
+	add("HJC-M", parent, "LS2 FF818", "Solid Gloss Black", "M", "Mũ bảo hiểm", "HJC")
+	// One accessory parent holds visors of several models, none with a size.
+	add("VISOR-FF818", visorParent, "Kính LS2", "Smoke", "", "Mũ bảo hiểm", "LS2")
+	add("VISOR-FF800", visorParent, "Kính LS2", "Smoke", "", "Mũ bảo hiểm", "LS2")
+	for _, product := range products {
+		if _, ok := stock[product.MA]; !ok {
+			stock[product.MA] = 8
+		}
+	}
 	if err := database.Create(&products).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +77,7 @@ func TestMySQLVariantLookupByColourReturnsEverySize(t *testing.T) {
 		ranked := []string{"GB-XL", "GB-XXL", "GB-L"}
 		line, name := parent, "LS2 FF818 — Solid Gloss Black — "
 		if !strings.Contains(string(body), "đen bóng") {
-			ranked, line, name = []string{"VISOR"}, visorParent, "Kính LS2 FF818 — Clear — "
+			ranked, line, name = []string{"VISOR-FF818"}, visorParent, "Kính LS2 FF818 — Smoke — "
 		}
 		relevance := 9.0
 		if !astraMatches.Load() {
@@ -218,6 +227,23 @@ func TestMySQLVariantLookupByColourReturnsEverySize(t *testing.T) {
 		payload := lookup(t, "private", `{"parent_code":"SP462693","color":"đen bóng","include_stock":true}`)
 		if got := skus(payload); !slices.Contains(got, "GB-S") || !slices.Contains(got, "GB-XXXL") {
 			t.Fatalf("SKUs = %v, want every black size: %s", got, payload.Raw)
+		}
+	})
+
+	t.Run("colour of an accessory without sizes", func(t *testing.T) {
+		astraMatches.Store(true)
+		payload := lookup(t, "private", `{"parent_code":"FF818","color":"khói","include_stock":true}`)
+		if got := skus(payload); !slices.Equal(got, []string{"VISOR-FF818"}) {
+			t.Fatalf("SKUs = %v, want the FF818 visor alone: %s", got, payload.Raw)
+		}
+	})
+
+	t.Run("colour in a chosen web line, Astra picks its sibling line", func(t *testing.T) {
+		astraMatches.Store(true)
+		llmReply.Store("COLOR: Solid Gloss Black\nSIZE: NONE\nBRAND: NONE")
+		payload := lookup(t, "private", `{"parent_code":"SP462693","search":"LS2 FF818 Carbon","exact_web_name":true,"color":"đen bóng","include_stock":true}`)
+		if got := skus(payload); !slices.Equal(got, []string{"CARBON-M"}) {
+			t.Fatalf("SKUs = %v, want the chosen line alone: %s", got, payload.Raw)
 		}
 	})
 

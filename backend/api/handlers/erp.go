@@ -1061,10 +1061,14 @@ func buildVariantResponse(ctx context.Context, tenantID, parentCode, color, size
 	//     The hybrid index ("FF901 — Gloss White — L") handles both.
 	if skuName == "" && len(slim) == 0 && hasVariantAttribute(color, size, brand) {
 		if hybridRows := hybridMatchVariant(ctx, tenantID, parentCode, effectiveParent, color, size, brand); len(hybridRows) > 0 {
-			if strings.TrimSpace(color) != "" && strings.TrimSpace(size) == "" {
-				hybridRows = sameColourVariants(ctx, tenantID, hybridRows, limit, scopes...)
+			visible := func(rows []map[string]interface{}) []map[string]interface{} {
+				return rowsOfWebLine(withoutDKCopies(filterProductsByBrands(filterProductsByGroups(rows, productGroups), allowedBrands, allBrands)), lineWebName)
 			}
-			hybridSlim := slimVariantsForLLM(rowsOfWebLine(withoutDKCopies(filterProductsByBrands(filterProductsByGroups(hybridRows, productGroups), allowedBrands, allBrands)), lineWebName))
+			hybridRows = visible(hybridRows)
+			if len(hybridRows) > 0 && strings.TrimSpace(color) != "" && strings.TrimSpace(size) == "" {
+				hybridRows = visible(everySizeOf(ctx, tenantID, hybridRows, limit))
+			}
+			hybridSlim := slimVariantsForLLM(hybridRows)
 			if len(hybridSlim) > 0 {
 				slim = hybridSlim
 				response["data"] = hybridSlim
