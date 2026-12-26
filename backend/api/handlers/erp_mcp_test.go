@@ -105,9 +105,9 @@ func setupWarehouseFixture(t *testing.T) (*pkg.CloudifyClient, *atomic.Int32) {
 				*result = []models.CachedProduct{zeroStock}
 			case len(vars) == 2 && vars[0] == stockFixtureTenant && vars[1] == missingStock.MA:
 				*result = []models.CachedProduct{missingStock}
-			case len(vars) == 2 && vars[0] == stockFixtureTenant && vars[1] == variantInStock.MA:
+			case (len(vars) == 2 || len(vars) == 3 && strings.Contains(sql, "ma = ?") && vars[2] == 1) && vars[0] == stockFixtureTenant && vars[1] == variantInStock.MA:
 				*result = []models.CachedProduct{variantInStock}
-			case len(vars) == 2 && vars[0] == stockFixtureTenant && vars[1] == variantOutOfStock.MA:
+			case (len(vars) == 2 || len(vars) == 3 && strings.Contains(sql, "ma = ?") && vars[2] == 1) && vars[0] == stockFixtureTenant && vars[1] == variantOutOfStock.MA:
 				*result = []models.CachedProduct{variantOutOfStock}
 			case containsFixtureVar(vars, "%"+variantInStock.MA+"%"):
 				*result = []models.CachedProduct{variantInStock}

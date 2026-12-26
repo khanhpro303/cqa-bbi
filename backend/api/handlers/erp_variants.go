@@ -193,10 +193,9 @@ func hybridMatchVariant(ctx context.Context, tenantID, parentCode, effectivePare
 		log.Printf("[erp_query] variant embedding fuzzy error: %v", embedErr)
 		return nil
 	}
-	// match.MA is only populated when the top SKU dominates its siblings
-	// (Specific). A variant query already names parent + attributes, so the
-	// pinpoint case is exactly what we want; a non-specific result falls through
-	// to the existing bilingual LLM remap.
+	// match.MA is the top SKU even when its siblings score almost the same
+	// (Specific=false), so without a size the caller widens it with everySizeOf.
+	// No match falls through to the bilingual LLM remap.
 	if match.MA == "" {
 		return nil
 	}
@@ -223,6 +222,35 @@ func hybridMatchVariant(ctx context.Context, tenantID, parentCode, effectivePare
 		if !variantBelongsToParent(parentCode, effectiveParent, rc, getFirstNonEmptyMapString(r, "TEN_DONG_BO_WEB", "ten_dong_bo_web", "TEN", "ten")) {
 			return nil
 		}
+	}
+	return rows
+}
+
+// everySizeOf widens the SKU hybridMatchVariant picked to all sizes of that
+// product in its colour: same parent, web line, brand and stored colour. "Đen
+// bóng" without a size asks about the colour, and that one SKU would pass for
+// all of its sizes. The SKU stays alone when it has no size (one accessory
+// parent holds many models), or when the other sizes cannot be read.
+func everySizeOf(ctx context.Context, tenantID string, hit []map[string]interface{}, limit int) []map[string]interface{} {
+	parent := getFirstNonEmptyMapString(hit[0], "MA_CHA", "ma_cha")
+	colour := getFirstNonEmptyMapString(hit[0], "THUOC_TINH_1", "thuoc_tinh_1")
+	size := getFirstNonEmptyMapString(hit[0], "THUOC_TINH_2", "thuoc_tinh_2")
+	if strings.TrimSpace(parent) == "" || strings.TrimSpace(colour) == "" || strings.TrimSpace(size) == "" {
+		return hit
+	}
+	scopes := []func(*gorm.DB) *gorm.DB{func(tx *gorm.DB) *gorm.DB {
+		return tx.Where("thuoc_tinh_1 = ? AND TRIM(COALESCE(thuoc_tinh_2, '')) <> ''", colour)
+	}}
+	if line := getFirstNonEmptyMapString(hit[0], "TEN_DONG_BO_WEB", "ten_dong_bo_web"); strings.TrimSpace(line) != "" {
+		scopes = append(scopes, webLineScope(line))
+	}
+	brand := getFirstNonEmptyMapString(hit[0], "NHAN_HIEU_NAME", "nhan_hieu_name")
+	rows, err := searchVariantsByAttributes(ctx, tenantID, parent, "", "", brand, limit, scopes...)
+	if err != nil {
+		log.Printf("[erp_query] variant sizes lookup parent=%s failed: %v", parent, err)
+	}
+	if len(rows) == 0 {
+		return hit
 	}
 	return rows
 }
