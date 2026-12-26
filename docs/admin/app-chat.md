@@ -13,7 +13,7 @@
 - Dòng **Đang xem** cho biết tên trang sẽ được gửi kèm câu hỏi. Bạn có thể hỏi “Trang này dùng để làm gì?”. Bấm **×** để bỏ tên trang hoặc bấm tên trang để thêm lại.
 - Từng bước tra cứu hiện ngay khi trợ lý làm. Bấm **■** để dừng. Nhắn tiếp trong lúc chờ thì câu đó được gửi ngay sau khi trả lời xong.
 - Sao chép câu trả lời hoặc cả bảng (dán thẳng vào Excel), sửa lại câu hỏi cũ, yêu cầu trả lời lại.
-- **Lịch sử trò chuyện**: tìm, đổi tên, xóa. Đóng khung chat thì câu trả lời vẫn chạy tiếp; có câu trả lời mới, nút linh vật hiện chấm đỏ.
+- **Lịch sử trò chuyện**: tìm, đổi tên, xóa. AI tự đặt tên cuộc chat mới sau câu hỏi đầu tiên; tên bạn tự đổi thì được giữ nguyên. Đóng khung chat thì câu trả lời vẫn chạy tiếp; có câu trả lời mới, nút linh vật hiện chấm đỏ.
 - Menu **⋮ › Trợ lý làm được gì** liệt kê đúng các công cụ của người đang xem.
 
 ## Quyền
@@ -48,6 +48,7 @@ Trợ lý không tự làm. Nó soạn một **thẻ** ghi rõ sẽ làm gì, ch
 
 - Chỉ người chat xem được các cuộc trò chuyện của mình. Chúng không hiện trong **Phiên agent**. Cuộc nào 180 ngày không dùng tới thì tự xóa.
 - Model và thứ tự dự phòng: **Cài đặt → Cấu hình AI → Ưu tiên provider theo tác vụ → Chat trong app**. Để trống thì dùng model mặc định. Chi phí ghi vào nhật ký chi phí theo tác vụ `app_chat`.
+- Tên cuộc chat do model của tác vụ **Đặt tên: việc nội bộ, khiếu nại, cuộc chat** đặt, nên chọn model nhẹ. Sửa cách đặt tên ở **AI Engines → Prompt**, mục **Đặt tên cuộc chat trong app**. AI lỗi thì cuộc chat giữ đoạn đầu của câu hỏi. Chi phí ghi theo tác vụ `app_chat_title`.
 - Mỗi người hỏi một câu một lúc, tối đa 12 câu mỗi phút và 300 câu trong 24 giờ. Mỗi câu trả lời tối đa 3 phút. Nếu hệ thống khởi động lại giữa chừng thì câu đang trả lời bị ngắt: bấm **■** hoặc chờ khoảng 3 phút rồi hỏi lại.
 - Công tắc **Agents AI** không tắt chat này, vì đây là người trong công ty tự hỏi và tự đọc câu trả lời. Trợ lý riêng được giao việc qua chat vẫn theo công tắc. Đổi hằng số `appChatFollowsAgentSwitch` trong `backend/api/handlers/app_chat.go` thành `true` nếu muốn tắt theo.
 

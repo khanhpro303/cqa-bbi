@@ -12,7 +12,7 @@ import (
 
 // Event is one thing that happened in a turn, sent to the member's page.
 type Event struct {
-	Name string          // step | action | answer
+	Name string          // step | action | title
 	Data json.RawMessage // what the page needs to show it
 }
 

@@ -295,6 +295,14 @@ func (s Store) Rename(ctx context.Context, owner Owner, chatID, title string) er
 	return s.DB.WithContext(ctx).Model(&chat).UpdateColumn("title", title).Error
 }
 
+// Name gives the chat a title in place of was, the one it started with. It
+// reports whether it did: a title the member set meanwhile stays.
+func (s Store) Name(ctx context.Context, owner Owner, chatID, was, title string) (bool, error) {
+	named := owner.scope(s.DB.WithContext(ctx).Model(&models.AppChat{})).Where("id = ? AND title = ?", chatID, was).
+		UpdateColumn("title", TitleOf(title))
+	return named.RowsAffected == 1, named.Error
+}
+
 // Delete removes a chat and everything in it. A chat being answered, or with
 // an action being carried out, is ErrBusy: what they end with must have a
 // place to be written.
@@ -474,7 +482,7 @@ func ActionStatus(action models.AppChatAction, now time.Time) string {
 	return action.Status
 }
 
-// TitleOf names a chat after its first question.
+// TitleOf names a chat after its first question, until a model names it.
 func TitleOf(text string) string {
 	return clip(strings.Join(strings.Fields(text), " "), maxTitle)
 }

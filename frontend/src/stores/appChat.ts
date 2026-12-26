@@ -371,6 +371,7 @@ export const useAppChatStore = defineStore('appChat', () => {
           if (name === 'step') setStep(messageId, data as { index: number; step: ChatStep })
           // The stream tells everything again when it is joined again; the card on screen may be further.
           if (name === 'action' && chat.value?.id === chatId && !actions.value.some(a => a.id === (data as ChatAction).id)) setAction(data as ChatAction)
+          if (name === 'title') setTitle(data as { chat_id: string; was: string; title: string })
           if (name === 'end') { ended = true; settle(chatId, data as ChatMessage) }
           if (name === 'gone') ended = true
         })
@@ -398,6 +399,10 @@ export const useAppChatStore = defineStore('appChat', () => {
       steps[index] = step
       return { ...m, steps }
     })
+  }
+  /** A new chat got its name. The stream may tell it again after the person chose another one. */
+  function setTitle({ chat_id, was, title }: { chat_id: string; was: string; title: string }) {
+    if (chat.value?.id === chat_id && chat.value.title === was) chat.value = { ...chat.value, title }
   }
   function setAction(action: ChatAction) {
     const known = actions.value.some(a => a.id === action.id)

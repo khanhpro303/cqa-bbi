@@ -41,6 +41,8 @@ Tab **Model tác vụ** còn liệt kê model của từng agent khi có dữ li
 
 Ví dụ, công ty muốn giữ nguyên model trả lời khách nhưng thay model đọc ảnh khiếu nại. Hãy sửa riêng dòng đọc ảnh và kiểm tra bằng một ảnh mẫu. Đổi model mặc định sẽ tác động đến cả những tác vụ khác đang kế thừa.
 
+Dòng **Đặt tên: việc nội bộ, khiếu nại, cuộc chat** dùng chung cho ba chỗ đó. Việc này ngắn nên chọn model nhẹ, rẻ. Trước đây việc nội bộ và khiếu nại đặt tên bằng model của **Phân loại tin nhắn nhóm**; công ty đã chọn model ở đó thì dòng mới nhận sẵn đúng model ấy.
+
 ### Khi nào cần đổi ở nơi khác?
 
 - **Agent chạy trong app** có thể dùng model riêng trong hộp sửa agent. Kiểm tra mục đó nếu đã đổi mặc định nhưng bot vẫn dùng model cũ.

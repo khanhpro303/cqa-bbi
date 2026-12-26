@@ -77,6 +77,21 @@ describe('asking', () => {
     expect(chat.pulse?.mood).toBe('happy')
   })
 
+  it('shows the name the new chat got, and keeps one the person chose', async () => {
+    const chat = enter()
+    answers()
+    await chat.send('Chào em, còn hàng không?')
+    const was = chat.chat!.title
+    const { emit } = streams[0]!
+    emit('title', { chat_id: 'k2', was, title: 'Chat khác' })
+    expect(chat.chat!.title).toBe(was)
+    emit('title', { chat_id: 'k1', was, title: 'Tồn kho' })
+    expect(chat.chat!.title).toBe('Tồn kho')
+    await chat.rename('k1', 'Của tôi')
+    emit('title', { chat_id: 'k1', was, title: 'Tồn kho' })
+    expect(chat.chat!.title).toBe('Của tôi')
+  })
+
   it('gives the text back when it was not sent', async () => {
     const chat = enter()
     mocks.api.post.mockRejectedValue(refused('too_many_turns', 429))

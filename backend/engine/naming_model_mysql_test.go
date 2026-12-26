@@ -1,0 +1,85 @@
+package engine
+
+import (
+	"os"
+	"testing"
+
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+// Naming keeps the model it had through the group classifier's setting, and
+// what is changed later stays.
+func TestMigrateNamingModelMySQL(t *testing.T) {
+	dsn := os.Getenv("CQA_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_TEST_MYSQL_DSN not set")
+	}
+	conn, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := conn.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.AutoMigrate(&models.AppSetting{}, &models.DataMigration{}); err != nil {
+		t.Fatal(err)
+	}
+	previous := db.DB
+	db.DB = conn
+	chose, plain, already := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
+	forget := func() {
+		if err := conn.Where("`key` = ?", namingModelMigrationKey).Delete(&models.DataMigration{}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_ = conn.Where("tenant_id IN ?", []string{chose, plain, already}).Delete(&models.AppSetting{}).Error
+		db.DB = previous
+		_ = pool.Close()
+	})
+	const classifier, naming = AITaskModelSettingPrefix + PromptGroupClassifier, AITaskModelSettingPrefix + AITaskNaming
+	const light = `{"provider":"openrouter","model":"google/gemini-2.5-flash","fallbacks":[{"provider":"9router","model":"cx/gpt-6-luna"}]}`
+	const own = `{"provider":"openai","model":"gpt-5-mini","fallbacks":[]}`
+	for _, row := range []models.AppSetting{
+		{TenantID: chose, SettingKey: classifier, ValuePlain: light},
+		{TenantID: plain, SettingKey: "ai_model", ValuePlain: "gpt-5"},
+		{TenantID: already, SettingKey: classifier, ValuePlain: light},
+		{TenantID: already, SettingKey: naming, ValuePlain: own},
+	} {
+		row.ID = pkg.NewUUID()
+		if err := conn.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := func(tenant, key string) string {
+		var rows []models.AppSetting
+		if err := conn.Where("tenant_id = ? AND setting_key = ?", tenant, key).Find(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) == 0 {
+			return ""
+		}
+		return rows[0].ValuePlain
+	}
+
+	forget()
+	if err := MigrateNamingModel(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if saved(chose, naming) != light || saved(chose, classifier) != light || saved(plain, naming) != "" || saved(already, naming) != own {
+		t.Fatalf("naming = %q, %q, %q", saved(chose, naming), saved(plain, naming), saved(already, naming))
+	}
+	// Back to the default model: the next start does not bring it back.
+	if err := conn.Where("tenant_id = ? AND setting_key = ?", chose, naming).Delete(&models.AppSetting{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateNamingModel(t.Context()); err != nil || saved(chose, naming) != "" {
+		t.Fatalf("the second start: %q, %v", saved(chose, naming), err)
+	}
+}
