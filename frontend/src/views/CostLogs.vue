@@ -3,14 +3,13 @@
     <ModuleHero scene="cost-logs" :title="$t('cost_logs')" />
 
     <v-card>
-      <v-card-text class="d-flex ga-3 pb-0 flex-wrap">
+      <v-card-text class="cost-filters d-flex ga-3 pb-0 flex-wrap">
         <v-select
           v-model="filterProvider"
           :items="providerFilterItems"
           :label="$t('ai_provider')"
           density="compact"
           clearable
-          style="max-width: 220px"
           @update:model-value="loadLogs"
         >
           <template #selection="{ item }">
@@ -29,8 +28,8 @@
             </v-list-item>
           </template>
         </v-select>
-        <v-text-field v-model="dateFrom" type="date" :label="$t('date_from')" density="compact" style="max-width: 160px" @change="loadLogs" />
-        <v-text-field v-model="dateTo" type="date" :label="$t('date_to')" density="compact" style="max-width: 160px" @change="loadLogs" />
+        <v-text-field v-model="dateFrom" type="date" :label="$t('date_from')" density="compact" @change="loadLogs" />
+        <v-text-field v-model="dateTo" type="date" :label="$t('date_to')" density="compact" @change="loadLogs" />
       </v-card-text>
 
       <div style="overflow-x: auto;">
@@ -139,3 +138,14 @@ function providerMeta(provider: string) {
   return aiProviderMeta(provider)
 }
 </script>
+
+<style scoped>
+@media (min-width: 601px) {
+  .cost-filters > .v-text-field { max-width: 160px; }
+  .cost-filters > .v-select { max-width: 220px; }
+}
+@media (max-width: 600px) {
+  .cost-filters > .v-text-field { flex: 1 1 11rem; }
+  .cost-filters > .v-select { flex-basis: 100%; }
+}
+</style>

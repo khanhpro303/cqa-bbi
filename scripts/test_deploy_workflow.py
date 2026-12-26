@@ -1,4 +1,5 @@
 import gzip
+import json
 import os
 import re
 from pathlib import Path
@@ -191,7 +192,10 @@ sleep() {
 
     def test_browser_run_override_follows_the_checked_out_revision(self):
         self.assertIn('compose+=(-f docker-compose.browser-run.yml)', self.rollout)
-        self.assertIn('use_checkout_compose\nbefore_config=$(compose_snapshot)', self.rollout)
+        self.assertIn(
+            'use_checkout_compose\nrequire_warehouse_url\nbefore_config=$(compose_snapshot)',
+            self.rollout,
+        )
         self.assertIn(
             'git switch --detach "$revision"\ncheckout_changed=1\nuse_checkout_compose\nafter_config=$(compose_snapshot)',
             self.rollout,
@@ -200,6 +204,53 @@ sleep() {
             'git switch --detach "$previous_commit" || recovered=0\n    use_checkout_compose',
             self.rollout,
         )
+
+    def test_missing_or_malformed_warehouse_url_stops_before_anything_changes(self):
+        start = self.rollout.index("require_warehouse_url() {")
+        end = self.rollout.index("# Keep at most the newest numeric rollback tag", start)
+        check = (
+            "set -Eeuo pipefail\ncompose=(fake_compose)\n"
+            'fake_compose() { echo "warning about hunter2" >&2; printf "%s" "$TEST_CONFIG"; }\n'
+            + self.rollout[start:end]
+            + "\nrequire_warehouse_url\necho continued"
+        )
+
+        def config(environment):
+            return json.dumps({"services": {"app": {"environment": environment}}})
+
+        for text, problem in [
+            (config({"POSTGRES_URL": "postgresql://reader:hunter2@db.test:5432/sales"}), None),
+            (config({"POSTGRES_URL": "postgres://reader:hunter2%40@db.test/sales?sslmode=require"}), None),
+            (config({"POSTGRES_URL": "postgresql://reader:hunter2@:'1@[::1]:5432?sslrootcert=/etc/ca.pem"}), None),
+            (config({"POSTGRES_URL": "host=db.test password=hunter2 sslmode=disable"}), None),
+            (config({"POSTGRES_URL": ""}), "is not set"),
+            (config({"POSTGRES_URL": "  "}), "is not set"),
+            (config({"POSTGRES_URL": None}), "is not set"),
+            (config({"DB_HOST": "db"}), "is not set"),
+            (config({"POSTGRES_URL": "postgresql://reader:hunter2%@db.test/sales"}), "is not valid"),
+            (config({"POSTGRES_URL": "postgresql://reader:hunter2#1@db.test/sales"}), "is not valid"),
+            (config({"POSTGRES_URL": "postgresql://reader:hunter2/1@db.test/sales"}), "is not valid"),
+            (config({"POSTGRES_URL": "postgresql://reader:hunter2@db.test/sales "}), "is not valid"),
+            (config({"POSTGRES_URL": "reader:hunter2@db.test/sales"}), "is not valid"),
+            (config({"POSTGRES_URL": "postgresql:/reader:hunter2@db.test/sales"}), "is not valid"),
+            (config(None), "could not read the VPS .env"),
+            ("", "could not read the VPS .env"),
+        ]:
+            with self.subTest(text=text):
+                result = subprocess.run(
+                    ["bash", "-c", check],
+                    env={**os.environ, "TEST_CONFIG": text},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode == 0, problem is None, result.stderr)
+                self.assertEqual("continued" in result.stdout, problem is None)
+                self.assertNotIn("hunter2", result.stdout + result.stderr)
+                self.assertIn(problem or "", result.stderr)
+        call = self.rollout.index("\nrequire_warehouse_url\n")
+        for later in ("git fetch", "docker image load", 'git switch --detach "$revision"', "rollout_started=1"):
+            self.assertLess(call, self.rollout.index(later, call))
+        self.assertNotIn("git switch", self.rollout[end:call])
 
     def test_provisions_a_persistent_secret_without_printing_or_overwriting_it(self):
         start = self.rollout.index("provision_personal_zalo_chatbot_secret() {")

@@ -197,7 +197,7 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
     expect(wrapper.text()).toContain('Chậm phản hồi')
     expect(JSON.parse(localStorage.getItem('cqa_banner_images:tenant-a')!)).toHaveLength(2)
 
-    const costValue = (label: string) => wrapper.findAll('.text-grey')
+    const costValue = (label: string) => wrapper.findAll('.figure__label, dt')
       .find(element => element.text() === label)?.element.nextElementSibling?.textContent
     expect(costValue('ai_cost')).toBe('650.000đ')
     expect(costValue('cost_today')).toBe('26.000đ')
@@ -307,15 +307,12 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
     const card = wrapper.get('[data-testid="sepay-cashflow"]')
     expect(card.classes()).toContain('dashboard-chart')
     expect(card.text()).not.toContain('7 ngày')
-    const messagesCol = wrapper.get('.dashboard-chart:not([data-testid])').element.parentElement!
-    const aiCostCol = wrapper.findComponent(AiCostCarousel).element.parentElement!
-    const sepayCol = card.element.parentElement!
-    expect(messagesCol.getAttribute('lg')).toBe('6')
-    expect(aiCostCol.getAttribute('lg')).toBe('6')
-    expect(aiCostCol.parentElement).toBe(messagesCol.parentElement)
-    expect(sepayCol.getAttribute('cols')).toBe('12')
-    expect(sepayCol.parentElement?.children).toHaveLength(1)
-    expect(sepayCol.parentElement?.previousElementSibling).toBe(messagesCol.parentElement)
+    // Messages and AI cost share a row; the cash flow has the next one to itself.
+    const charts = wrapper.get('.home-charts')
+    expect(charts.classes()).toContain('home-charts--pair')
+    expect(wrapper.get('.dashboard-chart:not([data-testid])').element.parentElement).toBe(charts.element)
+    expect(wrapper.findComponent(AiCostCarousel).element.parentElement).toBe(charts.element)
+    expect(card.element.previousElementSibling).toBe(charts.element)
 
     vm.dateFrom = '2026-12-01'
     vm.applyCustomDates()

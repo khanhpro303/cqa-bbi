@@ -1,10 +1,10 @@
 <template>
-  <v-row>
-    <v-col v-for="group in groups" :key="group.kind" cols="12" md="6" lg="3">
-      <section class="segment h-100">
+  <div class="segments">
+    <div class="segments__grid">
+      <section v-for="group in groups" :key="group.kind" class="segment">
         <button class="segment-heading" type="button" @click="openSegment(group.kind)">
-          <v-icon start size="small" :icon="group.icon" />{{ group.title }}
-          <v-icon end size="16">mdi-arrow-top-right</v-icon>
+          <v-icon size="18" :icon="group.icon" /><span>{{ group.title }}</span>
+          <v-icon class="segment-arrow" size="16">mdi-arrow-top-right</v-icon>
         </button>
         <!-- Phone: the cloud's words overlap at that width, so show a ranked list instead -->
         <ol v-if="group.items.length && isPhone" class="rank-list" :aria-label="group.title">
@@ -28,20 +28,19 @@
           <span v-if="group.items.length > cloudLimit" class="d-block">{{ t('qualityInsight.cloudLimit', { count: cloudLimit }) }}</span>
         </button>
       </section>
-    </v-col>
-  </v-row>
+    </div>
+  </div>
 
   <v-dialog v-model="dialog" max-width="1100">
-    <v-card v-if="selectedGroup" class="insight-detail-card">
-      <v-card-title class="d-flex align-center ga-2">
+    <v-card v-if="selectedGroup" class="cqa-dialog sq-soft insight-detail-card">
+      <v-card-title class="flex-nowrap">
         <v-icon :icon="selectedGroup.icon" color="primary" />
         <span>{{ selectedGroup.title }}</span>
         <v-spacer />
-        <v-btn icon="mdi-close" variant="text" :title="t('qualityInsight.closeDetails')" @click="dialog = false" />
+        <v-btn icon="mdi-close" variant="text" size="small" :title="t('qualityInsight.closeDetails')" @click="dialog = false" />
       </v-card-title>
-      <v-divider />
       <v-card-text class="insight-detail-body">
-        <p class="text-body-2 text-medium-emphasis mb-4">
+        <p class="insight-detail-note">
           {{ t('qualityInsight.countExplanation') }}
         </p>
         <div class="detail-columns">
@@ -73,7 +72,7 @@
               {{ selectedKeyword ? t('qualityInsight.keywordConversations', { label: selectedKeyword.label, count: selectedKeyword.count }) : t('qualityInsight.selectKeyword') }}
             </h2>
             <div class="conversation-list scroll-region">
-              <v-card v-for="row in visibleConversations" :key="row.conversation_id" variant="outlined" class="conversation-card mb-3">
+              <article v-for="row in visibleConversations" :key="row.conversation_id" class="conversation-card" :class="{ 'is-open': expandedConversationId === row.conversation_id }">
                 <div class="conversation-card-header">
                   <button
                     class="conversation-toggle"
@@ -83,13 +82,13 @@
                     @click="toggleConversation(row)"
                   >
                     <span class="conversation-heading">
-                      <strong class="text-primary">{{ row.customer_name || t('qualityInsight.messengerCustomer') }}</strong>
+                      <strong>{{ row.customer_name || t('qualityInsight.messengerCustomer') }}</strong>
                       <span class="text-caption text-medium-emphasis">
                         <ChannelLabel :channel-id="row.channel_id" channel-type="facebook" :name="row.channel_name" size="16">{{ row.channel_name }} · {{ row.conversation_id }}</ChannelLabel>
                       </span>
                       <span class="text-body-2 evidence conversation-summary">{{ row.insight?.summary || t('qualityInsight.noSummary') }}</span>
                     </span>
-                    <v-icon size="small" :icon="expandedConversationId === row.conversation_id ? 'mdi-chevron-up' : 'mdi-chevron-down'" />
+                    <v-icon class="conversation-chevron" size="small" icon="mdi-chevron-down" />
                   </button>
                   <v-btn
                     v-if="canViewMessages"
@@ -108,7 +107,6 @@
                   :id="`conversation-detail-${row.conversation_id}`"
                   class="conversation-detail"
                 >
-                  <v-divider />
                   <div class="conversation-detail-grid" :class="{ 'conversation-detail-summary': !canViewMessages }">
                     <section v-if="canViewMessages">
                       <h3 class="detail-title"><v-icon size="small" icon="mdi-chat-outline" />{{ t('qualityInsight.transcript') }}</h3>
@@ -157,7 +155,7 @@
                       </div>
                       <div v-for="(citation, index) in keywordCitations(row)" :key="`${citation.evidence}-${index}`" class="classification-citation">
                         <div class="d-flex align-center flex-wrap ga-2 mb-2">
-                          <v-chip size="x-small" color="warning" variant="tonal">{{ t('qualityInsight.classified') }}</v-chip>
+                          <span class="cqa-pill is-warning">{{ t('qualityInsight.classified') }}</span>
                           <strong class="text-body-2">{{ citation.label }}</strong>
                         </div>
                         <blockquote class="classification-evidence evidence">{{ citation.evidence }}</blockquote>
@@ -171,7 +169,7 @@
                     </section>
                   </div>
                 </div>
-              </v-card>
+              </article>
               <p v-if="selectedKeyword && !sourceConversations.length" class="text-body-2 text-medium-emphasis">{{ t('qualityInsight.noConversations') }}</p>
             </div>
             <nav v-if="conversationPageCount > 1" class="list-pagination" :aria-label="paginationLabel('conversations')">
@@ -192,6 +190,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import ShapeWordcloud from './ShapeWordcloud.vue'
 import ChannelLabel from './channels/ChannelLabel.vue'
+import './service-quality/quality.css'
 import { messengerIntentEntry, normalizeInsightLabel, type AggregateItem, type InsightRow } from '../utils/service-quality'
 
 const PHONE_RANK_LIMIT = 15
@@ -509,27 +508,42 @@ onBeforeUnmount(cancelConversationLoad)
 </script>
 
 <style scoped>
-.segment { border: 1px solid rgba(var(--v-theme-on-surface), .12); border-radius: 12px; padding: 16px; --cloud-1: #3949ab; --cloud-2: #00796b; --cloud-3: #7b1fa2; --cloud-4: #1565c0; --cloud-5: #ad4510; }
+.segments { container: segments / inline-size; }
+/* Soft zones on the card instead of boxes in a box. */
+.segments__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+@container segments (min-width: 560px) { .segments__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container segments (min-width: 1040px) { .segments__grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.segment { display: flex; flex-direction: column; min-width: 0; padding: 14px 16px; border-radius: 14px; background: var(--cqa-tint); --cloud-1: #3949ab; --cloud-2: #00796b; --cloud-3: #7b1fa2; --cloud-4: #1565c0; --cloud-5: #ad4510; }
 .v-theme--dark .segment { --cloud-1: #9fa8da; --cloud-2: #80cbc4; --cloud-3: #ce93d8; --cloud-4: #90caf9; --cloud-5: #ffcc80; }
 button { background: transparent; border: 0; font-family: inherit; }
-.segment-heading, .segment-footer { width: 100%; text-align: left; cursor: pointer; color: rgb(var(--v-theme-primary)); }
-.segment-heading { font-size: 14px; font-weight: 600; }
-.segment-footer { font-size: 12px; line-height: 1.6; padding-top: 12px; }
+.segment-heading, .segment-footer { text-align: start; cursor: pointer; color: color-mix(in srgb, rgb(var(--v-theme-primary)) 76%, rgb(var(--v-theme-on-surface))); }
+.segment-heading { display: flex; align-items: center; gap: 8px; margin: -4px -6px 0; padding: 6px; border-radius: 10px; font-size: .875rem; font-weight: 650; line-height: 1.4; }
+.segment-heading > span { min-width: 0; }
+.segment :deep(.shape-select .v-field) { border-radius: 10px; font-size: .875rem; }
+.segment-arrow { margin-inline-start: auto; opacity: .7; transition: transform .25s cubic-bezier(.2, .8, .2, 1), opacity .25s ease; }
+.segment-footer { align-self: flex-start; margin-top: auto; padding-top: 12px; font-size: .75rem; line-height: 1.6; }
+@media (hover: hover) {
+  .segment-heading:hover, .segment-footer:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .segment-heading:hover .segment-arrow { opacity: 1; transform: translate(2px, -2px); }
+}
 button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 3px; border-radius: 3px; }
 .rank-list { list-style: none; margin: 8px 0 0; padding: 0; }
 .rank-row { position: relative; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; min-height: 40px; padding: 8px 4px 10px; text-align: left; cursor: pointer; font-size: 14px; color: inherit; }
 .rank-label { min-width: 0; overflow-wrap: anywhere; }
 .rank-count { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rank-list li { border-radius: 10px; }
 .rank-bar { position: absolute; left: 4px; bottom: 2px; height: 3px; max-width: calc(100% - 8px); border-radius: 2px; background: var(--cloud-1); opacity: .55; }
-.empty-cloud { min-height: 220px; display: grid; place-content: center; }
+.empty-cloud { flex: 1; min-height: 220px; display: grid; place-content: center; }
+.insight-detail-note { margin: 0 0 16px; color: var(--cqa-muted); font-size: .8125rem; }
 .insight-detail-card { display: flex; flex-direction: column; height: min(86vh, 780px); }
 .insight-detail-body { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }
 .detail-columns { display: grid; flex: 1 1 auto; grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr); gap: 24px; min-height: 0; }
 .detail-column { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.detail-column > h2 { font-weight: 650 !important; letter-spacing: normal !important; }
 .keyword-search { flex: 0 0 auto; }
 .keyword-list, .conversation-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .list-pagination { display: flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 12px; padding: 8px 4px; font-size: 12px; }
-.list-pagination button { min-width: 32px; min-height: 28px; cursor: pointer; border: 1px solid rgba(var(--v-theme-on-surface), .2); border-radius: 6px; color: rgb(var(--v-theme-primary)); }
+.list-pagination button { min-width: 32px; min-height: 28px; cursor: pointer; border-radius: 9px; background: var(--cqa-tint); color: rgb(var(--v-theme-primary)); }
 .list-pagination button:disabled { cursor: default; opacity: .38; }
 .scroll-region {
   overscroll-behavior: contain;
@@ -563,36 +577,50 @@ button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-o
     scrollbar-color: var(--app-scrollbar-thumb-emphasis, rgba(var(--v-theme-on-surface), .24)) transparent;
   }
 }
-.keyword-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px; width: 100%; text-align: left; cursor: pointer; border-bottom: 1px solid rgba(var(--v-theme-on-surface), .1); }
+.keyword-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 12px; width: 100%; text-align: start; cursor: pointer; border-radius: 10px; font-size: .875rem; transition: background-color .18s ease, color .18s ease; }
 .keyword-label { min-width: 0; overflow-wrap: anywhere; }
 .keyword-count { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.keyword-row.selected, .keyword-row:hover { background: rgba(var(--v-theme-primary), .09); color: rgb(var(--v-theme-primary)); }
-.conversation-card { overflow: hidden; }
+.keyword-row + .keyword-row { margin-top: 2px; }
+.keyword-row:hover { background: var(--cqa-tint); }
+.keyword-row.selected { background: rgba(var(--v-theme-primary), .1); color: color-mix(in srgb, rgb(var(--v-theme-primary)) 82%, rgb(var(--v-theme-on-surface))); }
+/* The outline of a focused button stays inside the card, which clips. */
+.keyword-row:focus-visible, .conversation-toggle:focus-visible { outline-offset: -2px; border-radius: 10px; }
+.conversation-card { overflow: hidden; border-radius: 14px; background: var(--cqa-tint); transition: box-shadow .25s ease, background-color .25s ease; }
+.conversation-card + .conversation-card { margin-top: 10px; }
+.conversation-card.is-open { background: rgb(var(--v-theme-surface)); box-shadow: inset 0 0 0 1px var(--cqa-line), var(--cqa-shadow-float); }
+.conversation-heading strong { color: color-mix(in srgb, rgb(var(--v-theme-primary)) 76%, rgb(var(--v-theme-on-surface))); }
+.conversation-chevron { flex: none; color: var(--cqa-muted); transition: rotate .25s cubic-bezier(.2, .8, .2, 1); }
+.is-open .conversation-chevron { rotate: 180deg; }
 .conversation-card-header { display: flex; align-items: stretch; }
 .conversation-toggle { display: flex; flex: 1 1 auto; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; padding: 16px; text-align: left; cursor: pointer; }
 .conversation-heading { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .conversation-summary { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .conversation-link { align-self: center; flex: 0 0 auto; margin-inline-end: 8px; }
-.conversation-detail { padding: 0 16px 16px; }
+.conversation-detail { margin: 0 16px; padding-bottom: 16px; border-top: 1px solid var(--cqa-line); }
+@media (prefers-reduced-motion: no-preference) { .conversation-detail { animation: detail-in .3s cubic-bezier(.2, .8, .2, 1); } }
+@keyframes detail-in { from { opacity: 0; transform: translateY(-6px); } }
 .conversation-detail-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(260px, 1fr); gap: 20px; padding-top: 16px; }
 .conversation-detail-summary { grid-template-columns: minmax(0, 1fr); }
 .detail-title { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; color: rgb(var(--v-theme-on-surface)); font-size: 13px; font-weight: 700; }
 .detail-state { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 120px; font-size: 13px; }
-.chat-transcript { max-height: 420px; overflow-y: auto; padding: 8px; border-radius: 8px; background: rgba(var(--v-theme-on-surface), .04); }
-.chat-message { margin-bottom: 8px; padding: 10px; border: 1px solid rgba(var(--v-theme-on-surface), .12); border-radius: 8px; }
+.chat-transcript { max-height: 420px; overflow-y: auto; padding: 10px; border-radius: 12px; background: var(--cqa-tint); }
+.chat-message { margin-bottom: 8px; padding: 9px 12px; border-radius: 4px 14px 14px 14px; box-shadow: 0 1px 2px rgba(15, 23, 42, .06); }
 .chat-message:last-child { margin-bottom: 0; }
-.chat-message-agent { margin-left: 28px; border-color: rgba(var(--v-theme-info), .3); background: rgba(var(--v-theme-info), .12); }
-.chat-message-agent header strong { color: rgb(var(--v-theme-info)); }
+.chat-message-agent { margin-left: 28px; border-radius: 14px 4px 14px 14px; background: rgba(var(--v-theme-info), .13); }
+.chat-message-agent header strong { color: color-mix(in srgb, rgb(var(--v-theme-info)) 66%, rgb(var(--v-theme-on-surface))); }
 .chat-message-customer { margin-right: 28px; background: rgb(var(--v-theme-surface)); }
-.chat-message-highlight { border: 2px solid rgb(var(--v-theme-warning)); box-shadow: 0 0 0 1px rgba(var(--v-theme-warning), .14); }
+.chat-message-highlight { border: 2px solid rgb(var(--v-theme-warning)); }
 .chat-message header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; font-size: 12px; }
 .chat-message time { flex: 0 0 auto; color: rgba(var(--v-theme-on-surface), .58); }
 .chat-message p { margin: 0; font-size: 13px; }
 .classification-citation { margin-bottom: 14px; }
-.classification-evidence { margin: 0 0 6px; padding: 10px; border-left: 3px solid rgb(var(--v-theme-warning)); border-radius: 4px; background: rgba(var(--v-theme-warning), .11); font-size: 13px; }
+.classification-evidence { margin: 0 0 6px; padding: 10px; border-left: 3px solid rgb(var(--v-theme-warning)); border-radius: 4px 10px 10px 4px; background: rgba(var(--v-theme-warning), .11); font-size: 13px; }
 .classification-explanation { margin: 0; }
 .evaluation-error { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 13px; }
 .evidence { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) {
+  .segment-arrow, .keyword-row, .conversation-card, .conversation-chevron { transition: none; }
+}
 @media (max-width: 600px) {
   .insight-detail-card { height: auto; max-height: 90vh; }
   .insight-detail-body { display: block; overflow-y: auto; }

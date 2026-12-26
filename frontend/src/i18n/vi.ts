@@ -10,11 +10,13 @@ import myAssistants from './my-assistants-vi'
 import agentMemory from './agent-memory-vi'
 import artifacts from './artifacts-vi'
 import guide from './guide-vi'
+import messages from './messages-vi'
 import knowledgeDrive from './knowledge-drive-vi'
 import usersOrg from './users-org-vi'
 import googleAccount from './google-account-vi'
 import groupBots from './group-bots-vi'
 import activityLogs from './activity-logs-vi'
+import appChat from './app-chat-vi'
 
 export default {
   ...serviceQuality,
@@ -28,16 +30,19 @@ export default {
   ...agentMemory,
   ...artifacts,
   ...guide,
+  ...messages,
   ...knowledgeDrive,
   ...usersOrg,
   ...googleAccount,
   ...groupBots,
   ...activityLogs,
+  ...appChat,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',
   save: 'Lưu',
   cancel: 'Hủy',
+  close: 'Đóng',
   delete: 'Xóa',
   edit: 'Sửa',
   create: 'Tạo',
@@ -750,6 +755,7 @@ export default {
   nav_users: 'Người dùng',
   invite_user: 'Mời người dùng',
   create_user: 'Tạo người dùng',
+  up_chat_follows: 'Trợ lý chat trong app làm được đúng những gì người này được phép ở đây.',
   users_admin_ai_grants: 'Owner cấp riêng quyền AI cho từng người dùng. Chọn các quyền Admin cần dùng trong workspace này.',
   permissions: 'Phân quyền',
   feature: 'Tính năng',

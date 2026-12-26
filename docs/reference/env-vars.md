@@ -29,6 +29,7 @@ Danh sách đầy đủ các biến môi trường trong file `.env`.
 | `DB_USER` | MySQL username | `cqa` |
 | `DB_PASSWORD` | MySQL password | |
 | `DB_NAME` | Tên database | `cqa` |
+| `POSTGRES_URL` | Chuỗi kết nối PostgreSQL của kho bán hàng (gợi ý sản phẩm, ưu đãi chiến dịch, tra cứu khách ngoài cache). Chứa mật khẩu nên chỉ đặt trong `.env`; script deploy VPS dừng nếu thiếu hoặc sai dạng | _(trống = các phần này báo lỗi)_ |
 
 ## Rate Limiting
 

@@ -10,11 +10,13 @@ import myAssistants from './my-assistants-en'
 import agentMemory from './agent-memory-en'
 import artifacts from './artifacts-en'
 import guide from './guide-en'
+import messages from './messages-en'
 import knowledgeDrive from './knowledge-drive-en'
 import usersOrg from './users-org-en'
 import googleAccount from './google-account-en'
 import groupBots from './group-bots-en'
 import activityLogs from './activity-logs-en'
+import appChat from './app-chat-en'
 
 export default {
   ...serviceQuality,
@@ -28,16 +30,19 @@ export default {
   ...agentMemory,
   ...artifacts,
   ...guide,
+  ...messages,
   ...knowledgeDrive,
   ...usersOrg,
   ...googleAccount,
   ...groupBots,
   ...activityLogs,
+  ...appChat,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',
   save: 'Save',
   cancel: 'Cancel',
+  close: 'Close',
   delete: 'Delete',
   edit: 'Edit',
   create: 'Create',
@@ -751,6 +756,7 @@ export default {
   nav_users: 'Users',
   invite_user: 'Invite User',
   create_user: 'Create User',
+  up_chat_follows: 'The in-app assistant can do exactly what this person is allowed to do here.',
   users_admin_ai_grants: 'The workspace owner grants AI access per account. Select the permissions this admin needs in this workspace.',
   permissions: 'Permissions',
   feature: 'Feature',

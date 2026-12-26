@@ -70,19 +70,7 @@ const vuetifyStubs = {
       ]),
   }),
   VChipGroup: Container,
-  VCol: defineComponent({
-    props: ['cols', 'sm', 'md', 'lg'],
-    setup: (props, { slots, attrs }) => () =>
-      h(
-        'div',
-        {
-          ...attrs,
-          class: ['v-col-stub', attrs.class],
-          'data-md': props.md,
-        },
-        slots.default?.(),
-      ),
-  }),
+  VCol: Container,
   VDialog: Container,
   VIcon: defineComponent({ setup: (_, { attrs }) => () => h('span', attrs) }),
   VList: Container,
@@ -287,8 +275,7 @@ describe('Dashboard Recent Activity layout and badges', () => {
 
     await flushPromises()
 
-    const leftCol = wrapper.find('[data-md="7"]').element as HTMLElement
-    const rightCol = wrapper.find('[data-md="5"]').element as HTMLElement
+    const [leftCol, rightCol] = wrapper.findAll('.home-work > .home-cell').map(cell => cell.element as HTMLElement)
     const activityCard = leftCol.querySelector('.v-card-stub') as HTMLElement
     const listEl = wrapper.find('.activity-list').element as HTMLElement
     const rightContentEl = rightCol.firstElementChild as HTMLElement

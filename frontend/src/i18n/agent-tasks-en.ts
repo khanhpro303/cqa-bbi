@@ -26,7 +26,7 @@ export default {
   at_no_assistants: 'No assistant is on to take tasks.',
   at_load_failed: 'Could not load tasks.',
   at_not_found: 'This task no longer exists.',
-  at_restricted: 'The result, history and files are hidden: this task holds orders, customers or debt your account may not see, or private files of the person who gave it (only they and the workspace owner see those).',
+  at_restricted: 'The result, history and files are hidden: this task holds orders, customers or debt your account may not see, or files or notes private to the person who gave it (only they and the workspace owner see those).',
   at_inbox: 'Agents waiting for you ({n})',
   at_inbox_mine: 'Assistants waiting for you ({n})',
   at_inbox_more: 'Show {n} more questions',

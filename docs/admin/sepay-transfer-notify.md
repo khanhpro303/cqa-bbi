@@ -75,6 +75,9 @@ gửi lại, nhật ký và realtime là dùng chung. SePay là loại đầu ti
 5. Bot hỏi lại thì trả lời ngay câu hỏi đó, chỉ cần viết ngắn như "mã chính".
 6. Ghi nhầm thì trả lời lại tin báo, hoặc trả lời tin bot vừa ghi nhận. Tin **gửi** sau cùng được giữ, kể cả khi tin cũ
    được đọc trễ hơn. Lịch sử nằm trong nhật ký hoạt động.
+7. Tiền không phải của khách (hoàn lại tiền công ty, chuyển nội bộ, vay, lãi ngân hàng...): trả lời tin báo và nói rõ,
+   ví dụ "tiền này chị hoàn lại cho công ty". Bot ghi **Không phải tiền khách** kèm lý do, giao dịch không còn nằm trong
+   danh sách chưa xác nhận. Tiền khách chuyển tới hoặc tiền trả lại cho khách vẫn là tiền của khách đó. Ghi nhầm thì trả lời lại kèm mã KH.
 
 Điều kiện:
 
@@ -85,10 +88,12 @@ gửi lại, nhật ký và realtime là dùng chung. SePay là loại đầu ti
 - Tài khoản Zalo đang chạy bot không tự xác nhận được, vì tin của chính bot không được đọc.
 - Trên Zalo cá nhân, nhân viên gửi câu hỏi khác sát với tin xác nhận thì bot ghi khách trước, rồi xử lý câu hỏi đó như bình thường.
 - App khởi động lại khi đang đọc tin: tin được đọc lại sau khoảng 2 phút.
-- AI lỗi: bot nói rõ là chưa đọc xong để nhân viên gửi lại hoặc chọn khách trong nhật ký.
+- AI lỗi: bot nói rõ là chưa đọc xong và chưa ghi gì, để nhân viên trả lời lại sau hoặc ghi trong nhật ký. Lỗi không do tin của nhân viên:
+  kiểm tra model của tác vụ. Tác vụ này cần model gọi được công cụ; nếu để "Dùng model mặc định" thì đổi model mặc định cũng đổi model của nó.
 
 Cách khác: **Báo cáo vận hành → Nhật ký thu chi**, bấm **Gắn khách**, **Xác nhận** hoặc **Sửa** ở từng giao dịch
-(cần quyền xem báo cáo và quyền sửa CRM). Bộ lọc **Khách hàng** lọc giao dịch đã hoặc chưa xác nhận.
+(cần quyền xem báo cáo và quyền sửa CRM). Trong hộp này, đánh dấu **Không phải tiền khách** và ghi đây là tiền gì nếu tiền không của khách nào.
+Bộ lọc **Khách hàng** lọc giao dịch đã xác nhận khách, chưa xác nhận, hoặc không phải tiền khách.
 
 Chỉnh sửa: prompt đọc tin ở **AI Engine › Cảnh báo › SePay: đọc tin nhân viên xác nhận khách**, mẫu tin báo lại ở
 **SePay: bot báo đã ghi nhận khách**, mô hình ở **Agents AI › Model tác vụ › SePay: đọc tin xác nhận khách**.
@@ -103,12 +108,14 @@ Khách của giao dịch nằm ngay trên `sepay_transactions`:
 | `customer_confirmed_at`, `customer_confirmed_by`, `customer_confirmed_ref` | Lúc xác nhận, tên và định danh người xác nhận |
 | `customer_source` | `staff_reply` (trả lời trong nhóm) hoặc `manual` (chọn trong nhật ký) |
 | `customer_message_id` | Tin Zalo đã xác nhận |
+| `not_customer_reason` | Đây là tiền gì, khi có người xác nhận không phải tiền khách. Lúc đó `customer_code` rỗng, các cột `customer_confirmed_*` và `customer_source` vẫn cho biết ai xác nhận. Rỗng trong mọi trường hợp khác |
 | `customer_decided_at` | Lúc người đó quyết định, kể cả khi bỏ khách. Dùng để tin cũ không đè tin mới |
 | `suggested_customer_code`, `suggested_customer_name` | Khách đoán từ mã trong giao dịch. Chỉ là gợi ý |
 
 Quy tắc cho luồng làm sau:
 
-- Tính tiền của khách **chỉ dùng** `customer_code` với `customer_confirmed_at IS NOT NULL`. Không cộng tiền theo cột `suggested_*`.
+- Tính tiền của khách **chỉ dùng** `customer_code` khác rỗng với `customer_confirmed_at IS NOT NULL`. Không cộng tiền theo cột `suggested_*`.
+  `customer_confirmed_at` một mình chưa đủ: giao dịch không phải tiền khách cũng có cột này.
 - Index `(tenant_id, customer_code, transaction_date)` phục vụ câu hỏi "khách X đã chuyển bao nhiêu từ ngày A đến ngày B".
   Qua API: `GET /ops-reports/sepay/transactions?customer_code=...&from=...&to=...` trả giao dịch và tổng thu, chi.
 - So sánh mã KH trong SQL phải đúng từng ký tự (`CAST(... AS BINARY)`): MySQL coi `S100 - Hà` và `S100 - Hạ` là một.

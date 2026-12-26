@@ -43,11 +43,14 @@
               <span v-if="tx.customer_code" class="confirmed" :title="confirmedBy(tx)">
                 <v-icon size="16" color="success">mdi-account-check</v-icon> {{ customerLabel(tx.customer_code, tx.customer_name) }}
               </span>
+              <span v-else-if="tx.not_customer_reason" class="confirmed not-customer" :title="confirmedBy(tx)">
+                <v-icon size="16" color="info">mdi-account-off-outline</v-icon> Không phải tiền khách: {{ tx.not_customer_reason }}
+              </span>
               <span v-else-if="tx.suggested_customer_code" class="suggested text-medium-emphasis">
                 Gợi ý: {{ customerLabel(tx.suggested_customer_code, tx.suggested_customer_name) }}
               </span>
               <v-btn v-if="canSetCustomer" class="set-customer" variant="text" size="x-small" color="primary" @click="choosing = tx">
-                {{ tx.customer_code ? 'Sửa' : tx.suggested_customer_code ? 'Xác nhận' : 'Gắn khách' }}
+                {{ tx.customer_code || tx.not_customer_reason ? 'Sửa' : tx.suggested_customer_code ? 'Xác nhận' : 'Gắn khách' }}
               </v-btn>
             </div>
           </div>
@@ -132,6 +135,7 @@ const customerStates = [
   { title: 'Tất cả', value: '' },
   { title: 'Đã xác nhận', value: 'confirmed' },
   { title: 'Chưa xác nhận', value: 'unconfirmed' },
+  { title: 'Không phải khách', value: 'not_customer' },
 ]
 const canSetCustomer = computed(() => auth.canView('reports') && auth.canEdit('crm'))
 const q = ref('')
@@ -282,6 +286,9 @@ load(1)
   .amount { grid-row: 2; grid-column: 2 / -1; }
   .memo { grid-column: 1 / -2; }
   .remove { grid-column: -2 / -1; }
+}
+@container (max-width: 392px) {
+  .filters > .v-text-field:has(input[type="date"]) { grid-column: 1 / -1; }
 }
 @container (max-width: 320px) {
   .filters, .summary { grid-template-columns: minmax(0, 1fr); }

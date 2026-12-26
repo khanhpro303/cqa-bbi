@@ -1507,6 +1507,25 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			log.Printf("[zalo-turn] dropping collected turn for stale session %s (current %s)", payload.CollectedSessionID, activeSessionID)
 			return nil
 		}
+		// A merged turn of the sender's own session is their verified inbox too.
+		// Each bubble already left its files and tags with Đồng nghiệp, so the
+		// action gets none here and only reports whether it serves them.
+		if handleDongNghiep != nil && isWhitelisted && resolvedGroup == nil &&
+			verifiedCollectedZaloOAInbox(payload, *matchedChannel, zaloCreds, activeSessionID) {
+			staffUser, err := exactZaloOAStaffUser(ctx, *matchedChannel, payload.Sender.ID)
+			if err != nil {
+				return fmt.Errorf("verify collected Zalo OA inbox staff: %w", err)
+			}
+			verifiedInboxStaffUser = staffUser
+			if staffUser != "" {
+				if dongNghiepStaffTurn, err = handleDongNghiep(ctx, ZaloOAInboxTurn{
+					TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID, AccountExternalID: matchedChannel.ExternalID,
+					SenderID: payload.Sender.ID,
+				}); err != nil {
+					return fmt.Errorf("check Zalo OA Đồng nghiệp turn: %w", err)
+				}
+			}
+		}
 		videoContextAdded := false
 		appendVideoContext := func() error {
 			if videoContextAdded || !payload.SignatureVerified {
@@ -2143,9 +2162,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			log.Printf("[worker] reply continues a lookup; treating it as IN_SCOPE (bypassing intent classifier)")
 			intent, classified = "IN_SCOPE", "IN_SCOPE"
 			continuation = true
-		} else if dongNghiepStaffTurn {
+		} else if dongNghiepStaffTurn && (!payload.CollectedTurn || agentPlan.Allows(agents.ToolInternalWorkCommit)) {
 			// Staff talking to Đồng nghiệp: the agent reads the message and
-			// decides (assign, report progress, ask) with its tools.
+			// decides (assign, report progress, ask) with its tools. While
+			// another agent of the team holds the chat, a merged turn is
+			// classified and routed like any other.
 			intent, classified = "IN_SCOPE", "IN_SCOPE"
 		} else if botAccountMentioned || staffTurnKind == staffTurnCalled {
 			// The sender explicitly called the bot: answer without asking
@@ -2673,7 +2694,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			systemPromptToUse = appendOrderCartContext(ctx, matchedChannel.TenantID, workKey, &permCtx, systemPromptToUse)
 		}
 		if permCtx.VerifiedZaloOAInbox {
-			permCtx.InternalWorkTurnID = turnID
+			permCtx.InternalWorkTurnID, permCtx.InternalWorkTurnAt = turnID, zaloOATurnStart(payload)
 		}
 		// A verified staff member's own chat with the bot: the token names
 		// them, so the long-term memory (package agentmemory) is theirs.
@@ -2693,8 +2714,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			permCtx.ArrivalAttemptID = uuid.NewString()
 		}
 		// Đồng nghiệp: a verified staff member chatting with the agent that
-		// holds the internal work tools.
-		if permCtx.VerifiedZaloOAInbox && agentPlan.UsesRule(engine.PromptInternalWorkGuide) {
+		// holds the internal work tools. A merged turn gets the guide only where
+		// Đồng nghiệp serves the sender.
+		if permCtx.VerifiedZaloOAInbox && (dongNghiepStaffTurn || !payload.CollectedTurn) && agentPlan.UsesRule(engine.PromptInternalWorkGuide) {
 			systemPromptToUse = engine.AppendInternalWorkGuide(systemPromptToUse, matchedChannel.TenantID, whitelistRec.Name, time.Now())
 		}
 		// Sales missions: a customer the manager gave the agent a lot to sell

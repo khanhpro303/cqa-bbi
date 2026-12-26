@@ -128,6 +128,27 @@ describe('ShapeWordcloud', () => {
     expect(mocks.render).toHaveBeenCalledTimes(calls)
   })
 
+  it('centres the packed words in a wide panel and clears the zoom on compact redraws', async () => {
+    width = 316
+    const wrapper = await render()
+    const [host, options] = lastRender()
+    const word = draw(host, options.list![0]!)
+    vi.spyOn(host, 'getBoundingClientRect').mockImplementation(() => new DOMRect(20, 10, width, 280))
+    vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(50, 50, 240, 180))
+    host.dispatchEvent(new CustomEvent('wordcloudstop'))
+    // Fit 240px into 300px, then move the group centre from (150, 130) to (158, 140).
+    expect(host.style.transform).toBe('translate(-29.5px, -22.5px) scale(1.25)')
+    word.click()
+    expect(wrapper.emitted('select')).toEqual([['sku:first']])
+
+    width = 220
+    observers[0]!.resize()
+    await runFrames()
+    draw(host, lastRender()[1].list![0]!)
+    host.dispatchEvent(new CustomEvent('wordcloudstop'))
+    expect(host.style.transform).toBe('')
+  })
+
   it('packs the selected shape and remeasures after resize', async () => {
     const wrapper = await render()
     expect((mocks.render.mock.calls.at(-1)![0] as HTMLCanvasElement[])[0]).toMatchObject({ width: 320, height: 280 })

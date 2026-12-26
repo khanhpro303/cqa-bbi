@@ -226,7 +226,7 @@ func decodeToolArgs(args map[string]json.RawMessage, out any) bool {
 
 func memoryChannel(p *engine.GroupPermissionContext) string {
 	switch {
-	case p.DryRun:
+	case p.DryRun, p.AppChatTurnID != "":
 		return "app"
 	case p.PersonalZalo:
 		return "personal_zalo"
@@ -287,7 +287,8 @@ func memoryError(err error) gin.H {
 // customer reaches the AI in whatever work touches that customer.
 func withJITMemories(ctx context.Context, permissionToken string, p *engine.GroupPermissionContext, tool string,
 	args map[string]json.RawMessage, result gin.H) gin.H {
-	if p == nil || !p.HasStaffIdentity() || agents.IsMemoryTool(tool) {
+	// app_read counts over every customer: a number in it is nobody's code.
+	if p == nil || !p.HasStaffIdentity() || agents.IsMemoryTool(tool) || tool == agents.ToolAppRead {
 		return result
 	}
 	content, _ := result["content"].([]gin.H)

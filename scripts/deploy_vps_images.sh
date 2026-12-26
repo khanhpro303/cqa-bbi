@@ -169,6 +169,26 @@ for name, service in sorted(services.items()):
 '
 }
 
+# The app has no default POSTGRES_URL. Stop before anything changes when it is
+# missing, or malformed: parse errors in the app would quote it, password and
+# all. Prints neither the value nor Compose errors, which can quote .env lines.
+require_warehouse_url() {
+  "${compose[@]}" config --format json 2>/dev/null | python3 -c '
+import json, re, sys
+
+try:
+    value = json.load(sys.stdin)["services"]["app"]["environment"].get("POSTGRES_URL") or ""
+except (AttributeError, KeyError, TypeError, ValueError):
+    sys.exit("Deploy stopped before changing anything: Compose could not read the VPS .env.")
+if not value.strip():
+    sys.exit("Deploy stopped before changing anything: POSTGRES_URL is not set in the VPS .env.")
+# What Go url.Parse accepts, or the key=value form of lib/pq.
+url = r"postgres(?:ql)?://(?:[A-Za-z0-9._~!$&\x27()*+,;=:@-]|%[0-9A-Fa-f]{2})+@[A-Za-z0-9.,:_\[\]-]+(?:/(?:[^\x00-\x20\x7f?#%]|%[0-9A-Fa-f]{2})*)?(?:\?[^\x00-\x20\x7f#]*)?"
+if not re.fullmatch(url, value) and ("://" in value or not re.match(r"\s*[a-z_]+\s*=", value)):
+    sys.exit("Deploy stopped before changing anything: POSTGRES_URL in the VPS .env is not valid.")
+'
+}
+
 # Keep at most the newest numeric rollback tag per CQA service after rollout verification.
 retain_rollback_images() {
   local service repo active_refs tags_output old_refs ref failed=0
@@ -310,6 +330,7 @@ test "$(docker inspect -f '{{.State.Health.Status}}' cqa-db)" = healthy
 app_health >/dev/null
 previous_commit=$(git rev-parse HEAD)
 use_checkout_compose
+require_warehouse_url
 before_config=$(compose_snapshot)
 
 git fetch --no-tags origin refs/heads/main

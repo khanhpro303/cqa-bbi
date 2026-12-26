@@ -68,11 +68,19 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 		served[tool.Name] = true
 		listed[tool.Name] = false
 	}
+	// And the one that reads the app's modules.
+	appRead := appReadMCPTool(appReadModules()).Name
+	served[appRead], listed[appRead] = true, false
 	for _, tool := range dongNghiepMCPTools() {
 		served[tool.Name] = true
 		// The configuration catalog includes the workflows that use a
 		// verified human turn. Runtime discovery is tested separately.
 		listed[tool.Name] = true
+	}
+	// What the bot knows of internal groups comes with a staff chat too.
+	for _, tool := range internalGroupMCPTools() {
+		served[tool.Name] = true
+		listed[tool.Name] = false
 	}
 	// Task tools are served on a task run. Those every task run gets are
 	// hidden from configuration; the others are ticked on the agent.
@@ -91,7 +99,8 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 		}
 		// The playbook reader is hidden from manual agent configuration but its
 		// static schema remains discoverable to Langflow before a signed turn.
-		if info.Hidden == listed[name] && name != agents.ToolReadAgentPlaybook {
+		// So does what only a personal assistant may have: it is ticked there.
+		if info.Hidden == listed[name] && name != agents.ToolReadAgentPlaybook && !info.Personal {
 			t.Errorf("catalog hidden=%t for %s, but the server lists it=%t", info.Hidden, name, listed[name])
 		}
 	}

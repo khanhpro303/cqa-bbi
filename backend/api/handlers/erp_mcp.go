@@ -153,7 +153,8 @@ func ERPMCP(c *gin.Context) {
 	token := c.GetHeader("X-Agent-Token")
 	preview := strings.HasPrefix(token, knowledgePreviewTokenPrefix)
 	// innerERPToken is the tenant's ERP token the server reads ERP with for
-	// a caller that holds a per-turn credential (console, task run).
+	// a caller that holds a per-turn credential (console, task run, in-app
+	// chat).
 	var innerERPToken string
 	var agentType string
 	var personalComplaint bool
@@ -165,6 +166,8 @@ func ERPMCP(c *gin.Context) {
 		}
 	} else if strings.HasPrefix(token, agentTaskERPTokenPrefix) {
 		agentType, innerERPToken = authorizeAgentTaskERP(c.Request.Context(), tenantID, token, permissionToken)
+	} else if strings.HasPrefix(token, appChatERPTokenPrefix) {
+		agentType, innerERPToken = authorizeAppChatERP(c.Request.Context(), tenantID, token, permissionToken)
 	} else if preview {
 		if cfg, err := config.Load(); err == nil {
 			agentType = resolveKnowledgePreviewAgent(cfg.EncryptionKey, tenantID, token)
@@ -275,9 +278,11 @@ func ERPMCP(c *gin.Context) {
 		}
 		listed = append(listed, visibleSePayLangflowTools(c.Request.Context(), turn.permissions)...)
 		listed = append(listed, visibleDongNghiepMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
+		listed = append(listed, visibleInternalGroupMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
 		listed = append(listed, visibleAgentTaskMCPTools(turn)...)
 		listed = append(listed, visibleAgentMemoryMCPTools(agentType, preview, turn)...)
 		listed = append(listed, visibleAssistantMCPTools(agentType, turn)...)
+		listed = append(listed, visibleAppReadMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
 		if turn.permissions != nil && !engine.IncomingStockToolAllowed(turn.permissions) {
 			listed = slices.DeleteFunc(listed, func(tool erpMCPTool) bool { return tool.Name == engine.ToolLookupIncomingStock })
 		}
@@ -384,8 +389,22 @@ func ERPMCP(c *gin.Context) {
 			reply(handleAgentMemoryTool(c.Request.Context(), tenantID, turn.permissions, params.Name, params.Arguments))
 			return
 		}
+		if params.Name == agents.ToolAppRead {
+			reply(handleAppReadTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Arguments))
+			return
+		}
 		if agents.IsAssistantTool(params.Name) {
 			reply(handleAssistantTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Name, params.Arguments))
+			return
+		}
+		// Internal work is CQA's own data: like memory it needs the verified
+		// staff turn, not the tenant's ERP. Its scope check refuses the rest.
+		if isDongNghiepMCPTool(params.Name) {
+			reply(handleDongNghiepMCPTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Name, params.Arguments))
+			return
+		}
+		if isInternalGroupMCPTool(params.Name) {
+			reply(handleInternalGroupMCPTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Name, params.Arguments))
 			return
 		}
 		if params.Name == complaintMCPToolName && (!preview || personalComplaint) {
@@ -398,10 +417,6 @@ func ERPMCP(c *gin.Context) {
 		}
 		if preview {
 			fail(-32602, "Tool unavailable in knowledge preview")
-			return
-		}
-		if isDongNghiepMCPTool(params.Name) {
-			reply(handleDongNghiepMCPTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Name, params.Arguments))
 			return
 		}
 		if isCustomerDebtTool(params.Name) {
@@ -745,6 +760,9 @@ func (t mcpTurn) refuse(name string) string {
 	}
 	if !t.permissions.ToolAllowed(name) || (t.permissions.AgentTaskID != "" && !agents.ToolServesTasks(name)) {
 		return `{"error":"tool_not_allowed","message":"Công cụ này không thuộc phạm vi của trợ lý đang trả lời."}`
+	}
+	if refusal := refuseAppChatTool(t.permissions, name); refusal != "" {
+		return refusal
 	}
 	// A dry run calls the memory tools in preview: they show what they would
 	// keep and keep nothing (handleAgentMemoryTool).

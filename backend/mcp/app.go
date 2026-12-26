@@ -1,0 +1,83 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/ai"
+	"github.com/vietbui/chat-quality-agent/db/models"
+)
+
+// The in-app chat (handlers.AppChatAPI) reads the app with these same tools.
+// The person is signed in to the app, so the grant that opens a workspace to
+// outside AIs is not asked for; what each tool needs still is, live, on every
+// call.
+
+// notInApp are the tools the in-app chat leaves out, and why. Every other tool
+// must say what it needs (a test checks): the chat offers it to whoever holds
+// that.
+var notInApp = map[string]string{
+	"cqa_list_tenants":       "The chat is about the company the person has open.",
+	"cqa_get_tenant":         "It counts channels and jobs without asking for the right to see them.",
+	"cqa_list_internal_work": "internal_work_find answers it.",
+}
+
+// appRunning keeps the chat from waiting behind outside AIs, or they behind it.
+var appRunning = make(chan struct{}, 4)
+
+// AppTools lists the tools of the in-app chat for what a member may do.
+func AppTools(member models.UserTenant) []ai.ToolSpec {
+	by := caller{Role: member.Role, Permissions: member.Permissions}
+	var out []ai.ToolSpec
+	for _, t := range tools {
+		if _, left := notInApp[t.name]; left || !by.canAll(t.needs) {
+			continue
+		}
+		properties, required := map[string]any{}, append([]string{}, t.required...)
+		for _, p := range t.params {
+			properties[p.name] = gin.H{"type": p.kind, "description": p.description}
+		}
+		out = append(out, ai.ToolSpec{Name: t.name, Description: t.title + ". " + t.description,
+			Parameters: map[string]any{"type": "object", "properties": properties, "required": required}})
+	}
+	return out
+}
+
+func (by caller) canAll(grants []string) bool {
+	for _, grant := range grants {
+		if !by.can(grant) {
+			return false
+		}
+	}
+	return true
+}
+
+// IsAppTool reports whether name is a tool of AppTools for some member.
+func IsAppTool(name string) bool {
+	_, known := findTool(name)
+	_, left := notInApp[name]
+	return known && !left
+}
+
+// CallAppTool runs one of AppTools for a member of the company they have open;
+// the arguments cannot name another one.
+func CallAppTool(ctx context.Context, tenantID, userID, name string, raw json.RawMessage) (text string, failed bool) {
+	t, _ := findTool(name)
+	if !IsAppTool(name) {
+		return "Unknown tool: " + name, true
+	}
+	var args arguments
+	if len(raw) > 0 && json.Unmarshal(raw, &args) != nil {
+		return "Invalid arguments", true
+	}
+	out, err := runToolIn(ctx, appRunning, "", t, caller{UserID: userID, TenantID: tenantID}, args)
+	if _, refused := explain(t.name, err); err != nil {
+		return string(refused), true
+	}
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return "The data could not be read right now. Try again later.", true
+	}
+	return string(encoded), false
+}

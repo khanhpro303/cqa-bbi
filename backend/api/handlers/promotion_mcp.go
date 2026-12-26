@@ -213,6 +213,9 @@ func handlePromotionTool(ctx context.Context, permissions *engine.GroupPermissio
 }
 
 func webDealerPromotionCatalogStaff(ctx context.Context, p *engine.GroupPermissionContext) bool {
+	if appChatGrant(p) {
+		return true // a member signed in on the app, checked for this call (authorizeAppChatERP)
+	}
 	if p.AgentType != agents.TierPrivate || p.ChannelID == "" || p.ZaloUserID == "" ||
 		p.GroupChat || p.ZaloGroupID != "" || p.DryRun {
 		return false

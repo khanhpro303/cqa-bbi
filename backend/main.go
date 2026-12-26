@@ -53,6 +53,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to load config: %v", err)
 	}
+	// The app starts without the sales warehouse, as it does when that server is down.
+	if strings.TrimSpace(cfg.PostgresURL) == "" {
+		log.Printf("[config] ERROR: POSTGRES_URL is not set: product recommendations, campaign offers and customer lookups that miss the cache cannot read the sales warehouse. Set it in .env and recreate the app")
+	}
 
 	// Initialize JWT
 	middleware.SetJWTSecret(cfg.JWTSecret)

@@ -123,3 +123,29 @@ func TestIsProduction(t *testing.T) {
 		t.Error("Should not be production")
 	}
 }
+
+// The sales warehouse URL carries a password: it must come from the
+// environment alone, never from a default in the code.
+func TestLoadPostgresURLHasNoDefault(t *testing.T) {
+	t.Setenv("JWT_SECRET", "test-jwt-secret-at-least-32-chars-long")
+	t.Setenv("ENCRYPTION_KEY", "12345678901234567890123456789012")
+	t.Setenv("DB_PASSWORD", "testpassword")
+	t.Setenv("POSTGRES_URL", "")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if cfg.PostgresURL != "" {
+		t.Error("PostgresURL must be empty when POSTGRES_URL is not set")
+	}
+
+	const want = "postgresql://reader:example@db.test:5432/sales"
+	t.Setenv("POSTGRES_URL", want)
+	if cfg, err = Load(); err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if cfg.PostgresURL != want {
+		t.Errorf("PostgresURL = %q, want %q", cfg.PostgresURL, want)
+	}
+}

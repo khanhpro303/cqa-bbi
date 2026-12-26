@@ -1,0 +1,176 @@
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h, ref } from 'vue'
+import { mount } from '@vue/test-utils'
+import ChatThread from '../components/messages/ChatThread.vue'
+import QcSnapshotCard from '../components/messages/QcSnapshotCard.vue'
+import { messageFiles, messageFileUrl } from '../components/messages/messageFiles'
+import { exactTime, shortTimeAgo } from '../components/messages/messageTime'
+import { buildQcTimeline } from '../utils/qc-evaluation'
+import type { Message } from '../stores/conversations'
+
+vi.mock('../api', () => ({ default: { get: vi.fn() } }))
+vi.mock('vue-i18n', () => ({
+  useI18n: () => ({ t: (key: string, values?: Record<string, unknown>) => values ? `${key} ${Object.values(values).join(' ')}` : key, locale: ref('vi') }),
+}))
+
+const Box = defineComponent({ setup: (_, { slots, attrs }) => () => h('div', attrs, slots.default?.()) })
+const Button = defineComponent({ setup: (_, { slots, attrs }) => () => h('button', attrs, slots.default?.()) })
+const Hidden = defineComponent({ setup: () => () => null })
+const Dialog = defineComponent({ props: { modelValue: Boolean }, setup: (props, { slots }) => () => props.modelValue ? h('div', { class: 'dialog' }, slots.default?.()) : null })
+const global = {
+  mocks: { $t: (key: string) => key },
+  stubs: { VIcon: Hidden, VChip: Box, VBtn: Button, VMenu: Hidden, VDialog: Dialog, VProgressCircular: Box, EvidenceTranscript: Box, AIProviderIcon: Hidden, AIModelIcon: Hidden },
+}
+
+let count = 0
+function message(values: Partial<Message> = {}): Message {
+  count += 1
+  return {
+    id: `m${count}`, sender_type: 'customer', sender_name: 'Khách Hàng', content: 'Xin chào',
+    content_type: 'text', attachments: '[]', sent_at: '2026-11-27T08:00:00+07:00', ...values,
+  }
+}
+function thread(messages: Message[], props: Partial<InstanceType<typeof ChatThread>['$props']> = {}) {
+  return mount(ChatThread, { props: { messages, platform: 'messenger', loading: false, images: {}, workIds: new Set<string>(), ...props }, global })
+}
+
+afterEach(() => { vi.restoreAllMocks() })
+
+describe('a conversation in the look of its app', () => {
+  it('stands the avatar where the app does: last of a burst in Messenger, first in Zalo', () => {
+    const burst = [message(), message(), message()]
+    const faces = (platform: 'messenger' | 'zalo') => {
+      const wrapper = thread(burst, { platform })
+      const shown = wrapper.findAll('.message-row').map(row => row.find('.profile-avatar').exists())
+      wrapper.unmount()
+      return shown
+    }
+    expect(faces('messenger')).toEqual([false, false, true])
+    expect(faces('zalo')).toEqual([true, false, false])
+  })
+
+  it('says where to answer, since nothing is sent from here', () => {
+    const wrapper = thread([message()], { platform: 'zalo' })
+    expect(wrapper.get('.chat-readonly').text()).toBe('msg_readonly_in Zalo')
+    wrapper.unmount()
+    const other = thread([message()], { platform: 'default' })
+    expect(other.get('.chat-readonly').text()).toBe('msg_readonly')
+    other.unmount()
+  })
+
+  it('writes the day, and the hour again after a long pause', () => {
+    const wrapper = thread([
+      message(),
+      message({ sent_at: '2026-11-27T08:20:00+07:00' }),
+      message({ sent_at: '2026-11-27T09:45:00+07:00' }),
+    ])
+    const dividers = wrapper.findAll('.messages-thread-date').map(divider => divider.text())
+    expect(dividers).toHaveLength(2)
+    expect(dividers[0]).toContain('2026')
+    expect(dividers[1]).toMatch(/^\d{2}:45$/)
+    wrapper.unmount()
+  })
+
+  it('keeps every part of a reminder, an outside link and a picture', async () => {
+    const picture = 'https://photo-stal-1.zdn.vn/jpg/a.jpg'
+    const wrapper = thread([
+      message({ id: 'reminder', content: JSON.stringify({ title: 'Nhắc hẹn giao hàng', action: 'msginfo.actionlist' }) }),
+      message({ id: 'link', content: JSON.stringify({ action: 'recommened.link', title: 'Bảng giá', description: 'Mũ 2027', href: 'https://example.com/gia', params: { src: 'example.com' } }) }),
+      message({ id: 'picture', content: JSON.stringify({ title: 'Mẫu mới', href: picture }) }),
+    ], { platform: 'zalo' })
+    const card = (id: string) => wrapper.get(`[data-message-id="${id}"]`)
+    expect(card('reminder').text()).toContain('Nhắc hẹn giao hàng')
+    for (const part of ['msg_external_link', 'Bảng giá', 'Mũ 2027', 'msg_link_source example.com']) expect(card('link').text()).toContain(part)
+    expect(card('link').get('a').attributes('href')).toBe('https://example.com/gia')
+    expect(card('picture').text()).toContain('Mẫu mới')
+    expect(card('picture').get('a').attributes()).toMatchObject({ href: picture, target: '_blank' })
+
+    await card('picture').get('button').trigger('click')
+    expect(wrapper.get('.dialog img').attributes('src')).toBe(picture)
+    await card('picture').get('img').trigger('error')
+    expect(card('picture').find('img').exists()).toBe(false)
+    expect(card('picture').find('a').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('shows pictures without a bubble, and the name of one that cannot be loaded', async () => {
+    const files = [{ type: 'image', url: 'https://example.com/1.jpg' }, { type: 'photo', url: 'https://example.com/2.jpg', name: 'phieu.jpg' }]
+    const wrapper = thread([message({ content: '', content_type: 'attachment', attachments: JSON.stringify(files) })], {
+      images: { 'https://example.com/1.jpg': 'https://example.com/1.jpg', 'https://example.com/2.jpg': 'https://example.com/2.jpg' },
+    })
+    const row = wrapper.get('.message-row')
+    expect(row.classes()).toContain('message-row--bare')
+    expect(row.find('.is-album').exists()).toBe(true)
+    await row.findAll('img')[1]!.trigger('error')
+    expect(row.findAll('img')).toHaveLength(1)
+    expect(row.text()).toContain('phieu.jpg')
+    wrapper.unmount()
+  })
+
+  it('names a sticker or a file that came without anything to show', () => {
+    const wrapper = thread([
+      message({ content: '', content_type: 'sticker' }),
+      message({ content: '', content_type: 'attachment', attachments: 'null' }),
+    ])
+    expect(wrapper.findAll('.message-note').map(note => note.text())).toEqual(['msg_sticker_note', 'msg_file_note'])
+    wrapper.unmount()
+  })
+
+  it('offers the way back to the newest message only when it is a screen away', async () => {
+    const wrapper = thread([message()])
+    const scroller = wrapper.get<HTMLElement>('.messages-thread')
+    let scrollTop = 900
+    Object.defineProperties(scroller.element, {
+      clientHeight: { value: 100 }, scrollHeight: { value: 1000 }, scrollTop: { get: () => scrollTop, set: (value: number) => { scrollTop = value } },
+    })
+    await scroller.trigger('scroll')
+    expect(wrapper.find('.jump-to-latest').exists()).toBe(false)
+    scrollTop = 200
+    await scroller.trigger('scroll')
+    const scrollTo = vi.spyOn(scroller.element, 'scrollTo').mockImplementation(() => {})
+    await wrapper.get('.jump-to-latest').trigger('click')
+    expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 1000 }))
+    wrapper.unmount()
+  })
+})
+
+describe('the parts beside the messages', () => {
+  it('shows a quality check with its score, its change and what was found', async () => {
+    const group = (id: string, score: number, day: string) => ({
+      job_run_id: id, job_name: 'QC CSKH', job_type: 'qc_analysis', evaluated_at: `2026-11-${day}T08:00:00+07:00`,
+      results: [
+        { result_type: 'conversation_evaluation', severity: 'FAIL', evidence: 'Trả lời chậm', detail: { score, source_message_count: 12 } },
+        { result_type: 'qc_violation', severity: 'NGHIEM_TRONG', rule_name: 'Chào khách', evidence: 'Khách: alo' },
+      ],
+    })
+    const [latest] = buildQcTimeline([group('a', 60, '20'), group('b', 72, '21')])
+    const wrapper = mount(QcSnapshotCard, {
+      props: { snapshot: latest!, latest: true, channel: { id: '', type: 'zalo_oa', name: 'OA', avatarUrl: '' }, formatTime: (value: string) => value },
+      global,
+    })
+    for (const part of ['QC CSKH', '72', 'msg_qc_delta +12', 'msg_qc_latest', 'filter_fail', 'Trả lời chậm', '12 msg_messages_count']) expect(wrapper.text()).toContain(part)
+    expect(wrapper.text()).not.toContain('Chào khách')
+    await wrapper.get('button').trigger('click')
+    expect(wrapper.text()).toContain('msg_qc_severe')
+    expect(wrapper.text()).toContain('Chào khách')
+    wrapper.unmount()
+  })
+
+  it('tells the time in short, and in full', () => {
+    const now = Date.parse('2026-12-25T12:00:00Z')
+    const ago = (minutes: number) => shortTimeAgo(new Date(now - minutes * 60000).toISOString(), 'en', now)
+    expect([ago(0), ago(5), ago(3 * 60), ago(26 * 60)]).toEqual(['now', '5 min. ago', '3 hr. ago', 'yesterday'])
+    expect(ago(30 * 24 * 60)).toMatch(/^\d{2}\/\d{2}$/)
+    expect(shortTimeAgo(null, 'en')).toBe('—')
+    expect(exactTime('nope', 'en')).toBe('—')
+    expect(exactTime('2026-11-27T08:00:00+07:00', 'en')).toContain('2026')
+  })
+
+  it('reads the files of a message, and survives what is not a list', () => {
+    expect(messageFiles('[{"type":"image"},null]')).toEqual([{ type: 'image' }])
+    for (const raw of [undefined, null, '', 'null', '{}', 'x']) expect(messageFiles(raw)).toEqual([])
+    expect(messageFileUrl({ local_path: 't/c/a.jpg', url: 'https://example.com/a.jpg' })).toBe('/api/v1/files/t/c/a.jpg')
+    expect(messageFileUrl({ url: 'https://example.com/a.jpg' })).toBe('https://example.com/a.jpg')
+  })
+})

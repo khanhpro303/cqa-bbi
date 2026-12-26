@@ -31,6 +31,9 @@ const (
 	// ToolGroupAssistants run the sender's personal assistants from chat.
 	// Like memory, they come with the turn.
 	ToolGroupAssistants = "assistants"
+	// ToolGroupApp reads the app's own modules (numbers and lists) for the
+	// staff member in the chat. Like memory, it comes with the turn.
+	ToolGroupApp = "app"
 )
 
 // ToolInfo describes one MCP tool of /mcp/erp/:tenantId for agent settings.
@@ -46,6 +49,9 @@ type ToolInfo struct {
 	// Tasks marks tools that work in a task given on the app (no chat to
 	// ask back in): an agent running a task is offered only these.
 	Tasks bool `json:"tasks,omitempty"`
+	// Personal tools are for personal assistants alone, who are offered them
+	// although they are Hidden from everyone else.
+	Personal bool `json:"personal,omitempty"`
 }
 
 var bothTiers = []string{TierPublic, TierPrivate}
@@ -81,6 +87,9 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolDraftOrderApprove, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolDraftOrderUnapprove, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: "search_knowledge", Group: ToolGroupKnowledge, Tiers: bothTiers, Tasks: true},
+	// The company's Google Drive notes (package drivekb), as the person the
+	// assistant works for may read them.
+	{Name: ToolSearchDrive, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true, Personal: true},
 	{Name: ToolReadAgentPlaybook, Group: ToolGroupKnowledge, Tiers: bothTiers, Hidden: true, Tasks: true},
 	{Name: "complaint_record", Group: ToolGroupComplaints, Tiers: bothTiers, Writes: true},
 	{Name: "recommend_products", Group: ToolGroupProducts, Tiers: bothTiers},
@@ -100,6 +109,11 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolInternalWorkCommit, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolInternalWorkProgress, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: ToolInternalWorkReminder, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
+	// What the bot knows of the staff's own Zalo groups, and one notice to a
+	// whole group: they come with the turn (Selection.ApplyTo), never ticked.
+	{Name: ToolInternalGroups, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Hidden: true},
+	{Name: ToolInternalNoticeDraft, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
+	{Name: ToolInternalNoticeSend, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
 	// Teamwork (package agenttask): served only on a task run. find_people
 	// and send_email are ticked per agent; the task tools, create_file
 	// included (a task's result is often a sheet or a report: its artifact),
@@ -126,6 +140,9 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolMyAssistants, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Hidden: true},
 	{Name: ToolSaveMyAssistant, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
 	{Name: ToolMyAssistantWork, Group: ToolGroupAssistants, Tiers: []string{TierPrivate}, Writes: true, Hidden: true},
+	// The app's modules, read for a staff member with an app account: comes
+	// with their turn (Selection.ApplyTo), never ticked.
+	{Name: ToolAppRead, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Hidden: true},
 }
 
 // Tool names the prompt composer and the worker look for.
@@ -159,6 +176,9 @@ const (
 	ToolInternalWorkCommit   = "internal_work_commit"
 	ToolInternalWorkProgress = "internal_work_progress"
 	ToolInternalWorkReminder = "internal_work_reminder"
+	ToolInternalGroups       = "internal_work_groups"
+	ToolInternalNoticeDraft  = "internal_work_notice_draft"
+	ToolInternalNoticeSend   = "internal_work_notice_send"
 	// Teamwork (package agenttask).
 	ToolCreateFile    = "create_file"
 	ToolFindPeople    = "find_people"
@@ -170,6 +190,7 @@ const (
 	ToolListTeammates = "list_teammates"
 	ToolDelegateTask  = "delegate_task"
 	ToolReadFile      = "read_file"
+	ToolSearchDrive   = "search_drive"
 	ToolPastWork      = "past_work"
 	// Long-term memory (package agentmemory).
 	ToolRemember     = "remember"
@@ -179,10 +200,16 @@ const (
 	ToolMyAssistants    = "my_assistants"
 	ToolSaveMyAssistant = "save_my_assistant"
 	ToolMyAssistantWork = "my_assistant_work"
+	// The app's modules: one tool, the module is an argument.
+	ToolAppRead = "app_read"
 )
 
 // MemoryTools are the long-term memory tools a staff turn gets by default.
 var MemoryTools = []string{ToolRecallMemory, ToolRemember, ToolForgetMemory}
+
+// InternalNoticeTools post one notice to a whole internal group. They come
+// with the agent that may already assign work by chat.
+var InternalNoticeTools = []string{ToolInternalNoticeDraft, ToolInternalNoticeSend}
 
 // IsMemoryTool reports whether name is a long-term memory tool.
 func IsMemoryTool(name string) bool { return slices.Contains(MemoryTools, name) }
@@ -217,6 +244,9 @@ func ToolServesTasks(name string) bool {
 func (a Agent) TaskTools() []string {
 	out := make([]string, 0, len(a.Tools)+len(taskCoreTools)+len(delegationTools)+len(personalTaskTools))
 	for _, name := range a.Tools {
+		if t, _ := LookupTool(name); t.Personal && a.OwnerUserID == "" {
+			continue
+		}
 		if ToolServesTasks(name) && !slices.Contains(taskCoreTools, name) && !slices.Contains(delegationTools, name) && !slices.Contains(personalTaskTools, name) {
 			out = append(out, name)
 		}
@@ -251,6 +281,8 @@ var ToolGroupPermission = map[string]string{
 	ToolGroupTeamwork:       "",
 	ToolGroupMemory:         "",
 	ToolGroupAssistants:     "personal_assistants",
+	// Each module checks the permission of its own page when it is read.
+	ToolGroupApp: "",
 }
 
 // ToolPermission overrides ToolGroupPermission for one tool: a person needs
@@ -258,6 +290,9 @@ var ToolGroupPermission = map[string]string{
 var ToolPermission = map[string][]string{
 	// The agent's own guides are its instructions, not knowledge documents.
 	ToolReadAgentPlaybook: nil,
+	// Every note has its own readers (drivekb.Rules), whatever pages of the
+	// app they may open.
+	ToolSearchDrive: nil,
 	// They answer with customers' codes and names (a code of several accounts
 	// lists them), which the app shows on its CRM pages.
 	ToolLookupOrder:    {"orders", "crm"},

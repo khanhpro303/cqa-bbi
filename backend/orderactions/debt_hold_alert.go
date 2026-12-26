@@ -33,10 +33,34 @@ var resolveDebtHoldAlertDestination = func(ctx context.Context, action models.Or
 	if db.DB == nil || strings.TrimSpace(action.ChannelID) == "" {
 		return debtHoldAlertDestination{}, errors.New("missing source channel")
 	}
+	if action.ChannelID == AppChannelID {
+		return appDebtHoldAlertDestination(ctx, action)
+	}
 	var source models.Channel
 	if err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", action.ChannelID, action.TenantID).Take(&source).Error; err != nil {
 		return debtHoldAlertDestination{}, err
 	}
+	return debtHoldAlertDestinationOf(ctx, action, source)
+}
+
+// appDebtHoldAlertDestination is the staff group told about an order made in
+// the app's own chat, which has no Zalo channel: the first of the company's
+// channels whose alert group can be reached.
+func appDebtHoldAlertDestination(ctx context.Context, action models.OrderAction) (debtHoldAlertDestination, error) {
+	var sources []models.Channel
+	if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND is_active = ? AND channel_type IN ?", action.TenantID, true, []string{"zalo_oa", "personal_zalo_import"}).
+		Order("created_at, id").Find(&sources).Error; err != nil {
+		return debtHoldAlertDestination{}, err
+	}
+	for _, source := range sources {
+		if destination, err := debtHoldAlertDestinationOf(ctx, action, source); err == nil {
+			return destination, nil
+		}
+	}
+	return debtHoldAlertDestination{}, errors.New("staff alert group is not configured")
+}
+
+func debtHoldAlertDestinationOf(ctx context.Context, action models.OrderAction, source models.Channel) (debtHoldAlertDestination, error) {
 	recipientID := engine.ParseHandoverAlertGroupID(source.Metadata)
 	personalID := personalzaloalerts.HandoverGroup(source.Metadata)
 	if recipientID == "" && personalID == "" {

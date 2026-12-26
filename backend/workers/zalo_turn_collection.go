@@ -405,3 +405,18 @@ func sealZaloTurnVersion(ctx context.Context, request zaloTurnFlushPayload) (zal
 	}, request.Key)
 	return state, sealedKey, sealed, err
 }
+
+// zaloOATurnStart is when the first message of a turn was sent, in Unix
+// milliseconds; 0 when Zalo gave no time.
+func zaloOATurnStart(payload ZaloWebhookPayload) int64 {
+	if !payload.CollectedTurn {
+		return max(sentTime(payload.Timestamp).UnixMilli(), 0)
+	}
+	var first int64
+	for i, message := range payload.CollectedTimeline {
+		if i == 0 || message.SentAtMS < first {
+			first = message.SentAtMS
+		}
+	}
+	return max(first, 0)
+}

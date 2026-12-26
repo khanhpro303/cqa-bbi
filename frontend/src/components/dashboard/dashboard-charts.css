@@ -6,7 +6,9 @@
   min-width: 0;
   height: 100%;
   padding: clamp(14px, 2vw, 22px);
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.09);
+  border: 1px solid var(--cqa-line);
+  border-radius: var(--cqa-radius);
+  box-shadow: var(--cqa-shadow-float);
 }
 
 .dashboard-chart__heading {
@@ -17,6 +19,7 @@
 }
 
 .dashboard-chart__heading h2 {
+  margin: 0;
   font-size: 1rem;
   font-weight: 700;
   line-height: 1.35;
@@ -48,4 +51,15 @@
 .v-theme--dark .dashboard-chart.v-card {
   --chart-accent: #aac4ff;
   --chart-tint: rgba(144, 180, 255, 0.13);
+}
+
+/* Everything about AI cost wears amber. */
+.dashboard-chart--cost.v-card {
+  --chart-accent: #91420b;
+  --chart-tint: rgba(191, 91, 20, 0.1);
+}
+
+.v-theme--dark .dashboard-chart--cost.v-card {
+  --chart-accent: #ffc38c;
+  --chart-tint: rgba(255, 180, 99, 0.14);
 }

@@ -7,12 +7,21 @@ import (
 	"strings"
 )
 
-// ChatWithTools runs one tool-calling request on Chat Completions, for both
-// OpenAI and OpenRouter (OpenRouter only serves Chat Completions; OpenAI
-// serves function tools on it for every chat model).
+// ChatWithTools runs one tool-calling request on a Chat Completions endpoint.
 func (o *OpenAIProvider) ChatWithTools(ctx context.Context, req ToolChatRequest) (ToolChatResponse, error) {
+	// Local to this request, including any existing temperature retry.
+	disableReasoning := false
 	return withTemperatureFallback(ctx, o.providerName(), req, func(req ToolChatRequest) (ToolChatResponse, error) {
-		body, err := o.doJSONPost(ctx, o.chatCompletionsURL(), o.toolChatBody(req))
+		payload := o.toolChatBody(req)
+		if disableReasoning {
+			payload["reasoning_effort"] = "none"
+		}
+		body, err := o.doJSONPost(ctx, o.chatCompletionsURL(), payload)
+		if err != nil && len(req.Tools) > 0 && !disableReasoning && ctx.Err() == nil && toolsRequireNoReasoning(err) {
+			disableReasoning = true
+			payload["reasoning_effort"] = "none"
+			body, err = o.doJSONPost(ctx, o.chatCompletionsURL(), payload)
+		}
 		if err != nil {
 			return ToolChatResponse{}, err
 		}
@@ -20,6 +29,30 @@ func (o *OpenAIProvider) ChatWithTools(ctx context.Context, req ToolChatRequest)
 		resp.Provider = o.providerName()
 		return resp, err
 	})
+}
+
+// Only retry when the endpoint explicitly requests this setting for tools.
+// Never infer support from a model name or replay arbitrary suggested fields.
+func toolsRequireNoReasoning(err error) bool {
+	upstream, ok := err.(*providerHTTPError)
+	if !ok || upstream.status != 400 {
+		return false
+	}
+	var response struct {
+		Error struct {
+			Param   string `json:"param"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal([]byte(upstream.body), &response) != nil || response.Error.Param != "reasoning_effort" {
+		return false
+	}
+	msg := strings.NewReplacer("'", "", "\"", "", "`", "").Replace(strings.ToLower(response.Error.Message))
+	// Match the conflict and the affirmative instruction together. A substring
+	// like "set reasoning_effort to none" also occurs in "do not set ...".
+	return strings.HasPrefix(strings.TrimSpace(msg),
+		"on this model, function tools conflict with the default reasoning_effort in chat completions. "+
+			"to disable reasoning in chat, set reasoning_effort to none.")
 }
 
 type openAIToolCall struct {

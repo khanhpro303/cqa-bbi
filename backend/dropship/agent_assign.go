@@ -27,12 +27,18 @@ type AgentAssignment struct {
 	// correction, for the parcel's current one.
 	MayActFor      func(customer string) bool
 	IncludeSandbox bool
+	// Preview tells what the call would do and saves nothing: the outcome's
+	// View is the parcel as it would be, Was the parcel as it is.
+	Preview bool
+	// ExpectVersion refuses a parcel that changed since a preview.
+	ExpectVersion *uint64
 }
 
 // AgentAssigned is the outcome. Action: assigned | completed | replaced |
 // unchanged. Matches lists the parcels a code fits when it fits several.
 type AgentAssigned struct {
 	View    ShipmentView
+	Was     ShipmentView // Preview only
 	Action  string
 	Matches []ShipmentView
 }
@@ -125,6 +131,9 @@ func (s *Service) AssignForAgent(ctx context.Context, tenant, user string, in Ag
 		return out, errAgentScope
 	}
 	// The parcel must still be the one checked above when it is saved.
+	if in.ExpectVersion != nil && *in.ExpectVersion != row.Version {
+		return out, errState
+	}
 	version := row.Version
 	input := IdentityInput{CustomerCode: in.CustomerCode, OrderCode: in.OrderCode, ExpectVersion: &version}
 	if in.Group != "" {
@@ -135,6 +144,9 @@ func (s *Service) AssignForAgent(ctx context.Context, tenant, user string, in Ag
 		input.CRMGroupID, input.CustomerCode = groupID, customer
 	} else if sameCustomer {
 		input.CRMGroupID = row.CRMGroupID
+	}
+	if in.Preview {
+		return s.previewAssignment(ctx, tenant, row, input, sameCustomer)
 	}
 
 	var updated models.DropshipShipment
@@ -167,6 +179,37 @@ func (s *Service) AssignForAgent(ctx context.Context, tenant, user string, in Ag
 		return out, err
 	}
 	out.View, err = s.View(ctx, tenant, updated)
+	return out, err
+}
+
+// previewAssignment is what AssignForAgent would make of row: the group a new
+// customer gets is chosen here as the assignment chooses it.
+func (s *Service) previewAssignment(ctx context.Context, tenant string, row models.DropshipShipment, input IdentityInput, sameCustomer bool) (AgentAssigned, error) {
+	var out AgentAssigned
+	if row.AssignedAt != nil && !Replaceable(row) && (!sameCustomer || row.CRMGroupID != "" && input.CRMGroupID != row.CRMGroupID ||
+		row.OrderCode != "" && !strings.EqualFold(input.OrderCode, row.OrderCode)) {
+		return out, errState
+	}
+	next := row
+	next.CustomerCode, next.CRMGroupID = input.CustomerCode, input.CRMGroupID
+	if input.CRMGroupID == "" && !sameCustomer {
+		groups, err := loadGroups(s.DB.WithContext(ctx), tenant)
+		if err != nil {
+			return out, err
+		}
+		if next.CRMGroupID, next.CustomerCode, err = identitySelection(groups, input); err != nil {
+			return out, err
+		}
+	}
+	next.OrderCode = firstNonEmpty(input.OrderCode, row.OrderCode)
+	if !sameCustomer {
+		next.OrderCode = input.OrderCode
+	}
+	var err error
+	if out.Was, err = s.View(ctx, tenant, row); err != nil {
+		return out, err
+	}
+	out.View, err = s.View(ctx, tenant, next)
 	return out, err
 }
 

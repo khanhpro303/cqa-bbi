@@ -27,7 +27,7 @@ export default {
   at_no_assistants: 'Chưa có trợ lý nào đang bật để nhận việc.',
   at_load_failed: 'Không tải được danh sách việc.',
   at_not_found: 'Không còn việc này.',
-  at_restricted: 'Kết quả, lịch sử và file được ẩn, vì việc này có đơn hàng, khách hàng hoặc công nợ mà tài khoản của bạn chưa được xem, hoặc có file riêng của người giao (chỉ người giao và chủ tài khoản xem được).',
+  at_restricted: 'Kết quả, lịch sử và file được ẩn, vì việc này có đơn hàng, khách hàng hoặc công nợ mà tài khoản của bạn chưa được xem, hoặc có file, ghi chú riêng của người giao (chỉ người giao và chủ tài khoản xem được).',
   at_inbox: 'Agent đang chờ bạn ({n})',
   at_inbox_mine: 'Trợ lý đang chờ bạn ({n})',
   at_inbox_more: 'Xem thêm {n} câu hỏi',

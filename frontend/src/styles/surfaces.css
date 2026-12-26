@@ -13,7 +13,8 @@
  *   .cqa-empty nothing to show, .cqa-foot range and pages
  * And small pieces: .cqa-pill a state in words, .cqa-glow light that follows
  * the pointer (utils/glow.ts), .cqa-state a state in small colored words,
- * .cqa-ask what an AI waits for from a person
+ * .cqa-ask what an AI waits for from a person, .cqa-fold a setting folded to
+ * one line
  */
 :root {
   /* The one font of the app (declared in public/assets/fonts). Vuetify reads
@@ -53,6 +54,27 @@
    slide needs hiding, so clip that axis alone. Clip makes no scroll container
    either, so sticky content inside a tab keeps working. */
 .v-window:not(.v-carousel) { overflow: visible; overflow-x: clip; }
+
+/* Dashboard dates need room for both the localized value and the native picker. */
+.cqa-date-range { display: flex; align-items: center; gap: 8px; color: var(--cqa-muted); }
+.cqa-date-range .date-label { display: none; }
+.cqa-date-range > .v-text-field { width: 150px; }
+.cqa-date-range .v-field { border-radius: 10px; font-size: 0.875rem; --v-field-padding-start: 12px; --v-field-padding-end: 8px; }
+.cqa-date-range input::-webkit-calendar-picker-indicator { opacity: 0.65; cursor: pointer; }
+@media (pointer: coarse) {
+  .cqa-date-range > .v-text-field { width: 168px; }
+  .cqa-date-range .v-field { font-size: 1rem; --v-field-padding-end: 4px; }
+}
+@container (max-width: 600px) {
+  .cqa-date-range { width: 100%; }
+  .cqa-date-range > .v-text-field { flex: 1; min-width: 0; }
+}
+@container (max-width: 390px) {
+  .cqa-date-range { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); }
+  .cqa-date-range .date-label { display: block; font-size: 0.8125rem; }
+  .cqa-date-range .date-separator { display: none; }
+  .cqa-date-range > .v-text-field { width: 100%; }
+}
 
 /* ---------- Floating card ---------- */
 .cqa-floating {
@@ -362,6 +384,49 @@
   background: var(--cqa-tint);
 }
 
+/* ---------- A setting folded to one line ---------- */
+/* <details class="cqa-panel cqa-fold">: icon, name and state in the summary, its form in .cqa-fold-body. */
+.cqa-fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 10px 14px;
+  border-radius: inherit;
+  cursor: pointer;
+  list-style: none;
+  transition: background-color 0.15s ease;
+}
+.cqa-fold > summary::-webkit-details-marker { display: none; }
+.cqa-fold > summary:hover { background: var(--cqa-tint); }
+.cqa-fold > summary:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
+.cqa-fold > summary > .cqa-pill { flex: none; }
+.cqa-fold > summary > .v-icon { flex: none; color: var(--cqa-muted); transition: rotate 0.2s ease; }
+.cqa-fold[open] > summary > .v-icon { rotate: 180deg; }
+.cqa-fold-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: rgb(var(--v-theme-primary));
+}
+.cqa-fold-name { flex: 1; min-width: 0; }
+.cqa-fold-name strong { display: block; font-size: 0.9375rem; font-weight: 600; line-height: 1.35; }
+.cqa-fold-name small { display: block; margin-top: 1px; color: var(--cqa-muted); font-size: 0.8125rem; line-height: 1.4; overflow-wrap: anywhere; }
+.cqa-fold-body { padding: 8px 14px 16px; }
+@media (max-width: 599.98px) {
+  /* The state goes under the name: side by side they do not fit a small phone. */
+  .cqa-fold > summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 0; }
+  .cqa-fold-icon, .cqa-fold > summary > .v-icon { grid-row: 1 / span 2; }
+  .cqa-fold-name { grid-column: 2; }
+  .cqa-fold > summary > .cqa-pill { grid-area: 2 / 2; justify-self: start; margin-top: 4px; }
+  .cqa-fold > summary > .v-icon { grid-column: 3; }
+}
+@media (prefers-reduced-motion: reduce) { .cqa-fold > summary > .v-icon { transition: none; } }
+
 /* A cell or row of icon buttons stays on one line so rows keep one height. */
 .cqa-row-actions {
   display: inline-flex;
@@ -372,3 +437,6 @@
   white-space: nowrap;
 }
 td.cqa-actions-cell { width: 1%; white-space: nowrap; text-align: end; }
+
+/* Room below a page that scrolls, for the round button in the corner (AppChat.vue). */
+.v-main::after { content: ''; display: block; height: var(--cqa-foot, 0); }

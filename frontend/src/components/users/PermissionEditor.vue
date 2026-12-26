@@ -9,6 +9,7 @@
       </button>
     </div>
     <p v-if="role === 'admin'" class="perm-note"><v-icon size="18">mdi-information-outline</v-icon>{{ $t('users_admin_ai_grants') }}</p>
+    <p class="perm-note"><v-icon size="18">mdi-message-star-outline</v-icon>{{ $t('up_chat_follows') }}</p>
 
     <div class="perm-areas" :class="{ 'is-single': areas.length < 2 }">
       <section v-for="area in areas" :key="area.key" class="cqa-panel perm-area">

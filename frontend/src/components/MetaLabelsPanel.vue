@@ -21,15 +21,15 @@
       @notify="showSnack"
     />
 
-    <v-alert v-if="errorMessage" type="error" variant="tonal" class="mb-4" closable @click:close="errorMessage = ''">
+    <v-alert v-if="errorMessage" type="error" variant="tonal" closable @click:close="errorMessage = ''">
       {{ errorMessage }}
     </v-alert>
 
-    <v-alert v-if="!pages.length && !loading" type="info" variant="tonal" class="mb-4">
+    <v-alert v-if="!pages.length && !loading" type="info" variant="tonal">
       {{ st('quality_meta_no_pages') }}
     </v-alert>
 
-    <v-alert v-else-if="isPancake && !channelId && !loading" type="info" variant="tonal" density="compact" class="mb-4">
+    <v-alert v-else-if="isPancake && !channelId && !loading" type="info" variant="tonal" density="compact">
       <div class="d-flex align-center justify-space-between flex-wrap ga-2">
         <span>{{ t('quality_pancake_pick_page') }}</span>
         <v-btn size="small" variant="outlined" @click="setDrawerOpen(true)">
@@ -38,89 +38,73 @@
       </div>
     </v-alert>
 
-    <template v-else-if="loading && !data">
-      <v-row class="mb-2">
-        <v-col v-for="n in 4" :key="n" cols="12" sm="6" lg="3"><v-skeleton-loader type="article" /></v-col>
-      </v-row>
+    <v-card v-else-if="loading && !data" class="cqa-floating sq-card">
+      <QualityFigures :skeleton="4" />
       <v-skeleton-loader type="table" />
-    </template>
+    </v-card>
 
     <template v-if="data && !(isPancake && !channelId)">
-      <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3 text-caption text-medium-emphasis">
-        <div class="d-flex align-center flex-wrap ga-2">
+      <div class="labels-scope">
+        <h2>
+          <v-icon size="18" aria-hidden="true">mdi-tag-outline</v-icon>
           <span>{{ t('quality_dashboard_scope_meta', { source: sourceDisplayName, page: activePageTitle }) }}</span>
-          <span v-if="isPancake && pancakeNotice" :class="pancakeNotice.type === 'warning' ? 'text-orange-darken-4 font-weight-medium' : ''">
-            · {{ pancakeNotice.text }}
-          </span>
-        </div>
+        </h2>
         <span v-if="data.generated_at">
           {{ st('quality_meta_updated', { date: formatDateTime(data.generated_at), seconds: refreshSeconds }) }}
         </span>
+        <span v-if="isPancake && pancakeNotice" class="labels-scope__notice" :class="pancakeNotice.type === 'warning' ? 'cqa-state is-warning font-weight-medium' : ''">
+          {{ pancakeNotice.text }}
+        </span>
       </div>
 
-      <WarningBatch :warnings="labelWarnings" class="mb-4">
+      <WarningBatch :warnings="labelWarnings">
         <template #action="{ warning }">
           <v-btn v-if="warning.id === 'unclassified'" size="small" variant="outlined" @click="statusFilter = 'unclassified'">{{ st('quality_meta_view_unclassified') }}</v-btn>
         </template>
       </WarningBatch>
 
-      <v-alert v-if="data?.sync.status === 'syncing'" type="info" variant="tonal" class="mb-4">
+      <v-alert v-if="data?.sync.status === 'syncing'" type="info" variant="tonal">
         {{ st('quality_meta_syncing_description') }}
       </v-alert>
 
-      <v-alert
-        v-if="data?.intake && data.intake.total > 0 && data.intake.captured === data.intake.total"
-        :type="data.intake.captured === data.intake.total ? 'success' : 'warning'"
-        variant="tonal"
-        density="compact"
-        class="mb-4"
-      >
-        {{ intakeSummary(data.intake) }}
-        <span v-if="data.intake.failed"> {{ st('quality_meta_intake_failed', { count: formatNumber(data.intake.failed), error: data.intake.error }) }}</span>
-      </v-alert>
+      <!-- Said on the card below as soon as there are counts to put on it. -->
+      <v-alert v-if="intakeText && !data.counts" type="success" variant="tonal" density="compact">{{ intakeText }}</v-alert>
 
-      <v-progress-linear v-if="loading && data" indeterminate color="primary" class="mb-3" />
+      <v-progress-linear v-if="loading && !data.counts" indeterminate color="primary" />
 
-      <template v-if="data?.counts">
-        <v-row class="mb-2">
-          <v-col v-for="kpi in kpis" :key="kpi.label" cols="12" sm="6" lg="3">
-            <v-card variant="outlined" class="h-100 kpi-card">
-              <v-card-text class="d-flex align-center ga-3">
-                <v-avatar :color="kpi.color" variant="tonal" size="44"><v-icon :icon="kpi.icon" /></v-avatar>
-                <div class="min-width-0">
-                  <div class="text-caption text-medium-emphasis">{{ kpi.label }}</div>
-                  <div class="text-h6 font-weight-bold">{{ formatNumber(kpi.value) }}</div>
-                  <div class="text-caption text-medium-emphasis">{{ kpi.hint }}</div>
-                </div>
-              </v-card-text>
-            </v-card>
-          </v-col>
-        </v-row>
+      <v-card v-if="data?.counts" class="cqa-floating sq-card">
+        <v-progress-linear v-if="loading" class="sq-busy" indeterminate color="primary" height="2" />
+        <QualityFigures :items="figures" />
 
-        <div class="d-flex flex-wrap ga-2 mb-4" :aria-label="st('quality_meta_group_counts')">
-          <v-chip color="success" variant="tonal" @click="statusFilter = 'qualified'">
-            {{ st('quality_meta_qualified') }} <strong class="ml-1">{{ formatNumber(data.counts.qualified) }}</strong>
-          </v-chip>
-          <v-chip color="grey" variant="tonal" @click="statusFilter = 'unqualified'">
-            {{ st('quality_meta_unqualified') }} <strong class="ml-1">{{ formatNumber(data.counts.unqualified) }}</strong>
-          </v-chip>
-          <v-chip color="primary" variant="tonal" @click="statusFilter = 'potential'">
-            {{ st('quality_meta_potential') }} <strong class="ml-1">{{ formatNumber(data.counts.potential) }}</strong>
-          </v-chip>
+        <div class="labels-groups" role="group" :aria-label="st('quality_meta_group_counts')">
+          <button
+            v-for="group in groups"
+            :key="group.value"
+            type="button"
+            class="cqa-pill labels-group"
+            :class="{ 'is-quiet': group.color === 'grey' }"
+            :style="{ '--tone': toneOf(group.color) }"
+            :aria-pressed="statusFilter === group.value"
+            @click="statusFilter = group.value"
+          >
+            {{ group.label }} <strong>{{ formatNumber(group.count) }}</strong>
+          </button>
         </div>
 
-        <v-card variant="outlined">
-          <v-card-title class="d-flex align-center flex-wrap ga-3">
-            <div class="title-block">
-              <div class="meta-conversations-title text-subtitle-1 font-weight-bold">
-                <v-icon start color="primary" icon="mdi-message-text-outline" />
-                {{ st('quality_meta_conversations') }}
-              </div>
-              <div class="panel-description text-medium-emphasis mt-1">
-                {{ totalDescription(data.counts.total) }}
-              </div>
+        <p v-if="intakeText" class="labels-intake cqa-state is-success">
+          <v-icon size="18" aria-hidden="true">mdi-check-circle-outline</v-icon>
+          <span>{{ intakeText }}</span>
+        </p>
+
+        <div class="sq-head labels-head">
+          <div class="sq-head__name meta-conversations-title">
+            <span class="sq-icon" aria-hidden="true"><v-icon size="20" color="primary" icon="mdi-message-text-outline" /></span>
+            <div class="sq-head__words">
+              <h3 class="sq-head__title">{{ st('quality_meta_conversations') }}</h3>
+              <p>{{ totalDescription(data.counts.total) }}</p>
             </div>
-            <v-spacer />
+          </div>
+          <div class="sq-head__tools">
             <v-select
               v-model="statusFilter"
               :items="statusOptions"
@@ -130,7 +114,6 @@
               density="compact"
               variant="outlined"
               hide-details
-              style="min-width: 190px; max-width: 230px"
             />
             <v-text-field
               v-model="search"
@@ -140,73 +123,74 @@
               density="compact"
               variant="outlined"
               hide-details
-              style="min-width: 220px; max-width: 300px"
             />
-          </v-card-title>
-          <v-divider />
-          <v-data-table
-            :headers="headers"
-            :items="filteredRows"
-            item-value="conversation_id"
-            :items-per-page="20"
-            :no-data-text="st('quality_meta_no_rows')"
-            hover
-          >
-            <template #item.customer_name="{ item }">
-              <div class="d-flex align-center ga-2 flex-nowrap">
-                <span class="font-weight-medium text-no-wrap">{{ item.customer_name || st('quality_meta_unnamed_customer') }}</span>
+          </div>
+        </div>
+        <v-data-table
+          :headers="headers"
+          :items="filteredRows"
+          item-value="conversation_id"
+          :items-per-page="20"
+          :no-data-text="st('quality_meta_no_rows')"
+          class="sq-table labels-table"
+          :class="{ 'sq-table--pinned': canViewMessages }"
+          hover
+        >
+          <template #no-data>
+            <div class="cqa-empty"><v-icon size="36" aria-hidden="true">mdi-tag-outline</v-icon><span>{{ st('quality_meta_no_rows') }}</span></div>
+          </template>
+          <template #item.customer_name="{ item }">
+            <div class="d-flex align-center ga-2 flex-nowrap">
+              <span class="font-weight-medium text-no-wrap">{{ item.customer_name || st('quality_meta_unnamed_customer') }}</span>
+            </div>
+          </template>
+          <template #item.channel_name="{ item }">
+            <ChannelLabel :channel-id="item.channel_id" channel-type="facebook" :name="item.channel_name" />
+          </template>
+          <template #item.customer_error="{ item }">
+            <v-tooltip v-if="item.error" :text="item.error" location="top">
+              <template #activator="{ props }">
+                <v-icon v-bind="props" icon="mdi-close-circle-outline" color="error" size="18" tabindex="0" :aria-label="item.error" />
+              </template>
+            </v-tooltip>
+          </template>
+          <template #item.classification="{ item }">
+            <TonePill :color="classificationColor(item.classification)">{{ classificationLabel(item.classification) }}</TonePill>
+          </template>
+          <template #item.labels="{ item }">
+            <div v-if="item.intake_labels.length || item.tracking_labels.length" class="labels-cell">
+              <div v-if="item.intake_labels.length" class="labels-cell__group">
+                <span class="labels-cell__kind">{{ st('quality_meta_default_labels') }}</span>
+                <TonePill v-for="label in item.intake_labels" :key="`intake-${label.id}`" icon="mdi-lock-outline" color="grey">
+                  {{ label.page_label_name }}
+                </TonePill>
               </div>
-            </template>
-            <template #item.channel_name="{ item }">
-              <ChannelLabel :channel-id="item.channel_id" channel-type="facebook" :name="item.channel_name" />
-            </template>
-            <template #item.customer_error="{ item }">
-              <v-tooltip v-if="item.error" :text="item.error" location="top">
-                <template #activator="{ props }">
-                  <v-icon v-bind="props" icon="mdi-close-circle-outline" color="error" size="18" tabindex="0" :aria-label="item.error" />
-                </template>
-              </v-tooltip>
-            </template>
-            <template #item.classification="{ item }">
-              <v-chip :color="classificationColor(item.classification)" size="small" variant="tonal">
-                {{ classificationLabel(item.classification) }}
-              </v-chip>
-            </template>
-            <template #item.labels="{ item }">
-              <div v-if="item.intake_labels.length || item.tracking_labels.length" class="d-flex flex-nowrap align-center ga-3 py-1">
-                <div v-if="item.intake_labels.length" class="d-flex flex-nowrap align-center ga-1">
-                  <span class="text-caption text-medium-emphasis mr-1">{{ st('quality_meta_default_labels') }}</span>
-                  <v-chip v-for="label in item.intake_labels" :key="`intake-${label.id}`" size="x-small" variant="outlined" prepend-icon="mdi-lock-outline" color="grey">
-                    {{ label.page_label_name }}
-                  </v-chip>
-                </div>
-                <div v-if="item.tracking_labels.length" class="d-flex flex-nowrap align-center ga-1">
-                  <span class="text-caption text-medium-emphasis mr-1">{{ st('quality_meta_current_labels') }}</span>
-                  <v-chip v-for="label in item.tracking_labels" :key="`tracking-${label.id}`" size="x-small" variant="outlined" color="primary">
-                    {{ label.page_label_name }}
-                  </v-chip>
-                </div>
+              <div v-if="item.tracking_labels.length" class="labels-cell__group">
+                <span class="labels-cell__kind">{{ st('quality_meta_current_labels') }}</span>
+                <TonePill v-for="label in item.tracking_labels" :key="`tracking-${label.id}`" color="primary">
+                  {{ label.page_label_name }}
+                </TonePill>
               </div>
-              <v-tooltip v-else-if="!item.intake_captured && item.intake_error" :text="item.intake_error" location="top">
-                <template #activator="{ props }">
-                  <span v-bind="props" class="text-medium-emphasis" tabindex="0">
-                    {{ item.intake_error.startsWith('Meta không cho đọc nhãn') ? st('quality_meta_labels_unavailable') : st('quality_meta_labels_error') }}
-                  </span>
-                </template>
-              </v-tooltip>
-              <span v-else class="text-medium-emphasis">
-                {{ item.intake_captured ? st('quality_meta_captured_no_labels') : (item.intake_error || (item.classification === 'unknown' ? st('quality_meta_pending_backfill') : st('quality_meta_no_labels'))) }}
-              </span>
-            </template>
-            <template #item.checked_at="{ item }">
-              <span>{{ item.checked_at ? formatDateTime(item.checked_at) : st('quality_meta_not_checked') }}</span>
-            </template>
-            <template #item.actions="{ item }">
-              <v-btn v-if="canViewMessages" size="small" variant="text" color="primary" :to="messageLink(item)">{{ st('quality_meta_open_conversation') }}</v-btn>
-            </template>
-          </v-data-table>
-        </v-card>
-      </template>
+            </div>
+            <v-tooltip v-else-if="!item.intake_captured && item.intake_error" :text="item.intake_error" location="top">
+              <template #activator="{ props }">
+                <span v-bind="props" class="text-medium-emphasis" tabindex="0">
+                  {{ item.intake_error.startsWith('Meta không cho đọc nhãn') ? st('quality_meta_labels_unavailable') : st('quality_meta_labels_error') }}
+                </span>
+              </template>
+            </v-tooltip>
+            <span v-else class="text-medium-emphasis">
+              {{ item.intake_captured ? st('quality_meta_captured_no_labels') : (item.intake_error || (item.classification === 'unknown' ? st('quality_meta_pending_backfill') : st('quality_meta_no_labels'))) }}
+            </span>
+          </template>
+          <template #item.checked_at="{ item }">
+            <span>{{ item.checked_at ? formatDateTime(item.checked_at) : st('quality_meta_not_checked') }}</span>
+          </template>
+          <template #item.actions="{ item }">
+            <v-btn v-if="canViewMessages" size="small" variant="text" color="primary" :to="messageLink(item)">{{ st('quality_meta_open_conversation') }}</v-btn>
+          </template>
+        </v-data-table>
+      </v-card>
     </template>
 
     <v-snackbar v-model="snackbar" :color="snackColor" timeout="3500">{{ snackText }}</v-snackbar>
@@ -221,6 +205,10 @@ import api from '../api'
 import ClassificationDrawer from './ClassificationDrawer.vue'
 import ChannelLabel from './channels/ChannelLabel.vue'
 import WarningBatch from './WarningBatch.vue'
+import QualityFigures, { type QualityFigure } from './service-quality/QualityFigures.vue'
+import TonePill from './service-quality/TonePill.vue'
+import { toneOf } from './service-quality/tones'
+import './service-quality/quality.css'
 import { useAuthStore } from '../stores/auth'
 import type {
   ClassificationRow,
@@ -248,6 +236,8 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   'update:drawerOpen': [value: boolean]
   'source-change': [source: LabelSource]
+  /** Something here needs a look: the page may show it where people are. */
+  attention: [value: boolean]
 }>()
 
 const { t, te, locale } = useI18n()
@@ -336,6 +326,23 @@ const kpis = computed(() => {
   ]
 })
 
+const figures = computed<QualityFigure[]>(() => kpis.value.map(kpi => ({ ...kpi, value: formatNumber(kpi.value) })))
+
+/** Said once every conversation has the labels it came in with; until then it is one of the warnings. */
+const intakeText = computed(() => {
+  const intake = data.value?.intake
+  if (!intake || intake.total <= 0 || intake.captured !== intake.total) return ''
+  return [
+    intakeSummary(intake),
+    intake.failed ? st('quality_meta_intake_failed', { count: formatNumber(intake.failed), error: intake.error }) : '',
+  ].filter(Boolean).join(' ')
+})
+
+/** The three groups of labels: a press shows only the conversations of one. */
+const groups = computed(() => (['qualified', 'unqualified', 'potential'] as const).map(value => ({
+  value, label: st(`quality_meta_${value}`), count: data.value?.counts?.[value] ?? 0, color: classificationColor(value),
+})))
+
 const statusOptions = computed(() => [
   { title: t('quality_meta_all_statuses'), value: 'all' },
   { title: t('quality_meta_unclassified'), value: 'unclassified' },
@@ -357,7 +364,7 @@ const headers = computed(() => [
 ])
 
 const filteredRows = computed(() => {
-  const term = search.value.trim().toLocaleLowerCase(formatLocale.value)
+  const term = (search.value || '').trim().toLocaleLowerCase(formatLocale.value)
   return (data.value?.rows || []).filter(row => {
     if (statusFilter.value !== 'all' && row.classification !== statusFilter.value) return false
     if (!term) return true
@@ -391,6 +398,12 @@ const pancakeNotice = computed<{ type: 'info' | 'warning'; text: string } | null
   const warn = report.connection?.socket_status === 'error' || !report.has_page_token
   return { type: warn ? 'warning' : 'info', text: parts.filter(Boolean).join(' · ') }
 })
+
+watch(
+  () => Boolean(errorMessage.value || labelWarnings.value.length || pancakeNotice.value?.type === 'warning'),
+  value => emit('attention', value),
+  { immediate: true },
+)
 
 function scheduleRefresh() {
   if (disposed) return
@@ -632,50 +645,36 @@ defineExpose({
 </script>
 
 <style scoped>
-.meta-labels-panel {
-  min-width: 0;
-}
+.meta-labels-panel { display: flex; flex-direction: column; gap: 14px; min-width: 0; letter-spacing: normal; }
+.labels-scope { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; padding: 4px 4px 0; color: var(--cqa-muted); font-size: .75rem; line-height: 1.5; }
+.labels-scope h2 { display: flex; flex: 1 1 auto; align-items: center; gap: 8px; min-width: 0; margin: 0; color: rgb(var(--v-theme-on-surface)); font-size: 1rem; font-weight: 700; line-height: 1.4; }
+.labels-scope h2 .v-icon { color: rgb(var(--v-theme-primary)); }
+.labels-scope__notice { flex: 1 1 100%; font-size: .8125rem; }
 
-.title-block,
-.min-width-0 {
-  min-width: 0;
-}
+.labels-groups { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 20px 14px; }
+.labels-group { min-height: 32px; padding: 4px 14px; border: 0; border-radius: 16px; font-family: inherit; font-size: .8125rem; cursor: pointer; transition: background-color .18s ease, box-shadow .18s ease; }
+.labels-group strong { font-weight: 700; font-variant-numeric: tabular-nums; }
+.labels-group:hover { background: rgba(var(--tone), .2); }
+.labels-group[aria-pressed='true'] { box-shadow: inset 0 0 0 1.5px rgba(var(--tone), .55); }
+.labels-group:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
+.labels-intake { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 20px 14px; font-size: .8125rem; line-height: 1.45; }
+.labels-intake .v-icon { flex: none; }
+.labels-head { border-top: 1px solid var(--cqa-line); }
 
-.panel-description {
-  font-size: 13px;
-  font-weight: 400;
-  line-height: 1.5;
-  letter-spacing: normal;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
+.labels-cell { display: flex; align-items: center; gap: 12px; padding-block: 4px; }
+.labels-cell__group { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.labels-cell__kind { margin-inline-end: 2px; color: var(--cqa-muted); font-size: .75rem; }
 
-.kpi-card {
-  min-height: 112px;
+@container quality (max-width: 1299px) {
+  .labels-cell { flex-direction: column; align-items: flex-start; gap: 3px; }
 }
-
-.meta-labels-panel :deep(.v-card-title) {
-  white-space: normal;
-  overflow-wrap: anywhere;
+@media (max-width: 599.98px) {
+  .labels-groups, .labels-intake { padding-inline: 14px; }
+  .labels-scope h2 { flex-basis: 100%; }
+  .labels-table :deep(.text-no-wrap) { white-space: normal; }
+  .labels-cell, .labels-cell__group { flex-wrap: wrap; justify-content: flex-end; }
+  .labels-cell { align-items: flex-end; gap: 6px; }
+  .labels-cell :deep(.tone-pill) { flex: 0 1 auto; white-space: normal; text-align: start; }
 }
-
-.meta-labels-panel :deep(.v-chip) {
-  max-width: 100%;
-}
-
-.meta-labels-panel :deep(.v-chip__content) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.meta-labels-panel :deep(.v-data-table__td) {
-  white-space: nowrap;
-}
-
-@media (max-width: 600px) {
-  .meta-labels-panel :deep(.v-data-table__td),
-  .meta-labels-panel :deep(.v-data-table__th) {
-    white-space: nowrap;
-  }
-}
+@media (prefers-reduced-motion: reduce) { .labels-group { transition: none; } }
 </style>

@@ -272,6 +272,9 @@ func managedStaffPeers(tx *gorm.DB, tenantID string) *gorm.DB {
 	return db.ZaloStaffPeers(tx.Session(&gorm.Session{NewDB: true}), db.ZaloStaffScope{TenantID: tenantID})
 }
 
+// internalManagedWorkGroups are the CRM groups that hold only the workspace's
+// own staff. internalGroupProblem names the condition a group fails: change
+// both together.
 func internalManagedWorkGroups(tx *gorm.DB, tenantID string) *gorm.DB {
 	return tx.Model(&models.CRMGroup{}).
 		Joins("JOIN channels ON channels.id = crm_groups.channel_id AND channels.tenant_id = crm_groups.tenant_id").

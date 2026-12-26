@@ -260,7 +260,7 @@ type PersonalTool struct {
 func PersonalTools(has func(permission string) bool) []PersonalTool {
 	out := []PersonalTool{}
 	for _, t := range Catalog() {
-		if !t.Tasks || t.Hidden {
+		if !t.Tasks || (t.Hidden && !t.Personal) {
 			continue
 		}
 		perms, known := toolPermissions(t)

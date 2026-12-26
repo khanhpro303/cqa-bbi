@@ -57,8 +57,8 @@ func debtLookupInstructionAllowed(permissions *GroupPermissionContext) bool {
 func debtLookupInstruction(permissions *GroupPermissionContext, internbot bool) string {
 	rules := debtFixedPolicy + "\n" + debtLivePublicPolicy
 	switch {
-	case permissions.AgentTaskID != "":
-		rules = debtTaskPolicy
+	case permissions.NoChat():
+		rules = NoChatWording(permissions, debtTaskPolicy)
 	case permissions.AgentType == "private":
 		rules = debtFixedPolicy + "\n" + debtLivePrivatePolicy
 	case internbot:

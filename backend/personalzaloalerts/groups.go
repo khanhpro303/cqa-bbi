@@ -209,8 +209,9 @@ func GroupBotChannels(ctx context.Context, channel models.Channel) (map[string]s
 // verifiedStaffMemberIDs lists the Zalo IDs, as this account sees them, of
 // everyone the shared staff definition accepts on the channel: its own
 // whitelist, staff linked from an OA whitelist and its account owners. A record
-// still tied to a CQA user who left the workspace does not count.
-func verifiedStaffMemberIDs(ctx context.Context, channel models.Channel) ([]string, error) {
+// still tied to a CQA user who left the workspace does not count. only, when
+// set, limits the staff (not the owners) to these IDs.
+func verifiedStaffMemberIDs(ctx context.Context, channel models.Channel, only []string) ([]string, error) {
 	tx := db.DB.WithContext(ctx)
 	var ids []string
 	err := tx.Table("(?) AS peer", db.ZaloStaffPeers(tx, db.ZaloStaffScope{TenantID: channel.TenantID, ChannelID: channel.ID})).
@@ -220,6 +221,9 @@ func verifiedStaffMemberIDs(ctx context.Context, channel models.Channel) ([]stri
 		Pluck("peer.peer_id", &ids).Error
 	if err != nil {
 		return nil, err
+	}
+	if len(only) > 0 {
+		ids = slices.DeleteFunc(ids, func(id string) bool { return !slices.Contains(only, id) })
 	}
 	// The caller may hold the channel across several sends; owners are read as
 	// they are now, like the records above.

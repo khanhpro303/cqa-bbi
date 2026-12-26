@@ -6,11 +6,11 @@ import vi from '../i18n/vi'
 import router from '../router'
 import type { TenantPermissions } from '../stores/auth'
 import { PERMISSION_PRESETS, completePermissions } from '../utils/memberPermissions'
-import { GUIDE_CHAPTERS, GUIDE_END, GUIDE_START, MAIN_CHAPTERS, guideAccess, planGuide } from '../components/guide/chapters'
+import { CHAT_STEPS, GUIDE_ASSISTANT, GUIDE_CHAPTERS, GUIDE_END, GUIDE_START, MAIN_CHAPTERS, guideAccess, planGuide } from '../components/guide/chapters'
 
 const sources = Object.values(import.meta.glob<string>('../{views,layouts,components}/**/*.vue', { query: '?raw', import: 'default', eager: true }))
 const anchors = new Set(sources.flatMap(source => [...source.matchAll(/data-guide="([^"]+)"/g)].flatMap(([, names]) => names!.split(' '))))
-const everyStep = [GUIDE_START, ...GUIDE_CHAPTERS.flatMap(chapter => chapter.steps), GUIDE_END]
+const everyStep = [...CHAT_STEPS, GUIDE_START, ...GUIDE_CHAPTERS.flatMap(chapter => chapter.steps), GUIDE_ASSISTANT, GUIDE_END]
 const everyPage = GUIDE_CHAPTERS.map(chapter => chapter.page)
 
 describe('every guide chapter is complete', () => {

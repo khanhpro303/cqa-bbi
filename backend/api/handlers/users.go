@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/appchat"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/realtime"
@@ -492,9 +493,9 @@ func RemoveUserFromTenant(c *gin.Context) {
 		return
 	}
 
-	// Their personal assistants and Zalo staff records end with the membership:
-	// a staff record left active would keep them staff in chats and internal
-	// group notices.
+	// Their personal assistants, in-app chats and Zalo staff records end with
+	// the membership: a staff record left active would keep them staff in chats
+	// and internal group notices.
 	err := db.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		result := tx.Where("user_id = ? AND tenant_id = ?", userID, tenantID).Delete(&models.UserTenant{})
 		if result.Error != nil {
@@ -505,6 +506,11 @@ func RemoveUserFromTenant(c *gin.Context) {
 		}
 		if err := agents.DeletePersonalAgentsOf(tx, tenantID, userID); err != nil {
 			return err
+		}
+		if hasHandlerTable(tx, &models.AppChat{}) {
+			if err := appchat.DeleteOf(tx, tenantID, userID); err != nil {
+				return err
+			}
 		}
 		if !hasHandlerTable(tx, &models.ZaloWhitelist{}) {
 			return nil
