@@ -11,6 +11,10 @@ Trang **Chất lượng CSKH** dùng dữ liệu tin nhắn Facebook đã đồn
 
 Tác vụ QC và phân loại cũ tiếp tục hoạt động. Với tác vụ phân loại có sẵn, bật **Trích xuất insight có cấu trúc (sản phẩm, feedback, chất lượng khách hàng)** tại bước quy tắc để bổ sung dữ liệu cho trang này. Chỉ những lần phân tích sau khi bật mới có các trường bổ sung.
 
+## Đi lại trong trang
+
+Trang xếp từ con số tới hội thoại: bộ lọc và chỉ số, nguồn dữ liệu cạnh biểu đồ, nội dung trao đổi, hội thoại, cuối cùng là nhãn hội thoại. Khi số liệu đã tải, thanh nổi **Tổng quan · Biểu đồ · Nội dung trao đổi · Hội thoại · Nhãn hội thoại** luôn ở trên cùng khi cuộn: nó sáng ở phần đang xem, bấm để tới phần khác. Trên điện thoại, chỉ phần đang xem hiện tên, các phần còn lại hiện biểu tượng. Chấm cam trên **Nhãn hội thoại** nghĩa là phần nhãn có cảnh báo cần xem.
+
 ## Cách tính thời gian
 
 - Một lượt chờ bắt đầu ở tin nhắn đầu tiên của khách chưa được Fanpage trả lời. Khách nhắn nhiều tin liên tiếp không làm đặt lại đồng hồ.
@@ -50,8 +54,8 @@ Chỉ admin/owner được thêm hoặc xóa tác vụ tổng hợp. Khi chưa t
 
 Khối **Nguồn dữ liệu Messenger** chiếm nửa chiều ngang trên desktop; carousel biểu đồ nằm ở nửa còn lại. Trên điện thoại, hai khối xếp dọc.
 
-- **Phân bố tiềm năng**: pie chart gồm cao, vừa, thấp từ phân tích AI mới trong kỳ. Spam và chưa rõ được loại khỏi tỷ lệ. Bấm một mức trong chú thích để xem sản phẩm tương ứng.
-- **Sản phẩm được hỏi nhiều nhất**: treemap Top 20, lọc theo cao/vừa/thấp hoặc cả ba. Mỗi hội thoại chỉ được tính một lần cho mỗi sản phẩm, kể cả khách hỏi lại hoặc có nhiều SKU cùng mẫu. Ô càng to và càng đậm thì càng được hỏi nhiều. Tên sản phẩm luôn hiện đủ; sản phẩm có ô quá nhỏ để đọc nằm trong nút **+n khác**, mở ra danh sách đầy đủ kèm số hội thoại.
+- **Phân bố tiềm năng**: biểu đồ vòng gồm đã chuyển đổi, cao, vừa, thấp từ phân tích AI mới trong kỳ; số ở giữa là tổng hội thoại, trỏ vào một mức để xem tỷ lệ của mức đó. Spam và chưa rõ được loại khỏi tỷ lệ. Bấm một mức trong chú thích để xem sản phẩm tương ứng.
+- **Sản phẩm được hỏi nhiều nhất**: treemap Top 20, lọc theo đã chuyển đổi, cao, vừa, thấp hoặc tất cả. Mỗi hội thoại chỉ được tính một lần cho mỗi sản phẩm, kể cả khách hỏi lại hoặc có nhiều SKU cùng mẫu. Ô càng to và càng đậm thì càng được hỏi nhiều. Tên sản phẩm luôn hiện đủ; sản phẩm có ô quá nhỏ để đọc nằm trong nút **+n khác**, mở ra danh sách đầy đủ kèm số hội thoại.
 
 AI gom các tên sản phẩm hiện có trong báo cáo về nhóm thống nhất trước khi đếm: bỏ brand **EGO, LS2, BULLDOG, YOHE, ZEUS**, viết mã liền như **FF818**, gộp **Mũ bảo hiểm E-24 / Mũ E-24 / E-24** thành **E-24**. Prompt của tác vụ Messenger Insights cũng áp dụng các yêu cầu này cho phân tích mới. Nội dung trích dẫn gốc được giữ nguyên.
 

@@ -17,8 +17,9 @@
     @after-enter="onAfterEnter"
     @after-leave="onAfterLeave"
   >
-    <v-card class="classification-drawer-card" rounded="0">
+    <v-card class="classification-drawer-card sq-soft" rounded="0">
       <div class="classification-drawer-header">
+        <span class="drawer-icon" aria-hidden="true"><v-icon size="20">mdi-tag-outline</v-icon></span>
         <div class="min-width-0 flex-grow-1">
           <h2 :id="titleId" ref="titleRef" tabindex="-1" class="text-subtitle-1 font-weight-bold drawer-title">
             {{ t('quality_drawer_title') }}
@@ -410,10 +411,10 @@
     </v-card>
 
     <v-dialog v-model="confirmDiscard" max-width="400" aria-labelledby="discard-confirm-title">
-      <v-card id="discard-confirm-dialog">
-        <v-card-title id="discard-confirm-title" class="text-subtitle-1 font-weight-bold">{{ t('quality_drawer_discard_title') }}</v-card-title>
+      <v-card id="discard-confirm-dialog" class="cqa-dialog">
+        <v-card-title id="discard-confirm-title">{{ t('quality_drawer_discard_title') }}</v-card-title>
         <v-card-text class="text-body-2">{{ t('quality_drawer_discard_body') }}</v-card-text>
-        <v-card-actions class="justify-end ga-2 pa-4">
+        <v-card-actions class="justify-end ga-2">
           <v-btn variant="outlined" @click="confirmDiscard = false">{{ t('quality_drawer_keep_editing') }}</v-btn>
           <v-btn color="error" variant="flat" @click="discardAndClose">{{ t('quality_drawer_discard') }}</v-btn>
         </v-card-actions>
@@ -426,6 +427,7 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
+import './service-quality/quality.css'
 import {
   buildMetaLabelRules,
   validateMetaLabelRules,
@@ -1076,16 +1078,36 @@ defineExpose({
   display: flex;
   flex-direction: column;
   height: 100%;
-  border-radius: 0;
   overflow: hidden;
+  letter-spacing: normal;
+}
+
+.classification-drawer-card :deep(.v-divider) {
+  border-color: var(--cqa-line);
+  opacity: 1;
+}
+
+.classification-drawer-card :deep(.v-field) {
+  border-radius: 10px;
+}
+
+.drawer-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(var(--v-theme-primary), 0.1);
+  color: rgb(var(--v-theme-primary));
 }
 
 .classification-drawer-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
-  padding: 16px 20px;
+  gap: 12px;
+  padding: 18px 20px 16px;
   flex: 0 0 auto;
   background: rgb(var(--v-theme-surface));
 }
@@ -1192,31 +1214,49 @@ defineExpose({
 
 .classification-drawer-overlay > .classification-drawer-content {
   position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
   width: 480px;
-  max-width: 100vw;
-  height: 100%;
-  max-height: 100%;
+  max-width: calc(100vw - 24px);
+  height: auto;
+  max-height: none;
   margin: 0;
-  border-radius: 0;
+  border-radius: 20px;
 }
 
-@media (max-width: 767px) {
+/* It floats beside the page, also on a phone; only between the two does it fill the screen. */
+.classification-drawer-overlay > .classification-drawer-content > .classification-drawer-card {
+  border-radius: 20px;
+  box-shadow: 0 24px 64px -20px rgba(15, 23, 42, 0.45);
+}
+
+/* The app's own dialogs leave 8px around on a phone (styles/mobile.css). */
+@media (max-width: 599.98px) {
+  .classification-drawer-overlay > .classification-drawer-content { inset: 0; }
+}
+
+@media (min-width: 600px) and (max-width: 767px) {
   .classification-drawer-overlay > .classification-drawer-content {
+    inset: 0;
     width: 100vw;
+    max-width: 100vw;
+    border-radius: 0;
+  }
+
+  .classification-drawer-overlay > .classification-drawer-content > .classification-drawer-card {
+    border-radius: 0;
   }
 }
 
 .classification-drawer-slide-enter-active,
 .classification-drawer-slide-leave-active {
-  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .classification-drawer-slide-enter-from,
 .classification-drawer-slide-leave-to {
-  transform: translateX(100%);
+  transform: translateX(calc(100% + 24px));
 }
 
 @media (prefers-reduced-motion: reduce) {

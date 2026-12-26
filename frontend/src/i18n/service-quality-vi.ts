@@ -288,6 +288,11 @@ export default {
   "sq_seconds": "{count} giây",
   "sq_minutes": "{count} phút",
   "sq_hours": "{count} giờ",
+  "sq_nav": "Đi tới phần",
+  "sq_nav_overview": "Tổng quan",
+  "sq_nav_charts": "Biểu đồ",
+  "sq_nav_labels": "Nhãn hội thoại",
+  "sq_nav_labels_alert": "có cảnh báo cần xem",
   "sq_classification_btn": "Phân loại",
   "sq_classification_badge_aria": "Nguồn đang dùng: {source}"
 }
