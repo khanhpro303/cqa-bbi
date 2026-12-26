@@ -24,7 +24,7 @@ async function render(owner: boolean, settings = false, journal: object = data) 
       plugins: [pinia],
       renderStubDefaultSlot: true,
       stubs: Object.fromEntries(['VBtn', 'VIcon', 'VCard', 'VTextField', 'VSelect', 'VProgressLinear',
-        'VAlert', 'VDialog', 'VSnackbar', 'VSpacer', 'VPagination', 'VAutocomplete'].map(name => [name, true])),
+        'VAlert', 'VDialog', 'VSnackbar', 'VSpacer', 'VPagination', 'VAutocomplete', 'VCheckbox'].map(name => [name, true])),
     },
   })
   await flushPromises()
@@ -79,6 +79,38 @@ describe('SePay journal', () => {
     expect(second.get('.confirmed').attributes('title')).toMatch(/^Nhung chọn trong nhật ký lúc/)
     expect(second.find('.save').exists()).toBe(false)
     second.unmount()
+  })
+
+  it('records money that is no customer\'s, with what it is', async () => {
+    const wrapper = await render(true)
+    await wrapper.get('.set-customer').trigger('click')
+    await wrapper.getComponent('.not-customer').setValue(true)
+    expect(wrapper.find('v-autocomplete-stub').exists()).toBe(false)
+    await wrapper.get('.save').trigger('click')
+    expect(api.put).not.toHaveBeenCalled() // the reason is missing
+    await wrapper.getComponent('.reason').setValue(' hoàn lại tiền công ty ')
+    api.put.mockResolvedValueOnce({ data: { customer_code: '', customer_name: '', customer_source: 'staff_reply',
+      customer_confirmed_by: 'Trang', customer_confirmed_at: '2026-12-26T02:16:00Z', not_customer_reason: 'hoàn lại tiền công ty' } })
+    await wrapper.get('.save').trigger('click')
+    await flushPromises()
+    expect(api.put).toHaveBeenCalledWith('/tenants/demo/ops-reports/sepay/transactions/tx-1/customer',
+      { customer_code: '', not_customer_reason: 'hoàn lại tiền công ty' })
+    expect(wrapper.get('.confirmed').text()).toContain('Không phải tiền khách: hoàn lại tiền công ty')
+    expect(wrapper.get('.confirmed').attributes('title')).toMatch(/^Trang trả lời trong nhóm Zalo lúc/)
+    expect(wrapper.get('.set-customer').text()).toBe('Sửa')
+    wrapper.unmount()
+  })
+
+  it('does not offer to confirm a suggestion when the non-customer mark is taken off', async () => {
+    const wrapper = await render(true, false, { ...data, transactions: [{ ...tx, not_customer_reason: 'chuyển nội bộ',
+      suggested_customer_code: 'S101 - Helmets4u', suggested_customer_name: 'Helmets4u' }] })
+    expect(wrapper.get('.customer').text()).not.toContain('Gợi ý')
+    await wrapper.get('.set-customer').trigger('click')
+    expect(wrapper.get('.clear').text()).toBe('Bỏ ghi nhận')
+    await wrapper.getComponent('.not-customer').setValue(false)
+    await wrapper.get('.save').trigger('click')
+    expect(api.put).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('shows readers the customer without letting them change it', async () => {

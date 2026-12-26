@@ -3,15 +3,22 @@
     <v-card class="pa-5">
       <h2 class="text-h6 mb-1">Tiền này của khách nào?</h2>
       <p class="text-body-2 text-medium-emphasis mb-4">{{ summary }}</p>
-      <v-autocomplete v-model="selected" v-model:search="search" :items="items" item-title="title" item-value="code"
+      <v-text-field v-if="notCustomer" v-model="reason" class="reason" label="Đây là tiền gì?" placeholder="Ví dụ: hoàn lại tiền công ty"
+        prepend-inner-icon="mdi-text-short" variant="outlined" density="comfortable" maxlength="255" autofocus
+        hint="Nhóm Zalo nội bộ có thể thấy nội dung này khi bot báo lại." persistent-hint
+        @keydown.enter="!$event.isComposing && choice && save(choice)" />
+      <v-autocomplete v-else v-model="selected" v-model:search="search" :items="items" item-title="title" item-value="code"
         label="Mã KH hoặc tên khách" prepend-inner-icon="mdi-magnify" variant="outlined" density="comfortable"
         no-filter autofocus :loading="searching" :no-data-text="noData" hide-details />
+      <v-checkbox v-model="notCustomer" class="not-customer mt-1" label="Không phải tiền khách" color="primary" density="compact" :disabled="saving" hide-details />
       <v-alert v-if="error" type="error" variant="tonal" class="mt-3">{{ error }}</v-alert>
-      <div class="d-flex align-center ga-2 mt-5">
-        <v-btn v-if="tx.customer_code" class="clear" variant="text" color="error" :disabled="saving" @click="save('')">Bỏ khách</v-btn>
+      <div class="d-flex flex-wrap align-center ga-2 mt-5">
+        <v-btn v-if="tx.customer_code || tx.not_customer_reason" class="clear" variant="text" color="error" :disabled="saving" @click="save({ customer_code: '' })">
+          {{ tx.customer_code ? 'Bỏ khách' : 'Bỏ ghi nhận' }}
+        </v-btn>
         <v-spacer />
         <v-btn variant="text" :disabled="saving" @click="emit('close')">Huỷ</v-btn>
-        <v-btn class="save" color="primary" :loading="saving" :disabled="!selected" @click="save(selected || '')">Xác nhận</v-btn>
+        <v-btn class="save" color="primary" :loading="saving" :disabled="!choice" @click="choice && save(choice)">Xác nhận</v-btn>
       </div>
     </v-card>
   </v-dialog>
@@ -34,7 +41,16 @@ const option = (c: Customer) => ({ code: c.code, title: customerLabel(c.code, c.
 const chosen = (code: string): Customer => found.get(code) || { code, name: '' }
 const found = new Map([[known.code, known]])
 const items = ref(known.code ? [option(known)] : [])
-const selected = ref<string | null>(known.code || null)
+// Unticking "Không phải tiền khách" must not leave a mere suggestion ready to confirm.
+const selected = ref<string | null>(props.tx.not_customer_reason ? null : known.code || null)
+const notCustomer = ref(!!props.tx.not_customer_reason)
+const reason = ref(props.tx.not_customer_reason || '')
+type Choice = { customer_code: string; not_customer_reason?: string }
+const choice = computed<Choice | null>(() => {
+  const why = reason.value?.trim()
+  if (notCustomer.value) return why ? { customer_code: '', not_customer_reason: why } : null
+  return selected.value ? { customer_code: selected.value } : null
+})
 const search = ref('')
 const searching = ref(false)
 const saving = ref(false)
@@ -70,13 +86,13 @@ watch(search, value => {
   }, 300)
 })
 
-async function save(code: string) {
+async function save(body: Choice) {
   if (saving.value) return
   saving.value = true
   error.value = ''
   try {
     const { data } = await api.put<Partial<SePayCustomerFields>>(
-      `/tenants/${props.tenantId}/ops-reports/sepay/transactions/${encodeURIComponent(props.tx.id)}/customer`, { customer_code: code })
+      `/tenants/${props.tenantId}/ops-reports/sepay/transactions/${encodeURIComponent(props.tx.id)}/customer`, body)
     emit('saved', data)
   } catch {
     error.value = 'Không lưu được khách của giao dịch. Vui lòng thử lại.'

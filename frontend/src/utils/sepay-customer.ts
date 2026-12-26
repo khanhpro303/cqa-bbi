@@ -4,6 +4,7 @@ export interface SePayCustomerFields {
   customer_source?: string
   customer_confirmed_at?: string | null
   customer_confirmed_by?: string
+  not_customer_reason?: string
   suggested_customer_code?: string
   suggested_customer_name?: string
 }

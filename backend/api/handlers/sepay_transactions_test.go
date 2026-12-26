@@ -181,6 +181,29 @@ func TestSePayTransactionJournalFiltersPaginationDeleteAndReplay(t *testing.T) {
 	if got := setCustomer(tenantID, `{"customer_code":""}`, editor); got != http.StatusOK || count("customer=confirmed") != 0 {
 		t.Fatalf("customer not removed: %d", got)
 	}
+	// Money that is no customer's is decided too, and is not counted as a customer's.
+	for _, tc := range []struct {
+		body, permissions string
+		want              int
+	}{
+		{`{"customer_code":"","not_customer_reason":"hoàn tiền công ty"}`, `{"reports":"r","crm":"r"}`, http.StatusForbidden},
+		{`{"customer_code":"S101 - Helmets4u","not_customer_reason":"hoàn tiền công ty"}`, editor, http.StatusBadRequest},
+		{`{"customer_code":"","not_customer_reason":"  "}`, editor, http.StatusBadRequest},
+		{`{"customer_code":"","not_customer_reason":" hoàn tiền công ty "}`, editor, http.StatusOK},
+	} {
+		if got := setCustomer(tenantID, tc.body, tc.permissions); got != tc.want {
+			t.Fatalf("not a customer's %+v: %d", tc, got)
+		}
+	}
+	if n := count("customer=not_customer"); n != 1 || journal.Transactions[0].NotCustomerReason != "hoàn tiền công ty" || journal.Transactions[0].CustomerConfirmedAt == nil {
+		t.Fatalf("not a customer's: %d %#v", n, journal)
+	}
+	if confirmed, open, found := count("customer=confirmed"), count("customer=unconfirmed"), count("q="+url.QueryEscape("hoàn tiền công ty")); confirmed != 0 || open != 20 || found != 1 {
+		t.Fatalf("confirmed %d, open %d, found %d", confirmed, open, found)
+	}
+	if got := setCustomer(tenantID, `{"customer_code":""}`, editor); got != http.StatusOK || count("customer=not_customer") != 0 || count("customer=unconfirmed") != 21 {
+		t.Fatalf("decision not removed: %d", got)
+	}
 	if response := request(http.MethodGet, "/tenants/"+tenantID+"/ops-reports/sepay/customers?q=helmets", "member", ""); !strings.Contains(response.Body.String(), `"code":"S101 - Helmets4u"`) {
 		t.Fatalf("customer search: %s", response.Body.String())
 	}

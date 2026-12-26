@@ -27,11 +27,20 @@ var ErrUnknownCustomer = errors.New("mã KH không có trong danh sách khách E
 // ErrNewerDecision is returned when someone decided later than this choice.
 var ErrNewerDecision = errors.New("giao dịch này đã có xác nhận mới hơn")
 
+// ErrNotCustomerWithCode is returned for a choice that names a customer and
+// says at once that the money is no customer's.
+var ErrNotCustomerWithCode = errors.New("đã chọn khách thì không ghi là không phải tiền khách")
+
+// maxNotCustomerReason is the size of SePayTransaction.NotCustomerReason.
+const maxNotCustomerReason = 255
+
 // CustomerChoice is a person's decision on whose money a transaction is. An
-// empty Code takes the customer off again.
+// empty Code takes the customer off again, unless NotCustomer says what the
+// money is instead.
 type CustomerChoice struct {
-	Code   string // full ERP code
-	Source string
+	Code        string // full ERP code
+	NotCustomer string // why it is no customer's money, only without Code
+	Source      string
 	// By is the person's name; Ref identifies them (staff key or user id).
 	By, Ref string
 	// MessageID is the Zalo reply the decision was read from.
@@ -45,6 +54,10 @@ type CustomerChoice struct {
 // decision wins, not the last one read: a reply can be read late, so an older
 // choice is refused with ErrNewerDecision. Callers log the change.
 func SetCustomer(ctx context.Context, database *gorm.DB, tenantID, transactionID string, choice CustomerChoice) (before, after models.SePayTransaction, err error) {
+	code, reason := strings.TrimSpace(choice.Code), clipText(choice.NotCustomer, maxNotCustomerReason)
+	if code != "" && reason != "" {
+		return before, after, ErrNotCustomerWithCode
+	}
 	err = database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Omit("raw_payload").
 			Where("id = ? AND tenant_id = ?", transactionID, tenantID).Take(&before).Error; err != nil {
@@ -57,14 +70,16 @@ func SetCustomer(ctx context.Context, database *gorm.DB, tenantID, transactionID
 		}
 		after = before
 		after.CustomerDecidedAt = &at
-		after.CustomerCode, after.CustomerName, after.CustomerSource = "", "", ""
+		after.CustomerCode, after.CustomerName, after.CustomerSource, after.NotCustomerReason = "", "", "", reason
 		after.CustomerConfirmedAt, after.CustomerConfirmedBy, after.CustomerConfirmedRef, after.CustomerMessageID = nil, "", "", ""
-		if code := strings.TrimSpace(choice.Code); code != "" {
+		if code != "" {
 			customer, err := exactCustomer(tx, tenantID, code)
 			if err != nil {
 				return err
 			}
 			after.CustomerCode, after.CustomerName = strings.TrimSpace(customer.MA), clipText(customer.HO_VA_TEN, 255)
+		}
+		if code != "" || reason != "" {
 			after.CustomerSource, after.CustomerConfirmedAt = choice.Source, &at
 			after.CustomerConfirmedBy, after.CustomerConfirmedRef = clipText(choice.By, 255), choice.Ref
 			after.CustomerMessageID = choice.MessageID
@@ -73,7 +88,7 @@ func SetCustomer(ctx context.Context, database *gorm.DB, tenantID, transactionID
 			"customer_code": after.CustomerCode, "customer_name": after.CustomerName, "customer_source": after.CustomerSource,
 			"customer_confirmed_at": after.CustomerConfirmedAt, "customer_confirmed_by": after.CustomerConfirmedBy,
 			"customer_confirmed_ref": after.CustomerConfirmedRef, "customer_message_id": after.CustomerMessageID,
-			"customer_decided_at": after.CustomerDecidedAt,
+			"customer_decided_at": after.CustomerDecidedAt, "not_customer_reason": after.NotCustomerReason,
 		}).Error
 	})
 	return before, after, err
@@ -97,12 +112,21 @@ func exactCustomer(query *gorm.DB, tenantID, code string) (models.CachedCustomer
 // CustomerChange describes a SetCustomer for the activity log.
 func CustomerChange(before, after models.SePayTransaction) string {
 	name := func(tx models.SePayTransaction) string {
-		if tx.CustomerCode == "" {
-			return "chưa có"
-		}
-		return customerLabel(tx.CustomerCode, tx.CustomerName)
+		return customerText(tx, "chưa có")
 	}
 	return "Khách của giao dịch " + FormatVND(after.TransferAmount) + ": " + name(before) + " → " + name(after)
+}
+
+// customerText names whose money a transaction was confirmed to be, or none
+// when nobody confirmed.
+func customerText(tx models.SePayTransaction, none string) string {
+	switch {
+	case tx.CustomerCode != "":
+		return customerLabel(tx.CustomerCode, tx.CustomerName)
+	case tx.NotCustomerReason != "":
+		return "không phải tiền khách (" + tx.NotCustomerReason + ")"
+	}
+	return none
 }
 
 // suggestCustomer keeps the customer whose code the transfer carries, when

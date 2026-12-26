@@ -337,6 +337,8 @@ func TestReplyReadingNeverEndsWithAnOpenDecision(t *testing.T) {
 		{"asking about one of two refused", []ai.ToolChatResponse{use(bad1, bad2), use(ask1), use(finish)}, false, 0},
 		{"one asked, the other made good", []ai.ToolChatResponse{use(bad1, bad2), use(ask1, ok2), use(finish)}, true, 1},
 		{"no code", []ai.ToolChatResponse{use(`record_customer {"transaction":"GD1","customer_code":""}`), use(finish)}, false, 0},
+		{"not a customer's", []ai.ToolChatResponse{use(`record_not_customer {"transaction":"GD1","reason":"hoàn tiền công ty"}`, finish)}, true, 1},
+		{"not a customer's, no reason", []ai.ToolChatResponse{use(`record_not_customer {"transaction":"GD1"}`), use(finish)}, false, 0},
 		{"no code, then made good", []ai.ToolChatResponse{use(`record_customer {"transaction":"GD1"}`), use(ok1), use(finish)}, true, 1},
 		{"broken arguments", []ai.ToolChatResponse{use(`record_customer {"transaction":"GD1"`), use(finish), use(finish)}, false, 0},
 		{"a code of the wrong type", []ai.ToolChatResponse{use(`record_customer {"transaction":"GD1","customer_code":101}`, ok2), use(finish)}, false, 1},
@@ -352,7 +354,7 @@ func TestReplyReadingNeverEndsWithAnOpenDecision(t *testing.T) {
 				return engine.TenantAIProvider{Client: model, Provider: "test", Model: "test"}, nil
 			}
 			t.Cleanup(func() { ReplyModel = saved })
-			turn := &replyTurn{chosen: map[string]string{}, scope: &replyScope{
+			turn := &replyTurn{chosen: map[string]CustomerChoice{}, scope: &replyScope{
 				customers: []models.CachedCustomer{{MA: "S101", HO_VA_TEN: "Helmets4u"}}, main: 1,
 				items: []replyItem{{ref: "GD1", tx: models.SePayTransaction{ID: "one"}}, {ref: "GD2", tx: models.SePayTransaction{ID: "two"}}},
 			}}
