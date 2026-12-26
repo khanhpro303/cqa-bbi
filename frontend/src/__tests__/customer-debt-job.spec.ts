@@ -111,6 +111,7 @@ describe('customer debt report page', () => {
     expect(rows(wrapper)).toHaveLength(1)
     expect(rows(wrapper)[0]).toContain('KH1')
     expect(chips(wrapper)).toContain('Quá hạn 31–60 ngày(1)')
+    expect(wrapper.findAll('.chip[aria-pressed="true"]').map(chip => chip.text())).toEqual(['Quá hạn 31–60 ngày(1)'])
     await group(wrapper, 'Quá hạn 31–60 ngày').trigger('click')
     expect(rows(wrapper)).toHaveLength(3)
     expect(chips(wrapper)).not.toContain('Quá hạn 31–60 ngày(1)')

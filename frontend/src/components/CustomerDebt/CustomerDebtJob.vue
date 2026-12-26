@@ -29,7 +29,7 @@
           </div>
           <div>
             <dt class="info-label">{{ $t('debt_snapshot_time') }}</dt>
-            <dd class="text-body-2">{{ snapshot?.snapshot_at ? time(snapshot.snapshot_at) : $t('debt_no_data_yet') }}</dd>
+            <dd class="text-body-2">{{ !snapshot ? '—' : snapshot.snapshot_at ? time(snapshot.snapshot_at) : $t('debt_no_data_yet') }}</dd>
           </div>
           <template v-if="report">
             <div>
@@ -60,16 +60,16 @@
       </div>
 
       <template v-else-if="report">
-        <dl class="scorecards">
+        <div class="scorecards">
           <v-card v-for="tile in tiles" :key="tile.label" class="pa-4">
             <div class="stat-content">
-              <dt class="info-label">{{ tile.label }}</dt>
+              <div class="info-label">{{ tile.label }}</div>
               <v-icon :color="tile.color" size="28">{{ tile.icon }}</v-icon>
             </div>
-            <dd class="stat-value" :class="{ 'debt-late': tile.late }">{{ tile.value }}</dd>
-            <dd class="text-caption text-medium-emphasis mt-1">{{ tile.hint }}</dd>
+            <div class="stat-value" :class="{ 'debt-late': tile.late }">{{ tile.value }}</div>
+            <div class="text-caption text-medium-emphasis mt-1">{{ tile.hint }}</div>
           </v-card>
-        </dl>
+        </div>
 
         <v-card class="pa-4 mb-4 debt-breakdown">
           <h2 class="text-subtitle-1 font-weight-bold"><v-icon start size="small">mdi-chart-bar-stacked</v-icon>{{ $t('debt_breakdown') }}</h2>
@@ -86,8 +86,8 @@
                 :disabled="!part.amount"
                 :aria-pressed="filter === part.key"
                 @click="pickPart(part.key)"
-                @mouseenter="hovered = part.key"
-                @mouseleave="hovered = ''"
+                @pointerenter="hovered = $event.pointerType === 'mouse' ? part.key : ''"
+                @pointerleave="hovered = ''"
               >
                 <span class="debt-group-name"><span class="debt-swatch debt-part-fill" aria-hidden="true" />{{ part.label }}</span>
                 <span class="debt-group-amount">{{ amount(part.amount) }}</span>
@@ -121,7 +121,15 @@
               />
             </div>
             <v-chip-group v-model="filter" mandatory selected-class="text-primary" class="mt-1">
-              <v-chip v-for="item in filters" :key="item.value" :value="item.value" size="small" variant="outlined">
+              <v-chip
+                v-for="item in filters"
+                :key="item.value"
+                :value="item.value"
+                size="small"
+                variant="outlined"
+                role="button"
+                :aria-pressed="filter === item.value"
+              >
                 {{ item.title }}<span class="ml-1 debt-chip-count">({{ item.count }})</span>
               </v-chip>
             </v-chip-group>
@@ -153,7 +161,7 @@
             <template #[`item.totals.due_soon_amount`]="{ item }"><span :class="{ 'debt-zero': !item.totals.due_soon_amount }">{{ number(item.totals.due_soon_amount) }}</span></template>
             <template #[`item.oldest_due_date`]="{ item }">
               <div v-if="item.oldest_due_date" class="debt-oldest">
-                <div>{{ $t('debt_days_overdue', { days: customerDebtDaysBetween(item.oldest_due_date, report.as_of) }) }}</div>
+                <div>{{ $t('debt_days_overdue', { days: daysLate(item) }) }}</div>
                 <div class="text-caption text-medium-emphasis">{{ date(item.oldest_due_date) }}</div>
               </div>
               <span v-else class="debt-zero">–</span>
@@ -270,6 +278,8 @@ const parts = computed(() => {
 })
 const activePart = computed(() => parts.value.find(part => part.key === filter.value)?.key ?? '')
 const shownPart = computed(() => hovered.value || activePart.value)
+/** How long the oldest debt is late: shown, and what its column sorts by. */
+const daysLate = (item: CustomerDebtCustomer) => item.oldest_due_date && report.value ? customerDebtDaysBetween(item.oldest_due_date, report.value.as_of) : 0
 const headers = computed(() => [
   { title: t('debt_customer'), key: 'name', cellProps: { class: 'debt-cell-name' } },
   { title: t('debt_breakdown_short'), key: 'breakdown', sortable: false, cellProps: { class: 'debt-cell-bar' }, headerProps: { class: 'debt-cell-bar' } },
@@ -277,7 +287,7 @@ const headers = computed(() => [
   { title: t('debt_due'), key: 'totals.due_amount', align: 'end', cellProps: { 'data-label': t('debt_due') } },
   { title: t('debt_overdue'), key: 'totals.overdue_amount', align: 'end', cellProps: { 'data-label': t('debt_overdue') } },
   { title: t('debt_soon', { days: soonDays.value }), key: 'totals.due_soon_amount', align: 'end', cellProps: { 'data-label': t('debt_soon', { days: soonDays.value }) } },
-  { title: t('debt_oldest_due'), key: 'oldest_due_date', align: 'end', cellProps: { 'data-label': t('debt_oldest_due') } },
+  { title: t('debt_oldest_due'), key: 'oldest_due_date', value: daysLate, align: 'end', cellProps: { 'data-label': t('debt_oldest_due') } },
   { title: '', key: 'actions', sortable: false, align: 'end', cellProps: { class: 'debt-cell-open' } },
 ] as const)
 const owes = (item: CustomerDebtCustomer, key: CustomerDebtFilter) => key === 'all' || customerDebtOf(item.totals, key) > 0
@@ -383,7 +393,7 @@ onUnmounted(() => {
 .info-grid, .scorecards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .scorecards { margin-block-start: 0; }
 .scorecards { margin-block-end: 16px; }
-.info-grid dd, .scorecards dd { margin: 0; }
+.info-grid dd { margin: 0; }
 .info-label { margin-bottom: 4px; color: rgba(var(--v-theme-on-surface), 0.6); font-size: 0.75rem; }
 .stat-content { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .stat-content .info-label { margin: 0; font-size: 0.875rem; }

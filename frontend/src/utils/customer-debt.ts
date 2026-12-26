@@ -58,7 +58,6 @@ export interface CustomerDebtCustomer {
   next_due_date?: string
   next_due_amount?: number
   days_until_next_due?: number
-  max_overdue_days?: number
 }
 
 /**

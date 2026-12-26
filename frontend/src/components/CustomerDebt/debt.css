@@ -7,7 +7,7 @@
  */
 .debt-part { --part: #7f1616; --part-ink: #fff; }
 .debt-part.is-overdue_61_90 { --part: #b8241f; }
-.debt-part.is-overdue_31_60 { --part: #dc4f49; }
+.debt-part.is-overdue_31_60 { --part: #d3413b; }
 .debt-part.is-overdue_1_30 { --part: #ef8f95; --part-ink: #2a0d0d; }
 .debt-part.is-due_today_amount { --part: #e6a700; --part-ink: #2b2000; }
 .debt-part.is-due_soon_amount { --part: #2f66ad; }
@@ -16,7 +16,7 @@
 
 .v-theme--dark .debt-part { --part: #f7b3ae; --part-ink: #2a0d0d; }
 .v-theme--dark .debt-part.is-overdue_61_90 { --part: #ea7a74; }
-.v-theme--dark .debt-part.is-overdue_31_60 { --part: #d24a44; --part-ink: #fff; }
+.v-theme--dark .debt-part.is-overdue_31_60 { --part: #cd453f; --part-ink: #fff; }
 .v-theme--dark .debt-part.is-overdue_1_30 { --part: #a8322d; --part-ink: #fff; }
 .v-theme--dark .debt-part.is-due_today_amount { --part: #cf9512; --part-ink: #241a00; }
 .v-theme--dark .debt-part.is-due_soon_amount { --part: #6f9fdb; --part-ink: #0d2038; }
