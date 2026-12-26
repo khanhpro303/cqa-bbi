@@ -77,7 +77,8 @@ type Config struct {
 	// Redis Task Queue
 	RedisURL string
 
-	// Postgres Connection URL
+	// Postgres Connection URL of the company sales warehouse. It carries a
+	// password, so it comes only from POSTGRES_URL and has no default.
 	PostgresURL string
 	// RecommendSalesTenants lists the sales-warehouse tenant_code values a
 	// tenant owner may link on the recommendations page (comma separated).
@@ -169,7 +170,7 @@ func Load() (*Config, error) {
 		LangflowEmbeddingModel:       getEnv("LANGFLOW_EMBEDDING_MODEL", "text-embedding-ada-002"),
 		LangflowEmbeddingBaseURL:     strings.TrimRight(getEnv("LANGFLOW_EMBEDDING_BASE_URL", ""), "/"),
 		RedisURL:                     getEnv("REDIS_URL", "redis://localhost:6379/0"),
-		PostgresURL:                  getEnv("POSTGRES_URL", "postgresql://bbikhai:Kdoan4801@103.130.218.163:5432/bbi"),
+		PostgresURL:                  getEnv("POSTGRES_URL", ""),
 		RecommendSalesTenants:        getEnv("RECOMMEND_SALES_TENANTS", "bbi"),
 		AstraDBAPIEndpoint:           strings.TrimRight(getEnv("ASTRA_DB_API_ENDPOINT", ""), "/"),
 		AstraDBToken:                 getEnv("ASTRA_DB_TOKEN", ""),
