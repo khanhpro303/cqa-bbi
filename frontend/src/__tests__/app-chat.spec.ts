@@ -77,19 +77,32 @@ describe('asking', () => {
     expect(chat.pulse?.mood).toBe('happy')
   })
 
-  it('shows the name the new chat got, and keeps one the person chose', async () => {
-    const chat = enter()
-    answers()
-    await chat.send('Chào em, còn hàng không?')
-    const was = chat.chat!.title
-    const { emit } = streams[0]!
-    emit('title', { chat_id: 'k2', was, title: 'Chat khác' })
-    expect(chat.chat!.title).toBe(was)
-    emit('title', { chat_id: 'k1', was, title: 'Tồn kho' })
-    expect(chat.chat!.title).toBe('Tồn kho')
-    await chat.rename('k1', 'Của tôi')
-    emit('title', { chat_id: 'k1', was, title: 'Tồn kho' })
-    expect(chat.chat!.title).toBe('Của tôi')
+  it('shows the name a new chat gets, also after the answer, and keeps one the person chose', async () => {
+    vi.useFakeTimers()
+    try {
+      const chat = enter()
+      answers()
+      const saved = (title: string) => mocks.api.get.mockResolvedValue({ data: { chat: { ...chatOf('k1'), title } } })
+      const reads = () => mocks.api.get.mock.calls.filter(([path]) => path.endsWith('/chats/k1')).length
+      await chat.send('Chào em, còn hàng không?')
+      const was = chat.chat!.title
+      streams[0]!.emit('end', message(chat.messages[1]!.id, 'assistant'))
+      saved(was)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(chat.chat!.title).toBe(was)
+      saved('Tồn kho')
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(chat.chat!.title).toBe('Tồn kho')
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(reads()).toBe(2)
+
+      chat.newChat()
+      await chat.send('Doanh thu?')
+      await chat.rename('k1', 'Của tôi')
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(chat.chat!.title).toBe('Của tôi')
+      expect(reads()).toBe(2)
+    } finally { vi.useRealTimers() }
   })
 
   it('gives the text back when it was not sent', async () => {

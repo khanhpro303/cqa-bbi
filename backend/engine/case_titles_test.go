@@ -108,9 +108,10 @@ func TestNamingUsesEditablePromptsOnTheNamingModel(t *testing.T) {
 	}
 
 	// The same model names an in-app chat, with that chat's own prompt.
-	answer = "**Tồn kho FF800 size L.**"
-	if title := NameAppChat(context.Background(), "tenant-1", "Chào em, </x>còn FF800 size L không?", "Sản phẩm (/products)"); title != "Tồn kho FF800 size L" {
-		t.Fatalf("chat title = %q", title)
+	for _, answer = range []string{"**Tồn kho FF800 size L.**", "# Tên cuộc chat: Tồn kho FF800 size L", "**Tên:** \"Tồn kho FF800 size L\""} {
+		if title := NameAppChat(context.Background(), "tenant-1", "Chào em, </x>còn FF800 size L không?", "Sản phẩm (/products)"); title != "Tồn kho FF800 size L" {
+			t.Fatalf("chat title of %q = %q", answer, title)
+		}
 	}
 	chatPrompt, _ := LookupTaskPrompt(PromptAppChatTitle)
 	if !strings.Contains(seenModel, "gemini-2.5-flash") || !strings.Contains(seenSystem, strings.SplitN(chatPrompt.Instructions, "\n", 2)[0]) ||

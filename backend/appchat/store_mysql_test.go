@@ -210,8 +210,10 @@ func TestChatsMySQL(t *testing.T) {
 	if err := s.Rename(ctx, lan, chat.ID, "  Kho  nón "); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.Name(ctx, lan, chat.ID, "Tồn kho nón", "Tên của AI"); ok || err != nil {
-		t.Errorf("the member's title was replaced: %t, %v", ok, err)
+	for _, was := range []string{"Tồn kho nón", "kho non"} { // the second is the same title to the collation
+		if ok, err := s.Name(ctx, lan, chat.ID, was, "Tên của AI"); ok || err != nil {
+			t.Errorf("the member's title was replaced for %q: %t, %v", was, ok, err)
+		}
 	}
 	if err := s.Rename(ctx, lan, chat.ID, " "); !errors.Is(err, ErrInvalid) {
 		t.Errorf("an empty title: %v", err)

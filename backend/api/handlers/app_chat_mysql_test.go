@@ -1053,16 +1053,7 @@ func TestAppChatNamesANewChatMySQL(t *testing.T) {
 		}
 	}
 	close(named)
-	var told map[string]any
-	for _, event := range lan.follow(out["answer"].(map[string]any)["id"].(string)) {
-		if event.name == "title" {
-			told = event.data
-		}
-	}
-	// The answer may end before a page joins; then the page reads the chat.
-	if told != nil && (told["chat_id"] != id || told["was"] != question || told["title"] != "Việc chờ xử lý") {
-		t.Errorf("the page is told %v", told)
-	}
+	lan.follow(out["answer"].(map[string]any)["id"].(string))
 	lan.ask(gin.H{"chat_id": id, "text": "Còn gì nữa?"}, f.model)
 	if len(asked) != 1 || asked[0] != question+"|Việc nội bộ|Lan|job" {
 		t.Errorf("asked for a name: %q", asked)

@@ -255,7 +255,7 @@ func (a *AppChatAPI) ask(c *gin.Context) {
 		return answer.ID, err
 	}, func(ctx context.Context, live *appchat.Turn) {
 		if in.ChatID == "" {
-			go a.name(ctx, live, turn)
+			go a.name(ctx, turn)
 		}
 		a.answer(ctx, live, turn)
 		if in.ChatID == "" {
@@ -336,7 +336,8 @@ func (a *AppChatAPI) answer(ctx context.Context, live *appchat.Turn, t appChatTu
 // name gives a new chat a short title in place of the start of its first
 // question, beside the answer: neither waits for the other, and stopping the
 // answer does not stop it. Without a name the chat keeps the title it has.
-func (a *AppChatAPI) name(ctx context.Context, live *appchat.Turn, t appChatTurn) {
+// The page reads the title again soon after it starts a chat.
+func (a *AppChatAPI) name(ctx context.Context, t appChatTurn) {
 	defer func() {
 		if fault := recover(); fault != nil {
 			log.Printf("[app-chat] naming chat %s panicked: %v\n%s", t.chat.ID, fault, debug.Stack())
@@ -348,12 +349,8 @@ func (a *AppChatAPI) name(ctx context.Context, live *appchat.Turn, t appChatTurn
 	if title == "" {
 		return
 	}
-	named, err := a.store().Name(ctx, appChatOwner(t.person), t.chat.ID, t.chat.Title, title)
-	if err != nil {
+	if _, err := a.store().Name(ctx, appChatOwner(t.person), t.chat.ID, t.chat.Title, title); err != nil {
 		log.Printf("[app-chat] name chat %s: %v", t.chat.ID, err)
-	}
-	if named {
-		live.Emit("title", gin.H{"chat_id": t.chat.ID, "was": t.chat.Title, "title": title})
 	}
 }
 
@@ -444,8 +441,8 @@ func (a *AppChatAPI) context(ctx context.Context, t appChatTurn, scope *engine.G
 	return append(parts, agentmemory.PromptBlock(ctx, scope, agentmemory.TurnScope{GuidesOnDemand: true}))
 }
 
-// events streams a running answer: its steps, cards and the name of its new
-// chat as they come, then "end" with the message as saved.
+// events streams a running answer: its steps and cards as they come, then
+// "end" with the message as saved.
 func (a *AppChatAPI) events(c *gin.Context) {
 	ctx, owner, id := c.Request.Context(), appChatOwner(requestPerson(c)), c.Param("messageId")
 	message, err := a.store().Message(ctx, owner, id)

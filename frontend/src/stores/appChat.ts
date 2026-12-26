@@ -313,6 +313,7 @@ export const useAppChatStore = defineStore('appChat', () => {
         const undone = ['pending', 'dismissed', 'expired']
         actions.value = actions.value.flatMap(a => (kept.some(m => m.id === a.message_id) ? [a] : undone.includes(a.status) ? [] : [{ ...a, message_id: data.answer.id }]))
         remember({ chat: id })
+        if (!chatId) void awaitName(data.chat)
       }
       void follow(id, data.answer.id)
       // The person came back to it while the message was on its way.
@@ -371,7 +372,6 @@ export const useAppChatStore = defineStore('appChat', () => {
           if (name === 'step') setStep(messageId, data as { index: number; step: ChatStep })
           // The stream tells everything again when it is joined again; the card on screen may be further.
           if (name === 'action' && chat.value?.id === chatId && !actions.value.some(a => a.id === (data as ChatAction).id)) setAction(data as ChatAction)
-          if (name === 'title') setTitle(data as { chat_id: string; was: string; title: string })
           if (name === 'end') { ended = true; settle(chatId, data as ChatMessage) }
           if (name === 'gone') ended = true
         })
@@ -400,9 +400,15 @@ export const useAppChatStore = defineStore('appChat', () => {
       return { ...m, steps }
     })
   }
-  /** A new chat got its name. The stream may tell it again after the person chose another one. */
-  function setTitle({ chat_id, was, title }: { chat_id: string; was: string; title: string }) {
-    if (chat.value?.id === chat_id && chat.value.title === was) chat.value = { ...chat.value, title }
+  /** A new chat gets its name a moment after its first message, before or after the answer. Until then, and while it is on screen, the server is asked. */
+  async function awaitName({ id, title: was }: Chat) {
+    const unnamed = () => chat.value?.id === id && chat.value.title === was
+    for (const pause of [2000, 3000, 7000]) {
+      await wait(pause)
+      if (!unnamed()) return
+      const named = await api.get<{ chat?: Chat }>(`${base.value}/chats/${encodeURIComponent(id)}`).then(({ data }) => data.chat?.title, () => '')
+      if (named && unnamed()) chat.value = { ...chat.value!, title: named }
+    }
   }
   function setAction(action: ChatAction) {
     const known = actions.value.some(a => a.id === action.id)

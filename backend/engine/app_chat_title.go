@@ -54,7 +54,9 @@ func NameAppChat(ctx context.Context, tenantID, question, page string) string {
 	if err != nil {
 		return ""
 	}
-	name := strings.Trim(sanitizeInternalWorkTitle(response.Content), " .*#")
+	// Light models like to dress it as a heading or in bold.
+	bare := strings.TrimLeft(strings.ReplaceAll(response.Content, "**", ""), "# \n")
+	name := strings.TrimSuffix(sanitizeInternalWorkTitle(bare), ".")
 	if utf8.RuneCountInString(name) > appChatTitleMaxRunes {
 		return ""
 	}

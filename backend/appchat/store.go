@@ -296,9 +296,10 @@ func (s Store) Rename(ctx context.Context, owner Owner, chatID, title string) er
 }
 
 // Name gives the chat a title in place of was, the one it started with. It
-// reports whether it did: a title the member set meanwhile stays.
+// reports whether it did: a title the member set meanwhile stays, also one
+// that differs only by accents or case, which the column's collation ignores.
 func (s Store) Name(ctx context.Context, owner Owner, chatID, was, title string) (bool, error) {
-	named := owner.scope(s.DB.WithContext(ctx).Model(&models.AppChat{})).Where("id = ? AND title = ?", chatID, was).
+	named := owner.scope(s.DB.WithContext(ctx).Model(&models.AppChat{})).Where("id = ? AND CAST(title AS BINARY) = CAST(? AS BINARY)", chatID, was).
 		UpdateColumn("title", TitleOf(title))
 	return named.RowsAffected == 1, named.Error
 }

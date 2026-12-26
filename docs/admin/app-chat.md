@@ -48,7 +48,7 @@ Trợ lý không tự làm. Nó soạn một **thẻ** ghi rõ sẽ làm gì, ch
 
 - Chỉ người chat xem được các cuộc trò chuyện của mình. Chúng không hiện trong **Phiên agent**. Cuộc nào 180 ngày không dùng tới thì tự xóa.
 - Model và thứ tự dự phòng: **Cài đặt → Cấu hình AI → Ưu tiên provider theo tác vụ → Chat trong app**. Để trống thì dùng model mặc định. Chi phí ghi vào nhật ký chi phí theo tác vụ `app_chat`.
-- Tên cuộc chat do model của tác vụ **Đặt tên: việc nội bộ, khiếu nại, cuộc chat** đặt, nên chọn model nhẹ. Sửa cách đặt tên ở **AI Engines → Prompt**, mục **Đặt tên cuộc chat trong app**. AI lỗi thì cuộc chat giữ đoạn đầu của câu hỏi. Chi phí ghi theo tác vụ `app_chat_title`.
+- Tên cuộc chat do model của tác vụ **Đặt tên: việc nội bộ, khiếu nại, cuộc chat** đặt, nên chọn model nhẹ. Để trống thì dùng model mặc định. Sửa cách đặt tên ở **AI Engines → Prompt**, mục **Đặt tên cuộc chat trong app**. AI lỗi thì cuộc chat giữ đoạn đầu của câu hỏi. Chi phí ghi theo tác vụ `app_chat_title`.
 - Mỗi người hỏi một câu một lúc, tối đa 12 câu mỗi phút và 300 câu trong 24 giờ. Mỗi câu trả lời tối đa 3 phút. Nếu hệ thống khởi động lại giữa chừng thì câu đang trả lời bị ngắt: bấm **■** hoặc chờ khoảng 3 phút rồi hỏi lại.
 - Công tắc **Agents AI** không tắt chat này, vì đây là người trong công ty tự hỏi và tự đọc câu trả lời. Trợ lý riêng được giao việc qua chat vẫn theo công tắc. Đổi hằng số `appChatFollowsAgentSwitch` trong `backend/api/handlers/app_chat.go` thành `true` nếu muốn tắt theo.
 

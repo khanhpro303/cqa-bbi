@@ -767,7 +767,7 @@ func sanitizeInternalWorkTitle(raw string) string {
 		line = strings.TrimSpace(line)
 		line = strings.TrimPrefix(line, "- ")
 		line = strings.TrimPrefix(line, "* ")
-		for _, prefix := range []string{"Tên việc:", "Tên khiếu nại:", "Tên:", "Tiêu đề:", "Việc cần làm:", "Title:"} {
+		for _, prefix := range []string{"Tên việc:", "Tên khiếu nại:", "Tên cuộc chat:", "Tên:", "Tiêu đề:", "Việc cần làm:", "Title:"} {
 			if len(line) >= len(prefix) && strings.EqualFold(line[:len(prefix)], prefix) {
 				line = strings.TrimSpace(line[len(prefix):])
 			}
