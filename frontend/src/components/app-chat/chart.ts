@@ -38,14 +38,21 @@ export const KINDS: Partial<Record<ChartType, 'bar' | 'line' | 'pie' | 'doughnut
 export const NONE = '–'
 
 /** Numbers in the reader's language, with the unit of the chart. */
-export function chartFormat(chart: Pick<Chart, 'unit'>, locale: string) {
-  const exact = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 })
+export function chartFormat(chart: Pick<Chart, 'unit'> & Partial<Pick<Chart, 'series'>>, locale: string) {
+  // Two decimals, or as many as keep different numbers of the chart apart.
+  const all = [...new Set((chart.series ?? []).flatMap(s => s.points?.flatMap(p => [p.x, p.y]) ?? s.values ?? []))].filter(v => v !== null)
+  const decimals = [2, 3, 4, 6].find(n => new Set(all.map(v => v.toFixed(n))).size === all.length) ?? 8
+  const exact = new Intl.NumberFormat(locale, { maximumFractionDigits: decimals })
   /** A cost of 0.0031 is not 0. */
-  const small = new Intl.NumberFormat(locale, { maximumSignificantDigits: 4 })
+  const small = new Intl.NumberFormat(locale, { maximumSignificantDigits: Math.max(4, decimals) })
+  const tiny = new Intl.NumberFormat(locale, { notation: 'scientific', maximumFractionDigits: 3 })
   const compact = new Intl.NumberFormat(locale, { notation: 'compact', maximumSignificantDigits: 3 })
   const share = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 })
   const unit = chart.unit === '%' ? '%' : chart.unit ? ` ${chart.unit}` : ''
-  const plain = (value: number) => (Math.abs(value) < 1 ? small : exact).format(value)
+  const plain = (value: number) => {
+    const size = Math.abs(value)
+    return (size >= 1 || !size ? exact : size < 1e-6 ? tiny : small).format(value)
+  }
   const end = unit === '%' ? unit : ''
   return {
     plain,
@@ -58,11 +65,15 @@ export function chartFormat(chart: Pick<Chart, 'unit'>, locale: string) {
       const largest = Math.max(...all.map(tick => Math.abs(tick.value)))
       const step = Math.abs((all[1]?.value ?? 0) - (all[0]?.value ?? 0)) || largest || 1
       const thousands = largest >= 10_000 && Math.abs(value) >= 1000 ? 1000 ** Math.floor(Math.log10(Math.abs(value)) / 3 + 1e-9) : 1
+      if (largest && largest < 1e-6) return tiny.format(value) + end
       const digits = Math.min(12, Math.max(0, Math.ceil(-Math.log10(step / thousands) - 1e-9)))
       return new Intl.NumberFormat(locale, { ...(thousands > 1 ? { notation: 'compact' as const } : {}), maximumFractionDigits: digits }).format(value) + end
     },
   }
 }
+/** Adds without the noise of binary fractions: 0.1 + 0.2 - 0.3 is 0. */
+export const add = (a: number, b: number) => Number((a + b).toFixed(10))
+
 export type Format = ReturnType<typeof chartFormat>
 
 export interface Part { label: string; value: number; color: string }
@@ -109,7 +120,7 @@ export function tableOf(chart: Chart, words: ChartWords, locale: string): string
     ]
   }
   const only = chart.series.length === 1 ? chart.series[0]!.values ?? [] : null
-  const sum = (only ?? []).reduce<number>((total, v) => total + (v ?? 0), 0)
+  const sum = (only ?? []).reduce<number>((total, v) => add(total, v ?? 0), 0)
   if (only && (isParts(chart) || chart.type === 'funnel')) {
     const whole = isParts(chart) ? sum : only[0] ?? 0
     return [[words.item, words.value + unit, isParts(chart) ? words.share : words.ofFirst], ...labels.map((label, i) => [label, value(only[i]), format.share(only[i], whole)])]

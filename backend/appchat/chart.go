@@ -229,6 +229,8 @@ func (c *Chart) checkValues(fault func(string, ...any)) {
 			fault("series[%d] không có số nào", i)
 		case below && (parts || c.Stack == "percent"):
 			fault("series[%d] có số âm, không vẽ được phần của tổng thể", i)
+		case below && c.Type == "area" && c.Stack != "":
+			fault("series[%d] có số âm, không chồng miền được: dùng line hoặc column", i)
 		case known && !positive && parts:
 			fault("series[%d] toàn số 0, không vẽ được phần của tổng thể", i)
 		}

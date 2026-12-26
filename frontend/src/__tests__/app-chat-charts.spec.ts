@@ -112,7 +112,26 @@ describe('what a chart says', () => {
 
   it('measures a percent stack against its own whole, and an empty one not at all', () => {
     const chart = chartOf('bar', { stack: 'percent', series: [{ name: 'Mới', values: [1, 0, 2] }, { name: 'Cũ', values: [3, 0, null] }] })
-    expect(plotOf(chart, at).data.datasets.map(d => d.data)).toEqual([[25, 0, 100], [75, 0, 0]])
+    expect(plotOf(chart, at).data.datasets.map(d => d.data)).toEqual([[25, 0, 100], [75, 0, null]])
+  })
+
+  it('writes no raw number on a bar that is drawn as a share', () => {
+    expect(plotOf(chartOf('column'), at).plugins).toHaveLength(1)
+    expect(plotOf(chartOf('column', { stack: 'percent', unit: '%' }), at).plugins).toHaveLength(0)
+  })
+
+  it('adds without the noise of binary fractions', () => {
+    const chart = chartOf('waterfall', { series: [{ values: [0.1, 0.2, -0.3] }] })
+    expect(plotOf(chart, at).data.datasets[0]!.data.at(-1)).toEqual([0, 0])
+    expect(tableOf(chart, words, 'vi').at(-1)).toEqual(['Tổng', '0'])
+  })
+
+  it('has one legend, also after a page that registered the one of chart.js', () => {
+    for (const type of TYPES.filter(isPlot)) expect(plotOf(chartOf(type), at).options.plugins?.legend?.display, type).toBe(false)
+  })
+
+  it('says the unit of points, whose axes leave it out', () => {
+    expect(show(answer({ charts: [chartOf('scatter', { unit: '%' })] })).text()).toContain('Đơn vị: %')
   })
 
   it('keeps a gap a gap', () => {
@@ -140,6 +159,8 @@ describe('what a chart says', () => {
     const { exact, short, tick } = chartFormat({ unit: 'USD' }, 'vi')
     expect([0.0031, 0.0042, 0].map(exact)).toEqual(['0,0031 USD', '0,0042 USD', '0 USD'])
     expect(short(0.0018)).toBe('0,0018')
+    expect(tableOf(chartOf('line', { series: [{ values: [1.001, 1.002, 5] }] }), words, 'vi').map(row => row[1])).toEqual(['Giá trị', '1,001', '1,002', '5'])
+    expect(short(1e-100).length).toBeLessThan(12)
     const axis = (...values: number[]) => values.map((v, i) => tick(v, i, values.map(value => ({ value }))).replace(/\s/g, ' '))
     expect(axis(0, 0.002, 0.004)).toEqual(['0', '0,002', '0,004'])
     expect(axis(1.005e9, 1.01e9, 1.015e9)).toEqual(['1,005 T', '1,01 T', '1,015 T'])

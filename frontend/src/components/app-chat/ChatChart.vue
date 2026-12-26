@@ -45,7 +45,7 @@ import { useI18n } from 'vue-i18n'
 import { useTheme } from 'vuetify'
 import ChartFunnel from './ChartFunnel.vue'
 import ChartHeatmap from './ChartHeatmap.vue'
-import { isParts, isPlot, legendOf, plotHeight, tableOf, type ChartWords } from './chart'
+import { isParts, isPlot, isPoints, legendOf, plotHeight, tableOf, type ChartWords } from './chart'
 import type { Chart } from './types'
 
 const ChartPlot = defineAsyncComponent(() => import('./ChartPlot.vue'))
@@ -67,7 +67,7 @@ const table = ref(false)
 const rows = computed(() => tableOf(props.chart, words.value, locale.value))
 const legend = computed(() => legendOf(props.chart, dark.value, words.value, locale.value))
 /** The axes leave the unit out: it is said once here. */
-const unit = computed(() => (props.chart.unit && props.chart.unit !== '%' ? `${t('apc_chart_unit')}: ${props.chart.unit}` : ''))
+const unit = computed(() => (props.chart.unit && (props.chart.unit !== '%' || isPoints(props.chart)) ? `${t('apc_chart_unit')}: ${props.chart.unit}` : ''))
 
 const saving = ref(false)
 const failed = ref(false)

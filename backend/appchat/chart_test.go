@@ -50,6 +50,7 @@ func TestParseChartNamesWhatIsWrong(t *testing.T) {
 		"two wholes":          {`{"type":"pie","title":"T","labels":["a"],"series":[{"name":"A","values":[1]},{"name":"B","values":[1]}]}`, []string{"từ 1 tới 1 series"}},
 		"negative part":       {`{"type":"doughnut","title":"T","labels":["a","b"],"series":[{"values":[1,-1]}]}`, []string{"số âm"}},
 		"negative percent":    {`{"type":"column","stack":"percent","title":"T","labels":["a","b"],"series":[{"values":[1,-1]}]}`, []string{"số âm"}},
+		"negative area":       {`{"type":"area","stack":"stacked","title":"T","labels":["a","b"],"series":[{"values":[1,-1]}]}`, []string{"không chồng miền được"}},
 		"all zero":            {`{"type":"pie","title":"T","labels":["a","b"],"series":[{"values":[0,0]}]}`, []string{"toàn số 0"}},
 		"no number":           {`{"type":"line","title":"T","labels":["a","b"],"series":[{"values":[null,null]}]}`, []string{"không có số nào"}},
 		"stacked lines":       {`{"type":"line","stack":"stacked","title":"T","labels":["a"],"series":[{"values":[1]}]}`, []string{"stack chỉ dùng"}},
