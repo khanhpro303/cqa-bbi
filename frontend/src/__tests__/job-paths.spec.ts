@@ -30,6 +30,8 @@ beforeEach(async () => {
     if (path === '/tenants') return { data: [tenant] }
     if (path.endsWith('/me')) return { data: { role: 'owner', permissions: '{}' } }
     if (path === `/tenants/${tenant.id}/jobs`) return { data: jobs }
+    const opened = [job, nameless].find(j => path === `/tenants/${tenant.id}/jobs/${j.id}`)
+    if (opened) return { data: opened }
     return { data: path === `/tenants/${tenant.id}` ? tenant : {} }
   })
   await router.push('/')
@@ -77,12 +79,13 @@ it('leaves the other job pages alone', async () => {
 it('shows not found for an address that names no job', async () => {
   await router.push('/bbi/jobs/khong-co-aaaaaaaa')
   expect(router.currentRoute.value.name).toBe('not-found')
+  expect(browserPath()).toBe('/bbi/jobs/khong-co-aaaaaaaa')
 })
 
-it('opens an ID when the list of jobs cannot be read', async () => {
+it('opens an ID when the job\'s name cannot be read', async () => {
   const answer = api.get.getMockImplementation()!
   api.get.mockImplementation(async (path: string) => {
-    if (path.endsWith('/jobs')) throw new Error('500')
+    if (path.includes('/jobs')) throw new Error('500')
     return answer(path)
   })
   await router.push(`/${tenant.id}/jobs/${job.id}`)

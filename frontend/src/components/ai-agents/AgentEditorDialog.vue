@@ -672,8 +672,9 @@ import { SALES_REQUIRED_TOOLS, SALES_TOOL_GROUP, emptyAgent, errorCodeOf, fieldE
 import {
   AGENT_KEY_PATTERN, AUDIENCES, FLOW_ID_PATTERN, MAX_PROMPT_CHARS,
   INTERNAL_FINANCE_GROUP, SEPAY_LOOKUP_TOOL, SEPAY_LOOKUP_TOOL_INFO,
-  diffLines, diffStats, foldText, groupTools, normalizeTags, slugify, toolLabelKey, unusableTools,
+  diffLines, diffStats, foldText, groupTools, normalizeTags, toolLabelKey, unusableTools,
 } from './agentRules'
+import { slugify } from '../../utils/slug'
 
 const props = defineProps<{
   canPreview?: boolean

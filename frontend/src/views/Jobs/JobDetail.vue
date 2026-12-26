@@ -321,7 +321,8 @@
 
     <!-- Tabbed Content: History + Results -->
     <v-card class="pa-4">
-      <v-tabs v-model="activeTab" density="compact" class="mb-3">
+      <!-- Drawn once the kind of job is known: tabs that are swapped later lose the chosen one. -->
+      <v-tabs v-if="job" v-model="activeTab" density="compact" class="mb-3">
         <v-tab value="results" v-if="!isPromotionSyncJob && job?.job_type !== 'chatbot_toggle' && job?.job_type !== 'erp_product_cache' && job?.job_type !== 'erp_customer_cache'">
           <v-icon start size="small">mdi-magnify</v-icon>
           {{ $t('tab_results') }}
@@ -1383,7 +1384,7 @@ function tagColor(tag: string): string {
 }
 const {
   filter: resultFilter, tag: tagFilter, page: resultPage, runId: selectedRunId,
-  loading: resultsLoading, failed: resultsFailed, load: reloadResults, showRun, clear: forgetResults,
+  loading: resultsLoading, failed: resultsFailed, load: reloadResults, loadNewest, showRun, clear: forgetResults,
   summary: resultSummary, tags: availableTags, trend: resultTrend, pages: totalResultPages, conversations,
 } = useJobResults(tenantId, jobId)
 const emptyResultsMessage = computed(() => {
@@ -1576,10 +1577,14 @@ const paginatedRuns = computed(() => {
   return jobStore.jobRuns.slice(start, start + runsPerPage)
 })
 
+// Chat messages cache
+const chatMessages = shallowReactive<Record<string, any[]>>({})
+
 // Results: the page of conversations the server sent
 const paginatedResults = computed<ConversationGroup[]>(() => conversations.value.map(c => ({
   conversationId: c.conversation_id,
-  customerName: c.customer_name,
+  // A conversation without a name takes it from its messages, once opened.
+  customerName: c.customer_name || chatMessages[c.conversation_id]?.find(m => m.sender_type !== 'agent')?.sender_name || '',
   channelId: c.channel_id,
   conversationDate: c.conversation_date,
   verdict: c.verdict,
@@ -1589,8 +1594,6 @@ const paginatedResults = computed<ConversationGroup[]>(() => conversations.value
   tags: c.tags,
 })))
 
-// Chat messages cache
-const chatMessages = shallowReactive<Record<string, any[]>>({})
 const lightboxSrc = ref('')
 const authImageCache = ref<Record<string, string>>({})
 const imagePayloadCache = new Map<string, ImageMessageView | null>()
@@ -1983,7 +1986,10 @@ function startPolling() {
       await jobStore.fetchJobRuns(tenantId.value, jobId.value)
       if (!isJobRunning.value) {
         // Job finished — fetch final results
-        if (!isPromotionSyncJob.value) await reloadResults()
+        if (!isPromotionSyncJob.value) {
+          await loadNewest()
+          if (resultsFailed.value) throw new Error('results not loaded')
+        }
         job.value = await jobStore.fetchJob(tenantId.value, jobId.value)
         stopPolling()
         return
@@ -2087,7 +2093,7 @@ async function cancelJob() {
     await api.post(`/tenants/${tenantId.value}/jobs/${jobId.value}/cancel`)
     stopPolling()
     await jobStore.fetchJobRuns(tenantId.value, jobId.value)
-    await reloadResults()
+    await loadNewest()
   } catch { /* ignore */ }
   finally { cancelling.value = false }
 }

@@ -105,8 +105,6 @@ export function silentAudiences(members: MemberState[]): Array<'customer' | 'sta
   return out
 }
 
-export { slugify } from '../../utils/slug'
-
 // normalizeTag mirrors knowledge.NormalizeTag: NFC, lower case, single
 // spaces, so a typed tag matches the stored document tags.
 export function normalizeTag(tag: string): string {

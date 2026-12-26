@@ -61,6 +61,22 @@ it('follows the server to the last page without asking again', async () => {
   expect(api.get).toHaveBeenCalledTimes(2)
 })
 
+it('reads every run again after a run ended or the results were deleted', async () => {
+  const results = setup()
+  await results.showRun('run-1')
+  results.page.value = 2
+  await settle()
+  await results.loadNewest()
+  await settle()
+  expect(asked().slice(2)).toEqual([{ status: 'all', page: 1 }])
+  await results.showRun('run-2')
+  results.clear()
+  await settle()
+  expect(api.get).toHaveBeenCalledTimes(4)
+  await results.load()
+  expect(asked().at(-1)).toEqual({ status: 'all', page: 1 })
+})
+
 it('shows one run from its first page, and says when loading failed', async () => {
   const results = setup()
   await results.load()

@@ -34,8 +34,8 @@ async function findJobID(tenantId: string, segment: string): Promise<string | un
   const known = isJobID(segment) ? hasJobPath(segment) && segment : jobIDForPath(tenantId, segment)
   if (known) return known
   try {
-    const { data } = await api.get(`/tenants/${tenantId}/jobs`)
-    rememberJobPaths(data)
+    const { data } = await api.get(isJobID(segment) ? `/tenants/${tenantId}/jobs/${segment}` : `/tenants/${tenantId}/jobs`)
+    rememberJobPaths([data].flat())
   } catch { /* an ID opens without its name */ }
   return isJobID(segment) ? segment : jobIDForPath(tenantId, segment)
 }
@@ -326,7 +326,8 @@ router.beforeEach(async (to) => {
     if (to.params.jobId) {
       const segment = String(to.params.jobId)
       const jobId = await findJobID(tid, segment)
-      if (!jobId) return { name: 'not-found' }
+      // The address stays, so a reload can open it once the server answers again.
+      if (!jobId) return { name: 'not-found', params: { pathMatch: to.path.slice(1).split('/') }, query: to.query, hash: to.hash }
       if (jobId !== segment) {
         return { name: to.name!, params: { ...to.params, jobId }, query: to.query, hash: to.hash, replace: true }
       }

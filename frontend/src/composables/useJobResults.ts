@@ -89,14 +89,25 @@ export function useJobResults(tenantId: Ref<string>, jobId: Ref<string>) {
     await load()
   }
 
+  /** After a run ended: its results are among those of every run. */
+  async function loadNewest() {
+    if (runId.value) page.value = 1
+    runId.value = null
+    await load()
+  }
+
+  /** The results were deleted: forget them, and the run they were read from. */
   function clear() {
     request++
-    loading.value = false
+    shown = ''
+    runId.value = null
+    page.value = 1
     data.value = null
+    loading.value = failed.value = false
   }
 
   return {
-    filter, tag, page, runId, loading, failed, load, showRun, clear,
+    filter, tag, page, runId, loading, failed, load, loadNewest, showRun, clear,
     summary: computed(() => data.value?.summary ?? null),
     tags: computed(() => data.value?.tags ?? []),
     trend: computed(() => data.value?.trend ?? []),
