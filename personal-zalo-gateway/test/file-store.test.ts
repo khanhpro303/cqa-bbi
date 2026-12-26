@@ -254,7 +254,7 @@ test('a group message written from another account of the workspace names that a
   await account('tenant-2', 'channel-c', '30003');
 
   // Account A sees everyone under IDs of its own.
-  const people: Record<string, string> = { '77002': 'GLOBAL20002', '77003': 'GLOBAL30003', '77004': 'GLOBALCUSTOMER', '77005': '' };
+  const people: Record<string, string> = { '77002': 'GLOBAL20002', '77003': 'GLOBAL30003', '77004': 'GLOBALCUSTOMER', '77005': '', '20002': 'GLOBALOTHER' };
   const listener = Object.assign(new EventEmitter(), { start() {} });
   const heard: IncomingGatewayMessage[] = [];
   attachZaloListener({
@@ -268,7 +268,7 @@ test('a group message written from another account of the workspace names that a
   });
   const say = async (uidFrom: string) => {
     const ts = String(Date.now());
-    const data = { msgId: `9${uidFrom}`, uidFrom, msgType: 'webchat', ts, content: 'lấy 10 cái FF399 nhé' };
+    const data = { msgId: `9${heard.length}${uidFrom}`, uidFrom, msgType: 'webchat', ts, content: 'lấy 10 cái FF399 nhé' };
     for (const handler of listener.listeners('message')) await handler({ type: 1, threadId: '50005', isSelf: uidFrom === '0', data });
     const message = heard.at(-1)!;
     assert.equal(message.senderUid, uidFrom);
@@ -280,7 +280,10 @@ test('a group message written from another account of the workspace names that a
   assert.equal(await say('77003'), undefined, 'an account of another workspace is a stranger');
   assert.equal(await say('77004'), undefined);
   assert.equal(await say('77005'), undefined, 'Zalo gave no global ID');
+  assert.equal(await say('20002'), undefined, 'the same number for someone else');
   const saved = (await store.getAccount(a.id))!;
   assert.equal(saved.threads['group:50005']?.globalId, 'GLOBALGROUP');
   assert.equal(Object.values(saved.chatbotTurns ?? {})[0]?.message.senderChannelId, 'channel-b');
+  people['20002'] = '';
+  assert.equal(await say('20002'), 'channel-b', 'the same number, and nothing says that it is someone else');
 });

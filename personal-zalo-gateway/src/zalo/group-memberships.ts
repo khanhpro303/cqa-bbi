@@ -270,10 +270,11 @@ export async function readMemberProfiles(
 }
 
 // readGlobalIds adds each person's global ID to `known`, asking Zalo only about
-// the ones it has not answered for yet. An outage leaves them out.
+// the ones it has not answered for yet. An outage leaves them out. Returns
+// whether it had to ask, which takes time.
 export async function readGlobalIds(
   api: Pick<GroupMembershipAPI, 'getGroupMembersInfo'>, ids: string[], known: Map<string, string>,
-): Promise<void> {
+): Promise<boolean> {
   const deadline = Date.now() + memberProfilesBudgetMs;
   const missing = ids.filter((id) => !known.has(id));
   try {
@@ -289,6 +290,7 @@ export async function readGlobalIds(
   } catch {
     // Someone without a global ID is nobody we know.
   }
+  return missing.length > 0;
 }
 
 // readMemberNames names accounts for a message to a person. It never decides

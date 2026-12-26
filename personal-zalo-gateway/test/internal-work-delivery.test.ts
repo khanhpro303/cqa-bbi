@@ -106,7 +106,7 @@ class TestListener extends EventEmitter {
 
 async function connected(
   t: TestContext, sendMessage: (...args: unknown[]) => Promise<unknown>, members?: string[], groupInfo: Record<string, unknown> = {},
-  globalIds: Record<string, string> = {},
+  globalIds: Record<string, string> = {}, onProfiles: (ids: string[]) => void = () => {},
 ) {
   const originalURL = process.env.PERSONAL_ZALO_CHATBOT_BASE_URL;
   const originalSecret = process.env.PERSONAL_ZALO_CHATBOT_SECRET;
@@ -123,9 +123,10 @@ async function connected(
       groupId: '30003', hasMoreMember: 0, totalMember: members?.length, memberIds: [], currentMems: [],
       memVerList: members?.map((id) => `${id}_0`), ...groupInfo,
     } } }),
-    getGroupMembersInfo: async (ids: string[]) => ({
-      profiles: Object.fromEntries(ids.map((id) => [`${id}_0`, { displayName: `Zalo ${id}`, globalId: globalIds[id] }])),
-    }),
+    getGroupMembersInfo: async (ids: string[]) => {
+      onProfiles(ids);
+      return { profiles: Object.fromEntries(ids.map((id) => [`${id}_0`, { displayName: `Zalo ${id}`, globalId: globalIds[id] }])) };
+    },
   }));
   const pool = new ZaloAccountPool(store);
   t.after(async () => {
@@ -393,7 +394,7 @@ test('a work post reaches a staff group that also holds our other bot, never one
   const send = t.mock.fn(async (..._args: unknown[]) => ({ message: { msgId: '90001' }, attachment: [] }));
   // Zalo shows the other bot, 40004 to itself, under another ID here.
   const members = ['10001', '20002', '70004'];
-  const globalIds = { '70004': 'GLOBAL40004', '99999': 'GLOBAL99999' };
+  const globalIds: Record<string, string> = { '70004': 'GLOBAL40004', '99999': 'GLOBAL99999' };
   const { pool, store, account, login } = await connected(t, send, members, {}, globalIds);
   const bot = await store.saveAccount({
     tenantId: binding.tenantId, channelId: 'bot-b', accountExternalId: '40004',
@@ -432,9 +433,47 @@ test('a work post reaches a staff group that also holds our other bot, never one
   assert.equal(await post(bots, 'retried'), 'sent', 'the same delivery goes out once the bot is back');
   assert.equal(await post(bots), 'sent');
 
+  // The channel was connected twice: one record of the account is stale.
+  const stale = await store.saveAccount({
+    tenantId: binding.tenantId, channelId: 'bot-0', accountExternalId: '40004',
+    importEndpoint: account.importEndpoint, importSecret: 'fixture', displayName: 'Bot B before',
+  });
+  await store.setAccountRuntime(stale.id, { zaloGlobalId: 'GLOBAL40004' });
+  assert.equal(await post({ 'bot-0': '40004', ...bots }), 'sent', 'one live record of the bot is enough');
+  send.mock.resetCalls();
+
   members.push('99999');
   assert.equal(await post(bots), 'binding_mismatch', 'a stranger still blocks the post');
+  members[3] = '40004';
+  globalIds['40004'] = 'GLOBALOTHER';
+  assert.equal(await post(bots), 'binding_mismatch', 'a stranger with the number that our bot has for itself');
   members.splice(0, members.length, '10001', '70004');
   assert.equal(await post(bots), 'binding_mismatch', 'the assignee left the group');
-  assert.equal(send.mock.callCount(), 2);
+  assert.equal(send.mock.callCount(), 0);
+});
+
+test('someone who joins while Zalo tells who the members are does not read the message', async (t) => {
+  const send = t.mock.fn(async () => ({}));
+  const members = ['10001', '20002', '70004'];
+  const globalIds: Record<string, string> = { '70004': 'GLOBAL40004' };
+  const { pool, store, account, login } = await connected(t, send, members, {}, globalIds, (ids) => {
+    if (ids.includes('70004') && !members.includes('99999')) members.push('99999');
+  });
+  const bot = await store.saveAccount({
+    tenantId: binding.tenantId, channelId: 'bot-b', accountExternalId: '40004',
+    importEndpoint: account.importEndpoint, importSecret: 'fixture', displayName: 'Bot B',
+  });
+  login.mock.mockImplementation(async () => ({
+    listener: new TestListener(), getOwnId: () => '40004',
+    getUserInfo: async () => ({ changed_profiles: { '40004_0': { globalId: 'GLOBAL40004' } } }),
+  }));
+  await pool.reconnect(bot.id, { cookie: [], imei: 'test-bot', userAgent: 'test-agent' });
+  const deliver = (deliveryId: string) => pool.sendInternbotOrderDraft(account.id, {
+    ...binding, groupId: '30003', deliveryId, caption: 'Test', digest: 'd'.repeat(64),
+    staffMemberIds: ['20002'], botChannels: new Map([['bot-b', '40004']]),
+  });
+  assert.deepEqual(await deliver('a'.repeat(64)), { outcome: 'group_unverified', members: [{ id: '99999', name: 'Zalo 99999' }] });
+  members.pop();
+  assert.equal(await deliver('b'.repeat(64)), 'sent', 'what Zalo told is remembered, so nothing is asked again');
+  assert.equal(send.mock.callCount(), 1);
 });
