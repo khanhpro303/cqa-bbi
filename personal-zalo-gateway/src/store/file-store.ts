@@ -284,7 +284,7 @@ export class GatewayStore {
         .filter((other) => other.tenantId === account.tenantId && other.channelId !== account.channelId &&
           isAccountOwner(other, message.senderGlobalId));
       // An old record of the account can be left from a channel that is gone.
-      message.senderChannelId = (owned.find((other) => other.status === 'connected') ?? owned[0])?.channelId;
+      message.senderChannelId = (owned.find((other) => other.status === 'connected' && !other.syncBlockedReason) ?? owned[0])?.channelId;
 
       const threadKey = buildThreadKey(message.threadType, message.threadId);
       const sentAt = new Date(message.timestamp || Date.now()).toISOString();

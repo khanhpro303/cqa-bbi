@@ -349,6 +349,13 @@ it('links a synced personal Zalo group with the existing CRM customer code selec
   await search('S08', both)
   // A was the only choice then, nobody asked for it.
   expect(wrapper.find('[data-testid="crm-bot-result"]').exists()).toBe(false)
+  // Zalo has not told yet that B's group is the same one as A's. Then it does.
+  source.key = 'id:9001'
+  await search('S0', [both[0]!])
+  expect(wrapper.get('[data-testid="crm-bot-result"]').text()).toContain('Bot A sẽ trả lời nhóm này.')
+  source.key = 'global:g1'
+  await search('S08', both)
+  expect(wrapper.find('[data-testid="crm-bot-result"]').exists()).toBe(false)
   await wrapper.get('[data-testid="crm-bot-b"]').setValue()
   await save.trigger('click')
   await flushPromises()

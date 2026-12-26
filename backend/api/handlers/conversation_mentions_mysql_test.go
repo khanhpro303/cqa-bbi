@@ -15,7 +15,7 @@ import (
 func TestConversationMessageMentionsNameLinkedPeopleOfTheReceivingAccount(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.PersonalZaloIdentityLink{},
-		&models.CRMGroup{}, &models.CRMGroupZaloMember{}, &models.User{}); err != nil {
+		&models.CRMGroup{}, &models.CRMGroupZaloMember{}, &models.User{}, &models.Conversation{}, &models.ChatSession{}); err != nil {
 		t.Fatal(err)
 	}
 	// The User relation creates a bare join table; this adds its other columns.

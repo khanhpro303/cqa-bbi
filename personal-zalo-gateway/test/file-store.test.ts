@@ -295,4 +295,11 @@ test('a group message written from another account of the workspace names that a
   await store.setAccountRuntime(b.id, { status: 'disconnected' });
   await store.setAccountRuntime(old.id, { status: 'connected' });
   assert.equal(await say('77002'), 'channel-0');
+  await store.setAccountRuntime(b.id, { status: 'connected', syncBlockedReason: 'channel_inactive' });
+  assert.equal(await say('77002'), 'channel-0', 'CQA no longer has the channel of the other record');
+
+  people['77002'] = '';
+  assert.equal(await say('77002'), 'channel-0', 'Zalo told who this is before');
+  people['77002'] = 'GLOBALCUSTOMER';
+  assert.equal(await say('77002'), undefined, 'the latest answer counts');
 });

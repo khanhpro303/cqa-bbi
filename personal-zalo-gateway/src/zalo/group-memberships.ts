@@ -38,7 +38,7 @@ interface GroupMembershipAPI {
 }
 
 const memberProfileBatchSize = 40;
-const membershipReadBudgetMs = 10_000;
+export const membershipReadBudgetMs = 10_000;
 const memberNamesBudgetMs = 3_000;
 const memberProfilesBudgetMs = 4_000;
 // The backend reads at most this many members of one group.
@@ -222,8 +222,9 @@ export type DeliveryRoster =
 // known people only is sent there. The list is used only when it covers the
 // whole group: a caller that checks every ID then knows nobody else reads the
 // message.
-export async function readDeliveryRoster(api: GroupMembershipAPI, groupID: string): Promise<DeliveryRoster> {
-  const deadline = Date.now() + membershipReadBudgetMs;
+export async function readDeliveryRoster(
+  api: GroupMembershipAPI, groupID: string, deadline = Date.now() + membershipReadBudgetMs,
+): Promise<DeliveryRoster> {
   try {
     const roster = await withinBudget(api.getAllGroups(), deadline);
     if (!roster?.gridVerMap || typeof roster.gridVerMap !== 'object' || Array.isArray(roster.gridVerMap)) {
@@ -273,9 +274,9 @@ export async function readMemberProfiles(
 // the ones it has not answered for yet. An outage leaves them out. Returns
 // whether it had to ask, which takes time.
 export async function readGlobalIds(
-  api: Pick<GroupMembershipAPI, 'getGroupMembersInfo'>, ids: string[], known: Map<string, string>,
+  api: Pick<GroupMembershipAPI, 'getGroupMembersInfo'>, ids: string[], known: Map<string, string>, latest: number,
 ): Promise<boolean> {
-  const deadline = Date.now() + memberProfilesBudgetMs;
+  const deadline = Math.min(latest, Date.now() + memberProfilesBudgetMs);
   const missing = ids.filter((id) => !known.has(id));
   try {
     for (let offset = 0; offset < missing.length; offset += memberProfileBatchSize) {

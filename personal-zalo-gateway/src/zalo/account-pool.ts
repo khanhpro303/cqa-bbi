@@ -39,6 +39,7 @@ import {
   type RosterSnapshot,
 } from './roster.js';
 import {
+  membershipReadBudgetMs,
   readDeliveryRoster,
   readGroupMemberships,
   readGlobalIds,
@@ -101,6 +102,13 @@ type ZaloProfile = {
   displayName?: string;
   display_name?: string;
 };
+
+// The account a message goes out from, and the workspace's bots by channel.
+interface BotScope {
+  tenantId: string;
+  channelId: string;
+  botChannels?: Map<string, string>;
+}
 
 interface ZaloInstance {
   generation: number;
@@ -683,6 +691,7 @@ export class ZaloAccountPool {
       ownId,
       api,
       store: this.store,
+      globalIds: instance.globalIds ??= new Map(),
       isCurrent: () => !this.shuttingDown && this.instances.get(accountId) === instance && !instance.listenerClosed,
       onConnected: () => {
         instance.listenerClosed = false;
@@ -1218,52 +1227,44 @@ export class ZaloAccountPool {
   /**
    * The one rule for "this group member is another bot of the same workspace".
    * CQA names our bots by channel and account. Zalo shows each account other
-   * IDs for the same person, so members are matched by global ID.
+   * IDs for the same person, so only an equal global ID proves it.
    *
-   * Reads a group's member list for a message that only known people may see.
-   * With it come the members that are our bots, whether each is connected here
-   * right now, and the account snapshot that was read. `expected` members need
-   * no look. `byNumber` also takes a member with a bot's own number for that
-   * bot while a global ID is missing, as staff notices always did.
+   * For members that a message would be held back for: takes the ones that are
+   * our bots, connected here right now, out of `strangers`. Returns the group
+   * list to go by, a new one if Zalo had to be asked who they are: someone can
+   * join, or a bot disconnect, meanwhile. Whoever is new in it is a stranger.
    */
-  private async readRosterWithBots(
+  private async excuseBots(
     instance: ZaloInstance,
     groupId: string,
-    own: { tenantId: string; channelId: string; accountExternalId: string; botChannels?: Map<string, string> },
-    expected: Set<string>,
-    byNumber = false,
-  ): Promise<{ roster: DeliveryRoster; bots: Map<string, boolean>; accounts?: GatewayAccountRecord[] }> {
-    const bots = new Map<string, boolean>();
-    const others = (memberIds: string[]) => memberIds.filter((id) => id !== own.accountExternalId && !expected.has(id));
-    let roster = await readDeliveryRoster(instance.api, groupId);
-    if (roster.status !== 'ready' || !own.botChannels?.size || !others(roster.memberIds).length) return { roster, bots };
-    // Check all bindings in one snapshot. A saved connection can outlive its session.
+    own: BotScope,
+    memberIds: string[],
+    strangers: Set<string>,
+    deadline: number,
+  ): Promise<{ roster: DeliveryRoster; accounts: GatewayAccountRecord[] }> {
+    let roster: DeliveryRoster = { status: 'ready', memberIds };
     let accounts = await this.store.listAccounts();
-    const bound = (account: GatewayAccountRecord) => account.tenantId === own.tenantId && account.channelId !== own.channelId &&
-      account.accountExternalId !== '' && own.botChannels!.get(account.channelId) === account.accountExternalId;
-    if (!accounts.some(bound)) return { roster, bots, accounts };
     const globalIds = instance.globalIds ??= new Map();
-    if (accounts.some((account) => bound(account) && account.zaloGlobalId) &&
-        await readGlobalIds(instance.api, others(roster.memberIds), globalIds)) {
-      // Someone can join, or a bot disconnect, while Zalo answers.
-      roster = await readDeliveryRoster(instance.api, groupId);
-      if (roster.status !== 'ready') return { roster, bots };
+    const isBot = (id: string) => accounts.some((account) => isAccountOwner(account, globalIds.get(id)) && this.isSiblingBot(account, own));
+    if (accounts.some((account) => account.zaloGlobalId && this.isSiblingBot(account, own)) &&
+        await readGlobalIds(instance.api, [...strangers], globalIds, deadline) && [...strangers].every(isBot)) {
+      roster = await readDeliveryRoster(instance.api, groupId, deadline);
+      if (roster.status !== 'ready') return { roster, accounts };
+      for (const id of roster.memberIds) if (!memberIds.includes(id)) strangers.add(id);
       accounts = await this.store.listAccounts();
     }
-    const siblings = accounts.filter(bound);
-    for (const id of others(roster.memberIds)) {
-      const globalId = globalIds.get(id);
-      const owned = siblings.filter((sibling) => isAccountOwner(sibling, globalId) ||
-        (byNumber && sibling.accountExternalId === id && !(globalId && sibling.zaloGlobalId)));
-      if (owned.length) bots.set(id, owned.some((account) => this.isConnectedBot(account)));
-    }
-    return { roster, bots, accounts };
+    for (const id of strangers) if (isBot(id)) strangers.delete(id);
+    return { roster, accounts };
   }
 
-  private isConnectedBot(account: GatewayAccountRecord): boolean {
+  // Whether the account is another bot that CQA named, and can work right now.
+  // A saved connection can outlive its session.
+  private isSiblingBot(account: GatewayAccountRecord, own: BotScope): boolean {
+    const uid = own.botChannels?.get(account.channelId);
+    if (!uid || account.tenantId !== own.tenantId || account.channelId === own.channelId ||
+        account.syncBlockedReason || !this.chatbotAccountMatches(account, uid)) return false;
     const bot = this.instances.get(account.id);
-    return Boolean(bot?.api) && !account.syncBlockedReason && this.chatbotAccountMatches(account, account.accountExternalId) &&
-      bot!.chatbot?.guards.ownId === account.accountExternalId && this.canSendChatbotReply(account.id, bot!);
+    return Boolean(bot?.api) && bot!.chatbot?.guards.ownId === uid && this.canSendChatbotReply(account.id, bot!);
   }
 
   async sendInternalWork(
@@ -1312,12 +1313,16 @@ export class ZaloAccountPool {
         if (input.group) {
           // Everyone expected is there, and nobody else but our other bots.
           const allowed = new Set([...input.group.memberIds, input.accountExternalId]);
-          const { roster, bots } = await this.readRosterWithBots(
-            instance, input.recipientId, { ...input, botChannels: input.group.botChannels }, allowed);
+          const deadline = Date.now() + membershipReadBudgetMs;
+          let roster = await readDeliveryRoster(instance.api, input.recipientId, deadline);
+          const strangers = new Set(roster.status === 'ready' ? roster.memberIds.filter((id) => !allowed.has(id)) : []);
+          if (roster.status === 'ready' && strangers.size && input.group.botChannels?.size) {
+            const own = { ...input, botChannels: input.group.botChannels };
+            ({ roster } = await this.excuseBots(instance, input.recipientId, own, roster.memberIds, strangers, deadline));
+          }
           if (roster.status === 'unreadable') return; // Zalo may answer on the next attempt.
-          const memberIds = roster.status === 'ready' ? roster.memberIds : [];
-          if (!memberIds.every((id) => allowed.has(id) || bots.get(id)) || ![...allowed].every((id) => memberIds.includes(id)) ||
-              !input.group.memberIds.includes(input.group.mentionId)) {
+          const present = new Set(roster.status === 'ready' ? roster.memberIds : []);
+          if (strangers.size || ![...allowed].every((id) => present.has(id)) || !input.group.memberIds.includes(input.group.mentionId)) {
             bindingChanged = true;
             return;
           }
@@ -1646,10 +1651,21 @@ export class ZaloAccountPool {
         let accounts: GatewayAccountRecord[] | undefined;
         if (!direct) {
           if (input.staffMemberIds) {
+            const deadline = Date.now() + membershipReadBudgetMs;
+            let roster = await readDeliveryRoster(instance.api, input.groupId, deadline);
             const staff = new Set(input.staffMemberIds);
             // A bot also present on the whitelist cannot stand in for a staff recipient.
             for (const uid of input.botChannels?.values() ?? []) staff.delete(uid);
-            const { roster, bots, accounts: snapshot } = await this.readRosterWithBots(instance, input.groupId, input, staff, true);
+            const unknown = new Set(roster.status === 'ready'
+              ? roster.memberIds.filter((id) => id !== input.accountExternalId && !staff.has(id)) : []);
+            if (roster.status === 'ready' && unknown.size && input.botChannels?.size) {
+              // Check all bindings in one snapshot. A bot's own number counts here.
+              accounts = await this.store.listAccounts();
+              for (const account of accounts) if (this.isSiblingBot(account, input)) unknown.delete(account.accountExternalId);
+              if (unknown.size) {
+                ({ roster, accounts } = await this.excuseBots(instance, input.groupId, input, roster.memberIds, unknown, deadline));
+              }
+            }
             if (roster.status === 'absent') {
               outcome = 'group_absent';
               return;
@@ -1665,11 +1681,9 @@ export class ZaloAccountPool {
               outcome = 'group_absent';
               return;
             }
-            accounts = snapshot;
-            const unknown = memberIds.filter((id) => id !== input.accountExternalId && !staff.has(id) && !bots.get(id));
-            if (unknown.length) {
-              logger.warn(`[zalo:${accountId}] staff notice held back: ${unknown.length} of ${memberIds.length} accounts in group ${input.groupId} are not verified`);
-              outcome = { outcome: 'group_unverified', members: await readMemberNames(instance.api, unknown) };
+            if (unknown.size) {
+              logger.warn(`[zalo:${accountId}] staff notice held back: ${unknown.size} of ${memberIds.length} accounts in group ${input.groupId} are not verified`);
+              outcome = { outcome: 'group_unverified', members: await readMemberNames(instance.api, [...unknown]) };
               return;
             }
             if (!memberIds.some((id) => staff.has(id))) {

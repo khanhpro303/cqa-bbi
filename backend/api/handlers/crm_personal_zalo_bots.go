@@ -43,7 +43,12 @@ type personalZaloCRMDuplicate struct {
 // ListPersonalZaloCRMGroupBots maps each CRM group on personal Zalo to the
 // workspace's accounts that are in it.
 func ListPersonalZaloCRMGroupBots(c *gin.Context) {
-	groups, err := loadPersonalZaloGroups(db.DB.WithContext(c.Request.Context()), middleware.GetTenantID(c))
+	tx, tenantID := db.DB.WithContext(c.Request.Context()), middleware.GetTenantID(c)
+	groups, err := loadPersonalZaloGroups(tx, tenantID)
+	var personal []string // also the channels that are off
+	if err == nil {
+		err = tx.Model(&models.Channel{}).Where("tenant_id = ? AND channel_type = ?", tenantID, "personal_zalo_import").Pluck("id", &personal).Error
+	}
 	if err != nil {
 		log.Printf("[crm] list bots of personal Zalo groups: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_personal_zalo_bots"})
@@ -51,10 +56,9 @@ func ListPersonalZaloCRMGroupBots(c *gin.Context) {
 	}
 	out := map[string]personalZaloCRMGroupBots{}
 	for _, group := range groups {
-		if len(group.Bots) == 0 {
-			continue
-		}
-		active := slices.DeleteFunc(group.crm, func(crm models.CRMGroup) bool { return crm.ArchivedAt.Valid })
+		active := slices.DeleteFunc(group.crm, func(crm models.CRMGroup) bool {
+			return crm.ArchivedAt.Valid || !slices.Contains(personal, crm.ChannelID)
+		})
 		for _, crm := range active {
 			view := personalZaloCRMGroupBots{Bots: group.Bots, Duplicates: []personalZaloCRMDuplicate{}}
 			for _, other := range active {
@@ -97,8 +101,14 @@ func findCRMGroupBotChange(tx *gorm.DB, tenantID, groupID string, req crmGroupBo
 		if err := lockCRMGroupIdentity(tx, tenantID); err != nil {
 			return change, err
 		}
-		if _, err := lockPersonalZaloRosterChannel(tx, tenantID, channelID); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return change, err
+		// Both accounts, before the group: a new group list holds its account
+		// while it waits for the group.
+		accounts := []string{channelID, req.FromChannelID}
+		slices.Sort(accounts)
+		for _, id := range accounts {
+			if _, err := lockPersonalZaloRosterChannel(tx, tenantID, id); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return change, err
+			}
 		}
 		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
@@ -151,16 +161,20 @@ func findCRMGroupBotChange(tx *gorm.DB, tenantID, groupID string, req crmGroupBo
 	}
 	for i, group := range groups {
 		for _, crm := range group.crm {
-			if crm.ID == groupID || crm.ZaloGroupID != bot.ZaloGroupID && (i != at || crm.ChannelID != channelID) {
+			if crm.ID == groupID {
+				continue
+			}
+			// Another bot would stay in charge beside the new one.
+			if i == at && !crm.ArchivedAt.Valid {
+				return change, &personalZaloLinkError{http.StatusConflict, "crm_group_already_linked",
+					fmt.Sprintf("Nhóm Zalo này còn được gắn trong nhóm CRM %q. Hãy lưu trữ một trong hai nhóm CRM trước khi đổi bot.", crm.Name)}
+			}
+			if crm.ZaloGroupID != bot.ZaloGroupID && (i != at || crm.ChannelID != channelID) {
 				continue
 			}
 			if i != at {
 				return change, &personalZaloLinkError{http.StatusConflict, "personal_zalo_group_number_taken",
 					fmt.Sprintf("Mã nhóm này ở %q trùng với mã của nhóm CRM %q, nên chưa giao nhóm cho bot này được.", bot.ChannelName, crm.Name)}
-			}
-			if !crm.ArchivedAt.Valid {
-				return change, &personalZaloLinkError{http.StatusConflict, "crm_group_already_linked",
-					fmt.Sprintf("Nhóm Zalo này đã gắn cho %q trong nhóm CRM %q. Hãy lưu trữ một trong hai nhóm CRM.", bot.ChannelName, crm.Name)}
 			}
 			crm.TenantID = tenantID
 			change.archived = append(change.archived, crm)
@@ -333,8 +347,10 @@ func PreviewCRMGroupBotChange(c *gin.Context) {
 			Order("name").Pluck("name", &preview.Campaigns),
 		tx.Model(&models.Job{}).Where("tenant_id = ? AND is_active = ? AND CAST(rules_config AS CHAR) LIKE ?", tenantID, true, "%"+groupID+"%").
 			Order("name").Pluck("name", &preview.Jobs),
-		tx.Model(&models.OrderCart{}).Where("tenant_id = ? AND zalo_group_id = ? AND status = ?", tenantID, change.group.ZaloGroupID, "open").Count(&carts),
-		tx.Model(&models.OrderAction{}).Where("tenant_id = ? AND zalo_group_id = ? AND status = ?", tenantID, change.group.ZaloGroupID, "pending").Count(&actions),
+		tx.Model(&models.OrderCart{}).Where("tenant_id = ? AND channel_id = ? AND zalo_group_id = ? AND status = ?",
+			tenantID, change.group.ChannelID, change.group.ZaloGroupID, "open").Count(&carts),
+		tx.Model(&models.OrderAction{}).Where("tenant_id = ? AND channel_id = ? AND zalo_group_id = ? AND status = ?",
+			tenantID, change.group.ChannelID, change.group.ZaloGroupID, "pending").Count(&actions),
 		// A work with a reminder target of its own reminds the person privately.
 		tx.Model(&models.ManagedInternalWork{}).Where("tenant_id = ? AND delivery_group_id = ? AND COALESCE(reminder_target, '') IN ('', 'null')", tenantID, groupID).
 			Where("case_id IN (?)", tx.Model(&models.InternalWorkReminderSchedule{}).Select("case_id").Where("tenant_id = ? AND is_active = ?", tenantID, true)).
@@ -405,7 +421,7 @@ func ChangeCRMGroupBot(cfg *config.Config) gin.HandlerFunc {
 		}
 
 		background := context.WithoutCancel(ctx)
-		stopGroupWork(background, tenantID, change.group.ZaloGroupID, "group_bot_changed")
+		stopGroupWork(background, tenantID, change.group.ChannelID, change.group.ZaloGroupID, "group_bot_changed")
 		db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "crm_group.change_bot", "crm_group", groupID,
 			fmt.Sprintf("Đổi bot phụ trách nhóm %q: %s → %s", change.group.Name, change.from, change.to.ChannelName), "", c.ClientIP())
 		realtime.Publish(background, tenantID, realtime.EventCRMPersonalZaloGroupsUpdated)

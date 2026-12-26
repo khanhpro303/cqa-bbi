@@ -256,9 +256,13 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 	settings("bot-c", chatbot)
 
 	// B takes over, under its own number for the group.
-	change := func(from, to string, want int) {
+	change := func(from, to string, want int, reason string) {
 		t.Helper()
-		request(http.MethodPut, "/groups/"+group.ID+"/bot", fmt.Sprintf(`{"channel_id":%q,"from_channel_id":%q}`, to, from), want, nil)
+		var refused struct{ Error string }
+		request(http.MethodPut, "/groups/"+group.ID+"/bot", fmt.Sprintf(`{"channel_id":%q,"from_channel_id":%q}`, to, from), want, &refused)
+		if refused.Error != reason {
+			t.Fatalf("%s to %s: got %q, want %q", from, to, refused.Error, reason)
+		}
 	}
 	captured := func(channel models.Channel, at time.Time) {
 		t.Helper()
@@ -266,13 +270,13 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	change("bot-a", "bot-a", http.StatusConflict)
-	change("bot-a", "bot-c", http.StatusConflict)
-	change("bot-a", "nobody", http.StatusNotFound)
+	change("bot-a", "bot-a", http.StatusConflict, "personal_zalo_bot_already_in_charge")
+	change("bot-a", "bot-c", http.StatusConflict, "personal_zalo_group_approval_required")
+	change("bot-a", "nobody", http.StatusNotFound, "personal_zalo_group_not_found")
 	// Nobody knows whether B is still in the group.
 	create(&models.Conversation{ID: "b-chat", TenantID: tenant, ChannelID: "bot-b", ExternalConversationID: "group:8001", Metadata: "{}"})
 	captured(b, time.Now().Add(-48*time.Hour))
-	change("bot-a", "bot-b", http.StatusConflict)
+	change("bot-a", "bot-b", http.StatusConflict, "personal_zalo_group_unverified")
 	captured(b, at)
 	// B's number for the group is taken by a CRM group for another real one.
 	create(&models.CRMGroup{ID: "other-real-group", TenantID: tenant, ChannelID: "bot-c", ZaloGroupID: "8001", ZaloGlobalID: "GROUP_OTHER_1", Name: "Nhóm khác", CustomerCode: "S002"})
@@ -281,12 +285,19 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 	if len(separate[group.ID].Bots) != 3 || len(separate[group.ID].Duplicates) != 0 {
 		t.Fatalf("two real groups were taken for one: %+v", separate)
 	}
-	change("bot-a", "bot-b", http.StatusConflict)
+	change("bot-a", "bot-b", http.StatusConflict, "personal_zalo_group_number_taken")
 	if err := database.Unscoped().Delete(&models.CRMGroup{}, "id = ?", "other-real-group").Error; err != nil {
 		t.Fatal(err)
 	}
-	change("bot-a", "bot-b", http.StatusOK)
-	change("bot-a", "bot-c", http.StatusConflict) // From a page opened before.
+	// Another account has the number 9001 for a group of its own.
+	otherKey := "other"
+	create(&models.OrderCart{ID: "other-cart", TenantID: tenant, ChannelID: "bot-c", ZaloGroupID: "9001", Status: "open", OpenKey: &otherKey, ExpiresAt: time.Now().Add(time.Hour)})
+	request(http.MethodGet, previewB, "", http.StatusOK, &preview)
+	if preview.OpenOrders != 1 {
+		t.Fatalf("a cart of another group was counted: %+v", preview)
+	}
+	change("bot-a", "bot-b", http.StatusOK, "")
+	change("bot-a", "bot-c", http.StatusConflict, "crm_group_bot_changed") // From a page opened before.
 	var changed models.CRMGroup
 	if err := database.Take(&changed, "id = ?", group.ID).Error; err != nil || changed.ChannelID != "bot-b" || changed.ZaloGroupID != "8001" ||
 		changed.ZaloGlobalID != shared || changed.CustomerCode != "S001" || changed.Name != group.Name {
@@ -303,6 +314,10 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 	}
 	if err := database.Take(&cart, "id = ?", "cart").Error; err != nil || cart.Status != "cancelled" {
 		t.Fatalf("unfinished cart: %+v (%v)", cart, err)
+	}
+	var otherCart models.OrderCart
+	if err := database.Take(&otherCart, "id = ?", "other-cart").Error; err != nil || otherCart.Status != "open" {
+		t.Fatalf("the cart of another group: %+v (%v)", otherCart, err)
 	}
 	if hears(a, "9001", "777", "") || !hears(b, "8001", "666", "") || hears(b, "8001", "444", "bot-a") {
 		t.Fatal("after the change only B serves the customer, and not A")
@@ -337,7 +352,10 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 		len(bots["old-duplicate"].Duplicates) != 1 {
 		t.Fatalf("bots of linked groups: %+v", bots)
 	}
-	change("bot-b", "bot-a", http.StatusConflict)
+	change("bot-b", "bot-a", http.StatusConflict, "crm_group_already_linked")
+	// Handing one of them to C would leave A in charge beside it.
+	approve(waiting, "7001")
+	change("bot-b", "bot-c", http.StatusConflict, "crm_group_already_linked")
 	// Two people keep different ones: the second archives nothing.
 	request(http.MethodPost, "/groups/old-duplicate/archive?keep="+group.ID, "", http.StatusOK, nil)
 	request(http.MethodPost, "/groups/"+group.ID+"/archive?keep=old-duplicate", "", http.StatusConflict, nil)
@@ -353,7 +371,7 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 		t.Fatalf("B left: %+v", bots[group.ID])
 	}
 	// Nothing silences A because of the archived CRM group that had its number.
-	change("bot-b", "bot-a", http.StatusOK)
+	change("bot-b", "bot-a", http.StatusOK, "")
 	answers := func(channel models.Channel, groupID, senderID string) bool {
 		t.Helper()
 		blocked, err := personalZaloGroupBlocked(t.Context(), tenant, groupID)
@@ -376,5 +394,17 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 	var kept models.OrderCart
 	if err := database.Take(&kept, "id = ?", "new-cart").Error; err != nil || kept.Status != "open" {
 		t.Fatalf("cart of the live group: %+v (%v)", kept, err)
+	}
+
+	// Every channel in the group is off, so nobody answers. The page can say so.
+	create(&models.Channel{ID: "an-oa", TenantID: tenant, ChannelType: "zalo_oa", Name: "OA", CredentialsEncrypted: []byte("fixture"), Metadata: "{}"},
+		&models.CRMGroup{ID: "oa-group", TenantID: tenant, ChannelID: "an-oa", ZaloGroupID: "gmf-1", Name: "Nhóm OA"})
+	if err := database.Model(&models.Channel{}).Where("tenant_id = ?", tenant).Update("is_active", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	bots = nil
+	request(http.MethodGet, "/bots", "", http.StatusOK, &bots)
+	if view, listed := bots[group.ID]; len(bots) != 1 || !listed || len(view.Bots) != 0 {
+		t.Fatalf("bots while every channel is off: %+v", bots)
 	}
 }

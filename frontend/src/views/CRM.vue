@@ -262,7 +262,7 @@
               <template v-else>
                 <v-btn v-if="canEditCRM" prepend-icon="mdi-pencil-outline" variant="tonal" color="primary"
                   :title="t('crm_directory_edit')" @click="openEditGroupDialog(g)">{{ t('crm_directory_edit') }}</v-btn>
-                <v-btn v-if="canEditCRM && isPersonalZaloGroup(g) && groupBots[g.id]" prepend-icon="mdi-swap-horizontal" variant="text"
+                <v-btn v-if="canEditCRM && isPersonalZaloGroup(g) && groupBots[g.id]?.bots.length" prepend-icon="mdi-swap-horizontal" variant="text"
                   aria-haspopup="dialog" :data-testid="`crm-change-bot-${g.id}`" @click="openBotChange(g)">{{ t('crm_bot_change') }}</v-btn>
                 <v-btn v-if="!isPersonalZaloGroup(g) && g.zalo_group_link" prepend-icon="mdi-qrcode" variant="text"
                   @click="showGroupQR(g)">{{ t('crm_directory_qr') }}</v-btn>
@@ -1903,7 +1903,10 @@ const refreshWhitelist = useQueuedRefresh(async () => {
 })
 
 useTenantEvents(() => tenantId.value, event => {
-  if (event === 'crm_group_members_updated') refreshGroupMembers()
+  if (event === 'crm_group_members_updated') {
+    refreshGroupMembers()
+    if (personalMembersDialog.value) refreshWhitelist()
+  }
   if (event === 'crm_personal_zalo_groups_updated') personalRosterRevision.value++
   if (event === 'zalo_whitelist_updated') {
     refreshWhitelist()
@@ -2276,9 +2279,13 @@ const { groups: personalRosterGroups, loading: loadingPersonalRoster, failed: pe
 // A bot can be approved, or leave the group, while the link dialog is open.
 watch([linkGroups, personalRosterGroups], () => {
   const listed = linkFromList.value ? personalRosterGroups.value : linkGroups.value
-  const fresh = listed.find(group => group.key === linkGroup.value?.key)
+  const shown = linkGroup.value
+  if (!shown) return
+  // Its key changes once Zalo tells that two bots' groups are the same one.
+  const fresh = listed.find(group => group.key === shown.key) ?? listed.find(group => group.bots.some(bot =>
+    shown.bots.some(known => known.channel_id === bot.channel_id && known.zalo_group_id === bot.zalo_group_id)))
   if (!fresh) return
-  const unasked = linkBot.value === onlyBot(linkGroup.value!.bots)
+  const unasked = linkBot.value === onlyBot(shown.bots)
   linkGroup.value = fresh
   if (unasked || !fresh.bots.some(bot => bot.channel_id === linkBot.value && bot.can_serve)) linkBot.value = onlyBot(fresh.bots)
 })

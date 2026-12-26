@@ -62,10 +62,11 @@ watch(() => open.value && props.group.id, shown => {
   if (shown) chosen.value = onlyBot(others.value)
 }, { immediate: true })
 
-watch([open, chosen], async ([shown, channelID], _, onCleanup) => {
+// Checked again whenever the bot in charge or what the chosen one can do changes.
+watch([open, chosen, able, () => props.group.channel_id], async ([shown, , ready], _, onCleanup) => {
   preview.value = null
   error.value = ''
-  if (!shown || !channelID) return
+  if (!shown || !ready) return
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   try {
@@ -104,7 +105,7 @@ async function save() {
       <v-card-text>
         <GroupBotPicker v-model="chosen" :bots="choices" :tenant-id="tenantId" :current="group.channel_id" />
         <p v-if="!others.some(bot => bot.can_serve)" class="mt-3 mb-0">{{ t('crm_bot_change_only') }}</p>
-        <p v-if="chosen && !preview && !error" class="mt-4 mb-0" role="status">{{ t('crm_bot_change_checking') }}</p>
+        <p v-if="able && !preview && !error" class="mt-4 mb-0" role="status">{{ t('crm_bot_change_checking') }}</p>
         <div v-if="preview" class="mt-4" data-testid="crm-bot-change-effects">
           <p class="mb-0">{{ t('crm_bot_change_kept') }}</p>
           <v-alert v-if="effects.length" type="warning" variant="tonal" density="compact" class="mt-3">
@@ -116,7 +117,7 @@ async function save() {
       <v-card-actions>
         <v-spacer />
         <v-btn variant="text" :disabled="saving" @click="open = false">{{ t('crm_bot_change_cancel') }}</v-btn>
-        <v-btn color="primary" variant="flat" :loading="saving" :disabled="!preview || !able || saving" data-testid="crm-bot-change-submit" @click="save">
+        <v-btn color="primary" variant="flat" :loading="saving" :disabled="!preview || saving" data-testid="crm-bot-change-submit" @click="save">
           {{ chosen ? t('crm_bot_change_submit', { bot: nameOf(chosen) }) : t('crm_bot_change') }}
         </v-btn>
       </v-card-actions>

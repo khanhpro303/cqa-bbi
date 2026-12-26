@@ -460,8 +460,9 @@ test('someone who joins while Zalo tells who the members are does not read the m
   const send = t.mock.fn(async () => ({}));
   const members = ['10001', '20002', '70004'];
   const globalIds: Record<string, string> = { '70004': 'GLOBAL40004' };
+  let joins = ['70004', '99999'];
   const { pool, store, account, login } = await connected(t, send, members, {}, globalIds, (ids) => {
-    if (ids.includes('70004') && !members.includes('99999')) members.push('99999');
+    if (ids.includes(joins[0]!) && !members.includes(joins[1]!)) members.push(joins[1]!);
   });
   const bot = await store.saveAccount({
     tenantId: binding.tenantId, channelId: 'bot-b', accountExternalId: '40004',
@@ -480,4 +481,57 @@ test('someone who joins while Zalo tells who the members are does not read the m
   members.pop();
   assert.equal(await deliver('b'.repeat(64)), 'sent', 'what Zalo told is remembered, so nothing is asked again');
   assert.equal(send.mock.callCount(), 1);
+
+  // The one who joins has the number that our bot has for itself.
+  members.push('70005');
+  globalIds['70005'] = 'GLOBAL40004';
+  joins = ['70005', '40004'];
+  assert.deepEqual(await deliver('c'.repeat(64)), { outcome: 'group_unverified', members: [{ id: '40004', name: 'Zalo 40004' }] });
+  assert.equal(send.mock.callCount(), 1);
+});
+
+test('a staff notice goes out as before when only bots by their own number are left to check', async (t) => {
+  const send = t.mock.fn(async () => ({}));
+  const members = ['10001', '20002', '40004'];
+  const asked: string[] = [];
+  // Zalo tells that 40004 is somebody else here. Nobody has to ask for a notice that always went out.
+  const { pool, store, account, login } = await connected(t, send, members, {}, { '40004': 'GLOBALOTHER' }, (ids) => asked.push(...ids));
+  const bot = await store.saveAccount({
+    tenantId: binding.tenantId, channelId: 'bot-b', accountExternalId: '40004',
+    importEndpoint: account.importEndpoint, importSecret: 'fixture', displayName: 'Bot B',
+  });
+  login.mock.mockImplementation(async () => ({
+    listener: new TestListener(), getOwnId: () => '40004',
+    getUserInfo: async () => ({ changed_profiles: { '40004_0': { globalId: 'GLOBAL40004' } } }),
+  }));
+  await pool.reconnect(bot.id, { cookie: [], imei: 'test-bot', userAgent: 'test-agent' });
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, {
+    ...binding, groupId: '30003', deliveryId: 'a'.repeat(64), caption: 'Test', digest: 'd'.repeat(64),
+    staffMemberIds: ['20002', '40004'], botChannels: new Map([['bot-b', '40004']]),
+  }), 'sent');
+  assert.deepEqual(asked, []);
+});
+
+test('checking who the members are takes no longer than reading the group once', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const send = t.mock.fn(async () => ({}));
+  const members = ['10001', '20002', '70004'];
+  // The time is up once Zalo has told who 70004 is.
+  const { pool, store, account, login } = await connected(t, send, members, {}, { '70004': 'GLOBAL40004' },
+    () => queueMicrotask(() => t.mock.timers.tick(10_000)));
+  const bot = await store.saveAccount({
+    tenantId: binding.tenantId, channelId: 'bot-b', accountExternalId: '40004',
+    importEndpoint: account.importEndpoint, importSecret: 'fixture', displayName: 'Bot B',
+  });
+  login.mock.mockImplementation(async () => ({
+    listener: new TestListener(), getOwnId: () => '40004',
+    getUserInfo: async () => ({ changed_profiles: { '40004_0': { globalId: 'GLOBAL40004' } } }),
+  }));
+  await pool.reconnect(bot.id, { cookie: [], imei: 'test-bot', userAgent: 'test-agent' });
+  const deliver = (deliveryId: string) => pool.sendInternbotOrderDraft(account.id, {
+    ...binding, groupId: '30003', deliveryId, caption: 'Test', digest: 'd'.repeat(64),
+    staffMemberIds: ['20002'], botChannels: new Map([['bot-b', '40004']]),
+  });
+  assert.deepEqual(await deliver('a'.repeat(64)), { outcome: 'roster_blocked', reason: 'unreadable' });
+  assert.equal(await deliver('b'.repeat(64)), 'sent', 'the answer is remembered for the next try');
 });
