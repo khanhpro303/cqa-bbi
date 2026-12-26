@@ -116,6 +116,8 @@ type ZaloWebhookPayload struct {
 	ResolvedReplies       []engine.ZaloReply            `json:"-"`
 	ResolvedReplyChain    []engine.ZaloReply            `json:"-"`
 	ResolvedReplyMedia    []zaloOAReplyMedia            `json:"-"`
+
+	sentFilesLost bool // noteZaloOASentFiles failed.
 }
 
 type zaloOAReplyReference struct {
@@ -909,7 +911,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			dongNghiepStaffTurn = served
 		}
 		if verifiedInboxStaffUser != "" && resolvedGroup == nil {
-			noteZaloOASentFiles(ctx, payload, *matchedChannel, verifiedInboxStaffUser, inboxMessageID, inboxSentAt)
+			noteZaloOASentFiles(ctx, &payload, *matchedChannel, verifiedInboxStaffUser, inboxMessageID, inboxSentAt)
 		}
 
 		isCustomer := false

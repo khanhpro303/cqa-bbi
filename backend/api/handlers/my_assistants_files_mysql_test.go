@@ -15,11 +15,13 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
 // botAnswers has the channel's bot answer the staff who write to it.
@@ -65,7 +67,7 @@ func TestFilesSentInChatMySQL(t *testing.T) {
 			files[i].MessageID = req.MessageID
 		}
 		req.Text, req.SourceAttachments = "", files
-		notePersonalZaloSentFiles(t.Context(), req)
+		notePersonalZaloSentFiles(t.Context(), &req)
 	}
 	turn := func(zalo, user, id string) *engine.GroupPermissionContext {
 		grant := personalZaloAssistants(t.Context(), message(zalo), personalZaloERPIdentity{AgentType: agents.TierPrivate})
@@ -142,6 +144,9 @@ func TestFilesSentInChatMySQL(t *testing.T) {
 	if out, failed := give(turn("99111", "user-1", "m3"), "Kho", csv); !failed || out["error"] != "file_not_found" {
 		t.Errorf("a colleague took the file: %v", out)
 	}
+	if out, failed := f.call(t, turn("99112", "user-2", "m3"), work, map[string]any{"action": "stop", "task_id": "x", "files": []string{csv}}); !failed || out["error"] != "files_only_with_new_work" {
+		t.Errorf("a file added to work that is there already: %v", out)
+	}
 	if list := f.ok(t, "user-2", "m3", agents.ToolMyAssistants, nil); len(list["tasks"].([]any)) != 0 {
 		t.Fatalf("a refused file still gave work: %v", list["tasks"])
 	}
@@ -154,6 +159,9 @@ func TestFilesSentInChatMySQL(t *testing.T) {
 	var files []models.AgentTaskFile
 	if err := db.DB.Where("task_id = ?", id).Order("name").Find(&files).Error; err != nil {
 		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(files, func(file models.AgentTaskFile) bool { return bytes.Equal(file.Data, contents[host+"gia"]) }) {
+		t.Error("the file kept is not the one sent")
 	}
 	names := []string{}
 	for _, file := range files {
@@ -239,9 +247,9 @@ func TestFilesSentInChatMySQL(t *testing.T) {
 	}
 }
 
-// Both modes of a personal Zalo channel remember the files of a 1:1 message,
-// before any reply; a check before a delivery remembers nothing, nor does a
-// channel whose bot is off.
+// Both modes of a personal Zalo channel remember the files of the 1:1 turn they
+// answer, as its messages stand by then and for whoever sent them. What the bot
+// does not answer is not remembered, nor is a check before a delivery.
 func TestPersonalZaloNotesSentFilesMySQL(t *testing.T) {
 	f := newChatFixture(t)
 	testRedis(t)
@@ -258,10 +266,33 @@ func TestPersonalZaloNotesSentFilesMySQL(t *testing.T) {
 		c.Set("internal_request_id", c.GetHeader("X-Request-ID"))
 		handler(c)
 	})
-	send := func(name string, change func(*personalZaloChatbotRequest)) {
+	// An agent for staff answers the channel.
+	team, agent := pkg.NewUUID(), pkg.NewUUID()
+	for _, row := range []any{
+		&models.AIAgent{ID: agent, TenantID: f.tenant, Key: "noi-bo", Name: "Nội bộ", Audience: agents.AudienceStaff, IsActive: true, Tools: "[]", KnowledgeTags: "[]", Options: "{}"},
+		&models.AITeam{ID: team, TenantID: f.tenant, Name: "Nội bộ", IsActive: true, Options: "{}"},
+		&models.AITeamMember{TeamID: team, AgentID: agent, TenantID: f.tenant, Enabled: true},
+	} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.DB.Model(&models.Channel{}).Where("id = ?", channel.ID).Update("ai_team_id", team).Error; err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().Add(-time.Minute)
+	last := 0
+	file := func(name string) personalZaloRecentMessage {
+		last++
+		id := fmt.Sprint(last)
+		return personalZaloRecentMessage{MessageID: id, SenderID: "99112", SentAt: start.Add(time.Duration(last) * time.Second),
+			SourceAttachments: []models.WorkAttachmentSource{{MessageID: id, Type: "file", Name: name + ".csv", URL: "https://f1-zpc.zdn.vn/" + id}}}
+	}
+	send := func(m personalZaloRecentMessage, change func(*personalZaloChatbotRequest)) int {
 		t.Helper()
-		req := message("99112")
-		req.Text, req.SourceAttachments = "", []models.WorkAttachmentSource{{MessageID: req.MessageID, Type: "file", Name: name + ".csv", URL: "https://f1-zpc.zdn.vn/" + req.MessageID}}
+		req := message(m.SenderID)
+		req.SupportsInternbot, req.SupportsTurnCollection = true, true
+		req.MessageID, req.SentAt, req.Text, req.SourceAttachments = m.MessageID, m.SentAt, m.Text, m.SourceAttachments
 		if change != nil {
 			change(&req)
 		}
@@ -274,33 +305,141 @@ func TestPersonalZaloNotesSentFilesMySQL(t *testing.T) {
 		out := httptest.NewRecorder()
 		router.ServeHTTP(out, turn)
 		if out.Code == http.StatusBadRequest || out.Code == http.StatusUnauthorized {
-			t.Fatalf("%s: %d %s", name, out.Code, out.Body)
+			t.Fatalf("%s: %d %s", m.MessageID, out.Code, out.Body)
 		}
+		return out.Code
 	}
-	send("bot off", nil)
-	botAnswers(t, channel, channel.Metadata)
-	send("chatbot", nil)
-	send("delivery", func(r *personalZaloChatbotRequest) {
-		r.DeliveryToken, r.DeliveryPart, r.DeliveryDigest = "x", "text", personalZaloIdentityDigest("x")
-	})
-	send("stranger", func(r *personalZaloChatbotRequest) { r.SenderID, r.ThreadID = "99113", "99113" })
-	botAnswers(t, channel, `{"chatbot_mode":"internbot"}`)
-	send("internbot", func(r *personalZaloChatbotRequest) {
-		r.SchemaVersion, r.SupportsInternbot = personalZaloInternbotProtocol, true
-	})
-	names := []string{}
-	for zalo, user := range map[string]string{"99112": "user-2", "99113": ""} {
-		chat := agents.PersonalChat{TenantID: f.tenant, ChannelID: channel.ID, SenderID: zalo, UserID: user}
-		files, err := chat.SentFiles(t.Context())
+	// answer sends the messages of one turn, then the turn the gateway collects.
+	answer := func(turn ...personalZaloRecentMessage) int {
+		t.Helper()
+		return send(turn[len(turn)-1], func(r *personalZaloChatbotRequest) { r.TurnCollectionMode, r.TurnMessages = "chatbot", turn })
+	}
+	kept := func(zalo, user string) []string {
+		t.Helper()
+		files, err := agents.PersonalChat{TenantID: f.tenant, ChannelID: channel.ID, SenderID: zalo, UserID: user}.SentFiles(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
+		names := []string{}
 		for _, file := range files {
-			names = append(names, file.Name)
+			names = append(names, strings.TrimSuffix(file.Name, ".csv"))
+		}
+		return names
+	}
+	check := func(when string, want ...string) {
+		t.Helper()
+		if got := kept("99112", "user-2"); !slices.Equal(got, want) {
+			t.Errorf("%s: kept %v, want %v", when, got, want)
 		}
 	}
-	slices.Sort(names)
-	if !slices.Equal(names, []string{"chatbot.csv", "internbot.csv"}) {
-		t.Errorf("kept %v", names)
+
+	answer(file("tắt"))
+	check("the bot is off")
+
+	botAnswers(t, channel, channel.Metadata)
+	recalled, first, second := file("thu hồi"), file("một"), file("hai")
+	second.SentAt = first.SentAt
+	for _, m := range []personalZaloRecentMessage{recalled, first, second} {
+		if code := send(m, nil); code != http.StatusAccepted {
+			t.Fatalf("the turn is not collected: %d", code)
+		}
+	}
+	check("the turn is still being written")
+	words := personalZaloRecentMessage{MessageID: "900", SenderID: "99112", SentAt: start.Add(40 * time.Second), Text: "nhờ Số liệu đọc file này"}
+	answer(first, second, words)
+	check("the turn is answered", "hai", "một")
+	answer(first, second, words) // the gateway tries again
+	check("the turn is answered again", "hai", "một")
+	if code := send(file("kiểm tra"), func(r *personalZaloChatbotRequest) {
+		r.DeliveryToken, r.DeliveryPart, r.DeliveryDigest = "x", "text", personalZaloIdentityDigest("x")
+	}); code != http.StatusNoContent {
+		t.Errorf("a delivery check = %d", code)
+	}
+	stranger := file("người lạ")
+	stranger.SenderID = "99113"
+	answer(stranger)
+	if err := db.DB.Model(&models.PersonalZaloThreadApproval{}).Where("channel_id = ? AND thread_id = ?", channel.ID, "99112").Update("status", "pending").Error; err != nil {
+		t.Fatal(err)
+	}
+	answer(file("chưa duyệt"))
+	check("a check, a stranger and a thread that is not approved", "hai", "một")
+	if got := kept("99113", ""); len(got) != 0 {
+		t.Errorf("a stranger's files are kept: %v", got)
+	}
+
+	// Internbot answers a member without an approved thread, once it is on.
+	roster := models.PersonalZaloInternbotRoster{ChannelID: channel.ID, AccountExternalID: channel.ExternalID, CapturedAt: time.Now(), Groups: `[{"id":"5009","name":"Giám sát"}]`}
+	if err := db.DB.Create(&roster).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Where("channel_id = ?", channel.ID).Delete(&models.PersonalZaloInternbotRoster{}) })
+	internbot := func(on bool, since time.Time) {
+		t.Helper()
+		config, err := json.Marshal(personalZaloInternbotConfig{Mode: personalZaloInternbotMode, Enabled: on, SupervisorGroupID: "5009", Version: "v1", ActivatedAt: since, SupervisorAccountID: channel.ExternalID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.DB.Model(&models.Channel{}).Where("id = ?", channel.ID).Updates(map[string]any{"personal_zalo_auto_reply_enabled": false, "metadata": string(config)}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	internbot(false, start.Add(-time.Hour))
+	answer(file("internbot tắt"))
+	early := file("trước khi bật")
+	internbot(true, early.SentAt.Add(time.Millisecond))
+	answer(early)
+	check("Internbot is off, or was", "hai", "một")
+	third := file("ba")
+	if code := send(third, nil); code != http.StatusAccepted {
+		t.Fatalf("Internbot does not collect the turn: %d", code)
+	}
+	check("Internbot waits", "hai", "một")
+	answer(third)
+	check("Internbot answers", "ba", "hai", "một")
+
+	// The account is linked to somebody else before the turn is answered.
+	fourth := file("bốn")
+	send(fourth, nil)
+	if err := db.DB.Model(&models.ZaloWhitelist{}).Where("channel_id = ? AND zalo_user_id = ?", channel.ID, "99112").Update("user_id", "user-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	fifth := file("năm")
+	answer(third, fourth, fifth)
+	check("the account changes hands", "ba", "hai", "một")
+	if got := kept("99112", "user-1"); !slices.Equal(got, []string{"năm"}) {
+		t.Errorf("the new holder of the account has %v", got)
+	}
+}
+
+// A file that could not be remembered is not taken for an older one.
+func TestSentFileThatIsLostMySQL(t *testing.T) {
+	f := newChatFixture(t)
+	testRedis(t)
+	channel, message := personalZaloStaffChat(t, f)
+	f.ok(t, "user-2", "m0", agents.ToolSaveMyAssistant, map[string]any{"name": "Số liệu", "instructions": "x"})
+	prompt := func(req personalZaloChatbotRequest) string {
+		grant := personalZaloAssistants(t.Context(), req, personalZaloERPIdentity{AgentType: agents.TierPrivate})
+		return agenttask.AssistantsPrompt(t.Context(), &engine.GroupPermissionContext{TenantID: f.tenant, ChannelID: channel.ID, ZaloUserID: "99112", AgentType: agents.TierPrivate, PersonalZalo: true, Assistants: grant})
+	}
+	send := func(name string) personalZaloChatbotRequest {
+		req := message("99112")
+		req.SourceAttachments = []models.WorkAttachmentSource{{MessageID: req.MessageID, Type: "file", Name: name, URL: "https://f1-zpc.zdn.vn/" + name}}
+		notePersonalZaloSentFiles(t.Context(), &req)
+		return req
+	}
+	if got := prompt(send("cu.csv")); !strings.Contains(got, "cu.csv") {
+		t.Fatalf("the file is not listed: %s", got)
+	}
+	client := db.RedisClient
+	down := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	t.Cleanup(func() { db.RedisClient = client; _ = down.Close() })
+	db.RedisClient = down
+	lost := send("moi.csv")
+	db.RedisClient = client
+	if got := prompt(lost); got == "" || strings.Contains(got, ".csv") {
+		t.Errorf("the turn whose file is lost reads %s", got)
+	}
+	if got := prompt(message("99112")); !strings.Contains(got, "cu.csv") {
+		t.Errorf("the next turn reads %s", got)
 	}
 }

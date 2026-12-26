@@ -199,6 +199,9 @@ type AssistantsGrant struct {
 	// theirs. While it is empty the turn learns nothing of the assistants but
 	// how to confirm.
 	ChatID string `json:"chat_id,omitempty"`
+	// FilesLost: a file of this turn could not be remembered, so the turn is
+	// shown none: "this file" would name an older one.
+	FilesLost bool `json:"-"`
 }
 
 // HasStaffIdentity reports whether the turn is a verified staff member's

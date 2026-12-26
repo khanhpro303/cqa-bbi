@@ -54,6 +54,7 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 		return http.StatusAccepted
 	}
 
+	notePersonalZaloSentFiles(ctx, &req)
 	resolvePersonalZaloQuoteSources(ctx, &req)
 	readPersonalZaloTurnImages(ctx, ai.cfg, &req)
 	// Staff small talk costs and reads as it does with the OA bot.

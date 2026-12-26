@@ -11,6 +11,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -51,20 +52,25 @@ func TestZaloOANotesSentFilesMySQL(t *testing.T) {
 	t.Cleanup(func() { http.DefaultTransport = transport })
 	cfg := &config.Config{EncryptionKey: key}
 	handle := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)
-	send := func(sender, event string, signed bool) {
+	process := func(p ZaloWebhookPayload) {
+		t.Helper()
+		task, err := NewZaloWebhookTask(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handle(t.Context(), task); err != nil {
+			t.Fatalf("%s from %s: %v", p.EventName, p.Sender.ID, err)
+		}
+	}
+	send := func(sender, event string, signed bool) ZaloWebhookPayload {
 		t.Helper()
 		p := ZaloWebhookPayload{AppID: "app", OAID: oa, EventName: event, Timestamp: strconv.FormatInt(time.Now().UnixMilli(), 10), SignatureVerified: signed}
 		p.Sender.ID, p.Recipient.ID, p.Message.MsgID = sender, oa, pkg.NewUUID()
 		var file ZaloWebhookAttachment
 		file.Type, file.Payload.URL, file.Payload.Name, file.Payload.Type = "file", "https://file.zdn.vn/"+p.Message.MsgID, "gia "+event+".xlsx", "xlsx"
 		p.Message.Attachments = append(p.Message.Attachments, file)
-		task, err := NewZaloWebhookTask(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := handle(t.Context(), task); err != nil {
-			t.Fatalf("%s from %s: %v", event, sender, err)
-		}
+		process(p)
+		return p
 	}
 	kept := func(sender, user string) (names []string) {
 		t.Helper()
@@ -83,7 +89,7 @@ func TestZaloOANotesSentFilesMySQL(t *testing.T) {
 	if got := kept("10001", f.staff); len(got) != 0 {
 		t.Fatalf("an unsigned file or one from a group is kept: %v", got)
 	}
-	send("10001", "user_send_file", true)
+	sent := send("10001", "user_send_file", true)
 	send("10002", "user_send_file", true)
 	send("10003", "user_send_file", true)
 	if got := kept("10001", f.staff); !slices.Equal(got, []string{"gia user_send_file.xlsx"}) {
@@ -91,5 +97,43 @@ func TestZaloOANotesSentFilesMySQL(t *testing.T) {
 	}
 	if got := append(kept("10002", f.clerk), kept("10003", "")...); len(got) != 0 {
 		t.Errorf("kept for people without assistants: %v", got)
+	}
+
+	// The turn collected from those messages knows whether each was kept.
+	collected := func(m ZaloWebhookPayload) ZaloWebhookPayload {
+		turn, ok := mergeZaloTurn(zaloTurnState{SessionID: "s", Messages: []ZaloWebhookPayload{m}})
+		if !ok {
+			t.Fatal("no turn")
+		}
+		return turn
+	}
+	unseen := sent
+	unseen.Message.MsgID = pkg.NewUUID()
+	channel, access := f.channel, channels.ZaloOACredentials{AppID: "app", OAId: oa}
+	channel.ExternalID = oa
+	for name, c := range map[string]struct {
+		message ZaloWebhookPayload
+		lost    bool
+	}{"kept": {sent, false}, "not kept": {unseen, true}} {
+		grant := zaloOAAssistants(t.Context(), collected(c.message), channel, access, "s", "")
+		if grant == nil || grant.UserID != f.staff || grant.FilesLost != c.lost {
+			t.Errorf("a turn whose file is %s: %+v", name, grant)
+		}
+	}
+
+	// The account is linked to a colleague, and the message comes once more.
+	if err := f.db.Model(&models.UserTenant{}).Where("tenant_id = ? AND user_id = ?", f.tenant, f.clerk).Update("permissions", `{"personal_assistants":"rw"}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Model(&models.ZaloWhitelist{}).Where("channel_id = ? AND zalo_user_id = ?", f.channel.ID, "10001").Update("user_id", f.clerk).Error; err != nil {
+		t.Fatal(err)
+	}
+	process(sent)
+	if got := kept("10001", f.clerk); len(got) != 0 {
+		t.Errorf("a colleague got %v", got)
+	}
+	send("10001", "user_send_file", true)
+	if got := kept("10001", f.clerk); len(got) != 1 {
+		t.Errorf("the colleague's own file: %v", got)
 	}
 }

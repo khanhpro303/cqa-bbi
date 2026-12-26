@@ -131,8 +131,13 @@ func appChatLocalTool(name string) bool {
 }
 
 func withoutProperty(schema map[string]any, name string) map[string]any {
-	properties, ok := schema["properties"].(map[string]any)
-	if !ok {
+	var properties map[string]any
+	switch written := schema["properties"].(type) {
+	case map[string]any:
+		properties = written
+	case gin.H:
+		properties = written
+	default:
 		return schema
 	}
 	kept := make(map[string]any, len(properties))

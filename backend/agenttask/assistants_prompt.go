@@ -72,8 +72,10 @@ func assistantsBlock(ctx context.Context, tenantID string, grant *engine.Assista
 	if chat, ok, err := agents.ConfirmedChat(ctx, tenantID, grant.ChatID); err != nil {
 		log.Printf("[my-assistants] prompt: read the chat: %v", err)
 	} else if ok {
-		if sent, err = chat.SentFiles(ctx); err != nil {
-			log.Printf("[my-assistants] prompt: list sent files: %v", err)
+		if !grant.FilesLost {
+			if sent, err = chat.SentFiles(ctx); err != nil {
+				log.Printf("[my-assistants] prompt: list sent files: %v", err)
+			}
 		}
 		if promptKey == engine.PromptMyAssistants {
 			guide += "\n\n" + strings.TrimSpace(engine.TaskPromptText(tenantID, engine.PromptMyAssistantFiles))

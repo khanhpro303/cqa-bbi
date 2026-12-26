@@ -610,6 +610,9 @@ func (a assistantChat) work(ctx context.Context, args map[string]json.RawMessage
 	if in.Action == "give" {
 		return a.give(ctx, in.Assistant, in.Files, agentTaskInput{Title: in.Title, Goal: in.Goal, Expected: in.Expected, BudgetUSD: in.BudgetUSD})
 	}
+	if len(in.Files) > 0 {
+		return nil, assistantRefusal{"files_only_with_new_work", "Chưa làm gì: file chỉ kèm được lúc giao việc mới, không thêm được vào việc đang có. Hỏi người dùng muốn giao một việc mới kèm file (action=give), hay làm tiếp việc này không có file (gọi lại, bỏ files)."}
+	}
 	t, err := a.own(ctx, in.TaskID)
 	if err != nil {
 		return nil, err

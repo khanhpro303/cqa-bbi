@@ -233,8 +233,8 @@ Cách hoạt động:
 
 ### Gửi file trong chat
 
-Gửi file hoặc ảnh cho bot trong đoạn chat riêng, rồi nhắn cần làm gì, ví dụ "nhờ Kho đối chiếu file này". Gửi
-file trước hay nhắn trước đều được, miễn là file tới trước khi bot giao việc.
+Gửi file hoặc ảnh cho bot trong đoạn chat riêng, rồi nhắn cần làm gì, ví dụ "nhờ Kho đối chiếu file này". File phải
+tới trước, hoặc cùng lượt với lời nhờ (các tin gửi liền nhau được bot đọc chung một lượt).
 
 - Bot nhớ 10 file mới nhất trong 24 giờ. Trên Zalo cá nhân, gửi hơn 8 ảnh và file liền một lúc thì các
   cái sau có thể không tới bot: hãy gửi từng đợt. Nhiều file mà chưa rõ file nào thì bot hỏi lại. Chỉ gửi file mà chưa nhờ
@@ -245,8 +245,9 @@ file trước hay nhắn trước đều được, miễn là file tới trướ
   lịch sử và file trên trang việc. File nằm trong đoạn chat Zalo thì đồng nghiệp có quyền **Hội thoại** vẫn thấy như
   mọi tin nhắn khác.
 - Chỉ file người đó tự gửi, từ đúng Zalo và kênh đang chat; file trong nhóm không dùng được. Zalo chuyển sang gắn với
-  người khác thì người mới không thấy file cũ.
-- App chỉ nhớ liên kết tải của Zalo (trong Redis), tới lúc giao việc mới tải về. Zalo không còn giữ file thì bot nhờ gửi lại.
+  người khác thì người mới không thấy file cũ. File thu hồi trước khi bot trả lời thì bot không dùng.
+- App chỉ nhớ liên kết tải của Zalo (trong Redis), tới lúc giao việc mới tải về. Zalo không còn giữ file, hoặc app chưa ghi
+  nhớ được file vừa gửi, thì bot nhờ gửi lại.
 - Lưu ý khi trả lời câu trợ lý hỏi: câu trả lời chỉ mang chữ. Trợ lý cần thêm file thì giao một việc mới kèm file đó.
 
 Code: `agents/sent_files.go`, `api/handlers/my_assistants_files.go`, `workers/zalo_sent_files.go`.

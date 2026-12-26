@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/text/unicode/norm"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -311,6 +312,7 @@ func byWords(tx *gorm.DB, tenantID string, notes map[string]models.DriveKnowledg
 // 807 is in FF807, 1.200.000 in 1.200.000đ. Those that say it themselves come
 // before those whose note is named so.
 func holding(tx *gorm.DB, tenantID string, notes map[string]models.DriveKnowledgeFile, text string, limit int) ([]Passage, error) {
+	text = norm.NFC.String(text) // as notes are stored
 	word := `[\p{L}\p{N}]`
 	if !strings.ContainsFunc(text, unicode.IsLetter) {
 		word = `\p{N}`

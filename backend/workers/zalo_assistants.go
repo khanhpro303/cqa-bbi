@@ -23,10 +23,13 @@ func zaloOAAssistants(ctx context.Context, payload ZaloWebhookPayload, channel m
 			return nil
 		}
 	}
-	grant, err := agents.OwnAssistants(ctx, agents.PersonalChat{TenantID: channel.TenantID, ChannelID: channel.ID,
-		SenderID: payload.Sender.ID, UserID: staffUser}, complaintTurnID(channel.ID, payload))
+	chat := agents.PersonalChat{TenantID: channel.TenantID, ChannelID: channel.ID, SenderID: payload.Sender.ID, UserID: staffUser}
+	grant, err := agents.OwnAssistants(ctx, chat, complaintTurnID(channel.ID, payload))
 	if err != nil {
 		log.Printf("[my-assistants] channel %s: read the sender's rights: %v", channel.ID, err)
+	}
+	if grant != nil {
+		grant.FilesLost = zaloOASentFilesLost(ctx, payload, chat)
 	}
 	return grant
 }

@@ -402,9 +402,14 @@ func prepareAppChatAssistantWork(ctx context.Context, person workspacePerson, ar
 		BudgetUSD float64 `json:"budget_usd,omitempty"`
 		// Question is when the question on the card was asked.
 		Question *time.Time `json:"question,omitempty"`
+
+		Files []string `json:"files,omitempty"`
 	}
 	if !decodeToolArgs(args, &in) || !slices.Contains([]string{"give", "answer", "raise_budget", "reject", "stop"}, in.Action) {
 		return appChatDraft{}, errAssistantArguments
+	}
+	if len(in.Files) > 0 {
+		return appChatDraft{}, assistantRefusal{"no_files_here", "Chat trong app chưa kèm được file cho trợ lý. Nhờ người dùng giao việc kèm file trên trang Trợ lý của tôi, hoặc gửi file cho bot trên Zalo."}
 	}
 	team, err := appChatTeam(ctx, person)
 	if err != nil {

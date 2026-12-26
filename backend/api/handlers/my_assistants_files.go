@@ -16,6 +16,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agenttask"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/fileread"
 )
 
@@ -46,44 +47,53 @@ var errSentFilesSlow = assistantRefusal{"files_too_slow", "Chưa giao việc: t�
 // readSentFile downloads a file from Zalo's own hosts.
 var readSentFile = channels.NewPersonalZaloAttachmentArchive("").ReadSource
 
-// notePersonalZaloSentFiles remembers the files of a 1:1 message on personal
-// Zalo for the sender's assistants (agents.NoteSentFiles), where the bot
-// answers them, in Chatbot and Internbot mode alike. A failure is only logged:
-// the message is answered all the same.
-func notePersonalZaloSentFiles(ctx context.Context, req personalZaloChatbotRequest) {
+// personalZaloSentFiles has the files of a 1:1 turn on personal Zalo and the
+// sender's chat; no files unless the sender is a member.
+func personalZaloSentFiles(ctx context.Context, req personalZaloChatbotRequest) (agents.PersonalChat, []models.WorkAttachmentSource, error) {
 	files := casework.NormalizeAttachments(personalZaloWorkAttachments(req))
 	if len(files) == 0 || req.ThreadType != personalZaloThreadUser || req.SenderID != req.ThreadID {
-		return
+		return agents.PersonalChat{}, nil, nil
 	}
 	userID, err := personalZaloAssistantsUser(ctx, req)
-	if err == nil && userID == "" {
-		return
+	if err != nil || userID == "" {
+		return agents.PersonalChat{}, nil, err
 	}
-	answers := false
+	return agents.PersonalChat{TenantID: req.TenantID, ChannelID: req.ChannelID, SenderID: req.SenderID, UserID: userID}, files, nil
+}
+
+// claimPersonalZaloSentFiles records, as a message arrives, whose its files
+// are (agents.ClaimSentFiles): the bot may answer it later, together with the
+// next ones. A failure is only logged.
+func claimPersonalZaloSentFiles(ctx context.Context, req personalZaloChatbotRequest) {
+	chat, files, err := personalZaloSentFiles(ctx, req)
 	if err == nil {
-		answers, err = personalZaloBotAnswers(ctx, req)
-	}
-	if err == nil && answers {
-		err = agents.NoteSentFiles(ctx, agents.PersonalChat{TenantID: req.TenantID, ChannelID: req.ChannelID, SenderID: req.SenderID, UserID: userID}, req.MessageID, req.SentAt, files)
+		err = agents.ClaimSentFiles(ctx, chat, files)
 	}
 	if err != nil {
-		log.Printf("[my-assistants] channel %s: remember sent files: %v", req.ChannelID, err)
+		log.Printf("[my-assistants] channel %s: record who sent files: %v", req.ChannelID, err)
 	}
 }
 
-// personalZaloBotAnswers reports whether the bot of the channel, as Chatbot or
-// as Internbot, answers this thread.
-func personalZaloBotAnswers(ctx context.Context, req personalZaloChatbotRequest) (bool, error) {
-	_, on, err := personalZaloChatbotChannel(ctx, req)
-	if err == nil && !on {
-		var mode personalZaloInternbotConfig
-		_, mode, err = personalZaloInternbotChannel(ctx, req)
-		on = mode.Mode == "internbot"
+// notePersonalZaloSentFiles remembers the files of the turn the bot is about
+// to answer, as Chatbot or as Internbot, for the sender's assistants
+// (agents.NoteSentFiles). The turn is answered all the same after a failure,
+// but is shown no files.
+func notePersonalZaloSentFiles(ctx context.Context, req *personalZaloChatbotRequest) {
+	chat, files, err := personalZaloSentFiles(ctx, *req)
+	if err == nil {
+		err = agents.NoteSentFiles(ctx, chat, dongNghiepTurnID(*req), files, func(messageID string) time.Time {
+			for _, message := range req.InternbotTurnMessages {
+				if message.MessageID == messageID && !message.SentAt.IsZero() {
+					return message.SentAt
+				}
+			}
+			return req.SentAt
+		})
 	}
-	if err != nil || !on {
-		return false, err
+	if err != nil {
+		req.sentFilesLost = true
+		log.Printf("[my-assistants] channel %s: remember sent files: %v", req.ChannelID, err)
 	}
-	return personalZaloThreadApproved(ctx, req)
 }
 
 // sentFiles downloads, before by, the files with these IDs that the person
