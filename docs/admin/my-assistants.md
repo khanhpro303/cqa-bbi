@@ -50,13 +50,17 @@ Phần khác nằm ở chủ sở hữu (`owner_user_id`) và giới hạn dành
 | Người tạo | Sửa, xóa trợ lý; giao việc, trả lời, duyệt bản nháp, dừng việc; xem trực tiếp từng bước |
 | Đồng nghiệp | Không thấy trợ lý và việc của người khác |
 | Chủ tài khoản | Đọc được mọi việc của trợ lý riêng ở **Agents AI → Giao việc → Nhân viên** và từng bước chạy ở **Phiên agent**, và dừng được. Không giao, không trả lời hay duyệt thay |
-| Người có quyền AI Agents, kể cả admin | Ở **Agents AI → Giao việc → Nhân viên** chỉ thấy việc của ai, tên việc (nếu người giao có đặt tên), trạng thái, chi phí và dừng được. Không đọc được lời giao, câu hỏi, kết quả, lịch sử và file; phiên chạy của trợ lý riêng không hiện ở **Phiên agent** |
+| Người có quyền AI Agents, kể cả admin | Ở **Agents AI → Giao việc → Nhân viên** chỉ thấy việc của ai, giao cho trợ lý nào, tên việc, trạng thái, chi phí và dừng được. Không đọc được lời giao, câu hỏi, kết quả, lịch sử và file, không xóa được; phiên chạy của trợ lý riêng không hiện ở **Phiên agent** |
 | Người có quyền Nhật ký | Chỉ thấy ai tạo, sửa, giao lúc nào và model, không thấy tên trợ lý hay tên việc |
 
 - Trợ lý làm việc thay cho người tạo, nên chỉ đọc được dữ liệu mà người đó được
   xem trên app. Mỗi lượt chạy kiểm tra lại quyền; mất quyền thì việc dừng. Mất quyền
   với dữ liệu mà một việc đã đọc thì chính người đó cũng chỉ còn thấy tên và trạng
   thái của việc.
+- Tên việc là tên người giao đặt, hoặc tên bot đặt khi giao qua Zalo. Tên chỉ là câu đầu của lời giao thì người
+  khác thấy "Việc riêng của nhân viên".
+- Giao việc hay hỏi kết quả qua Zalo thì câu chữ nằm trong đoạn chat với bot của công ty: đồng nghiệp có quyền
+  **Hội thoại**, và admin xem lượt chat đó ở **Phiên agent**, vẫn đọc được như mọi tin khác.
 - Trợ lý riêng không trả lời chat, không vào Bộ điều phối và không hiện ở danh
   sách agent của công ty.
 - Xóa một người khỏi công ty thì xóa luôn các trợ lý của người đó và dừng việc đang mở.
@@ -272,9 +276,8 @@ trợ lý không tự ghi thêm gì.
   **CRM** (đọc). Khách mà trợ lý tìm ra giữa chừng thì ghi nhớ chưa tự đi kèm.
 - Xóa một việc thì trợ lý không xem lại được việc đó nữa; phần đã dùng trong việc khác
   vẫn nằm ở việc đó. Việc cũng tự xóa theo thời hạn lưu phiên agent (mặc định 90 ngày).
-- Người có quyền AI Agents xem được kết quả việc, trừ việc có file gửi kèm hoặc có đọc ghi chú không dành cho
-  mọi nhân viên. Trợ lý được dặn không chép lại ghi nhớ
-  riêng vào kết quả, nhưng lời dặn này không chặn được tuyệt đối.
+- Trợ lý được dặn không chép lại ghi nhớ riêng vào kết quả, nhưng lời dặn này không chặn được tuyệt đối: kết quả
+  gửi qua Zalo nằm trong đoạn chat mà đồng nghiệp có quyền **Hội thoại** đọc được.
 
 Code: `agenttask/past_work.go`, `agentmemory/task.go`, `api/handlers/assistant_memory.go`.
 

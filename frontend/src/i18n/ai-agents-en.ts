@@ -193,7 +193,7 @@ export default {
   ag_tool_propose_customer_message: 'Draft customer messages (needs approval)',
   ag_tool_help_propose_customer_message: 'A personal assistant drafts a message to a customer’s Zalo group. It goes out only after you approve it on the page. On an Internbot channel it goes to the supervisor group for staff to pass on.',
   ag_tool_search_drive: 'Search the Google Drive library',
-  ag_tool_help_search_drive: 'A personal assistant finds and reads internal notes in the company’s Google Drive library, only those you may read. When it read a note not open to all staff, only you and the workspace owner see the result on the tasks page.',
+  ag_tool_help_search_drive: 'A personal assistant finds and reads internal notes in the company’s Google Drive library, only those you may read. On the tasks page, only you and the workspace owner can read the result.',
   ag_tool_search_web: 'Search the web',
   ag_tool_help_search_web: 'A personal assistant searches the web and reads public pages, with links. It opens only pages it found or links you sent. Work that read customer data can’t use it. The owner turns this on in AI Engines, Web · Firecrawl.',
   ag_tool_read_file: 'Read task files',

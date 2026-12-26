@@ -342,8 +342,8 @@ func (n agentTaskNames) sees(root models.AgentTask) bool {
 
 // restrictedView is a tree for a colleague who may not see its data: the
 // task as it was given, and how it goes. What someone asks their own
-// assistant is theirs too: of that, only the name they gave the task is left,
-// none when the name is the request's own first line.
+// assistant is theirs too: of that, only the task's name is left, none when it
+// is the request's own first line.
 func (n agentTaskNames) restrictedView(root models.AgentTask) agentTaskView {
 	v := n.view(root)
 	v.Result, v.Error, v.Question, v.Restricted = "", "", nil, true
@@ -467,7 +467,7 @@ func (e errBudgetRange) Unwrap() error { return agenttask.ErrInvalid }
 
 // errAgentTaskRestricted: the tree holds data the viewer may not see
 // (agentTaskNames.sees).
-var errAgentTaskRestricted = errors.New("Việc này là của trợ lý riêng, chỉ người giao và chủ tài khoản xem được, hoặc có dữ liệu đơn hàng, khách hàng, công nợ mà tài khoản của bạn chưa được xem.")
+var errAgentTaskRestricted = errors.New("Việc này có dữ liệu đơn hàng, khách hàng, công nợ mà tài khoản của bạn chưa được xem, hoặc là việc của trợ lý riêng của người khác.")
 
 func agentTaskError(c *gin.Context, err error) {
 	var file *agenttask.GivenFileError
@@ -1118,10 +1118,16 @@ func stopAgentTask(ctx context.Context, person workspacePerson, id string) error
 	return nil
 }
 
-// remove deletes an ended tree (by its root).
+// remove deletes an ended tree (by its root). Whoever manages agents may stop
+// someone's work with their own assistant, but it is not theirs to delete.
 func (a AgentTasksAPI) remove(c *gin.Context) {
 	tenantID, userID := middleware.GetTenantID(c), middleware.GetUserID(c)
-	if _, ok := agentTaskLoad(c, AgentTaskStore(), agentTaskStop); !ok {
+	t, ok := agentTaskLoad(c, AgentTaskStore(), agentTaskStop)
+	if !ok {
+		return
+	}
+	if t.OwnerUserID != "" && !agentTaskDecides(t, userID, middleware.GetTenantRole(c)) {
+		agentTaskError(c, errPermissionDenied)
 		return
 	}
 	if err := AgentTaskStore().DeleteTree(c.Request.Context(), tenantID, c.Param("taskId")); err != nil {

@@ -456,7 +456,8 @@ func TestPersonalAssistantRunsOnSessionsPageMySQL(t *testing.T) {
 			t.Errorf("%s opens it: %v", name, err)
 		}
 	}
-	for _, id := range []string{personal[0], bothGone} {
+	upper := "run:" + strings.ToUpper(strings.TrimPrefix(personal[0], "run:"))
+	for _, id := range []string{personal[0], bothGone, upper, personal[0] + " "} {
 		if _, _, err := hub.Get(t.Context(), admin, id); !errors.Is(err, agentsession.ErrNotFound) {
 			t.Errorf("an admin opens %s: %v", id, err)
 		}
@@ -465,11 +466,26 @@ func TestPersonalAssistantRunsOnSessionsPageMySQL(t *testing.T) {
 		t.Errorf("an admin opens a run of the company's: %v", err)
 	}
 
+	// The chat that gave an assistant work stays, without the words it used.
+	steps := []models.AgentSessionEvent{}
+	for _, tool := range []string{agents.ToolMyAssistantWork, "lookup_order"} {
+		steps = append(steps, models.AgentSessionEvent{TenantID: f.tenant, SessionID: strings.TrimPrefix(chat, "run:"), At: start, Kind: agentsession.KindTool, Tool: tool, Input: `{"goal":"Lương của Lan"}`})
+	}
+	if err := db.DB.Create(&steps).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Where("tenant_id = ?", f.tenant).Delete(&models.AgentSessionEvent{}) })
+	for role, v := range map[string]agentsession.Viewer{"admin": admin, "owner": owner} {
+		if _, events, err := hub.Get(t.Context(), v, chat); err != nil || len(events) != 2 || (events[0].Input == nil) != (role == "admin") || events[1].Input == nil {
+			t.Errorf("the %s reads the chat's steps: %+v, %v", role, events, err)
+		}
+	}
+
 	now := agentsession.Cursor{At: time.Now()}
 	if bulk, err := hub.DeleteMatching(t.Context(), admin, agentsession.Query{Before: &now}, 100, true); err != nil || bulk.Count != 3 {
 		t.Errorf("an admin would delete %+v, %v", bulk, err)
 	}
-	if deleted, err := hub.Delete(t.Context(), admin, []string{personal[0], chat}); err != nil || !slices.Equal(deleted, []string{chat}) {
+	if deleted, err := hub.Delete(t.Context(), admin, []string{personal[0], upper, chat}); err != nil || !slices.Equal(deleted, []string{chat}) {
 		t.Errorf("an admin deletes %v, %v", deleted, err)
 	}
 	if deleted, err := hub.Delete(t.Context(), owner, []string{personal[0]}); err != nil || len(deleted) != 1 {

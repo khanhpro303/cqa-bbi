@@ -26,7 +26,7 @@
                   :loading="acting === 'cancel'" data-testid="task-cancel" @click="ask('cancel')">{{ $t('at_cancel') }}</v-btn>
                 <v-btn v-if="takers?.includes(root.agent.id) && !root.restricted && !isOpen(root.status)" size="small" variant="tonal" prepend-icon="mdi-replay" class="text-none"
                   data-testid="task-again" @click="unsent ? ask('again') : again()">{{ $t('at_again') }}</v-btn>
-                <v-btn v-if="canEdit && !isOpen(root.status) && !openInTree" size="small" variant="text" color="error" prepend-icon="mdi-delete-outline" class="text-none"
+                <v-btn v-if="canEdit && root.goal && !isOpen(root.status) && !openInTree" size="small" variant="text" color="error" prepend-icon="mdi-delete-outline" class="text-none"
                   :loading="acting === 'delete'" data-testid="task-delete" @click="ask('delete')">{{ $t('at_delete') }}</v-btn>
               </div>
             </div>

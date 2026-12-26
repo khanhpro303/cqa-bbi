@@ -306,6 +306,13 @@ func TestPersonalTasksAccessMySQL(t *testing.T) {
 	if code, body := f.as("user-2", "member", managerGrant, http.MethodPost, "/agent-tasks/"+id+"/cancel", nil); code != http.StatusOK {
 		t.Errorf("a manager stops it = %d %s", code, body)
 	}
+	if code, body := f.as("user-2", "admin", managerGrant, http.MethodDelete, "/agent-tasks/"+id, nil); code != http.StatusForbidden {
+		t.Errorf("a manager deletes it = %d %s", code, body)
+	}
+	f.staff(t, "user-1", http.MethodDelete, "/agent-tasks/"+id, nil, http.StatusOK)
+	if code, body := f.as("user-9", "owner", "", http.MethodDelete, "/agent-tasks/"+named.ID, nil); code != http.StatusOK {
+		t.Errorf("the workspace owner deletes one = %d %s", code, body)
+	}
 }
 
 // The person an agent works for watches its runs, live and past; nobody

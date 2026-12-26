@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agentsession"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
@@ -61,7 +62,17 @@ func (r recordedRuns) Get(ctx context.Context, v agentsession.Viewer, id string)
 	if others[id] {
 		return nil, nil, agentsession.ErrNotFound
 	}
-	return r.Recorded.Get(ctx, v, id)
+	session, events, err := r.Recorded.Get(ctx, v, id)
+	if !v.Allowed(readsEveryAssistant, "r") {
+		// A chat with the company's bot, which passed work on to someone's
+		// assistants: the page tells that it did, not in which words.
+		for i := range events {
+			if agents.IsAssistantTool(events[i].Tool) {
+				events[i].Input = nil
+			}
+		}
+	}
+	return session, events, err
 }
 
 func (r recordedRuns) Delete(ctx context.Context, v agentsession.Viewer, ids []string) ([]string, error) {
@@ -74,17 +85,25 @@ func (r recordedRuns) Delete(ctx context.Context, v agentsession.Viewer, ids []s
 
 // ofOthers are the runs among ids that worked for someone else as their
 // personal assistant. Personal assistants run on tasks only. A run counts as
-// one unless its agent or its task, whichever is left, is the company's.
+// one unless its agent or its task, whichever is left, is the company's. So
+// does an id not written as the recorder writes it: MySQL, which ignores case
+// and accents, would still find its run.
 func (r recordedRuns) ofOthers(ctx context.Context, v agentsession.Viewer, ids []string) (map[string]bool, error) {
 	if r.DB == nil || len(ids) == 0 || v.Allowed(readsEveryAssistant, "r") {
 		return nil, nil
+	}
+	others := map[string]bool{}
+	for _, id := range ids {
+		if strings.Trim(id, "0123456789abcdef") != "" {
+			others[id] = true
+		}
 	}
 	db := r.DB.WithContext(ctx)
 	var runs []models.AgentSession
 	if err := db.Select("id", "agent_id", "turn_id").
 		Where("tenant_id = ? AND id IN ? AND source = ? AND requester_id <> ?", v.TenantID, ids, agentsession.SourceTask, v.UserID).
 		Find(&runs).Error; err != nil || len(runs) == 0 {
-		return nil, err
+		return others, err
 	}
 	agentIDs, taskIDs := make([]string, len(runs)), make([]string, len(runs))
 	for i, run := range runs {
@@ -104,7 +123,6 @@ func (r recordedRuns) ofOthers(ctx context.Context, v agentsession.Viewer, ids [
 			company[id] = true
 		}
 	}
-	others := map[string]bool{}
 	for i, run := range runs {
 		others[run.ID] = !company[agentIDs[i]] && !company[taskIDs[i]]
 	}

@@ -750,6 +750,11 @@ describe("work of someone's personal assistant", () => {
     expect(wrapper.find('[data-testid="task-restricted"]').text()).toBe('at_restricted_personal')
     expect(wrapper.find('.atd-request').exists()).toBe(false)
     expect(wrapper.find('[data-testid="task-cancel"]').exists()).toBe(true)
+    // Once it ended there is nothing left to do: deleting is its owner's.
+    routes({ '/tenants/tenant-1/agent-tasks/root': { root_id: 'root', tasks: [{ ...hidden, status: 'succeeded' }], events: [], files: [] } })
+    await (wrapper.vm as any).load()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="task-delete"]').exists()).toBe(false)
   })
 
   it('has a name in the list when only its owner may read it', async () => {
