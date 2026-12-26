@@ -288,6 +288,11 @@ export default {
   "sq_seconds": "{count} sec",
   "sq_minutes": "{count} min",
   "sq_hours": "{count} hr",
+  "sq_nav": "Go to section",
+  "sq_nav_overview": "Overview",
+  "sq_nav_charts": "Charts",
+  "sq_nav_labels": "Labels",
+  "sq_nav_labels_alert": "has a warning to look at",
   "sq_classification_btn": "Classification",
   "sq_classification_badge_aria": "Active source: {source}"
 }

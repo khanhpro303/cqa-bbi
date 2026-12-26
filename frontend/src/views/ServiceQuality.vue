@@ -1,5 +1,5 @@
 <template>
-  <div class="service-quality-page">
+  <div class="service-quality-page sq-soft">
     <ModuleHero scene="service-quality" :title="t('sq_title')" :description="t('sq_subtitle')">
       <template #actions>
         <v-btn
@@ -48,497 +48,496 @@
       </template>
     </ModuleHero>
 
-    <v-card class="dashboard-filter-card mb-4" variant="outlined">
-      <v-card-text>
-        <div class="d-flex flex-wrap align-end ga-3 sq-filter-row">
-          <ChannelSelect
-            v-model="channelId"
-            :items="channelOptions"
-            item-title="title"
-            item-value="value"
-            :label="t('sq_page')"
-            density="compact"
-            variant="outlined"
-            hide-details
-            class="sq-channel-select"
-          />
-          <v-text-field v-model="dateFrom" :label="t('sq_date_from')" type="date" density="compact" variant="outlined" hide-details class="sq-date-input" :disabled="allTime" />
-          <v-text-field v-model="dateTo" :label="t('sq_date_to')" type="date" density="compact" variant="outlined" hide-details class="sq-date-input" :disabled="allTime" />
-          <v-switch v-model="allTime" :label="t('sq_all_time')" color="primary" density="compact" hide-details class="sq-all-time-switch" />
-          <v-btn variant="tonal" color="primary" prepend-icon="mdi-filter" class="sq-apply-btn" :disabled="!dateRangeValid" @click="loadReport(true)">
-            {{ t('sq_apply') }}
-          </v-btn>
-          <span v-if="!dateRangeValid" class="text-caption text-error">{{ t('sq_invalid_range') }}</span>
-          <v-spacer />
-          <div class="dashboard-filter-meta">
-            <span v-if="report" class="text-caption text-medium-emphasis">
-              {{ t(autoRefreshEnabled ? 'sq_updated' : 'sq_updated_manual', { date: formatDateTime(report.generated_at), timezone: report.policy.timezone }) }}
-            </span>
-            <div class="dashboard-notice-actions">
-              <v-menu location="bottom end" :offset="8" :close-on-content-click="false">
-                <template #activator="{ props }">
-                  <v-btn v-bind="props" class="dashboard-notice-trigger" icon="mdi-information-outline" color="info" variant="text" size="small" :aria-label="t('sq_data_scope')" />
-                </template>
-                <v-card class="dashboard-notice" elevation="8">
-                  <v-alert
-                    id="dashboard-scope-notice"
-                    type="info"
-                    variant="tonal"
-                    density="compact"
-                  >
-                    <div class="font-weight-medium">{{ t('sq_data_scope') }}</div>
-                    <div class="text-body-2 mt-1">{{ t('sq_scope_description') }}</div>
-                  </v-alert>
-                </v-card>
-              </v-menu>
-              <v-menu v-if="report && (report.summary.waiting || report.summary.overdue)" location="bottom end" :offset="8">
-                <template #activator="{ props }">
-                  <v-btn v-bind="props" class="dashboard-notice-trigger" icon variant="text" size="small" :aria-label="t('sq_queue_current')">
-                    <v-badge dot :color="report.summary.overdue ? 'error' : 'warning'">
-                      <v-icon
-                        :color="report.summary.overdue ? 'error' : 'warning'"
-                        icon="mdi-message-alert-outline"
-                        size="22"
-                      />
-                    </v-badge>
-                  </v-btn>
-                </template>
-                <v-card class="dashboard-notice" elevation="8">
-                  <v-alert
-                    id="dashboard-queue-notice"
-                    :type="report.summary.overdue ? 'error' : 'warning'"
-                    variant="tonal"
-                    density="compact"
-                  >
-                    <div class="d-flex align-center justify-space-between flex-wrap ga-2">
-                      <div>
-                        <strong>{{ t('sq_overdue_count', { count: report.summary.overdue }) }}</strong>
-                        <span class="mx-1">·</span>
-                        {{ t('sq_waiting_count', { count: report.summary.waiting }) }}
-                        <div class="text-caption mt-1">{{ t('sq_queue_current') }}</div>
-                      </div>
-                      <v-btn size="small" variant="outlined" aria-controls="conversation-queue" @click="viewQueue">
-                        {{ t('sq_view_queue') }}
-                      </v-btn>
+    <!-- What is measured (filters), then the numbers: the filters rule everything down to the conversations. -->
+    <v-card id="quality-overview" class="cqa-floating sq-card sq-part" role="region" :aria-label="t('sq_nav_overview')" tabindex="-1">
+      <v-progress-linear v-if="loading && report" class="sq-busy" indeterminate color="primary" height="2" />
+      <div class="sq-filters">
+        <ChannelSelect
+          v-model="channelId"
+          :items="channelOptions"
+          item-title="title"
+          item-value="value"
+          :label="t('sq_page')"
+          density="compact"
+          variant="outlined"
+          hide-details
+          class="sq-channel-select"
+        />
+        <v-text-field v-model="dateFrom" :label="t('sq_date_from')" type="date" density="compact" variant="outlined" hide-details class="sq-date-input" :disabled="allTime" />
+        <v-text-field v-model="dateTo" :label="t('sq_date_to')" type="date" density="compact" variant="outlined" hide-details class="sq-date-input" :disabled="allTime" />
+        <v-switch v-model="allTime" :label="t('sq_all_time')" color="primary" density="compact" hide-details class="sq-all-time-switch" />
+        <v-btn variant="tonal" color="primary" prepend-icon="mdi-filter" class="sq-apply-btn" :disabled="!dateRangeValid" @click="loadReport(true)">
+          {{ t('sq_apply') }}
+        </v-btn>
+        <span v-if="!dateRangeValid" class="text-caption text-error">{{ t('sq_invalid_range') }}</span>
+        <div class="sq-filters__meta">
+          <span v-if="loading && loadedBatchCount" class="cqa-state is-info" role="status">{{ t('sq_loading_batches', { count: loadedBatchCount }) }}</span>
+          <span v-if="report">
+            {{ t(autoRefreshEnabled ? 'sq_updated' : 'sq_updated_manual', { date: formatDateTime(report.generated_at), timezone: report.policy.timezone }) }}
+          </span>
+          <div class="sq-notices">
+            <v-menu location="bottom end" :offset="8" :close-on-content-click="false">
+              <template #activator="{ props }">
+                <v-btn v-bind="props" icon="mdi-information-outline" color="info" variant="text" size="small" :aria-label="t('sq_data_scope')" />
+              </template>
+              <v-card class="sq-notice sq-soft" elevation="8">
+                <v-alert
+                  id="dashboard-scope-notice"
+                  type="info"
+                  variant="tonal"
+                  density="compact"
+                >
+                  <div class="font-weight-medium">{{ t('sq_data_scope') }}</div>
+                  <div class="text-body-2 mt-1">{{ t('sq_scope_description') }}</div>
+                </v-alert>
+              </v-card>
+            </v-menu>
+            <v-menu v-if="report && (report.summary.waiting || report.summary.overdue)" location="bottom end" :offset="8">
+              <template #activator="{ props }">
+                <v-btn v-bind="props" icon variant="text" size="small" :aria-label="t('sq_queue_current')">
+                  <v-badge dot :color="report.summary.overdue ? 'error' : 'warning'">
+                    <v-icon
+                      :color="report.summary.overdue ? 'error' : 'warning'"
+                      icon="mdi-message-alert-outline"
+                      size="22"
+                    />
+                  </v-badge>
+                </v-btn>
+              </template>
+              <v-card class="sq-notice sq-soft" elevation="8">
+                <v-alert
+                  id="dashboard-queue-notice"
+                  :type="report.summary.overdue ? 'error' : 'warning'"
+                  variant="tonal"
+                  density="compact"
+                >
+                  <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+                    <div>
+                      <strong>{{ t('sq_overdue_count', { count: report.summary.overdue }) }}</strong>
+                      <span class="mx-1">·</span>
+                      {{ t('sq_waiting_count', { count: report.summary.waiting }) }}
+                      <div class="text-caption mt-1">{{ t('sq_queue_current') }}</div>
                     </div>
-                  </v-alert>
-                </v-card>
-              </v-menu>
-            </div>
+                    <v-btn size="small" variant="outlined" aria-controls="conversation-queue" @click="viewQueue">
+                      {{ t('sq_view_queue') }}
+                    </v-btn>
+                  </div>
+                </v-alert>
+              </v-card>
+            </v-menu>
           </div>
         </div>
-      </v-card-text>
+      </div>
+      <QualityFigures v-if="report" class="sq-figures" :items="figures" lead />
+      <QualityFigures v-else-if="loading" class="sq-figures" :skeleton="8" lead />
+      <p v-if="report?.invalid_timestamps" class="sq-overview__note cqa-state is-warning" role="status">
+        <v-icon size="18" aria-hidden="true">mdi-alert-outline</v-icon>
+        <span>{{ t('sq_invalid_timestamps', { count: report.invalid_timestamps }) }}</span>
+      </p>
     </v-card>
 
-    <MetaLabelsPanel
-      v-model:drawer-open="classifyDrawerOpen"
-      :return-focus-el="classifyTriggerEl"
-      class="mb-6"
-      @source-change="labelSource = $event"
-    />
-
-    <v-progress-linear v-if="loading && report" indeterminate color="primary" class="mb-3" />
-    <v-alert v-if="loading && loadedBatchCount" type="info" variant="tonal" density="compact" class="mb-3">
-      {{ t('sq_loading_batches', { count: loadedBatchCount }) }}
-    </v-alert>
-
-    <v-alert v-if="errorMessage" type="error" variant="tonal" class="mb-4" closable @click:close="errorMessage = ''">
+    <v-alert v-if="errorMessage" type="error" variant="tonal" closable @click:close="errorMessage = ''">
       <div>{{ errorMessage }}</div>
       <v-btn class="mt-2" size="small" variant="outlined" @click="loadReport(true, reportScope)">{{ t('sq_retry') }}</v-btn>
     </v-alert>
 
     <template v-if="loading && !report">
-      <v-row class="mb-2">
-        <v-col v-for="n in 8" :key="n" cols="12" sm="6" lg="3"><v-skeleton-loader type="article" /></v-col>
-      </v-row>
-      <v-skeleton-loader type="table" />
+      <div class="sq-pair" aria-hidden="true">
+        <v-card v-for="n in 2" :key="n" class="cqa-floating sq-card sq-wait"><v-skeleton-loader type="heading, list-item-avatar-two-line@3" /></v-card>
+      </div>
+      <v-card class="cqa-floating sq-card sq-wait"><v-skeleton-loader type="table" /></v-card>
     </template>
 
     <template v-else-if="report">
-      <v-alert v-if="report.invalid_timestamps" type="warning" variant="tonal" density="compact" class="mb-4">
-        {{ t('sq_invalid_timestamps', { count: report.invalid_timestamps }) }}
-      </v-alert>
+      <QualityNav :sections="sections" />
 
-      <v-row class="mb-2">
-        <v-col v-for="kpi in kpis" :key="kpi.label" cols="6" sm="6" lg="3">
-          <v-card variant="outlined" class="h-100 kpi-card">
-            <v-card-text class="d-flex align-center ga-3">
-              <v-avatar :color="kpi.color" variant="tonal" size="44"><v-icon :icon="kpi.icon" /></v-avatar>
-              <div>
-                <div class="text-caption text-medium-emphasis">{{ kpi.label }}</div>
-                <div class="text-h6 font-weight-bold">{{ kpi.value }}</div>
-                <div v-if="kpi.hint" class="text-caption text-medium-emphasis">{{ kpi.hint }}</div>
+      <section id="quality-charts" class="sq-part sq-pair sq-rise" tabindex="-1" :aria-label="t('sq_nav_charts')">
+        <v-card class="cqa-floating sq-card sq-card--even sq-sources">
+          <div class="sq-head">
+            <div class="sq-head__name">
+              <span class="sq-icon" aria-hidden="true"><v-icon size="20">mdi-cloud-sync</v-icon></span>
+              <div class="sq-head__words">
+                <h2>{{ t('sq_data_source') }}</h2>
+                <p>{{ t('sq_scanned', { count: report.conversations_scanned }) }}</p>
               </div>
-            </v-card-text>
-          </v-card>
-        </v-col>
-      </v-row>
-
-      <v-row class="mb-4 source-chart-row">
-        <v-col cols="12" md="6">
-          <v-card variant="outlined" class="messenger-source-card">
-            <v-card-title class="text-subtitle-1 font-weight-bold d-flex align-center flex-wrap ga-2">
-              <v-icon start color="primary">mdi-cloud-sync</v-icon>
-              {{ t('sq_data_source') }}
-              <v-spacer />
-              <span class="panel-description text-medium-emphasis">{{ t('sq_scanned', { count: report.conversations_scanned }) }}</span>
-            </v-card-title>
-            <v-divider />
-            <v-card-text v-if="report.pages.length" class="messenger-source-list">
-              <div v-for="page in report.pages" :key="page.id" class="messenger-source-page">
-                <v-icon :color="syncColor(page)" :icon="page.is_active ? 'mdi-facebook' : 'mdi-link-off'" />
-                <div class="source-page-info">
-                  <div class="font-weight-medium">{{ page.name }}</div>
-                  <div class="text-caption text-medium-emphasis">{{ page.last_sync_at ? formatDateTime(page.last_sync_at) : t('sq_not_synced') }}</div>
-                </div>
-                <v-chip :color="syncColor(page)" variant="tonal" size="small">{{ syncLabel(page.last_sync_status) }}</v-chip>
-              </div>
-            </v-card-text>
-            <v-card-text v-else class="text-center py-8">
-              <v-icon size="42" color="grey">mdi-facebook</v-icon>
-              <div class="text-subtitle-1 mt-2">{{ t('sq_no_pages') }}</div>
-              <v-btn v-if="authStore.canView('channels')" class="mt-3" color="primary" variant="tonal" :to="`/${tenantId}/channels`">{{ t('sq_connect_page') }}</v-btn>
-            </v-card-text>
-          </v-card>
-        </v-col>
-        <v-col cols="12" md="6">
-          <ServiceQualityCharts :rows="report.rows" :from="report.from" :to="report.to" :tenant-id="tenantId" :report-version="report.generated_at" :product-grouping-enabled="report.product_grouping_enabled" :product-grouping-version="report.product_grouping_version" :scope="reportScope" :lead-quality="insightAggregates.leadQuality" :allow-report-refresh="autoRefreshEnabled && !scopeChanged && !loading" @refresh-report="refreshReportForChart" />
-        </v-col>
-      </v-row>
-
-      <v-card variant="outlined" class="mb-4">
-        <v-card-title class="d-flex align-center flex-wrap ga-2">
-          <div>
-            <div class="text-subtitle-1 font-weight-bold"><v-icon start color="primary">mdi-chart-box-outline</v-icon>{{ t('sq_content') }}</div>
-            <div class="panel-description text-medium-emphasis mt-1">
-              {{ t('sq_aggregate_scope', { eligible: insightAggregates.eligibleConversations, stale: insightAggregates.excludedStale, outside: insightAggregates.excludedOutsideWindow }) }}
             </div>
           </div>
-          <v-spacer />
-          <v-btn v-if="authStore.canEdit('jobs')" size="small" variant="text" color="primary" :to="`/${tenantId}/jobs/create?template=messenger-insights`">
-            {{ t('sq_configure_ai') }}
-          </v-btn>
-        </v-card-title>
-        <v-divider />
-        <v-card-text>
+          <ul v-if="report.pages.length" class="sq-sources__list" role="list">
+            <li v-for="page in report.pages" :key="page.id" class="sq-source" :style="{ '--tone': toneOf(syncColor(page)) }">
+              <span class="sq-source__icon" aria-hidden="true"><v-icon size="20" :icon="page.is_active ? 'mdi-facebook' : 'mdi-link-off'" /></span>
+              <div class="sq-source__words">
+                <strong>{{ page.name }}</strong>
+                <span>{{ page.last_sync_at ? formatDateTime(page.last_sync_at) : t('sq_not_synced') }}</span>
+              </div>
+              <TonePill :color="syncColor(page)" :live="page.last_sync_status === 'syncing'">{{ syncLabel(page.last_sync_status) }}</TonePill>
+            </li>
+          </ul>
+          <div v-else class="cqa-empty">
+            <v-icon size="42" aria-hidden="true">mdi-facebook</v-icon>
+            <span>{{ t('sq_no_pages') }}</span>
+            <v-btn v-if="authStore.canView('channels')" color="primary" variant="tonal" :to="`/${tenantId}/channels`">{{ t('sq_connect_page') }}</v-btn>
+          </div>
+        </v-card>
+        <ServiceQualityCharts :rows="report.rows" :from="report.from" :to="report.to" :tenant-id="tenantId" :report-version="report.generated_at" :product-grouping-enabled="report.product_grouping_enabled" :product-grouping-version="report.product_grouping_version" :scope="reportScope" :lead-quality="insightAggregates.leadQuality" :allow-report-refresh="autoRefreshEnabled && !scopeChanged && !loading" @refresh-report="refreshReportForChart" />
+      </section>
+
+      <section id="quality-content" class="sq-part sq-rise" style="--rise: 1" tabindex="-1" aria-labelledby="quality-content-title">
+        <v-card class="cqa-floating sq-card sq-card--even">
+          <div class="sq-head">
+            <div class="sq-head__name">
+              <span class="sq-icon" aria-hidden="true"><v-icon size="20">mdi-chart-box-outline</v-icon></span>
+              <div class="sq-head__words">
+                <h2 id="quality-content-title">{{ t('sq_content') }}</h2>
+                <p>{{ t('sq_aggregate_scope', { eligible: insightAggregates.eligibleConversations, stale: insightAggregates.excludedStale, outside: insightAggregates.excludedOutsideWindow }) }}</p>
+              </div>
+            </div>
+            <div v-if="authStore.canEdit('jobs')" class="sq-head__tools">
+              <v-btn size="small" variant="text" color="primary" :to="`/${tenantId}/jobs/create?template=messenger-insights`">
+                {{ t('sq_configure_ai') }}
+              </v-btn>
+            </div>
+          </div>
           <InsightWordcloudPanel :groups="insightGroups" :conversations="report.rows" :tenant-id="tenantId" :can-view-messages="canViewMessages" />
-        </v-card-text>
-      </v-card>
+        </v-card>
+      </section>
 
       <section
         id="conversation-queue"
         ref="conversationQueue"
-        class="conversation-queue"
+        class="conversation-queue sq-part sq-rise"
+        style="--rise: 2"
         data-guide="quality-queue"
         tabindex="-1"
         aria-labelledby="conversation-queue-title"
       >
-      <v-card variant="outlined">
-        <v-card-title class="d-flex align-center flex-wrap ga-3">
-          <div>
-            <h2 id="conversation-queue-title" class="queue-title text-subtitle-1 font-weight-bold"><v-icon start color="primary">mdi-message-alert-outline</v-icon>{{ queueTitle }}</h2>
-            <div class="panel-description text-medium-emphasis mt-1" role="status">
-              {{ t('sq_matching', { count: filteredRows.length }) }}<span v-if="statusFilter === 'overdue' || statusFilter === 'waiting'">{{ t('sq_queue_date_note') }}</span>
-            </div>
-          </div>
-          <v-spacer />
-          <v-select
-            v-model="statusFilter"
-            :items="statusOptions"
-            item-title="title"
-            item-value="value"
-            :label="t('sq_status')"
-            density="compact"
-            variant="outlined"
-            hide-details
-            style="max-width: 190px"
-          />
-          <v-btn
-            v-if="authStore.canEdit('jobs') && staleInsightCount"
-            size="small"
-            color="warning"
-            variant="tonal"
-            icon="mdi-creation"
-            :aria-label="t('sq_reanalyse_now', { count: staleInsightCount })"
-            :title="t('sq_reanalyse_now', { count: staleInsightCount })"
-            :loading="reanalysingStale"
-            :disabled="loading"
-            @click="reanalyseStaleInsights"
-          />
-          <v-text-field
-            v-model="search"
-            :label="t('sq_search_customer')"
-            prepend-inner-icon="mdi-magnify"
-            density="compact"
-            variant="outlined"
-            hide-details
-            clearable
-            style="max-width: 260px"
-          />
-        </v-card-title>
-        <v-divider />
-        <v-data-table
-          class="conversation-table"
-          v-model:page="conversationPage"
-          :headers="headers"
-          :items="filteredRows"
-          item-value="conversation_id"
-          :items-per-page="20"
-          :items-per-page-options="[20, 50, 100]"
-          :no-data-text="t('sq_no_conversations')"
-          hover
-        >
-          <template #item.customer_name="{ item }">
-            <div class="py-2 conversation-customer-cell">
-              <div class="font-weight-medium conversation-customer-text">{{ item.customer_name || t('sq_customer_fallback') }}</div>
-              <div class="text-caption text-medium-emphasis conversation-customer-text">
-                <ChannelLabel :channel-id="item.channel_id" channel-type="facebook" :name="item.channel_name" size="16" />
+        <v-card class="cqa-floating sq-card">
+          <div class="sq-head">
+            <div class="sq-head__name">
+              <span class="sq-icon" aria-hidden="true"><v-icon size="20">mdi-message-alert-outline</v-icon></span>
+              <div class="sq-head__words">
+                <h2 id="conversation-queue-title" class="queue-title text-subtitle-1">{{ queueTitle }}</h2>
+                <p role="status">
+                  {{ t('sq_matching', { count: filteredRows.length }) }}<span v-if="statusFilter === 'overdue' || statusFilter === 'waiting'">{{ t('sq_queue_date_note') }}</span>
+                </p>
               </div>
             </div>
-          </template>
-          <template #item.status="{ item }">
-            <v-chip :color="statusColor(item.status)" variant="tonal" size="small" class="flex-shrink-0">{{ statusLabel(item.status) }}</v-chip>
-          </template>
-          <template #item.waiting="{ item }">
-            <span v-if="item.waiting" class="text-no-wrap" :class="item.status === 'overdue' ? 'text-error font-weight-bold' : ''">{{ formatDuration(item.waiting.seconds) }}</span>
-            <span v-else>—</span>
-          </template>
-          <template #item.last_message_at="{ item }">
-            <span class="text-no-wrap">{{ item.last_message_at ? formatDateTime(item.last_message_at) : '—' }}</span>
-          </template>
-          <template #item.insight="{ item }">
-            <div class="d-flex align-center ga-1 conversation-insight-cell">
-              <v-chip v-if="item.insight" :color="item.insight_stale ? 'warning' : 'success'" size="x-small" variant="tonal" class="flex-shrink-0">
-                {{ item.insight_stale ? t('sq_reanalyse') : t('sq_analysed') }}
-              </v-chip>
-              <span v-else class="text-medium-emphasis text-no-wrap">{{ t('sq_none') }}</span>
-              <v-chip
-                v-if="item.insight?.lead_quality?.level === 'converted'"
-                color="primary"
-                size="x-small"
-                variant="flat"
-                class="flex-shrink-0"
-              >
-                {{ t('sq_lead_converted') }}
-              </v-chip>
-              <v-chip
-                v-else-if="item.insight?.order_outcomes?.some(order => order.status === 'confirmed')"
-                color="teal"
-                size="x-small"
-                variant="tonal"
-                prepend-icon="mdi-cart-check"
-                class="flex-shrink-0"
-              >
-                {{ t('sq_order_confirmed') }}
-              </v-chip>
-            </div>
-          </template>
-          <template #item.quality_analysis="{ item }">
-            <div class="quality-analysis-status-cell">
-              <v-chip v-if="item.quality_analysis_stale" color="warning" size="x-small" variant="tonal" class="flex-shrink-0">
-                {{ t('sq_quality_reanalyse') }}
-              </v-chip>
-              <v-chip
-                v-else-if="item.quality_analysis"
-                :color="qualityVerdictColor(item.quality_analysis.verdict)"
-                size="x-small"
-                variant="tonal"
-                class="flex-shrink-0"
-              >
-                {{ t('sq_quality_analysed') }}<template v-if="item.quality_analysis.score != null"> · {{ item.quality_analysis.score }}/100</template>
-              </v-chip>
-              <span v-else class="text-medium-emphasis">{{ t('sq_quality_not_analysed') }}</span>
-            </div>
-          </template>
-          <template #item.actions="{ item }">
-            <div class="d-flex flex-nowrap ga-1 justify-end conversation-actions-cell">
-              <v-btn icon="mdi-eye-outline" variant="text" size="small" :title="t('sq_view_detail')" @click="openDetail(item)" />
-              <v-btn
-                v-if="canViewMessages"
-                icon="mdi-open-in-new"
-                variant="text"
-                size="small"
-                color="primary"
-                :title="t('sq_open_messages')"
-                :to="messageLink(item)"
+            <div class="sq-head__tools">
+              <v-select
+                v-model="statusFilter"
+                :items="statusOptions"
+                item-title="title"
+                item-value="value"
+                :label="t('sq_status')"
+                density="compact"
+                variant="outlined"
+                hide-details
               />
               <v-btn
-                v-if="item.waiting && canResolve"
-                icon="mdi-check-circle-outline"
-                variant="text"
+                v-if="authStore.canEdit('jobs') && staleInsightCount"
                 size="small"
-                color="success"
-                :title="t('sq_mark_resolved')"
-                @click="openResolve(item)"
+                color="warning"
+                variant="tonal"
+                icon="mdi-creation"
+                :aria-label="t('sq_reanalyse_now', { count: staleInsightCount })"
+                :title="t('sq_reanalyse_now', { count: staleInsightCount })"
+                :loading="reanalysingStale"
+                :disabled="loading"
+                @click="reanalyseStaleInsights"
+              />
+              <v-text-field
+                v-model="search"
+                :label="t('sq_search_customer')"
+                prepend-inner-icon="mdi-magnify"
+                density="compact"
+                variant="outlined"
+                hide-details
+                clearable
               />
             </div>
-          </template>
-        </v-data-table>
-      </v-card>
+          </div>
+          <v-data-table
+            class="conversation-table sq-table sq-table--pinned"
+            v-model:page="conversationPage"
+            :headers="headers"
+            :items="filteredRows"
+            item-value="conversation_id"
+            :items-per-page="20"
+            :items-per-page-options="[20, 50, 100]"
+            :no-data-text="t('sq_no_conversations')"
+            hover
+          >
+            <template #no-data>
+              <div class="cqa-empty"><v-icon size="36" aria-hidden="true">mdi-message-text-outline</v-icon><span>{{ t('sq_no_conversations') }}</span></div>
+            </template>
+            <template #item.customer_name="{ item }">
+              <div class="py-2 conversation-customer-cell">
+                <div class="font-weight-medium conversation-customer-text" :title="item.customer_name || undefined">{{ item.customer_name || t('sq_customer_fallback') }}</div>
+                <div class="text-caption text-medium-emphasis conversation-customer-text">
+                  <ChannelLabel :channel-id="item.channel_id" channel-type="facebook" :name="item.channel_name" size="16" />
+                </div>
+              </div>
+            </template>
+            <template #item.status="{ item }">
+              <TonePill :color="statusColor(item.status)">{{ statusLabel(item.status) }}</TonePill>
+            </template>
+            <template #item.waiting="{ item }">
+              <span v-if="item.waiting" class="text-no-wrap" :class="item.status === 'overdue' ? 'cqa-state is-error font-weight-bold' : ''">{{ formatDuration(item.waiting.seconds) }}</span>
+              <span v-else>—</span>
+            </template>
+            <template #item.last_message_at="{ item }">
+              <span class="text-no-wrap">{{ item.last_message_at ? formatDateTime(item.last_message_at) : '—' }}</span>
+            </template>
+            <template #item.insight="{ item }">
+              <div class="d-flex align-center ga-1 conversation-insight-cell">
+                <TonePill v-if="item.insight" :color="item.insight_stale ? 'warning' : 'success'">
+                  {{ item.insight_stale ? t('sq_reanalyse') : t('sq_analysed') }}
+                </TonePill>
+                <span v-else class="text-medium-emphasis text-no-wrap">{{ t('sq_none') }}</span>
+                <TonePill v-if="item.insight?.lead_quality?.level === 'converted'" color="primary" solid>
+                  {{ t('sq_lead_converted') }}
+                </TonePill>
+                <TonePill
+                  v-else-if="item.insight?.order_outcomes?.some(order => order.status === 'confirmed')"
+                  color="teal"
+                  icon="mdi-cart-check"
+                >
+                  {{ t('sq_order_confirmed') }}
+                </TonePill>
+              </div>
+            </template>
+            <template #item.quality_analysis="{ item }">
+              <div class="quality-analysis-status-cell">
+                <TonePill v-if="item.quality_analysis_stale" color="warning">
+                  {{ t('sq_quality_reanalyse') }}
+                </TonePill>
+                <TonePill v-else-if="item.quality_analysis" :color="qualityVerdictColor(item.quality_analysis.verdict)">
+                  {{ t('sq_quality_analysed') }}<template v-if="item.quality_analysis.score != null"> · {{ item.quality_analysis.score }}/100</template>
+                </TonePill>
+                <span v-else class="text-medium-emphasis">{{ t('sq_quality_not_analysed') }}</span>
+              </div>
+            </template>
+            <template #item.actions="{ item }">
+              <div class="d-flex flex-nowrap ga-1 justify-end conversation-actions-cell">
+                <v-btn icon="mdi-eye-outline" variant="text" size="small" :title="t('sq_view_detail')" @click="openDetail(item)" />
+                <v-btn
+                  v-if="canViewMessages"
+                  icon="mdi-open-in-new"
+                  variant="text"
+                  size="small"
+                  color="primary"
+                  :title="t('sq_open_messages')"
+                  :to="messageLink(item)"
+                />
+                <v-btn
+                  v-if="item.waiting && canResolve"
+                  icon="mdi-check-circle-outline"
+                  variant="text"
+                  size="small"
+                  color="success"
+                  :title="t('sq_mark_resolved')"
+                  @click="openResolve(item)"
+                />
+              </div>
+            </template>
+          </v-data-table>
+        </v-card>
       </section>
     </template>
 
+    <!-- Labels put on by hand do not follow the filters above, so they come after everything that does. -->
+    <MetaLabelsPanel
+      id="quality-labels"
+      v-model:drawer-open="classifyDrawerOpen"
+      :return-focus-el="classifyTriggerEl"
+      class="sq-part"
+      tabindex="-1"
+      :aria-label="t('sq_nav_labels')"
+      @source-change="labelSource = $event"
+      @attention="labelsNeedLook = $event"
+    />
+
     <v-dialog v-model="detailDialog" max-width="760" scrollable>
-      <v-card v-if="selectedRow">
-        <v-card-title class="d-flex align-center justify-space-between ga-2" style="min-width: 0;">
-          <span class="text-subtitle-1 font-weight-bold text-truncate" style="min-width: 0;">
+      <v-card v-if="selectedRow" class="cqa-dialog sq-soft">
+        <v-card-title class="flex-nowrap">
+          <v-icon aria-hidden="true">mdi-message-text-outline</v-icon>
+          <span class="sq-detail__title">
             {{ t('sq_detail_title', { customer: selectedRow.customer_name || t('sq_customer_fallback') }) }}
           </span>
-          <v-btn icon="mdi-close" variant="text" size="small" class="flex-shrink-0" @click="detailDialog = false" />
+          <v-btn icon="mdi-close" variant="text" size="small" class="flex-shrink-0" :aria-label="t('pg_close')" @click="detailDialog = false" />
         </v-card-title>
-        <v-divider />
         <v-card-text>
-          <p class="text-caption text-medium-emphasis">{{ t('sq_history', { date: selectedRow.history_from ? formatDateTime(selectedRow.history_from) : t('sq_unknown') }) }}</p>
+          <p class="sq-detail__history">{{ t('sq_history', { date: selectedRow.history_from ? formatDateTime(selectedRow.history_from) : t('sq_unknown') }) }}</p>
           <v-alert v-if="selectedRow.insight_stale" type="warning" variant="tonal" density="compact" class="mb-4">
             {{ t('sq_stale_warning') }}
           </v-alert>
           <template v-if="selectedRow.insight">
-            <div class="text-subtitle-2 font-weight-bold mb-1">{{ t('sq_summary') }}</div>
-            <p class="text-body-2">{{ selectedRow.insight.summary || t('sq_no_summary') }}</p>
-            <div class="text-subtitle-2 font-weight-bold mb-2">{{ t('sq_intents') }}</div>
-            <div class="d-flex flex-wrap ga-2 mb-4">
-              <v-chip v-for="intent in selectedRowIntents" :key="intent.key" size="small" variant="tonal">{{ intent.label }}</v-chip>
-              <span v-if="!selectedRowIntents.length" class="text-body-2 text-medium-emphasis">{{ t('sq_unidentified') }}</span>
-            </div>
-            <div class="text-subtitle-2 font-weight-bold mb-2">{{ t('sq_products') }}</div>
-            <v-list v-if="selectedRow.insight.products?.length" density="compact" class="mb-3">
-              <v-list-item v-for="(product, index) in selectedRow.insight.products" :key="`${product.name}-${index}`" prepend-icon="mdi-package-variant">
-                <v-list-item-title>{{ product.name }} <v-chip v-if="product.sku" size="x-small" class="ml-1">SKU {{ product.sku }}</v-chip></v-list-item-title>
-                <v-list-item-subtitle>{{ product.evidence || t('sq_no_evidence') }}</v-list-item-subtitle>
-              </v-list-item>
-            </v-list>
-            <div v-else class="text-body-2 text-medium-emphasis mb-4">{{ t('sq_no_products') }}</div>
-            <div class="text-subtitle-2 font-weight-bold mb-2">{{ t('sq_feedback') }}</div>
-            <v-list v-if="selectedRow.insight.feedback?.length" density="compact" class="mb-3">
-              <v-list-item v-for="(feedback, index) in selectedRow.insight.feedback" :key="`${feedback.category}-${index}`" prepend-icon="mdi-comment-quote-outline">
-                <v-list-item-title>{{ feedback.category }} · {{ sentimentLabel(feedback.sentiment) }}</v-list-item-title>
-                <v-list-item-subtitle>{{ feedback.evidence || t('sq_no_evidence') }}</v-list-item-subtitle>
-              </v-list-item>
-            </v-list>
-            <div v-else class="text-body-2 text-medium-emphasis mb-4">{{ t('sq_no_feedback') }}</div>
-            <div class="text-subtitle-2 font-weight-bold mb-2">{{ t('sq_orders') }}</div>
-            <div v-if="!selectedRow.insight.order_outcomes?.length" class="text-body-2 text-medium-emphasis mb-4">{{ t('sq_no_orders') }}</div>
-            <v-card v-for="(order, index) in selectedRow.insight.order_outcomes || []" :key="order.order_id || index" variant="outlined" class="pa-3 mb-3">
-              <div class="d-flex align-center flex-wrap ga-2 mb-2">
-                <v-chip size="small" variant="tonal">{{ t(`sq_order_${order.status}`) }}</v-chip>
-                <v-chip v-if="isGeneratedOrderRef(order.order_ref)" size="x-small" variant="tonal" color="grey">{{ t('sq_order_auto') }}</v-chip>
-                <span v-else-if="order.order_ref" class="text-body-2">{{ t('sq_order_ref') }}: {{ order.order_ref }}</span>
-                <span v-if="order.confidence != null" class="text-caption text-medium-emphasis">{{ t('sq_order_confidence') }}: {{ Math.round(order.confidence * 100) }}%</span>
+            <section class="sq-block">
+              <h3>{{ t('sq_summary') }}</h3>
+              <p>{{ selectedRow.insight.summary || t('sq_no_summary') }}</p>
+            </section>
+            <section class="sq-block">
+              <h3>{{ t('sq_intents') }}</h3>
+              <div class="d-flex flex-wrap ga-2">
+                <TonePill v-for="intent in selectedRowIntents" :key="intent.key" color="primary">{{ intent.label }}</TonePill>
+                <span v-if="!selectedRowIntents.length" class="sq-block__none">{{ t('sq_unidentified') }}</span>
               </div>
-              <div class="text-body-2 mb-2"><strong>{{ t('sq_order_total') }}:</strong> {{ formatOrderTotal(order) }}</div>
-              <div class="text-body-2 order-evidence">
-                <strong>{{ t('sq_order_confirmation_evidence') }}:</strong>
-                <blockquote v-if="getOrderConfirmationEvidence(order)" class="order-evidence-quote my-1 pa-2 rounded">
-                  {{ getOrderConfirmationEvidence(order) }}
-                </blockquote>
-                <span v-else class="text-medium-emphasis"> {{ t('sq_order_evidence_unavailable') }}</span>
+            </section>
+            <section class="sq-block">
+              <h3>{{ t('sq_products') }}</h3>
+              <ul v-if="selectedRow.insight.products?.length" class="sq-facts" role="list">
+                <li v-for="(product, index) in selectedRow.insight.products" :key="`${product.name}-${index}`">
+                  <v-icon size="18" aria-hidden="true">mdi-package-variant</v-icon>
+                  <div>
+                    <strong>{{ product.name }} <span v-if="product.sku" class="cqa-pill is-quiet">SKU {{ product.sku }}</span></strong>
+                    <span>{{ product.evidence || t('sq_no_evidence') }}</span>
+                  </div>
+                </li>
+              </ul>
+              <div v-else class="sq-block__none">{{ t('sq_no_products') }}</div>
+            </section>
+            <section class="sq-block">
+              <h3>{{ t('sq_feedback') }}</h3>
+              <ul v-if="selectedRow.insight.feedback?.length" class="sq-facts" role="list">
+                <li v-for="(feedback, index) in selectedRow.insight.feedback" :key="`${feedback.category}-${index}`">
+                  <v-icon size="18" aria-hidden="true">mdi-comment-quote-outline</v-icon>
+                  <div>
+                    <strong>{{ feedback.category }} · {{ sentimentLabel(feedback.sentiment) }}</strong>
+                    <span>{{ feedback.evidence || t('sq_no_evidence') }}</span>
+                  </div>
+                </li>
+              </ul>
+              <div v-else class="sq-block__none">{{ t('sq_no_feedback') }}</div>
+            </section>
+            <section class="sq-block">
+              <h3>{{ t('sq_orders') }}</h3>
+              <div v-if="!selectedRow.insight.order_outcomes?.length" class="sq-block__none">{{ t('sq_no_orders') }}</div>
+              <div v-for="(order, index) in selectedRow.insight.order_outcomes || []" :key="order.order_id || index" class="sq-order">
+                <div class="d-flex align-center flex-wrap ga-2 mb-2">
+                  <TonePill :color="order.status === 'confirmed' ? 'teal' : 'grey'">{{ t(`sq_order_${order.status}`) }}</TonePill>
+                  <TonePill v-if="isGeneratedOrderRef(order.order_ref)" color="grey">{{ t('sq_order_auto') }}</TonePill>
+                  <span v-else-if="order.order_ref" class="text-body-2">{{ t('sq_order_ref') }}: {{ order.order_ref }}</span>
+                  <span v-if="order.confidence != null" class="text-caption text-medium-emphasis">{{ t('sq_order_confidence') }}: {{ Math.round(order.confidence * 100) }}%</span>
+                </div>
+                <div class="text-body-2 mb-2"><strong>{{ t('sq_order_total') }}:</strong> {{ formatOrderTotal(order) }}</div>
+                <div class="text-body-2 order-evidence">
+                  <strong>{{ t('sq_order_confirmation_evidence') }}:</strong>
+                  <blockquote v-if="getOrderConfirmationEvidence(order)" class="sq-quote">
+                    {{ getOrderConfirmationEvidence(order) }}
+                  </blockquote>
+                  <span v-else class="text-medium-emphasis"> {{ t('sq_order_evidence_unavailable') }}</span>
+                </div>
+                <div v-if="getOrderAmountEvidence(order)" class="text-body-2 mt-2 order-evidence">
+                  <strong>{{ t('sq_order_amount_evidence') }}:</strong>
+                  <blockquote class="sq-quote">
+                    {{ getOrderAmountEvidence(order) }}
+                  </blockquote>
+                </div>
               </div>
-              <div v-if="getOrderAmountEvidence(order)" class="text-body-2 mt-2 order-evidence">
-                <strong>{{ t('sq_order_amount_evidence') }}:</strong>
-                <blockquote class="order-evidence-quote my-1 pa-2 rounded">
-                  {{ getOrderAmountEvidence(order) }}
-                </blockquote>
-              </div>
-            </v-card>
-            <div class="text-subtitle-2 font-weight-bold mb-2">{{ t('sq_lead_quality') }}</div>
-            <v-alert v-if="selectedRow.insight.lead_quality" :type="leadAlertType(selectedRow.insight.lead_quality.level)" variant="tonal" density="compact">
-              <div class="d-flex align-center ga-1">
-                <v-icon v-if="selectedRow.insight.lead_quality.level === 'converted'" size="small" color="primary">mdi-check-decagram</v-icon>
-                <strong>{{ leadLabel(selectedRow.insight.lead_quality.level) }}</strong>
-              </div>
-              <div>{{ selectedRow.insight.lead_quality.reason || selectedRow.insight.lead_quality.evidence || t('sq_no_reason') }}</div>
-              <div v-if="selectedRow.insight.lead_quality.reason && selectedRow.insight.lead_quality.evidence" class="text-caption mt-1">{{ selectedRow.insight.lead_quality.evidence }}</div>
-            </v-alert>
+            </section>
+            <section class="sq-block">
+              <h3>{{ t('sq_lead_quality') }}</h3>
+              <v-alert v-if="selectedRow.insight.lead_quality" :type="leadAlertType(selectedRow.insight.lead_quality.level)" variant="tonal" density="compact">
+                <div class="d-flex align-center ga-1">
+                  <v-icon v-if="selectedRow.insight.lead_quality.level === 'converted'" size="small" color="primary">mdi-check-decagram</v-icon>
+                  <strong>{{ leadLabel(selectedRow.insight.lead_quality.level) }}</strong>
+                </div>
+                <div>{{ selectedRow.insight.lead_quality.reason || selectedRow.insight.lead_quality.evidence || t('sq_no_reason') }}</div>
+                <div v-if="selectedRow.insight.lead_quality.reason && selectedRow.insight.lead_quality.evidence" class="text-caption mt-1">{{ selectedRow.insight.lead_quality.evidence }}</div>
+              </v-alert>
+            </section>
           </template>
           <v-alert v-else type="info" variant="tonal" density="compact">
             {{ t('sq_no_analysis') }}
           </v-alert>
 
-          <div class="text-subtitle-2 font-weight-bold mt-4 mb-2">{{ t('sq_quality_analysis_detail') }}</div>
-          <v-alert v-if="selectedRow.quality_analysis_stale" type="warning" variant="tonal" density="compact" class="mb-2">
-            {{ t('sq_quality_stale_warning') }}
-          </v-alert>
-          <v-expansion-panels v-if="selectedRow.quality_analysis" variant="accordion" class="quality-analysis-panels">
-            <v-expansion-panel>
-              <v-expansion-panel-title>
-                <div class="d-flex align-center flex-wrap ga-2 quality-analysis-panel-title">
-                  <v-icon size="small" :color="qualityVerdictColor(selectedRow.quality_analysis.verdict)">mdi-clipboard-check-outline</v-icon>
-                  <strong>{{ qualityVerdictLabel(selectedRow.quality_analysis.verdict) }}</strong>
-                  <v-chip v-if="selectedRow.quality_analysis.score != null" size="x-small" :color="qualityScoreColor(selectedRow.quality_analysis.score)" variant="tonal">
-                    {{ selectedRow.quality_analysis.score }}/100
-                  </v-chip>
-                  <span class="text-caption text-medium-emphasis">{{ t('sq_quality_issue_count', { count: selectedRow.quality_analysis.violations.length }) }}</span>
-                </div>
-              </v-expansion-panel-title>
-              <v-expansion-panel-text>
-                <div class="text-caption text-medium-emphasis mb-2">
-                  {{ selectedRow.quality_analysis.job_name }} · {{ formatDateTime(selectedRow.quality_analysis.evaluated_at) }}
-                </div>
-                <v-alert
-                  v-if="selectedRow.quality_analysis.review"
-                  :type="selectedRow.quality_analysis.verdict === 'PASS' ? 'success' : 'warning'"
-                  variant="tonal"
-                  density="compact"
-                  class="mb-3"
-                >
-                  {{ selectedRow.quality_analysis.review }}
-                </v-alert>
-                <div v-for="(violation, index) in selectedRow.quality_analysis.violations" :key="`${violation.rule_name}-${index}`" class="quality-analysis-detail-item">
-                  <div class="d-flex align-center flex-wrap ga-2 mb-2">
-                    <v-chip size="x-small" :color="qualityViolationColor(violation.severity)" variant="tonal">
-                      {{ qualitySeverityLabel(violation.severity) }}
-                    </v-chip>
-                    <strong class="text-body-2">{{ violation.rule_name }}</strong>
+          <section class="sq-block">
+            <h3>{{ t('sq_quality_analysis_detail') }}</h3>
+            <v-alert v-if="selectedRow.quality_analysis_stale" type="warning" variant="tonal" density="compact" class="mb-2">
+              {{ t('sq_quality_stale_warning') }}
+            </v-alert>
+            <v-expansion-panels v-if="selectedRow.quality_analysis" variant="accordion" class="cqa-panel quality-analysis-panels">
+              <v-expansion-panel elevation="0">
+                <v-expansion-panel-title>
+                  <div class="d-flex align-center flex-wrap ga-2 quality-analysis-panel-title">
+                    <v-icon size="small" :color="qualityVerdictColor(selectedRow.quality_analysis.verdict)">mdi-clipboard-check-outline</v-icon>
+                    <strong>{{ qualityVerdictLabel(selectedRow.quality_analysis.verdict) }}</strong>
+                    <TonePill v-if="selectedRow.quality_analysis.score != null" :color="qualityScoreColor(selectedRow.quality_analysis.score)">
+                      {{ selectedRow.quality_analysis.score }}/100
+                    </TonePill>
+                    <span class="text-caption text-medium-emphasis">{{ t('sq_quality_issue_count', { count: selectedRow.quality_analysis.violations.length }) }}</span>
                   </div>
-                  <EvidenceTranscript
-                    v-if="violation.evidence"
-                    class="quality-analysis-evidence"
-                    :evidence="violation.evidence"
-                    :tone="qualityViolationColor(violation.severity)"
-                    v-bind="evidenceChannel(selectedRow.channel_id, { channelType: 'facebook', channelName: selectedRow.channel_name })"
-                    :customer-name="selectedRow.customer_name"
-                  />
-                  <p v-if="violation.explanation" class="text-body-2 text-medium-emphasis mb-1">{{ violation.explanation }}</p>
-                  <p v-if="violation.suggestion" class="text-body-2 text-success mb-0">
-                    <v-icon size="small" class="mr-1">mdi-lightbulb</v-icon>{{ violation.suggestion }}
-                  </p>
-                  <v-alert v-if="violation.detail_error" type="warning" variant="tonal" density="compact" class="mt-2">
+                </v-expansion-panel-title>
+                <v-expansion-panel-text>
+                  <div class="text-caption text-medium-emphasis mb-2">
+                    {{ selectedRow.quality_analysis.job_name }} · {{ formatDateTime(selectedRow.quality_analysis.evaluated_at) }}
+                  </div>
+                  <v-alert
+                    v-if="selectedRow.quality_analysis.review"
+                    :type="selectedRow.quality_analysis.verdict === 'PASS' ? 'success' : 'warning'"
+                    variant="tonal"
+                    density="compact"
+                    class="mb-3"
+                  >
+                    {{ selectedRow.quality_analysis.review }}
+                  </v-alert>
+                  <div v-for="(violation, index) in selectedRow.quality_analysis.violations" :key="`${violation.rule_name}-${index}`" class="quality-analysis-detail-item">
+                    <div class="d-flex align-center flex-wrap ga-2 mb-2">
+                      <TonePill :color="qualityViolationColor(violation.severity)">
+                        {{ qualitySeverityLabel(violation.severity) }}
+                      </TonePill>
+                      <strong class="text-body-2">{{ violation.rule_name }}</strong>
+                    </div>
+                    <EvidenceTranscript
+                      v-if="violation.evidence"
+                      class="quality-analysis-evidence"
+                      :evidence="violation.evidence"
+                      :tone="qualityViolationColor(violation.severity)"
+                      v-bind="evidenceChannel(selectedRow.channel_id, { channelType: 'facebook', channelName: selectedRow.channel_name })"
+                      :customer-name="selectedRow.customer_name"
+                    />
+                    <p v-if="violation.explanation" class="text-body-2 text-medium-emphasis mb-1">{{ violation.explanation }}</p>
+                    <p v-if="violation.suggestion" class="text-body-2 cqa-state is-success mb-0">
+                      <v-icon size="small" class="mr-1">mdi-lightbulb</v-icon>{{ violation.suggestion }}
+                    </p>
+                    <v-alert v-if="violation.detail_error" type="warning" variant="tonal" density="compact" class="mt-2">
+                      {{ t('sq_quality_detail_error') }}
+                    </v-alert>
+                  </div>
+                  <div v-if="!selectedRow.quality_analysis.violations.length" class="text-body-2 text-medium-emphasis">
+                    {{ selectedRow.quality_analysis.verdict === 'PASS' ? t('sq_quality_no_issues') : t('sq_quality_no_issue_details') }}
+                  </div>
+                  <v-alert v-if="selectedRow.quality_analysis.detail_error" type="warning" variant="tonal" density="compact" class="mt-2">
                     {{ t('sq_quality_detail_error') }}
                   </v-alert>
-                </div>
-                <div v-if="!selectedRow.quality_analysis.violations.length" class="text-body-2 text-medium-emphasis">
-                  {{ selectedRow.quality_analysis.verdict === 'PASS' ? t('sq_quality_no_issues') : t('sq_quality_no_issue_details') }}
-                </div>
-                <v-alert v-if="selectedRow.quality_analysis.detail_error" type="warning" variant="tonal" density="compact" class="mt-2">
-                  {{ t('sq_quality_detail_error') }}
-                </v-alert>
-              </v-expansion-panel-text>
-            </v-expansion-panel>
-          </v-expansion-panels>
-          <div v-else class="text-body-2 text-medium-emphasis">
-            {{ t('sq_no_quality_analysis') }}
-          </div>
+                </v-expansion-panel-text>
+              </v-expansion-panel>
+            </v-expansion-panels>
+            <div v-else class="sq-block__none">
+              {{ t('sq_no_quality_analysis') }}
+            </div>
+          </section>
 
-          <v-divider class="my-4" />
-          <div class="text-subtitle-2 font-weight-bold mb-2">{{ t('sq_turns') }}</div>
-          <v-progress-linear v-if="loadingDeferredTurns" indeterminate color="primary" class="mb-2" />
-          <v-alert v-if="deferredTurnsError" type="error" variant="tonal" density="compact" class="mb-2">
-            {{ deferredTurnsError }}
-            <v-btn size="small" variant="text" @click="loadDeferredTurns(selectedRow)">{{ t('sq_retry') }}</v-btn>
-          </v-alert>
-          <v-table density="compact">
-            <thead><tr><th>{{ t('sq_started') }}</th><th>{{ t('sq_status') }}</th><th>{{ t('sq_working_time') }}</th><th>{{ t('sq_customer_messages') }}</th></tr></thead>
-            <tbody>
-              <tr v-for="(turn, index) in visibleTurns" :key="index">
-                <td>{{ formatDateTime(turn.started_at) }}</td>
-                <td>{{ statusLabel(turn.status) }}</td>
-                <td>{{ formatDuration(turn.seconds) }}</td>
-                <td>{{ turn.customer_messages }}</td>
-              </tr>
-              <tr v-if="!selectedRow.turns.length && !selectedRow.turns_deferred"><td colspan="4" class="text-medium-emphasis text-center py-4">{{ t('sq_no_turns') }}</td></tr>
-            </tbody>
-          </v-table>
-          <v-pagination v-if="selectedRow.turns.length > turnsPerPage" v-model="turnPage" :length="Math.ceil(selectedRow.turns.length / turnsPerPage)" density="compact" />
+          <section class="sq-block">
+            <h3>{{ t('sq_turns') }}</h3>
+            <v-progress-linear v-if="loadingDeferredTurns" indeterminate color="primary" class="mb-2" />
+            <v-alert v-if="deferredTurnsError" type="error" variant="tonal" density="compact" class="mb-2">
+              {{ deferredTurnsError }}
+              <v-btn size="small" variant="text" @click="loadDeferredTurns(selectedRow)">{{ t('sq_retry') }}</v-btn>
+            </v-alert>
+            <v-table density="compact" class="cqa-panel">
+              <thead><tr><th>{{ t('sq_started') }}</th><th>{{ t('sq_status') }}</th><th>{{ t('sq_working_time') }}</th><th>{{ t('sq_customer_messages') }}</th></tr></thead>
+              <tbody>
+                <tr v-for="(turn, index) in visibleTurns" :key="index">
+                  <td>{{ formatDateTime(turn.started_at) }}</td>
+                  <td>{{ statusLabel(turn.status) }}</td>
+                  <td>{{ formatDuration(turn.seconds) }}</td>
+                  <td>{{ turn.customer_messages }}</td>
+                </tr>
+                <tr v-if="!selectedRow.turns.length && !selectedRow.turns_deferred"><td colspan="4" class="text-medium-emphasis text-center py-4">{{ t('sq_no_turns') }}</td></tr>
+              </tbody>
+            </v-table>
+            <v-pagination v-if="selectedRow.turns.length > turnsPerPage" v-model="turnPage" :length="Math.ceil(selectedRow.turns.length / turnsPerPage)" density="compact" />
+          </section>
         </v-card-text>
         <v-card-actions>
           <span v-if="selectedRow.resolution_note" class="text-caption text-medium-emphasis px-2">{{ t('sq_resolution_note', { note: selectedRow.resolution_note }) }}</span>
@@ -555,14 +554,14 @@
           >
             {{ t('sq_reanalyse_action') }}
           </v-btn>
-          <v-btn v-if="canViewMessages" color="primary" :to="messageLink(selectedRow)">{{ t('sq_open_conversation') }}</v-btn>
+          <v-btn v-if="canViewMessages" color="primary" variant="flat" :to="messageLink(selectedRow)">{{ t('sq_open_conversation') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
     <v-dialog v-model="resolveDialog" max-width="520">
-      <v-card>
-        <v-card-title>{{ t('sq_mark_resolved') }}</v-card-title>
+      <v-card class="cqa-dialog sq-soft">
+        <v-card-title><v-icon color="success" aria-hidden="true">mdi-check-circle-outline</v-icon>{{ t('sq_mark_resolved') }}</v-card-title>
         <v-card-text>
           <p class="text-body-2 mb-3">
             {{ t('sq_resolve_description') }}
@@ -580,14 +579,14 @@
         <v-card-actions>
           <v-spacer />
           <v-btn variant="text" @click="resolveDialog = false">{{ t('sq_cancel') }}</v-btn>
-          <v-btn color="success" :loading="resolving" :disabled="!resolveNote.trim()" @click="resolveConversation">{{ t('sq_confirm_resolved') }}</v-btn>
+          <v-btn color="success" variant="flat" :loading="resolving" :disabled="!resolveNote.trim()" @click="resolveConversation">{{ t('sq_confirm_resolved') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
 
     <v-dialog v-model="policyDialog" max-width="560">
-      <v-card>
-        <v-card-title>{{ t('sq_policy_title') }}</v-card-title>
+      <v-card class="cqa-dialog sq-soft">
+        <v-card-title><v-icon aria-hidden="true">mdi-tune</v-icon>{{ t('sq_policy_title') }}</v-card-title>
         <v-card-text>
           <v-alert type="info" variant="tonal" density="compact" class="mb-4">{{ t('sq_policy_description') }}</v-alert>
           <v-switch v-model="policyForm.all_day" :label="t('sq_all_day')" color="primary" />
@@ -602,7 +601,7 @@
         <v-card-actions>
           <v-spacer />
           <v-btn variant="text" @click="policyDialog = false">{{ t('sq_cancel') }}</v-btn>
-          <v-btn color="primary" :loading="savingPolicy" :disabled="!policyValid" @click="savePolicy">{{ t('sq_save_policy') }}</v-btn>
+          <v-btn color="primary" variant="flat" :loading="savingPolicy" :disabled="!policyValid" @click="savePolicy">{{ t('sq_save_policy') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -633,6 +632,11 @@ import {
 } from '../utils/service-quality'
 import type { LabelSource } from '../utils/meta-labels'
 import ModuleHero from '../components/module-hero/ModuleHero.vue'
+import QualityFigures, { type QualityFigure } from '../components/service-quality/QualityFigures.vue'
+import QualityNav from '../components/service-quality/QualityNav.vue'
+import TonePill from '../components/service-quality/TonePill.vue'
+import { toneOf } from '../components/service-quality/tones'
+import '../components/service-quality/quality.css'
 
 interface Policy {
   timezone: string
@@ -762,6 +766,8 @@ const reanalysingStale = ref(false)
 const classifyDrawerOpen = ref(false)
 // Unknown until the panel has resolved the company's default source.
 const labelSource = ref<LabelSource | null>(null)
+/** The labels stand at the end of the page: their warnings are pointed at from the row of parts. */
+const labelsNeedLook = ref(false)
 const labelSourceName = computed(() => labelSource.value === null ? '' : labelSource.value === 'pancake' ? 'Pancake' : 'Meta')
 const classifyTriggerRef = ref<{ $el?: HTMLElement } | HTMLElement | null>(null)
 const classifyTriggerEl = computed<HTMLElement | null>(() => {
@@ -892,6 +898,21 @@ const kpis = computed(() => {
     { label: t('sq_resolved_period'), value: summary.resolved.toLocaleString(numberLocale.value), hint: t('sq_not_response'), icon: 'mdi-check-decagram-outline', color: 'teal' },
   ]
 })
+
+/** The same numbers with the share answered in time first: the page opens with it. */
+const figures = computed<QualityFigure[]>(() => {
+  const [answered, onTime, ...rest] = kpis.value
+  const percent = report.value!.summary.on_time_percent
+  return [{ ...onTime!, share: percent == null ? null : percent / 100 }, answered!, ...rest]
+})
+
+const sections = computed(() => [
+  { value: 'quality-overview', icon: 'mdi-speedometer', label: t('sq_nav_overview') },
+  { value: 'quality-charts', icon: 'mdi-chart-donut', label: t('sq_nav_charts') },
+  { value: 'quality-content', icon: 'mdi-chart-box-outline', label: t('sq_content') },
+  { value: 'conversation-queue', icon: 'mdi-message-alert-outline', label: t('sq_conversations') },
+  { value: 'quality-labels', icon: 'mdi-tag-outline', label: t('sq_nav_labels'), alert: labelsNeedLook.value ? t('sq_nav_labels_alert') : undefined },
+])
 
 const policyValid = computed(() => {
   const p = policyForm.value
@@ -1527,282 +1548,132 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.messenger-source-card { height: 410px; display: flex; flex-direction: column; }
-.messenger-source-list { overflow-y: auto; min-height: 0; }
-.messenger-source-page { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
-.messenger-source-page + .messenger-source-page { border-top: thin solid rgba(var(--v-border-color), var(--v-border-opacity)); }
-.source-page-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-@media (max-width: 959px) {
-  .messenger-source-card { height: auto; max-height: 280px; }
-}
-
+/* Parts are sized by the width of the page, not of the window: the assistant's
+   panel can take a third of it (DESIGN.md). */
 .service-quality-page {
+  --sq-gap: 20px;
+  container: quality / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sq-gap);
   max-width: 1680px;
   margin: 0 auto;
-}
-
-.dashboard-filter-card {
-  background: rgb(var(--v-theme-surface));
-  overflow: visible;
-}
-
-.dashboard-filter-meta {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
-  min-width: 0;
-}
-
-.dashboard-notice-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.dashboard-notice {
-  width: min(560px, calc(100vw - 32px));
-  background: rgb(var(--v-theme-surface));
-}
-
-.dashboard-notice :deep(.v-alert) {
-  white-space: normal;
-}
-
-@media (max-width: 959px) {
-  .dashboard-filter-meta {
-    width: 100%;
-    justify-content: space-between;
-  }
-}
-
-.kpi-card {
-  min-height: 104px;
-}
-
-.conversation-queue {
-  scroll-margin-top: 64px;
-  border-radius: 4px;
-}
-
-.queue-title {
-  font-size: 1rem !important;
-  line-height: 1.75rem !important;
-  letter-spacing: 0.009375em !important;
-}
-
-.conversation-queue:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
-  outline-offset: 4px;
-}
-
-.panel-description {
-  font-size: 13px;
-  font-weight: 400;
-  line-height: 1.5;
   letter-spacing: normal;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
+.service-quality-page > :first-child { margin-bottom: 0; }
+.sq-part { min-width: 0; border-radius: var(--cqa-radius); scroll-margin-top: calc(var(--v-layout-top, 0px) + 64px); outline: none; }
+.sq-part:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 4px; }
+.sq-pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sq-gap); }
 
-.service-quality-page :deep(.v-card-title) {
-  white-space: normal;
-  overflow-wrap: anywhere;
+/* ---------- Filters and numbers ---------- */
+.sq-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 18px 20px 14px; }
+.sq-filters :deep(.v-field) { border-radius: 10px; font-size: .875rem; }
+.sq-filters :deep(.v-switch .v-label) { font-size: .875rem; letter-spacing: normal; }
+.sq-channel-select { flex: 1 1 220px; max-width: 320px; }
+.sq-date-input { flex: 0 1 170px; min-width: 150px; }
+.sq-all-time-switch { flex: none; margin-inline: 4px; }
+.sq-apply-btn { height: 40px; letter-spacing: normal; }
+.sq-filters__meta { display: flex; flex: 1 1 360px; align-items: center; justify-content: space-between; gap: 4px 10px; min-width: 0; color: var(--cqa-muted); font-size: .75rem; line-height: 1.45; }
+.sq-filters__meta > span { flex: 0 1 auto; min-width: 0; }
+.sq-notices { display: flex; flex: none; align-items: center; gap: 2px; margin-inline-start: auto; }
+.sq-notice { width: min(560px, calc(100vw - 32px)); border-radius: var(--cqa-radius) !important; }
+.sq-notice :deep(.v-alert) { white-space: normal; }
+.sq-figures { border-top: 1px solid var(--cqa-line); }
+.sq-overview__note { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 20px 16px; font-size: .8125rem; line-height: 1.45; }
+
+/* ---------- Where the numbers come from ---------- */
+.sq-sources.v-card { min-height: 0; }
+.sq-sources__list { display: grid; align-content: start; gap: 2px; margin: 0 -8px; padding: 0; overflow-y: auto; max-height: 380px; list-style: none; }
+.sq-source { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 9px 8px; border-radius: 12px; transition: background-color .18s ease; }
+.sq-source__icon {
+  display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 11px;
+  background: rgba(var(--tone), .12); color: color-mix(in srgb, rgb(var(--tone)) 78%, rgb(var(--v-theme-on-surface)));
 }
+.sq-source__words { flex: 1; min-width: 0; line-height: 1.4; }
+.sq-source__words strong { display: block; font-size: .875rem; font-weight: 600; overflow-wrap: anywhere; }
+.sq-source__words span { color: var(--cqa-muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
+@media (hover: hover) { .sq-source:hover { background: var(--cqa-tint); } }
+.sq-wait.v-card { padding: 12px; }
+.sq-wait :deep(.v-skeleton-loader) { background: transparent; }
 
-.service-quality-page :deep(.v-card-title > div) {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.service-quality-page :deep(.v-chip) {
-  max-width: 100%;
-}
-
-.service-quality-page :deep(.v-chip__content) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.quality-analysis-status-cell,
-.quality-analysis-panel-title {
-  min-width: 0;
-  white-space: nowrap;
-}
-
+/* ---------- Conversations ---------- */
 .conversation-insight-cell,
-.conversation-actions-cell {
-  flex-wrap: nowrap;
-  white-space: nowrap;
+.conversation-actions-cell,
+.quality-analysis-status-cell { white-space: nowrap; }
+.quality-analysis-panel-title { min-width: 0; }
+
+@media (min-width: 600px) {
+  .conversation-table :deep(table > tbody > tr:not(.v-data-table-rows-no-data)) { height: 58px; }
+  .conversation-customer-cell { max-width: 260px; }
+  /* States and times keep to one line, so a smaller card makes them smaller, not taller. */
+  @container quality (max-width: 1299px) {
+    .conversation-customer-cell { max-width: 180px; }
+    .conversation-table.sq-table.v-table :deep(table > tbody > tr > td) { font-size: .8125rem; }
+    .conversation-table.sq-table.v-table :deep(table > :is(thead, tbody) > tr > :is(th, td):not(:first-child, :last-child)) { padding-inline: 8px; }
+    .conversation-table :deep(.tone-pill) { padding: 2px 8px; font-size: .6875rem; }
+    .conversation-actions-cell { gap: 0 !important; }
+    .conversation-actions-cell :deep(.v-btn) { width: 36px; height: 36px; }
+  }
+  @container quality (max-width: 1080px) { .conversation-customer-cell { max-width: 160px; } }
+  .conversation-customer-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
-@media (min-width: 601px) {
-  .conversation-queue :deep(.conversation-table table thead tr > th),
-  .conversation-queue :deep(.conversation-table table tbody tr > td) {
-    white-space: nowrap;
-    padding: 0 12px;
-  }
-
-  .conversation-queue :deep(.conversation-table table thead tr > th:first-child),
-  .conversation-queue :deep(.conversation-table table tbody tr > td:first-child) {
-    padding-left: 16px;
-  }
-
-  .conversation-queue :deep(.conversation-table table thead tr > th:last-child),
-  .conversation-queue :deep(.conversation-table table tbody tr > td:last-child) {
-    padding-right: 16px;
-  }
-
-  .conversation-queue :deep(.conversation-table table tbody tr) {
-    height: 58px;
-  }
-
-  .conversation-customer-cell {
-    max-width: 280px;
-  }
-
-  .conversation-customer-text {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-}
-
-.quality-analysis-detail-item + .quality-analysis-detail-item {
-  margin-top: 16px;
-}
-
-.quality-analysis-evidence {
-  margin: 10px 0 6px;
-}
-
-.quality-analysis-panels :deep(.v-expansion-panel-title__overlay) {
-  border-radius: inherit;
-}
-
-.sq-classify-btn :deep(.v-btn__content) {
-  display: inline-flex;
-  align-items: center;
-}
-
-.sq-source-badge {
-  font-weight: 600;
-  letter-spacing: 0;
-}
-
-.sq-channel-select {
-  min-width: 220px;
-  max-width: 320px;
-}
-.sq-date-input {
-  max-width: 170px;
-}
-
-@media (max-width: 600px) {
-  .sq-filter-row {
-    width: 100%;
-  }
-  .sq-channel-select {
-    width: 100%;
-    min-width: 100%;
-    max-width: 100%;
-  }
-  .sq-date-input {
-    flex: 1 1 max(11rem, calc(50% - 6px));
-    max-width: 100%;
-  }
-  .sq-all-time-switch {
-    flex-basis: 100%;
-  }
-  .sq-apply-btn {
-    width: 100%;
-  }
-
-  .conversation-queue :deep(.conversation-table thead) {
-    display: none;
-  }
-
-  .conversation-queue :deep(.conversation-table tbody tr) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    padding: 8px 4px;
-    border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
-  }
-
-  .conversation-queue :deep(.conversation-table tbody td) {
-    width: auto !important;
-    min-width: 0;
-    height: auto !important;
-    padding: 4px 8px !important;
-    border-bottom: 0 !important;
-  }
-
-  .conversation-queue :deep(.conversation-table tbody td:nth-child(1)) {
-    grid-column: 1;
-    grid-row: 1;
-    white-space: normal;
-  }
-
-  .conversation-queue :deep(.conversation-table tbody td:nth-child(7)) {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
-  .conversation-queue :deep(.conversation-table tbody td:nth-child(2)) {
-    grid-column: 1;
-    grid-row: 2;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .conversation-queue :deep(.conversation-table tbody td:nth-child(3)) {
-    grid-column: 2;
-    grid-row: 2;
-    text-align: right;
-    font-size: 12px;
-  }
-
-  .conversation-queue :deep(.conversation-table tbody td:nth-child(4)) {
-    grid-column: 1 / 3;
-    grid-row: 3;
-    font-size: 11px;
-    color: rgba(var(--v-theme-on-surface), 0.6);
-  }
-
-  .conversation-queue :deep(.conversation-table tbody td:nth-child(5)) {
-    grid-column: 1 / 3;
-    grid-row: 4;
-  }
-
-  .conversation-queue :deep(.conversation-table tbody td:nth-child(6)) {
-    grid-column: 1 / 3;
-    grid-row: 5;
-  }
-
-  .conversation-customer-cell {
-    max-width: none;
-  }
-
-  .conversation-customer-text {
-    white-space: normal;
-  }
-
-  .conversation-insight-cell {
-    flex-wrap: wrap;
-  }
-}
-</style>
-
-<style scoped>
+/* ---------- One conversation in detail ---------- */
+.sq-detail__title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sq-detail__history { margin: 0 0 14px; color: var(--cqa-muted); font-size: .8125rem; line-height: 1.5; }
+.sq-block:not(:first-child) { margin-top: 20px; }
+.sq-block > h3 { margin: 0 0 8px; font-size: .875rem; font-weight: 700; line-height: 1.4; }
+.sq-block > p { margin: 0; line-height: 1.6; }
+.sq-block :deep(.tone-pill) { flex: 0 1 auto; white-space: normal; text-align: start; }
+.sq-block__none { color: var(--cqa-muted); }
+.sq-facts { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.sq-facts > li, .sq-order { padding: 12px 14px; border-radius: 12px; background: var(--cqa-tint); }
+.sq-facts > li { display: flex; gap: 12px; }
+.sq-facts .v-icon { flex: none; margin-top: 2px; color: var(--cqa-muted); }
+.sq-facts strong { display: block; font-weight: 600; }
+.sq-facts strong .cqa-pill { margin-inline-start: 4px; }
+.sq-facts div { min-width: 0; overflow-wrap: anywhere; }
+.sq-facts div > span { color: var(--cqa-muted); font-size: .8125rem; }
+.sq-order + .sq-order { margin-top: 10px; }
 .order-evidence { white-space: pre-wrap; overflow-wrap: anywhere; }
-.order-evidence-quote {
-  font-style: italic;
-  border-left: 3px solid rgba(var(--v-theme-primary), 0.5);
-  background-color: rgba(var(--v-theme-surface-variant), 0.2);
-  white-space: pre-wrap;
-  word-break: break-word;
+.quality-analysis-detail-item + .quality-analysis-detail-item { margin-top: 16px; }
+.quality-analysis-evidence { margin: 10px 0 6px; }
+.quality-analysis-panels :deep(.v-expansion-panel-title__overlay) { border-radius: inherit; }
+
+.sq-classify-btn :deep(.v-btn__content) { display: inline-flex; align-items: center; }
+.sq-source-badge { font-weight: 600; letter-spacing: 0; }
+
+/* ---------- Widths ---------- */
+@container quality (min-width: 860px) {
+  .sq-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* As tall as the charts beside it; a long list of pages scrolls inside. */
+  .sq-sources.v-card { height: 0; min-height: 100%; }
+  .sq-sources__list { flex: 1; max-height: none; min-height: 0; }
+}
+@media (max-width: 599.98px) {
+  .service-quality-page { --sq-gap: 16px; }
+  .sq-filters { padding: 14px 14px 10px; }
+  .sq-channel-select { flex-basis: 100%; min-width: 100%; max-width: 100%; }
+  .sq-date-input { flex: 1 1 max(11rem, calc(50% - 6px)); max-width: 100%; }
+  .sq-all-time-switch { flex-basis: 100%; }
+  .sq-apply-btn { width: 100%; }
+  .sq-overview__note { padding: 0 14px 14px; }
+
+  /* One soft block per conversation: who and what to do, its state, then what the AI found.
+     The names on the left come from the app's own tables-as-cards (styles/mobile.css). */
+  .conversation-table.sq-table.v-table :deep(tbody tr:not(.v-data-table-rows-no-data)) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .conversation-table.sq-table.v-table :deep(tbody td) { grid-column: 1 / -1; min-height: 30px; padding: 3px 0 !important; }
+  .conversation-table.sq-table.v-table :deep(tbody td:is(:nth-child(1), :nth-child(2), :nth-child(7))::before) { display: none; }
+  .conversation-table.sq-table.v-table :deep(tbody td:nth-child(1)) { grid-area: 1 / 1; display: block; text-align: start; }
+  .conversation-table.sq-table.v-table :deep(tbody td:nth-child(7)) { grid-area: 1 / 2; align-items: flex-start; }
+  .conversation-table.sq-table.v-table :deep(tbody td:nth-child(2)) { grid-area: 2 / 1; justify-content: flex-start; }
+  .conversation-table.sq-table.v-table :deep(tbody td:nth-child(3)) { grid-area: 2 / 1 / auto / -1; justify-self: end; gap: 6px; }
+  .conversation-table.sq-table.v-table :deep(tbody td:nth-child(3)::before) { flex: none; max-width: none; }
+  .conversation-customer-text { white-space: normal; }
+  .conversation-actions-cell { margin: -2px -8px 0 0; }
+  .conversation-insight-cell { flex-wrap: wrap; justify-content: flex-end; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sq-source { transition: none; }
 }
 </style>

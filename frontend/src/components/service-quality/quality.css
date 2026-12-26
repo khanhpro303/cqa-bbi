@@ -1,0 +1,119 @@
+/*
+ * What the cards of the Service Quality page share, on top of the floating
+ * cards of the app (styles/surfaces.css). Nothing is taken from the style sheets
+ * of the home page: importing one here changes the order they load in, and with
+ * it the colors of that page.
+ */
+.sq-card.v-card.cqa-floating { margin-bottom: 0; overflow: clip; letter-spacing: normal; }
+/* The whole content keeps the same distance to the edge: charts and lists. */
+.sq-card--even.v-card { display: flex; flex-direction: column; min-width: 0; height: 100%; padding: clamp(14px, 2vw, 22px); }
+.sq-icon {
+  display: grid; place-items: center; flex: 0 0 36px; height: 36px; border-radius: 10px;
+  background: rgba(var(--v-theme-primary), 0.1); color: rgb(var(--v-theme-primary));
+}
+
+/* Icon, name, one line of explanation, and what to do on the right. */
+.sq-head { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px; padding: 18px 20px 14px; }
+.sq-card--even .sq-head { padding: 0 0 14px; }
+.sq-head__name { display: flex; flex: 1 1 280px; align-items: flex-start; gap: 12px; min-width: 0; }
+.sq-head__words { min-width: 0; padding-top: 1px; }
+.sq-head__words :is(h2, .sq-head__title) { margin: 0; font-size: 1rem !important; font-weight: 700; line-height: 1.35; letter-spacing: normal !important; }
+.sq-head__words p { margin: 2px 0 0; color: var(--cqa-muted); font-size: 0.8125rem; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+.sq-head__tools { display: flex; flex: 0 1 auto; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; min-width: 0; }
+.sq-head__tools .v-field { border-radius: 10px; font-size: 0.875rem; }
+.sq-head__tools .v-field > .v-field__field > .v-field-label:not(.v-field-label--floating) { font-size: 0.875rem; }
+.sq-head__tools > .v-btn { letter-spacing: normal; }
+.sq-head__tools > .v-select { flex: 1 1 180px; width: 200px; max-width: 240px; }
+.sq-head__tools > .v-text-field:not(.v-select) { flex: 1 1 200px; width: 250px; max-width: 300px; }
+
+/* A table that belongs to its card: quiet head, thin lines, a soft light under the pointer. */
+.sq-table.v-table { background: transparent; font-variant-numeric: tabular-nums; }
+.sq-table.v-table > .v-table__wrapper > table > thead > tr > th {
+  height: 40px !important;
+  border-bottom: 1px solid var(--cqa-line) !important;
+  background: var(--cqa-tint) !important;
+  color: var(--cqa-muted);
+  font-size: 0.75rem !important;
+  font-weight: 650 !important;
+  letter-spacing: normal;
+}
+.sq-table.v-table > .v-table__wrapper > table > tbody > tr > td { border-bottom: 1px solid var(--cqa-line) !important; font-size: 0.875rem; transition: background-color 0.18s ease; }
+@media (prefers-reduced-motion: reduce) { .sq-table.v-table > .v-table__wrapper > table > tbody > tr > td { transition: none; } }
+.sq-table.v-table > .v-table__wrapper > table > tbody > tr:last-child > td { border-bottom: 0 !important; }
+@media (hover: hover) {
+  .sq-table.v-table > .v-table__wrapper > table > tbody > tr:hover > td { background: var(--cqa-tint) !important; }
+}
+/* Columns stand close enough to fit; what can be done with a row stays in reach when they still do not. */
+@media (min-width: 600px) {
+  .sq-table.v-table > .v-table__wrapper > table > :is(thead, tbody) > tr > :is(th, td) { padding: 0 12px; white-space: nowrap; }
+  @container quality (max-width: 1120px) {
+    .sq-table.v-table > .v-table__wrapper > table > :is(thead, tbody) > tr > :is(th, td) { padding: 0 8px; }
+  }
+  .sq-table.v-table > .v-table__wrapper > table > :is(thead, tbody) > tr > :is(th, td):first-child { padding-inline-start: 20px; }
+  .sq-table.v-table > .v-table__wrapper > table > :is(thead, tbody) > tr > :is(th, td):last-child { padding-inline-end: 16px; }
+  .sq-table--pinned.v-table > .v-table__wrapper > table > :is(thead, tbody) > tr:not(.v-data-table-rows-no-data) > :is(th, td):last-child {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    background: rgb(var(--v-theme-surface)) !important;
+  }
+  .sq-table--pinned.v-table > .v-table__wrapper > table > thead > tr:not(.v-data-table-rows-no-data) > th:last-child,
+  .sq-table--pinned.v-table > .v-table__wrapper > table > tbody > tr:not(.v-data-table-rows-no-data):hover > td:last-child {
+    background: linear-gradient(var(--cqa-tint), var(--cqa-tint)), rgb(var(--v-theme-surface)) !important;
+  }
+  @container quality (max-width: 1080px) {
+    .sq-table--pinned.v-table > .v-table__wrapper > table > :is(thead, tbody) > tr:not(.v-data-table-rows-no-data) > :is(th, td):last-child { box-shadow: -1px 0 0 var(--cqa-line), -14px 0 14px -14px rgba(0, 0, 0, 0.3); }
+  }
+}
+.sq-table > .v-divider { display: none; }
+.sq-table .v-data-table-footer { padding: 8px 14px; border-top: 1px solid var(--cqa-line); color: var(--cqa-muted); font-size: 0.8125rem; }
+.sq-table .v-data-table-footer .v-field { border-radius: 10px; }
+
+/* Work going on in a card is a line on its top edge: it moves nothing below. */
+.sq-busy.v-progress-linear { position: absolute; inset: 0 0 auto; z-index: 3; }
+
+/* A part of the page glides in when it first comes, one after the other. */
+@media (prefers-reduced-motion: no-preference) {
+  .sq-rise { animation: sq-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; animation-delay: calc(var(--rise, 0) * 70ms); }
+}
+@keyframes sq-rise { from { opacity: 0; transform: translateY(14px); } }
+
+@media (max-width: 599.98px) {
+  /* A row is a card of its own there (styles/mobile.css): a soft block, with no frame and no lines. */
+  .sq-table.v-table.cqa-card-table > .v-table__wrapper { padding: 0 10px 4px; }
+  .sq-table.v-table.cqa-card-table > .v-table__wrapper > table > tbody > tr,
+  .sq-table.v-table.cqa-card-table > .v-table__wrapper > table > tbody > tr:hover { padding: 10px 12px; border: 0; border-radius: 14px; background: var(--cqa-tint) !important; }
+  .sq-table.v-table.cqa-card-table > .v-table__wrapper > table > tbody > tr > td { border: 0 !important; background: transparent !important; }
+  .sq-head { padding: 16px 14px 12px; }
+  .sq-head__tools { flex: 1 1 100%; }
+  .sq-head__tools > .v-select { flex: 1 1 180px; width: auto; max-width: none; }
+  .sq-head__tools > .v-text-field:not(.v-select) { flex: 1 1 100%; width: 100%; max-width: none; }
+}
+
+/* Notices keep their color in the icon and the tint; the words stay dark enough to read. */
+.sq-soft .v-alert { border-radius: 12px; }
+.sq-soft :is(.v-card-title, .v-card-text, .v-expansion-panel-title, .v-expansion-panel-text) { letter-spacing: normal; }
+.sq-soft .v-alert--variant-tonal .v-alert__content { color: rgba(var(--v-theme-on-surface), 0.88); font-size: 0.875rem; line-height: 1.5; letter-spacing: normal; }
+
+/* Icons that are the whole button need more contrast on white than the plain theme color has. */
+.sq-soft .v-btn--icon.text-success { color: color-mix(in srgb, rgb(var(--v-theme-success)) 62%, rgb(var(--v-theme-on-surface))) !important; }
+.sq-soft .v-btn--icon.text-warning { color: color-mix(in srgb, rgb(var(--v-theme-warning)) 58%, rgb(var(--v-theme-on-surface))) !important; }
+
+/* The place of something still loading. */
+.sq-skel { position: relative; display: inline-block; overflow: hidden; border-radius: 6px; vertical-align: middle; background: rgba(var(--v-theme-on-surface), 0.09); }
+.sq-skel::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(var(--v-theme-surface), 0.6), transparent); transform: translateX(-100%); animation: sq-skel 1.6s ease-in-out infinite; }
+@keyframes sq-skel { 100% { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .sq-skel::after { display: none; } }
+
+/* What someone wrote, quoted. */
+.sq-quote {
+  margin: 4px 0 0;
+  padding: 8px 12px;
+  border-inline-start: 3px solid rgba(var(--v-theme-primary), 0.45);
+  border-radius: 4px 10px 10px 4px;
+  background: rgb(var(--v-theme-surface));
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
