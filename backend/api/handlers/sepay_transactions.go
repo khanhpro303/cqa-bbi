@@ -40,12 +40,13 @@ type sepayJournalTransaction struct {
 	CustomerSource        string     `json:"customer_source"`
 	CustomerConfirmedAt   *time.Time `json:"customer_confirmed_at"`
 	CustomerConfirmedBy   string     `json:"customer_confirmed_by"`
+	NotCustomerReason     string     `json:"not_customer_reason"` // set when a person confirmed it is no customer's money
 	SuggestedCustomerCode string     `json:"suggested_customer_code"`
 	SuggestedCustomerName string     `json:"suggested_customer_name"`
 }
 
 const sepayJournalColumns = "id, sepay_id, gateway, account_number, sub_account, transaction_date, transfer_type, transfer_amount, code, content, description, reference_code, " +
-	"customer_code, customer_name, customer_source, customer_confirmed_at, customer_confirmed_by, suggested_customer_code, suggested_customer_name"
+	"customer_code, customer_name, customer_source, customer_confirmed_at, customer_confirmed_by, not_customer_reason, suggested_customer_code, suggested_customer_name"
 
 type sepayJournalTotals struct {
 	MoneyIn          int64 `json:"money_in"`
@@ -56,7 +57,7 @@ type sepayJournalTotals struct {
 func applySePayTransactionFilters(c *gin.Context, query *gorm.DB) (*gorm.DB, error) {
 	if value := strings.TrimSpace(c.Query("q")); value != "" {
 		like := "%" + value + "%"
-		query = query.Where("content LIKE ? OR description LIKE ? OR reference_code LIKE ? OR code LIKE ? OR gateway LIKE ? OR account_number LIKE ? OR sub_account LIKE ? OR CAST(sepay_id AS CHAR) LIKE ? OR customer_code LIKE ? OR customer_name LIKE ?", like, like, like, like, like, like, like, like, like, like)
+		query = query.Where("content LIKE ? OR description LIKE ? OR reference_code LIKE ? OR code LIKE ? OR gateway LIKE ? OR account_number LIKE ? OR sub_account LIKE ? OR CAST(sepay_id AS CHAR) LIKE ? OR customer_code LIKE ? OR customer_name LIKE ? OR not_customer_reason LIKE ?", like, like, like, like, like, like, like, like, like, like, like)
 	}
 	if value := strings.TrimSpace(c.Query("type")); value != "" {
 		if value != "in" && value != "out" {
@@ -72,9 +73,11 @@ func applySePayTransactionFilters(c *gin.Context, query *gorm.DB) (*gorm.DB, err
 	switch c.Query("customer") {
 	case "":
 	case "confirmed":
-		query = query.Where("customer_confirmed_at IS NOT NULL")
+		query = query.Where("customer_confirmed_at IS NOT NULL AND customer_code <> ''")
 	case "unconfirmed":
 		query = query.Where("customer_confirmed_at IS NULL")
+	case "not_customer":
+		query = query.Where("not_customer_reason <> '' AND customer_code = ''")
 	default:
 		return nil, strconv.ErrSyntax
 	}
@@ -189,15 +192,24 @@ func SearchSePayCustomers(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"customers": found, "total": total})
 }
 
-// SetSePayTransactionCustomer records, changes or (empty code) removes the
-// customer of a transaction by hand.
+// SetSePayTransactionCustomer records, changes or (empty customer_code) removes
+// the customer of a transaction by hand. not_customer_reason, sent instead of
+// customer_code, records that the money is no customer's.
 // PUT /tenants/:tenantId/ops-reports/sepay/transactions/:txId/customer
 func SetSePayTransactionCustomer(c *gin.Context) {
 	var req struct {
-		Code *string `json:"customer_code" binding:"required"`
+		Code        *string `json:"customer_code"`
+		NotCustomer *string `json:"not_customer_reason"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindJSON(&req); err != nil || (req.Code == nil) == (req.NotCustomer == nil) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+		return
+	}
+	choice := sepay.CustomerChoice{Source: sepay.CustomerFromManual, At: time.Now()}
+	if req.Code != nil {
+		choice.Code = *req.Code
+	} else if choice.NotCustomer = strings.TrimSpace(*req.NotCustomer); choice.NotCustomer == "" { // must not read as "take the customer off"
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Hãy ghi đây là tiền gì."})
 		return
 	}
 	ctx, tenantID, userID, email := c.Request.Context(), middleware.GetTenantID(c), middleware.GetUserID(c), middleware.GetUserEmail(c)
@@ -206,8 +218,8 @@ func SetSePayTransactionCustomer(c *gin.Context) {
 	if err := db.DB.WithContext(ctx).Select("name").Where("id = ?", userID).Take(&user).Error; err == nil && strings.TrimSpace(user.Name) != "" {
 		name = user.Name
 	}
-	before, after, err := sepay.SetCustomer(ctx, db.DB, tenantID, c.Param("txId"),
-		sepay.CustomerChoice{Code: *req.Code, Source: sepay.CustomerFromManual, By: name, Ref: userID, At: time.Now()})
+	choice.By, choice.Ref = name, userID
+	before, after, err := sepay.SetCustomer(ctx, db.DB, tenantID, c.Param("txId"), choice)
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "Không tìm thấy giao dịch."})
@@ -223,5 +235,6 @@ func SetSePayTransactionCustomer(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"customer_code": after.CustomerCode, "customer_name": after.CustomerName, "customer_source": after.CustomerSource,
 		"customer_confirmed_at": after.CustomerConfirmedAt, "customer_confirmed_by": after.CustomerConfirmedBy,
+		"not_customer_reason": after.NotCustomerReason,
 	})
 }
