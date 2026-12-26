@@ -713,18 +713,15 @@ func ERPQuery(c *gin.Context) {
 						if sku == "" {
 							continue
 						}
-						var group, brand string
-						if skuName == "" {
-							group, brand = getProductGroupAndBrandFromAstra(c.Request.Context(), tenantID, sku)
-						} else {
-							// Use the same SKU identity for both the name match and warehouse permissions.
-							products, err := getProductByMaFromCache(c.Request.Context(), tenantID, sku)
-							if err != nil || len(products) == 0 {
-								continue
-							}
-							group = getMapString(products[0], "LIST_TEN_NHOM_VTHH", "list_ten_nhom_vthh")
-							brand = getMapString(products[0], "NHAN_HIEU_NAME", "nhan_hieu_name")
+						// The catalog row the variant came from decides its warehouse
+						// permission. A lookup by name or model per SKU can miss and
+						// silently drop the stock of some sizes.
+						products, err := getProductByMaFromCache(c.Request.Context(), tenantID, sku)
+						if err != nil || len(products) == 0 {
+							continue
 						}
+						group := getMapString(products[0], "LIST_TEN_NHOM_VTHH", "list_ten_nhom_vthh")
+						brand := getMapString(products[0], "NHAN_HIEU_NAME", "nhan_hieu_name")
 						if engine.WarehouseProductAllowed(group, brand, inventoryGroups, inventoryBrands, allInventoryBrands) {
 							eligible = append(eligible, row)
 						}
@@ -1061,7 +1058,10 @@ func buildVariantResponse(ctx context.Context, tenantID, parentCode, color, size
 	//     exact size equality + substring colour, which misses "Size L"/"L (40)"
 	//     storage and EN/VI colour spelling ("trắng" vs stored "Gloss White").
 	//     The hybrid index ("FF901 — Gloss White — L") handles both.
-	if skuName == "" && len(slim) == 0 && hasVariantAttribute(color, size, brand) {
+	//     It answers with one SKU, so it runs only when colour and size are both
+	//     given. With either left open ("đen bóng còn size nào") one SKU would
+	//     pass for the whole list; the bilingual pass below returns every match.
+	if skuName == "" && len(slim) == 0 && strings.TrimSpace(color) != "" && strings.TrimSpace(size) != "" {
 		if hybridRows := hybridMatchVariant(ctx, tenantID, parentCode, effectiveParent, color, size, brand); len(hybridRows) > 0 {
 			hybridSlim := slimVariantsForLLM(rowsOfWebLine(withoutDKCopies(filterProductsByBrands(filterProductsByGroups(hybridRows, productGroups), allowedBrands, allBrands)), lineWebName))
 			if len(hybridSlim) > 0 {

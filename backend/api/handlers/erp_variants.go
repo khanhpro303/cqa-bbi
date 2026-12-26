@@ -193,10 +193,9 @@ func hybridMatchVariant(ctx context.Context, tenantID, parentCode, effectivePare
 		log.Printf("[erp_query] variant embedding fuzzy error: %v", embedErr)
 		return nil
 	}
-	// match.MA is only populated when the top SKU dominates its siblings
-	// (Specific). A variant query already names parent + attributes, so the
-	// pinpoint case is exactly what we want; a non-specific result falls through
-	// to the existing bilingual LLM remap.
+	// match.MA is the top SKU even when its siblings score almost the same
+	// (Specific=false). The caller therefore asks only with both colour and size,
+	// which name one SKU; no match falls through to the bilingual LLM remap.
 	if match.MA == "" {
 		return nil
 	}
