@@ -41,6 +41,21 @@
       </div>
     </form>
 
+    <template v-if="state">
+      <v-divider class="my-4" />
+      <v-switch
+        :model-value="state.assistants"
+        :label="t('firecrawl_assistants')"
+        :hint="t(state.enabled ? 'firecrawl_assistants_hint' : 'firecrawl_assistants_needs_key')"
+        :disabled="readonly || !state.enabled || !!operation"
+        :loading="operation === 'assistants'"
+        persistent-hint
+        color="primary"
+        density="compact"
+        data-testid="firecrawl-assistants"
+        @update:model-value="letAssistants(!!$event)"
+      />
+    </template>
   </v-card>
 </template>
 
@@ -54,6 +69,8 @@ import ConnectionNotice from './ConnectionNotice.vue'
 interface FirecrawlState {
   has_key: boolean
   enabled: boolean
+  /** Personal assistants may search the web with the key. */
+  assistants: boolean
 }
 
 const props = defineProps<{ tenantId: string; readonly?: boolean }>()
@@ -61,7 +78,7 @@ const { t } = useI18n()
 const endpoint = computed(() => `/tenants/${props.tenantId}/knowledge/firecrawl`)
 const state = ref<FirecrawlState | null>(null)
 const apiKey = ref('')
-const operation = ref<'load' | 'save' | 'clear' | 'test' | null>(null)
+const operation = ref<'load' | 'save' | 'clear' | 'test' | 'assistants' | null>(null)
 const { notice, dirty, markSaved, start: startRequest } = useConnectionNotice(() => [apiKey.value])
 let version = 0
 
@@ -98,6 +115,23 @@ async function save(clearKey: boolean) {
     const { data } = await api.put<FirecrawlState>(endpoint.value, clearKey ? { clear_key: true } : { api_key: key })
     if (request !== version) return
     apply(data)
+    startRequest().saved()
+  } catch {
+    if (request === version) saving.saveFailed()
+  } finally {
+    if (request === version) operation.value = null
+  }
+}
+
+async function letAssistants(assistants: boolean) {
+  if (props.readonly || operation.value || !state.value?.enabled) return
+  const request = version
+  operation.value = 'assistants'
+  const saving = startRequest()
+  try {
+    const { data } = await api.put<FirecrawlState>(endpoint.value, { assistants })
+    if (request !== version) return
+    state.value = data
     startRequest().saved()
   } catch {
     if (request === version) saving.saveFailed()

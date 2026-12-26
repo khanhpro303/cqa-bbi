@@ -690,6 +690,7 @@ func (a AgentTasksAPI) create(c *gin.Context) {
 		return
 	}
 	person := requestPerson(c)
+	agents.NoteOwnLinks(c.Request.Context(), person.tenantID, person.userID, req.Goal, req.Expected)
 	t, err := giveAgentTask(c.Request.Context(), person, req)
 	if err != nil {
 		agentTaskError(c, err)
@@ -961,7 +962,9 @@ func (a AgentTasksAPI) answer(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
-	if err := answerAgentTask(c.Request.Context(), requestPerson(c), c.Param("taskId"), req); err != nil {
+	person := requestPerson(c)
+	agents.NoteOwnLinks(c.Request.Context(), person.tenantID, person.userID, req.Text)
+	if err := answerAgentTask(c.Request.Context(), person, c.Param("taskId"), req); err != nil {
 		agentTaskError(c, err)
 		return
 	}

@@ -29,6 +29,16 @@ const (
 
 var errInvalidSourceURL = errors.New("enter a public HTTP or HTTPS URL")
 
+// What the company has to put right with its Firecrawl account.
+var (
+	// ErrFirecrawlRefused is also Firecrawl's answer for a website it does not
+	// read.
+	ErrFirecrawlRefused = errors.New("Firecrawl rejected the API key or its permissions")
+	ErrFirecrawlCredits = errors.New("Firecrawl credits are exhausted")
+	// ErrFirecrawlPage is a page without text to read.
+	ErrFirecrawlPage = errors.New("Firecrawl returned no readable text")
+)
+
 var markdownImagePattern = regexp.MustCompile(`!\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+["'][^"']*["'])?\)`)
 
 type ScrapedPage struct {
@@ -109,6 +119,27 @@ func (f *FirecrawlClient) ScrapePage(ctx context.Context, sourceURL string) (Scr
 }
 
 func (f *FirecrawlClient) scrapePage(ctx context.Context, sourceURL string) (ScrapedPage, error) {
+	page, err := f.scrapeAs(ctx, sourceURL, scrapeOptions{Timeout: firecrawlTimeout.Milliseconds()})
+	if err == nil && utf8.RuneCountInString(page.Text) > MaxTextChars {
+		return ScrapedPage{}, fmt.Errorf("Firecrawl: document is longer than %d characters", MaxTextChars)
+	}
+	return page, err
+}
+
+// scrapeOptions is what a scrape may ask of Firecrawl.
+type scrapeOptions struct {
+	Timeout int64 `json:"timeout"` // milliseconds
+	// MaxAge is how old a copy that Firecrawl has may be, in milliseconds.
+	MaxAge  int64          `json:"maxAge"`
+	Parsers []scrapeParser `json:"parsers,omitempty"`
+}
+
+type scrapeParser struct {
+	Type     string `json:"type"`
+	MaxPages int    `json:"maxPages,omitempty"`
+}
+
+func (f *FirecrawlClient) scrapeAs(ctx context.Context, sourceURL string, options scrapeOptions) (ScrapedPage, error) {
 	source, err := ParseSourceURL(sourceURL)
 	if err != nil {
 		return ScrapedPage{}, err
@@ -117,9 +148,8 @@ func (f *FirecrawlClient) scrapePage(ctx context.Context, sourceURL string) (Scr
 		URL             string   `json:"url"`
 		Formats         []string `json:"formats"`
 		OnlyMainContent bool     `json:"onlyMainContent"`
-		Timeout         int64    `json:"timeout"`
-		MaxAge          int      `json:"maxAge"`
-	}{sourceURL, []string{"markdown"}, true, firecrawlTimeout.Milliseconds(), 0})
+		scrapeOptions
+	}{sourceURL, []string{"markdown"}, true, options})
 	if err != nil {
 		return ScrapedPage{}, err
 	}
@@ -145,10 +175,7 @@ func (f *FirecrawlClient) scrapePage(ctx context.Context, sourceURL string) (Scr
 	}
 	text := NormalizeText(page.Markdown)
 	if text == "" {
-		return ScrapedPage{}, errors.New("Firecrawl returned no readable text")
-	}
-	if utf8.RuneCountInString(text) > MaxTextChars {
-		return ScrapedPage{}, fmt.Errorf("Firecrawl: document is longer than %d characters", MaxTextChars)
+		return ScrapedPage{}, ErrFirecrawlPage
 	}
 	images := extractPublicImageURLs(source, page.Markdown, page.Metadata.OGImage, page.Metadata.Image)
 	return ScrapedPage{Text: text, Title: strings.TrimSpace(page.Metadata.Title), Images: images}, nil
@@ -224,9 +251,9 @@ func (f *FirecrawlClient) request(ctx context.Context, method, path string, payl
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return nil, errors.New("Firecrawl rejected the API key or its permissions")
+		return nil, ErrFirecrawlRefused
 	case http.StatusPaymentRequired:
-		return nil, errors.New("Firecrawl credits are exhausted")
+		return nil, ErrFirecrawlCredits
 	case http.StatusTooManyRequests:
 		return nil, errors.New("Firecrawl rate limit reached")
 	default:

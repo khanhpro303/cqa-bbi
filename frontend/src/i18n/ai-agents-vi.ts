@@ -194,6 +194,8 @@ export default {
   ag_tool_help_propose_customer_message: 'Trợ lý riêng soạn tin gửi nhóm Zalo của khách. Tin chỉ đi khi bạn bấm duyệt trên trang. Kênh chạy Internbot thì tin vào nhóm giám thị để nhân viên chuyển cho khách.',
   ag_tool_search_drive: 'Tìm trong kho Google Drive',
   ag_tool_help_search_drive: 'Trợ lý riêng tìm và đọc ghi chú nội bộ trong kho Google Drive của công ty, chỉ những ghi chú bạn được đọc. Việc có đọc ghi chú không dành cho mọi nhân viên thì trên trang việc chỉ bạn và chủ tài khoản xem được kết quả.',
+  ag_tool_search_web: 'Tìm trên web',
+  ag_tool_help_search_web: 'Trợ lý riêng tìm trên web và đọc trang web công khai, kèm link nguồn. Chỉ mở trang tìm được hoặc link do chính bạn gửi. Việc đã đọc dữ liệu khách hàng thì không ra web được nữa. Cần chủ tài khoản bật ở AI Engines, mục Đọc web · Firecrawl.',
   ag_tool_read_file: 'Đọc file của việc',
   ag_tool_help_read_file: 'Trợ lý riêng đọc file người giao gửi kèm và file đã tạo trong cùng việc. Ảnh và bản scan do model AI nhìn rồi chép lại. Tự có, không cần chọn.',
   ag_tool_read_agent_playbook: 'Đọc hướng dẫn nghiệp vụ',

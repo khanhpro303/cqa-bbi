@@ -107,6 +107,9 @@ Mở **Tài liệu chatbot → Nhập từ link**, dán URL HTTP(S) công khai v
 **Ai được dùng**. Có thể nhập tiêu đề riêng. Nếu để trống, CQA lấy tiêu đề
 trang từ Firecrawl hoặc dùng tên miền. Tài liệu lưu link gốc để mở lại khi cần.
 
+Khóa này chỉ dùng để nhập link, cho tới khi Owner bật **Cho trợ lý riêng tìm và đọc web** trên cùng thẻ: xem
+[Tìm trên web](./my-assistants.md#tim-tren-web). Xóa khóa thì công tắc này cũng tắt.
+
 CQA gửi URL tới [Firecrawl Scrape v2](https://docs.firecrawl.dev/api-reference/endpoint/scrape)
 để lấy Markdown của trang. Việc đọc trang, chia đoạn và lập chỉ mục chạy nền.
 Nếu đọc thất bại, kiểm tra key và credit rồi nhập lại link. Khi tài liệu sẵn

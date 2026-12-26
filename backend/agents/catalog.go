@@ -90,6 +90,9 @@ var toolCatalog = []ToolInfo{
 	// The company's Google Drive notes (package drivekb), as the person the
 	// assistant works for may read them.
 	{Name: ToolSearchDrive, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true, Personal: true},
+	// The web, through the company's Firecrawl account, when its owner lets
+	// personal assistants use it.
+	{Name: ToolSearchWeb, Group: ToolGroupKnowledge, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true, Personal: true},
 	{Name: ToolReadAgentPlaybook, Group: ToolGroupKnowledge, Tiers: bothTiers, Hidden: true, Tasks: true},
 	// What a personal assistant only prepares: nothing is written or sent until
 	// the person it works for approves it on the app (agenttask.Proposer).
@@ -197,6 +200,7 @@ const (
 	ToolDelegateTask  = "delegate_task"
 	ToolReadFile      = "read_file"
 	ToolSearchDrive   = "search_drive"
+	ToolSearchWeb     = "search_web"
 	ToolPastWork      = "past_work"
 	// Changes a personal assistant proposes (agenttask.Proposer).
 	ToolProposeOrder           = "propose_order"
@@ -304,6 +308,8 @@ var ToolPermission = map[string][]string{
 	// Every note has its own readers (drivekb.Rules), whatever pages of the
 	// app they may open.
 	ToolSearchDrive: nil,
+	// Anybody can read the web.
+	ToolSearchWeb: nil,
 	// They answer with customers' codes and names (a code of several accounts
 	// lists them), which the app shows on its CRM pages.
 	ToolLookupOrder:    {"orders", "crm"},

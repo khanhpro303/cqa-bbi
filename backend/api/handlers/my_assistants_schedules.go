@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/knowledge"
 )
 
 // A person has their assistants do work at set times. A due time gives a task
@@ -156,6 +157,8 @@ func giveScheduled(ctx context.Context, store agenttask.Store, person workspaceP
 	}
 	expected := strings.TrimSpace(sch.Expected + "\n\n" +
 		engine.FillMessageTemplate(engine.TaskPromptText(sch.TenantID, engine.PromptMyAssistantScheduled), map[string]string{"gio_hen": at}, nil))
+	// Whoever saved it wrote the links in it (ownLinks).
+	agents.NoteOwnLinks(ctx, sch.TenantID, sch.UserID, sch.Goal, sch.Expected)
 	_, err := giveAgentTask(ctx, person, agentTaskInput{AgentID: sch.AgentID, Title: sch.Title, Goal: sch.Goal, Expected: expected, BudgetUSD: sch.BudgetUSD, once: id})
 	if err != nil && !errors.Is(err, agenttask.ErrGiven) {
 		// Nothing to report, unless the work was made after all. Left over, the
@@ -447,9 +450,13 @@ func (a assistantChat) schedule(ctx context.Context, args map[string]json.RawMes
 			*field = strings.TrimSpace(*value)
 		}
 	}
+	before := draft
 	set(&draft.Title, in.Title)
 	set(&draft.Goal, in.Goal)
 	set(&draft.Expected, in.Expected)
+	if err := a.ownLinks(ctx, before, draft); err != nil {
+		return nil, err
+	}
 	if in.Repeat != nil && *in.Repeat == agenttask.RepeatMonthly && draft.When.Repeat != agenttask.RepeatMonthly && in.MonthDay == nil {
 		return nil, &agents.ValidationError{Field: "month_day", Message: "chưa rõ ngày nào trong tháng: 1 đến 28, hoặc 0 là ngày cuối tháng"}
 	}
@@ -505,6 +512,25 @@ func (a assistantChat) schedule(ctx context.Context, args map[string]json.RawMes
 		out["notice"] = notice
 	}
 	return out, nil
+}
+
+// ownLinks refuses a schedule with a new link that the person did not write
+// themselves: its work may open every link in it (agents.IsOwnLink).
+func (a assistantChat) ownLinks(ctx context.Context, before, after assistantSchedule) error {
+	had := knowledge.LinksIn(before.Goal + "\n" + before.Expected)
+	for _, link := range knowledge.LinksIn(after.Goal + "\n" + after.Expected) {
+		if slices.Contains(had, link) {
+			continue
+		}
+		own, err := agents.IsOwnLink(ctx, a.person.tenantID, a.person.userID, link)
+		if err != nil {
+			return err
+		}
+		if !own {
+			return assistantRefusal{"link_not_from_user", "Chưa lưu: link " + link + " không có trong tin nhắn nào người dùng gửi gần đây. Nhờ họ gửi lại đúng link đó, bỏ link khỏi lịch, hoặc để họ tự đặt lịch trên trang Trợ lý của tôi."}
+		}
+	}
+	return nil
 }
 
 // scheduleNotice reports whether the bot can tell the results here, and what

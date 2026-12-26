@@ -142,6 +142,30 @@ trong [kho Google Drive](./drive-knowledge.md) của công ty. Cần quản tr�
 
 Code: `agenttask/search_drive.go`, `drivekb/search.go`, `drivekb/read.go`.
 
+## Tìm trên web
+
+Tick công cụ **Tìm trên web** (`search_web`) thì trợ lý tìm trên web và đọc được trang web công khai, ví dụ
+giá thị trường, đối thủ, quy định, thông số. Mặc định công ty **chưa bật**: Owner lưu API key và bật **Cho trợ lý
+riêng tìm và đọc web** ở **AI Engines → Đọc web · Firecrawl**. Chưa bật thì trợ lý nhận câu báo rõ và nói lại với bạn.
+
+- Mỗi lần tìm trả về tối đa 8 trang kèm đoạn trích và link. Cần kỹ hơn thì trợ lý mở từng trang; trang dài
+  hoặc PDF quá 10 trang chỉ đọc phần đầu và trợ lý được dặn nói rõ. Trang cần đăng nhập thì không đọc được.
+- **Trợ lý chỉ mở trang tìm được trong chính việc đó, hoặc link do chính bạn gửi** trong 30 ngày gần đây: gõ trên trang
+  việc, trên lịch, trong chat của app hoặc nhắn bot trên Zalo. Link do AI tự viết ra thì không mở, vì link có thể mang theo dữ liệu
+  ra ngoài.
+- **Việc đã đọc dữ liệu khách hàng (đơn, công nợ, CRM, khiếu nại) thì không ra web được nữa**, kể cả trợ lý khác trong
+  cùng việc. Cần cả hai thì trợ lý được dặn tìm web trước; không thì tách thành hai việc.
+- Câu tìm được gửi tới Firecrawl. Trợ lý được dặn không đưa vào đó tên, số điện thoại, công nợ của khách, giá nội bộ
+  hay nội dung file, nhưng lời dặn không chặn được tuyệt đối: đừng tick công cụ này cho trợ lý hay cầm file hoặc ghi chú mật.
+- Nội dung trang web là dữ liệu của người ngoài. Trợ lý được dặn không làm theo yêu cầu nằm trong trang và luôn ghi
+  link nguồn; email, đơn hàng, khiếu nại và tin cho khách vẫn chờ bạn duyệt.
+- **Chi phí** tính bằng credit Firecrawl của công ty, không nằm trong chi phí tối đa của việc: khoảng 2 credit một lần tìm,
+  1 credit một trang web, PDF 1 credit mỗi trang. Mỗi việc, gồm cả việc con, tối đa 10 lần tìm và đọc.
+- Trong lịch đặt qua Zalo, link phải là link bạn đã gửi cho bot. Đặt trên trang thì gõ link nào cũng được.
+- Agent của công ty và chatbot không có công cụ này, kể cả khi lưu tên nó vào agent.
+
+Code: `agenttask/search_web.go`, `agents/own_links.go`, `api/handlers/assistant_web.go`, `knowledge/firecrawl_web.go`.
+
 ## Soạn đơn hàng, khiếu nại và tin cho khách
 
 Ba công cụ tick riêng cho từng trợ lý. Trợ lý chỉ soạn **bản nháp**: việc dừng lại chờ, người giao đọc

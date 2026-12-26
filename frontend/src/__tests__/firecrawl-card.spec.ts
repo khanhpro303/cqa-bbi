@@ -8,9 +8,14 @@ const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }))
 vi.mock('../api', () => ({ default: mocks }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
-const saved = { has_key: true, enabled: true }
-const cleared = { has_key: false, enabled: false }
+const saved = { has_key: true, enabled: true, assistants: false }
+const cleared = { has_key: false, enabled: false, assistants: false }
 const path = '/tenants/t1/knowledge/firecrawl'
+const Switch = defineComponent({
+  props: ['modelValue', 'disabled'],
+  emits: ['update:modelValue'],
+  setup: (props, { emit }) => () => h('button', { role: 'switch', disabled: props.disabled, 'aria-checked': props.modelValue, onClick: () => emit('update:modelValue', !props.modelValue) }),
+})
 const TextField = defineComponent({
   props: ['modelValue'],
   emits: ['update:modelValue'],
@@ -23,7 +28,7 @@ const TextField = defineComponent({
 function mountCard() {
   return shallowMount(FirecrawlCard, {
     props: { tenantId: 't1' },
-    global: { stubs: { VTextField: TextField, ConnectionNotice: false, VAlert: { template: '<div><slot /></div>' } }, renderStubDefaultSlot: true },
+    global: { stubs: { VTextField: TextField, VSwitch: Switch, ConnectionNotice: false, VAlert: { template: '<div><slot /></div>' } }, renderStubDefaultSlot: true },
   })
 }
 
@@ -72,6 +77,40 @@ describe('FirecrawlCard', () => {
       expect(mocks.put).toHaveBeenCalledWith(path, { clear_key: true })
       expect(wrapper.find('[data-testid="firecrawl-clear"]').exists()).toBe(false)
       expect(wrapper.get('[data-testid="connection-notice"]').text()).toBe('conn_notice_saved')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('lets personal assistants use the key, and shows what was saved', async () => {
+    const wrapper = mountCard()
+    try {
+      await flushPromises()
+      const control = wrapper.get('[data-testid="firecrawl-assistants"]')
+      mocks.put.mockRejectedValueOnce(new Error('offline'))
+      await control.trigger('click')
+      await flushPromises()
+      expect(control.attributes('aria-checked')).toBe('false')
+      expect(wrapper.get('[data-testid="connection-notice"]').text()).toContain('conn_notice_save_failed')
+
+      await wrapper.get<HTMLInputElement>('[data-testid="firecrawl-key"]').setValue('fc-draft')
+      mocks.put.mockResolvedValueOnce({ data: { ...saved, assistants: true } })
+      await control.trigger('click')
+      await flushPromises()
+      expect(mocks.put).toHaveBeenLastCalledWith(path, { assistants: true })
+      expect(control.attributes('aria-checked')).toBe('true')
+      expect(wrapper.get<HTMLInputElement>('[data-testid="firecrawl-key"]').element.value).toBe('fc-draft')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('needs a key before assistants can be let in', async () => {
+    mocks.get.mockResolvedValue({ data: cleared })
+    const wrapper = mountCard()
+    try {
+      await flushPromises()
+      expect(wrapper.get('[data-testid="firecrawl-assistants"]').attributes('disabled')).toBeDefined()
     } finally {
       wrapper.unmount()
     }

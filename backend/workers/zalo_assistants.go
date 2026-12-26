@@ -34,6 +34,9 @@ func zaloOAAssistants(ctx context.Context, payload ZaloWebhookPayload, channel m
 	if err != nil {
 		log.Printf("[my-assistants] channel %s: read the sender's rights: %v", channel.ID, err)
 	}
+	if grant != nil && grant.ChatID != "" {
+		agents.NoteOwnLinks(ctx, channel.TenantID, staffUser, payload.Message.Text)
+	}
 	return grant
 }
 

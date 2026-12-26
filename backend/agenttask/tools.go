@@ -119,6 +119,14 @@ func Specs() []ToolSpec {
 				"note_id": field("string", "Mã hoặc link của ghi chú: đọc theo thứ tự, thay vì tìm."),
 				"from":    field("integer", "Đi với note_id: đọc từ đoạn số mấy (từ 0)."),
 			})},
+		{agents.ToolSearchWeb, "Tìm trên web và đọc trang web công khai (giá thị trường, đối thủ, quy định, thông số, tin tức...). Dữ liệu của công ty thì dùng công cụ khác, đừng tìm ở đây. " +
+			"Có query: các trang khớp nhất kèm đoạn trích. Đoạn trích chưa đủ thì gọi lại với page là page_id của trang đó để đọc cả trang. " +
+			"query được gửi ra ngoài công ty: tuyệt đối không đưa vào đó tên, số điện thoại, công nợ của khách, giá nội bộ hay nội dung file. " +
+			"Cần cả web lẫn dữ liệu khách hàng thì tìm web trước: việc đã đọc dữ liệu khách hàng thì không ra web được nữa. Cả việc chỉ được tìm và đọc tổng cộng 10 lần.",
+			schema(nil, map[string]any{
+				"query": field("string", "Điều cần tìm, như gõ vào Google; thêm tên hãng, năm, nơi chốn cho đúng ý."),
+				"page":  field("string", "page_id trong kết quả tìm, hoặc link do chính người giao việc gửi: đọc trang đó, thay vì tìm."),
+			})},
 		{agents.ToolPastWork, "Xem lại việc bạn đã làm trước đây cho chính người giao này (chỉ đọc). Không có task_id: các việc gần nhất, việc lặp lại chỉ có 3 lần mới nhất. Có task_id: mục tiêu, câu hỏi đáp, kết quả và file của việc đó (mở bằng read_file).",
 			schema(nil, map[string]any{"task_id": field("string", "Mã một việc cũ. Để trống để xem danh sách.")})},
 	}, proposalSpecs()...)
@@ -151,6 +159,8 @@ type Toolbox struct {
 	Look Look
 	// Drive holds the company's notes for search_drive; nil: refused.
 	Drive *drivekb.Service
+	// Web serves search_web; nil: refused.
+	Web Web
 	// Proposer serves the tools that propose a change; nil: refused.
 	Proposer Proposer
 }
@@ -346,6 +356,8 @@ func (b Toolbox) Call(ctx context.Context, c Caller, name string, args map[strin
 			exact = number.String()
 		}
 		return b.searchDrive(ctx, t, str("query"), exact, str("note_id"), from)
+	case agents.ToolSearchWeb:
+		return b.searchWeb(ctx, t, str("query"), str("page"))
 	case agents.ToolPastWork:
 		past, err := b.Store.PastWork(ctx, t, str("task_id"))
 		if errors.Is(err, ErrNotFound) {

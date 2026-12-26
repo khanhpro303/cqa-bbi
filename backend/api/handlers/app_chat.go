@@ -401,6 +401,7 @@ func (a *AppChatAPI) context(ctx context.Context, t appChatTurn, scope *engine.G
 	if slices.Contains(scope.AgentTools, agents.ToolMyAssistants) {
 		// The block knows an unconfirmed Zalo chat by its empty ID. Here
 		// the member is signed in, and the bot reported nothing.
+		agents.NoteOwnLinks(ctx, t.person.tenantID, t.person.userID, t.question.Text)
 		theirs := engine.GroupPermissionContext{TenantID: scope.TenantID, AgentKey: scope.AgentKey, AgentTools: scope.AgentTools,
 			Assistants: &engine.AssistantsGrant{UserID: t.person.userID, ChatID: "app-chat"}}
 		parts = append(parts, agenttask.AssistantsPrompt(ctx, &theirs))

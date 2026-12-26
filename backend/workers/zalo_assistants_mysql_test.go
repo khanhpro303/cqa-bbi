@@ -1,12 +1,16 @@
 package workers
 
 import (
+	"os"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/gorm"
@@ -97,8 +101,18 @@ func TestZaloOAAssistantsMySQL(t *testing.T) {
 	if err := testDB.Model(&models.AssistantChat{}).Where("id = ?", id).Update("confirmed_at", time.Now()).Error; err != nil {
 		t.Fatal(err)
 	}
-	if grant = zaloOAAssistants(t.Context(), turn, channel, credentials, "active", ""); grant == nil || grant.ChatID == "" {
+	priced := message("m3", "10001")
+	priced.Message.Text = "Xem https://gia.vn/mu nhé"
+	if addr := os.Getenv("TEST_REDIS_ADDR"); addr != "" {
+		saved := db.RedisClient
+		db.RedisClient = redis.NewClient(&redis.Options{Addr: addr})
+		t.Cleanup(func() { _ = db.RedisClient.Close(); db.RedisClient = saved })
+	}
+	if grant = zaloOAAssistants(t.Context(), collected("10001", message("m1", "10001"), priced), channel, credentials, "active", ""); grant == nil || grant.ChatID == "" {
 		t.Fatalf("after confirming: grant = %+v", grant)
+	}
+	if own, err := agents.IsOwnLink(t.Context(), tenant, staff, "https://gia.vn/mu"); err != nil || own != (db.RedisClient != nil) {
+		t.Errorf("the link the person sent is theirs = %v, %v", own, err)
 	}
 	link := testDB.Model(&models.ZaloWhitelist{}).Where("tenant_id = ? AND zalo_user_id = ?", tenant, "10001")
 	for _, c := range []struct {

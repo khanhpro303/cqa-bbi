@@ -147,6 +147,7 @@ var appChatRules = map[string]AppChatRule{
 	ToolDelegateTask:  appNo(appNoTask),
 	ToolReadFile:      appNo(appNoTask),
 	ToolSearchDrive:   appNo(appNoTask),
+	ToolSearchWeb:     appNo(appNoTask),
 	ToolPastWork:      appNo(appNoTask),
 	// The bots and this chat draft orders themselves; these are the drafts of
 	// work given to an assistant.

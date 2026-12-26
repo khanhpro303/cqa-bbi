@@ -29,7 +29,7 @@ Nếu một ô chỉ cho xem, hãy kiểm tra [quyền của bạn tại công t
 | --- | --- | --- |
 | **Astra DB** | Cấu hình kho lịch sử chat cũ gồm API Endpoint, token, keyspace và collection. | Khóa kết nối chỉ Owner sửa. Đây không phải màn quản lý Trí nhớ AI hay việc nội bộ. |
 | **Đọc tài liệu** | Kết nối dịch vụ chuyển PDF, Word và các tệp khác thành nội dung để nạp vào Knowledge. | Thử bằng một tệp không chứa dữ liệu nhạy cảm trước khi dùng rộng. |
-| **Đọc trang web (Firecrawl)** | Kết nối Firecrawl để nhập một trang công khai vào Knowledge. | Xem quy trình và chi phí gọi dịch vụ tại [Knowledge Base](../admin/knowledge-base.md#nhap-tu-link-firecrawl). |
+| **Đọc trang web (Firecrawl)** | Kết nối Firecrawl để nhập một trang công khai vào Knowledge, và cho trợ lý riêng [tìm trên web](../admin/my-assistants.md#tim-tren-web) khi Owner bật. | Xem quy trình và chi phí gọi dịch vụ tại [Knowledge Base](../admin/knowledge-base.md#nhap-tu-link-firecrawl). |
 
 Tài liệu chatbot, Google Drive và quyền đọc tài liệu được quản lý ở trang **Tài liệu chatbot**, không nằm trong AI Engines.
 
