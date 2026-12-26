@@ -80,9 +80,17 @@ type crmGroupBotChange struct {
 	archived []models.CRMGroup
 }
 
-// findCRMGroupBotChange checks that the group can be handed to channelID. In a
-// transaction (lock) it holds what the change depends on until the end.
-func findCRMGroupBotChange(tx *gorm.DB, tenantID, groupID, channelID string, lock bool) (crmGroupBotChange, error) {
+// crmGroupBotChangeRequest names the account that the person saw in charge, so
+// an old page does not undo what a colleague just changed.
+type crmGroupBotChangeRequest struct {
+	ChannelID     string `json:"channel_id" form:"channel_id" binding:"required,max=36"`
+	FromChannelID string `json:"from_channel_id" form:"from_channel_id" binding:"required,max=36"`
+}
+
+// findCRMGroupBotChange checks that the group can be handed to another account.
+// In a transaction (lock) it holds what the change depends on until the end.
+func findCRMGroupBotChange(tx *gorm.DB, tenantID, groupID string, req crmGroupBotChangeRequest, lock bool) (crmGroupBotChange, error) {
+	channelID := req.ChannelID
 	var change crmGroupBotChange
 	query := tx.Where("id = ? AND tenant_id = ?", groupID, tenantID)
 	if lock {
@@ -109,6 +117,10 @@ func findCRMGroupBotChange(tx *gorm.DB, tenantID, groupID, channelID string, loc
 		return change, notFound
 	}
 	change.from = current.Name
+	if req.FromChannelID != current.ID {
+		return change, &personalZaloLinkError{http.StatusConflict, "crm_group_bot_changed",
+			fmt.Sprintf("Nhóm này vừa được giao cho %q. Hãy đóng cửa sổ này và mở lại để xem thông tin mới.", current.Name)}
+	}
 	if channelID == current.ID {
 		return change, &personalZaloLinkError{http.StatusConflict, "personal_zalo_bot_already_in_charge",
 			fmt.Sprintf("%q đang phụ trách nhóm này rồi.", current.Name)}
@@ -132,16 +144,27 @@ func findCRMGroupBotChange(tx *gorm.DB, tenantID, groupID, channelID string, loc
 	if err := refusePersonalZaloBot(bot); err != nil {
 		return change, err
 	}
-	for _, crm := range groups[at].crm {
-		if crm.ID == groupID || crm.ChannelID != channelID && crm.ZaloGroupID != bot.ZaloGroupID {
-			continue
+	// Hand it only to an account that is surely in the group now.
+	if bot.Status != personalZaloGroupReady {
+		return change, &personalZaloLinkError{http.StatusConflict, "personal_zalo_group_unverified",
+			fmt.Sprintf("Chưa đọc được danh sách nhóm gần đây của %q. Hãy kiểm tra tài khoản còn kết nối rồi thử lại.", bot.ChannelName)}
+	}
+	for i, group := range groups {
+		for _, crm := range group.crm {
+			if crm.ID == groupID || crm.ZaloGroupID != bot.ZaloGroupID && (i != at || crm.ChannelID != channelID) {
+				continue
+			}
+			if i != at {
+				return change, &personalZaloLinkError{http.StatusConflict, "personal_zalo_group_number_taken",
+					fmt.Sprintf("Mã nhóm này ở %q trùng với mã của nhóm CRM %q, nên chưa giao nhóm cho bot này được.", bot.ChannelName, crm.Name)}
+			}
+			if !crm.ArchivedAt.Valid {
+				return change, &personalZaloLinkError{http.StatusConflict, "crm_group_already_linked",
+					fmt.Sprintf("Nhóm Zalo này đã gắn cho %q trong nhóm CRM %q. Hãy lưu trữ một trong hai nhóm CRM.", bot.ChannelName, crm.Name)}
+			}
+			crm.TenantID = tenantID
+			change.archived = append(change.archived, crm)
 		}
-		if !crm.ArchivedAt.Valid {
-			return change, &personalZaloLinkError{http.StatusConflict, "crm_group_already_linked",
-				fmt.Sprintf("Nhóm Zalo này đã gắn cho %q trong nhóm CRM %q. Hãy lưu trữ một trong hai nhóm CRM.", bot.ChannelName, crm.Name)}
-		}
-		crm.TenantID = tenantID
-		change.archived = append(change.archived, crm)
 	}
 	change.to = bot
 	return change, nil
@@ -211,8 +234,12 @@ func moveCRMGroupToBot(tx *gorm.DB, group models.CRMGroup, channelID, zaloGroupI
 		if !move.Assigned || move.NewID == "" || move.NewID == move.WhitelistID {
 			continue
 		}
-		if err := tx.Where("group_id = ? AND zalo_whitelist_id = ?", group.ID, move.WhitelistID).Delete(&models.CRMGroupEmployee{}).Error; err != nil {
-			return err
+		removed := tx.Where("group_id = ? AND zalo_whitelist_id = ?", group.ID, move.WhitelistID).Delete(&models.CRMGroupEmployee{})
+		if removed.Error != nil {
+			return removed.Error
+		}
+		if removed.RowsAffected == 0 {
+			continue // Someone just took them out of the group.
 		}
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
 			Create(&models.CRMGroupEmployee{GroupID: group.ID, ZaloWhitelistID: move.NewID}).Error; err != nil {
@@ -263,8 +290,13 @@ func PreviewCRMGroupBotChange(c *gin.Context) {
 	if refuseIfAlertTarget(c, tenantID, groupID) {
 		return
 	}
+	var req crmGroupBotChangeRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+		return
+	}
 	tx := db.DB.WithContext(c.Request.Context())
-	change, err := findCRMGroupBotChange(tx, tenantID, groupID, c.Query("channel_id"), false)
+	change, err := findCRMGroupBotChange(tx, tenantID, groupID, req, false)
 	if err != nil {
 		writePersonalZaloLinkError(c, err, "failed_to_preview_bot_change")
 		return
@@ -272,7 +304,8 @@ func PreviewCRMGroupBotChange(c *gin.Context) {
 	preview := struct {
 		UnknownStaff []string `json:"unknown_staff"` // the new bot does not know them as staff
 		Campaigns    []string `json:"campaigns"`     // send through the bot in charge now
-		Jobs         []string `json:"jobs"`          // the same
+		Jobs         []string `json:"jobs"`          // the same, for who may see them
+		HiddenJobs   int      `json:"hidden_jobs"`   // how many, for everyone else
 		OpenOrders   int64    `json:"open_orders"`   // unfinished carts and confirmations, cancelled
 		OpenWorks    int64    `json:"open_works"`    // their reminders in the group stop
 		Unconfirmed  bool     `json:"unconfirmed"`   // the new bot's settings must name it as an internal group
@@ -313,6 +346,9 @@ func PreviewCRMGroupBotChange(c *gin.Context) {
 			return
 		}
 	}
+	if !middleware.HasTenantPermission(c, "jobs", "r") {
+		preview.Jobs, preview.HiddenJobs = []string{}, len(preview.Jobs)
+	}
 	preview.OpenOrders = carts + actions
 	confirmed, err := personalZaloGroupConfirmed(tx, tenantID, change.group.ChannelID, change.group.ZaloGroupID)
 	if err == nil && confirmed {
@@ -329,9 +365,7 @@ func PreviewCRMGroupBotChange(c *gin.Context) {
 // ChangeCRMGroupBot hands a group to another account that is in it.
 func ChangeCRMGroupBot(cfg *config.Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var req struct {
-			ChannelID string `json:"channel_id" binding:"required,max=36"`
-		}
+		var req crmGroupBotChangeRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 			return
@@ -344,7 +378,7 @@ func ChangeCRMGroupBot(cfg *config.Config) gin.HandlerFunc {
 		var change crmGroupBotChange
 		err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			var err error
-			if change, err = findCRMGroupBotChange(tx, tenantID, groupID, req.ChannelID, true); err != nil {
+			if change, err = findCRMGroupBotChange(tx, tenantID, groupID, req, true); err != nil {
 				return err
 			}
 			// One account's number for a group belongs to one CRM group. An
@@ -375,6 +409,7 @@ func ChangeCRMGroupBot(cfg *config.Config) gin.HandlerFunc {
 		db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "crm_group.change_bot", "crm_group", groupID,
 			fmt.Sprintf("Đổi bot phụ trách nhóm %q: %s → %s", change.group.Name, change.from, change.to.ChannelName), "", c.ClientIP())
 		realtime.Publish(background, tenantID, realtime.EventCRMPersonalZaloGroupsUpdated)
+		realtime.Publish(background, tenantID, realtime.EventCRMGroupMembersUpdated)
 		// Until the new list is read, staff who are only in the chat are unknown.
 		var groups []personalZaloCRMMemberGroup
 		if err := personalZaloCRMMemberGroups(db.DB.WithContext(ctx), tenantID, []string{groupID}).Find(&groups).Error; err != nil {

@@ -16,7 +16,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
-	"gorm.io/gorm"
 )
 
 // Accounts A and B are in the same real group. As on Zalo, each knows the
@@ -52,14 +51,18 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 	create(&a, &b, &waiting)
 
 	router := gin.New()
+	permissions := `{"crm":"rw","jobs":"r"}`
 	router.Use(func(c *gin.Context) {
 		c.Set("tenant_id", tenant)
+		c.Set("tenant_role", "member")
+		c.Set("tenant_permissions", permissions)
 		c.Set("internal_request_id", "fixture")
 	})
 	router.POST("/roster", IngestPersonalZaloRoster)
 	router.GET("/unlinked", ListUnlinkedPersonalZaloGroups)
 	router.GET("/bots", ListPersonalZaloCRMGroupBots)
 	router.POST("/groups", CreateCRMGroup)
+	router.POST("/groups/:id/archive", ArchiveCRMGroup)
 	router.POST("/groups/:id/restore", RestoreCRMGroup)
 	router.GET("/groups/:id/bot-change", PreviewCRMGroupBotChange)
 	router.PUT("/groups/:id/bot", ChangeCRMGroupBot(&config.Config{}))
@@ -219,6 +222,7 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 		UnknownStaff []string `json:"unknown_staff"`
 		Campaigns    []string `json:"campaigns"`
 		Jobs         []string `json:"jobs"`
+		HiddenJobs   int      `json:"hidden_jobs"`
 		OpenOrders   int      `json:"open_orders"`
 		OpenWorks    int      `json:"open_works"`
 		Unconfirmed  bool     `json:"unconfirmed"`
@@ -231,30 +235,58 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 		}
 	}
 	settings("bot-a", `{"chatbot_mode":"chatbot","personal_zalo_group_reply_enabled":true,"personal_zalo_alert_confirmed_groups":["9001"]}`)
-	request(http.MethodGet, "/groups/"+group.ID+"/bot-change?channel_id=bot-b", "", http.StatusOK, &preview)
+	previewB := "/groups/" + group.ID + "/bot-change?channel_id=bot-b&from_channel_id=bot-a"
+	request(http.MethodGet, previewB, "", http.StatusOK, &preview)
 	if !slices.Equal(preview.UnknownStaff, []string{"Bình"}) || !slices.Equal(preview.Campaigns, []string{"Chào hàng tháng 1", "Hỏi thăm sau giao"}) ||
-		!slices.Equal(preview.Jobs, []string{"Gửi đối soát"}) || preview.OpenOrders != 1 || preview.OpenWorks != 1 || !preview.Unconfirmed {
+		!slices.Equal(preview.Jobs, []string{"Gửi đối soát"}) || preview.HiddenJobs != 0 || preview.OpenOrders != 1 || preview.OpenWorks != 1 || !preview.Unconfirmed {
 		t.Fatalf("preview: %+v", preview)
 	}
 	settings("bot-a", chatbot)
-	request(http.MethodGet, "/groups/"+group.ID+"/bot-change?channel_id=bot-b", "", http.StatusOK, &preview)
+	permissions = `{"crm":"rw"}`
+	request(http.MethodGet, previewB, "", http.StatusOK, &preview)
 	if preview.Unconfirmed {
 		t.Fatal("A never named the group as internal, so B does not have to")
 	}
+	if len(preview.Jobs) != 0 || preview.HiddenJobs != 1 {
+		t.Fatalf("job names are only for people who may see jobs: %+v", preview)
+	}
 	// A group that gets staff alerts keeps its bot. The preview already says so.
 	settings("bot-c", fmt.Sprintf(`{"chatbot_mode":"chatbot","handover_alert_group_id":%q}`, group.ID))
-	request(http.MethodGet, "/groups/"+group.ID+"/bot-change?channel_id=bot-b", "", http.StatusConflict, nil)
+	request(http.MethodGet, previewB, "", http.StatusConflict, nil)
 	settings("bot-c", chatbot)
 
 	// B takes over, under its own number for the group.
-	change := func(channelID string, want int) {
+	change := func(from, to string, want int) {
 		t.Helper()
-		request(http.MethodPut, "/groups/"+group.ID+"/bot", fmt.Sprintf(`{"channel_id":%q}`, channelID), want, nil)
+		request(http.MethodPut, "/groups/"+group.ID+"/bot", fmt.Sprintf(`{"channel_id":%q,"from_channel_id":%q}`, to, from), want, nil)
 	}
-	change("bot-a", http.StatusConflict)
-	change("bot-c", http.StatusConflict)
-	change("nobody", http.StatusNotFound)
-	change("bot-b", http.StatusOK)
+	captured := func(channel models.Channel, at time.Time) {
+		t.Helper()
+		if err := database.Model(&models.PersonalZaloInternbotRoster{}).Where("channel_id = ?", channel.ID).Update("captured_at", at).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	change("bot-a", "bot-a", http.StatusConflict)
+	change("bot-a", "bot-c", http.StatusConflict)
+	change("bot-a", "nobody", http.StatusNotFound)
+	// Nobody knows whether B is still in the group.
+	create(&models.Conversation{ID: "b-chat", TenantID: tenant, ChannelID: "bot-b", ExternalConversationID: "group:8001", Metadata: "{}"})
+	captured(b, time.Now().Add(-48*time.Hour))
+	change("bot-a", "bot-b", http.StatusConflict)
+	captured(b, at)
+	// B's number for the group is taken by a CRM group for another real one.
+	create(&models.CRMGroup{ID: "other-real-group", TenantID: tenant, ChannelID: "bot-c", ZaloGroupID: "8001", ZaloGlobalID: "GROUP_OTHER_1", Name: "Nhóm khác", CustomerCode: "S002"})
+	var separate map[string]personalZaloCRMGroupBots
+	request(http.MethodGet, "/bots", "", http.StatusOK, &separate)
+	if len(separate[group.ID].Bots) != 3 || len(separate[group.ID].Duplicates) != 0 {
+		t.Fatalf("two real groups were taken for one: %+v", separate)
+	}
+	change("bot-a", "bot-b", http.StatusConflict)
+	if err := database.Unscoped().Delete(&models.CRMGroup{}, "id = ?", "other-real-group").Error; err != nil {
+		t.Fatal(err)
+	}
+	change("bot-a", "bot-b", http.StatusOK)
+	change("bot-a", "bot-c", http.StatusConflict) // From a page opened before.
 	var changed models.CRMGroup
 	if err := database.Take(&changed, "id = ?", group.ID).Error; err != nil || changed.ChannelID != "bot-b" || changed.ZaloGroupID != "8001" ||
 		changed.ZaloGlobalID != shared || changed.CustomerCode != "S001" || changed.Name != group.Name {
@@ -274,6 +306,12 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 	}
 	if hears(a, "9001", "777", "") || !hears(b, "8001", "666", "") || hears(b, "8001", "444", "bot-a") {
 		t.Fatal("after the change only B serves the customer, and not A")
+	}
+	// It is still a customer's group for A, whose drafts must not go there.
+	for groupID, want := range map[string]bool{"9001": true, "9002": false} {
+		if serves, err := personalZaloGroupServesAnyCustomer(database, a, groupID); err != nil || serves != want {
+			t.Fatalf("group %s of A has a customer: %v, want %v (%v)", groupID, serves, want, err)
+		}
 	}
 	if got := places(&models.DropshipShipment{}); !maps.Equal(got, map[string]string{"parcel": "bot-b/8001"}) {
 		t.Fatalf("the parcel's notices do not follow the group: %v", got)
@@ -299,9 +337,12 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 		len(bots["old-duplicate"].Duplicates) != 1 {
 		t.Fatalf("bots of linked groups: %+v", bots)
 	}
-	change("bot-a", http.StatusConflict)
-	if err := database.Model(&models.CRMGroup{}).Where("id = ?", "old-duplicate").Update("archived_at", gorm.Expr("NOW()")).Error; err != nil {
-		t.Fatal(err)
+	change("bot-b", "bot-a", http.StatusConflict)
+	// Two people keep different ones: the second archives nothing.
+	request(http.MethodPost, "/groups/old-duplicate/archive?keep="+group.ID, "", http.StatusOK, nil)
+	request(http.MethodPost, "/groups/"+group.ID+"/archive?keep=old-duplicate", "", http.StatusConflict, nil)
+	if err := database.Take(&changed, "id = ?", group.ID).Error; err != nil {
+		t.Fatalf("no CRM group is left for the Zalo group: %v", err)
 	}
 	request(http.MethodPost, "/groups/old-duplicate/restore", "", http.StatusConflict, nil)
 
@@ -312,7 +353,7 @@ func TestSharedPersonalZaloGroupHasOneBotInChargeMySQL(t *testing.T) {
 		t.Fatalf("B left: %+v", bots[group.ID])
 	}
 	// Nothing silences A because of the archived CRM group that had its number.
-	change("bot-a", http.StatusOK)
+	change("bot-b", "bot-a", http.StatusOK)
 	answers := func(channel models.Channel, groupID, senderID string) bool {
 		t.Helper()
 		blocked, err := personalZaloGroupBlocked(t.Context(), tenant, groupID)

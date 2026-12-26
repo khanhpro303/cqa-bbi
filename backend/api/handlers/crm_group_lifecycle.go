@@ -120,7 +120,12 @@ func stopGroupWork(ctx context.Context, tenantID, zaloGroupID, reason string) {
 	}
 }
 
+var errKeptCRMGroupArchived = errors.New("the CRM group to keep is archived")
+
 // ArchiveCRMGroup moves a group to the archive (soft delete). Reversible.
+// ?keep=<id> names the CRM group that stays in charge of the same Zalo group:
+// if a colleague has archived that one, nothing is archived, or no bot would
+// be left.
 func ArchiveCRMGroup(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	groupID := c.Param("id")
@@ -133,7 +138,27 @@ func ArchiveCRMGroup(c *gin.Context) {
 	if refuseIfAlertTarget(c, tenantID, groupID) {
 		return
 	}
-	if err := db.DB.Where("id = ? AND tenant_id = ?", groupID, tenantID).Delete(&models.CRMGroup{}).Error; err != nil {
+	err := db.DB.Transaction(func(tx *gorm.DB) error {
+		if keep := c.Query("keep"); keep != "" {
+			if err := lockCRMGroupIdentity(tx, tenantID); err != nil {
+				return err
+			}
+			var kept int64
+			if err := tx.Model(&models.CRMGroup{}).Where("id = ? AND tenant_id = ? AND id <> ?", keep, tenantID, groupID).Count(&kept).Error; err != nil {
+				return err
+			}
+			if kept == 0 {
+				return errKeptCRMGroupArchived
+			}
+		}
+		return tx.Where("id = ? AND tenant_id = ?", groupID, tenantID).Delete(&models.CRMGroup{}).Error
+	})
+	if errors.Is(err, errKeptCRMGroupArchived) {
+		c.JSON(http.StatusConflict, gin.H{"error": "kept_group_archived",
+			"details": "Nhóm CRM bạn muốn giữ vừa được lưu trữ, nên chưa thay đổi gì. Hãy tải lại trang."})
+		return
+	}
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_archive_group"})
 		return
 	}

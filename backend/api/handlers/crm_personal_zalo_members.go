@@ -337,7 +337,7 @@ func loadPersonalZaloCRMMemberIdentities(database *gorm.DB, channel models.Chann
 	if err := personalZaloIdentityLinks(database, channel).
 		Select("sender_id AS id, kind AS role, account.account_name AS name").
 		Joins("JOIN (?) AS account ON account.account_id = target_id",
-			database.Model(&models.Channel{}).Select("id AS account_id, name AS account_name").Where("tenant_id = ?", channel.TenantID)).
+			db.PersonalZaloBotChannels(database, channel.TenantID).Select("id AS account_id, name AS account_name")).
 		Where("kind = ? AND sender_id IN ?", models.PersonalZaloSiblingIdentity, ids).
 		Scan(&siblings).Error; err != nil {
 		return nil, err

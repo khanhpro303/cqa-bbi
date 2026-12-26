@@ -66,14 +66,16 @@ im lặng.
   lời nhắc việc trong nhóm, và nhân viên mà bot mới chưa nhận ra. Khiếu nại và việc
   đang mở, tin báo giao hàng và tin báo đơn đang chờ khách trả lời đi theo nhóm sang
   bot mới. Với nhóm nội bộ, bot mới chỉ gửi được việc và cảnh báo sau khi nhóm được
-  chọn và xác nhận trong Kênh chat của bot đó.
+  chọn và xác nhận trong Kênh chat của bot đó. Chỉ giao được nhóm cho bot mà CQA vừa
+  đọc thấy đang ở trong nhóm.
 - **Cảnh báo.** Nếu một nhóm Zalo từng được gắn cho hai bot, phần Nhóm CRM hiện cảnh
   báo để chọn bot muốn giữ. CQA cũng báo khi bot phụ trách đã rời nhóm, chưa được
   duyệt hoặc đang tắt kênh.
 - **Bot khác của công ty không phải là khách.** Tin gửi từ một tài khoản bot khác,
   kể cả khi nhân viên gõ tay trên tài khoản đó, không được trả lời, không tạo đơn,
-  khiếu nại hay việc nội bộ. Tin giao việc và nhắc việc vẫn gửi được vào nhóm có bot
-  khác của công ty, miễn là bot đó đang kết nối.
+  khiếu nại hay việc nội bộ. Nếu tài khoản đó đã được liên kết là nhân viên trong Kênh
+  chat thì vẫn dùng bot như nhân viên. Tin giao việc và nhắc việc vẫn gửi được vào nhóm
+  có bot khác của công ty, miễn là bot đó đang kết nối.
 
 Zalo cấp cho mỗi tài khoản một mã riêng cho cùng một nhóm và cùng một người. CQA nhận
 ra nhóm và bot nhờ mã chung mà Zalo gửi kèm. Mã chung được đọc dần theo từng đợt danh

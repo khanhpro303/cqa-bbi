@@ -103,7 +103,7 @@ func (s *personalZaloOrderDraftSender) Recipients(ctx context.Context, tenantID,
 			!roster.contains(mode.SupervisorGroupID) || !personalZaloRosterContainsAny(roster, sourceGroups) {
 			continue
 		}
-		servesCustomer, err := personalZaloGroupServesAnyCustomer(s.database.WithContext(ctx), tenantID, mode.SupervisorGroupID)
+		servesCustomer, err := personalZaloGroupServesAnyCustomer(s.database.WithContext(ctx), channel, mode.SupervisorGroupID)
 		if err != nil {
 			return nil, err
 		}
@@ -282,7 +282,7 @@ func (s *personalZaloOrderDraftSender) checkSupervisorReceiptTarget(ctx context.
 	if err != nil {
 		return err
 	}
-	servesCustomer, err := personalZaloGroupServesAnyCustomer(database, channel.TenantID, mode.SupervisorGroupID)
+	servesCustomer, err := personalZaloGroupServesAnyCustomer(database, channel, mode.SupervisorGroupID)
 	if err != nil {
 		return err
 	}
@@ -325,12 +325,20 @@ func personalZaloCustomerGroupIDs(groups []models.CRMGroup) map[string]bool {
 	return result
 }
 
-func personalZaloGroupServesAnyCustomer(database *gorm.DB, tenantID, zaloGroupID string) (bool, error) {
+// personalZaloGroupServesAnyCustomer tells whether the group that the channel's
+// account knows as zaloGroupID is a customer's. Another account can be in
+// charge of it in CRM, under its own number for the group.
+func personalZaloGroupServesAnyCustomer(database *gorm.DB, channel models.Channel, zaloGroupID string) (bool, error) {
+	roster, err := loadPersonalZaloInternbotRoster(database, channel)
+	if err != nil {
+		return false, err
+	}
+	group, _ := roster.find(zaloGroupID)
+	tenantID := channel.TenantID
 	var count int64
 	subquery := database.Model(&models.CRMGroupCustomerCode{}).Select("group_id").
 		Where("tenant_id = ? AND TRIM(customer_code) <> ''", tenantID)
-	err := database.Model(&models.CRMGroup{}).
-		Where("tenant_id = ? AND zalo_group_id = ?", tenantID, zaloGroupID).
+	err = crmGroupOfPersonalZaloGroup(database, tenantID, zaloGroupID, group.GlobalID).
 		Where("TRIM(customer_code) <> '' OR id IN (?)", subquery).
 		Count(&count).Error
 	return count > 0, err

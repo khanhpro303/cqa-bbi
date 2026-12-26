@@ -19,6 +19,7 @@ interface Preview {
   unknown_staff: string[]
   campaigns: string[]
   jobs: string[]
+  hidden_jobs: number // the person may not see their names
   open_orders: number
   open_works: number
   unconfirmed: boolean
@@ -30,7 +31,11 @@ const preview = ref<Preview | null>(null)
 const error = ref('')
 const saving = ref(false)
 
-const others = computed(() => props.bots.filter(bot => bot.channel_id !== props.group.channel_id))
+// A group goes only to an account that is surely in it now.
+const choices = computed(() => props.bots.map(bot => ({ ...bot, can_serve: bot.can_serve && bot.status === 'ready' })))
+const others = computed(() => choices.value.filter(bot => bot.channel_id !== props.group.channel_id))
+const able = computed(() => others.value.some(bot => bot.channel_id === chosen.value && bot.can_serve))
+const request = computed(() => ({ channel_id: chosen.value, from_channel_id: props.group.channel_id }))
 const nameOf = (id: string) => props.bots.find(bot => bot.channel_id === id)?.channel_name || ''
 const effects = computed(() => {
   const found = preview.value
@@ -42,6 +47,7 @@ const effects = computed(() => {
     found.unconfirmed && t('crm_bot_change_unconfirmed', { bot: to }),
     found.campaigns.length && t('crm_bot_change_campaigns', { bot: from, names: found.campaigns.join(', ') }),
     found.jobs.length && t('crm_bot_change_jobs', { names: found.jobs.join(', ') }),
+    found.hidden_jobs && t('crm_bot_change_hidden_jobs', { count: found.hidden_jobs }),
     found.open_orders && t('crm_bot_change_orders', { count: found.open_orders }),
     found.open_works && t('crm_bot_change_works', { count: found.open_works }),
   ].filter((text): text is string => !!text)
@@ -63,7 +69,7 @@ watch([open, chosen], async ([shown, channelID], _, onCleanup) => {
   onCleanup(() => controller.abort())
   try {
     const { data } = await api.get<Preview>(`/tenants/${props.tenantId}/crm/groups/${props.group.id}/bot-change`, {
-      params: { channel_id: channelID }, signal: controller.signal,
+      params: request.value, signal: controller.signal,
     })
     if (!controller.signal.aborted) preview.value = data
   } catch (err) {
@@ -76,7 +82,7 @@ async function save() {
   error.value = ''
   try {
     const { data } = await api.put<{ channel_name: string }>(
-      `/tenants/${props.tenantId}/crm/groups/${props.group.id}/bot`, { channel_id: chosen.value })
+      `/tenants/${props.tenantId}/crm/groups/${props.group.id}/bot`, request.value)
     open.value = false
     emit('changed', data.channel_name)
   } catch (err) {
@@ -95,7 +101,7 @@ async function save() {
         <span>{{ t('crm_bot_change_title') }} <span class="text-primary">{{ group.name }}</span></span>
       </v-card-title>
       <v-card-text>
-        <GroupBotPicker v-model="chosen" :bots="bots" :tenant-id="tenantId" :current="group.channel_id" />
+        <GroupBotPicker v-model="chosen" :bots="choices" :tenant-id="tenantId" :current="group.channel_id" />
         <p v-if="!others.some(bot => bot.can_serve)" class="mt-3 mb-0">{{ t('crm_bot_change_only') }}</p>
         <p v-if="chosen && !preview && !error" class="mt-4 mb-0" role="status">{{ t('crm_bot_change_checking') }}</p>
         <div v-if="preview" class="mt-4" data-testid="crm-bot-change-effects">
@@ -109,7 +115,7 @@ async function save() {
       <v-card-actions>
         <v-spacer />
         <v-btn variant="text" :disabled="saving" @click="open = false">{{ t('crm_bot_change_cancel') }}</v-btn>
-        <v-btn color="primary" variant="flat" :loading="saving" :disabled="!preview || saving" data-testid="crm-bot-change-submit" @click="save">
+        <v-btn color="primary" variant="flat" :loading="saving" :disabled="!preview || !able || saving" data-testid="crm-bot-change-submit" @click="save">
           {{ chosen ? t('crm_bot_change_submit', { bot: nameOf(chosen) }) : t('crm_bot_change') }}
         </v-btn>
       </v-card-actions>

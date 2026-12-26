@@ -2278,8 +2278,9 @@ watch([linkGroups, personalRosterGroups], () => {
   const listed = linkFromList.value ? personalRosterGroups.value : linkGroups.value
   const fresh = listed.find(group => group.key === linkGroup.value?.key)
   if (!fresh) return
+  const unasked = linkBot.value === onlyBot(linkGroup.value!.bots)
   linkGroup.value = fresh
-  if (!fresh.bots.some(bot => bot.channel_id === linkBot.value && bot.can_serve)) linkBot.value = onlyBot(fresh.bots)
+  if (unasked || !fresh.bots.some(bot => bot.channel_id === linkBot.value && bot.can_serve)) linkBot.value = onlyBot(fresh.bots)
 })
 
 // Who is in charge of each personal Zalo group, and which other bots are in it.
@@ -2322,14 +2323,14 @@ async function archiveGroup(g: any) {
 async function keepGroupBot(group: any, others: any[]) {
   const names = { bot: group.channel?.name || '', name: group.name, others: others.map(other => other.channel?.name || other.name).join(', ') }
   if (!confirm(t('crm_bot_conflict_confirm', names))) return
-  await archiveGroups(others, t('crm_bot_conflict_solved', names))
+  await archiveGroups(others, t('crm_bot_conflict_solved', names), group.id)
 }
 
-async function archiveGroups(targets: any[], done: string) {
+async function archiveGroups(targets: any[], done: string, keep?: string) {
   try {
     for (const g of targets) {
       groupBusyId.value = g.id
-      await api.post(`/tenants/${tenantId.value}/crm/groups/${g.id}/archive`)
+      await api.post(`/tenants/${tenantId.value}/crm/groups/${g.id}/archive`, null, { params: { keep } })
     }
     showSnack(done, 'success')
   } catch (err: any) {

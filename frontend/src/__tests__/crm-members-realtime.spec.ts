@@ -275,7 +275,7 @@ it('links a synced personal Zalo group with the existing CRM customer code selec
   const personalChannel = { id: 'a', channel_type: 'personal_zalo_import', name: 'Bot A', is_active: true }
   vi.mocked(api.get).mockImplementation(async (url) => {
     if (url.endsWith('/channels')) return { data: [personalChannel] }
-    if (url.endsWith('/crm/groups/personal-zalo-unlinked')) return { data: [source] }
+    if (url.endsWith('/crm/groups/personal-zalo-unlinked')) return { data: [structuredClone(source)] }
     if (url.endsWith('/crm/customer-profiles')) return { data: ['S084'] }
     return { data: [] }
   })
@@ -347,6 +347,8 @@ it('links a synced personal Zalo group with the existing CRM customer code selec
   expect((wrapper.get('[data-testid="crm-bot-b"]').element as HTMLInputElement).disabled).toBe(true)
   expect(wrapper.get('[data-testid="crm-bot-result"]').text()).toContain('Bot A sẽ trả lời nhóm này.')
   await search('S08', both)
+  // A was the only choice then, nobody asked for it.
+  expect(wrapper.find('[data-testid="crm-bot-result"]').exists()).toBe(false)
   await wrapper.get('[data-testid="crm-bot-b"]').setValue()
   await save.trigger('click')
   await flushPromises()
@@ -595,7 +597,7 @@ it('shows the Zalo roster count and clears hidden filters when the roster is col
   const personalChannel = { id: 'personal', channel_type: 'personal_zalo_import', name: 'Tài khoản Zalo mẫu', is_active: true }
   vi.mocked(api.get).mockImplementation(async (url) => {
     if (url.endsWith('/channels')) return { data: [personalChannel] }
-    if (url.endsWith('/crm/groups/personal-zalo-unlinked')) return { data: [source] }
+    if (url.endsWith('/crm/groups/personal-zalo-unlinked')) return { data: [structuredClone(source)] }
     return { data: [] }
   })
   vi.stubGlobal('localStorage', { getItem: () => null })

@@ -210,24 +210,29 @@ func loadPersonalZaloGroups(tx *gorm.DB, tenantID string) ([]*personalZaloGroup,
 		return nil, err
 	}
 
-	shared := map[string]string{} // an account's number for a group → its global ID
-	for _, crm := range linked {
-		if crm.ZaloGlobalID != "" {
-			shared[crm.ZaloGroupID] = crm.ZaloGlobalID
+	// The global ID behind an account's number for a group. Another account can
+	// have the same number for another group, so the number alone (no channel)
+	// only counts for an account that has not told the global ID yet.
+	type place struct{ channelID, groupID string }
+	shared := map[place]string{}
+	know := func(channelID, groupID, globalID string) {
+		if globalID != "" {
+			shared[place{channelID, groupID}], shared[place{"", groupID}] = globalID, globalID
 		}
+	}
+	for _, crm := range linked {
+		know(crm.ChannelID, crm.ZaloGroupID, crm.ZaloGlobalID)
 	}
 	for _, account := range accounts {
 		for _, entry := range account.roster.Groups {
-			if entry.GlobalID != "" {
-				shared[entry.ID] = entry.GlobalID
-			}
+			know(account.channel.ID, entry.ID, entry.GlobalID)
 		}
 	}
 	groups := make([]*personalZaloGroup, 0)
 	byKey := map[string]*personalZaloGroup{}
-	find := func(groupID string) *personalZaloGroup {
+	find := func(channelID, groupID string) *personalZaloGroup {
 		key := "id:" + groupID
-		if global := shared[groupID]; global != "" {
+		if global := cmp.Or(shared[place{channelID, groupID}], shared[place{"", groupID}]); global != "" {
 			key = "global:" + global
 		}
 		group := byKey[key]
@@ -241,7 +246,7 @@ func loadPersonalZaloGroups(tx *gorm.DB, tenantID string) ([]*personalZaloGroup,
 	now := time.Now()
 	byChannel := make(map[string]*personalZaloAccount, len(accounts))
 	join := func(account *personalZaloAccount, groupID string) *personalZaloGroup {
-		group := find(groupID)
+		group := find(account.channel.ID, groupID)
 		if _, joined := group.bot(account.channel.ID); !joined {
 			group.Bots = append(group.Bots, account.bot(groupID, now))
 		}
@@ -268,7 +273,7 @@ func loadPersonalZaloGroups(tx *gorm.DB, tenantID string) ([]*personalZaloGroup,
 		}
 	}
 	for _, crm := range linked {
-		group := find(crm.ZaloGroupID)
+		group := find(crm.ChannelID, crm.ZaloGroupID)
 		if account := byChannel[crm.ChannelID]; account != nil {
 			join(account, crm.ZaloGroupID)
 		}
@@ -379,9 +384,10 @@ func refusePersonalZaloBot(bot personalZaloGroupBot) error {
 		fmt.Sprintf("Không tìm thấy nhóm trong danh sách nhóm hiện tại của %q. Kiểm tra tài khoản còn kết nối và còn ở trong nhóm.", bot.ChannelName)}
 }
 
-// crmGroupOfPersonalZaloGroup finds the CRM group that already has this real
-// Zalo group, under any account's number for it. The caller holds the
-// identity lock.
+// crmGroupOfPersonalZaloGroup finds the CRM groups that already have this real
+// Zalo group, under any account's number for it. A CRM group with the same
+// number counts whatever its global ID: chats, carts and orders are kept by
+// number, so one number belongs to one CRM group.
 func crmGroupOfPersonalZaloGroup(tx *gorm.DB, tenantID, zaloGroupID, globalID string) *gorm.DB {
 	return tx.Model(&models.CRMGroup{}).
 		Where("tenant_id = ? AND (zalo_group_id = ? OR (? <> '' AND zalo_global_id = ?))", tenantID, zaloGroupID, globalID, globalID)

@@ -38,6 +38,7 @@ export default {
   crm_bot_change_unconfirmed: 'This group is not confirmed as staff-only for {bot}, so {bot} cannot post internal tasks and alerts in it yet. Select and confirm the group in the chat channel of {bot}.',
   crm_bot_change_campaigns: 'Campaigns sent through {bot} will stop sending to this group: {names}.',
   crm_bot_change_jobs: 'AI jobs that use this group, check them after the change: {names}.',
+  crm_bot_change_hidden_jobs: '{count} AI jobs use this group. Ask someone who manages AI jobs to check them after the change.',
   crm_bot_change_orders: '{count} open carts or orders waiting for confirmation will be cancelled.',
   crm_bot_change_works: '{count} internal tasks will stop sending reminders in this group.',
   crm_bot_change_checking: 'Checking what is affected…',

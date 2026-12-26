@@ -38,6 +38,7 @@ export default {
   crm_bot_change_unconfirmed: '{bot} chưa được xác nhận đây là nhóm chỉ có nhân viên, nên chưa gửi được việc và cảnh báo nội bộ vào nhóm. Hãy chọn và xác nhận nhóm này trong Kênh chat của {bot}.',
   crm_bot_change_campaigns: 'Chiến dịch gửi qua {bot} sẽ ngừng gửi vào nhóm này: {names}.',
   crm_bot_change_jobs: 'Tác vụ AI có dùng nhóm này, hãy kiểm tra lại sau khi đổi: {names}.',
+  crm_bot_change_hidden_jobs: '{count} Tác vụ AI có dùng nhóm này. Hãy nhờ người quản lý Tác vụ AI kiểm tra lại sau khi đổi.',
   crm_bot_change_orders: '{count} giỏ hàng hoặc đơn đang chờ khách xác nhận sẽ bị huỷ.',
   crm_bot_change_works: '{count} việc nội bộ sẽ ngừng nhắc trong nhóm này.',
   crm_bot_change_checking: 'Đang kiểm tra những gì bị ảnh hưởng…',

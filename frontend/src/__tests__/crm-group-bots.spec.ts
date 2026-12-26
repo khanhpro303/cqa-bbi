@@ -69,7 +69,7 @@ describe('Bot in charge of a personal Zalo group', () => {
   })
 
   it('shows what stops before handing the group over', async () => {
-    api.get.mockResolvedValue({ data: { unknown_staff: ['An'], campaigns: ['Chào hàng'], jobs: [], open_orders: 2, open_works: 0, unconfirmed: true } })
+    api.get.mockResolvedValue({ data: { unknown_staff: ['An'], campaigns: ['Chào hàng'], jobs: [], hidden_jobs: 1, open_orders: 2, open_works: 0, unconfirmed: true } })
     const wrapper = mount(GroupBotChangeDialog, {
       props: { modelValue: true, tenantId: 't1', bots: [bot('a'), bot('b')], group: { id: 'g1', name: 'Đại lý Minh', channel_id: 'a', channel: { name: 'Bot A' } } },
       global,
@@ -77,13 +77,14 @@ describe('Bot in charge of a personal Zalo group', () => {
     const submit = () => wrapper.get('[data-testid="crm-bot-change-submit"]')
     expect((submit().element as HTMLButtonElement).disabled).toBe(true)
     await flushPromises()
-    expect(api.get).toHaveBeenCalledWith('/tenants/t1/crm/groups/g1/bot-change', expect.objectContaining({ params: { channel_id: 'b' } }))
+    expect(api.get).toHaveBeenCalledWith('/tenants/t1/crm/groups/g1/bot-change', expect.objectContaining({ params: { channel_id: 'b', from_channel_id: 'a' } }))
     expect((wrapper.get('[data-testid="crm-bot-a"]').element as HTMLInputElement).disabled).toBe(true)
     expect(wrapper.text()).toContain('Đang phụ trách')
     expect(wrapper.get('[data-testid="crm-bot-change-effects"]').findAll('li').map(item => item.text())).toEqual([
       'Bot B chưa nhận ra nhân viên: An. Hãy liên kết họ trong Kênh chat của Bot B.',
       'Bot B chưa được xác nhận đây là nhóm chỉ có nhân viên, nên chưa gửi được việc và cảnh báo nội bộ vào nhóm. Hãy chọn và xác nhận nhóm này trong Kênh chat của Bot B.',
       'Chiến dịch gửi qua Bot A sẽ ngừng gửi vào nhóm này: Chào hàng.',
+      '1 Tác vụ AI có dùng nhóm này. Hãy nhờ người quản lý Tác vụ AI kiểm tra lại sau khi đổi.',
       '2 giỏ hàng hoặc đơn đang chờ khách xác nhận sẽ bị huỷ.',
     ])
 
@@ -93,10 +94,16 @@ describe('Bot in charge of a personal Zalo group', () => {
     expect(wrapper.text()).toContain('Nhóm đang nhận cảnh báo.')
     expect(wrapper.emitted('changed')).toBeUndefined()
 
+    // The page learns that nobody knows whether B is still in the group.
+    await wrapper.setProps({ bots: [bot('a'), bot('b', { status: 'unverified' })] })
+    expect((submit().element as HTMLButtonElement).disabled).toBe(true)
+    expect((wrapper.get('[data-testid="crm-bot-b"]').element as HTMLInputElement).disabled).toBe(true)
+    await wrapper.setProps({ bots: [bot('a'), bot('b')] })
+
     api.put.mockResolvedValueOnce({ data: { channel_id: 'b', channel_name: 'Bot B' } })
     await submit().trigger('click')
     await flushPromises()
-    expect(api.put).toHaveBeenLastCalledWith('/tenants/t1/crm/groups/g1/bot', { channel_id: 'b' })
+    expect(api.put).toHaveBeenLastCalledWith('/tenants/t1/crm/groups/g1/bot', { channel_id: 'b', from_channel_id: 'a' })
     expect(wrapper.emitted('changed')).toEqual([['Bot B']])
     expect(wrapper.emitted('update:modelValue')).toEqual([[false]])
   })
