@@ -1659,12 +1659,11 @@ export class ZaloAccountPool {
             const unknown = new Set(roster.status === 'ready'
               ? roster.memberIds.filter((id) => id !== input.accountExternalId && !staff.has(id)) : []);
             if (roster.status === 'ready' && unknown.size && input.botChannels?.size) {
-              // Check all bindings in one snapshot. A bot's own number counts here.
+              // Check all bindings in one snapshot. Bots by their own number are fine if nobody else is left.
               accounts = await this.store.listAccounts();
-              for (const account of accounts) if (this.isSiblingBot(account, input)) unknown.delete(account.accountExternalId);
-              if (unknown.size) {
-                ({ roster, accounts } = await this.excuseBots(instance, input.groupId, input, roster.memberIds, unknown, deadline));
-              }
+              const numbers = new Set(accounts.filter((account) => this.isSiblingBot(account, input)).map((account) => account.accountExternalId));
+              if ([...unknown].every((id) => numbers.has(id))) unknown.clear();
+              else ({ roster, accounts } = await this.excuseBots(instance, input.groupId, input, roster.memberIds, unknown, deadline));
             }
             if (roster.status === 'absent') {
               outcome = 'group_absent';

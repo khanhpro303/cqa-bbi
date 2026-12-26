@@ -389,6 +389,12 @@ test('staff notices allow only bound sibling bots alongside real staff', async (
   assert.equal(await post('notice'), 409);
   assert.equal(await post('notice', { internbot: '40004' }, ['20002', '70004']), 204, 'staff do not have to be connected');
   assert.equal(send.mock.callCount(), 5);
+
+  // Our bot is there under 70004. Someone else has the number that it has for itself.
+  await connectBot(bot.id, '40004');
+  members.splice(0, members.length, '10001', '20002', '70004', '40004');
+  assert.equal(await post('notice'), 409, 'one bot does not vouch for two members');
+  assert.equal(send.mock.callCount(), 5);
 });
 
 test('a work post reaches a staff group that also holds our other bot, never one with a stranger', async (t) => {

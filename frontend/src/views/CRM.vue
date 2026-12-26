@@ -1944,6 +1944,9 @@ async function fetchGroups(background = false) {
       const updatedGroup = groups.value.find(group => group.id === activeGroup.value?.id)
       if (updatedGroup) activeGroup.value = updatedGroup
     }
+    if (botChangeDialog.value) {
+      botChangeGroup.value = groups.value.find(group => group.id === botChangeGroup.value.id) ?? botChangeGroup.value
+    }
     if (groupView.value === 'archived') {
       const res = await api.get(`/tenants/${tenantId.value}/crm/groups`, { params: { archived: 1 } })
       if (request === groupListRequest) archivedGroups.value = res.data || []

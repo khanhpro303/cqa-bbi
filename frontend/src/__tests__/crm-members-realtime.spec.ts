@@ -364,6 +364,35 @@ it('links a synced personal Zalo group with the existing CRM customer code selec
   })
 })
 
+it('checks again what a change of bot stops when a colleague changed it back and forth', async () => {
+  const group = {
+    id: 'shared', name: 'Đại lý Minh', zalo_group_id: '9001', customer_codes: ['S001'], channel_id: 'a',
+    channel: { channel_type: 'personal_zalo_import', name: 'Bot A' },
+  }
+  const stops = { unknown_staff: [], campaigns: [], jobs: [], hidden_jobs: 0, open_orders: 1, open_works: 0, unconfirmed: false }
+  vi.mocked(api.get).mockImplementation(async url => ({ data:
+    url.endsWith('/crm/groups') ? [{ ...group }]
+      : url.endsWith('/personal-zalo-bots') ? { shared: { bots: [bot('a', 'Bot A', '9001'), bot('b', 'Bot B', '7002')], duplicates: [] } }
+        : url.endsWith('/shared/bot-change') ? { ...stops } : [],
+  }))
+  const signal = mockWhitelistEvents('crm_group_members_updated')
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'admin', permissions: {} }
+  wrapper = mount(CRM, {
+    global: { plugins: [pinia], mocks: { $t: (key: string) => key }, stubs, renderStubDefaultSlot: true },
+  })
+  await flushPromises()
+  await wrapper.get('[data-group-id="shared"] .group-toggle').trigger('click')
+  await wrapper.get('[data-testid="crm-change-bot-shared"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[data-testid="crm-bot-change-effects"]').text()).toContain('1 giỏ hàng')
+
+  // A to C and back to A: the list shows the same bot, the group has new carts.
+  stops.open_orders = 3
+  signal()
+  await vi.waitFor(() => expect(wrapper!.get('[data-testid="crm-bot-change-effects"]').text()).toContain('3 giỏ hàng'))
+})
+
 it('keeps draft customer codes visible but removes them when saving an internal group', async () => {
   const group = { id: 'group-1', name: 'Nhóm khách', description: '', customer_codes: ['S084'], bot_internal: false }
   vi.mocked(api.get).mockImplementation(async url => ({
@@ -645,13 +674,13 @@ it('shows the Zalo roster count and clears hidden filters when the roster is col
   expect(toggle.attributes('aria-expanded')).toBe('true')
 })
 
-function mockWhitelistEvents() {
+function mockWhitelistEvents(event = 'zalo_whitelist_updated') {
   const streams: ReadableStreamDefaultController<Uint8Array>[] = []
   vi.stubGlobal('localStorage', { getItem: () => null })
   vi.stubGlobal('fetch', vi.fn(async () => ({
     ok: true, body: new ReadableStream<Uint8Array>({ start(controller) { streams.push(controller) } }),
   })))
-  return () => streams.at(-1)!.enqueue(new TextEncoder().encode('event: zalo_whitelist_updated\ndata: {}\n\n'))
+  return () => streams.at(-1)!.enqueue(new TextEncoder().encode(`event: ${event}\ndata: {}\n\n`))
 }
 
 it('refreshes the employee picker for the open channel even while a member is being added', async () => {

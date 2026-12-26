@@ -62,8 +62,9 @@ watch(() => open.value && props.group.id, shown => {
   if (shown) chosen.value = onlyBot(others.value)
 }, { immediate: true })
 
-// Checked again whenever the bot in charge or what the chosen one can do changes.
-watch([open, chosen, able, () => props.group.channel_id], async ([shown, , ready], _, onCleanup) => {
+// Checked again whenever the page reads the group again: a colleague may have
+// changed the bot, even back and forth.
+watch([open, chosen, able, () => props.group], async ([shown, , ready], _, onCleanup) => {
   preview.value = null
   error.value = ''
   if (!shown || !ready) return
