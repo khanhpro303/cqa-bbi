@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"slices"
 	"strings"
@@ -306,31 +305,15 @@ func (a personalAssistantsAPI) check(ctx context.Context, tenantID, userID strin
 // remove deletes an assistant and stops what it was on.
 func (a personalAssistantsAPI) remove(c *gin.Context) {
 	ctx, tenantID, userID, id := c.Request.Context(), middleware.GetTenantID(c), middleware.GetUserID(c), c.Param("assistantId")
+	// First: with the assistant gone, nobody could ask for it again.
+	if err := AgentTaskStore().StopOwner(ctx, tenantID, userID, id, agenttask.UserActor(userID)); err != nil {
+		agentServerError(c, "stop the work of a personal assistant", err)
+		return
+	}
 	if err := agents.DeletePersonalAgent(ctx, tenantID, userID, id); err != nil {
 		agentError(c, "delete personal assistant", err)
 		return
 	}
-	stopPersonalWork(ctx, tenantID, userID, userID, func(t models.AgentTask) bool { return t.AgentID == id })
 	logAgentActivity(c, "personal_assistant.deleted", "ai_agent", id, "")
 	c.JSON(http.StatusOK, gin.H{"message": "deleted"})
-}
-
-// stopPersonalWork stops the open work of userID's assistants that which
-// picks, with the approvals it waits for; by is who had it stopped.
-func stopPersonalWork(ctx context.Context, tenantID, userID, by string, which func(models.AgentTask) bool) {
-	store := AgentTaskStore()
-	open, err := store.OpenOf(ctx, tenantID, userID)
-	for _, t := range open {
-		if !which(t) {
-			continue
-		}
-		// Stopping a task stops what is under it, which may come next here.
-		if stop := store.Cancel(ctx, tenantID, t.ID, agenttask.UserActor(by)); !errors.Is(stop, agenttask.ErrEnded) {
-			err = errors.Join(err, stop)
-		}
-	}
-	if err != nil {
-		// Its next run would fail the work anyway: the assistants are gone.
-		log.Printf("[my-assistants] stop the work of %s: %v", userID, err)
-	}
 }

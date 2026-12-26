@@ -23,6 +23,10 @@ type VisionProvider interface {
 	AnalyzeImages(ctx context.Context, systemPrompt, text string, images []ImageInput) (AIResponse, error)
 }
 
+// maxVisionTokens is the longest answer about images: a full page of a
+// document, copied out.
+const maxVisionTokens = 4096
+
 var errNoImages = errors.New("no images to analyze")
 
 // AnalyzeImages reads images with the Claude model.
@@ -41,13 +45,9 @@ func (c *ClaudeProvider) AnalyzeImages(ctx context.Context, systemPrompt, text s
 			blocks = append(blocks, anthropic.NewImageBlockBase64(im.MediaType, base64.StdEncoding.EncodeToString(im.Data)))
 		}
 		blocks = append(blocks, anthropic.NewTextBlock(text))
-		maxTokens := c.maxTokens
-		if maxTokens > 1024 {
-			maxTokens = 1024
-		}
 		message, err := client.Messages.New(ctx, anthropic.MessageNewParams{
 			Model:     anthropic.Model(c.model),
-			MaxTokens: int64(maxTokens),
+			MaxTokens: int64(min(c.maxTokens, maxVisionTokens)),
 			System:    []anthropic.TextBlockParam{{Text: systemPrompt}},
 			Messages:  []anthropic.MessageParam{anthropic.NewUserMessage(blocks...)},
 		})
@@ -64,7 +64,8 @@ func (c *ClaudeProvider) AnalyzeImages(ctx context.Context, systemPrompt, text s
 		if out == "" {
 			return AIResponse{}, fmt.Errorf("claude api returned empty content")
 		}
-		return AIResponse{Content: out, InputTokens: int(message.Usage.InputTokens), OutputTokens: int(message.Usage.OutputTokens), Model: string(message.Model), Provider: "claude"}, nil
+		return AIResponse{Content: out, InputTokens: int(message.Usage.InputTokens), OutputTokens: int(message.Usage.OutputTokens), Model: string(message.Model), Provider: "claude",
+			Truncated: message.StopReason == anthropic.StopReasonMaxTokens}, nil
 	})
 }
 

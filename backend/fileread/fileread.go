@@ -57,7 +57,7 @@ func (r *Refusal) Is(target error) bool {
 
 // Reasons a file is not read.
 var (
-	ErrType     = &Refusal{"type", "loại file này chưa đọc được (đọc được: pdf, docx, xlsx, csv, txt, md, html)"}
+	ErrType     = &Refusal{"type", "loại file này chưa đọc được (đọc được: pdf, docx, xlsx, csv, txt, md, html, ảnh jpg, png, webp)"}
 	ErrNoText   = &Refusal{"no_text", "file không có chữ để đọc: có thể là bản scan, ảnh chụp hoặc file trống"}
 	ErrEncoding = &Refusal{"encoding", "file chữ không phải UTF-8: hãy lưu lại dạng UTF-8, hoặc gửi file xlsx"}
 	ErrLocked   = &Refusal{"locked", "file có mật khẩu: hãy bỏ mật khẩu rồi gửi lại"}
@@ -133,18 +133,10 @@ func serve(head, data []byte) (any, error) {
 // Read reads a page of the file name, whose extension says its type. A file
 // that cannot be read answers with a *Refusal.
 func Read(ctx context.Context, name string, data []byte, q Query) (Page, error) {
-	wait := time.NewTimer(waitTimeout)
-	defer wait.Stop()
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	case <-wait.C:
-		return Page{}, ErrBusy
-	case <-ctx.Done():
-		return Page{}, ErrBusy
-	}
 	var out answer
-	err := sandbox.Run(ctx, work, sandbox.Bounds{Timeout: readTimeout, Answer: maxAnswerBytes}, request{Name: name, Query: q}, data, &out)
+	err := inSlot(ctx, func() error {
+		return sandbox.Run(ctx, work, sandbox.Bounds{Timeout: readTimeout, Answer: maxAnswerBytes}, request{Name: name, Query: q}, data, &out)
+	})
 	switch {
 	case errors.Is(err, sandbox.ErrEnded):
 		return Page{}, ErrHeavy
@@ -156,4 +148,19 @@ func Read(ctx context.Context, name string, data []byte, q Query) (Page, error) 
 		return Page{}, errors.New("fileread: the child gave no answer")
 	}
 	return *out.Page, nil
+}
+
+// inSlot does a read once there is a slot for it.
+func inSlot(ctx context.Context, read func() error) error {
+	wait := time.NewTimer(waitTimeout)
+	defer wait.Stop()
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+		return read()
+	case <-wait.C:
+		return ErrBusy
+	case <-ctx.Done():
+		return ErrBusy
+	}
 }

@@ -41,6 +41,14 @@ var stringList = func(description string) map[string]any {
 	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": description}
 }
 
+func choice(description string, values []string) map[string]any {
+	return map[string]any{"type": "string", "enum": values, "description": description}
+}
+
+func listOf(description string, required []string, properties map[string]any) map[string]any {
+	return map[string]any{"type": "array", "items": schema(required, properties), "description": description}
+}
+
 // Specs lists every tool of a task run. The guide (Guide) says when to use
 // them; the descriptions document arguments and results.
 func Specs() []ToolSpec {
@@ -89,16 +97,52 @@ func Specs() []ToolSpec {
 				"body":     field("string", "Nội dung (văn bản thường, xuống dòng giữ nguyên)."),
 				"file_ids": stringList("file_id do create_file trả (tối đa 5)."),
 			})},
-		{agents.ToolReadFile, "Đọc file của việc: file người giao gửi, file bạn hoặc trợ lý khác đã tạo, file của việc cũ mà past_work cho thấy (pdf, docx, xlsx, csv, txt, md, html). " +
+		{agents.ToolReadFile, "Đọc file của việc: file người giao gửi, file bạn hoặc trợ lý khác đã tạo, file của việc cũ mà past_work cho thấy (pdf, docx, xlsx, csv, txt, md, html, ảnh jpg/png/webp). " +
 			"Không có file_id: danh sách file. Có file_id: một trang nội dung; mỗi dòng là [số dòng, các ô] (bảng) hoặc [số dòng, chữ] (văn bản). " +
-			"Còn next_from thì gọi lại với from=next_from; total là số dòng có nội dung của sheet hoặc file, matched là số dòng khớp find. partial: file quá dài, chỉ đọc và đếm được phần đầu. Bảng dài: dùng find để lọc dòng thay vì đọc hết. " +
+			"Còn next_from thì gọi lại với from=next_from; total là số dòng có nội dung của sheet hoặc file, matched là số dòng khớp find. partial: file quá dài, chỉ đọc và đếm được phần đầu. Bảng dài: dùng find để lọc dòng thay vì đọc hết; cần tổng, đếm, trung bình, xếp hạng thì gọi calc_table, đừng tự cộng. " +
 			"Trong xlsx, ngày đã ghi dạng năm-tháng-ngày và số không có dấu phân cách, nên find 2026-03-05 hoặc 1500000; ô gộp chỉ có giá trị ở ô đầu, formulas_without_results là true thì ô trống hoặc số 0 có thể là công thức chưa được tính: nói rõ, đừng dùng làm số liệu. " +
-			"Trong pdf và docx, một câu có thể xuống dòng nên find cụm ngắn; mỗi trang pdf mở đầu bằng [trang N]; docx không có đầu trang, chân trang, chú thích và số thứ tự tự động của điều khoản. Chưa đọc hết thì nói rõ phần đã đọc, không suy ra tổng.",
+			"Trong pdf và docx, một câu có thể xuống dòng nên find cụm ngắn; mỗi trang pdf mở đầu bằng [trang N]; docx không có đầu trang, chân trang, chú thích và số thứ tự tự động của điều khoản. Chưa đọc hết thì nói rõ phần đã đọc, không suy ra tổng. " +
+			"Ảnh và pdf bản scan được AI nhìn thẳng vào trang rồi trả lời trong seen (mỗi mục một trang, pages là tổng số trang, next_page là trang tiếp theo chưa xem). Trang pdf có hình, biểu đồ, con dấu, chữ viết tay hoặc ghi [trang N: không có chữ] thì gọi với page=N để xem cả trang. " +
+			"look là điều cần tìm trên trang, hỏi càng cụ thể càng đúng; để trống thì chép lại nội dung trang. Mỗi trang xem tốn thêm chi phí của việc, nên chỉ xem trang cần. Số đọc từ ảnh có thể sai nét: số quan trọng thì nói là đọc từ ảnh.",
 			schema(nil, map[string]any{
 				"file_id": field("string", "Mã file. Để trống để xem danh sách file của việc này."),
 				"sheet":   field("string", "Tên sheet (xlsx). Để trống là sheet đầu không bị ẩn."),
 				"find":    field("string", "Chỉ lấy dòng có một ô chứa chữ này (không phân biệt hoa thường)."),
 				"from":    field("integer", "Đọc từ dòng số mấy."),
+				"page":    field("integer", "Xem trang số mấy của pdf như một ảnh."),
+				"pages":   field("integer", "Xem liền mấy trang từ page (tối đa 3)."),
+				"look":    field("string", "Điều cần tìm khi xem ảnh hoặc trang pdf."),
+			})},
+		{agents.ToolCalcTable, "Tính trên cả bảng xlsx hoặc csv của việc, dù dài tới đâu: máy lọc, nhóm và tính chính xác từng dòng, bạn chọn tính gì. Dùng cho mọi tổng, đếm, trung bình, lớn nhất, nhỏ nhất, xếp hạng, so sánh theo tháng hay theo nhóm. " +
+			"Đọc vài dòng đầu bằng read_file trước để biết dòng tiêu đề và tên cột. column là tên cột ở dòng tiêu đề, hoặc chữ cái của cột (A, B...). " +
+			"Kết quả: metrics tính trên mọi dòng khớp where; groups là từng nhóm, values theo thứ tự metrics; còn next_skip thì gọi lại với skip=next_skip. " +
+			"Phải xem: first_row và last_rows (dòng tổng cộng có sẵn trong bảng phải loại bằng where hoặc to_row, kẻo cộng hai lần), not_numbers và samples (ô không phải số nên không được tính), empty, unread (ô không so sánh được), formulas_without_results. Có phần nào bị bỏ ra thì nói rõ khi báo kết quả. Có not_calculated thì chưa tính được: sửa theo lời nhắn rồi gọi lại. " +
+			"Ô gộp chỉ có giá trị ở dòng đầu, nên nhóm theo cột có ô gộp sẽ thiếu.",
+			schema([]string{"file_id"}, map[string]any{
+				"file_id":    field("string", "Mã file."),
+				"sheet":      field("string", "Tên sheet (xlsx). Để trống là sheet đầu không bị ẩn."),
+				"header_row": field("integer", "Số dòng của tiêu đề. Để trống là dòng đầu có nội dung; 0 là bảng không có tiêu đề."),
+				"from_row":   field("integer", "Chỉ tính từ dòng số mấy."),
+				"to_row":     field("integer", "Chỉ tính tới dòng số mấy."),
+				"where": listOf("Điều kiện lọc dòng, phải khớp tất cả.", []string{"column", "op"}, map[string]any{
+					"column": field("string", "Cột."),
+					"op":     choice("So sánh. gt, gte, lt, lte dùng cho số và ngày; lọc một tháng thì dùng gte ngày đầu tháng và lt ngày đầu tháng sau.", fileread.ConditionOps),
+					"value":  field("string", "Chữ (không phân biệt hoa thường), số viết thường 1500000.5, hoặc ngày năm-tháng-ngày."),
+					"values": stringList("Các giá trị cho op=in."),
+				}),
+				"group_by": listOf("Nhóm theo các cột này.", []string{"column"}, map[string]any{
+					"column": field("string", "Cột."),
+					"by":     choice("Với cột ngày: gộp theo ngày, tháng hoặc năm.", []string{"day", "month", "year"}),
+				}),
+				"metrics": listOf("Phép tính. count không có column là đếm dòng.", []string{"op"}, map[string]any{
+					"op":     choice("Phép tính.", fileread.MetricOps),
+					"column": field("string", "Cột."),
+				}),
+				"decimal": choice("Dấu của phần lẻ trong các cột số. Chỉ truyền khi công cụ hỏi lại, hoặc đã biết chắc.", []string{",", "."}),
+				"dates":   choice("Ngày viết ngày trước (dmy) hay tháng trước (mdy). Chỉ truyền khi công cụ hỏi lại, hoặc đã biết chắc.", []string{"dmy", "mdy"}),
+				"order":   choice("Thứ tự nhóm: desc hoặc asc theo phép tính đầu tiên, key theo tên nhóm.", []string{"desc", "asc", "key"}),
+				"limit":   field("integer", "Số nhóm trả về (mặc định 50)."),
+				"skip":    field("integer", "Bỏ qua bao nhiêu nhóm đầu."),
 			})},
 		{agents.ToolPastWork, "Xem lại việc bạn đã làm trước đây cho chính người giao này (chỉ đọc). Không có task_id: các việc gần nhất, việc lặp lại chỉ có 3 lần mới nhất. Có task_id: mục tiêu, câu hỏi đáp, kết quả và file của việc đó (mở bằng read_file).",
 			schema(nil, map[string]any{"task_id": field("string", "Mã một việc cũ. Để trống để xem danh sách.")})},
@@ -128,6 +172,8 @@ type Mailer interface {
 type Toolbox struct {
 	Store  Store
 	Mailer Mailer
+	// Viewer looks at photos and pages; without one, only text is read.
+	Viewer Viewer
 }
 
 // Caller is the run that calls: from the signed permission token.
@@ -185,6 +231,10 @@ func (b Toolbox) Call(ctx context.Context, c Caller, name string, args map[strin
 		var v []string
 		_ = json.Unmarshal(args[key], &v)
 		return v
+	}
+	number := func(key string) int {
+		n, _ := strconv.Atoi(strings.Trim(string(args[key]), `"`))
+		return n
 	}
 	switch name {
 	case agents.ToolFinishTask:
@@ -305,12 +355,15 @@ func (b Toolbox) Call(ctx context.Context, c Caller, name string, args map[strin
 	case agents.ToolSendEmail:
 		return b.draftEmail(ctx, t, actor, str("subject"), str("body"), list("to"), list("file_ids"))
 	case agents.ToolReadFile:
-		from, _ := strconv.Atoi(strings.Trim(string(args["from"]), `"`))
+		from := number("from")
 		var sheet string // as it is: "Tháng 1" and "Tháng 1 " may both be there
 		if str("sheet") != "" {
 			_ = json.Unmarshal(args["sheet"], &sheet)
 		}
-		return b.readFile(ctx, t, str("file_id"), fileread.Query{Sheet: sheet, Find: str("find"), From: from})
+		return b.readFile(ctx, t, str("file_id"), fileread.Query{Sheet: sheet, Find: str("find"), From: from},
+			lookAt{question: str("look"), page: number("page"), pages: number("pages")})
+	case agents.ToolCalcTable:
+		return b.calcTable(ctx, t, args)
 	case agents.ToolPastWork:
 		past, err := b.Store.PastWork(ctx, t, str("task_id"))
 		if errors.Is(err, ErrNotFound) {

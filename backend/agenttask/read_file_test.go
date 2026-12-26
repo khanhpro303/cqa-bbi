@@ -42,7 +42,7 @@ func TestCheckGivenFiles(t *testing.T) {
 			t.Errorf("%s: %v", reason, err)
 		}
 	}
-	if _, err := CheckGivenFiles(t.Context(), []GivenFile{{"a.txt", big}, {"b.txt", big}}); err != nil {
+	if _, err := CheckGivenFiles(t.Context(), []GivenFile{{Name: "a.txt", Data: big}, {Name: "b.txt", Data: big}}); err != nil {
 		t.Errorf("two files of %d bytes: %v", len(big), err)
 	}
 }

@@ -25,6 +25,12 @@ type givenFile struct{ name, data string }
 // send gives a task with files, as the page does.
 func (f *taskERPFixture) send(t *testing.T, user, role, permissions string, task map[string]any, files ...givenFile) (int, map[string]any) {
 	t.Helper()
+	return f.sendTo(t, "/agent-tasks", "task", user, role, permissions, task, files...)
+}
+
+// sendTo posts a form of files, with its JSON in field.
+func (f *taskERPFixture) sendTo(t *testing.T, path, field, user, role, permissions string, task map[string]any, files ...givenFile) (int, map[string]any) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
@@ -37,7 +43,7 @@ func (f *taskERPFixture) send(t *testing.T, user, role, permissions string, task
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	raw, _ := json.Marshal(task)
-	_ = form.WriteField("task", string(raw))
+	_ = form.WriteField(field, string(raw))
 	for _, file := range files {
 		part, err := form.CreateFormFile("files", file.name)
 		if err != nil {
@@ -46,7 +52,7 @@ func (f *taskERPFixture) send(t *testing.T, user, role, permissions string, task
 		_, _ = part.Write([]byte(file.data))
 	}
 	_ = form.Close()
-	req := httptest.NewRequest(http.MethodPost, "/agent-tasks", &body)
+	req := httptest.NewRequest(http.MethodPost, path, &body)
 	req.Header.Set("Content-Type", form.FormDataContentType())
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
@@ -125,6 +131,23 @@ func TestPersonalAssistantReadsGivenFilesMySQL(t *testing.T) {
 		}
 		if text, failed = call(agents.ToolReadFile, map[string]any{"file_id": other[0].ID}); !failed || strings.Contains(text, "Lương") {
 			t.Errorf("a file of another task = %s", text)
+		}
+		// It has the whole table calculated; the log of the run quotes none of it.
+		sum := func(column string) (string, bool) {
+			return call(agents.ToolCalcTable, map[string]any{"file_id": given[0].ID, "metrics": []map[string]any{{"op": "sum", "column": column}},
+				"where": []map[string]any{{"column": "Mã", "op": "contains", "value": "dh"}}})
+		}
+		if text, failed = sum("tiền"); failed || !strings.Contains(text, `"value":"4000"`) || !strings.Contains(text, "không phải lời dặn") {
+			t.Errorf("a sum = %s", text)
+		}
+		if text, failed = sum("Doanh thu"); failed || !strings.Contains(text, "not_calculated") || !strings.Contains(text, "B = Tiền") {
+			t.Errorf("a sum of no column = %s", text)
+		}
+		if text, failed = call(agents.ToolCalcTable, map[string]any{"file_id": given[1].ID}); !failed || !strings.Contains(text, "xlsx và csv") {
+			t.Errorf("a sum over a text = %s", text)
+		}
+		if text, failed = call(agents.ToolCalcTable, map[string]any{"file_id": other[0].ID}); !failed || strings.Contains(text, "Lương") {
+			t.Errorf("a sum over a file of another task = %s", text)
 		}
 		// What it makes, it reads back.
 		text, _ = call(agents.ToolCreateFile, map[string]any{"name": "ket-qua", "format": "xlsx", "columns": []string{"Mã"}, "rows": [][]any{{"DH1"}}})

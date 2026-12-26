@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/imagefit"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -88,7 +89,7 @@ func TestDescribeCompressesImageBeforeProviderFallback(t *testing.T) {
 	requests := make(chan []byte, 2)
 	checkImage := func(w http.ResponseWriter, r *http.Request, model string) {
 		t.Helper()
-		if r.ContentLength > visionRelayMaxBytes {
+		if r.ContentLength > imagefit.RelayBytes {
 			t.Errorf("%s request has %d bytes, exceeds relay limit", model, r.ContentLength)
 		}
 		var request struct {

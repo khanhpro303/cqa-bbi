@@ -115,6 +115,7 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolListTeammates, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true},
 	{Name: ToolDelegateTask, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Writes: true, Hidden: true, Tasks: true},
 	{Name: ToolReadFile, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true},
+	{Name: ToolCalcTable, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true},
 	{Name: ToolPastWork, Group: ToolGroupTeamwork, Tiers: []string{TierPrivate}, Hidden: true, Tasks: true},
 	// Long-term memory (package agentmemory): a default capability of every
 	// staff turn (Selection.ApplyTo), never ticked on an agent.
@@ -170,6 +171,7 @@ const (
 	ToolListTeammates = "list_teammates"
 	ToolDelegateTask  = "delegate_task"
 	ToolReadFile      = "read_file"
+	ToolCalcTable     = "calc_table"
 	ToolPastWork      = "past_work"
 	// Long-term memory (package agentmemory).
 	ToolRemember     = "remember"
@@ -201,7 +203,7 @@ func IsAssistantTool(name string) bool { return slices.Contains(AssistantTools, 
 var (
 	taskCoreTools     = []string{ToolFinishTask, ToolAskAssigner, ToolCheckTask, ToolWaitForTasks, ToolCreateFile}
 	delegationTools   = []string{ToolListTeammates, ToolDelegateTask}
-	personalTaskTools = []string{ToolReadFile, ToolPastWork}
+	personalTaskTools = []string{ToolReadFile, ToolCalcTable, ToolPastWork}
 )
 
 // ToolServesTasks reports whether name works in a task run.

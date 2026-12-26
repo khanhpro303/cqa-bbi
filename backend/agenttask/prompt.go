@@ -94,6 +94,8 @@ func eventLabel(kind string) string {
 		return "Người giao việc trả lời"
 	case EventFile:
 		return "Đã tạo file"
+	case EventGivenFiles:
+		return "Người giao gửi thêm file"
 	case EventActionResult:
 		return "Kết quả thao tác đã duyệt"
 	default:

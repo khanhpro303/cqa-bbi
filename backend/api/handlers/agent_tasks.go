@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/vietbui/chat-quality-agent/agents"
@@ -221,6 +222,7 @@ func (a AgentTasksAPI) Register(tenant *gin.RouterGroup) {
 	group.GET("/:taskId", a.get)
 	group.GET("/:taskId/session", a.session)
 	group.POST("/:taskId/answer", write, a.answer)
+	group.POST("/:taskId/files", write, a.addFiles)
 	group.POST("/:taskId/cancel", write, a.cancel)
 	group.DELETE("/:taskId", write, a.remove)
 	group.GET("/:taskId/files/:fileId", a.file)
@@ -472,6 +474,8 @@ func agentTaskError(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "agent_task_not_found"})
 	case errors.Is(err, agenttask.ErrEnded), errors.Is(err, agenttask.ErrNotRunning), errors.Is(err, agenttask.ErrNotWaiting):
 		c.JSON(http.StatusConflict, gin.H{"error": "agent_task_conflict", "message": err.Error()})
+	case errors.Is(err, agenttask.ErrAtWork):
+		c.JSON(http.StatusConflict, gin.H{"error": "agent_task_running", "message": err.Error()})
 	case errors.Is(err, agenttask.ErrTooManyOpen):
 		c.JSON(http.StatusConflict, gin.H{"error": "agent_task_too_many_open", "message": err.Error()})
 	case errors.Is(err, agentswitch.ErrOff):
@@ -638,45 +642,50 @@ type agentTaskInput struct {
 // (agenttask.MaxGivenBytes), and room for the task itself.
 const maxAgentTaskUpload = agenttask.MaxGivenBytes + 512<<10
 
-// readAgentTaskInput reads the task of the request: as JSON or, when files
-// come with it, as a form of its JSON ("task") and the files ("files").
-func readAgentTaskInput(c *gin.Context) (agentTaskInput, error) {
-	var req agentTaskInput
-	if c.ContentType() != gin.MIMEMultipartPOSTForm {
-		return req, c.ShouldBindJSON(&req)
-	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAgentTaskUpload)
-	form, err := c.MultipartForm()
-	if err != nil {
-		return req, err
-	}
-	defer func() { _ = form.RemoveAll() }()
-	if err := json.Unmarshal([]byte(c.PostForm("task")), &req); err != nil {
-		return req, err
-	}
-	for _, header := range form.File["files"] {
-		f, err := header.Open()
-		if err != nil {
-			return req, err
+// readAgentTaskForm reads a request that files may come with: as JSON or,
+// with files, as a form of its JSON (field) and the files ("files"). When it
+// cannot, it has answered the request.
+func readAgentTaskForm(c *gin.Context, field string, into any) ([]agenttask.GivenFile, bool) {
+	files, err := func() ([]agenttask.GivenFile, error) {
+		if c.ContentType() != gin.MIMEMultipartPOSTForm {
+			return nil, c.ShouldBindJSON(into)
 		}
-		data, err := io.ReadAll(f)
-		_ = f.Close()
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxAgentTaskUpload)
+		form, err := c.MultipartForm()
 		if err != nil {
-			return req, err
+			return nil, err
 		}
-		req.files = append(req.files, agenttask.GivenFile{Name: header.Filename, Data: data})
+		defer func() { _ = form.RemoveAll() }()
+		if err := json.Unmarshal([]byte(c.DefaultPostForm(field, "{}")), into); err != nil {
+			return nil, err
+		}
+		var files []agenttask.GivenFile
+		for _, header := range form.File["files"] {
+			f, err := header.Open()
+			if err != nil {
+				return nil, err
+			}
+			data, err := io.ReadAll(f)
+			_ = f.Close()
+			if err != nil {
+				return nil, err
+			}
+			files = append(files, agenttask.GivenFile{Name: header.Filename, Data: data})
+		}
+		return files, nil
+	}()
+	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "agent_task_files_too_large"})
+	} else if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 	}
-	return req, nil
+	return files, err == nil
 }
 
 func (a AgentTasksAPI) create(c *gin.Context) {
-	req, err := readAgentTaskInput(c)
-	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "agent_task_files_too_large"})
-		return
-	}
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+	var req agentTaskInput
+	var ok bool
+	if req.files, ok = readAgentTaskForm(c, "task", &req); !ok {
 		return
 	}
 	person := requestPerson(c)
@@ -934,12 +943,14 @@ type agentTaskAnswerInput struct {
 	// message is the chat message that brings the answer: it answers a task
 	// once, however often it is processed. "" on the page.
 	message string
+	// files come with a reply to a personal assistant.
+	files []agenttask.GivenFile
 }
 
 func (a AgentTasksAPI) answer(c *gin.Context) {
 	var req agentTaskAnswerInput
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+	var ok bool
+	if req.files, ok = readAgentTaskForm(c, "answer", &req); !ok {
 		return
 	}
 	if err := answerAgentTask(c.Request.Context(), requestPerson(c), c.Param("taskId"), req); err != nil {
@@ -961,6 +972,15 @@ func answerAgentTask(ctx context.Context, person workspacePerson, id string, in 
 	if in.Decision != "" && !agentTaskDecides(t, userID, person.role) {
 		return errAgentTaskDecision
 	}
+	files, err := moreFiles(ctx, t, in.files)
+	if err != nil {
+		return err
+	}
+	if text == "" && len(files) > 0 {
+		text = "(gửi file, không kèm lời nhắn)"
+	}
+	// What kept an approved action from being tried at all.
+	var notRun error
 	viewer := agentTaskNames{}.forPerson(person)
 	open := func(ctx context.Context, s agenttask.Store) (models.AgentTask, error) {
 		root, err := s.Get(ctx, tenantID, t.RootID)
@@ -975,8 +995,8 @@ func answerAgentTask(ctx context.Context, person workspacePerson, id string, in 
 		if _, err = open(ctx, store); err == nil {
 			err = store.ApproveAction(ctx, tenantID, id, userID, in.ApprovalID, text, func(ctx context.Context, t models.AgentTask, action agenttask.Action) (string, error) {
 				// The rest of the tree may have read more since.
-				if _, err := open(ctx, store); err != nil {
-					return "", err
+				if _, notRun = open(ctx, store); notRun != nil {
+					return "Chưa thực hiện, chưa gửi gì: " + notRun.Error(), nil
 				}
 				return box.RunAction(ctx, t, action)
 			})
@@ -991,6 +1011,9 @@ func answerAgentTask(ctx context.Context, person workspacePerson, id string, in 
 			}
 			if in.Decision != "" && q.Kind != agenttask.AskApproval {
 				return "", nil, agenttask.ErrNotWaiting
+			}
+			if len(files) > 0 && q.Kind != agenttask.AskQuestion {
+				return "", nil, agenttask.ErrInvalid
 			}
 			data := map[string]any{}
 			if in.message != "" {
@@ -1027,6 +1050,11 @@ func answerAgentTask(ctx context.Context, person workspacePerson, id string, in 
 				if text == "" || len([]rune(text)) > 4000 {
 					return "", nil, agenttask.ErrInvalid
 				}
+				if len(files) > 0 {
+					if err := tx.AddFiles(ctx, tenantID, t.RootID, userID, files); err != nil {
+						return "", nil, err
+					}
+				}
 				if in.message == "" {
 					return text, nil, nil
 				}
@@ -1037,7 +1065,9 @@ func answerAgentTask(ctx context.Context, person workspacePerson, id string, in 
 	if err != nil {
 		return err
 	}
-	person.log("agent_tasks.answer", "agent_task", id, in.Decision)
+	if notRun == nil {
+		person.log("agent_tasks.answer", "agent_task", id, in.Decision)
+	}
 	if t.OwnerUserID != "" {
 		if err := resumePersonalWork(ctx, store, t, userID); err != nil {
 			log.Printf("[agent-tasks] %s: resume what stopped at the budget: %v", t.RootID, err)
@@ -1046,6 +1076,56 @@ func answerAgentTask(ctx context.Context, person workspacePerson, id string, in 
 	if agentTaskWake != nil {
 		agentTaskWake(t)
 	}
+	return notRun
+}
+
+// moreFiles makes files a person sends to a task already given ready for it.
+func moreFiles(ctx context.Context, t models.AgentTask, given []agenttask.GivenFile) ([]models.AgentTaskFile, error) {
+	if len(given) == 0 {
+		return nil, nil
+	}
+	if t.OwnerUserID == "" {
+		return nil, agenttask.ErrFilesRefused
+	}
+	files, err := agenttask.CheckGivenFiles(ctx, given)
+	for i := range files {
+		if files[i].ID != "" {
+			files[i].ID = uuid.NewSHA1(agentTaskFileNamespace, []byte(t.TenantID+"\x00"+t.RootID+"\x00"+files[i].ID)).String()
+		}
+	}
+	return files, err
+}
+
+// agentTaskFileNamespace makes the IDs of files that may be sent again.
+var agentTaskFileNamespace = uuid.MustParse("0f2c9f0b-51f5-4a55-8a4e-3a1f5f3c7f11")
+
+// addFiles takes more files for a task already given to a personal assistant.
+func (a AgentTasksAPI) addFiles(c *gin.Context) {
+	files, ok := readAgentTaskForm(c, "", &struct{}{})
+	if !ok {
+		return
+	}
+	if err := addAgentTaskFiles(c.Request.Context(), requestPerson(c), c.Param("taskId"), files); err != nil {
+		agentTaskError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+func addAgentTaskFiles(ctx context.Context, person workspacePerson, id string, given []agenttask.GivenFile) error {
+	store := AgentTaskStore()
+	t, err := agentTaskFor(ctx, store, person, id, agentTaskAnswer)
+	if err != nil {
+		return err
+	}
+	files, err := moreFiles(ctx, t, given)
+	if err != nil {
+		return err
+	}
+	if err := store.AddFiles(ctx, person.tenantID, t.RootID, person.userID, files); err != nil {
+		return err
+	}
+	person.log("agent_tasks.files", "agent_task", t.RootID, "")
 	return nil
 }
 

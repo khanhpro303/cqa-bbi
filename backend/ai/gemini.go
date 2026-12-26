@@ -63,6 +63,7 @@ func geminiResponse(text, configuredModel string, result *genai.GenerateContentR
 		model = configuredModel
 	}
 	resp := AIResponse{Content: text, Model: model, Provider: "gemini"}
+	resp.Truncated = len(result.Candidates) > 0 && result.Candidates[0].FinishReason == genai.FinishReasonMaxTokens
 	if usage := result.UsageMetadata; usage != nil {
 		resp.InputTokens = int(usage.PromptTokenCount)
 		resp.OutputTokens = int(usage.CandidatesTokenCount) + int(usage.ThoughtsTokenCount)

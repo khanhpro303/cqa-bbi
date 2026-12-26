@@ -227,6 +227,7 @@ func parseChatCompletion(body []byte, fallbackModel string) (AIResponse, error) 
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Usage struct {
 			PromptTokens     int      `json:"prompt_tokens"`
@@ -253,6 +254,7 @@ func parseChatCompletion(body []byte, fallbackModel string) (AIResponse, error) 
 		ReportedCostUSD: parsed.Usage.Cost,
 		Model:           model,
 		Provider:        "openai",
+		Truncated:       parsed.Choices[0].FinishReason == "length",
 	}, nil
 }
 
