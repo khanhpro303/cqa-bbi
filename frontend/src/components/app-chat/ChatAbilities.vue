@@ -2,12 +2,19 @@
 <template>
   <div class="chat-abilities" data-testid="chat-abilities">
     <p>{{ t('apc_can_text') }}</p>
-    <p v-if="chat.abilities && !chat.abilities.tools.length" class="cqa-empty">{{ t('apc_can_none') }}</p>
+    <div v-if="!groups.length" data-guide="chat-abilities">
+      <p v-if="chat.abilities" class="cqa-empty">{{ t('apc_can_none') }}</p>
+      <v-skeleton-loader v-else type="list-item@6" color="transparent" />
+    </div>
     <section v-for="group in groups" :key="group.key">
       <h3>{{ t(group.key) }}</h3>
-      <ul><li v-for="name in group.names" :key="name"><v-icon size="16" aria-hidden="true">{{ group.icon }}</v-icon>{{ name }}</li></ul>
+      <ul>
+        <!-- Highlight the first action requiring confirmation, or the first lookup for read-only access. -->
+        <li v-for="(name, index) in group.names" :key="name" :data-guide="index === 0 && group === groups.at(-1) ? 'chat-abilities' : undefined">
+          <v-icon size="16" aria-hidden="true">{{ group.icon }}</v-icon>{{ name }}
+        </li>
+      </ul>
     </section>
-    <v-skeleton-loader v-if="!chat.abilities" type="list-item@6" color="transparent" />
   </div>
 </template>
 

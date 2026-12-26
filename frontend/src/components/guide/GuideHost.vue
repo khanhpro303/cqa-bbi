@@ -5,7 +5,7 @@
 <template>
   <GuideHome
     v-if="guide.view === 'home'"
-    :main="plan.main.map(describe)"
+    :main="[chatChapter, ...plan.main.map(describe)]"
     :more="plan.more.map(describe)"
     :steps="stepCount(mainStops)"
     :first-time="firstTime"
@@ -13,7 +13,7 @@
     @start="start"
     @close="leave"
   />
-  <Teleport v-else to="body">
+  <Teleport v-else :to="dockResume ? '#app-chat-guide' : 'body'">
     <div :class="themeClasses">
       <GuideSpotlight
         v-if="guide.view === 'tour' && step"
@@ -22,7 +22,7 @@
         :ready="ready"
         :phone="phone"
         @lit="loading = false"
-        @touch="pause"
+        @touch="tryStep"
       >
         <GuideWindow
           :stops="stops"
@@ -40,7 +40,7 @@
           @close="guide.close()"
         />
       </GuideSpotlight>
-      <div v-else-if="guide.view === 'paused'" class="guide-pill" data-testid="guide-pill">
+      <div v-else-if="guide.view === 'paused'" class="guide-pill" :class="{ 'guide-pill--docked': dockResume }" data-testid="guide-pill">
         <button type="button" class="guide-pill__resume" data-testid="guide-resume" @click="goTo(stopIndex, stepIndex)">
           <v-icon size="20" aria-hidden="true">mdi-compass-outline</v-icon>
           {{ t('guide_resume') }}
@@ -60,8 +60,11 @@ import { useDisplay, useTheme } from 'vuetify'
 import GuideHome, { type GuideHomeChapter } from './GuideHome.vue'
 import GuideSpotlight from './GuideSpotlight.vue'
 import GuideWindow, { type GuideStop } from './GuideWindow.vue'
-import { GUIDE_ASSISTANT, GUIDE_END, GUIDE_START, guideAccess, planGuide, type GuideChapter, type GuideStep } from './chapters'
+import { CHAT_STEPS, GUIDE_ASSISTANT, GUIDE_END, GUIDE_START, guideAccess, planGuide, type GuideChapter, type GuideStep } from './chapters'
 import { useAuthStore } from '../../stores/auth'
+import { suggestionsFor } from '../app-chat/suggestions'
+import { chatToolLabel } from '../app-chat/words'
+import { useAppChatStore } from '../../stores/appChat'
 import { useGuideStore } from '../../stores/guide'
 import { readJsonStorage, writeJsonStorage } from '../../utils/storage'
 
@@ -83,9 +86,11 @@ const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
 const guide = useGuideStore()
+const chat = useAppChatStore()
 const { mdAndUp } = useDisplay()
 const { themeClasses } = useTheme()
 const phone = computed(() => !mdAndUp.value)
+const dockResume = computed(() => guide.view === 'paused' && phone.value && chat.visible)
 
 // Read once: answering the guide for the first time must not reword its window.
 const firstTime = ref(auth.user?.guide_seen === false)
@@ -115,6 +120,11 @@ function toStop(chapter: GuideChapter): Stop {
   return { key: chapter.page, page: chapter.page, title, icon, done: seen, steps: chapter.steps }
 }
 
+// The assistant is available across pages, including for members with no menu chapters.
+const chatChapter = computed<GuideHomeChapter>(() => ({
+  page: 'app-chat', title: t('guide_chat_title'), about: t('guide_chat_about'),
+  icon: 'mdi-message-star-outline', preview: 'chat', done: done.value.includes('app-chat'),
+}))
 const mainStops = computed<Stop[]>(() => [
   { key: 'start', page: '', title: t('guide_stop_start'), icon: 'mdi-menu', done: false, steps: [GUIDE_START] },
   ...plan.value.main.map(toStop),
@@ -125,6 +135,10 @@ const mainStops = computed<Stop[]>(() => [
 /** A chapter outside the main tour is shown by itself. */
 const single = ref('')
 const stops = computed<Stop[]>(() => {
+  if (single.value === chatChapter.value.page) {
+    const { page: key, title, icon, done } = chatChapter.value
+    return [{ key, title, icon, done, page: '*', steps: CHAT_STEPS }]
+  }
   const chapter = plan.value.more.find(({ page }) => page === single.value)
   return chapter ? [toStop(chapter)] : mainStops.value
 })
@@ -136,6 +150,27 @@ const step = computed(() => stop.value?.steps[stepIndex.value])
 const stepCount = (list: Stop[]) => list.reduce((sum, { steps }) => sum + steps.length, 0)
 const number = computed(() => stepCount(stops.value.slice(0, stopIndex.value)) + stepIndex.value + 1)
 const text = computed(() => {
+  if (step.value?.key === 'chat_page') {
+    if (chat.editing) return t('guide_chat_editing')
+    if (!props.menu.some(({ route: path }) => route.path === path || (path !== props.base && route.path.startsWith(`${path}/`)))) {
+      return t('guide_chat_no_page')
+    }
+  }
+  if (step.value?.key === 'chat_ask' || step.value?.key === 'chat_actions') {
+    const access = chat.abilities
+    if (!access) return t('guide_chat_access_unknown', { abilities: t('apc_abilities') })
+    if (!access.ready) return t('guide_chat_unavailable')
+    if (step.value.key === 'chat_ask') {
+      if (chat.editing) return t('guide_chat_editing')
+      const section = route.path.slice(props.base.length + 1).split('/')[0] ?? ''
+      const [idea] = suggestionsFor({ ...access, tools: access.tools.filter(tool => !tool.writes) }, section)
+      return t('guide_chat_ask_text', { example: t(idea ?? 'guide_chat_example') })
+    }
+    const action = access.tools.find(tool => tool.writes)
+    if (!action) return t(access.tools.length ? 'guide_chat_read_only' : 'guide_chat_no_tools')
+    return t('guide_chat_actions_text', { action: chatToolLabel(action.name, { t, te }) })
+  }
+  if (step.value?.key === 'chat_history') return t('guide_chat_history_text', { abilities: t('apc_abilities') })
   const key = `guide_${step.value?.key}_text`
   return t(phone.value && te(`${key}_phone`) ? `${key}_phone` : key)
 })
@@ -158,6 +193,7 @@ async function goTo(nextStop: number, nextStep: number) {
   stepIndex.value = nextStep
   ready.value = false
   loading.value = true
+  guide.chatPanel = step.value!.chatPanel ?? null
   guide.view = 'tour'
   const { query } = step.value!
   // Pages do not write a clicked tab into the address: ask for the tab again.
@@ -171,15 +207,15 @@ async function goTo(nextStop: number, nextStep: number) {
 
 function start(page?: string) {
   void auth.markGuideSeen()
-  single.value = page && plan.value.more.some(chapter => chapter.page === page) ? page : ''
+  single.value = page && (page === chatChapter.value.page || plan.value.more.some(chapter => chapter.page === page)) ? page : ''
   void goTo(page ? Math.max(0, stops.value.findIndex(item => item.key === page)) : 0, 0)
 }
 
 function next() {
   const current = stop.value!
   if (stepIndex.value + 1 < current.steps.length) return void goTo(stopIndex.value, stepIndex.value + 1)
-  if (menuByPage.value.has(current.page) && current.page && !done.value.includes(current.page)) {
-    done.value = [...done.value, current.page]
+  if ((menuByPage.value.has(current.key) || current.key === chatChapter.value.page) && !done.value.includes(current.key)) {
+    done.value = [...done.value, current.key]
     writeJsonStorage(doneKey, done.value)
   }
   if (stopIndex.value + 1 < stops.value.length) return void goTo(stopIndex.value + 1, 0)
@@ -191,8 +227,20 @@ function back() {
   if (stopIndex.value) void goTo(stopIndex.value - 1, stops.value[stopIndex.value - 1]!.steps.length - 1)
 }
 
+function tryStep() {
+  // Clicking the mascot itself is also a way to start the next step.
+  if (step.value?.key === 'chat_open') next()
+  else pause()
+}
+
 function pause() {
   latest++
+  if (guide.chatPanel) {
+    // Hand the actual panel to the user before the clicked control handles the event.
+    if (!chat.isOpen) chat.open()
+    chat.view = guide.chatPanel
+    guide.chatPanel = null
+  }
   guide.view = 'paused'
 }
 
@@ -226,6 +274,13 @@ onMounted(() => { if (guide.view !== 'home') guide.open() })
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.2), 0 14px 32px -10px rgba(15, 23, 42, 0.5);
   font-family: var(--cqa-font);
   animation: guide-pill-in 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.guide-pill--docked {
+  position: static;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  margin: 6px auto;
+  box-shadow: none;
 }
 @keyframes guide-pill-in { from { opacity: 0; transform: translateY(16px) scale(0.94); } }
 .guide-pill button { height: 46px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }

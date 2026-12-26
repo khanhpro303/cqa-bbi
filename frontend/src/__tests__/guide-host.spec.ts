@@ -8,6 +8,7 @@ import { createVuetify } from 'vuetify'
 import GuideHost from '../components/guide/GuideHost.vue'
 import en from '../i18n/en'
 import vi_ from '../i18n/vi'
+import { useAppChatStore } from '../stores/appChat'
 import { useAuthStore } from '../stores/auth'
 import { useGuideStore } from '../stores/guide'
 
@@ -34,7 +35,7 @@ async function open(guideSeen: boolean | undefined, permissions = { messages: 'r
     global: {
       plugins: [router, createVuetify(), createI18n({ legacy: false, locale: 'vi', messages: { vi: vi_, en } })],
       stubs: {
-        teleport: true, GuideSpotlight: Spotlight, transition: false,
+        teleport: true, GuideSpotlight: Spotlight, transition: true,
         VDialog: { template: '<div><slot /></div>' }, VCard: { template: '<div><slot /></div>' }, VSpacer: true, VIcon: true,
         VBtn: { template: '<button><slot /></button>' },
       },
@@ -78,6 +79,97 @@ describe('guide for new users', () => {
     await press('guide-next')
     expect(guide.view).toBe('closed')
     expect(api.put).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['owner', 'admin', 'member'])('offers the five chat steps to %s without a menu chapter', async role => {
+    const { auth, guide, router, wrapper, press, target } = await open(true)
+    auth.tenantPerms = { role, permissions: {} }
+    await wrapper.setProps({ menu: [{ route: '/c1', icon: 'mdi-home', label: 'nav_home' }] })
+    const chat = useAppChatStore()
+    chat.abilities = { ready: true, problem: '', max_text: 4000, tools: [
+      { name: 'draft_order_create', writes: true }, { name: 'lookup_order', writes: false },
+    ] }
+    chat.draft = 'Đang soạn'
+    chat.view = 'history'
+    await press('guide-chapter-app-chat')
+    expect(target()).toBe('assistant')
+    expect(guide.chatPanel).toBeNull()
+    wrapper.getComponent(Spotlight).vm.$emit('touch')
+    await flushPromises()
+    expect(target()).toBe('chat-input')
+    expect(guide.chatPanel).toBe('chat')
+    expect(wrapper.text()).toContain(vi_.apc_ask_order)
+    await press('guide-next')
+    expect(target()).toBe('chat-page')
+    expect(wrapper.text()).toContain(vi_.guide_chat_page_text)
+    await press('guide-next')
+    expect(target()).toBe('chat-abilities')
+    expect(guide.chatPanel).toBe('abilities')
+    expect(wrapper.text()).toContain(vi_.apc_do_draft_order_create)
+    chat.abilities.tools = [{ name: 'lookup_order', writes: false }]
+    await flushPromises()
+    expect(wrapper.text()).toContain(vi_.guide_chat_read_only)
+    expect(wrapper.text()).not.toContain(vi_.apc_do_draft_order_create)
+    await press('guide-next')
+    expect(target()).toBe('chat-history')
+    expect(guide.chatPanel).toBe('chat')
+    await press('guide-back')
+    expect(guide.chatPanel).toBe('abilities')
+    await press('guide-next')
+    await press('guide-next')
+    expect(guide.view).toBe('closed')
+    expect(guide.chatPanel).toBeNull()
+    expect(chat.isOpen).toBe(false)
+    expect(chat.view).toBe('history')
+    expect(chat.draft).toBe('Đang soạn')
+    expect(router.currentRoute.value.fullPath).toBe('/c1')
+    expect(JSON.parse(localStorage.getItem('cqa_guide_done:u1')!)).toEqual(['app-chat'])
+  })
+
+  it('does not advertise unavailable tools or ask to change an earlier message', async () => {
+    const { wrapper, press, guide } = await open(true)
+    const chat = useAppChatStore()
+    await press('guide-chapter-app-chat')
+    await press('guide-next')
+    expect(wrapper.text()).toContain(vi_.apc_abilities)
+    chat.abilities = { ready: false, problem: 'ai_not_configured', max_text: 4000, tools: [] }
+    await flushPromises()
+    expect(wrapper.text()).toContain(vi_.guide_chat_unavailable)
+    chat.abilities.ready = true
+    await flushPromises()
+    expect(wrapper.text()).toContain(vi_.guide_chat_example)
+    chat.editing = { id: 'a', page: '', text: 'Câu cũ' }
+    await press('guide-next')
+    expect(wrapper.text()).toContain(vi_.guide_chat_editing)
+    chat.editing = null
+    await flushPromises()
+    expect(wrapper.text()).toContain(vi_.guide_chat_no_page)
+    await press('guide-next')
+    expect(wrapper.text()).toContain(vi_.guide_chat_no_tools)
+    await press('guide-contents')
+    expect(guide.chatPanel).toBeNull()
+    await press('guide-begin')
+    expect(guide.chatPanel).toBeNull()
+  })
+
+  it('hands the chat to the person and resumes at the same control', async () => {
+    const { wrapper, press, guide, target } = await open(true)
+    const chat = useAppChatStore()
+    const openPanel = vi.spyOn(chat, 'open').mockImplementation(() => { chat.isOpen = true })
+    await press('guide-chapter-app-chat')
+    await press('guide-next')
+    wrapper.getComponent(Spotlight).vm.$emit('touch')
+    await flushPromises()
+    expect(openPanel).toHaveBeenCalledOnce()
+    expect(guide.view).toBe('paused')
+    expect(guide.chatPanel).toBeNull()
+    chat.draft = 'Giữ bản nháp'
+    await press('guide-resume')
+    expect(target()).toBe('chat-input')
+    await press('guide-close')
+    expect(guide.chatPanel).toBeNull()
+    expect(chat.draft).toBe('Giữ bản nháp')
+    expect(chat.isOpen).toBe(true)
   })
 
   it('counts as seen when closed at the start, with a word on where to find it', async () => {
