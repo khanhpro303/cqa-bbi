@@ -57,11 +57,11 @@ bật chế độ trợ lý nhóm lẫn khi dùng phiên có từ khoá.
   chỉ người tạo chốt được bằng "1".
 - Người có giỏ hàng đang dở: tin của họ vẫn được coi là đang đặt hàng và bot trả lời.
 
-## Prompt sửa được trong AI Engine
+## Prompt sửa được trong AI Engines
 
 - **Trợ lý nhóm: khi nào bot lên tiếng**: quyết định trả lời hay im lặng. Mặc
   định có quy tắc: tin của nhân viên chỉ IN_SCOPE khi họ đang nói với bot. Tenant
-  đã sửa prompt này trong AI Engine thì cần thêm quy tắc đó hoặc bấm khôi phục mặc
+  đã sửa prompt này trong AI Engines thì cần thêm quy tắc đó hoặc bấm khôi phục mặc
   định.
 - **Trợ lý nhóm: cách trả lời trong nhóm**: nối vào system prompt của agent.
   Agent chạy Langflow mà để trống system prompt thì flow dùng prompt riêng của nó và
@@ -69,9 +69,8 @@ bật chế độ trợ lý nhóm lẫn khi dùng phiên có từ khoá.
 
 ## Chi phí và lưu ý
 
-- Mỗi tin trong nhóm tốn một lần gọi AI nhỏ để phân loại (dùng nhà cung cấp AI của
-  tenant). Khi không gọi được AI, bot chỉ trả lời các câu có từ khoá nghiệp vụ rõ
-  ràng (mã sản phẩm, tồn kho, giá, đơn, công nợ) và im với phần còn lại.
+- Chỉ tin đi tới bước phân loại bằng AI mới tốn lượt gọi cho bước đó. Tin của nhân viên bị chặn vì không gọi bot sẽ dừng từ trước.
+- Nếu bộ phân loại lỗi, trả kết quả trống hoặc không đọc được kết quả, bot giữ im lặng ở bước này. Tin gọi đích danh, chọn menu hoặc tiếp tục luồng đang chờ được xử lý riêng.
 - Tin nhắn bot tự gửi ngoài câu trả lời của AI (menu, giỏ hàng, bản xác nhận đơn)
   chưa được đưa vào ngữ cảnh chung.
 - Nên báo khách rằng trợ lý đọc tin trong nhóm.

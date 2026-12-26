@@ -2,41 +2,46 @@
 layout: home
 
 hero:
-  name: Chat Quality Agent
-  text: Phân tích chất lượng CSKH bằng AI
-  tagline: Tự động đồng bộ tin nhắn từ Zalo OA, Facebook Messenger. Dùng AI (Claude/Gemini/OpenAI) đánh giá chất lượng CSKH và phân loại cuộc chat.
+  name: BBI CRM Agent
+  text: Hướng dẫn sử dụng
   image:
-    src: /screenshots/dashboard.png
-    alt: CQA Dashboard
+    src: /brand/icon-512.png
+    alt: ''
+  tagline: Từ tin nhắn đầu tiên đến lúc giao hàng, tìm đúng màn hình để chăm sóc khách, phối hợp với đồng đội và làm việc cùng AI.
   actions:
     - theme: brand
-      text: Bắt đầu sử dụng
-      link: /guide/installation
-    - theme: alt
-      text: Giới thiệu
+      text: Tìm theo công việc
       link: /guide/introduction
     - theme: alt
-      text: GitHub
-      link: https://github.com/khanhpro303/cqa-bbi
+      text: Lần đầu đăng nhập
+      link: /usage/new-user-guide
+    - theme: alt
+      text: Thiết lập công ty
+      link: /guide/initial-setup
 
 features:
-  - icon: 🔄
-    title: Đồng bộ tin nhắn
-    details: Tự động lấy tin nhắn từ Zalo OA và Facebook Messenger. Hỗ trợ đồng bộ theo lịch.
-  - icon: ✅
-    title: Đánh giá chất lượng CSKH
-    details: AI chấm điểm 0-100, phân loại Đạt/Không đạt, chỉ ra từng vi phạm cụ thể với bằng chứng.
-  - icon: 🏷️
-    title: Phân loại chat tự động
-    details: Gán nhãn tùy chỉnh cho cuộc chat — khiếu nại, góp ý, hỏi giá, đặt bàn... kèm mô tả chi tiết.
-  - icon: 🔔
-    title: Cảnh báo tự động
-    details: Gửi kết quả qua Telegram và Email. Cấu hình lịch gửi linh hoạt.
-  - icon: 💰
-    title: Batch AI — Tiết kiệm 60-80%
-    details: Gom nhiều cuộc chat/lần gọi AI, giảm chi phí token đáng kể. Theo dõi chi phí chi tiết.
-  - icon: 🏢
-    title: Multi-tenant
-    details: Nhiều công ty trên 1 hệ thống. Phân quyền Owner > Admin > Member. Dữ liệu cách ly hoàn toàn.
+  - title: Đọc và xử lý hội thoại
+    details: Tìm tin từ Zalo OA, Zalo cá nhân hoặc Messenger. Kiểm tra ai đang chờ trả lời và xem lại lịch sử chăm sóc.
+    link: /usage/messages
+    linkText: Mở hướng dẫn Tin nhắn
+  - title: Chăm sóc khách hàng
+    details: Ghép đúng nhóm Zalo với mã khách, kiểm tra người phụ trách và chuẩn bị chiến dịch theo từng nhóm.
+    link: /usage/crm
+    linkText: Bắt đầu với CRM
+  - title: Theo dõi đơn và giao hàng
+    details: Tra đơn đã báo cho khách, kiểm tra bằng chứng xác nhận và theo dõi vận đơn Dropship.
+    link: /usage/orders
+    linkText: Tra cứu đơn hàng
+  - title: Giao việc trong nhóm
+    details: Chọn người thực hiện, đặt hạn, cập nhật tiến độ và xem lại lịch sử trao đổi trên từng thẻ việc.
+    link: /usage/internal-work
+    linkText: Xem Việc nội bộ
+  - title: Làm việc cùng AI
+    details: Hỏi CQA ngay trên trang đang xem, tìm lại cuộc trò chuyện và kiểm tra đề xuất trước khi xác nhận.
+    link: /admin/app-chat
+    linkText: Dùng Hỏi CQA
+  - title: Kiểm tra chất lượng CSKH
+    details: Xem khách đang chờ trên Messenger, tìm cuộc chat quá hạn và đối chiếu kết quả với tin nhắn gốc.
+    link: /usage/service-quality
+    linkText: Mở hướng dẫn CSKH
 ---
-

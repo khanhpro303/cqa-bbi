@@ -1,32 +1,19 @@
-# Bot private (nhân viên) — lớp khác biệt so với bot public
+# Bot nhân viên và bot khách hàng
 
-Tài liệu này mô tả **những điểm khác nhau cốt lõi** giữa **bot private (nhân
-viên nội bộ)** và **bot public (khách hàng)**. Nó là bản **cắt ngang (cross-cutting)**:
-mỗi tài liệu phân hệ ([`debt`](./debt-query-flow.md), [`orders`](./order-query-flow.md),
-[`products`](./product-query-flow.md), [`inventory`](./inventory-query-flow.md))
-mô tả luồng từ góc **public**, rồi tham chiếu về đây cho phần **delta private**
-trong mục cuối "Bot private (nhân viên)".
+Bot nhận diện người gửi trước khi tra cứu. Khách hàng chỉ được hỏi về dữ liệu của chính họ. Nhân viên có thể tra theo mã hoặc tên khách trong phạm vi được cấp. Việc một người có mặt trong nhóm chat chưa đủ để mở quyền xem dữ liệu của khách khác.
 
-> 🗣️ **Hiểu nhanh (không kỹ thuật):** public là **khách hàng** — bot chỉ cho họ
-> xem dữ liệu **của chính họ**. Private là **nhân viên** — bot cho họ tra cứu dữ
-> liệu của **nhiều khách** (theo nhóm được giao, hoặc toàn bộ), và họ tra **theo
-> mã/tên khách** chứ không phải "của tôi".
+Muốn kiểm tra một câu trả lời, hãy đối chiếu danh tính người hỏi, nhóm CRM được giao và quyền của từng nguồn. Xem thêm [tra công nợ](./debt-query-flow.md), [tra đơn](./order-query-flow.md), [tìm sản phẩm](./product-query-flow.md) và [tra tồn kho](./inventory-query-flow.md).
 
-> ⚠️ **Vì sao KHÔNG có 5 tài liệu private riêng:** private và public **dùng chung
-> 90% xương sống** (webhook → worker → Langflow → ERP gateway → Cloudify) và cùng
-> business logic mỗi phân hệ (debt tính số dư, orders tổng hợp, products pivot…).
-> Khác biệt private **không nằm ở từng phân hệ** mà ở **3 lớp cắt ngang** dưới đây.
-
----
+Tin qua webhook được chuyển tới worker. Tùy [agent được chọn](./agents.md), app có thể gọi model và công cụ trực tiếp (Native) hoặc chạy flow Langflow. Các yêu cầu tra ERP vẫn chịu kiểm tra quyền trước khi trả dữ liệu.
 
 ## A. Định danh & kích hoạt (erp.go)
 
 | Khía cạnh | Public | Private |
 |---|---|---|
 | Token agent | `ai_agent_erp_token_public` | `ai_agent_erp_token_private` (legacy `ai_agent_erp_token` → coi là private) |
-| Hàm phân giải | `resolveAgentType` (`erp.go:929`) | nt |
-| Cờ bật ERP | fallback `erp_integration_active` | `erp_private_active` (`isERPActive`, `erp.go:956`) |
-| Cho phép resource | `isResourcePermitted` tra ERPEndpoint theo nhóm khách (`erp.go:984`) | **luôn `true`** — gate quyền chuyển sang scope (xem B) |
+| Hàm phân giải | `resolveAgentType` (`erp.go`) | nt |
+| Cờ bật ERP | fallback `erp_integration_active` | `erp_private_active` (`isERPActive`, `erp.go`) |
+| Cho phép resource | `isResourcePermitted` tra ERPEndpoint theo nhóm khách (`erp.go`) | **luôn `true`** — gate quyền chuyển sang scope (xem B) |
 
 ---
 
@@ -40,13 +27,13 @@ Public và private nạp quyền bằng **hai nhánh khác nhau** trong
                                    │
         ┌──────────────────────────┴──────────────────────────┐
    agentType == "private"                              agentType == "public"
-   (permission_context.go:104-135)                     (permission_context.go:141-198)
+   (permission_context.go)                     (permission_context.go)
         │                                                      │
    nạp ERPEndpoint của group "private_bot"            map ZaloUserID → ZaloCustomer
    → 1 GroupPermission {GroupID:"private_bot"}        → CRMGroupCustomer → các group
         │                                              → ERPEndpoint của từng group
         ▼                                                      ▼
-   IsResourceAllowed (permission_context.go:270-299)   IsResourceAllowed (union các group)
+   IsResourceAllowed (permission_context.go)   IsResourceAllowed (union các group)
    • private_bot có cấu hình resource → dùng scope đó  • scope hợp nhất, ưu tiên
      (own/assigned/all)                                  all > assigned > own
    • private_bot CHƯA cấu hình → full access "all"
@@ -89,7 +76,7 @@ Public và private nạp quyền bằng **hai nhánh khác nhau** trong
 
 | | Public (own) | Private (nhân viên) |
 |---|---|---|
-| "Ai đang hỏi?" | `ZaloUserID → zalo_customers → CustomerCode` (`tasks.go:526`) | nt (để biết nhóm/nhân viên), nhưng dữ liệu trả về **không** giới hạn về 1 khách |
+| "Ai đang hỏi?" | `ZaloUserID → zalo_customers → CustomerCode` (`tasks.go`) | nt (để biết nhóm/nhân viên), nhưng dữ liệu trả về **không** giới hạn về 1 khách |
 | "Tra của khách nào?" | luôn là **chính khách đó** | **theo mã/tên khách nhân viên gõ** (vd `S001`, `Huy`, `S001 Huy`) |
 | Nguồn resolve | — | **cache MySQL `cached_customers`** (LIKE tokenized) → live ERP `SearchPartners` fallback |
 
@@ -105,8 +92,8 @@ nên mỗi phân hệ tự tokenize theo stopword riêng:
 | `orders` | `resolveOrdersCustomerCodes` / `tokenizeOrdersCustomerQuery` / `isPrivateOrdersCustomerQuery` / `scopeApprovedOrdersCodes` / `isAllCustomersReply` / `sendPrivateOrdersPrompt` — `api/handlers/erp_orders_private.go` |
 
 > Hiện **`debt`** và **`orders`** đã dùng cache-resolve + prompt mã/tên (xem
-> [delta debt](./debt-query-flow.md#bot-private-nhân-viên) và
-> [delta orders](./order-query-flow.md#b2-flow-hỏi-đơn-theo-khách-mới--chỉ-private)).
+> [delta debt](./debt-query-flow.md#h-bot-private-nhan-vien) và
+> [delta orders](./order-query-flow.md#b2-flow-hoi-đon-theo-khach-moi-—-chi-private)).
 > Các phân hệ khác có thể tái dùng `resolveCachedCustomerCodesFromTokens` khi cần.
 
 > 🧠 **Nhận diện intent = việc của LLM, không phải stopword backend.** Agent (system
@@ -125,7 +112,7 @@ nên mỗi phân hệ tự tokenize theo stopword riêng:
 > shape `zalo_rich_message_sent_directly` → có marker `awaiting_followup` → mã khách
 > ở lượt sau ("S001") không bị classifier chấm CASUAL. Trước bản vá, private bare
 > "công nợ" hỏi KỲ trước → mất đồng bộ marker → "S001" rớt → bot im. Chi tiết ở
-> [delta debt](./debt-query-flow.md#bot-private-nhân-viên).
+> [delta debt](./debt-query-flow.md#h-bot-private-nhan-vien).
 
 > 🔑 **Scope khi nêu khách:** cả debt lẫn orders nay **đều giao mã khách với scope
 > ngay khi resolve** — debt qua `scopeApprovedDebtCodes`, orders qua
@@ -158,9 +145,9 @@ Khi backend cần **hỏi lại** (kỳ kế toán, khoảng ngày, hoặc **mã
 ```
 
 Agent đọc → trả sentinel `[RICH_MESSAGE_SENT]`. Worker thấy sentinel → lưu marker
-`awaiting_followup` (`tasks.go:1335-1342`, helper `engine.StoreAwaitingFollowup`,
-`session_options.go:127-160`). **Lượt kế tiếp**, worker gọi
-`engine.TakeAwaitingFollowup` (`tasks.go:716`) → ép `IN_SCOPE` đúng một lượt, **bỏ
+`awaiting_followup` (`tasks.go`, helper `engine.StoreAwaitingFollowup`,
+`session_options.go`). **Lượt kế tiếp**, worker gọi
+`engine.TakeAwaitingFollowup` (`tasks.go`) → ép `IN_SCOPE` đúng một lượt, **bỏ
 qua classifier** nên câu trả lời ngắn (vd `S001`, `tháng này`) **không bị nuốt**
 thành CASUAL. Marker phủ chung debt/orders/inventory — không phụ thuộc phân hệ.
 
@@ -179,18 +166,18 @@ bước hỏi time range — vì câu trả lời "7 ngày gần đây" không c
 
 ---
 
-## E. Bảng tham chiếu file:line (private)
+## E. Bảng tham chiếu mã nguồn (private)
 
 | Khía cạnh | File:Line |
 |---|---|
-| Phân giải agent type | `backend/api/handlers/erp.go:929` `resolveAgentType` |
-| Cờ bật ERP private | `backend/api/handlers/erp.go:956` `isERPActive` (`erp_private_active`) |
-| Cho phép resource (private→true) | `backend/api/handlers/erp.go:984` `isResourcePermitted` |
-| Nạp quyền private | `backend/engine/permission_context.go:104-135` |
-| Scope private | `backend/engine/permission_context.go:270-299` `IsResourceAllowed` |
+| Phân giải agent type | `backend/api/handlers/erp.go` `resolveAgentType` |
+| Cờ bật ERP private | `backend/api/handlers/erp.go` `isERPActive` (`erp_private_active`) |
+| Cho phép resource (private→true) | `backend/api/handlers/erp.go` `isResourcePermitted` |
+| Nạp quyền private | `backend/engine/permission_context.go` · `ResolvePermissionsWithGroup` |
+| Scope private | `backend/engine/permission_context.go` `IsResourceAllowed` |
 | Resolve khách từ cache (lõi dùng chung) | `backend/api/handlers/erp_debt_private.go` `resolveCachedCustomerCodesFromTokens` |
 | Resolve khách — debt | `backend/api/handlers/erp_debt_private.go` |
 | Resolve khách + giao scope — orders | `backend/api/handlers/erp_orders_private.go` `resolveOrdersCustomerCodes` / `scopeApprovedOrdersCodes` |
 | Cache khách hàng (job) | `backend/engine/erp_customer_cache.go` |
-| Marker prompt → followup | `backend/workers/tasks.go:716, 1335-1342` · `backend/engine/session_options.go:127-166` |
+| Marker prompt → followup | `backend/workers/tasks.go` · `backend/engine/session_options.go` |
 | State orders-theo-khách (payload) | `backend/engine/session_options.go` `OrderCustomerState` / `StoreOrderCustomerState` / `TakeOrderCustomerState` · key `:awaiting_order_customer` |

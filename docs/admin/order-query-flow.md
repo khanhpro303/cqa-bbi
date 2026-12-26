@@ -1,5 +1,11 @@
 # Luồng truy vấn đơn hàng khi khách hỏi bot
 
+## Dùng tài liệu này khi nào
+
+Đây là tài liệu kỹ thuật để kiểm tra cách trợ lý giới hạn đơn theo khách và quyền ERP. Người vận hành chỉ cần nhớ ba điểm. Agent phải có công cụ tra đơn, người hỏi phải có phạm vi mã khách hợp lệ và kết quả luôn được lọc lại ở backend. Màn hình theo dõi những đơn CQA đã báo cho khách được mô tả tại [Theo dõi đơn hàng](../usage/orders.md).
+
+Trong **Agents AI**, chọn công cụ tra đơn. Cấp quyền ERP tại đúng nhóm hoặc trợ lý. Prompt không mở rộng phạm vi dữ liệu.
+
 Chỉnh cách trình bày tại **AI Engines → Prompt cho các tác vụ AI → Tra đơn hàng và trạng thái giao hàng**. CQA ghép quy tắc theo vai trò và quyền `lookup_order` cho Zalo OA, Chatbot Zalo cá nhân và Internbot. Trên cả ba kênh, AI chọn tham số MCP và dùng kết quả ERP để trả lời hoặc soạn bản nháp.
 
 Khi đang chờ chọn kỳ cho một khách mà nhân viên nêu mã/tên khách mới, CQA tra trong phạm vi của khách mới. Lượt chỉ có kỳ sau khi lựa chọn hết hạn sẽ hỏi lại khách. Lượt đã xác nhận “tất cả” tiếp tục theo phạm vi được cấp.
@@ -22,15 +28,14 @@ Câu “sắp giao” dùng các đơn tạo trong ngày và ưu tiên trạng t
 giao chỉ bổ sung cho từng đơn có dữ liệu. Backend đọc trường `NGAY_GIAO_HANG`
 trên model đơn Cloudify cho các đơn hôm nay và khi tra theo mã đơn. Báo cáo
 `thth_don_dat_hang/search` lọc theo ngày đặt.
-Xem [quy tắc trả lời của bot](./system-prompt.md#orders--đơn-hàng-response-rules-mandatory).
+Tham khảo [mẫu quy tắc trả lời trong flow cũ](./system-prompt.md#orders-đon-hang-response-rules-mandatory).
 
 Các sơ đồ bên dưới ghi lại luồng hỏi khoảng ngày trước đây. Bot nội bộ vẫn dùng
 bước chọn khách và khoảng ngày khi cần.
 
-Tài liệu này mô tả end-to-end luồng xử lý khi khách hàng nhắn cho bot một câu hỏi
-**trạng thái đơn hàng** trên Zalo OA — ví dụ điển hình: **"đơn hàng của tôi tới
-đâu rồi?"**. Tài liệu bám sát **code hiện tại** (nhánh `case "orders"` bên trong
-`respondWithLiveDataV2` của `erp.go` + các hàm helper trong `erp_orders.go`).
+## Đọc sơ đồ kỹ thuật
+
+Các sơ đồ và vị trí trong mã nguồn dưới đây mô tả nhánh Zalo OA qua Langflow ở thời điểm biên soạn. Với agent Native, CQA gọi model và công cụ trực tiếp. Hãy dùng tên hàm để tìm trong phiên bản đang chạy vì số dòng có thể đã đổi. Khi kiểm tra một lượt thực tế, đối chiếu [Phiên agent](./agent-sessions.md), quyền ERP và prompt của công ty. Các [mẫu prompt cũ](./system-prompt.md) chỉ để tham khảo.
 
 > 📎 Tài liệu này là bản song song của [`inventory-query-flow.md`](./inventory-query-flow.md)
 > cho resource **`orders`**. Dùng chung cùng một xương sống vận chuyển
@@ -124,7 +129,7 @@ Ba câu hỏi mẫu được trace đầy đủ:
 
 ---
 
-## B. Bộ quy tắc agent cho `resource="orders"` (nguồn: `docs/admin/system prompt.txt`)
+## B. Bộ quy tắc agent cho `resource="orders"` trong luồng cũ
 
 Tool `ERPGatewayCaller` nhận `resource ∈ {inventory, products, product_variants,
 orders, customers, debt}`. Với đơn hàng:
@@ -526,7 +531,7 @@ viên tra đơn của **một khách cụ thể** (`đơn hàng của S001`).
 
 ### B2. Flow hỏi-đơn-theo-khách (mới — chỉ private)
 
-Mirror flow debt-theo-khách (xem [`private-bot-overview.md` mục C](./private-bot-overview.md#c-xác-định-khách-hàng-cần-tra-điểm-khác-lớn-nhất)).
+Mirror flow debt-theo-khách (xem [`private-bot-overview.md` mục C](./private-bot-overview.md#c-xac-đinh-khach-hang-can-tra-điem-khac-lon-nhat)).
 Helper nằm ở `backend/api/handlers/erp_orders_private.go`; trạng thái qua lượt lưu ở
 Redis key `:awaiting_order_customer` (payload `{stage, codes}`, `engine.OrderCustomerState`).
 
@@ -554,7 +559,7 @@ Redis key `:awaiting_order_customer` (payload `{stage, codes}`, `engine.OrderCus
 > nhưng giữ nguyên chuỗi MA đầy đủ** `"<mã> - <tên>"`. Orders lọc đơn client-side
 > qua `codesContain` (so theo leading code) nên hành vi không đổi; việc giữ nhãn là
 > để dùng chung với debt — nơi chuỗi MA đầy đủ được gửi thẳng lên `DS_KHACH_HANG`
-> (xem [debt-query-flow](./debt-query-flow.md#h-bot-private-nhân-viên)).
+> (xem [debt-query-flow](./debt-query-flow.md#h-bot-private-nhan-vien)).
 
 ```
 Lượt 1 "đơn hàng" (generic, chưa có khách)         → hỏi "mã/tên khách hàng?"   (ordersCustomerPromptText)
@@ -588,7 +593,7 @@ Lượt 1 "đơn ĐH000016" (mã đơn)                       → nhánh 1-đơn
 > `S001_1 — Huy`. Đồng thời nhánh **"tất cả"** ở stage `pick` cũ set `chosen=state.Codes` rồi
 > rơi vào case `len>1` → **lặp lại prompt vô hạn**; nay "tất cả" đi THẲNG sang stage
 > `timerange` với toàn bộ mã → summary gộp tất cả. Cùng cấu trúc và cùng bản vá với debt
-> (xem [debt-query-flow mục H](./debt-query-flow.md#h-bot-private-nhân-viên)).
+> (xem [debt-query-flow mục H](./debt-query-flow.md#h-bot-private-nhan-vien)).
 
 - **Lọc đơn:** nhánh `days > 0`, nếu `len(targetCodes) > 0` → giữ đơn khi
   `codesContain(targetCodes, orderCustomerCode(item))`; ngược lại dùng

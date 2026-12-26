@@ -88,14 +88,14 @@ Mỗi lần AI gọi, app kiểm tra lại quyền hiện tại của người t
 
 Owner và Admin luôn có đủ các quyền này.
 
-## Những gì luôn ở trong app
+## Giới hạn của kết nối bên ngoài
 
-Người trong công ty hỏi và làm những việc này ngay trong app bằng [Chat trong app](./app-chat.md).
+MCP bên ngoài chỉ có các công cụ đọc trong bảng trên. Khi hỏi ngay trong [Hỏi CQA](./app-chat.md), bạn có thể thấy thêm công cụ tùy quyền. Hãy kiểm tra danh sách thao tác trong khung chat. Các giới hạn dưới đây áp dụng cho kết nối MCP bên ngoài.
 
-- Khóa API, mật khẩu, cấu hình kênh, cấu hình và lời nhắc của bot, nơi nhận thông báo, mã Zalo và Facebook của khách.
+- Không có công cụ lấy khóa API, mật khẩu, cấu hình kênh, lời nhắc của bot hoặc cấu hình nơi nhận thông báo.
 - Mật khẩu, mã OTP và khóa API mà khách hoặc nhân viên lỡ gửi trong chat: app che một số dạng thường gặp như `mật khẩu: ...` hoặc `OTP 123456`, nhưng không bắt được mọi cách viết.
-- Mọi thao tác ghi: gửi tin, giao việc, xử lý khiếu nại, tạo đơn, chạy công việc, chiến dịch.
-- Dữ liệu ERP trực tiếp (đơn hàng, tồn kho, giá, công nợ), kho tài liệu và trí nhớ của bot.
+- Không hỗ trợ gửi tin, giao việc, xử lý khiếu nại, tạo đơn, chạy công việc hay chiến dịch.
+- Không có công cụ truy vấn trực tiếp đơn hàng, tồn kho, giá, công nợ trong ERP, kho tài liệu hoặc trí nhớ của bot.
 
 ## An toàn
 
@@ -103,4 +103,4 @@ Người trong công ty hỏi và làm những việc này ngay trong app bằng
 - Tin nhắn do khách viết có thể chứa câu lệnh nhằm lừa AI. App đã nhắc AI coi đó là dữ liệu, nhưng hãy cẩn thận khi cùng một cuộc trò chuyện còn nối với công cụ gửi mail hoặc sửa file.
 - Bấm **Thu hồi** để cắt kết nối ngay. Đổi hoặc đặt lại mật khẩu cũng cắt mọi kết nối AI bên ngoài của người đó: kết nối đăng nhập phải đăng nhập lại, mã truy cập phải tạo lại.
 - Kết nối đăng nhập không dùng trong 30 ngày phải đăng nhập lại.
-- Tạo, đăng nhập và thu hồi kết nối được ghi vào **Nhật ký hoạt động**.
+- Tạo, đăng nhập và thu hồi kết nối được ghi vào [Nhật ký hệ thống](/usage/activity-logs).

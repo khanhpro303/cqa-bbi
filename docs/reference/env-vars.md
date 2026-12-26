@@ -1,100 +1,172 @@
 # Biến môi trường
 
-Danh sách đầy đủ các biến môi trường trong file `.env`.
+File `.env.example` trong repository là danh sách triển khai đầy đủ nhất. Trang này giải thích các nhóm quan trọng, giá trị bắt buộc và cách giữ bí mật. Khi nâng cấp, luôn so sánh `.env` đang dùng với `.env.example` của đúng commit hoặc image mới.
 
-## Bắt buộc
+## Quy tắc an toàn
 
-| Biến | Mô tả | Ví dụ |
-|------|-------|-------|
-| `DB_PASSWORD` | Mật khẩu MySQL cho user CQA | `openssl rand -hex 16` |
-| `MYSQL_ROOT_PASSWORD` | Mật khẩu root MySQL | `openssl rand -hex 16` |
-| `JWT_SECRET` | Secret cho JWT tokens, tối thiểu 32 ký tự | `openssl rand -hex 32` |
-| `ENCRYPTION_KEY` | Key 32 bytes cho mã hóa AES-256-GCM | `openssl rand -hex 16` |
+- Không commit `.env`, token, DSN hoặc file credential.
+- Dùng secret khác nhau giữa production, staging và máy phát triển.
+- Sau khi đổi biến, tạo lại container liên quan. `docker compose restart` không nạp lại môi trường.
+- Không in `docker compose config` vào log công khai vì kết quả có thể chứa secret đã nội suy.
+- Khi xoay `ENCRYPTION_KEY`, cần kế hoạch cho dữ liệu đã mã hóa. Không thay khóa tùy ý trên hệ thống đang có dữ liệu.
 
-## Server
+## Bắt buộc để app khởi động
 
-| Biến | Mô tả | Mặc định |
-|------|-------|----------|
-| `SERVER_PORT` | Port của ứng dụng | `8080` |
-| `SERVER_HOST` | Host bind | `0.0.0.0` |
-| `APP_ENV` | Môi trường (`development` / `production`) | `production` |
-| `APP_URL` | URL công khai (cho links trong notification) | |
+| Biến | Ý nghĩa | Yêu cầu |
+|---|---|---|
+| `DB_PASSWORD` | Mật khẩu user MySQL của CQA | Không được trống |
+| `JWT_SECRET` | Ký access và refresh token | Tối thiểu 32 ký tự |
+| `ENCRYPTION_KEY` | Mã hóa credential lưu trong database | Đúng 32 byte |
 
-## Database
+`MYSQL_ROOT_PASSWORD` do service MySQL trong Compose sử dụng khi khởi tạo database. App không đọc biến này trực tiếp, nhưng bản cài Compose cần nó.
 
-| Biến | Mô tả | Mặc định |
-|------|-------|----------|
-| `DB_HOST` | MySQL host | `db` |
-| `DB_PORT` | MySQL port | `3306` |
-| `DB_USER` | MySQL username | `cqa` |
-| `DB_PASSWORD` | MySQL password | |
-| `DB_NAME` | Tên database | `cqa` |
-| `POSTGRES_URL` | Chuỗi kết nối PostgreSQL của kho bán hàng (gợi ý sản phẩm, ưu đãi chiến dịch, tra cứu khách ngoài cache). Chứa mật khẩu nên chỉ đặt trong `.env`; script deploy VPS dừng nếu thiếu hoặc sai dạng | _(trống = các phần này báo lỗi)_ |
-
-## Rate Limiting
-
-| Biến | Mô tả | Mặc định |
-|------|-------|----------|
-| `RATE_LIMIT_PER_IP` | Số request/phút cho mỗi IP | `100` |
-| `RATE_LIMIT_PER_USER` | Số request/phút cho mỗi user | `300` |
-
-## Đăng nhập Facebook (tùy chọn)
-
-| Biến | Mô tả | Mặc định |
-|------|-------|----------|
-| `FACEBOOK_APP_ID` | App ID của ứng dụng Meta; được gửi ra trình duyệt để khởi tạo JavaScript SDK | _(trống = tắt nút đăng nhập)_ |
-| `FACEBOOK_APP_SECRET` | App Secret dùng ở backend để xác minh access token; không bao giờ gửi ra trình duyệt | |
-| `FACEBOOK_API_VERSION` | Phiên bản Facebook Graph API dùng cho SDK và backend | `v26.0` |
-| `FACEBOOK_PAGE_LOGIN_CONFIG_ID` | ID cấu hình Facebook Login for Business loại User access token có các quyền Page; cần cho kết nối Page qua Meta | _(trống = tắt OAuth Page, vẫn giữ nhập thủ công)_ |
-
-Đăng nhập Facebook chỉ áp dụng cho tài khoản CQA đã chủ động liên kết Facebook trong Hồ sơ cá nhân bằng xác nhận mật khẩu. Hệ thống không tự ghép tài khoản theo email, tự tạo user hoặc tự cấp quyền công ty từ tài khoản Facebook. Kết nối Page là luồng riêng của workspace; xem [chuẩn bị App Review](../usage/facebook-app-review.md).
-
-Liên kết tài khoản tại **Cài đặt → Tài khoản Facebook** hoặc hồ sơ ở avatar: nhập mật khẩu CQA, bấm liên kết, xác nhận trên Facebook rồi quay về CQA. Luồng này chuyển trang trong cùng cửa sổ, không chờ callback popup của JavaScript SDK. Backend đổi authorization code và xác minh danh tính; state chỉ dùng một lần, hết hạn sau 10 phút và ràng buộc với trình duyệt/tài khoản khởi tạo. Không lưu mật khẩu hay access token trong phiên liên kết.
-
-Callback cần đăng ký chính xác với Meta: `https://<tên-miền-CQA>/api/v1/channels/facebook/callback`. Với app Facebook Login for Business hiện có, hệ thống giữ `FACEBOOK_PAGE_LOGIN_CONFIG_ID` khi mở dialog; Meta yêu cầu cấu hình này có ít nhất một quyền business/asset ngoài `public_profile` và `email`. Không thể dùng riêng `public_profile` để bỏ qua yêu cầu này. Người dùng vẫn phải tự kiểm tra và chấp thuận các quyền Meta hiển thị; quyền chưa được App Review phê duyệt có thể hạn chế người dùng không thuộc vai trò của app. Nếu cần đăng nhập danh tính cá nhân không xin quyền Page/business, dùng app Facebook Login cổ điển phù hợp, không chuyển đổi app Business đang phục vụ kết nối Page chỉ để khắc phục lỗi popup. Xem [yêu cầu của Meta](https://developers.facebook.com/docs/facebook-login/facebook-login-for-business/#supported-permissions).
-
-## Đăng nhập Google (tùy chọn)
-
-| Biến | Mô tả | Mặc định |
-|------|-------|----------|
-| `GOOGLE_OAUTH_CLIENT_ID` | Client ID của OAuth client loại Web application | _(trống = ẩn nút đăng nhập)_ |
-| `GOOGLE_OAUTH_CLIENT_SECRET` | Client secret, chỉ dùng ở backend | |
-
-1. Trong [Google Auth Platform](https://console.cloud.google.com/auth/overview), điền tên app và chọn **Audience** là **External**, rồi bấm **Publish app**.
-2. Trong [Clients](https://console.cloud.google.com/auth/clients), tạo client **Web application** với redirect URI đúng từng ký tự: `https://<tên-miền-CQA>/api/v1/auth/google/callback`.
-3. Đặt hai biến trên vào `.env` rồi tạo lại container `app`.
-
-App chỉ xin `openid` và `email`, và không lưu token của Google. Đăng nhập Google chỉ dùng được sau khi người dùng tự liên kết trong Hồ sơ cá nhân bằng mật khẩu CQA. Hệ thống không ghép tài khoản theo email, không tự tạo user và không cấp quyền công ty từ Google. Mỗi tài khoản Google gắn với một user. Khi quản trị viên đặt lại mật khẩu cho một người, liên kết Google của người đó bị gỡ và họ cần liên kết lại. Tự đổi mật khẩu thì không gỡ liên kết.
-
-## SSL (tùy chọn)
-
-| Biến | Mô tả | Mặc định |
-|------|-------|----------|
-| `LEGO_DOMAIN` | Domain cho SSL tự động (Let's Encrypt) | _(trống = HTTP mode)_ |
-| `LEGO_EMAIL` | Email cho Let's Encrypt | |
-
-::: tip
-Để trống `LEGO_DOMAIN` nếu bạn không cần SSL hoặc đã có reverse proxy riêng (Cloudflare, Caddy...).
-:::
-
-## Personal Zalo Gateway (tùy chọn)
-
-| Biến | Mô tả | Mặc định |
-|------|-------|----------|
-| `PERSONAL_ZALO_GATEWAY_SYNC_INTERVAL_SEC` | Chu kỳ flush batch từ gateway sang CQA | `900` |
-| `PERSONAL_ZALO_GATEWAY_MAX_BATCH_CONVERSATIONS` | Số conversation tối đa trong một lần import | `20` |
-| `PERSONAL_ZALO_GATEWAY_MAX_MESSAGES_PER_CONVERSATION` | Số message tối đa mỗi conversation trong một batch | `200` |
-| `PERSONAL_ZALO_GATEWAY_REQUEST_TIMEOUT_MS` | Timeout gọi import endpoint nội bộ | `20000` |
-
-## Tạo giá trị bảo mật
+Tạo giá trị ngẫu nhiên:
 
 ```bash
-# Mật khẩu database
-openssl rand -hex 16
-
-# JWT secret (32+ ký tự)
-openssl rand -hex 32
-
-# Encryption key (đúng 32 bytes)
-openssl rand -hex 16
+openssl rand -hex 16  # 32 ký tự, dùng cho DB_PASSWORD hoặc ENCRYPTION_KEY
+openssl rand -hex 32  # 64 ký tự, dùng cho JWT_SECRET
 ```
+
+## Server và URL công khai
+
+| Biến | Mặc định trong app | Ghi chú |
+|---|---|---|
+| `SERVER_HOST` | `127.0.0.1` | Compose production đặt `0.0.0.0` |
+| `SERVER_PORT` | `8080` | Port HTTP của app phía sau nginx |
+| `APP_ENV` | `development` | Compose production ghi đè thành `production` |
+| `APP_URL` | Trống | URL dự phòng cho link trong thông báo |
+| `CQA_PUBLIC_URL` | Trống | Origin công khai dùng cho một số file đính kèm |
+| `CQA_DROPSHIP_PUBLIC_URL` | Trống | URL webhook Dropship, fallback về `APP_URL` |
+| `APP_INTERNAL_BASE_URL` | Trống | URL nội bộ để sidecar gọi app |
+
+Dùng URL HTTPS đầy đủ, không thêm đường dẫn cuối, ví dụ `https://cqa.example.com`.
+
+## Database và hàng đợi
+
+| Biến | Mặc định | Ghi chú |
+|---|---|---|
+| `DB_HOST` | `localhost` | Compose app đặt `db` |
+| `DB_PORT` | `3306` | MySQL |
+| `DB_USER` | `cqa` | User ứng dụng |
+| `DB_NAME` | `cqa` | Database chính |
+| `POSTGRES_URL` | Trống | Kho bán hàng chỉ đọc; thiếu thì một số tra cứu không dùng được |
+| `REDIS_URL` | `redis://localhost:6379/0` | Hàng đợi và khóa xử lý; phải truy cập được từ container app |
+
+`POSTGRES_URL` chứa mật khẩu nên chỉ đặt trong secret store hoặc `.env` được bảo vệ. Dùng một tài khoản chỉ đọc nếu chức năng chỉ cần đọc kho bán hàng.
+
+## Bảo mật và giới hạn
+
+| Biến | Mặc định | Ghi chú |
+|---|---|---|
+| `INTERNAL_IMPORT_SECRET` | Fallback về `JWT_SECRET` | Nên đặt secret riêng cho import nội bộ |
+| `RATE_LIMIT_PER_IP` | `500` | Request/phút theo IP |
+| `RATE_LIMIT_PER_USER` | `1000` | Cấu hình có đọc giá trị này, router hiện chưa áp dụng giới hạn theo người dùng. |
+| `AI_MAX_TOKENS` | `16384` | Trần token phản hồi AI |
+
+Các secret relay như `CQA_MESSENGER_RELAY_SECRET`, `CQA_ABZ_EXPORT_SECRET`, `PERSONAL_ZALO_CHATBOT_SECRET` và `PERSONAL_ZALO_GATEWAY_ADMIN_SECRET` phục vụ các trust boundary khác nhau. Không tái sử dụng cùng một giá trị giữa các boundary.
+
+## HTTPS
+
+| Biến | Mặc định | Ghi chú |
+|---|---|---|
+| `LEGO_DOMAIN` | Trống | Trống thì nginx chạy HTTP |
+| `LEGO_EMAIL` | `admin@example.com` trong entrypoint | Nên luôn đặt email thật khi bật SSL |
+
+Xem [Tên miền và SSL](/guide/domain-ssl).
+
+## Đăng nhập Facebook và Google
+
+| Biến | Mặc định | Ghi chú |
+|---|---|---|
+| `FACEBOOK_APP_ID` | Trống | Public app ID |
+| `FACEBOOK_APP_SECRET` | Trống | Chỉ dùng ở backend |
+| `FACEBOOK_API_VERSION` | `v26.0` | Phiên bản Graph API |
+| `FACEBOOK_PAGE_LOGIN_CONFIG_ID` | Trống | Cấu hình Login for Business cho luồng Page |
+| `GOOGLE_OAUTH_CLIENT_ID` | Trống | OAuth Web client |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | Trống | Chỉ dùng ở backend |
+
+Callback Google:
+
+```text
+https://<domain>/api/v1/auth/google/callback
+```
+
+Callback Facebook dùng dispatcher chung:
+
+```text
+https://<domain>/api/v1/channels/facebook/callback
+```
+
+Để trống cặp client ID/secret sẽ tắt hoặc ẩn luồng tương ứng. Không đặt client secret vào frontend.
+
+## Zalo OA và Personal Zalo
+
+| Biến | Mặc định | Ghi chú |
+|---|---|---|
+| `ZALO_OA_SECRET_KEY` | Trống | Secret xác minh chữ ký webhook OA |
+| `ZALO_WEBHOOK_SIGNATURE` | Chế độ enforce khi không phải `log` hoặc `off` | Nên thử `log` trước khi enforce secret mới |
+| `PERSONAL_ZALO_GATEWAY_BASE_URL` | Trống | URL nội bộ tới gateway |
+| `PERSONAL_ZALO_GATEWAY_SYNC_INTERVAL_SEC` | `900` trong Compose | Chu kỳ flush batch |
+| `PERSONAL_ZALO_GATEWAY_MAX_BATCH_CONVERSATIONS` | `20` trong Compose | Số hội thoại tối đa mỗi batch |
+| `PERSONAL_ZALO_GATEWAY_MAX_MESSAGES_PER_CONVERSATION` | `200` trong Compose | Số tin tối đa mỗi hội thoại |
+| `PERSONAL_ZALO_GATEWAY_REQUEST_TIMEOUT_MS` | `20000` trong Compose | Timeout request của gateway |
+
+Gateway và app phải dùng đúng các shared secret theo vai trò. Cổng quản trị gateway không nên mở công khai.
+
+## AI, Langflow và embedding
+
+Các nhóm chính:
+
+- `LANGFLOW_API_URL`, `LANGFLOW_API_KEY`, `LANGFLOW_FLOW_ID`, `LANGFLOW_PUBLIC_FLOW_ID` cho runtime Langflow.
+- `LANGFLOW_EMBEDDING_*` cho embedding tương thích OpenAI của luồng cũ.
+- `ASTRA_DB_*` cho Astra DB.
+- `CHAT_MEMORY_VECTOR_STORE`, `CHAT_MEMORY_ASTRA_COLLECTION`, `CHAT_MEMORY_VECTORIZE_*` cho chỉ mục bộ nhớ chat.
+- `CHAT_MEMORY_EMBEDDING_*` cho model embedding của bộ nhớ và kho kiến thức.
+- `UNSTRUCTURED_API_URL`, `UNSTRUCTURED_API_KEY` cho phân tích tài liệu tải lên.
+
+Model, kích thước vector và collection phải tương thích. Đổi model embedding mà giữ index cũ có thể làm kết quả tìm kiếm sai hoặc ghi vector không đúng kích thước.
+
+## Lưu trữ chat và bộ nhớ
+
+| Biến | Mặc định | Ghi chú |
+|---|---|---|
+| `CHAT_MEMORY_ENABLED` | `true` | Ghi và tổng hợp bộ nhớ chat |
+| `CHAT_MEMORY_SUMMARIZE_IDLE_MINUTES` | `0` | `0` dùng timeout phiên cộng khoảng đệm |
+| `CHAT_MEMORY_VECTOR_RETENTION_DAYS` | `365` | Thời gian giữ chỉ mục vector |
+| `CHAT_MESSAGE_RETENTION_DAYS` | `730` | `0` là giữ không giới hạn |
+| `CHAT_PERSONAL_ZALO_MESSAGE_RETENTION_DAYS` | `0` | Mặc định giữ tin Personal Zalo |
+
+Thời hạn phiên agent có thể được cấu hình ở giao diện. Các biến `AGENT_SESSION_RETENTION_DAYS` và `AGENT_SESSION_RUN_RETENTION_DAYS` là mặc định cấp triển khai.
+
+## Cờ tính năng triển khai
+
+| Biến | Mặc định | Tác dụng |
+|---|---|---|
+| `CQA_MESSENGER_JOURNEY_ENABLED` | `false` | Bật Messenger Journey V2 |
+| `CQA_PANCAKE_SOCKET_ENABLED` | `false` | Bật listener nhãn Pancake realtime |
+| `CQA_CLOUDIFY_ORDER_WATCH_ENABLED` | `true` | Cho phép watcher Cloudify chạy; tenant vẫn phải bật trong app |
+| `ERP_EMBEDDING_FUZZY_ENABLED` | `true` | Tìm sản phẩm gần đúng bằng embedding |
+| `ASTRA_RAW_CHAT_HISTORY_WRITE` | `false` | Chỉ bật khi flow không tự lưu raw history |
+
+Một cờ cấp deployment không tự cấp quyền trong workspace. Tính năng vẫn chịu cấu hình tenant, role và permission của route.
+
+## Nguồn Drive cho đối soát {#drive-doi-soat}
+
+[Gửi đối soát](/usage/reconciliation) dùng một nguồn tệp riêng trên máy chủ. Liên kết thư mục ở [Tài liệu chatbot → Google Drive](/admin/drive-knowledge) không thiết lập nguồn này.
+
+| Biến | Ý nghĩa |
+| --- | --- |
+| `ZALO_RECONCILIATION_TENANT_ID` | Mã công ty được phép dùng nguồn |
+| `ZALO_RECONCILIATION_DRIVE_ROOT_ID` | Mã thư mục gốc chứa tệp đối soát |
+| `ZALO_RECONCILIATION_GOOGLE_CREDENTIALS_FILE` | Đường dẫn tới tệp thông tin tài khoản dịch vụ mà tiến trình đọc được |
+| `ZALO_RECONCILIATION_PERIOD_CELL`, `ZALO_RECONCILIATION_CUSTOMER_CELL` | Ô chứa kỳ và ô định danh khách trong mẫu bảng tính |
+| `ZALO_RECONCILIATION_PERIOD_REGEXP`, `ZALO_RECONCILIATION_SUMMARY_FIELDS` | Quy tắc đọc kỳ và các trường cần trích cho phần tóm tắt |
+| `ZALO_RECONCILIATION_MODES` | Danh sách chế độ được phép trong hội thoại, phân cách bằng dấu phẩy. Các giá trị là `zalo_oa`, `personal_zalo`, `internbot`. |
+
+Kiểm tra mã khách và kỳ nhận diện được trên tệp mẫu trước khi sử dụng lịch gửi. Không đặt nội dung tệp khóa vào phần mô tả tác vụ.
+
+## Tích hợp chuyên biệt
+
+`.env.example` còn có các nhóm cho Browser MCP runner, nguồn khuyến mãi chỉ đọc, Dropship, ảnh xác nhận đơn, giới hạn Cloudify và gửi đối soát. Chỉ bật khi đã đọc tài liệu của tính năng và có tài khoản dịch vụ với quyền tối thiểu.
+
+Không sao chép endpoint, tenant ID hoặc credential từ một môi trường khác chỉ vì chúng xuất hiện trong file ví dụ cũ. Mỗi môi trường phải có giá trị riêng được chủ hệ thống xác nhận.

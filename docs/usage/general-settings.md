@@ -1,43 +1,38 @@
-# Cấu hình chung
+# Cài đặt công ty
 
-Vào menu **Cài đặt** (icon bánh răng ở sidebar) > tab **Chung**.
+Chọn đúng công ty rồi mở **Cài đặt**. Các mục hiện theo quyền **Cài đặt hệ thống** và **Cấu hình AI**. Nếu chỉ thấy nhóm **AI & phân tích** và **Trợ giúp**, hãy kiểm tra quyền **Cài đặt hệ thống** với người quản lý.
 
-![Cấu hình chung](/screenshots/cau-hinh-chung.png)
+## Chung
 
-## Các mục cấu hình
+Vào **Công ty → Chung**. Muốn lưu thay đổi cần quyền **Sửa** của **Cài đặt hệ thống**.
 
-| Mục | Mô tả | Mặc định |
-|-----|-------|----------|
-| **Tên công ty** | Hiển thị trên giao diện và trong thông báo | (tên khi tạo tenant) |
-| **Múi giờ** | Ảnh hưởng đến thời gian hiển thị và lịch chạy công việc | Asia/Ho_Chi_Minh |
-| **Ngôn ngữ** | Giao diện Tiếng Việt hoặc English | Tiếng Việt |
-| **Tỉ giá USD → VND** | Dùng để quy đổi chi phí AI sang VND | 26,000 |
-| **URL ứng dụng** | URL truy cập CQA, dùng để tạo link trong thông báo Telegram/Email | (không có) |
+| Mục | Cần kiểm tra |
+| --- | --- |
+| Tên công ty | Kiểm tra đúng đơn vị đang làm việc. Phần tên ngắn trong địa chỉ được đặt khi [tạo công ty](/admin/multi-tenant). |
+| Múi giờ | Chọn múi giờ dùng cho lịch công việc. Với giờ Việt Nam, chọn `Asia/Ho_Chi_Minh`. |
+| Ngôn ngữ | Chọn Tiếng Việt hoặc English cho công ty. |
+| Tỉ giá USD → VND | Nhập số đồng tương ứng 1 USD. Khi chưa có giá trị, biểu mẫu gợi ý 26.000. Xem [Nhật ký chi phí](/usage/cost-logs) để đối chiếu. |
+| URL ứng dụng | Dùng địa chỉ mà người nhận thông báo mở được, ví dụ `https://crm.example.com`. Không thêm dấu `/` ở cuối hoặc đường dẫn tới một màn hình cụ thể. |
 
-## Tỉ giá USD → VND
+Bấm **Lưu cài đặt**. Khi mở lại trang, kiểm tra giá trị đã lưu. Nếu một liên kết nhận được mở sai công ty, kiểm tra cả tên miền và phần địa chỉ công ty trong liên kết đó.
 
-Chi phí AI (Claude, Gemini) được tính bằng USD. CQA quy đổi sang VND để bạn dễ theo dõi.
+## Lịch làm việc
 
-- Mặc định: 26,000 VND/USD
-- Bạn có thể cập nhật theo tỉ giá thực tế
-- Ảnh hưởng đến hiển thị trong **Dashboard** và **Chi phí AI**
+Lịch này dùng khi tính ngày giao dự kiến cho đơn Cloudify đã duyệt. Lịch chạy [Tác vụ AI](/usage/jobs) được đặt trong từng tác vụ.
 
-## URL ứng dụng
+1. Trong **Công ty → Lịch làm việc**, chọn ít nhất một ngày làm việc trong tuần.
+2. Điền ngày nghỉ cụ thể, mỗi dòng một ngày theo `DD/MM/YYYY` hoặc `YYYY-MM-DD`. Nếu dùng Google Sheets, chọn đúng trang tính có cột **Ngày nghỉ** hoặc **date** và dùng liên kết xuất bản mà app đọc được không cần đăng nhập. Chỉ đưa dữ liệu lịch nghỉ vào trang tính đó.
+3. Để tính thời gian xử lý giao hàng, nhập đủ giờ xuất xe, giờ bắt đầu, giờ tan ca và số giờ chuẩn bị. Các mốc giờ dùng giờ Việt Nam, dạng `HH:mm`. Nếu chưa sử dụng, để trống cả bốn ô.
+4. Lưu và kiểm tra một đơn có ngày duyệt sát cuối tuần hoặc ngày nghỉ.
 
-Cấu hình URL để hệ thống gửi link chính xác qua [Telegram và Email](/usage/notifications).
+## Địa lý giao hàng
 
-- Nhập URL truy cập CQA của bạn, ví dụ: `https://cqa.sepay.vn`
-- URL phải bắt đầu bằng `http://` hoặc `https://`, không có dấu `/` ở cuối
-- Link trong thông báo sẽ dẫn thẳng đến trang kết quả trên CQA
+App cộng số ngày của vùng giao hàng vào ngày đã tính theo lịch làm việc. Ví dụ, nếu lịch cho ngày 10 và vùng thêm 2 ngày, ngày dự kiến là ngày 12.
 
-::: tip Thứ tự ưu tiên
-1. **URL ứng dụng** trong Cài đặt (ưu tiên cao nhất)
-2. Biến môi trường `APP_URL` trong file `.env`
-3. Fallback: `http://localhost:8080`
+Trong **Địa lý giao hàng**, tìm tỉnh trên danh sách hoặc chọn trên bản đồ. Kiểm tra vùng, số ngày cộng thêm và dòng dự kiến của tỉnh trước khi bấm **Lưu thay đổi**. Số ngày là số nguyên từ 0 đến 365. TP. Hồ Chí Minh cố định thêm 0 ngày. Nếu bản đồ chưa tải được, danh sách tỉnh vẫn dùng được.
 
-Nếu bạn đã cấu hình domain + SSL, hãy nhập URL ở đây để link trong thông báo trỏ đúng.
-:::
+## Các mục còn lại
 
-## Lưu cấu hình
-
-Bấm **Lưu cấu hình** sau khi thay đổi. Cấu hình có hiệu lực ngay lập tức, không cần khởi động lại.
+- **Thông báo & kết nối** có [cấu hình nơi nhận thông báo](/usage/notifications), [Ngân hàng (SePay)](/admin/sepay-transfer-notify) và tài khoản [Facebook](/usage/facebook). Quyền lưu tùy từng kết nối.
+- **AI & phân tích** có [Cấu hình AI và Phân tích](/usage/ai-settings). Quyền sửa cài đặt công ty không tự cấp quyền quản lý AI.
+- **Trợ giúp** cho phép [xem lại hướng dẫn](/usage/new-user-guide) theo tài khoản hiện tại.

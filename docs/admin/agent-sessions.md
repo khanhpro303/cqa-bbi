@@ -1,9 +1,15 @@
 # Phiên agent
 
-Tab **AI Agents → Phiên agent** gom mọi lượt làm việc của AI agent vào một chỗ,
-xem như transcript của một coding agent: yêu cầu, suy nghĩ, từng tool MCP đã gọi
-(đầu vào, kết quả, thời gian), câu trả lời cuối. Tab này thay cho tab "Tác vụ
-trình duyệt" cũ; link cũ `?tab=browser-tasks` vẫn mở đúng tab mới.
+Mở **Agents AI → Phiên agent** để kiểm tra một lần agent nhận câu hỏi hoặc xử lý việc. Tab này dành cho Owner hoặc Admin có quyền xem AI Agents. Một số nguồn có yêu cầu bổ sung.
+
+## Kiểm tra một câu trả lời
+
+1. Lọc nguồn và trạng thái. Tìm theo người hỏi, nhóm, mã khách hoặc một phần nội dung yêu cầu.
+2. Mở đúng thời điểm. Xem agent nào nhận việc, model, kênh, công cụ được gọi và kết quả cuối cùng.
+3. Nếu bot trả lời sai khách hoặc thiếu thông tin, đối chiếu đối tượng và quyền trong phiên với [CRM Khách hàng](/usage/crm) và [bộ điều phối](./agents.md) của kênh.
+4. Với [việc trình duyệt](./browser-tasks.md), đọc kỹ bước đang chờ trước khi duyệt. Đường dẫn cũ `?tab=browser-tasks` cũng mở **Phiên agent**.
+
+Phiên có thể ẩn tham số nhạy cảm hoặc chỉ ghi trạng thái công cụ. Thiếu nội dung kết quả trên màn hình chưa đủ để kết luận công cụ trả về rỗng.
 
 ## Nguồn phiên
 
@@ -11,6 +17,7 @@ trình duyệt" cũ; link cũ `?tab=browser-tasks` vẫn mở đúng tab mới.
 | --- | --- |
 | Chat | Lượt chat Zalo OA / Zalo cá nhân do agent Native hoặc Langflow trả lời |
 | Console thử | Lượt thử trên console agent, xem thử tài liệu và console Sales (handler gắn nhãn `agentsession.WithSource`) |
+| Việc giao | Lượt chạy của agent khi xử lý [việc được giao](./agent-tasks.md) trong app |
 | Trình duyệt | Tác vụ Browser MCP: kế hoạch, từng thao tác, bước chờ duyệt |
 
 ## Cách ghi (một mô hình chung)
@@ -24,7 +31,7 @@ trình duyệt" cũ; link cũ `?tab=browser-tasks` vẫn mở đúng tab mới.
 - Bối cảnh lấy từ token và phạm vi AI: người yêu cầu, nhóm CRM / nhóm Zalo, kênh,
   mã khách hàng, agent, model, lượt khiếu nại hoặc việc nội bộ.
 - Khiếu nại / việc nội bộ mà tool tạo ra trong lượt (`customer_case_events`) tự
-  gắn vào phiên, hiện thành chip mở thẳng sang Chat Memory.
+  gắn vào phiên, hiện thành chip mở thẳng sang Insights khách.
 - Tác vụ trình duyệt không ghi lại: trang đọc thẳng bảng `browser_tasks`. Nút
   duyệt, từ chối, xác nhận đã kiểm tra do backend gửi kèm phiên (`actions`),
   giao diện chỉ gọi đúng đường dẫn đó.
@@ -99,8 +106,9 @@ thiếu cách làm. Nên chọn cả phiên tốt và phiên chưa tốt cùng l
   nằm trong nội dung tin, và tên một chữ viết thường (ví dụ "lan"). Quy tắc gợi
   ý còn dính thông tin đã che thì bị bỏ.
 - Nhận định không dẫn được phiên nào trong các phiên đã chọn thì bị bỏ.
-- Prompt sửa được ở AI Engines (**Agents: AI soát phiên agent**), model chọn ở tab
-  **Model tác vụ**, chi phí ghi vào nhật ký chi phí theo tác vụ `agent_run_review`.
+- Prompt sửa được ở AI Engines (**Agents: AI soát phiên agent**). Model và thứ tự
+  dự phòng chọn ở **Cài đặt → Cấu hình AI → Ưu tiên provider theo tác vụ**. Chi phí
+  ghi vào nhật ký chi phí theo tác vụ `agent_run_review`.
 - Chỉ dùng API key AI của chính tenant, không dùng key chung của máy chủ.
 - Chỉ soát phiên chat, console và việc giao đã xong; không soát tác vụ trình duyệt.
 - Cần quyền ghi `ai_agent_management` và quyền đọc `ai_engines`, tối đa 6 lần mỗi

@@ -1,48 +1,25 @@
 # Dữ liệu demo
 
-CQA cung cấp bộ dữ liệu demo gồm **220 cuộc hội thoại mẫu** từ kịch bản quán coffee. Giúp bạn trải nghiệm đầy đủ tính năng trước khi kết nối kênh chat thật.
-
-## Import dữ liệu demo
-
-### Từ Dashboard
-
-Khi công ty chưa có dữ liệu, Dashboard sẽ hiển thị banner:
-
-> "Bạn chưa có dữ liệu. Import dữ liệu demo để trải nghiệm?"
-
-Bấm **Import dữ liệu demo**.
-
-### Dữ liệu demo bao gồm
-
-- **220 cuộc hội thoại** mẫu (đa dạng kịch bản: khiếu nại, hỏi giá, đặt bàn, góp ý...)
-- **Kênh chat giả lập** để chứa dữ liệu
-- Tin nhắn có nội dung thực tế bằng tiếng Việt
-
-Sau khi import, bạn có thể:
-1. Xem tin nhắn trong menu **Tin nhắn**
-2. Tạo công việc QC hoặc Phân loại
-3. Chạy phân tích AI
-4. Xem kết quả, xuất CSV/Excel
-5. Xem Dashboard với dữ liệu
-
-## Xóa dữ liệu demo
-
-Khi đã trải nghiệm xong, xóa dữ liệu demo trước khi dùng thật:
-
-1. Vào **Dashboard**
-2. Bấm **Xóa dữ liệu demo**
-3. Xác nhận xóa
-
-::: warning Lưu ý
-Xóa dữ liệu demo sẽ xóa toàn bộ cuộc hội thoại, tin nhắn và kết quả phân tích liên quan đến dữ liệu demo. Dữ liệu thật (nếu có) không bị ảnh hưởng.
+::: danger Xóa theo công ty
+**Xóa dữ liệu demo** xóa cả dữ liệu thật nếu đã đưa vào cùng công ty demo. Hệ thống kiểm tra cờ demo của công ty rồi xóa theo mã công ty, không phân biệt nguồn gốc từng tin nhắn hay tác vụ. Nếu đã kết nối kênh thật hoặc chưa chắc chắn, hãy chọn **Hủy**.
 :::
 
-## Kịch bản trải nghiệm đề xuất
+## Nhận biết công ty demo
 
-1. **Import demo** → Xem tin nhắn
-2. **Cấu hình AI** (nếu chưa) → Nhập API key
-3. **Tạo công việc QC** → Dùng mẫu quy tắc CSKH → Chạy thử
-4. **Tạo công việc Phân loại** → Thêm nhãn: Khiếu nại, Góp ý, Hỏi giá, Đặt bàn → Chạy thử
-5. **Xem kết quả** → So sánh 2 loại kết quả
-6. **Xuất CSV/Excel** → Kiểm tra nội dung file
-7. **Xóa demo** → Bắt đầu dùng thật
+Mở **Trang chủ** và kiểm tra tên công ty trên menu. Nếu công ty được đánh dấu là demo, đầu trang có cảnh báo **Bạn đang sử dụng dữ liệu demo**. Chỉ Owner thấy nút xóa. Trang chủ hiện không có nút nhập bộ hội thoại mẫu cho công ty trống.
+
+Để tìm hiểu app mà không cần nhập dữ liệu, bấm tên mình ở cuối menu → **Xem hướng dẫn**. Khi cần thực hành, dùng công ty thử riêng và chỉ đưa dữ liệu giả lập vào đó. Tác vụ AI, thông báo và kết nối dịch vụ vẫn có thể phát sinh chi phí hoặc gửi đi thật.
+
+## Phạm vi của nút xóa
+
+| Nhà quản trị cần kiểm tra | Tác động khi xác nhận |
+| --- | --- |
+| Kênh chat, hội thoại và tin nhắn | Xóa trong công ty đang chọn |
+| Tác vụ AI, các lần chạy và kết quả | Xóa cả lịch sử liên quan |
+| Nhật ký chi phí AI, hoạt động và thông báo | Xóa các bản ghi thuộc công ty |
+| Cài đặt ứng dụng và trạng thái demo | Xóa các thiết lập đã lưu trong bảng cài đặt và đặt lại cấu hình công ty |
+| Tài khoản và danh sách thành viên | Giữ lại |
+
+Chỉ khi đã xác minh đúng công ty thử và không cần giữ các dữ liệu trên, Owner mới chọn **Xóa dữ liệu demo** → **Xóa tất cả**. Giao diện không có nút hoàn tác. Thao tác này cũng không phải cách xóa toàn bộ mọi loại dữ liệu của công ty.
+
+Xem thêm [Quản lý công ty](/admin/multi-tenant) và [Hướng dẫn cho người dùng mới](/usage/new-user-guide).

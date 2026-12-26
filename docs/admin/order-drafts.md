@@ -2,6 +2,14 @@
 
 Chatbot Zalo có thể tạo đơn đặt hàng mới, sửa đơn hoặc huỷ đơn trên Cloudify. AI không ghi thẳng lên ERP: nó chỉ tạo **bản nháp**. Đơn chỉ được ghi khi chính người yêu cầu trả lời **1** (hoặc "xác nhận").
 
+## Giới hạn cần nhớ
+
+- Quyền tạo, sửa và huỷ đơn được cấp riêng theo agent, nhóm CRM và phạm vi khách của người đang hỏi.
+- Khách chỉ thao tác trên mã khách đã xác thực của họ. Nhân viên chỉ thao tác trong phạm vi khách được giao.
+- Internbot luôn tạo bản giả lập cho nhóm giám thị, không ghi đơn thật từ cuộc chat.
+- Bản nháp hết hạn hoặc không xác định được kết quả không tự chạy lại. Nhân viên phải đối chiếu Cloudify trước khi tạo nháp mới.
+- Theo dõi đơn đã báo và bằng chứng khách xác nhận nằm tại [CRM → Theo dõi đơn](../usage/orders.md).
+
 ## Lên đơn nhiều sản phẩm qua chat (giỏ hàng)
 
 Khách (hoặc nhân viên đặt hộ) có thể lên một đơn hoàn chỉnh ngay trong cuộc chat, giống đặt trên web dealers. Ví dụ:
@@ -44,7 +52,7 @@ Nếu khách chỉ rõ mã cha hoặc mã con để đặt thêm, chatbot kiểm
 
 ### Sửa cách bot lên đơn
 
-AI Engine → **Prompt cho các tác vụ AI** → **Lên đơn qua chatbot (giỏ hàng)**. Phần này được nối vào system prompt của bot khi người chat có quyền tạo đơn hoặc đang có giỏ dở. Phần giỏ hàng hiện tại và quy ước `[RICH_MESSAGE_SENT]` do hệ thống thêm, không sửa được. Chỉ áp dụng khi kênh hoặc AI Engine có system prompt; nếu để trống, flow dùng prompt riêng trong Langflow và bot chỉ biết giỏ hàng qua tool.
+AI Engines → **Prompt cho các tác vụ AI** → **Lên đơn qua chatbot (giỏ hàng)**. Phần này được nối vào system prompt của bot khi người chat có quyền tạo đơn hoặc đang có giỏ dở. Phần giỏ hàng hiện tại và quy ước `[RICH_MESSAGE_SENT]` do hệ thống thêm, không sửa được. Chỉ áp dụng khi kênh hoặc AI Engines có system prompt; nếu để trống, flow dùng prompt riêng trong Langflow và bot chỉ biết giỏ hàng qua tool.
 
 Sau khi deploy, mở node MCP Tools trong các flow Langflow v2 và làm mới danh sách tool để agent thấy 4 tool `order_cart_*`. Các lượt Zalo dùng giỏ từ chối `draft_order_create`, vì vậy flow cũ cần làm mới danh sách tool để tiếp tục tạo đơn qua chat.
 
@@ -69,7 +77,7 @@ Sau khi deploy, mở node MCP Tools trong các flow Langflow v2 và làm mới d
 
 ## Giữ đơn khi có công nợ quá hạn
 
-Chủ tài khoản hoặc quản trị viên cấu hình trong **AI Engine → Cloudify → Giữ đơn khi nợ quá hạn**. Cần thiết lập tác vụ **Báo cáo công nợ khách hàng** cho đúng chi nhánh và thời kỳ. Dùng **Thử với mã KH** để xem số dư quá hạn, khoản chưa rõ hạn và dấu hiệu ngày đến hạn được ước tính.
+Chủ tài khoản hoặc quản trị viên cấu hình trong **AI Engines → Cloudify ERP → Giữ đơn khi nợ quá hạn**. Cần thiết lập tác vụ **Báo cáo công nợ khách hàng** cho đúng chi nhánh và thời kỳ. Dùng **Thử với mã KH** để xem số dư quá hạn, khoản chưa rõ hạn và dấu hiệu ngày đến hạn được ước tính.
 
 - **Tắt** là mặc định. **Chỉ báo nhân viên** cho phép chạy thử thông báo nội bộ. **Bật** áp dụng cả hai lớp kiểm tra.
 - **Khi tạo đơn**, bot kiểm tra đúng mã Cloudify của đơn và đối chiếu ngưỡng ngày, số tiền và danh sách miễn thông báo. Khi khách nhắn **XÁC NHẬN**, bot tra lại trực tiếp trên Cloudify trước khi ghi đơn chờ duyệt. Nếu kết quả mới còn nợ quá hạn đạt ngưỡng, bot đánh dấu ở ghi chú dòng đầu, nhắc khách thanh toán và báo nhóm nhân viên nhận bàn giao. Nếu Cloudify đã ghi nhận hết nợ quá hạn hoặc chưa trả được kết quả mới, bot gửi tin xác nhận tạo đơn thông thường.
@@ -106,7 +114,7 @@ Khách chỉ sửa hoặc huỷ được đơn ở trạng thái 0 hoặc 1. Nh�
 
 Ba quyền mới, **mặc định tắt**: `order_create`, `order_update`, `order_cancel`.
 
-- Nhân viên (bot nội bộ): AI Engine → phân quyền bot nội bộ → bật "Tạo đơn / Sửa đơn / Huỷ đơn (chatbot)". Khác với quyền đọc, bot nội bộ chưa cấu hình thì **không** có quyền ghi.
+- Nhân viên (bot nội bộ): AI Engines → phân quyền bot nội bộ → bật "Tạo đơn / Sửa đơn / Huỷ đơn (chatbot)". Khác với quyền đọc, bot nội bộ chưa cấu hình thì **không** có quyền ghi.
 - Khách hàng: CRM → nhóm → phân quyền ERP → bật các quyền trên cho nhóm.
 
 Sau khi deploy, mở node MCP Tools trong flow Langflow và làm mới danh sách tool, để agent thấy ba tool `draft_order_*`.

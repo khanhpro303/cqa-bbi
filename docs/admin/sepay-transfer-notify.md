@@ -3,6 +3,15 @@
 SePay gửi webhook về CQA khi tài khoản ngân hàng có giao dịch. CQA lưu mỗi giao dịch một lần.
 Mỗi tác vụ **Báo tiền chuyển khoản (SePay)** đang bật sẽ lọc giao dịch rồi gửi đến nhóm Zalo OA, nhóm Zalo cá nhân, Telegram hoặc email theo cấu hình.
 
+## Phân công thao tác
+
+- Owner cấu hình webhook và khoá SePay tại **Cài đặt → Ngân hàng (SePay)**.
+- Người có quyền **Tác vụ · Sửa** tạo tác vụ, đổi bộ lọc, gửi thử và gửi lại lượt lỗi.
+- Người có quyền **Báo cáo vận hành · Xem** đọc [Nhật ký thu chi](/usage/ops-reports). Gắn hoặc sửa khách cho giao dịch cần thêm quyền **CRM · Sửa**.
+- Xoá vĩnh viễn một giao dịch đã lưu chỉ dành cho Owner. Giao dịch gốc tại ngân hàng và SePay không bị xoá.
+
+**Gửi thử** phát sinh một thông báo thật tới nơi nhận đã chọn. Hãy dùng nhóm nội bộ thử nghiệm trước khi áp dụng cho nhóm vận hành.
+
 ### Chọn nhóm Zalo nhận tin
 
 - Với Zalo cá nhân, duyệt nhóm trên đúng tài khoản. Trong **Kênh chat → Sửa kênh → Nhóm**, chủ tài khoản hoặc quản trị viên chọn **Nhóm nội bộ nhận thông báo tác vụ**, xác nhận nhóm chỉ có nhân viên rồi lưu. Nhóm đã xác nhận cho các cảnh báo nội bộ khác cũng có thể được chọn. Nhóm gắn với khách hàng sẽ bị loại. Có thể giữ tắt chế độ tự động trả lời.
@@ -50,7 +59,7 @@ gửi lại, nhật ký và realtime là dùng chung. SePay là loại đầu ti
    (để trống = mọi tài khoản), số tiền tối thiểu, có ghi tên khách theo mã KH hay không (xem "Nhận ra khách");
    chọn nơi nhận rồi lưu. Trang tác vụ có "Gửi thử", danh sách giao dịch, "Gửi lại", "Báo ngay".
    "Gửi lại" áp dụng cho lần gửi đã báo lỗi. Nếu chưa rõ kết quả, hãy kiểm tra nơi nhận trước khi báo lại.
-3. Mẫu tin báo: **AI Engine › Prompt cho các tác vụ AI › Cảnh báo › Báo tiền vào tài khoản (SePay)**.
+3. Mẫu tin báo: **AI Engines → Prompt cho các tác vụ AI → Cảnh báo → Báo tiền vào tài khoản (SePay)**.
 
 ## Nhận ra khách
 
@@ -95,8 +104,8 @@ Cách khác: **Báo cáo vận hành → Nhật ký thu chi**, bấm **Gắn kh�
 (cần quyền xem báo cáo và quyền sửa CRM). Trong hộp này, đánh dấu **Không phải tiền khách** và ghi đây là tiền gì nếu tiền không của khách nào.
 Bộ lọc **Khách hàng** lọc giao dịch đã xác nhận khách, chưa xác nhận, hoặc không phải tiền khách.
 
-Chỉnh sửa: prompt đọc tin ở **AI Engine › Cảnh báo › SePay: đọc tin nhân viên xác nhận khách**, mẫu tin báo lại ở
-**SePay: bot báo đã ghi nhận khách**, mô hình ở **Agents AI › Model tác vụ › SePay: đọc tin xác nhận khách**.
+Chỉnh sửa: prompt đọc tin ở **AI Engines → Prompt cho các tác vụ AI → Cảnh báo → SePay: đọc tin nhân viên xác nhận khách**, mẫu tin báo lại ở
+**SePay: bot báo đã ghi nhận khách**, mô hình ở **Cài đặt → Cấu hình AI → Ưu tiên provider theo tác vụ → SePay: đọc tin xác nhận khách**.
 
 ## Dữ liệu cho công nợ và đối soát
 

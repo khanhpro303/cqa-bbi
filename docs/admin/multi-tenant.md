@@ -1,65 +1,24 @@
-# Quản lý đa công ty
+# Quản lý công ty
 
-CQA hỗ trợ **multi-tenant** — 1 hệ thống phục vụ nhiều công ty, mỗi công ty có dữ liệu riêng biệt.
+Một tài khoản có thể tham gia nhiều công ty. Mỗi công ty có danh sách thành viên, quyền, kênh chat và cấu hình riêng. Ví dụ, bạn có thể quản lý kênh ở công ty A nhưng chỉ được xem tin nhắn ở công ty B.
 
-## Tạo công ty mới
+## Chọn đúng công ty
 
-![Danh sách công ty](/screenshots/danh-sach-cong-ty.png)
+- Trong menu, mở danh sách công ty để chuyển sang nơi khác. Bấm logo hoặc **Quản lý công ty** để xem các thẻ công ty.
+- Khi có trên sáu công ty, bạn có thể tìm theo tên hoặc phần tên ngắn trong địa chỉ (slug). Tìm không dấu cũng được.
+- Trang hiện không có công ty nào sau khi tải thành công thì kiểm tra lại tài khoản đăng nhập và danh sách thành viên với người quản lý. Nếu trang báo lỗi tải, bấm **Thử lại** trước.
 
-Từ trang chính (sau khi đăng nhập), bấm **Thêm công ty**:
+Khi gửi một liên kết nội bộ, hãy sao chép địa chỉ ngay trên trang. Người nhận vẫn cần thuộc công ty đó và có quyền vào mục tương ứng. Địa chỉ có thể hiện tên ngắn như `/minh-an/messages`. App vẫn nhận các đường dẫn có mã công ty.
 
-1. **Tên công ty** (2-100 ký tự): Ví dụ "SePay Coffee"
-2. **Slug** (tự động tạo từ tên): Dùng cho URL, chỉ chứa a-z, 0-9, dấu gạch ngang
-   - Ví dụ: "SePay Coffee" → `sepay-coffee`
-   - Có thể sửa thủ công nếu muốn
-3. Bấm **Lưu**
+## Tạo công ty
 
-Người tạo công ty tự động trở thành **Owner** của công ty đó.
+1. Tại **Quản lý công ty**, tài khoản quản trị hệ thống bấm **Thêm công ty**.
+2. Nhập tên từ 2 đến 100 ký tự, ví dụ **Minh An**. Kiểm tra slug được tạo sẵn, ví dụ `minh-an`.
+3. Nếu cần, sửa slug sau khi nhập xong tên. Dùng 2–100 ký tự gồm chữ thường không dấu, số và dấu gạch ngang ở giữa. Nếu trùng công ty khác hoặc đường dẫn dành riêng cho ứng dụng, chọn tên khác.
+4. Bấm **Lưu**, mở công ty mới và [thiết lập ban đầu](/guide/initial-setup). Người tạo là **Owner** của công ty đó. Công tắc Agents AI khởi tạo ở trạng thái tắt.
 
-## Chuyển đổi giữa các công ty
+## Phân biệt các quyền
 
-Bấm icon **mũi tên quay lại** ở góc trên trái sidebar → về trang danh sách công ty → chọn công ty khác.
+Tài khoản quản trị hệ thống thấy nút tạo và xóa trên danh sách công ty. **Owner**, **Admin**, **Member** là vai trò trong từng công ty. Việc xóa còn yêu cầu vai trò **Owner** tại công ty được chọn. Quyền thay ảnh bìa theo quyền **Sửa** của **Cài đặt hệ thống**.
 
-## Dữ liệu riêng biệt
-
-Mỗi công ty có dữ liệu hoàn toàn tách biệt:
-- Kênh chat riêng
-- Tin nhắn riêng
-- Công việc và kết quả riêng
-- Cấu hình AI riêng (provider, key, model)
-- Người dùng và phân quyền riêng
-- Chi phí AI riêng
-- Cài đặt chung riêng (tên, múi giờ, tỉ giá)
-
-## Quản lý người dùng đa công ty
-
-Một user (email) có thể thuộc nhiều công ty với vai trò khác nhau:
-- Owner ở công ty A, Member ở công ty B
-- Admin ở cả công ty C và D
-
-## Xóa công ty
-
-Chỉ **Owner** mới có quyền xóa công ty.
-
-::: danger Cảnh báo
-Xóa công ty sẽ xóa **tất cả dữ liệu** liên quan:
-- Tất cả kênh chat
-- Tất cả cuộc hội thoại và tin nhắn
-- Tất cả công việc và kết quả
-- Tất cả chi phí AI, thông báo, activity log
-- Liên kết user-công ty (user không bị xóa khỏi hệ thống)
-
-Thao tác này **không thể hoàn tác**.
-:::
-
-## Kịch bản sử dụng
-
-**Quản lý chuỗi cửa hàng:**
-- Công ty "SePay Coffee HCM" — kết nối OA chi nhánh HCM
-- Công ty "SePay Coffee HN" — kết nối OA chi nhánh Hà Nội
-- Mỗi chi nhánh có quy tắc CSKH riêng, nhân viên riêng
-
-**Agency quản lý nhiều khách hàng:**
-- Công ty "Khách A" — kết nối kênh của khách A
-- Công ty "Khách B" — kết nối kênh của khách B
-- Mỗi khách có cấu hình AI và quy tắc đánh giá riêng
+Nếu một người cần chuyển bộ phận, đổi người quản lý hoặc ngừng truy cập, hãy xử lý tại [Người dùng](/admin/users). Xóa công ty là thao tác riêng, ảnh hưởng đến dữ liệu của cả công ty và không có nút hoàn tác.

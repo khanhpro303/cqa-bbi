@@ -8,8 +8,8 @@ Luồng kết nối Page giúp reviewer thấy việc cấp quyền và dữ li�
 - Trong **Facebook Login for Business → Configurations**, tạo cấu hình **User access token** cho các quyền Page: `pages_show_list`, `pages_read_engagement`, `pages_messaging`, `pages_manage_metadata`. Không dùng lại cấu hình chỉ dành cho Instagram.
 - Cấu hình asset/Page selection và quyền truy cập phù hợp với Page dùng kiểm thử. Nếu use case Meta bắt buộc `business_management`, kiểm tra và giải thích đúng phần chọn/cấp quyền tài sản; CQA hiện không có tính năng quản trị doanh nghiệp riêng.
 - Backend cần `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET`, `FACEBOOK_API_VERSION` và `FACEBOOK_PAGE_LOGIN_CONFIG_ID`. Không đưa App Secret hoặc access token vào video, frontend hay tài liệu submission.
-- Production Valid OAuth Redirect URI: `https://crm.bbi.vn/api/v1/channels/facebook/callback`.
-- Cấu hình webhook Page với callback `https://crm.bbi.vn/api/v1/webhooks/facebook`, verification token của backend, và các trường `messages`, `messaging_postbacks`, `messaging_referrals`. Backend đăng ký Page đã chọn qua `/{page-id}/subscribed_apps`; thao tác này không thay thế cấu hình callback và fields của Meta App trong Dashboard.
+- Ví dụ Valid OAuth Redirect URI cho môi trường đang xét (thay tên miền bằng địa chỉ app của bạn) `https://crm.example.com/api/v1/channels/facebook/callback`.
+- Cấu hình webhook Page với callback `https://crm.example.com/api/v1/webhooks/facebook`, verification token của backend, và các trường `messages`, `messaging_postbacks`, `messaging_referrals`. Backend đăng ký Page đã chọn qua `/{page-id}/subscribed_apps`; thao tác này không thay thế cấu hình callback và fields của Meta App trong Dashboard.
 - Kiểm tra Privacy Policy, Data Deletion URL/callback và Deauthorization theo yêu cầu Dashboard. Luồng kết nối Page không tự bổ sung các callback này.
 - Chuẩn bị tài khoản CQA test có quyền chỉnh sửa kênh, tài khoản Facebook có quyền trên Page test và dữ liệu Messenger không nhạy cảm. Trong Development mode, dùng tài khoản/asset được phép test theo cấu hình Meta.
 

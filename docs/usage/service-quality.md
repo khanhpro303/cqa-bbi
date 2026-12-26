@@ -65,12 +65,14 @@ Các mục này là kết quả AI. Chúng không phản ánh việc nhân viên
 
 ## Phạm vi và phân quyền
 
-Mục **Phân loại thủ công trên Meta Inbox** là bộ đếm riêng theo dữ liệu nhãn tự tạo trên Meta. Không dùng kết quả AI và không phụ thuộc bộ lọc ngày của KPI phản hồi. Xem [quy trình nhãn Meta](./meta-inbox-labels.md).
+Trong **Phân loại**, chọn **Meta** để xem bộ đếm theo nhãn tự tạo trên Meta. Không dùng kết quả AI và không phụ thuộc bộ lọc ngày của KPI phản hồi. Xem [quy trình nhãn Meta](./meta-inbox-labels.md).
 
 **Nguồn phân loại mặc định (Meta hoặc Pancake)** theo cấu hình công ty, giống nhau cho mọi thành viên: hệ thống mở nguồn đang được bật trên nhiều Fanpage hoạt động hơn. Bằng nhau hoặc chưa bật nguồn nào thì mở Meta. Mỗi người vẫn đổi nguồn được trong nút **Phân loại**; lựa chọn đó chỉ giữ trong tab trình duyệt đang mở.
 
+Xem cách thiết lập từng nguồn tại [Nhãn Meta Inbox](./meta-inbox-labels.md) và [Tag Pancake](./pancake.md).
+
 - Dữ liệu hiện nhận diện bên trả lời là **Fanpage**, chưa xác định được nhân viên cụ thể hoặc phân biệt chắc chắn bot với người trực. Dùng số liệu để đánh giá vận hành Fanpage; việc chấm từng nhân viên cần bổ sung dữ liệu phân công/người gửi từ nguồn hỗ trợ.
 - Cảnh báo đang nằm trong giao diện. Tính năng này không tự gửi Messenger, email hoặc thông báo ra bên ngoài.
-- Quyền đọc tin nhắn cho phép xem báo cáo; quyền sửa tin nhắn cho phép đánh dấu xử lý; quyền sửa cài đặt cho phép đổi giờ trực/ngưỡng; quyền sửa tác vụ cho phép tạo phân tích AI.
+- Mở báo cáo cần **Chất lượng CSKH · Xem**. Đánh dấu đã xử lý và yêu cầu đồng bộ nhãn cần **Chất lượng CSKH · Sửa**. Đổi giờ trực, ngưỡng hoặc cấu hình nhãn cần thêm **Cài đặt hệ thống · Sửa**. Phân tích lại cần **Công việc · Sửa** (Tác vụ AI). Để mở tin nhắn gốc, cần **Hội thoại · Xem**.
 - Mỗi đợt kiểm tra tối đa 250 hội thoại có tin khách trong kỳ hoặc có thể còn chờ. Hệ thống đọc lịch sử các hội thoại này để xác định đúng lượt bắt đầu trước kỳ và phản hồi sau kỳ. Số hội thoại đã quét và cảnh báo thời gian không hợp lệ chỉ tính trên các hội thoại được kiểm tra. Trung vị và P90 dùng toàn bộ mẫu phản hồi trong kỳ.
 - Backend tự tạo bảng lưu sự kiện xử lý qua cơ chế AutoMigrate hiện có khi khởi động phiên bản mới. Không cần nhập lại tin nhắn; cần chạy tác vụ Messenger để có phân tích nội dung có cấu trúc.

@@ -1,67 +1,46 @@
-# Giới thiệu
+# Tìm hướng dẫn theo công việc
 
-**Chat Quality Agent (CQA)** la he thong ma nguon mo giup doanh nghiep tu dong phan tich chat luong cham soc khach hang (CSKH) qua cac kenh chat.
+**BBI CRM Agent** (CQA, trước đây là **Chat Quality Agent**) tập hợp hội thoại, khách hàng, đơn và công việc của từng công ty. Chọn tên công ty trên menu trước khi tra cứu. Nếu thiếu một mục, hãy kiểm tra [quyền của bạn](/admin/users) tại công ty đang mở.
 
-## Vấn đề CQA giải quyết
+## Chăm sóc khách hàng
 
-Khi doanh nghiệp có nhiều kênh chat (Zalo OA, Facebook Messenger), việc kiểm tra chất lượng CSKH thủ công tốn nhiều thời gian và dễ bỏ sót. CQA tự động hóa quy trình này:
+| Bạn cần làm gì? | Mở ở đâu? |
+| --- | --- |
+| Đọc lại khách đã nói gì | [Tin nhắn](/usage/messages) → lọc theo kênh → mở hội thoại |
+| Tìm khách Messenger đang chờ hoặc quá hạn | [Chất lượng CSKH](/usage/service-quality) → xem hàng chờ |
+| Kiểm tra nhân viên đã phân loại chưa | Xem nguồn của Fanpage rồi chọn [nhãn Meta Inbox](/usage/meta-inbox-labels) hoặc [tag Pancake](/usage/pancake) |
+| Tìm nội dung đã tóm tắt, lưu ý về khách | [Insights khách](/usage/customer-insights) → Hồ sơ khách hoặc Phiên chat |
+| Theo dõi một phản ánh đến khi giải quyết | [Khiếu nại](/admin/complaint-cases) → kiểm tra nội dung và trạng thái từng vụ |
+| Giao đồng nghiệp kiểm tra và báo kết quả | [Việc nội bộ](/usage/internal-work) → chọn người nhận và hạn |
 
-- **Đọc hết mọi cuộc chat** — Đồng bộ tự động từ Zalo OA và Facebook Messenger
-- **Đánh giá bằng AI** — AI đọc cuộc chat, chấm điểm 0-100, phát hiện vi phạm theo quy định CSKH của bạn
-- **Phân loại tự động** — Gán nhãn cho cuộc chat: khiếu nại, góp ý, hỏi giá, đặt bàn...
-- **Cảnh báo ngay** — Gửi thông báo qua Telegram hoặc Email khi phát hiện vấn đề
+**Ví dụ khi khách báo chưa nhận hàng.** Mở tin nhắn gốc để lấy đúng mã đơn. Tra [đơn đã báo](/usage/orders) và xem [vận đơn](/usage/dropship) nếu đơn được giao qua Dropship. Khi cần người khác làm tiếp, tạo việc kèm mã đơn và hạn phản hồi. Nếu khách đang khiếu nại, cập nhật đúng vụ việc để người trực ca sau nắm được kết quả.
 
-## Tính năng chính
+## Kinh doanh và đơn hàng
 
-| Tính năng | Mô tả |
-|-----------|-------|
-| Đồng bộ tin nhắn | Tự động lấy tin nhắn từ Zalo OA và Facebook Messenger |
-| Đánh giá CSKH (QC) | AI chấm điểm, phân loại Đạt/Không đạt, chỉ ra lỗi cụ thể |
-| Phân loại chat | Phân loại theo chủ đề tùy chỉnh (khiếu nại, góp ý, hỏi giá...) |
-| Cảnh báo tự động | Gửi kết quả qua Telegram và Email theo lịch hẹn |
-| Batch AI mode | Gom nhiều cuộc chat/lần gọi AI, tiết kiệm 60-80% chi phí |
-| Dashboard | Biểu đồ, thống kê, cảnh báo gần đây |
-| Multi-tenant | Nhiều công ty trên 1 hệ thống, phân quyền Owner > Admin > Member |
-| Tích hợp MCP | Kết nối với Claude Web/Desktop để truy vấn dữ liệu |
-| SSL tự động | Let's Encrypt tự động tạo và gia hạn certificate |
-| Xuất dữ liệu | Xuất kết quả ra CSV, Excel; xuất tin nhắn ra TXT, CSV |
-| Dữ liệu demo | Import 220 mẫu hội thoại để trải nghiệm trước khi dùng thật |
+| Bạn cần làm gì? | Hướng dẫn |
+| --- | --- |
+| Nối nhóm Zalo với khách, kiểm tra mã và người phụ trách | [CRM Khách hàng](/usage/crm) |
+| Chọn khách, chuẩn bị nội dung, kiểm tra gửi và xử lý lỗi | [Chiến dịch CRM](/usage/campaigns) |
+| Xem khách có thể cần nhập lại mặt hàng nào | [Gợi ý sản phẩm](/admin/recommendations) |
+| Giao bot tư vấn một lô hàng cho một khách | [Nhiệm vụ bán hàng](/usage/sales-missions) |
+| Xem điều kiện tạo, sửa hoặc hủy đơn qua bot | [Đơn nháp và xác nhận](/admin/order-drafts) |
+| Kiểm tra đúng khách, tệp và kỳ trước khi gửi | [Đối soát](/usage/reconciliation) |
+| Kiểm tra thông báo khi có giao dịch chuyển khoản | [Báo tiền qua SePay](/admin/sepay-transfer-notify) |
 
-## Kiến trúc hệ thống
+## Chọn đúng trợ lý và tác vụ
 
-```
-+-----------+     +-----------+
-| Zalo OA   |---->|           |     +----------+
-+-----------+     |  CQA App  |---->| MySQL DB |
-+-----------+     |  (Go)     |     +----------+
-| Facebook  |---->|           |
-+-----------+     +-----+-----+
-                        |
-                  +-----+-----+
-                  |   Nginx   |
-                  | (SSL/Proxy)|
-                  +-----------+
-                        |
-              +---------+---------+
-              |                   |
-        +-----+-----+     +------+------+
-        | Claude AI  |     | Gemini AI   |
-        +-----+-----+     +------+------+
-              |                   |
-        +-----+-----+     +------+------+
-        | Telegram   |     | Email SMTP  |
-        +-----------+     +-------------+
-```
+| Tôi muốn… | Dùng tính năng nào? |
+| --- | --- |
+| Hỏi về trang đang mở hoặc tra số liệu theo quyền của mình | [Hỏi CQA](/admin/app-chat) |
+| Dặn AI cách làm việc với mình | [Trí nhớ AI](/admin/agent-memory-permissions) |
+| Giao việc cho trợ lý riêng, gửi tệp và nhận kết quả | [Trợ lý của tôi](/admin/my-assistants) |
+| Hỏi bot trong Zalo hoặc nhờ bot theo dõi nhóm nội bộ | [Bot nhân viên](/admin/private-bot-overview) và [Đồng nghiệp](/admin/dong-nghiep) |
+| Quản lý bot trả lời khách, kiểm tra công cụ bot đã gọi | [Agents AI](/admin/agents) → [Phiên agent](/admin/agent-sessions) |
+| Chấm, phân loại nhiều cuộc chat hoặc chạy báo cáo theo lịch | [Tác vụ AI](/usage/jobs) → [Kết quả và lịch sử chạy](/usage/results) |
 
-## Yêu cầu hệ thống
+## Quản lý và vận hành
 
-- **VPS**: Linux (Ubuntu 20.04+, Debian 11+, CentOS 8+)
-- **RAM**: Tối thiểu 1GB (khuyến nghị 2GB)
-- **Disk**: Tối thiểu 10GB
-- **Docker**: Docker Engine 20+ và Docker Compose v2
-- **AI API Key**: Claude (Anthropic) hoặc Gemini (Google) — cần ít nhất 1 key
-
-## Bước tiếp theo
-
-- [Cài đặt](/guide/installation) — Cài đặt CQA lên VPS
-- [Thiết lập ban đầu](/guide/initial-setup) — Tạo admin và cấu hình
+- **Xem tình hình trong ngày** ở [Trang chủ](/usage/dashboard) và [Báo cáo vận hành](/usage/ops-reports). Khi cần đối chiếu, tra [Lịch sử thông báo](/usage/notifications), [Nhật ký hệ thống](/usage/activity-logs) và [Nhật ký chi phí](/usage/cost-logs).
+- **Đưa một công ty vào sử dụng** theo [Thiết lập ban đầu](/guide/initial-setup). Nếu chưa có máy chủ, bắt đầu từ [Cài đặt](/guide/installation).
+- **Chuẩn bị chatbot** bằng cách kết nối [kênh chat](/usage/channels), chọn [model AI](/usage/ai-settings), kiểm tra [AI Engines](/usage/ai-engines), thêm [tài liệu](/admin/knowledge-base) và thử [bộ điều phối](/admin/agents) trước khi bật trả lời khách.
+- **Khi có sự cố**, tìm theo dấu hiệu trong [Câu hỏi thường gặp](/faq).

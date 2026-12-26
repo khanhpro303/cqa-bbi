@@ -1,84 +1,31 @@
 # Thiết lập ban đầu
 
-Sau khi cài đặt xong, bạn cần thực hiện các bước thiết lập ban đầu.
+Nếu bạn đã có tài khoản và được thêm vào công ty, chỉ cần đăng nhập, chọn công ty rồi mở [Hướng dẫn cho người dùng mới](/usage/new-user-guide). Các bước dưới đây dành cho người phụ trách thiết lập.
 
-## Bước 1: Tạo tài khoản admin
+## 1. Tạo tài khoản đầu tiên
 
-Mở trình duyệt, truy cập URL CQA (ví dụ `http://<IP-VPS>` hoặc `https://cqa.yourdomain.com`).
+Khi hệ thống chưa có tài khoản, app mở **Tạo tài khoản quản trị viên đầu tiên**. Nhập email, tên hiển thị nếu cần và mật khẩu ít nhất 8 ký tự, có chữ hoa và số. Nhập lại mật khẩu rồi bấm **Tạo tài khoản**.
 
-Lần đầu tiên, bạn sẽ thấy trang **Thiết lập ban đầu**:
+App tự đăng nhập. Nếu đã thấy màn hình đăng nhập thông thường, hãy dùng tài khoản hiện có hoặc nhờ người quản lý thêm bạn vào công ty.
 
-![Trang Setup](/screenshots/setup.png)
+## 2. Chuẩn bị công ty
 
-1. Nhập **Email** — email đăng nhập admin
-2. Nhập **Tên hiển thị** (không bắt buộc)
-3. Nhập **Mật khẩu** — tối thiểu 8 ký tự, có chữ hoa và số
-4. **Nhập lại mật khẩu** để xác nhận
-5. Bấm **Tạo tài khoản**
+1. Vào **Quản lý công ty** → **Thêm công ty**. Nhập tên, kiểm tra slug do app đề xuất rồi bấm **Lưu**. Mở thẻ công ty vừa tạo.
+2. Vào **Cài đặt → Công ty → Chung**. Kiểm tra múi giờ, tỉ giá và URL ứng dụng trước khi đặt lịch hoặc gửi liên kết. [Xem các mục cài đặt](/usage/general-settings).
+3. Vào **Người dùng** để thêm nhân viên, chọn mẫu quyền và kiểm tra ai được sửa. Nếu dùng giao việc, cấu hình cả quản lý trực tiếp và liên kết nhân viên với Zalo. [Xem hướng dẫn phân quyền](/admin/users).
 
-Sau khi tạo xong, hệ thống tự đăng nhập và chuyển bạn đến trang chính.
+## 3. Chọn việc cần chạy trước
 
-::: info Lưu ý
-Trang Setup chỉ hiện **1 lần duy nhất** khi hệ thống chưa có user nào. Sau khi tạo admin, trang này sẽ không còn truy cập được.
-:::
+| Mục tiêu đầu tiên | Thiết lập | Dấu hiệu cần kiểm tra |
+| --- | --- | --- |
+| Đọc hội thoại | Kết nối [Zalo OA](/usage/channels), [Zalo cá nhân](/usage/personal-zalo) hoặc [Facebook](/usage/facebook) | Mở **Tin nhắn**, lọc đúng kênh và tìm một hội thoại đã biết |
+| Theo dõi CSKH Messenger | Chọn Fanpage và xem [Chất lượng CSKH](/usage/service-quality) | Đối chiếu thời gian chờ và tin cuối với hội thoại gốc |
+| Chấm hoặc phân loại chat | Owner lưu kết nối ở [Cấu hình AI](/usage/ai-settings), sau đó tạo [Tác vụ AI](/usage/jobs) | Kiểm tra [kết quả](/usage/results) của một khoảng thời gian nhỏ trước khi đặt lịch |
+| Chăm sóc khách và theo dõi đơn | Kiểm tra quyền CRM, Đơn hàng và nguồn dữ liệu tương ứng | Mở [CRM Khách hàng](/usage/crm) và đối chiếu đúng mã khách trước khi tra [đơn](/usage/orders) |
+| Cho bot trả lời khách | Chuẩn bị [AI Engines](/usage/ai-engines), [tài liệu](/admin/knowledge-base) và [Agents AI](/admin/agents) | Thử câu hỏi với đúng đối tượng, kiểm tra nguồn trả lời, quyền công cụ và kênh sẽ nhận tin |
 
-## Bước 2: Tạo công ty
+## 4. Trước khi bật tự động
 
-Sau khi đăng nhập, bạn sẽ thấy trang **Công ty** (trống). Bấm **Thêm công ty**:
+Kiểm tra người nhận [thông báo](/usage/notifications), lịch chạy và phạm vi khách hàng. Kết nối kênh, lịch phân tích và bot trả lời là các thiết lập riêng. Chỉ bật gửi thật khi đã kiểm tra đúng kênh và đối tượng.
 
-1. Nhập **Tên công ty** (2-100 ký tự)
-2. **Slug** tự động tạo từ tên (dùng cho URL, chỉ chứa a-z, 0-9, dấu gạch ngang)
-3. Bấm **Lưu**
-
-Bấm vào card công ty vừa tạo để vào Dashboard.
-
-## Bước 3: Cấu hình chung
-
-Vào menu **Cài đặt** (icon cog ở sidebar) > tab **Cấu hình chung**:
-
-- **Tên công ty**: Hiển thị trên giao diện
-- **Múi giờ**: Chọn múi giờ phù hợp (mặc định: Asia/Ho_Chi_Minh)
-- **Ngôn ngữ**: Tiếng Việt hoặc English
-- **Tỉ giá USD → VND**: Dùng để quy đổi chi phí AI sang VND (mặc định: 26,000)
-
-Bấm **Lưu cấu hình**.
-
-## Bước 4: Cấu hình AI
-
-Vào menu **Cài đặt** > tab **Cấu hình AI**:
-
-1. **Chọn AI Provider**: Claude (Anthropic), Gemini (Google) hoặc OpenAI (Codex)
-2. **Chọn Model**:
-   - Claude: Sonnet 4.6 (khuyến nghị), Haiku 4.5 (rẻ), Opus 4 (mạnh nhất)
-   - Gemini: Flash 2.0 (rẻ), Pro 2.5 (mạnh)
-   - OpenAI: GPT-5.4 Mini (khuyến nghị), GPT-5.3-Codex, GPT-5.3 Chat, GPT-5 Mini, GPT-5 Nano
-3. **Nhập API Key**: Lấy từ [console.anthropic.com](https://console.anthropic.com) (Claude), [aistudio.google.com](https://aistudio.google.com) (Gemini) hoặc [platform.openai.com](https://platform.openai.com) (OpenAI)
-4. Bấm **Test API Key** để kiểm tra — nếu hiện tick xanh là OK
-5. Bấm **Lưu cấu hình**
-
-### Bật Batch Mode (khuyến nghị)
-
-Batch mode gom nhiều cuộc chat vào 1 lần gọi AI, tiết kiệm 60-80% chi phí.
-
-1. Bật **Chế độ Batch**
-2. Chọn **Batch Size**: Số cuộc chat gom lại mỗi lần gọi AI
-   - **5** (khuyến nghị cho bắt đầu)
-   - **10** (tối ưu chi phí, phù hợp khi đã quen)
-   - Số lớn hơn tiết kiệm hơn nhưng nếu lỗi thì mất nhiều hơn
-3. Bấm **Lưu cấu hình**
-
-## Bước 5: Kết nối kênh chat
-
-Đây là bước quan trọng nhất. Xem hướng dẫn chi tiết tại [Kết nối kênh chat](/usage/channels).
-
-## Tóm tắt luồng thiết lập
-
-```
-Cài đặt → Tạo admin → Tạo công ty → Cấu hình chung → Cấu hình AI
-→ Kết nối kênh → Đồng bộ tin nhắn → Tạo công việc → Xem kết quả
-```
-
-## Bước tiếp theo
-
-- [Cấu hình AI chi tiết](/usage/ai-settings) — So sánh Claude/Gemini/OpenAI, Batch mode
-- [Kết nối kênh chat](/usage/channels) — Hướng dẫn kết nối Zalo OA, Facebook
+Nếu **Trang chủ** hiện cảnh báo demo, hãy đọc [phạm vi xóa dữ liệu demo](/admin/demo-data) trước khi đưa dữ liệu thật vào công ty này.

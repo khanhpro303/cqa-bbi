@@ -1,6 +1,15 @@
-# Gợi ý sản phẩm (tổng hợp, nhắc nhập lại, mua kèm, upsell, mở rộng mã, tương tự)
+# Gợi ý sản phẩm
 
-Bộ gợi ý 4 tầng. Giai đoạn 1: tầng 1.1 (vector khẩu vị theo thời gian), 2.1 (query vector động) và 3 (lọc quy tắc, chia luồng). Giai đoạn 2: tầng 1.2 (chu kỳ nhập lại và RFM), 1.3 (ma trận mua kèm), 2.2 (nhắc nhập lại và mua kèm lúc chat), 4.1 (điểm tổng hợp) và 4.2 (số lượng gợi ý và lý do). Code ở `backend/recommend`, trang `/:tenant/recommendations`.
+CQA có thể gợi ý mặt hàng hợp với lịch sử mua, sản phẩm thường mua kèm, mặt hàng đến kỳ nhập lại hoặc lựa chọn có giá bán cao hơn. Mỗi nơi hiển thị một phần khác nhau.
+
+| Cần làm gì? | Mở ở đâu? |
+| --- | --- |
+| Xem gợi ý cho một khách | [Insights khách](/usage/customer-insights) → Gợi ý sản phẩm. Cần Owner hoặc Admin có quyền xem Gợi ý sản phẩm và Đơn hàng. |
+| Chỉnh cách xếp hạng, nhắc nhập lại hoặc mua kèm | **Gợi ý sản phẩm**. Cần quyền Sửa của tính năng này để lưu. Ô thử dành cho Owner hoặc Admin có quyền xem cả Gợi ý sản phẩm và Đơn hàng. |
+| Kiểm tra nguồn, lịch, lần làm mới và lỗi | [Tác vụ AI](/usage/jobs) → Gợi ý sản phẩm. Chỉ Owner chọn nguồn bán hàng. |
+| Sửa ghi chú tư vấn hoặc ảnh cho một dòng hàng | [Tài liệu chatbot → Sản phẩm](/admin/knowledge-base) |
+
+Nếu một khách chưa có gợi ý, kiểm tra mã khách, nguồn bán hàng và lần chạy thành công gần nhất. Xem lý do loại sản phẩm ở ô thử trước khi đổi thông số cho cả công ty. Một dòng sắp đến hạn chỉ là gợi ý dựa trên lịch sử, không có nghĩa là khách đã đặt đơn.
 
 ## Dữ liệu (job đêm, tầng 1.1)
 
@@ -9,7 +18,7 @@ Job loại `product_recommendations` (tác vụ "Gợi ý sản phẩm" ở tran
 **Gắn DB bán hàng (bắt buộc, chỉ chủ sở hữu):** ô "Mã tenant trong DB bán hàng" ở trang chi tiết tác vụ "Gợi ý sản phẩm" (mục Tác vụ AI), ví dụ `bbi`. Chỉ chọn được mã nằm trong biến môi trường máy chủ `RECOMMEND_SALES_TENANTS` (phân cách bằng dấu phẩy, mặc định `bbi`). Mục `<tenant id>:ma` chỉ cho đúng tenant đó; mục chỉ có `ma` chỉ có hiệu lực khi máy chủ có đúng một tenant (cài một công ty như hiện nay). Máy chủ dùng chung nhiều công ty phải ghi rõ tenant cho từng mã. Nhóm quyền không bật "Tồn kho" thì bot không thấy cờ còn hàng/số tồn. Job chỉ đọc `cloudify_sale_details` có `tenant_code` bằng mã này, và chỉ đọc vòng đời SKU khi tenant đã gắn (bảng vòng đời không có cột tenant). Để trống thì job chỉ đồng bộ vector, không đọc lịch sử. Đổi hoặc bỏ mã thì lịch sử và vector khẩu vị của mã cũ bị ẩn ngay; lần làm mới tiếp theo xoá hẳn, và một lần làm mới đang chạy với mã cũ sẽ không được công bố.
 
 1. **Vector sản phẩm**: đọc `$vector` của từng SKU trong collection Astra `AstraDBProductCollection` (cùng kho vector mà tìm sản phẩm đang dùng) vào bảng `rec_sku_vectors`, kèm dòng, nhóm hàng, thương hiệu và vòng đời SKU (`cloudify.cloudify_sku_lifecycle`). SKU đã rời danh mục vẫn giữ vector 3 năm để đơn cũ còn nói lên khẩu vị.
-2. **Lịch sử bán hàng**: đọc (read-only, giới hạn 300 giây) `cloudify.cloudify_sale_details` trong DB `bbi` qua `POSTGRES_URL`, chỉ `model_goc = 'sale.document'`, `so_luong_ban > 0`, `don_gia > 0`, trong N tháng (mặc định 24). Mã khách = phần trước " - " của `ma_khach_hang`. Trả hàng chưa tính (khoảng 4% doanh số).
+2. **Lịch sử bán hàng**: đọc (read-only, giới hạn 300 giây) `cloudify.cloudify_sale_details` trong DB `bbi` qua `POSTGRES_URL`, chỉ `model_goc = 'sale.document'`, `so_luong_ban > 0`, `don_gia > 0`, trong N tháng (mặc định 24). Mã khách = phần trước " - " của `ma_khach_hang`. Trả hàng chưa được tính trong tập này.
    Mỗi lần chạy ghi một bản mới (`run_id`) mà bot chưa thấy; chỉ khi tính xong mọi vector khẩu vị mới chuyển sang bản mới trong một transaction (con trỏ `recommend_active_run` trong app_settings, vector khẩu vị cũng mang `run_id`). Bản trước được giữ thêm một lần chạy cho các lượt đọc đang dở, bản cũ hơn bị xoá. Bot đọc lịch sử bằng một câu SQL kèm con trỏ nên không đọc phải bản đang bị xoá. Mỗi tenant chỉ một lần làm mới tại một thời điểm, kể cả khi chạy nhiều máy chủ (khoá MySQL `GET_LOCK`). Lần chạy lỗi, trả 0 dòng, hoặc ít hơn một nửa lần trước (khi không rút ngắn số tháng) thì giữ nguyên dữ liệu cũ và báo lỗi trên trang.
 3. **Vector khẩu vị**: với mỗi khách, trung bình có trọng số các vector dòng đã nhập, trọng số mỗi (dòng, ngày) là `e^(-λ·Δt) · ln(1 + số lượng)`, `λ = ln 2 / chu kỳ bán rã`. Nhóm hàng nhập nhiều nhất cũng được lưu. Bảng `customer_taste_profiles`.
 4. **Chu kỳ nhập lại (tầng 1.2)**: với mỗi (khách, dòng) có ít nhất 3 ngày nhập (số lượng ròng dương theo ngày lịch Việt Nam): chu kỳ = (ngày cuối − ngày đầu) / (số lần − 1), số lượng trung bình mỗi lần, độ đều (hệ số biến thiên khoảng cách), ngày đến hạn = lần cuối + chu kỳ. Với r = số ngày từ lần cuối / chu kỳ: *chưa đến hạn* khi r < 0.8, *sắp đến hạn* khi r ≥ 0.8, *quá hạn* khi r ≥ 1, *đã ngừng nhập* khi r ≥ 3 (các ngưỡng chỉnh ở trang). Bảng `customer_repurchase_cycles`. **RFM**: số ngày từ lần nhập cuối, số ngày nhập và doanh số 12 tháng (hoặc số tháng lịch sử nếu ngắn hơn), chấm 1–5 theo ngũ phân vị giữa các khách của tenant (F và M chỉ xếp hạng giữa các khách có nhập trong khoảng đó; khách không nhập được F1 M1) (ví dụ `R4F5M3`) và tên nhóm (Khách VIP, Khách trung thành, Khách mới / ít nhập, Có nguy cơ rời bỏ, Lâu không nhập, Cần chăm sóc), lưu cùng vector khẩu vị (khách không có vector sản phẩm nào vẫn có dòng để giữ RFM, nhưng không tính vào "khách có vector khẩu vị").
@@ -44,7 +53,7 @@ Cách bot dùng hai tool (khi nào gợi ý, nói thế nào) là mô tả tool,
 
 ## Trang tác vụ "Gợi ý sản phẩm" (dashboard)
 
-Trang chi tiết của job trong mục Công việc (quyền `jobs`). Có:
+Trang chi tiết của job trong mục Tác vụ AI (quyền `jobs`). Có:
 
 - **Thông tin tác vụ**: lịch chạy viết bằng lời ("Hằng ngày lúc 01:30"), bật/tắt, lần chạy cuối, mã DB bán hàng (chủ sở hữu chỉnh sửa trực tiếp tại mục Nguồn dữ liệu), khoảng lịch sử, đầu ra (công cụ `recommend_products`).
 - **4 thẻ số liệu** của bản dữ liệu bot đang dùng: khách cần nhắc nhập (có ít nhất một dòng sắp đến hạn hoặc quá hạn, kèm số dòng), chu kỳ nhập đã tính (kèm số khách có lịch sử), cặp hàng hay mua kèm, khách đã có "khẩu vị" (kèm số dòng sản phẩm và số dòng có vector). Cần quyền `ai_agents` xem.
@@ -57,6 +66,6 @@ Trang chi tiết của job trong mục Công việc (quyền `jobs`). Có:
 
 Quyền `ai_agents` (xem/sửa). Chỉ còn cấu hình thông số gợi ý và ô thử; thông tin tác vụ tự động, nguồn dữ liệu (mã tenant DB bán hàng), số liệu, bảng chu kỳ, bảng mua kèm, lịch và nút chạy nằm ở trang chi tiết tác vụ trong mục Tác vụ AI. Thông số chia 6 nhóm, mỗi ô có giải thích bằng lời thường, ví dụ cụ thể và giá trị mặc định: đọc lịch sử, khẩu vị và mã mới, mời mẫu cao cấp hơn, nhắc nhập lại theo chu kỳ, hàng hay mua kèm, xếp hạng danh sách chính (4 trọng số: hay mua kèm, hợp khẩu vị, đến lúc nhập lại, giá bán cao). Ô thử chạy như nhân viên (danh sách tổng hợp với điểm từng tín hiệu, các luồng, chu kỳ và RFM của khách, số dòng bị loại theo từng lý do) chỉ dành cho chủ sở hữu và quản trị. `POST /recommendations/refresh` vẫn còn cho tương thích và cũng ghi một lần chạy của job.
 
-## Chưa làm
+## Giới hạn khi đọc kết quả
 
-Chủ động nhắn khách khi đến hạn (job gửi tin): bảng chu kỳ đã sẵn, cần quyết định kênh và tần suất. Upsell và điểm theo biên lợi nhuận: dữ liệu `lai_gop` theo dòng còn nhiễu, người dùng chọn so theo giá bán. FP-Growth cho tập nhiều hơn 2 dòng: hiện chỉ dùng cặp (A → B), đủ cho gợi ý mua kèm.
+Điểm gợi ý dựa trên dữ liệu đã đồng bộ. Việc xếp hạng theo giá bán không phản ánh biên lợi nhuận. Luật mua kèm tính theo từng cặp dòng hàng. Trước khi liên hệ khách, kiểm tra lại mặt hàng, giá, tồn kho và lịch gửi hiện có.

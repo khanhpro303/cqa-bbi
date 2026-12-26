@@ -4,17 +4,19 @@ Tab **Google Drive** trên trang Tài liệu chatbot giữ một bản sao tìm 
 của các ghi chú Markdown trong **một thư mục Drive** của công ty, kèm quyền đọc
 của từng ghi chú. Chỉ chủ đơn vị và quản trị viên thấy tab này.
 
-> Chỉ [trợ lý riêng](./my-assistants.md#tìm-trong-kho-google-drive) của nhân viên tìm được
+> Chỉ [trợ lý riêng](./my-assistants.md#tim-trong-kho-google-drive) của nhân viên tìm được
 > trong kho này, khi chủ của nó tick công cụ **Tìm trong kho Google Drive**. Chatbot, Internbot và
 > agent của công ty **chưa** trả lời từ kho này: `search_knowledge`, prompt, playbook và index của
 > Tài liệu chatbot không đổi.
+
+Nếu cần gửi tệp đối soát định kỳ, hãy kiểm tra [nguồn Drive dành cho đối soát](/reference/env-vars#drive-doi-soat). Thư mục ghi chú ở đây phục vụ trợ lý riêng.
 
 ## Kết nối
 
 1. Trên Google Cloud, tạo một tài khoản dịch vụ (service account), bật
    **Google Drive API**, tải file khoá JSON.
 2. Chia sẻ thư mục cho email của tài khoản đó với quyền **Người xem** (cần
-   **Người chỉnh sửa** nếu bật [lớp quyền Google](#lớp-quyền-google)).
+   **Người chỉnh sửa** nếu bật [lớp quyền Google](#lop-quyen-google)).
 3. Mở tab Google Drive, chọn file khoá và dán link thư mục.
 
 Khoá được mã hoá trong MySQL bằng `ENCRYPTION_KEY` và không bao giờ trả về trình
@@ -88,7 +90,7 @@ Tag vẫn xét trước, lớp này chỉ bớt người đọc:
 | File có tag **Ngoại bộ** | Đúng tag, vì khách cũng đọc được |
 
 - Nhân viên liên kết Google trong Hồ sơ cá nhân. Tài khoản đó cũng dùng để
-  [đăng nhập](../reference/env-vars.md#đăng-nhập-google-tùy-chọn). Trang này liệt kê
+  [đăng nhập](../reference/env-vars.md#đang-nhap-facebook-va-google). Trang này liệt kê
   ai chưa liên kết. Người tự hủy liên kết sẽ trở lại chỉ xét tag.
 - Tài khoản dịch vụ phải là **Người chỉnh sửa** của thư mục, vì Google chỉ cho người có
   quyền chia sẻ xem danh sách này. Thư mục cũng phải cho phép người chỉnh sửa chia sẻ
@@ -120,7 +122,7 @@ hỏi. Ô này chỉ để kiểm tra: người đó đọc được gì thì tr
 - Chưa đủ 5 đoạn thì app tìm thêm theo từ khóa và ghi rõ **Theo từ khóa**. Kho vector hoặc
   embedding lỗi, hoặc chưa cấu hình, thì chỉ còn cách tìm này.
 - Quản trị viên chỉ thấy **chữ** của ghi chú mà chính tài khoản của họ cũng đọc được theo
-  mục [Ai được đọc](#ai-được-đọc). Ghi chú khác chỉ hiện tên, xếp theo tên và không kèm độ
+  mục [Ai được đọc](#ai-đuoc-đoc). Ghi chú khác chỉ hiện tên, xếp theo tên và không kèm độ
   khớp, vì thứ hạng gợi ra nội dung. Các ghi chú đó cũng không được tìm theo từ khóa, vì
   chỉ cần biết từ nào khớp là dò ra được chữ bên trong.
 - Đoạn đúng có thể bị sót khi 50 đoạn được đề xuất phần lớn đã bị thay, bị gỡ, hoặc bị lớp
@@ -135,7 +137,7 @@ hỏi. Ô này chỉ để kiểm tra: người đó đọc được gì thì tr
 | Nạp nội dung | Từ 22h đến 6h (chỉnh được), hoặc khi bấm Đồng bộ ngay | Tải file đã đổi và có người đọc, cắt đoạn theo tiêu đề, tính embedding cho đoạn mới |
 
 - Không có gì đổi thì một lần soát chỉ tốn một lần gọi Google. Khi bật
-  [lớp quyền Google](#lớp-quyền-google), mỗi lần soát liệt kê lại cả thư mục.
+  [lớp quyền Google](#lop-quyen-google), mỗi lần soát liệt kê lại cả thư mục.
 - Mỗi lượt nạp dài tối đa 20 phút, từng file một, có hàng đợi riêng, nên không
   chen vào việc index của Tài liệu chatbot.
 - Đoạn có chữ không đổi thì dùng lại embedding cũ.

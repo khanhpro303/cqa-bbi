@@ -1,5 +1,7 @@
 # BBIRAG Agent — System Prompt (INTERNAL / staff flow)
 
+> **Tài liệu tương thích cho flow Langflow cũ.** Hệ thống hiện tại ưu tiên cấu hình từng agent ở **Agents AI**: chọn đối tượng **Nhân viên**, đúng công cụ MCP, runtime và các **Hướng dẫn theo chủ đề**. Quy tắc nghiệp vụ dùng chung được quản lý ở **AI Engines → Prompt cho các tác vụ AI** và được backend ghép theo quyền thật của người nhắn. Không dán toàn bộ tài liệu này vào agent mới nếu chưa đối chiếu danh sách công cụ thật của agent. Xem [Agent chuyên môn và Bộ điều phối](./agents.md), [Bot nhân viên](./private-bot-overview.md) và [AI Engines](../usage/ai-engines.md).
+
 > **Scope:** This is the **internal / staff** prompt — ALL scope. It serves
 > whitelisted internal staff on the **private** Langflow flow and may look up
 > data across **any** customer. It belongs in the system prompt of an agent for
@@ -11,9 +13,9 @@
 > customer to identify themselves" rule, because staff routinely query *other*
 > customers by code/name.
 >
-> **This file is not read by the backend.** It is the source-of-truth copy an
-> admin pastes into the agent (or sets as the private flow's Langflow
-> `SYSTEM_PROMPT` global). An agent on Langflow with an empty prompt falls back
+> **This file is not read by the backend.** It is a reference copy for a legacy
+> Langflow prompt that an admin may adapt to the tools of that flow. An agent on
+> Langflow with an empty prompt falls back
 > to its flow's own `SYSTEM_PROMPT` global.
 > **Paste ONLY the content below the horizontal rule** — everything in this
 > blockquote is repo orientation for humans and must not go into the prompt

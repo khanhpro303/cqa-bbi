@@ -1,142 +1,69 @@
-# FAQ & Xử lý lỗi
+# Câu hỏi thường gặp và xử lý lỗi
 
-## Câu hỏi thường gặp
+Trước khi thử lại, ghi nhận công ty đang mở, tên kênh hoặc tác vụ, thời điểm và thông báo trên màn hình. Với thao tác có thể gửi tin, tạo đơn hay vận đơn, kiểm tra kết quả lần trước để tránh làm trùng.
 
-### CQA hỗ trợ những kênh chat nào?
+## Tài khoản và quyền
 
-Hiện tại hỗ trợ **Zalo OA** và **Facebook Messenger**. Các kênh khác (Viber, Shopee Chat...) sẽ được bổ sung trong tương lai.
+### Vì sao đồng nghiệp có menu mà tôi không thấy?
 
-### Nên dùng Claude hay Gemini?
+Kiểm tra hai người đang mở cùng công ty. Trong **Người dùng**, người quản lý đối chiếu quyền **Xem** của đúng tính năng. Quyền **Sửa** và một số thao tác chỉ dành cho Owner hoặc Admin được kiểm tra riêng. Ví dụ, có quyền xem Đơn hàng thì mở được phần theo dõi đơn trong CRM, nhưng có thể không thấy các tab nhóm và chiến dịch. Xem [bảng quyền](/admin/users).
 
-| Tiêu chí | Claude | Gemini |
-|----------|--------|--------|
-| Chất lượng tiếng Việt | Tốt hơn | Khá |
-| Chi phí | Cao hơn | Rẻ hơn nhiều |
-| Tốc độ | Nhanh | Nhanh hơn |
-| Khuyến nghị QC | Sonnet 4.6 | Pro 2.5 |
-| Khuyến nghị Phân loại | Haiku 4.5 | Flash 2.0 |
+### Không đăng nhập được bằng Google hoặc Facebook?
 
-**Kết luận**: Claude cho đánh giá QC chính xác hơn. Gemini cho phân loại đơn giản và tiết kiệm.
+Nếu app báo chưa liên kết, đăng nhập bằng email rồi mở hồ sơ để nối đúng tài khoản. Nếu chưa thấy nút đăng nhập qua nhà cung cấp, nhờ quản trị viên kiểm tra [cấu hình đăng nhập](/reference/env-vars#đang-nhap-facebook-va-google). Kết nối Facebook Page để nhận tin và liên kết tài khoản cá nhân để đăng nhập là hai việc riêng.
 
-### Batch mode là gì? Có nên bật không?
+### Quên mật khẩu thì làm thế nào?
 
-Batch mode gom nhiều cuộc chat vào 1 lần gọi AI, tiết kiệm 60-80% chi phí token. **Nên bật** với batch size 5-10. Xem chi tiết tại [Cấu hình AI](/usage/ai-settings).
+Nếu vẫn vào được tài khoản, mở hồ sơ để đổi mật khẩu. Nếu đã mất quyền truy cập, liên hệ người quản lý công ty để kiểm tra [điều kiện đặt lại mật khẩu](/admin/users). Tài khoản thuộc nhiều công ty có giới hạn riêng. Đổi hoặc đặt lại mật khẩu cũng làm gián đoạn các [kết nối MCP cá nhân](/admin/mcp).
 
-### Tại sao Zalo OA chỉ lấy được tin nhắn 48 giờ?
+## Kênh chat và chăm sóc khách
 
-Do giới hạn API của Zalo. Zalo chỉ cho phép ứng dụng bên thứ 3 đọc tin nhắn trong cửa sổ 48 giờ gần nhất. Tin nhắn cũ hơn không truy cập được.
+### Đã nối kênh nhưng chưa thấy tin?
 
-**Giải pháp**: Đặt lịch đồng bộ thường xuyên (15-30 phút/lần) để không bỏ sót tin nhắn.
+1. Mở **Kênh chat**, kiểm tra kênh đang bật, lần đồng bộ và lỗi gần nhất.
+2. Với [Zalo OA](/usage/channels#zalo-oa) hoặc [Facebook](/usage/facebook), kiểm tra đúng OA hoặc Fanpage rồi kiểm tra kết nối. Với [Zalo cá nhân](/usage/personal-zalo), xem trạng thái đăng nhập của tài khoản và phạm vi chat riêng, nhóm.
+3. Vào [Tin nhắn](/usage/messages), bỏ bộ lọc không cần thiết và đối chiếu một cuộc chat đã biết. Nếu thiếu tin cũ, kiểm tra phạm vi dữ liệu nguồn còn cung cấp trước khi đồng bộ lại. Xóa hội thoại ảnh hưởng đến cả kênh.
 
-### CQA cần bao nhiêu tài nguyên?
+### Đã gắn nhãn mà hệ thống vẫn báo chưa phân loại?
 
-- **App**: ~100MB RAM
-- **MySQL**: ~500MB RAM
-- **Nginx**: ~50MB RAM
-- **Disk**: Tùy số lượng tin nhắn, thường dưới 5GB cho 100K cuộc chat
-- **Tổng**: VPS 1GB RAM + 10GB disk là đủ dùng
+Trong **Chất lượng CSKH → Phân loại**, kiểm tra Fanpage, nguồn [Meta](/usage/meta-inbox-labels) hay [Pancake](/usage/pancake), danh mục và cách ánh xạ nhãn. Đọc trạng thái đồng bộ gần nhất. **Chưa xác định** có thể do dữ liệu đang cập nhật hoặc chưa đọc được. Không tính nhóm này thành trường hợp nhân viên quên gắn nhãn.
 
-### Có cần tên miền không?
+### Tại sao khách đã được gọi điện mà vẫn ở hàng chờ Messenger?
 
-Không bắt buộc. CQA chạy được với IP trực tiếp (http://IP-VPS). Tên miền + SSL chỉ cần khi muốn HTTPS hoặc dùng MCP với Claude Web.
+Hàng chờ dựa vào tin nhắn và trạng thái xử lý được ghi nhận. Nếu đã xử lý ở kênh khác, đối chiếu đúng hội thoại rồi dùng chức năng đánh dấu đã xử lý khi có quyền **Chất lượng CSKH · Sửa**. [Xem cách tính thời gian chờ](/usage/service-quality).
 
-### Chi phí AI ước tính bao nhiêu?
+## CRM, đơn và thông báo
 
-Ví dụ đánh giá 100 cuộc chat/ngày:
-- Claude Sonnet + Batch 5: ~$0.80/ngày (~600K VND/tháng)
-- Claude Haiku + Batch 10: ~$0.15/ngày (~120K VND/tháng)
-- Gemini Flash + Batch 10: ~$0.03/ngày (~24K VND/tháng)
+### Có đơn trên Cloudify nhưng không thấy trong CRM?
 
-### Dữ liệu có an toàn không?
+[Theo dõi Đơn hàng](/usage/orders) tập hợp đơn đã đi qua luồng báo đơn của CQA. Kiểm tra mã khách của nhóm, kênh nhận, thời điểm bật [Báo đơn qua Zalo](/admin/cloudify-order-notify) và bộ lọc. Nếu cần tra một đơn ngoài danh sách này, dùng [tra cứu đơn](/admin/order-query-flow) theo quyền được cấp.
 
-- Mật khẩu được hash (bcrypt)
-- API key và credential kênh chat được mã hóa AES-256
-- JWT token với refresh token rotation
-- Khóa tài khoản sau 5 lần đăng nhập sai (15 phút)
-- HTTPS (nếu bật SSL)
+### Người được giao việc không thấy tin báo?
 
----
+Mở thẻ trong [Việc nội bộ](/usage/internal-work) để kiểm tra người phụ trách và thời hạn. Tiếp theo kiểm tra liên kết nhân viên, kênh gửi và nơi nhận [tin báo nhân viên](/admin/staff-alerts). Đối chiếu [Lịch sử thông báo](/usage/notifications) với người nhận thực tế. Tin vào nhóm chung chưa chứng minh từng người đã nhận tin riêng.
 
-## Xử lý lỗi
+### Tác vụ đã chạy nhưng khách chưa nhận được file đối soát?
 
-### Không truy cập được CQA sau cài đặt
+Mở lịch sử chạy, kiểm tra từng khách, kỳ, mã trên tệp và lý do bỏ qua. Với Internbot, kiểm tra bản nháp ở nhóm giám thị. Nếu báo thiếu nguồn, xem [Drive của đối soát](/reference/env-vars#drive-doi-soat). Chỉ [gửi lại](/usage/reconciliation) khi đã xác định tệp, người nhận và kết quả lần trước.
 
-```bash
-# Kiểm tra container
-docker compose ps
+## Chatbot, AI và báo cáo
 
-# Xem log
-docker compose logs --tail=20
-```
+### Chat thử trả lời được nhưng bot chưa trả lời khách?
 
-**Nguyên nhân phổ biến:**
-- Port 80 bị chặn bởi firewall → Mở port: `ufw allow 80`
-- Container chưa start → Chờ 30 giây rồi kiểm tra lại
-- Image sai kiến trúc → Xem log có `exec format error` không
+Kiểm tra công tắc **Agents AI**, trạng thái kênh, bộ điều phối gắn với kênh và đối tượng khách hay nhân viên. Trong nhóm, xem thêm [điều kiện bot lên tiếng](/admin/group-assistant). Đối chiếu đúng nguồn **Chat** hoặc **Console thử** trong [Phiên agent](/admin/agent-sessions). Chat thử tài liệu chỉ kiểm tra một phần của luồng.
 
-### exec format error
+### Vì sao bot không tìm thấy tài liệu?
 
-Image Docker sai kiến trúc (ví dụ ARM image trên AMD64 server).
+Xem tài liệu đã sẵn sàng, đang bật và đúng đối tượng chưa. Thử tìm bằng từ khóa, kiểm tra nhãn của agent rồi chat thử cùng câu hỏi trong [Tài liệu chatbot](/admin/knowledge-base). Với [kho Google Drive](/admin/drive-knowledge), kiểm tra thêm quyền đọc của nhân viên và công cụ của trợ lý riêng.
 
-```bash
-docker compose down
-docker rmi buitanviet/chat-quality-agent:latest buitanviet/chat-quality-agent-nginx:latest
-docker compose pull
-docker compose up -d
-```
+### Đổi model mặc định mà kết quả vẫn dùng model cũ?
 
-### Kênh Zalo báo lỗi xác thực
+Xem tác vụ có chọn model riêng hay dùng dự phòng. Với agent Native, kiểm tra hộp sửa agent. Với Langflow, kiểm tra model của flow. Đối chiếu [Cấu hình AI](/usage/ai-settings), [Phiên agent](/admin/agent-sessions) và [Nhật ký chi phí](/usage/cost-logs) theo cùng thời điểm.
 
-Token Zalo hết hạn (90 ngày). Bấm **Xác thực lại** trên trang kênh chat.
+### Vì sao số liệu trên các màn hình khác nhau?
 
-### Kênh Facebook không đồng bộ được
+Kiểm tra khoảng ngày, múi giờ, bộ lọc và đơn vị đếm. Một hội thoại có thể có nhiều vi phạm. Tổng cuối bảng chi phí chỉ cộng trang đang xem. Xem [Trang chủ](/usage/dashboard), [Kết quả phân tích](/usage/results) và [Báo cáo vận hành](/usage/ops-reports) để đối chiếu từng loại số liệu.
 
-- Kiểm tra Page Access Token còn hiệu lực
-- Kiểm tra Page ID đúng
-- Đảm bảo token có quyền `pages_messaging`
+## Khi cần nhờ hỗ trợ
 
-### AI trả kết quả không chính xác
-
-1. **Kiểm tra quy tắc** — Quy tắc quá chung chung sẽ cho kết quả không rõ ràng. Viết càng chi tiết càng tốt.
-2. **Giảm batch size** — Batch size lớn giảm độ chính xác. Thử giảm về 3-5.
-3. **Đổi model** — Dùng model mạnh hơn (Claude Sonnet thay Haiku, Gemini Pro thay Flash).
-4. **Chạy thử** — Dùng nút "Chạy thử" để test trên 3 cuộc chat trước khi chạy thật.
-
-### Thông báo Telegram không gửi được
-
-- Bot Token đúng chưa? Test bằng: `https://api.telegram.org/bot<TOKEN>/getMe`
-- Bot đã được thêm vào group chưa?
-- Group ID đúng chưa? (phải là số âm)
-- Bot có quyền gửi tin nhắn trong group không?
-
-### Thông báo Email không gửi được
-
-- SMTP host và port đúng chưa?
-- Username/password SMTP đúng chưa?
-- Với Gmail: Đã dùng App Password chưa? (không dùng mật khẩu Gmail thường)
-- Port 587 (TLS) hay 465 (SSL) — thử cả 2
-
-### SSL không hoạt động
-
-```bash
-docker compose logs nginx --tail=20
-```
-
-**Nguyên nhân phổ biến:**
-- DNS chưa trỏ đúng IP → `ping cqa.yourdomain.com` kiểm tra
-- Port 80 bị chặn (Let's Encrypt cần port 80 để xác minh) → Mở port 80
-- Đã request quá 5 lần/tuần → Chờ 1 tuần
-
-### Quên mật khẩu admin
-
-Nếu là admin duy nhất và quên mật khẩu, cần reset trực tiếp trong database:
-
-```bash
-cd /opt/cqa
-docker compose exec db mysql -u root -p$MYSQL_ROOT_PASSWORD cqa
-
-# Trong MySQL:
-UPDATE users SET password_hash = '$2a$10$...' WHERE email = 'admin@example.com';
-```
-
-Tốt hơn: Thêm admin mới qua API hoặc liên hệ người có quyền Owner để reset.
+Gửi tên màn hình, bước vừa thực hiện, kết quả mong đợi, thời điểm và mã tham chiếu tối thiểu qua kênh hỗ trợ nội bộ. Che thông tin khách, mật khẩu, mã QR, token và khóa kết nối trước khi gửi ảnh. Người phụ trách vận hành có thể đối chiếu [Nhật ký hệ thống](/usage/activity-logs), [Redis](/admin/redis) hoặc [hướng dẫn kiểm tra sau cập nhật](/guide/updates).

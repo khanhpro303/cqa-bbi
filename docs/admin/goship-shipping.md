@@ -4,6 +4,14 @@ Goship là cổng chung: một kết nối vừa **tạo đơn** vừa **nhận 
 
 Các kết nối trực tiếp (GHN, GHTK, Viettel Post, VNPost) vẫn dùng được song song.
 
+Nếu bạn cần thao tác hằng ngày thay vì cấu hình kỹ thuật, xem [Giao hàng Dropship](../usage/dropship.md). Trang này tập trung vào kết nối Goship, webhook, đồng bộ và các giới hạn kế toán.
+
+| Quyền | Phạm vi |
+| --- | --- |
+| **Đơn hàng · Xem** | Xem vận đơn, hành trình, bản đồ và tình trạng thông báo. |
+| **Đơn hàng · Sửa** | Tạo vận đơn, gán định danh, lấy báo giá và yêu cầu đối soát hãng. |
+| Owner hoặc Admin | Lưu token, đăng ký webhook, bật kế toán và xác nhận tiền đã thu. |
+
 ## 1. Lấy thông tin trên Goship
 
 Đăng nhập Goship, vào **Cài đặt > Kết nối API**. Tài khoản thật ở `shop.goship.io`, tài khoản thử nghiệm ở `dev-shop.goship.io`; token của bên nào chỉ dùng được ở môi trường đó.
@@ -100,13 +108,13 @@ Gán công cụ **Tra hành trình vận đơn** (`lookup_shipment`) cho agent t
 - Khách chỉ thấy vận đơn của mình, không thấy phí, tiền thu hộ hay mã nội bộ.
 - Nhân viên thấy đủ, kèm thống kê theo giai đoạn và vận đơn chưa gán khách.
 - Tra đúng mã vận đơn của vận đơn chưa gán khách: khách, và nhân viên chỉ được xem một số khách, chỉ thấy trạng thái và hành trình (như trang tra cứu của hãng); nhân viên xem được mọi khách tra được bằng mọi mã và thấy đủ để gán.
-- Mô tả công cụ và hướng dẫn trả lời sửa được ở **AI Engine** (`chatbot_shipment_tool`, `chatbot_shipment_guide`).
+- Mô tả công cụ và hướng dẫn trả lời sửa được ở **AI Engines** (`chatbot_shipment_tool`, `chatbot_shipment_guide`).
 
 Hai công cụ cho nhân viên (lượt nhân viên có quyền ghi đơn hàng, đúng phạm vi khách của nhân viên):
 
 - **Gán vận đơn cho khách** (`assign_shipment`): gán vận đơn tạo ngoài CQA theo mã vận đơn, mã khách, tên nhóm và mã đơn nhân viên nói; cũng sửa gán nhầm khi chưa tính phí. Không bật tính phí. Cần quyền **Sửa đơn** của trợ lý nội bộ và chỉ làm cho khách trong phạm vi quyền đó; lượt chạy thử hay xem trước Internbot không gán thật. Mã khách gõ sai hoa/thường được đổi theo mã trong danh sách. Người gán là tài khoản CQA của nhân viên nếu Zalo của họ đã nối tài khoản, nếu không thẻ ghi **Trợ lý AI gán**.
 - **Soạn sẵn vận đơn** (`draft_shipment`): trợ lý gửi link mở form **Tạo vận đơn** đã điền sẵn người nhận, hàng và mã đơn. Nhân viên mở link, kiểm tra, chọn giá cước rồi tự bấm Tạo; trợ lý không tạo vận đơn thật. Thông tin nằm sau dấu `#` của link nên không đi qua máy chủ. Cần cài **app_url** trong Cài đặt. Mã đơn in trên vận đơn phải là chữ không dấu (DH000016, không phải ĐH000016) như form Tạo vận đơn yêu cầu; nguồn đặt trong link chưa bật thì form báo để nhân viên chọn lại.
-- Mô tả hai công cụ sửa ở **AI Engine** (`chatbot_shipment_assign_tool`, `chatbot_shipment_draft_tool`).
+- Mô tả hai công cụ sửa ở **AI Engines** (`chatbot_shipment_assign_tool`, `chatbot_shipment_draft_tool`).
 
 Flow Langflow dùng node **MCP Tools**: bấm làm mới danh sách công cụ để thấy `lookup_shipment`.
 

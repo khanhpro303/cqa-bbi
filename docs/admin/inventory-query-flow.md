@@ -1,5 +1,11 @@
 # Luồng truy vấn tồn kho khi khách hỏi bot
 
+## Dùng tài liệu này khi nào
+
+Đây là tài liệu kỹ thuật để lần theo kết quả tồn kho từ câu hỏi đến nguồn ERP. Người vận hành cấu hình công cụ tra tồn ở **Agents AI**, cách trả lời ở **AI Engines → Prompt cho các tác vụ AI → Tra giá, mã SKU và tồn kho** và phạm vi sản phẩm tại nhóm hoặc trợ lý. Prompt chỉ điều khiển cách hỏi và trình bày, không mở rộng quyền kho hay nhóm sản phẩm.
+
+Nếu khách hỏi thiếu dòng, màu hoặc size, trợ lý có thể hỏi chọn lại trước khi tra tồn. Chỉ coi số tồn là đã xác nhận khi kết quả cuối cùng gắn với đúng SKU và nguồn tồn được cấp cho lượt chat.
+
 ## Prompt tra giá, mã SKU và tồn kho
 
 Chỉnh cách trình bày tại **AI Engines → Prompt cho các tác vụ AI → Tra giá, mã SKU và tồn kho**. CQA ghép quy tắc sau prompt nền dựa trên quyền ERP và các công cụ được cấp cho lượt chat. Hai mục xử lý ERP thiếu dữ liệu và cách báo tồn cho khách vẫn dùng khóa cũ và được ghép cùng quy tắc mới.
@@ -10,9 +16,9 @@ Chỉnh cách trình bày tại **AI Engines → Prompt cho các tác vụ AI �
 
 Khi các dòng có tên gần giống hoặc dùng chung mã cha, dùng đúng tên dòng đã chọn để khóa biến thể. Giá, số biến thể và trạng thái tồn là các loại dữ liệu riêng. Kết quả trống chỉ cho biết chưa xác nhận được.
 
-Tài liệu này mô tả end-to-end luồng xử lý khi khách hàng nhắn cho bot một câu
-hỏi **tồn kho** trên Zalo OA. Tài liệu bám sát **code hiện tại** (nhánh
-`respondWithLiveDataV2`, erp.go:1700 + resource `product_variants`).
+## Đọc sơ đồ kỹ thuật
+
+Các sơ đồ và vị trí trong mã nguồn dưới đây mô tả nhánh Zalo OA qua Langflow ở thời điểm biên soạn. Với agent Native, CQA gọi model và công cụ trực tiếp. Hãy dùng tên hàm để tìm trong phiên bản đang chạy vì số dòng có thể đã đổi. Khi kiểm tra một lượt thực tế, đối chiếu [Phiên agent](./agent-sessions.md), quyền ERP và prompt của công ty. Các [mẫu prompt cũ](./system-prompt.md) chỉ để tham khảo.
 
 > ⚠️ **Tài liệu này thay thế mô hình cũ.** Bản trước mô tả nhánh tồn kho theo
 > "Phase B web-groups / Phase C1-embedding/LLM". Mô hình web-group đó **vẫn còn

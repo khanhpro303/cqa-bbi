@@ -11,7 +11,7 @@ trừ dòng SP" của sản phẩm — kèm **guard** không cho loại trừ m�
 
 ## Vị trí trên giao diện
 
-Mở **Jobs → job loại `erp_customer_cache` → tab "Loại trừ mã KH"**. Tab này có:
+Mở **Tác vụ AI → Đồng bộ & Cache khách hàng ERP → Loại trừ mã KH**. Bạn cần quyền **Công việc · Xem** để mở tác vụ. Quyền **Cài đặt hệ thống · Xem** cho phép xem danh sách và tải mẫu. Để lưu hoặc nhập từ Excel, bạn cần **Cài đặt hệ thống · Sửa**.
 
 - Nút **Cấu hình thủ công** — modal danh sách checkbox các mã KH trong cache.
 - Nút **Import Excel** — tải file mẫu (đã pre-fill) và upload danh sách T/F.
@@ -52,6 +52,8 @@ Mã khách hàng được xem là "đã link GMF" nếu xuất hiện ở
 
 ## REST API
 
+Các đường dẫn trong bảng dùng tiền tố `/api/v1`.
+
 Tất cả yêu cầu quyền `settings` (đọc cho GET, ghi cho POST/PUT).
 
 | Method | Path | Mô tả |
@@ -60,6 +62,10 @@ Tất cả yêu cầu quyền `settings` (đọc cho GET, ghi cho POST/PUT).
 | GET | `/tenants/:tid/erp/customer-codes/template` | Tải file Excel mẫu (mã GMF-linked ép F + ghi chú) |
 | POST | `/tenants/:tid/erp/customer-codes/import` | Import Excel (cột A=Mã KH, B=T/F) |
 | PUT | `/tenants/:tid/erp/customer-codes/exclusions` | Thay toàn bộ danh sách loại trừ: `{"excluded_customer_codes":[...]}` |
+
+`GET /tenants/:tid/erp/customer-codes` trả `items`, `total` và `excluded_count`. Mỗi item có `customer_code`, tên, điện thoại, `is_excluded`, `is_gmf_linked` và thời điểm cập nhật nếu có. Danh sách vẫn chứa mã đã loại trừ nhưng hiện không còn trong cache để quản trị viên có thể bỏ loại trừ.
+
+File import là `.xlsx`, tối đa 10 MB. Dòng đầu là header; cột A là `MA_KH`, cột B nhận `T` để loại và `F` để giữ. Nếu có một mã GMF bị đánh dấu `T`, toàn bộ file bị từ chối trước khi ghi dữ liệu.
 
 ## File liên quan
 

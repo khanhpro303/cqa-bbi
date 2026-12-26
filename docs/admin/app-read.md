@@ -41,6 +41,8 @@ Kỳ mặc định là từ đầu tháng tới nay. Hỏi được hôm nay, h�
 - Bot chỉ đọc, không sửa hay gửi gì. Nguyên văn tin nhắn, số điện thoại, bằng chứng khiếu nại và giá sàn của nhiệm vụ bán hàng không nằm trong kết quả.
 - Chưa có: Nhật ký hoạt động, cài đặt, người dùng, nhãn thủ công trên Meta và Pancake, Dropship.
 
+Xem cách tạo, thử và theo dõi nhiệm vụ tại [Nhiệm vụ bán hàng](../usage/sales-missions.md).
+
 ## Dành cho người phát triển
 
 Tất cả nằm sau một công cụ `app_read` của `/mcp/erp/:tenantId`; mỗi phần là một giá trị của tham số `module`. Người hỏi có quyền phần nào thì mô tả công cụ chỉ liệt kê phần đó.
