@@ -1,19 +1,15 @@
-# BBI web preview assets
+# BBI CRM Agent app icon and link preview
 
-This folder keeps the browser, iOS/PWA, Open Graph, and Twitter Card assets in one place.
+The C-shaped speech bubble is the app mark. Its red tile and gold spark match the colors of the sign-in scene. The original BBI company mark remains available in `logo/bbi-logo.png` and at `/bbi-logo.ico`.
 
-- `logo/bbi-logo.png`: PNG copy of the original `frontend/public/bbi-logo.ico` mark.
-- `social/bbi-social-preview.png`: shared 1200x630 Open Graph and Twitter large-card preview.
-- `icons/apple-touch-icon.png`: 180x180 iOS Home Screen icon.
-- `icons/icon-192.png` and `icons/icon-512.png`: web app manifest icons.
-- `icons/favicon.ico`, `icons/favicon-16.png`, and `icons/favicon-32.png`: browser favicons.
-- `site.webmanifest`: installable web app metadata.
+## App icons
 
-The two abstract backgrounds were generated with the built-in image generation workflow using the original BBI logo as the palette reference. The original logo and all text were composited locally so the mark and Vietnamese copy remain exact.
+- `icons/icon-192.png` is used by the sign-in header, sidebar and app manifest. It and `icons/icon-512.png` have transparent corners.
+- `icons/icon-maskable-512.png` has an opaque background and extra space for launcher masks. The iOS icon, `icons/apple-touch-icon.png`, is an opaque 180 × 180 square.
+- Browser icons include `icons/favicon.ico`, the 16 and 32 px PNGs and the 64 px fallback at `/favicon.png`.
 
-Generation prompt set:
+## Link preview
 
-- Social preview: premium abstract SaaS share-card background using the logo's coral-pink, warm-orange, and near-black palette; translucent rounded panels and connected data lights; quiet center-left copy area; no text or redrawn logo.
-- App icons: minimal square app-icon background using the same palette; near-black quiet center, warm glowing perimeter, safe central logo area; no text or redrawn logo.
+`social/bbi-social-preview.png` is shared by Open Graph and Twitter Card. The generated illustration uses the sign-in scene as its reference. The logo, app name and Vietnamese sign-in line were placed separately using the app's Google Sans font for the text. Keep them inside the center 630 × 630 area of the 1200 × 630 image so they remain visible in a square crop.
 
-Public references use a `?v=` cache key. Increment the key wherever the replaced asset is referenced. The sidebar uses `icons/icon-192.png`, and the share card uses the same app icon.
+When replacing an asset, bump its `?v=` cache key in every reference. Check `frontend/index.html`, both Vue layouts and `site.webmanifest`. The server fills in `__BBI_APP_ORIGIN__` so link previews receive an absolute image URL.
