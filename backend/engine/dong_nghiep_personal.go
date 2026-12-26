@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"strings"
 	"unicode/utf16"
@@ -11,6 +12,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/notifications"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/tenantpath"
 )
 
@@ -23,6 +25,15 @@ type dongNghiepPersonalSender struct {
 }
 
 func (s dongNghiepPersonalSender) send(ctx context.Context, input channels.PersonalZaloInternalWorkMessage) (string, error) {
+	if input.MentionID != "" {
+		// Our other bots may sit in the staff group. The gateway still refuses
+		// anyone who is neither an expected member nor a bot connected now.
+		bots, err := personalzaloalerts.GroupBotChannels(ctx, s.channel)
+		if err != nil {
+			return "", fmt.Errorf("%w: read bot accounts: %v", channels.ErrInternalWorkUnavailable, err)
+		}
+		input.BotChannels = bots
+	}
 	return sendDongNghiepPersonal(ctx, s.cfg, s.channel, input)
 }
 

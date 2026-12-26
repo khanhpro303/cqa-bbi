@@ -15,7 +15,8 @@ import (
 
 func TestPersonalZaloCRMMemberCountsMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.CRMGroup{}, &models.PersonalZaloIdentityLink{}); err != nil {
+	if err := database.AutoMigrate(&models.CRMGroup{}, &models.PersonalZaloIdentityLink{},
+		&models.Conversation{}, &models.ChatSession{}); err != nil {
 		t.Fatal(err)
 	}
 	const tenant = "crm-members-tenant"

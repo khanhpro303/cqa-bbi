@@ -199,7 +199,7 @@ function staffMemberIds(body: { staffMemberIds?: unknown; accountExternalId?: un
   return [...body.staffMemberIds].sort();
 }
 
-function botChannels(raw: unknown): Map<string, string> | undefined {
+export function botChannels(raw: unknown): Map<string, string> | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
   const bindings = new Map<string, string>();
   for (const [channel, uid] of Object.entries(raw)) {

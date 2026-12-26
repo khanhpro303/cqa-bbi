@@ -3,6 +3,7 @@ import { logger } from '../logger.js';
 import { isChatbotEligibleMessage } from '../chatbot/cqa-chatbot-client.js';
 import type { GatewayStore } from '../store/file-store.js';
 import type { IncomingGatewayMessage, ThreadType } from '../types.js';
+import { zaloGlobalId } from './global-id.js';
 import {
   customerDebtDeliveryFilenameFromContent,
   detectContentType,
@@ -121,7 +122,7 @@ export function messageMentions(text: string, mentions: unknown): { user_id: str
     .filter(({ tag }) => tag.length > 1 && tag.startsWith('@'));
 }
 
-async function resolveZaloName(api: any, uid: string): Promise<{ zaloName: string; avatar: string }> {
+async function resolveSender(api: any, uid: string): Promise<{ zaloName: string; globalId: string }> {
   try {
     const result = await api.getUserInfo(uid);
     const profiles = result?.changed_profiles || {};
@@ -133,21 +134,22 @@ async function resolveZaloName(api: any, uid: string): Promise<{ zaloName: strin
         profile?.displayName ||
         profile?.display_name ||
         '',
-      avatar: profile?.avatar || '',
+      globalId: zaloGlobalId(profile),
     };
   } catch (error) {
     logger.warn(`[zalo] getUserInfo failed for ${uid}`, error);
-    return { zaloName: '', avatar: '' };
+    return { zaloName: '', globalId: '' };
   }
 }
 
-async function resolveGroupName(api: any, groupId: string): Promise<string> {
+async function resolveGroup(api: any, groupId: string): Promise<{ name: string; globalId: string }> {
   try {
     const result = await api.getGroupInfo(groupId);
-    return result?.gridInfoMap?.[groupId]?.name || '';
+    const group = result?.gridInfoMap?.[groupId];
+    return { name: group?.name || '', globalId: zaloGlobalId(group) };
   } catch (error) {
     logger.warn(`[zalo] getGroupInfo failed for ${groupId}`, error);
-    return '';
+    return { name: '', globalId: '' };
   }
 }
 
@@ -156,6 +158,8 @@ export interface ListenerContext {
   ownId: string;
   api: any;
   store: GatewayStore;
+  // Global IDs of people, by the ID this account sees them under.
+  globalIds?: Map<string, string>;
   onDisconnected: (accountId: string, code: number, reason: string) => Promise<void>;
   onConnected?: () => void;
   isCurrent?: () => boolean;
@@ -178,6 +182,7 @@ async function persistMessage(
   accountId: string,
   ownId: string,
   api: any,
+  globalIds: Map<string, string>,
   message: any,
   queueChatbotTurn = false,
   isCurrent = () => true,
@@ -187,17 +192,21 @@ async function persistMessage(
   const threadType: ThreadType = isGroup ? 'group' : 'user';
   const senderUid = String(message.data?.uidFrom || '');
   let senderName = message.data?.dName || '';
+  let senderGlobalId = '';
 
   if (!message.isSelf && senderUid && api.getUserInfo) {
-    const userInfo = await resolveZaloName(api, senderUid);
-    if (userInfo.zaloName) {
-      senderName = userInfo.zaloName;
+    const sender = await resolveSender(api, senderUid);
+    if (sender.zaloName) {
+      senderName = sender.zaloName;
     }
+    if (sender.globalId) globalIds.set(senderUid, sender.globalId);
+    // Zalo can leave the global ID out, or not answer at all.
+    senderGlobalId = globalIds.get(senderUid) ?? '';
   }
 
-  let groupName: string | undefined;
+  let group: { name: string; globalId: string } | undefined;
   if (isGroup && message.threadId) {
-    groupName = await resolveGroupName(api, message.threadId);
+    group = await resolveGroup(api, message.threadId);
   }
 
   const rawContent = message.data?.content;
@@ -247,7 +256,9 @@ async function persistMessage(
     isSelf: Boolean(message.isSelf),
     threadId: String(message.threadId || ''),
     threadType,
-    groupName,
+    groupName: group?.name,
+    senderGlobalId: senderGlobalId || undefined,
+    groupGlobalId: group?.globalId || undefined,
     mentions: queueChatbotTurn && isGroup && Array.isArray(message.data?.mentions) ? message.data.mentions : undefined,
     attachments,
     rawData: {
@@ -286,6 +297,7 @@ export function attachZaloListener(ctx: ListenerContext): void {
   } = ctx;
   const listener = api.listener;
   const isCurrent = ctx.isCurrent ?? (() => true);
+  const globalIds = ctx.globalIds ?? new Map<string, string>();
 
   listener.on('connected', () => {
     if (!isCurrent()) return;
@@ -316,7 +328,7 @@ export function attachZaloListener(ctx: ListenerContext): void {
           description: sePayReport ? sePayReportImageCaption : typeof content?.description === 'string' ? content.description : undefined,
         });
       }
-      const persisted = await persistMessage(store, accountId, ownId, api, message, Boolean(onLiveMessage), isCurrent);
+      const persisted = await persistMessage(store, accountId, ownId, api, globalIds, message, Boolean(onLiveMessage), isCurrent);
       if (persisted.inserted && !persisted.message.isSelf && onLiveMessage) {
         return onLiveMessage(persisted.message).catch((error) => {
           logger.error(`[zalo:${accountId}] live chatbot dispatch failed`, error);
@@ -358,7 +370,7 @@ export function attachZaloListener(ctx: ListenerContext): void {
     try {
       for (const message of messages) {
         if (!isCurrent()) return;
-        await persistMessage(store, accountId, ownId, api, message, false, isCurrent, true);
+        await persistMessage(store, accountId, ownId, api, globalIds, message, false, isCurrent, true);
       }
       logger.info(`[zalo:${accountId}] bootstrapped ${messages.length} old messages`);
     } catch (error) {
@@ -371,7 +383,7 @@ export function attachZaloListener(ctx: ListenerContext): void {
     if (!isCurrent() || !/^\d+$/.test(target) || target === '0' || !event.threadId) return;
     try {
       await store.markMessageDeleted(accountId, target);
-      await persistMessage(store, accountId, ownId, api, {
+      await persistMessage(store, accountId, ownId, api, globalIds, {
         ...event,
         type: event.isGroup ? 1 : 0,
         data: { ...event.data, msgId: `recall:${event.threadId}:${target}`, msgType: 'recall' },

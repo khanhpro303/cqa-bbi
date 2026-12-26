@@ -242,19 +242,3 @@ func TestGroupCodeAISuggestFailure(t *testing.T) {
 		t.Fatalf("rejected code left a positive explanation: %+v", got["a"])
 	}
 }
-
-func TestParsePersonalZaloLinkKey(t *testing.T) {
-	for key, want := range map[string][4]any{
-		"c:chat-1":      {"chat-1", "", "", true},
-		"r:ch-1:123456": {"", "ch-1", "123456", true},
-		"r:ch-1:12ab":   {"", "", "", false},
-		"r:ch-1":        {"", "", "", false},
-		"x:1":           {"", "", "", false},
-		"c:":            {"", "", "", false},
-	} {
-		a, b, c, ok := parsePersonalZaloLinkKey(key)
-		if got := [4]any{a, b, c, ok}; got != want {
-			t.Errorf("%q = %v, want %v", key, got, want)
-		}
-	}
-}

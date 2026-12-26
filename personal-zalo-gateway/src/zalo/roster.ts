@@ -3,11 +3,14 @@ import { chatbotEndpoint } from '../chatbot/cqa-chatbot-client.js';
 import type { PersonalZaloChatbotConfig } from '../config.js';
 import { signInternalRequestBody } from '../sync/cqa-client.js';
 import type { GatewayAccountRecord, ThreadType } from '../types.js';
+import { zaloGlobalId } from './global-id.js';
 
 interface RosterEntry {
   thread_type: ThreadType;
   thread_id: string;
   display_name?: string;
+  // Of a group: the same in every account's roster, unlike thread_id.
+  global_id?: string;
 }
 
 export interface RosterSnapshot {
@@ -19,7 +22,7 @@ export interface RosterSnapshot {
 interface RosterAPI {
   getAllFriends(count: number, page: number): Promise<unknown>;
   getAllGroups(): Promise<{ gridVerMap?: unknown }>;
-  getGroupInfo(ids: string[]): Promise<{ gridInfoMap?: Record<string, { name?: string }> }>;
+  getGroupInfo(ids: string[]): Promise<{ gridInfoMap?: Record<string, { name?: string; globalId?: unknown }> }>;
 }
 
 type ProfileNames = Partial<Record<'displayName' | 'zaloName' | 'display_name' | 'zalo_name', string>>;
@@ -83,6 +86,8 @@ export async function captureRoster(
   api: RosterAPI,
   account: GatewayAccountRecord,
   groupNames: Map<string, string>,
+  // '' marks a group Zalo gave no global ID for when last asked.
+  groupGlobalIds: Map<string, string>,
 ): Promise<RosterSnapshot> {
   if (!zaloID.test(account.accountExternalId)) throw new Error('invalid_zalo_roster_account');
   const capturedAt = new Date().toISOString();
@@ -115,14 +120,25 @@ export async function captureRoster(
   for (const id of groupIDs) {
     const name = cachedRosterThreadName(account, 'group', id);
     if (name) groupNames.set(id, name);
+    const globalId = account.threads[`group:${id}`]?.globalId;
+    if (globalId) groupGlobalIds.set(id, globalId);
   }
-  const missingNames = groupIDs.filter((id) => !groupNames.has(id)).slice(0, 50);
-  if (missingNames.length > 0) {
-    // Names are optional. A group details outage should not hide memberships.
-    const info = await withTimeout(api.getGroupInfo(missingNames), 2_000).catch(() => undefined);
-    for (const id of missingNames) {
-      const name = normalizeRosterDisplayName(info?.gridInfoMap?.[id]?.name, id);
-      if (name) groupNames.set(id, name);
+  // Groups never asked about come first, then those asked longest ago, so a
+  // group Zalo keeps leaving out cannot hold up the rest.
+  const askedAt = new Map([...groupGlobalIds.keys()].map((id, index) => [id, index]));
+  const missing = groupIDs.filter((id) => !groupNames.has(id) || !groupGlobalIds.get(id))
+    .sort((a, b) => (askedAt.get(a) ?? -1) - (askedAt.get(b) ?? -1))
+    .slice(0, 50);
+  if (missing.length > 0) {
+    // Details are optional. A group details outage should not hide memberships.
+    const info = await withTimeout(api.getGroupInfo(missing), 2_000).catch(() => undefined);
+    for (const id of missing) {
+      const group = info?.gridInfoMap?.[id];
+      const name = normalizeRosterDisplayName(group?.name, id);
+      if (name && !groupNames.has(id)) groupNames.set(id, name);
+      const globalId = groupGlobalIds.get(id) || zaloGlobalId(group);
+      groupGlobalIds.delete(id);
+      groupGlobalIds.set(id, globalId);
     }
   }
 
@@ -131,7 +147,9 @@ export async function captureRoster(
     captured_at: capturedAt,
     entries: [
       ...uniqueFriends.values(),
-      ...groupIDs.map((id): RosterEntry => ({ thread_type: 'group', thread_id: id, display_name: groupNames.get(id) })),
+      ...groupIDs.map((id): RosterEntry => ({
+        thread_type: 'group', thread_id: id, display_name: groupNames.get(id), global_id: groupGlobalIds.get(id) || undefined,
+      })),
     ],
   };
 }

@@ -20,7 +20,7 @@ import (
 
 func TestCRMLinksPersonalZaloGroupOnceByZaloIDMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.Conversation{}, &models.PersonalZaloThreadApproval{}, &models.ActivityLog{}); err != nil {
+	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.Conversation{}, &models.PersonalZaloInternbotRoster{}, &models.PersonalZaloThreadApproval{}, &models.ActivityLog{}); err != nil {
 		t.Fatal(err)
 	}
 	const tenant, other = "group-crm", "group-crm-other"
@@ -54,7 +54,7 @@ func TestCRMLinksPersonalZaloGroupOnceByZaloIDMySQL(t *testing.T) {
 
 	router := gin.New()
 	router.Use(func(c *gin.Context) { c.Set("tenant_id", tenant) })
-	router.GET("/groups/personal", ListUnlinkedPersonalZaloCRMConversations)
+	router.GET("/groups/personal", ListUnlinkedPersonalZaloGroups)
 	router.POST("/groups", CreateCRMGroup)
 	request := func(method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -63,24 +63,36 @@ func TestCRMLinksPersonalZaloGroupOnceByZaloIDMySQL(t *testing.T) {
 		router.ServeHTTP(res, req)
 		return res
 	}
-	post := func(id string) *httptest.ResponseRecorder {
-		return request(http.MethodPost, "/groups", fmt.Sprintf(`{"name":"Nhóm cửa hàng","customer_codes":["S042","S043"],"personal_conversation_id":%q}`, id))
+	post := func(channelID, groupID string) *httptest.ResponseRecorder {
+		return request(http.MethodPost, "/groups", fmt.Sprintf(`{"name":"Nhóm cửa hàng","customer_codes":["S042","S043"],"channel_id":%q,"personal_zalo_group_id":%q}`, channelID, groupID))
 	}
 	res := request(http.MethodGet, "/groups/personal", "")
-	var available []personalZaloCRMConversation
-	if err := json.Unmarshal(res.Body.Bytes(), &available); res.Code != http.StatusOK || err != nil || len(available) != 2 || available[0].ID != "chat-a" || available[1].ID != "chat-b" {
-		t.Fatalf("wrong unlinked group options: %d %s (%v)", res.Code, res.Body, err)
+	var available []personalZaloGroup
+	if err := json.Unmarshal(res.Body.Bytes(), &available); res.Code != http.StatusOK || err != nil || len(available) != 1 ||
+		len(available[0].Bots) != 2 || available[0].Bots[0].ChannelID != "personal-a" || available[0].Bots[1].ChannelID != "personal-b" {
+		t.Fatalf("the shared group must be listed once, with both accounts: %d %s (%v)", res.Code, res.Body, err)
 	}
-	for id, want := range map[string]int{"chat-oa": http.StatusConflict, "chat-archive": http.StatusConflict, "chat-direct": http.StatusNotFound, "chat-other": http.StatusNotFound} {
-		if res := post(id); res.Code != want {
-			t.Fatalf("link %s returned %d, want %d: %s", id, res.Code, want, res.Body)
+	for _, test := range []struct {
+		channelID, groupID string
+		want               int
+	}{
+		{"personal-a", "9002", http.StatusConflict}, {"personal-b", "9003", http.StatusConflict},
+		{"personal-a", "9003", http.StatusNotFound}, {"personal-other", "9001", http.StatusNotFound},
+		{"group-oa", "9001", http.StatusNotFound}, {"", "9001", http.StatusBadRequest},
+	} {
+		if res := post(test.channelID, test.groupID); res.Code != test.want {
+			t.Fatalf("link %+v returned %d: %s", test, res.Code, res.Body)
 		}
+	}
+	// A page from before the bot picker must not end up creating an OA group.
+	if res := request(http.MethodPost, "/groups", `{"name":"Cũ","personal_conversation_id":"chat-a"}`); res.Code != http.StatusBadRequest {
+		t.Fatalf("outdated page: %d %s", res.Code, res.Body)
 	}
 
 	var wg sync.WaitGroup
 	results := make(chan int, 2)
-	for _, id := range []string{"chat-a", "chat-b"} {
-		wg.Go(func() { results <- post(id).Code })
+	for _, id := range []string{"personal-a", "personal-b"} {
+		wg.Go(func() { results <- post(id, "9001").Code })
 	}
 	wg.Wait()
 	statuses := map[int]int{<-results: 1}
@@ -146,7 +158,7 @@ func TestCRMDiscoversPersonalZaloGroupsWithoutMessagesMySQL(t *testing.T) {
 		c.Set("internal_request_id", "fixture")
 	})
 	router.POST("/roster", IngestPersonalZaloRoster)
-	router.GET("/groups/personal", middleware.RequireRole("owner", "admin"), ListUnlinkedPersonalZaloCRMConversations)
+	router.GET("/groups/personal", middleware.RequireRole("owner", "admin"), ListUnlinkedPersonalZaloGroups)
 	router.POST("/groups", middleware.RequireRole("owner", "admin"), CreateCRMGroup)
 	router.PUT("/groups/:id", middleware.RequireRole("owner", "admin"), UpdateCRMGroup)
 	request := func(method, path, role, body string, want int) *httptest.ResponseRecorder {
@@ -178,20 +190,20 @@ func TestCRMDiscoversPersonalZaloGroupsWithoutMessagesMySQL(t *testing.T) {
 		body := fmt.Sprintf(`{"name":"Nhóm mới","customer_codes":["S084"],"channel_id":%q,"personal_zalo_group_id":%q}`, channelID, groupID)
 		request(http.MethodPost, "/groups", "admin", body, want)
 	}
-	list := func(query string) []personalZaloCRMRosterGroup {
+	list := func(query string) []personalZaloGroup {
 		t.Helper()
-		res := request(http.MethodGet, "/groups/personal?roster=1"+query, "admin", "", http.StatusOK)
-		var groups []personalZaloCRMRosterGroup
+		res := request(http.MethodGet, "/groups/personal"+query, "admin", "", http.StatusOK)
+		var groups []personalZaloGroup
 		if err := json.Unmarshal(res.Body.Bytes(), &groups); err != nil {
 			t.Fatalf("invalid groups payload: %s (%v)", res.Body, err)
 		}
 		return groups
 	}
-	request(http.MethodGet, "/groups/personal?roster=1", "member", "", http.StatusForbidden)
+	request(http.MethodGet, "/groups/personal", "member", "", http.StatusForbidden)
 	request(http.MethodPost, "/roster", "", `{"request_id":"fixture","tenant_id":"roster-crm","channel_id":"personal-a","account_external_id":"101","check_only":true}`, http.StatusOK)
-	newGroup := personalZaloRosterEntry{"group", "9001", "Nhóm mới chưa nhắn"}
-	oaGroup := personalZaloRosterEntry{"group", "9002", "S084"}
-	push(channels[0], start, newGroup, oaGroup, personalZaloRosterEntry{"user", "9008", "Bạn bè"})
+	newGroup := personalZaloRosterEntry{ThreadType: "group", ThreadID: "9001", DisplayName: "Nhóm mới chưa nhắn"}
+	oaGroup := personalZaloRosterEntry{ThreadType: "group", ThreadID: "9002", DisplayName: "S084"}
+	push(channels[0], start, newGroup, oaGroup, personalZaloRosterEntry{ThreadType: "user", ThreadID: "9008", DisplayName: "Bạn bè"})
 	select {
 	case evt := <-events:
 		if evt != realtime.EventCRMPersonalZaloGroupsUpdated {
@@ -200,13 +212,13 @@ func TestCRMDiscoversPersonalZaloGroupsWithoutMessagesMySQL(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("missing CRM roster SSE event")
 	}
-	push(channels[1], start, personalZaloRosterEntry{"group", "9001", ""}, personalZaloRosterEntry{"group", "9003", "Nhóm sẽ rời"})
-	push(channels[2], start, personalZaloRosterEntry{"group", "9004", "Nhóm tenant khác"})
-	push(channels[3], start, personalZaloRosterEntry{"group", "9005", "Nhóm chỉ 1:1"})
+	push(channels[1], start, personalZaloRosterEntry{ThreadType: "group", ThreadID: "9001", DisplayName: ""}, personalZaloRosterEntry{ThreadType: "group", ThreadID: "9003", DisplayName: "Nhóm sẽ rời"})
+	push(channels[2], start, personalZaloRosterEntry{ThreadType: "group", ThreadID: "9004", DisplayName: "Nhóm tenant khác"})
+	push(channels[3], start, personalZaloRosterEntry{ThreadType: "group", ThreadID: "9005", DisplayName: "Nhóm chỉ 1:1"})
 	if groups := list(""); len(groups) != 2 {
 		t.Fatalf("expected two unique unlinked groups: %+v", groups)
 	}
-	if groups := list("&search=9001"); len(groups) != 1 || groups[0] != (personalZaloCRMRosterGroup{"9001", newGroup.DisplayName, "personal-a", "Zalo A"}) {
+	if groups := list("?search=9001"); len(groups) != 1 || groups[0].Name != newGroup.DisplayName || len(groups[0].Bots) != 2 || groups[0].Bots[0].ChannelID != "personal-a" {
 		t.Fatalf("unexpected group search result: %+v", groups)
 	}
 	link("personal-a", "9002", http.StatusConflict)
@@ -215,8 +227,8 @@ func TestCRMDiscoversPersonalZaloGroupsWithoutMessagesMySQL(t *testing.T) {
 	link("personal-other", "9004", http.StatusNotFound)
 	link("personal-direct", "9005", http.StatusNotFound)
 	link("personal-a", "9999", http.StatusNotFound)
-	push(channels[1], start.Add(time.Millisecond), personalZaloRosterEntry{"group", "9001", ""})
-	push(channels[1], start, personalZaloRosterEntry{"group", "9003", "Stale roster"})
+	push(channels[1], start.Add(time.Millisecond), personalZaloRosterEntry{ThreadType: "group", ThreadID: "9001", DisplayName: ""})
+	push(channels[1], start, personalZaloRosterEntry{ThreadType: "group", ThreadID: "9003", DisplayName: "Stale roster"})
 	link("personal-b", "9003", http.StatusNotFound)
 	link("personal-a", "9001", http.StatusCreated)
 	link("personal-b", "9001", http.StatusConflict)
@@ -241,8 +253,8 @@ func TestCRMDiscoversPersonalZaloGroupsWithoutMessagesMySQL(t *testing.T) {
 	if blocked, err := personalZaloGroupBlocked(t.Context(), tenant, "9001"); err != nil || !blocked {
 		t.Fatalf("personal bot should defer to OA after ownership is recorded: blocked=%t, %v", blocked, err)
 	}
-	internalGroup := personalZaloRosterEntry{"group", "9006", "Nhóm nội bộ"}
-	unclassifiedGroup := personalZaloRosterEntry{"group", "9007", "Nhóm chưa phân loại"}
+	internalGroup := personalZaloRosterEntry{ThreadType: "group", ThreadID: "9006", DisplayName: "Nhóm nội bộ"}
+	unclassifiedGroup := personalZaloRosterEntry{ThreadType: "group", ThreadID: "9007", DisplayName: "Nhóm chưa phân loại"}
 	push(channels[0], start.Add(2*time.Millisecond), internalGroup, unclassifiedGroup)
 	request(http.MethodPost, "/groups", "admin",
 		`{"name":"Nhóm nội bộ","bot_internal":true,"channel_id":"personal-a","personal_zalo_group_id":"9006"}`, http.StatusCreated)

@@ -2,6 +2,13 @@ package models
 
 import "time"
 
+// PersonalZaloSiblingIdentity is the Kind of a link that says a sender this
+// account sees is another account of the same workspace: TargetID is that
+// account's channel. Zalo gives every account its own number for the same
+// person, so the gateway tells the two apart by Zalo's global ID and names the
+// channel. Nobody confirms such a link, and it grants nothing.
+const PersonalZaloSiblingIdentity = "bot"
+
 // PersonalZaloIdentityLink binds one personal-Zalo peer to a CRM identity.
 // Invites store only a digest. A successful match consumes it and sets SenderID.
 type PersonalZaloIdentityLink struct {

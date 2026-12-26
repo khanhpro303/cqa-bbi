@@ -86,9 +86,9 @@ func TestPersonalZaloChatbotReenableReviewsNewContacts(t *testing.T) {
 			models.PersonalZaloThreadApproval{ThreadType: kind, ThreadID: "300", Status: personalZaloRejected, Present: true},
 			models.PersonalZaloThreadApproval{ThreadType: kind, ThreadID: "400", Status: personalZaloPending, Present: true},
 		)
-		entries = append(entries, personalZaloRosterEntry{kind, "100", ""}, personalZaloRosterEntry{kind, "200", ""},
-			personalZaloRosterEntry{kind, "300", ""}, personalZaloRosterEntry{kind, "400", ""},
-			personalZaloRosterEntry{kind, "500", "Added while off"})
+		entries = append(entries, personalZaloRosterEntry{ThreadType: kind, ThreadID: "100", DisplayName: ""}, personalZaloRosterEntry{ThreadType: kind, ThreadID: "200", DisplayName: ""},
+			personalZaloRosterEntry{ThreadType: kind, ThreadID: "300", DisplayName: ""}, personalZaloRosterEntry{ThreadType: kind, ThreadID: "400", DisplayName: ""},
+			personalZaloRosterEntry{ThreadType: kind, ThreadID: "500", DisplayName: "Added while off"})
 	}
 	snapshot := personalZaloRosterSnapshot{AccountExternalID: "111", CapturedAt: now, Entries: entries}
 	changes := personalZaloRosterChanges("channel", snapshot, personalZaloRosterBaseline, false, nil, existing)
@@ -105,7 +105,7 @@ func TestPersonalZaloChatbotReenableReviewsNewContacts(t *testing.T) {
 
 func TestPersonalZaloAccessRequiresFirstActivation(t *testing.T) {
 	snapshot := personalZaloRosterSnapshot{AccountExternalID: "111", CapturedAt: time.Now(), Entries: []personalZaloRosterEntry{
-		{"group", "500", "Existing group"}, {"user", "500", "Existing friend"},
+		{ThreadType: "group", ThreadID: "500", DisplayName: "Existing group"}, {ThreadType: "user", ThreadID: "500", DisplayName: "Existing friend"},
 	}}
 	for _, tc := range []struct {
 		update personalZaloRosterUpdate
@@ -127,7 +127,7 @@ func TestPersonalZaloAccessRequiresFirstActivation(t *testing.T) {
 
 func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.PersonalZaloRosterState{}, &models.PersonalZaloThreadApproval{}, &models.PersonalZaloInternbotRoster{}, &models.AppSetting{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}); err != nil {
+	if err := database.AutoMigrate(&models.PersonalZaloRosterState{}, &models.PersonalZaloThreadApproval{}, &models.PersonalZaloInternbotRoster{}, &models.AppSetting{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}, &models.Conversation{}, &models.ChatSession{}); err != nil {
 		t.Fatal(err)
 	}
 	const tenant, channelID, account = "zalo-approvals-tenant", "zalo-approvals-channel", "111"
@@ -146,10 +146,10 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now().UTC().Truncate(time.Millisecond).Add(-2 * time.Second)
-	oldFriend := personalZaloRosterEntry{"user", "222", "Existing friend"}
-	newFriend := personalZaloRosterEntry{"user", "333", "New friend"}
-	newGroup := personalZaloRosterEntry{"group", "333", "New group"}
-	offFriend := personalZaloRosterEntry{"user", "444", "Added while off"}
+	oldFriend := personalZaloRosterEntry{ThreadType: "user", ThreadID: "222", DisplayName: "Existing friend"}
+	newFriend := personalZaloRosterEntry{ThreadType: "user", ThreadID: "333", DisplayName: "New friend"}
+	newGroup := personalZaloRosterEntry{ThreadType: "group", ThreadID: "333", DisplayName: "New group"}
+	offFriend := personalZaloRosterEntry{ThreadType: "user", ThreadID: "444", DisplayName: "Added while off"}
 	var liveRoster atomic.Pointer[personalZaloRosterSnapshot]
 	setRoster := func(at time.Time, entries ...personalZaloRosterEntry) {
 		liveRoster.Store(&personalZaloRosterSnapshot{AccountExternalID: account, CapturedAt: at, Entries: entries})
@@ -354,7 +354,7 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 
 	toggle(false, "owner", http.StatusOK)
 	probe(http.StatusOK)
-	offGroup := personalZaloRosterEntry{"group", "991", "Joined while off"}
+	offGroup := personalZaloRosterEntry{ThreadType: "group", ThreadID: "991", DisplayName: "Joined while off"}
 	setRoster(start.Add(4*time.Millisecond), oldFriend, newFriend, newGroup, offFriend, offGroup)
 	push(*liveRoster.Load())
 	list(personalZaloApproved, 1)
@@ -407,9 +407,9 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 		send(http.MethodPut, path, tenant, "admin", gin.H{"metadata": metadata}, http.StatusOK)
 	}
 	existing := []personalZaloRosterEntry{oldFriend, newFriend, newGroup, offFriend}
-	chatbotFriend := personalZaloRosterEntry{"user", "555", "Added in Chatbot"}
-	internbotFriendA := personalZaloRosterEntry{"user", "666", "First added in Internbot"}
-	internbotFriendB := personalZaloRosterEntry{"user", "777", "Second added in Internbot"}
+	chatbotFriend := personalZaloRosterEntry{ThreadType: "user", ThreadID: "555", DisplayName: "Added in Chatbot"}
+	internbotFriendA := personalZaloRosterEntry{ThreadType: "user", ThreadID: "666", DisplayName: "First added in Internbot"}
+	internbotFriendB := personalZaloRosterEntry{ThreadType: "user", ThreadID: "777", DisplayName: "Second added in Internbot"}
 	setRoster(start.Add(5*time.Millisecond), append(existing, chatbotFriend)...)
 	push(*liveRoster.Load())
 	expectEvent()
@@ -419,7 +419,7 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	updateMetadata(`{"chatbot_mode":"internbot"}`)
 	expectEvent()
 	expectPendingNotice(0)
-	historicalGroup := personalZaloRosterEntry{"group", "808", "Joined before enabling Internbot"}
+	historicalGroup := personalZaloRosterEntry{ThreadType: "group", ThreadID: "808", DisplayName: "Joined before enabling Internbot"}
 	existing = append(existing, historicalGroup)
 	setRoster(start.Add(6*time.Millisecond), append(existing, chatbotFriend)...)
 	updateMetadata(`{"supervisor_group_id":"333","internbot_enabled":true}`)
@@ -555,12 +555,12 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	list(personalZaloApproved, 4)
 	list(personalZaloRejected, 1)
 
-	joinedGroup := personalZaloRosterEntry{"group", "888", "Group joined in Internbot"}
+	joinedGroup := personalZaloRosterEntry{ThreadType: "group", ThreadID: "888", DisplayName: "Group joined in Internbot"}
 	groupJoined(account, joinedGroup, observedAt.Add(3*time.Millisecond), http.StatusUnauthorized, importSecret, "invalid")
 	groupJoined("999", joinedGroup, observedAt.Add(3*time.Millisecond), http.StatusNoContent)
 	groupJoined(account, historicalGroup, observedAt.Add(3*time.Millisecond), http.StatusNoContent)
 	expectPendingNotice(2)
-	groupObservation := personalZaloRosterEntry{"group", joinedGroup.ThreadID, ""}
+	groupObservation := personalZaloRosterEntry{ThreadType: "group", ThreadID: joinedGroup.ThreadID, DisplayName: ""}
 	if got := groupJoined(account, groupObservation, observedAt.Add(3*time.Millisecond), http.StatusNoContent); got != "1" {
 		t.Fatalf("unnamed new group lookup header = %q, want 1", got)
 	}
@@ -585,8 +585,8 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	expectPendingNotice(3)
 
 	// The periodic roster still discovers friends and groups whose socket events were missed.
-	fallbackFriend := personalZaloRosterEntry{"user", "999", "Recovered by periodic scan"}
-	fallbackGroup := personalZaloRosterEntry{"group", "889", "Group recovered by periodic scan"}
+	fallbackFriend := personalZaloRosterEntry{ThreadType: "user", ThreadID: "999", DisplayName: "Recovered by periodic scan"}
+	fallbackGroup := personalZaloRosterEntry{ThreadType: "group", ThreadID: "889", DisplayName: "Group recovered by periodic scan"}
 	withFallback := append(existing, chatbotFriend, internbotFriendA, internbotFriendB, fallbackFriend, joinedGroup, fallbackGroup)
 	setRoster(observedAt.Add(5*time.Millisecond), withFallback...)
 	// On upgrade, a group-picker refresh can see a missed JOIN before the periodic push.

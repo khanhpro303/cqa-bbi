@@ -59,7 +59,7 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 		&models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}, &models.Conversation{}, &models.CustomerCase{},
 		&models.CustomerCaseEvent{}, &models.CaseMessageLink{}, &models.CustomerCaseAlert{}, &models.ERPAuditLog{}, &models.NotificationLog{}, &models.CRMGroupCustomerCode{},
 		&models.CRMGroupCustomer{}, &models.CRMGroupEmployee{}, &models.CRMGroupOwner{}, &models.CachedCustomer{}, &models.InternalWorkMessageLink{}, &models.AIUsageLog{},
-		&models.CloudifyOrderConfirmation{}, &models.ERPEndpoint{}); err != nil {
+		&models.CloudifyOrderConfirmation{}, &models.ERPEndpoint{}, &models.ChatSession{}); err != nil {
 		t.Fatal(err)
 	}
 	previousRedis := db.RedisClient

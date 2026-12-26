@@ -149,8 +149,9 @@ func planPersonalZaloInternbotUpdate(current personalZaloInternbotConfig, patch 
 }
 
 type personalZaloInternbotGroup struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	GlobalID string `json:"global_id,omitempty"`
 }
 
 type personalZaloInternbotGroupSnapshot struct {
@@ -160,11 +161,19 @@ type personalZaloInternbotGroupSnapshot struct {
 }
 
 func (snapshot personalZaloInternbotGroupSnapshot) contains(groupID string) bool {
+	_, found := snapshot.find(groupID)
+	return found
+}
+
+func (snapshot personalZaloInternbotGroupSnapshot) find(groupID string) (personalZaloInternbotGroup, bool) {
 	if groupID == "" || groupID == snapshot.AccountExternalID {
-		return false
+		return personalZaloInternbotGroup{}, false
 	}
 	index := sort.Search(len(snapshot.Groups), func(i int) bool { return snapshot.Groups[i].ID >= groupID })
-	return index < len(snapshot.Groups) && snapshot.Groups[index].ID == groupID
+	if index == len(snapshot.Groups) || snapshot.Groups[index].ID != groupID {
+		return personalZaloInternbotGroup{}, false
+	}
+	return snapshot.Groups[index], true
 }
 
 func (snapshot personalZaloInternbotGroupSnapshot) fresh(now time.Time) bool {
@@ -178,7 +187,7 @@ func internbotGroupsFromRoster(roster personalZaloRosterSnapshot) personalZaloIn
 	}
 	for _, entry := range roster.Entries {
 		if entry.ThreadType == personalZaloThreadGroup && entry.ThreadID != roster.AccountExternalID {
-			result.Groups = append(result.Groups, personalZaloInternbotGroup{ID: entry.ThreadID, Name: entry.DisplayName})
+			result.Groups = append(result.Groups, personalZaloInternbotGroup{ID: entry.ThreadID, Name: entry.DisplayName, GlobalID: entry.GlobalID})
 		}
 	}
 	sort.Slice(result.Groups, func(i, j int) bool { return result.Groups[i].ID < result.Groups[j].ID })
@@ -207,6 +216,16 @@ func loadPersonalZaloInternbotRoster(query *gorm.DB, channel models.Channel) (pe
 func savePersonalZaloInternbotRoster(tx *gorm.DB, channel models.Channel, snapshot personalZaloInternbotGroupSnapshot) (personalZaloInternbotGroupSnapshot, personalZaloInternbotGroupSnapshot, error) {
 	previous, err := loadPersonalZaloInternbotRoster(tx, channel)
 	if err != nil || !snapshot.CapturedAt.After(previous.CapturedAt) {
+		return previous, previous, err
+	}
+	// The gateway reads shared IDs a batch at a time; one never changes.
+	for i := range snapshot.Groups {
+		if group := &snapshot.Groups[i]; group.GlobalID == "" {
+			known, _ := previous.find(group.ID)
+			group.GlobalID = known.GlobalID
+		}
+	}
+	if err := fillCRMGroupGlobalIDs(tx, channel, snapshot); err != nil {
 		return previous, previous, err
 	}
 	groups, err := json.Marshal(snapshot.Groups)

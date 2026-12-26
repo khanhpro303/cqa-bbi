@@ -99,19 +99,24 @@ func refuseIfAlertTarget(c *gin.Context, tenantID, groupID string) bool {
 // stopGroupWork ends the bot's live work in a group: it cancels open carts,
 // declines order actions still waiting for confirmation, and wipes the Redis
 // session cache. History rows stay. Errors are logged, never fatal: the group
-// is already out of every bot lookup by the time this runs.
-func stopGroupWork(ctx context.Context, tenantID, zaloGroupID string) {
+// is already out of every bot lookup by the time this runs. With a channelID
+// only orders taken through that channel stop. reason is kept on the declined
+// actions.
+func stopGroupWork(ctx context.Context, tenantID, channelID, zaloGroupID, reason string) {
 	if strings.TrimSpace(zaloGroupID) == "" {
 		return
 	}
-	if err := db.DB.Model(&models.OrderCart{}).
-		Where("tenant_id = ? AND zalo_group_id = ? AND status = ?", tenantID, zaloGroupID, "open").
+	orders := db.DB.Where("tenant_id = ? AND zalo_group_id = ?", tenantID, zaloGroupID)
+	if channelID != "" {
+		orders = orders.Where("channel_id = ?", channelID)
+	}
+	orders = orders.Session(&gorm.Session{})
+	if err := orders.Model(&models.OrderCart{}).Where("status = ?", "open").
 		Updates(map[string]any{"status": "cancelled", "open_key": nil, "updated_at": time.Now()}).Error; err != nil {
 		log.Printf("[crm] cancel open carts for group %s: %v", zaloGroupID, err)
 	}
-	if err := db.DB.Model(&models.OrderAction{}).
-		Where("tenant_id = ? AND zalo_group_id = ? AND status = ?", tenantID, zaloGroupID, "pending").
-		Updates(map[string]any{"status": "declined", "error": "group_archived", "updated_at": time.Now()}).Error; err != nil {
+	if err := orders.Model(&models.OrderAction{}).Where("status = ?", "pending").
+		Updates(map[string]any{"status": "declined", "error": reason, "updated_at": time.Now()}).Error; err != nil {
 		log.Printf("[crm] decline pending order actions for group %s: %v", zaloGroupID, err)
 	}
 	if _, err := engine.ClearGroupSessionState(ctx, zaloGroupID); err != nil {
@@ -119,7 +124,12 @@ func stopGroupWork(ctx context.Context, tenantID, zaloGroupID string) {
 	}
 }
 
+var errKeptCRMGroupArchived = errors.New("the CRM group to keep is archived")
+
 // ArchiveCRMGroup moves a group to the archive (soft delete). Reversible.
+// ?keep=<id> names the CRM group that stays in charge of the same Zalo group:
+// if a colleague has archived that one, nothing is archived, or no bot would
+// be left.
 func ArchiveCRMGroup(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	groupID := c.Param("id")
@@ -132,11 +142,31 @@ func ArchiveCRMGroup(c *gin.Context) {
 	if refuseIfAlertTarget(c, tenantID, groupID) {
 		return
 	}
-	if err := db.DB.Where("id = ? AND tenant_id = ?", groupID, tenantID).Delete(&models.CRMGroup{}).Error; err != nil {
+	err := db.DB.Transaction(func(tx *gorm.DB) error {
+		if keep := c.Query("keep"); keep != "" {
+			if err := lockCRMGroupIdentity(tx, tenantID); err != nil {
+				return err
+			}
+			var kept int64
+			if err := tx.Model(&models.CRMGroup{}).Where("id = ? AND tenant_id = ? AND id <> ?", keep, tenantID, groupID).Count(&kept).Error; err != nil {
+				return err
+			}
+			if kept == 0 {
+				return errKeptCRMGroupArchived
+			}
+		}
+		return tx.Where("id = ? AND tenant_id = ?", groupID, tenantID).Delete(&models.CRMGroup{}).Error
+	})
+	if errors.Is(err, errKeptCRMGroupArchived) {
+		c.JSON(http.StatusConflict, gin.H{"error": "kept_group_archived",
+			"details": "Nhóm CRM bạn muốn giữ vừa được lưu trữ, nên nhóm CRM này không bị lưu trữ theo. Hãy tải lại trang."})
+		return
+	}
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_archive_group"})
 		return
 	}
-	stopGroupWork(c.Request.Context(), tenantID, group.ZaloGroupID)
+	stopGroupWork(c.Request.Context(), tenantID, "", group.ZaloGroupID, "group_archived")
 
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "crm_group.archive", "crm_group", groupID,
 		fmt.Sprintf("Lưu trữ nhóm '%s' (zalo_group_id=%s, khách=%s)", group.Name, group.ZaloGroupID, group.CustomerCode), "", c.ClientIP())
@@ -157,7 +187,7 @@ func RestoreCRMGroup(c *gin.Context) {
 	// group by its Zalo ID.
 	if zid := strings.TrimSpace(group.ZaloGroupID); zid != "" {
 		var other models.CRMGroup
-		if err := db.DB.Where("tenant_id = ? AND zalo_group_id = ? AND id <> ?", tenantID, zid, groupID).First(&other).Error; err == nil {
+		if err := crmGroupOfPersonalZaloGroup(db.DB, tenantID, zid, group.ZaloGlobalID).Where("id <> ?", groupID).First(&other).Error; err == nil {
 			c.JSON(http.StatusConflict, gin.H{
 				"error":   "zalo_group_in_use",
 				"details": fmt.Sprintf("Nhóm Zalo này đang thuộc nhóm CRM '%s'.", other.Name),
@@ -212,7 +242,7 @@ func DeleteCRMGroup(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_delete_group"})
 		return
 	}
-	stopGroupWork(c.Request.Context(), tenantID, group.ZaloGroupID)
+	stopGroupWork(c.Request.Context(), tenantID, "", group.ZaloGroupID, "group_archived")
 
 	detail := fmt.Sprintf("Xoá vĩnh viễn nhóm '%s' (zalo_group_id=%s, khách=%s)", group.Name, group.ZaloGroupID, group.CustomerCode)
 	if dissolve {

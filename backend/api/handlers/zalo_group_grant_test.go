@@ -27,7 +27,7 @@ import (
 // follows the live group: approval and classification are rechecked.
 func TestZaloGroupComplaintFromUnlinkedMemberMySQL(t *testing.T) {
 	tx := facebookOAuthTestDatabase(t)
-	if err := tx.AutoMigrate(&models.AppSetting{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.CRMGroupEmployee{}, &models.CRMGroupCustomer{}, &models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}, &models.ERPAuditLog{}, &models.AIAgent{}); err != nil {
+	if err := tx.AutoMigrate(&models.AppSetting{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.CRMGroupEmployee{}, &models.CRMGroupCustomer{}, &models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}, &models.ERPAuditLog{}, &models.AIAgent{}, &models.Conversation{}, &models.ChatSession{}); err != nil {
 		t.Fatal(err)
 	}
 	tenant := pkg.NewUUID()
@@ -178,7 +178,7 @@ func TestLiveZaloGroupGrantRechecksERPResourceAndCatalogScopeMySQL(t *testing.T)
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.AppSetting{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{},
 		&models.CRMGroupCustomer{}, &models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.ZaloCustomerCode{},
-		&models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}, &models.ERPEndpoint{}); err != nil {
+		&models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}, &models.ERPEndpoint{}, &models.Conversation{}, &models.ChatSession{}); err != nil {
 		t.Fatal(err)
 	}
 	for index, kind := range []string{"zalo_oa", "personal_zalo_import"} {

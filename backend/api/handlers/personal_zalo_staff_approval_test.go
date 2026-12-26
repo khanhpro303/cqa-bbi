@@ -17,7 +17,7 @@ import (
 func TestPersonalZaloStaffApprovalMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.Conversation{}, &models.Message{}, &models.ZaloWhitelist{},
-		&models.PersonalZaloIdentityLink{}, &models.ActivityLog{}); err != nil {
+		&models.PersonalZaloIdentityLink{}, &models.ActivityLog{}, &models.ChatSession{}); err != nil {
 		t.Fatal(err)
 	}
 	const tenant, foreignTenant = "staff-approval-tenant", "other-tenant"

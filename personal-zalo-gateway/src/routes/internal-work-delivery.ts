@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
 import type { GatewayStore } from '../store/file-store.js';
+import { botChannels } from './internbot-order-draft.js';
 import type { InternalWorkDelivery, InternalWorkMedia, ZaloAccountPool } from '../zalo/account-pool.js';
 
 const scopedId = /^[A-Za-z0-9_-]{1,128}$/;
@@ -59,13 +60,14 @@ function decodeDelivery(value: unknown, signature: unknown): InternalWorkDeliver
   if (bytes.length > maxFileBytes || bytes.toString('base64') !== data) return 'invalid';
   const mediaDigest = createHash('sha256').update(bytes).digest('hex');
   const binding = ['cqa-internal-work-v1', tenantId, channelId, accountExternalId, recipientId, deliveryId];
-  const { mentionId, memberIds } = value as Record<string, unknown>;
+  const { mentionId, memberIds, botChannels: bots } = value as Record<string, unknown>;
   let group: InternalWorkDelivery['group'];
   if (mentionId !== undefined || memberIds !== undefined) {
     if (typeof mentionId !== 'string' || !zaloId.test(mentionId) || !Array.isArray(memberIds) ||
         memberIds.length > 1000 || !memberIds.includes(mentionId) || memberIds.includes(accountExternalId) ||
         memberIds.some((id, i) => typeof id !== 'string' || !zaloId.test(id) || (i > 0 && id <= memberIds[i - 1]))) return 'invalid';
-    group = { mentionId, memberIds };
+    // Bot bindings change between retries of one delivery, so they stay out of its digest.
+    group = { mentionId, memberIds, botChannels: botChannels(bots) };
     binding.push('group', mentionId, memberIds.join(','));
   }
   const payload = [text, filename, contentType, mediaDigest];

@@ -45,6 +45,8 @@ export interface GatewayConversationRecord {
   threadType: ThreadType;
   externalUserId: string;
   customerName: string;
+  // Of a group: the same for every account in it, unlike externalId.
+  globalId?: string;
   lastMessageAt: string;
   metadata: Record<string, unknown>;
   messages: Record<string, GatewayMessageRecord>;
@@ -65,6 +67,8 @@ export interface GatewayAccountRecord {
   displayName: string;
   avatarUrl?: string;
   zaloUid?: string;
+  // This person's ID in every account's eyes. zaloUid is only their own view.
+  zaloGlobalId?: string;
   qrImage?: string;
   qrGeneratedAt?: string;
   sessionData?: SessionData;
@@ -188,6 +192,11 @@ export interface IncomingGatewayMessage {
   threadId: string;
   threadType: ThreadType;
   groupName?: string;
+  senderGlobalId?: string;
+  groupGlobalId?: string;
+  // Set when stored: the channel whose own Zalo account wrote this message,
+  // when that is another account of the same workspace.
+  senderChannelId?: string;
   mentions?: { uid: string; pos: number; len: number }[];
   attachments?: GatewayAttachment[];
   rawData?: Record<string, unknown>;

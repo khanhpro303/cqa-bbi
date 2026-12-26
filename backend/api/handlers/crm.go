@@ -215,18 +215,19 @@ func CreateCRMGroup(c *gin.Context) {
 		return
 	}
 
-	conversationID := strings.TrimSpace(req.PersonalConversationID)
-	zaloGroupID := strings.TrimSpace(req.PersonalZaloGroupID)
-	if zaloGroupID != "" {
-		if conversationID != "" || !personalZaloUIDPattern.MatchString(zaloGroupID) || req.ChannelID == "" || len(req.ChannelID) > 36 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
-			return
-		}
-		linkPersonalZaloCRMGroup(c, tenantID, "", req.ChannelID, zaloGroupID, req.Name, req.Description, codes, req.BotInternal)
+	// A page opened before the bot picker names a chat and no bot. Going on
+	// would create a new group on Zalo OA instead.
+	if req.PersonalConversationID != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "page_outdated", "details": "Trang này đã cũ. Hãy tải lại trang rồi chọn bot phụ trách nhóm."})
 		return
 	}
-	if conversationID != "" {
-		linkPersonalZaloCRMGroup(c, tenantID, conversationID, "", "", req.Name, req.Description, codes, req.BotInternal)
+	if zaloGroupID := strings.TrimSpace(req.PersonalZaloGroupID); zaloGroupID != "" {
+		group, err := createPersonalZaloCRMGroup(c, tenantID, req.ChannelID, zaloGroupID, req.Name, req.Description, codes, req.BotInternal)
+		if err != nil {
+			writePersonalZaloLinkError(c, err, "failed_to_link_personal_zalo_group")
+			return
+		}
+		c.JSON(http.StatusCreated, group)
 		return
 	}
 

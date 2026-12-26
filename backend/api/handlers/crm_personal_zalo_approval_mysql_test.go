@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func TestCRMPersonalZaloGroupApprovalMySQL(t *testing.T) {
 
 	router := gin.New()
 	router.Use(func(c *gin.Context) { c.Set("tenant_id", tenant) })
-	router.GET("/personal", ListUnlinkedPersonalZaloCRMConversations)
+	router.GET("/personal", ListUnlinkedPersonalZaloGroups)
 	router.GET("/suggestions", ListPersonalZaloLinkSuggestions)
 	router.POST("/groups", CreateCRMGroup)
 	router.POST("/bulk", BulkLinkPersonalZaloGroups)
@@ -61,32 +62,36 @@ func TestCRMPersonalZaloGroupApprovalMySQL(t *testing.T) {
 		}
 		return res
 	}
-	checkList := func(groupID, channelID string) {
+	checkList := func(groupID string, servable ...string) {
 		t.Helper()
-		want := 0
-		if channelID != "" {
-			want = 1
-		}
-		for _, path := range []string{"/personal", "/personal?roster=1", "/personal?roster=1&search=" + groupID, "/suggestions"} {
+		for _, path := range []string{"/personal", "/personal?search=" + groupID, "/suggestions"} {
 			res := request(http.MethodGet, path, "", http.StatusOK)
-			var items []personalZaloCRMRosterGroup
+			var items []personalZaloGroup
 			var err error
 			if path == "/suggestions" {
-				var payload struct{ Items []personalZaloCRMRosterGroup }
+				var payload struct{ Items []personalZaloGroup }
 				err = json.Unmarshal(res.Body.Bytes(), &payload)
 				items = payload.Items
 			} else {
 				err = json.Unmarshal(res.Body.Bytes(), &items)
 			}
-			if err != nil || len(items) != want || (want == 1 && items[0].ChannelID != channelID) {
-				t.Fatalf("%s: want %d eligible groups for channel %q: %s (%v)", path, want, channelID, res.Body, err)
+			got := []string{}
+			for _, item := range items {
+				for _, bot := range item.Bots {
+					if bot.CanServe && bot.ZaloGroupID == groupID {
+						got = append(got, bot.ChannelID)
+					}
+				}
+			}
+			if err != nil || len(items) != min(len(servable), 1) || !slices.Equal(got, servable) {
+				t.Fatalf("%s: want %v able to serve %s: %s (%v)", path, servable, groupID, res.Body, err)
 			}
 		}
 	}
 	groupBody := `{"name":"CRM group","channel_id":"bot","personal_zalo_group_id":"901","customer_code":"S084"}`
-	checkBulk := func(key, wantError string) {
+	checkBulk := func(channelID, groupID, wantError string) {
 		t.Helper()
-		body := fmt.Sprintf(`{"items":[{"key":%q,"name":"CRM group","codes":["S084"]}]}`, key)
+		body := fmt.Sprintf(`{"items":[{"key":"row","channel_id":%q,"zalo_group_id":%q,"name":"CRM group","codes":["S084"]}]}`, channelID, groupID)
 		res := request(http.MethodPost, "/bulk", body, http.StatusOK)
 		var payload struct{ Results []personalZaloBulkLinkResult }
 		if err := json.Unmarshal(res.Body.Bytes(), &payload); err != nil || len(payload.Results) != 1 ||
@@ -99,17 +104,17 @@ func TestCRMPersonalZaloGroupApprovalMySQL(t *testing.T) {
 		request(http.MethodPut, "/approvals/bot/group/901", body, http.StatusNoContent)
 	}
 
-	checkList("901", "")
+	checkList("901")
 	request(http.MethodPost, "/groups", groupBody, http.StatusConflict)
-	checkBulk("c:chat-pending", "personal_zalo_group_approval_required")
+	checkBulk("bot", "901", "personal_zalo_group_approval_required")
 	decide(`{"status":"approved","expected_status":"pending"}`)
 	checkList("901", "bot")
 	decide(`{"status":"rejected","expected_status":"approved"}`)
-	checkList("901", "")
-	checkBulk("c:chat-pending", "personal_zalo_group_approval_required")
+	checkList("901")
+	checkBulk("bot", "901", "personal_zalo_group_approval_required")
 	decide(`{"status":"approved","expected_status":"rejected"}`)
-	checkBulk("c:chat-pending", "")
-	checkList("901", "")
+	checkBulk("bot", "901", "")
+	checkList("901")
 
 	// The same Zalo group is approved on Karien's account and still pending on Bibiai's.
 	for _, fixture := range []any{
@@ -127,9 +132,9 @@ func TestCRMPersonalZaloGroupApprovalMySQL(t *testing.T) {
 	}
 	checkList("905", "karien")
 	request(http.MethodPost, "/groups", `{"name":"Shared","channel_id":"bot","personal_zalo_group_id":"905","customer_code":"S084"}`, http.StatusConflict)
-	checkBulk("c:chat-bibiai-shared", "personal_zalo_group_approval_required")
-	checkBulk("c:chat-karien-shared", "")
-	checkList("905", "")
+	checkBulk("bot", "905", "personal_zalo_group_approval_required")
+	checkBulk("karien", "905", "")
+	checkList("905")
 
 	// Internbot can already know a group from its starting roster without
 	// ever creating an approval row for that group on the current account.
@@ -138,9 +143,9 @@ func TestCRMPersonalZaloGroupApprovalMySQL(t *testing.T) {
 			"personal_zalo_auto_reply_enabled": false}).Error; err != nil {
 		t.Fatal(err)
 	}
-	res := request(http.MethodGet, "/personal?roster=1", "", http.StatusOK)
-	var groups []personalZaloCRMRosterGroup
-	if err := json.Unmarshal(res.Body.Bytes(), &groups); err != nil || len(groups) != 1 || groups[0].ZaloGroupID != "903" {
+	res := request(http.MethodGet, "/personal", "", http.StatusOK)
+	var groups []personalZaloGroup
+	if err := json.Unmarshal(res.Body.Bytes(), &groups); err != nil || len(groups) != 1 || groups[0].Bots[0].ZaloGroupID != "903" {
 		t.Fatalf("legacy Internbot groups: %s (%v)", res.Body, err)
 	}
 	request(http.MethodPost, "/groups", `{"name":"Internbot group","channel_id":"bot","personal_zalo_group_id":"903","customer_code":"S084"}`, http.StatusCreated)

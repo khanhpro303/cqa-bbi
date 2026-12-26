@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -170,9 +171,14 @@ func TestMySQLDongNghiepSourceBotAndSeparateReminder(t *testing.T) {
 		}
 		input.AssignmentChannelID, input.DeliveryGroupID, input.IdempotencyKey = "", group.ID, "personal-team"
 		input.Attachments = []models.WorkAttachmentSource{{Type: "image", MessageID: "1", Name: "notice.png", URL: "https://file.zalo.me/notice.png"}}
+		// The workspace's other bot shares the group: the gateway is told which
+		// account that is, on the text and on the media.
+		sibling := models.Channel{ID: pkg.NewUUID(), TenantID: tenant, ChannelType: "personal_zalo_import", Name: "Bot B", ExternalID: "1100077", IsActive: true, Metadata: `{"chatbot_mode":"chatbot"}`, CredentialsEncrypted: []byte("test")}
+		insert(&sibling)
 		var parts int
 		sendDongNghiepPersonal = func(_ context.Context, _ *config.Config, ch models.Channel, msg channels.PersonalZaloInternalWorkMessage) (string, error) {
-			if ch.ID != personal.ID || msg.RecipientID != group.ZaloGroupID || msg.MentionID != "1100003" || !slices.Equal(msg.MemberIDs, []string{"1100003"}) {
+			if ch.ID != personal.ID || msg.RecipientID != group.ZaloGroupID || msg.MentionID != "1100003" || !slices.Equal(msg.MemberIDs, []string{"1100003"}) ||
+				!maps.Equal(msg.BotChannels, map[string]string{sibling.ID: sibling.ExternalID}) {
 				t.Fatalf("work group lost binding: %+v", msg)
 			}
 			parts++

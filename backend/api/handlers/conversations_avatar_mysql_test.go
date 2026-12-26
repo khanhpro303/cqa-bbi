@@ -9,7 +9,8 @@ import (
 
 func TestConversationMessageStaffAvatarsAreScopedToVerifiedActiveStaff(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.PersonalZaloIdentityLink{}); err != nil {
+	if err := database.AutoMigrate(&models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.PersonalZaloIdentityLink{},
+		&models.Conversation{}, &models.ChatSession{}); err != nil {
 		t.Fatal(err)
 	}
 	createFacebookOAuthTenant(t, database, "tenant-a")

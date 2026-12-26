@@ -51,7 +51,7 @@ func TestPersonalZaloInternbotModeTransitions(t *testing.T) {
 
 func TestPersonalZaloInternbotRosterAndConfigurationMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.AppSetting{}, &models.PersonalZaloInternbotRoster{}, &models.PersonalZaloRosterState{}, &models.PersonalZaloThreadApproval{}); err != nil {
+	if err := database.AutoMigrate(&models.AppSetting{}, &models.PersonalZaloInternbotRoster{}, &models.PersonalZaloRosterState{}, &models.PersonalZaloThreadApproval{}, &models.CRMGroup{}); err != nil {
 		t.Fatal(err)
 	}
 	const tenant, channelID, account = "internbot-tenant", "internbot-channel", "111"

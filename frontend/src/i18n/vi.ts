@@ -14,6 +14,7 @@ import messages from './messages-vi'
 import knowledgeDrive from './knowledge-drive-vi'
 import usersOrg from './users-org-vi'
 import googleAccount from './google-account-vi'
+import groupBots from './group-bots-vi'
 import activityLogs from './activity-logs-vi'
 import appChat from './app-chat-vi'
 
@@ -33,6 +34,7 @@ export default {
   ...knowledgeDrive,
   ...usersOrg,
   ...googleAccount,
+  ...groupBots,
   ...activityLogs,
   ...appChat,
   qualityInsight,

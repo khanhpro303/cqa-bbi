@@ -288,6 +288,8 @@ func classifyPersonalZaloCRMMembers(database *gorm.DB, channel models.Channel, s
 			}
 		case personalZaloCustomerIdentity:
 			detail.CustomerCount++
+		case models.PersonalZaloSiblingIdentity:
+			// Another account of ours: neither staff nor a customer.
 		default:
 			detail.UnverifiedCount++
 		}
@@ -331,8 +333,17 @@ func loadPersonalZaloCRMMemberIdentities(database *gorm.DB, channel models.Chann
 		Scan(&linked).Error; err != nil {
 		return nil, err
 	}
-	identities := make(map[string]personalZaloCRMMember, len(linked)+len(localStaff))
-	for _, row := range linked {
+	var siblings []personalZaloCRMMember
+	if err := personalZaloIdentityLinks(database, channel).
+		Select("sender_id AS id, kind AS role, account.account_name AS name").
+		Joins("JOIN (?) AS account ON account.account_id = target_id",
+			db.PersonalZaloBotChannels(database, channel.TenantID).Select("id AS account_id, name AS account_name")).
+		Where("kind = ? AND sender_id IN ?", models.PersonalZaloSiblingIdentity, ids).
+		Scan(&siblings).Error; err != nil {
+		return nil, err
+	}
+	identities := make(map[string]personalZaloCRMMember, len(siblings)+len(linked)+len(localStaff))
+	for _, row := range append(siblings, linked...) {
 		identities[row.ID] = row
 	}
 	for _, row := range localStaff {

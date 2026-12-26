@@ -1,3 +1,5 @@
+import { zaloGlobalId } from './global-id.js';
+
 export type GroupMembershipStatus = 'ready' | 'partial' | 'stale' | 'unavailable';
 
 export interface GroupMembershipMember {
@@ -36,7 +38,7 @@ interface GroupMembershipAPI {
 }
 
 const memberProfileBatchSize = 40;
-const membershipReadBudgetMs = 10_000;
+export const membershipReadBudgetMs = 10_000;
 const memberNamesBudgetMs = 3_000;
 const memberProfilesBudgetMs = 4_000;
 // The backend reads at most this many members of one group.
@@ -45,7 +47,11 @@ const versionedZaloID = /^(\d{1,64})(?:_\d+)?$/;
 
 async function withinBudget<T>(operation: Promise<T>, deadline: number): Promise<T> {
   const remaining = deadline - Date.now();
-  if (remaining <= 0) throw new Error('group_membership_timeout');
+  if (remaining <= 0) {
+    // It has already started. Nobody waits for it, but it can still fail.
+    operation.catch(() => undefined);
+    throw new Error('group_membership_timeout');
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -220,8 +226,9 @@ export type DeliveryRoster =
 // known people only is sent there. The list is used only when it covers the
 // whole group: a caller that checks every ID then knows nobody else reads the
 // message.
-export async function readDeliveryRoster(api: GroupMembershipAPI, groupID: string): Promise<DeliveryRoster> {
-  const deadline = Date.now() + membershipReadBudgetMs;
+export async function readDeliveryRoster(
+  api: GroupMembershipAPI, groupID: string, deadline = Date.now() + membershipReadBudgetMs,
+): Promise<DeliveryRoster> {
   try {
     const roster = await withinBudget(api.getAllGroups(), deadline);
     if (!roster?.gridVerMap || typeof roster.gridVerMap !== 'object' || Array.isArray(roster.gridVerMap)) {
@@ -265,6 +272,30 @@ export async function readMemberProfiles(
   } catch {
     return { complete: false, profiles };
   }
+}
+
+// readGlobalIds adds each person's global ID to `known`, asking Zalo only about
+// the ones it has not answered for yet. An outage leaves them out. Returns
+// whether it had to ask, which takes time.
+export async function readGlobalIds(
+  api: Pick<GroupMembershipAPI, 'getGroupMembersInfo'>, ids: string[], known: Map<string, string>, latest: number,
+): Promise<boolean> {
+  const deadline = Math.min(latest, Date.now() + memberProfilesBudgetMs);
+  const missing = ids.filter((id) => !known.has(id));
+  try {
+    for (let offset = 0; offset < missing.length; offset += memberProfileBatchSize) {
+      const batch = missing.slice(offset, offset + memberProfileBatchSize);
+      const result = await withinBudget(api.getGroupMembersInfo(batch), deadline);
+      for (const [rawID, profile] of Object.entries(result?.profiles ?? {})) {
+        const id = normalizeZaloID(rawID);
+        const globalId = zaloGlobalId(profile);
+        if (id && batch.includes(id) && globalId) known.set(id, globalId);
+      }
+    }
+  } catch {
+    // Someone without a global ID is nobody we know.
+  }
+  return missing.length > 0;
 }
 
 // readMemberNames names accounts for a message to a person. It never decides

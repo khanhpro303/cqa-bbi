@@ -50,6 +50,39 @@ bật chế độ trợ lý nhóm lẫn khi dùng phiên có từ khoá.
 - Công tắc này không mở quyền cho nhân viên chưa phân công vào nhóm hoặc nhóm chưa phân loại.
 - Tắt công tắc để quay lại cách cũ: tin nhân viên đi qua bộ lọc như tin khách.
 
+## Nhiều bot của công ty trong cùng một nhóm
+
+Một nhóm Zalo có thể có nhiều tài khoản Zalo cá nhân của công ty. Mỗi nhóm chỉ có
+**một bot phụ trách**, là tài khoản của nhóm CRM. Các bot còn lại vẫn nhận tin nhưng
+im lặng.
+
+- **Chọn bot khi gắn nhóm.** Danh sách nhóm chưa gắn mã hiện mỗi nhóm một lần, kèm
+  các bot đang ở trong nhóm. Có từ hai bot trở lên thì phải chọn bot phụ trách rồi
+  mới lưu được. Bot chưa được duyệt cho nhóm thì không chọn được, có liên kết mở màn
+  hình duyệt.
+- **Đổi bot phụ trách.** Mở nhóm trong CRM và bấm **Đổi bot phụ trách**. Mã khách,
+  thành viên đã gắn, lịch sử chat và đơn hàng được giữ. Trước khi đổi, CQA liệt kê
+  những thứ sẽ dừng: chiến dịch gửi qua bot cũ, giỏ hàng và đơn đang chờ xác nhận,
+  lời nhắc việc trong nhóm, và nhân viên mà bot mới chưa nhận ra. Khiếu nại và việc
+  đang mở, tin báo giao hàng và tin báo đơn đang chờ khách trả lời đi theo nhóm sang
+  bot mới. Với nhóm nội bộ, bot mới chỉ gửi được việc và cảnh báo sau khi nhóm được
+  chọn và xác nhận trong Kênh chat của bot đó. Chỉ giao được nhóm cho bot mà CQA vừa
+  đọc thấy đang ở trong nhóm.
+- **Cảnh báo.** Nếu một nhóm Zalo từng được gắn cho hai bot, phần Nhóm CRM hiện cảnh
+  báo để chọn bot muốn giữ. CQA cũng báo khi bot phụ trách đã rời nhóm, chưa được
+  duyệt hoặc đang tắt kênh.
+- **Bot khác của công ty không phải là khách.** Tin gửi từ một tài khoản bot khác,
+  kể cả khi nhân viên gõ tay trên tài khoản đó, không được trả lời, không tạo đơn,
+  khiếu nại hay việc nội bộ. Nếu tài khoản đó đã được liên kết là nhân viên trong Kênh
+  chat thì vẫn dùng bot như nhân viên. Tin giao việc và nhắc việc vẫn gửi được vào nhóm
+  có bot khác của công ty, miễn là bot đó đang kết nối.
+
+Zalo cấp cho mỗi tài khoản một mã riêng cho cùng một nhóm và cùng một người. CQA nhận
+ra nhóm và bot nhờ mã chung mà Zalo gửi kèm. Mã chung được đọc dần theo từng đợt danh
+sách nhóm, nên sau khi cập nhật phiên bản, một nhóm có thể hiện hai lần cho đến khi
+đọc xong. Zalo OA dùng loại mã khác nên không nhận ra tài khoản Zalo cá nhân. Trong
+nhóm của OA, hãy liên kết tài khoản đó là nhân viên.
+
 ## Không đổi
 
 - Quyền tra cứu vẫn ký riêng cho từng người gửi, trong mã KH của nhóm.

@@ -270,7 +270,8 @@ func ListPersonalZaloIdentityLinks(c *gin.Context) {
 		return
 	}
 	links := make([]models.PersonalZaloIdentityLink, 0)
-	if err := personalZaloIdentityLinks(db.DB.WithContext(c.Request.Context()), channel).Order("created_at DESC").Find(&links).Error; err != nil {
+	if err := personalZaloIdentityLinks(db.DB.WithContext(c.Request.Context()), channel).
+		Where("kind <> ?", models.PersonalZaloSiblingIdentity).Order("created_at DESC").Find(&links).Error; err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "personal_zalo_identity_unavailable"})
 		return
 	}

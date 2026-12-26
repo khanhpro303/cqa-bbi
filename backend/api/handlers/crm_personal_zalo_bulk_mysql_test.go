@@ -14,9 +14,9 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
-// The bulk screen lists unlinked groups once each (synced chat first) with
-// their rule suggestion, and links each approved group to its own codes;
-// one bad row does not stop the others.
+// The bulk screen lists unlinked groups once each with their rule suggestion,
+// and links each approved group to its own codes and bot; one bad row does not
+// stop the others.
 func TestBulkLinkPersonalZaloGroupsMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.PersonalZaloInternbotRoster{},
@@ -43,10 +43,9 @@ func TestBulkLinkPersonalZaloGroupsMySQL(t *testing.T) {
 			{ID: "cc4", TenantID: tenant, MA: "S062_1 - G Sports", HO_VA_TEN: "G Sports", CreatedAt: now, UpdatedAt: now},
 			{ID: "cc5", TenantID: tenant, MA: "LS22 - LS2 Store", HO_VA_TEN: "LS2 Store", CreatedAt: now, UpdatedAt: now},
 		},
-		// The account's roster also has 9001 (already listed from the
-		// chat) and 9101, which has no synced chat yet.
+		// 9101 has no synced chat yet.
 		&models.PersonalZaloInternbotRoster{ChannelID: "personal-a", AccountExternalID: "101", CapturedAt: now,
-			Groups: `[{"id":"9001","name":"S062 - LS22 Q7"},{"id":"9101","name":"KH 001 Nón Xanh"}]`},
+			Groups: `[{"id":"9001","name":"S062 - LS22 Q7"},{"id":"9002","name":"Anh Long Biên Hòa"},{"id":"9003","name":"Đã có"},{"id":"9101","name":"KH 001 Nón Xanh"}]`},
 	}
 	for _, rows := range fixtures {
 		if err := database.Create(rows).Error; err != nil {
@@ -83,7 +82,7 @@ func TestBulkLinkPersonalZaloGroupsMySQL(t *testing.T) {
 		t.Fatalf("items = %+v", listed.Items)
 	}
 	wantCodes := []string{"LS22 - LS2 Store", "S062", "S062_1 - G Sports"}
-	s := byKey["c:chat-s062"].Suggestion
+	s := byKey["id:9001"].Suggestion
 	if s == nil || s.Source != groupCodeSourceCode {
 		t.Errorf("S062 suggestion = %+v", s)
 	} else {
@@ -96,10 +95,10 @@ func TestBulkLinkPersonalZaloGroupsMySQL(t *testing.T) {
 			t.Errorf("S062 and LS22 suggestions = %v, want %v", codes, wantCodes)
 		}
 	}
-	if s := byKey["r:personal-a:9101"].Suggestion; s == nil || s.Customers[0].Code != "KH-001" {
+	if s := byKey["id:9101"].Suggestion; s == nil || s.Customers[0].Code != "KH-001" {
 		t.Errorf("roster group suggestion = %+v", s)
 	}
-	if s := byKey["c:chat-long"].Suggestion; s != nil {
+	if s := byKey["id:9002"].Suggestion; s != nil {
 		t.Errorf("no rule match expected for chat-long: %+v", s)
 	}
 
@@ -107,23 +106,23 @@ func TestBulkLinkPersonalZaloGroupsMySQL(t *testing.T) {
 	inputs := stubGroupCodeModel(t, func(string) (string, error) {
 		return `{"groups":[{"so":1,"codes":["S063"],"confidence":"medium","reason":"Long gần với Hoàng Long"}]}`, nil
 	})
-	res = request(http.MethodPost, "/ai", `{"groups":[{"key":"c:chat-long","name":"Anh Long Biên Hòa"}]}`)
+	res = request(http.MethodPost, "/ai", `{"groups":[{"key":"id:9002","name":"Anh Long Biên Hòa"}]}`)
 	var ai struct {
 		Suggestions map[string]groupCodeSuggestion `json:"suggestions"`
 	}
 	if err := json.Unmarshal(res.Body.Bytes(), &ai); res.Code != http.StatusOK || err != nil || len(*inputs) != 1 {
 		t.Fatalf("ai: %d %s", res.Code, res.Body)
 	}
-	if s := ai.Suggestions["c:chat-long"]; len(s.Customers) != 1 || s.Customers[0].Code != "S063" || s.Source != groupCodeSourceAI {
+	if s := ai.Suggestions["id:9002"]; len(s.Customers) != 1 || s.Customers[0].Code != "S063" || s.Source != groupCodeSourceAI {
 		t.Fatalf("ai suggestion = %+v", s)
 	}
 
 	res = request(http.MethodPost, "/bulk", `{"items":[
-		{"key":"c:chat-s062","name":"S062 - LS22 Q7","codes":["s062","S062_1 - G Sports","LS22 - LS2 Store"]},
-		{"key":"r:personal-a:9101","name":"KH 001 Nón Xanh","codes":["KH-001","S063"]},
-		{"key":"c:chat-long","name":"Anh Long","codes":["S999"]},
-		{"key":"c:chat-linked","name":"Đã có","codes":["S063"]},
-		{"key":"bad","name":"x","codes":["S062"]}
+		{"key":"id:9001","channel_id":"personal-a","zalo_group_id":"9001","name":"S062 - LS22 Q7","codes":["s062","S062_1 - G Sports","LS22 - LS2 Store"]},
+		{"key":"id:9101","channel_id":"personal-a","zalo_group_id":"9101","name":"KH 001 Nón Xanh","codes":["KH-001","S063"]},
+		{"key":"id:9002","channel_id":"personal-a","zalo_group_id":"9002","name":"Anh Long","codes":["S999"]},
+		{"key":"id:9003","channel_id":"personal-a","zalo_group_id":"9003","name":"Đã có","codes":["S063"]},
+		{"key":"no bot chosen","zalo_group_id":"9002","name":"x","codes":["S062"]}
 	]}`)
 	var out struct {
 		Results []personalZaloBulkLinkResult `json:"results"`
@@ -148,7 +147,7 @@ func TestBulkLinkPersonalZaloGroupsMySQL(t *testing.T) {
 		t.Fatalf("roster group codes = %v", codes)
 	}
 	res = request(http.MethodGet, "/suggestions", "")
-	if err := json.Unmarshal(res.Body.Bytes(), &listed); err != nil || len(listed.Items) != 1 || listed.Items[0].Key != "c:chat-long" {
+	if err := json.Unmarshal(res.Body.Bytes(), &listed); err != nil || len(listed.Items) != 1 || listed.Items[0].Key != "id:9002" {
 		t.Fatalf("after linking: %s", res.Body)
 	}
 }

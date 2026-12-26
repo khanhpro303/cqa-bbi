@@ -30,6 +30,7 @@ import {
 } from '../chatbot/cqa-chatbot-client.js';
 import { FloodDetector, RateLimiter, SelfEchoShield } from '../chatbot/zalo-message-guards.js';
 import { customerDebtDeliveryFilenameFromContent, reconciliationDeliveryFilename, reconciliationDeliveryFilenameFromContent, sePayReportImageCaption } from './helpers.js';
+import { isAccountOwner, zaloGlobalId } from './global-id.js';
 import { attachZaloListener, type ChatbotSelfMessage } from './listener.js';
 import {
   cachedRosterThreadName, captureRoster, hasGroupMembership, lookupRosterDisplayName, normalizeRosterDisplayName, probeRoster,
@@ -38,11 +39,14 @@ import {
   type RosterSnapshot,
 } from './roster.js';
 import {
+  membershipReadBudgetMs,
   readDeliveryRoster,
   readGroupMemberships,
+  readGlobalIds,
   readMemberNames,
   readMemberProfiles,
   staleGroupMemberships,
+  type DeliveryRoster,
   type GroupMembership,
   type RosterBlock,
   type GroupMembershipMember,
@@ -58,7 +62,7 @@ const { Zalo, ZaloApiError } = require('zca-js') as {
 };
 const outboundMessageId = /^\d{1,128}$/;
 const retryableCloseCodes = new Set([1001, 1006, 1011, 1012, 1013]);
-const avatarRefreshIntervalMs = 5 * 60_000;
+const profileRefreshIntervalMs = 5 * 60_000;
 const maxRosterDeltasInFlight = 100;
 const maxRosterNameLookups = 32;
 const rosterNameRateLimitCooldownMs = 60_000;
@@ -92,11 +96,19 @@ type RosterDelta = {
 
 type ZaloProfile = {
   avatar?: string;
+  globalId?: string;
   zaloName?: string;
   zalo_name?: string;
   displayName?: string;
   display_name?: string;
 };
+
+// The account a message goes out from, and the workspace's bots by channel.
+interface BotScope {
+  tenantId: string;
+  channelId: string;
+  botChannels?: Map<string, string>;
+}
 
 interface ZaloInstance {
   generation: number;
@@ -105,9 +117,12 @@ interface ZaloInstance {
   status: 'connected' | 'disconnected' | 'qr_pending' | 'connecting';
   listenerClosed?: boolean;
   listenerOpened?: boolean;
-  avatarRefreshTimer?: ReturnType<typeof setTimeout>;
+  profileRefreshTimer?: ReturnType<typeof setTimeout>;
   chatbot?: ChatbotSession;
   rosterGroupNames?: Map<string, string>;
+  rosterGroupGlobalIds?: Map<string, string>;
+  // Global ID of the people this account has met, by the ID it sees them under.
+  globalIds?: Map<string, string>;
   rosterNameCooldownUntil?: number;
 }
 
@@ -178,7 +193,7 @@ export interface InternalWorkMedia {
 }
 
 export interface InternalWorkDelivery {
-  group?: { mentionId: string; memberIds: string[] };
+  group?: { mentionId: string; memberIds: string[]; botChannels?: Map<string, string> };
   tenantId: string;
   channelId: string;
   accountExternalId: string;
@@ -316,7 +331,9 @@ export class ZaloAccountPool {
         !this.chatbotAccountMatches(account, ownId)) {
       throw new Error('account_not_connected');
     }
-    const snapshot = await captureRoster(instance.api, account, instance.rosterGroupNames ??= new Map());
+    const snapshot = await captureRoster(
+      instance.api, account, instance.rosterGroupNames ??= new Map(), instance.rosterGroupGlobalIds ??= new Map(),
+    );
     const current = await this.store.getAccount(accountId);
     if (!this.canSendChatbotReply(accountId, instance) || !this.chatbotAccountMatches(current, ownId) ||
         current.tenantId !== account.tenantId || current.channelId !== account.channelId ||
@@ -622,6 +639,7 @@ export class ZaloAccountPool {
     }
     let displayName = '';
     let avatarUrl = boundAccount.avatarUrl;
+    let globalId = boundAccount.zaloGlobalId;
     try {
       const profile = await getOwnProfile(api, ownId);
       displayName =
@@ -631,6 +649,7 @@ export class ZaloAccountPool {
         profile?.display_name ||
         '';
       if (typeof profile?.avatar === 'string') avatarUrl = profile.avatar.trim();
+      globalId = zaloGlobalId(profile) || globalId;
     } catch (error) {
       logger.warn(`[zalo:${accountId}] getOwnProfile failed`, error);
     }
@@ -642,6 +661,7 @@ export class ZaloAccountPool {
       accountExternalId: ownId,
       displayName,
       avatarUrl,
+      zaloGlobalId: globalId,
       qrImage: '',
       lastError: '',
     });
@@ -671,16 +691,17 @@ export class ZaloAccountPool {
       ownId,
       api,
       store: this.store,
+      globalIds: instance.globalIds ??= new Map(),
       isCurrent: () => !this.shuttingDown && this.instances.get(accountId) === instance && !instance.listenerClosed,
       onConnected: () => {
         instance.listenerClosed = false;
         instance.listenerOpened = true;
-        this.scheduleAvatarRefresh(accountId, ownId, instance);
+        this.scheduleProfileRefresh(accountId, ownId, instance);
         if (chatbot) this.requestRosterRefresh(accountId, instance, true);
       },
       onDisconnected: (id, code) => {
         instance.listenerClosed = true;
-        clearTimeout(instance.avatarRefreshTimer);
+        clearTimeout(instance.profileRefreshTimer);
         if (this.instances.get(id) !== instance) return Promise.resolve();
         return this.handleDisconnect(id, instance, code);
       },
@@ -715,30 +736,31 @@ export class ZaloAccountPool {
     }
   }
 
-  private scheduleAvatarRefresh(accountId: string, ownId: string, instance: ZaloInstance): void {
-    if (instance.avatarRefreshTimer || this.shuttingDown || !this.canSendChatbotReply(accountId, instance)) return;
-    instance.avatarRefreshTimer = setTimeout(() => {
-      const refresh = this.refreshAvatar(accountId, ownId, instance).finally(() => {
-        instance.avatarRefreshTimer = undefined;
-        this.scheduleAvatarRefresh(accountId, ownId, instance);
+  private scheduleProfileRefresh(accountId: string, ownId: string, instance: ZaloInstance): void {
+    if (instance.profileRefreshTimer || this.shuttingDown || !this.canSendChatbotReply(accountId, instance)) return;
+    instance.profileRefreshTimer = setTimeout(() => {
+      const refresh = this.refreshProfile(accountId, ownId, instance).finally(() => {
+        instance.profileRefreshTimer = undefined;
+        this.scheduleProfileRefresh(accountId, ownId, instance);
       });
       void this.trackOperation(refresh);
-    }, avatarRefreshIntervalMs);
-    instance.avatarRefreshTimer.unref();
+    }, profileRefreshIntervalMs);
+    instance.profileRefreshTimer.unref();
   }
 
-  private async refreshAvatar(accountId: string, ownId: string, instance: ZaloInstance): Promise<void> {
+  private async refreshProfile(accountId: string, ownId: string, instance: ZaloInstance): Promise<void> {
     if (this.shuttingDown || !this.canSendChatbotReply(accountId, instance)) return;
     try {
       const profile = await getOwnProfile(instance.api, ownId);
-      if (typeof profile?.avatar !== 'string') return;
-      const avatarUrl = profile.avatar.trim();
       const account = await this.store.getAccount(accountId);
       if (this.shuttingDown || !this.canSendChatbotReply(accountId, instance) ||
-          !this.chatbotAccountMatches(account, ownId) || (account.avatarUrl ?? '') === avatarUrl) return;
-      await this.store.setAccountAvatar(accountId, ownId, avatarUrl);
+          !this.chatbotAccountMatches(account, ownId)) return;
+      const avatarUrl = typeof profile?.avatar === 'string' ? profile.avatar.trim() : account.avatarUrl;
+      const globalId = zaloGlobalId(profile) || account.zaloGlobalId;
+      if ((account.avatarUrl ?? '') === (avatarUrl ?? '') && account.zaloGlobalId === globalId) return;
+      await this.store.setAccountProfile(accountId, ownId, { avatarUrl, zaloGlobalId: globalId });
     } catch (error) {
-      logger.warn(`[zalo:${accountId}] avatar refresh failed`, error);
+      logger.warn(`[zalo:${accountId}] profile refresh failed`, error);
     }
   }
 
@@ -1202,6 +1224,49 @@ export class ZaloAccountPool {
     return outcome;
   }
 
+  /**
+   * The one rule for "this group member is another bot of the same workspace".
+   * CQA names our bots by channel and account. Zalo shows each account other
+   * IDs for the same person, so only an equal global ID proves it.
+   *
+   * For members that a message would be held back for: takes the ones that are
+   * our bots, connected here right now, out of `strangers`. Returns the group
+   * list to go by, a new one if Zalo had to be asked who they are: someone can
+   * join, or a bot disconnect, meanwhile. Whoever is new in it is a stranger.
+   */
+  private async excuseBots(
+    instance: ZaloInstance,
+    groupId: string,
+    own: BotScope,
+    memberIds: string[],
+    strangers: Set<string>,
+    deadline: number,
+  ): Promise<{ roster: DeliveryRoster; accounts: GatewayAccountRecord[] }> {
+    let roster: DeliveryRoster = { status: 'ready', memberIds };
+    let accounts = await this.store.listAccounts();
+    const globalIds = instance.globalIds ??= new Map();
+    const isBot = (id: string) => accounts.some((account) => isAccountOwner(account, globalIds.get(id)) && this.isSiblingBot(account, own));
+    if (accounts.some((account) => account.zaloGlobalId && this.isSiblingBot(account, own)) &&
+        await readGlobalIds(instance.api, [...strangers], globalIds, deadline) && [...strangers].every(isBot)) {
+      roster = await readDeliveryRoster(instance.api, groupId, deadline);
+      if (roster.status !== 'ready') return { roster, accounts };
+      for (const id of roster.memberIds) if (!memberIds.includes(id)) strangers.add(id);
+      accounts = await this.store.listAccounts();
+    }
+    for (const id of strangers) if (isBot(id)) strangers.delete(id);
+    return { roster, accounts };
+  }
+
+  // Whether the account is another bot that CQA named, and can work right now.
+  // A saved connection can outlive its session.
+  private isSiblingBot(account: GatewayAccountRecord, own: BotScope): boolean {
+    const uid = own.botChannels?.get(account.channelId);
+    if (!uid || account.tenantId !== own.tenantId || account.channelId === own.channelId ||
+        account.syncBlockedReason || !this.chatbotAccountMatches(account, uid)) return false;
+    const bot = this.instances.get(account.id);
+    return Boolean(bot?.api) && bot!.chatbot?.guards.ownId === uid && this.canSendChatbotReply(account.id, bot!);
+  }
+
   async sendInternalWork(
     accountId: string,
     input: InternalWorkDelivery,
@@ -1246,11 +1311,18 @@ export class ZaloAccountPool {
         }
 
         if (input.group) {
-          const roster = await readDeliveryRoster(instance.api, input.recipientId);
-          if (roster.status === 'unreadable') return; // Zalo may answer on the next attempt.
+          // Everyone expected is there, and nobody else but our other bots.
           const allowed = new Set([...input.group.memberIds, input.accountExternalId]);
-          if (roster.status !== 'ready' || roster.memberIds.length !== allowed.size ||
-              !roster.memberIds.every((id) => allowed.has(id)) || !input.group.memberIds.includes(input.group.mentionId)) {
+          const deadline = Date.now() + membershipReadBudgetMs;
+          let roster = await readDeliveryRoster(instance.api, input.recipientId, deadline);
+          const strangers = new Set(roster.status === 'ready' ? roster.memberIds.filter((id) => !allowed.has(id)) : []);
+          if (roster.status === 'ready' && strangers.size && input.group.botChannels?.size) {
+            const own = { ...input, botChannels: input.group.botChannels };
+            ({ roster } = await this.excuseBots(instance, input.recipientId, own, roster.memberIds, strangers, deadline));
+          }
+          if (roster.status === 'unreadable') return; // Zalo may answer on the next attempt.
+          const present = new Set(roster.status === 'ready' ? roster.memberIds : []);
+          if (strangers.size || ![...allowed].every((id) => present.has(id)) || !input.group.memberIds.includes(input.group.mentionId)) {
             bindingChanged = true;
             return;
           }
@@ -1579,7 +1651,20 @@ export class ZaloAccountPool {
         let accounts: GatewayAccountRecord[] | undefined;
         if (!direct) {
           if (input.staffMemberIds) {
-            const roster = await readDeliveryRoster(instance.api, input.groupId);
+            const deadline = Date.now() + membershipReadBudgetMs;
+            let roster = await readDeliveryRoster(instance.api, input.groupId, deadline);
+            const staff = new Set(input.staffMemberIds);
+            // A bot also present on the whitelist cannot stand in for a staff recipient.
+            for (const uid of input.botChannels?.values() ?? []) staff.delete(uid);
+            const unknown = new Set(roster.status === 'ready'
+              ? roster.memberIds.filter((id) => id !== input.accountExternalId && !staff.has(id)) : []);
+            if (roster.status === 'ready' && unknown.size && input.botChannels?.size) {
+              // Check all bindings in one snapshot. Bots by their own number are fine if nobody else is left.
+              accounts = await this.store.listAccounts();
+              const numbers = new Set(accounts.filter((account) => this.isSiblingBot(account, input)).map((account) => account.accountExternalId));
+              if ([...unknown].every((id) => numbers.has(id))) unknown.clear();
+              else ({ roster, accounts } = await this.excuseBots(instance, input.groupId, input, roster.memberIds, unknown, deadline));
+            }
             if (roster.status === 'absent') {
               outcome = 'group_absent';
               return;
@@ -1590,27 +1675,10 @@ export class ZaloAccountPool {
               outcome = { outcome: 'roster_blocked', reason: roster.status };
               return;
             }
-            const staff = new Set(input.staffMemberIds);
-            // A bot also present on the whitelist cannot stand in for a staff recipient.
-            for (const uid of input.botChannels?.values() ?? []) staff.delete(uid);
             const { memberIds } = roster;
             if (!memberIds.includes(input.accountExternalId)) {
               outcome = 'group_absent';
               return;
-            }
-            const unknown = new Set(memberIds.filter((id) => id !== input.accountExternalId && !staff.has(id)));
-            if (unknown.size && input.botChannels?.size) {
-              // Check all bindings in one snapshot. A saved connection can outlive its session.
-              accounts = await this.store.listAccounts();
-              for (const account of accounts) {
-                const uid = input.botChannels.get(account.channelId);
-                if (!uid || !unknown.has(uid) || account.tenantId !== input.tenantId || account.channelId === input.channelId ||
-                    account.syncBlockedReason || !this.chatbotAccountMatches(account, uid)) continue;
-                const bot = this.instances.get(account.id);
-                if (bot?.api && bot.chatbot?.guards.ownId === uid && this.canSendChatbotReply(account.id, bot)) {
-                  unknown.delete(uid);
-                }
-              }
             }
             if (unknown.size) {
               logger.warn(`[zalo:${accountId}] staff notice held back: ${unknown.size} of ${memberIds.length} accounts in group ${input.groupId} are not verified`);
@@ -2183,7 +2251,7 @@ export class ZaloAccountPool {
   }
 
   private stopInstance(accountId: string, instance?: ZaloInstance): void {
-    clearTimeout(instance?.avatarRefreshTimer);
+    clearTimeout(instance?.profileRefreshTimer);
     clearTimeout(instance?.chatbot?.collectionTimer);
     clearTimeout(instance?.chatbot?.internbotRetryTimer);
     if (!instance?.api?.listener) return;

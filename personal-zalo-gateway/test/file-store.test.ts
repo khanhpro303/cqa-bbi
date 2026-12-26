@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { buildChatbotRequest } from '../src/chatbot/cqa-chatbot-client.js';
+import type { IncomingGatewayMessage } from '../src/types.js';
+import { attachZaloListener } from '../src/zalo/listener.js';
 import { GatewayStore } from '../src/store/file-store.js';
 
 test('GatewayStore deduplicates messages and builds pending sync batches', async () => {
@@ -232,4 +236,75 @@ test('20 replayed synced conversations cannot hide the next unsynced conversatio
   await store.recordIncomingMessage(account.id, incoming(21));
   const next = await store.nextSyncBatch(account.id, 20, 200);
   assert.deepEqual(next?.conversations.map((conv) => conv.threadKey), ['user:21']);
+});
+
+test('a group message written from another account of the workspace names that account', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pzgw-sibling-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const store = new GatewayStore(path.join(dir, 'state.json'));
+  await store.init();
+  const account = async (tenantId: string, channelId: string, uid: string) => {
+    const { id } = await store.saveAccount({
+      tenantId, channelId, accountExternalId: uid, importEndpoint: 'http://localhost:8080/api/internal/imports/personal-zalo', importSecret: 'secret',
+    });
+    return (await store.setAccountRuntime(id, { status: 'connected', zaloUid: uid, zaloGlobalId: `GLOBAL${uid}` }))!;
+  };
+  const a = await account('tenant-1', 'channel-a', '10001');
+  const b = await account('tenant-1', 'channel-b', '20002');
+  await account('tenant-2', 'channel-c', '30003');
+
+  // Account A sees everyone under IDs of its own.
+  const people: Record<string, string> = { '77002': 'GLOBAL20002', '77003': 'GLOBAL30003', '77004': 'GLOBALCUSTOMER', '77005': '', '20002': 'GLOBALOTHER' };
+  const listener = Object.assign(new EventEmitter(), { start() {} });
+  const heard: IncomingGatewayMessage[] = [];
+  attachZaloListener({
+    accountId: a.id, ownId: '10001', store, onDisconnected: async () => {},
+    api: {
+      listener,
+      getUserInfo: async (uid: string) => ({ changed_profiles: { [`${uid}_0`]: { zaloName: `Zalo ${uid}`, globalId: people[uid] } } }),
+      getGroupInfo: async () => ({ gridInfoMap: { '50005': { name: 'Đại lý Minh', globalId: 'GLOBALGROUP' } } }),
+    },
+    onLiveMessage: async (message) => { heard.push(message); },
+  });
+  const say = async (uidFrom: string) => {
+    const ts = String(Date.now());
+    const data = { msgId: `9${heard.length}${uidFrom}`, uidFrom, msgType: 'webchat', ts, content: 'lấy 10 cái FF399 nhé' };
+    for (const handler of listener.listeners('message')) await handler({ type: 1, threadId: '50005', isSelf: uidFrom === '0', data });
+    const message = heard.at(-1)!;
+    assert.equal(message.senderUid, uidFrom);
+    const request = buildChatbotRequest(a, message, { baseUrl: 'http://app:8080', secret: 'x'.repeat(32) });
+    assert.ok(request);
+    return JSON.parse(request.body).sender_channel_id;
+  };
+  assert.equal(await say('77002'), 'channel-b');
+  assert.equal(await say('77003'), undefined, 'an account of another workspace is a stranger');
+  assert.equal(await say('77004'), undefined);
+  assert.equal(await say('77005'), undefined, 'Zalo gave no global ID');
+  assert.equal(await say('20002'), undefined, 'the same number for someone else');
+  const saved = (await store.getAccount(a.id))!;
+  assert.equal(saved.threads['group:50005']?.globalId, 'GLOBALGROUP');
+  assert.equal(Object.values(saved.chatbotTurns ?? {})[0]?.message.senderChannelId, 'channel-b');
+  people['20002'] = '';
+  assert.equal(await say('20002'), undefined, 'the same number proves nothing');
+
+  // B's account was connected under an older channel before.
+  const old = await account('tenant-1', 'channel-0', '20002');
+  await store.setAccountRuntime(old.id, { status: 'disconnected' });
+  await store.setAccountRuntime(b.id, { status: 'connected' });
+  assert.equal(await say('77002'), 'channel-b');
+  await store.setAccountRuntime(b.id, { status: 'disconnected' });
+  await store.setAccountRuntime(old.id, { status: 'connected' });
+  assert.equal(await say('77002'), 'channel-0');
+  await store.setAccountRuntime(b.id, { status: 'connected', syncBlockedReason: 'channel_inactive' });
+  assert.equal(await say('77002'), 'channel-0', 'CQA no longer has the channel of the other record');
+  await store.setAccountRuntime(old.id, { status: 'disconnected' });
+  assert.equal(await say('77002'), 'channel-0', 'nor when the live one is offline');
+  await store.setAccountRuntime(old.id, { syncBlockedReason: 'channel_inactive' });
+  assert.equal(await say('77002'), 'channel-b', 'a bot whose channel is off is still no customer');
+  await store.setAccountRuntime(old.id, { syncBlockedReason: undefined });
+
+  people['77002'] = '';
+  assert.equal(await say('77002'), 'channel-0', 'Zalo told who this is before');
+  people['77002'] = 'GLOBALCUSTOMER';
+  assert.equal(await say('77002'), undefined, 'the latest answer counts');
 });

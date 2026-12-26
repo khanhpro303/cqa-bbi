@@ -587,7 +587,7 @@ func personalZaloInternbotEligible(ctx context.Context, channel models.Channel, 
 		(req.ThreadType == personalZaloThreadGroup && mode.SupervisorGroupID == req.ThreadID) {
 		return false, nil
 	}
-	servesCustomer, err := personalZaloGroupServesAnyCustomer(db.DB.WithContext(ctx), channel.TenantID, mode.SupervisorGroupID)
+	servesCustomer, err := personalZaloGroupServesAnyCustomer(db.DB.WithContext(ctx), channel, mode.SupervisorGroupID)
 	if err != nil || servesCustomer {
 		return false, err
 	}

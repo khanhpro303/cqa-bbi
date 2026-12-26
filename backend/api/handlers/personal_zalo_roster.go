@@ -52,6 +52,7 @@ type personalZaloRosterEntry struct {
 	ThreadType  string `json:"thread_type"`
 	ThreadID    string `json:"thread_id"`
 	DisplayName string `json:"display_name"`
+	GlobalID    string `json:"global_id"` // The group's ID that every account shares; "" until the gateway has read it.
 }
 
 type personalZaloRosterSnapshot struct {
@@ -100,6 +101,9 @@ func (snapshot *personalZaloRosterSnapshot) validate(now time.Time) bool {
 			name = name[:255]
 		}
 		entry.DisplayName = string(name)
+		if !personalZaloGlobalIDPattern.MatchString(entry.GlobalID) {
+			entry.GlobalID = ""
+		}
 	}
 	return true
 }

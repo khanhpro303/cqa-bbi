@@ -297,6 +297,7 @@ export function buildChatbotRequest(
     sent_at: new Date(message.timestamp).toISOString(),
     text,
   };
+  if (message.threadType === 'group' && message.senderChannelId) payload.sender_channel_id = message.senderChannelId;
   if (anchorImages.length && !deliveryRequest) payload.image_attachments = anchorImages;
   if (anchorSources.length && !deliveryRequest) payload.source_attachments = anchorSources;
   if (!deliveryRequest) {
