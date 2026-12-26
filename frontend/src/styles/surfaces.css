@@ -55,6 +55,27 @@
    either, so sticky content inside a tab keeps working. */
 .v-window:not(.v-carousel) { overflow: visible; overflow-x: clip; }
 
+/* Dashboard dates need room for both the localized value and the native picker. */
+.cqa-date-range { display: flex; align-items: center; gap: 8px; color: var(--cqa-muted); }
+.cqa-date-range .date-label { display: none; }
+.cqa-date-range > .v-text-field { width: 150px; }
+.cqa-date-range .v-field { border-radius: 10px; font-size: 0.875rem; --v-field-padding-start: 12px; --v-field-padding-end: 8px; }
+.cqa-date-range input::-webkit-calendar-picker-indicator { opacity: 0.65; cursor: pointer; }
+@media (pointer: coarse) {
+  .cqa-date-range > .v-text-field { width: 168px; }
+  .cqa-date-range .v-field { font-size: 1rem; --v-field-padding-end: 4px; }
+}
+@container (max-width: 600px) {
+  .cqa-date-range { width: 100%; }
+  .cqa-date-range > .v-text-field { flex: 1; min-width: 0; }
+}
+@container (max-width: 390px) {
+  .cqa-date-range { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); }
+  .cqa-date-range .date-label { display: block; font-size: 0.8125rem; }
+  .cqa-date-range .date-separator { display: none; }
+  .cqa-date-range > .v-text-field { width: 100%; }
+}
+
 /* ---------- Floating card ---------- */
 .cqa-floating {
   font-family: var(--cqa-font);

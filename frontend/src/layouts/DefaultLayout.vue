@@ -83,7 +83,7 @@
     <v-divider v-if="tenantId" class="mb-1" />
 
     <!-- Nav items -->
-    <v-list density="comfortable" nav class="px-2" data-guide="menu">
+    <v-list density="comfortable" nav data-guide="menu">
       <v-list-item
         v-for="item in navItems"
         :key="item.route"
@@ -854,6 +854,18 @@ async function deleteGlobalCustomer(customerId: string) {
 
 .sidebar-brand__name {
   line-height: 1.3;
+}
+
+.app-sidebar.v-navigation-drawer--rail .v-list--nav {
+  padding-inline: 4px;
+}
+
+/* Center the icon in the actual item width, including when a scrollbar takes space. */
+.app-sidebar.v-navigation-drawer--rail .v-list-item--nav {
+  --v-list-prepend-gap: 0px;
+  grid-template-columns: max-content 0 0;
+  justify-content: center;
+  padding-inline: 0;
 }
 
 .app-sidebar :deep(.v-navigation-drawer__content) {

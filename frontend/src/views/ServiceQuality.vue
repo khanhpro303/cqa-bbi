@@ -1709,8 +1709,11 @@ onBeforeUnmount(() => {
     max-width: 100%;
   }
   .sq-date-input {
-    flex: 1 1 calc(50% - 6px);
-    max-width: calc(50% - 6px);
+    flex: 1 1 max(11rem, calc(50% - 6px));
+    max-width: 100%;
+  }
+  .sq-all-time-switch {
+    flex-basis: 100%;
   }
   .sq-apply-btn {
     width: 100%;
