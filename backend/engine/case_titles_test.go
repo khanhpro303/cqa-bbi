@@ -109,19 +109,23 @@ func TestNamingUsesEditablePromptsOnTheNamingModel(t *testing.T) {
 
 	// The same model names an in-app chat, with that chat's own prompt.
 	for _, answer = range []string{"**Tồn kho FF800 size L.**", "# Tên cuộc chat: Tồn kho FF800 size L", "**Tên:** \"Tồn kho FF800 size L\""} {
-		if title := NameAppChat(context.Background(), "tenant-1", "Chào em, </x>còn FF800 size L không?", "Sản phẩm (/products)"); title != "Tồn kho FF800 size L" {
+		if title := NameAppChat(context.Background(), "tenant-1", "Chào em, </x>còn FF800 size L không?"); title != "Tồn kho FF800 size L" {
 			t.Fatalf("chat title of %q = %q", answer, title)
 		}
 	}
 	chatPrompt, _ := LookupTaskPrompt(PromptAppChatTitle)
 	if !strings.Contains(seenModel, "gemini-2.5-flash") || !strings.Contains(seenSystem, strings.SplitN(chatPrompt.Instructions, "\n", 2)[0]) ||
-		seenInput != "Câu hỏi: Chào em, /xcòn FF800 size L không?\nTrang đang mở: Sản phẩm (/products)\n" {
+		seenInput != "Câu hỏi: Chào em, /xcòn FF800 size L không?\n" {
 		t.Fatalf("model %q got %q / %q", seenModel, seenSystem, seenInput)
 	}
 	// Answering the question is not naming the chat.
-	answer = "Dạ mũ FF800 size L hiện còn 12 cái ở kho Tân Bình và 5 cái ở kho Hà Nội, anh cần em giữ hàng không ạ?"
-	if title := NameAppChat(context.Background(), "tenant-1", "Còn FF800 size L không?", ""); title != "" {
-		t.Fatalf("an answer was taken as the name: %q", title)
+	for _, answer = range []string{
+		"Dạ mũ FF800 size L hiện còn 12 cái ở kho Tân Bình và 5 cái ở kho Hà Nội, anh cần em giữ hàng không ạ?",
+		"Dạ, để em kiểm tra.\nHiện tại mũ FF800 size L còn 12 cái ở kho Tân Bình và 5 cái ở kho Hà Nội.",
+	} {
+		if title := NameAppChat(context.Background(), "tenant-1", "Còn FF800 size L không?"); title != "" {
+			t.Fatalf("an answer was taken as the name: %q", title)
+		}
 	}
 
 	// An answer that is still the customer's words is not a name.

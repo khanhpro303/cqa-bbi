@@ -96,12 +96,26 @@ describe('asking', () => {
       await vi.advanceTimersByTimeAsync(20_000)
       expect(reads()).toBe(2)
 
+      // Away when it was named, and back before that: the name still comes.
+      chat.newChat()
+      saved(was)
+      await chat.send('Doanh thu?')
+      streams.at(-1)!.emit('end', message(chat.messages[1]!.id, 'assistant'))
+      chat.newChat()
+      await vi.advanceTimersByTimeAsync(2500)
+      await chat.openChat('k1')
+      expect(chat.chat!.title).toBe(was)
+      saved('Doanh thu')
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(chat.chat!.title).toBe('Doanh thu')
+      const before = reads()
+
       chat.newChat()
       await chat.send('Doanh thu?')
       await chat.rename('k1', 'Của tôi')
       await vi.advanceTimersByTimeAsync(20_000)
       expect(chat.chat!.title).toBe('Của tôi')
-      expect(reads()).toBe(2)
+      expect(reads()).toBe(before)
     } finally { vi.useRealTimers() }
   })
 

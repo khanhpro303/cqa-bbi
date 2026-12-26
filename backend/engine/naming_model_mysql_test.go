@@ -2,8 +2,10 @@ package engine
 
 import (
 	"os"
+	"strings"
 	"testing"
 
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -19,30 +21,39 @@ func TestMigrateNamingModelMySQL(t *testing.T) {
 	if dsn == "" {
 		t.Skip("CQA_TEST_MYSQL_DSN not set")
 	}
-	conn, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	// A schema of its own: the migration reads every tenant.
+	cfg, err := mysqldriver.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal("invalid test DSN")
+	}
+	quiet := &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)}
+	admin, err := gorm.Open(mysql.Open(dsn), quiet)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, err := conn.DB()
-	if err != nil {
+	cfg.DBName = "cqa_naming_test_" + strings.ReplaceAll(pkg.NewUUID(), "-", "")
+	if err := admin.Exec("CREATE DATABASE `" + cfg.DBName + "` CHARACTER SET utf8mb4").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := conn.AutoMigrate(&models.AppSetting{}, &models.DataMigration{}); err != nil {
+	conn, err := gorm.Open(mysql.Open(cfg.FormatDSN()), quiet)
+	if err != nil {
 		t.Fatal(err)
 	}
 	previous := db.DB
 	db.DB = conn
-	chose, plain, already := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
-	forget := func() {
-		if err := conn.Where("`key` = ?", namingModelMigrationKey).Delete(&models.DataMigration{}).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
 	t.Cleanup(func() {
-		_ = conn.Where("tenant_id IN ?", []string{chose, plain, already}).Delete(&models.AppSetting{}).Error
 		db.DB = previous
-		_ = pool.Close()
+		_ = admin.Exec("DROP DATABASE `" + cfg.DBName + "`").Error
+		for _, database := range []*gorm.DB{conn, admin} {
+			if pool, err := database.DB(); err == nil {
+				_ = pool.Close()
+			}
+		}
 	})
+	if err := conn.AutoMigrate(&models.AppSetting{}, &models.DataMigration{}); err != nil {
+		t.Fatal(err)
+	}
+	chose, plain, already := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
 	const classifier, naming = AITaskModelSettingPrefix + PromptGroupClassifier, AITaskModelSettingPrefix + AITaskNaming
 	const light = `{"provider":"openrouter","model":"google/gemini-2.5-flash","fallbacks":[{"provider":"9router","model":"cx/gpt-6-luna"}]}`
 	const own = `{"provider":"openai","model":"gpt-5-mini","fallbacks":[]}`
@@ -68,7 +79,6 @@ func TestMigrateNamingModelMySQL(t *testing.T) {
 		return rows[0].ValuePlain
 	}
 
-	forget()
 	if err := MigrateNamingModel(t.Context()); err != nil {
 		t.Fatal(err)
 	}

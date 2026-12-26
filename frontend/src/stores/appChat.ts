@@ -400,11 +400,15 @@ export const useAppChatStore = defineStore('appChat', () => {
       return { ...m, steps }
     })
   }
-  /** A new chat gets its name a moment after its first message, before or after the answer. Until then, and while it is on screen, the server is asked. */
+  /** A new chat gets its name a moment after its first message, before or after the answer. Until then the server is asked, for as long as naming can take. */
   async function awaitName({ id, title: was }: Chat) {
     const unnamed = () => chat.value?.id === id && chat.value.title === was
-    for (const pause of [2000, 3000, 7000]) {
+    const now = visit
+    for (const pause of [2000, 3000, 5000, 11_000]) {
       await wait(pause)
+      if (now !== visit) return
+      // Another chat is on screen, or this one is loading again: the person may come back to it.
+      if (chat.value?.id !== id || !chat.value.title) continue
       if (!unnamed()) return
       const named = await api.get<{ chat?: Chat }>(`${base.value}/chats/${encodeURIComponent(id)}`).then(({ data }) => data.chat?.title, () => '')
       if (named && unnamed()) chat.value = { ...chat.value!, title: named }

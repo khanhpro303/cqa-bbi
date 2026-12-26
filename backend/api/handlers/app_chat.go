@@ -58,13 +58,20 @@ type AppChatAPI struct {
 	// model is appChatModel; tests answer in its place.
 	model func(tenantID string) (native.Model, error)
 	// title is engine.NameAppChat; tests answer in its place.
-	title func(ctx context.Context, tenantID, question, page string) string
+	title func(ctx context.Context, tenantID, question string) string
+	// naming holds a place for each chat being named by this server.
+	naming chan struct{}
 }
+
+// maxAppChatNamings bounds the chats named at once by this server, as the hub
+// bounds its answers: a naming can outlive the answer beside it.
+const maxAppChatNamings = 8
 
 // NewAppChatAPI returns the API; one per process, as it holds the turns.
 func NewAppChatAPI(cfg *config.Config) *AppChatAPI {
 	return &AppChatAPI{cfg: cfg, hub: &appchat.Hub{}, erp: native.MCPClient{Handler: ERPMCPHandler()},
-		model: func(tenantID string) (native.Model, error) { return appChatModel(tenantID, cfg) }, title: engine.NameAppChat}
+		model: func(tenantID string) (native.Model, error) { return appChatModel(tenantID, cfg) }, title: engine.NameAppChat,
+		naming: make(chan struct{}, maxAppChatNamings)}
 }
 
 // Register mounts the routes for every member: what the assistant may do is
@@ -255,7 +262,11 @@ func (a *AppChatAPI) ask(c *gin.Context) {
 		return answer.ID, err
 	}, func(ctx context.Context, live *appchat.Turn) {
 		if in.ChatID == "" {
-			go a.name(ctx, turn)
+			select {
+			case a.naming <- struct{}{}:
+				go a.name(ctx, turn)
+			default: // too many at once: this one keeps the title it has
+			}
 		}
 		a.answer(ctx, live, turn)
 		if in.ChatID == "" {
@@ -339,13 +350,14 @@ func (a *AppChatAPI) answer(ctx context.Context, live *appchat.Turn, t appChatTu
 // The page reads the title again soon after it starts a chat.
 func (a *AppChatAPI) name(ctx context.Context, t appChatTurn) {
 	defer func() {
+		defer func() { <-a.naming }()
 		if fault := recover(); fault != nil {
 			log.Printf("[app-chat] naming chat %s panicked: %v\n%s", t.chat.ID, fault, debug.Stack())
 		}
 	}()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
-	title := a.title(engine.WithAIUsageScope(ctx, a.usage(ctx, t.person)), t.person.tenantID, t.question.Text, t.question.Page)
+	title := a.title(engine.WithAIUsageScope(ctx, a.usage(ctx, t.person)), t.person.tenantID, t.question.Text)
 	if title == "" {
 		return
 	}
