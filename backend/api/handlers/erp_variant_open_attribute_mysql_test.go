@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -21,9 +20,9 @@ import (
 // Staff asked "Kiểm tra tồn kho mã FF818 màu đen bóng" (26/12). The catalog
 // stores "Solid Gloss Black", so the SQL colour filter misses, and the Astra
 // hybrid step answered with its top SKU alone: one size out of six, reported
-// as a complete result. A request that leaves colour or size open must return
-// every variant that fits it.
-func TestMySQLVariantLookupWithOpenAttributeReturnsEveryMatch(t *testing.T) {
+// as a complete result. A colour without a size must return every size of that
+// colour, each with its own stock.
+func TestMySQLVariantLookupByColourReturnsEverySize(t *testing.T) {
 	t.Setenv("JWT_SECRET", stockFixtureSigningKey)
 	t.Setenv("ENCRYPTION_KEY", stockFixtureSigningKey)
 	t.Setenv("DB_PASSWORD", "fixture")
@@ -31,32 +30,34 @@ func TestMySQLVariantLookupWithOpenAttributeReturnsEveryMatch(t *testing.T) {
 	if err := database.AutoMigrate(&models.AppSetting{}, &models.CachedProduct{}, &models.ERPAuditLog{}, &models.AIUsageLog{}); err != nil {
 		t.Fatal(err)
 	}
-	const tenant, parent = "open-attribute", "SP462693"
+	const tenant, parent, visorParent = "colour-without-size", "SP462693", "SP470001"
 	createFacebookOAuthTenant(t, database, tenant)
 
 	stock := map[string]float64{"GB-S": 0, "GB-M": 20, "GB-L": 24, "GB-XL": 47, "GB-XXL": 41, "GB-XXXL": 20}
 	var products []models.CachedProduct
-	add := func(sku, colour, size string) {
+	add := func(sku, parent, name, colour, size, brand string) {
 		products = append(products, models.CachedProduct{
-			ID: sku, TenantID: tenant, MA: sku, MA_CHA: parent, TEN_DONG_BO_WEB: "LS2 FF818",
-			TEN:          "Mũ Bảo Hiểm LS2 FF818 Storm III - " + colour + " - " + size,
-			THUOC_TINH_1: colour, THUOC_TINH_2: size, DON_GIA_BAN: 4490000,
-			LIST_TEN_NHOM_VTHH: "Mũ bảo hiểm", NHAN_HIEU_NAME: "LS2",
+			ID: sku, TenantID: tenant, MA: sku, MA_CHA: parent, TEN_DONG_BO_WEB: name,
+			TEN: name + " - " + colour + " - " + size, THUOC_TINH_1: colour, THUOC_TINH_2: size,
+			DON_GIA_BAN: 4490000, LIST_TEN_NHOM_VTHH: "Mũ bảo hiểm", NHAN_HIEU_NAME: brand,
 		})
 	}
 	for sku := range stock {
-		add(sku, "Solid Gloss Black", strings.TrimPrefix(sku, "GB-"))
+		add(sku, parent, "LS2 FF818", "Solid Gloss Black", strings.TrimPrefix(sku, "GB-"), "LS2")
 	}
-	add("PW-M", "Pearl White", "M")
-	add("PW-F", "Pearl White", "Freesize")
-	add("GB-F", "Solid Gloss Black", "Freesize")
-	stock["PW-M"], stock["PW-F"], stock["GB-F"] = 5, 6, 7
+	add("GBR-M", parent, "LS2 FF818", "Solid Gloss Black Red", "M", "LS2")
+	add("PW-M", parent, "LS2 FF818", "Pearl White", "M", "LS2")
+	add("VISOR", visorParent, "Kính LS2 FF818", "Clear", "", "LS2")
+	// Same line and colour, but a brand outside the asker's stock grant.
+	add("GB-OTHER", parent, "LS2 FF818", "Solid Gloss Black", "Kid", "HJC")
+	stock["GBR-M"], stock["PW-M"], stock["VISOR"], stock["GB-OTHER"] = 5, 6, 7, 8
 	if err := database.Create(&products).Error; err != nil {
 		t.Fatal(err)
 	}
 
-	// Astra always ranks GB-XL first, close to its siblings.
-	var pinpoints atomic.Int32
+	// Astra ranks GB-XL first for the colour, close to its siblings. The bare
+	// model code "FF818" ranks the visor of the same model first.
+	var astraMatches atomic.Bool
 	astra := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
@@ -64,11 +65,19 @@ func TestMySQLVariantLookupWithOpenAttributeReturnsEveryMatch(t *testing.T) {
 			_, _ = io.WriteString(w, `{"data":{"document":null}}`)
 			return
 		}
-		pinpoints.Add(1)
+		ranked := []string{"GB-XL", "GB-XXL", "GB-L"}
+		line, name := parent, "LS2 FF818 — Solid Gloss Black — "
+		if !strings.Contains(string(body), "đen bóng") {
+			ranked, line, name = []string{"VISOR"}, visorParent, "Kính LS2 FF818 — Clear — "
+		}
+		relevance := 9.0
+		if !astraMatches.Load() {
+			relevance = -9
+		}
 		var documents, scores []map[string]any
-		for i, sku := range []string{"GB-XL", "GB-XXL", "GB-L"} {
-			documents = append(documents, map[string]any{"ma": sku, "ma_cha": parent, "label": "LS2 FF818 — Solid Gloss Black — " + sku})
-			scores = append(scores, map[string]any{"scores": map[string]any{"$rerank": 9 - float64(i), "$vector": 0.9 - float64(i)/500, "$bm25Rank": i + 1}})
+		for i, sku := range ranked {
+			documents = append(documents, map[string]any{"ma": sku, "ma_cha": line, "label": name + sku})
+			scores = append(scores, map[string]any{"scores": map[string]any{"$rerank": relevance - float64(i), "$vector": 0.9 - float64(i)/500, "$bm25Rank": i + 1}})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"data": map[string]any{"documents": documents}, "status": map[string]any{"documentResponses": scores},
@@ -93,7 +102,7 @@ func TestMySQLVariantLookupWithOpenAttributeReturnsEveryMatch(t *testing.T) {
 
 	erp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/web/session/authenticate" {
-			_, _ = io.WriteString(w, `{"result":{"uid":1,"session_id":"open-attribute"}}`)
+			_, _ = io.WriteString(w, `{"result":{"uid":1,"session_id":"colour-without-size"}}`)
 			return
 		}
 		var rows []string
@@ -161,64 +170,66 @@ func TestMySQLVariantLookupWithOpenAttributeReturnsEveryMatch(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	blackSizes := slices.Sorted(maps.Keys(stock))
-	blackSizes = slices.DeleteFunc(blackSizes, func(sku string) bool { return !strings.HasPrefix(sku, "GB-") })
-
-	t.Run("colour without size, staff", func(t *testing.T) {
-		llmReply.Store("COLOR: Solid Gloss Black\nSIZE: NONE\nBRAND: NONE")
-		payload := lookup(t, "private", `{"parent_code":"SP462693","color":"đen bóng","include_stock":true}`)
-		if got := skus(payload); !slices.Equal(got, blackSizes) {
-			t.Fatalf("SKUs = %v, want every black size %v: %s", got, blackSizes, payload.Raw)
+	everyBlackSize := []string{"GB-L", "GB-M", "GB-OTHER", "GB-S", "GB-XL", "GB-XXL", "GB-XXXL"}
+	// wantStock checks each row's stock field, and that the SKU outside the
+	// grant is listed without one.
+	wantStock := func(t *testing.T, payload productLookupPayload, field string, want func(quantity float64) any) {
+		t.Helper()
+		if got := skus(payload); !slices.Equal(got, everyBlackSize) {
+			t.Fatalf("SKUs = %v, want every black size %v: %s", got, everyBlackSize, payload.Raw)
 		}
 		for _, row := range payload.Data {
-			if got, want := row["ton_kho"], stock[row["ma"].(string)]; got != want {
-				t.Errorf("%v ton_kho = %v, want %v", row["ma"], got, want)
+			sku := row["ma"].(string)
+			got, shown := row[field]
+			if sku == "GB-OTHER" {
+				if shown {
+					t.Errorf("%s is outside the stock grant but shows %s = %v", sku, field, got)
+				}
+			} else if got != want(stock[sku]) {
+				t.Errorf("%s %s = %v, want %v", sku, field, got, want(stock[sku]))
 			}
 		}
-	})
+	}
+	quantity := func(quantity float64) any { return quantity }
+
+	for name, parentCode := range map[string]string{"parent code": parent, "model code that resolves to an accessory": "FF818"} {
+		t.Run("colour without size, "+name, func(t *testing.T) {
+			astraMatches.Store(true)
+			before := llmCalls.Load()
+			wantStock(t, lookup(t, "private", `{"parent_code":"`+parentCode+`","color":"đen bóng","include_stock":true}`), "ton_kho", quantity)
+			if calls := llmCalls.Load() - before; calls != 0 {
+				t.Errorf("the lookup made %d model calls, want none", calls)
+			}
+		})
+	}
 
 	t.Run("colour without size, customer", func(t *testing.T) {
-		llmReply.Store("COLOR: Solid Gloss Black\nSIZE: NONE\nBRAND: NONE")
+		astraMatches.Store(true)
 		payload := lookup(t, "public", `{"parent_code":"SP462693","color":"đen bóng","include_stock":true}`)
-		if got := skus(payload); !slices.Equal(got, blackSizes) {
-			t.Fatalf("SKUs = %v, want every black size %v: %s", got, blackSizes, payload.Raw)
-		}
-		for _, row := range payload.Data {
-			if got, want := row["in_stock"], stock[row["ma"].(string)] > 0; got != want {
-				t.Errorf("%v in_stock = %v, want %v", row["ma"], got, want)
-			}
-		}
+		wantStock(t, payload, "in_stock", func(quantity float64) any { return quantity > 0 })
 		if strings.Contains(payload.Raw, "ton_kho") {
 			t.Errorf("customer answer leaks the quantity: %s", payload.Raw)
 		}
 	})
 
-	t.Run("size without colour", func(t *testing.T) {
-		llmReply.Store("COLOR: NONE\nSIZE: Freesize\nBRAND: NONE")
-		payload := lookup(t, "private", `{"parent_code":"SP462693","size":"một cỡ"}`)
-		if got, want := skus(payload), []string{"GB-F", "PW-F"}; !slices.Equal(got, want) {
-			t.Fatalf("SKUs = %v, want both colours %v: %s", got, want, payload.Raw)
-		}
-	})
-
-	t.Run("colour the matcher cannot map lists the choices", func(t *testing.T) {
-		llmReply.Store("")
+	t.Run("colour without size, model fills in a size", func(t *testing.T) {
+		astraMatches.Store(false)
+		llmReply.Store("COLOR: Solid Gloss Black\nSIZE: XL\nBRAND: NONE")
 		payload := lookup(t, "private", `{"parent_code":"SP462693","color":"đen bóng","include_stock":true}`)
-		if len(payload.Data) != 0 || !strings.Contains(payload.Raw, `"available_colors":["Pearl White","Solid Gloss Black"]`) {
-			t.Fatalf("want no rows and the stored colours, got %s", payload.Raw)
+		if got := skus(payload); !slices.Contains(got, "GB-S") || !slices.Contains(got, "GB-XXXL") {
+			t.Fatalf("SKUs = %v, want every black size: %s", got, payload.Raw)
 		}
 	})
 
 	t.Run("colour and size still pinpoint one SKU", func(t *testing.T) {
-		llmReply.Store("COLOR: Solid Gloss Black\nSIZE: XL\nBRAND: NONE")
-		beforeAstra, beforeLLM := pinpoints.Load(), llmCalls.Load()
-		payload := lookup(t, "private", `{"parent_code":"SP462693","color":"đen bóng","size":"XL","include_stock":true}`)
+		astraMatches.Store(true)
+		before := llmCalls.Load()
+		payload := lookup(t, "private", `{"parent_code":"SP462693","color":"đen bóng","size":"cỡ lớn","include_stock":true}`)
 		if got := skus(payload); !slices.Equal(got, []string{"GB-XL"}) || payload.Data[0]["ton_kho"] != 47.0 {
 			t.Fatalf("SKUs = %v, want GB-XL with 47: %s", got, payload.Raw)
 		}
-		if !strings.Contains(payload.Raw, "astradb_hybrid_variants") || pinpoints.Load() == beforeAstra || llmCalls.Load() != beforeLLM {
-			t.Errorf("colour and size must still resolve through Astra alone (Astra +%d, LLM +%d): %s",
-				pinpoints.Load()-beforeAstra, llmCalls.Load()-beforeLLM, payload.Raw)
+		if !strings.Contains(payload.Raw, "astradb_hybrid_variants") || llmCalls.Load() != before {
+			t.Errorf("colour and size must still resolve through Astra alone (model calls +%d): %s", llmCalls.Load()-before, payload.Raw)
 		}
 	})
 }

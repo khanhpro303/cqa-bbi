@@ -452,9 +452,9 @@ giá** (không phải khoảng giá):
    nên phải xác nhận **label của SKU có chứa mã cha** (qua `resolveParentMaCha` +
    `parentCodeInLabel`, `:93`) mới nhận — tránh rò SKU dòng cha khác. Pinpoint được
    → `source = "astradb_hybrid_variants"`, bỏ qua bước 4–5.
-   **Chỉ chạy khi có đủ `color` và `size`**, vì bước này luôn trả đúng 1 SKU. Câu hỏi
-   để trống màu hoặc size ("đen bóng còn size nào", "size L còn màu nào") đi thẳng
-   xuống bước 4 để trả đủ mọi biến thể khớp.
+   Bước này luôn chọn đúng 1 SKU. Câu hỏi **có màu mà không nêu size** ("đen bóng còn
+   size nào") được mở rộng ra mọi size cùng màu của SKU đó (`sameColourVariants`),
+   tối đa theo `limit` và trần 10 biến thể của `slimVariantsForLLM`.
 4. **Vẫn rỗng → fallback song ngữ** (`:586`): nếu cache lưu "Gloss Black" mà
    khách gõ "đen bóng", `fuzzyMatchAttributesWithLLM` (`erp_fuzzy.go:192`) map
    color/size/brand về giá trị chuẩn (`collectAvailableAttributes` cung cấp danh

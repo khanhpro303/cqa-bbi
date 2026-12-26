@@ -718,6 +718,7 @@ func ERPQuery(c *gin.Context) {
 						// silently drop the stock of some sizes.
 						products, err := getProductByMaFromCache(c.Request.Context(), tenantID, sku)
 						if err != nil || len(products) == 0 {
+							log.Printf("[erp_query] variant stock skipped tenant=%s sku=%s: catalog row not read (error=%v)", tenantID, sku, err)
 							continue
 						}
 						group := getMapString(products[0], "LIST_TEN_NHOM_VTHH", "list_ten_nhom_vthh")
@@ -1058,11 +1059,11 @@ func buildVariantResponse(ctx context.Context, tenantID, parentCode, color, size
 	//     exact size equality + substring colour, which misses "Size L"/"L (40)"
 	//     storage and EN/VI colour spelling ("trắng" vs stored "Gloss White").
 	//     The hybrid index ("FF901 — Gloss White — L") handles both.
-	//     It answers with one SKU, so it runs only when colour and size are both
-	//     given. With either left open ("đen bóng còn size nào") one SKU would
-	//     pass for the whole list; the bilingual pass below returns every match.
-	if skuName == "" && len(slim) == 0 && strings.TrimSpace(color) != "" && strings.TrimSpace(size) != "" {
+	if skuName == "" && len(slim) == 0 && hasVariantAttribute(color, size, brand) {
 		if hybridRows := hybridMatchVariant(ctx, tenantID, parentCode, effectiveParent, color, size, brand); len(hybridRows) > 0 {
+			if strings.TrimSpace(color) != "" && strings.TrimSpace(size) == "" {
+				hybridRows = sameColourVariants(ctx, tenantID, hybridRows, limit, scopes...)
+			}
 			hybridSlim := slimVariantsForLLM(rowsOfWebLine(withoutDKCopies(filterProductsByBrands(filterProductsByGroups(hybridRows, productGroups), allowedBrands, allBrands)), lineWebName))
 			if len(hybridSlim) > 0 {
 				slim = hybridSlim
@@ -1099,6 +1100,11 @@ func buildVariantResponse(ctx context.Context, tenantID, parentCode, color, size
 			)
 			if matchErr != nil {
 				log.Printf("[erp_query] bilingual attribute match failed: %v", matchErr)
+			}
+			// A size the asker left open is not a filter, even when the model
+			// fills one in: it would hide the other sizes of the colour.
+			if strings.TrimSpace(size) == "" {
+				matchedSize = ""
 			}
 
 			// Only retry if the LLM moved at least one filter to a value

@@ -194,8 +194,8 @@ func hybridMatchVariant(ctx context.Context, tenantID, parentCode, effectivePare
 		return nil
 	}
 	// match.MA is the top SKU even when its siblings score almost the same
-	// (Specific=false). The caller therefore asks only with both colour and size,
-	// which name one SKU; no match falls through to the bilingual LLM remap.
+	// (Specific=false), so without a size the caller widens it with
+	// sameColourVariants. No match falls through to the bilingual LLM remap.
 	if match.MA == "" {
 		return nil
 	}
@@ -222,6 +222,29 @@ func hybridMatchVariant(ctx context.Context, tenantID, parentCode, effectivePare
 		if !variantBelongsToParent(parentCode, effectiveParent, rc, getFirstNonEmptyMapString(r, "TEN_DONG_BO_WEB", "ten_dong_bo_web", "TEN", "ten")) {
 			return nil
 		}
+	}
+	return rows
+}
+
+// sameColourVariants widens the SKU hybridMatchVariant picked to every variant
+// of its line in the same stored colour. "Đen bóng" without a size asks about
+// the colour, and that one SKU would pass for all of its sizes. The line comes
+// from the SKU, because a model code can resolve to an accessory of the same
+// model. The SKU is returned alone when it has no line or colour, or the line
+// cannot be read.
+func sameColourVariants(ctx context.Context, tenantID string, hit []map[string]interface{}, limit int, scopes ...func(*gorm.DB) *gorm.DB) []map[string]interface{} {
+	parent := strings.TrimSpace(getFirstNonEmptyMapString(hit[0], "MA_CHA", "ma_cha"))
+	colour := getFirstNonEmptyMapString(hit[0], "THUOC_TINH_1", "thuoc_tinh_1")
+	if parent == "" || strings.TrimSpace(colour) == "" {
+		return hit
+	}
+	sameColour := func(query *gorm.DB) *gorm.DB { return query.Where("thuoc_tinh_1 = ?", colour) }
+	rows, err := searchVariantsByAttributes(ctx, tenantID, parent, "", "", "", limit, append(slices.Clone(scopes), sameColour)...)
+	if err != nil {
+		log.Printf("[erp_query] variant same-colour lookup parent=%s failed: %v", parent, err)
+	}
+	if len(rows) == 0 {
+		return hit
 	}
 	return rows
 }
