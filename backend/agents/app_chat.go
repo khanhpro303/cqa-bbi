@@ -161,6 +161,8 @@ var appChatRules = map[string]AppChatRule{
 
 	// Each module asks for the permissions of its own page.
 	ToolAppRead: appRead(),
+	// It draws what the turn has already read, and reads nothing itself.
+	ToolDrawChart: appRead(),
 
 	ToolMyAssistants:            appRead("personal_assistants:w"),
 	ToolSaveMyAssistant:         appConfirm("personal_assistants:w"),

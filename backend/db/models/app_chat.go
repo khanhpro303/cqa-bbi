@@ -29,6 +29,9 @@ type AppChatMessage struct {
 	// Steps are the tools the answer used: names and outcomes, never their
 	// arguments or results.
 	Steps []byte `gorm:"type:json" json:"-"`
+	// Charts are the charts the answer shows, with their data (appchat.Chart):
+	// part of what it says, like Text.
+	Charts []byte `gorm:"type:json" json:"-"`
 	// Error is a code the app translates.
 	Error     string    `gorm:"size:64;not null;default:''" json:"error,omitempty"`
 	CreatedAt time.Time `gorm:"type:datetime(3);not null;index:idx_app_chat_message,priority:2;index:idx_app_chat_turn,priority:4" json:"created_at"`

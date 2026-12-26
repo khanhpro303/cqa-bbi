@@ -258,13 +258,19 @@ func (s Store) Message(ctx context.Context, owner Owner, id string) (models.AppC
 
 // Finish records the end of a running answer; false when it already ended
 // (the member stopped it).
-func (s Store) Finish(ctx context.Context, owner Owner, id, status, text, code string, steps []Step) (bool, error) {
+func (s Store) Finish(ctx context.Context, owner Owner, id, status, text, code string, steps []Step, charts []Chart) (bool, error) {
 	encoded, err := json.Marshal(steps)
 	if err != nil {
 		return false, err
 	}
+	var drawn any // NULL, as in most answers
+	if len(charts) > 0 {
+		if drawn, err = json.Marshal(charts); err != nil {
+			return false, err
+		}
+	}
 	done := owner.scope(s.DB.WithContext(ctx).Model(&models.AppChatMessage{})).Where("id = ? AND status = ?", id, Running).
-		Updates(map[string]any{"status": status, "text": text, "error": code, "steps": encoded, "updated_at": time.Now().UTC()})
+		Updates(map[string]any{"status": status, "text": text, "error": code, "steps": encoded, "charts": drawn, "updated_at": time.Now().UTC()})
 	return done.RowsAffected == 1, done.Error
 }
 
@@ -334,7 +340,7 @@ func (s Store) Delete(ctx context.Context, owner Owner, chatID string) error {
 // member more questions a day (DailyMessages); Prune removes it.
 func deleteMessages(tx *gorm.DB, where string, args ...any) error {
 	if err := tx.Model(&models.AppChatMessage{}).Where(where, args...).Where("role = ? AND created_at > ?", RoleAssistant, time.Now().UTC().Add(-24*time.Hour)).
-		UpdateColumns(map[string]any{"chat_id": "", "text": "", "steps": nil, "error": ""}).Error; err != nil {
+		UpdateColumns(map[string]any{"chat_id": "", "text": "", "steps": nil, "charts": nil, "error": ""}).Error; err != nil {
 		return err
 	}
 	return tx.Where(where, args...).Where("chat_id <> ''").Delete(&models.AppChatMessage{}).Error

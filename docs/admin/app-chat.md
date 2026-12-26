@@ -13,8 +13,19 @@
 - Dòng **Đang xem** cho biết tên trang sẽ được gửi kèm câu hỏi. Bạn có thể hỏi “Trang này dùng để làm gì?”. Bấm **×** để bỏ tên trang hoặc bấm tên trang để thêm lại.
 - Từng bước tra cứu hiện ngay khi trợ lý làm. Bấm **■** để dừng. Nhắn tiếp trong lúc chờ thì câu đó được gửi ngay sau khi trả lời xong.
 - Sao chép câu trả lời hoặc cả bảng (dán thẳng vào Excel), sửa lại câu hỏi cũ, yêu cầu trả lời lại.
+- **Vẽ biểu đồ**: xem mục [Biểu đồ](#biểu-đồ) bên dưới.
 - **Lịch sử trò chuyện**: tìm, đổi tên, xóa. Đóng khung chat thì câu trả lời vẫn chạy tiếp; có câu trả lời mới, nút linh vật hiện chấm đỏ.
 - Menu **⋮ › Trợ lý làm được gì** liệt kê đúng các công cụ của người đang xem.
+
+## Biểu đồ
+
+Bảo trợ lý “vẽ biểu đồ…” thì biểu đồ hiện ngay dưới câu trả lời. Năng lực này có sẵn cho mọi người dùng được chat, không phải bật.
+
+- **Các loại**: cột, thanh ngang (cả xếp chồng và theo 100%), đường, miền, cột kèm đường, tròn, vành khuyên, cực, mạng nhện, phân tán, bong bóng, phễu, thác nước, bản đồ nhiệt. Bạn nói loại mình muốn, hoặc để trợ lý chọn. Muốn đổi loại thì nhắn tiếp, ví dụ “đổi sang biểu đồ đường”.
+- Đưa chuột (hoặc chạm) vào hình để xem số. Hai nút ở góc biểu đồ: **Xem bảng số** và **Tải ảnh biểu đồ**.
+- Biểu đồ tròn có hơn 8 phần thì các phần nhỏ được gộp thành **Khác**; bảng số vẫn ghi đủ từng phần.
+- Mỗi câu trả lời tối đa 4 biểu đồ. Biểu đồ được lưu cùng câu trả lời và bị xóa cùng cuộc trò chuyện.
+- Số trên biểu đồ là số trợ lý đã tra được hoặc bạn đưa. Trợ lý chép số từ kết quả tra cứu, nên với số quan trọng hãy đối chiếu lại với trang gốc.
 
 ## Quyền
 
@@ -33,6 +44,7 @@ Quyền được kiểm tra lại ở **mỗi** lần gọi công cụ, và mộ
 | Tài liệu | Xem Kiến thức, trong phạm vi tài liệu người đó được đọc |
 | Việc nội bộ, trí nhớ của trợ lý | Mọi thành viên; giao được cho ai theo **Cấu hình giao việc** |
 | Trợ lý của tôi | Trợ lý cá nhân |
+| Vẽ biểu đồ | Mọi thành viên; công cụ này không đọc dữ liệu, chỉ vẽ số đã tra được theo quyền của từng người |
 | Số liệu các trang: Chất lượng CSKH, CRM, Chiến dịch, Chi phí AI... | Quyền xem của trang đó, xem [Hỏi bot về số liệu trong app](./app-read.md) |
 | Hội thoại, khiếu nại, chất lượng, tác vụ, báo cáo vận hành | Như ở [Kết nối MCP](./mcp.md), nhưng không cần quyền Cài đặt hệ thống |
 
@@ -57,4 +69,5 @@ Chat trong app không có engine hay công cụ riêng. Nó chạy trên cùng b
 
 - **Thêm công cụ vào danh mục**: phải thêm một dòng vào `appChatRules` (`backend/agents/app_chat.go`), chọn đọc ngay, chờ xác nhận hay không mở, và cần quyền gì. Thiếu dòng này thì test không đạt.
 - **Thêm công cụ vào `backend/mcp`**: chat có ngay, theo `needs` của công cụ đó. Thêm nhãn `as_tool_<tên>` trong `frontend/src/i18n/app-chat-*.ts`.
+- **Biểu đồ**: công cụ `draw_chart` (`backend/api/handlers/chart_mcp.go`) chỉ có trong chat này; kênh Zalo, Internbot và trợ lý riêng không thấy nó. Dữ liệu được kiểm tra ở `backend/appchat/chart.go`; màu, cách viết số và bảng số nằm ở `frontend/src/components/app-chat/chart.ts`, phần vẽ ở `plot.ts` cạnh đó. Thêm loại biểu đồ thì sửa cả hai nơi, thiếu một thì test không đạt.
 - **Thêm linh vật**: vẽ thân 3D trong `frontend/src/components/app-chat/mascot/zoo`. Test không đạt khi một linh vật trong hồ sơ chưa có thân 3D.

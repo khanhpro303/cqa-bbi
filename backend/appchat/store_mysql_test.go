@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"gorm.io/gorm"
 )
 
 func testStore(t *testing.T) (Store, Owner, Owner) {
@@ -61,7 +62,7 @@ func (s Store) mustAsk(t *testing.T, owner Owner, q Question) (models.AppChat, m
 
 func (s Store) mustFinish(t *testing.T, owner Owner, id, text string) {
 	t.Helper()
-	if ok, err := s.Finish(t.Context(), owner, id, Done, text, "", []Step{{Tool: "lookup_order", Status: "done"}}); err != nil || !ok {
+	if ok, err := s.Finish(t.Context(), owner, id, Done, text, "", []Step{{Tool: "lookup_order", Status: "done"}}, nil); err != nil || !ok {
 		t.Fatalf("finish = %t, %v", ok, err)
 	}
 }
@@ -87,7 +88,7 @@ func TestAskMySQL(t *testing.T) {
 	}
 	s.mustAsk(t, minh, Question{Text: "b"})
 	s.mustFinish(t, lan, answer.ID, "Đang giao.")
-	if ok, err := s.Finish(ctx, lan, answer.ID, Failed, "", "ai_failed", nil); ok || err != nil {
+	if ok, err := s.Finish(ctx, lan, answer.ID, Failed, "", "ai_failed", nil, nil); ok || err != nil {
 		t.Errorf("an answer ended twice: %t, %v", ok, err)
 	}
 
@@ -147,6 +148,38 @@ func TestAskMySQL(t *testing.T) {
 		t.Errorf("a lost answer = %+v, %v", lost, err)
 	}
 	s.mustAsk(t, lan, Question{ChatID: chat.ID, Text: "Còn đó không?"})
+}
+
+// A chart is a part of the answer: kept with it, and gone with it, also from
+// the empty row that counts for the daily limit.
+func TestChartsGoWithTheAnswerMySQL(t *testing.T) {
+	s, lan, _ := testStore(t)
+	ctx := t.Context()
+	pie, err := ParseChart([]byte(validChart("pie")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, _, answer := s.mustAsk(t, lan, Question{Text: "Vẽ biểu đồ"})
+	if ok, err := s.Finish(ctx, lan, answer.ID, Done, "Đây.", "", nil, []Chart{pie}); err != nil || !ok {
+		t.Fatalf("finish = %t, %v", ok, err)
+	}
+	saved, err := s.Message(ctx, lan, answer.ID)
+	if notes := chartNotes(saved.Charts); err != nil || !strings.Contains(notes, `"type":"pie"`) || !strings.Contains(notes, `"values":[3,2,1]`) {
+		t.Errorf("saved = %s, %v", saved.Charts, err)
+	}
+	_, _, plain := s.mustAsk(t, lan, Question{ChatID: chat.ID, Text: "Cảm ơn"})
+	s.mustFinish(t, lan, plain.ID, "Dạ.")
+	if saved, err := s.Message(ctx, lan, plain.ID); err != nil || saved.Charts != nil {
+		t.Errorf("an answer without charts keeps %q, %v", saved.Charts, err)
+	}
+	if err := s.Delete(ctx, lan, chat.ID); err != nil {
+		t.Fatal(err)
+	}
+	var left, drawn int64
+	rows := func() *gorm.DB { return lan.scope(db.DB.Model(&models.AppChatMessage{})) }
+	if err := errors.Join(rows().Count(&left).Error, rows().Where("charts IS NOT NULL").Count(&drawn).Error); err != nil || left != 2 || drawn != 0 {
+		t.Errorf("after the delete %d rows are left, %d with charts, %v", left, drawn, err)
+	}
 }
 
 // Questions sent at the same moment from two tabs: one is answered.

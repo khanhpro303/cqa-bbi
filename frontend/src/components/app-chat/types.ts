@@ -3,6 +3,22 @@ export interface Chat { id: string; title: string; created_at: string; updated_a
 
 export interface ChatStep { tool: string; status: 'running' | 'done' | 'error' | 'waiting'; ms?: number }
 
+export type ChartType = 'column' | 'bar' | 'line' | 'area' | 'combo' | 'pie' | 'doughnut' | 'polar_area' | 'radar' | 'scatter' | 'bubble' | 'funnel' | 'waterfall' | 'heatmap'
+export interface ChartPoint { x: number; y: number; size?: number; label?: string }
+export interface ChartSeries { name?: string; as?: 'column' | 'line'; values?: (number | null)[]; points?: ChartPoint[] }
+/** A chart of an answer, checked by the server (backend/appchat/chart.go): data without looks. */
+export interface Chart {
+  type: ChartType
+  title: string
+  note?: string
+  unit?: string
+  x_title?: string
+  y_title?: string
+  stack?: 'stacked' | 'percent'
+  labels?: string[]
+  series: ChartSeries[]
+}
+
 export interface ChatMessage {
   id: string
   chat_id: string
@@ -11,6 +27,7 @@ export interface ChatMessage {
   text: string
   page?: string
   steps?: ChatStep[]
+  charts?: Chart[]
   /** A code: why the answer failed. */
   error?: string
   created_at: string

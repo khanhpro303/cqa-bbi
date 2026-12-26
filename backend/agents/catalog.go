@@ -32,7 +32,8 @@ const (
 	// Like memory, they come with the turn.
 	ToolGroupAssistants = "assistants"
 	// ToolGroupApp reads the app's own modules (numbers and lists) for the
-	// staff member in the chat. Like memory, it comes with the turn.
+	// staff member in the chat, and draws charts in the in-app chat. Like
+	// memory, it comes with the turn.
 	ToolGroupApp = "app"
 )
 
@@ -152,6 +153,9 @@ var toolCatalog = []ToolInfo{
 	// The app's modules, read for a staff member with an app account: comes
 	// with their turn (Selection.ApplyTo), never ticked.
 	{Name: ToolAppRead, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Hidden: true},
+	// Draws in the answer of the in-app chat, which every member has: the
+	// server serves it to those turns alone, and it is never ticked.
+	{Name: ToolDrawChart, Group: ToolGroupApp, Tiers: []string{TierPrivate}, Hidden: true},
 }
 
 // Tool names the prompt composer and the worker look for.
@@ -217,6 +221,8 @@ const (
 	ToolSaveMyAssistantSchedule = "save_my_assistant_schedule"
 	// The app's modules: one tool, the module is an argument.
 	ToolAppRead = "app_read"
+	// A chart in an answer of the in-app chat (appchat.Chart).
+	ToolDrawChart = "draw_chart"
 )
 
 // MemoryTools are the long-term memory tools a staff turn gets by default.
